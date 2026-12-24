@@ -5,6 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_core/fushi_core.dart' show RemoteDictionaryMetaRow;
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 
@@ -213,7 +214,7 @@ void main() {
 
       final Finder h1Switch = find.descendant(
         of: find.byKey(const ValueKey<String>('interconnect-lookup-switch-h1')),
-        matching: find.byType(Switch),
+        matching: find.byType(FushiSwitch),
       );
       await focusInside(h1Switch);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);

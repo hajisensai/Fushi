@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_engine/srs/sync2/srs_ingest_pace.dart';
 import 'package:fushi_engine/srs/sync2/srs_kernel_reply.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
@@ -260,14 +261,28 @@ class SrsCollectionHost implements SrsSync2Host {
     return lock == null || op.policy.lockFree ? run() : lock(run);
   }
 
+  /// 收段每个写事务做多少：按实测速度走（跨批留着）。
+  final SrsIngestPace _ingestPace = SrsIngestPace();
+
   Future<Map<String, Object?>> _step(
     SrsKernelOp op, [
     Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> segments = const <Uint8List>[],
-  ]) async => (await sync2Command(op, <String, Object?>{
-    ...args,
-    'now': nowMs(),
-  }, segments)).map;
+  ]) async {
+    // 连排队的时间一起量：有作答插队时下一片只会更小，之后再涨回来。
+    final Stopwatch took = Stopwatch()..start();
+    final Map<String, Object?> r = (await sync2Command(op, <String, Object?>{
+      ...args,
+      'now': nowMs(),
+    }, segments)).map;
+    if (op == SrsKernelOp.ingest) {
+      _ingestPace.record(
+        spent: srsReply<int?>('ingest.spent', r['spent']) ?? 0,
+        took: took.elapsed,
+      );
+    }
+    return r;
+  }
 
   @override
   Future<void> sync2IngestBegin() => sync2Command(SrsKernelOp.ingestBegin);
@@ -280,6 +295,7 @@ class SrsCollectionHost implements SrsSync2Host {
   }) => SrsDbStore.srsIngestSliced(
     _step,
     segments,
+    pace: _ingestPace,
     keyHex: keyHex,
     location: location,
   );

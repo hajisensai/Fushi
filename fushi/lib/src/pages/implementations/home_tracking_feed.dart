@@ -11,6 +11,8 @@
 /// layout and the status line stay in `home_tracking_panel.dart`.
 library;
 
+import 'dart:math' as math;
+
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart'
     show trackingSendLabel;
@@ -542,6 +544,7 @@ class _FeedBody extends StatelessWidget {
   /// A one-column cell: the cover with a state mark, the progress and when.
   Widget _compact(BuildContext context) {
     final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+    if (area.height >= _kTallMinHeight) return _compactTall(context, style);
     final double coverHeight = (area.height).clamp(40, 72).toDouble();
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -609,6 +612,57 @@ class _FeedBody extends StatelessWidget {
             },
           ),
         ),
+      ],
+    );
+  }
+
+  /// A one-column cell two or more rows high: a large cover, then the title,
+  /// the progress and when.
+  Widget _compactTall(BuildContext context, HomeWidgetStyle style) {
+    final TextStyle titleStyle = context.fushiType.labelLarge.copyWith(
+      fontWeight: FontWeight.w700,
+      color: style.foreground,
+    );
+    final TextStyle metaStyle = context.fushiType.bodySmall.copyWith(
+      color: style.muted,
+    );
+    final double textHeight =
+        homeWidgetLineHeight(context, titleStyle) +
+        homeWidgetLineHeight(context, metaStyle) * 2 +
+        12;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _SendCover(
+          send: feed.hero,
+          cover: coverOf(feed.hero),
+          height: math.min(area.height - textHeight, area.width * 1.3),
+          mark: feed.state,
+        ),
+        const Spacer(),
+        for (final (String text, Key? key, TextStyle look)
+            in <(String, Key?, TextStyle)>[
+              (feed.hero.mediaTitle, null, titleStyle),
+              (
+                homeTrackingSendLabel(feed.hero),
+                const ValueKey<String>('home-tracking-feed-progress'),
+                metaStyle,
+              ),
+              (
+                feed.state == HomeTrackingFeedState.synced
+                    ? formatActivityRelativeTime(feed.hero.at, now)
+                    : feed.sitesOf(feed.hero),
+                null,
+                metaStyle,
+              ),
+            ])
+          Text(
+            text,
+            key: key,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: look,
+          ),
       ],
     );
   }

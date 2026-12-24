@@ -140,6 +140,55 @@ void main() {
     expect(relations.single.bookUid, isNull);
   });
 
+  test('解不出集号的成员自成一部：合集刮削不升格、不删它的作品与系列关系', () async {
+    final VideoBookRow e1 = await addEpisode('e1', 'D:/Anime/Show/Show 01.mkv');
+    final VideoBookRow movie = await addEpisode(
+      'movie',
+      'D:/Anime/Show/Show The Movie.mkv',
+    );
+    final PersistedVideoMetadata own = await store.apply(
+      VideoSourceScrapeWork(
+        source: source,
+        title: movie.title,
+        members: <VideoBookRow>[movie],
+      ),
+      tv(title: '剧场版', plot: 'p', coverUrl: 'https://img/m.jpg'),
+    );
+    await database
+        .into(database.collectionRelations)
+        .insert(
+          CollectionRelationsCompanion.insert(
+            bookUid: const Value<String?>('movie'),
+            relationType: 'prequel',
+            source: 'anidb',
+            subjectId: '1',
+            title: '本篇',
+          ),
+        );
+    final MediaCollectionRow collection = (await database
+        .getMediaCollectionById(collectionId))!;
+    final PersistedVideoMetadata applied = await store.apply(
+      VideoSourceScrapeWork(
+        source: source,
+        collection: collection,
+        title: collection.name,
+        members: <VideoBookRow>[e1],
+      ),
+      tv(title: '合集', plot: 'p', coverUrl: 'https://img/c.jpg'),
+    );
+    expect(applied.workId, isNot(own.workId));
+    final VideoMetadataWorkRow kept = (await database
+        .getVideoMetadataWorkByBook('movie'))!;
+    expect(kept.id, own.workId);
+    expect(kept.title, '剧场版');
+    expect(
+      (await database.select(database.collectionRelations).get())
+          .single
+          .bookUid,
+      'movie',
+    );
+  });
+
   test('多个成员各挂作品行（各自独立的作品）：不升格，照旧清掉成员行', () async {
     final VideoBookRow e1 = await addEpisode('e1', 'D:/Anime/Show/A.mkv');
     final VideoBookRow e2 = await addEpisode('e2', 'D:/Anime/Show/B.mkv');

@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import 'support/per_item_multi.dart';
+
 /// 反馈 nWWjBp3Clo：覆写已有卡时只改用户勾选的字段（按笔记类型记住）。
 ///
 /// 预制卡组（JLPT 标注、释义等）只想让 Fushi 补句子 / 图片 / 音频：勾了的字段按
@@ -336,7 +338,7 @@ void main() {
   });
 }
 
-class _RecordingService extends AnkiConnectService {
+class _RecordingService extends AnkiConnectService with PerItemMulti {
   /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

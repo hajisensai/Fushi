@@ -476,13 +476,7 @@ class _AppleMusicErrorBlock extends StatelessWidget {
     final double pad = appleMusicPagePadding(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(pad, 16 * k, pad, 0),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: c.secondaryGroupedBackground,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(m.groupRadius),
-          ),
-        ),
+      child: FushiAppleGroupSurface(
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 14 * k, vertical: 12 * k),
           child: Row(
@@ -736,13 +730,8 @@ class _AppleMusicChartCard extends ConsumerWidget {
     final List<MusicPluginTrack> top = playlist.previewTracks
         .take(_rows)
         .toList();
-    final Widget card = DecoratedBox(
-      decoration: ShapeDecoration(
-        color: c.secondaryGroupedBackground,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(radius),
-        ),
-      ),
+    final Widget card = FushiAppleGroupSurface(
+      borderRadius: BorderRadius.circular(radius),
       child: Padding(
         padding: EdgeInsets.fromLTRB(14 * k, 12 * k, 14 * k, 6 * k),
         child: Column(
@@ -953,9 +942,9 @@ class _AppleMusicSongRow extends ConsumerWidget {
       opacity: track.playable ? 1 : 0.45,
       child: musicWithContextMenu(
         menu,
-        MusicNowPlayingMatch(
-          listenable: engine,
-          isCurrent: () => engine.current?.trackUid == uid,
+        FushiRowSelector<bool>(
+          changes: engine,
+          select: () => engine.current?.trackUid == uid,
           builder: (BuildContext context, bool playing) => AppleMusicSongRow(
             title: track.title,
             subtitle: subtitle,
@@ -1119,9 +1108,11 @@ class _AppleMusicTopPicks extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites =
-        app.musicHost.musicSession.favorites;
+    final AppModel app = ref.watch(appProvider.notifier);
+    final MusicPluginFavorites? favorites = ref
+        .watch(musicHostProvider)
+        .musicSession
+        .favorites;
     Widget build(List<MusicPluginLikeState> likes) {
       final List<Widget> cards = _cards(context, ref, app, likes);
       if (cards.isEmpty) return const SizedBox.shrink();

@@ -89,28 +89,35 @@ AnimatedSize(duration: motion.duration, child: x);
     );
   });
 
-  test(
-    'shared wrapper has exactly one SDK call behind the zero-duration return',
-    () {
-      final String source = maskCommentsAndStrings(
-        File(_wrapper).readAsStringSync(),
-      );
-      // 门控放在消费处（2026-12 动效时长白名单）：先经 fushiMotionDuration，
-      // 归零时直接返回 child，不建 AnimatedSize。
-      expect(_durations(source), <String>['duration']);
-      expect(
-        source,
-        matches(
-          RegExp(
-            r'final Duration duration = fushiMotionDuration\(\s*context,\s*'
-            r'widget\.duration,?\s*\);\s*'
-            r'if\s*\(duration\s*==\s*Duration\.zero\)\s*\{\s*'
-            r'(?:\s*//[^\n]*\n)*\s*return child;\s*\}\s*return AnimatedSize\(',
-          ),
+  test('shared wrapper animates only behind the zero-duration return', () {
+    final String source = maskCommentsAndStrings(
+      File(_wrapper).readAsStringSync(),
+    );
+    // 门控放在消费处（2026-12 动效时长白名单）：先经 fushiMotionDuration，
+    // 归零时直接返回 child，不建 AnimatedSize。
+    // SDK 的 AnimatedSize 中途搬家会停在半路，包装改用 RenderAnimatedSize 的子类
+    // （_ResumingAnimatedSize），不再有原始 AnimatedSize 调用。
+    expect(_durations(source), isEmpty);
+    expect(
+      RegExp(r'\breturn _ResumingAnimatedSize\(').allMatches(source),
+      hasLength(1),
+    );
+    expect(
+      RegExp(r'\bextends RenderAnimatedSize\b').allMatches(source),
+      hasLength(1),
+    );
+    expect(
+      source,
+      matches(
+        RegExp(
+          r'final Duration duration = fushiMotionDuration\(\s*context,\s*'
+          r'widget\.duration,?\s*\);\s*'
+          r'if\s*\(duration\s*==\s*Duration\.zero\)\s*\{\s*'
+          r'(?:\s*//[^\n]*\n)*\s*return child;\s*\}\s*return _ResumingAnimatedSize\(',
         ),
-      );
-    },
-  );
+      ),
+    );
+  });
 }
 
 List<String> _excess(Map<String, int> actual, Map<String, int> budget) =>

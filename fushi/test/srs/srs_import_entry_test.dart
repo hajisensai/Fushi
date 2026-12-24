@@ -403,7 +403,6 @@ void main() {
           MinedSentencesCompanion.insert(
             expression: const Value<String>('雪'),
             reading: const Value<String>('ゆき'),
-            glossary: const Value<String>('snow'),
             sentence: const Value<String>('雪が降る。'),
             source: 'book',
             documentTitle: const Value<String?>('Snow Country'),
@@ -413,6 +412,16 @@ void main() {
             normCharLength: const Value<int?>(1),
             dateKey: '2026-09-01',
             createdAt: t0,
+          ),
+        );
+    await db
+        .into(db.minedGlossaries)
+        .insert(
+          MinedGlossariesCompanion.insert(
+            minedSentenceId: Value<int>(
+              (await db.getAllMinedSentences()).single.id,
+            ),
+            markup: 'snow',
           ),
         );
     await db
@@ -472,4 +481,70 @@ void main() {
     expect(rain.source!.data['startMs'], 5000);
     expect(rain.source!.data['endMs'], 6500);
   });
+
+  test('制卡历史导入：导入期间被删的历史不建空释义的卡', () async {
+    for (final String word in <String>['雪', '雨']) {
+      await db.addMinedSentence(
+        source: 'book',
+        dateKey: '2026-09-01',
+        expression: word,
+        glossary: '释义$word',
+      );
+    }
+    // 查重（第一次写之前）与取释义之间删掉「雨」。
+    final _DeleteDuringImport deleting = _DeleteDuringImport(store, () async {
+      final MinedSentenceRow row = (await db.getAllMinedSentences()).firstWhere(
+        (MinedSentenceRow r) => r.expression == '雨',
+      );
+      await db.removeMinedSentence(row.id);
+    });
+    final SrsMinedHistoryImportResult r = await importMinedSentencesIntoSrs(
+      db: db,
+      store: deleting,
+    );
+    expect((r.imported, r.skipped), (1, 1));
+    expect(deleting.created, <String>['释义雪']);
+  });
+}
+
+/// 只接管导入用到的几个入口：第一次查重后跑一次 [onFirstLookup]，记下建卡时的释义。
+class _DeleteDuringImport implements SrsDbStore {
+  _DeleteDuringImport(this._inner, this.onFirstLookup);
+
+  final SrsDbStore _inner;
+  final Future<void> Function() onFirstLookup;
+  final List<String> created = <String>[];
+  bool _deleted = false;
+
+  @override
+  String get profileUid => _inner.profileUid;
+
+  @override
+  String get lapisNoteTypeId => _inner.lapisNoteTypeId;
+
+  @override
+  Future<String?> noteIdByGuid(String guid) async {
+    if (!_deleted) {
+      _deleted = true;
+      await onFirstLookup();
+    }
+    return null;
+  }
+
+  @override
+  Future<String> createNote({
+    required String noteTypeId,
+    required Map<String, String> fieldsById,
+    String? deckId,
+    List<String> tags = const <String>[],
+    SrsSourceRef? source,
+    String? guid,
+    int? createdAt,
+  }) async {
+    created.add(fieldsById[srsLapisFieldId(profileUid, 'MainDefinition')]!);
+    return guid!;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

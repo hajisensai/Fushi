@@ -152,7 +152,6 @@ const Map<String, int> _ledger = <String, int>{
   'test/mining/gal_hook_session_controller_test.dart': 2,
   'test/models/dictionary_format_upgrade_test.dart': 3,
   'test/ocr/manga_ocr_cancel_waits_exit_test.dart': 2,
-  'test/pages/home_srs_panel_test.dart': 12,
   'test/pages/home_video_persisted_remote_list_test.dart': 6,
   'test/pages/illustrations_viewer_unread_blur_test.dart': 3,
   'test/pages/jimaku_search_identity_test.dart': 1,

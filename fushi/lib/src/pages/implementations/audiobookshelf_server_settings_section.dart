@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/pages/implementations/settings_server_expandable_row.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
@@ -26,7 +27,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
@@ -66,13 +66,15 @@ class _AudiobookshelfServerSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AbsDraft>[
-        for (final AudiobookshelfServerConfig config
-            in appModel.prefsRepo.discoveryAudiobookshelfServers)
+        for (final AudiobookshelfServerConfig config in readWithoutSubscribing(
+          '载入编辑草稿：跟着偏好重建会冲掉正在输入的内容',
+          () => appModel.prefsRepo.discoveryAudiobookshelfServers,
+        ))
           _AbsDraft.fromConfig(config),
       ];
     }
@@ -145,44 +147,45 @@ class _AudiobookshelfServerSettingsSectionState
         if (!_expanded.remove(draft.id)) _expanded.add(draft.id);
       }),
       panel: <Widget>[
-        FushiSwitchListTile(
-          key: ValueKey<String>('abs-server-$index-enabled'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.discovery_audiobookshelf_server_enabled),
-          value: draft.enabled,
-          onChanged: (bool value) =>
-              _update(index, draft.copyWith(enabled: value)),
-        ),
-        SettingsFormField(
-          key: ValueKey<String>('abs-server-$index-name'),
-          label: t.discovery_audiobookshelf_name_label,
-          initialValue: draft.name,
-          hintText: t.discovery_audiobookshelf_name_hint,
-          onChanged: (String value) =>
-              _update(index, draft.copyWith(name: value)),
-        ),
-        SettingsFormField(
-          key: ValueKey<String>('abs-server-$index-url'),
-          label: t.discovery_audiobookshelf_url_label,
-          initialValue: draft.url,
-          helperText: t.discovery_audiobookshelf_url_hint,
-          keyboardType: TextInputType.url,
-          errorText: draft.urlError,
-          // 换了服务器地址，旧令牌属于另一台服务器：一律退出登录，免得把它
-          // 发给新地址。
-          onChanged: (String value) =>
-              _update(index, draft.copyWith(url: value).signedOut()),
-        ),
-        FushiSwitchListTile(
-          key: ValueKey<String>('abs-server-$index-allow-http'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.discovery_audiobookshelf_http_allow),
-          subtitle: Text(t.discovery_audiobookshelf_http_allow_hint),
-          value: draft.allowInsecureHttp,
-          onChanged: (bool value) =>
-              _update(index, draft.copyWith(allowInsecureHttp: value)),
+        SettingsGroupRows.fields(
+          leadingDivider: true,
+          fields: <Widget>[
+            AdaptiveSettingsSwitchRow(
+              key: ValueKey<String>('abs-server-$index-enabled'),
+              title: t.discovery_audiobookshelf_server_enabled,
+              value: draft.enabled,
+              onChanged: (bool value) =>
+                  _update(index, draft.copyWith(enabled: value)),
+            ),
+            SettingsFormField(
+              key: ValueKey<String>('abs-server-$index-name'),
+              label: t.discovery_audiobookshelf_name_label,
+              initialValue: draft.name,
+              hintText: t.discovery_audiobookshelf_name_hint,
+              onChanged: (String value) =>
+                  _update(index, draft.copyWith(name: value)),
+            ),
+            SettingsFormField(
+              key: ValueKey<String>('abs-server-$index-url'),
+              label: t.discovery_audiobookshelf_url_label,
+              initialValue: draft.url,
+              helperText: t.discovery_audiobookshelf_url_hint,
+              keyboardType: TextInputType.url,
+              errorText: draft.urlError,
+              // 换了服务器地址，旧令牌属于另一台服务器：一律退出登录，免得把它
+              // 发给新地址。
+              onChanged: (String value) =>
+                  _update(index, draft.copyWith(url: value).signedOut()),
+            ),
+            AdaptiveSettingsSwitchRow(
+              key: ValueKey<String>('abs-server-$index-allow-http'),
+              title: t.discovery_audiobookshelf_http_allow,
+              subtitle: t.discovery_audiobookshelf_http_allow_hint,
+              value: draft.allowInsecureHttp,
+              onChanged: (bool value) =>
+                  _update(index, draft.copyWith(allowInsecureHttp: value)),
+            ),
+          ],
         ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -198,7 +201,9 @@ class _AudiobookshelfServerSettingsSectionState
         ),
         // 已登录时不显示凭据输入框：密码 / API key 只在换令牌那一下有用，
         // 登录成功后从树里拿掉，输入框里的明文也就跟着消失。
-        if (!signedIn) ..._credentialFields(index, draft),
+        if (!signedIn)
+          SettingsGroupRows.fields(fields: _credentialFields(index, draft)),
+        if (!signedIn) const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 4,

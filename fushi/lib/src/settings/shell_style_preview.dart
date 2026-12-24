@@ -23,6 +23,9 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
@@ -1210,7 +1213,8 @@ const double kShellChoiceTileGap = 8;
 
 /// 一张紧凑选择块：迷你示意 + 下方短标签，设置页的外壳样式行用（放在行尾，
 /// 不再整行铺大卡）。整块是 [FushiCard]：Tab / 方向键 / 手柄可达，Enter / A
-/// 选中；悬停抬升（[FushiHoverLift]），按下回弹（FushiCard 自带）。
+/// 选中；悬停抬升（[FushiHoverLift]），按下回弹（FushiCard 自带）。Apple 下不铺卡底，
+/// 选中只给示意图一圈强调色描边（iPhone「设置 › 显示与亮度」）。
 class ShellChoiceTile extends StatelessWidget {
   const ShellChoiceTile({
     required this.label,
@@ -1230,7 +1234,71 @@ class ShellChoiceTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildCard, apple: _buildApple);
+
+  Widget _buildApple(BuildContext context) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    final double radius = SettingsKitStyle.of(context).cardRadius * 0.6;
+    final String? hintText = hint;
+    return SizedBox(
+      width: kShellChoiceTileWidth,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        inMutuallyExclusiveGroup: true,
+        label: hintText == null ? label : '$label, $hintText',
+        onTap: onTap,
+        excludeSemantics: true,
+        child: FushiAppleRow(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(radius + 4),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                AnimatedContainer(
+                  duration: fushiMotionDuration(context, FushiMotion.short),
+                  curve: FushiMotion.standard,
+                  height: kShellChoiceTilePreviewHeight,
+                  // 描边宽度恒定、只换颜色，选中时示意图不跳动。
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(
+                      color: selected ? apple.accent : Colors.transparent,
+                      width: 2,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      math.max(0, radius - 4),
+                    ),
+                    child: preview,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: context.fushiType.labelMedium.copyWith(
+                    fontWeight: FontWeight.w400,
+                    color: apple.label,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     final SettingsKitStyle style = SettingsKitStyle.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;

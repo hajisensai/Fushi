@@ -6,11 +6,12 @@ import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassContainer, GlassDialog;
 import 'package:material_ui/material_ui.dart';
 
 /// 横屏手机（Xiaomi 2311DRK48C 横放，反馈设备 407x904 转 90°）。
@@ -115,8 +116,13 @@ void main() {
     });
   });
 
-  group('MD3 AlertDialog (FushiAlertDialog)', () {
-    final Finder surface = _dialogSurface;
+  group('FushiAlertDialog', () {
+    // 带表单 / 富内容的对话框走 [FushiAppleDialogPanel]；纯文字 alert 是定宽 320。
+    final Finder surface = find.byType(FushiAppleDialogPanel);
+    const Widget content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[Text(_longText)],
+    );
 
     testWidgets('landscape phone: long content widens past 560', (
       WidgetTester tester,
@@ -124,29 +130,23 @@ void main() {
       final Size landscape = await _dialogSize(
         tester,
         screen: _phoneLandscape,
-        dialog: const FushiAlertDialog(
-          title: Text('T'),
-          content: Text(_longText),
-        ),
+        dialog: const FushiAlertDialog(title: Text('T'), content: content),
         surface: surface,
       );
       expect(landscape.width, greaterThan(560));
       expect(landscape.width, lessThanOrEqualTo(720));
     });
 
-    testWidgets('desktop: still capped at the MD3 560 spec', (
+    testWidgets('desktop: capped at the sheet width', (
       WidgetTester tester,
     ) async {
       final Size desktop = await _dialogSize(
         tester,
         screen: const Size(1600, 900),
-        dialog: const FushiAlertDialog(
-          title: Text('T'),
-          content: Text(_longText),
-        ),
+        dialog: const FushiAlertDialog(title: Text('T'), content: content),
         surface: surface,
       );
-      expect(desktop.width, 560);
+      expect(desktop.width, 520);
     });
 
     testWidgets('landscape phone: vertical inset shrinks to 8', (
@@ -223,9 +223,16 @@ void main() {
             TextButton(onPressed: () {}, child: const Text('OK')),
           ],
         ),
-        surface: find.byType(FushiAppleDialogPanel),
+        // 纯文字 alert 是库的 GlassDialog，面板是它里面的玻璃容器。
+        surface: find
+            .descendant(
+              of: find.byType(GlassDialog),
+              matching: find.byType(GlassContainer),
+            )
+            .first,
       );
-      expect(size.width, lessThanOrEqualTo(300));
+      // 库 iOS 26 / 27 alert 的定宽，横屏不跟着变宽。
+      expect(size.width, 320);
     });
   });
 
@@ -242,12 +249,7 @@ void main() {
         builder: (_) => const SizedBox(width: 2000, height: 2000),
       );
       await tester.pumpAndSettle();
-      final Finder panel = find
-          .descendant(
-            of: find.byType(FushiM3eFloatingSheet),
-            matching: find.byType(Material),
-          )
-          .first;
+      final Finder panel = find.byType(GlassContainer).first;
       final Size size = tester.getSize(panel);
       expect(size.width, 720);
       expect(size.height, _phoneLandscape.height - 16);

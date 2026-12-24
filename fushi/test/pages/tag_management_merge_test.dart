@@ -1,6 +1,5 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/tag_management_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// 标签管理「合并到…」：源标签在五种宿主下的映射全部改挂到目标标签，源标签删除；
@@ -11,7 +10,7 @@ void main() {
   setUp(() => db = FushiDatabase.forTesting(NativeDatabase.memory()));
   tearDown(() => db.close());
 
-  test('mergeTagInto 把源标签的书 / 字幕书 / 视频 / 游戏 / 合集映射搬到目标并删除源', () async {
+  test('mergeTag 把源标签的书 / 字幕书 / 视频 / 游戏 / 合集映射搬到目标并删除源', () async {
     final int source = await db.createTag('源', 0xFFEF5350);
     final int target = await db.createTag('目标', 0xFF42A5F5);
     final int cid = await db.createMediaCollection('合集');
@@ -24,7 +23,7 @@ void main() {
     await db.addTagToBook('b2', source);
     await db.addTagToBook('b2', target);
 
-    await mergeTagInto(db, sourceId: source, targetId: target);
+    await db.mergeTag(sourceId: source, targetId: target);
 
     final List<BookTagRow> all = await db.getAllTags();
     expect(all.map((BookTagRow t) => t.id), <int>[target]);

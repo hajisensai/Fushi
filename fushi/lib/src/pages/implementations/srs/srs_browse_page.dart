@@ -74,6 +74,8 @@ import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/decoded_pref.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -178,7 +180,11 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
   SrsBrowseMode _mode = SrsBrowseMode.cards;
   SrsBrowseSort _sort = const SrsBrowseSort();
   _SrsBrowseLayout _layout = _SrsBrowseLayout.list;
-  List<SrsBrowseTableColumn> _columns = kSrsBrowseDefaultColumns;
+  List<SrsBrowseTableColumn> get _columns => _columnsPref.of(
+    ref.read(preferencesRepositoryProvider).srsBrowseTableColumns,
+  );
+  final DecodedPref<List<SrsBrowseTableColumn>> _columnsPref =
+      DecodedPref<List<SrsBrowseTableColumn>>(decodeSrsBrowseColumns);
   SrsBrowseTableGroup _group = SrsBrowseTableGroup.none;
   SrsBrowseInspectorTab _inspectorTab = SrsBrowseInspectorTab.preview;
 
@@ -220,8 +226,12 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
   void initState() {
     super.initState();
     _savedViews = decodeSrsBrowseSavedViews(_readSavedViewsPref());
-    _columns = decodeSrsBrowseColumns(
-      ref.read(preferencesRepositoryProvider).srsBrowseTableColumns,
+    listenTo(
+      PrefKeysListenable(
+        ref.read(preferencesRepositoryProvider).core,
+        const <String>{'srs_browse_table_columns'},
+      ),
+      _onColumnsPrefChanged,
     );
     // 组字结束时常常只有 composing 区间变、文本不变（日文输入法回车确认），TextField 的 onChanged 不报；
     // 草稿的提交值只能跟着控制器的整份 value 走。
@@ -756,12 +766,13 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
           () => showSrsBrowseColumnsSheet(context, current: _columns),
         );
     if (picked == null || picked.isEmpty || !mounted) return;
-    setState(
-      () => _columns = decodeSrsBrowseColumns(encodeSrsBrowseColumns(picked)),
-    );
     await ref
         .read(preferencesRepositoryProvider)
-        .setSrsBrowseTableColumns(encodeSrsBrowseColumns(_columns));
+        .setSrsBrowseTableColumns(encodeSrsBrowseColumns(picked));
+  }
+
+  void _onColumnsPrefChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _pickGroup() async {

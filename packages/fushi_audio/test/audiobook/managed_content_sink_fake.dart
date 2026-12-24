@@ -7,6 +7,18 @@ final class RecordingContentSink implements ManagedContentSink {
 
   @override
   Future<void> contentChanged(String path) async => changed.add(path);
+
+  /// 删旧文件之前要求落盘的次数。
+  int flushes = 0;
+
+  @override
+  Future<void> flushCommitsToDisk() async {
+    flushes++;
+    onFlush?.call();
+  }
+
+  /// 落盘那一刻的回调（看磁盘状态，或抛错模拟落不了盘）。
+  void Function()? onFlush;
 }
 
 /// 不关心上报内容的测试共用的一个。

@@ -14,6 +14,7 @@ export 'src/database/database.dart';
 export 'src/database/stat_calendar.dart';
 export 'src/database/database_background_work.dart';
 export 'src/database/database_host_context.dart';
+export 'src/database/database_sql_keys.dart' show TextKeySet;
 export 'src/database/galgame_cover_origin.dart';
 export 'src/database/managed_file_ledger.dart';
 export 'src/database/stored_path_inventory.dart';
@@ -78,6 +79,11 @@ export 'src/database/session_write_verdict.dart';
 export 'src/database/sync_stamp.dart';
 export 'src/database/epub_book_meta.dart';
 export 'src/database/media_image_kind.dart';
+export 'src/database/mined_glossary_store.dart'
+    show joinMinedGlossary, splitMinedGlossary, SplitMinedGlossary;
+export 'src/database/mined_glossary_tables.dart'
+    show MinedGlossaries, MinedGlossaryStyleRefs, MinedGlossaryStyles;
+export 'src/database/partial_index_keys.dart';
 export 'src/database/media_kind.dart';
 export 'src/database/media_kind_mappings.dart';
 export 'src/database/media_link_kind.dart';

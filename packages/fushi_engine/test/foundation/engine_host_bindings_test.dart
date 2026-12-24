@@ -40,6 +40,7 @@ EngineHostBindings _bindings({EngineLogSink? log, String? ffmpeg}) =>
       ocrSessionFactory: const HostNotApplicable('test'),
       ocrIsolateBootstrap: const HostNotApplicable('test'),
       platformSystemProxyReader: const HostNotApplicable('test'),
+      mangaAudioVolumeGate: const HostNotApplicable('test'),
     );
 
 void main() {
@@ -143,6 +144,7 @@ void main() {
       'aacsHttpClientFactory',
       'debugTsDemuxSessionFactory',
       'debugAggregateSnapshotWorkHook',
+      'debugVideoMetadataEntriesHook',
       'srsDebugReadObserver',
       'libraryMediaRelayClientForTesting',
     };

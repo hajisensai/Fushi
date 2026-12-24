@@ -228,25 +228,38 @@ Future<int> applyBookFinishMarkManifest(
   final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   final CollectionBookIdentityIndex identities =
       await CollectionBookIdentityIndex.load(db, withGames: false);
-  final Set<String> bookKeys = <String>{
-    for (final EpubBookRow b in await db.getAllEpubBooks()) b.bookKey,
+  final Map<String, int> storedStamps = <String, int>{
+    for (final EpubBookRow b in await db.getAllEpubBooks())
+      b.bookKey: b.completedStampAt,
   };
-  int changed = 0;
+  // 已经一致的标记（稳态下是全部）对着刚读的一份就筛掉，不逐本开事务；剩下的一次提交，
+  // 落地裁决仍由 [FushiDatabase.landEpubBookCompleted] 对着库里现值再做一遍。
+  final List<({String bookKey, BookFinishMarkEntry mark})> pending =
+      <({String bookKey, BookFinishMarkEntry mark})>[];
   for (final BookFinishMarkEntry e in remote.marks) {
-    final String? bookKey =
-        identities.localBookKey(e.key) ??
-        (bookKeys.contains(e.key) ? e.key : null);
-    if (bookKey == null) continue;
-    if (await db.landEpubBookCompleted(
-      bookKey,
-      completedAtMs: e.completedAtMs,
-      stampAt: e.markedAtMs,
-      nowMs: now,
-    )) {
-      changed++;
+    final String bookKey = identities.localBookKey(e.key) ?? e.key;
+    final int? stored = storedStamps[bookKey];
+    if (stored == null ||
+        syncStampToLand(e.markedAtMs, stored, nowMs: now) == null) {
+      continue;
     }
+    pending.add((bookKey: bookKey, mark: e));
   }
-  return changed;
+  if (pending.isEmpty) return 0;
+  return db.transaction(() async {
+    int changed = 0;
+    for (final ({String bookKey, BookFinishMarkEntry mark}) p in pending) {
+      if (await db.landEpubBookCompleted(
+        p.bookKey,
+        completedAtMs: p.mark.completedAtMs,
+        stampAt: p.mark.markedAtMs,
+        nowMs: now,
+      )) {
+        changed++;
+      }
+    }
+    return changed;
+  });
 }
 
 /// [remote] 是否已包含 [local] 的全部**能落地的**标记知识：本机每一条，对端要么库里没有这本

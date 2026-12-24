@@ -164,32 +164,36 @@ const Set<String> _castKinds = <String>{'actor', 'voice_actor'};
 /// Cached credit kinds shown as staff.
 const Set<String> _staffKinds = <String>{'director', 'writer'};
 
-/// Cast and staff of the work [workId] from the cached credits (each person
-/// read once). No network.
+/// Cast and staff of the work [workId] from the cached credits (people
+/// and characters read in one batch each). No network.
 Future<({List<VideoCompanionCredit> cast, List<VideoCompanionCredit> staff})>
 _loadVideoCompanionCredits(FushiDatabase db, int workId) async {
   final List<VideoCompanionCredit> cast = <VideoCompanionCredit>[];
   final List<VideoCompanionCredit> staff = <VideoCompanionCredit>[];
-  final Map<String, String?> names = <String, String?>{};
-  for (final VideoMetadataCreditRow c in await db.getVideoMetadataCredits(
-    workId: workId,
-  )) {
+  final List<VideoMetadataCreditRow> credits = <VideoMetadataCreditRow>[
+    for (final VideoMetadataCreditRow c in await db.getVideoMetadataCredits(
+      workId: workId,
+    ))
+      if (_castKinds.contains(c.creditKind) ||
+          _staffKinds.contains(c.creditKind))
+        c,
+  ];
+  final Map<String, VideoMetadataPersonRow> people = await db
+      .getVideoMetadataPeopleByKeys(<String>{
+        for (final VideoMetadataCreditRow c in credits) c.personKey,
+      });
+  final Map<String, VideoMetadataCharacterRow> characters = await db
+      .getVideoMetadataCharactersByKeys(<String>{
+        for (final VideoMetadataCreditRow c in credits) ?c.characterKey,
+      });
+  for (final VideoMetadataCreditRow c in credits) {
     final bool isCast = _castKinds.contains(c.creditKind);
-    if (!isCast && !_staffKinds.contains(c.creditKind)) continue;
     if (isCast && cast.length >= VideoCompanionKeys.maxCast) continue;
     if (!isCast && staff.length >= VideoCompanionKeys.maxStaff) continue;
-    if (!names.containsKey(c.personKey)) {
-      names[c.personKey] = _infoText(
-        (await db.getVideoMetadataPerson(c.personKey))?.name,
-      );
-    }
-    final String? name = names[c.personKey];
+    final String? name = _infoText(people[c.personKey]?.name);
     if (name == null) continue;
     if (isCast) {
-      final String? characterKey = c.characterKey;
-      final String? character = characterKey == null
-          ? null
-          : _infoText((await db.getVideoMetadataCharacter(characterKey))?.name);
+      final String? character = _infoText(characters[c.characterKey]?.name);
       cast.add(
         VideoCompanionCredit(
           name: name,

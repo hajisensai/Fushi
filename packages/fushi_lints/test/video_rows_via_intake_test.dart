@@ -19,6 +19,16 @@ Future<void> f(FushiDatabase db) => db.upsertVideoBook(1);
           t.lintAt(src, 'upsertVideoBook'),
         ]);
       },
+      'batchUpsertCall_reported': (VideoRowsInAppTest t) async {
+        const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) => db.upsertVideoBooks(1);
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'upsertVideoBooks'),
+        ]);
+      },
       'tearOff_and_prefix_reported': (VideoRowsInAppTest t) async {
         const String src = '''
 import 'package:fushi_core/fushi_core.dart' as core;
@@ -370,6 +380,7 @@ class FushiDatabase extends GeneratedDatabase {
   final $VideoBooksTable videoBooks = $VideoBooksTable();
   final $VideoMarksTable videoMarks = $VideoMarksTable();
   Future<void> upsertVideoBook(Object row) async {}
+  Future<void> upsertVideoBooks(Object rows) async {}
   Future<void> updateVideoBookTitle(String title) async {}
 }
 ''';

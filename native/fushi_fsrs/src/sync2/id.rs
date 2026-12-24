@@ -53,38 +53,39 @@ impl Id {
 
     /// 解析 UUID 文本（带或不带连字符，大小写都认）。
     pub fn parse(s: &str) -> Option<Id> {
-        let bytes = s.as_bytes();
-        let hex: Vec<u8> = match bytes.len() {
-            36 => {
-                if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
-                    return None;
-                }
-                bytes.iter().copied().filter(|&c| c != b'-').collect()
-            }
-            32 => bytes.to_vec(),
+        let b = s.as_bytes();
+        let dashed = match b.len() {
+            36 if b[8] == b'-' && b[13] == b'-' && b[18] == b'-' && b[23] == b'-' => true,
+            32 => false,
             _ => return None,
         };
-        if hex.len() != 32 {
-            return None;
-        }
         let mut out = [0u8; 16];
-        for i in 0..16 {
-            out[i] = (nibble(hex[2 * i])? << 4) | nibble(hex[2 * i + 1])?;
+        let mut at = 0;
+        for (i, o) in out.iter_mut().enumerate() {
+            if dashed && matches!(i, 4 | 6 | 8 | 10) {
+                at += 1;
+            }
+            *o = (nibble(b[at])? << 4) | nibble(b[at + 1])?;
+            at += 2;
         }
         Some(Id(out))
     }
 
     /// 规范文本：小写、带连字符（与 Dart `_formatUuid` 相同）。
     pub fn text(&self) -> String {
-        let mut s = String::with_capacity(36);
+        let mut out = [b'-'; 36];
+        let mut at = 0;
         for (i, b) in self.0.iter().enumerate() {
-            if i == 4 || i == 6 || i == 8 || i == 10 {
-                s.push('-');
+            if matches!(i, 4 | 6 | 8 | 10) {
+                at += 1;
             }
-            s.push(HEX[(b >> 4) as usize] as char);
-            s.push(HEX[(b & 0xf) as usize] as char);
+            out[at] = HEX[(b >> 4) as usize];
+            out[at + 1] = HEX[(b & 0xf) as usize];
+            at += 2;
         }
-        s
+        std::str::from_utf8(&out)
+            .expect("hex digits and dashes")
+            .to_owned()
     }
 
     pub fn write(&self, w: &mut Writer) {

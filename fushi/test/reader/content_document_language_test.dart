@@ -72,7 +72,8 @@ void main() {
 
     test('内容语言未知：不猜', () {
       final String html = serve('<html><body><p>a</p></body></html>', null);
-      expect(html, contains('<html><body>'));
+      expect(html, contains('<html>'));
+      expect(html, isNot(contains('lang=')));
     });
   });
 

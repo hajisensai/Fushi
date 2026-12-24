@@ -8,6 +8,8 @@ import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../../helpers/reader_engine_sources.dart';
+
 MokuroImage _pageWithTwoBlocks() {
   return const MokuroImage(
     url: 'p001.jpg',
@@ -294,7 +296,7 @@ void main() {
     });
 
     test('选区 payload 读取整句、方向、精确页，并以整组边界作为弹窗锚点', () {
-      final String scripts = ReaderSelectionScripts.source();
+      final String scripts = readerEngineFile('selection');
       expect(scripts.contains("closest('[data-manga-sentence]')"), isTrue);
       expect(scripts.contains("getAttribute('data-ocr-orientation')"), isTrue);
       expect(

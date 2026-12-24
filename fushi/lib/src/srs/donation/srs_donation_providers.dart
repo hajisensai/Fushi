@@ -364,8 +364,11 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
 /// 1000 次 / 14 天）、「旧格式提示」的门（[srsDonationReformatGateOpen]）或「新增词与查词数据」提示的门
 /// （[srsDonationContentGateOpen]）开了才去问服务端
 /// [srsDonationStatusProvider]；服务端状态没到或失败也不出横幅（不知道捐没捐过就不打扰）。
-final Provider<SrsDonationPromptKind?> srsDonationPromptProvider =
-    Provider<SrsDonationPromptKind?>((Ref ref) {
+///
+/// autoDispose：没人看时必须整个撤掉——留着的派生 provider 在 Riverpod 里仍算上游的听众，
+/// 每次写库都会让 [srsHomeStatsProvider] 继续重算统计。
+final AutoDisposeProvider<SrsDonationPromptKind?> srsDonationPromptProvider =
+    Provider.autoDispose<SrsDonationPromptKind?>((Ref ref) {
       if (!srsDonationAvailable) return null;
       final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).valueOrNull;
       if (stats == null) return null;

@@ -1427,6 +1427,8 @@ class MediaTrackingService {
     sites = await _loadProviderStatusesWithQueue();
     final List<MediaTrackingActivityRow> activity = await _repository
         .listActivity();
+    final ({Set<int> all, Set<int> mediaServer}) inert = await _repository
+        .inertMappingIds();
     return MediaTrackingHomeSnapshot(
       sites: sites.statuses,
       queued: sites.queued,
@@ -1446,9 +1448,8 @@ class MediaTrackingService {
           )
           .toList(growable: false),
       unlinked: await _linkableUnlinked(),
-      inertMappingIds: await _repository.inertMappingIds(),
-      mediaServerInertMappingIds: await _repository
-          .mediaServerLibraryMappingIds(),
+      inertMappingIds: inert.all,
+      mediaServerInertMappingIds: inert.mediaServer,
       formatStaleMappingIds: <int>{
         for (final MediaTrackingMappingRow row
             in await _repository.formatStaleBookMappings())

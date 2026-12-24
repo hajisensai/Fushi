@@ -1,4 +1,5 @@
 import 'package:fushi_compute/fushi_compute.dart' show ChapterTextMap;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
@@ -34,6 +35,8 @@ import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 /// 文本节点序列建，逐节点断词，跳过 ruby 注释）——与 `nodeStartOffsets` /
 /// `getNormalizedOffset` 同一口径，不再另走一遍 DOM 自己数。章节纯文本长度、缓存的学习
 /// 字数是别的口径（ruby 附近、跨节点的拉丁词尤其不同），不能拿来校验。
+///
+/// 要扫一整章 DOM：开书路径经 [validateReaderSourceLocatorOffUi]。
 void validateReaderSourceLocator(EpubBook book, CardSourceLink link) {
   final int? chapter = link.chapterIndex;
   if (link.kind != CardSourceKind.book ||
@@ -58,4 +61,16 @@ void validateReaderSourceLocator(EpubBook book, CardSourceLink link) {
       length > total - start) {
     throw const FormatException('Source character range no longer exists');
   }
+}
+
+/// [validateReaderSourceLocator] 放进后台 isolate（章节正文也在那边读）。
+Future<void> validateReaderSourceLocatorOffUi(
+  EpubBook book,
+  CardSourceLink link,
+) {
+  final EpubBook light = EpubBook(title: book.title, chapters: book.chapters);
+  return runIsolateWithRoots(
+    () => validateReaderSourceLocator(light, link),
+    debugName: 'reader-source-locator',
+  );
 }

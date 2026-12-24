@@ -247,67 +247,71 @@ class _AnkiVideoTemplatePageState extends State<AnkiVideoTemplatePage> {
               ],
               if (available) ...<Widget>[
                 const SizedBox(height: 24),
-                FushiDropdownButtonFormField<String>(
-                  key: ValueKey<String>('field-$_field'),
-                  initialValue: _field,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: t.anki_video_template_field,
-                  ),
-                  items: definition.fields
-                      .map(
-                        (String field) => DropdownMenuItem<String>(
-                          value: field,
-                          enabled: _eligible(field),
-                          child: Text(field),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: _busy
-                      ? null
-                      : (String? value) => setState(() {
-                          _field = value;
-                          _preview = null;
-                        }),
-                ),
-                const SizedBox(height: 16),
-                FushiDropdownButtonFormField<AnkiVideoPlacement>(
-                  key: ValueKey<AnkiVideoPlacement>(_placement),
-                  initialValue: _placement,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: t.anki_video_template_placement,
-                  ),
-                  items: <DropdownMenuItem<AnkiVideoPlacement>>[
-                    DropdownMenuItem(
-                      value: AnkiVideoPlacement.picture,
-                      child: Text(t.anki_video_template_picture),
+                SettingsFieldGroup(
+                  bottomSpacing: 0,
+                  fields: <Widget>[
+                    FushiDropdownButtonFormField<String>(
+                      key: ValueKey<String>('field-$_field'),
+                      initialValue: _field,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: t.anki_video_template_field,
+                      ),
+                      items: definition.fields
+                          .map(
+                            (String field) => DropdownMenuItem<String>(
+                              value: field,
+                              enabled: _eligible(field),
+                              child: Text(field),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _busy
+                          ? null
+                          : (String? value) => setState(() {
+                              _field = value;
+                              _preview = null;
+                            }),
                     ),
-                    DropdownMenuItem(
-                      value: AnkiVideoPlacement.bottom,
-                      child: Text(t.anki_video_template_bottom),
+                    FushiDropdownButtonFormField<AnkiVideoPlacement>(
+                      key: ValueKey<AnkiVideoPlacement>(_placement),
+                      initialValue: _placement,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: t.anki_video_template_placement,
+                        helperText: t.anki_video_template_placement_hint,
+                        helperMaxLines: 6,
+                      ),
+                      items: <DropdownMenuItem<AnkiVideoPlacement>>[
+                        DropdownMenuItem(
+                          value: AnkiVideoPlacement.picture,
+                          child: Text(t.anki_video_template_picture),
+                        ),
+                        DropdownMenuItem(
+                          value: AnkiVideoPlacement.bottom,
+                          child: Text(t.anki_video_template_bottom),
+                        ),
+                      ],
+                      onChanged: _busy
+                          ? null
+                          : (AnkiVideoPlacement? value) => setState(() {
+                              _placement = value!;
+                              _preview = null;
+                            }),
+                    ),
+                    AdaptiveSettingsSwitchRow(
+                      title: t.anki_video_template_autoplay,
+                      value: _autoplay,
+                      onChanged: _busy
+                          ? null
+                          : (bool value) => setState(() {
+                              _autoplay = value;
+                              _preview = null;
+                            }),
                     ),
                   ],
-                  onChanged: _busy
-                      ? null
-                      : (AnkiVideoPlacement? value) => setState(() {
-                          _placement = value!;
-                          _preview = null;
-                        }),
                 ),
-                const SizedBox(height: 8),
-                Text(t.anki_video_template_placement_hint),
-                AdaptiveSettingsSwitchRow(
-                  horizontalPadding: 0,
-                  title: t.anki_video_template_autoplay,
-                  value: _autoplay,
-                  onChanged: _busy
-                      ? null
-                      : (bool value) => setState(() {
-                          _autoplay = value;
-                          _preview = null;
-                        }),
-                ),
+                const SizedBox(height: 12),
                 if (!hasAudio)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),

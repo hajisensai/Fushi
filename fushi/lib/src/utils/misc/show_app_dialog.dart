@@ -6,9 +6,10 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
 
-/// 全应用唯一的对话框入口。玻璃设计系统下对话框本体由主题染成半透明，
-/// 背后整屏模糊由 [FushiGlassDialogBackdrop] 在这里统一套上——新代码不要再
-/// 裸调 `showDialog`，否则对话框背后不模糊、半透明底直接压在内容上。
+/// 全应用唯一的对话框入口，新代码不要再裸调 `showDialog`。Apple 设计系统下
+/// 对话框是库的玻璃面板，自己采样背后内容；M3E 开了玻璃材质时对话框本体由主题
+/// 染成半透明，背后整屏模糊由 [FushiGlassDialogBackdrop] 在这里统一套上（裸调
+/// 会让半透明底直接压在内容上）。
 ///
 /// Material 设计系统（M3 Expressive）下推 [FushiDialogRoute]：弹簧缩放 + 淡入
 /// 进场、快速缩回淡出，遮罩统一 scrim@32%（[fushiModalScrimColor]）；焦点在

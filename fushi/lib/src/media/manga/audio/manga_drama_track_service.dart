@@ -258,6 +258,9 @@ class MangaDramaTrackService {
     required TtsRenderCancelToken cancel,
     MangaDramaProgress? onProgress,
   }) => mangaAudioWriteGate.run(volume.bookKey, () async {
+    // 页面打开时读的那一份可能已经是旧页表（开着页面时来源里的卷更新了）：任务占住这一卷
+    // 之后按现在的页表重读，这之后换页会一直等它跑完。
+    final MangaDramaVolume current = await loadVolume(volume.bookKey) ?? volume;
     final FfmpegBackend ffmpeg = resolveFfmpegBackend();
     final FfmpegRunResult probe = await ffmpeg.runQuery(const <String>[
       '-hide_banner',
@@ -266,11 +269,11 @@ class MangaDramaTrackService {
     if (!probe.isSuccess) throw const MangaDramaFfmpegMissing();
     final File manifestFile = mangaDramaManifestFile(appModel, volume.bookKey);
     return runMangaDramaTrack(
-      units: volume.units,
-      pageCount: volume.pageCount,
-      ocrSignature: volume.ocrSignature,
+      units: current.units,
+      pageCount: current.pageCount,
+      ocrSignature: current.ocrSignature,
       audioPaths: audioPaths,
-      transcribe: appMangaDramaTranscriber(language: volume.language),
+      transcribe: appMangaDramaTranscriber(language: current.language),
       cutter: AppMangaDramaCutter(ffmpeg: ffmpeg),
       manifestFile: manifestFile,
       cancel: cancel,

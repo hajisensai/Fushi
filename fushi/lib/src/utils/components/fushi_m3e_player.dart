@@ -14,7 +14,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show FushiJumpProgressMarks;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -1326,8 +1325,8 @@ class FushiTransportGroup extends StatelessWidget {
 
   /// Apple Music / iOS 27「正在播放」式传输控件：SF 实心字形（backward.fill /
   /// play.fill / forward.fill）直接上屏，没有 tonal 圆底、没有 M3E 按钮组的挤压
-  /// 变宽；±10 秒是同色的细字形。播放键是更大的实心字形（不画底圈），按下整体
-  /// 缩放（[FushiPressScale]），播放 / 暂停字形交叉缩放切换。命中区 ≥ 44。
+  /// 变宽；±10 秒是同色的细字形。播放键是更大的实心字形
+  /// （[FushiApplePlayPauseButton]，不画底圈）。命中区 ≥ 44。
   Widget _buildApple(BuildContext context, ValueChanged<int>? seekBy) {
     final Color fg = appleColorsOf(context).label;
     final double sideExtent = math.max(44, playSize * 0.8);
@@ -1354,10 +1353,12 @@ class FushiTransportGroup extends StatelessWidget {
           ),
           icon: FushiIcon(FushiIcons.filled(FushiIcons.skipPrevious)),
         ),
-        _AppleTransportPlayButton(
+        FushiApplePlayPauseButton(
+          key: const ValueKey<String>('fushi-transport-play-pause'),
           isPlaying: isPlaying,
-          size: playSize,
-          color: fg,
+          tooltip: isPlaying ? t.pause : t.play,
+          glyphSize: playSize * 0.62,
+          extent: playSize,
           onPressed: onPlayPause,
         ),
         FushiIconButtonControl(
@@ -1471,53 +1472,6 @@ class _RelativeSeekButton extends StatelessWidget {
   }
 }
 
-/// [FushiTransportGroup] 的 Apple 播放键：无底圈的大号实心字形，按下缩放，
-/// 播放 / 暂停字形交叉缩放切换（时长走 [fushiMotionDuration]，减弱动态效果 /
-/// 墨水屏时瞬时）。
-class _AppleTransportPlayButton extends StatelessWidget {
-  const _AppleTransportPlayButton({
-    required this.isPlaying,
-    required this.size,
-    required this.color,
-    required this.onPressed,
-  });
-
-  final bool isPlaying;
-  final double size;
-  final Color color;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return FushiPressScale(
-      child: FushiIconButtonControl(
-        key: const ValueKey<String>('fushi-transport-play-pause'),
-        tooltip: isPlaying ? t.pause : t.play,
-        onPressed: onPressed,
-        iconSize: size * 0.62,
-        color: color,
-        constraints: BoxConstraints.tightFor(width: size, height: size),
-        icon: AnimatedSwitcher(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          switchInCurve: FushiMotion.standard,
-          switchOutCurve: FushiMotion.exit,
-          transitionBuilder: (Widget child, Animation<double> animation) =>
-              ScaleTransition(
-                scale: animation,
-                child: FadeTransition(opacity: animation, child: child),
-              ),
-          child: FushiIcon(
-            FushiIcons.filled(isPlaying ? FushiIcons.pause : FushiIcons.play),
-            key: ValueKey<bool>(isPlaying),
-            size: size * 0.62,
-            color: color,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 // 主播放键外形（MD3 唯一定义）
 // ---------------------------------------------------------------------------
@@ -1576,9 +1530,8 @@ double fushiPlayButtonRotation(double t) =>
     t * kFushiPlayButtonPlayingTurns * 2 * math.pi;
 
 /// 大号 Expressive 播放键。MD3：[fushiPlayButtonPolygon] 12 瓣饼干实色主色填充，
-/// 播放态按 default spatial 弹簧转半瓣（[fushiPlayButtonRotation]）。按下整体缩 6%
-/// （fast spatial）。图标交叉缩放 + 轻旋转切换。外形是显式 shape，所以
-/// FushiFilledButton 自己的按压变形让位。
+/// 播放态按 default spatial 弹簧转半瓣（[fushiPlayButtonRotation]）。按下整体
+/// 鼓起再弹回（[FushiFilledButton] 自带）。图标交叉缩放 + 轻旋转切换。外形是显式 shape。
 ///
 /// Apple（用户 2026-11-24 拍板）：与 Apple Music 一致的裸字形——无底、无着色，
 /// label 色实心 play / pause 字形，按下缩小 + 身后半透明圆高亮
@@ -1608,7 +1561,6 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     initial: widget.isPlaying ? 1 : 0,
     spring: fushiExpressiveDefaultSpatial,
   );
-  late final FushiSpring _press = FushiSpring(vsync: this);
 
   @override
   void didUpdateWidget(covariant FushiExpressivePlayButton oldWidget) {
@@ -1624,13 +1576,7 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
   @override
   void dispose() {
     _shape.dispose();
-    _press.dispose();
     super.dispose();
-  }
-
-  void _setPressed(bool pressed) {
-    if (!fushiMotionEnabled(context)) return;
-    _press.animateTo(pressed ? 1 : 0, animate: true);
   }
 
   @override
@@ -1665,45 +1611,34 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     );
     return FushiTooltip(
       message: widget.isPlaying ? t.pause : t.play,
-      child: Listener(
-        onPointerDown: (_) => _setPressed(true),
-        onPointerUp: (_) => _setPressed(false),
-        onPointerCancel: (_) => _setPressed(false),
-        child: AnimatedBuilder(
-          animation: Listenable.merge(<Listenable>[
-            _shape.animation,
-            _press.animation,
-          ]),
-          builder: (BuildContext context, Widget? child) {
-            final double pill = _shape.value;
-            final double angle = fushiPlayButtonRotation(pill);
-            final Widget button = FushiFilledButton(
-              onPressed: widget.onPressed,
-              style: ButtonStyle(
-                fixedSize: WidgetStatePropertyAll<Size>(Size.square(size)),
-                minimumSize: WidgetStatePropertyAll<Size>(Size.square(size)),
-                padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-                  EdgeInsets.zero,
-                ),
-                backgroundColor: WidgetStatePropertyAll<Color>(cs.primary),
-                foregroundColor: WidgetStatePropertyAll<Color>(cs.onPrimary),
-                elevation: const WidgetStatePropertyAll<double>(0),
-                animationDuration: Duration.zero,
-                shape: WidgetStatePropertyAll<OutlinedBorder>(
-                  fushiPlayButtonBorder(),
-                ),
+      child: AnimatedBuilder(
+        animation: _shape.animation,
+        builder: (BuildContext context, Widget? child) {
+          final double pill = _shape.value;
+          final double angle = fushiPlayButtonRotation(pill);
+          final Widget button = FushiFilledButton(
+            onPressed: widget.onPressed,
+            style: ButtonStyle(
+              fixedSize: WidgetStatePropertyAll<Size>(Size.square(size)),
+              minimumSize: WidgetStatePropertyAll<Size>(Size.square(size)),
+              padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+                EdgeInsets.zero,
               ),
-              // 外形随播放态转半瓣，字形反向转回保持正立。旋转层恒在树里
-              // （角度 0 也包），播放态切换不重挂按钮、不丢焦点 / 水波纹。
-              child: Transform.rotate(angle: -angle, child: child),
-            );
-            return Transform.scale(
-              scale: 1 - 0.06 * _press.value,
-              child: Transform.rotate(angle: angle, child: button),
-            );
-          },
-          child: icon,
-        ),
+              backgroundColor: WidgetStatePropertyAll<Color>(cs.primary),
+              foregroundColor: WidgetStatePropertyAll<Color>(cs.onPrimary),
+              elevation: const WidgetStatePropertyAll<double>(0),
+              animationDuration: Duration.zero,
+              shape: WidgetStatePropertyAll<OutlinedBorder>(
+                fushiPlayButtonBorder(),
+              ),
+            ),
+            // 外形随播放态转半瓣，字形反向转回保持正立。旋转层恒在树里
+            // （角度 0 也包），播放态切换不重挂按钮、不丢焦点 / 水波纹。
+            child: Transform.rotate(angle: -angle, child: child),
+          );
+          return Transform.rotate(angle: angle, child: button);
+        },
+        child: icon,
       ),
     );
   }

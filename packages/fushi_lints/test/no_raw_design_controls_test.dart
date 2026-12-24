@@ -232,6 +232,7 @@ Future<void> open() => showDatePicker();
 import 'package:material_ui/material_ui.dart';
 
 Future<void> date() => showDatePicker();
+Future<void> range() => showDateRangePicker();
 Future<void> time() => showTimePicker();
 Future<void> again() => showTimePicker();
 ''';
@@ -375,6 +376,7 @@ class Badge extends Widget {
 }
 class Tooltip extends Widget { const Tooltip(); }
 Future<void> showDatePicker() async {}
+Future<void> showDateRangePicker() async {}
 Future<void> showTimePicker() async {}
 ''');
     newPackage('fancy').addFile('lib/fancy.dart', '''

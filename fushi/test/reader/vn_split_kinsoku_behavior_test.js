@@ -23,7 +23,9 @@ const methods = compileScript(
   'vn_split_kinsoku_behavior_test-1.js',
 )();
 
-function split(text, capacity) {
+// 「第一个越界的字」由排版读出，这里给替身。它只决定从哪里开始试，切点不得跟着它变：
+// 每个用例都用读得准、偏前、偏后三种猜测各切一遍。
+function split(text, capacity, guessOf) {
   const vn = Object.assign({}, methods, {
     contentStream: null,
     textItemsForScreen(screen) {
@@ -34,6 +36,7 @@ function split(text, capacity) {
     screenFromTextItems(items, from, to) {
       return {text: items.slice(from, to).map(function(item) { return item.char; }).join('')};
     },
+    firstOverflowingUnit(units, start) { return start + guessOf(capacity); },
     measureScreenFits(candidate) {
       return Array.from(candidate.text).length <= capacity;
     }
@@ -44,12 +47,14 @@ function split(text, capacity) {
 }
 
 function expectSplit(text, capacity, expected) {
-  const actual = split(text, capacity);
-  assert(actual.join('') === text,
-    'split lost or reordered text: ' + JSON.stringify(actual));
-  assert(JSON.stringify(actual) === JSON.stringify(expected),
-    'split(' + JSON.stringify(text) + ', ' + capacity + ') = ' +
-    JSON.stringify(actual) + ', expected ' + JSON.stringify(expected));
+  for (const guessOf of [(n) => n, () => 0, (n) => n * 3 + 1]) {
+    const actual = split(text, capacity, guessOf);
+    assert(actual.join('') === text,
+      'split lost or reordered text: ' + JSON.stringify(actual));
+    assert(JSON.stringify(actual) === JSON.stringify(expected),
+      'split(' + JSON.stringify(text) + ', ' + capacity + ', guess ' + guessOf(capacity) + ') = ' +
+      JSON.stringify(actual) + ', expected ' + JSON.stringify(expected));
+  }
 }
 
 // ① 段落只多出一个句号：不得切出一屏孤零零的「。」，而是把前一个字一起带过去。

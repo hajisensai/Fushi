@@ -30,7 +30,7 @@ Map<String, Object?> _fixture() =>
         )
         as Map<String, Object?>;
 
-SrsFsrsTrainingSet _trainingSet(
+SrsPackedTrainingSet _trainingSet(
   Map<String, Object?> fixture, {
   required bool withCardIds,
 }) {
@@ -81,7 +81,7 @@ void main() {
       fixture['results']! as Map<String, Object?>;
 
   test('builder keeps one history per card and expands prefixes on demand', () {
-    final SrsFsrsTrainingSet set = _trainingSet(fixture, withCardIds: true);
+    final SrsPackedTrainingSet set = _trainingSet(fixture, withCardIds: true);
     final List<Object?> cards = fixture['cards']! as List<Object?>;
     final List<Object?> items = fixture['items']! as List<Object?>;
     expect(set.cardCount, cards.length);
@@ -138,7 +138,7 @@ void main() {
     group('matches the old prefix-JSON implementation (${a.wire})', () {
       final Map<String, Object?> expected =
           results[a.wire]! as Map<String, Object?>;
-      final SrsFsrsTrainingSet withIds = _trainingSet(
+      final SrsPackedTrainingSet withIds = _trainingSet(
         fixture,
         withCardIds: true,
       );

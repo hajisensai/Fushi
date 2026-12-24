@@ -39,51 +39,63 @@ Future<List<BannerCandidate>> loadCollectionBannerFromMembers({
   required FushiDatabase db,
   required int collectionId,
 }) async {
+  final List<MediaCollectionItemRow> items = await db.getCollectionItems(
+    collectionId,
+  );
+  List<String> keysOf(MediaKind kind) => <String>[
+    for (final MediaCollectionItemRow item in items)
+      if (item.mediaType == kind.dbValue) item.entryKey,
+  ];
+  final List<String> videoUids = keysOf(MediaKind.video);
+  final Map<String, List<MediaImageRow>> videoImages = await db
+      .getMediaImagesForBooks(videoUids);
+  final Map<String, int> workIdByVideo = <String, int>{
+    for (final VideoMetadataWorkRow work in await db.getVideoMetadataWorksFor(
+      collectionIds: const <int>[],
+      bookUids: videoUids,
+    ))
+      ?work.bookUid: work.id,
+  };
+  final Map<int, List<VideoMetadataImageRow>> workImages = await db
+      .getVideoMetadataImagesOfWorks(workIdByVideo.values);
+  final Map<String, Map<String, List<ItemImageRow>>> itemImages =
+      <String, Map<String, List<ItemImageRow>>>{
+        for (final MediaKind kind in const <MediaKind>[
+          MediaKind.epub,
+          MediaKind.srt,
+          MediaKind.game,
+        ])
+          kind.dbValue: await db.getItemImagesForEntries(kind, keysOf(kind)),
+      };
   final List<BannerLocalImage> images = <BannerLocalImage>[];
   int member = 0;
-  for (final MediaCollectionItemRow item in await db.getCollectionItems(
-    collectionId,
-  )) {
+  for (final MediaCollectionItemRow item in items) {
     member++;
     final String label = t.media_banner_image_label(index: member);
     final List<String> paths = <String>[];
     if (item.mediaType == MediaKind.video.dbValue) {
-      for (final MediaImageRow row in await db.getMediaImagesForBook(
-        item.entryKey,
-      )) {
+      for (final MediaImageRow row
+          in videoImages[item.entryKey] ?? const <MediaImageRow>[]) {
         if (row.kind == MediaImageKind.backdrop.dbValue) {
           paths.add(rootRegistry.localPathOrEmpty(row.path));
         }
       }
-      final VideoMetadataWorkRow? work = await db.getVideoMetadataWorkByBook(
-        item.entryKey,
-      );
-      if (work != null) {
-        for (final VideoMetadataImageRow row in await db.getVideoMetadataImages(
-          workId: work.id,
-        )) {
-          if (row.kind == VideoMetadataImageKind.backdrop.name) {
-            paths.add(rootRegistry.localPathOrEmpty(row.localPath));
-          }
+      for (final VideoMetadataImageRow row
+          in workImages[workIdByVideo[item.entryKey]] ??
+              const <VideoMetadataImageRow>[]) {
+        if (row.kind == VideoMetadataImageKind.backdrop.name) {
+          paths.add(rootRegistry.localPathOrEmpty(row.localPath));
         }
       }
-    } else if (MediaKind.tryParse(item.mediaType) case final MediaKind kind
-        when kind == MediaKind.epub ||
-            kind == MediaKind.srt ||
-            kind == MediaKind.game) {
-      final List<ItemImageRow> rows =
-          (await db.getItemImages(kind, item.entryKey))
-              .where(
-                (ItemImageRow r) => r.kind == MediaImageKind.backdrop.dbValue,
-              )
-              .toList()
-            ..sort(
-              (ItemImageRow a, ItemImageRow b) =>
-                  a.position.compareTo(b.position),
-            );
-      paths.addAll(
-        rows.map((ItemImageRow r) => rootRegistry.localPathOrEmpty(r.path)),
-      );
+    } else {
+      // 组内已按 kind → position 排，筛出一种之后就是 position 序。
+      for (final ItemImageRow row
+          in itemImages[item.mediaType]?[item.entryKey] ??
+              const <ItemImageRow>[]) {
+        if (row.kind == MediaImageKind.backdrop.dbValue) {
+          paths.add(rootRegistry.localPathOrEmpty(row.path));
+        }
+      }
     }
     for (final String path in paths) {
       if (path.isEmpty) continue; // 根不可用 / 解析不了的行

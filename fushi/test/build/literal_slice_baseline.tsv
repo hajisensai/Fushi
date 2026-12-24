@@ -226,7 +226,7 @@ test/media/manga/manga_chapter_switch_reload_guard_test.dart	1
 test/media/manga/manga_default_zoom_single_writer_guard_test.dart	3
 test/media/manga/manga_document_ready_signal_js_test.dart	2
 test/media/manga/manga_image_actions_unified_guard_test.dart	1
-test/media/manga/manga_json_writeback_test.dart	2
+test/media/manga/manga_json_writeback_test.dart	1
 test/media/manga/manga_latin_ocr_word_gap_bug4127_test.dart	1
 test/media/manga/manga_mining_crop_test.dart	3
 test/media/manga/manga_ocr_pipeline_wiring_guard_test.dart	1
@@ -815,7 +815,6 @@ test/tools/gal_hook_overlay_buttons_guard_test.dart	2
 test/tools/gal_overlay_passthrough_dual_window_guard_test.dart	4
 test/tools/git_entry_env_test.dart	1
 test/tools/heavy_i18n_test.dart	1
-test/tools/import_load_fat_read_guard_test.dart	3
 test/tools/load_paths_perf_guard_test.dart	4
 test/tools/macos_trafficlight_inset_guard_test.dart	1
 test/tools/onnxruntime_apple_gate_guard_test.dart	1

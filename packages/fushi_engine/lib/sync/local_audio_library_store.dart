@@ -219,13 +219,17 @@ Future<void> reclaimLocalAudioCopies(
             .get()) {
       collect(row.key, row.value);
     }
-    for (final String file in pending) {
-      if (retained.contains(p.canonicalize(file)) ||
-          retained.contains(
-            localAudioLibraryCopyPath(p.basename(file)).encode(),
-          )) {
-        continue;
-      }
+    final List<String> reclaimable = <String>[
+      for (final String file in pending)
+        if (!retained.contains(p.canonicalize(file)) &&
+            !retained.contains(
+              localAudioLibraryCopyPath(p.basename(file)).encode(),
+            ))
+          file,
+    ];
+    if (reclaimable.isEmpty) return;
+    await db.flushCommitsToDisk();
+    for (final String file in reclaimable) {
       await delete(file);
     }
   });

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import 'support/per_item_multi.dart';
+
 /// WebM 音画同步片段在卡片内 `<video>` 内嵌播放（Anki 桌面 Qt WebEngine 无 H.264/AAC，
 /// 只有 WebM 能内嵌）。钉住三件事：
 /// 1. 引用串形态：`<video>` 无 `autoplay` 属性、不产生任何 `[sound:]`；
@@ -428,7 +430,8 @@ class _Composer with AnkiNoteComposer {
   ).fields;
 }
 
-class _RecordingAnkiConnectService extends AnkiConnectService {
+class _RecordingAnkiConnectService extends AnkiConnectService
+    with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

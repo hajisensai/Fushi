@@ -152,6 +152,25 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
     }
 
+    if (path.startsWith(ReaderEngineScript.urlPrefix)) {
+      final ReaderEngineScript? script = ReaderEngineBundle.scriptForUrlPath(
+        path,
+      );
+      if (script == null) return _notFound('unknown engine script: $path');
+      const String mime = 'application/javascript';
+      return _ReaderResourceResponse(
+        contentType: mime,
+        contentEncoding: _contentEncodingForMime(mime),
+        statusCode: 200,
+        reasonPhrase: 'OK',
+        headers: const <String, String>{
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        },
+        data: script.bytes,
+      );
+    }
+
     if (path.startsWith('/fonts/')) {
       final String raw = path.substring('/fonts/'.length);
       final String? fontPath = ReaderFushiSource.fontPathOfUrlSegment(raw);
@@ -276,7 +295,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-cache',
         },
-        data: cachedBytes,
+        data: servesStyledHtml ? _withLiveHead(cachedBytes) : cachedBytes,
       );
     }
 
@@ -300,7 +319,32 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
     }
 
-    Uint8List data = await file.readAsBytes();
+    // 净化（读盘 + 一次 FFI，长章十几毫秒）在后台 isolate，本 isolate 只等成品。
+    Uint8List data;
+    if (servesStyledHtml) {
+      // BUG-270 (TODO-296 B): repeat chapter visits (forward/back paging,
+      // prefetched chapters) are served from the LRU cache above, before the
+      // disk read. Here is the cold miss: sanitize + inject once and cache; a
+      // prefetch of this chapter that is still running is awaited instead of
+      // building it twice. The cache is dropped on every style change
+      // (invalidateStyle), so a cached entry always carries the current styleTag.
+      final SanitizedChapterHtml chapter = await _chapterContent.loadHtml(
+        resolved,
+        () => _buildSanitizedChapterHtml(
+          resolved,
+          chapterIndex: _chapterIndexForFilePath(resolved),
+        ),
+      );
+      data = _withLiveHead(chapter.bytes);
+    } else if (mime == 'text/css') {
+      // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
+      // (decode + rewrite + encode run natively in one FFI call).
+      data = await ReaderResourceSanitizer.sanitizeCssFileOffUi(filePath);
+      // 按插入序逐出最老条目（[ReaderChapterContentCache.cssLimit] 封顶）。
+      _chapterContent.putCss(resolved, data);
+    } else {
+      data = await file.readAsBytes();
+    }
 
     // 书自带的字体同样可能错设「x = 0 是竖排基线」（见 clearVerticalBaselineFlag）。
     if (_isFontMime(mime) || _isFontMime(declaredMime)) {
@@ -311,23 +355,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
           );
       data = fixed.data;
       mime = fixed.mime ?? mime;
-    }
-
-    if (mime == 'text/css') {
-      // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
-      // (decode + rewrite + encode run natively in one FFI call).
-      data = ReaderResourceSanitizer.sanitizeCssBytes(data);
-      // 按插入序逐出最老条目（[ReaderChapterContentCache.cssLimit] 封顶）。
-      _chapterContent.putCss(resolved, data);
-    }
-
-    if (servesStyledHtml) {
-      // BUG-270 (TODO-296 B): repeat chapter visits (forward/back paging,
-      // prefetched chapters) are served from the LRU cache above, before the
-      // disk read. Here is the cold miss: sanitize + inject once and cache. The
-      // cache is dropped on every style change (invalidateStyle), so a
-      // cached entry always carries the current styleTag.
-      data = _buildAndCacheChapterHtml(resolved, data).bytes;
     }
 
     // TODO-1074 (root cause B): images are immutable on disk and carry no live
@@ -349,6 +376,47 @@ extension _ReaderWebView on _ReaderFushiPageState {
         'Cache-Control': cacheControl,
       },
       data: data,
+    );
+  }
+
+  /// 下发前把章节 `<head>` 里随窗口变的那一半填上（[ReaderChapterHead]）：此刻的几何与
+  /// 引擎脚本的引用。
+  Uint8List _withLiveHead(Uint8List html) {
+    final ReaderSettings? s = _settings;
+    // 页面已经关掉：这份响应没有人看，也不再有窗口尺寸可问。
+    if (!mounted || s == null) return html;
+    final ReaderViewMode mode = s.viewMode;
+    return ReaderChapterHead.splice(
+      html,
+      ReaderChapterHead.liveScripts(
+        mode: mode,
+        verticalWriting: s.writingMode.startsWith('vertical'),
+        geometry: _readerLayoutGeometry(s),
+        spread: _viewport.spreadLayout(s),
+        columnGapPx: _viewport.columnGap(s) ?? ReaderLayoutDefaults.columnGapPx,
+        engineUrl: ReaderFushiSource.engineScriptUrl(
+          ReaderEngineBundle.script(mode).urlPath,
+        ),
+      ),
+    );
+  }
+
+  /// 此刻的视口几何：章节 `<head>` 与引擎 config 共用这一处取值。
+  ReaderLayoutGeometry _readerLayoutGeometry(ReaderSettings s) {
+    final Size screenSize = MediaQuery.of(context).size;
+    return ReaderLayoutGeometry(
+      chromeTopInset: _readerTopOffset,
+      // TODO-975：单一真相源 _readerBottomReserve（悬浮态 0 / 挤压态含底栏高 + 系统
+      // inset），取代旧 `_showChrome ? height+inset : inset` 三元式。
+      chromeBottomInset: _readerBottomReserve,
+      chromeLeftInset: _viewport.leftInset,
+      chromeRightInset: _viewport.rightInset,
+      pageWidth: screenSize.width,
+      pageHeight: screenSize.height,
+      marginTop: s.marginTop,
+      marginBottom: s.marginBottom,
+      marginLeft: s.marginLeft,
+      marginRight: s.marginRight,
     );
   }
 
@@ -525,21 +593,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
     );
   }
 
-  // BUG-270: the cold-miss path — [rawData] is the on-disk bytes the resource
-  // branch read after [ReaderChapterContentCache.takeHtml] missed; sanitize + inject once and
-  // cache the result.
-  SanitizedChapterHtml _buildAndCacheChapterHtml(
-    EpubResolvedPath filePath,
-    Uint8List rawData,
-  ) {
-    final SanitizedChapterHtml built = _buildSanitizedChapterHtml(
-      rawData,
-      chapterIndex: _chapterIndexForFilePath(filePath),
-    );
-    _chapterContent.putHtml(filePath, built);
-    return built;
-  }
-
   // TODO-1128: reverse the served on-disk XHTML path back to its spine index so
   // the injection pipeline can look up absorbed single-image chapters. Returns
   // -1 when the path is not a chapter document.
@@ -569,14 +622,18 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // -> prepend merged leading illustrations -> inject the FOUC cloak + reader styleTag -> the
   // final UTF-8 bytes served to the WebView, plus the chapter's coordinate map
   // ([ChapterTextMap]) built from those very bytes in the same call.
-  SanitizedChapterHtml _buildSanitizedChapterHtml(
-    Uint8List rawData, {
+  //
+  // Disk read + chain run in a background isolate; only the strings that depend
+  // on page state are computed here. [flagPending] reports an online-novel
+  // placeholder page (see [BuiltChapterHtml.pending]).
+  Future<BuiltChapterHtml> _buildSanitizedChapterHtml(
+    EpubResolvedPath filePath, {
     int chapterIndex = -1,
+    bool flagPending = false,
   }) {
-    const String hideUntilReady =
-        '<style id="fushi-cloak">body{visibility:hidden!important}</style>';
-    return ReaderResourceSanitizer.buildChapterHtml(
-      rawData,
+    return ReaderResourceSanitizer.buildChapterFileOffUi(
+      filePath.path,
+      pendingMarker: flagPending ? kLnReaderPendingChapterAttribute : null,
       // 正文插图一律按浏览器默认（eager）加载（连原书自带的 loading="lazy" 也去掉，
       // BUG-3533）：分页 / 连续 / VN 的章节几何都要靠每张图的真实尺寸撑开，未加载的懒图
       // 是 0 尺寸、不占列，而分页的远列永远进不了懒加载视口——章节会被算短，还没翻到插图
@@ -593,7 +650,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // Cloak goes early (right after <head>) to hide FOUC. Reader style goes
       // last (before </head>) so it wins over EPUB CSS in !important
       // specificity ties.
-      headStart: hideUntilReady,
+      headStart: ReaderChapterHead.cachedStart,
       // BUG-2639: the viewport meta is served with the document instead of
       // only being added later by the shell's initialize(). Without it
       // WKWebView lays the chapter out at the default 980 CSS px (scale
@@ -664,13 +721,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // paying disk read + decode + sanitize + inject. Skips when already cached,
   // already in flight, or settings/book not ready.
   //
-  // 调度纪律（渐进重建 phase2）：旧实现用 scheduleMicrotask + 同步读盘——microtask
-  // 在当前任务展开后**立刻**执行，读盘+净化全落在同一帧内（还恰好在等
-  // onRestoreComplete 的窗口里），「Runs off the UI frame」是错觉；同步执行也让
-  // 在飞预取守卫（ReaderChapterContentCache.beginPrefetch）形同虚设（同步不可能重入）。现改事件队列任务 +
-  // 异步 IO：当前帧先收尾，IO 让出主 isolate，净化（单章 ms 级 sync CPU）保留；
-  // 真异步后按样式代际（styleEpoch）丢弃跨样式失效的过期结果（styleTag 烤进缓存条目），
-  // 在飞守卫此时才真正有防重入意义。
+  // 调度纪律（渐进重建 phase2）：事件队列任务让当前帧先收尾，读盘与净化整段在后台
+  // isolate。去重与跨样式失效都在 [ReaderChapterContentCache.loadHtml]：翻到正在预取的
+  // 这一章时拦截层等同一个任务，样式变了旧结果不进缓存。
   /// novel-17f：从 [fromChapter] 沿阅读方向（[ReaderPageTurnController.advanceDirection]，导航 /
   /// 无缝换章时采样）翻过章界后真正会加载的章。原先固定取 `+1`：倒着读时预取的是刚
   /// 离开的下一章，翻上一章照样冷读盘；「插图并入正文」时 `+1` 可能是被吸收的单图章
@@ -693,39 +746,33 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final EpubResolvedPath? filePath = _chapterFilePath(index);
     if (filePath == null) return;
     final ReaderChapterContentCache content = _chapterContent;
-    if (!content.beginPrefetch(filePath)) return;
-    final int styleEpochAtStart = content.styleEpoch;
+    bool needed() =>
+        mounted &&
+        _settings != null &&
+        !content.hasHtml(filePath) &&
+        !content.isBuildingHtml(filePath);
+    if (!needed()) return;
     unawaited(
       Future<void>(() async {
         try {
-          if (!mounted || _settings == null) return;
-          if (content.hasHtml(filePath)) return;
-          final File file = filePath.file;
-          if (!await file.exists()) return;
-          final Uint8List raw = await file.readAsBytes();
-          if (!mounted || _settings == null) return;
-          // 在线小说书还没取正文的章：占位页不进缓存。正文随后由拦截层 /
-          // 后台预取写盘，占位页若进了缓存，翻到这一章时会被原样下发。
-          if (_session.onlineChapterLoader != null &&
-              utf8
-                  .decode(raw, allowMalformed: true)
-                  .contains(kLnReaderPendingChapterAttribute)) {
-            return;
-          }
-          final SanitizedChapterHtml built = _buildSanitizedChapterHtml(
-            raw,
-            chapterIndex: index,
+          if (!needed()) return;
+          if (!await filePath.file.exists() || !needed()) return;
+          await content.loadHtml(
+            filePath,
+            () => _buildSanitizedChapterHtml(
+              filePath,
+              chapterIndex: index,
+              // 在线小说书还没取正文的章：占位页不进缓存。正文随后由拦截层 /
+              // 后台预取写盘，占位页若进了缓存，翻到这一章时会被原样下发。
+              flagPending: _session.onlineChapterLoader != null,
+            ),
           );
-          if (!mounted || content.styleEpoch != styleEpochAtStart) return;
-          content.putHtml(filePath, built);
         } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushi._prefetchAdjacentChapter',
             e,
             stack,
           );
-        } finally {
-          content.endPrefetch(filePath);
         }
       }),
     );
@@ -751,13 +798,24 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// [_ReaderFushiPageState._kImagePrefetchMaxCount] 张、累计原始字节不超过
   /// [_ReaderFushiPageState._kImagePrefetchMaxBytes]（按磁盘文件大小计，读 stat 不读内容），
   /// 超出即停——预热本就是尽力而为，少热几张只是少省一点，不影响正确性。
-  void _prefetchAdjacentChapterImages(int index) {
-    final EpubBook? book = _session.book;
+  Future<void> _prefetchAdjacentChapterImages(int index) async {
+    final OpenedEpubBook? opened = _session.opened;
     final InAppWebViewController? controller = _controller;
-    if (book == null || controller == null) return;
+    if (opened == null || controller == null) return;
+    final EpubBook book = opened.book;
     if (index < 0 || index >= book.chapters.length) return;
-    final List<String> srcs = book.chapterImageSrcs(index);
+    final List<String> srcs;
+    try {
+      srcs = await opened.chapterImageSrcs(index);
+    } on FormatException {
+      return; // 这一章解析不了：没有可预热的图。
+    }
     if (srcs.isEmpty) return;
+    if (!mounted ||
+        !identical(_session.opened, opened) ||
+        !identical(_controller, controller)) {
+      return;
+    }
     final EpubExtractRoot? root = _session.root;
     final String chapterHref = book.chapters[index].href;
     final List<String> urls = <String>[];
@@ -882,18 +940,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-461: 收藏句跳转的句尾锚（连续模式横排整句对齐进可见区）；非跳转/无句长 = -1。
       initialCharOffsetEnd: _position.state.target.charOffsetEnd,
       initialFragment: _position.state.target.fragment,
-      chromeTopInset: _readerTopOffset,
-      // TODO-975：单一真相源 _readerBottomReserve（悬浮态 0 / 挤压态含底栏高 + 系统
-      // inset），取代旧 `_showChrome ? height+inset : inset` 三元式。
-      chromeBottomInset: _readerBottomReserve,
-      chromeLeftInset: _viewport.leftInset,
-      chromeRightInset: _viewport.rightInset,
-      dartPageWidth: screenSize.width,
-      dartPageHeight: screenSize.height,
-      marginTop: s.marginTop,
-      marginBottom: s.marginBottom,
-      marginLeft: s.marginLeft,
-      marginRight: s.marginRight,
+      layout: _readerLayoutGeometry(s),
       blurImages: s.blurImages,
       // TODO-1289：把本次会话已揭开的防剧透图 key 下发，重载时不再重新遮罩。
       revealedKeys: _revealedImageKeys.toList(),
@@ -1535,11 +1582,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
         }
         ReaderChapterPerfTrace.mark('sentenceAudioCues');
         // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部
-        // 脚本拼成**一次** evaluateJavascript：发送口 + 引擎（按 view-mode memoized）+
-        // boot config + 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约
+        // 脚本拼成**一次** evaluateJavascript：发送口 + boot config + 光标重锚 + 有声书桥
+        // + 收藏高亮（引擎源码由章节 `<head>` 引用的静态脚本带来）。实测那条通道的固定往返约
         // 7.5ms、与载荷大小几乎无关；以前这里是串行的五次往返。每段各自隔离运行时
         // 异常（[ReaderInjectionBatch]）：旁路段抛错不连带引擎，失败经
-        // onInjectionSegmentFailed 回报；恢复链三段须在成败表上都确认成功才算装上，
+        // onInjectionSegmentFailed 回报；恢复链各段须在成败表上都确认成功才算装上，
         // 否则（含任一段语法错误使整批不执行、成败表读不出来）由流水线归引擎没装上。
         // 旁路段的数据查不出来只少装那一段，不拦引擎。
         final ({String script, void Function() commit})? audiobookBridge =
@@ -1576,13 +1623,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
         }
         final Map<ReaderInjectionSegment, String>
         segments = <ReaderInjectionSegment, String>{
-          ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(
-            doc: documentId,
-            gen: gen,
-          ),
-          ReaderInjectionSegment.engine: ReaderEngineBundle.source(
-            engineConfig.viewMode,
-          ),
           ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
           // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在
           // 新章重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经
@@ -1600,20 +1640,45 @@ extension _ReaderWebView on _ReaderFushiPageState {
               chapterFavs,
             ),
         };
-        final String setupScript = ReaderInjectionBatch(segments).script;
-        ReaderChapterPerfTrace.mark('buildSetupScript');
-        ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
-        final ReaderInjectionResult injected = ReaderInjectionResult.parse(
-          await controller.evaluateJavascript(source: setupScript),
+        // 章节 <head> 引用的引擎脚本是否真的就位由文档自己回报；没就位才补发源码。
+        final (
+          :ReaderEngineInstallOutcome outcome,
+          :ReaderInjectionResult injected,
+        ) = await injectReaderChapterEngine(
+          bridge: _bodyJsRouter.bridgeScript(doc: documentId, gen: gen),
+          engine: ReaderEngineBundle.script(engineConfig.viewMode),
+          segments: segments,
+          isCurrent: () =>
+              mounted &&
+              _currentChapter == chapterSnapshot &&
+              _navigateGeneration == gen,
+          evaluate: (String setupScript) async {
+            ReaderChapterPerfTrace.mark('buildSetupScript');
+            ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
+            final Object? result = await controller.evaluateJavascript(
+              source: setupScript,
+            );
+            ReaderChapterPerfTrace.mark('evalSetupScript');
+            return result;
+          },
+          onEngineMissing: ({required bool referenced}) {
+            // 没引用的（SVG 页等不经样式化管线的文档）本来就靠补发，不是故障。
+            if (!referenced) return;
+            _logChapterInstallFailure(
+              'engineScriptMissing',
+              StateError('the engine script referenced by <head> did not run'),
+              StackTrace.current,
+            );
+          },
         );
-        ReaderChapterPerfTrace.mark('evalSetupScript');
         // Dart 侧的 cue 装载只在桥那段真的执行成功后才做：桥没装上时认定「桥已就位」
         // 会让跟读对着不存在的 JS 函数发高亮（失败本身已经 onInjectionSegmentFailed 记过）。
         if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
           audiobookBridge?.commit();
         }
-        return readerEngineInstallOutcomeOf(injected);
+        return outcome;
       },
+      revealDocument: () => _revealBodyDocument(controller),
       sideSteps: <ReaderChapterSideStep>[
         ReaderChapterSideStep(
           'restoreFragmentConsumed',
@@ -1645,6 +1710,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
       logFailure: _logChapterInstallFailure,
     );
   }
+
+  /// 摘掉章节文档自带的遮罩（[ReaderChapterHead.revealScript]）：引擎没装上时没有别人会摘。
+  Future<void> _revealBodyDocument(InAppWebViewController controller) =>
+      controller.evaluateJavascript(source: ReaderChapterHead.revealScript);
 
   /// 装章流水线里某一步失败的日志口（[runReaderChapterInstall] 的 `logFailure`）。
   void _logChapterInstallFailure(String step, Object e, StackTrace stack) {

@@ -10,6 +10,8 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -132,7 +134,7 @@ class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     final MusicHost music = ref.watch(musicHostProvider);
     final AudiobookSessionHost audiobook = ref.watch(audiobookHostProvider);
     final AudioController audioCtrl = ref.watch(audioControllerProvider);
@@ -574,7 +576,7 @@ Widget _musicBarCloseButton(BuildContext context, MusicSession session) =>
     );
 
 /// 音量按钮：点开弹出音量滑杆（迷你条与播放页共用，读写 [AppModel.musicVolume]）。
-class MusicVolumeButton extends StatefulWidget {
+class MusicVolumeButton extends ConsumerStatefulWidget {
   const MusicVolumeButton({
     super.key,
     this.onOpenChanged,
@@ -596,19 +598,23 @@ class MusicVolumeButton extends StatefulWidget {
   final ValueChanged<bool>? onOpenChanged;
 
   @override
-  State<MusicVolumeButton> createState() => _MusicVolumeButtonState();
+  ConsumerState<MusicVolumeButton> createState() => _MusicVolumeButtonState();
 }
 
-class _MusicVolumeButtonState extends State<MusicVolumeButton> {
+class _MusicVolumeButtonState extends ConsumerState<MusicVolumeButton> {
   final MenuController _menu = MenuController();
   double? _dragging;
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ProviderScope.containerOf(
-      context,
-    ).read(appProvider);
-    final double volume = _dragging ?? appModel.prefsRepo.musicVolume;
+    final AppModel appModel = ref.watch(appProvider.notifier);
+    // 自己订音量：放它的播放条 / 播放页不必为音量变化重建。
+    final double saved = ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => p.musicVolume,
+      ),
+    );
+    final double volume = _dragging ?? saved;
     return FushiMenuAnchor(
       controller: _menu,
       alignmentOffset: const Offset(-96, 8),

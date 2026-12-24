@@ -57,7 +57,7 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '  claimBoundaryTurn: function() { return false; },' +
   '  chapterTurnEpoch: function() { return 0; }' +
   '};' +
-  'window.__fushiReaderParts = {};' + scripts.seamless +
+  scripts.core + scripts.seamless +
   'window.__install = function(C) { window.__fushiReaderParts.seamlessChapters(C); };' +
   'window.__extend = function() {' + scripts.extend + '};' +
   'window.__extendStale = function() {' + scripts.extendStale + '};' +
@@ -87,6 +87,11 @@ try {
       fetched: window.__fetched.filter((u) => u.indexOf('ch2') >= 0).length,
     };
 
+    // 图片上限的规则也罩住邻章宿主（shadow root 里的图片靠继承拿到）。
+    window.__fushiReaderCore.imageBox.set({ w: 123, h: 456 });
+    out.hostImageWidth = getComputedStyle(document.querySelector(${JSON.stringify(scripts.hostTag)}))
+      .getPropertyValue('--fushi-image-max-width');
+
     // 重复 / 过期的下发（章号不大于现有末章）：不改阅读序、不重复挂。
     try { window.__extendStale(); } catch (e) { threw = String(e); }
     await new Promise((r) => setTimeout(r, 100));
@@ -104,6 +109,7 @@ try {
   assert.equal(r.afterExtend.threw, null, 'extendOrder exists and does not throw ' + dump);
   assert.deepEqual(r.afterExtend.mounted, [0, 2], 'the appended chapter mounts as the next neighbour ' + dump);
   assert.equal(r.afterExtend.fetched, 1, dump);
+  assert.equal(r.hostImageWidth, '123px', 'neighbour chapters inherit the image limit ' + dump);
   assert.equal(r.afterStale.threw, null, dump);
   assert.deepEqual(r.afterStale.mounted, [0, 2], 'a stale extension changes nothing ' + dump);
   assert.equal(r.afterStale.fetched, 1, 'a stale extension does not refetch ' + dump);

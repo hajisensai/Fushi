@@ -11,6 +11,17 @@ import 'reading_position_test_host.dart';
 /// [runReaderChapterInstall]（`onLoadStop` 之后的注入流水线）的行为测。页面跑的就是
 /// 这两份生产代码；页面侧只剩「WebView 回调 → 调它们」与宿主转发，那一层由
 /// `reading_position_single_owner_guard_test.dart` 钉。
+/// 装章那一批提交的恢复链段：文档已经自带引擎脚本 / 要随批补发引擎源码。
+const List<ReaderInjectionSegment> withoutEngine = <ReaderInjectionSegment>[
+  ReaderInjectionSegment.bridge,
+  ReaderInjectionSegment.boot,
+];
+const List<ReaderInjectionSegment> withEngine = <ReaderInjectionSegment>[
+  ReaderInjectionSegment.bridge,
+  ReaderInjectionSegment.engine,
+  ReaderInjectionSegment.boot,
+];
+
 void main() {
   final DateTime t0 = DateTime.utc(2026, 12, 1, 10);
 
@@ -245,14 +256,60 @@ void main() {
       List<ReaderChapterSideStep> steps = const <ReaderChapterSideStep>[],
       bool Function()? isCurrent,
       List<String>? logged,
+      Future<void> Function()? reveal,
     }) => runReaderChapterInstall(
       position: driver,
       generation: generation,
       isCurrent: isCurrent ?? () => driver.state.generation == generation,
       installEngine: engine ?? () async => ReaderEngineInstallOutcome.installed,
+      revealDocument: reveal ?? () async {},
       sideSteps: steps,
       logFailure: (String step, Object e, StackTrace s) => logged?.add(step),
     );
+
+    test('引擎没装上就揭开文档遮罩：抛错、失败都揭，看门狗已先收尾也揭；顶掉的旧代不揭', () {
+      fakeAsync((FakeAsync async) {
+        final (:driver, :host) = build(async);
+        openBook(driver, async);
+        final int generation = driver.state.generation;
+        int revealed = 0;
+        final List<String> logged = <String>[];
+        void run(
+          Future<ReaderEngineInstallOutcome> Function() engine, {
+          bool current = true,
+          Future<void> Function()? reveal,
+        }) {
+          install(
+            driver,
+            generation: generation,
+            engine: engine,
+            isCurrent: () => current,
+            logged: logged,
+            reveal: reveal ?? () async => revealed++,
+          );
+          async.flushMicrotasks();
+        }
+
+        run(() async => ReaderEngineInstallOutcome.installed);
+        run(() async => ReaderEngineInstallOutcome.superseded);
+        run(() async => ReaderEngineInstallOutcome.failed, current: false);
+        expect(revealed, 0);
+        // 上一步已按失败收尾，位置机不在恢复态了：之后的失败不再有 RestoreFailed，遮罩照揭。
+        expect(driver.state.restoreInFlight, isFalse);
+        final int failures = host.failed.length;
+        run(() async => ReaderEngineInstallOutcome.failed);
+        expect(revealed, 1);
+        run(() async => throw Exception('evaluateJavascript failed'));
+        expect(revealed, 2);
+        expect(host.failed, hasLength(failures));
+        expect(logged, <String>['installEngine']);
+        run(
+          () async => ReaderEngineInstallOutcome.failed,
+          reveal: () async => throw Exception('channel gone'),
+        );
+        expect(logged, <String>['installEngine', 'revealDocument']);
+      });
+    });
 
     test('引擎装好后旁路注入抛错：只记日志，恢复仍在飞，随后的回执照常落定', () {
       fakeAsync((FakeAsync async) {
@@ -341,6 +398,7 @@ void main() {
             generation: driver.state.generation,
             engine: () async => readerEngineInstallOutcomeOf(
               ReaderInjectionResult.parse(table),
+              submitted: ReaderInjectionSegment.values,
             ),
             steps: <ReaderChapterSideStep>[
               ReaderChapterSideStep('prefetch', () => sideRan = true),
@@ -372,6 +430,7 @@ void main() {
               '"caretReanchor":false,"audiobookBridge":false,'
               '"highlightBridge":false,"chapterHighlights":false}',
             ),
+            submitted: ReaderInjectionSegment.values,
           ),
           steps: <ReaderChapterSideStep>[
             ReaderChapterSideStep('prefetch', () => ran.add('prefetch')),
@@ -388,16 +447,23 @@ void main() {
       // 段只隔离运行时异常：任一段（含旁路段）语法错误时整份脚本不执行，
       // evaluateJavascript 返回 null 而不抛。
       expect(
-        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
+        readerEngineInstallOutcomeOf(
+          ReaderInjectionResult.parse(null),
+          submitted: withoutEngine,
+        ),
         ReaderEngineInstallOutcome.failed,
       );
       expect(
-        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse('not json')),
+        readerEngineInstallOutcomeOf(
+          ReaderInjectionResult.parse('not json'),
+          submitted: withoutEngine,
+        ),
         ReaderEngineInstallOutcome.failed,
       );
       expect(
         readerEngineInstallOutcomeOf(
           ReaderInjectionResult.parse('{"bridge":true,"engine":true}'),
+          submitted: withEngine,
         ),
         ReaderEngineInstallOutcome.failed,
       );
@@ -406,8 +472,22 @@ void main() {
           ReaderInjectionResult.parse(
             '{"bridge":true,"engine":true,"boot":true}',
           ),
+          submitted: withEngine,
         ),
         ReaderEngineInstallOutcome.installed,
+      );
+      // 文档自己经 <script src> 装了引擎：这一批没有引擎段，发送口 + boot 成功就是装上；
+      // 提交了引擎段却没成功，仍是没装上。
+      final ReaderInjectionResult bridgeAndBoot = ReaderInjectionResult.parse(
+        '{"bridge":true,"boot":true}',
+      );
+      expect(
+        readerEngineInstallOutcomeOf(bridgeAndBoot, submitted: withoutEngine),
+        ReaderEngineInstallOutcome.installed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(bridgeAndBoot, submitted: withEngine),
+        ReaderEngineInstallOutcome.failed,
       );
     });
 
@@ -419,8 +499,10 @@ void main() {
         install(
           driver,
           generation: driver.state.generation,
-          engine: () async =>
-              readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
+          engine: () async => readerEngineInstallOutcomeOf(
+            ReaderInjectionResult.parse(null),
+            submitted: withoutEngine,
+          ),
           steps: <ReaderChapterSideStep>[
             ReaderChapterSideStep('prefetch', () => sideRan = true),
           ],

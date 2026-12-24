@@ -1011,7 +1011,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
   Future<String> _nameOf(String uid) async {
     final QueryRow? row = await db
         .customSelect(
-          'SELECT name FROM profiles WHERE uid = ?',
+          "SELECT name FROM profiles WHERE uid = ? AND uid != ''",
           variables: <Variable<Object>>[Variable<String>(uid)],
         )
         .getSingleOrNull();
@@ -1021,7 +1021,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
   Future<bool> _uidTakenLocally(String uid) async =>
       (await db
               .customSelect(
-                'SELECT 1 FROM profiles WHERE uid = ?',
+                "SELECT 1 FROM profiles WHERE uid = ? AND uid != ''",
                 variables: <Variable<Object>>[Variable<String>(uid)],
               )
               .get())

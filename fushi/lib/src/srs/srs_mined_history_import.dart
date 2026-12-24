@@ -9,6 +9,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
@@ -17,6 +18,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+
+/// 一批导入多少条历史。
+const int _kImportBatchRows = 64;
 
 /// 导入结果。
 class SrsMinedHistoryImportResult {
@@ -101,23 +105,20 @@ SrsSourceRef srsSourceRefForMinedSentence(MinedSentenceRow row) {
   });
 }
 
-/// 导入 [rows]（缺省读整张 `mined_sentences` 表）到 [store] 的默认牌组。
+/// 导入整张制卡历史（制卡时刻先后）到 [store] 的默认牌组。
 Future<SrsMinedHistoryImportResult> importMinedSentencesIntoSrs({
   required FushiDatabase db,
   required SrsDbStore store,
-  List<MinedSentenceRow>? rows,
 }) => UninterruptibleTaskRegistry.instance.run(
   UninterruptibleTaskKind.deckImport,
-  () => _importMinedSentencesIntoSrs(db: db, store: store, rows: rows),
+  () => _importMinedSentencesIntoSrs(db: db, store: store),
 );
 
 Future<SrsMinedHistoryImportResult> _importMinedSentencesIntoSrs({
   required FushiDatabase db,
   required SrsDbStore store,
-  required List<MinedSentenceRow>? rows,
 }) async {
   final List<MinedSentenceRow> all =
-      rows ??
       await (db.select(db.minedSentences)
             ..orderBy(<OrderClauseGenerator<$MinedSentencesTable>>[
               ($MinedSentencesTable t) => OrderingTerm.asc(t.createdAt),
@@ -126,30 +127,60 @@ Future<SrsMinedHistoryImportResult> _importMinedSentencesIntoSrs({
   String field(String key) => srsLapisFieldId(store.profileUid, key);
   int imported = 0;
   int skipped = 0;
-  for (final MinedSentenceRow row in all) {
-    if (row.expression.trim().isEmpty) {
-      skipped++;
-      continue;
+  final Set<String> seen = <String>{};
+  // 查重、取释义、建卡逐批做（释义一条约 86 KB，只取真要建卡的）：查重不能整段先做完，
+  // 导入期间同步进来的笔记会被当成没有。
+  for (int i = 0; i < all.length; i += _kImportBatchRows) {
+    final List<(MinedSentenceRow, String)> wanted =
+        <(MinedSentenceRow, String)>[];
+    for (final MinedSentenceRow row in all.sublist(
+      i,
+      min(i + _kImportBatchRows, all.length),
+    )) {
+      if (row.expression.trim().isEmpty) {
+        skipped++;
+        continue;
+      }
+      final String guid = srsMinedSentenceGuid(row);
+      // 同时刻、同词形的重复历史派生出同一个 guid，只建一条。
+      if (!seen.add(guid) || await store.noteIdByGuid(guid) != null) {
+        skipped++;
+        continue;
+      }
+      wanted.add((row, guid));
     }
-    final String guid = srsMinedSentenceGuid(row);
-    if (await store.noteIdByGuid(guid) != null) {
-      skipped++;
-      continue;
+    if (wanted.isEmpty) continue;
+    final Set<int> ids = <int>{
+      for (final (MinedSentenceRow row, _) in wanted) row.id,
+    };
+    final (Set<int> present, Map<int, String> glossaries) = await db
+        .transaction(
+          () async => (
+            await db.existingMinedSentenceIds(ids),
+            await db.minedGlossariesOf(ids),
+          ),
+        );
+    for (final (MinedSentenceRow row, String guid) in wanted) {
+      // 导入期间被删掉（或超额修剪掉）的历史：释义已经没了，不建一张空释义的卡。
+      if (!present.contains(row.id)) {
+        skipped++;
+        continue;
+      }
+      await store.createNote(
+        noteTypeId: store.lapisNoteTypeId,
+        guid: guid,
+        createdAt: row.createdAt,
+        fieldsById: <String, String>{
+          field('Expression'): row.expression,
+          field('ExpressionReading'): row.reading,
+          field('MainDefinition'): glossaries[row.id] ?? '',
+          field('Sentence'): row.sentence,
+          field('MiscInfo'): row.documentTitle ?? '',
+        },
+        source: srsSourceRefForMinedSentence(row),
+      );
+      imported++;
     }
-    await store.createNote(
-      noteTypeId: store.lapisNoteTypeId,
-      guid: guid,
-      createdAt: row.createdAt,
-      fieldsById: <String, String>{
-        field('Expression'): row.expression,
-        field('ExpressionReading'): row.reading,
-        field('MainDefinition'): row.glossary,
-        field('Sentence'): row.sentence,
-        field('MiscInfo'): row.documentTitle ?? '',
-      },
-      source: srsSourceRefForMinedSentence(row),
-    );
-    imported++;
   }
   return SrsMinedHistoryImportResult(imported: imported, skipped: skipped);
 }

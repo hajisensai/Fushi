@@ -39,12 +39,15 @@ import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/startup/root_app_view.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kDesktopCloseToTrayPref;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_job_notices.dart'
     show registerTtsRenderJobNotices;
+import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
+    show bindMangaAudioPageUpdates;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
     show registerMangaAudioWorkbenchEntry;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -122,7 +125,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiCheckboxListTile;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -315,6 +317,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/fushi_theme_cross_fade.dart';
 
 Color? _savedSplashColor;
 
@@ -472,6 +475,8 @@ void main([List<String> args = const <String>[]]) {
       // 第一步（守卫 test/startup/headless_launch_entry_guard_test.dart）。
       await holdHeadlessLaunchUntilUi(binding: binding);
       StartupTimeline.mark('binding+headless-gate');
+      // 只在 debug 下生效：build 里读了没订阅的状态就报错。
+      AppStateReadAudit.install();
       final bool hiddenTestMode =
           Platform.environment['FUSHI_TEST_HIDDEN']?.isNotEmpty == true ||
           Platform.environment.containsKey('HIBIKI_TEST_HIDDEN');
@@ -1603,6 +1608,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       prefs: () => ref.read(preferencesRepositoryProvider),
     );
     // 制作任务失败 / 完成但有静音占位时的全局提示（挂到唯一的制作队列上）。
+    bindMangaAudioPageUpdates(ref.read(appProvider));
     registerTtsRenderJobNotices(
       prefs: () => ref.read(preferencesRepositoryProvider),
     );
@@ -3944,12 +3950,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
           // 桌面端自动滚动条：外观不变，按偏一点也能抓住拇指拖、点轨道不再
           // 整页乱跳（见 FushiScrollBehavior）。
           scrollBehavior: const FushiScrollBehavior(),
-          // 启动首帧从 fallback 主题切到持久化主题时不做过渡；首帧呈现后恢复
-          // 正常的主题交叉过渡。墨水屏下始终关闭（中间灰帧每帧一次局部刷新）。
-          themeAnimationStyle:
-              (!_initialThemePresented || appModel.themeNotifier.einkMode)
-              ? AnimationStyle.noAnimation
-              : fushiThemeAnimationStyle,
+          // 换主题的过渡由下面 builder 里的 [FushiThemeCrossFade] 画（旧画面整屏
+          // 淡出）；框架自带的逐帧插值会让整棵树重建几十次，关掉。
+          themeAnimationStyle: AnimationStyle.noAnimation,
           // This is responsible for the initialising the global spacing across
           // the entire project, making use of the [spaces] package.
           builder: (context, child) {
@@ -4198,7 +4201,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // 第二块屏：新副屏出现时在主屏问一次「要用这块屏幕吗」（auto 策略）。
             return SecondScreenApprovalHost(
               openLink: _openCompanionLink,
-              child: SmoothWheelScrollScope(child: gated),
+              // 启动首帧从 fallback 主题切到持久化主题时不淡变；墨水屏下始终关闭
+              // （中间灰帧每帧一次局部刷新）。
+              child: FushiThemeCrossFade(
+                enabled:
+                    _initialThemePresented && !appModel.themeNotifier.einkMode,
+                child: SmoothWheelScrollScope(child: gated),
+              ),
             );
           },
         ),

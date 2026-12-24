@@ -122,6 +122,14 @@ final class RegisterBaselineStore<V, B> {
     await dropPending(assetKey);
   }
 
+  /// 批量补上还没有基线的条目（assetKey → 两端一致的值），一次写完；已有基线的不动。
+  /// 不碰「待确认」行：它对应的推送是否到达，仍由下一次判定按远端的值核对。
+  Future<void> recordMissing(Map<String, B> agreed) =>
+      _db.insertMissingSyncBaselines(baseDimension, <String, int>{
+        for (final MapEntry<String, B> e in agreed.entries)
+          e.key: semantics.encodeBaseline(e.value),
+      });
+
   /// 记下「待确认」值。本槽没有待确认维度时是编程错误。
   Future<void> recordPending(String assetKey, B value) => _db.setSyncBaseline(
     assetKey,
@@ -321,15 +329,58 @@ base class RegisterSyncKernel<K, V, B> {
         semantics.isStampless(remote)) {
       return true;
     }
-    final String assetKey = _local.assetKeyOf(key);
-    if (snapshot.pending.containsKey(assetKey)) return false;
-    if (semantics.stampOf(local) != semantics.stampOf(remote) ||
-        !semantics.samePosition(local, remote) ||
-        !semantics.sameValue(local, remote)) {
-      return false;
-    }
-    return snapshot.baselines[assetKey] ==
-        semantics.encodeBaseline(semantics.baselineOf(local));
+    return _agree(key, local: local, remote: remote, snapshot: snapshot) &&
+        snapshot.baselines[_local.assetKeyOf(key)] ==
+            semantics.encodeBaseline(semantics.baselineOf(local));
+  }
+
+  /// 两端值与时间戳都相同、没有「待确认」推送。
+  bool _agree(
+    K key, {
+    required V local,
+    required V remote,
+    required RegisterBaselineSnapshot snapshot,
+  }) =>
+      !snapshot.pending.containsKey(_local.assetKeyOf(key)) &&
+      semantics.stampOf(local) == semantics.stampOf(remote) &&
+      semantics.samePosition(local, remote) &&
+      semantics.sameValue(local, remote);
+
+  /// 两端已经一致，只差这台远端的基线从没记过（首次配对、换了 host、升级前的库）。
+  ///
+  /// 此时原路径是逐条重读远端 → [decide] → synced → [alignSynced]：不写远端、不落本端，
+  /// 唯一的效果是记下这份双方都有的值——攒起来经 [backfillBaselines] 一次写完即可，
+  /// 不值得每条一次往返。毒戳（远在未来）不算：原路径会把截过的戳推给远端。
+  ///
+  /// [remote] 必须是**绑定的那台远端**给的（BUG-4434）：清单取自绑定之前时，由调用方
+  /// 核对会话自那时起没换过远端。
+  bool lacksOnlyBaseline(
+    K key, {
+    required V local,
+    required V remote,
+    required RegisterBaselineSnapshot snapshot,
+  }) =>
+      snapshot.baselines[_local.assetKeyOf(key)] == null &&
+      _agree(key, local: local, remote: remote, snapshot: snapshot) &&
+      trustedStoredSyncStamp(
+            semantics.stampOf(local),
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          ) ==
+          semantics.stampOf(local);
+
+  /// 一次补齐 [agreed]（[lacksOnlyBaseline] 判定为真的条目 → 两端一致的值）的基线。
+  ///
+  /// 不拿条目锁也安全：只插入缺的行，判定之后实时上报 / 弹窗已记下的基线原样保留；
+  /// 期间两端任何一边又动过，「双方曾在这个值上一致」仍然成立，下一次三方判定正是
+  /// 要拿它当起点。写之前核对会话仍连着绑定的远端，换了就抛、一条都不写。
+  Future<void> backfillBaselines(Map<K, V> agreed) async {
+    if (agreed.isEmpty) return;
+    await bind();
+    _remote.checkBound();
+    await _baselines.recordMissing(<String, B>{
+      for (final MapEntry<K, V> e in agreed.entries)
+        _local.assetKeyOf(e.key): semantics.baselineOf(e.value),
+    });
   }
 
   /// 三方判定的唯一入口：sweep、开播与冲突弹窗都走这里，不各自读基线。

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/misc/image_analysis_cache.dart';
@@ -47,6 +48,28 @@ ImageProvider resizedFileImage(
   return isAvifPath(file.path)
       ? AvifFileImage(file, maxWidth: width)
       : ResizeImage(FileImage(file), width: width, allowUpscaling: false);
+}
+
+/// [path] 的封面图源（限尺寸解码）；没有路径或文件已知不在时为 null。可在 build 里调：
+/// 存在性读 [LocalCoverPresence]，不做同步 IO。
+ImageProvider? presentCoverImage(
+  String? path, {
+  int width = kLocalCoverDecodePixelWidth,
+}) => LocalCoverPresence.instance.mayExist(path)
+    ? resizedFileImage(File(path!), width: width)
+    : null;
+
+/// 把一张来路不明的封面换成按 [width] 解码：封面多半已包过一层 [ResizeImage]，而它
+/// 不能嵌套（内层断言 `getTargetSize == null`，图直接加载失败），所以先剥掉再包；
+/// [AvifFileImage] 自带宽度上限，换掉上限即可。
+ImageProvider redecodedImage(ImageProvider source, {required int width}) {
+  ImageProvider base = source;
+  while (base is ResizeImage) {
+    base = base.imageProvider;
+  }
+  return base is AvifFileImage
+      ? AvifFileImage(base.file, maxWidth: width)
+      : ResizeImage(base, width: width, allowUpscaling: false);
 }
 
 /// 本进程里 [resizedFileImage] 出现过的全部解码宽度（含默认 720）。
@@ -173,4 +196,6 @@ Future<void> evictLocalCoverCache(String path) async {
     // 取色种子、背景图主体位置等按图缓存的分析结果（代际号已由上面推进）。
     ImageAnalysisCache.evictEverywhere(provider);
   }
+  // 这条路径上的文件刚写好或刚删掉。只探它自己：批量刮削逐张走到这里。
+  LocalCoverPresence.instance.recheck(path);
 }

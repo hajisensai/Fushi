@@ -531,11 +531,23 @@ final class PrefsCore {
 
   // ── 读 ──────────────────────────────────────────────────────────
 
+  /// debug 专用：每个读入口读了哪个键就报一次（整表读报 [kWholeTableRead]，按前缀列键报
+  /// `<前缀>*`）。app 用它核对「画面读到的」与「声明订阅的」；只在 assert 里调用，
+  /// release 下不存在。
+  static bool Function(String key)? debugOnRead;
+
+  /// [debugOnRead] 里代表「读了整份偏好」的键。
+  static const String kWholeTableRead = '*';
+
+  /// 固定快照不是活状态，读它不报。
+  bool _debugRead(String key) => isReadOnly || (debugOnRead?.call(key) ?? true);
+
   /// [key] 的生效原始编码值（叠加层接管的键取会话值）；没有这一行 = null。没装载过就读抛
   /// [PrefsNotLoadedError]（所有读入口都经这里或 [baseRawOf] / [effectiveSnapshot] /
   /// [keysWithPrefix]）。
   String? rawOf(String key) {
     requireLoaded();
+    assert(_debugRead(key));
     return _live(key, _effectiveRaw(key));
   }
 
@@ -545,6 +557,7 @@ final class PrefsCore {
   /// [key] 的**全局**原始编码值，不看叠加层。
   String? baseRawOf(String key) {
     requireLoaded();
+    assert(_debugRead(key));
     return _live(key, _globalRaw(key));
   }
 
@@ -589,6 +602,7 @@ final class PrefsCore {
   /// 整份生效偏好的只读副本（全局值叠上当前会话）。
   Map<String, String> effectiveSnapshot() {
     requireLoaded();
+    assert(_debugRead(kWholeTableRead));
     return _effectiveMap();
   }
 
@@ -608,6 +622,7 @@ final class PrefsCore {
   /// 生效键里以 [prefix] 开头的那些。
   Iterable<String> keysWithPrefix(String prefix) sync* {
     requireLoaded();
+    assert(_debugRead('$prefix*'));
     final PrefsOverlay? overlay = _overlay;
     final bool overlaid =
         overlay != null && _bypassOverlay == 0 && overlay.isActive;

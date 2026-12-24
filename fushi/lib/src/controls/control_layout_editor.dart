@@ -3,6 +3,7 @@ import 'dart:ui' show PathMetric;
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -156,7 +157,7 @@ class ControlEditorStyle implements FushiSkinStyle {
       removalRadius: 16,
       addIcon: Icons.add,
       paletteItemIconColor: cs.primary,
-      usedMarkIcon: Icons.check,
+      usedMarkIcon: FushiIcons.check,
       panel: s.group,
       panelRadius: const BorderRadius.all(Radius.circular(16)),
       bar: s.card,

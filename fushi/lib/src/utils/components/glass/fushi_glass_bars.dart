@@ -4,7 +4,6 @@ import 'dart:ui' show ImageFilter, lerpDouble;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -16,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions, fushiHeaderTitleFloor;
+import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show
@@ -32,37 +32,33 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
-    show FushiAppleFloatingSurface;
+    show FushiAppleFloatingSurface, fushiGlassQuality;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassAppBar;
+    show GlassAppBar, GlassSegment, GlassSegmentedControl;
+import 'package:liquid_glass_widgets/widgets/shared/glass_focus_region.dart'
+    show GlassFocusRegion;
 
-// 顶栏族（AppBar / SliverAppBar / TabBar）的「设计系统分派」包装：构造参数与
+// 顶栏族（AppBar / TabBar）的「设计系统分派」包装：构造参数与
 // Material 原控件逐个同名同型，调用点只改类名。MD3 下原样构造原控件；玻璃下
 // 是 Apple 26 的导航栏形态：
-// - AppBar / SliverAppBar：仍是框架 AppBar（标题、bottom、系统状态栏样式、
-//   返回键行为全不变），但背景透明、无阴影无底线——顶栏不是一整块玻璃，
+// - AppBar：库的 [GlassAppBar]（见 [FushiAppleNavBar]），背景透明、无阴影无底线——顶栏不是一整块玻璃，
 //   玻璃只给栏上的控件：返回 / 关闭 / 抽屉键是一枚圆形玻璃钮，actions 收进
 //   一枚玻璃胶囊（iOS 26 UIBarButtonItemGroup / messages 演示的 Edit 胶囊）。
 //   标题桌面 20 bold 靠前、移动 17 semibold 居中（UINavigationBar 内联标题）。
-// - TabBar：iOS 26 分段控件——中性填充的胶囊轨道，选中段是一枚白（深色下
-//   浅灰）玻璃滑块，与 TabController 双向同步，Enter / 手柄 A 选中，方向键在
-//   页签间移动焦点。
+// - TabBar：库的 [GlassSegmentedControl]——中性填充的胶囊轨道，选中段是一枚可
+//   拖动的滑块，与 TabController 双向同步，Enter / 手柄 A 选中，方向键在页签间
+//   移动焦点。
 
 /// 栏上玻璃控件里的图标字号（SF Symbols 在 44 圆钮 / 胶囊里实测 ≈ 19–20）。
 const double _kGlassBarIconSize = 20;
-
-/// 玻璃顶栏 leading 槽的宽：玻璃圆钮 + 离屏幕边距（iOS 16 / macOS 12）。
-double _glassLeadingWidth(BuildContext context) =>
-    fushiAppleBarButtonExtent(context) + _appleBarSideInset(context);
 
 /// 玻璃顶栏上的一枚圆形玻璃钮（返回键 / 单个导航钮）：库的独立 bar button
 /// （[FushiAppleBarCircle]）。里面的 [FushiIconButtonControl] 自己处理点击、
@@ -310,30 +306,6 @@ List<Widget> _resolveGlassActions(
     ];
   }
   return resolved ?? const <Widget>[];
-}
-
-/// AppBar / SliverAppBar actions 槽里的 Apple 动作组（单个子组件：一枚共享
-/// 玻璃胶囊，放不下收「⋯」），离屏幕边 [_appleBarSideInset]。
-List<Widget>? _glassActions(
-  BuildContext context, {
-  required List<Widget>? actions,
-  required bool automaticallyImplyActions,
-  required double budget,
-}) {
-  final List<Widget> resolved = _resolveGlassActions(
-    context,
-    actions: actions,
-    automaticallyImplyActions: automaticallyImplyActions,
-  );
-  if (resolved.isEmpty) return null;
-  return <Widget>[
-    Center(
-      child: Padding(
-        padding: EdgeInsetsDirectional.only(end: _appleBarSideInset(context)),
-        child: _AppleBarActions(actions: resolved, budget: budget),
-      ),
-    ),
-  ];
 }
 
 /// 返回键图标统一：MD3 一律 Material 的 `arrow_back`（框架在 iOS / macOS 上
@@ -710,33 +682,21 @@ double fushiAppleLargeTitleBand(BuildContext context) => _isDesktopBar(context)
 
 /// iOS 大标题行（`prefersLargeTitles`，与库 `GlassLargeTitle` 同字阶：iOS 34 /
 /// 桌面 26 bold，靠前）：滚动时随内容上移收进导航栏、换成居中 17pt 小标题。
-/// [badge] 是标题前的形状图标（设置分类图标等）。
 class FushiAppleLargeTitle extends StatelessWidget {
-  const FushiAppleLargeTitle({required this.title, this.badge, super.key});
+  const FushiAppleLargeTitle({required this.title, super.key});
 
   final String title;
-  final Widget? badge;
 
   @override
-  Widget build(BuildContext context) {
-    final Widget? lead = badge;
-    return Semantics(
-      header: true,
-      child: Row(
-        children: <Widget>[
-          if (lead != null) ...<Widget>[lead, const SizedBox(width: 10)],
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: _glassLargeTitleStyle(context),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Text(
+      title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: _glassLargeTitleStyle(context),
+    ),
+  );
 }
 
 /// 大标题收起进度（0 = 大标题完全露出，1 = 已收进导航栏）对应的两段淡变：
@@ -1281,430 +1241,6 @@ class _M3eAppBarScrollAwayState extends State<_M3eAppBarScrollAway> {
   Widget build(BuildContext context) => widget.builder(_chrome, _scrolledUnder);
 }
 
-/// [SliverAppBar] 的变体：普通 / medium / large（M3 可收起的大标题栏）。
-enum _FushiSliverAppBarVariant { small, medium, large }
-
-/// [SliverAppBar] 的设计系统分派版（含 `.medium` / `.large`）。
-///
-/// - MD3：原样构造 [SliverAppBar] / [SliverAppBar.medium] /
-///   [SliverAppBar.large]（M3 的 headlineSmall / headlineMedium 大标题随滚动
-///   收进 22 号的小标题）。
-/// - Apple 26：有标题、调用方没自带 flexibleSpace 时是 iOS 大标题导航栏——
-///   大标题（iOS 34 / 桌面 26 bold，靠前）排在工具栏下面，随滚动被工具栏
-///   「吃进去」并淡出，同时居中的 17 semibold 小标题淡入；栏钉住（floating
-///   栏除外）。钉住后内容在栏下面滚，栏的下沿是一段 scroll edge 渐隐。
-class FushiSliverAppBar extends StatelessWidget {
-  const FushiSliverAppBar({
-    super.key,
-    this.leading,
-    this.automaticallyImplyLeading = true,
-    this.title,
-    this.actions,
-    this.automaticallyImplyActions = true,
-    this.flexibleSpace,
-    this.bottom,
-    this.elevation,
-    this.scrolledUnderElevation,
-    this.shadowColor,
-    this.surfaceTintColor,
-    this.forceElevated = false,
-    this.backgroundColor,
-    this.foregroundColor,
-    this.iconTheme,
-    this.actionsIconTheme,
-    this.primary = true,
-    this.centerTitle,
-    this.excludeHeaderSemantics = false,
-    this.titleSpacing,
-    this.collapsedHeight,
-    this.expandedHeight,
-    this.floating = false,
-    this.pinned = false,
-    this.snap = false,
-    this.stretch = false,
-    this.stretchTriggerOffset = 100.0,
-    this.onStretchTrigger,
-    this.shape,
-    this.toolbarHeight = kToolbarHeight,
-    this.leadingWidth,
-    this.toolbarTextStyle,
-    this.titleTextStyle,
-    this.systemOverlayStyle,
-    this.forceMaterialTransparency = false,
-    this.useDefaultSemanticsOrder = true,
-    this.clipBehavior,
-    this.actionsPadding,
-  }) : _variant = _FushiSliverAppBarVariant.small;
-
-  /// [SliverAppBar.medium] 的分派版（默认钉住、工具栏 64）。
-  const FushiSliverAppBar.medium({
-    super.key,
-    this.leading,
-    this.automaticallyImplyLeading = true,
-    this.title,
-    this.actions,
-    this.automaticallyImplyActions = true,
-    this.flexibleSpace,
-    this.bottom,
-    this.elevation,
-    this.scrolledUnderElevation,
-    this.shadowColor,
-    this.surfaceTintColor,
-    this.forceElevated = false,
-    this.backgroundColor,
-    this.foregroundColor,
-    this.iconTheme,
-    this.actionsIconTheme,
-    this.primary = true,
-    this.centerTitle,
-    this.excludeHeaderSemantics = false,
-    this.titleSpacing,
-    this.collapsedHeight,
-    this.expandedHeight,
-    this.floating = false,
-    this.pinned = true,
-    this.snap = false,
-    this.stretch = false,
-    this.stretchTriggerOffset = 100.0,
-    this.onStretchTrigger,
-    this.shape,
-    this.toolbarHeight = 64,
-    this.leadingWidth,
-    this.toolbarTextStyle,
-    this.titleTextStyle,
-    this.systemOverlayStyle,
-    this.forceMaterialTransparency = false,
-    this.useDefaultSemanticsOrder = true,
-    this.clipBehavior,
-    this.actionsPadding,
-  }) : _variant = _FushiSliverAppBarVariant.medium;
-
-  /// [SliverAppBar.large] 的分派版（默认钉住、工具栏 64）。
-  const FushiSliverAppBar.large({
-    super.key,
-    this.leading,
-    this.automaticallyImplyLeading = true,
-    this.title,
-    this.actions,
-    this.automaticallyImplyActions = true,
-    this.flexibleSpace,
-    this.bottom,
-    this.elevation,
-    this.scrolledUnderElevation,
-    this.shadowColor,
-    this.surfaceTintColor,
-    this.forceElevated = false,
-    this.backgroundColor,
-    this.foregroundColor,
-    this.iconTheme,
-    this.actionsIconTheme,
-    this.primary = true,
-    this.centerTitle,
-    this.excludeHeaderSemantics = false,
-    this.titleSpacing,
-    this.collapsedHeight,
-    this.expandedHeight,
-    this.floating = false,
-    this.pinned = true,
-    this.snap = false,
-    this.stretch = false,
-    this.stretchTriggerOffset = 100.0,
-    this.onStretchTrigger,
-    this.shape,
-    this.toolbarHeight = 64,
-    this.leadingWidth,
-    this.toolbarTextStyle,
-    this.titleTextStyle,
-    this.systemOverlayStyle,
-    this.forceMaterialTransparency = false,
-    this.useDefaultSemanticsOrder = true,
-    this.clipBehavior,
-    this.actionsPadding,
-  }) : _variant = _FushiSliverAppBarVariant.large;
-
-  final Widget? leading;
-  final bool automaticallyImplyLeading;
-  final Widget? title;
-  final List<Widget>? actions;
-  final bool automaticallyImplyActions;
-  final Widget? flexibleSpace;
-  final PreferredSizeWidget? bottom;
-  final double? elevation;
-  final double? scrolledUnderElevation;
-  final Color? shadowColor;
-  final Color? surfaceTintColor;
-  final bool forceElevated;
-  final Color? backgroundColor;
-  final Color? foregroundColor;
-  final IconThemeData? iconTheme;
-  final IconThemeData? actionsIconTheme;
-  final bool primary;
-  final bool? centerTitle;
-  final bool excludeHeaderSemantics;
-  final double? titleSpacing;
-  final double? collapsedHeight;
-  final double? expandedHeight;
-  final bool floating;
-  final bool pinned;
-  final bool snap;
-  final bool stretch;
-  final double stretchTriggerOffset;
-  final AsyncCallback? onStretchTrigger;
-  final ShapeBorder? shape;
-  final double toolbarHeight;
-  final double? leadingWidth;
-  final TextStyle? toolbarTextStyle;
-  final TextStyle? titleTextStyle;
-  final SystemUiOverlayStyle? systemOverlayStyle;
-  final bool forceMaterialTransparency;
-  final bool useDefaultSemanticsOrder;
-  final Clip? clipBehavior;
-  final EdgeInsetsGeometry? actionsPadding;
-  final _FushiSliverAppBarVariant _variant;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
-      return _BackIconTheme(child: _material(context));
-    }
-    return _BackIconTheme(child: _glass(context));
-  }
-
-  SliverAppBar _material(BuildContext context) {
-    switch (_variant) {
-      case _FushiSliverAppBarVariant.small:
-        return SliverAppBar(
-          leading: leading,
-          automaticallyImplyLeading: automaticallyImplyLeading,
-          title: title,
-          actions: actions,
-          automaticallyImplyActions: automaticallyImplyActions,
-          flexibleSpace: flexibleSpace,
-          bottom: bottom,
-          elevation: elevation,
-          scrolledUnderElevation: scrolledUnderElevation,
-          shadowColor: shadowColor,
-          surfaceTintColor: surfaceTintColor,
-          forceElevated: forceElevated,
-          backgroundColor: backgroundColor,
-          foregroundColor: foregroundColor,
-          iconTheme: iconTheme,
-          actionsIconTheme: actionsIconTheme,
-          primary: primary,
-          centerTitle: centerTitle,
-          excludeHeaderSemantics: excludeHeaderSemantics,
-          titleSpacing: titleSpacing,
-          collapsedHeight: collapsedHeight,
-          expandedHeight: expandedHeight,
-          floating: floating,
-          pinned: pinned,
-          snap: snap,
-          stretch: stretch,
-          stretchTriggerOffset: stretchTriggerOffset,
-          onStretchTrigger: onStretchTrigger,
-          shape: shape,
-          toolbarHeight: toolbarHeight,
-          leadingWidth: leadingWidth,
-          toolbarTextStyle: toolbarTextStyle,
-          titleTextStyle:
-              titleTextStyle ??
-              (foregroundColor == null ? _md3BarTitleStyle(context) : null),
-          systemOverlayStyle: systemOverlayStyle,
-          forceMaterialTransparency: forceMaterialTransparency,
-          useDefaultSemanticsOrder: useDefaultSemanticsOrder,
-          clipBehavior: clipBehavior,
-          actionsPadding: actionsPadding,
-        );
-      case _FushiSliverAppBarVariant.medium:
-        return SliverAppBar.medium(
-          leading: leading,
-          automaticallyImplyLeading: automaticallyImplyLeading,
-          title: title,
-          actions: actions,
-          automaticallyImplyActions: automaticallyImplyActions,
-          flexibleSpace: flexibleSpace,
-          bottom: bottom,
-          elevation: elevation,
-          scrolledUnderElevation: scrolledUnderElevation,
-          shadowColor: shadowColor,
-          surfaceTintColor: surfaceTintColor,
-          forceElevated: forceElevated,
-          backgroundColor: backgroundColor,
-          foregroundColor: foregroundColor,
-          iconTheme: iconTheme,
-          actionsIconTheme: actionsIconTheme,
-          primary: primary,
-          centerTitle: centerTitle,
-          excludeHeaderSemantics: excludeHeaderSemantics,
-          titleSpacing: titleSpacing,
-          collapsedHeight: collapsedHeight,
-          expandedHeight: expandedHeight,
-          floating: floating,
-          pinned: pinned,
-          snap: snap,
-          stretch: stretch,
-          stretchTriggerOffset: stretchTriggerOffset,
-          onStretchTrigger: onStretchTrigger,
-          shape: shape,
-          toolbarHeight: toolbarHeight,
-          leadingWidth: leadingWidth,
-          toolbarTextStyle: toolbarTextStyle,
-          titleTextStyle: titleTextStyle,
-          systemOverlayStyle: systemOverlayStyle,
-          forceMaterialTransparency: forceMaterialTransparency,
-          useDefaultSemanticsOrder: useDefaultSemanticsOrder,
-          clipBehavior: clipBehavior,
-          actionsPadding: actionsPadding,
-        );
-      case _FushiSliverAppBarVariant.large:
-        return SliverAppBar.large(
-          leading: leading,
-          automaticallyImplyLeading: automaticallyImplyLeading,
-          title: title,
-          actions: actions,
-          automaticallyImplyActions: automaticallyImplyActions,
-          flexibleSpace: flexibleSpace,
-          bottom: bottom,
-          elevation: elevation,
-          scrolledUnderElevation: scrolledUnderElevation,
-          shadowColor: shadowColor,
-          surfaceTintColor: surfaceTintColor,
-          forceElevated: forceElevated,
-          backgroundColor: backgroundColor,
-          foregroundColor: foregroundColor,
-          iconTheme: iconTheme,
-          actionsIconTheme: actionsIconTheme,
-          primary: primary,
-          centerTitle: centerTitle,
-          excludeHeaderSemantics: excludeHeaderSemantics,
-          titleSpacing: titleSpacing,
-          collapsedHeight: collapsedHeight,
-          expandedHeight: expandedHeight,
-          floating: floating,
-          pinned: pinned,
-          snap: snap,
-          stretch: stretch,
-          stretchTriggerOffset: stretchTriggerOffset,
-          onStretchTrigger: onStretchTrigger,
-          shape: shape,
-          toolbarHeight: toolbarHeight,
-          leadingWidth: leadingWidth,
-          toolbarTextStyle: toolbarTextStyle,
-          titleTextStyle: titleTextStyle,
-          systemOverlayStyle: systemOverlayStyle,
-          forceMaterialTransparency: forceMaterialTransparency,
-          useDefaultSemanticsOrder: useDefaultSemanticsOrder,
-          clipBehavior: clipBehavior,
-          actionsPadding: actionsPadding,
-        );
-    }
-  }
-
-  /// 自带 flexibleSpace（封面头图之类）的调用方有自己的设计，只换控件皮肤、
-  /// 不接大标题与渐隐底。
-  Widget _glass(BuildContext context) {
-    // 动作组的宽度预算要整条栏的宽：AppBar 的 actions 行给子组件的是无界宽，
-    // 从 sliver 的横轴宽算。
-    return SliverLayoutBuilder(
-      builder: (BuildContext context, SliverConstraints constraints) =>
-          _glassBar(context, constraints.crossAxisExtent),
-    );
-  }
-
-  Widget _glassBar(BuildContext context, double barWidth) {
-    final bool desktop = _isDesktopBar(context);
-    final bool ownBackdrop = flexibleSpace == null;
-    final Widget? resolvedTitle = title;
-    final bool largeTitle =
-        ownBackdrop &&
-        resolvedTitle != null &&
-        (_variant != _FushiSliverAppBarVariant.small || expandedHeight == null);
-    final double bottomHeight = bottom?.preferredSize.height ?? 0;
-    final double band = fushiAppleLargeTitleBand(context);
-    final Color pageColor = Theme.of(context).scaffoldBackgroundColor;
-    final Widget? glassLeading = _glassLeading(
-      context,
-      leading: leading,
-      automaticallyImplyLeading: automaticallyImplyLeading,
-    );
-    final bool center = largeTitle ? true : (centerTitle ?? !desktop);
-    return SliverAppBar(
-      leading: glassLeading,
-      automaticallyImplyLeading: automaticallyImplyLeading,
-      title: largeTitle
-          ? _AppleCollapsedTitle(band: band, child: resolvedTitle)
-          : resolvedTitle,
-      actions: _glassActions(
-        context,
-        actions: actions,
-        automaticallyImplyActions: automaticallyImplyActions,
-        budget: _appleActionsBudget(
-          context,
-          barWidth: barWidth,
-          hasLeading: glassLeading != null,
-          hasTitle: resolvedTitle != null,
-          centerTitle: center,
-        ),
-      ),
-      automaticallyImplyActions: automaticallyImplyActions,
-      flexibleSpace: ownBackdrop
-          ? _AppleSliverBackdrop(
-              color: pageColor,
-              largeTitle: largeTitle ? resolvedTitle : null,
-              largeTitleStyle: _glassLargeTitleStyle(context),
-              band: band,
-              bottomHeight: bottomHeight,
-              horizontalPadding: desktop
-                  ? 20 * fushiAppleMacScale(context)
-                  : 16,
-            )
-          : flexibleSpace,
-      bottom: bottom,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      shadowColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      forceElevated: forceElevated,
-      // 不是玻璃面。自绘底（[_AppleSliverBackdrop]）时栏本身透明——底与
-      // 下沿渐隐由它画；调用方自带 flexibleSpace 时仍是页面实色底，钉住时
-      // 滚上来的内容不会从标题底下透出来。
-      backgroundColor: ownBackdrop ? Colors.transparent : pageColor,
-      foregroundColor: foregroundColor,
-      iconTheme: iconTheme,
-      actionsIconTheme: actionsIconTheme,
-      primary: primary,
-      centerTitle: center,
-      excludeHeaderSemantics: excludeHeaderSemantics,
-      titleSpacing: titleSpacing,
-      collapsedHeight: collapsedHeight,
-      expandedHeight: largeTitle
-          ? (expandedHeight ?? toolbarHeight + band + bottomHeight)
-          : expandedHeight,
-      floating: floating,
-      // iOS 的大标题导航栏恒钉住；floating 栏保留调用方的行为。
-      pinned: largeTitle && !floating ? true : pinned,
-      snap: snap,
-      stretch: stretch,
-      stretchTriggerOffset: stretchTriggerOffset,
-      onStretchTrigger: onStretchTrigger,
-      shape: shape,
-      toolbarHeight: toolbarHeight,
-      leadingWidth: leadingWidth ?? _glassLeadingWidth(context),
-      toolbarTextStyle: toolbarTextStyle,
-      titleTextStyle:
-          titleTextStyle ??
-          (largeTitle
-              ? _glassInlineTitleStyle(context)
-              : _glassTitleStyle(context)),
-      systemOverlayStyle: systemOverlayStyle,
-      forceMaterialTransparency: forceMaterialTransparency,
-      useDefaultSemanticsOrder: useDefaultSemanticsOrder,
-      clipBehavior: clipBehavior,
-      actionsPadding: actionsPadding,
-    );
-  }
-}
-
 /// iOS 大标题行占的高度（UINavigationBar 大标题模式 96 − 内联 44 = 52）；
 /// macOS 26 的窗口大标题小一号。
 const double _kAppleLargeTitleBand = 52;
@@ -1745,111 +1281,6 @@ TextStyle _glassInlineTitleStyle(BuildContext context) {
       fontWeight: FontWeight.w600,
     ),
   );
-}
-
-/// 大标题行还露在外面的高度（0 = 完全收进工具栏）。读 SliverAppBar 提供的
-/// [FlexibleSpaceBarSettings]；读不到（不在 SliverAppBar 里）当作已收起。
-double _visibleLargeTitleBand(BuildContext context) {
-  final FlexibleSpaceBarSettings? settings = context
-      .dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
-  if (settings == null) return 0;
-  return math.max(0, settings.currentExtent - settings.minExtent);
-}
-
-/// 工具栏里的内联小标题：大标题还露着时隐藏，大标题快收进工具栏时淡入。
-/// 纯由滚动位置驱动（不是定时动画），减弱动态效果下同样跟手。
-class _AppleCollapsedTitle extends StatelessWidget {
-  const _AppleCollapsedTitle({required this.band, required this.child});
-
-  final double band;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final double visible = _visibleLargeTitleBand(context);
-    final double opacity = (1 - visible / (band * 0.45)).clamp(0.0, 1.0);
-    return ExcludeSemantics(
-      excluding: opacity == 0,
-      child: Opacity(opacity: opacity, child: child),
-    );
-  }
-}
-
-/// Apple 大标题 SliverAppBar 的底：页面实色 + 下沿 scroll edge 段（钉住后
-/// 内容在栏下面滚时，这一段从实色渐隐成透明并叠渐进模糊），以及工具栏下面
-/// 那行靠前的大标题——它随栏收起被工具栏「吃进去」（裁剪）并淡出。
-class _AppleSliverBackdrop extends StatelessWidget {
-  const _AppleSliverBackdrop({
-    required this.color,
-    required this.largeTitle,
-    required this.largeTitleStyle,
-    required this.band,
-    required this.bottomHeight,
-    required this.horizontalPadding,
-  });
-
-  final Color color;
-  final Widget? largeTitle;
-  final TextStyle largeTitleStyle;
-  final double band;
-  final double bottomHeight;
-  final double horizontalPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final FlexibleSpaceBarSettings? settings = context
-        .dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
-    final bool under = settings?.isScrolledUnder ?? false;
-    final double visible = _visibleLargeTitleBand(context);
-    final double titleOpacity = ((visible - band * 0.35) / (band * 0.5)).clamp(
-      0.0,
-      1.0,
-    );
-    final Widget? title = largeTitle;
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        // 停在顶部：栏区是页面实底；钉住后内容在栏下面滚：实底淡出，换成
-        // iOS 27 scroll edge 底（模糊 + 压暗、下沿发丝线）。
-        AnimatedOpacity(
-          opacity: under ? 0 : 1,
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          curve: FushiMotion.standard,
-          child: ColoredBox(color: color),
-        ),
-        FushiAppleSoftScrollEdge(visible: under, color: color, fill: true),
-        if (title != null && settings != null)
-          Positioned(
-            left: horizontalPadding,
-            right: horizontalPadding,
-            top: settings.minExtent - bottomHeight,
-            bottom: bottomHeight,
-            child: ClipRect(
-              child: OverflowBox(
-                alignment: AlignmentDirectional.bottomStart,
-                minHeight: 0,
-                maxHeight: double.infinity,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: ExcludeSemantics(
-                    excluding: titleOpacity == 0,
-                    child: Opacity(
-                      opacity: titleOpacity,
-                      child: DefaultTextStyle(
-                        style: largeTitleStyle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        child: Semantics(header: true, child: title),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
 }
 
 /// 本页该不该画隐含返回键：与 [AppBar] 同一判据，看**本页所在路由**
@@ -2007,7 +1438,7 @@ class FushiShellActionsSlot extends ChangeNotifier {
 ///
 /// - Apple：iOS 34 / 桌面 26 bold 的大标题靠前，收起时被条的下沿「吃进去」
 ///   并淡出，同时条顶部淡入居中的 17 semibold 小标题（与
-///   [FushiSliverAppBar.large] 的玻璃版同一字阶）；条本身无底色。
+///   [FushiAppleLargeTitle] 同一字阶）；条本身无底色。
 /// - MD3：large top app bar 语义——headlineMedium（28）靠前，收起成
 ///   titleLarge（22）靠前小标题，底色从透明过渡到 surfaceContainer，无阴影线。
 ///
@@ -2264,12 +1695,12 @@ class FushiShellLargeTitleBar extends StatelessWidget {
   }
 }
 
-/// Apple 文字页签在 label 内边距之内、文字两侧各再留的内衬（悬停 / 焦点圆角
-/// 底的呼吸位）。量页签宽度的调用方（`LibrarySectionTabs` 的铺满判据）必须把它
-/// 算进去，否则判「放得下」的一档实际会把文字挤到渐隐截断。
+/// Apple 文字页签两侧、label 内边距之内各再留的内衬。量页签宽度的调用方
+/// （`LibrarySectionTabs` 的铺满判据）必须把它算进去，否则判「放得下」的一档
+/// 实际会放不下。
 const double kFushiAppleTabContentInset = 6.0;
 
-/// Apple 文字页签的首选左右内边距；铺满档放不下时最多收到 [_kAppleTabMinPadding]。
+/// Apple 分段页签的首选左右内边距；铺满档放不下时最多收到 [_kAppleTabMinPadding]。
 const double _kAppleTabPadding = 12.0;
 const double _kAppleTabMinPadding = 4.0;
 
@@ -2710,6 +2141,16 @@ class _FushiM3eSegmentedTabs extends StatelessWidget {
   }
 }
 
+/// Apple 设计系统的页签：库的 [GlassSegmentedControl.scrollable]（iOS 27 分段
+/// 控件：灰轨 + 随切换滑动、可拖动的选中胶囊），与 [TabController] 双向同步。
+///
+/// 一律用 `.scrollable` 形态，不用定宽形态：定宽形态只收 2–6 段且强制等分，
+/// 最长的页签先被省略号截断（BUG-4205）。段宽由 [fushiSegmentWidths] 分好后
+/// 作为每段内容的宽交给库；放不下时库自己横滑并把选中段滚进可视区。
+///
+/// 库的可滚动形态只给每段无障碍语义、不给键盘焦点，段内容外包库的
+/// [GlassFocusRegion]（定宽形态用的同一个）补上：每个页签仍是一个可 Tab 到达的
+/// 停靠点，Enter / 手柄 A 选中。
 class _FushiGlassTabBar extends StatefulWidget {
   const _FushiGlassTabBar({required this.bar});
 
@@ -2721,14 +2162,11 @@ class _FushiGlassTabBar extends StatefulWidget {
 
 class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
     with StateResourceScope<_FushiGlassTabBar> {
+  /// 库分段控件轨道的内边距（四周）。
+  static const double _trackPadding = 2;
+
   TabController? _controller;
   int _shown = 0;
-  List<GlobalKey> _segmentKeys = <GlobalKey>[];
-
-  /// 各页签的文字（内容）区：指示条按它量宽度，铺满（fill）档的页签再宽，
-  /// 短条也只跟文字一样长（iOS 文字页签的下划线跟字走）。
-  List<GlobalKey> _contentKeys = <GlobalKey>[];
-  final GlobalKey _rowKey = GlobalKey();
 
   FushiTabBar get _bar => widget.bar;
 
@@ -2760,9 +2198,9 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
     if (animation == null) {
       onTeardown(() {}, slot: #tabAnimation);
     } else {
-      listenTo(animation, _onAnimation, slot: #tabAnimation);
+      listenTo(animation, _syncShown, slot: #tabAnimation);
     }
-    listenTo(next, _onIndex, slot: #tabController);
+    listenTo(next, _syncShown, slot: #tabController);
     _shown = next.index;
   }
 
@@ -2773,30 +2211,8 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
     return value.round().clamp(0, c.length - 1);
   }
 
-  void _onAnimation() {
+  void _syncShown() {
     if (_selected != _shown && mounted) setState(() => _shown = _selected);
-  }
-
-  void _onIndex() {
-    if (!mounted) return;
-    setState(() => _shown = _selected);
-    _scrollSelectedIntoView();
-  }
-
-  void _scrollSelectedIntoView() {
-    if (!_bar.isScrollable) return;
-    schedulePostFrame((_) {
-      if (!mounted) return;
-      final int index = _controller!.index;
-      if (index >= _segmentKeys.length) return;
-      final BuildContext? target = _segmentKeys[index].currentContext;
-      if (target == null) return;
-      // 焦点驱动滚动的唯一实现者（守卫 focus_architecture_static_test）。
-      FushiFocusScroll.ensureVisible(
-        target,
-        duration: fushiMotionDuration(context, Durations.short4),
-      );
-    });
   }
 
   void _select(int index) {
@@ -2804,383 +2220,277 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
     _bar.onTap?.call(index);
   }
 
-  static String _semanticLabelOf(Widget tab) {
-    if (tab is Tab) {
-      if (tab.text != null) return tab.text!;
-      final Widget? child = tab.child;
-      if (child is Text) return child.data ?? '';
+  /// 页签的文字；不是「文字页签」（[Tab.text] 或 [Tab.child] 是 [Text]）时 null。
+  static String? _labelOf(Widget tab) {
+    if (tab is! Tab) return null;
+    final Widget? child = tab.child;
+    return tab.text ?? (child is Text ? child.data : null);
+  }
+
+  /// 页签内容的自然宽；量不出（非文字页签）时 null。选中 / 未选中取较宽者，
+  /// 切换时段宽不变。
+  double? _contentWidth(
+    BuildContext context,
+    Widget tab,
+    TextScaler scaler,
+    List<TextStyle> styles,
+  ) {
+    final String? label = _labelOf(tab);
+    if (label == null) return null;
+    double width = (tab as Tab).icon == null ? 0 : 24;
+    for (final TextStyle style in styles) {
+      final TextPainter painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        locale: Localizations.maybeLocaleOf(context),
+        maxLines: 1,
+      )..layout();
+      width = math.max(width, painter.width.ceilToDouble());
+      painter.dispose();
     }
-    return '';
+    return width;
+  }
+
+  TextStyle _labelStyle(BuildContext context, {required bool selected}) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    final TextStyle base =
+        (selected
+            ? _bar.labelStyle
+            : (_bar.unselectedLabelStyle ?? _bar.labelStyle)) ??
+        Theme.of(context).textTheme.titleSmall ??
+        const TextStyle();
+    return base.copyWith(
+      // 主题里的 MD3 TabBarTheme 颜色不读，调用方显式给的颜色照用。
+      color: selected
+          ? (_bar.labelColor ?? apple.label)
+          : (_bar.unselectedLabelColor ?? apple.secondaryLabel),
+      // 下限 12：库页分区页签在窄屏逐级收紧时会显式下发 13 / 12 号字。
+      fontSize: (base.fontSize ?? 14).clamp(12.0, 15.0),
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    );
+  }
+
+  /// 第 [i] 段的内容：铺满整段（悬停 / 焦点 / 命中都是整段），页签本体居中。
+  Widget _segmentContent(
+    BuildContext context,
+    int i, {
+    required bool selected,
+    required double? width,
+    required double height,
+  }) {
+    Widget content = SizedBox(
+      width: width,
+      height: height,
+      child: Center(widthFactor: 1, child: _bar.tabs[i]),
+    );
+    if (_bar.textScaler != null) {
+      content = MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: _bar.textScaler),
+        child: content,
+      );
+    }
+    // 库对「点已选中的段」不回调，而 [TabBar.onTap] 会：选中段自己接住这次点按。
+    if (selected && _bar.onTap != null) {
+      content = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: () => _select(i),
+        child: content,
+      );
+    }
+    content = GlassFocusRegion(
+      enabled: true,
+      shape: const StadiumBorder(),
+      onKeyboardActivate: () => _select(i),
+      child: content,
+    );
+    final TabValueChanged<bool>? onHover = _bar.onHover;
+    if (onHover != null) {
+      content = MouseRegion(
+        onEnter: (_) => onHover(true, i),
+        onExit: (_) => onHover(false, i),
+        child: content,
+      );
+    }
+    final TabValueChanged<bool>? onFocusChange = _bar.onFocusChange;
+    if (onFocusChange != null) {
+      content = Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (bool focused) => onFocusChange(focused, i),
+        child: content,
+      );
+    }
+    return content;
+  }
+
+  /// 库的分段控件。[widths] 为 null = 各段按内容自然宽。
+  Widget _control(
+    BuildContext context, {
+    required List<double>? widths,
+    required double height,
+    required TextStyle selectedStyle,
+    required TextStyle unselectedStyle,
+  }) {
+    final int n = _bar.tabs.length;
+    final int selected = _shown.clamp(0, n - 1);
+    // 库的可滚动形态按「首段在左」量段位置，RTL 下选中胶囊会落在镜像的那段上：
+    // 控件自身固定 LTR，段序与下标在这里镜像，段内容恢复环境方向。
+    final TextDirection ambient = Directionality.of(context);
+    final bool rtl = ambient == TextDirection.rtl;
+    int logical(int physical) => rtl ? n - 1 - physical : physical;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: GlassSegmentedControl.scrollable(
+        // 库只在段数变化时重量段宽；段宽变了（窗口缩放、字号、语言）要重挂。
+        key: ValueKey<String>('$n|$rtl|$height|${widths?.join(',')}'),
+        height: height,
+        padding: const EdgeInsets.all(_trackPadding),
+        labelPadding: EdgeInsets.zero,
+        iconSize: 20,
+        quality: fushiGlassQuality(context),
+        scrollController: _bar.scrollController,
+        indicatorColor: _bar.indicatorColor,
+        selectedTextStyle: selectedStyle,
+        unselectedTextStyle: unselectedStyle,
+        selectedIndex: logical(selected),
+        onSegmentSelected: (int physical) => _select(logical(physical)),
+        segments: <GlassSegment>[
+          for (int p = 0; p < n; p++)
+            GlassSegment(
+              semanticLabel: _labelOf(_bar.tabs[logical(p)]),
+              icon: Directionality(
+                textDirection: ambient,
+                child: _segmentContent(
+                  context,
+                  logical(p),
+                  selected: logical(p) == selected,
+                  width: widths?[logical(p)],
+                  height: height - 2 * _trackPadding,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FushiAppleColors apple = appleColorsOf(context);
     final List<Widget> tabs = _bar.tabs;
-    if (_segmentKeys.length != tabs.length) {
-      _segmentKeys = <GlobalKey>[
-        for (int i = 0; i < tabs.length; i++) GlobalKey(),
-      ];
-      _contentKeys = <GlobalKey>[
-        for (int i = 0; i < tabs.length; i++) GlobalKey(),
-      ];
-    }
-    const double outerVertical = 0;
-    final TextStyle sampleStyle =
-        _bar.labelStyle ?? theme.textTheme.titleSmall ?? const TextStyle();
-    final double sampleFontSize = (sampleStyle.fontSize ?? 14.0).clamp(
-      12.0,
-      15.0,
-    );
-    final TextScaler effectiveScaler =
+    if (tabs.isEmpty) return SizedBox(height: _bar.preferredSize.height);
+    final TextStyle selectedStyle = _labelStyle(context, selected: true);
+    final TextStyle unselectedStyle = _labelStyle(context, selected: false);
+    final TextScaler scaler =
         _bar.textScaler ?? MediaQuery.textScalerOf(context);
-    final double scaledLine =
-        effectiveScaler.scale(sampleFontSize) * (sampleStyle.height ?? 1.4);
-    final double height = math.max(
+    final double line =
+        scaler.scale(selectedStyle.fontSize!) * (selectedStyle.height ?? 1.4);
+    // 整条的最小高；装在 AppBar 里时栏高固定是 preferredSize：只要一行字放得下就
+    // 不往上长。
+    final double barHeight = math.max(
       _bar.preferredSize.height,
-      // 装在 AppBar 里时栏高固定是 preferredSize：只要一行字放得下就不往上长。
-      scaledLine + 4.0,
+      line + 2 * _trackPadding,
     );
-    final int selected = _shown.clamp(0, tabs.length - 1);
-    // 选中下划线：调用方的 indicatorColor 优先，否则强调色（默认单色主题即
-    // 黑 / 白）。圆角短条，宽度跟随文字。
-    final Color indicator = _bar.indicatorColor ?? apple.accent;
+    // 触屏取库可滚动分段的出厂高 44（命中区不缩），桌面宽窗收到 32；大字号按行高
+    // 长高，不超过整条的高。带图标的双行页签撑满。
+    final bool twoLine = tabs.any(
+      (Widget tab) => tab is Tab && tab.icon != null && _labelOf(tab) != null,
+    );
+    final double height = twoLine
+        ? barHeight
+        : math.min(
+            barHeight,
+            math.max(
+              fushiAppleUsesMacMetrics(context)
+                  ? 32 * fushiAppleMacScale(context)
+                  : 44,
+              line + 8,
+            ),
+          );
     final TabAlignment alignment =
         _bar.tabAlignment ??
         TabBarTheme.of(context).tabAlignment ??
         (_bar.isScrollable ? TabAlignment.start : TabAlignment.fill);
     final bool fill = !_bar.isScrollable && alignment == TabAlignment.fill;
-    // 铺满档（BUG-4205）：页签宽由 [FushiSegmentRow] 按共用分宽分配，不再
-    // 「各页签等分整行」让最长的页签先变省略号。调用方没给 labelPadding 时，
-    // 页签自身只带最小内边距，首选内边距多出的部分作为 extras 交给分宽
-    // （放不下时先收它）。
-    final EdgeInsetsGeometry tabPadding =
-        _bar.labelPadding ??
-        EdgeInsets.symmetric(
-          horizontal: fill ? _kAppleTabMinPadding : _kAppleTabPadding,
-        );
-    final double tabPaddingExtra = _bar.labelPadding == null && fill
+    // 铺满档：首选内边距多出最小内边距的部分作为 extra 交给分宽（放不下先收它）。
+    final double labelPadding =
+        (_bar.labelPadding ??
+                EdgeInsets.symmetric(
+                  horizontal: fill ? _kAppleTabMinPadding : _kAppleTabPadding,
+                ))
+            .horizontal;
+    final double extra = _bar.labelPadding == null && fill
         ? 2 * (_kAppleTabPadding - _kAppleTabMinPadding)
         : 0;
-
-    Widget segment(int i) {
-      final bool isSelected = i == selected;
-      // Apple 式文字页签（用户 2026-10-04：顶部不用分段控件、继续用标签页）：
-      // 选中 = 强调色 semibold + 文字下方圆角强调色短条；未选中 =
-      // secondaryLabel。没有 MD3 水波纹、没有整条分隔线。主题里的 MD3
-      // TabBarTheme 颜色不读，调用方显式给的颜色照用。
-      final Color fg = isSelected
-          ? (_bar.labelColor ?? apple.accent)
-          : (_bar.unselectedLabelColor ?? apple.secondaryLabel);
-      final TextStyle base =
-          (isSelected
-              ? _bar.labelStyle
-              : (_bar.unselectedLabelStyle ?? _bar.labelStyle)) ??
-          theme.textTheme.titleSmall ??
-          const TextStyle();
-      // 下限 12：库页分区页签在窄屏逐级收紧时会显式下发 13 / 12 号字。
-      final double fontSize = (base.fontSize ?? 14).clamp(12.0, 15.0);
-      Widget content = DefaultTextStyle(
-        style: base.copyWith(
-          color: fg,
-          fontSize: fontSize,
-          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        child: IconTheme.merge(
-          data: IconThemeData(color: fg, size: 20),
-          child: tabs[i],
-        ),
-      );
-      if (_bar.textScaler != null) {
-        content = MediaQuery.withNoTextScaling(
-          child: MediaQuery(
-            data: MediaQuery.of(context).copyWith(textScaler: _bar.textScaler),
-            child: content,
-          ),
-        );
-      }
-      Widget button = _FushiAppleTab(
-        key: _segmentKeys[i],
-        contentKey: _contentKeys[i],
-        selected: isSelected,
-        indicator: indicator,
-        height: height,
-        padding: tabPadding,
-        semanticLabel: _semanticLabelOf(tabs[i]),
-        onTap: () => _select(i),
-        child: content,
-      );
-      button = Semantics(selected: isSelected, child: button);
-      final TabValueChanged<bool>? onHover = _bar.onHover;
-      if (onHover != null) {
-        button = MouseRegion(
-          onEnter: (_) => onHover(true, i),
-          onExit: (_) => onHover(false, i),
-          child: button,
-        );
-      }
-      final TabValueChanged<bool>? onFocusChange = _bar.onFocusChange;
-      if (onFocusChange != null) {
-        button = Focus(
-          canRequestFocus: false,
-          skipTraversal: true,
-          onFocusChange: (bool focused) => onFocusChange(focused, i),
-          child: button,
-        );
-      }
-      return button;
-    }
-
-    // 整排共用一条下划线，随 TabController.animation 在相邻两页签之间插值滑动
-    // （点选时动画过去，横滑翻页时实时跟手）。在绘制阶段量各页签的位置，
-    // 布局已完成，不必等下一帧。
-    Widget slidingIndicator(Widget tabsRow) => CustomPaint(
-      key: _rowKey,
-      foregroundPainter: _FushiTabIndicatorPainter(
-        animation:
-            _controller!.animation ??
-            AlwaysStoppedAnimation<double>(_controller!.index.toDouble()),
-        controller: _controller!,
-        tabKeys: _contentKeys,
-        rowKey: _rowKey,
-        color: indicator,
-        // 量的是文字区，两端各多出 2px，短条比字略宽一点、不显得局促。
-        inset: -2,
-      ),
-      child: tabsRow,
+    final List<double?> measured = <double?>[
+      for (final Widget tab in tabs)
+        _contentWidth(context, tab, scaler, <TextStyle>[
+          selectedStyle,
+          unselectedStyle,
+        ]),
+    ];
+    final List<double>? content = measured.contains(null)
+        ? null
+        : <double>[
+            for (final double? w in measured)
+              w! + labelPadding + 2 * kFushiAppleTabContentInset,
+          ];
+    Widget control(List<double>? widths) => _control(
+      context,
+      widths: widths,
+      height: height,
+      selectedStyle: selectedStyle,
+      unselectedStyle: unselectedStyle,
     );
-
-    Widget row;
-    if (_bar.isScrollable) {
-      // 桌面端默认 dragDevices 不含鼠标：可滚动的标签行鼠标也要拖得动。
-      row = HorizontalDragScrollable(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          controller: _bar.scrollController,
-          physics: _bar.physics,
-          dragStartBehavior: _bar.dragStartBehavior,
-          child: slidingIndicator(
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                for (int i = 0; i < tabs.length; i++) segment(i),
-              ],
+    final Widget track = fill && content != null
+        // 对话框正文问固有宽：按各段内容宽答，不问进 LayoutBuilder。放不下时可以
+        // 横向滚动，最小宽给一段就够。
+        ? FushiIntrinsicSize(
+            width:
+                content.fold<double>(0, (double a, double b) => a + b) +
+                content.length * extra +
+                2 * _trackPadding,
+            minWidth: content.reduce(math.max) + 2 * _trackPadding,
+            height: height,
+            fillsBoundedWidth: true,
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) =>
+                  control(
+                    fushiSegmentWidths(
+                      content: content,
+                      extra: List<double>.filled(content.length, extra),
+                      available: constraints.maxWidth - 2 * _trackPadding,
+                      fill: true,
+                    ),
+                  ),
             ),
-          ),
-        ),
-      );
-    } else if (alignment == TabAlignment.center) {
-      row = slidingIndicator(
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[for (int i = 0; i < tabs.length; i++) segment(i)],
-        ),
-      );
-    } else {
-      row = slidingIndicator(
-        FushiSegmentRow(
-          fill: true,
-          extras: List<double>.filled(tabs.length, tabPaddingExtra),
-          children: <Widget>[for (int i = 0; i < tabs.length; i++) segment(i)],
-        ),
-      );
-    }
-    final Widget track = Material(type: MaterialType.transparency, child: row);
-    final bool hugs = _bar.isScrollable || alignment == TabAlignment.center;
-    final AlignmentGeometry hugAlignment = alignment == TabAlignment.center
-        ? Alignment.center
-        : AlignmentDirectional.centerStart;
+          )
+        : control(content);
+    // 左右各 8 = 轨道离边 6 + 轨道内边距 2（`LibrarySectionTabs` 按 16 扣除）。
+    final EdgeInsets padding =
+        (_bar.padding ??
+                const EdgeInsets.symmetric(horizontal: 8 - _trackPadding))
+            .resolve(Directionality.of(context))
+            .copyWith(top: 0, bottom: 0);
     return FocusTraversalGroup(
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
+        constraints: BoxConstraints(minHeight: barHeight),
         child: Padding(
-          padding: (_bar.padding ?? const EdgeInsets.symmetric(horizontal: 8))
-              .resolve(Directionality.of(context))
-              .copyWith(top: outerVertical, bottom: outerVertical),
-          child: hugs ? Align(alignment: hugAlignment, child: track) : track,
-        ),
-      ),
-    );
-  }
-}
-
-/// 玻璃设计系统的单个文字页签：文字 + 选中时下方 3px 圆角强调色短条，悬停
-/// 一层极淡填充；可 Tab 聚焦、Enter 触发（ActivateIntent）。
-class _FushiAppleTab extends StatefulWidget {
-  const _FushiAppleTab({
-    super.key,
-    required this.contentKey,
-    required this.selected,
-    required this.indicator,
-    required this.height,
-    required this.padding,
-    required this.semanticLabel,
-    required this.onTap,
-    required this.child,
-  });
-
-  /// 挂在文字区上，供滑动指示条量宽度。
-  final GlobalKey contentKey;
-  final bool selected;
-  final Color indicator;
-  final double height;
-  final EdgeInsetsGeometry padding;
-  final String semanticLabel;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  State<_FushiAppleTab> createState() => _FushiAppleTabState();
-}
-
-class _FushiAppleTabState extends State<_FushiAppleTab> {
-  bool _hovered = false;
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    return Semantics(
-      button: true,
-      selected: widget.selected,
-      label: widget.semanticLabel.isEmpty ? null : widget.semanticLabel,
-      child: FocusableActionDetector(
-        mouseCursor: SystemMouseCursors.click,
-        onShowHoverHighlight: (bool v) => setState(() => _hovered = v),
-        onShowFocusHighlight: (bool v) => setState(() => _focused = v),
-        actions: <Type, Action<Intent>>{
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (ActivateIntent _) {
-              widget.onTap();
-              return null;
-            },
-          ),
-        },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: widget.height),
-            child: Padding(
-              padding: widget.padding,
-              child: Stack(
-                alignment: Alignment.center,
-                children: <Widget>[
-                  Positioned.fill(
-                    top: 6,
-                    bottom: 6,
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: _hovered || _focused
-                            ? apple.tertiaryFill
-                            : Colors.transparent,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          side: _focused
-                              ? BorderSide(color: widget.indicator, width: 1.5)
-                              : BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: kFushiAppleTabContentInset,
-                    ),
-                    child: Center(
-                      widthFactor: 1,
-                      heightFactor: 1,
-                      child: KeyedSubtree(
-                        key: widget.contentKey,
-                        child: widget.child,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+          padding: padding,
+          child: Align(
+            heightFactor: 1,
+            alignment: alignment == TabAlignment.center
+                ? Alignment.center
+                : AlignmentDirectional.centerStart,
+            child: Material(
+              type: MaterialType.transparency,
+              // 桌面端默认 dragDevices 不含鼠标：放不下时鼠标也要拖得动。
+              child: HorizontalDragScrollable(child: track),
             ),
           ),
         ),
       ),
     );
   }
-}
-
-/// [_FushiGlassTabBarState] 的滑动下划线：读 TabController 动画值，在第
-/// floor / ceil 两个页签的文字区之间线性插值位置与宽度。
-class _FushiTabIndicatorPainter extends CustomPainter {
-  _FushiTabIndicatorPainter({
-    required Animation<double> animation,
-    required this.controller,
-    required this.tabKeys,
-    required this.rowKey,
-    required this.color,
-    required this.inset,
-  }) : _animation = animation,
-       super(repaint: animation);
-
-  final Animation<double> _animation;
-  final TabController controller;
-  final List<GlobalKey> tabKeys;
-  final GlobalKey rowKey;
-  final Color color;
-  final double inset;
-
-  Rect? _tabRect(int index) {
-    if (index < 0 || index >= tabKeys.length) return null;
-    final RenderObject? tab = tabKeys[index].currentContext?.findRenderObject();
-    final RenderObject? row = rowKey.currentContext?.findRenderObject();
-    if (tab is! RenderBox || row is! RenderBox || !tab.hasSize) return null;
-    final Offset origin = tab.localToGlobal(Offset.zero, ancestor: row);
-    return origin & tab.size;
-  }
-
-  /// 液态拉伸（iOS 26 液态指示器）：两条边按不同缓动插值——前进方向上的
-  /// 前沿先走（ease-out）、后沿后到（ease-in），中途短条被拉长、把 A 与 B
-  /// 连成一条，再向 B 收拢。曲线只是 t 的函数、t 直接取自
-  /// TabController.animation：点选时随动画、横滑翻页时跟手；往回拖时 t 反向
-  /// 走，同一对曲线自然让左沿成为前沿。减弱动态效果下框架把动画时长归零，
-  /// 指示条直接落到目标，不出现拉伸。
-  static double _leadEdge(double t) => 1 - (1 - t) * (1 - t);
-  static double _trailEdge(double t) => t * t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (tabKeys.isEmpty) return;
-    final double value = _animation.value.clamp(0.0, tabKeys.length - 1.0);
-    final int from = value.floor();
-    final int to = value.ceil();
-    final Rect? a = _tabRect(from);
-    final Rect? b = _tabRect(to);
-    if (a == null || b == null) return;
-    final double t = value - from;
-    // 从 floor 页签走向 ceil 页签时，屏幕上向右走（LTR）的话右沿是前沿；
-    // RTL 下 ceil 在左边，左沿成为前沿。
-    final bool towardRight = b.left >= a.left;
-    final double leftT = towardRight ? _trailEdge(t) : _leadEdge(t);
-    final double rightT = towardRight ? _leadEdge(t) : _trailEdge(t);
-    final double left = lerpDouble(a.left, b.left, leftT)! + inset;
-    final double right = lerpDouble(a.right, b.right, rightT)! - inset;
-    if (right <= left) return;
-    final Rect bar = Rect.fromLTRB(
-      left,
-      size.height - 5,
-      right,
-      size.height - 2,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(bar, const Radius.circular(1.5)),
-      Paint()..color = color,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_FushiTabIndicatorPainter old) =>
-      old.color != color ||
-      old.inset != inset ||
-      old.controller != controller ||
-      old.tabKeys != tabKeys;
 }

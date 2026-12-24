@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -15,7 +14,7 @@ import '../../helpers/source_guard.dart';
 ///
 /// ① 整本 completedAt 只在读完阅读顺序上的最后一话时写（[mangaChapterCompletesSeries]）；
 /// ② 书架进度按章 readAt 算（[onlineMangaShelfProgress]），标记已读即变；
-/// ③ 书架订阅章已读集合（`watchMangaChapterReadKeys`），标记后即时重算。
+/// ③ 书架按章已读集合判重载（`getMangaChapterReadKeys`），标记后即时重算。
 OnlineMangaChapter _chapter(String key, {double? number, String? scanlator}) =>
     OnlineMangaChapter(
       key: key,
@@ -301,46 +300,26 @@ void main() {
       expect(all['b']!['/c/9']!.readAt, isNull);
     });
 
-    test('watchMangaChapterReadKeys 随标记已读 / 未读变化', () async {
-      final List<List<String>> seen = <List<String>>[];
-      final StreamSubscription<List<String>> sub = db
-          .watchMangaChapterReadKeys()
-          .listen(seen.add);
-      addTearDown(sub.cancel);
-      await pumpEventQueue();
-      expect(seen.last, isEmpty);
-
+    // 「标记已读后书架即时刷新、翻页不重载」走真 provider 验，见
+    // test/media/db_backed_provider_test.dart。
+    test('getMangaChapterReadKeys 随标记已读 / 未读变化，翻页不变', () async {
+      expect(await db.getMangaChapterReadKeys(), isEmpty);
       await db.markMangaChaptersRead(
         bookUid: 'u',
         chapterKeys: <String>['/c/1'],
       );
-      await pumpEventQueue();
-      expect(seen.last, <String>['u\u0000/c/1']);
-
-      // 翻页只写 lastPage：已读集合不变。
+      expect(await db.getMangaChapterReadKeys(), <String>['u\u0000/c/1']);
       await db.saveMangaChapterState(
         bookUid: 'u',
         chapterKey: '/c/2',
         lastPage: 5,
       );
-      await pumpEventQueue();
-      expect(seen.last, <String>['u\u0000/c/1']);
-
+      expect(await db.getMangaChapterReadKeys(), <String>['u\u0000/c/1']);
       await db.clearMangaChaptersRead(
         bookUid: 'u',
         chapterKeys: <String>['/c/1'],
       );
-      await pumpEventQueue();
-      expect(seen.last, isEmpty);
-    });
-
-    test('fushiBooksProvider 订阅章已读集合（源码守卫）', () {
-      final String src = File(
-        'lib/src/media/sources/reader_fushi_source.dart',
-      ).readAsStringSync();
-      expect(src.contains('watchMangaChapterReadKeys()'), isTrue);
-      expect(src.contains('ref.watch(_mangaChapterReadKeysProvider)'), isTrue);
-      expect(src.contains('onlineMangaShelfProgress('), isTrue);
+      expect(await db.getMangaChapterReadKeys(), isEmpty);
     });
   });
 }

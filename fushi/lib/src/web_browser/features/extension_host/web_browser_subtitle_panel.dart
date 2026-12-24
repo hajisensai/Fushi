@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart'
     show PointerScrollEvent, PointerSignalEvent;
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
@@ -15,6 +16,8 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickFilesByExtensions;
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
+import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/web_browser_chrome_colors.dart';
@@ -72,6 +75,20 @@ class WebBrowserSubtitleTrack {
 
   /// 轨内句数（懒加载轨未加载时为 0）。
   final int length;
+
+  @override
+  bool operator ==(Object other) =>
+      other is WebBrowserSubtitleTrack &&
+      other.lang == lang &&
+      other.label == label &&
+      other.pending == pending &&
+      other.failed == failed &&
+      other.signature == signature &&
+      other.length == length;
+
+  @override
+  int get hashCode =>
+      Object.hash(lang, label, pending, failed, signature, length);
 }
 
 /// 页面回报的侧栏状态（扩展 subtitle-panel.js `sidePanelState` 的形状）。
@@ -105,6 +122,14 @@ class WebBrowserSubtitlePanelState {
     }
     return '$videoKey|$activeLang|$offsetMs|$signature';
   }
+
+  /// 播放位置之外的内容相同：侧栏除了当前句的高亮没有要重画的。
+  bool sameExceptTime(WebBrowserSubtitlePanelState other) =>
+      other.videoKey == videoKey &&
+      other.hasVideo == hasVideo &&
+      other.activeLang == activeLang &&
+      other.offsetMs == offsetMs &&
+      listEquals(other.tracks, tracks);
 }
 
 int _int(Object? v) => v is num ? v.round() : 0;
@@ -324,7 +349,15 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
   int _active = -1;
   int _scrollIndex = -1;
   final ScrollController _scroll = ScrollController();
-  final Map<int, GlobalKey> _rowKeys = <int, GlobalKey>{};
+
+  /// 挂载着的行：跟随当前句据此滚到它。
+  final FushiMountedRows<int> _mountedRows = FushiMountedRows<int>();
+
+  /// 当前句变了：各行自己比对，只有旧行与新行重建。
+  final FushiRowSignal _rowSignal = FushiRowSignal();
+
+  /// 换了一份 cue 就换一批行。
+  int _cueGeneration = 0;
   final GlobalKey<SrsNativeLookupRegionState> _lookupRegion =
       GlobalKey<SrsNativeLookupRegionState>();
   SrsCardLookupController? _lookup;
@@ -417,6 +450,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
   @override
   void dispose() {
     _scroll.dispose();
+    _rowSignal.dispose();
     _offsetText.dispose();
     _offsetFocus.dispose();
     _query.dispose();
@@ -513,22 +547,33 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
     }
   }
 
+  /// 收下一次轮询。每 500ms 来一次，绝大多数只有播放位置在走：那时只通知行，不重建面板。
   void _apply(WebBrowserSubtitlePanelState s) {
-    setState(() {
-      _connected = true;
-      _state = s;
-      if (s.cues != null) {
-        if (s.cueIdentity != _cueIdentity) _scrollIndex = -1;
-        _cues = s.cues!;
-        _cueIdentity = s.cueIdentity;
-        _rowKeys.clear();
-      }
-      _active = webBrowserSubtitleActiveIndex(_cues, s.currentTimeMs);
-      // 正在手填时不打断（状态每 500ms 刷新一次）。
-      if (!_offsetFocus.hasFocus) {
-        _offsetText.text = formatWebBrowserSubtitleOffset(s.offsetMs);
-      }
-    });
+    final WebBrowserSubtitlePanelState? before = _state;
+    final List<WebBrowserSubtitleCue>? cues = s.cues;
+    final bool redraw =
+        !_connected ||
+        cues != null ||
+        before == null ||
+        !before.sameExceptTime(s);
+    _connected = true;
+    _state = s;
+    if (cues != null) {
+      if (s.cueIdentity != _cueIdentity) _scrollIndex = -1;
+      _cues = cues;
+      _cueIdentity = s.cueIdentity;
+      _cueGeneration++;
+    }
+    _active = webBrowserSubtitleActiveIndex(_cues, s.currentTimeMs);
+    // 正在手填时不打断（状态每 500ms 刷新一次）。
+    if (!_offsetFocus.hasFocus) {
+      _offsetText.text = formatWebBrowserSubtitleOffset(s.offsetMs);
+    }
+    if (redraw) {
+      setState(() {});
+    } else {
+      _rowSignal.notify();
+    }
     _updateFollow(s.currentTimeMs);
   }
 
@@ -544,7 +589,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
   void _scheduleFollow(int index, {required bool animate}) {
     schedulePostFrame((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final BuildContext? row = _rowKeys[index]?.currentContext;
+      final BuildContext? row = _mountedRows.contextOf(index);
       final Duration d = animate
           ? fushiMotionDuration(context, FushiMotion.medium)
           : Duration.zero;
@@ -566,7 +611,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
       );
       _scroll.jumpTo(approx);
       schedulePostFrame((_) {
-        final BuildContext? again = _rowKeys[index]?.currentContext;
+        final BuildContext? again = _mountedRows.contextOf(index);
         if (again != null && mounted) {
           unawaited(
             FushiFocusScroll.ensureVisible(
@@ -578,6 +623,8 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
         }
       });
     });
+    // 目标行在视口外时没有一行要重建，不会自己排帧；帧后回调要有一帧才会跑。
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<WebBrowserSubtitlePanelState?> _send(
@@ -962,7 +1009,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                 ),
                 FushiIconButtonControl(
                   tooltip: t.floating_dict_close,
-                  icon: const Icon(FushiIcons.close),
+                  icon: const FushiSkinGlyph(FushiIcons.close),
                   onPressed: widget.onClose,
                 ),
               ],
@@ -1000,7 +1047,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
             FushiIconButtonControl(
               key: const ValueKey<String>('web-browser-subtitle-panel-load'),
               tooltip: _x('sp_load_title'),
-              icon: const Icon(FushiIcons.upload),
+              icon: const FushiSkinGlyph(FushiIcons.upload),
               onPressed: () => unawaited(_loadFiles()),
             ),
           if (hasRuntime)
@@ -1008,20 +1055,22 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
               key: const ValueKey<String>('web-browser-subtitle-panel-search'),
               tooltip: _x('sp_subs_title'),
               isSelected: _searchOpen,
-              icon: const Icon(FushiIcons.manageSearch),
-              selectedIcon: Icon(FushiIcons.filled(FushiIcons.manageSearch)),
+              icon: const FushiSkinGlyph(FushiIcons.manageSearch),
+              selectedIcon: FushiSkinGlyph(
+                FushiIcons.filled(FushiIcons.manageSearch),
+              ),
               onPressed: _toggleSearch,
             ),
           FushiIconButtonControl(
             key: const ValueKey<String>('web-browser-subtitle-panel-smaller'),
             tooltip: _x('sp_smaller_title'),
-            icon: const Icon(FushiIcons.textDecrease),
+            icon: const FushiSkinGlyph(FushiIcons.textDecrease),
             onPressed: _fontStep > 0 ? () => _setFontStep(_fontStep - 1) : null,
           ),
           FushiIconButtonControl(
             key: const ValueKey<String>('web-browser-subtitle-panel-larger'),
             tooltip: _x('sp_larger_title'),
-            icon: const Icon(FushiIcons.textIncrease),
+            icon: const FushiSkinGlyph(FushiIcons.textIncrease),
             onPressed: _fontStep < kWebBrowserSubtitleFontSteps.length - 1
                 ? () => _setFontStep(_fontStep + 1)
                 : null,
@@ -1030,8 +1079,10 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
             key: const ValueKey<String>('web-browser-subtitle-panel-follow'),
             tooltip: _x('sp_auto_scroll_title'),
             isSelected: _follow,
-            icon: const Icon(FushiIcons.myLocation),
-            selectedIcon: Icon(FushiIcons.filled(FushiIcons.myLocation)),
+            icon: const FushiSkinGlyph(FushiIcons.myLocation),
+            selectedIcon: FushiSkinGlyph(
+              FushiIcons.filled(FushiIcons.myLocation),
+            ),
             onPressed: () => _setFollow(!_follow),
           ),
           if (widget.onOpenSettings != null)
@@ -1040,7 +1091,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                 'web-browser-subtitle-panel-settings',
               ),
               tooltip: _x('sp_settings_title'),
-              icon: const Icon(FushiIcons.settings),
+              icon: const FushiSkinGlyph(FushiIcons.settings),
               onPressed: widget.onOpenSettings,
             ),
         ],
@@ -1057,7 +1108,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
       child: FushiOutlinedButton.icon(
         key: const ValueKey<String>('web-browser-subtitle-panel-track'),
-        icon: const Icon(FushiIcons.subtitles),
+        icon: const FushiSkinGlyph(FushiIcons.subtitles),
         label: Row(
           children: <Widget>[
             Expanded(
@@ -1067,7 +1118,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                 semanticsLabel: '${_x('sp_track_aria_label')} $label',
               ),
             ),
-            const Icon(FushiIcons.dropDown),
+            const FushiSkinGlyph(FushiIcons.dropDown),
           ],
         ),
         onPressed: _pickTrack,
@@ -1109,7 +1160,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                     controller: _episode,
                     size: FushiInputSize.small,
                     hintText: _x('sp_subs_ep_placeholder'),
-                    prefixIcon: const Icon(FushiIcons.tag, size: 18),
+                    prefixIcon: const FushiSkinGlyph(FushiIcons.tag, size: 18),
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => unawaited(_search()),
@@ -1124,7 +1175,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                         dimension: 20,
                         child: FushiCircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(FushiIcons.search),
+                    : const FushiSkinGlyph(FushiIcons.search),
                 onPressed: _searching ? null : () => unawaited(_search()),
               ),
             ],
@@ -1168,7 +1219,11 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Icon(FushiIcons.info, size: 20, color: scheme.onSecondaryContainer),
+            FushiSkinGlyph(
+              FushiIcons.info,
+              size: 20,
+              color: scheme.onSecondaryContainer,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -1245,7 +1300,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
               'web-browser-subtitle-panel-offset-reset',
             ),
             tooltip: _x('sp_offset_reset_title'),
-            icon: const Icon(FushiIcons.restart),
+            icon: const FushiSkinGlyph(FushiIcons.restart),
             onPressed: _resetOffset,
           ),
         ],
@@ -1290,8 +1345,17 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
               padding: const EdgeInsets.symmetric(vertical: 8),
               itemCount: _cues.length,
               itemBuilder: fushiStaggeredItemBuilder(
-                (BuildContext context, int i) =>
-                    _buildRow(context, i, scheme, text),
+                (BuildContext context, int i) => FushiMountedRow<int>(
+                  key: ValueKey<(int, int)>((_cueGeneration, i)),
+                  rows: _mountedRows,
+                  row: i,
+                  child: FushiRowSelector<bool>(
+                    changes: _rowSignal,
+                    select: () => i == _active,
+                    builder: (BuildContext context, bool active) =>
+                        _buildRow(context, i, scheme, text, active: active),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1304,15 +1368,13 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
     BuildContext context,
     int i,
     ColorScheme scheme,
-    TextTheme text,
-  ) {
+    TextTheme text, {
+    required bool active,
+  }) {
     final WebBrowserSubtitleCue cue = _cues[i];
-    final bool active = i == _active;
-    final GlobalKey key = _rowKeys.putIfAbsent(i, GlobalKey.new);
     final TextStyle? base = text.bodyLarge;
     final double scale = kWebBrowserSubtitleFontSteps[_fontStep];
     return AnimatedContainer(
-      key: key,
       duration: fushiMotionDuration(context, FushiMotion.short),
       curve: FushiMotion.standard,
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),

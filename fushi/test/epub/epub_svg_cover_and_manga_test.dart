@@ -15,6 +15,8 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
+import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -287,7 +289,8 @@ void main() {
         'epub_svg_pages_',
       );
       addTearDown(() => staging.deleteSync(recursive: true));
-      await MangaArchiveImporter.copyEpubPages(book, staging);
+      final Map<String, File> originals =
+          await MangaArchiveImporter.copyEpubPages(book, staging);
       final List<File> pages = staging.listSync().whereType<File>().toList()
         ..sort((File a, File b) => a.path.compareTo(b.path));
       expect(pages.map((File f) => p.basename(f.path)), <String>[
@@ -296,6 +299,19 @@ void main() {
       ]);
       expect(pages[0].readAsBytesSync(), _png(30), reason: 'spine 第一页是 p-002');
       expect(pages[1].readAsBytesSync(), _png(20));
+      // 量尺寸走书内原件：把铺出来的副本写坏，尺寸仍是原件的、页序仍按铺出的文件名。
+      expect(originals.keys, <String>['page_000000.jpg', 'page_000001.jpg']);
+      for (final File page in pages) {
+        page.writeAsBytesSync(const <int>[0]);
+      }
+      final MokuroPayload payload = await MangaImporter.payloadFromImageFolder(
+        staging,
+        originals: originals,
+      );
+      expect(
+        payload.images.map((MokuroImage i) => (i.url, i.size.width)),
+        <(String, double)>[('page_000000.jpg', 30), ('page_000001.jpg', 20)],
+      );
     });
 
     test('spine 直接引用位图（image/jpeg）→ 认成漫画并按 spine 序整卷导入', () async {

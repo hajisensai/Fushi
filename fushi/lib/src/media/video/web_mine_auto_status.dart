@@ -1,5 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
+    show FushiAppleFloatingSurface;
+import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -92,7 +96,7 @@ class WebMineAutoStatusChip extends StatelessWidget {
       switchInCurve: FushiMotion.enter,
       switchOutCurve: FushiMotion.enter,
       transitionBuilder: (Widget child, Animation<double> animation) =>
-          FadeTransition(
+          FushiChromeFadeTransition(
             opacity: animation,
             child: SlideTransition(
               position: Tween<Offset>(
@@ -109,7 +113,6 @@ class WebMineAutoStatusChip extends StatelessWidget {
   }
 
   Widget _chip(BuildContext context, WebMineAutoStatus s) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
     final (IconData icon, String text, bool dismissible) = switch (s) {
       WebMineAutoRunning(:final int done, :final int total, :final bool auto) =>
         (
@@ -134,45 +137,58 @@ class WebMineAutoStatusChip extends StatelessWidget {
         true,
       ),
     };
-    return Material(
-      key: ValueKey<String>('web-mine-auto-${s.runtimeType}'),
-      color: cs.inverseSurface,
-      shape: const StadiumBorder(),
-      elevation: 3,
-      child: Padding(
-        padding: EdgeInsetsDirectional.only(
-          start: 16,
-          end: dismissible ? 4 : 16,
-          top: 8,
-          bottom: 8,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(icon, size: 18, color: cs.onInverseSurface),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                text,
-                style: Theme.of(
-                  context,
-                ).textTheme.labelLarge?.copyWith(color: cs.onInverseSurface),
+    Widget content(BuildContext context, Color foreground) => Padding(
+      padding: EdgeInsetsDirectional.only(
+        start: 16,
+        end: dismissible ? 4 : 16,
+        top: 8,
+        bottom: 8,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          FushiIcon(icon, size: 18, color: foreground),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              text,
+              style: Theme.of(
+                context,
+              ).textTheme.labelLarge?.copyWith(color: foreground),
+            ),
+          ),
+          if (dismissible) ...<Widget>[
+            const SizedBox(width: 4),
+            FushiPressScale(
+              child: FushiIconButtonControl(
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                iconSize: 18,
+                color: foreground,
+                onPressed: onDismiss,
+                icon: const FushiIcon(FushiIcons.close),
               ),
             ),
-            if (dismissible) ...<Widget>[
-              const SizedBox(width: 4),
-              FushiPressScale(
-                child: FushiIconButtonControl(
-                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                  iconSize: 18,
-                  color: cs.onInverseSurface,
-                  onPressed: onDismiss,
-                  icon: const FushiIcon(FushiIcons.close),
-                ),
-              ),
-            ],
           ],
-        ),
+        ],
+      ),
+    );
+    final Key key = ValueKey<String>('web-mine-auto-${s.runtimeType}');
+    // M3E：inverseSurface 提示条；Apple：悬浮玻璃胶囊（压在网页上，label 色字）。
+    return FushiSkinSwitch(
+      material: (BuildContext context) {
+        final ColorScheme cs = Theme.of(context).colorScheme;
+        return Material(
+          key: key,
+          color: cs.inverseSurface,
+          shape: const StadiumBorder(),
+          elevation: 3,
+          child: content(context, cs.onInverseSurface),
+        );
+      },
+      apple: (BuildContext context) => FushiAppleFloatingSurface(
+        key: key,
+        shape: const StadiumBorder(),
+        child: content(context, FushiRoleColors.of(context).label),
       ),
     );
   }

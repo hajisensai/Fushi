@@ -61,6 +61,35 @@ void main() {
     expect(await db.getPref('seed'), '1');
   });
 
+  test('只读时读缓存照常能装上连接内的变更跟踪（TEMP 对象不算写库）', () async {
+    final List<StorageReadonlyException> rejected =
+        <StorageReadonlyException>[];
+    final StreamSubscription<StorageReadonlyException> sub = authority
+        .rejections
+        .listen(rejected.add);
+    readonly = true;
+    final TableRevisions before = await db.readTableRevisions(<String>{
+      'study_segments',
+    });
+    final VideoScrapeJournalCursor cursor = await db
+        .videoScrapePresentationJournalCursor();
+    expect((await db.readVideoBookRowChanges(cursor))!.bookUids, isEmpty);
+    expect(
+      (await db.readTableRevisions(<String>{
+        'study_segments',
+      })).unchangedSince(before, <String>{'study_segments'}),
+      isTrue,
+    );
+    await pumpEventQueue();
+    expect(rejected, isEmpty, reason: '拒绝会弹「已迁移只读」给用户');
+    // 名字里带 temp 的内容表照样归门管。
+    await expectLater(
+      db.customStatement('UPDATE template_x SET a = 1'),
+      refused,
+    );
+    await sub.cancel();
+  });
+
   test('走查询通道的写语句（… RETURNING / customSelect 里手写的写）同样被拒', () async {
     readonly = true;
     await expectLater(
@@ -110,6 +139,20 @@ void main() {
     await db.setPrefs(<String, String>{'a': '1', 'b': '2'});
     expect(await db.getPref('k'), 'v');
     expect(await db.getPref('b'), '2');
+  });
+
+  test('只读时读缓存照样装得上逐行变更日志（只动 TEMP 对象），库表仍不可写', () async {
+    readonly = true;
+    final RowJournalCursor music = await db.musicLibraryJournalCursor();
+    final VideoScrapeJournalCursor video = await db
+        .videoScrapePresentationJournalCursor();
+    expect((await db.readMusicLibraryDelta(music))?.isEmpty, isTrue);
+    expect((await db.readVideoBookRowChanges(video))?.bookUids, isEmpty);
+    await expectLater(db.delete(db.musicTracks).go(), refused);
+    await expectLater(
+      db.customStatement('CREATE TABLE temporary_copy (id INTEGER)'),
+      refused,
+    );
   });
 
   test('解除只读后恢复可写；豁免的库恒可写', () async {

@@ -8,6 +8,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
+export 'package:fushi/src/pages/base_page.dart' show AppModelScope;
+
 /// A template for a single media type's tab body content in the main menu.
 ///
 /// [BaseModuleTabPage] 的 MediaSource 特化子类：在共通 tab 生命周期之上

@@ -7,13 +7,17 @@
 library;
 
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassSwipeAction, GlassSwipeActions;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiTextButton;
+import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart'
+    show FushiChip, FushiInputChip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -41,20 +45,8 @@ class AppleDownloadSummaryData {
   final int completed;
 }
 
-/// 分组里第 [index] / [count] 行的圆角（组首上圆角、组尾下圆角）。
-BorderRadius appleDownloadSliceRadius(
-  BuildContext context,
-  int index,
-  int count,
-) {
-  final Radius r = Radius.circular(FushiAppleMetrics.of(context).groupRadius);
-  return BorderRadius.vertical(
-    top: index <= 0 ? r : Radius.zero,
-    bottom: index >= count - 1 ? r : Radius.zero,
-  );
-}
-
-/// 组内文字动作（「全部暂停」「本机 ›」）：强调色 / 次级色文字，按压缩放，可聚焦。
+/// 组内文字动作（「全部暂停」「本机 ›」）：公共 plain 文字钮
+/// [FushiTextButton]，强调色 / 次级色字。
 class AppleDownloadTextAction extends StatelessWidget {
   const AppleDownloadTextAction({
     required this.label,
@@ -77,57 +69,42 @@ class AppleDownloadTextAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final bool enabled = onTap != null;
-    final Color color = !enabled
-        ? apple.tertiaryLabel
-        : secondary
-        ? apple.secondaryLabel
-        : apple.accent;
-    final TextStyle style =
-        settingsSectionTitleActionStyle(context, enabled: enabled).copyWith(
-          color: color,
-          fontSize: (metrics.desktop ? 12 : 15) * metrics.scale,
-        );
-    Widget child = Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 3,
-      children: <Widget>[
-        if (icon != null)
-          FushiIcon(icon, size: (style.fontSize ?? 15) - 1, color: color),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          ),
+    final double fontSize = (metrics.desktop ? 12 : 15) * metrics.scale;
+    final Widget button = FushiTextButton(
+      onPressed: onTap,
+      style: ButtonStyle(
+        // null = 按钮自己的字色（强调色 / 禁用态 tertiaryLabel）。
+        foregroundColor: secondary && onTap != null
+            ? WidgetStatePropertyAll<Color>(
+                appleColorsOf(context).secondaryLabel,
+              )
+            : null,
+        textStyle: WidgetStatePropertyAll<TextStyle>(
+          settingsSectionTitleActionStyle(context).copyWith(fontSize: fontSize),
         ),
-        if (trailingChevron)
-          FushiIcon(
-            FushiIcons.chevronRight,
-            size: (style.fontSize ?? 15) - 1,
-            color: color,
-          ),
-      ],
-    );
-    child = FushiAppleRow(
-      onTap: onTap,
-      enabled: enabled,
-      stateBackground: false,
-      borderRadius: FushiAppleRadii.of(context).selectionRadius,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: metrics.desktop ? 24 : 32),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Align(widthFactor: 1, child: child),
+        padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+          EdgeInsets.symmetric(horizontal: 4),
+        ),
+        minimumSize: WidgetStatePropertyAll<Size>(
+          Size(0, metrics.desktop ? 24 : 32),
         ),
       ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 3,
+        children: <Widget>[
+          if (icon != null) FushiIcon(icon, size: fontSize - 1),
+          Flexible(
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          if (trailingChevron)
+            FushiIcon(FushiIcons.chevronRight, size: fontSize - 1),
+        ],
+      ),
     );
-    child = FushiPressScale(enabled: enabled, child: child);
-    if (tooltip != null) child = FushiTooltip(message: tooltip, child: child);
-    return child;
+    if (tooltip == null) return button;
+    return FushiTooltip(message: tooltip, child: button);
   }
 }
 
@@ -283,11 +260,12 @@ class AppleDownloadSwipeAction {
   final bool destructive;
 }
 
-/// 分组切片：一行任务在 inset 分组里的那一段背景（组首尾圆角、组内分隔线），
-/// 外加 iOS 式左右滑动作——[leading]（从起始边拉出，暂停 / 继续）与
-/// [trailing]（从结束边拉出，删除）。拉过 30% 宽或快速甩动即触发，松手回弹。
-/// 读屏经 [CustomSemanticsAction] 拿到同样两个动作；键盘用户走行菜单。
-class AppleDownloadTaskSlice extends StatefulWidget {
+/// 分组切片：分组里的一行（公共 [FushiGroupedListItem]：组首尾圆角 + 行间分隔线），
+/// 外加左右滑动作——[leading]（从起始边拉出，暂停 / 继续）与 [trailing]（从结束边
+/// 拉出，删除）。滑动是库的 [GlassSwipeActions]：滑一点停住露出圆钮、点按执行，
+/// 一滑到底直接执行。读屏经 [CustomSemanticsAction] 拿到同样两个动作（库只在滑开
+/// 后才有按钮节点）；键盘用户走行菜单。
+class AppleDownloadTaskSlice extends StatelessWidget {
   const AppleDownloadTaskSlice({
     required this.index,
     required this.count,
@@ -308,177 +286,48 @@ class AppleDownloadTaskSlice extends StatefulWidget {
   final double? separatorIndent;
 
   @override
-  State<AppleDownloadTaskSlice> createState() => _AppleDownloadTaskSliceState();
-}
-
-class _AppleDownloadTaskSliceState extends State<AppleDownloadTaskSlice>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _settle = AnimationController(vsync: this)
-    ..addListener(_onSettleTick);
-  double _dx = 0;
-  double _settleFrom = 0;
-  double _width = 1;
-
-  @override
-  void dispose() {
-    _settle.dispose();
-    super.dispose();
-  }
-
-  void _onSettleTick() {
-    setState(
-      () => _dx =
-          _settleFrom * (1 - FushiMotion.release.transform(_settle.value)),
-    );
-  }
-
-  bool get _rtl => Directionality.of(context) == TextDirection.rtl;
-
-  /// 正值 = 朝结束边方向拉（露出起始边的 [leading]）。
-  double _logical(double dx) => _rtl ? -dx : dx;
-
-  void _onUpdate(DragUpdateDetails details) {
-    if (_settle.isAnimating) _settle.stop();
-    double next = _dx + details.delta.dx;
-    final double logical = _logical(next);
-    if (logical > 0 && widget.leading == null) next = 0;
-    if (logical < 0 && widget.trailing == null) next = 0;
-    setState(() => _dx = next.clamp(-_width * 0.8, _width * 0.8));
-  }
-
-  void _onEnd(DragEndDetails details) {
-    final double logical = _logical(_dx);
-    final double velocity = _logical(details.primaryVelocity ?? 0);
-    final bool far = logical.abs() >= _width * 0.3;
-    final bool fling = velocity.abs() > 800 && velocity.sign == logical.sign;
-    if (far || fling) {
-      final AppleDownloadSwipeAction? action = logical > 0
-          ? widget.leading
-          : widget.trailing;
-      action?.onTriggered();
-    }
-    _settleFrom = _dx;
-    _settle
-      ..duration = fushiMotionDuration(context, FushiMotion.short)
-      ..forward(from: 0);
-  }
-
-  Widget _actionPane(
-    AppleDownloadSwipeAction action,
-    Color background,
-    AlignmentGeometry alignment,
-  ) {
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final Color foreground = appleColorsOf(context).onAccent;
-    return ColoredBox(
-      color: background,
-      child: Align(
-        alignment: alignment,
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: metrics.rowHorizontal + 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              FushiIcon(action.icon, size: 20, color: foreground),
-              const SizedBox(height: 2),
-              Text(
-                action.label,
-                maxLines: 1,
-                style: metrics
-                    .footnoteStyle(context)
-                    .copyWith(color: foreground, fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final BorderRadius radius = appleDownloadSliceRadius(
-      context,
-      widget.index,
-      widget.count,
-    );
-    final bool last = widget.index >= widget.count - 1;
-    final double indent =
-        widget.separatorIndent ??
-        metrics.rowHorizontal +
-            (metrics.desktop ? 28 + 10 : 40 + 12) * metrics.scale;
-    final double logical = _logical(_dx);
-    final AppleDownloadSwipeAction? leading = widget.leading;
-    final AppleDownloadSwipeAction? trailing = widget.trailing;
-    final Widget foreground = ColoredBox(
-      color: apple.secondaryGroupedBackground,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          widget.child,
-          if (!last)
-            Padding(
-              padding: EdgeInsetsDirectional.only(start: indent),
-              child: SizedBox(
-                height: fushiHairline(context),
-                child: ColoredBox(color: apple.separator),
-              ),
-            ),
-        ],
+    List<GlassSwipeAction> glassActions(
+      AppleDownloadSwipeAction? action,
+    ) => <GlassSwipeAction>[
+      if (action != null)
+        GlassSwipeAction(
+          icon: FushiIcon(action.icon, size: 18),
+          semanticLabel: action.label,
+          isDestructive: action.destructive,
+          backgroundColor: action.destructive
+              ? apple.destructive
+              : apple.accent,
+          foregroundColor: action.destructive ? Colors.white : apple.onAccent,
+          onTap: action.onTriggered,
+        ),
+    ];
+    return FushiGroupedListItem(
+      index: index,
+      count: count,
+      separatorIndent:
+          separatorIndent ??
+          metrics.rowHorizontal +
+              (metrics.desktop ? 28 + 10 : 40 + 12) * metrics.scale,
+      child: Semantics(
+        customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+          if (leading case final AppleDownloadSwipeAction action)
+            CustomSemanticsAction(label: action.label): action.onTriggered,
+          if (trailing case final AppleDownloadSwipeAction action)
+            CustomSemanticsAction(label: action.label): action.onTriggered,
+        },
+        // 恒挂：两边都没有动作时库不认领横拖，动作增减也不重挂行内容。
+        child: GlassSwipeActions(
+          // 与 FushiSwipeActionRow 同值：库默认的 50 圆钮会被矮行裁掉。
+          buttonDiameter: 36,
+          leadingActions: glassActions(leading),
+          trailingActions: glassActions(trailing),
+          child: SizedBox(width: double.infinity, child: child),
+        ),
       ),
     );
-    final bool swipeable = leading != null || trailing != null;
-    Widget body = foreground;
-    if (swipeable) {
-      body = Stack(
-        children: <Widget>[
-          if (logical > 0 && leading != null)
-            Positioned.fill(
-              child: _actionPane(
-                leading,
-                apple.accent,
-                AlignmentDirectional.centerStart,
-              ),
-            ),
-          if (logical < 0 && trailing != null)
-            Positioned.fill(
-              child: _actionPane(
-                trailing,
-                trailing.destructive ? apple.destructive : apple.accent,
-                AlignmentDirectional.centerEnd,
-              ),
-            ),
-          Transform.translate(offset: Offset(_dx, 0), child: foreground),
-        ],
-      );
-      // 闭包只捕获这一层的不可变快照：直接读 `body` 会在 builder 运行时读到下面
-      // 重新赋值后的外层（Semantics → 本 LayoutBuilder），无限递归、栈溢出。
-      final Widget slidable = body;
-      body = LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          _width = constraints.maxWidth.isFinite ? constraints.maxWidth : 1;
-          return GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragUpdate: _onUpdate,
-            onHorizontalDragEnd: _onEnd,
-            child: slidable,
-          );
-        },
-      );
-      body = Semantics(
-        customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
-          if (leading != null)
-            CustomSemanticsAction(label: leading.label): leading.onTriggered,
-          if (trailing != null)
-            CustomSemanticsAction(label: trailing.label): trailing.onTriggered,
-        },
-        child: body,
-      );
-    }
-    return ClipRRect(borderRadius: radius, child: body);
   }
 }
 
@@ -683,7 +532,8 @@ class AppleDownloadSkeleton extends StatelessWidget {
   }
 }
 
-/// 作品聚焦 token（UISearchToken 式，搜索框下方）：「〈作品〉的任务 ×」。
+/// 作品聚焦 token（UISearchToken 式，搜索框下方）：「〈作品〉的任务 ×」，公共胶囊
+/// 标签；整枚点按 / Enter 与点 × 都是清除。
 class AppleDownloadWorkFocusToken extends StatelessWidget {
   const AppleDownloadWorkFocusToken({
     required this.label,
@@ -696,53 +546,24 @@ class AppleDownloadWorkFocusToken extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final TextStyle style = metrics
-        .subtitleStyle(context)
-        .copyWith(
-          color: apple.label,
-          fontSize: (metrics.desktop ? 12 : 15) * metrics.scale,
-        );
+    const Key chipKey = ValueKey<String>('download-task-work-focus');
+    const Widget avatar = FushiIcon(FushiIcons.filterList);
     return Align(
       alignment: AlignmentDirectional.centerStart,
-      child: Container(
-        key: const ValueKey<String>('download-task-work-focus'),
-        padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
-        decoration: ShapeDecoration(
-          color: apple.secondaryFill,
-          shape: const StadiumBorder(),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(
-              FushiIcons.filterList,
-              size: (style.fontSize ?? 15) - 1,
-              color: apple.secondaryLabel,
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style,
+      child: onClear == null
+          ? FushiChip(key: chipKey, avatar: avatar, label: Text(label))
+          : FushiInputChip(
+              key: chipKey,
+              avatar: avatar,
+              label: Text(label),
+              onPressed: onClear,
+              onDeleted: onClear,
+              deleteIcon: const FushiIcon(
+                FushiIcons.cancel,
+                key: ValueKey<String>('download-task-work-focus-clear'),
               ),
+              deleteButtonTooltipMessage: t.download_task_work_focus_clear,
             ),
-            if (onClear != null)
-              FushiIconButton(
-                key: const ValueKey<String>('download-task-work-focus-clear'),
-                tooltip: t.download_task_work_focus_clear,
-                icon: FushiIcons.close,
-                size: 16,
-                onTap: onClear,
-              )
-            else
-              const SizedBox(width: 10),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -766,42 +587,24 @@ class AppleDownloadFilterRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final TextStyle title = metrics.titleStyle(context);
-    return FushiPressScale(
-      child: FushiAppleRow(
-        onTap: onTap,
-        selected: selected,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: metrics.rowMinHeight),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: metrics.rowHorizontal),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: selected
-                        ? title.copyWith(fontWeight: FontWeight.w600)
-                        : title,
-                  ),
-                ),
-                Text(
-                  '$count',
-                  style: metrics
-                      .subtitleStyle(context)
-                      .copyWith(
-                        fontSize: metrics.titleSize,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
-                      ),
-                ),
-              ],
+    return FushiListTileControl(
+      onTap: onTap,
+      selected: selected,
+      selectedTileColor: appleColorsOf(context).secondaryFill,
+      title: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: selected ? const TextStyle(fontWeight: FontWeight.w600) : null,
+      ),
+      trailing: Text(
+        '$count',
+        style: metrics
+            .subtitleStyle(context)
+            .copyWith(
+              fontSize: metrics.titleSize,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
-          ),
-        ),
       ),
     );
   }

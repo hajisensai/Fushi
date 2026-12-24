@@ -102,6 +102,33 @@ void main() {
     );
   });
 
+  test('合集里自成一部作品的成员：它的资料不被合集条目顶掉，也不升格成合集的', () async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>('Show The Movie'),
+        title: Value<String>('Show The Movie'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/dl/Show The Movie.mkv'),
+        ),
+      ),
+    );
+    await db.addToCollection(collectionId, MediaKind.video, 'Show The Movie');
+    final int movie = await db.upsertVideoMetadataWork(
+      VideoMetadataWorksCompanion.insert(
+        bookUid: const Value<String?>('Show The Movie'),
+        mediaType: 'movie',
+        title: 'Movie',
+        updatedAt: 1,
+      ),
+    );
+    await applyRemoteVideoMetadata(db, <VideoMetadataWorkEntry>[entry()]);
+    expect((await db.getVideoMetadataWorkByBook('Show The Movie'))?.id, movie);
+    expect(
+      (await db.getVideoMetadataWorkByCollection(collectionId))?.title,
+      'Show',
+    );
+  });
+
   test('本机没有的合集 / 单条目跳过，不抛', () async {
     final RemoteVideoMetadataApplyResult applied =
         await applyRemoteVideoMetadata(db, <VideoMetadataWorkEntry>[
@@ -114,7 +141,8 @@ void main() {
           entry(key: const VideoMetadataWorkKey.book('not-downloaded')),
         ]);
     expect(applied.applied, 0);
-    expect(applied.deferred, 2, reason: '目标缺失计入 deferred，基线不得推进');
+    expect(applied.deferred, 2);
+    expect(applied.settled, isEmpty, reason: '目标出现后还要再拉一次，不能算处理完');
   });
 
   test('客户端自己锁的字段不被 host 覆盖', () async {

@@ -24,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 2026-10-14 用户拍板：筛选维度的**分区默认值**不算「生效中的筛选」——
@@ -217,5 +218,18 @@ void main() {
       findsNothing,
       reason: '没有可清的条件时按钮按下去什么都不变',
     );
+  });
+
+  testWidgets('页面开着时切配置：系列归属筛选当场换成新配置的', (WidgetTester tester) async {
+    await seedSeriesAndLoose();
+    await pumpPage(tester);
+    expect(cardOf('video/ep1'), findsNothing, reason: '前提：默认「非系列」');
+
+    await switchProfilePrefs(prefs, db, <String, Object>{
+      'video_all_series_filter': VideoSeriesFilter.all.name,
+    });
+    await tester.pumpAndSettle();
+    expect(cardOf('video/ep1'), findsOneWidget);
+    expect(find.byKey(seriesChip), findsOneWidget);
   });
 }

@@ -449,10 +449,9 @@ Future<TagManifest> loadLocalTagManifest(FushiDatabase db) async {
 }
 
 /// 把对端清单并入本机 DB，返回实际改动的宿主数。解析不到本机宿主的条目跳过；
-/// 每个宿主的合并各自一个事务（按名 LWW，重放幂等）。
+/// 全部宿主同一个事务（按名 LWW，重放幂等），读库条数与宿主数无关。
 ///
-/// 跨设备时间戳纪律（BUG-3367）由各落地原语持有（[FushiDatabase.mergeRemoteTagClocks]
-/// 等）：[nowMs] 是它们共用的「现在」，缺省取当前时刻。
+/// 跨设备时间戳纪律（BUG-3367）由落地原语持有（[FushiDatabase.mergeRemoteHostMarks]）：[nowMs] 是它们共用的「现在」，缺省取当前时刻。
 Future<int> applyTagManifest(
   FushiDatabase db,
   TagManifest remote, {
@@ -474,6 +473,13 @@ Future<int> applyTagManifest(
   Set<String>? videoUids;
   Set<String>? bookKeys;
   Set<String>? albumUids;
+  final Map<MediaCollectionNaturalKey, MediaCollectionRow> collections =
+      await db.getMediaCollectionsByNaturalKeys(<MediaCollectionNaturalKey>[
+        for (final TagManifestEntry e in remote.entries)
+          if (e.kind == TagHostKind.collection.dbValue)
+            ?_collectionKeyOf(e.key),
+      ]);
+  final List<RemoteHostMarks> hosts = <RemoteHostMarks>[];
   for (final TagManifestEntry e in remote.entries) {
     String? localKey;
     TagHostKind? kind;
@@ -504,15 +510,8 @@ Future<int> applyTagManifest(
       if (videoUids.contains(e.key)) localKey = e.key;
     } else if (e.kind == TagHostKind.collection.dbValue) {
       kind = TagHostKind.collection;
-      final ({String collectionType, String name})? nk =
-          parseCollectionTagWireKey(e.key);
-      if (nk != null) {
-        final MediaCollectionRow? row = await db.getMediaCollectionByNaturalKey(
-          nk.name,
-          nk.collectionType,
-        );
-        if (row != null) localKey = collectionTagEntryKey(row.id);
-      }
+      final MediaCollectionRow? row = collections[_collectionKeyOf(e.key)];
+      if (row != null) localKey = collectionTagEntryKey(row.id);
     } else if (e.kind == TagHostKind.game.dbValue) {
       kind = TagHostKind.game;
       localKey = identities.games.resolve(e.allKeys).matchedId;
@@ -524,33 +523,28 @@ Future<int> applyTagManifest(
       if (albumUids.contains(e.key)) localKey = e.key;
     }
     if (kind == null || localKey == null) continue;
-    bool didChange = await db.mergeRemoteTagClocks(
-      kind,
-      localKey,
-      remoteAddedAt: e.addedAt,
-      remoteTombstones: e.tombstones,
-      newTagColors: colors,
-      nowMs: now,
-    );
-    if (e.privacy case final MediaPrivacyClock p) {
-      if (await db.mergeRemotePrivacyClock(kind, localKey, p, nowMs: now)) {
-        didChange = true;
-      }
-    }
-    if (e.nsfw case final MediaNsfwClock n) {
-      if (await db.mergeRemoteNsfwClock(kind, localKey, n, nowMs: now)) {
-        didChange = true;
-      }
-    }
-    if (e.locked case final MediaLockClock l) {
-      if (await db.mergeRemoteLockClock(kind, localKey, l, nowMs: now)) {
-        didChange = true;
-      }
-    }
-    if (didChange) changed++;
+    hosts.add((
+      kind: kind,
+      entryKey: localKey,
+      tags: (addedAt: e.addedAt, tombstones: e.tombstones),
+      privacy: e.privacy,
+      nsfw: e.nsfw,
+      locked: e.locked,
+    ));
   }
-  return changed;
+  return changed +
+      await db.mergeRemoteHostMarks(hosts, newTagColors: colors, nowMs: now);
 }
+
+/// 标签清单里合集宿主的键 → 本机查合集用的自然键；格式不对返回 null。
+MediaCollectionNaturalKey? _collectionKeyOf(String wireKey) =>
+    switch (parseCollectionTagWireKey(wireKey)) {
+      (:final String collectionType, :final String name) => (
+        name: name,
+        type: collectionType,
+      ),
+      null => null,
+    };
 
 /// [remote] 是否已包含 [local] 的全部标签知识（逐宿主逐名：远端的加入 / 移除戳
 /// 不比本机旧）。true ⇒ client 无需 POST（避免每轮无谓回写）。宿主按 kind + 任一

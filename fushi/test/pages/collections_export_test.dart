@@ -238,13 +238,16 @@ void main() {
       // 数据源非空 → 导出管线产出非空内容（buildMinedExport 走真实纯函数）。
       final List<MinedSentenceRow> rows = await db.getAllMinedSentences();
       expect(rows, hasLength(2));
+      final Map<int, String> glossaries = await db.minedGlossariesOf(
+        rows.map((MinedSentenceRow r) => r.id),
+      );
       final List<ExportMinedSentence> items = rows
           .map(
             (MinedSentenceRow r) => ExportMinedSentence(
               sentence: r.sentence,
               expression: r.expression,
               reading: r.reading,
-              glossary: r.glossary,
+              glossary: glossaries[r.id] ?? '',
               bookTitle:
                   (r.documentTitle != null && r.documentTitle!.isNotEmpty)
                   ? r.documentTitle!

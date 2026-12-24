@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleRow;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -224,84 +226,95 @@ class _CollectionShelfRowState extends State<CollectionShelfRow> {
     final VoidCallback? contextMenu = selectionMode
         ? null
         : widget.onContextMenu;
-    final Widget header = ContextMenuTrigger(
-      onInvoke: contextMenuInvoker(contextMenu),
-      child: InkWell(
-        canRequestFocus: false,
-        borderRadius: tokens.radii.controlRadius,
-        onTap: headerTap,
-        onLongPress: contextMenu,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.spacing.gap / 2,
-            vertical: tokens.spacing.gap / 2,
-          ),
-          child: Row(
-            children: <Widget>[
-              // 多选态：行头最左挂整选勾选框（选=选中整个合集），替代折叠 chevron。
-              if (selectionCheckbox != null)
-                Padding(
-                  padding: EdgeInsets.only(right: tokens.spacing.gap / 2),
-                  child: selectionCheckbox,
-                )
-              // 折叠开关：标题左侧旋转 chevron（展开朝下、折叠朝右）。紧凑尺寸不
-              // 抬高行头；ExcludeFocus——手柄/键盘焦点仍落整行头（Enter=进详情），
-              // 折叠是鼠标/触屏轻交互，不进焦点遍历序。
-              else if (widget.onToggleCollapsed != null)
-                ExcludeFocus(
-                  child: FushiIconButtonControl(
-                    onPressed: widget.onToggleCollapsed,
-                    tooltip: widget.collapsed
-                        ? t.collection_expand
-                        : t.collection_collapse,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 32,
-                    ),
-                    icon: AnimatedRotation(
-                      turns: widget.collapsed ? -0.25 : 0,
-                      duration: fushiMotionDuration(context, Durations.short3),
-                      child: FushiIcon(
-                        Icons.expand_more,
-                        size: 20,
-                        color: tokens.surfaces.onVariant,
-                      ),
+    final Widget content = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.spacing.gap / 2,
+        vertical: tokens.spacing.gap / 2,
+      ),
+      child: Row(
+        children: <Widget>[
+          // 多选态：行头最左挂整选勾选框（选=选中整个合集），替代折叠 chevron。
+          if (selectionCheckbox != null)
+            Padding(
+              padding: EdgeInsets.only(right: tokens.spacing.gap / 2),
+              child: selectionCheckbox,
+            )
+          // 折叠开关：标题左侧旋转 chevron（展开朝下、折叠朝右）。紧凑尺寸不
+          // 抬高行头；ExcludeFocus——手柄/键盘焦点仍落整行头（Enter=进详情），
+          // 折叠是鼠标/触屏轻交互，不进焦点遍历序。
+          else if (widget.onToggleCollapsed != null)
+            ExcludeFocus(
+              child: FushiIconButtonControl(
+                onPressed: widget.onToggleCollapsed,
+                tooltip: widget.collapsed
+                    ? t.collection_expand
+                    : t.collection_collapse,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                icon: AnimatedRotation(
+                  turns: widget.collapsed ? -0.25 : 0,
+                  duration: fushiMotionDuration(context, Durations.short3),
+                  child: FushiIcon(
+                    Icons.expand_more,
+                    size: 20,
+                    color: tokens.surfaces.onVariant,
+                  ),
+                ),
+              ),
+            ),
+          // Expanded（tight）吃满剩余宽，尾随「查看全部+chevron」才真正贴最右
+          //（旧写法 Flexible(loose)+Spacer 按 flex 份额均分，标题短时尾随件
+          // 停在行中间——用户实报）。
+          Expanded(
+            child: Row(
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tokens.type.listTitle.copyWith(
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-              // Expanded（tight）吃满剩余宽，尾随「查看全部+chevron」才真正贴最右
-              //（旧写法 Flexible(loose)+Spacer 按 flex 份额均分，标题短时尾随件
-              // 停在行中间——用户实报）。
-              Expanded(
-                child: Row(
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: tokens.type.listTitle.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: tokens.spacing.gap),
-                    Text(widget.countLabel, style: tokens.type.metadata),
-                  ],
-                ),
-              ),
-              // 多选态隐藏「查看全部」尾随件（行头点击整选而非导航）。
-              if (!selectionMode) ...<Widget>[
-                Text(t.collection_view_all, style: tokens.type.metadata),
-                FushiIcon(
-                  Icons.chevron_right,
-                  size: 18,
-                  color: tokens.surfaces.onVariant,
-                ),
+                SizedBox(width: tokens.spacing.gap),
+                Text(widget.countLabel, style: tokens.type.metadata),
               ],
-            ],
+            ),
           ),
+          // 多选态隐藏「查看全部」尾随件（行头点击整选而非导航）。
+          if (!selectionMode) ...<Widget>[
+            Text(t.collection_view_all, style: tokens.type.metadata),
+            FushiIcon(
+              Icons.chevron_right,
+              size: 18,
+              color: tokens.surfaces.onVariant,
+            ),
+          ],
+        ],
+      ),
+    );
+    final Widget header = ContextMenuTrigger(
+      onInvoke: contextMenuInvoker(contextMenu),
+      child: FushiSkinSwitch(
+        material: (_) => InkWell(
+          canRequestFocus: false,
+          borderRadius: tokens.radii.controlRadius,
+          onTap: headerTap,
+          onLongPress: contextMenu,
+          child: content,
+        ),
+        // Apple：系统灰的按下 / 悬停底；焦点仍归外层 [FushiFocusTarget]。
+        apple: (_) => FushiAppleRow(
+          focusable: false,
+          borderRadius: tokens.radii.controlRadius,
+          onTap: headerTap,
+          onLongPress: contextMenu,
+          child: content,
         ),
       ),
     );

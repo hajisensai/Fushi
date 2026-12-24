@@ -1,6 +1,7 @@
 // BUG-5967：「进行中」的提示（FushiToast.showOngoing）带转圈、不会到时自己消失，做完时由调用方
 // 收起；M3E 与 Apple 两套都画转圈；收起函数与普通 toast 到时收起是同一条路径；被新 toast
 // 顶替后旧收起函数不误收新的那条；没装 navigator 的入口拿到的收起函数什么也不做。
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoActivityIndicator;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -38,13 +39,17 @@ void main() {
 
   for (final bool glass in <bool>[false, true]) {
     final String design = glass ? 'Apple' : 'M3E';
+    // Apple 浮条画系统的菊花，M3E 画波浪环。
+    final Type spinner = glass
+        ? CupertinoActivityIndicator
+        : FushiCircularProgressIndicator;
     testWidgets('$design：带转圈、不会自己消失，close 后收起', (WidgetTester tester) async {
       await _pumpHost(tester, glass: glass);
 
       final VoidCallback close = FushiToast.showOngoing(msg: _msg);
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text(_msg), findsOneWidget);
-      expect(find.byType(FushiCircularProgressIndicator), findsOneWidget);
+      expect(find.byType(spinner), findsOneWidget);
 
       // 远超普通 toast 的停留时长也还在。
       await tester.pump(const Duration(seconds: 30));
@@ -55,7 +60,7 @@ void main() {
       close();
       await tester.pumpAndSettle();
       expect(find.text(_msg), findsNothing);
-      expect(find.byType(FushiCircularProgressIndicator), findsNothing);
+      expect(find.byType(spinner), findsNothing);
 
       // 重复 close 无害。
       close();

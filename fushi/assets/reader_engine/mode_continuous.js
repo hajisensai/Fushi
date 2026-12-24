@@ -60,8 +60,7 @@ window.fushiReader = Object.assign({
   // 705，末行照旧被裁，要等下一次 resize 才自愈。写入点必须跟上这个**新出现的**
   // 失效源，否则修复恰好在最常见的「改字号」路径上漏掉。
   _applyContinuousHeight: function(fallback) {
-    document.documentElement.style.setProperty(
-        '--fushi-continuous-height', this._visibleViewportHeight(fallback) + 'px');
+    window.__fushiReaderGeometry.continuousHeight(this._visibleViewportHeight(fallback));
   },
   // 把当前已知的外框高度回喂给唯一写入点 `_applyContinuousHeight`，供滚动条变化
   // （_onScrollbarResized）、图片解码完成与无缝邻章挂载同步 `--fushi-continuous-height`。
@@ -651,18 +650,10 @@ window.fushiReader = Object.assign({
   // charOffset 个单元结束之后（即句子最后一个单元之后、句末「。」之前），而不是下一句的
   // 首字——后者可能已换到下一行。省略时（句首锚）塌缩到目标单元首码点（BUG-3651）。
   collapsedRangeAtCharOffset: function(charOffset, afterPreviousUnit) {
-    if (charOffset < 0) return null;
-    var walker = this.createWalker();
-    var node;
-    var runningOffset = 0;
-    var targetNode = null;
-    while (node = walker.nextNode()) {
-      var nodeChars = this.countChars(node.textContent);
-      if (runningOffset + nodeChars > charOffset) { targetNode = node; break; }
-      runningOffset += nodeChars;
-    }
-    if (!targetNode) return null;
-    var remaining = charOffset - runningOffset;
+    var located = this.textNodeAtCharOffset(charOffset);
+    if (!located) return null;
+    var targetNode = located.node;
+    var remaining = located.remaining;
     var text = targetNode.textContent;
     var textOffset;
     if (afterPreviousUnit) {
@@ -817,14 +808,7 @@ window.fushiReader = Object.assign({
     var charOffset = inFlight ? -1 : this.getFirstVisibleCharOffset();
     // TODO-1229：采样重锚前滚动位（<=0 章首区二义时保住当前位，不弹回章顶前导）。
     var scrollBefore = inFlight ? 0 : this._readContinuousScroll();
-    document.documentElement.style.setProperty('--chrome-top-inset', topPx + 'px');
-    document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');
-    if (leftPx !== undefined) {
-      document.documentElement.style.setProperty('--chrome-left-inset', leftPx + 'px');
-    }
-    if (rightPx !== undefined) {
-      document.documentElement.style.setProperty('--chrome-right-inset', rightPx + 'px');
-    }
+    window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
     // Same as the paginated shell: the insets are part of the body padding, so
     // the image max box must be re-derived from the new content box.
     this._resetImageMaxVars();
@@ -900,15 +884,6 @@ window.fushiReader = Object.assign({
     }
     return true;
   },
-  // TODO-736 B-1：图片 max 变量重置共享 helper。换样式后图片 max-width/height 须按当前
-  // content-box 重算（否则改字号 reflow 后图片尺寸约束陈旧）。0.95 只能在
-  // 各 shell 的  模板里插值（_sharedJs 是 r 原始串不插值），故每个 shell 的
-  // initialize 把比值存到 this._imageWidthRatio，本 helper 读它，begin/reanchor 共用。
-  _resetImageMaxVars: function() {
-    var box = this._imageMaxBox();
-    document.documentElement.style.setProperty('--fushi-image-max-width', box.w + 'px');
-    document.documentElement.style.setProperty('--fushi-image-max-height', box.h + 'px');
-  },
   // TODO-736 B-1（必补点2）：样式变更专用两阶段重锚的**第一阶段**，由 Dart 在换样式那一
   // 刻调用。与 beginUiScaleReanchor 区别：那对只采锚滚回**不换 CSS**（缩放重建用），改字号
   // 必须在同一入口换 CSS 才能让重排后的 scrollToCharOffset 锚到新排版的真实位置——故新建
@@ -969,10 +944,8 @@ window.fushiReader = Object.assign({
     if (window.fushiReader.didInitialize) return;
     window.fushiReader.didInitialize = true;
     this.perfMark('initStart');
-    document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
-    document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
-    document.documentElement.style.setProperty('--chrome-left-inset', (Number(C.chromeLeftInset) || 0) + 'px');
-    document.documentElement.style.setProperty('--chrome-right-inset', (Number(C.chromeRightInset) || 0) + 'px');
+    window.__fushiReaderGeometry.chromeInsets(
+        C.chromeTopInset, C.chromeBottomInset, C.chromeLeftInset, C.chromeRightInset);
     R.initViewport();
 
     // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
@@ -986,9 +959,7 @@ window.fushiReader = Object.assign({
     window.__fushiApplyReaderMargins(contWidth, contHeight);
     // BUG-2013：写进 CSS 的必须是扣掉水平滚动条的可视高度，不是视口外框高度。
     this._applyContinuousHeight(contHeight);
-    var __imgBox = this._imageMaxBox();
-    document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
-    document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
+    this._resetImageMaxVars();
     // clientHeight 变了：判断是不是滚动条引起的、要不要重排，都在 _onScrollbarResized。
     if (typeof ResizeObserver === 'function' && !this._continuousHeightObserver) {
       var selfObs = this;
@@ -1035,9 +1006,7 @@ window.fushiReader = Object.assign({
     // BUG-2013：同 initialize——CSS 变量要可视高度，_contH / applyReaderMargins 要外框高度。
     this._applyContinuousHeight(newHeight);
     window.__fushiApplyReaderMargins(newWidth, newHeight);
-    var __imgBox = this._imageMaxBox();
-    document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
-    document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
+    this._resetImageMaxVars();
     if (inFlight || progress <= 0) return;
     this._setReanchorPending(true);
     var self = this;

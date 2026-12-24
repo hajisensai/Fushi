@@ -599,13 +599,23 @@ class VideoLibraryScrapeSweep {
     final List<VideoPendingScrapeWork> stale = <VideoPendingScrapeWork>[];
     final List<(VideoPendingScrapeWork, int, DateTime)> fresh =
         <(VideoPendingScrapeWork, int, DateTime)>[];
-    for (final VideoPendingScrapeWork entry in identified) {
-      final DateTime? refreshed = _ledger.refreshedAt(entry.work.stableKey);
-      if (refreshed != null &&
-          now.difference(refreshed) < refreshProbeInterval) {
-        continue;
-      }
-      final VideoMetadataWorkRow? row = await _canonicalWork(entry.work);
+    final List<VideoPendingScrapeWork> due = <VideoPendingScrapeWork>[
+      for (final VideoPendingScrapeWork entry in identified)
+        if (switch (_ledger.refreshedAt(entry.work.stableKey)) {
+          null => true,
+          final DateTime refreshed =>
+            now.difference(refreshed) >= refreshProbeInterval,
+        })
+          entry,
+    ];
+    final Map<String, VideoMetadataWorkRow> rows =
+        await _canonicalWorksByStableKey(due);
+    final Map<int, List<VideoMetadataProviderIdentityRow>> identities =
+        await _database.getVideoMetadataIdentitiesOfWorks(<int>[
+          for (final VideoMetadataWorkRow row in rows.values) row.id,
+        ]);
+    for (final VideoPendingScrapeWork entry in due) {
+      final VideoMetadataWorkRow? row = rows[entry.work.stableKey];
       if (row == null) continue;
       if (catalogOnlyIds.contains(row.id)) {
         catalogOnly.add(entry);
@@ -619,7 +629,7 @@ class VideoLibraryScrapeSweep {
         continue;
       }
       final int? tmdbId = _tmdbShowId(
-        await _database.getVideoMetadataProviderIdentities(workId: row.id),
+        identities[row.id] ?? const <VideoMetadataProviderIdentityRow>[],
         row,
       );
       if (tmdbId != null) fresh.add((entry, tmdbId, scrapedAt));
@@ -966,8 +976,28 @@ class VideoLibraryScrapeSweep {
     }
   }
 
-  Future<VideoMetadataWorkRow?> _canonicalWork(VideoSourceScrapeWork work) =>
-      canonicalVideoMetadataWork(_database, work);
+  /// [entries] 各自的规范作品行（锚定同 [canonicalVideoMetadataWork]），按
+  /// `stableKey` 索引；没有行的不在表里。
+  Future<Map<String, VideoMetadataWorkRow>> _canonicalWorksByStableKey(
+    List<VideoPendingScrapeWork> entries,
+  ) async => <String, VideoMetadataWorkRow>{
+    for (final VideoMetadataWorkRow row
+        in await _database.getVideoMetadataWorksFor(
+          collectionIds: <int>[
+            for (final VideoPendingScrapeWork entry in entries)
+              ?entry.work.collection?.id,
+          ],
+          bookUids: <String>[
+            for (final VideoPendingScrapeWork entry in entries)
+              if (entry.work.collection == null)
+                entry.work.members.single.bookUid,
+          ],
+        ))
+      if (row.collectionId case final int collectionId)
+        'collection:$collectionId': row
+      else
+        'book:${row.bookUid}': row,
+  };
 }
 
 /// 计划器作品对应的规范作品行（按合集 id / bookUid 锚定）。
@@ -1020,22 +1050,31 @@ Future<bool> hasCanonicalVideoMetadataIdentity(
   FushiDatabase database,
   VideoSourceScrapeWork work,
 ) async {
-  Future<bool> hasIdentity(VideoMetadataWorkRow row) async =>
-      (await database.getVideoMetadataProviderIdentities(
-        workId: row.id,
-      )).isNotEmpty;
   final VideoMetadataWorkRow? row = await canonicalVideoMetadataWork(
     database,
     work,
   );
-  if (row != null) return hasIdentity(row);
-  if (work.collection == null) return false;
-  for (final VideoBookRow member in work.members) {
-    final VideoMetadataWorkRow? owned = await database
-        .getVideoMetadataWorkByBook(member.bookUid);
-    if (owned == null || !await hasIdentity(owned)) return false;
+  if (row != null) {
+    return (await database.getVideoMetadataProviderIdentities(
+      workId: row.id,
+    )).isNotEmpty;
   }
-  return work.members.isNotEmpty;
+  if (work.collection == null || work.members.isEmpty) return false;
+  final Set<String> members = <String>{
+    for (final VideoBookRow member in work.members) member.bookUid,
+  };
+  final List<VideoMetadataWorkRow> owned = await database
+      .getVideoMetadataWorksFor(
+        collectionIds: const <int>[],
+        bookUids: members,
+      );
+  if (owned.length < members.length) return false;
+  // 只含有身份的作品：每个成员的作品都要在里面。
+  final Map<int, List<VideoMetadataProviderIdentityRow>> identities =
+      await database.getVideoMetadataIdentitiesOfWorks(<int>[
+        for (final VideoMetadataWorkRow row in owned) row.id,
+      ]);
+  return identities.length == owned.length;
 }
 
 /// [hasCanonicalVideoMetadataIdentity] 的整库批量版：作品行与「带作品级

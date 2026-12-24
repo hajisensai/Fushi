@@ -28,6 +28,7 @@ import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart'
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -1452,26 +1453,32 @@ class _SliderTile extends StatelessWidget {
               const SizedBox(width: 6),
               FushiTooltip(
                 message: freqTooltip ?? '',
-                child: FushiPressScale(
-                  child: Material(
-                    color: cs.secondaryContainer,
-                    shape: const StadiumBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: onFreqTap,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          f,
-                          style: context.fushiType.labelSmall.copyWith(
-                            color: cs.onSecondaryContainer,
+                child: FushiSkinSwitch(
+                  material: (BuildContext context) => FushiPressScale(
+                    child: Material(
+                      color: cs.secondaryContainer,
+                      shape: const StadiumBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: onFreqTap,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          child: Text(
+                            f,
+                            style: context.fushiType.labelSmall.copyWith(
+                              color: cs.onSecondaryContainer,
+                            ),
                           ),
                         ),
                       ),
                     ),
+                  ),
+                  apple: (BuildContext context) => FushiActionChipControl(
+                    onPressed: onFreqTap,
+                    label: Text(f),
                   ),
                 ),
               ),

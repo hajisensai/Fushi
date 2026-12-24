@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:fushi_anki/src/anki_models.dart' show AnkiDuplicateScope;
 import 'package:fushi_anki/src/ankiconnect/ankiconnect_service.dart';
 
 // HBK-AUDIT-051: the AnkiConnect network IPC layer was untested — only model
@@ -323,7 +324,7 @@ void main() {
   });
 
   // findNotesByField 仍是「按字段名反查 note id」的实现（覆写目标 / 在 Anki 中打开
-  // 用它拿 id）。BUG-1915 之后它**不再**用于查重——查重见 isDuplicateForAdd。
+  // 用它拿 id）。BUG-1915 之后它**不再**用于查重——查重见 duplicatesForAdd。
   group('findNotesByField query shaping', () {
     test('builds a deck/field scoped findNotes query', () async {
       final issued = <http.Request>[];
@@ -359,16 +360,19 @@ void main() {
     });
   });
 
-  group('isDuplicateForAdd — 与 addNote 同源的查重（BUG-1915）', () {
+  group('duplicatesForAdd — 与 addNote 同源的查重（BUG-1915）', () {
     test('问的是 canAddNotesWithErrorDetail，不是 findNotes', () async {
       final issued = <http.Request>[];
       await withMock(
-        (s) => s.isDuplicateForAdd(
-          deckName: 'Mining',
-          modelName: 'Lapis',
-          firstFieldName: 'Expression',
-          firstFieldValue: 'たっぷり',
-        ),
+        (s) => s.duplicatesForAdd(<AnkiDuplicateProbe>[
+          (
+            deckName: 'Mining',
+            modelName: 'Lapis',
+            firstFieldName: 'Expression',
+            firstFieldValue: 'たっぷり',
+            scope: AnkiDuplicateScope.deck,
+          ),
+        ]),
         sink: issued,
         result: const <Map<String, Object?>>[
           <String, Object?>{'canAdd': true, 'error': null},
@@ -388,12 +392,15 @@ void main() {
     test('Anki 明说重复 → true', () async {
       final issued = <http.Request>[];
       final dup = await withMock(
-        (s) => s.isDuplicateForAdd(
-          deckName: 'D',
-          modelName: 'M',
-          firstFieldName: 'F',
-          firstFieldValue: 'v',
-        ),
+        (s) => s.duplicatesForAdd(<AnkiDuplicateProbe>[
+          (
+            deckName: 'D',
+            modelName: 'M',
+            firstFieldName: 'F',
+            firstFieldValue: 'v',
+            scope: AnkiDuplicateScope.deck,
+          ),
+        ]),
         sink: issued,
         result: const <Map<String, Object?>>[
           <String, Object?>{
@@ -402,35 +409,41 @@ void main() {
           },
         ],
       );
-      expect(dup, isTrue);
+      expect(dup, <bool?>[true]);
     });
 
     test('canAdd:true → false', () async {
       final issued = <http.Request>[];
       final dup = await withMock(
-        (s) => s.isDuplicateForAdd(
-          deckName: 'D',
-          modelName: 'M',
-          firstFieldName: 'F',
-          firstFieldValue: 'v',
-        ),
+        (s) => s.duplicatesForAdd(<AnkiDuplicateProbe>[
+          (
+            deckName: 'D',
+            modelName: 'M',
+            firstFieldName: 'F',
+            firstFieldValue: 'v',
+            scope: AnkiDuplicateScope.deck,
+          ),
+        ]),
         sink: issued,
         result: const <Map<String, Object?>>[
           <String, Object?>{'canAdd': true, 'error': null},
         ],
       );
-      expect(dup, isFalse);
+      expect(dup, <bool?>[false]);
     });
 
     test('canAdd:false 但原因不是重复（卡组过期等）→ false，不能画成已制卡', () async {
       final issued = <http.Request>[];
       final dup = await withMock(
-        (s) => s.isDuplicateForAdd(
-          deckName: 'Gone',
-          modelName: 'M',
-          firstFieldName: 'F',
-          firstFieldValue: 'v',
-        ),
+        (s) => s.duplicatesForAdd(<AnkiDuplicateProbe>[
+          (
+            deckName: 'Gone',
+            modelName: 'M',
+            firstFieldName: 'F',
+            firstFieldValue: 'v',
+            scope: AnkiDuplicateScope.deck,
+          ),
+        ]),
         sink: issued,
         result: const <Map<String, Object?>>[
           <String, Object?>{
@@ -439,7 +452,7 @@ void main() {
           },
         ],
       );
-      expect(dup, isFalse);
+      expect(dup, <bool?>[false]);
     });
   });
 

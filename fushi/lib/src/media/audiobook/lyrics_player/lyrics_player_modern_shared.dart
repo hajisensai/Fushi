@@ -539,6 +539,16 @@ class LyricsSpringEntrance extends StatelessWidget {
 // 封面缩略图
 // ---------------------------------------------------------------------------
 
+/// 大封面的解码宽度上限（物理像素）：书封 / 专辑图原图可到几千像素宽，整幅解码只为画
+/// 一张几百逻辑像素的卡。
+const int kLyricsArtworkDecodeWidth = 1280;
+
+/// 大封面卡用的图源：限尺寸解码、不放大、比例不变。传入的是未包装的原图源（各缩略图
+/// 自己按显示尺寸包一层），这里包好的结果不能再包 [ResizeImage]。
+ImageProvider? lyricsArtworkImage(ImageProvider? cover) => cover == null
+    ? null
+    : ResizeImage.resizeIfNeeded(kLyricsArtworkDecodeWidth, null, cover);
+
 /// 封面 / 插图缩略图：固定高 [height]，宽按图片原比例（夹在 0.5–1.6 倍高之间，
 /// 超出的部分按原比例留边、不裁切）。比例变化（封面 ↔ 插图）时宽度按
 /// `FushiMotion.short` 过渡。外观参数为 null 时取 MD3 默认（primaryContainer 占位 +

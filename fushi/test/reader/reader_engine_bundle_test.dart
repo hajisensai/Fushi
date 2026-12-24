@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/source_mask.dart';
+
 /// 引擎 JS 搬成 `assets/reader_engine/*.js` 之后的装配契约（G2）。
 void main() {
   final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
@@ -47,8 +49,10 @@ void main() {
   test('每种 view mode 都能装配，且只带自己那份 mode 文件', () {
     for (final ReaderViewMode mode in ReaderViewMode.values) {
       final String bundle = ReaderEngineBundle.assemble(mode);
+      final String sent = ReaderEngineBundle.source(mode);
       for (final String name in manifest.modules) {
         expect(bundle, contains(ReaderEngineAssets.file(name)), reason: name);
+        expect(sent, contains(ReaderEngineAssets.script(name)), reason: name);
       }
       for (final ReaderViewMode other in ReaderViewMode.values) {
         for (final String name in manifest.modes[other]!) {
@@ -61,6 +65,40 @@ void main() {
         }
       }
     }
+  });
+
+  // 下发形态按行去掉整行注释与缩进，不做词法分析：先核对它赖以成立的前提，再核对
+  // 去掉注释后的代码逐行相同。
+  test('下发的引擎脚本只比源码少整行注释、空行与缩进', () {
+    List<String> codeLines(String js) => maskJsComments(js)
+        .split('\n')
+        .map((String line) => line.trim())
+        .where((String line) => line.isNotEmpty)
+        .toList();
+    int rawLength = 0;
+    int sentLength = 0;
+    for (final String name in manifest.allFiles) {
+      final String raw = ReaderEngineAssets.file(name);
+      final String sent = ReaderEngineAssets.script(name);
+      final String code = maskJsComments(raw);
+      // 跨行字面量：模板字面量与反斜杠续行。引擎里没有这两种写法；真要用时先把
+      // ReaderEngineAssets.script 换成认得字面量的实现。
+      expect(code.contains('`'), isFalse, reason: '$name.js 有模板字面量');
+      expect(
+        RegExp(r'\\\r?\n').hasMatch(code),
+        isFalse,
+        reason: '$name.js 有反斜杠续行',
+      );
+      expect(codeLines(sent), codeLines(raw), reason: name);
+      expect(
+        RegExp(r'^[ \t]|^//|^\r?\n', multiLine: true).hasMatch(sent),
+        isFalse,
+        reason: '$name.js 的下发形态还带整行注释 / 缩进 / 空行',
+      );
+      rawLength += raw.length;
+      sentLength += sent.length;
+    }
+    expect(sentLength, lessThan(rawLength * 0.7));
   });
 
   // BUG-5661：守卫直接读引擎文件（readerEngineFile / readReaderSources），不再经「搬家前

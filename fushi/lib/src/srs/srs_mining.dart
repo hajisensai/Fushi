@@ -1020,16 +1020,10 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     final SrsMiner miner = await _requireMiner();
     final Map<String, String> Function(SrsNoteTypeView type) mappingOf =
         await miner.miningFieldMappingLookup();
-    final Map<String, Map<String, String>> mappingByType =
-        <String, Map<String, String>>{};
     final List<SrsNewCardEntry> entries = await miner.store.newCardsInDeck(
       deckName,
-      fieldsOf: (SrsNoteView note, SrsNoteTypeView type) =>
-          srsRepositionRoleFields(
-            note,
-            type,
-            mappingByType.putIfAbsent(type.id, () => mappingOf(type)),
-          ),
+      fieldsOf: (SrsNoteTypeView type) =>
+          srsRepositionRoleFields(type, mappingOf(type)),
     );
     return <AnkiCardInfo>[
       for (final SrsNewCardEntry e in entries)
@@ -1107,14 +1101,13 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   }
 }
 
-/// 重排取 rank 用的字段：按这条笔记的类型**实际制卡用的映射**（[mapping]，fieldId →
+/// 重排取 rank 用的字段（Lapis 字段名 → 字段 ID，表达式一定在内、没有对应字段时是 null）：按笔记类型**实际制卡用的映射**（[mapping]，fieldId →
 /// 制卡占位符）找出表达式 / 读音 / 词频序三种角色落在哪个字段，以 Lapis 字段名
 /// （`Expression` / `ExpressionReading` / `FreqSort`）交出去。`resolveNoteFieldRoles`
 /// 的 Lapis 兜底按这些名字认，于是内置类型改过字段名、自建类型字段叫「正面 / 单词」
 /// 都能认出词形，而不是落到「第一个字段」或整批判无词频。表达式没有映射时退到
 /// 类型的词形字段，再退到第一个字段。
-Map<String, String> srsRepositionRoleFields(
-  SrsNoteView note,
+Map<String, String?> srsRepositionRoleFields(
   SrsNoteTypeView noteType,
   Map<String, String> mapping,
 ) {
@@ -1125,16 +1118,15 @@ Map<String, String> srsRepositionRoleFields(
     return null;
   }
 
-  final String? expression =
-      byToken('{expression}') ??
-      noteType.effectiveTermFieldId ??
-      noteType.fields.firstOrNull?.id;
   final String? reading = byToken('{reading}');
   final String? rank = byToken('{frequency-harmonic-rank}');
-  return <String, String>{
-    'Expression': expression == null ? '' : note.field(expression),
-    if (reading != null) 'ExpressionReading': note.field(reading),
-    if (rank != null) 'FreqSort': note.field(rank),
+  return <String, String?>{
+    'Expression':
+        byToken('{expression}') ??
+        noteType.effectiveTermFieldId ??
+        noteType.fields.firstOrNull?.id,
+    'ExpressionReading': ?reading,
+    'FreqSort': ?rank,
   };
 }
 

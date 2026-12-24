@@ -58,6 +58,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 漫画识别时的页清单快照：键是页图在书内的相对路径。
   '../packages/fushi_engine/lib/ocr/manga_ocr_page_snapshot.dart#MangaPageSnapshot._pages':
       'page image path relative to the book directory',
+  // 有声漫画换页号没做完的卷：键是 bookKey，内容是盘上那份日志。
+  '../packages/fushi_engine/lib/tts/manga_audio/manga_audio_page_update.dart#MangaAudioPageUpdates._pending':
+      'bookKey of the volume',
+  // 同上，欠着换页的外部清单。
+  '../packages/fushi_engine/lib/tts/manga_audio/manga_audio_page_update.dart#MangaAudioPageUpdates._debts':
+      'bookKey of the volume',
   // 制卡裁词典样式：键是 CSS 原文 / 选择器里的词典名，只活在缓存或一张卡里。
   '../packages/fushi_anki/lib/src/anki_glossary_css.dart#GlossaryRuleCache._entries':
       'dictionary CSS source text',
@@ -161,6 +167,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
+      'track directory path',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':
       'artist uid derived from the artist name (same on every device)',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._trackByUid':
@@ -517,6 +525,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'subtitle file cache key',
   'lib/src/media/video/subtitle/video_stream_subtitle_audio.dart#VideoStreamSubtitleAudioStager._inflight':
       'stream url + track key',
+  'lib/src/media/video/video_danmaku_lane_board.dart#VideoDanmakuLaneBoard._placementByIndex':
+      'danmaku comment index',
   'lib/src/media/video/video_danmaku_overlay.dart#_VideoDanmakuOverlayState._texts':
       'danmaku comment index',
   'lib/src/media/video/video_episode_panel.dart#_VideoEpisodePanelState._railKeys':
@@ -538,8 +548,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._cachedEffectSpanByRaw':
       'subtitle cue index of the open video',
   'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowHitCues':
-      'subtitle cue index of the open video',
-  'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowKeys':
       'subtitle cue index of the open video',
   'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowTextKeys':
       'subtitle cue index of the open video',
@@ -599,12 +607,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'server draft id (persisted setting)',
   'lib/src/pages/implementations/book_css_editor_page.dart#_BookCssEditorPageState._textControllers':
       'row index of the editor',
-  'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._audioFileMap':
-      'persistent book key',
-  'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._cueMap':
-      'persistent book key',
   'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._videoRowMap':
       'persistent book uid',
+  'lib/src/utils/adaptive/nav_rail/apple_sidebar_tabs.part.dart#_AppleSidebarTabsShellState._nodes':
+      'destination index of the sidebar',
+  '../packages/fushi_engine/lib/stats/stat_resident.part.dart#_ResidentStats._activity':
+      'activity stream row limit (request parameter)',
   'lib/src/pages/implementations/dictionary_dialog_page.dart#_DictionaryDialogPageState._rowFocusNodes':
       'dictionary name',
   'lib/src/pages/implementations/dictionary_popup_resource_source.dart#RemoteDictionaryPopupResources._media':
@@ -697,8 +705,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'subtitle group key of the search result',
   'lib/src/pages/implementations/text_segmentation_dialog_page.dart#_TextSegmentationDialogPage._valuesSelected':
       'row index of the dialog',
-  'lib/src/pages/implementations/video_remote/video_remote_transcript_view.dart#_VideoRemoteTranscriptViewState._rowKeys':
-      'subtitle cue index of the transcript',
   'lib/src/pages/implementations/video_statistics_page.dart#_VideoStatisticsPageState._byDay':
       'calendar day key',
   'lib/src/pages/shared/library_section_tabs.dart#_FushiSectionTabBarState._tabKeys':
@@ -761,7 +767,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'pointer id from the input event',
   'lib/src/sync/game_stream_touch.dart#GameStreamTouchInterpreter._touches':
       'pointer id from the input event',
-  'lib/src/sync/interconnect_sync_backend/manifests.part.dart#_ManifestEndpoints._manifestSlots':
+  'lib/src/sync/interconnect_sync_backend.dart#_InterconnectSession._conditionalSlots':
+      'host route path',
+  'lib/src/sync/interconnect_sync_backend/manifests.part.dart#_ManifestEndpoints._manifestFlights':
       'manifest route name',
   'lib/src/sync/interconnect_sync_backend/videos.part.dart#_VideoEndpoints._playbackSessions':
       'video id on the paired host',
@@ -825,8 +833,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'extension storage key names',
   'lib/src/web_browser/features/extension_host/web_browser_extension_storage.dart#WebBrowserExtensionStorage._computed':
       'extension storage key names',
-  'lib/src/web_browser/features/extension_host/web_browser_subtitle_panel.dart#WebBrowserSubtitlePanelState._rowKeys':
-      'subtitle cue index of the panel',
   'lib/src/web_browser/features/open_in_fushi/web_page_content.dart#WebPageContentFeature._kinds':
       'browser tab id (time-based)',
   'lib/src/web_browser/features/page_visibility/web_browser_page_visibility_feature.dart#WebBrowserPageVisibilityFeature._applied':
@@ -876,6 +882,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static lookup table keyed by the normalized Lapis field name',
   '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_MediaUploadCoordinator._states':
       'media file name',
+  '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_DuplicateProbeQueue._active':
+      'AnkiConnect endpoint (host, port, scheme, key) or the injected service',
   '../packages/fushi_anki/lib/src/fushi_card_blocks.dart#_layoutMemo':
       'card template content hash',
   // MCP 会话：键是 `Mcp-Session-Id`（安全随机），随连接存亡。
@@ -946,6 +954,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'secure-random pairing session id',
   '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._latest':
       'export content key (book key + variant)',
+  '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#FushiSyncServer._jsonHistories':
+      'request path + query string',
+  '../packages/fushi_engine/lib/sync/body_delta.dart#_PushedChunks._byContent':
+      'content hash of a request body chunk',
   // 通用 host 任务：任务 id 由 Random.secure 生成并随记录落 `<jobRoot>/<id>/job.json`，
   // 进程重启后读盘接着认（不是进程内发号）；_runners 的键是 runner 自报的任务种类。
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._runners':
@@ -1058,6 +1070,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'MAL anime id (remote)',
   '../packages/fushi_engine/lib/media/video/metadata/tmdb_video_metadata_provider.dart#TmdbVideoMetadataProvider._byLanguage':
       'language code',
+  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_work_loader.dart#_WorkAssembler._characters':
+      'video_metadata_characters.character_key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_work_loader.dart#_WorkAssembler._people':
+      'video_metadata_people.person_key',
   '../packages/fushi_engine/lib/media/video/metadata/video_metadata_transport.dart#VideoMetadataHttpClient._cache':
       'HTTP request cache key (url)',
   '../packages/fushi_engine/lib/media/video/metadata/video_sidecar_artifact_store.dart#DatabaseSidecarArtifactStore._contexts':
@@ -1076,6 +1092,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store file path',
   '../packages/fushi_engine/lib/media/video/video_fingerprint_store.dart#VideoFingerprintStore._entries':
       'video file path (persisted fingerprint store)',
+  '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._byName':
+      'video file name (basename)',
+  '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._infoByName':
+      'video file name (basename)',
+  '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._sourcesBySeries':
+      'normalized series name parsed from file names',
   '../packages/fushi_engine/lib/media/video/video_library_intake.dart#VideoContentProbe._full':
       'video file path',
   '../packages/fushi_engine/lib/media/video/video_library_intake.dart#VideoContentProbe._sampled':

@@ -6,6 +6,7 @@
 /// 同一套分子，几处数字恒相等。
 library;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -26,12 +27,20 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
 
+/// 仅供测试：[buildStudyImmersionInput] 把日面整张扫了几遍（只在断言开着时计）。
+@visibleForTesting
+int debugStudyImmersionScans = 0;
+
 /// 统计日面 → 沉浸输入（各类别每日毫秒、每日字数、活跃日）。热力图窗口外的日子
 /// 只进活跃日（连续天数要全部历史）。
 WidgetImmersionInput buildStudyImmersionInput(
   Iterable<StatFact> daily,
   StatWindow window,
 ) {
+  assert(() {
+    debugStudyImmersionScans++;
+    return true;
+  }());
   final String oldestKept = window.lastDayKeys(kWidgetHeatmapDays).first;
   final Map<String, Map<WidgetImmersionCategory, int>> msByDay =
       <String, Map<WidgetImmersionCategory, int>>{};
@@ -95,6 +104,9 @@ Map<String, int> studyReviewsByDateKey({
 ///
 /// [window] 必须按 [prefs] 那份配置的历法建（`StatWindow(now, prefs.statCalendar)`）：
 /// 目标的周 / 月窗口跟着 [window] 的历法走，配错就是按别的配置的周与日界算。
+///
+/// [rememberImmersion]：每次 build 都装配的调用方（首页）用它按「日面 + 窗口 + 语言范围」
+/// 的身份记住各语言的沉浸量，不必每次把整张日面按语言再扫一遍。
 WidgetGoalsInput buildStudyGoalsInput({
   required PreferencesRepository prefs,
   required List<StudyGoal> goals,
@@ -102,12 +114,23 @@ WidgetGoalsInput buildStudyGoalsInput({
   required Iterable<StatFact> daily,
   required StatWindow window,
   required Map<String, int> minedByDay,
+  WidgetImmersionInput Function(
+    StudyGoalLanguageScope scope,
+    WidgetImmersionInput Function() compute,
+  )?
+  rememberImmersion,
 }) {
   assert(
     window.calendar == prefs.statCalendar,
     'StatWindow built with the calendar of another profile',
   );
   final StudyGoalUnitChoice unitChoice = prefs.readingGoalTextUnit;
+  WidgetImmersionInput immersionOf(StudyGoalLanguageScope scope) {
+    WidgetImmersionInput compute() =>
+        buildStudyImmersionInput(daily.where(scope.includes), window);
+    return rememberImmersion?.call(scope, compute) ?? compute();
+  }
+
   return WidgetGoalsInput(
     calendar: window.calendar,
     goals: goals,
@@ -116,15 +139,8 @@ WidgetGoalsInput buildStudyGoalsInput({
         for (final StudyGoal g in goals)
           if (g.language != null) g.language!,
       })
-        language: buildStudyImmersionInput(
-          daily.where(
-            studyGoalScopeFor(
-              language,
-              prefs,
-              mediaLanguages: mediaLanguages,
-            ).includes,
-          ),
-          window,
+        language: immersionOf(
+          studyGoalScopeFor(language, prefs, mediaLanguages: mediaLanguages),
         ),
     },
     minedByDay: minedByDay,

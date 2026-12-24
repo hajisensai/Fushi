@@ -7,16 +7,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleMacScale;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
     show FushiAppleFloatingSurface;
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show
-        DefaultButtonSettings,
-        GlassBodyMode,
-        GlassButtonGroup,
-        GlassButtonGroupItem,
-        GlassNavPinnedMetrics,
-        LiquidGlassSettings;
-import 'package:liquid_glass_widgets/theme/glass_theme_helpers.dart'
-    show GlassThemeHelpers;
+    show GlassButtonGroup, GlassButtonGroupItem, GlassNavPinnedMetrics;
 
 // Apple（Cupertino）导航栏的 bar button：用 liquid_glass_widgets 的玻璃钮渲染
 // （[FushiAppleGlassBarButton]：与 `GlassAppBar.pinned` / `GlassPinnedBarChrome`
@@ -75,9 +68,11 @@ class FushiAppleBarCluster extends StatelessWidget {
         spacing: kFushiAppleBarItemGap,
         children: <Widget>[
           for (final Widget item in items)
-            FushiAppleFloatingSurface(
-              shape: const StadiumBorder(),
-              child: wrap(item),
+            FushiMenuTriggerHost(
+              child: FushiAppleFloatingSurface(
+                shape: const StadiumBorder(),
+                child: wrap(item),
+              ),
             ),
         ],
       );
@@ -157,42 +152,9 @@ class _RenderAppleBarSlot extends RenderShiftedBox {
   }
 }
 
-/// 一颗独立的强调色玻璃圆钮（`GlassBarItemBackground.separate` + `tintColor`，
-/// iOS 26 `.tint()` 的 prominent bar button）。iOS 27 导航栏的动作不着强调色
-/// （所有者 2026-11-24 对照 iOS 27 图书：「+」也是中性圆钮）——顶栏动作一律走
-/// [FushiAppleBarCluster]；这里只留给仍要强调色的调用方。[child] 自己处理点击 /
-/// 焦点 / 语义，前景色由调用方按 [tint] 取对比色。
-class FushiAppleBarProminentButton extends StatelessWidget {
-  const FushiAppleBarProminentButton({
-    required this.child,
-    required this.tint,
-    required this.compact,
-    super.key,
-  });
-
-  final Widget child;
-  final Color tint;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final double extent = fushiAppleBarCapsuleExtent(context, compact: compact);
-    final Widget content = _AppleBarSlot(extent: extent, child: child);
-    if (glassMaterialOf(context) == FushiGlassMaterial.off) {
-      return FushiAppleFloatingSurface(
-        shape: const CircleBorder(),
-        tint: tint,
-        child: content,
-      );
-    }
-    return FushiAppleGlassBarButton(extent: extent, tint: tint, child: content);
-  }
-}
-
 /// 一枚独立的 liquid_glass 玻璃 bar button 底：`GlassBarItemBackground.separate`
 /// 的同一渲染——库的 [GlassButtonGroup.icons] 单项、高 = [extent]、圆角 = 一半
-/// （图标钮正圆、带字钮同高胶囊）；[tint] 非空时按库对 `tintColor` 的做法以
-/// [GlassBodyMode.clear] 直接着色。[child] 自己处理点击 / 焦点 / 语义（库这一项
+/// （图标钮正圆、带字钮同高胶囊）。[child] 自己处理点击 / 焦点 / 语义（库这一项
 /// 不挂点击、不另立语义）。
 ///
 /// 不经 `GlassPinnedBarChrome`（BUG-5444）：它无条件挂一个
@@ -206,7 +168,6 @@ class FushiAppleGlassBarButton extends StatelessWidget {
   const FushiAppleGlassBarButton({
     required this.extent,
     required this.child,
-    this.tint,
     super.key,
   });
 
@@ -214,37 +175,28 @@ class FushiAppleGlassBarButton extends StatelessWidget {
   final double extent;
   final Widget child;
 
-  /// 强调色玻璃（iOS `.tint()` 的 prominent bar button）；null = 中性玻璃。
-  final Color? tint;
-
   @override
   Widget build(BuildContext context) {
     final TextDirection ambient = Directionality.of(context);
-    final Color? tint = this.tint;
-    final LiquidGlassSettings? settings = tint == null
-        ? null
-        : GlassThemeHelpers.resolveSettings(
-            context,
-            explicit: DefaultButtonSettings.of(context),
-          ).copyWith(glassColor: tint, bodyMode: GlassBodyMode.clear);
     // 与库一致：组内强制 LTR，钮内容恢复环境方向。
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: GlassButtonGroup.icons(
-        settings: settings,
-        borderRadius: extent / 2,
-        iconSize: GlassNavPinnedMetrics.iconSize,
-        itemPadding: EdgeInsets.zero,
-        items: <GlassButtonGroupItem>[
-          GlassButtonGroupItem(
-            icon: SizedBox(
-              height: extent,
-              child: Center(
-                child: Directionality(textDirection: ambient, child: child),
+    return FushiMenuTriggerHost(
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: GlassButtonGroup.icons(
+          borderRadius: extent / 2,
+          iconSize: GlassNavPinnedMetrics.iconSize,
+          itemPadding: EdgeInsets.zero,
+          items: <GlassButtonGroupItem>[
+            GlassButtonGroupItem(
+              icon: SizedBox(
+                height: extent,
+                child: Center(
+                  child: Directionality(textDirection: ambient, child: child),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

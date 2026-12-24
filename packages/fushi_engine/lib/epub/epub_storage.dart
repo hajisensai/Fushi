@@ -14,6 +14,9 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:meta/meta.dart';
 
+/// 现读当前书库全部活行的书目录（`extract_dir`），供落位时判断目标目录有没有主。
+typedef LiveExtractDirs = Future<List<String>> Function();
+
 /// Manages on-disk storage of extracted EPUB content.
 ///
 /// Layout: `<appDocDir>/fushi_books/<bookKey>/`
@@ -109,6 +112,10 @@ class EpubStorage {
   static final Map<String, Future<void>> _residueSweeps =
       <String, Future<void>>{};
   static final Set<String> _sweptRoots = <String>{};
+
+  /// 像刚启动一样，下一次 [ensureImportResidueSwept] 重新真跑。
+  @visibleForTesting
+  static void debugForgetSwept() => _sweptRoots.clear();
 
   /// 每个进程（每个书库根）只跑一次的导入残留清扫（BUG-4841）。导入入口在建自己的
   /// 暂存目录之前 await 它；并发的导入等的是同一个 Future。本进程自己建的暂存目录
@@ -287,6 +294,24 @@ class EpubStorage {
     }
     return actions;
   }
+
+  /// 新书落位：[moveDirIntoPlace] 加上「目标目录归谁」的判断。调用方须持
+  /// [withBookPlacementLock]。
+  ///
+  /// 只有目标目录已经在盘上时才要问哪些目录有活行，所以 [liveExtractDirs] 那时才读
+  /// ——绝大多数新书落到一个还不存在的目录，不该为它枚举整个书库。目录不存在那一支
+  /// 从判断到挪动之间没有 `await`，不会有别的导入插进来占住它。
+  static Future<String> placeBookDir({
+    required Directory srcDir,
+    required String targetDir,
+    required LiveExtractDirs liveExtractDirs,
+  }) async => moveDirIntoPlace(
+    srcDir: srcDir,
+    targetDir: targetDir,
+    liveExtractDirs: Directory(targetDir).existsSync()
+        ? await liveExtractDirs()
+        : const <String>[],
+  );
 
   /// Move the freshly-staged [srcDir] to [targetDir]; returns the directory
   /// that finally holds the content (stored as `extract_dir`). The one

@@ -492,7 +492,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
     final bool usingBuiltin =
         _description.text.trim().isEmpty && builtin != null;
     final bool aiEnabled = isAiModuleEnabled(
-      ref.watch(appProvider).moduleVisibility,
+      ref.watch(appProvider.select((AppModel m) => m.moduleVisibility)),
     );
     return FushiCard(
       key: const ValueKey<String>('srs-field-info-description'),

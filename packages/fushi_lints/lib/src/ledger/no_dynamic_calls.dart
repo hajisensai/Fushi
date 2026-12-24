@@ -63,10 +63,10 @@ abstract final class DynamicCalls {
       '互联回包 JSON 的事件列表逐项下标',
     ),
     Allowance(
-      'fushi/lib/src/utils/components/glass/fushi_glass_overlays.dart',
+      'fushi/lib/src/utils/components/glass/fushi_glass_menu.dart',
       DynamicCalls.callKind,
       1,
-      '(child as dynamic).onChanged：取 RadioMenuButton 泛型实例的回调',
+      '(w as dynamic).onChanged：取 RadioMenuButton 泛型实例的回调',
     ),
     Allowance(
       'packages/fushi_dictionary/lib/src/formats/dictionary_update_service.dart',

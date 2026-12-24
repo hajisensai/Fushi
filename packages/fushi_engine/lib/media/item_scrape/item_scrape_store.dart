@@ -407,6 +407,7 @@ class ItemScrapeStore {
           : () => copyCoverFileAtomically(source: file, destPath: dest),
     );
     if (written == null) return false;
+    await _db.flushCommitsToDisk();
     try {
       if (await file.exists()) await file.delete();
     } on FileSystemException {

@@ -1124,24 +1124,41 @@ impl Material {
 /// 卡片缓存行里由原料算出来的列（[write_card] 与协议 4 的 `store/gen4/cache.rs` 共用；卡 / 笔记 / 模板 / 序号 /
 /// 可见性 / 笔记创建时刻 / 词频名次由调用方给）。
 pub(crate) struct CardRow<'m> {
+    pub(crate) flags: CardFlags<'m>,
+    pub(crate) queue: &'static str,
+    pub(crate) state: &'m history::State,
+}
+
+/// 卡片缓存行里只由血统上的标志寄存器定的列（与日志无关，[CARD_FLAG_KEYS]）。
+#[derive(PartialEq)]
+pub(crate) struct CardFlags<'m> {
     pub(crate) deck: &'m str,
     pub(crate) suspended: bool,
     pub(crate) buried_until_day: Option<i64>,
     pub(crate) flag: i64,
-    pub(crate) queue: &'static str,
     pub(crate) new_position: Option<i64>,
-    pub(crate) state: &'m history::State,
+}
+
+/// [CardFlags] 读的卡片修改键（`registers::card_flags`）：只写了这几个键的卡，排程状态、统计行与归属组都不变。
+pub(crate) const CARD_FLAG_KEYS: [&str; 5] = ["deck", "suspended", "buried", "flag", "newPos"];
+
+impl<'m> CardFlags<'m> {
+    /// [f] 是继承后的标志（`registers::card_lineage_flags` 的第二项）。
+    pub(crate) fn of(f: &'m Value) -> Result<CardFlags<'m>, String> {
+        Ok(CardFlags {
+            deck: f["dk"].as_str().ok_or("flags: deck missing")?,
+            suspended: f["su"] == Value::Bool(true),
+            buried_until_day: f["bu"].as_i64(),
+            flag: f["fl"].as_i64().unwrap_or(0),
+            new_position: f["np"].as_i64(),
+        })
+    }
 }
 
 pub(crate) fn card_row(m: &Material) -> Result<CardRow<'_>, String> {
-    let f = &m.flags;
     Ok(CardRow {
-        deck: f["dk"].as_str().ok_or("flags: deck missing")?,
-        suspended: f["su"] == Value::Bool(true),
-        buried_until_day: f["bu"].as_i64(),
-        flag: f["fl"].as_i64().unwrap_or(0),
+        flags: CardFlags::of(&m.flags)?,
         queue: QUEUES.get(m.state.queue as usize).ok_or("bad queue")?,
-        new_position: f["np"].as_i64(),
         state: &m.state,
     })
 }
@@ -1410,10 +1427,10 @@ fn write_card(
         note,
         template,
         ord,
-        r.deck,
-        r.suspended,
-        r.buried_until_day,
-        r.flag,
+        r.flags.deck,
+        r.flags.suspended,
+        r.flags.buried_until_day,
+        r.flags.flag,
         hidden,
         r.queue,
         s.due_day,
@@ -1427,7 +1444,7 @@ fn write_card(
         s.last_log_id,
         s.scheduler,
         note_created,
-        r.new_position,
+        r.flags.new_position,
         freq_rank,
         crate::store::schema::anki_numeric_id(card),
     ])

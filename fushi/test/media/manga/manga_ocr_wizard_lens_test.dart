@@ -107,6 +107,7 @@ void main() {
                         db: db,
                         lensDisclosureGate: (_) async => false,
                         initialImageDir: imageDir.path,
+                        initialFolderStatus: checkOcrFolder(imageDir.path),
                         importOverride:
                             ({
                               required String path,

@@ -1,7 +1,15 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
+    show
+        ApplyInterceptor,
+        BatchedStatements,
+        QueryExecutor,
+        QueryInterceptor,
+        QueryRow,
+        TableUpdateQuery,
+        Value,
+        Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_format_badge.dart';
@@ -90,10 +98,46 @@ class _ScriptedScanner {
 
 /// 数归组读了多少行：同时涉及曲目表与专辑表的查询（按目录 / 专辑名归组要两边一起读）
 /// 返回的行数。扫描开头取已知文件清单、收尾找消失曲目都只读曲目表，不算在内。
+///
+/// 另数写入往返：曲库各表单独执行的 INSERT 条数，以及整批提交的次数；归组查询的原文与参数留着，
+/// 供核对查询计划。
 class _MusicReadCounter extends QueryInterceptor {
   int groupingRows = 0;
+  int singleMusicInserts = 0;
+  int batches = 0;
+  final List<({String sql, List<Object?> args})> groupingQueries =
+      <({String sql, List<Object?> args})>[];
 
-  void reset() => groupingRows = 0;
+  void reset() {
+    groupingRows = 0;
+    singleMusicInserts = 0;
+    batches = 0;
+    groupingQueries.clear();
+  }
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (statement.contains('"music_')) singleMusicInserts++;
+    return executor.runInsert(statement, args);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) {
+    // 扫描收尾还会写一条偏好（解析修订号），那也是一次批提交，不算曲库的。
+    if (statements.statements.any(
+      (String s) => s.contains('"music_') || s.contains('"source_entries"'),
+    )) {
+      batches++;
+    }
+    return executor.runBatched(statements);
+  }
 
   @override
   Future<List<Map<String, Object?>>> runSelect(
@@ -108,6 +152,7 @@ class _MusicReadCounter extends QueryInterceptor {
     if (statement.contains('music_tracks') &&
         statement.contains('music_albums')) {
       groupingRows += rows.length;
+      groupingQueries.add((sql: statement, args: args));
     }
     return rows;
   }
@@ -378,6 +423,88 @@ void main() {
       const MusicScanUnchanged('/m/CD/02.flac'),
     ]);
     expect(albumOf, <String, String?>{'h2': 'dir-uid'});
+  });
+
+  test('一批新曲目整批提交，归组一次查完涉及的目录、按目录区间走索引', () async {
+    final _MusicReadCounter counter = _MusicReadCounter();
+    await db.close();
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    await _addMusicSources(db);
+    counter.reset();
+    await MusicLibraryScanner(
+      db,
+      scanner: _ScriptedScanner(<List<MusicScanRecord>>[
+        <MusicScanRecord>[
+          for (int d = 0; d < 20; d++)
+            for (int i = 0; i < 10; i++)
+              _track(
+                'd$d-$i',
+                path: '/m/D$d/$i.flac',
+                album: 'Album $d',
+                albumUid: 'al-$d',
+                albumArtist: 'X',
+              ),
+        ],
+      ]).call,
+    ).scanSource(sourceId: 1, rootPath: '/m');
+    expect(await db.listMusicTracks(), hasLength(200));
+    // 与曲目数无关：曲目 / 专辑 / 艺人 / 署名一次批提交，来源成员表一次。
+    expect(counter.batches, 2);
+    expect(counter.singleMusicInserts, 0);
+    // 20 个目录一条查询。走来源索引时每查一次就扫完整个来源，全源重扫随曲目数平方增长。
+    expect(counter.groupingQueries, hasLength(1));
+    final ({String sql, List<Object?> args}) q = counter.groupingQueries.single;
+    final List<String> plan = <String>[
+      for (final QueryRow r
+          in await db
+              .customSelect(
+                'EXPLAIN QUERY PLAN ${q.sql}',
+                variables: <Variable<Object>>[
+                  for (final Object? a in q.args) Variable<Object>(a),
+                ],
+              )
+              .get())
+        r.read<String>('detail'),
+    ];
+    expect(plan.join('\n'), contains('idx_music_tracks_path_key'));
+    expect(plan.join('\n'), isNot(contains('idx_music_tracks_source')));
+  });
+
+  test('落盘库：后台 isolate 收尾软删的曲目会通知到本库的监听者', () async {
+    final Directory dir = Directory.systemTemp.createTempSync('music_settle');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final FushiDatabase disk = FushiDatabase(dir.path);
+    try {
+      await _addMusicSources(disk);
+      await MusicLibraryScanner(
+        disk,
+        scanner: _ScriptedScanner(<List<MusicScanRecord>>[
+          <MusicScanRecord>[
+            _track('a', path: '/m/A/a.flac'),
+            _track('b', path: '/m/A/b.flac'),
+          ],
+        ]).call,
+      ).scanSource(sourceId: 1, rootPath: '/m');
+      final Future<void> notified = disk
+          .tableUpdates(TableUpdateQuery.onTable(disk.musicTracks))
+          .first;
+      final MusicScanSummary summary = await MusicLibraryScanner(
+        disk,
+        scanner: _ScriptedScanner(<List<MusicScanRecord>>[
+          <MusicScanRecord>[const MusicScanUnchanged('/m/A/a.flac')],
+        ]).call,
+      ).scanSource(sourceId: 1, rootPath: '/m');
+      expect(summary.removedTrackCount, 1);
+      await notified.timeout(const Duration(seconds: 10));
+      expect(
+        (await disk.listMusicTracks()).map((MusicTrackRow t) => t.trackUid),
+        <String>['a'],
+      );
+    } finally {
+      await disk.close();
+    }
   });
 
   test('HBK-AUDIT-027：零变化的增量扫描收尾不读整源做归组；'

@@ -72,13 +72,24 @@ Future<int> videoMineCount(FushiDatabase db) async {
   return row.read<int>('n');
 }
 
+/// 落盘屏障调到时先跑 [onFlush]（看那一刻文件还在不在，或让落盘失败）。
+final class _FlushProbeDatabase extends FushiDatabase {
+  _FlushProbeDatabase()
+    : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
+
+  void Function()? onFlush;
+
+  @override
+  Future<void> flushCommitsToDisk() async => onFlush?.call();
+}
+
 void main() {
-  late FushiDatabase db;
+  late _FlushProbeDatabase db;
   late Directory tmp;
   late VideoMineQueue queue;
 
   setUp(() async {
-    db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
+    db = _FlushProbeDatabase();
     tmp = await Directory.systemTemp.createTemp('video_mine_queue');
     queue = VideoMineQueue(
       db: db,
@@ -510,6 +521,32 @@ void main() {
     await queue.discard(a);
     expect(await queue.pending('remote/emby/1'), isEmpty);
     expect(queue.bundleDir(a).existsSync(), isFalse);
+  });
+
+  test('删行先落盘再删媒体：删除与写入成功都一样；落不了盘就留着媒体', () async {
+    final int a = await stageOne('走る');
+    final int b = await stageOne('跳ぶ');
+    final int c = await stageOne('泳ぐ');
+    final List<bool> present = <bool>[];
+    db.onFlush = () => present.add(queue.bundleDir(a).existsSync());
+    await queue.discard(a);
+    expect(present, <bool>[true]);
+    expect(queue.bundleDir(a).existsSync(), isFalse);
+
+    db.onFlush = () => throw const FileSystemException('flush refused');
+    await queue.discard(b);
+    expect(queue.bundleDir(b).existsSync(), isTrue);
+
+    present.clear();
+    db.onFlush = () => present.add(queue.bundleDir(c).existsSync());
+    final VideoMineCommitSummary summary = await queue.commitAll(
+      bookUid: 'remote/emby/1',
+      retryFailed: false,
+      repo: _SlowRepo(),
+    );
+    expect(summary.succeeded, 1);
+    expect(present, <bool>[true]);
+    expect(queue.bundleDir(c).existsSync(), isFalse);
   });
 
   test('BUG-4287：写入的卡带回的提示（「保存到」被退回主机默认）进汇总与汇总提示', () async {

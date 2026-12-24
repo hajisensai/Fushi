@@ -72,7 +72,7 @@ const String _kLegacyCapabilitiesJson =
     'tleDvd":false,"videoClipAudioDiscTitleDvdAngle":false,"videoSubtitle'
     'Backfill":false,"videoGraphicSubtitleTrack":false,"videoMetadataOrde'
     'ring":false,"serviceConfig":false,"sourceShare":false,"pluginRelay":'
-    'false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false},"tls":{"enabled":false},"pairing":{"v'
+    'false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false},"tls":{"enabled":false},"pairing":{"v'
     '2":true}}';
 
 class _OcrService implements MangaOcrService {
@@ -2046,6 +2046,7 @@ void main() {
       'libraryManga: * /api/library/manga/* → credential @manga',
       'libraryVideoMetadata: POST /api/library/metadata/episode-groups → credential @videoMetadataOrdering',
       'libraryVideoMetadata: POST /api/library/metadata/episode-group → credential @videoMetadataOrdering',
+      'libraryVideoMetadata: * /api/library/metadata/works → credential @videoMetadata',
       'libraryVideoMetadata: * /api/library/metadata/** → credential @videoMetadata',
       'libraryTags: * /api/library/tags → credential @tags',
       'libraryMediaLinks: * /api/library/media-links → credential @mediaLinks',

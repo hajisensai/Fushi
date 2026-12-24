@@ -83,7 +83,7 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 合并前导插图插到 `<body…>` 之后（插图串为空时是空操作）。
   static const int stepBodyImages = 4;
 
-  /// 阅读器 head 注入（`<head…>` 后 / `</head>` 前）。
+  /// 阅读器 head 注入（`<head…>` 后 / `</head>` 前；没有 `<head>` 时在 `<html…>` 之后）。
   static const int stepReaderHead = 8;
 
   /// 给章节文档一个生效的内容语言：`xml:lang` 补成 `lang`（章节当 text/html 下发，HTML
@@ -159,7 +159,7 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 可另或上 [inputIsText]）依次处理 [input]，输出以标准模式 doctype 开头（见
   /// [_chapterDocument]），并在同一次调用里从输出 HTML 建 [ChapterTextMap]（输出解析不了——
   /// `package:html` 会抛异常的输入——时为 null）。[images] / [headStart] / [headEnd] 是已编码
-  /// 的 UTF-8 串。`</head>` 早于 `<head…>` 结束时抛 [FormatException]。
+  /// 的 UTF-8 串。
   ({Uint8List html, ChapterTextMap? textMap}) chapterDocument(
     Uint8List input, {
     required int steps,
@@ -221,7 +221,7 @@ final class ReaderSanitizeNative implements Finalizable {
     if (headStart != null) view.setRange(headStartAt, headEndAt, headStart);
     if (headEnd != null) view.setRange(headEndAt, langAt, headEnd);
     if (lang != null) view.setRange(langAt, total, lang);
-    final NativeCallException? failed = FushiCompute.require().calls.failure(
+    FushiCompute.require().calls.check(
       _chapter,
       (f) => f(
         base,
@@ -241,16 +241,6 @@ final class ReaderSanitizeNative implements Finalizable {
         _mapLen,
       ),
     );
-    if (failed != null) {
-      // 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。章节 HTML 来自书文件（运行期
-      // 数据），按输入被拒收抛 [FormatException]（带上原生给的原因）。
-      if (failed is NativeInputRejected) {
-        throw FormatException(
-          failed.explain('</head> precedes the end of the <head> open tag'),
-        );
-      }
-      throw failed;
-    }
     // 两块原生缓冲先都拷进 Dart（[_takeBytes] 在 finally 里释放），再解码映射表：解码抛异常
     // 时 HTML 缓冲也已释放，不泄漏。
     final Uint8List html = _takeBytes(_outPtr, _outLen);

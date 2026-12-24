@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -79,13 +80,15 @@ class _OpdsServerSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
     if (!_loaded) {
       _loaded = true;
       _drafts = <_OpdsDraft>[
-        for (final OpdsServerConfig config
-            in appModel.prefsRepo.discoveryOpdsServers)
+        for (final OpdsServerConfig config in readWithoutSubscribing(
+          '载入编辑草稿：跟着偏好重建会冲掉正在输入的内容',
+          () => appModel.prefsRepo.discoveryOpdsServers,
+        ))
           _OpdsDraft.fromConfig(config),
       ];
     }
@@ -130,9 +133,8 @@ class _OpdsServerSettingsSectionState
     return FushiCard(
       key: ValueKey<String>('opds-server-${draft.id}'),
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: SettingsCardBody(
         children: <Widget>[
           Row(
             children: <Widget>[
@@ -161,69 +163,73 @@ class _OpdsServerSettingsSectionState
               ),
             ],
           ),
-          SettingsFormField(
-            key: ValueKey<String>('opds-server-$index-name'),
-            label: t.discovery_opds_name,
-            initialValue: draft.name,
-            hintText: t.discovery_opds_name_hint,
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(name: value)),
+          SettingsGroupRows.fields(
+            leadingDivider: true,
+            fields: <Widget>[
+              SettingsFormField(
+                key: ValueKey<String>('opds-server-$index-name'),
+                label: t.discovery_opds_name,
+                initialValue: draft.name,
+                hintText: t.discovery_opds_name_hint,
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(name: value)),
+              ),
+              // 外层 key 随 [_urlRevision] 变：连接测试写回地址时整块重挂，
+              // `initialValue` 输入框才会显示新值；内层 key 保持稳定供测试 / 自动化定位。
+              SettingsGroupField(
+                key: ValueKey<String>(
+                  'opds-server-$index-url-rev-${_urlRevision[draft.id] ?? 0}',
+                ),
+                field: SettingsFormField(
+                  key: ValueKey<String>('opds-server-$index-url'),
+                  label: t.discovery_opds_url,
+                  initialValue: draft.url,
+                  helperText: t.discovery_opds_url_hint,
+                  keyboardType: TextInputType.url,
+                  errorText: draft.urlError,
+                  onChanged: (String value) =>
+                      _update(index, draft.copyWith(url: value)),
+                ),
+              ),
+              SettingsFormField(
+                key: ValueKey<String>('opds-server-$index-username'),
+                label: t.discovery_opds_username,
+                initialValue: draft.username,
+                // Komga 的账号是登录邮箱（实测 `admin` 401、邮箱 200，BUG-3521）。
+                helperText:
+                    '${t.discovery_opds_username_hint}\n'
+                    '${t.discovery_opds_username_komga_hint}',
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(username: value)),
+              ),
+              SettingsFormField(
+                key: ValueKey<String>('opds-server-$index-password'),
+                label: t.discovery_opds_password,
+                initialValue: draft.password,
+                obscureText: true,
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(password: value)),
+              ),
+              SettingsFormField(
+                key: ValueKey<String>('opds-server-$index-api-key'),
+                label: t.discovery_opds_api_key,
+                initialValue: draft.apiKey,
+                helperText: t.discovery_opds_api_key_hint,
+                obscureText: true,
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(apiKey: value)),
+              ),
+              AdaptiveSettingsSwitchRow(
+                key: ValueKey<String>('opds-server-$index-allow-http'),
+                title: t.discovery_opds_allow_http,
+                subtitle: t.discovery_opds_allow_http_hint,
+                value: draft.allowInsecureHttp,
+                onChanged: (bool value) =>
+                    _update(index, draft.copyWith(allowInsecureHttp: value)),
+              ),
+            ],
           ),
-          // 外层 key 随 [_urlRevision] 变：连接测试写回地址时整块重挂，
-          // `initialValue` 输入框才会显示新值；内层 key 保持稳定供测试 / 自动化定位。
-          KeyedSubtree(
-            key: ValueKey<String>(
-              'opds-server-$index-url-rev-${_urlRevision[draft.id] ?? 0}',
-            ),
-            child: SettingsFormField(
-              key: ValueKey<String>('opds-server-$index-url'),
-              label: t.discovery_opds_url,
-              initialValue: draft.url,
-              helperText: t.discovery_opds_url_hint,
-              keyboardType: TextInputType.url,
-              errorText: draft.urlError,
-              onChanged: (String value) =>
-                  _update(index, draft.copyWith(url: value)),
-            ),
-          ),
-          SettingsFormField(
-            key: ValueKey<String>('opds-server-$index-username'),
-            label: t.discovery_opds_username,
-            initialValue: draft.username,
-            // Komga 的账号是登录邮箱（实测 `admin` 401、邮箱 200，BUG-3521）。
-            helperText:
-                '${t.discovery_opds_username_hint}\n'
-                '${t.discovery_opds_username_komga_hint}',
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(username: value)),
-          ),
-          SettingsFormField(
-            key: ValueKey<String>('opds-server-$index-password'),
-            label: t.discovery_opds_password,
-            initialValue: draft.password,
-            obscureText: true,
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(password: value)),
-          ),
-          SettingsFormField(
-            key: ValueKey<String>('opds-server-$index-api-key'),
-            label: t.discovery_opds_api_key,
-            initialValue: draft.apiKey,
-            helperText: t.discovery_opds_api_key_hint,
-            obscureText: true,
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(apiKey: value)),
-          ),
-          FushiSwitchListTile(
-            key: ValueKey<String>('opds-server-$index-allow-http'),
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: Text(t.discovery_opds_allow_http),
-            subtitle: Text(t.discovery_opds_allow_http_hint),
-            value: draft.allowInsecureHttp,
-            onChanged: (bool value) =>
-                _update(index, draft.copyWith(allowInsecureHttp: value)),
-          ),
+          const SizedBox(height: 8),
           Row(
             children: <Widget>[
               FushiOutlinedButton.icon(

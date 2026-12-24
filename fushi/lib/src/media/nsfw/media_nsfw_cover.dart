@@ -22,13 +22,15 @@ library;
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
+import 'package:fushi/src/utils/misc/reload_triggers.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// `mediaNsfwSnapshotProvider` 的流本体：先发一份，之后每次相关表变更重读一份。
-/// 音乐专辑 / 曲目表也在里面（NSFW 专辑的封面图源随扫描变），这两张表写得勤
-/// （扫描分批落库），内容没变的重读不再发，免得整树封面跟着重建。
+/// NSFW 专辑的封面图源（专辑封面、专辑下曲目的路径）随扫描 / 刮削变，音乐库只看改得动
+/// 它们的那部分；内容没变的重读不再发，免得整树封面跟着重建。
 Stream<MediaNsfwSnapshot> watchMediaNsfwSnapshot(FushiDatabase db) {
   MediaNsfwSnapshot? last;
   return _nsfwReloadTriggers(
@@ -41,19 +43,20 @@ Stream<MediaNsfwSnapshot> watchMediaNsfwSnapshot(FushiDatabase db) {
   });
 }
 
-/// 首份加载一次 + 之后每次相关表变更一次。用 `yield*` 转发表变更流：取消订阅时
-/// 直接取消内层订阅（`await for` 里取消要等下一次 yield，表一直不变就挂住）。
-Stream<void> _nsfwReloadTriggers(FushiDatabase db) async* {
-  yield null;
-  yield* db.tableUpdates(
-    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
-      db.mediaNsfwFlags,
-      db.mediaCollectionItems,
-      db.musicAlbums,
-      db.musicTracks,
-    ]),
-  );
-}
+Stream<void> _nsfwReloadTriggers(FushiDatabase db) => reloadTriggers(
+  <Stream<Object?>>[
+    db.tableUpdates(
+      TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+        db.mediaNsfwFlags,
+        db.mediaCollectionItems,
+      ]),
+    ),
+    MusicLibraryProjection.of(db).deltas().where(
+      (MusicLibraryDelta? d) =>
+          d == null || d.albumUids.isNotEmpty || d.memberTrackUids.isNotEmpty,
+    ),
+  ],
+);
 
 /// 一个可标 NSFW 的宿主（[kind] + [entryKey]，与 `media_nsfw_flags` 同一套逻辑外键）。
 /// [alsoNsfw] 并入宿主自己表外的成人向信号（游戏的 `GalgameCustomData.nsfw` /

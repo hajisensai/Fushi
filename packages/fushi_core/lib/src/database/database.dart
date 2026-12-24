@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:convert';
-import 'dart:math' show Random;
+import 'dart:math' show Random, max;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
@@ -12,15 +12,22 @@ import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
 // 抛错的唯一载体，迁移钩子里抛的开库拒绝要靠它还原类型（见 _TypedOpenErrorInterceptor）。
 // ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
+// 事务帧要按「提交 / 丢弃」扣住 drift 的表更新（[FushiDatabase.transaction]），drift 没有公开
+// 这个类型（StreamQueryStore，用到处各自 ignore）；drift 版本在 pubspec 里钉死在
+// 一个小版本内，升级时编译与守卫测试会先红。
+// ignore: implementation_imports
+import 'package:drift/src/runtime/executor/stream_queries.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
-import 'package:meta/meta.dart' show nonVirtual, visibleForTesting;
+import 'package:meta/meta.dart' show immutable, nonVirtual, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 
+import '../utils/flush_file.dart';
 import '../utils/fushi_debug_print.dart';
 import '../utils/owned_isolate.dart';
+import '../utils/ttu_sanitize.dart';
 import '../utils/media_title_clean.dart';
 import '../prefs/raw_pref_access.dart';
 import 'activity_event_types.dart';
@@ -44,6 +51,9 @@ import 'media_kind.dart';
 import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
 import 'media_link_kind.dart';
+import 'mined_glossary_store.dart';
+import 'mined_glossary_tables.dart';
+import 'partial_index_keys.dart';
 import 'migrations/v183/i1_audiobook_identity_sql.dart'
     show audiobookIdForBook, bookKeyOfAudiobookId, kEpubBackedSrtUidPrefix;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
@@ -58,6 +68,7 @@ import 'migrations/v187/runner.dart';
 import 'migrations/v188/runner.dart';
 import 'migrations/v189/runner.dart';
 import 'migrations/v190/runner.dart';
+import 'migrations/v191/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show
@@ -106,6 +117,9 @@ part 'database.g.dart';
 part 'database_infra.part.dart';
 part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
+part 'database_row_journal.part.dart';
+part 'database_video_metadata_batch.part.dart';
+part 'database_table_revisions.part.dart';
 part 'database_video_scrape_journal.part.dart';
 part 'database_library.part.dart';
 part 'database_library_insert_capture.part.dart';
@@ -121,6 +135,7 @@ part 'database_srs.part.dart';
 part 'database_web_browser.part.dart';
 part 'database_media_links.part.dart';
 part 'database_music.part.dart';
+part 'database_music_library_journal.part.dart';
 part 'database_music_identity.part.dart';
 part 'database_music_scrape.part.dart';
 part 'database_theme_song_spans.part.dart';
@@ -680,6 +695,13 @@ void _applyOpenPragmas(CommonDatabase db) {
   // profiler 的 SIGPROF 打断每次睡眠，5s 实际只剩几十毫秒；改装按墙钟计时的 handler。
   installWallClockBusyTimeout(db);
   db.execute('PRAGMA journal_mode=WAL');
+  // WAL + NORMAL：提交只追加 `-wal`、不等落盘，检查点才 fsync；默认的 FULL 每次提交都
+  // fsync 一次，逐条提交的写入（下载进度、偏好、合集成员）时间几乎全花在等盘上。
+  // 断电语义：app 崩溃 / 被杀不丢任何已提交的事务（内容已在系统缓存里）；断电或系统崩溃
+  // 可能丢掉最近若干次提交，库回到更早的一个一致状态，不会损坏、也不会只剩半个事务。
+  // 提交之后要做库外不可重做的事（删文件等）的地方，先调
+  // [FushiDatabase.flushCommitsToDisk]。产品代码里只有这一处设 synchronous。
+  db.execute('PRAGMA synchronous=NORMAL');
   db.execute('PRAGMA foreign_keys = ON');
   // 「检查数据库」修乱码行用的自定义函数（见 sql_functions.dart）。连接开在开库
   // isolate 里、drift 服务端也在那里，函数体在那个 isolate 执行。
@@ -1277,6 +1299,9 @@ void _requireOneVideoMetadataOwner({
     FavoriteSentences,
     MiningStatistics,
     MinedSentences,
+    MinedGlossaries,
+    MinedGlossaryStyles,
+    MinedGlossaryStyleRefs,
     MediaSources,
     MusicAutoSourceDismissals,
     Series,
@@ -1381,6 +1406,7 @@ void _requireOneVideoMetadataOwner({
     VideoThemeSongSpans,
     VideoContentFingerprints,
     MusicVideoPrints,
+    MusicVideoMatchFiles,
     MusicVideoMatchChecks,
     MediaLinkAiVerdicts,
     MusicScrapeMeta,
@@ -1439,11 +1465,14 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbContentMisc,
         _FushiDbStatistics,
         _FushiDbVideoDomain,
+        _FushiDbVideoMetadataBatch,
         _FushiDbVideoScrapeJournal,
+        _FushiDbTableRevisions,
         _FushiDbUpdateFeed,
         _FushiDbMangaDownload,
         _FushiDbWebBrowser,
         _FushiDbMusic,
+        _FushiDbMusicLibraryJournal,
         _FushiDbMusicIdentity,
         _FushiDbMusicScrape,
         _FushiDbThemeSongSpans,
@@ -1739,6 +1768,9 @@ base class FushiDatabase extends _$FushiDatabase
   /// 只是语句经本 isolate 转一手。
   ///
   /// 不要在 drift 事务里调用（转发服务端会排在事务后面等）。
+  ///
+  /// 一份只接一次：转发服务端随它的那一个客户端关闭而退出，关掉之后再 `open()` 永远等
+  /// 不到应答。先后要两次就取两份。
   ///
   /// 本 isolate 登记过根注册表时，受管根表也随连接交过去：对端
   /// [FushiSharedConnection.open] 时登记进它自己的 `rootRegistry` 并绑定库里定义的根（每个
@@ -2038,6 +2070,9 @@ base class FushiDatabase extends _$FushiDatabase
           to: to,
         );
       }
+      // v191 段 3：MV 匹配记录换成「视频表 + 编号」。放在整条阶梯最前面——后面按路径清单
+      // 逐列改写的台阶（v183 / v185 / v187）认的是当前形状。旧列不在时是空操作。
+      await reshapeMusicVideoMatchChecks(this, m, columnExists: _columnExists);
       // v84（BUG-1502）：给 preferences 一列 updated_at，让「是内容的偏好行」
       // （书改名的 `override_title://` 覆盖行）能跨端 last-write-wins。
       //
@@ -4142,6 +4177,7 @@ base class FushiDatabase extends _$FushiDatabase
           await m.createTable(musicVideoPrints);
         }
         if (!await _tableExists('music_video_match_checks')) {
+          await m.createTable(musicVideoMatchFiles);
           await m.createTable(musicVideoMatchChecks);
         }
       }
@@ -4372,6 +4408,15 @@ base class FushiDatabase extends _$FushiDatabase
           columnExists: _columnExists,
         );
       }
+      if (due(191)) {
+        // v191：制卡释义拆表、样式去重，合集成员反查索引换掉重复的字幕索引，MV 匹配记录
+        // 改存编号（用户 2026-12-23 拍板）。见 migrations/v191/runner.dart；各段可重跑。
+        await runV191Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
+      }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的
       // 库都在这一步与新装同一组索引，开库对账（[_reconcileSchemaShape]）只剩同版本
@@ -4393,6 +4438,8 @@ base class FushiDatabase extends _$FushiDatabase
       // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行。插入触发器只是写口便利，
       // 视图 `video_book_entries` 左连接进度表、不依赖它。
       await createVideoProgressRowTrigger(m);
+      await createMinedGlossaryTriggers(m);
+      await createMusicVideoMatchTriggers(m);
     },
     beforeOpen: (details) async {
       // Second, belt-and-suspenders downgrade guard. drift calls beforeOpen

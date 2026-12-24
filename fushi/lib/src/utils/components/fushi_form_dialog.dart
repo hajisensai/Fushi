@@ -9,6 +9,8 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 表单对话框的一个输入框。
 @immutable
@@ -128,28 +130,30 @@ class _FushiFormDialogState extends State<_FushiFormDialog> {
             Text(widget.message!),
             const SizedBox(height: 16),
           ],
-          for (int i = 0; i < widget.fields.length; i++)
-            Padding(
-              padding: EdgeInsets.only(top: i == 0 ? 0 : 12),
-              child: FushiTextFieldControl(
-                key: ValueKey<String>('fushi_form_field_$i'),
-                controller: _controllers[i],
-                autofocus: i == 0,
-                keyboardType: widget.fields[i].keyboardType,
-                textInputAction: i == widget.fields.length - 1
-                    ? TextInputAction.done
-                    : TextInputAction.next,
-                onSubmitted: i == widget.fields.length - 1
-                    ? (_) => _submit()
-                    : null,
-                decoration: InputDecoration(
-                  labelText: widget.fields[i].label,
-                  hintText: widget.fields[i].hintText,
-                  errorText: _error(i),
-                  border: const OutlineInputBorder(),
+          SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
+              for (int i = 0; i < widget.fields.length; i++)
+                FushiTextFieldControl(
+                  key: ValueKey<String>('fushi_form_field_$i'),
+                  controller: _controllers[i],
+                  autofocus: i == 0,
+                  keyboardType: widget.fields[i].keyboardType,
+                  textInputAction: i == widget.fields.length - 1
+                      ? TextInputAction.done
+                      : TextInputAction.next,
+                  onSubmitted: i == widget.fields.length - 1
+                      ? (_) => _submit()
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: widget.fields[i].label,
+                    hintText: widget.fields[i].hintText,
+                    errorText: _error(i),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
-            ),
+            ],
+          ),
         ],
       ),
       actions: <Widget>[

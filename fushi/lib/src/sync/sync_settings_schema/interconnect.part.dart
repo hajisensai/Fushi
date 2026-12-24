@@ -2032,51 +2032,56 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
     // 两种角色可以并存（拍板台 review-interconnect-role-single-source 选 B）：本机连着别的
     // host 时照样能当主机，开关不上锁。
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: SettingsCardBody(
         children: <Widget>[
-          AdaptiveSettingsSwitchRow(
-            title: t.sync_server_enable,
-            subtitle: running ? t.sync_server_running : t.sync_server_stopped,
-            value: _enabled,
-            onChanged: (bool v) async {
-              if (v) {
-                // TODO-961 B 段：全新设备首次启用 hosting 默认勾上 TLS（仅当
-                // TLS 与 serverEnabled 两个偏好 key 都从未写入过；存量用户
-                // 保持现状不动，见 applyFirstHostingTlsDefault 文档）。
-                final bool tlsDefaulted = await SyncRepository(
-                  widget.settingsContext.appModel.database,
-                ).applyFirstHostingTlsDefault();
-                if (!mounted) return;
-                if (tlsDefaulted) setState(() => _tlsEnabled = true);
-                // Reflect the toggle while starting; the controller
-                // persists enabled on success and resets it on failure
-                // (HBK-AUDIT-167).
-                setState(() => _enabled = true);
-                // BUG-1563：四个启动路径（开关 / 换 token / 开 TLS / 开页
-                // 兜底）共用同一个 outcome 消费点，不再各写各的 switch。
-                _applyStartOutcome(await _serverController.start());
-              } else {
-                setState(() {
-                  _enabled = false;
-                  _portConflict = null;
-                });
-                _syncSettings(widget.settingsContext).setServerEnabled(false);
-                await _serverController.stop(persistDisabled: true);
-              }
-            },
+          SettingsGroupRows.fields(
+            fields: <Widget>[
+              AdaptiveSettingsSwitchRow(
+                title: t.sync_server_enable,
+                subtitle: running
+                    ? t.sync_server_running
+                    : t.sync_server_stopped,
+                value: _enabled,
+                onChanged: (bool v) async {
+                  if (v) {
+                    // TODO-961 B 段：全新设备首次启用 hosting 默认勾上 TLS（仅当
+                    // TLS 与 serverEnabled 两个偏好 key 都从未写入过；存量用户
+                    // 保持现状不动，见 applyFirstHostingTlsDefault 文档）。
+                    final bool tlsDefaulted = await SyncRepository(
+                      widget.settingsContext.appModel.database,
+                    ).applyFirstHostingTlsDefault();
+                    if (!mounted) return;
+                    if (tlsDefaulted) setState(() => _tlsEnabled = true);
+                    // Reflect the toggle while starting; the controller
+                    // persists enabled on success and resets it on failure
+                    // (HBK-AUDIT-167).
+                    setState(() => _enabled = true);
+                    // BUG-1563：四个启动路径（开关 / 换 token / 开 TLS / 开页
+                    // 兜底）共用同一个 outcome 消费点，不再各写各的 switch。
+                    _applyStartOutcome(await _serverController.start());
+                  } else {
+                    setState(() {
+                      _enabled = false;
+                      _portConflict = null;
+                    });
+                    _syncSettings(
+                      widget.settingsContext,
+                    ).setServerEnabled(false);
+                    await _serverController.stop(persistDisabled: true);
+                  }
+                },
+              ),
+              if (_enabled || _portConflict != null)
+                FushiTextField(
+                  controller: _portController,
+                  labelText: t.sync_server_port,
+                  keyboardType: TextInputType.number,
+                  onChanged: _setPort,
+                  onSubmitted: _reconcilePortField,
+                ),
+            ],
           ),
-          if (_enabled || _portConflict != null) ...<Widget>[
-            const SizedBox(height: 8),
-            FushiTextField(
-              controller: _portController,
-              labelText: t.sync_server_port,
-              keyboardType: TextInputType.number,
-              onChanged: _setPort,
-              onSubmitted: _reconcilePortField,
-            ),
-          ],
           if (!running && _portConflict != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -2102,15 +2107,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
                 padding: const EdgeInsets.only(top: 8),
                 child: _WindowsFirewallBlockedBanner(_firewallCheck),
               ),
-            const SizedBox(height: 8),
-            // TODO-961: 互联加密开关——接 setServerTlsEnabled（自签证书 + TOFU
-            // 指纹钉扎的用户入口）。
-            AdaptiveSettingsSwitchRow(
-              title: t.sync_server_tls_enable,
-              subtitle: t.sync_server_tls_repair_hint,
-              value: _tlsEnabled,
-              onChanged: (bool v) => _setTlsEnabled(v),
-            ),
             // 扫码配对：一次性票据 + 地址集 + 证书指纹，另一台设备不必同网段、
             // 不必手输（docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
             if (running)
@@ -2124,43 +2120,55 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
                 ),
               ),
             const SizedBox(height: 8),
-            FushiTextField(
-              controller: _publicUrlsController,
-              labelText: t.sync_server_public_urls,
-              hintText: t.sync_server_public_urls_hint,
-              keyboardType: TextInputType.multiline,
-              maxLines: 3,
-              minLines: 1,
-              onChanged: _setPublicUrls,
-            ),
-            // P2P 隧道（fushi_p2p 是硬依赖，每个平台都随包）。
-            const SizedBox(height: 8),
-            AdaptiveSettingsSwitchRow(
-              title: t.sync_p2p_enable,
-              // 隧道没挂上（含原生库加载不了）时这一行直接显示原因：开关表示的是用户的
-              // 选择，不能让它在失败时看起来和成功一样。
-              subtitle: switch (_serverController.p2pLastError) {
-                final String error when _p2pEnabled => t.sync_error(
-                  message: error,
+            SettingsGroupRows.fields(
+              fields: <Widget>[
+                // TODO-961: 互联加密开关——接 setServerTlsEnabled（自签证书 + TOFU
+                // 指纹钉扎的用户入口）。
+                AdaptiveSettingsSwitchRow(
+                  title: t.sync_server_tls_enable,
+                  subtitle: t.sync_server_tls_repair_hint,
+                  value: _tlsEnabled,
+                  onChanged: (bool v) => _setTlsEnabled(v),
                 ),
-                _ => t.sync_p2p_enable_hint,
-              },
-              value: _p2pEnabled,
-              onChanged: (bool v) async {
-                setState(() => _p2pEnabled = v);
-                await _serverController.setP2pEnabled(v);
-                _reportP2pFailure();
-              },
+                FushiTextField(
+                  controller: _publicUrlsController,
+                  labelText: t.sync_server_public_urls,
+                  hintText: t.sync_server_public_urls_hint,
+                  keyboardType: TextInputType.multiline,
+                  maxLines: 3,
+                  minLines: 1,
+                  onChanged: _setPublicUrls,
+                ),
+                // P2P 隧道（fushi_p2p 是硬依赖，每个平台都随包）。
+                AdaptiveSettingsSwitchRow(
+                  title: t.sync_p2p_enable,
+                  // 隧道没挂上（含原生库加载不了）时这一行直接显示原因：开关表示的是用户的
+                  // 选择，不能让它在失败时看起来和成功一样。
+                  subtitle: switch (_serverController.p2pLastError) {
+                    final String error when _p2pEnabled => t.sync_error(
+                      message: error,
+                    ),
+                    _ => t.sync_p2p_enable_hint,
+                  },
+                  value: _p2pEnabled,
+                  onChanged: (bool v) async {
+                    setState(() => _p2pEnabled = v);
+                    await _serverController.setP2pEnabled(v);
+                    _reportP2pFailure();
+                  },
+                ),
+                if (_p2pEnabled)
+                  FushiTextField(
+                    controller: _p2pRelayController,
+                    labelText: t.sync_p2p_relay_urls,
+                    hintText: t.sync_p2p_relay_urls_hint,
+                    keyboardType: TextInputType.multiline,
+                    maxLines: 3,
+                    minLines: 1,
+                  ),
+              ],
             ),
-            if (_p2pEnabled) ...<Widget>[
-              FushiTextField(
-                controller: _p2pRelayController,
-                labelText: t.sync_p2p_relay_urls,
-                hintText: t.sync_p2p_relay_urls_hint,
-                keyboardType: TextInputType.multiline,
-                maxLines: 3,
-                minLines: 1,
-              ),
+            if (_p2pEnabled)
               // 显式保存才重建端点：多行框里回车只是换行，逐字重建又会在半截
               // 地址上反复断连。
               Align(
@@ -2175,7 +2183,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
                   child: Text(t.dialog_save),
                 ),
               ),
-            ],
             const SizedBox(height: 12),
             Text(t.sync_server_token, style: settingsFieldLabelStyle(context)),
             const SizedBox(height: 4),

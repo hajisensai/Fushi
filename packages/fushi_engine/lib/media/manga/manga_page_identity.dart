@@ -70,44 +70,79 @@ MangaOcrAlignment alignMangaOcrResult({
   required MokuroPayload result,
   required Set<String> unchangedPageIds,
 }) {
-  final Map<String, MokuroImage> byId = <String, MokuroImage>{};
-  for (final MokuroImage page in result.images) {
-    byId.putIfAbsent(mangaPageId(page.url), () => page);
-  }
-  int matched = 0;
-  int stale = 0;
-  final Set<String> used = <String>{};
-  final List<MokuroImage> images = <MokuroImage>[];
-  for (final MokuroImage page in volume.images) {
-    final String id = mangaPageId(page.url);
-    final MokuroImage? recognized = byId[id];
-    if (recognized == null) {
-      images.add(page);
-      continue;
-    }
-    used.add(id);
-    if (!unchangedPageIds.contains(id)) {
-      stale++;
-      images.add(page);
-      continue;
-    }
-    matched++;
-    images.add(recognized);
-  }
-  if (used.isEmpty && result.images.isNotEmpty && volume.images.isNotEmpty) {
-    throw StateError(
-      'OCR result pages do not match the volume page table '
-      '(${result.images.length} result pages, '
-      '${volume.images.length} volume pages)',
-    );
-  }
+  final MangaOcrAlignmentPlan plan = planMangaOcrAlignment(
+    volumeUrls: <String>[
+      for (final MokuroImage page in volume.images) page.url,
+    ],
+    resultUrls: <String>[
+      for (final MokuroImage page in result.images) page.url,
+    ],
+    unchangedPageIds: unchangedPageIds,
+  );
   return MangaOcrAlignment(
     payload: MokuroPayload(
-      images: images,
+      images: <MokuroImage>[
+        for (int i = 0; i < volume.images.length; i++)
+          switch (plan.resultIndex[i]) {
+            final int recognized => result.images[recognized],
+            null => volume.images[i],
+          },
+      ],
       ocr: result.ocr,
       pdfTextLayerVersion:
           result.pdfTextLayerVersion ?? volume.pdfTextLayerVersion,
     ),
+    matched: plan.matched,
+    stale: plan.stale,
+    dropped: plan.dropped,
+  );
+}
+
+/// [alignMangaOcrResult] 只看 url 就能定下来的部分：`resultIndex[i]` = 卷的第 i 页该
+/// 换成结果的哪一页，null = 保持卷里原样。计数含义见 [MangaOcrAlignment]。
+typedef MangaOcrAlignmentPlan = ({
+  List<int?> resultIndex,
+  int matched,
+  int stale,
+  int dropped,
+});
+
+/// 对页规则的唯一实现（规则见 [alignMangaOcrResult]）：两边只给页 url，按对象图还是按
+/// 文件字节搬页由调用方定。
+MangaOcrAlignmentPlan planMangaOcrAlignment({
+  required List<String> volumeUrls,
+  required List<String> resultUrls,
+  required Set<String> unchangedPageIds,
+}) {
+  final Map<String, int> byId = <String, int>{};
+  for (int i = 0; i < resultUrls.length; i++) {
+    byId.putIfAbsent(mangaPageId(resultUrls[i]), () => i);
+  }
+  int matched = 0;
+  int stale = 0;
+  final Set<String> used = <String>{};
+  final List<int?> resultIndex = List<int?>.filled(volumeUrls.length, null);
+  for (int i = 0; i < volumeUrls.length; i++) {
+    final String id = mangaPageId(volumeUrls[i]);
+    final int? recognized = byId[id];
+    if (recognized == null) continue;
+    used.add(id);
+    if (!unchangedPageIds.contains(id)) {
+      stale++;
+      continue;
+    }
+    matched++;
+    resultIndex[i] = recognized;
+  }
+  if (used.isEmpty && resultUrls.isNotEmpty && volumeUrls.isNotEmpty) {
+    throw StateError(
+      'OCR result pages do not match the volume page table '
+      '(${resultUrls.length} result pages, '
+      '${volumeUrls.length} volume pages)',
+    );
+  }
+  return (
+    resultIndex: resultIndex,
     matched: matched,
     stale: stale,
     dropped: byId.length - used.length,

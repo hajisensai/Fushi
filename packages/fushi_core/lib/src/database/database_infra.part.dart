@@ -20,6 +20,35 @@ mixin _FushiDbInfra on _$FushiDatabase {
         return body();
       });
 
+  /// 落盘屏障：返回之后，此前已提交的全部事务都已写到盘上，断电也不会丢。
+  ///
+  /// 主库以 `synchronous=NORMAL` 打开（见 `_applyOpenPragmas`），提交成功不等于已落盘。
+  /// 凡是「库里先放手 / 改指向，再删掉旧文件」的地方，删之前必须调一次：否则断电后库退回到
+  /// 仍引用那个文件的状态，文件却已经没了，补不回来。反过来的顺序（先动文件、后写库，断电
+  /// 后可重做）不需要。落盘失败直接抛，调用方不得继续删。
+  ///
+  /// 直接刷 `-wal`，而不是把那次提交切成 `synchronous=FULL`：
+  /// - 要保住的通常不是删文件那个事务，而是更早由任意属主写下的「释放引用」；刷 `-wal`
+  ///   把它们一并保住，加固单次提交要求每个释放方都记得加固；
+  /// - `PRAGMA synchronous` 在事务里改不动，又是整条共享连接的状态，前台与后台 isolate
+  ///   会互相影响；刷文件不改连接状态，事务内也能调（保住的是事务开始前的提交）。
+  /// 已经被检查点搬进主库的提交，检查点自己 fsync 过；`-wal` 不存在时没有待落盘的提交。
+  /// 内存库无事可做。
+  ///
+  /// 一次等一次盘（毫秒级）：按批调，不要放进逐条写库的热循环。
+  Future<void> flushCommitsToDisk() async {
+    // 问 sqlite 要路径：它解析过符号链接，`-wal` 就在这个路径旁边。
+    final String databasePath =
+        (await customSelect('PRAGMA database_list').get())
+            .firstWhere((QueryRow r) => r.read<String>('name') == 'main')
+            .readNullable<String>('file') ??
+        '';
+    if (databasePath.isEmpty) return;
+    final String wal = '$databasePath-wal';
+    if (!await File(wal).exists()) return;
+    await flushFileToDisk(wal);
+  }
+
   Future<bool> _columnExists(String tableName, String columnName) async {
     if (!_identifierRe.hasMatch(tableName)) {
       throw ArgumentError.value(

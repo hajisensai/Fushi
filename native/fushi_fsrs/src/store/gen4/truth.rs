@@ -66,21 +66,25 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::derive::Ref;
 use super::pack::{self, F_RAW3, F_SNAP, F_STAMP, Names, tv_bits, tv_of};
+use super::receive::SegmentMemo;
 use super::schema::{in_tx, in_write_tx, k_dev, k_range, k_seq, opk, sql};
 use crate::gen4::head::PrevIdentity;
 use crate::gen4::heritage::{Alias, Fp, HeritageSlot, Raw3, SlotBody, fingerprint};
 use crate::gen4::name::{read_name, write_name};
 use crate::gen4::op::{
-    BODY_FMT, Body4, Edit4, EditHead4, KIND_EDIT, KIND_JOIN, KIND_SALTS, Op4, chain_next4,
-    decode_edit_parts, native_allowed, payload_within_cap, purge_targets_v1, purge_unseen_by,
+    BODY_FMT, Body4, Edit4, EditHead4, KIND_EDIT, KIND_JOIN, KIND_LOG, KIND_SALTS, Log4, Op4,
+    chain_next4, decode_edit_parts, native_allowed, payload_within_cap, purge_targets_v1,
+    purge_unseen_by,
 };
 use crate::gen4::recut::Stub;
 use crate::gen4::stamp::HeritageStamp;
 use crate::gen4::translate::{Joined, applied_body, dedup_slot, join_slots};
+use crate::store::queue::StudyHub;
 use crate::sync2::codec::{Reader, Writer};
 use crate::sync2::hlc::{Clock, Hlc};
 use crate::sync2::id::Id;
@@ -476,6 +480,8 @@ struct State {
     snap_body: HashMap<u64, String>,
     deps_ix: HashMap<Vec<u8>, i64>,
     deps_vv: HashMap<i64, Arc<Vv>>,
+    /// 集合 → 盐集合（[Truth::salts]）：别名闸每条日志都要问，不每次重读、重解 `collections` 那一行。
+    salts: HashMap<i64, Arc<Vec<String>>>,
 }
 
 /// 新代库上的一个读写会话。
@@ -490,6 +496,16 @@ pub struct Truth<'c> {
     /// 库句柄的取消令牌（`cancel.rs`，`kernel.rs` `G4Core::truth` 给）：每一次写入的守卫先看它。没有 = 不可取消
     /// （迁移、测试装置）。
     cancel: Option<super::cancel::Cancel>,
+    /// 库句柄的常驻牌组树（`deck_trees.rs`，`kernel.rs` `G4Core::truth` 给 Primary 的命令）与这条命令开事务之前取的
+    /// 记号。没有 = 每次现拼。
+    decks: Option<Arc<super::deck_trees::DeckTrees>>,
+    decks_mark: Cell<Option<u64>>,
+    /// 库句柄的常驻读侧状态（`cmd/study.rs` 的临时触发器记给它，`kernel.rs` `G4Core::truth` 给 Primary 的命令）：整批写
+    /// 索引 / 缓存行时摘掉触发器、直接按去重后的行记给它（[Truth::quiet]）。没有 = 这条连接上没装那些触发器。
+    study: Option<Arc<StudyHub>>,
+    /// 库句柄留着的、切成几个事务落的那一段（`receive.rs` [SegmentMemo]，`kernel.rs` `G4Core::truth` 给 Primary 的
+    /// 命令）。没有 = 每次从头验。
+    segments: Option<Arc<SegmentMemo>>,
 }
 
 struct N<'a, 'c>(&'a Truth<'c>);
@@ -563,6 +579,14 @@ fn op_row(r: &Row<'_>) -> rusqlite::Result<OpRow> {
         aux: r.get(8)?,
         fp: r.get(9)?,
     })
+}
+
+/// [Truth::log_read] 的结果。
+pub(crate) struct LogRead {
+    pub(crate) log: Log4,
+    pub(crate) wall: i64,
+    pub(crate) logical: u32,
+    pub(crate) device: Id,
 }
 
 struct AliasRow {
@@ -663,7 +687,109 @@ impl<'c> Truth<'c> {
             voided: Cell::new(false),
             cfg_memo: None,
             cancel: None,
+            decks: None,
+            decks_mark: Cell::new(None),
+            study: None,
+            segments: None,
         }
+    }
+
+    /// 带上库句柄留着的那一段（[SegmentMemo]）。
+    pub(super) fn with_segments(self, segments: Arc<SegmentMemo>) -> Truth<'c> {
+        Truth {
+            segments: Some(segments),
+            ..self
+        }
+    }
+
+    pub(super) fn segments(&self) -> Option<&'_ SegmentMemo> {
+        self.segments.as_deref()
+    }
+
+    /// 带上库句柄的常驻读侧状态（[Truth::quiet]）。
+    pub(super) fn with_study(self, study: Arc<StudyHub>) -> Truth<'c> {
+        Truth {
+            study: Some(study),
+            ..self
+        }
+    }
+
+    pub(super) fn study(&self) -> Option<&StudyHub> {
+        self.study.as_deref()
+    }
+
+    /// 整批写索引 / 缓存行：[f] 期间这条连接上**插入**行不触发任何触发器，[f] 自己负责把它们该记的按去重后的行记下
+    /// （摘要待重算 `digest.rs` [super::digest::mark_dirty]，常驻读侧状态 `cmd/study.rs` [super::cmd::study::touch_row]）。
+    ///
+    /// 逐行触发是整批写的大头：一条日志进索引触发一次摘要标脏（一条几乎总是撞已有行的 `INSERT OR IGNORE`）、一次标量函数
+    /// 调用，还让 SQLite 给每条语句开语句日志、把碰到的每一页先抄一份。[f] 里只放插入：删行 / 改行的临时触发器没有摘，但
+    /// 库里的触发器（摘要、`cards_gone_rwkv_last`）全都停着。
+    ///
+    /// 库里的触发器用连接开关停（不改 schema，读连接的语句不用重编译），[f] 怎么结束都会恢复；临时触发器删掉再建，
+    /// 出错时由调用方的回滚恢复——会话因此记成毒化，提交不了。
+    pub(super) fn quiet<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        struct Armed<'c>(&'c Connection);
+        impl Drop for Armed<'_> {
+            fn drop(&mut self) {
+                let _ = self
+                    .0
+                    .set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true);
+            }
+        }
+        if self.conn.is_autocommit() {
+            return Err("gen4 store: quiet outside a transaction".to_owned());
+        }
+        let run = || -> Result<T, String> {
+            let armed = Armed(self.conn);
+            self.conn
+                .set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
+                .map_err(sql)?;
+            if self.study.is_some() {
+                super::cmd::study::drop_insert_touch(self.conn)?;
+            }
+            let v = f()?;
+            if self.study.is_some() {
+                super::cmd::study::create_insert_touch(self.conn)?;
+            }
+            drop(armed);
+            Ok(v)
+        };
+        let r = run();
+        if r.is_err() {
+            self.st.borrow_mut().poisoned = true;
+        }
+        r
+    }
+
+    /// 带上库句柄的常驻牌组树（`deck_trees.rs`）。
+    pub fn with_decks(self, decks: Arc<super::deck_trees::DeckTrees>) -> Truth<'c> {
+        Truth {
+            decks: Some(decks),
+            ..self
+        }
+    }
+
+    /// 最外层事务开始之前调（`cmd::snapshot`、[Truth::tx] / [Truth::tx_immediate]）：记下常驻牌组树此刻的记号。
+    pub(super) fn mark_decks(&self) {
+        self.decks_mark
+            .set(self.decks.as_ref().and_then(|d| d.mark()));
+    }
+
+    /// 这个事务的读快照里牌组是哪一代（[super::deck_trees] 文件头「读快照与常驻树是不是同一版」）；None = 不能用、
+    /// 也不能留常驻的那份。只在事务里有值：事务外每条读各看各的库。
+    pub(super) fn decks_at(&self) -> Result<Option<(&super::deck_trees::DeckTrees, u64)>, String> {
+        let (Some(decks), Some(mark)) = (&self.decks, self.decks_mark.get()) else {
+            return Ok(None);
+        };
+        if self.conn.is_autocommit() {
+            return Ok(None);
+        }
+        // 延迟事务的读快照由第一条读定下：先读一行，再核对记号。
+        self.conn
+            .prepare_cached("SELECT 1 FROM collections LIMIT 1")
+            .and_then(|mut s| s.query_row([], |_| Ok(())).optional())
+            .map_err(sql)?;
+        Ok((decks.mark() == Some(mark)).then_some((&**decks, mark)))
     }
 
     /// 带上库句柄的取消令牌（`cancel.rs`）：[Truth::write] 与 [Truth::check_cancelled] 看它。
@@ -740,6 +866,7 @@ impl<'c> Truth<'c> {
         let outer = self.conn.is_autocommit();
         if outer {
             self.reset();
+            self.mark_decks();
         }
         let r = in_tx(self.conn, |_| {
             let v = f(self)?;
@@ -756,6 +883,24 @@ impl<'c> Truth<'c> {
         r
     }
 
+    /// 在外层已经开着的事务里跑 [f]，**不另开保存点**；没有外层事务时就是 [Truth::tx]。给整条命令只有一处写、出错就整条
+    /// 失败的路径（`cmd::writes::write`）用：保存点开着时，每一页第一次被改都要先抄一份旧页，语句日志也一直攒到保存点放掉，
+    /// 而外层事务的回滚已经管了这件事。[f] 报错时会话记成毒化（之后写不进、外层提交不了，见 [Truth::tx_immediate]）：
+    /// 半截的写不会因为有人吞掉这个错误而落库。
+    pub(super) fn joined<T>(
+        &self,
+        f: impl FnOnce(&Truth<'c>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.conn.is_autocommit() {
+            return self.tx(f);
+        }
+        let r = f(self);
+        if r.is_err() {
+            self.st.borrow_mut().poisoned = true;
+        }
+        r
+    }
+
     /// [Truth::tx]，但最外层时一开始就拿写锁（`BEGIN IMMEDIATE`，经忙等排队）：给「先读一大片、再写」又可能与别的
     /// 连接并发的一次性大事务用（导入）。延迟事务读完再升级成写时，别的连接在这之间提交过就是 `SQLITE_BUSY_SNAPSHOT`，
     /// 忙等救不了，整笔失败。已在事务里时就是 [Truth::tx]（嵌套的保存点；拿锁的口径由最外层的调用方定）。
@@ -767,8 +912,12 @@ impl<'c> Truth<'c> {
             return self.tx(f);
         }
         self.reset();
+        self.mark_decks();
         let r = in_write_tx(self.conn, |_| {
             let v = f(self)?;
+            if self.st.borrow().poisoned {
+                return Err("gen4 store: an earlier write in this transaction failed".to_owned());
+            }
             self.ensure_snapshot()?;
             Ok(v)
         });
@@ -966,8 +1115,23 @@ impl<'c> Truth<'c> {
                 .map_err(sql)?
                 .execute(params![col, text])
                 .map_err(sql)?;
+            self.st.borrow_mut().salts.remove(&col);
             Ok(true)
         })
+    }
+
+    /// 集合 [col] 的盐集合（[Binding::salts]，升序；没有这个集合 = 空）。只经 [Truth::set_salts] 变，那里作废。
+    pub(super) fn salts(&self, col: i64) -> Result<Arc<Vec<String>>, String> {
+        if let Some(s) = self.st.borrow().salts.get(&col) {
+            return Ok(Arc::clone(s));
+        }
+        self.ensure_snapshot()?;
+        let Some(b) = self.binding(col)? else {
+            return Ok(Arc::default());
+        };
+        let salts = Arc::new(b.salts.into_iter().collect::<Vec<_>>());
+        self.st.borrow_mut().salts.insert(col, Arc::clone(&salts));
+        Ok(salts)
     }
 
     /// 集合 [col] 的绑定状态（没写过 = None）。`state` 列里认不出的值当作没有记录（协议 3 `binding.rs` 的 `parse`
@@ -1709,6 +1873,48 @@ impl<'c> Truth<'c> {
         self.entry_at(k_dev(k), k_seq(k))
     }
 
+    /// 日志操作 [k] 的内容与它的信封里投影要的几项，只读 `ops` 一行：不查依赖向量、不拷指纹、不先拼成 [Entry] 再把载荷
+    /// 克隆一次去解（整集合取训练集时几十万条）。解出来的与 `entry_by_key` + `derive::body_of` 相同；不是一条完整的原生
+    /// 形态日志（原样件要经转译、副本记录、空洞、别的种类、解不开）= None，由调用方走整条读法。
+    pub(crate) fn log_read(&self, k: i64) -> Result<Option<LogRead>, String> {
+        type LogRow = (i64, i64, i64, i64, i64, Vec<u8>, Option<Vec<u8>>);
+        let row: Option<LogRow> = self
+            .conn
+            .prepare_cached(
+                "SELECT wall, logical, kind, fmt, flags, body, aux FROM ops WHERE k = ?1",
+            )
+            .map_err(sql)?
+            .query_row([k], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .optional()
+            .map_err(sql)?;
+        let Some((wall, logical, kind, fmt, flags, body, aux)) = row else {
+            return Ok(None);
+        };
+        if kind != i64::from(KIND_LOG) || flags & F_RAW3 != 0 {
+            return Ok(None);
+        }
+        let payload = pack::unpack_payload(flags, &body, aux.as_deref(), &mut N(self))?;
+        let Ok(Body4::Log(log)) = Body4::decode(KIND_LOG, fmt as u16, &payload) else {
+            return Ok(None);
+        };
+        Ok(Some(LogRead {
+            log,
+            wall,
+            logical: logical as u32,
+            device: self.dev_row(k_dev(k))?.id,
+        }))
+    }
+
     /// 修改操作的字段值（规范 JSON 文本）。只读 `ops` 一行的主体、不还原旧戳（整列读正文的路径，设计 §2.3）；
     /// 不是完整的修改操作 = None。
     pub(crate) fn edit_value(&self, k: i64) -> Result<Option<String>, String> {
@@ -2442,18 +2648,18 @@ impl<'c> Truth<'c> {
 
     // ------------------------------------------------------------ 写（内部）
 
+    /// [deps] = 这条操作依赖向量的内部化号（[Truth::deps_id]）。
     fn insert_op(
         &self,
-        col: i64,
         dev: i64,
         op: &Op4,
+        deps: i64,
         raw3: bool,
         fp: Option<&Fp>,
         tv: u32,
     ) -> Result<(), String> {
         let p = pack::pack_payload(op.kind, op.fmt, &op.payload, raw3, &mut N(self))?;
         let flags = p.flags | if raw3 { F_RAW3 } else { 0 } | tv_bits(tv);
-        let deps = self.deps_id(col, &op.deps)?;
         self.conn
             .prepare_cached(
                 "INSERT INTO ops (k, wall, logical, deps, kind, fmt, flags, body, aux, fp) \
@@ -2649,7 +2855,10 @@ impl<'c> Truth<'c> {
         local: bool,
     ) -> Result<(), String> {
         match &slot.body {
-            SlotBody::Op(op) => self.insert_op(col, dev, op, false, Some(&slot.fp), tv),
+            SlotBody::Op(op) => {
+                let deps = self.deps_id(col, &op.deps)?;
+                self.insert_op(dev, op, deps, false, Some(&slot.fp), tv)
+            }
             SlotBody::Raw3(raw) => {
                 let v = raw.to_v3();
                 let op = Op4 {
@@ -2660,7 +2869,8 @@ impl<'c> Truth<'c> {
                     fmt: v.schema,
                     payload: v.payload,
                 };
-                self.insert_op(col, dev, &op, true, Some(&slot.fp), tv)
+                let deps = self.deps_id(col, &op.deps)?;
+                self.insert_op(dev, &op, deps, true, Some(&slot.fp), tv)
             }
             SlotBody::Alias(a) => self.insert_alias(col, dev, slot.id.seq, a, &slot.fp, tv, local),
             SlotBody::Void => self.insert_void_run(
@@ -3361,34 +3571,66 @@ impl<'c> Truth<'c> {
     /// 往一台设备的原生日志末尾追加一条操作（本机自己写的、或从原生段里收的）。返回该处的链值——收段的一侧拿它与
     /// 段里声明的链值比。
     pub fn append_native(&self, col: i64, op: &Op4) -> Result<Chain, String> {
+        let chains = self.append_native_run(col, std::slice::from_ref(op))?;
+        Ok(chains[0])
+    }
+
+    /// [Truth::append_native] 的整批版：[ops] 是同一台设备 seq 连着的一串，返回每条处的链值。写入守卫、设备行、链尾各一次，
+    /// 每条只算链值、插一行（与每 [MARK_EVERY] 条一个链值记号）。
+    pub fn append_native_run(&self, col: i64, ops: &[Op4]) -> Result<Vec<Chain>, String> {
+        let Some(first) = ops.first() else {
+            return Ok(Vec::new());
+        };
         self.write(|| {
-            // 太大的一条先给看得懂的报错（本机写入与导入都经这里；整笔回滚，什么都不落）。
-            payload_within_cap(op).map_err(|m| format!("gen4 store: {m}; nothing was saved"))?;
-            native_allowed(op)
-                .map_err(|m| format!("gen4 store: {}:{} {m}", op.id.device, op.id.seq))?;
-            if op.hlc.device != op.id.device || op.deps.get(&op.id.device) != 0 {
-                return Err(format!(
-                    "gen4 store: {}:{} envelope names the wrong device",
-                    op.id.device, op.id.seq
-                ));
-            }
-            let dev = self.dev(col, &op.id.device)?;
+            let device = first.id.device;
+            let check = |op: &Op4| -> Result<(), String> {
+                // 太大的一条先给看得懂的报错（本机写入与导入都经这里；整笔回滚，什么都不落）。
+                payload_within_cap(op)
+                    .map_err(|m| format!("gen4 store: {m}; nothing was saved"))?;
+                native_allowed(op)
+                    .map_err(|m| format!("gen4 store: {}:{} {m}", op.id.device, op.id.seq))?;
+                if op.id.device != device || op.hlc.device != device || op.deps.get(&device) != 0 {
+                    return Err(format!(
+                        "gen4 store: {}:{} envelope names the wrong device",
+                        op.id.device, op.id.seq
+                    ));
+                }
+                Ok(())
+            };
+            check(first)?;
+            let dev = self.dev(col, &device)?;
             self.claim(dev, DEV_NATIVE, None)?;
-            let last = self.last(dev)?;
-            if op.id.seq != last + 1 {
-                return Err(format!(
-                    "gen4 store: native op {}:{} does not follow {last}",
-                    op.id.device, op.id.seq
-                ));
+            let mut last = self.last(dev)?;
+            let mut chain = self.dev_row(dev)?.tail.unwrap_or(CHAIN_ZERO);
+            let mut out = Vec::with_capacity(ops.len());
+            // 同一批操作的依赖向量是同一个 `Arc`：内部化一次。
+            let mut deps: Option<(&Arc<Vv>, i64)> = None;
+            for op in ops {
+                check(op)?;
+                if op.id.seq != last + 1 {
+                    return Err(format!(
+                        "gen4 store: native op {}:{} does not follow {last}",
+                        op.id.device, op.id.seq
+                    ));
+                }
+                last = op.id.seq;
+                chain = chain_next4(&chain, op);
+                let d = match deps {
+                    Some((vv, d)) if Arc::ptr_eq(vv, &op.deps) => d,
+                    _ => {
+                        let d = self.deps_id(col, &op.deps)?;
+                        deps = Some((&op.deps, d));
+                        d
+                    }
+                };
+                self.insert_op(dev, op, d, false, None, 1)?;
+                if last % MARK_EVERY == 0 {
+                    self.put_mark(dev, last, &chain)?;
+                }
+                out.push(chain);
             }
-            let tail = self.dev_row(dev)?.tail.unwrap_or(CHAIN_ZERO);
-            let chain = chain_next4(&tail, op);
-            self.insert_op(col, dev, op, false, None, 1)?;
-            self.set_tail(dev, op.id.seq, &chain)?;
-            if op.id.seq % MARK_EVERY == 0 {
-                self.put_mark(dev, op.id.seq, &chain)?;
-            }
-            Ok(chain)
+            self.set_tail(dev, last, &chain)?;
+            Ok(out)
         })
     }
 

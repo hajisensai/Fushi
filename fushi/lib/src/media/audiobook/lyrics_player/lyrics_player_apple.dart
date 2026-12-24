@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
@@ -16,17 +15,22 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_modern_sha
 import 'package:fushi/src/media/shared/lyrics_shell/lyrics_shell_backgrounds.dart';
 import 'package:fushi/src/media/shared/lyrics_shell/lyrics_shell_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart';
+import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiFloatingToolbarColors, FushiToolbarItem, FushiTopBarOverflowFit;
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show FushiJumpHistoryActions, FushiJumpProgressMarks;
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart'
     show FushiTextStyleFigures, FushiTypography, FushiTypographyContext;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
+    show
+        FushiAppleSlider,
+        fushiAppleSliderThumbHeight,
+        fushiAppleSliderTrackInset;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 
@@ -206,7 +210,7 @@ class _WideChrome extends StatelessWidget {
                 icon: CupertinoIcons.xmark,
                 diameter: 38,
                 iconSize: 18,
-                color: Colors.white.withValues(alpha: 0.74),
+                secondary: true,
                 tooltip: callbacks.onExitBook != null
                     ? t.lyrics_exit_to_library
                     : t.floating_lyric_close,
@@ -359,7 +363,7 @@ class _ArtworkState extends State<_Artwork> with StateResourceScope<_Artwork> {
   }
 
   void _resolve() {
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     if (cover == null) {
       releaseSlot(#stream);
       _stream = null;
@@ -391,7 +395,7 @@ class _ArtworkState extends State<_Artwork> with StateResourceScope<_Artwork> {
   Widget build(BuildContext context) {
     final bool playing = widget.isPlaying;
     final double size = widget.size;
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     // 书封多是竖版：比例未知前按 0.7 占位，避免解码完成时卡片跳变太大。
     final double aspect = _aspect ?? 0.7;
     final double cardW = aspect >= 1 ? size : size * aspect;
@@ -702,7 +706,10 @@ class _NarrowChrome extends StatelessWidget {
         ),
         Positioned.fromRect(
           rect: bar,
-          child: _GlassControlBar(
+          child: FushiAppleFloatingSurface(
+            shape: RoundedSuperellipseBorder(
+              borderRadius: _kAppleModernCardRadius,
+            ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(18, 10, 14, 10),
               child: Column(
@@ -815,7 +822,7 @@ class _NarrowHeaderRow extends StatelessWidget {
                 callbacks.onSeekRelative != null,
             diameter: 38,
             iconSize: 18,
-            color: Colors.white.withValues(alpha: 0.74),
+            secondary: true,
           ),
         // 出口与宽屏同形（2026-11-10 用户：左上角返回改成横屏同款键、都放
         // 右上角）：「书籍模式」回正文 + × 退书回书架；没有退书回调时 × 本身
@@ -826,7 +833,7 @@ class _NarrowHeaderRow extends StatelessWidget {
             icon: CupertinoIcons.book,
             diameter: 38,
             iconSize: 18,
-            color: Colors.white.withValues(alpha: 0.74),
+            secondary: true,
             tooltip: t.book_mode,
             onPressed: callbacks.onClose,
           ),
@@ -835,7 +842,7 @@ class _NarrowHeaderRow extends StatelessWidget {
           icon: CupertinoIcons.xmark,
           diameter: 38,
           iconSize: 18,
-          color: Colors.white.withValues(alpha: 0.74),
+          secondary: true,
           tooltip: callbacks.onExitBook != null
               ? t.lyrics_exit_to_library
               : MaterialLocalizations.of(context).closeButtonTooltip,
@@ -961,25 +968,6 @@ class _NarrowHeader extends StatelessWidget {
   }
 }
 
-/// 透明液态玻璃胶囊（iOS 26 `glassEffect(.regular)` 的大面积浮动条配方）。
-/// 系统「降低透明度」时 [fushiClearGlassSettings] 自己回落实色。
-class _GlassControlBar extends StatelessWidget {
-  const _GlassControlBar({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassContainer(
-      useOwnLayer: true,
-      quality: fushiGlassQuality(context, prominent: true),
-      settings: fushiClearGlassSettings(context, bar: true),
-      shape: const LiquidRoundedSuperellipse(borderRadius: 30),
-      child: child,
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 // 共用控件
 // ---------------------------------------------------------------------------
@@ -1013,8 +1001,8 @@ class _PeriodicRebuildState extends State<_PeriodicRebuild>
       RepaintBoundary(child: widget.builder(context));
 }
 
-/// 无底色白色图标按钮（Niratan `LyricsPlayerIconButton`）：白 0.88、黑 0.28
-/// 柔投影；悬停 / 按下 / 键盘焦点环交给 [FushiPlainButton]（Tab 聚焦、Enter 触发）。
+/// 歌词页的无底图标按钮：公共 [FushiAppleGlyphButton]（按下 / 焦点环 / 提示 /
+/// 换图标动效都由它给），这里只补「把本按钮的全局矩形交给菜单」这一条。
 class _LyricsIconButton extends StatelessWidget {
   const _LyricsIconButton({
     required this.icon,
@@ -1023,8 +1011,7 @@ class _LyricsIconButton extends StatelessWidget {
     required this.tooltip,
     this.onPressed,
     this.onPressedWithRect,
-    this.color,
-    this.iconKey,
+    this.secondary = false,
     super.key,
   });
 
@@ -1032,66 +1019,31 @@ class _LyricsIconButton extends StatelessWidget {
   final double diameter;
   final double iconSize;
   final String tooltip;
+
+  /// 与 [onPressedWithRect] 都为 null（如还没有跳转记录的「跳转记录」键）时照常
+  /// 摆出、置灰。
   final VoidCallback? onPressed;
 
   /// 需要锚定菜单的按钮：回调里带本按钮的全局矩形与 context。
   final ValueChanged<LyricsMenuAnchor>? onPressedWithRect;
-  final Color? color;
 
-  /// 给 [AnimatedSwitcher] 区分新旧图标用。
-  final Key? iconKey;
+  /// 页眉那组次要键用 secondaryLabel，播放面板里的键用 label。
+  final bool secondary;
 
   @override
   Widget build(BuildContext context) {
     final ValueChanged<LyricsMenuAnchor>? withRect = onPressedWithRect;
-    // 没有动作（如还没有跳转记录的「跳转记录」键）：照常摆出、置灰。
-    final bool enabled = withRect != null || onPressed != null;
-    final Color base = color ?? Colors.white.withValues(alpha: 0.88);
-    final Widget glyph = Icon(
-      icon,
-      key: iconKey,
-      size: iconSize,
-      color: enabled ? base : base.withValues(alpha: base.a * 0.4),
-      shadows: <Shadow>[
-        Shadow(
-          color: Colors.black.withValues(alpha: 0.28),
-          blurRadius: 12,
-          offset: const Offset(0, 5),
-        ),
-      ],
-    );
-    return FushiTooltip(
-      message: tooltip,
-      child: FushiPlainButton(
-        semanticLabel: tooltip,
-        borderRadius: BorderRadius.circular(diameter / 2),
-        onPressed: withRect == null
-            ? onPressed
-            : () => withRect(
-                LyricsMenuAnchor(
-                  rect: _globalRectOf(context),
-                  context: context,
-                ),
-              ),
-        child: SizedBox(
-          width: diameter,
-          height: diameter,
-          child: Center(
-            child: AnimatedSwitcher(
-              duration: fushiMotionDuration(context, Durations.short4),
-              transitionBuilder: (Widget child, Animation<double> anim) =>
-                  FadeTransition(
-                    opacity: anim,
-                    child: ScaleTransition(
-                      scale: Tween<double>(begin: 0.6, end: 1).animate(anim),
-                      child: child,
-                    ),
-                  ),
-              child: glyph,
+    return FushiAppleGlyphButton(
+      icon: icon,
+      tooltip: tooltip,
+      secondary: secondary,
+      glyphSize: iconSize,
+      extent: diameter,
+      onPressed: withRect == null
+          ? onPressed
+          : () => withRect(
+              LyricsMenuAnchor(rect: _globalRectOf(context), context: context),
             ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1139,7 +1091,6 @@ class _TransportRow extends StatelessWidget {
         SizedBox(width: spacing),
         _LyricsIconButton(
           icon: playing ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
-          iconKey: ValueKey<bool>(playing),
           diameter: playDiameter,
           iconSize: playIconSize,
           tooltip: playing ? t.pause : t.play,
@@ -1160,7 +1111,7 @@ class _TransportRow extends StatelessWidget {
 
 /// 布局里一个区的按钮，按顺序渲染（[LyricsControlLayout]）。页面没给回调的按钮
 /// 与当前形态下无意义的按钮（左右互换只在宽屏）不画。[header] = 页眉那组 38 号
-/// 淡白色键，否则是播放面板里的 34 号键。
+/// 次要色键，否则是播放面板里的 34 号键。
 List<Widget> _appleControlButtons(
   List<LyricsControlItem> items,
   LyricsPlayerData data,
@@ -1172,7 +1123,6 @@ List<Widget> _appleControlButtons(
 }) {
   final double diameter = diameterOverride ?? (header ? 38 : 34);
   final double iconSize = iconSizeOverride ?? (header ? 18 : 19);
-  final Color? color = header ? Colors.white.withValues(alpha: 0.74) : null;
   Widget? build(LyricsControlItem item) {
     switch (item) {
       case LyricsControlItem.speed:
@@ -1190,10 +1140,9 @@ List<Widget> _appleControlButtons(
         return _LyricsIconButton(
           key: const ValueKey<String>('lyrics_study_timer_button'),
           icon: paused ? CupertinoIcons.timer_fill : CupertinoIcons.timer,
-          iconKey: ValueKey<bool>(paused),
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: paused
               ? t.reader_stats_clock_resume
               : t.reader_stats_clock_pause,
@@ -1207,7 +1156,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.arrow_counterclockwise,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.lyrics_sentence_replay,
           onPressed: onReplay,
         );
@@ -1215,10 +1164,9 @@ List<Widget> _appleControlButtons(
         final bool masked = data.lyricsMasked;
         return _LyricsIconButton(
           icon: masked ? CupertinoIcons.eye_slash : CupertinoIcons.eye,
-          iconKey: ValueKey<bool>(masked),
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.lyrics_blur,
           onPressed: callbacks.onToggleMask,
         );
@@ -1231,7 +1179,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.textformat_size,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.lyrics_typography_title,
           onPressedWithRect: onTypography,
         );
@@ -1241,7 +1189,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.chart_bar,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.reading_statistics,
           onPressed: callbacks.onOpenStatistics,
         );
@@ -1254,7 +1202,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.book,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.book_mode,
           onPressed: callbacks.onClose,
         );
@@ -1266,7 +1214,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.arrow_right_arrow_left,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.lyrics_layout_swap_sides,
           onPressed: onSwap,
         );
@@ -1278,7 +1226,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.location,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.lyrics_control_item_position_jump,
           onPressed: onJump,
         );
@@ -1289,7 +1237,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.clock,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.media_jump_history_title,
           onPressed: callbacks.onOpenJumpHistory,
         );
@@ -1302,7 +1250,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.slider_horizontal_3,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.av_sync,
           onPressedWithRect: onAvSync,
         );
@@ -1314,7 +1262,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.captions_bubble,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.lyrics_control_item_export_subtitle,
           onPressed: onExport,
         );
@@ -1326,7 +1274,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.chat_bubble_2,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.music_visualizer_open,
           onPressed: onVisualizer,
         );
@@ -1336,7 +1284,7 @@ List<Widget> _appleControlButtons(
   return <Widget>[for (final LyricsControlItem item in items) ?build(item)];
 }
 
-/// 歌词页顶栏的跳转记录图标：与同排的白色线框图标同一前景色。
+/// 歌词页顶栏的跳转记录图标：与同排的次要色线框图标同一前景色。
 class _AppleJumpActions extends StatelessWidget {
   const _AppleJumpActions({required this.items});
 
@@ -1347,7 +1295,7 @@ class _AppleJumpActions extends StatelessWidget {
     items: items,
     iconSize: 20,
     colors: FushiFloatingToolbarColors(
-      foreground: Colors.white.withValues(alpha: 0.74),
+      foreground: appleColorsOf(context).secondaryLabel,
     ),
   );
 }
@@ -1359,7 +1307,7 @@ class _MoreButton extends StatelessWidget {
     this.collapsedItems = const <LyricsControlItem>[],
     this.diameter = 34,
     this.iconSize = 19,
-    this.color,
+    this.secondary = false,
     super.key,
   });
 
@@ -1372,7 +1320,7 @@ class _MoreButton extends StatelessWidget {
   final bool relativeSeekOnScreen;
   final double diameter;
   final double iconSize;
-  final Color? color;
+  final bool secondary;
 
   @override
   Widget build(BuildContext context) {
@@ -1380,7 +1328,7 @@ class _MoreButton extends StatelessWidget {
       icon: CupertinoIcons.ellipsis,
       diameter: diameter,
       iconSize: iconSize,
-      color: color,
+      secondary: secondary,
       tooltip: t.common_more_actions,
       onPressedWithRect: (LyricsMenuAnchor at) => onMore(
         LyricsMenuAnchor(
@@ -1416,19 +1364,20 @@ class _SpeedButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String label = formatLyricsSpeed(speed);
-    return FushiTooltip(
-      message: t.playback_speed,
-      child: FushiPressScale(
-        child: FushiPlainButton(
+    return MergeSemantics(
+      child: FushiTooltip(
+        message: t.playback_speed,
+        excludeFromSemantics: true,
+        child: fushiAppleSolidButton(
+          context,
           semanticLabel: '${t.playback_speed} $label',
-          borderRadius: BorderRadius.circular(minExtent / 2),
+          shape: LiquidRoundedSuperellipse(borderRadius: minExtent / 2),
           onPressed: () {
             final ValueChanged<LyricsMenuAnchor>? viaPage = onSpeedPanel;
-            final RenderObject? box = context.findRenderObject();
-            if (viaPage != null && box is RenderBox && box.hasSize) {
+            if (viaPage != null) {
               viaPage(
                 LyricsMenuAnchor(
-                  rect: box.localToGlobal(Offset.zero) & box.size,
+                  rect: _globalRectOf(context),
                   context: context,
                 ),
               );
@@ -1451,21 +1400,15 @@ class _SpeedButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 7),
               child: Center(
                 widthFactor: 1,
+                heightFactor: 1,
                 child: Text(
                   label,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Colors.white.withValues(alpha: 0.88),
+                    color: appleColorsOf(context).label,
                     fontFeatures: const <FontFeature>[
                       FontFeature.tabularFigures(),
-                    ],
-                    shadows: <Shadow>[
-                      Shadow(
-                        color: Colors.black.withValues(alpha: 0.28),
-                        blurRadius: 12,
-                        offset: const Offset(0, 5),
-                      ),
                     ],
                   ),
                 ),
@@ -1482,20 +1425,14 @@ class _SpeedButton extends StatelessWidget {
 // 进度条
 // ---------------------------------------------------------------------------
 
-class _SeekByIntent extends Intent {
-  const _SeekByIntent(this.delta);
-
-  final Duration delta;
-}
-
-/// Niratan `lyricsScrubber`：胶囊轨道白 0.2、填充白 0.72；悬停 / 拖动 / 键盘
-/// 焦点时填充 0.94、粗 5→9。拖动中显示本地值，松手才 [onSeek]。键盘左右键 ±5 秒。
+/// 歌词页可拖动的进度条：公共 [FushiAppleSlider]（库 `GlassSlider`），白 0.2 底轨 /
+/// 白 0.72 已播段。拖动中显示本地值，松手才 [onSeek]；键盘方向键 ±5 秒。
 class _LyricsScrubber extends StatefulWidget {
   const _LyricsScrubber({
     required this.clock,
     required this.onSeek,
     this.showTimes = true,
-    this.trackHeight = 14,
+    this.trackHeight = 18,
     this.jumpMarks,
   });
 
@@ -1505,7 +1442,7 @@ class _LyricsScrubber extends StatefulWidget {
   /// 轨道下方的两端时间（新版宽屏把时间画在进度线上方，这里不画）。
   final bool showTimes;
 
-  /// 轨道命中带高度（线画在中间）。
+  /// 轨道命中带高度（滑块竖直居中摆在带子里）。
   final double trackHeight;
 
   /// 跳转记录的落点刻度（[FushiJumpProgressMarks]，与视频进度条同款），画在
@@ -1518,11 +1455,17 @@ class _LyricsScrubber extends StatefulWidget {
 
 class _LyricsScrubberState extends State<_LyricsScrubber>
     with StateResourceScope<_LyricsScrubber> {
-  bool _hovered = false;
-  bool _focused = false;
+  static const Duration _keyStep = Duration(seconds: 5);
 
   /// 拖动中的本地进度（0–1）；null = 跟随播放器。
   double? _dragFraction;
+
+  /// 库滑块的方向键一步是量程的 1/10，对整本书太大；节点上的处理先于它的快捷键
+  /// 执行，由这里换成固定秒数。
+  late final FocusNode _focusNode = FocusNode(
+    debugLabel: 'lyrics-scrubber',
+    onKeyEvent: _handleKey,
+  );
 
   @override
   void initState() {
@@ -1535,6 +1478,12 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
     );
   }
 
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
   Duration get _duration {
     final Duration d = widget.clock.duration;
     return d.isNegative ? Duration.zero : d;
@@ -1543,9 +1492,7 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
   Duration _displayed() {
     final Duration duration = _duration;
     final double? drag = _dragFraction;
-    if (drag != null) {
-      return Duration(milliseconds: (duration.inMilliseconds * drag).round());
-    }
+    if (drag != null) return duration * drag;
     // 松手后到平台落地之间不回弹：时钟（有声书控制器的全书位置）在 seek 在途时报的
     // 就是目标（控制器的 SeekTracker），这里不再自己记目标、猜「到了没有」。
     final Duration position = widget.clock.position;
@@ -1563,17 +1510,27 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
     widget.onSeek(clamped);
   }
 
-  void _updateDrag(double dx, double width) {
-    if (_duration <= Duration.zero) return;
-    setState(() => _dragFraction = (dx / math.max(width, 1)).clamp(0.0, 1.0));
-  }
-
-  void _endDrag() {
-    final double? fraction = _dragFraction;
-    if (fraction == null) return;
-    _seekTo(
-      Duration(milliseconds: (_duration.inMilliseconds * fraction).round()),
-    );
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final bool rtl = Directionality.of(context) == TextDirection.rtl;
+    // 方向键导航模式（手柄 / 电视）下，上下键留给移动焦点。
+    final bool directional =
+        MediaQuery.maybeNavigationModeOf(context) == NavigationMode.directional;
+    final LogicalKeyboardKey key = event.logicalKey;
+    final int sign;
+    if (key == LogicalKeyboardKey.arrowRight) {
+      sign = rtl ? -1 : 1;
+    } else if (key == LogicalKeyboardKey.arrowLeft) {
+      sign = rtl ? 1 : -1;
+    } else if (key == LogicalKeyboardKey.arrowUp && !directional) {
+      sign = 1;
+    } else if (key == LogicalKeyboardKey.arrowDown && !directional) {
+      sign = -1;
+    } else {
+      return KeyEventResult.ignored;
+    }
+    _seekTo(_displayed() + _keyStep * sign);
+    return KeyEventResult.handled;
   }
 
   // 自带重绘边界：250ms 一次的进度刷新只重录进度条，不连带整个控件层。
@@ -1587,167 +1544,94 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
     final double fraction = duration.inMilliseconds > 0
         ? (shown.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0;
-    final bool active = _hovered || _focused || _dragFraction != null;
-    final Color focusColor = appleColorsOf(context).accent;
     final Duration remaining = duration - shown;
-    return Semantics(
-      slider: true,
-      label: t.reading_progress,
-      value: formatLyricsPlayerTime(shown),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          SizedBox(
-            height: widget.trackHeight,
-            child: FocusableActionDetector(
-              mouseCursor: SystemMouseCursors.click,
-              shortcuts: const <ShortcutActivator, Intent>{
-                SingleActivator(LogicalKeyboardKey.arrowLeft): _SeekByIntent(
-                  Duration(seconds: -5),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(
+          // 下面还有时间文字时，带子至少容得下圆钮。
+          height: widget.showTimes
+              ? math.max(
+                  widget.trackHeight,
+                  fushiAppleSliderThumbHeight(context),
+                )
+              : widget.trackHeight,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              Positioned.fill(
+                child: FushiAppleSlider(
+                  value: fraction,
+                  activeColor: Colors.white.withValues(alpha: 0.72),
+                  inactiveColor: Colors.white.withValues(alpha: 0.2),
+                  focusNode: _focusNode,
+                  semanticLabel: t.reading_progress,
+                  semanticFormatterCallback: (double v) =>
+                      formatLyricsPlayerTime(duration * v),
+                  onChanged: duration > Duration.zero
+                      ? (double v) => setState(() => _dragFraction = v)
+                      : null,
+                  onChangeEnd: (double v) => _seekTo(_duration * v),
                 ),
-                SingleActivator(LogicalKeyboardKey.arrowRight): _SeekByIntent(
-                  Duration(seconds: 5),
-                ),
-              },
-              actions: <Type, Action<Intent>>{
-                _SeekByIntent: CallbackAction<_SeekByIntent>(
-                  onInvoke: (_SeekByIntent intent) {
-                    _seekTo(_displayed() + intent.delta);
-                    return null;
-                  },
-                ),
-              },
-              onShowHoverHighlight: (bool value) =>
-                  setState(() => _hovered = value),
-              onShowFocusHighlight: (bool value) =>
-                  setState(() => _focused = value),
-              child: LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) {
-                  final double width = constraints.maxWidth;
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (TapDownDetails d) =>
-                        _updateDrag(d.localPosition.dx, width),
-                    onTapUp: (TapUpDetails d) => _endDrag(),
-                    onTapCancel: () {
-                      // 横拖接管了手势：保留本地值，交给 drag 回调收尾。
-                    },
-                    onHorizontalDragStart: (DragStartDetails d) =>
-                        _updateDrag(d.localPosition.dx, width),
-                    onHorizontalDragUpdate: (DragUpdateDetails d) =>
-                        _updateDrag(d.localPosition.dx, width),
-                    onHorizontalDragEnd: (DragEndDetails d) => _endDrag(),
-                    onHorizontalDragCancel: () =>
-                        setState(() => _dragFraction = null),
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween<double>(end: active ? 1 : 0),
-                      duration: fushiMotionDuration(context, _kActiveRowEase),
-                      curve: Curves.easeInOut,
-                      builder: (BuildContext context, double a, Widget? child) {
-                        final Widget track = CustomPaint(
-                          size: Size(width, widget.trackHeight),
-                          painter: _TrackPainter(
-                            fraction: fraction,
-                            thickness: lerpDouble(5, 9, a)!,
-                            fillAlpha: lerpDouble(0.72, 0.94, a)!,
-                            focusColor: _focused ? focusColor : null,
-                          ),
-                        );
-                        final ({List<double> back, List<double> forward})?
-                        marks = widget.jumpMarks;
-                        if (marks == null ||
-                            (marks.back.isEmpty && marks.forward.isEmpty)) {
-                          return track;
-                        }
-                        return Stack(
-                          children: <Widget>[
-                            track,
-                            Positioned.fill(
-                              child: FushiJumpProgressMarks(
-                                back: marks.back,
-                                forward: marks.forward,
-                                tickHeight: math.min(widget.trackHeight, 15),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  );
-                },
               ),
-            ),
-          ),
-          if (widget.showTimes) ...<Widget>[
-            const SizedBox(height: 5),
-            Row(
-              children: <Widget>[
-                Text(formatLyricsPlayerTime(shown), style: _kTimeStyle),
-                const Spacer(),
-                Text(
-                  '-${formatLyricsPlayerTime(remaining.isNegative ? Duration.zero : remaining)}',
-                  style: _kTimeStyle,
+              Positioned.fill(
+                child: _AppleJumpMarks(
+                  marks: widget.jumpMarks,
+                  tickHeight: math.min(widget.trackHeight, 15),
+                  // 刻度与滑块的点按换算落在同一段轨道上。
+                  inset: fushiAppleSliderTrackInset(context),
                 ),
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
+        ),
+        if (widget.showTimes) ...<Widget>[
+          const SizedBox(height: 1),
+          Row(
+            children: <Widget>[
+              Text(formatLyricsPlayerTime(shown), style: _kTimeStyle),
+              const Spacer(),
+              Text(
+                '-${formatLyricsPlayerTime(remaining.isNegative ? Duration.zero : remaining)}',
+                style: _kTimeStyle,
+              ),
+            ],
+          ),
         ],
+      ],
+    );
+  }
+}
+
+/// 进度条 / 进度线上的跳转落点刻度（[FushiJumpProgressMarks]）：两端各让 [inset]，
+/// RTL 下与轨道一起翻转；没有记录时不占位、不画。
+class _AppleJumpMarks extends StatelessWidget {
+  const _AppleJumpMarks({
+    required this.marks,
+    required this.tickHeight,
+    this.inset = 0,
+  });
+
+  final ({List<double> back, List<double> forward})? marks;
+  final double tickHeight;
+  final double inset;
+
+  @override
+  Widget build(BuildContext context) {
+    final ({List<double> back, List<double> forward})? m = marks;
+    if (m == null || (m.back.isEmpty && m.forward.isEmpty)) {
+      return const SizedBox.shrink();
+    }
+    final bool rtl = Directionality.of(context) == TextDirection.rtl;
+    List<double> visual(List<double> at) =>
+        rtl ? <double>[for (final double f in at) 1 - f] : at;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: inset),
+      child: FushiJumpProgressMarks(
+        back: visual(m.back),
+        forward: visual(m.forward),
+        tickHeight: tickHeight,
       ),
     );
   }
 }
-
-class _TrackPainter extends CustomPainter {
-  const _TrackPainter({
-    required this.fraction,
-    required this.thickness,
-    required this.fillAlpha,
-    required this.focusColor,
-  });
-
-  final double fraction;
-  final double thickness;
-  final double fillAlpha;
-  final Color? focusColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final double top = (size.height - thickness) / 2;
-    final Radius radius = Radius.circular(thickness / 2);
-    final Rect track = Rect.fromLTWH(0, top, size.width, thickness);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(track, radius),
-      Paint()..color = Colors.white.withValues(alpha: 0.2),
-    );
-    if (fraction > 0) {
-      // 填充与轨道同一胶囊裁切：进度很小时左端仍是圆头，不会画出方块。
-      canvas.save();
-      canvas.clipRRect(RRect.fromRectAndRadius(track, radius));
-      canvas.drawRect(
-        Rect.fromLTWH(0, top, size.width * fraction, thickness),
-        Paint()..color = Colors.white.withValues(alpha: fillAlpha),
-      );
-      canvas.restore();
-    }
-    final Color? focus = focusColor;
-    if (focus != null) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(track.inflate(3), Radius.circular(thickness)),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..color = focus,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_TrackPainter old) =>
-      old.fraction != fraction ||
-      old.thickness != thickness ||
-      old.fillAlpha != fillAlpha ||
-      old.focusColor != focusColor;
-}
-
-/// 当前行高亮的补间时长（经 [fushiMotionDuration] 门控，墨水屏 / 减弱动态效果归零）。
-const Duration _kActiveRowEase = Duration(milliseconds: 160);

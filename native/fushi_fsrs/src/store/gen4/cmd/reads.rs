@@ -65,6 +65,7 @@ use super::{
 };
 use crate::gen4::name::{read_edit_key, write_edit_key};
 use crate::gen4::op::{Body4, KIND_EDIT, KIND_LEGACY_UNKNOWN};
+use crate::registers;
 use crate::store::bulk::{self, KIND_I64, KIND_OPT_I64, KIND_OPT_STR, KIND_STR};
 use crate::store::gen4::alias::key_ids_by;
 use crate::store::gen4::class::builtin_rule_canon;
@@ -79,6 +80,48 @@ use crate::sync2::vv::OpId;
 
 /// 一条修改行：(修改键, 行 JSON, 服务器时刻)（[super::edit_rows]）。
 type EditRow = (String, String, Option<i64>);
+
+/// [Reads::reviewed_before] 的语句（查询计划测试用同一份）：`?1` = 集合号，`?2` = 牌组，`?3` = 时刻。`CROSS JOIN` 钉住
+/// 「先卡、后统计行」：从统计行开头扫起来，没有命中时就是整表。
+pub(super) fn reviewed_before_sql() -> String {
+    format!(
+        "SELECT EXISTS(SELECT 1 FROM cards c INDEXED BY cards_deck CROSS JOIN stats s INDEXED BY stats_card \
+         WHERE c.col = ?1 AND c.deck_id = ?2 AND s.col = ?1 AND s.card = c.id AND s.at < ?3 \
+         AND s.rating IS NOT NULL AND {})",
+        crate::store::reads::native_log_sql("s.log")
+    )
+}
+
+/// 一个可能有值不同的并发写入的寄存器：(实体种类, 规范实体, 活着的全部写入)。
+type ConflictGroup = (EntKind, Ref, Vec<EditRow>);
+
+/// 重复建议里的一条笔记（[Reads::dup_rows]）：类型、词条键、读音键、创建时刻、排序字段、复习次数。
+struct DupNote {
+    id: Ref,
+    t: Ref,
+    k: String,
+    r: String,
+    c: i64,
+    s: String,
+    reps: i64,
+}
+
+impl DupNote {
+    /// 同一组 = 同类型、同词条键、同读音键。
+    fn key(&self) -> (String, String, String) {
+        (self.t.text(), self.k.clone(), self.r.clone())
+    }
+}
+
+/// 只留与另外至少一个成员「成对」（[pair]，参数是下标）的成员。
+fn retain_with_partner<T>(members: &mut Vec<T>, pair: impl Fn(usize, usize) -> bool) {
+    let n = members.len();
+    let keep: Vec<bool> = (0..n)
+        .map(|a| (0..n).any(|b| b != a && pair(a, b)))
+        .collect();
+    let mut it = keep.into_iter();
+    members.retain(|_| it.next().unwrap_or(false));
+}
 
 /// 冲突候选：(种类, 实体的 SQLite 序, 规范实体)。
 type Candidate = (i64, (u8, Vec<u8>), Ref);
@@ -279,6 +322,7 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
                 v
             }
             "note_views" => r.read_pass(|r| r.note_views(req, files))?,
+            "note_fields" => single(files, r.read_pass(|r| r.note_fields(req))?),
             "deck_tree" => r.read_pass(|r| r.config_views(EntKind::Deck, None, files))?,
             "note_type_views" => {
                 let ids = list(req, "ids")?;
@@ -294,13 +338,14 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
             "native_logs_near" => single(files, r.native_logs_near(req)?),
             "today_reviews" => r.today_reviews(req)?,
             "due_cost" => r.due_cost(req)?,
-            "reviewed_decks" => json!({"decks": r.reviewed_decks(req)?}),
+            "limit_unit_legacy" => json!({"decks": r.limit_unit_legacy(req)?}),
             "review_grid" => single(files, r.review_grid(req)?),
             "server_times" => single(files, r.server_times(req)?),
             "cards" => single(files, r.cards(req)?),
             "notes" => single(files, r.notes(req)?),
             "note_type_counts" => single(files, r.note_type_counts()?),
             "pending_notes" => json!({"n": r.pending_notes()?}),
+            "attention" => r.attention(req)?,
             "media_refs" => single(files, r.media_refs(req)?),
             "term_status" => single(files, r.term_status(req)?),
             "dup_groups" => single(files, r.dup_groups()?),
@@ -643,13 +688,13 @@ impl<'t, 'c> Reads<'t, 'c> {
     /// `noteFieldKeyValues`）以前每条笔记都把全部字段的正文拼成行再丢掉，53 字段的类型 2.4 万条要十几秒。
     /// 契约：出的行 = 不限键时那些行里键选中的，逐行相同，只是不带旧戳的写入的 `ctx.cloud` 只列出的行的 dot
     /// （「行在选中的键里判」，[Index::class_lines_picked]）。每个键的寄存器（值、胜负、冲突）、选中键之间的「与删除
-    /// 并发」都与不限键再按键筛相同；调用方（`_keyValues`、`noteFieldKeyPrefixValues`）只取逐键的寄存器值。要整个实体
+    /// 并发」都与不限键再按键筛相同；调用方（`_keyValues`）只取逐键的寄存器值。要整个实体
     /// 才答得了的（笔记的待裁决：删除见没见过**别的**键上的内容修改）不能拿限了键的读来算，要读不限键的。
     ///
     /// 行里的键是规范键（`f/<字段>` 等嵌着的 ID 换成规范 ID），所以 `key` 与 `prefix` 先按同一条规则归一
     /// （[Index::canonical_key]）再比：以一个完整 ID 结尾的前缀（`historyFrom/<卡>`、`f/<字段>`）换成规范 ID，请求给别名
     /// 成员的形也命中；不含 ID 的前缀（`notDup/`、`f/`）不变。停在 ID 中间的前缀（半截 UUID）无从归一，只按规范键的
-    /// 文本比——调用方（`noteFieldKeyPrefixValues` 的 `notDup/`）没有这种用法。
+    /// 文本比。
     ///
     /// `keys`（可选，G9-7）：调用方接下来要按哪些字段键取值（Dart `_currentValues` 记撤销的改前值）。回包 `keyCanon` 给
     /// 其中归一后不同的那些「请求键 → 规范键」（键里嵌着别名类的非规范成员，如持久化的带盐字段 ID），与 `canon` 同一
@@ -706,6 +751,28 @@ impl<'t, 'c> Reads<'t, 'c> {
             }
         }
         Ok((out.encode(), canon, key_canon))
+    }
+
+    /// `note_fields {ids, fields}`：一组笔记里 [fields] 这几个字段的生效原文，列 `id`（规范笔记 ID）、`k`（规范字段 ID）、
+    /// `s`（原文，与 `note_views` 表 `f` 同值）。没写过的字段不出行。只读这几个键的胜者（[super::note_content]）：成批只要
+    /// 几个短字段的调用方（按词频重排新卡、数一个字段有没有内容）不为它们读回整条笔记的正文与修改记录。
+    fn note_fields(&mut self, req: &Value) -> Result<Vec<u8>, String> {
+        let mut keys: HashSet<String> = HashSet::new();
+        for f in need_list(req, "fields")?
+            .as_array()
+            .ok_or("note_fields: fields must be an array")?
+        {
+            let f = f.as_str().ok_or("note_fields: fields must be strings")?;
+            keys.insert(self.ix.canonical_key(&format!("f/{f}"))?);
+        }
+        let want = |k: &str| keys.contains(k);
+        let mut out = Table::new(&[("id", KIND_STR), ("k", KIND_STR), ("s", KIND_STR)]);
+        for c in canon_ids(&self.ix, need_list(req, "ids")?)? {
+            for (k, s) in super::note_content(self.t, &mut self.ix, &c, Some(&want))?.values {
+                out.push(vec![Cell::S(c.text()), Cell::S(k), Cell::S(s)])?;
+            }
+        }
+        Ok(out.encode())
     }
 
     /// `note_views {ids}`：一组笔记（每个别名类一份，按 ID 的 SQLite 序）的物化，寄存器与视图在内核里就地算好——读出来的
@@ -895,11 +962,70 @@ impl<'t, 'c> Reads<'t, 'c> {
     /// 先按 `rules` 筛键再读操作体：不追踪的键（笔记字段正文、笔记的合成 `tags` 行）不读（BUG-3947，协议 3 在 SQL 里
     /// 用 `class_filter` 先筛）。候选实体见 [Reads::conflict_candidates]。
     fn conflict_edits(&mut self, req: &Value) -> Result<Vec<u8>, String> {
+        let mut out = Table::new(&[
+            ("k", KIND_STR),
+            ("i", KIND_STR),
+            ("f", KIND_STR),
+            ("j", KIND_STR),
+            ("st", KIND_OPT_I64),
+        ]);
         // 归回的写入者表与内置规则表在这一条命令里不变（同一个读快照）：每个候选实体都要，读一次（同 `browse.rs`）。
-        self.read_pass(|r| r.conflict_edits_with(req))
+        for (kind, c, rows) in self.read_pass(|r| r.conflict_groups(req))? {
+            for (f, j, st) in rows {
+                out.push(vec![
+                    Cell::S(kind.wire().to_owned()),
+                    Cell::S(c.text()),
+                    Cell::S(f),
+                    Cell::S(j),
+                    Cell::OptI(st),
+                ])?;
+            }
+        }
+        Ok(out.encode())
     }
 
-    fn conflict_edits_with(&mut self, req: &Value) -> Result<Vec<u8>, String> {
+    /// `attention {rules}`：冲突中心与角标要的几个数，一条命令一个读快照（Dart `SrsDbStore.attentionCounts`）：
+    ///
+    /// - `conflicts`：有看得见的被覆盖候选的寄存器数（`rules` 同 [Reads::conflict_edits]；判据是寄存器内核的
+    ///   `visible_losers`，Dart `syncConflicts` 列出来的就是它们）；
+    /// - `held`：被并发改动扣住的删除（`conflicts` 命令的项数，`center.rs`）；
+    /// - `devices`：待确认信任的别的设备（`status` 里 `trust = pending` 的行，`writes_local.rs`）；
+    /// - `duplicates`：重复建议的组数（[Reads::dup_rows]）；
+    /// - `pending`：待裁决笔记数。
+    ///
+    /// 只数不列：以前角标把五份清单各读一遍再取长度，其中 `status` 为了用不到的操作总数把整张操作表数一遍。
+    fn attention(&mut self, req: &Value) -> Result<Value, String> {
+        let mut conflicts = 0;
+        for (_, _, rows) in self.read_pass(|r| r.conflict_groups(req))? {
+            let edits: Vec<registers::StoredEdit<'_>> = rows
+                .iter()
+                .map(|(_, j, st)| (j.as_str(), *st, None))
+                .collect();
+            conflicts += i64::from(registers::has_visible_losers(&edits)?);
+        }
+        let held: usize = self
+            .ix
+            .holds()?
+            .iter()
+            .map(|h| {
+                [h.edits, h.reviews, h.moves]
+                    .iter()
+                    .filter(|n| **n > 0)
+                    .count()
+            })
+            .sum();
+        let dups = self.dup_rows()?;
+        let groups = dups.chunk_by(|a, b| a.key() == b.key()).count();
+        Ok(json!({
+            "conflicts": conflicts,
+            "held": held,
+            "devices": super::writes_local::pending_trust(self.t, self.col)?,
+            "duplicates": groups,
+            "pending": self.pending_notes()?,
+        }))
+    }
+
+    fn conflict_groups(&mut self, req: &Value) -> Result<Vec<ConflictGroup>, String> {
         let rules = Rules::parse(&self.ix, req.get("rules").ok_or("read: missing rules")?)?;
         let only = match (opt_str(req, "kind"), opt_str(req, "id")) {
             (Some(kind), Some(id)) => Some((
@@ -916,13 +1042,7 @@ impl<'t, 'c> Reads<'t, 'c> {
             }
             None => self.conflict_candidates(&rules)?,
         };
-        let mut out = Table::new(&[
-            ("k", KIND_STR),
-            ("i", KIND_STR),
-            ("f", KIND_STR),
-            ("j", KIND_STR),
-            ("st", KIND_OPT_I64),
-        ]);
+        let mut out: Vec<ConflictGroup> = Vec::new();
         for (k, _, c) in candidates {
             let kind = ent_kind(k)?;
             if !rules.touches(kind) {
@@ -935,26 +1055,13 @@ impl<'t, 'c> Reads<'t, 'c> {
                 self.ix
                     .class_conflict_lines(kind, &c, &pre, &tracks, &self.profile)?;
             rows.sort();
-            let mut by_key: BTreeMap<&str, Vec<&EditRow>> = BTreeMap::new();
-            for row in &rows {
-                by_key.entry(row.0.as_str()).or_default().push(row);
-            }
-            for (_, group) in by_key {
-                if group.len() < 2 {
-                    continue;
-                }
-                for (f, j, st) in group {
-                    out.push(vec![
-                        Cell::S(kind.wire().to_owned()),
-                        Cell::S(c.text()),
-                        Cell::S(f.clone()),
-                        Cell::S(j.clone()),
-                        Cell::OptI(*st),
-                    ])?;
+            for group in rows.chunk_by(|a, b| a.0 == b.0) {
+                if group.len() > 1 {
+                    out.push((kind, c.clone(), group.to_vec()));
                 }
             }
         }
-        Ok(out.encode())
+        Ok(out)
     }
 
     /// [Reads::conflict_edits] 的候选 (种类, 排序键, 规范实体)：按类判可能有冲突的寄存器所在的全部别名类，不多拉。
@@ -1482,31 +1589,55 @@ impl<'t, 'c> Reads<'t, 'c> {
         })?))
     }
 
-    /// `reviewed_decks {before}`：有效复习投影里在 `before` 之前评过分的卡**现在**所在的牌组（去重、升序；同协议 3
-    /// `store/reads.rs`，「每日上限单位」存量牌组提醒用）。只算在 Fushi 里做的复习：从 Anki 导入的复习
-    /// （[crate::store::reads::native_log_sql]）从没受过 Fushi 的每日上限，不算。
-    fn reviewed_decks(&mut self, req: &Value) -> Result<Vec<String>, String> {
+    /// `limit_unit_legacy {before}`：「每日上限单位」的存量牌组（Dart `SrsDbStore.limitUnitLegacyDecks`）——还没写过单位
+    /// （视图的 `lu`），且自己或子树里有卡在 `before`（本机第一次跑懂单位的版本的时刻）之前评过分；去重、升序。只算在
+    /// Fushi 里做的复习：从 Anki 导入的复习（[crate::store::reads::native_log_sql]）从没受过 Fushi 的每日上限，不算。
+    ///
+    /// 先由牌组树筛出没写过单位的：没有就一行统计都不读（回应过提醒的库、新装的库都是这样）。要查的牌组逐个问「有没有」
+    /// （`cards_deck` 找卡、`stats_card` 找它的统计行，命中第一条即停），祖先都已经确定的不再问。以前每次把整张统计行表
+    /// 联卡表 `DISTINCT` 扫一遍。
+    fn limit_unit_legacy(&mut self, req: &Value) -> Result<Vec<String>, String> {
         let before = need_int(req, "before")?;
-        let mut stmt = self
-            .t
+        let default = super::default_deck(self.t, &self.ix, self.col)?;
+        let tree = super::deck_tree(&mut self.ix, default)?;
+        let mut open: HashSet<&str> = tree
+            .decks
+            .iter()
+            .filter(|(_, d)| !d.view["lu"].is_string())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let mut out: Vec<String> = Vec::new();
+        for id in tree.decks.keys() {
+            // 自己与祖先里还没确定的（父链在建树时已断环，这里照 [DeckTree] 的读法按 64 层封顶）。
+            let mut chain: Vec<&str> = Vec::new();
+            let mut cur = Some(id.as_str());
+            for _ in 0..=64 {
+                let Some(c) = cur else { break };
+                if open.contains(c) {
+                    chain.push(c);
+                }
+                cur = tree.decks.get(c).and_then(|d| d.parent.as_deref());
+            }
+            if chain.is_empty() || !self.reviewed_before(&ref_of(id), before)? {
+                continue;
+            }
+            for c in chain {
+                open.remove(c);
+                out.push(c.to_owned());
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// 牌组 [deck]（不含子牌组）里现在有没有卡在 [before] 之前在 Fushi 里评过分。
+    fn reviewed_before(&self, deck: &Ref, before: i64) -> Result<bool, String> {
+        self.t
             .conn()
-            .prepare_cached(&format!(
-                "SELECT DISTINCT c.deck_id FROM stats s \
-                 JOIN cards c ON c.col = s.col AND c.id = s.card \
-                 WHERE s.col = ?1 AND s.rating IS NOT NULL AND s.at < ?2 AND {}",
-                crate::store::reads::native_log_sql("s.log")
-            ))
-            .map_err(sql)?;
-        let rows = stmt
-            .query_map(params![self.col, before], |r| r.get::<_, Ref>(0))
-            .map_err(sql)?;
-        let mut decks = rows
-            .map(|r| r.map(|d| d.text()))
-            .collect::<Result<Vec<String>, _>>()
-            .map_err(sql)?;
-        decks.sort();
-        decks.dedup();
-        Ok(decks)
+            .prepare_cached(&reviewed_before_sql())
+            .map_err(sql)?
+            .query_row(params![self.col, deck, before], |r| r.get(0))
+            .map_err(sql)
     }
 
     /// `review_grid {resetMs}`：评分复习按（统计日, 小时）聚合的时长（同协议 3），按 (日, 时) 排。
@@ -1855,7 +1986,64 @@ impl<'t, 'c> Reads<'t, 'c> {
     ///
     /// 身份记录在本机日志里读不到信封的笔记判不了先后，按并发算：宁可多给一条建议（用户仍可点「不是重复」），不把
     /// 真冲突藏掉。
+    ///
+    /// 标过「不是重复」的对（笔记上的 `notDup/<对方>` = true）不算：与组里每一条都标过的笔记去掉，剩不到两条的组整组
+    /// 不出。
     fn dup_groups(&mut self) -> Result<Vec<u8>, String> {
+        let mut rows = self.dup_rows()?;
+        rows.sort_by(|a, b| sql_order(&a.id).cmp(&sql_order(&b.id)));
+        let mut out = Table::new(&[
+            ("id", KIND_STR),
+            ("t", KIND_STR),
+            ("k", KIND_STR),
+            ("r", KIND_STR),
+            ("c", KIND_I64),
+            ("s", KIND_STR),
+            ("reps", KIND_I64),
+        ]);
+        for c in rows {
+            out.push(vec![
+                Cell::S(c.id.text()),
+                Cell::S(c.t.text()),
+                Cell::S(c.k),
+                Cell::S(c.r),
+                Cell::I(c.c),
+                Cell::S(c.s),
+                Cell::I(c.reps),
+            ])?;
+        }
+        Ok(out.encode())
+    }
+
+    /// 笔记 [id] 标过「不是重复」的对方（规范 ID）。只判、只拼 `notDup/` 这一类键：不读字段正文（BUG-4187）。
+    fn not_duplicates(&mut self, id: &Ref) -> Result<HashSet<String>, String> {
+        const PREFIX: &str = "notDup/";
+        let rows: Vec<EditRow> = super::edit_rows_where(
+            self.t,
+            &mut self.ix,
+            EntKind::Note,
+            id,
+            &self.profile,
+            Some(&|f: &str| f.starts_with(PREFIX)),
+        )?
+        .into_iter()
+        .collect();
+        let mut out = HashSet::new();
+        for group in rows.chunk_by(|a, b| a.0 == b.0) {
+            let key = &group[0].0;
+            let edits: Vec<registers::StoredEdit<'_>> = group
+                .iter()
+                .map(|(_, j, st)| (j.as_str(), *st, None))
+                .collect();
+            if registers::register_value(&edits, key)? == Value::Bool(true) {
+                out.insert(self.ix.canon_text(&key[PREFIX.len()..])?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// [Reads::dup_groups] 的行，同组的挨在一起。
+    fn dup_rows(&mut self) -> Result<Vec<DupNote>, String> {
         let mut q = Sel::of(self.col);
         q.push(
             "SELECT n.id, n.note_type_id, n.term_key, n.reading_key, n.created_at, n.sort_field, \
@@ -1868,18 +2056,9 @@ impl<'t, 'c> Reads<'t, 'c> {
              AND g.reading_key = n.reading_key \
              WHERE n.col = ?1 AND n.deleted_at IS NULL ORDER BY n.id",
         );
-        struct Cand {
-            id: Ref,
-            t: Ref,
-            k: String,
-            r: String,
-            c: i64,
-            s: String,
-            reps: i64,
-        }
-        let mut cands: Vec<Cand> = Vec::new();
+        let mut cands: Vec<DupNote> = Vec::new();
         q.each(self.t, |r| {
-            cands.push(Cand {
+            cands.push(DupNote {
                 id: r.get(0).map_err(sql)?,
                 t: r.get(1).map_err(sql)?,
                 k: r.get(2).map_err(sql)?,
@@ -1890,49 +2069,33 @@ impl<'t, 'c> Reads<'t, 'c> {
             });
             Ok(())
         })?;
-        let mut groups: BTreeMap<(String, &str, &str), Vec<usize>> = BTreeMap::new();
-        for (i, c) in cands.iter().enumerate() {
-            groups
-                .entry((c.t.text(), c.k.as_str(), c.r.as_str()))
-                .or_default()
-                .push(i);
+        let mut groups: BTreeMap<(String, String, String), Vec<DupNote>> = BTreeMap::new();
+        for c in cands {
+            groups.entry(c.key()).or_default().push(c);
         }
-        let mut keep = vec![false; cands.len()];
-        for members in groups.values() {
+        let mut out: Vec<DupNote> = Vec::new();
+        for mut members in groups.into_values() {
             let born: Vec<Option<Vec<Head>>> = members
                 .iter()
-                .map(|&i| self.note_creations(&cands[i].id))
+                .map(|m| self.note_creations(&m.id))
                 .collect::<Result<_, _>>()?;
-            for a in 0..members.len() {
-                for b in a + 1..members.len() {
-                    if created_concurrently(born[a].as_deref(), born[b].as_deref()) {
-                        keep[members[a]] = true;
-                        keep[members[b]] = true;
-                    }
-                }
+            retain_with_partner(&mut members, |a, b| {
+                created_concurrently(born[a].as_deref(), born[b].as_deref())
+            });
+            if members.is_empty() {
+                continue;
+            }
+            let ids: Vec<String> = members.iter().map(|m| m.id.text()).collect();
+            let not: Vec<HashSet<String>> = members
+                .iter()
+                .map(|m| self.not_duplicates(&m.id))
+                .collect::<Result<_, _>>()?;
+            retain_with_partner(&mut members, |a, b| !not[a].contains(&ids[b]));
+            if members.len() > 1 {
+                out.append(&mut members);
             }
         }
-        let mut out = Table::new(&[
-            ("id", KIND_STR),
-            ("t", KIND_STR),
-            ("k", KIND_STR),
-            ("r", KIND_STR),
-            ("c", KIND_I64),
-            ("s", KIND_STR),
-            ("reps", KIND_I64),
-        ]);
-        for (c, _) in cands.into_iter().zip(keep).filter(|(_, k)| *k) {
-            out.push(vec![
-                Cell::S(c.id.text()),
-                Cell::S(c.t.text()),
-                Cell::S(c.k),
-                Cell::S(c.r),
-                Cell::I(c.c),
-                Cell::S(c.s),
-                Cell::I(c.reps),
-            ])?;
-        }
-        Ok(out.encode())
+        Ok(out)
     }
 
     /// 一条笔记（按别名类：规范 ID 与归到它的各个原值 ID）全部身份记录的信封。有一条读不到（本机日志里不是完整

@@ -5,10 +5,10 @@
 
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/media/video/disc/disc_library_rows.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 
 /// [disc] 上的特典 [titlePaths]（须是 [DvdDisc.extras] 里的成员路径）按扫描导入的
@@ -27,7 +27,6 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
       if (extraByPath.containsKey(normalizeVideoPath(path))) path,
   ];
   if (paths.isEmpty) return const <VideoBookRow>[];
-  final VideoBookRepository repo = VideoBookRepository(db);
   // 身份（同路径复用 / 新建 + 无归属认领）由入库单一入口定，整批一个事务。
   final List<VideoAdmissionOutcome> outcomes = await VideoLibraryIntake(db)
       .admitDiscTitles(<DiscTitleAdmission>[
@@ -39,10 +38,12 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
             ),
           ),
       ], sourceId: sourceId);
-  return <VideoBookRow>[
+  final List<String> uids = <String>[
     for (final VideoAdmissionOutcome outcome in outcomes)
-      (await repo.getByBookUid(outcome.admittedOrThrow.bookUid))!,
+      outcome.admittedOrThrow.bookUid,
   ];
+  final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
+  return <VideoBookRow>[for (final String uid in uids) rows[uid]!];
 }
 
 /// The library row of DVD title [titlePath] (`<disc>/VIDEO_TS/TITLE_nn.dvdtitle`)
@@ -59,23 +60,14 @@ Future<VideoBookRow?> ensureDvdTitleInLibrary(
   final String? root = dvdDiscRootForTitlePath(titlePath);
   final int? number = dvdTitleNumberForPath(titlePath);
   if (root == null || number == null) return null;
-  final VideoBookRepository repo = VideoBookRepository(db);
   final String key = normalizeVideoPath(titlePath);
-  final String rootKey = normalizeVideoPath(root);
   int? sourceId;
-  for (final VideoBookRow row in await repo.listAll()) {
+  for (final VideoBookRow row in await videoRowsOnDisc(db, root)) {
     if (normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)) ==
         key) {
       return row;
     }
-    final String? rowRoot = dvdDiscRootForTitlePath(
-      rootRegistry.localPathOrEmpty(row.videoPath),
-    );
-    if (sourceId == null &&
-        rowRoot != null &&
-        normalizeVideoPath(rowRoot) == rootKey) {
-      sourceId = row.sourceId;
-    }
+    sourceId ??= row.sourceId;
   }
   // Reading the disc proves the title exists before a row is made for it.
   final DvdDisc? disc = await readDvdDisc(root);

@@ -12,6 +12,9 @@
 // 第 2 步原是 markImagesLazy；BUG-3533 改成「去掉 <img> 的 loading 属性」（插图一律
 // eager）。新语义的参考实现是 PR #2316 的 Dart 正则（下面的 [refStripImageLoading]），
 // 先在两组语料上逐字核对原生第 2 步与之一致，再按它重冻含第 2 步的摘要。
+//
+// 第 4 / 8 步后来改成按 HTML 分词器定位（见 [kFrozenSteps]），摘要只剩第 1 / 2 步与 CSS：同一段
+// 摘要代码先在改动前的原生库（ABI 7）上跑出下面的值，改动后的库逐字节相同。
 @TestOn('vm')
 library;
 
@@ -31,15 +34,9 @@ const String kImages =
     '<div class="fushi-merged-image"><img src="a.png" class="block-img"/>'
     '</div>';
 
-/// (步骤位, 插图串)：单步 + 生产的两种组合（普通章 / 纯图片章带合并插图）。
-const List<(int, String)> kOps = <(int, String)>[
-  (1, ''),
-  (2, ''),
-  (4, kImages),
-  (8, ''),
-  (15, ''),
-  (13, kImages),
-];
+/// 与旧 Dart 实现逐字节一致的单步。第 4 / 8 步（合并插图、head 注入）不在内：它们现在按 HTML
+/// 分词器认标签、不早于 `<html …>`（旧正则会），由 Rust 侧的形状表与下面的组合用例钉住。
+const List<int> kFrozenSteps = <int>[1, 2];
 
 const List<String> kFuzzTokens = <String>[
   '<',
@@ -181,10 +178,11 @@ final class Fnv {
 }
 
 /// 旧实现的摘要（见文件头；含第 2 步的 op 按 BUG-3533 的参考实现重冻）。
-const int _oldFuzzDigest = 0x41ce6c44;
-const int _oldCodePointDigest = 0x6c6cae2a;
+const int _oldFuzzDigest = 0x57cf4f5d;
+const int _oldCodePointDigest = 0x02d6a426;
 
-/// (输入, 步骤位, 插图串, 旧实现输出)。输入按磁盘字节（UTF-8 编码后）喂给链。
+/// (输入, 步骤位, 插图串, 期望输出)。除「属性值里带 `>` 的 `<body>`」与「`<header>`」两条（旧正则把
+/// 它们认错）外都是旧实现的输出。输入按磁盘字节（UTF-8 编码后）喂给链。
 const List<(String, int, String, String)>
 _htmlSamples = <(String, int, String, String)>[
   ('<a id="toc-1"/><p>本文</p>', 1, '', '<a id="toc-1"></a><p>本文</p>'),
@@ -224,7 +222,7 @@ _htmlSamples = <(String, int, String, String)>[
     '<html><body class="a>b"><p>x</p></body></html>',
     4,
     kImages,
-    '<html><body class="a>\n<div class="fushi-merged-image"><img src="a.png" class="block-img"/></div>\nb"><p>x</p></body></html>',
+    '<html><body class="a>b">\n<div class="fushi-merged-image"><img src="a.png" class="block-img"/></div>\n<p>x</p></body></html>',
   ),
   (
     '<p>no body</p>',
@@ -260,7 +258,7 @@ _htmlSamples = <(String, int, String, String)>[
     '<header>x</header></head\t>',
     8,
     '',
-    '<header>\n<style id="fushi-cloak">body{visibility:hidden!important}</style>x</header>\n<meta name="viewport" content="width=device-width">\n<style>html{font-family:"明朝"}</style>\n</head\t>',
+    '<style id="fushi-cloak">body{visibility:hidden!important}</style>\n<meta name="viewport" content="width=device-width">\n<style>html{font-family:"明朝"}</style>\n<header>x</header></head\t>',
   ),
   (
     '\u{feff}<?xml version="1.0"?><html><head/><body><a id="x"/><img src="p.png"/></body></html>',
@@ -350,8 +348,8 @@ void _addOutput(Fnv fnv, Uint8List Function() run) {
 int _digest(Iterable<List<int>> corpus) {
   final Fnv fnv = Fnv();
   for (final List<int> bytes in corpus) {
-    for (final (int steps, String images) in kOps) {
-      _addOutput(fnv, () => _chain(bytes, steps, images));
+    for (final int step in kFrozenSteps) {
+      _addOutput(fnv, () => _chain(bytes, step, ''));
     }
     _addOutput(fnv, () => _native.css(Uint8List.fromList(bytes)));
   }
@@ -409,6 +407,33 @@ void main() {
     expect(_digest(fuzzCorpus(20000, utf8.encode)), _oldFuzzDigest);
   });
 
+  test('插图与 head 注入只插不改：去掉插入的几段就是原文，组合 = 逐步相接', () {
+    String text(String html, int steps, String images) => utf8.decode(
+      _native.chapterHtml(
+        utf8.encode(html),
+        steps: steps | ReaderSanitizeNative.inputIsText,
+        images: utf8.encode(images),
+        headStart: utf8.encode(kHeadStart),
+        headEnd: utf8.encode(kHeadEnd),
+      ),
+    );
+    String flat(String html) => html.replaceAll('\n', '');
+    for (final List<int> bytes in fuzzCorpus(20000, utf8.encode)) {
+      final String input = utf8.decode(_chain(bytes, 0, ''));
+      final String imaged = text(input, 4, kImages);
+      expect(flat(imaged.replaceFirst(kImages, '')), flat(input));
+      final String headed = text(input, 8, '');
+      expect(
+        flat(headed.replaceFirst(kHeadStart, '').replaceFirst(kHeadEnd, '')),
+        flat(input),
+      );
+      expect(
+        text(input, 15, kImages),
+        text(text(text(text(input, 1, ''), 2, ''), 4, kImages), 8, ''),
+      );
+    }
+  });
+
   test('every BMP code point at every class / fold / whitespace site', () {
     final Iterable<List<int>> corpus = <List<int>>[
       for (int cp = 0; cp <= 0xFFFF; cp++)
@@ -461,10 +486,26 @@ void main() {
     );
   });
 
-  test('</head> before the <head> open tag ends throws FormatException', () {
+  test('step 8 从不落在 <html …> 开标签之前，也不拒收任何标签次序', () {
+    String inject(String html) => utf8.decode(
+      _native.chapterHtml(
+        utf8.encode(html),
+        steps: 8,
+        headStart: utf8.encode('[S]'),
+        headEnd: utf8.encode('[E]'),
+      ),
+    );
     expect(
-      () => _chain(utf8.encode('<head </head>'), 8, ''),
-      throwsFormatException,
+      inject('<html style="a"><title>t</title><body>x'),
+      '<html style="a">[S]\n[E]\n<title>t</title><body>x',
+    );
+    expect(
+      inject('<!-- <html> --><HTML style="b>"><body><header>x</header>'),
+      '<!-- <html> --><HTML style="b>">[S]\n[E]\n<body><header>x</header>',
+    );
+    expect(
+      inject('</head><head><link></head>'),
+      '[S]\n</head><head><link>\n[E]\n</head>',
     );
   });
 
@@ -589,7 +630,7 @@ void main() {
         '$preamble$body',
       );
     }
-    // 没有 <head> / <body> 时注入内容前置到整篇之前，doctype 仍排第一。
+    // 没有 <head> / <body> 的片段：注入内容排在正文之前，doctype 仍排第一。
     expect(
       utf8.decode(
         _native

@@ -222,7 +222,8 @@ class DownloadRootMigrator {
     );
     if (commitFailure != null) return commitFailure;
 
-    // 3. 删旧目录（复制落地的域），最后删记录。
+    // 3. 删旧目录（复制落地的域），最后删记录。新下载根先落盘：断电后库不会退回旧根。
+    await database.flushCommitsToDisk();
     final List<String> leftovers = <String>[
       for (final _PlacedDomain item in placed)
         if (!item.renamed && !await _deleteSource(item.plan.source))
@@ -279,6 +280,7 @@ class DownloadRootMigrator {
     final DownloadRootMoveRecoveryOutcome outcome;
     if (current != null && p.equals(p.normalize(current), pending.to)) {
       outcome = DownloadRootMoveRecoveryOutcome.completed;
+      await database.flushCommitsToDisk();
       for (final _PlannedDomain item in pending.plan) {
         if (await item.source.exists() &&
             await item.target.exists() &&

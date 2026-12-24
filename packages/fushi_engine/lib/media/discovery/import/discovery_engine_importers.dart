@@ -18,6 +18,8 @@ import 'package:fushi_asr_core/asr_core.dart'
     show kAsrSuggestedSimilarityThreshold;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/book_content_restore.dart'
+    show findBookByTitleIdentity;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
@@ -30,7 +32,6 @@ import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart'
     show PdfDocumentUnreadableException, PdfiumUnavailableException;
-import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// EPUB：`EpubImporter.importFromPath`。
 Future<String?> importDiscoveryEpub(FushiDatabase db, String filePath) async {
@@ -172,9 +173,7 @@ Future<bool> isDuplicateDiscoveryAudiobookContent(
             )) ??
             discoveryImportStem(contentPath)
       : discoveryImportStem(contentPath);
-  final String key = sanitizeTtuFilename(proposed);
-  final List<EpubBookMeta> existing = await db.getEpubBookMetas();
-  return existing.any((EpubBookMeta b) => sanitizeTtuFilename(b.title) == key);
+  return await findBookByTitleIdentity(db, proposed) != null;
 }
 
 /// 独立字幕书（字幕 + 音频、无正文）：[importStandaloneSubtitleBook]。

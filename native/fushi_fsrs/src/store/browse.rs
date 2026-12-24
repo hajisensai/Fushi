@@ -22,6 +22,7 @@
 //!   不用会话：首字段的查重规范形写在笔记缓存行上（srs.db v15 `dupe_norm`，写缓存行时算），直接按索引查
 //!   （[anki_dupes]）。回归向量见 packages/fushi_engine/test/srs/ankiconnect/srs_ankiconnect_vectors_test.dart。
 
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -32,7 +33,10 @@ use std::sync::MutexGuard;
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
 use serde_json::{Value, json};
 
+use crate::ordering::cmp_utf16;
 use crate::projection::Day;
+use crate::registers::NoteContent;
+#[cfg(test)]
 use crate::registers::{self, StoredEdit};
 use crate::search::{self, Corpus, DUE_NONE, Needs};
 use crate::store::SrsCore;
@@ -46,14 +50,6 @@ const DAY_MS: i64 = 86_400_000;
 const CHUNK: usize = 400;
 
 // ------------------------------------------------------------------ 与 Dart 同口径的小工具
-
-/// Dart `String.compareTo`：按 UTF-16 码元比较（代理对与 U+E000..U+FFFF 的先后与码点序不同）。
-fn cmp16(a: &str, b: &str) -> Ordering {
-    if a.is_ascii() && b.is_ascii() {
-        return a.cmp(b);
-    }
-    a.encode_utf16().cmp(b.encode_utf16())
-}
 
 /// Dart VM `String.toLowerCase`：逐码点的简单小写映射（没有希腊文词尾 σ 的上下文规则；`İ` → `i`）。
 fn dart_lower(s: &str) -> String {
@@ -78,7 +74,7 @@ fn digit_value(c: char) -> Option<u8> {
 }
 
 /// 自然序比较（出处的集名：`第2話` < `第10話`、`E9` < `E10`）：不分大小写（[dart_lower]），连续数字（含全角）按数值比，
-/// 其余字符按 UTF-16 码元比；数值相同只差前导零 / 大小写 / 全半角时退回原文的 [cmp16]，保证全序。
+/// 其余字符按 UTF-16 码元比；数值相同只差前导零 / 大小写 / 全半角时退回原文的 [cmp_utf16]，保证全序。
 ///
 /// 全角数字先折成 ASCII 再比：否则「数字段 vs 非数字字符」时全角（U+FF10～）与半角（0x30～）落在汉字 / 假名的两侧，
 /// `第１話 < 第2話 < 第三話 < 第１話` 成环，`sort_by` 的结果就没有定义。折完所有数字段都在同一码元区间，
@@ -125,7 +121,7 @@ fn cmp_natural(a: &str, b: &str) -> Ordering {
     }
     (xs.len() - i)
         .cmp(&(ys.len() - j))
-        .then_with(|| cmp16(a, b))
+        .then_with(|| cmp_utf16(a, b))
 }
 
 /// Dart `String.trim`。
@@ -259,6 +255,17 @@ pub(crate) struct Note {
     dupe: String,
     /// 出处寄存器（`SrsSourceRef.toJson()`；[Session::sources] 时有效，没有 = None）。
     source: Option<Value>,
+    /// 最近一次按文本列排序用的排序键（[Note::text_key]）。
+    text_key: RefCell<Option<(TextColumn, Arc<str>)>>,
+}
+
+/// 按文本排序时取笔记的哪一列。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TextColumn {
+    /// 排序字段（[Note::sort]）。
+    Sort,
+    /// 一个字段（字段 id）。
+    Field(String),
 }
 
 impl Note {
@@ -268,6 +275,26 @@ impl Note {
 
     fn value(&self, field: &str) -> &str {
         self.values.get(field).map_or("", String::as_str)
+    }
+
+    /// 按 [column] 排序的键（字段先去 HTML 再 trim，都转小写）。每条笔记每列算一次记在笔记上，换个筛选、升降序重查不重算
+    /// （长释义每条几 KB 的 HTML，去标签占整次重查的九成）；换列排就换成那一列的，不攒多份。值变了键就作废：字段原文只经
+    /// [Session::load_values] 装（先清 [Note::text_key]），笔记行重读是整个换掉。[made] 数现算的次数。
+    fn text_key(&self, column: TextColumn, made: &Cell<u64>) -> Arc<str> {
+        let mut slot = self.text_key.borrow_mut();
+        if let Some((c, k)) = slot.as_ref() {
+            if *c == column {
+                return Arc::clone(k);
+            }
+        }
+        made.set(made.get() + 1);
+        let key: Arc<str> = match &column {
+            TextColumn::Sort => dart_lower(&self.sort),
+            TextColumn::Field(id) => dart_lower(dart_trim(&search::strip_html(self.value(id)))),
+        }
+        .into();
+        *slot = Some((column, Arc::clone(&key)));
+        key
     }
 
     /// Dart `srsEditsModifiedAt`：没有比创建时刻更晚的记录 = 创建时刻。
@@ -301,6 +328,7 @@ pub(crate) fn note_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         modified: None,
         dupe: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
         source: None,
+        text_key: RefCell::new(None),
     })
 }
 
@@ -354,7 +382,7 @@ fn cmp_episode(a_title: Option<&str>, a_key: &str, b_title: Option<&str>, b_key:
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
     }
-    .then_with(|| cmp16(a_key, b_key))
+    .then_with(|| cmp_utf16(a_key, b_key))
 }
 
 /// 作品键（集这一级）：`<kind>:<作品身份>`，身份按 kind 取
@@ -402,7 +430,7 @@ struct SourceGroup<'a> {
 fn newer_note(created: i64, id: &str, best: Option<(i64, &str)>) -> bool {
     match best {
         None => true,
-        Some((bc, bid)) => created > bc || (created == bc && cmp16(id, bid) == Ordering::Less),
+        Some((bc, bid)) => created > bc || (created == bc && cmp_utf16(id, bid) == Ordering::Less),
     }
 }
 
@@ -496,7 +524,7 @@ fn sort_source_keys(order: &mut [Option<String>], latest: impl Fn(&Option<String
         (None, None) => Ordering::Equal,
         (None, _) => Ordering::Greater,
         (_, None) => Ordering::Less,
-        (Some(x), Some(y)) => latest(b).cmp(&latest(a)).then_with(|| cmp16(x, y)),
+        (Some(x), Some(y)) => latest(b).cmp(&latest(a)).then_with(|| cmp_utf16(x, y)),
     });
 }
 
@@ -1021,13 +1049,13 @@ fn natural_cmp(s: &Session, ctx: &Ctx, a: u32, b: u32) -> Ordering {
     let (na, nb) = (s.note(s.note_at[&ca.note]), s.note(s.note_at[&cb.note]));
     na.created
         .cmp(&nb.created)
-        .then_with(|| cmp16(&na.id, &nb.id))
+        .then_with(|| cmp_utf16(&na.id, &nb.id))
         .then_with(|| {
             ctx.types[&na.ty]
                 .ordinal(ca)
                 .cmp(&ctx.types[&nb.ty].ordinal(cb))
         })
-        .then_with(|| cmp16(&ca.id, &cb.id))
+        .then_with(|| cmp_utf16(&ca.id, &cb.id))
 }
 
 impl View {
@@ -1055,9 +1083,9 @@ impl View {
             let (na, nb) = (s.note(s.note_at[&ca.note]), s.note(s.note_at[&cb.note]));
             na.created
                 .cmp(&nb.created)
-                .then_with(|| cmp16(&na.id, &nb.id))
+                .then_with(|| cmp_utf16(&na.id, &nb.id))
                 .then_with(|| ords[&a].cmp(&ords[&b]))
-                .then_with(|| cmp16(&ca.id, &cb.id))
+                .then_with(|| cmp_utf16(&ca.id, &cb.id))
         });
 
         let mut it = Interner {
@@ -1408,7 +1436,7 @@ impl Column {
 enum Key {
     None,
     Num(f64),
-    Str(String),
+    Str(Arc<str>),
     /// 出处列：出处键（系列键或作品键）→ 系列里的集（[cmp_episode]：集代表标题 [episode_titles] 自然序，作品键兜底）
     /// → 同一集里按本条笔记自己的标题自然序。不是系列的行 `title` / `own` = None、`item` 为空，只按出处键比。
     Source {
@@ -1432,7 +1460,9 @@ fn cmp_keys(a: &Key, b: &Key, asc: bool) -> Ordering {
         (Key::None, _) => return Ordering::Greater,
         (_, Key::None) => return Ordering::Less,
         (Key::Num(x), Key::Num(y)) => x.total_cmp(y),
-        (Key::Str(x), Key::Str(y)) => cmp16(x, y),
+        // 同一条笔记的几张卡共用一个键。
+        (Key::Str(x), Key::Str(y)) if Arc::ptr_eq(x, y) => Ordering::Equal,
+        (Key::Str(x), Key::Str(y)) => cmp_utf16(x, y),
         (
             Key::Source {
                 group: ga,
@@ -1446,7 +1476,7 @@ fn cmp_keys(a: &Key, b: &Key, asc: bool) -> Ordering {
                 item: ib,
                 own: ob,
             },
-        ) => cmp16(ga, gb)
+        ) => cmp_utf16(ga, gb)
             .then_with(|| cmp_episode(ta.as_deref(), ia, tb.as_deref(), ib))
             .then_with(|| cmp_episode(oa.as_deref(), "", ob.as_deref(), "")),
         (
@@ -1572,6 +1602,8 @@ pub(crate) struct Session {
     view_dirty: HashSet<String>,
     /// 整份建语料的次数（`browse_stats`：测试据此确认写入走的是增量）。
     builds: u64,
+    /// 现算过的文本排序键数（[Note::text_key]；`browse_stats` 的 `sortKeys`，测试据此确认重查不重算）。
+    text_keys: Cell<u64>,
     /// 最近几次查询的结果（新的在后；浏览页与控制通道可以同时各持一份）。
     results: Vec<Res>,
     /// 全部笔记的出处寄存器已装（`src:` / `browse_sources` 第一次用到时整列读一次，之后随写入按笔记重读）。
@@ -1694,12 +1726,13 @@ pub(crate) trait Source {
         ids: Option<&[String]>,
         sink: &mut dyn FnMut(Card) -> Result<(), String>,
     ) -> Result<(), String>;
-    /// 按笔记的修改记录：每条笔记一次交给 [sink]（[keys] 非空 = 只要这几个原样的修改键；没有记录的笔记可以不调）。
-    fn edits(
+    /// 按笔记的内容（字段原文 / 最后改动时刻 / 出处）：每条笔记一次交给 [sink]（[keys] 非空 = 只要这几个原样的修改键；
+    /// 没有记录的笔记可以不调）。
+    fn contents(
         &self,
         notes: Option<&[String]>,
         keys: &[String],
-        sink: &mut dyn FnMut(&str, &[StoredEdit<'_>]) -> Result<(), String>,
+        sink: &mut dyn FnMut(&str, NoteContent),
     ) -> Result<(), String>;
     /// `rated:`：发生时刻 ≥ [since]、有评分（[rating] = 只要这个评分）的有效复习投影所归属的卡（去重）。
     fn rated(&self, since: i64, rating: Option<i64>) -> Result<Vec<String>, String>;
@@ -1804,13 +1837,16 @@ impl Source for P3<'_> {
         }
     }
 
-    fn edits(
+    fn contents(
         &self,
         notes: Option<&[String]>,
         keys: &[String],
-        sink: &mut dyn FnMut(&str, &[StoredEdit<'_>]) -> Result<(), String>,
+        sink: &mut dyn FnMut(&str, NoteContent),
     ) -> Result<(), String> {
-        read_edits(self.c, self.profile, notes, keys, sink)
+        read_edits(self.c, self.profile, notes, keys, &mut |id, stored| {
+            sink(id, NoteContent::of_edits(stored)?);
+            Ok(())
+        })
     }
 
     fn rated(&self, since: i64, rating: Option<i64>) -> Result<Vec<String>, String> {
@@ -1893,6 +1929,7 @@ impl Session {
             view: None,
             view_dirty: HashSet::new(),
             builds: 0,
+            text_keys: Cell::new(0),
             results: Vec::new(),
             sources: false,
             detail: HashMap::new(),
@@ -2059,14 +2096,17 @@ impl Session {
         keys: Option<&[String]>,
     ) -> Result<(), String> {
         // 先清掉要重读的那部分：没有记录的字段读出时当空串。
-        let reset = |n: &mut Note| match keys {
-            None => {
-                n.values.clear();
-                n.modified = None;
-            }
-            Some(ks) => {
-                for k in ks {
-                    n.values.remove(k);
+        let reset = |n: &mut Note| {
+            *n.text_key.get_mut() = None;
+            match keys {
+                None => {
+                    n.values.clear();
+                    n.modified = None;
+                }
+                Some(ks) => {
+                    for k in ks {
+                        n.values.remove(k);
+                    }
                 }
             }
         };
@@ -2074,19 +2114,15 @@ impl Session {
         let raw: Vec<String> = keys
             .map(|ks| ks.iter().map(|k| format!("f/{k}")).collect())
             .unwrap_or_default();
-        src.edits(notes, &raw, &mut |id, stored| {
-            let (values, modified) = registers::note_browse_values(stored)?;
+        src.contents(notes, &raw, &mut |id, c| {
             let Some(&slot) = self.note_at.get(id) else {
-                return Ok(());
+                return;
             };
             let n = self.notes[slot as usize].as_mut().expect("indexed note");
             if keys.is_none() {
-                n.modified = modified;
+                n.modified = c.modified;
             }
-            for (k, v) in values {
-                n.values.insert(k, v);
-            }
-            Ok(())
+            n.values.extend(c.values);
         })
     }
 
@@ -2120,16 +2156,14 @@ impl Session {
     fn load_sources(&mut self, src: &dyn Source, notes: Option<&[String]>) -> Result<(), String> {
         self.for_notes(notes, |n| n.source = None);
         let series = self.series.clone();
-        src.edits(notes, &["source".to_owned()], &mut |id, stored| {
-            let (_, _, source) = registers::note_browse_detail(stored)?;
+        src.contents(notes, &["source".to_owned()], &mut |id, c| {
             let Some(&slot) = self.note_at.get(id) else {
-                return Ok(());
+                return;
             };
             self.notes[slot as usize]
                 .as_mut()
                 .expect("indexed note")
-                .source = (!source.is_null()).then(|| with_series(series.as_deref(), source));
-            Ok(())
+                .source = (!c.source.is_null()).then(|| with_series(series.as_deref(), c.source));
         })
     }
 
@@ -2165,20 +2199,19 @@ impl Session {
         }
         let series = self.series.clone();
         let detail = &mut self.detail;
-        src.edits(Some(&missing), &[], &mut |id, stored| {
-            let (values, modified, source) = registers::note_browse_detail(stored)?;
+        src.contents(Some(&missing), &[], &mut |id, c| {
             if let Some(d) = detail.get_mut(id) {
                 *d = Detail {
                     // [values] 的键已是去掉 `f/` 的字段 id；原文就地算成投影后丢掉。
-                    fields: values
+                    fields: c
+                        .values
                         .into_iter()
                         .filter_map(|(id, raw)| Some((id, FieldDigest::of(&raw)?)))
                         .collect(),
-                    modified,
-                    source: with_series(series.as_deref(), source),
+                    modified: c.modified,
+                    source: with_series(series.as_deref(), c.source),
                 };
             }
-            Ok(())
         })
     }
 
@@ -2578,12 +2611,12 @@ impl Session {
             }
         };
         match column {
-            Column::SortField => Key::Str(dart_lower(&note.sort)),
+            Column::SortField => Key::Str(note.text_key(TextColumn::Sort, &self.text_keys)),
             Column::Field => {
                 let Some(f) = field else { return Key::None };
                 match ctx.types[&note.ty].field_named(f) {
                     Some(id) => {
-                        Key::Str(dart_lower(dart_trim(&search::strip_html(note.value(id)))))
+                        Key::Str(note.text_key(TextColumn::Field(id.to_owned()), &self.text_keys))
                     }
                     None => Key::None,
                 }
@@ -2644,8 +2677,8 @@ impl Session {
                 }),
             Column::Reps => Key::Num(cards().map(|c| c.reps).sum::<i64>() as f64),
             Column::Lapses => Key::Num(cards().map(|c| c.lapses).sum::<i64>() as f64),
-            Column::Deck => Key::Str(dart_lower(&ctx.deck(&p.deck).0)),
-            Column::NoteType => Key::Str(dart_lower(&ctx.types[&note.ty].name)),
+            Column::Deck => Key::Str(dart_lower(&ctx.deck(&p.deck).0).into()),
+            Column::NoteType => Key::Str(dart_lower(&ctx.types[&note.ty].name).into()),
             // 先按出处键（带系列的是系列键）排：同一系列挨着；系列里按集的代表标题（[episode_titles]，与出处视图
             // children 同一口径）自然序、作品键兜底：同一集挨着，集按 第2話 < 第10話 排（拍板台 uoEPa_RC89）；
             // 同一集里再按本条笔记自己的标题。
@@ -3254,7 +3287,7 @@ impl Session {
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
-        tags.sort_by(|a, b| cmp16(a, b));
+        tags.sort_by(|a, b| cmp_utf16(a, b));
         json!({"tags": tags})
     }
 }
@@ -3427,6 +3460,7 @@ impl Sessions {
             "live": s.is_some(),
             "sessions": self.built,
             "builds": s.map_or(0, |s| s.builds),
+            "sortKeys": s.map_or(0, |s| s.text_keys.get()),
             "owners": owners,
         })
     }

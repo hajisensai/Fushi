@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -249,7 +251,13 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage>
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
+    // 连接状态（last-seen）不发通知，由 initState 里的定时重绘跟。
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => (p.fushiApiServerEnabled, p.fushiApiPort),
+      ),
+    );
 
     // 重设计外壳（墨水屏除外）下独立成页时换成页头大字（返回键按本页路由判，
     // 同下方「首个路由不出箭头」口径）；被 hub 托管时页头归 hub，照旧。

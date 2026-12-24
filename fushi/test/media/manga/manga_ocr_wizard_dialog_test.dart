@@ -109,6 +109,7 @@ void main() {
                           engines: MangaOcrWizardEngines(service: service),
                           db: db,
                           initialImageDir: imageDir.path,
+                          initialFolderStatus: checkOcrFolder(imageDir.path),
                           importOverride:
                               ({
                                 required String path,
@@ -194,6 +195,7 @@ void main() {
                         engines: MangaOcrWizardEngines(service: service),
                         db: db,
                         initialImageDir: imageDir.path,
+                        initialFolderStatus: checkOcrFolder(imageDir.path),
                         importOverride:
                             ({
                               required String path,

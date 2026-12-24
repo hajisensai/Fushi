@@ -7,10 +7,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
+    show FushiAnchoredPopover, FushiAnchoredPopoverRoute;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 歌词模式倍速面板（2026-10-05，用户：「倍数可以设成跟普通的阅读模式一样，直接
@@ -21,7 +22,7 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 // `AudiobookPlayerController.setSpeed`（生效 + 持久化），拖动实时生效。外观按
 // 设计系统分两套：MD3 是 M3 对话框色阶的大圆角面 + tonal 复位键；Apple 是
 // 深色档玻璃面 + 无底胶囊复位键。表面一律走 [FushiGlassSurface]（玻璃关闭时就是
-// 实心底），进出场走 [FushiMotion]（墨水屏 / 减弱动态效果归零）。
+// 实心底），进出场见 [showLyricsAnchoredPanel]（墨水屏 / 减弱动态效果归零）。
 //
 // 键盘 / 手柄：面板打开即把焦点交给拖动条，←/→（D-pad 左右）按 0.05× 一档调，
 // Tab 到复位键 Enter 复位，Esc / 手柄 B / 点面板外关闭，焦点回到倍速按钮。
@@ -68,8 +69,9 @@ Future<void> showLyricsSpeedPanel({
   );
 }
 
-/// 从 [anchorContext]（覆盖层控件条上的按钮）弹出一块锚定小面板：优先在按钮
-/// 上方，放不下翻到下方；主题沿用按钮所在的歌词模式主题。倍速面板与「Aa」文字
+/// 从 [anchorContext]（覆盖层控件条上的按钮）弹出一块锚定小面板：与菜单 / 下拉
+/// 同一套流体形变，从按钮长出（[FushiAnchoredPopoverRoute]）；墨水屏直接摆在按钮上方，
+/// 放不下翻到下方。主题沿用按钮所在的歌词模式主题。倍速面板与「Aa」文字
 /// 面板共用。面板关闭时 Future 完成。
 Future<void> showLyricsAnchoredPanel({
   required BuildContext anchorContext,
@@ -95,64 +97,30 @@ Future<void> showLyricsAnchoredPanel({
     to: navigator.context,
   );
   return navigator.push<void>(
-    _LyricsSpeedPanelRoute(
-      anchor: anchor,
-      themes: themes,
-      builder: builder,
-      barrierLabel: MaterialLocalizations.of(
-        anchorContext,
-      ).modalBarrierDismissLabel,
-    ),
-  );
-}
-
-class _LyricsSpeedPanelRoute extends PopupRoute<void> {
-  _LyricsSpeedPanelRoute({
-    required this.anchor,
-    required this.themes,
-    required this.builder,
-    required this.barrierLabel,
-  });
-
-  final Rect anchor;
-  final CapturedThemes themes;
-  final WidgetBuilder builder;
-
-  @override
-  final String barrierLabel;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  bool get barrierDismissible => true;
-
-  @override
-  Duration get transitionDuration =>
-      fushiRouteMotionDuration(this, FushiMotion.medium);
-
-  @override
-  Duration get reverseTransitionDuration =>
-      fushiRouteMotionDuration(this, FushiMotion.short);
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    final EdgeInsets padding = MediaQuery.paddingOf(context);
-    return themes.wrap(
-      CustomSingleChildLayout(
-        delegate: _AnchoredPanelLayout(anchor: anchor, padding: padding),
-        child: _AnimatedPanel(
-          animation: animation,
+    FushiAnchoredPopoverRoute<void>(
+      context: anchorContext,
+      builder: (BuildContext context) => themes.wrap(
+        FushiAnchoredPopover(
           anchor: anchor,
-          child: Builder(builder: builder),
+          width: math.max(
+            0,
+            math.min(
+              _kPanelWidth,
+              MediaQuery.sizeOf(context).width - 2 * _kScreenMargin,
+            ),
+          ),
+          contentBuilder: builder,
+          flatBuilder: (BuildContext context) => CustomSingleChildLayout(
+            delegate: _AnchoredPanelLayout(
+              anchor: anchor,
+              padding: MediaQuery.paddingOf(context),
+            ),
+            child: Builder(builder: builder),
+          ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// 面板优先放在按钮上方（控制条都在屏幕下半），放不下才翻到下方；水平居中于
@@ -197,38 +165,6 @@ class _AnchoredPanelLayout extends SingleChildLayoutDelegate {
   @override
   bool shouldRelayout(_AnchoredPanelLayout oldDelegate) =>
       anchor != oldDelegate.anchor || padding != oldDelegate.padding;
-}
-
-/// 进场：淡入 + 从按钮方向轻微放大（快进慢出，退出走加速曲线）。
-class _AnimatedPanel extends StatelessWidget {
-  const _AnimatedPanel({
-    required this.animation,
-    required this.anchor,
-    required this.child,
-  });
-
-  final Animation<double> animation;
-  final Rect anchor;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final CurvedAnimation curved = CurvedAnimation(
-      parent: animation,
-      curve: FushiMotion.enter,
-      reverseCurve: FushiMotion.exit,
-    );
-    // 放大原点朝向按钮：面板在按钮上方时从底边长出，否则从顶边。
-    final bool above = anchor.center.dy > MediaQuery.sizeOf(context).height / 2;
-    return FadeTransition(
-      opacity: curved,
-      child: ScaleTransition(
-        alignment: above ? Alignment.bottomCenter : Alignment.topCenter,
-        scale: Tween<double>(begin: 0.9, end: 1).animate(curved),
-        child: child,
-      ),
-    );
-  }
 }
 
 /// 倍速面板本体（两套设计系统共用骨架，表面与复位键按设计系统分派）。公开

@@ -27,6 +27,11 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:path/path.dart' show PathMap;
 
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+
+import 'package:fushi_engine/media/manga/manga_json_background.dart'
+    show decodeMangaJsonInSlices;
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
@@ -87,37 +92,59 @@ Directory mangaChapterImagesDirectory(Directory chapterDir) =>
 /// 当成已下载；只看 `images/` 非空会把「下了两页就断网」当成已下载。页文件用
 /// [MangaStorage.resolvePageFilePath] 解析，越界的 url 视同缺页。
 ///
-/// [parse] 给了就用它解析 `manga.json`（阅读器传后台 isolate 版，几 MB 的 JSON 不在
-/// UI isolate 上解析）；判过关的 payload 由调用方直接拿去装载，不再读第二遍
-/// （manga-4）。缺省同步 [parseMangaJson]。
+/// 读盘、扫描与逐页探文件在后台 isolate，对象就地分片造；判过关的 payload 由
+/// 调用方直接拿去装载，不再读第二遍（manga-4）。只要判据 / 页数 / 页 url 的用
+/// [readDownloadedChapterDocument]，不必把整章解成对象。
 Future<MokuroPayload?> readDownloadedChapterPayload(
-  Directory chapterDir, {
-  Future<MokuroPayload> Function(String source)? parse,
-}) async {
-  final File json = mangaChapterJsonFile(chapterDir);
-  if (!await json.exists()) return null;
-  final MokuroPayload payload;
+  Directory chapterDir,
+) async {
+  final MangaJsonDocument? document = await readDownloadedChapterDocument(
+    chapterDir,
+  );
+  if (document == null) return null;
   try {
-    final String source = await json.readAsString();
-    payload = parse == null ? parseMangaJson(source) : await parse(source);
+    return await decodeMangaJsonInSlices(document);
+  } on FormatException {
+    // 页里的内容坏了也是 null：判据是「这章能不能读」。
+    return null;
+  }
+}
+
+/// [readDownloadedChapterPayload] 的判据，只带回页索引（页数、url、有没有文字块）。
+Future<MangaJsonDocument?> readDownloadedChapterDocument(
+  Directory chapterDir,
+) async => await mangaChapterJsonFile(chapterDir).exists()
+    ? runIsolateWithRoots(
+        () => readDownloadedChapterDocumentSync(chapterDir),
+        debugName: 'manga-chapter-check',
+      )
+    : null;
+
+/// 判据本体，同步读盘：只给已经在后台 isolate 里的调用方（批量探测）用。
+MangaJsonDocument? readDownloadedChapterDocumentSync(Directory chapterDir) {
+  final MangaJsonDocument document;
+  try {
+    document = MangaJsonDocument.scan(
+      mangaChapterJsonFile(chapterDir).readAsBytesSync(),
+    );
   } on Object {
     return null;
   }
-  if (payload.images.isEmpty) return null;
+  if (document.pageCount == 0) return null;
   final String imagesRoot = mangaChapterImagesDirectory(chapterDir).path;
-  for (final MokuroImage image in payload.images) {
+  for (final String url in document.urls) {
     final String? file = MangaStorage.resolvePageFilePath(
       imagesRoot,
-      MangaStorage.pageRelativePath(image.url),
+      MangaStorage.pageRelativePath(url),
     );
     if (file == null) return null;
   }
-  return payload;
+  return document;
 }
 
 /// 一章是否**完整**下载（判据见 [readDownloadedChapterPayload]）。
 Future<bool> isChapterDownloaded(String bookDir, String chapterKey) async =>
-    await readDownloadedChapterPayload(
+    await readDownloadedChapterDocument(
       mangaChapterDirectory(bookDir, chapterKey),
     ) !=
     null;
@@ -126,12 +153,20 @@ Future<bool> isChapterDownloaded(String bookDir, String chapterKey) async =>
 Future<Set<String>> downloadedChapterKeys(
   String bookDir,
   Iterable<String> chapterKeys,
-) async {
-  final Set<String> downloaded = <String>{};
-  for (final String key in chapterKeys) {
-    if (await isChapterDownloaded(bookDir, key)) downloaded.add(key);
-  }
-  return downloaded;
+) {
+  final List<String> keys = chapterKeys.toList(growable: false);
+  if (keys.isEmpty) return Future<Set<String>>.value(const <String>{});
+  return runIsolateWithRoots(
+    () => <String>{
+      for (final String key in keys)
+        if (readDownloadedChapterDocumentSync(
+              mangaChapterDirectory(bookDir, key),
+            ) !=
+            null)
+          key,
+    },
+    debugName: 'manga-chapters-check',
+  );
 }
 
 /// 书目录下是否**可能**有已下载的章：`chapters/` 里至少一个子目录带 `manga.json`。

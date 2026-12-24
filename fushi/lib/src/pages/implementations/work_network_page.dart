@@ -162,12 +162,13 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
               coverPath: entry.coverPath,
             );
     }
-    final List<List<MediaLinkRow>> edgeRows = <List<MediaLinkRow>>[];
-    for (final WorkNetworkEdgeSpec e in plan.edges) {
-      edgeRows.add(<MediaLinkRow>[
-        for (final MediaLinkId id in e.ids) ?await db.mediaLinkById(id),
-      ]);
-    }
+    final Map<MediaLinkId, MediaLinkRow> links = await db.mediaLinksByIds(
+      plan.edges.expand((WorkNetworkEdgeSpec e) => e.ids),
+    );
+    final List<List<MediaLinkRow>> edgeRows = <List<MediaLinkRow>>[
+      for (final WorkNetworkEdgeSpec e in plan.edges)
+        <MediaLinkRow>[for (final MediaLinkId id in e.ids) ?links[id]],
+    ];
     return _NetworkData(plan: plan, entries: entries, edgeRows: edgeRows);
   }
 

@@ -22,23 +22,31 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_assets.
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_subtitle.dart';
+import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
+    show FushiFloatingToolbarSurface;
+import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
+    show FushiChromeReveal;
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show FushiTextField;
+    show FushiCard, FushiColorSwatch, FushiColorSwatchShape, FushiTextField;
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart'
     show FushiChoiceChip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiExpansionTile;
+    show FushiAppleRow, FushiExpansionTile;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -429,6 +437,20 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
       );
     }
     if (!widget.interactive) return IgnorePointer(child: body);
+    final Widget bar = _HoverBar(
+      label: entry.label(),
+      onPickStyle: widget.onPickStyle,
+      onAiTheme: widget.aiTheme?.available ?? false
+          ? () => unawaited(
+              showLyricVisualizerAiThemeSheet(
+                context: context,
+                controller: widget.aiTheme!,
+              ),
+            )
+          : null,
+      onOpenSettings: widget.onOpenSettings,
+      onExit: widget.onExit,
+    );
     return Focus(
       focusNode: _focus,
       onKeyEvent: _onKey,
@@ -456,26 +478,14 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
               Positioned(
                 top: 12 + safe.top,
                 right: 12 + safe.right,
-                child: AnimatedOpacity(
-                  opacity: _hover ? 1 : 0,
-                  duration: fushiMotionDuration(context, FushiMotion.short),
-                  child: IgnorePointer(
-                    ignoring: !_hover,
-                    child: _HoverBar(
-                      label: entry.label(),
-                      onPickStyle: widget.onPickStyle,
-                      onAiTheme: widget.aiTheme?.available ?? false
-                          ? () => unawaited(
-                              showLyricVisualizerAiThemeSheet(
-                                context: context,
-                                controller: widget.aiTheme!,
-                              ),
-                            )
-                          : null,
-                      onOpenSettings: widget.onOpenSettings,
-                      onExit: widget.onExit,
-                    ),
+                child: FushiSkinSwitch(
+                  material: (BuildContext context) => AnimatedOpacity(
+                    opacity: _hover ? 1 : 0,
+                    duration: fushiMotionDuration(context, FushiMotion.short),
+                    child: IgnorePointer(ignoring: !_hover, child: bar),
                   ),
+                  apple: (BuildContext context) =>
+                      FushiChromeReveal(visible: _hover, child: bar),
                 ),
               ),
             ],
@@ -519,7 +529,47 @@ class _HoverBar extends StatelessWidget {
   final VoidCallback onExit;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
+
+  /// Apple：与其余悬浮工具栏同一枚胶囊面，里面是无底字形按钮。
+  Widget _buildApple(BuildContext context) => FushiFloatingToolbarSurface(
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiPressScale(
+          child: FushiTextButton.icon(
+            key: const ValueKey<String>('music_visualizer_pick_style'),
+            onPressed: onPickStyle,
+            icon: const FushiSkinGlyph(FushiIcons.animation),
+            label: Text(label),
+          ),
+        ),
+        if (onAiTheme != null)
+          FushiIconButton(
+            key: const ValueKey<String>('music_visualizer_ai_theme'),
+            tooltip: t.music_visualizer_ai_theme,
+            onTap: onAiTheme,
+            icon: FushiIcons.aiAssistant,
+          ),
+        if (onOpenSettings != null)
+          FushiIconButton(
+            key: const ValueKey<String>('music_visualizer_settings'),
+            tooltip: t.music_visualizer_settings,
+            onTap: onOpenSettings,
+            icon: FushiIcons.settings,
+          ),
+        FushiIconButton(
+          key: const ValueKey<String>('music_visualizer_exit'),
+          tooltip: t.music_visualizer_exit,
+          onTap: onExit,
+          icon: FushiIcons.fullscreenExit,
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     return Material(
       // 浮在画面上的控件条：浮层面板色阶，再压一层透明度透出底下的动画。
       color: FushiDesignTokens.of(
@@ -791,7 +841,7 @@ class _LyricVisualizerPickerState extends State<_LyricVisualizerPicker> {
                     ),
                     onPressed: () =>
                         unawaited(_openBackgroundTuning(background)),
-                    icon: Icon(background.icon),
+                    icon: FushiSkinGlyph(background.icon),
                     label: Text(
                       '${t.music_visualizer_background_tuning} · '
                       '${background.label()}',
@@ -929,58 +979,68 @@ class _StyleTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme text = Theme.of(context).textTheme;
+    final Widget content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            FushiSkinGlyph(entry.icon, size: 22),
+            const Spacer(),
+            if (onTune != null)
+              FushiIconButtonControl(
+                key: ValueKey<String>(
+                  'music_visualizer_tune_${entry.mode.name}',
+                ),
+                tooltip: t.music_visualizer_tuning,
+                onPressed: onTune,
+                icon: const FushiSkinGlyph(FushiIcons.settings, size: 18),
+              ),
+          ],
+        ),
+        // 卡片高度按实际列宽排版量出（lyricVisualizerStyleTileExtent）：
+        // 标题与说明都不限行数，完整显示，贴底对齐。
+        const SizedBox(height: _kStyleTileTitleGap),
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.bottomStart,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(entry.label(), style: text.titleMedium),
+                if (entry.description != null)
+                  Text(entry.description!(), style: text.bodySmall),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
     return FushiHoverLift(
-      builder: (BuildContext context, bool hovering) => FushiPressScale(
-        child: Material(
-          key: ValueKey<String>('music_visualizer_style_${entry.mode.name}'),
-          color: selected
-              ? scheme.primaryContainer
-              : FushiDesignTokens.of(context).surfaces.overlay,
-          borderRadius: FushiM3eShape.cardRadius,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(_kStyleTilePadding),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Icon(entry.icon, size: 22),
-                      const Spacer(),
-                      if (onTune != null)
-                        FushiIconButtonControl(
-                          key: ValueKey<String>(
-                            'music_visualizer_tune_${entry.mode.name}',
-                          ),
-                          tooltip: t.music_visualizer_tuning,
-                          onPressed: onTune,
-                          icon: const Icon(FushiIcons.settings, size: 18),
-                        ),
-                    ],
-                  ),
-                  // 卡片高度按实际列宽排版量出（lyricVisualizerStyleTileExtent）：
-                  // 标题与说明都不限行数，完整显示，贴底对齐。
-                  const SizedBox(height: _kStyleTileTitleGap),
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.bottomStart,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(entry.label(), style: text.titleMedium),
-                          if (entry.description != null)
-                            Text(entry.description!(), style: text.bodySmall),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+      builder: (BuildContext context, bool hovering) => FushiSkinSwitch(
+        material: (BuildContext context) => FushiPressScale(
+          child: Material(
+            key: ValueKey<String>('music_visualizer_style_${entry.mode.name}'),
+            color: selected
+                ? scheme.primaryContainer
+                : FushiDesignTokens.of(context).surfaces.overlay,
+            borderRadius: FushiM3eShape.cardRadius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.all(_kStyleTilePadding),
+                child: content,
               ),
             ),
           ),
+        ),
+        apple: (BuildContext context) => FushiCard(
+          key: ValueKey<String>('music_visualizer_style_${entry.mode.name}'),
+          selected: selected,
+          padding: const EdgeInsets.all(_kStyleTilePadding),
+          onTap: onTap,
+          child: content,
         ),
       ),
     );
@@ -1424,36 +1484,73 @@ class _ColorTuningRowState extends State<_ColorTuningRow> {
             children: <Widget>[
               for (int i = 0; i < swatches.length; i++)
                 FushiPressScale(
-                  child: Semantics(
-                    button: true,
-                    selected: swatches[i].toARGB32() == widget.value.toARGB32(),
-                    label: lyricVisualizerHexOf(swatches[i]),
-                    child: InkWell(
-                      key: ValueKey<String>(
-                        'music_visualizer_swatch_${widget.spec.key}_$i',
+                  child: FushiSkinSwitch(
+                    material: (BuildContext context) => Semantics(
+                      button: true,
+                      selected:
+                          swatches[i].toARGB32() == widget.value.toARGB32(),
+                      label: lyricVisualizerHexOf(swatches[i]),
+                      child: InkWell(
+                        key: ValueKey<String>(
+                          'music_visualizer_swatch_${widget.spec.key}_$i',
+                        ),
+                        customBorder: const CircleBorder(),
+                        onTap: () {
+                          _hex.text = lyricVisualizerHexOf(swatches[i]);
+                          _onHex(_hex.text);
+                        },
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Center(
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: swatches[i],
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  width:
+                                      swatches[i].toARGB32() ==
+                                          widget.value.toARGB32()
+                                      ? 3
+                                      : 1,
+                                  color: scheme.outline,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                      customBorder: const CircleBorder(),
-                      onTap: () {
-                        _hex.text = lyricVisualizerHexOf(swatches[i]);
-                        _onHex(_hex.text);
-                      },
-                      child: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Center(
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: swatches[i],
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                width:
+                    ),
+                    apple: (BuildContext context) => Semantics(
+                      label: lyricVisualizerHexOf(swatches[i]),
+                      child: FushiAppleRow(
+                        key: ValueKey<String>(
+                          'music_visualizer_swatch_${widget.spec.key}_$i',
+                        ),
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(48 / 2),
+                        ),
+                        selected:
+                            swatches[i].toARGB32() == widget.value.toARGB32(),
+                        selectedBackground: Colors.transparent,
+                        stateBackground: false,
+                        onTap: () {
+                          _hex.text = lyricVisualizerHexOf(swatches[i]);
+                          _onHex(_hex.text);
+                        },
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: Center(
+                            child: ExcludeSemantics(
+                              child: FushiColorSwatch(
+                                color: swatches[i],
+                                shape: FushiColorSwatchShape.dot,
+                                size: 30,
+                                selected:
                                     swatches[i].toARGB32() ==
-                                        widget.value.toARGB32()
-                                    ? 3
-                                    : 1,
-                                color: scheme.outline,
+                                    widget.value.toARGB32(),
                               ),
                             ),
                           ),
@@ -1697,7 +1794,7 @@ class _AssetPackTuningRowState extends State<_AssetPackTuningRow> {
                 'music_visualizer_asset_delete_${_nameOf(f)}',
               ),
               onPressed: _busy ? null : () => unawaited(_delete(f)),
-              icon: const Icon(FushiIcons.delete),
+              icon: const FushiSkinGlyph(FushiIcons.delete),
               label: Text(t.music_visualizer_assets_delete),
             ),
           ),
@@ -1747,26 +1844,35 @@ class _AssetPackTuningRowState extends State<_AssetPackTuningRow> {
     if (widget.spec.placement == null) return image;
     final String name = _nameOf(f);
     final bool selected = name == _editing;
+    final Widget framed = DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: FushiM3eShape.smallRadius,
+        border: selected
+            ? Border.all(color: Theme.of(context).colorScheme.primary, width: 2)
+            : null,
+      ),
+      child: image,
+    );
     return FushiPressScale(
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          key: ValueKey<String>('music_visualizer_asset_select_$name'),
-          borderRadius: FushiM3eShape.smallRadius,
-          onTap: () => setState(() => _editing = selected ? null : name),
-          child: DecoratedBox(
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              borderRadius: FushiM3eShape.smallRadius,
-              border: selected
-                  ? Border.all(
-                      color: Theme.of(context).colorScheme.primary,
-                      width: 2,
-                    )
-                  : null,
-            ),
-            child: image,
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey<String>('music_visualizer_asset_select_$name'),
+            borderRadius: FushiM3eShape.smallRadius,
+            onTap: () => setState(() => _editing = selected ? null : name),
+            child: framed,
           ),
+        ),
+        apple: (BuildContext context) => FushiAppleRow(
+          key: ValueKey<String>('music_visualizer_asset_select_$name'),
+          borderRadius: FushiAppleRadii.of(context).artworkRadius,
+          selected: selected,
+          selectedBackground: Colors.transparent,
+          stateBackground: false,
+          onTap: () => setState(() => _editing = selected ? null : name),
+          child: framed,
         ),
       ),
     );
@@ -1827,7 +1933,10 @@ class _AssetPackTuningRowState extends State<_AssetPackTuningRow> {
                             ),
                             tooltip: t.music_visualizer_assets_delete,
                             onPressed: () => unawaited(_delete(f)),
-                            icon: const Icon(FushiIcons.delete, size: 16),
+                            icon: const FushiSkinGlyph(
+                              FushiIcons.delete,
+                              size: 16,
+                            ),
                           ),
                         ),
                     ],
@@ -1850,7 +1959,7 @@ class _AssetPackTuningRowState extends State<_AssetPackTuningRow> {
                 'music_visualizer_asset_add_${widget.spec.key}',
               ),
               onPressed: _busy ? null : () => unawaited(_add()),
-              icon: const Icon(FushiIcons.addImage),
+              icon: const FushiSkinGlyph(FushiIcons.addImage),
               label: Text(t.music_visualizer_assets_add),
             ),
           ),

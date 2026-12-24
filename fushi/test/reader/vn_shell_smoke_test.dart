@@ -231,12 +231,12 @@ void main() {
     final String shell = readerEngineModeJs(ReaderViewMode.vn);
     // The image viewport vars are set (single source of truth ratio 0.95).
     expect(
-      shell.contains("setProperty('--fushi-image-max-width'"),
+      shell.contains('R.imageBox.set({'),
       isTrue,
-      reason: 'VN must set --fushi-image-max-width so images size to viewport',
+      reason: 'VN must set the image box so images size to viewport',
     );
     expect(
-      shell.contains("setProperty('--fushi-image-max-height'"),
+      shell.contains("['--fushi-image-max-height', box.h + 'px']"),
       isTrue,
       reason: 'VN must set --fushi-image-max-height so images size to viewport',
     );

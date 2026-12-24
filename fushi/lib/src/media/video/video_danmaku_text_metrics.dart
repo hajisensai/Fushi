@@ -60,8 +60,8 @@ TextStyle videoDanmakuTextStyle({
 /// 走到 1 的同一刻该条弹幕就会离开活动集，所以「文本宽」必须是真实渲染宽度，
 /// 否则文本右半截还留在画面内就被整条抹掉（观感=弹幕走到一半突然消失）。
 ///
-/// 每帧最多测几十条且文本高度重复，按 `(fontScale, text)` 缓存后热路径只是一次
-/// Map 查找；缓存超过 [maxEntries] 整体清空（活动窗口只有几十条，重建代价可忽略），
+/// 每条弹幕只在出生时问一次（[VideoDanmakuLaneBoard.placementFor] 记下结果），这里按
+/// `(fontScale, text)` 缓存是给重复文本与 seek 重排用的；超过 [maxEntries] 整体清空，
 /// 避免长片累积几万条文本把内存吃掉。
 class VideoDanmakuTextMetrics {
   VideoDanmakuTextMetrics({this.maxEntries = 512});

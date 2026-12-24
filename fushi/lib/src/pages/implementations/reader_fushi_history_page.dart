@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -103,7 +104,10 @@ import 'package:fushi/src/pages/implementations/tag_filter_bar.dart';
 import 'package:fushi/src/pages/implementations/library_view_options.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_grid_zoom.dart';
 import 'package:fushi/src/models/library_grid_columns.dart'
-    show LibraryGridDomain, libraryGridColumnChoices;
+    show
+        LibraryGridDomain,
+        kLibraryGridColumnsPrefKey,
+        libraryGridColumnChoices;
 import 'package:fushi/src/utils/components/fushi_header_search.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show
@@ -114,6 +118,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
 import 'package:fushi_core/fushi_core.dart';
 // 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart'
     show
@@ -237,6 +242,7 @@ import 'package:fushi/src/utils/components/section_deferred_build.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -380,9 +386,25 @@ class ReaderFushiHistoryPage extends HistoryReaderPage
       _ReaderFushiHistoryPageState();
 }
 
+/// 书架画的 AppModel 状态。书单、封面、合集、阅读状态各走自己的 provider / 表变更流。
+final AppModelScope _shelfScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => (
+    model.moduleVisibility,
+    prefs.showRemoteEntries,
+    prefs.getPref(kLibraryGridColumnsPrefKey),
+    prefs.shelfSortModeName,
+    prefs.shelfReadStatusFilterName,
+    prefs.libraryManualOrder('book'),
+    prefs.libraryManualOrder('manga'),
+  ),
+);
+
 class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     extends HistoryReaderPageState
     with LibraryReorderHost<BaseHistoryPage> {
+  @override
+  AppModelScope get appModelScope => _shelfScope;
+
   ReaderFushiHistoryPage get _pageWidget => widget as ReaderFushiHistoryPage;
   bool get _mangaOnly => _pageWidget.mangaOnly;
 
@@ -527,11 +549,19 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 排序交互重设计层次 A：当前排序方式（偏好 `shelf_sort_mode` 持久化，默认
   /// 最近阅读=历史序，现状零变化）。旧 `ShelfEntries.sortOrder` 手动权重已废弃；
   /// 「手动」的顺序存在偏好 `library_manual_order::book` / `::manga`。
+  ///
+  /// 两项都现读偏好、不在页面里另存一份：书架与漫画库是两个同时活着的页面、共用
+  /// 排序方式，另存的话在一边改了、或切了配置，另一边停在旧排序。
+  ShelfSortMode get _sortMode =>
+      ShelfSortMode.fromName(appModel.prefsRepo.shelfSortModeName);
   Future<void>? _shelfMapsFuture;
-  ShelfSortMode _sortMode = ShelfSortMode.recent;
 
   /// 「手动」排序的名次表（单元 tieKey → 下标），见 [compareShelfSortKeys]。
-  Map<String, int> _manualRanks = <String, int>{};
+  Map<String, int> get _manualRanks => _manualRanksPref.of(
+    appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
+  );
+  final DecodedPref<Map<String, int>> _manualRanksPref =
+      DecodedPref<Map<String, int>>(decodeShelfManualOrder);
 
   /// 排序模式（条目菜单「排序」进入，[LibraryReorderHost]）：主网格换成拖排网格，
   /// 触屏按住即拖，底部「完成」退出。
@@ -574,14 +604,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 搜索栏「阅读状态」下拉（null = 全部）。与搜索词不同，**持久化**到偏好
   /// `shelf_read_status_filter`：这是用户刻意选的视图（同排序方式、游戏库页游玩
-  /// 状态筛选），重启就丢等于每次打开都要重选（用户实报）。initState 读回。
-  ShelfReadStatus? _readStatusFilter;
+  /// 状态筛选），重启就丢等于每次打开都要重选（用户实报）。现读偏好，切配置当场跟上。
+  ShelfReadStatus? get _readStatusFilter => ShelfReadStatus.values
+      .asNameMap()[appModel.prefsRepo.shelfReadStatusFilterName];
 
   void _setReadStatusFilter(ShelfReadStatus? value) {
-    setState(() => _readStatusFilter = value);
     unawaited(
       appModel.prefsRepo.setShelfReadStatusFilterName(value?.name ?? ''),
     );
+    setState(() {});
   }
 
   /// 本地书（EPUB / 漫画 / SRT 有声书的配对 bookKey）的阅读状态，本页唯一的读完
@@ -794,8 +825,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   void _adoptManualSort() {
     if (_sortMode == ShelfSortMode.manual) return;
     _setManualOrder(_sortedUnitKeys);
-    setState(() => _sortMode = ShelfSortMode.manual);
-    unawaited(appModel.prefsRepo.setShelfSortModeName(_sortMode.name));
+    _writeSortMode(ShelfSortMode.manual);
   }
 
   /// 桌面常态网格的直拖重排（[LibraryDragReorderScope]）：任何排序下都可拖，拖一次
@@ -808,10 +838,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   void _endReorder() => setState(() => _reordering = false);
 
   void _setManualOrder(List<String> order) {
-    final String encoded = encodeShelfManualOrder(order);
-    _manualRanks = decodeShelfManualOrder(encoded);
     unawaited(
-      appModel.prefsRepo.setLibraryManualOrder(_manualOrderLibrary, encoded),
+      appModel.prefsRepo.setLibraryManualOrder(
+        _manualOrderLibrary,
+        encodeShelfManualOrder(order),
+      ),
     );
   }
 
@@ -898,6 +929,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // 重跑（本 State 存活、future 非 null）。这里显式监听刷新信号重载映射，使后台
     // 合集同步落库后书架立即成组（否则合集不渲染，直到重启 app）。
     listenTo(mediaType.tabRefreshNotifier, _reloadShelfMapsOnTabRefresh);
+    // 合集自设封面 / 远端书封面的文件缺失是后台探到的：探到后换成回退封面。
+    listenTo(LocalCoverPresence.instance, () => _rebuild(() {}));
     // BUG-1699：refreshTab 信号只覆盖「谁写库谁记得通知」登记过的路径（全量同步
     // 收尾的 refreshAfterSyncRun）；防抖轻量合集同步（runCollectionsOnly）与其它
     // 写入者没有登记，落库后书架照旧散卡。直接订阅合集两张表的数据层信号，任何
@@ -964,8 +997,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // 「initState 完成前依赖 InheritedWidget」断言。
     listenTo(appModelNoUpdate.prefsRepo, _onPrefsChangedForRemoteGate);
     _hiddenRemoteBooksAtLastLoad = _hiddenRemoteBooksSignature();
-    _readStatusFilter = ShelfReadStatus.values
-        .asNameMap()[appModelNoUpdate.prefsRepo.shelfReadStatusFilterName];
   }
 
   /// prefsRepo 变更回调：只关心「显示远端条目」门控是否翻转（BUG-1182）。其余偏好
@@ -1201,6 +1232,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       if (mounted) _rebuild(() => _completedBookKeys = keys);
       _bumpMemberInfoRevision();
     });
+    // 卡片标题按书键现查显示名。
+    ref.watch(displayTitleEditsProvider);
     final AsyncValue<List<MediaItem>> books = ref.watch(
       fushiBooksProvider(JapaneseLanguage.instance),
     );
@@ -1833,18 +1866,14 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 一次性预取书架排序/分组所需映射：合集字典、折叠归属、组内 sortIndex、
-  /// epub 导入时间，外加偏好里的排序方式。
+  /// epub 导入时间。
   Future<void> _loadShelfMaps() async {
-    _sortMode = ShelfSortMode.fromName(appModel.prefsRepo.shelfSortModeName);
-    _manualRanks = decodeShelfManualOrder(
-      appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
-    );
     // 书架 / 漫画库：本地分卷按系列自动收进合集（「志乃と恋」1–4 卷叠成一张卡）。
     // 每次导入 / 合集变化都会重载到这里，所以这一处覆盖全部导入入口；归组幂等，
-    // 已在合集里的卷与用户删过 / 移出过的不动。
-    final BookSeriesGroupSummary grouped = await BookSeriesGrouper(
+    // 已在合集里的卷与用户删过 / 移出过的不动，书架没变过就不重跑。
+    final BookSeriesGroupSummary grouped = await BookSeriesGrouping.of(
       appModel.database,
-    ).groupAll();
+    ).settle();
     // 归组器按卷号排完后，卷号判不出的卷（汉字卷号 / 上下卷 / 外传）交 AI 定位：
     // 只在指派了提供商、用户没手动排过时才发请求，后台跑、不阻塞书架加载。
     scheduleAutomaticCollectionAiOrder(
@@ -2045,8 +2074,13 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 用户切换排序方式：立即重排 + 偏好持久化（跨启动记住）。
   void _setSortMode(ShelfSortMode mode) {
     if (mode == _sortMode) return;
-    setState(() => _sortMode = mode);
+    _writeSortMode(mode);
+  }
+
+  void _writeSortMode(ShelfSortMode mode) {
+    // 写入调用返回时偏好缓存已是新值，下面的重建直接画新排序。
     unawaited(appModel.prefsRepo.setShelfSortModeName(mode.name));
+    setState(() {});
   }
 
   String _sortModeLabel(ShelfSortMode mode) => switch (mode) {
@@ -3704,13 +3738,13 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final Widget front;
     final MediaCollectionRow? collection = group.collection;
     final String? own = rootRegistry.tryResolveNullable(collection?.coverPath);
-    if (own != null && own.isNotEmpty && File(own).existsSync()) {
+    if (LocalCoverPresence.instance.mayExist(own)) {
       frontIndex = null;
       front = MediaNsfwCover(
         target: collection == null
             ? null
             : MediaNsfwTarget.collection(collection.id),
-        child: _buildFileCover(own, Icons.collections_bookmark_outlined),
+        child: _buildFileCover(own!, Icons.collections_bookmark_outlined),
       );
     } else {
       frontIndex = _collectionContinueIndex(group) ?? 0;
@@ -3876,7 +3910,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         appModel: appModel,
         item: item,
       ),
-      alignment: Alignment.topCenter,
       fit: _bookCardCoverFit,
     );
   }
@@ -3890,9 +3923,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     MediaCollectionRow collection,
   ) async {
     final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
-    if (own != null && own.isNotEmpty && File(own).existsSync()) {
-      return resizedFileImage(File(own));
-    }
+    if (presentCoverImage(own) case final ImageProvider image) return image;
     final List<MediaItem> books =
         ref.read(fushiBooksProvider(JapaneseLanguage.instance)).valueOrNull ??
         const <MediaItem>[];
@@ -3901,14 +3932,10 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         if (_parseBookKey(item.mediaIdentifier) case final String key)
           key: item,
     };
-    for (final MediaCollectionItemRow member
-        in await appModel.database.getCollectionItems(collection.id)) {
-      if (MediaKind.tryParse(member.mediaType) != MediaKind.epub) continue;
-      // v83：本地成员行 entryKey = uid，按 bookKey 反查（与
-      // [_deleteCollectionMembersMedia] 同一纪律；反查不上的按旧行 bookKey 认）。
-      final String bookKey =
-          await appModel.database.resolveEpubBookKeyByUid(member.entryKey) ??
-          member.entryKey;
+    // 成员键（uid / 旧行 bookKey）→ 本机 bookKey；不在本机库的成员 byKey 里也没有。
+    for (final String bookKey in await appModel.database.epubMemberBookKeys(
+      await appModel.database.getCollectionItems(collection.id),
+    )) {
       final MediaItem? item = byKey[bookKey];
       if (item == null || (item.imageUrl?.isEmpty ?? true)) continue;
       return mediaSource.getDisplayThumbnailFromMediaItem(
@@ -4042,6 +4069,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MediaCollectionGridDetailPage(
           database: appModel.database,
           collection: collection,
@@ -4201,20 +4229,24 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     bool completed,
   ) async {
     final FushiDatabase db = appModel.database;
+    List<String> keysOf(MediaKind kind) => <String>[
+      for (final MediaCollectionItemRow m in members)
+        if (MediaKind.tryParse(m.mediaType) == kind) m.entryKey,
+    ];
+    final Map<String, String> epubKeys = await db.resolveEpubBookKeysForMembers(
+      keysOf(MediaKind.epub),
+    );
+    final Map<String, SrtBookRow> srtBooks = await db.getSrtBooksByUids(
+      keysOf(MediaKind.srt),
+    );
     final Set<String> bookKeys = <String>{};
     for (final MediaCollectionItemRow m in members) {
       switch (MediaKind.tryParse(m.mediaType)) {
         case MediaKind.epub:
-          bookKeys.add(
-            await db.resolveEpubBookKeyByUid(m.entryKey) ?? m.entryKey,
-          );
+          bookKeys.add(epubKeys[m.entryKey] ?? m.entryKey);
         case MediaKind.srt:
-          final SrtBook? book = await SrtBookRepository(
-            db,
-          ).findByUid(m.entryKey);
-          if (book != null && book.bookKey.isNotEmpty) {
-            bookKeys.add(book.bookKey);
-          }
+          final String bookKey = srtBooks[m.entryKey]?.bookKey ?? '';
+          if (bookKey.isNotEmpty) bookKeys.add(bookKey);
         case MediaKind.video:
         case MediaKind.game:
         case null:
@@ -4272,15 +4304,18 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     required void Function() onBookDeleted,
     required void Function() onVideoDeleted,
   }) async {
+    final Map<String, String> bookKeys = await appModel.database
+        .resolveEpubBookKeysForMembers(<String>[
+          for (final MediaCollectionItemRow m in members)
+            if (MediaKind.tryParse(m.mediaType) == MediaKind.epub) m.entryKey,
+        ]);
     for (final MediaCollectionItemRow m in members) {
       switch (MediaKind.tryParse(m.mediaType)) {
         case MediaKind.epub:
           // v83：本地成员行 entryKey = uid，删本体前反查 bookKey；反查不上的是
           // 透传行（远端-only 书，本地无行可删）或残留 bookKey 旧值——沿用原值
           // 交给 deleteBook 按 bookKey 处理（本地无行时自然 no-op，不误删）。
-          final String epubBookKey =
-              await appModel.database.resolveEpubBookKeyByUid(m.entryKey) ??
-              m.entryKey;
+          final String epubBookKey = bookKeys[m.entryKey] ?? m.entryKey;
           final DeleteBookResult result = await ReaderFushiSource.instance
               .deleteBook(
                 db: appModel.database,
@@ -4649,7 +4684,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           appModel: appModel,
           item: item,
         ),
-        alignment: Alignment.topCenter,
         fit: _bookCardCoverFit,
       ),
       // 普通书 / 漫画副行只写阅读状态（不标类型）；有声书写「🎧 有声书 · 46%」，
@@ -4765,6 +4799,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       await Navigator.of(context).push(
         adaptivePageRoute<void>(
           context: context,
+          zoomFromCard: true,
           builder: (BuildContext context) =>
               MangaSeriesPage(target: _mangaSeriesTarget(bookKey, item)),
         ),
@@ -5207,6 +5242,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     await Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (BuildContext context) => BookDetailPage(
           snapshot: snapshot,
           loadDetail: loadDetail,
@@ -5349,10 +5385,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     Navigator.pop(context);
     final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
     if (row == null || !mounted) return;
-    final BookConvertVerdict verdict = BookFormatRebuild.resolveVerdict(
+    final BookConvertVerdict verdict = await BookFormatRebuild.resolveVerdict(
       row: row,
       target: target,
     );
+    if (!mounted) return;
     final BookConvertBlocker? blocker = verdict.blocker;
     if (blocker != null) {
       FushiToast.show(

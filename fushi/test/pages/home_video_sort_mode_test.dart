@@ -24,6 +24,7 @@ import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/video_progress_seed.dart';
 
 const StatCalendar _kCal = StatCalendar(
@@ -246,5 +247,37 @@ void main() {
       'Alpha 第10话',
       'Beta',
     ], reason: '开页读偏好：上次选的名称序直接生效');
+  });
+
+  testWidgets('页面开着时切配置：排序方式与手动序当场换成新配置的', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await seedThreeVideos();
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+    expect(cardOrder(tester, allTitles), allTitles, reason: '前提：最近观看');
+
+    await switchProfilePrefs(prefs, db, <String, Object>{
+      'video_sort_mode': 'title',
+    });
+    await tester.pumpAndSettle();
+    expect(cardOrder(tester, allTitles), <String>[
+      'Alpha 第9话',
+      'Alpha 第10话',
+      'Beta',
+    ]);
+
+    await switchProfilePrefs(prefs, db, <String, Object>{
+      'video_sort_mode': 'manual',
+      'library_manual_order::video': 'video/a10\nvideo/a9\nvideo/beta',
+    });
+    await tester.pumpAndSettle();
+    expect(cardOrder(tester, allTitles), <String>[
+      'Alpha 第10话',
+      'Alpha 第9话',
+      'Beta',
+    ]);
   });
 }

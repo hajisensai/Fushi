@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiTextInputDialog;
 import 'package:fushi/src/utils/misc/decimal_input.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show settingsGlassDetailHorizontalInset;
@@ -41,14 +42,14 @@ import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
+import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart'
-    show FushiApplePopUpButtonFace;
+    show FushiApplePopUpButtonFace, FushiValueSwitcher;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiIconButtonControl, FushiPlainButton, fushiClearGlassSettings;
+    show FushiIconButtonControl, FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
@@ -57,7 +58,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSwitch, FushiSegmentedButton;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassStepper;
+    show GlassBodyMode, GlassDivider, GlassStepper, LiquidGlassSettings;
 
 class SettingsSectionHeader extends StatelessWidget {
   const SettingsSectionHeader(this.text, {super.key, this.padding});
@@ -383,10 +384,15 @@ class AdaptiveSettingsSection extends StatefulWidget {
     this.summary,
     this.footer,
     this.titleTrailing,
+    this.bottomSpacing,
   });
 
   final String? title;
   final List<Widget> children;
+
+  /// 分组下方留的距离；null = 分组间距（设置页一组接一组）。对话框 / 表单自己排
+  /// 间距时给 0，免得末尾多出一段空白。
+  final double? bottomSpacing;
 
   /// 分组外标题行尾的动作（如「编辑」/「完成」），与标题同一行、按基线对齐；
   /// 只在标题画在组外（[SettingsSectionTitlePlacement.outside]）时出现。标题行高度
@@ -471,11 +477,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         expanded: expanded,
       );
     }
-    final List<Widget> rows = _withDividers(context, widget.children);
-    final Widget rowsColumn = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: rows,
-    );
+    final Widget rowsColumn = SettingsGroupRows(children: widget.children);
 
     final Widget group;
     if (collapsible) {
@@ -535,7 +537,9 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         : null;
     return Padding(
       // 玻璃：iOS inset grouped 分组之间的大间距（分组标题落在这段间距里）。
-      padding: EdgeInsets.only(bottom: apple?.groupSpacing ?? 12),
+      padding: EdgeInsets.only(
+        bottom: widget.bottomSpacing ?? apple?.groupSpacing ?? 12,
+      ),
       child: Column(
         // 有界高度下也按内容收高（BUG-3501；对话框内容区的滚动外壳给有界高度）。
         mainAxisSize: MainAxisSize.min,
@@ -720,7 +724,9 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
 
     final ThemeData theme = Theme.of(context);
     return Padding(
-      padding: EdgeInsets.only(bottom: tokens.spacing.card),
+      padding: EdgeInsets.only(
+        bottom: widget.bottomSpacing ?? tokens.spacing.card,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -742,37 +748,69 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
       ),
     );
   }
+}
+
+/// 分组卡里的行列：行间分隔线 + 每行的分组 / 表单行作用域，不画卡面。
+///
+/// [AdaptiveSettingsSection] 的卡里用它；已经自带容器面的块（导入对话框的色块）
+/// 直接用它，那块面就是分组卡，不再套一层卡。
+class SettingsGroupRows extends StatelessWidget {
+  const SettingsGroupRows({
+    required this.children,
+    super.key,
+    this.leadingDivider = false,
+  });
+
+  /// 表单资料版：[fields] 按 [SettingsGroupField.row] 排成行（见 [SettingsFieldGroup]）。
+  SettingsGroupRows.fields({
+    required List<Widget> fields,
+    super.key,
+    this.leadingDivider = false,
+  }) : children = <Widget>[
+         for (final Widget field in fields) SettingsGroupField.row(field),
+       ];
+
+  final List<Widget> children;
+
+  /// 第一行上方也画分隔线：接在同一张卡的标题行 / 前一段行下面时用。
+  final bool leadingDivider;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    // 说明文字等窄内容也从行首排起，不在卡里居中。
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: _withDividers(context, children),
+  );
 
   List<Widget> _withDividers(BuildContext context, List<Widget> rows) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Color dividerColor = Theme.of(context).colorScheme.outlineVariant;
     final List<Widget> result = <Widget>[];
-    // 分隔线是内容层（Fushi 设计也是 iOS separator）；表单行作用域是控件层
-    // （输入框的 iOS 表单形态只在 Apple 设计系统下有），仍按 [isGlassDesign]。
+    // 分隔线与表单行（无框输入行）都是内容层，Fushi 设计也用。
     final bool appleSeparators = usesAppleContentLayer(context);
-    final bool glassDesign = isGlassDesign(context);
     for (int i = 0; i < rows.length; i++) {
-      if (i > 0 && appleSeparators) {
+      final bool divided = i > 0 || leadingDivider;
+      if (divided && appleSeparators) {
         // 「玻璃」设计系统：iOS 27 inset grouped 的行分隔——物理 1px
         // separator，从上一行的文字起点开始缩进（有行首图标时从图标后开始），
         // 右端同样缩进行内边距（在 chevron 之前结束，左右对称）；最后一行之后
         // 没有分隔线。
         final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
         final double iconInset =
-            !metrics.form && _settingsRowHasIcon(rows[i - 1])
+            !metrics.form && i > 0 && _settingsRowHasIcon(rows[i - 1])
             ? metrics.iconTileSize + tokens.spacing.gap + 4
             : 0;
         result.add(
-          Container(
+          GlassDivider(
             height: fushiHairline(context),
-            margin: EdgeInsetsDirectional.only(
-              start: metrics.rowHorizontal + iconInset,
-              end: metrics.rowHorizontal,
-            ),
+            thickness: fushiHairline(context),
+            indent: metrics.rowHorizontal + iconInset,
+            endIndent: metrics.rowHorizontal,
             color: appleColorsOf(context).separator,
           ),
         );
-      } else if (i > 0) {
+      } else if (divided) {
         result.add(
           Divider(
             height: 1,
@@ -786,7 +824,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
       // 「玻璃」：每行挂分组行作用域；直接是输入框的行另挂表单行作用域
       // （iOS / macOS 表单行，见 [FushiAppleFormRowScope]）。
       result.add(
-        glassDesign ? FushiAppleFormRowScope.wrapRow(rows[i]) : rows[i],
+        appleSeparators ? FushiAppleFormRowScope.wrapRow(rows[i]) : rows[i],
       );
     }
     return result;
@@ -795,21 +833,17 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   static bool _settingsRowHasIcon(Widget row) => settingsRowHasLeadingIcon(row);
 }
 
-/// macOS 27 grouped form（[FushiAppleMetrics.form]）里设置行的水平内边距（10）；
-/// 不在 form 作用域 / 不是「玻璃」设计系统时 null（调用方用各自的默认）。
-double? settingsAppleFormRowInset(BuildContext context) {
-  if (!isGlassDesign(context)) return null;
-  final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-  return metrics.form ? metrics.rowHorizontal : null;
-}
-
 /// 设置行是否画行首图标：声明了 [showIcon] 且有 [icon]，且不在 macOS 27
 /// grouped form 里——系统设置的表单行不带行首图标，有的行带、有的行不带会让
 /// 文字起点参差（用户 2026-11-24 宽窗截图「界面语言」行）。
 bool settingsRowIconShown(BuildContext context, bool showIcon, IconData? icon) {
   if (!showIcon || icon == null) return false;
-  return settingsAppleFormRowInset(context) == null;
+  return !(isGlassDesign(context) && FushiAppleMetrics.of(context).form);
 }
+
+/// 标记接口：自带行内边距与行高的设置行。排进分组时原样当一行，不再加内边距
+/// （见 [SettingsGroupField.row]）。
+abstract interface class SettingsGroupRow {}
 
 /// 不改变行外观、只在设置行外面套一层的包装（schema 派发、搜索落点等）实现它，
 /// 让 [settingsRowHasLeadingIcon] 能看穿包装判断里面那一行有没有行首图标。
@@ -899,7 +933,7 @@ class SettingsTonalIconsScope extends InheritedWidget {
       tone != oldWidget.tone;
 }
 
-class AdaptiveSettingsRow extends StatelessWidget {
+class AdaptiveSettingsRow extends StatelessWidget implements SettingsGroupRow {
   const AdaptiveSettingsRow({
     required this.title,
     super.key,
@@ -1034,7 +1068,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     final Widget? field = trailing;
     if (field is FushiAppleFormRowField &&
         onTap == null &&
-        isGlassDesign(context) &&
+        usesAppleContentLayer(context) &&
         FushiAppleGroupedRowScope.of(context)) {
       return FushiAppleFormRowScope(
         label: title,
@@ -1082,7 +1116,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     final double textScale = MediaQuery.textScalerOf(context).scale(1);
     final double horizontalInset =
         horizontalPadding ??
-        settingsAppleFormRowInset(context) ??
+        settingsAppleRowInset(context) ??
         tokens.spacing.rowHorizontal;
     final double? declaredTrailingWidth = trailingWidth;
     final double stackThreshold = declaredTrailingWidth == null
@@ -1575,7 +1609,8 @@ class _SettingsRowFocusTargetState extends State<_SettingsRowFocusTarget> {
   }
 }
 
-class AdaptiveSettingsSwitchRow extends StatelessWidget {
+class AdaptiveSettingsSwitchRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSwitchRow({
     required this.title,
     required this.value,
@@ -1683,7 +1718,8 @@ Widget glassSettingsSwitch({
   );
 }
 
-class AdaptiveSettingsSwitchActionRow extends StatelessWidget {
+class AdaptiveSettingsSwitchActionRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSwitchActionRow({
     required this.title,
     required this.value,
@@ -1997,7 +2033,8 @@ double estimateSegmentedStripWidth({
       metrics.trackExtra;
 }
 
-class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
+class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSegmentedRow({
     required this.title,
     required this.segments,
@@ -2021,7 +2058,7 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _buildDesignSystemRow(context, apple: isGlassDesign(context));
+    return _buildDesignSystemRow(context, apple: usesAppleControls(context));
   }
 
   /// MD3（Android 16 设置）与「玻璃」（Apple 系统设置）共用的分段行：标题 +
@@ -2087,7 +2124,7 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
       textScaleFactor: textScale,
     );
     final double rowInset =
-        settingsAppleFormRowInset(context) ?? tokens.spacing.rowHorizontal;
+        settingsAppleRowInset(context) ?? tokens.spacing.rowHorizontal;
     final double iconExtra = settingsRowIconShown(context, showIcon, icon)
         ? 42.0
         : 0.0;
@@ -2405,7 +2442,7 @@ double appleSegmentedControlWidth(BuildContext context, List<String> labels) {
 
 /// 「Apple」设计系统设置行的分段控件：直接用全应用统一的 iOS 27 分段控件
 /// （[FushiSegmentedButton] 的 Apple 分支 = [FushiAppleSegmentedControl]，
-/// tertiarySystemFill 灰胶囊轨 + 更亮的灰 / 白色滑块，选中字不着强调色），这里只负责
+/// 库 [GlassSegmentedControl]，选中字不着强调色），这里只负责
 /// 「行右侧、随内容收宽」的摆放与焦点：整枚控件是一个停靠点
 /// （[_GamepadAdjustableValue]），左右键 / 手柄十字键逐段切换。
 class AppleSettingsSegmentedControl extends StatelessWidget {
@@ -2478,7 +2515,7 @@ class AppleSettingsSegmentedControl extends StatelessWidget {
 /// （原说明另起一行接在后面），点整行在行上弹出 MD3 菜单（[showFushiMenu]，
 /// 当前项打勾）。焦点：整行是一个停靠点，Enter / 手柄 A 打开菜单，菜单里方向键
 /// 选项、Enter 确认、Esc 取消。
-class SettingsChoiceMenuRow extends StatefulWidget {
+class SettingsChoiceMenuRow extends StatefulWidget implements SettingsGroupRow {
   const SettingsChoiceMenuRow({
     required this.title,
     required this.labels,
@@ -2663,11 +2700,9 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      // 锚在行下沿 4px（与改造前同位），换算交给菜单路由的 Overlay。
-      positionBuilder: fushiMenuAnchorPosition(
-        anchor,
-        rect: (Size size) => Rect.fromLTWH(0, size.height + 4, size.width, 0),
-      ),
+      // 锚就是按钮本身：按钮变形展开成菜单、占住原位（iOS 26 pull-down），打开
+      // 期间原按钮不再露出来。
+      positionBuilder: fushiMenuAnchorPosition(anchor),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.semanticLabel,
       constraints: BoxConstraints(
@@ -2711,6 +2746,7 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final bool desktop = metrics.desktop;
     final double k = metrics.scale;
+    final double height = desktop ? 22 * k : 34;
     final int? selected = widget.selectedIndex;
     final String value =
         selected != null && selected >= 0 && selected < widget.labels.length
@@ -2723,70 +2759,77 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
             selected < widget.icons!.length
         ? widget.icons![selected]
         : null;
-    final Color fg = desktop ? apple.label : apple.secondaryLabel;
-    final TextStyle style = metrics
-        .subtitleStyle(context)
-        .copyWith(fontSize: desktop ? 13 * k : 17, color: fg);
-    // macOS 27 pop-up button：共享外观 [FushiApplePopUpButtonFace]（灰填充、
-    // 高 22、右侧上下双箭头）；iOS 行尾仍是无 bezel 的「值 ⌃⌄」纯文字。
-    // 只有图标、没有文字的值（icons 给了而 label 为空）仍走下面的自绘外观。
-    final Widget face = desktop && !(valueIcon != null && value.isEmpty)
-        ? KeyedSubtree(
-            key: _anchorKey,
-            child: FushiApplePopUpButtonFace(
-              label: value,
-              height: 22 * k,
-              maxLabelWidth: GlassSettingsPopUpButton._labelMaxWidth(
-                desktop,
-                widget.maxLabelWidth,
-              ),
-            ),
+    final double maxLabelWidth = GlassSettingsPopUpButton._labelMaxWidth(
+      desktop,
+      widget.maxLabelWidth,
+    );
+    // 只有图标、没有文字的值（icons 给了而 label 为空）放图标。
+    final Widget? iconOnly = valueIcon != null && value.isEmpty
+        ? FushiIcon(valueIcon, size: desktop ? 14 * k : 17)
+        : null;
+    // 按钮底由 [FushiPlainButton]（库的 CupertinoButton）画；这里只排内容。
+    // iOS 行尾是无底的「值 ⌃⌄」纯文字。
+    final Widget face = desktop
+        ? FushiApplePopUpButtonFace(
+            label: iconOnly == null ? value : null,
+            labelWidget: iconOnly,
+            height: height,
+            maxLabelWidth: maxLabelWidth,
+            paintFill: false,
           )
-        : Container(
-            key: _anchorKey,
-            constraints: BoxConstraints(minHeight: desktop ? 22 * k : 34),
-            padding: EdgeInsets.only(
-              left: GlassSettingsPopUpButton._leadingPadding(desktop, k),
-              right: GlassSettingsPopUpButton._trailingPadding(desktop, k),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (valueIcon != null && value.isEmpty)
-                  FushiIcon(valueIcon, size: desktop ? 14 * k : 17, color: fg)
-                else
-                  ConstrainedBox(
-                    // 触屏行窄（≈ 360），当前值再收一截，给行标题留出位置。
-                    constraints: BoxConstraints(
-                      maxWidth: GlassSettingsPopUpButton._labelMaxWidth(
-                        desktop,
-                        widget.maxLabelWidth,
+        : ConstrainedBox(
+            constraints: BoxConstraints(minHeight: height),
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: GlassSettingsPopUpButton._leadingPadding(desktop, k),
+                right: GlassSettingsPopUpButton._trailingPadding(desktop, k),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (iconOnly != null)
+                    IconTheme.merge(
+                      data: IconThemeData(color: apple.secondaryLabel),
+                      child: iconOnly,
+                    )
+                  else
+                    ConstrainedBox(
+                      // 触屏行窄（≈ 360），当前值再收一截，给行标题留出位置。
+                      constraints: BoxConstraints(maxWidth: maxLabelWidth),
+                      child: FushiValueSwitcher(
+                        value: value,
+                        child: Text(
+                          value,
+                          style: metrics
+                              .subtitleStyle(context)
+                              .copyWith(
+                                fontSize: metrics.titleSize,
+                                color: apple.secondaryLabel,
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
-                    child: Text(
-                      value,
-                      style: style,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  SizedBox(
+                    width: GlassSettingsPopUpButton._chevronGap(desktop, k),
                   ),
-                SizedBox(
-                  width: GlassSettingsPopUpButton._chevronGap(desktop, k),
-                ),
-                FushiIcon(
-                  CupertinoIcons.chevron_up_chevron_down,
-                  size: GlassSettingsPopUpButton._chevronSize(desktop, k),
-                  color: desktop ? apple.secondaryLabel : apple.tertiaryLabel,
-                ),
-              ],
+                  FushiIcon(
+                    CupertinoIcons.chevron_up_chevron_down,
+                    size: GlassSettingsPopUpButton._chevronSize(desktop, k),
+                    color: apple.tertiaryLabel,
+                  ),
+                ],
+              ),
             ),
           );
     final bool hasFocusRoot = FushiFocusRoot.maybeControllerOf(context) != null;
     Widget button = FushiPlainButton(
       onPressed: _openMenu,
-      borderRadius: BorderRadius.circular(desktop ? 11 * k : 17),
+      borderRadius: FushiApplePopUpButtonFace.radiusOf(context, height),
+      fill: desktop ? FushiApplePopUpButtonFace.fillOf(context) : null,
       semanticLabel: widget.semanticLabel,
-      child: face,
+      child: KeyedSubtree(key: _anchorKey, child: face),
     );
     if (!hasFocusRoot) return button;
     return Actions(
@@ -2947,6 +2990,13 @@ class FushiSegmentedStrip<T extends Object> extends StatelessWidget {
                   )
                 : SizedBox(width: target, child: strip);
             return Align(alignment: alignment, child: sized);
+          }
+          // Apple 分支的库分段放不下时自己横向滚动（选中段自动滚入可视区），外面
+          // 再套一层滚动会与它抢横拖。
+          if (usesAppleControls(context)) {
+            return HorizontalDragScrollable(
+              child: SizedBox(width: available, child: strip),
+            );
           }
           // 装不下就横向滚动，且桌面端要能用鼠标左键拖着滚（默认 dragDevices 不含
           // mouse，否则只有滚轮能动）。段内只有点击目标、没有横拖手势，不存在竞技场
@@ -3140,7 +3190,8 @@ class AdaptiveSettingsPickerOption<T> {
   final String label;
 }
 
-class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
+class AdaptiveSettingsPickerRow<T> extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsPickerRow({
     required this.title,
     required this.options,
@@ -3174,7 +3225,7 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
     if (options.length > kSettingsPickerInlineLimit) {
       return _buildFullPageRow(context);
     }
-    if (isGlassDesign(context)) return _buildGlass(context);
+    if (usesAppleContentLayer(context)) return _buildGlass(context);
     // 紧凑档：下拉回到标题同一行右侧、去掉与标题重复的浮动标签（像其他设置行一样
     // 值靠右），不再「标题 + 说明 + 带同名标签的整行下拉」三层。
     final bool compact = SettingsCompactRowsScope.of(context);
@@ -3206,46 +3257,48 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
     ];
     final double segmentsWidth = appleSegmentedControlWidth(context, labels);
     void pick(int index) => onChanged(options[index].value);
+    Widget row({required bool useSegments}) => AdaptiveSettingsRow(
+      title: title,
+      subtitle: subtitle,
+      icon: icon,
+      showIcon: showIcon,
+      trailingWidth: useSegments ? segmentsWidth : null,
+      trailing: useSegments
+          ? AppleSettingsSegmentedControl(
+              semanticLabel: title,
+              labels: labels,
+              selectedIndex: _selectedIndex,
+              onChanged: pick,
+            )
+          : GlassSettingsPopUpButton(
+              semanticLabel: title,
+              labels: labels,
+              selectedIndex: _selectedIndex,
+              placeholder: placeholder,
+              onChanged: pick,
+            ),
+    );
+    // Fushi 设计一律「当前值 + 上下箭头」，不把少量选项摊成 Apple 分段。
+    if (!isGlassDesign(context)) return row(useSegments: false);
     return settingsRowIntrinsicSize(
       // 外层按行宽挑分段 / 弹出按钮，结果总是一行 [AdaptiveSettingsRow]：固有
       // 尺寸按同一份行估值回答，对话框的 IntrinsicWidth 不再问到 LayoutBuilder
       // （BUG-6355）。
       context,
       horizontalInset:
-          settingsAppleFormRowInset(context) ??
+          settingsAppleRowInset(context) ??
           FushiDesignTokens.of(context).spacing.rowHorizontal,
       iconExtra: settingsRowIconShown(context, showIcon, icon) ? 42.0 : 0.0,
       hasTrailing: true,
       trailingWidth: null,
       child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool useSegments = settingsChoiceUsesSegments(
+        builder: (BuildContext context, BoxConstraints constraints) => row(
+          useSegments: settingsChoiceUsesSegments(
             labels: labels,
             controlWidth: segmentsWidth,
             rowWidth: constraints.maxWidth,
-          );
-          return AdaptiveSettingsRow(
-            title: title,
-            subtitle: subtitle,
-            icon: icon,
-            showIcon: showIcon,
-            trailingWidth: useSegments ? segmentsWidth : null,
-            trailing: useSegments
-                ? AppleSettingsSegmentedControl(
-                    semanticLabel: title,
-                    labels: labels,
-                    selectedIndex: _selectedIndex,
-                    onChanged: pick,
-                  )
-                : GlassSettingsPopUpButton(
-                    semanticLabel: title,
-                    labels: labels,
-                    selectedIndex: _selectedIndex,
-                    placeholder: placeholder,
-                    onChanged: pick,
-                  ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -3634,16 +3687,108 @@ class SettingsFormField extends StatelessWidget
   }
 }
 
-/// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 下不加
-/// 内边距——直接作分组一行时由分组排成表单行（[FushiAppleFormRowScope]，无填充框、
-/// 行间分隔线）；M3E 按设置行内边距排。
+/// 已有自绘标题 / 按钮的卡片正文：成组的设置行（[SettingsGroupRows]、单独的设置行
+/// [SettingsGroupRow]）自带行内边距与分隔线，铺到卡片两边；其余内容（标题、说明、按钮、
+/// 提示条）按 [inset] 缩进到行文字的同一条基线。卡片自己因此不再给水平内边距——给了
+/// 就是行内边距叠两层。与设计系统无关（只排版，行由各自组件分派）。
+class SettingsCardBody extends StatelessWidget {
+  const SettingsCardBody({required this.children, super.key, this.inset = 16});
+
+  final List<Widget> children;
+
+  /// 非成组内容的左右缩进。
+  final double inset;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      for (final Widget child in children)
+        switch (child) {
+          SettingsGroupRows() ||
+          SettingsGroupRow() ||
+          SettingsCardBody() => child,
+          _ => Padding(
+            padding: EdgeInsets.symmetric(horizontal: inset),
+            child: child,
+          ),
+        },
+    ],
+  );
+}
+
+/// 一组表单资料（服务器地址 / 账号 / 密码这类要提交的资料）排成一张分组卡：每个
+/// 字段占一行、行间分隔线、没有各自的填充框。设置项走 schema，不走它。
+///
+/// [fields] 里输入框与带标签的下拉排成表单行，设置行（开关、选择）原样当一行，其余
+/// 件（提示、按钮）按行内边距排，见 [SettingsGroupField.row]。
+class SettingsFieldGroup extends StatelessWidget {
+  const SettingsFieldGroup({
+    required this.fields,
+    super.key,
+    this.title,
+    this.footnote,
+    this.bottomSpacing,
+  });
+
+  final List<Widget> fields;
+
+  /// 分组外标题。
+  final String? title;
+
+  /// 整组的说明，排在分组卡下方。
+  final String? footnote;
+
+  /// 见 [AdaptiveSettingsSection.bottomSpacing]。
+  final double? bottomSpacing;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? note = footnote;
+    return AdaptiveSettingsSection(
+      title: title,
+      bottomSpacing: bottomSpacing,
+      footer: note == null ? null : SettingsGroupFootnote(note),
+      children: <Widget>[
+        for (final Widget field in fields) SettingsGroupField.row(field),
+      ],
+    );
+  }
+}
+
+/// 分组卡下方的说明文字，左缘与行文字对齐。
+class SettingsGroupFootnote extends StatelessWidget {
+  const SettingsGroupFootnote(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: usesAppleContentLayer(context)
+            ? FushiAppleMetrics.of(context).rowHorizontal
+            : FushiDesignTokens.of(context).spacing.rowHorizontal,
+      ),
+      child: Text(text, style: settingsHintTextStyle(context)),
+    );
+  }
+}
+
+/// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 内容层
+/// （[usesAppleContentLayer]）下不加内边距——直接作分组一行时由分组排成表单行（[FushiAppleFormRowScope]，无填充框、
+/// 行间分隔线）；墨水屏按设置行内边距排。
 class SettingsGroupField extends StatelessWidget
     implements FushiAppleFormRowField {
   const SettingsGroupField({
     required this.field,
-    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    this.padding = _defaultPadding,
+    this.trailing,
     super.key,
   });
+
+  static const EdgeInsets _defaultPadding = EdgeInsets.fromLTRB(16, 8, 16, 8);
 
   /// 输入框（通常是 [FushiTextField]）。
   final Widget field;
@@ -3651,21 +3796,45 @@ class SettingsGroupField extends StatelessWidget
   /// M3E 下的行内边距。
   final EdgeInsets padding;
 
-  /// 分组里自成一行的任意子节点：文本输入组件（[FushiAppleFormRowField]）交给
-  /// [SettingsGroupField]（Apple 排成表单行）；其余组合行（带开关 / 删除钮）两套
-  /// 设计系统都按 [padding] 排在自己的一行里。分组只认**直接**子节点的类型，所以
-  /// 这里按子节点类型分派，页面不各写一遍。
-  static Widget row(Widget child, {required EdgeInsets padding}) =>
-      child is FushiAppleFormRowField
-      ? SettingsGroupField(padding: padding, field: child)
-      : Padding(padding: padding, child: child);
+  /// 与输入框同一行、排在输入框外的行尾按钮（粘贴 / 删除…）。放进输入框自己的
+  /// `suffixIcon` 会顶掉它的内建按钮（口令的显隐眼睛）时用；整行仍是一个表单行，
+  /// 输入框照样不画自己的填充框。
+  final Widget? trailing;
+
+  /// 分组里自成一行的任意子节点：文本输入 / 下拉组件（[FushiAppleFormRowField]）
+  /// 交给 [SettingsGroupField]（Apple 排成表单行）；自带行内边距的设置行
+  /// （[SettingsGroupRow]）原样；其余组合行（带删除钮、提示、按钮）两套设计系统都按
+  /// [padding] 排在自己的一行里。分组只认**直接**子节点的类型，所以这里按子节点
+  /// 类型分派，页面不各写一遍。
+  static Widget row(Widget child, {EdgeInsets padding = _defaultPadding}) =>
+      switch (child) {
+        SettingsGroupField() || SettingsGroupRow() => child,
+        FushiAppleFormRowField() => SettingsGroupField(
+          padding: padding,
+          field: child,
+        ),
+        _ => Padding(padding: padding, child: child),
+      };
 
   @override
-  Widget build(BuildContext context) =>
-      isGlassDesign(context) ? field : Padding(padding: padding, child: field);
+  Widget build(BuildContext context) {
+    final bool apple = usesAppleContentLayer(context);
+    final Widget? action = trailing;
+    final Widget content = action == null
+        ? field
+        : Row(
+            children: <Widget>[
+              Expanded(child: field),
+              action,
+              if (apple) const SizedBox(width: 8),
+            ],
+          );
+    return apple ? content : Padding(padding: padding, child: content);
+  }
 }
 
-class AdaptiveSettingsStepperRow extends StatelessWidget {
+class AdaptiveSettingsStepperRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsStepperRow({
     required this.title,
     required this.value,
@@ -3790,9 +3959,12 @@ class _StepperValueButton extends StatelessWidget {
 }
 
 class _StepperValueText extends StatelessWidget {
-  const _StepperValueText(this.label);
+  const _StepperValueText(this.label, {this.style});
 
   final String label;
+
+  /// null = 正文大号。
+  final TextStyle? style;
 
   @override
   Widget build(BuildContext context) => FittedBox(
@@ -3803,7 +3975,7 @@ class _StepperValueText extends StatelessWidget {
       textAlign: TextAlign.center,
       softWrap: false,
       maxLines: 1,
-      style: Theme.of(context).textTheme.bodyLarge,
+      style: style ?? Theme.of(context).textTheme.bodyLarge,
     ),
   );
 }
@@ -3972,15 +4144,43 @@ class _KeyboardStepper extends StatelessWidget {
     onChanged((value - step).clamp(min, max));
   }
 
-  Widget _valueSlot() {
+  Widget _valueSlot([TextStyle? style]) {
     final VoidCallback? edit = onEditValue;
     return SizedBox(
       width: kSettingsStepperValueWidth,
       child: edit == null
-          ? _StepperValueText(format(value))
+          ? _StepperValueText(format(value), style: style)
           : _StepperValueButton(label: format(value), onTap: edit),
     );
   }
+
+  /// macOS 27 宽窗的步进器高 22：库的 [GlassStepper] 按 iOS 尺寸（34 高、图标固定
+  /// 20）画，整体等比缩下来；触屏与桌面窄窗原样。
+  static Widget _fitStepper(BuildContext context, Widget stepper) {
+    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+    if (!metrics.desktop) return stepper;
+    return SizedBox(
+      height: 22 * metrics.scale,
+      child: FittedBox(child: stepper),
+    );
+  }
+
+  /// iOS `UIStepper` 是压在分组卡片上的一枚平灰胶囊（tertiaryFill），没有描边、
+  /// 高光与折射。
+  static LiquidGlassSettings _stepperFill(BuildContext context) =>
+      LiquidGlassSettings(
+        bodyMode: GlassBodyMode.clear,
+        glassColor: appleColorsOf(context).tertiaryFill,
+        blur: 0,
+        thickness: 0,
+        lightIntensity: 0,
+        ambientStrength: 0,
+        fresnelStrength: 0,
+        chromaticAberration: 0,
+        rimLight: 0,
+        rimShade: 0,
+        shadowElevation: 0,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -4011,17 +4211,17 @@ class _KeyboardStepper extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              _valueSlot(),
+              _valueSlot(
+                // 读数与行标题同号、次要灰（iOS 行尾读数）。
+                appleTextStyle(
+                  context,
+                  size: FushiAppleMetrics.of(context).titleSize,
+                  color: appleColorsOf(context).secondaryLabel,
+                ),
+              ),
               const SizedBox(width: 4),
-              if (FushiAppleMetrics.of(context).desktop)
-                // macOS 27 宽窗：紧凑的 −|＋ 灰填充分段小钮（高 22）。
-                _AppleCompactStepper(
-                  canDecrement: _canDecrement,
-                  canIncrement: _canIncrement,
-                  onDecrement: _decrement,
-                  onIncrement: _increment,
-                )
-              else
+              _fitStepper(
+                context,
                 GlassStepper(
                   value: value,
                   // 减不下一整档时把下限抬到当前值，让库自己把「−」置灰。
@@ -4033,10 +4233,10 @@ class _KeyboardStepper extends StatelessWidget {
                       kSettingsStepperValueWidth -
                       4,
                   quality: fushiGlassQuality(context),
-                  // 库默认 settings 带一层白色填充；步进器是控件层，取无色透明玻璃。
-                  settings: fushiClearGlassSettings(context),
+                  settings: _stepperFill(context),
                   onChanged: (double next) => onChanged(next.clamp(min, max)),
                 ),
+              ),
             ],
           ),
         ),
@@ -4085,93 +4285,6 @@ class _KeyboardStepper extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// macOS 27 系统设置宽窗的紧凑步进器：secondaryFill 灰填充、圆角 6、高 22 的
-/// 「− | ＋」两段小钮（各 26 宽，中间一条 separator 发丝线），到端点的一段
-/// 变 tertiaryLabel 并不响应。焦点 / 方向键 / 读屏由外层 [_KeyboardStepper] 的
-/// 单停靠点承担，这里只是指针命中面。
-class _AppleCompactStepper extends StatelessWidget {
-  const _AppleCompactStepper({
-    required this.canDecrement,
-    required this.canIncrement,
-    required this.onDecrement,
-    required this.onIncrement,
-  });
-
-  final bool canDecrement;
-  final bool canIncrement;
-  final VoidCallback onDecrement;
-  final VoidCallback onIncrement;
-
-  Widget _half(
-    FushiAppleColors apple, {
-    required double k,
-    required IconData icon,
-    required bool enabled,
-    required VoidCallback onTap,
-  }) {
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: enabled ? onTap : null,
-        child: FushiPressScale(
-          enabled: enabled,
-          child: SizedBox(
-            width: 30 * k,
-            height: 22 * k,
-            child: Center(
-              child: FushiIcon(
-                icon,
-                size: 12 * k,
-                color: enabled ? apple.label : apple.tertiaryLabel,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    // macOS 档放大系数（Windows / Linux 放大，Mac 1.0）。
-    final double k = fushiAppleMacScale(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: apple.secondaryFill,
-        // macOS 27 stepper：全胶囊（与 pop-up / 分段同形），半径 = 高 / 2。
-        borderRadius: BorderRadius.circular(22 * k / 2),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _half(
-            apple,
-            k: k,
-            icon: FushiIcons.remove,
-            enabled: canDecrement,
-            onTap: onDecrement,
-          ),
-          Container(
-            width: fushiHairline(context),
-            height: 12 * k,
-            color: apple.separator,
-          ),
-          _half(
-            apple,
-            k: k,
-            icon: FushiIcons.add,
-            enabled: canIncrement,
-            onTap: onIncrement,
-          ),
-        ],
       ),
     );
   }
@@ -4379,7 +4492,8 @@ Widget gamepadSeekableSlider({
   );
 }
 
-class AdaptiveSettingsSliderRow extends StatelessWidget {
+class AdaptiveSettingsSliderRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSliderRow({
     required this.title,
     required this.value,
@@ -4595,7 +4709,8 @@ class AdaptiveSettingsSliderRow extends StatelessWidget {
   }
 }
 
-class AdaptiveSettingsNavigationRow extends StatelessWidget {
+class AdaptiveSettingsNavigationRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsNavigationRow({
     required this.title,
     required this.onTap,

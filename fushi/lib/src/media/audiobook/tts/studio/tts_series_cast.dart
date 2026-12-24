@@ -25,7 +25,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 CastVoicingStore ttsVoicingStoreFor(AudioProductionHost appModel) =>
     CastVoicingStore(
       Directory(
-        AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+        EngineStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
       ),
     );
 

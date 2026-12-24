@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 use serde_json::{Map, Value, json};
 
+use crate::ordering::cmp_utf16;
 use crate::projection::{DAY_MS, Day};
 use crate::store::SrsCore;
 use crate::store::sync2::sql;
@@ -86,7 +87,7 @@ impl State {
 }
 
 /// 一张可见卡的原料（卡片缓存行）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Card {
     id: String,
     note: String,
@@ -111,7 +112,7 @@ struct Card {
 }
 
 /// 有效复习投影的一行。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Rev {
     /// 归属卡：< 可见卡数 = [Snapshot::cards] 的下标，其余是不可见的归属卡（[Snapshot::extra]）。
     card: usize,
@@ -126,6 +127,7 @@ struct Rev {
 }
 
 /// 一份原料（某 profile、某一版数据）。
+#[derive(Clone)]
 pub(crate) struct Snapshot {
     // 缓存命中判据（[SrsCore::stats_snapshot]，协议 3 的原料缓存）：换代后只在测试构建里编（G7-6），新代每条命令现读。
     #[cfg(test)]
@@ -167,6 +169,100 @@ fn opt_real(v: ValueRef<'_>) -> Option<f64> {
     }
 }
 
+/// 出处字典：建原料时去重用。
+#[derive(Default)]
+struct Sources {
+    list: Vec<(String, String)>,
+    at: HashMap<(String, String), usize>,
+}
+
+impl Sources {
+    fn of(list: Vec<(String, String)>) -> Sources {
+        let at = list.iter().cloned().zip(0..).collect();
+        Sources { list, at }
+    }
+
+    fn id(&mut self, kind: String, title: String) -> usize {
+        let next = self.list.len();
+        *self.at.entry((kind, title)).or_insert_with_key(|k| {
+            self.list.push(k.clone());
+            next
+        })
+    }
+}
+
+/// [Snapshot::apply] 的改动清单。ID 列表是给 `json_each` 的 JSON 数组（没有 = `[]`），编码由给查询的一方定。
+pub(crate) struct StatsChange {
+    /// 有增删改的卡。
+    pub(crate) card_ids: Vec<String>,
+    pub(crate) cards: String,
+    /// 有增删改的笔记：它们的卡都重读（创建时刻、出处、语言在笔记行上）。
+    pub(crate) notes: String,
+    /// 有增删改的统计行的发生时刻。
+    pub(crate) ats: Vec<i64>,
+}
+
+/// [Snapshot::apply] 的查询：`?1` = [owner]，`?2` = [StatsChange] 里对应的列表；列同 [Snapshot::load_with]。
+pub(crate) struct StatsPatch<'a> {
+    pub(crate) owner: i64,
+    pub(crate) cards_by_id: &'a str,
+    pub(crate) cards_by_note: &'a str,
+    pub(crate) reviews_at: &'a str,
+}
+
+impl Card {
+    /// [Snapshot::load_with] 第一条查询的一行。
+    fn read(r: &rusqlite::Row<'_>, sources: &mut Sources) -> Result<Card, String> {
+        let g = |i: usize| r.get_ref(i).map_err(sql);
+        let text = |i: usize| -> Result<String, String> { Ok(opt_text(g(i)?).unwrap_or_default()) };
+        let int = |i: usize| -> Result<i64, String> { Ok(opt_int(g(i)?).unwrap_or(0)) };
+        let src = match opt_text(g(17)?) {
+            None => None,
+            Some(k) => Some(sources.id(k, opt_text(g(18)?).unwrap_or_default())),
+        };
+        Ok(Card {
+            id: text(0)?,
+            note: text(1)?,
+            deck: text(2)?,
+            queue: text(3)?,
+            days: int(4)?,
+            suspended: int(5)? != 0,
+            buried_until: opt_int(g(6)?),
+            fushi: text(7)? == "fushi",
+            due_day: opt_int(g(8)?),
+            due_at: opt_int(g(9)?),
+            stab: opt_real(g(10)?),
+            diff: opt_real(g(11)?),
+            last: opt_int(g(12)?),
+            lapses: int(13)?,
+            reps: int(14)?,
+            added_at: int(15)?,
+            last_log: opt_text(g(16)?),
+            src,
+            language: text(19)?,
+        })
+    }
+}
+
+impl Rev {
+    /// [Snapshot::load_with] 第二条查询的一行（归属卡的下标由调用方给）。
+    fn read(r: &rusqlite::Row<'_>, card: usize) -> Result<Rev, String> {
+        Ok(Rev {
+            card,
+            at: r.get(1).map_err(sql)?,
+            off: r.get(2).map_err(sql)?,
+            rating: r
+                .get::<_, Option<i64>>(3)
+                .map_err(sql)?
+                .map(|x| x.clamp(0, 255) as u8),
+            kind: r.get::<_, i64>(4).map_err(sql)?.clamp(0, KINDS as i64 - 1) as u8,
+            dur: r.get(5).map_err(sql)?,
+            prev_due: r.get(6).map_err(sql)?,
+            maturity: r.get(7).map_err(sql)?,
+        })
+    }
+}
+
 impl Snapshot {
     /// 在一个只读快照里读原料：可见卡（`hidden = 0`，`added_at` = 笔记缓存的创建时刻，没有笔记缓存行时用卡片行上
     /// 记的）、出处字典、有效复习投影（按时刻升序）。
@@ -197,46 +293,10 @@ impl Snapshot {
         let mut stmt = c.prepare_cached(cards).map_err(sql)?;
         let mut it = stmt.query([owner]).map_err(sql)?;
         let mut cards = Vec::new();
-        let mut dict: HashMap<(String, String), usize> = HashMap::new();
-        let mut sources: Vec<(String, String)> = Vec::new();
+        let mut sources = Sources::default();
         let mut index: HashMap<String, usize> = HashMap::new();
         while let Some(r) = it.next().map_err(sql)? {
-            let g = |i: usize| r.get_ref(i).map_err(sql);
-            let text =
-                |i: usize| -> Result<String, String> { Ok(opt_text(g(i)?).unwrap_or_default()) };
-            let int = |i: usize| -> Result<i64, String> { Ok(opt_int(g(i)?).unwrap_or(0)) };
-            let src = match opt_text(g(17)?) {
-                None => None,
-                Some(k) => {
-                    let t = opt_text(g(18)?).unwrap_or_default();
-                    let next = sources.len();
-                    Some(*dict.entry((k.clone(), t.clone())).or_insert_with(|| {
-                        sources.push((k, t));
-                        next
-                    }))
-                }
-            };
-            let card = Card {
-                id: text(0)?,
-                note: text(1)?,
-                deck: text(2)?,
-                queue: text(3)?,
-                days: int(4)?,
-                suspended: int(5)? != 0,
-                buried_until: opt_int(g(6)?),
-                fushi: text(7)? == "fushi",
-                due_day: opt_int(g(8)?),
-                due_at: opt_int(g(9)?),
-                stab: opt_real(g(10)?),
-                diff: opt_real(g(11)?),
-                last: opt_int(g(12)?),
-                lapses: int(13)?,
-                reps: int(14)?,
-                added_at: int(15)?,
-                last_log: opt_text(g(16)?),
-                src,
-                language: text(19)?,
-            };
+            let card = Card::read(r, &mut sources)?;
             index.insert(card.id.clone(), cards.len());
             cards.push(card);
         }
@@ -252,19 +312,7 @@ impl Snapshot {
                 extra.push(id.clone());
                 next
             });
-            reviews.push(Rev {
-                card,
-                at: r.get(1).map_err(sql)?,
-                off: r.get(2).map_err(sql)?,
-                rating: r
-                    .get::<_, Option<i64>>(3)
-                    .map_err(sql)?
-                    .map(|x| x.clamp(0, 255) as u8),
-                kind: r.get::<_, i64>(4).map_err(sql)?.clamp(0, KINDS as i64 - 1) as u8,
-                dur: r.get(5).map_err(sql)?,
-                prev_due: r.get(6).map_err(sql)?,
-                maturity: r.get(7).map_err(sql)?,
-            });
+            reviews.push(Rev::read(r, card)?);
         }
         Ok(Snapshot {
             #[cfg(test)]
@@ -276,8 +324,242 @@ impl Snapshot {
             cards,
             extra,
             reviews,
-            sources,
+            sources: sources.list,
         })
+    }
+
+    /// 把 [change] 点名的卡与统计行按库里现在的样子换进来，结果与 [Snapshot::load_with] 整份重读逐项相同（性质测试
+    /// `gen4/cmd/resident_tests.rs`）。[q] 的查询列与 [Snapshot::load_with] 的两条一一对应；[order] = 卡行的顺序
+    /// （整份读 `ORDER BY` 的同一个：卡片上的浮点和按行序累加，差一个位置末位就不同）。
+    ///
+    /// 代价随改动的行数：一次作答只换一张卡、插一条统计行。增删了卡才把统计行里的卡下标重排一遍（一趟整数加减）。
+    pub(crate) fn apply(
+        &mut self,
+        c: &Connection,
+        q: &StatsPatch<'_>,
+        change: &StatsChange,
+        order: &dyn Fn(&str, &str) -> std::cmp::Ordering,
+    ) -> Result<(), String> {
+        let moved = self.apply_cards(c, q, change, order)?;
+        let landed = self.apply_reviews(c, q, change)?;
+        if moved || (landed && !self.extra.is_empty()) {
+            self.renumber_extra();
+        }
+        Ok(())
+    }
+
+    /// 可见卡：点名的卡与点名的笔记的卡重读。返回卡的下标变没变（有增删）。
+    fn apply_cards(
+        &mut self,
+        c: &Connection,
+        q: &StatsPatch<'_>,
+        change: &StatsChange,
+        order: &dyn Fn(&str, &str) -> std::cmp::Ordering,
+    ) -> Result<bool, String> {
+        let mut sources = Sources::of(std::mem::take(&mut self.sources));
+        let mut fresh: HashMap<String, Card> = HashMap::new();
+        for (text, ids) in [
+            (q.cards_by_id, &change.cards),
+            (q.cards_by_note, &change.notes),
+        ] {
+            if ids == "[]" {
+                continue;
+            }
+            let mut stmt = c.prepare_cached(text).map_err(sql)?;
+            let mut it = stmt.query(rusqlite::params![q.owner, ids]).map_err(sql)?;
+            while let Some(r) = it.next().map_err(sql)? {
+                let card = Card::read(r, &mut sources)?;
+                fresh.insert(card.id.clone(), card);
+            }
+        }
+        self.sources = sources.list;
+        let find = |cards: &[Card], id: &str| cards.binary_search_by(|x| order(&x.id, id));
+        // 点名了、可见卡里却读不到的：删了或藏起来了。
+        let mut gone: HashSet<usize> = HashSet::new();
+        for id in &change.card_ids {
+            if !fresh.contains_key(id) {
+                if let Ok(i) = find(&self.cards, id) {
+                    gone.insert(i);
+                }
+            }
+        }
+        let mut added: Vec<Card> = Vec::new();
+        for (id, card) in fresh {
+            match find(&self.cards, &id) {
+                Ok(i) => self.cards[i] = card,
+                Err(_) => added.push(card),
+            }
+        }
+        if gone.is_empty() && added.is_empty() {
+            return Ok(false);
+        }
+        added.sort_by(|a, b| order(&a.id, &b.id));
+        let total = self.cards.len() + added.len() - gone.len();
+        // 旧下标 → 新下标；不可见的归属卡接在可见卡后面，被去掉的可见卡与变成可见的归属卡换边。
+        let mut to: Vec<usize> = Vec::with_capacity(self.cards.len() + self.extra.len());
+        let mut cards: Vec<Card> = Vec::with_capacity(total);
+        let mut extra: Vec<String> = Vec::new();
+        let mut added = added.into_iter().peekable();
+        let mut placed: HashMap<String, usize> = HashMap::new();
+        for (i, card) in std::mem::take(&mut self.cards).into_iter().enumerate() {
+            while let Some(a) = added.next_if(|a| order(&a.id, &card.id).is_lt()) {
+                placed.insert(a.id.clone(), cards.len());
+                cards.push(a);
+            }
+            if gone.contains(&i) {
+                to.push(total + extra.len());
+                extra.push(card.id);
+            } else {
+                to.push(cards.len());
+                cards.push(card);
+            }
+        }
+        for a in added {
+            placed.insert(a.id.clone(), cards.len());
+            cards.push(a);
+        }
+        for id in std::mem::take(&mut self.extra) {
+            match placed.get(&id) {
+                Some(&i) => to.push(i),
+                None => {
+                    to.push(total + extra.len());
+                    extra.push(id);
+                }
+            }
+        }
+        for r in &mut self.reviews {
+            r.card = to[r.card];
+        }
+        self.cards = cards;
+        self.extra = extra;
+        Ok(true)
+    }
+
+    /// 点名的发生时刻上的统计行整组重读、换掉旧的。返回有没有真的变（作答时那张卡的统计行整张删了重写，绝大多数时刻上
+    /// 的行一字未变：不动它们）。
+    fn apply_reviews(
+        &mut self,
+        c: &Connection,
+        q: &StatsPatch<'_>,
+        change: &StatsChange,
+    ) -> Result<bool, String> {
+        if change.ats.is_empty() {
+            return Ok(false);
+        }
+        let list = Value::from(change.ats.clone()).to_string();
+        let mut stmt = c.prepare_cached(q.reviews_at).map_err(sql)?;
+        let mut it = stmt.query(rusqlite::params![q.owner, list]).map_err(sql)?;
+        // 时刻 → 那一刻的行（按日志 ID，同整份读）；卡先记 ID，下面换成下标。
+        let mut by: std::collections::BTreeMap<i64, Vec<(String, Rev)>> =
+            change.ats.iter().map(|at| (*at, Vec::new())).collect();
+        while let Some(r) = it.next().map_err(sql)? {
+            let id = super::ids::col(r, 0).map_err(sql)?;
+            let rev = Rev::read(r, 0)?;
+            by.entry(rev.at).or_default().push((id, rev));
+        }
+        let name = |s: &Snapshot, i: usize| -> String {
+            match s.cards.get(i) {
+                Some(c) => c.id.clone(),
+                None => s.extra[i - s.cards.len()].clone(),
+            }
+        };
+        let mut changed: std::collections::BTreeMap<i64, Vec<(String, Rev)>> =
+            std::collections::BTreeMap::new();
+        for (at, rows) in by {
+            let lo = self.reviews.partition_point(|r| r.at < at);
+            let hi = self.reviews.partition_point(|r| r.at <= at);
+            let old = &self.reviews[lo..hi];
+            let same = old.len() == rows.len()
+                && old
+                    .iter()
+                    .zip(&rows)
+                    .all(|(o, (id, n))| Rev { card: 0, ..*o } == *n && name(self, o.card) == *id);
+            if !same {
+                changed.insert(at, rows);
+            }
+        }
+        let Some((&first, _)) = changed.first_key_value() else {
+            return Ok(false);
+        };
+        let ids: HashSet<&str> = changed
+            .values()
+            .flatten()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        for (i, id) in self
+            .cards
+            .iter()
+            .map(|c| &c.id)
+            .chain(&self.extra)
+            .enumerate()
+        {
+            if ids.contains(id.as_str()) {
+                index.insert(id.clone(), i);
+            }
+        }
+        // 第一处变化之前的不动，之后的归并一遍。
+        let tail = self
+            .reviews
+            .split_off(self.reviews.partition_point(|r| r.at < first));
+        let mut tail = tail.into_iter().peekable();
+        for (at, rows) in changed {
+            while let Some(r) = tail.next_if(|r| r.at < at) {
+                self.reviews.push(r);
+            }
+            while tail.next_if(|r| r.at == at).is_some() {}
+            for (id, rev) in rows {
+                let next = self.cards.len() + self.extra.len();
+                let card = *index.entry(id).or_insert_with_key(|id| {
+                    self.extra.push(id.clone());
+                    next
+                });
+                self.reviews.push(Rev { card, ..rev });
+            }
+        }
+        self.reviews.extend(tail);
+        Ok(true)
+    }
+
+    /// 不可见的归属卡只留还有统计行指着的，按第一次出现的先后编号（同整份读）。
+    fn renumber_extra(&mut self) {
+        let n = self.cards.len();
+        let mut to: Vec<Option<usize>> = vec![None; self.extra.len()];
+        let mut kept: Vec<String> = Vec::new();
+        for r in &mut self.reviews {
+            if r.card >= n {
+                let old = r.card - n;
+                let i = *to[old].get_or_insert_with(|| {
+                    kept.push(std::mem::take(&mut self.extra[old]));
+                    kept.len() - 1
+                });
+                r.card = n + i;
+            }
+        }
+        self.extra = kept;
+    }
+
+    /// 测试：两份原料逐项相同（出处按内容比：增量那份的出处字典里可能留着已没有卡用的旧项）。
+    #[cfg(test)]
+    pub(crate) fn assert_same(&self, o: &Snapshot, tag: &str) {
+        assert_eq!(self.cards.len(), o.cards.len(), "{tag}: cards");
+        for (a, b) in self.cards.iter().zip(&o.cards) {
+            let src = |s: &Snapshot, c: &Card| c.src.map(|k| s.sources[k].clone());
+            assert_eq!(src(self, a), src(o, b), "{tag}: source of {}", a.id);
+            assert_eq!(
+                Card {
+                    src: None,
+                    ..a.clone()
+                },
+                Card {
+                    src: None,
+                    ..b.clone()
+                },
+                "{tag}"
+            );
+        }
+        assert_eq!(self.extra, o.extra, "{tag}: extra");
+        assert_eq!(self.reviews, o.reviews, "{tag}: reviews");
     }
 
     #[cfg(test)]
@@ -996,11 +1278,6 @@ fn dart_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
 }
 
-/// Dart `String.compareTo`：按 UTF-16 码元比较。
-fn dart_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}
-
 /// 制卡来源（按笔记计）：同种类同标题（标题去两侧空白）归一组，按笔记数倒序、种类、标题。带系列的出处按系列名计
 /// （「系列 → 集」的上一级，反馈 MCJLSBR5Wg）：系列名在缓存刷新时已写进笔记缓存行的 `source_title`（caches.rs
 /// `NoteInfo::of`，与出处分组键 `source_key` 同一个判据 store/browse.rs `source_series`），这里读到的标题就是它，
@@ -1036,8 +1313,8 @@ fn sources_json(s: &Snapshot, v: &View, series: &HashMap<String, String>) -> Val
         .collect();
     out.sort_by(|a, b| {
         b.2.cmp(&a.2)
-            .then_with(|| dart_cmp(&a.0, &b.0))
-            .then_with(|| dart_cmp(&a.1, &b.1))
+            .then_with(|| cmp_utf16(&a.0, &b.0))
+            .then_with(|| cmp_utf16(&a.1, &b.1))
     });
     Value::Array(out.into_iter().map(|(k, t, n)| json!([k, t, n])).collect())
 }

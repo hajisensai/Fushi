@@ -10,7 +10,9 @@ import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSlider;
@@ -554,6 +556,29 @@ class _GridTile extends StatelessWidget {
     final Color foreground = active
         ? cs.onSecondaryContainer
         : cs.onSurfaceVariant;
+    Widget face(Color fg) => ConstrainedBox(
+      constraints: const BoxConstraints(
+        minHeight: kVideoRemoteMinTapTarget + 24,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            FushiIcon(videoRemoteControlIcon(item, active: active), color: fg),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium?.copyWith(color: fg),
+            ),
+          ],
+        ),
+      ),
+    );
     final FushiMotionScheme motion = context.fushiMotion;
     return FushiTooltip(
       message: tooltip,
@@ -566,53 +591,46 @@ class _GridTile extends StatelessWidget {
             : null,
         label: tooltip,
         excludeSemantics: true,
-        child: FushiPressScale(
-          enabled: !disabled,
-          child: AnimatedContainer(
-            duration: motion.effectsDefault.duration,
-            curve: motion.effectsDefault.curve,
-            decoration: BoxDecoration(
-              color: disabled ? background.withValues(alpha: 0.38) : background,
-              borderRadius: FushiM3eShape.cardRadius,
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                key: ValueKey<String>(
-                  'video-remote-control-${item.storageValue}',
-                ),
+        child: FushiSkinSwitch(
+          // Apple：控制中心式实色方钮——开着强调色实底，平时系统灰底。
+          apple: (BuildContext context) {
+            final FushiAppleColors apple = appleColorsOf(context);
+            return FushiPlainButton(
+              key: ValueKey<String>(
+                'video-remote-control-${item.storageValue}',
+              ),
+              onPressed: onPressed,
+              borderRadius: FushiAppleRadii.of(context).popoverRadius,
+              fill: active && !disabled ? apple.accent : apple.secondaryFill,
+              child: face(
+                disabled
+                    ? apple.tertiaryLabel
+                    : active
+                    ? apple.onAccent
+                    : apple.label,
+              ),
+            );
+          },
+          material: (BuildContext context) => FushiPressScale(
+            enabled: !disabled,
+            child: AnimatedContainer(
+              duration: motion.effectsDefault.duration,
+              curve: motion.effectsDefault.curve,
+              decoration: BoxDecoration(
+                color: disabled
+                    ? background.withValues(alpha: 0.38)
+                    : background,
                 borderRadius: FushiM3eShape.cardRadius,
-                onTap: onPressed,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: kVideoRemoteMinTapTarget + 24,
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: ValueKey<String>(
+                    'video-remote-control-${item.storageValue}',
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 10,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: <Widget>[
-                        FushiIcon(
-                          videoRemoteControlIcon(item, active: active),
-                          color: foreground,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          label,
-                          maxLines: 2,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: foreground,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  borderRadius: FushiM3eShape.cardRadius,
+                  onTap: onPressed,
+                  child: face(foreground),
                 ),
               ),
             ),

@@ -248,7 +248,7 @@ class HomeGoalRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double? target = fraction;
-    final ({Color accent, Color track, Color center}) ring =
+    final ({Color accent, Color track, Color center, Color unset}) ring =
         _HomeWidgetsSkin.of(context).goalRing(context, tokens);
     final Color accent = ring.accent;
     final Color track = ring.track;
@@ -264,7 +264,7 @@ class HomeGoalRing extends StatelessWidget {
                 : null,
           ),
           child: Center(
-            child: FushiIcon(FushiIcons.flag, size: 22, color: accent),
+            child: FushiIcon(FushiIcons.flag, size: 22, color: ring.unset),
           ),
         ),
       );
@@ -1017,7 +1017,7 @@ class HomeWeekBars extends StatelessWidget {
   }
 
   /// Apple（Swift Charts BarMark / Health 周图口径）：两端圆头的柱、今天强调色
-  /// （或目标语言色）、其余同色浅一档；0 值留一个小圆点；高度够时下面是星期首字母（secondaryLabel）。柱从基线长起，时长取
+  /// （或目标语言色）、其余同色浅一档；0 值留一个小圆点（过去的日子用中性灰，不像有记录）；高度够时下面是星期首字母（secondaryLabel）。柱从基线长起，时长取
   /// [fushiMotionDuration]。
   Widget _buildApple(BuildContext context) {
     final FushiAppleColors a = appleColorsOf(context);
@@ -1069,10 +1069,13 @@ class HomeWeekBars extends StatelessWidget {
                       LayoutBuilder(
                         builder: (BuildContext _, BoxConstraints c) {
                           // 柱宽按 Swift Charts 类目轴比例：约半格宽、封顶、居中，
-                          // 宽格里也不成大方块。
+                          // 宽格里也不成大方块；柱区越高封顶越宽，高格里不成细线。
                           final double w = math.min(
                             c.maxWidth * _kAppleWeekBarBandShare,
-                            _kAppleWeekBarMaxWidth * m.scale,
+                            math.max(
+                              _kAppleWeekBarMaxWidth * m.scale,
+                              barArea * _kAppleWeekBarHeightShare,
+                            ),
                           );
                           final double r = w / 2;
                           // 没学习的那天留一个圆点，看得出是哪一天空着。
@@ -1087,7 +1090,9 @@ class HomeWeekBars extends StatelessWidget {
                               height: math.max(0, h),
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: i == values.length - 1 ? today : past,
+                                  color: i == values.length - 1
+                                      ? today
+                                      : (values[i] > 0 ? past : a.fill),
                                   borderRadius: BorderRadius.circular(
                                     math.min(r, h / 2),
                                   ),
@@ -1136,6 +1141,7 @@ class HomeWeekBars extends StatelessWidget {
                       for (int i = 0; i < axis.length; i++) ...<Widget>[
                         if (i > 0) SizedBox(width: gap),
                         Expanded(
+                          // 细柱旁一格只有十来像素宽，「W」比它宽：缩着放，不裁。
                           child: Center(
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -1167,6 +1173,9 @@ const double _kAppleWeekBarBandShare = 0.5;
 
 /// Apple 周柱最宽多少（逻辑像素，macOS 档再乘 [FushiAppleMetrics.scale]）。
 const double _kAppleWeekBarMaxWidth = 16;
+
+/// 高柱区的封顶柱宽 = 柱区高的这个比例。
+const double _kAppleWeekBarHeightShare = 0.16;
 
 /// 「最近添加」紧凑行（2026-10-10，横屏 / 宽屏侧栏）：小竖封面 + 标题 + 「类型 ·
 /// 相对时间」一行。侧栏宽度有限，列表比横滑封面行省地方，标题也能完整露出。
@@ -1428,7 +1437,7 @@ sealed class _HomeWidgetsSkin implements FushiSkinStyle {
       );
 
   /// 目标环：环色 / 底轨 / 环心文字色。
-  ({Color accent, Color track, Color center}) goalRing(
+  ({Color accent, Color track, Color center, Color unset}) goalRing(
     BuildContext context,
     FushiDesignTokens tokens,
   );
@@ -1452,13 +1461,14 @@ final class _HomeWidgetsMaterialSkin extends _HomeWidgetsSkin {
   const _HomeWidgetsMaterialSkin();
 
   @override
-  ({Color accent, Color track, Color center}) goalRing(
+  ({Color accent, Color track, Color center, Color unset}) goalRing(
     BuildContext context,
     FushiDesignTokens tokens,
   ) => (
     accent: tokens.surfaces.primary,
     track: fushiNeutralBlockColor(context),
     center: tokens.surfaces.onSurface,
+    unset: tokens.surfaces.primary,
   );
 
   @override
@@ -1491,12 +1501,18 @@ final class _HomeWidgetsAppleSkin extends _HomeWidgetsSkin {
   const _HomeWidgetsAppleSkin();
 
   @override
-  ({Color accent, Color track, Color center}) goalRing(
+  ({Color accent, Color track, Color center, Color unset}) goalRing(
     BuildContext context,
     FushiDesignTokens tokens,
   ) {
     final FushiAppleColors apple = appleColorsOf(context);
-    return (accent: apple.accent, track: apple.fill, center: apple.label);
+    return (
+      accent: apple.accent,
+      track: apple.fill,
+      center: apple.label,
+      // 没有目标就没有进度可强调，旗子用次要灰。
+      unset: apple.secondaryLabel,
+    );
   }
 
   @override

@@ -22,6 +22,8 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
   if (C.seamlessChapters !== true) return;
   if (window.__fushiSeamless) return;
   var HOST_TAG = K.seamlessChapterHostTag;
+  // 邻章的图片在宿主的 shadow root 里，尺寸上限经宿主继承进去。
+  window.__fushiReaderCore.imageBox.alsoFor(HOST_TAG);
   var HYSTERESIS = K.seamlessPromoteHysteresisPx;
   var TAP_SLOP = K.seamlessTapSlopPx;
   var ORDER = Array.isArray(C.seamlessChapterOrder) ? C.seamlessChapterOrder : [];
@@ -678,7 +680,6 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
   }
   function rebuildEngineIndex() {
     var r = reader();
-    r._textIndexCache = null;
     if (r.paginationMetrics !== undefined) r.paginationMetrics = null;
     r.buildNodeOffsets();
     if (window.__fushiLanes && typeof window.__fushiLanes.repaint === 'function') window.__fushiLanes.repaint();

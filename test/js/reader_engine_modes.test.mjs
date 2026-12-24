@@ -892,6 +892,7 @@ test("every K.<name> the engine references has a constant", () => {
 test("manifest lists every engine file exactly once and nothing else", () => {
   const manifest = readManifest();
   const listed = [
+    manifest.head,
     ...manifest.modules,
     ...Object.values(manifest.modes).flat(),
     manifest.entry,

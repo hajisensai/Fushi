@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show ApplyInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/cloud_remote_video_client.dart';
@@ -17,6 +17,7 @@ import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
+import '../../../packages/fushi_engine/test/support/query_counter.dart';
 import '../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -179,6 +180,73 @@ void main() {
       final File dest = File('${tmp.path}/pulled.mp4');
       await client.getRemoteVideo(uid, dest);
       expect(dest.readAsStringSync(), 'the-real-bytes');
+    });
+
+    test('标签与墓碑按整表各读一次（与视频数无关），上传期间改的标签也发布', () async {
+      final QueryCounter counter = QueryCounter();
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory().interceptWith(counter),
+      );
+      addTearDown(db.close);
+      final Directory tmp = Directory('${work.path}/tmp')..createSync();
+      for (final String name in <String>['A', 'B', 'C', 'D']) {
+        await _seedLocalVideo(db, tmp, uid: 'video/$name', title: name);
+      }
+      final int kept = await db.createTag('kept', 0);
+      final int dropped = await db.createTag('dropped', 0);
+      final int late = await db.createTag('late', 0);
+      await db.addTagToVideoBook('video/B', kept);
+      await db.addTagToVideoBook('video/C', dropped);
+      await db.removeTagFromVideoBook('video/C', dropped);
+      bool tagged = false;
+      final FakeAssetStore store = _TaggingStore(() async {
+        if (tagged) return;
+        tagged = true;
+        await db.addTagToVideoBook('video/A', late);
+      });
+
+      final SyncRunReport report = SyncRunReport();
+      await _orchestrator(
+        db,
+        FakeSyncBackend(store),
+        tmp,
+        syncVideoFiles: true,
+      ).syncVideoAssets(report);
+      expect(report.errors, isEmpty);
+      expect(report.videosExported, 4);
+
+      final Map<String, RemoteVideoManifestEntry> entries =
+          <String, RemoteVideoManifestEntry>{
+            for (final RemoteVideoManifestEntry e
+                in await CloudRemoteVideoClient(
+                  backend: store,
+                  backendType: SyncBackendType.webDav,
+                ).listRemoteVideoManifest())
+              e.uid: e,
+          };
+      for (final MapEntry<String, RemoteVideoManifestEntry> e
+          in entries.entries) {
+        expect(e.value.tagsAddedAt, await db.videoTagAddedAtByName(e.key));
+        expect(
+          e.value.tagTombstones,
+          await db.tagTombstonesByName(e.key, MediaKind.video),
+        );
+      }
+      expect(entries['video/A']!.tagsAddedAt.keys, <String>['late']);
+      expect(entries['video/B']!.tagsAddedAt.keys, <String>['kept']);
+      expect(entries['video/C']!.tagTombstones.keys, <String>['dropped']);
+      expect(entries['video/D']!.tagsAddedAt, isEmpty);
+
+      // 再跑一轮（不上传、没有别的写手）：四部视频，两张表各读一次。
+      counter.reset();
+      await _orchestrator(
+        db,
+        FakeSyncBackend(store),
+        tmp,
+        syncVideoFiles: true,
+      ).syncVideoAssets(report);
+      expect(counter.selectsMatching('"tag_assignments"'), 1);
+      expect(counter.selectsMatching('"book_tag_membership_tombstones"'), 1);
     });
 
     test(
@@ -606,4 +674,22 @@ void main() {
       );
     });
   });
+}
+
+/// 每次上传本体时回调一次：模拟「上传进行中用户改了标签」。
+class _TaggingStore extends FakeAssetStore {
+  _TaggingStore(this.onPut);
+
+  final Future<void> Function() onPut;
+
+  @override
+  Future<void> putAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    void Function(double progress)? onProgress,
+  }) async {
+    await onPut();
+    await super.putAsset(namespaceId, name, file, onProgress: onProgress);
+  }
 }

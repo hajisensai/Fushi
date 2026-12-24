@@ -63,7 +63,8 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets('MD3 large is a 56-tall fully rounded search bar', (
+  // Fushi 的输入框与 Apple 同一份 Cupertino 搜索框（用户 2026-12-22）。
+  testWidgets('Fushi large is the Cupertino search bar', (
     WidgetTester tester,
   ) async {
     await _pump(
@@ -71,66 +72,21 @@ void main() {
       apple: false,
       size: FushiSearchFieldSize.large,
       text: 'abc',
+      trailing: <Widget>[
+        const SizedBox(key: ValueKey<String>('action'), width: 40, height: 40),
+      ],
     );
     final Rect field = tester.getRect(
       find.byKey(const ValueKey<String>('field')),
     );
-    expect(field.height, kFushiSearchFieldLargeHeight);
-    expect(kFushiSearchFieldLargeHeight, 56);
-
-    final InputDecorator decorator = tester.widget(find.byType(InputDecorator));
-    final InputBorder enabled = decorator.decoration.enabledBorder!;
-    expect(enabled, isA<OutlineInputBorder>());
-    expect(
-      (enabled as OutlineInputBorder).borderRadius,
-      BorderRadius.circular(28),
-    );
-    expect(enabled.borderSide, BorderSide.none);
-    // SearchBar 聚焦不画主色描边（用状态层表达）。
-    expect(decorator.decoration.focusedBorder!.borderSide, BorderSide.none);
-    expect(decorator.decoration.filled, isTrue);
-
-    // 正文在 56 高的胶囊里竖直居中（±0.5px）。
+    expect(field.height, kFushiAppleSearchBarHeight);
+    expect(find.byType(InputDecorator), findsNothing);
     final Rect editable = tester.getRect(find.byType(EditableText));
     expect(
       (editable.center.dy - field.center.dy).abs(),
       lessThanOrEqualTo(0.5),
     );
-  });
-
-  testWidgets('MD3 large trailing actions get 48 touch targets', (
-    WidgetTester tester,
-  ) async {
-    await _pump(
-      tester,
-      apple: false,
-      size: FushiSearchFieldSize.large,
-      trailing: <Widget>[
-        SizedBox(
-          key: const ValueKey<String>('action'),
-          width: 40,
-          height: 40,
-          child: IconButton(onPressed: () {}, icon: const Icon(Icons.book)),
-        ),
-      ],
-    );
     expect(find.byKey(const ValueKey<String>('action')), findsOneWidget);
-    final Finder slot = find.ancestor(
-      of: find.byKey(const ValueKey<String>('action')),
-      matching: find.byWidgetPredicate(
-        (Widget w) =>
-            w is ConstrainedBox &&
-            w.constraints.minWidth == 48 &&
-            w.constraints.minHeight == 48,
-      ),
-    );
-    expect(slot, findsOneWidget);
-    expect(tester.getSize(slot).width, greaterThanOrEqualTo(48));
-    expect(tester.getSize(slot).height, greaterThanOrEqualTo(48));
-    expect(
-      tester.getRect(find.byKey(const ValueKey<String>('field'))).height,
-      56,
-    );
   });
 
   testWidgets('MD3 regular stays 40 tall', (WidgetTester tester) async {

@@ -61,12 +61,12 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   Future<List<RemoteBookInfo>> listBooks() async {
     // BUG-3441：分卷按系列归组以前只在书架页打开时跑——host 没开过书架（或是无头
     // 服务端）时清单里 3、4 卷的 collection 恒为 null，client 收不到归属、只能摆散卡，
-    // 合集详情页也不会有这两卷。出清单前先归一次（幂等、已归组时近零开销）。用同步
+    // 合集详情页也不会有这两卷。出清单前先归一次（幂等；书架没变过时不重跑）。用同步
     // 状态窄锁（与合集清单落库同表同锁）而非 _runExclusive：后者在 app 里罩着整个
     // 自动同步轮，清单请求会被卡到对端超时。归组失败不挡清单，照旧按已有归属出。
     try {
       await _runSyncStateExclusive(() async {
-        await BookSeriesGrouper(_db).groupAll();
+        await BookSeriesGrouping.of(_db).settle();
       });
     } catch (e, stack) {
       engineLog.log('LocalLibraryHostService.listBooks.groupSeries', e, stack);

@@ -1,6 +1,9 @@
 {
   "home_activity": "Activité",
   "home_activity_empty": "Aucune activité",
+  "home_ai_agent_example_cards": "Crée des cartes avec les phrases enregistrées aujourd'hui",
+  "home_ai_agent_example_next": "Choisis ma prochaine lecture dans ma bibliothèque",
+  "home_ai_agent_example_week": "Qu'ai-je étudié cette semaine ?",
   "home_continue": "Continuer",
   "home_continue_empty": "Rien à reprendre pour le moment",
   "home_continue_episode": "Ép. $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "Changer la taille",
   "home_widget_restore_default": "Rétablir par défaut",
   "home_widget_search_hint": "Rechercher des widgets",
+  "home_widget_size_auto": "Adapter à l'espace",
+  "home_widget_size_auto_active": "S'adapte à l'espace",
   "home_widget_size_range": "Ajustable $min – $max",
   "home_yesterday": "Hier"
 }

@@ -121,6 +121,45 @@ void main() {
     );
   });
 
+  testWidgets('frames without a birth or exit rebuild no widget', (
+    WidgetTester tester,
+  ) async {
+    positionMs = 1000;
+    await pumpOverlay(tester, <VideoDanmakuItem>[
+      for (int i = 0; i < 12; i++) _item(i * 50, 'comment $i'),
+    ]);
+    final double leftBefore = _left(tester, 'comment 3');
+
+    int rebuilds = 0;
+    debugOnRebuildDirtyWidget = (Element element, bool builtOnce) => rebuilds++;
+    try {
+      await advance(tester, 600);
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+
+    expect(_left(tester, 'comment 3'), lessThan(leftBefore - 10));
+    expect(rebuilds, 0, reason: '在场弹幕没变的帧只重放图层位置（修前每帧重建每条弹幕的定位与透明度组件）');
+  });
+
+  testWidgets('comments born and gone after the first frame still update', (
+    WidgetTester tester,
+  ) async {
+    // 逐帧只挪图层之后，「出生 / 退场」必须仍各触发一次子节点列表更新。
+    positionMs = 1000;
+    await pumpOverlay(tester, <VideoDanmakuItem>[
+      _item(0, 'early'),
+      _item(3000, 'late'),
+    ]);
+    expect(find.text('late'), findsNothing);
+    await advance(tester, 2400);
+    expect(find.text('early'), findsOneWidget);
+    expect(find.text('late'), findsOneWidget);
+    await advance(tester, 5200);
+    expect(find.text('early'), findsNothing);
+    expect(find.text('late'), findsOneWidget);
+  });
+
   testWidgets("head danmaku leaving does not reassign the survivors' text", (
     WidgetTester tester,
   ) async {

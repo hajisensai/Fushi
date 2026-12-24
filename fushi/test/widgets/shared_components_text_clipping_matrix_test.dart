@@ -1,5 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderEditable, RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -37,6 +37,7 @@ const String _kRussianLong = 'Восстановить настройки по �
 
 ThemeData _buildMatrixTheme({
   required bool apple,
+  bool eink = false,
   TargetPlatform platform = TargetPlatform.android,
   VisualDensity visualDensity = VisualDensity.standard,
   Locale? locale,
@@ -57,6 +58,7 @@ ThemeData _buildMatrixTheme({
     textTheme: FushiTypeScale.buildTextTheme(seed),
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
+    eink: eink,
   ).copyWith(platform: platform, visualDensity: visualDensity);
 }
 
@@ -64,6 +66,7 @@ Future<void> _pumpMatrix(
   WidgetTester tester, {
   required Widget child,
   required bool apple,
+  bool eink = false,
   Size surfaceSize = const Size(900, 700),
   TargetPlatform platform = TargetPlatform.android,
   VisualDensity visualDensity = VisualDensity.standard,
@@ -78,6 +81,7 @@ Future<void> _pumpMatrix(
     MaterialApp(
       theme: _buildMatrixTheme(
         apple: apple,
+        eink: eink,
         platform: platform,
         visualDensity: visualDensity,
         locale: locale,
@@ -484,10 +488,12 @@ void main() {
           },
         );
 
-        testWidgets(
-          '${apple ? 'Apple' : 'MD3'} FushiCompactSearchRow at ${scale}x: '
-          'grows cleanly',
-          (WidgetTester tester) async {
+        // 默认外观与 Apple 共用搜索胶囊，M3E 填充行只剩墨水屏（2026-12-24 拍板）。
+        for (final bool eink in <bool>[false, if (!apple) true]) {
+          testWidgets('${apple ? 'Apple' : (eink ? 'M3E e-ink' : 'Fushi')} '
+              'FushiCompactSearchRow at ${scale}x: grows cleanly', (
+            WidgetTester tester,
+          ) async {
             final TextEditingController controller = TextEditingController(
               text: _kCjkSample,
             );
@@ -498,6 +504,7 @@ void main() {
             await _pumpMatrix(
               tester,
               apple: apple,
+              eink: eink,
               textScale: scale,
               child: SizedBox(
                 width: 360,
@@ -515,44 +522,77 @@ void main() {
             final Rect rowRect = tester.getRect(
               find.byType(FushiCompactSearchRow),
             );
-            if (!apple && scale >= 2.0) {
+            if (eink && scale >= 2.0) {
               expect(rowRect.height, greaterThan(44));
             }
-          },
-        );
+            // 正文整行都在搜索框里：不靠压行高、不被上下裁掉。
+            final RenderEditable editable = tester
+                .state<EditableTextState>(find.byType(EditableText))
+                .renderEditable;
+            final Rect text =
+                editable.localToGlobal(Offset.zero) & editable.size;
+            expect(
+              text.height,
+              greaterThanOrEqualTo(editable.preferredLineHeight - 0.5),
+            );
+            expect(text.top, greaterThanOrEqualTo(rowRect.top));
+            expect(text.bottom, lessThanOrEqualTo(rowRect.bottom));
+          });
+        }
       }
     }
   });
 
-  testWidgets('A4: dense labelled filled field keeps M3 insets on both sides '
-      'under compact density', (WidgetTester tester) async {
-    final TextEditingController controller = TextEditingController(
-      text: 'gypjqy $_kVietnameseSample',
-    );
-    addTearDown(controller.dispose);
-    await _pumpMatrix(
-      tester,
-      apple: false,
-      platform: TargetPlatform.windows,
-      visualDensity: VisualDensity.compact,
-      child: SizedBox(
-        width: 340,
-        child: FushiTextFormFieldControl(
-          controller: controller,
-          decoration: const InputDecoration(
-            isDense: true,
-            labelText: 'Jimaku API 密钥',
+  // M3 填充框已不在产品里出现（2026-12-24 拍板：默认外观用自绘实色件，墨水屏是描边框），
+  // 标题与正文的上下留白分别按这两种画法钉。
+  for (final bool eink in <bool>[false, true]) {
+    testWidgets('A4: dense labelled ${eink ? 'e-ink' : 'Fushi'} field keeps '
+        'label and text clear of its edges under compact density', (
+      WidgetTester tester,
+    ) async {
+      final TextEditingController controller = TextEditingController(
+        text: 'gypjqy $_kVietnameseSample',
+      );
+      addTearDown(controller.dispose);
+      await _pumpMatrix(
+        tester,
+        apple: false,
+        eink: eink,
+        platform: TargetPlatform.windows,
+        visualDensity: VisualDensity.compact,
+        child: SizedBox(
+          width: 340,
+          child: FushiTextFormFieldControl(
+            controller: controller,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: 'Jimaku API 密钥',
+            ),
           ),
         ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    final Rect fill = tester.getRect(find.byType(InputDecorator).first);
-    final Rect label = tester.getRect(find.text('Jimaku API 密钥').first);
-    final Rect text = tester.getRect(find.byType(EditableText));
-    expect(label.top - fill.top, greaterThanOrEqualTo(3.95));
-    expect(fill.bottom - text.bottom, greaterThanOrEqualTo(3.95));
-  });
+      );
+      expect(tester.takeException(), isNull);
+      final Rect box = tester.getRect(
+        eink
+            ? find.byType(InputDecorator).first
+            : find.byType(CupertinoTextField),
+      );
+      final Rect label = tester.getRect(find.text('Jimaku API 密钥').first);
+      final Rect text = tester.getRect(find.byType(EditableText));
+      // M3 紧凑密度上下各留 4；实色框在桌面是 macOS 字段的 22 高，各留 3 点多。
+      final double inset = eink ? 3.95 : 3;
+      expect(text.top - box.top, greaterThanOrEqualTo(inset));
+      expect(box.bottom - text.bottom, greaterThanOrEqualTo(inset));
+      expect(label.bottom, lessThanOrEqualTo(text.top), reason: '标题不压正文');
+      if (!eink) {
+        final Rect whole = tester.getRect(
+          find.byType(FushiTextFormFieldControl),
+        );
+        expect(label.top, greaterThanOrEqualTo(whole.top));
+        expect(label.bottom, lessThanOrEqualTo(box.top), reason: '标题在框外上方');
+      }
+    });
+  }
 
   group('A2: GamepadMenuDropdown(inline: true) at 1.5x / 2.0x', () {
     for (final ({String name, bool apple, TargetPlatform platform}) mode

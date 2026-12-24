@@ -136,6 +136,10 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
     'videoRemoteCoverCache',
     note: '视频遥控封面磁盘缓存的命名空间：键变了只是重新下载封面。',
   ),
+  HostKeyedState.transient(
+    'videoMetadataPull',
+    note: '刮削元数据的拉取基线与账（VideoMetadataPullLedger）：键变了就当换了 host，重新全量拉一次。',
+  ),
 ];
 
 /// 复习库的持有者随数据库会话更换；不同入口临时构造的 SyncRepository 用同一个写口。
@@ -578,13 +582,17 @@ Future<void> moveSyncBaselineRows(
   String target,
 ) async {
   final Map<String, int> legacy = await db.getSyncBaselinesForDimension(source);
-  for (final MapEntry<String, int> row in legacy.entries) {
-    final int? existing = await db.getSyncBaseline(row.key, target);
-    if (existing == null) {
-      await db.setSyncBaseline(row.key, target, row.value);
-    } else if (existing != row.value) {
-      await db.deleteSyncBaseline(row.key, target);
-    }
-    await db.deleteSyncBaseline(row.key, source);
-  }
+  if (legacy.isEmpty) return;
+  final Map<String, int> existing = await db.getSyncBaselinesForDimension(
+    target,
+  );
+  await db.setSyncBaselines(target, <String, int>{
+    for (final MapEntry<String, int> row in legacy.entries)
+      if (!existing.containsKey(row.key)) row.key: row.value,
+  });
+  await db.deleteSyncBaselines(target, <String>[
+    for (final MapEntry<String, int> row in legacy.entries)
+      if (existing[row.key] case final int kept when kept != row.value) row.key,
+  ]);
+  await db.deleteSyncBaselines(source, legacy.keys);
 }

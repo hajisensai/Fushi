@@ -64,6 +64,14 @@ Map<String, String> buildVideoSeriesTitles({
   return out;
 }
 
+/// 推导用到的视频行字段（[applyVideoFolderCollectionPolicy] 与下面的推导）：身份、所属
+/// 来源、分组方式、文件路径。播放断点不在内——边看边制卡时不该每条命令重建一遍索引。
+bool _seriesInputsDiffer(VideoBookRow? before, VideoBookRow? after) =>
+    before?.bookUid != after?.bookUid ||
+    before?.sourceId != after?.sourceId ||
+    before?.videoGroupingMode != after?.videoGroupingMode ||
+    before?.videoPath != after?.videoPath;
+
 /// [SrsSeriesIndexSource] 的视频库实现：读库与推导在一次性后台 isolate 里，相关的表没写过就给回上次那份。
 class VideoSeriesIndexSource implements SrsSeriesIndexSource {
   VideoSeriesIndexSource(this._database);
@@ -73,9 +81,11 @@ class VideoSeriesIndexSource implements SrsSeriesIndexSource {
   FushiDatabase? _watched;
   StreamSubscription<void>? _updates;
 
-  /// 视频行以外的相关表每写一次 +1；视频行走书库行读缓存的版本号。
+  /// 视频行以外的相关表每写一次 +1；视频行拿建索引时的那份书库行快照比
+  /// （[_seriesInputsDiffer]）。
   int _writes = 0;
-  ({int writes, int books, Future<SrsSeriesIndex> index})? _held;
+  ({int writes, VideoLibrarySnapshot books, Future<SrsSeriesIndex> index})?
+  _held;
 
   @override
   Future<SrsSeriesIndex> current() async {
@@ -100,11 +110,20 @@ class VideoSeriesIndexSource implements SrsSeriesIndexSource {
           )
           .listen((_) => _writes++);
     }
-    final int books = (await VideoLibraryProjection.of(db).current()).revision;
+    final VideoLibrarySnapshot books = await VideoLibraryProjection.of(
+      db,
+    ).current();
     // 对齐视频行期间换了库：按新库重来。
     if (!identical(db, _watched)) return current();
-    final ({int writes, int books, Future<SrsSeriesIndex> index})? held = _held;
-    if (held != null && held.writes == _writes && held.books == books) {
+    final ({
+      int writes,
+      VideoLibrarySnapshot books,
+      Future<SrsSeriesIndex> index,
+    })?
+    held = _held;
+    if (held != null &&
+        held.writes == _writes &&
+        !books.differsFrom(held.books, _seriesInputsDiffer)) {
       return held.index;
     }
     final Future<SrsSeriesIndex> index = _load(db);

@@ -130,19 +130,19 @@ void main() {
     },
   );
 
-  group('source guard — AnkiConnect _storeDictionaryMedia returns bare ref', () {
+  group('source guard — AnkiConnect _collectDictionaryMedia returns bare ref', () {
     test('routes through ankiInlineMediaReference, never returns a raw tag', () {
       final String src = File(
         '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      // 锚定方法定义（而非调用点 `_storeDictionaryMedia(service, media)`）。
+      // 锚定方法定义（而非调用点 `_collectDictionaryMedia(media, files)`）。
       // BUG-1265：返回类型是 `Future<String?>`——null = 这条词典媒体嵌不进去，
       // 只降级它一条，与 AnkiDroid/AnkiMobile 及 buildDictionaryMediaTags 同契约。
-      final int start = src.indexOf('Future<String?> _storeDictionaryMedia(');
+      final int start = src.indexOf('Future<String?> _collectDictionaryMedia(');
       expect(
         start,
         greaterThan(0),
-        reason: '_storeDictionaryMedia 必须返回 Future<String?>（BUG-1265 降级契约）',
+        reason: '_collectDictionaryMedia 必须返回 Future<String?>（BUG-1265 降级契约）',
       );
       // This is the final method in the repository class. Match its closing
       // brace plus the class brace so an inner guard block cannot truncate the
@@ -155,7 +155,7 @@ void main() {
       expect(body, isNot(contains("return '<img")));
       expect(body, isNot(contains("return '[sound:")));
       // BUG-1265：缓存缺失只能 return null 降级这一条，绝不能抛异常拖垮整次制卡
-      // （封面/句子音频的「缺媒体就别建卡」策略在 _storeLocalMedia，两者不是一回事）。
+      // （封面/句子音频的「缺媒体就别建卡」策略在 _prepareLocalMedia，两者不是一回事）。
       expect(
         body,
         isNot(contains('throw ')),

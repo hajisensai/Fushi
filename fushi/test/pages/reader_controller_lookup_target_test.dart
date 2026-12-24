@@ -19,6 +19,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// Reader adapter of the unified controller lookup mode
 /// (docs/specs/2026-11-22-gamepad-lookup-unification-design.md): the query cap
@@ -192,7 +193,7 @@ void main() {
       );
       // Both carets select through the shared stamping helper.
       for (final String source in <String>[
-        ReaderCaretScripts.source(),
+        readerEngineFile('caret'),
         ReaderLyricsCaretScripts.source(),
       ]) {
         expect(source, contains('lookup: function(token)'));

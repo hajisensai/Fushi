@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/fushi_reader_palette.dart';
+import 'package:material_color_utilities/material_color_utilities.dart'
+    show Hct;
 import 'package:material_ui/material_ui.dart';
 
 /// 反馈 lIWk_4rGA4：粉色系「跟随主题」浅色下，查词选区高亮和纸色几乎分不开。
@@ -61,4 +63,20 @@ void main() {
       }
     });
   }
+
+  test('the toolbar keeps the tint of the panels it sits next to', () {
+    final ColorScheme scheme = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF1565C0),
+      dynamicSchemeVariant: DynamicSchemeVariant.vibrant,
+    );
+    final Hct panel = Hct.fromInt(scheme.surfaceContainer.toARGB32());
+    final Hct bar = Hct.fromInt(
+      fushiReaderPaletteFor(
+        scheme,
+        Brightness.light,
+      ).chromeContainer.toARGB32(),
+    );
+    expect(bar.chroma, closeTo(panel.chroma, 1.5));
+    expect(bar.chroma, greaterThan(6));
+  });
 }

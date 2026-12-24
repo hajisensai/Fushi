@@ -5,6 +5,9 @@
 // 详细说明与超分档位在设置面板「画质增强」页签。
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -81,6 +84,37 @@ class WebVideoModeChip extends StatelessWidget {
       context,
       FushiMotion.short,
     );
+    final Widget content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: 36 * scale),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 12 * scale),
+        child: AnimatedSwitcher(
+          duration: switchDuration,
+          child: Row(
+            key: ValueKey<WebVideoHosting>(hosting),
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIcon(
+                webVideoModeIcon(hosting),
+                size: 18 * scale,
+                color: foreground,
+              ),
+              SizedBox(width: 6 * scale),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: labelStyle.copyWith(
+                  color: foreground,
+                  fontSize: (labelStyle.fontSize ?? 14) * scale,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
     return FushiTooltip(
       message: tooltip,
       child: Semantics(
@@ -88,47 +122,28 @@ class WebVideoModeChip extends StatelessWidget {
         label: label,
         hint: tooltip,
         excludeSemantics: true,
-        child: FushiPressScale(
-          enabled: onPressed != null,
-          child: Material(
-            color: background,
-            shape: const StadiumBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              customBorder: const StadiumBorder(),
-              canRequestFocus: false,
-              onTap: onPressed,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: 36 * scale),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12 * scale),
-                  child: AnimatedSwitcher(
-                    duration: switchDuration,
-                    child: Row(
-                      key: ValueKey<WebVideoHosting>(hosting),
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        FushiIcon(
-                          webVideoModeIcon(hosting),
-                          size: 18 * scale,
-                          color: foreground,
-                        ),
-                        SizedBox(width: 6 * scale),
-                        Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: labelStyle.copyWith(
-                            color: foreground,
-                            fontSize: (labelStyle.fontSize ?? 14) * scale,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+        child: FushiSkinSwitch(
+          material: (_) => FushiPressScale(
+            enabled: onPressed != null,
+            child: Material(
+              color: background,
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                canRequestFocus: false,
+                onTap: onPressed,
+                child: content,
               ),
+            ),
+          ),
+          // Apple：玻璃胶囊里的无底按钮，按下变淡。
+          apple: (_) => ExcludeFocus(
+            child: FushiPlainButton(
+              onPressed: onPressed,
+              fill: filled ? background : null,
+              borderRadius: const BorderRadius.all(Radius.circular(999)),
+              child: content,
             ),
           ),
         ),

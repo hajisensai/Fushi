@@ -3,9 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show TableUpdateQuery, TableInfo;
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_corpus/fushi_corpus.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show EngineSnapshot, FushiDicts;
@@ -193,16 +194,17 @@ class LibraryCorpusService {
 
   void _subscribe(FushiDatabase db) {
     if (_subscriptions.isNotEmpty) return;
-    void on(TableInfo<dynamic, dynamic> table) {
-      _subscriptions.add(
-        db
-            .tableUpdates(TableUpdateQuery.onTable(table))
-            .listen((_) => _debounced(scheduleReconcile)),
-      );
-    }
+    void on(Stream<Object?> changes) => _subscriptions.add(
+      changes.listen((_) => _debounced(scheduleReconcile)),
+    );
 
-    on(db.musicLyrics);
-    on(db.musicTracks);
+    on(db.tableUpdates(TableUpdateQuery.onTable(db.musicLyrics)));
+    // 曲目的增删与标签；只写响度的不对账。
+    on(
+      MusicLibraryProjection.of(db).deltas().where(
+        (MusicLibraryDelta? d) => d == null || d.trackUids.isNotEmpty,
+      ),
+    );
     _signatureWatch ??= Timer.periodic(_signaturePollInterval, (_) {
       unawaited(_pollSignature());
     });

@@ -322,6 +322,26 @@ fn digest(b: &[u8]) -> (usize, u64) {
     (b.len(), h)
 }
 
+/// 训练集各列首尾相接的字节（摘要用）。
+fn columns(s: &crate::training_set::TrainingSet) -> Vec<u8> {
+    let mut b = s.ratings.clone();
+    s.delta_days.iter().for_each(|v| b.extend(v.to_le_bytes()));
+    for c in [&s.card_offsets, &s.item_cards, &s.item_lengths] {
+        c.iter().for_each(|v| b.extend(v.to_le_bytes()));
+    }
+    for c in [
+        &s.card_ids,
+        &s.ats,
+        &s.tags,
+        &s.elapsed,
+        &s.sample_cards,
+        &s.actual,
+    ] {
+        c.iter().for_each(|v| b.extend(v.to_le_bytes()));
+    }
+    b
+}
+
 const D: Day = Day {
     utc_offset_min: 540,
     rollover_hour: 4,
@@ -377,14 +397,14 @@ fn scan_outputs(c: &SrsCore, s: &Synth) -> Vec<(usize, u64)> {
         .unwrap(),
     ));
     let card_ids: Vec<i64> = (0..s.groups.len() as i64).collect();
-    out.push(digest(
-        &c.optimizer_items(&s.groups, &card_ids, Alg::Fsrs7, &D)
+    out.push(digest(&columns(
+        &c.training_set(&s.groups, &card_ids, Alg::Fsrs7, &D, true)
             .unwrap(),
-    ));
-    out.push(digest(
-        &c.optimizer_items(&s.groups, &card_ids, Alg::Fsrs6, &D)
+    )));
+    out.push(digest(&columns(
+        &c.training_set(&s.groups, &card_ids, Alg::Fsrs6, &D, true)
             .unwrap(),
-    ));
+    )));
     let some = &s.groups[..s.groups.len().min(300)];
     out.push(digest(
         &c.rwkv_cards(some, &s.ids[..some.len() * 4], &D).unwrap(),
@@ -392,7 +412,8 @@ fn scan_outputs(c: &SrsCore, s: &Synth) -> Vec<(usize, u64)> {
     out
 }
 
-/// 旧实现（扫描时留 JSON 原文）跑出的摘要。
+/// 旧实现（扫描时留 JSON 原文）跑出的摘要。两行训练集（倒数第 2、3 行）在 ABI 16 换成按列的 [TrainingSet] 时重录：换之前
+/// 核过新列与旧编码收窄成 f32 / u32 之后逐位相同。
 const SCAN_VECTORS: &[(usize, u64)] = &[
     (567236, 18229953843773811911),
     (567036, 7094045539091026492),
@@ -404,8 +425,8 @@ const SCAN_VECTORS: &[(usize, u64)] = &[
     (358236, 9082045737538904433),
     (60, 16813038352655682568),
     (292508, 5307347981762726681),
-    (138400, 7977254060440931981),
-    (138400, 5687057432165487693),
+    (216396, 515995520474747624),
+    (216396, 10139420953389543401),
     (363972, 1559909685104941592),
 ];
 
@@ -478,11 +499,11 @@ fn rwkv_replay_bench() {
     }
     let card_ids: Vec<i64> = (0..s.groups.len() as i64).collect();
     let (_, m) = measure(|| {
-        c.optimizer_items(&s.groups, &card_ids, Alg::Fsrs7, &D)
+        c.training_set(&s.groups, &card_ids, Alg::Fsrs7, &D, false)
             .unwrap()
     });
     println!(
-        "BENCH optimizer_items rust_peak={:>6.1}MiB sqlite_peak={:>5.1}MiB {}ms",
+        "BENCH training_set rust_peak={:>6.1}MiB sqlite_peak={:>5.1}MiB {}ms",
         m.rust_peak, m.sqlite_peak, m.ms
     );
 }

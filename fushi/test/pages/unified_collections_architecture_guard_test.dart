@@ -631,7 +631,7 @@ void main() {
     // manga_chapter_states 的 viewed_at / read_at 取大，BUG-5332）下沉成库里一条聚合
     // 查询 getBookLastReadAt，provider 只调它一次。
     expect(
-      sourceSrc.contains('db.getBookLastReadAt()'),
+      sourceSrc.contains('load: db.getBookLastReadAt,'),
       isTrue,
       reason: 'recency 映射必须一次批量查询 reader_positions',
     );

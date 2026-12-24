@@ -343,6 +343,7 @@ class _AudiobookshelfLibraryViewState extends State<AudiobookshelfLibraryView>
           .push<void>(
             adaptivePageRoute<void>(
               context: context,
+              zoomFromCard: true,
               builder: (BuildContext _) => AudiobookshelfItemDetailPage(
                 server: _server,
                 api: api,

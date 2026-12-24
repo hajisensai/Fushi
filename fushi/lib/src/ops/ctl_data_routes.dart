@@ -18,8 +18,6 @@ import 'package:fushi_core/fushi_core.dart'
         kMinSupportedSchemaVersion,
         RestorePoint,
         VideoBookRow;
-import 'package:fushi_engine/media/video/video_book_repository.dart'
-    show VideoBookRepository;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
@@ -705,10 +703,10 @@ List<CtlRoute> _backupRoutes(
       final EpubBookRow? row = await appModel.database.getEpubBook(key);
       if (row == null) throw CtlFailure.notFound('没有这本书：$key');
     }
-    final VideoBookRepository videos = VideoBookRepository(appModel.database);
+    final Map<String, VideoBookRow> videos = await appModel.database
+        .videoBooksByUids(videoKeys);
     for (final String key in videoKeys) {
-      final VideoBookRow? row = await videos.getByBookUid(key);
-      if (row == null) throw CtlFailure.notFound('没有这个视频：$key');
+      if (!videos.containsKey(key)) throw CtlFailure.notFound('没有这个视频：$key');
     }
     // 本机复习库还没升级成新代时（打不开、数不了），缺省 / all 的导出跳过复习、其余照常，与设置页导出框一致；
     // 显式点名 srs 才明确报错（G7-5b 复核）。

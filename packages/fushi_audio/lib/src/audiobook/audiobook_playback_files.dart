@@ -83,6 +83,15 @@ final class AudiobookPlaybackFiles {
   }
 }
 
+/// 登记的文件里至少有一个在盘上（= [resolveAudiobookPlaybackFiles] 结果的
+/// [AudiobookPlaybackFiles.hasLocalAudio]），找到第一个就停，不逐个探完。
+Future<bool> hasLocalPlaybackAudio(List<String>? audioPaths) async {
+  for (final String path in audioPaths ?? const <String>[]) {
+    if (path.isNotEmpty && await File(path).exists()) return true;
+  }
+  return false;
+}
+
 /// 播放装载用的音频槽位：逐个登记路径探一次盘、保持下标。没登记（含还没落表的
 /// 旧目录模式行）= [AudiobookPlaybackFiles.none]。
 Future<AudiobookPlaybackFiles> resolveAudiobookPlaybackFiles({

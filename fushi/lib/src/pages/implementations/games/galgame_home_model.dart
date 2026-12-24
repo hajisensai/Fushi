@@ -209,11 +209,11 @@ class GalgameHomeActions {
   /// 启动（运行中 = 继续）；与 M3E 同一条 launch 路径与结果播报。
   final void Function(GalgameEntry game) launch;
 
-  /// 打开详情；[coverHeroTag] 非 null = 发起处的封面挂着同 tag 的 Hero。
-  final void Function(GalgameEntry game, {String? coverHeroTag}) openDetail;
+  /// 打开详情（从最近点过的卡片原位放大）。
+  final void Function(GalgameEntry game) openDetail;
 
-  /// 长按 / 右键 / 「⋯」：与游戏库同一份条目菜单；「详情」项带 [coverHeroTag]。
-  final void Function(GalgameEntry game, {String? coverHeroTag}) showMenu;
+  /// 长按 / 右键 / 「⋯」：与游戏库同一份条目菜单。
+  final void Function(GalgameEntry game) showMenu;
 
   final void Function() reroll;
   final void Function(GalgameLibraryViewRequest request) openLibraryWith;

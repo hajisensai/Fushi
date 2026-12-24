@@ -8,9 +8,12 @@ import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show formatFushiPlaybackTime;
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiCheckbox;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -245,43 +248,49 @@ class _SelectionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
+    Widget content(Color foreground) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Row(
+        children: <Widget>[
+          FushiIconButtonControl(
+            tooltip: t.cancel,
+            onPressed: onCancel,
+            icon: FushiIcon(FushiIcons.close, color: foreground),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              t.video_remote_favorites_selected(n: count),
+              key: const ValueKey<String>('video-remote-selection-count'),
+              style: theme.textTheme.titleSmall?.copyWith(color: foreground),
+            ),
+          ),
+          FushiFilledButton.tonalIcon(
+            key: const ValueKey<String>('video-remote-favorites-remove'),
+            onPressed: count == 0 ? null : onRemove,
+            icon: const FushiIcon(FushiIcons.delete),
+            label: Text(t.video_remote_remove),
+          ),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: cs.secondaryContainer,
+      child: FushiSkinSwitch(
+        // Apple：编辑态工具条是一枚玻璃胶囊，字形 / 文字取 label 色。
+        apple: (BuildContext context) => FushiAppleFloatingSurface(
           shape: const StadiumBorder(),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-          child: Row(
-            children: <Widget>[
-              FushiIconButtonControl(
-                tooltip: t.cancel,
-                onPressed: onCancel,
-                icon: FushiIcon(
-                  FushiIcons.close,
-                  color: cs.onSecondaryContainer,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  t.video_remote_favorites_selected(n: count),
-                  key: const ValueKey<String>('video-remote-selection-count'),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: cs.onSecondaryContainer,
-                  ),
-                ),
-              ),
-              FushiFilledButton.tonalIcon(
-                key: const ValueKey<String>('video-remote-favorites-remove'),
-                onPressed: count == 0 ? null : onRemove,
-                icon: const FushiIcon(FushiIcons.delete),
-                label: Text(t.video_remote_remove),
-              ),
-            ],
+          child: Material(
+            type: MaterialType.transparency,
+            child: content(appleColorsOf(context).label),
           ),
+        ),
+        material: (BuildContext context) => DecoratedBox(
+          decoration: ShapeDecoration(
+            color: cs.secondaryContainer,
+            shape: const StadiumBorder(),
+          ),
+          child: content(cs.onSecondaryContainer),
         ),
       ),
     );

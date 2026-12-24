@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/async_file_existence_cache.dart';
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
@@ -115,6 +117,24 @@ class MusicCover extends StatelessWidget {
           );
     final String? file = coverPath;
     final ImageProvider? hostCover = fushiHostMusicCoverProvider(file);
+    // 按音频路径判等的图源（[MusicEmbeddedCoverImage]）：解码结果进图片缓存、按
+    // 显示尺寸解码；字节缓存淘汰后滚回来仍命中同一张，不再重读文件、重解码
+    // （BUG-5897）。读到第一帧之前、或这首没有内嵌封面时画占位。
+    final Widget embedded = embeddedFromPath == null
+        ? placeholder
+        : Image(
+            image: ResizeImage.resizeIfNeeded(
+              size == null ? 512 : (size! * 2).round(),
+              null,
+              MusicEmbeddedCoverImage(embeddedFromPath!),
+            ),
+            fit: fit,
+            gaplessPlayback: true,
+            frameBuilder:
+                (BuildContext context, Widget image, int? frame, bool sync) =>
+                    frame == null ? placeholder : image,
+            errorBuilder: (_, _, _) => placeholder,
+          );
     Widget child;
     if (hostCover != null) {
       // 互联 host 的封面占位：经钉扎通道取字节（自签证书不能走 AppHttpImage）。
@@ -141,32 +161,18 @@ class MusicCover extends StatelessWidget {
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => placeholder,
       );
-    } else if (file != null && File(file).existsSync()) {
-      child = Image.file(
-        File(file),
-        fit: fit,
-        cacheWidth: size == null ? 512 : (size! * 2).round(),
-        errorBuilder: (_, _, _) => placeholder,
-      );
-    } else if (embeddedFromPath != null) {
-      // 按音频路径判等的图源（[MusicEmbeddedCoverImage]）：解码结果进图片缓存、按
-      // 显示尺寸解码；字节缓存淘汰后滚回来仍命中同一张，不再重读文件、重解码
-      // （BUG-5897）。读到第一帧之前、或这首没有内嵌封面时画占位。
+    } else if (LocalCoverPresence.instance.mayExist(file)) {
       child = Image(
-        image: ResizeImage.resizeIfNeeded(
-          size == null ? 512 : (size! * 2).round(),
-          null,
-          MusicEmbeddedCoverImage(embeddedFromPath!),
+        image: resizedFileImage(
+          File(file!),
+          width: size == null ? 512 : (size! * 2).round(),
         ),
         fit: fit,
-        gaplessPlayback: true,
-        frameBuilder:
-            (BuildContext context, Widget image, int? frame, bool sync) =>
-                frame == null ? placeholder : image,
-        errorBuilder: (_, _, _) => placeholder,
+        // 文件已不在 / 解不开：与没有封面文件同一条回退（内嵌封面 → 占位）。
+        errorBuilder: (_, _, _) => embedded,
       );
     } else {
-      child = placeholder;
+      child = embedded;
     }
     final Widget sized = SizedBox(
       width: size,

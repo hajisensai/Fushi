@@ -41,6 +41,17 @@ Dictionary _dict({
   );
 }
 
+/// 落盘屏障调到时先跑 [onFlush]（看那一刻文件还在不在，或让落盘失败）。
+final class _FlushProbeDatabase extends FushiDatabase {
+  _FlushProbeDatabase()
+    : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
+
+  void Function()? onFlush;
+
+  @override
+  Future<void> flushCommitsToDisk() async => onFlush?.call();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   LocaleSettings.setLocale(AppLocale.en);
@@ -217,7 +228,7 @@ void main() {
 
   group('BUG-1595 / BUG-6083 / BUG-6086：词典发布事务', () {
     late Directory root;
-    late FushiDatabase db;
+    late _FlushProbeDatabase db;
     late DictionaryRepository repo;
 
     File entry(String name) => File(path.join(root.path, name, 'blobs.bin'));
@@ -269,9 +280,7 @@ void main() {
 
     setUp(() async {
       root = Directory.systemTemp.createTempSync('dict_install_');
-      db = FushiDatabase.forTesting(
-        DatabaseConnection(NativeDatabase.memory()),
-      );
+      db = _FlushProbeDatabase();
       repo = DictionaryRepository(db);
       await repo.loadFromDb();
     });
@@ -295,6 +304,29 @@ void main() {
       expect(current.collapsedLanguages, <String>['zh']);
       expect(entry(old.name).existsSync(), isFalse);
       expect(entry(current.name).readAsStringSync(), 'new');
+    });
+
+    test('元数据先落盘再摘日志、删旧本；落盘失败旧本与日志都留着，重启收尾', () async {
+      final Dictionary old = await seed('A 1', 3);
+      Directory holding() => root.listSync().whereType<Directory>().singleWhere(
+        (Directory d) =>
+            File(path.join(d.path, 'old-1', 'blobs.bin')).existsSync(),
+      );
+      db.onFlush = () {
+        holding();
+        throw const FileSystemException('flush refused');
+      };
+      await expectLater(
+        install('A 2', target: old),
+        throwsA(predicate((Object? e) => '$e'.contains('flush refused'))),
+      );
+      final Directory kept = holding();
+
+      db.onFlush = null;
+      await restart();
+      expect(repo.dictionaries.single.name, 'A 2');
+      expect(entry('A 2').readAsStringSync(), 'new');
+      expect(kept.existsSync(), isFalse);
     });
 
     test('同名强制替换、日期更新和旧目录缺失', () async {

@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiDividerControl;
+    show FushiAppleRow, FushiDividerControl;
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiCard;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
@@ -331,48 +334,62 @@ class _StripTab extends StatelessWidget {
       builder: (BuildContext context, Widget? _) {
         final bool active = callbacks.isActive(tab);
         final ThemeData theme = Theme.of(context);
+        final Widget content = SizedBox(
+          height: 30,
+          child: Row(
+            children: <Widget>[
+              const SizedBox(width: 10),
+              _favicon(tab, size: 16),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _tabLabel(tab),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: active ? null : _dimColor(context),
+                  ),
+                ),
+              ),
+              FushiIconButton(
+                tooltip: t.web_browser_tab_close,
+                icon: FushiIcons.close,
+                size: 14,
+                padding: const EdgeInsets.all(4),
+                onTap: () => callbacks.onClose(tab),
+              ),
+              const SizedBox(width: 2),
+            ],
+          ),
+        );
         return _tabGestures(
           tab: tab,
           callbacks: callbacks,
-          child: Semantics(
-            selected: active,
-            button: true,
-            label: _tabLabel(tab),
-            child: Material(
-              color: active ? _chromeColor(context) : Colors.transparent,
-              borderRadius: _kStripTabRadius,
-              child: InkWell(
+          child: FushiSkinSwitch(
+            material: (BuildContext context) => Semantics(
+              selected: active,
+              button: true,
+              label: _tabLabel(tab),
+              child: Material(
+                color: active ? _chromeColor(context) : Colors.transparent,
+                borderRadius: _kStripTabRadius,
+                child: InkWell(
+                  key: ValueKey<String>('web-browser-strip-tab-${tab.id}'),
+                  borderRadius: _kStripTabRadius,
+                  onTap: () => callbacks.onSelect(tab),
+                  child: content,
+                ),
+              ),
+            ),
+            apple: (BuildContext context) => Semantics(
+              label: _tabLabel(tab),
+              child: FushiAppleRow(
                 key: ValueKey<String>('web-browser-strip-tab-${tab.id}'),
+                selected: active,
+                selectedBackground: _chromeColor(context),
                 borderRadius: _kStripTabRadius,
                 onTap: () => callbacks.onSelect(tab),
-                child: SizedBox(
-                  height: 30,
-                  child: Row(
-                    children: <Widget>[
-                      const SizedBox(width: 10),
-                      _favicon(tab, size: 16),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _tabLabel(tab),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: active ? null : _dimColor(context),
-                          ),
-                        ),
-                      ),
-                      FushiIconButton(
-                        tooltip: t.web_browser_tab_close,
-                        icon: FushiIcons.close,
-                        size: 14,
-                        padding: const EdgeInsets.all(4),
-                        onTap: () => callbacks.onClose(tab),
-                      ),
-                      const SizedBox(width: 2),
-                    ],
-                  ),
-                ),
+                child: content,
               ),
             ),
           ),
@@ -427,35 +444,42 @@ class WebBrowserSidebar extends StatelessWidget {
     required Widget leading,
     required String label,
     required VoidCallback onTap,
-  }) => FushiPressScale(
-    child: Material(
-      color: Colors.transparent,
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: key,
-        onTap: onTap,
-        child: SizedBox(
-          height: 40,
-          child: Row(
-            children: <Widget>[
-              const SizedBox(width: 10),
-              SizedBox(width: 22, child: Center(child: leading)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-            ],
+  }) {
+    final Widget content = SizedBox(
+      height: 40,
+      child: Row(
+        children: <Widget>[
+          const SizedBox(width: 10),
+          SizedBox(width: 22, child: Center(child: leading)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
           ),
+        ],
+      ),
+    );
+    return FushiSkinSwitch(
+      material: (BuildContext context) => FushiPressScale(
+        child: Material(
+          color: Colors.transparent,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(key: key, onTap: onTap, child: content),
         ),
       ),
-    ),
-  );
+      apple: (BuildContext context) => FushiAppleRow(
+        key: key,
+        onTap: onTap,
+        borderRadius: FushiAppleRadii.of(context).selectionRadius,
+        child: content,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -685,50 +709,65 @@ class _SidebarTab extends StatelessWidget {
       listenable: tab,
       builder: (BuildContext context, Widget? _) {
         final bool active = callbacks.isActive(tab);
+        final Widget content = SizedBox(
+          height: 40,
+          child: Row(
+            children: <Widget>[
+              const SizedBox(width: 10),
+              _favicon(tab),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _tabLabel(tab),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                ),
+              ),
+              FushiIconButton(
+                tooltip: t.web_browser_tab_close,
+                icon: FushiIcons.close,
+                size: 16,
+                padding: const EdgeInsets.all(6),
+                onTap: () => callbacks.onClose(tab),
+              ),
+              const SizedBox(width: 2),
+            ],
+          ),
+        );
         return _tabGestures(
           tab: tab,
           callbacks: callbacks,
-          child: FushiHoverLift(
-            scale: 1.01,
-            builder: (BuildContext context, bool hovering) => Semantics(
-              selected: active,
-              button: true,
-              label: _tabLabel(tab),
-              child: Material(
-                color: active ? _selectedColor(context) : Colors.transparent,
-                shape: const StadiumBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: ValueKey<String>('web-browser-sidebar-tab-${tab.id}'),
-                  onTap: () => callbacks.onSelect(tab),
-                  child: SizedBox(
-                    height: 40,
-                    child: Row(
-                      children: <Widget>[
-                        const SizedBox(width: 10),
-                        _favicon(tab),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _tabLabel(tab),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(fontWeight: FontWeight.w500),
-                          ),
-                        ),
-                        FushiIconButton(
-                          tooltip: t.web_browser_tab_close,
-                          icon: FushiIcons.close,
-                          size: 16,
-                          padding: const EdgeInsets.all(6),
-                          onTap: () => callbacks.onClose(tab),
-                        ),
-                        const SizedBox(width: 2),
-                      ],
-                    ),
+          child: FushiSkinSwitch(
+            material: (BuildContext context) => FushiHoverLift(
+              scale: 1.01,
+              builder: (BuildContext context, bool hovering) => Semantics(
+                selected: active,
+                button: true,
+                label: _tabLabel(tab),
+                child: Material(
+                  color: active ? _selectedColor(context) : Colors.transparent,
+                  shape: const StadiumBorder(),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    key: ValueKey<String>('web-browser-sidebar-tab-${tab.id}'),
+                    onTap: () => callbacks.onSelect(tab),
+                    child: content,
                   ),
                 ),
+              ),
+            ),
+            apple: (BuildContext context) => Semantics(
+              label: _tabLabel(tab),
+              child: FushiAppleRow(
+                key: ValueKey<String>('web-browser-sidebar-tab-${tab.id}'),
+                selected: active,
+                selectedBackground: _selectedColor(context),
+                borderRadius: FushiAppleRadii.of(context).selectionRadius,
+                onTap: () => callbacks.onSelect(tab),
+                child: content,
               ),
             ),
           ),
@@ -876,97 +915,110 @@ class _GridCard extends StatelessWidget {
         final Color fg = dark ? Colors.white : theme.colorScheme.onSurface;
         final Color accent = FushiRoleColors.of(context).accent;
         final Uint8List? shot = thumbnail;
+        final Widget content = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SizedBox(
+              height: 40,
+              child: Row(
+                children: <Widget>[
+                  const SizedBox(width: 10),
+                  _favicon(tab, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _tabLabel(tab),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(color: fg),
+                    ),
+                  ),
+                  FushiIconButton(
+                    tooltip: t.web_browser_tab_close,
+                    icon: FushiIcons.close,
+                    size: 16,
+                    enabledColor: fg,
+                    padding: const EdgeInsets.all(6),
+                    onTap: () => callbacks.onClose(tab),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: shot != null
+                  ? Image.memory(
+                      shot,
+                      fit: BoxFit.cover,
+                      alignment: Alignment.topCenter,
+                      gaplessPlayback: true,
+                    )
+                  : ColoredBox(
+                      color: dark
+                          ? const Color(0xFF1C1C20)
+                          : webBrowserFaviconColorFor(
+                              tab.url?.host ?? tab.id,
+                            ).withValues(alpha: 0.18),
+                      child: Center(
+                        child: dark
+                            ? FushiIcon(
+                                FushiIcons.incognito,
+                                size: 32,
+                                color: Colors.white70,
+                              )
+                            : _favicon(tab, size: 36),
+                      ),
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+              child: Text(
+                dark
+                    ? t.web_browser_tab_incognito
+                    : (tab.url?.host ?? t.web_browser_tab_new),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: dark ? Colors.white70 : _dimColor(context),
+                ),
+              ),
+            ),
+          ],
+        );
         return _tabGestures(
           tab: tab,
           callbacks: callbacks,
-          child: FushiPressScale(
-            child: Material(
-              color: card,
-              shape: RoundedRectangleBorder(
-                borderRadius: FushiBorderRadius.poster,
-                side: active
-                    ? BorderSide(color: accent, width: 2)
-                    : BorderSide.none,
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: ValueKey<String>('web-browser-grid-tab-${tab.id}'),
-                onTap: () {
-                  callbacks.onSelect(tab);
-                  onDone();
-                },
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    SizedBox(
-                      height: 40,
-                      child: Row(
-                        children: <Widget>[
-                          const SizedBox(width: 10),
-                          _favicon(tab, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _tabLabel(tab),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: fg,
-                              ),
-                            ),
-                          ),
-                          FushiIconButton(
-                            tooltip: t.web_browser_tab_close,
-                            icon: FushiIcons.close,
-                            size: 16,
-                            enabledColor: fg,
-                            padding: const EdgeInsets.all(6),
-                            onTap: () => callbacks.onClose(tab),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: shot != null
-                          ? Image.memory(
-                              shot,
-                              fit: BoxFit.cover,
-                              alignment: Alignment.topCenter,
-                              gaplessPlayback: true,
-                            )
-                          : ColoredBox(
-                              color: dark
-                                  ? const Color(0xFF1C1C20)
-                                  : webBrowserFaviconColorFor(
-                                      tab.url?.host ?? tab.id,
-                                    ).withValues(alpha: 0.18),
-                              child: Center(
-                                child: dark
-                                    ? FushiIcon(
-                                        FushiIcons.incognito,
-                                        size: 32,
-                                        color: Colors.white70,
-                                      )
-                                    : _favicon(tab, size: 36),
-                              ),
-                            ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-                      child: Text(
-                        dark
-                            ? t.web_browser_tab_incognito
-                            : (tab.url?.host ?? t.web_browser_tab_new),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: dark ? Colors.white70 : _dimColor(context),
-                        ),
-                      ),
-                    ),
-                  ],
+          child: FushiSkinSwitch(
+            material: (BuildContext context) => FushiPressScale(
+              child: Material(
+                color: card,
+                shape: RoundedRectangleBorder(
+                  borderRadius: FushiBorderRadius.poster,
+                  side: active
+                      ? BorderSide(color: accent, width: 2)
+                      : BorderSide.none,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: ValueKey<String>('web-browser-grid-tab-${tab.id}'),
+                  onTap: () {
+                    callbacks.onSelect(tab);
+                    onDone();
+                  },
+                  child: content,
                 ),
               ),
+            ),
+            apple: (BuildContext context) => FushiCard(
+              key: ValueKey<String>('web-browser-grid-tab-${tab.id}'),
+              color: card,
+              selected: active,
+              borderRadius: FushiAppleRadii.of(context).artworkRadius,
+              padding: EdgeInsets.zero,
+              onTap: () {
+                callbacks.onSelect(tab);
+                onDone();
+              },
+              child: content,
             ),
           ),
         );

@@ -141,7 +141,11 @@ void main() {
         );
         // 色相条 = 换色系；Hex 输入；两者都必须完整可见。
         _expectInsideViewport(tester, find.byType(ColorPickerSlider), viewport);
-        _expectInsideViewport(tester, find.byType(ColorPickerInput), viewport);
+        _expectInsideViewport(
+          tester,
+          find.byType(FushiHexColorField),
+          viewport,
+        );
         // 对话框动作（完成 / 无描边）也在屏内。
         final Rect done = tester.getRect(find.text(t.dialog_done));
         expect(done.bottom <= screen.height, isTrue);

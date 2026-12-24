@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -12,6 +13,11 @@ import 'package:fushi_core/fushi_core.dart';
 /// 调用方的约定：放进 [keys] 的集合在替换时必须换新对象（页面状态里的映射都是
 /// 整张替换，从不原地改），否则改了内容也会命中旧结果。
 class DerivationMemo<T> {
+  /// 全进程真正重算的次数（只在 debug / 测试里累加）：测试据此钉住「输入没变就不
+  /// 重算」，不靠耗时。
+  @visibleForTesting
+  static int debugComputeCount = 0;
+
   List<Object?>? _keys;
   T? _value;
 
@@ -19,6 +25,10 @@ class DerivationMemo<T> {
   T of(List<Object?> keys, T Function() compute) {
     final List<Object?>? last = _keys;
     if (last != null && derivationKeysEqual(last, keys)) return _value as T;
+    assert(() {
+      debugComputeCount++;
+      return true;
+    }());
     final T value = compute();
     _keys = List<Object?>.unmodifiable(keys);
     _value = value;

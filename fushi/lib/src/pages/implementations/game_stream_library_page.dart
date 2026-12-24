@@ -1231,25 +1231,27 @@ class _StreamGameBlock extends StatelessWidget {
   final VoidCallback? onTap;
 
   Widget _block(Uint8List? bytes) {
-    final bool hasBytes = bytes != null && bytes.isNotEmpty;
+    // 画面与取色共用一个限尺寸图源，只解一次。
+    final ImageProvider? cover = bytes == null || bytes.isEmpty
+        ? null
+        : ResizeImage(MemoryImage(bytes), width: 512);
     return FushiCoverBlock(
       size: size,
       art: FushiCoverBlockArt.box,
       title: game.title,
-      covers: hasBytes
+      covers: cover != null
           ? <Widget>[
-              Image.memory(
-                bytes,
+              Image(
+                image: cover,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
-                cacheWidth: 512,
                 errorBuilder:
                     (BuildContext context, Object error, StackTrace? _) =>
                         FushiGeneratedCover(title: game.title),
               ),
             ]
           : const <Widget>[],
-      tintImage: hasBytes ? MemoryImage(bytes) : null,
+      tintImage: cover,
       eyebrow: eyebrow,
       subtitle: subtitle.isEmpty ? null : subtitle,
       leadingIcon: game.running ? FushiIcons.play : null,

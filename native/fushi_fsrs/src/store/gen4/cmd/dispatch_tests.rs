@@ -6,7 +6,7 @@
 //!   （`study`）、浏览（`browse_query` → `browse_ids`）、统计（`stats_report` / `stats_rows`）、冲突中心（`conflicts` /
 //!   `checkpoints`）；写（`apply` 一次作答 + 一次改字段）两侧各发一次，再比一遍读。各 `cmd/*_tests.rs` 已逐命令逐参数
 //!   对拍过实现本身，这里钉的是接线：profile → 集合号、读快照、写事务、回包外壳与常驻会话。
-//! - **常驻会话失效**：写入之后统计原料缓存重读（写入代数）、浏览会话按代号看见新行、出卡会话按触发器记的行重读
+//! - **常驻会话失效**：写入之后统计原料按触发器记的行就地换（`resident_tests.rs`）、浏览会话按代号看见新行、出卡会话按触发器记的行重读
 //!   （逐场景的对拍在 `study_session_tests.rs`）。
 //! - **本机状态行**：写命令推进 `localRevision`，`apply` 的前置条件不成立什么都不写。
 //! - **打开状态**：未迁移 / 迁移进行中 / 封存只剩旧库 / 墓碑 / 旁边另有未迁移的协议 3 库 / 辅助进程只读。
@@ -247,10 +247,10 @@ fn study_req(now: i64, extra: Value) -> Value {
     r
 }
 
-fn stats_req() -> Value {
+pub(super) fn stats_req() -> Value {
     let deck = default_deck_id(P);
     json!({
-        "key": "k", "utcOff": 0, "rollover": 4, "range": "all",
+        "utcOff": 0, "rollover": 4, "range": "all",
         "models": [["fsrs6"]], "fallbackModel": 0, "fallbackDesired": 0.85,
         "deckModels": { deck.as_str(): 0 }, "desired": { deck.as_str(): 0.9 },
     })
@@ -477,8 +477,8 @@ fn limit_unit_since_is_written_once() {
     assert_eq!(since("local_state", json!({})), json!(1000));
 }
 
-/// 两侧各发同一次作答与改字段：写回包带本机修订号，之后的出卡 / 统计 / 浏览 / 读两侧仍相同；统计原料缓存按写入代数
-/// 重读，浏览会话按代号看见改动，`apply` 的前置条件不成立什么都不写。
+/// 两侧各发同一次作答与改字段：写回包带本机修订号，之后的出卡 / 统计 / 浏览 / 读两侧仍相同；统计原料看得见
+/// 新的复习、不整份重读，浏览会话按代号看见改动，`apply` 的前置条件不成立什么都不写。
 #[test]
 fn writes_through_the_dispatcher_match_protocol_3_and_invalidate_sessions() {
     let m = migrated();
@@ -515,10 +515,9 @@ fn writes_through_the_dispatcher_match_protocol_3_and_invalidate_sessions() {
     assert!(r1 > 0, "{v}");
     assert_eq!(v["localEpoch"], epoch);
     assert_eq!(g4(m.h, "local_state", T1, json!({}))["revision"], json!(r1));
-    // 统计：写入代数推进了，原料重读，新的复习在里面；与协议 3 相同。
+    // 统计：新的复习在里面，原料是就地换的；与协议 3 相同。
     let after = g4(m.h, "stats_rows", T1, sreq.clone());
-    let w1 = crate::store::gen4::dispatch::stats_cached(&core).unwrap();
-    assert!(w1 > w0, "{w0} -> {w1}");
+    assert_eq!(crate::store::gen4::dispatch::stats_cached(&core), Some(w0));
     assert_eq!(
         after["reviews"].as_array().unwrap().len(),
         before["reviews"].as_array().unwrap().len() + 1
@@ -948,7 +947,7 @@ fn command_layer_lookups_use_their_keys() {
     }
 }
 
-// ---------------------------------------------------------------------- 统计原料缓存的两个失效条件（复核 minor-1）
+// ---------------------------------------------------------------------- 统计原料缓存何时重读（复核 minor-1）
 
 /// 新代库里 `cache_gen` 的全部行（缓存层代号）。
 fn cache_gen_rows(dir: &Path) -> Vec<(i64, i64, i64)> {
@@ -966,10 +965,10 @@ fn cache_gen_rows(dir: &Path) -> Vec<(i64, i64, i64)> {
         .unwrap()
 }
 
-/// 同一个进程里一条不碰缓存层的写（`local_anchor` 只写本机状态行）：缓存层代号不动，统计原料仍然重读——失效靠的是
-/// 写入代数（去掉缓存键里的写入代数这条就红）。
+/// 不碰原料那四张表的写（`local_anchor` 只写本机状态行）：缓存层代号不动，统计原料什么都不重读。以前任何写入（包括每次
+/// 查词落下的 `lookup` 日志）都让下一次统计整份重读。
 #[test]
-fn a_write_outside_the_cache_layer_still_invalidates_the_stats_cache() {
+fn a_write_outside_the_cache_layer_keeps_the_raw_stats() {
     use crate::store::gen4::dispatch::stats_cached;
     let m = migrated();
     let core = crate::store::ffi::core_of(m.h).unwrap();
@@ -991,11 +990,7 @@ fn a_write_outside_the_cache_layer_still_invalidates_the_stats_cache() {
         "local_anchor left the cache layer alone"
     );
     assert_eq!(g4(m.h, "stats_rows", T1, sreq.clone()), before);
-    let w1 = stats_cached(&core).unwrap();
-    assert!(
-        w1 > w0,
-        "the raw stats were re-read after the write: {w0} -> {w1}"
-    );
+    assert_eq!(stats_cached(&core), Some(w0));
 }
 
 /// 浏览与统计命令带着没见过的 `seriesRev` 来：先要整表（`needSeries`），给过一次两边都不再要（`store/series.rs`）。
@@ -1021,8 +1016,8 @@ fn browse_and_stats_ask_once_for_a_new_series_revision() {
     assert_eq!(g4(m.h, "stats_rows", T1, sreq), need);
 }
 
-/// 同一个目录开 Primary 与 Secondary：Secondary 先把统计原料读进它自己的缓存，Primary 作答一次；Secondary 的写入代数
-/// 没动，再读时靠缓存层代号认出别的进程的写入，拿到新的复习（去掉缓存键里的缓存层代号这条就红）。
+/// 同一个目录开 Primary 与 Secondary：Secondary 先把统计原料读进它自己的缓存，Primary 作答一次；Secondary 没有写连接
+/// 触发器，再读时靠刷新键印记认出别的进程的写入，整份重读、拿到新的复习（去掉印记的比较这条就红）；没有写入时不重读。
 #[test]
 fn a_secondary_stats_cache_sees_the_primarys_writes() {
     use crate::store::gen4::dispatch::stats_cached;
@@ -1033,13 +1028,15 @@ fn a_secondary_stats_cache_sees_the_primarys_writes() {
     sreq["now"] = json!(T1);
     let before = g4(s, "stats_rows", T1, sreq.clone());
     let ws = stats_cached(&sc).expect("secondary stats cached");
+    assert_eq!(g4(s, "stats_rows", T1, sreq.clone()), before);
+    assert_eq!(stats_cached(&sc), Some(ws), "nothing was written");
     let c = card(N2, "t1");
     let items =
         vec![json!({"e": review("s1sec", &c, T1, 3, "review"), "note": N2, "intent": "answer"})];
     let (v, _) = g4_files(m.h, "apply", T1, json!({}), Some(&items));
     assert_eq!(v["landed"], json!([true]), "{v}");
     let after = g4(s, "stats_rows", T1, sreq.clone());
-    assert_eq!(stats_cached(&sc), Some(ws), "the secondary never writes");
+    assert_eq!(stats_cached(&sc), Some(ws + 1), "re-read once");
     assert_eq!(
         after["reviews"].as_array().unwrap().len(),
         before["reviews"].as_array().unwrap().len() + 1,
@@ -1659,7 +1656,7 @@ fn hist_abi(
     })
 }
 
-/// 一个 `(page, args)` 形的直出入口：0 = optimizer_items，1 = calibration_items，2 = rwkv_rows，3 = rwkv_log_tail。
+/// 一个 `(page, args)` 形的直出入口：2 = rwkv_rows，3 = rwkv_log_tail。
 fn cmd_abi(
     h: *mut SrsCoreHandle,
     which: u8,
@@ -1680,8 +1677,6 @@ fn cmd_abi(
             *mut *mut std::ffi::c_char,
         ) -> i32;
         let f: Entry = match which {
-            0 => crate::store::ffi::ffsrs_store_optimizer_items,
-            1 => crate::store::ffi::ffsrs_store_calibration_items,
             2 => crate::store::ffi::ffsrs_store_rwkv_rows,
             _ => crate::store::ffi::ffsrs_store_rwkv_log_tail,
         };
@@ -1696,6 +1691,36 @@ fn cmd_abi(
             e,
         )
     })
+}
+
+/// 经 C 入口选一份训练集；[cancel] = 取消标志的值。
+fn training_abi(
+    h: *mut SrsCoreHandle,
+    request: &Value,
+    cancel: i32,
+) -> Result<crate::training_set::TrainingSet, String> {
+    let text = request.to_string();
+    let flag = std::sync::atomic::AtomicI32::new(cancel);
+    let mut set: *mut crate::training_set::TrainingSet = std::ptr::null_mut();
+    let mut err: *mut std::ffi::c_char = std::ptr::null_mut();
+    let rc = crate::store::ffi::ffsrs_store_training_set(
+        h,
+        text.as_ptr(),
+        text.len(),
+        &flag,
+        &mut set,
+        &mut err,
+    );
+    if rc == 0 {
+        return Ok(*unsafe { Box::from_raw(set) });
+    }
+    assert!(set.is_null());
+    let text = unsafe { std::ffi::CStr::from_ptr(err) }
+        .to_str()
+        .unwrap()
+        .to_owned();
+    crate::ffsrs_free_string(err);
+    Err(text)
 }
 
 /// 第 [k] 个 8 字节字置零（指纹里的「最大序号」：两代各是各的游标，`cmd/training.rs` 文件头）。
@@ -1769,28 +1794,39 @@ fn preview_and_training_entries_through_the_c_abi_match_protocol_3() {
         .map(|g| vec![g[0].clone()])
         .collect();
     let n = seeds.len() as i64;
-    let card_ids: Vec<i64> = (1..=n).collect();
+    let card_ids: Vec<i64> = seeds
+        .iter()
+        .map(|g| crate::store::schema::anki_numeric_id(&g[0]))
+        .collect();
     let rwkv_ids: Vec<i64> = (1..=4 * n).collect();
-    for (alg, code) in [(Alg::Fsrs6, 0), (Alg::Fsrs7, 1)] {
-        let mut args = vec![n, code, 0, 4];
-        args.extend(&card_ids);
+    let ids: Vec<&str> = seeds.iter().map(|g| g[0].as_str()).collect();
+    for (alg, name) in [(Alg::Fsrs6, "fsrs6"), (Alg::Fsrs7, "fsrs7")] {
         let old =
             m.d.core
-                .optimizer_items(&seeds, &card_ids, alg, &day)
+                .training_set(&seeds, &card_ids, alg, &day, true)
                 .unwrap();
-        let new = cmd_abi(m.h, 0, &seeds, None, &args).unwrap();
-        assert_eq!(new, old, "optimizer {alg:?}");
-        assert!(word(&new, 2) > 0, "has items");
-        let old =
-            m.d.core
-                .calibration_items(&seeds, &card_ids, alg, &day)
-                .unwrap();
-        assert_eq!(
-            cmd_abi(m.h, 1, &seeds, Some(P), &args).unwrap(),
-            old,
-            "calibration {alg:?}"
-        );
+        let request = |extra: Value| {
+            let mut r = json!({"profile": P, "algorithm": name, "utcOffsetMin": 0, "rolloverHour": 4, "samples": true});
+            r.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            training_abi(m.h, &r, 0)
+        };
+        let new = request(json!({"cards": ids})).unwrap();
+        assert!(!new.item_cards.is_empty(), "has items");
+        assert_eq!(new, old, "{name}");
+        // 范围两个都给 / 都不给、没绑定的 profile：报错，不给句柄。
+        for bad in [
+            json!({}),
+            json!({"cards": ids, "decks": ids}),
+            json!({"cards": ids, "profile": "nobody"}),
+        ] {
+            assert!(request(bad.clone()).is_err(), "{bad}");
+        }
     }
+    // 调用方的取消标志已经置位：停在第一个批次边界。
+    let r = json!({"profile": P, "cards": ids, "algorithm": "fsrs7", "utcOffsetMin": 0, "rolloverHour": 4});
+    assert_eq!(training_abi(m.h, &r, 1).unwrap_err(), "cancelled");
     let mut args = vec![n, 0, 0, 4, 0];
     args.extend(&rwkv_ids);
     let old = m.d.core.rwkv_cards(&seeds, &rwkv_ids, &day).unwrap();
@@ -2034,18 +2070,16 @@ fn with_media(d: &Device) {
     d.apply(MT, events);
 }
 
-/// 媒体回收的两条写只改本机状态行（待回收集合），不推进写入代数（`G4Core::write_local`）：统计原料缓存照样命中，后台
-/// 分批回收不会让下一次统计整份重算。状态确实写下了（下一次 queue 读得到上一次并进去的）。
+/// 媒体回收的两条写只改本机状态行（待回收集合），不碰统计原料的那几张表（`G4Core::write_local`）：后台分批
+/// 回收不会让下一次统计重读。状态确实写下了（下一次 queue 读得到上一次并进去的）。
 #[test]
-fn media_gc_writes_keep_the_write_generation() {
+fn media_gc_writes_keep_the_raw_stats() {
     use crate::store::gen4::dispatch::stats_cached;
-    use std::sync::atomic::Ordering;
     let m = migrated_prepared(false, &with_media);
     let core = crate::store::ffi::core_of(m.h).unwrap();
     let sreq = stats_req();
     let before = g4(m.h, "stats_rows", MT, sreq.clone());
     let w0 = stats_cached(&core).expect("stats cached");
-    assert_eq!(core.writes.load(Ordering::SeqCst), w0);
     let q = g4(
         m.h,
         "media_gc_queue",
@@ -2064,7 +2098,6 @@ fn media_gc_writes_keep_the_write_generation() {
         json!({"root": d.0.to_str().unwrap(), "aliveAfter": MT - 90 * DAY, "freshAfter": i64::MAX}),
     );
     assert!(!d.0.join("x.png").exists(), "{r}");
-    assert_eq!(core.writes.load(Ordering::SeqCst), w0, "local-only writes");
     assert_eq!(g4(m.h, "stats_rows", MT, sreq), before);
     assert_eq!(stats_cached(&core), Some(w0));
 }

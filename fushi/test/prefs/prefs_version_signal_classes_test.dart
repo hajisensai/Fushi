@@ -11,6 +11,8 @@ import 'package:fushi/src/prefs/app_pref_keys.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
+import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 
 import '../helpers/ast_receiver.dart';
@@ -74,6 +76,23 @@ void main() {
       expect(typed.encode('h1'), PrefCodec.encode('h1'), reason: key);
       expect(typed.decode(PrefCodec.encode('h1')), 'h1', reason: key);
       expect(typed.decode(null), '', reason: key);
+    }
+  });
+
+  test('按通道分槽的键族（互联 host 的账、刮削元数据的账）：写入不抬水位', () {
+    for (final SyncChannelScope scope in SyncChannelScope.all) {
+      for (final String key in <String>[
+        aggregateHostLedgerPrefKey(scope),
+        videoMetadataPullLedgerPrefKey(scope),
+      ]) {
+        expect(kFushiPrefRegistry.lookup(key), isA<PrefKeyFamily<String>>());
+        expect(signals(key), isFalse, reason: key);
+        expect(
+          SyncRepository.deviceLocalPrefKeys.contains(key),
+          isTrue,
+          reason: '随备份带走会让新设备以为都拉过了：$key',
+        );
+      }
     }
   });
 

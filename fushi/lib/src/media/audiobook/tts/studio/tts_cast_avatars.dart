@@ -7,7 +7,7 @@ import 'dart:math' as math;
 import 'dart:typed_data' show ByteData;
 import 'dart:ui' as ui;
 
-import 'package:flutter/widgets.dart' show FileImage, ImageProvider;
+import 'package:flutter/widgets.dart' show ImageProvider;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show EpubImageRef;
 import 'package:fushi_engine/epub/opened_epub_book.dart' show OpenedEpubBook;
@@ -22,6 +22,7 @@ import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 import 'package:fushi/src/reader/reader_collection_volumes.dart'
     show openImportedEpubForPeek;
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 
 /// 裁剪时源图的解码边长上限（像素）：框一张脸要留够细节。
 const int kTtsCastAvatarSourceMaxPixels = 2048;
@@ -35,7 +36,7 @@ const int kTtsCastAvatarBookImageLimit = 200;
 /// 头像图片目录。
 Directory ttsCastAvatarDirFor(AudioProductionHost host) => Directory(
   p.join(
-    AppStorageArea.ttsCast.pathUnder(host.databaseDirectory.path),
+    EngineStorageArea.ttsCast.pathUnder(host.databaseDirectory.path),
     'avatars',
   ),
 );
@@ -104,7 +105,7 @@ Map<int, ImageProvider> ttsCastAvatarImages(
               ?.file,
         )
         case final File file)
-      e.value: FileImage(file),
+      e.value: resizedFileImage(file),
 };
 
 /// 系列里的一卷。

@@ -449,17 +449,7 @@ class _VideoOrganizeCtl {
         if (await _db.getMediaCollectionById(collectionId) == null) {
           throw CtlFailure.notFound('没有这个合集：$collectionId');
         }
-        final List<VideoBookRow> rows = <VideoBookRow>[];
-        for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-          collectionId,
-        )) {
-          if (item.mediaType != MediaKind.video.dbValue) continue;
-          final VideoBookRow? row = await _db.getVideoBookByBookUid(
-            item.entryKey,
-          );
-          if (row != null) rows.add(row);
-        }
-        return rows;
+        return _db.getCollectionVideoBooks(collectionId);
     }
   }
 
@@ -488,10 +478,11 @@ class _VideoOrganizeCtl {
     VideoMetadataLookup? lookup;
     if (work != null) {
       lookup = await lookupOfWork(_db, work.id);
-      for (final VideoMetadataSeasonRow season
-          in await _db.getVideoMetadataSeasons(work.id)) {
-        final List<VideoMetadataEpisodeRow> episodes = await _db
-            .getVideoMetadataEpisodes(season.id);
+      for (final (
+            :VideoMetadataSeasonRow season,
+            :List<VideoMetadataEpisodeRow> episodes,
+          )
+          in await _db.getVideoMetadataSeasonsWithEpisodes(work.id)) {
         int local = 0;
         final List<Map<String, Object?>> listed = <Map<String, Object?>>[];
         for (final VideoMetadataEpisodeRow e in episodes) {
@@ -608,10 +599,14 @@ class _VideoOrganizeCtl {
     // (分栏, 文件名集号) → 文件：同一栏里集号撞车多半是短篇 / 特典混进了正片。
     final Map<(String, int), List<String>> byEpisode =
         <(String, int), List<String>>{};
+    final Map<String, List<VideoMetadataEpisodeRow>> boundByUid = await _db
+        .getVideoMetadataEpisodesOfBooks(<String>[
+          for (final VideoBookRow row in listed) row.bookUid,
+        ]);
     for (final VideoBookRow row in listed) {
       final CollectionSectionResolution r = resolved[row.bookUid]!;
-      final List<VideoMetadataEpisodeRow> bound = await _db
-          .getVideoMetadataEpisodesByBook(row.bookUid);
+      final List<VideoMetadataEpisodeRow> bound =
+          boundByUid[row.bookUid] ?? const <VideoMetadataEpisodeRow>[];
       final List<int> boundSeasons = <int>[
         for (final VideoMetadataEpisodeRow e in bound)
           if (seasonNumberById[e.seasonId] case final int n) n,
@@ -742,8 +737,9 @@ class _VideoOrganizeCtl {
     }
     final List<VideoBookRow> rows = <VideoBookRow>[];
     final List<String> missing = <String>[];
+    final Map<String, VideoBookRow> found = await _db.videoBooksByUids(uids);
     for (final String uid in uids) {
-      final VideoBookRow? row = await _db.getVideoBookByBookUid(uid);
+      final VideoBookRow? row = found[uid];
       row == null ? missing.add(uid) : rows.add(row);
     }
     if (missing.isNotEmpty) {
@@ -801,15 +797,23 @@ class _VideoOrganizeCtl {
         }
       }
     }
-    for (final MediaCollectionItemRow item
-        in await _db.getAllCollectionItems()) {
-      if (item.mediaType != MediaKind.video.dbValue ||
-          item.entryKey != bookUid) {
-        continue;
-      }
-      final VideoMetadataWorkRow? work = await _db
-          .getVideoMetadataWorkByCollection(item.collectionId);
-      if (work != null) return work;
+    final List<int> collectionIds = <int>[
+      for (final MediaCollectionItemRow item
+          in await _db.getAllCollectionItems())
+        if (item.mediaType == MediaKind.video.dbValue &&
+            item.entryKey == bookUid)
+          item.collectionId,
+    ];
+    final Map<int?, VideoMetadataWorkRow> works = <int?, VideoMetadataWorkRow>{
+      for (final VideoMetadataWorkRow work
+          in await _db.getVideoMetadataWorksFor(
+            collectionIds: collectionIds,
+            bookUids: const <String>[],
+          ))
+        work.collectionId: work,
+    };
+    for (final int id in collectionIds) {
+      if (works[id] case final VideoMetadataWorkRow work) return work;
     }
     return null;
   }
@@ -945,8 +949,11 @@ class _VideoOrganizeCtl {
     );
     final List<String> roots = await _libraryRoots();
     final List<Map<String, Object?>> out = <Map<String, Object?>>[];
+    final Map<String, VideoBookRow> books = await _db.videoBooksByUids(<String>[
+      for (final VideoPlacementFinding f in audit.findings) f.bookUid,
+    ]);
     for (final VideoPlacementFinding f in audit.findings) {
-      final VideoBookRow? row = await _db.getVideoBookByBookUid(f.bookUid);
+      final VideoBookRow? row = books[f.bookUid];
       out.add(<String, Object?>{
         ...f.toJson(),
         if (row != null)

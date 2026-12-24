@@ -6,10 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/reader/highlight_stroke_preview.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// 高亮条笔触样式（用户 2026-10-15「高亮条自定义做成配置」「全部高亮都要能选」）：偏好 →
 /// 正文 CSS 变量 → 窄条层 JS 的契约。JS 的真画法在真 Chrome 里验
@@ -26,7 +27,7 @@ void main() {
     return settings;
   }
 
-  final String js = ReaderSelectionScripts.source();
+  final String js = readerEngineFile('selection');
 
   test('wire names: unknown values fall back to classic', () {
     for (final HighlightStrokeStyle s in HighlightStrokeStyle.values) {

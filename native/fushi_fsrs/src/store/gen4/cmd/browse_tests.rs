@@ -24,6 +24,7 @@ use super::tests::{N1, N2, N3, Pair, T0, card, library, note, on_p3};
 use super::tests_class::{ANKI_NT, DECK, Twin, base_ops, land, set, twin, u};
 use crate::gen4::op::tests::id;
 use crate::gen4_ids::rules::{self, CANONICAL};
+use crate::registers::NoteContent;
 use crate::store::browse::{P3, Sessions, Source};
 use crate::store::gen4::derive::Index;
 use crate::store::gen4::derive::tests::{native, op, with};
@@ -589,7 +590,7 @@ fn keyed_tables_resolve_member_keys_to_the_canonical_key() {
     });
 }
 
-/// 浏览的修改行（[Source::edits]，`edited:` 与按修改时间排都读它）含笔记的合成 `tags` 行：只加一个标签（OR-Set 操作，
+/// 浏览读的笔记内容（[Source::contents]，`edited:` 与按修改时间排都读它）含笔记的合成 `tags` 行：只加一个标签（OR-Set 操作，
 /// 不进寄存器）也把笔记的最后改动时刻推到那条标签操作；只要字段键时不带它；`tags` 不当字段原文（C7）。
 #[test]
 fn browse_edits_count_the_last_tag_op_as_a_modification() {
@@ -600,10 +601,9 @@ fn browse_edits_count_the_last_tag_op_as_a_modification() {
         let modified = |keys: &[String]| -> (Vec<(String, String)>, Option<i64>) {
             let src = G4::new(t, col);
             let mut out = None;
-            src.edits(Some(std::slice::from_ref(&note)), keys, &mut |id, rows| {
+            src.contents(Some(std::slice::from_ref(&note)), keys, &mut |id, c| {
                 assert_eq!(id, note);
-                out = Some(crate::registers::note_browse_values(rows)?);
-                Ok(())
+                out = Some((c.values, c.modified));
             })
             .unwrap();
             out.expect("the note has edits")
@@ -631,6 +631,139 @@ fn browse_edits_count_the_last_tag_op_as_a_modification() {
         // 键里点名了 `tags`：带它（只要字段键时省掉的那一行，点名时不能省）。
         assert_eq!(modified(&[field.clone(), "tags".to_owned()]).1, Some(900));
         assert_eq!(modified(&["tags".to_owned()]).1, Some(900));
+    });
+}
+
+/// 浏览 / 统计 / 按字段批量读走的内容投影（[super::note_content]，直接读判好的胜者）= 拼出修改行再过寄存器内核的投影：
+/// 并发字段改动、带盐成员、标签、出处、删除，限键与不限键都一样。
+#[test]
+fn note_content_equals_the_projection_of_the_edit_rows() {
+    with(|t, col| {
+        let w = land(t, col);
+        let field = format!("f/{}", w.c_field.text());
+        write(
+            t,
+            col,
+            0xd7,
+            1,
+            900,
+            &[
+                crate::gen4::op::Body4::TagAdd {
+                    note: u(w.note[1]),
+                    tag: "zz".into(),
+                },
+                set(
+                    EntKind::Note,
+                    u(w.note[0]),
+                    "source",
+                    json!({"kind": "video", "title": "t"}),
+                ),
+                set(EntKind::Note, u(w.note[1]), &field, json!("later")),
+            ],
+        );
+        t.tx(|t| {
+            let mut ix = Index::new(t, col);
+            let notes: Vec<crate::store::gen4::derive::Ref> = {
+                let mut stmt = t
+                    .conn()
+                    .prepare("SELECT id FROM notes WHERE col = ?1")
+                    .unwrap();
+                stmt.query_map([col], |r| r.get(0))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+            };
+            assert!(!notes.is_empty());
+            let only_field = |k: &str| k == field;
+            let field_and_tags = |k: &str| k == field || k == "tags";
+            let picks: [Option<&dyn Fn(&str) -> bool>; 3] =
+                [None, Some(&only_field), Some(&field_and_tags)];
+            for n in &notes {
+                for keys in picks {
+                    let rows = super::edit_rows_where(t, &mut ix, EntKind::Note, n, "p", keys)?.0;
+                    let edits: Vec<crate::registers::StoredEdit<'_>> = rows
+                        .iter()
+                        .map(|(_, j, s)| (j.as_str(), *s, None))
+                        .collect();
+                    let got = super::note_content(t, &mut ix, n, keys)?;
+                    assert_eq!(got, NoteContent::of_edits(&edits)?);
+                    assert!(!got.values.is_empty());
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
+/// 装字段原文 / 最后改动时刻 / 出处（首次全文检索、按修改时间排、`edited:`、统计的出处）直接读判好的胜者：没有跨成员
+/// 寄存器的笔记一次修改行都不拼（`derive.rs` `edit_lines_as`，拼行 + 行 JSON 来回解析曾占首次全文检索的八成以上）。
+/// 换回拼行再过寄存器内核的写法，值照样对、这里红。
+#[test]
+fn reading_note_contents_builds_no_edit_lines() {
+    use crate::store::gen4::derive::cost;
+    with(|t, col| {
+        land(t, col);
+        write(t, col, 0xd1, 1, 1000, &many_notes(6, 1));
+        let ids: Vec<String> = (0..6).map(|i| many_id(i).text()).collect();
+        for keys in [vec![], vec!["source".to_owned()]] {
+            let before = cost::get(&cost::NOTE_LINE_BUILDS);
+            let mut seen = Vec::new();
+            G4::new(t, col)
+                .contents(Some(&ids), &keys, &mut |id, c| {
+                    assert_eq!(c.values.is_empty(), !keys.is_empty(), "{id}");
+                    seen.push(id.to_owned());
+                })
+                .unwrap();
+            assert_eq!(seen, ids);
+            assert_eq!(cost::get(&cost::NOTE_LINE_BUILDS) - before, 0, "{keys:?}");
+        }
+    });
+}
+
+/// 文本排序键按会话里的笔记各算一次（`browse_stats` 的 `sortKeys`）：同一列重查、反向、换搜索都不再算；改一条笔记只补
+/// 算那一条，新的顺序与新会话相同（不会停在旧键上）；换列重算。
+#[test]
+fn text_sort_keys_are_made_once_per_note() {
+    with(|t, col| {
+        let w = land(t, col);
+        let deck = id(DECK).text();
+        let types = twin_types(&w, None);
+        write(t, col, 0xd1, 1, 1000, &many_notes(6, 1));
+        let mut b = Browse::new();
+        let query = |b: &mut Browse, sort: &str, asc: bool| -> Value {
+            let mut req = ctx(types.clone(), &deck, json!({"mode": "notes"}));
+            req["sort"] = json!({"col": sort, "asc": asc, "field": "E"});
+            let v = run_raw(b, t, col, "browse_query", req);
+            run(b, t, col, "browse_rows", json!({"gen": v["gen"]})).0
+        };
+        let keys = |b: &mut Browse| stats(b, t, col)["sortKeys"].as_u64().unwrap();
+        for sort in ["field", "sortField"] {
+            let before = keys(&mut b);
+            query(&mut b, sort, true);
+            let n = keys(&mut b) - before;
+            assert!(n >= 6, "{sort}: {n}");
+            query(&mut b, sort, false);
+            query(&mut b, sort, true);
+            assert_eq!(keys(&mut b) - before, n, "{sort}: a requery makes no key");
+        }
+        let field = format!("f/{}", w.c_field.text());
+        query(&mut b, "field", true);
+        let before = keys(&mut b);
+        let old = query(&mut b, "field", true);
+        write(
+            t,
+            col,
+            0xd7,
+            1,
+            2000,
+            &[set(EntKind::Note, u(many_id(5)), &field, json!("a0"))],
+        );
+        let live = query(&mut b, "field", true);
+        assert_eq!(keys(&mut b) - before, 1, "only the edited note");
+        assert_ne!(live, old, "the edited note moved");
+        assert_eq!(live, query(&mut Browse::new(), "field", true));
+        assert_eq!(stats(&mut b, t, col)["sessions"], json!(1));
     });
 }
 

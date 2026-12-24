@@ -19,18 +19,27 @@ import 'audiobook_model.dart';
 /// 播放控制器拆分 / 合成全书毫秒用的就是这一份（唯一真相源），[cues] 不必有序。
 /// 没有任何 cue 时返回空列表（全书毫秒退化为文件 0 的文件内毫秒）。
 List<int> audiobookFileDurationsFromCues(Iterable<AudioCue> cues) {
-  int maxIdx = -1;
+  final Map<int, int> maxEndByFile = <int, int>{};
   for (final AudioCue cue in cues) {
-    if (cue.audioFileIndex > maxIdx) maxIdx = cue.audioFileIndex;
+    final int held = maxEndByFile[cue.audioFileIndex] ?? cue.endMs;
+    maxEndByFile[cue.audioFileIndex] = cue.endMs > held ? cue.endMs : held;
+  }
+  return audiobookFileDurationsFromMaxEnds(maxEndByFile);
+}
+
+/// [audiobookFileDurationsFromCues] 的聚合形态：「文件下标 → 该文件内 cue 的最大
+/// `endMs`」已经由库里算好（`FushiDatabase.audioCueMaxEndByFile`）时用它，不必把整本 cue
+/// 读回来。负下标不算文件；中间没有 cue 的文件时长为 0。
+List<int> audiobookFileDurationsFromMaxEnds(Map<int, int> maxEndByFile) {
+  int maxIdx = -1;
+  for (final int idx in maxEndByFile.keys) {
+    if (idx > maxIdx) maxIdx = idx;
   }
   if (maxIdx < 0) return const <int>[];
-  final List<int> durations = List<int>.filled(maxIdx + 1, 0);
-  for (final AudioCue cue in cues) {
-    final int idx = cue.audioFileIndex;
-    if (idx < 0) continue;
-    if (cue.endMs > durations[idx]) durations[idx] = cue.endMs;
-  }
-  return durations;
+  return <int>[
+    for (int i = 0; i <= maxIdx; i++)
+      if (maxEndByFile[i] case final int end when end > 0) end else 0,
+  ];
 }
 
 /// 全书毫秒编码用的各文件时长——播放控制器编码与仓库层换字幕时的换算**共用这一条**。
@@ -41,12 +50,18 @@ List<int> audiobookFileDurationsFromCues(Iterable<AudioCue> cues) {
 List<int> audiobookPositionDurationsMs(
   Iterable<AudioCue> cues, {
   List<int> remoteTrackDurationsMs = const <int>[],
-}) {
-  final List<int> fromCues = audiobookFileDurationsFromCues(cues);
-  return fromCues.isEmpty && remoteTrackDurationsMs.isNotEmpty
-      ? remoteTrackDurationsMs
-      : fromCues;
-}
+}) => audiobookPositionDurationsOf(
+  audiobookFileDurationsFromCues(cues),
+  remoteTrackDurationsMs: remoteTrackDurationsMs,
+);
+
+/// [audiobookPositionDurationsMs]，cue 推出的各文件时长 [fromCues] 已经算好时用。
+List<int> audiobookPositionDurationsOf(
+  List<int> fromCues, {
+  List<int> remoteTrackDurationsMs = const <int>[],
+}) => fromCues.isEmpty && remoteTrackDurationsMs.isNotEmpty
+    ? remoteTrackDurationsMs
+    : fromCues;
 
 /// 把按 [oldDurationsMs] 编码的全书毫秒 [globalMs] 换算成按 [newDurationsMs]
 /// 编码的全书毫秒，保持（文件下标, 文件内偏移）这一**真实时间位置**不变。

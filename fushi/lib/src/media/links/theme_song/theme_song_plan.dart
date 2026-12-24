@@ -193,10 +193,11 @@ Future<List<ThemeSongEpisode>> expandThemeSongEpisodes(
         MediaLinkKind.audiobook:
       return const <ThemeSongEpisode>[];
   }
+  final Map<String, VideoBookRow> rows = await db.videoBooksByUids(bookUids);
   final List<ThemeSongEpisode> out = <ThemeSongEpisode>[];
   int number = 0;
   for (final String uid in bookUids) {
-    final VideoBookRow? row = await db.getVideoBookByBookUid(uid);
+    final VideoBookRow? row = rows[uid];
     if (row == null) {
       number++;
       continue;

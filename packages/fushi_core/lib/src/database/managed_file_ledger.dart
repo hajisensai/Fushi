@@ -1469,6 +1469,10 @@ Future<int> managedFilesPendingDeleteCount(FushiDatabase db) async =>
 abstract interface class ManagedContentSink {
   /// [path]（本机绝对路径）的内容刚变过。
   Future<void> contentChanged(String path);
+
+  /// 写入原语要删掉被换下的旧文件之前调：属主行指向新文件的那次提交先落盘
+  /// （[FushiDatabase.flushCommitsToDisk]），断电后不会剩下「库指着旧文件、旧文件已删」。
+  Future<void> flushCommitsToDisk();
 }
 
 /// 宿主的 [ManagedContentSink]：按本 isolate 的根注册表把路径换成逻辑路径，交账本失效。
@@ -1483,4 +1487,7 @@ final class ManagedLedgerContentSink implements ManagedContentSink {
     _db,
     rootRegistry.hostRoots.managedAreas,
   ).invalidateBytesAt(rootRegistry.toStored(path));
+
+  @override
+  Future<void> flushCommitsToDisk() => _db.flushCommitsToDisk();
 }

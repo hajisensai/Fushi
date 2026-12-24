@@ -16,9 +16,11 @@
 //! - **顺序**：卡片行按卡 ID（`cards` 主键序，协议 3 那句没写 `ORDER BY`、顺序随查询计划）；复习行按 (发生时刻, 日志
 //!   ID)（协议 3 只按时刻，同一时刻的先后随计划）。卡片上的浮点和按行序累加，所以与协议 3 的差最多是同一组数换个
 //!   顺序相加的末位误差，对拍按 1e-9 的相对误差比。
-//! - **原料缓存**（协议 3 `StatsCache`：按 profile + 统计指纹 + 写入代数留一份原料）不在这里：这里每条命令在一个读快照
-//!   里现读一份。缓存由命令层持有（`kernel.rs` `G4Core` 的 `stats`，按集合 + 统计指纹 + 写入代数 + 缓存层代号命中），
-//!   分发器（`dispatch.rs` `stats`）没命中时调 [snapshot_of] 读原料；`stats_release` 也在分发器里丢掉它。
+//! - **原料缓存**（协议 3 `StatsCache`：按 profile + 统计指纹 + 写入代数留一份原料，任何写入都作废）：命令层常驻最近一份
+//!   （`kernel.rs` `G4Core` 的 `stats`）。写连接上的触发器（`cmd/study.rs` `install_touch`）只在原料真正依赖的四张表
+//!   （`cards` / `notes` / `note_languages` / `stats`）有增删改时记下那几行，分发器（`dispatch.rs` `stats`）下次读之前
+//!   按行换进来（[refresh]）；查词、同步记账、牌组设置不碰这四张表，什么都不重读。攒满（导入、整层重建）、换集合、
+//!   Secondary 上库变了才整份读（[snapshot_of]）。`stats_release` 在分发器里丢掉它。
 //!
 //! # 代价
 //!
@@ -31,24 +33,49 @@ use serde_json::Value;
 
 use super::browse::G4;
 use super::{profile_of, ref_of, snapshot};
-use crate::registers;
 use crate::store::browse::Source;
 use crate::store::gen4::derive::{Index, Ref};
 use crate::store::gen4::schema::sql;
 use crate::store::gen4::truth::Truth;
+use crate::store::queue::Dirty;
 use crate::store::series::{SeriesIndex, media_id};
-use crate::store::stats::{self, Snapshot};
+use crate::store::stats::{self, Snapshot, StatsChange, StatsPatch};
 
 /// 可见卡（连同笔记行的创建时刻与出处）：列与 `stats::Snapshot::load` 的第一条查询一一对应。
-const CARDS: &str = "SELECT c.id, c.note_id, c.deck_id, c.queue, c.scheduled_days, c.suspended, \
+const CARD_COLUMNS: &str = "SELECT c.id, c.note_id, c.deck_id, c.queue, c.scheduled_days, c.suspended, \
      c.buried_until_day, c.scheduler, c.due_day, c.due_at, c.stability, c.difficulty, c.last_reviewed_at, c.lapses, \
      c.reps, COALESCE(n.created_at, c.note_created_at), c.last_log_id, n.source_kind, n.source_title, l.language \
      FROM cards c LEFT JOIN notes n ON n.col = c.col AND n.id = c.note_id LEFT JOIN note_languages l ON l.col=c.col AND l.note=c.note_id \
-     WHERE c.col = ?1 AND c.hidden = 0 ORDER BY c.id";
+     WHERE c.col = ?1 AND c.hidden = 0";
 
 /// 有效复习投影，按发生时刻：列与 `stats::Snapshot::load` 的第二条查询一一对应。
-const REVIEWS: &str = "SELECT card, at, utc_offset_min, rating, kind, duration_ms, prev_due_day, maturity_delta \
-     FROM stats WHERE col = ?1 ORDER BY at, log";
+const REVIEW_COLUMNS: &str = "SELECT card, at, utc_offset_min, rating, kind, duration_ms, prev_due_day, maturity_delta \
+     FROM stats WHERE col = ?1";
+
+/// 整份读与按改动增量读（[refresh]）的查询：列只写一份，差别只在范围。
+struct Queries {
+    cards: String,
+    reviews: String,
+    cards_by_id: String,
+    cards_by_note: String,
+    reviews_at: String,
+}
+
+fn queries() -> &'static Queries {
+    static Q: std::sync::OnceLock<Queries> = std::sync::OnceLock::new();
+    Q.get_or_init(|| {
+        let ids = super::writes_intent::in_ids("?2");
+        Queries {
+            cards: format!("{CARD_COLUMNS} ORDER BY c.id"),
+            reviews: format!("{REVIEW_COLUMNS} ORDER BY at, log"),
+            cards_by_id: format!("{CARD_COLUMNS} AND c.id IN {ids}"),
+            cards_by_note: format!("{CARD_COLUMNS} AND c.note_id IN {ids}"),
+            reviews_at: format!(
+                "{REVIEW_COLUMNS} AND at IN (SELECT value FROM json_each(?2)) ORDER BY at, log"
+            ),
+        }
+    })
+}
 
 /// 集合 [col] 的统计原料，在一个读快照里读（[snapshot]）。
 pub(crate) fn snapshot_of(t: &Truth<'_>, col: i64) -> Result<Snapshot, String> {
@@ -58,7 +85,39 @@ pub(crate) fn snapshot_of(t: &Truth<'_>, col: i64) -> Result<Snapshot, String> {
 fn read_snapshot(t: &Truth<'_>, col: i64) -> Result<Snapshot, String> {
     // 没绑定的集合照旧报错（读的是集合号，profile 本身原料里不留）。
     profile_of(t, col)?;
-    Snapshot::load_with(t.conn(), CARDS, REVIEWS, &col)
+    let q = queries();
+    Snapshot::load_with(t.conn(), &q.cards, &q.reviews, &col)
+}
+
+/// 把写连接触发器记下的改动（[dirty]，没有攒满）换进常驻的原料 [snap]，读的是当前读快照。
+pub(crate) fn refresh(
+    t: &Truth<'_>,
+    col: i64,
+    snap: &mut Snapshot,
+    dirty: &Dirty,
+) -> Result<(), String> {
+    profile_of(t, col)?;
+    let q = queries();
+    let cards: Vec<String> = dirty.cards.iter().cloned().collect();
+    let notes: Vec<String> = dirty.notes.iter().cloned().collect();
+    let mut ats: Vec<i64> = dirty.stats_at.iter().copied().collect();
+    ats.sort_unstable();
+    snap.apply(
+        t.conn(),
+        &StatsPatch {
+            owner: col,
+            cards_by_id: &q.cards_by_id,
+            cards_by_note: &q.cards_by_note,
+            reviews_at: &q.reviews_at,
+        },
+        &StatsChange {
+            cards: super::writes_intent::ids_json(&cards),
+            card_ids: cards,
+            notes: super::writes_intent::ids_json(&notes),
+            ats,
+        },
+        &|a, b| super::sql_order(&ref_of(a)).cmp(&super::sql_order(&ref_of(b))),
+    )
 }
 
 /// `stats_report`：一个范围 + 一个牌组子集的全部聚合值（同协议 3）。
@@ -133,14 +192,12 @@ pub(crate) fn series_titles(
     }
     if !read.is_empty() {
         let ids: Vec<String> = read.keys().cloned().collect();
-        G4::new(t, col).edits(Some(&ids), &["source".to_owned()], &mut |id, stored| {
-            let (_, _, source) = registers::note_browse_detail(stored)?;
-            let media = media_id(&source);
+        G4::new(t, col).contents(Some(&ids), &["source".to_owned()], &mut |id, c| {
+            let media = media_id(&c.source);
             titled(id, media.as_deref());
             if let Some(key) = read.get(id) {
                 memo.insert((col, id.to_owned()), (key.clone(), media));
             }
-            Ok(())
         })?;
     }
     Ok(out)

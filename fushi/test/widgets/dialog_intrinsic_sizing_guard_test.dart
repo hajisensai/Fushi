@@ -33,6 +33,7 @@ import 'package:fushi/src/utils/components/fushi_marquee.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -334,13 +335,42 @@ final List<_Control> _controls = <_Control>[
     ),
   ),
   _Control(
+    'FushiTabBar',
+    (_) => const DefaultTabController(
+      length: 2,
+      child: FushiTabBar(
+        tabs: <Widget>[
+          Tab(text: 'Chapter'),
+          Tab(text: 'Volume'),
+        ],
+      ),
+    ),
+  ),
+  _Control(
+    'FushiTextFieldControl (numeric form row)',
+    (_) => const FushiAppleFormRowScope(
+      label: 'Font size',
+      child: FushiTextFieldControl(
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(suffixText: 'px'),
+      ),
+    ),
+  ),
+  _Control(
     'AdaptiveSettingsNavigationRow',
     (_) => AdaptiveSettingsNavigationRow(title: 'Fields', onTap: () {}),
   ),
 ];
 
 enum _Design {
-  md3('MD3', glassDesign: false, glass: FushiGlassMaterial.off),
+  fushi('Fushi', glassDesign: false, glass: FushiGlassMaterial.off),
+  // 默认外观的控件改走自绘实色件（2026-12-24 拍板）后，M3E 分支只剩墨水屏。
+  m3e(
+    'M3E e-ink',
+    glassDesign: false,
+    glass: FushiGlassMaterial.off,
+    eink: true,
+  ),
   apple('Apple', glassDesign: true, glass: FushiGlassMaterial.off),
   appleGlass(
     'Apple premium glass',
@@ -348,11 +378,17 @@ enum _Design {
     glass: FushiGlassMaterial.premium,
   );
 
-  const _Design(this.label, {required this.glassDesign, required this.glass});
+  const _Design(
+    this.label, {
+    required this.glassDesign,
+    required this.glass,
+    this.eink = false,
+  });
 
   final String label;
   final bool glassDesign;
   final FushiGlassMaterial glass;
+  final bool eink;
 }
 
 /// 对话框宿主：FushiAlertDialog 默认（scrollable: null → FushiDialogContentScroll）
@@ -394,6 +430,7 @@ Future<void> _pumpInDialog(
         textTheme: Typography.material2021().black,
         glass: design.glass,
         glassDesign: design.glassDesign,
+        eink: design.eink,
       ).copyWith(platform: platform),
       builder: (BuildContext context, Widget? child) =>
           FushiGlassScope(child: child!),
@@ -419,9 +456,13 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   // 菜单路由 / 背景层），不会成为对话框正文。
   'lib/src/utils/adaptive/adaptive_navigation.dart': 6,
   'lib/src/utils/adaptive/fushi_tabletop_split.dart': 1,
+  // 封面放大进详情：整页路由的过场层，尺寸就是整屏。
+  'lib/src/utils/adaptive/fushi_zoom_layer.dart': 1,
   'lib/src/utils/adaptive/nav_rail/apple_sidebar_tabs.part.dart': 1,
   'lib/src/utils/adaptive/nav_rail/nav_rail_peek.part.dart': 1,
   'lib/src/utils/components/apple/apple_bar_chart.dart': 1,
+  // 屏幕底部的提示浮层，不在对话框里。
+  'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
   'lib/src/utils/components/fushi_carousel.dart': 1,
   'lib/src/utils/components/fushi_continue_blocks.dart': 3,
   'lib/src/utils/components/fushi_continue_card_row.dart': 1,
@@ -445,7 +486,8 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_poster_block.dart': 1,
   'lib/src/utils/components/fushi_reorderable_grid.dart': 1,
   'lib/src/utils/components/fushi_search.dart': 1,
-  'lib/src/utils/components/glass/fushi_glass_bars.dart': 5,
+  // 顶栏 / 底栏的滚动边缘渐隐，Positioned 定尺寸。
+  'lib/src/utils/components/glass/fushi_apple_scroll_chrome.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_overlays.dart': 1,
   'lib/src/utils/components/page_backdrop_layer.dart': 1,
   'lib/src/utils/components/prebaked_blur_image.dart': 1,
@@ -462,11 +504,16 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   // 控件覆盖），或 LayoutBuilder 位于定尺寸父级之内、固有查询到不了它。
   // 取色器（FushiIntrinsicSize）。
   'lib/src/utils/components/fushi_dialog_color_picker.dart': 1,
+  // 五个是页面级导航栏 / 工具栏；另一个是铺满档页签条（FushiIntrinsicSize，表里
+  // 的 FushiTabBar 覆盖）。
+  'lib/src/utils/components/glass/fushi_glass_bars.dart': 6,
+  // 表单行里的数值字段（FushiIntrinsicSize）。
+  'lib/src/utils/components/glass/fushi_glass_inputs.dart': 1,
   // 跑马灯（_MarqueeIntrinsics，带基线）。
   'lib/src/utils/components/fushi_marquee.dart': 1,
-  // Apple 开关圆钮（在定尺寸的开关轨道里）、Apple 滑条 / 区间滑条、Apple 分段
+  // Apple 滑条 / 区间滑条、Apple 分段
   // 主形态与分段控件本体（FushiIntrinsicSize）。
-  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 5,
+  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 4,
   // 设置行、分段行、分段条、Apple 选择行（FushiIntrinsicSize /
   // settingsRowIntrinsicSize）；MD3 选择行的下拉、滑条行的 trailing 与紧凑档
   // 标题都在 AdaptiveSettingsRow 之内。

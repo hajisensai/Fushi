@@ -13,54 +13,59 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
       key: const ValueKey<String>('game-apple-sidebar'),
       grouped: true,
       borderRadius: metrics.groupBorderRadius,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints box) {
-          final List<Widget> scrolling = _appleSessionSections(context, w);
-          return Column(
-            key: const ValueKey<String>('game-session-actions'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-                child: _buildAppleSessionCard(context, w),
-              ),
-              Expanded(
-                // 侧栏中段是次级滚动区：通知不冒泡到页头、不认领主滚动控制器
-                // （台词列表才是主滚动，同 M3E 侧栏）。
-                child: NotificationListener<Notification>(
-                  onNotification: (Notification n) =>
-                      n is ScrollNotification || n is ScrollMetricsNotification,
-                  child: SingleChildScrollView(
-                    key: const ValueKey<String>('game-session-side'),
-                    primary: false,
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                    child: FushiEntranceScope(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          for (int i = 0; i < scrolling.length; i++)
-                            FushiStaggeredEntrance(
-                              index: i,
-                              child: scrolling[i],
-                            ),
-                        ],
+      child: FushiAppleElevatedScope(
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints box) {
+            final List<Widget> scrolling = _appleSessionSections(context, w);
+            return Column(
+              key: const ValueKey<String>('game-session-actions'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                  child: _buildAppleSessionCard(context, w),
+                ),
+                Expanded(
+                  // 侧栏中段是次级滚动区：通知不冒泡到页头、不认领主滚动控制器
+                  // （台词列表才是主滚动，同 M3E 侧栏）。
+                  child: NotificationListener<Notification>(
+                    onNotification: (Notification n) =>
+                        n is ScrollNotification ||
+                        n is ScrollMetricsNotification,
+                    child: SingleChildScrollView(
+                      key: const ValueKey<String>('game-session-side'),
+                      primary: false,
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      child: FushiEntranceScope(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            for (int i = 0; i < scrolling.length; i++)
+                              FushiStaggeredEntrance(
+                                index: i,
+                                child: scrolling[i],
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              if (_hookCapture)
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: box.maxHeight * 0.45),
-                  child: SingleChildScrollView(
-                    primary: false,
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                    child: _buildAppleLookupSection(context, w),
+                if (_hookCapture)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: box.maxHeight * 0.45,
+                    ),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      child: _buildAppleLookupSection(context, w),
+                    ),
                   ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -74,7 +79,6 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
     final GalHookSessionState state = w.state;
     final List<_SessionTool> regular = w.regularTools;
     final List<_SessionTool> dangerous = w.dangerousTools;
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     return <Widget>[
       if (state.knifeTextServiceIniPath != null)
         Padding(
@@ -83,17 +87,11 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
         ),
       if (w.summary.signals.isNotEmpty) ...<Widget>[
         _AppleSectionTitle(t.game_workbench_signals_title),
-        FushiAppleGroupSurface(
-          borderRadius: metrics.groupBorderRadius,
-          child: Column(
-            children: <Widget>[
-              for (int i = 0; i < w.summary.signals.length; i++)
-                _AppleSignalRow(
-                  signal: w.summary.signals[i],
-                  last: i == w.summary.signals.length - 1,
-                ),
-            ],
-          ),
+        FushiGroupedList(
+          children: <Widget>[
+            for (final _SessionSignal signal in w.summary.signals)
+              _AppleSignalRow(signal: signal),
+          ],
         ),
       ],
       if (regular.isNotEmpty)
@@ -179,7 +177,7 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
     );
   }
 
-  /// 会话卡：中性底 + 阶段圆点 / 系统色胶囊（不整块着色）；捕获中带「停止监听」
+  /// 会话卡：中性底 + 阶段圆点 / 状态标签（不整块着色）；捕获中带「停止监听」
   /// 与「＋」（启动 / 附着 / OCR）。
   Widget _buildAppleSessionCard(BuildContext context, _AppleWorkbench w) {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
@@ -225,13 +223,11 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
                     ),
                   ),
                   if (state.phase != GalHookSessionPhase.idle)
-                    _AppleStatusCapsule(
+                    FushiTag(
                       key: const ValueKey<String>('game-session-status-chip'),
-                      label: summary.statusLabel,
-                      color: _appleSessionToneColor(
-                        context,
-                        summary.statusTone,
-                      ),
+                      text: summary.statusLabel,
+                      tone: summary.statusTone,
+                      dense: true,
                     ),
                 ],
               ),
@@ -264,25 +260,28 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
                     if (state.japaneseLocaleApplied)
                       FushiTooltip(
                         message: t.game_session_japanese_locale_hint,
-                        child: _AppleStatusCapsule(
-                          label: t.game_session_japanese_locale,
-                          color: apple.accent,
+                        child: FushiTag(
+                          text: t.game_session_japanese_locale,
+                          tone: FushiTagTone.accent,
+                          dense: true,
                         ),
                       )
                     else if (summary.localeSkippedHint != null)
                       FushiTooltip(
                         message: summary.localeSkippedHint!,
-                        child: _AppleStatusCapsule(
-                          label: t.game_session_japanese_locale_skipped,
-                          color: apple.secondaryLabel,
+                        child: FushiTag(
+                          text: t.game_session_japanese_locale_skipped,
+                          tone: FushiTagTone.neutral,
+                          dense: true,
                         ),
                       ),
                     if (state.isOcrMode)
                       FushiTooltip(
                         message: t.game_workbench_ocr_hint,
-                        child: _AppleStatusCapsule(
-                          label: t.game_ocr_mode_chip,
-                          color: apple.accent,
+                        child: FushiTag(
+                          text: t.game_ocr_mode_chip,
+                          tone: FushiTagTone.accent,
+                          dense: true,
                         ),
                       ),
                   ],
@@ -456,12 +455,9 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
             ),
           ),
           if (_hookCapture && state.isActive) ...<Widget>[
-            Padding(
-              padding: EdgeInsetsDirectional.only(start: metrics.rowHorizontal),
-              child: SizedBox(
-                height: fushiHairline(context),
-                child: ColoredBox(color: apple.separator),
-              ),
+            FushiDividerControl(
+              height: fushiHairline(context),
+              indent: metrics.rowHorizontal,
             ),
             ListenableBuilder(
               listenable: attached,
@@ -511,10 +507,9 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
 
 /// 一格实时信号（Apple）：行首圆点（就绪系统绿 / 未就绪三级灰）+ 名称 + 行尾值。
 class _AppleSignalRow extends StatelessWidget {
-  const _AppleSignalRow({required this.signal, required this.last});
+  const _AppleSignalRow({required this.signal});
 
   final _SessionSignal signal;
-  final bool last;
 
   @override
   Widget build(BuildContext context) {
@@ -524,16 +519,6 @@ class _AppleSignalRow extends StatelessWidget {
       key: signal.key,
       constraints: BoxConstraints(minHeight: metrics.rowMinHeight),
       padding: EdgeInsets.symmetric(horizontal: metrics.rowHorizontal),
-      decoration: last
-          ? null
-          : BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: apple.separator,
-                  width: fushiHairline(context),
-                ),
-              ),
-            ),
       child: Row(
         children: <Widget>[
           _AppleStatusDot(

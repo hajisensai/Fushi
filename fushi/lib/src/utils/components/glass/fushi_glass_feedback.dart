@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -23,13 +21,13 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 // Material 原控件（墨水屏的处理在主题里），`.adaptive` 在 iOS / macOS 平台
 // 仍是原控件的 Cupertino 菊花。
 //
-// Apple 设计系统（都是内容层实色，不是玻璃）：
-// - 线性进度 = [FushiAppleLinearProgress]：全圆角细轨（触屏 4 / 桌面 3），
-//   已填段强调色、轨道 systemFill；不定态是一段短条左右往返（macOS 形态）；
-// - 圆形进度：不定态 = iOS / macOS 菊花（[fushiAppleActivityIndicator]，灰），
-//   确定态 = [FushiAppleProgressRing] 细圆环；
-// - tooltip 保留 [Tooltip] 的触发 / 定位 / 无障碍行为，只把气泡换成小号中性
-//   玻璃胶囊 [GlassContainer]（浮层控件）。
+// Apple 设计系统：
+// - 线性进度 = [FushiAppleLinearProgress]，库的 `GlassProgressIndicator.linear`；
+// - 圆形进度：不定态 = iOS / macOS 菊花（[fushiAppleActivityIndicator]，
+//   cupertino_ui 的 [CupertinoActivityIndicator]），确定态 =
+//   [FushiAppleProgressRing]，库的 `GlassProgressIndicator.circular`；
+// - tooltip 保留 [Tooltip] 的触发 / 定位 / 无障碍行为（库与 cupertino_ui 都没有
+//   悬停提示），气泡是库的 [GlassContainer]。
 
 /// Apple 控件尺寸档：桌面（macOS / Windows / Linux）用 macOS 尺寸。
 bool _appleDesktop(BuildContext context) {
@@ -185,15 +183,13 @@ class FushiLinearProgressIndicator extends StatelessWidget {
   }
 }
 
-/// Apple 线性进度条（**不是玻璃**）：全圆角细轨，撑满父级宽度（与 Material
-/// 线性进度条一致）。
+/// Apple 线性进度条：库的 `GlassProgressIndicator.linear`，撑满父级宽度（与
+/// Material 线性进度条一致）。高度 [height] 给了就用，否则触屏 4、桌面 3。
 ///
-/// - 高度：[height] 给了就用；否则触屏 4、桌面 3（macOS 的细进度条）；
-/// - 确定态：已填段强调色，值变化时 200ms 平滑过渡（iOS UIProgressView 的
-///   setProgress(animated:)）；
-/// - 不定态：一段 30% 宽的短条在轨道里左右往返（macOS 不定态进度条形态），
-///   系统「减少动态效果」时改成静止的半透明满条。
-class FushiAppleLinearProgress extends StatefulWidget {
+/// 库不做、在这里补的：确定态值变化的 200ms 过渡（iOS UIProgressView 的
+/// setProgress(animated:)）；系统「减少动态效果」时不定态改成静止的半透明满条；
+/// 调用方给的语义（库的默认标签是英文 Progress）。
+class FushiAppleLinearProgress extends StatelessWidget {
   const FushiAppleLinearProgress({
     super.key,
     this.value,
@@ -212,130 +208,47 @@ class FushiAppleLinearProgress extends StatefulWidget {
   final String? semanticsValue;
 
   @override
-  State<FushiAppleLinearProgress> createState() =>
-      _FushiAppleLinearProgressState();
-}
-
-class _FushiAppleLinearProgressState extends State<FushiAppleLinearProgress>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _sweep;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncSweep();
-  }
-
-  @override
-  void didUpdateWidget(FushiAppleLinearProgress oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncSweep();
-  }
-
-  /// 只在不定态且允许动画时跑往返动画；确定态不留常驻 ticker。
-  void _syncSweep() {
-    final bool reduceMotion = !fushiMotionEnabled(context);
-    if (widget.value == null && !reduceMotion) {
-      final AnimationController sweep = _sweep ??= AnimationController(
-        vsync: this,
-        duration: _kIndeterminateSweepPeriod,
-      );
-      if (!sweep.isAnimating) sweep.repeat(reverse: true);
-    } else {
-      _sweep?.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _sweep?.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
-    final double height = widget.height ?? (_appleDesktop(context) ? 3.0 : 4.0);
-    final Color color = widget.color ?? apple.accent;
-    final Color track = widget.trackColor ?? apple.fill;
-    final BorderRadius radius = BorderRadius.circular(height / 2);
-    final bool rtl = Directionality.of(context) == TextDirection.rtl;
-    final double? value = widget.value;
-    final AnimationController? sweep = _sweep;
+    final double height = this.height ?? (_appleDesktop(context) ? 3.0 : 4.0);
+    final Color color = this.color ?? apple.accent;
+    final double? value = this.value?.clamp(0.0, 1.0);
 
-    final Widget bar;
+    Widget bar(double? v, Color fill) => GlassProgressIndicator.linear(
+      value: v,
+      height: height,
+      minWidth: double.infinity,
+      color: fill,
+      backgroundColor: trackColor ?? apple.fill,
+    );
+
+    final Widget indicator;
     if (value != null) {
-      bar = TweenAnimationBuilder<double>(
-        tween: Tween<double>(end: value.clamp(0.0, 1.0)),
-        duration: fushiMotionDuration(context, Durations.short4),
-        curve: Curves.easeOut,
-        builder: (BuildContext context, double v, Widget? _) {
-          return Align(
-            alignment: rtl ? Alignment.centerRight : Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: v,
-              heightFactor: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: color, borderRadius: radius),
-              ),
-            ),
-          );
-        },
+      indicator = _animatedProgress(
+        context,
+        value,
+        (double v) => bar(v, color),
       );
-    } else if (sweep == null || !sweep.isAnimating) {
-      bar = DecoratedBox(
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: color.a * 0.5),
-          borderRadius: radius,
-        ),
+    } else if (fushiMotionEnabled(context)) {
+      // 库的不定态短条从轨道外（-30%）滑到轨道外（130%），自己不裁。
+      indicator = ClipRRect(
+        borderRadius: BorderRadius.circular(height / 2),
+        child: bar(null, color),
       );
     } else {
-      bar = AnimatedBuilder(
-        animation: sweep,
-        builder: (BuildContext context, Widget? _) {
-          final double t = Curves.easeInOut.transform(sweep.value);
-          return Align(
-            alignment: Alignment(t * 2 - 1, 0),
-            child: FractionallySizedBox(
-              widthFactor: 0.3,
-              heightFactor: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: color, borderRadius: radius),
-              ),
-            ),
-          );
-        },
-      );
+      indicator = bar(1, color.withValues(alpha: color.a * 0.5));
     }
-
-    return Semantics(
-      label: widget.semanticsLabel,
-      value:
-          widget.semanticsValue ??
-          (value == null ? null : '${(value.clamp(0.0, 1.0) * 100).round()}%'),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minWidth: double.infinity,
-          minHeight: height,
-          maxHeight: height,
-        ),
-        child: RepaintBoundary(
-          child: ClipRRect(
-            borderRadius: radius,
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: track),
-              child: bar,
-            ),
-          ),
-        ),
-      ),
+    return _progressSemantics(
+      label: semanticsLabel,
+      value: semanticsValue,
+      progress: value,
+      child: RepaintBoundary(child: indicator),
     );
   }
 }
 
-/// Apple 确定进度圆环（**不是玻璃**）：systemFill 底环 + 强调色圆头进度弧，
-/// 从 12 点顺时针（RTL 逆时针），值变化平滑过渡。默认 [size] 36、
-/// [strokeWidth] 3。
+/// Apple 确定进度圆环：库的 `GlassProgressIndicator.circular`，从 12 点顺时针
+/// （RTL 逆时针），值变化平滑过渡。默认 [size] 36、[strokeWidth] 3。
 class FushiAppleProgressRing extends StatelessWidget {
   const FushiAppleProgressRing({
     super.key,
@@ -359,89 +272,56 @@ class FushiAppleProgressRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double v = value.clamp(0.0, 1.0);
-    final bool clockwise = Directionality.of(context) != TextDirection.rtl;
-    return Semantics(
+    return _progressSemantics(
       label: semanticsLabel,
-      value: semanticsValue ?? '${(v * 100).round()}%',
-      child: SizedBox.square(
-        dimension: size,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(end: v),
-          duration: fushiMotionDuration(context, Durations.short4),
-          curve: Curves.easeOut,
-          builder: (BuildContext context, double animated, Widget? _) {
-            return CustomPaint(
-              painter: _AppleProgressRingPainter(
-                value: animated,
-                color: color,
-                trackColor: trackColor,
-                strokeWidth: strokeWidth,
-                clockwise: clockwise,
-              ),
-            );
-          },
+      value: semanticsValue,
+      progress: v,
+      child: Transform.flip(
+        // 库的圆环恒为顺时针。
+        flipX: Directionality.of(context) == TextDirection.rtl,
+        child: _animatedProgress(
+          context,
+          v,
+          (double animated) => GlassProgressIndicator.circular(
+            value: animated,
+            size: size,
+            strokeWidth: strokeWidth,
+            color: color,
+            backgroundColor: trackColor,
+          ),
         ),
       ),
     );
   }
 }
 
-class _AppleProgressRingPainter extends CustomPainter {
-  const _AppleProgressRingPainter({
-    required this.value,
-    required this.color,
-    required this.trackColor,
-    required this.strokeWidth,
-    required this.clockwise,
-  });
+/// 确定态进度的值过渡（库直接跳到新值）。
+Widget _animatedProgress(
+  BuildContext context,
+  double value,
+  Widget Function(double value) builder,
+) {
+  return TweenAnimationBuilder<double>(
+    tween: Tween<double>(end: value),
+    duration: fushiMotionDuration(context, Durations.short4),
+    curve: Curves.easeOut,
+    builder: (BuildContext _, double v, Widget? _) => builder(v),
+  );
+}
 
-  final double value;
-  final Color color;
-  final Color trackColor;
-  final double strokeWidth;
-  final bool clockwise;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final double side = math.min(size.width, size.height);
-    // 外框被父级压小时线宽跟着收（不超过直径的 1/8）。
-    final double stroke = math.min(strokeWidth, side / 8);
-    final Rect rect = Rect.fromCircle(
-      center: size.center(Offset.zero),
-      radius: side / 2 - stroke / 2,
-    );
-    canvas.drawArc(
-      rect,
-      0,
-      math.pi * 2,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke
-        ..color = trackColor,
-    );
-    if (value <= 0) return;
-    canvas.drawArc(
-      rect,
-      -math.pi / 2,
-      math.pi * 2 * value * (clockwise ? 1 : -1),
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke
-        ..strokeCap = StrokeCap.round
-        ..color = color,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_AppleProgressRingPainter oldDelegate) {
-    return oldDelegate.value != value ||
-        oldDelegate.color != color ||
-        oldDelegate.trackColor != trackColor ||
-        oldDelegate.strokeWidth != strokeWidth ||
-        oldDelegate.clockwise != clockwise;
-  }
+/// 用调用方的标签 / 百分比代替库自带的语义：库没给标签时读英文 Progress，且每次
+/// 变化都当 live region 播报。
+Widget _progressSemantics({
+  required String? label,
+  required String? value,
+  required double? progress,
+  required Widget child,
+}) {
+  return Semantics(
+    label: label,
+    value: value ?? (progress == null ? null : '${(progress * 100).round()}%'),
+    child: ExcludeSemantics(child: child),
+  );
 }
 
 /// Apple 不定态菊花：系统灰（secondaryLabel），半径取 iOS 的两档——常规 10
@@ -638,9 +518,9 @@ class FushiCircularProgressIndicator extends StatelessWidget {
 
 /// [Tooltip] 的设计系统分派版。
 ///
-/// 玻璃形态仍是 [Tooltip]（悬停 / 长按触发、定位、自动消失、无障碍提示全部
-/// 照旧），只是气泡本体换成小号中性玻璃胶囊 [GlassContainer]（iOS 26 的
-/// 浮层提示）：Tooltip 的 decoration 只能是
+/// 玻璃形态仍是 [Tooltip]（悬停 / 长按 / 键盘触发、定位、自动消失、无障碍提示
+/// 全部照旧）——库的 `GlassTip` 是控制器驱动的引导卡、cupertino_ui 没有提示控件；
+/// 气泡本体是库的 [GlassContainer]：Tooltip 的 decoration 只能是
 /// [Decoration]（画不了着色器玻璃），所以把它置空透明，再把消息包进
 /// `WidgetSpan(GlassContainer(...))` 作为 richMessage。语义改由外层
 /// `Semantics(tooltip:)` 提供（WidgetSpan 的纯文本是占位符，不能直接读）。
@@ -751,42 +631,26 @@ class FushiTooltip extends StatelessWidget {
         textAlign ?? tooltipTheme.textAlign ?? TextAlign.start;
     final InlineSpan content = richMessage ?? TextSpan(text: message ?? '');
     final double radius = compact ? 6 * macScale : 15;
-    final bool dark = theme.colorScheme.brightness == Brightness.dark;
 
     // 气泡是承载文字的浮层：厚材质（[fushiThickMaterialSettings]，自带一层），
     // 不是控件级薄玻璃——tooltip 常压在视频画面 / 封面 / 正文上，薄玻璃的 53% /
-    // 12% 填充在亮暗交错的画面上等于没有底板，只剩裸字。外圈一道发丝描边把
-    // 气泡从同色背景上切出来。
-    final Widget bubble = DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(radius),
-          side: BorderSide(
-            color: dark
-                ? Colors.white.withValues(alpha: 0.14)
-                : Colors.black.withValues(alpha: 0.10),
-            width: 0.5,
-          ),
-        ),
-      ),
-      child: GlassContainer(
-        useOwnLayer: true,
-        shape: LiquidRoundedSuperellipse(borderRadius: radius),
-        quality: fushiGlassQuality(context),
-        settings: fushiThickMaterialSettings(context),
-        platformViewBackdrop: fushiGlassOverPlatformView(context),
-        padding:
-            padding ??
-            tooltipTheme.padding ??
-            (compact
-                ? EdgeInsets.symmetric(
-                    horizontal: 8 * macScale,
-                    vertical: 4 * macScale,
-                  )
-                : const EdgeInsets.symmetric(horizontal: 12, vertical: 6)),
-        child: Text.rich(content, style: bubbleStyle, textAlign: align),
-      ),
+    // 12% 填充在亮暗交错的画面上等于没有底板，只剩裸字。
+    final Widget bubble = GlassContainer(
+      useOwnLayer: true,
+      shape: LiquidRoundedSuperellipse(borderRadius: radius),
+      quality: fushiGlassQuality(context),
+      settings: fushiThickMaterialSettings(context),
+      platformViewBackdrop: fushiGlassOverPlatformView(context),
+      padding:
+          padding ??
+          tooltipTheme.padding ??
+          (compact
+              ? EdgeInsets.symmetric(
+                  horizontal: 8 * macScale,
+                  vertical: 4 * macScale,
+                )
+              : const EdgeInsets.symmetric(horizontal: 12, vertical: 6)),
+      child: Text.rich(content, style: bubbleStyle, textAlign: align),
     );
 
     Widget result = Tooltip(
@@ -845,6 +709,3 @@ Offset fushiTooltipEdgePosition(TooltipPositionContext context) {
     margin: 8,
   );
 }
-
-/// 不定态进度条往返一次的周期；只在 [fushiMotionEnabled] 时创建并 repeat。
-const Duration _kIndeterminateSweepPeriod = Duration(milliseconds: 1100);

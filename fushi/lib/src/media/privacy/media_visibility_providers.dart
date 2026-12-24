@@ -24,9 +24,7 @@ final Provider<bool> mediaLockUnlockedProvider = Provider<bool>((Ref ref) {
 /// 上锁标记快照（按 `media_locked_flags` / 合集成员表变更重载）。
 final StreamProvider<MediaLockSnapshot> mediaLockSnapshotProvider =
     StreamProvider<MediaLockSnapshot>((Ref ref) {
-      final FushiDatabase db = ref.watch(
-        appProvider.select((AppModel m) => m.database),
-      );
+      final FushiDatabase db = ref.watch(fushiDatabaseProvider);
       return watchMediaLockSnapshot(db);
     });
 

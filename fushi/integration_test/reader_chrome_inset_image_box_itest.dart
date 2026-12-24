@@ -143,8 +143,8 @@ const String _probeJs = r'''
   var bs = getComputedStyle(document.body);
   var r = window.fushiReader;
   return JSON.stringify({
-    maxW: parseFloat(rs.getPropertyValue('--fushi-image-max-width')) || 0,
-    maxH: parseFloat(rs.getPropertyValue('--fushi-image-max-height')) || 0,
+    maxW: parseFloat(document.getElementById('__fushi-image-box').sheet.cssRules[0].style.getPropertyValue('--fushi-image-max-width')) || 0,
+    maxH: parseFloat(document.getElementById('__fushi-image-box').sheet.cssRules[0].style.getPropertyValue('--fushi-image-max-height')) || 0,
     colW: parseFloat(bs.columnWidth) || 0,
     colWRaw: String(bs.columnWidth),
     top: parseFloat(rs.getPropertyValue('--chrome-top-inset')) || 0,

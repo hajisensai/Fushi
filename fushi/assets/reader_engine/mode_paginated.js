@@ -907,19 +907,17 @@ window.fushiReader = Object.assign({
     var lastContentEdge = 0;
     var firstContentEdge = null;
     var progressStops = [];
-    var exploredChars = 0;
-    var totalChars = 0;
+    // 章内字数与节点序列取自文本索引，这里只量几何：每个有字的节点一次 getClientRects，
+    // 全程复用一个 Range（每节点新建会在回收前留下上千个 live Range，拖慢其后的 DOM 变动）。
+    var index = this._textIndex();
+    var nodes = index.nodes;
+    var totalChars = index.total;
+    var range = document.createRange();
     // 竖排对开（xr 轴）的坐标要减 body 右缘；整个度量循环不滚动、不改样式，右缘不变，
     // 循环外读一次（turnSpan 每次调用都读一遍，全章逐矩形就是上万次重复读）。
     var bodyRight = context.axis === 'xr' ? document.body.getBoundingClientRect().right : 0;
-    var walker = this.createWalker();
-    var node;
-    while (node = walker.nextNode()) {
-      var nodeLen = this.countChars(node.textContent);
-      totalChars += nodeLen;
-      if (nodeLen <= 0) continue;
-      var range = document.createRange();
-      range.selectNodeContents(node);
+    for (var n = 0; n < nodes.length; n++) {
+      range.selectNodeContents(nodes[n]);
       // 每节点只量一次矩形：首矩形就是 getRect(range) 的结果（同一个 getClientRects()[0]，
       // 没有矩形才退回包围盒），不再让 getRect 重量一遍。
       var rects = range.getClientRects();
@@ -937,9 +935,8 @@ window.fushiReader = Object.assign({
         lastContentEdge = Math.max(lastContentEdge, endEdge);
       }
       if (nodeStartEdge !== null) {
-        progressStops.push({ scroll: nodeStartEdge, exploredChars: exploredChars + nodeLen });
+        progressStops.push({ scroll: nodeStartEdge, exploredChars: n + 1 < nodes.length ? index.starts[n + 1] : totalChars });
       }
-      exploredChars += nodeLen;
     }
     var media = document.querySelectorAll('img, svg, image, video, canvas');
     for (var j = 0; j < media.length; j++) {
@@ -1539,50 +1536,24 @@ window.fushiReader = Object.assign({
       if (self._geometryReanchorToken === token) self._settleGeometryReanchor();
     });
   },
-  // 一屏两栏（横排双页 / 竖排对开）时把 (可用宽 − (N−1)·gap) 除以 N 的余数并进右边距，
-  // 每栏宽度就是整数。浏览器按 1/64px 取整摆列，getComputedStyle 给的列宽却不是那个取整
-  // 后的数，带小数的列宽每列差一点点，整章累积下来后面的页会越翻越偏（Chrome 实测 1000px
-  // 宽、边距 50.37px、460 列偏 4.9px，正文被裁进页边）。每次从 __fushiReaderBaseMargins
-  // 重算，不累积。
   pageMarginsChanged: function() {
     this._snapMultiColumnMargin();
   },
+  // 把正文此刻真正排出的栏数与栏距交给几何写入口，由它把右边距并到每栏整数宽（geometry.js
+  // 的 pages）。竖排对开只在 WebView 支持 column-wrap 时成立，所以读计算样式。
   _snapMultiColumnMargin: function() {
-    var base = window.__fushiReaderBaseMargins;
-    if (!base || !(base.w > 0)) return;
     var cs = getComputedStyle(document.body);
-    var vertical = this.isVertical();
-    var isSpread = vertical && cs.columnWrap === 'wrap';
-    var cols = isSpread ? 2 : parseInt(cs.columnCount, 10);
-    var root = document.documentElement;
-    if (!(cols >= 2)) {
-      root.style.setProperty('--reader-margin-right', base.mr + 'px');
-      return;
-    }
-    var gap = isSpread ? (parseFloat(cs.rowGap) || 0) : (parseFloat(cs.columnGap) || 0);
-    var cl = parseFloat(root.style.getPropertyValue('--chrome-left-inset')) || 0;
-    var cr = parseFloat(root.style.getPropertyValue('--chrome-right-inset')) || 0;
-    var avail = base.w - base.ml - base.mr - cl - cr - (cols - 1) * gap;
-    if (!(avail > cols)) {
-      root.style.setProperty('--reader-margin-right', base.mr + 'px');
-      return;
-    }
-    var rem = avail - Math.floor(avail / cols) * cols;
-    root.style.setProperty('--reader-margin-right', (base.mr + rem) + 'px');
+    var isSpread = this.isVertical() && cs.columnWrap === 'wrap';
+    window.__fushiReaderGeometry.pages(
+        isSpread ? 2 : (parseInt(cs.columnCount, 10) || 1),
+        parseFloat(isSpread ? cs.rowGap : cs.columnGap) || 0);
   },
   setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {
     // 无几何变化时不采样、不重锚（BUG-2652）。已有回调负责串行重排，期间不读瞬态页首。
     if (this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx)) return;
     var inFlight = this._reanchorPending === true;
     var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
-    document.documentElement.style.setProperty('--chrome-top-inset', topPx + 'px');
-    document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');
-    if (leftPx !== undefined) {
-      document.documentElement.style.setProperty('--chrome-left-inset', leftPx + 'px');
-    }
-    if (rightPx !== undefined) {
-      document.documentElement.style.setProperty('--chrome-right-inset', rightPx + 'px');
-    }
+    window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);
     // Chrome insets participate in the paginated column-width/pageStep CSS.
     // Cached min/max bounds were built against the previous pitch; retaining
     // them can stop pagination before the final columns after the bottom bar
@@ -1608,13 +1579,6 @@ window.fushiReader = Object.assign({
   // 用分页原生 hint 原语：reflow 前记 getPagePosition(getScrollContext())（分页 ±1 列保持
   // 原页，与 setChromeInsets 的成熟重锚同源），配分页 2 参 scrollToCharOffset(off, hint)。
   // 连续 shell 的对应版本另用 _readContinuousScroll（内容轴 raw scroll），各自 this 解析。
-  _resetImageMaxVars: function() {
-    var box = this._imageMaxBox();
-    document.documentElement.style.setProperty('--fushi-image-max-width', box.w + 'px');
-    document.documentElement.style.setProperty('--fushi-image-max-height', box.h + 'px');
-    // 插图页撑满一页的块向尺寸（BUG-6035），只有翻页模式的 CSS 读它。
-    document.documentElement.style.setProperty('--fushi-page-block-size', box.block + 'px');
-  },
   beginStyleReanchor: function(styleEl, css) {
     // 显式样式变化开启新基线；在飞回调仍持有旧锚完成这次补偿，不取消其 token。
     this._geometryReanchorAnchor = null;
@@ -1697,10 +1661,8 @@ window.fushiReader = Object.assign({
     if (window.fushiReader.didInitialize) return;
     window.fushiReader.didInitialize = true;
     this.perfMark('initStart');
-    document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
-    document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
-    document.documentElement.style.setProperty('--chrome-left-inset', (Number(C.chromeLeftInset) || 0) + 'px');
-    document.documentElement.style.setProperty('--chrome-right-inset', (Number(C.chromeRightInset) || 0) + 'px');
+    window.__fushiReaderGeometry.chromeInsets(
+        C.chromeTopInset, C.chromeBottomInset, C.chromeLeftInset, C.chromeRightInset);
     R.initViewport();
 
     // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
@@ -1718,21 +1680,14 @@ window.fushiReader = Object.assign({
     console.log('[FushiInit] dartW=' + dartW + ' dartH=' + dartH
       + ' innerW=' + window.innerWidth + ' innerH=' + window.innerHeight
       + ' usedW=' + pageWidth + ' usedH=' + pageHeight + ' viewportH=' + viewportHeight);
-    document.documentElement.style.setProperty('--page-height', pageHeight + 'px');
-    document.documentElement.style.setProperty('--reader-viewport-height', viewportHeight + 'px');
-    document.documentElement.style.setProperty('--page-width', pageWidth + 'px');
+    window.__fushiReaderGeometry.pageBox(pageWidth, viewportHeight, pageHeight);
     this._resetImageMaxVars();
     window.fushiReader.pageHeight = pageHeight;
     window.fushiReader.viewportHeight = viewportHeight;
     window.fushiReader.pageWidth = pageWidth;
     var imagePromises = R.initImages(C);
 
-    var spacer = document.createElement('div');
-    spacer.style.height = K.trailingSpacerHeightCss;
-    spacer.style.width = K.trailingSpacerWidthCss;
-    spacer.style.display = 'block';
-    spacer.style.breakInside = 'avoid';
-    document.body.appendChild(spacer);
+    window.__fushiReaderGeometry.trailingSpacer(K.trailingSpacerHeightCss, K.trailingSpacerWidthCss);
     this.perfMark('initSyncDone');
     Promise.all(imagePromises).then(function() {
       window.fushiReader.perfMark('imagesReady');
@@ -1762,9 +1717,7 @@ window.fushiReader = Object.assign({
     // 与 inset 变化共用精确语义锚，不能退回节点粒度 progress（高度往返会再量化）。
     var inFlight = this._reanchorPending === true;
     var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
-    document.documentElement.style.setProperty('--page-height', newHeight + 'px');
-    document.documentElement.style.setProperty('--reader-viewport-height', newViewportHeight + 'px');
-    document.documentElement.style.setProperty('--page-width', newWidth + 'px');
+    window.__fushiReaderGeometry.pageBox(newWidth, newViewportHeight, newHeight);
     window.__fushiApplyReaderMargins(newWidth, newViewportHeight);
     this._snapMultiColumnMargin();
     this._resetImageMaxVars();

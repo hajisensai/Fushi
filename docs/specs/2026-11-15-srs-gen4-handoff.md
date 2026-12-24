@@ -176,7 +176,7 @@
 | `ffsrs_store_snapshot` / `ffsrs_store_debug_query` / `ffsrs_store_exec` / `ffsrs_store_exec_batch` / `ffsrs_store_in_transaction` / `ffsrs_store_read_concurrency` / `ffsrs_store_diag_counts` | 读写 | `ffi.rs` 原始通道 / 诊断 | 缺 | S1（原始通道 cargo feature，#3392；新代只留诊断需要的） | `snapshot` 未接线，归 G11-4（备份格式）；`exec` / `exec_batch` 已接、仍只在测试 / `raw_sql` feature 下；其余已接 |
 | `ffsrs_store_legacy_state` / `_begin` / `_page` / `_commit` / `_abort` / `_mark_none` | 写 | `store/mod.rs` 旧库搬迁 | 不需要（协议 1 旧库走 D21 只读转译） | G7-6 删（或 D21 定后改走 `gen4/import.rs:import_v1`） | 未接线，归 G7-6 / D21 |
 | `ffsrs_store_history_states` / `ffsrs_store_stat_projection` | 读 | `store/mod.rs` `SrsCore::history_states` / `stat_projection`（计算抽成 `history_states_of` / `stat_projection_of`） | `cmd/training.rs:history_states` / `stat_projection` | **G7-4f 已补**。日志取 `cache.rs:Index::replayed_logs`（`replayed_card_logs` 的批量版，按连通分量重放），一份历史里同一张规范卡只算一次。S1：C 入口照旧解码两列页，按集合号调这里 | 已接（S1b：C 入口照旧解码两列页，经 `dispatch.rs` `direct_col` 换出集合号——页里带 `[-1, profile]` 行按它，否则按卡认集合（§8.6）——在一个读快照里调 `cmd/training.rs`；经 C ABI 与协议 3 逐字节对拍） |
-| `ffsrs_store_optimizer_items` / `ffsrs_store_calibration_items` / `ffsrs_store_rwkv_rows` / `ffsrs_store_rwkv_log_tail` | 读 | `store/projections.rs` `SrsCore::optimizer_items` / `calibration_items` / `rwkv_cards` / `rwkv_replay` / `rwkv_log_tail`（计算抽成 `*_of` / `ReplayScan` / `rwkv_log_tail_of`，取数抽成连接级 `training_groups_on` / `rwkv_scan_on` / `rwkv_log_tail_on`） | `cmd/training.rs:optimizer_items` / `calibration_items` / `rwkv_cards`（`rwkv_rows` 模式 0）/ `rwkv_replay`（模式 1，profile 换成集合号）/ `rwkv_log_tail` | **G7-4f 已补**，输出逐字节同协议 3。**游标换了**：协议 3 的 rowid（本机落库序）在新代是本机状态表 `log_seq`（schema 40018，`derive.rs` 随 `log_ix` 逐条维护、整层重建保留序号）——操作主键 `k` = 设备下标 × 2^40 + seq，不随落库单调，不能当游标。指纹按日志操作数；尾巴每个规范日志 ID 只出代表。**落库序从 `derive.rs:SEQ_BASE`（2^40）+ 1 起**：RWKV 状态机（`fushi_rwkv` `sched/machine.rs`）判主快照 / 检查点只看 (行数, 最大 rowid)、没有库代标记，若两代都从 1 起编号，协议 3 留下的检查点会因条数相同通过 `count - tailRows` 核对（两边同一前缀圈进的日志并不相同），RWKV 状态静默缺评分；起点错开后两代游标空间不相交，旧主快照指纹必不相等、旧检查点必被拒，第一次对齐必然全量重放（`training_tests.rs:protocol_3_checkpoints_and_fingerprints_never_fit_the_new_library`），S1 换代**不必**删 RWKV 快照目录。`rwkv_log_tail` 带行时每行尾巴 5～8 次点查，只适合增量尾巴（调用方传上次的最大序号）| 已接（S1b：同上；`rwkv_rows` 模式 1 与 `rwkv_log_tail` 页里本来就有 profile 行。进程内换库时 RWKV 内存态的处理见 §8.6） |
+| ~~`ffsrs_store_optimizer_items` / `ffsrs_store_calibration_items`~~（ABI 16 换成 `ffsrs_store_training_set`，`cmd/training.rs:training_set`） / `ffsrs_store_rwkv_rows` / `ffsrs_store_rwkv_log_tail` | 读 | `store/projections.rs` `SrsCore::optimizer_items` / `calibration_items` / `rwkv_cards` / `rwkv_replay` / `rwkv_log_tail`（计算抽成 `*_of` / `ReplayScan` / `rwkv_log_tail_of`，取数抽成连接级 `training_groups_on` / `rwkv_scan_on` / `rwkv_log_tail_on`） | `cmd/training.rs:optimizer_items` / `calibration_items` / `rwkv_cards`（`rwkv_rows` 模式 0）/ `rwkv_replay`（模式 1，profile 换成集合号）/ `rwkv_log_tail` | **G7-4f 已补**，输出逐字节同协议 3。**游标换了**：协议 3 的 rowid（本机落库序）在新代是本机状态表 `log_seq`（schema 40018，`derive.rs` 随 `log_ix` 逐条维护、整层重建保留序号）——操作主键 `k` = 设备下标 × 2^40 + seq，不随落库单调，不能当游标。指纹按日志操作数；尾巴每个规范日志 ID 只出代表。**落库序从 `derive.rs:SEQ_BASE`（2^40）+ 1 起**：RWKV 状态机（`fushi_rwkv` `sched/machine.rs`）判主快照 / 检查点只看 (行数, 最大 rowid)、没有库代标记，若两代都从 1 起编号，协议 3 留下的检查点会因条数相同通过 `count - tailRows` 核对（两边同一前缀圈进的日志并不相同），RWKV 状态静默缺评分；起点错开后两代游标空间不相交，旧主快照指纹必不相等、旧检查点必被拒，第一次对齐必然全量重放（`training_tests.rs:protocol_3_checkpoints_and_fingerprints_never_fit_the_new_library`），S1 换代**不必**删 RWKV 快照目录。`rwkv_log_tail` 带行时每行尾巴 5～8 次点查，只适合增量尾巴（调用方传上次的最大序号）| 已接（S1b：同上；`rwkv_rows` 模式 1 与 `rwkv_log_tail` 页里本来就有 profile 行。进程内换库时 RWKV 内存态的处理见 §8.6） |
 | `ffsrs_set_temp_dir` | — | `ffi.rs` | 不需要（与库代无关） | S1 原样保留 | 原样保留 |
 | `ffsrs_store_sync2` | — | `ffi.rs` 分发器入口 | — | S1：本表全部命令的入口 | 已接新代分发器 `gen4/dispatch.rs` |
 
@@ -248,8 +248,8 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
 | 写连接 | `Mutex<Option<Connection>>` | 只有 Primary 有。写命令 `G4Core::write` = `BEGIN IMMEDIATE` 一个事务；命令 panic 后下一个拿锁的先回滚残留事务（不毒化）。Secondary 上一律报 `READ_ONLY` |
 | 读连接池 | `Mutex<Pool>` + `Condvar` | 上限 `read_pool::read_concurrency()`；还回来时还在事务里的连接直接丢掉；`close` 等借出的都还回来 |
 | 浏览会话 | `Mutex<Browse>`（每库一把） | `cmd/browse.rs` 的会话原样常驻；集合号在锁外先换算（浏览自己开快照，要分清是不是在写事务里读） |
-| 统计原料缓存 | `Mutex<Option<StatsEntry>>` | 一份：键 = (集合, 请求的 `key`, 写入代数, 缓存层代号 `cache_gen (gen, floor)`)，未命中调 `cmd/stats.rs:snapshot_of`；`stats_release` 丢掉。写入代数管本进程的写（含不碰缓存层的写，如 `local_anchor`），缓存层代号管别的进程（Primary 写、Secondary 读）的写：两个条件各有一条测试卡住 |
-| 写入代数 | `AtomicU64` | 本进程每次写命令**提交成功**后 +1 |
+| 统计原料 | `Mutex<Option<StatsEntry>>` | 常驻最近一份（一个集合）。写连接触发器只记它读的四张缓存表（`cards` / `notes` / `note_languages` / `stats`）动过的行，下次读之前就地换（`cmd/stats.rs:refresh`）；换集合、攒满才整份读（`snapshot_of`）；Secondary 按刷新键印记整份重读；`stats_release` 丢掉 |
+| 牌组树 | `StudyHub.decks`（`deck_trees.rs`） | 每个集合常驻一棵，由牌组类写入（触发器）作废；只给 Primary |
 | 大批写入开关 | `Mutex<Bulk>` | `bulk_cache` 保留：嵌套深度；开着时放宽 WAL 自动检查点（`BULK_WAL_AUTOCHECKPOINT_PAGES`），关到 0 时恢复。新代没有「暂缓缓存刷新」——派生层随写入维护 |
 
 - profile → 集合号：每条命令在自己的快照 / 事务里用 `Truth::binding_of(profile)` 换算；没绑定 = 明确报错（绑定由迁移或
@@ -280,7 +280,7 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
 - `cache_config_set {caches}`：先按协议 3 同一份 `CacheConfig::parse` 核对（坏的不写），与 `derive_cfg` 里存的按 JSON 值
   比；相同回 `{changed: false}`，变了写下并 `Settle::Rebuild` 整层重建，同一个事务，回 `{changed: true, settled}`。
   协议 3 的 `{from, to, current, cache}`（推导口径版本）新代没有。`refresh_caches` / `rebuild_caches` 回 `{settled}`。
-- 失效：浏览会话按缓存层代号自己对上（写入经派生层收尾记账）；统计原料缓存的键里有写入代数与缓存层代号（后者兜住
+- 失效：浏览会话按缓存层代号自己对上（写入经派生层收尾记账）；统计原料与牌组树由写连接触发器逐行记账（Secondary 按刷新键印记，兜住
   别的进程的写入）；出卡现读，没有要失效的。
 
 ### 8.4 未接线 / 已删的臂
@@ -304,7 +304,7 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
 ### 8.5 测试
 
 `store/gen4/cmd/dispatch_tests.rs`，一律经 C ABI：`tests.rs` 的协议 3 库复制一份、经 `gen4_migrate_run` 迁移，与迁移前的
-原件（协议 3 分发器）逐类对拍读 / 出卡 / 浏览 / 统计 / 冲突中心，两侧各发同一次写之后再比；写后统计缓存按写入代数重读、
+原件（协议 3 分发器）逐类对拍读 / 出卡 / 浏览 / 统计 / 冲突中心，两侧各发同一次写之后再比；写后统计原料就地换、
 浏览按代号看见改动、`stats_release`；修订号推进与 `stale`；`cache_config_set`；各代际状态的打开（未迁移、迁移中、
 墓碑、只剩封存旧库、旁边另有协议 3 库、Secondary 只读、没有绑定）；迁移的全局命令（含提前取消）；未接线 / 已删的报错；
 别名类成员经分发器按类回答；命令层新语句的查询计划。ID 按迁移出来的那份库归一（迁移给集合换了标识，默认牌组等内置
@@ -319,7 +319,7 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
   关键键并在每条之后比两侧身份记录表；`dedup` / `digest_heal` 断言新代语义的回包。变异实测：把 `binding_get` 接成
   `profile_footprint`、`anki_resolve` 接成 `anki_notes_info`、`dedup` 接成 `digest_heal`、`purge` 接成 `checkpoint`、
   `device_info` 接成 `device_hint`，各自都红。
-- 统计缓存两个失效条件各一条（去掉键里的写入代数 / 缓存层代号各自变红）；Secondary 上 `wal_checkpoint` 报只读；
+- 统计原料：不碰那四张表的写不重读、Secondary 看得见 Primary 的写（各一条）；随机操作序列与整份重算逐项相同（`resident_tests.rs`）；Secondary 上 `wal_checkpoint` 报只读；
   迁移中途 panic 之后登记摘掉、提前取消清掉。查询计划测试用实现执行的同一份语句常量（`CACHE_MARK_SQL` / `STORED_SQL`）。
 
 ### 8.6 S1b 收尾接线（2026-11-17，分支 `pr/srs-gen4-s1b-wire-tail`）
@@ -354,7 +354,7 @@ S1b 把 G7-4f（评分预览、逐卡重放 / 训练集）与媒体回收接上�
   - 查询：并候选的笔记按 `notes` 主键点查；「过期的已删笔记」「存活笔记」两条按 `col` 圈出这个集合（规划器在主键与
     `notes_dupe` 之间二选一，都是这个集合的一段；回收本来就要读这个集合的全部存活笔记，不为前者另建索引）；笔记类型走
     `ent_kind` 部分索引。`dispatch_tests.rs` `s1b_statements_use_their_keys` 钉住。
-  - `queue` / `collect` 走 `G4Core::write_local`（同一把写锁、同一种事务，**不推进写入代数**）：它们只改本机状态行，
+  - `queue` / `collect` 走 `G4Core::write_local`（同一把写锁、同一种事务）：它们只改本机状态行，
     不是统计原料；走 `write` 的话后台按游标分批回收每批都让统计原料缓存失效、下一次统计整份重算。`write_local` 的 `f`
     不得动真相与派生层。`media_gc_writes_keep_the_write_generation` 钉住（改回 `write` 就红）。
 - **按类取日志代表只有一份**：`cache.rs` `Index::log_class_rep`（类里每个成员 `win = 1` 那份里操作号最小的），缓存层
@@ -1606,7 +1606,7 @@ schema `40021`：`relay_segs`（收段时留下的可转发作者段，不封装
    `digest_heal`（整个重建，冲突中心 / 诊断用），一轮同步里不调。
 5. **收段让路**：`ingest` 带 `maxItems`，`Receiver::with_budget` 数「落进日志 + 新进等待缓冲」的项，用完时停在原生段
    的下一项之前（已落的是日志前缀，下一事务再交同一段时按本机已有跳过，只重算链）。Dart `SrsDbStore.sync2IngestBatch`
-   按 `kSrsSync2IngestSliceItems = 256` 循环，每片一次 `_sync2IngestStep`（各进一次写锁），作答在两片之间插进来；各片计数
+   按 `SrsIngestPace`（256 项起步，按上一片用时调到约 400 毫秒，BUG-6384）循环，每片一次 `_sync2IngestStep`（各进一次写锁），作答在两片之间插进来；各片计数
    合成一份回包。实测（`ingest_slices_a_large_batch_into_budgeted_transactions`，桌面 quick profile）：1500 条操作、
    每片 ≤ 200 项、8 个事务，最慢一片约 0.47 s（大半是每片重新解开整段的开销）。收段会话期间 RWKV 刷新推迟到
    `ingest_end`（`an_ingest_session_holds_the_rwkv_key_until_it_ends`）。
@@ -2375,7 +2375,7 @@ SCHEMA 不动（40021）。
    记到 `srs_meta` 的 `gen4_oldrun/<col>/<位置>\n<路径>`（值 = 这一轮清单指纹）下，与落库同事务提交；最后一次不带段、带
    `settle` 与清单的收尾按清单重算待读列表，每一段都在同一指纹名下有结论、围栏也立好了才记指纹并清掉累计
    （`Receiver::finish_oldroot`）。清单中途变了，累计不算，下一轮重来。`oldroot_scan` 回包加 `fp`；`oldroot_ingest`
-   必须带 `fp`，回包加 `rest` / `spent` / `drainMore`；Dart `srsSync4TakeOldRoot` 按 `kSrsSync4OldRootSliceItems = 256`
+   必须带 `fp`，回包加 `rest` / `spent` / `drainMore`；Dart `srsSync4TakeOldRoot` 按 `SrsIngestPace`（256 项起步，BUG-6384）
    切片，一片既没交完段也没新工作就抛 `StateError`。用例：`slices_of_one_round_add_up_to_a_recorded_fingerprint`、
    `old_root_takeover_is_sliced_and_still_records_its_fingerprint`（正序 / 倒序，`maxItems` 3）、Dart
    `srs_sync4_round_test` 的切片与无进展两条。变异：累计查找失效、忽略 `maxItems` → 红。

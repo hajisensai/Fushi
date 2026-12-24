@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -74,6 +75,23 @@ Future<void> _fillBookRecords(FushiDatabase db, int n) => db.customStatement(
   "norm_char_offset, char_offset, updated_at, created_at) SELECT 'filler-' || i, "
   '0, 0, -1, 1, 1 FROM seq',
 );
+
+/// 数收养扫描的次数（每趟扫描恰好读一次 `progress_only_books` ⋈ `epub_books`）。
+class _AdoptionScans extends QueryInterceptor {
+  int count = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (statement.contains('FROM progress_only_books p JOIN epub_books')) {
+      count++;
+    }
+    return super.runSelect(executor, statement, args);
+  }
+}
 
 void main() {
   late FushiDatabase db;
@@ -350,6 +368,35 @@ void main() {
   });
 
   group('管理页', () {
+    test('播放断点每秒一写不触发收养扫描；新视频入库照旧触发', () async {
+      final _AdoptionScans scans = _AdoptionScans();
+      final FushiDatabase counted = FushiDatabase.forTesting(
+        NativeDatabase.memory().interceptWith(scans),
+      );
+      addTearDown(counted.close);
+      final LocalLibraryHostService host = _svc(counted);
+      await _insertVideo(counted, 'video/a');
+      await host.livePositions.putBookProgressChecked(
+        'vol 1',
+        _p(1, now),
+        createProgressOnly: true,
+      );
+      Future<void> settle() =>
+          Future<void>.delayed(const Duration(milliseconds: 50));
+      await settle();
+
+      scans.count = 0;
+      for (int i = 1; i <= 10; i++) {
+        await setTestVideoPositionMs(counted, 'video/a', i * 1000);
+        await settle();
+      }
+      expect(scans.count, 0);
+
+      await _insertVideo(counted, 'video/b');
+      await settle();
+      expect(scans.count, 1);
+    });
+
     test('列出三种记录（新改的在前）、按种类删一条', () async {
       await svc.livePositions.putBookProgressChecked(
         'vol 1',

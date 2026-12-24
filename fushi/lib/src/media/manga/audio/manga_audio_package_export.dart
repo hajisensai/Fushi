@@ -17,6 +17,7 @@ import 'dart:typed_data';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart'
     show MangaImporter;
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
@@ -32,7 +33,11 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show audiobookRowHasRegistration, mangaManifestVolumeMismatch;
+    show
+        audiobookRowHasRegistration,
+        kMangaAudioExternalOwed,
+        mangaExternalAudioOwed,
+        mangaManifestVolumeMismatch;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
     show mangaPackageBookClaim;
@@ -258,8 +263,7 @@ Future<MangaPackageExportVolume> _planVolume(
   );
   final MokuroPayload payload;
   try {
-    final String raw = await mangaJson.readAsString();
-    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
+    payload = await readMangaJsonInBackground(mangaJson.path);
   } on Object {
     throw MangaAudioPackageException(
       'unreadable',
@@ -330,6 +334,12 @@ Future<MangaPackageExportVolume> _planVolume(
       throw MangaAudioPackageException(
         'no_audio',
         '「${row.title}」还没有登记好的有声成品（可只导出演出稿）',
+      );
+    }
+    if (await mangaExternalAudioOwed(db, bookKey)) {
+      throw MangaAudioPackageException(
+        kMangaAudioExternalOwed,
+        '「${row.title}」的外部有声清单还没跟上换过的页：接回它所在的盘，或重新导入、重新生成后再导出',
       );
     }
     final String active = p.normalize(

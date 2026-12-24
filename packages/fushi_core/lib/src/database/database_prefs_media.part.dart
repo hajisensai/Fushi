@@ -277,6 +277,15 @@ mixin _FushiDbPrefsMedia
   /// * 这一层抛出（保存点 / 整个事务回滚）：这一层的记录全部丢弃，其中乐观写的凭据交给
   ///   [PrefsCore.abandonWrites]，缓存退回库里的真值。
   ///
+  /// 表更新跟着同一帧走（[streamQueries] 把 drift 的广播截进帧里）：内层成功只交给外层
+  /// 事务（外层里自己监听的流随即重查），最外层提交成功后合成一次广播，这一层抛出则丢弃
+  /// ——没落库的写不惊动任何监听者。drift 自己对嵌套事务是「一结束就发给根」，外层包 N 次
+  /// 单条写口就惊动监听者 N 次，而且发生在提交之前、回滚也照发。
+  ///
+  /// 本方法返回时，这次提交的广播已经送到每个 [tableUpdates] 监听者手里：按写入代次判缓存
+  /// 还作不作数的读取方（系列归组、视频系列索引、互联清单缓存）写完紧接着读，不会拿到
+  /// 作废前的内容。
+  ///
   /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
   /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
   ///
@@ -309,7 +318,9 @@ mixin _FushiDbPrefsMedia
         }
         rethrow;
       }
-      frame.closed = true;
+      // 先广播、最后才等送达：偏好缓存要在监听者醒来之前就换成提交后的值，否则听到「偏好
+      // 变了」的一方读缓存拿到的是旧值，而那之后不再有第二次表更新。
+      final Future<void> delivered = _dispatchFrameTableUpdates(frame, parent);
       if (frame.definedRootsChanged) {
         if (parent != null && !parent.closed) {
           parent.definedRootsChanged = true;
@@ -318,17 +329,78 @@ mixin _FushiDbPrefsMedia
           await rootRegistry.refreshDatabaseRootsOf(this as FushiDatabase);
         }
       }
-      if (frame.writes.isEmpty) return result;
-      if (parent != null && !parent.closed) {
-        parent.writes.addAll(frame.writes);
-      } else {
-        // 外层帧已经结束还在跑的内层（没被 await 的写）：按此刻的顺序自己报告。
-        if (frame.order == 0) frame.order = ++_prefCommitOrder;
-        _prefsCore?.commitBaseWrites(frame.order, frame.writes);
+      if (frame.writes.isNotEmpty) {
+        if (parent != null && !parent.closed) {
+          parent.writes.addAll(frame.writes);
+        } else {
+          // 外层帧已经结束还在跑的内层（没被 await 的写）：按此刻的顺序自己报告。
+          if (frame.order == 0) frame.order = ++_prefCommitOrder;
+          _prefsCore?.commitBaseWrites(frame.order, frame.writes);
+        }
       }
+      await delivered;
       return result;
     }, zoneValues: <Object?, Object?>{_prefTxZoneKey: frame});
   }
+
+  /// drift 建一层事务时从这里取「事务结束后把表更新交给谁」：交出这一层帧自己的缓冲，提交
+  /// 还是丢弃由 [transaction] 定。每帧只交出一次——其余读取（不在事务里、或事务里换回了库的
+  /// 常规执行器的）拿到的仍是这条连接真正的流存储。
+  @override
+  // ignore: invalid_use_of_internal_member
+  StreamQueryStore get streamQueries {
+    final _PrefTxFrame? frame = _openPrefTxFrame();
+    if (frame != null && frame.tableUpdates == null) {
+      return frame.tableUpdates = _FrameTableUpdates();
+    }
+    return connection.streamQueries;
+  }
+
+  /// 把成功结束的一层事务攒下的表更新往外交一层。外层还在跑：交给它的事务（drift 的
+  /// 事务流存储随即重查事务里的流，并继续往外攒）；没有外层、或外层已经结算完（没被 await
+  /// 的内层晚于外层结束）：直接广播。更新规则在写的那一刻已经套过，再套一次结果不变。
+  ///
+  /// [frame] 在这里同步结束。返回的 future 在广播送达 [tableUpdates] 的监听者之后完成：drift
+  /// 把那条流做成异步的，广播完马上返回的话，等这个事务的人会先于监听者往下跑。
+  Future<void> _dispatchFrameTableUpdates(
+    _PrefTxFrame frame,
+    _PrefTxFrame? parent,
+  ) {
+    frame.closed = true;
+    final Set<TableUpdate> updates =
+        frame.tableUpdates?.updates ?? const <TableUpdate>{};
+    if (updates.isEmpty) return Future<void>.value();
+    // 来源表的增删绕过写入口直接写的，在这里记到帧上：写库方自己重读根（见 [transaction]）。
+    if (_addsOrRemovesSources(updates)) frame.definedRootsChanged = true;
+    if (parent != null) {
+      if (parent.tableUpdates?.settled ?? false) {
+        connection.streamQueries.handleTableUpdates(updates);
+      } else {
+        notifyUpdates(updates);
+      }
+      return Future<void>.value();
+    }
+    // 与别的监听者走同一条流、排在它们后面：自己收到了，它们都已收到。库正在关时流直接
+    // 结束，同样完成。只等送达、不等退订：退订的 future 由创建流的 zone 完成，
+    // widget 测试的假时钟里等不到。
+    final Completer<void> delivered = Completer<void>();
+    final StreamSubscription<Set<TableUpdate>> probe = tableUpdates().listen(
+      (Set<TableUpdate> _) {
+        if (!delivered.isCompleted) delivered.complete();
+      },
+      onDone: () {
+        if (!delivered.isCompleted) delivered.complete();
+      },
+    );
+    connection.streamQueries.handleTableUpdates(updates);
+    return delivered.future.then((_) => unawaited(probe.cancel()));
+  }
+
+  /// [updates] 里有没有来源表的增删。kind 为 null（自定义语句没声明种类）按「可能增删」算。
+  bool _addsOrRemovesSources(Set<TableUpdate> updates) => updates.any(
+    (TableUpdate u) =>
+        u.table == mediaSources.actualTableName && u.kind != UpdateKind.update,
+  );
 
   /// 登记一次已经执行的偏好行写入（[entries] 值为 null = 删除这一行）。必须在本连接的
   /// [transaction] 体里、语句执行**之后**调：事务外没有帧可记，直接抛。
@@ -585,13 +657,14 @@ mixin _FushiDbPrefsMedia
   /// 剩下的按写库方分：
   ///
   /// - 在本连接的 [transaction] 里：偏好写一律经 [_recordPrefWrite]，下载根变了自动记在
-  ///   事务帧上；来源表的增删即便绕过写入口直接写，也在这里记到帧上。最外层事务结束后由
-  ///   写入口自己重读（写库方 await 得到，见 [transaction]），这里不发——不另起一份与写库方
-  ///   脱钩的重读。
+  ///   事务帧上；来源表的增删即便绕过写入口直接写，也在提交时记到帧上
+  ///   （[_dispatchFrameTableUpdates]）。最外层事务结束后由写入口自己重读（写库方 await
+  ///   得到，见 [transaction]），这里不发——不另起一份与写库方脱钩的重读。
   /// - 不在本连接事务里（别的 isolate 经共享连接写来的、直接对表增删来源 / 写偏好的）：发。
   ///
-  /// 判断在派发表更新的那一刻、派发方的 Zone 里做（drift 的表更新流是同步广播，事务的更新
-  /// 在提交时、仍在事务帧里派发）：订阅方必须让回调留在派发方的 Zone 里跑，且不能暂停订阅
+  /// 判断在派发方的 Zone 里做：事务的更新在它那一帧的 Zone 里广播，投递比广播晚一个
+  /// microtask（[tableUpdates]），那时帧多半已经关了，所以认的是「这批更新就是那一帧广播
+  /// 的」，不是「帧还开着」。订阅方必须让回调留在派发方的 Zone 里跑，且不能暂停订阅
   /// （暂停后积压的更新改由恢复方的 Zone 投递，看到的就不是写库方的事务帧了）。
   Stream<void> watchDefinedRootsChangedUnhandled() =>
       tableUpdates(
@@ -603,18 +676,12 @@ mixin _FushiDbPrefsMedia
             ),
           )
           .where((Set<TableUpdate> updates) {
-            // kind 为 null（自定义语句没声明种类）按「可能增删」算。
-            final bool sourcesAddedOrRemoved = updates.any(
-              (TableUpdate u) =>
-                  u.table == mediaSources.actualTableName &&
-                  u.kind != UpdateKind.update,
-            );
-            final _PrefTxFrame? frame = _openPrefTxFrame();
-            if (frame != null) {
-              if (sourcesAddedOrRemoved) frame.definedRootsChanged = true;
+            final Object? writer = Zone.current[_prefTxZoneKey];
+            if (writer is _PrefTxFrame &&
+                (writer.tableUpdates?.updates.containsAll(updates) ?? false)) {
               return false;
             }
-            return sourcesAddedOrRemoved ||
+            return _addsOrRemovesSources(updates) ||
                 updates.any(
                   (TableUpdate u) => u.table == preferences.actualTableName,
                 );
@@ -802,16 +869,19 @@ mixin _FushiDbPrefsMedia
       // write that changes the value stamps `now`; one that rewrites the same
       // value keeps the old stamp ([_keepStampIfUnchanged]).
       final int now = DateTime.now().millisecondsSinceEpoch;
-      for (final MapEntry<String, String> entry in entries.entries) {
-        await into(preferences).insert(
-          PreferencesCompanion.insert(
-            key: entry.key,
-            value: entry.value,
-            updatedAt: Value<int>(now),
-          ),
-          onConflict: _keepStampIfUnchanged,
-        );
-      }
+      await batch((Batch b) {
+        for (final MapEntry<String, String> entry in entries.entries) {
+          b.insert(
+            preferences,
+            PreferencesCompanion.insert(
+              key: entry.key,
+              value: entry.value,
+              updatedAt: Value<int>(now),
+            ),
+            onConflict: _keepStampIfUnchanged,
+          );
+        }
+      });
       // Bump the cross-process change signal at most once for the whole group
       // (it is a change *signal*, not a per-key counter), and only when some
       // key's class asks for it (F5 step 1: [_signalsOtherProcesses] — app
@@ -981,26 +1051,57 @@ mixin _FushiDbPrefsMedia
     required int updatedAt,
     int? nowMs,
   }) async {
-    final String value = _storedPathPref(key, rawValue);
+    final Set<String> wrote = await setPrefsIfNewer(
+      <String, ({String value, int updatedAt})>{
+        key: (value: rawValue, updatedAt: updatedAt),
+      },
+      nowMs: nowMs,
+    );
+    return wrote.isNotEmpty;
+  }
+
+  /// [setPrefIfNewer] for a whole batch (settings sync adopting a peer's
+  /// snapshot): the same per-key LWW rules, decided against ONE read of the
+  /// current rows and landed by one batch write, one version bump and one
+  /// commit. Returns the keys that were written.
+  @rawPrefAccess
+  Future<Set<String>> setPrefsIfNewer(
+    Map<String, ({String value, int updatedAt})> rawEntries, {
+    int? nowMs,
+  }) async {
+    if (rawEntries.isEmpty) return const <String>{};
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
-      final PreferenceRow? existing = await (select(
-        preferences,
-      )..where((t) => t.key.equals(key))).getSingleOrNull();
-      if (existing != null &&
-          !syncStampNewer(updatedAt, existing.updatedAt, nowMs: now)) {
-        return false;
+      final Map<String, int> storedStamps = <String, int>{
+        for (final PreferenceRow row in await (select(
+          preferences,
+        )..where((t) => t.key.isInKeys(rawEntries.keys))).get())
+          row.key: row.updatedAt,
+      };
+      final Map<String, String> landed = <String, String>{};
+      final List<PreferencesCompanion> rows = <PreferencesCompanion>[];
+      for (final MapEntry<String, ({String value, int updatedAt})> entry
+          in rawEntries.entries) {
+        final int? stored = storedStamps[entry.key];
+        final int stamp = entry.value.updatedAt;
+        if (stored != null && !syncStampNewer(stamp, stored, nowMs: now)) {
+          continue;
+        }
+        final String value = _storedPathPref(entry.key, entry.value.value);
+        landed[entry.key] = value;
+        rows.add(
+          PreferencesCompanion.insert(
+            key: entry.key,
+            value: value,
+            updatedAt: Value<int>(capFutureSyncStamp(stamp, nowMs: now)),
+          ),
+        );
       }
-      await into(preferences).insertOnConflictUpdate(
-        PreferencesCompanion.insert(
-          key: key,
-          value: value,
-          updatedAt: Value<int>(capFutureSyncStamp(updatedAt, nowMs: now)),
-        ),
-      );
-      if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
-      _recordPrefWrite(<String, String?>{key: value});
-      return true;
+      if (rows.isEmpty) return const <String>{};
+      await batch((Batch b) => b.insertAllOnConflictUpdate(preferences, rows));
+      if (_signalsOtherProcesses(landed.keys)) await _bumpPrefsVersion();
+      _recordPrefWrite(landed);
+      return landed.keys.toSet();
     });
   }
 
@@ -1245,38 +1346,56 @@ mixin _FushiDbPrefsMedia
   /// `bookUid`、标题只是显示名（用户改名直写本列），所以在写入单点清洗，导入 / 来源
   /// 扫描 / 下载管线 / 互联登记的每条路径都一样；存量行由 v172 迁移清过一次。用户
   /// 改名走 [updateVideoBookTitle]，原样写、不清洗。
-  Future<void> upsertVideoBook(VideoBooksCompanion input) {
-    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
-    if (capture == null || !input.bookUid.present) return _saveVideoBook(input);
-    return transaction(() async {
-      final String uid = input.bookUid.value;
-      final bool created = await getVideoBookByBookUid(uid) == null;
-      await _saveVideoBook(input);
-      if (created) await capture._record(await getVideoBookByBookUid(uid));
-    });
-  }
+  Future<void> upsertVideoBook(VideoBooksCompanion input) =>
+      _writeVideoBooks(<VideoBooksCompanion>[input]);
 
-  Future<void> _saveVideoBook(VideoBooksCompanion input) async {
-    final VideoBooksCompanion vb = input.title.present
-        ? input.copyWith(
-            title: Value<String>(cleanImportedTitle(input.title.value)),
-          )
-        : input;
-    await into(videoBooks).insert(
-      vb.localAddedAt.present
-          ? vb
-          : vb.copyWith(
-              localAddedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
+  /// [upsertVideoBook] 的批量版，规则只有这一份（单条就是一个元素的批量）：按给定顺序
+  /// 写进同一个事务，删除墓碑一句清完；同一 `bookUid` 出现多次时后一条盖前一条。来源
+  /// 首扫按块落库用它，不在循环里逐条调单条版。
+  Future<void> upsertVideoBooks(List<VideoBooksCompanion> inputs) =>
+      _writeVideoBooks(inputs);
+
+  Future<void> _writeVideoBooks(List<VideoBooksCompanion> inputs) {
+    if (inputs.isEmpty) return Future<void>.value();
+    final Set<String> uids = <String>{
+      for (final VideoBooksCompanion input in inputs)
+        if (input.bookUid.present) input.bookUid.value,
+    };
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+    return transaction(() async {
+      final Set<String> existing = capture == null
+          ? const <String>{}
+          : (await videoBooksByUids(uids)).keys.toSet();
+      await batch((Batch b) {
+        for (final VideoBooksCompanion input in inputs) {
+          final VideoBooksCompanion vb = input.title.present
+              ? input.copyWith(
+                  title: Value<String>(cleanImportedTitle(input.title.value)),
+                )
+              : input;
+          b.insert(
+            videoBooks,
+            vb.localAddedAt.present
+                ? vb
+                : vb.copyWith(localAddedAt: Value<int?>(now)),
+            onConflict: DoUpdate(
+              (_) => vb.copyWith(localAddedAt: const Value<int?>.absent()),
+              target: [videoBooks.bookUid],
             ),
-      onConflict: DoUpdate(
-        (_) => vb.copyWith(localAddedAt: const Value<int?>.absent()),
-        target: [videoBooks.bookUid],
-      ),
-    );
-    // 删除传播：重新加入同 bookUid 的视频清除其 sync 删除墓碑（防误判待删）。
-    if (vb.bookUid.present) {
-      await clearSyncDeletionTombstone('video', vb.bookUid.value);
-    }
+          );
+        }
+      });
+      // 删除传播：重新加入同 bookUid 的视频清除其 sync 删除墓碑（防误判待删）。
+      await clearSyncDeletionTombstones('video', uids);
+      if (capture == null) return;
+      final Map<String, VideoBookRow> created = await videoBooksByUids(
+        uids.difference(existing),
+      );
+      for (final String uid in uids) {
+        await capture._record(created[uid]);
+      }
+    });
   }
 
   /// 把存量 `video_books.title` 过一遍 [cleanImportedTitle]（v172 迁移步）：只写
@@ -1308,6 +1427,14 @@ mixin _FushiDbPrefsMedia
     videoBookEntries,
   )..where((t) => t.bookUid.equals(bookUid))).getSingleOrNull();
 
+  /// [bookUids] 这些视频行（同 [getVideoBookByBookUid]），按 `book_uid` 索引；没有的不在表里。
+  Future<Map<String, VideoBookRow>> videoBooksByUids(
+    Iterable<String> bookUids,
+  ) async => <String, VideoBookRow>{
+    for (final VideoBookRow row in await getVideoBooksByBookUids(bookUids))
+      row.bookUid: row,
+  };
+
   /// `video_path` 恰是 [paths] 之一的视频行（含进度投影），按 rowid 序（同一路径多行时
   /// 调用方取第一条，与整表读的表序一致）。[paths] 空时不查库。
   ///
@@ -1325,18 +1452,82 @@ mixin _FushiDbPrefsMedia
   /// `book_uid` 落在 [base] 这一「同名族」里的全部 uid：[base] 本身与 `<base> (<n>)`
   /// （`coreUniqueVideoBookUid` 防撞名派生的那一族）。走 `video_books` 主键的范围查：
   /// 以 `<base> (` 开头的串恰在 `[<base> (, <base> ))` 区间里（`)` 紧跟 `(`），不整表读。
-  Future<Set<String>> videoBookUidsInFamily(String base) async {
+  Future<Set<String>> videoBookUidsInFamily(String base) async =>
+      (await videoBookUidsInFamilies(<String>{base}))[base]!;
+
+  /// [bases] 每一族的 uid（同 [videoBookUidsInFamily]），一条查询取齐；[bases] 里的每个键
+  /// 都在结果里（族里没有行时值为空集）。
+  Future<Map<String, Set<String>>> videoBookUidsInFamilies(
+    Iterable<String> bases,
+  ) async {
+    final Map<String, Set<String>> out = <String, Set<String>>{
+      for (final String base in bases) base: <String>{},
+    };
+    if (out.isEmpty) return out;
+    // CROSS JOIN 钉死「逐族查主键」的次序；两段各走一次主键（等值 / 范围）。
     final List<QueryRow> rows = await customSelect(
-      'SELECT book_uid FROM video_books '
-      'WHERE book_uid = ?1 OR (book_uid >= ?2 AND book_uid < ?3)',
+      'SELECT f.value AS base, v.book_uid AS book_uid '
+      'FROM json_each(?1) f CROSS JOIN video_books v '
+      'ON v.book_uid = f.value '
+      'UNION ALL '
+      'SELECT f.value AS base, v.book_uid AS book_uid '
+      'FROM json_each(?1) f CROSS JOIN video_books v '
+      "ON v.book_uid >= f.value || ' (' AND v.book_uid < f.value || ' )'",
       variables: <Variable<Object>>[
-        Variable<String>(base),
-        Variable<String>('$base ('),
-        Variable<String>('$base )'),
+        Variable<String>(jsonEncode(out.keys.toList(growable: false))),
       ],
       readsFrom: <ResultSetImplementation<HasResultSet, Object?>>{videoBooks},
     ).get();
-    return <String>{for (final QueryRow r in rows) r.read<String>('book_uid')};
+    for (final QueryRow r in rows) {
+      out[r.read<String>('base')]!.add(r.read<String>('book_uid'));
+    }
+    return out;
+  }
+
+  /// `video_path` 在 [directories] 任一目录底下（不含目录自己）的视频行，按入库先后排。走
+  /// `video_path` 索引的前缀范围（库内形态规范，见 [videoBooksAtStoredPaths]），不整表读：
+  /// 原盘导入逐张盘问「这张盘上有哪些行」用它。
+  Future<List<VideoBookRow>> videoBooksUnderStoredPaths(
+    Iterable<StoredPath> directories,
+  ) async {
+    final Set<String> prefixes = <String>{
+      for (final StoredPath directory in directories)
+        _storedDirectoryPrefix(directory),
+    };
+    if (prefixes.isEmpty) return const <VideoBookRow>[];
+    return (select(videoBookEntries)
+          ..where(
+            (t) => Expression.or(<Expression<bool>>[
+              for (final String prefix in prefixes)
+                // 别的前缀已经盖住它：不必再列一段范围。
+                if (!prefixes.any((o) => o != prefix && prefix.startsWith(o)))
+                  t.videoPath.isBiggerOrEqualValue(prefix) &
+                      t.videoPath.isSmallerThanValue(
+                        prefix.substring(0, prefix.length - 1) +
+                            String.fromCharCode(
+                              prefix.codeUnitAt(prefix.length - 1) + 1,
+                            ),
+                      ),
+            ]),
+          )
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.importedAt),
+            (t) => OrderingTerm(expression: t.bookUid),
+          ]))
+        .get();
+  }
+
+  /// 目录 [directory] 底下所有库内路径的公共前缀（以分隔符结尾）。根外的 Windows 路径存
+  /// 反斜杠，其余形态一律 `/`（POSIX 目录名里可以有反斜杠，那不是分隔符）。
+  static String _storedDirectoryPrefix(StoredPath directory) {
+    final String stored = directory.encode();
+    final String separator = switch (directory) {
+      ExternalPath(:final String absolute)
+          when !absolute.startsWith('/') && absolute.contains(r'\') =>
+        r'\',
+      _ => '/',
+    };
+    return stored.endsWith(separator) ? stored : '$stored$separator';
   }
 
   /// 还没有内容指纹（`video_content_fingerprints` 无行）的视频行，按 rowid 序。指纹补算
@@ -1479,26 +1670,52 @@ mixin _FushiDbPrefsMedia
     return rows;
   }
 
-  /// 仅在视频尚未归属来源时回填 [sourceId]。
+  /// [bookUids] 里尚未归属来源的回填 [sourceId]，一条语句写完。
   ///
   /// 来源重扫复用手动导入的同路径视频时使用。只写 `source_id`，避免以整行 upsert
   /// 意外覆盖观看进度、字幕、封面或用户资料；已属于其它来源的行保持原归属。
-  Future<int> assignVideoBookSourceIfNull(String bookUid, int sourceId) =>
-      (update(videoBooks)..where(
-            ($VideoBooksTable t) =>
-                t.bookUid.equals(bookUid) & t.sourceId.isNull(),
-          ))
-          .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+  Future<int> assignVideoBooksSourceIfNull(
+    Iterable<String> bookUids,
+    int sourceId,
+  ) => _updateVideoBooks(
+    bookUids,
+    VideoBooksCompanion(sourceId: Value<int?>(sourceId)),
+    also: ($VideoBooksTable t) => t.sourceId.isNull(),
+  );
 
-  /// 无条件把视频改归属到 [sourceId]（只写 `source_id`，不动其它列）。
+  /// 无条件把 [bookUids] 改归属到 [sourceId]（只写 `source_id`，不动其它列），一条语句写完。
   ///
   /// 下载管线把文件放进托管来源根目录后用它收口归属：文件物理上就在这个来源
   /// 里，哪怕扫描器抢先按别的（重叠的）来源建了行，也该归托管来源，否则按
   /// `source_id` 过滤的刮削计划看不到刚导入的文件。
-  Future<int> assignVideoBookSource(String bookUid, int sourceId) =>
-      (update(videoBooks)
-            ..where(($VideoBooksTable t) => t.bookUid.equals(bookUid)))
-          .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+  Future<int> assignVideoBooksSource(Iterable<String> bookUids, int sourceId) =>
+      _updateVideoBooks(
+        bookUids,
+        VideoBooksCompanion(sourceId: Value<int?>(sourceId)),
+      );
+
+  /// 把 [bookUids] 的入库分组方式记成 [mode]，一条语句写完。
+  Future<int> setVideoBooksGroupingMode(
+    Iterable<String> bookUids,
+    String mode,
+  ) => _updateVideoBooks(
+    bookUids,
+    VideoBooksCompanion(videoGroupingMode: Value<String>(mode)),
+  );
+
+  /// 一条语句把 [change] 写到 [bookUids] 里（还满足 [also] 的）各行；一行都不点名就不碰库。
+  Future<int> _updateVideoBooks(
+    Iterable<String> bookUids,
+    VideoBooksCompanion change, {
+    Expression<bool> Function($VideoBooksTable t)? also,
+  }) async {
+    if (bookUids.isEmpty) return 0;
+    return (update(videoBooks)..where(($VideoBooksTable t) {
+          final Expression<bool> named = t.bookUid.isInKeys(bookUids);
+          return also == null ? named : named & also(t);
+        }))
+        .write(change);
+  }
 }
 
 /// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
@@ -1515,9 +1732,28 @@ final class _PrefTxFrame {
   /// 这一层（含并进来的内层）改过库里定义的根（来源表 / 下载根偏好）。
   bool definedRootsChanged = false;
 
+  /// 这一层攒下的表更新；drift 还没建起这一层事务时为 null。
+  _FrameTableUpdates? tableUpdates;
+
   List<PrefWriteTicket> get tickets => <PrefWriteTicket>[
     for (final PrefRowsWrite write in writes) ?write.ticket,
   ];
+}
+
+/// 一层事务的表更新缓冲（见 [_FushiDbPrefsMedia.streamQueries]）。drift 在这一层结束时
+/// （提交与回滚都会）调一次 [handleTableUpdates]，这里只记下，不广播。
+// ignore: invalid_use_of_internal_member
+final class _FrameTableUpdates extends StreamQueryStore {
+  final Set<TableUpdate> updates = <TableUpdate>{};
+
+  /// drift 已经结束这一层：此后再交给它的更新没有人会发出去。
+  bool settled = false;
+
+  @override
+  void handleTableUpdates(Set<TableUpdate> updates) {
+    settled = true;
+    this.updates.addAll(updates);
+  }
 }
 
 final class _DatabasePrefsBacking implements PrefsBacking {

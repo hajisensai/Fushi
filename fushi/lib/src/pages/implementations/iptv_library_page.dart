@@ -116,9 +116,11 @@ class _IptvLibraryPageState extends State<IptvLibraryPage>
     super.initState();
     _bindPrefs();
     final FushiDatabase db = widget.repository.database;
-    // 频道行（书库行读缓存）与归组两路变化。
+    // 频道行（书库行读缓存，只认频道自己的行）与归组两路变化。
     ownSubscription(
-      VideoLibraryProjection.of(db).changes().listen((_) => _markStale()),
+      VideoLibraryProjection.of(
+        db,
+      ).changes(differs: iptvChannelRowDiffers).listen((_) => _markStale()),
     );
     ownSubscription(
       db

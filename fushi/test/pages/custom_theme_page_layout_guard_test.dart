@@ -77,7 +77,7 @@ void main() {
     test('选色器由固定尺寸的 palette 构件组合', () {
       expect(source.contains('ColorPickerArea('), isTrue);
       expect(source.contains('ColorPickerSlider('), isTrue);
-      expect(source.contains('ColorPickerInput('), isTrue);
+      expect(source.contains('FushiHexColorField('), isTrue);
       expect(source.contains('class _ThemeColorPicker'), isTrue);
     });
 

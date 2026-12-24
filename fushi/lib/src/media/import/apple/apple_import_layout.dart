@@ -32,12 +32,15 @@ import 'package:fushi/src/media/import/import_collage_blocks.dart'
     show showImportFormatBubble;
 import 'package:fushi/src/media/import/import_run_controller.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -357,35 +360,32 @@ class _FormatsLink extends StatelessWidget {
     final FushiAppleColors colors = appleColorsOf(context);
     final TextStyle base =
         style ?? FushiAppleMetrics.of(context).footnoteStyle(context);
-    return Semantics(
-      button: true,
-      child: GestureDetector(
-        key: ValueKey<String>('import-formats-${spec.id}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: () => unawaited(
-          showImportFormatBubble(
-            context: context,
-            groups: spec.formatGroups,
-            pickOnlyGroups: spec.pickOnlyFormatGroups,
-          ),
+    return FushiPlainButton(
+      key: ValueKey<String>('import-formats-${spec.id}'),
+      onPressed: () => unawaited(
+        showImportFormatBubble(
+          context: context,
+          groups: spec.formatGroups,
+          pickOnlyGroups: spec.pickOnlyFormatGroups,
         ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 32),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 3,
-            children: <Widget>[
-              Text(
-                t.import_formats_supported_count(n: spec.formatCount),
-                style: base.copyWith(color: colors.secondaryLabel),
-              ),
-              FushiIcon(
-                FushiIcons.info,
-                size: (base.fontSize ?? 13) - 1,
-                color: colors.accent,
-              ),
-            ],
-          ),
+      ),
+      borderRadius: FushiAppleRadii.of(context).selectionRadius,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 32),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 3,
+          children: <Widget>[
+            Text(
+              t.import_formats_supported_count(n: spec.formatCount),
+              style: base.copyWith(color: colors.secondaryLabel),
+            ),
+            FushiIcon(
+              FushiIcons.info,
+              size: (base.fontSize ?? 13) - 1,
+              color: colors.accent,
+            ),
+          ],
         ),
       ),
     );

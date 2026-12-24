@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
@@ -203,10 +204,35 @@ void main() {
       expect(input, isNotNull);
       expect(input!.reviewCount, greaterThan(kSrsOptimizeMinItems));
       // 保住原始训练规模，漏一天评分或部分导入也要失败。
+      addTearDown(input.dispose);
       expect(input.items.cardCount, cardCount);
-      expect(input.items.ratings, hasLength(cardCount * days));
+      expect(input.items.reviewCount, cardCount * days);
       expect(input.reviewCount, cardCount * (days - 1));
+      // 不要校准条目列就没有；要了就与条目一一对应。
+      expect(input.items.sampleCount, 0);
       final SrsOptimizationResult res = srsRunOptimization(engine, input);
+      // 拷回 Dart 再送进去（测试替身那条路）得到同一组参数。
+      expect(
+        engine.computeParameters(
+          algorithm: input.algorithm,
+          items: input.items.packed(),
+        ),
+        res.params,
+      );
+      // 选取途中取消：不给训练集，之后照常可用。
+      final NativeSrsOptimizerControl control = NativeSrsOptimizerControl()
+        ..cancel();
+      addTearDown(control.dispose);
+      await expectLater(
+        srsPrepareOptimization(store, store.defaultDeckId, control: control),
+        throwsA(
+          isA<SrsFsrsException>().having(
+            (SrsFsrsException e) => e.isCancelled,
+            'isCancelled',
+            isTrue,
+          ),
+        ),
+      );
       expect(res.params, hasLength(SrsAlgorithm.fsrs7.paramCount));
       await srsApplyOptimization(store, res, fsrsRev: engine.fsrsRev);
       final SrsDeckView deck = (await store.deckTree())[store.defaultDeckId]!;
@@ -218,6 +244,15 @@ void main() {
           isTrue,
         );
       }
+      // 恢复默认参数：基线取此刻的条数，只问一次、交回来的只有句柄。
+      SrsOpLedger.reset();
+      await store.resetDeckParams(store.defaultDeckId);
+      final SrsDeckView reset = (await store.deckTree())[store.defaultDeckId]!;
+      expect(reset.fsrs7?.params, isNull);
+      expect(reset.optimizeBaselineCount, input.reviewCount);
+      final ({int count, int totalUs, int maxUs, int bytes}) stat =
+          SrsOpLedger.debugWindow()['core:training_set']!;
+      expect((stat.count, stat.bytes), (1, 0));
     }, timeout: const Timeout(Duration(minutes: 5)));
   });
 }

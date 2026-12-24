@@ -5,14 +5,17 @@
 /// 再挂今天已做的复习（张数 · 用时 · 正确率，[srsTodayReviewSummaryProvider]，与复习
 /// 统计页「今天」同口径；4mY-bG0T96）。计数直接读牌组列表同一个 provider
 /// （[srsDeckListProvider]）的顶层行之和，口径与牌组列表逐字相同，不另算一套；写操作 /
-/// 制卡 / 同步都经 [srsRevisionProvider] 让它重读。
+/// 制卡 / 同步都经库的变更流（`SrsStoreChangeFeed`）让它重读。
 ///
 /// 计数异步加载：数据回来前挂骨架；格子尺寸由网格决定，首页首帧不等数据库、也不跳布局。
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 
 import 'package:fushi/src/models/home_widget_layout.dart';
@@ -21,6 +24,7 @@ import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatStatTime;
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_due_eta.dart';
+import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiSkeleton, FushiSkeletonShimmer;
@@ -42,36 +46,48 @@ final StateProvider<bool> homeSrsLiveProvider = StateProvider<bool>(
 /// 首页用的牌组列表：首页看得见时订阅 [srsDeckListProvider]（写操作 / 制卡 / 同步后重读）；看不见时只取当前
 /// 已有的值、不订阅——没人订阅时 [srsDeckListProvider] 不重算，用户在阅读器里制卡、后台同步收数据都不会让
 /// 看不见的首页在 UI isolate 上重扫一遍全部卡片。回到首页重新订阅，脏了就重算一次。
-final Provider<AsyncValue<SrsDeckListData?>> homeSrsDeckListProvider =
-    Provider<AsyncValue<SrsDeckListData?>>(
-      (Ref ref) => ref.watch(homeSrsLiveProvider)
-          ? ref.watch(srsDeckListProvider)
-          : ref.read(srsDeckListProvider),
-    );
+///
+/// autoDispose：首页卸载后必须整个撤掉——留着的派生 provider 在 Riverpod 里仍算上游的听众，每次写库都会让
+/// 上游继续重算。本文件的派生 provider 同此。
+final AutoDisposeProvider<AsyncValue<SrsDeckListData?>>
+homeSrsDeckListProvider = Provider.autoDispose<AsyncValue<SrsDeckListData?>>(
+  (Ref ref) => ref.watch(homeSrsLiveProvider)
+      ? ref.watch(srsDeckListProvider)
+      : ref.read(srsDeckListProvider),
+);
 
 /// 今天已做的复习（[SrsDbStore.todayReviewSummary]，与复习统计页「今天」同口径）；写操作 / 作答 / 同步
-/// 都经 [srsRevisionProvider] 让它重读。没有复习库时为 null。
+/// 都经 [srsStatsRevisionProvider] 让它重读。没有复习库时为 null。
 final FutureProvider<SrsTodayReviewSummary?> srsTodayReviewSummaryProvider =
     FutureProvider<SrsTodayReviewSummary?>((Ref ref) async {
-      ref.watch(srsRevisionProvider);
+      ref.watch(srsStatsRevisionProvider);
       final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
       return store?.todayReviewSummary();
     });
 
 /// 首页用的每卡期望用时（[srsDueCostProvider]，「做完还要多久」）：与 [homeSrsDeckListProvider] 同一条订阅规则。
-final Provider<AsyncValue<SrsDueCosts?>> homeSrsDueCostProvider =
-    Provider<AsyncValue<SrsDueCosts?>>(
+final AutoDisposeProvider<AsyncValue<SrsDueCosts?>> homeSrsDueCostProvider =
+    Provider.autoDispose<AsyncValue<SrsDueCosts?>>(
       (Ref ref) => ref.watch(homeSrsLiveProvider)
           ? ref.watch(srsDueCostProvider)
           : ref.read(srsDueCostProvider),
     );
 
 /// 首页用的「今日」复习汇总：与 [homeSrsDeckListProvider] 同一条订阅规则（首页看不见时不订阅、不重算）。
-final Provider<AsyncValue<SrsTodayReviewSummary?>> homeSrsTodayReviewsProvider =
-    Provider<AsyncValue<SrsTodayReviewSummary?>>(
+final AutoDisposeProvider<AsyncValue<SrsTodayReviewSummary?>>
+homeSrsTodayReviewsProvider =
+    Provider.autoDispose<AsyncValue<SrsTodayReviewSummary?>>(
       (Ref ref) => ref.watch(homeSrsLiveProvider)
           ? ref.watch(srsTodayReviewSummaryProvider)
           : ref.read(srsTodayReviewSummaryProvider),
+    );
+
+/// 首页目标用的复习统计（[srsHomeStatsProvider]）：与 [homeSrsDeckListProvider] 同一条订阅规则。
+final AutoDisposeProvider<AsyncValue<SrsHomeStats?>> homeSrsStatsProvider =
+    Provider.autoDispose<AsyncValue<SrsHomeStats?>>(
+      (Ref ref) => ref.watch(homeSrsLiveProvider)
+          ? ref.watch(srsHomeStatsProvider)
+          : ref.read(srsHomeStatsProvider),
     );
 
 /// 首页复习条「今日」一行的文字：已复习张数 · 用时，有复习时再加正确率（与统计页今天一节同口径）。
@@ -111,27 +127,30 @@ bool homeSrsAutoDefault({
 
 /// [homeSrsAutoDefault] 的 Riverpod 装配。复习模块关着时为 false（不建任何 SRS 状态）；
 /// 挖词目标是复习时不读卡数。只在首页布局要现算迁移时订阅。
-final Provider<bool> homeSrsAutoDefaultProvider = Provider<bool>((Ref ref) {
-  if (!ref.watch(srsModuleEnabledProvider)) return false;
-  final bool miningToReview = ref
-      .watch(miningDestinationProvider)
-      .reviewsInFushi;
-  if (miningToReview) return true;
-  return homeSrsAutoDefault(
-    miningToReview: false,
-    totalCards: ref.watch(
-      homeSrsDeckListProvider.select(
-        (AsyncValue<SrsDeckListData?> d) => d.valueOrNull?.totalCards,
-      ),
-    ),
-  );
-});
+final AutoDisposeProvider<bool> homeSrsAutoDefaultProvider =
+    Provider.autoDispose<bool>((AutoDisposeRef<bool> ref) {
+      if (!ref.watch(srsModuleEnabledProvider)) return false;
+      final bool miningToReview = ref
+          .watch(miningDestinationProvider)
+          .reviewsInFushi;
+      if (miningToReview) return true;
+      return homeSrsAutoDefault(
+        miningToReview: false,
+        totalCards: ref.watch(
+          homeSrsDeckListProvider.select(
+            (AsyncValue<SrsDeckListData?> d) => d.valueOrNull?.totalCards,
+          ),
+        ),
+      );
+    });
 
 /// 首页「复习」小组件（[HomeWidgetKind.srsReview]，1×1 · 2×1）。可不可用由首页按
 /// 复习模块开关决定；本 widget 只管画。
 ///
 /// 按格子的实际宽高排版（[homeWidgetIsWide] / [homeWidgetIsDense]）：
 /// - 窄格：今天还剩的张数大字；高度够时再挂「开始复习」。
+/// - 宽而高的格子（两行以上）：头部大字 + 「开始复习」，下面三格计数、各牌组一行
+///   （点了直接复习那个牌组），底下今日已复习。
 /// - 宽格：大字 + 新卡 / 学习中 / 到期三色计数 + 「开始复习」，不矮时再挂今日
 ///   已复习一行（张数 · 用时 · 正确率）。
 ///
@@ -169,6 +188,7 @@ class HomeSrsPanel extends ConsumerWidget {
           title: t.nav_srs,
           icon: FushiIcons.repeat,
           dense: dense,
+          // 拍板 2026-12-24（pr5496-look 选 a）：复习卡保留主题色铺底。
           tinted: true,
           onTap: onOpenDecks,
           child: _HomeSrsBody(
@@ -185,6 +205,39 @@ class HomeSrsPanel extends ConsumerWidget {
     );
   }
 }
+
+/// 高格里列哪些牌组：顶层牌组（只有一个顶层时连它的下一层子牌组），今天有卡要做的
+/// 排前面，其余保持牌组列表的顺序；空的默认牌组照牌组列表不显示。
+List<SrsDeckSummary> homeSrsDeckRows(
+  List<SrsDeckSummary> decks, {
+  required String defaultDeckId,
+}) {
+  final List<SrsDeckSummary> visible = srsVisibleDecks(
+    decks,
+    defaultDeckId: defaultDeckId,
+  );
+  final int depth = visible.where((SrsDeckSummary d) => d.depth == 0).length > 1
+      ? 0
+      : 1;
+  bool work(SrsDeckSummary d) =>
+      d.newCount + d.learnCount + d.reviewCount > 0 || d.rwkvPending;
+  final List<SrsDeckSummary> rows = <SrsDeckSummary>[
+    for (final SrsDeckSummary d in visible)
+      if (d.depth <= depth) d,
+  ];
+  return <SrsDeckSummary>[
+    ...rows.where(work),
+    ...rows.where((SrsDeckSummary d) => !work(d)),
+  ];
+}
+
+/// 高格（两行以上的宽格）各段的高度（默认字号）。
+const double _kSrsHeadHeight = 52;
+const double _kSrsFootHeight = 18;
+const double _kSrsGap = 10;
+
+/// 窄高格里「新卡 12」一行的高度（默认字号）。
+const double _kSrsNarrowRow = 26;
 
 class _HomeSrsBody extends StatelessWidget {
   const _HomeSrsBody({
@@ -210,7 +263,128 @@ class _HomeSrsBody extends StatelessWidget {
   final void Function(SrsDeckSummary deck) onStartReview;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) {
+      final SrsDeckListData? d = data;
+      final double scale = MediaQuery.textScalerOf(context).scale(1);
+      final double fixed = (_kSrsHeadHeight + _kSrsFootHeight) * scale;
+      final double row = kHomeWidgetRowMin * scale;
+      if (!wide || d == null || box.maxHeight < fixed + _kSrsGap * 2 + row) {
+        return _compact(context, tall: false);
+      }
+      final double stats = HomeWidgetStat.extent * scale;
+      final List<SrsDeckSummary> decks = homeSrsDeckRows(
+        d.decks,
+        defaultDeckId: d.store.defaultDeckId,
+      );
+      // 三格大计数不挤掉牌组：至少还放得下两行才画，否则计数并进头部那一行。
+      final bool showStats =
+          box.maxHeight >=
+          fixed + _kSrsGap * 3 + row * math.min(2, decks.length) + stats;
+      final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
+        context,
+      );
+      final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+      final SrsTodayReviewSummary? s = today;
+      final SrsReviewCell review = SrsReviewCell.ofRoots(d.decks);
+      Widget stat(int n, String label, Color color, {String? value}) =>
+          Expanded(
+            child: HomeWidgetStat(
+              value: value ?? '$n',
+              label: label,
+              color: n == 0 ? style.muted : color,
+            ),
+          );
+      return Column(
+        key: const ValueKey<String>('home-srs-panel-tall'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            height: _kSrsHeadHeight * scale,
+            child: _compact(context, tall: true, counts: !showStats),
+          ),
+          const SizedBox(height: _kSrsGap),
+          if (showStats) ...<Widget>[
+            SizedBox(
+              height: stats,
+              child: Row(
+                key: const ValueKey<String>('home-srs-panel-stats'),
+                children: <Widget>[
+                  stat(d.todayNew, t.srs_count_new, colors.fresh),
+                  stat(d.todayLearn, t.srs_count_learn, colors.learn),
+                  if (d.rwkvPending)
+                    Expanded(
+                      child: HomeWidgetStat(
+                        value: '…',
+                        label: t.srs_count_review,
+                      ),
+                    )
+                  else
+                    stat(
+                      d.todayReview,
+                      t.srs_count_review,
+                      colors.review,
+                      value: review.mark(d.todayReview),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: _kSrsGap),
+          ],
+          Expanded(
+            child: HomeWidgetRowList(
+              key: const ValueKey<String>('home-srs-panel-decks'),
+              count: decks.length,
+              rowBuilder: (BuildContext context, int i, double height) {
+                final SrsDeckSummary deck = decks[i];
+                final bool work =
+                    deck.newCount + deck.learnCount + deck.reviewCount > 0 ||
+                    deck.rwkvPending;
+                return HomeWidgetRow(
+                  key: ValueKey<String>('home-srs-panel-deck/${deck.deck.id}'),
+                  title: deck.fullName.split('::').last,
+                  onTap: work ? () => onStartReview(deck) : null,
+                  trailing: SrsCountTriple(
+                    newCount: deck.newCount,
+                    learnCount: deck.learnCount,
+                    reviewCount: deck.reviewCount,
+                    reviewPending: deck.rwkvPending,
+                    reviewMinutesLeft: deck.reviewMinutesLeft,
+                    reviewEstimated: SrsReviewCell.ofDeck(deck).estimated,
+                    reviewEligible: deck.reviewEligible,
+                    dense: true,
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: _kSrsGap),
+          SizedBox(
+            height: _kSrsFootHeight * scale,
+            child: s == null
+                ? null
+                : Text(
+                    homeSrsTodayLine(s).replaceAll('\n', ' · '),
+                    key: const ValueKey<String>('home-srs-panel-today'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.fushiType.bodySmall.copyWith(
+                      color: style.muted,
+                    ),
+                  ),
+          ),
+        ],
+      );
+    },
+  );
+
+  /// 大字 + 按钮（矮格 / 窄格的全部内容）；[tall] = 只当高格的头部，「今日」
+  /// 一行由高格自己画；[counts] = 大字旁带新卡 / 学习中 / 到期。
+  Widget _compact(
+    BuildContext context, {
+    required bool tall,
+    bool counts = true,
+  }) {
     final HomeWidgetStyle style = HomeWidgetStyle.of(context);
     final TextStyle base =
         Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
@@ -326,6 +500,29 @@ class _HomeSrsBody extends StatelessWidget {
             final bool etaFits =
                 c.maxHeight >=
                 buttonHeight * (start == null ? 1 : 2) + etaHeight;
+            // 再高就把新卡 / 学习中 / 到期摆在大字与按钮之间：够三行时一行一个，
+            // 否则三个数排成一行。
+            final double scale = MediaQuery.textScalerOf(context).scale(1);
+            final double left =
+                c.maxHeight -
+                44 * scale -
+                (eta == null ? 0 : etaHeight) -
+                (start == null ? 0 : buttonHeight);
+            final Widget? counts = left >= 3 * _kSrsNarrowRow * scale + 12
+                ? _HomeSrsNarrowCounts(data: d, review: review)
+                : left >= 24 * scale
+                ? SrsCountTriple(
+                    key: const ValueKey<String>('home-srs-panel-counts'),
+                    newCount: d.todayNew,
+                    learnCount: d.todayLearn,
+                    reviewCount: d.todayReview,
+                    reviewPending: d.rwkvPending,
+                    reviewEstimated: review.estimated,
+                    reviewEligible: review.eligible,
+                    dense: true,
+                    tight: true,
+                  )
+                : null;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -336,6 +533,7 @@ class _HomeSrsBody extends StatelessWidget {
                       : figureWithEta,
                 ),
                 if (etaFits) ?eta,
+                ?counts,
                 if (fits) ?start,
               ],
             );
@@ -364,16 +562,17 @@ class _HomeSrsBody extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[figure, eta],
                       ),
-                    SrsCountTriple(
-                      key: const ValueKey<String>('home-srs-panel-counts'),
-                      newCount: d.todayNew,
-                      learnCount: d.todayLearn,
-                      reviewCount: d.todayReview,
-                      reviewPending: d.rwkvPending,
-                      reviewEstimated: review.estimated,
-                      reviewEligible: review.eligible,
-                      dense: true,
-                    ),
+                    if (counts)
+                      SrsCountTriple(
+                        key: const ValueKey<String>('home-srs-panel-counts'),
+                        newCount: d.todayNew,
+                        learnCount: d.todayLearn,
+                        reviewCount: d.todayReview,
+                        reviewPending: d.rwkvPending,
+                        reviewEstimated: review.estimated,
+                        reviewEligible: review.eligible,
+                        dense: true,
+                      ),
                   ],
                 ),
               ),
@@ -396,7 +595,7 @@ class _HomeSrsBody extends StatelessWidget {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
         final int summaryLines;
-        if (!wide || dense) {
+        if (!wide || dense || tall) {
           summaryLines = 0;
         } else if (!box.maxHeight.isFinite ||
             box.maxHeight >= minPrimaryHeight + twoLineHeight) {
@@ -448,6 +647,61 @@ class _HomeSrsBody extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// 窄高格（1 列 × 2 行）的三行计数：说明在起始侧、数字在结束侧。
+class _HomeSrsNarrowCounts extends StatelessWidget {
+  const _HomeSrsNarrowCounts({required this.data, required this.review});
+
+  final SrsDeckListData data;
+  final SrsReviewCell review;
+
+  @override
+  Widget build(BuildContext context) {
+    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+    final FushiTypography type = context.fushiType;
+    final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
+      context,
+    );
+    Widget row(String label, String value, Color color) => SizedBox(
+      height: MediaQuery.textScalerOf(context).scale(_kSrsNarrowRow),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.bodySmall.copyWith(color: style.muted),
+            ),
+          ),
+          Text(
+            value,
+            style: type.bodyMedium.copyWith(
+              fontWeight: FontWeight.w700,
+              color: value == '0' ? style.muted : color,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+    return MergeSemantics(
+      child: Column(
+        key: const ValueKey<String>('home-srs-panel-stats'),
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          row(t.srs_count_new, '${data.todayNew}', colors.fresh),
+          row(t.srs_count_learn, '${data.todayLearn}', colors.learn),
+          row(
+            t.srs_count_review,
+            data.rwkvPending ? '…' : review.mark(data.todayReview),
+            colors.review,
+          ),
+        ],
+      ),
     );
   }
 }

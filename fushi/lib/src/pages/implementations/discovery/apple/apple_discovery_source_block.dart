@@ -15,6 +15,10 @@ import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
+    show FushiButtonSize;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiTextButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -99,20 +103,10 @@ class AppleDiscoverySourceCard extends StatelessWidget {
           if (failed && retry != null)
             Align(
               alignment: AlignmentDirectional.bottomEnd,
-              child: FushiPressScale(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: retry,
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text(
-                      t.retry,
-                      style: metrics
-                          .titleStyle(context)
-                          .copyWith(color: colors.accent),
-                    ),
-                  ),
-                ),
+              child: FushiTextButton(
+                size: FushiButtonSize.s,
+                onPressed: retry,
+                child: Text(t.retry),
               ),
             )
           else if (strip.isNotEmpty)
@@ -236,7 +230,6 @@ class AppleDiscoverySourceSelectedHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors colors = appleColorsOf(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final String caption = appleDiscoveryCaption(chips);
     return FushiAppleGroupSurface(
@@ -244,35 +237,14 @@ class AppleDiscoverySourceSelectedHeader extends StatelessWidget {
         padding: EdgeInsetsDirectional.fromSTEB(4, 8, metrics.rowHorizontal, 8),
         child: Row(
           children: <Widget>[
-            FushiPressScale(
-              child: FushiAppleRow(
-                key: const ValueKey<String>('discovery_source_back_to_all'),
-                onTap: onBack,
-                stateBackground: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      FushiIcon(
-                        CupertinoIcons.chevron_back,
-                        size: metrics.chevronSize + 2,
-                        color: colors.accent,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        t.discovery_all_sources,
-                        style: metrics
-                            .titleStyle(context)
-                            .copyWith(color: colors.accent),
-                      ),
-                    ],
-                  ),
-                ),
+            FushiTextButton.icon(
+              key: const ValueKey<String>('discovery_source_back_to_all'),
+              onPressed: onBack,
+              icon: FushiIcon(
+                CupertinoIcons.chevron_back,
+                size: metrics.chevronSize + 2,
               ),
+              label: Text(t.discovery_all_sources),
             ),
             const SizedBox(width: 8),
             AppleDiscoverySourceGlyph(name: name, icon: icon),

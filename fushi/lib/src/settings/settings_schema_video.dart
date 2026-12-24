@@ -2236,7 +2236,7 @@ SettingsDestination buildVideoPictureDestination() {
             id: 'video.quality.hwdec',
             title: t.video_setting_mpv_hwdec,
             subtitle: t.settings_video_hwdec_hint,
-            icon: Icons.memory_outlined,
+            icon: FushiIcons.chip,
             dropdown: true,
             video: VideoPlacement(
               group: VideoGroup.mpv,

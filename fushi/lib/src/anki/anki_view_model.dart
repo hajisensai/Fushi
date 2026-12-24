@@ -32,7 +32,8 @@ import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
-import 'package:fushi_core/fushi_core.dart' show PrefsSnapshotCause;
+import 'package:fushi_core/fushi_core.dart'
+    show PendingMineRow, PrefsSnapshotCause;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/profile/combo/combo_repository.dart' show ComboScope;
 import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
@@ -1202,10 +1203,31 @@ PendingMineStore pendingMineStoreFor(AppModel appModel) =>
 final StreamProvider<int> pendingMineCountProvider = StreamProvider<int>((
   Ref ref,
 ) async* {
-  final PendingMineStore store = pendingMineStoreFor(ref.watch(appProvider));
+  // 换库要重订队列表的变更流；其余 AppModel 通知与队列无关。
+  ref.watch(fushiDatabaseProvider);
+  final PendingMineStore store = pendingMineStoreFor(
+    ref.watch(appProvider.notifier),
+  );
   yield await store.count();
   await for (final void _ in store.changes()) {
     yield await store.count();
+  }
+});
+
+/// 最近的待发卡（新的在前，至多 12 张）：首页「待发卡片」格够高时列出来。
+final AutoDisposeStreamProvider<List<PendingMineRow>>
+pendingMineRecentProvider = StreamProvider.autoDispose<List<PendingMineRow>>((
+  Ref ref,
+) async* {
+  ref.watch(fushiDatabaseProvider);
+  final PendingMineStore store = pendingMineStoreFor(
+    ref.watch(appProvider.notifier),
+  );
+  Future<List<PendingMineRow>> read() async =>
+      (await store.all()).reversed.take(12).toList(growable: false);
+  yield await read();
+  await for (final void _ in store.changes()) {
+    yield await read();
   }
 });
 

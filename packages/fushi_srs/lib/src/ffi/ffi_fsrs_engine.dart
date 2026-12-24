@@ -11,11 +11,12 @@ import '../algorithm.dart';
 import '../fsrs_engine.dart';
 import 'fushi_fsrs_bindings.dart';
 import 'fushi_fsrs_library.dart';
+import 'native_training_set.dart';
 
 /// [FsrsEngine] 的唯一生产实现：native/fushi_fsrs（fsrs-rs）的 FFI 绑定。
 ///
-/// 请求 / 响应走 JSON（见 lib.rs 的 `dispatch`），参数优化 / 评估的训练集走打包的 TypedData
-/// （[SrsFsrsTrainingSet]，见 lib.rs 的 `ffsrs_fit`）；原生侧报的错误（参数不合法、数据不足、
+/// 请求 / 响应走 JSON（见 lib.rs 的 `dispatch`），参数优化 / 评估的训练集是原生侧的
+/// 句柄（[NativeSrsTrainingSet]，Dart 侧拼的 [SrsPackedTrainingSet] 先拷过去）；原生侧报的错误（参数不合法、数据不足、
 /// 被取消、panic）一律转成 [SrsFsrsException]。所有调用都是同步阻塞的，参数优化 /
 /// 外样本评估请放后台 isolate：别的 isolate 用 [FfiFsrsEngine.create] 自己再建一个
 /// 引擎（同一个库，各 isolate 各自 open），取消 / 进度通道用
@@ -287,77 +288,41 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     }
   }
 
-  /// 一次 `ffsrs_fit`：请求头走 JSON（几十字节），训练集的六段 TypedData 各拷一次进原生内存。
-  /// 前缀在原生侧展开，这里只有 O(总评分数) 的数据。
+  /// 一次 `ffsrs_fit`（给了 [predictions] 是留出预测 `ffsrs_predict_tss`）：请求头走 JSON（几十字节），训练集是原生句柄。
   Object? _fit(
     Map<String, Object?> request,
     SrsFsrsTrainingSet set, [
     NativeSrsOptimizerControl? control,
     Pointer<Float>? predictions,
   ]) {
+    if (set is SrsPackedTrainingSet) {
+      final NativeSrsTrainingSet native = NativeSrsTrainingSet.of(library, set);
+      try {
+        return _fit(request, native, control, predictions);
+      } finally {
+        native.dispose();
+      }
+    }
+    if (set is! NativeSrsTrainingSet) {
+      throw ArgumentError.value(set, 'set', 'unknown training set type');
+    }
     final Pointer<Char> req = _encode(request).toNativeUtf8().cast<Char>();
-    final Int64List? ids = set.cardIds;
-    // 长度为 0 时也分配 1 个元素，原生侧拿到的永远是合法指针。
-    final Pointer<Uint8> ratings = calloc<Uint8>(_slots(set.ratings.length));
-    final Pointer<Float> deltas = calloc<Float>(_slots(set.deltaDays.length));
-    final Pointer<Uint32> offsets = calloc<Uint32>(set.cardOffsets.length);
-    final Pointer<Int64> cardIds = ids == null
-        ? nullptr
-        : calloc<Int64>(_slots(ids.length));
-    final Pointer<Uint32> itemCards = calloc<Uint32>(_slots(set.length));
-    final Pointer<Uint32> itemLengths = calloc<Uint32>(_slots(set.length));
+    final Pointer<Int32> cancel = control?.cancelPointer ?? nullptr;
+    final Pointer<Int64> progress = control?.progressPointer ?? nullptr;
     try {
-      ratings.asTypedListOutOfLine(set.ratings.length).setAll(0, set.ratings);
-      deltas
-          .asTypedListOutOfLine(set.deltaDays.length)
-          .setAll(0, set.deltaDays);
-      offsets
-          .asTypedListOutOfLine(set.cardOffsets.length)
-          .setAll(0, set.cardOffsets);
-      if (ids != null) cardIds.asTypedListOutOfLine(ids.length).setAll(0, ids);
-      itemCards.asTypedListOutOfLine(set.length).setAll(0, set.itemCards);
-      itemLengths.asTypedListOutOfLine(set.length).setAll(0, set.itemLengths);
-      // 留出预测（[predictTimeSeries]）与优化 / 评估同一份训练集打包，只是入口与输出缓冲区不同。
       return _decodeResponse(
         predictions == null
-            ? _b.ffsrs_fit.fn(
-                req,
-                ratings,
-                deltas,
-                set.ratings.length,
-                offsets,
-                cardIds,
-                set.cardCount,
-                itemCards,
-                itemLengths,
-                set.length,
-                control?.cancelPointer ?? nullptr,
-                control?.progressPointer ?? nullptr,
-              )
+            ? _b.ffsrs_fit.fn(req, set.pointer, cancel, progress)
             : _b.ffsrs_predict_tss.fn(
                 req,
-                ratings,
-                deltas,
-                set.ratings.length,
-                offsets,
-                cardIds,
-                set.cardCount,
-                itemCards,
-                itemLengths,
-                set.length,
+                set.pointer,
                 predictions,
-                control?.cancelPointer ?? nullptr,
-                control?.progressPointer ?? nullptr,
+                cancel,
+                progress,
               ),
       );
     } finally {
       calloc.free(req);
-      calloc.free(ratings);
-      calloc.free(deltas);
-      calloc.free(offsets);
-      if (cardIds != nullptr) calloc.free(cardIds);
-      calloc.free(itemCards);
-      calloc.free(itemLengths);
     }
   }
 

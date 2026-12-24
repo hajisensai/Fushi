@@ -622,6 +622,7 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
     await journal.rollback();
     rethrow;
   }
+  await db.flushCommitsToDisk();
   await journal.commit();
   await discardVideoWorkClaimBackups(snapshot);
   db.notifyUpdates(<TableUpdate>{

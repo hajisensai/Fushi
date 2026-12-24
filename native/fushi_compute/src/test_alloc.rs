@@ -72,3 +72,11 @@ pub(crate) fn peak_bytes_during<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let peak = PEAK.with(|p| p.get());
     (v, (peak - base).max(0) as usize)
 }
+
+/// 跑 `f`，返回它的结果与返回时当前线程还占着的字节（返回值本身的常驻体积）。
+pub(crate) fn retained_bytes_after<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let base = LIVE.with(|l| l.get());
+    let v = f();
+    let retained = LIVE.with(|l| l.get()) - base;
+    (v, retained.max(0) as usize)
+}

@@ -526,8 +526,14 @@ void main() {
   });
 
   test('旧页在新版本里没了：落到后面最近一张还在的页', () {
-    const MangaPageRelocation pages = MangaPageRelocation(
+    final MangaPageRelocation pages = MangaPageRelocation(
       newIndexOfOld: <int?>[0, null, 1, null],
+      matches: <MangaPageMatch>[
+        MangaPageMatch.same,
+        MangaPageMatch.gone,
+        MangaPageMatch.replaced,
+        MangaPageMatch.gone,
+      ],
       newPageCount: 2,
     );
     expect(

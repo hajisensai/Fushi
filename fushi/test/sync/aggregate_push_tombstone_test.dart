@@ -195,31 +195,38 @@ void main() {
     addTearDown(db.close);
     final FavoriteSentence sentence = _sentence();
     await _tombstoneEverything(db, sentence);
+    await db.addFavoriteWord(
+      expression: 'local-only',
+      reading: 'r',
+      glossary: 'g',
+      sourceType: 'book',
+      dateKey: '2026-06-02',
+    );
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => AggregateRemoteSnapshot(
+      fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
         encodeAggregateWireJson(_peerSnapshot(sentence).toJson()),
       ),
-      pushMerged: (Uint8List body) async =>
-          pushedJson = decodeAggregateWireJson(body),
+      pushMerged: (Uint8List body, {String? heldEtag}) async {
+        pushedJson = decodeAggregateWireJson(body);
+        return null;
+      },
     );
 
     expect(pushedJson, isNotNull);
     final AggregateSnapshot outgoing = AggregateSnapshot.fromJson(pushedJson);
-    expect(
-      outgoing.readingStats.map((ReadingStatRecord r) => r.title),
-      <String>['Book B'],
-    );
+    // Book B / w2 host 已经有，不再推回去；立碑的条目更不能推。
+    expect(outgoing.readingStats, isEmpty);
     expect(outgoing.videoStats, isEmpty);
     expect(outgoing.lookupMiningCounters, isEmpty);
     expect(
       outgoing.favoriteWords.map((FavoriteWordRecord r) => r.expression),
-      <String>['w2'],
+      <String>['local-only'],
     );
     expect(outgoing.favoriteSentences, isEmpty);
     // wire 形状没变（仍是可解回的 JSON map）。
-    expect(jsonEncode(pushedJson), contains('Book B'));
+    expect(jsonEncode(pushedJson), contains('local-only'));
   });
 
   test('全部条目都被立碑时仍要推（纯墓碑快照 = 删除传播的载体）', () async {
@@ -238,15 +245,16 @@ void main() {
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => AggregateRemoteSnapshot(
+      fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
         encodeAggregateWireJson(
           AggregateSnapshot(
             favoriteSentences: <FavoriteSentence>[sentence],
           ).toJson(),
         ),
       ),
-      pushMerged: (Uint8List body) async {
+      pushMerged: (Uint8List body, {String? heldEtag}) async {
         pushedJson = decodeAggregateWireJson(body);
+        return null;
       },
     );
     expect(pushedJson, isNotNull, reason: '纯删除也必须上行');

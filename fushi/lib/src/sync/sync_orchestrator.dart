@@ -1,10 +1,12 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show debugPrint, mapEquals, visibleForTesting;
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
@@ -28,6 +30,7 @@ import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
+import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart'
     show
@@ -945,6 +948,19 @@ void _rethrowIfAbortsRound(Object error) {
   if (error is Exception && syncErrorAbortsRound(error)) throw error;
 }
 
+/// 远端文件的本机镜像，落在同步缓存区的 [folder] 下（各用途各一个目录）。
+AggregatePeerSnapshotCache _syncCacheMirror(String folder) =>
+    DirectoryAggregatePeerSnapshotCache(
+      () async => Directory(
+        p.join(
+          AppStorageArea.syncCache.pathUnder(
+            (await enginePaths.supportRootDirectory()).path,
+          ),
+          folder,
+        ),
+      ),
+    );
+
 class SyncOrchestrator {
   SyncOrchestrator({
     required FushiDatabase db,
@@ -966,18 +982,7 @@ class SyncOrchestrator {
     this.audiobookPlayback,
     AggregatePeerSnapshotCache? remoteManifestMirror,
   }) : _db = db,
-       _manifestMirror =
-           remoteManifestMirror ??
-           DirectoryAggregatePeerSnapshotCache(
-             () async => Directory(
-               p.join(
-                 AppStorageArea.syncCache.pathUnder(
-                   (await enginePaths.supportRootDirectory()).path,
-                 ),
-                 'manifests',
-               ),
-             ),
-           ),
+       _manifestMirror = remoteManifestMirror ?? _syncCacheMirror('manifests'),
        _backend = backend,
        _channel = SyncRemoteChannel.of(backend),
        enabled = Set<SyncToggle>.unmodifiable(enabled),
@@ -1913,6 +1918,8 @@ class SyncOrchestrator {
     ]..sort((VideoBookRow a, VideoBookRow b) => a.bookUid.compareTo(b.bookUid));
     final int total = localVideos.length;
     int index = 0;
+    // 远端已有本体的本地视频的条目（标签时钟在循环后统一并入）。
+    final List<RemoteVideoManifestEntry> present = <RemoteVideoManifestEntry>[];
 
     for (final VideoBookRow v in localVideos) {
       // 安全检查点：上一项已完整落地，这一项还没开始。
@@ -1988,35 +1995,54 @@ class SyncOrchestrator {
           report.videosExported++;
         }
 
-        // tags 稳健档：清单条目累积「知识的并集」——本地标签 LWW 时钟与 priorEntry
-        // （他端已发布）取 max 并集，使单一共享清单文件不因后写覆盖丢掉他端标签知识；
-        // 下载端按 max(add) vs max(removed) 逐名解析。删除靠墓碑跨端传播、防复活。
-        final Map<String, int> mergedTagAddedAt = _unionMaxIntMap(
-          await _db.videoTagAddedAtByName(v.bookUid),
-          priorEntry?.tagsAddedAt ?? const <String, int>{},
-        );
-        final Map<String, int> mergedTagTombstones = _unionMaxIntMap(
-          await _db.tagTombstonesByName(v.bookUid, MediaKind.video),
-          priorEntry?.tagTombstones ?? const <String, int>{},
-        );
-
         // 无论是否跳过上传，都刷新清单条目（保证同尺寸跳过时清单仍有此 uid）。
         // coverAsset 回退保留 byUid 既有值：本地封面文件丢失 ≠ 远端没有封面，绝不
         // 把已发布的 coverAsset 抹成 null。
-        byUid[v.bookUid] = RemoteVideoManifestEntry(
-          uid: v.bookUid,
-          title: v.title,
-          videoAsset: assetName,
-          sizeBytes: size,
-          importedAtMs: v.importedAt ?? 0,
-          coverAsset: coverAsset ?? priorEntry?.coverAsset,
-          tagsAddedAt: mergedTagAddedAt,
-          tagTombstones: mergedTagTombstones,
+        present.add(
+          RemoteVideoManifestEntry(
+            uid: v.bookUid,
+            title: v.title,
+            videoAsset: assetName,
+            sizeBytes: size,
+            importedAtMs: v.importedAt ?? 0,
+            coverAsset: coverAsset ?? priorEntry?.coverAsset,
+          ),
         );
       } catch (e) {
         _noteDimensionError(report, 'video "${v.title}"', e);
       }
       index++;
+    }
+
+    // tags 稳健档：清单条目累积「知识的并集」——本地标签 LWW 时钟与既有条目（他端
+    // 已发布）取 max 并集，使单一共享清单文件不因后写覆盖丢掉他端标签知识；下载端按
+    // max(add) vs max(removed) 逐名解析。删除靠墓碑跨端传播、防复活。
+    // 两张表在全部上传结束后各读一次：上传可能持续很久，此刻读到的才是要发布的。读不出
+    // = 清单发布不了，是整段失败，直接抛给阶段执行器（不写冷却戳，下一轮就重试）。
+    if (present.isNotEmpty) {
+      final Map<String, Map<String, int>> addedAt = await _db
+          .allVideoTagAddedAtByName();
+      final Map<String, Map<String, int>> tombstones = await _db
+          .allTagTombstonesByName(MediaKind.video);
+      for (final RemoteVideoManifestEntry e in present) {
+        final RemoteVideoManifestEntry? prior = byUid[e.uid];
+        byUid[e.uid] = RemoteVideoManifestEntry(
+          uid: e.uid,
+          title: e.title,
+          videoAsset: e.videoAsset,
+          sizeBytes: e.sizeBytes,
+          importedAtMs: e.importedAtMs,
+          coverAsset: e.coverAsset,
+          tagsAddedAt: _unionMaxIntMap(
+            addedAt[e.uid] ?? const <String, int>{},
+            prior?.tagsAddedAt ?? const <String, int>{},
+          ),
+          tagTombstones: _unionMaxIntMap(
+            tombstones[e.uid] ?? const <String, int>{},
+            prior?.tagTombstones ?? const <String, int>{},
+          ),
+        );
+      }
     }
 
     // 回写门槛：字节有变才写；远端本无清单且合并结果为空（零视频库）不无中生有

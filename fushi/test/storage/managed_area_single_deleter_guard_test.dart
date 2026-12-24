@@ -200,7 +200,7 @@ const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
       <String, String>{'workDir': 'TTS 制作的作业工作目录（ttsRenderWorkRoot 下），不在账本区域'},
   'fushi/lib/src/media/manga/audio/manga_audio_package_import.dart':
       <String, String>{
-        'staging': '漫画音频包导入的暂存，在漫画音频区域（AppStorageArea.mangaAudio）',
+        'staging': '漫画音频包导入的暂存，在漫画音频区域（EngineStorageArea.mangaAudio）',
         'target': '漫画音频区域里的卷目录（换包时整卷替换），不是账本区域',
         'd': '漫画音频区域里过期的撤销目录',
         'dir': '漫画音频包暂存 / 卷目录，不是账本区域',

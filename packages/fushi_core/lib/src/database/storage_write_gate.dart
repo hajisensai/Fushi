@@ -21,6 +21,7 @@
 ///
 /// 例外只有一类：**本机偏好**（`preferences` 表）。只读状态本身、设置页、「重新导出」
 /// 通道的进度都记在偏好里，只读时照常可写。判据按语句的目标表认，不靠调用方声明。
+/// 只碰本连接 TEMP 对象的语句不算写库（它们不进数据目录）。
 library;
 
 import 'dart:async';
@@ -295,11 +296,21 @@ final class StorageWriteGateInterceptor extends QueryInterceptor {
     caseSensitive: false,
   );
 
+  /// 只碰本连接 TEMP 对象的语句：建 TEMP 表 / 触发器，或写 `temp.` 限定的表。它们只活在
+  /// 连接里，不是数据目录里的数据，不归只读门——读缓存的变更日志 / 修订号
+  /// （`videoScrapePresentationJournalCursor`、`readTableRevisions`）是读路径的一部分，
+  /// 只读时第一次读就要装。
+  static final RegExp _tempOnly = RegExp(
+    r'^\s*(?:CREATE\s+TEMP(?:ORARY)?\s|'
+    r'(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+temp\.)',
+    caseSensitive: false,
+  );
+
   /// 只读时照常可写的表：本机偏好。
   static const Set<String> exemptTables = <String>{'preferences'};
 
   void _check(String statement) {
-    if (!_gate.isReadonly) return;
+    if (!_gate.isReadonly || _tempOnly.hasMatch(statement)) return;
     final String table =
         _target.firstMatch(statement)?.group(1)?.toLowerCase() ?? '';
     if (exemptTables.contains(table)) return;

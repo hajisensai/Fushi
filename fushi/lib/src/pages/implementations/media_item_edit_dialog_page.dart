@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi_core/fushi_core.dart' show ItemScrapeMetaRow;
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +28,8 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// The content of the dialog upon selecting 'Edit' in the
 /// [MediaItemDialogPage].
@@ -43,6 +46,10 @@ class MediaItemEditDialogPage extends BasePage {
 
 class _MediaItemEditDialogPageState
     extends BasePageState<MediaItemEditDialogPage> {
+  /// 同作品弹窗：封面 / 标题按来源现取，只在打开期间存在。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   MediaSource get mediaSource => widget.item.getMediaSource(appModel: appModel);
   ImageProvider? _defaultImageProvider;
   ImageProvider? _coverImageProvider;
@@ -150,59 +157,60 @@ class _MediaItemEditDialogPageState
         mainAxisSize: MainAxisSize.min,
         children: [
           const SizedBox(width: double.maxFinite, height: 1),
-          FushiTextField(
-            controller: _nameOverrideController,
-            maxLines: null,
-            suffixIcon: FushiIconButton(
-              tooltip: t.undo,
-              isWideTapArea: true,
-              icon: FushiIcons.undo,
-              onTap: () async {
-                _nameOverrideController.text = widget.item.title;
-                FocusScope.of(context).unfocus();
-              },
-            ),
+          SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
+              FushiTextField(
+                controller: _nameOverrideController,
+                maxLines: null,
+                suffixIcon: FushiIconButton(
+                  tooltip: t.undo,
+                  isWideTapArea: true,
+                  icon: FushiIcons.undo,
+                  onTap: () async {
+                    _nameOverrideController.text = widget.item.title;
+                    FocusScope.of(context).unfocus();
+                  },
+                ),
+              ),
+              if (_supportsAuthorEdit)
+                FushiTextField(
+                  controller: _authorController,
+                  labelText: t.book_edit_author,
+                  hintText: t.book_edit_author,
+                  maxLines: 1,
+                  suffixIcon: FushiIconButton(
+                    tooltip: t.undo,
+                    isWideTapArea: true,
+                    icon: FushiIcons.undo,
+                    onTap: () async {
+                      _authorController.text = widget.item.author ?? '';
+                      FocusScope.of(context).unfocus();
+                    },
+                  ),
+                ),
+              if (_scrapeKey != null)
+                FushiTextField(
+                  key: const ValueKey<String>('book_edit_summary_field'),
+                  controller: _summaryController,
+                  labelText: t.book_edit_summary,
+                  helperText: t.book_edit_summary_helper,
+                  keyboardType: TextInputType.multiline,
+                  minLines: 2,
+                  maxLines: 6,
+                  suffixIcon: FushiIconButton(
+                    tooltip: t.undo,
+                    isWideTapArea: true,
+                    icon: FushiIcons.undo,
+                    onTap: () async {
+                      _summaryController.text = _initialSummary;
+                      FocusScope.of(context).unfocus();
+                    },
+                  ),
+                ),
+            ],
           ),
-          if (_supportsAuthorEdit) ...<Widget>[
-            const SizedBox(height: 8),
-            FushiTextField(
-              controller: _authorController,
-              labelText: t.book_edit_author,
-              hintText: t.book_edit_author,
-              maxLines: 1,
-              suffixIcon: FushiIconButton(
-                tooltip: t.undo,
-                isWideTapArea: true,
-                icon: FushiIcons.undo,
-                onTap: () async {
-                  _authorController.text = widget.item.author ?? '';
-                  FocusScope.of(context).unfocus();
-                },
-              ),
-            ),
-          ],
-          if (_scrapeKey != null) ...<Widget>[
-            const SizedBox(height: 8),
-            FushiTextField(
-              key: const ValueKey<String>('book_edit_summary_field'),
-              controller: _summaryController,
-              labelText: t.book_edit_summary,
-              helperText: t.book_edit_summary_helper,
-              keyboardType: TextInputType.multiline,
-              minLines: 2,
-              maxLines: 6,
-              suffixIcon: FushiIconButton(
-                tooltip: t.undo,
-                isWideTapArea: true,
-                icon: FushiIcons.undo,
-                onTap: () async {
-                  _summaryController.text = _initialSummary;
-                  FocusScope.of(context).unfocus();
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
+          const SizedBox(height: 8),
           MediaItemCoverOverrideField(
             imageProvider: _coverImageProvider ?? _defaultImageProvider!,
             // 「在线服务」模块关掉时传 null —— [MediaItemCoverOverrideField] 已有
@@ -231,7 +239,7 @@ class _MediaItemEditDialogPageState
                         ))?.cover;
                     if (scraped != null) {
                       _newFile = scraped;
-                      _coverImageProvider = FileImage(scraped);
+                      _coverImageProvider = resizedFileImage(scraped);
                       _clearOverrideImage = false;
                       setState(() {});
                     }
@@ -244,7 +252,7 @@ class _MediaItemEditDialogPageState
               final File? pickedFile = await MediaCoverService.pickCoverImage();
               if (pickedFile != null) {
                 _newFile = pickedFile;
-                _coverImageProvider = FileImage(pickedFile);
+                _coverImageProvider = resizedFileImage(pickedFile);
                 _clearOverrideImage = false;
               }
 
@@ -354,13 +362,9 @@ class _MediaItemEditDialogPageState
         );
       }
 
-      // BUG-1018 (A2): the shelf's reactive source (_epubBookKeysProvider)
-      // dedupes by key set, so a pure column update like the author write above
-      // never re-fires it — refreshTab() alone re-renders stale cached
-      // MediaItems and the edit looks like it "did not save". Invalidate the
-      // book providers so the shelf re-reads the DB rows.
-      // 覆盖全部书族源（EPUB / 漫画 / PDF 都 extends ReaderMediaSource）：漫画作者编辑
-      // （MangaFushiSource，非 ReaderFushiSource）此前落在此条件外，改完书架不刷新。
+      // BUG-1018 (A2)：作者 / 显示名写进库后书单自己会刷新（`loadFromDatabase`），但
+      // 自设封面只动磁盘文件，没有任何表级信号——这里仍显式失效。
+      // 覆盖全部书族源（EPUB / 漫画 / PDF 都 extends ReaderMediaSource）。
       if (mediaSource is ReaderMediaSource) {
         ref.invalidate(fushiBooksProvider);
         ref.invalidate(srtBooksProvider);

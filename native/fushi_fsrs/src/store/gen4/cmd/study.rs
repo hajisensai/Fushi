@@ -16,8 +16,8 @@
 //!
 //! - **会话由命令层持有**：`kernel.rs` 的 [G4Core] 一个打开的库文件一份 [StudyHub]（在它自己的锁里），会话按集合号分
 //!   （键 = 集合号的十进制文本）。
-//! - **牌组树**：每个规范牌组的定义 + 按类判定活着的写入拼视图（`cmd::deck_tree`，写命令同一份），每次排队照读（只与牌组
-//!   数有关，改上限立即生效，同协议 3）；默认牌组取缓存配置（`cmd::default_deck`）。
+//! - **牌组树**：每个规范牌组的定义 + 按类判定活着的写入拼视图（`cmd::deck_tree`，写命令同一份），库句柄常驻一份、牌组类
+//!   写入作废它（`deck_trees.rs`；改上限立即生效，同协议 3）；默认牌组取缓存配置（`cmd::default_deck`）。
 //! - **卡**：缓存层 `cards` 表（列与 `srs_cards_cache` 相同），经 [G4Tables] 换表名、分区（`col`）、ID 列编码（[Ref]）。会话
 //!   整份建时按主键 `(col, id)` 前缀扫一遍，之后按 id 点读重读。新卡「按索引序取第一张」与自定义学习仍是每次一条 SQL
 //!   （`store/study.rs`，与协议 3 的会话同口径）。
@@ -45,6 +45,9 @@
 //! | `reg_ix` 里卡的修改（`ekind` = 卡） | 卡（原值 ID） | 同 `cards`：没有卡行的卡（笔记已删）的血统改了也能看见 |
 //! | `alias_ix`（别名表，`canon != id` 的行按净变化） | 整份 | 日志 / 卡归到的规范 ID 可能整批变：下次排队整份重建 |
 //!
+//! 同一个函数还给另外两份常驻状态记账：统计原料（`cards` / `notes` / `note_languages` / `stats` 四张缓存表，
+//! `dispatch.rs` `stats`）与牌组树（`deck_trees.rs` 文件头的表）。
+//!
 //! 触发器看得到这条连接上的**一切**写：本机写命令（作答、撤销、改字段、`sched`…）、不经 `Session` 的写（`apply {remote}`、
 //! `import`、同步一轮的 `ingest` / `ingest_finish` / `retire` / `rotate`、整层重建）——远程写入不必另走「整体失效」，它们
 //! 碰到的行一样逐行记下；量大（导入、整层重建、大同步）时攒过 `DIRTY_CAP` 自动变成整份重建。只有 Primary 写（D10），
@@ -56,6 +59,12 @@
 //!
 //! 一次排队的顺序：先取待重读 id（含未提交的，只读不清）再开读快照（`snapshot` 的 `BEGIN` 是延迟的，第一条读才定快照，
 //! 所以 [study] 在快照里第一件事就是 [StudyHub::with_feed]）；集合号由分发器在快照之外先读。
+//!
+//! # 今天与以后某一天（请求的 `then`）
+//!
+//! 请求带 `then: {now, utcOff, rollover, rwkv?}` 时，回包另带 `then: {counts, …}`：同一个快照、同一份会话的卡行与日志按
+//! 那一刻的日界重新计数（`store/queue.rs` `Session::ahead`），只有计数、不出卡。桌面小组件一次要「现在」与「明天开始时」
+//! 的到期数：以前各发一条 `study`，会话按「今天」只留一份，两条互相挤掉、每次都整份重建。
 //!
 //! # 代价（与换代前的无状态现读）
 //!
@@ -94,13 +103,13 @@ use rusqlite::types::{FromSql, Value as Sql};
 use serde_json::Value;
 
 #[cfg(test)]
-use super::deck_tree as tree_of;
+use super::build_deck_tree;
 use super::{LogReps, deck_tree, default_deck, logs_between, logs_of_ids, ref_of, snapshot};
 use crate::projection::Day;
-use crate::store::gen4::derive::{Index, Ref};
+use crate::store::gen4::derive::{Index, Ref, Rows};
 use crate::store::gen4::schema::sql;
 use crate::store::gen4::truth::Truth;
-use crate::store::queue::{Dirty, Feed, LogState, StudyHub, TOUCH_ALL};
+use crate::store::queue::{Dirty, Feed, LogState, StudyHub, TOUCH_ALL, TOUCH_CARD, TOUCH_LOG};
 use crate::store::study::{self, CardIx, Tables};
 use crate::sync2::op::EntKind;
 
@@ -128,7 +137,13 @@ pub(crate) fn study(
             let req = canon_req(&ix.borrow(), req)?;
             let default = default_deck(t, &ix.borrow(), col)?;
             let tree = deck_tree(&mut ix.borrow_mut(), default)?;
-            study::run_session(s, feed.tables(), tree, &req)
+            let mut v = study::run_session(s, feed.tables(), Arc::clone(&tree), &req)?;
+            if let Some(then) = req.get("then").filter(|x| x.is_object()) {
+                let (now, day) = study::when(then)?;
+                let ahead = s.ahead(day, day.index(now), now)?;
+                v["then"] = study::run_ahead(s, &ahead, feed.tables(), tree, then)?;
+            }
+            Ok(v)
         })
     })
 }
@@ -143,7 +158,7 @@ pub(crate) fn study_stateless(t: &Truth<'_>, col: i64, req: &Value) -> Result<Va
         let (now, day) = study::when(&req)?;
         let today = day.index(now);
         let default = default_deck(t, &ix.borrow(), col)?;
-        let tree = tree_of(&mut ix.borrow_mut(), default)?;
+        let tree = Arc::new(build_deck_tree(&mut ix.borrow_mut(), default)?);
         let logs = scan_logs(t, &mut ix.borrow_mut(), col, day, today)?;
         let tb = G4Tables { t, ix: &ix, col };
         let mut src = study::SqlSource {
@@ -174,6 +189,9 @@ pub(crate) fn canon_req(ix: &Index<'_, '_>, req: &Value) -> Result<Value, String
     let Some(obj) = out.as_object_mut() else {
         return Ok(out);
     };
+    if let Some(then) = obj.get_mut("then") {
+        *then = canon_req(ix, then)?;
+    }
     if let Some(Value::String(d)) = obj.get_mut("deck") {
         *d = canon(d)?;
     }
@@ -225,6 +243,14 @@ pub(crate) fn canon_req(ix: &Index<'_, '_>, req: &Value) -> Result<Value, String
 
 /// [install_touch] 注册的标量函数：`srs4_study_touch(种类, 集合号, ID)`。
 const TOUCH_FN: &str = "srs4_study_touch";
+/// 卡的寄存器行（不是缓存层卡行）：只有出卡会话要。
+const CARD_EDIT: i64 = 5;
+/// 缓存层的笔记行 / 笔记语言：只有统计原料要（按笔记 ID）。
+const NOTE_ROW: i64 = 6;
+/// 缓存层的统计行：第三个参数是发生时刻。
+const STATS_ROW: i64 = 7;
+/// 拼牌组树要读的一行（`deck_trees.rs` 文件头的表）。
+const DECK_ROW: i64 = 8;
 /// 别名表的一行进 / 出（`srs4_study_touch` 的种类；第三个参数是这一行 `id:canon` 的十六进制）。
 const ALIAS_IN: i64 = 10;
 const ALIAS_OUT: i64 = 11;
@@ -236,6 +262,7 @@ const ALIAS_OUT: i64 = 11;
 /// （`Index::canonical` 查不到就是它自己），进出都不改任何 ID 的规范 ID。
 fn touch_triggers() -> String {
     let card = EntKind::Card as i64;
+    let deck = EntKind::Deck as i64;
     format!(
         "
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_card_ins AFTER INSERT ON main.cards
@@ -253,12 +280,12 @@ CREATE TEMP TRIGGER IF NOT EXISTS g4_study_log_upd AFTER UPDATE ON main.log_ix
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_log_del AFTER DELETE ON main.log_ix
   BEGIN SELECT {TOUCH_FN}(1, OLD.col, OLD.id); END;
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_reg_ins AFTER INSERT ON main.reg_ix WHEN NEW.ekind = {card}
-  BEGIN SELECT {TOUCH_FN}(0, NEW.col, NEW.ent); END;
+  BEGIN SELECT {TOUCH_FN}({CARD_EDIT}, NEW.col, NEW.ent); END;
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_reg_upd AFTER UPDATE ON main.reg_ix
-  BEGIN SELECT {TOUCH_FN}(0, NEW.col, NEW.ent) WHERE NEW.ekind = {card};
-        SELECT {TOUCH_FN}(0, OLD.col, OLD.ent) WHERE OLD.ekind = {card}; END;
+  BEGIN SELECT {TOUCH_FN}({CARD_EDIT}, NEW.col, NEW.ent) WHERE NEW.ekind = {card};
+        SELECT {TOUCH_FN}({CARD_EDIT}, OLD.col, OLD.ent) WHERE OLD.ekind = {card}; END;
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_reg_del AFTER DELETE ON main.reg_ix WHEN OLD.ekind = {card}
-  BEGIN SELECT {TOUCH_FN}(0, OLD.col, OLD.ent); END;
+  BEGIN SELECT {TOUCH_FN}({CARD_EDIT}, OLD.col, OLD.ent); END;
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_alias_ins AFTER INSERT ON main.alias_ix WHEN NEW.canon IS NOT NEW.id
   BEGIN SELECT {TOUCH_FN}({ALIAS_IN}, NEW.col, hex(NEW.id) || ':' || hex(NEW.canon)); END;
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_alias_upd AFTER UPDATE ON main.alias_ix
@@ -266,6 +293,51 @@ CREATE TEMP TRIGGER IF NOT EXISTS g4_study_alias_upd AFTER UPDATE ON main.alias_
         SELECT {TOUCH_FN}({ALIAS_OUT}, OLD.col, hex(OLD.id) || ':' || hex(OLD.canon)) WHERE OLD.canon IS NOT OLD.id; END;
 CREATE TEMP TRIGGER IF NOT EXISTS g4_study_alias_del AFTER DELETE ON main.alias_ix WHEN OLD.canon IS NOT OLD.id
   BEGIN SELECT {TOUCH_FN}({ALIAS_OUT}, OLD.col, hex(OLD.id) || ':' || hex(OLD.canon)); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_note_ins AFTER INSERT ON main.notes
+  BEGIN SELECT {TOUCH_FN}({NOTE_ROW}, NEW.col, NEW.id); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_note_upd AFTER UPDATE OF col, id, created_at, source_kind, source_title ON main.notes
+  BEGIN SELECT {TOUCH_FN}({NOTE_ROW}, NEW.col, NEW.id);
+        SELECT {TOUCH_FN}({NOTE_ROW}, OLD.col, OLD.id) WHERE OLD.id IS NOT NEW.id OR OLD.col IS NOT NEW.col; END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_note_del AFTER DELETE ON main.notes
+  BEGIN SELECT {TOUCH_FN}({NOTE_ROW}, OLD.col, OLD.id); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_lang_ins AFTER INSERT ON main.note_languages
+  BEGIN SELECT {TOUCH_FN}({NOTE_ROW}, NEW.col, NEW.note); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_lang_upd AFTER UPDATE ON main.note_languages
+  BEGIN SELECT {TOUCH_FN}({NOTE_ROW}, NEW.col, NEW.note);
+        SELECT {TOUCH_FN}({NOTE_ROW}, OLD.col, OLD.note) WHERE OLD.note IS NOT NEW.note OR OLD.col IS NOT NEW.col; END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_lang_del AFTER DELETE ON main.note_languages
+  BEGIN SELECT {TOUCH_FN}({NOTE_ROW}, OLD.col, OLD.note); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_row_ins AFTER INSERT ON main.stats
+  BEGIN SELECT {TOUCH_FN}({STATS_ROW}, NEW.col, NEW.at); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_row_upd AFTER UPDATE ON main.stats
+  BEGIN SELECT {TOUCH_FN}({STATS_ROW}, NEW.col, NEW.at);
+        SELECT {TOUCH_FN}({STATS_ROW}, OLD.col, OLD.at) WHERE OLD.at IS NOT NEW.at OR OLD.col IS NOT NEW.col; END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_stats_row_del AFTER DELETE ON main.stats
+  BEGIN SELECT {TOUCH_FN}({STATS_ROW}, OLD.col, OLD.at); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_ent_ins AFTER INSERT ON main.ent_ix WHEN NEW.kind = {deck}
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_ent_upd AFTER UPDATE ON main.ent_ix WHEN NEW.kind = {deck} OR OLD.kind = {deck}
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_ent_del AFTER DELETE ON main.ent_ix WHEN OLD.kind = {deck}
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, OLD.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_reg_ins AFTER INSERT ON main.reg_ix WHEN NEW.ekind = {deck}
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_reg_upd AFTER UPDATE ON main.reg_ix WHEN NEW.ekind = {deck} OR OLD.ekind = {deck}
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_reg_del AFTER DELETE ON main.reg_ix WHEN OLD.ekind = {deck}
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, OLD.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_writer_ins AFTER INSERT ON main.alias_writer_ix
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_writer_upd AFTER UPDATE ON main.alias_writer_ix
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_writer_del AFTER DELETE ON main.alias_writer_ix
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, OLD.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_salts_ins AFTER INSERT ON main.collections
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_salts_upd AFTER UPDATE OF col, salts ON main.collections
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, NEW.col, NULL); END;
+CREATE TEMP TRIGGER IF NOT EXISTS g4_deck_salts_del AFTER DELETE ON main.collections
+  BEGIN SELECT {TOUCH_FN}({DECK_ROW}, OLD.col, NULL); END;
 "
     )
 }
@@ -276,29 +348,121 @@ pub(crate) fn install_touch(hub: &Arc<StudyHub>, c: &Connection) -> Result<(), S
     c.create_scalar_function(TOUCH_FN, 3, FunctionFlags::SQLITE_UTF8, move |ctx| {
         let kind = ctx.get::<i64>(0)?;
         let col = ctx.get::<i64>(1)?;
+        match kind {
+            DECK_ROW => {
+                h.decks.touch();
+                return Ok(0i64);
+            }
+            STATS_ROW => {
+                h.touch_stats_row(col.to_string(), ctx.get::<i64>(2)?);
+                return Ok(0i64);
+            }
+            ALIAS_IN | ALIAS_OUT => {
+                let row = ctx.get::<String>(2)?;
+                let delta = if kind == ALIAS_IN { 1 } else { -1 };
+                h.decks.touch_net(format!("{col}:{row}"), delta);
+                h.touch_study_net(col.to_string(), row, delta);
+                return Ok(0i64);
+            }
+            _ => {}
+        }
         let id = match ctx.get_raw(2) {
             rusqlite::types::ValueRef::Null => String::new(),
-            _ if matches!(kind, ALIAS_IN | ALIAS_OUT) => String::new(),
             v => match Ref::column_result(v) {
                 Ok(r) => r.text(),
                 // 解不出这行的 ID：记不了单张，记整份重建（宁多不漏），不记空 ID 把这张卡的脏标记丢掉。
                 Err(_) => {
-                    h.touch_study(TOUCH_ALL, col.to_string(), String::new());
+                    if kind != NOTE_ROW {
+                        h.touch_study(TOUCH_ALL, col.to_string(), String::new());
+                    }
+                    h.touch_stats_all(col.to_string());
                     return Ok(0i64);
                 }
             },
         };
-        match kind {
-            ALIAS_IN | ALIAS_OUT => {
-                let row = ctx.get::<String>(2)?;
-                h.touch_study_net(col.to_string(), row, if kind == ALIAS_IN { 1 } else { -1 });
-            }
-            _ => h.touch_study(kind, col.to_string(), id),
-        }
+        touch_row(&h, kind, col, id);
         Ok(0i64)
     })
     .map_err(sql)?;
     c.execute_batch(&touch_triggers()).map_err(sql)
+}
+
+/// 一行按 ID 记的行该让哪些常驻状态重读（触发器与整批写共用这一份）。
+fn touch_row(h: &StudyHub, kind: i64, col: i64, id: String) {
+    match kind {
+        NOTE_ROW => h.touch_stats(true, col.to_string(), id),
+        CARD_EDIT => h.touch_study(TOUCH_CARD, col.to_string(), id),
+        TOUCH_CARD => {
+            h.touch_stats(false, col.to_string(), id.clone());
+            h.touch_study(kind, col.to_string(), id);
+        }
+        _ => h.touch_study(kind, col.to_string(), id),
+    }
+}
+
+/// 整批写下的索引行（[Truth::quiet] 期间触发器没跑）按 [touch_triggers] 里 `log_ix` / `reg_ix` / `ent_ix` 的插入触发器同一
+/// 口径记，去了重。
+pub(in crate::store::gen4) fn touch_index_rows(h: &StudyHub, col: i64, rows: &Rows) {
+    let (card, deck) = (EntKind::Card as i64, EntKind::Deck as i64);
+    if rows.ents.iter().any(|(_, _, kind)| *kind == deck)
+        || rows.regs.iter().any(|(r, _)| r.ekind == deck)
+    {
+        h.decks.touch();
+    }
+    let edited: BTreeSet<&Ref> = rows
+        .regs
+        .iter()
+        .filter(|(r, _)| r.ekind == card)
+        .map(|(r, _)| &r.ent)
+        .collect();
+    for c in edited {
+        touch_row(h, CARD_EDIT, col, c.text());
+    }
+    for l in &rows.logs {
+        touch_row(h, TOUCH_LOG, col, l.id.text());
+    }
+}
+
+/// 整批写下的卡行与统计行（[at] = 发生时刻）按 `cards` / `stats` 的插入触发器同一口径记（同 [touch_index_rows]）。
+pub(in crate::store::gen4) fn touch_cache_rows(
+    h: &StudyHub,
+    col: i64,
+    cards: &[Ref],
+    at: &BTreeSet<i64>,
+) {
+    for c in cards {
+        touch_row(h, TOUCH_CARD, col, c.text());
+    }
+    for at in at {
+        h.touch_stats_row(col.to_string(), *at);
+    }
+}
+
+/// 整批写期间摘掉的那几个**插入**触发器（[Truth::quiet]）。
+fn insert_touch() -> impl Iterator<Item = String> {
+    touch_triggers()
+        .split_inclusive("END;")
+        .filter(|s| s.contains(" AFTER INSERT ON "))
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+pub(in crate::store::gen4) fn drop_insert_touch(c: &Connection) -> Result<(), String> {
+    let mut q = String::new();
+    for s in insert_touch() {
+        let name = s
+            .split_whitespace()
+            .nth(6)
+            .ok_or("gen4 study: trigger without a name")?;
+        q.push_str(&format!("DROP TRIGGER IF EXISTS temp.{name};"));
+    }
+    c.execute_batch(&q).map_err(sql)
+}
+
+pub(in crate::store::gen4) fn create_insert_touch(c: &Connection) -> Result<(), String> {
+    c.execute_batch(&insert_touch().collect::<String>())
+        .map_err(sql)
 }
 
 // ---------------------------------------------------------------------- 会话的数据来源
@@ -327,6 +491,7 @@ impl Feed for G4Feed<'_, '_, '_> {
             cards: dirty.cards.iter().map(canon).collect::<Result<_, _>>()?,
             logs: dirty.logs.iter().map(canon).collect::<Result<_, _>>()?,
             notes: dirty.notes,
+            stats_at: dirty.stats_at,
             overflow: dirty.overflow,
         })
     }

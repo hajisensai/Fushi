@@ -34,7 +34,6 @@ import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart'
     show
         FushiDatabase,
-        MediaCollectionItemRow,
         MediaCollectionRow,
         MediaKind,
         StoredSubtitleSource,
@@ -1029,14 +1028,9 @@ class AppVideoSubtitleService {
     final List<AppVideoSubtitleEpisode> episodes = <AppVideoSubtitleEpisode>[];
     final List<AppVideoSubtitleUnavailable> unavailable =
         <AppVideoSubtitleUnavailable>[];
-    for (final MediaCollectionItemRow item in await database.getCollectionItems(
+    for (final VideoBookRow row in await database.getCollectionVideoBooks(
       collectionId,
     )) {
-      if (item.mediaType != 'video') continue;
-      final VideoBookRow? row = await database.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (row == null) continue;
       await _collectEpisodes(row, episodes, unavailable);
     }
     final SubtitleWorkContext work =

@@ -130,6 +130,30 @@ void main() {
       expect(identical(fourth, third), isTrue, reason: '200 已更新缓存');
     });
 
+    test('调用处按清单基类取与按具体类型取：复用同一份，互不挤掉', () async {
+      final InterconnectSyncBackend backend = await connect(
+        SyncRepository(memDb()),
+        'http://127.0.0.1:${server.port}',
+        token,
+      );
+      final CanonicalJsonManifest base =
+          (await _hostManifest<CanonicalJsonManifest>(
+            backend,
+            kTagsManifestKind,
+          ))!;
+      final TagManifest typed = (await _hostManifest<TagManifest>(
+        backend,
+        kTagsManifestKind,
+      ))!;
+      expect(identical(typed, base), isTrue);
+      final List<CanonicalJsonManifest?> together =
+          await Future.wait(<Future<CanonicalJsonManifest?>>[
+            _hostManifest<CanonicalJsonManifest>(backend, kTagsManifestKind),
+            _hostManifest<TagManifest>(backend, kTagsManifestKind),
+          ]);
+      expect(together.every((Object? m) => identical(m, base)), isTrue);
+    });
+
     test('标签 / 作品图谱：同样 304 复用', () async {
       final InterconnectSyncBackend backend = await connect(
         SyncRepository(memDb()),

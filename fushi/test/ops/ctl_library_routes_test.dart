@@ -975,7 +975,12 @@ void main() {
       )).single;
       expect(member.mediaType, MediaKind.epub.dbValue);
       expect(member.entryKey, uid);
-      expect(await shelf.keyForCollectionMember(member), key('book:猫'));
+      expect(
+        await shelf.memberWireKeys(
+          LibraryCtlShelf.memberKeysOf(<MediaCollectionItemRow>[member]),
+        ),
+        <String>['book:猫'],
+      );
 
       final List<Map<String, Object?>> listed = await shelf.listCollections(
         containing: key('book:猫'),

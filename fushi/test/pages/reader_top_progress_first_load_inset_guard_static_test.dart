@@ -36,7 +36,7 @@ void main() {
         refresh,
         contains('final bool topProgressWasShown = _showTopProgress;'),
         reason:
-            '_refreshProgress 必须在 rebuild 写进度字段**前**快照 _showTopProgress '
+            '_refreshProgress 必须在写进度源**前**快照 _showTopProgress '
             '（顶部预留的门控真相源），才能检出首屏 null→正 的上升沿。',
       );
 
@@ -44,7 +44,7 @@ void main() {
         'final bool topProgressWasShown = _showTopProgress;',
       );
       final int rebuildIndex = refresh.indexOf(
-        '_progressCurrentChars = absoluteChars;',
+        '_progress.update(currentChars: absoluteChars, totalChars: newTotal);',
       );
       expect(snapshotIndex, isNonNegative);
       expect(rebuildIndex, isNonNegative);
@@ -53,7 +53,7 @@ void main() {
         isTrue,
         reason:
             '_showTopProgress 快照必须在写 _progressCurrentChars/_progressTotalChars '
-            '之前——否则 rebuild 后两次都为 true，检不出上升沿。',
+            '之前——否则写完后两次都为 true，检不出上升沿。',
       );
 
       expect(
@@ -72,6 +72,16 @@ void main() {
       );
     },
   );
+
+  test('整页只在顶部进度条有无翻转时跟着进度源重建', () {
+    expect(
+      _functionSource(src, '  void _onProgressChanged() {', '\n  }'),
+      contains('if (_showTopProgress != _topProgressLaidOut) _rebuild(() {});'),
+      reason: '顶部预留（顶栏 / 页眉 / 焦点环 / 独立文档留白）是整页布局，由无到有必须重建',
+    );
+    expect(src, contains('_progress.addListener(_onProgressChanged);'));
+    expect(src, contains('_topProgressLaidOut = _showTopProgress;'));
+  });
 
   test(
     '_topProgressReserve stays gated on _showTopProgress (single source)',

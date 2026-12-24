@@ -209,34 +209,39 @@ Future<void> removeTagFromHost(
   }
 }
 
-/// 合集成员 → 打标签用的 [MediaRef]。v83 起 epub 成员行 entryKey 是 uid，而标签映射
-/// 键是 bookKey：经 `resolveEpubBookKeyByUid` 换算，反查不上（透传行 / 旧值）沿用原值。
-/// 未知种类（对端新种类透传行）跳过。
+/// 这些合集的全部成员 → 打标签用的 [MediaRef]（见 [tagRefsForMembers]），未知种类跳过。
 Future<List<MediaRef>> tagRefsForCollectionMembers(
   FushiDatabase db,
   Iterable<int> collectionIds,
 ) async {
-  final List<MediaRef> refs = <MediaRef>[];
-  for (final int id in collectionIds) {
-    for (final MediaCollectionItemRow row in await db.getCollectionItems(id)) {
-      final MediaRef? ref = await tagRefForCollectionMember(db, row);
-      if (ref != null) refs.add(ref);
-    }
-  }
-  return refs;
+  final List<MediaCollectionItemRow> rows = <MediaCollectionItemRow>[
+    for (final int id in collectionIds) ...await db.getCollectionItems(id),
+  ];
+  return (await tagRefsForMembers(db, rows)).nonNulls.toList();
 }
 
-/// 单个合集成员行 → 打标签用的 [MediaRef]（见 [tagRefsForCollectionMembers]）。
-Future<MediaRef?> tagRefForCollectionMember(
+/// 合集成员行 → 打标签用的 [MediaRef]，与 [rows] 一一对应；未知种类（对端新种类透传行）
+/// 是 null。v83 起 epub 成员行 entryKey 是 uid，而标签映射键是 bookKey：一次批量换算，
+/// 反查不上（透传行 / 旧值）沿用原值。
+Future<List<MediaRef?>> tagRefsForMembers(
   FushiDatabase db,
-  MediaCollectionItemRow row,
+  List<MediaCollectionItemRow> rows,
 ) async {
-  final MediaRef? ref = MediaRef.tryParse(row.mediaType, row.entryKey);
-  if (ref == null) return null;
-  if (ref.kind != MediaKind.epub) return ref;
-  final String bookKey =
-      await db.resolveEpubBookKeyByUid(row.entryKey) ?? row.entryKey;
-  return MediaRef(kind: MediaKind.epub, entryKey: bookKey);
+  final Map<String, String> bookKeyOf = await db
+      .resolveEpubBookKeysForMembers(<String>[
+        for (final MediaCollectionItemRow row in rows)
+          if (row.mediaType == MediaKind.epub.dbValue) row.entryKey,
+      ]);
+  return <MediaRef?>[
+    for (final MediaCollectionItemRow row in rows)
+      if (row.mediaType == MediaKind.epub.dbValue)
+        MediaRef(
+          kind: MediaKind.epub,
+          entryKey: bookKeyOf[row.entryKey] ?? row.entryKey,
+        )
+      else
+        MediaRef.tryParse(row.mediaType, row.entryKey),
+  ];
 }
 
 /// 选择器主体（sheet / 弹层 / 整页三种外壳共用）。

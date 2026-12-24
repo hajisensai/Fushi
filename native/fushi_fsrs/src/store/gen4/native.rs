@@ -1,11 +1,11 @@
 //! 原生写入者（规划 §1.5，G7-3a）：本机在一个集合里写协议 4 操作的唯一入口。G7-3b 的写命令、G9-3 的 `join`、
 //! G7-2 迁移第 6 步的 `Salts`、G8 / G11 收尾都建在它上面；这里不接任何命令（第一段：没有生产调用方）。
 //!
-//! 一次写入 = 一条原生操作：
+//! 一次写入 = 一条原生操作（[Native::write]），或按序的一串（[Native::write_run]，结果与逐条写相同）：
 //!
 //! - **作者**是本机身份（`self_`，[Truth::self_identity]）。每次写都重读一遍：两次写之间身份被换掉（G8-6 的换身份）
 //!   就报错，不会拿旧设备 ID 接着写。
-//! - **seq** = 本机日志末尾 + 1，**链**由 [Truth::append_native] 接上；两样都从真相层现取，不在这里另存一份。
+//! - **seq** = 本机日志末尾 + 1，**链**由 [Truth::append_native_run] 接上；两样都从真相层现取，不在这里另存一份。
 //! - **依赖**（`deps`）= 本机已应用的版本向量去掉作者自己（[Truth::applied]，每台设备日志的末尾）。同一事务里先收进来
 //!   的操作，紧接着的写入就依赖它们。
 //! - **HLC** = 本机时钟 tick（[Clock::tick]）。时钟的起点取三者之大：`self_.hlc`（本机发过的最大值）、每台设备日志
@@ -15,7 +15,7 @@
 //!   `the_clock_tops_every_dependency_but_not_a_runaway_one`）。**判定不依赖这一条**：设计稿以因果优先、HLC 只比并发
 //!   的写入，收段一侧（G8-4）要不要吸收远端时钟按它自己的需要定，不能拿这里当前提。写完把新 HLC 记回
 //!   `self_`（[Truth::set_self_hlc]，只升不降）。
-//! - **索引**：落库后立刻 [Index::add]，派生层的收尾由 [Native::finish]（= [Index::settle]）或 `ingest.rs` 的
+//! - **索引**：落库后立刻 [Index::queue_run]，派生层的收尾由 [Native::finish]（= [Index::settle]）或 `ingest.rs` 的
 //!   [super::ingest::ingest_settle] 做。
 //!
 //! # 事务、崩溃与并发
@@ -25,7 +25,7 @@
 //! （真相层报错会毒化会话，见 `truth.rs`「会话与事务」）。
 //!
 //! [Native] 只缓存「依赖向量 → 各设备末尾 HLC」这一项，按依赖向量逐次核对，别的连接或同一事务里的另一个写入者写过，
-//! 依赖向量就变了、缓存自动作废；seq、链、时钟都每次从库里读。所以同一个集合上开几个 [Native]、跨事务复用、
+//! 依赖向量就变了、缓存自动作废；seq、链、时钟每次写入（一条或一串，[Native::write_run]）都从库里读。所以同一个集合上开几个 [Native]、跨事务复用、
 //! 别的连接在两个事务之间写过，结果都与只有一个写入者相同（测试 `two_writers_interleave_without_gaps`、
 //! `writers_on_two_connections_race_without_gaps`）。新代下只有主进程写（D10），这里不另加锁。
 //!
@@ -106,7 +106,35 @@ impl<'t, 'c> Native<'t, 'c> {
             }
             _ => {}
         }
-        self.append(idx, &body, now_ms)
+        self.append(idx, body, now_ms)
+    }
+
+    /// [Native::write] 的整批版：[bodies] 按序各写一条，结果（操作、链、时钟、索引行）与逐条 [Native::write] 相同。每批
+    /// 只读一次身份、依赖向量、各日志末尾，只写一次链尾与 `self_.hlc`；索引行攒齐了按主键序写（[Index::queue_run]）。
+    /// 写入期间索引里看不见这一批自己：[Index::queue_run] 自己处理批内先后。返回第一条的操作号。
+    pub fn write_run(
+        &mut self,
+        idx: &mut Index<'_, '_>,
+        bodies: Vec<Body4>,
+        now_ms: i64,
+    ) -> Result<Option<OpId>, String> {
+        if bodies
+            .iter()
+            .any(|b| matches!(b, Body4::Salts { .. } | Body4::Unknown))
+        {
+            return Err(
+                "gen4 native: salts / unknown bodies cannot be written in a run".to_owned(),
+            );
+        }
+        Ok(self.append_run(idx, bodies, now_ms)?.map(|(id, _)| id))
+    }
+
+    /// 下一条操作会拿到的操作号。
+    pub fn next_id(&self) -> Result<OpId, String> {
+        Ok(OpId {
+            device: self.device,
+            seq: self.t.last_of(self.col, &self.device)? + 1,
+        })
     }
 
     /// 让本机身份声明 [salts]：只写自己的原生日志里还没带过的那些（一条 `Salts`），全都带过 / 给的是空集 = `None`。
@@ -128,7 +156,7 @@ impl<'t, 'c> Native<'t, 'c> {
         }
         let body =
             Body4::salts(new.into_iter().cloned()).map_err(|e| format!("gen4 native: {e}"))?;
-        self.append(idx, &body, now_ms).map(|(id, _)| Some(id))
+        self.append(idx, body, now_ms).map(|(id, _)| Some(id))
     }
 
     /// 收尾：把这一批写入攒下的派生层变化判完（[Index::settle]）。
@@ -156,9 +184,23 @@ impl<'t, 'c> Native<'t, 'c> {
     fn append(
         &mut self,
         idx: &mut Index<'_, '_>,
-        body: &Body4,
+        body: Body4,
         now_ms: i64,
     ) -> Result<(OpId, Chain), String> {
+        self.append_run(idx, vec![body], now_ms)?
+            .ok_or_else(|| "gen4 native: nothing was written".to_owned())
+    }
+
+    /// 写一串操作，返回第一条的操作号与最后一处的链值（空的一串 = None）。
+    fn append_run(
+        &mut self,
+        idx: &mut Index<'_, '_>,
+        bodies: Vec<Body4>,
+        now_ms: i64,
+    ) -> Result<Option<(OpId, Chain)>, String> {
+        if bodies.is_empty() {
+            return Ok(None);
+        }
         self.bound(idx)?;
         let t = self.t;
         let me = t
@@ -171,7 +213,7 @@ impl<'t, 'c> Native<'t, 'c> {
             ));
         }
         let applied = t.applied(self.col)?;
-        let id = OpId {
+        let first = OpId {
             device: self.device,
             seq: applied.get(&self.device) + 1,
         };
@@ -189,7 +231,7 @@ impl<'t, 'c> Native<'t, 'c> {
                 self.col,
                 &OpId {
                     device: self.device,
-                    seq: id.seq - 1,
+                    seq: first.seq - 1,
                 },
             )?
             .and_then(|e| e.op().map(|o| o.hlc));
@@ -202,19 +244,27 @@ impl<'t, 'c> Native<'t, 'c> {
                 };
             }
         }
-        let hlc = clock.tick(now_ms);
-        let op = Op4::of(id, hlc, Arc::new(deps), body);
-        let chain = t.append_native(self.col, &op)?;
-        t.set_self_hlc(self.col, &hlc)?;
-        let e = t.entry(self.col, &id)?.ok_or_else(|| {
-            format!(
-                "gen4 native: {}:{} vanished after append",
-                id.device, id.seq
-            )
-        })?;
-        idx.add(&e)?;
-        self.written += 1;
-        Ok((id, chain))
+        let deps = Arc::new(deps);
+        let ops: Vec<Op4> = bodies
+            .iter()
+            .zip(first.seq..)
+            .map(|(body, seq)| {
+                let id = OpId {
+                    device: self.device,
+                    seq,
+                };
+                Op4::of(id, clock.tick(now_ms), Arc::clone(&deps), body)
+            })
+            .collect();
+        let chains = t.append_native_run(self.col, &ops)?;
+        t.set_self_hlc(self.col, &clock.last)?;
+        self.written += ops.len() as u64;
+        // 索引直接吃内存里的操作体，不把刚写的读回来再解一遍：落库形态写的时候已经核对过解得回原字节（`pack.rs`
+        // `pack_payload`），操作体编码再解码是恒等。
+        idx.queue_run(&ops, bodies.into_iter().map(Some).collect())?;
+        // 写命令接着就读索引（归一、别名、标签），不留着。
+        idx.flush_rows()?;
+        Ok(chains.last().map(|c| (first, *c)))
     }
 
     /// 依赖向量里每台设备日志末尾那条操作的 HLC（空洞 / 副本记录没有，跳过）。

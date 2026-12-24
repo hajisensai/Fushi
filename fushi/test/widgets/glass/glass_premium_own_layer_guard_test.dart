@@ -135,27 +135,31 @@ void main() {
     final String nav = File(
       'lib/src/utils/adaptive/adaptive_navigation.dart',
     ).readAsStringSync();
-    // 导航里已知的 premium 面：底栏胶囊（内联 `prominent: true`）与 iOS 浮动
-    // 标签栏（由 prominent 赋值的局部变量 `quality`）。两种写法都要认出来——
-    // 少认一种就说明对应的解析分支失效了。原先的第三处（侧栏悬浮玻璃面板）已随
-    // macOS 27 贴边侧栏（AppleEdgeSidebarSurface，非 premium）移除。
-    final List<String> premium = <String>[
-      for (final ({int line, String args}) call in _glassContainerCalls(nav))
+    // 导航里已知的 premium 面是「放不下的入口」胶囊（内联 `prominent: true`）；
+    // 底栏已换成库的 GlassTabBar，自己管渲染层。lib 里现在没有「由 prominent
+    // 赋值的局部变量」写法，用样本钉住那条解析分支。
+    List<String> premiumIn(String source) => <String>[
+      for (final ({int line, String args}) call in _glassContainerCalls(source))
         if (_qualityExpr(call.args) case final String q
-            when _mayBePremium(q, nav))
+            when _mayBePremium(q, source))
           q,
     ];
-    expect(premium.length, greaterThanOrEqualTo(2));
     expect(
-      premium.where((String q) => q.contains('prominent: true')),
+      premiumIn(nav).where((String q) => q.contains('prominent: true')),
       isNotEmpty,
       reason: '内联 prominent 写法',
     );
-    expect(
-      premium.where((String q) => RegExp(r'^[A-Za-z_]\w*$').hasMatch(q)),
-      isNotEmpty,
-      reason: '局部变量写法',
-    );
+    const String sample = '''
+Widget build(BuildContext context) {
+  final GlassQuality quality = fushiGlassQuality(context, prominent: true);
+  final GlassQuality plain = fushiGlassQuality(context);
+  return Row(children: <Widget>[
+    GlassContainer(quality: quality, child: a),
+    GlassContainer(quality: plain, child: b),
+  ]);
+}
+''';
+    expect(premiumIn(sample), <String>['quality'], reason: '局部变量写法');
   });
 
   test('liquid downgrade is judged by engine capability, not platform', () {

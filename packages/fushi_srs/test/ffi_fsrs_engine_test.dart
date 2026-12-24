@@ -34,7 +34,7 @@ String _libraryPath() {
 
 /// 确定性的合成复习数据：每张卡一串评分，间隔随评分增长，含当天内（小数天）复习。
 /// 返回值是优化器要的训练集：每张卡到第 k 次评分为止的历史前缀（k ≥ 2）。
-SrsFsrsTrainingSet _syntheticItems({required int cards, int seed = 7}) {
+SrsPackedTrainingSet _syntheticItems({required int cards, int seed = 7}) {
   final Random rng = Random(seed);
   final SrsFsrsTrainingSetBuilder items = SrsFsrsTrainingSetBuilder();
   for (int c = 0; c < cards; c++) {
@@ -563,7 +563,7 @@ void main() {
     });
 
     test('evaluateTimeSeries / evaluate return finite metrics', () {
-      final SrsFsrsTrainingSet items = _syntheticItems(cards: 300);
+      final SrsPackedTrainingSet items = _syntheticItems(cards: 300);
       for (final SrsAlgorithm a in SrsAlgorithm.values) {
         final SrsEvaluation tss = e.evaluateTimeSeries(
           algorithm: a,

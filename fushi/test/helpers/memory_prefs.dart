@@ -293,3 +293,26 @@ Widget memoryHostScope(MemoryHost host, Widget child) => ProviderScope(
   ],
   child: child,
 );
+
+/// 切配置对偏好的那一步：新配置的行先进库、偏好缓存再整表重读
+/// （`ProfileViewModel` → [PrefsSnapshotCause.profileSwitch]）。不经写口，页面只能靠自己的
+/// 订阅跟上。[values] 是没编码的值；[db] 是 [prefs] 底下那份库。
+Future<void> switchProfilePrefs(
+  PreferencesRepository prefs,
+  FushiDatabase db,
+  Map<String, Object> values, {
+  WidgetTester? tester,
+}) async {
+  Future<void> run() async {
+    for (final MapEntry<String, Object> e in values.entries) {
+      await db.setPref(e.key, PrefCodec.encode(e.value));
+    }
+    await prefs.refreshFromDb(PrefsSnapshotCause.profileSwitch);
+  }
+
+  if (tester != null) {
+    await tester.runAsync(run);
+  } else {
+    await run();
+  }
+}

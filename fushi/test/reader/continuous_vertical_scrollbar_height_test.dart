@@ -104,11 +104,18 @@ void main() {
       final String code = maskJsComments(continuous);
       // 允许换行/任意空白，避免 dart format 换行导致锚点漂移成假红。
       final RegExp anyAssign = RegExp(
-        r"setProperty\(\s*'--fushi-continuous-height'\s*,\s*([^;]*?)\s*\+\s*'px'\s*\)",
+        r'__fushiReaderGeometry\.continuousHeight\(([^;]*)\);',
         multiLine: true,
         dotAll: true,
       );
       final List<RegExpMatch> assigns = anyAssign.allMatches(code).toList();
+      // 变量名只在几何写入口里出现一次，mode 文件不直接写它。
+      expect(
+        "'--fushi-continuous-height'"
+            .allMatches(maskJsComments(readerEngineFile('geometry')))
+            .length,
+        1,
+      );
 
       expect(
         assigns,
@@ -195,7 +202,7 @@ void main() {
 
     test('分页 shell 不受影响（该变量只属于连续模式）', () {
       expect(
-        paginated.contains('--fushi-continuous-height'),
+        paginated.contains('__fushiReaderGeometry.continuousHeight('),
         isFalse,
         reason:
             '分页模式用 --reader-viewport-height，不该出现连续模式的变量；'

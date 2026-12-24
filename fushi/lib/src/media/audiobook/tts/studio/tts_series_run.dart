@@ -17,6 +17,8 @@ import 'dart:async';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart'
+    show kMangaAudioPagesUpdating;
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -264,10 +266,12 @@ class TtsSeriesRun extends ChangeNotifier {
         announce: false,
       );
     } on MangaVolumeBusyException catch (e) {
-      // 这一卷正被导出包的导入或导出占着：记失败、跳过这一卷。
-      return e.busy == MangaVolumeBusy.exporting
-          ? kMangaPackageExportingCode
-          : kMangaPackageImportingCode;
+      // 这一卷正被导出包的导入 / 导出占着，或页号还没对完：记失败、跳过这一卷。
+      return switch (e.busy) {
+        MangaVolumeBusy.exporting => kMangaPackageExportingCode,
+        MangaVolumeBusy.updatingPages => kMangaAudioPagesUpdating,
+        _ => kMangaPackageImportingCode,
+      };
     }
     _mangaTask = task;
     void onTask() {

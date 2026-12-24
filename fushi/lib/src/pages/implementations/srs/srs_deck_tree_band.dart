@@ -97,6 +97,16 @@ class _DeckBand {
 
   /// 子牌组行（块里的内层行：缩进 + 顶部细分隔线，不画徽章）。
   final bool inner;
+
+  /// 按值比较用（[FushiInputMemo]）。
+  List<Object?> get inputs => <Object?>[
+    inner,
+    colors.container,
+    colors.onContainer,
+    colors.accent,
+    colors.watermarkOpacity,
+    colors.hue,
+  ];
 }
 
 /// 一块牌组色块：圆角底 + 半高块投影，里面纵向排这一组的各行。

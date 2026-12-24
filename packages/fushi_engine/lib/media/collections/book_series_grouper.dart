@@ -1,9 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators;
+import 'package:drift/drift.dart'
+    show
+        BooleanExpressionOperators,
+        ResultSetImplementation,
+        TableUpdate,
+        TableUpdateQuery;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_series_backfill.dart';
+import 'package:fushi_engine/foundation/isolating_commit.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
@@ -37,7 +44,8 @@ typedef BookSeriesGroupSummary = ({
 /// - 合集内主系列各卷按卷号 → natural 书名排（番外原位，见 [BookSeriesOrder.orderOf]）；
 ///   用户手动排过（`orderUpdatedAt > 0`）不重排。
 ///
-/// 幂等：重复调用结果不变，可在每次导入后、打开书架时放心调用。
+/// 幂等：重复调用结果不变。生产代码不直接调它，走 [BookSeriesGrouping.settle]：
+/// 归组的输入没变过就不重跑。
 class BookSeriesGrouper {
   const BookSeriesGrouper(this._database);
 
@@ -77,14 +85,9 @@ class BookSeriesGrouper {
         '${i.mediaType}|${i.entryKey}',
     };
     final Map<int, List<MediaCollectionItemRow>> itemsByCollection =
-        <int, List<MediaCollectionItemRow>>{};
-    for (final MediaCollectionItemRow i in await _itemsOfCollections(<int>{
-      for (final MediaCollectionItemRow i in seriesItems) i.collectionId,
-    })) {
-      itemsByCollection
-          .putIfAbsent(i.collectionId, () => <MediaCollectionItemRow>[])
-          .add(i);
-    }
+        await _database.getItemsOfCollections(<int>{
+          for (final MediaCollectionItemRow i in seriesItems) i.collectionId,
+        });
     final Map<String, List<_Volume>> loose = <String, List<_Volume>>{};
     for (final _Volume v in volumes) {
       if (v.members.any((m) => inCollection.contains(m.id))) continue;
@@ -93,35 +96,44 @@ class BookSeriesGrouper {
     final List<MediaCollectionRow> collections =
         (await _database.getAllMediaCollections())
           ..sort((a, b) => a.id.compareTo(b.id));
-    if (loose.isNotEmpty) {
-      // 同名 playlist 一趟预取（与 getMediaCollectionByNaturalKey 同判据：名字精确
-      // 相等、取 id 最小者）。互联 host 每次出清单都会调本方法，逐系列查一次会让大库
-      // （满架单卷书）每刷一次清单打上千次查询。
-      final Map<String, MediaCollectionRow> playlistByName =
-          <String, MediaCollectionRow>{};
-      for (final MediaCollectionRow c in collections) {
-        if (c.collectionType == 'playlist') {
-          playlistByName.putIfAbsent(c.name, () => c);
-        }
-      }
-      for (final List<_Volume> group in loose.values) {
-        final int? id = await _groupSeries(
-          group,
-          seriesItems,
-          byMember,
-          created,
-          playlistByName,
-        );
-        if (id != null && !created.contains(id)) updated.add(id);
+    // 同名 playlist 一趟预取（与 getMediaCollectionByNaturalKey 同判据：名字精确
+    // 相等、取 id 最小者）；归组这一轮要新建的由 [_planSeries] 补进来。
+    final Map<String, _SeriesTarget> playlistByName = <String, _SeriesTarget>{};
+    final Map<int, _SeriesTarget> targetById = <int, _SeriesTarget>{};
+    for (final MediaCollectionRow c in collections) {
+      final _SeriesTarget target = targetById[c.id] = _SeriesTarget.existing(c);
+      if (c.collectionType == 'playlist') {
+        playlistByName.putIfAbsent(c.name, () => target);
       }
     }
-    // 已有的规则合集名里的 slug 也规整（vECncM6f8Y 合入前按旧口径建的合集）；
-    // 名字以库里当前值为准，归组这一轮可能刚改过别的合集。
-    final Set<String> playlistNames = <String>{
-      for (final MediaCollectionRow c
-          in await _database.getAllMediaCollections())
-        if (c.collectionType == 'playlist') c.name,
-    };
+    if (loose.isNotEmpty) {
+      final Map<String, int> holderBySeries = _collectionsHoldingSeries(
+        seriesItems,
+        byMember,
+      );
+      final _BookTombstones tombstones = await _loadTombstones();
+      // 先在内存里依次定好每个系列进哪个合集（后面的系列看得到前面要新建的），再按块
+      // 写：查询与写入不随系列数涨。
+      final Set<_SeriesTarget> targets = <_SeriesTarget>{
+        for (final MapEntry<String, List<_Volume>> group in loose.entries)
+          ?_planSeries(
+            group.value,
+            targetById[holderBySeries[group.key]],
+            playlistByName,
+            tombstones,
+          ),
+      };
+      await commitInBlocks(
+        targets.toList(growable: false),
+        commit: (List<_SeriesTarget> block) =>
+            _database.transaction(() => _writeSeries(block, byMember)),
+      );
+      for (final _SeriesTarget t in targets) {
+        (t.draft == null ? updated : created).add(t.id!);
+      }
+    }
+    // 已有的规则合集名里的 slug 也规整（vECncM6f8Y 合入前按旧口径建的合集）。
+    final Set<String> playlistNames = playlistByName.keys.toSet();
     for (final MediaCollectionRow c in collections) {
       if (created.contains(c.id)) continue;
       final List<MediaCollectionItemRow>? members = itemsByCollection[c.id];
@@ -132,12 +144,19 @@ class BookSeriesGrouper {
       }
     }
     final BookSeriesOrder order = BookSeriesOrder._(byMember);
+    final Map<int, List<CollectionMemberKey>> healed =
+        <int, List<CollectionMemberKey>>{};
     for (final MediaCollectionRow c in collections) {
       if (created.contains(c.id) || updated.contains(c.id)) continue;
       final List<MediaCollectionItemRow>? members = itemsByCollection[c.id];
       if (members == null) continue; // 无分卷成员：不可能被定序。
-      if (await _healSeriesOrder(c, members, order)) updated.add(c.id);
+      if (_healedSeriesOrder(c, members, order)
+          case final List<CollectionMemberKey> sorted) {
+        healed[c.id] = sorted;
+      }
     }
+    await _database.reorderCollectionsAutomatically(healed);
+    updated.addAll(healed.keys);
     for (final int id in pairedSrtBackfilled) {
       if (!created.contains(id) && !updated.contains(id)) {
         updated.add(id);
@@ -179,26 +198,6 @@ class BookSeriesGrouper {
               .get(),
         );
       }
-    }
-    return out..sort(_compareItemRows);
-  }
-
-  /// [collectionIds] 这些合集的全部成员行（同 [_itemsForMembers] 的全序）。
-  Future<List<MediaCollectionItemRow>> _itemsOfCollections(
-    Set<int> collectionIds,
-  ) async {
-    final List<int> ids = collectionIds.toList();
-    final List<MediaCollectionItemRow> out = <MediaCollectionItemRow>[];
-    for (int i = 0; i < ids.length; i += _inChunk) {
-      final List<int> chunk = ids.sublist(
-        i,
-        i + _inChunk > ids.length ? ids.length : i + _inChunk,
-      );
-      out.addAll(
-        await (_database.select(
-          _database.mediaCollectionItems,
-        )..where((t) => t.collectionId.isIn(chunk))).get(),
-      );
     }
     return out..sort(_compareItemRows);
   }
@@ -288,21 +287,15 @@ class BookSeriesGrouper {
     return out;
   }
 
-  /// 归一个系列；有成员落进合集返回合集 id，否则 null。[seriesItems] 只含能映射到
-  /// 本机分卷的成员行（见 [groupAll]）。
-  Future<int?> _groupSeries(
+  /// 定一个系列进哪个合集，把要加的成员记在上面；没有成员放得进去返回 null。[holder] 是
+  /// 已有同系列成员的合集（见 [_collectionsHoldingSeries]）。只定不写，写在 [_writeSeries]。
+  _SeriesTarget? _planSeries(
     List<_Volume> volumes,
-    List<MediaCollectionItemRow> seriesItems,
-    Map<String, _Volume> byMember,
-    List<int> created,
-    Map<String, MediaCollectionRow> playlistByName,
-  ) async {
-    final String groupKey = volumes.first.groupKey;
-    MediaCollectionRow? collection = await _collectionHoldingSeries(
-      groupKey,
-      seriesItems,
-      byMember,
-    );
+    _SeriesTarget? holder,
+    Map<String, _SeriesTarget> playlistByName,
+    _BookTombstones tombstones,
+  ) {
+    _SeriesTarget? target = holder;
     // 合集名用规整过 slug 的可读系列名；同名 playlist / 删除墓碑新旧两种名字都认
     // （规整前建的同名合集、用户删过的旧名合集不因改口径而重复 / 复活）。
     final _Volume first = volumes.first;
@@ -312,11 +305,14 @@ class BookSeriesGrouper {
     final String suffix = first.splitByLanguage ? ' (${first.language})' : '';
     final String rawName = '${first.key.seriesTitle}$suffix';
     final String name = '${readableSeriesTitle(first.key.seriesTitle)}$suffix';
-    collection ??= playlistByName[name] ?? playlistByName[rawName];
-    final Set<String> removed = await _removedMembers(
-      collection?.name ?? name,
-      collection?.collectionType ?? 'playlist',
-    );
+    target ??= playlistByName[name] ?? playlistByName[rawName];
+    if (target == null && volumes.length < 2) return null;
+    final Set<String> removed =
+        tombstones.removedMembers[(
+          name: target?.name ?? name,
+          type: target?.collectionType ?? 'playlist',
+        )] ??
+        const <String>{};
     // 用户移出过的卷不放回。一卷都放不进去就到此为止——尤其不先建行：用户把系列
     // 合集移空（行已移空自删、只剩移出墓碑）后再归组，先建行再逐卷跳过会留下一行
     // 空的规则合集（BUG-5715 复审）。
@@ -326,42 +322,79 @@ class BookSeriesGrouper {
           if (!removed.contains('${m.kind.dbValue}|${m.tombstoneKey}')) m,
     ];
     if (toAdd.isEmpty) return null;
-    if (collection == null) {
-      if (volumes.length < 2) return null;
-      for (final String n in <String>{name, rawName}) {
-        if (await _database.hasCollectionDeletionTombstone(n, 'playlist')) {
-          return null;
-        }
+    if (target == null) {
+      if (tombstones.deletedPlaylists.contains(name) ||
+          tombstones.deletedPlaylists.contains(rawName)) {
+        return null;
       }
-      final int id = await _database.createMediaCollection(
-        name,
-        collectionType: 'playlist',
-        // v124（AI 整理库 spec §6）：规则建的合集归整理器管，分组键与 AI 整理同一
-        // 口径（系列名折叠），日文书 AI 给出的原名与它一致时天然认成一个。
-        origin: CollectionOrigin.rule,
-        organizeKey: titleOrganizeKey(
-          volumes.first.shelf == 'manga'
-              ? CollectionShelfDomain.manga.name
-              : CollectionShelfDomain.books.name,
+      target = playlistByName[name] = _SeriesTarget.create(
+        MediaCollectionDraft(
           name,
+          collectionType: 'playlist',
+          // v124（AI 整理库 spec §6）：规则建的合集归整理器管，分组键与 AI 整理同一
+          // 口径（系列名折叠），日文书 AI 给出的原名与它一致时天然认成一个。
+          origin: CollectionOrigin.rule,
+          organizeKey: titleOrganizeKey(
+            volumes.first.shelf == 'manga'
+                ? CollectionShelfDomain.manga.name
+                : CollectionShelfDomain.books.name,
+            name,
+          ),
         ),
       );
-      created.add(id);
-      collection = (await _database.getMediaCollectionById(id))!;
-      playlistByName[name] = collection;
     }
-    for (final _Member m in toAdd) {
-      await _database.addToCollection(
-        collection.id,
-        m.kind,
-        m.uid,
-        userIntent: false,
-      );
+    target.groupKeys.add(first.groupKey);
+    target.joining.addAll(<CollectionMemberAddition>[
+      for (final _Member m in toAdd) CollectionMemberAddition.of(m.kind, m.uid),
+    ]);
+    return target;
+  }
+
+  /// 把定好的归属一次写完：建合集、加成员、给用户没手动排过的合集定卷序。调用方已开事务。
+  ///
+  /// 卷序：本系列的卷在它们自己占的位置里按卷号（无卷号当第 0 卷）→ natural 书名排，
+  /// 同卷的 EPUB 与 SRT 相邻；其余成员（番外 / 别的系列 / 别的种类 / 解析不出的）原位
+  /// 不动——与卷序自愈 [BookSeriesOrder.orderOf] 同一条槽位规则（[_orderSeriesInPlace]）。
+  Future<List<void>> _writeSeries(
+    List<_SeriesTarget> targets,
+    Map<String, _Volume> byMember,
+  ) async {
+    final List<_SeriesTarget> creating = <_SeriesTarget>[
+      for (final _SeriesTarget t in targets)
+        if (t.draft != null) t,
+    ];
+    final List<int> ids = await _database.createMediaCollections(
+      <MediaCollectionDraft>[for (final _SeriesTarget t in creating) t.draft!],
+    );
+    for (int i = 0; i < creating.length; i++) {
+      creating[i].id = ids[i];
     }
-    if (collection.orderUpdatedAt == 0) {
-      await _sortMembers(collection.id, groupKey);
+    await _database.addAllToCollections(<int, List<CollectionMemberAddition>>{
+      for (final _SeriesTarget t in targets) t.id!: t.joining,
+    }, userIntent: false);
+    final Map<int, _SeriesTarget> sorting = <int, _SeriesTarget>{
+      for (final _SeriesTarget t in targets)
+        if (!t.orderedByUser) t.id!: t,
+    };
+    final Map<int, List<CollectionMemberKey>> orders =
+        <int, List<CollectionMemberKey>>{};
+    for (final MapEntry<int, List<MediaCollectionItemRow>> e
+        in (await _database.getItemsOfCollections(sorting.keys)).entries) {
+      List<CollectionMemberKey> members = <CollectionMemberKey>[
+        for (final MediaCollectionItemRow i in e.value)
+          (mediaType: i.mediaType, entryKey: i.entryKey),
+      ];
+      for (final String groupKey in sorting[e.key]!.groupKeys) {
+        members = _orderSeriesInPlace(
+          members,
+          byMember,
+          (_Volume v) => v.groupKey == groupKey,
+        );
+      }
+      orders[e.key] = members;
     }
-    return collection.id;
+    await _database.reorderCollectionsAutomatically(orders);
+    return List<void>.filled(targets.length, null);
   }
 
   /// 规则归组器建的合集名若是带 slug 的系列名（[readableSeriesTitle] 能规整），
@@ -405,56 +438,90 @@ class BookSeriesGrouper {
     return true;
   }
 
-  /// 已有 ≥2 个同系列（同书架）成员的合集，取成员最多者；没有则 null。
-  /// 只有一卷碰巧在主题合集（如「百合」）里不算，免得把整套书拉进去。
-  Future<MediaCollectionRow?> _collectionHoldingSeries(
-    String groupKey,
+  /// 系列键 → 已有 ≥2 个同系列（同书架）成员的合集，取成员最多者（并列取 [items] 里
+  /// 先出现的）。只有一卷碰巧在主题合集（如「百合」）里不算，免得把整套书拉进去。
+  ///
+  /// 成员行一趟扫完给全部系列用：逐系列各扫一遍是「系列数 × 成员数」。
+  static Map<String, int> _collectionsHoldingSeries(
     List<MediaCollectionItemRow> items,
     Map<String, _Volume> byMember,
-  ) async {
-    final Map<int, Set<_Volume>> hits = <int, Set<_Volume>>{};
+  ) {
+    final Map<String, Map<int, Set<_Volume>>> hits =
+        <String, Map<int, Set<_Volume>>>{};
     for (final MediaCollectionItemRow i in items) {
       final _Volume? v = byMember['${i.mediaType}|${i.entryKey}'];
-      if (v == null || v.groupKey != groupKey) continue;
-      hits.putIfAbsent(i.collectionId, () => <_Volume>{}).add(v);
+      if (v == null) continue;
+      hits
+          .putIfAbsent(v.groupKey, () => <int, Set<_Volume>>{})
+          .putIfAbsent(i.collectionId, () => <_Volume>{})
+          .add(v);
     }
-    int? best;
-    for (final MapEntry<int, Set<_Volume>> e in hits.entries) {
-      if (e.value.length < 2) continue;
-      if (best == null || e.value.length > hits[best]!.length) best = e.key;
-    }
-    return best == null ? null : _database.getMediaCollectionById(best);
+    final Map<String, int> best = <String, int>{};
+    hits.forEach((String series, Map<int, Set<_Volume>> byCollection) {
+      int most = 1;
+      byCollection.forEach((int id, Set<_Volume> volumes) {
+        if (volumes.length <= most) return;
+        most = volumes.length;
+        best[series] = id;
+      });
+    });
+    return best;
   }
 
-  Future<Set<String>> _removedMembers(String name, String type) async {
-    final List<CollectionMemberTombstoneRow> rows =
+  /// 归组要看的移出 / 删除墓碑，各一条查询取全：逐系列各查一次会让满架单卷书每次
+  /// 归组打出与系列数相同的查询。
+  Future<_BookTombstones> _loadTombstones() async {
+    final Map<({String name, String type}), Set<String>> removed =
+        <({String name, String type}), Set<String>>{};
+    for (final CollectionMemberTombstoneRow r
+        in await (_database.select(_database.collectionMemberTombstones)..where(
+              (t) => t.mediaType.isIn(<String>[
+                MediaKind.epub.dbValue,
+                MediaKind.srt.dbValue,
+              ]),
+            ))
+            .get()) {
+      removed
+          .putIfAbsent((
+            name: r.collectionName,
+            type: r.collectionType,
+          ), () => <String>{})
+          .add('${r.mediaType}|${r.entryKey}');
+    }
+    final List<CollectionMemberTombstoneRow> deleted =
         await (_database.select(_database.collectionMemberTombstones)..where(
               (t) =>
-                  t.collectionName.equals(name) & t.collectionType.equals(type),
+                  t.collectionType.equals('playlist') &
+                  t.mediaType.equals(
+                    FushiDatabase.collectionTombstoneSentinel,
+                  ) &
+                  t.entryKey.equals(FushiDatabase.collectionTombstoneSentinel),
             ))
             .get();
-    return <String>{
-      for (final CollectionMemberTombstoneRow r in rows)
-        '${r.mediaType}|${r.entryKey}',
-    };
+    return (
+      removedMembers: removed,
+      deletedPlaylists: <String>{
+        for (final CollectionMemberTombstoneRow r in deleted) r.collectionName,
+      },
+    );
   }
 
   /// 自愈已有系列合集的卷序（用户实报：17 卷的合集里第 2 卷排在最后，首页续读
   /// 读完第 2 卷就以为整套读完、不推第 3 卷）。手动「建系列 / 并入合集」按选择
-  /// 顺序尾插，不经 [_sortMembers]；这里在之后任一次归组时补排。
+  /// 顺序尾插，不经 [_writeSeries]；这里在之后任一次归组时补排。
   ///
   /// 只动用户没手动排过（`orderUpdatedAt == 0`）、且 [BookSeriesOrder.orderOf]
   /// 能定序的合集（纯系列，或主系列 + 番外——BUG-3923 用户实报「安達としまむら」合集混了
   /// 一本 SS，旧判据要求整张合集同一系列键，整张不排，阅读器卷 chip 行照存储的
-  /// 乱序显示）；顺序已对时不写库。返回是否重排了。合集同步合并时走同一判据
+  /// 乱序显示）；顺序已对时返回 null、不写库。合集同步合并时走同一判据
   /// （`loadBookSeriesRuleOrder`），本地与共享清单不会各持一序来回翻。
   /// [collectionItems] 是本合集的成员行（[groupAll] 预先分好桶）。
-  Future<bool> _healSeriesOrder(
+  List<CollectionMemberKey>? _healedSeriesOrder(
     MediaCollectionRow collection,
     List<MediaCollectionItemRow> collectionItems,
     BookSeriesOrder order,
-  ) async {
-    if (collection.orderUpdatedAt != 0) return false;
+  ) {
+    if (collection.orderUpdatedAt != 0) return null;
     final List<MediaCollectionItemRow> rows =
         List<MediaCollectionItemRow>.of(collectionItems)
           ..sort((MediaCollectionItemRow a, MediaCollectionItemRow b) {
@@ -469,36 +536,167 @@ class BookSeriesGrouper {
         (mediaType: i.mediaType, entryKey: i.entryKey),
     ];
     final List<CollectionMemberKey>? sorted = order.orderOf(current);
-    if (sorted == null || _sameMemberOrder(current, sorted)) return false;
-    await _database.reorderCollectionItemsAutomatically(collection.id, sorted);
-    return true;
-  }
-
-  /// 归组后给合集 [collectionId] 定卷序：本系列（[groupKey]）的卷在它们自己占的
-  /// 位置里按卷号（无卷号当第 0 卷）→ natural 书名排，同卷的 EPUB 与 SRT 相邻；
-  /// 其余成员（番外 / 别的系列 / 别的种类 / 解析不出的）原位不动——与卷序自愈
-  /// [BookSeriesOrder.orderOf] 同一条槽位规则（[_orderSeriesInPlace]）。
-  Future<void> _sortMembers(int collectionId, String groupKey) async {
-    final Map<String, _Volume> byMember = <String, _Volume>{
-      for (final _Volume v in await _loadVolumes())
-        for (final _Member m in v.members) m.id: v,
-    };
-    final List<CollectionMemberKey> members = <CollectionMemberKey>[
-      for (final MediaCollectionItemRow i in await _database.getCollectionItems(
-        collectionId,
-      ))
-        (mediaType: i.mediaType, entryKey: i.entryKey),
-    ];
-    await _database.reorderCollectionItemsAutomatically(
-      collectionId,
-      _orderSeriesInPlace(
-        members,
-        byMember,
-        (_Volume v) => v.groupKey == groupKey,
-      ),
-    );
+    return sorted == null || _sameMemberOrder(current, sorted) ? null : sorted;
   }
 }
+
+/// 一次归组里若干系列要进的那个合集：已有的，或要新建的（[draft] 有值，建好后回填 [id]）。
+class _SeriesTarget {
+  _SeriesTarget.existing(MediaCollectionRow row)
+    : name = row.name,
+      collectionType = row.collectionType,
+      orderedByUser = row.orderUpdatedAt != 0,
+      draft = null,
+      id = row.id;
+
+  _SeriesTarget.create(MediaCollectionDraft this.draft)
+    : name = draft.name,
+      collectionType = draft.collectionType,
+      orderedByUser = false;
+
+  final String name;
+  final String collectionType;
+  final bool orderedByUser;
+  final MediaCollectionDraft? draft;
+  int? id;
+  final Set<String> groupKeys = <String>{};
+  final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[];
+}
+
+/// 归组要尊重的墓碑：用户移出过的书成员（按合集自然键分组，元素
+/// `'<mediaType>|<墓碑键>'`）与删过的同名 playlist。
+typedef _BookTombstones = ({
+  Map<({String name, String type}), Set<String>> removedMembers,
+  Set<String> deletedPlaylists,
+});
+
+/// 系列归组的唯一生产入口：归组结果是书架表的派生状态，输入变过才重算。
+///
+/// 书架页每次重载、互联对端每次要书单都得保证「归组已跟上」，但不该每次都把整套归组
+/// （十几条查询 + 逐卷解析书名）跑一遍。[settle] 只在 [BookSeriesGrouper.groupAll]
+/// 读过的任一张表变过之后才跑；没变过只付一条 `PRAGMA data_version` 核对（别的进程 /
+/// 连接写同一个库文件，本连接收不到表更新通知）。
+///
+/// 每个 [FushiDatabase] 一份状态（[of]），随库实例回收。
+class BookSeriesGrouping {
+  BookSeriesGrouping._(this._database) {
+    _database
+        .tableUpdates(
+          TableUpdateQuery.onAllTables(
+            <ResultSetImplementation<dynamic, dynamic>>[
+              _database.epubBooks,
+              _database.srtBooks,
+              _database.mediaCollections,
+              _database.mediaCollectionItems,
+              _database.collectionMemberTombstones,
+              _database.collectionBookAliases,
+            ],
+          ),
+        )
+        .listen((Set<TableUpdate> _) => _libraryGeneration++);
+    _database.watchPrefRowsChanged().listen((_) => _preferenceGeneration++);
+  }
+
+  static final Expando<BookSeriesGrouping> _byDatabase =
+      Expando<BookSeriesGrouping>('BookSeriesGrouping');
+
+  static BookSeriesGrouping of(FushiDatabase database) =>
+      _byDatabase[database] ??= BookSeriesGrouping._(database);
+
+  static const BookSeriesGroupSummary _unchanged = (
+    createdCollectionIds: <int>[],
+    updatedCollectionIds: <int>[],
+  );
+
+  final FushiDatabase _database;
+  int _libraryGeneration = 0;
+
+  /// 偏好写得很勤（任何设置都算），单独记：只有它变时先比改名覆盖，没动就不重跑。
+  int _preferenceGeneration = 0;
+  _SettledInputs? _settled;
+  Future<void>? _running;
+
+  /// 保证系列归组已反映当前书架；返回本次调用新建 / 改动的合集（没变过则为空）。
+  ///
+  /// 归组跑到一半又有写入（含它自己建合集的写入）时不记成「已跟上」，下次再跑一遍
+  /// 收敛；抛错同样不记。并发调用排队，轮到时重新核对。
+  Future<BookSeriesGroupSummary> settle() async {
+    while (_running != null) {
+      await _running;
+    }
+    final Completer<void> turn = Completer<void>();
+    _running = turn.future;
+    try {
+      return await _settleExclusive();
+    } finally {
+      _running = null;
+      turn.complete();
+    }
+  }
+
+  Future<BookSeriesGroupSummary> _settleExclusive() async {
+    final int library = _libraryGeneration;
+    final int preferences = _preferenceGeneration;
+    final int dataVersion = await _readDataVersion();
+    final _SettledInputs? settled = _settled;
+    if (settled != null &&
+        settled.library == library &&
+        settled.dataVersion == dataVersion &&
+        (settled.preferences == preferences ||
+            await _titleOverrides() == settled.titleOverrides) &&
+        !(settled.seriesBackfillPending &&
+            await backfillEpubSeries(_database) > 0)) {
+      _settled = (
+        library: library,
+        preferences: preferences,
+        dataVersion: dataVersion,
+        titleOverrides: settled.titleOverrides,
+        seriesBackfillPending: settled.seriesBackfillPending,
+      );
+      return _unchanged;
+    }
+    _settled = null;
+    final String titleOverrides = await _titleOverrides();
+    final BookSeriesGroupSummary summary = await BookSeriesGrouper(
+      _database,
+    ).groupAll();
+    // 正文目录不在（外置数据根没挂上）的书没读到系列声明：盘挂回来不写库，得逐次再试。
+    final bool pending =
+        (await _database.getEpubBooksMissingSourceMetadata()).isNotEmpty;
+    _settled = (
+      library: library,
+      preferences: preferences,
+      dataVersion: dataVersion,
+      titleOverrides: titleOverrides,
+      seriesBackfillPending: pending,
+    );
+    return summary;
+  }
+
+  Future<int> _readDataVersion() async =>
+      (await _database
+              .customSelect(
+                'SELECT data_version AS v FROM pragma_data_version()',
+              )
+              .getSingle())
+          .read<int>('v');
+
+  /// 改名覆盖的内容（归组按显示名解析系列）。
+  Future<String> _titleOverrides() async => jsonEncode(<String, String>{
+    for (final MapEntry<String, OverrideTitleEntry> e
+        in (await readOverrideTitlesByBookKey(_database)).entries)
+      e.key: e.value.title,
+  });
+}
+
+/// 上一次归组跑完时的输入。
+typedef _SettledInputs = ({
+  int library,
+  int preferences,
+  int dataVersion,
+  String titleOverrides,
+  bool seriesBackfillPending,
+});
 
 /// 书系列合集的规则卷序判据（[BookSeriesGrouper] 归组自愈与合集同步合并共用一份，
 /// 不各写一套：两边判据一有出入，本地自愈与同步落盘就会各持一序、每轮来回翻）。

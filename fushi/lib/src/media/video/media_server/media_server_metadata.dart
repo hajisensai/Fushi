@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
@@ -223,6 +224,9 @@ class MediaServerMetadataSync {
   }) async {
     try {
       await _sync(browser, work, leaves, membership);
+    } on NativeLibraryUnavailableError {
+      // 原生库是硬依赖：装载失败不是「这部作品同步失败」，原样上抛。
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('MediaServerMetadataSync', error, stack);
     }
@@ -284,7 +288,8 @@ class MediaServerMetadataSync {
     }
   }
 
-  /// 本机写入目标：剧 = 剧名合集 + 它的全部视频成员（含已下载到本机的集）；
+  /// 本机写入目标：剧 = 剧名合集 + 它的各集（含已下载到本机的；用户自己放进这个合集的
+  /// 剧场版等不是这部剧的集，资料归它自己）；
   /// 电影 = 它自己那一行。
   Future<VideoSourceScrapeWork?> _targetOf(
     MediaServerItem work,
@@ -309,16 +314,17 @@ class MediaServerMetadataSync {
           membership.collectionType,
         );
     if (collection == null) return null;
-    final List<VideoBookRow> members = <VideoBookRow>[];
-    for (final MediaCollectionItemRow item in await database.getCollectionItems(
-      collection.id,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? row = await database.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (row != null) members.add(row);
-    }
+    final Set<String> episodes = <String>{
+      for (final MediaServerLeafRow leaf in leaves) leaf.bookUid,
+    };
+    final List<VideoBookRow> members = <VideoBookRow>[
+      for (final VideoBookRow row in await database.getCollectionVideoBooks(
+        collection.id,
+      ))
+        if (episodes.contains(row.bookUid) ||
+            videoBookBelongsToCollectionWork(row))
+          row,
+    ];
     if (members.isEmpty) return null;
     return VideoSourceScrapeWork(
       source: null,
@@ -470,10 +476,11 @@ Future<void> importMediaServerProgress(
   List<MediaServerLeafRow> leaves,
 ) async {
   final VideoProgressStore store = VideoProgressStore.of(database);
+  final Map<String, VideoBookRow> rows = await database.videoBooksByUids(
+    <String>[for (final MediaServerLeafRow leaf in leaves) leaf.bookUid],
+  );
   for (final MediaServerLeafRow leaf in leaves) {
-    final VideoBookRow? row = await database.getVideoBookByBookUid(
-      leaf.bookUid,
-    );
+    final VideoBookRow? row = rows[leaf.bookUid];
     if (row == null) continue;
     final MediaServerItem item = leaf.item;
     final int serverAt = item.lastPlayedAtMs;
@@ -499,6 +506,12 @@ Future<void> importMediaServerProgress(
           row.bookUid,
           completedAt: completedStamp,
           stampAt: completedStamp,
+        );
+        // 同一文件可能对应多个叶子：后面的叶子要看到刚写下的「已看完」。
+        rows[row.bookUid] = row.copyWith(
+          completedAt: Value<DateTime?>(
+            DateTime.fromMillisecondsSinceEpoch(completedStamp),
+          ),
         );
       }
       continue;

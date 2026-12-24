@@ -244,29 +244,61 @@ Widget _artistLinks(
         if (i > 0) Text(' / ', style: style),
         if (linkable && artists[i].id != null)
           FushiPressScale(
-            child: InkWell(
-              key: ValueKey<String>(
-                'music-plugin-artist-link-${artists[i].id}',
-              ),
-              borderRadius: FushiBorderRadius.chip,
-              onTap: () => unawaited(
-                _push(
-                  context,
-                  MusicPluginArtistPage(
-                    manifest: manifest,
-                    artist: MusicPluginArtist(
-                      id: artists[i].id!,
-                      name: artists[i].name,
+            child: FushiSkinSwitch(
+              material: (BuildContext context) => InkWell(
+                key: ValueKey<String>(
+                  'music-plugin-artist-link-${artists[i].id}',
+                ),
+                borderRadius: FushiBorderRadius.chip,
+                onTap: () => unawaited(
+                  _push(
+                    context,
+                    MusicPluginArtistPage(
+                      manifest: manifest,
+                      artist: MusicPluginArtist(
+                        id: artists[i].id!,
+                        name: artists[i].name,
+                      ),
                     ),
                   ),
                 ),
+                child: Text(
+                  artists[i].name,
+                  style: style.copyWith(
+                    color: linkColor ?? Theme.of(context).colorScheme.primary,
+                    decoration: underlineLinks
+                        ? TextDecoration.underline
+                        : null,
+                    decorationColor: underlineLinks ? linkColor : null,
+                  ),
+                ),
               ),
-              child: Text(
-                artists[i].name,
-                style: style.copyWith(
-                  color: linkColor ?? Theme.of(context).colorScheme.primary,
-                  decoration: underlineLinks ? TextDecoration.underline : null,
-                  decorationColor: underlineLinks ? linkColor : null,
+              apple: (BuildContext context) => FushiAppleRow(
+                key: ValueKey<String>(
+                  'music-plugin-artist-link-${artists[i].id}',
+                ),
+                borderRadius: FushiAppleRadii.of(context).badgeRadius,
+                onTap: () => unawaited(
+                  _push(
+                    context,
+                    MusicPluginArtistPage(
+                      manifest: manifest,
+                      artist: MusicPluginArtist(
+                        id: artists[i].id!,
+                        name: artists[i].name,
+                      ),
+                    ),
+                  ),
+                ),
+                child: Text(
+                  artists[i].name,
+                  style: style.copyWith(
+                    color: linkColor ?? Theme.of(context).colorScheme.primary,
+                    decoration: underlineLinks
+                        ? TextDecoration.underline
+                        : null,
+                    decorationColor: underlineLinks ? linkColor : null,
+                  ),
                 ),
               ),
             ),
@@ -1128,15 +1160,28 @@ class _MusicPluginArtistPageState
       note: switch (bioSummary) {
         final String bio =>
           (BuildContext context, TextStyle style, Color _) => FushiPressScale(
-            child: InkWell(
-              key: const ValueKey<String>('music-plugin-artist-bio'),
-              borderRadius: FushiBorderRadius.card,
-              onTap: () => _select(_ArtistTab.details),
-              child: Text(
-                bio,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: style,
+            child: FushiSkinSwitch(
+              material: (BuildContext context) => InkWell(
+                key: const ValueKey<String>('music-plugin-artist-bio'),
+                borderRadius: FushiBorderRadius.card,
+                onTap: () => _select(_ArtistTab.details),
+                child: Text(
+                  bio,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+              apple: (BuildContext context) => FushiAppleRow(
+                key: const ValueKey<String>('music-plugin-artist-bio'),
+                borderRadius: FushiAppleRadii.of(context).highlightRadius,
+                onTap: () => _select(_ArtistTab.details),
+                child: Text(
+                  bio,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
               ),
             ),
           ),

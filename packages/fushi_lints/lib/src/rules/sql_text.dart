@@ -41,13 +41,18 @@ final RegExp _sqlLexeme = RegExp(
   r'"(?:[^"]|"")*"?|`[^`]*`?|\[[^\]]*\]?|\u0000|[A-Za-z_$][\w$]*|\d+|[\s\S]',
 );
 
-List<SqlToken> sqlTokens(String text) {
+/// [keepLiterals]：字符串字面量也留下（[SqlTok.other]，原文带引号），要看列跟什么字面量比较时用。
+List<SqlToken> sqlTokens(String text, {bool keepLiterals = false}) {
   final List<SqlToken> out = <SqlToken>[];
   for (final RegExpMatch m in _sqlLexeme.allMatches(text)) {
     final String s = m[0]!;
     final String c = s[0];
     if (s.trim().isEmpty || s.startsWith('--') || s.startsWith('/*')) continue;
-    if (c == "'") continue; // 字符串字面量：里面的词不是表引用。
+    if (c == "'") {
+      // 字符串字面量：里面的词不是表引用。
+      if (keepLiterals) out.add(SqlToken(SqlTok.other, s));
+      continue;
+    }
     if (c == '"' || c == '`' || c == '[') {
       final String close = c == '[' ? ']' : c;
       final String body = s.length >= 2 && s.endsWith(close)
@@ -73,6 +78,14 @@ List<SqlToken> sqlTokens(String text) {
   return out;
 }
 
+/// 表引用后面跟着这些词就不是别名。
+const Set<String> sqlAliasStops = <String>{
+  'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', //
+  'NATURAL', 'ON', 'USING', 'GROUP', 'ORDER', 'LIMIT', 'UNION', 'EXCEPT',
+  'INTERSECT', 'SET', 'VALUES', 'SELECT', 'DEFAULT', 'AS', 'HAVING',
+  'WINDOW', 'RETURNING', 'ADD', 'RENAME', 'DROP', 'INDEXED', 'NOT', 'DO',
+};
+
 /// 在词法单元上找表 [table] 的引用：表关键字后面读一个（`FROM` 后面按逗号读一串）表
 /// 引用，表引用 = 可选 schema 限定（标识符或占位后跟 `.`）+ 表标识符 + 可选别名。
 final class SqlTables {
@@ -82,13 +95,6 @@ final class SqlTables {
 
   /// 要找的表标识符（小写，去掉 schema 限定与引号后比较）。
   final String table;
-
-  static const Set<String> _aliasStops = <String>{
-    'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', //
-    'NATURAL', 'ON', 'USING', 'GROUP', 'ORDER', 'LIMIT', 'UNION', 'EXCEPT',
-    'INTERSECT', 'SET', 'VALUES', 'SELECT', 'DEFAULT', 'AS', 'HAVING',
-    'WINDOW', 'RETURNING', 'ADD', 'RENAME', 'DROP', 'INDEXED', 'NOT', 'DO',
-  };
 
   /// [table] 的表引用个数。[writesOnly]：只数会改这张表的引用——`INSERT` / `REPLACE`
   /// 的 `INTO`、`UPDATE`、`DELETE FROM`、DDL 的 `TABLE` / `RENAME TO`、建索引 / 触发器的
@@ -151,7 +157,7 @@ final class SqlTables {
       if (_word(i) == 'AS') i += 2;
       if (i < tokens.length &&
           (tokens[i].kind == SqlTok.ident &&
-                  !_aliasStops.contains(tokens[i].upper) ||
+                  !sqlAliasStops.contains(tokens[i].upper) ||
               tokens[i].kind == SqlTok.placeholder)) {
         i++;
       }

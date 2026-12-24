@@ -34,6 +34,9 @@ class AppIconPresetGrid extends BasePage {
 }
 
 class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   /// 当前生效的预设 key。**不留本地副本**：唯一真值是
   /// [currentAppIconSelection]（rail 与窗口图标读的也是它）。此前这里存了一份
   /// `_currentIcon`，与那个 notifier 各写各的——正是本 PR 要消灭的形状。

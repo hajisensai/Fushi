@@ -7,6 +7,11 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
+    show FushiAppleDarkTier;
+import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
+import 'package:fushi/src/media/video/video_apple_chrome.dart'
+    show VideoGlassHud;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiAppleLinearProgress, FushiCircularProgressIndicator, FushiTooltip;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -23,7 +28,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiIconButtonControl, FushiTextButton;
+    show FushiIconButtonControl, FushiPlainButton, FushiTextButton;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -205,7 +210,7 @@ class _VideoGraphicSubtitleOcrProgressCardState
         children: <Widget>[...previous, ?current],
       ),
       transitionBuilder: (Widget child, Animation<double> animation) =>
-          FadeTransition(
+          FushiChromeFadeTransition(
             opacity: animation,
             child: ScaleTransition(
               alignment: Alignment.topLeft,
@@ -232,59 +237,65 @@ class _VideoGraphicSubtitleOcrProgressCardState
         builder: (BuildContext context) {
           final ThemeData theme = Theme.of(context);
           final ColorScheme scheme = theme.colorScheme;
+          final Widget content = Semantics(
+            button: true,
+            label: '${t.video_subtitle_graphic_ocr_track} · $status',
+            excludeSemantics: true,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: _pillHeight,
+                minWidth: _pillHeight,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    SizedBox.square(
+                      dimension: 20,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: <Widget>[
+                          FushiCircularProgressIndicator(
+                            value: fraction,
+                            strokeWidth: 2,
+                            color: scheme.primary,
+                          ),
+                          Icon(
+                            FushiIcons.ocr,
+                            size: 11,
+                            color: scheme.onSurface,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (fraction != null) ...<Widget>[
+                      const SizedBox(width: 8),
+                      Text(
+                        '${(fraction * 100).floor()}%',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurface,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
           return FushiTooltip(
             message: status,
-            child: InkWell(
-              onTap: () => _setCollapsed(false),
-              child: Semantics(
-                button: true,
-                label: '${t.video_subtitle_graphic_ocr_track} · $status',
-                excludeSemantics: true,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: _pillHeight,
-                    minWidth: _pillHeight,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        SizedBox.square(
-                          dimension: 20,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: <Widget>[
-                              FushiCircularProgressIndicator(
-                                value: fraction,
-                                strokeWidth: 2,
-                                color: scheme.primary,
-                              ),
-                              Icon(
-                                FushiIcons.ocr,
-                                size: 11,
-                                color: scheme.onSurface,
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (fraction != null) ...<Widget>[
-                          const SizedBox(width: 8),
-                          Text(
-                            '${(fraction * 100).floor()}%',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: scheme.onSurface,
-                              fontFeatures: const <FontFeature>[
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+            child: FushiSkinSwitch(
+              material: (_) =>
+                  InkWell(onTap: () => _setCollapsed(false), child: content),
+              apple: (_) => FushiPlainButton(
+                onPressed: () => _setCollapsed(false),
+                borderRadius: BorderRadius.circular(_pillHeight / 2),
+                child: content,
               ),
             ),
           );
@@ -446,17 +457,15 @@ class VideoGraphicSubtitleOcrStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
     final Widget? content = switch (status) {
       GraphicSubtitlePauseOcrStatus.idle => null,
       GraphicSubtitlePauseOcrStatus.recognizing => _pill(
         context,
-        leading: SizedBox.square(
+        leading: (Color foreground, Color accent) => SizedBox.square(
           dimension: 12,
           child: FushiCircularProgressIndicator(
             strokeWidth: 1.6,
-            color: scheme.onInverseSurface,
+            color: foreground,
           ),
         ),
         text: graphicSubtitle
@@ -465,22 +474,16 @@ class VideoGraphicSubtitleOcrStatusPill extends StatelessWidget {
       ),
       GraphicSubtitlePauseOcrStatus.ready => _pill(
         context,
-        leading: Icon(
-          FushiIcons.success,
-          size: 14,
-          color: scheme.inversePrimary,
-        ),
+        leading: (Color foreground, Color accent) =>
+            Icon(FushiIcons.success, size: 14, color: accent),
         text: graphicSubtitle
             ? t.video_subtitle_graphic_ocr_status_ready
             : t.video_subtitle_frame_ocr_status_ready,
       ),
       GraphicSubtitlePauseOcrStatus.empty => _pill(
         context,
-        leading: Icon(
-          FushiIcons.subtitlesOff,
-          size: 14,
-          color: scheme.onInverseSurface,
-        ),
+        leading: (Color foreground, Color accent) =>
+            Icon(FushiIcons.subtitlesOff, size: 14, color: foreground),
         text: t.video_subtitle_graphic_ocr_status_empty,
       ),
     };
@@ -490,7 +493,7 @@ class VideoGraphicSubtitleOcrStatusPill extends StatelessWidget {
         switchInCurve: FushiMotion.enter,
         switchOutCurve: FushiMotion.exit,
         transitionBuilder: (Widget child, Animation<double> animation) =>
-            FadeTransition(
+            FushiChromeFadeTransition(
               opacity: animation,
               child: ScaleTransition(
                 scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
@@ -507,36 +510,65 @@ class VideoGraphicSubtitleOcrStatusPill extends StatelessWidget {
     );
   }
 
+  /// M3E：inverseSurface 半透明胶囊；Apple：播放器统一的玻璃 HUD 胶囊
+  /// （[VideoGlassHud]，深色档白字）。
   Widget _pill(
     BuildContext context, {
-    required Widget leading,
+    required Widget Function(Color foreground, Color accent) leading,
     required String text,
   }) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
+    const ValueKey<String> pillKey = ValueKey<String>(
+      'graphic_subtitle_ocr_status_pill',
+    );
+    const EdgeInsets padding = EdgeInsets.symmetric(
+      horizontal: 10,
+      vertical: 5,
+    );
+    Widget content(BuildContext context, Color foreground, Color accent) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        leading(foreground, accent),
+        const SizedBox(width: 6),
+        Text(
+          text,
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: foreground),
+        ),
+      ],
+    );
     return Semantics(
       liveRegion: true,
       label: text,
-      child: DecoratedBox(
-        key: const ValueKey<String>('graphic_subtitle_ocr_status_pill'),
-        decoration: ShapeDecoration(
-          color: scheme.inverseSurface.withValues(alpha: 0.72),
-          shape: const StadiumBorder(),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              leading,
-              const SizedBox(width: 6),
-              Text(
-                text,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onInverseSurface,
-                ),
+      child: FushiSkinSwitch(
+        material: (BuildContext context) {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return DecoratedBox(
+            key: pillKey,
+            decoration: ShapeDecoration(
+              color: scheme.inverseSurface.withValues(alpha: 0.72),
+              shape: const StadiumBorder(),
+            ),
+            child: Padding(
+              padding: padding,
+              child: content(
+                context,
+                scheme.onInverseSurface,
+                scheme.inversePrimary,
               ),
-            ],
+            ),
+          );
+        },
+        apple: (_) => FushiAppleDarkTier(
+          child: VideoGlassHud(
+            key: pillKey,
+            padding: padding,
+            child: Builder(
+              builder: (BuildContext context) {
+                final Color label = FushiRoleColors.of(context).label;
+                return content(context, label, label);
+              },
+            ),
           ),
         ),
       ),
@@ -560,65 +592,89 @@ class VideoPauseOcrEnableHint extends StatelessWidget {
   /// 本次播放不再提示。
   final VoidCallback onDismiss;
 
+  static const ValueKey<String> _hintKey = ValueKey<String>(
+    'graphic_subtitle_ocr_enable_hint',
+  );
+
+  /// M3E：inverseSurface 半透明胶囊；Apple：播放器统一的玻璃 HUD 胶囊，「开启」取
+  /// 深色档强调色（文字按钮自己的默认色）。
   @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final String text = t.video_subtitle_graphic_ocr_enable_hint;
-    return DecoratedBox(
-      key: const ValueKey<String>('graphic_subtitle_ocr_enable_hint'),
-      decoration: ShapeDecoration(
-        color: scheme.inverseSurface.withValues(alpha: 0.82),
-        shape: const StadiumBorder(),
-      ),
-      child: Padding(
-        padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(FushiIcons.ocr, size: 14, color: scheme.onInverseSurface),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onInverseSurface,
-                  ),
-                ),
-              ),
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      return DecoratedBox(
+        key: _hintKey,
+        decoration: ShapeDecoration(
+          color: scheme.inverseSurface.withValues(alpha: 0.82),
+          shape: const StadiumBorder(),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
+          child: _buildContent(
+            context,
+            foreground: scheme.onInverseSurface,
+            actionStyle: TextButton.styleFrom(
+              foregroundColor: scheme.inversePrimary,
             ),
-            const SizedBox(width: 4),
-            FushiPressScale(
-              child: FushiTextButton(
-                key: const ValueKey<String>(
-                  'graphic_subtitle_ocr_enable_button',
-                ),
-                onPressed: onEnable,
-                style: TextButton.styleFrom(
-                  foregroundColor: scheme.inversePrimary,
-                ),
-                child: Text(t.video_subtitle_graphic_ocr_enable_action),
-              ),
+          ),
+        ),
+      );
+    },
+    apple: (_) => FushiAppleDarkTier(
+      child: VideoGlassHud(
+        key: _hintKey,
+        padding: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
+          child: Builder(
+            builder: (BuildContext context) => _buildContent(
+              context,
+              foreground: FushiRoleColors.of(context).label,
             ),
-            FushiIconButtonControl(
-              key: const ValueKey<String>(
-                'graphic_subtitle_ocr_enable_dismiss',
-              ),
-              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-              icon: Icon(
-                FushiIcons.close,
-                size: 16,
-                color: scheme.onInverseSurface,
-              ),
-              onPressed: onDismiss,
-            ),
-          ],
+          ),
         ),
       ),
+    ),
+  );
+
+  Widget _buildContent(
+    BuildContext context, {
+    required Color foreground,
+    ButtonStyle? actionStyle,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(FushiIcons.ocr, size: 14, color: foreground),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              t.video_subtitle_graphic_ocr_enable_hint,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(color: foreground),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        FushiPressScale(
+          child: FushiTextButton(
+            key: const ValueKey<String>('graphic_subtitle_ocr_enable_button'),
+            onPressed: onEnable,
+            style: actionStyle,
+            child: Text(t.video_subtitle_graphic_ocr_enable_action),
+          ),
+        ),
+        FushiIconButtonControl(
+          key: const ValueKey<String>('graphic_subtitle_ocr_enable_dismiss'),
+          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+          icon: Icon(FushiIcons.close, size: 16, color: foreground),
+          onPressed: onDismiss,
+        ),
+      ],
     );
   }
 }

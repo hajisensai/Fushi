@@ -158,8 +158,7 @@ class WebMineQueueStore {
           )
           ..add(
             VideoLibraryProjection.of(db)
-                .changes()
-                .where((VideoLibrarySnapshot s) => s.uidSetChanged)
+                .changes(differs: videoBookMembershipDiffers)
                 .listen((_) => controller.add(null)),
           );
       },

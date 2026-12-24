@@ -193,9 +193,9 @@ void main() {
     );
     expect(find.text('Novel'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey<String>('kind-pull-down')));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey<String>('kind_1')));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
     expect(selected, 'Audiobook');
     expect(find.text('Audiobook'), findsOneWidget);
   });

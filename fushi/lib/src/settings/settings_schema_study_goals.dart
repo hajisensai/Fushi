@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart'
-    show ProviderContainer, ProviderScope;
+    show AsyncValue, AsyncValueX, ProviderContainer, ProviderScope;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -33,6 +34,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsRow;
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StatCalendar;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
@@ -655,7 +657,10 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
   Future<void> _load() async {
     final FushiDatabase db = _appModel.database;
     final StatWindow window = StatWindow(DateTime.now(), _prefs.statCalendar);
-    final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+    final StatFacts facts = await loadRawStatFacts(
+      db,
+      use: StatRawUse.studyGoals,
+    );
     final Map<String, String> media = await loadStudyGoalMediaLanguages(db);
     final Map<String, int> mined = await loadStudyMinedByDay(db, window);
     _daily = facts.daily;
@@ -694,7 +699,10 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
           goals: input,
           immersion: buildStudyImmersionInput(_daily, window),
           day: window.todayKey,
-          reviewsByDay: _reviewsByDay(context, window),
+          reviewsByDay:
+              goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews)
+              ? _reviewsByDay(context, window)
+              : null,
         ))
           p.goal.id: p,
       };
@@ -725,7 +733,12 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
     if (!container.read(miningDestinationProvider).reviewsInFushi) {
       return null;
     }
-    final SrsHomeStats? stats = container.read(srsHomeStatsProvider).value;
+    final AsyncValue<SrsHomeStats?> loaded = container.read(
+      srsHomeStatsProvider,
+    );
+    // 没有页面在屏上订阅它时，期间写过库的统计到这一读才开始重算：先用上一份，算完再换。
+    if (loaded.isLoading) unawaited(_awaitReviews(container));
+    final SrsHomeStats? stats = loaded.valueOrNull;
     if (stats == null) return null;
     return studyReviewsByDateKey(
       countsByDay: stats.countsByDay,
@@ -733,6 +746,23 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
       doneToday: stats.doneToday,
       window: window,
     );
+  }
+
+  bool _awaitingReviews = false;
+
+  /// 等复习统计这一轮重算完，再让各行重算进度。
+  Future<void> _awaitReviews(ProviderContainer container) async {
+    if (_awaitingReviews) return;
+    _awaitingReviews = true;
+    try {
+      await container.read(srsHomeStatsProvider.future);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('settings.study_goals.reviews', e, stack);
+    } finally {
+      _awaitingReviews = false;
+    }
+    _goalsKey = null;
+    notifyListeners();
   }
 }
 

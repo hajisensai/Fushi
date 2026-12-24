@@ -199,7 +199,7 @@ void main() {
         File(mangaJsonPath).readAsStringSync(),
       );
       expect(written.images, hasLength(3));
-      expect(running.result?.images, hasLength(3));
+      expect(running.result?.pageCount, 3);
       expect(running.isEnded, isTrue);
       expect(session.closed, isTrue, reason: '任务结束由注册表关会话');
       expect(registry.running('book'), isNull);
@@ -274,7 +274,7 @@ void main() {
         'images/p002.jpg',
       ], reason: '页表以书的 manga.json 为准，多出的图不进页表');
       expect(texts(written), <String>['一页', '二页']);
-      expect(texts(running.result!), <String>['一页', '二页']);
+      expect(texts(running.result!.toPayload()), <String>['一页', '二页']);
     });
 
     test('BUG-6329 识别期间书被就地换成新版本：旧图的字不写到同名新图上，并补排一轮', () async {

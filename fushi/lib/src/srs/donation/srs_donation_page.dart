@@ -84,7 +84,7 @@ enum _Busy {
 final _donationCardExclusions = FutureProvider.autoDispose<Set<String>>((
   Ref ref,
 ) async {
-  ref.watch(srsRevisionProvider);
+  ref.watch(srsContentRevisionProvider);
   final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
   if (store == null) return const <String>{};
   return (await store.donationExcludedCardNotes()).keys.toSet();

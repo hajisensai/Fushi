@@ -89,7 +89,7 @@ void main() {
         );
       });
 
-      test('BUG-6393: 歌词页拖选的导出只认选中的行', () {
+      test('BUG-6411: 歌词页拖选的导出只认选中的行', () {
         expect(
           methodBody(audiobookPart, '_buildAudiobookClipPlan({'),
           contains('singleFileCueSpan(lyricsSelection.cues)'),

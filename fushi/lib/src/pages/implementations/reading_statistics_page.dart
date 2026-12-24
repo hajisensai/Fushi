@@ -3,6 +3,10 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
+import 'package:fushi/src/models/app_model.dart' show AppModel;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -87,8 +91,16 @@ class ReadingStatisticsPage extends BasePage {
       _ReadingStatisticsPageState();
 }
 
+/// 统计行走库表重读；这里只有目标的单位来自偏好。
+final AppModelScope _readingStatisticsScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => prefs.readingGoalTextUnit,
+);
+
 class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     with MediaVisibilityDependent<ReadingStatisticsPage> {
+  @override
+  AppModelScope get appModelScope => _readingStatisticsScope;
+
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品不进统计，[MediaVisibility]）。
   @override
   void onMediaVisibilityChanged() => unawaited(_loadFromDatabase());
@@ -96,7 +108,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   bool _loading = true;
   String? _error;
 
-  /// 阅读域（普通书 + 漫画）的日面事实：v92 起只从统一事实面 [loadStatFacts] 取
+  /// 阅读域（普通书 + 漫画）的日面事实：v92 起只从统一事实面 [loadVisibleStatFacts] 取
   /// （legacy `reading_statistics` 日行 + `study_segments` 段），不再直接读表。
   List<StatFact> _bookFacts = <StatFact>[];
 
@@ -286,21 +298,23 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
         _window.todayKey,
         _window.calendar,
       );
-      final Future<StatFacts> factsF = loadStatFacts(
+      final Future<StatFacts> factsF = loadVisibleStatFacts(
         db,
+        visibility: () => mediaVisibility,
         activityLimit: 0,
         includeCounters: true,
         scope: const StatFactsScope.domain(kActivityMediaBook),
       );
-      final Future<StatFacts> goalFactsF = loadStatFacts(
+      final Future<StatFacts> goalFactsF = loadRawStatFacts(
         db,
+        use: StatRawUse.studyGoals,
         activityLimit: 0,
         scope: StatFactsScope.since(goalFactsFrom),
       );
       await Future.wait<StatFacts>(<Future<StatFacts>>[factsF, goalFactsF]);
       // 上锁作品（本次会话未解锁）的行不进任何数字与列表（唯一过滤入口）；学习
       // 目标环不列作品，照旧按全量算。
-      final StatFacts facts = mediaVisibility.visibleStatFacts(await factsF);
+      final StatFacts facts = await factsF;
       _goalMediaLanguages = await loadStudyGoalMediaLanguagesFor(
         db,
         appModelNoUpdate.prefsRepo.studyGoals,
@@ -575,6 +589,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
 
   @override
   Widget build(BuildContext context) {
+    watchAppModelScope();
     final Widget body = buildStatPageBody(
       loading: _loading,
       error: _error,

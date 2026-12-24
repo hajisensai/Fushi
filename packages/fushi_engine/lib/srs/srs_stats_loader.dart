@@ -162,7 +162,6 @@ Future<SrsStatsLoad> _loadSrsStats(
           null &&
       store.instantActiveFor(tree, missing);
   final Map<String, Object?> context = <String, Object?>{
-    'key': fingerprint,
     'now': now,
     'utcOff': dayCtx.utcOffsetMin,
     'rollover': dayCtx.rolloverHour,

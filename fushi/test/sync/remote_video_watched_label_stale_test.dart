@@ -5,7 +5,7 @@
 ///
 /// 修复：卡片断点 = 清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]，
 /// 与开播判定共用 `newestVideoPosition`）；本机断点一变就发信号
-/// （[VideoProgressStore.watch]）让页面重算。这里用真 host
+/// （[VideoProgressStore.changes]）让页面重算。这里用真 host
 /// （`FushiSyncServer` + `LocalLibraryHostService`）、真互联后端与真 sweep。
 library;
 
@@ -510,9 +510,9 @@ void main() {
     await _hostWatches(hostDb, 50000, _t2);
 
     final int Function() events = await _countEvents(
-      VideoProgressStore.of(db).watch(),
+      VideoProgressStore.of(db).changes(),
     );
-    expect(events(), 0, reason: '首次查询只登记基线');
+    expect(events(), 0, reason: '订阅只登记游标');
 
     await db.setPrefTyped<String>('some_unrelated_pref', 'x');
     await _settle();

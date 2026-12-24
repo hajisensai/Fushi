@@ -65,6 +65,18 @@ class SrsHomeDeckDetail {
   /// 有没有按到期日排队、会进 [forecast] 的卡。
   final bool hasDueDateCards;
 
+  /// 详情面板画出来的全部数（按值比较用：没变就不重画）。
+  List<Object?> get figures => <Object?>[
+    newCards,
+    matureCards,
+    forecast,
+    retention,
+    reviewsRecent,
+    desiredRetention,
+    _rwkvFigures(rwkvNow),
+    hasDueDateCards,
+  ];
+
   /// 要不要画 [forecast]（[srsHomeShowsForecast]）。
   bool get showsForecast =>
       srsHomeShowsForecast(hasDueDateCards: hasDueDateCards, rwkv: rwkvNow);
@@ -76,6 +88,10 @@ bool srsHomeShowsForecast({
   required bool hasDueDateCards,
   required SrsRwkvNow? rwkv,
 }) => hasDueDateCards || rwkv == null;
+
+List<Object?>? _rwkvFigures(SrsRwkvNow? r) => r == null
+    ? null
+    : <Object?>[r.total, r.due, r.near, r.dailyAverage, r.ahead, r.recallBins];
 
 /// 首页统计快照。
 class SrsHomeStats {
@@ -142,6 +158,25 @@ class SrsHomeStats {
   /// 要不要画全库的 [forecast]（[srsHomeShowsForecast]）。
   bool get showsForecast =>
       srsHomeShowsForecast(hasDueDateCards: hasDueDateCards, rwkv: rwkvNow);
+
+  /// 今日计划 / 连续天数与热力图画出来的数：只随复习变（按值比较用：每次写入都换一份快照，数没变的卡不重画）。
+  List<Object?> get reviewFigures => <Object?>[
+    doneToday,
+    averageMsPerCard,
+    streak,
+    longestStreak,
+    today,
+    countsByDay,
+  ];
+
+  /// 全库到期预测 / 「RWKV 此刻」画出来的数（同 [reviewFigures] 的用法）。
+  List<Object?> get dueFigures => <Object?>[
+    today,
+    forecast,
+    _rwkvFigures(rwkvNow),
+    hasDueDateCards,
+    desiredRetention,
+  ];
 
   /// 这次装载的统计口径：详情面板按牌组向内核要子集用；测试直接构造时可为 null。
   final SrsStatsLoad? _load;
@@ -250,12 +285,12 @@ SrsHomeStats srsHomeStatsOf(SrsStatsReport r, {SrsStatsLoad? load}) =>
       load: load,
     );
 
-/// 首页统计：随 [srsRevisionProvider] 重读（库变了就跳，见 `SrsStoreChangeFeed`）。
+/// 首页统计：随 [srsStatsRevisionProvider] 重读（复习数据变了就跳，见 `SrsStoreChangeFeed`）。
 ///
 /// 顺带备好日期本地化数据：首页图表的星期 / 日期标签按当前语言格式化。
 final FutureProvider<SrsHomeStats?> srsHomeStatsProvider =
     FutureProvider<SrsHomeStats?>((Ref ref) async {
-      ref.watch(srsRevisionProvider);
+      ref.watch(srsStatsRevisionProvider);
       SrsOpLedger.mark('home_stats');
       final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
       if (store == null) return null;

@@ -134,6 +134,44 @@ void main() {
     expect(after.author, '作者');
   });
 
+  test('EPUB 转漫画：探测与重建不在调用方 isolate 上碰解压树和页图，进度照常回报', () async {
+    writeExtractedImageEpub(bookDir);
+    await seedRow(
+      format: BookFormat.epub,
+      epubPath: 'scan.epub',
+      chapterCount: 2,
+      chaptersJson: '[]',
+    );
+    final EpubBookRow book = await row();
+    final _TouchedFiles touched = _TouchedFiles(bookDir);
+    final List<(int, int)> progress = <(int, int)>[];
+    // IOOverrides 按 zone 生效、不随后台 isolate 过去：这里记到的就是调用方 isolate
+    // 自己打开的书内文件。两千页的书在这里逐页碰一遍就是几百毫秒的停顿。
+    await IOOverrides.runWithIOOverrides(() async {
+      expect(
+        (await BookFormatRebuild.resolveVerdict(
+          row: book,
+          target: BookFormatTarget.manga,
+        )).blocker,
+        isNull,
+      );
+      await BookFormatRebuild.convert(
+        db: db,
+        row: book,
+        target: BookFormatTarget.manga,
+        onProgress: (int done, int total) => progress.add((done, total)),
+      );
+    }, touched);
+    expect(touched.paths, isEmpty);
+    expect(progress, <(int, int)>[(1, 2), (2, 2)]);
+    expect((await row()).format, BookFormat.manga.dbValue);
+    // 书自己的页图仍在原处（转化是拷，不是挪）。
+    expect(
+      Directory(p.join(bookDir, 'OEBPS', 'images')).listSync(),
+      hasLength(2),
+    );
+  });
+
   test('文字 EPUB 被挡住并给出具体原因，磁盘与行都不动', () async {
     writeExtractedImageEpub(bookDir, firstPageBody: '<p>これは本文です。</p>');
     await seedRow(
@@ -144,10 +182,10 @@ void main() {
     );
 
     expect(
-      BookFormatRebuild.resolveVerdict(
+      (await BookFormatRebuild.resolveVerdict(
         row: await row(),
         target: BookFormatTarget.manga,
-      ).blocker,
+      )).blocker,
       BookConvertBlocker.textOnlyBook,
     );
     await expectLater(
@@ -173,10 +211,10 @@ void main() {
       chaptersJson: '[]',
     );
     expect(
-      BookFormatRebuild.resolveVerdict(
+      (await BookFormatRebuild.resolveVerdict(
         row: await row(),
         target: BookFormatTarget.manga,
-      ).blocker,
+      )).blocker,
       BookConvertBlocker.sourceMissing,
     );
   });
@@ -545,10 +583,10 @@ void main() {
       coverPath: 'images/page_000000.png',
     );
     expect(
-      BookFormatRebuild.resolveVerdict(
+      (await BookFormatRebuild.resolveVerdict(
         row: await row(),
         target: BookFormatTarget.book,
-      ).blocker,
+      )).blocker,
       BookConvertBlocker.noOriginalFile,
     );
     await expectLater(
@@ -571,10 +609,10 @@ void main() {
       chaptersJson: '[]',
     );
     expect(
-      BookFormatRebuild.resolveVerdict(
+      (await BookFormatRebuild.resolveVerdict(
         row: await row(),
         target: BookFormatTarget.manga,
-      ).blocker,
+      )).blocker,
       BookConvertBlocker.alreadyTarget,
     );
   });
@@ -589,7 +627,9 @@ void main() {
       chapterCount: 2,
       chaptersJson: '[]',
     );
-    final BookConvertProbe probed = BookFormatRebuild.probeSource(await row());
+    final BookConvertProbe probed = await BookFormatRebuild.probeSource(
+      await row(),
+    );
     expect(
       File(p.join(bookDir, 'scan.epub')).existsSync(),
       isFalse,
@@ -619,6 +659,20 @@ void main() {
       p.join(bookDir, PdfImporter.kPdfFileName),
     );
   });
+}
+
+/// 记下本 isolate 经 `File(...)` 打开的 [root] 之下的路径。
+final class _TouchedFiles extends IOOverrides {
+  _TouchedFiles(this.root);
+
+  final String root;
+  final List<String> paths = <String>[];
+
+  @override
+  File createFile(String path) {
+    if (p.isWithin(root, path)) paths.add(path);
+    return super.createFile(path);
+  }
 }
 
 /// 一张 [width]x[height] 的合法 PNG（页图解码要拿真实宽高）。

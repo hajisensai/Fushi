@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +11,11 @@ import 'package:fushi_engine/media/video/download/video_download_path_mapping.da
 import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/settings_search.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsSwitchRow;
+
 import '../helpers/glass_unwrap.dart';
 
 class _FakeStore implements VideoExternalSettingsStore {
@@ -146,6 +152,16 @@ Future<void> _settleAutosave(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// 启用开关行（[AdaptiveSettingsSwitchRow]）当前的值。
+bool _switchValue(WidgetTester tester, Finder row) => tester
+    .widget<AdaptiveSettingsSwitchRow>(
+      find.ancestor(
+        of: find.descendant(of: row, matching: find.byType(Text)).first,
+        matching: find.byType(AdaptiveSettingsSwitchRow),
+      ),
+    )
+    .value;
+
 void main() {
   testWidgets(
     'service subpages isolate credentials and keep real write targets',
@@ -228,10 +244,7 @@ void main() {
     final Finder toggle = find.byKey(
       const ValueKey<String>('video-subdl-enabled'),
     );
-    expect(
-      tester.widget<SwitchListTile>(glassUnwrap<SwitchListTile>(toggle)).value,
-      isTrue,
-    );
+    expect(_switchValue(tester, toggle), isTrue);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(store.subdlEnabledWrites, <bool>[false]);
@@ -291,7 +304,7 @@ void main() {
     );
     await _show(tester, enabled);
     expect(
-      tester.widget<SwitchListTile>(glassUnwrap<SwitchListTile>(enabled)).value,
+      _switchValue(tester, enabled),
       isTrue,
       reason: '未配置态的开关必须与 OpenSubtitlesConfig 的构造默认一致',
     );
@@ -310,7 +323,7 @@ void main() {
   /// 上，同一个「在线服务」页里下面的元数据刮削行照旧撑满 pane，于是一页之内两种
   /// 输入框宽度。用户 2026-08-25 拍板统一成撑满，右边界改为「pane 宽减两边各
   /// 16px」。
-  testWidgets('BUG-1747：宽窗下输入框/开关/双列行的左右边界一致', (WidgetTester tester) async {
+  testWidgets('BUG-1747：宽窗下输入框 / 开关行的左右边界一致', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1400, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -336,7 +349,20 @@ void main() {
       const ValueKey<String>('video-opensubtitles-insecure-http'),
     );
     await _show(tester, insecure);
-    final Rect switchRect = tester.getRect(insecure);
+    // 开关行铺满分组卡、内边距在行里：比的是行文字与行内容的边。
+    final Rect switchRect = Rect.fromLTRB(
+      tester
+          .getRect(
+            find.descendant(
+              of: insecure,
+              matching: find.text(t.video_external_insecure_http),
+            ),
+          )
+          .left,
+      0,
+      tester.getRect(insecure).right - 16,
+      1,
+    );
 
     expect(
       endpointRect.left,
@@ -351,8 +377,7 @@ void main() {
           '收进同一个内容宽度容器后必须重合',
     );
 
-    // 双列行（用户名/密码）是第三套宽度：Row 全宽 → Expanded 各半 → 再被局部
-    // 480 二次裁。它的整体左右边界同样要落在同一对基线上。
+    // 用户名 / 密码各自一行，边界与其它字段同一对基线（原先是并排两列）。
     final Rect username = tester.getRect(
       _textField(const ValueKey<String>('video-opensubtitles-username')),
     );
@@ -362,12 +387,12 @@ void main() {
     expect(
       username.left,
       moreOrLessEquals(endpointRect.left, epsilon: 1.0),
-      reason: '双列行左边界要与单列框一致',
+      reason: '用户名行左边界要与其它字段一致',
     );
     expect(
       password.right,
       moreOrLessEquals(endpointRect.right, epsilon: 1.0),
-      reason: '双列行右边界要与单列框一致（此前密码框一路铺到 pane 最右）',
+      reason: '密码行右边界要与其它字段一致（此前密码框一路铺到 pane 最右）',
     );
 
     // BUG-1858：唯一的宽度规则是「吃满 pane 宽减两边各 16px」，不再另设上限。
@@ -720,15 +745,24 @@ void main() {
     final BuildContext context = tester.element(content);
     final double baseline = FushiDesignTokens.of(context).spacing.rowHorizontal;
     expect(baseline, greaterThan(0));
+    // 成组的输入行铺到分组卡两边、内边距在行里，所以量的是文字：最靠左的一段落在
+    // 基线上，最靠右的不越过右侧基线。
+    final List<Rect> texts = <Rect>[
+      for (final Element e
+          in find
+              .descendant(of: content, matching: find.byType(Text))
+              .evaluate())
+        tester.getRect(find.byElementPredicate((Element x) => x == e)),
+    ];
+    expect(texts, isNotEmpty);
     expect(
-      tester.getTopLeft(content).dx,
+      texts.map((Rect r) => r.left).reduce(math.min),
       moreOrLessEquals(baseline, epsilon: 0.5),
       reason: '内容左沿必须落在 rowHorizontal 基线上，不得贴到宿主左沿',
     );
-    // 右侧同样留基线：560 上限 + 两侧边距在 800 宽的 pane 里都放得下。
     expect(
-      tester.getSize(content).width,
-      lessThanOrEqualTo(800 - 2 * baseline + 0.5),
+      texts.map((Rect r) => r.right).reduce(math.max),
+      lessThanOrEqualTo(800 - baseline + 0.5),
     );
   });
 
@@ -781,12 +815,7 @@ void main() {
         const ValueKey<String>('video-jimaku-enabled'),
       );
       await _show(tester, jimaku);
-      expect(
-        tester
-            .widget<SwitchListTile>(glassUnwrap<SwitchListTile>(jimaku))
-            .value,
-        isTrue,
-      );
+      expect(_switchValue(tester, jimaku), isTrue);
       // 与 OpenSubtitles 并列同形：两家都在同一节里各有一个启用开关。
       expect(
         find.byKey(const ValueKey<String>('video-opensubtitles-enabled')),

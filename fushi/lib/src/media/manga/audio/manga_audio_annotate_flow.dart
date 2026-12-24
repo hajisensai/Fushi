@@ -89,6 +89,7 @@ String mangaAudioErrorText(String code) => switch (code) {
   'no_ai_provider' => t.manga_audio_error_no_provider,
   'online_unsupported' => t.manga_audio_error_online,
   'no_ocr' => t.manga_audio_error_no_ocr,
+  'manga_pages_updating' => t.manga_audio_pages_updating,
   'not_found' || 'unreadable' => t.manga_audio_error_unreadable,
   _ => aiFailureText(code),
 };

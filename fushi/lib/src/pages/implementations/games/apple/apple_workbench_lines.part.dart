@@ -442,27 +442,12 @@ class _AppleLineRow extends ConsumerStatefulWidget {
   ConsumerState<_AppleLineRow> createState() => _AppleLineRowState();
 }
 
-class _AppleLineRowState extends ConsumerState<_AppleLineRow>
-    with SingleTickerProviderStateMixin {
+class _AppleLineRowState extends ConsumerState<_AppleLineRow> {
   final MenuController _menu = MenuController();
   bool _hovering = false;
   bool _focusWithin = false;
 
-  /// iOS 左滑：0 = 收起，1 = 露出全部滑动动作。
-  late final AnimationController _swipe = AnimationController(
-    vsync: this,
-    duration: FushiMotion.short,
-  );
-
-  static const double _kSwipeActionWidth = 64;
-
   TexthookerLineEntry get _line => widget.row.line;
-
-  @override
-  void dispose() {
-    _swipe.dispose();
-    super.dispose();
-  }
 
   void _openMenu() {
     if (_menu.isOpen) {
@@ -543,11 +528,9 @@ class _AppleLineRowState extends ConsumerState<_AppleLineRow>
     final FushiAppleColors apple = appleColorsOf(context);
     final _LineRowModel row = widget.row;
     final TexthookerLineEntry line = _line;
-    final TextStyle? wordStyle = ref
-        .watch(appProvider)
-        .applyGameTextFont(
-          metrics.titleStyle(context).copyWith(height: 1.6, color: apple.label),
-        );
+    final TextStyle? wordStyle = ref.watch(gameTextFontProvider)(
+      metrics.titleStyle(context).copyWith(height: 1.6, color: apple.label),
+    );
     final String source =
         line.sourceLabel ?? texthookerLineSourceLabel(line.source);
     final List<
@@ -710,12 +693,13 @@ class _AppleLineRowState extends ConsumerState<_AppleLineRow>
       ),
     );
     if (widget.mac) return menu;
-    return _buildSwipe(context, menu, actions, apple);
+    return _buildSwipe(menu, actions, apple);
   }
 
-  /// iOS 左滑露出试听 / 收藏（取行动作清单里的这两项），读屏走自定义动作。
+  /// iOS 左滑露出试听 / 收藏（取行动作清单里的这两项），读屏走自定义动作。只停在
+  /// 露出按钮，不做一滑到底直接执行：两个动作都不是这一行的「主」动作。直接用库的
+  /// [GlassSwipeActions]：公共的 FushiSwipeActionRow 只收一个动作，也关不掉滑到底。
   Widget _buildSwipe(
-    BuildContext context,
     Widget child,
     List<
       ({
@@ -729,93 +713,35 @@ class _AppleLineRowState extends ConsumerState<_AppleLineRow>
     actions,
     FushiAppleColors apple,
   ) {
-    final List<
-      ({
-        String id,
-        IconData icon,
-        String label,
-        VoidCallback onTap,
-        Color? color,
-      })
-    >
-    swipe = actions
+    final swipe = actions
         .where(
           (action) =>
               action.id.startsWith('game-line-preview-') ||
               action.id.startsWith('game-line-favorite-'),
         )
         .toList(growable: false);
-    final double reveal = swipe.length * _kSwipeActionWidth;
-    void settle(bool open) {
-      final Duration duration = fushiMotionDuration(context, FushiMotion.short);
-      unawaited(
-        _swipe.animateTo(
-          open ? 1 : 0,
-          duration: duration,
-          curve: FushiMotion.release,
-        ),
-      );
-    }
-
     return Semantics(
       customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
         for (final action in swipe)
           CustomSemanticsAction(label: action.label): action.onTap,
       },
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragUpdate: (DragUpdateDetails details) {
-          if (reveal <= 0) return;
-          _swipe.value = (_swipe.value - details.primaryDelta! / reveal).clamp(
-            0.0,
-            1.0,
-          );
-        },
-        onHorizontalDragEnd: (DragEndDetails details) =>
-            settle(_swipe.value > 0.4),
-        child: Stack(
-          children: <Widget>[
-            Positioned.fill(
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    for (final action in swipe)
-                      SizedBox(
-                        width: _kSwipeActionWidth,
-                        child: FushiAppleRow(
-                          background:
-                              action.id.startsWith('game-line-favorite-')
-                              ? apple.warning
-                              : apple.accent,
-                          onTap: () {
-                            action.onTap();
-                            settle(false);
-                          },
-                          child: Center(
-                            child: FushiIcon(
-                              action.icon,
-                              color: apple.onAccent,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+      child: GlassSwipeActions(
+        allowsFullSwipe: false,
+        buttonDiameter: 44,
+        // 库的第一项贴着行尾边缘：倒序排，读起来仍是试听、收藏。
+        trailingActions: <GlassSwipeAction>[
+          for (final action in swipe.reversed)
+            GlassSwipeAction(
+              icon: FushiIcon(action.icon),
+              semanticLabel: action.label,
+              backgroundColor: action.id.startsWith('game-line-favorite-')
+                  ? apple.warning
+                  : apple.accent,
+              foregroundColor: apple.onAccent,
+              onTap: action.onTap,
             ),
-            AnimatedBuilder(
-              animation: _swipe,
-              builder: (BuildContext context, Widget? child) =>
-                  Transform.translate(
-                    offset: Offset(-reveal * _swipe.value, 0),
-                    child: child,
-                  ),
-              child: ColoredBox(color: apple.groupedBackground, child: child),
-            ),
-          ],
-        ),
+        ],
+        child: child,
       ),
     );
   }

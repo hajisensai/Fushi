@@ -20,11 +20,14 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiPopupMenuItem;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart'
@@ -130,6 +133,8 @@ class _HomeProfileChipState extends State<HomeProfileChip>
       final List<ProfileRow> profiles = await listedComboProfiles(db);
       final int activeId = await db.resolveActiveProfileId();
       if (!mounted || generation != _generation) return;
+      // 通知是「有偏好写入」，多半不是切配置：读回来没变就不重建。
+      if (activeId == _activeId && listEquals(profiles, _profiles)) return;
       setState(() {
         _profiles = profiles;
         _activeId = activeId;
@@ -240,27 +245,13 @@ class _HomeProfileChipState extends State<HomeProfileChip>
           child: Text(t.home_profile_menu_header, style: caption),
         ),
         for (final ProfileRow profile in _profiles)
-          PopupMenuItem<int>(
+          // 当前项的对勾由菜单按 selected 画（两套设计系统各自的位置），这里不再
+          // 自己放图标——Apple 菜单会在行首再补一个，出现两个对勾。
+          FushiPopupMenuItem<int>(
             key: ValueKey<String>('home-profile-menu-${profile.id}'),
             value: profile.id,
-            child: Row(
-              children: <Widget>[
-                SizedBox(
-                  width: 24,
-                  child: profile.id == activeId
-                      ? const FushiIcon(FushiIcons.check, size: 20)
-                      : null,
-                ),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    profile.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
+            label: profile.name,
+            selected: profile.id == activeId,
           ),
         const PopupMenuDivider(),
         PopupMenuItem<int>(

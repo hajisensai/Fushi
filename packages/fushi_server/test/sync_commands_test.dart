@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
@@ -41,8 +42,10 @@ class _MemoryRemote implements AggregateRemote {
       : AggregateRemoteSnapshot(encodeAggregateWireJson(snapshot));
 
   @override
-  Future<void> push(Uint8List body) async =>
-      pushed.add(decodeAggregateWireJson(body)!);
+  Future<AggregatePushReceipt?> push(Uint8List body) async {
+    pushed.add(decodeAggregateWireJson(body)!);
+    return null;
+  }
 
   @override
   void close() => closed = true;
@@ -156,7 +159,7 @@ void main() {
       expect((r['pulled']! as Map<String, Object?>)['studySegments'], 2);
     });
 
-    test('--push：合并结果推回 host（含本机段）', () async {
+    test('--push：host 缺的本机段推回去', () async {
       expect(
         await sync(
           <String>['pull', 'http://127.0.0.1:38765', '--allow-http', '--push'],
@@ -172,7 +175,8 @@ void main() {
       );
       expect(
         pushed.studySegments.map((StudySegmentRecord s) => s.uid).toSet(),
-        <String>{'local1', 'h1', 'h2'},
+        <String>{'local1'},
+        reason: '上行只带 host 缺的行',
       );
     });
 

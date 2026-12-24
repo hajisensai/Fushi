@@ -80,7 +80,7 @@ class SettingsSchemaSection extends StatelessWidget {
         section.footer != null &&
         (section.title?.isNotEmpty ?? false);
     final bool attachFooter =
-        hasFooter && !description && FushiAppleMetrics.of(context).form;
+        hasFooter && !description && settingsAppleRowInset(context) != null;
     final List<Widget> rows = <Widget>[
       if (description)
         Padding(

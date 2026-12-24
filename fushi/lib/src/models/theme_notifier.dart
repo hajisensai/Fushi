@@ -10,6 +10,7 @@ import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
@@ -1451,16 +1452,12 @@ class ThemeNotifier extends ChangeNotifier {
         await _set(kPageBackdropModuleImagesPrefKey, modules);
       }
       final Map<String, String> all = await _db.getAllPrefs();
-      for (final MapEntry<String, String> pref in all.entries) {
-        final String? healed = _healParkedPageBackdropImagePref(
-          pref.key,
-          pref.value,
-          names,
-        );
-        if (healed != null) {
-          await _db.setPref(pref.key, PrefCodec.encode(healed));
-        }
-      }
+      await _db.setPrefs(<String, String>{
+        for (final MapEntry<String, String> pref in all.entries)
+          if (_healParkedPageBackdropImagePref(pref.key, pref.value, names)
+              case final String healed)
+            pref.key: PrefCodec.encode(healed),
+      });
     }
     if (_pageBackdropDisposed) return;
     _publishPageBackdrop();
@@ -1771,6 +1768,7 @@ class ThemeNotifier extends ChangeNotifier {
       // 目录还没建过：没有可收的文件。
       return;
     }
+    if (orphans.isNotEmpty) await _db.flushCommitsToDisk();
     for (final File file in orphans) {
       _pageBackdropImagePresence.remove(file.path);
       try {
@@ -2324,6 +2322,24 @@ class ThemeNotifier extends ChangeNotifier {
     return legacyPresetReplacement(key) ?? key;
   }
 
+  /// 「跟随系统取色」时系统给的强调色原值，Apple 设计系统直接用它（用户 2026-12-22
+  /// 「跟随系统色要真正跟随」），不经 M3 调色板改色。系统不给强调色时（iOS 没有全局
+  /// 强调色）取 iOS 默认的系统蓝。选了别的主题、按图标 / 背景图取色、或系统给的是整套
+  /// 调色板（Android 壁纸取色）时为 null，强调色从 [ColorScheme] 派生。
+  Color? get exactSystemAccent {
+    if (appThemeKey != 'system-theme' ||
+        _systemPalette != null ||
+        _overrideAccentSeed != null) {
+      return null;
+    }
+    return _systemAccentColor ?? kAppleSystemBlue;
+  }
+
+  /// 主题色卡里「跟随系统取色」那张的颜色：与实际生效的一致。
+  Color get systemThemeSwatchColor =>
+      systemPrimaryColor ??
+      designSystemPreference.systemAccentFallback(kFushiDefaultSeed);
+
   /// 「纯黑深色背景」：深色下页面底为真黑（OLED）。与预设 / 明暗正交的独立开关；
   /// 从没写过时，存量选了旧「纯黑」预设的用户默认开（保持原观感，不改写偏好）。
   bool get pureBlackDark => _prefOf<bool>(
@@ -2595,7 +2611,7 @@ class ThemeNotifier extends ChangeNotifier {
   String get brightnessMode {
     final String mode = _prefOf<String>('brightness_mode', '');
     if (mode.isNotEmpty) return mode;
-    final key = appThemeKey;
+    final String key = appThemeKey;
     if (key == 'system-theme') return 'system';
     if (isCustomThemeKey(key)) return customThemeDark ? 'dark' : 'light';
     // 只读兜底：老用户选旧预设时当年会顺带写 brightness_mode；万一没写过，按旧
@@ -2962,8 +2978,7 @@ class ThemeNotifier extends ChangeNotifier {
         textTheme: _textThemeBuilder(),
         eink: einkMode,
         shell: shellTheme,
-        // 默认主题（系统取色）在玻璃设计系统下是单色：白底黑字 / 黑底白字。
-        monochromeAccent: appThemeKey == 'system-theme',
+        appleAccent: exactSystemAccent,
       );
 
   // ── Custom theme prefs ─────────────────────────────────────────────

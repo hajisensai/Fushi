@@ -114,27 +114,32 @@
 //! （链接按 `historyFrom/` 键、不看值，与协议 3 的 `Links` 同口径）。所以重算的单位是连通分量：一批碰到的笔记的卡、碰到
 //! 的卡，扩成它们的连通分量，再按「有同一 Anki 复习时刻日志」扩到不动点（统计去重要看全，与协议 3 同）。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::thread::ScopedJoinHandle;
 
 use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
-use super::class::builtin_template_members;
+use super::alias::key_ids_by;
+use super::class::{IdText, builtin_template_members, json_ids_by};
 use super::derive::{Index, R_LIVE, Ref, Reg, Settled, body_of};
 use super::schema::sql;
+use super::truth::LogRead;
 use crate::anki_import_rules::derived_log_hlc;
 use crate::gen4::heritage::SlotBody;
 use crate::gen4::name::{read_edit_key, write_edit_key};
 use crate::gen4::op::{Body4, Log4};
 use crate::gen4::stamp::StampHlc;
+use crate::gen4_ids::alias::strict_id;
 use crate::gen4_ids::rules;
 use crate::history::{self, StoredLog};
 use crate::registers::{self, StoredEdit};
 use crate::store::caches::{
-    self, AnkiStatKey, CacheConfig, CacheSignature, Material, NoteInfo, TypeInfo, add_descendants,
-    anki_duplicate_log_ids, card_row, note_row, sorted_ids, stat_groups,
+    self, AnkiStatKey, CARD_FLAG_KEYS, CacheConfig, CacheSignature, CardFlags, Material, NoteInfo,
+    TypeInfo, add_descendants, anki_duplicate_log_ids, card_row, note_row, sorted_ids, stat_groups,
 };
 use crate::store::projections::LogsByCard;
 use crate::store::schema::anki_numeric_id;
@@ -626,6 +631,9 @@ pub(crate) const LOG_REP_SQL: &str = "SELECT k, at, card FROM log_ix WHERE col =
 pub(crate) struct Dirt {
     /// (实体种类, 实体)：内容操作、寄存器状态、标签、日志碰过的。
     pub(super) entities: BTreeSet<(i64, Ref)>,
+    /// 只写了标志键（[CARD_FLAG_KEYS]）的卡：排程、统计、归属组都不变，只重算卡行里那几列
+    /// （[Index::refresh_card_flags]），不重放日志。同一张卡也在 [Dirt::entities] 里时按那边整张重算。
+    card_flags: BTreeSet<Ref>,
     /// 身份记录进出过的 ID（种类到用时再查）。
     pub(super) ids: BTreeSet<Ref>,
     /// 本批改过的定义键和所属类型，包括已从索引移除的（BUG-6153）。
@@ -639,9 +647,9 @@ impl Dirt {
         self.entities.insert((ekind, ent.clone()));
     }
 
-    /// 一个寄存器（写入落库、状态重判变了）要不要让缓存层重看它的实体：笔记类型只看影响缓存行的键（协议 3
-    /// `note_type_key_affects_caches` 同一条规则：名字、CSS、字段说明只在渲染 / 编辑时读，不进笔记 / 卡行），别的
-    /// 种类一律要。笔记类型脏了就要把这一类的全部笔记重算（[Index::refresh_caches]），所以这几个键不能记脏（H5 读放大）。
+    /// 一个寄存器（写入落库、状态重判变了）要让缓存层重看什么：笔记类型只看影响缓存行的键（协议 3
+    /// `note_type_key_affects_caches` 同一条规则：名字、CSS、字段说明只在渲染 / 编辑时读，不进笔记 / 卡行）；卡的标志键
+    /// 只重算标志列（[Dirt::card_flags]）；别的一律重看整个实体。笔记类型脏了就要把这一类的全部笔记重算（[Index::refresh_caches]），所以这几个键不能记脏（H5 读放大）。
     pub(super) fn register(&mut self, r: &Reg) -> Result<(), String> {
         if r.ekind == EntKind::NoteType as i64 {
             let key = read_edit_key(&mut Reader::new(&r.key))
@@ -650,6 +658,14 @@ impl Dirt {
                 self.definitions.insert((r.ent.clone(), r.key.clone()));
             }
             if !note_type_key_affects_caches(&key) {
+                return Ok(());
+            }
+        }
+        if r.ekind == EntKind::Card as i64 {
+            let key = read_edit_key(&mut Reader::new(&r.key))
+                .map_err(|e| format!("gen4 cache: register key: {e}"))?;
+            if CARD_FLAG_KEYS.contains(&key.as_str()) {
+                self.card_flags.insert(r.ent.clone());
                 return Ok(());
             }
         }
@@ -664,11 +680,12 @@ impl Dirt {
         Ok(())
     }
 
-    /// 收尾时一批碰过的实体（`Index::touched`，扣住 / 清除按它重看）：笔记类型不从这里记脏——它被碰过只因为写入
-    /// （由 [Dirt::register] 按键判）、清除（`derive.rs` 落 `Purge` 时直接记）或重判（同 [Dirt::register]），各自已记。
+    /// 收尾时一批碰过的实体（`Index::touched`，扣住 / 清除按它重看）：笔记类型与卡不从这里记脏——它们被碰过只因为写入
+    /// （由 [Dirt::register] 按键判）、日志与清除（`derive.rs` 落 `Log` / `Purge` 时直接记）或重判（同
+    /// [Dirt::register]），各自已记；从这里再记一遍就分不出「只写了标志键」。
     pub(super) fn touched(&mut self, ents: &BTreeSet<(i64, Ref)>) {
         for (ekind, ent) in ents {
-            if *ekind != EntKind::NoteType as i64 {
+            if *ekind != EntKind::NoteType as i64 && *ekind != EntKind::Card as i64 {
                 self.entity(*ekind, ent);
             }
         }
@@ -719,6 +736,140 @@ impl LogIn {
     }
 }
 
+/// 一条日志操作解出来的内容与它的来历（投影行的输入）。
+pub(super) struct LogSrc {
+    pub(super) log: Log4,
+    pub(super) wall: i64,
+    pub(super) logical: u32,
+    pub(super) device: Id,
+    /// 重建时抄来的来历（已从 `log` 的 `extra` 里拿掉、放回字段）；别的集合里全空。
+    pub(super) source: LogSource,
+}
+
+/// 一条日志的投影行：拼好了的，或只差纯计算的（[Index::log_job]）。
+enum LogJob {
+    Done(LogIn),
+    Raw {
+        k: i64,
+        src: Arc<LogSrc>,
+        /// 这条日志里的 ID → 规范 ID。
+        ids: Vec<([u8; 16], Ref)>,
+    },
+}
+
+impl LogJob {
+    fn finish(self) -> Result<LogIn, String> {
+        match self {
+            LogJob::Done(l) => Ok(l),
+            LogJob::Raw { k, src, ids } => {
+                // 嵌着的 ID 都是规范 ID（没有带盐存量的库全是这样）：投影行归一前后是同一份，不逐键重拼。
+                if ids.iter().all(|(b, c)| *c == Ref::Uuid(*b)) {
+                    return Ok(log_line(k, &src, log_wire(&src), None));
+                }
+                let text = |s: &str| -> Result<String, String> {
+                    let Some(id) = strict_id(s) else {
+                        return Ok(s.to_owned());
+                    };
+                    ids.iter()
+                        .find(|(b, _)| *b == id.0)
+                        .map(|(_, c)| c.text())
+                        .ok_or_else(|| format!("gen4 cache: log row {k} embeds an unresolved id"))
+                };
+                log_in(k, &src, &text, &|s| key_ids_by(s, &text))
+            }
+        }
+    }
+}
+
+/// 一段 JSON 文本里可能嵌着 UUID 形的 ID（宁多不漏：带转义的一律算可能）。
+fn may_embed_id(json: &str) -> bool {
+    let b = json.as_bytes();
+    b.contains(&b'\\')
+        || b.windows(24)
+            .any(|w| w[8] == b'-' && w[13] == b'-' && w[18] == b'-' && w[23] == b'-')
+}
+
+/// 一条日志的投影行（协议 3 `log_row` 同一份拼法）；[text] / [key] 归一嵌着的 ID 与修改键。
+fn log_in(k: i64, src: &LogSrc, text: IdText<'_>, key: IdText<'_>) -> Result<LogIn, String> {
+    #[cfg(test)]
+    super::derive::cost::bump(&super::derive::cost::LOG_ROWS);
+    let row = log_wire(src);
+    // 日志 ID、卡、笔记、`revokes` 归一（文件头「别名」第 3 条）：重放与统计读的是规范 ID。
+    let canonical_row = json_ids_by(&row, text, key)?;
+    let original_id = &row["id"];
+    let order_id = original_id
+        .as_str()
+        .filter(|_| original_id != &canonical_row["id"])
+        .map(str::to_owned);
+    Ok(log_line(k, src, canonical_row, order_id))
+}
+
+/// 一条日志的投影行，ID 还是原值。投影行里的 profile 只是协议 3 的分区列，读侧不用；集合内取常量。
+fn log_wire(src: &LogSrc) -> Value {
+    log_json("", &log_body(src.log.clone(), src.wall), || {
+        format!("{}:{}:{}", src.wall, src.logical, src.device.text())
+    })
+}
+
+/// 归一好的投影行 [row] 连同这条日志的其余列。
+fn log_line(k: i64, src: &LogSrc, row: Value, order_id: Option<String>) -> LogIn {
+    let l = &src.log;
+    LogIn {
+        json: canonical(&row),
+        server_time: l.server_time,
+        intent: l.intent.clone(),
+        k,
+        note: l.note.as_ref().map(Ref::of),
+        seed_card: match &src.source.card {
+            Some(c) => c.clone(),
+            None => Ref::of(&l.card).text(),
+        },
+        order_id: order_id.or_else(|| src.source.id.clone()),
+        source_hlc: src.source.hlc.clone(),
+    }
+}
+
+/// 一张卡（规范 ID）进血统计算的输入。
+struct CardIn {
+    card: String,
+    lines: Vec<(String, Option<i64>)>,
+    logs: Vec<LogJob>,
+}
+
+/// 有行的卡：这一批笔记算好的，或（增量时）已有行、笔记没动的——那些列沿用行里的（协议 3 `flush_cards` 同）。
+struct Target {
+    card: Ref,
+    note: Ref,
+    template: Ref,
+    ord: i64,
+    hidden: bool,
+    created: i64,
+    freq: Option<i64>,
+    note_deck: Option<String>,
+}
+
+/// 若干个完整的连通分量：读好了、只差纯计算的（[CacheJob::compute]），可以放到别的线程上算。
+#[derive(Default)]
+struct CacheJob {
+    batch: Vec<Ref>,
+    cards: Vec<CardIn>,
+    targets: Vec<Target>,
+}
+
+/// [CacheJob] 算出来的：要写的卡行与统计行。
+struct CacheOut {
+    batch: Vec<Ref>,
+    /// 卡行的来历、原料、最后一条 RWKV 保留评分。
+    cards: Vec<(Target, Material, Option<(i64, i64, i64)>)>,
+    visible: HashSet<String>,
+    note_of: HashMap<String, String>,
+    /// 归属卡 → 它名下的统计行。
+    stats: Vec<(String, Vec<history::StatRow>)>,
+}
+
+/// 交给一个线程算的一份至少这么多张卡（[Index::cache_comps]）：再小，起线程的开销就不划算了。
+const CARDS_PER_JOB: usize = 64;
+
 /// 统计去重要跨批看的东西（全量重建时一批一个或几个连通分量）。
 #[derive(Default)]
 struct StatAcc {
@@ -729,8 +880,18 @@ struct StatAcc {
     at_of: HashMap<String, i64>,
 }
 
-/// 一批卡（若干个完整的连通分量）。
-const BATCH: usize = 512;
+/// 算着、等着写的至多这么多份（[Index::cache_comps]）。
+const JOBS: usize = 8;
+
+/// 一趟要写的卡不少于这么多才停触发器（[Index::cache_pass_with]）：停、装回临时触发器有固定开销，作答一张卡不值得。
+const QUIET_CARDS: usize = 256;
+
+/// 停着触发器写下的缓存行里该记给常驻读侧状态的：卡行、统计行的发生时刻。
+#[derive(Default)]
+struct Wrote {
+    cards: Vec<Ref>,
+    at: BTreeSet<i64>,
+}
 
 /// 别名表一次收尾里变了的 ID（连同它们前后的规范 ID）超过这么多就整层重建，不逐个找引用它们的行（[Index::moved_rows]
 /// 每个 ID 扫一遍三张表；盐集合变了这类情形整张别名表都会动）。
@@ -752,6 +913,29 @@ struct Links {
     pred: HashMap<Ref, Vec<Ref>>,
 }
 
+/// [Index::link_closure] 沿哪一边走。
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Succ,
+    Pred,
+    Both,
+}
+
+/// 各卡活着的修改行 → `registers::card_lineage_flags` 的输入。
+fn stored_edits<'a>(
+    lines: impl IntoIterator<Item = (&'a String, &'a Vec<(String, Option<i64>)>)>,
+) -> Vec<(String, Vec<StoredEdit<'a>>)> {
+    lines
+        .into_iter()
+        .map(|(c, ls)| {
+            (
+                c.clone(),
+                ls.iter().map(|(j, s)| (j.as_str(), *s, None)).collect(),
+            )
+        })
+        .collect()
+}
+
 fn key_bytes(key: &str) -> Vec<u8> {
     let mut w = Writer::new();
     write_edit_key(&mut w, key);
@@ -759,7 +943,7 @@ fn key_bytes(key: &str) -> Vec<u8> {
 }
 
 /// 修改键里 `historyFrom/` 后面的卡 ID。
-fn history_from(key: &[u8]) -> Result<Option<String>, String> {
+pub(super) fn history_from(key: &[u8]) -> Result<Option<String>, String> {
     let k = read_edit_key(&mut Reader::new(key)).map_err(|e| format!("gen4 cache: {e}"))?;
     Ok(k.strip_prefix("historyFrom/").map(str::to_owned))
 }
@@ -891,16 +1075,22 @@ impl LogIn {
     }
 }
 
-/// [op_wall]：载着这条日志的操作 HLC 的物理时刻（外来日志派生排序键的上界，[derived_log_hlc]）。
-fn log_body(l: Log4, op_wall: i64) -> LogBody {
+/// 一条日志的排序 HLC（文本）；None = 用载着它的那条操作自己的 HLC（[op_wall] 是它的物理时刻，外来日志派生排序键的
+/// 上界，[derived_log_hlc]）。拼投影行（[log_body]）与训练集直读（`training_logs.rs`）共用这一份。
+pub(super) fn log_order_hlc(l: &Log4, op_wall: i64) -> Option<String> {
     // 承袭的日志带作者给的旧 HLC；原生日志没有，排序键回落到操作自己的 HLC（[Index::log_at]）——Anki 来源与回导的外来
     // 原生日志除外：它们的 HLC 由来源数据派生（铁律 C，`crate::anki_import_rules` [derived_log_hlc]）。协议 3 的卡片历史
     // 规则（`crate::history`）靠它把同一条 revlog 落在血统里几张卡上的副本归成一个事件、把更早的 Anki / 外来复习排在
     // 更晚的原生复习之前。
-    let legacy_hlc = match l.hlc {
+    match &l.hlc {
         Some(h) => Some(h.text()),
         None => derived_log_hlc(&l.origin, &l.kind, l.anki_id, l.at, &l.extra, op_wall),
-    };
+    }
+}
+
+/// [op_wall] 见 [log_order_hlc]。
+fn log_body(l: Log4, op_wall: i64) -> LogBody {
+    let legacy_hlc = log_order_hlc(&l, op_wall);
     LogBody {
         id: l.id,
         card: l.card,
@@ -1123,10 +1313,22 @@ impl<'t, 'c> Index<'t, 'c> {
         if self.aliases_stale() {
             return Ok(());
         }
+        // 别名表已经收尾、缓存层只读它：这一趟里查过的记着（标脏的卡 / 寄存器里反复是同几个 ID）。
+        let asks = self.dirt.entities.len() + self.dirt.ids.len();
+        self.pass_memo = Some(RefCell::new(self.alias_memo(asks)?));
+        let done = self.refresh_caches_with(out);
+        self.pass_memo = None;
+        self.fresh_logs.clear();
+        self.rows_gone = false;
+        done
+    }
+
+    fn refresh_caches_with(&mut self, out: &mut Settled) -> Result<(), String> {
         let dirt = std::mem::take(&mut self.dirt);
         let moves = std::mem::take(&mut self.alias_moves);
         let writers_moved = std::mem::take(&mut self.writers_moved);
         let Some(cfg) = self.cache_config()? else {
+            self.log_memo.borrow_mut().clear();
             return Ok(());
         };
         if writers_moved || moves.len() > MOVES_IN_PLACE {
@@ -1285,8 +1487,17 @@ impl<'t, 'c> Index<'t, 'c> {
             self.refresh_note_keys(&cfg, &key_types, &notes, out)?;
         }
         // 只当笔记类型看的 ID：不是笔记就从笔记集合里拿掉（没有定义、也没有缓存行的会在笔记那一步自然跳过）。
+        let mut flagged: BTreeSet<Ref> = BTreeSet::new();
+        for c in &dirt.card_flags {
+            flagged.insert(self.canon(c)?);
+        }
         if !(notes.is_empty() && cards.is_empty()) {
-            self.cache_pass(&cfg, notes, cards, false, out)?;
+            for c in self.cache_pass(&cfg, notes, cards, false, out)? {
+                flagged.remove(&c);
+            }
+        }
+        if !flagged.is_empty() {
+            self.in_read_pass(|ix| ix.refresh_card_flags(&cfg, &flagged, out))?;
         }
         self.cache_touched.extend(raw);
         self.cache_log_flush(false)
@@ -1512,6 +1723,14 @@ impl<'t, 'c> Index<'t, 'c> {
     /// 份（类里每个原值日志 ID 落在任何卡上的每一条）里操作号最小的那条（`log_ix.win` 的规则搬到类上，设计 §5.3
     /// `logs_of_class`）；代表落在这张卡的类里，这条日志才算这张卡的。规范日志 ID 只有一个成员时就是 `win = 1` 那条。
     pub(super) fn card_logs(&self, card: &Ref) -> Result<Vec<LogIn>, String> {
+        self.card_log_keys(card)?
+            .into_iter()
+            .map(|k| self.log_at(k))
+            .collect()
+    }
+
+    /// [Index::card_logs] 那些日志的操作主键，同一个顺序。
+    pub(super) fn card_log_keys(&self, card: &Ref) -> Result<Vec<i64>, String> {
         let mut reps: BTreeMap<Ref, (i64, i64)> = BTreeMap::new();
         let class = self.class_of(card)?;
         for m in &class {
@@ -1543,7 +1762,7 @@ impl<'t, 'c> Index<'t, 'c> {
         }
         let mut order: Vec<(i64, i64)> = reps.into_values().collect();
         order.sort_unstable();
-        order.into_iter().map(|(_, k)| self.log_at(k)).collect()
+        Ok(order.into_iter().map(|(_, k)| k).collect())
     }
 
     /// 规范日志 ID [canon] 的代表：全部份里操作号最小的；它落在 [cards] 里才返回 (发生时刻, 操作主键)。
@@ -1590,6 +1809,49 @@ impl<'t, 'c> Index<'t, 'c> {
 
     /// 一条日志操作的投影行（协议 3 `log_row` 同一份拼法）。
     pub(super) fn log_at(&self, k: i64) -> Result<LogIn, String> {
+        let src = self.log_src(k)?;
+        log_in(k, &src, &|s| self.canonical_text(s), &|s| {
+            self.canonical_key(s)
+        })
+    }
+
+    /// 解出来的一条日志 → [LogSrc]：重建出来的集合（[Index::rebuilt]）里先把抄来的来历还原到字段上（[LogSource::take]）。
+    /// 造 [LogSrc] 只走这里：投影行与训练集直读（`training_logs.rs`）看到的是同一份。
+    pub(super) fn log_src_of(
+        &self,
+        mut log: Log4,
+        wall: i64,
+        logical: u32,
+        device: Id,
+    ) -> Result<LogSrc, String> {
+        let source = if self.rebuilt()? {
+            LogSource::take(&mut log, wall)
+        } else {
+            LogSource::default()
+        };
+        Ok(LogSrc {
+            log,
+            wall,
+            logical,
+            device,
+            source,
+        })
+    }
+
+    /// 日志操作 [k] 解出来的内容。这一趟里解过的（[Index::log_memo]）不再读回来解一遍。
+    pub(super) fn log_src(&self, k: i64) -> Result<Arc<LogSrc>, String> {
+        if let Some(s) = self.log_memo.borrow().get(&k) {
+            return Ok(Arc::clone(s));
+        }
+        if let Some(LogRead {
+            log,
+            wall,
+            logical,
+            device,
+        }) = self.t.log_read(k)?
+        {
+            return Ok(Arc::new(self.log_src_of(log, wall, logical, device)?));
+        }
         let e = self
             .t
             .entry_by_key(k)?
@@ -1602,40 +1864,47 @@ impl<'t, 'c> Index<'t, 'c> {
             }
             _ => return Err(format!("gen4 cache: log row {k} is not an op")),
         };
-        let Some(Body4::Log(mut l)) = body_of(&e) else {
+        let Some(Body4::Log(log)) = body_of(&e) else {
             return Err(format!("gen4 cache: log row {k} is not a log"));
         };
-        let source = if self.rebuilt()? {
-            LogSource::take(&mut l, wall)
-        } else {
-            LogSource::default()
-        };
-        let (server_time, intent) = (l.server_time, l.intent.clone());
-        let note = l.note.as_ref().map(Ref::of);
-        let seed_card = source.card.unwrap_or_else(|| Ref::of(&l.card).text());
-        let device = e.id.device;
-        // 投影行里的 profile 只是协议 3 的分区列，读侧不用；集合内取常量。
-        let row = log_json("", &log_body(l, wall), || {
-            format!("{wall}:{logical}:{}", device.text())
-        });
-        // 日志 ID、卡、笔记、`revokes` 归一（文件头「别名」第 3 条）：重放与统计读的是规范 ID。
-        let canonical_row = self.canonical_json(&row)?;
-        let original_id = &row["id"];
-        let order_id = original_id
-            .as_str()
-            .filter(|_| original_id != &canonical_row["id"])
-            .map(str::to_owned)
-            .or(source.id);
-        Ok(LogIn {
-            json: canonical(&canonical_row),
-            server_time,
-            intent,
-            k,
-            note,
-            seed_card,
-            order_id,
-            source_hlc: source.hlc,
-        })
+        Ok(Arc::new(self.log_src_of(
+            log,
+            wall,
+            logical,
+            e.id.device,
+        )?))
+    }
+
+    /// 日志 [k] 拼投影行要的全部输入，归一要查的别名先查好：之后的拼行、重放不碰库（[lineage_of]）。`extra` / `res` 里可能
+    /// 嵌着别的 ID 的少数几条当场拼好。[canon]：同一张卡的日志共用的归一结果。
+    fn log_job(&self, k: i64, canon: &mut HashMap<[u8; 16], Ref>) -> Result<LogJob, String> {
+        let src = self.log_src(k)?;
+        let l = &src.log;
+        if may_embed_id(&l.extra) || l.res.as_deref().is_some_and(may_embed_id) {
+            return Ok(LogJob::Done(self.log_at(k)?));
+        }
+        let mut ids: Vec<([u8; 16], Ref)> = Vec::with_capacity(4);
+        for key in [
+            Some(&l.id),
+            Some(&l.card),
+            l.note.as_ref(),
+            l.revokes.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let Ref::Uuid(b) = Ref::of(key) else { continue };
+            let to = match canon.get(&b) {
+                Some(c) => c.clone(),
+                None => {
+                    let c = self.canonical_embedded(&Id(b))?;
+                    canon.insert(b, c.clone());
+                    c
+                }
+            };
+            ids.push((b, to));
+        }
+        Ok(LogJob::Raw { k, src, ids })
     }
 
     // ------------------------------------------------------------ 链接
@@ -1697,11 +1966,23 @@ impl<'t, 'c> Index<'t, 'c> {
         links: &mut Links,
         seeds: &BTreeSet<Ref>,
     ) -> Result<BTreeSet<Ref>, String> {
+        self.link_closure(links, seeds, Way::Both)
+    }
+
+    /// 从 [seeds] 沿 [way] 走到底的全部卡，含 [seeds]。
+    fn link_closure(
+        &self,
+        links: &mut Links,
+        seeds: &BTreeSet<Ref>,
+        way: Way,
+    ) -> Result<BTreeSet<Ref>, String> {
         let mut family = seeds.clone();
         let mut frontier: Vec<Ref> = seeds.iter().cloned().collect();
         while let Some(c) = frontier.pop() {
             self.load_links(links, &c)?;
-            for n in links.succ[&c].iter().chain(&links.pred[&c]) {
+            let succ = links.succ[&c].iter().filter(|_| way != Way::Pred);
+            let pred = links.pred[&c].iter().filter(|_| way != Way::Succ);
+            for n in succ.chain(pred) {
                 if family.insert(n.clone()) {
                     frontier.push(n.clone());
                 }
@@ -1730,46 +2011,54 @@ impl<'t, 'c> Index<'t, 'c> {
                     rows.collect::<Result<_, _>>().map_err(sql)?
                 };
                 for k in ks {
-                    if let Some(l) = self.log4_at(k)? {
-                        if is_anki_review(&l) {
-                            times.insert(l.at);
-                        }
+                    let s = self.log_noted(k)?;
+                    if is_anki_review(&s.log) {
+                        times.insert(s.log.at);
                     }
                 }
             }
         }
+        // 同刻的日志多半就是 [cards] 自己的：它们的伙伴已经在里面了，只看落在别的卡上的。先只读索引 `log_at`（卡是主键的
+        // 一列、索引自带），不为每一刻回表、解一遍操作。
         let mut out = BTreeSet::new();
+        let mut same = self
+            .t
+            .conn()
+            .prepare_cached("SELECT card, k FROM log_ix WHERE col = ?1 AND at = ?2")
+            .map_err(sql)?;
         for at in times {
-            let ks: Vec<i64> = {
-                let mut stmt = self
+            let rows: Vec<(Ref, i64)> = same
+                .query_map(params![self.col, at], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(sql)?
+                .collect::<Result<_, _>>()
+                .map_err(sql)?;
+            for (raw, k) in rows {
+                let card = self.canon(&raw)?;
+                if cards.contains(&card) || out.contains(&card) {
+                    continue;
+                }
+                let win: i64 = self
                     .t
                     .conn()
-                    .prepare_cached("SELECT k FROM log_ix WHERE col = ?1 AND at = ?2 AND win = 1")
+                    .prepare_cached(
+                        "SELECT win FROM log_ix WHERE col = ?1 AND card = ?2 AND at = ?3 AND k = ?4",
+                    )
+                    .map_err(sql)?
+                    .query_row(params![self.col, raw, at, k], |r| r.get(0))
                     .map_err(sql)?;
-                let rows = stmt
-                    .query_map(params![self.col, at], |r| r.get(0))
-                    .map_err(sql)?;
-                rows.collect::<Result<_, _>>().map_err(sql)?
-            };
-            for k in ks {
-                if let Some(l) = self.log4_at(k)? {
-                    if is_anki_review(&l) {
-                        out.insert(self.canon(&Ref::of(&l.card))?);
-                    }
+                if win == 1 && is_anki_review(&self.log_noted(k)?.log) {
+                    out.insert(card);
                 }
             }
         }
         Ok(out)
     }
 
-    fn log4_at(&self, k: i64) -> Result<Option<Log4>, String> {
-        let Some(e) = self.t.entry_by_key(k)? else {
-            return Ok(None);
-        };
-        Ok(match body_of(&e) {
-            Some(Body4::Log(l)) => Some(l),
-            _ => None,
-        })
+    /// 日志操作 [k] 的内容，解过的记进 [Index::log_memo]：找同刻复习的卡时每条日志要看两遍，拼投影行再看一遍。
+    fn log_noted(&self, k: i64) -> Result<Arc<LogSrc>, String> {
+        let s = self.log_src(k)?;
+        self.log_memo.borrow_mut().insert(k, Arc::clone(&s));
+        Ok(s)
     }
 
     /// 全库的「后继 → 前身」链接（规范卡 ID；`historyFrom/` 键、不看值，活着的修改）：[Index::all_components] 与
@@ -1894,6 +2183,13 @@ impl<'t, 'c> Index<'t, 'c> {
                 for (id, at) in copies {
                     // 统计行的发生时刻就是日志的发生时刻：按主键 (col, at, log) 点读。
                     let log = self.canon(&id)?;
+                    // 上一次物化之后才有的日志（没有别的写法）没有统计行。
+                    if log == id
+                        && self.fresh_logs.contains(&id)
+                        && self.aliases_of(&id)?.is_empty()
+                    {
+                        continue;
+                    }
                     for owner in self.stat_owners(at, &log)? {
                         out.insert(owner);
                     }
@@ -2410,8 +2706,106 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(())
     }
 
+    /// 只重算卡行里由标志寄存器定的列（[CardFlags]：牌组、暂停、搁置、旗标、新卡位置），[seeds]（规范卡 ID）只写过标志
+    /// 键。标志沿血统继承，所以连同全部后继一起看；取值与整张重算（[Index::cache_lineage]）是同一个
+    /// `registers::card_lineage_flags`。只写变了的行、把它们的笔记记进这一趟的变更记录。日志、统计行、`rwkv_last` 不读
+    /// 不写——它们不是标志的函数。还没有卡行的不管（同整张重算：行由笔记那边建）。
+    fn refresh_card_flags(
+        &mut self,
+        cfg: &CacheConfig,
+        seeds: &BTreeSet<Ref>,
+        out: &mut Settled,
+    ) -> Result<(), String> {
+        let mut links = Links::default();
+        let targets: Vec<Ref> = self
+            .link_closure(&mut links, seeds, Way::Succ)?
+            .into_iter()
+            .collect();
+        for batch in targets.chunks(CARDS_PER_JOB * JOBS) {
+            let own: BTreeSet<Ref> = batch.iter().cloned().collect();
+            let mut lines: Vec<(String, Vec<(String, Option<i64>)>)> = Vec::new();
+            for c in self.link_closure(&mut links, &own, Way::Pred)? {
+                let (ls, _) = self.live_lines(EntKind::Card, &c)?;
+                if !ls.is_empty() {
+                    lines.push((c.text(), ls));
+                }
+            }
+            let edits = stored_edits(lines.iter().map(|(c, ls)| (c, ls)));
+            type Now = (String, bool, Option<i64>, i64, Option<i64>);
+            let mut rows: Vec<(&Ref, Ref, Now)> = Vec::new();
+            let mut want: Vec<(String, Option<String>, String)> = Vec::new();
+            for c in batch {
+                let row: Option<(Ref, Option<Ref>, Ref, bool, Option<i64>, i64, Option<i64>)> = self
+                    .t
+                    .conn()
+                    .prepare_cached(
+                        "SELECT c.note_id, n.deck_id, c.deck_id, c.suspended, c.buried_until_day, c.flag, c.new_position \
+                         FROM cards c LEFT JOIN notes n ON n.col = c.col AND n.id = c.note_id \
+                         WHERE c.col = ?1 AND c.id = ?2",
+                    )
+                    .map_err(sql)?
+                    .query_row(params![self.col, c], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(sql)?;
+                let Some((note, note_deck, deck, su, bu, fl, np)) = row else {
+                    continue;
+                };
+                rows.push((c, note, (deck.text(), su, bu, fl, np)));
+                want.push((
+                    c.text(),
+                    note_deck.map(|d| d.text()),
+                    cfg.default_deck().to_owned(),
+                ));
+            }
+            let flags = registers::card_lineage_flags(&edits, &want)?;
+            for ((card, note, now), (_, f)) in rows.into_iter().zip(&flags) {
+                let f = CardFlags::of(f)?;
+                let same = CardFlags {
+                    deck: &now.0,
+                    suspended: now.1,
+                    buried_until_day: now.2,
+                    flag: now.3,
+                    new_position: now.4,
+                };
+                if f == same {
+                    continue;
+                }
+                self.t
+                    .conn()
+                    .prepare_cached(
+                        "UPDATE cards SET deck_id = ?3, suspended = ?4, buried_until_day = ?5, flag = ?6, new_position = ?7 \
+                         WHERE col = ?1 AND id = ?2",
+                    )
+                    .map_err(sql)?
+                    .execute(params![
+                        self.col,
+                        card,
+                        ref_of(f.deck),
+                        f.suspended,
+                        f.buried_until_day,
+                        f.flag,
+                        f.new_position,
+                    ])
+                    .map_err(sql)?;
+                out.cache_cards += 1;
+                self.cache_touched.insert(note);
+            }
+        }
+        Ok(())
+    }
+
     /// 重算 [notes] 这些笔记的行与它们应有的卡、[cards] 这些卡所在的连通分量的卡行、重放与统计行。[all] = 全量（表
-    /// 已空，不读旧行）。
+    /// 已空，不读旧行）。返回整张重算过的卡（全量时不记）。
     fn cache_pass(
         &mut self,
         cfg: &CacheConfig,
@@ -2419,13 +2813,18 @@ impl<'t, 'c> Index<'t, 'c> {
         cards: BTreeSet<Ref>,
         all: bool,
         out: &mut Settled,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Ref>, String> {
         // 归回的写入者表在这一趟里不变：按类拼行（`class.rs` [Index::class_lines]）每个实体都要它，读一次。
         self.pass_writers = Some(std::rc::Rc::new(self.writer_aliases()?));
         self.pass_rules_begin()?;
+        // 整层重建不记别名查询（[Index::refresh_caches]）：要看全部 ID，都记下太占内存。
+        if all {
+            self.pass_memo = None;
+        }
         let done = self.cache_pass_with(cfg, notes, cards, all, out);
         self.pass_writers = None;
         self.pass_rules = None;
+        self.log_memo.borrow_mut().clear();
         done
     }
 
@@ -2436,7 +2835,7 @@ impl<'t, 'c> Index<'t, 'c> {
         mut cards: BTreeSet<Ref>,
         all: bool,
         out: &mut Settled,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Ref>, String> {
         let mut plans: HashMap<Ref, Plan> = HashMap::new();
         let mut types: HashMap<Ref, Option<TypeInfo>> = HashMap::new();
         // 模板的别名类（[Index::member_numbers]）：同一种笔记类型的笔记共用，一趟里只查一次。
@@ -2554,16 +2953,26 @@ impl<'t, 'c> Index<'t, 'c> {
         } else {
             self.dirty_components(&cards)?
         };
+        let done: Vec<Ref> = if all {
+            Vec::new()
+        } else {
+            comps.iter().flatten().cloned().collect()
+        };
         let mut acc = StatAcc::default();
-        let mut batch: Vec<Ref> = Vec::new();
-        for comp in comps {
-            batch.extend(comp);
-            if batch.len() >= BATCH {
-                self.cache_batch(cfg, &std::mem::take(&mut batch), &plans, all, &mut acc, out)?;
+        let many = comps.iter().map(Vec::len).sum::<usize>() >= QUIET_CARDS;
+        #[cfg(test)]
+        let many = many && !super::cmd::writes::ONE_BY_ONE.get();
+        if !many {
+            self.cache_comps(cfg, comps, &plans, all, &mut acc, out, None)?;
+        } else {
+            // 卡行多时不逐行触发（[Truth::quiet]；这里只插入 / 就地改，删统计行的临时触发器没停）：该记给常驻读侧状态的
+            // 按写下的行记，与触发器记下的是同一批（测试 `a_run_marks_what_the_triggers_would`）。
+            let mut wrote = Wrote::default();
+            let t = self.t;
+            t.quiet(|| self.cache_comps(cfg, comps, &plans, all, &mut acc, out, Some(&mut wrote)))?;
+            if let Some(hub) = t.study() {
+                super::cmd::study::touch_cache_rows(hub, self.col, &wrote.cards, &wrote.at);
             }
-        }
-        if !batch.is_empty() {
-            self.cache_batch(cfg, &batch, &plans, all, &mut acc, out)?;
         }
         let losers = anki_duplicate_log_ids(&acc.keys, &acc.owners, &acc.visible, &acc.note_of);
         for log in losers {
@@ -2576,21 +2985,75 @@ impl<'t, 'c> Index<'t, 'c> {
                 .execute(params![self.col, at, ref_of(&log)])
                 .map_err(sql)?;
         }
-        Ok(())
+        Ok(done)
     }
 
-    /// 一批卡（若干个完整的连通分量）：重放、卡行、统计行。
-    fn cache_batch(
+    /// 这些卡（若干个完整的连通分量）的重放、卡行、统计行。库只在本线程上读写；中间的纯计算（拼日志行、重放、状态、统计
+    /// 投影）按连通分量分给几个线程——各分量互不相干，怎么分结果都一样，写的顺序就是 [comps] 的顺序。
+    #[allow(clippy::too_many_arguments)]
+    fn cache_comps(
         &mut self,
         cfg: &CacheConfig,
-        batch: &[Ref],
+        comps: Vec<Vec<Ref>>,
         plans: &HashMap<Ref, Plan>,
         all: bool,
         acc: &mut StatAcc,
         out: &mut Settled,
+        mut wrote: Option<&mut Wrote>,
     ) -> Result<(), String> {
-        let l = self.lineage(batch)?;
-        self.cache_lineage(cfg, batch, plans, all, acc, out, l)
+        let deck = cfg.default_deck();
+        let total: usize = comps.iter().map(Vec::len).sum();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let mut job = CacheJob::default();
+        if threads < 2 || total < 2 * CARDS_PER_JOB {
+            for comp in comps {
+                job.add(self.cache_job(comp, plans, all)?);
+                if job.batch.len() >= CARDS_PER_JOB {
+                    let o = std::mem::take(&mut job).compute(deck)?;
+                    self.cache_write(o, all, acc, out, wrote.as_deref_mut())?;
+                }
+            }
+            return self.cache_write(job.compute(deck)?, all, acc, out, wrote);
+        }
+        // 流水线：读好一份就交出去算，本线程接着读下一份；最早的一份算完了就写，不等一整批读完。在途的至多 [JOBS] 份，
+        // 线程数与攒在内存里的日志随之有界。
+        std::thread::scope(|scope| {
+            let mut running: VecDeque<ScopedJoinHandle<'_, Result<CacheOut, String>>> =
+                VecDeque::new();
+            let mut comps = comps.into_iter().peekable();
+            while let Some(comp) = comps.next() {
+                job.add(self.cache_job(comp, plans, all)?);
+                let last = comps.peek().is_none();
+                if job.batch.len() < CARDS_PER_JOB && !last {
+                    continue;
+                }
+                let full = std::mem::take(&mut job);
+                running.push_back(scope.spawn(move || full.compute(deck)));
+                while running
+                    .front()
+                    .is_some_and(|h| last || h.is_finished() || running.len() > JOBS)
+                {
+                    let Some(h) = running.pop_front() else { break };
+                    let o = h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))?;
+                    self.cache_write(o, all, acc, out, wrote.as_deref_mut())?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// 一个连通分量读成 [CacheJob]。
+    fn cache_job(
+        &mut self,
+        comp: Vec<Ref>,
+        plans: &HashMap<Ref, Plan>,
+        all: bool,
+    ) -> Result<CacheJob, String> {
+        Ok(CacheJob {
+            cards: self.read_cards(&comp)?,
+            targets: self.cache_targets(&comp, plans, all)?,
+            batch: comp,
+        })
     }
 
     /// 卡 [card] 的日志，`res` 是按血统重放写回的（与缓存层、协议 3 落库的日志行同一份）：它的 historyFrom 连通分量
@@ -2651,119 +3114,36 @@ impl<'t, 'c> Index<'t, 'c> {
 
     /// 一批卡（若干个完整的 historyFrom 连通分量）：活着的修改行、生效的前身 / 后继、按链尾重放写回的日志。
     fn lineage(&mut self, batch: &[Ref]) -> Result<Lineage, String> {
-        // 卡的活着的修改行（血统、标志、链尾都从它判）与日志。
-        let mut lines: BTreeMap<String, Vec<(String, Option<i64>)>> = BTreeMap::new();
-        let mut logs: HashMap<String, Vec<LogIn>> = HashMap::new();
-        for c in batch {
-            let (ls, _) = self.live_lines(EntKind::Card, c)?;
-            if !ls.is_empty() {
-                lines.insert(c.text(), ls);
-            }
-            logs.insert(c.text(), self.card_logs(c)?);
-        }
-        // 生效的前身（`historyFrom/<前身>` 为 true），与它反过来的后继。
-        let mut preds: HashMap<String, Vec<String>> = HashMap::new();
-        let mut succs: HashMap<String, Vec<String>> = HashMap::new();
-        for (c, ls) in &lines {
-            // 修改行已是规范形（键里的 `historyFrom/<卡>` 也归了一），前身就是规范卡 ID。
-            let ps: Vec<String> = config::predecessors(ls);
-            for p in &ps {
-                succs.entry(p.clone()).or_default().push(c.clone());
-            }
-            preds.insert(c.clone(), ps);
-        }
-        for s in succs.values_mut() {
-            s.sort();
-            s.dedup();
-        }
-        // 重放：每个链尾的归属组按链尾 ID 升序各重放一遍，结果写回日志行（后一组为准）。
-        let mut tails: BTreeSet<String> = BTreeSet::new();
-        for c in batch {
-            tails.extend(tails_with(&c.text(), &mut |x| {
-                Ok(succs.get(x).cloned().unwrap_or_default())
-            })?);
-        }
-        let mut replayed: HashMap<(String, usize), String> = HashMap::new();
-        for tail in &tails {
-            let lineage =
-                group_lineage(tail, &mut |x| Ok(preds.get(x).cloned().unwrap_or_default()))?;
-            let mut at: Vec<(String, usize)> = Vec::new();
-            let mut rows: Vec<Row<'_>> = Vec::new();
-            for c in &lineage {
-                for (i, l) in logs.get(c).into_iter().flatten().enumerate() {
-                    at.push((c.clone(), i));
-                    rows.push(l.replay_row());
-                }
-            }
-            if rows.is_empty() {
-                continue;
-            }
-            for (k, new) in replay(&rows)?.rows.into_iter().enumerate() {
-                if let Some(json) = new {
-                    replayed.insert(at[k].clone(), json);
-                }
-            }
-        }
-        for ((c, i), json) in replayed {
-            if let Some(l) = logs.get_mut(&c).and_then(|ls| ls.get_mut(i)) {
-                l.json = json;
-            }
-        }
-        Ok(Lineage {
-            lines,
-            logs,
-            preds,
-            succs,
-        })
+        lineage_of(self.read_cards(batch)?)
     }
 
-    /// [cache_batch] 的物化段：卡行、统计行（[l] = 这一批的 [lineage]）。
-    #[allow(clippy::too_many_arguments)]
-    fn cache_lineage(
-        &mut self,
-        cfg: &CacheConfig,
+    /// 卡的活着的修改行（血统、标志、链尾都从它判）与日志。
+    fn read_cards(&mut self, batch: &[Ref]) -> Result<Vec<CardIn>, String> {
+        let mut out = Vec::with_capacity(batch.len());
+        for c in batch {
+            let (lines, _) = self.live_lines(EntKind::Card, c)?;
+            let mut canon = HashMap::new();
+            let logs = self
+                .card_log_keys(c)?
+                .into_iter()
+                .map(|k| self.log_job(k, &mut canon))
+                .collect::<Result<_, _>>()?;
+            out.push(CardIn {
+                card: c.text(),
+                lines,
+                logs,
+            });
+        }
+        Ok(out)
+    }
+
+    /// [batch] 里有行的卡（[Target]）：这一趟算好的（[plans]），或（增量时）已有行、笔记没动的。
+    fn cache_targets(
+        &self,
         batch: &[Ref],
         plans: &HashMap<Ref, Plan>,
         all: bool,
-        acc: &mut StatAcc,
-        out: &mut Settled,
-        l: Lineage,
-    ) -> Result<(), String> {
-        let Lineage {
-            lines,
-            logs,
-            preds,
-            succs,
-        } = l;
-        let stored_of = |lineage: &[String]| -> Vec<StoredLog<'_>> {
-            let mut s: Vec<StoredLog<'_>> = Vec::new();
-            for c in lineage {
-                for l in logs.get(c).into_iter().flatten() {
-                    s.push(l.stored());
-                }
-            }
-            s
-        };
-        let card_edits: Vec<(String, Vec<StoredEdit<'_>>)> = lines
-            .iter()
-            .map(|(c, ls)| {
-                (
-                    c.clone(),
-                    ls.iter().map(|(j, s)| (j.as_str(), *s, None)).collect(),
-                )
-            })
-            .collect();
-        // 有行的卡：这一批笔记算好的，或（增量时）已有行、笔记没动的——那些列沿用行里的（协议 3 `flush_cards` 同）。
-        struct Target {
-            card: Ref,
-            note: Ref,
-            template: Ref,
-            ord: i64,
-            hidden: bool,
-            created: i64,
-            freq: Option<i64>,
-            note_deck: Option<String>,
-        }
+    ) -> Result<Vec<Target>, String> {
         let mut targets: Vec<Target> = Vec::new();
         for c in batch {
             if let Some(p) = plans.get(c) {
@@ -2833,44 +3213,64 @@ impl<'t, 'c> Index<'t, 'c> {
                 note_deck: n.and_then(|n| n.0).map(|d| d.text()),
             });
         }
-        let want: Vec<(String, Option<String>, String)> = targets
-            .iter()
-            .map(|t| {
-                (
-                    t.card.text(),
-                    t.note_deck.clone(),
-                    cfg.default_deck().to_owned(),
-                )
-            })
-            .collect();
-        let flags = registers::card_lineage_flags(&card_edits, &want)?;
-        let mut visible: HashSet<String> = HashSet::new();
-        let mut note_of: HashMap<String, String> = HashMap::new();
-        for (t, (lineage, flags)) in targets.iter().zip(flags) {
-            let m = Material::of(flags, &stored_of(&lineage))?;
-            let r = card_row(&m)?;
-            let s = r.state;
-            let card = t.card.text();
-            self.t
-                .conn()
-                .prepare_cached(
-                    "INSERT OR REPLACE INTO cards (col, id, note_id, template_id, cloze_ord, deck_id, suspended, \
+        Ok(targets)
+    }
+
+    /// [CacheOut] 落库：卡行、统计行。
+    fn cache_write(
+        &mut self,
+        o: CacheOut,
+        all: bool,
+        acc: &mut StatAcc,
+        out: &mut Settled,
+        mut wrote: Option<&mut Wrote>,
+    ) -> Result<(), String> {
+        let conn = self.t.conn();
+        let mut card_st = conn
+            .prepare_cached(
+                "INSERT OR REPLACE INTO cards (col, id, note_id, template_id, cloze_ord, deck_id, suspended, \
                      buried_until_day, flag, hidden, queue, due_day, due_at, scheduled_days, reps, lapses, stability, \
                      difficulty, last_reviewed_at, last_log_id, scheduler, note_created_at, new_position, freq_rank, anki_id) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
                      ?21, ?22, ?23, ?24, ?25)",
-                )
-                .map_err(sql)?
+            )
+            .map_err(sql)?;
+        let mut rwkv_st = conn
+            .prepare_cached(
+                "INSERT OR REPLACE INTO rwkv_last (col, card, at, rating, rtype) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(sql)?;
+        let mut rdel_st = conn
+            .prepare_cached("DELETE FROM rwkv_last WHERE col = ?1 AND card = ?2")
+            .map_err(sql)?;
+        let mut sdel_st = conn
+            .prepare_cached("DELETE FROM stats WHERE col = ?1 AND card = ?2")
+            .map_err(sql)?;
+        let mut stat_st = conn
+            .prepare_cached(
+                "INSERT INTO stats (col, at, log, card, utc_offset_min, rating, kind, duration_ms, prev_due_day, \
+                     maturity_delta) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                     ON CONFLICT (col, at, log) DO UPDATE SET card = excluded.card, \
+                     utc_offset_min = excluded.utc_offset_min, rating = excluded.rating, kind = excluded.kind, \
+                     duration_ms = excluded.duration_ms, prev_due_day = excluded.prev_due_day, \
+                     maturity_delta = excluded.maturity_delta",
+            )
+            .map_err(sql)?;
+        for (t, m, rwkv) in &o.cards {
+            let r = card_row(m)?;
+            let s = r.state;
+            let card = t.card.text();
+            card_st
                 .execute(params![
                     self.col,
                     t.card,
                     t.note,
                     t.template,
                     t.ord,
-                    ref_of(r.deck),
-                    r.suspended,
-                    r.buried_until_day,
-                    r.flag,
+                    ref_of(r.flags.deck),
+                    r.flags.suspended,
+                    r.flags.buried_until_day,
+                    r.flags.flag,
                     t.hidden,
                     r.queue,
                     s.due_day,
@@ -2884,51 +3284,137 @@ impl<'t, 'c> Index<'t, 'c> {
                     s.last_log_id.as_deref().map(ref_of),
                     s.scheduler,
                     t.created,
-                    r.new_position,
+                    r.flags.new_position,
                     t.freq,
                     crate::store::schema::anki_numeric_id(&card),
                 ])
                 .map_err(sql)?;
             out.cache_cards += 1;
+            if let Some(w) = wrote.as_deref_mut() {
+                w.cards.push(t.card.clone());
+            }
+            match rwkv {
+                Some((at, rating, rtype)) => rwkv_st
+                    .execute(params![self.col, t.card, at, rating, rtype])
+                    .map_err(sql)?,
+                None => rdel_st.execute(params![self.col, t.card]).map_err(sql)?,
+            };
+            if !all {
+                self.cache_touched.insert(t.note.clone());
+            }
+        }
+        // 有效复习投影：每组的投影行、Anki 副本的轻量键。
+        if !all {
+            for c in &o.batch {
+                sdel_st.execute(params![self.col, c]).map_err(sql)?;
+            }
+        }
+        let mut rows: Vec<(i64, Ref, Ref, history::StatRow)> = Vec::new();
+        for (o, stats) in o.stats {
+            let owner = ref_of(&o);
+            for mut r in stats {
+                acc.at_of.insert(r.log_id.clone(), r.occurred_at);
+                if let Some(event) = r.anki_event {
+                    acc.keys.push(AnkiStatKey {
+                        event,
+                        owner: acc.owners.len(),
+                        log_id: r.log_id.clone(),
+                        order_id: r.order_id.take(),
+                    });
+                }
+                rows.push((r.occurred_at, ref_of(&r.log_id), owner.clone(), r));
+            }
+            acc.owners.push(o);
+        }
+        // 按主键序写；稳定排序：同一条日志出现两次时仍是后一个归属组盖前一个。
+        rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        for (_, log, owner, r) in &rows {
+            stat_st
+                .execute(params![
+                    self.col,
+                    r.occurred_at,
+                    log,
+                    owner,
+                    r.utc_off,
+                    r.rating,
+                    r.kind,
+                    r.dur,
+                    r.prev_due_day,
+                    r.maturity_delta,
+                ])
+                .map_err(sql)?;
+            if let Some(w) = wrote.as_deref_mut() {
+                w.at.insert(r.occurred_at);
+            }
+            out.cache_stats += 1;
+        }
+        acc.visible.extend(o.visible);
+        acc.note_of.extend(o.note_of);
+        Ok(())
+    }
+}
+
+impl CacheJob {
+    fn add(&mut self, other: CacheJob) {
+        self.batch.extend(other.batch);
+        self.cards.extend(other.cards);
+        self.targets.extend(other.targets);
+    }
+
+    /// 重放、卡的状态、统计归属与投影。纯计算，不碰库。
+    fn compute(self, default_deck: &str) -> Result<CacheOut, String> {
+        let CacheJob {
+            batch,
+            cards,
+            targets,
+        } = self;
+        let Lineage {
+            lines,
+            logs,
+            preds,
+            succs,
+        } = lineage_of(cards)?;
+        let stored_of = |lineage: &[String]| -> Vec<StoredLog<'_>> {
+            let mut s: Vec<StoredLog<'_>> = Vec::new();
+            for c in lineage {
+                for l in logs.get(c).into_iter().flatten() {
+                    s.push(l.stored());
+                }
+            }
+            s
+        };
+        let card_edits = stored_edits(&lines);
+        let want: Vec<(String, Option<String>, String)> = targets
+            .iter()
+            .map(|t| (t.card.text(), t.note_deck.clone(), default_deck.to_owned()))
+            .collect();
+        let flags = registers::card_lineage_flags(&card_edits, &want)?;
+        let mut visible: HashSet<String> = HashSet::new();
+        let mut note_of: HashMap<String, String> = HashMap::new();
+        let mut out = Vec::with_capacity(targets.len());
+        for (t, (lineage, flags)) in targets.into_iter().zip(flags) {
+            let m = Material::of(flags, &stored_of(&lineage))?;
             let mut by_card = LogsByCard::default();
             for c in &lineage {
                 for l in logs.get(c).into_iter().flatten() {
                     by_card.push(c.clone(), l.k, l.stored())?;
                 }
             }
-            match by_card.rwkv_last(&lineage) {
-                Some((at, rating, rtype)) => self
-                    .t
-                    .conn()
-                    .prepare_cached(
-                        "INSERT OR REPLACE INTO rwkv_last (col, card, at, rating, rtype) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    )
-                    .map_err(sql)?
-                    .execute(params![self.col, t.card, at, rating, rtype])
-                    .map_err(sql)?,
-                None => self
-                    .t
-                    .conn()
-                    .prepare_cached("DELETE FROM rwkv_last WHERE col = ?1 AND card = ?2")
-                    .map_err(sql)?
-                    .execute(params![self.col, t.card])
-                    .map_err(sql)?,
-            };
-            if !all {
-                self.cache_touched.insert(t.note.clone());
-            }
+            let rwkv = by_card.rwkv_last(&lineage);
+            let card = t.card.text();
             if !t.hidden {
                 visible.insert(card.clone());
             }
             note_of.insert(card, t.note.text());
+            out.push((t, m, rwkv));
         }
-        // 有效复习投影：归属组、每组的投影行、Anki 副本的轻量键。
+        // 有效复习投影的归属组。
         let mut descendants: HashMap<String, BTreeSet<String>> = HashMap::new();
-        let linked: Vec<(String, Option<String>, String)> = batch
+        let texts: Vec<String> = batch.iter().map(Ref::text).collect();
+        let linked: Vec<(String, Option<String>, String)> = texts
             .iter()
-            .map(Ref::text)
-            .filter(|c| preds.get(c).is_some_and(|p| !p.is_empty()) || succs.contains_key(c))
-            .map(|c| (c, None, cfg.default_deck().to_owned()))
+            .filter(|c| preds.get(*c).is_some_and(|p| !p.is_empty()) || succs.contains_key(*c))
+            .map(|c| (c.clone(), None, default_deck.to_owned()))
             .collect();
         for ((c, ..), (lineage, _)) in linked
             .iter()
@@ -2936,65 +3422,91 @@ impl<'t, 'c> Index<'t, 'c> {
         {
             add_descendants(c, lineage, &mut descendants);
         }
-        let texts: Vec<String> = batch.iter().map(Ref::text).collect();
-        let ids = sorted_ids(&texts);
-        let (order, groups) = stat_groups(&ids, &visible, &descendants);
-        if !all {
-            for c in batch {
-                self.t
-                    .conn()
-                    .prepare_cached("DELETE FROM stats WHERE col = ?1 AND card = ?2")
-                    .map_err(sql)?
-                    .execute(params![self.col, c])
-                    .map_err(sql)?;
-            }
+        let (order, groups) = stat_groups(&sorted_ids(&texts), &visible, &descendants);
+        let mut stats = Vec::with_capacity(order.len());
+        for o in order {
+            let rows = history::stats_from_stored(&stored_of(&groups[&o]))?;
+            stats.push((o, rows));
         }
-        let base = acc.owners.len();
-        for (k, o) in order.iter().enumerate() {
-            let owner = ref_of(o);
-            for r in history::stats_from_stored(&stored_of(&groups[o]))? {
-                let log = r.log_id.clone();
-                self.t
-                    .conn()
-                    .prepare_cached(
-                        "INSERT INTO stats (col, at, log, card, utc_offset_min, rating, kind, duration_ms, prev_due_day, \
-                         maturity_delta) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
-                         ON CONFLICT (col, at, log) DO UPDATE SET card = excluded.card, \
-                         utc_offset_min = excluded.utc_offset_min, rating = excluded.rating, kind = excluded.kind, \
-                         duration_ms = excluded.duration_ms, prev_due_day = excluded.prev_due_day, \
-                         maturity_delta = excluded.maturity_delta",
-                    )
-                    .map_err(sql)?
-                    .execute(params![
-                        self.col,
-                        r.occurred_at,
-                        ref_of(&log),
-                        owner,
-                        r.utc_off,
-                        r.rating,
-                        r.kind,
-                        r.dur,
-                        r.prev_due_day,
-                        r.maturity_delta,
-                    ])
-                    .map_err(sql)?;
-                out.cache_stats += 1;
-                acc.at_of.insert(log.clone(), r.occurred_at);
-                if let Some(event) = r.anki_event {
-                    acc.keys.push(AnkiStatKey {
-                        event,
-                        owner: base + k,
-                        log_id: log,
-                        order_id: r.order_id,
-                    });
-                }
-            }
-        }
-        acc.owners.extend(order);
-        acc.visible.extend(visible);
-        acc.note_of.extend(note_of);
-        Ok(())
+        Ok(CacheOut {
+            batch,
+            cards: out,
+            visible,
+            note_of,
+            stats,
+        })
     }
+}
+
+/// 一批卡（若干个完整的 historyFrom 连通分量）：活着的修改行、生效的前身 / 后继、按链尾重放写回的日志。纯计算，不碰库。
+fn lineage_of(cards: Vec<CardIn>) -> Result<Lineage, String> {
+    let batch: Vec<String> = cards.iter().map(|c| c.card.clone()).collect();
+    let mut lines: BTreeMap<String, Vec<(String, Option<i64>)>> = BTreeMap::new();
+    let mut logs: HashMap<String, Vec<LogIn>> = HashMap::new();
+    for c in cards {
+        if !c.lines.is_empty() {
+            lines.insert(c.card.clone(), c.lines);
+        }
+        let ls = c
+            .logs
+            .into_iter()
+            .map(LogJob::finish)
+            .collect::<Result<_, _>>()?;
+        logs.insert(c.card, ls);
+    }
+    // 生效的前身（`historyFrom/<前身>` 为 true），与它反过来的后继。
+    let mut preds: HashMap<String, Vec<String>> = HashMap::new();
+    let mut succs: HashMap<String, Vec<String>> = HashMap::new();
+    for (c, ls) in &lines {
+        // 修改行已是规范形（键里的 `historyFrom/<卡>` 也归了一），前身就是规范卡 ID。
+        let ps: Vec<String> = config::predecessors(ls);
+        for p in &ps {
+            succs.entry(p.clone()).or_default().push(c.clone());
+        }
+        preds.insert(c.clone(), ps);
+    }
+    for s in succs.values_mut() {
+        s.sort();
+        s.dedup();
+    }
+    // 重放：每个链尾的归属组按链尾 ID 升序各重放一遍，结果写回日志行（后一组为准）。
+    let mut tails: BTreeSet<String> = BTreeSet::new();
+    for c in &batch {
+        tails.extend(tails_with(c, &mut |x| {
+            Ok(succs.get(x).cloned().unwrap_or_default())
+        })?);
+    }
+    let mut replayed: HashMap<(String, usize), String> = HashMap::new();
+    for tail in &tails {
+        let lineage = group_lineage(tail, &mut |x| Ok(preds.get(x).cloned().unwrap_or_default()))?;
+        let mut at: Vec<(String, usize)> = Vec::new();
+        let mut rows: Vec<Row<'_>> = Vec::new();
+        for c in &lineage {
+            for (i, l) in logs.get(c).into_iter().flatten().enumerate() {
+                at.push((c.clone(), i));
+                rows.push(l.replay_row());
+            }
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        for (k, new) in replay(&rows)?.rows.into_iter().enumerate() {
+            if let Some(json) = new {
+                replayed.insert(at[k].clone(), json);
+            }
+        }
+    }
+    for ((c, i), json) in replayed {
+        if let Some(l) = logs.get_mut(&c).and_then(|ls| ls.get_mut(i)) {
+            l.json = json;
+        }
+    }
+    Ok(Lineage {
+        lines,
+        logs,
+        preds,
+        succs,
+    })
 }
 
 #[cfg(test)]
@@ -4199,6 +4711,92 @@ mod tests {
                 "删了类型：卡全部隐藏"
             );
             assert_note_keys_refresh_restores(t, col);
+        });
+    }
+
+    /// 只写标志键（牌组、暂停、搁置、旗标、新卡位置）只改卡行里那几列：不重算笔记、不重放、不重写统计行，标志沿血统传到
+    /// 继承的卡；同一批里还有作答的照样整张重算。每一步之后与整层重建逐行相同。
+    #[test]
+    fn card_flag_edits_rewrite_only_the_flag_columns() {
+        with(|t, col| {
+            put_cfg(t, col);
+            let (a, b) = script();
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for s in &a {
+                    land(t, &mut ix, col, 0xa1, s);
+                }
+                for s in &b {
+                    land(t, &mut ix, col, 0xb2, s);
+                }
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            let c1 = || Key::Uuid(crate::sync2::id::Id::parse(&card(T1).text()).unwrap());
+            let gen = |t: &Truth<'_>| rows(t.conn(), "SELECT gen FROM cache_gen")[0][0].clone();
+            let logged = |t: &Truth<'_>| {
+                rows(
+                    t.conn(),
+                    "SELECT COUNT(*) FROM cache_log WHERE gen = (SELECT gen FROM cache_gen)",
+                )[0][0]
+                    .clone()
+            };
+            let mut seq = 0;
+            let mut batch = |bodies: Vec<Body4>| -> Settled {
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    for b in bodies {
+                        seq += 1;
+                        land(
+                            t,
+                            &mut ix,
+                            col,
+                            0xc3,
+                            &(seq, T0 + DAY + seq as i64, vec![], b),
+                        );
+                    }
+                    ix.settle()
+                })
+                .unwrap()
+            };
+            // 第二张卡继承第一张：改第一张的标志，两行都变。
+            for (key, value, col_name, shown) in [
+                ("suspended", json!(true), "suspended", "1"),
+                ("flag", json!(3), "flag", "3"),
+                ("buried", json!(19_700), "buried_until_day", "19700"),
+                ("newPos", json!(42), "new_position", "42"),
+            ] {
+                let before = gen(t);
+                let did = batch(vec![set(EntKind::Card, c1(), key, value.clone())]);
+                assert_eq!(
+                    (did.cache_notes, did.cache_cards, did.cache_stats),
+                    (0, 2, 0),
+                    "{key}: {did:?}"
+                );
+                assert_eq!(
+                    rows(t.conn(), &format!("SELECT DISTINCT {col_name} FROM cards")),
+                    strs(&[[shown]]),
+                    "{key}"
+                );
+                assert_ne!(gen(t), before, "{key}: the browse session hears of it");
+                assert_eq!(logged(t), "1", "{key}: one note");
+                assert_rebuild_is_identity(t, col);
+                // 同值再写一次：没有行变，什么都不写。
+                let did = batch(vec![set(EntKind::Card, c1(), key, value)]);
+                assert_eq!((did.cache_cards, did.cache_stats), (0, 0), "{key} again");
+                assert_rebuild_is_identity(t, col);
+            }
+            let did = batch(vec![
+                set(EntKind::Card, c1(), "flag", json!(5)),
+                log(0x95, T1, T0 + DAY, 3, "review", 1),
+            ]);
+            assert!(did.cache_stats > 0, "a review replays: {did:?}");
+            assert_eq!(
+                rows(t.conn(), "SELECT DISTINCT flag FROM cards"),
+                strs(&[["5"]])
+            );
+            assert_rebuild_is_identity(t, col);
         });
     }
 

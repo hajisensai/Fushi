@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassSwipeAction, GlassSwipeActions;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyDownEvent, KeyEvent, KeyRepeatEvent;
@@ -15,6 +17,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/utils/misc/ruby_markup.dart' show rubySpansForQuery;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -127,6 +130,8 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 // Cupertino（iOS 27 / macOS 27）捕获工作台：外观独立成 part，业务状态与动作
 // 仍只在 [_TexthookerPageState] 一处（两套外观摆放同一份数据与回调）。
@@ -253,8 +258,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   String? _lastObservedLineId;
 
   /// 「新句自动查词」开关（反馈 q9Jcu_Zr2_，偏好 `texthooker_auto_lookup_new_lines`，
-  /// 默认关）。本页是唯一读写方：进页从偏好取一次，chip 切换时写回。
-  bool _autoLookupNewLines = false;
+  /// 默认关）。现读偏好，chip 切换与切配置都当场生效。
+  bool get _autoLookupNewLines =>
+      ref.read(preferencesRepositoryProvider).texthookerAutoLookupNewLines;
 
   /// 待自动查词的那句与起查字（整行 UTF-16 下标）。build 时据此把
   /// [_autoLookupAnchorKey] 挂到该字的命中区上，帧后按它的真实矩形弹卡。
@@ -673,7 +679,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final List<TexthookerLineEntry> initialLines =
         TexthookerService.instance.entries;
     _lastObservedLineId = initialLines.isEmpty ? null : initialLines.last.id;
-    _autoLookupNewLines = _appModel.prefsRepo.texthookerAutoLookupNewLines;
+    listenTo(
+      PrefKeysListenable(
+        ref.read(preferencesRepositoryProvider).core,
+        const <String>{'texthooker_auto_lookup_new_lines'},
+      ),
+      _onAutoLookupPrefChanged,
+    );
     listenTo(TexthookerService.instance, _onLines);
     listenTo(_session, _onSessionChanged);
     listenTo(
@@ -1816,12 +1828,18 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     _lookupFromChar(line, target.charIndex, rect, autoRead: false);
   }
 
-  void _setAutoLookupNewLines(bool value) {
+  void _setAutoLookupNewLines(bool value) => unawaited(
+    ref
+        .read(preferencesRepositoryProvider)
+        .setTexthookerAutoLookupNewLines(value),
+  );
+
+  /// 本页开关与切配置都走这里。
+  void _onAutoLookupPrefChanged() {
+    if (!mounted) return;
     setState(() {
-      _autoLookupNewLines = value;
-      if (!value) _autoLookupTarget = null;
+      if (!_autoLookupNewLines) _autoLookupTarget = null;
     });
-    unawaited(_appModel.prefsRepo.setTexthookerAutoLookupNewLines(value));
   }
 
   void _maybeScheduleCaptureSetupDialog() {
@@ -4692,16 +4710,12 @@ class _LineTracksCardState extends State<_LineTracksCard> {
                           child: Consumer(
                             builder: (_, WidgetRef ref, __) => Text(
                               line.text,
-                              style: ref
-                                  .watch(appProvider)
-                                  .applyGameTextFont(
-                                    Theme.of(
-                                      context,
-                                    ).textTheme.bodyLarge?.copyWith(
-                                      height: 1.5,
-                                      color: quoteForeground,
-                                    ),
-                                  ),
+                              style: ref.watch(gameTextFontProvider)(
+                                Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                  height: 1.5,
+                                  color: quoteForeground,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -4867,14 +4881,12 @@ extension on _LineTracksCardState {
                         child: Consumer(
                           builder: (_, WidgetRef ref, _) => Text(
                             line.text,
-                            style: ref
-                                .watch(appProvider)
-                                .applyGameTextFont(
-                                  context.fushiType.titleMedium.copyWith(
-                                    height: 1.5,
-                                    color: apple.label,
-                                  ),
-                                ),
+                            style: ref.watch(gameTextFontProvider)(
+                              context.fushiType.titleMedium.copyWith(
+                                height: 1.5,
+                                color: apple.label,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -5493,11 +5505,9 @@ class _TexthookerLine extends ConsumerWidget {
     // 台词字体在**行级**解析一次再传给每个 [_WordSpan]：一行有几十个词，若每个词
     // 各自 watch(appProvider)，AppModel 每次 notifyListeners 都会把整行逐词重建。
     // 样式与命中度量必须同源——字宽变了命中矩形要跟着变，否则点击位置和看到的字错开。
-    final TextStyle? wordStyle = ref
-        .watch(appProvider)
-        .applyGameTextFont(
-          Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
-        );
+    final TextStyle? wordStyle = ref.watch(gameTextFontProvider)(
+      Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
+    );
     // M3E 分段列表（[FushiGroupedListItem] 同口径）：每句一格分段卡，组首尾 24 /
     // 内侧 4 圆角、行间 2px 缝；悬停 / 按下 / 选中时内侧角弹簧形变，选中底
     // secondaryContainer。卡片自己就是焦点站点（键 / 焦点 id 不变）。Apple 维持
@@ -6101,6 +6111,8 @@ class _HookCodePasteDialogState extends State<_HookCodePasteDialog> {
   Widget build(BuildContext context) {
     return FushiDialogFrame(
       maxWidth: 480,
+      // 只滚正文，保存按钮始终在视野里。
+      scrollable: false,
       child: FushiModalSheetFrame(
         title: t.game_hook_code_paste_title,
         scrollable: true,
@@ -6112,24 +6124,28 @@ class _HookCodePasteDialogState extends State<_HookCodePasteDialog> {
             children: <Widget>[
               Text(t.game_hook_code_paste_body),
               const SizedBox(height: 12),
-              FushiTextFieldControl(
-                controller: _codeController,
-                autofocus: true,
-                maxLines: 2,
-                minLines: 1,
-                decoration: InputDecoration(
-                  labelText: 'Hook Code',
-                  hintText: t.game_hook_code_paste_hint,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              FushiTextFieldControl(
-                controller: _labelController,
-                decoration: InputDecoration(
-                  labelText: t.game_hook_code_label,
-                  border: const OutlineInputBorder(),
-                ),
+              SettingsFieldGroup(
+                bottomSpacing: 0,
+                fields: <Widget>[
+                  FushiTextFieldControl(
+                    controller: _codeController,
+                    autofocus: true,
+                    maxLines: 2,
+                    minLines: 1,
+                    decoration: InputDecoration(
+                      labelText: 'Hook Code',
+                      hintText: t.game_hook_code_paste_hint,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  FushiTextFieldControl(
+                    controller: _labelController,
+                    decoration: InputDecoration(
+                      labelText: t.game_hook_code_label,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

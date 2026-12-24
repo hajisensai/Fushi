@@ -206,27 +206,33 @@ Future<List<BannerCandidate>> loadVideoBannerFromWork({
             if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
         ]
       : <String>[owner.bookUid!];
-  final List<VideoBookRow> books = await db.getVideoBooksByBookUids(uids);
-  final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
-    for (final VideoBookRow b in books) b.bookUid: b,
-  };
+  final Map<String, VideoBookRow> byUid = await db.videoBooksByUids(uids);
+  final Map<String, List<VideoMetadataEpisodeRow>> episodes = await db
+      .getVideoMetadataEpisodesOfBooks(uids);
+  final Map<int, List<VideoMetadataImageRow>> episodeImages = await db
+      .getVideoMetadataImagesOfEpisodes(<int>[
+        for (final List<VideoMetadataEpisodeRow> group in episodes.values)
+          for (final VideoMetadataEpisodeRow episode in group) episode.id,
+      ]);
+  final Map<String, List<MediaImageRow>> mediaImages = await db
+      .getMediaImagesForBooks(uids);
   final List<BannerLocalImage> images = <BannerLocalImage>[];
   for (final String uid in uids) {
     final VideoBookRow? book = byUid[uid];
     if (book == null) continue;
     final String label = book.title;
     for (final VideoMetadataEpisodeRow episode
-        in await db.getVideoMetadataEpisodesByBook(uid)) {
-      for (final VideoMetadataImageRow row in await db.getVideoMetadataImages(
-        episodeId: episode.id,
-      )) {
+        in episodes[uid] ?? const <VideoMetadataEpisodeRow>[]) {
+      for (final VideoMetadataImageRow row
+          in episodeImages[episode.id] ?? const <VideoMetadataImageRow>[]) {
         final String? local = rootRegistry.tryResolveNullable(row.localPath);
         if (local != null && local.isNotEmpty) {
           images.add((path: local, label: label));
         }
       }
     }
-    for (final MediaImageRow row in await db.getMediaImagesForBook(uid)) {
+    for (final MediaImageRow row
+        in mediaImages[uid] ?? const <MediaImageRow>[]) {
       if (row.kind == MediaImageKind.titleCard.dbValue) {
         images.add((
           path: rootRegistry.localPathOrEmpty(row.path),

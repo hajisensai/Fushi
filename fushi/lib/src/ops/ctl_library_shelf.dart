@@ -176,31 +176,47 @@ class LibraryCtlShelf {
     }
   }
 
-  /// 合集成员行 → 条目键（epub 的 uid 反查回 bookKey；反查不上沿用原值）。未知种类
-  /// （对端新种类透传行）返回 null。
-  Future<LibraryCtlKey?> keyForCollectionMember(MediaCollectionItemRow row) =>
-      keyForCollectionMemberRef(row.mediaType, row.entryKey);
+  /// 合集成员行 → [keysForMembers] / [memberWireKeys] 收的成员原值。
+  static List<CollectionMemberKey> memberKeysOf(
+    Iterable<MediaCollectionItemRow> rows,
+  ) => <CollectionMemberKey>[
+    for (final MediaCollectionItemRow r in rows)
+      (mediaType: r.mediaType, entryKey: r.entryKey),
+  ];
 
-  /// [keyForCollectionMember] 的原值版：成员表的 `media_type` / `entry_key` →
-  /// 条目键（AI 排序结论只带这两个值）。
-  Future<LibraryCtlKey?> keyForCollectionMemberRef(
-    String mediaType,
-    String entryKey,
+  /// 成员在控制通道上的键（[LibraryCtlKey.wire]），与 [members] 一一对应；未知种类的透传
+  /// 行没有条目键，退回 `<mediaType>|<entryKey>` 原值。
+  Future<List<String>> memberWireKeys(List<CollectionMemberKey> members) async {
+    final List<LibraryCtlKey?> keys = await keysForMembers(members);
+    return <String>[
+      for (final (int i, CollectionMemberKey m) in members.indexed)
+        keys[i]?.wire ?? '${m.mediaType}|${m.entryKey}',
+    ];
+  }
+
+  /// 成员（成员表的 `media_type` / `entry_key`）→ 条目键，与 [refs] 一一对应：epub 的 uid
+  /// 整批反查回 bookKey，反查不上沿用原值；未知种类（对端新种类透传行）是 null。
+  Future<List<LibraryCtlKey?>> keysForMembers(
+    List<CollectionMemberKey> refs,
   ) async {
-    switch (MediaKind.tryParse(mediaType)) {
-      case MediaKind.epub:
-        final String bookKey =
-            await _db.resolveEpubBookKeyByUid(entryKey) ?? entryKey;
-        return LibraryCtlKey(LibraryCtlStore.book, bookKey);
-      case MediaKind.srt:
-        return LibraryCtlKey(LibraryCtlStore.srt, entryKey);
-      case MediaKind.video:
-        return LibraryCtlKey(LibraryCtlStore.video, entryKey);
-      case MediaKind.game:
-        return LibraryCtlKey(LibraryCtlStore.game, entryKey);
-      case null:
-        return null;
-    }
+    final Map<String, String> bookKeyOf = await _db
+        .resolveEpubBookKeysForMembers(<String>[
+          for (final (:String mediaType, :String entryKey) in refs)
+            if (mediaType == MediaKind.epub.dbValue) entryKey,
+        ]);
+    return <LibraryCtlKey?>[
+      for (final (:String mediaType, :String entryKey) in refs)
+        switch (MediaKind.tryParse(mediaType)) {
+          MediaKind.epub => LibraryCtlKey(
+            LibraryCtlStore.book,
+            bookKeyOf[entryKey] ?? entryKey,
+          ),
+          MediaKind.srt => LibraryCtlKey(LibraryCtlStore.srt, entryKey),
+          MediaKind.video => LibraryCtlKey(LibraryCtlStore.video, entryKey),
+          MediaKind.game => LibraryCtlKey(LibraryCtlStore.game, entryKey),
+          null => null,
+        },
+    ];
   }
 
   /// 合集成员在库页上是否画得出来——与「加入合集」弹窗 / 合集详情页同一口径
@@ -335,10 +351,11 @@ class LibraryCtlShelf {
         await collectionMemberVisibility();
     final MediaVisibility lock = await MediaVisibility.load(_db);
     final List<Map<String, Object?>> members = <Map<String, Object?>>[];
-    for (final MediaCollectionItemRow item in items) {
+    final List<LibraryCtlKey?> keys = await keysForMembers(memberKeysOf(items));
+    for (final (int i, MediaCollectionItemRow item) in items.indexed) {
       // 上锁成员连行都不列（标题 / 键都会泄露它的存在）。
       if (lock.hidesCollectionMember(item.mediaType, item.entryKey)) continue;
-      final LibraryCtlKey? key = await keyForCollectionMember(item);
+      final LibraryCtlKey? key = keys[i];
       members.add(<String, Object?>{
         'key': key?.wire,
         'mediaType': item.mediaType,
@@ -468,23 +485,31 @@ class LibraryCtlShelf {
   ) async {
     await _requireCollection(id);
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
-    for (final LibraryCtlKey key in keys) {
-      final MediaRef ref = await collectionRefFor(key);
-      final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
-        id,
-      );
-      final bool already = items.any(
-        (MediaCollectionItemRow it) =>
-            it.mediaType == ref.dbMediaType && it.entryKey == ref.entryKey,
-      );
-      if (already) {
-        results.add(<String, Object?>{'key': key.wire, 'status': 'already'});
-        continue;
-      }
-      if (items.isNotEmpty) {
-        final List<MediaCollectionRow> sameDomain = await _db
-            .getMediaCollectionsForEntryDomain(ref.kind, ref.entryKey);
-        if (!sameDomain.any((MediaCollectionRow c) => c.id == id)) {
+    final CollectionShelfDomain Function(MediaKind, String) domainOf = await _db
+        .collectionShelfDomainResolver();
+    final Set<CollectionMemberKey> present = <CollectionMemberKey>{
+      for (final MediaCollectionItemRow it in await _db.getCollectionItems(id))
+        (mediaType: it.mediaType, entryKey: it.entryKey),
+    };
+    final Set<CollectionShelfDomain> domains = <CollectionShelfDomain>{
+      for (final CollectionMemberKey m in present)
+        if (MediaKind.tryParse(m.mediaType) case final MediaKind kind)
+          domainOf(kind, m.entryKey),
+    };
+    final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[];
+    try {
+      for (final LibraryCtlKey key in keys) {
+        final MediaRef ref = await collectionRefFor(key);
+        final CollectionMemberAddition member = CollectionMemberAddition.of(
+          ref.kind,
+          ref.entryKey,
+        );
+        if (present.contains(member.key)) {
+          results.add(<String, Object?>{'key': key.wire, 'status': 'already'});
+          continue;
+        }
+        final CollectionShelfDomain domain = domainOf(ref.kind, ref.entryKey);
+        if (present.isNotEmpty && !domains.contains(domain)) {
           results.add(<String, Object?>{
             'key': key.wire,
             'status': 'rejected',
@@ -492,9 +517,14 @@ class LibraryCtlShelf {
           });
           continue;
         }
+        present.add(member.key);
+        domains.add(domain);
+        joining.add(member);
+        results.add(<String, Object?>{'key': key.wire, 'status': 'added'});
       }
-      await _db.addToCollection(id, ref.kind, ref.entryKey);
-      results.add(<String, Object?>{'key': key.wire, 'status': 'added'});
+    } finally {
+      // 中途有键认不出条目时照样先把它前面的加进去，再把失败交给调用方。
+      await _db.addAllToCollection(id, joining);
     }
     final int failed = results
         .where((Map<String, Object?> r) => r['status'] == 'rejected')
@@ -537,22 +567,25 @@ class LibraryCtlShelf {
   ) async {
     await _requireCollection(id);
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
+    final Set<CollectionMemberKey> present = <CollectionMemberKey>{
+      for (final MediaCollectionItemRow it in await _db.getCollectionItems(id))
+        (mediaType: it.mediaType, entryKey: it.entryKey),
+    };
+    final List<CollectionMemberKey> leaving = <CollectionMemberKey>[];
     for (final LibraryCtlKey key in keys) {
       final MediaRef ref = await memberRefFor(key);
-      final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
-        id,
+      final CollectionMemberKey member = (
+        mediaType: ref.dbMediaType,
+        entryKey: ref.entryKey,
       );
-      final bool present = items.any(
-        (MediaCollectionItemRow it) =>
-            it.mediaType == ref.dbMediaType && it.entryKey == ref.entryKey,
-      );
-      if (!present) {
-        results.add(<String, Object?>{'key': key.wire, 'status': 'absent'});
-        continue;
-      }
-      await _db.removeFromCollection(id, ref.kind, ref.entryKey);
-      results.add(<String, Object?>{'key': key.wire, 'status': 'removed'});
+      final bool removes = present.remove(member);
+      if (removes) leaving.add(member);
+      results.add(<String, Object?>{
+        'key': key.wire,
+        'status': removes ? 'removed' : 'absent',
+      });
     }
+    await _db.removeAllFromCollection(id, leaving);
     return <String, Object?>{
       'id': id,
       'collectionDeleted': await _db.getMediaCollectionById(id) == null,
@@ -623,20 +656,23 @@ class LibraryCtlShelf {
     if (revived == null) return CollectionRevival.unreadable;
     if (revived != id) return CollectionRevival.superseded;
     if (withMembers) {
+      final List<CollectionMemberAddition> additions =
+          <CollectionMemberAddition>[];
       for (final Object? member in members) {
         if (member is! Map ||
             member['t'] is! String ||
             member['k'] is! String) {
           return CollectionRevival.unreadable;
         }
-        await _db.addToCollectionRaw(
-          id,
-          member['t'] as String,
-          member['k'] as String,
-          userIntent: false,
-          pinnedByUser: member['pinned'] == true,
+        additions.add(
+          CollectionMemberAddition(
+            member['t'] as String,
+            member['k'] as String,
+            pinnedByUser: member['pinned'] == true,
+          ),
         );
       }
+      await _db.addAllToCollection(id, additions, userIntent: false);
     }
     final MediaCollectionRow before = (await _db.getMediaCollectionById(id))!;
     final int imagesBefore = (await _db.getMediaImagesForCollection(id)).length;
@@ -658,10 +694,13 @@ class LibraryCtlShelf {
         if (count != null) 'count': count,
       };
 
-  Future<List<Map<String, Object?>>> listTags() async => <Map<String, Object?>>[
-    for (final BookTagRow tag in await _db.getAllTags())
-      _tagJson(tag, count: await _db.countBooksForTag(tag.id)),
-  ];
+  Future<List<Map<String, Object?>>> listTags() async {
+    final Map<int, int> counts = await _db.countBooksPerTag();
+    return <Map<String, Object?>>[
+      for (final BookTagRow tag in await _db.getAllTags())
+        _tagJson(tag, count: counts[tag.id] ?? 0),
+    ];
+  }
 
   Future<BookTagRow> _requireTag(int id) async {
     for (final BookTagRow tag in await _db.getAllTags()) {

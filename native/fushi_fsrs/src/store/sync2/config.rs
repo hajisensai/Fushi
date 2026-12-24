@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::Connection;
 use serde_json::Value;
 
+use crate::ordering::cmp_utf16;
 use crate::registers::{card_lineage_flags, deck_view_of, register_value};
 use crate::store::study::{NewMix, NewOrder, ReviewOrder};
 use crate::sync2::id::Id;
@@ -226,11 +227,10 @@ impl DeckTree {
                         .partial_cmp(&pos(bv))
                         .unwrap()
                         .then_with(|| {
-                            av["nm"]
-                                .as_str()
-                                .unwrap_or("Default")
-                                .encode_utf16()
-                                .cmp(bv["nm"].as_str().unwrap_or("Default").encode_utf16())
+                            cmp_utf16(
+                                av["nm"].as_str().unwrap_or("Default"),
+                                bv["nm"].as_str().unwrap_or("Default"),
+                            )
                         })
                         .then_with(|| a.cmp(b))
                 });
@@ -242,18 +242,19 @@ impl DeckTree {
 
     /// 子树（含自己）。
     pub fn subtree(&self, id: &str) -> Vec<String> {
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (k, d) in &self.decks {
+            if let Some(parent) = d.parent.as_deref() {
+                children.entry(parent).or_default().push(k);
+            }
+        }
         let mut out = vec![id.to_owned()];
         let mut i = 0;
         while i < out.len() {
-            let parent = out[i].clone();
-            let mut kids: Vec<String> = self
-                .decks
-                .iter()
-                .filter(|(_, d)| d.parent.as_deref() == Some(parent.as_str()))
-                .map(|(k, _)| k.clone())
-                .collect();
-            kids.sort();
-            out.extend(kids);
+            if let Some(mut kids) = children.remove(out[i].as_str()) {
+                kids.sort_unstable();
+                out.extend(kids.into_iter().map(str::to_owned));
+            }
             i += 1;
         }
         out

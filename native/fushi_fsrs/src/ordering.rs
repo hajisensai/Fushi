@@ -10,12 +10,28 @@ use std::cmp::Ordering;
 /// 排序与 HLC 推进共用的容差（Dart `srsClockToleranceMs`）：S(e) 之后最多 10 分钟。
 pub const CLOCK_TOLERANCE_MS: i64 = 10 * 60 * 1000;
 
-/// Dart `String.compareTo`：按 UTF-16 码元比较。与码点序只在「增补平面字符 vs U+E000..U+FFFF」处不同。
+/// Dart `String.compareTo`：按 UTF-16 码元比较。与码点序（= UTF-8 字节序）只在「增补平面字符 vs U+E000..U+FFFF」处
+/// 不同：前者的 UTF-16 首码元是代理（U+D800..U+DBFF），排在后者前面。所以按字节找到第一处不同再看那一处的首字节就够，
+/// 不把两个串转成码元（浏览按字段排序比的是整段释义，每条几 KB、开头又常常相同）。
 pub fn cmp_utf16(a: &str, b: &str) -> Ordering {
-    if a.is_ascii() && b.is_ascii() {
-        return a.as_bytes().cmp(b.as_bytes());
+    const STEP: usize = 64;
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let same: usize = x
+        .chunks_exact(STEP)
+        .zip(y.chunks_exact(STEP))
+        .take_while(|(p, q)| p == q)
+        .count()
+        * STEP;
+    let Some((p, q)) = x[same..].iter().zip(&y[same..]).find(|(p, q)| p != q) else {
+        return x.len().cmp(&y.len());
+    };
+    // 不同处若是后续字节，两边首字节相同、同属一类，字节序就是答案；首字节 0xF0 起 = 增补平面，0xEE / 0xEF = U+E000..U+FFFF。
+    let bmp_high = |c: u8| matches!(c, 0xEE | 0xEF);
+    match (*p >= 0xF0, *q >= 0xF0) {
+        (true, false) if bmp_high(*q) => Ordering::Less,
+        (false, true) if bmp_high(*p) => Ordering::Greater,
+        _ => p.cmp(q),
     }
-    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 /// 钳位后的物理时间：S(e) 未知（只经备份 / 快照拿到、还没见到批次）时按原始 HLC。
@@ -83,5 +99,25 @@ mod tests {
         assert_eq!(sort_physical(5, Some(0)), 5);
         assert!(is_clamped(CLOCK_TOLERANCE_MS + 1, Some(0)));
         assert!(!is_clamped(CLOCK_TOLERANCE_MS, Some(0)));
+    }
+}
+
+#[cfg(test)]
+mod cmp_tests {
+    use proptest::prelude::*;
+
+    use super::cmp_utf16;
+
+    proptest! {
+        /// 与逐码元比较相同：公共前缀长短、增补平面与 U+E000..U+FFFF、一边是另一边的前缀都在内。
+        #[test]
+        fn cmp_utf16_is_the_code_unit_order(
+            head in "[a猫]{0,90}",
+            a in "[ab猫\u{D7FF}\u{E000}\u{FF21}\u{FFFD}\u{10000}\u{1F600}\u{10FFFF}]{0,4}",
+            b in "[ab猫\u{D7FF}\u{E000}\u{FF21}\u{FFFD}\u{10000}\u{1F600}\u{10FFFF}]{0,4}",
+        ) {
+            let (x, y) = (format!("{head}{a}"), format!("{head}{b}"));
+            prop_assert_eq!(cmp_utf16(&x, &y), x.encode_utf16().cmp(y.encode_utf16()));
+        }
     }
 }

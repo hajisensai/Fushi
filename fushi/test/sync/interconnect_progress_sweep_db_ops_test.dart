@@ -21,6 +21,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
@@ -101,8 +102,48 @@ class _CountingInterceptor extends QueryInterceptor {
     QueryExecutor executor,
     BatchedStatements statements,
   ) {
-    _note('B', 'batch');
+    _note('B', statements.statements.join(';'));
     return executor.runBatched(statements);
+  }
+}
+
+/// 数 client 逐条问 host 位置的次数（首轮补基线不许按条目数往返）。
+class _CountingBackend extends InterconnectSyncBackend {
+  _CountingBackend() : super.withProbe((String u, String t) async => true);
+
+  int positionReads = 0;
+
+  /// 清单取完、进度阶段绑定 host 之前会话换到这台（一次性）。
+  String? switchAfterList;
+
+  @override
+  Future<List<RemoteVideoInfo>> listRemoteVideos() async {
+    final List<RemoteVideoInfo> out = await super.listRemoteVideos();
+    final String? next = switchAfterList;
+    if (next != null) {
+      switchAfterList = null;
+      debugSwitchHostScope(next);
+    }
+    return out;
+  }
+
+  @override
+  Future<LivePosition> getLiveVideoPosition(
+    String id, {
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
+    InterconnectHostPin? pin,
+  }) {
+    positionReads++;
+    return super.getLiveVideoPosition(id, episodeIndex: episodeIndex, pin: pin);
+  }
+
+  @override
+  Future<LivePosition> getLiveAudiobookPosition(
+    String bookKey, {
+    InterconnectHostPin? pin,
+  }) {
+    positionReads++;
+    return super.getLiveAudiobookPosition(bookKey, pin: pin);
   }
 }
 
@@ -176,7 +217,7 @@ void main() {
   late FushiDatabase hostDb;
   late _CountingInterceptor counter;
   late FushiDatabase localDb;
-  late InterconnectSyncBackend backend;
+  late _CountingBackend backend;
   late SyncOrchestrator orch;
   const String token = 'progress-sweep-db-ops-token';
 
@@ -203,9 +244,7 @@ void main() {
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
     await repo.applyManualFushiClientToken(token);
-    backend = InterconnectSyncBackend.withProbe(
-      (String u, String t) async => true,
-    );
+    backend = _CountingBackend();
     await backend.restoreAuth(repo);
     await backend.authenticate(repo: repo);
     await authDb.close();
@@ -288,6 +327,53 @@ void main() {
   }
 
   group('video progress sweep', () {
+    test('首轮两端已一致：不逐条问 host，基线一次批量写，SQL 条数与 N 无关', () async {
+      await seedVideos(4);
+      await videoRound(); // 领养旧基线等每进程一次的开销算在这一轮。
+      await seedVideos(4, from: 4);
+      await videoRound();
+      expect(backend.positionReads, 0);
+      expect(counter.countWhere(_isBaselineWrite), 1);
+      final int small = counter.statements.length;
+      await seedVideos(16, from: 8);
+      await videoRound();
+      expect(backend.positionReads, 0);
+      expect(counter.countWhere(_isBaselineWrite), 1);
+      expect(
+        counter.statements.length,
+        small,
+        reason: counter.statements.join('\n'),
+      );
+      expect(
+        await localDb.getSyncBaselinesForDimension(
+          credentialScopedDimension(kInterconnectVideoPositionDimension, token),
+        ),
+        <String, int>{for (int i = 0; i < 24; i++) 'vid-$i': 60000},
+      );
+    });
+
+    test('首轮只重读真正不同的那条；补过基线后单边移动照常落地', () async {
+      await seedVideos(4);
+      await setTestVideoPositionMs(hostDb, 'vid-1', 30000);
+      await setTestVideoPositionAt(hostDb, 'vid-1', 9500);
+      final SyncRunReport first = await videoRound();
+      expect(backend.positionReads, 1);
+      expect(first.conflicts.single.assetKey, 'vid-1', reason: '没有基线、两端不同');
+      expect(await testVideoPositionMs(localDb, 'vid-1'), 60000);
+
+      await setTestVideoPositionMs(hostDb, 'vid-2', 45000);
+      await setTestVideoPositionAt(hostDb, 'vid-2', 9500);
+      await videoRound();
+      expect(await testVideoPositionMs(localDb, 'vid-2'), 45000);
+    });
+
+    test('BUG-4434：清单取完会话就换了 host → 不拿它补基线，逐条重读', () async {
+      await seedVideos(3);
+      backend.switchAfterList = 'other-host';
+      await videoRound();
+      expect(backend.positionReads, 3);
+    });
+
     test(
       'steady state: zero baseline writes, SQL count independent of N',
       () async {
@@ -397,6 +483,19 @@ void main() {
   });
 
   group('audiobook progress sweep', () {
+    test('两端都没有进度的书：host 清单已说明没有，每轮都不逐本再问', () async {
+      for (int i = 0; i < 3; i++) {
+        await _seedHostAudiobook(hostDb, 'np-$i');
+        await _seedHostAudiobook(localDb, 'np-$i');
+      }
+      final SyncRunReport report = SyncRunReport();
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
+      expect(report.errors, isEmpty);
+      expect(backend.positionReads, 0);
+    });
+
     Future<void> seedAudiobooks(int n, {int from = 0}) async {
       for (int i = from; i < from + n; i++) {
         final String key = 'ab-$i';

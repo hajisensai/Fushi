@@ -40,6 +40,7 @@ import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/pump_real_until.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 内置服务不可用的形态：`pairedHost` 是关键补位引擎。
@@ -166,7 +167,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // 阅读器入口开向导前先在后台 isolate 校验书目录，要真实时间。
     await tester.tap(find.text('open'));
+    await pumpRealUntil(
+      tester,
+      () => find.byType(MangaOcrWizardDialog).evaluate().isNotEmpty,
+      what: 'the wizard is open',
+    );
     await tester.pumpAndSettle();
   }
 

@@ -1,7 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
+import 'package:fushi/src/utils/screen_visibility_aware.dart';
+
+export 'package:fushi/src/pages/base_page.dart' show AppModelScope;
 
 /// 首页模块 tab 的共通基类：**不要求 MediaType / MediaSource**
 /// （审计 Phase 3.6「页面骨架两套」）。
@@ -36,7 +38,8 @@ abstract class BaseModuleTabPage extends BasePage {
 
 /// [BaseModuleTabPage] 的 State 基类；见类注释。
 abstract class BaseModuleTabPageState<T extends BaseModuleTabPage>
-    extends BasePageState<T> {
+    extends BasePageState<T>
+    with ScreenVisibilityAware<T> {
   /// 本 tab 对应的首页 shell tab。非 null 时基类监听 [homeShellTabNotifier]，
   /// 用户切回本 tab 时回调 [onTabActivated]（保活 tab 的「切回刷新」范式，
   /// BUG-994）。null（默认）= 不监听——非保活 tab 切回时整页重建，无需信号。
@@ -50,52 +53,10 @@ abstract class BaseModuleTabPageState<T extends BaseModuleTabPage>
     }
   }
 
+  /// 祖先 `TickerMode` 的「看不见 → 又看得见」边沿（见 [ScreenVisibilityAware]）。
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _attachTickerMode();
-  }
-
-  @override
-  void activate() {
-    super.activate();
-    // 被挪到树上别处：祖先 TickerMode 可能换了一个。
-    _attachTickerMode();
-  }
-
-  @override
-  void dispose() {
-    _tickerMode = null;
-    super.dispose();
-  }
-
-  /// 祖先 [TickerMode] 的通知器。框架在两种情况下把它关掉，正好是「本页不在
-  /// 用户眼前」的全部情形：
-  /// - 所在路由被一个不透明路由完全盖住（[Overlay] 给被盖住的条目挂
-  ///   `TickerMode(enabled: false)`；对话框 / 弹层不算，底下的页面还看得见）；
-  /// - 保活 tab 没被选中（`HomePage` 用 `Offstage` + `TickerMode` 藏未选中的 tab）。
-  ///
-  /// 走 [TickerMode.getValuesNotifier] 而不是 `TickerMode.of`：后者建立依赖，
-  /// 每次开关都让整页重建一遍；这里只要信号。
-  ValueListenable<TickerModeData>? _tickerMode;
-
-  /// 上一次看到的 [_tickerMode] 开关（判「看不见 → 又看得见」的边沿）。
-  bool _tickersWereEnabled = true;
-
-  void _attachTickerMode() {
-    final ValueListenable<TickerModeData> notifier =
-        TickerMode.getValuesNotifier(context);
-    if (identical(notifier, _tickerMode)) return;
-    _tickerMode = notifier;
-    listenTo(notifier, _onTickerModeChanged, slot: #tickerMode);
-    _onTickerModeChanged();
-  }
-
-  void _onTickerModeChanged() {
-    final bool enabled = _tickerMode?.value.enabled ?? true;
-    final bool shownAgain = enabled && !_tickersWereEnabled;
-    _tickersWereEnabled = enabled;
-    if (!shownAgain) return;
+  void onScreenVisibilityChanged({required bool visible}) {
+    if (!visible) return;
     // 通知在构建期内到达（祖先 TickerMode 正在重建），钩子里要 setState / 改
     // provider，挪到这一帧之后。
     scheduleScopedMicrotask(() {
@@ -112,7 +73,7 @@ abstract class BaseModuleTabPageState<T extends BaseModuleTabPage>
   /// 只记一笔，[onTabActivated] / [onShownToUserAgain] 时补做。
   @protected
   bool get isShownToUser =>
-      _tickersWereEnabled &&
+      isOnScreen &&
       (shellTab == null || homeShellTabNotifier.value == shellTab);
 
   void _onShellTabChanged() {

@@ -23,6 +23,14 @@ abstract interface class PrefStore {
   Future<void> setPref(String key, Object? value);
 }
 
+/// 背后是主库的偏好。主库以 `synchronous=NORMAL` 打开，[setPref] 返回不等于已落盘：先在
+/// 偏好里放手、随后删掉它引用的文件时，删之前要 [flushCommitsToDisk]，否则断电后偏好退回到
+/// 仍引用那个文件的状态，文件却已经没了。只实现 [PrefStore] 的（内存里的）没有落盘一说。
+abstract interface class DurablePrefStore implements PrefStore {
+  /// 见 `FushiDatabase.flushCommitsToDisk`。
+  Future<void> flushCommitsToDisk();
+}
+
 /// 偏好的类型化读：存值的形状与读法不符时给默认值，永远不因存值失败（同
 /// `PrefCodec.decode` 的契约）。
 extension TypedPrefRead on PrefStore {

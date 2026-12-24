@@ -19,8 +19,11 @@ import 'package:fushi_engine/media/manga/manga_json_lock.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/manga_volume_update.dart';
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
@@ -233,7 +236,14 @@ class MangaImporter {
   /// 抽成公开函数是因为「导入一本新漫画」与「把已在库的书就地转成漫画」
   /// （`book_format_rebuild.dart`）用的是同一批页图事实：两处各写一遍枚举/解码，
   /// 排序或宽高口径一旦漂开，转化产出的 `manga.json` 就与导入产出的不是同一种东西。
-  static Future<MokuroPayload> payloadFromImageFolder(Directory root) async {
+  ///
+  /// [originals]：[root] 里的页图（相对路径）→ 它刚刚拷自的原件，尺寸从原件量。内容相同，
+  /// 但刚写出来的文件头一次打开要等系统的实时防护扫描（Windows 上两千页约 8 秒，量原件
+  /// 不到 1 秒）。
+  static Future<MokuroPayload> payloadFromImageFolder(
+    Directory root, {
+    Map<String, File> originals = const <String, File>{},
+  }) async {
     if (!root.existsSync()) {
       throw MangaImportException('Manga image folder not found: ${root.path}');
     }
@@ -246,7 +256,10 @@ class MangaImporter {
       pages.add(
         MokuroImage(
           url: page.relativeUrl,
-          size: await pageSizeOfFile(page.file, page.relativeUrl),
+          size: await pageSizeOfFile(
+            originals[page.relativeUrl] ?? page.file,
+            page.relativeUrl,
+          ),
           blocks: const <MokuroBlock>[],
         ),
       );
@@ -472,12 +485,12 @@ class MangaImporter {
     }
 
     // 写序列化页/框结构（url 已改写为 destRel；mangaPayloadToJson 保留 lines_coords）。
-    final Map<String, Object?> serialized = mangaPayloadToJson(
+    final MangaJsonDocument document = await encodeMangaJsonInSlices(
       MokuroPayload(images: rewritten, ocr: payload.ocr),
     );
     await File(
       p.join(bookDir, MangaStorage.kMangaJsonFileName),
-    ).writeAsString(jsonEncode(serialized), flush: true);
+    ).writeAsBytes(document.bytes, flush: true);
 
     return (pageCount: total, coverRel: destRels.first);
   }
@@ -639,8 +652,9 @@ class MangaImporter {
     if (!jsonFile.existsSync()) {
       throw MangaImportException('Manga JSON not found: $mangaJsonPath');
     }
-    final String jsonStr = await jsonFile.readAsString();
-    final MokuroPayload payload = parseMangaJson(jsonStr);
+    final MokuroPayload payload = await readMangaJsonInBackground(
+      jsonFile.path,
+    );
     if (payload.images.isEmpty) {
       throw const MangaImportException('Manga JSON has no pages');
     }
@@ -773,15 +787,12 @@ class MangaImporter {
             (
               String storedTitle,
               String bookKey,
-              List<EpubBookMeta> liveBooks,
+              LiveExtractDirs liveExtractDirs,
             ) async {
-              final String bookDir = EpubStorage.moveDirIntoPlace(
+              final String bookDir = await EpubStorage.placeBookDir(
                 srcDir: Directory(stagedDir!),
                 targetDir: await MangaStorage.bookPath(bookKey),
-                liveExtractDirs: liveBooks.map(
-                  (EpubBookMeta b) =>
-                      rootRegistry.localPathOrEmpty(b.extractDir),
-                ),
+                liveExtractDirs: liveExtractDirs,
               );
               placedDir = bookDir;
               final int importedAtMs = DateTime.now().millisecondsSinceEpoch;
@@ -867,7 +878,8 @@ class MangaImporter {
   ///
   /// [MangaRebuildTarget.kind] 是「来源变了」时，换上去之前先把旧版本的 OCR 结果与附属
   /// 文件并进新版本（[carryMangaVolumeState]），换完把按页号记的位置迁到新页号
-  /// （[relocateMangaPageAnchors]）。
+  /// （[relocateMangaPageAnchors]），有声漫画的演出稿与成品同样换到新页号
+  /// （[MangaAudioPageUpdates]）。
   static Future<String> _rebuildInPlace({
     required FushiDatabase db,
     required Directory srcDir,
@@ -905,22 +917,45 @@ class MangaImporter {
         await place();
       } else {
         // 读旧 manga.json → 并进新版本 → 换目录整段持它的写锁：中间落盘的整卷 OCR
-        // 结果不能被旧的一份盖掉。
+        // 结果不能被旧的一份盖掉。外面再占住这一卷的有声产物：演出稿与成品按旧页号
+        // 做的，要跟着页表一起换（正在标注 / 生成就抛忙，这一卷留到下一轮扫描）。
         final String oldDir = target.extractDir;
-        relocation = await runExclusiveOnMangaJson(
-          p.join(oldDir, MangaStorage.kMangaJsonFileName),
+        relocation = await MangaAudioPageUpdates.guarded(
+          db,
+          target.bookKey,
           () async {
-            final MangaPageRelocation pages =
-                await carryMangaVolumeStateInBackground(
-                  oldDir: oldDir,
-                  stagedDir: staged,
-                );
-            if (pages.related ||
-                target.kind != MangaRebuildKind.sourceChangedUnrecorded) {
-              await place();
-              return pages;
+            final MangaPageRelocation? pages;
+            final Map<String, MangaArchivedPage> returnable =
+                await MangaAudioPageUpdates.returnablePages(target.bookKey);
+            try {
+              pages = await runExclusiveOnMangaJson(
+                p.join(oldDir, MangaStorage.kMangaJsonFileName),
+                () async {
+                  final MangaVolumeCarry carry =
+                      await carryMangaVolumeStateInBackground(
+                        oldDir: oldDir,
+                        stagedDir: staged,
+                        archived: returnable,
+                      );
+                  if (!carry.pages.related &&
+                      target.kind == MangaRebuildKind.sourceChangedUnrecorded) {
+                    return null;
+                  }
+                  await MangaAudioPageUpdates.begin(
+                    db,
+                    bookKey: target.bookKey,
+                    stagedDir: staged,
+                    carry: carry,
+                  );
+                  await place();
+                  return carry.pages;
+                },
+              );
+            } finally {
+              // 换成了就照日志做完，没换成日志在这里作废。
+              await MangaAudioPageUpdates.finish(db, target.bookKey);
             }
-            return null;
+            return pages;
           },
         );
         if (relocation == null) {
@@ -1006,7 +1041,9 @@ class MangaImporter {
     if (!jsonFile.existsSync()) {
       throw MangaImportException('Manga JSON not found: ${jsonFile.path}');
     }
-    final MokuroPayload payload = parseMangaJson(await jsonFile.readAsString());
+    final MokuroPayload payload = await readMangaJsonInBackground(
+      jsonFile.path,
+    );
     if (payload.images.isEmpty) {
       throw const MangaImportException('Manga JSON has no pages');
     }

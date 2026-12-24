@@ -56,12 +56,11 @@ Future<VideoWorkManualTarget?> videoWorkManualTargetForCollection(
     ))
       if (item.mediaType == 'video') item.entryKey,
   ];
-  final List<VideoMetadataWorkRow> memberWorks = <VideoMetadataWorkRow>[
-    for (final String bookUid in videoMembers)
-      if (await database.getVideoMetadataWorkByBook(bookUid)
-          case final VideoMetadataWorkRow row)
-        row,
-  ];
+  final List<VideoMetadataWorkRow> memberWorks = await database
+      .getVideoMetadataWorksFor(
+        collectionIds: const <int>[],
+        bookUids: videoMembers,
+      );
   if (memberWorks.length == 1) {
     return VideoWorkManualTargetExisting(memberWorks.single);
   }

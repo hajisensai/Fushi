@@ -239,12 +239,6 @@ abstract final class SeekLandingGuess {
         _refCount,
       ),
       Allowance(
-        'fushi/lib/src/media/video/video_subtitle_jump_panel.dart',
-        timedLifetime,
-        1,
-        '「已复制」角标的显示时长（UI 反馈，不推断 seek / 播放到没到）',
-      ),
-      Allowance(
         'fushi/lib/src/media/video/web_mine_return_state.dart',
         elapsedLifetime,
         1,

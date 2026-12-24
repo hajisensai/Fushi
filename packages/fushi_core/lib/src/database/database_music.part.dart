@@ -17,6 +17,15 @@ class MusicScanBatchWrite {
   final List<MusicTrackCreditsCompanion> credits;
 }
 
+/// 一首曲目的文件信息（[_FushiDbMusic.musicSourceFileRows]）。
+typedef MusicSourceFileRow = ({
+  String trackUid,
+  StoredPath path,
+  int fileSize,
+  int fileMtimeAt,
+  bool softDeleted,
+});
+
 /// 归组读出的一首曲目（[_FushiDbMusic._musicGroupingRows]）：[group] 是（来源, 目录,
 /// 专辑名键），[origin] 是原始归属（[MusicTracks.scanAlbumUid]，NULL 时取生效专辑），
 /// [artist] 是原始专辑的专辑艺人比较键（没写为 null）。
@@ -164,38 +173,8 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       incoming.tracks,
     );
     final MusicScanBatchWrite batch = _applyScanUidRemap(incoming, remap);
-    for (final MusicArtistsCompanion artist in batch.artists) {
-      await into(musicArtists).insert(
-        artist,
-        onConflict: DoUpdate<$MusicArtistsTable, MusicArtistRow>(
-          (_) => MusicArtistsCompanion(
-            name: artist.name,
-            sortName: artist.sortName,
-          ),
-        ),
-      );
-    }
-    for (final MusicAlbumsCompanion album in batch.albums) {
-      await into(musicAlbums).insert(
-        album,
-        onConflict: DoUpdate<$MusicAlbumsTable, MusicAlbumRow>(
-          (_) => MusicAlbumsCompanion(
-            title: album.title,
-            titleSort: album.titleSort,
-            albumArtistCredit: album.albumArtistCredit,
-            releaseDate: album.releaseDate,
-            catalogNo: album.catalogNo,
-            totalDiscs: album.totalDiscs,
-            coverPath: album.coverPath,
-            coverTrackUid: album.coverTrackUid,
-            mbReleaseId: album.mbReleaseId,
-            mbReleaseGroupId: album.mbReleaseGroupId,
-            updatedAt: album.updatedAt,
-          ),
-        ),
-      );
-    }
     final Map<int, Set<String>> touchedDirs = <int, Set<String>>{};
+    final List<MusicTracksCompanion> tracks = <MusicTracksCompanion>[];
     for (final MusicTracksCompanion raw in batch.tracks) {
       final String pathKey = musicTrackStoredPathKey(raw.path.value);
       // 落库值是按标签算的原始归属：生效专辑与原始归属同值落下，归组在本事务末尾按
@@ -211,30 +190,69 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
               .add(dir);
         }
       }
-      await into(musicTracks).insert(
-        track,
-        onConflict: DoUpdate<$MusicTracksTable, MusicTrackRow>(
-          (_) => track.copyWith(
-            addedAt: const Value<int>.absent(),
-            deletedAt: const Value<int?>(null),
-          ),
-          // 用户移除过的曲目（墓碑）：重扫见到文件也不复活。
-          where: ($MusicTracksTable old) => old.hiddenAt.isNull(),
-        ),
-      );
+      tracks.add(track);
     }
     final Set<String> creditedTracks = <String>{
       for (final MusicTracksCompanion t in batch.tracks) t.trackUid.value,
     };
-    if (creditedTracks.isNotEmpty) {
-      await (delete(musicTrackCredits)..where(
-            ($MusicTrackCreditsTable t) => t.trackUid.isInKeys(creditedTracks),
-          ))
-          .go();
-    }
-    for (final MusicTrackCreditsCompanion credit in batch.credits) {
-      await into(musicTrackCredits).insertOnConflictUpdate(credit);
-    }
+    // 四张表的行合成一次提交给数据库执行器：逐行 await 时每行都是一次跨 isolate 往返
+    // （一批 256 首约 800 次），时间几乎全花在往返上。
+    await this.batch((Batch b) {
+      for (final MusicArtistsCompanion artist in batch.artists) {
+        b.insert(
+          musicArtists,
+          artist,
+          onConflict: DoUpdate<$MusicArtistsTable, MusicArtistRow>(
+            (_) => MusicArtistsCompanion(
+              name: artist.name,
+              sortName: artist.sortName,
+            ),
+          ),
+        );
+      }
+      for (final MusicAlbumsCompanion album in batch.albums) {
+        b.insert(
+          musicAlbums,
+          album,
+          onConflict: DoUpdate<$MusicAlbumsTable, MusicAlbumRow>(
+            (_) => MusicAlbumsCompanion(
+              title: album.title,
+              titleSort: album.titleSort,
+              albumArtistCredit: album.albumArtistCredit,
+              releaseDate: album.releaseDate,
+              catalogNo: album.catalogNo,
+              totalDiscs: album.totalDiscs,
+              coverPath: album.coverPath,
+              coverTrackUid: album.coverTrackUid,
+              mbReleaseId: album.mbReleaseId,
+              mbReleaseGroupId: album.mbReleaseGroupId,
+              updatedAt: album.updatedAt,
+            ),
+          ),
+        );
+      }
+      for (final MusicTracksCompanion track in tracks) {
+        b.insert(
+          musicTracks,
+          track,
+          onConflict: DoUpdate<$MusicTracksTable, MusicTrackRow>(
+            (_) => track.copyWith(
+              addedAt: const Value<int>.absent(),
+              deletedAt: const Value<int?>(null),
+            ),
+            // 用户移除过的曲目（墓碑）：重扫见到文件也不复活。
+            where: ($MusicTracksTable old) => old.hiddenAt.isNull(),
+          ),
+        );
+      }
+      if (creditedTracks.isNotEmpty) {
+        b.deleteWhere(
+          musicTrackCredits,
+          ($MusicTrackCreditsTable t) => t.trackUid.isInKeys(creditedTracks),
+        );
+      }
+      b.insertAllOnConflictUpdate(musicTrackCredits, batch.credits);
+    });
     // 标签里没有 MBID 的文件刚被按标签冲回 NULL：把识别身份（v133 刮削结论）重放上去。
     if (creditedTracks.isNotEmpty) {
       await _reapplyMusicScrapeOverlaySql(this, creditedTracks.toList());
@@ -312,6 +330,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     });
   }
 
+  /// 一条归组查询最多合并的目录数（每个目录一个 OR 分支、5 个变量）。
+  static const int _groupingDirChunk = 100;
+
   /// 同一张 CD 因专辑艺人标签不齐被拆开时并回一张（BUG-5164），只在 [dirsBySource]
   /// （来源 id → 目录前缀，见 [musicTrackDirPrefix]）这些目录上按当前在库状态重算。
   ///
@@ -330,9 +351,16 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
   Future<int> _regroupMusicAlbumDirs(Map<int, Set<String>> dirsBySource) async {
     int changed = 0;
     for (final MapEntry<int, Set<String>> source in dirsBySource.entries) {
-      for (final String prefix in source.value) {
+      final List<String> dirs = source.value.toList();
+      for (int i = 0; i < dirs.length; i += _groupingDirChunk) {
         changed += await _applyMusicAlbumGrouping(
-          await _musicGroupingRows(sourceId: source.key, dirPrefix: prefix),
+          await _musicGroupingRows(
+            sourceId: source.key,
+            dirPrefixes: dirs.sublist(
+              i,
+              (i + _groupingDirChunk).clamp(0, dirs.length),
+            ),
+          ),
         );
       }
     }
@@ -346,11 +374,11 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
 
   /// 归组要的行：曲目 uid / 来源 / 路径键 / 生效与原始专辑 + 原始专辑的名字与专辑艺人。
   /// 只列用到的列（`selectOnly`）：迁移阶梯里调用时后续版本才加的列还不存在。
-  /// [dirPrefix] 给了就只读这个目录（路径键区间走 `idx_music_tracks_path_key`，再排除
-  /// 子目录），否则读 [sourceId]（为 null 时全部来源）。
+  /// [dirPrefixes] 给了就只读这些目录（各按路径键区间走 `idx_music_tracks_path_key`，再
+  /// 排除子目录），否则读 [sourceId]（为 null 时全部来源）。
   Future<List<_MusicGroupingRow>> _musicGroupingRows({
     int? sourceId,
-    String? dirPrefix,
+    List<String>? dirPrefixes,
   }) async {
     final Expression<String> origin = coalesce<String>(<Expression<String>>[
       musicTracks.scanAlbumUid,
@@ -372,22 +400,18 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     Expression<bool> where =
         (musicTracks.deletedAt.isNull() | musicTracks.hiddenAt.isNotNull()) &
         origin.isNotNull();
-    where &= sourceId == null
-        ? musicTracks.sourceId.isNotNull()
-        : musicTracks.sourceId.equals(sourceId);
-    if (dirPrefix != null) {
-      final int last = dirPrefix.codeUnitAt(dirPrefix.length - 1);
-      final String upper =
-          dirPrefix.substring(0, dirPrefix.length - 1) +
-          String.fromCharCode(last + 1);
-      final Expression<String> rest = musicTracks.pathKey.substrExpr(
-        Variable<String>(dirPrefix).length + const Constant<int>(1),
-      );
-      where &=
-          musicTracks.pathKey.isBiggerOrEqualValue(dirPrefix) &
-          musicTracks.pathKey.isSmallerThanValue(upper) &
-          rest.like('%/%').not() &
-          rest.like(r'%\%').not();
+    if (sourceId == null) {
+      where &= musicTracks.sourceId.isNotNull();
+    } else if (dirPrefixes == null) {
+      where &= musicTracks.sourceId.equals(sourceId);
+    } else {
+      // 来源条件写成表达式、不给索引用：没有统计信息时规划器总是先挑等值的
+      // `idx_music_tracks_source`，每查一个目录就把整个来源扫一遍，全源重扫随曲目数平方
+      // 增长。这里该走的是目录区间。
+      where &= (musicTracks.sourceId + const Constant<int>(0)).equals(sourceId);
+      where &= Expression.or(<Expression<bool>>[
+        for (final String prefix in dirPrefixes) _directlyInMusicDir(prefix),
+      ]);
     }
     q.where(where);
     return <_MusicGroupingRow>[
@@ -412,6 +436,20 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
             },
           ),
     ];
+  }
+
+  /// 路径键直接在目录 [prefix]（[musicTrackDirPrefix]）下、不含子目录的曲目。
+  Expression<bool> _directlyInMusicDir(String prefix) {
+    final int last = prefix.codeUnitAt(prefix.length - 1);
+    final String upper =
+        prefix.substring(0, prefix.length - 1) + String.fromCharCode(last + 1);
+    final Expression<String> rest = musicTracks.pathKey.substrExpr(
+      Variable<String>(prefix).length + const Constant<int>(1),
+    );
+    return musicTracks.pathKey.isBiggerOrEqualValue(prefix) &
+        musicTracks.pathKey.isSmallerThanValue(upper) &
+        rest.like('%/%').not() &
+        rest.like(r'%\%').not();
   }
 
   /// 按 [_regroupMusicAlbumDirs] 的规则算每首的生效专辑，只写和现值不同的行。
@@ -464,25 +502,55 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
   /// 每次重扫都重新解析一遍。
   Future<List<({String path, int mtimeAt, int size, String trackUid})>>
   musicTrackFilesOfSource(int sourceId) async {
-    final List<MusicTrackRow> rows =
-        await (select(musicTracks)..where(
-              ($MusicTracksTable t) =>
-                  t.sourceId.equals(sourceId) &
-                  (t.deletedAt.isNull() | t.hiddenAt.isNotNull()),
-            ))
+    final List<TypedResult> rows =
+        await (selectOnly(musicTracks)
+              ..addColumns(<Expression<Object>>[
+                musicTracks.path,
+                musicTracks.fileMtimeAt,
+                musicTracks.fileSize,
+                musicTracks.trackUid,
+              ])
+              ..where(
+                musicTracks.sourceId.equals(sourceId) &
+                    (musicTracks.deletedAt.isNull() |
+                        musicTracks.hiddenAt.isNotNull()),
+              ))
             .get();
     return <({String path, int mtimeAt, int size, String trackUid})>[
-      for (final MusicTrackRow r in rows)
+      for (final TypedResult r in rows)
         // 解析不了（来源已删、宿主没有这个根）= 文件不在，不进比对清单。
-        if (rootRegistry.tryResolve(r.path) case final String path)
+        if (rootRegistry.tryResolve(r.readWithConverter(musicTracks.path)!)
+            case final String path)
           (
             path: path,
-            mtimeAt: r.fileMtimeAt,
-            size: r.fileSize,
-            trackUid: r.trackUid,
+            mtimeAt: r.read(musicTracks.fileMtimeAt)!,
+            size: r.read(musicTracks.fileSize)!,
+            trackUid: r.read(musicTracks.trackUid)!,
           ),
     ];
   }
+
+  /// 来源 [sourceId] 名下全部曲目行的文件信息（含软删的）：对齐来源成员表用，只读用到的列。
+  Future<List<MusicSourceFileRow>> musicSourceFileRows(int sourceId) =>
+      (selectOnly(musicTracks)
+            ..addColumns(<Expression<Object>>[
+              musicTracks.trackUid,
+              musicTracks.path,
+              musicTracks.fileSize,
+              musicTracks.fileMtimeAt,
+              musicTracks.deletedAt,
+            ])
+            ..where(musicTracks.sourceId.equals(sourceId)))
+          .map(
+            (TypedResult r) => (
+              trackUid: r.read(musicTracks.trackUid)!,
+              path: r.readWithConverter(musicTracks.path)!,
+              fileSize: r.read(musicTracks.fileSize)!,
+              fileMtimeAt: r.read(musicTracks.fileMtimeAt)!,
+              softDeleted: r.read(musicTracks.deletedAt) != null,
+            ),
+          )
+          .get();
 
   /// 需要 EBU R128 现扫的在库曲目（设计 §7.3）：标签里没有曲目增益、也还没扫过。
   Future<List<MusicTrackRow>> listMusicTracksNeedingLoudnessScan({
@@ -619,10 +687,12 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
             ]))
           .watch();
 
-  /// 曲库里的全部在库曲目（软删除外），按专辑 / 碟号 / 轨号 / 标题排序。
+  /// 曲库里的全部在库曲目（软删除外），按专辑 / 碟号 / 轨号 / 标题排序；[trackUids]
+  /// 只取其中这些。
   Future<List<MusicTrackRow>> listMusicTracks({
     String? albumUid,
     int? sourceId,
+    Iterable<String>? trackUids,
   }) {
     final SimpleSelectStatement<$MusicTracksTable, MusicTrackRow> q = select(
       musicTracks,
@@ -632,6 +702,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     }
     if (albumUid != null) {
       q.where(($MusicTracksTable t) => t.albumUid.equals(albumUid));
+    }
+    if (trackUids != null) {
+      q.where(($MusicTracksTable t) => t.trackUid.isInKeys(trackUids));
     }
     q.orderBy(<OrderingTerm Function($MusicTracksTable)>[
       ($MusicTracksTable t) => OrderingTerm(expression: t.albumUid),
@@ -648,8 +721,8 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
           .getSingleOrNull();
 
   /// 至少有一首在库曲目的专辑，以及光盘专辑（盘加进曲库、章节还没导入时也要能看到它，
-  /// 「章节导入为曲目」的入口就在这张专辑上），按标题排序。
-  Future<List<MusicAlbumRow>> listMusicAlbums() {
+  /// 「章节导入为曲目」的入口就在这张专辑上），按标题排序；[albumUids] 只取其中这些。
+  Future<List<MusicAlbumRow>> listMusicAlbums({Iterable<String>? albumUids}) {
     final Expression<bool> hasLiveTrack = existsQuery(
       select(musicTracks)..where(
         ($MusicTracksTable t) =>
@@ -657,7 +730,12 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       ),
     );
     return (select(musicAlbums)
-          ..where(($MusicAlbumsTable t) => hasLiveTrack | t.discUid.isNotNull())
+          ..where(
+            ($MusicAlbumsTable t) => albumUids == null
+                ? hasLiveTrack | t.discUid.isNotNull()
+                : t.albumUid.isInKeys(albumUids) &
+                      (hasLiveTrack | t.discUid.isNotNull()),
+          )
           ..orderBy(<OrderingTerm Function($MusicAlbumsTable)>[
             ($MusicAlbumsTable t) => OrderingTerm(
               expression: coalesce(<Expression<String>>[t.titleSort, t.title]),
@@ -666,14 +744,26 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         .get();
   }
 
+  /// 一批专辑的行（不看还有没有在库曲目：歌单条目可能指向已软删的曲目）。
+  Future<Map<String, MusicAlbumRow>> listMusicAlbumsByUid(
+    Iterable<String> albumUids,
+  ) async => <String, MusicAlbumRow>{
+    for (final MusicAlbumRow a in await (select(
+      musicAlbums,
+    )..where(($MusicAlbumsTable t) => t.albumUid.isInKeys(albumUids))).get())
+      a.albumUid: a,
+  };
+
   Future<MusicAlbumRow?> getMusicAlbum(String albumUid) =>
       (select(musicAlbums)
             ..where(($MusicAlbumsTable t) => t.albumUid.equals(albumUid)))
           .getSingleOrNull();
 
-  /// 以 [role]（默认曲目艺人）出现在至少一首在库曲目里的艺人，按排序名。
+  /// 以 [roles]（默认曲目艺人）出现在至少一首在库曲目里的艺人，按排序名；[artistUids]
+  /// 只取其中这些。
   Future<List<MusicArtistRow>> listMusicArtists({
     Set<String> roles = const <String>{'artist', 'album_artist'},
+    Iterable<String>? artistUids,
   }) {
     final Expression<bool> credited = existsQuery(
       select(musicTrackCredits).join(<Join>[
@@ -688,7 +778,11 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       ),
     );
     return (select(musicArtists)
-          ..where((_) => credited)
+          ..where(
+            ($MusicArtistsTable t) => artistUids == null
+                ? credited
+                : t.artistUid.isInKeys(artistUids) & credited,
+          )
           ..orderBy(<OrderingTerm Function($MusicArtistsTable)>[
             ($MusicArtistsTable t) => OrderingTerm(
               expression: coalesce(<Expression<String>>[t.sortName, t.name]),
@@ -696,6 +790,30 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
           ]))
         .get();
   }
+
+  /// 除 [excludingTracks] 外，还有在库曲目署名（[roles]）的艺人 uid：藏起上锁曲目后
+  /// 判哪些艺人还该列出来。
+  Future<Set<String>> creditedMusicArtistUids({
+    required Iterable<String> excludingTracks,
+    Set<String> roles = const <String>{'artist', 'album_artist'},
+  }) async => <String>{
+    for (final TypedResult r
+        in await (selectOnly(musicTrackCredits, distinct: true).join(<Join>[
+                innerJoin(
+                  musicTracks,
+                  musicTracks.trackUid.equalsExp(musicTrackCredits.trackUid) &
+                      musicTracks.deletedAt.isNull(),
+                  useColumns: false,
+                ),
+              ])
+              ..addColumns(<Expression<Object>>[musicTrackCredits.artistUid])
+              ..where(
+                musicTrackCredits.role.isInKeys(roles) &
+                    musicTrackCredits.trackUid.isNotInKeys(excludingTracks),
+              ))
+            .get())
+      r.read(musicTrackCredits.artistUid)!,
+  };
 
   /// 某艺人署名（[roles]）的在库曲目。
   Future<List<MusicTrackRow>> listMusicTracksByArtist(
@@ -1227,6 +1345,20 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
   Future<List<MusicTrackRow>> listRecentlyPlayedMusicTracks({
     int limit = 20,
   }) async {
+    final List<String> uids = await recentlyPlayedMusicTrackUids(limit: limit);
+    if (uids.isEmpty) return const <MusicTrackRow>[];
+    final Map<String, MusicTrackRow> byUid = <String, MusicTrackRow>{
+      for (final MusicTrackRow t in await listMusicTracks(trackUids: uids))
+        t.trackUid: t,
+    };
+    return <MusicTrackRow>[
+      for (final String uid in uids)
+        if (byUid[uid] != null) byUid[uid]!,
+    ];
+  }
+
+  /// [listRecentlyPlayedMusicTracks] 的曲目 uid（新的在前）。
+  Future<List<String>> recentlyPlayedMusicTrackUids({int limit = 20}) async {
     final Expression<int> lastPlayed = musicPlayEvents.startedAt.max();
     final List<TypedResult> rows =
         await (selectOnly(musicPlayEvents).join(<Join>[
@@ -1247,22 +1379,8 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
               ])
               ..limit(limit))
             .get();
-    final List<String> uids = <String>[
+    return <String>[
       for (final TypedResult r in rows) r.read(musicPlayEvents.trackUid)!,
-    ];
-    if (uids.isEmpty) return const <MusicTrackRow>[];
-    final Map<String, MusicTrackRow> byUid = <String, MusicTrackRow>{
-      for (final MusicTrackRow t
-          in await (select(musicTracks)..where(
-                ($MusicTracksTable t) =>
-                    t.trackUid.isInKeys(uids) & t.deletedAt.isNull(),
-              ))
-              .get())
-        t.trackUid: t,
-    };
-    return <MusicTrackRow>[
-      for (final String uid in uids)
-        if (byUid[uid] != null) byUid[uid]!,
     ];
   }
 
@@ -1447,6 +1565,32 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
               ),
             );
       });
+
+  /// 各歌单条目的曲目 uid（歌单 uid → 按位置排；没有条目的歌单不在里面）；
+  /// [playlistUids] 只取其中这些。
+  Future<Map<String, List<String>>> musicPlaylistEntryTrackUids({
+    Iterable<String>? playlistUids,
+  }) async {
+    final SimpleSelectStatement<
+      $MusicPlaylistEntriesTable,
+      MusicPlaylistEntryRow
+    >
+    q = select(musicPlaylistEntries)
+      ..orderBy(<OrderingTerm Function($MusicPlaylistEntriesTable)>[
+        ($MusicPlaylistEntriesTable t) => OrderingTerm(expression: t.position),
+        ($MusicPlaylistEntriesTable t) => OrderingTerm(expression: t.id),
+      ]);
+    if (playlistUids != null) {
+      q.where(
+        ($MusicPlaylistEntriesTable t) => t.playlistUid.isInKeys(playlistUids),
+      );
+    }
+    final Map<String, List<String>> out = <String, List<String>>{};
+    for (final MusicPlaylistEntryRow r in await q.get()) {
+      (out[r.playlistUid] ??= <String>[]).add(r.trackUid);
+    }
+    return out;
+  }
 
   /// 歌单条目（按位置排）。
   Future<List<MusicPlaylistEntryRow>> listMusicPlaylistEntries(

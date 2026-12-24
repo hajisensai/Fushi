@@ -302,37 +302,31 @@ MokuroPayload _mokuroPayloadFromRoot(Map<String, Object?> decoded) {
     return const MokuroPayload(images: <MokuroImage>[]);
   }
 
-  final List<MokuroImage> images = <MokuroImage>[];
-  for (final Object? rawPage in rawPages) {
-    if (rawPage is! Map) {
-      continue;
-    }
-
-    final double width = _asDouble(rawPage['img_width']);
-    final double height = _asDouble(rawPage['img_height']);
-    final String url = normalizeMangaUrl(
-      (rawPage['img_path'] as String?) ?? '',
-    );
-
-    final List<MokuroBlock> blocks = <MokuroBlock>[];
-    final Object? rawBlocks = rawPage['blocks'];
-    if (rawBlocks is List) {
-      for (int i = 0; i < rawBlocks.length; i++) {
-        final Object? rawBlock = rawBlocks[i];
-        if (rawBlock is! Map) {
-          continue;
-        }
-        blocks.add(_parseBlock(rawBlock, i, zIndexKey: null));
-      }
-    }
-
-    images.add(
-      MokuroImage(url: url, size: MokuroSize(width, height), blocks: blocks),
-    );
-  }
-
-  return MokuroPayload(images: images);
+  return MokuroPayload(
+    images: <MokuroImage>[
+      for (final Object? rawPage in rawPages)
+        if (rawPage is Map) mokuroPageFromJson(rawPage),
+    ],
+  );
 }
+
+/// `.mokuro` 的 `pages[]` 里一页，规矩同 [mangaPageFromJson]。
+MokuroImage mokuroPageFromJson(Map<dynamic, dynamic> rawPage) => MokuroImage(
+  url: normalizeMangaUrl((rawPage['img_path'] as String?) ?? ''),
+  size: MokuroSize(
+    _asDouble(rawPage['img_width']),
+    _asDouble(rawPage['img_height']),
+  ),
+  blocks: _parseBlocks(rawPage['blocks'], zIndexKey: null),
+);
+
+List<MokuroBlock> _parseBlocks(Object? raw, {required String? zIndexKey}) =>
+    <MokuroBlock>[
+      if (raw is List)
+        for (int i = 0; i < raw.length; i++)
+          if (raw[i] case final Map<dynamic, dynamic> block)
+            _parseBlock(block, i, zIndexKey: zIndexKey),
+    ];
 
 /// Parse the internal `manga.json` format
 /// (`{pages:[{url,width,height,blocks:[{box,vertical,font_size,z_index,lines,
@@ -355,39 +349,23 @@ MokuroPayload _mangaJsonOf(Object? decoded) {
     return const MokuroPayload(images: <MokuroImage>[]);
   }
 
-  final List<MokuroImage> images = <MokuroImage>[];
-  for (final Object? rawPage in rawPages) {
-    if (rawPage is! Map) {
-      continue;
-    }
-
-    final double width = _asDouble(rawPage['width']);
-    final double height = _asDouble(rawPage['height']);
-    final String url = normalizeMangaUrl((rawPage['url'] as String?) ?? '');
-
-    final List<MokuroBlock> blocks = <MokuroBlock>[];
-    final Object? rawBlocks = rawPage['blocks'];
-    if (rawBlocks is List) {
-      for (int i = 0; i < rawBlocks.length; i++) {
-        final Object? rawBlock = rawBlocks[i];
-        if (rawBlock is! Map) {
-          continue;
-        }
-        blocks.add(_parseBlock(rawBlock, i, zIndexKey: 'z_index'));
-      }
-    }
-
-    images.add(
-      MokuroImage(url: url, size: MokuroSize(width, height), blocks: blocks),
-    );
-  }
-
   return MokuroPayload(
-    images: images,
+    images: <MokuroImage>[
+      for (final Object? rawPage in rawPages)
+        if (rawPage is Map) mangaPageFromJson(rawPage),
+    ],
     ocr: _parseOcrMetadata(decoded['ocr']),
     pdfTextLayerVersion: (decoded['pdf_text_layer_version'] as num?)?.toInt(),
   );
 }
+
+/// `manga.json` 的 `pages[]` 里一页（[mangaPageToJson] 的逆）。形状不符时抛类型错误，
+/// 由调用方经 [parseUntrusted] 定型。
+MokuroImage mangaPageFromJson(Map<dynamic, dynamic> rawPage) => MokuroImage(
+  url: normalizeMangaUrl((rawPage['url'] as String?) ?? ''),
+  size: MokuroSize(_asDouble(rawPage['width']), _asDouble(rawPage['height'])),
+  blocks: _parseBlocks(rawPage['blocks'], zIndexKey: 'z_index'),
+);
 
 /// Serialise a [MokuroPayload] into the internal `manga.json` structure
 /// (`{pages:[{url,width,height,blocks:[{box,vertical,font_size,z_index,lines,
@@ -407,49 +385,50 @@ Map<String, Object?> mangaPayloadToJson(MokuroPayload payload) {
     if (payload.pdfTextLayerVersion != null)
       'pdf_text_layer_version': payload.pdfTextLayerVersion,
     'pages': <Map<String, Object?>>[
-      for (final MokuroImage image in payload.images)
-        <String, Object?>{
-          'url': image.url,
-          'width': image.size.width,
-          'height': image.size.height,
-          'blocks': <Map<String, Object?>>[
-            for (final MokuroBlock block in image.blocks)
-              <String, Object?>{
-                'box': <double>[
-                  block.rectangle.left,
-                  block.rectangle.top,
-                  block.rectangle.right,
-                  block.rectangle.bottom,
-                ],
-                'vertical': block.isVertical,
-                'font_size': block.fontSize,
-                'z_index': block.zIndex,
-                'lines': block.lines,
-                if (block.linesCoords != null)
-                  'lines_coords': block.linesCoords,
-                if (block.confidence != null) 'confidence': block.confidence,
-                if (block.aiRecognized) 'ai_recognized': true,
-                if (block.pdfTextLayer) 'pdf_text_layer': true,
-                if (block.regions != null)
-                  'regions': <Map<String, Object?>>[
-                    for (final MangaOcrTextRegion region in block.regions!)
-                      <String, Object?>{
-                        'box': <double>[
-                          region.rectangle.left,
-                          region.rectangle.top,
-                          region.rectangle.right,
-                          region.rectangle.bottom,
-                        ],
-                        'utf16_start': region.utf16Start,
-                        'utf16_end': region.utf16End,
-                      },
-                  ],
-              },
-          ],
-        },
+      for (final MokuroImage image in payload.images) mangaPageToJson(image),
     ],
   };
 }
+
+/// `manga.json` 的 `pages[]` 里一页。
+Map<String, Object?> mangaPageToJson(MokuroImage image) => <String, Object?>{
+  'url': image.url,
+  'width': image.size.width,
+  'height': image.size.height,
+  'blocks': <Map<String, Object?>>[
+    for (final MokuroBlock block in image.blocks)
+      <String, Object?>{
+        'box': <double>[
+          block.rectangle.left,
+          block.rectangle.top,
+          block.rectangle.right,
+          block.rectangle.bottom,
+        ],
+        'vertical': block.isVertical,
+        'font_size': block.fontSize,
+        'z_index': block.zIndex,
+        'lines': block.lines,
+        if (block.linesCoords != null) 'lines_coords': block.linesCoords,
+        if (block.confidence != null) 'confidence': block.confidence,
+        if (block.aiRecognized) 'ai_recognized': true,
+        if (block.pdfTextLayer) 'pdf_text_layer': true,
+        if (block.regions != null)
+          'regions': <Map<String, Object?>>[
+            for (final MangaOcrTextRegion region in block.regions!)
+              <String, Object?>{
+                'box': <double>[
+                  region.rectangle.left,
+                  region.rectangle.top,
+                  region.rectangle.right,
+                  region.rectangle.bottom,
+                ],
+                'utf16_start': region.utf16Start,
+                'utf16_end': region.utf16End,
+              },
+          ],
+      },
+  ],
+};
 
 MangaOcrMetadata? _parseOcrMetadata(Object? raw) {
   if (raw is! Map) {

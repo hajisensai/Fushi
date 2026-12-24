@@ -58,49 +58,50 @@ final class _LegacyVideoStages extends _VideoDownloadFormStages {
         .getVideoDownloadJobFiles(job.jobId);
     int videoCount = 0;
     final int now = _pipeline._now().millisecondsSinceEpoch;
-    for (final VideoDownloadJobFileRow row in rows) {
-      _pipeline._ensureLeaseHeld();
-      final TorrentFileEntry? backendFile = row.backendFileIndex == null
-          ? null
-          : byIndex[row.backendFileIndex!];
-      if (backendFile == null) continue;
-      final String? absolutePath =
-          VideoDownloadPipelineService._resolveBackendFileLocalPath(
-            remoteSavePath: rootRegistry.localPathOrEmpty(
-              job.observedSavePath!,
-            ),
-            relativePath: backendFile.name,
-            mapping: saveRoot.mapping,
-            localSaveRoot: saveRoot.localPath,
+    await _pipeline._writeVerifiedFileRows((
+      Map<int, VideoDownloadJobFilesCompanion> verified,
+    ) async {
+      for (final VideoDownloadJobFileRow row in rows) {
+        _pipeline._ensureLeaseHeld();
+        final TorrentFileEntry? backendFile = row.backendFileIndex == null
+            ? null
+            : byIndex[row.backendFileIndex!];
+        if (backendFile == null) continue;
+        final String? absolutePath =
+            VideoDownloadPipelineService._resolveBackendFileLocalPath(
+              remoteSavePath: rootRegistry.localPathOrEmpty(
+                job.observedSavePath!,
+              ),
+              relativePath: backendFile.name,
+              mapping: saveRoot.mapping,
+              localSaveRoot: saveRoot.localPath,
+            );
+        if (absolutePath == null) {
+          throw VideoDownloadPipelineActionRequired(
+            'Legacy backend file is outside the observed save path: '
+            '${backendFile.name}',
           );
-      if (absolutePath == null) {
-        throw VideoDownloadPipelineActionRequired(
-          'Legacy backend file is outside the observed save path: '
-          '${backendFile.name}',
+        }
+        final File localFile = File(absolutePath);
+        if (!await localFile.exists()) {
+          throw VideoDownloadPipelineActionRequired(
+            'Legacy backend file is not accessible on this device: '
+            '${backendFile.name}',
+          );
+        }
+        if (backendFile.size > 0 &&
+            await localFile.length() != backendFile.size) {
+          throw VideoDownloadPipelineActionRequired(
+            'Legacy backend file size does not match: ${backendFile.name}',
+          );
+        }
+        final bool isVideo = VideoDownloadPipelineService._isVideoFile(
+          backendFile.name,
         );
-      }
-      final File localFile = File(absolutePath);
-      if (!await localFile.exists()) {
-        throw VideoDownloadPipelineActionRequired(
-          'Legacy backend file is not accessible on this device: '
-          '${backendFile.name}',
+        final VideoNameInfo parsed = parseVideoFilename(
+          p.basename(backendFile.name),
         );
-      }
-      if (backendFile.size > 0 &&
-          await localFile.length() != backendFile.size) {
-        throw VideoDownloadPipelineActionRequired(
-          'Legacy backend file size does not match: ${backendFile.name}',
-        );
-      }
-      final bool isVideo = VideoDownloadPipelineService._isVideoFile(
-        backendFile.name,
-      );
-      final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(backendFile.name),
-      );
-      await _pipeline.database.updateVideoDownloadJobFile(
-        row.id,
-        VideoDownloadJobFilesCompanion(
+        verified[row.id] = VideoDownloadJobFilesCompanion(
           currentRelativePath: Value<String>(backendFile.name),
           finalAbsolutePath: Value<StoredPath?>(
             rootRegistry.toStoredNullable(absolutePath),
@@ -116,10 +117,10 @@ final class _LegacyVideoStages extends _VideoDownloadFormStages {
           ),
           error: const Value<String?>(null),
           updatedAt: Value<int>(now),
-        ),
-      );
-      if (isVideo) videoCount++;
-    }
+        );
+        if (isVideo) videoCount++;
+      }
+    });
     if (videoCount == 0) {
       throw const VideoDownloadPipelineActionRequired(
         'The legacy torrent has no supported video files',

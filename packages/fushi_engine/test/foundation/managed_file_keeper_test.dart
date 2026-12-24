@@ -25,6 +25,25 @@ final ManagedAreaTable _areas = ManagedAreaTable(const <ManagedArea>[
   ManagedArea('game_covers', StorageRootId.documents, 'game_covers'),
 ]);
 
+/// 记下每次落盘那一刻 [watched] 还在不在：删文件必须排在落盘之后。
+final class _FlushRecordingDatabase extends FushiDatabase {
+  _FlushRecordingDatabase() : super.forTesting(NativeDatabase.memory());
+
+  final List<FileSystemEntity> watched = <FileSystemEntity>[];
+  final List<List<bool>> flushes = <List<bool>>[];
+
+  /// 非空时落盘失败。
+  Object? failure;
+
+  @override
+  Future<void> flushCommitsToDisk() async {
+    flushes.add(<bool>[
+      for (final FileSystemEntity e in watched) e.existsSync(),
+    ]);
+    if (failure case final Object error) throw error;
+  }
+}
+
 void main() {
   late Directory tmp;
   late String support;
@@ -123,6 +142,46 @@ void main() {
     await keeper.runPass();
     expect(a.existsSync(), isFalse);
     expect(await rows(), isEmpty);
+  });
+
+  test('回收先把释放引用的提交落盘再删文件；落盘失败一个都不删；没有要删的不落盘', () async {
+    final _FlushRecordingDatabase recording = _FlushRecordingDatabase();
+    final ManagedFileKeeper k = ManagedFileKeeper(recording, now: () => clock);
+    addTearDown(() async {
+      await k.stop();
+      await recording.close();
+    });
+    final File a = await write(support, 'video_covers/a.jpg');
+    final File b = await write(support, 'video_covers/b.jpg');
+    recording.watched.addAll(<File>[a, b]);
+    for (final String name in <String>['a', 'b']) {
+      await recording.customStatement(
+        'INSERT INTO video_books (book_uid, title, video_path, cover_path) '
+        'VALUES (?, ?, ?, ?)',
+        <Object?>[
+          name,
+          name,
+          'fushi-ext:E:/v/$name.mkv',
+          'fushi-root://support/video_covers/$name.jpg',
+        ],
+      );
+    }
+    await k.runPass();
+    expect(recording.flushes, isEmpty);
+
+    recording.failure = const FileSystemException('flush refused');
+    await recording.customStatement('DELETE FROM video_books');
+    await k.runPass();
+    expect(a.existsSync() && b.existsSync(), isTrue);
+
+    recording
+      ..failure = null
+      ..flushes.clear();
+    await k.runPass();
+    expect(a.existsSync() || b.existsSync(), isFalse);
+    expect(recording.flushes, <List<bool>>[
+      <bool>[true, true],
+    ], reason: '一页一次，落盘时两个文件都还在');
   });
 
   test('删合集：自有封面与附加图（外键级联删行）一起回收；区域外的用户图不登记、不删', () async {

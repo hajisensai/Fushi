@@ -127,6 +127,7 @@ import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
     show pruneMissingVideoRows, syncVideoSourceMembers;
 import 'package:fushi_engine/storage/long_path_tree.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 
 export 'package:fushi_engine/media/library_scan/library_scan_host.dart'
     show SourceScanBlock;
@@ -427,14 +428,17 @@ class _MangaVolumeTally {
   final List<String> repairedFromChangedPaths = <String>[];
 
   /// 跑一卷：[body] 返回 true 计一卷入库，false 是「已在库 / 不是漫画」的正常
-  /// 跳过；[DuplicateImportCancelledException] 同样是正常跳过；其它异常记为该卷
-  /// 失败。
+  /// 跳过；[DuplicateImportCancelledException] 同样是正常跳过；有声内容正在标注 / 生成的卷
+  /// （[MangaAudioVolumeBusyException]）这一轮不动、也不记新签名，下一轮扫描自然再来；
+  /// 其它异常记为该卷失败。
   Future<void> attempt(String path, Future<bool> Function() body) async {
     onAttempt?.call(path);
     try {
       if (await body()) imported++;
     } on DuplicateImportCancelledException catch (e) {
       _log('SourceLibraryScanner skip duplicate manga ${e.title} ($path)');
+    } on MangaAudioVolumeBusyException catch (e) {
+      _log('SourceLibraryScanner manga update waits for the next scan: $e');
     } catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
       if (e is DatabaseWorkCancelledException) rethrow;
@@ -2556,29 +2560,28 @@ class SourceLibraryScanner {
         format: BookFormat.manga.dbValue,
         restore: (EpubBookRow _) =>
             throw StateError('Indexing never replaces existing content'),
-        place:
-            (String storedTitle, String bookKey, List<EpubBookMeta> _) async {
-              final String dir = await MangaStorage.bookPath(bookKey);
-              if (await FileSystemEntity.type(dir, followLinks: false) !=
-                  FileSystemEntityType.notFound) {
-                throw const MangaImportException(
-                  'Volume directory is already in use',
-                );
-              }
-              await _db.insertEpubBook(
-                MangaImporter.bookRowFor(
-                  bookKey: bookKey,
-                  title: storedTitle,
-                  coverRel: '',
-                  bookDir: dir,
-                  pageCount: 0,
-                  importedAt: DateTime.now().millisecondsSinceEpoch,
-                  sourceId: id.sourceId,
-                  sourceMetadata: kRemoteMangaIndexMetadata,
-                ),
-              );
-              return bookKey;
-            },
+        place: (String storedTitle, String bookKey, LiveExtractDirs _) async {
+          final String dir = await MangaStorage.bookPath(bookKey);
+          if (await FileSystemEntity.type(dir, followLinks: false) !=
+              FileSystemEntityType.notFound) {
+            throw const MangaImportException(
+              'Volume directory is already in use',
+            );
+          }
+          await _db.insertEpubBook(
+            MangaImporter.bookRowFor(
+              bookKey: bookKey,
+              title: storedTitle,
+              coverRel: '',
+              bookDir: dir,
+              pageCount: 0,
+              importedAt: DateTime.now().millisecondsSinceEpoch,
+              sourceId: id.sourceId,
+              sourceMetadata: kRemoteMangaIndexMetadata,
+            ),
+          );
+          return bookKey;
+        },
       );
       await id.record(path, key);
       return true;
@@ -3190,7 +3193,7 @@ class SourceLibraryScanner {
     }
     // 与视频分支对称：入库后把分卷按系列持久归组（BUG-3441）。不留到书架页
     // 打开才归——本机作为互联 host / 合集云同步源时，对端拿到的归属来自这里。
-    await BookSeriesGrouper(_db).groupAll();
+    await BookSeriesGrouping.of(_db).settle();
   }
 
   Future<void> _scanVideoKind(_KindScanRun run, _KindScanOutcome out) async {
@@ -3220,7 +3223,12 @@ class SourceLibraryScanner {
       List<String> failedPaths,
       Object? firstError,
     })
-    imported = await _importVideos(run.plan, run.source.id, run.files);
+    imported = await _importVideos(
+      run.plan,
+      run.source.id,
+      run.files,
+      groupingMode: run.source.videoGroupingMode,
+    );
     final List<String> createdVideoPaths = imported.createdPaths;
     out.newVideoUids = imported.createdUids;
     out.mediaCount = createdVideoPaths.length;
@@ -3275,8 +3283,10 @@ class SourceLibraryScanner {
         ).groupPaths(
           videoPaths: <String>[
             for (final ScanVideoItem item in run.plan.videos)
-              if (run.source.videoGroupingMode == 'folder' ||
-                  classifyLocalVideoExtra(item.videoPath) == null)
+              if (_joinsVideoGrouping(
+                item.videoPath,
+                run.source.videoGroupingMode,
+              ))
                 item.videoPath,
           ],
           createdVideoPaths: createdVideoPaths,
@@ -3428,7 +3438,7 @@ class SourceLibraryScanner {
         manga.claims!,
       );
     }
-    await BookSeriesGrouper(_db).groupAll();
+    await BookSeriesGrouping.of(_db).settle();
   }
 
   Future<void> _scanAudiobookKind(
@@ -5106,7 +5116,12 @@ class SourceLibraryScanner {
       Object? firstError,
     })
   >
-  _importVideos(ScanPlan plan, int sourceId, SourceFileSystem fs) async {
+  _importVideos(
+    ScanPlan plan,
+    int sourceId,
+    SourceFileSystem fs, {
+    String? groupingMode,
+  }) async {
     if (plan.videos.isEmpty) {
       return (
         createdPaths: const <String>[],
@@ -5156,6 +5171,14 @@ class SourceLibraryScanner {
     Future<String?> subtitleOf(ScanVideoItem item) =>
         pickedSubtitles[item] ??= pickSubtitle(item);
 
+    // 要参加归组的新行当场记下来源的分组选择（一次性导入随后删掉临时来源，选择不能跟着
+    // 丢）；归组器就不必在每一行刚写完之后再逐行改一遍。
+    Value<String?> groupingModeOf(ScanVideoItem item) =>
+        groupingMode != null &&
+            _joinsVideoGrouping(item.videoPath, groupingMode)
+        ? Value<String?>(groupingMode)
+        : const Value<String?>.absent();
+
     // 身份（同路径复用 / 同一批去重 / 搬家改指与并重复行 / 归属错位改正 / 新建 uid）全由
     // 入库单一入口定（BUG-443、BUG-2979、BUG-4820、BUG-5530）；本方法只给出「这一行长
     // 什么样」：标题、sidecar 字幕与它的 cue。
@@ -5170,6 +5193,7 @@ class SourceLibraryScanner {
         return VideoRowDraft(
           title: title,
           fields: VideoBooksCompanion(
+            videoGroupingMode: groupingModeOf(item),
             coverPath: const Value<StoredPath?>(null),
             streamSpecJson: Value<String?>(
               StreamVideoSpec(
@@ -5187,9 +5211,10 @@ class SourceLibraryScanner {
         // 封面一律留空入库，抽帧交给书架的补齐产线（见本方法文档 BUG-2569）。
         return VideoRowDraft(
           title: title,
-          fields: const VideoBooksCompanion(
-            coverPath: Value<StoredPath?>(null),
-            embeddedSubtitleTrack: Value<int?>(0),
+          fields: VideoBooksCompanion(
+            videoGroupingMode: groupingModeOf(item),
+            coverPath: const Value<StoredPath?>(null),
+            embeddedSubtitleTrack: const Value<int?>(0),
           ),
         );
       }
@@ -5204,6 +5229,7 @@ class SourceLibraryScanner {
       return VideoRowDraft(
         title: title,
         fields: VideoBooksCompanion(
+          videoGroupingMode: groupingModeOf(item),
           coverPath: const Value<StoredPath?>(null),
           subtitleSource: Value<StoredSubtitleSource?>(
             StoredSubtitleSource.file(rootRegistry.toStored(subtitlePath)),
@@ -5223,7 +5249,7 @@ class SourceLibraryScanner {
     try {
       void report(String path) =>
           _host.activity.reportImportItem(sourceId, path);
-      // BUG-2570：一个文件的失败只作废这个文件（逐条事务），失败逐条记账，扫描结束后
+      // BUG-2570：一个文件的失败只作废这个文件（好的按块落库），失败逐条记账，扫描结束后
       // 汇总成一条指名道姓的错误，成功的照常入库。已在库的无归属行不被本源认领（手动
       // 导入的行移除来源时不连带删掉）。
       final List<VideoAdmissionOutcome> outcomes = streamInPlace
@@ -5324,6 +5350,10 @@ class SourceLibraryScanner {
       }
     }
   }
+
+  /// 扫描计划里的视频 [path] 参不参加归组：作品模式下预告 / 花絮这类特典不参加。
+  static bool _joinsVideoGrouping(String path, String groupingMode) =>
+      groupingMode == 'folder' || classifyLocalVideoExtra(path) == null;
 
   /// 每份清单独立准入。与散装视频一样，单份清单的读取或导入失败只计入部分失败，
   /// 不能让后续清单、已收集的 HLS 或光盘停止导入。空清单保留原合集，不计失败。

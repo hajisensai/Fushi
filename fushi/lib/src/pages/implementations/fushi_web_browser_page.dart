@@ -2305,38 +2305,50 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     final int count = _tabs.length;
     final ThemeData theme = Theme.of(context);
     final Color fg = FushiRoleColors.of(context).label;
+    final Widget content = SizedBox.square(
+      dimension: 48,
+      child: Center(
+        child: Container(
+          width: 22,
+          height: 22,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: Border.all(color: fg, width: 1.8),
+            borderRadius: FushiBorderRadius.chip,
+          ),
+          child: Text(
+            count > 99 ? '99+' : '$count',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: fg,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
     return FushiTooltip(
       message: t.web_browser_tab_count(count: count),
-      child: Semantics(
-        button: true,
-        label: t.web_browser_tab_count(count: count),
-        excludeSemantics: true,
-        child: FushiPressScale(
-          child: InkResponse(
-            key: const ValueKey<String>('web-browser-tab-count'),
-            radius: 24,
-            onTap: () => unawaited(_openGrid()),
-            child: SizedBox.square(
-              dimension: 48,
-              child: Center(
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: fg, width: 1.8),
-                    borderRadius: FushiBorderRadius.chip,
-                  ),
-                  child: Text(
-                    count > 99 ? '99+' : '$count',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => Semantics(
+          button: true,
+          label: t.web_browser_tab_count(count: count),
+          excludeSemantics: true,
+          child: FushiPressScale(
+            child: InkResponse(
+              key: const ValueKey<String>('web-browser-tab-count'),
+              radius: 24,
+              onTap: () => unawaited(_openGrid()),
+              child: content,
             ),
+          ),
+        ),
+        apple: (BuildContext context) => FushiPressScale(
+          child: FushiPlainButton(
+            key: const ValueKey<String>('web-browser-tab-count'),
+            semanticLabel: t.web_browser_tab_count(count: count),
+            borderRadius: const BorderRadius.all(Radius.circular(48 / 2)),
+            onPressed: () => unawaited(_openGrid()),
+            child: ExcludeSemantics(child: content),
           ),
         ),
       ),
@@ -2848,9 +2860,12 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
                   top: 0,
                   bottom: 0,
                   width: kWebBrowserSidebarWidth,
-                  child: Material(
-                    elevation: drawerOpen ? 4 : 0,
-                    child: _buildSidebar(context),
+                  child: FushiSkinSwitch(
+                    material: (BuildContext context) => Material(
+                      elevation: drawerOpen ? 4 : 0,
+                      child: _buildSidebar(context),
+                    ),
+                    apple: (BuildContext context) => _buildSidebar(context),
                   ),
                 ),
               ],

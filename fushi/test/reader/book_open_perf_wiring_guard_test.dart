@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_progress_state.dart';
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
@@ -88,13 +89,31 @@ void main() {
     );
   });
 
-  test('_applyCharCounts 重建累计前缀并刷新进度总字数', () {
+  test('换字数表整页重建：跳转记录的全书百分比也按这张表折算', () {
     final String body = methodBody(
       src,
       'void _applyCharCounts(List<int> counts)',
     );
-    expect(containsCodeLine(body, '_chapterCumulativeChars'), isTrue);
-    expect(containsCodeLine(body, '_progressTotalChars'), isTrue);
+    expect(containsCodeLine(body, '_rebuild('), isTrue);
+  });
+
+  test('落定每章字数：重建累计前缀、刷新总字数、通知监听者一次', () {
+    final ReaderProgressState progress = ReaderProgressState();
+    int notified = 0;
+    progress.addListener(() => notified++);
+    progress.applyChapterCharCounts(<int>[10, 20, 30]);
+    expect(progress.chapterCumulativeChars, <int>[0, 10, 30]);
+    expect(progress.totalChars, 60);
+    expect(notified, 1);
+    // 占位零计数不把已知总数清掉。
+    progress.applyChapterCharCounts(<int>[0, 0, 0]);
+    expect(progress.totalChars, 60);
+    progress.update(currentChars: 5, totalChars: 60);
+    progress.update(currentChars: 5, totalChars: 60);
+    expect(notified, 3, reason: '值没变不通知');
+    progress.dispose();
+    progress.applyChapterCharCounts(<int>[1]);
+    expect(progress.totalChars, 1, reason: '销毁后晚到的重算不抛');
   });
 
   test('跨章收藏高亮复用书内缓存并按 section 过滤', () {

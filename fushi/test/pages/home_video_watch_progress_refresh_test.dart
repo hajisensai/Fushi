@@ -1,7 +1,8 @@
 import 'dart:async' show unawaited;
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +26,24 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_progress_seed.dart';
+
+/// 数对 `video_progress` 的整表读（没有 WHERE 的 select）。
+class _ProgressTableReads extends QueryInterceptor {
+  int unfiltered = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (statement.contains('FROM "video_progress"') &&
+        !statement.contains('WHERE')) {
+      unfiltered++;
+    }
+    return super.runSelect(executor, statement, args);
+  }
+}
 
 /// BUG-3610：从合集详情页播放 → 退回详情页 → 再退回视频媒体库，库页卡片上的
 /// 观看进度停在旧值（看到第 7 集仍显示第 6 集），要下拉同步或杀进程才刷新。
@@ -63,6 +82,7 @@ void main() {
   });
 
   late FushiDatabase db;
+  late _ProgressTableReads progressReads;
   late PreferencesRepository prefs;
   late PlatformServices platformServices;
   late FakeAnkiRepository ankiRepository;
@@ -74,7 +94,10 @@ void main() {
     showShellTabForTest(HomeTab.video);
     SharedPreferences.setMockInitialValues(<String, Object>{});
     LocaleSettings.setLocale(AppLocale.zhCn);
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    progressReads = _ProgressTableReads();
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(progressReads),
+    );
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     storeDir = Directory.systemTemp.createTempSync(
@@ -235,6 +258,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+
+    // 播放页每秒一个断点：盖在下面的库页只记是哪一条，不读进度表。
+    progressReads.unfiltered = 0;
+    for (int i = 1; i <= 5; i++) {
+      await VideoProgressStore.of(db).putPosition(
+        const VideoProgressKey('video/ps-ep2'),
+        positionMs: i * 1000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(progressReads.unfiltered, 0);
 
     await watchEpisode2ToEnd();
     await tester.pump(const Duration(milliseconds: 500));

@@ -357,6 +357,18 @@ struct JudgedRegister {
     want: Vec<i64>,
 }
 
+/// 一个规范键的寄存器（[Index::class_groups]）：(写入 (k, state), 来自哪几个 (成员, 原值键))。
+type Group = (Vec<(i64, i64)>, BTreeSet<(Ref, Vec<u8>)>);
+
+/// 归回涉及的名字（改名后的名字与它的规范名）：寄存器里没有这些名字写的写入时，换名不改变谁见过谁（支配只问「上下文里
+/// 这条写入的写入者那一格 ≥ 它的 seq」，那一格的写入者不在换名表里就不变），按类判与按原值判相同。
+fn renamed_names(writers: &WriterAliases) -> BTreeSet<&str> {
+    writers
+        .iter()
+        .flat_map(|(n, o)| [n.as_str(), o.as_str()])
+        .collect()
+}
+
 impl<'t, 'c> Index<'t, 'c> {
     /// 按类读的入口先过这一关：别名表还没重算（[Index::aliases_stale]：[Index::hold_aliases] 攒着、或证据变了还没
     /// [Index::settle]）时报错，不拿旧别名表静默判。
@@ -863,71 +875,31 @@ impl<'t, 'c> Index<'t, 'c> {
             Some(w) => std::rc::Rc::clone(w),
             None => std::rc::Rc::new(self.writer_aliases()?),
         };
-        // 规范键 → (写入 (k, state), 来自哪几个 (成员, 原值键))。
-        type Group = (Vec<(i64, i64)>, BTreeSet<(Ref, Vec<u8>)>);
-        let mut groups: BTreeMap<String, Group> = BTreeMap::new();
-        for m in &members {
-            for (key, k, state) in self.member_registers(kind, m)? {
-                let text = read_edit_key(&mut Reader::new(&key))
-                    .map_err(|e| format!("gen4 index: bad register key: {e}"))?;
-                if let Pick::Conflicts { pre, .. } | Pick::Keys { pre, .. } = pick {
-                    if !pre(&text) {
-                        continue;
-                    }
-                }
-                let ck = self.canonical_key(&text)?;
-                if let Pick::Conflicts { tracks, .. } | Pick::Keys { tracks, .. } = pick {
-                    if !tracks(&ck) {
-                        continue;
-                    }
-                }
-                let g = groups.entry(ck).or_default();
-                g.0.push((k, state));
-                g.1.insert((m.clone(), key));
-            }
-        }
+        let groups = self.class_groups(kind, &members, pick)?;
         let conflicts_only = matches!(pick, Pick::Conflicts { .. });
-        // 归回涉及的名字（改名后的名字与它的规范名）：寄存器里没有这些名字写的写入时，换名不改变谁见过谁（支配只问
-        // 「上下文里这条写入的写入者那一格 ≥ 它的 seq」，那一格的写入者不在换名表里就不变），按类判与按原值判相同。
-        let renamed_names: BTreeSet<&str> = writers
-            .iter()
-            .flat_map(|(n, o)| [n.as_str(), o.as_str()])
-            .collect();
+        let renamed_names = renamed_names(&writers);
         let renamed = Renamed::default();
         // 每个规范键各自判活着的，行最后一次拼：不带旧戳的写入的上下文回答的是「见没见过别的要的行」，要的行跨键算
         // （笔记的「待裁决」看删除见没见过别的键上的内容修改，原值拼法也是整个实体一次拼）。[Pick::Keys] 时要的行只是
         // 选中键上的，上下文只列它们的 dot；出的行之间逐对的回答不变（[Index::class_lines_picked] 的契约）。
         let (mut ks, mut emit) = (Vec::new(), Vec::new());
         let mut keys: HashMap<i64, String> = HashMap::new();
-        for (key, (mut rows, raw)) in groups {
-            rows.sort_unstable();
-            if shortcut && raw.len() == 1 && !self.touches_renamed(&rows, &renamed_names)? {
-                if conflicts_only && !rows.iter().any(|&(_, s)| s == R_CONFLICT) {
-                    continue;
-                }
-                for &(k, s) in rows.iter().filter(|&&(_, s)| s >= R_DOMINATED) {
-                    ks.push(k);
-                    emit.push(s >= R_LIVE);
-                    keys.insert(k, key.clone());
-                }
-                continue;
-            }
+        for (key, (rows, raw)) in groups {
             let c = Canon {
                 writers: &writers,
                 renamed: &renamed,
                 entity: entity.clone(),
-                key: key.clone(),
+                key,
                 keys: None,
             };
-            self.class_judged += 1;
-            let (live, want) = self.judged(&rows, Some(&c))?;
-            if conflicts_only && !want.contains(&R_CONFLICT) {
+            let states = self.group_states(rows, shortcut && raw.len() == 1, &renamed_names, &c)?;
+            if conflicts_only && !states.iter().any(|&(_, s)| s == R_CONFLICT) {
                 continue;
             }
-            for (&(k, _), &w) in live.iter().zip(&want) {
+            for (k, s) in states {
                 ks.push(k);
-                emit.push(w >= R_LIVE);
-                keys.insert(k, key.clone());
+                emit.push(s >= R_LIVE);
+                keys.insert(k, c.key.clone());
             }
         }
         if !emit.iter().any(|&e| e) {
@@ -950,6 +922,116 @@ impl<'t, 'c> Index<'t, 'c> {
             ));
         }
         Ok((out, top))
+    }
+
+    /// 别名类 [members] 过 [pick] 的寄存器，按规范键成组：规范键 → (写入 (k, state), 来自哪几个 (成员, 原值键))。
+    fn class_groups(
+        &self,
+        kind: EntKind,
+        members: &[Ref],
+        pick: &Pick<'_>,
+    ) -> Result<BTreeMap<String, Group>, String> {
+        let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        for m in members {
+            for (key, k, state) in self.member_registers(kind, m)? {
+                let text = read_edit_key(&mut Reader::new(&key))
+                    .map_err(|e| format!("gen4 index: bad register key: {e}"))?;
+                if let Pick::Conflicts { pre, .. } | Pick::Keys { pre, .. } = pick {
+                    if !pre(&text) {
+                        continue;
+                    }
+                }
+                let ck = self.canonical_key(&text)?;
+                if let Pick::Conflicts { tracks, .. } | Pick::Keys { tracks, .. } = pick {
+                    if !tracks(&ck) {
+                        continue;
+                    }
+                }
+                let g = groups.entry(ck).or_default();
+                g.0.push((k, state));
+                g.1.insert((m.clone(), key));
+            }
+        }
+        Ok(groups)
+    }
+
+    /// 一个规范键（[c] 的 `key`）的写入按类判定的状态：参与判定的那些（≥ [R_DOMINATED]），按操作主键。[single] = 只来自
+    /// 一个原值寄存器：没有归回写入者 [names] 写的就直接取 `reg_ix` 的状态（捷径的条件与理由见 [Index::class_lines]）。
+    fn group_states(
+        &mut self,
+        mut rows: Vec<(i64, i64)>,
+        single: bool,
+        names: &BTreeSet<&str>,
+        c: &Canon<'_>,
+    ) -> Result<Vec<(i64, i64)>, String> {
+        rows.sort_unstable();
+        if single && !self.touches_renamed(&rows, names)? {
+            rows.retain(|&(_, s)| s >= R_DOMINATED);
+            return Ok(rows);
+        }
+        self.class_judged += 1;
+        let (live, want) = self.judged(&rows, Some(c))?;
+        Ok(live.iter().map(|&(k, _)| k).zip(want).collect())
+    }
+
+    /// 别名类 [canon] 每个寄存器按类判定的生效写入：(规范键, HLC 物理时刻, 归一后的值)，按键序交给 [sink]；键过 [value]
+    /// 的才读值（别的给 null）。[keys] 给了 = 只要这些规范键。
+    ///
+    /// 与 [Index::class_lines] 再过寄存器内核（`registers`）得到的胜者逐个相同，但不拼修改行、不算写入之间的「见没见
+    /// 过」、不把行写成 JSON 再解析一遍：浏览整列读字段原文与最后改动时刻走这里（以前这两步占首次全文检索 / 首次按修改
+    /// 时间排序的八成）。测试 `class_winning_values_are_the_kernel_winners_of_the_lines`。
+    pub(super) fn class_winning_values(
+        &mut self,
+        kind: EntKind,
+        canon: &Ref,
+        keys: Option<&dyn Fn(&str) -> bool>,
+        value: &dyn Fn(&str) -> bool,
+        sink: &mut dyn FnMut(&str, i64, &Value),
+    ) -> Result<(), String> {
+        self.aliases_settled()?;
+        let entity = self.canonical(canon)?.text();
+        let members = self.members(canon)?;
+        let writers = match &self.pass_writers {
+            Some(w) => std::rc::Rc::clone(w),
+            None => std::rc::Rc::new(self.writer_aliases()?),
+        };
+        let any = |_: &str| true;
+        let pick = match keys {
+            None => Pick::All,
+            Some(tracks) => Pick::Keys { pre: &any, tracks },
+        };
+        let names = renamed_names(&writers);
+        let renamed = Renamed::default();
+        for (key, (rows, raw)) in self.class_groups(kind, &members, &pick)? {
+            let c = Canon {
+                writers: &writers,
+                renamed: &renamed,
+                entity: entity.clone(),
+                key,
+                keys: None,
+            };
+            let states = self.group_states(rows, raw.len() == 1, &names, &c)?;
+            let Some(&(k, _)) = states.iter().find(|&&(_, s)| s >= R_WINNER) else {
+                continue;
+            };
+            let wanted = value(&c.key);
+            let Some(e) = self.t.edit_read(k, wanted)? else {
+                return Err(format!("gen4 index: register row {k} is not an edit"));
+            };
+            let physical = match &e.head.stamp {
+                Some(s) => super::derive::stamp_physical(s),
+                None => e.wall,
+            };
+            let v = match e.value.as_deref().filter(|_| wanted) {
+                Some(text) => {
+                    let raw: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+                    self.canonical_value(&c.key, &raw)?
+                }
+                None => Value::Null,
+            };
+            sink(&c.key, physical, &v);
+        }
+        Ok(())
     }
 
     /// 这组写入（(操作主键, 状态)）里有没有 [names] 里的名字写的（dot 的写入者：带旧戳的取旧戳的写入者，不带的取设备）。
@@ -1538,7 +1620,7 @@ fn value_ids_by(key: &str, v: &Value, text: IdText<'_>) -> Result<Value, String>
 }
 
 /// 整份 JSON 里嵌的 ID（文件头「内嵌的 ID」）逐个换成 [text] 给的；`f` 当修改键交给 [key]。
-fn json_ids_by(v: &Value, text: IdText<'_>, key: IdText<'_>) -> Result<Value, String> {
+pub(super) fn json_ids_by(v: &Value, text: IdText<'_>, key: IdText<'_>) -> Result<Value, String> {
     Ok(match v {
         Value::Object(m) => {
             let edit_key = m.get("f").and_then(Value::as_str);
@@ -1904,6 +1986,51 @@ mod tests {
                         assert_eq!(fast.0.len(), 2, "{name}: both writes live");
                         assert!(fast.0.iter().all(|l| l.0 == fkey(w.c_field)), "{name}");
                     }
+                    Ok(())
+                })
+                .unwrap();
+            });
+        }
+    }
+
+    /// [Index::class_winning_values] 的胜者、时刻、值与拼出修改行再过寄存器内核的投影（`NoteContent::of_edits`）相同：单一寄存器的
+    /// 捷径、并发、跨成员、跨原值键各一次。
+    #[test]
+    fn class_winning_values_are_the_kernel_winners_of_the_lines() {
+        use crate::registers::NoteContent;
+        let w = twin();
+        for (name, writes, _) in class_line_cases(&w) {
+            with(|t, col| {
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    feed(t, &mut ix, col, 0xa1, &twin_ops(&w));
+                    for (i, (e, k, v)) in writes.iter().enumerate() {
+                        let b = edit(EntKind::Note, *e, k, json!(v));
+                        native(
+                            t,
+                            &mut ix,
+                            col,
+                            &op(0xb1 + i as u8, 1, 200 + i as i64, &[], &b),
+                        );
+                    }
+                    ix.settle()?;
+                    let lines = ix
+                        .class_lines_by(EntKind::Note, &r(w.c_note), &Pick::All, true, "")?
+                        .0;
+                    let edits: Vec<crate::registers::StoredEdit<'_>> = lines
+                        .iter()
+                        .map(|(_, j, s)| (j.as_str(), *s, None))
+                        .collect();
+                    let mut got = NoteContent::default();
+                    ix.class_winning_values(
+                        EntKind::Note,
+                        &r(w.c_note),
+                        None,
+                        &|_| true,
+                        &mut |k, at, v| got.add(k, at, v),
+                    )?;
+                    assert_eq!(got, NoteContent::of_edits(&edits)?, "{name}");
+                    assert!(!got.values.is_empty(), "{name}");
                     Ok(())
                 })
                 .unwrap();

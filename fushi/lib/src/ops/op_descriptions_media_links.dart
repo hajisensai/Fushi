@@ -238,37 +238,40 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
           final List<Object?> upgraded =
               payload['upgraded'] as List? ?? const <Object?>[];
           int reverted = 0;
-          for (final Object? raw in fresh) {
-            if (raw is! Map) continue;
-            final MediaLinkId? id = mediaLinkIdFromJson(raw['id']);
-            if (id == null || !await _sameLinkWrite(db, id, raw, ownedFields)) {
-              continue;
+          await db.transaction(() async {
+            for (final Object? raw in fresh) {
+              if (raw is! Map) continue;
+              final MediaLinkId? id = mediaLinkIdFromJson(raw['id']);
+              if (id == null ||
+                  !await _sameLinkWrite(db, id, raw, ownedFields)) {
+                continue;
+              }
+              // 这一轮新写的行：建议直接删；AI 生效的写墓碑（之前没有这一行）。用户
+              // 之后确认 / 否决过的两者都拒绝，算已被处理。
+              if (await db.discardMediaLinkSuggestion(id) ||
+                  await db.revertAiMediaLink(id)) {
+                reverted++;
+              }
             }
-            // 这一轮新写的行：建议直接删；AI 生效的写墓碑（之前没有这一行）。用户
-            // 之后确认 / 否决过的两者都拒绝，算已被处理。
-            if (await db.discardMediaLinkSuggestion(id) ||
-                await db.revertAiMediaLink(id)) {
-              reverted++;
+            for (final Object? raw in upgraded) {
+              if (raw is! Map) continue;
+              final MediaLinkId? id = mediaLinkIdFromJson(raw['id']);
+              final Object? previous = raw['previous'];
+              if (id == null ||
+                  previous is! Map ||
+                  !await _sameLinkWrite(db, id, raw, ownedFields)) {
+                continue;
+              }
+              if (await db.revertAiMediaLink(
+                id,
+                previous: MediaLinkRow.fromJson(
+                  Map<String, dynamic>.from(previous),
+                ),
+              )) {
+                reverted++;
+              }
             }
-          }
-          for (final Object? raw in upgraded) {
-            if (raw is! Map) continue;
-            final MediaLinkId? id = mediaLinkIdFromJson(raw['id']);
-            final Object? previous = raw['previous'];
-            if (id == null ||
-                previous is! Map ||
-                !await _sameLinkWrite(db, id, raw, ownedFields)) {
-              continue;
-            }
-            if (await db.revertAiMediaLink(
-              id,
-              previous: MediaLinkRow.fromJson(
-                Map<String, dynamic>.from(previous),
-              ),
-            )) {
-              reverted++;
-            }
-          }
+          });
           final int total = fresh.length + upgraded.length;
           if (total > 0 && reverted == 0) {
             return const OpUndoOutcome.superseded('这些连接都已被处理过');

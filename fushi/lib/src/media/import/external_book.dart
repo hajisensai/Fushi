@@ -1,5 +1,6 @@
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/ttu_filename.dart';
+import 'package:fushi_engine/epub/book_content_restore.dart'
+    show findBookByTitleIdentity;
 import 'package:path/path.dart' as p;
 
 /// 「从 app 外用 Fushi 打开」时认作书 / 漫画的扩展名（小写、带点）。
@@ -45,10 +46,5 @@ String? firstExternalBookArg(List<String> args) {
 ///
 /// 外部再次打开同一本书时，导入层按 skip 策略抛 `DuplicateImportCancelledException`
 /// （只带拟用标题）；这里把它换回已在库那一本，直接打开它而不是复制一份。
-Future<String?> existingBookKeyForTitle(FushiDatabase db, String title) async {
-  final String key = sanitizeTtuFilename(title);
-  for (final EpubBookMeta meta in await db.getEpubBookMetas()) {
-    if (sanitizeTtuFilename(meta.title) == key) return meta.bookKey;
-  }
-  return null;
-}
+Future<String?> existingBookKeyForTitle(FushiDatabase db, String title) async =>
+    (await findBookByTitleIdentity(db, title))?.bookKey;

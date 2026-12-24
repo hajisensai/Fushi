@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassPopover;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,11 +101,14 @@ void main() {
       final Finder button = find.text('1.0×');
       expect(button, findsOneWidget);
       await tester.tap(button);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      // 弹层先量内容、再逐帧展开，一次大步推不完。
+      for (int i = 0; i < 50; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       final Finder slider = find.byKey(kLyricsSpeedPanelKey);
       expect(slider, findsOneWidget);
       expect(find.byType(LyricsSpeedPanel), findsOneWidget);
+      expect(find.byType(GlassPopover), findsOneWidget, reason: '从按钮流体展开');
       expect(tester.takeException(), isNull);
 
       // 面板打开即聚焦拖动条：→ 两下 = +0.10×（与普通模式同一步进）。
@@ -135,7 +140,9 @@ void main() {
       // Esc 关闭面板。
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      for (int i = 0; i < 50; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       expect(find.byType(LyricsSpeedPanel), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

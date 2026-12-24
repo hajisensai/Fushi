@@ -239,6 +239,10 @@ _users = <String, ({Set<String> states, String why})>{
     states: <String>{'sourceShareLedger'},
     why: '来源共享账本分账',
   ),
+  'fushi/lib/src/sync/sync_orchestrator/video_metadata.part.dart': (
+    states: <String>{'videoMetadataPull'},
+    why: '刮削元数据的拉取基线与账只对一台 host 成立',
+  ),
   'fushi/lib/src/sync/sync_orchestrator/dictionaries.part.dart': (
     states: <String>{'remoteDictionaryCatalog'},
     why: '同步后对账词典目录',

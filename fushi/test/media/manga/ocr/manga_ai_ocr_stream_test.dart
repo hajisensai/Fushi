@@ -11,6 +11,7 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
@@ -59,6 +60,15 @@ void main() {
       ),
     ],
   );
+
+  MangaJsonDocument documentOf(List<MokuroImage> pages) =>
+      MangaJsonDocument.build(
+        ocr: null,
+        pdfTextLayerVersion: null,
+        pages: <MangaJsonPage>[
+          for (final MokuroImage page in pages) MangaJsonPage.encode(page),
+        ],
+      );
 
   /// 引擎产物（`manga_ocr_out/manga.json`），finished 事件指向它。
   Future<String> writeResult(List<MokuroImage> pages) async {
@@ -156,6 +166,36 @@ void main() {
     expect(update.pageIndex, 0);
     expect(update.page!.blocks.single.lines, <String>['機嫌の悪い']);
     expect(f.clients.calls, 1, reason: '同一页只送一次');
+  });
+
+  test('观察者（阅读页）退出时还有改好没落盘的页：照样落盘，不跟着页面丢', () async {
+    final String resultPath = await writeResult(<MokuroImage>[
+      localPage('p1.png', '期限の悪い'),
+    ]);
+    final f = follower(reply: '{"blocks":[{"id":1,"text":"機嫌の悪い"}]}');
+    final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
+    final StreamController<MangaOcrBackgroundEvent> source =
+        StreamController<MangaOcrBackgroundEvent>();
+    final MangaOcrRunningJob running = registry.start(
+      job: job(source, f.follower),
+      mangaJsonPath: mangaJsonPath,
+    );
+    final StreamSubscription<MangaOcrBackgroundEvent> page = running.events
+        .listen((_) {});
+    source.add(
+      MangaOcrBackgroundEvent.finished(
+        pagesTotal: 1,
+        resultPath: resultPath,
+        sources: await MangaPageSnapshot.take(dir.path),
+        external: false,
+      ),
+    );
+    await source.close();
+    await f.clients.firstStarted.timeout(const Duration(seconds: 5));
+    await page.cancel();
+    f.clients.releaseAll();
+    await f.follower.done.timeout(const Duration(seconds: 5));
+    expect(readBookJson().images.single.blocks.single.lines, <String>['機嫌の悪い']);
   });
 
   test('全局名额在大模型收尾前就释放：下一卷不等上一卷的大模型', () async {
@@ -330,7 +370,7 @@ void main() {
       final int diagnosticsBefore = log.diagnosticEntries.length;
       follower.onPersisted(
         resultPath,
-        parseMangaJson(await File(resultPath).readAsString()),
+        MangaJsonDocument.scan(await File(resultPath).readAsBytes()),
       );
       await follower.done.timeout(const Duration(seconds: 5));
       final Iterable<ErrorLogEntry> newErrors = log.entries
@@ -362,7 +402,7 @@ void main() {
     f.clients.releaseAll();
     f.follower.onPersisted(
       resultPath,
-      parseMangaJson(await File(resultPath).readAsString()),
+      MangaJsonDocument.scan(await File(resultPath).readAsBytes()),
     );
     await f.follower.done.timeout(const Duration(seconds: 5));
     expect(
@@ -464,7 +504,7 @@ void main() {
       );
       final List<MangaOcrPageUpdate> updates = <MangaOcrPageUpdate>[];
       s.follower.updates.listen(updates.add);
-      s.follower.onPersisted(mangaJsonPath, MokuroPayload(images: pages));
+      s.follower.onPersisted(mangaJsonPath, documentOf(pages));
 
       // 第 1 页改好：只进待写批，不写盘、不补发。
       await s.clients.started(1).timeout(const Duration(seconds: 5));
@@ -518,7 +558,7 @@ void main() {
       );
       final List<MangaOcrPageUpdate> updates = <MangaOcrPageUpdate>[];
       s.follower.updates.listen(updates.add);
-      s.follower.onPersisted(mangaJsonPath, MokuroPayload(images: pages));
+      s.follower.onPersisted(mangaJsonPath, documentOf(pages));
       await s.clients.started(1).timeout(const Duration(seconds: 5));
       s.clients.release(1);
       await s.clients.started(2).timeout(const Duration(seconds: 5));
@@ -556,8 +596,7 @@ void main() {
       trackingFlushTimers(
         const Duration(hours: 1),
         flushTimers,
-        () =>
-            s.follower.onPersisted(mangaJsonPath, MokuroPayload(images: pages)),
+        () => s.follower.onPersisted(mangaJsonPath, documentOf(pages)),
       );
       await s.clients.started(1).timeout(const Duration(seconds: 5));
       s.clients.release(1);
@@ -636,10 +675,7 @@ void main() {
         trackingFlushTimers(
           interval,
           flushTimers,
-          () => s.follower.onPersisted(
-            mangaJsonPath,
-            MokuroPayload(images: pages),
-          ),
+          () => s.follower.onPersisted(mangaJsonPath, documentOf(pages)),
         );
         await s.clients.started(1).timeout(const Duration(seconds: 5));
         s.clients.release(1);

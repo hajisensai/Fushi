@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:fushi/src/profile/profile_view_model.dart'
-    show fushiDatabaseProvider;
+import 'package:fushi/src/models/app_model.dart' show fushiDatabaseProvider;
 import 'package:fushi/src/web_browser/data/drift_web_browser_store.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 

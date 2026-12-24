@@ -12,6 +12,8 @@
 
 import 'dart:async';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,7 +46,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart'
-    show preferencesRepositoryProvider;
+    show AppModel, preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -84,7 +86,19 @@ class ShortcutSettingsPage extends BasePage {
       _ShortcutSettingsPageState();
 }
 
+/// 键位本身由注册表自己通知（见 initState）。
+final AppModelScope _shortcutSettingsScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => (
+    model.moduleVisibility,
+    prefs.appExternalHotkeysEnabled,
+    prefs.lookupPageEscapeMinimizesWindow,
+  ),
+);
+
 class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
+  @override
+  AppModelScope get appModelScope => _shortcutSettingsScope;
+
   FushiShortcutRegistry get _registry => appModel.shortcutRegistry;
 
   // TODO-612: list vs keyboard-visual view toggle. The figure is a new

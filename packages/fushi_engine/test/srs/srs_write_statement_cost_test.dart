@@ -259,11 +259,11 @@ void main() {
       true,
     );
     await s.bulkWrites(() async {
-      expect(await threshold(), 16384);
+      expect(await threshold(), 49152);
       await s.bulkWrites(() async {
-        expect(await threshold(), 16384);
+        expect(await threshold(), 49152);
       });
-      expect(await threshold(), 16384, reason: 'inner end keeps it');
+      expect(await threshold(), 49152, reason: 'inner end keeps it');
     });
     expect(await threshold(), 777, reason: 'outermost end restores');
     // 批量写入体抛错：照样收尾恢复。

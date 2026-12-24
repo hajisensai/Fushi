@@ -71,6 +71,7 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
 | `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
+| `mangaAudioVolumeGate` | 不适用 | 服务端没有漫画有声的标注 / 生成 / 导入任务：没有人会占着一卷，就地更新时只按卷排队 |
 <!-- END GENERATED: server-engine-host-bindings -->
 
 Download runtime (`DownloadRuntimeAssembly`, the dependencies `ServerDownloadHost` hands to the

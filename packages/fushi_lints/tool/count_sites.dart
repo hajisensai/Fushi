@@ -28,8 +28,11 @@ import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/workspace/workspace.dart';
 import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules/backup_merge_database_handle.dart';
+import 'package:fushi_lints/src/rules/batch_db_writes.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
+import 'package:fushi_lints/src/rules/loop_db_reads.dart';
 import 'package:fushi_lints/src/rules/no_dynamic_calls.dart';
+import 'package:fushi_lints/src/rules/partial_index_lookup.dart';
 import 'package:fushi_lints/src/rules/playback_play_sites.dart';
 import 'package:fushi_lints/src/rules/seek_landing_guess.dart';
 import 'package:fushi_lints/src/rules/stat_fact_reads_via_service.dart';
@@ -39,13 +42,16 @@ import 'package:path/path.dart' as p;
 Map<String, RatchetedRule Function()> _rules =
     <String, RatchetedRule Function()>{
       EpisodeSessionThreadingRule.ruleName: EpisodeSessionThreadingRule.new,
+      LoopDbReadsRule.ruleName: LoopDbReadsRule.new,
       NoDynamicCallsRule.ruleName: NoDynamicCallsRule.new,
+      PartialIndexLookupRule.ruleName: PartialIndexLookupRule.new,
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,
       SeekLandingGuessRule.ruleName: SeekLandingGuessRule.new,
       SeekTargetUnwrapRule.ruleName: SeekTargetUnwrapRule.new,
       BackupMergeDatabaseHandleRule.ruleName: BackupMergeDatabaseHandleRule.new,
       StatFactReadsViaService.ruleName: StatFactReadsViaService.new,
       VideoRowsViaIntakeRule.ruleName: VideoRowsViaIntakeRule.new,
+      BatchDbWritesRule.ruleName: BatchDbWritesRule.new,
     };
 
 Future<void> main(List<String> args) async {

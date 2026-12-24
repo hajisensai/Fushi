@@ -550,29 +550,42 @@ Future<SubtitleBodyAnchorRemapReport> remapSubtitleBodyAnchors({
           }
         case SubtitleBodyAnchorTable.minedSentences:
           if (bookKey.isEmpty) break;
-          final List<MinedSentenceRow> rows =
-              await (db.select(db.minedSentences)..where(
-                    (t) =>
-                        t.bookKey.equals(bookKey) &
-                        t.source.isIn(_bookDomainSources) &
-                        t.sectionIndex.isNotNull() &
-                        t.normCharOffset.isNotNull(),
-                  ))
+          // 只取锚点列：整行带着释义全文（每条约 86 KB）。
+          final $MinedSentencesTable mined = db.minedSentences;
+          final List<({int id, int section, int offset, int? length})> rows =
+              await (db.selectOnly(mined)
+                    ..addColumns(<Expression<Object>>[
+                      mined.id,
+                      mined.sectionIndex,
+                      mined.normCharOffset,
+                      mined.normCharLength,
+                    ])
+                    ..where(
+                      mined.bookKey.equals(bookKey) &
+                          mined.source.isIn(_bookDomainSources) &
+                          mined.sectionIndex.isNotNull() &
+                          mined.normCharOffset.isNotNull(),
+                    ))
+                  .map(
+                    (TypedResult r) => (
+                      id: r.read(mined.id)!,
+                      section: r.read(mined.sectionIndex)!,
+                      offset: r.read(mined.normCharOffset)!,
+                      length: r.read(mined.normCharLength),
+                    ),
+                  )
                   .get();
-          for (final MinedSentenceRow row in rows) {
+          for (final ({int id, int section, int offset, int? length}) row
+              in rows) {
             final ({RemappedBodyOffset start, int? length})? to = remapper
-                .remapSpan(
-                  row.sectionIndex!,
-                  row.normCharOffset!,
-                  row.normCharLength,
-                );
+                .remapSpan(row.section, row.offset, row.length);
             if (to == null) continue;
             final int n =
                 await (db.update(db.minedSentences)..where(
                       (t) =>
                           t.id.equals(row.id) &
-                          t.sectionIndex.equals(row.sectionIndex!) &
-                          t.normCharOffset.equals(row.normCharOffset!),
+                          t.sectionIndex.equals(row.section) &
+                          t.normCharOffset.equals(row.offset),
                     ))
                     .write(
                       MinedSentencesCompanion(

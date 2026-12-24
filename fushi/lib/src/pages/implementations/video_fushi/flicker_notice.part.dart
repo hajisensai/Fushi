@@ -57,9 +57,9 @@ extension _VideoFlickerNotice on _VideoFushiPageState {
                 alignment: Alignment.topCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 560),
-                  child: Material(
+                  child: _chromeSkin.noticePanel(
                     color: cs.surfaceContainer,
-                    borderRadius: BorderRadius.circular(12),
+                    radius: BorderRadius.circular(12),
                     clipBehavior: Clip.antiAlias,
                     elevation: kFushiFloatingElevation,
                     child: Padding(

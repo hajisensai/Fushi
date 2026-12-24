@@ -201,9 +201,9 @@ void main() {
         isTrue,
       );
       expect(
-        _flat(
-          button,
-        ).contains(_flat('copied ? Icons.check : Icons.content_copy_outlined')),
+        _flat(button).contains(
+          _flat('copied ? FushiIcons.check : Icons.content_copy_outlined'),
+        ),
         isTrue,
       );
       expect(button.contains('copied ? t.copied : t.copy'), isTrue);

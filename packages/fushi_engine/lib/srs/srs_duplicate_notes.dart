@@ -70,7 +70,7 @@ extension SrsDuplicateNotes on SrsDbStore {
   /// 「不是重复」标记的修改记录键。
   static String notDuplicateKey(String otherNoteId) => 'notDup/$otherNoteId';
 
-  /// 当前的重复建议（排除标过「不是重复」的对）。
+  /// 当前的重复建议。标过「不是重复」的对由内核去掉（`dup_groups`；只读 `notDup/` 这一类键，不读字段正文，BUG-4187）。
   Future<List<SrsDuplicateGroup>> duplicateNoteGroups() async {
     final SrsColumns c = await readTable('dup_groups');
     final SrsStringColumn idCol = c.strings('id');
@@ -97,8 +97,6 @@ extension SrsDuplicateNotes on SrsDbStore {
       final String key = '${r.t}\u0000${r.k}\u0000${r.r}';
       (byKey[key] ??= <_DupRow>[]).add(r);
     }
-    final List<String> all = <String>[for (final _DupRow r in rows) r.id];
-    final Map<String, Set<String>> dismissed = await _dismissedPairs(all);
     final List<SrsDuplicateGroup> out = <SrsDuplicateGroup>[];
     for (final List<_DupRow> g in byKey.values) {
       g.sort((_DupRow a, _DupRow b) {
@@ -107,28 +105,12 @@ extension SrsDuplicateNotes on SrsDbStore {
         final int byAge = a.c.compareTo(b.c);
         return byAge != 0 ? byAge : a.id.compareTo(b.id);
       });
-      // 去掉与组里每一条都标过「不是重复」的笔记；剩不到两条就不算一组。
-      final List<String> ids = <String>[for (final _DupRow r in g) r.id];
-      final List<String> kept = <String>[
-        for (final String id in ids)
-          if (ids.any(
-            (String o) => o != id && !(dismissed[id]?.contains(o) ?? false),
-          ))
-            id,
-      ];
-      if (kept.length < 2) continue;
       out.add(
         SrsDuplicateGroup(
           noteTypeId: g.first.t,
-          noteIds: kept,
-          reviews: <String, int>{
-            for (final _DupRow r in g)
-              if (kept.contains(r.id)) r.id: r.reps,
-          },
-          sortFields: <String, String>{
-            for (final _DupRow r in g)
-              if (kept.contains(r.id)) r.id: r.s,
-          },
+          noteIds: <String>[for (final _DupRow r in g) r.id],
+          reviews: <String, int>{for (final _DupRow r in g) r.id: r.reps},
+          sortFields: <String, String>{for (final _DupRow r in g) r.id: r.s},
         ),
       );
     }
@@ -137,25 +119,6 @@ extension SrsDuplicateNotes on SrsDbStore {
           .sortFields[a.noteIds.first]!
           .compareTo(b.sortFields[b.noteIds.first]!),
     );
-    return out;
-  }
-
-  /// [ids] 各自标过「不是重复」的对方。
-  ///
-  /// 只读 `notDup/` 这一类键的修改记录（[SrsDbStore.noteFieldKeyPrefixValues]）。以前对组里每条笔记
-  /// 走 [SrsDbStore.entityEditsMany]，把全部修改记录（含字段正文）读回来只为找这一类键：两台设备各导入过
-  /// 同一个包的库上几乎每条笔记都成组，打开冲突页读回 22 万条、400+ MB，进程被系统杀掉（BUG-4187）。
-  Future<Map<String, Set<String>>> _dismissedPairs(List<String> ids) async {
-    const String prefix = 'notDup/';
-    final Map<String, Set<String>> out = <String, Set<String>>{};
-    for (final MapEntry<String, Map<String, Object?>> e
-        in (await noteFieldKeyPrefixValues(ids, prefix)).entries) {
-      for (final MapEntry<String, Object?> kv in e.value.entries) {
-        if (kv.value == true) {
-          (out[e.key] ??= <String>{}).add(kv.key.substring(prefix.length));
-        }
-      }
-    }
     return out;
   }
 

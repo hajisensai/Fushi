@@ -933,15 +933,18 @@ Widget _modernTile(
 }) {
   final ColorScheme cs = Theme.of(context).colorScheme;
   final Size extent = Size(width, kLyricsModernTileHeight);
-  return DecoratedBox(
-    decoration: ShapeDecoration(
-      shape: _kModernTileShape,
-      color: cs.secondaryContainer.withValues(alpha: 0.72),
-    ),
-    child: FushiFillSlot.wrap(
-      extent: extent,
-      shape: _kModernTileShape,
-      child: SizedBox.fromSize(size: extent, child: child),
+  return FushiElasticPress(
+    group: true,
+    child: DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: _kModernTileShape,
+        color: cs.secondaryContainer.withValues(alpha: 0.72),
+      ),
+      child: FushiFillSlot.wrap(
+        extent: extent,
+        shape: _kModernTileShape,
+        child: SizedBox.fromSize(size: extent, child: child),
+      ),
     ),
   );
 }

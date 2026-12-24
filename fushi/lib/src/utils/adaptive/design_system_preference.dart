@@ -1,11 +1,14 @@
 import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:material_ui/material_ui.dart' show ColorScheme, TextTheme;
+import 'package:material_ui/material_ui.dart'
+    show Color, ColorScheme, TextTheme;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
+    show kAppleSystemBlue;
 import 'package:fushi/src/utils/system_transparency.dart';
 
 /// 设计系统偏好键（冻结名）：auto / material（MD3）/ glass（Apple，Cupertino）。
@@ -151,6 +154,10 @@ final class DesignSystemPreference {
     ShellLayoutInstallDefault installDefault,
   ) => _glassDesign ? ShellContentLayout.grid : installDefault.layout;
 
+  /// 系统不给强调色时用的颜色：Apple 设计系统是 iOS 默认的系统蓝，其余用 [material]。
+  Color systemAccentFallback(Color material) =>
+      designSystemInputs.glassDesign ? kAppleSystemBlue : material;
+
   /// 主题工厂里设计系统相关的两项输入（[themeDataInputs] 用的也是这两项）。
   FushiDesignSystemInputs get designSystemInputs =>
       FushiDesignSystemInputs(glassDesign: _glassDesign, glass: glassMaterial);
@@ -162,7 +169,7 @@ final class DesignSystemPreference {
     required TextTheme textTheme,
     required bool eink,
     required FushiShellTheme shell,
-    required bool monochromeAccent,
+    Color? appleAccent,
   }) => FushiThemeDataInputs(
     scheme: scheme,
     textTheme: textTheme,
@@ -170,7 +177,7 @@ final class DesignSystemPreference {
     glass: designSystemInputs.glass,
     glassDesign: designSystemInputs.glassDesign,
     shell: shell,
-    monochromeAccent: monochromeAccent,
+    appleAccent: appleAccent,
   );
 
   /// 全局行是早年的隐藏取值时要做的那次「比较后写」；已经是合法值 = null。纯计算：读侧
