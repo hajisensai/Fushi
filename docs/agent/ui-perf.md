@@ -25,7 +25,7 @@ dart tool/ui_perf.dart check --base=<提交或分支>   # 对比指定版本
 
 ## 数据集
 
-首次运行时从安装版当前的数据根（`--data-root=` 可另指）只读抽取一份，之后每次都用同一份，优化前后才可比；`--refresh-library` 重新抽。实现在 `integration_test/helpers/real_library_fixture.dart`。
+首次运行时从安装版设置的「数据存储位置」（`--data-root=` 可另指，目录下要有 `support/fushi.db` 与 `documents/`；没改过位置的安装两者不在同一个根下，不支持）只读抽取一份，之后每次都用同一份，优化前后才可比；`--refresh-library` 重新抽。实现在 `integration_test/helpers/real_library_fixture.dart`。
 
 - 搬：书、漫画、视频、合集、刮削资料、音乐、游戏的条目，阅读进度与学习记录，封面原图（没有封面文件的专辑从曲目里截内嵌封面）。
 - 不搬：账号、同步、下载、订阅、扩展、偏好。图片的远端地址改指本机关闭的端口，不联网。

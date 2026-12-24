@@ -9,7 +9,8 @@
 //       只对比两份已有结果（不同时刻量的，机器负载可能不同，结论弱于 check）。
 //
 //   [--data-root=<目录>] [--refresh-library]
-//       真实书库从哪抽（默认：安装版当前的数据根，只读）。抽一次存成固定数据集反复用；
+//       真实书库从哪抽（默认：安装版设置里的「数据存储位置」，只读；没改过位置的安装
+//       数据库与书库不在同一个根下，抽不了）。抽一次存成固定数据集反复用；
 //       --refresh-library 重新抽。
 //   [--cores=4] [--mem-mb=4096]
 //       被测 app 固定用几个物理核、多少内存（撞到额度按没量成处理）。
@@ -514,7 +515,10 @@ Future<Directory> _ensureDataset(Directory build) async {
   return out;
 }
 
-/// 安装版当前的数据根（平台偏好里的 `data_root`；没改过就是默认位置）。
+/// 安装版的自定义数据根（平台偏好里的 `data_root`，下有 `support/` 与 `documents/`）。
+///
+/// 没改过数据位置的安装没有这个键，数据库在 `%APPDATA%`、书库在「文档」下，不是同一个根，抽取
+/// 不支持，直接报错。
 String _installedDataRoot() {
   final String base = '${Platform.environment['APPDATA']}/Fushi/Fushi';
   final File prefs = File('$base/shared_preferences.json');
@@ -524,7 +528,10 @@ String _installedDataRoot() {
             as Map<String, Object?>)['flutter.data_root'];
     if (v is String && v.isNotEmpty) return v;
   }
-  throw _Failure('安装版没有登记数据根，用 --data-root 指定');
+  throw _Failure(
+    '安装版没有改过「数据存储位置」，数据库与书库不在同一个根下，抽不了；'
+    '用 --data-root 指定一个含 support/fushi.db 与 documents/ 的目录',
+  );
 }
 
 /// 一份构建 + 它自己的数据根（两份构建的数据库版本可能不同，不共用库）。

@@ -70,7 +70,7 @@ Future<Map<String, int>> extractRealLibrary({
   final _Extraction work = _Extraction(db, dataRoot, out);
   try {
     final Uri live = Uri.file(p.join(dataRoot, 'support', 'fushi.db'));
-    db.execute("ATTACH DATABASE ? AS live", <Object?>['$live?mode=ro']);
+    db.execute('ATTACH DATABASE ? AS live', <Object?>['$live?mode=ro']);
     db.execute('BEGIN');
     final Set<String> present = <String>{
       for (final sql.Row r in db.select(
