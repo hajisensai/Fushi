@@ -188,6 +188,7 @@ void main() {
     List<KavitaServerConfig>? servers,
     Duration pullTimeout = const Duration(seconds: 2),
     int? nowMs,
+    int Function()? clock,
   }) => KavitaEpubSyncSession.attach(
     db: db,
     row: row,
@@ -197,7 +198,7 @@ void main() {
     reachability: reachability,
     debounce: const Duration(milliseconds: 20),
     pullTimeout: pullTimeout,
-    nowMs: () => nowMs ?? _base + 500 * _min,
+    nowMs: clock ?? () => nowMs ?? _base + 500 * _min,
   );
 
   test('plain books and unconfigured servers get no session', () async {
@@ -767,6 +768,35 @@ void main() {
     expect(mismatches, <(int, int)>[(13, 12)]);
   });
 
+  test('服务器被标未读、用户选保留本机：本机停在基线那一章也推上去', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 6).encode(),
+      localSection: 6,
+    );
+    final _Server server = _Server(pageNum: 0, modifiedAt: _base + 60 * _min);
+    final KavitaEpubSyncSession session = (await attach(
+      row,
+      server,
+      prompt: (KavitaProgress _, ReaderPositionRow? _) async =>
+          KavitaSyncAction.pushLocal,
+    ))!;
+    await session.close();
+    expect(server.pushedPages, <int>[6]);
+  });
+
+  test('冲突没裁决、用户翻回基线那一章：真翻过页，照常推', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 5).encode(),
+      localSection: 7,
+      localAt: _base + 30 * _min,
+    );
+    final _Server server = _Server(pageNum: 9, modifiedAt: _base + 60 * _min);
+    final KavitaEpubSyncSession session = (await attach(row, server))!;
+    session.onPositionSaved(5);
+    await session.close();
+    expect(server.pushedPages, <int>[5]);
+  });
+
   test('推送已被服务器收下、答复丢了：下次打开认得是本机写的，不弹冲突', () async {
     final EpubBookRow row = await insertBook(
       meta: _binding(pushedAt: _base, page: 5).encode(),
@@ -774,7 +804,12 @@ void main() {
     );
     final _Server server = _Server(pageNum: 5, modifiedAt: _base, infoPages: 12)
       ..realPages = 12;
-    final KavitaEpubSyncSession first = (await attach(row, server))!;
+    int now = _base + 300 * _min;
+    final KavitaEpubSyncSession first = (await attach(
+      row,
+      server,
+      clock: () => now++,
+    ))!;
     server.loseSaveResponse = true;
     first.onPositionSaved(9);
     await Future<void>.delayed(const Duration(milliseconds: 100));

@@ -287,7 +287,7 @@ Future<KavitaSyncAction> _decideKavitaSync({
     lastSyncAt: stamp?.at,
     // 标已读等同页落库也会刷新 updatedAt；本地仍停在上次一致的页就不算动过。
     lastSyncedPage: stamp?.page,
-    locallyWrittenPage: ownership.writtenSince(stamp?.at),
+    serverPageWrittenHere: ownership.wroteSince(remote.pageNum, stamp?.at),
   );
   if (decision.action != KavitaSyncAction.conflict) return decision.action;
   if (promptConflict == null || local == null) return KavitaSyncAction.none;
@@ -522,12 +522,13 @@ class KavitaMangaSyncSession {
       return null;
     }
 
-    int? lastPushedPage;
     bool pushLocalNow = false;
     int? adoptedPage;
     int? heldPage;
     final KavitaMangaSyncStamp? stamp = stamps.stampOf(bookUid, chapterKey);
     int? lastSync = stamp?.at;
+    // 没对上账时推送前校验靠它认出「服务器还停在上次一致的页」；对上账就以对账结论为准。
+    int? lastPushedPage = stamp?.page;
     if (remote != null) {
       final KavitaSyncAction action = await _decideKavitaSync(
         remote: remote,

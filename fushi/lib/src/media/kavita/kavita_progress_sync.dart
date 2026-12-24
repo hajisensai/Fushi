@@ -160,7 +160,7 @@ class KavitaProgressSync {
 
   /// 迟到的拉取对账完成（开章时按离线放行、随后探针带回了服务器进度）：此后按已
   /// 确认的服务器状态推送；用户没翻过页的待推（[offerLocalPage] 交来的、落点）由对账结论
-  /// 取代。[lastPushedPage] 非空 = 两侧此刻一致的页（翻回这一页不重复上报），[syncedAt]
+  /// 取代。[lastPushedPage] = 两侧此刻一致的页（翻回这一页不重复上报；不一致为 null），[syncedAt]
   /// 是对齐的本地时刻；[heldPage] 非空 = 没谈拢，本地停着的这一页先不推。
   void acceptServerState({int? lastPushedPage, int? syncedAt, int? heldPage}) {
     _serverVerified = true;
@@ -170,7 +170,7 @@ class KavitaProgressSync {
     }
     // 对账期间用户已经翻到别的页（待推）：翻过了，不再按住。
     _heldPage = _pendingPage == null ? heldPage : null;
-    if (lastPushedPage != null) _lastPushedPage = lastPushedPage;
+    _lastPushedPage = lastPushedPage;
   }
 
   /// 打开时没对上账（离线 / 超时）：把本地的 [page] 交给本会话去推，推送前照常先校验
@@ -322,7 +322,7 @@ class KavitaProgressSync {
   bool _serverIsNewer(KavitaProgress server, int localPage) {
     if (server.pageNum == localPage) return false;
     // 停在本机自己写的那一页（多半是旧会话挂住的推送刚落地）：不是别的设备推进的。
-    if (server.pageNum == _ownership.writtenSince(_lastSyncAt)) return false;
+    if (_ownership.wroteSince(server.pageNum, _lastSyncAt)) return false;
     final DateTime? modified = server.lastModifiedUtc;
     if (modified == null) return false; // 服务器没有这章记录
     // 只认「上次两侧一致的页」，不看时钟（同 [resolveKavitaProgress]）：按时刻比会把上次

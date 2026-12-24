@@ -150,6 +150,9 @@ class KavitaEpubSyncSession {
     int? localPageToPush;
     int? heldPage;
     if (remote != null) {
+      // 对上账了：只有下面确认两侧一致的页才算「已推过、不必再推」。留着旧基线的话，本地
+      // 停在 / 翻回那一页会被当成已推，而服务器其实在别的页。
+      lastPushedPage = null;
       final ReaderPositionRow? local = await db.getReaderPosition(row.uid);
       final KavitaSyncDecision decision = decideKavitaEpubSync(
         binding: binding,
@@ -322,7 +325,7 @@ KavitaSyncDecision decideKavitaEpubSync({
     lastSyncAt: syncedAt,
     // 章内滚动也会刷新 updatedAt；本地仍停在上次一致的那章就不算动过。
     lastSyncedPage: binding.lastPushedPage,
-    locallyWrittenPage: ownership.writtenSince(syncedAt),
+    serverPageWrittenHere: ownership.wroteSince(remote.pageNum, syncedAt),
   );
 }
 
