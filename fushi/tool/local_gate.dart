@@ -162,8 +162,8 @@ import 'sched/sched_model.dart'
 import 'sched/sched_remote_cloud.dart'
     show schedAssistUnits, schedCloudAssistMachines, schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
+import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
-import 'test_flow/dist_config.dart';
 import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
@@ -2668,8 +2668,8 @@ Future<int> _gate(LocalGateOptions o) async {
         });
         await Future.wait(<Future<void>>[
           item('analyze', (File log) async {
-            // The whole app takes 13 to 17 GB, more than a cloud machine
-            // has; its largest top-level directory 12 (BUG-BUGNO). So there
+            // The whole app takes 10 to 17 GB, often more than a cloud machine
+            // has; its largest top-level directory 12 (BUG-6445). So there
             // it goes out in parts, and whole only without them.
             final List<String> parts = onCloud
                 ? heavyAnalyzeParts(app) ?? const <String>[]
