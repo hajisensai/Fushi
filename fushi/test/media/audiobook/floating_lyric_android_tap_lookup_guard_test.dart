@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// Source-scan guards for TODO-1268 / BUG — 「点击悬浮字幕文字，没有出现查词窗口」
 /// on **Android**.
 ///
@@ -34,58 +36,37 @@ void main() {
   String read(String path) =>
       File(path).readAsStringSync().replaceAll('\r\n', '\n');
 
-  /// [src] 里从 [sig] 起、到 [endMarker]（下一个方法签名）为止的片段。
-  String slice(String src, String sig, String endMarker) {
-    final int at = src.indexOf(sig);
-    expect(at, greaterThanOrEqualTo(0), reason: '缺少 `$sig`');
-    final int end = src.indexOf(endMarker, at + sig.length);
-    expect(end, greaterThan(at), reason: '`$sig` 之后找不到 `$endMarker`');
-    return src.substring(at, end);
-  }
-
   /// handleTap 函数体（签名 → 其收尾的 `startLookupActivity(intent);`）。
   String handleTapBody(String src) {
-    const String sig = 'private void handleTap(MotionEvent event)';
-    final int at = src.indexOf(sig);
-    expect(at, greaterThanOrEqualTo(0), reason: 'handleTap 入口必须存在');
-    final int end = src.indexOf('startLookupActivity(intent);', at);
+    final String body = methodBody(
+      src,
+      'private void handleTap(MotionEvent event)',
+    );
     expect(
-      end,
-      greaterThan(at),
+      body,
+      contains('startLookupActivity(intent);'),
       reason: 'handleTap 必须以 startLookupActivity(intent) 收尾',
     );
-    return src.substring(at, end);
+    return body.split('startLookupActivity(intent);').first;
   }
 
-  /// 悬浮字幕的 startLookupActivity 函数体（到下一个 javadoc 为止）。
+  /// 悬浮字幕的 startLookupActivity 函数体。
   String lyricLaunchBody(String src) =>
-      slice(src, 'private void startLookupActivity(Intent intent)', '/**');
+      methodBody(src, 'private void startLookupActivity(Intent intent)');
 
-  /// 共享启动器入口 `start`（到 bringAppToFront 为止）。
-  String launcherStartBody(String src) => slice(
+  /// 共享启动器入口 `start`。
+  String launcherStartBody(String src) => methodBody(
     src,
     'static void start(@NonNull Context context, @NonNull Intent intent)',
-    'static void bringAppToFront(',
   );
 
-  /// 共享启动器 `bringAppToFront`（到 opt-in helper 为止）。
-  String launcherFrontBody(String src) => slice(
-    src,
-    'static void bringAppToFront(@NonNull Context context)',
-    'private static boolean sendAllowingBackgroundStart(',
-  );
+  /// 共享启动器 `bringAppToFront`。
+  String launcherFrontBody(String src) =>
+      methodBody(src, 'static void bringAppToFront(@NonNull Context context)');
 
-  /// 共享启动器的 API 34+ opt-in helper（到文件尾）。
-  String launcherOptInBody(String src) {
-    const String sig = 'private static boolean sendAllowingBackgroundStart(';
-    final int at = src.indexOf(sig);
-    expect(
-      at,
-      greaterThanOrEqualTo(0),
-      reason: '共享启动器必须有 API 34+ opt-in helper',
-    );
-    return src.substring(at);
-  }
+  /// 共享启动器的 API 34+ opt-in helper。
+  String launcherOptInBody(String src) =>
+      methodBody(src, 'private static boolean sendAllowingBackgroundStart(');
 
   group('TODO-1268 Android 悬浮字幕点词后台启动', () {
     test('handleTap 经弹性 helper 启动，不再裸 startActivity', () {

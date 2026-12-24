@@ -16,39 +16,6 @@ import '../../helpers/source_guard.dart';
 void main() {
   late String part;
 
-  /// 与 audiobook_clip_export_logging_guard_test 同款函数体截取器。
-  String fnBody(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '函数 $signature 必须存在（结构守卫锚点）。',
-    );
-    int i = start + signature.length - 1;
-    expect(src[i], '(', reason: 'signature 必须以 "(" 结尾。');
-    int paren = 0;
-    for (; i < src.length; i++) {
-      final String ch = src[i];
-      if (ch == '(') paren++;
-      if (ch == ')') {
-        paren--;
-        if (paren == 0) break;
-      }
-    }
-    final int bodyStart = src.indexOf('{', i);
-    expect(bodyStart, greaterThanOrEqualTo(0));
-    int depth = 0;
-    for (i = bodyStart; i < src.length; i++) {
-      final String ch = src[i];
-      if (ch == '{') depth++;
-      if (ch == '}') {
-        depth--;
-        if (depth == 0) return src.substring(bodyStart, i + 1);
-      }
-    }
-    fail('函数 $signature 大括号不配平。');
-  }
-
   setUpAll(() {
     part = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
@@ -79,7 +46,7 @@ void main() {
   test(
     'dispatcher keeps the dynamic plan on mismatch, with the full window',
     () {
-      final String body = fnBody(part, 'void _exportAudiobookClip(');
+      final String body = methodBody(part, 'void _exportAudiobookClip(');
       // 拍板 GQoBc2cIjq：文本不一致不再把画面降级成静态选区卡（那会产出「一句静态字
       // + 多句声音」）。调度方不得再按文本一致性丢计划。
       expect(
@@ -105,14 +72,9 @@ void main() {
   );
 
   test('plan model carries the selectionEmphasis contract field', () {
-    final int classAt = part.indexOf('class _AudiobookClipDynamicPlan {');
-    expect(classAt, greaterThanOrEqualTo(0));
-    final String classBody = part.substring(
-      classAt,
-      part.indexOf(
-        '}',
-        part.indexOf('final List<List<Uint8List>> imagesByCueIndex;', classAt),
-      ),
+    final String classBody = methodBody(
+      part,
+      'class _AudiobookClipDynamicPlan {',
     );
     expect(
       classBody,

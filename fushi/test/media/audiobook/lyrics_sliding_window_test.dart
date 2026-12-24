@@ -3,6 +3,7 @@ import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
 
 /// 歌词模式滑动窗口（用户 2026-11-03：「自动播放到一定程度后面的文字是空白，拨过去才
@@ -36,11 +37,10 @@ String _doc({bool before = false, bool after = false}) =>
     );
 
 String _between(String source, String start, String end) {
-  final int from = source.indexOf(start);
-  expect(from, isNonNegative, reason: 'missing $start');
-  final int to = source.indexOf(end, from + start.length);
-  expect(to, isNonNegative, reason: 'missing $end');
-  return source.substring(from, to);
+  final int from = anchorIndex(source, start);
+  final String tail = source.substring(from + start.length);
+  expect(tail, contains(end), reason: 'missing $end');
+  return start + tail.split(end).first;
 }
 
 void main() {
@@ -308,12 +308,18 @@ void main() {
       expect(sliceCheck, greaterThan(chapterReload));
       expect(firstSetCue, greaterThan(sliceCheck));
       expect(
-        sync.substring(sliceCheck, firstSetCue),
+        sync
+            .split('lyricsWindowIsSliceOf<AudioCue>(')
+            .last
+            .split('overlaySyncScript(')
+            .first,
         contains('unawaited(_loadLyricsPage())'),
       );
       expect(
-        sync.substring(sliceCheck - 200, sliceCheck),
-        contains('_lyrics.cueWindowUsesAllBookCues &&'),
+        RegExp(r'_lyrics\.cueWindowUsesAllBookCues\s*&&\s*!$').hasMatch(
+          sync.split('lyricsWindowIsSliceOf<AudioCue>(').first.trimRight(),
+        ),
+        isTrue,
       );
 
       // 滑动窗口与同步共用同一判据。

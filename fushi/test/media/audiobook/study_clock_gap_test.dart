@@ -146,11 +146,12 @@ void main() {
     });
 
     test('进后台/失焦时停掉阅读时钟', () {
-      final int i = src.indexOf('didChangeAppLifecycleState');
-      expect(i, greaterThanOrEqualTo(0));
-      final int resumed = src.indexOf('AppLifecycleState.resumed', i);
+      final String lifecycle = methodBody(src, 'didChangeAppLifecycleState(');
+      expect(lifecycle, contains('AppLifecycleState.resumed'));
       // paused/inactive 分支（resumed 之前）里停时钟。
-      final String pausedBranch = src.substring(i, resumed);
+      final String pausedBranch = lifecycle
+          .split('AppLifecycleState.resumed')
+          .first;
       // BUG-2209：不再直接停时钟，改置生命周期旗 + 统一判据同步（controller 的
       // ensure 在后台到达时看到旗子不会把时钟重新起起来）。
       expect(
@@ -253,12 +254,10 @@ void main() {
       final String nav = readMasked(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
-      final int i = nav.indexOf(
+      final String body = methodBody(
+        nav,
         'void _onRestoreComplete({required bool revealed})',
       );
-      expect(i, greaterThanOrEqualTo(0));
-      final int end = nav.indexOf('\n  void ', i + 10);
-      final String body = nav.substring(i, end > i ? end : i + 4000);
       expect(
         body.contains('_sessionStartTime'),
         isFalse,

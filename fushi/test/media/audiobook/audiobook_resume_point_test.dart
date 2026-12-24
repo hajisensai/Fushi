@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
 import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/source_guard.dart';
 import '../../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-3430（取代 BUG-2390 的「开书时音频位置为主」，对齐 Hoshi）：普通开书时阅读
@@ -131,11 +132,15 @@ void main() {
     test(
       'normal open restores the reader save; audio cue only without one',
       () {
-        final int lookup = source.indexOf("'[ReaderFushi] restore lookup: ");
-        final int end = source.indexOf("_openTrace.mark('position')", lookup);
-        expect(lookup, isNonNegative);
-        expect(end, greaterThan(lookup));
-        final String block = source.substring(lookup, end);
+        final int lookup = anchorIndex(
+          source,
+          "'[ReaderFushi] restore lookup: ",
+        );
+        final String lookupTail = source.substring(lookup);
+        expect(lookupTail, contains("_openTrace.mark('position')"));
+        final String block = lookupTail
+            .split("_openTrace.mark('position')")
+            .first;
         expect(
           block,
           isNot(contains('audiobookResumeWinsOverReader(')),
@@ -209,14 +214,15 @@ void main() {
       }
       expect('ResumePointChosen('.allMatches(source).length, 1);
       // 起点字段只允许从这一处写：书签 / 存档 / 三条 cue 反查路径都走它。
-      final int restoreStart = source.indexOf(
+      final int restoreStart = anchorIndex(
+        source,
         'final Bookmark? bm = widget.initialBookmarkJump;',
       );
-      final int restoreEnd = source.indexOf(
-        "_openTrace.mark('position')",
-        restoreStart,
-      );
-      final String restoreBlock = source.substring(restoreStart, restoreEnd);
+      final String restoreTail = source.substring(restoreStart);
+      expect(restoreTail, contains("_openTrace.mark('position')"));
+      final String restoreBlock = restoreTail
+          .split("_openTrace.mark('position')")
+          .first;
       expect(
         restoreBlock,
         isNot(contains('_dispatchPosition(')),

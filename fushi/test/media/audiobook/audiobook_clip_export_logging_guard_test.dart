@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// TODO-1005 / BUG-472 守卫：有声书片段导出「失败但无任何错误日志」。
 ///
 /// 根因：失败发生在 ffmpeg 被调用**之前**的静默早返回路径，这些路径只 debugPrint /
@@ -112,46 +114,8 @@ void main() {
     // / *_no_selection toast）数 ≤ 同体内 ErrorLogService.instance.log 调用数，从而
     // 钉住「每个静默失败 return 都伴随一条日志」。
 
-    // [signature] 应是函数名 + 起始 '('（如 `_runAudiobookClipPipeline(`）。先按圆括号
-    // 配平跳过整个参数列表（命名参数列表自带 `{...}`，不能当函数体大括号），再从参数
-    // 列表后的第一个 '{' 起按大括号配平截出函数体。
-    String fnBody(String src, String signature) {
-      final int start = src.indexOf(signature);
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '函数 $signature 必须存在（结构守卫锚点）。',
-      );
-      // 跳过参数列表：从签名末尾的 '(' 起配平圆括号。
-      int i = start + signature.length - 1; // 指向起始 '('
-      expect(src[i], '(', reason: 'signature 必须以 "(" 结尾。');
-      int paren = 0;
-      for (; i < src.length; i++) {
-        final String ch = src[i];
-        if (ch == '(') paren++;
-        if (ch == ')') {
-          paren--;
-          if (paren == 0) break;
-        }
-      }
-      // 参数列表已闭合，定位函数体起始 '{'。
-      final int bodyStart = src.indexOf('{', i);
-      expect(
-        bodyStart,
-        greaterThanOrEqualTo(0),
-        reason: '函数 $signature 参数列表后必须有函数体 "{"。',
-      );
-      int depth = 0;
-      for (i = bodyStart; i < src.length; i++) {
-        final String ch = src[i];
-        if (ch == '{') depth++;
-        if (ch == '}') {
-          depth--;
-          if (depth == 0) return src.substring(bodyStart, i + 1);
-        }
-      }
-      fail('函数 $signature 大括号不配平，无法截出函数体。');
-    }
+    // 复用共享结构窗口原语 [methodBody] 截出函数体。
+    String fnBody(String src, String signature) => methodBody(src, signature);
 
     int countFailureToasts(String body) =>
         't.audiobook_export_clip_failed'.allMatches(body).length +
@@ -222,21 +186,10 @@ void main() {
 
         // Scope the no-silent-return assertions to the audio function body only
         // (the GIF/cover functions keep their own silent returns — out of scope).
-        final int start = clipper.indexOf(
+        final String body = methodBody(
+          clipper,
           'Future<String?> extractAudioSegmentViaFfmpeg({',
         );
-        expect(
-          start,
-          greaterThanOrEqualTo(0),
-          reason: 'extractAudioSegmentViaFfmpeg must still exist.',
-        );
-        final int nextFn = clipper.indexOf(
-          'Future<String?> extract',
-          start + 1,
-        );
-        final String body = nextFn > start
-            ? clipper.substring(start, nextFn)
-            : clipper.substring(start);
         expect(
           body.contains('if (endMs <= startMs) return null;'),
           isFalse,

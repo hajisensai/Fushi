@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 源码守卫（TODO-1031）：有声书「导入音频」入口不得再有「选目录 → 扫整目录全部音频
 /// 一股脑塞进同一本书」的行为。
 ///
@@ -71,12 +73,7 @@ void main() {
     // _pickAudioFiles 里的 file picker 必须仍是多选：一本多段有声书要能一次选 N 个
     // 章节文件。对话框应调用多选 helper；helper 内部再统一处理 iOS Files
     // 兜底和扩展名过滤。
-    final int start = src.indexOf('Future<void> _pickAudioFiles(');
-    expect(start, isNonNegative);
-    final int end = src.indexOf('\n  Future<', start + 1);
-    final String body = end >= 0
-        ? src.substring(start, end)
-        : src.substring(start);
+    final String body = methodBody(src, 'Future<void> _pickAudioFiles(');
     expect(
       body.contains('pickRealFilePaths('),
       isTrue,
@@ -91,17 +88,10 @@ void main() {
     );
 
     final String pickerSrc = read(picker);
-    final int helperStart = pickerSrc.indexOf(
+    final String helperBody = methodBody(
+      pickerSrc,
       'Future<List<String>> pickRealFilePaths(',
     );
-    expect(helperStart, isNonNegative);
-    final int helperEnd = pickerSrc.indexOf(
-      '\nFuture<String?> _fallbackPickFile(',
-      helperStart,
-    );
-    final String helperBody = helperEnd >= 0
-        ? pickerSrc.substring(helperStart, helperEnd)
-        : pickerSrc.substring(helperStart);
     expect(
       RegExp(r'allowMultiple:\s*true').hasMatch(helperBody),
       isTrue,
