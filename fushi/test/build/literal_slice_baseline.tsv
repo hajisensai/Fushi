@@ -467,7 +467,6 @@ test/pages/reader_image_cache_control_guard_test.dart	1
 test/pages/reader_init_hang_recovery_guard_static_test.dart	1
 test/pages/reader_init_page_width_guard_static_test.dart	1
 test/pages/reader_internal_link_guard_static_test.dart	1
-test/pages/reader_lyrics_chapter_nav_and_stats_static_test.dart	5
 test/pages/reader_lyrics_exit_and_follow_override_guard_static_test.dart	1
 test/pages/reader_lyrics_input_bridge_guard_static_test.dart	3
 test/pages/reader_lyrics_key_bridge_test.dart	4
@@ -624,7 +623,6 @@ test/reader/chrome_click_only_toggle_test.dart	3
 test/reader/continuous_progress_text_index_test.dart	1
 test/reader/continuous_seamless_chapters_test.dart	4
 test/reader/continuous_vertical_scrollbar_height_test.dart	1
-test/reader/dismiss_dict_pointer_and_focus_guard_test.dart	5
 test/reader/favorite_jump_char_anchor_inbook_guard_test.dart	1
 test/reader/favorite_jump_text_fallback_bug876_test.dart	1
 test/reader/favorite_sentence_lookup_state_guard_test.dart	4
@@ -650,7 +648,6 @@ test/reader/reader_chrome_inset_metrics_guard_static_test.dart	3
 test/reader/reader_context_selection_regression_guard_test.dart	1
 test/reader/reader_continuous_user_scroll_anchor_behavior_test.dart	1
 test/reader/reader_eink_mode_test.dart	1
-test/reader/reader_engine_live_config_test.dart	5
 test/reader/reader_engine_static_source_guard_test.dart	3
 test/reader/reader_exit_position_guard_static_test.dart	1
 test/reader/reader_floating_chrome_shortcut_guard_test.dart	1
@@ -686,7 +683,6 @@ test/reader/reader_reanchor_hidden_fallback_test.dart	2
 test/reader/reader_selection_action_bar_nonmodal_guard_test.dart	1
 test/reader/reader_selection_favorite_menu_guard_test.dart	1
 test/reader/reader_selection_handles_guard_test.dart	2
-test/reader/reader_selection_overlay_lifecycle_guard_test.dart	5
 test/reader/reader_source_study_span_test.dart	1
 test/reader/reader_spread_image_ready_gate_test.dart	2
 test/reader/reader_status_footer_test.dart	1
@@ -715,7 +711,6 @@ test/reader/vn_blank_tap_chrome_reveal_bug1195_test.dart	4
 test/reader/vn_blank_tap_hittest_guard_test.dart	1
 test/reader/vn_measure_box_restore_progress_behavior_test.dart	2
 test/reader/vn_non_sasayaki_follow_guard_test.dart	1
-test/reader/vn_shell_smoke_test.dart	5
 test/reader/vn_wheel_page_turn_test.dart	2
 test/settings/anidb_service_status_test.dart	1
 test/settings/crash_dump_settings_windows_only_guard_test.dart	1

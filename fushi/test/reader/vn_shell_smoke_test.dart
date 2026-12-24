@@ -11,6 +11,7 @@ import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   test('VN shell builds and contains the object + restore + deps', () {
@@ -128,7 +129,7 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: 'initialize readyPromise must catch failures',
     );
-    final String happyBody = initializeBody.substring(0, catchIdx);
+    final String happyBody = initializeBody.split(catchMarker).first;
     expect(
       happyBody.contains('this.notifyRestoreComplete();'),
       isTrue,
@@ -191,12 +192,7 @@ void main() {
     // 「回报的代次必须是当前在飞的那一代」由阅读位置机判（RestoreCompleted，机测
     // 「旧代的回执被忽略，不完成当前导航」）；收尾副作用只在它发出 RestoreSucceeded
     // 之后执行。这里钉回执原样交给位置机、页面不在入口处自己做收尾。
-    final int gateStart = navigation.indexOf('void _acceptRestoreComplete({');
-    expect(gateStart, greaterThanOrEqualTo(0));
-    final String gate = navigation.substring(
-      gateStart,
-      navigation.indexOf('\n  }\n', gateStart),
-    );
+    final String gate = methodBody(navigation, 'void _acceptRestoreComplete({');
     expect(
       RegExp(
         r'RestoreCompleted\(\s*'
@@ -365,9 +361,24 @@ void main() {
       const String opening = 'window.fushiReader = Object.assign({';
       final int open = mode.indexOf(opening);
       expect(open, greaterThanOrEqualTo(0));
-      final int close = mode.indexOf('\n});', open);
-      expect(close, greaterThan(open));
-      final String composition = mode.substring(open, close);
+      final String structural = maskJsCommentsAndStrings(mode);
+      final int assignOpen = structural.indexOf('(', open);
+      int depth = 0;
+      int assignClose = -1;
+      for (int i = assignOpen; i < structural.length; i++) {
+        final String ch = structural[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) {
+            assignClose = i;
+            break;
+          }
+        }
+      }
+      expect(assignClose, greaterThan(assignOpen));
+      final String composition = mode.substring(open, assignClose + 1);
       expect(
         composition.contains('restoreToCharOffset: async function(charOffset)'),
         isTrue,
@@ -376,7 +387,7 @@ void main() {
       final int boot = mode.indexOf('R.bootInitializeOnLoad(C, function() {');
       expect(
         boot,
-        greaterThan(close),
+        greaterThan(assignClose),
         reason:
             'boot must run after the composition, otherwise a restore call can '
             'hit an undefined method and strand #fushi-cloak (BUG-718 blank screen)',
@@ -430,9 +441,11 @@ void main() {
 
   test('BUG-1742: VN 的正文根取 sourceRoot，绝不是 document', () {
     final String shell = readerEngineFile('mode_vn');
-    final int start = shell.indexOf('  contentRoot: ');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = shell.substring(start, start + 200);
+    final String body = methodBody(
+      shell,
+      'contentRoot: ',
+      lexicon: SourceLexicon.js,
+    );
     // detachChapterSource 把整章正文搬进游离的 sourceRoot；从 document 取根
     // 就等于回到 BUG-1742 那条静默落空的老路。
     expect(
@@ -444,11 +457,11 @@ void main() {
 
   test('BUG-1742: 选择器跟随走「字符偏移 → 屏」链路，而不是滚动', () {
     final String shell = readerEngineFile('mode_vn');
-    final int start = shell.indexOf('  highlightSelectorCue: ');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = shell.indexOf('  scrollToSearchMatch: ', start);
-    expect(end, greaterThan(start));
-    final String body = shell.substring(start, end);
+    final String body = methodBody(
+      shell,
+      'highlightSelectorCue: ',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       body.contains('this.contentRoot()'),
       isTrue,
@@ -474,15 +487,11 @@ void main() {
 
   test('BUG-1743: VN 搜索在整章 contentStream 上匹配并做坐标换算', () {
     final String shell = readerEngineFile('mode_vn');
-    // 只切 scrollToSearchMatch 这一个成员（到下一个同级成员为止）：其后的
-    // highlightSearchMatchOnScreen 是在**当前屏克隆**上建高亮，那里用 createWalker 是对的。
-    final int start = shell.indexOf('  scrollToSearchMatch: ');
-    expect(start, greaterThanOrEqualTo(0));
-    final Match? next = RegExp(
-      r'\n  [A-Za-z_$][\w$]*: ',
-    ).firstMatch(shell.substring(start + 1));
-    expect(next, isNotNull);
-    final String body = shell.substring(start, start + 1 + next!.start);
+    final String body = methodBody(
+      shell,
+      'scrollToSearchMatch: ',
+      lexicon: SourceLexicon.js,
+    );
     // 分页版用 createWalker()（只走当前屏）+ scrollToRange（VN 无此方法）——
     // 照搬过来在 VN 下只会在当前屏内找，跨屏命中永远找不到。
     expect(
@@ -507,18 +516,11 @@ void main() {
   });
 }
 
-String _extractRestoreHandlerCallback(String source) {
-  const String handlerMarker = 'case ReaderRestoreComplete():';
-  final int handlerStart = source.indexOf(handlerMarker);
-  expect(
-    handlerStart,
-    greaterThanOrEqualTo(0),
-    reason: 'Dart must handle the onRestoreComplete event',
-  );
-  final int next = source.indexOf('\n      case ', handlerStart + 1);
-  expect(next, greaterThan(handlerStart));
-  return source.substring(handlerStart, next);
-}
+String _extractRestoreHandlerCallback(String source) => switchCaseBody(
+  source,
+  'case ReaderRestoreComplete():',
+  nextLabels: const <String>['\n      case ', '\n    }\n'],
+);
 
 String _extractBraceBlock(String source, String marker) {
   final int markerStart = source.indexOf(marker);

@@ -184,24 +184,20 @@ void main() {
         src,
         '  bool _shouldRenderReaderControl(ReaderControlItem item)',
       );
-      final int renderCase = render.indexOf(
+      final String renderCaseBody = switchCaseBody(
+        render,
         'case ReaderControlItem.jumpHistory:',
+        nextLabels: const <String>['case ReaderControlItem.', 'default:'],
       );
-      expect(renderCase, greaterThan(0));
-      expect(
-        render.substring(renderCase, render.indexOf(';', renderCase) + 1),
-        contains('return true;'),
-        reason: '入口不随历史有无消失',
-      );
+      expect(renderCaseBody, contains('return true;'), reason: '入口不随历史有无消失');
       final String action = methodBody(
         src,
         '  ReaderHeaderAction _readerControlAction(',
       );
-      final int at = action.indexOf('case ReaderControlItem.jumpHistory:');
-      expect(at, greaterThan(0));
-      final String jumpCase = action.substring(
-        at,
-        action.indexOf('case ReaderControlItem.', at + 10),
+      final String jumpCase = switchCaseBody(
+        action,
+        'case ReaderControlItem.jumpHistory:',
+        nextLabels: const <String>['case ReaderControlItem.', 'default:'],
       );
       expect(jumpCase, contains('_jumpHistory.isEmpty'));
       expect(jumpCase, contains('? null'), reason: '无历史时置灰');
@@ -216,11 +212,11 @@ void main() {
         src,
         '  Future<void> _jumpToFavoriteSentence(FavoriteSentence fav)',
       );
-      final int gate = body.indexOf('if (_lyrics.mode)');
-      expect(gate, greaterThan(0));
-      final String lyricsBranch = body.substring(
+      final int gate = anchorIndex(body, 'if (_lyrics.mode)');
+      final String lyricsBranch = balancedBlockFrom(
+        body,
         gate,
-        body.indexOf('}', body.indexOf('return;', gate)),
+        what: 'jumpToFavoriteSentence lyrics branch',
       );
       expect(containsIdentifierCall(lyricsBranch, '_favoriteAudioCue'), isTrue);
       expect(containsIdentifierCall(lyricsBranch, 'skipToCue'), isTrue);
@@ -247,9 +243,10 @@ void main() {
       final String body = methodBody(src, '  void _onCueChanged()');
       final int lyrics = body.indexOf('if (_lyrics.mode) {');
       expect(lyrics, greaterThan(0));
-      final String lyricsBranch = body.substring(
+      final String lyricsBranch = balancedBlockFrom(
+        body,
         lyrics,
-        body.indexOf('\n    }\n', lyrics),
+        what: 'onCueChanged lyrics branch',
       );
       expect(
         containsIdentifierCall(lyricsBranch, '_syncLyricsOverlayCue'),
@@ -332,10 +329,12 @@ void main() {
         'if (entering) {',
         body.indexOf('try {'),
       );
-      final int exiting = body.indexOf('} else {', entering);
       expect(entering, greaterThan(0));
-      expect(exiting, greaterThan(entering));
-      final String enter = body.substring(entering, exiting);
+      final String enter = balancedBlockFrom(
+        body,
+        entering,
+        what: '_toggleLyricsMode entering branch',
+      );
       final int leave = enter.indexOf('_readLedger.leave();');
       final int detach = enter.indexOf('setReaderDetached(true);');
       final int on = enter.indexOf('_rebuild(_lyrics.enter);');
@@ -413,9 +412,9 @@ void main() {
         greaterThan(flush.indexOf('return;', gate)),
         reason: '歌词模式的存档来自当前句，不拿正文停着的那页去盖',
       );
-      final String owns = src.substring(
-        src.indexOf('  bool get _cueOwnsReadingPosition =>'),
-        src.indexOf(';', src.indexOf('  bool get _cueOwnsReadingPosition =>')),
+      final String owns = methodBody(
+        src,
+        '  bool get _cueOwnsReadingPosition =>',
       );
       expect(owns, contains('_lyrics.mode ||'));
     });
