@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "템플릿 백업 완료: $path",
   "anki_lapis_backup_done_pruned": "$path에 백업됨 (90일 / 최대 10개 정책에 따라 이전 백업 $count개 정리됨)",
   "anki_lapis_backup_failed": "백업 실패: $error",
-  "anki_lapis_custom_css": "사용자 정의 CSS",
   "anki_lapis_custom_css_hint": "보호된 사용자 섹션에서 Lapis 스타일시트에 추가됩니다.",
   "anki_lapis_font_scale": "카드 글꼴 배율",
   "anki_lapis_font_scale_hint": "모든 Lapis 글꼴 크기를 조절합니다. \"Anki에 스타일 적용\"을 통해 적용됩니다.",

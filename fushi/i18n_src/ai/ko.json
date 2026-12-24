@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "새 페어링 토큰",
   "ai_media_acquire_ai_failed": "AI를 지금 사용할 수 없습니다. 입력하신 원문 기준으로 시더 수 순으로 정렬한 결과입니다.",
   "ai_media_acquire_download": "다운로드",
-  "ai_media_acquire_entry": "AI 다운로드",
   "ai_media_acquire_hint": "다운로드할 내용을 AI에게 알려 주세요. 예: 제목과 원하는 버전",
   "ai_media_acquire_no_results": "찾은 결과가 없습니다. 다른 제목으로 시도하거나 소스가 켜져 있는지 확인하세요.",
   "ai_media_acquire_others": "다른 결과",

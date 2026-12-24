@@ -8,7 +8,6 @@
   "tts_substitutions_add": "新增替換",
   "tts_substitutions_add_name": "新增人名讀法",
   "tts_substitutions_delete": "刪除",
-  "tts_substitutions_edit": "編輯",
   "tts_substitutions_empty": "還沒有替換規則",
   "tts_substitutions_enabled": "啟用",
   "tts_substitutions_evidence_official": "官方資料 ${host}",

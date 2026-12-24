@@ -12,13 +12,6 @@
   "subscription_edit_title": "แก้ไขการสมัครสมาชิก",
   "subscription_edit_title_exclude": "ชื่อเรื่องต้องไม่มี",
   "subscription_edit_title_include": "ชื่อเรื่องต้องมี",
-  "subscription_error_backend_missing": "ไม่มีแบ็กเอนด์ดาวน์โหลดผูกกับการติดตามนี้ ตรวจสอบการตั้งค่าการดาวน์โหลด",
-  "subscription_error_config_invalid": "การตั้งค่าของการติดตามนี้ไม่ถูกต้อง ลบแล้วติดตามใหม่",
-  "subscription_error_generic": "การตรวจสอบครั้งล่าสุดล้มเหลว",
-  "subscription_error_provider_failed": "เชื่อมต่อเว็บไซต์ทรัพยากรไม่ได้ จะลองใหม่ในการตรวจสอบครั้งถัดไป",
-  "subscription_error_provider_missing": "ยังไม่ได้ตั้งค่าเว็บไซต์ทรัพยากรสำหรับการติดตามนี้บนอุปกรณ์นี้",
-  "subscription_error_rules_invalid": "กฎเวอร์ชันยังไม่ครบ แก้ไขการติดตามเพื่อกรอกให้ครบ",
-  "subscription_error_target_source_missing": "คลังที่การติดตามนี้บันทึกลงไปหายไปแล้ว แก้ไขการติดตามเพื่อเลือกคลังใหม่",
   "subscription_fulfilled_chip": "ดาวน์โหลดแล้ว ปิดแล้ว",
   "subscription_history_title": "ประวัติการจับคู่",
   "subscription_item_status_discovered": "รอดำเนินการ",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "วันที่เพิ่ม",
   "subscription_sort_last_checked": "ตรวจสอบล่าสุด",
   "subscription_sort_last_matched": "จับคู่ล่าสุด",
-  "subscription_stale_chip": "ไม่มีอัปเดตมา $period",
-  "subscription_time_in_days": "ในอีก $n วัน",
-  "subscription_time_in_hours": "ในอีก $n ชม.",
-  "subscription_time_in_minutes": "ในอีก $n นาที",
-  "subscription_time_soon": "เร็วๆ นี้"
+  "subscription_stale_chip": "ไม่มีอัปเดตมา $period"
 }

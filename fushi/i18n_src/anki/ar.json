@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "تم النسخ الاحتياطي للقالب: $path",
   "anki_lapis_backup_done_pruned": "تم النسخ الاحتياطي إلى $path (تم تنظيف $count نسخة احتياطية قديمة وفق سياسة 90 يوماً / الاحتفاظ بـ 10)",
   "anki_lapis_backup_failed": "فشل النسخ الاحتياطي: $error",
-  "anki_lapis_custom_css": "CSS مخصص",
   "anki_lapis_custom_css_hint": "يُلحق بورقة أنماط Lapis في قسم المستخدم المحمي.",
   "anki_lapis_font_scale": "مقياس خط البطاقة",
   "anki_lapis_font_scale_hint": "يُكبّر/يُصغّر جميع أحجام خطوط Lapis؛ يسري عبر \"تطبيق النمط على Anki\".",

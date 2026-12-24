@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "دمج في…",
   "tag_manage_merge_confirm": "كل ما وُسم بـ “$from” سيُوسم بـ “$to” بدلًا منه، ثم يُحذف “$from”.",
   "tag_manage_merge_done": "تم الدمج في “$name”",
-  "tag_manage_merge_selected": "دمج المحدد",
   "tag_manage_merge_title": "دمج “$name” في",
   "tag_manage_rename": "إعادة التسمية واللون",
   "tag_manage_reorder_hint": "اسحب المقبض لإعادة الترتيب",

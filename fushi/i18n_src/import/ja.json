@@ -92,7 +92,6 @@
   "import_step_reading": "ファイルを読み込み中…",
   "import_step_reading_idb": "書籍情報を読み込み中…",
   "import_step_saving": "レコードを保存中…",
-  "import_subtitle_source_local": "ローカルファイル",
   "import_subtitle_source_transcribe": "文字起こし",
   "import_supported_formats": "対応形式",
   "import_theme": "テーマをインポート",

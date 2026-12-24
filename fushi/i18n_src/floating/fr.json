@@ -54,7 +54,6 @@
   "floating_ball_tap_action_expand": "Ouvrir les boutons",
   "floating_ball_tap_action_hint": "Hors de l'application, toucher la bulle repliée exécute immédiatement l'action choisie ; appuyez longuement pour ouvrir les boutons",
   "floating_dict_close": "Fermer",
-  "floating_dict_title": "Dictionnaire",
   "floating_lyric_appearance_section": "Apparence des sous-titres flottants",
   "floating_lyric_bg_opacity": "Opacité du fond du sous-titre flottant",
   "floating_lyric_button_bg_opacity": "Opacité du fond des boutons du sous-titre flottant",

@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "Nouveau jeton d'appariement",
   "ai_media_acquire_ai_failed": "L'IA est indisponible pour le moment ; les résultats proviennent de votre texte d'origine, triés par seeders.",
   "ai_media_acquire_download": "Télécharger",
-  "ai_media_acquire_entry": "Téléchargement par IA",
   "ai_media_acquire_hint": "Dites à l'IA quoi télécharger, par ex. un titre plus la version souhaitée",
   "ai_media_acquire_no_results": "Rien trouvé. Essayez un autre titre, ou vérifiez que les sources sont activées.",
   "ai_media_acquire_others": "Autres résultats",

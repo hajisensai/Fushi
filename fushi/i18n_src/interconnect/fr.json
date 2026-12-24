@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Le transfert de configuration nécessite une connexion HTTPS avec l'hôte. Appariez à nouveau l'hôte pour que la connexion utilise HTTPS.",
   "interconnect_profile_reason_pairing": "L'hôte n'accepte le transfert de configuration que depuis un appareil apparié. Appariez à nouveau cet appareil avec l'hôte, puis réessayez.",
   "interconnect_profile_reason_unavailable": "L'hôte n'a encore aucune configuration à partager. Envoyez-lui d'abord une configuration depuis un appareil.",
-  "interconnect_profile_section": "Fichier de configuration",
   "interconnect_profile_unsupported": "L'hôte appairé ne propose pas le transfert de configuration (nécessite HTTPS et une version plus récente).",
   "interconnect_profile_upload": "Envoyer la configuration à l'hôte",
   "interconnect_profile_upload_desc": "Envoie la configuration active de cet appareil à l'hôte appairé, où elle est ajoutée comme nouvelle configuration.",

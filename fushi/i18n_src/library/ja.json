@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "この実行を元に戻す",
   "library_organize_no_provider": "先に「設定 › AI」で「ライブラリの整理」に AI プロバイダーを割り当ててください",
   "library_organize_nothing": "整理するものはありません",
-  "library_organize_over_budget": "本日の自動整理のリクエスト数を使い切りました。明日続きを行います",
   "library_organize_progress": "分析中… バッチ $done/$total",
   "library_organize_proposal_accept": "承認",
   "library_organize_proposal_applied": "完了",

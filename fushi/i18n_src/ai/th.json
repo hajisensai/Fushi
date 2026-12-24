@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "โทเค็นการจับคู่ใหม่",
   "ai_media_acquire_ai_failed": "ขณะนี้ AI ไม่พร้อมใช้งาน ผลลัพธ์มาจากข้อความเดิมของคุณ เรียงตามผู้แชร์",
   "ai_media_acquire_download": "ดาวน์โหลด",
-  "ai_media_acquire_entry": "ดาวน์โหลดด้วย AI",
   "ai_media_acquire_hint": "บอก AI ว่าจะดาวน์โหลดอะไร เช่น ชื่อเรื่องพร้อมเวอร์ชันที่ต้องการ",
   "ai_media_acquire_no_results": "ไม่พบอะไร ลองชื่ออื่น หรือตรวจสอบว่าเปิดแหล่งไว้",
   "ai_media_acquire_others": "ผลลัพธ์อื่น",

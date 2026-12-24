@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Imagen de tarjeta de galgame",
   "gal_mining_image_mode_screenshot": "Captura de pantalla",
   "gal_mining_image_mode_video_clip": "Clip de vídeo",
-  "gal_mining_image_mode_video_clip_hint": "Graba la ventana del juego desde que aparece la línea hasta que creas la tarjeta, mezclada con el audio de la frase. Recurre a una imagen animada o a una captura de pantalla si la grabación no ha empezado o se capturaron menos de 2 fotogramas.",
   "gal_mining_still_format": "Formato de captura de tarjeta de juego"
 }

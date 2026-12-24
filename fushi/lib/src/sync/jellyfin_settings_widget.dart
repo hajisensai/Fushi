@@ -67,7 +67,7 @@ class JellyfinConnectFailure implements Exception {
   final Object cause;
 
   @override
-  String toString() => '无法连接 $url: $cause';
+  String toString() => '无法连接 $url：$cause';
 }
 
 /// 备用线路已存在。
@@ -77,7 +77,7 @@ class JellyfinRouteExistsException implements Exception {
   final String url;
 
   @override
-  String toString() => '线路已存在: $url';
+  String toString() => '线路已存在：$url';
 }
 
 /// 备用线路可达但现有令牌在新地址上验证失败（别家服务器 / 令牌过期）。
@@ -88,7 +88,7 @@ class JellyfinRouteVerifyFailure implements Exception {
   final Object cause;
 
   @override
-  String toString() => '线路 $url 验证失败: $cause';
+  String toString() => '线路 $url 验证失败：$cause';
 }
 
 JellyfinApi _settingsJellyfinApi({

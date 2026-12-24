@@ -1451,7 +1451,7 @@ typedef ShelfMetaTag = ({String label, Color? color});
 
 /// 副行尾部的用户标签：标签色小圆点 + 标签名（与库页标签筛选条的 chip 同一读法，
 /// 不加 `#` 前缀——用户 2026-10-26：「#4⭐」太抽象）。最多显示 [maxVisible] 枚，
-/// 其余收成「+N」；名字放不下时 ellipsis，悬停 / 长按看全部标签名。
+/// 窄到排不下就少显示几枚，其余收成「+N」；名字放不下时 ellipsis，悬停 / 长按看全部标签名。
 class ShelfMetaTags extends StatelessWidget {
   const ShelfMetaTags({required this.tags, this.maxVisible = 2, super.key});
 
@@ -1462,6 +1462,48 @@ class ShelfMetaTags extends StatelessWidget {
   /// 用户自己打的「读完」标签不再被读成观看状态（2026-11-16 群反馈「标签和状态
   /// 共用一行，有点丑」）。
   static const double radius = 6;
+
+  static const double _startPadding = 6;
+  static const double _gap = 4;
+  static const double _chipPaddingStart = 6;
+  static const double _chipPaddingEnd = 7;
+  static const double _chipPadding = _chipPaddingStart + _chipPaddingEnd;
+  static const double _dotSize = 6;
+  static const double _dotGap = 4;
+
+  /// 在 [available] 宽里平铺几枚标签（其余并进「+N」）、画不画色点。每枚至少要露出
+  /// 近两个字宽的名字：再窄就只剩内边距，认不出是哪个标签还会把行撑破。色点先让位
+  /// （底色已经是标签色）。
+  ({int count, bool dots}) _fit(
+    BuildContext context,
+    double available,
+    TextStyle style,
+  ) {
+    final int most = math.min(maxVisible, tags.length);
+    if (!available.isFinite) return (count: most, dots: true);
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final double chipMin =
+        _chipPadding + 1.8 * scaler.scale(style.fontSize ?? 11);
+    for (int count = most; count > 0; count--) {
+      final int overflow = tags.length - count;
+      double fixed = _gap * (count - 1);
+      if (overflow > 0) {
+        final TextPainter painter = TextPainter(
+          text: TextSpan(text: '+$overflow', style: style),
+          textDirection: Directionality.of(context),
+          textScaler: scaler,
+          maxLines: 1,
+        )..layout();
+        fixed += _gap + _chipPadding + painter.width.ceilToDouble();
+        painter.dispose();
+      }
+      final double share = (available - fixed) / count;
+      if (share >= chipMin) {
+        return (count: count, dots: share >= chipMin + _dotSize + _dotGap);
+      }
+    }
+    return (count: 0, dots: false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1478,10 +1520,8 @@ class ShelfMetaTags extends StatelessWidget {
     final TextStyle style = ShelfCardMeta._subStyle(
       theme,
     ).copyWith(color: foreground, fontWeight: FontWeight.w600, height: 1.2);
-    final List<ShelfMetaTag> visible = tags.take(maxVisible).toList();
-    final int overflow = tags.length - visible.length;
     final String names = tags.map((ShelfMetaTag tag) => tag.label).join(' · ');
-    Widget chip(String label, Color? tint) {
+    Widget chip(String label, Color? tint, {bool dot = false}) {
       final Color base = tint ?? foreground;
       return DecoratedBox(
         decoration: BoxDecoration(
@@ -1492,13 +1532,18 @@ class ShelfMetaTags extends StatelessWidget {
           borderRadius: const BorderRadius.all(Radius.circular(radius)),
         ),
         child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(6, 2, 7, 2),
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            _chipPaddingStart,
+            2,
+            _chipPaddingEnd,
+            2,
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              if (tint != null && !eink) ...<Widget>[
+              if (dot && tint != null && !eink) ...<Widget>[
                 SizedBox.square(
-                  dimension: 6,
+                  dimension: _dotSize,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: tint,
@@ -1506,7 +1551,7 @@ class ShelfMetaTags extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: _dotGap),
               ],
               Flexible(
                 child: Text(
@@ -1528,15 +1573,34 @@ class ShelfMetaTags extends StatelessWidget {
         label: names,
         child: ExcludeSemantics(
           child: Padding(
-            padding: const EdgeInsetsDirectional.only(start: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 4,
-              children: <Widget>[
-                for (final ShelfMetaTag tag in visible)
-                  Flexible(child: chip(tag.label, tag.color)),
-                if (overflow > 0) chip('+$overflow', null),
-              ],
+            padding: const EdgeInsetsDirectional.only(start: _startPadding),
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) {
+                final (count: int visible, :bool dots) = _fit(
+                  context,
+                  constraints.maxWidth,
+                  style,
+                );
+                final int overflow = tags.length - visible;
+                // 连一枚「+N」的内边距都放不下：不画（悬停 / 读屏仍有全部名字）。
+                if (visible == 0 && constraints.maxWidth <= _chipPadding) {
+                  return const SizedBox.shrink();
+                }
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: _gap,
+                  children: <Widget>[
+                    for (final ShelfMetaTag tag in tags.take(visible))
+                      Flexible(child: chip(tag.label, tag.color, dot: dots)),
+                    if (overflow > 0)
+                      // 前面还有标签时按自身宽排（宽度已在 [_fit] 里
+                      // 留出）；只剩它一枚时放不下就省略，不溢出。
+                      visible > 0
+                          ? chip('+$overflow', null)
+                          : Flexible(child: chip('+$overflow', null)),
+                  ],
+                );
+              },
             ),
           ),
         ),

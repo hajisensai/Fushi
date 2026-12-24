@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "사이트에서 사람 인증을 요구합니다",
   "discovery_download_queued": "다운로드에 추가됨",
   "discovery_empty": "결과 없음",
-  "discovery_enter_query_hint": "키워드를 입력하여 검색",
   "discovery_filter_hide_suspected_manga": "만화로 의심되는 항목 숨기기",
   "discovery_filter_hide_zero_seeders": "시더 없는 항목 숨기기",
   "discovery_game_type_all": "전체",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "서버 연결",
   "discovery_source_add_title": "소스 추가",
-  "discovery_source_capability_browsable": "폴더 탐색 또는 검색",
-  "discovery_source_capability_search_only": "키워드 검색만 지원",
   "discovery_source_chip_browsable": "둘러보기 가능",
   "discovery_source_chip_pinned": "고정됨",
   "discovery_source_chip_preset": "기본 제공",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "고정 항목 먼저, 그다음 지정한 순서",
   "discovery_sources_settings_hint": "탐색 페이지의 전체 소스 검색에 참여할 내장 소스를 선택합니다. 소스 드롭다운에서 단일 소스를 선택하면 여기서 꺼져 있어도 항상 작동합니다.",
   "discovery_sources_settings_title": "탐색 소스",
-  "discovery_sources_unavailable": "모든 소스를 사용할 수 없습니다",
-  "discovery_torrent_failed": "토렌트 작업 추가 실패",
-  "discovery_torrent_pushed": "토렌트 작업 추가됨"
+  "discovery_sources_unavailable": "모든 소스를 사용할 수 없습니다"
 }

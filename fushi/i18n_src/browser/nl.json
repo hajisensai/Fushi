@@ -40,8 +40,6 @@
   "browser_extension_prepare_button": "Extensiebestanden voorbereiden",
   "browser_extension_prepare_hint": "Start de opzoekserver en pakt de extensie lokaal uit; het mappad wordt naar het klembord gekopieerd.",
   "browser_extension_reinstall_button": "Opnieuw voorbereiden / vernieuwen",
-  "browser_extension_server_off": "Opzoekserver uit",
-  "browser_extension_server_on": "Opzoekserver aan",
   "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
   "browser_extension_status_connected": "Extensie verbonden",
   "browser_extension_status_lost": "Extensie losgekoppeld",

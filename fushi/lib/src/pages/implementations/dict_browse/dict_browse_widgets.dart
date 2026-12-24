@@ -317,13 +317,7 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
             ),
           ),
         ),
-        if (c.buildingDictionaries.isNotEmpty)
-          DictBrowseBuildingNotice(
-            names: <String>[
-              for (final DictBrowseDictionary d in c.buildingDictionaries)
-                d.displayName,
-            ],
-          ),
+        if (c.buildingDictionaries.isNotEmpty) const DictBrowseBuildingNotice(),
         Expanded(child: _buildResults(context)),
       ],
     );
@@ -454,28 +448,23 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
   }
 }
 
-/// 「正在建立索引」提示条（`headwordStates` = missing 的词典，维护服务在后台补建）。
+/// 有词典还在后台补建索引时的一行提示。不列词典名：词典多时会把检索结果挤出屏幕。
 class DictBrowseBuildingNotice extends StatelessWidget {
-  const DictBrowseBuildingNotice({required this.names, super.key});
-
-  final List<String> names;
+  const DictBrowseBuildingNotice({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return Container(
+    final ThemeData theme = Theme.of(context);
+    return Padding(
       key: const ValueKey<String>('dict_browse_building_notice'),
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: FushiDesignTokens.of(context).surfaces.card,
-        borderRadius: FushiBorderRadius.card,
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Text(
-        t.dict_browse_index_building_names(names: names.join('、')),
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        t.dict_browse_index_building,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }

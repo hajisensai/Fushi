@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Gambar kartu galgame",
   "gal_mining_image_mode_screenshot": "Tangkapan layar",
   "gal_mining_image_mode_video_clip": "Klip video",
-  "gal_mining_image_mode_video_clip_hint": "Merekam jendela game sejak baris muncul hingga Anda membuat kartu, dicampur dengan audio kalimat. Beralih ke gambar animasi atau tangkapan layar jika perekaman belum dimulai atau kurang dari 2 frame yang tertangkap.",
   "gal_mining_still_format": "Format tangkapan layar kartu game"
 }

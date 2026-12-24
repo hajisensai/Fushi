@@ -87,10 +87,13 @@ Future<AppModel> _buildAppModel() async {
     });
   addTearDown(themeNotifier.dispose);
 
-  return _WideScrollAppModel(tempDir)
+  final AppModel appModel = _WideScrollAppModel(tempDir)
     ..themeNotifier = themeNotifier
     ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tempDir)
     ..wireDatabaseForTesting(db);
+  // 搜索会建全部设置项，词典页的几项要读词典仓库（生产由 initialise 装载）。
+  await appModel.dictRepo.loadFromDb();
+  return appModel;
 }
 
 /// 与首页 tab 承载同一口径（home_page.dart 给每个 tab 包的那层）：全平台继承的

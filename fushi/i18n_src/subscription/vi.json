@@ -12,13 +12,6 @@
   "subscription_edit_title": "Chỉnh sửa đăng ký",
   "subscription_edit_title_exclude": "Tiêu đề không được chứa",
   "subscription_edit_title_include": "Tiêu đề phải chứa",
-  "subscription_error_backend_missing": "Chưa có backend tải xuống nào được gắn với đăng ký này. Hãy kiểm tra cài đặt tải xuống.",
-  "subscription_error_config_invalid": "Cài đặt của đăng ký này không hợp lệ. Hãy xóa nó và đăng ký lại.",
-  "subscription_error_generic": "Lần kiểm tra gần nhất thất bại",
-  "subscription_error_provider_failed": "Không thể kết nối trang tài nguyên. Sẽ thử lại ở lần kiểm tra tiếp theo.",
-  "subscription_error_provider_missing": "Trang tài nguyên của đăng ký này chưa được thiết lập trên thiết bị này",
-  "subscription_error_rules_invalid": "Quy tắc phiên bản chưa đầy đủ. Hãy sửa đăng ký để điền vào.",
-  "subscription_error_target_source_missing": "Thư viện mà đăng ký này lưu vào đã không còn. Hãy sửa đăng ký để chọn một thư viện.",
   "subscription_fulfilled_chip": "Đã tải về, đã tắt",
   "subscription_history_title": "Lịch sử khớp",
   "subscription_item_status_discovered": "Chờ xử lý",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Ngày thêm",
   "subscription_sort_last_checked": "Lần kiểm tra cuối",
   "subscription_sort_last_matched": "Kết quả cuối",
-  "subscription_stale_chip": "Không có cập nhật trong $period",
-  "subscription_time_in_days": "sau $n ngày",
-  "subscription_time_in_hours": "sau $n giờ",
-  "subscription_time_in_minutes": "sau $n phút",
-  "subscription_time_soon": "sắp tới"
+  "subscription_stale_chip": "Không có cập nhật trong $period"
 }

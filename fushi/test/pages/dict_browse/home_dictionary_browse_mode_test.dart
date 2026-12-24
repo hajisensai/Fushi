@@ -22,7 +22,7 @@ import '../../helpers/test_platform_services.dart';
 
 /// 词典页的「查词 / 翻阅」（spec 2026-12-10-mdx-browse-mode §7.1）：
 /// - 宽屏页头有模式开关，切到翻阅整块换成三栏，并把搜索框里的词带过去；会话内记住；
-/// - 窄屏没有开关，搜索行有「翻阅 ↗」，点了推入翻阅候选页，系统返回先退这一层。
+/// - 窄屏没有开关，搜索行有「翻阅」，点了推入翻阅候选页，系统返回先退这一层。
 class _BrowseModeAppModel extends AppModel {
   _BrowseModeAppModel() : super(testPlatformServices()) {
     wireMemoryHost(this, _testHost);
@@ -178,9 +178,7 @@ void main() {
       );
     });
 
-    testWidgets('窄屏隐藏「翻阅 ↗」按钮，即使偏好为 browse 仍渲染查词页', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('窄屏隐藏「翻阅」按钮，即使偏好为 browse 仍渲染查词页', (WidgetTester tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(400, 860);
       addTearDown(tester.view.reset);
@@ -229,7 +227,7 @@ void main() {
       expect(
         find.byKey(const ValueKey<String>('home_dictionary_browse_button')),
         findsNothing,
-        reason: '宽屏不画窄屏的「翻阅 ↗」',
+        reason: '宽屏不画窄屏的「翻阅」',
       );
       await tester.tap(
         find.byKey(const ValueKey<String>('dict_browse_mode_browse')),
@@ -377,7 +375,7 @@ void main() {
       );
     });
 
-    testWidgets('窄屏：没有模式开关，「翻阅 ↗」推入候选页，系统返回退回查词', (WidgetTester tester) async {
+    testWidgets('窄屏：没有模式开关，「翻阅」推入候选页，系统返回退回查词', (WidgetTester tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(400, 860);
       addTearDown(tester.view.reset);
@@ -410,6 +408,58 @@ void main() {
         findsNothing,
       );
       expect(browse, findsOneWidget);
+    });
+
+    testWidgets('窄屏：输入了内容后输入框占这一行一半以上，清空后收起的按钮回来', (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 860);
+      addTearDown(tester.view.reset);
+      final _BrowseModeAppModel appModel = _BrowseModeAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
+      await tester.pumpWidget(_wrap(appModel));
+      await tester.pump();
+      final Finder manage = find.byKey(
+        const ValueKey<String>('home_dictionary_manage_button'),
+      );
+      final Finder input = find.descendant(
+        of: find.byKey(const ValueKey<String>('home_dictionary_search_field')),
+        matching: find.byType(EditableText),
+      );
+      expect(manage, findsOneWidget);
+
+      await tester.enterText(input, 'take advantage');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(manage, findsNothing);
+      // 一行可用宽度 = 390 减两侧页边距。
+      const double half = (390 - 2 * 16) / 2;
+      expect(tester.getSize(input).width, greaterThan(half));
+      expect(
+        find.byKey(const ValueKey<String>('home_dictionary_browse_button')),
+        findsOneWidget,
+      );
+
+      // 软键盘弹出：「收起键盘」顶替「翻阅」，输入框不变窄。
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(
+        find.byKey(
+          const ValueKey<String>('home_dictionary_hide_keyboard_button'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('home_dictionary_browse_button')),
+        findsNothing,
+      );
+      expect(tester.getSize(input).width, greaterThan(half));
+      tester.view.viewInsets = FakeViewPadding.zero;
+
+      await tester.enterText(input, '');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(manage, findsOneWidget);
     });
   }, skip: !kDictBrowseFeatureEnabled);
 }

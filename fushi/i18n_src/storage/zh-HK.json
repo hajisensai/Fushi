@@ -63,7 +63,7 @@
   "storage_entry_delete_backups_confirm_body": "要刪除這些暫存的本機備份封存檔嗎？請確認仍需要的副本已儲存或分享。",
   "storage_entry_delete_book_confirm_body": "將從本設備刪除這本書的正文、閱讀進度與配對音頻副本。",
   "storage_entry_delete_confirm_title": "刪除「$name」？",
-  "storage_entry_delete_database_snapshots_confirm_body": "將刪除全部殘留的資料庫備份快照（corrupt-bak / pre-restore / 舊版本遷移副本）。使用中的資料庫及其 -wal/-shm 附屬檔案不受影響。",
+  "storage_entry_delete_database_snapshots_confirm_body": "將清理全部歷史資料庫快照殘留（損壞備份 / 還原前快照 / 舊版本遷移副本），不會影響目前正在使用的資料庫及全部資料。",
   "storage_entry_delete_dictionary_confirm_body": "將刪除該詞典及其已導入數據。",
   "storage_entry_delete_done": "已刪除",
   "storage_entry_delete_epub_image_index_confirm_body": "刪除書籍的插圖索引快取。下次開啟書裡的插圖時會重新生成。",

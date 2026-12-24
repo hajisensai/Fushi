@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Объединить с…",
   "tag_manage_merge_confirm": "Всё, что помечено тегом «$from», получит тег «$to», после чего «$from» будет удалён.",
   "tag_manage_merge_done": "Объединено с «$name»",
-  "tag_manage_merge_selected": "Объединить выбранные",
   "tag_manage_merge_title": "Объединить «$name» с",
   "tag_manage_rename": "Переименовать и выбрать цвет",
   "tag_manage_reorder_hint": "Перетащите за маркер, чтобы изменить порядок",

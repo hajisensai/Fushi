@@ -8,7 +8,6 @@
   "tts_substitutions_add": "Vervanging toevoegen",
   "tts_substitutions_add_name": "Naamlezing toevoegen",
   "tts_substitutions_delete": "Verwijderen",
-  "tts_substitutions_edit": "Bewerken",
   "tts_substitutions_empty": "Nog geen vervangingen",
   "tts_substitutions_enabled": "Ingeschakeld",
   "tts_substitutions_evidence_official": "officiële bron ${host}",

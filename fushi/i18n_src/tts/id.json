@@ -8,7 +8,6 @@
   "tts_substitutions_add": "Tambah substitusi",
   "tts_substitutions_add_name": "Tambah bacaan nama",
   "tts_substitutions_delete": "Hapus",
-  "tts_substitutions_edit": "Edit",
   "tts_substitutions_empty": "Belum ada substitusi",
   "tts_substitutions_enabled": "Aktif",
   "tts_substitutions_evidence_official": "sumber resmi ${host}",

@@ -8,7 +8,6 @@
   "tts_substitutions_add": "Thêm thay thế",
   "tts_substitutions_add_name": "Thêm cách đọc tên",
   "tts_substitutions_delete": "Xóa",
-  "tts_substitutions_edit": "Sửa",
   "tts_substitutions_empty": "Chưa có thay thế nào",
   "tts_substitutions_enabled": "Đã bật",
   "tts_substitutions_evidence_official": "nguồn chính thức ${host}",

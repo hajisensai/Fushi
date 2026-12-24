@@ -1,6 +1,5 @@
 {
   "migration_batch_core_label": "Ayarlar, ilerleme ve istatistikler",
-  "migration_batch_done": "$batch dışa aktarıldı",
   "migration_batch_running": "$batch dışa aktarılıyor…",
   "migration_download_fushi": "Fushi'yi edinin",
   "migration_export_done": "Dışa aktarma tamamlandı. İçe aktarmak ve doğrulamak için Fushi'yi açın.",
@@ -31,6 +30,5 @@
   "migration_start": "Taşımayı başlat",
   "migration_target_missing": "Fushi henüz yüklenmemiş. Önce Fushi'yi yükleyin, sonra buraya dönün.",
   "migration_uninstall_button": "Hibiki'yi kaldır",
-  "migration_uninstall_prompt": "Taşıma tamamlandı. Eski Hibiki uygulaması kaldırılsın mı?",
-  "migration_uninstall_still_installed": "Hibiki hâlâ yüklü. İstediğiniz zaman kaldırabilirsiniz."
+  "migration_uninstall_prompt": "Taşıma tamamlandı. Eski Hibiki uygulaması kaldırılsın mı?"
 }

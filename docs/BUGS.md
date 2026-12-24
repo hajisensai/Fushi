@@ -46,12 +46,20 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5667 条。点号进各自文件。
+> 共 5676 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6434](bugs/BUG-6434-popup-toc-outline-misses-levels-and-labels.md) | ✅ | ✅ | 词典目录缺层级、标签不是释义 |
+| [BUG-6433](bugs/BUG-6433-popup-stale-width-after-window-resize.md) | ✅ | ✅ | 改窗口宽度后词典内容停在旧宽度 |
+| [BUG-6432](bugs/BUG-6432-dict-search-field-too-narrow-on-phone-width.md) | ✅ | ✅ | 窄屏查词页搜索框太窄，看不到自己输入了什么 |
+| [BUG-6431](bugs/BUG-6431-dict-browse-building-notice-lists-unsupported-dicts.md) | ✅ | ✅ | 翻阅页「正在建立索引」列出几十本词典名、占满屏幕且永远不结束 |
 | [BUG-6427](bugs/BUG-6427-sched-config-reload-waits-for-idle.md) | ✅ | ✅ | 调度器忙时改 workers / cloud 配置迟迟不生效 |
 | [BUG-6424](bugs/BUG-6424-cloud-worker-no-gcc14.md) | ✅ | ✅ | 自动接活的云端机器没装 g++-14，派去的活全部准备失败 |
+| [BUG-6421](bugs/BUG-6421-collection-header-duplicate-apple-icons.md) | ✅ | ✅ | Apple 合集页头横幅与获取封面、清除封面与删除合集图标相同 |
+| [BUG-6420](bugs/BUG-6420-shelf-meta-tags-overflow.md) | ✅ | ✅ | 书架合集卡标签多时副行溢出 5～9 像素 |
+| [BUG-6419](bugs/BUG-6419-section-tab-order-unsubscribed.md) | ✅ | ✅ | Apple 库页读「页签顺序」却没订阅，改了顺序画面停在旧值 |
+| [BUG-6418](bugs/BUG-6418-collection-hero-banner-blurry-decode.md) | ✅ | ✅ | 合集 / 作品详情页整宽横幅按 720 像素解码，宽屏发糊有锯齿 |
 | [BUG-6417](bugs/BUG-6417-collection-apply-deletes-standalone-member-work.md) | ✅ | ✅ | 合集建档 / 刮削落库会删掉自成一部作品的成员已刮好的资料 |
 | [BUG-6416](bugs/BUG-6416-srs-sync-ingest-per-slice-reopen.md) | ✅ | ✅ | 同步收段每 256 项重开整段、逐条进索引，收一次 4000 条笔记的导入要 37 秒以上 |
 | [BUG-6415](bugs/BUG-6415-dict-browse-shared-scroll-controller.md) | ✅ | ✅ | 宽屏词典翻阅与查词左栏共用一个滚动控制器，滚动条反复报错 |
@@ -59,6 +67,7 @@
 | [BUG-6413](bugs/BUG-6413-apple-glass-lens-black-in-edge-fade.md) | ✅ | ✅ | Apple 外观分类栏切换时选中玻璃变成黑块 |
 | [BUG-6412](bugs/BUG-6412-closed-glass-menu-traps-tab.md) | ✅ | ✅ | 合着的锚点菜单把 Tab 键盘焦点困住，走不到主导航 |
 | [BUG-6411](bugs/BUG-6411-lyrics-selection-clip-first-sentence-only.md) | ✅ | ✅ | lyrics-selection-clip-first-sentence-only |
+| [BUG-6410](bugs/BUG-6410-popup-reading-anchor-eats-scroll.md) | ✅ | ✅ | 弹窗改宽后守阅读位置把手柄、目录跳转、惯性滚动拉回原处 |
 | [BUG-6409](bugs/BUG-6409-local-screen-ocr-idle-close-during-decode.md) | ✅ | ✅ | 本机屏幕识别：连续识别时，截图还在解码，会话就可能被空闲计时器关掉、又重新加载模型 |
 | [BUG-6408](bugs/BUG-6408-macos-added-trust-roots-ignored.md) | 🚧 | 🚧 | macOS 上用 SecurityContext 追加的信任根不生效，证书链仍被判不受信 |
 | [BUG-6407](bugs/BUG-6407-windows-posix-rename-access-denied-under-contention.md) | 🚧 | 🚧 | Windows 并发读写同一个文件时，原子写的改名偶发「拒绝访问」 |

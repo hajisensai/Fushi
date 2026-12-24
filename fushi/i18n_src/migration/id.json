@@ -1,6 +1,5 @@
 {
   "migration_batch_core_label": "Pengaturan, progres & statistik",
-  "migration_batch_done": "$batch diekspor",
   "migration_batch_running": "Mengekspor $batch...",
   "migration_download_fushi": "Dapatkan Fushi",
   "migration_export_done": "Ekspor selesai. Buka Fushi untuk mengimpor dan memverifikasi.",
@@ -31,6 +30,5 @@
   "migration_start": "Mulai migrasi",
   "migration_target_missing": "Fushi belum diinstal. Instal Fushi terlebih dahulu, lalu kembali ke sini.",
   "migration_uninstall_button": "Hapus instalasi Hibiki",
-  "migration_uninstall_prompt": "Migrasi selesai. Hapus instalasi aplikasi Hibiki lama?",
-  "migration_uninstall_still_installed": "Hibiki masih terinstal. Anda bisa menghapus instalasinya kapan saja."
+  "migration_uninstall_prompt": "Migrasi selesai. Hapus instalasi aplikasi Hibiki lama?"
 }

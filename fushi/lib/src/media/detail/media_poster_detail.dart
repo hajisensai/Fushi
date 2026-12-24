@@ -70,6 +70,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
+import 'package:fushi/src/utils/cover_image.dart'
+    show bannerDecodeWidth, decodedAtLeast;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -1399,16 +1401,85 @@ extension on _HeroBand {
     BuildContext context,
     ImageProvider image,
     double width,
-  ) => Image(
+  ) => _HeroBackdropImage(
     image: image,
-    fit: BoxFit.cover,
-    alignment: const Alignment(0, -0.35),
-    width: double.infinity,
     height: height,
-    excludeFromSemantics: true,
-    errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-        const SizedBox.shrink(),
+    // 带高超过整宽高度时 cover 按高度放大，图画出来比带子宽。
+    drawnWidth: math.max(width, height * (backdropAspect ?? 0)),
   );
+}
+
+/// 背景带里的那张图，按实际画出来的宽度解码。
+///
+/// 调用方给的图多半套着封面卡的解码上限（`resizedFileImage` 的 720），铺满一千多
+/// 物理像素宽的背景带会发糊、有锯齿（BUG-6418）。这里换成 [bannerDecodeWidth] 的档位；
+/// 窗口变窄不降档，来回拖不重复解码。清晰的那份解出来之前先画调用方那份（多半
+/// 已在缓存里），不空着。
+class _HeroBackdropImage extends StatefulWidget {
+  const _HeroBackdropImage({
+    required this.image,
+    required this.height,
+    required this.drawnWidth,
+  });
+
+  final ImageProvider image;
+  final double height;
+
+  /// 图在屏上的宽（逻辑像素）。
+  final double drawnWidth;
+
+  @override
+  State<_HeroBackdropImage> createState() => _HeroBackdropImageState();
+}
+
+class _HeroBackdropImageState extends State<_HeroBackdropImage> {
+  int _decodeWidth = 0;
+
+  /// 当前这张图已经画出过清晰的那份：之后换档沿用它，不退回模糊的那份。
+  bool _sharpShown = false;
+
+  @override
+  void didUpdateWidget(_HeroBackdropImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.image != widget.image) _sharpShown = false;
+  }
+
+  Widget _image(ImageProvider image, {ImageFrameBuilder? frameBuilder}) =>
+      Image(
+        image: image,
+        fit: BoxFit.cover,
+        alignment: const Alignment(0, -0.35),
+        width: double.infinity,
+        height: widget.height,
+        excludeFromSemantics: true,
+        // 换档时沿用上一档的画面，直到新的一档解出来。
+        gaplessPlayback: true,
+        frameBuilder: frameBuilder,
+        errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
+            const SizedBox.shrink(),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    _decodeWidth = math.max(
+      _decodeWidth,
+      bannerDecodeWidth(
+        widget.drawnWidth * MediaQuery.devicePixelRatioOf(context),
+      ),
+    );
+    final ImageProvider sharp = decodedAtLeast(
+      widget.image,
+      width: _decodeWidth,
+    );
+    if (sharp == widget.image) return _image(sharp);
+    return _image(
+      sharp,
+      frameBuilder: (BuildContext _, Widget child, int? frame, bool _) {
+        if (frame != null) _sharpShown = true;
+        return _sharpShown ? child : _image(widget.image);
+      },
+    );
+  }
 }
 
 /// 背景图的固有宽高比探测（同 [_HeroPosterAspect]，共用解码流、不采色）；

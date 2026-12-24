@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "설정 전송에는 호스트와의 HTTPS 연결이 필요합니다. HTTPS 연결을 사용하도록 호스트와 다시 페어링하세요.",
   "interconnect_profile_reason_pairing": "호스트는 페어링된 기기의 설정 전송만 받습니다. 이 기기를 호스트와 다시 페어링한 뒤 다시 시도하세요.",
   "interconnect_profile_reason_unavailable": "호스트에 아직 공유할 설정이 없습니다. 먼저 다른 기기에서 설정을 업로드하세요.",
-  "interconnect_profile_section": "설정 파일",
   "interconnect_profile_unsupported": "페어링된 호스트가 설정 전송을 지원하지 않습니다(HTTPS와 더 최신 버전이 필요합니다).",
   "interconnect_profile_upload": "호스트에 설정 업로드",
   "interconnect_profile_upload_desc": "이 기기의 활성 설정을 페어링된 호스트로 보내며, 호스트에는 새 설정으로 추가됩니다.",

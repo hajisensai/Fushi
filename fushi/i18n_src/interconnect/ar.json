@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "يحتاج نقل الإعدادات إلى اتصال HTTPS بالمضيف. أعد الاقتران بالمضيف ليستخدم الاتصال HTTPS.",
   "interconnect_profile_reason_pairing": "لا يقبل المضيف نقل الإعدادات إلا من جهاز مقترن. أعد اقتران هذا الجهاز بالمضيف، ثم حاول مرة أخرى.",
   "interconnect_profile_reason_unavailable": "لا توجد لدى المضيف إعدادات للمشاركة بعد. ارفع إعدادات إليه من جهاز أولًا.",
-  "interconnect_profile_section": "ملف الإعدادات",
   "interconnect_profile_unsupported": "المضيف المقترن لا يوفر نقل الإعدادات (يتطلب HTTPS وإصدارًا أحدث).",
   "interconnect_profile_upload": "رفع الإعدادات إلى المضيف",
   "interconnect_profile_upload_desc": "إرسال الإعدادات النشطة لهذا الجهاز إلى المضيف المقترن، حيث تُضاف كإعدادات جديدة.",

@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Sjabloon geback-upt: $path",
   "anki_lapis_backup_done_pruned": "Geback-upt naar $path ($count oude back-ups verwijderd door het 90-dagen / bewaar-10 beleid)",
   "anki_lapis_backup_failed": "Back-up mislukt: $error",
-  "anki_lapis_custom_css": "Aangepaste CSS",
   "anki_lapis_custom_css_hint": "Toegevoegd aan de Lapis-stylesheet in een beschermd gebruikersgedeelte.",
   "anki_lapis_font_scale": "Kaartlettergrootte",
   "anki_lapis_font_scale_hint": "Schaalt elke Lapis-lettergrootte; wordt van kracht via \"Stijl toepassen op Anki\".",

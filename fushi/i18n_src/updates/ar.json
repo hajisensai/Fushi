@@ -2,8 +2,6 @@
   "updates_center_empty": "لا توجد تحديثات بعد",
   "updates_center_empty_hint": "تظهر هنا الأنميات المشترك بها وفصول المانجا وإصدارات الإضافات والتطبيق.",
   "updates_center_title": "التحديثات",
-  "updates_check_now": "التحقق من التحديثات الآن",
-  "updates_checking": "جارٍ التحقق...",
   "updates_extension_auto_update": "تحديث الإضافات تلقائيًا في الخلفية",
   "updates_extension_auto_update_failed": "يحتاج إلى تحديث يدوي: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

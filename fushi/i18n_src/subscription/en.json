@@ -12,13 +12,6 @@
   "subscription_edit_title": "Edit subscription",
   "subscription_edit_title_exclude": "Title must not contain",
   "subscription_edit_title_include": "Title must contain",
-  "subscription_error_backend_missing": "No download backend is bound to this subscription. Check the download settings.",
-  "subscription_error_config_invalid": "This subscription's settings are invalid. Delete it and subscribe again.",
-  "subscription_error_generic": "Last check failed",
-  "subscription_error_provider_failed": "The resource site could not be reached. It will retry on the next check.",
-  "subscription_error_provider_missing": "The resource site for this subscription is not set up on this device",
-  "subscription_error_rules_invalid": "The version rules are incomplete. Edit the subscription to fill them in.",
-  "subscription_error_target_source_missing": "The library this subscription saves into is gone. Edit the subscription to pick one.",
   "subscription_fulfilled_chip": "Downloaded, turned off",
   "subscription_history_title": "Match history",
   "subscription_item_status_discovered": "Pending",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Date added",
   "subscription_sort_last_checked": "Last checked",
   "subscription_sort_last_matched": "Last match",
-  "subscription_stale_chip": "No updates for $period",
-  "subscription_time_in_days": "in $n days",
-  "subscription_time_in_hours": "in $n h",
-  "subscription_time_in_minutes": "in $n min",
-  "subscription_time_soon": "soon"
+  "subscription_stale_chip": "No updates for $period"
 }
