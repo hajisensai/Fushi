@@ -70,7 +70,7 @@
   "theme_role_selection": "検索ハイライト",
   "theme_role_selection_desc": "検索中の単語や文の背景",
   "theme_role_selection_text": "検索ハイライトの文字",
-  "theme_role_selection_text_desc": "検索中の文字の色。既定では本文の色に従います",
+  "theme_role_selection_text_desc": "検索ハイライト内の文字の色。既定では本文の色に従います",
   "theme_role_surface": "インターフェースの背景",
   "theme_role_surface_desc": "ページ、カード、メニューのベース色。他のレイヤーはこれからわずかにグレーの濃淡が付きます。",
   "theme_role_tertiary": "装飾色",

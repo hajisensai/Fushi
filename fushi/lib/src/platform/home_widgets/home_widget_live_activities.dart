@@ -302,7 +302,7 @@ class HomeWidgetLiveActivities {
         ? playbackWallClock(
             position: position,
             duration: c.duration,
-            speed: c.speed,
+            speed: c.actualSpeed,
             now: DateTime.now(),
           )
         : null;

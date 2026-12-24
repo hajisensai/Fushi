@@ -10,7 +10,7 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
     show MusicCoverSource;
 import 'package:fushi_music/fushi_music.dart';
@@ -561,6 +561,27 @@ class LyricVisualizerTuning {
 // 每帧输入
 // ---------------------------------------------------------------------------
 
+/// 有声书里一张书中插画在时间轴上的位置。
+@immutable
+class LyricVisualizerIllustration {
+  const LyricVisualizerIllustration({
+    required this.id,
+    required this.atMs,
+    required this.image,
+    required this.aspect,
+  });
+
+  /// 宿主的稳定编号（点开大图、查打码状态用）。
+  final int id;
+
+  /// 出现的时刻（歌词显示时间，毫秒）。
+  final int atMs;
+  final ImageProvider image;
+
+  /// 宽 / 高。
+  final double aspect;
+}
+
 /// 宿主交给样式的全部输入（folia 的 `VisualizerSharedProps`）。时间不在这里：样式用
 /// [LyricVisualizerFrame]（`lyric_visualizer_frame.dart`）逐帧读 [clock]。
 @immutable
@@ -585,6 +606,11 @@ class LyricVisualizerContext {
     this.theme,
     this.audio,
     this.subtitle = LyricVisualizerSubtitleSettings.defaults,
+    this.leadAgents,
+    this.illustrations = const <LyricVisualizerIllustration>[],
+    this.lockedIllustrations = const <int>{},
+    this.agentImages = const <int, ImageProvider>{},
+    this.onOpenIllustration,
   });
 
   final LyricTimeline timeline;
@@ -634,6 +660,23 @@ class LyricVisualizerContext {
 
   /// 全局字幕偏好（副字幕内容 / 隐藏译文 / 字号 / 字体）。共享字幕与自己排译文的样式都读它。
   final LyricVisualizerSubtitleSettings subtitle;
+
+  /// 念台词的有声书：这一章谁是「我」（[LyricTimeline.agents] 下标，可以不止一位），按说话人
+  /// 分角色的样式把他们放在右侧，并给有名字的说话人标名字。null = 歌曲，照演唱者出场顺序分、不标名字。
+  final Set<int>? leadAgents;
+
+  /// 念台词的有声书：这一段里的书中插画，按时间排。同一段始终是同一个列表对象。
+  final List<LyricVisualizerIllustration> illustrations;
+
+  /// 还在打码（防剧透）的插画 id：样式只能画模糊后的样子。
+  final Set<int> lockedIllustrations;
+
+  /// 说话人（[LyricTimeline.agents] 下标）→ 用户给他设的头像；不在表里的由样式自己配。
+  /// 同一段时间轴始终是同一个对象。
+  final Map<int, ImageProvider> agentImages;
+
+  /// 点插画看大图（参数是插画 id）；null = 不可点。
+  final ValueChanged<int>? onOpenIllustration;
 
   /// 当前帧的歌词显示时间（毫秒）。
   int displayTimeMs() => clock.position.inMilliseconds + offsetMs;
@@ -705,6 +748,11 @@ class LyricVisualizerContext {
     LyricVisualizerTheme? theme,
     LyricVisualizerAudio? audio,
     LyricVisualizerSubtitleSettings? subtitle,
+    Set<int>? leadAgents,
+    List<LyricVisualizerIllustration>? illustrations,
+    Set<int>? lockedIllustrations,
+    Map<int, ImageProvider>? agentImages,
+    ValueChanged<int>? onOpenIllustration,
     bool clearTheme = false,
     bool clearAudio = false,
   }) => LyricVisualizerContext(
@@ -727,6 +775,11 @@ class LyricVisualizerContext {
     theme: clearTheme ? null : (theme ?? this.theme),
     audio: clearAudio ? null : (audio ?? this.audio),
     subtitle: subtitle ?? this.subtitle,
+    leadAgents: leadAgents ?? this.leadAgents,
+    illustrations: illustrations ?? this.illustrations,
+    lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
+    agentImages: agentImages ?? this.agentImages,
+    onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
   );
 
   /// 值相等：时间线 / 运行时 / 时钟 / 音频按同一对象比（它们本身就是按首缓存的），其余按值。
@@ -752,7 +805,12 @@ class LyricVisualizerContext {
       other.onSeek == onSeek &&
       other.intensity == intensity &&
       other.theme == theme &&
-      other.subtitle == subtitle;
+      other.subtitle == subtitle &&
+      setEquals(other.leadAgents, leadAgents) &&
+      identical(other.illustrations, illustrations) &&
+      setEquals(other.lockedIllustrations, lockedIllustrations) &&
+      identical(other.agentImages, agentImages) &&
+      other.onOpenIllustration == onOpenIllustration;
 
   @override
   int get hashCode => Object.hash(
@@ -774,6 +832,8 @@ class LyricVisualizerContext {
     intensity,
     theme,
     subtitle,
+    leadAgents == null ? null : Object.hashAllUnordered(leadAgents!),
+    identityHashCode(illustrations),
   );
 }
 

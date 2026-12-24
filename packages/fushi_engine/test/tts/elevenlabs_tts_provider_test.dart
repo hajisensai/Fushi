@@ -64,8 +64,21 @@ void main() {
           res.statusCode = error.status;
           writeJson(error.body);
         } else {
-          res.headers.contentType = ContentType('audio', 'mpeg');
-          res.add(buildMp3(frames: 4));
+          final List<String> chars = ((json! as Map)['text'] as String).split(
+            '',
+          );
+          writeJson(<String, Object?>{
+            'audio_base64': base64Encode(buildMp3(frames: 4)),
+            'alignment': <String, Object?>{
+              'characters': chars,
+              'character_start_times_seconds': <double>[
+                for (int i = 0; i < chars.length; i++) i * 0.1,
+              ],
+              'character_end_times_seconds': <double>[
+                for (int i = 0; i < chars.length; i++) i * 0.1 + 0.1,
+              ],
+            },
+          });
         }
       } else if (req.method == 'GET' && path == '/v1/models') {
         writeJson(<Object?>[
@@ -178,15 +191,24 @@ void main() {
   );
 
   test('synthesizes MP3 for the voice with model, language and seed', () async {
+    final String path = out();
     final TtsResult result = await provider().synthesizeDirected(
       'こんにちは。',
-      outputPath: out(),
+      outputPath: path,
       cancel: TtsCancelToken(),
       direction: const TtsDirection(seed: 42),
     );
     expect(result.format, TtsAudioFormat.mp3);
     final _Call call = log.single;
-    expect(call.path, '/v1/text-to-speech/$roger');
+    expect(File(path).readAsBytesSync(), buildMp3(frames: 4));
+    expect(result.boundaries, hasLength(6));
+    expect(result.boundaries[2].toJson(), <String, Object?>{
+      'o': 2,
+      'l': 1,
+      't': 200,
+      'd': 100,
+    });
+    expect(call.path, '/v1/text-to-speech/$roger/with-timestamps');
     expect(call.query['output_format'], 'mp3_44100_128');
     expect(call.json, <String, Object?>{
       'text': 'こんにちは。',
@@ -194,6 +216,23 @@ void main() {
       'language_code': 'ja',
       'seed': 42,
     });
+  });
+
+  test('alignment that does not spell the text gives no boundaries', () {
+    Map<String, Object?> alignment(List<String> chars) => <String, Object?>{
+      'characters': chars,
+      'character_start_times_seconds': <double>[for (final _ in chars) 0],
+      'character_end_times_seconds': <double>[for (final _ in chars) 0.1],
+    };
+    expect(elevenLabsBoundaries('ab', alignment(<String>['a', 'c'])), isEmpty);
+    expect(elevenLabsBoundaries('ab', null), isEmpty);
+    expect(
+      elevenLabsBoundaries(
+        'a b',
+        alignment(<String>['a', ' ', 'b']),
+      ).map((TtsBoundary b) => b.textOffset),
+      <int>[0, 2],
+    );
   });
 
   test('language_code is left out for auto and for multilingual v2', () {

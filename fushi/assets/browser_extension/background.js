@@ -957,7 +957,16 @@ let captureActive = false;
 // create 会抛「Only a single offscreen document may be created」。
 let offscreenCreating = null;
 
+function hasOffscreenApi() {
+  return self.FUSHI_CAPABILITIES
+    ? self.FUSHI_CAPABILITIES.hasOffscreen(chrome)
+    : !!(chrome.offscreen && typeof chrome.offscreen.createDocument === 'function');
+}
+
 async function ensureOffscreen() {
+  if (!hasOffscreenApi()) {
+    throw new Error('offscreen-unavailable');
+  }
   const has = await chrome.offscreen.hasDocument?.();
   if (has) return;
   if (!offscreenCreating) {
@@ -1007,7 +1016,8 @@ function setRecordingBadge(on) {
 // 但 offscreen 仍在录。故所有「在不在录」的判断都回 offscreen 问真态，SW 重启也不误判。
 async function isOffscreenRecording() {
   try {
-    const has = await chrome.offscreen.hasDocument?.();
+    if (!hasOffscreenApi() || typeof chrome.offscreen.hasDocument !== 'function') return false;
+    const has = await chrome.offscreen.hasDocument();
     if (!has) return false;
     const resp = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'isRecording' });
     return !!(resp && resp.recording);
@@ -1559,6 +1569,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       ? msg.tabId
       : (_sender && _sender.tab && Number.isInteger(_sender.tab.id) ? _sender.tab.id : null);
     if (tabId == null || !chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
+      const sidebar = self.FUSHI_CAPABILITIES ? self.FUSHI_CAPABILITIES.sidebarAction(chrome) : null;
+      if (sidebar) {
+        try {
+          Promise.resolve(sidebar.open()).then(
+            () => sendResponse({ ok: true }),
+            (error) => sendResponse({ ok: false, error: String(error && error.message || error) }));
+        } catch (error) {
+          sendResponse({ ok: false, error: String(error && error.message || error) });
+        }
+        return true;
+      }
       sendResponse({ ok: false, error: 'side-panel-unavailable' });
       return true;
     }

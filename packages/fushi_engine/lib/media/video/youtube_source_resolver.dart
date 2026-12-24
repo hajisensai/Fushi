@@ -107,6 +107,10 @@ class YoutubeProbingHttpClient extends yt.YoutubeHttpClient {
   bool get egressUnreachableInWindow =>
       _windowResponses == 0 && _windowConnectFailures > 0;
 
+  /// 当前记账窗口的代号。兜底链里换身份的循环据此发现自己已被单 client 上限掐掉
+  /// （窗口已属于下一个 client），不再继续发请求。
+  int get egressWindow => _windowGeneration;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final int generation = _windowGeneration;
@@ -140,6 +144,10 @@ class YoutubeProbingHttpClient extends yt.YoutubeHttpClient {
   /// （VISIONOS 也有）只放开头约 60 秒的字节区间，头部 206、中段与尾部 403。探测只看开头会
   /// 放行这种流，制卡裁到 60 秒后的句子照样失败；取尾字节让它在探测阶段就被判不可用、交给
   /// 兜底链的下一个 client。`clen` 缺失时退回 `bytes=0-0`。
+  ///
+  /// 403 抛 [YoutubeStreamRangeRefusedException] 而不是交回去：youtube_explode 见到 403 会用
+  /// **同一身份**再试 5 次、每次隔 500 ms，而放不放开整条流由签流身份决定、重试结果不变
+  /// （BUG-6377），只会把单 client 的时间预算烧光。
   Future<http.StreamedResponse> _headAsBoundedRangeGet(
     http.BaseRequest head,
   ) async {
@@ -156,6 +164,9 @@ class YoutubeProbingHttpClient extends yt.YoutubeHttpClient {
       await response.stream.drain<void>();
     } else {
       await response.stream.listen(null).cancel();
+    }
+    if (response.statusCode == 403) {
+      throw YoutubeStreamRangeRefusedException(head.url);
     }
     final Map<String, String> headers = Map<String, String>.of(
       response.headers,
@@ -182,6 +193,21 @@ class YoutubeProbingHttpClient extends yt.YoutubeHttpClient {
       reasonPhrase: response.reasonPhrase,
     );
   }
+}
+
+/// googlevideo 拒绝了 `rqh=1` 直链的尾部字节：这次签发的流不放开整条（典型是只放开头约
+/// 60 秒），对播放与制卡都不可用。
+///
+/// 是一种 [yt.VideoUnplayableException]：youtube_explode 的重试循环（`retry.dart`
+/// `getExceptionCost`）对它一次即止，不会拿同一身份重复请求。
+class YoutubeStreamRangeRefusedException extends yt.VideoUnplayableException {
+  YoutubeStreamRangeRefusedException(this.url)
+    : super(
+        'googlevideo refused the end of the stream with 403 '
+        '(itag ${url.queryParameters['itag']}, c=${url.queryParameters['c']})',
+      );
+
+  final Uri url;
 }
 
 /// [request] 是否是要发往「只接受有界 Range」的 googlevideo 直链（query `rqh=1`）的 HEAD。
@@ -893,6 +919,33 @@ yt.YoutubeApiClient youtubeClientWithVisitorData(
   );
 }
 
+/// 一次 client 尝试里最多用几个 visitor 身份。实测约 1/4 的新身份受限，4 个全受限约
+/// 0.4%；每个约 1 s，全部落在 [kYoutubePerClientManifestTimeout] 之内。
+const int kYoutubeMaxVisitorIdentities = 4;
+
+/// 进程内复用的 visitor 身份（BUG-6377）。
+///
+/// YouTube 签出的流放不放开整条，由请求带的 visitor 身份决定：实测 24 个新身份 × 2 个
+/// 视频 × 3 次，同一身份的结果全部一致，其中 6 个身份签出的流一律只放开头约 60 秒。旧实现
+/// 每次解析都抽一个新身份、只抽一次，抽中受限身份就整条链失败。所以取到完整流的身份
+/// 留下来给后续解析用，失败的身份丢掉。
+class YoutubeVisitorIdentities {
+  String? _verified;
+
+  /// 已验证能取到完整流的身份；null = 还没有，需要新取。
+  String? get verified => _verified;
+
+  void confirm(String visitorData) => _verified = visitorData;
+
+  /// 丢掉 [visitorData]。并发的另一次解析已换上别的身份时不动它。
+  void discard(String visitorData) {
+    if (_verified == visitorData) _verified = null;
+  }
+}
+
+final YoutubeVisitorIdentities _sharedVisitorIdentities =
+    YoutubeVisitorIdentities();
+
 /// 单个 manifest client 的取流超时上限（[_getManifestWithClientFallback] 默认值）。
 ///
 /// googlevideo/innertube 偶发 tarpit（限流时连接不完成），没有单 client 上限时首选 client
@@ -954,7 +1007,11 @@ Map<String, String> youtubeStreamReplayHeaders() => <String, String>{
 ///
 /// BUG-2946：一律 `requireWatchPage: false`，watch page 不再是全链共用的前置步骤；
 /// [kYoutubeVisitorIdentityClients] 里的 client 改用 [fetchYoutubeVisitorData] 取到的身份
-/// （本次解析只取一次，算进该 client 自己的超时）。全部失败时报错逐 client 列出各自原因。
+/// （算进该 client 自己的超时）。全部失败时报错逐 client 列出各自原因。
+///
+/// BUG-6377：身份优先复用 [identities] 里已验证的；签出的流被拒
+/// （[YoutubeStreamRangeRefusedException]）就换一个新身份，至多
+/// [kYoutubeMaxVisitorIdentities] 个。复用的身份以其它方式失败（如被判 bot）也换一个新的，不让旧身份拖累新的解析。
 ///
 /// **出口不通时提前停**：连续 [kYoutubeEgressFailureStreakLimit] 个 client 都是
 /// [YoutubeProbingHttpClient.egressUnreachableInWindow]（一个响应都没拿到、且有请求死在
@@ -968,25 +1025,53 @@ Future<yt.StreamManifest> _getManifestWithClientFallback(
   yt.VideoId videoId,
   List<yt.YoutubeApiClient> ytClients, {
   Duration perClientTimeout = kYoutubePerClientManifestTimeout,
+  YoutubeVisitorIdentities? identities,
 }) async {
-  Future<String>? visitorData;
-  Future<yt.YoutubeApiClient> withIdentity(yt.YoutubeApiClient api) async {
-    if (!kYoutubeVisitorIdentityClients.contains(api)) return api;
-    visitorData ??= fetchYoutubeVisitorData(http);
-    return youtubeClientWithVisitorData(api, await visitorData!);
-  }
+  final YoutubeVisitorIdentities pool = identities ?? _sharedVisitorIdentities;
 
-  Future<yt.StreamManifest> fetch(yt.YoutubeApiClient api) async =>
+  Future<yt.StreamManifest> fetchAs(yt.YoutubeApiClient api) =>
       client.videos.streamsClient.getManifest(
         videoId,
-        ytClients: <yt.YoutubeApiClient>[await withIdentity(api)],
+        ytClients: <yt.YoutubeApiClient>[api],
         requireWatchPage: false,
       );
+
+  Future<yt.StreamManifest> fetchWithIdentity(yt.YoutubeApiClient api) async {
+    final int window = http.egressWindow;
+    for (int attempt = 1; ; attempt++) {
+      final String? reused = pool.verified;
+      final String visitorData = reused ?? await fetchYoutubeVisitorData(http);
+      try {
+        final yt.StreamManifest manifest = await fetchAs(
+          youtubeClientWithVisitorData(api, visitorData),
+        );
+        pool.confirm(visitorData);
+        return manifest;
+      } catch (e) {
+        pool.discard(visitorData);
+        final bool identityAtFault =
+            e is YoutubeStreamRangeRefusedException ||
+            (reused != null &&
+                !YoutubeClientFailure(youtubeClientName(api), e).isTransport);
+        if (!identityAtFault ||
+            attempt >= kYoutubeMaxVisitorIdentities ||
+            window != http.egressWindow) {
+          rethrow;
+        }
+      }
+    }
+  }
+
+  Future<yt.StreamManifest> fetch(yt.YoutubeApiClient api) =>
+      kYoutubeVisitorIdentityClients.contains(api)
+      ? fetchWithIdentity(api)
+      : fetchAs(api);
 
   final List<YoutubeClientFailure> failures = <YoutubeClientFailure>[];
   int egressFailureStreak = 0;
   for (final yt.YoutubeApiClient api in ytClients) {
     http.beginEgressWindow();
+    final String? verifiedBefore = pool.verified;
     try {
       final yt.StreamManifest manifest = await fetch(
         api,
@@ -997,6 +1082,13 @@ Future<yt.StreamManifest> _getManifestWithClientFallback(
       // 单 client 失败（403 / 无流 / 限流 / 取身份失败 / 本 client 超时）：记下、试下一个
       // 兜底 client（非致命）。超时（[TimeoutException]）与其它失败同路径，快速切下一个。
       failures.add(YoutubeClientFailure(youtubeClientName(api), e));
+      // 复用的身份被拖到超时：[fetchWithIdentity] 还挂着、轮不到它自己丢，这里丢掉，
+      // 免得后续每次解析都先等满一次超时。
+      if (e is TimeoutException &&
+          verifiedBefore != null &&
+          kYoutubeVisitorIdentityClients.contains(api)) {
+        pool.discard(verifiedBefore);
+      }
     }
     egressFailureStreak = http.egressUnreachableInWindow
         ? egressFailureStreak + 1
@@ -1082,6 +1174,7 @@ Future<yt.StreamManifest> getYoutubeManifestWithClientFallback(
   String videoId,
   List<yt.YoutubeApiClient> ytClients, {
   Duration perClientTimeout = kYoutubePerClientManifestTimeout,
+  YoutubeVisitorIdentities? identities,
 }) async {
   // 外面给的是普通 client（测试的 `MockClient` 包装）时套一层探针；记账只看经它发出的请求。
   final YoutubeProbingHttpClient probing = http is YoutubeProbingHttpClient
@@ -1095,6 +1188,8 @@ Future<yt.StreamManifest> getYoutubeManifestWithClientFallback(
       yt.VideoId(videoId),
       ytClients,
       perClientTimeout: perClientTimeout,
+      // 不传就用全新的一份：用例之间不共享进程级身份。
+      identities: identities ?? YoutubeVisitorIdentities(),
     );
   } finally {
     client.close();

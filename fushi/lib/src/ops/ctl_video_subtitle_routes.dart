@@ -8,7 +8,9 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
     show appVideoSubtitleService;
 import 'package:fushi/src/media/video/video_playback_remote.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart'
     show ctlVideoJobJson;
 import 'package:fushi/src/ops/op_context.dart';
@@ -21,19 +23,22 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 用现有的 `video job <id> [--wait]` / `video job-cancel <id>`（任务登记在
 /// [videoRemoteJobs]，种类 `subtitleGenerate`）。
 List<CtlRoute> buildVideoSubtitleCtlRoutes(OpContext context) {
-  AppModel appModel() => context.appModel;
+  PreferencesRepository prefs() =>
+      context.ref.read(preferencesRepositoryProvider);
   final CtlVideoSubtitleHandlers handlers = CtlVideoSubtitleHandlers(
-    service: () => appVideoSubtitleService(appModel()),
-    consented: () => appModel().prefsRepo.videoSubtitleAiConsented,
+    service: () => appVideoSubtitleService(context.appModel),
+    consented: () => prefs().videoSubtitleAiConsented,
     acceptConsent: () async {
-      await appModel().prefsRepo.setVideoSubtitleAiConsented(true);
+      await prefs().setVideoSubtitleAiConsented(true);
       // 同意说明里写明了画面：画面的知情一并记下。
-      await appModel().prefsRepo.setVideoSubtitleAiFramesConsented(true);
+      await prefs().setVideoSubtitleAiFramesConsented(true);
     },
-    defaultFrames: () => appModel().prefsRepo.videoSubtitleAiFrames,
-    framesConsented: () => appModel().prefsRepo.videoSubtitleAiFramesConsented,
-    defaultSegmenter: () => appModel().prefsRepo.videoSubtitleSegmenter,
-    defaultMossBackend: () => appModel().prefsRepo.videoSubtitleMossBackend,
+    defaultFrames: () => prefs().videoSubtitleAiFrames,
+    defaultOtherSubtitles: () => prefs().videoSubtitleAiOtherSubtitles,
+    defaultGlossary: () => prefs().videoSubtitleAiGlossary,
+    framesConsented: () => prefs().videoSubtitleAiFramesConsented,
+    defaultSegmenter: () => prefs().videoSubtitleSegmenter,
+    defaultMossBackend: () => prefs().videoSubtitleMossBackend,
   );
   final OpGate video = context.gates.video;
   return <CtlRoute>[
@@ -66,6 +71,8 @@ class CtlVideoSubtitleHandlers {
     required this.consented,
     required this.acceptConsent,
     this.defaultFrames,
+    this.defaultOtherSubtitles,
+    this.defaultGlossary,
     this.framesConsented,
     required this.defaultSegmenter,
     required this.defaultMossBackend,
@@ -78,6 +85,10 @@ class CtlVideoSubtitleHandlers {
 
   /// 「参考画面」偏好（缺省开）与「看过写明会发画面的说明」；不注入 = 不带画面。
   final bool Function()? defaultFrames;
+
+  /// 「其它语言字幕」/「专名表」偏好（`otherSubtitles` / `glossary` 缺省时取它）。
+  final bool Function()? defaultOtherSubtitles;
+  final bool Function()? defaultGlossary;
   final bool Function()? framesConsented;
   final VideoSubtitleSegmenterMode Function() defaultSegmenter;
   final MossBackendPreference Function() defaultMossBackend;
@@ -181,6 +192,11 @@ class CtlVideoSubtitleHandlers {
       regenerateGlossary: call.optBool('regenerateGlossary') ?? false,
       language: language,
       frames: frames,
+      otherSubtitles:
+          call.optBool('otherSubtitles') ??
+          defaultOtherSubtitles?.call() ??
+          true,
+      useGlossary: call.optBool('glossary') ?? defaultGlossary?.call() ?? true,
     );
     final AppVideoSubtitleJob job;
     try {

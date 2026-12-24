@@ -76,6 +76,21 @@ void main() {
     expect(html, contains('<div class="fc-hint" data-fc-block="hint">'));
   });
 
+  test('折叠态字号为 0，提示的宽度不能用随字号走的单位（BUG-6342：标签被挤成竖排）', () {
+    String rule(String selector) => RegExp(
+      '^${RegExp.escape(selector)} \\{([^}]*)\\}',
+      multiLine: true,
+    ).firstMatch(kFushiCardStylingCss)!.group(1)!;
+    expect(rule('.fc-hint--folded'), contains('font-size: 0;'));
+    final Iterable<String> widths = RegExp(
+      r'(?:max-|min-)?width:\s*([^;]+);',
+    ).allMatches(rule('.fc-hint')).map((RegExpMatch m) => m.group(1)!);
+    expect(widths, isNotEmpty);
+    for (final String w in widths) {
+      expect(w, isNot(matches(RegExp(r'\d(?:em|ex|ch|ic|lh)\b'))), reason: w);
+    }
+  });
+
   group('冻住的旧版内置区块', () {
     final String current = fushiCardItemSnippet(
       FushiCardBlockItem(FushiCardFrontBlock.prompt),

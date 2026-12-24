@@ -129,7 +129,7 @@ void main() {
       expect(first.isUsable, isFalse);
       expect(stores.opened, 2);
 
-      // 真切换配置：旧副本作废，错误是带副本的 SrsStoreRetiredError。
+      // 真切换配置：旧副本作废，错误是带副本的 SrsStoreRetiredException。
       const String other = '01928c3e-0000-7000-8000-0000000000ef';
       final SrsDbStore b = await stores.activate(other, () => openOn(other));
       expect(b.profileUid, other);
@@ -137,8 +137,8 @@ void main() {
       await expectLater(
         reopened.createDeck('过期'),
         throwsA(
-          isA<SrsStoreRetiredError>().having(
-            (SrsStoreRetiredError e) => identical(e.store, reopened),
+          isA<SrsStoreRetiredException>().having(
+            (SrsStoreRetiredException e) => identical(e.store, reopened),
             'store',
             isTrue,
           ),

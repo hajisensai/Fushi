@@ -1720,11 +1720,21 @@ String? activityNameFromBreadcrumbFileName(String fileName) {
   return _kActivityNamePattern.hasMatch(activity) ? activity : null;
 }
 
+/// 文件名固定的面包屑 → 活动名：查词栈、词典导入（Dart 一条 + native 步进一条）。写入端
+/// 早于 [ActivityBreadcrumb]，且其中一个由 native 写，文件名不能改；但「残留算不算崩溃」
+/// 与活动面包屑是同一个问题，只能由 [describeActivityBreadcrumb] 按会话判定回答。以前
+/// `ErrorLogService.init` 见到残留就记「崩溃」：弹窗开着时正常退出也被报成查词闪退
+/// （反馈 KHMoUXnGzc，BUG-6395）。
+const Map<String, String> kFixedNameBreadcrumbActivities = <String, String>{
+  kLookupBreadcrumbFileName: 'lookup',
+  kImportBreadcrumbFileName: 'dict_import',
+  kImportStepBreadcrumbFileName: 'dict_import_native_step',
+};
+
 /// 「进程没的时候正在做什么」：长活动（复习同步一轮等）开始时**同步**写一个小文件、
 /// 阶段变化时覆写、结束时删掉。下次启动还在 = 进程死在这次活动里（Dart 接不到的
 /// 原生崩溃 / 被系统杀），[PreviousExitLog] 把内容折成
-/// [kActivityCrashRecoveredSource]。与查词 / 导入面包屑同一范式，但不再一事一文件
-/// 一段恢复代码：[activity] 只能是 `[a-z0-9_]`。
+/// [kActivityCrashRecoveredSource]。[activity] 只能是 `[a-z0-9_]`。
 abstract final class ActivityBreadcrumb {
   /// 面包屑目录；默认错误日志目录（未 init 时为 null，此时记录是空操作）。
   @visibleForTesting
@@ -1772,18 +1782,24 @@ class ActivityBreadcrumbRecord {
   final String detail;
 }
 
-/// 读出并删除 [dir] 里上次进程留下的活动面包屑。只读文件、不下结论：严重级要等上次
-/// 会话的前后台判定出来后由 [describeActivityBreadcrumb] 定。
+/// 读出并删除 [dir] 里上次进程留下的活动面包屑（含
+/// [kFixedNameBreadcrumbActivities]）。只读文件、不下结论：严重级要等上次会话的前后台判定出来后由
+/// [describeActivityBreadcrumb] 定。
 List<ActivityBreadcrumbRecord> takeActivityBreadcrumbs(Directory dir) {
   final List<ActivityBreadcrumbRecord> out = <ActivityBreadcrumbRecord>[];
   if (!dir.existsSync()) return out;
   for (final FileSystemEntity e in dir.listSync(followLinks: false)) {
     if (e is! File) continue;
     final String name = e.uri.pathSegments.last;
-    final String? activity = activityNameFromBreadcrumbFileName(name);
+    final String? activity =
+        kFixedNameBreadcrumbActivities[name] ??
+        activityNameFromBreadcrumbFileName(name);
     if (activity == null) continue;
     try {
-      final String detail = e.readAsStringSync().trim();
+      // native 可能死在写到一半：半个 UTF-8 字符也要读得出来。
+      final String detail = utf8
+          .decode(e.readAsBytesSync(), allowMalformed: true)
+          .trim();
       e.deleteSync();
       out.add(ActivityBreadcrumbRecord(activity, detail));
     } on FileSystemException catch (err) {

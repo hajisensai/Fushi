@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:collection/collection.dart' show ListEquality;
 import 'package:fushi_anki/fushi_anki.dart'
     show CardType, MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart' show PrefKey, PrefKind, PrefPolicy;
@@ -270,7 +271,7 @@ class PopupHeaderButtonsConfig {
       hidden.length == defaults.hidden.length &&
       hidden.containsAll(defaults.hidden) &&
       schemes.isEmpty &&
-      _listEquals(order, defaults.order);
+      const ListEquality<String>().equals(order, defaults.order);
 
   bool isHidden(String slot) => hidden.contains(slot);
 
@@ -456,10 +457,10 @@ class PopupHeaderButtonsConfig {
   @override
   bool operator ==(Object other) =>
       other is PopupHeaderButtonsConfig &&
-      _listEquals(other.order, order) &&
+      const ListEquality<dynamic>().equals(other.order, order) &&
       other.hidden.length == hidden.length &&
       other.hidden.containsAll(hidden) &&
-      _listEquals(other.schemes, schemes);
+      const ListEquality<dynamic>().equals(other.schemes, schemes);
 
   @override
   int get hashCode => Object.hash(
@@ -467,14 +468,6 @@ class PopupHeaderButtonsConfig {
     Object.hashAllUnordered(hidden),
     Object.hashAll(schemes),
   );
-}
-
-bool _listEquals<T>(List<T> a, List<T> b) {
-  if (a.length != b.length) return false;
-  for (int i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }
 
 /// 偏好键名（JSON，见 [PopupHeaderButtonsConfig.encode]），持久化名冻结。

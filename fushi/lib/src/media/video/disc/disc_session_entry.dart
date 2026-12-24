@@ -77,9 +77,11 @@ List<String> discLabelsForRoots(List<String> roots) {
 ///
 /// This is the single place the app asks "which discs does this entry have";
 /// it maps a member path to its disc root with the engine's pure path rule.
+/// Archived members are skipped: their disc has no streams left to play.
 List<DiscRef> collectDiscRefs(Iterable<VideoBookRow> members) {
   final Map<String, List<VideoBookRow>> byRoot = <String, List<VideoBookRow>>{};
   for (final VideoBookRow book in members) {
+    if (book.archivedAt != null) continue;
     final String? root = discRootForMemberPath(
       rootRegistry.localPathOrEmpty(book.videoPath),
     );

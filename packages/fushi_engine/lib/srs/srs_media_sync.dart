@@ -13,13 +13,15 @@
 /// 都不再读（协议 1 位置的一次性迁移已删，只有协议 1 旧根的位置一律拒绝，D21）。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show Digest, sha256;
-import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcSha256Hasher, ffcSha256File;
+import 'package:fushi_core/fushi_core.dart'
+    show parseContract, scratchSessionDirectory;
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
@@ -173,36 +175,27 @@ String srsMediaContentPresenceKey(String locationId, String folder) =>
 /// 一段字节的 sha256（小写十六进制）。
 String srsMediaSha256(List<int> bytes) => sha256.convert(bytes).toString();
 
-/// 文件内容的 sha256（流式读，不整份进内存）。
-Future<String> srsMediaSha256File(File f) async =>
-    (await sha256.bind(f.openRead()).first).toString();
+/// 文件内容的 sha256（流式读，走原生计算内核，不整份进内存）。
+Future<String> srsMediaSha256File(File f) => ffcSha256File(f.path);
 
 /// 把 [src] 流式拷到 [dst]，同一遍读顺带算 sha256（[dst] 就是被核对的那份快照）。
 Future<String> _copyHashing(File src, File dst) async {
-  final _DigestCapture captured = _DigestCapture();
-  final ByteConversionSink hash = sha256.startChunkedConversion(captured);
+  final FfcSha256Hasher hash = FfcSha256Hasher.create();
   final IOSink out = dst.openWrite();
   try {
-    await for (final List<int> chunk in src.openRead()) {
-      hash.add(chunk);
-      out.add(chunk);
+    try {
+      await for (final List<int> chunk in src.openRead()) {
+        hash.add(chunk);
+        out.add(chunk);
+      }
+      await out.flush();
+    } finally {
+      await out.close();
     }
-    await out.flush();
+    return hash.finishHex();
   } finally {
-    await out.close();
+    hash.close();
   }
-  hash.close();
-  return captured.value!.toString();
-}
-
-class _DigestCapture implements Sink<Digest> {
-  Digest? value;
-
-  @override
-  void add(Digest data) => value = data;
-
-  @override
-  void close() {}
 }
 
 /// 远端某个名字的已知状态。[suspect] = 在，但有设备下载到的内容与名字（内容哈希）对不上（内核
@@ -259,14 +252,35 @@ class _Presence {
   Future<bool> load(SrsDbStore store, {required bool seed}) async {
     final String? k = key;
     if (k == null) return listed = seed;
-    final Map<String, Object?> known = (await store.sync2Command(
+    final SrsSync2Result known = await store.sync2Command(
       SrsKernelOp.mediaKnown,
       <String, Object?>{'location': k},
-    )).map;
-    present.addAll((known['present']! as List<Object?>).cast<String>());
-    knownAbsent.addAll((known['absent']! as List<Object?>).cast<String>());
-    suspect.addAll((known['suspect']! as List<Object?>).cast<String>());
-    return listed = seed && known['seeded'] != true;
+    );
+    final (
+      List<String> has,
+      List<String> absent,
+      List<String> doubted,
+      bool seeded,
+    ) = parseContract(
+      'media_known',
+      known.map,
+      (Map<String, Object?> m) => (
+        <String>[
+          for (final Object? s in m['present']! as List<Object?>) s! as String,
+        ],
+        <String>[
+          for (final Object? s in m['absent']! as List<Object?>) s! as String,
+        ],
+        <String>[
+          for (final Object? s in m['suspect']! as List<Object?>) s! as String,
+        ],
+        m['seeded'] == true,
+      ),
+    );
+    present.addAll(has);
+    knownAbsent.addAll(absent);
+    suspect.addAll(doubted);
+    return listed = seed && !seeded;
   }
 
   Future<void> record(SrsDbStore store, {required bool seeded}) async {
@@ -391,28 +405,36 @@ Future<SrsMediaSyncReport> srsSyncMedia({
       prepared,
       min(prepared + kSrsMediaPrepareBatch, names.length),
     );
+    final SrsSync2Result hashed = await store.sync2Command(
+      SrsKernelOp.mediaHash,
+      <String, Object?>{'root': mediaRoot.path, 'names': batch},
+    );
     files.addAll(
-      (await store.sync2Command(SrsKernelOp.mediaHash, <String, Object?>{
-            'root': mediaRoot.path,
-            'names': batch,
-          })).map['files']!
-          as List<Object?>,
+      parseContract(
+        'media_hash',
+        hashed.map,
+        (Map<String, Object?> m) => m['files']! as List<Object?>,
+      ),
     );
     prepared += batch.length;
   }
   report.deferred += names.length - prepared;
-  final Map<String, Object?> scanned = (await store.sync2Command(
+  final SrsSync2Result scanned = await store.sync2Command(
     SrsKernelOp.mediaScan,
     <String, Object?>{
       'names': names.sublist(0, prepared),
       'files': files,
       'now': store.now().$1,
     },
-  )).map;
-  final List<_MediaItem> items = <_MediaItem>[
-    for (final Object? m in scanned['items']! as List<Object?>)
-      _MediaItem((m! as Map<Object?, Object?>).cast<String, Object?>()),
-  ];
+  );
+  final List<_MediaItem> items = parseContract(
+    'media_scan',
+    scanned.map,
+    (Map<String, Object?> reply) => <_MediaItem>[
+      for (final Object? m in reply['items']! as List<Object?>)
+        _MediaItem((m! as Map<Object?, Object?>).cast<String, Object?>()),
+    ],
+  );
 
   // 2. 位置上有什么：日志投影，没人列过就列一次。
   final _Presence content = _Presence(
@@ -474,7 +496,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
         got = cipher == null
             ? await _copyHashing(src, staged)
             : await cipher.sealFile(sha, src, staged);
-      } on Object {
+      } on Exception {
         // 列出来之后本机文件没了（被删 / 被换走）：这一项这一轮传不了，记下、接着做别的（BUG-5061）。文件还在却
         // 读不了（被占用、读错、临时目录写不了）不是这种情况，照旧抛出。
         if (await src.exists()) rethrow;
@@ -686,16 +708,19 @@ Future<void> _reconcile({
     ];
     if (expired.isNotEmpty) {
       // 内容：只删过期名字绑定、且不被任何存活名字绑定的那几份（内核按绑定算，`media_doomed`）。
-      final List<String> doomed = <String>[
-        for (final Object? s
-            in (await store.sync2Command(
-                  SrsKernelOp.mediaDoomed,
-                  <String, Object?>{'expired': expired, 'live': live},
-                )).map['sha']!
-                as List<Object?>)
-          if (content.present.contains(s) || content.suspect.contains(s))
-            s! as String,
-      ];
+      final SrsSync2Result doomedReply = await store.sync2Command(
+        SrsKernelOp.mediaDoomed,
+        <String, Object?>{'expired': expired, 'live': live},
+      );
+      final List<String> doomed = parseContract(
+        'media_doomed',
+        doomedReply.map,
+        (Map<String, Object?> m) => <String>[
+          for (final Object? s in m['sha']! as List<Object?>)
+            if (content.present.contains(s) || content.suspect.contains(s))
+              s! as String,
+        ],
+      );
       await srsRunPooled(doomed, kSrsSync2Concurrency, (String sha) async {
         if (content.key == null && content.suspect.contains(sha)) {
           await location.delete(srsMediaSuspectMarkerPath(folder, sha));

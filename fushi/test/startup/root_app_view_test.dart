@@ -20,6 +20,7 @@ class _StateModel extends AppModel {
   bool initialised = true;
   String? initErrorValue;
   bool migrating = false;
+  bool recovering = false;
   bool importOwnsRoot = false;
   FushiDatabaseDowngradeException? downgrade;
   UnsupportedLegacySchemaException? legacy;
@@ -32,6 +33,8 @@ class _StateModel extends AppModel {
   String? get initError => initErrorValue;
   @override
   bool get dataRootMigrationActive => migrating;
+  @override
+  bool get dataRootRecoveryActive => recovering;
   @override
   bool get backupImportOwnsAppRoot => importOwnsRoot;
   @override
@@ -99,6 +102,7 @@ void main() {
         '还没初始化完': (_StateModel m) => m.initialised = false,
         '初始化出错': (_StateModel m) => m.initErrorValue = 'boom',
         '数据根迁移中': (_StateModel m) => m.migrating = true,
+        '数据根恢复中': (_StateModel m) => m.recovering = true,
         '备份导入接管了数据根': (_StateModel m) => m.importOwnsRoot = true,
         '库是更新版本建的（降级）': (_StateModel m) => m.downgrade = _Downgrade(),
         '库太老': (_StateModel m) => m.legacy = _Legacy(),
@@ -139,6 +143,7 @@ void main() {
       'dataRootUnavailable != null',
       'appModel.initError != null',
       'appModel.dataRootMigrationActive',
+      'appModel.dataRootRecoveryActive',
       'appModel.backupImportOwnsAppRoot',
       '!appModel.isInitialised',
     ], reason: '根 build 多了 / 少了一块专屏：同步改 rootShowsAppShell 与本测试');

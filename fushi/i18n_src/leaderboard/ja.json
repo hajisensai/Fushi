@@ -194,7 +194,7 @@
   "leaderboard_user_stat_ranked": "${value}（${rank} 位）",
   "leaderboard_user_title": "ユーザー",
   "leaderboard_value_chars": "${n} 文字",
-  "leaderboard_value_works": "${n}",
+  "leaderboard_value_works": "${n} 作品",
   "leaderboard_view_users": "読者",
   "leaderboard_view_works": "人気作品",
   "leaderboard_watermelon_fit": "画面に合わせる",

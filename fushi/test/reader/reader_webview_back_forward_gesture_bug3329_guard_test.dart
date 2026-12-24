@@ -43,12 +43,10 @@ void main() {
         '网页漫画章节扫描用 HeadlessInAppWebView，不可见、无手势',
     'lib/src/media/novel/web/web_novel_page_fetcher.dart':
         '网页小说取页用 HeadlessInAppWebView，不可见、无手势',
-    'lib/src/media/manga/cookie/cloudflare_challenge_page.dart':
-        '浏览器类页面（站点验证），历史对应真实网页跳转',
+    'lib/src/media/manga/cookie/manga_web_view_environment.dart':
+        '浏览器类页面（站点验证、站点登录）共用的 browserSessionWebViewSettings，历史对应真实网页跳转',
     'lib/src/media/discovery/download_gateway_challenge_page.dart':
         '浏览器类页面（下载网关人机验证），历史对应真实网页跳转',
-    'lib/src/media/manga/mihon/mihon_web_login_page.dart':
-        '浏览器类页面（站点登录），历史对应真实网页跳转',
     'lib/src/pages/implementations/music/music_plugin_login.dart':
         '浏览器类页面（音乐插件网页登录），历史对应真实网页跳转',
     'lib/src/media/novel/online/lnreader_runtime.dart': '无头运行时 WebView，不可见、无手势',

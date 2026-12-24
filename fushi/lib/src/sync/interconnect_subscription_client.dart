@@ -130,50 +130,25 @@ class InterconnectSubscriptionClient {
     Duration probeTimeout = const Duration(seconds: 4),
     Duration requestTimeout = const Duration(seconds: 30),
   }) : _repo = repo,
-       _borrowedPlain = httpClient,
-       _pinnedClientFactory = pinnedClientFactory,
+       _channels = InterconnectHostChannelPool(
+         repo: repo,
+         borrowedPlainClient: httpClient,
+         pinnedClientFactory: pinnedClientFactory,
+       ),
        _probeTimeout = probeTimeout,
        _requestTimeout = requestTimeout;
 
   final SyncRepository _repo;
-
-  /// 测试缝：换掉通道的明文 client（本 client 不关它）。null（生产）→ 通道租用进程级
-  /// 共享的明文 client，本 client 不自带。
-  final http.Client? _borrowedPlain;
-  final http.Client Function(String expectedFingerprint)? _pinnedClientFactory;
+  final InterconnectHostChannelPool _channels;
   final Duration _probeTimeout;
   final Duration _requestTimeout;
-  final Map<String, InterconnectHostChannel> _channels =
-      <String, InterconnectHostChannel>{};
-  bool _closed = false;
 
-  InterconnectHostChannel _channel(InterconnectHostRef host) {
-    if (_closed) {
-      throw const InterconnectChannelException(
-        InterconnectChannelFailure.cancelled,
-      );
-    }
-    return _channels.putIfAbsent(
-      host.key,
-      () => InterconnectHostChannel(
-        repo: _repo,
-        host: host,
-        plainClientFactory: interconnectTestPlainClientFactory(_borrowedPlain),
-        pinnedClientFactory: _pinnedClientFactory,
-      ),
-    );
-  }
+  InterconnectHostChannel _channel(InterconnectHostRef host) =>
+      _channels.channelFor(host);
 
   /// 关掉全部通道与自建的明文 client；在途与之后的请求抛
   /// `HostSubscriptionException('cancelled')`。
-  void close() {
-    if (_closed) return;
-    _closed = true;
-    for (final InterconnectHostChannel c in _channels.values) {
-      c.close();
-    }
-    _channels.clear();
-  }
+  void close() => _channels.close();
 
   /// 所有宣告 `subscriptions.supported` 的已配对 host（一个用户可能配多台）。
   /// 每台 host 只产出一个目标；探不到的原因见 [probeAllOutcomes]。
@@ -204,18 +179,10 @@ class InterconnectSubscriptionClient {
   ) async {
     final HostIdentityBook<FushiClientUrl> book = await _repo
         .getHostIdentityBook();
-    final List<FushiClientUrl> rows = book.rows;
-    String? pin;
-    String? rawName;
-    for (final FushiClientUrl u in rows) {
-      if (!host.matches(u, book)) continue;
-      final String? fp = u.fingerprintSha256;
-      if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
-      final String? name = u.deviceName;
-      if (rawName == null && name != null && name.isNotEmpty) rawName = name;
-    }
-    final String? groupPin = pin;
-    final String? groupName = rawName;
+    final ({String? fingerprintSha256, String? deviceName}) meta =
+        interconnectHostGroupMeta(book, host);
+    final String? groupPin = meta.fingerprintSha256;
+    final String? groupName = meta.deviceName;
     return probeInterconnectCapability<HostSubscriptionTarget>(
       _channel(host),
       label: interconnectHostLabel(book, host),

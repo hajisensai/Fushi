@@ -192,6 +192,7 @@ third_party/media_kit_video/macos/Headers/
 
 # dist_test worker list (hosts, keys): machine-local, never committed.
 fushi/tool/dist_test/workers.local.json
+fushi/tool/dist_test/cloud.local.json
 
 # Prebuilt third-party binaries: NOT in git. They live in the `vendored-binaries`
 # GitHub release; tool/vendored_binaries.json pins path / size / sha256 / URL and

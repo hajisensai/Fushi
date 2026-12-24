@@ -29,6 +29,7 @@ import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
+import 'sched_model.dart' show schedPurpose;
 import 'sched_remote.dart' show schedNoStepsLine;
 
 /// The scheduler could not be reached, or went away twice for one request.
@@ -55,7 +56,7 @@ class SchedEntry {
     final Future<SchedClient> Function() dial =
         connect ??
         () => SchedClient.connect(
-          purpose: purpose,
+          purpose: schedPurpose(purpose, environment ?? Platform.environment),
           log: say,
           environment: environment,
         );

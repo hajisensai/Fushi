@@ -14,6 +14,9 @@
 ///   丢掉抑揚这一维，而抑揚恰是这类引擎最能听出「高兴 / 低落」的旋钮。
 /// - AivisSpeech：`intonationScale` 是「所选风格的感情强弱」、不是抑揚，`pitchScale`
 ///   偏离 0 会劣化音质（引擎文档原话），所以只声明语速 + 音量，情绪由框架折算。
+///
+/// 逐字时间：AudioQuery 的音拍时长换算成字边界（`voicevox_mora_timing.dart`）；AivisSpeech
+/// 的音拍时长是占位的 0，没有。
 library;
 
 import 'dart:convert';
@@ -23,6 +26,8 @@ import 'dart:math' as math;
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/providers/tts_http.dart';
+import 'package:fushi_engine/tts/providers/voicevox_mora_timing.dart';
+import 'package:fushi_engine/tts/tts_audio_probe.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
@@ -63,7 +68,7 @@ abstract class VoicevoxCompatibleTtsDescriptor extends TtsProviderDescriptor {
 
   @override
   TtsCapabilities get capabilities => const TtsCapabilities(
-    timing: TtsTimingGranularity.sentence,
+    timing: TtsTimingGranularity.word,
     online: false,
     needsCredential: false,
     // 引擎内部串行推理；并发 2 让下一句的 audio_query 与本句合成重叠，不再更高。
@@ -160,6 +165,16 @@ class AivisSpeechTtsDescriptor extends VoicevoxCompatibleTtsDescriptor {
 
   @override
   String get defaultEndpoint => defaultUrl;
+
+  /// 音拍时长字段恒为 0（引擎文档：算不出来），只有整句时长。
+  @override
+  TtsCapabilities get capabilities => const TtsCapabilities(
+    timing: TtsTimingGranularity.sentence,
+    online: false,
+    needsCredential: false,
+    maxConcurrency: 2,
+    maxInputLength: 200,
+  );
 
   /// AivisSpeech Engine 的 AudioQuery（`voicevox_engine/model.py`）：
   /// `intonationScale` 是「選択した話者スタイルの感情表現の強弱」而非抑揚，`pitchScale`
@@ -448,21 +463,35 @@ class VoicevoxCompatibleTtsProvider extends TtsProvider
     if (query is! Map<String, Object?>) {
       throw const TtsFailure(TtsFailureCode.badResponse, 'audio_query');
     }
+    final Map<String, Object?> spoken = applyDirection(
+      applyOverrides(query, overrides),
+      direction,
+    );
     await ttsSendToFile(
       client: _client,
       method: 'POST',
       uri: _at(base, '/synthesis', <String, String>{'speaker': '$style'}),
       outputPath: outputPath,
       cancel: cancel,
-      body: utf8.encode(
-        jsonEncode(applyDirection(applyOverrides(query, overrides), direction)),
-      ),
+      body: utf8.encode(jsonEncode(spoken)),
       headers: const <String, String>{
         HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
         HttpHeaders.acceptHeader: 'audio/wav',
       },
     );
-    return const TtsResult(format: TtsAudioFormat.wav);
+    return TtsResult(
+      format: TtsAudioFormat.wav,
+      boundaries: capabilities.timing == TtsTimingGranularity.word
+          ? voicevoxBoundaries(
+              text: text,
+              query: spoken,
+              audioMs: probeTtsAudioDurationMs(
+                await File(outputPath).readAsBytes(),
+                TtsAudioFormat.wav,
+              ),
+            )
+          : const <TtsBoundary>[],
+    );
   }
 
   @override

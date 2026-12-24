@@ -157,6 +157,8 @@ class DiscLibraryImporter {
     // 先把本轮的盘全部读完再分组：同一发布的几张剧集盘要并进一个合集、按盘序排。
     final List<BlurayDisc> read = <BlurayDisc>[];
     final List<String> unreadable = <String>[];
+    // 已归档的盘（码流删了、结构还在）：不导入，但同一发布的特典盘仍要认得出它是正片。
+    final List<BlurayDisc> archived = <BlurayDisc>[];
     for (final String root in discRoots) {
       final BlurayDisc? disc = await readBlurayDisc(root);
       // 半张盘 / 一条标题都选不出来：跳过而不是记错。盘里的文件已经在规划层被摘出
@@ -165,6 +167,12 @@ class DiscLibraryImporter {
       // 对齐合集（[_hasUnsettledEpisodeRows]）。
       if (disc == null || await _hasUnsettledEpisodeRows(disc)) {
         unreadable.add(root);
+        if (disc == null && await _discArchived(root)) {
+          if (await readBlurayDisc(root, requireClips: false)
+              case final BlurayDisc structure) {
+            archived.add(structure);
+          }
+        }
       } else if (restoreDissolvedGroups ||
           !await _legacyDiscCollectionDeleted(disc)) {
         read.add(disc);
@@ -176,8 +184,24 @@ class DiscLibraryImporter {
     final Map<String, List<String>> siblingFolders =
         await discFolderNamesByRelease(read);
     final Map<String, DiscFeature> parents = bonusDiscParents(
-      read.map(DiscFeature.of).whereType<DiscFeature>(),
+      <BlurayDisc>[
+        ...read,
+        ...archived,
+      ].map(DiscFeature.of).whereType<DiscFeature>(),
     );
+    // 正片盘归档之后，特典盘早已入库的行原样留着（还挂在正片作品下）；不这样记着，重扫
+    // 会把它当成一张独立的盘另建合集。正片归档之后才放进来的特典盘照常自己入库。
+    final Set<String> archivedRoots = <String>{
+      for (final BlurayDisc disc in archived) disc.rootPath,
+    };
+    for (final BlurayDisc disc in read.toList()) {
+      if (!archivedRoots.contains(parents[disc.rootPath]?.root)) continue;
+      if ((await _rowsOnDisc(disc.rootPath)).isEmpty) {
+        parents.remove(disc.rootPath);
+      } else {
+        read.remove(disc);
+      }
+    }
     final Map<String, List<BlurayDisc>> byMain = {};
     for (final BlurayDisc disc in read) {
       if (parents[disc.rootPath] case final DiscFeature main) {
@@ -361,6 +385,13 @@ class DiscLibraryImporter {
       }
     }
     return true;
+  }
+
+  /// 盘根 [discRootPath] 在库里有行、且全都已归档。
+  Future<bool> _discArchived(String discRootPath) async {
+    final List<VideoBookRow> rows = await _rowsOnDisc(discRootPath);
+    return rows.isNotEmpty &&
+        rows.every((VideoBookRow row) => row.archivedAt != null);
   }
 
   /// 库里盘根是 [discRootPath] 的行。

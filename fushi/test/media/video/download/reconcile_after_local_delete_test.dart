@@ -54,7 +54,12 @@ void main() {
     );
   }
 
-  Future<void> insertFile(String jobId, File file, {int index = 0}) {
+  Future<void> insertFile(
+    String jobId,
+    File file, {
+    int index = 0,
+    String kind = 'video',
+  }) {
     final int now = DateTime.now().millisecondsSinceEpoch;
     return db.upsertVideoDownloadJobFile(
       VideoDownloadJobFilesCompanion.insert(
@@ -65,7 +70,8 @@ void main() {
         finalAbsolutePath: Value<StoredPath?>(
           rootRegistry.toStoredNullable(file.path),
         ),
-        kind: const Value<String>('video'),
+        kind: Value<String>(kind),
+        targetRelativePath: Value<String?>(p.basename(file.path)),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
         updatedAt: now,
@@ -106,6 +112,53 @@ void main() {
       expect(status['e1.mkv'], VideoDownloadJobFileStatus.skipped);
       expect(status['e2.mkv'], VideoDownloadJobFileStatus.imported);
       expect(e2.existsSync(), isTrue);
+    });
+
+    test('归档（keepOtherFiles）：视频全没了 → 删任务，CD / cue / 扫图一个不删', () async {
+      final File video = touch('movie.mkv');
+      final List<File> others = <File>[
+        touch('cd.flac'),
+        touch('cd.cue'),
+        touch('scan.jpg'),
+      ];
+      await insertJob('job', lifecycle: VideoDownloadJobLifecycle.completed);
+      await insertFile('job', video, index: 0);
+      for (int i = 0; i < others.length; i++) {
+        await insertFile('job', others[i], index: i + 1, kind: 'extra');
+      }
+      video.deleteSync();
+
+      await reconcileVideoDownloadJobsAfterLocalDelete(
+        database: db,
+        deletedPaths: <String>{video.path},
+        keepOtherFiles: true,
+      );
+
+      expect(await db.getVideoDownloadJob('job'), isNull);
+      for (final File f in others) {
+        expect(f.existsSync(), isTrue, reason: f.path);
+      }
+    });
+
+    test('归档原盘：码流删光就算这张盘没了 → 删任务，盘内结构文件不删', () async {
+      File onDisc(String rel) => File(p.join(tmp.path, 'Disc', rel))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('x');
+      final File mpls = onDisc('BDMV/PLAYLIST/00001.mpls');
+      final File stream = onDisc('BDMV/STREAM/00001.m2ts');
+      await insertJob('job', lifecycle: VideoDownloadJobLifecycle.completed);
+      await insertFile('job', mpls, index: 0, kind: 'other');
+      await insertFile('job', stream, index: 1, kind: 'other');
+      stream.deleteSync();
+
+      await reconcileVideoDownloadJobsAfterLocalDelete(
+        database: db,
+        deletedPaths: <String>{stream.path},
+        keepOtherFiles: true,
+      );
+
+      expect(await db.getVideoDownloadJob('job'), isNull);
+      expect(mpls.existsSync(), isTrue);
     });
 
     test('视频文件全没了 → 任务整条删除（db-only 路径）', () async {

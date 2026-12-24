@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -61,6 +62,20 @@ Uint8List buildMp3({required int frames, bool padding = false}) {
   }
   return b.toBytes();
 }
+
+/// Fish Audio 带时间合成的 SSE 响应：一个事件，整段音频 + 逐词时间。
+String fishSse(List<int> audio, List<(String, double, double)> words) =>
+    'data: ${jsonEncode(<String, Object?>{
+      'audio_base64': base64Encode(audio),
+      'chunk_seq': 0,
+      'chunk_audio_offset_sec': 0.0,
+      'alignment': <String, Object?>{
+        'audio_duration': 1.0,
+        'segments': <Object?>[
+          for (final (String text, double start, double end) in words) <String, Object?>{'text': text, 'start': start, 'end': end},
+        ],
+      },
+    })}\n\n';
 
 class MemoryPrefStore implements PrefStore {
   final Map<String, dynamic> values = <String, dynamic>{};

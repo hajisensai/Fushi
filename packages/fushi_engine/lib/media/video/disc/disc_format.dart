@@ -19,6 +19,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show pathContextFor;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart'
@@ -78,6 +79,21 @@ bool isDiscStreamFilePath(String path) {
   }
   if (extension != '.m2ts') return false;
   return parent == 'STREAM' && parts[parts.length - 3].toUpperCase() == 'BDMV';
+}
+
+/// 从盘内流文件路径（[isDiscStreamFilePath]）反推盘根；不是流文件返回 null。纯函数，
+/// 按路径自己的形态切（同 [discRootForMemberPath]），得到的盘根与同盘标题的一致。
+String? discRootForStreamFilePath(String path) {
+  if (!isDiscStreamFilePath(path)) return null;
+  final p.Context context = pathContextFor(path);
+  final List<String> parts = context.split(context.normalize(path));
+  final int up = switch (p.extension(path).toLowerCase()) {
+    '.vob' => 2, // VIDEO_TS/<名>
+    '.m2ts' => 3, // BDMV/STREAM/<名>
+    _ => 4, // BDMV/STREAM/SSIF/<名>
+  };
+  if (parts.length <= up) return null;
+  return context.joinAll(parts.sublist(0, parts.length - up));
 }
 
 /// 只看路径能定下的规格：DVD 成员 → [DiscFormat.dvd]；蓝光成员 → [DiscFormat.bluray]

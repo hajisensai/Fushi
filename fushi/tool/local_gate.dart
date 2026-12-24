@@ -82,7 +82,9 @@
 //                      plus the directory-enumerating guards
 //                      (tests_for_changes --scope-guards), on dist_test
 //   packages           dist_test --package= for each changed workspace package
-//                      that has tests (packages/fushi_server: server-gate.yml)
+//                      that has tests (packages/fushi_server: server-gate.yml);
+//                      for all of them when the hosted run tests all of them
+//                      ([hostedTestsEveryPackage])
 //
 // Units (2026-12-09; test_flow/unit_status.dart has the design): a full run
 // splits fushi/test into the n file shards of main.yml's unit-tests matrix,
@@ -136,11 +138,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'sched/sched_model.dart'
-    show SchedPriority, kSchedPriorityEnv, localGatePriority;
+    show
+        kSchedAssistCloudEnv,
+        kSchedNoCloudEnv,
+        SchedPriority,
+        kSchedPriorityEnv,
+        localGatePriority;
+import 'sched/sched_remote_cloud.dart' show schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
+import 'test_flow/cloud_credit.dart';
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
+import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/hosted_queue.dart';
+import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readHostedSkips;
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
 import 'test_flow/local_gate_baseline.dart';
@@ -149,6 +160,7 @@ import 'test_flow/local_gate_reads.dart';
 import 'test_flow/local_gate_reuse.dart';
 import 'test_flow/local_gate_status.dart';
 import 'test_flow/merge_permission.dart';
+import 'test_flow/pre_push_selection.dart' show kCiSkippedPackages;
 import 'tests_for_changes.dart'
     show
         RepoFs,
@@ -782,12 +794,20 @@ List<String> parsePathList(String output) => <String>[
 
 /// The workspace packages whose tests the change needs: `packages/<name>` of a
 /// changed file, without fushi_server (server-gate.yml) and without packages
-/// that have no tests ([hasTests]).
+/// that have no tests ([hasTests]). [every] (the packages of the checkout) when
+/// the hosted run tests all of them ([hostedTestsEveryPackage]).
 List<String> changedPackages(
   Iterable<String> changed,
-  bool Function(String package) hasTests,
-) {
-  final Set<String> out = <String>{};
+  bool Function(String package) hasTests, {
+  Iterable<String> every = const <String>[],
+}) {
+  final Set<String> out = <String>{
+    for (final String package in every)
+      if (package != 'packages/fushi_server' &&
+          !kCiSkippedPackages.contains(package.split('/').last) &&
+          hasTests(package))
+        package,
+  };
   for (final String path in changed) {
     final RegExpMatch? m = RegExp(r'^packages/([^/]+)/').firstMatch(path);
     if (m == null || m.group(1) == 'fushi_server') continue;
@@ -808,13 +828,31 @@ const int kLocalGateUnitConcurrency = 2;
 /// decide a full run (`pattern='^(...)'` of its "Decide fast gate vs full
 /// suite" step), or null when the step or the line is missing. Read from the
 /// gated commit's own main.yml: that is the file its hosted run uses.
-RegExp? parseFullSuitePattern(String mainWorkflow) {
+RegExp? parseFullSuitePattern(String mainWorkflow) =>
+    _planPattern(mainWorkflow, 'pattern');
+
+/// The pattern of the same step for changes after which every package is tested
+/// (`all_packages='^(...)'`: trees package tests read), or null when the commit
+/// has no such rule.
+RegExp? parseAllPackagesPattern(String mainWorkflow) =>
+    _planPattern(mainWorkflow, 'all_packages');
+
+/// Whether the hosted run of the commit tests every package, not only the
+/// changed ones: always in a full run, else when a changed file matches
+/// main.yml's all_packages.
+bool hostedTestsEveryPackage({
+  required bool full,
+  required List<String> changed,
+  required RegExp? allPackages,
+}) => full || (allPackages != null && changed.any(allPackages.hasMatch));
+
+RegExp? _planPattern(String mainWorkflow, String variable) {
   final int step = mainWorkflow.indexOf(
     '- name: Decide fast gate vs full suite',
   );
   if (step < 0) return null;
   final RegExpMatch? m = RegExp(
-    r"^\s*pattern='([^']+)'\s*$",
+    "^\\s*$variable='([^']+)'\\s*\$",
     multiLine: true,
   ).firstMatch(mainWorkflow.substring(step));
   if (m == null) return null;
@@ -1274,9 +1312,21 @@ Future<_Ran> _runDistTest(
       kAssistOutputEnv: args
           .singleWhere((a) => a.startsWith('--output-dir='))
           .substring('--output-dir='.length),
+    if (options.assistHosted &&
+        schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))
+      kSchedAssistCloudEnv: '1',
     if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,
   },
 );
+
+/// The app directory of this very script.
+final String _toolApp = File(Platform.script.toFilePath()).parent.parent.path;
+
+/// The environment of everything a gate runs: what comes of it may be posted
+/// as a commit status, so none of it goes to a cloud machine but the units
+/// that stand in for hosted shards (sched_model.dart kSchedAssistCloudEnv).
+Map<String, String> gateChildEnvironment(Map<String, String>? own) =>
+    <String, String>{...?own, kSchedNoCloudEnv: '1'};
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
 ///
@@ -1303,7 +1353,7 @@ Future<_Ran> _run(
       exe,
       args,
       workingDirectory: cwd,
-      environment: environment,
+      environment: gateChildEnvironment(environment),
     );
   } on ProcessException catch (e) {
     sink.writeln('could not start: $e');
@@ -2501,6 +2551,19 @@ Future<int> _gate(LocalGateOptions o) async {
             final List<String> packages = changedPackages(
               changed,
               (String p) => Directory('$workdir/$p/test').existsSync(),
+              every:
+                  hostedTestsEveryPackage(
+                    full: fullReason != null,
+                    changed: changed,
+                    allPackages: parseAllPackagesPattern(mainWorkflow),
+                  )
+                  ? _git(root, <String>[
+                      'ls-tree',
+                      '--name-only',
+                      sha,
+                      'packages/',
+                    ]).split('\n')
+                  : const <String>[],
             );
             if (packages.isEmpty) {
               return const GateVerdict.pass(
@@ -3002,6 +3065,27 @@ Future<GateVerdict> _runUnits({
         notWhole[i] = v;
         continue;
       }
+      // Green is not enough when a cloud machine says so: nothing may have
+      // been left out there that GitHub's own shard runs.
+      final CloudCredit cloud = o.assistHosted
+          ? cloudCredit(
+              Directory('${logs.path}/dist-$tag'),
+              skippedByHosted: readHostedSkips(
+                File(tablePath ?? '$app/$kSuiteTimingsPath'),
+              ),
+            )
+          : const CloudCredit.none();
+      if (cloud.why.isNotEmpty) {
+        stdout.writeln(
+          '  [units] $tag: left to GitHub, not counted (a suite the machine '
+          'itself gets wrong belongs in kSchedCloudUnfit):',
+        );
+        for (final String w in cloud.why.take(20)) {
+          stdout.writeln('    $w');
+        }
+        notWhole[i] = v;
+        continue;
+      }
       ranHere.add(i);
       if (o.postStatus) {
         await gh(
@@ -3013,7 +3097,7 @@ Future<GateVerdict> _runUnits({
             description: unitDescription(
               digest: digest,
               table: table,
-              by: 'local',
+              by: cloud.ran ? 'cloud' : 'local',
               detail: v.summary,
             ),
           ),

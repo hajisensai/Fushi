@@ -210,6 +210,25 @@ void main() {
     expect(mount.syncCalls, isEmpty);
   });
 
+  test('原盘在网络盘上：列码流同样零同步调用、不占住 isolate；没了就落标记', () async {
+    final String root = p.join(temp.path, 'share', 'Movie');
+    final File playlist = File(p.join(root, 'BDMV', 'PLAYLIST', '00001.mpls'))
+      ..createSync(recursive: true);
+    Directory(p.join(root, 'BDMV', 'STREAM')).createSync();
+    await openWithMark(playlist);
+    final _SlowMount mount = _SlowMount(p.join(temp.path, 'share'));
+    await mount.run(() async {
+      final Future<int> settling = settleVideoArchiveMarks(db);
+      await mount.asked.future.timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(await archivedAt(), isNull);
+      mount.gate.complete();
+      expect(await settling, 1);
+    });
+    expect(await archivedAt(), 42);
+    expect(mount.syncCalls, isEmpty);
+  });
+
   test('卷一直不答复：这一轮不判，恢复后下一轮照常落', () async {
     final File file = shareFile();
     await openWithMark(file);

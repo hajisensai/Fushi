@@ -190,10 +190,10 @@ extension _ReaderMining on _ReaderFushiPageState {
           // 倍速制卡：开关开着且有声书正以非 1× 播放时，句子音频按同一倍率变速不变调
           // （`-af atempo`），卡片听感与阅读时一致。开关关 / 1× 时 tempo 为 null，走
           // 与现状逐字节相同的参数表（[buildFfmpegAtempoFilter] 对 1.0 返回 null）。
-          // 读的是控制器当前实时倍速而非落库偏好：用户刚拨的倍速就是这次制卡的倍速。
+          // 读的是播放器此刻实际的速度而非落库偏好：用户刚拨的倍速、原速重听时的 1× 都照听到的来。
           final double? sentenceAudioTempo =
               prefs.miningAudioFollowPlaybackSpeed
-              ? _audiobook.controller?.speed
+              ? _audiobook.controller?.actualSpeed
               : null;
           // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
           // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。

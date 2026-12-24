@@ -106,6 +106,27 @@ PointerButton _getButton(int value) {
   }
 }
 
+/// Fushi（BUG-6385）：键盘修饰键此刻的状态，按 WPE 的 `wpe_input_modifier` 位
+/// （Control=1、Shift=2、Alt=4、Meta=8）编码。
+///
+/// 按键与**每一个**指针事件（鼠标移动 / 按下 / 抬起 / 滚轮，以及触摸）都带上这一值，与 GDK / X11
+/// 事件自带 `state` 同一语义：WebKit 填 `MouseEvent.shiftKey` 等字段只看事件自己的
+/// modifiers。上游只在按键事件里同步修饰键，而本仓让键盘留在 Flutter（`autofocus:
+/// false`），WebView 没焦点时收不到 Shift，悬停的 `mousemove` 永远是
+/// `shiftKey=false`——阅读器 / 漫画按住 Shift 悬停查词在 Linux 上整条失效。
+@visibleForTesting
+int wpeKeyboardModifiersOf(HardwareKeyboard keyboard) {
+  int modifiers = 0;
+  if (keyboard.isControlPressed) modifiers |= 1;
+  if (keyboard.isShiftPressed) modifiers |= 2;
+  if (keyboard.isAltPressed) modifiers |= 4;
+  if (keyboard.isMetaPressed) modifiers |= 8;
+  return modifiers;
+}
+
+int _currentWpeKeyboardModifiers() =>
+    wpeKeyboardModifiersOf(HardwareKeyboard.instance);
+
 const MethodChannel _pluginChannel = IN_APP_WEBVIEW_STATIC_CHANNEL;
 
 class CustomFlutterViewControllerValue {
@@ -221,8 +242,9 @@ class CustomPlatformViewController
     ]);
   }
 
-  /// Moves the virtual cursor to [position].
-  Future<void> _setCursorPos(Offset position) async {
+  /// Moves the virtual cursor to [position]. [modifiers]: the keyboard modifier
+  /// state of this pointer event ([wpeKeyboardModifiersOf]).
+  Future<void> _setCursorPos(Offset position, int modifiers) async {
     if (_isDisposed) {
       return;
     }
@@ -230,6 +252,7 @@ class CustomPlatformViewController
     return _methodChannel.invokeMethod('setCursorPos', [
       position.dx,
       position.dy,
+      modifiers,
     ]);
   }
 
@@ -237,16 +260,9 @@ class CustomPlatformViewController
   Future<void> _setPointerButtonState(
     InAppWebViewPointerEventKind kind,
     PointerButton button,
-  ) async {
-    if (_isDisposed) {
-      return;
-    }
-    assert(value.isInitialized);
-    return _methodChannel.invokeMethod('setPointerButton', <String, dynamic>{
-      'kind': kind.index,
-      'button': button.index,
-      'clickCount': 1,
-    });
+    int modifiers,
+  ) {
+    return _setPointerButtonStateWithClickCount(kind, button, 1, modifiers);
   }
 
   /// Indicates whether the specified [button] is currently down with click count.
@@ -254,6 +270,7 @@ class CustomPlatformViewController
     InAppWebViewPointerEventKind kind,
     PointerButton button,
     int clickCount,
+    int modifiers,
   ) async {
     if (_isDisposed) {
       return;
@@ -263,16 +280,17 @@ class CustomPlatformViewController
       'kind': kind.index,
       'button': button.index,
       'clickCount': clickCount,
+      'modifiers': modifiers,
     });
   }
 
   /// Sets the horizontal and vertical scroll delta.
-  Future<void> _setScrollDelta(double dx, double dy) async {
+  Future<void> _setScrollDelta(double dx, double dy, int modifiers) async {
     if (_isDisposed) {
       return;
     }
     assert(value.isInitialized);
-    return _methodChannel.invokeMethod('setScrollDelta', [dx, dy]);
+    return _methodChannel.invokeMethod('setScrollDelta', [dx, dy, modifiers]);
   }
 
   /// Sends a key event to the webview.
@@ -299,12 +317,15 @@ class CustomPlatformViewController
   /// Sends a touch event to the webview.
   /// [type]: 0=down, 1=up, 2=move, 3=cancel
   /// [touchPoints]: List of touch point maps with {id, x, y, type}
+  /// [modifiers]: the keyboard modifier state of this touch event
+  /// ([wpeKeyboardModifiersOf]).
   Future<void> _sendTouchEvent(
     int type,
     int id,
     double x,
     double y,
     List<Map<String, dynamic>> touchPoints,
+    int modifiers,
   ) async {
     if (_isDisposed) {
       return;
@@ -316,6 +337,7 @@ class CustomPlatformViewController
       'x': x,
       'y': y,
       'touchPoints': touchPoints,
+      'modifiers': modifiers,
     });
   }
 
@@ -456,17 +478,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
       return KeyEventResult.ignored;
     }
 
-    // Build modifiers bitmask matching WPE's wpe_input_modifier enum:
-    // Control = bit 0, Shift = bit 1, Alt = bit 2, Meta = bit 3
-    int modifiers = 0;
-    if (HardwareKeyboard.instance.isControlPressed)
-      modifiers |= 1; // wpe_input_keyboard_modifier_control
-    if (HardwareKeyboard.instance.isShiftPressed)
-      modifiers |= 2; // wpe_input_keyboard_modifier_shift
-    if (HardwareKeyboard.instance.isAltPressed)
-      modifiers |= 4; // wpe_input_keyboard_modifier_alt
-    if (HardwareKeyboard.instance.isMetaPressed)
-      modifiers |= 8; // wpe_input_keyboard_modifier_meta
+    final int modifiers = _currentWpeKeyboardModifiers();
 
     // For Ctrl/Meta combinations, don't send the character
     final hasControlOrMeta = (modifiers & 0x9) != 0; // Ctrl=1 or Meta=8
@@ -498,9 +510,15 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                   if (_pointerKind == PointerDeviceKind.touch) {
                     return;
                   }
-                  _controller._setCursorPos(ev.localPosition);
+                  _controller._setCursorPos(
+                    ev.localPosition,
+                    _currentWpeKeyboardModifiers(),
+                  );
                 },
                 onPointerDown: (ev) async {
+                  // The modifier state of this press, read before the focus
+                  // hand-off below awaits.
+                  final int modifiers = _currentWpeKeyboardModifiers();
                   _reportSurfaceSize();
 
                   final needsFocus = !_focusNode.hasFocus;
@@ -524,12 +542,13 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                       0,
                       ev.pointer,
                       ev.localPosition,
+                      modifiers,
                     ); // 0 = down
                     return;
                   }
 
                   // Update cursor position first
-                  _controller._setCursorPos(ev.localPosition);
+                  _controller._setCursorPos(ev.localPosition, modifiers);
 
                   final button = _getButton(ev.buttons);
                   _downButtons[ev.pointer] = button;
@@ -559,6 +578,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                     InAppWebViewPointerEventKind.down,
                     button,
                     _clickCount,
+                    modifiers,
                   );
                 },
                 onPointerUp: (ev) {
@@ -566,7 +586,12 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                   if (ev.kind == PointerDeviceKind.touch) {
                     // Handle touch event
                     _activeTouchPoints[ev.pointer] = ev.localPosition;
-                    _sendTouchEvent(1, ev.pointer, ev.localPosition); // 1 = up
+                    _sendTouchEvent(
+                      1,
+                      ev.pointer,
+                      ev.localPosition,
+                      _currentWpeKeyboardModifiers(),
+                    ); // 1 = up
                     _activeTouchPoints.remove(ev.pointer);
                     return;
                   }
@@ -575,6 +600,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                     _controller._setPointerButtonState(
                       InAppWebViewPointerEventKind.up,
                       button,
+                      _currentWpeKeyboardModifiers(),
                     );
                   }
                 },
@@ -587,6 +613,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                       3,
                       ev.pointer,
                       ev.localPosition,
+                      _currentWpeKeyboardModifiers(),
                     ); // 3 = cancel
                     return;
                   }
@@ -595,6 +622,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                     _controller._setPointerButtonState(
                       InAppWebViewPointerEventKind.cancel,
                       button,
+                      _currentWpeKeyboardModifiers(),
                     );
                   }
                 },
@@ -607,21 +635,30 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                       2,
                       ev.pointer,
                       ev.localPosition,
+                      _currentWpeKeyboardModifiers(),
                     ); // 2 = move
                     return;
                   }
-                  _controller._setCursorPos(ev.localPosition);
+                  _controller._setCursorPos(
+                    ev.localPosition,
+                    _currentWpeKeyboardModifiers(),
+                  );
                 },
                 onPointerSignal: (signal) {
                   if (signal is PointerScrollEvent) {
                     _controller._setScrollDelta(
                       -signal.scrollDelta.dx,
                       -signal.scrollDelta.dy,
+                      _currentWpeKeyboardModifiers(),
                     );
                   }
                 },
                 onPointerPanZoomUpdate: (ev) {
-                  _controller._setScrollDelta(ev.panDelta.dx, ev.panDelta.dy);
+                  _controller._setScrollDelta(
+                    ev.panDelta.dx,
+                    ev.panDelta.dy,
+                    _currentWpeKeyboardModifiers(),
+                  );
                 },
                 child: MouseRegion(
                   cursor: _cursor,
@@ -630,6 +667,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                     _controller._setPointerButtonState(
                       InAppWebViewPointerEventKind.enter,
                       button,
+                      _currentWpeKeyboardModifiers(),
                     );
                   },
                   onExit: (ev) {
@@ -637,6 +675,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                     _controller._setPointerButtonState(
                       InAppWebViewPointerEventKind.leave,
                       button,
+                      _currentWpeKeyboardModifiers(),
                     );
                   },
                   child: Texture(
@@ -650,8 +689,14 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
     );
   }
 
-  /// Sends a touch event to the webview with all active touch points
-  void _sendTouchEvent(int type, int pointerId, Offset position) {
+  /// Sends a touch event to the webview with all active touch points.
+  /// [modifiers]: see [CustomPlatformViewController._sendTouchEvent].
+  void _sendTouchEvent(
+    int type,
+    int pointerId,
+    Offset position,
+    int modifiers,
+  ) {
     // Build list of all active touch points for multi-touch support
     final touchPoints = _activeTouchPoints.entries.map((entry) {
       // Determine the type for each touch point in the event
@@ -671,6 +716,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
       position.dx,
       position.dy,
       touchPoints,
+      modifiers,
     );
   }
 

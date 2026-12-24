@@ -173,6 +173,63 @@ void main() {
     );
   });
 
+  test('what the hosted shards skip is read from their events and kept in the '
+      'table; a table that does not say is not one that skips nothing', () {
+    Map<String, Object?> start(int id, int suite, String name) =>
+        <String, Object?>{
+          'type': 'testStart',
+          'test': <String, Object?>{'id': id, 'suiteID': suite, 'name': name},
+        };
+    Map<String, Object?> done(int id, {bool skipped = false}) =>
+        <String, Object?>{
+          'type': 'testDone',
+          'testID': id,
+          'result': 'success',
+          'skipped': skipped,
+          'hidden': false,
+        };
+    Map<String, Object?> suite(int id, String path) => <String, Object?>{
+      'type': 'suite',
+      'suite': <String, Object?>{'id': id, 'path': path},
+    };
+    final Map<String, Set<String>> skips = suiteSkipsFromEvents(
+      <Map<String, Object?>>[
+        <String, Object?>{'type': 'start'},
+        suite(0, '/work/fushi/test/a_test.dart'),
+        start(1, 0, 'needs Windows'),
+        done(1, skipped: true),
+        start(2, 0, 'runs'),
+        done(2),
+        <String, Object?>{'type': 'start'},
+        suite(0, 'test/b_test.dart'),
+        start(1, 0, 'runs'),
+        done(1),
+      ],
+      <String>{'test/a_test.dart', 'test/b_test.dart'},
+    );
+    expect(skips, <String, Set<String>>{
+      'test/a_test.dart': <String>{'needs Windows'},
+      'test/b_test.dart': <String>{},
+    });
+    final Directory dir = Directory.systemTemp.createTempSync('suite_skips');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final File file = File('${dir.path}/suite_timings.json');
+    const Map<String, int> timings = <String, int>{'test/a_test.dart': 100};
+    writeSuiteTimings(file, timings);
+    expect(readHostedSkips(file), isNull);
+    writeSuiteTimings(file, timings, hostedSkips: skips);
+    expect(readSuiteTimings(file), timings);
+    expect(readHostedSkips(file), <String, Set<String>>{
+      'test/a_test.dart': <String>{'needs Windows'},
+    });
+    writeSuiteTimings(
+      file,
+      timings,
+      hostedSkips: const <String, Set<String>>{},
+    );
+    expect(readHostedSkips(file), isEmpty);
+  });
+
   test('the checked-in table parses and only names suites under test/', () {
     final Map<String, int> timings = readSuiteTimings(File(kSuiteTimingsPath));
     for (final MapEntry<String, int> e in timings.entries) {

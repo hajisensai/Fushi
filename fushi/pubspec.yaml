@@ -61,7 +61,6 @@ dependencies:
   # 分段条溢出滚动的渐隐边缘（vendored，见 dependency_overrides）。
   fading_edge_scrollview: ^3.0.0
   file_picker: ^8.0.0
-  float_column: ^4.0.3
   # 长按图片「保存图片」写进系统相册（Android MediaStore / iOS Photos）。
   # 只在移动端调用；桌面端走另存为对话框（lib/src/utils/misc/image_file_saver.dart）。
   gal: ^2.3.1
@@ -133,7 +132,6 @@ dependencies:
   flutter_colorpicker: ^1.1.0
   flutter_markdown: ^0.6.18
   flutter_exit_app: ^1.0.5
-  flutter_html: ^3.0.0
   flutter_inappwebview: ^6.1.5
   # 直接依赖 Android 实现包只为用它的 Hibiki 补丁 API `AndroidWebViewProfile`
   # （无痕标签页的独立 WebView Profile，见 third_party/flutter_inappwebview_android/
@@ -205,7 +203,6 @@ dependencies:
   # Vendored fork (arianneorpilla 3854d07) via the workspace dependency_overrides:
   # third_party/receive_intent/PATCHES.md.
   receive_intent: ^0.2.3
-  remove_emoji: ^0.0.7
   restart_app: ^1.1.2
   share_plus: ^7.2.2
   shared_preferences: ^2.2.2
@@ -213,7 +210,6 @@ dependencies:
   shared_preferences_platform_interface: ^2.3.1
   slang: ^3.13.0
   slang_flutter: ^3.13.0
-  sliver_tools: ^0.2.12
   stack_trace: ^1.11.1
   shelf: ^1.4.0
   ftpconnect: ^2.0.10

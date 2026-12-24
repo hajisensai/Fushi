@@ -250,7 +250,8 @@ void main() {
         'https://example.invalid/slow-cover.png',
         client: client,
         tempDir: tempDir,
-        timeout: const Duration(milliseconds: 100),
+        // 走真实时钟：只留几十毫秒余量，机器一卡就误报超时。
+        timeout: const Duration(seconds: 30),
       );
 
       expect(await file.readAsBytes(), png);

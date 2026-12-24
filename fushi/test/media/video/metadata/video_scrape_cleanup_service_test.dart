@@ -1211,6 +1211,44 @@ void main() {
     expect(await database.getVideoSourceScrapeRuns(), hasLength(1));
   });
 
+  test('artifact rename 后抛 Error：文件放回原路径，错误原样上抛（BUG-5813）', () async {
+    final int sourceId = await _insertLocalVideoSource(
+      database,
+      sourceDirectory.path,
+    );
+    final int runId = await _insertRun(
+      database,
+      sourceId: sourceId,
+      status: 'completed',
+    );
+    final File artifact = File(p.join(sourceDirectory.path, 'error.nfo'));
+    final File quarantine = File('${artifact.path}.fushi-scrape-cleanup');
+    final List<int> generatedBytes = '<movie>generated</movie>'.codeUnits;
+    final Error fatal = StateError('simulated native load failure');
+    await artifact.writeAsBytes(generatedBytes);
+    await _insertArtifact(
+      database,
+      sourceId: sourceId,
+      runId: runId,
+      file: artifact,
+      recordedBytes: generatedBytes,
+    );
+
+    await expectLater(
+      VideoScrapeCleanupService(
+        database: database,
+        coversDirectory: coversDirectory,
+        onArtifactQuarantined: (String _, String _) async => throw fatal,
+      ).clearAll(),
+      throwsA(same(fatal)),
+    );
+
+    expect(await artifact.readAsBytes(), generatedBytes);
+    expect(await quarantine.exists(), isFalse);
+    expect(await database.getVideoSidecarArtifacts(), hasLength(1));
+    expect(await database.getVideoSourceScrapeRuns(), hasLength(1));
+  });
+
   test('legacy rename 后任意 I/O 异常遇到目标占用也显式回滚', () async {
     const String bookUid = 'legacy-io-race';
     final File cover = File(p.join(coversDirectory.path, '$bookUid.jpg'));
@@ -1253,6 +1291,54 @@ void main() {
 
     expect(await cover.readAsBytes(), lateUserBytes);
     expect(await quarantine.readAsBytes(), generatedBytes);
+    expect(
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
+      cover.path,
+    );
+    expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupPending);
+  });
+
+  test('legacy rename 后抛 Error：文件放回原路径，错误原样上抛（BUG-5813）', () async {
+    const String bookUid = 'legacy-error';
+    final File cover = File(p.join(coversDirectory.path, '$bookUid.jpg'));
+    final File quarantine = File('${cover.path}.fushi-scrape-cleanup');
+    final List<int> generatedBytes = <int>[1, 2, 3, 4];
+    final Error fatal = StateError('simulated native load failure');
+    await cover.writeAsBytes(generatedBytes);
+    await database.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: bookUid,
+        title: bookUid,
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
+      ),
+    );
+    final CoverMetaStore store = CoverMetaStore(coversDirectory);
+    await store.set(
+      bookUid,
+      CoverMeta(
+        origin: CoverOrigin.cleanupPending,
+        contentSha256: sha256.convert(generatedBytes).toString(),
+      ),
+    );
+
+    await expectLater(
+      VideoScrapeCleanupService(
+        database: database,
+        coversDirectory: coversDirectory,
+        onArtifactQuarantined: (String _, String _) async => throw fatal,
+      ).clearAll(),
+      throwsA(same(fatal)),
+    );
+
+    expect(await cover.readAsBytes(), generatedBytes);
+    expect(await quarantine.exists(), isFalse);
     expect(
       rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,

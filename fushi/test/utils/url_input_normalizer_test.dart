@@ -127,4 +127,25 @@ void main() {
       expect(bad3.authority, isNot('github.com'));
     });
   });
+
+  group('normalizeServerUrl', () {
+    test('空输入原样返回空串', () {
+      expect(normalizeServerUrl('   　\u00A0  '), isEmpty);
+    });
+
+    test('折全角、缺省补 http、scheme 小写化、去尾斜杠', () {
+      expect(
+        normalizeServerUrl('192．168．1．10：8096///'),
+        'http://192.168.1.10:8096',
+      );
+      expect(
+        normalizeServerUrl('HTTP://nas.local:8096/'),
+        'http://nas.local:8096',
+      );
+      expect(
+        normalizeServerUrl('HTTPS://media.example.com/plex///'),
+        'https://media.example.com/plex',
+      );
+    });
+  });
 }

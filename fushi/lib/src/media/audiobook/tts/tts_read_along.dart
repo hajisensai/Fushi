@@ -24,6 +24,7 @@ import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_resume_store.dart';
 import 'package:fushi_engine/tts/tts_synthesis_scheduler.dart';
+import 'package:fushi_engine/tts/tts_token_timing.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
@@ -673,7 +674,7 @@ class TtsReadAlong extends ChangeNotifier {
     _scheduler.setLookahead(
       lookaheadFor(
         current: c.currentCue?.audioFileIndex ?? _scheduler.cursor,
-        speed: c.speed,
+        speed: c.selectedSpeed,
       ),
     );
   }
@@ -709,6 +710,13 @@ class TtsReadAlong extends ChangeNotifier {
     switch (event) {
       case TtsSegmentReady(:final int index, :final TtsCachedAudio audio):
         if (index < 0 || index >= cues.length) return;
+        // 跨页翻页按逐字时间走（`audiobookCueSplitMs`）；换了没有边界的声音就清掉。
+        cues[index].tokenTiming = ttsCueTokenTiming(
+          text: plan.sentences[index].text,
+          spokenText: plan.sentences[index].spokenText,
+          boundaries: audio.boundaries,
+          durationMs: audio.durationMs,
+        );
         if (cues[index].endMs != audio.durationMs) {
           cues[index].endMs = audio.durationMs;
           c?.refreshCueTimings();

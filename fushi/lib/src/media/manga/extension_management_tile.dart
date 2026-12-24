@@ -531,7 +531,7 @@ class ExtensionCatalogSliver extends StatelessWidget {
 
 /// 扩展目录的一个多列显示行：[columns] 个等宽槽位（槽间 [gap]），子项依次占
 /// 前几个槽（不足 [columns] 个时右侧留空），**整行等高**——先以「定宽、高度
-/// 不限」排出每个子项，取最高者，再以该高度给全部子项紧约束重排。
+/// 不限」排出每个子项，取最高者，再以该高度为**下限**重排全部子项。
 ///
 /// 子项可以自带 [LayoutBuilder]（不要求固有尺寸）；行高恒为最高子项的高度，
 /// 不会塌成 0。
@@ -629,7 +629,13 @@ class _RenderExtensionCatalogRow extends RenderBox
     int index = 0;
     child = firstChild;
     while (child != null) {
-      child.layout(BoxConstraints.tightFor(width: slot, height: height));
+      // 只抬到行高、不封顶。钉成紧约束会让卡片成为布局边界：之后卡片自己长高
+      // （安装进度条弹簧展开、「包含的源」展开）传不到这里，行高停在旧值，内容在
+      // 卡片里溢出。
+      child.layout(
+        BoxConstraints(minWidth: slot, maxWidth: slot, minHeight: height),
+        parentUsesSize: true,
+      );
       final double start = index * (slot + gap);
       (child.parentData! as _ExtensionCatalogRowParentData).offset = Offset(
         textDirection == TextDirection.rtl ? width - start - slot : start,

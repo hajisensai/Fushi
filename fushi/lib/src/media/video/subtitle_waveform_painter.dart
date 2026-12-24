@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 /// 字幕对轴的音频波形可视化 painter（TODO-1051 阶段B）。
@@ -250,24 +251,6 @@ class SubtitleWaveformPainter extends CustomPainter {
       old.verticalPadding != verticalPadding ||
       old.cueLineWidth != cueLineWidth ||
       old.playheadWidth != playheadWidth ||
-      !_sameList(old.buckets, buckets) ||
-      !_sameIntList(old.cueBoundariesMs, cueBoundariesMs);
-
-  static bool _sameList(List<double> a, List<double> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
-
-  static bool _sameIntList(List<int> a, List<int> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
+      !listEquals(old.buckets, buckets) ||
+      !listEquals(old.cueBoundariesMs, cueBoundariesMs);
 }

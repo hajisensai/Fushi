@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/media_handle_registry.dart';
+import 'package:path/path.dart' as p;
 
 /// TODO-1212：[MediaHandleRegistry] 是数据根迁移前触达页面级媒体播放器（视频主播放器
 /// / 离屏缩略图取帧 Player）释放其 libmpv 文件句柄的唯一通道。这些播放器没有进程级
@@ -14,6 +16,26 @@ import 'package:fushi/src/startup/media_handle_registry.dart';
 void main() {
   setUp(() => MediaHandleRegistry.instance.clear());
   tearDown(() => MediaHandleRegistry.instance.clear());
+
+  test('releaseHolding：删盘里的码流也放掉登记着盘根的播放器，别的盘不动', () async {
+    final MediaHandleRegistry reg = MediaHandleRegistry.instance;
+    final List<String> released = <String>[];
+    for (final String disc in <String>['A', 'B']) {
+      reg.register(
+        () async => released.add(disc),
+        mediaPath: () => p.join(Directory.systemTemp.path, disc),
+      );
+    }
+    await reg.releaseHolding(<String>[
+      p.join(Directory.systemTemp.path, 'A', 'BDMV', 'STREAM', '00001.m2ts'),
+      p.join(Directory.systemTemp.path, 'A', 'BDMV', 'STREAM', '00002.m2ts'),
+    ]);
+    expect(released, <String>['A']);
+    await reg.releaseHolding(<String>[
+      p.join(Directory.systemTemp.path, 'B', 'VIDEO_TS', 'VTS_01_1.VOB'),
+    ]);
+    expect(released, <String>['A', 'B']);
+  });
 
   test('register/unregister are idempotent and tracked by identity', () {
     final MediaHandleRegistry reg = MediaHandleRegistry.instance;

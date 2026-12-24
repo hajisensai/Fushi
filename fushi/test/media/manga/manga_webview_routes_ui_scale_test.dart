@@ -94,14 +94,13 @@ void main() {
     );
     installMihonCloudflareResolver(
       navigatorKey,
-      pageBuilder: (Uri url, String ua, MangaCookieJar target) => probe(),
+      pageBuilder: (Uri url, MangaCookieJar target) => probe(),
     );
     final MihonCookieJar jar = MihonCookieJar(
       File('${Directory.systemTemp.path}/bug-2522-unused-cookies.json'),
     );
     final Future<bool> solving = MihonCloudflareGate.resolver!(
       Uri.parse('https://cf.invalid/'),
-      'ua',
       jar,
     );
     await tester.pumpAndSettle();

@@ -15,6 +15,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart'
+    show SourceLexicon, anchorIndex, balancedBlockFrom, methodBody;
+
 void main() {
   const List<String> popupCopies = <String>[
     'assets/popup/popup.js', // in-app 渲染器（真源）
@@ -54,15 +57,11 @@ void main() {
 
       test('[$path] 触摸路径真的消费 __fushiPopupInstantScroll', () {
         // 触摸接管的入口必须读这个偏好——否则开关对手指无效（原始 bug）。
-        final int startAt = src.indexOf('function __fushiPopupEinkTouchStart(');
-        expect(
-          startAt,
-          greaterThanOrEqualTo(0),
-          reason: '触摸接管必须有独立入口 __fushiPopupEinkTouchStart',
+        final String startBody = methodBody(
+          src,
+          'function __fushiPopupEinkTouchStart(',
+          lexicon: SourceLexicon.js,
         );
-        final int moveAt = src.indexOf('function __fushiPopupEinkTouchMove(');
-        expect(moveAt, greaterThan(startAt));
-        final String startBody = src.substring(startAt, moveAt);
         expect(
           startBody,
           contains('window.__fushiPopupInstantScroll'),
@@ -108,13 +107,11 @@ void main() {
           -1,
           reason: '阻塞 touchmove 只允许一个挂载点',
         );
-        final int moveAt = src.indexOf('function __fushiPopupEinkTouchMove(');
-        final int tailAt = src.indexOf(
-          "if (typeof chrome !== 'undefined'",
-          moveAt,
+        final String moveBody = methodBody(
+          src,
+          'function __fushiPopupEinkTouchMove(',
+          lexicon: SourceLexicon.js,
         );
-        expect(tailAt, greaterThan(moveAt));
-        final String moveBody = src.substring(moveAt, tailAt);
         expect(
           moveBody,
           contains('e.preventDefault();'),
@@ -128,12 +125,11 @@ void main() {
         expect(src, contains('POPUP_EINK_TOUCH_VIEWPORT_FRACTION'));
         expect(src, contains('POPUP_EINK_TOUCH_MIN_STEP'));
         expect(src, contains('function popupEinkTouchStep('));
-        final int moveAt = src.indexOf('function __fushiPopupEinkTouchMove(');
-        final int tailAt = src.indexOf(
-          "if (typeof chrome !== 'undefined'",
-          moveAt,
+        final String moveBody = methodBody(
+          src,
+          'function __fushiPopupEinkTouchMove(',
+          lexicon: SourceLexicon.js,
         );
-        final String moveBody = src.substring(moveAt, tailAt);
         expect(
           moveBody.contains('travel *'),
           isFalse,
@@ -149,12 +145,11 @@ void main() {
       test('[$path] 锚点按步长推进 = 量化的 1:1 跟手', () {
         // 跳完一步后锚点必须跟着走一步，手指要再滑满一步才触发下一跳。少了这行，
         // travel 永远 >= step，一次 touchmove 就会把内容一路跳到底。
-        final int moveAt = src.indexOf('function __fushiPopupEinkTouchMove(');
-        final int tailAt = src.indexOf(
-          "if (typeof chrome !== 'undefined'",
-          moveAt,
+        final String moveBody = methodBody(
+          src,
+          'function __fushiPopupEinkTouchMove(',
+          lexicon: SourceLexicon.js,
         );
-        final String moveBody = src.substring(moveAt, tailAt);
         expect(
           moveBody,
           contains('_popupEinkTouchAnchorY -= dir * step;'),
@@ -172,9 +167,11 @@ void main() {
         // preventDefault 时才启动原生滚动，一旦启动后续帧 cancelable 就变 false。
         // 留「判轴死区」不拦截，Android ~8dp touch slop 恰好落在死区里 → 原生滚动
         // 抢先起步，变成原生与瞬跳同时位移。所以豁免只能在 touchstart 判。
-        final int startAt = src.indexOf('function __fushiPopupEinkTouchStart(');
-        final int moveAt = src.indexOf('function __fushiPopupEinkTouchMove(');
-        final String startBody = src.substring(startAt, moveAt);
+        final String startBody = methodBody(
+          src,
+          'function __fushiPopupEinkTouchStart(',
+          lexicon: SourceLexicon.js,
+        );
 
         expect(
           startBody,
@@ -201,15 +198,11 @@ void main() {
       test('[$path] 横向溢出判据看实际溢出，不是只看 CSS 声明', () {
         // popup.css 里 .expression-scroll 常驻 overflow-x:auto，但短词头根本没溢出。
         // 只看声明会让绝大多数条目都命中豁免，开关等于又没接线。
-        final int fnAt = src.indexOf(
+        final String body = methodBody(
+          src,
           'function __fushiPopupEinkTouchHasHorizontalScroll(',
+          lexicon: SourceLexicon.js,
         );
-        expect(fnAt, greaterThanOrEqualTo(0));
-        final int endAt = src.indexOf(
-          'function __fushiPopupEinkTouchStart(',
-          fnAt,
-        );
-        final String body = src.substring(fnAt, endAt);
         expect(
           body,
           contains('el.scrollWidth > el.clientWidth'),
@@ -226,21 +219,26 @@ void main() {
         // 扩展里 popup.js 与宿主页共用 document，非 passive 的 touchmove 会掐掉宿主页
         // 整页的合成器快速滚动路径（wheel 那条为此专门只挂 shadow host，BUG-1078）。
         // 三镜像逐字节一致，差别只能在运行期分支上。
-        final int tailAt = src.indexOf(
+        final int moveAt = anchorIndex(
+          src,
+          'function __fushiPopupEinkTouchMove(',
+          lexicon: SourceLexicon.js,
+        );
+        final int tailAt = anchorIndex(
+          src,
           "if (typeof chrome !== 'undefined' && !!(chrome.runtime && "
           'chrome.runtime.id)) {',
-          src.indexOf('function __fushiPopupEinkTouchMove('),
+          from: moveAt,
+          lexicon: SourceLexicon.js,
         );
-        expect(
+        final String extBranch = balancedBlockFrom(
+          src,
           tailAt,
-          greaterThanOrEqualTo(0),
-          reason: '触摸监听的挂载必须按 in-app / 扩展分支',
+          lexicon: SourceLexicon.js,
+          what: 'BUG-2415 扩展分支',
         );
-        final String tail = src.substring(tailAt);
-        final int elseAt = tail.indexOf('} else {');
-        expect(elseAt, greaterThan(0));
         expect(
-          tail.substring(0, elseAt).contains('addEventListener'),
+          extBranch.contains('addEventListener'),
           isFalse,
           reason: '扩展分支不得挂任何 document 级触摸监听',
         );
@@ -248,13 +246,53 @@ void main() {
     }
 
     test('三镜像的触摸块逐字节一致（TODO-1267 parity 的子集自检）', () {
+      const List<String> touchSigs = <String>[
+        'function __fushiPopupEinkTouchReset(',
+        'function __fushiPopupEinkTouchHasHorizontalScroll(',
+        'function __fushiPopupEinkTouchStart(',
+        'function __fushiPopupEinkTouchMove(',
+        'function __fushiInstallPopupEinkTouchMoveGate(',
+      ];
       final List<String> blocks = popupCopies.map((String path) {
         final String src = File(path).readAsStringSync();
-        final int from = src.indexOf('/* BUG-2415:');
-        expect(from, greaterThanOrEqualTo(0), reason: '$path 缺少 BUG-2415 触摸块');
-        final int to = src.indexOf('let _popupMouseDownPos = null;', from);
-        expect(to, greaterThan(from));
-        return src.substring(from, to);
+        final StringBuffer buf = StringBuffer();
+        for (final String sig in touchSigs) {
+          buf.writeln(methodBody(src, sig, lexicon: SourceLexicon.js));
+        }
+        final int moveAt = anchorIndex(
+          src,
+          'function __fushiPopupEinkTouchMove(',
+          lexicon: SourceLexicon.js,
+        );
+        final int tailAt = anchorIndex(
+          src,
+          "if (typeof chrome !== 'undefined' && !!(chrome.runtime && "
+          'chrome.runtime.id)) {',
+          from: moveAt,
+          lexicon: SourceLexicon.js,
+        );
+        final String extBranch = balancedBlockFrom(
+          src,
+          tailAt,
+          lexicon: SourceLexicon.js,
+          what: 'BUG-2415 扩展分支',
+        );
+        buf.writeln(extBranch);
+        final int elseAt = anchorIndex(
+          src,
+          '} else {',
+          from: tailAt,
+          lexicon: SourceLexicon.js,
+        );
+        buf.writeln(
+          balancedBlockFrom(
+            src,
+            elseAt + 2,
+            lexicon: SourceLexicon.js,
+            what: 'BUG-2415 in-app 分支',
+          ),
+        );
+        return buf.toString();
       }).toList();
       expect(blocks[1], blocks[0]);
       expect(blocks[2], blocks[0]);
@@ -274,10 +312,13 @@ void main() {
       );
       for (final String path in popupCopies) {
         final String src = File(path).readAsStringSync();
-        final int startAt = src.indexOf('function __fushiPopupEinkTouchStart(');
-        final int moveAt = src.indexOf('function __fushiPopupEinkTouchMove(');
+        final String startBody = methodBody(
+          src,
+          'function __fushiPopupEinkTouchStart(',
+          lexicon: SourceLexicon.js,
+        );
         expect(
-          src.substring(startAt, moveAt),
+          startBody,
           isNot(contains('__fushiPopupInstantTouchScroll')),
           reason: '$path 触摸半边不得另起一个偏好全局',
         );

@@ -9,7 +9,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
@@ -153,11 +152,10 @@ void main() {
       tester.widget<MihonWebLoginPage>(find.byType(MihonWebLoginPage));
 
   // 审查（PR #2986）：原先测试用 pageBuilder 整个替掉登录页，生产里传给
-  // MihonWebLoginPage 的 UA / jar / 导入开关删了测试照绿。现在断言真页的入参。
-  testWidgets('登录页用桥的 UA、写小说源的 jar；移动端不给「从浏览器导入」', (WidgetTester tester) async {
+  // MihonWebLoginPage 的 jar / 导入开关删了测试照绿。现在断言真页的入参。
+  testWidgets('登录页写小说源的 jar；移动端不给「从浏览器导入」', (WidgetTester tester) async {
     await openLogin(tester, isDesktop: false);
     final MihonWebLoginPage page = loginPage(tester);
-    expect(page.userAgent, LnReaderFetchBridge.defaultUserAgent);
     expect(
       identical(page.jar, cloudflare.jar),
       isTrue,

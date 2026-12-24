@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_engine/sync/repr_digest.dart';
 import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:meta/meta.dart';
@@ -429,8 +429,7 @@ class ResumableDownloader {
       );
     }
     if (reprDigest != null) {
-      final List<int> actual =
-          (await sha256.bind(partFile.openRead()).first).bytes;
+      final List<int> actual = await sha256OfFileBytes(partFile.path);
       if (!_bytesEqual(actual, reprDigest)) {
         await _deleteFile(partFile);
         throw ResumableDownloadIntegrityException(
@@ -454,10 +453,7 @@ class ResumableDownloader {
     return partFile.rename(destination.path);
   }
 
-  Future<String> _sha256OfFile(File file) async {
-    final Digest digest = await sha256.bind(file.openRead()).first;
-    return digest.toString();
-  }
+  Future<String> _sha256OfFile(File file) => ffcSha256File(file.path);
 
   static int? _responseTotalSize(
     ResumableDownloadResponse response,

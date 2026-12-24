@@ -40,7 +40,7 @@
   - `local-gate/browser-extension`：扩展镜像一致性 + `node --test`（main.yml browser-extension）；
   - `local-gate/analyze`：fushi/ 全量 `flutter analyze`（`dist_test --analyze`）；
   - `local-gate/tests`：托管是全量时 = 全部工作单元都绿（见上）；否则是快门的选测（`pre_push_check --list --app-tests-only`，与 main.yml affected-tests 同一套）并上目录枚举型守卫（`tests_for_changes --scope-guards`），经 `dist_test` 分机跑，`--exclude-tags golden`；
-  - `local-gate/packages`：改到的工作区包（不含 fushi_server）各跑 `dist_test --package=`。
+  - `local-gate/packages`：改到的工作区包（不含 fushi_server）各跑 `dist_test --package=`；托管那边跑全部包时（判全量，或改动命中 main.yml plan 的 `all_packages`）这里也跑全部包。
   判绿只认**退出码 + 实际执行数**：测试项一个都没跑算红；有红时按上面的基线规则只挡新红。`local-gate/<项>` 开跑先挂 pending；`--only` 只跑一部分时不挂 `gate`。托管侧算数的只有 main.yml 的快门（`ci-required`）；history-guard、平台构建、goldens 等照跑作参考，红了照常按根因修，但不挡合并。本机门没覆盖、托管快门有的：fushi_lints 门、挂载点 / 独立包 analyze、jsdom 的 JS 测试、R8 / JVM、history-guard 四项——要加就给 local_gate 加一项并同步 ruleset。
 - **不注册 self-hosted Actions runner**：仓库是公开的，fork PR 的 workflow 能在本机执行任意代码；本机门只跑有推送权限的人点名的提交。
 - **本机门由共用调度器自动认领 PR（2026-12-14，调度器代数 45）**：此前本机门只能由人或合并会话手动 `dart tool/local_gate.dart --pr=<N>` 起，没人起时负载全压在托管 runner 上（当天的集成 PR #5202 就是这样）。现在本机**共用**守护进程（私有守护进程不做）按 workers 配置里的 `"autoGate"` 定期用 `gh pr list` 列开着的 PR，对满足条件的头提交自己起一次 `local_gate.dart --pr=<N>`——跑什么、怎么判、往哪挂 status、谁能合仍全是 `local_gate.dart` 的逻辑，调度器只决定「起不起」（`fushi/tool/sched/sched_auto_gate.dart` 的纯函数 `autoGatePlan`）。

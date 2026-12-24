@@ -14,16 +14,15 @@
 // 查重（集合 / 牌组 / deck-root / 子牌组 / 跨模型 / 空 / 模型或牌组不存在）、notesInfo（按 id / 按查询 / 未知 /
 // 已删）、cardsInfo、cardsToNotes、areSuspended、getTags、牌组名。
 //
-// 重新生成（只在有意改变协议语义时）：SRS_AC_VECTORS_WRITE=1 跑本文件（重造库并重算输出）。
+// 重新生成（只在有意改变协议语义、或内置卡片模板变了时）：SRS_AC_VECTORS_WRITE=1 跑本文件，在**同一份**冻结库上
+// 重算输出并按向量里原来的号写回。冻结库是协议 3 的，现在的代码造不出来，任何模式都不写它。
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../apkg/apkg_test_support.dart';
@@ -53,206 +52,6 @@ Future<Object?> _call(
   'version': 6,
   'params': params,
 });
-
-Future<Object?> _ok(
-  SrsAnkiConnectHandler h,
-  String action,
-  Map<String, Object?> params,
-) async {
-  final Map<String, Object?> r =
-      (await _call(h, action, params))! as Map<String, Object?>;
-  if (r['error'] != null) throw StateError('$action: ${r['error']}');
-  return r['result'];
-}
-
-Map<String, Object?> _lapis(
-  String expression, {
-  String deck = 'Default',
-  String reading = '',
-  String sentence = '',
-  List<String> tags = const <String>['yomitan'],
-}) => <String, Object?>{
-  'deckName': deck,
-  'modelName': 'Lapis',
-  'fields': <String, Object?>{
-    'Expression': expression,
-    'ExpressionReading': reading,
-    'Sentence': sentence,
-  },
-  'tags': tags,
-  'options': <String, Object?>{'allowDuplicate': true},
-};
-
-Map<String, Object?> _note(
-  String model,
-  String deck,
-  Map<String, Object?> fields, {
-  List<String> tags = const <String>[],
-}) => <String, Object?>{
-  'deckName': deck,
-  'modelName': model,
-  'fields': fields,
-  'tags': tags,
-  'options': <String, Object?>{'allowDuplicate': true},
-};
-
-/// 造场景库（只在重新生成时跑）。
-Future<SrsDbStore> _build(void Function(int) setNow, int Function() now) async {
-  int t = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
-  setNow(t);
-  final SrsDbStore s = await openTestStore(
-    profileUid: kAcVecProfile,
-    deviceId: 'v',
-    localOffsetMin: () => 540,
-    now: now,
-  );
-  await s.editField(
-    SrsEntityKind.profile,
-    kAcVecProfile,
-    // 旧版声明过、从没有写入方的 profile 键：现在不读（时区恒为本机，由打开时的 localOffsetMin 钉住），
-    // 留着这条写入让写入序号与生成向量时一致。
-    'utcOffsetMin',
-    540,
-  );
-  await s.editField(
-    SrsEntityKind.profile,
-    kAcVecProfile,
-    SrsFieldKeys.dayRolloverHour,
-    4,
-  );
-  for (final String d in <String>[
-    'JP::Vocab',
-    'JP::Grammar',
-    'Other',
-    'Root::A::A1',
-    'Root::B',
-  ]) {
-    await s.ensureDeckPath(d);
-  }
-  await s.createStockNoteType(SrsStockNoteType.basic, 'Basic');
-  await s.createStockNoteType(
-    SrsStockNoteType.basicReversed,
-    'Basic (and reversed card)',
-  );
-  await s.createStockNoteType(SrsStockNoteType.cloze, 'Cloze');
-  final SrsAnkiConnectHandler h = _handler(s);
-  final String fushiModel =
-      ((await _ok(h, 'modelNames', <String, Object?>{}))! as List<Object?>)
-          .cast<String>()
-          .firstWhere(
-            (String m) =>
-                m != 'Lapis' && !m.startsWith('Basic') && m != 'Cloze',
-          );
-  final List<Map<String, Object?>> notes = <Map<String, Object?>>[
-    _lapis('猫', sentence: '<b>猫</b>が寝る。', tags: <String>['yomitan', 'animal']),
-    _lapis('<b>犬</b>', deck: 'JP::Vocab', tags: <String>['yomitan', 'Animal']),
-    _lapis('食べる', reading: 'たべる', deck: 'JP::Vocab'),
-    _lapis(' 鳥 ', deck: 'JP::Grammar', tags: <String>['Mixed::Case']),
-    _lapis(
-      '<style>.r{color:red}</style><span class="r">赤</span>',
-      deck: 'Other',
-      tags: <String>['tag_with_underscore'],
-    ),
-    _lapis('12:30', tags: const <String>[]),
-    _lapis('x*y', deck: 'Root::A'),
-    _lapis('"引用"', deck: 'Root::A::A1'),
-    _lapis('Ärger ÖL', deck: 'Root::B', tags: <String>['umlaut']),
-    _lapis('𝒳記号', deck: 'Root::B'),
-    _lapis('猫', deck: 'Other', tags: <String>['dup']),
-    _note(
-      fushiModel,
-      'JP',
-      <String, Object?>{'Expression': '走る', 'Sentence': '毎朝<i>走る</i>。'},
-      tags: <String>['fushi'],
-    ),
-    _note(fushiModel, 'JP::Vocab', <String, Object?>{'Expression': '泳ぐ'}),
-    _note(
-      'Basic',
-      'Default',
-      <String, Object?>{'Front': 'りんご', 'Back': 'apple'},
-      tags: <String>['fruit'],
-    ),
-    _note('Basic', 'JP::Vocab', <String, Object?>{
-      'Front': '<div>バナナ</div>',
-      'Back': '',
-    }),
-    _note('Basic', 'Other', <String, Object?>{'Front': '猫', 'Back': 'cat'}),
-    _note(
-      'Basic (and reversed card)',
-      'JP',
-      <String, Object?>{'Front': '本', 'Back': 'book'},
-      tags: <String>['rev'],
-    ),
-    _note('Basic (and reversed card)', 'Root::A::A1', <String, Object?>{
-      'Front': '水',
-      'Back': 'water',
-    }),
-    _note(
-      'Cloze',
-      'Root::A::A1',
-      <String, Object?>{
-        'Text': '{{c1::東京}}は{{c2::日本}}の首都',
-        'Back Extra': 'capital',
-      },
-      tags: <String>['geo'],
-    ),
-    _note('Cloze', 'Default', <String, Object?>{'Text': '{{c1::一}}{{c3::三}}'}),
-  ];
-  for (final Map<String, Object?> n in notes) {
-    t += 61000;
-    setNow(t);
-    await _ok(h, 'addNote', <String, Object?>{'note': n});
-  }
-  // 卡片 id（按 findCards deck:* 的顺序）。
-  Future<List<String>> cardIds(String q) async => <String>[
-    for (final Object? n
-        in (await _ok(h, 'findCards', <String, Object?>{'query': q}))!
-            as List<Object?>)
-      (await s.cardIdForAnkiNumericId(n! as int))!,
-  ];
-  Future<List<String>> noteIds(String q) async => <String>[
-    for (final Object? n
-        in (await _ok(h, 'findNotes', <String, Object?>{'query': q}))!
-            as List<Object?>)
-      (await s.noteIdForAnkiNumericId(n! as int))!,
-  ];
-  final List<String> cards = await cardIds('deck:*');
-  // 几天的复习：学习中、复习卡、遗忘。
-  t += 3600000;
-  setNow(t);
-  await s.answer(cards[0], 1);
-  await s.answer(cards[1], 3);
-  await s.answer(cards[1], 3);
-  await s.answer(cards[2], 4);
-  t += 2 * 86400000;
-  setNow(t);
-  await s.answer(cards[2], 1);
-  await s.answer(cards[3], 3);
-  await s.answer(cards[3], 4);
-  final SrsDayContext day = await s.dayContext();
-  await s.buryUntil(cards[4], day.dayIndexOf(_queryNow) + 1);
-  await s.buryUntil(cards[5], day.dayIndexOf(_queryNow) - 1);
-  await s.editField(SrsEntityKind.card, cards[6], SrsFieldKeys.suspended, true);
-  await s.setFlag(cards[7], 1);
-  await s.setFlag(cards[8], 3);
-  await s.setNewCardPositions(<String, int>{cards[9]: 5});
-  t += 86400000;
-  setNow(t);
-  final List<String> ns = await noteIds('deck:*');
-  final String lapisExpr = (await s.noteTypes())
-      .firstWhere((SrsNoteTypeView v) => v.name == 'Lapis')
-      .fields
-      .first
-      .id;
-  await s.updateNote(
-    ns[2],
-    fieldsById: <String, String>{lapisExpr: '食べた'},
-    tags: <String>['edited', 'yomitan'],
-  );
-  await s.deleteNote(ns[5]);
-  setNow(_queryNow);
-  return s;
-}
 
 /// 冻结向量里 `<action> {"query":"deck:*"}` 回答的那批号（旧实现当时给的全部笔记 / 卡片，按它的顺序）。
 List<int> _recordedIds(Map<String, Object?> recorded, String action) =>
@@ -348,47 +147,28 @@ void main() {
   final File dbFile = File('$_fixtures/srs_ankiconnect_vectors.db.gz');
 
   test('AnkiConnect 读动作：冻结库上逐项与旧实现相同', () async {
-    int t = 0;
-    String? deletedNote;
-    if (write) {
-      final SrsDbStore built = await _build((int v) => t = v, () => t);
-      // 删掉的那条笔记的数字 id（冻结库里它已不可见，请求向量里要用）。
-      final List<Object?> all =
-          (await _ok(_handler(built), 'findNotes', <String, Object?>{
-                'query': 'deck:*',
-              }))!
-              as List<Object?>;
-      expect(all, isNotEmpty);
-      final Directory tmp = Directory.systemTemp.createTempSync('srs_acvec_');
-      final String snap = p.join(tmp.path, 'snap.db');
-      built.core.snapshotInto(snap, stripDeviceLocal: false);
-      dbFile.writeAsBytesSync(gzip.encode(File(snap).readAsBytesSync()));
-      tmp.deleteSync(recursive: true);
-    }
     // 冻结库是协议 3 的 srs.db：经换代迁移（用户升级的同一条路）再开新代库，新代的读命令对同一组向量。
     final TestSrs srs = await openMigratedTestSrs(
       gzip.decode(dbFile.readAsBytesSync()),
       prefix: 'srs_acvec_',
     );
-    t = _queryNow;
     final SrsDbStore s = await SrsDbStore.open(
       core: srs.core,
       profileUid: kAcVecProfile,
       deviceId: 'v',
       engine: const FakeFsrsEngine(),
-      trustedClock: SrsTrustedClock(wallClockMs: () => t, bootClockMs: () => t),
+      trustedClock: SrsTrustedClock(
+        wallClockMs: () => _queryNow,
+        bootClockMs: () => _queryNow,
+      ),
       fallbackRolloverHour: () => 4,
       localOffsetMin: () => 540,
     );
     final SrsAnkiConnectHandler h = _handler(s);
-    final Map<String, Object?> recorded = write
-        ? <String, Object?>{}
-        : (jsonDecode(vectors.readAsStringSync()) as Map)
-              .cast<String, Object?>();
+    final Map<String, Object?> recorded =
+        (jsonDecode(vectors.readAsStringSync()) as Map).cast<String, Object?>();
     // 旧号 → 新号（G9-7：数字 id 是规范 ID 的号，内置实体换了号；旧号经 `anki_members` 仍能反查）。
-    final Map<int, int> renum = write
-        ? <int, int>{}
-        : await _renumber(s, recorded);
+    final Map<int, int> renum = await _renumber(s, recorded);
     final Map<String, Object?> produced = <String, Object?>{};
     Future<void> req(String action, Map<String, Object?> params) async {
       produced['$action ${jsonEncode(params)}'] = await _call(
@@ -399,7 +179,7 @@ void main() {
     }
 
     // 已删笔记的数字 id：库里还留着它的缓存行（deleted_at）。
-    deletedNote =
+    final String? deletedNote =
         (await s.core
                 .customSelect(
                   'SELECT anki_id FROM notes WHERE deleted_at IS NOT NULL',
@@ -408,29 +188,19 @@ void main() {
             .map((SrsRawRow r) => '${r.read<int>('anki_id')}')
             .firstOrNull;
     expect(deletedNote, isNotNull);
-    if (!write) {
-      // 冻结向量里点名的已删笔记（最后一个号）迁移后就是库里那条已删笔记。
-      expect(
-        int.parse(deletedNote!),
-        renum[_recordedNotesInfoIds(recorded).last],
-      );
-    }
+    // 冻结向量里点名的已删笔记（最后一个号）迁移后就是库里那条已删笔记。
+    expect(
+      int.parse(deletedNote!),
+      renum[_recordedNotesInfoIds(recorded).last],
+    );
 
     // 请求里用到的号按冻结向量里记的那批旧号（换成新号）取，不取「新列表的第 n 个」：顺序本身也在比对之列。
-    final List<int> allNotes = write
-        ? ((await _ok(h, 'findNotes', <String, Object?>{'query': 'deck:*'}))!
-                  as List<Object?>)
-              .cast<int>()
-        : <int>[
-            for (final int n in _recordedIds(recorded, 'findNotes')) renum[n]!,
-          ];
-    final List<int> allCards = write
-        ? ((await _ok(h, 'findCards', <String, Object?>{'query': 'deck:*'}))!
-                  as List<Object?>)
-              .cast<int>()
-        : <int>[
-            for (final int n in _recordedIds(recorded, 'findCards')) renum[n]!,
-          ];
+    final List<int> allNotes = <int>[
+      for (final int n in _recordedIds(recorded, 'findNotes')) renum[n]!,
+    ];
+    final List<int> allCards = <int>[
+      for (final int n in _recordedIds(recorded, 'findCards')) renum[n]!,
+    ];
     final List<String> queries = <String>[
       '',
       'deck:*',
@@ -525,7 +295,7 @@ void main() {
     }
     await req('findNotes', <String, Object?>{});
     await req('notesInfo', <String, Object?>{
-      'notes': <Object?>[...allNotes, 42, int.parse(deletedNote!)],
+      'notes': <Object?>[...allNotes, 42, int.parse(deletedNote)],
     });
     await req('notesInfo', <String, Object?>{'query': 'deck:JP'});
     await req('cardsInfo', <String, Object?>{
@@ -637,8 +407,12 @@ void main() {
         await _call(h, 'findNotes', <String, Object?>{'query': 'deck:*'});
 
     if (write) {
+      final Map<int, int> original = <int, int>{
+        for (final MapEntry<int, int> e in renum.entries) e.value: e.key,
+      };
+      expect(original, hasLength(renum.length), reason: '换号必须可逆才能写回原来的号');
       vectors.writeAsStringSync(
-        '${const JsonEncoder.withIndent(' ').convert(produced)}\n',
+        '${const JsonEncoder.withIndent(' ').convert(_renumbered(jsonDecode(jsonEncode(produced)), original))}\n',
       );
       return;
     }

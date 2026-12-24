@@ -24,7 +24,10 @@ Significant Fushi modifications:
 - page and cover images relayed to the host as they arrive (chunked);
 - tachiyomix 1.7 manga extension ABI (from Mihon's Apache-2.0 source-api)
   alongside the extensions-lib 1.4 / tachiyomix 1.6 one, with every field
-  the bridge does not carry kept across its stateless calls.
+  the bridge does not carry kept across its stateless calls;
+- requests to a site verified in the host's browser use that browser's
+  User-Agent, with or without a cf_clearance;
+- the android.graphics members extensions use to rebuild page images.
 
 Corresponding Source for shipped binaries is upstream_src/ plus
 server-build.gradle.patch plus overlay/, all in this directory. The build

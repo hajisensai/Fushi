@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_guard.dart' as guard;
+import 'video_fushi_page_source_corpus.dart' show videoFushiPageFiles;
 
 String _body(String source, String name) {
   final String? body = guard.topLevelFunctionBody(source, name);
@@ -33,6 +34,7 @@ void main() {
   final String episode = File(
     'lib/src/pages/implementations/video_fushi/episode.part.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
+  final DartSource videoAst = DartSource.files(videoFushiPageFiles());
 
   test('video persistence and study collection reject review before writing', () {
     // 本页一切断点写入（本地 / 网页档 / 远端流）都经 _recordProgress 这一个出口，
@@ -81,16 +83,18 @@ void main() {
     'BUG-3490 remote review streams directly; every server report is gated',
     () {
       // 回看远端视频不再要求先下载：起播协商前不得有回看拦截。
-      final int load = video.indexOf('Future<void> _loadRemoteStream(');
+      final String loadBody = videoAst.bodyCode(
+        '_loadRemoteStream',
+        owner: '_VideoFushiPageState',
+      );
       // 取流自 gap-remote-4（3bad0d66de）起与开播位置并行发：先用
       // `.remoteVideoStreamUrls(info.id, ...)` 拿 Future、后 await，锚点跟着改。
-      final int request = video.indexOf('.remoteVideoStreamUrls(info.id', load);
-      expect(load, greaterThan(0));
-      expect(request, greaterThan(load));
-      expect(
-        video.substring(load, request),
-        isNot(contains('card_source_review_local_required')),
+      final int request = loadBody.indexOf('.remoteVideoStreamUrls(info.id');
+      expect(request, greaterThan(0));
+      final int localRequiredAt = loadBody.indexOf(
+        'card_source_review_local_required',
       );
+      expect(localRequiredAt < 0 || localRequiredAt > request, isTrue);
       expect(video, contains('autoPlay: !_sourceReviewActive'));
       // 改服务器进度的四类上报只能经回看闸门发出，页面不得直调 client。
       for (final String direct in <String>[
@@ -121,45 +125,67 @@ void main() {
         ),
       );
       // 「从这里继续观看」补发起播，且每次起播只发一次 Start。
-      final int resume = video.indexOf('void _playAfterSourceReviewIfReady()');
-      final int resumeEnd = video.indexOf('ExitFlushCallback?', resume);
       expect(
-        video.substring(resume, resumeEnd),
+        videoAst.bodyCode(
+          '_playAfterSourceReviewIfReady',
+          owner: '_VideoFushiPageState',
+        ),
         contains('_startRemotePlaybackSession('),
       );
-      final int start = video.indexOf('void _startRemotePlaybackSession(');
-      final int startSend = video.indexOf('_remoteReportGate', start);
-      expect(
-        video.substring(start, startSend),
-        contains('if (playback.lastReportedPlaying != null) return;'),
+      final String startBody = videoAst.bodyCode(
+        '_startRemotePlaybackSession',
+        owner: '_VideoFushiPageState',
       );
+      final int startSend = startBody.indexOf('_remoteReportGate');
+      expect(startSend, greaterThan(0));
+      final int earlyGuard = startBody.indexOf(
+        'if (playback.lastReportedPlaying != null) return;',
+      );
+      expect(earlyGuard >= 0 && earlyGuard < startSend, isTrue);
       // 媒体库在线条目（粘贴链接 / YouTube / 在线视频源剧集）同样直接在线回看：
       // 不再提示先下载，回看中也不进网页播放器（站点播放器会记观看记录）。
-      final int streamBook = video.indexOf('if (isStreamVideoBook(row))');
+      final String initVideoBody = videoAst.bodyCode(
+        '_initVideo',
+        owner: '_VideoFushiPageState',
+      );
+      final int streamBook = initVideoBody.indexOf(
+        'if (isStreamVideoBook(row))',
+      );
       // 网页站分流（原生页网页档）收在 web_source.part.dart 的网页档控制器
       // `_WebVideoPlaybackController.open`，主壳里只剩这一处调用。
-      final int webpagePlayer = video.indexOf(
+      final int webpagePlayer = initVideoBody.indexOf(
         'await web.open(row);',
         streamBook,
       );
       expect(streamBook, greaterThan(0));
       expect(webpagePlayer, greaterThan(streamBook));
-      final String streamBranch = video.substring(streamBook, webpagePlayer);
+      final int branchLocalRequired = initVideoBody.indexOf(
+        'card_source_review_local_required',
+        streamBook,
+      );
       expect(
-        streamBranch,
-        isNot(contains('card_source_review_local_required')),
+        branchLocalRequired < 0 || branchLocalRequired > webpagePlayer,
+        isTrue,
       );
       // 分流判据按条目的本地路径（受管根解析后）判网页站，与格式无关；第 3 批起
       // videoPath 是 StoredPath，判网页站前先换成本机文本。按去空白比，dart format
       // 怎么折行都不影响。
+      final String webGate = guard.compactCode(
+        'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer('
+        'rootRegistry.localPathOrEmpty(row.videoPath),))',
+      );
+      final String compactInit = guard.compactCode(initVideoBody);
+      final int compactStream = compactInit.indexOf(
+        guard.compactCode('if (isStreamVideoBook(row))'),
+      );
+      final int compactWebOpen = compactInit.indexOf(
+        guard.compactCode('await web.open(row);'),
+        compactStream,
+      );
+      final int compactGate = compactInit.indexOf(webGate, compactStream);
       expect(
-        guard.compactCode(streamBranch),
-        contains(
-          guard.compactCode(
-            'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer('
-            'rootRegistry.localPathOrEmpty(row.videoPath),))',
-          ),
-        ),
+        compactGate >= compactStream && compactGate < compactWebOpen,
+        isTrue,
       );
     },
   );
@@ -190,19 +216,21 @@ void main() {
   );
 
   test('video external navigation never pops a covering dialog', () {
-    final int close = video.indexOf(
-      'Future<bool> _closeForExternalNavigation()',
+    final String closeBody = videoAst.bodyCode(
+      '_closeForExternalNavigation',
+      owner: '_VideoFushiPageState',
     );
-    final int modalGuard = video.indexOf('if (route == null ||', close);
-    final int pause = video.indexOf('await controller?.pause();', close);
-    final int pop = video.indexOf('navigator.pop();', close);
-    expect(modalGuard, greaterThan(close));
+    final int modalGuard = closeBody.indexOf('if (route == null ||');
+    final int pause = closeBody.indexOf('await controller?.pause();');
+    final int pop = closeBody.indexOf('navigator.pop();');
+    expect(modalGuard, greaterThan(0));
     expect(modalGuard, lessThan(pause));
-    expect(video.substring(modalGuard, pause), contains('return false;'));
-    expect(
-      video.substring(close, pop),
-      contains('if (!route.isCurrent) return false;'),
+    final int returnFalse = closeBody.indexOf('return false;', modalGuard);
+    expect(returnFalse > modalGuard && returnFalse < pause, isTrue);
+    final int isCurrent = closeBody.indexOf(
+      'if (!route.isCurrent) return false;',
     );
+    expect(isCurrent >= 0 && isCurrent < pop, isTrue);
   });
 
   test('BUG-2502 continue plays once after the controller is ready', () {
@@ -210,27 +238,37 @@ void main() {
       video,
       contains('_reviewContinued = session != null && !session.isReview;'),
     );
-    final int changed = video.indexOf('void _onSourceReviewChanged()');
-    final int resume = video.indexOf('void _playAfterSourceReviewIfReady()');
-    final String notification = video.substring(changed, resume);
+    final String notification = videoAst.bodyCode(
+      '_onSourceReviewChanged',
+      owner: '_VideoFushiPageState',
+    );
     expect(notification, contains('_reviewContinued) return;'));
     expect(notification, contains('_sourceReviewPlayPending = true;'));
     expect(notification, contains('_playAfterSourceReviewIfReady();'));
 
-    final int consumed = video.indexOf(
-      '_sourceReviewPlayPending = false;',
-      resume,
+    final String resumeBody = videoAst.bodyCode(
+      '_playAfterSourceReviewIfReady',
+      owner: '_VideoFushiPageState',
     );
-    final String readyGuard = video.substring(resume, consumed);
-    expect(readyGuard, contains('_sourceReviewActive ||'));
-    expect(readyGuard, contains('!_sourceReviewPlayPending ||'));
-    expect(readyGuard, contains('controller == null'));
-    final int tracker = video.indexOf(
+    final int consumed = resumeBody.indexOf(
+      '_sourceReviewPlayPending = false;',
+    );
+    expect(consumed, greaterThan(0));
+    final int g1 = resumeBody.indexOf('_sourceReviewActive ||');
+    final int g2 = resumeBody.indexOf('!_sourceReviewPlayPending ||');
+    final int g3 = resumeBody.indexOf('controller == null');
+    expect(g1 >= 0 && g1 < consumed, isTrue);
+    expect(g2 >= 0 && g2 < consumed, isTrue);
+    expect(g3 >= 0 && g3 < consumed, isTrue);
+    final int tracker = resumeBody.indexOf(
       '_ensureWatchTracker(controller,',
       consumed,
     );
-    final int play = video.indexOf('unawaited(controller.play());', tracker);
-    final int flush = video.indexOf(
+    final int play = resumeBody.indexOf(
+      'unawaited(controller.play());',
+      tracker,
+    );
+    final int flush = resumeBody.indexOf(
       'unawaited(controller.flushPosition());',
       play,
     );
@@ -336,48 +374,46 @@ void main() {
         contains(') => _reviewDeferredChoiceWrites.save(kind, write);'),
       );
       expect(video, contains('isReview: () => _sourceReviewActive,'));
-      final int changed = video.indexOf('void _onSourceReviewChanged()');
-      final int resume = video.indexOf('void _playAfterSourceReviewIfReady()');
       expect(
-        video.substring(changed, resume),
+        videoAst.bodyCode(
+          '_onSourceReviewChanged',
+          owner: '_VideoFushiPageState',
+        ),
         contains('unawaited(_flushReviewDeferredChoiceWrites());'),
       );
 
       // 写偏好 / 同步 host 的底层调用只能出现在暂存闭包里：每个写点所在方法都
       // 必须经 _saveReviewableChoice（_forgetDeletedSubtitleSelection 是清理，例外）。
-      for (final ({String source, String method, String kind}) site
-          in <({String source, String method, String kind})>[
+      for (final ({String owner, String method, String kind}) site
+          in <({String owner, String method, String kind})>[
             (
-              source: audio,
-              method: 'Future<void> _persistAudioTrackChoice(',
+              owner: '_VideoAudioTrack',
+              method: '_persistAudioTrackChoice',
               kind: 'audioTrack',
             ),
             (
-              source: video,
-              method: 'Future<void> _setDelayMs(',
+              owner: '_VideoFushiPageState',
+              method: '_setDelayMs',
               kind: 'primaryDelay',
             ),
             (
-              source: video,
-              method: 'Future<void> _setSecondaryDelayMs(',
+              owner: '_VideoFushiPageState',
+              method: '_setSecondaryDelayMs',
               kind: 'secondaryDelay',
             ),
             // 字幕选择的唯一写出口（H7 第二步：落点是后端给的 VideoSubtitleStore）。
             (
-              source: video,
-              method: 'Future<void> _savePrimarySubtitle(',
+              owner: '_VideoFushiPageState',
+              method: '_savePrimarySubtitle',
               kind: 'primarySubtitle',
             ),
             (
-              source: video,
-              method: 'Future<void> _saveSecondarySubtitle(',
+              owner: '_VideoFushiPageState',
+              method: '_saveSecondarySubtitle',
               kind: 'secondarySubtitle',
             ),
           ]) {
-        final int at = site.source.indexOf(site.method);
-        expect(at, greaterThan(0), reason: site.method);
-        final int end = site.source.indexOf('\n  }\n', at);
-        final String body = site.source.substring(at, end);
+        final String body = videoAst.bodyCode(site.method, owner: site.owner);
         expect(body, contains('_saveReviewableChoice('), reason: site.method);
         expect(
           body,
@@ -387,29 +423,15 @@ void main() {
       }
       // 各字幕例程只经上面两个出口写选择（_remember* 是它们的不等版）。
       for (final (String method, String exit) in <(String, String)>[
-        ('Future<bool> _selectSubtitleSource(', '_savePrimarySubtitle('),
-        ('Future<void> _selectSubtitleOff(', '_savePrimarySubtitle('),
-        ('Future<bool> _applyRemoteSubtitle(', '_rememberPrimarySubtitle('),
-        ('Future<void> _clearRemoteSubtitle(', '_rememberPrimarySubtitle('),
-        (
-          'Future<bool> _selectSecondarySubtitleSource(',
-          '_saveSecondarySubtitle(',
-        ),
-        (
-          'Future<void> _selectSecondarySubtitleOff(',
-          '_saveSecondarySubtitle(',
-        ),
-        (
-          'Future<void> _clearRemoteSecondarySubtitle(',
-          '_rememberSecondarySubtitle(',
-        ),
+        ('_selectSubtitleSource', '_savePrimarySubtitle('),
+        ('_selectSubtitleOff', '_savePrimarySubtitle('),
+        ('_applyRemoteSubtitle', '_rememberPrimarySubtitle('),
+        ('_clearRemoteSubtitle', '_rememberPrimarySubtitle('),
+        ('_selectSecondarySubtitleSource', '_saveSecondarySubtitle('),
+        ('_selectSecondarySubtitleOff', '_saveSecondarySubtitle('),
+        ('_clearRemoteSecondarySubtitle', '_rememberSecondarySubtitle('),
       ]) {
-        final int at = subtitle.indexOf(method);
-        expect(at, greaterThan(0), reason: method);
-        final String body = subtitle.substring(
-          at,
-          subtitle.indexOf('\n  }\n', at),
-        );
+        final String body = videoAst.bodyCode(method, owner: '_VideoSubtitle');
         expect(body, contains(exit), reason: method);
       }
       // 绕过暂存出口直写存取策略的只剩清理（删档后清回无偏好，见下一条用例）。
@@ -444,13 +466,10 @@ void main() {
   );
 
   test('BUG-3490 deleted-subtitle cleanup still runs during review', () {
-    final String subtitle = File(
-      'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int at = subtitle.indexOf(
-      'Future<void> _forgetDeletedSubtitleSelection(',
+    final String body = videoAst.bodyCode(
+      '_forgetDeletedSubtitleSelection',
+      owner: '_VideoSubtitle',
     );
-    final String body = subtitle.substring(at, subtitle.indexOf('\n  }\n', at));
     // 清理不经暂存出口、直接落库，并作废回看中暂存的同种选择。
     expect(body, isNot(contains('_saveReviewableChoice(')));
     expect(body, isNot(contains('_sourceReviewActive')));

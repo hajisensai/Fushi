@@ -32,7 +32,7 @@ import 'package:fushi_engine/media/video/media_server/media_server_client_identi
 import 'package:fushi_engine/media/video/media_server/media_server_resumable_download.dart';
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
+import 'package:fushi_engine/utils/net/url_input_normalizer.dart' as url_norm;
 
 /// PMS 客户端身份（`X-Plex-*` 头）。[clientIdentifier] 每安装稳定、持久化——plex.tv
 /// 的「已授权设备」列表与服务器仪表盘都按它归并本客户端。
@@ -426,23 +426,8 @@ class PlexApi {
 
   /// 归一化用户输入的服务器地址：折全角、补 scheme（缺省 http）、去尾斜杠。
   /// 与 JellyfinApi.normalizeServerUrl 同口径（PMS 缺省端口 32400 也常是局域网 IP）。
-  static String normalizeServerUrl(String raw) {
-    String url = normalizeUrlInput(raw);
-    if (url.isEmpty) return url;
-    final RegExpMatch? scheme = RegExp(
-      r'^(https?)://',
-      caseSensitive: false,
-    ).firstMatch(url);
-    if (scheme == null) {
-      url = 'http://$url';
-    } else if (scheme.group(1) != scheme.group(1)!.toLowerCase()) {
-      url = '${scheme.group(1)!.toLowerCase()}://${url.substring(scheme.end)}';
-    }
-    while (url.endsWith('/')) {
-      url = url.substring(0, url.length - 1);
-    }
-    return url;
-  }
+  static String normalizeServerUrl(String raw) =>
+      url_norm.normalizeServerUrl(raw);
 
   /// 不带凭据的请求头（Accept + `X-Plex-*` 客户端身份头）：[identity] 用它。
   Map<String, String> get anonymousHeaders => <String, String>{

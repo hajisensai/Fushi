@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 import 'package:flutter/widgets.dart';
 
+import 'package:fushi/src/reader/lyrics_cue_selection.dart';
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_source_locator.dart';
@@ -52,6 +53,7 @@ class ReaderSelectionController {
   ({int offset, int length})? _sentenceRange;
   ({int offset, int length, String text})? _matchableSelectionRange;
   ({int offset, int length})? _matchableSentenceRange;
+  LyricsCueSelection? _lyricsSelection;
   int? _sentenceOffset;
   String _rubySentence = '';
   List<FushiRubySpan> _sentenceRuby = const <FushiRubySpan>[];
@@ -73,6 +75,9 @@ class ReaderSelectionController {
   /// 学习单位范围不能与字幕坐标比较，二者分开存。
   ({int offset, int length, String text})? get matchableSelectionRange =>
       _matchableSelectionRange;
+
+  /// 歌词页拖选盖住的 cue；正文选区与歌词点词为 null。非 null 时片段导出只认它。
+  LyricsCueSelection? get lyricsSelection => _lyricsSelection;
 
   /// 音频匹配坐标的句范围。
   ({int offset, int length})? get matchableSentenceRange =>
@@ -115,6 +120,7 @@ class ReaderSelectionController {
     _sentenceRange = null;
     _matchableSelectionRange = null;
     _matchableSentenceRange = null;
+    _lyricsSelection = null;
     _sentenceOffset = null;
     _rubySentence = '';
     _sentenceRuby = const <FushiRubySpan>[];
@@ -128,7 +134,9 @@ class ReaderSelectionController {
   void adoptSelectionData(
     ReaderSelectionData data, {
     required int sectionIndex,
+    LyricsCueSelection? lyricsSelection,
   }) {
+    _lyricsSelection = lyricsSelection;
     _sentenceOffset = data.sentenceOffset;
     _rubySentence = data.sentence;
     _sentenceRuby = data.sentenceRubySpans;
@@ -157,6 +165,7 @@ class ReaderSelectionController {
   /// 不带学习单位坐标，要等 cue 上下文解出 fragment 再经 [adoptLyricsFragment] 补上）。
   /// 歌词点词不带插图：上一次正文原生选区抽出的图不属于这次查词。
   void adoptLyricsTap(ReaderSelectionData data) {
+    _lyricsSelection = null;
     _sentenceOffset = data.sentenceOffset;
     _rubySentence = data.sentence;
     _sentenceRuby = data.sentenceRubySpans;

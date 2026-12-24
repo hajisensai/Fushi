@@ -27,11 +27,10 @@ void main() {
     bool Function()? canSyncPlainText,
     bool fineTune = true,
     bool Function()? canSetCueStart,
-    bool setEnd = false,
-    bool Function()? canSetCueEnd,
+    VideoSubtitleStudioTask? task,
   }) async {
     tester.view
-      ..physicalSize = const Size(900, 1600)
+      ..physicalSize = const Size(1200, 1000)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final ValueNotifier<int> pos = ValueNotifier<int>(4200);
@@ -50,6 +49,7 @@ void main() {
                 key: const ValueKey<String>('open'),
                 onPressed: () => openVideoSubtitleStudioPage(
                   context: context,
+                  initialTask: task,
                   reference: VideoSubtitleStudioReference(
                     listenable: pos,
                     primaryCues: () => lines,
@@ -69,11 +69,6 @@ void main() {
                               calls.add('start ${c.sentenceIndex} $ms')
                         : null,
                     canSetCueStart: canSetCueStart,
-                    setCueEnd: setEnd
-                        ? (AudioCue c) async =>
-                              calls.add('end ${c.sentenceIndex}')
-                        : null,
-                    canSetCueEnd: canSetCueEnd,
                   ),
                 ),
                 child: const Text('open'),
@@ -92,9 +87,13 @@ void main() {
     'music toolset offers the common editor, generation and plain-text sync',
     (WidgetTester tester) async {
       final List<String> calls = await pump(tester, syncPlainText: () async {});
-      expect(byKey('video-subtitle-studio-edit-export'), findsOneWidget);
-      expect(byKey('video-subtitle-studio-generate'), findsOneWidget);
       expect(byKey('video-subtitle-studio-sync-plain'), findsOneWidget);
+      await tester.tap(find.text(t.video_subtitle_studio_task_source));
+      await tester.pumpAndSettle();
+      expect(byKey('video-subtitle-studio-generate'), findsOneWidget);
+      await tester.tap(find.text(t.video_subtitle_studio_task_text));
+      await tester.pumpAndSettle();
+      expect(byKey('video-subtitle-studio-edit-export'), findsOneWidget);
       expect(byKey('video-subtitle-studio-split'), findsNothing);
       expect(byKey('video-subtitle-studio-retime'), findsNothing);
       expect(byKey('video-subtitle-studio-align'), findsNothing);
@@ -105,7 +104,7 @@ void main() {
   testWidgets('music opens a frozen export draft in the shared editor', (
     WidgetTester tester,
   ) async {
-    await pump(tester);
+    await pump(tester, task: VideoSubtitleStudioTask.text);
     await tester.tap(byKey('video-subtitle-studio-edit-export'));
     await tester.pumpAndSettle();
     expect(find.byType(SubtitleExportEditor), findsOneWidget);
@@ -190,44 +189,25 @@ void main() {
     WidgetTester tester,
   ) async {
     final List<String> calls = await pump(tester);
-    await tester.tap(byKey('video-subtitle-studio-set-start-4000'));
+    await tester.tap(byKey('video-subtitle-studio-set-start'));
     await tester.pumpAndSettle();
     expect(calls, <String>['start 1 4200']);
-  });
-
-  // 反馈 N1s4veFrjT：逐句表格把这一句的终点设到播放头。
-  testWidgets('per-line set-end button hands the line to setCueEnd', (
-    WidgetTester tester,
-  ) async {
-    final List<String> calls = await pump(tester, setEnd: true);
-    await tester.tap(byKey('video-subtitle-studio-set-end-1000'));
-    await tester.pumpAndSettle();
-    expect(calls, <String>['end 0']);
-  });
-
-  testWidgets('no set-end button unless the track can change line ends', (
-    WidgetTester tester,
-  ) async {
-    await pump(tester);
-    expect(byKey('video-subtitle-studio-set-end-1000'), findsNothing);
-    await pump(tester, setEnd: true, canSetCueEnd: () => false);
-    expect(byKey('video-subtitle-studio-set-end-1000'), findsNothing);
   });
 
   testWidgets('no per-line button when the track cannot be fine-tuned', (
     WidgetTester tester,
   ) async {
     await pump(tester, fineTune: false);
-    expect(byKey('video-subtitle-studio-set-start-4000'), findsNothing);
+    expect(byKey('video-subtitle-studio-set-start'), findsNothing);
     await pump(tester, canSetCueStart: () => false);
-    expect(byKey('video-subtitle-studio-set-start-4000'), findsNothing);
+    expect(byKey('video-subtitle-studio-set-start'), findsNothing);
   });
 
   testWidgets('the video toolset keeps its tools and has no per-line button', (
     WidgetTester tester,
   ) async {
     tester.view
-      ..physicalSize = const Size(900, 1600)
+      ..physicalSize = const Size(1200, 1000)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final ValueNotifier<int> pos = ValueNotifier<int>(0);
@@ -257,8 +237,8 @@ void main() {
     );
     await tester.tap(byKey('open'));
     await tester.pumpAndSettle();
-    expect(byKey('video-subtitle-studio-split'), findsOneWidget);
+    expect(byKey('video-subtitle-studio-retime'), findsOneWidget);
     expect(byKey('video-subtitle-studio-sync-plain'), findsNothing);
-    expect(byKey('video-subtitle-studio-set-start-0'), findsNothing);
+    expect(byKey('video-subtitle-studio-set-start'), findsNothing);
   });
 }

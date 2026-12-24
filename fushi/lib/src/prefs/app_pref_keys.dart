@@ -155,6 +155,15 @@ const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
   kind: PrefKind.setting,
 );
 
+/// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段（不到「返回原位置的跳转
+/// 距离」）先按 1× 播，听回跳走之前的位置后恢复倍速。随 Profile、可同步。
+const PrefKey<bool> kAudiobookRelistenNormalSpeedPref = PrefKey<bool>(
+  'audiobook_relisten_normal_speed',
+  defaultValue: true,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 统一更新提醒（v101）每个域一个「要不要提醒」开关，键名冻结在
 /// [UpdateFeedKind.enabledPrefKey]。按 [UpdateFeedKind.values] 穷举派生：新增一个域
 /// 自动带上类型化登记，不再往 `kKnownPreferenceKeys` 手加名字（PR #4716 给小说插件域
@@ -316,6 +325,23 @@ enum LibraryLanding {
   final PrefKey<String> key;
 }
 
+/// 有声书歌词模式的全屏歌词动画用哪个样式（[LyricVisualizerMode.prefValue]），与音乐分开记：
+/// 念台词默认用群唱（聊天气泡）。字号 / 强度 / 背景 / 各样式参数与音乐共用一份。
+const PrefKey<String> kAudiobookVisualizerModePref = PrefKey<String>(
+  'audiobook_visualizer_mode',
+  defaultValue: 'cappella',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 有声书全屏歌词动画：每本书随机换一个样式。
+const PrefKey<bool> kAudiobookVisualizerRandomPref = PrefKey<bool>(
+  'audiobook_visualizer_random',
+  defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
@@ -327,6 +353,8 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
   kPdfLockHorizontalScrollPref,
+  kAudiobookVisualizerModePref,
+  kAudiobookVisualizerRandomPref,
   kMiningUntimedAudioModePref,
   kMiningUntimedAudioWindowMsPref,
   kMusicLyricsFontScalePref,
@@ -338,6 +366,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicDeviceLibraryHiddenPref,
   kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
+  kAudiobookRelistenNormalSpeedPref,
   kPopupHeaderButtonsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」

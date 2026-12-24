@@ -546,6 +546,11 @@ void main() {
       String,
       (StorageCategoryId, StorageEntryDeletability)
     >{
+      // 数据根搬移的账本：断电后靠它恢复，不给删。
+      'data_root_move.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'camera': (StorageCategoryId.cache, StorageEntryDeletability.no),
       'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.confirm),
       'crop': (StorageCategoryId.cache, StorageEntryDeletability.confirm),

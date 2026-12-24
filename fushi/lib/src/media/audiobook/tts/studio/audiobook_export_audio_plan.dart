@@ -18,6 +18,8 @@
 /// 再走与拷贝完全相同的封装路径（章节 / 封面 / 元数据 / 字幕不分叉）。
 library;
 
+import 'package:collection/collection.dart' show ListEquality;
+
 /// 一个音频文件第一条音频流的参数（来自 `ffmpeg -i` 的 `Stream … Audio:` 行）。
 class AudiobookAudioStreamParams {
   const AudiobookAudioStreamParams({
@@ -172,21 +174,13 @@ class AudiobookReencodeCause {
   bool operator ==(Object other) =>
       other is AudiobookReencodeCause &&
       other.reason == reason &&
-      _listEquals(other.values, values);
+      const ListEquality<String>().equals(other.values, values);
 
   @override
   int get hashCode => Object.hash(reason, Object.hashAll(values));
 
   @override
   String toString() => '${reason.name}(${values.join(', ')})';
-}
-
-bool _listEquals(List<String> a, List<String> b) {
-  if (a.length != b.length) return false;
-  for (int i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }
 
 /// AAC 编码器支持、且有声书播放器普遍认的采样率（升序）。高于 48 kHz 的源降到

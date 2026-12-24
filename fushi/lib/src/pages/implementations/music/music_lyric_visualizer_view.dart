@@ -78,6 +78,11 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.lyricsResolved = true,
     this.onOpenSettings,
     this.interactive = true,
+    this.leadAgents,
+    this.illustrations = const <LyricVisualizerIllustration>[],
+    this.lockedIllustrations = const <int>{},
+    this.agentImages = const <int, ImageProvider>{},
+    this.onOpenIllustration,
   });
 
   final LyricVisualizerMode mode;
@@ -133,6 +138,17 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// false = 只画画面（设置页实时预览的动画小窗）：不抢焦点、不接键盘 / 指针、没有悬停条。
   final bool interactive;
+
+  /// 有声书：谁是「我」（见 [LyricVisualizerContext.leadAgents]）；歌曲为 null。
+  final Set<int>? leadAgents;
+
+  /// 有声书的书中插画（见 [LyricVisualizerContext.illustrations] 及其后两项）；歌曲没有。
+  final List<LyricVisualizerIllustration> illustrations;
+  final Set<int> lockedIllustrations;
+
+  /// 有声书说话人的头像（见 [LyricVisualizerContext.agentImages]）；歌曲没有。
+  final Map<int, ImageProvider> agentImages;
+  final ValueChanged<int>? onOpenIllustration;
 
   @override
   State<MusicLyricVisualizerView> createState() =>
@@ -353,6 +369,11 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         theme: visualTheme,
         audio: widget.audio,
         subtitle: widget.subtitle,
+        leadAgents: widget.leadAgents,
+        illustrations: widget.illustrations,
+        lockedIllustrations: widget.lockedIllustrations,
+        agentImages: widget.agentImages,
+        onOpenIllustration: widget.onOpenIllustration,
       );
       final LyricVisualizerContext c = fresh == _lastContext
           ? _lastContext!

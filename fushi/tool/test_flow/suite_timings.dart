@@ -53,15 +53,97 @@ Map<String, int> readSuiteTimings(File file) {
   };
 }
 
-/// Writes [timings] sorted by path, one suite per line (diff-friendly).
-void writeSuiteTimings(File file, Map<String, int> timings) {
+/// The key of the tests the hosted shards skip, beside `suites`.
+const String _kHostedSkipsKey = 'skipped';
+
+/// The tests GitHub's own shards skipped when they last ran each suite, by
+/// suite path: what a unit run elsewhere may skip too (cloud_credit.dart).
+/// Null when [file] does not say, as before a full run on develop wrote it.
+Map<String, Set<String>>? readHostedSkips(File file) {
+  if (!file.existsSync()) return null;
+  final Object? decoded = jsonDecode(file.readAsStringSync());
+  final Object? skipped = decoded is Map ? decoded[_kHostedSkipsKey] : null;
+  if (skipped is! Map<String, Object?>) return null;
+  return <String, Set<String>>{
+    for (final MapEntry<String, Object?> e in skipped.entries)
+      if (e.value case final List<Object?> names)
+        e.key: <String>{for (final Object? n in names) '$n'},
+  };
+}
+
+/// The skipped tests of every suite that ran in one `flutter test --reporter
+/// json` event stream (empty: it skipped none), read like
+/// [suiteDurationsFromEvents].
+Map<String, Set<String>> suiteSkipsFromEvents(
+  Iterable<Map<String, Object?>> events,
+  Set<String> knownSuites,
+) {
+  final Map<int, String?> suites = <int, String?>{};
+  final Map<int, ({String? suite, String name})> tests =
+      <int, ({String? suite, String name})>{};
+  final Map<String, Set<String>> skips = <String, Set<String>>{};
+  for (final Map<String, Object?> event in events) {
+    switch (event) {
+      case {'type': 'start'}:
+        suites.clear();
+        tests.clear();
+      case {
+        'type': 'suite',
+        'suite': {'id': final int id, 'path': final String path},
+      }:
+        suites[id] = matchKnownSuite(path, knownSuites);
+      case {
+        'type': 'testStart',
+        'test': {
+          'id': final int id,
+          'suiteID': final int suite,
+          'name': final String name,
+        },
+      }:
+        tests[id] = (suite: suites[suite], name: name);
+      case {'type': 'testDone', 'testID': final int id}:
+        final ({String? suite, String name})? t = tests[id];
+        final String? suite = t?.suite;
+        if (suite == null) continue;
+        final Set<String> of = skips.putIfAbsent(suite, () => <String>{});
+        if (event['skipped'] == true && event['hidden'] != true) {
+          of.add(t!.name);
+        }
+    }
+  }
+  return skips;
+}
+
+/// Writes [timings] sorted by path, one suite per line (diff-friendly);
+/// [hostedSkips] ([readHostedSkips]) likewise, the suites that skip something.
+void writeSuiteTimings(
+  File file,
+  Map<String, int> timings, {
+  Map<String, Set<String>>? hostedSkips,
+}) {
   final List<String> paths = timings.keys.toList()..sort();
   final StringBuffer out = StringBuffer('{\n  "suites": {\n');
   for (int i = 0; i < paths.length; i++) {
     final String comma = i == paths.length - 1 ? '' : ',';
     out.writeln('    ${jsonEncode(paths[i])}: ${timings[paths[i]]}$comma');
   }
-  out.write('  }\n}\n');
+  if (hostedSkips == null) {
+    out.write('  }\n}\n');
+  } else {
+    final List<String> skipping = <String>[
+      for (final MapEntry<String, Set<String>> e in hostedSkips.entries)
+        if (e.value.isNotEmpty) e.key,
+    ]..sort();
+    out.write('  },\n  "$_kHostedSkipsKey": {');
+    for (int i = 0; i < skipping.length; i++) {
+      final List<String> names = hostedSkips[skipping[i]]!.toList()..sort();
+      out.write(
+        '${i == 0 ? '' : ','}\n    ${jsonEncode(skipping[i])}: '
+        '${jsonEncode(names)}',
+      );
+    }
+    out.write('\n  }\n}\n');
+  }
   file.writeAsStringSync(out.toString());
 }
 

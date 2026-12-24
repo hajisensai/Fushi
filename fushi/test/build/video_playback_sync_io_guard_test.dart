@@ -92,7 +92,7 @@ const Map<String, String> _boundedProbeCallers = <String, String>{
 };
 
 final RegExp _boundedProbeCall = RegExp(
-  r'(?<![\w$])(probeMediaPath|probeMediaDirectory|probeVideoMember|probeLocalMediaFile)\s*\(',
+  r'(?<![\w$])(probeMediaPath|probeMediaDirectory|probeMediaListing|probeVideoMember|probeLocalMediaFile)\s*\(',
 );
 
 /// 第 3 层判据：[source]（注释与字符串已遮罩）里对有界三态探测的调用。

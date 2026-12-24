@@ -1,0 +1,40 @@
+# Lines of android-graphics-abi-refs.txt that AndroidCompat does not implement, and why. A line
+# that starts working has to be removed here (AndroidGraphicsAbiTest).
+
+# Text pages: drawing translated or author's text onto a page. AndroidCompat has only part of
+# Android's text drawing (Paint.measureText is a stub as well).
+M Landroid/graphics/Canvas;->drawRoundRect(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V
+M Landroid/graphics/Paint;->hasGlyph(Ljava/lang/String;)Z
+M Landroid/graphics/Paint;->setLetterSpacing(F)V
+M Landroid/graphics/Paint;->setStrokeJoin(Landroid/graphics/Paint$Join;)V
+M Landroid/graphics/Paint;->setStrokeMiter(F)V
+M Landroid/graphics/Paint;->setTextAlign(Landroid/graphics/Paint$Align;)V
+M Landroid/graphics/Paint;->setTextScaleX(F)V
+M Landroid/graphics/Typeface;->create(Landroid/graphics/Typeface;I)Landroid/graphics/Typeface;
+
+# PDF chapters: the sidecar has no PDF renderer.
+M Landroid/graphics/pdf/PdfRenderer$Page;->getHeight()I
+M Landroid/graphics/pdf/PdfRenderer$Page;->getWidth()I
+M Landroid/graphics/pdf/PdfRenderer$Page;->render(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/Matrix;I)V
+M Landroid/graphics/pdf/PdfRenderer;-><init>(Landroid/os/ParcelFileDescriptor;)V
+M Landroid/graphics/pdf/PdfRenderer;->getPageCount()I
+M Landroid/graphics/pdf/PdfRenderer;->openPage(I)Landroid/graphics/pdf/PdfRenderer$Page;
+
+# Callers that cannot run on the desktop anyway: they first need Android's native image decoder
+# (tachiyomi.decoder) or a WebView screen capture.
+M Landroid/graphics/Bitmap;->copyPixelsFromBuffer(Ljava/nio/Buffer;)V
+
+# Android windows: the extension's own dialogs (icons drawn with Path) and hidden WebViews.
+M Landroid/graphics/Canvas;->drawCircle(FFFLandroid/graphics/Paint;)V
+M Landroid/graphics/Canvas;->drawLine(FFFFLandroid/graphics/Paint;)V
+M Landroid/graphics/Canvas;->drawPath(Landroid/graphics/Path;Landroid/graphics/Paint;)V
+M Landroid/graphics/Paint;->setStrokeCap(Landroid/graphics/Paint$Cap;)V
+M Landroid/graphics/Path;-><init>()V
+M Landroid/graphics/Path;->close()V
+M Landroid/graphics/Path;->moveTo(FF)V
+M Landroid/graphics/Path;->quadTo(FFFF)V
+M Landroid/graphics/Point;-><init>(II)V
+M Landroid/graphics/drawable/ColorDrawable;-><init>(I)V
+M Landroid/graphics/drawable/Drawable;-><init>()V
+M Landroid/graphics/drawable/Drawable;->getBounds()Landroid/graphics/Rect;
+M Landroid/graphics/drawable/Drawable;->invalidateSelf()V

@@ -204,7 +204,7 @@ final class ReaderAudiobookBinding {
     AudiobookPlayerController ctrl,
     AudioCue cue,
   ) async {
-    await ctrl.skipToCue(cue);
+    await ctrl.skipToCue(cue, automatic: true);
     // await 期间用户可能退出有声书（控制器被换掉 / dispose）。
     if (_disposed || !identical(_controller, ctrl)) return;
     await ctrl.play();

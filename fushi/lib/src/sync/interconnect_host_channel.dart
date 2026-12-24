@@ -1514,6 +1514,70 @@ final class InterconnectCapabilityUnavailable<T>
   final int? statusCode;
 }
 
+/// 一组功能 client 复用的通道池：按 [InterconnectHostRef.key] 缓存到每台已配对 host 的
+/// [InterconnectHostChannel]，关闭后拒绝新建并统一关掉在途通道。
+final class InterconnectHostChannelPool {
+  InterconnectHostChannelPool({
+    required SyncRepository repo,
+    http.Client? borrowedPlainClient,
+    http.Client Function(String expectedFingerprint)? pinnedClientFactory,
+  }) : _repo = repo,
+       _borrowedPlain = borrowedPlainClient,
+       _pinnedClientFactory = pinnedClientFactory;
+
+  final SyncRepository _repo;
+  final http.Client? _borrowedPlain;
+  final http.Client Function(String expectedFingerprint)? _pinnedClientFactory;
+  final Map<String, InterconnectHostChannel> _channels =
+      <String, InterconnectHostChannel>{};
+  bool _closed = false;
+
+  /// 取（或按需创建）[host] 对应的通道；池已关闭时抛 [InterconnectChannelFailure.cancelled]。
+  InterconnectHostChannel channelFor(InterconnectHostRef host) {
+    if (_closed) {
+      throw const InterconnectChannelException(
+        InterconnectChannelFailure.cancelled,
+      );
+    }
+    return _channels.putIfAbsent(
+      host.key,
+      () => InterconnectHostChannel(
+        repo: _repo,
+        host: host,
+        plainClientFactory: interconnectTestPlainClientFactory(_borrowedPlain),
+        pinnedClientFactory: _pinnedClientFactory,
+      ),
+    );
+  }
+
+  /// 关掉全部已建通道；幂等。
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    for (final InterconnectHostChannel c in _channels.values) {
+      c.close();
+    }
+    _channels.clear();
+  }
+}
+
+/// 汇总 [host] 在 [book] 所有同组候选行上的首个非空证书指纹与设备名。
+({String? fingerprintSha256, String? deviceName}) interconnectHostGroupMeta(
+  HostIdentityBook<FushiClientUrl> book,
+  InterconnectHostRef host,
+) {
+  String? pin;
+  String? name;
+  for (final FushiClientUrl u in book.rows) {
+    if (!host.matches(u, book)) continue;
+    final String? fp = u.fingerprintSha256;
+    if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
+    final String? device = u.deviceName;
+    if (name == null && device != null && device.isNotEmpty) name = device;
+  }
+  return (fingerprintSha256: pin, deviceName: name);
+}
+
 /// `GET /api/capabilities`（经 [InterconnectHostChannel.capabilities] 的条件请求重验，
 /// 拿到的总是 host 此刻的能力表）；[parse] 返回 null = host 没宣告该能力 → unsupported。
 /// 通道已关闭（cancelled）原样重抛。

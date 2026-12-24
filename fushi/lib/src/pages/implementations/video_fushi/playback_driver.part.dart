@@ -85,6 +85,9 @@ abstract class _VideoPlaybackDriver {
   /// 右键菜单里要 libmpv 帧 / 本地媒体的条目（音轨、截图、片段导出）给不给。
   bool get offersPlayerContextItems;
 
+  /// 字幕工作台给不给「在线搜索字幕」「导入字幕文件」。
+  bool get offersSubtitleFiles;
+
   // ── 输入 ──
 
   /// 拖动进度条时边拖边 seek（网页档每次 seek 都是一次站点导航，只在松手时 seek）。
@@ -541,6 +544,9 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
 
   @override
   bool get offersPlayerContextItems => true;
+
+  @override
+  bool get offersSubtitleFiles => true;
 
   @override
   bool get seeksWhileDragging => true;

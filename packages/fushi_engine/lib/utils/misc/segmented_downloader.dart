@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/utils/misc/download_plan.dart';
 import 'package:fushi_engine/utils/misc/source_speed_ledger.dart';
 import 'package:fushi_compute/fushi_compute.dart';
@@ -435,34 +434,30 @@ class SegmentedDownloader {
 
   Future<void> _runWorkers(List<DownloadPart> pending) async {
     final Queue<DownloadPart> queue = Queue<DownloadPart>.of(pending);
-    Object? failure;
-    StackTrace? failureStack;
+    bool failed = false;
 
     Future<void> worker() async {
       while (queue.isNotEmpty) {
-        if (failure != null) return;
+        if (failed) return;
         _throwIfCancelled();
         final DownloadPart part = queue.removeFirst();
         try {
           await _fetchPart(part);
-        } catch (e, st) {
-          // 先到的错误胜出；其余 worker 看到 failure 后收工（快速失败：一片彻底
-          // 拿不到，整包就不可能完成，没必要让别的片继续烧流量）。
-          failure ??= e;
-          failureStack ??= st;
+        } catch (_) {
+          // 其余 worker 看到 failed 后收工（快速失败：一片彻底拿不到，整包就不可能
+          // 完成，没必要让别的片继续烧流量）。
+          failed = true;
           queue.clear();
-          return;
+          rethrow;
         }
       }
     }
 
     final int workerCount = math.min(concurrency, pending.length);
+    // 不 eagerError：等全部 worker 停下（之后要关文件）才以先到的那个错误结束。
     await Future.wait<void>(
       List<Future<void>>.generate(workerCount, (_) => worker()),
     );
-    if (failure != null) {
-      Error.throwWithStackTrace(failure!, failureStack!);
-    }
   }
 
   /// 各来源的实测吞吐账本，也是选源的唯一依据（见 [SourceSpeedLedger]）。
@@ -527,7 +522,7 @@ class SegmentedDownloader {
         rethrow;
       } on SegmentedDownloadResourceChangedException {
         rethrow;
-      } catch (e, st) {
+      } on Exception catch (e, st) {
         lastError = e;
         lastStack = st;
         // 账本是**跨片**的：这家挂了，别的片也别再撞上去。上层的 backoff 只管本片。
@@ -641,88 +636,89 @@ class SegmentedDownloader {
     required int alreadyDone,
   }) async {
     final String? expected = part.sha256;
-    ByteConversionSink? hasher;
-    _DigestSink? digestSink;
-    if (expected != null) {
-      digestSink = _DigestSink();
-      hasher = sha256.startChunkedConversion(digestSink);
-      if (alreadyDone > 0) {
-        await _seedHasher(hasher, part, alreadyDone);
-      }
-    }
-
-    int written = alreadyDone;
-    int sinceFlush = 0;
-
-    Stream<List<int>> body = response.stream;
-    if (bodyTimeout != null) body = body.timeout(bodyTimeout!);
-
-    // 断流 / 超时也把已写的前缀记成已收：这些字节出自校验过起点的 206，是有效数据。
-    // 不记的话 [_receivedTotal] 已经加过它们，重试从头再写一遍就会重复计数（进度
-    // 超过 100%），还白白重下已到手的部分。
+    FfcSha256Hasher? hasher;
     try {
-      await for (final List<int> chunk in body) {
-        if (isCancelled?.call() ?? false) {
-          await _flushAndPersist(part.index, written);
-          throw const SegmentedDownloadCancelledException();
+      if (expected != null) {
+        hasher = FfcSha256Hasher.create();
+        if (alreadyDone > 0) {
+          await _seedHasher(hasher, part, alreadyDone);
         }
-        if (chunk.isEmpty) continue;
-        // 服务器多给了就只取够（忽略 Range 的 200 会一路送到文件末尾）。
-        final int take = math.min(chunk.length, part.length - written);
-        if (take <= 0) break;
+      }
 
-        final int writeAt = part.offset + written;
-        await _ioLock.run(() async {
-          await _raf.setPosition(writeAt);
-          await _raf.writeFrom(chunk, 0, take);
-        });
-        hasher?.addSlice(chunk, 0, take, false);
+      int written = alreadyDone;
+      int sinceFlush = 0;
 
-        written += take;
-        sinceFlush += take;
-        _receivedTotal += take;
-        onProgress?.call(_receivedTotal, plan.totalBytes);
+      Stream<List<int>> body = response.stream;
+      if (bodyTimeout != null) body = body.timeout(bodyTimeout!);
 
-        if (sinceFlush >= flushInterval) {
-          await _flushAndPersist(part.index, written);
-          sinceFlush = 0;
+      // 断流 / 超时也把已写的前缀记成已收：这些字节出自校验过起点的 206，是有效数据。
+      // 不记的话 [_receivedTotal] 已经加过它们，重试从头再写一遍就会重复计数（进度
+      // 超过 100%），还白白重下已到手的部分。
+      try {
+        await for (final List<int> chunk in body) {
+          if (isCancelled?.call() ?? false) {
+            await _flushAndPersist(part.index, written);
+            throw const SegmentedDownloadCancelledException();
+          }
+          if (chunk.isEmpty) continue;
+          // 服务器多给了就只取够（忽略 Range 的 200 会一路送到文件末尾）。
+          final int take = math.min(chunk.length, part.length - written);
+          if (take <= 0) break;
+
+          final int writeAt = part.offset + written;
+          await _ioLock.run(() async {
+            await _raf.setPosition(writeAt);
+            await _raf.writeFrom(chunk, 0, take);
+          });
+          hasher?.addSlice(chunk, 0, take);
+
+          written += take;
+          sinceFlush += take;
+          _receivedTotal += take;
+          onProgress?.call(_receivedTotal, plan.totalBytes);
+
+          if (sinceFlush >= flushInterval) {
+            await _flushAndPersist(part.index, written);
+            sinceFlush = 0;
+          }
+          if (written >= part.length) break; // 取够就断连，不读整包
         }
-        if (written >= part.length) break; // 取够就断连，不读整包
+      } on SegmentedDownloadCancelledException {
+        rethrow;
+      } catch (_) {
+        await _flushAndPersist(part.index, written);
+        rethrow;
       }
-    } on SegmentedDownloadCancelledException {
-      rethrow;
-    } catch (_) {
-      await _flushAndPersist(part.index, written);
-      rethrow;
-    }
 
-    if (written < part.length) {
-      await _flushAndPersist(part.index, written);
-      throw HttpException('片 #${part.index} 提前结束：$written / ${part.length}');
-    }
-
-    if (expected != null) {
-      hasher!.close();
-      final String actual = digestSink!.value.toString();
-      if (actual != expected) {
-        // 坏片不留：已收清零，下次重下这一片（整包其余片不受影响）。
-        await _ioLock.run(() async {
-          _receivedTotal -= _store.receivedOf(part.index);
-          _store.setReceived(part.index, 0);
-        });
-        await _store.persist(progressFile, plan, _validators);
-        throw ResumableDownloadIntegrityException(
-          '片 #${part.index} sha256 不符：得 $actual 期望 $expected',
-        );
+      if (written < part.length) {
+        await _flushAndPersist(part.index, written);
+        throw HttpException('片 #${part.index} 提前结束：$written / ${part.length}');
       }
-    }
 
-    await _flushAndPersist(part.index, written);
+      if (expected != null) {
+        final String actual = hasher!.finishHex();
+        if (actual != expected) {
+          // 坏片不留：已收清零，下次重下这一片（整包其余片不受影响）。
+          await _ioLock.run(() async {
+            _receivedTotal -= _store.receivedOf(part.index);
+            _store.setReceived(part.index, 0);
+          });
+          await _store.persist(progressFile, plan, _validators);
+          throw ResumableDownloadIntegrityException(
+            '片 #${part.index} sha256 不符：得 $actual 期望 $expected',
+          );
+        }
+      }
+
+      await _flushAndPersist(part.index, written);
+    } finally {
+      hasher?.close();
+    }
   }
 
   /// 续传时把已落盘的前缀喂给摘要器，免得为了校验再整片重读一遍。
   Future<void> _seedHasher(
-    ByteConversionSink hasher,
+    FfcSha256Hasher hasher,
     DownloadPart part,
     int prefixLength,
   ) async {
@@ -730,17 +726,16 @@ class SegmentedDownloader {
     try {
       await reader.setPosition(part.offset);
       int remaining = prefixLength;
-      const int bufferSize = 1 << 20;
       while (remaining > 0) {
-        final int want = math.min(bufferSize, remaining);
-        final List<int> bytes = await reader.read(want);
-        if (bytes.isEmpty) {
+        final int want = math.min(hasher.bufferSize, remaining);
+        final int count = await reader.readInto(hasher.buffer, 0, want);
+        if (count == 0) {
           throw ResumableDownloadIntegrityException(
             '片 #${part.index} 前缀读取提前结束',
           );
         }
-        hasher.addSlice(bytes, 0, bytes.length, false);
-        remaining -= bytes.length;
+        hasher.update(count);
+        remaining -= count;
       }
     } finally {
       await reader.close();
@@ -826,16 +821,6 @@ class _AsyncLock {
     _tail = gate.future;
     return previous.then((_) => body()).whenComplete(gate.complete);
   }
-}
-
-class _DigestSink implements Sink<Digest> {
-  late Digest value;
-
-  @override
-  void add(Digest data) => value = data;
-
-  @override
-  void close() {}
 }
 
 /// 各片已收字节的持久化。与计划的 `version` / `totalBytes` / `sha256` 绑定：任何一项

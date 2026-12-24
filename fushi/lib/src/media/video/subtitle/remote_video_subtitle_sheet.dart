@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/media/video/subtitle/video_subtitle_ai_reference_row.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show VideoSubtitleEpisodeResult, VideoSubtitleEpisodeStatus;
@@ -140,6 +141,8 @@ class _RemoteVideoSubtitleSheetState extends State<RemoteVideoSubtitleSheet>
     with StateResourceScope<RemoteVideoSubtitleSheet> {
   late bool _proofread = widget.prefs.proofread;
   late bool _frames = widget.prefs.frames;
+  late bool _otherSubtitles = widget.prefs.otherSubtitles;
+  late bool _useGlossary = widget.prefs.useGlossary;
   late VideoSubtitleSegmenterMode _segmenter = widget.prefs.segmenter;
 
   /// 在 host 上跑管线、字幕写在 host 的视频旁；false = 本机转录。没有
@@ -299,6 +302,13 @@ class _RemoteVideoSubtitleSheetState extends State<RemoteVideoSubtitleSheet>
     return value is bool ? value : null;
   }
 
+  /// host 认不认另外两样参考的开关（capability 的 `acceptsReferenceToggles`）；老 host
+  /// 恒用它们，不给开关。
+  bool get _hostAcceptsReferenceToggles {
+    final Object? entry = _host?.capability[kVideoSubtitleJobKind];
+    return entry is Map && entry['acceptsReferenceToggles'] == true;
+  }
+
   bool get _running => _job?.isRunning ?? false;
 
   Future<void> _setProofread(bool on) async {
@@ -328,6 +338,16 @@ class _RemoteVideoSubtitleSheetState extends State<RemoteVideoSubtitleSheet>
     if (!mounted) return;
     setState(() => _frames = on);
     await widget.prefs.setFrames(on);
+  }
+
+  Future<void> _setOtherSubtitles(bool on) async {
+    setState(() => _otherSubtitles = on);
+    await widget.prefs.setOtherSubtitles(on);
+  }
+
+  Future<void> _setUseGlossary(bool on) async {
+    setState(() => _useGlossary = on);
+    await widget.prefs.setUseGlossary(on);
   }
 
   Future<void> _setSaveBeside(bool on) async {
@@ -371,6 +391,8 @@ class _RemoteVideoSubtitleSheetState extends State<RemoteVideoSubtitleSheet>
           segmenter: _segmenter,
           mossBackend: widget.prefs.mossBackend,
           frames: frames,
+          otherSubtitles: !_hostAcceptsReferenceToggles || _otherSubtitles,
+          useGlossary: !_hostAcceptsReferenceToggles || _useGlossary,
           language: _language,
         ),
       );
@@ -391,6 +413,49 @@ class _RemoteVideoSubtitleSheetState extends State<RemoteVideoSubtitleSheet>
     style: FushiDesignTokens.of(context).type.metadata.copyWith(
       color: error ? Theme.of(context).colorScheme.error : null,
     ),
+  );
+
+  Widget _referenceControl() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 12,
+    children: <Widget>[
+      if (!_proofread) _hint(t.video_subtitle_ai_reference_off_hint),
+      if (_hostAcceptsReferenceToggles) ...<Widget>[
+        VideoSubtitleAiReferenceRow(
+          switchKey: const ValueKey<String>('remote-subtitle-other-subtitles'),
+          icon: FushiIcons.language,
+          label: t.video_subtitle_studio_show_secondary,
+          hint: t.video_subtitle_ai_subtitles_hint,
+          value: _otherSubtitles,
+          onChanged: _running
+              ? null
+              : (bool v) => unawaited(_setOtherSubtitles(v)),
+        ),
+        VideoSubtitleAiReferenceRow(
+          switchKey: const ValueKey<String>('remote-subtitle-glossary'),
+          icon: FushiIcons.dictionary,
+          label: t.video_subtitle_glossary_title,
+          hint: t.video_subtitle_ai_glossary_hint,
+          value: _useGlossary,
+          onChanged: _running
+              ? null
+              : (bool v) => unawaited(_setUseGlossary(v)),
+        ),
+      ],
+      if (_hostFramesAvailable != null)
+        VideoSubtitleAiReferenceRow(
+          switchKey: const ValueKey<String>('remote-subtitle-frames'),
+          icon: FushiIcons.image,
+          label: t.video_subtitle_ai_frames_label,
+          hint: t.video_subtitle_ai_frames_hint,
+          note: _frames && _hostFramesAvailable == false
+              ? t.video_subtitle_ai_frames_unsupported
+              : null,
+          noteKey: const ValueKey<String>('remote-subtitle-frames-unsupported'),
+          value: _frames,
+          onChanged: _running ? null : (bool v) => unawaited(_setFrames(v)),
+        ),
+    ],
   );
 
   Widget _section(int index, int count, String label, Widget child) =>
@@ -560,40 +625,10 @@ class _RemoteVideoSubtitleSheetState extends State<RemoteVideoSubtitleSheet>
           ],
         ),
       ),
-      // 画面参考：host 上的管线取它自己那份视频的画面。老 host 不认，不显示。
-      if (_proofread && _saveBeside && _hostFramesAvailable != null)
-        (
-          t.video_subtitle_ai_frames_label,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 4,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(child: _hint(t.video_subtitle_ai_frames_hint)),
-                  SizedBox(width: tokens.spacing.gap),
-                  KeyedSubtree(
-                    key: const ValueKey<String>('remote-subtitle-frames'),
-                    child: adaptiveSwitch(
-                      context: context,
-                      value: _frames,
-                      onChanged: _running
-                          ? null
-                          : (bool v) => unawaited(_setFrames(v)),
-                    ),
-                  ),
-                ],
-              ),
-              if (_frames && _hostFramesAvailable == false)
-                _hint(
-                  t.video_subtitle_ai_frames_unsupported,
-                  key: const ValueKey<String>(
-                    'remote-subtitle-frames-unsupported',
-                  ),
-                ),
-            ],
-          ),
-        ),
+      // host 上的管线用它自己那份视频的字幕、专名表与画面。老 host 不认的开关不显示。
+      if (_saveBeside &&
+          (_hostAcceptsReferenceToggles || _hostFramesAvailable != null))
+        (t.video_subtitle_ai_reference_label, _referenceControl()),
     ];
     final List<Widget> sections = <Widget>[
       for (int i = 0; i < parts.length; i++)

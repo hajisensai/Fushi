@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_messages.dart';
 
 /// 由视口宽高与字号倍数推出的排版尺寸。
@@ -321,6 +322,10 @@ double cappellaEstimatedHeight({
         : 0;
     return s + over + kCappellaEmoTopPadding + kCappellaGap;
   }
+  if (message.illustration case final LyricVisualizerIllustration item) {
+    return cappellaIllustrationSize(item.aspect, viewport).height +
+        kCappellaGap;
+  }
   final CappellaBubbleStyle style = CappellaBubbleStyle.of(
     message: message,
     active: active,
@@ -335,7 +340,8 @@ double cappellaEstimatedHeight({
   final double over = active && motion.activeScale > 1
       ? (h * (motion.activeScale - 1)).ceilToDouble()
       : 0;
-  return h + over + kCappellaGap;
+  final double label = message.speaker == null ? 0 : kCappellaSpeakerHeight;
+  return h + over + label + kCappellaGap;
 }
 
 /// 气泡配色。
