@@ -1697,6 +1697,23 @@ class BackupRestoreService {
   static DateTime overwriteSnapshotExpiresAt(DateTime createdAt) =>
       createdAt.add(overwriteSnapshotRetention);
 
+  /// 本机主库最近一次被整库替换的时刻（覆盖导入的快照还留着，或「回滚前」还原点还在），
+  /// 两者都没有时为 null。受管文件回收器据此留住替换前才入库的内容。
+  static Future<DateTime?> libraryReplacedAt(String dbDirectory) async {
+    final DateTime? rolledBack = RestorePointStore(
+      dbDirectory,
+    ).libraryReplacedAt();
+    if (!File(overwriteSnapshotPath(dbDirectory)).existsSync()) {
+      return rolledBack;
+    }
+    // 起点记录没写成的快照从「现在」算：只会多留。
+    final DateTime overwritten =
+        await _readOverwriteSnapshotCreatedAt(dbDirectory) ?? DateTime.now();
+    return rolledBack != null && rolledBack.isAfter(overwritten)
+        ? rolledBack
+        : overwritten;
+  }
+
   /// 读保留期起点记录；没有记录 / 内容读不出时返回 null。
   static Future<DateTime?> _readOverwriteSnapshotCreatedAt(
     String dbDirectory,

@@ -1085,6 +1085,42 @@ Future<void> _restoreOwnerOnlyModes(Map<String, int> modes) async {
   }
 }
 
+/// 数据目录 [dataDir] 最近一次被整机还原替换的时刻：旁边还留着的
+/// `<data_dir>.pre-restore-<时间>` 里最新的一份；没有、或早于 [within] 时为 null。
+/// 不带文档库的包还原后，原来的有声书 / 封面留在原处而新库不认识它们，受管文件回收器据此先留着。
+Future<DateTime?> serverLibraryReplacedAt(
+  String dataDir, {
+  Duration within = const Duration(days: 30),
+  DateTime? now,
+}) async {
+  final Directory parent = Directory(p.dirname(p.absolute(dataDir)));
+  if (!await parent.exists()) return null;
+  final RegExp name = RegExp(
+    '^${RegExp.escape(p.basename(dataDir))}'
+    r'\.pre-restore-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$',
+  );
+  DateTime? newest;
+  await for (final FileSystemEntity e in parent.list(followLinks: false)) {
+    if (e is! Directory) continue;
+    final RegExpMatch? m = name.firstMatch(p.basename(e.path));
+    if (m == null) continue;
+    int part(int i) => int.parse(m[i]!);
+    final DateTime at = DateTime(
+      part(1),
+      part(2),
+      part(3),
+      part(4),
+      part(5),
+      part(6),
+    );
+    if (newest == null || at.isAfter(newest)) newest = at;
+  }
+  if (newest == null) return null;
+  return newest.isBefore((now ?? DateTime.now()).subtract(within))
+      ? null
+      : newest;
+}
+
 String _stamp(DateTime t) {
   String two(int v) => v.toString().padLeft(2, '0');
   return '${t.year}${two(t.month)}${two(t.day)}-'

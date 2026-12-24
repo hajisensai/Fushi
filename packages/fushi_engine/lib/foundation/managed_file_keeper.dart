@@ -90,6 +90,8 @@ final class ManagedSweep {
 ///   自动删掉就毁了这项功能；它的「属主写下又删掉」靠待分类队列入账，不靠扫盘。
 /// - 有声书区域的直接子项全由账本认领（持久目录按书键派生登记、同步来的明文目录在
 ///   `audio_root` 上），没登记的就是孤儿（[ManagedSweepKind.unregisteredEntries]，BUG-5825）。
+///   例外：根与用户共享时只收派生持久目录；整库替换前就在的先留着
+///   （[ManagedFileKeeper.replacedLibraryAt]）。
 /// - 字幕目录不扫：外挂字幕副本池里不是每一份都由路径列引用（见 `VideoStorage` 类文档）。
 /// - 游戏封面目录（app 区域 `game_covers`，宿主没登记就跳过）顶层只放 `galgames.cover_path`
 ///   指着的 `<id>.<ext>`：换封面的写口只落新图、不删旧图（受管文件只由回收器删），落盘后
@@ -127,6 +129,13 @@ const Set<String> _kSweepExtensions = <String>{
 
 /// 墓碑名的标记（目录回收：先改名、后递归删）。
 const String kManagedReclaimTombstoneMarker = '.fushi-reclaim-';
+
+/// [name] 是不是 Fushi 按书键派生的持久目录名（[audiobookPersistDirName]：8 位十六进制），
+/// 或它的回收墓碑。
+bool _isFushiPersistDir(String name) => _kPersistDirName.hasMatch(name);
+final RegExp _kPersistDirName = RegExp(
+  '^[0-9a-f]{8}(?:${RegExp.escape(kManagedReclaimTombstoneMarker)}.*)?\$',
+);
 
 /// 一轮回收的结果。
 final class ManagedReclaimReport {
@@ -172,6 +181,7 @@ final class ManagedFileKeeper {
     this.reconcileEvery = const Duration(hours: 12),
     this.firstReconcileAfter = const Duration(seconds: 30),
     this.orphanMinAge = const Duration(hours: 1),
+    this.replacedLibraryAt,
     int Function()? now,
   }) : _now = now ?? _wallClockMs,
        _ledger = ManagedFileLedger(
@@ -200,6 +210,13 @@ final class ManagedFileKeeper {
 
   /// 孤儿扫描只收比这更旧的文件：刚写下、库里还没指过去的新封面不算孤儿。
   final Duration orphanMinAge;
+
+  /// 最近一次整库替换（覆盖恢复 / 回滚还原点）的时刻，替换前的那份库已不再保留时为 null。
+  ///
+  /// 换库只换数据库文件：替换前才入库的内容在新库里没有登记，但仍被那份保留着的旧库指着。
+  /// 孤儿扫描不收这一刻之前就在盘上的条目，否则「撤销替换」「补回缺少的内容」只剩库行、
+  /// 没有文件。
+  final Future<DateTime?> Function()? replacedLibraryAt;
 
   /// 本库的账本读写口。
   ManagedFileLedger get ledger => _ledger;
@@ -651,6 +668,11 @@ final class ManagedFileKeeper {
   Future<int> _sweepOrphans() async {
     int adopted = 0;
     final int cutoff = _now() - orphanMinAge.inMilliseconds;
+    final int heldUntil =
+        (await replacedLibraryAt?.call())?.millisecondsSinceEpoch ?? -1;
+    // 不收的：比孤儿最小年龄新的，与整库替换之前就在盘上的（见 [replacedLibraryAt]）。
+    bool keeps(int modifiedMs) =>
+        modifiedMs > cutoff || modifiedMs <= heldUntil;
     for (final ManagedSweep sweep in sweeps) {
       final ManagedArea? area = _ledger.areas.byId[sweep.areaId];
       if (area == null) continue;
@@ -663,6 +685,10 @@ final class ManagedFileKeeper {
       if (dirPath == null) continue;
       final Directory dir = Directory(dirPath);
       if (!await dir.exists()) continue;
+      // 根有作用域 = 与用户共享的目录（桌面老安装的 documents 根就是用户自己的「文档」）：
+      // 区域目录可能是用户自己的同名文件夹（`Audiobooks`），只有名字能证明是 Fushi 建的
+      // 持久目录才收。
+      final bool shared = rootRegistry.hostRoots.scopeOf(area.root) != null;
       final Set<String> known = await _ledger.knownRels(area.root, '$baseRel/');
       // 账本键所在的直接子项（键本身是直接子项，或在某个直接子项里面）。
       final Set<String> claimedChildren = <String>{
@@ -688,7 +714,7 @@ final class ManagedFileKeeper {
                 continue;
               }
               final FileStat stat = await e.stat();
-              if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+              if (keeps(stat.modified.millisecondsSinceEpoch)) continue;
               orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
             case ManagedSweepKind.reclaimTombstones:
               if (e is! Directory ||
@@ -703,12 +729,15 @@ final class ManagedFileKeeper {
               if (name.startsWith('.') || claimedChildren.contains(rel)) {
                 continue;
               }
+              if (shared && (e is! Directory || !_isFushiPersistDir(name))) {
+                continue;
+              }
               if (e is Directory) {
-                if (await _newestModifiedMs(e) > cutoff) continue;
+                if (keeps(await _newestModifiedMs(e))) continue;
                 orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
               } else if (e is File) {
                 final FileStat stat = await e.stat();
-                if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+                if (keeps(stat.modified.millisecondsSinceEpoch)) continue;
                 orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
               }
           }

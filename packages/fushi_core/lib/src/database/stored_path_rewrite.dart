@@ -15,6 +15,7 @@ library;
 import 'package:drift/drift.dart';
 
 import '../prefs/pref_key.dart';
+import '../storage/managed_area.dart';
 import '../storage/root_registry.dart';
 import '../storage/stored_path.dart';
 import '../storage/stored_path_mapper.dart';
@@ -412,7 +413,8 @@ Future<int> rehomeStoredPathsOfSource(
 /// 为什么要做：库里的身份比较按逻辑路径（曲目 `path_key`、视频 / 书按路径认旧行）。来源删掉
 /// 时它名下的值落到 `fushi-ext:`；同一文件夹再登记成来源后，扫描器按新来源写
 /// `fushi-src://<新 id>/…`，不收编旧值就认不回旧行、发新身份（歌单 / 进度 / 绑定全部脱钩）。
-/// 解析不了的值（来源已删、宿主没有该根）与 URI 不动。返回改了的值个数（诊断）。
+/// 解析不了的值（来源已删、宿主没有该根）与 URI 不动；受管区域里的文件（书目录、复制进库的
+/// 有声书……）是 Fushi 自己的，也不动。返回改了的值个数（诊断）。
 Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
   final DatabaseDefinedRoots defined = await readDatabaseDefinedRoots(db);
   if (!defined.sources.containsKey(sourceId)) return 0;
@@ -421,13 +423,16 @@ Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
     sourceId,
     rootRegistry.hostRoots,
   );
+  final ManagedAreaTable managedAreas = rootRegistry.hostRoots.managedAreas;
   final _AdoptingElements paths = _AdoptingElements(
     sourceId,
+    managedAreas,
     () => mappers.withoutSource,
     () => mappers.withSource,
   );
   final _AdoptingElements rootDefinitions = _AdoptingElements(
     sourceId,
+    managedAreas,
     () => mappers.rootDefinitionsWithoutSource,
     () => mappers.rootDefinitionsWithSource,
   );
@@ -622,9 +627,15 @@ final class _RehomeMappers {
 /// 来源 [_sourceId] 刚登记：逻辑路径值先用不含它的换算器解析成本机路径，再用含它的换算器
 /// 判根；判到这条来源名下才改，其余（解析不了、URI、仍归别处）原样。
 final class _AdoptingElements implements PathElementMapper {
-  _AdoptingElements(this._sourceId, this._without, this._with);
+  _AdoptingElements(
+    this._sourceId,
+    this._managedAreas,
+    this._without,
+    this._with,
+  );
 
   final int _sourceId;
+  final ManagedAreaTable _managedAreas;
   final StoredPathMapper Function() _without;
   final StoredPathMapper Function() _with;
 
@@ -632,6 +643,11 @@ final class _AdoptingElements implements PathElementMapper {
     if (!StoredPath.isFushiForm(value)) return value;
     final StoredPath stored = StoredPath.parse(value);
     if (stored is SourcePath && stored.sourceId == _sourceId) return value;
+    // Fushi 自己放进受管区域的文件不归来源：改判会释放账本引用，回收器随即把它删掉。
+    if (stored is RootedPath &&
+        _managedAreas.areaOf(stored.root, stored.rel) != null) {
+      return value;
+    }
     final String? absolute = _without().tryResolve(stored);
     if (absolute == null) return value;
     final StoredPath adopted = _with().classify(absolute);
