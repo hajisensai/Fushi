@@ -365,6 +365,99 @@ fn letterbox_canvas(resized: &View, cw: usize, chh: usize, pad_x: i64, pad_y: i6
     canvas
 }
 
+/// 把 [view] 逆时针旋转 90° 写进 [dst]（行紧排，宽 `view.h`、高 `view.w`、同通道数）：
+/// `dst(x, y) = src(view.w - 1 - y, x)`，与 `package:image` 的 `copyRotate(angle: -90)`（270°）逐像素相同。
+fn rotate_ccw90_into(view: &View, dst: &mut [u8]) {
+    let ch = view.ch;
+    let dst_w = view.h;
+    let dst_h = view.w;
+    let wm1 = view.w - 1;
+    for y in 0..dst_h {
+        let sx = wm1 - y;
+        let row = &mut dst[y * dst_w * ch..(y + 1) * dst_w * ch];
+        for x in 0..dst_w {
+            let s = view.offset(sx, x);
+            row[x * ch..x * ch + ch].copy_from_slice(&view.data[s..s + ch]);
+        }
+    }
+}
+
+/// [ffc_image_resize_chw] 与 [ffc_image_resize_chw_rot90ccw] 共用的主体：参数已校验、[out] 至少
+/// `3 * chh * pw` 个值。
+#[allow(clippy::too_many_arguments)]
+fn resize_chw_view(
+    view: &View,
+    dw: usize,
+    dh: usize,
+    interp: i32,
+    cw: usize,
+    chh: usize,
+    pad_x: i64,
+    pad_y: i64,
+    pw: usize,
+    bgr: bool,
+    mean: &[f64],
+    std: &[f64],
+    out: &mut [f32],
+) {
+    let plane = chh * pw;
+    let mut resized = vec![0u8; dw * dh * view.ch];
+    resize_into(view, &mut resized, dw, dh, interp);
+    let resized_view = View {
+        data: &resized,
+        stride: dw * view.ch,
+        ch: view.ch,
+        x0: 0,
+        y0: 0,
+        w: dw,
+        h: dh,
+    };
+    let canvas;
+    let img = if cw == dw && chh == dh {
+        resized_view
+    } else {
+        canvas = letterbox_canvas(&resized_view, cw, chh, pad_x, pad_y);
+        View {
+            data: &canvas,
+            stride: cw * 3,
+            ch: 3,
+            x0: 0,
+            y0: 0,
+            w: cw,
+            h: chh,
+        }
+    };
+    let ch = img.ch;
+    // 输出通道 c 取源逻辑通道 src_c[c]。
+    let src_c: [usize; 3] = if bgr { [2, 1, 0] } else { [0, 1, 2] };
+    for c in 0..3 {
+        // 查表：256 个取值各算一次，结果与逐像素现算逐位相同（同一表达式）。
+        let mut lut = [0f32; 256];
+        for (v, slot) in lut.iter_mut().enumerate() {
+            *slot = ((v as f64 / 255.0 - mean[c]) / std[c]) as f32;
+        }
+        let base = c * plane;
+        let sc = src_c[c];
+        for y in 0..img.h {
+            let row = &mut out[base + y * pw..base + (y + 1) * pw];
+            if ch == 3 || ch == 4 {
+                let src_row = &img.data[y * img.stride..y * img.stride + img.w * ch];
+                for x in 0..img.w {
+                    row[x] = lut[src_row[x * ch + sc] as usize];
+                }
+            } else {
+                // 1 / 2 通道：按 `Pixel` 的 r/g/b 读法（1 通道 g = b = 0）。
+                for (x, slot) in row.iter_mut().take(img.w).enumerate() {
+                    *slot = lut[img.rgba(x, y)[sc] as usize];
+                }
+            }
+            for slot in row.iter_mut().skip(img.w) {
+                *slot = 0.0;
+            }
+        }
+    }
+}
+
 /// 缩放（同 [ffc_image_resize]）到 `dst_w × dst_h`，再转成 CHW float32 模型输入：
 /// `out[c][y][x] = (v / 255.0 - mean[c]) / std[c]`，`c` 是**输出**通道序（`bgr != 0` 时
 /// 0 = B、2 = R，否则 0 = R）。
@@ -427,68 +520,114 @@ pub unsafe extern "C" fn ffc_image_resize_chw(
         };
         let (dw, dh) = (dst_w as usize, dst_h as usize);
         let (cw, chh, pw) = (canvas_w as usize, canvas_h as usize, plane_w as usize);
-        let plane = chh * pw;
-        if out_len < 3 * plane {
+        if out_len < 3 * chh * pw {
             return status::BUFFER_TOO_SMALL;
         }
-        let mean = slice(mean, 3);
-        let std = slice(std, 3);
-        let mut resized = vec![0u8; dw * dh * view.ch];
-        resize_into(&view, &mut resized, dw, dh, interp);
-        let resized_view = View {
-            data: &resized,
-            stride: dw * view.ch,
+        resize_chw_view(
+            &view,
+            dw,
+            dh,
+            interp,
+            cw,
+            chh,
+            pad_x as i64,
+            pad_y as i64,
+            pw,
+            bgr != 0,
+            slice(mean, 3),
+            slice(std, 3),
+            slice_mut(out, out_len),
+        );
+        status::OK
+    })
+}
+
+/// 与 [ffc_image_resize_chw] 相同，但先把裁剪区逆时针旋转 90°（[rotate_ccw90_into]）再缩放并转 CHW，
+/// 省去 OCR 竖排逐列识别在 Dart 侧裁图、转图的两份中间图。
+///
+/// # Safety
+/// 指针按给定长度可读 / 可写；`mean` / `std` 各 3 个 f64。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn ffc_image_resize_chw_rot90ccw(
+    src: *const u8,
+    src_len: usize,
+    src_stride: usize,
+    channels: u32,
+    crop_x: u32,
+    crop_y: u32,
+    crop_w: u32,
+    crop_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    interp: i32,
+    canvas_w: u32,
+    canvas_h: u32,
+    pad_x: i32,
+    pad_y: i32,
+    plane_w: u32,
+    bgr: i32,
+    mean: *const f64,
+    std: *const f64,
+    out: *mut f32,
+    out_len: usize,
+) -> i32 {
+    guard(|| {
+        if src.is_null() || out.is_null() || mean.is_null() || std.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        if !valid_interp(interp)
+            || dst_w == 0
+            || dst_h == 0
+            || canvas_w == 0
+            || canvas_h == 0
+            || plane_w < canvas_w
+        {
+            return status::INVALID_ARGUMENT;
+        }
+        let view = match View::new(
+            slice(src, src_len),
+            src_stride,
+            channels,
+            crop_x,
+            crop_y,
+            crop_w,
+            crop_h,
+        ) {
+            Ok(v) => v,
+            Err(code) => return code,
+        };
+        let (dw, dh) = (dst_w as usize, dst_h as usize);
+        let (cw, chh, pw) = (canvas_w as usize, canvas_h as usize, plane_w as usize);
+        if out_len < 3 * chh * pw {
+            return status::BUFFER_TOO_SMALL;
+        }
+        let mut rotated = vec![0u8; view.w * view.h * view.ch];
+        rotate_ccw90_into(&view, &mut rotated);
+        let rot_view = View {
+            data: &rotated,
+            stride: view.h * view.ch,
             ch: view.ch,
             x0: 0,
             y0: 0,
-            w: dw,
-            h: dh,
+            w: view.h,
+            h: view.w,
         };
-        let canvas;
-        let img = if cw == dw && chh == dh {
-            resized_view
-        } else {
-            canvas = letterbox_canvas(&resized_view, cw, chh, pad_x as i64, pad_y as i64);
-            View {
-                data: &canvas,
-                stride: cw * 3,
-                ch: 3,
-                x0: 0,
-                y0: 0,
-                w: cw,
-                h: chh,
-            }
-        };
-        let ch = img.ch;
-        let out = slice_mut(out, out_len);
-        // 输出通道 c 取源逻辑通道 src_c[c]。
-        let src_c: [usize; 3] = if bgr != 0 { [2, 1, 0] } else { [0, 1, 2] };
-        for c in 0..3 {
-            // 查表：256 个取值各算一次，结果与逐像素现算逐位相同（同一表达式）。
-            let mut lut = [0f32; 256];
-            for (v, slot) in lut.iter_mut().enumerate() {
-                *slot = ((v as f64 / 255.0 - mean[c]) / std[c]) as f32;
-            }
-            let base = c * plane;
-            let sc = src_c[c];
-            for y in 0..img.h {
-                let row = &mut out[base + y * pw..base + (y + 1) * pw];
-                if ch == 3 || ch == 4 {
-                    let src_row = &img.data[y * img.stride..y * img.stride + img.w * ch];
-                    for x in 0..img.w {
-                        row[x] = lut[src_row[x * ch + sc] as usize];
-                    }
-                } else {
-                    // 1 / 2 通道：按 `Pixel` 的 r/g/b 读法（1 通道 g = b = 0）。
-                    for (x, slot) in row.iter_mut().take(img.w).enumerate() {
-                        *slot = lut[img.rgba(x, y)[sc] as usize];
-                    }
-                }
-                for slot in row.iter_mut().skip(img.w) {
-                    *slot = 0.0;
-                }
-            }
-        }
+        resize_chw_view(
+            &rot_view,
+            dw,
+            dh,
+            interp,
+            cw,
+            chh,
+            pad_x as i64,
+            pad_y as i64,
+            pw,
+            bgr != 0,
+            slice(mean, 3),
+            slice(std, 3),
+            slice_mut(out, out_len),
+        );
         status::OK
     })
 }
@@ -3639,5 +3778,139 @@ mod tests {
         assert!(View::new(&data, 12, 5, 0, 0, 2, 1).is_err()); // 5 通道
         assert!(View::new(&data, 6, 3, 0, 0, 2, 3).is_err()); // 越界
         assert!(View::new(&data, 6, 3, 0, 0, 2, 2).is_ok());
+    }
+
+    /// 融合入口与「逐像素转 90° 成一张新图、再走 [ffc_image_resize_chw]」逐位一致：
+    /// 1～4 通道、带行尾填充的跨度、偏移裁剪、同尺寸直拷与缩放。
+    #[test]
+    fn resize_chw_rot90ccw_matches_rotating_first() {
+        type ChwFn = unsafe extern "C" fn(
+            *const u8,
+            usize,
+            usize,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            i32,
+            u32,
+            u32,
+            i32,
+            i32,
+            u32,
+            i32,
+            *const f64,
+            *const f64,
+            *mut f32,
+            usize,
+        ) -> i32;
+        let (mean, std) = ([0.5, 0.4, 0.3], [0.5, 0.6, 0.7]);
+        let run = |f: ChwFn,
+                   src: &[u8],
+                   stride,
+                   ch: usize,
+                   (x, y, w, h),
+                   (dw, dh, pw),
+                   out: &mut [f32]| unsafe {
+            f(
+                src.as_ptr(),
+                src.len(),
+                stride,
+                ch as u32,
+                x,
+                y,
+                w,
+                h,
+                dw,
+                dh,
+                INTERP_LINEAR,
+                dw,
+                dh,
+                0,
+                0,
+                pw,
+                1,
+                mean.as_ptr(),
+                std.as_ptr(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        let (iw, ih) = (13usize, 17usize);
+        for ch in 1..=4usize {
+            let stride = iw * ch + 5;
+            let src: Vec<u8> = (0..stride * ih).map(|i| (i * 37 % 251) as u8).collect();
+            for (x, y, w, h) in [
+                (0usize, 0usize, iw, ih),
+                (3, 2, 5, 11),
+                (12, 16, 1, 1),
+                (4, 0, 1, 17),
+            ] {
+                let mut rot = vec![0u8; w * h * ch];
+                for ry in 0..w {
+                    for rx in 0..h {
+                        let from = (y + rx) * stride + (x + w - 1 - ry) * ch;
+                        rot[(ry * h + rx) * ch..][..ch].copy_from_slice(&src[from..from + ch]);
+                    }
+                }
+                for (dw, dh) in [(h as u32, w as u32), (7, 9), (29, 48)] {
+                    let pw = dw + 3;
+                    let n = (3 * pw * dh) as usize;
+                    let (mut fused, mut want) = (vec![9f32; n], vec![-9f32; n]);
+                    let rect = (x as u32, y as u32, w as u32, h as u32);
+                    let whole = (0, 0, h as u32, w as u32);
+                    let dst = (dw, dh, pw);
+                    assert_eq!(
+                        run(
+                            ffc_image_resize_chw_rot90ccw,
+                            &src,
+                            stride,
+                            ch,
+                            rect,
+                            dst,
+                            &mut fused
+                        ),
+                        status::OK
+                    );
+                    assert_eq!(
+                        run(
+                            ffc_image_resize_chw,
+                            &rot,
+                            h * ch,
+                            ch,
+                            whole,
+                            dst,
+                            &mut want
+                        ),
+                        status::OK
+                    );
+                    assert_eq!(fused, want, "{ch}ch {rect:?} -> {dst:?}");
+                }
+            }
+        }
+        // 越界裁剪 / 输出太小 / 空指针都给状态码，不碰输出。
+        let src = [0u8; 12];
+        let mut out = [7f32; 12];
+        let f = ffc_image_resize_chw_rot90ccw;
+        assert_eq!(
+            run(f, &src, 6, 3, (1, 0, 2, 2), (2, 2, 2), &mut out),
+            status::INVALID_ARGUMENT
+        );
+        assert_eq!(
+            run(f, &src, 6, 3, (0, 1, 2, 2), (2, 2, 2), &mut out),
+            status::BUFFER_TOO_SMALL
+        );
+        assert_eq!(
+            run(f, &src, 6, 3, (0, 0, 2, 2), (2, 2, 3), &mut out),
+            status::BUFFER_TOO_SMALL
+        );
+        assert_eq!(
+            run(f, &src, 6, 3, (0, 0, 0, 2), (2, 2, 2), &mut out),
+            status::INVALID_ARGUMENT
+        );
+        assert!(out.iter().all(|&v| v == 7.0));
     }
 }
