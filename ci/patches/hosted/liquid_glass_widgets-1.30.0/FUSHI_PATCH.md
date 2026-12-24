@@ -108,3 +108,20 @@ alert 的两个按钮并排还是竖排，由库按**当前**文字宽逐次判�
 `fushi/test/media/tracking/tracking_page_test.dart`（keyboard only）。
 
 **删除条件**：上游登记带类型的动作后，升级并删除这处与本节。
+
+# Fushi：界面缩放下菜单 / 弹层不伸出窗口
+
+库用 `localToGlobal`（窗口坐标）记触发器位置，再拿去和 `MediaQuery` 的屏幕尺寸比。应用整体
+缩放（`FushiAppUiScale`）时 `MediaQuery` 是缩放后的画布，两者差一个倍数：界面小于 100% 时
+库以为右边 / 下边还放得下，菜单伸出窗口；大于 100% 时又提前往回夹。
+
+改法：`shared/glass_menu_internal.dart`、`shared/glass_popover_internal.dart` 里
+`_triggerGlobalPosition` 改记 `MediaQuery` 坐标系里的位置（`_viewportPosition`：浮层内位置 +
+浮层原点 ÷ 浮层的缩放）；真正要和指针比的地方（`_restingMenuGlobalRect`、`_glideTo`）改用浮层
+的变换换算。没有缩放时与上游数值相同。
+
+影响范围：两套设计系统的全部库菜单与弹层，仅在界面大小不是 100% 时有变化。无原生改动。
+
+回归测试：`fushi/test/widgets/glass/fushi_glass_menu_ui_scale_test.dart`。
+
+**删除条件**：上游在同一坐标系里算屏幕边界后，升级并删除这处与本节。

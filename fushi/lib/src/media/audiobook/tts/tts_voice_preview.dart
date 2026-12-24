@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
@@ -20,6 +21,9 @@ class TtsVoicePreview {
   TtsCancelToken? _cancel;
   final ValueNotifier<Object?> _active = ValueNotifier<Object?>(null);
   bool _disposed = false;
+
+  /// 正在合成 / 播放的那一项（[play] 的 id）；没有时为 null。
+  ValueListenable<Object?> get active => _active;
 
   void stop() {
     _cancel?.cancel();
