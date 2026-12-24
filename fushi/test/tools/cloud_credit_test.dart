@@ -105,6 +105,160 @@ void main() {
     },
   );
 
+  group('合并门：云端只能报绿，证不了的单独列出来重跑', () {
+    void run(List<(String, String, String, List<Map<String, Object?>>)> list) {
+      final StringBuffer journal = StringBuffer();
+      for (int i = 0; i < list.length; i++) {
+        final (String node, String outcome, String purpose, events) = list[i];
+        journal.writeln(
+          jsonEncode(<String, Object?>{
+            'batch': i,
+            'node': node,
+            'purpose': purpose,
+            'paths': <String>[suite, 'test/b_test.dart'],
+            'exitCode': outcome == 'ok' ? 0 : 1,
+            'outcome': outcome,
+          }),
+        );
+        File('${dir.path}/batch-$i.$node.jsonl').writeAsStringSync(
+          <Map<String, Object?>>[
+            <String, Object?>{'type': 'start'},
+            for (final (int id, String path) in <(int, String)>[
+              (0, suite),
+              (1, 'test/b_test.dart'),
+            ]) ...<Map<String, Object?>>[
+              <String, Object?>{
+                'type': 'suite',
+                'suite': <String, Object?>{'id': id, 'path': '/w/fushi/$path'},
+              },
+              <String, Object?>{
+                'type': 'testStart',
+                'test': <String, Object?>{'id': id, 'suiteID': id, 'name': 't'},
+              },
+            ],
+            ...events,
+          ].map(jsonEncode).join('\n'),
+        );
+      }
+      File('${dir.path}/batches.jsonl').writeAsStringSync('$journal');
+    }
+
+    Map<String, Object?> ends(
+      int id, {
+      String result = 'success',
+      bool skipped = false,
+    }) => <String, Object?>{
+      'type': 'testDone',
+      'testID': id,
+      'result': result,
+      'skipped': skipped,
+      'hidden': false,
+    };
+    Map<String, Object?> done({bool success = true}) => <String, Object?>{
+      'type': 'done',
+      'success': success,
+    };
+    CloudUnproven read() => cloudUnproven(dir, skippedByHosted: null);
+
+    test('全过：没有要重跑的', () {
+      run([
+        ('cloud-1', 'ok', 'first', [ends(0), ends(1), done()]),
+      ]);
+      expect(read().used, isTrue);
+      expect(read().ran, isTrue);
+      expect(read().why, isEmpty);
+    });
+
+    test('红的一批里只重跑红的和跳过的，过了的算数', () {
+      run([
+        (
+          'cloud-1',
+          'failed',
+          'first',
+          [ends(0, result: 'failure'), ends(1), done(success: false)],
+        ),
+      ]);
+      expect(read().why.keys, <String>[suite]);
+      run([
+        ('cloud-1', 'ok', 'first', [ends(0), ends(1, skipped: true), done()]),
+      ]);
+      expect(read().why.keys, <String>['test/b_test.dart']);
+    });
+
+    test('日志没到结尾或没有日志：整批重跑', () {
+      run([
+        ('cloud-1', 'ok', 'first', [ends(0), ends(1)]),
+      ]);
+      expect(read().why, hasLength(2));
+      File('${dir.path}/batch-0.cloud-1.jsonl').deleteSync();
+      expect(read().why, hasLength(2));
+    });
+
+    test('别的机器后来的绿洗不掉云端的红、跳过；复核不算，没跑成的只记下用过云端', () {
+      const List<Map<String, Object?>> none = <Map<String, Object?>>[];
+      // One file on two platforms: the journal has it twice.
+      run([
+        (
+          'cloud-1',
+          'failed',
+          'first',
+          [ends(0, result: 'failure'), ends(1), done(success: false)],
+        ),
+        ('mac', 'ok', 'first', [ends(0), ends(1), done()]),
+        ('cloud-2', 'ok', 'first', [ends(0), ends(1), done()]),
+      ]);
+      expect(read().why.keys, <String>[suite]);
+      run([
+        ('cloud-1', 'ok', 'first', [ends(0, skipped: true), ends(1), done()]),
+        ('mac', 'ok', 'first', [ends(0), ends(1), done()]),
+      ]);
+      expect(read().why.keys, <String>[suite]);
+      run([('cloud-1', 'infra', 'first', none), ('mac', 'ok', 'retry', none)]);
+      expect(read().ran, isFalse);
+      expect(read().why, isEmpty);
+      run([
+        ('cloud-1', 'failed', 'first', none),
+        ('local', 'ok', 'rerun', none),
+      ]);
+      expect(read().why, hasLength(2));
+      run([('cloud-1', 'infra', 'first', none)]);
+      expect(read().used, isTrue);
+      expect(read().ran, isFalse);
+      run([('mac', 'failed', 'first', none)]);
+      expect(read().used, isFalse);
+      expect(read().why, isEmpty);
+    });
+
+    test('日志里结束了一条没见过开头的测试：这批一个都不算', () {
+      run([
+        ('cloud-1', 'failed', 'first', [ends(0), ends(1), ends(9), done()]),
+      ]);
+      expect(read().why, hasLength(2));
+    });
+
+    test('记录有一行读不了：记下来，由合并门全部重跑', () {
+      run([
+        ('cloud-1', 'ok', 'first', [ends(0), ends(1), done()]),
+      ]);
+      expect(read().unreadable, isFalse);
+      File(
+        '${dir.path}/batches.jsonl',
+      ).writeAsStringSync('{"batch": 1, "node": "clo');
+      expect(read().used, isTrue);
+      expect(read().unreadable, isTrue);
+    });
+
+    test('analyze：云端要有分析器自己的「没有问题」，红或被内存杀掉都重跑', () {
+      const String clean = 'No issues found! (ran in 300s)\n';
+      expect(cloudAnalyzeUnproven('cloud-1', 0, clean), isNull);
+      expect(cloudAnalyzeUnproven('cloud-1', 0, ''), isNotNull);
+      expect(cloudAnalyzeUnproven('cloud-1', 1, '2 issues found.'), isNotNull);
+      expect(cloudAnalyzeUnproven('cloud-1', 247, ''), isNotNull);
+      expect(cloudAnalyzeUnproven('local', 1, '2 issues found.'), isNull);
+      expect(cloudAnalyzeUnproven('wight-mac', 1, ''), isNull);
+    });
+  });
+
   test('other machines are not judged here, nor a batch that ran again', () {
     batch(<Map<String, Object?>>[testDone(skipped: true)], node: 'local');
     expect(credit().ran, isFalse);

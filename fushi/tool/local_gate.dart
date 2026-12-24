@@ -107,6 +107,13 @@
 // weaker check, one that always ran units would make integ PRs whose hosted
 // run is fast wait on 160 suite-minutes nobody else needs.
 //
+// Cloud machines (sched/sched_remote_cloud.dart; 2026-12-24, 主人拍板「全量检查
+// 也上云」): where the owner has some, tests, packages and analyze go to them
+// first. One can only say green, and only where the logs prove it
+// (test_flow/cloud_credit.dart); every suite, or the analyze, for which they do
+// not is run again without one and judged by that run. The merge base's runs
+// never go there. docs/agent/cloud-units.md "合并门".
+//
 // A verdict is the exit code AND the number that actually ran: a test item in
 // which nothing ran is a failure, never a pass, and a red run is compared with
 // the merge base only when every suite it was given got a fair run (no
@@ -137,6 +144,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_launch.dart'
+    show
+        SchedReleased,
+        kSchedGenerationFile,
+        kSchedScopeEnv,
+        schedParseGenerationRecord,
+        schedReadReleased;
 import 'sched/sched_model.dart'
     show
         kSchedAssistCloudEnv,
@@ -144,9 +158,11 @@ import 'sched/sched_model.dart'
         SchedPriority,
         kSchedPriorityEnv,
         localGatePriority;
-import 'sched/sched_remote_cloud.dart' show schedCloudCounts;
+import 'sched/sched_remote_cloud.dart'
+    show schedAssistUnits, schedCloudAssistMachines, schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/cloud_credit.dart';
+import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
@@ -677,6 +693,9 @@ String? _lastLineStarting(String output, String prefix) {
   return hit;
 }
 
+/// What [judgeDistTest] says of a green run of nothing.
+const String kNoTestsRan = '0 tests ran';
+
 /// dist_test.dart's tests verdict: exit 0, `DIST TEST VERDICT: PASSED` and at
 /// least one test ran.
 GateVerdict judgeDistTest(int exitCode, String output) {
@@ -690,7 +709,7 @@ GateVerdict judgeDistTest(int exitCode, String output) {
   if (exitCode != 0 || !verdict.startsWith('PASSED')) {
     return GateVerdict.fail('exit $exitCode: $verdict');
   }
-  if (tests == 0) return const GateVerdict.fail('0 tests ran');
+  if (tests == 0) return const GateVerdict.fail(kNoTestsRan);
   final RegExpMatch? suites = RegExp(r'(\d+) of (\d+) suites').firstMatch(line);
   final RegExpMatch? left = RegExp(
     r'(\d+) suite\(s\) not run here',
@@ -699,6 +718,82 @@ GateVerdict judgeDistTest(int exitCode, String output) {
     '$tests tests passed'
     '${suites == null ? '' : ' in ${suites.group(1)}/${suites.group(2)} suites'}'
     '${left == null ? '' : ', ${left.group(1)} suite(s) no node can run'}',
+  );
+}
+
+/// The suites of a merge gate's run [head] of [files] that run again without
+/// cloud machines: with any there, whatever [unproven] says is not proven
+/// green, and whatever got no fair run (on one of its platforms), which they
+/// may be the reason of. Empty when no cloud machine was given any of it, all
+/// of [files] when the journal cannot be read whole or the run was not
+/// [finished] ([gateRunFinished]): what was never handed out has no line
+/// anywhere, and a suite that has its fair run may still lack the one of its
+/// other platform (BUG-6438).
+Set<String> gateSuitesAgain(
+  GateDistRun head,
+  CloudUnproven unproven,
+  List<String> files, {
+  required bool finished,
+}) => !unproven.used
+    ? const <String>{}
+    : unproven.unreadable || !finished
+    ? files.toSet()
+    : <String>{
+        ...unproven.why.keys,
+        ...head.noFairRun,
+        ...head.unplaceable,
+        ...head.unretried,
+        ...head.unaccounted(files),
+      };
+
+/// Whether the dist_test run that left [dir] went to its end, red or green:
+/// only then does it write its summary (sched_dist_job.dart `_finish`). One cut
+/// off (timed out, taken over, the scheduler gone) leaves none.
+bool gateRunFinished(Directory dir) =>
+    File('${dir.path}/summary.md').existsSync();
+
+/// [files] without the suites every test of which `--exclude-tags golden`
+/// leaves out: dist_test does not plan them, so they would be waited for, or
+/// asked for again, in vain (BUG-6438). All of [files] when nothing else is
+/// left: a run of nothing stays no result.
+List<String> gateRunnableSuites(String appDir, List<String> files) {
+  bool runs(String f) {
+    final File source = File('$appDir/$f');
+    return !source.existsSync() ||
+        !distSuiteExcludedWhole(source.readAsStringSync(), const <String>{
+          'golden',
+        });
+  }
+
+  final List<String> kept = files.where(runs).toList();
+  return kept.isEmpty ? files : kept;
+}
+
+/// The verdict of a run of [files] whose suites [again] ran a second time:
+/// [head] is both runs together (GateDistRun.replaced), [later] what
+/// [judgeDistTest] says of the second. Green only when that one is and every
+/// suite of either is accounted for and green.
+GateVerdict judgeRunAgain(
+  GateDistRun head,
+  GateVerdict later, {
+  required List<String> files,
+  required Set<String> again,
+}) {
+  final String ran =
+      '${files.length - again.length} of ${files.length} suites settled with '
+      'cloud machines, ${again.length} again without: ${later.summary}';
+  final int open = <String>{
+    ...head.noFairRun,
+    ...head.unplaceable,
+    ...head.unaccounted(files),
+  }.length;
+  // Of a few suites every test may be filtered out (golden); of all of them
+  // that is no result.
+  final bool laterOk =
+      later.ok || (later.summary == kNoTestsRan && again.length < files.length);
+  if (laterOk && head.red.isEmpty && open == 0) return GateVerdict.pass(ran);
+  return GateVerdict.fail(
+    '${head.red.length} red, $open without a fair run; $ran',
   );
 }
 
@@ -866,10 +961,11 @@ RegExp? _planPattern(String mainWorkflow, String variable) {
 /// Why main.yml's plan runs the full suite on this commit, or null when it
 /// runs the fast gate. The same rule, in the same order, as plan's "Decide
 /// fast gate vs full suite" step: not a pull request (`--ref`: the hosted
-/// equivalent is a workflow_dispatch), a base other than develop, a fork PR,
-/// the `full-ci` label, an empty or possibly truncated change list, or a
-/// changed file matching [pattern] (null: the pattern could not be read --
-/// fail safe, full).
+/// equivalent is a workflow_dispatch), a base other than develop, a fork PR
+/// (here only: its hosted run may take the fast gate, because it cannot set
+/// `gate`; this run can), the `full-ci` label, an empty or possibly truncated
+/// change list, or a changed file matching [pattern] (null: the pattern could
+/// not be read -- fail safe, full).
 String? hostedFullReason({
   required bool pullRequest,
   required String? baseRef,
@@ -1185,6 +1281,7 @@ class LocalUnitQueue {
     required this.readStatuses,
     required this.readPlacement,
     this.queuedOnly = false,
+    this.width = kLocalGateUnitConcurrency,
   }) : _remaining = <int>{for (int i = 0; i < total; i++) i};
 
   final int total;
@@ -1192,6 +1289,10 @@ class LocalUnitQueue {
   final Future<List<CommitStatus>?> Function() readStatuses;
   final Future<HostedPlacement> Function() readPlacement;
   final bool queuedOnly;
+
+  /// How many units run at once. What a unit still has to run on this machine
+  /// (a few suites a cloud machine cannot) must not leave those idle.
+  final int width;
   final Set<int> _remaining;
   final List<int> greenElsewhere = <int>[];
   Future<HostedPlacement>? _pending;
@@ -1213,16 +1314,38 @@ class LocalUnitQueue {
   }
 
   bool get hasWork => _remaining.isNotEmpty;
+  int _out = 0;
 
-  /// A full gate must finish the whole suite, so overlap the tail of
-  /// one unit with the next. A helper competes with the hosted queue:
-  /// two partial units earn no credit. Give the first claim the entire
-  /// idle pool, then refresh the queue before taking another. The dist
-  /// scheduler still runs batches on multiple machines concurrently.
+  /// Units overlap, so that the tail of one does not hold the next up.
   Future<void> runWorkers(Future<void> Function() worker) async {
-    final width = queuedOnly ? 1 : kLocalGateUnitConcurrency;
     await Future.wait(<Future<void>>[for (int w = 0; w < width; w++) worker()]);
   }
+
+  /// [claim], and for a helper: while another of its units still runs, waits
+  /// for one to be queued (the matrix may not exist yet when the first is
+  /// claimed). Pair each unit with [finished].
+  Future<({int index, bool hosted})?> next({
+    Duration every = const Duration(seconds: 60),
+  }) async {
+    while (true) {
+      ({int index, bool hosted})? c;
+      try {
+        c = await claim();
+      } on Object {
+        // GitHub not readable: no new unit, and no harm to the one that runs.
+        if (!queuedOnly || _out == 0) rethrow;
+      }
+      if (c != null) {
+        _out++;
+        return c;
+      }
+      if (!queuedOnly || !hasWork || _out == 0) return null;
+      await Future<void>.delayed(every);
+    }
+  }
+
+  /// A unit of [next] is over, whatever came of it.
+  void finished() => _out--;
 
   Future<HostedPlacement> _refresh() async {
     final (statuses, placement) = await (_statuses(), readPlacement()).wait;
@@ -1294,6 +1417,11 @@ class _Ran {
 /// a flag the head added and would refuse the run (exit 64), leaving the
 /// head's reds without a baseline (2026-12-09). A variable it does not know
 /// it ignores.
+///
+/// [cloud]: cloud machines may take it ([_gateOnCloud]). Only for a run whose
+/// result the caller checks (test_flow/cloud_credit.dart cloudUnproven,
+/// cloudAnalyzeUnproven) and runs again without them where it does not hold;
+/// never for a merge base's run, which excuses a red.
 Future<_Ran> _runDistTest(
   LocalGateOptions options,
   String dart,
@@ -1301,6 +1429,7 @@ Future<_Ran> _runDistTest(
   required String cwd,
   required File log,
   String? greenOutput,
+  bool cloud = false,
 }) => _run(
   dart,
   <String>['tool/dist_test.dart', ...args],
@@ -1315,18 +1444,67 @@ Future<_Ran> _runDistTest(
     if (options.assistHosted &&
         schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))
       kSchedAssistCloudEnv: '1',
+    if (cloud) kSchedNoCloudEnv: '',
+    if ((cloud || options.assistHosted) && gateHeadUsesShared('$cwd/tool'))
+      kSchedScopeEnv: 'shared',
     if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,
   },
 );
+
+/// The first scheduler generation whose clients say that a run, one in a
+/// hosted shard's place included, may go to a cloud machine.
+const int _kCloudClientGeneration = 58;
+
+/// Whether the gated commit, whose scheduler is in [toolDir], should talk to
+/// this machine's shared scheduler although develop has a newer one by now.
+/// Left to itself such a checkout runs a private one, whose jobs reach the
+/// shared one without that word (sched_protocol.dart kSchedDelegatePurpose), so every new
+/// generation on develop kept all open pull requests off the cloud machines
+/// (2026-12-24, #5637). The shared scheduler serves older clients as they are.
+/// Not for a commit whose scheduler is newer or another one: that one is not
+/// released, and nothing of it may drive the shared one.
+bool gateHeadUsesShared(
+  String toolDir, {
+  SchedReleased? Function(String toolDir) released = schedReadReleased,
+}) {
+  final File record = File('$toolDir/$kSchedGenerationFile');
+  final SchedReleased? head = record.existsSync()
+      ? schedParseGenerationRecord(record.readAsStringSync())
+      : null;
+  final SchedReleased? now = released(toolDir);
+  return head != null &&
+      now != null &&
+      head.generation >= _kCloudClientGeneration &&
+      head.generation < now.generation;
+}
+
+/// Whether cloud machines may run tests and the analyze of a merge gate run:
+/// its owner has some and lets them count (SchedCloudConfig.countForCi), and
+/// did not keep this very run off them.
+bool _gateOnCloud(LocalGateOptions options) =>
+    !options.assistHosted &&
+    (Platform.environment[kSchedNoCloudEnv] ?? '').isEmpty &&
+    schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp));
+
+/// Whether the cloud machines can run anything of a commit with the scheduler
+/// [head] while [released] is develop's. A commit that changes the scheduler
+/// gets one of its own, which has none of them: its shards would wait for a
+/// machine that never comes and hold up the other pull requests.
+bool assistReachesCloud(SchedReleased? head, SchedReleased? released) =>
+    head != null &&
+    released != null &&
+    head.generation >= _kCloudClientGeneration &&
+    (head.generation < released.generation || head == released);
 
 /// The app directory of this very script.
 final String _toolApp = File(Platform.script.toFilePath()).parent.parent.path;
 
 /// The environment of everything a gate runs: what comes of it may be posted
 /// as a commit status, so none of it goes to a cloud machine but the units
-/// that stand in for hosted shards (sched_model.dart kSchedAssistCloudEnv).
+/// that stand in for hosted shards (sched_model.dart kSchedAssistCloudEnv)
+/// and what [own] says may, by its own [kSchedNoCloudEnv] (_runDistTest).
 Map<String, String> gateChildEnvironment(Map<String, String>? own) =>
-    <String, String>{...?own, kSchedNoCloudEnv: '1'};
+    <String, String>{kSchedNoCloudEnv: '1', ...?own};
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
 ///
@@ -1771,7 +1949,25 @@ Future<int> _gate(LocalGateOptions o) async {
   if (o.assistHosted) {
     if (units == null) {
       stdout.writeln('LOCAL ASSIST: no shared full suite on $sha');
-      return 0;
+      return 1;
+    }
+    if (schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp))) {
+      final ProcessResult record = Process.runSync('git', <String>[
+        'show',
+        '$sha:fushi/tool/$kSchedGenerationFile',
+      ], workingDirectory: root);
+      if (!assistReachesCloud(
+        record.exitCode == 0
+            ? schedParseGenerationRecord('${record.stdout}')
+            : null,
+        schedReadReleased('$_toolApp/tool'),
+      )) {
+        stdout.writeln(
+          'LOCAL ASSIST: the scheduler of $sha is not one that hands work to '
+          'cloud machines; its shards are left to GitHub',
+        );
+        return 1;
+      }
     }
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
     if (checks == null) return 70;
@@ -2066,6 +2262,7 @@ Future<int> _gate(LocalGateOptions o) async {
 
         final String dart = Platform.resolvedExecutable;
         final String app = '$workdir/fushi';
+        final bool onCloud = _gateOnCloud(o);
 
         // The merge base, set up once and only when some red needs comparing.
         Future<String?> baseTree() => baseTreeOnce ??= () async {
@@ -2166,6 +2363,7 @@ Future<int> _gate(LocalGateOptions o) async {
           required String reusedNote,
           required File log,
           String? tag,
+          File? timings,
         }) async {
           // [tag] names the run's list and output directory; the units of a
           // full run each pass their own, so that they can run side by side.
@@ -2189,6 +2387,7 @@ Future<int> _gate(LocalGateOptions o) async {
             cwd: app,
             log: log,
             greenOutput: watchGreen && tag != null ? out : null,
+            cloud: onCloud,
           );
           if (watchGreen &&
               tag != null &&
@@ -2201,12 +2400,71 @@ Future<int> _gate(LocalGateOptions o) async {
                   ))) {
             return judgeDistTest(r.exitCode, r.output);
           }
-          final GateDistRun head = readGateDistRun(
+          GateDistRun head = readGateDistRun(
             Directory(out),
             filtered: package == null,
           );
+          GateVerdict v = judgeDistTest(r.exitCode, r.output);
+          bool comparable = r.exitCode == 1 && v.summary.contains('FAILED');
+          // A cloud machine's word counts only for what its event log proves
+          // green. Everything else of a run it had a part in -- red there,
+          // skipped, cut off, no fair run -- runs again without one, and what
+          // comes of that is the result.
+          final CloudUnproven unproven = onCloud
+              ? cloudUnproven(
+                  Directory(out),
+                  skippedByHosted: package == null
+                      ? readHostedSkips(
+                          timings ?? File('$app/$kSuiteTimingsPath'),
+                        )
+                      : null,
+                )
+              : const CloudUnproven.none();
+          final Set<String> again = gateSuitesAgain(
+            head,
+            unproven,
+            files,
+            finished: gateRunFinished(Directory(out)),
+          );
+          if (again.isNotEmpty) {
+            log.writeAsStringSync(
+              '${again.length} suite(s) not proven green on a cloud machine; '
+              'again without one:\n'
+              '${<String>[for (final String s in again) unproven.why[s]?.first ?? '$s: no fair run'].map((String w) => '  $w\n').join()}',
+              mode: FileMode.append,
+            );
+            stdout.writeln(
+              '  [$item] $runTag: ${again.length} of ${files.length} suite(s) '
+              'not proven green on a cloud machine, again without one',
+            );
+            final String outAgain = '$out-again';
+            final File list = File('${logs.path}/$runTag-again.txt')
+              ..writeAsStringSync('${again.join('\n')}\n');
+            _fresh(outAgain);
+            final _Ran r2 = await _runDistTest(
+              o,
+              dart,
+              <String>[
+                if (package != null) '--package=$package',
+                '--files-from=${list.path}',
+                '--output-dir=$outAgain',
+                if (package == null) ...<String>['--exclude-tags', 'golden'],
+              ],
+              cwd: app,
+              log: log,
+            );
+            final GateVerdict v2 = judgeDistTest(r2.exitCode, r2.output);
+            head = head.replaced(
+              again,
+              readGateDistRun(Directory(outAgain), filtered: package == null),
+            );
+            v = judgeRunAgain(head, v2, files: files, again: again);
+            comparable =
+                v2.ok ||
+                v2.summary == kNoTestsRan ||
+                (r2.exitCode == 1 && v2.summary.contains('FAILED'));
+          }
           final Map<String, String> suites = gateSuiteStatuses(head, reused);
-          final GateVerdict v = judgeDistTest(r.exitCode, r.output);
           if (v.ok) {
             return GateVerdict(
               true,
@@ -2223,10 +2481,7 @@ Future<int> _gate(LocalGateOptions o) async {
           }.toList();
           // Compared only as "these suites ran and are red": dist_test's red exit
           // with a FAILED verdict, every suite accounted for.
-          if (r.exitCode != 1 ||
-              !v.summary.contains('FAILED') ||
-              unaccounted.isNotEmpty ||
-              head.red.isEmpty) {
+          if (!comparable || unaccounted.isNotEmpty || head.red.isEmpty) {
             // Not a clean "these suites are red": nothing to compare.
             return GateVerdict(
               false,
@@ -2363,18 +2618,35 @@ Future<int> _gate(LocalGateOptions o) async {
         });
         await Future.wait(<Future<void>>[
           item('analyze', (File log) async {
-            _fresh('${logs.path}/dist-analyze');
-            final _Ran r = await _runDistTest(
-              o,
-              dart,
-              <String>[
-                '--analyze',
-                // The run's logs outlive the throwaway worktree.
-                '--output-dir=${logs.path}/dist-analyze',
-              ],
-              cwd: app,
-              log: log,
+            Future<_Ran> analyze({required bool cloud}) {
+              _fresh('${logs.path}/dist-analyze');
+              return _runDistTest(
+                o,
+                dart,
+                <String>[
+                  '--analyze',
+                  // The run's logs outlive the throwaway worktree.
+                  '--output-dir=${logs.path}/dist-analyze',
+                ],
+                cwd: app,
+                log: log,
+                cloud: cloud,
+              );
+            }
+
+            _Ran r = await analyze(cloud: onCloud);
+            final String? unproven = cloudAnalyzeUnproven(
+              gateAnalyzeNode(r.output),
+              r.exitCode,
+              r.output,
             );
+            if (unproven != null) {
+              stdout.writeln(
+                '  [analyze] not proven clean on a cloud machine ($unproven), '
+                'again without one',
+              );
+              r = await analyze(cloud: false);
+            }
             final GateVerdict v = judgeDistAnalyze(r.exitCode, r.output);
             if (v.ok) return v;
             final List<AnalyzerDiagnostic> head = parseAnalyzerDiagnostics(
@@ -2436,8 +2708,13 @@ Future<int> _gate(LocalGateOptions o) async {
                 dart: dart,
                 logs: logs,
                 log: log,
-                runUnit: (String unit, List<String> files, File unitLog) =>
-                    runSuites(
+                runUnit:
+                    (
+                      String unit,
+                      List<String> files,
+                      File unitLog,
+                      File timings,
+                    ) => runSuites(
                       item: 'tests',
                       package: null,
                       files: files,
@@ -2446,6 +2723,7 @@ Future<int> _gate(LocalGateOptions o) async {
                       reusedNote: '',
                       log: unitLog,
                       tag: unit,
+                      timings: timings,
                     ),
               );
             }
@@ -2540,7 +2818,7 @@ Future<int> _gate(LocalGateOptions o) async {
             return runSuites(
               item: 'tests',
               package: null,
-              files: run,
+              files: gateRunnableSuites(app, run),
               reused: reused,
               reusedReds: reusedReds,
               reusedNote: note,
@@ -2791,6 +3069,7 @@ Future<GateVerdict> _runUnits({
     String tag,
     List<String> files,
     File log,
+    File timings,
   )
   runUnit,
 }) async {
@@ -2974,6 +3253,13 @@ Future<GateVerdict> _runUnits({
       }
     },
     queuedOnly: o.assistHosted,
+    width: o.assistHosted
+        ? schedAssistUnits(
+            schedCloudAssistMachines(
+              heavyOffloadConfig(Platform.environment, _toolApp),
+            ),
+          )
+        : kLocalGateUnitConcurrency,
     readPlacement: () async {
       final List<Map<String, dynamic>>? rows = await hostedChecks(o.repo, sha);
       if (rows == null && o.assistHosted) {
@@ -2998,6 +3284,7 @@ Future<GateVerdict> _runUnits({
   // reds, suites left to CI): they pass this gate, never written as green.
   final Map<int, GateVerdict> notWhole = <int, GateVerdict>{};
 
+  final File timings = File(tablePath ?? '$app/$kSuiteTimingsPath');
   bool superseded = false;
   Future<void> worker() async {
     while (queue.hasWork) {
@@ -3005,103 +3292,112 @@ Future<GateVerdict> _runUnits({
         superseded = true;
         return;
       }
-      final claim = await queue.claim();
+      final claim = await queue.next();
       if (claim == null) return;
-      final int i = claim.index;
-      stdout.writeln(
-        '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
-        '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
-      );
-      final tag = 'unit-$i-of-$total';
-      Future<GateVerdict> run() =>
-          runUnit(tag, shards[i], File('${logs.path}/$tag.log'));
-      final marker = watchGreen ? kGreenUnitFile : kHostedStartedFile;
-      final signal = File('${logs.path}/dist-$tag/$marker');
-      final GateVerdict v = o.assistHosted && assistPlan != null
-          ? await whileAssisting(
-              signal: signal,
-              started: () => hostedTestsStarted(
-                repo: o.repo,
-                sha: sha,
-                plan: assistPlan,
-                index: i,
-                total: total,
-              ),
-              run: run,
-            )
-          : watchGreen
-          ? await whileAssisting(
-              signal: signal,
-              head: head,
-              started: () => queue.confirmed(i),
-              run: run,
-            )
-          : await run();
-      if (watchGreen && head?.superseded == true) {
-        superseded = true;
-        return;
-      }
-      if (watchGreen &&
-          signal.existsSync() &&
-          v.summary.endsWith('NOT RUN - $kGreenUnitReason') &&
-          await queue.confirmed(i)) {
-        greenElsewhere.add(i);
-        stdout.writeln('  [units] $tag: verified elsewhere; no local credit');
-        continue;
-      }
-      if (o.assistHosted &&
-          signal.existsSync() &&
-          v.summary.endsWith('NOT RUN - $kHostedYieldReason')) {
-        stdout.writeln('  [units] $tag: hosted tests started; no local credit');
-        continue;
-      }
-      stdout.writeln('  [units] ${unitContext(i, total)}: $v');
-      if (!v.ok) {
-        // Never written to the unit's status: the hosted shard may green it.
-        red[i] = v.summary;
-        continue;
-      }
-      if (!unitWhollyGreen(v, shards[i])) {
-        notWhole[i] = v;
-        continue;
-      }
-      // Green is not enough when a cloud machine says so: nothing may have
-      // been left out there that GitHub's own shard runs.
-      final CloudCredit cloud = o.assistHosted
-          ? cloudCredit(
-              Directory('${logs.path}/dist-$tag'),
-              skippedByHosted: readHostedSkips(
-                File(tablePath ?? '$app/$kSuiteTimingsPath'),
-              ),
-            )
-          : const CloudCredit.none();
-      if (cloud.why.isNotEmpty) {
+      try {
+        final int i = claim.index;
         stdout.writeln(
-          '  [units] $tag: left to GitHub, not counted (a suite the machine '
-          'itself gets wrong belongs in kSchedCloudUnfit):',
+          '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
+          '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
         );
-        for (final String w in cloud.why.take(20)) {
-          stdout.writeln('    $w');
+        final tag = 'unit-$i-of-$total';
+        Future<GateVerdict> run() =>
+            runUnit(tag, shards[i], File('${logs.path}/$tag.log'), timings);
+        final marker = watchGreen ? kGreenUnitFile : kHostedStartedFile;
+        final signal = File('${logs.path}/dist-$tag/$marker');
+        final GateVerdict v = o.assistHosted && assistPlan != null
+            ? await whileAssisting(
+                signal: signal,
+                started: () => hostedTestsStarted(
+                  repo: o.repo,
+                  sha: sha,
+                  plan: assistPlan,
+                  index: i,
+                  total: total,
+                ),
+                run: run,
+              )
+            : watchGreen
+            ? await whileAssisting(
+                signal: signal,
+                head: head,
+                started: () => queue.confirmed(i),
+                run: run,
+              )
+            : await run();
+        if (watchGreen && head?.superseded == true) {
+          superseded = true;
+          return;
         }
-        notWhole[i] = v;
-        continue;
-      }
-      ranHere.add(i);
-      if (o.postStatus) {
-        await gh(
-          unitStatusCommand(
-            repo: o.repo,
-            sha: sha,
-            index: i,
-            total: total,
-            description: unitDescription(
-              digest: digest,
-              table: table,
-              by: cloud.ran ? 'cloud' : 'local',
-              detail: v.summary,
-            ),
-          ),
+        if (watchGreen &&
+            signal.existsSync() &&
+            v.summary.endsWith('NOT RUN - $kGreenUnitReason') &&
+            await queue.confirmed(i)) {
+          greenElsewhere.add(i);
+          stdout.writeln('  [units] $tag: verified elsewhere; no local credit');
+          continue;
+        }
+        if (o.assistHosted &&
+            signal.existsSync() &&
+            v.summary.endsWith('NOT RUN - $kHostedYieldReason')) {
+          stdout.writeln(
+            '  [units] $tag: hosted tests started; no local credit',
+          );
+          continue;
+        }
+        stdout.writeln('  [units] ${unitContext(i, total)}: $v');
+        if (!v.ok) {
+          // Never written to the unit's status: the hosted shard may green it.
+          red[i] = v.summary;
+          continue;
+        }
+        if (!unitWhollyGreen(v, shards[i])) {
+          notWhole[i] = v;
+          continue;
+        }
+        // Green is not enough when a cloud machine says so: nothing may have
+        // been left out there that GitHub's own shard runs.
+        final CloudCredit cloud = o.assistHosted
+            ? cloudCredit(
+                Directory('${logs.path}/dist-$tag'),
+                skippedByHosted: readHostedSkips(timings),
+              )
+            : const CloudCredit.none();
+        if (cloud.why.isNotEmpty) {
+          stdout.writeln(
+            '  [units] $tag: left to GitHub, not counted (a suite the machine '
+            'itself gets wrong belongs in kSchedCloudUnfit):',
+          );
+          for (final String w in cloud.why.take(20)) {
+            stdout.writeln('    $w');
+          }
+          notWhole[i] = v;
+          continue;
+        }
+        ranHere.add(i);
+        // A merge gate's unit was checked as it ran (runSuites).
+        final CloudUnproven rested = cloudUnproven(
+          Directory('${logs.path}/dist-$tag'),
+          skippedByHosted: null,
         );
+        if (o.postStatus) {
+          await gh(
+            unitStatusCommand(
+              repo: o.repo,
+              sha: sha,
+              index: i,
+              total: total,
+              description: unitDescription(
+                digest: digest,
+                table: table,
+                by: cloud.ran || rested.ran ? 'cloud' : 'local',
+                detail: v.summary,
+              ),
+            ),
+          );
+        }
+      } finally {
+        queue.finished();
       }
     }
   }

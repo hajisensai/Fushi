@@ -25,7 +25,8 @@ import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
 import '../../tool/sched/sched_remote_cloud.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
-import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../../tool/test_flow/dist_plan.dart' show DistPlatform, kDistAppPackage;
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory tmp;
@@ -86,6 +87,8 @@ void main() {
       idleFor: idle,
       tick: const Duration(milliseconds: 100),
       beat: const Duration(milliseconds: 300),
+      idleTick: const Duration(milliseconds: 100),
+      idleBeat: const Duration(milliseconds: 300),
       log: said.add,
     );
   }
@@ -201,6 +204,62 @@ void main() {
       expect(late.code, 255);
       expect(late.err, contains('ended'));
       expect(await worker('c').serve(), isFalse, reason: '没有新的召唤');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('各台编好的原生库合在一起：不盖掉别人的，后编好的也传到已经开着的机器', () async {
+      void lib(CloudWorker w, String set) {
+        final String disk = File(
+          '${w.home}/.fushi-cloud-boot',
+        ).readAsStringSync().trim();
+        File('${w.home}/fushi-dist/$disk/.git/fushi-dist/native/$set/lib.so')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(set);
+      }
+
+      Set<String> there() => git(<String>[
+        'ls-tree',
+        '-r',
+        '--name-only',
+        kCloudNativeBranch,
+      ], at: mailbox()).split('\n').toSet();
+
+      Future<void> until(String what, bool Function() ok) =>
+          untilReal(ok, what: what);
+
+      final CloudLink one = link();
+      await one.offer();
+      final CloudWorker a = worker('a', idle: const Duration(minutes: 1));
+      unawaited(a.serve());
+      await up(one);
+      lib(a, 'dict/k1');
+      await until(
+        '第一台的没交上去',
+        () => said.any((String s) => s.startsWith('left 1 native')),
+      );
+
+      final CloudLink two = CloudLink(
+        machine: 2,
+        box: end('pc2'),
+        poll: const Duration(milliseconds: 100),
+      );
+      addTearDown(two.close);
+      await two.offer();
+      final CloudWorker b = worker('b', idle: const Duration(minutes: 1));
+      unawaited(b.serve());
+      await up(two);
+      lib(b, 'dict/k2');
+      final File reached = File(
+        '${a.home}/fushi-native/.git/fushi-dist/native/dict/k2/lib.so',
+      );
+      await until(
+        '第二台编的没传到第一台',
+        () =>
+            there().length == 2 &&
+            reached.existsSync() &&
+            reached.readAsStringSync().isNotEmpty,
+      );
+      expect(there(), <String>{'dict/k1/lib.so', 'dict/k2/lib.so'});
+      expect(reached.readAsStringSync(), 'dict/k2');
     }, timeout: const Timeout(Duration(minutes: 2)));
   }, testOn: 'linux');
 
@@ -325,6 +384,24 @@ void main() {
       expect(fired, kSchedCloudWakeTries + 1);
     });
 
+    test('正在来只算头几分钟：没叫过的头一台、刚叫过的；迟到、被拒都不算', () async {
+      const Duration work = Duration(minutes: 1);
+      final CloudSchedRemote first = node(1);
+      expect(first.coming, isTrue);
+      expect(node(2).coming, isFalse);
+      await want(first, work);
+      expect(first.coming, isTrue);
+      now = now.add(kSchedCloudArrival);
+      expect(first.coming, isFalse);
+      now = now.add(kSchedCloudWakePatience);
+      await want(first, work);
+      expect(fired, 2);
+      expect(first.coming, isFalse, reason: '上一次没来，不再为它耽误');
+      answer = (why: 'the trigger answered 401', again: false);
+      await want(node(3), kSchedCloudWorkPerMachine * 3);
+      expect(node(3).coming, isFalse);
+    });
+
     test('令牌不对就歇着，主人改过配置立刻再试', () async {
       answer = (why: 'the trigger answered 401', again: false);
       await want(node(1), const Duration(minutes: 1));
@@ -348,6 +425,48 @@ void main() {
       );
       expect(fired, 1);
     });
+  });
+
+  test('信箱里每个库最多留 $kCloudNativePerCrate 份，自己的先留，别的库不受影响', () {
+    final Set<String> mine = <String>{'a/new', 'a/k0'};
+    final Set<String> theirs = <String>{
+      for (int i = 0; i < kCloudNativePerCrate; i++) 'a/k$i',
+      'b/k0',
+    };
+    final Set<String> drop = cloudNativeDrop(theirs, mine);
+    expect(drop, hasLength(1));
+    expect(drop.single, startsWith('a/'));
+    expect(mine.intersection(drop), isEmpty);
+    expect(cloudNativeDrop(theirs, <String>{'b/new'}), isEmpty);
+  });
+
+  test('多少台就同时领几片、跑几个 PR：跟着配的台数走，有上下限', () {
+    expect(<int>[1, 4, 8, 16].map(schedAssistUnits), <int>[2, 2, 3, 5]);
+    expect(<int>[1, 4, 8, 16].map(schedAssistRuns), <int>[1, 2, 3, 4]);
+    expect(schedAssistUnits(0), 2, reason: '没有云端机器：别的节点照旧接着跑');
+  });
+
+  test('所有机器合着问一次信箱：几秒内同一个回答，问不到就下次再问', () async {
+    int asked = 0;
+    bool reachable = true;
+    final SchedCloudTips tips = SchedCloudTips(() async {
+      asked++;
+      if (!reachable) throw CloudBoxError('offline');
+      return <String, String>{'n': '$asked'};
+    }, keep: const Duration(milliseconds: 200));
+    final List<Map<String, String>> first = await Future.wait(
+      <Future<Map<String, String>>>[for (int i = 0; i < 16; i++) tips()],
+    );
+    expect(first.map((Map<String, String> m) => m['n']).toSet(), <String>{'1'});
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    reachable = false;
+    await expectLater(tips(), throwsA(isA<CloudBoxError>()));
+    reachable = true;
+    expect((await tips())['n'], '3');
+  });
+
+  test('没活的机器少报到，也还在「没消息就当它走了」的时限以内', () {
+    expect(kCloudIdleBeat * 2 + kCloudIdleTick * 4, lessThan(kCloudGone));
   });
 
   test('配置：令牌只发给 Anthropic，不合规的一律拒绝', () {
@@ -532,15 +651,17 @@ void main() {
     });
 
     group('云端能跑的不占本机', () {
-      SchedNode cloudNode({bool healthy = true}) => SchedNode(
-        name: 'cloud-1',
-        platform: DistPlatform.linux,
-        capabilities: const <String>{},
-        slots: 1,
-        flutterVersion: '1.0.0',
-        cloud: true,
-        healthy: healthy,
-      );
+      SchedNode cloudNode({bool healthy = true, bool coming = false}) =>
+          SchedNode(
+            name: 'cloud-1',
+            platform: DistPlatform.linux,
+            capabilities: const <String>{},
+            slots: 1,
+            flutterVersion: '1.0.0',
+            cloud: true,
+            healthy: healthy,
+            coming: coming,
+          );
       const SchedNode here = SchedNode(
         name: kSchedLocalNode,
         platform: DistPlatform.windows,
@@ -549,24 +670,77 @@ void main() {
         flutterVersion: '1.0.0',
         speed: 0.01,
       );
-      Set<String> at(SchedJob j, {bool up = true}) => <String>{
-        for (final SchedPlacement p in schedPlace(
-          SchedWorld(
-            nowUs: 0,
-            nodes: <SchedNode>[
-              here,
-              cloudNode(healthy: up),
-            ],
-            jobs: <SchedJob>[j],
-            running: const <SchedRunning>[],
-          ),
-        ))
-          p.node,
-      };
+      Set<String> at(SchedJob j, {bool up = true, bool coming = false}) =>
+          <String>{
+            for (final SchedPlacement p in schedPlace(
+              SchedWorld(
+                nowUs: 0,
+                nodes: <SchedNode>[
+                  here,
+                  cloudNode(healthy: up, coming: coming),
+                ],
+                jobs: <SchedJob>[j],
+                running: const <SchedRunning>[],
+              ),
+            ))
+              p.node,
+          };
 
       test('机器在：再快的本机空槽也不拿；没来：照旧在本机', () {
         expect(at(job(cloudOk: true)), <String>{'cloud-1'});
         expect(at(job(cloudOk: true), up: false), <String>{kSchedLocalNode});
+      });
+
+      test('机器正在来：长的等它，短的先在本机跑', () {
+        final SchedJob long = job(
+          cloudOk: true,
+          weightMs: kSchedCloudWaitMs ~/ 2,
+        );
+        expect(at(long, up: false, coming: true), isEmpty);
+        expect(at(long, up: false), <String>{kSchedLocalNode});
+        expect(at(job(cloudOk: true), up: false, coming: true), <String>{
+          kSchedLocalNode,
+        });
+        expect(
+          at(
+            job(
+              cloudOk: true,
+              weightMs: kSchedCloudWaitMs,
+              platforms: <DistPlatform>{DistPlatform.windows},
+            ),
+            up: false,
+            coming: true,
+          ),
+          <String>{kSchedLocalNode},
+        );
+      });
+
+      test('全量 analyze 让给云端，只查几个文件的照旧看价钱', () {
+        SchedJob analyze(String scope, {bool cloudOk = true}) => SchedJob(
+          id: 's/a',
+          session: 's',
+          kind: SchedJobKind.analyze,
+          submittedUs: 0,
+          pending: const <SchedUnit>[
+            SchedUnit(id: 0, path: 'analyze', weightMs: 60000),
+          ],
+          remoteAllowed: true,
+          cloudOk: cloudOk,
+          memMb: 1000,
+          capMb: 1000,
+          memScope: scope,
+          flutterVersion: '1.0.0',
+        );
+        final SchedJob whole = analyze(kDistAppPackage);
+        expect(at(whole), <String>{'cloud-1'});
+        expect(at(whole, up: false, coming: true), isEmpty);
+        expect(at(whole, up: false), <String>{kSchedLocalNode});
+        expect(at(analyze(kDistAppPackage, cloudOk: false)), <String>{
+          kSchedLocalNode,
+        });
+        expect(at(analyze('$kDistAppPackage:0123abcd')), <String>{
+          kSchedLocalNode,
+        });
       });
 
       test('很短的活、云端跑不了的活、没说可以上云的活仍在本机', () {
@@ -632,7 +806,31 @@ void main() {
       });
     });
 
-    test('替 GitHub 跑的分片说可以，本地门跑的其余一切都不说', () {
+    test('本地门只有自己点名、结果要核对的那几次说可以', () {
+      expect(
+        schedPurpose(
+          'dist_test',
+          gateChildEnvironment(<String, String>{kSchedNoCloudEnv: ''}),
+        ),
+        'dist_test$kSchedCloudPurposeSuffix',
+      );
+      final String gate = File('tool/local_gate.dart').readAsStringSync();
+      // The tests, the analyze, and the analyze's own parameter. A merge
+      // base's run (it excuses a red) and a second run never say so.
+      expect(
+        RegExp(
+          r'\bcloud: \w+',
+        ).allMatches(gate).map((Match m) => m[0]).toList(),
+        <String>[
+          'cloud: onCloud',
+          'cloud: cloud',
+          'cloud: onCloud',
+          'cloud: false',
+        ],
+      );
+    });
+
+    test('替 GitHub 跑的分片说可以，本地门跑的其余一切默认都不说', () {
       expect(
         schedPurpose('dist_test', const <String, String>{}),
         endsWith(kSchedCloudPurposeSuffix),

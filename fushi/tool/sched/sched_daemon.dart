@@ -66,6 +66,7 @@ import '../test_flow/dist_plan.dart'
         DistPlatform,
         DistSpeed,
         distHostPlatform,
+        kDistAppPackage,
         kDistCoverageProcessCost,
         kDistRestartManager;
 import '../test_flow/bounded_log.dart';
@@ -90,8 +91,9 @@ import 'sched_remote_cloud.dart'
     show
         SchedWakeable,
         createCloudRemotes,
-        schedCloudConfigPath,
-        schedCloudCounts;
+        schedAssistRuns,
+        schedCloudAssistMachines,
+        schedCloudConfigPath;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
@@ -1024,11 +1026,23 @@ class SchedDaemon {
   bool _idleCapacity() {
     if (_retiring || _stopped) return false;
     if (_cloudAssist) {
-      // Their time, not this machine's, however busy it is.
-      return !_jobs.values.any(
-        (_Job j) =>
-            !j.ended && !j.doneSent && j.pending.isNotEmpty && j.cloudOk,
-      );
+      // Their time, not this machine's, however busy it is: only work that
+      // one of them could take keeps them. What waits for this machine alone
+      // (a build, a suite only Windows runs) does not.
+      final List<SchedJob> waiting = <SchedJob>[
+        for (final _Job j in _jobs.values)
+          if (!j.ended &&
+              !j.doneSent &&
+              j.pending.isNotEmpty &&
+              j.cloudOk &&
+              j.remoteAllowed)
+            _jobView(j),
+      ];
+      return waiting.isEmpty ||
+          !_nodes(_nowUs).any(
+            (SchedNode n) =>
+                n.cloud && schedWaitingFor(n, waiting) > Duration.zero,
+          );
     }
     if (_jobs.values.any(
       (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
@@ -1057,11 +1071,13 @@ class SchedDaemon {
     if (gate == null || path == null) return;
     AutoGateConfig config;
     try {
-      final bool cloud = schedCloudCounts(path);
+      final int machines = schedCloudAssistMachines(path);
+      final bool cloud = machines > 0;
       config = AutoGateConfig.read(
         jsonDecode(File(path).readAsStringSync()),
         configPath: path,
         cloudCounts: cloud,
+        assistRuns: cloud ? schedAssistRuns(machines) : kAutoGateMaxRunning,
       );
       _cloudAssist = cloud && config.assistOnly;
     } on Object catch (e) {
@@ -2381,6 +2397,10 @@ class SchedDaemon {
           measuredMb: _measuredOn(n.name),
           standby: n.remote.standby,
           cloud: n.remote is SchedWakeable,
+          coming: switch (n.remote) {
+            final SchedWakeable w => w.coming,
+            _ => false,
+          },
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -2473,6 +2493,13 @@ class SchedDaemon {
         final int margin = room ~/ 32;
         admission -= margin < 192 ? margin : 192;
       }
+    }
+    if (!measured &&
+        n.remote is SchedWakeable &&
+        j.kind == SchedJobKind.analyze &&
+        j.memScope == kDistAppPackage &&
+        admission > kSchedCloudAnalyzeMb) {
+      admission = kSchedCloudAnalyzeMb;
     }
     return SchedRemoteMemory(
       capMb: capMb,

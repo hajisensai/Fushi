@@ -140,6 +140,8 @@ void main() {
     // 离开页面（不等防抖）。
     await tester.pumpWidget(const SizedBox());
     await settle(tester, draftOnDisk);
+    // 盘上那份可能是离开前防抖写的旧稿：等离开时的这次也写完。
+    await drainFeedbackDraftStore(tester, service);
     final FeedbackComposeDraft? saved = await readDraft(tester);
     expect(saved, isNotNull);
     expect(saved!.title, '想要深色图标');

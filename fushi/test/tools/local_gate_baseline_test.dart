@@ -246,7 +246,93 @@ void main() {
         filtered: true,
       );
       expect(run.noFairRun, isEmpty);
+      expect(run.unretried, isEmpty);
       expect(run.suites['test/c_test.dart']!.node, 'self-linux');
+    });
+
+    test('一个文件两个平台各跑一次：一边的绿盖不住另一边的红、没跑成、没机器', () {
+      final GateDistRun red = readGateDistRun(
+        _distDir(<
+          ({
+            String node,
+            String purpose,
+            String outcome,
+            Map<String, Map<String, String?>> suites,
+          })
+        >[
+          (
+            node: 'local',
+            purpose: 'first',
+            outcome: 'failed',
+            suites: <String, Map<String, String?>>{
+              'test/a_test.dart': <String, String?>{'a1': 'boom'},
+            },
+          ),
+          (
+            node: 'self-mac',
+            purpose: 'first',
+            outcome: 'ok',
+            suites: <String, Map<String, String?>>{
+              'test/a_test.dart': <String, String?>{'a1': null},
+            },
+          ),
+        ]),
+        filtered: true,
+      );
+      expect(red.red.single.node, 'local');
+      final GateDistRun lost = readGateDistRun(
+        _distDir(
+          <
+            ({
+              String node,
+              String purpose,
+              String outcome,
+              Map<String, Map<String, String?>> suites,
+            })
+          >[
+            (
+              node: 'self-mac',
+              purpose: 'first',
+              outcome: 'infra',
+              suites: <String, Map<String, String?>>{
+                'test/a_test.dart': <String, String?>{},
+              },
+            ),
+            (
+              node: 'local',
+              purpose: 'first',
+              outcome: 'ok',
+              suites: <String, Map<String, String?>>{
+                'test/a_test.dart': <String, String?>{'a1': null},
+              },
+            ),
+          ],
+          runLog:
+              '  NO WORKER AVAILABLE: test/a_test.dart needs mac: no worker was free to run it (busy)\n',
+        ),
+        filtered: true,
+      );
+      expect(lost.unretried, <String>{'test/a_test.dart'});
+      expect(lost.unplaceable, <String>{'test/a_test.dart'});
+    });
+
+    test('第二轮把第一轮有机器的留给 CI：算没跑成', () {
+      const GateDistRun none = GateDistRun(
+        suites: <String, GateSuiteRun>{},
+        reruns: <String, List<GateSuiteRun>>{},
+        noFairRun: <String>{},
+        leftToCi: <String>{'was'},
+      );
+      const GateDistRun later = GateDistRun(
+        suites: <String, GateSuiteRun>{},
+        reruns: <String, List<GateSuiteRun>>{},
+        noFairRun: <String>{},
+        leftToCi: <String>{'was', 'now'},
+      );
+      expect(
+        none.replaced(const <String>{'was', 'now'}, later).unplaceable,
+        <String>{'now'},
+      );
     });
   });
 
