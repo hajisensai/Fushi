@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The setup script of the Claude cloud environment the unit machines run in
+# The setup script of the cloud environment the unit machines run in
 # (docs/agent/cloud-units.md). The environment's own setup script is one line
 # that runs this file from develop, so it changes with the repository.
 #
@@ -10,8 +10,11 @@
 set -euo pipefail
 
 repo=${FUSHI_CLOUD_REPO:-https://github.com/hajisensai/fushi}
-base=/opt/fushi-cloud
-mkdir -p "$base"
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=env.sh
+. "$here/env.sh"
+base=$FUSHI_CLOUD_BASE
+mkdir -p "$base/bin"
 t0=$SECONDS
 step() { echo "[setup $((SECONDS - t0))s] $*"; }
 
@@ -22,7 +25,9 @@ step "checkout $(git -C "$base/seed" rev-parse --short HEAD)"
 
 version=$(sed -nE 's/.*"flutter"[[:space:]]*:[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$base/seed/fushi/.fvmrc")
 [ -n "$version" ] || { echo "no Flutter version in fushi/.fvmrc" >&2; exit 1; }
-if [ "$(cat "$base/flutter.version" 2> /dev/null || true)" != "$version" ]; then
+if [ "$FUSHI_CLOUD_FLUTTER" != "$base/flutter" ]; then
+  [ -x "$FUSHI_CLOUD_FLUTTER/bin/dart" ] || { echo "missing external Flutter SDK: $FUSHI_CLOUD_FLUTTER" >&2; exit 1; }
+elif [ ! -x "$base/flutter/bin/dart" ] || [ "$(cat "$base/flutter.version" 2> /dev/null || true)" != "$version" ]; then
   rm -rf "$base/flutter"
   # Unpacked while it downloads.
   curl -fsS --retry 3 \
@@ -30,12 +35,21 @@ if [ "$(cat "$base/flutter.version" 2> /dev/null || true)" != "$version" ]; then
     xz -dc -T0 | tar -x -C "$base"
   echo "$version" > "$base/flutter.version"
 fi
-git config --global --add safe.directory '*'
+# The official tarball may preserve the publisher's uid when unpacked as root.
+if (( EUID == 0 )); then
+  git config --global --add safe.directory "$FUSHI_CLOUD_FLUTTER"
+fi
 step "Flutter $version"
 
 # Hosted runners resolve the fully qualified `localhost.`, this image does not
 # (test/media/novel/lnreader_fetch_bridge_test.dart).
-getent hosts localhost. > /dev/null || echo '127.0.0.1 localhost.' >> /etc/hosts
+if ! getent hosts localhost. > /dev/null; then
+  if [ -w /etc/hosts ]; then
+    echo '127.0.0.1 localhost.' >> /etc/hosts
+  else
+    step "localhost. unresolved, /etc/hosts is read-only"
+  fi
+fi
 
 # Some suites drive a real Chrome, and skip or fail without one: hosted runners
 # have it, this image does not. Google's package host is not on the default
@@ -59,20 +73,27 @@ if [ ! -x "$base/chrome-$chrome/chrome-linux64/chrome" ]; then
 fi
 if [ -x "$base/chrome-$chrome/chrome-linux64/chrome" ]; then
   missing=$(ldd "$base/chrome-$chrome/chrome-linux64/chrome" | grep -c 'not found' || true)
-  if [ "$missing" != 0 ]; then
+  if [ "$missing" != 0 ] && (( EUID == 0 )); then
     apt-get update -qq
     apt-get install -y -qq libnss3 libgbm1 libatk-bridge2.0-0t64 libcups2t64 \
       libxcomposite1 libxdamage1 libxkbcommon0 libasound2t64 > /dev/null
   fi
-  command -v google-chrome > /dev/null ||
-    ln -sfn "$base/chrome-$chrome/chrome-linux64/chrome" /usr/bin/google-chrome
-  step "$(google-chrome --version)"
+  if "$base/chrome-$chrome/chrome-linux64/chrome" --version; then
+    if (( EUID == 0 )); then
+      command -v google-chrome > /dev/null ||
+        ln -sfn "$base/chrome-$chrome/chrome-linux64/chrome" /usr/bin/google-chrome
+    else
+      ln -sfn "$base/chrome-$chrome/chrome-linux64/chrome" "$base/bin/google-chrome"
+    fi
+  else
+    step "Chrome unavailable, only headless-capable workers may run browser suites"
+  fi
 fi
 
-bash "$base/seed/tool/cloud_units/toolchain.sh"
+bash "$here/toolchain.sh"
 step "C++ toolchain"
 
 # Fills the pub cache, the patched-package and SDK stores and the vendored
 # binary cache; a later commit only fetches what differs.
-bash "$base/seed/tool/cloud_units/prepare.sh" deps "$base/seed"
+bash "$here/prepare.sh" deps "$base/seed"
 step "dependencies"
