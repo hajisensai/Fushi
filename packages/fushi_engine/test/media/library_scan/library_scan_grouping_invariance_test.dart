@@ -343,6 +343,12 @@ class _TestHost implements LibraryScanHost {
   SourceMissingPrune get prune => const SourceMissingPrune(enabled: false);
 }
 
+/// 一次「首扫 → 无变化重扫 → 增量重扫」的归组快照。
+typedef _GroupingRun = ({
+  Map<String, List<String>> first,
+  Map<String, List<String>> incremental,
+});
+
 /// 抽取库内「合集名 → 有序成员标题列表」，抹平自增 ID 与路径差异用于跨传输 / 跨重扫对照。
 Future<Map<String, List<String>>> _collectionSnapshot(FushiDatabase db) async {
   final List<MediaCollectionRow> collections = await db
@@ -415,12 +421,16 @@ void main() {
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('movie');
 
-    Future<Map<String, List<String>>> scanTransport({
+    // 每轮增量都新增这一集，扫完删掉：下一个传输要从同一份初始样本开始。
+    final File newEpisode = File(
+      p.join(videoDir.path, '異世界冒険記', 'Season 01', '[Sub] 異世界冒険記 - S01E04.mkv'),
+    );
+
+    Future<_GroupingRun> scanTransport({
       required String runName,
       required String transport,
       required String rootPath,
       required Map<String, String> mounts,
-      required bool runIncremental,
     }) async {
       final Directory docs = Directory(p.join(temp.path, 'docs_$runName'))
         ..createSync(recursive: true);
@@ -460,53 +470,56 @@ void main() {
         expect(s2.importedMediaCount, 0);
         expect(await _collectionSnapshot(db), equals(snap1));
 
-        if (runIncremental) {
-          File(
-            p.join(
-              videoDir.path,
-              '異世界冒険記',
-              'Season 01',
-              '[Sub] 異世界冒険記 - S01E04.mkv',
-            ),
-          ).writeAsStringSync('ep4');
-          final SourceScanSummary s3 = await scanner.scan(source);
-          expect(s3.error, isNull);
-          expect(s3.importedMediaCount, 1);
-          final Map<String, List<String>> snap3 = await _collectionSnapshot(db);
-          expect(snap3['異世界冒険記'], hasLength(4));
-          expect(snap3['Chronicle Alpha'], hasLength(3));
-        }
-        return snap1;
+        newEpisode.writeAsStringSync('ep4');
+        final SourceScanSummary s3 = await scanner.scan(source);
+        expect(s3.error, isNull);
+        expect(s3.importedMediaCount, 1);
+        return (first: snap1, incremental: await _collectionSnapshot(db));
       } finally {
+        if (newEpisode.existsSync()) newEpisode.deleteSync();
         await db.close();
       }
     }
 
-    final Map<String, List<String>> localSnap = await scanTransport(
+    final _GroupingRun localSnap = await scanTransport(
       runName: 'local_v',
       transport: 'local',
       rootPath: videoDir.path,
       mounts: const <String, String>{},
-      runIncremental: false,
     );
-    final Map<String, List<String>> netSnap = await scanTransport(
+    final _GroupingRun netSnap = await scanTransport(
       runName: 'net_v',
       transport: 'webdav',
       rootPath: 'https://nas.local/webdav/videos',
       mounts: <String, String>{
         'https://nas.local/webdav/videos': videoDir.path,
       },
-      runIncremental: true,
     );
 
-    expect(
-      localSnap.keys,
-      unorderedEquals(<String>['異世界冒険記', 'Chronicle Alpha']),
-    );
-    expect(netSnap, equals(localSnap));
+    // 集序与成员写死成字面量：只比「本地 == 网络」的话，两边一起排错也是绿的。
+    const List<String> alpha = <String>[
+      '[Sub] Chronicle Alpha - S01E01',
+      '[Sub] Chronicle Alpha - S01E02',
+      '[Sub] Chronicle Alpha - S01E03',
+    ];
+    const List<String> isekai = <String>[
+      '[Sub] 異世界冒険記 - S01E01',
+      '[Sub] 異世界冒険記 - S01E02',
+      '[Sub] 異世界冒険記 - S01E03',
+    ];
+    for (final _GroupingRun run in <_GroupingRun>[localSnap, netSnap]) {
+      expect(run.first, <String, List<String>>{
+        '異世界冒険記': isekai,
+        'Chronicle Alpha': alpha,
+      });
+      expect(run.incremental, <String, List<String>>{
+        '異世界冒険記': <String>[...isekai, '[Sub] 異世界冒険記 - S01E04'],
+        'Chronicle Alpha': alpha,
+      });
+    }
   });
 
-  test('书籍与漫画样本：本地与网络盘首次/无变化重扫系列归组一致，且拆卷与散书边界稳定', () async {
+  test('书籍与漫画样本：本地与网络盘首次/无变化/增量重扫系列归组一致，且拆卷与散书边界稳定', () async {
     final Directory bookDir = Directory(p.join(temp.path, 'books'))
       ..createSync(recursive: true);
     for (int v = 1; v <= 3; v++) {
@@ -521,14 +534,35 @@ void main() {
 
     final Directory mangaDir = Directory(p.join(temp.path, 'manga'))
       ..createSync(recursive: true);
-    for (int v = 1; v <= 3; v++) {
-      final Directory vol = Directory(p.join(mangaDir.path, '漫画シリーズ', 'Vol0$v'))
-        ..createSync(recursive: true);
+    Directory volumeDir(int v) =>
+        Directory(p.join(mangaDir.path, '漫画シリーズ', 'Vol0$v'));
+    void writeVolume(int v) {
+      final Directory vol = volumeDir(v)..createSync(recursive: true);
       File(p.join(vol.path, 'p001.png')).writeAsBytesSync(_kMinimalPng);
       File(p.join(vol.path, 'p002.png')).writeAsBytesSync(_kMinimalPng);
     }
 
-    Future<Map<String, List<String>>> runKind({
+    for (int v = 1; v <= 3; v++) {
+      writeVolume(v);
+    }
+
+    // 增量：同系列新增第 4 卷，扫完删掉（下一个传输要从同一份初始样本开始）。
+    final File newBook = File(p.join(bookDir.path, '銀河転生録', 'v04.epub'));
+    void addFourth(SourceLibraryKind kind) => kind == SourceLibraryKind.book
+        ? _writeEpub(
+            newBook.path,
+            title: '銀河転生録 第4巻',
+            seriesName: '銀河転生録',
+            seriesIndex: 4,
+          )
+        : writeVolume(4);
+    void removeFourth() {
+      if (newBook.existsSync()) newBook.deleteSync();
+      final Directory vol = volumeDir(4);
+      if (vol.existsSync()) vol.deleteSync(recursive: true);
+    }
+
+    Future<_GroupingRun> runKind({
       required String runName,
       required SourceLibraryKind kind,
       required String transport,
@@ -570,54 +604,68 @@ void main() {
         expect(s2.error, isNull);
         expect(s2.importedMediaCount, 0);
         expect(await _collectionSnapshot(db), equals(snap1));
-        return snap1;
+
+        addFourth(kind);
+        final SourceScanSummary s3 = await scanner.scan(source);
+        expect(s3.error, isNull);
+        expect(s3.importedMediaCount, 1);
+        return (first: snap1, incremental: await _collectionSnapshot(db));
       } finally {
+        removeFourth();
         await db.close();
       }
     }
 
-    final Map<String, List<String>> localBook = await runKind(
+    final _GroupingRun localBook = await runKind(
       runName: 'local_b',
       kind: SourceLibraryKind.book,
       transport: 'local',
       rootPath: bookDir.path,
       mounts: const <String, String>{},
     );
-    final Map<String, List<String>> netBook = await runKind(
+    final _GroupingRun netBook = await runKind(
       runName: 'net_b',
       kind: SourceLibraryKind.book,
       transport: 'webdav',
       rootPath: 'https://nas.local/webdav/books',
       mounts: <String, String>{'https://nas.local/webdav/books': bookDir.path},
     );
-    expect(
-      localBook,
-      equals(<String, List<String>>{
-        '銀河転生録': <String>['銀河転生録 第1巻', '銀河転生録 第2巻', '銀河転生録 第3巻'],
-      }),
-    );
-    expect(netBook, equals(localBook));
+    const List<String> volumes = <String>[
+      '銀河転生録 第1巻',
+      '銀河転生録 第2巻',
+      '銀河転生録 第3巻',
+    ];
+    for (final _GroupingRun run in <_GroupingRun>[localBook, netBook]) {
+      expect(run.first, <String, List<String>>{'銀河転生録': volumes});
+      expect(run.incremental, <String, List<String>>{
+        '銀河転生録': <String>[...volumes, '銀河転生録 第4巻'],
+      });
+    }
 
-    final Map<String, List<String>> localManga = await runKind(
+    final _GroupingRun localManga = await runKind(
       runName: 'local_m',
       kind: SourceLibraryKind.manga,
       transport: 'local',
       rootPath: mangaDir.path,
       mounts: const <String, String>{},
     );
-    final Map<String, List<String>> netManga = await runKind(
+    final _GroupingRun netManga = await runKind(
       runName: 'net_m',
       kind: SourceLibraryKind.manga,
       transport: 'webdav',
       rootPath: 'https://nas.local/webdav/manga',
       mounts: <String, String>{'https://nas.local/webdav/manga': mangaDir.path},
     );
-    expect(
-      localManga,
-      equals(<String, List<String>>{
-        '漫画シリーズ': <String>['漫画シリーズ Vol01', '漫画シリーズ Vol02', '漫画シリーズ Vol03'],
-      }),
-    );
-    expect(netManga, equals(localManga));
+    const List<String> mangaVolumes = <String>[
+      '漫画シリーズ Vol01',
+      '漫画シリーズ Vol02',
+      '漫画シリーズ Vol03',
+    ];
+    for (final _GroupingRun run in <_GroupingRun>[localManga, netManga]) {
+      expect(run.first, <String, List<String>>{'漫画シリーズ': mangaVolumes});
+      expect(run.incremental, <String, List<String>>{
+        '漫画シリーズ': <String>[...mangaVolumes, '漫画シリーズ Vol04'],
+      });
+    }
   });
 }
