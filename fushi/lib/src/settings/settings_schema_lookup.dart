@@ -319,6 +319,7 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 250,
             max: 2000,
             divisions: 175,
+            visibleParentId: 'lookup.extension_popup_independent_size',
             visible: (SettingsContext settingsContext) => settingsContext
                 .appModel
                 .prefsRepo
@@ -342,6 +343,7 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 200,
             max: 1600,
             divisions: 140,
+            visibleParentId: 'lookup.extension_popup_independent_size',
             visible: (SettingsContext settingsContext) => settingsContext
                 .appModel
                 .prefsRepo
@@ -443,6 +445,7 @@ SettingsDestination _buildLookupPopupDestination() {
             // 阅读设置面板（Android 上压着正文平台视图拖动掉帧）。
             commitOnRelease: true,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 18),
+            visibleParentId: 'lookup.popup_instant_scroll',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.popupInstantScroll,
             value: (SettingsContext settingsContext) =>
@@ -470,6 +473,7 @@ SettingsDestination _buildLookupPopupDestination() {
             // 阅读设置面板（Android 上压着正文平台视图拖动掉帧）。
             commitOnRelease: true,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 19),
+            visibleParentId: 'lookup.popup_instant_scroll',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.popupInstantScroll,
             value: (SettingsContext settingsContext) =>
@@ -520,8 +524,13 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 0.1,
             max: 1,
             divisions: 9,
+            // 与弹窗启用滑动同一判据：鼠标半边与触摸半边任一开着就在用这个灵敏度。
+            // 桌面未设过时鼠标半边默认关、触摸半边默认开（BUG-2770），只看前者会让
+            // Windows 触屏机能横滑关弹窗、却找不到灵敏度。
+            visibleParentId: 'reading_controls.enable_swipe_to_close',
             visible: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.enableSwipeToClose,
+                settingsContext.readerSource.enableSwipeToClose ||
+                settingsContext.readerSource.enableTouchSwipeToClose,
             // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
             // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
             commitOnRelease: true,
@@ -720,6 +729,7 @@ SettingsDestination buildLookupDestination() {
             title: t.popup_auto_expand_dictionaries,
             subtitle: t.popup_auto_expand_dictionaries_hint,
             icon: Icons.unfold_more_outlined,
+            visibleParentId: 'lookup.collapse_dictionaries',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.collapseDictionaries,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 23),
@@ -975,6 +985,7 @@ SettingsDestination buildLookupDestination() {
             title: t.lookup_resume_restart_sentence,
             subtitle: t.lookup_resume_restart_sentence_hint,
             icon: FushiIcons.replay,
+            visibleParentId: 'lookup.pause_on_lookup',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.readerSource.pauseOnLookup,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 16),
@@ -1042,6 +1053,7 @@ SettingsDestination buildLookupDestination() {
             title: t.texthooker_urls,
             subtitle: t.texthooker_urls_hint,
             icon: FushiIcons.link,
+            visibleParentId: 'lookup.texthooker',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.prefs.texthookerEnabled,
             placeholder: TexthookerWsClient.defaultUrls.join(', '),
@@ -1176,6 +1188,7 @@ SettingsSection _lookupPageSection() => SettingsSection(
       title: t.auto_search_debounce_delay,
       subtitle: t.settings_lookup_debounce_hint,
       icon: Icons.timer_outlined,
+      visibleParentId: 'lookup.auto_search',
       visible: (SettingsContext settingsContext) =>
           settingsContext.prefs.autoSearchEnabled,
       integer: true,
@@ -1513,6 +1526,7 @@ SettingsSection _lookupOutsideAppSection() => SettingsSection(
       min: 250,
       max: 2000,
       divisions: 175,
+      visibleParentId: 'lookup.overlay_lookup_independent_size',
       visible: (SettingsContext settingsContext) =>
           settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
       value: (SettingsContext settingsContext) =>
@@ -1532,6 +1546,7 @@ SettingsSection _lookupOutsideAppSection() => SettingsSection(
       min: 200,
       max: 1600,
       divisions: 140,
+      visibleParentId: 'lookup.overlay_lookup_independent_size',
       visible: (SettingsContext settingsContext) =>
           settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
       value: (SettingsContext settingsContext) =>

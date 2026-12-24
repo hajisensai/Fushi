@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -13,10 +15,13 @@ import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/ops/ctl_settings_body_items.dart' show CtlBodyPage;
+import 'package:fushi/src/ops/settings_index.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_kit.dart' show settingsResetSpecFor;
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:fushi/src/settings/settings_schema_game.dart';
 import 'package:fushi/src/settings/settings_schema_general.dart';
@@ -433,6 +438,81 @@ void main() {
         () => ReaderFushiSource.instance.setEnableSwipeToClose(true),
       );
       expect(swipeSens.isVisible(c), isTrue);
+    });
+
+    testWidgets('桌面默认态：鼠标滑动关、触摸滑动开，灵敏度仍可见（BUG-2770）', (
+      WidgetTester tester,
+    ) async {
+      final SettingsContext c = await _pumpContext(tester, db, appModel);
+      final SettingsItem swipeSens = item(
+        (item(buildLookupDestination(), 'lookup.popup.open')
+                as SettingsNavigationItem)
+            .child!(),
+        'reading_controls.dismiss_swipe_sensitivity',
+      );
+      for (final TargetPlatform platform in <TargetPlatform>[
+        TargetPlatform.windows,
+        TargetPlatform.linux,
+      ]) {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          expect(ReaderFushiSource.instance.enableSwipeToClose, isFalse);
+          expect(ReaderFushiSource.instance.enableTouchSwipeToClose, isTrue);
+          expect(swipeSens.isVisible(c), isTrue, reason: platform.name);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      }
+    });
+
+    testWidgets('安装统计开关不进「恢复本页默认」：关掉的不会被批量恢复打开', (WidgetTester tester) async {
+      final SettingsContext c = await _pumpContext(tester, db, appModel);
+      await tester.runAsync(
+        () => appModel.prefsRepo.setUsageStatsEnabled(false),
+      );
+      expect(
+        settingsResetSpecFor(
+          item(buildSystemDestination(), 'system.usage_stats_enabled'),
+          c,
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets('写隐藏的子项：拒绝里点名要先改哪个父项；父项 id 都指向存在的行', (
+      WidgetTester tester,
+    ) async {
+      final SettingsContext c = await _pumpContext(tester, db, appModel);
+      final Map<String, SettingsIndexEntry> index = buildSettingsIndex(
+        c,
+        destinations: <SettingsDestination>[
+          buildGeneralDestination(),
+          buildAppearanceDestination(),
+          buildReadingDestination(),
+          buildListeningDestination(),
+          buildLookupDestination(),
+          buildVideoDestination(),
+          buildVideoPictureDestination(),
+          buildVideoSubtitleDestination(),
+          buildMusicDestination(),
+          buildMusicLyricsDestination(),
+          buildGameDestination(),
+          buildSystemDestination(),
+        ],
+        bodyPages: const <CtlBodyPage>[],
+      );
+      for (final SettingsIndexEntry entry in index.values) {
+        final String? parentId = entry.item?.visibleParentId;
+        if (parentId == null) continue;
+        expect(index, contains(parentId), reason: entry.key);
+      }
+
+      final SettingsIndexEntry igdbId = index['game.galgame_igdb_client_id']!;
+      expect(igdbId.visible, isFalse);
+      expect(
+        settingsHiddenRejection(igdbId, index).message,
+        contains('game.galgame_igdb_enabled'),
+      );
     });
 
     testWidgets('阅读音量键反转仅在 Android 且开启音量键翻页时可见', (WidgetTester tester) async {

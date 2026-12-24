@@ -631,6 +631,7 @@ SettingsDestination buildVideoDestination() {
           ),
           SettingsSwitchItem(
             id: 'video.danmaku.online',
+            visibleParentId: 'video.danmaku.enabled',
             visible: (SettingsContext c) =>
                 c.appModel.prefsRepo.videoDanmakuEnabled,
             title: t.video_setting_danmaku_online,
@@ -646,6 +647,7 @@ SettingsDestination buildVideoDestination() {
           ),
           SettingsStepperItem(
             id: 'video.danmaku.max_active',
+            visibleParentId: 'video.danmaku.enabled',
             visible: (SettingsContext c) =>
                 c.appModel.prefsRepo.videoDanmakuEnabled,
             title: t.video_setting_danmaku_max_active,
@@ -3075,6 +3077,7 @@ SettingsSection _videoSubtitleListeningSection() => SettingsSection(
       title: t.video_setting_subtitle_obscure_reveal,
       subtitle: t.video_setting_subtitle_obscure_reveal_hint,
       icon: Icons.visibility_outlined,
+      visibleParentId: 'video.subtitle.obscure',
       visible: (SettingsContext settingsContext) =>
           settingsContext.prefs.videoSubtitleObscureMode !=
           VideoSubtitleObscureMode.none,
@@ -3130,6 +3133,7 @@ SettingsSection _videoSubtitleListeningSection() => SettingsSection(
       title: t.video_setting_secondary_subtitle_obscure_reveal,
       subtitle: t.video_setting_secondary_subtitle_obscure_reveal_hint,
       icon: Icons.visibility_outlined,
+      visibleParentId: 'video.secondary_subtitle.obscure',
       visible: (SettingsContext settingsContext) =>
           settingsContext.prefs.videoSecondarySubtitleObscureMode !=
           VideoSubtitleObscureMode.none,
@@ -3192,6 +3196,7 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
       title: t.video_setting_subtitle_mask_mode,
       subtitle: t.video_setting_subtitle_mask_mode_hint,
       icon: FushiIcons.subtitleMask,
+      visibleParentId: 'video.subtitle.mask_enabled',
       visible: (SettingsContext settingsContext) =>
           settingsContext.prefs.videoSubtitleMask.enabled,
       video: VideoPlacement(
@@ -3225,6 +3230,7 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
       id: 'video.subtitle.mask_style',
       title: t.video_setting_subtitle_mask_style,
       icon: FushiIcons.blur,
+      visibleParentId: 'video.subtitle.mask_enabled',
       visible: (SettingsContext settingsContext) =>
           settingsContext.prefs.videoSubtitleMask.enabled,
       video: VideoPlacement(
@@ -3261,6 +3267,7 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
       id: 'video.subtitle.mask_strength',
       title: t.video_setting_subtitle_mask_strength,
       icon: FushiIcons.opacity,
+      visibleParentId: 'video.subtitle.mask_enabled',
       visible: (SettingsContext settingsContext) =>
           settingsContext.prefs.videoSubtitleMask.enabled,
       video: VideoPlacement(

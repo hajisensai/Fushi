@@ -330,7 +330,8 @@ SettingsDestination buildSystemDestination() {
             title: t.usage_stats_enabled,
             subtitle: t.settings_system_usage_stats_hint,
             icon: Icons.query_stats_outlined,
-            defaultValue: true,
+            // 故意不声明 defaultValue：声明了就会进「恢复本页默认」（默认全选），把
+            // 用户关掉的统计重新打开。出厂开着的隐私授权类开关不参与批量恢复。
             visible: _usageStatsVisible,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.usageStatsEnabled,
@@ -771,6 +772,7 @@ SettingsSection _systemNetworkSection() {
         icon: FushiIcons.server,
         placeholder: t.network_proxy_hint,
         keyboardType: TextInputType.url,
+        visibleParentId: 'system.network_proxy_mode',
         visible: (SettingsContext c) =>
             c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
         value: (SettingsContext settingsContext) =>
@@ -803,6 +805,7 @@ SettingsSection _systemNetworkSection() {
         // P2P 那一侧；不写出来用户会以为「开了 P2P 走代理」就连上了。
         subtitle: t.network_proxy_credentials_scope_hint,
         icon: FushiIcons.person,
+        visibleParentId: 'system.network_proxy_mode',
         visible: (SettingsContext c) =>
             c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
         value: (SettingsContext c) => c.appModel.prefsRepo.networkProxyUsername,
@@ -816,6 +819,7 @@ SettingsSection _systemNetworkSection() {
         title: t.network_proxy_password,
         icon: Icons.password_outlined,
         secret: true,
+        visibleParentId: 'system.network_proxy_mode',
         visible: (SettingsContext c) =>
             c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
         value: (SettingsContext c) => c.appModel.prefsRepo.networkProxyPassword,

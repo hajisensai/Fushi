@@ -1228,6 +1228,7 @@ SettingsSection _einkSection() {
         title: t.eink_full_refresh_method,
         subtitle: t.eink_full_refresh_method_hint,
         icon: FushiIcons.flash,
+        visibleParentId: 'appearance.eink_full_refresh_interval',
         visible: (SettingsContext settingsContext) =>
             settingsContext.appModel.prefsRepo.einkFullRefreshInterval > 0,
         options: <SettingsSegmentOption<EinkFullRefreshMethod>>[

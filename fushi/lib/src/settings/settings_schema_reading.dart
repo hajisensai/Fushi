@@ -893,6 +893,7 @@ SettingsDestination buildReadingDestination() {
           SettingsSwitchItem(
             id: 'reading_controls.invert_volume_buttons',
             title: t.invert_volume_buttons,
+            visibleParentId: 'reading_controls.volume_page_turning',
             visible: (SettingsContext c) =>
                 hostPlatform.isAndroid &&
                 c.readerSource.volumePageTurningEnabled,
@@ -1044,6 +1045,7 @@ SettingsSection _readingPagesSection() => SettingsSection(
       icon: FushiIcons.swap,
       controlBelow: true,
       defaultValue: 'rtl',
+      visibleParentId: 'reading_display.spread_mode',
       visible: (SettingsContext c) => c.readerSource.readerSpreadMode != 'off',
       enabled: (SettingsContext c) =>
           !c.readerSource.readerSpreadDirectionFromBook,
@@ -1225,6 +1227,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       max: 10,
       divisions: 9,
       defaultValue: kDefaultAutoHideChromeMillis / 1000.0,
+      visibleParentId: 'reading_controls.tap_empty_hide_chrome',
       visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
       // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
       // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
@@ -1246,6 +1249,7 @@ SettingsSection _readingToolbarSection() => SettingsSection(
       subtitle: t.reader_status_persistent_subtitle,
       icon: FushiIcons.pin,
       defaultValue: true,
+      visibleParentId: 'reading_controls.tap_empty_hide_chrome',
       visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
       reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 29),
       value: (SettingsContext c) => c.readerSource.statusFooterPersistent,

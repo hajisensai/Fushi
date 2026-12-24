@@ -454,6 +454,7 @@ sealed class SettingsItem {
     this.subtitleBuilder,
     this.icon,
     this.visible,
+    this.visibleParentId,
     this.applicability,
     this.requiresModules = const <ModuleId>[],
     this.reader,
@@ -493,6 +494,12 @@ sealed class SettingsItem {
 
   final IconData? icon;
   final SettingsVisibility? visible;
+
+  /// [visible] 取决于哪一行（父开关 / 父选项）的 id：父项关着时本行隐藏。
+  ///
+  /// 只供说明，不参与求值：页面上父项就在旁边，控制通道（`config set` / AI）看不到
+  /// 上下文，靠它在拒绝写隐藏行时报出要先改哪一项（`settingsHiddenRejection`）。
+  final String? visibleParentId;
 
   /// 这一行在这台设备上起不起作用（[SettingApplicability]）：显隐由它派生，再叠 [visible]
   /// （纯展示条件）。声明了它的设置，运行时一律经 [SettingApplicability.effective] 读生效值，
@@ -557,6 +564,7 @@ class SettingsNavigationItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -601,6 +609,7 @@ class SettingsStatusItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -642,6 +651,7 @@ class SettingsActionItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -876,6 +886,7 @@ class SettingsSwitchItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -950,6 +961,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1028,6 +1040,7 @@ class SettingsSliderItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1110,6 +1123,7 @@ class SettingsStepperItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1151,6 +1165,7 @@ class SettingsTextItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1196,6 +1211,7 @@ class SettingsNumberItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1239,6 +1255,7 @@ class SettingsCustomItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1263,6 +1280,7 @@ class SettingsCustomItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,

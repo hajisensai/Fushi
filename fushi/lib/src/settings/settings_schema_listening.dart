@@ -305,6 +305,7 @@ SettingsDestination buildListeningDestination() {
             title: t.floating_lyric_visible_lines,
             subtitle: t.floating_lyric_visible_lines_hint,
             icon: Icons.format_line_spacing_outlined,
+            visibleParentId: 'listening.floating_lyric',
             visible: _floatingLyricOn,
             defaultValue: PreferencesRepository.floatingLyricVisibleLinesDefault
                 .toDouble(),
@@ -335,6 +336,7 @@ SettingsDestination buildListeningDestination() {
             id: 'listening.floating_lyric_font_size',
             title: t.floating_lyric_font_size,
             icon: FushiIcons.fontSize,
+            visibleParentId: 'listening.floating_lyric',
             visible: _floatingLyricOn,
             defaultValue: 20.0,
             min: 8,
@@ -360,6 +362,7 @@ SettingsDestination buildListeningDestination() {
             title: t.floating_lyric_click_lookup,
             subtitle: t.floating_lyric_click_lookup_hint,
             icon: FushiIcons.touch,
+            visibleParentId: 'listening.floating_lyric',
             visible: _floatingLyricOn,
             defaultValue: true,
             value: (SettingsContext settingsContext) =>
@@ -456,6 +459,7 @@ SettingsSection _listeningMaterialsSection() {
         subtitle: t.audiobook_auto_transcribe_without_text_hint,
         icon: FushiIcons.voice,
         defaultValue: false,
+        visibleParentId: 'listening.audiobook_auto_transcribe',
         visible: (SettingsContext settingsContext) =>
             isAsrSupported &&
             settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
@@ -479,6 +483,7 @@ SettingsSection _listeningMaterialsSection() {
         subtitle: t.audiobook_folder_import_transcribe_hint,
         icon: FushiIcons.voice,
         defaultValue: false,
+        visibleParentId: 'listening.audiobook_auto_transcribe',
         visible: (SettingsContext settingsContext) =>
             isAsrSupported &&
             settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
@@ -514,6 +519,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         subtitle: t.floating_lyric_font_hint,
         icon: FushiIcons.font,
         showIcon: true,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricDesktopOn,
         onTap: (SettingsContext settingsContext) async {
           await pushSettingsPage(
@@ -531,6 +537,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         subtitle: t.floating_lyric_vertical_hint,
         icon: FushiIcons.textVertical,
         // 竖排只有 Windows 原生窗实现（macOS 后端没有竖排排版）。
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricVerticalOn,
         defaultValue: false,
         value: (SettingsContext c) =>
@@ -545,6 +552,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         title: t.gal_hook_text_bold,
         subtitle: t.settings_listening_floating_bold_hint,
         icon: FushiIcons.bold,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricDesktopOn,
         defaultValue: true,
         value: (SettingsContext c) => c.appModel.prefsRepo.floatingLyricBold,
@@ -558,6 +566,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         title: t.gal_hook_text_line_height,
         subtitle: t.gal_hook_text_line_height_hint,
         icon: FushiIcons.lineSpacing,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricDesktopOn,
         defaultValue: PreferencesRepository.floatingLyricLineHeightDefault,
         min: PreferencesRepository.floatingLyricLineHeightMin,
@@ -579,6 +588,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         title: t.gal_hook_text_letter_spacing,
         subtitle: t.gal_hook_text_letter_spacing_hint,
         icon: FushiIcons.spaceBar,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricDesktopOn,
         defaultValue: 0,
         min: PreferencesRepository.floatingLyricLetterSpacingMin,
@@ -599,6 +609,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         id: 'listening.floating_lyric_text_alignment',
         title: t.gal_hook_text_alignment,
         icon: FushiIcons.alignJustify,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricDesktopOn,
         defaultValue: 0,
         options: <SettingsSegmentOption<int>>[
@@ -623,6 +634,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         title: t.gal_hook_text_padding,
         subtitle: t.gal_hook_text_padding_hint,
         icon: FushiIcons.formatShapes,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricDesktopOn,
         defaultValue: PreferencesRepository.floatingLyricTextPaddingDefault
             .toDouble(),
@@ -718,6 +730,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         title: t.gal_hook_text_outline_width,
         subtitle: t.gal_hook_text_outline_width_hint,
         icon: FushiIcons.outline,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricDesktopOn,
         defaultValue: 0,
         min: 0,
@@ -748,6 +761,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         title: t.floating_lyric_corner_radius,
         subtitle: t.floating_lyric_corner_radius_hint,
         icon: Icons.rounded_corner_outlined,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricOn,
         defaultValue: PreferencesRepository.floatingLyricCornerRadiusDefault
             .toDouble(),
@@ -776,6 +790,7 @@ SettingsSection _listeningFloatingLyricAppearanceSection() {
         title: t.floating_lyric_width,
         subtitle: t.floating_lyric_width_hint,
         icon: Icons.width_normal_outlined,
+        visibleParentId: 'listening.floating_lyric',
         visible: _floatingLyricOn,
         defaultValue: PreferencesRepository.floatingLyricWidthDefault
             .toDouble(),
@@ -877,6 +892,7 @@ SettingsStepperItem _floatingLyricPercentItem({
     title: title,
     subtitle: subtitle,
     icon: icon,
+    visibleParentId: 'listening.floating_lyric',
     visible: visible,
     defaultValue: defaultValue,
     min: 0,
@@ -903,6 +919,7 @@ SettingsCustomItem _floatingLyricColorItem({
     id: id,
     title: title,
     icon: icon,
+    visibleParentId: 'listening.floating_lyric',
     visible: visible,
     enableAlpha: enableAlpha,
     followThemeValue: PreferencesRepository.floatingLyricColorFollowTheme,
@@ -942,6 +959,7 @@ List<SettingsItem> buildListeningReminderItems() {
       dropdown: true,
       defaultValue: kListeningReminderMinutesDefault,
       // 开关关着时档位不生效：直接隐藏，只在开启提醒时露出。
+      visibleParentId: 'general.listening_reminder',
       visible: (SettingsContext c) =>
           c.appModel.prefsRepo.listeningReminderEnabled,
       options: <SettingsSegmentOption<int>>[

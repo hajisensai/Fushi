@@ -226,6 +226,7 @@ SettingsDestination buildGameDestination() {
             min: 250,
             max: 2000,
             divisions: 175,
+            visibleParentId: 'game.gal_card_lookup_independent_size',
             visible: (SettingsContext settingsContext) =>
                 hostPlatform.isWindows &&
                 settingsContext.appModel.prefsRepo.galCardLookupIndependentSize,
@@ -249,6 +250,7 @@ SettingsDestination buildGameDestination() {
             min: 200,
             max: 1600,
             divisions: 140,
+            visibleParentId: 'game.gal_card_lookup_independent_size',
             visible: (SettingsContext settingsContext) =>
                 hostPlatform.isWindows &&
                 settingsContext.appModel.prefsRepo.galCardLookupIndependentSize,
@@ -300,6 +302,7 @@ SettingsSection _gameMetadataSourcesSection() => SettingsSection(
       subtitle: t.game_metadata_igdb_client_id_hint,
       icon: FushiIcons.key,
       secret: true,
+      visibleParentId: 'game.galgame_igdb_enabled',
       visible: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
       value: (SettingsContext c) => c.prefs.galgameIgdbClientId,
       onChanged: (SettingsContext c, String v) =>
@@ -311,6 +314,7 @@ SettingsSection _gameMetadataSourcesSection() => SettingsSection(
       subtitle: t.game_metadata_igdb_client_secret_hint,
       icon: FushiIcons.key,
       secret: true,
+      visibleParentId: 'game.galgame_igdb_enabled',
       visible: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
       value: (SettingsContext c) => c.prefs.galgameIgdbClientSecret,
       onChanged: (SettingsContext c, String v) =>
@@ -334,6 +338,7 @@ SettingsSection _gameMetadataSourcesSection() => SettingsSection(
       subtitle: t.game_metadata_steamgriddb_api_key_hint,
       icon: FushiIcons.key,
       secret: true,
+      visibleParentId: 'game.galgame_steamgriddb_enabled',
       visible: (SettingsContext c) => c.prefs.galgameSteamGridDbEnabled,
       value: (SettingsContext c) => c.prefs.galgameSteamGridDbApiKey,
       onChanged: (SettingsContext c, String v) =>
@@ -901,6 +906,7 @@ SettingsSection _gameLineTtsSection() => SettingsSection(
       title: t.gal_line_tts_scope,
       subtitle: t.gal_line_tts_scope_hint,
       icon: FushiIcons.filterList,
+      visibleParentId: 'game.gal_line_tts_auto',
       visible: (SettingsContext settingsContext) =>
           hostPlatform.isWindows &&
           _lineTtsController(settingsContext).lineTtsSettings.autoPlayEnabled,
