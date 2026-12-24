@@ -1,5 +1,5 @@
 /// 全屏歌词动画宿主的版面：场景铺满整窗时浮在上面的悬停条按安全区内缩；
-/// 选择面板的样式卡高度按网格实际列宽排版量出，每张卡的说明都完整显示（不裁、不截断）。
+/// 「样式」页的样式卡高度按网格实际列宽排版量出，每张卡的说明都完整显示（不裁、不截断）。
 library;
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -23,7 +23,7 @@ class _Clock implements FushiPlaybackClock {
   Duration get duration => const Duration(minutes: 4);
 }
 
-Future<void> _openPicker(
+Future<void> _pumpStylePage(
   WidgetTester tester,
   double textScale, {
   Size size = const Size(1280, 900),
@@ -36,28 +36,16 @@ Future<void> _openPicker(
           textScaler: TextScaler.linear(textScale),
         ),
         child: Scaffold(
-          body: Builder(
-            builder: (BuildContext context) => Center(
-              child: GestureDetector(
-                key: const ValueKey<String>('open'),
-                behavior: HitTestBehavior.opaque,
-                onTap: () => showLyricVisualizerPicker(
-                  context: context,
-                  current: LyricVisualizerMode.monet,
-                  random: false,
-                  tunings: const <String, Map<String, Object?>>{},
-                  onTuningsChanged: (_, _) async {},
-                  backgroundId: 'solid',
-                ),
-                child: const SizedBox(width: 40, height: 40),
-              ),
-            ),
+          body: LyricVisualizerStylePage(
+            current: LyricVisualizerMode.values.first,
+            random: false,
+            onPick: (_) {},
+            onRandomChanged: (_) {},
           ),
         ),
       ),
     ),
   );
-  await tester.tap(find.byKey(const ValueKey<String>('open')));
   await tester.pumpAndSettle();
 }
 
@@ -74,7 +62,7 @@ void main() {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        await _openPicker(tester, scale, size: size);
+        await _pumpStylePage(tester, scale, size: size);
         final Finder grid = find.descendant(
           of: find.byType(GridView),
           matching: find.byType(Scrollable),
@@ -124,7 +112,7 @@ void main() {
               tunings: const <String, Map<String, Object?>>{},
               fontScale: 1,
               onExit: () {},
-              onPickStyle: () {},
+              onOpenSettings: () {},
             ),
           ),
         ),

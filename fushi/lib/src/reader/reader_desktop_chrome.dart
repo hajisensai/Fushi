@@ -787,7 +787,9 @@ Curve readerPanelEnterCurve(
 /// （focus-ownership.md 的 overlay 语义），不引入新的焦点所有者。关闭后由调用方
 /// 经 `PageFocusOwnership.guardOverlay` 把焦点还给正文。
 ///
-/// [switcher] 非空时桌面 / 平板侧板旁挂一条面板切换工具栏（原地换内容）。
+/// [switcher] 非空时桌面 / 平板侧板旁挂一条面板切换工具栏（原地换内容），稳定 key 以
+/// [switcherKeyPrefix] 开头。[bottomSheetStartsHalf]：底部 sheet 打开时先停在半屏档
+/// （背后的画面要看得见），仍可拖满。
 ///
 /// 动效：进场 [FushiMotion.long] + [readerPanelEnterCurve] 滑入并淡入，
 /// 退场 emphasized accelerate；墨水屏 / 系统「减弱动态效果」下瞬时开合。
@@ -797,7 +799,9 @@ Future<T?> showReaderSideSheet<T>({
   ReaderSideSheetSide side = ReaderSideSheetSide.right,
   ValueListenable<ReaderSideSheetSide>? sideController,
   bool bottomSheetWhenCompact = false,
+  bool bottomSheetStartsHalf = false,
   ReaderPanelSwitcher? switcher,
+  String switcherKeyPrefix = kReaderPanelSwitcherKeyPrefix,
   ValueListenable<bool>? studyClockTransparentWhen,
 }) {
   // showGeneralDialog 不像 showDialog 那样捕获主题：抽屉只会拿到 Navigator 层
@@ -840,13 +844,17 @@ Future<T?> showReaderSideSheet<T>({
           Widget buildSheet(BuildContext ctx) {
             final ReaderPanelPresentation presentation = presentationOf(ctx);
             if (presentation == ReaderPanelPresentation.bottom) {
-              return _ReaderBottomPanel(builder: builder);
+              return _ReaderBottomPanel(
+                builder: builder,
+                startsHalf: bottomSheetStartsHalf,
+              );
             }
             if (sideController == null) {
               return _ReaderSidePanel(
                 side: side,
                 builder: builder,
                 switcher: switcher,
+                switcherKeyPrefix: switcherKeyPrefix,
               );
             }
             return ValueListenableBuilder<ReaderSideSheetSide>(
@@ -862,6 +870,7 @@ Future<T?> showReaderSideSheet<T>({
                       builder: builder,
                       animateSide: true,
                       switcher: switcher,
+                      switcherKeyPrefix: switcherKeyPrefix,
                     );
                   },
             );
@@ -997,6 +1006,9 @@ class _ReaderPanelRouteStyle implements FushiSkinStyle {
   final Curve sideEnterCurve;
 }
 
+/// 阅读器侧板切换工具栏的 key 前缀。
+const String kReaderPanelSwitcherKeyPrefix = 'fushi_reader_panel';
+
 /// 侧板旁的面板切换工具栏（M3E 悬浮工具栏，选中项 secondaryContainer；Apple 下
 /// 由 [FushiFloatingToolbar] 自己换成分组玻璃胶囊、选中项强调色字形）。
 ///
@@ -1007,7 +1019,7 @@ class ReaderPanelSwitcherRail extends StatelessWidget {
   const ReaderPanelSwitcherRail({
     required this.switcher,
     this.axis = Axis.vertical,
-    this.keyPrefix = 'fushi_reader_panel',
+    this.keyPrefix = kReaderPanelSwitcherKeyPrefix,
     super.key,
   });
 
@@ -1052,12 +1064,14 @@ class _ReaderSidePanel extends StatelessWidget {
     required this.builder,
     this.animateSide = false,
     this.switcher,
+    this.switcherKeyPrefix = kReaderPanelSwitcherKeyPrefix,
   });
 
   final ReaderSideSheetSide side;
   final WidgetBuilder builder;
   final bool animateSide;
   final ReaderPanelSwitcher? switcher;
+  final String switcherKeyPrefix;
 
   @override
   Widget build(BuildContext ctx) {
@@ -1102,7 +1116,10 @@ class _ReaderSidePanel extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 76, 12, 12),
           child: Align(
             alignment: Alignment.topCenter,
-            child: ReaderPanelSwitcherRail(switcher: sw),
+            child: ReaderPanelSwitcherRail(
+              switcher: sw,
+              keyPrefix: switcherKeyPrefix,
+            ),
           ),
         ),
       );
@@ -1133,12 +1150,15 @@ class _ReaderSidePanel extends StatelessWidget {
 
 /// 底部 sheet：上两角 [FushiRadii.sheetValue] 圆角，两档高度——满高
 /// [readerPanelBottomSheetHeight]（86%，键盘弹起时整块抬到键盘上方并收矮）与半屏
-/// [kReaderPanelBottomSheetHalfFraction]。打开在满高；页头区向下拖：满高 → 半屏 →
+/// [kReaderPanelBottomSheetHalfFraction]。打开在满高（[startsHalf] 时在半屏）；页头区向下拖：满高 → 半屏 →
 /// 关闭，向上拖回满高（内容区的纵向拖动仍归内部滚动视图）。
 class _ReaderBottomPanel extends StatefulWidget {
-  const _ReaderBottomPanel({required this.builder});
+  const _ReaderBottomPanel({required this.builder, this.startsHalf = false});
 
   final WidgetBuilder builder;
+
+  /// 打开时先停在半屏档。
+  final bool startsHalf;
 
   @override
   State<_ReaderBottomPanel> createState() => _ReaderBottomPanelState();
@@ -1155,7 +1175,7 @@ class _ReaderBottomPanelState extends State<_ReaderBottomPanel>
   double _halfHeight = 1;
 
   /// 当前停在半屏档。
-  bool _half = false;
+  late bool _half = widget.startsHalf;
 
   @override
   void dispose() {

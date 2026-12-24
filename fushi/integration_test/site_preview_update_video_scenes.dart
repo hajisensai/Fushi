@@ -729,6 +729,9 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
       expect(focused, isTrue, reason: '样式 $mode 应能拿到焦点');
       if (!await driver.activateIntent()) await driver.activate();
       await _hold(tester, const Duration(milliseconds: 500));
+      // 选样式不关面板：收起来再拍画面。
+      await c.nav.maybePop();
+      await _hold(tester, const Duration(milliseconds: 500));
       await playFrom(at, stepMs);
       tl.cut(cutFrom, _sinceStart(rec));
       await _hold(tester, Duration(milliseconds: stepMs));

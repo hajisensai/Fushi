@@ -16,6 +16,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
 import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart';
@@ -31,6 +32,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
+import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart';
 import 'package:fushi/src/pages/implementations/music/music_settings_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
@@ -448,13 +450,13 @@ void main() {
     await pumpPage(tester);
     expect(find.bySemanticsLabel('夜に駆ける'), findsOneWidget);
     expect(find.bySemanticsLabel('沈むように'), findsOneWidget);
-    // 偏移在顶栏「歌词显示」快捷面板里（用户 2026-12-10：主控件区不再放偏移）。
+    // 偏移在顶栏「设置」面板的「歌词」页里（用户 2026-12-10：主控件区不再放偏移）。
     expect(
       find.byKey(const ValueKey<String>('music_lyrics_offset_later')),
       findsNothing,
     );
     await tester.tap(
-      find.byKey(const ValueKey<String>('music_lyrics_display')),
+      find.byKey(const ValueKey<String>('music_lyrics_settings')),
     );
     await tester.pumpAndSettle();
     final Finder offsetRow = find.byKey(
@@ -573,14 +575,32 @@ void main() {
       find.byKey(const ValueKey<String>('music_lyrics_settings')),
     );
     await tester.pumpAndSettle();
+    // 有歌词时先开在「歌词」页，「音乐」是旁边那一页。
+    expect(find.byType(MusicSettingsPanel), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music_panel_tab_music')),
+    );
+    await tester.pumpAndSettle();
     expect(find.byType(MusicSettingsPanel), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text(t.music_gapless_title),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(MusicSettingsPanel),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     expect(find.text(t.music_gapless_title), findsOneWidget);
     await unmountPage(tester);
   });
 
-  // 歌词显示快切：顶栏「歌词显示」打开快捷面板（设置 › 音乐 › 歌词的投影）；歌词没有的
+  // 歌词显示快切：顶栏「设置」打开播放设置面板的「歌词」页（设置 › 音乐 › 歌词的投影）；歌词没有的
   // 那类副行整行禁用。
-  testWidgets('「歌词显示」面板：切翻译即时生效并落库，没有的罗马音 / 注音禁用', (WidgetTester tester) async {
+  testWidgets('播放设置「歌词」页：切翻译即时生效并落库，没有的罗马音 / 注音禁用', (
+    WidgetTester tester,
+  ) async {
     // LRC 同一时间戳的第二行 = 翻译。
     File(
       '${dir.path}${Platform.pathSeparator}song.lrc',
@@ -594,11 +614,11 @@ void main() {
     expect(view().appearance.showRuby, isTrue);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('music_lyrics_display')),
+      find.byKey(const ValueKey<String>('music_lyrics_settings')),
     );
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey<String>('music_lyrics_quick_panel')),
+      find.byKey(const ValueKey<String>('music_player_settings_panel')),
       findsOneWidget,
     );
 
@@ -626,7 +646,7 @@ void main() {
     expect(view().appearance.showTranslation, isFalse, reason: '单语');
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('music_lyrics_display_close')),
+      find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
     );
     await tester.pumpAndSettle();
     await tester.runAsync(
@@ -649,7 +669,7 @@ void main() {
 
   // #4365 审查遗留：面板开着时切歌，置灰状态必须跟着新歌词走。原先面板拿的是打开那一刻
   // 算好的 MusicLyricsExtras 快照，切到没翻译的歌后「翻译」仍可点，关掉重开才对。
-  testWidgets('「歌词显示」面板开着时切歌：置灰状态跟着新歌词刷新', (WidgetTester tester) async {
+  testWidgets('播放设置「歌词」页开着时切歌：置灰状态跟着新歌词刷新', (WidgetTester tester) async {
     File(
       '${dir.path}${Platform.pathSeparator}song.lrc',
     ).writeAsStringSync('[00:01.00]夜に駆ける\n[00:01.00]奔向夜晚\n[00:04.00]沈むように\n');
@@ -663,7 +683,7 @@ void main() {
 
     await pumpPage(tester);
     await tester.tap(
-      find.byKey(const ValueKey<String>('music_lyrics_display')),
+      find.byKey(const ValueKey<String>('music_lyrics_settings')),
     );
     await tester.pumpAndSettle();
     FushiSwitch switchOf(String key) => tester.widget<FushiSwitch>(
@@ -699,14 +719,14 @@ void main() {
 
     // 面板没关：同一个面板里「翻译」已经置灰并换成缺失说明。
     expect(
-      find.byKey(const ValueKey<String>('music_lyrics_quick_panel')),
+      find.byKey(const ValueKey<String>('music_player_settings_panel')),
       findsOneWidget,
     );
     expect(switchOf('music.lyrics_show_translation').onChanged, isNull);
     expect(find.text(t.music_lyrics_show_translation_missing), findsOneWidget);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('music_lyrics_display_close')),
+      find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
     );
     await tester.pumpAndSettle();
     await unmountPage(tester);
@@ -978,42 +998,78 @@ void main() {
     await unmountPage(tester);
   });
 
-  testWidgets('宽屏：「队列」图标打开右下角浮层卡片（不挤压播放页），点外面收起', (WidgetTester tester) async {
+  // 群反馈 2026-12-24：「有些是侧边栏有的是下拉框有的是 panel，统一」。播放页的面板都是
+  // 同一条侧边栏，从一块切到另一块不关再开。
+  const List<(String, String)> panels = <(String, String)>[
+    ('music_lyrics_more', 'lyrics'),
+    ('music_lyrics_search', 'search'),
+    ('music_lyrics_queue', 'queue'),
+    ('music_lyrics_settings', 'settings'),
+  ];
+  Finder k(String key) => find.byKey(ValueKey<String>(key));
+
+  testWidgets('宽屏：每个面板入口都开同一条贴右侧边栏，点外面收起', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await pumpPage(tester);
-    expect(find.byType(MusicQueuePanel), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_queue')));
-    await settle(tester, rounds: 30);
-    final Finder card = find.byKey(
-      const ValueKey<String>('music_queue_floating'),
-    );
-    expect(card, findsOneWidget);
-    expect(tester.getSize(card).width, kMusicQueuePanelWidth);
-    // 停在右下角：卡片右边缘贴近窗口右侧，且在下半屏。
-    final Rect r = tester.getRect(card);
-    expect(r.right, greaterThan(1424 - 80));
-    expect(r.bottom, greaterThan(951 / 2));
-
-    await tester.tapAt(const Offset(40, 40));
-    await settle(tester, rounds: 30);
-    expect(find.byType(MusicQueuePanel), findsNothing);
+    for (final (String button, String id) in panels) {
+      await tester.tap(k(button));
+      await tester.pumpAndSettle();
+      expect(k('music_panel_page_$id'), findsOneWidget, reason: id);
+      final Rect sheet = tester.getRect(k('fushi_reader_side_sheet'));
+      expect(sheet.right, 1424, reason: id);
+      expect(sheet.height, 951, reason: id);
+      await tester.tapAt(const Offset(40, 400));
+      await tester.pumpAndSettle();
+      expect(k('fushi_reader_side_sheet'), findsNothing, reason: id);
+    }
     await unmountPage(tester);
   });
 
-  testWidgets('窄屏：「队列」图标弹出底部弹层', (WidgetTester tester) async {
+  testWidgets('侧边栏旁的图标原地切换面板，路由不关；切到歌词动画就进全屏动画', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1424, 951);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await pumpPage(tester);
+    await tester.tap(k('music_lyrics_settings'));
+    await tester.pumpAndSettle();
+    final Element sheet = tester.element(k('fushi_reader_side_sheet'));
+    for (final (String _, String id) in panels) {
+      await tester.tap(k('music_panel_switch_$id'));
+      await tester.pumpAndSettle();
+      expect(k('music_panel_page_$id'), findsOneWidget, reason: id);
+      expect(
+        tester.element(k('fushi_reader_side_sheet')),
+        same(sheet),
+        reason: id,
+      );
+    }
+    expect(find.byType(MusicLyricVisualizerView), findsNothing);
+    await tester.tap(k('music_panel_switch_visualizer'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(k('music_visualizer_panel'), findsOneWidget);
+    expect(find.byType(MusicLyricVisualizerView), findsOneWidget);
+    await unmountPage(tester);
+  });
+
+  testWidgets('窄屏：底部弹层，切换图标横在弹层底部', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(400, 860);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await pumpPage(tester);
-    await tester.ensureVisible(
-      find.byKey(const ValueKey<String>('music_lyrics_queue')),
-    );
-    await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_queue')));
-    await settle(tester, rounds: 30);
+    await tester.ensureVisible(k('music_lyrics_queue'));
+    await tester.tap(k('music_lyrics_queue'));
+    await tester.pumpAndSettle();
     expect(find.byType(MusicQueuePanel), findsOneWidget);
+    final Rect sheet = tester.getRect(k('fushi_reader_side_sheet'));
+    expect(sheet.bottom, 860);
+    expect(sheet.top, greaterThan(40));
+    await tester.tap(k('music_panel_switch_settings'));
+    await tester.pumpAndSettle();
+    expect(k('music_player_settings_panel'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await unmountPage(tester);
   });
 
@@ -1055,6 +1111,70 @@ void main() {
     expect(backend.log.last, 'ab:null-null');
     expect(app.musicHost.musicSession.engine.abLoop, isNull);
 
+    await unmountPage(tester);
+  });
+
+  test('动画里点中的字换算回原文下标', () {
+    const LyricLine line = LyricLine(
+      startMs: 0,
+      endMs: 1000,
+      syllables: <LyricSyllable>[
+        LyricSyllable(text: ' 沈む', startMs: 0, endMs: 500),
+        LyricSyllable(text: 'ように ', startMs: 500, endMs: 1000),
+      ],
+    );
+    final KaraokeLookupHit hit = musicVisualizerLookupHit(
+      const LyricVisualizerTextHit(
+        timelineIndex: 4,
+        text: '沈むように',
+        charIndex: 2,
+        globalRect: Rect.fromLTWH(1, 2, 3, 4),
+      ),
+      line,
+    );
+    expect(hit.lineIndex, 4);
+    expect(hit.lineText, line.text);
+    expect(hit.charIndexInLine, 3);
+    expect(hit.syllableIndex, 1);
+    expect(musicLyricsLookupTerm(hit), 'ように ');
+  });
+
+  testWidgets('全屏动画点字查词；Esc 先关弹窗、再退出动画', (WidgetTester tester) async {
+    await pumpPage(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music_lyrics_visualizer')),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final Finder view = find.byType(MusicLyricVisualizerView);
+    final MusicLyricVisualizerView v = tester.widget(view);
+    final int row = v.timeline!.lines.indexWhere(
+      (LyricLine l) => l.text == '沈むように',
+    );
+    v.onLookup!(
+      LyricVisualizerTextHit(
+        timelineIndex: row,
+        text: '沈むように',
+        charIndex: 0,
+        globalRect: const Rect.fromLTWH(300, 200, 20, 20),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(app.searches, isNotEmpty);
+    expect(app.searches.last, startsWith('沈むように'));
+
+    v.onExit();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(view, findsOneWidget, reason: '先关查词弹窗');
+    tester.widget<MusicLyricVisualizerView>(view).onExit();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(view, findsNothing);
     await unmountPage(tester);
   });
 

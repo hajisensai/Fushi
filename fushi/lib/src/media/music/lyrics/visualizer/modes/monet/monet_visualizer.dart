@@ -704,6 +704,13 @@ class _MonetStageState extends State<_MonetStage>
     );
   }
 
+  /// 正在显示的肖像的宽 / 高；没有图时按正方形。
+  double _portraitAspect = 1;
+
+  void _onPortraitAspect(double aspect) {
+    if (aspect != _portraitAspect) setState(() => _portraitAspect = aspect);
+  }
+
   Widget _portraitColumn({
     required LyricVisualizerContext v,
     required MonetConfig cfg,
@@ -716,7 +723,6 @@ class _MonetStageState extends State<_MonetStage>
     required (double, double, double) shake,
   }) {
     final LyricVisualizerPalette pal = v.palette;
-    final bool mirrored = cfg.mirrored;
     final double edge = monetPortraitEdgePad(width);
     final double avail = math.max(0, colW - 12 - edge);
     final double inner = math.min(innerW, avail);
@@ -728,19 +734,63 @@ class _MonetStageState extends State<_MonetStage>
       ),
       motion: v.motion,
       now: widget.ticks.value.elapsed,
+      onAspect: _onPortraitAspect,
+    );
+    // 换到比例不同的图时框跟着交叉淡入一起变形。
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: _portraitAspect),
+      duration: fushiMotionDuration(context, kMonetPortraitFade),
+      curve: Curves.easeInOut,
+      builder: (BuildContext context, double aspect, Widget? child) =>
+          _portraitFrameColumn(
+            pal: pal,
+            cfg: cfg,
+            width: width,
+            height: height,
+            colW: colW,
+            inner: inner,
+            side: side,
+            appear: appear,
+            shake: shake,
+            aspect: aspect,
+            image: child!,
+          ),
+      child: image,
+    );
+  }
+
+  Widget _portraitFrameColumn({
+    required LyricVisualizerPalette pal,
+    required MonetConfig cfg,
+    required double width,
+    required double height,
+    required double colW,
+    required double inner,
+    required double side,
+    required double appear,
+    required (double, double, double) shake,
+    required double aspect,
+    required Widget image,
+  }) {
+    final bool mirrored = cfg.mirrored;
+    final double edge = monetPortraitEdgePad(width);
+    final Size size = monetPortraitFrameSize(
+      square: cfg.squarePortrait,
+      inner: inner,
+      stageHeight: height,
+      aspect: aspect,
     );
     Widget frame;
     if (cfg.squarePortrait) {
-      final double big = inner * (1 + kMonetSquareBleed);
       frame = SizedBox(
         width: inner,
-        height: big,
+        height: size.height,
         child: OverflowBox(
-          minWidth: big,
-          maxWidth: big,
-          minHeight: big,
-          maxHeight: big,
-          // 正方形朝画面中间外扩，靠屏幕边的一侧与竖长方形对齐。
+          minWidth: size.width,
+          maxWidth: size.width,
+          minHeight: size.height,
+          maxHeight: size.height,
+          // 朝画面中间外扩，靠屏幕边的一侧与竖长方形对齐。
           alignment: mirrored ? Alignment.centerLeft : Alignment.centerRight,
           child: DecoratedBox(
             decoration: BoxDecoration(
@@ -772,8 +822,8 @@ class _MonetStageState extends State<_MonetStage>
       );
     } else {
       frame = SizedBox(
-        width: inner,
-        height: inner / 0.74,
+        width: size.width,
+        height: size.height,
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(34.4),
@@ -795,7 +845,7 @@ class _MonetStageState extends State<_MonetStage>
               color: pal.background.withValues(alpha: 0.15),
             ),
             child: Padding(
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.all(kMonetRectPortraitInset),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(29.6),
                 child: ColoredBox(
@@ -942,8 +992,11 @@ class _MonetPortraitImage extends StatefulWidget {
     required this.source,
     required this.motion,
     required this.now,
+    required this.onAspect,
   });
 
+  /// 新图解码好、开始显示时报它的宽 / 高。
+  final ValueChanged<double> onAspect;
   final MusicCoverSource? source;
   final bool motion;
 
@@ -973,6 +1026,21 @@ class _MonetPortraitImageState extends State<_MonetPortraitImage> {
     _want(widget.source);
   }
 
+  /// 已解码的图同步取到尺寸（[precacheImage] 刚放进缓存）。
+  void _reportAspect(ImageProvider provider) {
+    final ImageStream stream = provider.resolve(
+      createLocalImageConfiguration(context),
+    );
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener((ImageInfo info, bool _) {
+      final double aspect = info.image.width / info.image.height;
+      info.dispose();
+      stream.removeListener(listener);
+      if (mounted) widget.onAspect(aspect);
+    }, onError: (Object _, StackTrace? _) {});
+    stream.addListener(listener);
+  }
+
   void _want(MusicCoverSource? source) {
     if (source == _wanted) return;
     _wanted = source;
@@ -991,6 +1059,7 @@ class _MonetPortraitImageState extends State<_MonetPortraitImage> {
         if (!mounted || _wanted != source) return;
         // folia `pushMonetPortraitLayer`：要的就是最上面那张时不重叠。
         if (_layers.isNotEmpty && _layers.last.source == source) return;
+        _reportAspect(provider);
         setState(() {
           _layers.add(
             _PortraitLayer(_nextKey++, source, provider, 0, 1, widget.now),

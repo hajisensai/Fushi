@@ -45,7 +45,7 @@ Future<void> _pump(
           intensity: intensity,
           subtitle: subtitle,
           onExit: () {},
-          onPickStyle: () {},
+          onOpenSettings: () {},
         ),
       ),
     ),
@@ -123,6 +123,19 @@ void main() {
       ),
     );
     expect(row, findsNothing);
+  });
+
+  testWidgets('字号范围两头：每种样式都画得出来', (WidgetTester tester) async {
+    for (final LyricVisualizerMode mode in LyricVisualizerMode.values) {
+      for (final double scale in <double>[
+        kLyricVisualizerMinFontScale,
+        kLyricVisualizerMaxFontScale,
+      ]) {
+        await _pump(tester, mode: mode, fontScale: scale);
+        expect(tester.takeException(), isNull, reason: '$mode @$scale');
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   test('每首随机：按曲目确定、不同曲目能抽到不同样式', () {

@@ -285,12 +285,13 @@ class _GlassPopoverState extends State<GlassPopover>
       final renderBox = context.findRenderObject() as RenderBox?;
       if (renderBox == null || !renderBox.hasSize) return;
       final newSize = renderBox.size;
-      final newGlobal = renderBox.localToGlobal(Offset.zero);
       final overlay = Overlay.maybeOf(context);
       final overlayBox = overlay?.context.findRenderObject() as RenderBox?;
-      final newOverlay = overlayBox != null
-          ? renderBox.localToGlobal(Offset.zero, ancestor: overlayBox)
-          : newGlobal;
+      final newOverlay =
+          renderBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+      final newGlobal = overlayBox != null
+          ? _viewportPosition(overlayBox, newOverlay)
+          : newOverlay;
       final prevLayout = _arrowLayout;
       final prevGlobal = _triggerGlobalPosition;
       final prevOverlay = _triggerOverlayPosition;
@@ -908,12 +909,13 @@ class _GlassPopoverState extends State<GlassPopover>
 
     _triggerSize = renderBox.size;
     _triggerBorderRadius = _triggerSize!.shortestSide / 2.0;
-    _triggerGlobalPosition = renderBox.localToGlobal(Offset.zero);
     final overlay = Overlay.maybeOf(context);
     final overlayBox = overlay?.context.findRenderObject() as RenderBox?;
-    _triggerOverlayPosition = overlayBox != null
-        ? renderBox.localToGlobal(Offset.zero, ancestor: overlayBox)
-        : _triggerGlobalPosition;
+    _triggerOverlayPosition =
+        renderBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+    _triggerGlobalPosition = overlayBox != null
+        ? _viewportPosition(overlayBox, _triggerOverlayPosition)
+        : _triggerOverlayPosition;
 
     // Build the content widget exactly once for this open cycle. All
     // subsequent frames read _cachedContent; didUpdateWidget refreshes it
@@ -948,6 +950,23 @@ class _GlassPopoverState extends State<GlassPopover>
   // ---------------------------------------------------------------------------
   // Layout helpers
   // ---------------------------------------------------------------------------
+
+  /// Fushi: where [overlayPosition] (in [overlayBox]'s coordinates) lies in the
+  /// space [MediaQuery] describes. Under an app-wide UI scale the overlay is
+  /// painted scaled, so window coordinates ([RenderBox.localToGlobal]) differ
+  /// from it by that factor and must not be compared with [MediaQuery.sizeOf].
+  static Offset _viewportPosition(
+      RenderBox overlayBox, Offset overlayPosition) {
+    final toWindow = overlayBox.getTransformTo(null);
+    final origin = MatrixUtils.transformPoint(toWindow, Offset.zero);
+    final scaleX = toWindow.entry(0, 0);
+    final scaleY = toWindow.entry(1, 1);
+    return overlayPosition +
+        Offset(
+          scaleX > 0 ? origin.dx / scaleX : origin.dx,
+          scaleY > 0 ? origin.dy / scaleY : origin.dy,
+        );
+  }
 
   /// Returns the maximum height the popover may occupy, bounded by the
   /// safe-area-inset screen height.

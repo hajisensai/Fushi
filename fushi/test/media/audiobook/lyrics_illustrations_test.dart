@@ -165,8 +165,44 @@ void main() {
       expect(saved, ['a']);
     });
 
-    test('全书开启插图模糊时不能从歌词缩略图泄漏', () {
+    // BUG-6449：「图片模糊」开着时，顺着播放走过的插图照样弹出并揭开（正文同语义）。
+    test('开着图片模糊：顺着播走过的插图揭开、回写宿主并弹出', () {
+      fakeAsync((FakeAsync async) {
+        final List<String> written = <String>[];
+        final LyricsIllustrationController c = LyricsIllustrationController()
+          ..onReveal = written.add
+          ..load(
+            items(),
+            position: const LyricsBookPosition(0, 0),
+            audioPosition: Duration.zero,
+            blurImages: true,
+          );
+        expect(c.isLocked(0), isTrue);
+        expect(
+          c.observe(
+            const LyricsBookPosition(3, 0),
+            audioPosition: const Duration(seconds: 2),
+          ),
+          isTrue,
+        );
+        expect(c.shown, 0);
+        expect(c.cardVisible, isTrue);
+        expect(c.shownUnseen, isTrue, reason: '揭开不等于看过，提示点照常');
+        expect(written, <String>['a', 'b'], reason: '一起走过的都揭开');
+        expect(c.canShowNext, isTrue);
+        expect(c.isLocked(2), isTrue, reason: '还没听到的仍遮着');
+        async.elapse(c.cardAutoCloseAfter);
+        expect(c.cardVisible, isFalse);
+        expect(c.isSeen(0), isTrue);
+        expect(written, <String>['a', 'b'], reason: '不重复回写');
+        c.dispose();
+      });
+    });
+
+    test('开着图片模糊：拖进度跳过的插图不弹出、仍遮着', () {
+      final List<String> written = <String>[];
       final LyricsIllustrationController c = LyricsIllustrationController()
+        ..onReveal = written.add
         ..load(
           items(),
           position: const LyricsBookPosition(1, 0),
@@ -177,12 +213,14 @@ void main() {
       expect(
         c.observe(
           const LyricsBookPosition(2, 0),
-          audioPosition: const Duration(seconds: 2),
+          audioPosition: const Duration(hours: 1),
         ),
         isFalse,
       );
       expect(c.shown, isNull);
+      expect(c.isLocked(0), isTrue, reason: '进歌词前已过的也按模糊设置遮着');
       expect(c.isLocked(1), isTrue);
+      expect(written, isEmpty);
       c.syncReveal('b', true);
       expect(c.isLocked(1), isFalse);
     });
