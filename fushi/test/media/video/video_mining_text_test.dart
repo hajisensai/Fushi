@@ -7,7 +7,8 @@ import 'package:fushi/src/media/video/web_video_mine_snapshot.dart';
 import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show MiningRequestOverrides, SubtitleTrackTexts;
-import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
+import 'package:fushi_audio/fushi_audio.dart'
+    show AudioCue, SubtitleCueStyle, SubtitleMarkup, SubtitleSpan;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
@@ -24,6 +25,15 @@ AudioCue _cue(int start, int end, String text) => AudioCue()
   ..startMs = start
   ..endMs = end
   ..audioFileIndex = 0;
+
+/// ASS 字幕：同起止、同 Style 的几条是一句（[simultaneousCueText] 的判据；无 Style 不合并）。
+AudioCue _assCue(int start, int end, String text) =>
+    _cue(start, end, text)
+      ..markup = SubtitleMarkup(
+        plainText: text,
+        spans: const <SubtitleSpan>[],
+        cueStyle: const SubtitleCueStyle(fontName: 'Default'),
+      );
 
 void main() {
   final AudioCue anchor = _cue(1000, 2000, '字幕の文');
@@ -48,12 +58,13 @@ void main() {
     });
 
     test('字幕查词：行为不变——句子是被点的字幕，cueSentence 是锚点整句', () {
-      final AudioCue other = _cue(1000, 2000, '同時の行');
+      final AudioCue tapped = _assCue(1000, 2000, '字幕の文');
+      final AudioCue other = _assCue(1000, 2000, '同時の行');
       final ({String sentence, String? cueSentence}) r = resolve(
         lookup: '字幕の文',
         origin: VideoLookupTextOrigin.subtitle,
-        cue: anchor,
-        stream: <AudioCue>[anchor, other],
+        cue: tapped,
+        stream: <AudioCue>[tapped, other],
       );
       expect(r.sentence, '字幕の文');
       expect(r.cueSentence, contains('字幕の文'));

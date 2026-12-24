@@ -648,7 +648,8 @@ void main() {
         await tester.tap(none);
         await tester.pumpAndSettle();
       }
-      await confirm(tester);
+      // 没有卡组分区：主按钮是「确认制卡」。
+      await confirm(tester, t.popup_ctx_confirm);
       expect(host.confirms.single.omitAudio, isTrue);
       expect(host.confirms.single.omitImage, isTrue);
     });
