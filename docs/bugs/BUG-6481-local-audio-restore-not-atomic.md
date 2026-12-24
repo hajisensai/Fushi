@@ -9,5 +9,5 @@
   - 备份里其它目录树合并导入时，本机文件若正好是包内容的开头一段（旧版本留下的半截文件）就补全，内容不同的不碰。
   - 恢复发音库之前先核对剩余空间，不够就在动任何文件之前拒绝。
   - `listSources` 没读成一律抛 `LocalAudioUnavailableError`，对话框按原因提示，且不写回偏好。Android 原先另有一份会吞掉错误的 native 实现，已删；Android 打开发音库时系统缺省会删掉损坏的文件，改为保留。
-- **[x] ② 已加自动化测试** — `fushi/test/sync/backup_torn_file_restore_test.dart`、`packages/fushi_engine/test/utils/archive/native_zip_test.dart`、`fushi/test/utils/local_audio_db_test.dart`、`fushi/test/pages/local_audio_sources_dialog_test.dart`、`fushi/test/models/app_model_synced_local_audio_test.dart`、`fushi/test/sync/sync_orchestrator_live_audio_test.dart`、`fushi/test/sync/sync_stream_to_file_test.dart`、`packages/fushi_server/test/local_audio_host_test.dart`、`fushi/test/android/local_audio_damaged_db_kept_guard_test.dart`。
+- **[x] ② 已加自动化测试** — `fushi/test/sync/backup_torn_file_restore_test.dart`、`packages/fushi_engine/test/utils/archive/native_zip_test.dart`、`fushi/test/utils/local_audio_db_test.dart`、`fushi/test/pages/local_audio_sources_dialog_test.dart`、`fushi/test/models/app_model_synced_local_audio_test.dart`、`fushi/test/sync/sync_orchestrator_live_audio_test.dart`、`fushi/test/sync/sync_stream_to_file_test.dart`、`packages/fushi_server/test/local_audio_host_test.dart`、`fushi/test/android/local_audio_damaged_db_kept_guard_test.dart`。逐处退回修复后重跑：app 侧 12 条、engine 1 条、server 1 条新断言变红，还原后全绿。
 - **备注**：Android 侧保留损坏文件的行为只有源码守卫，没有真机验证。

@@ -507,6 +507,10 @@ void main() {
         StorageEntryDeletability.no,
       ),
       // 本地音频库（两个宿主同一落点，引擎声明）。
+      'local_audio.import-tmp': (
+        EngineStorageArea.localAudioLibraries.category,
+        StorageEntryDeletability.no,
+      ),
       'local_audio': (
         StorageCategoryId.dictionaries,
         StorageEntryDeletability.no,
