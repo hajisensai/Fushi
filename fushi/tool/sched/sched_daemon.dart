@@ -66,6 +66,7 @@ import '../test_flow/dist_plan.dart'
         DistPlatform,
         DistSpeed,
         distHostPlatform,
+        kDistAppPackage,
         kDistCoverageProcessCost,
         kDistRestartManager;
 import '../test_flow/bounded_log.dart';
@@ -2489,6 +2490,13 @@ class SchedDaemon {
         final int margin = room ~/ 32;
         admission -= margin < 192 ? margin : 192;
       }
+    }
+    if (!measured &&
+        n.remote is SchedWakeable &&
+        j.kind == SchedJobKind.analyze &&
+        j.memScope == kDistAppPackage &&
+        admission > kSchedCloudAnalyzeMb) {
+      admission = kSchedCloudAnalyzeMb;
     }
     return SchedRemoteMemory(
       capMb: capMb,

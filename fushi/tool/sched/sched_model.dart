@@ -158,6 +158,13 @@ const int kSchedCloudSpareMs = 20000;
 /// the owner's machine 24 to 29 minutes, a cloud machine 6.
 const int kSchedCloudWaitMs = 300000;
 
+/// What an analyze of the whole app is estimated to take on a cloud machine
+/// before that very machine has measured it: 11462 MB at its peak there
+/// (2026-12-24), and some room. They are all alike and each is new, so the
+/// room of the last probe, all of a 16 GB machine, would be asked for every
+/// time, and a few MB less free than at the probe turned it away.
+const int kSchedCloudAnalyzeMb = 12800;
+
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
     assist ? -1 : priority.index;
