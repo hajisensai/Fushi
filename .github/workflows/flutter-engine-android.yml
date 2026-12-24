@@ -1,0 +1,213 @@
+# 编 Fushi 的 Android 补丁引擎（ci/patches/flutter-engine/<Flutter 版本>/android/*.patch → libflutter.so）。
+#
+# 只在 GitHub 托管的 Linux 上编：引擎 DEPS 只给 Linux / macOS 主机下 Android 工具链，Windows 编不了。
+# 每个「ABI × 模式」一个 job（gclient 同步 + gn + ninja，4 核机器上以小时计），脚本是
+# tool/flutter_engine/build_patched_android_engine.sh。
+#
+# 用法：
+#   gh workflow run flutter-engine-android.yml --ref <分支> -f patch_version=hc-resize-1
+# publish=true（默认）时发 release `flutter-engine-android-<Flutter 版本>-<patch_version>`（prerelease、
+# 非 Latest），并给出 artifacts.json（run 的 artifact `flutter-engine-android-manifest`）。**把它提交到
+# ci/patches/flutter-engine/<Flutter 版本>/android/artifacts.json 之后 Android 包才用上补丁引擎**；
+# 本 workflow 不改仓库。改了补丁要换新的 patch_version，已发的 release 不覆盖。
+name: flutter-engine-android
+
+on:
+  workflow_dispatch:
+    inputs:
+      patch_version:
+        description: 'Name of this engine build (a-z, 0-9, -); part of the release tag and the Maven version'
+        required: true
+        default: 'hc-resize-1'
+      abis:
+        description: 'Comma-separated ABIs'
+        required: false
+        default: 'arm64_v8a,armeabi_v7a,x86_64'
+      modes:
+        description: 'Comma-separated modes'
+        required: false
+        default: 'release,profile,debug'
+      publish:
+        description: 'Publish the release (off = only keep the run artifacts)'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.patch_version }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            fushi/.fvmrc
+            ci/patches/flutter-engine
+          sparse-checkout-cone-mode: false
+      - name: Resolve the modules to build
+        id: plan
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+          PATCH_VERSION: ${{ inputs.patch_version }}
+          ABIS: ${{ inputs.abis }}
+          MODES: ${{ inputs.modes }}
+        run: |
+          set -euo pipefail
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, re, sys
+          patch = os.environ["PATCH_VERSION"]
+          if not re.fullmatch(r"[a-z][a-z0-9-]*", patch):
+              sys.exit(f"patch_version must match [a-z][a-z0-9-]*: {patch!r}")
+          def split(name, allowed):
+              items = [i.strip() for i in os.environ[name].split(",") if i.strip()]
+              if not items or set(items) - set(allowed):
+                  sys.exit(f"{name}: expected some of {allowed}, got {items}")
+              return items
+          abis = split("ABIS", ["arm64_v8a", "armeabi_v7a", "x86_64"])
+          modes = split("MODES", ["release", "profile", "debug"])
+          flutter = json.load(open("fushi/.fvmrc"))["flutter"]
+          include = [{"abi": a, "mode": m} for m in modes for a in abis]
+          print("matrix=" + json.dumps({"include": include}))
+          print(f"tag=flutter-engine-android-{flutter}-{patch}")
+          PY
+
+  build:
+    name: ${{ matrix.abi }} ${{ matrix.mode }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      # 公开仓库约 20 个并发槽位，留给 PR 与 develop 的门。
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            fushi/.fvmrc
+            ci/patches/flutter-engine
+            tool/flutter_engine
+            .github/actions/ensure-linux-swap
+          sparse-checkout-cone-mode: false
+      # 引擎源码树 + 依赖 + out 目录要几十 GB，镜像自带的这几套工具链一个也用不上。
+      - name: Free disk space
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          df -h / /mnt || true
+      - name: Ensure Linux disk swap
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/ensure-linux-swap
+      - name: Sync the engine sources
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+          PATCH_VERSION: ${{ inputs.patch_version }}
+        run: |
+          set -euo pipefail
+          bash tool/flutter_engine/build_patched_android_engine.sh --root "$RUNNER_TEMP/fe" \
+            --patch-version "$PATCH_VERSION" --steps sync
+          df -h /
+      - name: Patch, build and check libflutter.so
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+          PATCH_VERSION: ${{ inputs.patch_version }}
+          ABI: ${{ matrix.abi }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          bash tool/flutter_engine/build_patched_android_engine.sh --root "$RUNNER_TEMP/fe" \
+            --patch-version "$PATCH_VERSION" --steps patch,build,stage \
+            --abis "$ABI" --modes "$MODE" --stage-dir "$RUNNER_TEMP/stage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+        with:
+          name: flutter-engine-android-module-${{ matrix.abi }}-${{ matrix.mode }}
+          path: ${{ runner.temp }}/stage
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            fushi/.fvmrc
+            tool/flutter_engine
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          pattern: flutter-engine-android-module-*
+          path: stage
+          merge-multiple: true
+      - name: Write artifacts.json
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+          PATCH_VERSION: ${{ inputs.patch_version }}
+          BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          bash tool/flutter_engine/build_patched_android_engine.sh --patch-version "$PATCH_VERSION" \
+            --steps manifest --stage-dir stage --base-url "$BASE_URL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+        with:
+          name: flutter-engine-android-manifest
+          path: stage/artifacts.json
+          if-no-files-found: error
+      # `create` 遇到已有的 tag 就失败：已发布的引擎不覆盖（旧提交靠它的 SHA-256 复现）。
+      - name: Publish the engine release
+        if: ${{ success() && inputs.publish }}
+        env:
+          FUSHI_CI_EFFECT: publish
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "$TAG" \
+            --notes "Patched Flutter engine for Android builds of Fushi (ci/patches/flutter-engine). Not an app release." \
+            stage/*.jar stage/artifacts.json
+          {
+            echo "Commit this as \`ci/patches/flutter-engine/<Flutter version>/android/artifacts.json\`:"
+            echo '```json'
+            cat stage/artifacts.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
