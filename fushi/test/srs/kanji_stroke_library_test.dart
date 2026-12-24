@@ -132,4 +132,21 @@ void main() {
     expect(lib.readyHint, isFalse);
     expect(await lib.strokesFor('平'), isNull);
   });
+
+  test('路径穿越条目：原生解包整包拒绝、不写到目标外、不留暂存', () async {
+    final Archive evil = Archive()
+      ..addFile(ArchiveFile('../evil.svg', 3, utf8.encode('bad')))
+      ..addFile(ArchiveFile('kanji/05e73.svg', 3, utf8.encode('svg')));
+    body = Uint8List.fromList(ZipEncoder().encode(evil)!);
+    final ModelAssetManager assets = ModelAssetManager();
+    await expectLater(
+      assets
+          .ensure(KanjiStrokeDataAsset(root: tmp.path, manifest: manifest()))
+          .drain<void>(),
+      throwsA(isA<Exception>()),
+    );
+    expect(await kanjiStrokeDataReady(tmp.path), isFalse);
+    expect(File(p.join(tmp.path, 'evil.svg')).existsSync(), isFalse);
+    expect(tmp.listSync(), isEmpty);
+  });
 }

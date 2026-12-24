@@ -456,4 +456,20 @@ void main() {
       'Karakai Jouzu no Takagi-san 03',
     );
   });
+
+  test('坏档 CBZ：原生探测拒绝、删掉损坏的 .part 并抛 StateError', () async {
+    serveVolume(cbz: utf8.encode('not a zip payload at all'));
+
+    await expectLater(
+      downloader()
+          .run(db: db, seriesName: series, volumeName: volume)
+          .drain<void>(),
+      throwsA(isA<StateError>()),
+    );
+    expect(
+      File(p.join(stagingDir().path, 'volume.cbz.part')).existsSync(),
+      isFalse,
+    );
+    expect(File(p.join(stagingDir().path, 'volume.cbz')).existsSync(), isFalse);
+  });
 }

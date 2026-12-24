@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart' show getCrc32;
+import 'package:fushi_compute/fushi_compute.dart' show ffcCrc32;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -401,7 +401,7 @@ class LinuxSteamShortcut {
 /// Steam's app id for a non-Steam game: CRC-32 of the quoted exe followed by
 /// the name, with the top bit set.
 int computeShortcutAppId(String exeField, String appName) =>
-    (getCrc32(utf8.encode('$exeField$appName')) | 0x80000000) & 0xFFFFFFFF;
+    (ffcCrc32(utf8.encode('$exeField$appName')) | 0x80000000) & 0xFFFFFFFF;
 
 enum SteamShortcutOutcome { added, removed, steamNotFound, failed }
 
