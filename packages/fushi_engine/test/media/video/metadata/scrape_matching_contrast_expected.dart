@@ -2,6 +2,12 @@
 //
 // 取自拆分前的 `video_source_scrape_coordinator.dart`（develop 362dd5f1689，#5557）：先在没改动的
 // 协调器上跑同一批样本、把快照存成这份表，再动代码。
+//
+// 之后随规则修正改过的条目：
+// - `season.number-from-directory`：目录季号现在也决定文件绑到第几季（BUG-6445）。
+// - `season.mal-cours-with-slices` / `season.cour-matched-by-episode-title` /
+//   `season.empty-cour-matched-by-file-identity` / `absolute.hash-links-long-season`：
+//   TMDB 整季先换算成卡片编号再合并，续作的集不再重复出现（BUG-6446）。
 library;
 
 const Map<String, List<String>>
@@ -146,8 +152,6 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '  S1E1 Chapter 1 ← book-0 eid=null epno=null null',
     '  S1E2 Chapter 2 ← null eid=null epno=null null',
     '  S1E3 Chapter 3 ← null eid=null epno=null null',
-    '  S1E4 Winter ← null eid=null epno=null null',
-    '  S1E5 Spring ← null eid=null epno=null null',
     '  S2E1 Winter ← book-1 eid=null epno=null null',
     '  S2E2 Spring ← book-2 eid=null epno=null null',
     '说明 Show: AniDB 哈希识别已关闭（设置 → 在线服务 → AniDB），本批只按标题识别。',
@@ -158,15 +162,12 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '请求 mal.fetch tv 42',
     '请求 mal.fetch tv 43',
     '请求 tmdb.fetch tv 7',
-    '请求 tmdb.aliases S1',
     '结果 total=1 ok=1 failed=0 pending=0',
     '合集 Show: book-0,book-1,book-2',
     '作品 合集「Show」 tv Show null mal plot 42 [mal:42* tmdb:7]',
     '  S1E1 Chapter 1 ← book-0 eid=null epno=null null',
     '  S1E2 Chapter 2 ← null eid=null epno=null null',
     '  S1E3 Chapter 3 ← null eid=null epno=null null',
-    '  S1E4 Winter ← null eid=null epno=null null',
-    '  S1E5 Spring ← null eid=null epno=null null',
     '  S2E1 Winter ← book-1 eid=null epno=null null',
     '  S2E2 Spring ← book-2 eid=null epno=null null',
     '说明 Show: AniDB 哈希识别已关闭（设置 → 在线服务 → AniDB），本批只按标题识别。',
@@ -183,12 +184,9 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '  S1E1 Chapter 1 ← book-0 eid=null epno=null null',
     '  S1E2 Chapter 2 ← null eid=null epno=null null',
     '  S1E3 Chapter 3 ← null eid=null epno=null null',
-    '  S1E4 Winter ← null eid=null epno=null null',
-    '  S1E5 Spring ← null eid=null epno=null null',
     '  S2E1 Winter ← book-1 eid=301 epno=1 null',
     '  S2E2 Spring ← book-2 eid=302 epno=2 null',
     '说明 Show: Show S01E01.mkv：ED2K 已计算，但 AniDB 未收录此文件哈希。继续严格标题识别。',
-    '说明 Show: 第 1 季 按分集标题与播出日 在 TMDB 逐集核对（Shoko 式）：对上 5 集（标题 2、顺序兜底 3）。',
     '说明 Show: 第 2 季 按 AniDB 文件身份的集标题 在 TMDB 逐集核对（Shoko 式）：对上 2 集（标题 2）。',
     '说明 Show <Show S02E01.mkv>: AniDB 集 2（eid 302）已对上 TMDB S01E05（标题），但本卡片没有对应季（映射表无该季切片），保留文件名解析的季集。',
     '说明 Show <Show S02E02.mkv>: AniDB 集 1（eid 301）已对上 TMDB S01E04（标题），但本卡片没有对应季（映射表无该季切片），保留文件名解析的季集。',
@@ -237,8 +235,8 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '结果 total=1 ok=1 failed=0 pending=0',
     '合集 Show: book-0,book-1',
     '作品 合集「Show」 tv Show null bangumi plot 60 [bangumi:60*]',
-    '  S2E1 Chapter 1 ← null eid=null epno=null null',
-    '  S2E2 Chapter 2 ← null eid=null epno=null null',
+    '  S2E1 Chapter 1 ← book-0 eid=null epno=null null',
+    '  S2E2 Chapter 2 ← book-1 eid=null epno=null null',
     '说明 Show: AniDB 哈希识别已关闭（设置 → 在线服务 → AniDB），本批只按标题识别。',
   ],
   'absolute.anime-relations': <String>[
@@ -286,11 +284,8 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '结果 total=1 ok=1 failed=0 pending=0',
     '合集 Show: book-0,book-1',
     '作品 合集「Show」 tv Show null anidb plot 100 [anidb:100* tmdb:7]',
-    '  S1E1 Winter ← null eid=null epno=null null',
-    '  S1E2 Spring ← null eid=null epno=null null',
-    '  S1E3 Reunion ← null eid=null epno=null null',
-    '  S1E4 Winter ← book-0 eid=301 epno=1 dateAndTitle',
-    '  S1E5 Spring ← book-1 eid=302 epno=2 dateAndTitle',
+    '  S1E1 Winter ← book-0 eid=301 epno=1 dateAndTitle',
+    '  S1E2 Spring ← book-1 eid=302 epno=2 dateAndTitle',
     '说明 Show <[Sub] Show - 04.mkv>: 绝对集号 4 超出已知各季集数或续作集数未知，未自动折算；保留原编号待人工确认。',
     '说明 Show <[Sub] Show - 05.mkv>: 绝对集号 5 超出已知各季集数或续作集数未知，未自动折算；保留原编号待人工确认。',
     '说明 Show: AniDB 文件身份 → TMDB 集逐集链接（Shoko 式）：2 个文件对上（标题+日期 2），与文件名一致。',

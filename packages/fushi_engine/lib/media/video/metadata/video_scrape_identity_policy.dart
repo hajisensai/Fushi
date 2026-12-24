@@ -12,6 +12,10 @@ import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.
 import 'package:fushi_engine/media/video/metadata/anime_offline_identity_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart'
     show hasIncompleteMalCredits;
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show localEpisodeKeyFor;
+import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart'
+    show TmdbCardNumbering;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
@@ -22,6 +26,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
+import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:path/path.dart' as p;
 
@@ -421,7 +426,7 @@ Map<String, int> videoScrapeIdentifierEpisodeOffsets(
 }
 
 /// 把识别词偏移折成 `bookUid → (季, 集)` 覆盖，语义与 `localEpisodeKeyFor`
-/// 的文件名解析对齐（季缺省 1）。解不出集号或偏移越界的成员不写覆盖。
+/// 同一把键（目录季号照样算）。解不出集号或偏移越界的成员不写覆盖。
 Map<String, (int, int)> videoScrapeIdentifierEpisodeOverrides(
   VideoSourceScrapeWork work,
   Map<String, int> offsets,
@@ -431,16 +436,14 @@ Map<String, (int, int)> videoScrapeIdentifierEpisodeOverrides(
   for (final VideoBookRow member in work.members) {
     final int offset = offsets[member.bookUid] ?? 0;
     if (offset == 0) continue;
-    final VideoNameInfo parsed = parseVideoFilename(
-      p.basename(storedPathNamingText(member.videoPath)),
+    final (int, int)? key = localEpisodeKeyFor(
+      member,
+      const <String, (int, int)>{},
     );
-    final ({int? season, int? episode}) shifted = videoScrapeShiftedEpisodeKey(
-      parsed,
-      offset,
-    );
-    final int? episode = shifted.episode;
-    if (episode == null || episode == parsed.episode) continue;
-    overrides[member.bookUid] = (shifted.season ?? 1, episode);
+    if (key == null) continue;
+    final int episode = _shiftedEpisode(key.$2, offset);
+    if (episode == key.$2) continue;
+    overrides[member.bookUid] = (key.$1, episode);
   }
   return overrides;
 }
@@ -451,32 +454,112 @@ Map<String, (int, int)> videoScrapeIdentifierEpisodeOverrides(
   int offset,
 ) {
   final int? episode = parsed.episode;
-  if (episode == null || offset == 0) {
-    return (season: parsed.season, episode: episode);
-  }
-  final int shifted = episode + offset;
   return (
     season: parsed.season,
-    episode: shifted > 0 && shifted <= 9999 ? shifted : episode,
+    episode: episode == null ? null : _shiftedEpisode(episode, offset),
   );
+}
+
+int _shiftedEpisode(int episode, int offset) {
+  final int shifted = episode + offset;
+  return shifted > 0 && shifted <= 9999 ? shifted : episode;
 }
 
 int? videoScrapeParsedSeason(
   VideoSourceScrapeWork work,
   VideoNameInfo filename,
 ) {
-  if (filename.season != null) return filename.season;
-  final String path = rootRegistry.localPathOrEmpty(
-    work.members.first.videoPath,
-  );
-  for (final String directory in <String>[
-    p.basename(p.dirname(path)),
-    p.basename(p.dirname(p.dirname(path))),
-  ]) {
-    final int? season = FilenameParser.parse(directory).season;
-    if (season != null) return season;
+  return filename.season ??
+      directorySeasonOfVideoPath(
+        storedPathNamingText(work.members.first.videoPath),
+      );
+}
+
+/// 补充资料合完之后，核对每个成员的季集键在卡片里有没有，没有的换到真实位置：
+///
+/// 1. 键是 TMDB 编号（按整季集号命名的续作 `Show - 04`、旧版本下钉的季集）→ 经
+///    [numbering] 换算成卡片编号；
+/// 2. 季号只来自目录名、资料里没有这一季，而全部成员都在同一个季号下 → 那个数字不区分
+///    季（`The 4th Season/`、资料源把几季排成一季），按第 1 季；
+/// 3. TMDB 主源、父目录以裸数字结尾（`Show 2/`）→ 只有去掉数字正好是作品名、带数字不是
+///    作品名（`Babylon 5/`）、资料里又有这一季时才算季号。
+///
+/// [fixedMembers] 的键已经是卡片编号（多季折算 / AniDB 链接 / 用户手动），不动；换过去的
+/// 位置已有别的成员时也不动。
+Map<String, (int, int)> resolveCardEpisodeOverrides({
+  required VideoSourceScrapeWork work,
+  required VideoMetadataWork metadata,
+  required Map<String, (int, int)> episodeOverrides,
+  required Set<String> fixedMembers,
+  TmdbCardNumbering? numbering,
+}) {
+  if (metadata.kind != VideoMetadataMediaKind.tv) {
+    return const <String, (int, int)>{};
   }
-  return null;
+  final Set<(int, int)> card = <(int, int)>{
+    for (final VideoMetadataSeason season in metadata.seasons)
+      for (final VideoMetadataEpisode episode in season.episodes)
+        (season.seasonNumber, episode.episodeNumber),
+  };
+  final Set<int> seasons = <int>{for (final (int season, _) in card) season};
+  final Set<(int, int)> taken = <(int, int)>{};
+  final List<(VideoBookRow, (int, int))> open = <(VideoBookRow, (int, int))>[];
+  final Set<int> localSeasons = <int>{};
+  for (final VideoBookRow member in work.members) {
+    final (int, int)? key = localEpisodeKeyFor(member, episodeOverrides);
+    if (key == null) continue;
+    localSeasons.add(key.$1);
+    if (!fixedMembers.contains(member.bookUid)) open.add((member, key));
+    if (card.contains(key)) taken.add(key);
+  }
+  final Map<String, (int, int)> result = <String, (int, int)>{};
+  void place(VideoBookRow member, (int, int) key) {
+    if (card.contains(key) && taken.add(key)) result[member.bookUid] = key;
+  }
+
+  final Set<String> titles = metadata.provider == VideoMetadataProviderKind.tmdb
+      ? <String>{
+          for (final String title in <String>[
+            metadata.title,
+            ?metadata.originalTitle,
+            ...metadata.aliases,
+          ])
+            TitleNormalizer.normalize(title),
+        }
+      : const <String>{};
+  for (final (VideoBookRow member, (int, int) key) in open) {
+    final String path = storedPathNamingText(member.videoPath);
+    final bool seasonFromName =
+        episodeOverrides.containsKey(member.bookUid) ||
+        parseVideoFilename(p.basename(path)).season != null;
+    if (card.contains(key)) {
+      if (titles.isEmpty ||
+          seasonFromName ||
+          directorySeasonOfVideoPath(path) != null) {
+        continue;
+      }
+      final TrailingSeason? trailing = trailingDirectorySeasonOfVideoPath(path);
+      if (trailing != null &&
+          titles.contains(TitleNormalizer.normalize(trailing.title)) &&
+          !titles.contains(
+            TitleNormalizer.normalize('${trailing.title} ${trailing.season}'),
+          )) {
+        place(member, (trailing.season, key.$2));
+      }
+      continue;
+    }
+    final (int, int)? projected = numbering?.cardKeyOf(key.$1, key.$2);
+    if (projected != null && card.contains(projected)) {
+      place(member, projected);
+      continue;
+    }
+    if (!seasonFromName &&
+        !seasons.contains(key.$1) &&
+        localSeasons.length == 1) {
+      place(member, (1, key.$2));
+    }
+  }
+  return result;
 }
 
 int? videoScrapeParsedYear(VideoSourceScrapeWork work) {

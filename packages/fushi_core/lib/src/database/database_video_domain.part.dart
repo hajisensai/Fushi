@@ -1652,6 +1652,35 @@ mixin _FushiDbVideoDomain
     return query.get();
   }
 
+  /// 作品 [workId] 全部分集的资料源身份行（`episodeId` 必非 null）。
+  Future<List<VideoMetadataProviderIdentityRow>>
+  getVideoMetadataEpisodeIdentitiesOfWork(
+    int workId,
+  ) async => <VideoMetadataProviderIdentityRow>[
+    for (final TypedResult row
+        in await (select(videoMetadataProviderIdentities).join(<Join>[
+          innerJoin(
+            videoMetadataEpisodes,
+            videoMetadataEpisodes.id.equalsExp(
+              videoMetadataProviderIdentities.episodeId,
+            ),
+          ),
+          innerJoin(
+            videoMetadataSeasons,
+            videoMetadataSeasons.id.equalsExp(videoMetadataEpisodes.seasonId),
+          ),
+        ])..where(videoMetadataSeasons.workId.equals(workId))).get())
+      row.readTable(videoMetadataProviderIdentities),
+  ];
+
+  /// 删分集行（身份 / 演职员 / 图片随外键一起清）；只删没绑文件的。
+  Future<void> deleteUnboundVideoMetadataEpisodes(Iterable<int> episodeIds) =>
+      (delete(videoMetadataEpisodes)..where(
+            ($VideoMetadataEpisodesTable t) =>
+                t.id.isInKeys(episodeIds) & t.bookUid.isNull(),
+          ))
+          .go();
+
   /// 已经以 AniDB 作为规范主身份完成刮削的合集 id。
   ///
   /// [VideoMetadataWorks] 也承载来源扫描生成的 `local` provisional 作品，单凭

@@ -110,6 +110,25 @@ void main() {
     });
   });
 
+  group('目录上的季号（BUG-6445）', () {
+    test('明写的季号：父目录优先，其次祖父目录；裸数字不算明写', () {
+      expect(directorySeasonOfVideoPath('/v/Show Season 2/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Show Season 2/Disc/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Show S3/Season 2/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Show 第二季/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Season 2/a/b/01.mkv'), isNull);
+      expect(directorySeasonOfVideoPath('/v/Babylon 5/01.mkv'), isNull);
+      expect(directorySeasonOfVideoPath('01.mkv'), isNull);
+      expect(trailingDirectorySeasonOfVideoPath('/v/Show 2/01.mkv')?.season, 2);
+      expect(trailingDirectorySeasonOfVideoPath('/v/Show/01.mkv'), isNull);
+    });
+
+    test('parseVideoPath 与它同一判据：祖父目录的季号也认，文件名季号优先', () {
+      expect(parseVideoPath('/v/Show Season 2/Disc/Show - 01.mkv').season, 2);
+      expect(parseVideoPath('/v/Show Season 2/Show S03E01.mkv').season, 3);
+    });
+  });
+
   group('parseVideoPath：英文序数词季名目录（kg41f2PGdC / BUG-3816 遗留）', () {
     const String vcb = '[VCB-Studio] Yama no Susume';
 

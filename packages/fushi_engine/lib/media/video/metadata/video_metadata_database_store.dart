@@ -29,20 +29,21 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_locked_fields.d
 import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dart';
 
 /// 成员视频的本地 (季, 集) 键：优先协调器给出的覆盖（多季合集 / 绝对集号重定向），
-/// 否则按文件名解析（季缺省 1）；解不出集号返回 null。入库、sidecar、旧投影
-/// 三处必须用同一把键，否则同一集会在三个地方绑到不同文件。
+/// 否则按文件名解析，文件名没写季号时取目录名明写的季号
+/// （[directorySeasonOfVideoPath]），再没有才是第 1 季；解不出集号返回 null。入库、
+/// sidecar、旧投影、暂定索引、字幕目标必须用同一把键，否则同一集会在几个地方绑到
+/// 不同文件。
 (int, int)? localEpisodeKeyFor(
   VideoBookRow book,
   Map<String, (int, int)> episodeOverrides,
 ) {
   final (int, int)? override = episodeOverrides[book.bookUid];
   if (override != null) return override;
-  final VideoNameInfo parsed = parseVideoFilename(
-    p.basename(storedPathNamingText(book.videoPath)),
-  );
+  final String path = storedPathNamingText(book.videoPath);
+  final VideoNameInfo parsed = parseVideoFilename(p.basename(path));
   final int? episode = parsed.episode;
   if (episode == null) return null;
-  return (parsed.season ?? 1, episode);
+  return (parsed.season ?? directorySeasonOfVideoPath(path) ?? 1, episode);
 }
 
 /// 分集行 `anidb_match_rating` 的「用户手动钉死」值（Shoko `MatchRating.UserVerified`）；
@@ -515,6 +516,9 @@ class VideoMetadataDatabaseStore {
         localEpisodeBooks: localEpisodeBooks,
         seasons: metadata.seasons,
       );
+      if (!seasonEpisodesAuthoritative) {
+        await _deleteRenumberedEpisodes(workId, metadata.seasons);
+      }
       // 解绑之后再读：保留旧绑定的判断要看解绑后的行。
       final Map<int, Map<int, VideoMetadataEpisodeRow>> storedEpisodes =
           await _episodesBySeasonAndNumber(workId);
@@ -1031,6 +1035,47 @@ class VideoMetadataDatabaseStore {
     };
     if (reassignedBookUids.isEmpty) return;
     await database.unbindVideoMetadataEpisodes(reassignedBookUids);
+  }
+
+  /// 「只补不删」的一轮里，资料源的同一集换了季集号：旧编号那一行没有文件，内容已由
+  /// 新编号那一行承接，留着就是同一集出现两遍。凭分集在资料源的 id 认，绑着文件的行
+  /// 不动；资料源没说到的旧行照旧保留。
+  Future<void> _deleteRenumberedEpisodes(
+    int workId,
+    Iterable<VideoMetadataSeason> seasons,
+  ) async {
+    final Set<(int, int)> current = <(int, int)>{};
+    final Set<String> currentIds = <String>{};
+    for (final VideoMetadataSeason season in seasons) {
+      for (final VideoMetadataEpisode episode in season.episodes) {
+        current.add((episode.seasonNumber, episode.episodeNumber));
+        for (final VideoMetadataId id in _uniqueIds(episode.ids)) {
+          currentIds.add('${id.type}:${id.value}');
+        }
+      }
+    }
+    if (currentIds.isEmpty) return;
+    final Map<int, (int, int)> unboundNumberById = <int, (int, int)>{
+      for (final (
+            :VideoMetadataSeasonRow season,
+            :List<VideoMetadataEpisodeRow> episodes,
+          )
+          in await database.getVideoMetadataSeasonsWithEpisodes(workId))
+        for (final VideoMetadataEpisodeRow episode in episodes)
+          if (episode.bookUid == null)
+            episode.id: (season.seasonNumber, episode.episodeNumber),
+    };
+    final Set<int> renumbered = <int>{
+      for (final VideoMetadataProviderIdentityRow id
+          in await database.getVideoMetadataEpisodeIdentitiesOfWork(workId))
+        // 旧编号这一轮还有内容（换成了别的集）→ 由后面的 UPSERT 覆盖，不删。
+        if (unboundNumberById[id.episodeId] case final (int, int) old
+            when !current.contains(old) &&
+                currentIds.contains('${id.provider}:${id.externalId}'))
+          id.episodeId!,
+    };
+    if (renumbered.isEmpty) return;
+    await database.deleteUnboundVideoMetadataEpisodes(renumbered);
   }
 
   Future<void> updateCanonicalImagePaths({

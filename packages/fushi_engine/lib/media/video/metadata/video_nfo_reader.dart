@@ -49,7 +49,10 @@ class VideoNfoReader {
         continue;
       }
       final VideoNameInfo parsed = parseVideoFilename(p.basename(videoPath));
-      final int? season = _int(document!, 'season') ?? parsed.season;
+      final int? season =
+          _int(document!, 'season') ??
+          parsed.season ??
+          directorySeasonOfVideoPath(videoPath);
       final int? episode = _int(document, 'episode') ?? parsed.episode;
       if (season == null || episode == null) continue;
       episodeNfos.add(

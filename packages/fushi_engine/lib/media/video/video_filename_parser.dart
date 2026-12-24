@@ -134,16 +134,16 @@ VideoNameInfo _videoNameInfoOf(
 }
 
 /// 解析**完整路径** → [VideoNameInfo]：文件名照旧走 [parseVideoFilename]，只在
-/// 「解出了集号、但没解出季号」时把季号回落到父目录名（BUG-1543）。纯函数，无 IO。
+/// 「解出了集号、但没解出季号」时把季号回落到目录名（BUG-1543）。纯函数，无 IO。
 ///
 /// `Show/Season 2/Show - 01.mkv`、`Show/S02/01.mkv` 这类**季目录**布局里，季号只
 /// 写在目录上、文件名一个字都没有；只看 basename 的旧口径把整部番全判成第 1 季，
 /// 分季 tab 和「按季拆分」自然什么也分不出来。
 ///
 /// 回落只在剧集文件上生效（`info.episode != null`）：电影目录 `Ip Man 2/xxx.mkv`
-/// 没有集号，季语义不成立，保持原样不动。目录名先走同一个规则引擎（认
-/// `Season 2` / `S02` / `第2季` / `2nd Season`），引擎不认时再试尾部裸数字
-/// （`Hibike! Euphonium 2/`），两者同源于 [FilenameParser]。
+/// 没有集号，季语义不成立，保持原样不动。先取目录名明写的季号
+/// （[directorySeasonOfVideoPath]），没有再试父目录尾部裸数字
+/// （[trailingDirectorySeasonOfVideoPath]）。
 VideoNameInfo parseVideoPath(String path) {
   final List<String> segments = _pathSegments(path);
   // 网络来源的 URL 段是百分号编码的，必须与 [groupVideosIntoPlaylists] 同口径
@@ -157,11 +157,9 @@ VideoNameInfo parseVideoPath(String path) {
   if (info.season != null || info.episode == null || segments.length < 2) {
     return info;
   }
-  final ParsedMediaName dir = FilenameParser.parse(
-    segments[segments.length - 2],
-  );
   final int? dirSeason =
-      dir.season ?? FilenameParser.takeTrailingNumericSeason(dir.title)?.season;
+      directorySeasonOfVideoPath(path) ??
+      trailingDirectorySeasonOfVideoPath(path)?.season;
   if (dirSeason == null) return info;
   return VideoNameInfo(
     series: info.series,
@@ -170,6 +168,40 @@ VideoNameInfo parseVideoPath(String path) {
     isMovieHint: info.isMovieHint,
     movieOrdinal: info.movieOrdinal,
     year: info.year,
+  );
+}
+
+/// 目录名上**明写**的季号（`Season 2` / `S02` / `第2季` / `2nd Season`）：父目录优先、
+/// 其次祖父目录（`Show Season 2/Disc 1/01.mkv`）；都没写返回 null。
+///
+/// 这是「季号只写在目录上」的唯一判据：卡片编到第几季（刮削的季号线索）与文件绑到
+/// 第几季（`localEpisodeKeyFor`）都从这里取，两边各写一套就会出现「资料是第 2 季、
+/// 文件按第 1 季找」而一集都绑不上。目录名末尾的裸数字不算明写，见
+/// [trailingDirectorySeasonOfVideoPath]。
+int? directorySeasonOfVideoPath(String path) {
+  final List<String> segments = _pathSegments(path);
+  final List<String> directories = <String>[
+    for (int up = 2; up <= 3 && up <= segments.length; up++)
+      _decodedSegment(path, segments[segments.length - up]),
+  ];
+  if (directories.isEmpty) return null;
+  for (final ParsedMediaName directory in FilenameParser.parseAll(
+    directories,
+  )) {
+    if (directory.season case final int season) return season;
+  }
+  return null;
+}
+
+/// 父目录名末尾的裸数字（`Hibike! Euphonium 2/`）。它可能是季号，也可能就是作品名的
+/// 一部分（`Babylon 5/`），所以是弱线索：拿它定分集前要用资料核对。
+TrailingSeason? trailingDirectorySeasonOfVideoPath(String path) {
+  final List<String> segments = _pathSegments(path);
+  if (segments.length < 2) return null;
+  return FilenameParser.takeTrailingNumericSeason(
+    FilenameParser.parse(
+      _decodedSegment(path, segments[segments.length - 2]),
+    ).title,
   );
 }
 
