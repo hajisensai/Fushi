@@ -1483,6 +1483,48 @@ try {
     passed++;
   }
 
+  step('34');
+  // 34. 词典 styles.css 里按字切片的字体声明：每份 srcdoc 只带正文用得上的；脚本后来写进新字时按字补上，
+  //     下一条提前要上次真用过的；没有 unicode-range 的、@media 里的照旧。
+  {
+    const slice = (name, range) => `@font-face{font-family:F;src:url("css/fonts/${name}.woff")${range ? ';unicode-range:' + range : ''}}`;
+    const css = slice('any') + slice('a', 'U+4E00-4E0F') + slice('b', 'U+5F??') + slice('c', 'U+3042, U+6C34') +
+      `@media print{${slice('print', 'U+4E00')}}` + '.s{font-family:F}/* 弓 */ .水{color:red}';
+    const r = await driver.evalOnPage(page(LOCKED, { D: css }), `(async () => {
+      const real = window.fetchDictMediaInline;
+      const asked = [];
+      window.fetchDictMediaInline = async (url) => {
+        if (!String(url).endsWith('.woff')) return real(url);
+        asked.push(String(url).match(/fonts%2F(\\w+)/)[1]);
+        return real('image://?dictionary=D&path=css%2Ffonts%2Fx.woff');
+      };
+      const show = async (content, ms) => {
+        const host = document.createElement('div');
+        host.appendChild(createGlossarySection('D', [{ content, definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        asked.length = 0;
+        await new Promise((f) => setTimeout(f, ms));
+        const doc = (host.querySelector('iframe') || {}).srcdoc || '';
+        const given = (doc.match(/<style data-fushi-faces="([^"]*)" data-fushi-eager="([^"]*)">/) || []).slice(1);
+        return { given, asked: [...new Set(asked)].sort() };
+      };
+      const out = [];
+      out.push(await show('<p class="s">&#x4e00;</p><script>void 0</' + 'script>', 500));
+      out.push(await show('<p class="s">&#x4e01;</p><script>setTimeout(function () {' +
+        "document.querySelector('.s').textContent += String.fromCharCode(0x5f13);}, 100)</" + 'script>', 900));
+      window.fetchDictMediaInline = real;
+      return out;
+    })()`);
+    // 序号：0 = 没有范围的，1 = 一，2 = 弓，3 = あ / 水。选择器与注释里的字不算正文。
+    assert.equal(r[0].given[0], '0,1', JSON.stringify(r));
+    assert.equal(r[0].given[1], '', JSON.stringify(r));
+    assert.ok(r[0].asked.includes('a') && !r[0].asked.includes('b') && !r[0].asked.includes('c'), JSON.stringify(r));
+    assert.equal(r[1].given[0], '0,1', JSON.stringify(r));
+    assert.ok(r[1].given[1].split(',').includes('1'), JSON.stringify(r));
+    assert.ok(r[1].asked.includes('b') && !r[1].asked.includes('c'), JSON.stringify(r));
+    passed++;
+  }
+
   step('33');
   // 33. 切换词条没有空白：上一条留在原位（连同滚动位置）直到新的一条亮出来，任何一帧都恰好看得见
   //     一条；连着切几次也一样；新的一条没有正文时上一条立刻撤掉。

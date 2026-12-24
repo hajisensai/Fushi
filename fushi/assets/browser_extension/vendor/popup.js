@@ -5110,6 +5110,9 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   var fontFiles = {};
   var fontReady = [];
   var fontFaces = [];
+  // 与 fontFaces 对应的声明次序：样式表里拆出来的按原序号，其余（正文自带的样式表）排在它们后面。
+  var fontOrder = new Map();
+  var fontTail = 1e6;
   var pendingFonts = 0;
   var fontSeq = 0;
   var fontWaiters = {};
@@ -5123,11 +5126,16 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         var at = fontFaces.indexOf(item.face);
         document.fonts.delete(item.face);
         fontFaces[at] = new FontFace(item.family, item.bytes, item.descriptors);
+        fontOrder.set(fontFaces[at], fontOrder.get(item.face));
         swapped = true;
       } catch (e) {}
     });
-    if (!swapped) return;
-    // 同名字体的 unicode-range 重叠时后声明的优先：按原来的顺序整组重新登记。
+    if (swapped) orderFonts();
+    if (recheckFonts) recheckFonts();
+  }
+  // 同名字体的 unicode-range 重叠时后声明的优先：按原来的顺序整组重新登记。
+  function orderFonts() {
+    fontFaces.sort(function (a, b) { return fontOrder.get(a) - fontOrder.get(b); });
     fontFaces.forEach(function (face) { document.fonts.delete(face); });
     fontFaces.forEach(function (face) { document.fonts.add(face); });
   }
@@ -5141,7 +5149,12 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     }
     return fontFiles[url];
   }
-  function fontWanted(face, family, descriptors, url) {
+  var fontAskedFor = new Set();
+  // [order]：排版才发现用得上的那条声明的序号（父页面记下，下一条提前要）；-1 = 不用报。
+  function fontWanted(face, family, descriptors, url, order) {
+    if (fontAskedFor.has(face)) return;
+    fontAskedFor.add(face);
+    if (order >= 0) post({ type: 'faceUsed', order: order });
     pendingFonts += 1;
     fontFile(url).then(function (bytes) {
       pendingFonts -= 1;
@@ -5155,17 +5168,17 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var waiter = fontWaiters[data.id];
     if (!waiter) return;
     delete fontWaiters[data.id];
-    var bytes = null;
-    try {
-      if (typeof data.data === 'string') {
-        var binary = atob(data.data);
-        bytes = new Uint8Array(binary.length);
-        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-      }
-    } catch (e) { bytes = null; }
-    waiter(bytes);
+    waiter(data.data instanceof Uint8Array ? data.data : null);
   });
   function claimFonts(sheet) {
+    var given = sheet.ownerNode && sheet.ownerNode.getAttribute && sheet.ownerNode.getAttribute('data-fushi-faces');
+    var numbers = given ? given.split(',') : null;
+    var eager = new Set();
+    if (numbers) {
+      eager = new Set((sheet.ownerNode.getAttribute('data-fushi-eager') || '').split(','));
+      sheet.ownerNode.removeAttribute('data-fushi-faces');
+      sheet.ownerNode.removeAttribute('data-fushi-eager');
+    }
     var rules = null;
     try { rules = sheet.cssRules; } catch (e) { return; }
     if (!rules) return;
@@ -5192,14 +5205,55 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       // 占位地址各不相同：WebKit 记住同一地址的失败，之后的同址字体不再派发失败。
       try {
         var face = new FontFace(family, src.replace(own[0], 'url("data:font/woff,' + fontFaces.length + '")'), descriptors);
-        face.loaded.then(null, fontWanted.bind(null, face, family, descriptors, own[1]));
+        face.loaded.then(null, fontWanted.bind(null, face, family, descriptors, own[1], numbers ? Number(numbers[i]) : -1));
         document.fonts.add(face);
         fontFaces.push(face);
+        fontOrder.set(face, numbers ? Number(numbers[i]) : fontTail++);
+        if (numbers && eager.has(numbers[i])) fontWanted(face, family, descriptors, own[1], -1);
         claimed.push(i);
       } catch (e) {}
     }
     for (var j = claimed.length - 1; j >= 0; j--) sheet.deleteRule(claimed[j]);
   }
+  // 父页面只给了正文里的字用得上的字体声明（data-fushi-faces）；脚本写进来的新字按字补要。
+  var facesOnDemand = !!document.querySelector('style[data-fushi-faces]');
+  var facesAsked = new Set();
+  var facesSeq = 0;
+  var facesWaiters = {};
+  function wantFaces(text, done) {
+    var fresh = '';
+    if (facesOnDemand) {
+      new Set(text).forEach(function (ch) {
+        if (ch <= '\\u007f' || facesAsked.has(ch)) return;
+        facesAsked.add(ch);
+        fresh += ch;
+      });
+    }
+    if (!fresh) { if (done) done(); return; }
+    pendingFonts += 1;
+    facesSeq += 1;
+    facesWaiters[facesSeq] = done || function () {};
+    post({ type: 'faces', id: facesSeq, text: fresh });
+  }
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (event.source !== parent || !data || data.__fushiDictHost !== 1 || data.type !== 'faces') return;
+    var waiter = facesWaiters[data.id];
+    if (!waiter) return;
+    delete facesWaiters[data.id];
+    pendingFonts -= 1;
+    if (data.css) {
+      var style = document.createElement('style');
+      style.setAttribute('data-fushi-faces', data.order);
+      style.setAttribute('data-fushi-eager', data.eager);
+      style.textContent = data.css;
+      (document.head || document.documentElement).appendChild(style);
+      if (style.sheet) claimFonts(style.sheet);
+      orderFonts();
+    }
+    settleFonts();
+    waiter();
+  });
   function claimAllFonts() {
     if (typeof FontFace !== 'function' || !document.fonts) return;
     for (var i = 0; i < document.styleSheets.length; i++) claimFonts(document.styleSheets[i]);
@@ -5224,14 +5278,19 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         wanted[font] = (wanted[font] || '') + ch;
       });
     }
-    Object.keys(wanted).forEach(function (font) {
-      try { document.fonts.load(font, wanted[font]).then(null, function () {}); } catch (e) {}
+    var fonts = Object.keys(wanted);
+    wantFaces(fonts.map(function (font) { return wanted[font]; }).join(''), function () {
+      fonts.forEach(function (font) {
+        try { document.fonts.load(font, wanted[font]).then(null, function () {}); } catch (e) {}
+      });
     });
   }
   claimAllFonts();
   document.addEventListener('DOMContentLoaded', function () {
     claimAllFonts();
-    if (!fontFaces.length || !document.body) return;
+    if ((!fontFaces.length && !facesOnDemand) || !document.body) return;
+    // 解析期间脚本已经写进来的字，不在父页面看到的正文里。
+    wantFaces(document.body.textContent);
     new MutationObserver(function () {
       if (!fontScanTimer) fontScanTimer = setTimeout(askLateFonts, 50);
     }).observe(document.body, { childList: true, characterData: true, subtree: true,
@@ -5297,13 +5356,16 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var body = document.body;
     // 只数看得见的文字（visibleText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6134），
     // 按 textContent 算，短词条的竖排正文只占一点点，会被误判成横排、frame 自锁成一条矮带。
-    var total = body ? visibleText(body).length : 0;
-    if (!total) return false;
+    // 数一遍全文不便宜：正文容器自己就是竖排的不用数，没遇到竖排元素也不用数。
+    if (!body || !hasVisibleText(body)) return false;
+    var total = -1;
     var queue = [body];
     for (var seen = 0; queue.length && seen < 400; seen++) {
       var el = queue.shift();
       var mode = getComputedStyle(el).writingMode || '';
       if (mode.indexOf('vertical') === 0 || mode.indexOf('sideways') === 0) {
+        if (el === body) return true;
+        if (total < 0) total = visibleText(body).length;
         if (visibleText(el).length * 2 >= total) return true;
         continue;
       }
@@ -5325,7 +5387,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var body = document.body;
     if (!body) return true;
     if (body.scrollHeight > 1) return false;
-    if (/\\S/.test(visibleText(body))) return false;
+    if (hasVisibleText(body)) return false;
     var media = body.querySelectorAll(MEDIA);
     var hidden = hiddenCheck();
     for (var i = 0; i < media.length; i++) {
@@ -5348,6 +5410,17 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     return function (el) {
       return undisplayed(el) || getComputedStyle(el).visibility !== 'visible';
     };
+  }
+  // 有没有看得见的文字：见到第一个就够，长词条不必逐个文字节点取样式。口径同 visibleText。
+  function hasVisibleText(root) {
+    var hidden = hiddenCheck();
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!/\\S/.test(node.data)) continue;
+      var parent = node.parentElement;
+      if (parent && !parent.closest(NON_RENDERED_TEXT_HOSTS) && !hidden(parent)) return true;
+    }
+    return false;
   }
   // 看得见的文字：跳过脚本 / 样式 / template / noscript 里的文字节点，以及被 CSS 藏起来的。
   function visibleText(root) {
@@ -5394,6 +5467,8 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 替代字体、再整段跳成词典字体。字体迟迟不来（1 秒）就不等了。
   var fontsSettled = false;
   var onSettled = null;
+  var beforeReveal = null;
+  var recheckFonts = null;
   function whenFontsSettled(done) {
     var over = false;
     var finish = function () { if (!over) { over = true; done(); } };
@@ -5402,12 +5477,20 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     // 不等 document.fonts.ready：frame 还没露面时 Chromium 不走渲染，它迟迟不完成。
     // 连着两次都没有在加载才算好——「加载失败 = 用得上」的登记（fontWanted）夹在两次之间。
     var idle = 0;
+    var timer = 0;
     var check = function () {
+      timer = 0;
       if (over) return;
       void document.documentElement.offsetHeight; // 排版才知道要用哪些字体
       idle = pendingFonts > 0 || document.fonts.status === 'loading' ? 0 : idle + 1;
       if (idle >= 2) finish();
-      else setTimeout(check, idle ? 0 : 10);
+      else timer = setTimeout(check, idle ? 0 : 10);
+    };
+    // 字体一换上就查，不等下一次轮询。
+    recheckFonts = function () {
+      if (over || !timer) return;
+      clearTimeout(timer);
+      timer = setTimeout(check, 0);
     };
     check();
   }
@@ -5445,6 +5528,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   document.addEventListener('DOMContentLoaded', function () {
     whenFontsSettled(function () {
       fontsSettled = true;
+      if (beforeReveal) beforeReveal();
       reportHeight();
       if (onSettled) onSettled();
     });
@@ -5753,7 +5837,8 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   if (articleMode) {
     var lastWidth = -1;
     var reportWidth = function () {
-      if (articleMode !== 'vertical') return;
+      // 字体没换好时量到的宽度作不得数：报了父页面就撑一次 frame，换好再撑一次，白排两遍。
+      if (articleMode !== 'vertical' || !fontsSettled) return;
       var width = Math.ceil(document.documentElement.scrollWidth);
       if (width !== lastWidth) { lastWidth = width; post({ type: 'width', value: width }); }
     };
@@ -5781,7 +5866,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         if (style.position === 'absolute' || style.position === 'fixed' || style.float !== 'none') return;
         if ((style.writingMode || '').indexOf('vertical') !== 0) return;
         var margin = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-        if (el.offsetHeight + margin >= window.innerHeight - 1 || !/\\S/.test(visibleText(el))) return;
+        if (el.offsetHeight + margin >= window.innerHeight - 1 || !hasVisibleText(el)) return;
         el.style.setProperty('box-sizing', 'border-box', 'important');
         filled.push({ el: el, margin: margin });
         el.style.setProperty('max-height', 'none', 'important');
@@ -5819,6 +5904,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         post({ type: 'anchorRelease' });
       }, { passive: true, capture: true });
     });
+    beforeReveal = reportWidth;
     document.addEventListener('DOMContentLoaded', function () {
       fillHeight();
       reportWidth();
@@ -6198,7 +6284,20 @@ function __fushiArticleReleaseHeld() {
     held.layer.remove();
 }
 
+// 整条阅读里兜底的静态副本：沙箱没起来才用得上，先不排版（整条正文按词典样式排一遍要一两百毫秒）。
+// 正文容器 -> 装着静态副本的元素。
+const __fushiArticleSpareStatic = new WeakMap();
+
 function __fushiArticleShowBody(wrapper) {
+    const spare = __fushiArticleSpareStatic.get(wrapper);
+    if (spare) {
+        __fushiArticleSpareStatic.delete(wrapper);
+        if (spare.isConnected) {
+            spare.style.display = '';
+            __dictClearPageBackground(
+                wrapper, document.documentElement.getAttribute('data-theme'), __fushiArticleClearedBackgrounds);
+        }
+    }
     // 上一条自己的兜底计时器也会走到这里，它不算「新正文好了」。
     if (__fushiArticleHeld && wrapper.isConnected && !__fushiArticleHeld.layer.contains(wrapper)) {
         __fushiArticleReleaseHeld();
@@ -6298,6 +6397,14 @@ function __dictSandboxHandleMessage(frame, data, ports) {
     }
     if (data.type === 'font') {
         void __dictSandboxServeFont(frame, data, dictName);
+        return;
+    }
+    if (data.type === 'faceUsed') {
+        __dictSandboxNoteFace(frame, data.order, dictName);
+        return;
+    }
+    if (data.type === 'faces') {
+        __dictSandboxServeFaces(frame, data, dictName);
         return;
     }
     if (data.type === 'swipe') {
@@ -6419,6 +6526,52 @@ async function __dictSandboxServeAsset(frame, data, dictName) {
 const __dictSandboxFontMaxBytes = 16 * 1024 * 1024;
 const __dictSandboxFontBytes = new WeakMap();
 
+// 沙箱 frame -> { styles, given }：词典样式拆出的字体声明，以及已经给过这个 frame 的序号。
+const __dictSandboxFaces = new WeakMap();
+
+// 每本词典真正用到过的字体声明（词典名 -> { styles, used: 序号 }）。下一条词条里又有它覆盖的字时，沙箱
+// 一解析到声明就来要，不等排完版才发现——字节多半还在取回缓存里，和正文解析并行。记的是声明不是文件：
+// 同一个文件常挂在好几个字体名下，每登记一个都要解析一遍。
+const __dictSandboxUsedFaces = new Map();
+const __dictSandboxEagerMaxFaces = 64;
+
+function __dictSandboxNoteFace(frame, order, dictName) {
+    const known = __dictSandboxFaces.get(frame);
+    if (!known || !Number.isSafeInteger(order) || !known.given.has(order)) return;
+    let entry = __dictSandboxUsedFaces.get(dictName);
+    if (!entry || entry.styles !== known.styles) {
+        if (__dictSandboxUsedFaces.size >= 16) {
+            __dictSandboxUsedFaces.delete(__dictSandboxUsedFaces.keys().next().value);
+        }
+        __dictSandboxUsedFaces.set(dictName, entry = { styles: known.styles, used: new Set() });
+    }
+    entry.used.add(order);
+}
+
+function __dictSandboxFacesCss(styles, picked, dictName) {
+    const known = __dictSandboxUsedFaces.get(dictName);
+    const eager = known && known.styles === styles
+        ? picked.filter((index) => known.used.has(index)).slice(0, __dictSandboxEagerMaxFaces) : [];
+    return {
+        order: picked.join(','),
+        eager: eager.join(','),
+        css: picked.map((index) => styles.faces[index].css).join('\n'),
+    };
+}
+
+// 沙箱里出现了新的字（词典脚本写进来的）：补上覆盖这些字、还没给过的字体声明。id 合法就必回一条。
+function __dictSandboxServeFaces(frame, data, dictName) {
+    const id = Number(data.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    const known = __dictSandboxFaces.get(frame);
+    const faces = known
+        ? __dictSandboxFacesCss(known.styles,
+            fushiDictSandboxFacesFor(known.styles, `${data.text || ''}`.slice(0, 200000), known.given), dictName)
+        : { order: '', eager: '', css: '' };
+    const target = frame.isConnected ? frame.contentWindow : null;
+    if (target) target.postMessage({ __fushiDictHost: 1, type: 'faces', id, ...faces }, '*');
+}
+
 async function __dictSandboxServeFont(frame, data, dictName) {
     const id = Number(data.id);
     if (!Number.isSafeInteger(id) || id <= 0) return;
@@ -6433,7 +6586,7 @@ async function __dictSandboxServeFont(frame, data, dictName) {
             (/^(?:font|application)\//i.test(result.mime) || /\.(?:woff2?|otf|ttf|ttc)$/i.test(url));
         if (font && used + result.size <= __dictSandboxFontMaxBytes) {
             __dictSandboxFontBytes.set(frame, used + result.size);
-            bytes = result.data;
+            bytes = __dictInlineBytes(result);
         }
     } finally {
         const target = frame.isConnected ? frame.contentWindow : null;
@@ -6839,7 +6992,8 @@ function __dictSandboxDictCss(dictName) {
 // 拼出的相对地址（动态 <script src>、<img src>）按它解析到同一本词典；浏览器扩展的沙箱页没有
 // 这个资源根，传 null。
 // [storage]：这本词典的存储快照（__dictStorageLoad）。
-function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, storage = null) {
+// [faces]：从 dictCss 里拆出来、这一条用得上的字体声明（__dictSandboxFacesCss）；null = 没拆。
+function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, storage = null, faces = null) {
     const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
@@ -6865,6 +7019,7 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
         // frame 的 color-scheme 恒为 normal（见上），不写颜色的滚动条在深色界面里是一条白槽。
         ':where(html){scrollbar-width:thin;scrollbar-color:rgba(128,128,128,0.5) transparent;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
+        (faces ? `<style data-fushi-faces="${faces.order}" data-fushi-eager="${faces.eager}">${escapeStyle(faces.css)}</style>` : '') +
         `<style>${escapeStyle(dictCss)}</style>` +
         articleCss +
         '<script>(' + __dictSandboxThemeRuntime.toString() + ')(' +
@@ -6973,6 +7128,13 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         return;
     }
     __dictSandboxPendingWrappers.add(wrapper);
+    if (__fushiArticleState()) {
+        const spare = document.createElement('div');
+        spare.style.display = 'none';
+        for (const node of [...wrapper.childNodes]) spare.appendChild(node);
+        wrapper.appendChild(spare);
+        __fushiArticleSpareStatic.set(wrapper, spare);
+    }
     fushiLockBridge().then(async (locked) => {
         if (!locked) {
             __fushiArticleShowBody(wrapper);
@@ -6985,11 +7147,17 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         // 词典 styles.css 与正文里的 <style> / style 属性中的 url() 同理（沙箱 <base> 是词典资源根，
         // 相对引用就是启动期请求）。一份预算，按文档序：head 里的 styles.css 先记账。
         const budget = fushiDictInlineBudget();
-        const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
+        // 按字切片的字体声明只带这一条用得上的，其余的等脚本写进新字时按字补给（__dictSandboxServeFaces）。
+        const styles = fushiDictSandboxStyles(__dictSandboxDictCss(dictName), dictName);
+        const dictCss = await fushiDictSandboxInlineCss(styles.rest, dictName, budget);
         body = await fushiDictSandboxInlineMedia(body, dictName, budget);
         const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
+        const given = new Set();
+        const faces = styles.faces.length
+            ? __dictSandboxFacesCss(styles, fushiDictSandboxFacesFor(styles, html, given), dictName) : null;
         const frame = document.createElement('iframe');
+        if (faces) __dictSandboxFaces.set(frame, { styles, given });
         frame.setAttribute('sandbox', 'allow-scripts');
         frame.setAttribute('csp', DICT_SANDBOX_CSP);
         frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -7010,7 +7178,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
             reportDictScriptError(dictName, 'sandbox', { message: 'sandbox navigated away; removed' });
         });
         frame.srcdoc =
-            __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName), storage);
+            __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName), storage, faces);
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
         __dictSandboxKeepStatic(frame, wrapper);
@@ -10302,6 +10470,7 @@ function __fushiArticleTrackBody(wrapper) {
     const sandboxed = __dictSandboxPendingWrappers.has(wrapper);
     wrapper.style.visibility = 'hidden';
     setTimeout(() => __fushiArticleShowBody(wrapper), sandboxed ? 3000 : 1000);
+    if (sandboxed) return;
     const prepare = () => {
         if (!__fushiArticleBodies.has(wrapper)) return;
         // 还没挂进文档就取不到样式：等到要画的那一帧（rAF 在绘制之前）。
@@ -10311,7 +10480,6 @@ function __fushiArticleTrackBody(wrapper) {
         }
         __dictClearPageBackground(
             wrapper, document.documentElement.getAttribute('data-theme'), __fushiArticleClearedBackgrounds);
-        if (sandboxed) return;
         void wrapper.offsetHeight; // 排版才知道要用哪些字体
         if (!document.fonts || document.fonts.status !== 'loading') {
             __fushiArticleShowBody(wrapper);

@@ -228,6 +228,8 @@ function popupWorld({ chrome, lockReply = null } = {}) {
       closest() { return null; },
       addEventListener(name, handler) { this.listeners[name] = handler; },
       remove() { this.isConnected = false; },
+      // 真 DOM 里挂到新父节点就离开旧的。
+      appendChild(node) { node.remove(); (this.nodes ??= []).push(node); },
       getBoundingClientRect() { return { left: 10, top: 20 }; },
     };
   }
@@ -277,6 +279,9 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     fushiDictInlineBudget: () => ({ remaining: 0 }),
     fushiDictSandboxInlineMedia: async (html) => `${html}`,
     fushiDictSandboxInlineCss: async (css) => `${css}`,
+    // 按字切片的字体声明拆分（只有 app 的 dict-media.js 有）：没有字体声明的样式原样返回。
+    fushiDictSandboxStyles: (css) => ({ rest: css, faces: [] }),
+    fushiDictSandboxFacesFor: () => [],
     normalizeDictMediaPath: (p) => p,
     reportDictScriptError: () => {},
     stripDictCssRemoteRefs: (css) => css,

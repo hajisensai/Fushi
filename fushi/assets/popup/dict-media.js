@@ -495,6 +495,24 @@ function __dictInlineDataUrl(result) {
     return `data:${result.mime};base64,${result.data}`;
 }
 
+// 取回的媒体 → 原始字节；同一份只解一次（跟着取回缓存里的那条一起回收）。
+const __dictInlineBytesOf = new WeakMap();
+
+function __dictInlineBytes(result) {
+    let bytes = __dictInlineBytesOf.get(result);
+    if (!bytes) {
+        if (typeof Uint8Array.fromBase64 === 'function') {
+            bytes = Uint8Array.fromBase64(result.data);
+        } else {
+            const binary = atob(result.data);
+            bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        }
+        __dictInlineBytesOf.set(result, bytes);
+    }
+    return bytes;
+}
+
 // 样式表字节 → 文本。<link> 加载时浏览器认 BOM 与开头的 @charset（日文词典的 Shift_JIS
 // 样式表），内联成 <style> 后就只剩文档编码，所以这里照同样的顺序先解码。
 function __dictInlineDecodeText(base64) {
@@ -576,6 +594,133 @@ async function __dictInlineCssText(css, basePath, dictName, budget) {
 // 文本进 <style> 后再序列化是原样输出：`</style` 会在沙箱里重新解析时提前闭合。
 function __dictInlineStyleText(css) {
     return `${css}`.replace(/<\/style/gi, '<\\/style');
+}
+
+// 词典 styles.css 里顶层的 @font-face 逐条拆出来（只拆顶层：@media 里的要连条件一起留在原处）。
+// 物書堂的 MDX 把字体按字切片，声明动辄几百条、占样式表的一大半（漢辞海 892 条、1.3 MB），每个沙箱
+// frame 都整份解析、登记一遍，切一条词条就要多等小半秒。拆出来后每份 srcdoc 只带用得上的几条
+// （fushiDictSandboxFacesFor），同一本词典只拆一次。
+function __dictSplitFontFaces(css, dictName) {
+    const text = `${css}`;
+    const faces = [];
+    let rest = '';
+    let from = 0;
+    let depth = 0;
+    for (const match of text.matchAll(__dictFontFaceRe)) {
+        const between = text.slice(from, match.index);
+        for (const brace of between.replace(/\/\*[\s\S]*?\*\//g, '').match(/[{}]/g) || []) {
+            depth += brace === '{' ? 1 : -1;
+        }
+        rest += between;
+        from = match.index + match[0].length;
+        if (depth !== 0) {
+            rest += match[0];
+            continue;
+        }
+        const range = /unicode-range\s*:\s*([^;}]+)/i.exec(match[0]);
+        faces.push({
+            css: match[0].replace(__dictCssUrlRe, (whole, quote, ref) => {
+                const url = __dictCssRefUrl(ref, '', dictName);
+                return url ? `url("${url}")` : whole;
+            }),
+            ranges: range ? __dictUnicodeRanges(range[1]) : null,
+        });
+    }
+    return { rest: rest + text.slice(from), faces };
+}
+
+// `U+26, U+0-7F, U+4??` → [[from, to], …]；有认不出的就回 null（当作覆盖全部，照样带上）。
+function __dictUnicodeRanges(value) {
+    const out = [];
+    for (const part of value.split(',')) {
+        const m = /^\s*U\+([0-9a-f]{1,6}|[0-9a-f]{0,5}\?{1,6})(?:-([0-9a-f]{1,6}))?\s*$/i.exec(part);
+        if (!m) return null;
+        out.push([parseInt(m[1].replace(/\?/g, '0'), 16), parseInt(m[2] || m[1].replace(/\?/g, 'f'), 16)]);
+    }
+    return out;
+}
+
+// 文本里看不出来、浏览器自己会画的字：ASCII、连字符、引号（<q>）、列表符号、截断的省略号。
+const __dictImplicitGlyphs = [...Array(0x5F).keys()].map((n) => n + 0x20)
+    .concat([0xA0, 0xAB, 0xBB, 0x2010, 0x2011, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026,
+        0x25AA, 0x25AE, 0x25B8, 0x25BE, 0x25E6]);
+
+// 样式表里会画成字的只有这几种声明的值；选择器、注释里的字不算。
+const __dictCssTextRe = /(?:content|quotes|symbols|prefix|suffix|list-style(?:-type)?|--[\w-]+)\s*:[^;}]*/gi;
+
+// 字串里 ASCII 以外的码点，去重；连大小写变体（text-transform）、HTML / CSS 的字符转义一起算。
+function __dictCodePoints(text) {
+    const points = new Set();
+    const add = (chars) => {
+        for (const ch of new Set(chars)) if (ch > '\u007F') points.add(ch.codePointAt(0));
+    };
+    const source = `${text}`;
+    add(source);
+    const named = new Set();
+    for (const m of source.matchAll(/&#x([0-9a-f]{1,6})|&#([0-9]{1,7})|\\([0-9a-f]{2,6})|&[a-z][a-z0-9]{1,31};/gi)) {
+        const code = m[1] || m[3] ? parseInt(m[1] || m[3], 16) : m[2] ? parseInt(m[2], 10) : -1;
+        if (code < 0) named.add(m[0]);
+        else if (code > 0x7F && code <= 0x10FFFF) points.add(code);
+    }
+    if (named.size && typeof document !== 'undefined') {
+        const decoder = document.createElement('textarea');
+        decoder.innerHTML = [...named].join('');
+        add(decoder.value);
+    }
+    for (const code of [...points]) {
+        const ch = String.fromCodePoint(code);
+        const cased = ch.toUpperCase() + ch.toLowerCase();
+        if (cased !== ch + ch) add(cased);
+    }
+    return points;
+}
+
+function __dictRangesCover(ranges, points) {
+    for (const [from, to] of ranges) {
+        let low = 0;
+        let high = points.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (points[middle] < from) low = middle + 1;
+            else high = middle;
+        }
+        if (low < points.length && points[low] <= to) return true;
+    }
+    return false;
+}
+
+const __dictSandboxStylesCache = new Map(); // 词典名 -> { source, rest, faces, points }
+
+// 沙箱用的词典样式，拆成 { rest, faces }：同一本词典、同一份 CSS 只拆一次。
+function fushiDictSandboxStyles(css, dictName) {
+    const cached = __dictSandboxStylesCache.get(dictName);
+    if (cached && cached.source === css) return cached;
+    const { rest, faces } = __dictSplitFontFaces(css, dictName);
+    const entry = { source: css, rest, faces, points: [...__dictImplicitGlyphs,
+        ...__dictCodePoints(faces.length ? (rest.match(__dictCssTextRe) || []).join(' ') : '')] };
+    if (__dictSandboxStylesCache.size >= 16) {
+        __dictSandboxStylesCache.delete(__dictSandboxStylesCache.keys().next().value);
+    }
+    __dictSandboxStylesCache.set(dictName, entry);
+    return entry;
+}
+
+// 列表编号（あいう、一二三…）由浏览器生成，文本里没有这些字：用到就不筛。
+const __dictGeneratedCounterRe = /\b(?:cjk-|japanese-|korean-|hiragana|katakana|trad-chinese|simp-chinese)/i;
+
+// [text] 里的字用得上的 @font-face 的序号（按声明次序）；[given] 是已经给过的，会并入这次给的。
+function fushiDictSandboxFacesFor(styles, text, given) {
+    if (given.size === styles.faces.length) return [];
+    const points = [...new Set([...styles.points, ...__dictCodePoints(text)])].sort((a, b) => a - b);
+    const everything = __dictGeneratedCounterRe.test(text) || __dictGeneratedCounterRe.test(styles.rest);
+    const picked = [];
+    styles.faces.forEach((face, index) => {
+        if (given.has(index)) return;
+        if (!everything && face.ranges && !__dictRangesCover(face.ranges, points)) return;
+        given.add(index);
+        picked.push(index);
+    });
+    return picked;
 }
 
 // 词典 styles.css（popup.js 的 __dictSandboxDocument 注入沙箱 head）里的 url() 同样内联：
