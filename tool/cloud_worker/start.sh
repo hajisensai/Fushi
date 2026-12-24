@@ -20,6 +20,9 @@ if [ "${1:-}" = work ]; then
   if [ ! -x "$flutter/bin/dart" ] || [ ! -f "$packages" ]; then
     bash "$here/../cloud_units/setup.sh"
   fi
+  # Also on a disk that an older setup.sh made. Without it every job sent here
+  # fails after ten minutes of preparing: better not to serve at all.
+  bash "$here/../cloud_units/toolchain.sh"
   export PATH="$flutter/bin:$PATH"
   exec "$flutter/bin/dart" --packages="$packages" \
     "$here/../../fushi/tool/cloud_worker.dart" --box="$box" \

@@ -490,7 +490,10 @@ const int kSchedProtocol = 1;
 /// 58: a unit run in a hosted shard's place may go to them too (hello
 /// purpose `dist_assist +cloud`), and what they can run leaves this machine
 /// alone. Wire unchanged.
-const int kSchedGeneration = 58;
+///
+/// 59: a changed workers config takes effect node by node instead of once no
+/// remote task runs (BUG-6427). Wire unchanged.
+const int kSchedGeneration = 59;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

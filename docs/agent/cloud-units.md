@@ -59,7 +59,7 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
    }
    ```
 
-   `machines` 是上限（1～8），平时只叫用得上的。存盘后不用重启，调度器几秒内生效；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
+   `machines` 是上限（1～8），平时只叫用得上的。存盘后不用重启，调度器几秒内生效，忙着也一样（只有条目变了的节点先做完手上的批次再换）；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
 
 只配一台（`"machines": 1`）时有个已知代价：它正忙着跑分片，新来的开发测试也会等它，不拿空着的本机槽。
 
@@ -111,6 +111,8 @@ Do nothing else: no code changes, no commits. Reply with the failures in /tmp/un
 ```bash
 curl -fsSL https://raw.githubusercontent.com/hajisensai/Fushi/develop/tool/cloud_units/setup.sh | bash
 ```
+
+编词典库要 g++-14（镜像自带 GCC 13.3，没有 `std::ranges::to`），由 `tool/cloud_units/toolchain.sh` 装；`setup.sh`、`prepare.sh libs`、`start.sh` 都先跑它，装好了就什么也不做。
 
 ## 要多久、哪些必红（2026-12-23 实测，提交 `384c7fd3`）
 

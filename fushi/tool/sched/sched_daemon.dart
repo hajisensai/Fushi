@@ -111,8 +111,9 @@ typedef SchedEtaFn =
       SchedWorldExtras extras,
     });
 
-/// Builds the remote nodes of a workers config (sched_remote_ssh.dart).
-typedef SchedRemotesFn = List<SchedRemote> Function(String configPath);
+/// The remote nodes a workers config asks for, none of them made yet
+/// (sched_remote_ssh.dart, sched_remote_cloud.dart).
+typedef SchedRemotesFn = List<SchedRemoteEntry> Function(String configPath);
 
 /// Makes the daemon's automatic gate claims (sched_auto_gate.dart);
 /// [environment] is what their runs start from (SchedDaemon.launchEnv).
@@ -552,10 +553,18 @@ class _Task {
 /// sched_remote_nodes.dart), shared by every scheduler here: read with
 /// [sync], changed only through [update]. The rest is this daemon's.
 class _RemoteNode {
-  _RemoteNode(this.remote, this.store) {
+  _RemoteNode(this.remote, this.store, {required this.spec}) {
     sync();
   }
   final SchedRemote remote;
+
+  /// The config entry it was made from ([SchedRemoteEntry.spec]).
+  final String spec;
+
+  /// Set once the config no longer says [spec] of it while batches still run
+  /// here: it takes no new one and goes with its last
+  /// ([SchedDaemon._settleRemotes]).
+  _Leaving? leaving;
   final SchedRemoteNodeStore store;
   String get name => remote.name;
 
@@ -591,6 +600,9 @@ class _RemoteNode {
   /// ([SchedRemote.ownWhy], read live: it is no fact of the machine, and
   /// is not known to whichever daemon probes the node).
   String? get unhealthyWhy {
+    if (leaving == _Leaving.removed) {
+      return 'no longer in the workers config; its running work ends first';
+    }
     final SchedQuarantine? q = quarantine;
     return _state.unhealthyWhy ??
         (q != null && q.closed ? q.why : null) ??
@@ -685,6 +697,17 @@ class _RemoteNode {
   /// ([SchedDaemon._scanForeign]): placed around like this scheduler's own
   /// running tasks, no backoff.
   Map<int, String> elsewhere = const <int, String>{};
+}
+
+/// What becomes of a node whose config entry changed under its work.
+enum _Leaving {
+  /// The entry is gone: to everything waiting, so is the node.
+  removed,
+
+  /// The entry says something else now: a node made from it takes the place.
+  /// Until then the slots are busy, not the node unhealthy -- work only this
+  /// machine can do waits for the next one.
+  replaced,
 }
 
 /// Transition layer: one held slot as slot-N.json records it, in the format
@@ -926,7 +949,7 @@ class SchedDaemon {
       SchedRemoteClaims claims,
       void Function(String line) log,
     ) =>
-        (String path) => <SchedRemote>[
+        (String path) => <SchedRemoteEntry>[
           ...createSchedRemotes(
             path,
             slotScript: resources.slotScript,
@@ -1021,14 +1044,13 @@ class SchedDaemon {
     return _remotes.values.any(
       (_RemoteNode n) =>
           n.healthy &&
+          n.leaving == null &&
           _tasks.values.where((_Task t) => t.node == n.name).length <
               n.remote.slots,
     );
   }
 
-  /// Reads the workers config's `"autoGate"` now -- not with the remote
-  /// nodes ([_maybeReload] waits for the remote tasks to end): switching it
-  /// off must not wait for anything.
+  /// Reads the workers config's `"autoGate"`.
   void _readAutoGate() {
     final SchedAutoGate? gate = autoGate;
     final String? path = _configPath;
@@ -1124,11 +1146,11 @@ class SchedDaemon {
     if (platform == DistPlatform.windows) kDistRestartManager,
   };
   String? _configPath;
-
-  /// The config file changed: its `"autoGate"` is to be read again.
-  bool _autoGateStale = false;
   String? _configStamp;
-  bool _reloadPending = false;
+
+  /// The remote nodes the config asks for, by name, as last read;
+  /// [_remotes] is brought to it by [_settleRemotes].
+  Map<String, SchedRemoteEntry> _wantedRemotes = <String, SchedRemoteEntry>{};
   final Map<String, Map<SchedJobKind, DistSpeed>> _speeds =
       <String, Map<SchedJobKind, DistSpeed>>{};
   Map<String, Duration> _typical = const <String, Duration>{};
@@ -1848,7 +1870,7 @@ class SchedDaemon {
         _nodes(_nowUs),
       );
       for (final _RemoteNode n in _remotes.values) {
-        if (!feasible.contains(n.name)) continue;
+        if (n.leaving != null || !feasible.contains(n.name)) continue;
         unawaited(
           n.remote
               .prefetch(snap, log: (String l) => _log('${n.name} prefetch: $l'))
@@ -1871,7 +1893,9 @@ class SchedDaemon {
     ];
     if (jobs.isEmpty) return;
     for (final SchedNode node in _nodes(_nowUs)) {
-      if (_remotes[node.name]?.remote case final SchedWakeable w) {
+      final _RemoteNode? n = _remotes[node.name];
+      if (n == null || n.leaving != null) continue;
+      if (n.remote case final SchedWakeable w) {
         final Duration waiting = schedWaitingFor(node, jobs);
         if (waiting == Duration.zero) continue;
         w.wanted(waiting, log: (String l) => _log('${node.name}: $l'));
@@ -2367,6 +2391,8 @@ class SchedDaemon {
             for (final int s in <int>{
               ...n.busyUntilUs.keys,
               ...n.elsewhere.keys,
+              if (n.leaving != null)
+                for (int i = 0; i < n.remote.slots; i++) i,
             })
               if (!_tasks.values.any(
                 (_Task t) => t.node == n.name && t.slot == s,
@@ -3988,32 +4014,17 @@ class SchedDaemon {
     }
     _log('workers config: $path');
     _configPath = path;
-    _reloadPending = true;
-    _readAutoGate();
-    _maybeReload();
+    _readConfig(path);
   }
 
-  /// Rebuilds the remote nodes from the config once no remote task runs.
-  void _maybeReload() {
-    final String? path = _configPath;
-    if (!_reloadPending || path == null) return;
-    if (_tasks.values.any((_Task t) => !t.local)) return;
-    _reloadPending = false;
-    // close(), not a release of heldSlots: a lock whose take is in flight
-    // (a prefetch) is not held yet and would be left behind with the old
-    // node object (sched_remote.dart SchedRemote.close).
-    if (drivesRemotes) {
-      for (final _RemoteNode n in _remotes.values) {
-        unawaited(
-          n.remote.close().catchError(
-            (Object e) => _log('${n.name} close: $e'),
-          ),
-        );
-      }
-    }
-    _remotes.clear();
+  /// Reads the workers config, and the cloud nodes' beside it, as they are
+  /// now. What it says takes effect at once, whatever runs: a node whose
+  /// entry changed is the only one that waits, for its own work.
+  void _readConfig(String path) {
+    // Before the reading: a write during it is seen as one more change.
+    _configStamp = _stampOf(path);
+    _readAutoGate();
     try {
-      _configStamp = _stampOf(path);
       final Object? decoded = jsonDecode(File(path).readAsStringSync());
       final Set<String> caps = <String>{};
       if (decoded is Map && decoded['workers'] is List) {
@@ -4028,22 +4039,94 @@ class SchedDaemon {
       _log('workers config $path: $e');
     }
     try {
-      for (final SchedRemote r in remotes(path)) {
-        _remotes[r.name] = _RemoteNode(
-          r,
-          SchedRemoteNodeStore(
-            Directory('${heavyDir.path}/remote-nodes'),
-            node: r.name,
-            address: r.address,
+      _wantedRemotes = <String, SchedRemoteEntry>{
+        for (final SchedRemoteEntry e in remotes(path)) e.name: e,
+      };
+    } on Object catch (e, st) {
+      _wantedRemotes = <String, SchedRemoteEntry>{};
+      _log('remote nodes from $path: $e\n$st (local node only)');
+    }
+    _settleRemotes();
+    _log('remote nodes: ${_wantedRemotes.keys.join(', ')}');
+    _kick();
+  }
+
+  /// Brings [_remotes] to [_wantedRemotes], node by node. One whose entry is
+  /// the same stays as it is, with its locks, its warm checkouts and its
+  /// running batches. One whose entry changed or went is let go as soon as
+  /// nothing of this daemon runs there, and until then takes nothing new
+  /// ([_RemoteNode.leaving]); then the one that takes its place is made.
+  ///
+  /// Until generation 59 any change waited for a moment with no remote task
+  /// at all, which new placements kept from ever coming (BUG-6427).
+  void _settleRemotes() {
+    final Set<String> working = <String>{
+      for (final _Task t in _tasks.values)
+        if (!t.local) t.node,
+    };
+    for (final _RemoteNode n in _remotes.values.toList()) {
+      final SchedRemoteEntry? entry = _wantedRemotes[n.name];
+      if (entry?.spec == n.spec) {
+        // Also one that was leaving: the config was changed back.
+        n.leaving = null;
+        continue;
+      }
+      if (working.contains(n.name)) {
+        final _Leaving how = entry == null
+            ? _Leaving.removed
+            : _Leaving.replaced;
+        if (n.leaving != how) {
+          n.leaving = how;
+          _log('${n.name}: ${how.name} in the config once its work here ends');
+        }
+        continue;
+      }
+      _remotes.remove(n.name);
+      _log('${n.name}: let go (${entry == null ? 'removed' : 'changed'})');
+      // close(), not a release of heldSlots: a lock whose take is in flight
+      // (a prefetch) is not held yet and would be left behind with the old
+      // node object (sched_remote.dart SchedRemote.close).
+      if (drivesRemotes) {
+        unawaited(
+          n.remote.close().catchError(
+            (Object e) => _log('${n.name} close: $e'),
           ),
         );
       }
-      _log('remote nodes: ${_remotes.keys.join(', ')}');
-    } on Object catch (e, st) {
-      _log('remote nodes from $path: $e\n$st (local node only)');
     }
+    if (_wantedRemotes.keys.every(_remotes.containsKey)) return;
+    // In the config's order; what is on its way out comes last.
+    final Map<String, _RemoteNode> next = <String, _RemoteNode>{};
+    for (final SchedRemoteEntry e in _wantedRemotes.values.toList()) {
+      try {
+        next[e.name] = _remotes[e.name] ?? _makeRemote(e);
+      } on Object catch (err, st) {
+        // Tried again when the config changes, not at every tick.
+        _wantedRemotes.remove(e.name);
+        _log('${e.name}: could not be made: $err\n$st');
+      }
+    }
+    for (final _RemoteNode n in _remotes.values) {
+      next.putIfAbsent(n.name, () => n);
+    }
+    _remotes
+      ..clear()
+      ..addAll(next);
     if (_sessions.isNotEmpty) _probeAll();
     _kick();
+  }
+
+  _RemoteNode _makeRemote(SchedRemoteEntry entry) {
+    final SchedRemote r = entry.make();
+    return _RemoteNode(
+      r,
+      SchedRemoteNodeStore(
+        Directory('${heavyDir.path}/remote-nodes'),
+        node: r.name,
+        address: r.address,
+      ),
+      spec: entry.spec,
+    );
   }
 
   void _ensureProbing() {
@@ -4285,17 +4368,12 @@ class SchedDaemon {
         final String m = _stampOf(path);
         if (_configStamp != null && m != _configStamp) {
           _log('workers config changed');
-          _reloadPending = true;
-          _autoGateStale = true;
+          _readConfig(path);
         }
       } on FileSystemException {
         // Gone for a moment (an editor replacing it): next tick.
       }
-      _maybeReload();
-      if (_autoGateStale) {
-        _autoGateStale = false;
-        _readAutoGate();
-      }
+      _settleRemotes();
     }
     // Retiring too: it starts nothing then, but still ends a run whose PR
     // moved on (SchedAutoGate.retire).
