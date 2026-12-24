@@ -970,7 +970,7 @@ window.fushiSelection = {
         const client = this.rectToClientSpace(first.node, rect);
         // vertical：点中的字是竖排的，宿主把弹窗放在这一列的左右侧而不是上下。
         const host = first.node.parentElement;
-        const vertical = !!host && /^(?:vertical|sideways)/.test(getComputedStyle(host).writingMode || '');
+        const vertical = !!host && /^(?:vertical|sideways)/.test(window.getComputedStyle?.(host)?.writingMode || '');
         return { x: client.x, y: client.y, width: client.width, height: client.height, vertical };
     },
 
