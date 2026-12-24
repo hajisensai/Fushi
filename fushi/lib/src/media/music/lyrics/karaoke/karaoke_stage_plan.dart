@@ -18,7 +18,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcInterpolation, FushiComputeImage;
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 
 /// 画面上叠什么字幕。
 enum MusicKaraokeOverlay {
@@ -198,43 +200,74 @@ Uint8List renderMusicKaraokeCanvasPng({
   Uint8List? coverBytes,
   int color = kMusicKaraokeCanvasColor,
 }) {
-  final img.Image canvas = img.Image(width: width, height: height);
-  img.fill(
-    canvas,
-    color: img.ColorRgb8(
-      (color >> 16) & 0xFF,
-      (color >> 8) & 0xFF,
-      color & 0xFF,
-    ),
-  );
-  final img.Image? cover = coverBytes == null ? null : _decodeCover(coverBytes);
+  final int bgR = (color >> 16) & 0xFF;
+  final int bgG = (color >> 8) & 0xFF;
+  final int bgB = color & 0xFF;
+  final Uint8List canvas = Uint8List(width * height * 3);
+  for (int i = 0; i < canvas.length; i += 3) {
+    canvas[i] = bgR;
+    canvas[i + 1] = bgG;
+    canvas[i + 2] = bgB;
+  }
+  final FushiComputeImage ops = FushiComputeImage.instance;
+  final FfcDecodedImage? cover = coverBytes == null
+      ? null
+      : _decodeCover(ops, coverBytes);
   if (cover != null && cover.width > 0 && cover.height > 0) {
     final double scale = (width / cover.width) < (height / cover.height)
         ? width / cover.width
         : height / cover.height;
     final int cw = (cover.width * scale).round().clamp(1, width);
     final int ch = (cover.height * scale).round().clamp(1, height);
-    final img.Image resized = img.copyResize(
-      cover,
-      width: cw,
-      height: ch,
-      interpolation: img.Interpolation.average,
+    final Uint8List resized = ops.resize(
+      cover.pixels,
+      stride: cover.width * cover.channels,
+      channels: cover.channels,
+      cropWidth: cover.width,
+      cropHeight: cover.height,
+      dstWidth: cw,
+      dstHeight: ch,
+      interpolation: FfcInterpolation.average,
     );
-    img.compositeImage(
-      canvas,
-      resized,
-      dstX: (width - cw) ~/ 2,
-      dstY: (height - ch) ~/ 2,
-    );
+    final int dstX = (width - cw) ~/ 2;
+    final int dstY = (height - ch) ~/ 2;
+    final int chn = cover.channels;
+    for (int y = 0; y < ch; y++) {
+      for (int x = 0; x < cw; x++) {
+        final int si = (y * cw + x) * chn;
+        final int di = ((dstY + y) * width + (dstX + x)) * 3;
+        if (chn == 4) {
+          final int a = resized[si + 3];
+          final int inv = 255 - a;
+          canvas[di] = (resized[si] * a + bgR * inv) ~/ 255;
+          canvas[di + 1] = (resized[si + 1] * a + bgG * inv) ~/ 255;
+          canvas[di + 2] = (resized[si + 2] * a + bgB * inv) ~/ 255;
+        } else {
+          canvas[di] = resized[si];
+          canvas[di + 1] = resized[si + 1];
+          canvas[di + 2] = resized[si + 2];
+        }
+      }
+    }
   }
-  return img.encodePng(canvas, level: 1);
+  final Uint8List? png = ops.rawToPng(
+    canvas,
+    width: width,
+    height: height,
+    channels: 3,
+  );
+  if (png == null) {
+    throw StateError('rawToPng returned null for ${width}x$height canvas');
+  }
+  return png;
 }
 
-/// 封面文件是外部输入：`package:image` 遇到截断 / 非图片字节会直接抛（RangeError 等），
-/// 解不出就当没有封面（画布只出纯色），不让整页打不开。
-img.Image? _decodeCover(Uint8List bytes) {
+/// 封面文件是外部输入：解不出就当没有封面（画布只出纯色），不让整页打不开。
+FfcDecodedImage? _decodeCover(FushiComputeImage ops, Uint8List bytes) {
   try {
-    return img.decodeImage(bytes);
+    return ops.decode(bytes);
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } on Object {
     return null;
   }
