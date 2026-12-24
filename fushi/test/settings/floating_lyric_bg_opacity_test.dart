@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' hide isNull;
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:drift/drift.dart' hide Expression, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
@@ -10,8 +11,8 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
-import '../helpers/dart_decl_ast.dart' show DartSource, DeclKind;
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, DeclKind, callsNamed, namedArgumentsOf, sameCode;
 
 /// TODO-576: 悬浮歌词/字幕条「背景透明度」可调，且默认下调到 70（≈更不挡视野）。
 ///
@@ -134,28 +135,25 @@ void main() {
     });
 
     test('settings schema exposes the bar background opacity stepper', () {
-      final String schema = File(
+      final DartSource listening = DartSource.library(
         'lib/src/settings/settings_schema_listening.dart',
-      ).readAsStringSync();
-      expect(
-        schema.contains("id: 'listening.floating_lyric_bg_opacity'"),
-        isTrue,
       );
-      expect(schema.contains('t.floating_lyric_bg_opacity'), isTrue);
-      // Scope the update contract to this setting; another opacity row must not
-      // satisfy the native style refresh assertion by accident.
-      final int start = schema.indexOf(
-        "id: 'listening.floating_lyric_bg_opacity'",
-      );
-      final int end = schema.indexOf("id: '", start + 5);
-      final String item = maskComments(schema.substring(start, end));
+      final List<Expression> matches =
+          callsNamed(listening.unit, '_floatingLyricPercentItem')
+              .where(
+                (Expression e) => sameCode(
+                  namedArgumentsOf(e)['id']?.toSource() ?? '',
+                  "'listening.floating_lyric_bg_opacity'",
+                ),
+              )
+              .toList();
+      expect(matches, hasLength(1));
+      final String item = listening.code(matches.single);
+      expect(item.contains('t.floating_lyric_bg_opacity'), isTrue);
       // 改值后立即重绘原生悬浮窗（与文字/按钮透明度一致）：写偏好 → 经
       // _commitFloatingLyricStyle（内含 applyFloatingLyricStyle）。
       expect(item.contains('setFloatingLyricBgOpacity('), isTrue);
       // 顶层函数按语法树取（BUG-5876）。
-      final DartSource listening = DartSource.library(
-        'lib/src/settings/settings_schema_listening.dart',
-      );
       String fnBody(String name) =>
           listening.declarationCode(name, kind: DeclKind.function);
 

@@ -670,17 +670,6 @@ test/reader/vn_measure_box_restore_progress_behavior_test.dart	2
 test/reader/vn_non_sasayaki_follow_guard_test.dart	1
 test/reader/vn_shell_smoke_test.dart	5
 test/reader/vn_wheel_page_turn_test.dart	2
-test/settings/anidb_service_status_test.dart	1
-test/settings/crash_dump_settings_windows_only_guard_test.dart	1
-test/settings/design_system_m3e_label_test.dart	2
-test/settings/floating_lyric_bg_opacity_test.dart	1
-test/settings/floating_lyric_settings_liveupdate_test.dart	1
-test/settings/lookup_audio_volume_granularity_test.dart	1
-test/settings/m3e_design_system_static_test.dart	2
-test/settings/manual_update_check_guard_test.dart	1
-test/settings/master_detail_settings_sheet_test.dart	1
-test/settings/page_backdrop_crop_test.dart	1
-test/settings/popup_dictionary_columns_test.dart	1
 test/settings/settings_downloads_open_page_subtitle_guard_test.dart	1
 test/startup/data_root_unavailable_escape_guard_test.dart	2
 test/startup/desktop_window_state_memory_test.dart	1

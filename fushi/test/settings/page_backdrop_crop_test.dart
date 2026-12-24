@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/settings/settings_schema_page_backdrop.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 反馈 nYjjaLYlfn：自定义背景选完图后先裁剪再设为背景。
 void main() {
   group('pageBackdropCropAspectRatio', () {
@@ -114,13 +116,9 @@ void main() {
   });
 
   test('选图链路：选完先走裁剪框，导入的是裁剪结果，取消裁剪不导入', () {
-    final String source = File(
+    final String body = DartSource.library(
       'lib/src/settings/settings_schema_page_backdrop.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int start = source.indexOf('Future<void> pickPageBackdropImage(');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('\n}\n', start);
-    final String body = source.substring(start, end);
+    ).bodyCode('pickPageBackdropImage');
 
     final int pick = body.indexOf('pickGalleryImageFile()');
     final int crop = body.indexOf('showCropImageDialog(');
