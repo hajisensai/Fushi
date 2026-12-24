@@ -1,62 +1,99 @@
 import 'dart:typed_data';
 
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcImageFormat, FushiComputeImage;
 
-// ignore_for_file: unnecessary_null_comparison
 /// 只读文件头取页图的（已按 EXIF 方向摆正的）宽高，**不解码像素**。
 ///
 /// 漫画导入对每一页只需要宽高写进 `manga.json`，以前却 `img.decodeImage` +
 /// `bakeOrientation` 整张解出来（纯 Dart 解一张 2000×3000 的 JPEG 要几十毫秒、
-/// 二十几 MB 堆），200 页就是好几秒的 UI 卡顿。这里走各格式的 `startDecode`
-/// （JPEG 只读到 SOF、PNG 只读 IHDR、WebP 只读 VP8 头），JPEG 另外读 APP1 里的
-/// EXIF Orientation：5~8 是转了 90° 的方向，宽高对调——与 `bakeOrientation`
-/// 后的尺寸一致（守卫 `image_size_probe_test.dart` 用真编码的图逐一对照）。
+/// 二十几 MB 堆），200 页就是好几秒的 UI 卡顿。这里对 JPEG / PNG / WebP / BMP 直接按规范
+/// 读段头（不解像素），其余格式走原生内核 `FushiComputeImage.probe`（同样只读头）。
 ///
-/// 不认识的格式 / 损坏文件返回 null，调用方回退整张解码（行为与从前一致）。
+/// 不认识的格式 / 损坏文件 / GIF 返回 null，调用方回退整张解码（行为与从前一致）。
 ({int width, int height})? probeOrientedImageSize(Uint8List bytes) {
-  // BUG-3041：JPEG / PNG 自己读头。image 4.x 的 `JpegDecoder.startDecode` 名为
-  // 「只读头」，实测却把整条扫描数据也解析一遍（2400×3400 的页 200~600 ms，且是
-  // 在调用方 isolate 上同步跑——阅读器每个页图请求都经这里，主 isolate 直接卡住）；
-  // `findDecoderForData` 也会挨个格式试探。漫画页九成以上是这两种格式，直接按
-  // 规范读 SOF / IHDR，其余格式照旧交给 image 的解码器。
+  if (bytes.isEmpty) return null;
   final ({int width, int height})? jpeg = _jpegOrientedSize(bytes);
   if (jpeg != null) return jpeg;
   final ({int width, int height})? png = _pngSize(bytes);
   if (png != null) return png;
-  final img.Decoder? decoder;
-  final img.DecodeInfo? info;
-  try {
-    // 太短的输入会让某些格式的 isValidFile 越界读，与损坏文件同样按「认不出」处理。
-    decoder = img.findDecoderForData(bytes);
-    if (decoder == null) return null;
-    info = decoder.startDecode(bytes);
-  } catch (_) {
+  final ({int width, int height})? webp = _webpOrientedSize(bytes);
+  if (webp != null) return webp;
+  final ({int width, int height})? bmp = _bmpSize(bytes);
+  if (bmp != null) return bmp;
+  final ({int width, int height, FfcImageFormat format})? info =
+      FushiComputeImage.instance.probe(bytes, orient: true);
+  if (info == null || info.width <= 0 || info.height <= 0) return null;
+  // GIF：逻辑屏幕描述符尺寸可能大于实际帧尺寸，交回调用方走整帧解码分支。
+  if (info.format == FfcImageFormat.gif) return null;
+  return (width: info.width, height: info.height);
+}
+
+/// BMP 只读文件头与 DIB 头取宽高（兼容 BITMAPCOREHEADER 与 BITMAPINFOHEADER..V5；
+/// 顶向下 BMP 高度为负取绝对值）。
+({int width, int height})? _bmpSize(Uint8List bytes) {
+  if (bytes.length < 26 || bytes[0] != 0x42 || bytes[1] != 0x4D) return null;
+  final ByteData data = ByteData.sublistView(bytes);
+  final int dibSize = data.getUint32(14, Endian.little);
+  if (dibSize == 12) {
+    if (data.getUint16(22, Endian.little) != 1) return null;
+    final int width = data.getUint16(18, Endian.little);
+    final int height = data.getUint16(20, Endian.little);
+    if (width <= 0 || height <= 0) return null;
+    return (width: width, height: height);
+  }
+  const Set<int> knownInfoHeaders = <int>{40, 52, 56, 64, 108, 124};
+  if (!knownInfoHeaders.contains(dibSize) || bytes.length < 14 + dibSize) {
     return null;
   }
-  // GIF：`startDecode` 返回的是**逻辑屏幕描述符**，而 `decodeImage` 建的 Image 用的是
-  // **帧描述符**。帧小于逻辑屏幕的 GIF（转档/裁剪工具常见）两者不是一回事——实测一张
-  // 「逻辑屏幕 40×20 / 帧 10×8」的 GIF：旧路径 10×8，头探测 40×20。既然对不上就别猜，
-  // 交回整张解码（GIF 漫画页本就罕见，这点代价可接受）。
-  if (decoder is img.GifDecoder) return null;
+  if (data.getUint16(26, Endian.little) != 1) return null;
+  final int width = data.getInt32(18, Endian.little);
+  final int rawHeight = data.getInt32(22, Endian.little);
+  if (width <= 0 || rawHeight == 0) return null;
+  return (width: width, height: rawHeight.abs());
+}
 
-  if (info == null || info.width <= 0 || info.height <= 0) return null;
-  int width = info.width;
-  int height = info.height;
-  // `bakeOrientation` 读的是 `image.exif.imageIfd.orientation`，**与格式无关**；
-  // 而 image 4.3.0 的 WebP 解码器确实会填这个字段（有损 / 无损两条路径都写 exif）。
-  // 只给 JPEG 开这道门就把 WebP 的旋转丢了——实测一张带 orientation=6 的有损 WebP：
-  // 旧路径 20×40，只认 JPEG 的头探测 40×20，横竖颠倒。而 `.webp` 就在受理的漫画页
-  // 扩展名里，写进 manga.json 的宽高一错，spread/webtoon 自动判向会判反、OCR 框坐标
-  // 整体错位，且全程不报错。
-  //
-  //（PNG / TIFF 之所以不用管，是靠上游的 bug：image 4.3.0 的 PNG 解码器那段
-  // `case 'eXif':` 整段被注释掉了、拼写还错成 eXif；TIFF 那条设 exif 的分支在默认
-  // frame 下不可达。它们等价是巧合，不是设计——真出现方向就再补。）
-  final int orientation = decoder is img.JpegDecoder
-      ? jpegExifOrientation(bytes)
-      : decoder is img.WebPDecoder
-      ? webpExifOrientation(bytes)
-      : 1;
+/// WebP（RIFF 容器）只读头取宽高并按 EXIF 方向换轴：支持 VP8X / VP8L / VP8 。
+({int width, int height})? _webpOrientedSize(Uint8List bytes) {
+  if (bytes.length < 20) return null;
+  if (bytes[0] != 0x52 ||
+      bytes[1] != 0x49 ||
+      bytes[2] != 0x46 ||
+      bytes[3] != 0x46 ||
+      bytes[8] != 0x57 ||
+      bytes[9] != 0x45 ||
+      bytes[10] != 0x42 ||
+      bytes[11] != 0x50) {
+    return null;
+  }
+  final ByteData data = ByteData.sublistView(bytes);
+  final int c0 = bytes[12], c1 = bytes[13], c2 = bytes[14], c3 = bytes[15];
+  int width = 0;
+  int height = 0;
+  // 'VP8X'
+  if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x58) {
+    if (bytes.length < 30) return null;
+    width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+    height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+  } else if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x4C) {
+    // 'VP8L'
+    if (bytes.length < 25 || bytes[20] != 0x2F) return null;
+    final int bits = data.getUint32(21, Endian.little);
+    width = (bits & 0x3FFF) + 1;
+    height = ((bits >> 14) & 0x3FFF) + 1;
+  } else if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x20) {
+    // 'VP8 '
+    if (bytes.length < 30) return null;
+    if (bytes[23] != 0x9D || bytes[24] != 0x01 || bytes[25] != 0x2A) {
+      return null;
+    }
+    width = data.getUint16(26, Endian.little) & 0x3FFF;
+    height = data.getUint16(28, Endian.little) & 0x3FFF;
+  } else {
+    return null;
+  }
+  if (width <= 0 || height <= 0) return null;
+  final int orientation = webpExifOrientation(bytes);
   if (orientation >= 5 && orientation <= 8) {
     final int swap = width;
     width = height;

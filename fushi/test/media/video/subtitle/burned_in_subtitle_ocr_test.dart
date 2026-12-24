@@ -9,17 +9,40 @@ import 'package:image/image.dart' as img;
 
 void main() {
   test('字幕带裁剪：只留画面下方 40%，记下上沿与整帧尺寸', () {
+    final img.Image frame = img.Image(width: 160, height: 90);
+    // 上半涂红、下方字幕带涂蓝，验证裁出的像素确为画面下方区域。
+    img.fillRect(
+      frame,
+      x1: 0,
+      y1: 0,
+      x2: 159,
+      y2: 53,
+      color: img.ColorRgb8(240, 20, 20),
+    );
+    img.fillRect(
+      frame,
+      x1: 0,
+      y1: 54,
+      x2: 159,
+      y2: 89,
+      color: img.ColorRgb8(20, 40, 240),
+    );
     final Uint8List jpeg = Uint8List.fromList(
-      img.encodeJpg(img.Image(width: 160, height: 90)),
+      img.encodeJpg(frame, quality: 95),
     );
     final SubtitleBandCrop? band = cropSubtitleBand(jpeg);
     expect(band, isNotNull);
     expect(band!.frameWidth, 160);
     expect(band.frameHeight, 90);
     expect(band.top, (90 * kSubtitleBurnedInBandTop).floor());
-    final img.Image? cropped = img.decodeImage(band.bytes);
+    final img.Image? cropped = img.decodePng(band.bytes);
+    expect(cropped, isNotNull);
     expect(cropped!.width, 160);
     expect(cropped.height, 90 - band.top);
+    final img.Pixel sample = cropped.getPixel(80, cropped.height ~/ 2);
+    expect(sample.b, greaterThan(200));
+    expect(sample.r, lessThan(60));
+    expect(cropSubtitleBand(Uint8List(0)), isNull);
     expect(cropSubtitleBand(Uint8List.fromList(<int>[1, 2, 3])), isNull);
   });
 
