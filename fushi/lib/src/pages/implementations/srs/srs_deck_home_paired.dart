@@ -513,8 +513,6 @@ class _SrsPairedDevicesSection extends StatelessWidget {
   }
 }
 
-/// 一台主机：组头 + （展开时）它的牌组树。连上后整组跑在 [SrsRemoteCollectionScope] 里，从组里压出的页面
-/// 经 [srsPushPage] 带上同一个作用域，读写主机的库。
 /// 配对主机的远程会话作用域包装（Material / Apple 共用）。
 /// 按会话换作用域：重连后是新的远程库，子作用域的 overrideWith 不随重建更新。
 class _SrsPairedSessionScope extends StatelessWidget {
@@ -699,6 +697,8 @@ class _PairedHeaderViewModel {
   ).runHost(action);
 }
 
+/// 一台主机：组头 + （展开时）它的牌组树。连上后整组跑在 [SrsRemoteCollectionScope] 里，从组里压出的页面
+/// 经 [srsPushPage] 带上同一个作用域，读写主机的库。
 class _SrsPairedDeviceGroup extends StatelessWidget {
   const _SrsPairedDeviceGroup({
     super.key,

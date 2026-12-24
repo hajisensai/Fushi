@@ -218,8 +218,6 @@ Widget _srsDeckDetailBlock({
   );
 }
 
-/// 复习首页：根层（今日计划 + 牌组树 + 热力图 / 预测），宽屏右栏是选中牌组详情；手机上 [focus]
-/// 非 null 时是该牌组的详情页。
 /// Material（[_SrsHomeView]）与 Apple（[_AppleSrsHomeView]）复习首页共用的数据、
 /// 回调与牌组树构造基类；两套外观的布局与视觉树各自独立实现。
 abstract class _SrsHomeViewBase extends StatelessWidget {
@@ -291,6 +289,8 @@ abstract class _SrsHomeViewBase extends StatelessWidget {
   );
 }
 
+/// 复习首页：根层（今日计划 + 牌组树 + 热力图 / 预测），宽屏右栏是选中牌组详情；手机上 [focus]
+/// 非 null 时是该牌组的详情页。
 class _SrsHomeView extends _SrsHomeViewBase {
   const _SrsHomeView({
     required super.data,
