@@ -591,16 +591,6 @@ test/pages/video_theme_color_static_test.dart	1
 test/pages/video_volume_and_settings_dedupe_guard_test.dart	4
 test/pages/video_volume_osd_guard_test.dart	2
 test/pages/video_wheel_volume_guard_test.dart	1
-test/platform/android_install_permission_retry_guard_test.dart	3
-test/platform/android_selection_action_channel_guard_test.dart	1
-test/platform/app_shortcuts_test.dart	1
-test/platform/desktop/desktop_tray_test.dart	2
-test/platform/home_widgets/apple_widget_contract_test.dart	1
-test/platform/mainactivity_native_contract_merged_static_test.dart	1
-test/platform/platform_channel_manifest_guard_test.dart	1
-test/platform/source_url_native_contract_test.dart	1
-test/platform/windows_process_exit_test.dart	1
-test/platform/windows_restart_single_instance_guard_test.dart	1
 test/reader/audiobook_follow_scroll_settle_guard_test.dart	2
 test/reader/book_open_perf_wiring_guard_test.dart	2
 test/reader/chapter_jump_late_load_reanchor_test.dart	1
