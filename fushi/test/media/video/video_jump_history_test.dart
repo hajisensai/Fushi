@@ -6,6 +6,8 @@ import 'package:fushi/src/media/video/video_jump_history.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
 
+import '../../helpers/source_guard.dart';
+
 void main() {
   group('isVideoPositionJump', () {
     test('跨度达到阈值才算跳转（两个方向）', () {
@@ -132,9 +134,9 @@ void main() {
       expect(page, contains('prefs: _videoJumpPrefs'));
       expect(part, contains('_videoJumpPrefs.value.toolbar'));
       expect(part, contains('_videoJumpPrefs.value.progressMarks'));
-      final int merge = part.indexOf('_videoJumpToolbarListenable =>');
+      final int merge = anchorIndex(part, '_videoJumpToolbarListenable =>');
       expect(
-        part.substring(merge, part.indexOf(']);', merge)),
+        part.substring(merge).split(']);').first,
         contains('_videoJumpPrefs'),
       );
       expect(theme, contains('_videoJumpProgressMarks('));
@@ -145,12 +147,7 @@ void main() {
     // 方圆角色块）就在圆胶囊里叠出第二颗按钮。按钮必须是中性档。
     test('返回 / 前进按钮是中性档，不在胶囊里再叠 tonal 色块', () {
       final String part = read('$dir/video_fushi/jump_history.part.dart');
-      String body(String signature) {
-        final int start = part.indexOf(signature);
-        expect(start, greaterThanOrEqualTo(0), reason: signature);
-        final int end = part.indexOf('\n  }\n', start);
-        return part.substring(start, end);
-      }
+      String body(String signature) => methodBody(part, signature);
 
       // 8440ef2be5 起按钮本身由 _videoJumpHistoryButtons 建（M3E 胶囊与 Apple
       // 右上玻璃胶囊共用），M3E 胶囊只负责外框：两段都要守。

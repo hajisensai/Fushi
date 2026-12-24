@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import '../../../tool/i18n_source.dart';
+import '../../helpers/source_guard.dart';
 
 /// BUG-1490 第二环：加载失败的**原因**必须留下来。
 ///
@@ -140,9 +141,7 @@ void main() {
     });
 
     test('BUG-4838：读视频文件卡住有自己的文案，不再说成「图形或不支持的轨」', () {
-      final int start = src.indexOf('String _subtitleFailureMessage(');
-      final int end = src.indexOf(_methodEnd, start);
-      final String body = src.substring(start, end);
+      final String body = methodBody(src, 'String _subtitleFailureMessage(');
       final int stalled = body.indexOf(
         'SubtitleCueLoadFailure.extractionStalled',
       );
@@ -160,11 +159,9 @@ void main() {
       final String page = File(
         'lib/src/pages/implementations/video_fushi_page.dart',
       ).readAsStringSync();
-      final int start = page.indexOf('void _handleEmbeddedSubtitleAutoLoad(');
-      expect(start, greaterThan(-1));
-      final String body = page.substring(
-        start,
-        page.indexOf(_methodEnd, start),
+      final String body = methodBody(
+        page,
+        'void _handleEmbeddedSubtitleAutoLoad(',
       );
       expect(body, contains('result.cueFailure'));
       expect(body, contains('_subtitleFailureMessage(cueFailure, label)'));
@@ -187,9 +184,6 @@ void main() {
     expect(zh['video_subtitle_extract_stalled'], contains('卡住'));
   });
 }
-
-/// 两空格缩进的方法体收尾（State 成员 / 扩展成员）。
-const String _methodEnd = '\n  }\n';
 
 /// 最小 ASS 夹具（与 text_file_io_encoding_test 同构，故意各自持有一份，
 /// 避免跨测试文件的隐式耦合）。

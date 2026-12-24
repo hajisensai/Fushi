@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// TODO-897 源码守卫：防止后续重构把「load 前本地存在性校验」删掉，回归无限转圈。
 ///
 /// 断言 `_applyLoad` 方法体内、`controller.load(` 调用之前存在
@@ -15,14 +17,7 @@ void main() {
     source = File(pagePath).readAsStringSync().replaceAll('\r\n', '\n');
   });
 
-  String applyLoadBody() {
-    final int start = source.indexOf('Future<void> _applyLoad(');
-    expect(start, greaterThanOrEqualTo(0), reason: '_applyLoad 必须存在');
-    // 取到下一个同级方法签名前（_promptMissingResource 紧随其后）。
-    final int end = source.indexOf('Future<void> _promptMissingResource(');
-    expect(end, greaterThan(start));
-    return source.substring(start, end);
-  }
+  String applyLoadBody() => methodBody(source, 'Future<void> _applyLoad(');
 
   test('_applyLoad 在 controller.load 之前调本地存在性校验', () {
     final String body = applyLoadBody();
@@ -72,17 +67,7 @@ void main() {
     ).readAsStringSync().replaceAll('\r\n', '\n');
     const String implSignature =
         'Future<int> _deleteVideoBooksAndReclaimAssetsUnlocked(';
-    final int implAt = repo.indexOf(implSignature);
-    expect(implAt, greaterThanOrEqualTo(0), reason: '删除入口的实现体消失了；改名了就同步改本守卫');
-    // 必须把范围夹到**方法体内**：截到文件末尾的话，后面那些方法的**定义行**
-    // （`Future<void> compactAfterVideoDeleteBestEffort()`）会让 contains 恒真，
-    // 断言变空——实测把调用删掉后守卫照样绿，就是这么发现的。
-    final int implEnd = repo.indexOf(
-      RegExp(r'\n  (?:///|Future<|@)'),
-      implAt + implSignature.length,
-    );
-    expect(implEnd, greaterThan(implAt), reason: '找不到删除入口实现体的结尾（下一个同级成员）');
-    final String impl = repo.substring(implAt, implEnd);
+    final String impl = methodBody(repo, implSignature);
     for (final String step in <String>[
       // BUG-2754：删行收成单事务批量 deleteVideoBooks、回收收成批量版。
       'deleteVideoBooks(',

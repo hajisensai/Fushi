@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart' as sg;
+
 /// BUG-1862 源码守卫：视频页的「返回上一级」必须先逐级关前台浮层，再退全屏 / 退页，
 /// 且四条输入通道（键盘 Escape / [PopScope] 系统返回键 / 手柄 B / 屏幕上的返回箭头
 /// 按钮）共用同一个层级表。
@@ -26,13 +28,8 @@ void main() {
   ///
   /// 不用「起点 + 魔法长度」窗口：那种窗口一旦长过方法体，负向（`isNot`）断言就会
   /// 悄悄扩到隔壁方法上——既可能被隔壁的合法代码误伤，也可能把本该覆盖的尾部漏掉。
-  String methodBody(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThan(0), reason: '找不到 $signature');
-    final int end = src.indexOf('\n  }\n', start);
-    expect(end, greaterThan(start), reason: '$signature 的方法体没有闭合');
-    return src.substring(start, end);
-  }
+  String methodBody(String src, String signature) =>
+      sg.methodBody(src, signature);
 
   test('视频页与 layout part 都在（守卫不能因为文件改名而静默空转）', () {
     expect(page.existsSync(), isTrue, reason: '${page.path} 不存在');
@@ -159,13 +156,10 @@ void main() {
 
   test('controls builder 外层包着 back 键兜底层', () {
     final String src = read(layout);
-    final int at = src.indexOf('return VideoControlsFocusGate(');
-    expect(at, greaterThan(0), reason: '找不到 VideoControlsFocusGate 挂载点');
-    // 截到方法结尾而不是固定字符数：PR #1596 在兜底层里又包了一层密度 LayoutBuilder
-    // 并带了几行注释，固定 300 字符窗会把 _buildVideoControlsInner 挤出去（假红）。
-    final int end = src.indexOf('\n  }', at);
-    expect(end, greaterThan(at), reason: '找不到 controls builder 的方法结尾');
-    final String body = src.substring(at, end);
+    final int at = sg.anchorIndex(src, 'return VideoControlsFocusGate(');
+    final String tail = src.substring(at);
+    expect(tail, contains('\n  }'), reason: '找不到 controls builder 的方法结尾');
+    final String body = tail.split('\n  }').first;
     expect(
       body.contains('_wrapVideoControlsBackKey('),
       isTrue,

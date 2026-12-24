@@ -13,6 +13,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/source_guard.dart';
+
 void main() {
   // 片源真值：\pos(461,672) 在 1280x720 画布（672/720 = 93.3%，正是进度条那一条）。
   const Offset opCharPos = Offset(461 / 1280 * 1920, 672 / 720 * 1080);
@@ -135,21 +137,19 @@ void main() {
     ).readAsStringSync();
 
     test('\\pos 分支仍走 _absolutePositioned（\\an 锚点要子盒真实尺寸）', () {
-      final int branch = src.indexOf('final Offset? posScreen = _posScreen(');
-      expect(branch, greaterThanOrEqualTo(0));
-      final int branchEnd = src.indexOf('    // 无 \\pos：', branch);
-      expect(branchEnd, greaterThan(branch));
-      final String body = src.substring(branch, branchEnd);
+      final int branch = anchorIndex(
+        src,
+        'final Offset? posScreen = _posScreen(',
+      );
+      final String tail = src.substring(branch);
+      expect(tail, contains('    // 无 \\pos：'));
+      final String body = tail.split('    // 无 \\pos：').first;
       expect(body, contains('_absolutePositioned('));
       expect(body, isNot(contains('FractionalTranslation')));
     });
 
     test('resolveAbsoluteCueOffset 不再读控制条 reserve / 可见度', () {
-      final int fn = src.indexOf('Offset resolveAbsoluteCueOffset(');
-      expect(fn, greaterThanOrEqualTo(0));
-      final int fnEnd = src.indexOf('class _AbsoluteCueLayoutDelegate', fn);
-      expect(fnEnd, greaterThan(fn));
-      final String body = src.substring(fn, fnEnd);
+      final String body = methodBody(src, 'Offset resolveAbsoluteCueOffset(');
       expect(body, isNot(contains('bottomReserve')));
       expect(body, isNot(contains('topReserve')));
       expect(body, isNot(contains('dodgeProgress')));
