@@ -4,6 +4,7 @@
 //   GET  /admin/api/email-conflicts             邮箱别名归一时没能升级的账户对（只有账户 id）
 //   POST /admin/api/reports/:id/resolve
 //   POST /admin/api/accounts/:id  {hidden}      隐藏/恢复账户（不删数据）
+//   POST /admin/api/accounts/:id/clear-avatar   清掉账户当前头像（违规 / 异常图，不动账户其余数据）
 //   POST /admin/api/works/:id     {title?, author?, nsfw?, clearCover?}  改标题/作者即锁定
 //   GET  /admin/api/works/:id/covers            封面候选与状态（票数 / 确认票 / 不符 / 待生效）
 //   POST /admin/api/works/merge   {from, into}  把 from 并入 into
@@ -22,6 +23,7 @@ import {
 } from './shelf.js';
 import { accountPeriodsStatements, exactWorkPeriodsStatements, periodContributions, workPeriodsDeltaStatements } from './periods.js';
 import { deleteMedia } from './budget.js';
+import { clearAvatar } from './media.js';
 import { recountStatement, settleStatements, workCoverCandidates } from './cover_votes.js';
 import { refreshSnapshots } from './snapshots.js';
 import { handleNoticesAdmin } from './notices.js';
@@ -275,6 +277,12 @@ export async function handleAdmin(env, request, path, body, now) {
       env.DB.prepare('UPDATE accounts SET upload_key = NULL WHERE id = ?1').bind(r[1]),
     ]);
     return json({ ok: true, removed: res[0].meta.changes });
+  }
+  if ((r = m(/^\/admin\/api\/accounts\/([A-Za-z0-9_-]+)\/clear-avatar$/))) {
+    const account = await env.DB.prepare('SELECT id, avatar_key FROM accounts WHERE id = ?1').bind(r[1]).first();
+    if (!account) throw new HttpError(404, 'not_found');
+    if (account.avatar_key) await clearAvatar(env, account);
+    return json({ ok: true, cleared: Boolean(account.avatar_key) });
   }
   if ((r = m(/^\/admin\/api\/accounts\/([A-Za-z0-9_-]+)\/role$/))) {
     if (!ACCOUNT_ROLES.includes(body.role)) throw new HttpError(400, 'bad_role');

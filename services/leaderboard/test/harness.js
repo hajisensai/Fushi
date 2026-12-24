@@ -295,6 +295,19 @@ export function jpegHeader(width, height) {
   ]);
 }
 
+/**
+ * 解析歧义 JPEG：SOI 后是 `FF 00`，照长度跳会越过真 SOF（real×real）落到 COM 段里假的 64x64 SOF；libjpeg 把
+ * `FF 00` 当垃圾续扫，用的是真 SOF（BUG-6459）。
+ */
+export function ambiguousJpeg(real) {
+  const sof = (side) => [
+    0xff, 0xc0, 0, 17, 8, side >> 8, side & 0xff, side >> 8, side & 0xff, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+  ];
+  const fake = sof(64);
+  const skipped = [...sof(real), 0xff, 0xfe, 0, fake.length + 2];
+  return new Uint8Array([0xff, 0xd8, 0xff, 0, 0, skipped.length + 2, ...skipped, ...fake]);
+}
+
 // 真 JPEG 构造器（封面哈希测试用）：独立模块，免得 node 直接跑的生成脚本把 worker.js 一起拉进来。
 export { coverJpeg, withExifOrientation } from './jpeg.js';
 

@@ -52,6 +52,11 @@ export function sniffImage(bytes) {
   return null;
 }
 
+/** 图片的声明宽高能否当头像用（读不出宽高同样不行）。 */
+function avatarSized(bytes, kind) {
+  return acceptableDimensions(imageDimensions(bytes, kind.ext), AVATAR_MAX_SIDE);
+}
+
 export function requireImage(bytes) {
   const kind = sniffImage(bytes);
   if (!kind) throw new HttpError(415, 'not_an_image');
@@ -67,7 +72,7 @@ export async function putImage(env, key, bytes, kind, now) {
 
 export async function setAvatar(env, account, bytes, now) {
   const kind = requireImage(bytes);
-  if (!acceptableDimensions(imageDimensions(bytes, kind.ext), AVATAR_MAX_SIDE)) {
+  if (!avatarSized(bytes, kind)) {
     throw new HttpError(415, 'bad_image_dimensions');
   }
   const key = objectKey('a', account.id, now, kind.ext);
@@ -77,8 +82,10 @@ export async function setAvatar(env, account, bytes, now) {
   return key;
 }
 
+/** 清掉 account 当前这个头像（读出账户之后又换了新头像的，新头像留着）。 */
 export async function clearAvatar(env, account) {
-  await env.DB.prepare('UPDATE accounts SET avatar_key = NULL WHERE id = ?1').bind(account.id).run();
+  await env.DB.prepare('UPDATE accounts SET avatar_key = NULL WHERE id = ?1 AND avatar_key = ?2')
+    .bind(account.id, account.avatar_key).run();
   await deleteMedia(env, account.avatar_key);
 }
 
@@ -284,38 +291,41 @@ export async function setWorkCover(env, account, workId, bytes, now, rawHash = n
   return { cover: await votedCover(env, account, workId), confirmed: true };
 }
 
+/** 出图缓存键的规则版本：放行规则变严时加一，按旧规则进过边缘缓存的响应不再命中。 */
+const SERVE_CACHE_VERSION = 2;
+
 /**
  * 出图。key 带版本号、内容永不变，所以先查边缘缓存：命中就不碰 R2（省 B 类操作），
  * 未命中取一次 R2 后写回缓存。
  *
+ * 出图前再按文件头判一次宽高：上传检查是后加的，之前存进 R2 的超大图仍被各处引用（BUG-6459）。头像 /
+ * 封面都不会大过 AVATAR_MAX_SIDE（封面客户端恒传 ≤ 300）。不合格的回 404，结果同样进缓存，不反复读 R2。
+ *
  * 头像 / 封面本就公开：带 `Access-Control-Allow-Origin: *`，让 fushi.moe/wrapped 能以
- * crossOrigin 载入头像画进分享卡 canvas（不带就会污染画布，存不了图）。加这个头之前写进
- * 边缘缓存的旧条目没有它，命中时补上。
+ * crossOrigin 载入头像画进分享卡 canvas（不带就会污染画布，存不了图）。
  */
 export async function serveImage(env, key, cacheKey, ctx) {
   if (!/^[ac]\/[A-Za-z0-9_-]+-\d+\.(jpg|png|webp)$/.test(key)) throw new HttpError(404, 'not_found');
-  const cache = typeof caches !== 'undefined' ? caches.default : null;
-  if (cache && cacheKey) {
-    const hit = await cache.match(cacheKey);
-    if (hit) {
-      if (hit.headers.get('Access-Control-Allow-Origin') === '*') return hit;
-      const patched = new Response(hit.body, hit);
-      patched.headers.set('Access-Control-Allow-Origin', '*');
-      return patched;
-    }
+  const cache = typeof caches !== 'undefined' && cacheKey ? caches.default : null;
+  const versionedKey = `${cacheKey}?v=${SERVE_CACHE_VERSION}`;
+  if (cache) {
+    const hit = await cache.match(versionedKey);
+    if (hit) return hit;
   }
   const obj = await env.MEDIA.get(key);
   if (!obj) throw new HttpError(404, 'not_found');
-  const res = new Response(obj.body, {
-    headers: {
-      'Content-Type': (obj.httpMetadata && obj.httpMetadata.contentType) || 'application/octet-stream',
-      'Cache-Control': 'public, max-age=31536000, immutable',
-      'X-Content-Type-Options': 'nosniff',
-      'Access-Control-Allow-Origin': '*',
-    },
-  });
-  if (cache && cacheKey) {
-    const put = cache.put(cacheKey, res.clone());
+  const bytes = new Uint8Array(await new Response(obj.body).arrayBuffer());
+  const kind = sniffImage(bytes);
+  const headers = {
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'Access-Control-Allow-Origin': '*',
+  };
+  const res = kind && avatarSized(bytes, kind)
+    ? new Response(bytes, { headers: { ...headers, 'Content-Type': kind.type } })
+    : new Response(null, { status: 404, headers });
+  if (cache) {
+    const put = cache.put(versionedKey, res.clone());
     if (ctx && ctx.waitUntil) ctx.waitUntil(put);
     else await put;
   }
