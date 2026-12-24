@@ -188,8 +188,6 @@ class HomeSrsPanel extends ConsumerWidget {
           title: t.nav_srs,
           icon: FushiIcons.repeat,
           dense: dense,
-          // 拍板 2026-12-24（pr5496-look 选 a）：复习卡保留主题色铺底。
-          tinted: true,
           onTap: onOpenDecks,
           child: _HomeSrsBody(
             data: data,

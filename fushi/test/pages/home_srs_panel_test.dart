@@ -31,7 +31,7 @@ import 'package:fushi/src/pages/implementations/home_page.dart'
     show homeShellTabNotifier, HomeTab;
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart'
-    show HomeWidgetFrame;
+    show HomeAppleWidgetCard;
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -47,6 +47,8 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show FushiShellTheme, ShellContentLayout;
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
+    show appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -451,14 +453,19 @@ void main() {
         what: '复习块出现',
       );
       expect(panel, findsOneWidget);
-      // 维护者 2026-12-24 拍板：复习卡保留主题色铺底。
+      // 用户 2026-12-24：复习卡铺主题色太刺眼，和其他组件同一卡面。
+      final Finder card = find.descendant(
+        of: panel,
+        matching: find.byType(HomeAppleWidgetCard),
+      );
+      final AnimatedContainer surface = tester.widget<AnimatedContainer>(
+        find
+            .descendant(of: card, matching: find.byType(AnimatedContainer))
+            .first,
+      );
       expect(
-        tester
-            .widget<HomeWidgetFrame>(
-              find.byKey(const ValueKey<String>('home-srs-panel')),
-            )
-            .tinted,
-        isTrue,
+        (surface.decoration! as ShapeDecoration).color,
+        appleColorsOf(tester.element(card)).secondaryGroupedBackground,
       );
       await unmount(tester);
     });
