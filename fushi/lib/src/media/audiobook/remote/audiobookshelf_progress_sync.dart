@@ -121,7 +121,6 @@ class AudiobookshelfProgressSync {
 
   /// [close] 时采样的最终位置；开会话途中就关书时，补关会话要带它而不是会话里的旧位置。
   double? _finalPosition;
-  Duration _finalListened = Duration.zero;
   int _finalSampledAt = 0;
   DateTime _attachedAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _pausedAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -191,7 +190,7 @@ class AudiobookshelfProgressSync {
       );
     } catch (e) {
       _report('startPlay', e);
-      if (_closed && _superseded) unawaited(_handOver(null));
+      if (_closed) unawaited(_handOver(null));
     } finally {
       _resolving = false;
     }
@@ -387,31 +386,46 @@ class AudiobookshelfProgressSync {
     _accrue();
     final int sampledAt = _now().millisecondsSinceEpoch;
     final double position = _absoluteSeconds();
-    final Duration listened = _pendingListened;
     final double? last = _lastSyncedPosition;
     // 没在听、位置也没动：不发无意义的请求。
-    if (listened <= Duration.zero &&
+    if (_pendingListened <= Duration.zero &&
         last != null &&
         (position - last).abs() < 1) {
       return;
     }
     // 先记「本机写过位置」再发：离线时发不出去，本机的位置也比服务器旧记录新。
-    if (_movedLocally(position, _seconds(listened))) {
+    if (_movedLocally(position, _seconds(_pendingListened))) {
       _stampLocalWrite(sampledAt);
     }
     // 旧会话留下的时长搭这次同步报上去；不为它单独发——暂停着就不去写位置。
     if (_session != null) _pendingListened += _takeUnreported();
-    await _send(position, _pendingListened, sampledAt);
+    await _send(position, _takePending(), sampledAt);
   }
 
   Duration _takeUnreported() => _ownership?.takeUnreported() ?? Duration.zero;
 
-  /// 同一本已由新会话接手：没报上去的时长留给它，自己开的会话只关不写位置。在途的同步
-  /// 先落定，它成功了就不再算它发出去的那段。
+  /// 把账上的时长拿去报。拿走即离账：一段时长同一刻只归一次请求，报失败才 [_giveBack]，
+  /// 不会被另一次请求（关书、交接）再算一遍。
+  Duration _takePending() {
+    final Duration taken = _pendingListened;
+    _pendingListened = Duration.zero;
+    return taken;
+  }
+
+  /// 没报成的时长放回账上；已经关书的留给接手的 / 下次打开的会话。
+  void _giveBack(Duration listened) {
+    if (_closed) {
+      _ownership?.leaveUnreported(listened);
+    } else {
+      _pendingListened += listened;
+    }
+  }
+
+  /// 本会话不再写了（被接手，或会话没开出来就关了书）：账上的时长留给接手的 / 下次打开的
+  /// 会话，自己开的会话只关不写位置。在途的同步先落定，免得会话先关掉它就报不成了。
   Future<void> _handOver(AudiobookshelfPlaySession? session) async {
     await _flushes.running;
-    _ownership?.leaveUnreported(_pendingListened);
-    _pendingListened = Duration.zero;
+    _giveBack(_takePending());
     if (session == null) return;
     try {
       await api.discardSession(session.id);
@@ -421,13 +435,6 @@ class AudiobookshelfProgressSync {
   }
 
   static double _seconds(Duration d) => d.inMilliseconds / 1000;
-
-  /// 一次同步成功：只扣掉这次发出去的那段时长——请求在途期间新攒的不能一起清掉。
-  void _markSent(double position, Duration sent) {
-    _pendingListened -= sent;
-    if (_pendingListened < Duration.zero) _pendingListened = Duration.zero;
-    _lastSyncedPosition = position;
-  }
 
   Future<void> _send(double position, Duration listened, int sampledAt) async {
     final AudiobookshelfPlaySession? session = _session;
@@ -442,7 +449,7 @@ class AudiobookshelfProgressSync {
       } else {
         await _patch(position);
       }
-      _markSent(position, listened);
+      _lastSyncedPosition = position;
       _reportedFailure = false;
       await _adoptServerBaseline(position, sampledAt);
     } on ExternalProviderFailure catch (failure) {
@@ -451,19 +458,25 @@ class AudiobookshelfProgressSync {
         // 会话被服务器清掉了：改用直接写进度，下一轮起都走这条。
         _session = null;
         // 关书时已带着最后的位置收尾，404 正是那次收尾关掉了会话：这里是旧位置。
-        if (_closed || _superseded) return;
+        if (_closed || _superseded) {
+          _giveBack(listened);
+          return;
+        }
         try {
           await _patch(position);
-          _markSent(position, listened);
+          _lastSyncedPosition = position;
           await _adoptServerBaseline(position, sampledAt);
           return;
         } catch (e) {
+          _giveBack(listened);
           _report('patchProgress', e);
           return;
         }
       }
+      _giveBack(listened);
       _report('sync', failure);
     } catch (e) {
+      _giveBack(listened);
       _report('sync', e);
     }
   }
@@ -501,29 +514,27 @@ class AudiobookshelfProgressSync {
     _timer?.cancel();
     _timer = null;
     host?.removeListener(_onHostChanged);
-    // 在途的同步先落定：它成功后会扣掉自己发出去的时长，否则下面再算一遍就重复了。
+    // 在途的同步先落定，免得会话先关掉它就报不成了。
     final Future<void>? inFlight = _flushes.running;
     if (inFlight != null) {
       try {
         await inFlight.timeout(const Duration(seconds: 8));
       } on TimeoutException {
-        // 超时就按没发成处理：那段时长仍留在 _pendingListened 里由 close 带上。
+        // 不再等：它带走的时长归它自己，没报成会留给下次打开（[_giveBack]）。
       }
     }
     double? position;
-    Duration listened = Duration.zero;
     final int sampledAt = _now().millisecondsSinceEpoch;
     if (host != null) {
       _accrue();
       position = _absoluteSeconds();
-      listened = _pendingListened;
     }
-    if (position != null && _movedLocally(position, _seconds(listened))) {
+    if (position != null &&
+        _movedLocally(position, _seconds(_pendingListened))) {
       _stampLocalWrite(sampledAt);
     }
     _closed = true;
     _finalPosition = position;
-    _finalListened = listened;
     _finalSampledAt = sampledAt;
     final AudiobookshelfPlaySession? session = _session;
     _session = null;
@@ -538,15 +549,12 @@ class AudiobookshelfProgressSync {
     }
     try {
       if (session != null) {
-        listened += _takeUnreported();
-        await api
-            .closeSession(
-              session.id,
-              currentTimeSeconds: position,
-              timeListenedSeconds: _seconds(listened),
-              durationSeconds: _durationSeconds,
-            )
-            .timeout(const Duration(seconds: 8));
+        // 关书只等 8 秒，时长跟着请求本身的结局走：超时之后才成功的不再报一次。
+        await _closeReporting(
+          session.id,
+          position,
+          _durationSeconds,
+        ).timeout(const Duration(seconds: 8));
       } else {
         await _patch(position).timeout(const Duration(seconds: 8));
       }
@@ -559,15 +567,34 @@ class AudiobookshelfProgressSync {
     }
   }
 
+  /// 带着最后位置与账上（含旧会话留下）的时长关会话；没报成就把时长留给下次打开。
+  Future<void> _closeReporting(
+    String sessionId,
+    double position,
+    double durationSeconds,
+  ) async {
+    final Duration listened = _takePending() + _takeUnreported();
+    try {
+      await api.closeSession(
+        sessionId,
+        currentTimeSeconds: position,
+        timeListenedSeconds: _seconds(listened),
+        durationSeconds: durationSeconds,
+      );
+    } catch (_) {
+      _giveBack(listened);
+      rethrow;
+    }
+  }
+
   Future<void> _closeQuietly(AudiobookshelfPlaySession session) async {
     if (_superseded) return _handOver(session);
     try {
       final double? finalPosition = _finalPosition;
-      await api.closeSession(
+      await _closeReporting(
         session.id,
-        currentTimeSeconds: finalPosition ?? session.currentTimeSeconds,
-        timeListenedSeconds: _seconds(_finalListened + _takeUnreported()),
-        durationSeconds: session.durationSeconds,
+        finalPosition ?? session.currentTimeSeconds,
+        session.durationSeconds,
       );
       // 只有关书时确有本机位置才算「推上去并对齐」；否则推的是会话里服务器自己的位置。
       if (finalPosition != null) {

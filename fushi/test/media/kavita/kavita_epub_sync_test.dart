@@ -167,6 +167,7 @@ void main() {
     KavitaConflictPrompt? prompt,
     List<KavitaServerConfig>? servers,
     Duration pullTimeout = const Duration(seconds: 2),
+    int? nowMs,
   }) => KavitaEpubSyncSession.attach(
     db: db,
     row: row,
@@ -176,7 +177,7 @@ void main() {
     reachability: reachability,
     debounce: const Duration(milliseconds: 20),
     pullTimeout: pullTimeout,
-    nowMs: () => _base + 500 * _min,
+    nowMs: () => nowMs ?? _base + 500 * _min,
   );
 
   test('plain books and unconfigured servers get no session', () async {
@@ -358,6 +359,120 @@ void main() {
     await session!.close();
     expect(server.pushedPages, isEmpty);
     expect((await db.getReaderPosition(row.uid))!.sectionIndex, 3);
+  });
+
+  group('冲突没裁决（关掉弹窗）：两边原样保留', () {
+    // 没有页级基线：两侧都在上次同步之后动过。
+    Future<(EpubBookRow, _Server)> arrange() async => (
+      await insertBook(
+        meta: _binding(pushedAt: _base, pulledAt: _base).encode(),
+        localSection: 3,
+        localAt: _base + 60 * _min,
+      ),
+      _Server(pageNum: 9, modifiedAt: _base + 120 * _min),
+    );
+    Future<KavitaSyncAction> dismiss(KavitaProgress _, ReaderPositionRow? _) =>
+        Future<KavitaSyncAction>.value(KavitaSyncAction.none);
+
+    test('没翻页就关书：关书补报的那一章不推', () async {
+      final (EpubBookRow row, _Server server) = await arrange();
+      final KavitaEpubSyncSession session = (await attach(
+        row,
+        server,
+        prompt: dismiss,
+      ))!;
+      session.onPositionSaved(3); // 关书补报最后一章。
+      await session.close();
+      expect(server.pushedPages, isEmpty);
+    });
+
+    test('用户真翻过页（哪怕又翻回来）：照常推', () async {
+      final (EpubBookRow row, _Server server) = await arrange();
+      final KavitaEpubSyncSession session = (await attach(
+        row,
+        server,
+        prompt: dismiss,
+      ))!;
+      session.onPositionSaved(3);
+      session.onPositionSaved(4);
+      session.onPositionSaved(3);
+      await session.close();
+      expect(server.pushedPages, <int>[3]);
+    });
+
+    test('下次打开还会问', () async {
+      final (EpubBookRow row, _Server server) = await arrange();
+      await (await attach(row, server, prompt: dismiss))!.close();
+      bool asked = false;
+      final KavitaEpubSyncSession again = (await attach(
+        (await db.getEpubBook('Book'))!,
+        server,
+        prompt: (KavitaProgress _, ReaderPositionRow? _) async {
+          asked = true;
+          return KavitaSyncAction.none;
+        },
+      ))!;
+      await again.close();
+      expect(asked, isTrue);
+    });
+
+    test('随后离线重开、接手待推页：校验后也不推', () async {
+      final (EpubBookRow row, _Server server) = await arrange();
+      await (await attach(row, server, prompt: dismiss))!.close();
+      server.hang = Completer<void>();
+      final KavitaEpubSyncSession again = (await attach(
+        (await db.getEpubBook('Book'))!,
+        server,
+        pullTimeout: const Duration(milliseconds: 50),
+      ))!;
+      server.hang!.complete();
+      server.hang = null;
+      await again.close();
+      expect(server.pushedPages, isEmpty);
+    });
+  });
+
+  test('采用过服务器进度后，别的设备又翻回本机写过的那一章：不当成本机写的', () async {
+    final EpubBookRow row = await insertBook(meta: _binding().encode());
+    final _Server server = _Server();
+    final KavitaEpubSyncSession first = (await attach(row, server))!;
+    first.onPositionSaved(3);
+    await first.close();
+    await pumpEventQueue();
+    // 别的设备读到第 9 章，本机采用。
+    server
+      ..pageNum = 9
+      ..modifiedAt = _base + 510 * _min;
+    final KavitaEpubSyncSession second = (await attach(
+      (await db.getEpubBook('Book'))!,
+      server,
+      nowMs: _base + 520 * _min,
+    ))!;
+    await second.close();
+    expect((await db.getReaderPosition(row.uid))!.sectionIndex, 9);
+    // 别的设备翻回第 3 章；本机离线读到第 6 章，拉取又超时。
+    server
+      ..pageNum = 3
+      ..modifiedAt = _base + 600 * _min
+      ..hang = Completer<void>();
+    await db.upsertReaderPosition(
+      ReaderPositionsCompanion(
+        bookUid: Value(row.uid),
+        sectionIndex: const Value(6),
+        normCharOffset: const Value(0),
+        updatedAt: Value(_base + 610 * _min),
+      ),
+    );
+    final KavitaEpubSyncSession third = (await attach(
+      (await db.getEpubBook('Book'))!,
+      server,
+      pullTimeout: const Duration(milliseconds: 50),
+      nowMs: _base + 620 * _min,
+    ))!;
+    server.hang!.complete();
+    server.hang = null;
+    await third.close();
+    expect(server.pushedPages, <int>[3]);
   });
 
   test(

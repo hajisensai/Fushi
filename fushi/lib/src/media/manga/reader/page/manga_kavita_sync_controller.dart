@@ -72,7 +72,16 @@ class MangaKavitaSyncController {
 
   /// 章进度落库后转发给 Kavita 同步（防抖上报；非 Kavita 条目为空操作）。
   void onChapterPageSaved(String shelfChapterKey, int page) =>
-      _session?.onPageSaved(shelfChapterKey, page);
+      _session?.onPageSaved(shelfChapterKey, page, atLanding: _atLanding(page));
+
+  /// [page] 与开章落点在同一屏（双页展开时报的是一屏的首页，不能直接比页号）。
+  bool _atLanding(int page) {
+    final int count = _host.kavitaHostPayload?.images.length ?? 0;
+    if (count == 0 || _nav.spreads.isEmpty) return false;
+    final int landing = (_landingPage ?? count - 1).clamp(0, count - 1);
+    return mangaSpreadIndexForPage(_nav.spreads, page) ==
+        mangaSpreadIndexForPage(_nav.spreads, landing);
+  }
 
   /// 开章前调用：先收掉上一章的会话（限时 flush，不 await 网络），再为 Kavita
   /// 条目的 [chapter] 建会话（拉取 + 决策，可能改写本地章进度）。非 Kavita 条目

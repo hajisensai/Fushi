@@ -38,7 +38,8 @@ import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 两侧都动过时询问用户：返回 [KavitaSyncAction.adoptServer] /
-/// [KavitaSyncAction.pushLocal]，其它值（或抛错）按「保留本地、不推送」处理。
+/// [KavitaSyncAction.pushLocal]，其它值（或抛错）按「没裁决」处理：两边原样保留，用户
+/// 真翻页之前不推，下次打开再问。
 typedef KavitaConflictPrompt =
     Future<KavitaSyncAction> Function(
       KavitaProgress server,
@@ -155,6 +156,7 @@ class KavitaEpubSyncSession {
     int? lastPushedPage = binding.lastPushedPage;
     bool pushLocalNow = false;
     int? localPageToPush;
+    int? heldPage;
     if (remote != null) {
       final ReaderPositionRow? local = await db.getReaderPosition(row.uid);
       final KavitaSyncDecision decision = decideKavitaEpubSync(
@@ -190,21 +192,28 @@ class KavitaEpubSyncSession {
           if (adopted.written) {
             lastPushedPage = page;
             await store.recordSync(row.bookKey, pulled: true, page: page);
+          } else {
+            // 这次对账作废，等于没谈拢：现行本地页先不推。
+            heldPage = (await db.getReaderPosition(row.uid))?.sectionIndex;
           }
         case KavitaSyncAction.pushLocal:
           pushLocalNow = local != null;
+          // 基线等推成功（onPushed）再记：现在记，推不出去时下次会判成两侧都没动过。
           localPageToPush = local?.sectionIndex;
-          await store.recordSync(row.bookKey, pulled: true);
         case KavitaSyncAction.none:
         case KavitaSyncAction.conflict:
-          final bool agreed =
-              local != null && local.sectionIndex == remote.pageNum;
-          if (agreed) lastPushedPage = remote.pageNum;
-          await store.recordSync(
-            row.bookKey,
-            pulled: true,
-            page: agreed ? remote.pageNum : null,
-          );
+          if (local != null && local.sectionIndex == remote.pageNum) {
+            lastPushedPage = remote.pageNum;
+            await store.recordSync(
+              row.bookKey,
+              pulled: true,
+              page: remote.pageNum,
+            );
+          } else {
+            // 没谈拢：不推本地停着的这一章，也不记基线（记了下次就当成两侧都没动过，不再
+            // 问，清理缓存 / 离线重开还会把它推上去）。
+            heldPage = local?.sectionIndex;
+          }
       }
     }
 
@@ -224,6 +233,7 @@ class KavitaEpubSyncSession {
       lastSyncAt: _maxOrNull(fresh.lastPushedAt, fresh.lastPulledAt),
       // 拉取成功并决策过 = 已确认服务器状态，推送前不必再校验。
       serverVerified: remote != null,
+      heldPage: heldPage,
       ownership: ownership,
       nowMs: now,
       onPushed: (int page, String? scrollId, int at) {

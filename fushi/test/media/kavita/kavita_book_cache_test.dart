@@ -638,6 +638,17 @@ void main() {
     );
   });
 
+  test('服务器在上次同步后两分钟内被推进：有页级基线就不看时钟，清理不把本地页推上去', () async {
+    final _Server server = _Server(serverPage: 9, serverModifiedAt: 60 * 1000);
+    await insertBook(
+      'C1',
+      _binding(1, lastPushedPage: 2, lastPushedAt: 100),
+      localSection: 7,
+    );
+    await service(server: server).clearCache();
+    expect(server.pushedPages, isEmpty);
+  });
+
   group('removeDownload', () {
     test('really deletes the local book (not just flipping a flag)', () async {
       await insertBook('D', _binding(3, cachedOnly: false));

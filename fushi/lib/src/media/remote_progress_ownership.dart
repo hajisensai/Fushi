@@ -43,13 +43,22 @@ class RemoteProgressOwnership {
     return result;
   }
 
-  /// 本机最近一次写出去的页（含还不知道成没成的）。服务器正停在这一页 = 那条记录是本机
-  /// 自己写的，不是别的设备推进的。
-  int? get lastWrittenPage => _lane.lastWrittenPage;
-  set lastWrittenPage(int? page) => _lane.lastWrittenPage = page;
+  /// 记下本机在 [atMs] 往外写了 [page]（发出前与落定后各记一次，含不知道成没成的）。
+  void noteWritten(int page, int atMs) =>
+      _lane.lastWritten = (page: page, atMs: atMs);
 
-  /// 被接手的会话把没报上去的收听时长留给接手的会话：时长是增量，和位置不同，迟到也
-  /// 不会盖掉谁。
+  /// 本机在 [baselineAt]（上次两侧一致的时刻；从没一致过为 null）之后写出去的页。服务器
+  /// 正停在这一页 = 那条记录是本机自己写的，不是别的设备推进的。基线之前写的不算：那之后
+  /// 两侧已经重新对齐过（采用服务器、标记已读……），再停回这一页就是别的设备写的。
+  int? writtenSince(int? baselineAt) => switch (_lane.lastWritten) {
+    (:final int page, :final int atMs)
+        when baselineAt == null || atMs > baselineAt =>
+      page,
+    _ => null,
+  };
+
+  /// 关掉的会话把没报上去的收听时长留给接手的（或下次打开的）会话：时长是增量，和位置
+  /// 不同，迟到也不会盖掉谁。
   void leaveUnreported(Duration listened) => _lane.unreported += listened;
 
   /// 取走留下的时长（取走即清零，只会报一次）。
@@ -62,7 +71,7 @@ class RemoteProgressOwnership {
 
 class _ProgressLane {
   int generation = 0;
-  int? lastWrittenPage;
+  ({int page, int atMs})? lastWritten;
   Duration unreported = Duration.zero;
   Future<void> tail = Future<void>.value();
 }

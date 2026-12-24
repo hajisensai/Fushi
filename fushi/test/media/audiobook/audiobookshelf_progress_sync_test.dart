@@ -53,11 +53,15 @@ class _FakeHost {
   /// 模拟服务器记的时长比本机实际解码出来的长：restoreTo 越界抛错。
   bool restoreThrows = false;
 
+  /// 非空 = 续播跳转要等它（可以用错误完成）。
+  Completer<void>? restoreGate;
+
   RemotePlaybackHost get host => RemotePlaybackHost(
     isPlaying: () => playing,
     filePosition: () => BestKnownPositionMs(positionMs, fileIndex: fileIndex),
     restoreTo: (int i, int ms) async {
       if (restoreThrows) throw RangeError.range(ms, 0, 1);
+      await restoreGate?.future;
       restores.add((i, ms));
       fileIndex = i;
       positionMs = ms;
@@ -354,6 +358,64 @@ void main() {
         });
       });
     }
+
+    test('关书已报过时长，旧续播跳转在重开后才失败：不再报第二次', () async {
+      final AudiobookshelfApi api = _api(server);
+      server.serverPosition = 150;
+      final Completer<void> jump = player.restoreGate = Completer<void>();
+      final AudiobookshelfProgressSync old = build(api: api);
+      final Future<void> oldAttach = old.attach(player.host);
+      await pumpEventQueue();
+      listen(20);
+      await old.close();
+      expect(reported(), 20);
+
+      player.restoreGate = null;
+      server.serverPosition = 20;
+      final AudiobookshelfProgressSync fresh = build(api: api);
+      await fresh.attach(player.host);
+      jump.completeError(RangeError.range(1, 0, 1));
+      await oldAttach;
+      await pumpEventQueue();
+      listen(10);
+      await fresh.close();
+      expect(reported(), 30);
+    });
+
+    test('关书那次上报失败：时长留给下次打开', () async {
+      final AudiobookshelfApi api = _api(server);
+      final AudiobookshelfProgressSync old = build(api: api);
+      await old.attach(player.host);
+      listen(20);
+      server.syncStatus = 500;
+      await old.close();
+      server
+        ..syncStatus = 200
+        ..serverPosition = 20;
+      final AudiobookshelfProgressSync fresh = build(api: api);
+      await fresh.attach(player.host);
+      listen(10);
+      await fresh.close();
+      expect(server.to('/close').last.body['timeListened'], 30);
+    });
+
+    test('关书没等到在途同步、那次随后成功：时长只算一次', () {
+      fakeAsync((FakeAsync async) {
+        unawaited(sync.attach(player.host));
+        async.flushMicrotasks();
+        listen(30);
+        final Completer<void> hung = server.syncGate = Completer<void>();
+        tick!();
+        async.flushMicrotasks();
+        listen(5);
+        unawaited(sync.close());
+        async.elapse(const Duration(seconds: 9));
+        hung.complete();
+        async.flushMicrotasks();
+        expect(server.to('/close'), hasLength(1));
+        expect(reported(), 35);
+      });
+    });
 
     test('新会话暂停着没动：不为旧会话的时长去推位置，关书时才带上', () async {
       final AudiobookshelfApi api = _api(server);

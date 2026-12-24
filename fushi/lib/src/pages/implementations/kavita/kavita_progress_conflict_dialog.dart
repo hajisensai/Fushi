@@ -1,8 +1,8 @@
 /// 打开 Kavita 书时本机与服务器进度分叉：问用户保留哪一边。
 ///
 /// 返回 [KavitaSyncAction.adoptServer] / [KavitaSyncAction.pushLocal]；点空白 /
-/// 返回键按 [KavitaSyncAction.none] 处理：本机进度与服务器进度都原样保留，本次不推
-/// 也不拉（下次打开再问）。
+/// 返回键按 [KavitaSyncAction.none] 处理：本机进度与服务器进度都原样保留，不翻页就不推
+/// 也不拉（下次打开再问）；接着往下读则从翻到的页起照常同步。
 library;
 
 import 'package:material_ui/material_ui.dart';
