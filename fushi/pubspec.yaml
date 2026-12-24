@@ -213,7 +213,7 @@ dependencies:
   stack_trace: ^1.11.1
   shelf: ^1.4.0
   ftpconnect: ^2.0.10
-  dartssh2: ^2.9.0
+  dartssh2: ^4.5.0
   crypto: ^3.0.0
   meta: ^1.9.0
   transparent_image: ^2.0.1

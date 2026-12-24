@@ -4,8 +4,8 @@
 // The SFTP sync backend's op lock stayed held by the stuck request, so sync and
 // the "Local vs remote" compare dialog spun until the app restarted.
 //
-// The fix is the dartssh2 patch in ci/patches/hosted/dartssh2-2.11.0/. These
-// tests drive the patched library over a real SSHChannelController whose
+// Fixed upstream since dartssh2 3.x (we ship 4.5+, unpatched). These tests
+// drive the library over a real SSHChannelController whose
 // transport is "closed" (sending throws, as SSHTransport.sendPacket does), so
 // any send after the transport is gone surfaces as an uncaught error and fails
 // the test.
@@ -71,7 +71,7 @@ class _Session {
   /// What SSHClient does for each channel once its transport has closed.
   void dropTransport() {
     transportClosed = true;
-    controller.abandon();
+    controller.destroy(SSHStateError('Transport is closed'));
   }
 }
 
@@ -123,7 +123,7 @@ void main() {
     await s.sftp.handshake;
     s.dropTransport();
     await pumpEventQueue();
-    s.sftp.close();
+    await s.sftp.close();
   });
 
   test(

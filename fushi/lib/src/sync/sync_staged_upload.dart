@@ -24,6 +24,11 @@ String stagedUploadName(String deviceId, String name) {
   return 'fushi_upload_${digest.substring(0, 16)}.part';
 }
 
+/// 上传会逐块落到目标文件上的后端（SFTP / FTP），所以要走本文件的「先传临时名、再改名」。
+/// 其余后端的上传是整份提交的。旧版本留下的残缺包也只会出现在它们这里
+/// （`sync_truncated_package.dart`）。
+abstract interface class StagedUploadStore {}
+
 /// 把传完的 [staged] 换成 [target]；false = 服务器拒绝改名（[target] 保持原样）。
 ///
 /// SFTP v3 与部分 FTP 服务器不允许改名到已存在的文件，这时先把旧文件挪开再换上，
@@ -36,8 +41,15 @@ Future<bool> publishStagedUpload({
   required Future<bool> Function(String from, String to) rename,
   required Future<void> Function(String path) remove,
 }) async {
-  if (await rename(staged, target)) return true;
   final String aside = staged.replaceFirst(RegExp(r'\.part$'), '.old');
+  if (await rename(staged, target)) {
+    // 上次在下面两次改名之间断了线的话，被挪开的旧文件还在；它不会被列举出来，不在这里
+    // 删就一直占着用户的空间。新文件已经就位，删不掉不算这次上传失败。
+    try {
+      await remove(aside);
+    } catch (_) {}
+    return true;
+  }
   await remove(aside);
   if (!await rename(target, aside)) return false;
   if (await rename(staged, target)) {

@@ -1,9 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// 已信任的 SSH 主机密钥：`<前缀><host>:<port>` → 指纹。一台服务器一行，SFTP 同步与
+/// 已信任的 SSH 主机密钥：`<前缀><host>:<port>` → 指纹
+/// （`SHA256:…`，与 `ssh-keygen -l` 的写法一致）。一台服务器一行，SFTP 同步与
 /// SFTP 媒体来源共用；设备本地偏好，不随备份 / 设置同步走（别的设备该自己首次信任）。
 const String kSshKnownHostPrefPrefix = 'ssh_known_host|';
 
@@ -57,11 +60,42 @@ Future<void> trustSshHostKey(
   _refused.remove(_endpoint(host, port));
 }
 
-/// 建立并登录一条 SSH 连接。本仓所有 SSH 连接都从这里来，主机密钥校验不会漏掉。
+/// 握手、登录、打开 SFTP 各自最多等多久：对端应答了 TCP 却一直不往下走时，不能把同步锁永远占住。
+const Duration _handshakeStepTimeout = Duration(seconds: 30);
+
+const SSHAlgorithms _modernAlgorithms = SSHAlgorithms();
+
+/// dartssh2 默认算法，末尾补上它 4.0 起不再默认提供的旧算法：老 NAS / 路由器只有这些，
+/// 之前连得上的服务器升级后还得连得上。排在最后，只有对方别的都不会时才协商到。
+final SSHAlgorithms _algorithms = SSHAlgorithms(
+  kex: <SSHKexType>[
+    ..._modernAlgorithms.kex,
+    SSHKexType.dh14Sha1,
+    SSHKexType.dhGexSha1,
+    SSHKexType.dh1Sha1,
+  ],
+  hostkey: <SSHHostkeyType>[
+    ..._modernAlgorithms.hostkey,
+    SSHHostkeyType.rsaSha1,
+  ],
+  cipher: <SSHCipherType>[
+    ..._modernAlgorithms.cipher,
+    SSHCipherType.aes128cbc,
+    SSHCipherType.aes256cbc,
+  ],
+  mac: <SSHMacType>[..._modernAlgorithms.mac, SSHMacType.hmacMd5],
+);
+
+/// 建立并登录一条 SSH 连接。本仓所有 SSH 连接都从这里来（SFTP 经
+/// [connectSftp]），主机密钥校验不会漏掉。
 ///
 /// 首次连上的服务器记下密钥指纹；之后指纹不一致就在发送任何凭据**之前**断开，抛
 /// [SshHostKeyChangedException]——后台同步 / 扫描也一样拒绝，是否改信新密钥只由用户在
 /// 界面上确认（`confirmTrustSshHostKey`）。
+///
+/// 返回的连接一定验过主机密钥：密钥交换完成之前的登录类消息由 dartssh2 拒收（2.x 不拒，会把密码
+/// 明文发出去），
+/// 万一它没有调用校验回调就报告登录成功，这里也不交出连接。
 Future<SSHClient> connectSsh({
   required FushiDatabase db,
   required String host,
@@ -76,19 +110,26 @@ Future<SSHClient> connectSsh({
   final SSHClient client = SSHClient(
     await SSHSocket.connect(host, port),
     username: username,
+    algorithms: _algorithms,
+    handshakeTimeout: _handshakeStepTimeout,
+    authTimeout: _handshakeStepTimeout,
     onPasswordRequest: password == null ? null : () => password,
     identities: identities,
-    onVerifyHostKey: (String type, Uint8List md5) {
-      offered = _formatFingerprint(md5);
+    onVerifyHostKey: (String type, Uint8List fingerprint) {
+      offered = utf8.decode(fingerprint);
       return trusted == null || trusted == offered;
     },
   );
   try {
     await client.authenticated;
-    if (trusted == null) await trustSshHostKey(db, host, port, offered!);
+    final String? verified = offered;
+    if (verified == null) {
+      throw SSHHostkeyError('Server skipped the key exchange');
+    }
+    if (trusted == null) await trustSshHostKey(db, host, port, verified);
     return client;
   } catch (_) {
-    client.close();
+    unawaited(client.close());
     final String? got = offered;
     if (trusted != null && got != null && got != trusted) {
       throw _refused[_endpoint(host, port)] = SshHostKeyChangedException(
@@ -102,7 +143,30 @@ Future<SSHClient> connectSsh({
   }
 }
 
-/// 与 `ssh-keygen -l -E md5` 的写法一致，用户可以直接对照。dartssh2 只给 MD5；要冒充得
-/// 造出与原密钥同 MD5 的另一把密钥（第二原像），MD5 在这一点上仍然够用。
-String _formatFingerprint(Uint8List md5) =>
-    'MD5:${md5.map((int b) => b.toRadixString(16).padLeft(2, '0')).join(':')}';
+/// 建立一条 SSH 连接并在上面打开 SFTP。返回时服务器已应答 SFTP 握手——只会登录、不提供
+/// SFTP 的服务器在这里就报错，不会让第一次读写一直等下去。
+Future<({SSHClient ssh, SftpClient sftp})> connectSftp({
+  required FushiDatabase db,
+  required String host,
+  required int port,
+  required String username,
+  String? password,
+  List<SSHKeyPair>? identities,
+}) async {
+  final SSHClient ssh = await connectSsh(
+    db: db,
+    host: host,
+    port: port,
+    username: username,
+    password: password,
+    identities: identities,
+  );
+  try {
+    final SftpClient sftp = await ssh.sftp();
+    await sftp.handshake.timeout(_handshakeStepTimeout);
+    return (ssh: ssh, sftp: sftp);
+  } catch (_) {
+    unawaited(ssh.close());
+    rethrow;
+  }
+}

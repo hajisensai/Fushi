@@ -47,7 +47,7 @@ void main() {
 
     test('首次连接记下指纹，之后同一把密钥照常连上', () async {
       final String first = await testConnection();
-      expect(first, matches(RegExp(r'^MD5(:[0-9a-f]{2}){16}$')));
+      expect(first, matches(RegExp(r'^SHA256:[A-Za-z0-9+/]{43}$')));
       expect(await stored(), first);
       expect(await testConnection(), first);
       expect(server.passwords, <String>['secret', 'secret']);
@@ -140,8 +140,8 @@ void main() {
     const SshHostKeyChangedException change = SshHostKeyChangedException(
       host: 'nas',
       port: 22,
-      trusted: 'MD5:old',
-      offered: 'MD5:new',
+      trusted: 'SHA256:old',
+      offered: 'SHA256:new',
     );
 
     Future<Object?> run(WidgetTester tester, String button) async {
@@ -167,8 +167,8 @@ void main() {
         },
       ).then<Object?>((Object? v) => v, onError: (Object e) => e);
       await tester.pumpAndSettle();
-      expect(find.textContaining('MD5:old'), findsOneWidget);
-      expect(find.textContaining('MD5:new'), findsOneWidget);
+      expect(find.textContaining('SHA256:old'), findsOneWidget);
+      expect(find.textContaining('SHA256:new'), findsOneWidget);
       await tester.tap(find.text(button));
       await tester.pumpAndSettle();
       return result;
@@ -176,7 +176,7 @@ void main() {
 
     testWidgets('确认：记下新指纹并重试', (WidgetTester tester) async {
       expect(await run(tester, t.sync_host_key_trust), 'connected');
-      expect(await trustedSshHostKey(db, 'nas', 22), 'MD5:new');
+      expect(await trustedSshHostKey(db, 'nas', 22), 'SHA256:new');
     });
 
     testWidgets('取消：不改信，原样抛出', (WidgetTester tester) async {

@@ -170,12 +170,23 @@ class _Connection {
             data: Uint8List(0),
           ).encode(),
         );
+      case SSH_Message_Channel_Request.messageId: // 只会是打开 sftp 子系统。
+        _send(SSH_Message_Channel_Success(recipientChannel: 0).encode());
+      case SSH_Message_Channel_Data.messageId: // SFTP INIT → VERSION 3。
+        _send(
+          SSH_Message_Channel_Data(
+            recipientChannel: 0,
+            data: Uint8List.fromList(<int>[0, 0, 0, 5, 2, 0, 0, 0, 3]),
+          ).encode(),
+        );
     }
   }
 
   void _exchangeKeys(Uint8List clientPublicKey) {
     final SSHKexX25519 kex = SSHKexX25519();
-    final BigInt secret = kex.computeSecret(clientPublicKey);
+    final Uint8List secret = SSHKexUtils.encodeMpintSecret(
+      kex.computeSecret(clientPublicKey),
+    );
     final Uint8List hostKey = SSHEd25519PublicKey(
       Uint8List.fromList(_hostKey.verifyKey),
     ).encode();
@@ -188,7 +199,7 @@ class _Connection {
       hostKey: hostKey,
       clientPublicKey: clientPublicKey,
       serverPublicKey: kex.publicKey,
-      sharedSecret: secret,
+      encodedSecret: secret,
     );
     // 与 dartssh2 的 encode 字段顺序不同：按 RFC 5656，主机公钥在前。
     final SSHMessageWriter reply = SSHMessageWriter()
@@ -204,7 +215,7 @@ class _Connection {
     _send(SSH_Message_NewKeys().encode());
     _derive = (SSHDeriveKeyType type, int size) => SSHKexUtils.deriveKey(
       digest: SSHKexType.x25519.createDigest(),
-      sharedSecret: secret,
+      encodedSecret: secret,
       exchangeHash: hash,
       keyType: type,
       sessionId: hash,

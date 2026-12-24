@@ -27,7 +27,7 @@ int? sftpMtimeToMs(int? mtimeSeconds) =>
 
 class SftpSyncBackend extends SyncBackend
     with SyncFolderCache, SyncBackendFileTrioMixin, SyncAssetStoreDefaults
-    implements SyncAssetRangeReader {
+    implements SyncAssetRangeReader, StagedUploadStore {
   SftpSyncBackend._() : _connectOverride = null;
   static final SftpSyncBackend instance = SftpSyncBackend._();
 
@@ -261,12 +261,12 @@ class SftpSyncBackend extends SyncBackend
     required TtuProgress progress,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    if (fileId != null) await _deleteIfExists(sftp, fileId);
     final fileName = progressFileName(
       progress.lastBookmarkModified,
       progress.progress,
     );
     await _uploadJson(sftp, folderId, fileName, progress.toJson());
+    await _deleteReplaced(sftp, fileId, by: '$folderId/$fileName');
   });
 
   @override
@@ -276,7 +276,6 @@ class SftpSyncBackend extends SyncBackend
     required List<TtuStatistics> stats,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    if (fileId != null) await _deleteIfExists(sftp, fileId);
     final fileName = statisticsFileName(stats);
     await _uploadJson(
       sftp,
@@ -284,6 +283,7 @@ class SftpSyncBackend extends SyncBackend
       fileName,
       stats.map((s) => s.toJson()).toList(),
     );
+    await _deleteReplaced(sftp, fileId, by: '$folderId/$fileName');
   });
 
   @override
@@ -293,12 +293,12 @@ class SftpSyncBackend extends SyncBackend
     required TtuAudioBook audioBook,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    if (fileId != null) await _deleteIfExists(sftp, fileId);
     final fileName = audioBookFileName(
       audioBook.lastAudioBookModified,
       audioBook.playbackPositionSec,
     );
     await _uploadJson(sftp, folderId, fileName, audioBook.toJson());
+    await _deleteReplaced(sftp, fileId, by: '$folderId/$fileName');
   });
 
   // ── Content file sync ─────────────────────────────────────────────
@@ -521,9 +521,8 @@ class SftpSyncBackend extends SyncBackend
       throw SyncAuthError('Either password or private key is required');
     }
 
-    SSHClient? client;
     try {
-      client = await connectSsh(
+      final ({SSHClient ssh, SftpClient sftp}) connection = await connectSftp(
         db: db,
         host: host,
         port: port,
@@ -531,23 +530,17 @@ class SftpSyncBackend extends SyncBackend
         password: password,
         identities: privateKey != null ? _parseIdentities(privateKey) : null,
       );
-      // Verify the connection is usable by opening an SFTP session.
-      final sftp = await client.sftp();
-      sftp.close();
+      unawaited(connection.ssh.close());
       return (await trustedSshHostKey(db, host, port))!;
     } on SshHostKeyChangedException {
       rethrow;
     } on SSHAuthFailError {
       throw SyncAuthError('Authentication failed');
-    } on SSHAuthAbortError {
-      throw SyncAuthError('Authentication aborted');
     } on SocketException catch (e) {
       throw SyncBackendError('Connection failed: ${e.message}');
     } catch (e) {
       if (e is SyncAuthError || e is SyncBackendError) rethrow;
       throw SyncBackendError('Connection failed: $e');
-    } finally {
-      client?.close();
     }
   }
 
@@ -581,7 +574,7 @@ class SftpSyncBackend extends SyncBackend
     }
 
     try {
-      _sshClient = await connectSsh(
+      final ({SSHClient ssh, SftpClient sftp}) connection = await connectSftp(
         db: _db!,
         host: _host!,
         port: _port ?? 22,
@@ -589,16 +582,13 @@ class SftpSyncBackend extends SyncBackend
         password: _password,
         identities: _privateKey != null ? _parseIdentities(_privateKey!) : null,
       );
-      _sftpClient = await _sshClient!.sftp();
-      return _sftpClient!;
+      _sshClient = connection.ssh;
+      return _sftpClient = connection.sftp;
     } on SshHostKeyChangedException catch (e) {
       throw SyncAuthError('$e', kind: SyncAuthFailureKind.hostKeyChanged);
     } on SSHAuthFailError {
       _disconnect();
       throw SyncAuthError('Authentication failed');
-    } on SSHAuthAbortError {
-      _disconnect();
-      throw SyncAuthError('Authentication aborted');
     } on SocketException catch (e) {
       _disconnect();
       throw SyncBackendError(
@@ -613,16 +603,9 @@ class SftpSyncBackend extends SyncBackend
   }
 
   void _disconnect() {
-    try {
-      _sftpClient?.close();
-    } catch (_) {
-      /* best-effort: failure is non-critical here */
-    }
-    try {
-      _sshClient?.close();
-    } catch (_) {
-      /* best-effort: failure is non-critical here */
-    }
+    // 连接多半已经断了：关闭失败无关紧要，也不等对端回应。
+    _sftpClient?.close().ignore();
+    _sshClient?.close().ignore();
     _sftpClient = null;
     _sshClient = null;
   }
@@ -714,6 +697,16 @@ class SftpSyncBackend extends SyncBackend
       if (e.code == SftpStatusCode.noSuchFile) return;
       rethrow;
     }
+  }
+
+  /// 新文件 [by] 传好之后删掉被它取代的 [fileId]——先删后传的话，上传失败会让远端一份
+  /// 不剩（BUG-6447）。同名时刚传的就是它，不能删。
+  Future<void> _deleteReplaced(
+    SftpClient sftp,
+    String? fileId, {
+    required String by,
+  }) async {
+    if (fileId != null && fileId != by) await _deleteIfExists(sftp, fileId);
   }
 
   Future<dynamic> _downloadJson(String fileId) async =>

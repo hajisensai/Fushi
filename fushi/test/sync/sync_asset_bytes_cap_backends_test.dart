@@ -51,6 +51,8 @@ class _FakeSftpFile implements SftpFile {
     int? length,
     int offset = 0,
     void Function(int bytesRead)? onProgress,
+    int chunkSize = 16 * 1024,
+    int maxPendingRequests = 64,
   }) async* {
     final int end = length == null || length > _data.length
         ? _data.length
