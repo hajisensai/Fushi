@@ -25,7 +25,7 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
 ### 替 GitHub 跑分片
 
-配好云端机器后默认打开（2026-12-23 主人拍板），等于自动写了 `"autoAssist": {"enabled": true}`（规则见 [heavy-lease.md](heavy-lease.md)）：PR 的全量分片在 GitHub 排队时，本机起 `local_gate.dart --assist-hosted`，把分片派给云端机器。区别是不必等本机空闲，云端没有别的活在等就行；机器没到就等，不拿本机顶，只有云端跑不了的几个文件在本机跑。分片已经在 GitHub 开跑的不抢。
+配好云端机器后默认打开（2026-12-23 主人拍板），等于自动写了 `"autoAssist": {"enabled": true}`（规则见 [heavy-lease.md](heavy-lease.md)）：PR 的全量分片在 GitHub 排队时，本机起 `local_gate.dart --assist-hosted`，把分片派给云端机器。区别是不必等本机空闲，云端没有别的活在等就行；机器没到就等，不拿本机顶，只有云端跑不了的几个文件在本机跑。分片已经在 GitHub 开跑的不抢。草稿也接，一个 PR 同时领三片，几个 PR 可以一起跑。
 
 云端说绿还不够。标绿前本机核对这一片在云端的事件日志（`fushi/tool/test_flow/cloud_credit.dart`）：每个文件的日志完整到结尾，每条开始的测试都正常结束，**跳过的只能是 GitHub 自己也跳过的那几条**。差一条就不标，这一片照旧由 GitHub 跑，日志里写明是哪几条。GitHub 跳过哪些，记在 develop 每次全量后更新的耗时表里（`skipped`）；这份表还没有它时，有任何一条跳过就不标。
 

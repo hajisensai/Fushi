@@ -87,6 +87,8 @@ void main() {
         '    if (options.assistHosted &&\n'
         '        schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))\n'
         "      kSchedAssistCloudEnv: '1',\n"
+        "    if (options.assistHosted && gateHeadUsesShared('\$cwd/tool'))\n"
+        "      kSchedScopeEnv: 'shared',\n"
         '    if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,\n'
         '  },',
       ),

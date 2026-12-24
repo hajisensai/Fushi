@@ -23,7 +23,8 @@
 //    as a fork (test/tools/sched_auto_gate_fork_guard_test.dart);
 //  - it targets [AutoGateConfig.base] (develop: the only branch whose ruleset
 //    asks for `gate`; a stacked PR is gated through the one on top);
-//  - it is not a draft;
+//  - it is not a draft (assistance takes one: the hosted shards of a draft
+//    queue like any other's, and nothing it posts lets a draft merge);
 //  - its author is on the merge allowlist or it carries `merge-approved`
 //    (test_flow/merge_permission.dart, the rule local_gate.dart applies
 //    again when it runs);
@@ -84,9 +85,11 @@
 // [AutoGateConfig.read]. `dart tool/dist_test.dart --status` shows it.
 //
 // Alternative: "autoAssist": {"enabled": true} instead of "autoGate".
-// This mode launches --assist-hosted at normal priority, one at a time,
-// only while idle and only after two observations of the same queued
-// shard or queued host library dependency. Its claim records cannot settle a whole gate.
+// This mode launches --assist-hosted at normal priority, at most one per
+// poll and "maxRunning" at once, only while idle and only after two
+// observations of the same queued shard or queued host library dependency.
+// Its claim records cannot settle a whole gate, and a run that ended green
+// because nothing was queued any more may be repeated ([kAutoAssistMaxStarts]).
 // With cloud machines (sched_remote_cloud.dart) it is on without being asked
 // for, unless the config has either key or the cloud config says
 // "countForCi": false: their time is what it uses, so it also need not wait
@@ -135,6 +138,10 @@ const int kAutoGateMaxRunning = 2;
 /// How many times one head is started without a run ever coming to a
 /// conclusion (the daemon stopped, the gate could not set the commit up).
 const int kAutoGateMaxStarts = 2;
+
+/// How many times one head is assisted: a run ends as soon as nothing of it is
+/// queued (its host libraries were, its shards not yet), and more may be later.
+const int kAutoAssistMaxStarts = 4;
 
 /// Head branches of integration pull requests: gate priority.
 const String kAutoGateIntegPrefix = 'integ/';
@@ -471,16 +478,18 @@ const String kAutoGateListFields =
 /// Why [pr] is not claimed, or null when it may be -- everything about the
 /// PR itself (what is known about its head on this machine is
 /// [autoGatePlan]'s `settled`). [allowlist]: the merge allowlist of the
-/// PR's base ref (null: none could be read, nobody is on it). The fork
-/// check comes first and nothing overrides it.
+/// PR's base ref (null: none could be read, nobody is on it). [assist]:
+/// whether its queued hosted shards may be run for it, which a draft's may.
+/// The fork check comes first and nothing overrides it.
 String? autoGateSkipReason(
   AutoGatePr pr, {
   required String base,
   required List<String>? allowlist,
+  bool assist = false,
 }) {
   if (pr.fork) return 'a fork\'s pull request is never started automatically';
   if (pr.baseRef != base) return 'targets ${pr.baseRef}, not $base';
-  if (pr.draft) return 'a draft';
+  if (pr.draft && !assist) return 'a draft';
   final String? denied = mergeNotPermittedReason(
     author: pr.author,
     labels: pr.labels,
@@ -535,6 +544,8 @@ class AutoGatePlan {
 /// - Every other head starts at normal priority only with [idleCapacity]
 ///   and only when no automatic run is going or starting: one at a time,
 ///   newest PR first.
+/// - Assistance ([previousQueue]): one start a poll while [idleCapacity],
+///   up to [maxRunning] at once. The next poll sees what that one took.
 AutoGatePlan autoGatePlan({
   required List<AutoGatePr> open,
   required List<AutoGateClaim> running,
@@ -550,6 +561,7 @@ AutoGatePlan autoGatePlan({
   final Map<int, AutoGatePr> byNumber = <int, AutoGatePr>{
     for (final AutoGatePr pr in open) pr.number: pr,
   };
+  final bool assist = previousQueue != null;
   final Map<AutoGateClaim, String> cancel = <AutoGateClaim, String>{};
   final List<AutoGateClaim> kept = <AutoGateClaim>[];
   for (final AutoGateClaim r in running) {
@@ -558,10 +570,16 @@ AutoGatePlan autoGatePlan({
       cancel[r] = 'the pull request is no longer open';
     } else if (now.sha != r.pr.sha) {
       cancel[r] = 'a new push: the head is ${now.sha.substring(0, 10)} now';
-    } else if (previousQueue != null &&
-        autoGateSkipReason(now, base: base, allowlist: allowlist) != null) {
+    } else if (assist &&
+        autoGateSkipReason(
+              now,
+              base: base,
+              allowlist: allowlist,
+              assist: true,
+            ) !=
+            null) {
       cancel[r] = 'no longer eligible for hosted assistance';
-    } else if (previousQueue != null && now.hostedDrained) {
+    } else if (assist && now.hostedDrained) {
       cancel[r] = 'all hosted units have started';
     } else {
       kept.add(r);
@@ -575,7 +593,12 @@ AutoGatePlan autoGatePlan({
   for (final AutoGatePr pr in open) {
     if (kept.any((AutoGateClaim r) => r.pr.number == pr.number)) continue;
     final String? why =
-        autoGateSkipReason(pr, base: base, allowlist: allowlist) ??
+        autoGateSkipReason(
+          pr,
+          base: base,
+          allowlist: allowlist,
+          assist: assist,
+        ) ??
         (previousQueue != null &&
                 !pr.queuedUnits.any(
                   (String unit) =>
@@ -600,10 +623,12 @@ AutoGatePlan autoGatePlan({
   final List<AutoGatePr> waiting = <AutoGatePr>[];
   for (final AutoGatePr pr in candidates) {
     final int going = kept.length + start.length;
-    final bool urgent = pr.integ && previousQueue == null;
+    final bool urgent = pr.integ && !assist;
     final bool room = urgent
         ? going < maxRunning
-        : going == 0 && idleCapacity && maxRunning > 0;
+        : idleCapacity &&
+              maxRunning > 0 &&
+              (assist ? start.isEmpty && going < maxRunning : going == 0);
     if (room) {
       start.add(
         AutoGateClaim(pr, urgent ? SchedPriority.gate : SchedPriority.normal),
@@ -662,16 +687,18 @@ class AutoGateEntry {
 
   /// Why this head is not started again, or null when it may be: a run of
   /// it came to a conclusion -- green or red, permitted or not -- or it was
-  /// started [kAutoGateMaxStarts] times without one.
-  String? get settled {
+  /// started [kAutoGateMaxStarts] times without one. [assist]: a green end
+  /// only says that nothing was queued any more.
+  String? settled({bool assist = false}) {
     final int? code = exitCode;
     if (code != null &&
         !cancelled &&
+        !(assist && code == 0) &&
         code != kAutoGateExitSetup &&
         code != kAutoGateExitBusy) {
       return 'claimed before: local_gate exited $code';
     }
-    if (starts >= kAutoGateMaxStarts) {
+    if (starts >= (assist ? kAutoAssistMaxStarts : kAutoGateMaxStarts)) {
       return 'started $starts times without a conclusion';
     }
     return null;
@@ -982,7 +1009,12 @@ class SchedAutoGate {
       _previousQueue = <String, Set<String>>{
         for (final AutoGatePr pr in open)
           if (pr.queuedUnits.isNotEmpty &&
-              autoGateSkipReason(pr, base: c.base, allowlist: allowlist) ==
+              autoGateSkipReason(
+                    pr,
+                    base: c.base,
+                    allowlist: allowlist,
+                    assist: true,
+                  ) ==
                   null)
             pr.sha: pr.queuedUnits,
       };
@@ -1030,7 +1062,7 @@ class SchedAutoGate {
     if (gateRunLockHeld(gateLocksDir(common), sha)) {
       return 'a local gate run of this head is going';
     }
-    return _ledger?.read(sha)?.settled;
+    return _ledger?.read(sha)?.settled(assist: _config.assistOnly);
   }
 
   Future<void> _start(AutoGateConfig c, AutoGateClaim claim) async {

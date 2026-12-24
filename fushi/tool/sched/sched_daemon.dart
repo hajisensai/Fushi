@@ -1024,11 +1024,23 @@ class SchedDaemon {
   bool _idleCapacity() {
     if (_retiring || _stopped) return false;
     if (_cloudAssist) {
-      // Their time, not this machine's, however busy it is.
-      return !_jobs.values.any(
-        (_Job j) =>
-            !j.ended && !j.doneSent && j.pending.isNotEmpty && j.cloudOk,
-      );
+      // Their time, not this machine's, however busy it is: only work that
+      // one of them could take keeps them. What waits for this machine alone
+      // (a build, a suite only Windows runs) does not.
+      final List<SchedJob> waiting = <SchedJob>[
+        for (final _Job j in _jobs.values)
+          if (!j.ended &&
+              !j.doneSent &&
+              j.pending.isNotEmpty &&
+              j.cloudOk &&
+              j.remoteAllowed)
+            _jobView(j),
+      ];
+      return waiting.isEmpty ||
+          !_nodes(_nowUs).any(
+            (SchedNode n) =>
+                n.cloud && schedWaitingFor(n, waiting) > Duration.zero,
+          );
     }
     if (_jobs.values.any(
       (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
