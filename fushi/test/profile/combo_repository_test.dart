@@ -5,6 +5,8 @@ import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiDeck, AnkiNoteType, AnkiSettings;
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/fake_anki_repository.dart';
@@ -65,6 +67,91 @@ void main() {
   });
 
   tearDown(() => db.close());
+
+  group('牌组 id 换代（BUG-6451）', () {
+    const String anki0 = ProfileKeys.categoryAnki;
+    AnkiSettings settings(int deckId, int typeId, List<AnkiDeck> decks) =>
+        AnkiSettings(
+          selectedDeckId: deckId,
+          selectedDeckName: 'Japanese',
+          selectedNoteTypeId: typeId,
+          selectedNoteTypeName: 'Lapis',
+          availableDecks: decks,
+          availableNoteTypes: <AnkiNoteType>[
+            AnkiNoteType(
+              id: typeId,
+              name: 'Lapis',
+              fields: const <String>['Expression'],
+            ),
+          ],
+          fieldMappings: const <String, String>{'Expression': '{expression}'},
+        );
+    final AnkiSettings byIndex = settings(1, 0, const <AnkiDeck>[
+      AnkiDeck(id: 0, name: 'Default'),
+      AnkiDeck(id: 1, name: 'Japanese'),
+    ]);
+    final AnkiSettings byRealId = settings(
+      1700000000001,
+      1700000000002,
+      const <AnkiDeck>[
+        AnkiDeck(id: 1, name: 'Default'),
+        AnkiDeck(id: 1700000000001, name: 'Japanese'),
+      ],
+    );
+
+    /// 默认组合的行里是旧下标；组合 B 只拆了主题，正激活；在 B 里刷新后活设置换成真实 id。
+    Future<int> refreshedInCombo() async {
+      await anki.saveSettings(byIndex);
+      await repo.snapshotCurrentSettings(defaultId);
+      await repo.normalizeCombos();
+      final int combo = await repo.createProfile('B');
+      await repo.combos.saveDocument(
+        combo,
+        ComboDocument(<String, Map<SettingKey, String>>{
+          FushiComboNode.appearanceTheme: <SettingKey, String>{
+            pref(theme): PrefCodec.encode('glass'),
+          },
+        }),
+      );
+      await repo.setActiveProfileId(combo);
+      await anki.saveSettings(byRealId);
+      expect(
+        (await rowsOf(defaultId))[const SettingKey(anki0, 'selectedDeckId')],
+        '1',
+        reason: '前提：默认组合的库里还是旧下标',
+      );
+      return combo;
+    }
+
+    test('在非默认组合里刷新清单：没动过的牌组 / 笔记类型仍继承默认', () async {
+      final int combo = await refreshedInCombo();
+      expect(
+        (await repo.loadComboEditor(combo))!.document.splits.keys,
+        isNot(contains(FushiComboNode.miningDeck)),
+      );
+      await repo.snapshotCurrentSettings(combo);
+      final Set<String> split = decodeComboRows(
+        repo.combos.tree,
+        await rowsOf(combo),
+      ).document.splits.keys.toSet();
+      expect(split, isNot(contains(FushiComboNode.miningDeck)));
+      expect(split, isNot(contains(FushiComboNode.miningNoteType)));
+    });
+
+    test('真的换了牌组照样拆出来', () async {
+      final int combo = await refreshedInCombo();
+      await anki.saveSettings(
+        byRealId.copyWith(selectedDeckId: 1, selectedDeckName: 'Default'),
+      );
+      await repo.snapshotCurrentSettings(combo);
+      final ComboDocument doc = decodeComboRows(
+        repo.combos.tree,
+        await rowsOf(combo),
+      ).document;
+      expect(doc.splits.keys, contains(FushiComboNode.miningDeck));
+      expect(doc.splits.keys, isNot(contains(FushiComboNode.miningNoteType)));
+    });
+  });
 
   group('存量整份快照：读时 diff', () {
     test('单层生效值与整包取快照逐键一致（作品级键全覆盖）', () async {

@@ -240,6 +240,57 @@ void main() {
     expect(decode(await store.read()).selectedDeckName, 'JP2');
   });
 
+  test('Anki：作品会话里刷新牌组清单，id 换代不算「改了」（BUG-6451）', () async {
+    final _MemoryAnkiStore live = _MemoryAnkiStore(
+      const AnkiSettings(
+        selectedDeckId: 1,
+        selectedDeckName: 'Global',
+        availableDecks: <AnkiDeck>[
+          AnkiDeck(id: 0, name: 'Default'),
+          AnkiDeck(id: 1, name: 'Global'),
+          AnkiDeck(id: 2, name: 'JP'),
+        ],
+      ),
+    );
+    final WorkScopedAnkiSettingsStore store = WorkScopedAnkiSettingsStore(
+      live: () => live,
+    );
+    AnkiSettings decode(String? raw) =>
+        AnkiSettings.fromJson(jsonDecode(raw!) as Map<String, dynamic>);
+    await openManga();
+    final AnkiSettings before = decode(await store.read());
+    expect(before.selectedDeckId, 2);
+    final Map<int, String?> stored = <int, String?>{
+      for (final int id in <int>[langId, mediaId])
+        id: await rowValue(id, ProfileKeys.categoryAnki, 'selectedDeckId'),
+    };
+
+    await store.write(
+      jsonEncode(
+        before
+            .copyWith(
+              selectedDeckId: 1700000000002,
+              availableDecks: const <AnkiDeck>[
+                AnkiDeck(id: 1, name: 'Default'),
+                AnkiDeck(id: 1700000000001, name: 'Global'),
+                AnkiDeck(id: 1700000000002, name: 'JP'),
+              ],
+            )
+            .toJson(),
+      ),
+    );
+    for (final int id in <int>[langId, mediaId]) {
+      expect(
+        await rowValue(id, ProfileKeys.categoryAnki, 'selectedDeckId'),
+        stored[id],
+        reason: '只是同一个牌组换了 id，不写进绑定组合',
+      );
+    }
+    expect(live.settings.availableDecks.last.id, 1700000000002);
+    expect(live.settings.selectedDeckId, 1700000000001);
+    expect(decode(await store.read()).selectedDeckId, 1700000000002);
+  });
+
   test('Anki：存量快照缺的字段不算「改了」，不被顺手写进组合', () async {
     final _MemoryAnkiStore live = _MemoryAnkiStore(
       const AnkiSettings(selectedDeckName: 'Global', tags: 'g'),

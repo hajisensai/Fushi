@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fushi_anki/fushi_anki.dart';
 
+import 'package:fushi_engine/profile/combo/settings_tree.dart' show SettingKey;
 import 'package:fushi_engine/profile/profile_document.dart'
     show
         kObsoleteGalgameUpscalingModePrefKey,
@@ -80,6 +81,36 @@ class ProfileKeys {
     'overwriteScope': s.overwriteScope.name,
     'duplicateScope': s.duplicateScope.name,
   };
+
+  /// 库里存下的 Anki 快照字段 [values] 里，牌组 / 笔记类型 id 按此刻的清单（[live]）重新对过的
+  /// 一份；其余键原样。
+  ///
+  /// 清单全局一份、快照随组合存着各自那一刻的 id，而同一个牌组的 id 会换代（BUG-6451：列表
+  /// 下标 → Anki 的真实 id）。活设置载入时已按名字对回新 id，库里的还是旧的：不先对到同一份
+  /// 清单就比较，没动过的牌组会被当成「改了」，从继承里悄悄拆出去。名字一直留着，所以对不上
+  /// 清单时 id 变空不丢信息。
+  static Map<SettingKey, String> reconcileStoredAnkiIds(
+    Map<SettingKey, String> values,
+    AnkiSettings live,
+  ) {
+    if (!values.keys.any(_ankiIdKeys.contains)) return values;
+    final Map<String, String> reconciled = ankiSettingsToMap(
+      mapToAnkiSettings(<String, String>{
+        for (final MapEntry<SettingKey, String> e in values.entries)
+          if (e.key.category == categoryAnki) e.key.key: e.value,
+      }, live),
+    );
+    return <SettingKey, String>{
+      ...values,
+      for (final SettingKey k in _ankiIdKeys)
+        if (values.containsKey(k)) k: reconciled[k.key]!,
+    };
+  }
+
+  static const List<SettingKey> _ankiIdKeys = <SettingKey>[
+    SettingKey(categoryAnki, 'selectedDeckId'),
+    SettingKey(categoryAnki, 'selectedNoteTypeId'),
+  ];
 
   static AnkiSettings mapToAnkiSettings(
     Map<String, String> m,
