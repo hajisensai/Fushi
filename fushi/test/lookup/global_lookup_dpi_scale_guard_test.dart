@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final String src = File(
     'windows/runner/global_lookup_window.cpp',
@@ -29,11 +31,9 @@ void main() {
       isTrue,
       reason: 'ApplyDpiScale 必须是声明出来的成员，而不是某条路径里的内联代码',
     );
-    final int i = src.indexOf('void GlobalLookupWindow::ApplyDpiScale() {');
-    expect(i, greaterThan(0));
-    final String fn = src.substring(
-      i,
-      src.indexOf('void GlobalLookupWindow::ConfigureWebView', i),
+    final String fn = methodBody(
+      src,
+      'void GlobalLookupWindow::ApplyDpiScale() {',
     );
     for (final String call in <String>[
       'put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS)',
@@ -77,15 +77,10 @@ void main() {
   });
 
   test('③ WM_DPICHANGED 跟随新显示器，且不会弄可见预热中的隐藏窗', () {
-    final int i = src.indexOf('case WM_DPICHANGED: {');
-    expect(
-      i,
-      greaterThan(0),
-      reason: '关掉了自动 monitor-scale 探测，跟随 DPI 变化就是我们自己的责任',
-    );
-    final String block = src.substring(
-      i,
-      src.indexOf('case WM_ENTERSIZEMOVE:', i),
+    final String block = switchCaseBody(
+      src,
+      'case WM_DPICHANGED: {',
+      nextLabels: const <String>['case WM_ENTERSIZEMOVE:'],
     );
     expect(
       block.contains('reinterpret_cast<const RECT*>(lparam)'),

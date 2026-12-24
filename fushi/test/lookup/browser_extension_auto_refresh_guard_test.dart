@@ -4,6 +4,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/source_guard.dart';
 
 /// BUG-726 生产接线守卫（源码扫描）：浏览器扩展「app 升级 → 磁盘副本刷新 → 扩展自
 /// reload」链路的三段接线缺一不可。历史事故：BUG-621/688 把扩展弹窗 parity/主题修好
@@ -136,22 +137,18 @@ void main() {
         // `await r.text()` + JSON.parse（为量 responseBodyMs / outerJsonParseMs），
         // 契约本身没变，故改用「分支内的相对顺序」判据。
         const String lookupBranchHead = "} else if (msg.type === 'lookup') {";
-        final int lookupBranch = src.indexOf(lookupBranchHead);
-        expect(
+        final int lookupBranch = anchorIndex(
+          src,
+          lookupBranchHead,
+          lexicon: SourceLexicon.js,
+        );
+        final String lookupBody = balancedBlockFrom(
+          src,
           lookupBranch,
-          greaterThanOrEqualTo(0),
-          reason: 'background.js 缺 lookup 消息分支',
+          lexicon: SourceLexicon.js,
+          openSearchFrom: lookupBranch + 1,
+          what: 'background.js lookup 消息分支',
         );
-        final int nextBranch = src.indexOf(
-          '} else if (msg.type === ',
-          lookupBranch + 1,
-        );
-        expect(
-          nextBranch,
-          greaterThan(lookupBranch),
-          reason: 'lookup 分支边界无法定位（后面必须还有别的 msg.type 分支）',
-        );
-        final String lookupBody = src.substring(lookupBranch, nextBranch);
         final int bodyRead = lookupBody.indexOf(
           RegExp(r'await r\.(text|json)\('),
         );
@@ -201,19 +198,27 @@ void main() {
           reason: 'background.js 必须消费 self-update 状态机的决策',
         );
         expect(src, contains('fushiReloadedForBuild'));
-        final int fn = src.indexOf('async function maybeSelfReload');
-        expect(fn, greaterThanOrEqualTo(0));
-        final int reload = src.indexOf('chrome.runtime.reload()', fn);
+        final String body = methodBody(
+          src,
+          'async function maybeSelfReload',
+          lexicon: SourceLexicon.js,
+        );
+        final int reload = body.indexOf('chrome.runtime.reload()');
         expect(
           reload,
-          greaterThan(fn),
+          greaterThanOrEqualTo(0),
           reason: 'maybeSelfReload 内必须真正调用 chrome.runtime.reload()',
         );
-        final String body = src.substring(fn, reload);
+        final int guard = body.indexOf('isOffscreenRecording()');
         expect(
-          body,
-          contains('isOffscreenRecording()'),
+          guard,
+          greaterThanOrEqualTo(0),
           reason: 'Netflix 逐句回放录制中禁止 reload（会杀掉 offscreen 录制）',
+        );
+        expect(
+          guard,
+          lessThan(reload),
+          reason: 'isOffscreenRecording() 检查必须在 chrome.runtime.reload() 之前',
         );
       },
     );

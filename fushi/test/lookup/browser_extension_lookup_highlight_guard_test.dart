@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1150 守卫：浏览器扩展查词「弹窗钉在被查词旁 + 高亮词」（yomitan 式）源码扫描。
 /// 不依赖真机/真浏览器，守住实现不被回退到「贴鼠标坐标、无高亮」。两份扩展镜像
 /// （随 app 打包的 assets/ 与真源 tools/）都守，且必须逐字节一致。
@@ -18,16 +20,12 @@ void main() {
   final File assetsContent = File('assets/browser_extension/content.js');
   final File toolsContent = File('../tools/browser-extension/content.js');
 
-  /// 截出顶层函数 `function <name>() {` 的完整函数体（到列 0 的 `}` 为止）。
+  /// 截出顶层函数 `function <name>() {` 的完整函数体（花括号配平）。
   /// 不用「起点 + 固定字符数」窗口：函数里多几行注释/新语句就会把要断言的调用
   /// 挤出窗口，制造与不变式无关的假红——PR #804 往 fushiRemoveContainer 头部插了
   /// generation 推进与埋点复位，正是这样把 clearSelection() 挤出了旧的 800 字窗口。
-  String topLevelFunctionBody(String src, String header) {
-    final int start = src.indexOf(header);
-    if (start < 0) return '';
-    final int end = src.indexOf('\n}\n', start);
-    return end < 0 ? src.substring(start) : src.substring(start, end);
-  }
+  String topLevelFunctionBody(String src, String header) =>
+      methodBody(src, header, lexicon: SourceLexicon.js);
 
   group('TODO-1150 扩展查词贴词定位+高亮守卫', () {
     for (final File content in <File>[assetsContent, toolsContent]) {
@@ -290,21 +288,16 @@ void main() {
           // keydown（指针静止按 Shift）共用 fushiShiftHoverAt：mousemove 把「纯悬停」
           // (e.buttons === 0) 作为 clearNativeSelection 实参传进去，由共同入口清；keydown
           // 传 false（单按 Shift 不扩选，清了反而毁掉用户要 Shift+点击扩的选区）。
-          final int mmIdx = src.indexOf(
+          final int mmIdx = anchorIndex(
+            src,
             "document.addEventListener('mousemove'",
+            lexicon: SourceLexicon.js,
           );
-          expect(
+          final String mmBody = balancedBlockFrom(
+            src,
             mmIdx,
-            greaterThanOrEqualTo(0),
-            reason: '${content.path} 缺 mousemove 监听器',
-          );
-          // 截到监听器自身的收尾 `\n});\n`，不用固定字符窗口：扫描延迟（反馈 L4Vhk0hOjM）
-          // 在监听器里加了一段计时分支，就把末尾这次调用挤出了旧的 900 字窗口（同
-          // topLevelFunctionBody 注释里 PR #804 的假红）。
-          final int mmEnd = src.indexOf('\n});\n', mmIdx);
-          final String mmBody = src.substring(
-            mmIdx,
-            mmEnd < 0 ? src.length : mmEnd,
+            lexicon: SourceLexicon.js,
+            what: '${content.path} mousemove 监听器',
           );
           expect(
             RegExp(

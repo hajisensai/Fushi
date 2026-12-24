@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2674 / BUG-2675: a glyph click waits ~200 ms for the injected shield to
 /// acknowledge its down. A sync inside that window used to treat the pending
 /// acknowledgement as a lost handshake, hide the surface and cancel the
@@ -11,15 +13,7 @@ void main() {
     'windows/runner/attached_text_surface_window.cpp',
   ).readAsStringSync();
 
-  String functionBody(String signature) {
-    final int start = surface.indexOf(signature);
-    expect(start, isNonNegative, reason: signature);
-    final int next = surface.indexOf(
-      '\nvoid AttachedTextSurfaceWindow::',
-      start + 1,
-    );
-    return surface.substring(start, next < 0 ? surface.length : next);
-  }
+  String functionBody(String signature) => methodBody(surface, signature);
 
   test('an in-flight own glyph click is not hidden by the handshake gate', () {
     final String sync = functionBody(
@@ -37,7 +31,12 @@ void main() {
       isTrue,
       reason: 'the own-transaction check must run before the gate hides',
     );
-    final String keep = sync.substring(ensure, gateHide);
+    final String keep = sync
+        .split(
+          'const ShieldHandshakeState handshake = EnsureShieldHandshake();',
+        )[1]
+        .split('HideSurface();')
+        .first;
     expect(keep, contains('return;'));
     expect(keep, contains('!layout_dirty_'));
     // The shield acknowledgement alone is not proof the click is still live:
