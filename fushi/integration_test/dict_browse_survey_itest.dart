@@ -354,6 +354,13 @@ JSON.stringify((function () {
             });
             await shot('$id-4-appendix');
           }
+          // 指定的页（`key:原始键`）：逐张截图。
+          for (final (int n, String part) in parts.skip(2).indexed) {
+            if (!part.startsWith('key:')) continue;
+            await c.openHeadword(dict, part.substring(4));
+            record(id, 'page', await probe());
+            await shot('$id-7-page$n');
+          }
 
           // 焦点也到得了底部条与分类（键盘用户）。
           c.setPanel(DictBrowsePanel.search);
@@ -470,7 +477,7 @@ JSON.stringify((function () {
           await captureFlutterFrame(tester, '$id-6-narrow-list', settle: false);
           await windowManager.setSize(original);
           await settle(20);
-          if (parts.length > 2 && parts[2] == 'keep') continue;
+          if (parts.skip(2).contains('keep')) continue;
           await appModel.dictionaryMaintenance.deleteDictionary(added.first);
           await settle(20);
         }
