@@ -641,11 +641,15 @@ class FushiMastheadTitleFit {
     required this.scale,
     required this.lines,
     required this.lineWidth,
+    this.ellipsized = false,
   });
 
   final double scale;
   final int lines;
   final double lineWidth;
+
+  /// 缩到下限仍放不下、末尾省略了（页名盒据此挂全名提示）。
+  final bool ellipsized;
 }
 
 /// 页名 [text]（满字号 [style]）在 [maxWidth] 里的排法，依次取第一个放得下的：
@@ -697,6 +701,7 @@ FushiMastheadTitleFit fushiMastheadTitleFit({
       scale: singleLineMinScale,
       lines: 1,
       lineWidth: maxWidth / singleLineMinScale,
+      ellipsized: true,
     );
   }
   // 两行：按满字号排进 maxWidth / s 宽（等价于 s 倍字号排进 maxWidth）。
@@ -728,8 +733,14 @@ FushiMastheadTitleFit fushiMastheadTitleFit({
   }
   final TextPainter wrapped = layout(maxWidth / s, 2);
   final double lineWidth = math.min(maxWidth / s, wrapped.width + 1);
+  final bool ellipsized = wrapped.didExceedMaxLines;
   wrapped.dispose();
-  return FushiMastheadTitleFit(scale: s, lines: 2, lineWidth: lineWidth);
+  return FushiMastheadTitleFit(
+    scale: s,
+    lines: 2,
+    lineWidth: lineWidth,
+    ellipsized: ellipsized,
+  );
 }
 
 /// 一行大字的竖向度量（都从行盒底边量起）：[baseline] 字母基线、[inkCenter]

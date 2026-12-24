@@ -491,8 +491,11 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/glass/fushi_glass_overlays.dart': 1,
   'lib/src/utils/components/page_backdrop_layer.dart': 1,
   'lib/src/utils/components/prebaked_blur_image.dart': 1,
-  'lib/src/utils/components/shelf_card_widgets.dart': 1,
-  'lib/src/utils/components/shelf_cover_material.dart': 2,
+  // 第三处是卡片副行尾部的标签（ShelfMetaTags 按可用宽决定平铺几枚），恒在
+  // ShelfCardMeta 自己那层 LayoutBuilder 之内。
+  'lib/src/utils/components/shelf_cover_material.dart': 3,
+  // 从 shelf_card_widgets.dart 原样搬出（卡片标题 / 页头页名的全名提示）。
+  'lib/src/utils/components/title_overflow_tooltip.dart': 1,
   'lib/src/utils/components/stat_contribution_heatmap.dart': 1,
   // 装盒字号：按父级给的盒子（宽高都有界）取字号，只用在封面块 / 发现块的
   // 固定标题盒里；对话框正文没有可装的盒子。
