@@ -398,63 +398,23 @@ extension _AppleSrsHome on _SrsDeckListPageState {
 }
 
 /// Apple 复习首页的内容区（数据与回调同 M3E [_SrsHomeView]）。
-class _AppleSrsHomeView extends StatelessWidget {
+class _AppleSrsHomeView extends _SrsHomeViewBase {
   const _AppleSrsHomeView({
-    required this.data,
-    required this.paired,
-    required this.wide,
-    required this.focus,
-    required this.selectedId,
-    required this.stats,
-    required this.deleting,
-    required this.banners,
-    required this.onFocus,
-    required this.onSelect,
-    required this.onReview,
-    required this.onAction,
-    required this.onSetCollapsed,
-    required this.onPlace,
+    required super.data,
+    required super.paired,
+    required super.wide,
+    required super.focus,
+    required super.selectedId,
+    required super.stats,
+    required super.deleting,
+    required super.banners,
+    required super.onFocus,
+    required super.onSelect,
+    required super.onReview,
+    required super.onAction,
+    required super.onSetCollapsed,
+    required super.onPlace,
   });
-
-  final SrsDeckListData data;
-  final _SrsPairedHosts? paired;
-  final bool wide;
-  final SrsDeckSummary? focus;
-  final String? selectedId;
-  final SrsHomeStats? stats;
-  final Map<String, ValueListenable<double?>> deleting;
-  final List<Widget> banners;
-  final ValueChanged<String?> onFocus;
-  final ValueChanged<String> onSelect;
-  final void Function(SrsDeckSummary deck) onReview;
-  final void Function(SrsDeckSummary deck, _DeckAction action) onAction;
-  final Future<int?> Function(SrsDeckSummary deck, bool collapsed)
-  onSetCollapsed;
-  final _DeckPlace onPlace;
-
-  Widget _tree({
-    required String? rootId,
-    required List<Widget> header,
-    required List<Widget> footer,
-    required EdgeInsets padding,
-    required void Function(SrsDeckSummary deck) onOpen,
-    String? selectedId,
-  }) => _DeckList(
-    key: ValueKey<String>('srs-tree-${rootId ?? '<root>'}'),
-    data: data,
-    rootId: rootId,
-    selectedId: selectedId,
-    stats: stats,
-    deleting: deleting,
-    header: header,
-    footer: footer,
-    padding: padding,
-    onOpen: onOpen,
-    onReview: onReview,
-    onAction: onAction,
-    onSetCollapsed: onSetCollapsed,
-    onPlace: onPlace,
-  );
 
   Widget _deckCard(SrsDeckSummary deck) => _srsDeckDetailBlock(
     data: data,
