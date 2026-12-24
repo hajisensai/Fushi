@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcImageFormat, FfcInterpolation, FushiComputeImage;
 import 'package:fushi_core/fushi_core.dart'
     show NativeLibraryUnavailableError, runIsolateWithRoots;
 import 'package:fushi_engine/media/image_kernels.dart';
-import 'package:image/image.dart' as img;
 
 /// TODO-646 近无损压缩：制卡截图降采样。
 ///
@@ -19,8 +19,7 @@ import 'package:image/image.dart' as img;
 ///   避免对小图反复有损转码）。
 /// - **解码失败保守回退**：字节非图片 / 解码返回 null 时原样返回入参，绝不让
 ///   降采样把一张有效截图变成空字节而破坏制卡。
-/// - 纯 Dart（`package:image`，无 dart:ui），可在隔离/单测中直接调用，与
-///   `epub_edge_matcher.dart` 同范式。
+/// - 图像编解码/缩放全部走 Rust `fushi_compute`（无 dart:ui），可在隔离/单测中直接调用。
 
 /// 降采样后重编码用的目标格式。
 ///
@@ -107,16 +106,26 @@ Uint8List downsampleCardScreenshot(
     if (target == null) {
       return encodeImageAsPng(bytes) ?? bytes;
     }
-    // PNG 缩放暂留 Dart encodePng（Rust 现有 ffc_image_to_png 只收已编码图，未有
-    // raw-RGBA → PNG 编码导出）。
-    final img.Image? decoded = decodeImageNative(bytes);
+    final FushiComputeImage ops = FushiComputeImage.instance;
+    final FfcDecodedImage? decoded = ops.decode(bytes);
     if (decoded == null) return bytes;
-    final img.Image out = resizeImageExact(
-      decoded,
-      width: target.width,
-      height: target.height,
+    final Uint8List out = ops.resize(
+      decoded.pixels,
+      stride: decoded.width * decoded.channels,
+      channels: decoded.channels,
+      cropWidth: decoded.width,
+      cropHeight: decoded.height,
+      dstWidth: target.width,
+      dstHeight: target.height,
+      interpolation: FfcInterpolation.nearest,
     );
-    return img.encodePng(out);
+    return ops.rawToPng(
+          out,
+          width: target.width,
+          height: target.height,
+          channels: decoded.channels,
+        ) ??
+        bytes;
   } on NativeLibraryUnavailableError {
     rethrow;
   } catch (_) {
@@ -189,12 +198,11 @@ Future<Uint8List> transcodeCardScreenshotAsync(
 
 /// [downsampleCardScreenshot] 的后台 isolate 变体（BUG-933）。
 ///
-/// 根因：制卡封面（libmpv 原始解码帧，可能 1080p/4K）的 `img.decodeImage` +
-/// `copyResize`(lanczos) + `encodeJpg` 是纯 Dart CPU 重活，几十到几百 ms；旧代码在
-/// **UI isolate** 同步 `await` 这条链（`immersion_mining_engine` / reader 选区插图），
-/// 制卡截图那一下明显卡顿/未响应。这里整体卸到后台 isolate（[Isolate.run]，与
-/// `encodeClipTextFrameAsJpgAsync` 同范式）：传 [Uint8List] 进、[Uint8List] 出，
-/// `package:image` 对象只在后台 isolate 内生灭，UI 线程不再被解码/编码阻塞。
+/// 根因：制卡封面（libmpv 原始解码帧，可能 1080p/4K）的解码 + 缩放 + 重编码是
+/// CPU 重活，几十到几百 ms；旧代码在 **UI isolate** 同步 `await` 这条链
+/// （`immersion_mining_engine` / reader 选区插图），制卡截图那一下明显卡顿/未响应。
+/// 这里整体卸到后台 isolate（[Isolate.run]，与 `encodeClipTextFrameAsJpgAsync` 同范式）：
+/// 传 [Uint8List] 进、[Uint8List] 出，UI 线程不再被解码/编码阻塞。
 ///
 /// 语义与同步版一致：小图/无法解码时原样返回入参字节（跨 isolate 拷贝后内容相等，
 /// 不再是 `identical`，但绝不返回空/破坏媒体）。
