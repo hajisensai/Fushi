@@ -1,6 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier, immutable;
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show
+        GpuAccelerationStatus,
+        GpuAwareOnnxSessionFactory,
+        GpuDetection,
+        GpuFallbackReason,
+        classifyWindowsCpuFallback,
+        detectGpu,
+        gpuAccelerationStatus,
+        isGpuRuntimeSupported;
+import 'package:fushi/src/asr_host/gpu_runtime_pack.dart' show GpuRuntimeKind;
 import 'package:fushi/src/media/manga/manga_panel_detector.dart';
 import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi_compute/fushi_compute.dart';
@@ -238,16 +250,248 @@ Stream<int> _downloadMangaPanelModelOnce({
   }
 }
 
+/// 分镜检测模型的后端状态（供设置页与诊断直接展示实际执行后端与退回 CPU 原因）。
+@immutable
+class MangaPanelBackendStatus {
+  const MangaPanelBackendStatus({
+    required this.effective,
+    this.fallbackReason,
+    this.detail,
+    this.missingRuntime,
+  });
+
+  final OcrExecutionProvider effective;
+  final GpuFallbackReason? fallbackReason;
+  final String? detail;
+  final GpuRuntimeKind? missingRuntime;
+}
+
+/// 最近一次探测或建会话得出的分镜模型后端状态。
+final ValueNotifier<MangaPanelBackendStatus?> mangaPanelBackendStatus =
+    ValueNotifier<MangaPanelBackendStatus?>(null);
+
+/// 本机是否已下好分镜检测模型（老用户后台补 GPU 运行时的判据之一）。
+Future<bool> hasDownloadedMangaPanelModel() async {
+  final File file = await mangaPanelModelFile();
+  return kMangaPanelModelManifest.bytes != null &&
+      file.existsSync() &&
+      file.lengthSync() == kMangaPanelModelManifest.bytes;
+}
+
+/// 纯函数：为 fp32 YOLO26n 分镜检测器挑选 ONNX EP（实测见 #5547）：
+/// - Windows CUDA：load 233 ms / infer 9 ms，与 CPU 误差 0.00，优先启用；
+/// - Windows DirectML 独显（≥ 512 MiB 专用显存）：load 2.1 s / infer 8 ms，整卷翻页复用会话受益；
+/// - Windows DirectML 低显存核显（例如 Intel UHD 128 MiB）：实测 load 33 s / infer 36 ms
+///   （CPU 105 ms / 22 ms），有意留 CPU 并标明原因；
+/// - Linux 若运行时内建 CUDA 则启用 CUDA，其余平台（macOS / iOS / Android）待真机验证留 CPU。
+({List<OcrExecutionProvider> providers, GpuFallbackReason? cpuReason})
+selectMangaPanelProviders({
+  required bool isWindows,
+  required bool isLinux,
+  required Set<OcrExecutionProvider> available,
+  bool directMlIsLowVramIgpu = false,
+}) {
+  if (isWindows) {
+    if (available.contains(OcrExecutionProvider.cuda)) {
+      return (
+        providers: const <OcrExecutionProvider>[
+          OcrExecutionProvider.cuda,
+          OcrExecutionProvider.cpu,
+        ],
+        cpuReason: null,
+      );
+    }
+    if (available.contains(OcrExecutionProvider.directml)) {
+      if (directMlIsLowVramIgpu) {
+        return (
+          providers: const <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+          cpuReason: GpuFallbackReason.lowVramIntegratedGpu,
+        );
+      }
+      return (
+        providers: const <OcrExecutionProvider>[
+          OcrExecutionProvider.directml,
+          OcrExecutionProvider.cpu,
+        ],
+        cpuReason: null,
+      );
+    }
+    return (
+      providers: const <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+      cpuReason: null,
+    );
+  }
+  if (isLinux && available.contains(OcrExecutionProvider.cuda)) {
+    return (
+      providers: const <OcrExecutionProvider>[
+        OcrExecutionProvider.cuda,
+        OcrExecutionProvider.cpu,
+      ],
+      cpuReason: null,
+    );
+  }
+  return (
+    providers: const <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+    cpuReason: GpuFallbackReason.platformCpuOnly,
+  );
+}
+
+Future<
+  ({
+    List<OcrExecutionProvider> providers,
+    GpuFallbackReason? cpuReason,
+    String? detail,
+    GpuRuntimeKind? missingRuntime,
+  })
+>
+_resolvePanelProviders(OcrSessionFactory factory) async {
+  Set<OcrExecutionProvider> available = const <OcrExecutionProvider>{};
+  String? probeError;
+  if (Platform.isWindows || Platform.isLinux) {
+    try {
+      available = await factory.availableAcceleratedProviders();
+    } on Object catch (error) {
+      probeError = '$error';
+    }
+  }
+  bool lowVramIgpu = false;
+  GpuDetection? detection;
+  if (Platform.isWindows &&
+      available.contains(OcrExecutionProvider.directml) &&
+      !available.contains(OcrExecutionProvider.cuda)) {
+    try {
+      detection = await detectGpu();
+      lowVramIgpu = detection.isLowVramIntegratedDirectMlAdapter;
+    } on Object {
+      // 探测不到显卡信息时保守不判核显，由 DirectML 正常建会话并兜底 CPU。
+    }
+  }
+  final ({List<OcrExecutionProvider> providers, GpuFallbackReason? cpuReason})
+  picked = selectMangaPanelProviders(
+    isWindows: Platform.isWindows,
+    isLinux: Platform.isLinux,
+    available: available,
+    directMlIsLowVramIgpu: lowVramIgpu,
+  );
+  if (picked.providers.first != OcrExecutionProvider.cpu) {
+    return (
+      providers: picked.providers,
+      cpuReason: null,
+      detail: null,
+      missingRuntime: null,
+    );
+  }
+  if (picked.cpuReason == GpuFallbackReason.lowVramIntegratedGpu) {
+    return (
+      providers: picked.providers,
+      cpuReason: GpuFallbackReason.lowVramIntegratedGpu,
+      detail: detection?.adapterName,
+      missingRuntime: null,
+    );
+  }
+  if (probeError != null) {
+    return (
+      providers: picked.providers,
+      cpuReason: GpuFallbackReason.runtimeError,
+      detail: probeError,
+      missingRuntime: null,
+    );
+  }
+  if (Platform.isWindows) {
+    final GpuAccelerationStatus gpuStatus = await gpuAccelerationStatus();
+    final (
+      :GpuFallbackReason reason,
+      :String? detail,
+      :GpuRuntimeKind? missingRuntime,
+    ) = classifyWindowsCpuFallback(
+      gpuStatus,
+    );
+    return (
+      providers: picked.providers,
+      cpuReason: reason,
+      detail: detail,
+      missingRuntime: missingRuntime,
+    );
+  }
+  return (
+    providers: picked.providers,
+    cpuReason: picked.cpuReason ?? GpuFallbackReason.platformCpuOnly,
+    detail: null,
+    missingRuntime: null,
+  );
+}
+
+/// 探测分镜检测模型在本机将使用的后端（设置页在未打开漫画时也能展示实际后端与退回原因）。
+Future<MangaPanelBackendStatus> probeMangaPanelBackendStatus() async {
+  final OcrSessionFactory Function()? builder = ocrSessionFactoryBuilder;
+  if (builder == null) {
+    const MangaPanelBackendStatus status = MangaPanelBackendStatus(
+      effective: OcrExecutionProvider.cpu,
+      fallbackReason: GpuFallbackReason.platformCpuOnly,
+    );
+    mangaPanelBackendStatus.value = status;
+    return status;
+  }
+  final OcrSessionFactory raw = builder();
+  final OcrSessionFactory factory = isGpuRuntimeSupported
+      ? GpuAwareOnnxSessionFactory(raw)
+      : raw;
+  final (
+    :List<OcrExecutionProvider> providers,
+    :GpuFallbackReason? cpuReason,
+    :String? detail,
+    :GpuRuntimeKind? missingRuntime,
+  ) = await _resolvePanelProviders(
+    factory,
+  );
+  final MangaPanelBackendStatus status = MangaPanelBackendStatus(
+    effective: providers.first,
+    fallbackReason: providers.first == OcrExecutionProvider.cpu
+        ? cpuReason
+        : null,
+    detail: detail,
+    missingRuntime: missingRuntime,
+  );
+  mangaPanelBackendStatus.value = status;
+  return status;
+}
+
 Future<PanelDetector?> createMangaPanelDetector() async {
   final MangaPanelModelStatus status = await mangaPanelModelStatus();
   if (!status.available) return null;
   final OcrSessionFactory Function()? builder = ocrSessionFactoryBuilder;
   if (builder == null) return null;
-  final OcrSessionFactory factory = builder();
+  final OcrSessionFactory raw = builder();
+  final OcrSessionFactory factory = isGpuRuntimeSupported
+      ? GpuAwareOnnxSessionFactory(raw)
+      : raw;
+  final (
+    :List<OcrExecutionProvider> providers,
+    :GpuFallbackReason? cpuReason,
+    :String? detail,
+    :GpuRuntimeKind? missingRuntime,
+  ) = await _resolvePanelProviders(
+    factory,
+  );
   final File model = await mangaPanelModelFile();
+  OcrProviderResolution? resolved;
   final OcrSession session = await factory.createSession(
     model.path,
-    providers: <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+    providers: providers,
+    onProviderResolved: (OcrProviderResolution r) => resolved = r,
+  );
+  final OcrExecutionProvider effective = resolved?.effective ?? providers.first;
+  mangaPanelBackendStatus.value = MangaPanelBackendStatus(
+    effective: effective,
+    fallbackReason: effective == OcrExecutionProvider.cpu
+        ? (resolved?.fallbackReason != null
+              ? GpuFallbackReason.runtimeError
+              : cpuReason)
+        : null,
+    detail: resolved?.fallbackReason ?? detail,
+    missingRuntime: effective == OcrExecutionProvider.cpu
+        ? missingRuntime
+        : null,
   );
   return OnnxPanelDetector(
     session,

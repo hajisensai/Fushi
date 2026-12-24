@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show GpuFallbackReason;
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
 import 'package:fushi_asr_core/asr_core.dart'
@@ -245,6 +247,54 @@ void main() {
           .timeout(const Duration(seconds: 5));
       expect(downloads, 1);
       expect(notices, 2);
+    },
+  );
+
+  test(
+    'backendFallback updates active/service status to CPU and emits cpuFallback notice for current generation only',
+    () {
+      final List<MangaUpscaleNotice> notices = <MangaUpscaleNotice>[];
+      final MangaUpscaleService service = MangaUpscaleService.forTesting(
+        download: (Directory _, List<MangaUpscaleModelFile> _) =>
+            const Stream<ModelDownloadEvent>.empty(),
+      );
+      const MangaUpscaleActivation initial = MangaUpscaleActivation(
+        tier: FfcUpscaleTier.light,
+        backend: FfcUpscaleBackend.cuda,
+        downgraded: false,
+        generation: 9,
+      );
+      service.status.value = initial;
+      final MangaUpscaleController controller = MangaUpscaleController(
+        requested: FfcUpscaleTier.light,
+        onReady: (int _) {},
+        onNotice: notices.add,
+        service: service,
+      );
+      controller.debugActivate(initial);
+
+      // 旧代际的退回事件必须被忽略。
+      controller.handleEvent(
+        const FfcUpscaleEvent(FfcUpscaleEventKind.backendFallback, 8),
+      );
+      expect(controller.active!.backend, FfcUpscaleBackend.cuda);
+      expect(service.status.value!.backend, FfcUpscaleBackend.cuda);
+      expect(notices, isEmpty);
+
+      // 本代际退回事件：active 与 service.status 同步转为 CPU，并通知用户。
+      controller.handleEvent(
+        const FfcUpscaleEvent(FfcUpscaleEventKind.backendFallback, 9),
+      );
+      expect(controller.tier, FfcUpscaleTier.light);
+      expect(controller.active!.backend, FfcUpscaleBackend.cpu);
+      expect(controller.active!.fallbackReason, GpuFallbackReason.runtimeError);
+      expect(service.status.value!.backend, FfcUpscaleBackend.cpu);
+      expect(
+        service.status.value!.fallbackReason,
+        GpuFallbackReason.runtimeError,
+      );
+      expect(notices, <MangaUpscaleNotice>[MangaUpscaleNotice.cpuFallback]);
+      controller.dispose();
     },
   );
 }

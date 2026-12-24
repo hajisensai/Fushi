@@ -13,13 +13,14 @@ use ort::value::TensorRef;
 
 use super::tile::SrNet;
 
-/// 推理后端（与 Dart 侧 `UpscaleBackend` 一一对应）。
+/// 推理后端（与 Dart 侧 `FfcUpscaleBackend` 一一对应）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Backend {
     Cpu = 0,
     DirectMl = 1,
     CoreMl = 2,
     Xnnpack = 3,
+    Cuda = 4,
 }
 
 impl Backend {
@@ -29,10 +30,15 @@ impl Backend {
             1 => Some(Self::DirectMl),
             2 => Some(Self::CoreMl),
             3 => Some(Self::Xnnpack),
+            4 => Some(Self::Cuda),
             _ => None,
         }
     }
 }
+
+/// ORT 官方 CUDA 插件 EP 的注册名（`RegisterExecutionProviderLibrary` / `GetEpDevices`）。
+#[cfg(any(windows, target_os = "linux"))]
+const CUDA_PLUGIN_EP_NAME: &str = "CUDAExecutionProvider";
 
 struct Loaded {
     _lib: libloading::Library,
@@ -152,6 +158,17 @@ pub(crate) fn backend_available(backend: Backend) -> bool {
         Backend::Cpu => true,
         #[cfg(windows)]
         Backend::DirectMl => ep::DirectML::is_available().unwrap_or(false),
+        #[cfg(any(windows, target_os = "linux"))]
+        Backend::Cuda => {
+            // 两条路都认：一是运行时注册进进程共享 OrtEnv 的官方 CUDA 插件 EP
+            // （Windows 随包 CPU core 1.31 + CUDA plugin EP 0.3.0）；二是内置 CUDA EP
+            // （Linux / 特殊 GPU 版 ORT）。
+            let plugin = environment().ok().is_some_and(|env| {
+                env.devices()
+                    .any(|d| d.ep().ok() == Some(CUDA_PLUGIN_EP_NAME))
+            });
+            plugin || ep::CUDA::is_available().unwrap_or(false)
+        }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         Backend::CoreMl => ep::CoreML::is_available().unwrap_or(false),
         #[cfg(target_os = "android")]
@@ -186,6 +203,23 @@ pub(crate) fn session_builder(
             .map_err(err)?
             .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
             .map_err(err)?,
+        #[cfg(any(windows, target_os = "linux"))]
+        Backend::Cuda => {
+            // 优先挂载已注册到共享 OrtEnv 的 CUDA 插件设备（SessionOptionsAppendExecutionProvider_V2）；
+            // 没有插件设备时回落内置 CUDA EP（Linux GPU ORT 等）。
+            let plugin_devices: Vec<_> = environment
+                .devices()
+                .filter(|d| d.ep().ok() == Some(CUDA_PLUGIN_EP_NAME))
+                .take(1)
+                .collect();
+            if !plugin_devices.is_empty() {
+                builder.with_devices(plugin_devices, None).map_err(err)?
+            } else {
+                builder
+                    .with_execution_providers([ep::CUDA::default().build().error_on_failure()])
+                    .map_err(err)?
+            }
+        }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         Backend::CoreMl => builder
             .with_intra_threads(threads.max(1))

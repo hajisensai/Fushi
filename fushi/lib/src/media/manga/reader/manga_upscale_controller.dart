@@ -18,10 +18,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show ComputeOnnxRuntime, GpuFallbackReason, resolveComputeOnnxRuntime;
+import 'package:fushi/src/asr_host/gpu_runtime_pack.dart' show GpuRuntimeKind;
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show mangaTextBoxSignature;
 import 'package:fushi/src/model_assets/app_model_assets.dart';
-import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart' show OrtRuntime;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_asr_core/asr_core.dart'
@@ -130,61 +132,75 @@ String mangaUpscaleKey(String pageIdentity, String tag) =>
 bool mangaUpscaleWanted({required int fitWidth, required double sourceWidth}) =>
     sourceWidth > 0 && fitWidth >= sourceWidth * kMangaUpscaleMinRatio;
 
-/// 本平台的 onnxruntime 与首选后端。
+/// 本平台的 onnxruntime 与首选后端（[ComputeOnnxRuntime] 的薄别名，与音频分析共用）。
 @immutable
 class MangaUpscaleRuntime {
-  const MangaUpscaleRuntime({required this.ortPath, required this.gpuBackend});
+  const MangaUpscaleRuntime({
+    required this.ortPath,
+    required this.gpuBackend,
+    this.cpuReason,
+    this.detail,
+    this.missingRuntime,
+  });
 
   /// onnxruntime 动态库路径；null = 从本进程符号找（Apple 静态链接）。
   final String? ortPath;
 
   /// 本平台的加速后端（引擎启动后再查它是否真可用）；null = 只有 CPU。
   final FfcUpscaleBackend? gpuBackend;
+
+  /// [gpuBackend] 为 null 时为什么落回 CPU（不静默）。
+  final GpuFallbackReason? cpuReason;
+
+  /// 补充诊断（驱动版本、注册错误等）。
+  final String? detail;
+
+  /// 缺失或待重启的 GPU 运行时种类。
+  final GpuRuntimeKind? missingRuntime;
 }
 
-/// 挑 onnxruntime 与后端。Windows：本进程 ONNX 后端（`fushi_asr_onnx_ffi`）选中的那份（下载的
-/// DirectML core 被选中时是它，否则随包 CPU core——同一个文件，进程里只有一份 ORT）；DirectML
-/// 只在那份 core 里有。
+/// 挑 onnxruntime 与后端：统一委托给 [resolveComputeOnnxRuntime]（Windows 支持 CUDA 插件
+/// 与 DirectML core 两条路，Linux 正确解析 `<exe>/lib/libonnxruntime.so.1`，退回 CPU 时
+/// 带上精确原因）。
 Future<MangaUpscaleRuntime?> resolveMangaUpscaleRuntime() async {
-  if (Platform.isWindows) {
-    final String selected = OrtRuntime.runtimeInfo().selectedPath;
-    if (selected.isNotEmpty) {
-      return MangaUpscaleRuntime(
-        ortPath: selected,
-        gpuBackend: FfcUpscaleBackend.directMl,
-      );
-    }
-    return MangaUpscaleRuntime(
-      ortPath: p.join(
-        File(Platform.resolvedExecutable).parent.path,
-        'onnxruntime.dll',
-      ),
-      gpuBackend: null,
-    );
-  }
-  if (Platform.isMacOS || Platform.isIOS) {
-    return const MangaUpscaleRuntime(
-      ortPath: null,
-      gpuBackend: FfcUpscaleBackend.coreMl,
-    );
-  }
-  if (Platform.isAndroid) {
-    // 安卓：XNNPACK 没有真机验证过（CoreML 的默认格式就踩过段错误），先走 CPU；高质量档引擎判不支持。
-    return const MangaUpscaleRuntime(
-      ortPath: 'libonnxruntime.so',
-      gpuBackend: null,
-    );
-  }
-  if (Platform.isLinux) {
-    return const MangaUpscaleRuntime(
-      ortPath: 'libonnxruntime.so',
-      gpuBackend: null,
-    );
-  }
-  return null;
+  final ComputeOnnxRuntime? resolved = await resolveComputeOnnxRuntime();
+  if (resolved == null) return null;
+  return MangaUpscaleRuntime(
+    ortPath: resolved.ortPath,
+    gpuBackend: resolved.gpuBackend,
+    cpuReason: resolved.cpuReason,
+    detail: resolved.detail,
+    missingRuntime: resolved.missingRuntime,
+  );
 }
 
-/// 引擎实际启用的档位与后端。
+/// 本机是否已下好任一漫画超分模型（老用户后台补 GPU 运行时的判据之一）。
+Future<bool> hasDownloadedMangaUpscaleModel() async {
+  final Directory dir = Directory(
+    p.join(
+      AppStorageArea.mangaUpscaleModels.pathUnder(
+        (await AppPaths.supportRootDirectory()).path,
+      ),
+      kMangaUpscaleModelsVersion,
+    ),
+  );
+  if (!dir.existsSync()) return false;
+  for (final MangaUpscaleModelFile model in const <MangaUpscaleModelFile>[
+    kMangaUpscaleArtCnn,
+    kMangaUpscaleSwinScale2x,
+    kMangaUpscaleSwinNoise1,
+  ]) {
+    if (_mangaUpscaleModelSized(
+      File(p.join(dir.path, model.fileName)),
+      model,
+    )) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 引擎实际启用的档位与后端（含退回 CPU 时的结构化原因）。
 @immutable
 class MangaUpscaleActivation {
   const MangaUpscaleActivation({
@@ -192,6 +208,9 @@ class MangaUpscaleActivation {
     required this.backend,
     required this.downgraded,
     required this.generation,
+    this.fallbackReason,
+    this.fallbackDetail,
+    this.missingRuntime,
   });
 
   final FfcUpscaleTier tier;
@@ -200,8 +219,35 @@ class MangaUpscaleActivation {
   /// 引擎为这次启用交出的配置代际：[FfcUpscaleEventKind.modelsFailed] 只有带的是这一代才属于本次启用。
   final int generation;
 
-  /// 选了高质量但这个后端跑不了（引擎 `tierSupported`：只有 DirectML 行），按轻量档做。
+  /// 选了高质量但这个后端跑不了（引擎 `tierSupported`：只有 DirectML / CUDA 行），按轻量档做。
   final bool downgraded;
+
+  /// 落回 CPU 时的原因；实际运行在 GPU 上时为 null。
+  final GpuFallbackReason? fallbackReason;
+
+  /// 补充诊断（驱动版本、会话报错等）。
+  final String? fallbackDetail;
+
+  /// 缺失或待重启生效的 GPU 运行时种类。
+  final GpuRuntimeKind? missingRuntime;
+
+  MangaUpscaleActivation copyWith({
+    FfcUpscaleTier? tier,
+    FfcUpscaleBackend? backend,
+    bool? downgraded,
+    int? generation,
+    GpuFallbackReason? fallbackReason,
+    String? fallbackDetail,
+    GpuRuntimeKind? missingRuntime,
+  }) => MangaUpscaleActivation(
+    tier: tier ?? this.tier,
+    backend: backend ?? this.backend,
+    downgraded: downgraded ?? this.downgraded,
+    generation: generation ?? this.generation,
+    fallbackReason: fallbackReason ?? this.fallbackReason,
+    fallbackDetail: fallbackDetail ?? this.fallbackDetail,
+    missingRuntime: missingRuntime ?? this.missingRuntime,
+  );
 }
 
 /// 进程级：运行时、模型、引擎配置。模型下载经全应用 `modelAssets`
@@ -225,38 +271,50 @@ class MangaUpscaleService {
 
   Future<bool>? _started;
 
+  /// 最近一次启用后的实时后端状态（设置面板 / 阅读器 UI 可直接监听展示）。
+  final ValueNotifier<MangaUpscaleActivation?> status =
+      ValueNotifier<MangaUpscaleActivation?>(null);
+
   /// 上一次 [activate] 结束的信号（只正常结束，见 [activate]）。
   Future<void> _tail = Future<void>.value();
 
   Stream<FfcUpscaleEvent> get events => FushiComputeUpscale.instance.events;
 
-  Future<bool> _start() => _started ??= () async {
-    final MangaUpscaleRuntime? runtime = await resolveMangaUpscaleRuntime();
-    if (runtime == null) return false;
-    final Directory cache = Directory(
-      AppStorageArea.mangaUpscaleCache.pathUnder(
-        (await AppPaths.appCacheRootDirectory()).path,
-      ),
+  /// 记录运行期从 GPU 自动退回 CPU（工作线程 `EVENT_BACKEND_FALLBACK`）。
+  void recordRuntimeFallback(int generation, String? detail) {
+    final MangaUpscaleActivation? cur = status.value;
+    if (cur == null || cur.generation != generation) return;
+    status.value = cur.copyWith(
+      backend: FfcUpscaleBackend.cpu,
+      fallbackReason: GpuFallbackReason.runtimeError,
+      fallbackDetail: detail,
     );
-    final NativeCallException? failed = FushiComputeUpscale.instance.start(
-      ortPath: runtime.ortPath,
-      cacheDir: cache.path,
-      cacheBytes: kMangaUpscaleCacheBytes,
-    );
-    if (failed != null) {
-      ErrorLogService.instance.log(
-        'MangaUpscaleService.start',
-        '$failed (ort ${runtime.ortPath}): '
-            '${FushiComputeUpscale.instance.takeLastError()}',
-        StackTrace.current,
-      );
-      return false;
-    }
-    _gpu = runtime.gpuBackend;
-    return true;
-  }();
+  }
 
-  FfcUpscaleBackend? _gpu;
+  Future<bool> _ensureEngineStarted(MangaUpscaleRuntime runtime) =>
+      _started ??= () async {
+        final Directory cache = Directory(
+          AppStorageArea.mangaUpscaleCache.pathUnder(
+            (await AppPaths.appCacheRootDirectory()).path,
+          ),
+        );
+        final NativeCallException? failed = FushiComputeUpscale.instance.start(
+          ortPath: runtime.ortPath,
+          cacheDir: cache.path,
+          cacheBytes: kMangaUpscaleCacheBytes,
+        );
+        if (failed != null) {
+          ErrorLogService.instance.log(
+            'MangaUpscaleService.start',
+            '$failed (ort ${runtime.ortPath}): '
+                '${FushiComputeUpscale.instance.takeLastError()}',
+            StackTrace.current,
+          );
+          _started = null;
+          return false;
+        }
+        return true;
+      }();
 
   Future<Directory> _modelsDir() async => Directory(
     p.join(
@@ -292,13 +350,26 @@ class MangaUpscaleService {
     void Function()? onDownload,
   ) async {
     try {
-      if (!await _start()) return null;
+      // 每次启用都重查运行时：用户刚装好 CUDA 运行时或空闲回收卸掉插件后都能立刻用上 CUDA，
+      // 不再被进程首次启动时的缓存钉死在 CPU。
+      final MangaUpscaleRuntime? runtime = await resolveMangaUpscaleRuntime();
+      if (runtime == null) return null;
+      if (!await _ensureEngineStarted(runtime)) return null;
       final FushiComputeUpscale engine = FushiComputeUpscale.instance;
-      final FfcUpscaleBackend? gpu = _gpu;
-      final FfcUpscaleBackend backend =
-          gpu != null && engine.backendAvailable(gpu)
+      final FfcUpscaleBackend? gpu = runtime.gpuBackend;
+      final bool gpuAvailable = gpu != null && engine.backendAvailable(gpu);
+      final FfcUpscaleBackend backend = gpuAvailable
           ? gpu
           : FfcUpscaleBackend.cpu;
+      final GpuFallbackReason? fallbackReason = gpuAvailable
+          ? null
+          : (runtime.cpuReason ?? GpuFallbackReason.runtimeError);
+      final String? fallbackDetail = gpuAvailable
+          ? null
+          : (runtime.detail ??
+                (gpu != null
+                    ? '${gpu.name} is unavailable in current ONNX Runtime'
+                    : null));
       final FfcUpscaleTier tier = engine.tierSupported(requested, backend)
           ? requested
           : FfcUpscaleTier.light;
@@ -323,12 +394,17 @@ class MangaUpscaleService {
         );
         return null;
       }
-      return MangaUpscaleActivation(
+      final MangaUpscaleActivation activation = MangaUpscaleActivation(
         tier: tier,
         backend: backend,
         downgraded: tier != requested,
         generation: generation,
+        fallbackReason: fallbackReason,
+        fallbackDetail: fallbackDetail,
+        missingRuntime: gpuAvailable ? null : runtime.missingRuntime,
       );
+      status.value = activation;
+      return activation;
     } on NativeLibraryUnavailableError {
       // fushi_compute 是硬依赖：加载不了是部署缺陷，不并进「这一档起不来 → null」。
       rethrow;
@@ -507,6 +583,9 @@ class MangaUpscaleController {
   /// 已启用的档（还没启用 / 不可用为 null）。
   FfcUpscaleTier? get tier => _active?.tier;
 
+  /// 已启用的完整状态（含实际后端与退回 CPU 的原因）。
+  MangaUpscaleActivation? get active => _active;
+
   static const int _pageBits = 20;
 
   int _token(int page) => (_generation << _pageBits) | page;
@@ -524,8 +603,15 @@ class MangaUpscaleController {
       onNotice(MangaUpscaleNotice.unavailable);
       return null;
     }
-    if (active.downgraded) onNotice(MangaUpscaleNotice.lightOnly);
     _active = active;
+    if (active.downgraded) {
+      onNotice(MangaUpscaleNotice.lightOnly);
+    } else if (active.backend == FfcUpscaleBackend.cpu &&
+        active.fallbackReason != null &&
+        active.fallbackReason != GpuFallbackReason.preferenceOff &&
+        active.fallbackReason != GpuFallbackReason.platformCpuOnly) {
+      onNotice(MangaUpscaleNotice.cpuFallback);
+    }
     _events = _service.events.listen(handleEvent);
     // 引擎的队列按当前页取舍任务：先告诉它读者在哪，再收提交。
     FushiComputeUpscale.instance.focus(
@@ -546,9 +632,11 @@ class MangaUpscaleController {
   @visibleForTesting
   void handleEvent(FfcUpscaleEvent event) {
     if (_disposed) return;
+    String? reason;
     if (event.kind == FfcUpscaleEventKind.failed ||
-        event.kind == FfcUpscaleEventKind.modelsFailed) {
-      final String? reason = FushiComputeUpscale.instance.takeLastError();
+        event.kind == FfcUpscaleEventKind.modelsFailed ||
+        event.kind == FfcUpscaleEventKind.backendFallback) {
+      reason = FushiComputeUpscale.instance.takeLastError();
       if (reason != null) {
         ErrorLogService.instance.log(
           'MangaUpscale.${event.kind.name}',
@@ -556,6 +644,18 @@ class MangaUpscaleController {
           StackTrace.current,
         );
       }
+    }
+    if (event.kind == FfcUpscaleEventKind.backendFallback) {
+      final MangaUpscaleActivation? active = _active;
+      if (active == null || event.token != active.generation) return;
+      _active = active.copyWith(
+        backend: FfcUpscaleBackend.cpu,
+        fallbackReason: GpuFallbackReason.runtimeError,
+        fallbackDetail: reason,
+      );
+      _service.recordRuntimeFallback(event.token, reason);
+      onNotice(MangaUpscaleNotice.cpuFallback);
+      return;
     }
     if (event.kind == FfcUpscaleEventKind.modelsFailed) {
       // 失败归属发起加载的那一代配置：换档后旧代迟到的失败不能关掉本次启用的新档。
@@ -657,8 +757,11 @@ enum MangaUpscaleNotice {
   /// 首次使用这档，正在下载模型。
   downloading,
 
-  /// 没有 GPU 加速，高质量档按轻量档做。
+  /// 没有 GPU 加速（或所选后端不支持高质量档），已改用轻量档（具体原因见 [MangaUpscaleActivation]）。
   lightOnly,
+
+  /// GPU 加速未生效或加载失败，已退回 CPU 运行（具体原因见 [MangaUpscaleActivation]）。
+  cpuFallback,
 
   /// 本机用不了（运行时 / 模型 / 下载失败），退回画质缩放。
   unavailable,

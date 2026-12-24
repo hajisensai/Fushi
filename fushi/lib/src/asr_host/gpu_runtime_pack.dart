@@ -1,8 +1,11 @@
-/// Windows GPU 推理环境：**按需下载、不随包**，在转录模型的下模型阶段按显卡自动
-/// 挑一种一起下。只有语音转录用得上它：OCR（漫画整卷 / 直读、gal 校准、分格检测）
-/// 在 Windows 上有意只走 CPU（`acceleratedProviderPreference` 对 Windows 返回
-/// 空表，BUG-2050 实测拍板），装不装 GPU 环境对它没有任何影响，所以 OCR 模型的
-/// 资产（`MangaOcrModelAsset`）不带 GPU 运行时随行、老用户补下判据也不看 OCR 模型。哪天 OCR
+/// Windows GPU 推理环境：**按需下载、不随包**，由语音转录（ASR）、漫画超分、
+/// 音乐分析（Beat This! / htdemucs）与漫画分格检测（YOLO26n）共用，老用户后台补下
+/// 判据（`backfillGpuRuntimeForExistingModels`）同步覆盖这四类模型。
+///
+/// 漫画 OCR（整卷 / 直读）与 Galgame 校准 OCR 在 Windows 上仍有意只走 CPU
+/// （`acceleratedProviderPreference` 对 Windows 返回空表，BUG-2050 实测拍板：int8
+/// 检测器在 DirectML 上建不出会话、自回归识别在 GPU 上负优化），所以 OCR 模型资产
+/// （`MangaOcrModelAsset`）不带 GPU 运行时随行、补下判据也不看 OCR 模型。哪天 OCR
 /// 重新要 GPU，要先改那张偏好表，再把这两处一起接上。
 ///
 /// 随包的只有最新 ORT **CPU** core（`fushi/windows/onnxruntime.cmake`；运行时绑定由

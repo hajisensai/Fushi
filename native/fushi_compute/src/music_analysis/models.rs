@@ -58,7 +58,8 @@ pub(crate) struct Opened {
     pub(crate) fallback: Option<String>,
 }
 
-/// 按请求的执行器建会话；它不可用（ORT 里没有）就静默用 CPU，可用但建会话失败就退回 CPU 并记失效。
+/// 按请求的执行器建会话；它不可用（ORT 里没有）或建会话失败都退回 CPU 并记失效（非静默，
+/// 每进程每模型每执行器只报一次原因）。
 pub(crate) fn open_session(
     kind: ModelKind,
     path: &Path,
@@ -71,21 +72,26 @@ pub(crate) fn open_session(
             .map_err(|e| format!("{}: {e}", path.display()))
     };
     let mut fallback = None;
-    if wanted != Backend::Cpu
-        && !backend_disabled(kind, wanted)
-        && runtime::backend_available(wanted)
-    {
-        match commit(wanted) {
-            Ok(session) => {
-                return Ok(Opened {
-                    session,
-                    backend: wanted,
-                    fallback: None,
-                });
+    if wanted != Backend::Cpu && !backend_disabled(kind, wanted) {
+        if !runtime::backend_available(wanted) {
+            if disable_backend(kind, wanted) {
+                fallback = Some(format!(
+                    "{kind:?} requested {wanted:?} is unavailable in current ONNX Runtime, using CPU"
+                ));
             }
-            Err(e) => {
-                if disable_backend(kind, wanted) {
-                    fallback = Some(format!("{kind:?} on {wanted:?} failed, using CPU: {e}"));
+        } else {
+            match commit(wanted) {
+                Ok(session) => {
+                    return Ok(Opened {
+                        session,
+                        backend: wanted,
+                        fallback: None,
+                    });
+                }
+                Err(e) => {
+                    if disable_backend(kind, wanted) {
+                        fallback = Some(format!("{kind:?} on {wanted:?} failed, using CPU: {e}"));
+                    }
                 }
             }
         }
