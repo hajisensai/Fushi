@@ -793,6 +793,16 @@ List<DistWorkerConfig> readDistWorkers(String text) {
   return configs;
 }
 
+/// Each worker of a config [readDistWorkers] accepts, by name, as its entry
+/// is written there (SchedRemoteEntry.spec): the whole entry, so no field can
+/// be forgotten here.
+Map<String, String> distWorkerSpecs(String text) => <String, String>{
+  for (final Object? w
+      in (jsonDecode(text) as Map<String, Object?>)['workers']!
+          as List<Object?>)
+    if (w is Map<String, Object?>) '${w['name']}': jsonEncode(w),
+};
+
 /// POSIX single-quote.
 String shellQuote(String s) => "'${s.replaceAll("'", r"'\''")}'";
 
