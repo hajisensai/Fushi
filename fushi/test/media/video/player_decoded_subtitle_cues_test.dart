@@ -6,6 +6,8 @@ import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// BUG-2648：兼容层 Emby 抽不出的内嵌文本轨，此前交给 libmpv 自绘——字画进画面、
 /// 不可点击查词、字幕列表为空。现在 libmpv 只解码，`sub-text` + `sub-start` /
 /// `sub-end` 回流成可点 cue，边播边累积。
@@ -157,14 +159,10 @@ void main() {
     final String src = File(
       'lib/src/media/video/video_player_controller.dart',
     ).readAsStringSync();
-    String body() {
-      final int start = src.indexOf(
-        'Future<bool> selectEmbeddedTextTrackViaPlayer(int streamIndex)',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\n  }\n', start);
-      return src.substring(start, end);
-    }
+    String body() => methodBody(
+      src,
+      'Future<bool> selectEmbeddedTextTrackViaPlayer(int streamIndex)',
+    );
 
     test('每个原生 await 后都重校验 _isCurrentLoad（BUG-344 同款防 UAF）', () {
       final String b = body();
@@ -198,11 +196,9 @@ void main() {
     });
 
     test('回流处理保持下标类播放态、核对当前文本再落 cue', () {
-      final int start = src.indexOf('Future<void> _onPlayerDecodedText(');
-      expect(start, greaterThanOrEqualTo(0));
-      final String handler = src.substring(
-        start,
-        src.indexOf('\n  }\n', start),
+      final String handler = methodBody(
+        src,
+        'Future<void> _onPlayerDecodedText(',
       );
       // 作废这些 = 「重播本句」播进下一句、句尾防重复停记号错位。
       for (final String cleared in <String>[
@@ -218,25 +214,18 @@ void main() {
     });
 
     test('外部换字幕源（setCues）结束回流，迟到的句子不串进新列表', () {
-      final int start = src.indexOf('void setCues(List<AudioCue> cues) {');
-      final int end = src.indexOf('\n  }\n', start);
       // setCues 的本体是 _replaceCues（「先播后补」换装要先找回当前句再通知，见
       // completeEmbeddedTextBridge），回流结束挂在本体上。
       expect(
-        src
-            .substring(start, end)
-            .contains('_replaceCues(cues, newSource: true);'),
-        isTrue,
+        methodBody(src, 'void setCues(List<AudioCue> cues)'),
+        contains('_replaceCues(cues, newSource: true);'),
       );
-      final int replaceAt = src.indexOf(
-        'void _replaceCues(List<AudioCue> cues, {required bool newSource}) {',
-      );
-      expect(replaceAt, greaterThanOrEqualTo(0));
       expect(
-        src
-            .substring(replaceAt, src.indexOf('\n  }\n', replaceAt))
-            .contains('_stopPlayerDecodedText();'),
-        isTrue,
+        methodBody(
+          src,
+          'void _replaceCues(List<AudioCue> cues, {required bool newSource})',
+        ),
+        contains('_stopPlayerDecodedText();'),
       );
     });
   });
@@ -310,11 +299,7 @@ void main() {
     final String src = File(
       'lib/src/media/video/video_player_controller.dart',
     ).readAsStringSync();
-    String bodyOf(String signature) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: signature);
-      return src.substring(start, src.indexOf('\n  }\n', start));
-    }
+    String bodyOf(String signature) => methodBody(src, signature);
 
     test('每个原生 await 后都重校验 _isCurrentLoad；副槽属性、listen 前结束旧回流', () {
       final String b = bodyOf(
@@ -359,16 +344,14 @@ void main() {
           reason: signature,
         );
       }
-      final int load = src.indexOf('// notify 已反映清空后的副字幕状态。');
-      expect(load, greaterThanOrEqualTo(0));
+      final RegExpMatch? loadMatch = RegExp(
+        r'// notify 已反映清空后的副字幕状态。([\s\S]*?)setCues\(',
+      ).firstMatch(src);
+      expect(loadMatch, isNotNull);
       // 原盘入口传空主轨 cues；普通入口仍传原 cues。两条路径都必须先停止副轨回流。
-      final int setCues = src.indexOf('setCues(', load);
-      expect(setCues, greaterThan(load));
       expect(
-        src
-            .substring(load, setCues)
-            .contains('_stopSecondaryPlayerDecodedText();'),
-        isTrue,
+        loadMatch!.group(1)!,
+        contains('_stopSecondaryPlayerDecodedText();'),
       );
     });
   });

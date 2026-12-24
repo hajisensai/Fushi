@@ -21,6 +21,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   late final String shadowCpp;
   late final String windowCpp;
@@ -56,14 +58,11 @@ void main() {
     });
 
     test('WM_WINDOWPOSCHANGED 漏斗：SyncShadow + 交回 DefWindowProc', () {
-      final int caseAt = windowCpp.indexOf('case WM_WINDOWPOSCHANGED:');
-      expect(
-        caseAt,
-        greaterThanOrEqualTo(0),
-        reason: '投影同步单漏斗必须挂在 WM_WINDOWPOSCHANGED',
+      final String block = switchCaseBody(
+        windowCpp,
+        'case WM_WINDOWPOSCHANGED:',
+        nextLabels: const <String>['case ', 'default:'],
       );
-      final int nextCase = windowCpp.indexOf('case ', caseAt + 10);
-      final String block = windowCpp.substring(caseAt, nextCase);
       expect(
         block,
         contains('SyncShadow();'),
@@ -79,17 +78,9 @@ void main() {
     });
 
     test('shellRects 以 pending 事务提交 region，matching resize 前投影只 defer', () {
-      final int fnAt = windowCpp.indexOf(
+      final String body = methodBody(
+        windowCpp,
         'void GlobalLookupWindow::SetShellRectsFromCsv(',
-      );
-      expect(fnAt, greaterThanOrEqualTo(0));
-      final int fnEnd = windowCpp.indexOf(
-        '\nvoid GlobalLookupWindow::',
-        fnAt + 1,
-      );
-      final String body = windowCpp.substring(
-        fnAt,
-        fnEnd > 0 ? fnEnd : windowCpp.length,
       );
       expect(
         body,
@@ -108,14 +99,10 @@ void main() {
             'SetWindowRgn 会同步发送 WM_WINDOWPOSCHANGED；必须先置 pending，'
             '让漏斗里的 SyncShadow defer 旧 HWND 栅格',
       );
-      final int syncFn = windowCpp.indexOf(
+      final String syncBody = methodBody(
+        windowCpp,
         'void GlobalLookupWindow::SyncShadow()',
       );
-      final int syncEnd = windowCpp.indexOf(
-        '\nvoid GlobalLookupWindow::',
-        syncFn + 1,
-      );
-      final String syncBody = windowCpp.substring(syncFn, syncEnd);
       expect(
         syncBody,
         contains('shadow_rects = shell_rects_css_'),
@@ -144,14 +131,9 @@ void main() {
     });
 
     test('direct 同 bbox 几何提交也显式刷新投影指纹', () {
-      final int fnAt = windowCpp.indexOf(
+      final String body = methodBody(
+        windowCpp,
         'void GlobalLookupWindow::ResizeStackForGal(',
-      );
-      expect(fnAt, greaterThanOrEqualTo(0));
-      final int fnEnd = windowCpp.indexOf('\nnamespace {', fnAt + 1);
-      final String body = windowCpp.substring(
-        fnAt,
-        fnEnd > 0 ? fnEnd : windowCpp.length,
       );
       final int setPosAt = body.indexOf('if (SetWindowPos(');
       final int syncAt = body.indexOf('SyncShadow();', setPosAt);
@@ -181,11 +163,11 @@ void main() {
     });
 
     test('direct 回缩保持 WebView viewport 高水位，避免 root Chromium 重排', () {
-      final int sizeAt = windowCpp.indexOf('case WM_SIZE:');
-      final int sizeEnd = windowCpp.indexOf('case WM_DPICHANGED:', sizeAt);
-      expect(sizeAt, greaterThanOrEqualTo(0));
-      expect(sizeEnd, greaterThan(sizeAt));
-      final String body = windowCpp.substring(sizeAt, sizeEnd);
+      final String body = switchCaseBody(
+        windowCpp,
+        'case WM_SIZE:',
+        nextLabels: const <String>['case WM_DPICHANGED:', 'case ', 'default:'],
+      );
       expect(
         body,
         contains('direct_process_client_active_ && visible_ && revealed_'),
@@ -215,16 +197,7 @@ void main() {
         'GlobalLookupWindow::Reveal(',
         'GlobalLookupWindow::RevealStack(',
       ]) {
-        final int fnAt = windowCpp.indexOf('void $fn');
-        expect(fnAt, greaterThanOrEqualTo(0), reason: '$fn 应存在');
-        final int fnEnd = windowCpp.indexOf(
-          '\nvoid GlobalLookupWindow::',
-          fnAt + 1,
-        );
-        final String body = windowCpp.substring(
-          fnAt,
-          fnEnd > 0 ? fnEnd : windowCpp.length,
-        );
+        final String body = methodBody(windowCpp, 'void $fn');
         final int revealedAt = body.indexOf('revealed_ = true;');
         final int syncAt = body.lastIndexOf('SyncShadow();');
         expect(
