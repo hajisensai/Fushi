@@ -64,23 +64,25 @@ void main() {
     });
 
     test('main window is created WS_CLIPCHILDREN', () {
-      final int styleAt = cpp.indexOf('const DWORD window_style =');
-      expect(styleAt, isNonNegative);
-      final int createAt = cpp.indexOf('CreateWindowEx(', styleAt);
-      expect(createAt, greaterThan(styleAt));
+      final String? styleInit = initializerExpression(cpp, 'window_style');
+      expect(styleInit, isNotNull, reason: 'missing window_style initializer');
       expect(
-        cpp.substring(styleAt, createAt).contains('WS_CLIPCHILDREN'),
-        isTrue,
+        styleInit,
+        contains('WS_CLIPCHILDREN'),
         reason: 'without WS_CLIPCHILDREN WM_PAINT erases under the view.',
       );
     });
 
     test('WM_SIZE refills the surface before resizing the child view', () {
-      final int sizeAt = cpp.indexOf('case WM_SIZE:');
-      expect(sizeAt, isNonNegative);
-      final int eraseAt = cpp.indexOf('case WM_ERASEBKGND:', sizeAt);
-      expect(eraseAt, greaterThan(sizeAt));
-      final String body = cpp.substring(sizeAt, eraseAt);
+      final String body = switchCaseBody(
+        cpp,
+        'case WM_SIZE:',
+        nextLabels: const <String>[
+          'case WM_ERASEBKGND:',
+          'case WM_ACTIVATE:',
+          'default:',
+        ],
+      );
       final int fillAt = body.indexOf('FillSurfaceBackdrop();');
       // 子窗 resize 的写法变过一次：BUG-2462 把裸 MoveWindow 换成了经
       // ChildResizeGate 的 SyncChildToClientArea()（裸 MoveWindow 会让引擎的
@@ -108,10 +110,10 @@ void main() {
     });
 
     test('FillSurfaceBackdrop paints under the view with an unclipped DC', () {
-      final int fnAt = cpp.indexOf('void Win32Window::FillSurfaceBackdrop()');
-      expect(fnAt, isNonNegative);
-      final int fnEnd = cpp.indexOf('\n}', fnAt);
-      final String body = cpp.substring(fnAt, fnEnd);
+      final String body = methodBody(
+        cpp,
+        'void Win32Window::FillSurfaceBackdrop()',
+      );
       expect(
         body.contains('GetDCEx(window_handle_, nullptr, DCX_CACHE)'),
         isTrue,
@@ -126,11 +128,11 @@ void main() {
     test(
       'WM_ERASEBKGND erases with the instance brush and reports handled',
       () {
-        final int eraseAt = cpp.indexOf('case WM_ERASEBKGND:');
-        expect(eraseAt, isNonNegative);
-        final int nextAt = cpp.indexOf('case WM_ACTIVATE:', eraseAt);
-        expect(nextAt, greaterThan(eraseAt));
-        final String body = cpp.substring(eraseAt, nextAt);
+        final String body = switchCaseBody(
+          cpp,
+          'case WM_ERASEBKGND:',
+          nextLabels: const <String>['case WM_ACTIVATE:', 'default:'],
+        );
         expect(
           body.contains('PaintBackdrop(reinterpret_cast<HDC>(wparam))'),
           isTrue,
@@ -155,27 +157,16 @@ void main() {
         isTrue,
         reason: 'TODO-959 cold-start splash fill must survive.',
       );
-      final int setAt = cpp.indexOf('void Win32Window::SetBackdropColor(');
-      expect(setAt, isNonNegative);
-      final int setEnd = cpp.indexOf('\n}', setAt);
       expect(
-        cpp.substring(setAt, setEnd).contains('FillSurfaceBackdrop();'),
-        isTrue,
+        methodBody(cpp, 'void Win32Window::SetBackdropColor('),
+        contains('FillSurfaceBackdrop();'),
         reason:
             'replacing the brush without repainting leaves the splash '
             'colour under the view until the first maximize shows it.',
       );
-      final int applyAt = flutterWindow.indexOf(
-        'void FlutterWindow::ApplyCaptionColors(',
-      );
-      expect(applyAt, isNonNegative);
-      final int applyEnd = flutterWindow.indexOf('\n}', applyAt);
-      expect(applyEnd, greaterThan(applyAt));
       expect(
-        flutterWindow
-            .substring(applyAt, applyEnd)
-            .contains('SetBackdropColor(caption)'),
-        isTrue,
+        methodBody(flutterWindow, 'void FlutterWindow::ApplyCaptionColors('),
+        contains('SetBackdropColor(caption)'),
         reason:
             'the theme surface colour pushed by Dart must drive the '
             'backdrop, or the transition frame stays teal.',
@@ -186,13 +177,10 @@ void main() {
       // The native chain above is only as good as what Dart feeds it: if the
       // app stopped pushing cs.surface, the brush would stay at the splash
       // colour forever while every native guard still passed.
-      final int callAt = mainDart.indexOf(
+      final String call = enclosingCallOf(
+        mainDart,
         'WindowCaptionChannel.setCaptionColors(',
-      );
-      expect(callAt, isNonNegative);
-      final int callEnd = mainDart.indexOf(');', callAt);
-      expect(callEnd, greaterThan(callAt));
-      final String call = mainDart.substring(callAt, callEnd);
+      ).text;
       expect(
         RegExp(r'caption:\s*settled\.surface(?![A-Za-z0-9_])').hasMatch(call),
         isTrue,

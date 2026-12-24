@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_floating_ball.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2793：Android 应用外悬浮球吸边不对、点球会闪、旋转后消失、菜单与应用内不一致。
 ///
 /// 原生侧没有 JVM 单测装置，这里按源码钉住四个根因各自的修法——任何一条退回，
@@ -50,13 +52,9 @@ void main() {
   });
 
   test('吸边：窗口坐标与视口同一个坐标系（整块显示区 + 自己扣 inset）', () {
-    final int start = service.indexOf(
-      'private void configureOverlayParams(WindowManager.LayoutParams lp) {',
-    );
-    expect(start, isNot(-1));
-    final String body = service.substring(
-      start,
-      service.indexOf('\n    }\n', start),
+    final String body = methodBody(
+      service,
+      'private void configureOverlayParams(WindowManager.LayoutParams lp)',
     );
     expect(body, contains('lp.setFitInsetsTypes(0);'));
     expect(body, contains('FLAG_LAYOUT_IN_SCREEN'));
@@ -71,12 +69,9 @@ void main() {
   });
 
   test('点球不闪：球窗固定尺寸，按钮在另一个按最终几何建好的窗口里', () {
-    final int start = service.indexOf(
-      'protected WindowManager.LayoutParams createLayoutParams() {',
-    );
-    final String body = service.substring(
-      start,
-      service.indexOf('\n    }\n', start),
+    final String body = methodBody(
+      service,
+      'protected WindowManager.LayoutParams createLayoutParams()',
     );
     expect(body, isNot(contains('WRAP_CONTENT')));
     expect(body, contains('lp.width = size;'));
@@ -87,11 +82,7 @@ void main() {
   });
 
   test('旋转不丢：位置存停靠边 + 比例，显示变化按新视口重摆', () {
-    final int start = service.indexOf('protected void savePosition() {');
-    final String body = service.substring(
-      start,
-      service.indexOf('\n    }\n', start),
-    );
+    final String body = methodBody(service, 'protected void savePosition()');
     expect(body, contains('PREF_DOCK'));
     expect(body, contains('PREF_FRACTION'));
     expect(body, isNot(contains('POS_X')));
@@ -165,13 +156,9 @@ void main() {
     );
     expect(service, contains('g.columnCount() == 1'));
     // 标签文案用 Dart 下发的本地化 labels（labelFor），点胶囊 = 点按钮。
-    final int labelStart = service.indexOf(
+    final String labelBody = methodBody(
+      service,
       'private TextView buildLabel(final String id',
-    );
-    expect(labelStart, isNot(-1));
-    final String labelBody = service.substring(
-      labelStart,
-      service.indexOf('\n    }\n', labelStart),
     );
     expect(labelBody, contains('labelFor(id)'));
     expect(labelBody, contains('runAction(id)'));
@@ -187,12 +174,7 @@ void main() {
   });
 
   test('按钮顺序与应用内一致：关闭在最上（离球最远），勾选的动作在下', () {
-    final int start = service.indexOf('private List<String> menuIds() {');
-    expect(start, isNot(-1));
-    final String body = service.substring(
-      start,
-      service.indexOf('\n    }\n', start),
-    );
+    final String body = methodBody(service, 'private List<String> menuIds()');
     final int close = body.indexOf('ids.add(ACTION_CLOSE);');
     final int open = body.indexOf('ids.add(ACTION_OPEN_APP);');
     final int actions = body.indexOf('ids.addAll(actions);');
@@ -203,20 +185,18 @@ void main() {
 
   test('减弱动态效果：系统动画缩放为 0 时展开 / 收起 / 吸附都不做动画', () {
     expect(service, contains('Settings.Global.ANIMATOR_DURATION_SCALE'));
-    final int start = service.indexOf(
-      'private void animateProgress(final float target, long fullDuration) {',
+    final String body = methodBody(
+      service,
+      'private void animateProgress(final float target, long fullDuration)',
     );
-    expect(start, isNot(-1));
-    final String body = service.substring(
-      start,
-      service.indexOf('ValueAnimator anim', start),
-    );
-    expect(body, contains('if (!motionEnabled()) {'));
-    final int drag = service.indexOf('private void endDrag() {');
-    final String dragBody = service.substring(
-      drag,
-      service.indexOf('ValueAnimator anim', drag),
-    );
-    expect(dragBody, contains('if (!motionEnabled()) {'));
+    final int motionAt = body.indexOf('if (!motionEnabled()) {');
+    final int animAt = body.indexOf('ValueAnimator anim');
+    expect(motionAt, isNonNegative);
+    expect(animAt, greaterThan(motionAt));
+    final String dragBody = methodBody(service, 'private void endDrag()');
+    final int dragMotionAt = dragBody.indexOf('if (!motionEnabled()) {');
+    final int dragAnimAt = dragBody.indexOf('ValueAnimator anim');
+    expect(dragMotionAt, isNonNegative);
+    expect(dragAnimAt, greaterThan(dragMotionAt));
   });
 }

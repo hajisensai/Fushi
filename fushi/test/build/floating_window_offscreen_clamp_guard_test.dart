@@ -67,12 +67,13 @@ void main() {
       // BUG-951 的穿透态顶栏同步都在里面）。此前拖动分支把钳制逻辑抄了第二份，
       // 而那一份漏了收尾的顶栏同步 —— 穿透态顶栏整段拖动都掉队。所以这条守卫跟着
       // 原语走：拖动分支必须委托给它，钳制语义在原语里钉。不变式本身没变。
-      final int move = cpp.indexOf('case WM_MOUSEMOVE:');
-      expect(move, isNonNegative);
-      final int leave = cpp.indexOf('case WM_MOUSELEAVE:', move);
-      expect(leave, greaterThan(move));
+      final String moveBody = switchCaseBody(
+        cpp,
+        'case WM_MOUSEMOVE:',
+        nextLabels: const <String>['case WM_MOUSELEAVE:', 'default:'],
+      );
       expect(
-        cpp.substring(move, leave).contains('MoveBodyTo('),
+        moveBody.contains('MoveBodyTo('),
         isTrue,
         reason: '拖动必须走 MoveBodyTo 这条唯一原语，不能再自己抄一份钳制。',
       );
@@ -101,38 +102,32 @@ void main() {
     test('display / DPI change fallback clamps against the WINDOW monitor', () {
       // These fire when the cursor is not necessarily over the strip, so they
       // must clamp against MonitorFromWindow, not the cursor.
-      final int dpi = cpp.indexOf('case WM_DPICHANGED:');
-      expect(dpi, isNonNegative);
-      final int dpiEnd = cpp.indexOf('case WM_DISPLAYCHANGE:', dpi);
-      expect(dpiEnd, greaterThan(dpi));
       expect(
-        cpp
-            .substring(dpi, dpiEnd)
-            .contains('ClampCurrentPositionToWindowMonitor()'),
-        isTrue,
+        switchCaseBody(
+          cpp,
+          'case WM_DPICHANGED:',
+          nextLabels: const <String>['case WM_DISPLAYCHANGE:', 'default:'],
+        ),
+        contains('ClampCurrentPositionToWindowMonitor()'),
         reason: 'WM_DPICHANGED must pull the strip back on-screen.',
       );
 
-      final int disp = cpp.indexOf('case WM_DISPLAYCHANGE:');
-      final int dispEnd = cpp.indexOf('default:', disp);
-      expect(dispEnd, greaterThan(disp));
       expect(
-        cpp
-            .substring(disp, dispEnd)
-            .contains('ClampCurrentPositionToWindowMonitor()'),
-        isTrue,
+        switchCaseBody(
+          cpp,
+          'case WM_DISPLAYCHANGE:',
+          nextLabels: const <String>['default:'],
+        ),
+        contains('ClampCurrentPositionToWindowMonitor()'),
         reason: 'WM_DISPLAYCHANGE must pull the strip back on-screen.',
       );
     });
 
     test('the window-monitor clamp helper uses MonitorFromWindow', () {
-      final int impl = cpp.indexOf(
+      final String body = methodBody(
+        cpp,
         'void FloatingLyricWindow::ClampCurrentPositionToWindowMonitor()',
       );
-      expect(impl, isNonNegative);
-      final int end = cpp.indexOf('\n}', impl);
-      expect(end, greaterThan(impl));
-      final String body = cpp.substring(impl, end);
       expect(body.contains('MonitorFromWindow(hwnd_'), isTrue);
       expect(body.contains('ClampOriginToWorkArea('), isTrue);
     });
@@ -151,11 +146,11 @@ void main() {
 
     test('ACTION_MOVE clamps before updateViewLayout', () {
       final String base = readJava('BaseFloatingService.java');
-      final int move = base.indexOf('case MotionEvent.ACTION_MOVE:');
-      expect(move, isNonNegative);
-      final int up = base.indexOf('case MotionEvent.ACTION_UP:', move);
-      expect(up, greaterThan(move));
-      final String body = base.substring(move, up);
+      final String body = switchCaseBody(
+        base,
+        'case MotionEvent.ACTION_MOVE:',
+        nextLabels: const <String>['case MotionEvent.ACTION_UP:', 'default:'],
+      );
 
       final int clampAt = body.indexOf('clampToScreen()');
       final int updateAt = body.indexOf('updateViewLayout(');
@@ -173,14 +168,7 @@ void main() {
 
     test('setupOverlay re-clamps the restored saved position', () {
       final String base = readJava('BaseFloatingService.java');
-      final int setup = base.indexOf('protected void setupOverlay()');
-      expect(setup, isNonNegative);
-      final int next = base.indexOf(
-        'protected WindowManager.LayoutParams '
-        'createLayoutParams()',
-      );
-      expect(next, greaterThan(setup));
-      final String body = base.substring(setup, next);
+      final String body = methodBody(base, 'protected void setupOverlay()');
       // Restored (possibly historically out-of-bounds) position must be clamped
       // after the first layout pass so measured dimensions are available.
       expect(
@@ -199,12 +187,11 @@ void main() {
       'clampToScreen uses WindowMetrics/DisplayMetrics + fixed-width source',
       () {
         final String base = readJava('BaseFloatingService.java');
-        final int impl = base.indexOf('protected void clampToScreen()');
-        expect(impl, isNonNegative);
-        // Slice up to dpToPx (the next method after the helpers) to scope.
-        final int end = base.indexOf('protected int dpToPx(', impl);
-        expect(end, greaterThan(impl));
-        final String body = base.substring(impl, end);
+        final String body = <String>[
+          methodBody(base, 'protected void clampToScreen()'),
+          methodBody(base, 'private int resolveWindowWidth(int screenWidth)'),
+          methodBody(base, 'private Rect getScreenBounds()'),
+        ].join('\n');
 
         expect(
           body.contains('getCurrentWindowMetrics()'),

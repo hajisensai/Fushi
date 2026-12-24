@@ -27,7 +27,6 @@ test/build/audio_service_media_button_patch_guard_test.dart	2
 test/build/browser_extension_dict_media_mirror_guard_test.dart	1
 test/build/floating_lyric_context_effect_order_guard_test.dart	1
 test/build/floating_top_scrim_guard_test.dart	1
-test/build/floating_window_offscreen_clamp_guard_test.dart	7
 test/build/gal_overlay_scroll_guard_test.dart	8
 test/build/game_stream_wgc_lock_order_guard_test.dart	3
 test/build/inappwebview_android_context_menu_close_guard_test.dart	1
@@ -46,7 +45,6 @@ test/build/mihon_vendored_server_guard_test.dart	1
 test/build/multiplatform_pr_gating_guard_test.dart	1
 test/build/music_plugin_vault_backup_exclusion_guard_test.dart	2
 test/build/native_crate_license_registration_test.dart	1
-test/build/native_crate_registry_guard_test.dart	7
 test/build/native_license_registry_guard_test.dart	1
 test/build/native_store_names_single_source_guard_test.dart	1
 test/build/noactivate_overlay_pointer_activation_guard_test.dart	1
@@ -72,7 +70,6 @@ test/build/toolbar_glyph_font_subset_guard_test.dart	1
 test/build/tracking_plugin_vault_backup_exclusion_guard_test.dart	2
 test/build/video_fullscreen_no_exclusive_guard_test.dart	1
 test/build/win_fullscreen_flash_guard_test.dart	2
-test/build/win_resize_backdrop_guard_test.dart	7
 test/build/window_capture_client_area_guard_test.dart	1
 test/build/windows_directory_picker_com_lifecycle_guard_test.dart	1
 test/build/windows_fullscreen_redraw_guard_test.dart	1
@@ -110,7 +107,6 @@ test/floating_ball/desktop_system_ball_native_guard_test.dart	5
 test/floating_ball/screen_ocr_card_frame_test.dart	1
 test/floating_ball/screen_ocr_launch_latch_guard_test.dart	1
 test/floating_ball/screen_ocr_session_and_card_image_guard_test.dart	2
-test/floating_ball/system_floating_ball_native_guard_test.dart	7
 test/focus/resumed_focus_reclaim_guard_test.dart	2
 test/helpers/reader_engine_sources.dart	2
 test/helpers/reader_js_event_source.dart	1
@@ -158,7 +154,6 @@ test/lookup/global_lookup_shadow_guard_test.dart	6
 test/lookup/global_lookup_shell_region_guard_test.dart	9
 test/lookup/global_lookup_status_bar_guard_test.dart	1
 test/lookup/global_lookup_transient_no_owner_guard_test.dart	1
-test/lookup/global_lookup_wheel_passthrough_guard_test.dart	7
 test/lookup/inapp_webview_status_bar_guard_test.dart	1
 test/lookup/ingame_mining_failure_visibility_guard_test.dart	3
 test/lookup/lookup_match_measure_test.dart	3
