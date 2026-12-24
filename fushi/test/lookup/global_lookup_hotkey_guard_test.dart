@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-518 / TODO-1086 — source-scan guards for the app-OUTSIDE global lookup
 /// hotkey (Ctrl+Alt+D) reliability on Windows.
 ///
@@ -171,18 +173,21 @@ void main() {
     });
 
     test('游戏台词浮窗点词保留完整句子供制卡', () {
-      final int handlerAt = galOverlaySrc.indexOf(
+      final int handlerAt = anchorIndex(
+        galOverlaySrc,
         'Future<void> _onLookupText(',
       );
-      expect(handlerAt, greaterThan(-1), reason: '游戏台词浮窗查词入口必须存在');
-      final int callAt = galOverlaySrc.indexOf(
-        'GlobalLookupController.instance.lookupText(',
-        handlerAt,
+      const String lookupCallHead =
+          'GlobalLookupController.instance.lookupText(';
+      final int callAt = anchorIndex(
+        galOverlaySrc,
+        lookupCallHead,
+        from: handlerAt,
       );
-      expect(callAt, greaterThan(handlerAt));
-      final int callEnd = galOverlaySrc.indexOf(');', callAt);
-      expect(callEnd, greaterThan(callAt));
-      final String call = galOverlaySrc.substring(callAt, callEnd + 2);
+      final String call = enclosingCall(
+        galOverlaySrc,
+        callAt + lookupCallHead.length,
+      ).text;
       expect(
         call.contains('showSentenceBanner'),
         isFalse,
@@ -195,13 +200,10 @@ void main() {
         isTrue,
         reason: '制卡需要的完整句子上下文必须继续传入',
       );
-      final int filterAt = galOverlaySrc.indexOf(
+      final String filter = methodBody(
+        galOverlaySrc,
         'String _cardSentenceForGame(',
       );
-      expect(filterAt, greaterThan(-1), reason: '制卡句子过滤入口必须存在');
-      final int filterEnd = galOverlaySrc.indexOf(').text;', filterAt);
-      expect(filterEnd, greaterThan(filterAt));
-      final String filter = galOverlaySrc.substring(filterAt, filterEnd);
       expect(
         filter.contains('galLookupVisibleHookLineText('),
         isTrue,

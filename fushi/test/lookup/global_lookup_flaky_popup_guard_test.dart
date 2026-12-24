@@ -69,9 +69,10 @@ void main() {
       expect(cpp.contains('void GlobalLookupWindow::PrewarmWebView('), isTrue);
       // Prewarm builds the window + WebView2 (EnsureWebView navigates host.html)
       // and shows it OFF-SCREEN without arming visible_/the dismiss hooks.
-      final int idx = cpp.indexOf('GlobalLookupWindow::PrewarmWebView(');
-      final int end = cpp.indexOf('\n}\n', idx);
-      final String body = cpp.substring(idx, end);
+      final String body = methodBody(
+        cpp,
+        'void GlobalLookupWindow::PrewarmWebView(',
+      );
       expect(body.contains('EnsureWebView()'), isTrue);
       expect(body.contains('OffscreenX()'), isTrue);
       expect(body.contains('visible_ = false'), isTrue);
@@ -175,7 +176,10 @@ void main() {
       expect(capture, greaterThan(fire));
       // The hide() reset must sit between the hotkey firing and selection
       // capture, so native + Dart reveal state collapse to known-hidden first.
-      final String prelude = c.substring(fire, capture);
+      final String prelude = c
+          .split("glog('hotkey: FIRED")[1]
+          .split('SelectionCapture.captureForegroundSelection')
+          .first;
       // TODO-1233 — the reset hide now passes notify:false (between-lookups
       // reset, not a user dismissal → must not fire overlayHidden). The
       // unconditional-reset INTENT the guard protects is unchanged.

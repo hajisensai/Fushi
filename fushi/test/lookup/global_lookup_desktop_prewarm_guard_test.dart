@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 
+import '../helpers/source_guard.dart';
+
 /// PR #2763 审查：台词浮窗一显示就调 `prewarmDesktopStatic`。桌面查词在
 /// `hide(notify:false)` 与重新显示之间 `isShowing` 为 false，旧实现只看它就铸一个更新
 /// 的 desktop 路由，原生 SetRouteContext 把在途查词的 showAt / render / revealStack
@@ -16,12 +18,10 @@ void main() {
   ).readAsStringSync();
 
   test('桌面预热在查词在途时不铸新路由', () {
-    final int start = controller.indexOf(
+    final String body = methodBody(
+      controller,
       'Future<void> prewarmDesktopStatic() async {',
     );
-    expect(start, isNonNegative);
-    final int end = controller.indexOf('\n  }\n', start);
-    final String body = controller.substring(start, end);
     final int showing = body.indexOf(
       'if (await GlobalLookupChannel.isShowing()) return;',
     );
@@ -33,11 +33,9 @@ void main() {
   });
 
   test('「在途」= 当前路由是 desktop 且仍有效（查词入口在首个 await 前就激活路由）', () {
-    final int start = controller.indexOf('bool get desktopLookupInFlight {');
-    expect(start, isNonNegative);
-    final String body = controller.substring(
-      start,
-      controller.indexOf('\n  }\n', start),
+    final String body = methodBody(
+      controller,
+      'bool get desktopLookupInFlight {',
     );
     expect(body, contains("active.source == 'desktop'"));
     expect(body, contains('GlobalLookupChannel.isRouteValid(active)'));

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1233 — 867 app 外查词覆盖窗的 `overlayHidden` 回调契约。
 ///
 /// 背景：872 把桌面悬浮歌词点词切到覆盖窗，但视频字幕路径（路径 A）没切——因为
@@ -135,17 +137,20 @@ void main() {
       'flutter_window 把 SetHiddenCallback 接到 overlayHidden InvokeMethod',
       () {
         final String src = read('windows/runner/flutter_window.cpp');
-        final int at = src.indexOf('global_lookup_window_->SetHiddenCallback(');
-        expect(at, greaterThan(-1), reason: '必须注册 hidden 回调');
-        final int invoke = src.indexOf('"overlayHidden"', at);
+        final int at = anchorIndex(
+          src,
+          'global_lookup_window_->SetHiddenCallback(',
+        );
+        final String cb = balancedBlockFrom(
+          src,
+          at,
+          what: 'SetHiddenCallback 回调',
+        );
         expect(
-          invoke,
-          greaterThan(at),
+          cb.contains('"overlayHidden"'),
+          isTrue,
           reason: 'hidden 回调必须 InvokeMethod("overlayHidden") 回 Dart',
         );
-        // 回调签名与回传都必须带 route：同一个 channel 上跑着桌面浮窗和游戏内离屏
-        // 卡片两条路由，裸的 overlayHidden 会被 Dart 当成自己那条关了。
-        final String cb = src.substring(at, invoke + 120);
         expect(
           cb.contains('const GlobalLookupWindow::RouteContext& route'),
           isTrue,
@@ -215,13 +220,9 @@ void main() {
           6,
           reason: '用户关闭路径必须保持裸 hide()（notify 默认 true）',
         );
-        final int handOff = c.indexOf(
+        final String handOffBody = methodBody(
+          c,
           'void _handOffAdvancedMining(Map<String, Object?> message) {',
-        );
-        expect(handOff, greaterThanOrEqualTo(0));
-        final String handOffBody = c.substring(
-          handOff,
-          c.indexOf('\n  }\n', handOff),
         );
         expect(
           handOffBody,

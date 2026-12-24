@@ -235,10 +235,13 @@ void main() {
       // 模式 / 不可见」的 early-return，它也调 Hide()。整段 contains 会被那一处顶着
       // ——把自动隐藏分支里的 Hide() 换成降 alpha 的 Sync(...)，断言照样绿，而这条
       // 用例的 reason 说的恰恰就是「不许降 alpha」。
-      final int branchEnd = body.indexOf('  }', branchAt);
-      expect(branchEnd, greaterThan(branchAt));
+      final String autoHideBranch = balancedBlockFrom(
+        body,
+        anchorIndex(body, 'ToolbarAutoHideActive() && !toolbar_revealed_'),
+        what: 'ApplyToolbarVisibility 自动隐藏分支',
+      );
       expect(
-        body.substring(branchAt, branchEnd),
+        autoHideBranch,
         contains('pass_through_toolbar_.Hide()'),
         reason:
             '这个窗口盖在游戏上，留一条低 alpha 的催化带 = 一直偷着游戏那块'
@@ -346,10 +349,10 @@ void main() {
     test('③ 中键 / 侧键各自映射到 1 / 2，且复用同一条查词出口', () {
       expect(window, contains('case WM_MBUTTONUP:'));
       expect(window, contains('case WM_XBUTTONUP:'));
-      final int at = window.indexOf('case WM_MBUTTONUP:');
-      final String body = window.substring(
-        at,
-        window.indexOf('case WM_NCHITTEST:', at),
+      final String body = switchCaseBody(
+        window,
+        'case WM_MBUTTONUP:',
+        nextLabels: const <String>['case WM_NCHITTEST:'],
       );
       expect(body, contains('lookup_trigger_ == 1'));
       expect(body, contains('lookup_trigger_ == 2'));

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-867 P2 — guards for the app-OUTSIDE global-lookup popup styling.
 ///
 /// popup.css/js are SHARED by the in-app popup (Flutter-Material card chrome)
@@ -301,14 +303,21 @@ void main() {
       // native rounded edge without double-compositing translucent backgrounds.
       // The chrome rule is the .global-lookup-frame-shell block carrying the
       // radius (the first such block is the D1 reveal-gate visibility rule).
-      final int chromeAt = host.indexOf('border-radius:10px');
+      final int chromeAt = anchorIndex(
+        host,
+        'border-radius:10px',
+        lexicon: SourceLexicon.js,
+      );
       final int ruleStart = host.lastIndexOf(
         '.global-lookup-frame-shell{',
         chromeAt,
       );
-      final String rule = host.substring(
+      expect(ruleStart, greaterThanOrEqualTo(0));
+      final String rule = balancedBlockFrom(
+        host,
         ruleStart,
-        host.indexOf('}', chromeAt),
+        lexicon: SourceLexicon.js,
+        what: '.global-lookup-frame-shell 样式块',
       );
       expect(
         rule.contains('background:transparent'),
@@ -864,13 +873,11 @@ void main() {
         isTrue,
         reason: 'the host applies __hasChildPopup on its own cheap channel',
       );
-      final int applyStart = host.indexOf('function applyHasChildPopup(');
-      final int applyEnd = host.indexOf(
-        '\n  function clearFrameSelection',
-        applyStart,
+      final String applyBody = methodBody(
+        host,
+        'function applyHasChildPopup(',
+        lexicon: SourceLexicon.js,
       );
-      expect(applyEnd, greaterThan(applyStart));
-      final String applyBody = host.substring(applyStart, applyEnd);
       expect(
         applyBody.contains('win.__hasChildPopup = desired;'),
         isTrue,

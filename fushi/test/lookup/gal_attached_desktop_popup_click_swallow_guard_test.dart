@@ -136,17 +136,15 @@ void main() {
 
     test('flutter_window 暴露 setOutsideClickOwner 方法并转调 setter', () {
       final String code = compactCode(flutterWindowSource);
-      final int method = code.indexOf('method=="setOutsideClickOwner"');
-      expect(method, greaterThanOrEqualTo(0));
-      final int setter = code.indexOf(
-        'win->SetOutsideClickConsumeOwner(',
+      final int method = anchorIndex(code, 'method=="setOutsideClickOwner"');
+      final String methodBlock = balancedBlockFrom(
+        code,
         method,
+        what: 'setOutsideClickOwner 分支',
       );
-      expect(setter, greaterThan(method));
+      expect(methodBlock.contains('win->SetOutsideClickConsumeOwner('), isTrue);
       expect(
-        code
-            .substring(method, setter + 120)
-            .contains('Int64FromValue(args,"hwnd",0)'),
+        methodBlock.contains('Int64FromValue(args,"hwnd",0)'),
         isTrue,
         reason: '参数 {hwnd:int64}，0 = 清空',
       );
@@ -307,13 +305,13 @@ void main() {
         methodBody(overlayController, 'Future<void> _onLookupText('),
       );
       expect(lookup, contains('physicalPlacement:physicalPlacement'));
-      final String callback = flutterWindowSource.substring(
-        flutterWindowSource.indexOf(
+      final String callback = balancedBlockFrom(
+        flutterWindowSource,
+        anchorIndex(
+          flutterWindowSource,
           'attached_text_surface_window_->SetLookupCallback(',
         ),
-        flutterWindowSource.indexOf(
-          'attached_text_surface_window_->SetShieldStatusCallback(',
-        ),
+        what: 'SetLookupCallback 回调',
       );
       expect(callback, contains('EncodableValue("physicalWordRect")'));
       expect(callback, contains('EncodableValue("destinationViewportScreen")'));
