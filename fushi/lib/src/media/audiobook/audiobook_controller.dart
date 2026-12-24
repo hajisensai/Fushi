@@ -557,6 +557,7 @@ class AudiobookPlayerController extends ChangeNotifier {
       positionMs: positionMs,
     ));
     final bool relisten =
+        relistenAtNormalSpeed() &&
         targetGlobalMs < endGlobalMs &&
         !isAudioJump(
           fromGlobalMs: endGlobalMs,
@@ -569,7 +570,6 @@ class AudiobookPlayerController extends ChangeNotifier {
     }
     // 已在重听；或本来就不快于原速（调慢是为了听清，不能反而提速）。
     if (active != null || _player.speed <= 1.001) return;
-    if (!relistenAtNormalSpeed()) return;
     _relisten = _Relisten(
       fileIndex: from.fileIndex,
       positionMs: from.positionMs,
@@ -580,11 +580,16 @@ class AudiobookPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 播放 tick：听回跳走之前的位置就恢复倍速。seek 在途时位置是目标、单句试听时位置
-  /// 是借走的，都不算听到。
+  /// 播放 tick：听回跳走之前的位置、或重听期间开关被关掉，就恢复倍速。seek 在途时位置
+  /// 是目标、单句试听时位置是借走的，都不算听到。
   void _endRelistenIfCaughtUp() {
     final _Relisten? active = _relisten;
-    if (active == null || _pendingSeek != null) return;
+    if (active == null) return;
+    if (!relistenAtNormalSpeed()) {
+      _endRelisten();
+      return;
+    }
+    if (_pendingSeek != null) return;
     if (_coord.cueOncePreview != null) return;
     final BestKnownPositionMs at = _effectiveFilePosition;
     // 汇点：是否听回终点（倍速切换命令）。
@@ -1796,10 +1801,18 @@ class AudiobookPlayerController extends ChangeNotifier {
   ///
   /// 对齐 Hoshi `playCue(cue, stop: false)`：seek 到 cue.startMs
   /// 然后持续播放，不设 endMs 限制。
+  ///
+  /// 暂停中点的就是当前句 = 从这句接着听（歌词模式点当前行续播），不是没听清往回跳：
+  /// 按 `automatic` 跳，不进原速重听。
   @startsPlayback
   Future<void> playCueAndContinue(AudioCue cue) async {
     _coord.cancelCueOnce();
-    await skipToCue(cue);
+    final AudioCue? current = currentCue;
+    final bool resuming =
+        !_player.playing &&
+        current != null &&
+        AudiobookCueIndex.isSameCue(current, cue);
+    await skipToCue(cue, automatic: resuming);
     if (!_player.playing) {
       _coord.markPlayedOnce();
       unawaited(_activateMainPlayer());
