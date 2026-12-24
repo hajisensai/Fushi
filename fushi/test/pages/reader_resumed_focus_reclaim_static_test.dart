@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-900 源码守卫：app 回前台（[AppLifecycleState.resumed]）时阅读器必须把
 /// Flutter 焦点收回正文 _focusNode，修复「Alt+Tab 切窗回来后页级 / 全局快捷键整体
 /// 失灵、只能重启复活」。OS 层焦点丢失 headless 难稳定复现，故用接线守卫固化
@@ -29,10 +31,7 @@ void main() {
   });
 
   test('didChangeAppLifecycleState 的 resumed 分支调回收 helper', () {
-    final int lifecycle = src.indexOf('void didChangeAppLifecycleState(');
-    expect(lifecycle, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n  }', lifecycle);
-    final String body = src.substring(lifecycle, end);
+    final String body = methodBody(src, 'void didChangeAppLifecycleState(');
     expect(
       body,
       contains('AppLifecycleState.resumed'),
@@ -52,12 +51,10 @@ void main() {
   });
 
   test('回收判据含完整门控（光标 / 歌词 / 弹窗 + 路由 isCurrent）', () {
-    final int start = src.indexOf(
+    final String body = methodBody(
+      src,
       'bool _canOwnReaderFocus(FocusReclaimCause cause)',
     );
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n  }', start);
-    final String body = src.substring(start, end);
     expect(
       body.contains('_caretActive') || body.contains('_caretSurface'),
       isTrue,

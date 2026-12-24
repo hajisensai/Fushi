@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 
+import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-300 source guard：有声书文字跟随高亮在阅读器里不显示，根因是 reader 的
@@ -45,7 +46,10 @@ void main() {
     // reader 取本章 payload 走挂在整书 cue 列表上的派生索引
     // （AudiobookBridge.sentenceAudioCueIndexFor(...).payloadFor(章)）；它与
     // buildSentenceAudioPayload 共用同一个单条构造函数，见下一条。
-    final String body = readerSrc.substring(prepStart, injectStart);
+    final String body = methodBody(
+      readerSrc,
+      'Future<String?> _prepareSentenceAudioCuesJson() async {',
+    );
     expect(
       body.contains('AudiobookBridge.sentenceAudioCueIndexFor('),
       isTrue,
@@ -78,7 +82,10 @@ void main() {
   });
 
   test('_prepareSentenceAudioCuesJson 不再手写内联 payload map（会漏 text）', () {
-    final String body = readerSrc.substring(prepStart, injectStart);
+    final String body = methodBody(
+      readerSrc,
+      'Future<String?> _prepareSentenceAudioCuesJson() async {',
+    );
     expect(
       body.contains('payload.add(<String, dynamic>{'),
       isFalse,

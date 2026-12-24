@@ -19,6 +19,7 @@ import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/source_guard.dart';
 
 class _BarrierTapAppModel extends AppModel {
   _BarrierTapAppModel() : super(testPlatformServices()) {
@@ -387,7 +388,13 @@ void main() {
         reason: 'tap-lookup-off guard must run before the lookup forward',
       );
       expect(
-        body.substring(toggleGuard, body.indexOf('return;', toggleGuard)),
+        body
+            .split(
+              'if (!_lyrics.mode && !ReaderFushiSource.instance.highlightOnTap) {',
+            )
+            .last
+            .split('return;')
+            .first,
         contains('clearDictionaryResult();'),
       );
     });
@@ -426,11 +433,9 @@ void main() {
         // 正文 onTapEmpty 委托给 _handleReaderBlankTap（GitHub #3088），弹窗关栈
         // 语义在 helper 体内。
         if (body.contains('_handleReaderBlankTap(')) {
-          final int helper = corpus.indexOf('void _handleReaderBlankTap(');
-          expect(helper, greaterThan(0));
-          final String helperBody = corpus.substring(
-            helper,
-            corpus.indexOf('\n  }\n', helper),
+          final String helperBody = methodBody(
+            corpus,
+            'void _handleReaderBlankTap(',
           );
           expect(
             helperBody.contains('if (isDictionaryShown) {'),

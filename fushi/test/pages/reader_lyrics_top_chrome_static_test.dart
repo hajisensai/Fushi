@@ -91,14 +91,17 @@ void main() {
     });
 
     test('插图只在正文模式挂；章节导航在歌词模式也在（BUG-2596，跳章走音频定位）', () {
-      final String navGroup = render.substring(
-        render.indexOf('case ReaderControlItem.navigation:'),
-        render.indexOf('case ReaderControlItem.audiobook:'),
+      final String navGroup = switchCaseBody(
+        render,
+        'case ReaderControlItem.navigation:',
+        nextLabels: const <String>['case ReaderControlItem.audiobook:'],
       );
       final int gallery = navGroup.indexOf('case ReaderControlItem.gallery:');
       expect(gallery, greaterThan(0));
       // navigation 自己那段先于 gallery，且不再被 !_lyrics.mode 藏掉。
-      final String navOnly = navGroup.substring(0, gallery);
+      final String navOnly = navGroup
+          .split('case ReaderControlItem.gallery:')
+          .first;
       expect(
         navOnly,
         contains('return true;'),
@@ -106,7 +109,7 @@ void main() {
       );
       expect(navOnly, isNot(contains('_lyrics.mode')));
       expect(
-        navGroup.substring(gallery),
+        navGroup.split('case ReaderControlItem.gallery:').last,
         contains('return !_lyrics.mode;'),
         reason: '图集仍是正文文档的东西，歌词模式不挂',
       );

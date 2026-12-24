@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 void main() {
@@ -80,17 +81,11 @@ void main() {
 }
 
 String _sectionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
+  final int startIndex = anchorIndex(source, start);
+  final String tail = source.substring(startIndex + start.length);
+  expect(tail, contains(end), reason: 'Missing end marker: $end');
+  return start + tail.split(end).first;
 }
 
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
-}
+String _functionSource(String source, String start, String end) =>
+    methodBody(source, start);
