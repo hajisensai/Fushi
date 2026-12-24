@@ -643,6 +643,86 @@ void main() {
       expect(picks, 1);
     });
 
+    // 合着的锚点菜单也一直挂着：它的焦点作用域不能当 Tab 停靠点，否则焦点进去就
+    // 出不来，菜单后面的控件和主导航都走不到（app_smoke 主导航走不回第一个标签）。
+    for (final bool glass in <bool>[true, false]) {
+      testWidgets('closed menu does not trap Tab '
+          '(${glass ? 'glass' : 'Fushi'})', (WidgetTester tester) async {
+        final MenuController menu = MenuController();
+        final FocusNode before = FocusNode(debugLabel: 'before');
+        final FocusNode after = FocusNode(debugLabel: 'after');
+        addTearDown(before.dispose);
+        addTearDown(after.dispose);
+        await tester.pumpWidget(
+          app(
+            glass: glass,
+            home: Scaffold(
+              body: Column(
+                children: <Widget>[
+                  Focus(
+                    focusNode: before,
+                    child: const SizedBox(width: 80, height: 40),
+                  ),
+                  FushiMenuAnchor(
+                    controller: menu,
+                    menuChildren: <Widget>[
+                      MenuItemButton(
+                        onPressed: () {},
+                        child: const Text('item'),
+                      ),
+                    ],
+                    child: FushiPlainButton(
+                      onPressed: menu.open,
+                      borderRadius: BorderRadius.circular(8),
+                      child: const Text('trigger'),
+                    ),
+                  ),
+                  Focus(
+                    focusNode: after,
+                    child: const SizedBox(width: 80, height: 40),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        Future<void> press(LogicalKeyboardKey key) async {
+          await tester.sendKeyEvent(key);
+          await settle(tester);
+        }
+
+        /// 从 [before] 按 Tab 走一圈，每一站都是具体控件，且经过 [after]。
+        Future<void> expectFullCycle() async {
+          before.requestFocus();
+          await settle(tester);
+          final List<FocusNode> stops = <FocusNode>[before];
+          for (int i = 0; i < 6; i++) {
+            await press(LogicalKeyboardKey.tab);
+            final FocusNode focus = FocusManager.instance.primaryFocus!;
+            expect(focus, isNot(isA<FocusScopeNode>()));
+            if (focus == before) break;
+            stops.add(focus);
+          }
+          expect(before.hasPrimaryFocus, isTrue, reason: '应绕回起点：$stops');
+          expect(stops, contains(after));
+          expect(stops, hasLength(3));
+        }
+
+        await expectFullCycle();
+
+        // 键盘开、关一次之后同样不留停靠点，焦点回到触发按钮。
+        before.requestFocus();
+        await press(LogicalKeyboardKey.tab);
+        final FocusNode trigger = FocusManager.instance.primaryFocus!;
+        await press(LogicalKeyboardKey.enter);
+        expectFocusOn('item');
+        await press(LogicalKeyboardKey.escape);
+        expect(menu.isOpen, isFalse);
+        expect(FocusManager.instance.primaryFocus, same(trigger));
+        await expectFullCycle();
+      });
+    }
+
     testWidgets('glass keyboard: first item, submenu in / out, Esc back', (
       WidgetTester tester,
     ) async {

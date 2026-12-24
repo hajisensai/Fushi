@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/updates/whats_new.dart';
 import 'package:fushi/src/utils/components/fushi_logo_title.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart';
@@ -3313,6 +3314,39 @@ void main() {
     );
   });
 
+  // 首页读了「本版新内容」的三个偏好却没声明订阅，debug 下漏订审计会报错（真机冒烟红）；
+  // 其余用例没有 whatsNew 控制器，走不到这条路径。
+  testWidgets('「本版新内容」：页面声明了订阅，出卡片 → 关掉 → 看过都跟着变', (WidgetTester tester) async {
+    useSize(tester, const Size(1280, 900));
+    fushiTheme = true;
+    await prefs.setWhatsNewSeen(version: '3.3.0', seq: 0);
+    final WhatsNewController whatsNew = WhatsNewController(
+      prefs: () => prefs,
+      runningVersion: '3.4.0',
+      runningSeq: null,
+    );
+    addTearDown(whatsNew.dispose);
+    appModel = _WhatsNewAppModel(platformServices, whatsNew)
+      ..wireDatabaseForTesting(db)
+      ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
+    final Finder title = find.text(t.whats_new_card_title(version: '3.4.0'));
+
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    expect(tester.takeException(), isNull);
+    expect(title, findsWidgets);
+
+    await whatsNew.dismissCard();
+    await pumpDashboard(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(title, findsNothing);
+
+    await whatsNew.markSeen();
+    await pumpDashboard(tester);
+    expect(tester.takeException(), isNull);
+    expect(title, findsNothing);
+  });
+
   testWidgets('新装：没有任何目标（和改版前一样），今日格是经典外观、字数 + 设定入口', (
     WidgetTester tester,
   ) async {
@@ -6223,3 +6257,13 @@ class _NetMountFile implements File {
 /// H8，按 `parseBookSeriesKey` 认卷号），书名尾巴是数字（「新书1」「新书2」）会被认成
 /// 同一系列的不同卷而合并；只测排序 / 条数的用例用字母后缀，每本各成一张。
 String _seriesFreeSuffix(int i) => String.fromCharCode(0x40 + i);
+
+/// 带「本版新内容」控制器的 [AppModel]（生产在 `initialise()` 里才建它）。
+class _WhatsNewAppModel extends AppModel {
+  _WhatsNewAppModel(super.platformServices, this._controller);
+
+  final WhatsNewController _controller;
+
+  @override
+  WhatsNewController? get whatsNew => _controller;
+}
