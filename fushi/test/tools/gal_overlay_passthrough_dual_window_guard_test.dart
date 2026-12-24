@@ -297,26 +297,11 @@ void main() {
         body,
         'void FloatingLyricWindow::Render()',
       );
-      // 判据多了一维 `passthrough_blocks_mouse_`（「穿透时是否仍拦鼠标」可配），
-      // 所以锚点只取到那一维之前；后面 `contains` 再确认它确实在同一个条件里。
-      final int catchFill = render.indexOf(
-        'if (hook_text_mode_ && pass_through_ &&',
+      final String block = balancedBlockFrom(
+        render,
+        anchorIndex(render, 'if (hook_text_mode_ && pass_through_ &&'),
+        what: 'catch fill 块',
       );
-      expect(
-        catchFill,
-        isNot(-1),
-        reason:
-            '穿透态 catch fill 的守门条件必须存在，且只在'
-            'hook 台词 + 穿透态下生效（歌词条 / 非穿透态整窗兜底已经可点）',
-      );
-      // 结构锚，不用固定字符窗口：块尾取下一段「高亮底色」的注释，往里插几行
-      // 合法代码不会让守卫错位。
-      final int blockEnd = render.indexOf(
-        '// Highlight range background.',
-        catchFill,
-      );
-      expect(blockEnd, greaterThan(catchFill), reason: '找不到 catch fill 块的结构尾锚');
-      final String block = render.substring(catchFill, blockEnd);
       // 行盒必须来自 DirectWrite 自己的排版（HitTestTextRange 全文范围），
       // 不能手算——手算行高会和有注音时 SetLineSpacing 加高后的真实行盒漂移。
       expect(
@@ -365,6 +350,10 @@ void main() {
         reason: 'BUG-2371：零宽行盒只跳过横向并集，纵向必须照并',
       );
       // 铺在 PushAxisAlignedClip(text_clip) 之后：滚出视口的行不能吃点击。
+      final int catchFill = anchorIndex(
+        render,
+        'if (hook_text_mode_ && pass_through_ &&',
+      );
       final int clip = render.indexOf('PushAxisAlignedClip(text_clip');
       expect(clip, isNot(-1));
       expect(
@@ -414,12 +403,10 @@ void main() {
     });
 
     test('the toolbar window is never mouse-transparent', () {
-      final int create = toolbar.indexOf('CreateWindowExW(');
-      expect(create, isNot(-1));
-      final String flags = toolbar.substring(
-        create,
-        toolbar.indexOf('kWindowClassName', create),
-      );
+      final String flags = enclosingCall(
+        toolbar,
+        anchorIndex(toolbar, 'CreateWindowExW(') + 'CreateWindowExW('.length,
+      ).text;
       expect(
         flags.contains('WS_EX_TRANSPARENT'),
         isFalse,
@@ -489,11 +476,10 @@ void main() {
         required String dartExecutor,
         required String executorRegisterCall,
       }) {
-        final int tableStart = toolbarHeader.indexOf('$tableName[');
-        expect(tableStart, greaterThan(0), reason: 'missing table $tableName');
-        final String table = toolbarHeader.substring(
-          tableStart,
-          toolbarHeader.indexOf('};', tableStart),
+        final String table = balancedBlockFrom(
+          toolbarHeader,
+          anchorIndex(toolbarHeader, '$tableName['),
+          what: 'table $tableName',
         );
         final List<String> found = RegExp(
           '"([a-zA-Z]+)"',
@@ -528,16 +514,11 @@ void main() {
         // 有声书的 togglePassThrough / toggleTransparency 就是这么绿着的：画得出、
         // 点得到、按下去什么也不发生。所以在「channel 有 case」之上再要求
         // 「注册方真的把这个 handler 传进去了」。
-        final int registerAt = dartExecutor.indexOf(executorRegisterCall);
-        expect(
-          registerAt,
-          isNonNegative,
-          reason: '找不到 $executorRegisterCall 的注册点，判据会退化成恒真',
-        );
-        final String registration = dartExecutor.substring(
-          registerAt,
-          dartExecutor.indexOf('\n    );', registerAt),
-        );
+        final int registerAt = anchorIndex(dartExecutor, executorRegisterCall);
+        final String registration = enclosingCall(
+          dartExecutor,
+          registerAt + executorRegisterCall.length,
+        ).text;
         for (final String action in expected) {
           final bool nativelyHandled = dispatcher.contains('== "$action"');
           if (nativelyHandled) continue;

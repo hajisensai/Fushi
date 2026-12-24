@@ -440,13 +440,10 @@ void main() {
         ),
         reason: '两类源分别过各自判据，且只在这一处组装。',
       );
-      String body(String name) {
-        final int start = appModel.indexOf(
-          'List<MediaDiscoverySource>$name()=>',
-        );
-        expect(start, greaterThanOrEqualTo(0), reason: '找不到 $name');
-        return appModel.substring(start, appModel.indexOf('];', start));
-      }
+      final String rawDiscovery = read('lib/src/models/discovery_host.dart');
+      String body(String name) => compactCode(
+        methodBody(rawDiscovery, 'List<MediaDiscoverySource> $name() =>'),
+      );
 
       final String builtIn = body('_builtInDiscoverySources');
       final String userServers = body('_userServerDiscoverySources');
@@ -626,17 +623,15 @@ void main() {
     });
 
     test('用户自配服务器的设置页住常显的「媒体服务器」节，不在 iOS 隐藏的「资源」节', () {
-      final String schema = compactCode(
-        read('lib/src/settings/settings_schema_services.dart'),
+      final String rawSchema = read(
+        'lib/src/settings/settings_schema_services.dart',
       );
-      final int resources = schema.indexOf("id:'services.resources'");
-      final int metadata = schema.indexOf("id:'services.metadata'");
-      final int media = schema.indexOf("id:'services.media'");
-      expect(resources, greaterThanOrEqualTo(0));
-      expect(metadata, greaterThan(resources));
-      expect(media, greaterThan(metadata));
-      final String resourcesSection = schema.substring(resources, metadata);
-      final String mediaSection = schema.substring(media);
+      final String resourcesSection = compactCode(
+        enclosingCallOf(rawSchema, "id: 'services.resources'").text,
+      );
+      final String mediaSection = compactCode(
+        enclosingCallOf(rawSchema, "id: 'services.media'").text,
+      );
       for (final String id in <String>[
         'services.opds_servers',
         'services.alist_sites',
@@ -944,11 +939,10 @@ void main() {
         1,
         reason: '播放页只许这一处取 animeMihonManager，且它在门后。',
       );
-      final int gateAt = page.indexOf(gate);
-      final int useAt = page.indexOf(use);
-      expect(gateAt, lessThan(useAt), reason: '门必须先于取用。');
+      final String afterGate = page.split(gate).sublist(1).join(gate);
+      expect(afterGate, contains(use), reason: '门必须先于取用。');
       expect(
-        page.substring(gateAt, useAt),
+        afterGate.split(use).first,
         allOf(
           contains('launch=awaitbuildAnimeSourceLaunch('),
           isNot(contains('}catch(')),
@@ -1595,19 +1589,15 @@ void main() {
 
   group('外部打赏入口由 externalDonation 门控', () {
     test('设置页的 GitHub Sponsors / Ko-fi 两项都委托 externalDonation', () {
-      final String schema = compactCode(
-        read('lib/src/settings/settings_schema_system.dart'),
+      final String rawSchema = read(
+        'lib/src/settings/settings_schema_system.dart',
       );
       for (final String id in <String>[
         'system.github_sponsors',
         'system.ko_fi',
       ]) {
-        final int start = schema.indexOf("id:'$id',");
-        expect(start, greaterThanOrEqualTo(0), reason: '找不到 $id');
-        final int end = schema.indexOf('SettingsActionItem(', start);
-        final String item = schema.substring(
-          start,
-          end < 0 ? schema.length : end,
+        final String item = compactCode(
+          enclosingCallOf(rawSchema, "id: '$id'").text,
         );
         expect(
           item,

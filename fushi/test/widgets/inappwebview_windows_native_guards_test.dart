@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// flutter_inappwebview_windows fork native 源码合并守卫
 /// （inappwebview-windows-native），合并自：
 ///   - process_exit_gate_guard_test.dart（TODO-618 fix3）
@@ -20,17 +22,8 @@ String _read(List<String> candidates, String name) {
   return file!.readAsStringSync();
 }
 
-String _body(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '$signature not found');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: '$signature must be bounded by $nextMarker',
-  );
-  return src.substring(start, end);
-}
+String _body(String src, String signature, String nextMarker) =>
+    methodBody(src, signature);
 
 String _readTextureBridgeSource() {
   final File? file =
@@ -48,17 +41,8 @@ String _readTextureBridgeSource() {
   return file!.readAsStringSync();
 }
 
-String _methodBody(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '$signature not found');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: '$signature must be bounded by $nextMarker',
-  );
-  return src.substring(start, end);
-}
+String _methodBody(String src, String signature, String nextMarker) =>
+    methodBody(src, signature);
 
 final RegExp _eventPattern = RegExp(r'\bevt=([^\s]+)');
 final RegExp _poolPattern = RegExp(r'\bpool=([^\s]+)');
@@ -221,7 +205,11 @@ void main() {
               'IsProcessExiting() early-return must guard the frame_available_() call',
         );
         // 短路使用早返回，不得退化成只记日志后继续推帧。
-        final String afterGate = pumpBody.substring(exitGate, frameReport);
+        final String afterGate = balancedBlockFrom(
+          pumpBody,
+          anchorIndex(pumpBody, 'if (IsProcessExiting())'),
+          what: 'IsProcessExiting early-return',
+        );
         expect(
           afterGate.contains('return;'),
           isTrue,
@@ -412,9 +400,9 @@ void main() {
               'recreate-skip-fits must log existing frame-pool lifetime size',
         );
 
-        final String frameBody = src.substring(
-          src.indexOf('void TextureBridge::DeliverFrameLocked('),
-          src.indexOf('bool TextureBridge::ShouldDropFrame()'),
+        final String frameBody = methodBody(
+          src,
+          'void TextureBridge::DeliverFrameLocked(',
         );
         expect(
           frameBody.contains('FrameHandlerDetail'),
@@ -535,9 +523,19 @@ void main() {
         'InAppWebViewManager::InAppWebViewManager(',
         'void InAppWebViewManager::HandleMethodCall(',
       );
-      final String delegate = ctor.substring(
-        ctor.indexOf('host_window_proc_delegate_id_ ='),
+      final int hostAssign = anchorIndex(
+        ctor,
+        'host_window_proc_delegate_id_ =',
       );
+      final int regAt = anchorIndex(
+        ctor,
+        'RegisterTopLevelWindowProcDelegate(',
+        from: hostAssign,
+      );
+      final String delegate = enclosingCall(
+        ctor,
+        regAt + 'RegisterTopLevelWindowProcDelegate('.length,
+      ).text;
       expect(delegate, contains('RegisterTopLevelWindowProcDelegate('));
       // WM_WINDOWPOSCHANGED is the one message every show / hide / minimize /
       // restore goes through (window_manager eats WM_SIZE SIZE_MINIMIZED).
@@ -617,10 +615,10 @@ void main() {
     test('host HWND sits at Flutter-view client coords: logical * window DPR, '
         'unclamped', () {
       final String pv = readPkg('custom_platform_view/custom_platform_view.cc');
-      final String setPosCall = _body(
+      final String setPosCall = balancedBlockFrom(
         pv,
-        'method_name.compare(kMethodSetPosition) == 0',
-        'return result->Success();',
+        anchorIndex(pv, 'method_name.compare(kMethodSetPosition) == 0'),
+        what: 'kMethodSetPosition 分支',
       );
       expect(setPosCall, contains('std::isfinite(x)'));
       expect(setPosCall, isNot(contains('static_cast<size_t>')));
