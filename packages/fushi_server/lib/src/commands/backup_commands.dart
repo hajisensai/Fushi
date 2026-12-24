@@ -17,6 +17,7 @@ import 'package:fushi_server/src/backup/server_backup_status.dart';
 import 'package:fushi_server/src/backup/server_backup_store.dart';
 import 'package:fushi_server/src/config/server_backup_config.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
@@ -194,15 +195,11 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
       );
     }
     final File output = File(p.absolute(outPath));
-    if (output.existsSync() && !(command['force'] as bool)) {
-      return io.fail(
-        kExitFailure,
-        tr(
-          '已存在: ${output.path}（加 --force 覆盖）',
-          'Already exists: ${output.path} (add --force to overwrite)',
-        ),
-      );
-    }
+    final bool force = command['force'] as bool;
+    final ExitCode? refused = refuseCliOutputs(io, <String>[
+      output.path,
+    ], force: force);
+    if (refused != null) return refused;
     return ctx.withRuntime((ServerRuntime rt) async {
       if (p.isWithin(rt.config.dataDir, output.path)) {
         return io.fail(
@@ -229,21 +226,30 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
           ),
         );
       }
-      final File written = await createServerBackup(
-        db: rt.db,
-        dataDir: rt.config.dataDir,
-        configFile: rt.configFile,
-        output: output,
-        includeDocuments: command['documents'] as bool,
+      final ExitCode? failed = await writeCliOutputs(
+        io,
+        <String>[output.path],
+        force: force,
+        produce: (List<File> drafts) async {
+          await createServerBackup(
+            db: rt.db,
+            dataDir: rt.config.dataDir,
+            configFile: rt.configFile,
+            output: drafts.single,
+            includeDocuments: command['documents'] as bool,
+          );
+          return null;
+        },
       );
-      final int bytes = await written.length();
+      if (failed != null) return failed;
+      final int bytes = await output.length();
       if (io.json) {
-        io.writeJson(<String, Object?>{'file': written.path, 'bytes': bytes});
+        io.writeJson(<String, Object?>{'file': output.path, 'bytes': bytes});
       } else {
         io.out.writeln(
           tr(
-            '已备份 → ${written.path}（$bytes 字节）',
-            'Backed up -> ${written.path} ($bytes bytes)',
+            '已备份 → ${output.path}（$bytes 字节）',
+            'Backed up -> ${output.path} ($bytes bytes)',
           ),
         );
         io.out.writeln(

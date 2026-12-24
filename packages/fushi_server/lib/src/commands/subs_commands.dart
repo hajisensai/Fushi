@@ -3,8 +3,8 @@
 /// ```
 /// subs search   <videoId|file> [--provider opensubtitles|subdl|jimaku] [-l ja] [--query …] [--season N] [--episode N]
 /// subs download <resultId> --to <video> [--out x.srt] [--force]
-/// subs sync     <video> <subtitle> [--dry-run] [--force] [--out x.srt]
-/// subs restore  <subtitle> [--out x.srt]
+/// subs sync     <video> <subtitle> [--dry-run] [--force] [--out x.srt [--overwrite]]
+/// subs restore  <subtitle> [--out x.srt] [--force]
 /// subs check    <video> <subtitle>
 /// ```
 ///
@@ -38,6 +38,7 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken, videoSeasonToken;
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/server_runtime.dart';
@@ -50,16 +51,16 @@ String get _usage => tr(
 subs（外挂字幕；凭据只读环境变量 / 偏好表，见 subs_commands.dart 文件头）:
   subs search   <videoId|file> [--provider opensubtitles|subdl|jimaku] [-l ja] [--query 标题] [--season N] [--episode N]
   subs download <resultId> --to <video> [--out x.srt] [--force]   （resultId 取自上一次 subs search）
-  subs sync     <video> <subtitle> [--dry-run] [--force] [--out x.srt]   （按视频内嵌文本轨对时间轴，需 ffmpeg）
-  subs restore  <subtitle> [--out x.srt]   （找回 subs sync 改写前的原稿）
+  subs sync     <video> <subtitle> [--dry-run] [--force] [--out x.srt [--overwrite]]   （按视频内嵌文本轨对时间轴，需 ffmpeg）
+  subs restore  <subtitle> [--out x.srt] [--force]   （找回 subs sync 改写前的原稿）
   subs check    <video> <subtitle>   （字幕时长是否与视频自洽，需 ffprobe）
   每个子命令都支持 --json。''',
   '''
 subs (external subtitles; credentials are read only from environment variables / the preferences table, see the header of subs_commands.dart):
   subs search   <videoId|file> [--provider opensubtitles|subdl|jimaku] [-l ja] [--query title] [--season N] [--episode N]
   subs download <resultId> --to <video> [--out x.srt] [--force]   (resultId comes from the last subs search)
-  subs sync     <video> <subtitle> [--dry-run] [--force] [--out x.srt]   (retimes the subtitle against the video's embedded text track; needs ffmpeg)
-  subs restore  <subtitle> [--out x.srt]   (recovers the original from before subs sync rewrote it)
+  subs sync     <video> <subtitle> [--dry-run] [--force] [--out x.srt [--overwrite]]   (retimes the subtitle against the video's embedded text track; needs ffmpeg)
+  subs restore  <subtitle> [--out x.srt] [--force]   (recovers the original from before subs sync rewrote it)
   subs check    <video> <subtitle>   (checks the subtitle duration is consistent with the video; needs ffprobe)
   Every subcommand supports --json.''',
 );
@@ -145,6 +146,11 @@ void buildSubsParser(ArgParser subs) {
         'Apply even when the evidence only reaches the "needs confirmation" tier',
       ),
     )
+    ..addFlag(
+      'overwrite',
+      negatable: false,
+      help: tr('--out 的文件已存在时覆盖', 'Overwrite the --out file if it exists'),
+    )
     ..addOption(
       'out',
       abbr: 'o',
@@ -153,11 +159,17 @@ void buildSubsParser(ArgParser subs) {
         'Write elsewhere (default: rewrite in place; the original is kept and recoverable with subs restore)',
       ),
     );
-  addJsonFlag(subs.addCommand('restore')).addOption(
-    'out',
-    abbr: 'o',
-    help: tr('写到别处（缺省原地还原）', 'Write elsewhere (default: restore in place)'),
-  );
+  addJsonFlag(subs.addCommand('restore'))
+    ..addOption(
+      'out',
+      abbr: 'o',
+      help: tr('写到别处（缺省原地还原）', 'Write elsewhere (default: restore in place)'),
+    )
+    ..addFlag(
+      'force',
+      negatable: false,
+      help: tr('--out 的文件已存在时覆盖', 'Overwrite the --out file if it exists'),
+    );
   addJsonFlag(subs.addCommand('check'));
 }
 
@@ -733,17 +745,16 @@ Future<ExitCode> subsDownload(
           fileName: download.fileName,
           language: download.language,
         );
-  if (File(outPath).existsSync() && !(sub['force'] as bool)) {
-    return io.fail(
-      kExitFailure,
-      tr(
-        '已存在: $outPath（加 --force 覆盖）',
-        'Already exists: $outPath (add --force to overwrite)',
-      ),
-    );
-  }
-  await File(outPath).parent.create(recursive: true);
-  await File(outPath).writeAsBytes(download.bytes, flush: true);
+  final bool force = sub['force'] as bool;
+  final ExitCode? failed =
+      refuseCliOutputs(
+        io,
+        <String>[outPath],
+        force: force,
+        inputs: <String>[videoPath],
+      ) ??
+      await _writeSubtitle(io, outPath, download.bytes, force: force);
+  if (failed != null) return failed;
 
   // 落盘后的时长自检只做提示：这是用户亲手挑的那一条，不替他拒收。
   final SubtitleTimingCheck check = await _timingCheck(
@@ -782,6 +793,30 @@ Future<ExitCode> subsDownload(
     );
   }
   return kExitOk;
+}
+
+Future<ExitCode?> _writeSubtitle(
+  CommandIo io,
+  String outPath,
+  Uint8List bytes, {
+  required bool force,
+}) => writeCliOutputs(
+  io,
+  <String>[outPath],
+  force: force,
+  produce: (List<File> drafts) async {
+    await drafts.single.writeAsBytes(bytes, flush: true);
+    return null;
+  },
+);
+
+/// `subs sync` / `subs restore` 的 `--out`：没给、或指的就是 [subtitlePath] 本身时返回 null
+/// （原地改写，原稿另有登记）。
+String? _elsewhere(ArgResults sub, String subtitlePath) {
+  final String? out = sub['out'] as String?;
+  if (out == null || out.trim().isEmpty) return null;
+  final String path = p.absolute(out);
+  return isSameExistingFile(path, subtitlePath) ? null : path;
 }
 
 Future<SubtitleTimingCheck> _timingCheck(
@@ -859,6 +894,18 @@ Future<ExitCode> subsSync(
   if (bad != null) return bad;
   final String videoPath = p.absolute(sub.rest[0]);
   final String subtitlePath = p.absolute(sub.rest[1]);
+  final bool overwrite = sub['overwrite'] as bool;
+  final String? elsewhere = _elsewhere(sub, subtitlePath);
+  if (elsewhere != null && !(sub['dry-run'] as bool)) {
+    final ExitCode? refused = refuseCliOutputs(
+      io,
+      <String>[elsewhere],
+      force: overwrite,
+      forceFlag: '--overwrite',
+      inputs: <String>[videoPath],
+    );
+    if (refused != null) return refused;
+  }
   final Uint8List bytes = await File(subtitlePath).readAsBytes();
   if (await findSubtitleAlignmentOriginal(bytes) != null) {
     return io.fail(
@@ -928,9 +975,7 @@ Future<ExitCode> subsSync(
     return kExitOk;
   }
   final Uint8List aligned = result.retime!.bytes;
-  final String outPath = (sub['out'] as String?)?.trim().isNotEmpty ?? false
-      ? p.absolute(sub['out'] as String)
-      : subtitlePath;
+  final String outPath = elsewhere ?? subtitlePath;
   // 先登记原稿再写：登记失败就不改，绝不留下一份找不回原样的字幕（与自动路径同一纪律）。
   try {
     await saveSubtitleAlignmentOriginal(original: bytes, aligned: aligned);
@@ -943,7 +988,17 @@ Future<ExitCode> subsSync(
       ),
     );
   }
-  await File(outPath).writeAsBytes(aligned, flush: true);
+  if (elsewhere == null) {
+    await File(outPath).writeAsBytes(aligned, flush: true);
+  } else {
+    final ExitCode? failed = await _writeSubtitle(
+      io,
+      outPath,
+      aligned,
+      force: overwrite,
+    );
+    if (failed != null) return failed;
+  }
   if (io.json) {
     io.writeJson(<String, Object?>{
       'ok': true,
@@ -1039,10 +1094,17 @@ Future<ExitCode> subsRestore(ArgResults sub, {required CommandIo io}) async {
       ),
     );
   }
-  final String outPath = (sub['out'] as String?)?.trim().isNotEmpty ?? false
-      ? p.absolute(sub['out'] as String)
-      : subtitlePath;
-  await File(outPath).writeAsBytes(original, flush: true);
+  final String? elsewhere = _elsewhere(sub, subtitlePath);
+  final String outPath = elsewhere ?? subtitlePath;
+  if (elsewhere == null) {
+    await File(outPath).writeAsBytes(original, flush: true);
+  } else {
+    final bool force = sub['force'] as bool;
+    final ExitCode? failed =
+        refuseCliOutputs(io, <String>[elsewhere], force: force) ??
+        await _writeSubtitle(io, elsewhere, original, force: force);
+    if (failed != null) return failed;
+  }
   if (io.json) {
     io.writeJson(<String, Object?>{
       'ok': true,

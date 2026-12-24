@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_h
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';

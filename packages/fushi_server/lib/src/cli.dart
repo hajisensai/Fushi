@@ -10,7 +10,7 @@
 /// fushi_server admin  reset-tls                       [--config …]
 /// fushi_server models pull|status --language ja        [--config …]
 /// fushi_server models pull moss [--moss-backend auto|cuda|vulkan|cpu]
-/// fushi_server transcribe <audio> --language ja [--out x.srt] [--config …]
+/// fushi_server transcribe <audio> --language ja [--out x.srt] [--force] [--config …]
 /// fushi_server ctl <action> …   （经 admin API 操作运行中的 serve，见 ctl_commands.dart）
 /// ```
 library;
@@ -42,6 +42,7 @@ import 'package:fushi_server/src/backup/server_backup.dart'
     show kServerFreeBytesOverrideEnv, serverFreeBytesOverride;
 import 'package:fushi_server/src/backup/server_backup_scheduler.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -188,6 +189,14 @@ ArgParser buildFushiServerCliParser() {
         'Output .srt path (default: same name as the audio)',
       ),
     )
+    ..addFlag(
+      'force',
+      negatable: false,
+      help: tr(
+        '覆盖已存在的 .srt 与同名 .tokens.jsonl',
+        'Overwrite an existing .srt and its .tokens.jsonl',
+      ),
+    )
     ..addFlag('cpu', negatable: false, help: tr('只用 CPU', 'CPU only'));
   parser.addCommand('ctl', buildCtlParser());
   for (final CliModule module in kCliModules) {
@@ -201,7 +210,7 @@ String _usageText(ArgParser parser) {
     ..writeln('fushi_server <command> [options]\n')
     ..writeln(
       'commands: init | serve | scan | status | pair ls|revoke <peerId> | '
-      'admin reset-token|reset-tls | models pull|status -l <lang> [--profile mixedAudio] | models pull moss [--moss-backend …] | transcribe <audio> -l <lang> [--profile …] | '
+      'admin reset-token|reset-tls | models pull|status -l <lang> [--profile mixedAudio] | models pull moss [--moss-backend …] | transcribe <audio> -l <lang> [--profile …] [-o x.srt] [--force] | '
       'ctl <action>\n',
     )
     ..writeln(parser.usage)
@@ -939,8 +948,8 @@ Future<ExitCode> _transcribe(
     return io.fail(
       kExitUsage,
       tr(
-        '用法: transcribe <audio> --language <tag> [--out x.srt]',
-        'Usage: transcribe <audio> --language <tag> [--out x.srt]',
+        '用法: transcribe <audio> --language <tag> [--out x.srt] [--force]',
+        'Usage: transcribe <audio> --language <tag> [--out x.srt] [--force]',
       ),
     );
   }
@@ -952,6 +961,20 @@ Future<ExitCode> _transcribe(
   if (language == null) return io.fail(kExitUsage, badLanguage);
   final String? badModel = _applyModelArg(command, io);
   if (badModel != null) return io.fail(kExitUsage, badModel);
+  // 识别要跑很久：写不了的输出在这里就拒绝。
+  final String out = p.absolute(
+    command['out'] as String? ?? p.setExtension(audio, '.srt'),
+  );
+  final String tokensOut = p.setExtension(out, '.tokens.jsonl');
+  final bool force = command['force'] as bool;
+  final ExitCode? refused = refuseCliOutputs(
+    io,
+    <String>[out, tokensOut],
+    force: force,
+    inputs: <String>[audio],
+    sidecars: <String>[tokensOut],
+  );
+  if (refused != null) return refused;
   final asr.AsrAccelerationPreference preference = command['cpu'] as bool
       ? asr.AsrAccelerationPreference.cpuOnly
       : asr.AsrAccelerationPreference.auto;
@@ -1008,14 +1031,14 @@ Future<ExitCode> _transcribe(
       tr('转录未产生结果', 'Transcription produced no result'),
     );
   }
-  final String out = command['out'] as String? ?? p.setExtension(audio, '.srt');
-  await File(result.srtPath).copy(out);
-  final File tokens = File(
-    p.join(p.dirname(result.srtPath), asr.AsrJobFiles.cueTokens),
+  final ExitCode? failed = await writeTranscript(
+    io,
+    srt: File(result.srtPath),
+    out: out,
+    tokensOut: tokensOut,
+    force: force,
   );
-  if (await tokens.exists()) {
-    await tokens.copy(p.setExtension(out, '.tokens.jsonl'));
-  }
+  if (failed != null) return failed;
   io.out.writeln(
     tr(
       '已写入 $out（${result.cueCount} 条字幕）',
@@ -1024,3 +1047,28 @@ Future<ExitCode> _transcribe(
   );
   return kExitOk;
 }
+
+/// 把识别作业目录里的 [srt]（与它旁边的逐词时间，没有就不写）放到 [out] / [tokensOut]。
+Future<ExitCode?> writeTranscript(
+  CommandIo io, {
+  required File srt,
+  required String out,
+  required String tokensOut,
+  required bool force,
+}) => writeCliOutputs(
+  io,
+  <String>[out, tokensOut],
+  force: force,
+  produce: (List<File> drafts) async {
+    await srt.copy(drafts.first.path);
+    final File tokens = File(
+      p.join(p.dirname(srt.path), asr.AsrJobFiles.cueTokens),
+    );
+    if (await tokens.exists()) {
+      await tokens.copy(drafts.last.path);
+    } else {
+      await drafts.last.delete();
+    }
+    return null;
+  },
+);

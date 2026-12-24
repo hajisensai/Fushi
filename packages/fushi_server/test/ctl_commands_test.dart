@@ -1259,6 +1259,32 @@ void main() {
       expect(admin.seen, isEmpty);
     });
 
+    test('-o：已存在没 --force 时不提交 / 不取结果；指向输入 --force 也拒绝', () async {
+      final File audio = File('${tmp.path}/a.mp3')..writeAsStringSync('x');
+      final File out0 = File('${tmp.path}/a.srt')..writeAsStringSync('mine');
+      admin.nextBody = <String, Object?>{'jobId': 'j9', 'state': 'done'};
+      for (final List<String> args in <List<String>>[
+        <String>['submit', 'asr', audio.path, '-o', out0.path],
+        <String>['submit', 'video_subtitle', audio.path, '-o', out0.path],
+        <String>['result', 'j9', '-o', out0.path],
+      ]) {
+        expect(await ctl(<String>['jobs', ...args]), 1, reason: '$args');
+      }
+      expect(
+        await ctl(<String>[
+          'jobs', 'submit', 'asr', audio.path, '-o', audio.path, '--force', //
+        ]),
+        64,
+      );
+      expect(admin.seen, isEmpty);
+      expect(out0.readAsStringSync(), 'mine');
+      expect(
+        await ctl(<String>['jobs', 'result', 'j9', '-o', out0.path, '--force']),
+        0,
+      );
+      expect(jsonDecode(out0.readAsStringSync()), admin.nextBody);
+    });
+
     test('jobs ls / rm 仍走 admin 自己的接口', () async {
       await ctl(<String>['jobs']);
       await ctl(<String>['jobs', 'rm', 'j1', '--yes']);
