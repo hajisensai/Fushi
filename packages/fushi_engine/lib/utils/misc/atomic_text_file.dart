@@ -47,7 +47,8 @@ File temporaryFileForAtomicWrite(File target) =>
 /// 经典替换（`File.rename` / `MoveFileEx`）在目标还有**任何**打开着的句柄时都
 /// 「拒绝访问」，连 `existsSync` / `stat` 在内核里那一下短暂打开、杀软 / 索引器
 /// 扫刚落盘的文件都算（BUG-5651）；POSIX 语义下带 `FILE_SHARE_DELETE` 的句柄不再
-/// 挡替换。文件系统不支持时（FAT / exFAT、部分网络盘）退回经典替换。
+/// 挡替换，杀软按文件 ID 打开的句柄也不挡（BUG-6407）。文件系统不支持时（FAT /
+/// exFAT、部分网络盘）退回经典替换。
 ///
 /// 别人正把 [target] 打开着读（`dart:io` 打开文件不带 `FILE_SHARE_DELETE`）时，
 /// 两种语义的 rename 都会失败。与写者并发的读者用
