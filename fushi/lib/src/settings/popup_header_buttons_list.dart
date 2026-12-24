@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/mining/card_type_label.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -350,13 +351,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
 
   String _schemeSummary(PopupMiningScheme s) => <String>[
     t.popup_mining_scheme_subtitle,
-    if (s.deckName != null) s.deckName!,
-    if (s.noteTypeName != null) s.noteTypeName!,
-    if (s.cardType != null) cardTypeLabel(s.cardType!),
-    if (s.fieldTemplates.isNotEmpty)
-      t.popup_mining_scheme_summary_fields(count: s.fieldTemplates.length),
-    if (s.omitAudio) t.popup_mining_scheme_omit_audio,
-    if (s.omitImage) t.popup_mining_scheme_omit_image,
+    ...popupMiningSchemeDetails(s),
   ].join(' · ');
 }
 

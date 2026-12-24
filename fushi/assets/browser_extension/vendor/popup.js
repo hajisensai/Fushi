@@ -9280,7 +9280,10 @@ function createEntryHeader(entry, idx) {
         const dupArgs = schemeOverrides
             ? { expression, reading, overrides: schemeOverrides }
             : { expression, reading };
-        const idleTip = () => (scheme ? scheme.label : fushiMineShortcutHint());
+        // 方案按钮的提示：名字，下一行是它做什么（与设置里按钮列表的说明同一份文字）。
+        const idleTip = () => (scheme
+            ? (scheme.details ? scheme.label + '\n' + scheme.details : scheme.label)
+            : fushiMineShortcutHint());
         let queuedLocally = false;
         // 本按钮那次后台写卡的凭据（宿主 queued 回包的 queuedToken），结局推来时凭它认领。
         let queuedToken = null;
@@ -9672,6 +9675,8 @@ function createEntryHeader(entry, idx) {
         mineButton.dataset.mineGlyph = 'add';
         // 方案名随按钮走（BUG-6360）：任何重画入口都按它画「+名字」。
         if (scheme) mineButton.dataset.mineSchemeLabel = scheme.label || '';
+        // 读屏：名字是 aria-label（画法函数写），做什么是补充说明。
+        if (scheme && scheme.details) mineButton.setAttribute('aria-description', scheme.details);
         __fushiPaintMineGlyph(mineButton);
         if (scheme) {
             // 方案按钮换掉 `.mine-button`：快捷键 / 高级制卡回点 / 宿主刷新只认一键「+」那颗。
@@ -9813,9 +9818,13 @@ function createEntryHeader(entry, idx) {
             for (const [schemeSlot, scheme] of Object.entries(schemes)) {
                 if (!scheme || typeof scheme !== 'object') continue;
                 const label = typeof scheme.label === 'string' ? scheme.label : '';
+                // 「这颗按钮做什么」（卡型 · 卡组 · 笔记类型…），宿主按界面语言写好；
+                // 全跟随设置时没有这一项。
+                const details = typeof scheme.details === 'string' ? scheme.details : '';
                 addHeaderSlot(schemeSlot, buildMineButton({
                     slot: schemeSlot,
                     label,
+                    details,
                     overrides: scheme.overrides,
                 }));
             }

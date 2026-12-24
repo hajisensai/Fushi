@@ -1038,6 +1038,15 @@
     overflow-wrap: anywhere;
 }
 
+/* 按钮提示可以有两行（制卡方案按钮：名字 + 它做什么，popup.js idleTip 用 \n 分行）。
+   单行 nowrap + max-width 时长提示会伸出提示框背景（文字越界），这里按内容宽、超宽折行，
+   保留换行符，宽度不超出弹窗。 */
+.fushi-btn-tip {
+    max-width: min(260px, calc(100vw - 8px));
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
 .audio-hint.visible,
 .inline-hint.visible,
 .fushi-btn-tip.visible {

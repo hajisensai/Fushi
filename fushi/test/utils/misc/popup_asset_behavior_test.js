@@ -6222,6 +6222,38 @@ async function testMiningSchemeButtonIsItsOwnMineButton() {
   assert.equal(mine.dataset.mined, '1');
 }
 
+// 方案按钮的悬停提示：名字，下一行是它做什么（宿主写好的 details，与设置里按钮列表的
+// 说明同一份文字）；读屏把它当补充说明。没有 details（全跟随设置）就只有名字。
+async function testMiningSchemeButtonTipShowsWhatItDoes() {
+  const context = loadPopup();
+  context.window.__fushiHeaderButtons = {
+    order: [], hidden: [],
+    schemes: {
+      'scheme:audio': {label: 'Audio video', details: 'Audio card · Listening', overrides: {deck: 'Listening'}},
+      'scheme:plain': {label: 'Plain', overrides: {}},
+    },
+  };
+  context.window.flutter_inappwebview.callHandler = (name) =>
+    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  const schemes = [];
+  (function walk(node) {
+    for (const child of node.children || []) {
+      if (child.classList && child.classList.contains('mine-scheme-button')) schemes.push(child);
+      walk(child);
+    }
+  })(header);
+  assert.equal(schemes.length, 2);
+  const [audio, plain] = schemes;
+  assert.equal(audio.dataset.fushiTip, 'Audio video\nAudio card · Listening',
+    'the tip names the button, then what it does');
+  assert.equal(audio.getAttribute('aria-label'), 'Audio video', 'the accessible name stays the label');
+  assert.equal(audio.getAttribute('aria-description'), 'Audio card · Listening');
+  assert.equal(plain.dataset.fushiTip, 'Plain', 'no details: the tip is just the name');
+  assert.ok(!plain.getAttribute('aria-description'));
+}
+
 async function testMiningSchemeButtonNotBlockedByQueuedPlainCard() {
   const context = loadPopup();
   const mined = [];
@@ -6446,6 +6478,7 @@ testHeaderButtonsDefaultOrderUnchangedWithoutConfig()
   .then(testBridgeCapsInPageFallback)
   .then(testHeaderButtonsFollowUserOrderAndHidden)
   .then(testMiningSchemeButtonIsItsOwnMineButton)
+  .then(testMiningSchemeButtonTipShowsWhatItDoes)
   .then(testMiningSchemeButtonNotBlockedByQueuedPlainCard)
   .then(testMiningButtonsFoldIntoOverflowAfterThree)
   .then(testMiningSchemeButtonsAbsentWhenMiningModuleOff)

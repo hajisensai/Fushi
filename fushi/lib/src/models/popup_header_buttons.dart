@@ -442,13 +442,20 @@ class PopupHeaderButtonsConfig {
   /// 注入 popup.js 的 `window.__fushiHeaderButtons`：顺序、隐藏、方案（槽位 → 按钮名
   /// 与单次制卡覆盖项，覆盖项形态与 `MiningRequestOverrides.toJson` 一致，popup.js
   /// 原样塞进 payload 的 `miningOverrides`）。
-  Map<String, Object?> toPopupJson() => <String, Object?>{
+  ///
+  /// [detailsOf]：按钮悬停提示里名字下面那行（这颗按钮做什么，已按界面语言写好；
+  /// 本模型层不碰界面文字，由注入方传 `popupMiningSchemeTipDetails`）。空串不写。
+  Map<String, Object?> toPopupJson({
+    String Function(PopupMiningScheme scheme)? detailsOf,
+  }) => <String, Object?>{
     'order': order,
     'hidden': hidden.toList(),
     'schemes': <String, Object?>{
       for (final PopupMiningScheme s in schemes)
         s.slot: <String, Object?>{
           'label': s.label,
+          if (detailsOf?.call(s) case final String d when d.isNotEmpty)
+            'details': d,
           'overrides': s.overrides.toJson(),
         },
     },
