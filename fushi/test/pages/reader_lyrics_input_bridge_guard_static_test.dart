@@ -87,11 +87,10 @@ void main() {
       // 重置滚动（→ 高亮看似回第一句）并抖动，叠加重载路径成持续闪烁。故歌词就绪
       // **必须不再**在 loadData 后强夺焦（ESC 改由任一交互后的 reclaim 覆盖）。
       // 覆盖层架构下歌词就绪是独立的 _onLyricsDocumentReady（不再是正文就绪的分支）。
-      final int m = src.indexOf('Future<void> _onLyricsDocumentReady(');
-      expect(m, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('Widget _buildLyricsWebView() {', m);
-      expect(end, greaterThan(m));
-      final String ready = src.substring(m, end);
+      final String ready = methodBody(
+        src,
+        'Future<void> _onLyricsDocumentReady(',
+      );
       expect(ready, contains('_rebuild(_lyrics.markPageReady)'));
       expect(
         ready,
@@ -109,18 +108,13 @@ void main() {
       // 保位不跳、绝不重载。旧码在 `idx<0` 分支无条件 `_loadLyricsPage()`，重载又以
       // 过期 entry index 生成 currentIndex → 恒第一句 + 无限重载闪烁。守卫后重载只剩
       // 「窗外合法重载」一处。
-      final int s = src.indexOf('void _syncLyricsOverlayCue(');
-      expect(s, greaterThanOrEqualTo(0));
-      final int e = src.indexOf('Future<void> _onLyricsDocumentReady(', s);
-      expect(e, greaterThan(s));
-      final String sync = src.substring(s, e);
+      final String sync = methodBody(src, 'void _syncLyricsOverlayCue(');
       // BUG-4007 R2 起该早退分支先下发播放态再 return（播放态与当前行解耦），
       // 但「保位不跳、绝不重载」不变：分支里不重载、不给当前行也不摘高亮。
-      final int guard = sync.indexOf('if (sourceIdx < 0) {');
-      expect(guard, greaterThanOrEqualTo(0));
-      final int branchEnd = sync.indexOf('return;', guard);
-      expect(branchEnd, greaterThan(guard));
-      final String branch = sync.substring(guard, branchEnd);
+      final String branch = balancedBlockFrom(
+        sync,
+        anchorIndex(sync, 'if (sourceIdx < 0) {'),
+      );
       expect(branch, isNot(contains('_loadLyricsPage')));
       expect(branch, isNot(contains('__lyricsSetCue')));
       // 只带播放态的同步脚本：无 cue（不换当前行）、无 clearCue（保留原高亮）。
@@ -132,7 +126,13 @@ void main() {
       expect(branch, isNot(contains('clearCue')));
       // 守卫之后只剩「cue 移出已载窗口」这一处重载（守卫之前那处是无整书 cue 的书
       // 跨章换了章 cue 列表，与 sourceIdx 无关）。
-      expect('_loadLyricsPage()'.allMatches(sync.substring(guard)).length, 1);
+      final List<String> afterGuard = sync.split('if (sourceIdx < 0) {');
+      expect(
+        '_loadLyricsPage()'
+            .allMatches(afterGuard.sublist(1).join('if (sourceIdx < 0) {'))
+            .length,
+        1,
+      );
     },
   );
 

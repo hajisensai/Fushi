@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 
 import '../widgets/widget_test_helpers.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-826：查词弹窗顶栏（Flutter chrome）在窄宽时按钮重叠。
 ///
@@ -166,15 +167,7 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final int start = src.indexOf('Widget? buildPopupAudioControls()');
-    expect(
-      start,
-      isNonNegative,
-      reason: 'buildPopupAudioControls 必须存在（顶栏 header 构建入口）。',
-    );
-    final int end = src.indexOf('// ── Helpers', start);
-    expect(end, greaterThan(start));
-    final String fn = src.substring(start, end);
+    final String fn = methodBody(src, 'Widget? buildPopupAudioControls()');
 
     expect(
       fn.contains('FittedBox('),
@@ -351,18 +344,16 @@ void main() {
     final String reader = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final int start = reader.indexOf('Widget? buildPopupAudioControls()');
-    final String fn = reader.substring(
-      start,
-      reader.indexOf('// ── Helpers', start),
-    );
+    final String fn = methodBody(reader, 'Widget? buildPopupAudioControls()');
     expect(fn.contains('dictionaryPopupTopActionConstraints()'), isTrue);
     expect(fn.contains('ReaderChromeScaler('), isFalse);
     final String video = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
-    final int vs = video.indexOf('Widget? buildPopupHeaderFor(int index)');
-    final String vfn = video.substring(vs, video.indexOf('/// 关闭查词浮层栈中第', vs));
+    final String vfn = methodBody(
+      video,
+      'Widget? buildPopupHeaderFor(int index)',
+    );
     expect(vfn.contains('dictionaryPopupTopActionConstraints()'), isTrue);
   });
 }

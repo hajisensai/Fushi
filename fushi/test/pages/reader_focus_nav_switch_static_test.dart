@@ -160,11 +160,10 @@ void main() {
         reason: '缺确定性落焦的单一所有者',
       );
       // 门控：光标态 / 弹窗 / 歌词态不抢。
-      final int start = src.indexOf(
+      final String body = methodBody(
+        src,
         'bool _canOwnReaderFocus(FocusReclaimCause cause)',
       );
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
       expect(
         body.contains('_caretActive') || body.contains('_caretSurface'),
         isTrue,
@@ -190,9 +189,7 @@ void main() {
         'void _onSpreadReady() {',
         'void _onRestoreFailed(RestoreFailed failure) {',
       ]) {
-        final int start = nav.indexOf(handler);
-        expect(start, isNonNegative, reason: '找不到 $handler');
-        final String body = nav.substring(start, nav.indexOf('\n  }\n', start));
+        final String body = methodBody(nav, handler);
         expect(
           body.contains(
             '_focusOwnership.reclaim(FocusReclaimCause.contentReady)',
@@ -288,7 +285,7 @@ void main() {
           // 正文 onTapEmpty 委托给 _handleReaderBlankTap（GitHub #3088：单击查词
           // 关闭时 onTap 也走它），焦点回收落在 helper 体内。
           final String body = handlerBody.contains('_handleReaderBlankTap(')
-              ? handlerBody + _methodBody(code, 'void _handleReaderBlankTap(')
+              ? handlerBody + methodBody(code, 'void _handleReaderBlankTap(')
               : handlerBody;
           expect(
             body.contains('_focusOwnership.reclaim(FocusReclaimCause.gesture)'),
@@ -321,15 +318,6 @@ void main() {
       );
     });
   });
-}
-
-/// 取 `[signature]` 起到方法体结束（两格缩进的 `}` 行）的源码。
-String _methodBody(String code, String signature) {
-  final int start = code.indexOf(signature);
-  expect(start, isNonNegative, reason: '找不到 `$signature`');
-  final int end = code.indexOf('\n  }\n', start);
-  expect(end, greaterThan(start), reason: '`$signature` 方法体没闭合');
-  return code.substring(start, end);
 }
 
 /// 折叠所有连续空白为单个空格，便于匹配被 dart format 折行的多行表达式。

@@ -421,7 +421,6 @@ test/pages/media_item_edit_dialog_md3_static_test.dart	1
 test/pages/mining_count_wiring_static_test.dart	1
 test/pages/music/music_lyrics_apple_layout_test.dart	1
 test/pages/popup_anchor_placement_guard_test.dart	1
-test/pages/popup_auto_expand_dictionaries_test.dart	3
 test/pages/popup_copy_shortcut_and_menu_guard_test.dart	2
 test/pages/popup_dict_flutter_activity_static_test.dart	2
 test/pages/popup_dict_style_1009_guard_test.dart	1
@@ -438,11 +437,9 @@ test/pages/popup_mine_button_anki_truth_static_test.dart	1
 test/pages/popup_mine_button_overwrite_latest_static_test.dart	2
 test/pages/popup_mine_failure_hint_test.dart	1
 test/pages/popup_owned_context_menu_selector_test.dart	2
-test/pages/popup_pitch_merge_identical_test.dart	3
 test/pages/popup_secondary_action_triggers_guard_test.dart	1
 test/pages/popup_selection_copy_search_iframe_guard_test.dart	1
 test/pages/popup_settings_injection_memo_test.dart	2
-test/pages/popup_topbar_no_overlap_guard_test.dart	3
 test/pages/popup_topbar_uniform_size_test.dart	1
 test/pages/popup_webview_disable_context_menu_guard_test.dart	1
 test/pages/pr910_mouse_cancel_no_cursor_prefix_guard_test.dart	1
@@ -455,7 +452,6 @@ test/pages/reader_cross_chapter_settle_guard_static_test.dart	2
 test/pages/reader_dismiss_barrier_tap_test.dart	2
 test/pages/reader_exit_maybepop_guard_test.dart	1
 test/pages/reader_fixed_layout_blank_cloak_guard_static_test.dart	1
-test/pages/reader_focus_nav_switch_static_test.dart	3
 test/pages/reader_fushi_lyrics_transition_static_test.dart	2
 test/pages/reader_fushi_vertical_test.dart	1
 test/pages/reader_gamepad_reconnect_loading_test.dart	2
@@ -469,7 +465,6 @@ test/pages/reader_init_page_width_guard_static_test.dart	1
 test/pages/reader_internal_link_guard_static_test.dart	1
 test/pages/reader_lyrics_chapter_nav_and_stats_static_test.dart	5
 test/pages/reader_lyrics_exit_and_follow_override_guard_static_test.dart	1
-test/pages/reader_lyrics_input_bridge_guard_static_test.dart	3
 test/pages/reader_lyrics_key_bridge_test.dart	4
 test/pages/reader_lyrics_mode_load_document_guard_static_test.dart	2
 test/pages/reader_lyrics_mode_reopen_guard_static_test.dart	1
