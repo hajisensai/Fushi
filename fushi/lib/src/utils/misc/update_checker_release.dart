@@ -1631,7 +1631,7 @@ Map<String, String> manifestUrlsForChannel(UpdateChannel channel) {
 /// 一套特例分支（TODO-705 方案 A，与 [buildStableReleaseFromTag] 同范式）。
 ///
 /// manifest JSON 由 CI 生成，含：`schemaVersion`/`version`/`tag`/`prerelease`/`channel`/
-/// `notes`/`assets[{name, browser_download_url}]`。重建映射：
+/// `notes`/`assets[{name, browser_download_url, size, sha256}]`。重建映射：
 /// * `tag_name: <tag>`、`prerelease: <prerelease>`、`draft: false` —— 让通道匹配通过。
 /// * `body: <notes>` —— 从 manifest 恢复 release notes。
 /// * `assets`：每项保留 `name` + **`browser_download_url`**（[UpdateAsset.fromReleaseAsset]
@@ -1703,6 +1703,11 @@ Map<String, dynamic>? buildReleaseFromManifest(
       final Object? assetDbSchema = entry['dbSchemaVersion'];
       if (assetDbSchema is int) {
         asset['dbSchemaVersion'] = assetDbSchema;
+      }
+      // 下载校验与 Windows 提权安装都靠这份哈希，丢了就等于没有校验（BUG-6455）。
+      // 格式由 UpdateAsset.fromReleaseAsset 统一规范化。
+      for (final String key in const <String>['size', 'sha256']) {
+        if (entry[key] != null) asset[key] = entry[key];
       }
       assets.add(asset);
     }
