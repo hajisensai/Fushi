@@ -132,17 +132,18 @@ void main() {
     expect(reachIdx, greaterThan(switchIdx));
     expect(
       src
-          .substring(switchIdx, reachIdx)
+          .split("id: 'local_services.fushi_api_server',")[1]
+          .split("id: 'local_services.fushi_api_reach',")
+          .first
           .contains('setFushiApiServerEnabledByUser('),
       isTrue,
       reason: '设置开关必须走「从关到开时空 key 播种」的入口',
     );
 
-    final String reachTail = src.substring(reachIdx);
-    final String reachItem = reachTail.substring(
-      0,
-      reachTail.indexOf("id: 'local_services.fushi_api_access',"),
-    );
+    final String reachItem = src
+        .split("id: 'local_services.fushi_api_reach',")[1]
+        .split("id: 'local_services.fushi_api_access',")
+        .first;
     expect(reachItem.contains('seedFushiApiKeyIfEmpty()'), isTrue);
     expect(
       reachItem.contains('actionVisible: (SettingsContext c) =>'),

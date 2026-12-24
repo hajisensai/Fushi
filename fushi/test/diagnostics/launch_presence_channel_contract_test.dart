@@ -38,11 +38,8 @@ void main() {
         ),
       ),
     );
-    final int attach = java.indexOf('public void onAttachedToEngine');
-    final int detach = java.indexOf('public void onDetachedFromEngine');
-    expect(attach, isNonNegative);
     expect(
-      java.substring(attach, detach),
+      methodBody(java, 'public void onAttachedToEngine'),
       contains('new MethodChannel(binding.getBinaryMessenger(), CHANNEL)'),
     );
     expect(java, contains('out.put("hasUi", attachedActivity != null)'));
@@ -84,13 +81,11 @@ void main() {
     expect(swift, contains('call.method == "$kLaunchPresenceQueryMethod"'));
     expect(swift, contains('"$kLaunchPresenceHasUiKey": hasUi'));
     expect(swift, contains('"$kLaunchPresenceDetailKey":'));
-    final int install = swift.indexOf(
-      'private func installChannels(binaryMessenger: FlutterBinaryMessenger)',
-    );
-    expect(install, isNonNegative);
-    final int nextFunc = swift.indexOf('\n  private ', install + 10);
     expect(
-      swift.substring(install, nextFunc),
+      methodBody(
+        swift,
+        'private func installChannels(binaryMessenger: FlutterBinaryMessenger)',
+      ),
       contains(
         'FushiLaunchPresence.register(binaryMessenger: binaryMessenger)',
       ),
