@@ -12,13 +12,6 @@
   "subscription_edit_title": "Edit langganan",
   "subscription_edit_title_exclude": "Judul tidak boleh berisi",
   "subscription_edit_title_include": "Judul harus berisi",
-  "subscription_error_backend_missing": "Tidak ada backend unduhan yang terikat ke langganan ini. Periksa pengaturan unduhan.",
-  "subscription_error_config_invalid": "Pengaturan langganan ini tidak valid. Hapus lalu berlangganan lagi.",
-  "subscription_error_generic": "Pemeriksaan terakhir gagal",
-  "subscription_error_provider_failed": "Situs sumber tidak dapat dijangkau. Akan dicoba lagi pada pemeriksaan berikutnya.",
-  "subscription_error_provider_missing": "Situs sumber untuk langganan ini belum disiapkan di perangkat ini",
-  "subscription_error_rules_invalid": "Aturan versi belum lengkap. Edit langganan untuk melengkapinya.",
-  "subscription_error_target_source_missing": "Pustaka tujuan langganan ini sudah tidak ada. Edit langganan untuk memilih pustaka.",
   "subscription_fulfilled_chip": "Sudah diunduh, dimatikan",
   "subscription_history_title": "Riwayat kecocokan",
   "subscription_item_status_discovered": "Menunggu",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Tanggal ditambahkan",
   "subscription_sort_last_checked": "Terakhir diperiksa",
   "subscription_sort_last_matched": "Kecocokan terakhir",
-  "subscription_stale_chip": "Tidak ada pembaruan selama $period",
-  "subscription_time_in_days": "dalam $n hari",
-  "subscription_time_in_hours": "dalam $n jam",
-  "subscription_time_in_minutes": "dalam $n mnt",
-  "subscription_time_soon": "segera"
+  "subscription_stale_chip": "Tidak ada pembaruan selama $period"
 }

@@ -8,7 +8,6 @@
   "tts_substitutions_add": "เพิ่มการแทนที่",
   "tts_substitutions_add_name": "เพิ่มคำอ่านชื่อ",
   "tts_substitutions_delete": "ลบ",
-  "tts_substitutions_edit": "แก้ไข",
   "tts_substitutions_empty": "ยังไม่มีการแทนที่",
   "tts_substitutions_enabled": "เปิดใช้งาน",
   "tts_substitutions_evidence_official": "แหล่งทางการ ${host}",

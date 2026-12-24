@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "ملفات الصوت الأصلية التي استوردتها",
   "delete_disclosure_audiobook_book_kept": "الكتاب نفسه وتقدم القراءة فيه",
   "delete_disclosure_audiobook_files": "ملفات الصوت والترجمات المحاذاة التي نسخها Fushi إلى مخزنه الخاص",
-  "delete_disclosure_audiobook_source_kept": "ملفات الصوت الأصلية التي استوردتها",
   "delete_disclosure_book_audiobook": "ملفات الصوت والترجمات المحاذاة للكتاب الصوتي المرفق، إن وُجد",
   "delete_disclosure_book_extracted": "ملفات الكتاب التي استخرجها Fushi إلى مخزنه الخاص",
   "delete_disclosure_book_records": "تقدم القراءة والإشارات المرجعية والوسوم وبيانات الترجمة",

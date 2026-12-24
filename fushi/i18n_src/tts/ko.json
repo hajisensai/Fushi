@@ -8,7 +8,6 @@
   "tts_substitutions_add": "치환 추가",
   "tts_substitutions_add_name": "이름 읽기 추가",
   "tts_substitutions_delete": "삭제",
-  "tts_substitutions_edit": "편집",
   "tts_substitutions_empty": "아직 치환 규칙이 없습니다",
   "tts_substitutions_enabled": "활성화",
   "tts_substitutions_evidence_official": "공식 출처 ${host}",

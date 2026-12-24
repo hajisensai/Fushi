@@ -1,6 +1,6 @@
 {
   "interconnect_ai_relay_host_toggle": "Let paired devices use this device's AI",
-  "interconnect_ai_relay_host_toggle_desc": "已配對裝置可以把本機加為 AI 提供商。請求用本機設定的提供商執行，API Key 不離開本機，費用記在本機的帳戶上。",
+  "interconnect_ai_relay_host_toggle_desc": "已配對裝置可以把本機加為 AI 提供商。請求用本機設定的提供商執行，API 金鑰不離開本機，費用記在本機的帳戶上。",
   "interconnect_auto_sync": "自動同步",
   "interconnect_auto_sync_hint": "開啟應用、切到背景時以及運行中定期與已配對裝置合併進度、統計、收藏夾與合集。與雲端同步的自動同步互不影響",
   "interconnect_backup_backend": "用互聯做備份後端",
@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "設定傳輸需要與對端走 HTTPS 連線。請重新配對對端，讓連線改走 HTTPS。",
   "interconnect_profile_reason_pairing": "對端只接受已配對裝置的設定傳輸。請重新配對對端後再試。",
   "interconnect_profile_reason_unavailable": "對端還沒有可下載的設定。請先從某部裝置上傳一份設定到對端。",
-  "interconnect_profile_section": "配置檔案",
   "interconnect_profile_unsupported": "對端不提供配置傳輸（需要 HTTPS 且對端版本較新）。",
   "interconnect_profile_upload": "上傳配置到對端",
   "interconnect_profile_upload_desc": "把本機當前配置發給已配對的對端，在那邊落成一份新配置。",

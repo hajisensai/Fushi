@@ -12,13 +12,6 @@
   "subscription_edit_title": "Abonnement bearbeiten",
   "subscription_edit_title_exclude": "Titel darf nicht enthalten",
   "subscription_edit_title_include": "Titel muss enthalten",
-  "subscription_error_backend_missing": "Diesem Abonnement ist kein Download-Backend zugeordnet. Prüfe die Download-Einstellungen.",
-  "subscription_error_config_invalid": "Die Einstellungen dieses Abonnements sind ungültig. Lösche es und abonniere erneut.",
-  "subscription_error_generic": "Letzte Prüfung fehlgeschlagen",
-  "subscription_error_provider_failed": "Die Ressourcenseite war nicht erreichbar. Bei der nächsten Prüfung wird es erneut versucht.",
-  "subscription_error_provider_missing": "Die Ressourcenseite für dieses Abonnement ist auf diesem Gerät nicht eingerichtet",
-  "subscription_error_rules_invalid": "Die Versionsregeln sind unvollständig. Bearbeite das Abonnement, um sie zu ergänzen.",
-  "subscription_error_target_source_missing": "Die Bibliothek, in die dieses Abonnement speichert, existiert nicht mehr. Bearbeite das Abonnement, um eine auszuwählen.",
   "subscription_fulfilled_chip": "Heruntergeladen, ausgeschaltet",
   "subscription_history_title": "Trefferverlauf",
   "subscription_item_status_discovered": "Ausstehend",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Hinzugefügt am",
   "subscription_sort_last_checked": "Zuletzt geprüft",
   "subscription_sort_last_matched": "Letzter Treffer",
-  "subscription_stale_chip": "Seit $period keine Updates",
-  "subscription_time_in_days": "in $n Tagen",
-  "subscription_time_in_hours": "in $n Std.",
-  "subscription_time_in_minutes": "in $n Min.",
-  "subscription_time_soon": "bald"
+  "subscription_stale_chip": "Seit $period keine Updates"
 }

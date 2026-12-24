@@ -35,7 +35,7 @@
   "lyrics_illustration_previous": "上一張插圖",
   "lyrics_layout_swap_sides": "左右互換",
   "lyrics_mode": "歌詞模式",
-  "lyrics_mode_hint_body": "歌詞模式有自己的字體大小設定。你可以在 ⚙ 設定 → 排版 中調整。",
+  "lyrics_mode_hint_body": "歌詞模式有獨立的字號設定，可在「設定 › 排版」中調整。",
   "lyrics_mode_hint_title": "歌詞模式",
   "lyrics_search_empty_hint": "搜尋本書的有聲書字幕",
   "lyrics_search_results_truncated": "僅顯示前 $n 條（共 $total 條）",

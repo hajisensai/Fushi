@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "Die Seite verlangt eine Verifizierung durch einen Menschen",
   "discovery_download_queued": "Zu Downloads hinzugefügt",
   "discovery_empty": "Keine Ergebnisse",
-  "discovery_enter_query_hint": "Stichwort zum Suchen eingeben",
   "discovery_filter_hide_suspected_manga": "Mutmaßliche Manga ausblenden",
   "discovery_filter_hide_zero_seeders": "Ohne Seeder ausblenden",
   "discovery_game_type_all": "Alle",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Server verbinden",
   "discovery_source_add_title": "Quelle hinzufügen",
-  "discovery_source_capability_browsable": "Ordner durchsuchen oder suchen",
-  "discovery_source_capability_search_only": "Nur Suche",
   "discovery_source_chip_browsable": "Durchstöberbar",
   "discovery_source_chip_pinned": "Angeheftet",
   "discovery_source_chip_preset": "Integriert",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Angeheftete zuerst, dann in deiner Reihenfolge",
   "discovery_sources_settings_hint": "Welche integrierten Quellen an der Suche unter „Alle Quellen\" auf der Entdecken-Seite teilnehmen. Eine einzelne Quelle im Dropdown auszuwählen funktioniert immer, auch wenn sie hier deaktiviert ist.",
   "discovery_sources_settings_title": "Entdecken-Quellen",
-  "discovery_sources_unavailable": "Alle Quellen sind nicht verfügbar",
-  "discovery_torrent_failed": "Torrent-Aufgabe konnte nicht hinzugefügt werden",
-  "discovery_torrent_pushed": "Torrent-Aufgabe hinzugefügt"
+  "discovery_sources_unavailable": "Alle Quellen sind nicht verfügbar"
 }

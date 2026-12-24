@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "Le site exige une vérification humaine",
   "discovery_download_queued": "Ajouté aux téléchargements",
   "discovery_empty": "Aucun résultat",
-  "discovery_enter_query_hint": "Entrez un mot-clé pour rechercher",
   "discovery_filter_hide_suspected_manga": "Masquer les manga présumés",
   "discovery_filter_hide_zero_seeders": "Masquer les sans seeders",
   "discovery_game_type_all": "Tous",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Connecter un serveur",
   "discovery_source_add_title": "Ajouter une source",
-  "discovery_source_capability_browsable": "Parcourir les dossiers ou rechercher",
-  "discovery_source_capability_search_only": "Recherche uniquement",
   "discovery_source_chip_browsable": "Navigable",
   "discovery_source_chip_pinned": "Épinglée",
   "discovery_source_chip_preset": "Intégrée",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Épinglées d'abord, puis dans votre ordre",
   "discovery_sources_settings_hint": "Quelles sources intégrées participent à la recherche Toutes les sources de la page Découvrir. Choisir une seule source dans le menu déroulant fonctionne toujours, même si elle est désactivée ici.",
   "discovery_sources_settings_title": "Sources de découverte",
-  "discovery_sources_unavailable": "Toutes les sources sont indisponibles",
-  "discovery_torrent_failed": "Échec de l'ajout de la tâche torrent",
-  "discovery_torrent_pushed": "Tâche torrent ajoutée"
+  "discovery_sources_unavailable": "Toutes les sources sont indisponibles"
 }

@@ -12,13 +12,6 @@
   "subscription_edit_title": "تعديل الاشتراك",
   "subscription_edit_title_exclude": "يجب ألا يحتوي العنوان على",
   "subscription_edit_title_include": "يجب أن يحتوي العنوان على",
-  "subscription_error_backend_missing": "لا توجد واجهة تنزيل مرتبطة بهذا الاشتراك. تحقق من إعدادات التنزيل.",
-  "subscription_error_config_invalid": "إعدادات هذا الاشتراك غير صالحة. احذفه واشترك مرة أخرى.",
-  "subscription_error_generic": "فشل آخر فحص",
-  "subscription_error_provider_failed": "تعذر الوصول إلى موقع الموارد. ستُعاد المحاولة في الفحص التالي.",
-  "subscription_error_provider_missing": "موقع الموارد لهذا الاشتراك غير مُعدّ على هذا الجهاز",
-  "subscription_error_rules_invalid": "قواعد الإصدار غير مكتملة. عدّل الاشتراك لإكمالها.",
-  "subscription_error_target_source_missing": "المكتبة التي يحفظ فيها هذا الاشتراك لم تعد موجودة. عدّل الاشتراك لاختيار واحدة.",
   "subscription_fulfilled_chip": "تم التنزيل، مُوقَف",
   "subscription_history_title": "سجل المطابقات",
   "subscription_item_status_discovered": "قيد الانتظار",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "تاريخ الإضافة",
   "subscription_sort_last_checked": "آخر فحص",
   "subscription_sort_last_matched": "آخر تطابق",
-  "subscription_stale_chip": "لا تحديثات منذ $period",
-  "subscription_time_in_days": "بعد $n يوم",
-  "subscription_time_in_hours": "بعد $n س",
-  "subscription_time_in_minutes": "بعد $n د",
-  "subscription_time_soon": "قريبًا"
+  "subscription_stale_chip": "لا تحديثات منذ $period"
 }

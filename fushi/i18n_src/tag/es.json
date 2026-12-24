@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Fusionar con…",
   "tag_manage_merge_confirm": "Todo lo etiquetado como “$from” pasará a etiquetarse como “$to”, y después se eliminará “$from”.",
   "tag_manage_merge_done": "Fusionada con “$name”",
-  "tag_manage_merge_selected": "Fusionar seleccionadas",
   "tag_manage_merge_title": "Fusionar “$name” con",
   "tag_manage_rename": "Renombrar y color",
   "tag_manage_reorder_hint": "Arrastra el asa para reordenar",

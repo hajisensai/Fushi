@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Die Konfigurationsübertragung benötigt eine HTTPS-Verbindung zum Host. Koppele erneut mit dem Host, damit die Verbindung HTTPS verwendet.",
   "interconnect_profile_reason_pairing": "Der Host akzeptiert Konfigurationsübertragungen nur von gekoppelten Geräten. Koppele dieses Gerät erneut mit dem Host und versuche es dann erneut.",
   "interconnect_profile_reason_unavailable": "Der Host hat noch keine Konfiguration zum Teilen. Lade zuerst von einem Gerät eine hoch.",
-  "interconnect_profile_section": "Konfigurationsdatei",
   "interconnect_profile_unsupported": "Der gekoppelte Host bietet keine Konfigurationsübertragung an (erfordert HTTPS und eine neuere Version).",
   "interconnect_profile_upload": "Konfiguration auf den Host hochladen",
   "interconnect_profile_upload_desc": "Sendet die aktive Konfiguration dieses Geräts an den gekoppelten Host, wo sie als neue Konfiguration angelegt wird.",

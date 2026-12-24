@@ -15,7 +15,7 @@
   "gal_hook_ingame_lookup_hint": "在游戏画面内直接显示词典卡片（KiriKiri 引擎，仅 Windows）",
   "gal_hook_ingame_lookup_version_unsupported": "当前游戏版本未在支持列表中",
   "gal_hook_lookup_trigger": "查词触发方式",
-  "gal_hook_lookup_trigger_hint": "用哪个鼠标键查指针底下的词。与上面的开关正交：可以关掉单击查词，仍用侧键查。",
+  "gal_hook_lookup_trigger_hint": "选择用哪个鼠标按键查鼠标悬停处的词。与上方「单击查词」互不影响：关闭单击查词后，仍可使用侧键查词。",
   "gal_hook_lookup_trigger_left": "左键单击",
   "gal_hook_lookup_trigger_middle": "鼠标中键",
   "gal_hook_lookup_trigger_side": "鼠标侧键",
@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Galgame 制卡配图",
   "gal_mining_image_mode_screenshot": "静态截图",
   "gal_mining_image_mode_video_clip": "视频片段",
-  "gal_mining_image_mode_video_clip_hint": "从台词出现到制卡这段时间的游戏画面，并混入句子音频。未开始录制或不足 2 帧时降级为动图/截图。",
   "gal_mining_still_format": "游戏卡片截图格式"
 }

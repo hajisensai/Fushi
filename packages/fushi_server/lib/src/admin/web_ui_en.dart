@@ -49,7 +49,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   'token 在 fushi_server.yaml 的 admin_token；忘了用 <code>fushi_server admin reset-token</code> 重生成。':
       'The token is admin_token in fushi_server.yaml. Forgot it? Run <code>fushi_server admin reset-token</code> to make a new one.',
   'Token 不正确': 'Wrong token',
-  '失败: {0}': 'Failed: {0}',
+  '失败：{0}': 'Failed: {0}',
   '无': 'None',
   '、': ', ',
   '：': ': ',
@@ -224,7 +224,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   // ── 下载 ──
   '添加磁力下载': 'Add a magnet download',
   '下载任务': 'Downloads',
-  '后端: {0}': 'Backend: {0}',
+  '后端：{0}': 'Backend: {0}',
   '下载后端未配置：在「设置」填 qBittorrent WebUI 地址并重启。':
       'No download backend: set the qBittorrent WebUI address in Settings and restart.',
 
@@ -240,7 +240,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '全部立即检查': 'Check all now',
   '搜索词': 'Search term',
   '源': 'Source',
-  '后端: {0}；可用来源: {1}': 'Backend: {0}; sources: {1}',
+  '后端：{0}；可用来源：{1}': 'Backend: {0}; sources: {1}',
   '下载后端未配置，订阅不可用。': 'No download backend, so subscriptions are unavailable.',
   '没有可用来源': 'No source available',
   '已停用的订阅不检查，请先启用': 'Disabled subscriptions are not checked; enable it first',
@@ -316,7 +316,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Active now: {0} BT sites, {1} Torznab indexers',
   '互联 host 未运行：保存后下次启动 serve 生效。':
       'The interconnect host is not running: changes apply the next time serve starts.',
-  '删除这个 BT 站？（已建的订阅会改用其它来源，没有可用来源时暂停）':
+  '删除这个 BT 站？（已建的订阅会改用其他来源，没有可用来源时暂停）':
       'Delete this BT site? (Existing subscriptions switch to other sources, and pause if none is left.)',
   '正在检测站点…': 'Detecting site…',
   '检测完成': 'Detection done',
@@ -354,7 +354,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
 
   // ── Anki ──
   'Anki 落地': 'Anki delivery',
-  '打开后，其它设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。':
+  '打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。':
       'When on, cards waiting on other devices (phones without Anki, etc.) arrive over interconnect, and this server writes them into Anki, then syncs to AnkiWeb or your own Anki sync server. Needs the bundled fushi-anki-sync.',
   '接收其他设备的卡片': 'Receive cards from other devices',
   '立即落地': 'Deliver now',
@@ -536,7 +536,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '保留的旧库': 'Kept old library',
   '{0} 条笔记 · 约 {1}': '{0} notes · about {1}',
   '换回': 'Go back to it',
-  '开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。':
+  '开始安全重建？核对通过之前什么都不会换；换过去之后其他设备会各自询问是否跟过去。':
       'Start a safe rebuild? Nothing is switched until everything is verified. After the switch, each of your other devices asks whether to follow.',
   '切换到别的设备重建好的库？旧库保留在本机。':
       'Switch to the library rebuilt on another device? The old library is kept here.',
@@ -562,7 +562,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '内容又变了，请重新看一遍': 'The contents changed again, please check once more',
   '换回不会清掉它们：换过去先同步一轮，再按最新的内容请你决定。':
       ' Going back does not clear them: after switching, the library is synced and you decide based on the latest contents.',
-  '已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？':
+  '已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其他设备，在那里也会消失，不能恢复。现在清掉？':
       'Synced. {0} items were purged in the library you came back from, but have newer contents here. Clearing them also removes them on the other devices using this library and cannot be undone. Clear them now?',
   '其中 {0} 条已和仍然有效的笔记认成同一条，清掉也会改到那条笔记：分不开的内容换成清除那份库里的版本，那里没有的就会消失。':
       '{0} of them are now the same note as one that is still valid. Clearing changes that note too: contents that cannot be told apart are replaced by the version of the library that purged them, or removed if it has none.',
@@ -883,7 +883,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   // 「库 → 内容」页签（设备推送的内容、扫描根扫进来的、代下载的，一并列出）。
   '库视图': 'Library view',
   '内容': 'Contents',
-  '已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其它已配对设备下次同步也会删除它。':
+  '已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其他已配对设备下次同步也会删除它。':
       'Books, manga and videos that paired devices send are stored on the server directly. They do not need a library root and are marked "Sent from a device" here. Deleting one also deletes it on your other paired devices when they next sync.',
   '来源': 'Source',
   '搜索标题': 'Search titles',
@@ -907,7 +907,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '没有符合筛选的条目': 'Nothing matches these filters',
   '服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描':
       'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
-  '从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。':
+  '从服务端删除「{0}」？\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。':
       'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
   // ── 备份页（web_ui_backups.dart）──
   ...kWebUiBackupsEnglish,

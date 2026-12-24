@@ -74,7 +74,7 @@ function renderBackups(r){
   const pick = items[0] ? items[0].name : 'fushi_server-backup-YYYYMMDD-HHMMSS.zip';
   $('#bk-restore-cmd').textContent = `fushi_server backup restore "${(r.backupsDir||'')}${sep}${pick}" --yes --config "${r.configFile||''}"`;
 }
-async function saveBackupSchedule(patch){ try{ await put('backups/schedule', patch); toast(T('已保存')); }catch(e){ toast(T('失败: {0}', e.message), true); } await loadBackups(); }
+async function saveBackupSchedule(patch){ try{ await put('backups/schedule', patch); toast(T('已保存')); }catch(e){ toast(T('失败：{0}', e.message), true); } await loadBackups(); }
 document.querySelectorAll('input[name="bk-interval"]').forEach(x=>x.onchange=()=>saveBackupSchedule({interval:x.value}));
 $('#bk-time').onchange = ()=>{ if($('#bk-time').value) saveBackupSchedule({time:$('#bk-time').value}); };
 $('#bk-cap').onchange = ()=>{ const v=Number($('#bk-cap').value); if(Number.isInteger(v) && v>=0) saveBackupSchedule({maxTotalGb:v}); else toast(T('总大小上限要是非负整数'), true); };

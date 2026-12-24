@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "رمز اقتران جديد",
   "ai_media_acquire_ai_failed": "الذكاء الاصطناعي غير متاح حاليًا؛ النتائج من نصك الأصلي مرتبة حسب البذور.",
   "ai_media_acquire_download": "تنزيل",
-  "ai_media_acquire_entry": "تنزيل بالذكاء الاصطناعي",
   "ai_media_acquire_hint": "أخبر الذكاء الاصطناعي بما تريد تنزيله، مثل عنوان مع أي نسخة تريدها",
   "ai_media_acquire_no_results": "لم يُعثر على شيء. جرّب عنوانًا آخر، أو تأكد من تفعيل المصادر.",
   "ai_media_acquire_others": "نتائج أخرى",

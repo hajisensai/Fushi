@@ -2,8 +2,6 @@
   "updates_center_empty": "暫無更新",
   "updates_center_empty_hint": "訂閱的番劇新集、漫畫新章、擴展與應用新版本都會出現在這裡。",
   "updates_center_title": "更新",
-  "updates_check_now": "立即檢查更新",
-  "updates_checking": "檢查中…",
   "updates_extension_auto_update": "背景自動更新擴展",
   "updates_extension_auto_update_failed": "需手動更新：$reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

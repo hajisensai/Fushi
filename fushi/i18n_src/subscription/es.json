@@ -12,13 +12,6 @@
   "subscription_edit_title": "Editar suscripción",
   "subscription_edit_title_exclude": "El título no debe contener",
   "subscription_edit_title_include": "El título debe contener",
-  "subscription_error_backend_missing": "No hay ningún backend de descarga vinculado a esta suscripción. Revisa la configuración de descargas.",
-  "subscription_error_config_invalid": "La configuración de esta suscripción no es válida. Elimínala y vuelve a suscribirte.",
-  "subscription_error_generic": "La última comprobación falló",
-  "subscription_error_provider_failed": "No se pudo acceder al sitio de recursos. Se volverá a intentar en la próxima comprobación.",
-  "subscription_error_provider_missing": "El sitio de recursos de esta suscripción no está configurado en este dispositivo",
-  "subscription_error_rules_invalid": "Las reglas de versión están incompletas. Edita la suscripción para completarlas.",
-  "subscription_error_target_source_missing": "La biblioteca en la que guarda esta suscripción ya no existe. Edita la suscripción para elegir una.",
   "subscription_fulfilled_chip": "Descargado, desactivado",
   "subscription_history_title": "Historial de coincidencias",
   "subscription_item_status_discovered": "Pendiente",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Fecha de adición",
   "subscription_sort_last_checked": "Última verificación",
   "subscription_sort_last_matched": "Última coincidencia",
-  "subscription_stale_chip": "Sin actualizaciones durante $period",
-  "subscription_time_in_days": "en $n días",
-  "subscription_time_in_hours": "en $n h",
-  "subscription_time_in_minutes": "en $n min",
-  "subscription_time_soon": "pronto"
+  "subscription_stale_chip": "Sin actualizaciones durante $period"
 }

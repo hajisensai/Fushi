@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "Yeni eşleştirme belirteci",
   "ai_media_acquire_ai_failed": "Yapay zeka şu anda kullanılamıyor; sonuçlar özgün metninizden, tohumlayıcı sayısına göre sıralı.",
   "ai_media_acquire_download": "İndir",
-  "ai_media_acquire_entry": "Yapay zeka ile indirme",
   "ai_media_acquire_hint": "Yapay zekaya neyi indireceğini söyleyin, ör. bir başlık ve istediğiniz sürüm",
   "ai_media_acquire_no_results": "Hiçbir şey bulunamadı. Başka bir başlık deneyin veya kaynakların etkin olduğunu kontrol edin.",
   "ai_media_acquire_others": "Diğer sonuçlar",

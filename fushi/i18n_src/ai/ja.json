@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "新しいペアリングトークン",
   "ai_media_acquire_ai_failed": "現在AIを利用できません。結果は入力した元のテキストによるもので、シーダー数順に並べています。",
   "ai_media_acquire_download": "ダウンロード",
-  "ai_media_acquire_entry": "AIダウンロード",
   "ai_media_acquire_hint": "ダウンロードしたいものをAIに伝えてください。例: タイトルと希望のバージョン",
   "ai_media_acquire_no_results": "見つかりませんでした。別のタイトルを試すか、ソースが有効になっているか確認してください。",
   "ai_media_acquire_others": "その他の結果",

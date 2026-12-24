@@ -21,7 +21,7 @@
   "data_storage_library_content_missing_rescan_started": "正在背景重新掃描書籍和漫畫來源",
   "data_storage_library_content_missing_title": "書庫有些檔案不見了",
   "data_storage_library_vanished_body": "上次執行 Fushi 之後，書庫資料夾裏的檔案（書、詞典或有聲書）不見了，並非 Fushi 刪除的。請幫忙把日誌發給我們，以便查清是甚麼刪除了它們。",
-  "data_storage_library_vanished_feedback_body": "Fushi 偵測到上次執行後書庫資料夾裏的檔案不見了。最近有沒有清理過手機儲存空間、用檔案管理器或電腦動過檔案，或者遷移過書庫？詳細資料：",
+  "data_storage_library_vanished_feedback_body": "Fushi 偵測到上次執行後媒體庫資料夾裏的檔案不見了。最近有沒有清理過手機儲存空間、用檔案管理器或電腦動過檔案，或者遷移過媒體庫？詳細資料：",
   "data_storage_library_vanished_feedback_title": "書庫檔案消失了",
   "data_storage_library_vanished_title": "書庫檔案不見了",
   "data_storage_library_vanished_upload": "上載日誌",

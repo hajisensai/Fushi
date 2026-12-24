@@ -1,7 +1,7 @@
 {
   "lookup_accessibility_permission_granted": "已授權輔助功能",
   "lookup_accessibility_permission_hint": "macOS 需要輔助功能權限才能讀取其他應用中選中的文字；未授權時快捷鍵只查當前剪貼簿文字。",
-  "lookup_accessibility_permission_missing": "尚未授權輔助功能。請在「隱私與安全性 > 輔助功能」中啟用 Fushi 後重試。",
+  "lookup_accessibility_permission_missing": "尚未授權輔助功能。請在「隱私與安全性 › 輔助功能」中啟用 Fushi 後重試。",
   "lookup_accessibility_permission_request": "為應用外查詞授權輔助功能",
   "lookup_after_mining_books": "小說中製卡後",
   "lookup_after_mining_close": "關閉彈窗",

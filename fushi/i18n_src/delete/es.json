@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "Los archivos de audio originales que importó",
   "delete_disclosure_audiobook_book_kept": "El libro mismo y su progreso de lectura",
   "delete_disclosure_audiobook_files": "El audio y subtítulos alineados que Fushi copió en su almacenamiento",
-  "delete_disclosure_audiobook_source_kept": "Los archivos de audio originales que importó",
   "delete_disclosure_book_audiobook": "El audio y subtítulos alineados del audiolibro adjunto, si existe",
   "delete_disclosure_book_extracted": "Los archivos del libro que Fushi extrajo en su almacenamiento",
   "delete_disclosure_book_records": "Progreso de lectura, marcadores, etiquetas y datos de subtítulos",

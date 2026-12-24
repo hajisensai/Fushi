@@ -2,8 +2,6 @@
   "updates_center_empty": "Henüz güncelleme yok",
   "updates_center_empty_hint": "Abone olunan animeler, manga bölümleri, eklenti ve uygulama sürümleri burada görünür.",
   "updates_center_title": "Güncellemeler",
-  "updates_check_now": "Güncellemeleri şimdi kontrol et",
-  "updates_checking": "Kontrol ediliyor...",
   "updates_extension_auto_update": "Uzantıları arka planda otomatik güncelle",
   "updates_extension_auto_update_failed": "Elle güncelleme gerekiyor: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

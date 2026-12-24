@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "İçe aktardığınız orijinal ses dosyaları",
   "delete_disclosure_audiobook_book_kept": "Kitabın kendisi ve okuma ilerlemesi",
   "delete_disclosure_audiobook_files": "Fushi'nin kendi depolama alanına kopyaladığı ses ve hizalanmış altyazılar",
-  "delete_disclosure_audiobook_source_kept": "İçe aktardığınız orijinal ses dosyaları",
   "delete_disclosure_book_audiobook": "Ekli sesli kitabın ses ve hizalanmış altyazıları (varsa)",
   "delete_disclosure_book_extracted": "Fushi'nin kendi depolama alanına çıkardığı kitap dosyaları",
   "delete_disclosure_book_records": "Okuma ilerlemesi, yer imleri, etiketler ve altyazı verileri",
