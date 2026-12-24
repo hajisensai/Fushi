@@ -441,7 +441,6 @@ test/pages/srt_book_audio_import_route_guard_test.dart	1
 test/pages/srt_book_open_media_guard_test.dart	1
 test/pages/srt_missing_audio_menu_guard_test.dart	1
 test/pages/stat_trends_test.dart	1
-test/pages/statistics_center_static_test.dart	1
 test/pages/subtitle_workbench_registry_source_guard_test.dart	1
 test/pages/texthooker_advanced_mining_mosaic_guard_test.dart	1
 test/pages/texthooker_lookup_popup_overlay_test.dart	1

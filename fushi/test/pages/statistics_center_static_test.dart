@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 /// 阶段 2（统计中心大一统）结构守卫：
 ///  * 三域 tab 必须以 embedded 模式复用现有统计页（不嵌套 FushiPageScaffold，
 ///    避免双 Scaffold/双顶栏 + PageScrollRegistry 互踩）；
@@ -186,11 +188,9 @@ void main() {
           contains('onOpenDetail: () => unawaited(_showRangeDetail(range))'),
           reason: path,
         );
-        final int start = src.indexOf(
-          'Future<void> _showRangeDetail(StatRange range) async {',
-        );
-        expect(start, greaterThanOrEqualTo(0), reason: path);
-        final String body = src.substring(start, src.indexOf('\n  }\n', start));
+        final String body = DartSource.library(
+          path,
+        ).declarationCode('_showRangeDetail');
         if (path == overviewPage) {
           expectOpensRangeSheet(body, path);
         } else {
@@ -202,11 +202,8 @@ void main() {
           );
         }
       }
-      final String mixin = File(mixinPath).readAsStringSync();
-      final int start = mixin.indexOf('Future<void> openStatRangeDetail(');
-      expect(start, greaterThanOrEqualTo(0));
       expectOpensRangeSheet(
-        mixin.substring(start, mixin.indexOf('\n  }\n', start)),
+        DartSource.library(mixinPath).declarationCode('openStatRangeDetail'),
         mixinPath,
       );
     });

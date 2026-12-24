@@ -5,6 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 
 /// 源码守卫（TODO-115）：制卡默认标签接线。
 ///
@@ -83,13 +84,10 @@ void main() {
           reason: '$path 不得绕过共用函数自己拼标签（会漏传来源）',
         );
       }
-      final String base = File(
-        '../packages/fushi_anki/lib/src/base_anki_repository.dart',
-      ).readAsStringSync();
-      final int start = base.indexOf('List<String> buildNoteTagsForContext(');
-      expect(start, greaterThanOrEqualTo(0));
       expect(
-        base.substring(start, base.indexOf(');', start)),
+        DartSource.library(
+          '../packages/fushi_anki/lib/src/base_anki_repository.dart',
+        ).declarationCode('buildNoteTagsForContext'),
         allOf(contains('buildNoteTags('), contains('source: context.source')),
         reason: '必须把来源透传给 buildNoteTags（否则分类标签不生效）',
       );

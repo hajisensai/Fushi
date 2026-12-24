@@ -179,12 +179,14 @@ void main() {
           ? ('heavy_enter.sh', RegExp(r'(^|\s)heavy_enter "', multiLine: true))
           : ('heavy_enter.ps1', RegExp(r'Invoke-ThroughHeavy -Script'));
       expect(code, contains(source), reason: path);
-      final int at = code.indexOf(call);
-      expect(at, isNonNegative, reason: '$path never enters');
+      expect(call.hasMatch(code), isTrue, reason: '$path never enters');
       // Before the work, not after it. native_libs.* compile in functions
       // and other scripts, called after entering.
       if (path.startsWith('tool/native_libs.')) continue;
-      final String before = code.substring(0, at);
+      final String before = code
+          .split('\n')
+          .takeWhile((String line) => !call.hasMatch(line))
+          .join('\n');
       expect(
         _heavyIn(before),
         isNull,
