@@ -846,7 +846,7 @@ void main() {
       expect(d.disposed, 0, reason: '没构造出来的 provider 不该被 dispose');
     });
 
-    test('引擎构造期抛任意异常：不漏出裸异常，原因是「响应异常」', () async {
+    test('引擎构造期抛任意异常：不漏出裸异常，也不说成「服务返回的音频无效」', () async {
       final _FakeDescriptor d = _FakeDescriptor()
         ..createError = StateError('runtime missing');
       await expectLater(
@@ -856,7 +856,7 @@ void main() {
               .having(
                 (WordAudioUnavailable e) => e.reason,
                 'reason',
-                t.audiobook_tts_failure_bad_response,
+                t.audiobook_studio_failure_internal,
               )
               .having(
                 (WordAudioUnavailable e) => e.cause,
