@@ -122,11 +122,7 @@ void main() {
   group('接线半边：广播得真有人听（否则 notifyListeners 白发）', () {
     test('设置页收到 controller 通知时重拉已配对设备列表', () {
       final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf('  void _onServerChanged() {');
-      expect(start, greaterThanOrEqualTo(0), reason: '_onServerChanged 丢失');
-      final int end = source.indexOf('Future<void> _loadSettings()', start);
-      expect(end, greaterThan(start));
-      final String handler = source.substring(start, end);
+      final String handler = methodBody(source, '  void _onServerChanged() {');
       expect(
         handler.contains('_reloadPairedPeers()'),
         isTrue,
@@ -138,13 +134,10 @@ void main() {
       final String source = maskComments(
         File('lib/src/sync/fushi_server_controller.dart').readAsStringSync(),
       );
-      final int start = source.indexOf(
+      final String body = methodBody(
+        source,
         '  Future<bool> _promptPairApproval(FushiPairRequest request) async {',
       );
-      expect(start, greaterThanOrEqualTo(0), reason: '_promptPairApproval 丢失');
-      final int end = source.indexOf('bool _isSamePairSource(', start);
-      expect(end, greaterThan(start));
-      final String body = source.substring(start, end);
       expect(
         body.contains('onTimeout:'),
         isTrue,

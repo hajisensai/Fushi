@@ -71,15 +71,10 @@ void main() {
   });
 
   test('gap②：_toggleUrl 用 copyWith 保留 TOFU 指纹/展示名', () {
-    final int start = source.indexOf(
+    final String toggle = methodBody(
+      source,
       'Future<void> _toggleUrl(int index) async {',
     );
-    expect(start, greaterThanOrEqualTo(0), reason: '_toggleUrl 丢失');
-    final int end = source.indexOf(
-      'Future<void> _deleteUrl(int index) async {',
-    );
-    expect(end, greaterThan(start));
-    final String toggle = source.substring(start, end);
     expect(
       toggle.contains('u.copyWith(enabled: !u.enabled)'),
       isTrue,
@@ -93,13 +88,10 @@ void main() {
   });
 
   test('发现列表配对走 v2：探测 scheme → 共享 _runPairingV2，老 host 回落 v1', () {
-    final int start = source.indexOf(
+    final String connect = methodBody(
+      source,
       'Future<void> _connectToDevice(FushiDevice device) async {',
     );
-    expect(start, greaterThanOrEqualTo(0), reason: '_connectToDevice 丢失');
-    final int end = source.indexOf('String _pairDeniedMessage(String body) {');
-    expect(end, greaterThan(start));
-    final String connect = source.substring(start, end);
     // scheme 选择 + 探测（TXT tls 标志 + /api/ping 定案）。
     expect(
       connect.contains('await probeDiscoveredPairingEndpointDetailed('),

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-142 诊断守卫：用户疑「坚果云同步把数据内容跑到文件外面去了 / 进度和书是
 /// 分开的」。沿真实代码路径核实——这**不是 bug**：进度/统计/有声书位置/封面本就
 /// 是独立 JSON，与 epub **平级放在同一个「书名」文件夹内**（ッツ Ebook Reader Web
@@ -23,16 +25,10 @@ void main() {
       );
       final String body = src.readAsStringSync();
 
-      final int idx = body.indexOf('Future<SyncBookResult> _handleExport(');
-      expect(
-        idx,
-        greaterThanOrEqualTo(0),
-        reason: '_handleExport 被改名/删除 — 更新本守卫',
+      final String exportBody = methodBody(
+        body,
+        'Future<SyncBookResult> _handleExport(',
       );
-      final int end = body.indexOf('Future<void> _exportContentIfMissing(');
-      final String exportBody = end > idx
-          ? body.substring(idx, end)
-          : body.substring(idx);
 
       // 进度上传收 folderId（书文件夹），不是根目录或别处。
       expect(
@@ -43,15 +39,10 @@ void main() {
         reason: '进度必须上传到书文件夹 folderId，不得跑到外面（数据完整性）',
       );
       // 进度与内容现在独立调度，但必须从同一个 per-book folderId 分派。
-      final int onceStart = body.indexOf(
+      final String onceBody = methodBody(
+        body,
         'Future<SyncBookResult> _syncBookOnce(',
       );
-      final int progressStart = body.indexOf(
-        'Future<SyncBookResult> _syncBookProgress(',
-      );
-      expect(onceStart, greaterThanOrEqualTo(0));
-      expect(progressStart, greaterThan(onceStart));
-      final String onceBody = body.substring(onceStart, progressStart);
       expect(
         RegExp(
           r'_syncBookProgress\([\s\S]*?folderId:\s*folderId',

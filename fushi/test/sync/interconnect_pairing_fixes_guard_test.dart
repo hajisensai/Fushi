@@ -21,14 +21,10 @@ void main() {
     'BUG-616：_testAll 经共享的 testInterconnectClientUrl 测，它把钉扎指纹传进 testConnection',
     () {
       final String source = readSyncSettingsSchemaSource();
-      final int start = source.indexOf('Future<void> _testAll() async {');
-      expect(start, greaterThanOrEqualTo(0), reason: '_testAll 丢失');
-      final int end = source.indexOf(
-        'Widget build(BuildContext context) {',
-        start,
+      final String testAll = methodBody(
+        source,
+        'Future<void> _testAll() async {',
       );
-      expect(end, greaterThan(start));
-      final String testAll = source.substring(start, end);
       expect(
         containsIdentifierCall(testAll, 'testInterconnectClientUrl'),
         isTrue,
@@ -54,15 +50,11 @@ void main() {
     final String source = readSyncSettingsSchemaSource();
     // 「测试连接」按钮多个后端都有（WebDav/FTP/SFTP/互联客户端），只切互联客户端
     // 配置 widget 的类区块来断言，避免误伤其它后端的同名按钮。
-    final int start = source.indexOf('class _FushiServerConfigWidgetState');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '_FushiServerConfigWidgetState 丢失',
+    final String widgetSrc = balancedBlockFrom(
+      source,
+      anchorIndex(source, 'class _FushiServerConfigWidgetState'),
+      what: '_FushiServerConfigWidgetState 类体',
     );
-    final int end = source.indexOf('mixin _PairingV2FlowMixin', start);
-    expect(end, greaterThan(start));
-    final String widgetSrc = source.substring(start, end);
 
     expect(
       widgetSrc.contains('t.sync_test_connection'),
