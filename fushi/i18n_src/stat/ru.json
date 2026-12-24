@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "Выбранный период",
   "stat_reading_speed": "Скорость чтения",
+  "stat_reading_speed_basis": "Только чтение · $chars / $time",
   "stat_recent_active": "Активные дни (7д)",
   "stat_refresh": "Обновить",
   "stat_session_delete": "Удалить сессию",
