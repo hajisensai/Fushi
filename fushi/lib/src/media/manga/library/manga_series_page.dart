@@ -277,7 +277,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   String? _jobsWatchBookKey;
   final MangaChapterDownloadVerdicts _downloadVerdicts =
       MangaChapterDownloadVerdicts();
-  late final CoalescedRefresh _downloadRefresh = CoalescedRefresh(
+  late final CoalescedAsyncRunner<void> _downloadRefresh = CoalescedAsyncRunner(
     _refreshDownloadStateOnce,
   );
 
@@ -581,7 +581,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 重算下载状态位并（首次）订阅任务表。只对在库条目有意义：未入库的作品既没有
   /// 任务也没有章目录。
   ///
-  /// 串行合并（[CoalescedRefresh]）：任务表的每个信号、用户动作都会请求，在跑的
+  /// 串行合并（[CoalescedAsyncRunner]）：任务表的每个信号、用户动作都会请求，在跑的
   /// 那一轮结束后最多再补一轮。[invalidate] 的章 / [full] 全量下一轮必重判磁盘。
   Future<void> _refreshDownloadState({
     Iterable<String> invalidate = const <String>[],
@@ -589,7 +589,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }) {
     _downloadVerdicts.invalidate(invalidate);
     if (full) _downloadVerdicts.invalidateAll();
-    return _downloadRefresh.request();
+    return _downloadRefresh.trigger();
   }
 
   Future<void> _refreshDownloadStateOnce() async {

@@ -140,6 +140,23 @@ void main() {
       );
     });
 
+    test('季号只写在目录名上：与分集绑定同一把键（BUG-6445）', () {
+      final List<SubtitleBackfillTarget> targets = scrapedSubtitleTargets(
+        members: <VideoBookRow>[
+          _book('b1', '/v/Show Season 2/[Sub] Show - 01.mkv'),
+          _book('b2', '/v/Show Season 2/[Sub] Show - 02.mkv'),
+        ],
+        metadata: _work(),
+        hasExistingSubtitle: (_) => false,
+      );
+      expect(
+        targets.map(
+          (SubtitleBackfillTarget t) => (t.media.season, t.media.episode),
+        ),
+        <(int, int)>[(2, 1), (2, 2)],
+      );
+    });
+
     test('单文件电影不带集号：「Doraemon Movie 25」的 25 是系列序号', () {
       final List<SubtitleBackfillTarget> targets = scrapedSubtitleTargets(
         members: <VideoBookRow>[

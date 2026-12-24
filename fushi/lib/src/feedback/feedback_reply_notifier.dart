@@ -37,6 +37,15 @@ class FeedbackReplyCheck {
   final List<FeedbackReplyAlert> fresh;
 
   bool get announce => fresh.isNotEmpty;
+
+  /// 接着又查了一次的合并结论。[later] 什么都没查成（失败 / 没有未结案的）时保留本次。
+  FeedbackReplyCheck followedBy(FeedbackReplyCheck later) =>
+      identical(later, none)
+      ? this
+      : FeedbackReplyCheck(
+          unseen: later.unseen,
+          fresh: <FeedbackReplyAlert>[...fresh, ...later.fresh],
+        );
 }
 
 class FeedbackReplyNotifier {
@@ -54,6 +63,9 @@ class FeedbackReplyNotifier {
   final Duration minInterval;
 
   bool _running = false;
+
+  /// 检查进行中来过 force 请求：那次刷新可能早于服务端的新进展，跑完再查一次。
+  bool _forceAgain = false;
 
   /// 提醒状态（水位 / 节流 / 后台运行环境）的落盘。
   Future<FeedbackReplyStateStore> stateStore() async =>
@@ -76,9 +88,29 @@ class FeedbackReplyNotifier {
 
   /// 该刷新就刷新一次，返回要提醒的新回复（见 [FeedbackReplyCheck]）。
   /// [force]：不看节流（前台收到了远程推送——服务端刚说有新进展，立刻刷新红点）。
+  ///
+  /// 已有一次在查：普通调用并进去（返回 [FeedbackReplyCheck.none]，新回复由在查的那个
+  /// 调用方提示，不重复）；force 调用让它查完再查一次，结论同样交给在查的调用方。
   Future<FeedbackReplyCheck> check({bool force = false}) async {
-    if (_running) return FeedbackReplyCheck.none;
+    if (_running) {
+      if (force) _forceAgain = true;
+      return FeedbackReplyCheck.none;
+    }
     _running = true;
+    try {
+      FeedbackReplyCheck result = await _checkOnce(force: force);
+      while (_forceAgain) {
+        _forceAgain = false;
+        result = result.followedBy(await _checkOnce(force: true));
+      }
+      return result;
+    } finally {
+      _running = false;
+    }
+  }
+
+  /// 查一次；失败记日志、按「没有新进展」返回，不抛。
+  Future<FeedbackReplyCheck> _checkOnce({required bool force}) async {
     try {
       if (!await hasActiveTickets()) return FeedbackReplyCheck.none;
 
@@ -132,8 +164,6 @@ class FeedbackReplyNotifier {
     } on Object catch (e, st) {
       ErrorLogService.instance.log('feedback.reply_check', e, st);
       return FeedbackReplyCheck.none;
-    } finally {
-      _running = false;
     }
   }
 }

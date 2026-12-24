@@ -6075,7 +6075,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           // 不能依赖元素仍挂在树上（BUG-5602）。
           isEnabled: () => appModelNoUpdate.prefsRepo.videoAutoScrape,
         );
-    if (service.isRunning) return;
     final List<VideoBookRow> books = await VideoLibraryProjection.of(
       appModelNoUpdate.database,
     ).rows();

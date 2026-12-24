@@ -1066,7 +1066,15 @@ class VideoDownloadPipelineService
   static const Duration _snapshotReuseWindow = Duration(seconds: 1);
 
   Timer? _timer;
-  bool _running = false;
+
+  /// 领取任务的执行器：运行期间到来的 [wake] 在本轮结束后补一轮（BUG-6454）。
+  late final CoalescedAsyncRunner<void> _drainRunner = CoalescedAsyncRunner(
+    _drain,
+  );
+  bool get _running => _drainRunner.isRunning;
+
+  /// [stop] 之后不再领取新任务，直到再次 [start]。
+  bool _stopped = false;
   bool _disposed = false;
   VideoDownloadLeaseGuard? _activeLease;
   String? _activeJobId;
@@ -2666,8 +2674,9 @@ class VideoDownloadPipelineService
 
   void start() {
     if (_disposed || _timer != null) return;
+    _stopped = false;
     wake();
-    _timer = Timer.periodic(pollInterval, (_) => wake());
+    _timer = Timer.periodic(pollInterval, (_) => _poll());
     if (!_companionRepairStarted) {
       _companionRepairStarted = true;
       // 存量修复（外挂件早先不跟视频走）：每个进程启动跑一次，失败只记日志。
@@ -2686,10 +2695,17 @@ class VideoDownloadPipelineService
 
   bool _companionRepairStarted = false;
 
+  /// 有新工作可领（入队、重试、改优先级……）。正在跑的那一轮可能已经查过库、
+  /// 看不到这次的变化，所以运行期间的唤醒不能丢：本轮结束后补一轮（BUG-6454）。
   void wake() {
-    if (_disposed || _running) return;
-    _running = true;
-    unawaited(_drain().whenComplete(() => _running = false));
+    if (_disposed || _stopped) return;
+    unawaited(_drainRunner.trigger());
+  }
+
+  /// 定时轮询只负责「空闲时看一眼有没有到期的」，不带来新工作：正在跑就跳过，
+  /// 不为它补轮。
+  void _poll() {
+    if (!_running) wake();
   }
 
   /// [drainTimeout] 为 null = **等到它自己收尾**（默认，也是历史行为）。
@@ -2707,6 +2723,8 @@ class VideoDownloadPipelineService
   /// 安全问题，不是噪声问题**。退出路径不同：进程马上就没了，放行只损失一次
   /// checkpoint（租约式状态机下次启动重新领取）。
   Future<void> stop({Duration? drainTimeout}) async {
+    // 先立标志：已登记的补跑、停止途中到来的唤醒都不再领取任务。
+    _stopped = true;
     _timer?.cancel();
     _timer = null;
     for (final String jobId in _earlyImportRequests.keys.toList()) {
@@ -2733,7 +2751,7 @@ class VideoDownloadPipelineService
 
   Future<void> _drain() async {
     _drainRoundStartedAt = _now();
-    for (int processed = 0; processed < 8 && !_disposed; processed++) {
+    for (int processed = 0; processed < 8 && !_stopped; processed++) {
       final int now = _now().millisecondsSinceEpoch;
       final VideoDownloadJobRow? job = await database.claimNextVideoDownloadJob(
         workerId: workerId,

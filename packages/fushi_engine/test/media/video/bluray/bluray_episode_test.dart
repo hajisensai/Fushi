@@ -110,31 +110,45 @@ void main() {
       expect(_spans(<int>[90, 1350, 90, 1350, 90, 1350]), isEmpty);
     });
 
-    test('各集另有逐集播放列表、或同片段换顺序的诱饵：正片段被别的播放列表引用', () {
+    test('每一集都另有逐集播放列表、或同片段的诱饵：不切；只有部分集另有的照切', () {
+      BlurayPlaylist other(String id, List<(String, int)> items) =>
+          parseBlurayPlaylist(
+            buildMplsFixture(
+              playItems: <FixturePlayItem>[
+                for (final (String clip, int seconds) in items)
+                  wholeClipItem(clip, seconds),
+              ],
+            ),
+            id: id,
+          )!;
       final BlurayPlaylist playAll = _playlist(<int>[1440, 1440, 1440, 90]);
-      final BlurayPlaylist episode = parseBlurayPlaylist(
-        buildMplsFixture(
-          playItems: <FixturePlayItem>[wholeClipItem('00002', 1440)],
-        ),
-        id: '00012',
-      )!;
-      final BlurayPlaylist extra = parseBlurayPlaylist(
-        buildMplsFixture(
-          playItems: <FixturePlayItem>[wholeClipItem('00004', 90)],
-        ),
-        id: '00020',
-      )!;
+      final List<BlurayPlaylist> episodes = <BlurayPlaylist>[
+        for (int i = 1; i <= 3; i++)
+          other('0001$i', <(String, int)>[('0000$i', 1440)]),
+      ];
+      bool blocked(List<BlurayPlaylist> others) => blurayPlaylistSplitBlocked(
+        playAll,
+        <BlurayPlaylist>[playAll, ...others],
+      );
+      expect(blocked(episodes), isTrue, reason: '漏网的「全部播放」');
+      expect(blocked(episodes.sublist(0, 2)), isFalse, reason: '补不齐这一卷');
       expect(
-        blurayPlaylistSharesAnchorClips(playAll, <BlurayPlaylist>[
-          playAll,
-          episode,
+        blocked(<BlurayPlaylist>[
+          other('00020', <(String, int)>[('00003', 1440), ('00001', 1440)]),
         ]),
         isTrue,
+        reason: '同一批片段换顺序的诱饵',
       );
       expect(
-        blurayPlaylistSharesAnchorClips(playAll, <BlurayPlaylist>[
-          playAll,
-          extra,
+        blocked(<BlurayPlaylist>[
+          other('00021', <(String, int)>[('00002', 1440), ('00077', 1500)]),
+        ]),
+        isTrue,
+        reason: '正片之外还串着别的长片段',
+      );
+      expect(
+        blocked(<BlurayPlaylist>[
+          other('00022', <(String, int)>[('00004', 90)]),
         ]),
         isFalse,
         reason: '只共用短段（NCOP）不算',

@@ -206,6 +206,31 @@ void main() {
 
   void advance(int seconds) => clock = clock.add(Duration(seconds: seconds));
 
+  test('定时同步还在路上时暂停：暂停那一刻的位置紧接着补发，不等下一次定时', () async {
+    await sync.attach(player.host);
+    player.playing = true;
+    player.notify();
+    advance(30);
+    player.positionMs = 30000;
+    server.syncGate = Completer<void>();
+    tick!();
+    await pumpEventQueue();
+    expect(server.to('/sync'), hasLength(1));
+
+    // 请求在途：再听 10 秒后暂停。
+    advance(10);
+    player.positionMs = 40000;
+    tick!();
+    player.playing = false;
+    player.notify();
+    server.syncGate!.complete();
+    server.syncGate = null;
+    await pumpEventQueue();
+    expect(server.to('/sync'), hasLength(2));
+    expect(server.to('/sync').last.body['currentTime'], 40);
+    expect(server.to('/sync').last.body['timeListened'], 10);
+  });
+
   group('续播', () {
     test('服务器明显更靠前且没在播 → 跳到那个位置（跨轨换算）', () async {
       server.serverPosition = 150; // 第 2 轨内 50s

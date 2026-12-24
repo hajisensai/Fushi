@@ -469,10 +469,8 @@ class _VideoOrganizeCtl {
     final List<VideoBookRow> members = await _membersOf(id);
     final VideoMetadataWorkRow? work = await _workOf(id);
     final List<String> roots = await _libraryRoots();
-    final Map<String, VideoEpisodeBindingOverrideRow> pins = await _db
-        .getVideoEpisodeBindingOverrides(
-          members.map((VideoBookRow row) => row.bookUid),
-        );
+    final Map<String, (int season, int episode)> pins = await _db
+        .getPinnedVideoEpisodes(members.map((VideoBookRow row) => row.bookUid));
     final Map<String, List<String>> boundTo = <String, List<String>>{};
     final List<Map<String, Object?>> seasons = <Map<String, Object?>>[];
     VideoMetadataLookup? lookup;
@@ -517,7 +515,7 @@ class _VideoOrganizeCtl {
       final VideoFileSpecRow? spec = videoPath == null
           ? null
           : await _db.videoFileSpec(videoPath);
-      final VideoEpisodeBindingOverrideRow? pin = pins[row.bookUid];
+      final (int season, int episode)? pin = pins[row.bookUid];
       files.add(<String, Object?>{
         'uid': row.bookUid,
         'title': row.title,
@@ -526,10 +524,7 @@ class _VideoOrganizeCtl {
           'durationMinutes': (ms / 60000).round(),
         'boundTo': boundTo[row.bookUid] ?? const <String>[],
         if (pin != null)
-          'pinned': <String, Object?>{
-            'season': pin.seasonNumber,
-            'episode': pin.episodeNumber,
-          },
+          'pinned': <String, Object?>{'season': pin.$1, 'episode': pin.$2},
       });
     }
     return <String, Object?>{
@@ -585,10 +580,8 @@ class _VideoOrganizeCtl {
         await loadCollectionSections(_db, <String, String>{
           for (int i = 0; i < listed.length; i++) listed[i].bookUid: derived[i],
         });
-    final Map<String, VideoEpisodeBindingOverrideRow> pins = await _db
-        .getVideoEpisodeBindingOverrides(
-          members.map((VideoBookRow row) => row.bookUid),
-        );
+    final Map<String, (int season, int episode)> pins = await _db
+        .getPinnedVideoEpisodes(members.map((VideoBookRow row) => row.bookUid));
     final Map<int, int> seasonNumberById = <int, int>{
       for (final VideoMetadataSeasonRow season
           in await _db.getAllVideoMetadataSeasons())
@@ -614,7 +607,7 @@ class _VideoOrganizeCtl {
       final VideoNameInfo info = parseVideoPath(
         rootRegistry.localPathOrEmpty(row.videoPath),
       );
-      final VideoEpisodeBindingOverrideRow? pin = pins[row.bookUid];
+      final (int season, int episode)? pin = pins[row.bookUid];
       final int? section = seasonNumberOfGroupKey(r.groupKey);
       files.add(<String, Object?>{
         'uid': row.bookUid,
@@ -633,10 +626,7 @@ class _VideoOrganizeCtl {
         if (bound.firstOrNull?.anidbMatchRating case final String rating)
           'match': rating,
         if (pin != null)
-          'pinned': <String, Object?>{
-            'season': pin.seasonNumber,
-            'episode': pin.episodeNumber,
-          },
+          'pinned': <String, Object?>{'season': pin.$1, 'episode': pin.$2},
       });
       if (section != null &&
           r.source == CollectionSectionSource.filename &&

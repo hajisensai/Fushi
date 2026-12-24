@@ -46,6 +46,27 @@ void main() {
     },
   );
 
+  test('分集 NFO 没写季号时取目录名上的季号（BUG-6445）', () async {
+    final Directory root = Directory.systemTemp.createTempSync('nfo_dir_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final Directory season = Directory(p.join(root.path, 'Show Season 2'))
+      ..createSync();
+    final String episode = p.join(season.path, '[Sub] Show - 03.mkv');
+    File(episode).writeAsBytesSync(<int>[0]);
+    File(p.setExtension(episode, '.nfo')).writeAsStringSync(
+      '<episodedetails><title>第三集</title><episode>3</episode></episodedetails>',
+    );
+
+    final work = await const VideoNfoReader().readForPaths(
+      sourceRoot: root.path,
+      fallbackTitle: 'fallback',
+      videoPaths: <String>[episode],
+    );
+
+    expect(work!.seasons.single.seasonNumber, 2);
+    expect(work.seasons.single.episodes.single.episodeNumber, 3);
+  });
+
   test(
     'partial episode NFO overrides fields without deleting online episodes',
     () {

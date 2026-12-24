@@ -5,7 +5,7 @@ import 'package:fushi/src/media/video/disc/remote_disc_actions.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
     show MediaServerBrowser;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
-    show collectionGroupKeyForFilename;
+    show collectionGroupKeyForFilename, seasonNumberOfGroupKey;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show
@@ -241,7 +241,9 @@ typedef CollectionEpisodeIdentity = ({int season, int episode});
 /// [parsedEpisodeNumbersOf]，季号走 [parseVideoPath] 的父目录回落），远端从
 /// [RemoteVideoInfo.parseName] 解析（互联 host 下发的文件名；媒体服务器 / 旧 host
 /// 回落标题，媒体服务器标题是 `剧名 S01E02 集名`）。它不是路径，故走
-/// [parseVideoFilename]——`Fate/Zero` 这种带斜杠的剧名不能被当成目录切开。
+/// [parseVideoFilename]——`Fate/Zero` 这种带斜杠的剧名不能被当成目录切开。季号只写在
+/// host 目录上时文件名里没有，取 host 按完整路径算好下发的分栏
+/// （[RemoteVideoInfo.sectionKey]），两侧才是同一把键（BUG-6451）。
 ///
 /// 只配**两边各自唯一**的身份：同一身份在本地或远端出现多次（多版本、解析撞号）
 /// 时宁可不并，也不把两集错并成一集；解析不出集号的（PV / 特典 / 电影）一律不并。
@@ -280,7 +282,13 @@ Map<String, String> pairRemoteEpisodesWithLocal({
     final int? episode = parsed.episode;
     if (episode == null) continue;
     final CollectionEpisodeIdentity identity = (
-      season: parsed.season ?? 1,
+      season:
+          parsed.season ??
+          switch (info.sectionKey) {
+            final String key => seasonNumberOfGroupKey(key),
+            null => null,
+          } ??
+          1,
       episode: episode,
     );
     remoteByIdentity[identity] = remoteByIdentity.containsKey(identity)
