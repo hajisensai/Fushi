@@ -55,12 +55,19 @@ void main() {
     return (host: host, svc: host.buildLibraryService());
   }
 
-  /// 一份像样的 SQLite 文件字节（头 16 字节是 SQLite 魔数，其后是可辨认的内容）。
-  Uint8List sqliteBytes(int seed) => Uint8List.fromList(<int>[
-    ...'SQLite format 3'.codeUnits,
-    0,
-    for (int i = 0; i < 4096; i++) (i * 31 + seed) & 0xff,
-  ]);
+  /// 一份读得开、但没有音频库表的 SQLite 文件字节：算不出内容身份，按显示名认。
+  Future<Uint8List> plainDbBytes(int seed) async {
+    final File f = File(p.join(tmp.path, 'plain_$seed.db'));
+    final FushiDatabase mk = FushiDatabase.forTesting(
+      NativeDatabase(
+        f,
+        setup: (raw) => raw.execute('CREATE TABLE seed_$seed (v)'),
+      ),
+    );
+    await mk.customSelect('SELECT 1').get();
+    await mk.close();
+    return f.readAsBytesSync();
+  }
 
   /// 客户端侧：把一个本机音频库打成推送包（与 app 的 sync 上传同一个打包器）。
   Future<File> clientPackage({
@@ -124,7 +131,7 @@ void main() {
 
   test('push → 列出 → 另一台 pull 拿到同一个包（字节 / enabled / 子来源）', () async {
     final LocalLibraryHostService svc = (await boot()).svc;
-    final Uint8List bytes = sqliteBytes(7);
+    final Uint8List bytes = await plainDbBytes(7);
     const List<LocalAudioSourcePref> sources = <LocalAudioSourcePref>[
       LocalAudioSourcePref(name: 'nhk16', enabled: true),
       LocalAudioSourcePref(name: 'jpod', enabled: false),
@@ -172,14 +179,15 @@ void main() {
 
   test('重启后清单还在；delete 只认内容身份、摘登记并删库副本；重复推送不重复登记', () async {
     final LocalLibraryHostService first = (await boot()).svc;
+    final Uint8List a = await plainDbBytes(1);
     await first.importLocalAudio(
-      await clientPackage(displayName: 'A', bytes: sqliteBytes(1)),
+      await clientPackage(displayName: 'A', bytes: a),
     );
     await first.importLocalAudio(
-      await clientPackage(displayName: 'B', bytes: sqliteBytes(2)),
+      await clientPackage(displayName: 'B', bytes: await plainDbBytes(2)),
     );
     await first.importLocalAudio(
-      await clientPackage(displayName: 'A', bytes: sqliteBytes(3)),
+      await clientPackage(displayName: 'A', bytes: await plainDbBytes(3)),
     );
     expect(names(await first.listLocalAudio()), <String>['A', 'B']);
 
@@ -191,7 +199,7 @@ void main() {
     expect(p.isWithin(paths.support.path, aPath), isTrue);
     expect(
       File(aPath).readAsBytesSync(),
-      sqliteBytes(1),
+      a,
       reason: '重名推送按 displayName 跳过，不覆盖已有库',
     );
 
@@ -228,11 +236,32 @@ void main() {
     expect(names(await third.listLocalAudio()), <String>['A', 'B', 'D']);
   });
 
+  test('BUG-6481：已登记的库在盘上只剩半截，再推一次就原位换好', () async {
+    final ({HeadlessHost host, LocalLibraryHostService svc}) booted =
+        await boot();
+    final Uint8List good = await audioDbBytes(<int>[1, 2, 3]);
+    Future<void> push() async => booted.svc.importLocalAudio(
+      await clientPackage(displayName: 'NHK', bytes: good),
+    );
+    await push();
+    final String torn = booted.host.localAudio.entries.single.path;
+    File(torn).writeAsBytesSync(good.sublist(0, good.length ~/ 2));
+
+    await push();
+    final String fixed = booted.host.localAudio.entries.single.path;
+    expect(File(fixed).readAsBytesSync(), good);
+    expect(File(torn).existsSync(), isFalse);
+
+    // 好的那份再推不动。
+    await push();
+    expect(booted.host.localAudio.entries.single.path, fixed);
+  });
+
   test('登记格式与 app LocalAudioManager 同键同形', () async {
     final ({HeadlessHost host, LocalLibraryHostService svc}) booted =
         await boot();
     await booted.svc.importLocalAudio(
-      await clientPackage(displayName: 'NHK', bytes: sqliteBytes(4)),
+      await clientPackage(displayName: 'NHK', bytes: await plainDbBytes(4)),
     );
     final Object? raw = booted.host.prefs.getPref(
       LocalAudioLibraryStore.entriesPrefKey,

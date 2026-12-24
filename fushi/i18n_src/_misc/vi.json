@@ -640,6 +640,8 @@
   "loading_slow_title": "Khởi động mất nhiều thời gian hơn bình thường",
   "local_audio": "Âm thanh cục bộ",
   "local_audio_add_db": "Thêm cơ sở dữ liệu âm thanh cục bộ",
+  "local_audio_db_damaged": "Cơ sở dữ liệu âm thanh này bị hỏng hoặc không đầy đủ. Hãy nhập hoặc chọn lại.",
+  "local_audio_db_unreadable": "Không đọc được cơ sở dữ liệu âm thanh này. Hãy thử lại sau.",
   "local_audio_edit_sources": "Chỉnh sửa nguồn",
   "local_audio_file_reselect": "Chọn lại cơ sở dữ liệu âm thanh",
   "local_audio_file_unavailable": "Không thể sử dụng cơ sở dữ liệu âm thanh. Vui lòng chọn lại tệp DB gốc.",

@@ -640,6 +640,8 @@
   "loading_slow_title": "起動に通常より時間がかかっています",
   "local_audio": "ローカル音声",
   "local_audio_add_db": "ローカル音声データベースを追加",
+  "local_audio_db_damaged": "この音声データベースは破損しているか不完全です。もう一度インポートするか選択し直してください。",
+  "local_audio_db_unreadable": "この音声データベースを読み込めませんでした。しばらくしてからもう一度お試しください。",
   "local_audio_edit_sources": "ソースを編集",
   "local_audio_file_reselect": "音声データベースを選択し直す",
   "local_audio_file_unavailable": "音声データベースを利用できません。元の DB ファイルを選択し直してください。",

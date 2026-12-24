@@ -17,12 +17,16 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/misc/local_audio_db.dart'
+    show LocalAudioUnavailableError, LocalAudioUnavailableReason;
 
 /// 编辑「单个本地音频库」的子来源：拖拽调整优先级顺序 + 逐源启用/禁用。
 ///
 /// 进入时把 [savedPrefs]（已存的偏好）与 [listSources]（库内实际枚举到的 source）
 /// 合并：存里有的保序、库里新出现的追加（默认启用）、库里已消失的丢弃。关闭时
-/// 通过 [onApply] 即时持久化（不走主对话框的批量保存）。
+/// 通过 [onApply] 即时持久化（不走主对话框的批量保存）。[listSources] 抛
+/// [LocalAudioUnavailableError]（库坏了 / 不在 / 读不了）时说明原因，关闭时不写回：那时手上没有
+/// 库里的真实来源，写回会把已存的排序和开关清空。
 class LocalAudioSourcesDialog extends StatefulWidget {
   const LocalAudioSourcesDialog({
     required this.dbPath,
@@ -61,7 +65,8 @@ class LocalAudioSourcesDialog extends StatefulWidget {
 
 class _LocalAudioSourcesDialogState extends State<LocalAudioSourcesDialog>
     with FushiPagePlaceholders<LocalAudioSourcesDialog> {
-  List<LocalAudioSourcePref>? _prefs; // null = 仍在枚举
+  List<LocalAudioSourcePref>? _prefs; // null = 仍在枚举（或没读成）
+  LocalAudioUnavailableReason? _unavailable;
 
   @override
   void initState() {
@@ -70,7 +75,13 @@ class _LocalAudioSourcesDialogState extends State<LocalAudioSourcesDialog>
   }
 
   Future<void> _load() async {
-    final List<String> discovered = await widget.listSources();
+    final List<String> discovered;
+    try {
+      discovered = await widget.listSources();
+    } on LocalAudioUnavailableError catch (e) {
+      if (mounted) setState(() => _unavailable = e.reason);
+      return;
+    }
     if (!mounted) return;
     setState(
       () =>
@@ -144,6 +155,25 @@ class _LocalAudioSourcesDialogState extends State<LocalAudioSourcesDialog>
   }
 
   Widget _buildBody(FushiDesignTokens tokens) {
+    final LocalAudioUnavailableReason? unavailable = _unavailable;
+    if (unavailable != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: FushiPlaceholderMessage(
+          icon: FushiIcons.error,
+          tone: FushiPlaceholderTone.error,
+          message: switch (unavailable) {
+            LocalAudioUnavailableReason.damaged => t.local_audio_db_damaged,
+            LocalAudioUnavailableReason.missing =>
+              t.local_audio_file_unavailable,
+            LocalAudioUnavailableReason.busy ||
+            LocalAudioUnavailableReason.timedOut ||
+            LocalAudioUnavailableReason.unreadable =>
+              t.local_audio_db_unreadable,
+          },
+        ),
+      );
+    }
     final List<LocalAudioSourcePref>? prefs = _prefs;
     if (prefs == null) {
       return buildLoading(padding: const EdgeInsets.all(24));

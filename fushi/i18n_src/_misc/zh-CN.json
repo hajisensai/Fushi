@@ -640,6 +640,8 @@
   "loading_slow_title": "启动耗时超出预期",
   "local_audio": "本地音频",
   "local_audio_add_db": "添加本地音频数据库",
+  "local_audio_db_damaged": "发音库文件已损坏或不完整，请重新导入或重新选择。",
+  "local_audio_db_unreadable": "暂时读不了这个发音库，请稍后再试。",
   "local_audio_edit_sources": "编辑来源",
   "local_audio_file_reselect": "重新选择发音库",
   "local_audio_file_unavailable": "发音库文件不可用，请重新选择原始 DB 文件。",

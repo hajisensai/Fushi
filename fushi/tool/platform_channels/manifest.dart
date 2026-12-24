@@ -187,7 +187,6 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     methods: <ChannelMethod>[
       ChannelMethod('playUrl', platforms: _android),
       ChannelMethod('setLocalAudioDb', platforms: _android),
-      ChannelMethod('listLocalAudioSources', platforms: _android),
       ChannelMethod('queryLocalAudio', platforms: _android),
       ChannelMethod('extractLocalAudio', platforms: _android),
       ChannelMethod('playFile', platforms: _android),

@@ -640,6 +640,8 @@
   "loading_slow_title": "El inicio está tardando más de lo usual",
   "local_audio": "Audio local",
   "local_audio_add_db": "Agregar base de datos de audio local",
+  "local_audio_db_damaged": "Esta base de datos de audio está dañada o incompleta. Impórtala o selecciónala de nuevo.",
+  "local_audio_db_unreadable": "No se pudo leer esta base de datos de audio. Inténtalo más tarde.",
   "local_audio_edit_sources": "Editar fuentes",
   "local_audio_file_reselect": "Seleccionar de nuevo la base de datos de audio",
   "local_audio_file_unavailable": "La base de datos de audio no está disponible. Selecciona de nuevo el archivo DB original.",

@@ -36,7 +36,6 @@ public final class FushiEngineChannels {
     public interface TtsMethodHandler {
         void ttsPlayUrl(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
         void ttsSetLocalAudioDb(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
-        void ttsListLocalAudioSources(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
         void ttsQueryLocalAudio(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
         void ttsExtractLocalAudio(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
         void ttsPlayFile(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
@@ -58,9 +57,6 @@ public final class FushiEngineChannels {
                     return;
                 case ChannelNames.TtsMethods.SET_LOCAL_AUDIO_DB:
                     handler.ttsSetLocalAudioDb(call, result);
-                    return;
-                case ChannelNames.TtsMethods.LIST_LOCAL_AUDIO_SOURCES:
-                    handler.ttsListLocalAudioSources(call, result);
                     return;
                 case ChannelNames.TtsMethods.QUERY_LOCAL_AUDIO:
                     handler.ttsQueryLocalAudio(call, result);

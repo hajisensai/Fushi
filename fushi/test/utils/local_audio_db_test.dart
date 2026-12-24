@@ -91,14 +91,53 @@ void main() {
   });
 
   test(
-    'listSources reports a missing or unreadable library as empty',
+    'BUG-6481: listSources tells a broken or missing library from an empty one',
     () async {
+      Matcher unavailable(LocalAudioUnavailableReason reason) => throwsA(
+        isA<LocalAudioUnavailableError>().having(
+          (LocalAudioUnavailableError e) => e.reason,
+          'reason',
+          reason,
+        ),
+      );
+      final Database db = sqlite3.open(dbPath);
+      db.execute('CREATE TABLE filler (data BLOB)');
+      for (int i = 0; i < 64; i++) {
+        db.execute('INSERT INTO filler VALUES (randomblob(4096))');
+      }
+      db.dispose();
+      final String torn = '${dir.path}/torn.db';
+      final List<int> whole = File(dbPath).readAsBytesSync();
+      File(torn).writeAsBytesSync(whole.sublist(0, whole.length ~/ 3));
+      final String bare = '${dir.path}/bare.db';
+      sqlite3.open(bare)
+        ..execute('CREATE TABLE entries (source TEXT)')
+        ..dispose();
       final String junk = '${dir.path}/junk.db';
       File(junk).writeAsStringSync('not a database at all, just some text');
 
-      expect(await LocalAudioDb.listSources(''), isEmpty);
-      expect(await LocalAudioDb.listSources('${dir.path}/gone.db'), isEmpty);
-      expect(await LocalAudioDb.listSources(junk), isEmpty);
+      await expectLater(
+        LocalAudioDb.listSources(''),
+        unavailable(LocalAudioUnavailableReason.missing),
+      );
+      await expectLater(
+        LocalAudioDb.listSources('${dir.path}/gone.db'),
+        unavailable(LocalAudioUnavailableReason.missing),
+      );
+      await expectLater(
+        LocalAudioDb.listSources(junk),
+        unavailable(LocalAudioUnavailableReason.damaged),
+      );
+      await expectLater(
+        LocalAudioDb.listSources(torn),
+        unavailable(LocalAudioUnavailableReason.damaged),
+      );
+      expect(await LocalAudioDb.listSources(bare), isEmpty);
+      // 查词同样要分得清「库坏了」与「没有这个词」。
+      expect(
+        () => LocalAudioDb.queryMeta(torn, '猫', 'ねこ'),
+        unavailable(LocalAudioUnavailableReason.damaged),
+      );
     },
   );
 

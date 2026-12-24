@@ -21,6 +21,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/engine_storage_sandbox.dart';
 import '../support/app_host_test_assembly.dart';
+import 'local_audio_db_fixture.dart';
 
 // ── 辅助 ──────────────────────────────────────────────────────────────────────
 
@@ -680,8 +681,7 @@ void main() {
     });
 
     test('listLocalAudio 反映注入的 localAudioEntries', () async {
-      final File dbFile = File(p.join(tmp.path, 'nhk.db'))
-        ..writeAsBytesSync(<int>[0, 1]);
+      final File dbFile = writeLocalAudioDbFixture(p.join(tmp.path, 'nhk.db'));
       final LocalLibraryHostService svc = _buildSvc(
         db: db,
         localAudioEntries: <LocalAudioDbEntry>[
