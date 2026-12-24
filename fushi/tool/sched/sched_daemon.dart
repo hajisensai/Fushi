@@ -3724,7 +3724,8 @@ class SchedDaemon {
         );
     // Busy, taken, leftovers: another run holds the slot. Memory: what this
     // job needs against what the machine has (refused) or could give (a
-    // kill, past the ceiling). Killed: this scheduler stopped it. None of it
+    // kill, past the ceiling). Killed: this scheduler stopped it. Gone:
+    // there is no machine it could be about. None of it
     // says the node cannot run work; every other failure does, whatever its
     // kind or text -- a prepare only as above.
     final bool againstNode =
@@ -3734,6 +3735,7 @@ class SchedDaemon {
           SchedRemoteFailureKind.busy ||
           SchedRemoteFailureKind.taken ||
           SchedRemoteFailureKind.leftovers ||
+          SchedRemoteFailureKind.gone ||
           SchedRemoteFailureKind.memory => false,
           SchedRemoteFailureKind.prepare => preparedElsewhere,
           SchedRemoteFailureKind.unreachable ||
@@ -3758,6 +3760,7 @@ class SchedDaemon {
           kind == SchedRemoteFailureKind.busy ||
           kind == SchedRemoteFailureKind.taken ||
           kind == SchedRemoteFailureKind.leftovers ||
+          kind == SchedRemoteFailureKind.gone ||
           kind == SchedRemoteFailureKind.memory,
     );
     _sendRemoteLost(t, '${kind.name}: $message');
@@ -3850,9 +3853,9 @@ class SchedDaemon {
       // keeps being refused is bounded by kSchedStalledFor, its units'
       // stall clocks going on across the backoffs (_Job.ran is called
       // only for a batch that ran).
-      case SchedRemoteFailureKind.unreachable:
+      case SchedRemoteFailureKind.unreachable || SchedRemoteFailureKind.gone:
         n.update(
-          (SchedRemoteNodeState s) => s.unhealthyWhy = 'unreachable: $message',
+          (SchedRemoteNodeState s) => s.unhealthyWhy = '${kind.name}: $message',
         );
       case SchedRemoteFailureKind.machine:
         // Quarantined at once (_noteNodeHealth above).
@@ -3886,6 +3889,7 @@ class SchedDaemon {
         kind == SchedRemoteFailureKind.busy ||
         kind == SchedRemoteFailureKind.taken ||
         kind == SchedRemoteFailureKind.leftovers ||
+        kind == SchedRemoteFailureKind.gone ||
         (kind == SchedRemoteFailureKind.memory && memShort != null);
     if (!noFault) {
       for (final int id in t.units) {

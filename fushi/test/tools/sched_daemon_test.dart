@@ -1402,6 +1402,33 @@ void main() {
       );
     });
 
+    test('没有机器不算机器坏了：不隔离，也不算那批测试在那里失败过', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..autoFinish = true
+        ..readyScript.addAll(<SchedRemoteFailure>[
+          for (int i = 0; i < 4; i++)
+            const SchedRemoteFailure(
+              SchedRemoteFailureKind.gone,
+              'the cloud machine ended',
+            ),
+        ]);
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        probeEvery: const Duration(milliseconds: 50),
+      );
+      final SchedClient c = await connect();
+      for (int job = 0; job < 2; job++) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+      }
+      expect(r1.readyScript, isEmpty);
+      expect(r1.runCount, 2);
+      expect(d.debugWorld().nodes.last.healthy, isTrue);
+    });
+
     // Review of #4869: every daemon here probed every node on its own and
     // kept its own failure marks; N daemons asked a friend's machine N times
     // a minute and learnt each failure again by sending it work.

@@ -22,8 +22,9 @@ import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart' show SchedResources;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
-import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
+import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_remote_cloud.dart';
+import '../../tool/sched/sched_work.dart' show SchedSnapshot;
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform, kDistAppPackage;
 import '../helpers/real_until.dart';
@@ -288,6 +289,75 @@ void main() {
       final r = await call(l, 'true');
       expect(r.code, 255);
       expect(r.err, contains('not been heard of'));
+    });
+
+    CloudSchedRemote over(CloudLink l, _Machine m) => CloudSchedRemote(
+      link: l,
+      make: (DistWorkerConfig _) => m,
+      forget: (DistWorkerConfig _) {},
+      wake: () async => null,
+      record: File('${tmp.path}/asked.json'),
+      changed: () => DateTime(2026),
+    );
+    const SchedSnapshot snapshot = SchedSnapshot(
+      repoRoot: '.',
+      commit: 'c',
+      base: 'b',
+      tree: 't',
+    );
+
+    test('刚启动、还没读过信箱：先看一眼再说机器在不在', () async {
+      await say(end('cloud'), machine());
+      final _Machine m = _Machine();
+      await over(link(), m).ready(0, snapshot, log: said.add);
+      expect(m.readied, 1);
+    });
+
+    test('机器收工了，或从没来过：说是没有机器，不说是连不上', () async {
+      final Matcher gone = throwsA(
+        isA<SchedRemoteFailure>().having(
+          (SchedRemoteFailure f) => f.kind,
+          'kind',
+          SchedRemoteFailureKind.gone,
+        ),
+      );
+      final _Machine m = _Machine();
+      await expectLater(
+        over(link(name: 'never'), m).ready(0, snapshot, log: said.add),
+        gone,
+      );
+      await say(
+        end('cloud'),
+        CloudOut(
+          boot: '0123456789abcdef',
+          beat: 1,
+          atMs: DateTime.now().millisecondsSinceEpoch,
+          closed: true,
+        ),
+      );
+      await expectLater(
+        over(link(name: 'ended'), m).ready(0, snapshot, log: said.add),
+        gone,
+      );
+      expect(m.readied, 0);
+    });
+
+    test('git 的报错留下它说的原因，不只是最后一行', () async {
+      final CloudBox box = CloudBox(
+        repo: '${tmp.path}/pc.git',
+        remote: '${tmp.path}/nowhere.git',
+        scratch: tmp,
+      );
+      await expectLater(
+        box.git(<String>['fetch', box.remote]),
+        throwsA(
+          isA<CloudBoxError>().having(
+            (CloudBoxError e) => e.message,
+            'message',
+            contains('does not appear to be a git repository'),
+          ),
+        ),
+      );
     });
 
     test('机器没来先按装好的样子排，来了以它自己报的为准', () async {
@@ -921,4 +991,19 @@ void main() {
       );
     });
   });
+}
+
+/// The node behind a cloud machine that is there.
+class _Machine implements SchedRemote {
+  int readied = 0;
+
+  @override
+  Future<void> ready(
+    int slot,
+    SchedSnapshot snapshot, {
+    required void Function(String line) log,
+  }) async => readied++;
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

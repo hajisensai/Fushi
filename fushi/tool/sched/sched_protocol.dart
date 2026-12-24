@@ -505,7 +505,11 @@ const int kSchedProtocol = 1;
 /// 62: the `exes` probe starts the sweep of a worker's unused caches
 /// (worker_cache.sh, BUG-6402), and a probed Chrome leaves no copy of
 /// itself on macOS. Wire unchanged.
-const int kSchedGeneration = 62;
+///
+/// 63: a scheduler that only just started looks for a cloud machine before it
+/// says there is none, and that there is none counts against neither the node
+/// nor the units. Wire unchanged.
+const int kSchedGeneration = 63;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
