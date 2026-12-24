@@ -170,8 +170,8 @@ void main() {
       expect(open.undecided, isTrue);
       expect((open.key, open.statedSeason), ((1, 1), null));
       expect(open.hint!.directory, 'AoT Season 2');
-      expect(open.leaveUndecided(asHinted: true).key, (2, 1));
-      expect(open.leaveUndecided(asHinted: true).undecided, isTrue);
+      expect(open.leaveUndecided(2).key, (2, 1));
+      expect(open.leaveUndecided(2).undecided, isTrue);
       expect(open.rejectHint().source, VideoSeasonSource.unspecified);
       // 没写作品名的文件：目录名就是作品名是推定，知道作品后还要复核。
       final LocalEpisodeKey presumed = keyOf('/v/Part 2/01.mkv');

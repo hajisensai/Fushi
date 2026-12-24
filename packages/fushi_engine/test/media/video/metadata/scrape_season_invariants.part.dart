@@ -4,7 +4,8 @@ part of 'scrape_matching_contrast_test.dart';
 ///
 /// * 同一输入连续重刮，绑定与说明都不变；
 /// * 改动、钉死、增删一个文件，同目录其他文件原本绑对的不变；
-/// * 证据暂缺后恢复，结果等于一开始就有证据；
+/// * 跨站映射表暂缺后恢复，结果等于一开始就有它；
+/// * 同一批文件不论分几次、按什么顺序放进来，结果等于一次放齐（[_seasonBatches]）；
 /// * 拆分决策模块那一版绑对的文件不变差；
 /// * 说明说的就是实际绑到的季，确定又绑对的不发说明。
 ///
@@ -30,11 +31,10 @@ const Set<String> _traded = <String>{
   '无作品名：分卷|tmdb|原本绑错',
   '裸数字：归档|tmdb|原本绑错',
   '裸数字：归档|bangumi|原本绑错',
-  // 首刮暂按第 1 季绑上了；基线一个文件都没绑过，条目换成首季后也就碰巧「没绑错」。
-  '译名+季|bangumi|加入首季同集',
+  // 首刮暂按第 1 季绑上了；基线一个文件都没绑过，条目换成首季后也就碰巧「没绑错」。放进来的
+  // 首季文件占回第 1 集，另两个文件没有谁来抢，还停在暂按的位置上。
   '缩写+季|bangumi|加入首季同集',
   '缩写/季目录|bangumi|加入首季同集',
-  '收藏夹/季目录|bangumi|加入首季同集',
   '祖父：缩写+季|bangumi|加入首季同集',
 };
 
@@ -298,8 +298,16 @@ Future<void> _runSeasonEvent(
     for (int e = 1; e <= 3; e++)
       if (!touched.contains('book-${e - 1}')) e,
   ];
+  // 一集只能绑一个文件。两个文件同是那一集（归档目录说的就是首季，又放进首季第 1 集的 v2）时，
+  // 绑哪个都对，前提是没绑上的那个有说明。
+  bool placedRight(int e) {
+    final String? at = after['book-${e - 1}'];
+    return at == truth(e) ||
+        (at == null && e == 1 && after['added'] == truth(1));
+  }
+
   final String right = <String>[
-    for (final int e in judged) after['book-${e - 1}'] == truth(e) ? '1' : '0',
+    for (final int e in judged) placedRight(e) ? '1' : '0',
   ].join();
   final String? dump = Platform.environment['SEASON_MATRIX_DUMP'];
   if (dump != null) {
@@ -322,7 +330,10 @@ Future<void> _runSeasonEvent(
     for (final int e in judged) {
       final String uid = 'book-${e - 1}';
       if (!absent && before[uid] == truth(e)) {
-        expect(after[uid], truth(e), reason: '动了别的文件，$uid 跟着变：$state');
+        expect(placedRight(e), isTrue, reason: '动了别的文件，$uid 跟着变：$state');
+        if (after[uid] == null) {
+          expect(notes.single, contains('1 个要占的那一集已经有别的文件'));
+        }
       }
     }
   }
@@ -435,7 +446,8 @@ void _seasonRegressions(_Harness Function() harness) {
     bool sequelDown = false,
     bool sequelGone = false,
     Map<int, int>? tmdb,
-  }) => harness().scrape(
+    _Harness? on,
+  }) => (on ?? harness()).scrape(
     source,
     primary: _mal,
     confirmed: _lookup(_mal, '42', _tv),
@@ -468,8 +480,8 @@ void _seasonRegressions(_Harness Function() harness) {
         ]),
     ],
   );
-  Future<void> tmdb(SourceLibraryRow source, {int count = 12}) =>
-      harness().scrape(
+  Future<void> tmdb(SourceLibraryRow source, {int count = 12, _Harness? on}) =>
+      (on ?? harness()).scrape(
         source,
         primary: _tmdb,
         confirmed: _lookup(_tmdb, '60', _tv),
@@ -623,17 +635,76 @@ void _seasonRegressions(_Harness Function() harness) {
         'book-1': 'S2E2',
         'book-2': 'S2E3',
       });
-      expect(harness().seasonNotes.single, contains('4 个文件'));
+      expect(
+        harness().seasonNotes.single,
+        allOf(contains('3 个暂按第 2 季'), contains('1 个资料里没有对应的分集')),
+      );
     });
 
-    test('review-dir 首季装得下整个目录、续作装不下：按第 1 季', () async {
+    test('review-dir 首季装得下整个目录、续作只装得下一半：按第 1 季', () async {
       final SourceLibraryRow source = await library(<String>[
-        for (int e = 1; e <= 5; e++) '${archive}0$e.mkv',
+        for (int e = 1; e <= 6; e++) '${archive}0$e.mkv',
       ]);
       await mal(source, firstCount: 6);
       expect(await harness().placed(), <String, String>{
-        for (int e = 1; e <= 5; e++) 'book-${e - 1}': 'S1E$e',
+        for (int e = 1; e <= 6; e++) 'book-${e - 1}': 'S1E$e',
       });
+    });
+
+    test('review-held 核对过的第 3 季绑定不被目录上的第 2 季改掉', () async {
+      final SourceLibraryRow source = await library(<String>['${short}01.mkv']);
+      await harness().storeWith(
+        source,
+        _work(_tmdb, '60', seasons: seasons('T', const <int, int>{1: 3, 3: 3})),
+        const <String, (int, int)>{'book-0': (3, 1)},
+      );
+      await harness().db.customStatement(
+        "UPDATE video_metadata_episodes SET anidb_match_rating = 'title' "
+        "WHERE book_uid = 'book-0'",
+      );
+      for (int round = 0; round < 2; round++) {
+        await tmdb(source);
+        expect(await harness().placed(), <String, String>{'book-0': 'S3E1'});
+      }
+    });
+
+    test('review-yield 后放进来的首季文件占回第 1 集，猜的让位并说明', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 4; e++) '${short}0$e.mkv',
+      ]);
+      await tmdb(source);
+      expect(await harness().placed(), hasLength(4));
+      await harness().addFile(source, 'first', 'Show/[Sub] Show - 01.mkv');
+      for (int round = 0; round < 2; round++) {
+        await tmdb(source);
+        expect(await harness().placed(), <String, String>{
+          'first': 'S1E1',
+          for (int e = 2; e <= 4; e++) 'book-${e - 1}': 'S1E$e',
+        });
+        expect(
+          harness().seasonNotes.single,
+          allOf(
+            contains('4 个文件里 '),
+            contains('3 个暂按第 1 季'),
+            contains('1 个要占的那一集已经有别的文件、未绑定'),
+          ),
+        );
+      }
+    });
+
+    test('review-title 只有第 2 季的合集，映射表打不开的一轮不把首季的集名盖上去', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 3; e++) 'Show Season 2/[Sub] Show - 0$e.mkv',
+      ]);
+      await mal(source);
+      final List<String> rows = await harness().bindings();
+      expect(rows, contains('S2E1 N1-1 ← book-0'));
+      for (final String fribb in <String>['not json', _fribbShow]) {
+        await mal(source, fribb: fribb);
+        expect(await harness().bindings(), rows);
+      }
+      await mal(source);
+      expect(await harness().bindings(), rows);
     });
 
     test('review-dir 目录里写的是总集号：折算到续作', () async {
@@ -687,6 +758,224 @@ void _seasonRegressions(_Harness Function() harness) {
           clean ? 6 : greaterThan(6),
           reason: rows.join('\n'),
         );
+      });
+    }
+  });
+
+  _seasonBatches(mal: mal, tmdb: tmdb);
+}
+
+typedef _BatchScrape =
+    Future<void> Function(
+      _Harness h,
+      SourceLibraryRow source, {
+      required bool early,
+    });
+
+/// 同一批文件一次放齐，与分几次、换顺序放进来、集数后来才知道，最后绑在同一处、说明也相同。
+void _seasonBatches({
+  required Future<void> Function(
+    SourceLibraryRow source, {
+    int firstCount,
+    int sequelEpisodes,
+    int? sequelCount,
+    _Harness? on,
+  })
+  mal,
+  required Future<void> Function(SourceLibraryRow source, {_Harness? on}) tmdb,
+}) {
+  List<String> run(String prefix, int from, int to) => <String>[
+    for (int e = from; e <= to; e++)
+      '$prefix${e.toString().padLeft(2, '0')}.mkv',
+  ];
+  Map<String, String> at(String prefix, int from, int to, int season) =>
+      <String, String>{
+        for (int e = from; e <= to; e++)
+          '$prefix${e.toString().padLeft(2, '0')}.mkv': 'S${season}E$e',
+      };
+  const String show = 'Show/[Sub] Show - ';
+  const String best = 'Best Anime S02/[Sub] Show - ';
+  const String aot = 'AoT Season 2/[Sub] Show - ';
+  const String foo = 'Foo Season 3/[Sub] Show - ';
+
+  // 一个条目一季，合集里有了首季它就归首季。
+  Future<void> onBangumi(
+    _Harness h,
+    SourceLibraryRow source, {
+    required bool early,
+  }) => h.scrape(
+    source,
+    primary: _bangumi,
+    confirmed: _lookup(_bangumi, '60', _tv),
+    providers: <_Provider>[
+      _Provider(_bangumi, <VideoMetadataWork>[
+        _work(
+          _bangumi,
+          '60',
+          seasons: <VideoMetadataSeason>[
+            _season(1, <_Ep>[
+              for (int e = 1; e <= 12; e++) (100 + e, 'T1-$e', null),
+            ]),
+          ],
+        ),
+      ]),
+    ],
+  );
+
+  Future<void> onTmdb(
+    _Harness h,
+    SourceLibraryRow source, {
+    required bool early,
+  }) => tmdb(source, on: h);
+  // 首季 24 集、续作 12 集。[late] 是集数补上之前资料源说的。
+  _BatchScrape onMal({int? late = 12, int first = 24}) =>
+      (_Harness h, SourceLibraryRow source, {required bool early}) => mal(
+        source,
+        on: h,
+        firstCount: first,
+        sequelEpisodes: 12,
+        sequelCount: early ? late : 12,
+      );
+
+  final List<(String, _BatchScrape, List<String>, Map<String, String>)> cases =
+      <(String, _BatchScrape, List<String>, Map<String, String>)>[
+        (
+          '撞号：归档目录只有第 1 集撞上',
+          onTmdb,
+          <String>[...run(show, 1, 1), ...run(best, 1, 12)],
+          <String, String>{...at(show, 1, 1, 1), ...at(best, 2, 12, 1)},
+        ),
+        (
+          '撞号：归档目录后几集里撞上一集',
+          onTmdb,
+          <String>[...run(best, 1, 6), ...run(show, 5, 5)],
+          <String, String>{
+            ...at(best, 1, 4, 1),
+            ...at(show, 5, 5, 1),
+            ...at(best, 6, 6, 1),
+          },
+        ),
+        (
+          '撞号：首季整季都在',
+          onTmdb,
+          <String>[...run(show, 1, 12), ...run(aot, 1, 12)],
+          <String, String>{...at(show, 1, 12, 1), ...at(aot, 1, 12, 2)},
+        ),
+        (
+          '撞号：首季整季都在，资料源一个条目只有一季',
+          onBangumi,
+          <String>[...run(show, 1, 12), ...run(aot, 1, 12)],
+          at(show, 1, 12, 1),
+        ),
+        (
+          '撞号：首季只有零星两集',
+          onTmdb,
+          <String>[...run(show, 1, 2), ...run(aot, 1, 6)],
+          <String, String>{...at(show, 1, 2, 1), ...at(aot, 3, 6, 1)},
+        ),
+        (
+          '撞号：两个目录都说不清',
+          onTmdb,
+          <String>[...run(aot, 1, 3), ...run(foo, 1, 3)],
+          <String, String>{...at(aot, 1, 3, 2), ...at(foo, 1, 3, 3)},
+        ),
+        ('越界：续作多出一个文件', onMal(), run(aot, 1, 13), at(aot, 1, 12, 2)),
+        ('越界：首季也装不下', onMal(first: 12), run(aot, 1, 13), at(aot, 1, 12, 2)),
+        ('越界：续作只装得下一半', onMal(), run(best, 1, 24), at(best, 1, 24, 1)),
+        (
+          '越界：续作只装得下一半，首季整季都在',
+          onMal(),
+          <String>[...run(show, 1, 24), ...run(aot, 1, 24)],
+          <String, String>{...at(show, 1, 24, 1), ...at(aot, 1, 12, 2)},
+        ),
+        (
+          '集数后补：先不知道有几集，多出一个文件',
+          onMal(late: null),
+          run(aot, 1, 13),
+          at(aot, 1, 12, 2),
+        ),
+        (
+          '集数后补：先不知道有几集，只装得下一半',
+          onMal(late: null),
+          run(best, 1, 24),
+          at(best, 1, 24, 1),
+        ),
+        ('集数后补：先少报', onMal(late: 3), run(aot, 1, 12), at(aot, 1, 12, 2)),
+      ];
+
+  /// 放文件的几种顺序，每个元素是一批。
+  Map<String, List<List<String>>> orders(List<String> files) {
+    List<List<String>> chunks(List<String> list, int size) => <List<String>>[
+      for (int i = 0; i < list.length; i += size)
+        list.sublist(i, math.min(i + size, list.length)),
+    ];
+    final List<String> shuffled = <String>[...files]..shuffle(math.Random(7));
+    return <String, List<List<String>>>{
+      '先一个再其余': <List<String>>[files.sublist(0, 1), files.sublist(1)],
+      '先其余再最后一个': <List<String>>[
+        files.sublist(0, files.length - 1),
+        files.sublist(files.length - 1),
+      ],
+      '倒着分批': chunks(files.reversed.toList(), 5),
+      '打乱分批': chunks(shuffled, 4),
+    };
+  }
+
+  group('batches：分批加入与一次放齐结果相同', () {
+    for (final (
+          String name,
+          _BatchScrape scrape,
+          List<String> files,
+          Map<String, String> expected,
+        )
+        in cases) {
+      Future<(Map<String, String>, List<String>)> put(
+        List<List<String>> batches,
+      ) async {
+        final _Harness h = await _Harness.create();
+        addTearDown(h.dispose);
+        final SourceLibraryRow source = await h.library(
+          <_FileSpec>[for (final String f in batches.first) _FileSpec(f)],
+          playlist: 'Show',
+          folder: '',
+        );
+        final Map<String, String> names = <String, String>{
+          for (int i = 0; i < batches.first.length; i++)
+            'book-$i': batches.first[i],
+        };
+        // 资料源最后一轮才说准集数；一次放齐的从头就准。
+        await scrape(h, source, early: batches.length > 1);
+        for (int i = 1; i < batches.length; i++) {
+          for (final String file in batches[i]) {
+            final String uid = 'more-${names.length}';
+            names[uid] = file;
+            await h.addFile(source, uid, file);
+          }
+          await scrape(h, source, early: i < batches.length - 1);
+        }
+        return (
+          <String, String>{
+            for (final MapEntry<String, String> e in (await h.placed()).entries)
+              names[e.key]!: e.value,
+          },
+          <String>[...h.seasonNotes]..sort(),
+        );
+      }
+
+      test(name, () async {
+        final (Map<String, String> whole, List<String> notes) = await put(
+          <List<String>>[files],
+        );
+        expect(whole, expected, reason: '一次放齐：$notes');
+        for (final MapEntry<String, List<List<String>>> order in orders(
+          files,
+        ).entries) {
+          final (Map<String, String> placed, List<String> said) = await put(
+            order.value,
+          );
+          expect(placed, whole, reason: '${order.key}：$said');
+          expect(said, notes, reason: order.key);
+        }
       });
     }
   });

@@ -526,21 +526,36 @@ typedef VideoSeasonJudgement = ({
   Map<String, LocalEpisodeKey> keys,
 
   /// 没有结论的目录，一个目录一组：跨站映射表对整组再判一次（[judgeMappedSeason]），它的
-  /// 结论盖过 [keys] 里暂按的季号。用户指定过、或自己核对过分集的文件不在组里。
-  List<Set<String>> open,
+  /// 结论盖过 [keys] 里暂按的季号。
+  List<OpenSeasonGroup> open,
 });
 
-/// 映射表对一个目录的线索怎么说。[fits] 是每个文件的集号落不落得进线索上那一季，
-/// [firstHoldsAll] 是缺省的那一季（主源条目）装不装得下整个目录。
+/// 季号线索没有结论的一个目录。
 ///
-/// 一个目录只有一个结论，不逐文件拆开：
-/// - 一个文件都落不进 → false：目录里写的不是那一季的集号（多半是总集号），按没写季号折算；
-/// - 有落得进的，且那一季装得下全部、或者缺省那一季也装不下 → true：按线索，多出来的文件
-///   留着不绑；
-/// - 只有缺省那一季装得下全部 → null：映射表分不出来。
-bool? judgeMappedSeason(Iterable<bool> fits, {required bool firstHoldsAll}) {
-  if (!fits.contains(true)) return false;
-  return fits.contains(false) && firstHoldsAll ? null : true;
+/// 结论由 [voters] 得出、用在 [movable] 上。两者分开：自己核对过分集的文件不跟着目录走，但
+/// 目录里有它没它是同一批文件，少算一个会让同样的输入前后两轮结论不同。
+typedef OpenSeasonGroup = ({
+  /// 参与判定的文件：用户指定过的除外。
+  Set<String> voters,
+
+  /// 跟着结论走的文件：再除去自己核对过分集的。
+  Set<String> movable,
+
+  /// 过半的文件和合集里别的文件抢第 1 季的同一集。
+  bool contested,
+});
+
+/// 映射表对一个目录的线索怎么说：true = 按线索，false = 按没写季号折算。[fits] 是每个文件的
+/// 集号落不落得进线索上那一季，[contested] 见 [OpenSeasonGroup.contested]。
+///
+/// 一个目录只有一个结论，不逐文件拆开，而且总有结论——留着不判就得去问上一轮绑在哪，同一批
+/// 文件分几次加入、集数先后得知就会得出不同的结果：
+/// - 过半落得进 → 按线索，多出来的文件留着不绑；
+/// - 落得进的不到一半 → 目录里写的多半不是那一季的集号，除非按第 1 季也是过半撞号；
+/// - 一个都落不进 → 一定不是（多半是总集号）。
+bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
+  final int fitting = fits.where((bool fit) => fit).length;
+  return fitting > 0 && (fitting * 2 > fits.length || contested);
 }
 
 /// 判定目录名上的季号线索说的是不是这部作品的季。
@@ -560,15 +575,17 @@ bool? judgeMappedSeason(Iterable<bool> fits, {required bool firstHoldsAll}) {
 ///    | 用户指定的季集 | 只管那个文件 | 用户 |
 ///    | 文件自己的 AniDB 身份核对过的绑定 | 只管那个文件 | 文件哈希 |
 ///    | 跨站映射表里有 / 没有那一季 | 整个目录 | 映射表 + 各季集数（[judgeMappedSeason]） |
+///    | 和合集里别的文件抢第 1 季的同一集：过半 → 按线索，不到一半 → 第 1 季 | 整个目录 | 合集里现有的文件 |
 ///    | 库里已有的绑定 | 只管那个文件 | 上一轮 |
-///    | 暂按第 1 季会和同合集别的文件抢同一集 → 按线索 | 目录里还没绑过的文件 | 合集里的文件 |
-///    | 都没有 → 第 1 季 | 目录里还没绑过的文件 | 缺省 |
+///    | 都没有 → 第 1 季 | 整个目录 | 缺省 |
 ///
-/// 上一轮的结果可能只是猜的，所以它只让那个文件待在原处：不替同目录的别的文件作证，也不排在
-/// 任何真实证据前面。目录级的结论每一轮都只由库外的证据重新算出，猜测不会越刮越像真的。
+/// 目录级的结论只由**现有的文件**和**这一轮拿到的资料**算出，不看上一轮绑在哪。所以同一批
+/// 文件不论分几次、按什么顺序放进来，最后绑在同一季；集数、映射表后来才知道的也一样。代价是
+/// 证据变了整个目录会一起换季，不会留一半在原处。
 ///
-/// 抢同一集只在第一次安放时有用：已经安放在第 1 季的文件，后来多出来的同集文件更可能是另一个
-/// 版本，不能反过来把它挤走。
+/// 上一轮的绑定可能只是猜的，只在目录级一条证据都没有时让那个文件待在原处，不替同目录的别的
+/// 文件作证。这时结论仍会受历史影响：过半撞号绑到第 2 季之后，把撞号的文件移走，原来的留在
+/// 第 2 季，此后再加进来的按第 1 季。库里没有记那次绑定凭的是什么，分不出来。
 ///
 /// 未定的不管暂按哪一季都要发说明，见 [videoSeasonNotes]。
 VideoSeasonJudgement judgeVideoSeasons(
@@ -578,7 +595,7 @@ VideoSeasonJudgement judgeVideoSeasons(
   final VideoMetadataWork? primary = evidence.resources.firstOrNull;
   if ((primary != null && primary.kind != VideoMetadataMediaKind.tv) ||
       !fileKeys.values.any((LocalEpisodeKey key) => key.hint != null)) {
-    return (keys: fileKeys, open: const <Set<String>>[]);
+    return (keys: fileKeys, open: const <OpenSeasonGroup>[]);
   }
   final List<String> raw = <String>[
     for (final VideoMetadataWork work in evidence.resources) ...<String>[
@@ -635,7 +652,7 @@ VideoSeasonJudgement judgeVideoSeasons(
       (undecided[(hint.directory, hint.season)] ??= <String>[]).add(uid);
     }
   });
-  if (undecided.isEmpty) return (keys: keys, open: const <Set<String>>[]);
+  if (undecided.isEmpty) return (keys: keys, open: const <OpenSeasonGroup>[]);
 
   // 暂按第 1 季时各文件要占的位置 → 占它的有几个目录（确定了季号的文件算同一个）。用户指定
   // 过的文件占的是指定的位置。
@@ -658,38 +675,45 @@ VideoSeasonJudgement judgeVideoSeasons(
       claim(uid, fileKeys[uid]!, group);
     }
   });
-  final List<Set<String>> open = <Set<String>>[];
+  final List<OpenSeasonGroup> open = <OpenSeasonGroup>[];
   undecided.forEach(((String, int) group, List<String> uids) {
-    final bool contested = uids.any(
-      (String uid) =>
-          !evidence.pins.containsKey(uid) &&
-          evidence.held[uid]?.season != 1 &&
-          claims[fileKeys[uid]!.episode]!.length > 1,
-    );
+    final Set<String> voters = <String>{
+      for (final String uid in uids)
+        if (!evidence.pins.containsKey(uid)) uid,
+    };
+    final int clashes = voters
+        .where((String uid) => claims[fileKeys[uid]!.episode]!.length > 1)
+        .length;
+    final bool contested = clashes * 2 > voters.length;
+    final Set<String> movable = <String>{};
     for (final String uid in uids) {
-      final int? held = evidence.held[uid]?.season;
+      final VideoHeldSeason? held = evidence.held[uid];
+      final bool verified = held != null && held.verified;
+      if (!verified && voters.contains(uid)) movable.add(uid);
       keys[uid] = fileKeys[uid]!.leaveUndecided(
-        asHinted: held == null ? contested : held != 1,
+        verified || clashes == 0
+            ? held?.season ?? 1
+            : contested
+            ? group.$2
+            : 1,
       );
     }
-    final Set<String> members = <String>{
-      for (final String uid in uids)
-        if (!evidence.pins.containsKey(uid) &&
-            !(evidence.held[uid]?.verified ?? false))
-          uid,
-    };
-    if (members.isNotEmpty) open.add(members);
+    if (movable.isNotEmpty) {
+      open.add((voters: voters, movable: movable, contested: contested));
+    }
   });
   return (keys: keys, open: open);
 }
 
 /// 未定的季号线索最后按什么处理的说明，一个目录一条。[boundKeyOf] 给出文件最终绑到的
-/// (季, 集)，没绑上返回 null；[settled] 是绑定已由文件身份 / 用户指定决定的文件，不需要说明。
+/// (季, 集)，没绑上返回 null；[yielded] 是那一集已经被别的文件占了的，同样没绑上；[settled] 是
+/// 绑定已由文件身份 / 用户指定决定的文件，不需要说明。
 List<SourceScrapeIssue> videoSeasonNotes({
   required VideoSourceScrapeWork work,
   required String title,
   required Map<String, LocalEpisodeKey> keys,
   required (int, int)? Function(VideoBookRow member) boundKeyOf,
+  Set<String> yielded = const <String>{},
   Set<String> settled = const <String>{},
 }) {
   final Map<(String, int), List<VideoBookRow>> groups =
@@ -707,13 +731,20 @@ List<SourceScrapeIssue> videoSeasonNotes({
     for (final MapEntry<(String, int), List<VideoBookRow>> group
         in groups.entries)
       () {
-        final Set<int?> seasons = <int?>{
-          for (final VideoBookRow member in group.value) boundKeyOf(member)?.$1,
-        };
-        final String outcome = <String>[
-          for (final int? season in seasons)
-            season == null ? '资料里没有对应的分集、未绑定' : '暂按第 $season 季',
-        ].join('；');
+        final Map<String, int> outcomes = <String, int>{};
+        for (final VideoBookRow member in group.value) {
+          final String outcome = yielded.contains(member.bookUid)
+              ? '要占的那一集已经有别的文件、未绑定'
+              : switch (boundKeyOf(member)) {
+                  (final int season, _) => '暂按第 $season 季',
+                  null => '资料里没有对应的分集、未绑定',
+                };
+          outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+        }
+        final String outcome = outcomes.length == 1
+            ? outcomes.keys.single
+            // 顺序不随文件放进来的先后变。
+            : '里 ${(outcomes.keys.toList()..sort()).map((String key) => '${outcomes[key]} 个$key').join('；')}';
         return SourceScrapeIssue(
           workTitle: work.title,
           path: rootRegistry.tryResolveNullable(group.value.first.videoPath),
@@ -788,7 +819,8 @@ int? videoScrapeEntrySeason(
 ///
 /// 1. 键是 TMDB 编号（按整季集号命名的续作 `Show - 04`）→ 经 [numbering] 换算成卡片编号；
 /// 2. 季号来自目录名、资料里没有这一季，而全部成员都在同一个季号下 → 那个数字不区分季
-///    （`The 4th Season/`、资料源把几季排成一季），按第 1 季。
+///    （`The 4th Season/`、资料源把几季排成一季），按第 1 季。这一轮有季没拿到
+///    （[seasonsKnown] 为 false）时，资料里没有说明不了什么，不换。
 ///
 /// [fileKeys] 是文件编号（[videoScrapeFileKeys]）；[assigned] 里的成员键已经是卡片编号
 /// （多季折算 / AniDB 链接 / 用户手动），只占位、不动。换过去的位置已有别的成员时也不动。
@@ -797,6 +829,7 @@ Map<String, (int, int)> resolveCardEpisodeOverrides({
   required Map<String, LocalEpisodeKey> fileKeys,
   required Map<String, (int, int)> assigned,
   TmdbCardNumbering? numbering,
+  bool seasonsKnown = true,
 }) {
   if (metadata.kind != VideoMetadataMediaKind.tv) {
     return const <String, (int, int)>{};
@@ -830,7 +863,8 @@ Map<String, (int, int)> resolveCardEpisodeOverrides({
     final (int, int)? projected = numbering?.cardKeyOf(key.season, key.episode);
     if (projected != null && card.contains(projected)) {
       place(bookUid, projected);
-    } else if ((key.source == VideoSeasonSource.directory || key.undecided) &&
+    } else if (seasonsKnown &&
+        (key.source == VideoSeasonSource.directory || key.undecided) &&
         !seasons.contains(key.season) &&
         localSeasons.length == 1) {
       place(bookUid, (1, key.episode));

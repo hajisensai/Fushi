@@ -347,11 +347,11 @@ class LocalEpisodeKey {
       ? this
       : LocalEpisodeKey(1, episode, VideoSeasonSource.unspecified);
 
-  /// 核对不出结论：线索留着，[asHinted] = 暂按线索上的季号，否则暂按第 1 季。
-  LocalEpisodeKey leaveUndecided({required bool asHinted}) => hint == null
+  /// 核对不出结论：线索留着，暂按第 [season] 季。
+  LocalEpisodeKey leaveUndecided(int season) => hint == null
       ? this
       : LocalEpisodeKey(
-          asHinted ? hint!.season : 1,
+          season,
           episode,
           VideoSeasonSource.directoryHint,
           hint: hint,

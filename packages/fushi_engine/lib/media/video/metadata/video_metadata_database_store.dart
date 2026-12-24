@@ -135,15 +135,55 @@ class VideoMetadataDatabaseStore {
     VideoSourceScrapeWork localWork, {
     required bool primaryOnly,
   }) async {
-    final VideoMetadataWorkRow? row = localWork.collection == null
-        ? await database.getVideoMetadataWorkByBook(
-            localWork.members.single.bookUid,
-          )
-        : await database.getVideoMetadataWorkByCollection(
-            localWork.collection!.id,
-          );
+    final VideoMetadataWorkRow? row = await _workRow(localWork);
     if (row == null) return const <VideoMetadataLookup>[];
     return lookupsForWorkRow(row, primaryOnly: primaryOnly);
+  }
+
+  Future<VideoMetadataWorkRow?> _workRow(VideoSourceScrapeWork localWork) =>
+      localWork.collection == null
+      ? database.getVideoMetadataWorkByBook(localWork.members.single.bookUid)
+      : database.getVideoMetadataWorkByCollection(localWork.collection!.id);
+
+  /// 库里现在各集绑着谁：`(季, 集) → bookUid`。
+  Future<Map<(int, int), String>> boundEpisodes(
+    VideoSourceScrapeWork localWork,
+  ) async {
+    final VideoMetadataWorkRow? row = await _workRow(localWork);
+    if (row == null) return const <(int, int), String>{};
+    return <(int, int), String>{
+      for (final VideoMetadataSeasonEpisodes stored
+          in await database.getVideoMetadataSeasonsWithEpisodes(row.id))
+        for (final VideoMetadataEpisodeRow episode in stored.episodes)
+          if (episode.bookUid case final String uid)
+            (stored.season.seasonNumber, episode.episodeNumber): uid,
+    };
+  }
+
+  /// 库里每个正片季在 [provider] 那里是哪个条目，没记的为 null。逐季条目的资料源（MAL /
+  /// AniDB）多季展开时，追加的每一季都记着自己的条目 id。
+  Future<Map<int, String?>> storedSeasonEntries(
+    VideoSourceScrapeWork localWork,
+    VideoMetadataProviderKind provider,
+  ) async {
+    final VideoMetadataWorkRow? row = await _workRow(localWork);
+    if (row == null) return const <int, String?>{};
+    final Map<int, String?> entries = <int, String?>{};
+    for (final VideoMetadataSeasonRow season
+        in await database.getVideoMetadataSeasons(row.id)) {
+      if (season.seasonNumber <= 0) continue;
+      entries[season.seasonNumber] =
+          (await database.getVideoMetadataProviderIdentities(
+                seasonId: season.id,
+              ))
+              .where(
+                (VideoMetadataProviderIdentityRow value) =>
+                    value.provider == provider.name,
+              )
+              .firstOrNull
+              ?.externalId;
+    }
+    return entries;
   }
 
   /// [row] 这部已落库作品的全部可联网身份（主身份在前；[primaryOnly] 只要主身份）。
@@ -241,6 +281,7 @@ class VideoMetadataDatabaseStore {
     AnidbAdditionalEpisodeBindings additionalEpisodeBindings =
         const <String, Map<(int, int), AnidbEpisodeXref>>{},
     Set<String> userVerifiedBooks = const <String>{},
+    Set<String> tentativeBooks = const <String>{},
     int? updatedAt,
   }) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
@@ -511,11 +552,12 @@ class VideoMetadataDatabaseStore {
                   (stored.season.seasonNumber, row.episodeNumber): row,
           };
       final Map<(int, int), VideoBookRow> localEpisodeBooks =
-          _localEpisodeBooks(
+          VideoMetadataDatabaseStore.localEpisodeBooks(
             localWork.members,
             episodeOverrides,
             additionalEpisodeBindings,
             userVerifiedBooks: userVerifiedBooks,
+            tentativeBooks: tentativeBooks,
             incumbents: <(int, int), String>{
               for (final MapEntry<(int, int), VideoMetadataEpisodeRow> row
                   in boundBefore.entries)
@@ -802,7 +844,7 @@ class VideoMetadataDatabaseStore {
           work: work,
           metadata: metadata,
           absorbed: absorbed[i],
-          bookByEpisode: _localEpisodeBooks(
+          bookByEpisode: localEpisodeBooks(
             work.members,
             const <String, (int, int)>{},
             const <String, Map<(int, int), AnidbEpisodeXref>>{},
@@ -1879,16 +1921,18 @@ class VideoMetadataDatabaseStore {
 
   /// 卡片 (季, 集) → 成员文件。优先级：用户钉死（UserVerified，[userVerifiedBooks]）
   /// > 显式指定的季集号（[episodeOverrides]，如媒体服务器当前有效分集 / 外部绑定）
-  /// > 其余按文件名解析的行（先到先得，一集只能有一本书），再把一文件多集的额外键补进去
+  /// > 其余按文件名解析的行 > 季号只是暂按的（[tentativeBooks]，见 `judgeVideoSeasons`）；
+  /// 同一级先到先得，一集只能有一本书。再把一文件多集的额外键补进去
   /// （同样先到先得，不抢别的文件的主集）。
   ///
   /// 同一级里几个文件抢一集时，[incumbents]（`(季, 集) → 现在绑着它的文件`）优先：合集里多放
   /// 进一个版本，不该按排列顺序把原来那个挤掉。
-  static Map<(int, int), VideoBookRow> _localEpisodeBooks(
+  static Map<(int, int), VideoBookRow> localEpisodeBooks(
     Iterable<VideoBookRow> books,
     Map<String, (int, int)> episodeOverrides,
     AnidbAdditionalEpisodeBindings additionalEpisodeBindings, {
     Set<String> userVerifiedBooks = const <String>{},
+    Set<String> tentativeBooks = const <String>{},
     Map<(int, int), String> incumbents = const <(int, int), String>{},
   }) {
     final Map<(int, int), VideoBookRow> result = <(int, int), VideoBookRow>{};
@@ -1896,10 +1940,13 @@ class VideoMetadataDatabaseStore {
       <VideoBookRow>[],
       <VideoBookRow>[],
       <VideoBookRow>[],
+      <VideoBookRow>[],
     ];
     for (final VideoBookRow book in books) {
       ranks[userVerifiedBooks.contains(book.bookUid)
               ? 0
+              : tentativeBooks.contains(book.bookUid)
+              ? 3
               : episodeOverrides.containsKey(book.bookUid)
               ? 1
               : 2]
