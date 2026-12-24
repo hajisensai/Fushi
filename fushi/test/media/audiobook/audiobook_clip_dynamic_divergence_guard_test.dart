@@ -5,6 +5,8 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// TODO-1115 review 守卫：动态导出（多句连读 + 逐句高亮）的两处硬化。
 ///
 /// M1（audioFileIndex 分歧回退）：音频裁剪走静态 `range`（由 range.audioFileIndex 选
@@ -22,43 +24,8 @@ void main() {
   String libFile(String relative) =>
       File(relative).readAsStringSync().replaceAll('\r\n', '\n');
 
-  /// 复用 logging-guard 的函数体截取器：按 [signature]（函数名 + 起始 '('）先配平圆括号
-  /// 跳过参数列表，再从其后第一个 '{' 起配平大括号截出函数体。
-  String fnBody(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '函数 $signature 必须存在（结构守卫锚点）。',
-    );
-    int i = start + signature.length - 1; // 指向起始 '('
-    expect(src[i], '(', reason: 'signature 必须以 "(" 结尾。');
-    int paren = 0;
-    for (; i < src.length; i++) {
-      final String ch = src[i];
-      if (ch == '(') paren++;
-      if (ch == ')') {
-        paren--;
-        if (paren == 0) break;
-      }
-    }
-    final int bodyStart = src.indexOf('{', i);
-    expect(
-      bodyStart,
-      greaterThanOrEqualTo(0),
-      reason: '函数 $signature 参数列表后必须有函数体 "{"。',
-    );
-    int depth = 0;
-    for (i = bodyStart; i < src.length; i++) {
-      final String ch = src[i];
-      if (ch == '{') depth++;
-      if (ch == '}') {
-        depth--;
-        if (depth == 0) return src.substring(bodyStart, i + 1);
-      }
-    }
-    fail('函数 $signature 大括号不配平，无法截出函数体。');
-  }
+  /// 复用共享结构窗口原语 [methodBody] 截出函数体。
+  String fnBody(String src, String signature) => methodBody(src, signature);
 
   late String audiobookPart;
 
@@ -88,8 +55,13 @@ void main() {
         // BUG-1320 之后整段窗口由 _buildAudiobookClipPlan 随记录字段 range 直接回传，
         // 不再从 dynamicPlan.global* 反推——超上限时 plan 为空但窗口仍有效，反推会连
         // 窗口一起丢，长选区退回单句锚（BUG-1243 的老症状）。
+        final String rangeSlice = body
+            .split('AudioPlaybackRange? sentenceRange')
+            .last
+            .split('classifyAudiobookClipSelection(')
+            .first;
         expect(
-          body.substring(rangeAt, classifyAt),
+          rangeSlice,
           contains('clipPlan.range'),
           reason: '多句计划算出的完整窗口必须原样进入最终裁剪范围，不能仍裁第一句',
         );

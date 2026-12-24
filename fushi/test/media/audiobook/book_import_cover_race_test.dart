@@ -23,6 +23,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 void main() {
   // Mirror of the production ordering: the audio-cover path is only known after
   // an async extraction settles. Awaiting the stored extraction Future before
@@ -95,18 +97,17 @@ void main() {
           'fire-and-forget extraction can be awaited at import time.',
     );
 
-    final int start = source.indexOf('Future<void> _applyBestCoverToEpub(');
-    expect(start, isNonNegative, reason: '_applyBestCoverToEpub must exist.');
-
-    // Inspect only the body of _applyBestCoverToEpub.
-    final int audioBranch = source.indexOf('_audioCoverPath != null', start);
+    final String body = methodBody(
+      source,
+      'Future<void> _applyBestCoverToEpub(',
+    );
     expect(
-      audioBranch,
-      greaterThan(start),
+      body,
+      contains('_audioCoverPath != null'),
       reason: 'the _audioCoverPath fallback branch must exist.',
     );
 
-    final String head = source.substring(start, audioBranch);
+    final String head = body.split('_audioCoverPath != null').first;
     // Before the _audioCoverPath branch the method must await the in-flight
     // extraction. Production now funnels this through the shared
     // `_awaitCoverExtraction()` helper (which awaits `_coverExtraction`), so
@@ -138,23 +139,17 @@ void main() {
       'lib/src/media/audiobook/book_import_dialog.dart',
     ).readAsStringSync();
 
-    final int start = source.indexOf(
+    final String body = methodBody(
+      source,
       'Future<StandaloneSubtitleBookImport> _importSubtitleBook(',
     );
-    expect(start, isNonNegative, reason: '_importSubtitleBook must exist.');
-
-    // The point where the cover source is read inside _importSubtitleBook.
-    final int coverRead = source.indexOf(
-      '_coverPath ?? _audioCoverPath',
-      start,
-    );
     expect(
-      coverRead,
-      greaterThan(start),
+      body,
+      contains('_coverPath ?? _audioCoverPath'),
       reason: 'the subtitle-book cover read must exist.',
     );
 
-    final String head = source.substring(start, coverRead);
+    final String head = body.split('_coverPath ?? _audioCoverPath').first;
     // Before reading the cover, the method must await the in-flight extraction
     // (via the shared helper or an inline await). Removing this await makes the
     // twin path drop covers whose ffmpeg probe is still in flight at Import.

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// BUG-007 回归守卫（源码扫描）：有声书「遇到图片暂停播放几秒」的图片检测必须用
 /// **cue 推进锚点间 DOM 判定**，不得退回 `IntersectionObserver` 视口可见性。
 ///
@@ -175,17 +177,10 @@ void main() {
       final String navSrc = File(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       ).readAsStringSync();
-      final int restoreIdx = navSrc.indexOf(
+      final String restoreBody = methodBody(
+        navSrc,
         'void _onRestoreComplete({required bool revealed})',
       );
-      expect(restoreIdx, greaterThan(-1));
-      // 截到下一个方法 _startProgressPoll 之前，确保重置在恢复完成方法体内。
-      final int endIdx = navSrc.indexOf(
-        'void _startProgressPoll()',
-        restoreIdx,
-      );
-      expect(endIdx, greaterThan(restoreIdx));
-      final String restoreBody = navSrc.substring(restoreIdx, endIdx);
       expect(
         restoreBody,
         contains('AudiobookBridge.resetImagePauseAnchor'),
@@ -206,11 +201,16 @@ void main() {
     );
 
     // helper 只针对带 blurred 类的 img/svg，并 remove('blurred')。
-    final int rbIdx = src.indexOf('__fushiRevealBlurredBetween = function');
-    expect(rbIdx, greaterThan(-1));
-    final int rbEnd = src.indexOf('};', rbIdx);
-    expect(rbEnd, greaterThan(rbIdx));
-    final String rbFn = src.substring(rbIdx, rbEnd);
+    final String rbFn = balancedBlockFrom(
+      src,
+      anchorIndex(
+        src,
+        '__fushiRevealBlurredBetween = function',
+        lexicon: SourceLexicon.js,
+      ),
+      lexicon: SourceLexicon.js,
+      what: '__fushiRevealBlurredBetween',
+    );
     // TODO-1367：改为扫描区间内全部 img/svg（含尚未 load、此刻还没 blurred 类的懒图），
     // 对每张登记 reveal key + 去 blurred；未开图片模糊由前置 __fushiImageRevealKey 守卫早退
     // 保证 no-op。

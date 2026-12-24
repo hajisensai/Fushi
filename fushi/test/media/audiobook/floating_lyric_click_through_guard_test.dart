@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/source_guard.dart';
 import '../../helpers/win32_interactivity_guard.dart';
 
 /// Source-scan guards for the desktop floating-subtitle strip's click-through
@@ -29,9 +30,13 @@ void main() {
     test(
       'strip is created mouse-interactive so first clicks cannot fall through',
       () {
-        final int createWindow = cpp.indexOf('CreateWindowExW(');
-        final int className = cpp.indexOf('kWindowClassName', createWindow);
-        final String createFlags = cpp.substring(createWindow, className);
+        final EnclosingCall call = enclosingCallOf(
+          cpp,
+          'kWindowClassName',
+          searchFrom: anchorIndex(cpp, 'CreateWindowExW('),
+        );
+        expect(call.name, 'CreateWindowExW');
+        final String createFlags = call.text.split('kWindowClassName').first;
 
         // The native strip must be interactive from the first hit-test. Keeping
         // WS_EX_TRANSPARENT in the creation flags reopens the race where a fast
@@ -153,11 +158,10 @@ void main() {
       final String header = File(
         p.join('windows', 'runner', 'hook_toolbar_window.h'),
       ).readAsStringSync();
-      final int tableStart = header.indexOf('kAudiobookSlotActions[');
-      expect(tableStart, greaterThan(0), reason: '找不到有声书槽表');
-      final String table = header.substring(
-        tableStart,
-        header.indexOf('};', tableStart),
+      final String table = balancedBlockFrom(
+        header,
+        anchorIndex(header, 'kAudiobookSlotActions['),
+        what: '有声书槽表',
       );
       expect(table.contains('"lock"'), isTrue, reason: '有声书槽表必须仍有锁定键');
 

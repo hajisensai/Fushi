@@ -146,21 +146,13 @@ void _guardHighlightCallSites(String path, {required int expectedCallSites}) {
       ).firstMatch(prefix);
       if (stored == null) return false;
       final String name = stored.group(1)!;
-      final int methodEnd = source.indexOf('\n  }\n', end);
-      final String rest = source.substring(
-        end,
-        methodEnd < 0 ? source.length : methodEnd,
-      );
+      final String rest = source.substring(end).split('\n  }\n').first;
       final List<Match> uses = RegExp(
         '(?<![A-Za-z0-9_\$])${RegExp.escape(name)}(?![A-Za-z0-9_\$])',
       ).allMatches(rest).toList();
       if (uses.isEmpty) return false;
       for (final Match use in uses) {
-        final int stop = rest.indexOf(';', use.end);
-        final String statement = rest.substring(
-          use.start,
-          stop < 0 ? rest.length : stop,
-        );
+        final String statement = rest.substring(use.start).split(';').first;
         final int useLine = rest.lastIndexOf('\n', use.start) + 1;
         final bool useAwaited = rest
             .substring(useLine, use.start)
