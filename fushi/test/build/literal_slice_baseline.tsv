@@ -270,7 +270,6 @@ test/media/video/session/video_episode_session_guard_test.dart	1
 test/media/video/subtitle_cue_load_failure_test.dart	2
 test/media/video/video_chapter_markers_test.dart	1
 test/media/video/video_chapter_test.dart	1
-test/media/video/video_cover_source_filter_test.dart	2
 test/media/video/video_custom_action_bindings_test.dart	1
 test/media/video/video_disc_track_refresh_gate_test.dart	1
 test/media/video/video_drag_gesture_test.dart	1
@@ -376,8 +375,6 @@ test/pages/chapter_jump_pagination_in_flight_guard_test.dart	1
 test/pages/chapter_turn_queue_test.dart	1
 test/pages/collection_hero_cover_orientation_test.dart	1
 test/pages/context_menu_ui_scale_guard_test.dart	1
-test/pages/continue_cover_portrait_guard_test.dart	1
-test/pages/continue_hero_hover_parity_guard_test.dart	1
 test/pages/dict_style_preview_handler_coverage_test.dart	1
 test/pages/dictionary_child_popup_close_guard_test.dart	2
 test/pages/dictionary_popup_inplace_navigation_test.dart	5
@@ -493,9 +490,6 @@ test/pages/reader_text_context_menu_scale_guard_test.dart	1
 test/pages/reader_theme_accent_hookup_guard_test.dart	2
 test/pages/reader_top_progress_first_load_inset_guard_static_test.dart	1
 test/pages/reader_webview_disable_context_menu_guard_test.dart	1
-test/pages/remote_card_longpress_dialog_test.dart	1
-test/pages/remote_collection_playback_wiring_guard_test.dart	1
-test/pages/remote_video_episode_wiring_guard_test.dart	2
 test/pages/shelf_collection_cover_borrow_full_corpus_guard_test.dart	1
 test/pages/shelf_continue_hero_override_title_guard_test.dart	1
 test/pages/shelf_video_drop_autoswitch_guard_test.dart	1
@@ -508,7 +502,6 @@ test/pages/subtitle_workbench_registry_source_guard_test.dart	1
 test/pages/texthooker_advanced_mining_mosaic_guard_test.dart	1
 test/pages/texthooker_lookup_popup_overlay_test.dart	1
 test/pages/torrent_settings_lan_limit_test.dart	1
-test/pages/unified_collections_architecture_guard_test.dart	3
 test/pages/video_background_mine_refreshes_popup_guard_test.dart	3
 test/pages/video_background_resume_guard_test.dart	1
 test/pages/video_bottom_bar_tooltips_guard_test.dart	2
@@ -530,7 +523,6 @@ test/pages/video_embedded_text_full_load_guard_test.dart	1
 test/pages/video_episode_panel_entries_memo_guard_test.dart	2
 test/pages/video_episode_switch_pause_guard_test.dart	2
 test/pages/video_episode_switch_reentry_guard_test.dart	1
-test/pages/video_experimental_markers_guard_test.dart	1
 test/pages/video_fullscreen_episode_guard_static_test.dart	1
 test/pages/video_fullscreen_gamepad_wiring_static_test.dart	1
 test/pages/video_fullscreen_switch_flatten_guard_test.dart	3
@@ -586,7 +578,6 @@ test/pages/video_slim_progress_bar_wiring_guard_test.dart	3
 test/pages/video_speed_follow_static_test.dart	1
 test/pages/video_stream_book_episodes_guard_test.dart	1
 test/pages/video_subtitle_delete_guard_test.dart	1
-test/pages/video_subtitle_fixes_guard_test.dart	1
 test/pages/video_subtitle_imported_list_guard_test.dart	4
 test/pages/video_subtitle_jump_list_guard_test.dart	2
 test/pages/video_subtitle_list_hover_popover_guard_test.dart	3
