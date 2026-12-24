@@ -32,11 +32,10 @@ void main() {
   String read(String relPath) => File(relPath).readAsStringSync();
 
   String region(String src, String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
+    final int start = anchorIndex(src, startSig);
+    final String tail = src.substring(start + startSig.length);
+    expect(tail, contains(endSig), reason: 'missing $endSig after $startSig');
+    return startSig + tail.split(endSig).first;
   }
 
   // Windows defaults are the canonical desktop video bindings (asbplayer/mpv).
@@ -338,20 +337,10 @@ void main() {
         reason: 'prev-sentence must go through skipToPrevCueOrSeekBack',
       );
 
-      final int helperAt = page.indexOf(
+      final String body = methodBody(
+        page,
         'Future<void> _skipCueAndPokeControls(',
       );
-      expect(
-        helperAt,
-        greaterThanOrEqualTo(0),
-        reason: 'cannot find _skipCueAndPokeControls',
-      );
-      final int helperEnd = page.indexOf(
-        'AudioCue? _currentCueForAction(',
-        helperAt,
-      );
-      expect(helperEnd, greaterThan(helperAt));
-      final String body = page.substring(helperAt, helperEnd);
       expect(
         body.contains('skipToPrevCueOrSeekBack('),
         isTrue,

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart' show anchorIndex;
 
 /// 源码守卫：视频退出 flush 的「时序不变式」——无法用纯单测覆盖（需真实 libmpv
 /// player），故在源码层钉死结构：
@@ -83,14 +84,19 @@ void main() {
       // load() 体很长且含嵌套闭包，非贪婪匹配到 `\n  }` 会停在参数列表收尾；改为
       // 从方法体开头（`}) async {`）截到「关闭 libmpv 画面字幕渲染」这段注释——
       // open + 注入都在此段内，足够断言注入位置。
-      final int bodyStart = src.indexOf(
-        '}) async {',
-        src.indexOf('Future<void> load({'),
+      final int loadStart = anchorIndex(src, 'Future<void> load({');
+      final String loadTail = src.substring(loadStart);
+      expect(loadTail, contains('}) async {'), reason: '找不到 load 方法体');
+      final String bodyAfterSig = loadTail
+          .split('}) async {')
+          .skip(1)
+          .join('}) async {');
+      expect(
+        bodyAfterSig,
+        contains('关闭 libmpv 画面字幕渲染'),
+        reason: '找不到 load 体内的注入段尾界标',
       );
-      expect(bodyStart, greaterThanOrEqualTo(0), reason: '找不到 load 方法体');
-      final int bodyEnd = src.indexOf('关闭 libmpv 画面字幕渲染', bodyStart);
-      expect(bodyEnd, greaterThan(bodyStart), reason: '找不到 load 体内的注入段尾界标');
-      final String b = src.substring(bodyStart, bodyEnd);
+      final String b = bodyAfterSig.split('关闭 libmpv 画面字幕渲染').first;
       final int openAt = b.indexOf('player.open(');
       final int injectAt = b.indexOf('applyNetworkCachePropertiesToPlayer(');
       expect(openAt, greaterThanOrEqualTo(0), reason: 'load 必须 open 媒体');
@@ -114,14 +120,15 @@ void main() {
     final String src = read('lib/src/media/video/video_player_controller.dart');
 
     test('load() does not persist synthetic initialPositionMs', () {
-      final int bodyStart = src.indexOf(
-        '}) async {',
-        src.indexOf('Future<void> load({'),
-      );
-      expect(bodyStart, greaterThanOrEqualTo(0), reason: '找不到 load 方法体');
-      final int bodyEnd = src.indexOf('订阅播放态翻转', bodyStart);
-      expect(bodyEnd, greaterThan(bodyStart), reason: '找不到 load 恢复段尾界标');
-      final String b = src.substring(bodyStart, bodyEnd);
+      final int loadStart = anchorIndex(src, 'Future<void> load({');
+      final String loadTail = src.substring(loadStart);
+      expect(loadTail, contains('}) async {'), reason: '找不到 load 方法体');
+      final String bodyAfterSig = loadTail
+          .split('}) async {')
+          .skip(1)
+          .join('}) async {');
+      expect(bodyAfterSig, contains('订阅播放态翻转'), reason: '找不到 load 恢复段尾界标');
+      final String b = bodyAfterSig.split('订阅播放态翻转').first;
       expect(
         b,
         isNot(contains('updateCueForPosition(initialPositionMs)')),

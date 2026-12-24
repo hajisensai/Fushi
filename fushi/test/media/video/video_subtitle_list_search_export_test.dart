@@ -343,11 +343,9 @@ void main() {
 
     test('_toggleSubtitleJumpList 的打开分支把 _subtitleSearchRequests 归零', () {
       final String src = subtitlePartSource();
-      final int start = src.indexOf('void _toggleSubtitleJumpList() {');
-      expect(start, isNonNegative, reason: '方法被改名了，守卫要跟着改');
-      final int elseAt = src.indexOf('} else {', start);
-      expect(elseAt, isNonNegative);
-      final String openBranch = src.substring(start, elseAt);
+      final String body = methodBody(src, 'void _toggleSubtitleJumpList() {');
+      expect(body, contains('} else {'));
+      final String openBranch = body.split('} else {').first;
       expect(
         containsCodeLine(openBranch, '_subtitleSearchRequests.value = 0;'),
         isTrue,
@@ -359,9 +357,10 @@ void main() {
 
     test('_requestSubtitleListSearch 仍是「先开列表再 +1」（水位线语义的前提）', () {
       final String src = subtitlePartSource();
-      final int start = src.indexOf('void _requestSubtitleListSearch() {');
-      expect(start, isNonNegative);
-      final String body = src.substring(start, src.indexOf('\n  }', start));
+      final String body = methodBody(
+        src,
+        'void _requestSubtitleListSearch() {',
+      );
       expect(containsCodeLine(body, '_toggleSubtitleJumpList();'), isTrue);
       expect(
         containsCodeLine(

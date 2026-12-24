@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/control_dependence_scan.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
+import '../../helpers/source_guard.dart' as sg show anchorIndex, methodBody;
 import '../../helpers/source_guard.dart' show compactCode;
 
 /// TODO-451 guard: video volume is remembered per title / per series.
@@ -49,30 +50,14 @@ void main() {
   });
 
   String region(String src, String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
+    final int start = sg.anchorIndex(src, startSig);
+    final String tail = src.substring(start + startSig.length);
+    expect(tail, contains(endSig), reason: 'missing $endSig after $startSig');
+    return startSig + tail.split(endSig).first;
   }
 
-  String methodBody(String src, String startSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final List<int> ends = <int>[
-      src.indexOf('\n  String ', start + startSig.length),
-      src.indexOf('\n  double ', start + startSig.length),
-      src.indexOf('\n  void ', start + startSig.length),
-      src.indexOf('\n  Future', start + startSig.length),
-      src.indexOf('\n  Widget ', start + startSig.length),
-      src.indexOf('\n  Material', start + startSig.length),
-      src.indexOf('\n  @override', start + startSig.length),
-    ].where((int i) => i > start).toList();
-    final int end = ends.isEmpty
-        ? src.length
-        : ends.reduce((int a, int b) => a < b ? a : b);
-    return src.substring(start, end);
-  }
+  String methodBody(String src, String startSig) =>
+      sg.methodBody(src, startSig);
 
   group('preference key and initial read', () {
     test('uses the series key in a collection, never episode-indexed keys', () {
