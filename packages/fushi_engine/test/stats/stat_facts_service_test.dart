@@ -267,7 +267,7 @@ void main() {
       reads.tables.clear();
       await rdb.setPref('reader_font_size', '20');
       await rdb.customStatement(
-        "INSERT INTO reader_positions (book_uid, section_index, "
+        'INSERT INTO reader_positions (book_uid, section_index, '
         "norm_char_offset, updated_at) VALUES ('book-1', 0, 5, 1)",
       );
       // 计数面没要，查词计数变了也与它无关。
@@ -406,33 +406,33 @@ Future<void> _seedEveryTable(FushiDatabase db) async {
     mediaKey: 'v1',
   );
   for (final String sql in <String>[
-    "INSERT INTO epub_books (book_key, title, epub_path, extract_dir, "
-        "chapter_count, chapters_json, imported_at) "
+    'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+        'chapter_count, chapters_json, imported_at) '
         "VALUES ('book-1', 'T', 'a', '', 1, '[]', 1)",
-    "INSERT INTO reading_statistics (title, date_key, characters_read, "
-        "reading_time_ms, last_statistic_modified) "
+    'INSERT INTO reading_statistics (title, date_key, characters_read, '
+        'reading_time_ms, last_statistic_modified) '
         "VALUES ('Legacy', '2026-07-01', 1, 1000, 1)",
-    "INSERT INTO reading_hourly_logs (date_key, hour, reading_time_ms) "
+    'INSERT INTO reading_hourly_logs (date_key, hour, reading_time_ms) '
         "VALUES ('2026-07-01', 3, 1000)",
-    "INSERT INTO video_watch_statistics (title, book_uid, date_key, "
-        "subtitle_chars, watch_time_ms, last_modified) "
+    'INSERT INTO video_watch_statistics (title, book_uid, date_key, '
+        'subtitle_chars, watch_time_ms, last_modified) '
         "VALUES ('T', 'v1', '2026-07-01', 1, 1000, 1)",
-    "INSERT INTO video_hourly_logs (date_key, hour, watch_time_ms) "
+    'INSERT INTO video_hourly_logs (date_key, hour, watch_time_ms) '
         "VALUES ('2026-07-01', 3, 1000)",
-    "INSERT INTO galgames (id, name, exe_path, workdir, added_at) "
+    'INSERT INTO galgames (id, name, exe_path, workdir, added_at) '
         "VALUES ('g1', 'G', '', '', 1)",
-    "INSERT INTO galgame_sessions (game_id, start_ms, end_ms, "
-        "duration_seconds, date_key, profile_id) "
+    'INSERT INTO galgame_sessions (game_id, start_ms, end_ms, '
+        'duration_seconds, date_key, profile_id) '
         "VALUES ('g1', 1, 60001, 60, '2026-07-02', $_profile)",
-    "INSERT INTO activity_events (event_type, media_type, title, date_key, "
+    'INSERT INTO activity_events (event_type, media_type, title, date_key, '
         "timestamp_ms) VALUES ('added', 'book', 'T', '2026-07-02', 5)",
-    "INSERT INTO lookup_mining_counters (source_type, date_key, book_key, "
+    'INSERT INTO lookup_mining_counters (source_type, date_key, book_key, '
         "lookup_count) VALUES ('book', '2026-07-02', 'book-1', 2)",
-    "INSERT INTO mining_statistics (source_type, date_key, count) "
+    'INSERT INTO mining_statistics (source_type, date_key, count) '
         "VALUES ('book', '2026-07-02', 2)",
-    "INSERT INTO favorite_words (expression, source_type, date_key, "
+    'INSERT INTO favorite_words (expression, source_type, date_key, '
         "created_at) VALUES ('w', 'book', '2026-07-02', 1)",
-    "INSERT INTO favorite_sentences (id, sentence, created_at_us) "
+    'INSERT INTO favorite_sentences (id, sentence, created_at_us) '
         "VALUES ('s', 'x', 1)",
   ]) {
     await db.customStatement(sql);
