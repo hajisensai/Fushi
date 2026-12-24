@@ -37,6 +37,11 @@ AssetEntry dropboxEntryToAssetEntry(Map<String, dynamic> e) {
   );
 }
 
+/// `files/create_folder_v2` 撞上同名文件夹（409 `path/conflict/folder`）：目标已经在。
+class _DropboxFolderExistsError extends SyncBackendError {
+  _DropboxFolderExistsError(super.message);
+}
+
 /// Dropbox sync backend via Dropbox API v2.
 ///
 /// Auth: OAuth 2.0 PKCE flow（外壳在 [PkceOAuthBackendMixin]）.
@@ -155,15 +160,28 @@ class DropboxSyncBackend extends SyncBackend
       throw SyncAuthError('Authentication expired: $context');
     }
     if (resp.statusCode == 409) {
-      // Dropbox uses 409 for path/not_found and conflict errors.
-      final body = jsonDecode(resp.body) as Map<String, dynamic>;
-      final error = body['error'] as Map<String, dynamic>?;
-      final tag = error?['.tag'] as String?;
-      if (tag == 'path' || tag == 'path_lookup') {
-        throw SyncBackendError('Not found: $context', isRetryable: true);
+      // 409 是所有端点级错误的共用状态码，外层 tag（`path` / `path_lookup`）只说
+      // 「路径有问题」，是不存在还是已存在要看内层。
+      final error = _dropboxErrorOf(resp);
+      final Object? inner = error?[error['.tag']];
+      if (inner is Map<String, dynamic>) {
+        if (inner['.tag'] == 'not_found') {
+          throw SyncNotFoundError(
+            'Not found: $context',
+            isRetryable: true,
+            statusCode: 409,
+          );
+        }
+        final Object? conflict = inner['conflict'];
+        if (inner['.tag'] == 'conflict' &&
+            conflict is Map<String, dynamic> &&
+            conflict['.tag'] == 'folder') {
+          throw _DropboxFolderExistsError('Folder already exists: $context');
+        }
       }
       throw SyncBackendError(
         '$context failed: HTTP ${resp.statusCode} ${resp.body}',
+        isRetryable: _isTooManyWriteOperations(resp),
       );
     }
     if (resp.statusCode >= 400) {
@@ -173,7 +191,28 @@ class DropboxSyncBackend extends SyncBackend
     }
   }
 
+  /// `Dropbox-API-Arg` 头的值：HTTP 头只能放 ASCII，非 ASCII 与 DEL 按 Dropbox 文档
+  /// 转成 `\uXXXX`（逐 UTF-16 码元，增补平面字符即一对代理）。
+  static String _apiArg(Map<String, Object?> arg) =>
+      jsonEncode(arg).replaceAllMapped(
+        RegExp(r'[\x7f-\uffff]'),
+        (Match m) =>
+            '\\u${m[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
+      );
+
   // ── Folder operations ─────────────────────────────────────────────
+
+  /// 建文件夹；同名文件夹已存在算成功（同名的是文件则照常抛）。
+  Future<void> _createFolder(String path) async {
+    try {
+      await _apiPost('/files/create_folder_v2', {
+        'path': path,
+        'autorename': false,
+      });
+    } on _DropboxFolderExistsError {
+      // 已经在了，正是想要的结果。
+    }
+  }
 
   @override
   Future<String> findOrCreateRootFolder() async {
@@ -187,9 +226,8 @@ class DropboxSyncBackend extends SyncBackend
         try {
           await _apiPost('/files/get_metadata', {'path': '/$name'});
           return '/$name';
-        } on SyncBackendError catch (e) {
-          if (e.isRetryable) return null; // 409 path/not_found：不存在。
-          rethrow;
+        } on SyncNotFoundError {
+          return null;
         }
       },
       renameLegacy: (String legacyPath) async {
@@ -213,16 +251,7 @@ class DropboxSyncBackend extends SyncBackend
       return existing;
     }
 
-    // Create the folder.
-    try {
-      await _apiPost('/files/create_folder_v2', {
-        'path': _rootFolderPath,
-        'autorename': false,
-      });
-    } on SyncBackendError catch (e) {
-      // 409 conflict means it already exists — that is fine.
-      if (!e.message.contains('409')) rethrow;
-    }
+    await _createFolder(_rootFolderPath);
 
     rootFolderIdCache = _rootFolderPath;
     return rootFolderIdCache!;
@@ -256,15 +285,7 @@ class DropboxSyncBackend extends SyncBackend
 
     final folderPath = '$rootFolderId/$sanitized';
 
-    // Try to create; ignore conflict if it already exists.
-    try {
-      await _apiPost('/files/create_folder_v2', {
-        'path': folderPath,
-        'autorename': false,
-      });
-    } on SyncBackendError catch (e) {
-      if (!e.message.contains('409')) rethrow;
-    }
+    await _createFolder(folderPath);
 
     folderIdCache[sanitized] = folderPath;
 
@@ -370,7 +391,7 @@ class DropboxSyncBackend extends SyncBackend
       await _uploadViaSession(file, fileLength, commit, onProgress);
       return;
     }
-    final apiArg = jsonEncode(commit);
+    final apiArg = _apiArg(commit);
     final request = http.StreamedRequest(
       'POST',
       Uri.parse('$_contentBase/files/upload'),
@@ -541,7 +562,7 @@ class DropboxSyncBackend extends SyncBackend
     required int length,
     void Function(int sent)? onSent,
   }) async {
-    final String apiArg = jsonEncode(arg);
+    final String apiArg = _apiArg(arg);
     bool refreshedAuth = false;
     int attempt = 0;
     while (true) {
@@ -735,7 +756,7 @@ class DropboxSyncBackend extends SyncBackend
     required File destination,
     SyncTransferProgress? onProgress,
   }) async {
-    final apiArg = jsonEncode({'path': fileId});
+    final apiArg = _apiArg({'path': fileId});
     final request = http.Request(
       'POST',
       Uri.parse('$_contentBase/files/download'),
@@ -768,9 +789,8 @@ class DropboxSyncBackend extends SyncBackend
         id: json['path_lower'] as String? ?? json['path_display'] as String,
         name: json['name'] as String,
       );
-    } on SyncBackendError catch (e) {
-      if (e.isRetryable) return null; // 404 / path not found.
-      rethrow;
+    } on SyncNotFoundError {
+      return null;
     }
   }
 
@@ -834,15 +854,7 @@ class DropboxSyncBackend extends SyncBackend
   @override
   Future<String> ensureFolder(String parentId, String name) async {
     final folderPath = '$parentId/$name';
-    try {
-      await _apiPost('/files/create_folder_v2', {
-        'path': folderPath,
-        'autorename': false,
-      });
-    } on SyncBackendError catch (e) {
-      // 409 conflict means it already exists — that is fine (idempotent).
-      if (!e.message.contains('409')) rethrow;
-    }
+    await _createFolder(folderPath);
     return folderPath;
   }
 
@@ -985,7 +997,7 @@ class DropboxSyncBackend extends SyncBackend
   /// `/files/download` 的请求头（[_downloadFile] 与 [getBytesAsset] 共用）。
   Map<String, String> _downloadHeaders(String fileId) => <String, String>{
     'Authorization': 'Bearer $accessToken',
-    'Dropbox-API-Arg': jsonEncode({'path': fileId}),
+    'Dropbox-API-Arg': _apiArg({'path': fileId}),
   };
 
   Future<http.Response> _downloadFile(String fileId) async {
@@ -1015,7 +1027,7 @@ class DropboxSyncBackend extends SyncBackend
     List<int> bytes, {
     String mode = 'add',
   }) async {
-    final apiArg = jsonEncode({
+    final apiArg = _apiArg({
       'path': path,
       'mode': mode,
       'autorename': false,
@@ -1042,9 +1054,8 @@ class DropboxSyncBackend extends SyncBackend
   Future<void> _deleteFile(String path) async {
     try {
       await _apiPost('/files/delete_v2', {'path': path});
-    } on SyncBackendError catch (e) {
-      // Ignore not-found on delete.
-      if (!e.isRetryable) rethrow;
+    } on SyncNotFoundError {
+      // 已经没有了，删除即达成。
     }
   }
 }
