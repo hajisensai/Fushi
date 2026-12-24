@@ -1006,4 +1006,31 @@ void main() {
       repo2.dispose();
     });
   });
+
+  group('BUG-6429：元数据写队列与库事务隔离', () {
+    test('从已结束的事务 Zone 里排的写照常完成，不堵后面的写', () async {
+      await repo.persistDictionary(_dict(name: 'A', order: 0));
+      final Completer<void> ended = Completer<void>();
+      late final Future<void> escaped;
+      await db.transaction(() async {
+        escaped = ended.future.then((_) => repo.reloadRemoteDictionaries());
+      });
+      ended.complete();
+      await escaped.timeout(const Duration(seconds: 5));
+      await repo
+          .persistDictionary(_dict(name: 'B', order: 1))
+          .timeout(const Duration(seconds: 5));
+      expect(repo.dictionaries.map((Dictionary d) => d.name), <String>[
+        'A',
+        'B',
+      ]);
+    });
+
+    test('在还开着的事务里排写当场失败，不死锁，队列照常可用', () async {
+      await db.transaction(() async {
+        await expectLater(repo.reloadRemoteDictionaries(), throwsStateError);
+      });
+      await repo.reloadRemoteDictionaries().timeout(const Duration(seconds: 5));
+    });
+  });
 }
