@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
-import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/sync/downloads/host_download_routes.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
