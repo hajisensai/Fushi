@@ -294,6 +294,10 @@
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
+  "GET /api/admin/srs/lookup/exposures": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
   "GET /api/admin/srs/notes": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
