@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T01:19:06Z",
+ "generatedAt": "2026-12-24T03:35:01Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "ea2eef835eeb03a6efa19f0184d78efbc92121c8",
-  "seq": 39239
+  "sha": "636907b690b49b939a82811155b6dc3de9d4e3eb",
+  "seq": 39544
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "ea2eef835eeb03a6efa19f0184d78efbc92121c8",
    "unknown": false,
    "publishedAt": "2026-12-24T01:18:46Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 39143,
    "prs": [
     5616
@@ -131,7 +131,38 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "636907b690b49b939a82811155b6dc3de9d4e3eb",
+  "headSeq": 39544,
+  "prs": [
+   5622
+  ],
+  "direct": [
+   {
+    "sha": "16661edbdb49e0cac688139f991a2edef713422f",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465335"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
+   }
+  }
+ },
  "prs": {
   "5514": {
    "number": 5514,
@@ -167,6 +198,15 @@
    "mergedAt": "2026-12-24T00:15:17Z",
    "additions": 19585,
    "deletions": 6139,
+   "labels": []
+  },
+  "5622": {
+   "number": 5622,
+   "title": "集成：性能批次、Apple 外观改版与漫画有声换页",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T03:33:34Z",
+   "additions": 142127,
+   "deletions": 37870,
    "labels": []
   }
  }
