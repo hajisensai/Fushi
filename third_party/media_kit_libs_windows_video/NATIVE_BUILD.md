@@ -222,6 +222,14 @@ The runtime uses the unified FFmpeg 9.0.1, libbluray 1.5.0 and libplacebo
 7.360.1. Its `msys2-packages.json` records the exact MSYS2 dependency package
 versions plus a `fushi-unified-ffmpeg` entry (version, upstream and patched
 commit, SHA-256 of every applied patch).
+From the next rebuild on, libbluray is no longer MSYS2's package:
+`build_ffmpeg_msys2.sh` builds it with `tool/bluray/libbluray/patches` into the
+FFmpeg prefix (`fushi-libbluray` entry). The stock library calls
+`xmlCleanupParser()` after reading disc metadata, which destroys the locks of
+the libxml2 DLL that `avformat` is using on other threads (BUG-6483);
+`package_libmpv.py` refuses any DLL whose import table contains such a call.
+The currently vendored archive (`cdda1`) predates this, see
+`tool/ffmpeg-unified/vendored_patch_lag.json`.
 `package_libmpv.py` follows PE imports recursively, fails on unresolved imports,
 includes package licenses and records each DLL's size and SHA-256. This closure
 includes the TrueHD decoder. Lua player scripts are built in with `-Dlua=luajit`

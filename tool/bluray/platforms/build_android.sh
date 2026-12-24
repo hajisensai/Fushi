@@ -51,6 +51,11 @@ os=linux
 ln -s "$sdk" "sdk/android-sdk-$os"
 chmod +x include/*.sh scripts/*.sh
 bash -e include/download-deps.sh
+# BUG-6483: not through patch.sh, whose `git reset --hard` / `git apply` would
+# hit the enclosing checkout - libbluray is an unpacked tarball, not a repo.
+for libbluray_patch in "$root"/tool/bluray/libbluray/patches/*.patch; do
+    patch -d deps/libbluray -p1 < "$libbluray_patch"
+done
 bash -e patch.sh
 cp flavors/full.sh scripts/ffmpeg.sh
 chmod +x scripts/ffmpeg.sh

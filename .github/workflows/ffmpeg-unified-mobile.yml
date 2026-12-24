@@ -59,9 +59,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             autoconf automake libtool pkg-config nasm yasm gperf texinfo autopoint gettext \
             build-essential perl python3 unzip zip curl git meson ninja-build rsync bison flex \
-            groff
-          # groff (full, not the runner's groff-base): libiconv (pulled in by
+            groff libxml2-dev
+          # libxml2-dev: the host smoke below. groff (full, not the runner's groff-base): libiconv (pulled in by
           # libxml2) renders its man pages with -Thtml.
+
+      - name: Concurrent DASH open smoke (host build of the patched source)
+        if: ${{ success() }}
+        # BUG-6483: the player and the in-process ffprobe open MPDs on different
+        # threads. The Android libraries cannot run here, so the same patched
+        # source is built minimally for the host before the long build starts.
+        run: |
+          set -euo pipefail
+          bash tool/ffmpeg-unified/prepare_ffmpeg_src.sh "$RUNNER_TEMP/smoke-src"
+          bash tool/ffmpeg-unified/dash_concurrent_open_smoke.sh \
+            "$RUNNER_TEMP/smoke-src" "$RUNNER_TEMP/smoke" "$(nproc)"
 
       - name: Private Android SDK (NDK r27d + cmake 3.22.1)
         if: ${{ success() }}

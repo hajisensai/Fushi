@@ -1,0 +1,21 @@
+{
+  "$comment": [
+    "Patches that are in the recipes but not yet in the vendored binaries (tool/vendored_binaries.json).",
+    "fushi/test/build/vendored_patch_lag_guard_test.dart compares recipe and artifact per platform and requires exactly this difference: a patch added without a rebuild must be listed here, and re-vendoring an artifact must remove its entry.",
+    "openBugs: slug of the docs/bugs file each patch fixes; it stays unfixed while the patch is listed."
+  ],
+  "ffmpeg": {
+    "android": ["0005-avformat-dashdec-don-t-tear-libxml2-down-after-every.patch"],
+    "ios": ["0005-avformat-dashdec-don-t-tear-libxml2-down-after-every.patch"],
+    "macos": ["0005-avformat-dashdec-don-t-tear-libxml2-down-after-every.patch"],
+    "windows": ["0005-avformat-dashdec-don-t-tear-libxml2-down-after-every.patch"]
+  },
+  "libbluray": {
+    "android": ["0001-bdnav-meta_parse-don-t-tear-libxml2-down-after-readi.patch"],
+    "windows": ["0001-bdnav-meta_parse-don-t-tear-libxml2-down-after-readi.patch"]
+  },
+  "openBugs": {
+    "0005-avformat-dashdec-don-t-tear-libxml2-down-after-every.patch": "dash-xmlcleanupparser-abort",
+    "0001-bdnav-meta_parse-don-t-tear-libxml2-down-after-readi.patch": "dash-xmlcleanupparser-abort"
+  }
+}
