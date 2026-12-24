@@ -18,6 +18,7 @@ import 'package:fushi/src/pages/implementations/stat_period_detail_sheet.dart';
 import 'package:fushi/src/pages/implementations/stat_range_bar.dart';
 import 'package:fushi/src/pages/implementations/stat_session_list.dart';
 import 'package:fushi/src/pages/implementations/stat_manual_entry_dialog.dart';
+import 'package:fushi/src/pages/implementations/stat_domain_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/src/stats/stat_range.dart';
@@ -52,13 +53,30 @@ class GameStatisticsPage extends BasePage {
 }
 
 class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
-    with MediaVisibilityDependent<GameStatisticsPage> {
+    with
+        MediaVisibilityDependent<GameStatisticsPage>,
+        StatDomainPageMixin<GameStatisticsPage> {
   @override
   AppModelScope get appModelScope => AppModelScope.handleOnly;
 
-  /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品不进统计，[MediaVisibility]）。
   @override
-  void onMediaVisibilityChanged() => unawaited(_load());
+  ValueNotifier<StatRangeSelection>? get externalRangeSelection =>
+      widget.rangeSelection;
+
+  @override
+  bool get statLoading => _loading;
+
+  @override
+  set statLoading(bool value) => _loading = value;
+
+  @override
+  Future<void> reloadStatDomain() => _load();
+
+  @override
+  void onStatRangeChanged() => _onRangeChanged();
+
+  @override
+  void onStatInitialPostFrame() => _load();
 
   bool _loading = true;
   String? _error;
@@ -89,11 +107,6 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
 
   GalgameRepository get _repo => appModelNoUpdate.galgameRepo;
 
-  /// 范围选择：统计中心传进来的共享那份，或独立页自持的一份。
-  late final ValueNotifier<StatRangeSelection> _rangeSelection =
-      widget.rangeSelection ??
-      ValueNotifier<StatRangeSelection>(const StatRangeSelection());
-
   /// 游戏域逐日合计（范围图表 / 所选范围卡 / 学习日历共用）。
   Map<String, StatDayData> _byDay = <String, StatDayData>{};
 
@@ -107,7 +120,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
 
   /// 当前范围：共享选择 × 本轮今日 × 游戏域最早有数据的一天。
   StatRange get _range => StatRange.resolve(
-    _rangeSelection.value,
+    rangeSelection.value,
     todayKey: _window.todayKey,
     calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
@@ -116,22 +129,13 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
   @override
   void initState() {
     super.initState();
-    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
-    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
-    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
-      StatCalendar? previous,
-      StatCalendar next,
-    ) {
-      if (previous != next && mounted) unawaited(_load());
-    });
-    listenTo(_rangeSelection, _onRangeChanged);
-    schedulePostFrame((_) => _load());
+    initStatDomainLifecycle();
   }
 
   @override
   void dispose() {
     _midnightReload?.cancel();
-    if (widget.rangeSelection == null) _rangeSelection.dispose();
+    disposeStatDomainRange();
     super.dispose();
   }
 
@@ -282,7 +286,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
       context,
       byDay: _byDay,
       window: _window,
-      onDaySelected: (String dateKey) => _rangeSelection.value =
+      onDaySelected: (String dateKey) => rangeSelection.value =
           StatRangeSelection(mode: StatRangeMode.day, anchorKey: dateKey),
     );
     // counters 也算有数据（与视频页 review4-6 同一个坑）：只在游戏域查过词 /
@@ -315,9 +319,9 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
           titleOf: _sessionTitle,
           collectionOf: _sessionCollectionName,
           coverOf: _sessionCover,
-          onDelete: _deleteSession,
-          onEdit: _editSession,
-          onClearAll: _clearSessions,
+          onDelete: deleteStatSession,
+          onEdit: editStatSession,
+          onClearAll: clearStatSessions,
         ),
         Padding(
           padding: EdgeInsets.only(
@@ -346,10 +350,8 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
   /// 点了没有目标页，原地不动。
   Future<void> _showRangeDetail(StatRange range) async {
     final FushiDatabase db = appModelNoUpdate.database;
-    final bool deleted = await showStatPeriodDetailSheet(
-      context,
-      periodLabel: formatStatRange(range),
-      contains: range.contains,
+    await openStatRangeDetail(
+      range,
       facts: _gameFacts,
       resolvers: StatPeriodDetailResolvers(
         titleOf: (StatFact f) {
@@ -383,7 +385,6 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
             deleteStatPeriodEntry(db, t),
       ),
     );
-    if (deleted && mounted) await _load();
   }
 
   /// 范围区块：范围条（时间窗口分段 + 日期翻页）→ 范围时长图 → 所选范围卡
@@ -400,7 +401,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
     return <Widget>[
       StatRangeBar(
         range: range,
-        onChanged: (StatRangeSelection s) => _rangeSelection.value = s,
+        onChanged: (StatRangeSelection s) => rangeSelection.value = s,
         trailing: StatRangeActions(
           settings: _statSettings,
           onOpenDetail: () => unawaited(_showRangeDetail(range)),
@@ -499,26 +500,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
           _collectionNamesById,
         );
 
-  /// 删一次会话：galgame_sessions 骨架行硬删 + 吸收的字数段写零（同一事务），再重聚合。
-  Future<void> _deleteSession(StudySession s) async {
-    await deleteStudySession(appModelNoUpdate.database, s);
-    if (mounted) await _load();
-  }
 
-  /// 改一次会话（日期 / 字数）：走会话编辑的唯一入口（先在 StudyClock 上退役 uid
-  /// 再写库），再整页重聚合。游戏会话另有两处特例（骨架行跟着平移；纯时长会话改
-  /// 字数会新建一条 chars-only 段），都在 [applyStudySessionEdit] 里。
-  Future<void> _editSession(StudySession s, StudySessionEdit edit) async {
-    await applyStudySessionEdit(appModelNoUpdate.database, s, edit);
-    if (mounted) await _load();
-  }
-
-  /// 清除这一批会话记录（防呆确认已在按钮里做掉）：只清会话事实，游戏库、收藏 /
-  /// 制卡历史 / 查词计数一个都不动（与逐条删同一边界）。
-  Future<void> _clearSessions(List<StudySession> batch) async {
-    await deleteStudySessions(appModelNoUpdate.database, batch);
-    if (mounted) await _load();
-  }
 
   /// 只清游戏统计事实 `galgame_sessions`。游戏库与 `activity_events` 时间线必须保留。
   Future<void> _confirmAndClearAll() async {
@@ -527,9 +509,10 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
       t.stat_clear_all_game_message,
     );
     if (!confirmed || !mounted) return;
-    await appModelNoUpdate.database.clearAllGalgameStatistics();
-    if (!mounted) return;
-    await _load();
+    await runStatDeletion(
+      'GameStatisticsPage.clearAll',
+      () => appModelNoUpdate.database.clearAllGalgameStatistics(),
+    );
   }
 }
 
