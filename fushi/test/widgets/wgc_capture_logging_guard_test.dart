@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-209 / TODO-398 source guard: Windows WGC structured native logging +
 /// minidump install contract. Host cannot run WGC (Windows-only API), so we use
 /// source-scan guards to pin invariants that cannot be behavior-tested on host:
@@ -243,15 +245,10 @@ void main() {
         reason: 'default WGC path must not remove an event it never registered',
       );
 
-      final int retireStart = src.indexOf(
+      final String retireBody = methodBody(
+        src,
         'void TextureBridge::RetireFramePoolLocked(',
       );
-      expect(retireStart, greaterThanOrEqualTo(0));
-      final int retireEnd = src.indexOf(
-        'void TextureBridge::',
-        retireStart + 1,
-      );
-      final String retireBody = src.substring(retireStart, retireEnd);
       expect(
         retireBody.contains('WgcLog::Write("retire"'),
         isTrue,
@@ -294,11 +291,7 @@ void main() {
         reason: 'pool close must be logged after session close starts',
       );
 
-      final int workerStart = src.indexOf('void RunFrameWorker(');
-      expect(workerStart, greaterThanOrEqualTo(0));
-      final int workerEnd = src.indexOf('}  // namespace', workerStart);
-      expect(workerEnd, greaterThan(workerStart));
-      final String workerBody = src.substring(workerStart, workerEnd);
+      final String workerBody = methodBody(src, 'void RunFrameWorker(');
       expect(
         workerBody.contains('WgcLog::Write("frame-getfail"'),
         isTrue,
@@ -310,13 +303,10 @@ void main() {
         reason: 'the worker logs a failing TryGetNextFrame once, not per frame',
       );
 
-      final int pumpStart = src.indexOf(
+      final String pumpBody = methodBody(
+        src,
         'void TextureBridge::DeliverFrameLocked(',
       );
-      expect(pumpStart, greaterThanOrEqualTo(0));
-      final int pumpEnd = src.indexOf('bool TextureBridge::ShouldDropFrame()');
-      expect(pumpEnd, greaterThan(pumpStart));
-      final String pumpBody = src.substring(pumpStart, pumpEnd);
       final int needsUpdateIdx = pumpBody.indexOf('if (needs_update_)');
       final int seqIdx = pumpBody.indexOf('seq == delivered_seq_');
       expect(needsUpdateIdx, greaterThanOrEqualTo(0));

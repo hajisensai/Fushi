@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 
+import '../../helpers/source_guard.dart';
+
 UpdateDirEntry _f(String name, DateTime modified) =>
     UpdateDirEntry(name: name, isDirectory: false, modified: modified);
 
@@ -534,20 +536,10 @@ void main() {
     });
 
     test('reconcilePendingInstallerHandoff 内调用 _cleanupOldApks', () {
-      final int reconcileIdx = source.indexOf(
+      final String body = methodBody(
+        source,
         'static Future<void> reconcilePendingInstallerHandoff(',
       );
-      expect(
-        reconcileIdx,
-        greaterThanOrEqualTo(0),
-        reason: 'handoff reconcile 入口必须存在',
-      );
-      final int nextMethodIdx = source.indexOf(
-        'static bool canShowDialogFromContext',
-        reconcileIdx,
-      );
-      expect(nextMethodIdx, greaterThan(reconcileIdx));
-      final String body = source.substring(reconcileIdx, nextMethodIdx);
       expect(
         body.contains('await _cleanupOldApks('),
         isTrue,
@@ -562,16 +554,10 @@ void main() {
       final String windows = File(
         'lib/src/utils/misc/updaters/windows_updater.dart',
       ).readAsStringSync();
-      final int reconcileIdx = windows.indexOf(
+      final String body = methodBody(
+        windows,
         'Future<UpdateHandoffOutcome?> reconcileHandoff(',
       );
-      expect(reconcileIdx, greaterThanOrEqualTo(0));
-      final int endIdx = windows.indexOf(
-        'UpdateHandoffOutcome windowsHandoffOutcome(',
-        reconcileIdx,
-      );
-      expect(endIdx, greaterThan(reconcileIdx));
-      final String body = windows.substring(reconcileIdx, endIdx);
       expect(
         body.contains('stagingDirToDeleteAfterSuccessfulHandoff('),
         isTrue,
@@ -594,20 +580,15 @@ void main() {
       // 下次 GC。下载完成是回收同通道旧包的最早确定时机——`_runDownloadAndInstall` 拿到
       // outFile 后必须立刻调 `_cleanupOldApks(..., activeAssetFileName: ...)`（保护刚下好
       // 的包）。源码扫描守卫锚定这条接线，防未来重构悄悄摘掉复发。
-      final int idx = source.indexOf(
+      final String caller = methodBody(
+        source,
         'static Future<void> _runDownloadAndInstall(',
       );
-      expect(
-        idx,
-        greaterThanOrEqualTo(0),
-        reason: '_runDownloadAndInstall 必须存在',
+      expect(caller, contains('_downloadAssetForInstall('));
+      final String body = methodBody(
+        source,
+        'static Future<DownloadedUpdate> _downloadAssetForInstall(',
       );
-      final int end = source.indexOf(
-        'static Future<void> reconcilePendingInstallerHandoff(',
-        idx,
-      );
-      expect(end, greaterThan(idx));
-      final String body = source.substring(idx, end);
       expect(
         body.contains('_cleanupOldApks(') &&
             body.contains('activeAssetFileName:'),

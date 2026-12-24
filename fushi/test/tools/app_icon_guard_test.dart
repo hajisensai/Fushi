@@ -7,6 +7,7 @@ import 'package:analyzer/dart/ast/ast.dart'
     show Expression, SimpleStringLiteral;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 /// 防回归守卫：默认图标=文字、Windows 运行时切换通道存在、设置页跨平台。
 /// 这些是无法用 widget 测试覆盖的「跨语言契约 / 资源引用」，用源码扫描兜底。
@@ -255,16 +256,10 @@ void main() {
     final String prefs = read('lib/src/utils/misc/app_icon_preferences.dart');
     // 数 presetIconAssets 里真实的条目数，而不是「包含某字符串」——后者在
     // map 里多塞一档时不会红。
-    final int mapStart = prefs.indexOf(
-      'const Map<String, String> presetIconAssets',
+    final String body = balancedBlockFrom(
+      prefs,
+      anchorIndex(prefs, 'const Map<String, String> presetIconAssets'),
     );
-    expect(
-      mapStart,
-      greaterThanOrEqualTo(0),
-      reason: '找不到 presetIconAssets 定义',
-    );
-    final int mapEnd = prefs.indexOf('};', mapStart);
-    final String body = prefs.substring(mapStart, mapEnd);
     final List<String> keys = RegExp(
       r"'([a-z_0-9]+)':",
     ).allMatches(body).map((RegExpMatch m) => m.group(1)!).toList();
@@ -321,12 +316,11 @@ void main() {
       'android/app/src/main/java/app/fushi/reader/IconSwitchHelper.java',
     );
     // ALIAS_KEYS 只剩 default：数真实条目，不用「不包含某串」这种反向断言。
-    final int keysStart = helper.indexOf('ALIAS_KEYS = Arrays.asList(');
-    expect(keysStart, greaterThanOrEqualTo(0));
-    final String keysBody = helper.substring(
-      keysStart,
-      helper.indexOf(');', keysStart),
-    );
+    const String keysAnchor = 'ALIAS_KEYS = Arrays.asList(';
+    final String keysBody = enclosingCall(
+      helper,
+      anchorIndex(helper, keysAnchor) + keysAnchor.length,
+    ).text;
     final List<String> keys = RegExp(
       r'"([a-z_0-9]+)"',
     ).allMatches(keysBody).map((RegExpMatch m) => m.group(1)!).toList();
@@ -340,12 +334,11 @@ void main() {
       isTrue,
       reason: '必须提供老用户迁移逻辑，把启用的退役 alias 迁回 default',
     );
-    final int retiredStart = helper.indexOf('RETIRED_ALIASES = Arrays.asList(');
-    expect(retiredStart, greaterThanOrEqualTo(0));
-    final String retiredBody = helper.substring(
-      retiredStart,
-      helper.indexOf(');', retiredStart),
-    );
+    const String retiredAnchor = 'RETIRED_ALIASES = Arrays.asList(';
+    final String retiredBody = enclosingCall(
+      helper,
+      anchorIndex(helper, retiredAnchor) + retiredAnchor.length,
+    ).text;
     for (final String alias in <String>[
       '.MainActivityFushiMinimal',
       '.MainActivityFushiTransparent',

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-427/TODO-852: Android 安装权限授予后无法续接/重试安装。
 ///
 /// 根因：`MainActivity` 的 installApk 权限门用 `startActivity(settings)` +
@@ -23,14 +25,10 @@ void main() {
     ).readAsStringSync();
   });
 
-  String installApkHandlerBody() {
-    final int idx = src.indexOf('if ("installApk".equals(call.method))');
-    expect(idx, greaterThan(0), reason: 'installApk handler 必须存在。');
-    // 取到 else { result.notImplemented(); } 之前为 handler 主体。
-    final int end = src.indexOf('} else {', idx);
-    expect(end, greaterThan(idx));
-    return src.substring(idx, end);
-  }
+  String installApkHandlerBody() => balancedBlockFrom(
+    src,
+    anchorIndex(src, 'if ("installApk".equals(call.method))'),
+  );
 
   test('安装权限门用 startActivityForResult，而非裸 startActivity(settings)', () {
     final String body = installApkHandlerBody();
@@ -68,11 +66,16 @@ void main() {
   test('设置 intent 段不带 FLAG_ACTIVITY_NEW_TASK（否则回调链断）', () {
     final String body = installApkHandlerBody();
     // 精确限定到设置段：从 ACTION_MANAGE_UNKNOWN_APP_SOURCES 到该段的 return。
-    final int settingsIdx = body.indexOf('ACTION_MANAGE_UNKNOWN_APP_SOURCES');
-    expect(settingsIdx, greaterThan(0));
-    final int settingsEnd = body.indexOf('return;', settingsIdx);
-    expect(settingsEnd, greaterThan(settingsIdx));
-    final String settingsSegment = body.substring(settingsIdx, settingsEnd);
+    final List<String> fromAction = body.split(
+      'ACTION_MANAGE_UNKNOWN_APP_SOURCES',
+    );
+    expect(fromAction.length, greaterThanOrEqualTo(2));
+    final List<String> beforeReturn = fromAction
+        .sublist(1)
+        .join('ACTION_MANAGE_UNKNOWN_APP_SOURCES')
+        .split('return;');
+    expect(beforeReturn.length, greaterThanOrEqualTo(2));
+    final String settingsSegment = beforeReturn.first;
     expect(
       settingsSegment.contains('FLAG_ACTIVITY_NEW_TASK'),
       isFalse,
@@ -131,9 +134,7 @@ void main() {
       contains('protected void onResume()'),
       reason: '某些 OEM 不回调 onActivityResult，需 onResume 兜底续接。',
     );
-    final int idx = src.indexOf('protected void onResume()');
-    final int end = src.indexOf('\n    }', idx);
-    final String body = src.substring(idx, end);
+    final String body = methodBody(src, 'protected void onResume()');
     expect(body, contains('pendingInstallResult != null'));
     expect(body, contains('resumePendingInstall()'));
   });
