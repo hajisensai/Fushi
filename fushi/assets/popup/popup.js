@@ -3394,11 +3394,15 @@ async function updateEntry(note, expression, reading, frequencies, pitches, rule
 // [openChooser]（反馈 E0sdqm4h-F / PR #2980 审查）：true = 用户用的是「管理」手势（右键 / 长按 /
 // 菜单键 ✓），宿主必须弹选择单；false = 单击，「允许重复」开着时宿主直接再制一张。意图走
 // 第二个桥参数，不混进制卡 payload。
-async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides) {
+// [buttonLabel]：点的是哪颗制卡方案按钮（操作单顶上写它的名字与牌组，拍板台 pr5389b）。
+async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides, buttonLabel) {
     const fields = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
     return await __fushiPopupBridge.callHandler(
-        'minedCardAction', fields, { openChooser: openChooser === true });
+        'minedCardAction', fields,
+        buttonLabel
+            ? { openChooser: openChooser === true, buttonLabel }
+            : { openChooser: openChooser === true });
 }
 
 // BUG-3492：卡还在后台写入 Anki（按钮显示「已加入」）时的覆盖请求。宿主收下后排到那次
@@ -3438,6 +3442,7 @@ const MINED_ACTION_OPEN_CLASS = 'mined-action-open';
 //   - 键盘：按钮聚焦时 ContextMenu 键 / Shift+F10（打开后焦点进菜单首项）。
 // [isActive]：此刻是否提供次级菜单（未制卡的「+」不提供，原生菜单与单击照常）。
 // [isOpen]：菜单已开着时右键只吞原生菜单、不重复打开。
+// [isActive](e)：这一下按压归不归次级动作（e = 触发它的 pointer / contextmenu / 键盘事件）。
 // [open]({focusFirst})：打开次级菜单；可以是 async——返回的 Promise 由这里统一接住，失败经
 //   __fushiReportJsError 按「secondaryAction」上报，调用方不必各自处理（也不许丢掉返回值）。
 // 新增「长按 / 右键」次级动作的弹窗按钮一律走这里，不再自己挂 pointerdown 计时。
@@ -3469,12 +3474,12 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
         // 长按后有的内核不再派发 click：残留的吞点击标记在下一次按下时作废。
         delete button.dataset.fushiSuppressClick;
         cancelPress();
-        if (!isPopupLongPressPointer(e) || !active()) return;
+        if (!isPopupLongPressPointer(e) || !active(e)) return;
         pressStart = { x: e.clientX, y: e.clientY };
         pressTimer = setTimeout(() => {
             pressTimer = 0;
             pressStart = null;
-            if (!active()) return;
+            if (!active(e)) return;
             button.dataset.fushiSuppressClick = '1';
             void invokeOpen({ focusFirst: false });
         }, POPUP_LONG_PRESS_MS);
@@ -3490,7 +3495,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
     button.addEventListener('pointercancel', cancelPress);
     button.addEventListener('pointerleave', cancelPress);
     button.addEventListener('contextmenu', (e) => {
-        if (!active()) return;
+        if (!active(e)) return;
         e.preventDefault();
         e.stopPropagation();
         // 长按计时已经打开过 / 菜单正开着：只吞掉原生菜单，不重复打开。
@@ -3503,7 +3508,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
     });
     button.addEventListener('keydown', (e) => {
         const isMenuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
-        if (!isMenuKey || !active()) return;
+        if (!isMenuKey || !active(e)) return;
         e.preventDefault();
         e.stopPropagation();
         void invokeOpen({ focusFirst: true });
@@ -3513,11 +3518,15 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
 // 反馈 E0sdqm4h-F / PR #2980 审查：已制卡 ✓ 的「管理」手势（右键 / 长按 / 菜单键，手势本身
 // 见 bindPopupSecondaryActionTriggers）永远弹覆写 / 新增 / 查看的选择单。单击在「允许重复」
 // 开着时直接新增，覆写指定旧卡 / 查看就只剩这条入口，所以它对所有宿主、不论设置都在。
-// 未制卡（+）时不拦，原生菜单照常。
+// 未制卡（+）时不拦，原生菜单照常——除了带详情的方案按钮的**触屏**长按（拍板台 pr5389b）：
+// 触屏没有悬停，长按把「这颗按钮做什么」的提示钉住，松手不制卡，再点一下才制。
 function bindMinedCardManageTriggers(button, openManage) {
+    const mined = () => button.dataset.mined === '1';
+    const touch = (e) => !!e && (e.pointerType === 'touch' || e.pointerType === 'pen');
     bindPopupSecondaryActionTriggers(button, {
-        isActive: () => button.dataset.mined === '1' && button.dataset.mining !== '1',
-        open: () => openManage(),
+        isActive: (e) => button.dataset.mining !== '1' &&
+            (mined() || (touch(e) && __fushiTipDetailsOf(button) !== null)),
+        open: () => (mined() ? openManage() : __fushiShowButtonTip(button, { pinned: true })),
     });
 }
 
@@ -3706,6 +3715,14 @@ function showMinedCardActionPanel(matches, options) {
             className: 'mined-action-title',
             textContent: window.i18nMinedCardTitle || '卡片已在 Anki 中',
         }));
+        if (options && options.target) {
+            panel.appendChild(el('div', { className: 'mined-action-target' }, [
+                el('strong', { textContent: options.target.label }),
+                el('span', {
+                    textContent: [options.target.deckLabel, options.target.deck].join(' '),
+                }),
+            ]));
+        }
         const subtitle = (matches.length > 1)
             ? (window.i18nMinedMultipleMatches || '{count} 张匹配的卡片')
                 .replace('{count}', String(matches.length))
@@ -4649,7 +4666,7 @@ async function openWordInAnki(button, expression, reading) {
 //                    带 allowDuplicate 直接再制一张。
 async function runInPageMinedCardAction(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText,
-        openChooser, miningOverrides) {
+        openChooser, miningOverrides, target) {
     let matches = await findMinedMatches(expression, reading, openChooser, miningOverrides);
     if (matches === MINED_TAP_MINE_NEW) {
         return { outcome: 'mineNew', result: { ankiConnect: false, note: null } };
@@ -4676,6 +4693,7 @@ async function runInPageMinedCardAction(
         return { outcome: 'fallthrough', result: { ankiConnect: false, note: null } };
     }
     const choice = await showMinedCardActionPanel(matches, {
+        target,
         mainDefinition: {
             dictionaries: mainDefinitionDictionariesFor(entryIndex),
             run: async (note, request) => {
@@ -8332,9 +8350,111 @@ function __fushiPositionAnchoredOverlay(overlay, anchorRect, opts) {
     overlay.style.top = ((top - origin.top) / sy) + 'px';
 }
 
-function __fushiShowButtonTip(button) {
+// 按钮提示的分行内容（制卡方案按钮，拍板台 pr5389b）；普通提示为 null。
+function __fushiTipDetailsOf(button) {
+    return button && typeof button.__fushiTipDetails === 'function'
+        ? button.__fushiTipDetails()
+        : null;
+}
+
+// 每颗制卡方案按钮（槽位）的卡此刻写进哪个牌组：宿主按当前制卡落点答（顶栏切了牌组 / 配置后
+// 就变），所以每次渲染与每次亮提示都重问，不当成一次性注入的常量。{value, note}。
+let __fushiSchemeDecks = {};
+let __fushiSchemeDecksPending = null;
+
+function __fushiSchemeDeck(scheme) {
+    return __fushiSchemeDecks[scheme.slot] ||
+        (scheme.details && scheme.details.deck) || { value: '', note: '' };
+}
+
+function __fushiSchemeDeckText(deck) {
+    return [deck.value, deck.note].filter(Boolean).join(' ');
+}
+
+function __fushiRefreshSchemeDecks() {
+    if (__fushiSchemeDecksPending || !fushiHasBridge('miningSchemeDecks')) return;
+    __fushiSchemeDecksPending = (async () => {
+        try {
+            const reply = await __fushiPopupBridge.callHandler('miningSchemeDecks');
+            if (!reply || typeof reply !== 'object') return;
+            __fushiSchemeDecks = reply;
+            (window.__fushiRoot || document).querySelectorAll('.mine-scheme-button')
+                .forEach((button) => {
+                    if (typeof button.__fushiApplySchemeDeck === 'function') {
+                        button.__fushiApplySchemeDeck();
+                    }
+                });
+            if (__fushiBtnTipEl && __fushiBtnTipButton &&
+                __fushiTipDetailsOf(__fushiBtnTipButton) !== null) {
+                __fushiLayoutButtonTip(__fushiBtnTipButton);
+            }
+        } catch (e) {
+            window.__fushiReportCaughtError('miningSchemeDecks', e);
+        } finally {
+            __fushiSchemeDecksPending = null;
+        }
+    })();
+}
+
+// 此刻亮着的提示属于哪颗按钮；[__fushiBtnTipPinned] = 触屏长按钉住的（松手 / 移出不收，
+// 点别处或滚动才收）。
+let __fushiBtnTipButton = null;
+let __fushiBtnTipPinned = false;
+
+function __fushiUnpinButtonTip(e) {
+    if (e && e.type === 'pointerdown' && __fushiBtnTipButton &&
+        e.composedPath && e.composedPath().includes(__fushiBtnTipButton)) return;
+    __fushiHideButtonTip({ pinned: true });
+}
+
+function __fushiPinButtonTip(pinned) {
+    if (__fushiBtnTipPinned === pinned) return;
+    __fushiBtnTipPinned = pinned;
+    const method = pinned ? 'addEventListener' : 'removeEventListener';
+    document[method]('pointerdown', __fushiUnpinButtonTip, true);
+    // 滚动不冒泡：捕获阶段才收得到内层滚动容器的。
+    document[method]('scroll', __fushiUnpinButtonTip, true);
+}
+
+// 把 [button] 的提示写进提示框并摆好（先量尺寸再定位）。
+function __fushiLayoutButtonTip(button) {
+    const details = __fushiTipDetailsOf(button);
+    __fushiBtnTipEl.classList.toggle('is-details', details !== null);
+    if (details === null) {
+        __fushiBtnTipEl.textContent = button.dataset.fushiTip;
+    } else {
+        const list = el('dl');
+        for (const row of details.rows) {
+            const value = el('dd', { textContent: row.value || '' });
+            if (row.note) {
+                if (row.value) value.append(' ');
+                value.append(el('span', { className: 'fushi-tip-note', textContent: row.note }));
+            }
+            list.append(el('dt', { textContent: row.label || '' }), value);
+        }
+        __fushiBtnTipEl.textContent = '';
+        __fushiBtnTipEl.append(
+            el('div', { className: 'fushi-tip-title', textContent: details.title }), list);
+    }
+    // 按钮行在弹窗顶部，优先置于按钮下方居中；下方放不下再翻到上方，并夹在视口内。锚定
+    // 屏幕坐标而非视口边缘，in-app 全窗弹窗与 app 外覆盖窗都可见。
+    __fushiPositionAnchoredOverlay(__fushiBtnTipEl, button.getBoundingClientRect(), {
+        prefer: 'below',
+        gap: 6,
+        margin: 4,
+        maxStyleWidth: details === null ? 240 : 260,
+    });
+}
+
+function __fushiShowButtonTip(button, options) {
     const text = button && button.dataset ? button.dataset.fushiTip : '';
     if (!text) return;
+    const pinned = !!(options && options.pinned);
+    // 已经钉住的提示不因补发的 focus / pointerenter 退回「移出就收」。
+    if (__fushiBtnTipPinned && __fushiBtnTipButton === button && !pinned) return;
+    __fushiBtnTipButton = button;
+    __fushiPinButtonTip(pinned);
+    if (__fushiTipDetailsOf(button) !== null) __fushiRefreshSchemeDecks();
     if (__fushiBtnTipHideTimer) {
         clearTimeout(__fushiBtnTipHideTimer);
         __fushiBtnTipHideTimer = 0;
@@ -8343,21 +8463,17 @@ function __fushiShowButtonTip(button) {
         __fushiBtnTipEl = uiText(el('div', { className: 'fushi-btn-tip' }));
         __fushiOverlayParent().appendChild(__fushiBtnTipEl);
     }
-    __fushiBtnTipEl.textContent = text;
     __fushiBtnTipEl.classList.remove('visible'); // 先复位再量尺寸定位
-    // 先量尺寸再定位：按钮行在弹窗顶部，优先置于按钮下方居中；下方放不下再翻到上方，
-    // 并夹在视口内。锚定屏幕坐标而非视口边缘，in-app 全窗弹窗与 app 外覆盖窗都可见。
-    __fushiPositionAnchoredOverlay(__fushiBtnTipEl, button.getBoundingClientRect(), {
-        prefer: 'below',
-        gap: 6,
-        margin: 4,
-        maxStyleWidth: 240,
-    });
+    __fushiLayoutButtonTip(button);
     requestAnimationFrame(() => {
         if (__fushiBtnTipEl) __fushiBtnTipEl.classList.add('visible');
     });
 }
-function __fushiHideButtonTip() {
+// 收起提示。钉住的提示只认 {pinned: true}（点别处 / 滚动 / 再按这颗按钮）。
+function __fushiHideButtonTip(options) {
+    if (__fushiBtnTipPinned && !(options && options.pinned === true)) return;
+    __fushiPinButtonTip(false);
+    __fushiBtnTipButton = null;
     if (!__fushiBtnTipEl) return;
     __fushiBtnTipEl.classList.remove('visible');
     if (__fushiBtnTipHideTimer) clearTimeout(__fushiBtnTipHideTimer);
@@ -8397,7 +8513,10 @@ function setInlineButtonTip(button, text) {
     button.addEventListener('focus', function() { __fushiShowButtonTip(button); });
     button.addEventListener('pointerleave', __fushiHideButtonTip);
     button.addEventListener('blur', __fushiHideButtonTip);
-    button.addEventListener('pointerdown', __fushiHideButtonTip);
+    button.addEventListener('pointerdown', function() { __fushiHideButtonTip({ pinned: true }); });
+    button.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') __fushiHideButtonTip({ pinned: true });
+    });
 }
 
 // TODO-1251: 当词条本来就没有配置音频源（resolveWordAudio 返回 null）时，旧行为只瞬间
@@ -9280,10 +9399,19 @@ function createEntryHeader(entry, idx) {
         const dupArgs = schemeOverrides
             ? { expression, reading, overrides: schemeOverrides }
             : { expression, reading };
-        // 方案按钮的提示：名字，下一行是它做什么（与设置里按钮列表的说明同一份文字）。
-        const idleTip = () => (scheme
-            ? (scheme.details ? scheme.label + '\n' + scheme.details : scheme.label)
-            : fushiMineShortcutHint());
+        const details = scheme ? scheme.details : null;
+        // 方案按钮的提示：名字 + 分行写它做什么（与设置里按钮列表的说明同一份数据）。
+        const idleTip = () => (scheme ? scheme.label : fushiMineShortcutHint());
+        const tipDetails = () => {
+            const deck = __fushiSchemeDeck(scheme);
+            return {
+                title: scheme.label,
+                rows: [
+                    { label: details.deckLabel || '', value: deck.value, note: deck.note, deck: true },
+                    ...(Array.isArray(details.rows) ? details.rows : []),
+                ],
+            };
+        };
         let queuedLocally = false;
         // 本按钮那次后台写卡的凭据（宿主 queued 回包的 queuedToken），结局推来时凭它认领。
         let queuedToken = null;
@@ -9306,6 +9434,7 @@ function createEntryHeader(entry, idx) {
             mineButton.__fushiMineStateKnown = true;
             const queued = isEntryQueued();
             mineButton.dataset.queued = queued ? '1' : '';
+            mineButton.__fushiTipDetails = !queued && !isMined && details ? tipDetails : null;
             // 已制卡的 ✓ 提示「管理」手势（右键 / 长按）在哪——单击在「允许重复」开着时会直接新增。
             // BUG-842 / 反馈 3UHYaFPP8g：走 DOM 自绘提示，不用原生 title——离屏 WebView2 上
             // 原生提示按未拉伸坐标定位，会飘到上一个词条上方。
@@ -9522,11 +9651,17 @@ function createEntryHeader(entry, idx) {
                                     outcome: 'handled',
                                     result: parseMineResult(await minedCardAction(
                                         expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                        openChooser, miningOverrides)),
+                                        openChooser, miningOverrides,
+                                        details ? scheme.label : '')),
                                 }
                                 : await runInPageMinedCardAction(
                                     expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                    openChooser, miningOverrides);
+                                    openChooser, miningOverrides,
+                                    details ? {
+                                        label: scheme.label,
+                                        deckLabel: details.deckLabel || '',
+                                        deck: __fushiSchemeDeckText(__fushiSchemeDeck(scheme)),
+                                    } : null);
                             if (action.outcome === 'handled') {
                                 // The host applied the chosen action (or the user cancelled,
                                 // in which case it echoes the unchanged mined state). Refresh
@@ -9675,8 +9810,15 @@ function createEntryHeader(entry, idx) {
         mineButton.dataset.mineGlyph = 'add';
         // 方案名随按钮走（BUG-6360）：任何重画入口都按它画「+名字」。
         if (scheme) mineButton.dataset.mineSchemeLabel = scheme.label || '';
-        // 读屏：名字是 aria-label（画法函数写），做什么是补充说明。
-        if (scheme && scheme.details) mineButton.setAttribute('aria-description', scheme.details);
+        if (details) {
+            // 读屏：名字是 aria-label（画法函数写），各行是补充说明；牌组问回来后跟着改。
+            mineButton.__fushiTipDetails = tipDetails;
+            mineButton.__fushiApplySchemeDeck = () => mineButton.setAttribute(
+                'aria-description', tipDetails().rows
+                    .map((row) => row.label + ' ' + row.value + (row.note ? ' ' + row.note : ''))
+                    .join(details.separator || ', '));
+            mineButton.__fushiApplySchemeDeck();
+        }
         __fushiPaintMineGlyph(mineButton);
         if (scheme) {
             // 方案按钮换掉 `.mine-button`：快捷键 / 高级制卡回点 / 宿主刷新只认一键「+」那颗。
@@ -9818,9 +9960,12 @@ function createEntryHeader(entry, idx) {
             for (const [schemeSlot, scheme] of Object.entries(schemes)) {
                 if (!scheme || typeof scheme !== 'object') continue;
                 const label = typeof scheme.label === 'string' ? scheme.label : '';
-                // 「这颗按钮做什么」（卡型 · 卡组 · 笔记类型…），宿主按界面语言写好；
-                // 全跟随设置时没有这一项。
-                const details = typeof scheme.details === 'string' ? scheme.details : '';
+                // 「这颗按钮做什么」（牌组 / 笔记类型 / 卡型 / 改写字段 / 媒体各一行），宿主按
+                // 界面语言写好；用户关了详情时没有这一项，提示只写名字。
+                const details = scheme.details && typeof scheme.details === 'object'
+                    ? scheme.details
+                    : null;
+                if (details) __fushiRefreshSchemeDecks();
                 addHeaderSlot(schemeSlot, buildMineButton({
                     slot: schemeSlot,
                     label,

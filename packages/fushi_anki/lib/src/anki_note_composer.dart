@@ -326,8 +326,12 @@ mixin AnkiNoteComposer {
   AnkiDeck? resolveTargetDeck(
     AnkiSettings settings,
     AnkiMiningPayload payload,
-  ) {
-    final String? requested = payload.overrides?.deckName;
+  ) => resolveRequestedDeck(settings, payload.overrides?.deckName);
+
+  /// [resolveTargetDeck] 的判据本体：只看点名的卡组 [requested]，没有载荷时
+  /// （提示里显示「这颗按钮写进哪」）也用它。
+  @protected
+  AnkiDeck? resolveRequestedDeck(AnkiSettings settings, String? requested) {
     if (requested == null || requested.isEmpty) {
       return resolveSelectedDeck(settings);
     }

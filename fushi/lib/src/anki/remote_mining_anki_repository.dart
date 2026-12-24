@@ -218,6 +218,12 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
     }
   }
 
+  /// 卡写进哪个牌组由主机决定（主机的设置 / 「保存到」）：本机只知道按钮点名的那个。
+  @override
+  Future<String?> miningTargetDeckName(
+    MiningRequestOverrides? overrides,
+  ) async => overrides?.deckName;
+
   RemoteSourceNoteSender get _sourceClient {
     final RemoteMineSender client = _client;
     if (client is! RemoteSourceNoteSender) {

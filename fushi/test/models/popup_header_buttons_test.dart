@@ -240,7 +240,7 @@ void main() {
     });
   });
 
-  test('toPopupJson：给了 detailsOf 才带悬停说明，空串不写', () {
+  test('toPopupJson：给了 detailsOf 才带提示详情（关了详情就没有）', () {
     final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
         .withScheme(
           const PopupMiningScheme(
@@ -252,17 +252,16 @@ void main() {
         .withScheme(const PopupMiningScheme(id: 'plain', label: 'Plain'));
     final Map<String, Object?> schemes =
         c.toPopupJson(
-              detailsOf: (PopupMiningScheme s) =>
-                  s.cardType == null ? '' : 'Audio card · Mining',
+              detailsOf: (PopupMiningScheme s) => <String, Object?>{
+                'rows': <Object?>[s.label],
+              },
             )['schemes']!
             as Map<String, Object?>;
     expect(
       (schemes['scheme:audio']! as Map<String, Object?>)['details'],
-      'Audio card · Mining',
-    );
-    expect(
-      (schemes['scheme:plain']! as Map<String, Object?>).containsKey('details'),
-      isFalse,
+      <String, Object?>{
+        'rows': <Object?>['Audio'],
+      },
     );
     expect(
       ((c.toPopupJson()['schemes']! as Map<String, Object?>)['scheme:audio']!

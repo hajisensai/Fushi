@@ -17,6 +17,8 @@ import 'package:fushi_anki/fushi_anki.dart'
         MineResult,
         MiningRequestOverrides;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show PairedHostDestination;
 import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
 import 'package:fushi/src/anki/mine_failure_notice.dart';
@@ -25,6 +27,10 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
+import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart'
+    show kMinedCardButtonLabelField;
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
+    show popupMiningSchemeDecksBridgeReply;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart'
     show kPopupTocSearchFeatureEnabled;
@@ -560,6 +566,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.mineEntry => mining?.onMineEntry != null,
     PopupBridge.updateEntry => mining?.onUpdateEntry != null,
     PopupBridge.duplicateCheck => mining?.onDuplicateCheck != null,
+    PopupBridge.miningSchemeDecks => mining?.onMineEntry != null,
     PopupBridge.overwriteTargetNoteId =>
       mining?.onOverwriteTargetNoteId != null,
     PopupBridge.minedCardAction => mining?.onMinedCardAction != null,
@@ -4327,10 +4334,16 @@ JSON.stringify((function(){
           // 上面那张模态单里忙着。
           _markConfirmMineHostEntered();
           // 第二个参数是 popup.js 的手势意图（右键 / 长按 = 管理，必须弹选择单）。
+          final Object? intent = args.length > 1 ? args[1] : null;
           final bool openChooser =
-              args.length > 1 &&
-              args[1] is Map &&
-              (args[1] as Map)['openChooser'] == true;
+              intent is Map && intent['openChooser'] == true;
+          // 点的是哪颗制卡方案按钮：操作单顶上写它的名字与牌组（拍板台 pr5389b）。
+          if (intent is Map) {
+            if (intent['buttonLabel'] case final String label
+                when label.isNotEmpty) {
+              fields[kMinedCardButtonLabelField] = label;
+            }
+          }
           return await _runMineBridge(
             () => widget.host.mining!.onMinedCardAction!(
               fields,
@@ -4471,6 +4484,24 @@ JSON.stringify((function(){
         ErrorLogService.instance.log('DictPopupWebview.updateEntry', e, stack);
       }
       return const MinePopupResult().toJson();
+    },
+
+    PopupBridge.miningSchemeDecks => (args) async {
+      try {
+        final AppModel app = ref.read(appProvider);
+        return await popupMiningSchemeDecksBridgeReply(
+          config: app.prefsRepo.popupHeaderButtons,
+          repository: ref.read(ankiRepositoryProvider),
+          pairedHost: app.miningDestination is PairedHostDestination,
+        );
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log(
+          'DictPopupWebview.miningSchemeDecks',
+          e,
+          stack,
+        );
+        return null;
+      }
     },
 
     PopupBridge.duplicateCheck => (args) async {

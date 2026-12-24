@@ -2183,6 +2183,16 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 额外制卡按钮的提示写出牌组、笔记类型、卡型、改写字段与媒体（拍板台 pr5389b）。默认开；
+  /// 关掉后提示只写按钮名，触屏长按也不再出提示。
+  bool get popupMiningSchemeDetails =>
+      prefOf<bool>(kPopupMiningSchemeDetailsPrefKey, true);
+
+  Future<void> setPopupMiningSchemeDetails(bool value) async {
+    await setPref(kPopupMiningSchemeDetailsPrefKey, value);
+    notifyListeners();
+  }
+
   // Default OFF (smooth/animated popup scrolling). Instant (no-animation)
   // jump scrolling is an e-ink opt-in enabled only by the dedicated lookup
   // setting. getPref returns this default solely when the key was never set,

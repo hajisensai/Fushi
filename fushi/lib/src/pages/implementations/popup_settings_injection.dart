@@ -1127,9 +1127,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 词条头按钮的顺序 / 隐藏 / 额外制卡按钮（拍板台 b1JDe8McbS）。偏好层按原始串
   // memo 了解析结果，这里的 jsonEncode 只有十来个槽位。
   final String headerButtonsJson = jsonEncode(
-    // 悬停提示的说明行按界面语言写好；localeTag 在 memoKey 里，换语言会重注入。
+    // 提示的各行按界面语言写好；localeTag 在 memoKey 里，换语言会重注入。
     prefs.popupHeaderButtons.toPopupJson(
-      detailsOf: popupMiningSchemeTipDetails,
+      detailsOf: prefs.popupMiningSchemeDetails
+          ? popupMiningSchemeTipJson
+          : null,
     ),
   );
 

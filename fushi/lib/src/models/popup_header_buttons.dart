@@ -443,10 +443,11 @@ class PopupHeaderButtonsConfig {
   /// 与单次制卡覆盖项，覆盖项形态与 `MiningRequestOverrides.toJson` 一致，popup.js
   /// 原样塞进 payload 的 `miningOverrides`）。
   ///
-  /// [detailsOf]：按钮悬停提示里名字下面那行（这颗按钮做什么，已按界面语言写好；
-  /// 本模型层不碰界面文字，由注入方传 `popupMiningSchemeTipDetails`）。空串不写。
+  /// [detailsOf]：按钮提示里名字下面的各行（这颗按钮做什么，已按界面语言写好；
+  /// 本模型层不碰界面文字，由注入方传 `popupMiningSchemeTipJson`）。null = 提示只写名字
+  /// （用户关了 [kPopupMiningSchemeDetailsPrefKey]）。
   Map<String, Object?> toPopupJson({
-    String Function(PopupMiningScheme scheme)? detailsOf,
+    Map<String, Object?> Function(PopupMiningScheme scheme)? detailsOf,
   }) => <String, Object?>{
     'order': order,
     'hidden': hidden.toList(),
@@ -454,8 +455,7 @@ class PopupHeaderButtonsConfig {
       for (final PopupMiningScheme s in schemes)
         s.slot: <String, Object?>{
           'label': s.label,
-          if (detailsOf?.call(s) case final String d when d.isNotEmpty)
-            'details': d,
+          'details': ?detailsOf?.call(s),
           'overrides': s.overrides.toJson(),
         },
     },
@@ -476,6 +476,9 @@ class PopupHeaderButtonsConfig {
     Object.hashAll(schemes),
   );
 }
+
+/// 额外制卡按钮的提示要不要分行写出牌组等详情（拍板台 pr5389b），默认开。持久化名冻结。
+const String kPopupMiningSchemeDetailsPrefKey = 'popup_mining_scheme_details';
 
 /// 偏好键名（JSON，见 [PopupHeaderButtonsConfig.encode]），持久化名冻结。
 const String kPopupHeaderButtonsPrefKey = 'popup_header_buttons';

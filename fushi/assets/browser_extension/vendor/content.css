@@ -1038,13 +1038,63 @@
     overflow-wrap: anywhere;
 }
 
-/* 按钮提示可以有两行（制卡方案按钮：名字 + 它做什么，popup.js idleTip 用 \n 分行）。
-   单行 nowrap + max-width 时长提示会伸出提示框背景（文字越界），这里按内容宽、超宽折行，
+/* 按钮提示的文字可以带换行。单行 nowrap + max-width 时长提示会伸出提示框背景（文字越界），这里按内容宽、超宽折行，
    保留换行符，宽度不超出弹窗。 */
 .fushi-btn-tip {
     max-width: min(260px, calc(100vw - 8px));
     white-space: pre-line;
     overflow-wrap: anywhere;
+}
+
+/* 制卡方案按钮的分行提示（拍板台 pr5389b）：标题 = 按钮名，下面一格标签一格内容。标签列
+   不折行，内容在自己那一列里折、不截断（牌组层级在 › 后面折）。 */
+.fushi-btn-tip.is-details {
+    box-sizing: border-box;
+    padding: 9px 12px;
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: normal;
+}
+
+.fushi-tip-title {
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.fushi-btn-tip.is-details > dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 2px 10px;
+    margin: 4px 0 0;
+}
+
+.fushi-btn-tip.is-details dt {
+    white-space: nowrap;
+    color: var(--md-on-surface-variant, var(--secondary-text-color, currentColor));
+}
+
+.fushi-btn-tip.is-details dd {
+    margin: 0;
+}
+
+.fushi-tip-note {
+    color: var(--md-on-surface-variant, var(--secondary-text-color, currentColor));
+}
+
+/* 触屏：可见尺寸不变，命中区竖向扩到 48。 */
+:where(#entries-container).fushi-touch .inline-action-button.mine-scheme-button {
+    position: relative;
+    -webkit-touch-callout: none;
+}
+
+:where(#entries-container).fushi-touch .inline-action-button.mine-scheme-button::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 48px;
+    transform: translateY(-50%);
 }
 
 .audio-hint.visible,
@@ -2978,6 +3028,14 @@
     font-weight: 600;
 }
 
+/* 从哪颗制卡方案按钮来：名字 + 它写进的牌组（拍板台 pr5389b）。 */
+.mined-action-target {
+    display: flex;
+    flex-direction: column;
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
 .mined-action-subtitle {
     font-size: 0.85em;
     opacity: 0.75;
@@ -3843,6 +3901,17 @@
     box-shadow: none;
 }
 
+/* 制卡方案按钮的分行提示是 rich tooltip：surfaceContainerHigh + 发丝描边、12 圆角。 */
+:where(#entries-container).fushi-m3e .fushi-btn-tip.is-details {
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-corner-medium);
+    padding: 9px 12px;
+    font-size: 13px;
+    color: var(--md-sys-color-on-surface);
+    background: var(--md-sys-color-surface-container-high);
+    box-shadow: var(--md-sys-elevation-level2);
+}
+
 /* ── rich tooltip（语法说明）：surfaceContainer 卡、12 圆角、level2；钉住态 16 圆角 ── */
 :where(#entries-container).fushi-m3e .grammar-tooltip {
     border: none;
@@ -4597,6 +4666,13 @@
     color: var(--fa-label);
     background: var(--md-surface-container-low, var(--background-color));
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .fushi-btn-tip.is-details {
+    border-radius: 14px;
+    padding: 9px 12px;
+    font-size: 13px;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .grammar-tooltip {

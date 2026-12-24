@@ -60,6 +60,10 @@ import 'package:fushi_anki/fushi_anki.dart' show CardType;
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
+    show resolvePopupMiningSchemeDecks;
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButtonsConfig;
 import 'package:fushi/src/settings/popup_header_buttons_cli.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart'
@@ -430,6 +434,18 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
     SettingsSection(
       id: 'card_creation.popup_buttons.section',
       items: <SettingsItem>[
+        SettingsSwitchItem(
+          id: 'card_creation.popup_buttons.scheme_details',
+          title: t.popup_mining_scheme_details,
+          subtitle: t.popup_mining_scheme_details_hint,
+          icon: FushiIcons.ankiCard,
+          value: (SettingsContext c) => c.prefs.popupMiningSchemeDetails,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.prefs.setPopupMiningSchemeDetails(value);
+            c.refresh();
+          },
+          defaultValue: true,
+        ),
         SettingsCustomItem(
           id: 'card_creation.popup_buttons.list',
           searchTitle: t.popup_header_buttons_title,
@@ -439,6 +455,14 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
             prefs: c.prefs,
             onChanged: c.refresh,
             loadSchemeTarget: () => _loadPopupMiningSchemeTarget(c.ref),
+            loadSchemeDecks: (PopupHeaderButtonsConfig config) =>
+                resolvePopupMiningSchemeDecks(
+                  config: config,
+                  repository: c.ref.read(ankiRepositoryProvider),
+                  pairedHost:
+                      c.ref.read(miningDestinationProvider)
+                          is PairedHostDestination,
+                ),
           ),
         ),
       ],

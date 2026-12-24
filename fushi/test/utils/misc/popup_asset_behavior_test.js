@@ -6222,19 +6222,33 @@ async function testMiningSchemeButtonIsItsOwnMineButton() {
   assert.equal(mine.dataset.mined, '1');
 }
 
-// 方案按钮的悬停提示：名字，下一行是它做什么（宿主写好的 details，与设置里按钮列表的
-// 说明同一份文字）；读屏把它当补充说明。没有 details（全跟随设置）就只有名字。
+// 方案按钮的提示（拍板台 pr5389b）：名字 + 分行写牌组 / 笔记类型 / …；牌组由宿主按当前落点
+// 现答；读屏把各行当补充说明。没有 details（用户关了详情）就只有名字。触屏长按把提示钉住、
+// 不制卡，点别处才收；已制卡（✓）的长按仍是管理菜单。
 async function testMiningSchemeButtonTipShowsWhatItDoes() {
   const context = loadPopup();
   context.window.__fushiHeaderButtons = {
     order: [], hidden: [],
     schemes: {
-      'scheme:audio': {label: 'Audio video', details: 'Audio card · Listening', overrides: {deck: 'Listening'}},
+      'scheme:audio': {
+        label: 'Audio video',
+        details: {
+          deckLabel: 'Deck', deck: {value: '', note: 'Same as settings'}, separator: ', ',
+          rows: [{label: 'Card type', value: 'Audio card'}],
+        },
+        overrides: {cardType: 'audio'},
+      },
       'scheme:plain': {label: 'Plain', overrides: {}},
     },
   };
-  context.window.flutter_inappwebview.callHandler = (name) =>
-    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  let deck = 'A › B';
+  let mined = 0;
+  context.window.flutter_inappwebview.callHandler = (name) => {
+    if (name === 'mineEntry') mined++;
+    return Promise.resolve(name === 'duplicateCheck' ? false
+      : name === 'miningSchemeDecks'
+        ? {'scheme:audio': {value: deck, note: 'Same as settings'}} : null);
+  };
   const header = context.createEntryHeader(srsEntry(), 0);
   await flush();
   const schemes = [];
@@ -6246,12 +6260,44 @@ async function testMiningSchemeButtonTipShowsWhatItDoes() {
   })(header);
   assert.equal(schemes.length, 2);
   const [audio, plain] = schemes;
-  assert.equal(audio.dataset.fushiTip, 'Audio video\nAudio card · Listening',
-    'the tip names the button, then what it does');
+  assert.equal(audio.dataset.fushiTip, 'Audio video');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(audio.__fushiTipDetails())), {
+    title: 'Audio video',
+    rows: [
+      {label: 'Deck', value: 'A › B', note: 'Same as settings', deck: true},
+      {label: 'Card type', value: 'Audio card'},
+    ],
+  }, 'the deck line is always there and comes from the host');
   assert.equal(audio.getAttribute('aria-label'), 'Audio video', 'the accessible name stays the label');
-  assert.equal(audio.getAttribute('aria-description'), 'Audio card · Listening');
   assert.equal(plain.dataset.fushiTip, 'Plain', 'no details: the tip is just the name');
   assert.ok(!plain.getAttribute('aria-description'));
+  assert.ok(!plain.__fushiTipDetails);
+
+  const fire = (node, type, pointerType) => node.dispatchEvent(pointerEvent(type, {pointerType}));
+  const pinned = () => vm.runInContext('__fushiBtnTipPinned', context);
+  fire(audio, 'pointerdown', 'mouse');
+  assert.equal(pendingLongPressTimers(context).length, 0, 'a held mouse button still just mines');
+  // 触屏长按：钉住提示，补发的 click 不制卡；顶栏切了牌组，提示里跟着改。
+  deck = 'C';
+  fire(audio, 'pointerdown', 'touch');
+  fireLongPressTimer(context);
+  await flush();
+  assert.equal(pinned(), true);
+  assert.equal(audio.__fushiTipDetails().rows[0].value, 'C');
+  fire(audio, 'pointerleave', 'touch');
+  assert.equal(pinned(), true, 'lifting the finger keeps the tip');
+  await audio.onclick();
+  assert.equal(mined, 0, 'the press that opened the tip does not mine');
+  // 再点一下按钮：收起提示并制卡。
+  fire(audio, 'pointerdown', 'touch');
+  assert.equal(pinned(), false);
+  fire(audio, 'pointerup', 'touch');
+  await audio.onclick();
+  await flush();
+  assert.equal(mined, 1);
+  // 没有详情的按钮触屏长按不拦。
+  fire(plain, 'pointerdown', 'touch');
+  assert.equal(pendingLongPressTimers(context).length, 0);
 }
 
 async function testMiningSchemeButtonNotBlockedByQueuedPlainCard() {

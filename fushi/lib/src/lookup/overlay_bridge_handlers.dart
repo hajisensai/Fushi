@@ -33,6 +33,8 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
+    show popupMiningSchemeDecksBridgeReply;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -40,6 +42,8 @@ import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show PairedHostDestination;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
@@ -107,6 +111,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.favoriteCheck ||
     PopupBridge.mineEntry ||
     PopupBridge.duplicateCheck ||
+    PopupBridge.miningSchemeDecks ||
     PopupBridge.srsTermStatus ||
     PopupBridge.kanjiStrokes ||
     PopupBridge.srsTermStatusBatch ||
@@ -274,6 +279,23 @@ bool maybeHandleOverlayDeferredBridge({
       final Object? args = message['args'];
       MineFailureNotice.reportUnseen(
         args is List && args.isNotEmpty ? args.first : null,
+      );
+      return true;
+    // 每颗额外制卡按钮此刻写进哪个牌组（提示的牌组一行，拍板台 pr5389b）。
+    case PopupBridge.miningSchemeDecks:
+      unawaited(
+        _resolveBridgeValue(
+          message,
+          resolveBridge,
+          () async => model == null
+              ? null
+              : await popupMiningSchemeDecksBridgeReply(
+                  config: model.prefsRepo.popupHeaderButtons,
+                  repository: model.miningAnkiRepository,
+                  pairedHost: model.miningDestination is PairedHostDestination,
+                ),
+          fallback: null,
+        ),
       );
       return true;
     case PopupBridge.duplicateCheck:

@@ -667,14 +667,16 @@ class SrsMiner with AnkiNoteComposer {
       rawPayloadJson,
       (AnkiMiningPayload p) => requested = p.overrides?.deckName,
     );
-    final SrsResolvedMiningDestination target =
-        await resolveSrsMiningDestination(
-          store,
-          destination,
-          requestedDeckName: requested,
-        );
-    return target.deckName ?? '';
+    return await targetDeckName(requested) ?? '';
   }
+
+  /// 点名 [requested]（null = 不点名）时卡落进的牌组全名；牌组树里没有时为 null。
+  Future<String?> targetDeckName(String? requested) async =>
+      (await resolveSrsMiningDestination(
+        store,
+        destination,
+        requestedDeckName: requested,
+      )).deckName;
 
   /// 这张卡将落进的笔记类型实际用的字段映射（与 [mine] 同一套解析：「高级制卡」选的笔记类型
   /// → 偏好 → 内置 Lapis，再叠设置卡型与这一次的字段模板 / 卡型，见 [_effectiveMappingFor]）。键 = fieldId，值 = 模板。制卡入口据此判断
