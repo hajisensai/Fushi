@@ -326,10 +326,10 @@ void main() {
 
     test('顶栏右侧按钮来自 topRight slot 的同一横排，不再硬编码第二套', () {
       final DartSource ast = DartSource.files(videoFushiPageFiles());
-      final String desktopTheme = ast.bodyCode(
-        '_desktopControlsTheme',
-        owner: '_VideoControlsTheme',
-      );
+      final String desktopTheme = <String>[
+        ast.bodyCode('_desktopControlsTheme', owner: '_VideoControlsTheme'),
+        ast.bodyCode('_m3eTopButtonBar', owner: '_VideoControlsTheme'),
+      ].join('\n');
 
       expect(
         RegExp(
@@ -357,10 +357,10 @@ void main() {
 
     test('topRight 作为整体右侧按钮组对齐，不让按钮逐个参与顶栏 flex 分配', () {
       final DartSource ast = DartSource.files(videoFushiPageFiles());
-      final String desktopTheme = ast.bodyCode(
-        '_desktopControlsTheme',
-        owner: '_VideoControlsTheme',
-      );
+      final String desktopTheme = <String>[
+        ast.bodyCode('_desktopControlsTheme', owner: '_VideoControlsTheme'),
+        ast.bodyCode('_m3eTopButtonBar', owner: '_VideoControlsTheme'),
+      ].join('\n');
 
       expect(
         RegExp(
