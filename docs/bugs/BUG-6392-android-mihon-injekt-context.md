@@ -16,3 +16,7 @@ source-api 在构建时按 commit 下载，不在仓库里，文本守卫看不�
 ### 未做
 
 Mihon 还向扩展提供 `XML`（xmlutil）与 `JavaScriptEngine`。Android 宿主两者都没有，桌面缺 `XML`。上述 1743 个 APK 里没有一个向 Injekt 要这两个类型，因此不加依赖。
+
+### 真机验证
+
+Galaxy S23 Ultra（Android 17，arm64），本分支的 release 构建（换 applicationId 与原 app 并存安装），keiyoushi 的包子漫画 1.6.34：来源偏好能打开，改镜像站点保存后重开仍在，热门列表、详情（198 章）、第 1 话页图都能加载，不再有 InjektionException。默认镜像 `cn.baozimh.com` 返回 HTTP 403 `challenge_required`，电脑上直接请求同样如此，是站点自己的验证，与本 bug 无关；换 `cn.webmota.com` 正常。
