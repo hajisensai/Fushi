@@ -14,8 +14,8 @@
     {"type": "clip", "file": "uv-voiced.mp4", "tag": "有声漫画", "caption": "AI 标注说话人、整卷生成配音，逐句复核后边听边读"},
     {"type": "clip", "file": "uv-paste.mp4", "tag": "阅读", "caption": "复制一段日语，粘贴就能读、点词就能查"},
     {"type": "clip", "file": "uv-lyrics.mp4", "tag": "音乐", "caption": "在线听歌自动配歌词，18 种全屏歌词动画"},
-    {"type": "clip", "file": "uv-video.mp4", "tag": "视频", "caption": "看番点字幕查词，一键制卡进 Anki", "captionPos": "top"},
-    {"type": "clip", "file": "uv-subtitle.mp4", "tag": "字幕工作台", "caption": "没有字幕的视频，本地识别生成日语字幕", "captionPos": "top"},
+    {"type": "clip", "file": "uv-video.mp4", "tag": "视频", "caption": "看番点字幕查词，一键制卡进 Anki"},
+    {"type": "clip", "file": "uv-subtitle.mp4", "tag": "字幕工作台", "caption": "没有字幕的视频，本地识别生成日语字幕"},
     {"type": "clip", "file": "uv-srs.mp4", "tag": "复习", "caption": "新一代 Fushi 复习：统计满屏，模型校准与 UM+ 图表"},
     {"type": "flash", "secondsEach": 2.6, "items": [
       ["应用外查词", "Windows / Android / Linux 抓整句、带最后一句语音"],

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -32,7 +33,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from compose import ICON, LAYOUTS, Painter, SpecError, clip_range, cookie, mix, used_segments, wrap
+from compose import ICON, LAYOUTS, Painter, SpecError, clip_range, mix, wrap
+from storyboard import used_segments
 
 URL = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(?:com|cn|moe|org|net|io|app|dev|jp|me)\b", re.I)
 # 站内平台不许引导站外：名字、联系方式都算。
@@ -119,6 +121,16 @@ def rounded(img: Image.Image, radius: int) -> Image.Image:
     img = img.convert("RGBA")
     img.putalpha(mask.resize(img.size, Image.LANCZOS))
     return img
+
+
+def cookie(cx: float, cy: float, r: float, n: int = 12, depth: float = 0.06) -> list[tuple[float, float]]:
+    """M3E cookie 形状：半径随角度起伏。"""
+    out = []
+    for i in range(720):
+        t = 2 * math.pi * i / 720
+        rr = r * (1 + depth * math.cos(n * t))
+        out.append((cx + rr * math.cos(t), cy + rr * math.sin(t)))
+    return out
 
 
 def cover_fit(img: Image.Image, w: int, h: int, focus: float) -> Image.Image:

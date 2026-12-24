@@ -12,11 +12,13 @@ spec 见同目录 3.4.0.json：segments 依次是
          on: {"vertical": {"to": 6, "caption": "…"}} 该版式下覆盖本段的字段（短视频截短、换文案）
 任意段都可写 chapter（发布包章节名，缺省用 tag / title）与 skipOn（["vertical", "xiaohongshu"]，
 该版式 / 平台不用这一段）。
-无配音：字幕条烧进画面，片段保留 app 原声，--bgm 给了就垫在下面（片段原声处自动压低）。
+无配音：字幕条贴在录屏外面，不挡 app，片段保留 app 原声，--bgm 给了就垫在下面（片段原声处自动压低）。
 
 成片旁边写 <成片名>.manifest.json（每段的起止时刻），publish_kit.py 据此出章节与配图。
 --draft 出小图快速预览（看节奏用）；--check 只校验 spec 与片段是否齐全、字幕条放不放得下。
-只依赖 PATH 上的 ffmpeg 与 Pillow。
+
+画面是拼贴风格（collage.py）：剪字标题、撕纸字幕条，录屏当照片贴在页面上。spec 顶层的 stickers 给一个
+图片目录（书封面等），会当贴纸贴在页面边上。只依赖 PATH 上的 ffmpeg、Pillow 与 numpy。
 """
 
 from __future__ import annotations
@@ -35,13 +37,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+import collage
 from storyboard import used_segments
 
 FPS = 60
-SLIDE_IN, SLIDE_OUT = 0.42, 0.24  # 片段滑入 / 滑出（秒）：前一段加速离场、后一段接着这个速度刹停
-FADE = 0.3  # 文字卡收尾（秒）：文字淡出，底图不动
-ENTER = 0.7  # 卡片每行文字的进场时长（秒）
-STAGGER = 0.12  # 行与行错开（秒）
+FADE = 0.3  # 原声淡入淡出（秒）
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"  # 成片响度（B 站等平台常见 -14～-16 LUFS）
 WORKERS = 3  # 并行编码段数；每段 x264 自己也多线程，再多只会互相抢
 ROOT = Path(__file__).resolve().parents[2]  # fushi/
@@ -82,21 +82,6 @@ def mix(a: RGB, b: RGB, t: float) -> RGB:
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))  # type: ignore[return-value]
 
 
-def cookie(cx: float, cy: float, r: float, n: int = 12, depth: float = 0.06) -> list[tuple[float, float]]:
-    """M3E cookie 形状：半径随角度起伏。"""
-    out = []
-    for i in range(720):
-        t = 2 * math.pi * i / 720
-        rr = r * (1 + depth * math.cos(n * t))
-        out.append((cx + rr * math.cos(t), cy + rr * math.sin(t)))
-    return out
-
-
-def ease_out(t: float) -> float:
-    t = min(1.0, max(0.0, t))
-    return 1 - (1 - t) ** 4
-
-
 def wrap(d: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
     """折行；末行只剩一两个字时收窄重排，让各行匀一些（行数不变）。"""
     lines = _wrap(d, text, font, width)
@@ -126,6 +111,8 @@ def _wrap(d: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, width
 
 
 class Painter:
+    """拼贴版面：把一段分镜摆成纸片。"""
+
     def __init__(self, spec: dict, layout: Layout) -> None:
         fonts = spec["fonts"]
         self.regular = fonts["regular"]
@@ -138,115 +125,108 @@ class Painter:
         self.layout = layout
         self.bg = mix(self.accent, (255, 255, 255), 0.90)
         self.ink = mix(self.accent, (0, 0, 0), 0.78)
-        self.soft = mix(self.ink, self.bg, 0.3)
-        self.background = self._background()
+        self.stickers: list[Path] = []
+        if spec.get("stickers"):
+            folder = Path(spec["stickers"])
+            self.stickers = sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
+            if not self.stickers:
+                raise SpecError(f"贴纸目录里没有图片：{folder}")
 
     def font(self, bold: bool, size: int) -> ImageFont.FreeTypeFont:
         return ImageFont.truetype(self.bold if bold else self.regular, size)
 
-    def _background(self) -> Image.Image:
-        w, h = self.layout.w, self.layout.h
-        s = 2  # 两倍画再缩，形状边缘不起锯齿
-        img = Image.new("RGB", (w * s, h * s), self.bg)
-        d = ImageDraw.Draw(img)
-        d.polygon(cookie((w - 130) * s, (h - 60) * s, 430 * s), fill=mix(self.accent, self.bg, 0.72))
-        d.polygon(cookie(90 * s, 40 * s, 300 * s, 9, 0.08), fill=mix(self.accent, self.bg, 0.84))
-        return img.resize((w, h), Image.LANCZOS)
+    def page(self, seed: int) -> Image.Image:
+        return collage.background(self.layout.w, self.layout.h, seed, self.accent)
 
-    def _layer(self) -> tuple[Image.Image, ImageDraw.ImageDraw]:
-        # 透明层的底色取背景色：抗锯齿边缘插值时才不会发黑。
-        img = Image.new("RGBA", (self.layout.w, self.layout.h), (*self.bg, 0))
-        return img, ImageDraw.Draw(img)
-
-    def _text_layers(self, text: str, y: int, bold: bool, size: int, fill: RGB, step: float) -> tuple[list[Image.Image], int]:
-        """逐行一层，返回（层, 下一行的 y）。"""
-        cx = self.layout.w // 2
-        font = self.font(bold, size)
-        probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    def books(self, seed: int, spots: list[tuple[float, float, float]], width: int, at: int) -> list[collage.Piece]:
+        """在 [spots]（中心 x, y, 角度）各贴一张封面，相邻段不重复。"""
         out = []
-        for line in wrap(probe, text, font, self.layout.w - 160):
-            img, d = self._layer()
-            d.text((cx, y), line, font=font, fill=(*fill, 255), anchor="ma")
-            out.append(img)
-            y += round(size * step)
-        return out, y
+        for i, (x, y, angle) in enumerate(spots):
+            if not self.stickers:
+                break
+            photo = Image.open(self.stickers[(seed * len(spots) + i) % len(self.stickers)])
+            out.append(collage.Piece(collage.polaroid(photo, width), x, y, angle, at + i, 12))
+        return out
 
-    def card(self, title: str, subtitle: str, logo: bool) -> list[Image.Image]:
-        cy = self.layout.h // 2
-        layers: list[Image.Image] = []
-        y = cy - (110 if subtitle else 70)
+    def card(self, title: str, subtitle: str, logo: bool, seed: int) -> list[collage.Piece]:
+        w, h, vertical = self.layout.w, self.layout.h, self.layout.vertical
+        if vertical:
+            spots = [(210, 380, -9), (880, 330, 8), (230, 1560, 7), (860, 1600, -7)]
+        else:
+            spots = [(240, 420, -9), (1700, 360, 8), (430, 830, 7), (1500, 840, -7)]
+        out = self.books(seed, spots, 250 if vertical else 225, 0)
+        size = 132 if vertical else 150
+        rows = collage.cut_letters(title, size, [self.bold], self.accent, seed, w - (120 if vertical else 620))
+        lines = subtitle.split("\n") if subtitle else []
+        top = h / 2 - size * 1.35 * len(rows) / 2 - (50 * len(lines)) + (60 if logo else 0)
+        at = 2
         if logo:
-            img, _ = self._layer()
-            icon = Image.open(ICON).convert("RGBA").resize((210, 210), Image.LANCZOS)
-            img.paste(icon, (self.layout.w // 2 - 105, cy - 330), icon)
-            layers.append(img)
-            y = cy - 70
-        got, y = self._text_layers(title, y, True, 108 if not self.layout.vertical else 96, self.ink, 1.3)
-        layers += got
-        if subtitle:
-            got, _ = self._text_layers(subtitle, y + 24, False, 48, self.soft, 1.45)
-            layers += got
-        return layers
+            icon = Image.open(ICON).convert("RGBA").resize((190, 190), Image.LANCZOS)
+            out.append(collage.Piece(icon, w / 2, top - 120, -5, at))
+        out += collage.lay_letters(rows, w / 2, top, size, at + 1)
+        at = max((p.at for p in out), default=0)
+        y = top + size * 1.35 * len(rows) + 80
+        for line in self._lines(lines, 46, w - 160):
+            out.append(collage.Piece(collage.strip(line, self.font(True, 46), seed + len(out)), w / 2, y, -1.2, at := at + 1))
+            y += 96
+        return out
 
-    def flash(self, head: str, body: str) -> list[Image.Image]:
-        cy = self.layout.h // 2
-        layers, y = self._text_layers(head, cy - 150, True, 100, self.ink, 1.3)
-        got, _ = self._text_layers(body, y + 24, False, 48, self.soft, 1.45)
-        return layers + got
+    def flash(self, head: str, body: str, index: int, total: int, seed: int) -> list[collage.Piece]:
+        out = self.card(head, body, False, seed)
+        mark = collage.strip(f"{index + 1} / {total}", self.font(True, 34), seed + 50, 34)
+        return [*out, collage.Piece(mark, self.layout.w / 2, self.layout.h - 110, 3, 1)]
 
-    def flash_base(self, index: int, total: int) -> Image.Image:
-        img = self.background.copy()
-        d = ImageDraw.Draw(img)
-        # 底部进度条：当前项是长药丸（M3E 页点）。
-        gap, r, long = 20, 9, 56
-        width = (total - 1) * (2 * r + gap) + long
-        x, y = (self.layout.w - width) // 2, self.layout.h - 170
-        for i in range(total):
-            w = long if i == index else 2 * r
-            c = self.accent if i == index else mix(self.accent, self.bg, 0.65)
-            d.rounded_rectangle((x, y, x + w, y + 2 * r), r, fill=c)
-            x += w + gap
-        return img
+    def _lines(self, lines: list[str], size: int, width: float) -> list[str]:
+        probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        return [x for line in lines for x in wrap(probe, line, self.font(True, size), width - 120)]
 
-    def caption(self, text: str, tag: str, top: bool) -> Image.Image:
-        """片段上的字幕（RGBA）：横版是压在画面上的一条，竖版是画面上方的标题区。"""
+    def photo_box(self, aspect: float) -> tuple[int, int, int, int]:
+        """录屏在画面上的位置（x, y, 宽, 高）；字幕条在它外面，不挡 app。"""
         w, h = self.layout.w, self.layout.h
-        img = Image.new("RGBA", (w, h), (*self.ink, 0))
-        d = ImageDraw.Draw(img)
+        max_w, max_h = (w - 88, 1130) if self.layout.vertical else (1552, 873)
+        k = min(max_w / aspect, max_h)
+        fw, fh = round(k * aspect) & ~1, round(k) & ~1
+        y = 560 + min(160, (max_h - fh) // 2) if self.layout.vertical else 56 + (max_h - fh) // 2
+        return (w - fw) // 2, y, fw, fh
+
+    def beside(self, box: tuple[int, int, int, int], seed: int) -> list[collage.Piece]:
+        """压在录屏底下、从边上露出来的封面。"""
+        x, y, fw, fh = box
         if self.layout.vertical:
-            y = 210
-            if tag:
-                ft = self.font(True, 44)
-                tw = d.textlength(tag, font=ft) + 64
-                d.rounded_rectangle((70, y, 70 + tw, y + 84), 42, fill=(*self.accent, 255))
-                d.text((70 + tw / 2, y + 42), tag, font=ft, fill=(255, 255, 255, 255), anchor="mm")
-                y += 120
-            fc = self.font(True, 62)
-            lines = wrap(d, text, fc, w - 140)
-            if len(lines) > 3:
-                raise SpecError(f"竖版字幕超过 3 行：「{text}」")
-            for line in lines:
-                d.text((70, y), line, font=fc, fill=(*self.ink, 255))
-                y += 84
-            return img
-        if not text and not tag:
-            return img
-        fc, ftag, pad = self.font(True, 50), self.font(True, 34), 34
-        tagw = d.textlength(tag, font=ftag) + 44 if tag else 0
-        box_w = d.textlength(text, font=fc) + tagw + pad * 2 + (24 if tag else 0)
-        if box_w > w - 120:
-            raise SpecError(f"字幕条太长（{box_w:.0f}px，最多 {w - 120}）：「{text}」")
-        x0 = (w - box_w) / 2
-        # 顶部：片段自带字幕（番剧台词）在底部时不挡它。
-        y0, y1 = (70, 180) if top else (h - 190, h - 80)
-        d.rounded_rectangle((x0, y0, x0 + box_w, y1), 36, fill=(*mix(self.ink, (0, 0, 0), 0.3), 232))
-        x = x0 + pad
-        if tag:
-            d.rounded_rectangle((x, y0 + 26, x + tagw, y1 - 26), 29, fill=(*self.accent, 255))
-            d.text((x + tagw / 2, (y0 + y1) / 2), tag, font=ftag, fill=(255, 255, 255, 255), anchor="mm")
-            x += tagw + 24
-        d.text((x, (y0 + y1) / 2), text, font=fc, fill=(255, 255, 255, 255), anchor="lm")
-        return img
+            low = y + fh + 210
+            return self.books(seed, [(230, low, -8), (850, low + 20, 7)], 260, 0)
+        return self.books(seed, [(x - 60, 400 + seed % 3 * 60, -8), (x + fw + 60, 640 - seed % 3 * 70, 7)], 240, 0)
+
+    def over(self, box: tuple[int, int, int, int], tag: str, text: str, seed: int) -> list[collage.Piece]:
+        """压在录屏上面的：两条胶带、标签剪字、字幕条。"""
+        x, y, fw, fh = box
+        w, h = self.layout.w, self.layout.h
+        a, b = ((collage.MINT, collage.PINK), (collage.YELLOW, collage.MINT), (collage.PINK, collage.YELLOW))[seed % 3]
+        out = [collage.Piece(collage.tape(220, 56, a, 1), x + 16, y + 2, -32, 4, 4),
+               collage.Piece(collage.tape(220, 56, b, 2), x + fw - 16, y + 2, 31, 4, 4)]
+        letters = collage.cut_letters(tag, 78 if self.layout.vertical else 60, [self.bold], self.accent, seed, w)[0] if tag else []
+        if self.layout.vertical:
+            tag_w = sum(c.width for c in letters)
+            out += collage.lay_letters([letters], 80 + tag_w / 2, 190, 78, 5) if letters else []
+            lines = self._lines([text], 58, w - 40) if text else []
+            if len(lines) > 2:
+                raise SpecError(f"竖版字幕超过 2 行：「{text}」")
+            for i, line in enumerate(lines):
+                s = collage.strip(line, self.font(True, 58), seed + i)
+                out.append(collage.Piece(s, 60 + s.width / 2, 385 + i * 116, -1, 6 + i))
+            return out
+        if text:
+            s = collage.strip(text, self.font(True, 54), seed)
+            tag_w = sum(c.width for c in letters)
+            if s.width + tag_w > w - 80:
+                raise SpecError(f"字幕条太长（{s.width + tag_w}px，最多 {w - 80}）：「{text}」")
+            cx = w / 2 + tag_w / 2
+            out.append(collage.Piece(s, cx, h - 84, -0.8, 6))
+            if letters:
+                out += collage.lay_letters([letters], cx - s.width / 2 - tag_w / 2 + 26, h - 140, 60, 7)
+        elif letters:
+            out += collage.lay_letters([letters], w / 2, h - 130, 60, 6)
+        return out
 
 
 # ───────────────────────────── ffmpeg ─────────────────────────────
@@ -288,6 +268,8 @@ TO_YUV = ("scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
           "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709")
 # 静图只解码一次再在内存里循环；-loop 1 会每帧重新解一遍 PNG，比编码还慢。
 HOLD = f"loop=loop=-1:size=1,setpts=N/{FPS}/TB"
+# 定格动画播完停在最后一格。
+STILL = f"fps={FPS},tpad=stop=-1:stop_mode=clone"
 
 
 def encoder(draft: bool) -> list[str]:
@@ -301,50 +283,19 @@ def frames_of(seconds: float) -> int:
     return round(seconds * FPS)
 
 
-def card_frames(base: Image.Image, layers: list[Image.Image]):
-    """卡片进场：逐层上移 + 淡入，亚像素位移（整像素位移在缓动尾段会一格一格跳）。"""
-    boxes = [layer.getbbox() for layer in layers]
-    rise = 46
-    total = frames_of(ENTER + STAGGER * (len(layers) - 1))
-    for n in range(total + 1):
-        frame = base.copy()
-        for i, (layer, box) in enumerate(zip(layers, boxes)):
-            if box is None:
-                continue
-            e = ease_out((n / FPS - i * STAGGER) / ENTER)
-            if e <= 0:
-                continue
-            x0, y0, x1, y1 = box
-            part = layer.crop((x0, y0 - 1, x1, y1 + rise + 1))
-            dy = (1 - e) * rise
-            if dy > 0.01:
-                part = part.transform(part.size, Image.AFFINE, (1, 0, 0, 0, 1, -dy), Image.BICUBIC)
-            part.putalpha(part.getchannel("A").point(lambda v, e=e: round(v * e)))
-            frame.paste(part, (x0, y0 - 1), part)
-        yield frame.tobytes()
+def png_steps(frames: list[Image.Image], stem: Path) -> list[str]:
+    """定格动画的每一格写成 PNG 序列，返回 ffmpeg 输入参数。"""
+    for i, frame in enumerate(frames):
+        frame.save(f"{stem}-{i:03d}.png", compress_level=1)
+    return ["-framerate", str(collage.STEP), "-i", f"{stem}-%03d.png"]
 
 
-def slide_x(dur: float) -> str:
-    """片段的横向位移（像素，overlay 的 x 表达式）：右侧刹停入场，向左加速离场。"""
-    return (f"W*pow(1-clip(t/{SLIDE_IN},0,1),4)"
-            f"-W*pow(clip((t-{dur - SLIDE_OUT:.3f})/{SLIDE_OUT},0,1),3)")
-
-
-def text_segment(painter: Painter, base: Image.Image, layers: list[Image.Image], seconds: float, out: Path,
-                 draft: bool, fade_out: bool) -> None:
-    lay = painter.layout
-    if seconds < ENTER + STAGGER * (len(layers) - 1) + 0.8:
+def text_segment(painter: Painter, pieces: list[collage.Piece], seed: int, seconds: float, out: Path, draft: bool) -> None:
+    frames = collage.states(painter.page(seed), pieces)
+    if seconds < len(frames) / collage.STEP + 0.8:
         raise SpecError(f"文字卡只有 {seconds} 秒，进场动画放完就没时间读了")
-    graph = f"[0:v]tpad=stop_mode=clone:stop_duration={seconds},trim=duration={seconds:.3f},format=gbrp,settb=1/{FPS}"
-    plate = out.with_suffix(".plate.png")
-    painter.background.save(plate)
-    if fade_out:
-        graph += (f"[text];[2:v]format=gbrp,{HOLD},fps={FPS},trim=duration={seconds:.3f},settb=1/{FPS}[plate];"
-                  f"[text][plate]xfade=transition=fade:duration={FADE}:offset={seconds - FADE:.3f}")
-    run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{lay.w}x{lay.h}", "-r", str(FPS), "-i", "-",
-         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-i", str(plate),
-         "-filter_complex", graph + "," + TO_YUV + "[v]", "-map", "[v]", "-map", "1:a",
-         "-t", f"{seconds:.3f}", *encoder(draft), str(out)], feed=card_frames(base, layers))
+    run([*png_steps(frames, out.with_suffix("")), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+         "-vf", f"{STILL},{TO_YUV}", "-t", f"{seconds:.3f}", *encoder(draft), str(out)])
 
 
 def clip_range(seg: dict, clips: Path) -> tuple[Path, float, float]:
@@ -359,49 +310,35 @@ def clip_range(seg: dict, clips: Path) -> tuple[Path, float, float]:
 
 
 def clip_segment(seg: dict, src: Path, start: float, dur: float, out: Path, work: Path, painter: Painter,
-                 draft: bool) -> None:
+                 seed: int, draft: bool) -> None:
     lay = painter.layout
-    cap = work / (out.stem + "-cap.png")
-    painter.caption(seg.get("caption", ""), seg.get("tag", ""), seg.get("captionPos") == "top").save(cap)
-    base = work / (out.stem + "-base.png")
-    painter.background.save(base)
-    inputs = ["-ss", f"{start}", "-t", f"{dur}", "-i", str(src), "-i", str(cap), "-i", str(base)]
-    slide = slide_x(dur)
-    if lay.vertical:
-        # 竖版：品牌底 + 上方大字 + 下方圆角画面。
-        crop = seg.get("vertical", {})
-        cx, cw = float(crop.get("x", 0)), float(crop.get("w", 1))
-        if not (0 <= cx and 0 < cw and cx + cw <= 1.0001):
-            raise SpecError(f"{seg['file']} 的 vertical 越界：{crop}")
-        sw, sh = (int(v) for v in ffprobe(src, "-select_streams", "v:0", "-show_entries", "stream=width,height").split(","))
-        box_w, box_h = lay.w - 80, lay.h - 760
-        k = min(box_w / (sw * cw), box_h / sh)
-        fw, fh = round(sw * cw * k) & ~1, round(sh * k) & ~1
-        mask = work / (out.stem + "-mask.png")
-        big = Image.new("L", (fw * 4, fh * 4), 0)
-        ImageDraw.Draw(big).rounded_rectangle((0, 0, fw * 4 - 1, fh * 4 - 1), 144, fill=255)
-        big.resize((fw, fh), Image.LANCZOS).save(mask)
-        inputs += ["-i", str(mask)]
-        graph = (f"[0:v]fps={FPS},crop=iw*{cw}:ih:iw*{cx}:0,scale={fw}:{fh}:flags=lanczos,format=gbrp[fg];"
-                 f"[3:v]format=gray,{HOLD}[m];[fg][m]alphamerge[card];"
-                 f"[2:v]format=gbrp,{HOLD}[canvas];[canvas][card]overlay=x='(W-w)/2+{slide}':y={560 + min(140, (box_h - fh) // 2)}:format=gbrp:shortest=1[base];")
-        n_in = 4
-    else:
-        # 横版：同比例铺满；竖长片段（漫画）两侧用模糊放大的同一画面垫底。
-        graph = (f"[0:v]fps={FPS},split[a][b];"
-                 f"[a]scale={lay.w // 4}:{lay.h // 4}:force_original_aspect_ratio=increase,"
-                 f"crop={lay.w // 4}:{lay.h // 4},boxblur=10:2,eq=brightness=-0.08,scale={lay.w}:{lay.h}[bg];"
-                 f"[b]scale={lay.w}:{lay.h}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
-                 f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=gbrp[base];")
-        n_in = 3
-    # 字幕条跟在画面后面进场（慢半拍），离场前先收掉。
-    graph += (f"[1:v]format=rgba,{HOLD},fade=t=in:st=0.4:d=0.35:alpha=1,"
-              f"fade=t=out:st={max(0.0, dur - 0.6):.3f}:d=0.3:alpha=1[cap];"
-              f"[base][cap]overlay=0:'if(lt(t,1.2),28*pow(1-clip((t-0.4)/0.7,0,1),4),0)':format=gbrp:shortest=1")
-    if not lay.vertical:
-        graph += (f"[full];[2:v]format=gbrp,{HOLD}[canvas];"
-                  f"[canvas][full]overlay=x='{slide}':y=0:format=gbrp:shortest=1")
-    graph += "," + TO_YUV + "[v]"
+    crop = seg.get("vertical", {}) if lay.vertical else {}
+    cx, cw = float(crop.get("x", 0)), float(crop.get("w", 1))
+    if not (0 <= cx and 0 < cw and cx + cw <= 1.0001):
+        raise SpecError(f"{seg['file']} 的 vertical 越界：{crop}")
+    sw, sh = (int(v) for v in ffprobe(src, "-select_streams", "v:0", "-show_entries", "stream=width,height").split(","))
+    box = painter.photo_box(sw * cw / sh)
+    x, y, fw, fh = box
+    # 三层：页面和露边的封面、录屏照片（白边 + 画面）、压在上面的胶带与字。
+    under = collage.states(painter.page(seed), painter.beside(box, seed))
+    clear = Image.new("RGBA", (lay.w, lay.h), (0, 0, 0, 0))
+    over = collage.states(clear, painter.over(box, seg.get("tag", ""), seg.get("caption", ""), seed))
+    frame = clear.copy()
+    collage.shadow_paste(frame, collage.paper(fw + 32, fh + 32, collage.WHITE, 11, 2).convert("RGBA"),
+                         (x - 16, y - 16), depth=16, center=False)
+    frame.save(work / f"{out.stem}-frame.png", compress_level=1)
+    inputs = ["-ss", f"{start}", "-t", f"{dur}", "-i", str(src),
+              *png_steps(under, work / f"{out.stem}-under"), *png_steps(over, work / f"{out.stem}-over"),
+              "-i", str(work / f"{out.stem}-frame.png")]
+    n_in = 4
+    # 照片第 2 格才拍到页面上，三格落定，与纸片同一个节奏。
+    n = f"floor(t*{collage.STEP}+0.01)"
+    dx, dy = f"if(eq({n},2),34,if(eq({n},3),-6,0))", f"if(lt({n},2),-3000,if(eq({n},2),-64,if(eq({n},3),10,0)))"
+    graph = (f"[0:v]fps={FPS},crop=iw*{cw}:ih:iw*{cx}:0,scale={fw}:{fh}:flags=lanczos,format=gbrp[shot];"
+             f"[1:v]{STILL},format=gbrp[under];[2:v]{STILL},format=gbrap[over];[3:v]format=gbrap,{HOLD}[frame];"
+             f"[under][frame]overlay=x='{dx}':y='{dy}':format=gbrp[a];"
+             f"[a][shot]overlay=x='{x}+{dx}':y='{y}+{dy}':format=gbrp:eof_action=repeat[b];"
+             f"[b][over]overlay=0:0:format=gbrp,{TO_YUV}[v]")
 
     # 原声，外加 audioCues：录屏只有画面时，把 app 当时播的音频按原时刻混回来（cues.json 由录制场景写，
     # [{"atMs": 相对片段开头, "file": 同目录文件名}]，文件可以是音频也可以是带声音的视频片段）。
@@ -445,7 +382,7 @@ def check(spec: dict, clips: Path, painter: Painter) -> None:
         try:
             if seg["type"] == "clip":
                 clip_range(seg, clips)
-                painter.caption(seg.get("caption", ""), seg.get("tag", ""), False)
+                painter.over(painter.photo_box(16 / 9), seg.get("tag", ""), seg.get("caption", ""), 0)
             elif seg["type"] not in ("card", "flash"):
                 raise SpecError(f"未知段落类型 {seg['type']}")
         except SpecError as e:
@@ -470,25 +407,23 @@ def compose(spec: dict, clips: Path, out: Path, layout: Layout, bgm: Path | None
                 if kind == "card":
                     part = work / f"{i:02d}.mkv"
                     sec = frames_of(float(seg["seconds"])) / FPS
-                    layers = painter.card(seg["title"], seg.get("subtitle", ""), seg.get("logo", False))
-                    jobs.append((part, pool.submit(text_segment, painter, painter.background, layers, sec, part,
-                                                   draft, True)))
+                    pieces = painter.card(seg["title"], seg.get("subtitle", ""), seg.get("logo", False), i)
+                    jobs.append((part, pool.submit(text_segment, painter, pieces, i, sec, part, draft)))
                     clock += sec
                 elif kind == "clip":
                     part = work / f"{i:02d}.mkv"
                     src, start, dur = clip_range(seg, clips)
                     dur = math.floor(dur * FPS) / FPS
-                    jobs.append((part, pool.submit(clip_segment, seg, src, start, dur, part, work, painter, draft)))
+                    jobs.append((part, pool.submit(clip_segment, seg, src, start, dur, part, work, painter, i, draft)))
                     clock += dur
                 else:
                     items = seg["items"]
                     sec = frames_of(float(seg["secondsEach"])) / FPS
                     for j, (head, body) in enumerate(items):
                         part = work / f"{i:02d}-{j:02d}.mkv"
-                        # 组内直接切，只在整组末尾过渡（逐张淡出会一闪一闪）。
-                        jobs.append((part, pool.submit(text_segment, painter, painter.flash_base(j, len(items)),
-                                                       painter.flash(head, body), sec, part, draft,
-                                                       j == len(items) - 1)))
+                        page = i + j * 7
+                        jobs.append((part, pool.submit(text_segment, painter, painter.flash(head, body, j, len(items), page),
+                                                       page, sec, part, draft)))
                         clock += sec
                 marks.append({"type": kind, "start": round(begin, 3), "end": round(clock, 3),
                               "chapter": seg.get("chapter") or seg.get("tag") or seg.get("title") or "更多功能"})

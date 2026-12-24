@@ -27,7 +27,8 @@
 #   -NoPublish 只录不写官网仓（原始产物留在 <Cache>/raw/<runId>）
 #   -Ffmpeg    录屏用的 ffmpeg（要带 gfxcapture，即 8.1 以上）；默认依次取 FUSHI_CAPTURE_FFMPEG、PATH
 #   -Encoder   nvenc（默认，显卡编码）或 x264（没有 N 卡时用，4K 60 帧吃 CPU）
-#   -Uv        更新视频的素材夹具目录（uv-* 场景用；布局见 integration_test/site_preview_update_video_scenes.dart）
+#   -Uv        更新视频的素材夹具目录（uv-* 场景用；布局见 integration_test/site_preview_update_video_scenes.dart；
+#              带 library/library.json 时首页与书架用它播种，不下载公有领域素材）
 param(
   [Parameter(Mandatory = $true)][string]$Site,
   [string]$Only = "",
@@ -85,7 +86,13 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
 $demoDir = Join-Path $Cache "demo"
 $libraryDir = Join-Path $Cache "library"
 Invoke-Checked "抽取官网 demo 夹具" { & $dart tool/site_previews/extract_demo_fixtures.dart --site $Site --out $demoDir }
-if ($wantLibrary) {
+# 更新视频自带书库（<Uv>/library/library.json）就用它：对外视频里的书尽量用二次元作品，
+# 素材来自本机书库、不入仓库；官网截图不传 -Uv，仍用公有领域 / CC 素材。
+$ownLibrary = if ($Uv) { Join-Path $Uv "library" } else { "" }
+if ($ownLibrary -and (Test-Path (Join-Path $ownLibrary "library.json"))) {
+  $libraryDir = (Resolve-Path $ownLibrary).Path -replace '\\', '/'
+  Write-Host "== 书库素材：$libraryDir"
+} elseif ($wantLibrary) {
   # -Proxy "" = 直连（代理没开时）：空值不能跟在 --proxy 后面（下载脚本按用法错误退出 64）。
   $proxyArgs = if ([string]::IsNullOrWhiteSpace($Proxy)) { @() } else { @('--proxy', $Proxy) }
   Invoke-Checked "下载公有领域库素材" { & $dart tool/site_previews/fetch_library_fixtures.dart --out $libraryDir @proxyArgs }

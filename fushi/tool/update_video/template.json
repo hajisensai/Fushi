@@ -2,6 +2,7 @@
   "version": "X.Y.Z",
   "scenes": "uv-home,uv-manga,uv-video,uv-srs",
   "accent": "#7C4DFF",
+  "stickers": "【待填：贴纸图片目录，没有就删掉这一行】",
   "fonts": {
     "regular": "C:/Windows/Fonts/MiSans-Regular.otf",
     "bold": "C:/Windows/Fonts/msyhbd.ttc"
@@ -10,7 +11,7 @@
     {"type": "card", "title": "Fushi X.Y.Z", "subtitle": "正式版更新", "seconds": 3.5, "logo": true},
     {"type": "clip", "file": "uv-home.mp4", "tag": "首页", "caption": "【待填】"},
     {"type": "clip", "file": "uv-manga.mp4", "tag": "漫画", "caption": "【待填】", "vertical": {"x": 0.3, "w": 0.7}},
-    {"type": "clip", "file": "uv-video.mp4", "tag": "视频", "caption": "【待填】", "captionPos": "top", "stillAt": 6},
+    {"type": "clip", "file": "uv-video.mp4", "tag": "视频", "caption": "【待填】", "stillAt": 6},
     {"type": "clip", "file": "uv-srs.mp4", "tag": "复习", "caption": "【待填】"},
     {"type": "flash", "secondsEach": 2.6, "chapter": "更多功能", "items": [
       ["【待填】", "【待填】"]
