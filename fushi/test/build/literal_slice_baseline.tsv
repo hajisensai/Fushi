@@ -571,13 +571,10 @@ test/pages/video_remote_playback_session_wiring_guard_test.dart	1
 test/pages/video_remote_resume_guard_test.dart	1
 test/pages/video_remote_startup_subtitle_pick_test.dart	3
 test/pages/video_remote_subtitle_catalog_test.dart	2
-test/pages/video_remote_subtitle_menu_guard_test.dart	4
-test/pages/video_resume_decode_refresh_guard_test.dart	4
 test/pages/video_screenshot_filename_test.dart	1
 test/pages/video_secondary_subtitle_anchor_wiring_guard_test.dart	2
 test/pages/video_sentence_draft_wiring_guard_test.dart	1
 test/pages/video_settings_panel_no_fullscreen_guard_test.dart	1
-test/pages/video_shader_guards_test.dart	4
 test/pages/video_shift_hover_switch_static_test.dart	1
 test/pages/video_side_panel_suppress_controls_guard_test.dart	2
 test/pages/video_side_panel_tap_outside_guard_test.dart	1
@@ -587,7 +584,6 @@ test/pages/video_speed_follow_static_test.dart	1
 test/pages/video_stream_book_episodes_guard_test.dart	1
 test/pages/video_subtitle_delete_guard_test.dart	1
 test/pages/video_subtitle_fixes_guard_test.dart	1
-test/pages/video_subtitle_imported_list_guard_test.dart	4
 test/pages/video_subtitle_jump_list_guard_test.dart	2
 test/pages/video_subtitle_list_hover_popover_guard_test.dart	3
 test/pages/video_subtitle_list_panel_guards_test.dart	3
@@ -600,7 +596,6 @@ test/pages/video_subtitle_reference_sync_delay_guard_test.dart	1
 test/pages/video_subtitle_resize_handle_cursor_guard_test.dart	2
 test/pages/video_theme_color_static_test.dart	1
 test/pages/video_topbar_guards_test.dart	7
-test/pages/video_volume_and_settings_dedupe_guard_test.dart	4
 test/pages/video_volume_osd_guard_test.dart	2
 test/pages/video_wheel_volume_guard_test.dart	1
 test/platform/android_install_permission_retry_guard_test.dart	3

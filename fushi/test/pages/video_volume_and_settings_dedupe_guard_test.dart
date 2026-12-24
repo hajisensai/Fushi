@@ -31,24 +31,16 @@ void main() {
     overlaySrc = overlays.readAsStringSync();
   });
 
-  String volumeButtonBody() {
-    final int start = src.indexOf('Widget _buildVolumeButton(');
-    expect(start, greaterThanOrEqualTo(0), reason: '需有 _buildVolumeButton 方法');
-    // 到浮层调度方法为止，只检查底栏按钮本体，不把浮层里的 Slider 算进去。
-    final int end = src.indexOf('void _showControlPopover(', start);
-    expect(end, greaterThan(start), reason: '需有 _showControlPopover 作为终点');
-    return src.substring(start, end);
-  }
+  String volumeButtonBody() => methodBody(src, 'Widget _buildVolumeButton(');
 
-  /// 截某套主题的 topButtonBar 段（从 `topButtonBar:` 到 `bottomButtonBar:`）。
+  /// 截某套主题的 topButtonBar 段。
   String topBar(String themeSig) {
-    final int themeIdx = src.indexOf(themeSig);
-    expect(themeIdx, greaterThanOrEqualTo(0), reason: '需有 $themeSig');
-    final int top = src.indexOf('topButtonBar: <Widget>[', themeIdx);
-    final int bottom = src.indexOf('bottomButtonBar:', top);
-    expect(top, greaterThanOrEqualTo(0), reason: '$themeSig 缺 topButtonBar');
-    expect(bottom, greaterThan(top), reason: '$themeSig 缺 bottomButtonBar');
-    return src.substring(top, bottom);
+    final List<String> bars = namedArgumentValues(
+      methodBody(src, themeSig),
+      'topButtonBar',
+    );
+    expect(bars, hasLength(1), reason: '$themeSig 应恰好有一个 topButtonBar');
+    return bars.single;
   }
 
   group('子A：音量与倍速使用固定锚点轻浮层（TODO-438）', () {
@@ -93,7 +85,7 @@ void main() {
         isFalse,
         reason: '不得继续使用单个全局音量 LayerLink',
       );
-      final String anchor = methodBody('Widget _controlPopoverAnchor({');
+      final String anchor = methodBody(src, 'Widget _controlPopoverAnchor({');
       expect(
         anchor.contains('MouseRegion('),
         isTrue,
@@ -104,7 +96,7 @@ void main() {
         isTrue,
         reason: '锚点 hover 应打开对应浮层',
       );
-      final String toggle = methodBody('void _toggleControlPopover(');
+      final String toggle = methodBody(src, 'void _toggleControlPopover(');
       expect(
         toggle.contains('_controlPopoverPinned'),
         isTrue,
@@ -124,7 +116,7 @@ void main() {
     });
 
     test('音量浮层保留静音按钮和横向滑条，滑条仍走现有音量同步通道', () {
-      final String body = methodBody('Widget _buildVolumePopover(');
+      final String body = methodBody(src, 'Widget _buildVolumePopover(');
       expect(
         body.contains('RotatedBox('),
         isFalse,
@@ -166,6 +158,7 @@ void main() {
 
     test('音量完整按钮只从底栏左右槽渲染一次，不进入 top bar / side rail', () {
       final String bottom = methodBody(
+        src,
         'List<VideoBarEntry> _bottomSlotButtons(',
       );
       // 旧断言钉的是「先画完 chip、再把 volume 追加到槽尾」那行代码本身——那正是
@@ -186,7 +179,7 @@ void main() {
         isTrue,
       );
 
-      final String top = methodBody('Widget _topBarSlotGroup(');
+      final String top = methodBody(src, 'Widget _topBarSlotGroup(');
       expect(
         top.contains('_buildVolumeButton'),
         isFalse,
@@ -198,7 +191,7 @@ void main() {
         reason: 'top bar 普通 chip 渲染路径应过滤 volume',
       );
 
-      final String rails = methodBody('Widget _buildVideoSideRailFor(');
+      final String rails = methodBody(src, 'Widget _buildVideoSideRailFor(');
       expect(
         rails.contains('_buildVolumeButton'),
         isFalse,
@@ -212,7 +205,7 @@ void main() {
     });
 
     test('倍速按钮打开紧凑浮层，复用 presets / _setSpeed / 1.0x 复位', () {
-      final String show = methodBody('void _showSpeedMenu({');
+      final String show = methodBody(src, 'void _showSpeedMenu({');
       expect(
         RegExp(
           r'_toggleControlPopover\(\s*_VideoControlPopoverKind\.speed',
@@ -233,7 +226,7 @@ void main() {
         reason: '无 source link 的倍速入口应退回可见 speed side panel',
       );
 
-      final String body = methodBody('Widget _buildSpeedPopover(');
+      final String body = methodBody(src, 'Widget _buildSpeedPopover(');
       expect(
         body.contains('_speedMenuPresets()'),
         isTrue,
@@ -244,9 +237,11 @@ void main() {
         isTrue,
         reason: '倍速浮层内容应由可渲染测试的 helper widget 承载',
       );
-      final int card = overlaySrc.indexOf('class VideoSpeedPopoverCard');
-      expect(card, greaterThanOrEqualTo(0), reason: '需有 VideoSpeedPopoverCard');
-      final String cardSrc = overlaySrc.substring(card);
+      final String cardSrc = balancedBlockFrom(
+        overlaySrc,
+        anchorIndex(overlaySrc, 'class VideoSpeedPopoverCard'),
+        what: 'VideoSpeedPopoverCard',
+      );
       expect(
         cardSrc.contains('Slider('),
         isTrue,
@@ -278,7 +273,7 @@ void main() {
         reason: '_activateVideoControlItem / _showSpeedMenu 必须传递触发源 link',
       );
 
-      final String top = methodBody('Widget _topBarSlotGroup(');
+      final String top = methodBody(src, 'Widget _topBarSlotGroup(');
       expect(
         top.contains('_controlPopoverLinkFor(slot, item)'),
         isTrue,
@@ -295,7 +290,7 @@ void main() {
         reason: 'top bar 点击 speed 时必须把自身 link 传给 _showSpeedMenu',
       );
 
-      final String rail = methodBody('Widget _buildVideoSideRailFor(');
+      final String rail = methodBody(src, 'Widget _buildVideoSideRailFor(');
       expect(
         rail.contains('_controlPopoverLinkFor(slot, item)'),
         isTrue,
@@ -312,7 +307,7 @@ void main() {
         reason: 'side rail 点击 speed 时必须把自身 link 传给 _showSpeedMenu',
       );
 
-      final String bottom = methodBody('Widget _buildVideoControlButton(');
+      final String bottom = methodBody(src, 'Widget _buildVideoControlButton(');
       expect(
         bottom.contains('_controlPopoverLinkFor(slot, VideoControlItem.speed)'),
         isTrue,
@@ -359,7 +354,7 @@ void main() {
     test('桌面顶栏不再写死 _showPlayerSettings 入口', () {
       expect(
         topBar(
-          'MaterialDesktopVideoControlsThemeData',
+          'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
         ).contains('onPressed: _showPlayerSettings'),
         isFalse,
         reason: '桌面顶栏不应再有写死的 tune→_showPlayerSettings（与 rightRail 重复）',
@@ -383,17 +378,15 @@ void main() {
         reason: '_showPlayerSettings 方法必须保留（rightRail settings 按钮引用）',
       );
       // _activateVideoControlButton 的 settings 分支调 _showPlayerSettings。
-      final int actStart = src.indexOf('void _activateVideoControlButton(');
-      expect(
-        actStart,
-        greaterThanOrEqualTo(0),
-        reason: '需有 _activateVideoControlButton',
+      final String actMethod = methodBody(
+        src,
+        'void _activateVideoControlButton(',
       );
-      final int actEnd = src.indexOf(
-        '}',
-        src.indexOf('switch (button)', actStart),
+      final String actBody = balancedBlockFrom(
+        actMethod,
+        anchorIndex(actMethod, 'switch (button)'),
+        what: '_activateVideoControlButton switch (button)',
       );
-      final String actBody = src.substring(actStart, actEnd);
       expect(
         actBody.contains('case VideoControlButton.settings:') &&
             RegExp(
@@ -405,23 +398,4 @@ void main() {
       );
     });
   });
-}
-
-String methodBody(String startSig) {
-  final String src = readVideoFushiSource();
-  final int start = src.indexOf(startSig);
-  expect(start, greaterThanOrEqualTo(0), reason: '需有 $startSig');
-  final List<int> ends = <int>[
-    src.indexOf('\n  Widget ', start + startSig.length),
-    src.indexOf('\n  void ', start + startSig.length),
-    src.indexOf('\n  Future', start + startSig.length),
-    src.indexOf('\n  List<', start + startSig.length),
-    src.indexOf('\n  Material', start + startSig.length),
-    src.indexOf('\n  String get ', start + startSig.length),
-    src.indexOf('\n  IconData get ', start + startSig.length),
-  ].where((int i) => i > start).toList();
-  final int end = ends.isEmpty
-      ? src.length
-      : ends.reduce((int a, int b) => a < b ? a : b);
-  return src.substring(start, end);
 }

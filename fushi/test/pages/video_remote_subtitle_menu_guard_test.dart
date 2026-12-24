@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫（#2）：远端视频的字幕源菜单不能再被 [_currentVideoPath]==null 卡死。
@@ -27,14 +29,10 @@ void main() {
     // `_showPlayerSettings(initialCategory: 'subtitle')`。不变式仍是：远端不能被
     // videoPath==null 早返回卡死——本测试断言方法体内 _isRemote 被考虑、无条件开设置面板
     // 「字幕」分类、且不再自行枚举。
-    final int menuIdx = src.indexOf('Future<void> _showSubtitleSourceMenu(');
-    expect(menuIdx, greaterThanOrEqualTo(0));
-    final int bodyEnd = src.indexOf(
-      'Future<void> _ensureSubtitleMenuSourcesLoaded(',
-      menuIdx,
+    final String body = methodBody(
+      src,
+      'Future<void> _showSubtitleSourceMenu(',
     );
-    expect(bodyEnd, greaterThan(menuIdx));
-    final String body = src.substring(menuIdx, bodyEnd);
     // 远端被考虑（与本地 videoPath==null 合并处理，不再各自早返回）。
     expect(
       body.contains('!_driver.hasDeviceVideoFile'),
@@ -99,26 +97,16 @@ void main() {
 
   test('远端字幕应用路径仅内存（不写本地 VideoBookRepository 持久化）', () {
     // 截取 _applyRemoteSubtitle 函数体，断言其内不调用 repo 持久化方法。
-    final int start = src.indexOf('Future<bool> _applyRemoteSubtitle(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('Future<void> _clearRemoteSubtitle(', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = methodBody(src, 'Future<bool> _applyRemoteSubtitle(');
     expect(body.contains('widget.repo.saveSubtitleSelection'), isFalse);
     expect(body.contains('widget.repo.updateSubtitleSource'), isFalse);
   });
 
   test('sidecar 和外挂字幕加载按扩展名路由到 async parser', () {
-    final int detectStart = src.indexOf(
+    final String detectBody = methodBody(
+      src,
       'Future<({String path, List<AudioCue> cues})?> _detectSidecar(',
     );
-    expect(detectStart, greaterThanOrEqualTo(0));
-    final int detectEnd = src.indexOf(
-      'Future<List<AudioCue>> _loadExternalSubtitleCues(',
-      detectStart,
-    );
-    expect(detectEnd, greaterThan(detectStart));
-    final String detectBody = src.substring(detectStart, detectEnd);
     expect(detectBody.contains('subtitleFormatForPath(sidecarPath)'), isTrue);
     expect(detectBody.contains('await parseSubtitleContentAsync('), isTrue);
     expect(
@@ -128,13 +116,10 @@ void main() {
     );
     expect(detectBody.contains("endsWith('.ass')"), isFalse);
 
-    final int loadStart = src.indexOf(
+    final String loadBody = methodBody(
+      src,
       'Future<List<AudioCue>> _loadExternalSubtitleCues(',
     );
-    expect(loadStart, greaterThanOrEqualTo(0));
-    final int loadEnd = src.indexOf('Future<void> _applyLoad({', loadStart);
-    expect(loadEnd, greaterThan(loadStart));
-    final String loadBody = src.substring(loadStart, loadEnd);
     expect(loadBody.contains('subtitleFormatForPath(path)'), isTrue);
     expect(loadBody.contains('await parseSubtitleContentAsync('), isTrue);
     expect(

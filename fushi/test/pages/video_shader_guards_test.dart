@@ -6,6 +6,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// video_shader 组合并守卫（守卫审计合并产物）：
@@ -44,29 +45,12 @@ String _read(String relative) {
   return f.readAsStringSync();
 }
 
-/// 截取 [_showAnime4kFirstUsePromptIfNeeded] 方法体到下一个方法声明之间的源码切片，
+/// 截取 [_showAnime4kFirstUsePromptIfNeeded] 方法体（花括号配对），
 /// 确保断言落在该方法范围内而非文件别处。
-String _promptMethodBody(String src) {
-  const String marker =
-      'Future<void> _showAnime4kFirstUsePromptIfNeeded() async {';
-  final int start = src.indexOf(marker);
-  expect(
-    start,
-    greaterThan(0),
-    reason: '应存在 _showAnime4kFirstUsePromptIfNeeded 方法',
-  );
-  // 下一个方法是 _downloadAndEnableDefaultShaderTier；切到它为止。
-  final int end = src.indexOf(
-    '_downloadAndEnableDefaultShaderTier',
-    start + marker.length,
-  );
-  expect(
-    end,
-    greaterThan(start),
-    reason: '应能定位方法体边界（下一方法 _downloadAndEnableDefaultShaderTier）',
-  );
-  return src.substring(start, end);
-}
+String _promptMethodBody(String src) => methodBody(
+  src,
+  'Future<void> _showAnime4kFirstUsePromptIfNeeded() async {',
+);
 
 void main() {
   group('着色器对比原画（TODO-127 / BUG-261 / C 快捷键）', () {
@@ -79,30 +63,15 @@ void main() {
     ).readAsStringSync();
 
     /// 截出两套 controls 主题方法体（桌面 + 移动），用于断言「控制条里没有对比按钮」。
-    String controlsThemes() {
-      // TODO-590 batch11：两套 controls 主题已搬到 controls_theme.part.dart（合并语料末段，
-      // _desktopControlsTheme 紧接 _mobileControlsTheme）。起点用桌面主题**完整签名**（避免命中
-      // 主壳里 `MaterialDesktopVideoControlsThemeData` 的注释 / 类型引用），终点用 part 顶格
-      // extension 闭合 `\n}`——它紧随末方法 _mobileControlsTheme，恰夹住两套 controls 主题。
-      final int start = pageSrc.indexOf(
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-      );
-      final int end = pageSrc.indexOf('\n}', start);
-      expect(start, greaterThanOrEqualTo(0), reason: '需有桌面 controls 主题');
-      expect(
-        end,
-        greaterThan(start),
-        reason: '需有 part 顶格 extension 闭合作为 controls 段终点',
-      );
-      return pageSrc.substring(start, end);
-    }
+    String controlsThemes() =>
+        '${methodBody(pageSrc, 'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(')}\n'
+        '${methodBody(pageSrc, 'MaterialVideoControlsThemeData _mobileControlsTheme(')}';
 
     test('有 _toggleShaderCompare 走 controller.toggleShaderBypass + OSD', () {
-      final int start = pageSrc.indexOf(
+      final String body = methodBody(
+        pageSrc,
         'Future<void> _toggleShaderCompare() async {',
       );
-      expect(start, greaterThanOrEqualTo(0), reason: '需有 _toggleShaderCompare');
-      final String body = pageSrc.substring(start, start + 600);
       expect(
         body.contains('toggleShaderBypass()'),
         isTrue,
@@ -152,19 +121,16 @@ void main() {
         isTrue,
         reason: 'page delegates to the shared registry-backed builder',
       );
-      final int actionIdx = pageSrc.indexOf('toggleShaderCompare:');
+      final List<String> callbacks = namedArgumentValues(
+        pageSrc,
+        'toggleShaderCompare',
+      );
       expect(
-        actionIdx,
-        greaterThanOrEqualTo(0),
+        callbacks,
+        hasLength(1),
         reason: 'page must provide toggleShaderCompare action',
       );
-      final int nextActionIdx = pageSrc.indexOf('volumeUp:', actionIdx);
-      expect(
-        nextActionIdx,
-        greaterThan(actionIdx),
-        reason: 'toggleShaderCompare callback must end before volumeUp',
-      );
-      final String callback = pageSrc.substring(actionIdx, nextActionIdx);
+      final String callback = callbacks.single;
       final int gate = callback.indexOf('_runWhenImmersiveAllowsShortcuts');
       final int toggle = callback.indexOf('_toggleShaderCompare()');
       expect(
@@ -237,11 +203,13 @@ void main() {
 
     test('纯抑制：不在移动端早退路径置 videoAnime4kPromptShown 标记', () {
       final String body = _promptMethodBody(videoSrc);
-      final int iosAt = body.indexOf(
-        'defaultTargetPlatform == TargetPlatform.iOS',
+      expect(
+        body.contains('defaultTargetPlatform == TargetPlatform.iOS') &&
+            body.contains('return;'),
+        isTrue,
+        reason: '移动端早退路径需存在',
       );
-      final int returnAt = body.indexOf('return;', iosAt);
-      final String gateSlice = body.substring(0, returnAt);
+      final String gateSlice = body.split('return;').first;
       expect(
         gateSlice.contains('setVideoAnime4kPromptShown'),
         isFalse,
