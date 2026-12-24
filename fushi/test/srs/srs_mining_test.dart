@@ -323,7 +323,8 @@ void main() {
     final Map<String, String> fields = MiningRequestOverrides.attach(
       const <String, String>{'expression': '雪', 'reading': 'ゆき'},
       const MiningRequestOverrides(
-        fieldTemplates: <String, String>{'MiscInfo': '{subtitle-timings}'},
+        // 默认落 Fushi 卡片：它的出处字段叫 Source（Lapis 才叫 MiscInfo）。
+        fieldTemplates: <String, String>{'Source': '{subtitle-timings}'},
       ),
     );
     final MineOutcome out = await repoFor(_FakeAnki()).mineEntry(
@@ -334,7 +335,7 @@ void main() {
       ),
     );
     expect(out.result, MineResult.success);
-    expect((await noteOf('雪', 'ゆき')).field(fid('MiscInfo')), timings);
+    expect((await noteOf('雪', 'ゆき')).field(fid('Source')), timings);
   });
 
   test('判重：同词同读重复；同形异读不算重复；allowDuplicate 跳过判重', () async {

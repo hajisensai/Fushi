@@ -497,6 +497,12 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "music.playlist.sort": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
   "music.plugin.enable": {
     "empty": "superseded",
     "snapshot": "superseded",

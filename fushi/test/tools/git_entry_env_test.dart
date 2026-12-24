@@ -7058,6 +7058,13 @@ const Map<String, Map<String, String>> _reviewedGitDirLines =
                 "/config）';":
             '报错说明文字',
       },
+      // 临时目录里一个裸仓库（冒充云端信箱）的服务端钩子：把一次推送卡住，好在中途
+      // 换代。只在 systemTemp 下，碰不到本仓的 .git。
+      'fushi/test/tools/sched_cloud_test.dart': <String, String>{
+        r"final String hook = '${mailbox()}/hooks"
+                r"/pre-receive';":
+            '临时裸仓库的夹具钩子',
+      },
     };
 
 /// 直接碰 git 钩子目录或 git 配置文件的地方（绕过 `git config` 与 install.sh）：
