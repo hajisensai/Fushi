@@ -241,7 +241,7 @@ Future<void> deletePersistedVideoDownloadJob({
         .getVideoDownloadJobSubtitles(job.jobId);
     final Set<String> managedPaths = <String>{
       for (final VideoDownloadJobFileRow file in files)
-        if (!selective || file.selected)
+        if ((!selective || file.selected) && isVideoFilePlacedByJob(job, file))
           if (rootRegistry
                   .tryResolveNullable(file.finalAbsolutePath)
                   ?.trim()
@@ -302,8 +302,13 @@ Future<void> deletePersistedVideoDownloadJob({
         managedPaths.add(resolved);
       }
     }
+    final Set<String> othersPaths = await videoPathKeysPlacedByOtherJobs(
+      database,
+      job.jobId,
+    );
     final Set<String> removedPaths = <String>{};
     for (final String path in managedPaths) {
+      if (othersPaths.contains(platformPathKey(path))) continue;
       try {
         final FileSystemEntityType type = await FileSystemEntity.type(
           path,
@@ -420,11 +425,44 @@ Future<void> pruneEmptyVideoDownloadDirectories({
   }
 }
 
+/// [file] 的 `finalAbsolutePath` 是不是 [job] 自己落位的文件（BUG-6441）。
+///
+/// 没有整理目标的行（按域入库 / 旧计划）是原地核对过的本任务文件。有整理目标的，旧版本
+/// 在挪动之前就写了落位路径，撞名失败的任务行上记的是别人的文件，所以还要落位凭据：
+/// 行已整理 / 已入库，或任务在下载途中已挪进来源（那时行状态仍是下载中）。
+bool isVideoFilePlacedByJob(VideoDownloadJobRow job, VideoDownloadJobFileRow file) =>
+    file.finalAbsolutePath != null &&
+    (file.targetRelativePath == null ||
+        file.status == VideoDownloadJobFileStatus.organized ||
+        file.status == VideoDownloadJobFileStatus.imported ||
+        (job.importedEarlyAt != null &&
+            file.status != VideoDownloadJobFileStatus.skipped));
+
+/// [jobId] 之外的任务已落位的文件（[platformPathKey]）。同一位置可以先后归两条任务：
+/// 整季包里删掉一集后单独重下，新文件落回原位，旧任务的行仍记着它。
+Future<Set<String>> videoPathKeysPlacedByOtherJobs(
+  FushiDatabase database,
+  String jobId,
+) async {
+  final Map<String, List<VideoDownloadJobFileRow>> others =
+      await database.getAllVideoDownloadJobFilesByJob()
+        ..remove(jobId);
+  return <String>{
+    for (final VideoDownloadJobRow job
+        in await database.getVideoDownloadJobsByIds(others.keys))
+      for (final VideoDownloadJobFileRow file in others[job.jobId]!)
+        if (isVideoFilePlacedByJob(job, file))
+          platformPathKey(
+            rootRegistry.localPathOrEmpty(file.finalAbsolutePath!).trim(),
+          ),
+  };
+}
+
 /// 任务与库行之间没有 id 级外键，唯一纽带是
 /// `VideoDownloadJobFiles.finalAbsolutePath`。归一走 [platformPathKey]（绝对化 +
 /// Windows 折大小写），**不用** `normalizeVideoPath`——后者不折大小写，Windows 上
 /// `D:\x\a.mkv` 与 `d:\x\a.mkv` 会漏命中。
-List<VideoDownloadJobFileRow> _jobFilesMatching(
+List<VideoDownloadJobFileRow> videoDownloadJobFilesMatching(
   List<VideoDownloadJobFileRow> files,
   Set<String> pathKeys,
 ) => <VideoDownloadJobFileRow>[
@@ -450,7 +488,7 @@ _jobsWithFilesMatching(FushiDatabase database, Set<String> keys) async {
       <String, List<VideoDownloadJobFileRow>>{};
   for (final MapEntry<String, List<VideoDownloadJobFileRow>> entry
       in (await database.getAllVideoDownloadJobFilesByJob()).entries) {
-    final List<VideoDownloadJobFileRow> hit = _jobFilesMatching(
+    final List<VideoDownloadJobFileRow> hit = videoDownloadJobFilesMatching(
       entry.value,
       keys,
     );

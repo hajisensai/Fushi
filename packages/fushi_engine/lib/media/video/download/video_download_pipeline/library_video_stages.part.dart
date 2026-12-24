@@ -195,7 +195,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
   }
 
   /// 把后端报告的文件落到受管来源里的最终位置（计划 → 落库意图 → 后端改名 +
-  /// moveStorage → 记新保存位置 → 外挂件补搬），返回落位后的文件行。
+  /// moveStorage → 记新保存位置与落位路径 → 外挂件补搬），返回落位后的文件行。
   ///
   /// [downloadFinished] = 整理阶段（种子已下完）；false = 边下边播在下载途中调用。
   /// 已经落过位的不重算计划、直接认领：
@@ -224,7 +224,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     List<VideoDownloadJobFileRow> rows = await _pipeline.database
         .getVideoDownloadJobFiles(job.jobId);
     final bool placed = downloadFinished
-        ? await _organizedFilesExist(rows)
+        ? await _organizedFilesExist(job, rows, source, binding, hash)
         : _placedInBackend(rows, await binding.backend.listFiles(hash));
     _pipeline._ensureLeaseHeld();
     if (placed) {
@@ -256,6 +256,12 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         }
         await _pipeline._recordObservedSavePath(job, remoteSourceRoot);
       }
+      // 上一轮挪完、没来得及记落位路径的，这里补记。
+      await _recordPlacedFiles(<VideoDownloadJobFileRow>[
+        for (final VideoDownloadJobFileRow row in rows)
+          if (row.targetRelativePath != null && row.finalAbsolutePath == null)
+            row,
+      ], source.rootPath);
       // 崩溃落在「视频已改名、外挂件还没改」之间时，重算的计划已配不上外挂件
       // （两者不在同一目录了），按整理前的位置补搬。
       await _relocateCompanionsDuringOrganize(job, binding.backend, hash);
@@ -361,9 +367,6 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
           VideoDownloadJobFilesCompanion(
             currentRelativePath: Value<String>(file.targetRelativePath),
             targetRelativePath: Value<String?>(file.targetRelativePath),
-            finalAbsolutePath: Value<StoredPath?>(
-              rootRegistry.toStoredNullable(file.finalLocalPath),
-            ),
             season: Value<int?>(file.seasonNumber),
             episode: Value<int?>(file.episodeNumber),
             updatedAt: Value<int>(_pipeline._now().millisecondsSinceEpoch),
@@ -383,9 +386,47 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     // `currentRelativePath`（已是来源根下的新相对路径）拼回旧下载目录，任务删除 /
     // 打开位置都会指向一个不存在的地方（BUG-3540）。
     await _pipeline._recordObservedSavePath(job, planned.remoteSourceRoot);
+    final Set<int> placedIndexes = <int>{
+      for (final VideoOrganizationFilePlan file in result.files)
+        file.backendFileIndex,
+    };
+    await _recordPlacedFiles(<VideoDownloadJobFileRow>[
+      for (final VideoDownloadJobFileRow row
+          in await _pipeline.database.getVideoDownloadJobFiles(job.jobId))
+        if (placedIndexes.contains(row.backendFileIndex)) row,
+    ], source.rootPath);
     await _relocateCompanionsDuringOrganize(job, binding.backend, hash);
     return _pipeline.database.getVideoDownloadJobFiles(job.jobId);
   }
+
+  /// 种子已挪进来源根 [sourceRoot]：给 [rows] 记下落位路径。`finalAbsolutePath` 只在
+  /// 这里写——删除任务按它删文件，挪动成功之前那个位置上可能是别人的文件（BUG-6441）。
+  Future<void> _recordPlacedFiles(
+    List<VideoDownloadJobFileRow> rows,
+    String sourceRoot,
+  ) async {
+    if (rows.isEmpty) return;
+    _pipeline._ensureLeaseHeld();
+    final int now = _pipeline._now().millisecondsSinceEpoch;
+    await _pipeline.database.writeVideoDownloadJobFiles(
+      updates: <int, VideoDownloadJobFilesCompanion>{
+        for (final VideoDownloadJobFileRow row in rows)
+          if (row.targetRelativePath case final String target)
+            row.id: VideoDownloadJobFilesCompanion(
+              currentRelativePath: Value<String>(target),
+              finalAbsolutePath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(
+                  _targetLocalPath(sourceRoot, target),
+                ),
+              ),
+              updatedAt: Value<int>(now),
+            ),
+      },
+    );
+  }
+
+  static String _targetLocalPath(String sourceRoot, String target) =>
+      p.normalize(p.joinAll(<String>[sourceRoot, ...target.split('/')]));
 
   /// 下载途中种子已挪进受管来源：写提前入库标记（`imported_early_at`，只在还没记过时
   /// 写，见 [FushiDatabase.markVideoDownloadJobImportedEarly]）。
@@ -411,9 +452,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     for (final VideoDownloadJobFileRow row in rows) {
       final String? target = row.targetRelativePath;
       final int? index = row.backendFileIndex;
-      if (target == null || row.finalAbsolutePath == null || index == null) {
-        continue;
-      }
+      if (target == null || index == null) continue;
       any = true;
       if (nameByIndex[index] != target.replaceAll(r'\', '/')) return false;
     }
@@ -851,23 +890,27 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     );
     _pipeline._ensureLeaseHeld();
     // 同一个后端下标有几行时认第一行，与 [_jobFileByIndex] 同一口径。
-    final Map<int, int> rowIds = <int, int>{};
+    final Map<int, VideoDownloadJobFileRow> rowsByIndex =
+        <int, VideoDownloadJobFileRow>{};
     for (final VideoDownloadJobFileRow row
         in await _pipeline.database.getVideoDownloadJobFiles(job.jobId)) {
       if (row.backendFileIndex case final int index) {
-        rowIds.putIfAbsent(index, () => row.id);
+        rowsByIndex.putIfAbsent(index, () => row);
       }
     }
     _pipeline._ensureLeaseHeld();
     await _pipeline.database.writeVideoDownloadJobFiles(
       updates: <int, VideoDownloadJobFilesCompanion>{
         for (final VideoOrganizationFilePlan file in plan.files)
-          if (rowIds[file.backendFileIndex] case final int rowId)
-            rowId: VideoDownloadJobFilesCompanion(
+          if (rowsByIndex[file.backendFileIndex]
+              case final VideoDownloadJobFileRow row)
+            row.id: VideoDownloadJobFilesCompanion(
               targetRelativePath: Value<String?>(file.targetRelativePath),
-              finalAbsolutePath: Value<StoredPath?>(
-                rootRegistry.toStoredNullable(file.finalLocalPath),
-              ),
+              // 意图还不是落位（见 [_recordPlacedFiles]）；旧版本在这里就写了落位
+              // 路径，没有落位凭据的重排时清掉。
+              finalAbsolutePath: isVideoFilePlacedByJob(job, row)
+                  ? const Value<StoredPath?>.absent()
+                  : const Value<StoredPath?>(null),
               // 同包并列作品也是 `video`，靠「无集号」区分（见
               // [ReleasePayload.isSiblingWork]）；原盘里的文件（BUG-4245）是 `other`，入库
               // 按整盘走（[videoDownloadJobDiscs] 从路径认回盘）；外挂件不当视频入库。
@@ -900,24 +943,53 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     );
   }
 
-  Future<bool> _organizedFilesExist(List<VideoDownloadJobFileRow> rows) async {
+  /// 计划里的文件是否都已由本任务落位且大小齐全。只看「目标位置有同样大小的文件」不够：
+  /// 那可能是库里原有的一份，所以没有落位凭据的行还要后端证明种子就在来源根下。
+  Future<bool> _organizedFilesExist(
+    VideoDownloadJobRow job,
+    List<VideoDownloadJobFileRow> rows,
+    MediaSourceRow source,
+    VideoDownloadBackendBinding binding,
+    String hash,
+  ) async {
     final List<VideoDownloadJobFileRow> planned = rows
-        .where(
-          (VideoDownloadJobFileRow row) =>
-              row.finalAbsolutePath != null && row.targetRelativePath != null,
-        )
+        .where((VideoDownloadJobFileRow row) => row.targetRelativePath != null)
         .toList();
     if (planned.isEmpty) return false;
     for (final VideoDownloadJobFileRow row in planned) {
       final File file = File(
-        rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+        rootRegistry.tryResolveNullable(row.finalAbsolutePath) ??
+            _targetLocalPath(source.rootPath, row.targetRelativePath!),
       );
       if (!await file.exists()) return false;
       if (row.sizeBytes != null && await file.length() != row.sizeBytes) {
         return false;
       }
     }
-    return true;
+    if (planned.every(
+      (VideoDownloadJobFileRow row) => isVideoFilePlacedByJob(job, row),
+    )) {
+      return true;
+    }
+    if (!_placedInBackend(planned, await binding.backend.listFiles(hash))) {
+      return false;
+    }
+    final TorrentSnapshot? torrent = await findTorrentByHash(
+      binding.backend,
+      hash,
+    );
+    final String? localSavePath = torrent == null
+        ? null
+        : videoDownloadRemoteToLocal(
+            _pipeline._effectivePathMappings(
+              binding,
+              observedSavePath: torrent.savePath,
+              sourceRoot: source.rootPath,
+            ),
+            torrent.savePath,
+          );
+    return localSavePath != null &&
+        platformPathKey(localSavePath) == platformPathKey(source.rootPath);
   }
 
   Future<void> _markFilesOrganized(List<VideoDownloadJobFileRow> rows) async {
