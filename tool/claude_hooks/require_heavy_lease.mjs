@@ -40,6 +40,8 @@ export function findBareHeavyCommand(command) {
     // and on fushi/ that is 20-40 GB of commit each. Four of them left behind
     // by ended sessions took the machine to 191/192 GB commit (2026-11-29).
     if (exe === 'dart' && HEAVY_DART_VERBS.has(verb)) return raw.trim();
+    // The two-step form of the same run; heavy.dart uses it by itself.
+    if (exe === 'dart' && /(^|[\\/])tool[\\/]analyze\.dart$/.test(verb)) return raw.trim();
   }
   return null;
 }

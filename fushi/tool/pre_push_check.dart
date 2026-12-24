@@ -98,6 +98,7 @@ import 'dart:io';
 import 'ci_config_candidates.dart' show selectCiConfigGuards;
 import 'sched/sched_client.dart';
 import 'sched/sched_entry.dart';
+import 'test_flow/analyze_two_step.dart' show kTwoStepAnalyzeScript;
 import 'test_flow/app_test_selector.dart';
 import 'test_flow/ci_workflows.dart';
 import 'test_flow/flutter_sdk_executables.dart';
@@ -797,8 +798,15 @@ Future<void> main(List<String> args) async {
               StepProcesses steps,
             ) async {
               final int code = await _stream(
-                flutter,
-                <String>['analyze', '--no-pub', ...analyze],
+                dart,
+                <String>[
+                  '$root/$kTwoStepAnalyzeScript',
+                  '--',
+                  flutter,
+                  'analyze',
+                  '--no-pub',
+                  ...analyze,
+                ],
                 cwd,
                 steps: steps,
               );
@@ -941,6 +949,9 @@ Future<void> main(List<String> args) async {
           final int code = await _stream(
             dart,
             <String>[
+              '$root/$kTwoStepAnalyzeScript',
+              '--',
+              dart,
               'analyze',
               for (final String p in analyzePackages) 'packages/$p',
             ],

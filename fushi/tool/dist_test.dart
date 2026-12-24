@@ -19,6 +19,7 @@ import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
+import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/heavy_i18n.dart' show heavyCommandAnalyzesApp, heavyI18nDart;
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_offload.dart'
@@ -295,9 +296,25 @@ Future<void> main(List<String> args) async {
                     return genCode;
                   }
                 }
+                // The plugin after the analyzer, as heavy.dart and
+                // worker_analyze.sh run it (test_flow/analyze_two_step.dart).
+                final List<String> here =
+                    (build != null
+                        ? null
+                        : twoStepAnalyzeCommand(
+                            argv,
+                            checkout: repoRoot,
+                            dart: heavyI18nDart(
+                              argv,
+                              checkout: repoRoot,
+                              fallback: Platform.resolvedExecutable,
+                              isWindows: Platform.isWindows,
+                            ),
+                          )) ??
+                    argv;
                 final Process p = await steps.start(
-                  argv.first,
-                  argv.skip(1).toList(),
+                  here.first,
+                  here.skip(1).toList(),
                   workingDirectory: cwd,
                   environment: grant.childEnvironment,
                   shellOnWindows: true,

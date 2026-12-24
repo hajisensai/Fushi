@@ -1255,6 +1255,27 @@ wait "\$pid"
         'flutter packages/fushi_engine analyze --no-pub --fatal-infos',
       );
       expect(fOut.last, '1 issue found. (ran in 0.1s)');
+
+      // A checkout that has tool/analyze.dart analyzes in two steps, the
+      // fushi_lints plugin after the analyzer.
+      File('$co/fushi/tool/analyze.dart').createSync(recursive: true);
+      for (final (String asked, String typed) in const <(String, String)>[
+        ('flutter packages/fushi_engine', 'flutter analyze --no-pub'),
+        ('dart packages/fushi_engine', 'dart analyze'),
+      ]) {
+        final ProcessResult two = await fake(<String>[asked], 1);
+        expect(two.exitCode, 1, reason: '${two.stderr}');
+        expect(
+          two.stdout,
+          matches(
+            RegExp(
+              r'^dart packages/fushi_engine \S*fushi/tool/analyze\.dart -- '
+              '\\S*$typed --fatal-infos\$',
+              multiLine: true,
+            ),
+          ),
+        );
+      }
     });
   });
 }
