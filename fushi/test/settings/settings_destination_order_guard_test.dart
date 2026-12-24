@@ -1,20 +1,13 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 分类声明顺序与分组导航一致；平台隐藏后首个可见项仍是默认选择。
 void main() {
   test('_buildDestinations keeps the grouped top-level destination order', () {
-    final String src = File(
+    final String body = DartSource.library(
       'lib/src/settings/settings_schema.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int fnStart = src.indexOf(
-      'List<SettingsDestination> _buildDestinations',
-    );
-    expect(fnStart, isNonNegative, reason: '_buildDestinations must exist');
-    final int fnEnd = src.indexOf('\n}', fnStart);
-    expect(fnEnd, greaterThan(fnStart));
-    final String body = src.substring(fnStart, fnEnd);
+    ).bodyCode('_buildDestinations');
 
     // 完整的一级分类顺序：与 settings_navigation_groups 的分组次序一致
     // （通用 → 内容 → 学习 → AI 与模型 → 连接 → 数据 → 系统）。
