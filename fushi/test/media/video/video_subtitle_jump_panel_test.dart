@@ -1195,7 +1195,8 @@ void main() {
           reason: 'BUG-916：tap 命中不得再回落 caret 偏移映射',
         );
         expect(body, contains('MediaQuery.textScalerOf(context)'));
-        expect(body, contains('Directionality.of(context)'));
+        // BUG-6391：段落方向按内容本身决定（不继承界面方向），使 RTL 字幕在 LTR 界面下右对齐。
+        expect(body, contains('contentTextDirection(widget.text)'));
         expect(body, contains('constraints.maxWidth'));
       },
     );

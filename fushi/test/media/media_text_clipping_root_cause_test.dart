@@ -24,6 +24,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/shaped_lookup_text_test_helpers.dart';
+
 class _TestClock implements FushiPlaybackClock {
   int ms = 0;
 
@@ -51,45 +53,8 @@ AudioCue _makeCue(
   ..audioFileIndex = 0
   ..markup = markup;
 
-List<String> _overlayVisualLines(WidgetTester tester) {
-  final Iterable<Element> elements = find
-      .descendant(
-        of: find.byType(VideoSubtitleOverlay),
-        matching: find.byType(Text),
-      )
-      .evaluate();
-  final List<({double dy, double dx, String ch})> glyphs =
-      <({double dy, double dx, String ch})>[];
-  for (final Element e in elements) {
-    final Text t = e.widget as Text;
-    final String? s = t.data;
-    if (s == null || s.isEmpty) continue;
-    final RenderObject? ro = e.renderObject;
-    if (ro is! RenderBox || !ro.hasSize) continue;
-    final Offset p = ro.localToGlobal(Offset.zero);
-    glyphs.add((dy: p.dy, dx: p.dx, ch: s));
-  }
-  glyphs.sort((
-    ({double dy, double dx, String ch}) a,
-    ({double dy, double dx, String ch}) b,
-  ) {
-    final int byY = a.dy.compareTo(b.dy);
-    return byY != 0 ? byY : a.dx.compareTo(b.dx);
-  });
-  final List<String> lines = <String>[];
-  double? lineY;
-  StringBuffer buf = StringBuffer();
-  for (final ({double dy, double dx, String ch}) g in glyphs) {
-    if (lineY == null || (g.dy - lineY).abs() > 1.0) {
-      if (buf.isNotEmpty) lines.add(buf.toString());
-      buf = StringBuffer();
-      lineY = g.dy;
-    }
-    buf.write(g.ch);
-  }
-  if (buf.isNotEmpty) lines.add(buf.toString());
-  return lines;
-}
+List<String> _overlayVisualLines(WidgetTester tester) =>
+    shapedVisualLines(tester, within: find.byType(VideoSubtitleOverlay));
 
 ThemeData _testTheme() => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -228,7 +193,11 @@ void main() {
       final Rect containerRect = tester.getRect(
         find.byType(VideoSubtitleOverlay),
       );
-      final Rect glyphRect = tester.getRect(find.text('短').first);
+      final Rect glyphRect = shapedGraphemeRect(
+        tester,
+        '短',
+        within: find.byType(VideoSubtitleOverlay),
+      );
       expect(glyphRect.height, greaterThan(0));
       expect(glyphRect.top, greaterThanOrEqualTo(containerRect.top - 1));
       expect(glyphRect.bottom, lessThanOrEqualTo(containerRect.bottom + 1));

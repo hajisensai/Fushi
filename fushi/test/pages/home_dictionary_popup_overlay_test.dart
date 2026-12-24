@@ -7,6 +7,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 
+import '../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// TODO-617 M0 guard: HomeDictionaryPage popup stack lifted to the root Overlay
 /// (full window), no longer clamped by the result sub-area. Guards screen=window,
 /// popup layer Clip.none, and unified screen-space coordinates.
@@ -204,11 +206,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('X'));
+      final Rect charScreen = shapedGraphemeRect(
+        tester,
+        'X',
+        within: find.byType(SourceLookupTextPanel),
+      );
+      await tester.tapAt(charScreen.center);
       await tester.pump();
 
       expect(reported, isNotNull);
-      final Rect charScreen = tester.getRect(find.text('X'));
       expect(
         reported!.left,
         closeTo(charScreen.left, 1.0),

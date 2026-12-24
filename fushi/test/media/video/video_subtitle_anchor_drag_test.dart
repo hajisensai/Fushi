@@ -5,6 +5,8 @@ import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// TODO-2838：视频字幕垂直位置增强——主字幕顶部锚定 + 位置上限 400 + 拖拽可视化调整。
 ///
 /// 分五层验证：
@@ -378,7 +380,7 @@ void main() {
       );
 
       await _pump(tester, overlay(dragMode: true));
-      await tester.tapAt(tester.getCenter(find.text('ス').first));
+      await tester.tapAt(shapedGraphemeCenter(tester, 'ス'));
       await tester.pump();
       expect(taps, 0, reason: '拖拽模式内指针面让给拖拽，点字不查词');
 
@@ -387,7 +389,7 @@ void main() {
         MaterialApp(home: Scaffold(body: overlay(dragMode: false))),
       );
       await tester.pump();
-      await tester.tapAt(tester.getCenter(find.text('ス').first));
+      await tester.tapAt(shapedGraphemeCenter(tester, 'ス'));
       await tester.pump();
       expect(taps, 1, reason: '退出拖拽模式后查词手势恢复');
     });
@@ -420,7 +422,7 @@ void main() {
       );
 
       // 从字幕中心一路拖到屏幕外上方：盒顶 < 0 → clamp 0 → 顶锚贴顶。
-      final Offset start = tester.getCenter(find.text('ス').first);
+      final Offset start = shapedGraphemeCenter(tester, 'ス');
       final TestGesture g = await tester.startGesture(start);
       await g.moveBy(const Offset(0, -1000));
       await tester.pump();
@@ -435,7 +437,7 @@ void main() {
       final Rect overlayRect = tester.getRect(
         find.byType(VideoSubtitleOverlay),
       );
-      final Rect charRect = tester.getRect(find.text('テ').first);
+      final Rect charRect = shapedGraphemeRect(tester, 'テ');
       expect(
         charRect.top - overlayRect.top,
         closeTo(6, 0.5),

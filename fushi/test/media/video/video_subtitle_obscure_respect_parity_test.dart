@@ -9,6 +9,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// BUG-2971（未复现）：用户报「外挂 .ass + 关掉『尊重字幕自带样式』时字幕遮蔽=模糊
 /// 不生效、字幕清晰；打开开关后模糊生效」。
 ///
@@ -229,7 +231,7 @@ void main() {
           reason: '指针在画面角落：不应显形',
         );
 
-        await mouse.moveTo(tester.getCenter(find.text('そ').first));
+        await mouse.moveTo(shapedGraphemeCenter(tester, 'そ'));
         await tester.pump();
         expect(
           _glyphs().where(_underObscureBlur),

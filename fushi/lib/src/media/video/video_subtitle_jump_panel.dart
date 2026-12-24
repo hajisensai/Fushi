@@ -34,6 +34,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:fushi/src/media/video/video_clip_subtitle_image.dart'
     show buildClipSubtitleStyledSpan;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1321,12 +1322,12 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     InlineSpan? effectSpan,
   }) {
     final TextPainter painter = TextPainter(
-      // 与 [SubtitleTranscriptText] 渲染特效行同构：特效 span 挂在行样式之下。
+      // 与 [SubtitleTranscriptText] 渲染特效行同构：特效 span 挂在行样式之下，方向取自内容。
       text: effectSpan == null
           ? TextSpan(text: text, style: style)
           : TextSpan(style: style, children: <InlineSpan>[effectSpan]),
       textAlign: TextAlign.start,
-      textDirection: _textDirection,
+      textDirection: contentTextDirection(text),
       textScaler: _textScaler,
       textHeightBehavior: heightBehavior,
       maxLines: null,

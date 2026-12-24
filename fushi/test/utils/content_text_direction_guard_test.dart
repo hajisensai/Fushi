@@ -7,33 +7,57 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
-/// BUG-6191 守卫：「按内容决定文字方向」只有一份实现，逐字 / 逐词可查词组件都接它。
-///
-/// 起因：视频字幕、剪贴板查词条、texthooker 行都是把字一个个放进 `Wrap` / `Row`，
-/// 排布方向继承界面方向，阿拉伯语界面下英文 / 日文被整行倒排（GitHub #5187）。
-/// 同一时期仓库里还并存四套互不一致的「内容是不是 RTL」判定（含任意 RTL 字符 /
-/// 首个强方向字符 / 首个字母 / intl `Bidi`），同一句话在歌词与字幕里可能判出不同
-/// 方向。两类都收进 `lib/src/utils/content_text_direction.dart`。
+/// BUG-6191 / BUG-6391 守卫：
+/// 1. 「按内容决定文字方向」只有一份实现（`lib/src/utils/content_text_direction.dart`）。
+/// 2. 全部可查词 / 字幕文本渲染表面都经 `contentTextDirection` 定方向，且以整段塑形
+///    `Text.rich` / `RichText` 渲染（不再把字素簇逐个拆成独立 `Text(char)` 塞进 `Wrap`
+///    破坏波斯语 / 阿拉伯语连写塑形与 UAX#9 双向排布）。
 void main() {
   const String helperPath = 'lib/src/utils/content_text_direction.dart';
 
-  /// 逐字 / 逐词拼出可查词文本的组件。新写一个这类组件就登记到这里，并在
-  /// `content_text_direction` 的行为测试旁补一条 RTL 界面下的字序断言
-  /// （三处现有的在 `video_subtitle_overlay_test.dart`、
-  /// `clipboard_lookup_text_panel_test.dart`、`texthooker_page_test.dart`）。
-  const List<String> glyphFlowHosts = <String>[
+  /// 整段塑形的字幕 / 查词文本宿主：每一处都必须由内容决定方向（不继承界面方向、
+  /// 不硬编码 TextDirection.ltr）。
+  const List<String> contentDirectionHosts = <String>[
+    'lib/src/media/video/video_subtitle_overlay.dart',
+    'lib/src/media/video/subtitle_transcript_text.dart',
+    'lib/src/media/video/video_subtitle_jump_panel.dart',
+    'lib/src/media/video/video_clip_subtitle_image.dart',
+    'lib/src/media/video/subtitle_style_preview.dart',
+    'lib/src/utils/components/clipboard_lookup_text_panel.dart',
+    'lib/src/pages/implementations/texthooker_page.dart',
+  ];
+
+  /// 曾逐字拆 `Wrap` 导致连写断字的三处交互查词宿主：必须走整段塑形原语
+  /// （`shaped_lookup_text.dart`），不再退回 `ContentDirectionWrap` / 逐字 `Wrap`。
+  const List<String> shapedLookupHosts = <String>[
     'lib/src/media/video/video_subtitle_overlay.dart',
     'lib/src/utils/components/clipboard_lookup_text_panel.dart',
     'lib/src/pages/implementations/texthooker_page.dart',
   ];
 
-  test('逐字可查词组件都经 ContentDirectionWrap 排字', () {
-    for (final String path in glyphFlowHosts) {
+  test('字幕与查词文本表面都按内容定文字方向', () {
+    for (final String path in contentDirectionHosts) {
       final String code = maskComments(File(path).readAsStringSync());
       expect(
-        containsIdentifierCall(code, 'ContentDirectionWrap'),
+        containsIdentifierCall(code, 'contentTextDirection'),
         isTrue,
-        reason: '$path 逐字排布必须用 ContentDirectionWrap，否则继承界面方向',
+        reason: '$path 必须经 contentTextDirection 定段落方向，不得继承界面方向或硬写 ltr',
+      );
+    }
+  });
+
+  test('三处交互查词表面都走整段塑形（不再逐字拆成 Wrap）', () {
+    for (final String path in shapedLookupHosts) {
+      final String code = maskComments(File(path).readAsStringSync());
+      expect(
+        code.contains('shaped_lookup_text.dart'),
+        isTrue,
+        reason: '$path 必须经 shaped_lookup_text.dart 做整段塑形与 RenderParagraph 命中',
+      );
+      expect(
+        containsIdentifierCall(code, 'ContentDirectionWrap'),
+        isFalse,
+        reason: '$path 不得退回逐字 ContentDirectionWrap（会打断阿拉伯 / 波斯文连写）',
       );
     }
   });
@@ -66,7 +90,7 @@ void main() {
       isEmpty,
       reason:
           '内容方向只在 $helperPath 判一次（contentTextDirection / '
-          'isRtlContent / ContentDirectionWrap / ContentDirectionRow），'
+          'isRtlContent / ContentDirectionality），'
           '不要另写 RTL 正则或码位表',
     );
   });

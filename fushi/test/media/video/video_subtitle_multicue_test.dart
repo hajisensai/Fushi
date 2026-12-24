@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// TODO-1312：统一多层字幕渲染重构守卫。
 /// ① 同轨时间轴重叠的多条 cue 都渲染（不因越过被选那条 end 落 gap 而闪烁 / 只显其一）。
 /// ② 副字幕并入 Flutter overlay 副层一起渲染（画面顶部），并可逐字符查词（登记进同一
@@ -131,7 +133,7 @@ void main() {
         ),
       );
       // 点副字幕第 2 个字 'う' → 归属副字幕整句 'いう'、grapheme 1。
-      await tester.tapAt(tester.getCenter(find.text('う').first));
+      await tester.tapAt(shapedGraphemeCenter(tester, 'う'));
       await tester.pump();
       expect(tapped, 'いう');
       expect(tappedIndex, 1);

@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// BUG 守卫：静态 `\fscx`/`\fscy` 是 **span 级**语义（标签处生效到下一次覆盖），
 /// 不得按行级「最后值生效」整行缩放。
 ///
@@ -67,16 +69,11 @@ void main() {
     );
     await tester.pump();
 
-    double textW(String ch) => tester
-        .getRect(
-          find
-              .byWidgetPredicate(
-                (Widget w) =>
-                    w is Text && w.data == ch && w.style?.foreground == null,
-              )
-              .first,
-        )
-        .width;
+    double textW(String ch) => shapedGraphemeRect(
+      tester,
+      ch,
+      within: find.byType(VideoSubtitleOverlay),
+    ).width;
 
     final double normal = textW('ま');
     // span 缩放经 SizedBox 压布局盒：overlay 里只有句号段带有限宽 SizedBox，宽度=正常
@@ -99,5 +96,51 @@ void main() {
       );
     }
     expect(textW('日'), closeTo(normal, 0.5), reason: '未标注段不得被整行压扁');
+  });
+
+  // 系统字体缩放：走 WidgetSpan 的特殊段只能放大一次，与同一行的普通段同尺度。
+  Future<void> pumpScaled(WidgetTester tester, String raw) async {
+    final VideoPlayerController c = VideoPlayerController();
+    addTearDown(c.dispose);
+    c.setCues(<AudioCue>[_cue(raw)]);
+    c.debugUpdateCueForPosition(1000);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+          child: Scaffold(
+            body: VideoSubtitleOverlay(controller: c, respectAssStyle: true),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  Size glyph(WidgetTester tester, String ch) => shapedGraphemeRect(
+    tester,
+    ch,
+    within: find.byType(VideoSubtitleOverlay),
+  ).size;
+
+  testWidgets('textScaler 1.3：行内混合 fscx 段与正文同尺度，不被放大两次', (
+    WidgetTester tester,
+  ) async {
+    await pumpScaled(tester, '本');
+    final Size plain = glyph(tester, '本');
+    await pumpScaled(tester, r'{\fscx50}名{\fscx100}本');
+    expect(glyph(tester, '本').width, closeTo(plain.width, 0.5));
+    expect(glyph(tester, '名').height, closeTo(plain.height, 0.5));
+    expect(glyph(tester, '名').width, closeTo(plain.width * 0.5, 0.5));
+  });
+
+  testWidgets('textScaler 1.3：@ 竖排字形与普通段同尺度', (WidgetTester tester) async {
+    await pumpScaled(tester, '本');
+    final Size plain = glyph(tester, '本');
+    await pumpScaled(tester, r'{\fn@Foo}雨{\fnFoo}本');
+    // 竖排字形逆时针预旋转 90°：屏幕上的高 = 字宽，宽 = 行高。
+    expect(glyph(tester, '本').width, closeTo(plain.width, 0.5));
+    expect(glyph(tester, '雨').height, closeTo(plain.width, 0.5));
+    expect(glyph(tester, '雨').width, closeTo(plain.height, 0.5));
   });
 }
