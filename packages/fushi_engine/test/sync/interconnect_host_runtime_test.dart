@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:http/http.dart' as http;
@@ -192,10 +193,50 @@ void main() {
         'other': other,
       });
       expect(await runtime.revokePeer('phone'), isTrue);
-      expect(await pair('phone', renewal.token), isA<FushiPairV2Failure>());
+      // 吊销后旧凭据不再证明任何事；没有设备钥匙的设备按全新配对走，仍要主机同意。
+      final FushiPairV2Success again =
+          await pair('phone', renewal.token) as FushiPairV2Success;
+      expect(again.previousCredentialProven, isFalse);
+      expect(again.token, isNot(renewal.token));
       expect(await runtime.loadPairedPeerCredentials(), <String, String>{
+        'phone': again.token,
         'other': other,
       });
+    });
+
+    test('BUG-6445 旧版本为没有设备钥匙的设备留下的空退役记录不再挡重配，有钥匙的照挡', () async {
+      await db.setPref(
+        kRetiredInterconnectPeerKeysPref,
+        '{"keyless":"","keyed":"original-key"}',
+      );
+      Future<void> register(String id, String? key) =>
+          runtime.persistPairedPeer(
+            FushiPairedPeerRegistration(
+              peerId: id,
+              token: 't-$id',
+              deviceName: null,
+              remoteAddress: null,
+              deviceKeyFingerprint: key,
+            ),
+          );
+
+      await register('keyless', null);
+      for (final String? key in <String?>[null, '', 'other-key']) {
+        await expectLater(
+          register('keyed', key),
+          throwsA(isA<FushiPairIdentityConflict>()),
+        );
+      }
+      expect(await runtime.loadPairedPeerCredentials(), <String, String>{
+        'keyless': 't-keyless',
+      });
+
+      await register('keyed', 'original-key');
+      expect(
+        await db.getPref(kRetiredInterconnectPeerKeysPref),
+        isNull,
+        reason: '空记录随下一次保存清掉',
+      );
     });
 
     test('并发首次配对只有一个归属，吊销后重配仍需原设备钥匙', () async {

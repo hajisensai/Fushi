@@ -30,6 +30,7 @@ import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
+import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_net_trust/fushi_net_trust.dart';
@@ -869,6 +870,10 @@ sync peers [--json] | sync forget <url> --yes''',
           'Pairing with $url, please approve on the host …',
         ),
       );
+      final SyncPeerCredentialStore store = SyncPeerCredentialStore.under(
+        rt.paths.support,
+      );
+      final SyncPeerCredential? saved = await store.find(url.toString());
       final FushiPairV2Outcome outcome =
           await FushiPairV2Client(
             baseUrl: url.toString(),
@@ -876,6 +881,14 @@ sync peers [--json] | sync forget <url> --yes''',
           ).pair(
             deviceName: rt.config.deviceName,
             clientDeviceId: rt.identity.deviceId,
+            // host 上这个 deviceId 已有配对行时，重配要证明是同一台：旧凭据或设备钥匙。
+            deviceKey: await loadOrCreateInterconnectDeviceKey(rt.db),
+            // 证书换了的地址不再是签发旧凭据的那台，不把旧凭据交给它。
+            previousCredential:
+                saved != null &&
+                    fingerprintEquals(saved.fingerprint ?? '', fingerprint)
+                ? saved.token
+                : null,
             pinProvider:
                 readPin ??
                 () async {
@@ -906,7 +919,7 @@ sync peers [--json] | sync forget <url> --yes''',
               ),
             );
           }
-          await SyncPeerCredentialStore.under(rt.paths.support).upsert(
+          await store.upsert(
             SyncPeerCredential(
               url: url.toString(),
               token: token,

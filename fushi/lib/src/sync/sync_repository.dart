@@ -475,11 +475,6 @@ class SyncRepository implements InterconnectPairingSource {
   // 键名与格式见引擎 `interconnect_owner_devices.dart`（[kInterconnectOwnerDevicePeersPref] /
   // [kInterconnectPeerDeviceKeysPref]，与无头服务端共用）。被标记的已配对 peer 才能跟随本机
   // 账户自动登录；升级前配对过的 peer 不在集合里 = 「仅互联」，不追溯授权。设备本地。
-  // client 侧：本机互联设备私钥（base64url P-256 标量）。配对时签 host 下发的会话
-  // nonce，证明「这个 deviceId 真是我」。设备本地 + 名字命中凭据红线（`private_key`），
-  // 不进备份 / Profile 快照 / 导出；私钥外带 = 两台设备共用一个身份。
-  static const _keyInterconnectDevicePrivateKey =
-      'sync_interconnect_device_private_key';
   // 互联「远程更新本机」的 **host 侧**开关（反馈 Pp8XPyve0N）：允许已配对设备查看并
   // 触发本机 app 更新。默认 false —— 让别的设备在本机下载安装可执行文件，必须是主机
   // 主人的显式意愿（Never break userspace：升级后什么都不会自己发生）。
@@ -1692,22 +1687,8 @@ class SyncRepository implements InterconnectPairingSource {
   /// 存储取舍：与 iroh P2P 私钥同样落 app 私有目录下的偏好表，靠设备本地清单 + 凭据红线挡住
   /// 备份 / 导出外带。仓内现在有 flutter_secure_storage（2026-10-29 为音乐插件凭据保险库的数据
   /// 密钥引入，见 `media/music/plugin/music_plugin_vault_key.dart`），这两把钥匙尚未迁过去。
-  Future<InterconnectDeviceKey> getOrCreateInterconnectDeviceKey() async {
-    final String? encoded = await _db.getPref(_keyInterconnectDevicePrivateKey);
-    if (encoded != null && encoded.isNotEmpty) {
-      try {
-        return InterconnectDeviceKey.decodePrivateKey(_decodeSecret(encoded));
-      } on FormatException {
-        // 坏值：落到下面重新生成。
-      }
-    }
-    final InterconnectDeviceKey key = InterconnectDeviceKey.generate();
-    await _setString(
-      _keyInterconnectDevicePrivateKey,
-      _encodeSecret(key.encodePrivateKey()),
-    );
-    return key;
-  }
+  Future<InterconnectDeviceKey> getOrCreateInterconnectDeviceKey() =>
+      loadOrCreateInterconnectDeviceKey(_db);
 
   // ── 媒体服务器（Jellyfin / Emby / Plex） ─────────────────────────────
 
@@ -2800,11 +2781,7 @@ class SyncRepository implements InterconnectPairingSource {
     ),
     // 互联设备钥匙与「我的设备」：私钥外带 = 两台设备共用一个身份；host 侧的标记 /
     // 指纹描述的是**本机**配对表里的 peer，搬到别的设备上毫无意义（还会串号）。
-    PrefKey.untyped(
-      _keyInterconnectDevicePrivateKey,
-      policy: PrefPolicy.localCredential,
-      kind: PrefKind.state,
-    ),
+    kInterconnectDevicePrivateKeyPrefKey,
     ...interconnectOwnershipPrefDefs,
     PrefKey.untyped(
       _keyFushiClientUrls,
