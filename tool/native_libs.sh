@@ -252,8 +252,9 @@ trap 'for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2> /dev/null || true; done;
 for crate in "${todo[@]}"; do
   tree="$(crate_key "$crate")"
   mkdir -p "$store/building"
+  # This very bash: python on Windows starts a bare `bash` from System32 before PATH, which is WSL's.
   "$py" tool/native_crates.py lock "$store/building/$platform-$crate-${tree:-$$}.lock" \
-    bash "$SCRIPT_DIR/native_libs.sh" --compile "$crate" > "$logs/$crate" 2>&1 &
+    "$(heavy_native_path "$BASH")" "$SCRIPT_DIR/native_libs.sh" --compile "$crate" > "$logs/$crate" 2>&1 &
   pids+=("$!")
 done
 failed=()

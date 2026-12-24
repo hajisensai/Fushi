@@ -1887,9 +1887,9 @@ fi
         shutil.rmtree(self.sibling.parent, ignore_errors=True)
         super().tearDown()
 
-    def sh(self, repo: Path, *args: str) -> subprocess.CompletedProcess:
+    def sh(self, repo: Path, *args: str, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
         assert self.bash is not None
-        return run([self.bash, "tool/native_libs.sh", *args], repo, check=False)
+        return run([self.bash, "tool/native_libs.sh", *args], repo, check=False, env=env)
 
     def check(self, repo: Path) -> str:
         proc = self.sh(repo, "--check")
@@ -1907,8 +1907,14 @@ fi
             prebuilt = "linux-x64"
         if prebuilt != "linux-x64":
             self.skipTest("the fake build writes linux-x64")
+        if sys.platform == "win32":
+            # CreateProcess looks in System32 (where WSL puts a bash.exe) and the working directory before PATH.
+            # A machine without WSL finds this one instead: the script must start the bash it runs in, by its path.
+            shutil.copy2(Path(os.environ["SYSTEMROOT"]) / "System32" / "where.exe", self.tmp / "bash.exe")
         self.assertEqual(self.check(self.tmp), "prepare")
-        done = self.sh(self.tmp)
+        env = clean_env()
+        env.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)  # set, it leaves the working directory out
+        done = self.sh(self.tmp, env=env)
         self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
         self.assertEqual(self.builds(self.tmp), 2)
         self.assertEqual(self.check(self.tmp), "fresh")
