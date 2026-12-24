@@ -4706,10 +4706,11 @@
     "game.edit": {
       "describe": {
         "id": "game.edit",
-        "summary": "Edit game details: exe path, working directory, launch arguments, summary, tags, developer, rating, review, release date, NSFW flag. Only the given fields change; list fields to empty in clear.",
+        "summary": "Edit game details: exe path, working directory, launch arguments, summary, tags, developer, rating, review, release date, NSFW flag. Only the given fields change; list fields to empty in clear. It can change which program the game starts, so the user confirms first.",
         "method": "PUT",
         "path": "/api/admin/game/games/:id/details",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -4835,7 +4836,7 @@
           "id"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "game.events.clear": {
       "describe": {
@@ -15507,10 +15508,11 @@
     "settings.model.link": {
       "describe": {
         "id": "settings.model.link",
-        "summary": "Point the local GPT-SoVITS engine at an existing package directory (gpt-sovits only; nothing is copied). Undo restores the previous directory.",
+        "summary": "Point the local GPT-SoVITS engine at an existing package directory (gpt-sovits only; nothing is copied). Undo restores the previous directory. Programs in that directory are run later, so the user confirms first.",
         "method": "POST",
         "path": "/api/admin/models/:kind/:id/link",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -15569,7 +15571,7 @@
           "dir"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "settings.model.list": {
       "describe": {

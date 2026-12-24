@@ -1148,6 +1148,7 @@ class SettingsTextItem extends SettingsItem {
     this.resetValue,
     this.placeholder,
     this.keyboardType,
+    this.userOnly = false,
     super.subtitle,
     super.icon,
     super.visible,
@@ -1177,6 +1178,10 @@ class SettingsTextItem extends SettingsItem {
 
   /// null 时按 [secret] 取 visiblePassword / text。
   final TextInputType? keyboardType;
+
+  /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）：给「app 之后会执行它」的
+  /// 路径用（例如 Anki 桌面程序位置）。
+  final bool userOnly;
 }
 
 /// 一等数字输入项：文本框输入 int/double，镜像 [SettingsNumberField] 行为
@@ -1320,7 +1325,8 @@ class SettingsCustomItem extends SettingsItem {
 
   /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）：AI 助手经控制通道读得到、
   /// 写不进也恢复不了默认（`settings.set` / `settings.reset` 按 `CtlCall.fromModel` 拒）。
-  /// 给用户亲手写的内容用（例如卡片字段 AI 的提示词）。
+  /// 给用户亲手写的内容用（例如卡片字段 AI 的提示词），以及 app 会执行的代码
+  /// （例如 mpv Lua 脚本列表）。
   final bool userOnly;
 }
 

@@ -1389,6 +1389,9 @@ SettingsDestination buildVideoDestination() {
           // 只列文件名）+ 输入边界说明。"貌似用不了"在这里变成"哪个脚本报了什么"。
           SettingsCustomItem(
             id: 'video.player.mpv_lua_scripts_list',
+            // 脚本随播放器执行、能起外部程序：AI 要导入只能走要确认的那个动作
+            // （`video.player.mpv_lua_scripts_import`）。
+            userOnly: true,
             video: VideoPlacement(
               group: VideoGroup.mpv,
               order: 215,

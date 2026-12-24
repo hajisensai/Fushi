@@ -166,11 +166,19 @@ class _AiMcpConfirmContentState extends State<_AiMcpConfirmContent>
     final AiMcpConfirmRequest request = widget.request;
     final FushiOpSpec op = request.op;
     final TextTheme text = Theme.of(context).textTheme;
+    // 决定启动什么程序的参数排最前：下面会截断，别让前面一大段文字把它挤出去。
+    final Map<String, Object?> ordered = <String, Object?>{
+      for (final OpParam p in op.params)
+        if (p.role == OpParamRole.execTarget &&
+            request.arguments.containsKey(p.name))
+          p.name: request.arguments[p.name],
+      ...request.arguments,
+    };
     String args;
     try {
-      args = const JsonEncoder.withIndent('  ').convert(request.arguments);
+      args = const JsonEncoder.withIndent('  ').convert(ordered);
     } on JsonUnsupportedObjectError {
-      args = '${request.arguments}';
+      args = '$ordered';
     }
     if (args.length > 2000) args = '${args.substring(0, 2000)}…';
     return ConstrainedBox(

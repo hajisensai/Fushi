@@ -36,13 +36,15 @@ typedef OpHandler = Future<Object?> Function(OpArgs args);
 ///   不许是 `plain`——默认拒绝；
 /// - 本机路径类参数（名字命中 [kLocalPathParamName]，或说明里写了 absolute path——
 ///   [kLocalPathParamDescription]）同样必须显式选角色：`writePath`（往那里写，操作先
-///   确认）/ `readPath`（只读取、只登记）/ `scopedPath`（限定在 app 管理的根内）/
+///   确认）/ `readPath`（只读取、只登记）/ `execTarget`（app 之后会执行它，操作先
+///   确认）/ `scopedPath`（限定在 app 管理的根内）/
 ///   `entityRef`（根本不是路径）——默认拒绝；
 /// - id 是「装第三方代码」形状（[kCodeInstallOpId]）的操作必须声明 [installsCode]；
 /// - id 是「删东西」形状（[kDeletionOpId]）的操作不能声明成 [OpRisk.read]：
 ///   [irreversibleDelete] 由风险级派生，漏标等于命令行不要求 `--yes`；
 /// - 声明了 [OpParamRole.remoteUrl] 参数（向调用方给的地址发请求，撤销收不回，
-///   spec §5.2）、[OpParamRole.writePath] 参数（往调用方给的本机路径写文件）或
+///   spec §5.2）、[OpParamRole.writePath] 参数（往调用方给的本机路径写文件）、
+///   [OpParamRole.execTarget] 参数（换掉 app 之后要启动的程序）或
 ///   [installsCode]（装扩展 / 加仓库 = 执行不可信代码，D9）的操作，必须
 ///   [needsConfirmation]。
 ///
@@ -303,6 +305,7 @@ final RegExp kLocalPathParamDescription = RegExp(
 const Set<OpParamRole> _localPathRoles = <OpParamRole>{
   OpParamRole.writePath,
   OpParamRole.readPath,
+  OpParamRole.execTarget,
   OpParamRole.scopedPath,
 };
 
@@ -390,7 +393,8 @@ void validateOpSpec(OpSpec spec) {
       throw ArgumentError(
         '${spec.id}：参数 ${p.name} 的名字 / 说明是本机路径类，必须显式选语义角色：操作往那里'
         '写出或搬入文件用 OpParam.writePath（操作先确认）；只读取 / 只登记用 '
-        'OpParam.readPath；限定在 app 管理的根内的相对路径用 OpParam.scopedPath；'
+        'OpParam.readPath；app 之后会执行它用 OpParam.execTarget（操作先确认）；'
+        '限定在 app 管理的根内的相对路径用 OpParam.scopedPath；'
         '值不是文件系统路径用 entityRef',
       );
     }
@@ -439,6 +443,14 @@ void validateOpSpec(OpSpec spec) {
       if (p.role == OpParamRole.writePath) {
         throw ArgumentError(
           '${spec.id}：参数 ${p.name} 是调用方指定的本机写出位置（writePath），操作必须先确认'
+          '（risk: irreversible，或可撤销写操作 confirm: true）',
+        );
+      }
+    }
+    for (final OpParam p in spec.params) {
+      if (p.role == OpParamRole.execTarget) {
+        throw ArgumentError(
+          '${spec.id}：参数 ${p.name} 决定 app 之后启动什么程序（execTarget），操作必须先确认'
           '（risk: irreversible，或可撤销写操作 confirm: true）',
         );
       }

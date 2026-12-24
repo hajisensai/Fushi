@@ -31,6 +31,13 @@ const Map<String, String> _knownWritePathParams = <String, String>{
   'video.player.clip': 'output',
 };
 
+/// 决定 app 之后启动什么程序、怎么启动的参数（`操作 id → 参数名`）。同上，只防「把已知的
+/// 执行目标降级成 readPath / plain 来躲确认」。
+const Map<String, List<String>> _knownExecTargetParams = <String, List<String>>{
+  'settings.model.link': <String>['dir'],
+  'game.edit': <String>['exePath', 'workdir', 'launchArgs'],
+};
+
 OpCatalog _catalog() {
   final OpContext context = OpContext(ref: _UnusedRef());
   return buildAppOpCatalog(context, buildDomainOpRoutes(context));
@@ -79,5 +86,67 @@ void main() {
             '${op.id}.${p.name}',
     ];
     expect(plain, isEmpty);
+  });
+
+  test('决定 app 之后启动什么程序的参数：角色是 execTarget、操作先确认', () {
+    final Map<String, FushiOp> byId = <String, FushiOp>{
+      for (final FushiOp op in _catalog().ops) op.id: op,
+    };
+    for (final MapEntry<String, List<String>> e
+        in _knownExecTargetParams.entries) {
+      final FushiOp op = byId[e.key]!;
+      expect(op.spec.needsConfirmation, isTrue, reason: e.key);
+      expect(
+        <String>[
+          for (final OpParam p in op.params)
+            if (p.role == OpParamRole.execTarget) p.name,
+        ],
+        unorderedEquals(e.value),
+        reason: e.key,
+      );
+    }
+  });
+
+  test('模型把要执行的程序指到网络共享：在出确认卡片之前就拒；用户自己照常', () {
+    final OpInvoker invoker = OpInvoker(_catalog());
+    void build(String id, Map<String, Object?> args, OpCaller caller) =>
+        invoker.buildCall(invoker.catalog[id]!, args, caller: caller);
+    final Matcher refused = throwsA(
+      isA<CtlFailure>().having(
+        (CtlFailure f) => f.message,
+        'message',
+        contains('network_share_not_for_model'),
+      ),
+    );
+    const Map<String, Object?> model = <String, Object?>{
+      'kind': 'gpt-sovits',
+      'id': 'local',
+    };
+    for (final String share in <String>[
+      r'\\evil\share\pkg',
+      '//evil/share/pkg',
+      r'\\?\UNC\evil\share\pkg',
+    ]) {
+      for (final (String id, Map<String, Object?> args)
+          in <(String, Map<String, Object?>)>[
+            ('settings.model.link', <String, Object?>{...model, 'dir': share}),
+            (
+              'settings.model.download',
+              <String, Object?>{...model, 'dir': share},
+            ),
+            ('game.edit', <String, Object?>{'id': 'g', 'exePath': share}),
+          ]) {
+        expect(
+          () => build(id, args, OpCaller.model),
+          refused,
+          reason: '$id $share',
+        );
+        expect(() => build(id, args, OpCaller.user), returnsNormally);
+      }
+    }
+    build('settings.model.link', <String, Object?>{
+      ...model,
+      'dir': r'D:\GPT-SoVITS',
+    }, OpCaller.model);
   });
 }
