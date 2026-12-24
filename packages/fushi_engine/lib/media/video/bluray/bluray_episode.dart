@@ -94,7 +94,7 @@ class BlurayEpisodeSpan {
 ///     前一集的预告还是后一集的片头说不清。
 ///
 /// 「这几段是不是已经各有一条逐集播放列表」要看整张盘，由
-/// [blurayPlaylistSharesAnchorClips] 判，不在这里。
+/// [blurayPlaylistSplitBlocked] 判，不在这里。
 List<BlurayEpisodeSpan> splitBlurayPlaylistEpisodes(BlurayPlaylist playlist) {
   if (!blurayPlaylistLooksEpisodic(playlist)) {
     return const <BlurayEpisodeSpan>[];
@@ -154,10 +154,18 @@ List<BlurayEpisodeSpan> splitBlurayPlaylistEpisodes(BlurayPlaylist playlist) {
   ];
 }
 
-/// [playlist] 的各集正片段（≥ 10 分钟的片段）里，有没有哪一段也被 [others] 里别的
-/// 播放列表引用。有 = 这张盘另有逐集播放列表（[playlist] 是漏网的「全部播放」），
-/// 或它是同一批片段换个顺序的诱饵——都不该再切成集。
-bool blurayPlaylistSharesAnchorClips(
+/// 盘上别的播放列表 [others] 是不是说明 [playlist] 不该切成集。按「各集正片段（≥ 10
+/// 分钟的片段）被谁引用」判：
+///   * **每一集**都另有只播这一集的播放列表：[playlist] 是漏网的「全部播放」，各集已经
+///     有自己的标题，不切；
+///   * 有播放列表同时引用两段以上正片、或在一段正片之外还串着别的长片段：同一批片段
+///     换个顺序的诱饵，说不清哪条是真的，不切。
+///
+/// 只有**部分**集另有播放列表时照切（BUG-6422）：《ガールズバンドクライ》BD 每卷是一条
+/// 两集连播的 `00001` 加一条只播其中一集的 `00002`（菜单从第 2 集开始播用的）。那条
+/// 单集播放列表补不齐这一卷，`00001` 仍是唯一完整的剧集序列；它是切出来的那一集的
+/// 重复（`BlurayDisc.duplicatedTitle`）。
+bool blurayPlaylistSplitBlocked(
   BlurayPlaylist playlist,
   Iterable<BlurayPlaylist> others,
 ) {
@@ -166,13 +174,37 @@ bool blurayPlaylistSharesAnchorClips(
     for (final BlurayClipRef clip in playlist.clips)
       if (clip.durationTicks >= likeTicks) clip.clipId,
   };
+  final Set<String> covered = <String>{};
   for (final BlurayPlaylist other in others) {
     if (identical(other, playlist) || other.id == playlist.id) continue;
-    for (final BlurayClipRef clip in other.clips) {
-      if (anchors.contains(clip.clipId)) return true;
-    }
+    final Set<String> shared = <String>{
+      for (final BlurayClipRef clip in other.clips)
+        if (anchors.contains(clip.clipId)) clip.clipId,
+    };
+    if (shared.isEmpty) continue;
+    final bool otherLongClip = other.clips.any(
+      (BlurayClipRef clip) =>
+          clip.durationTicks >= likeTicks && !anchors.contains(clip.clipId),
+    );
+    if (shared.length > 1 || otherLongClip) return true;
+    covered.addAll(shared);
   }
-  return false;
+  return anchors.isNotEmpty && covered.length == anchors.length;
+}
+
+/// [playlist] 是不是恰好一集：只有一段 ≥ 18 分钟、≤ 40 分钟的正片，其余都是短段
+/// （厂标、预告、黑场）。只有一集的那一卷（多数 TV 动画 BD 的第 1 卷）切不出集，
+/// 是不是剧集里的一卷要看同一发布的别的盘（`planBlurayReleaseSets`）。
+bool blurayPlaylistIsOneEpisode(BlurayPlaylist playlist) {
+  final int likeTicks = _ticks(kBlurayEpisodeLikeMinimumDuration);
+  final List<int> anchors = <int>[
+    for (final BlurayClipRef clip in playlist.clips)
+      if (clip.durationTicks >= likeTicks) clip.durationTicks,
+  ];
+  return anchors.length == 1 &&
+      anchors.single >= _ticks(kBlurayEpisodeSplitMinimumDuration) &&
+      anchors.single <= _ticks(kBlurayTwoEpisodeMaximumDuration) &&
+      anchors.single * 4 >= playlist.durationTicks * 3;
 }
 
 /// [span] 这一集在 [playlist] 时间轴上的起点（45 kHz tick）。
