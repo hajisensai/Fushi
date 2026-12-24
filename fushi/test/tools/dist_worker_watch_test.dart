@@ -664,11 +664,12 @@ wp_work_end "\$state"
       'look reports no peak (2026-12-02: "peak 1 MB" / "peak 6 MB" of short '
       'batches went down as measurements)',
       () async {
-        // 300 MB of one letter at once, held a second: perl allocates it in
+        // 300 MB of one letter at once, held long enough for a second look on
+        // a busy machine (a look at a Mac's footprint takes a second there): perl allocates it in
         // one go (a shell string grows at ~40 MB/s on self-mac), and memory
         // that compressible is what macOS compresses first.
         final String big = await sampled(
-          'perl -e \'\$x = "a" x (300 * 1024 * 1024); sleep 1\'',
+          'perl -e \'\$x = "a" x (300 * 1024 * 1024); sleep 4\'',
         );
         final String peak = big
             .split('\n')
