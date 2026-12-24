@@ -768,11 +768,15 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   @override
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async {
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async {
     final AnkiSettings settings = await loadSettings();
     final AnkiConnectService service = _serviceForSettings(settings);
     await _requireCollection(service, note);
+    if (nsfwCover) {
+      await service.addTags(note.noteId, const <String>[kAnkiNsfwTag]);
+    }
     await service.updateNoteFields(note.noteId, fields);
   }
 
@@ -958,8 +962,9 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       );
 
       try {
-        await service.updateNoteFields(noteId, toWrite);
+        // 先标签后字段：反过来时中途失败会留下没有 NSFW 标签的原图。
         await service.addTags(noteId, tags);
+        await service.updateNoteFields(noteId, toWrite);
         // TODO-779: 覆盖路径同样把音频下载失败原因带给成功 toast。
         // BUG-1549：覆写成功 toast 的牌组名与新制同源（按设置解析的目标牌组）。
         return MineOutcome.success(

@@ -89,6 +89,36 @@ void main() {
       expect(service.addNoteCalls, isEmpty);
     });
 
+    test('NSFW：标签打不上就不写字段（不留下没遮的原图）', () async {
+      final _RecordingService service = _RecordingService()
+        ..existingFields = <String, String>{'Expression': '仕業'}
+        ..failTags = true;
+      final _ConfiguredConnectRepo repo = _ConfiguredConnectRepo(
+        service: service,
+        settings: settings(),
+      );
+      const AnkiMiningContext nsfw = AnkiMiningContext(
+        sentence: 's',
+        nsfwCover: true,
+      );
+      final MineOutcome failed = await repo.updateMinedNote(
+        note: _connectNote(888),
+        rawPayloadJson: kPayload,
+        context: nsfw,
+      );
+      expect(failed.result, MineResult.error);
+      expect(service.updateCalls, isEmpty);
+
+      service.failTags = false;
+      await repo.updateMinedNote(
+        note: _connectNote(888),
+        rawPayloadJson: kPayload,
+        context: nsfw,
+      );
+      expect(service.addTagsCalls.single.tags, contains(kAnkiNsfwTag));
+      expect(service.updateCalls, hasLength(1));
+    });
+
     test('随后 addTags 并入新制那组标签（用户 tag + fushi + 分类 + 书名）', () async {
       final _RecordingService service = _RecordingService()
         ..existingFields = <String, String>{'Expression': '仕業'};
@@ -292,6 +322,8 @@ class _RecordingService extends AnkiConnectService {
     return 1;
   }
 
+  bool failTags = false;
+
   @override
   Future<void> updateNoteFields(int noteId, Map<String, String> fields) async {
     updateCalls.add((noteId: noteId, fields: Map<String, String>.from(fields)));
@@ -299,6 +331,7 @@ class _RecordingService extends AnkiConnectService {
 
   @override
   Future<void> addTags(int noteId, List<String> tags) async {
+    if (failTags) throw AnkiConnectException('tags failed');
     addTagsCalls.add((noteId: noteId, tags: List<String>.from(tags)));
   }
 }

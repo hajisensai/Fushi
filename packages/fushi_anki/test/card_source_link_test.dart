@@ -73,8 +73,9 @@ class _SourceRepository extends BaseAnkiRepository {
   @override
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async {
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async {
     writtenTo = note;
     written = fields;
     saved.addAll(fields);

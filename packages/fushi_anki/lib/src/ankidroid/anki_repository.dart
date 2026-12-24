@@ -718,11 +718,13 @@ class AnkiRepository extends BaseAnkiRepository {
   /// 走 [updateMinedNote]（含字段渲染 + 媒体写入）。幂等。
   Future<void> updateNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async {
+    Map<String, String> fields, {
+    List<String> tags = const <String>[],
+  }) async {
     await _channel.invokeMethod('updateNoteFields', <String, dynamic>{
       ..._noteArgs(note),
       'fieldValues': fields,
+      if (tags.isNotEmpty) 'tags': tags,
     });
   }
 
@@ -808,10 +810,18 @@ class AnkiRepository extends BaseAnkiRepository {
   @override
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async {
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async {
     await _ensurePermission();
-    await _translateTargetChanged(note, () => updateNoteFields(note, fields));
+    await _translateTargetChanged(
+      note,
+      () => updateNoteFields(
+        note,
+        fields,
+        tags: <String>[if (nsfwCover) kAnkiNsfwTag],
+      ),
+    );
   }
 
   /// native 回 `ANKI_TARGET_CHANGED` 时改抛 [AnkiNoteCollectionMismatch]（运行期状态的

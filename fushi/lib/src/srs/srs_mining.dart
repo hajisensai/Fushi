@@ -75,8 +75,9 @@ abstract interface class SrsNoteWriter {
   Future<void> writeFieldsByName(
     SrsMiner miner,
     String noteId,
-    Map<String, String> fields,
-  );
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  });
 
   /// 删除笔记 [noteId]（[SrsDbStore.deleteNote]：失败抛）。
   Future<void> deleteNote(SrsMiner miner, String noteId);
@@ -163,8 +164,9 @@ final class LocalSrsNoteWriter implements SrsNoteWriter {
   Future<void> writeFieldsByName(
     SrsMiner miner,
     String noteId,
-    Map<String, String> fields,
-  ) => miner.writeFieldsByName(noteId, fields);
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) => miner.writeFieldsByName(noteId, fields, nsfwCover: nsfwCover);
 
   @override
   Future<void> deleteNote(SrsMiner miner, String noteId) =>
@@ -871,6 +873,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async {
     if (fields.isEmpty) return;
     final (AnkiSourceNote located, AnkiSourceNote? fresh) = await _locate(
@@ -878,7 +881,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     );
     final AnkiSourceNoteLocation? at = located.location;
     if (at is! _ReviewSourceNoteLocation) {
-      return inner.patchSourceNote(original: located, fields: fields);
+      return inner.patchSourceNote(
+        original: located,
+        fields: fields,
+        nsfwCover: nsfwCover,
+      );
     }
     final String srsId = at.noteId;
     final AnkiSourceNote? current =
@@ -894,7 +901,12 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
         throw AnkiSourceNoteException('Source note field changed: $field');
       }
     }
-    await _writer.writeFieldsByName(await _requireMiner(), srsId, fields);
+    await _writer.writeFieldsByName(
+      await _requireMiner(),
+      srsId,
+      fields,
+      nsfwCover: nsfwCover,
+    );
     final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
     _requireReviewNote(verified, srsId);
     if (verified == null || !verified.note.sameNoteAs(current.note)) {
