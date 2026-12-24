@@ -5,6 +5,8 @@ import 'package:fushi_compute/fushi_compute.dart'
     show FfcImageFormat, FushiComputeImage;
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show copyCoverFileAtomically, writeCoverBytesAtomically;
+import 'package:fushi_engine/media/manga/import/image_size_probe.dart'
+    show probeOrientedImageSize;
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi/src/mining/galgame_exe_icon.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -148,7 +150,7 @@ List<GameCoverCandidate> rankGameCoverCandidates({
 String _normalizeName(String value) =>
     value.toLowerCase().replaceAll(RegExp(r'[\s_\-\.\(\)\[\]（）【】]'), '').trim();
 
-/// 读 [path] 的图像宽高（只读文件头部，避免把 20MB 的图整个读进内存）。
+/// 读 [path] 的图像显示宽高（已按 EXIF 方向换算；只读文件头部，避免把 20MB 的图整个读进内存）。
 /// 解不出返回 null。
 Future<(int width, int height)?> probeImageSize(String path) async {
   RandomAccessFile? handle;
@@ -160,8 +162,12 @@ Future<(int width, int height)?> probeImageSize(String path) async {
     // 128KB 足够覆盖 PNG/BMP/ICO 的头，以及绝大多数 JPEG 的 SOF 段。
     final int readLength = length < 131072 ? length : 131072;
     final Uint8List head = await handle.read(readLength);
+    // 先按各格式的头部规范直接读：截断的 WebP 带 EXIF / XMP 标志时，原生解码器会因为找不到排在
+    // 像素之后的那两个块而整个拒收。读不出的（GIF 等）再交给原生探测。
+    final ({int width, int height})? size = probeOrientedImageSize(head);
+    if (size != null) return (size.width, size.height);
     final ({int width, int height, FfcImageFormat format})? info =
-        FushiComputeImage.instance.probe(head, orient: false);
+        FushiComputeImage.instance.probe(head);
     if (info == null || info.width <= 0 || info.height <= 0) return null;
     return (info.width, info.height);
   } on Exception {

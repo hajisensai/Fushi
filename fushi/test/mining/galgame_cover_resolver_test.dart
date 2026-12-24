@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_cover_resolver.dart';
@@ -136,6 +137,65 @@ void main() {
       // 目录候选被尺寸门槛挡下，exe 又不是真 PE：整体无封面可用。
       expect(resolved, isNull);
       expect(coverDir.listSync(), isEmpty);
+    });
+
+    test('带 EXIF / XMP 的大 WebP 只读头也认得出尺寸（那两个块排在像素之后，读不到）', () async {
+      final BytesBuilder riff = BytesBuilder();
+      void chunk(String type, List<int> payload) {
+        riff
+          ..add(type.codeUnits)
+          ..add(
+            (ByteData(4)..setUint32(0, payload.length, Endian.little)).buffer
+                .asUint8List(),
+          )
+          ..add(payload);
+      }
+
+      riff.add('WEBP'.codeUnits);
+      // VP8X：EXIF（0x08）与 XMP（0x04）标志，画布 640×900。
+      chunk('VP8X', <int>[0x0C, 0, 0, 0, 0x7F, 0x02, 0, 0x83, 0x03, 0]);
+      chunk('VP8 ', Uint8List(200 * 1024));
+      chunk('EXIF', Uint8List(16));
+      chunk('XMP ', Uint8List(16));
+      final Uint8List body = riff.takeBytes();
+      final String cover = p.join(gameDir.path, 'cover.webp');
+      File(cover).writeAsBytesSync(<int>[
+        ...'RIFF'.codeUnits,
+        ...(ByteData(
+          4,
+        )..setUint32(0, body.length, Endian.little)).buffer.asUint8List(),
+        ...body,
+      ]);
+
+      expect(await probeImageSize(cover), (640, 900));
+      final ResolvedGameCover? resolved = await autoResolveGameCover(
+        gameId: 'webp',
+        gameName: 'Webp',
+        exePath: p.join(gameDir.path, 'game.exe'),
+        coverDirectory: coverDir,
+      );
+      expect(resolved?.source, GameCoverSource.directoryImage);
+    });
+
+    // `.ico` 封面原样落盘，封面控件直接拿这个文件显示，所以引擎得解得开。
+    test('够大的 .ico 可作封面，且引擎能解码显示', () async {
+      File(p.join(gameDir.path, 'icon.ico')).writeAsBytesSync(
+        img.encodeIco(img.Image(width: 256, height: 256, numChannels: 4)),
+      );
+      final ResolvedGameCover? resolved = await autoResolveGameCover(
+        gameId: 'ico',
+        gameName: 'Ico',
+        exePath: p.join(gameDir.path, 'game.exe'),
+        coverDirectory: coverDir,
+      );
+      expect(resolved?.source, GameCoverSource.directoryImage);
+      final ui.Codec codec = await ui.instantiateImageCodec(
+        File(resolved!.path).readAsBytesSync(),
+      );
+      final ui.FrameInfo frame = await codec.getNextFrame();
+      expect((frame.image.width, frame.image.height), (256, 256));
+      frame.image.dispose();
+      codec.dispose();
     });
 
     test('目录里没有候选时回退到 exe 内嵌图标', () async {
