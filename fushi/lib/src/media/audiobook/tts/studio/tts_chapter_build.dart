@@ -269,7 +269,8 @@ class TtsChapterBuild {
         );
       });
 
-  /// 给合成好的句子编码。[audio] = 键 → 音频文件；[voiceOf] = 键 → 声音身份摘要。
+  /// 给合成好的句子编码。[audio] = 键 → 音频文件；[voiceOf] = 键 → 声音身份摘要（也会拿
+  /// 沿用的句子的键来问）。
   Future<void> encodeVoiced(
     Map<String, ({String path, int durationMs})> audio, {
     required String Function(String key) voiceOf,
@@ -302,7 +303,8 @@ class TtsChapterBuild {
     });
   }
 
-  /// 定下这章要用的各声音增益：全书已经量稳的 → 这章记着的 → 用这次的句子现算。
+  /// 定下这章要用的各声音增益：这章还沿用着该声音的旧帧 → 那些帧当时用的；否则全书已经量稳
+  /// 的 → 这章记着的 → 用这次的句子现算。同一章同一个声音只有一个增益，新旧句之间没有音量台阶。
   Future<void> _settleGains(
     Map<String, TtsLoudness> loudness,
     String Function(String key) voiceOf,
@@ -312,9 +314,18 @@ class TtsChapterBuild {
     loudness.forEach((String key, TtsLoudness l) {
       byVoice.putIfAbsent(voiceOf(key), () => <TtsLoudness>[]).add(l);
     });
+    final Set<String> keptVoices = <String>{
+      for (final String key in _segments.keys) voiceOf(key),
+    };
     byVoice.forEach((String voice, List<TtsLoudness> lines) {
+      final TtsVoiceGain? kept = keptVoices.contains(voice)
+          ? _gains[voice]
+          : null;
       final TtsVoiceGain? gain =
-          _builder._stable[voice] ?? _gains[voice] ?? ttsVoiceGain(lines);
+          kept ??
+          _builder._stable[voice] ??
+          _gains[voice] ??
+          ttsVoiceGain(lines);
       if (gain == null) return;
       _gains[voice] = gain;
       _builder._learn(voice, gain);

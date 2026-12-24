@@ -421,6 +421,50 @@ void main() {
         'b': await voice('b', 600),
       }, voiceOf: (_) => 'v');
       expect(ffmpeg.encodes.single.join(' '), contains('volume=6.00dB'));
+
+      // 别的章已经量稳了另一个增益：这章还留着旧句就跟旧句走，一句都不留才换成全书的。
+      final TtsChapterManifest elsewhere = TtsChapterManifest(
+        section: 2,
+        keys: const <String>['z'],
+        durationsMs: const <int>[20000],
+        pausePreset: 'standard',
+        loudnorm: true,
+        gapsMs: const <int>[0, 0],
+        segments: TtsChapterSegments(
+          sampleRate: 44100,
+          samplesPerFrame: 1024,
+          primingSamples: 1024,
+          sentenceFrames: const <int>[8],
+          gapFrames: const <int>[0, 0],
+          voiceGains: const <String, TtsVoiceGain>{
+            'v': TtsVoiceGain(gainDb: 9, measuredMs: 20000),
+          },
+        ),
+      );
+      Future<String> encodedWith(String work, Set<String> regenerate) async {
+        ffmpeg.encodes.clear();
+        final TtsChapterBuild edited = await open(
+          builder(ffmpeg, work, normalize: true)
+            ..learnGains(<TtsChapterManifest>[elsewhere]),
+          <String>['a', 'b'],
+          persisted: old,
+          regenerate: regenerate,
+        );
+        expect(edited.has('a'), regenerate.isEmpty);
+        await edited.encodeVoiced(<String, ({String path, int durationMs})>{
+          'b': await voice('b', 600),
+        }, voiceOf: (_) => 'v');
+        return ffmpeg.encodes.single.join(' ');
+      }
+
+      expect(
+        await encodedWith('w3', const <String>{}),
+        contains('volume=6.00dB'),
+      );
+      expect(
+        await encodedWith('w4', const <String>{'a'}),
+        contains('volume=9.00dB'),
+      );
     });
   });
 
