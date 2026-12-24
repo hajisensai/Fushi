@@ -20,6 +20,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/75/NDL1184660_%E5%90%BE%E8%BC%A9%E3%81%AF%E7%8C%AB%E3%81%A7%E3%81%82%E3%82%8B_part1.pdf/page3-960px-NDL1184660_%E5%90%BE%E8%BC%A9%E3%81%AF%E7%8C%AB%E3%81%A7%E3%81%82%E3%82%8B_part1.pdf.jpg",
         "sha256": "fb6ea23f04986889dceaabc327573e7b71f02d5dc1cda03e08547606ddffcd43",
+        "originalSha1": "15836c53e1702feaf78f5b358e4943546e2de156",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:NDL1184660_%E5%90%BE%E8%BC%A9%E3%81%AF%E7%8C%AB%E3%81%A7%E3%81%82%E3%82%8B_part1.pdf",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "国立国会図書館デジタルコレクション（NDL 1184660）『吾輩は猫である』岩波書店版 扉、Wikimedia Commons 経由（PDF 第 3 页左半）",
@@ -50,6 +51,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9f/NDL886555_%E4%B8%89%E5%9B%9B%E9%83%8E_part1.pdf/page1-960px-NDL886555_%E4%B8%89%E5%9B%9B%E9%83%8E_part1.pdf.jpg",
         "sha256": "97b963e12e8ed9ed23bf245fc8fe2e9f0f44768815b0b456862d5d7d16be5a25",
+        "originalSha1": "56f4468127cf003ec0ed00286bc0131b487d1235",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:NDL886555_%E4%B8%89%E5%9B%9B%E9%83%8E_part1.pdf",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "国立国会図書館デジタルコレクション（NDL 886555）『三四郎』春陽堂 扉、Wikimedia Commons 経由（PDF 第 1 页左半）",
@@ -104,6 +106,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/cc/NDL876658_%E6%B0%B4%E6%B2%AB%E9%9B%86_part1.pdf/page1-960px-NDL876658_%E6%B0%B4%E6%B2%AB%E9%9B%86_part1.pdf.jpg",
         "sha256": "6367b32001de7a085932d8516e90f954aeb9665515da382b999b9a31e53ad0e9",
+        "originalSha1": "3b6c1daa546e803c0464b71a8a01c8cdf98eea13",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:NDL876658_%E6%B0%B4%E6%B2%AB%E9%9B%86_part1.pdf",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "国立国会図書館デジタルコレクション（NDL 876658）『水沫集』（1892、『舞姫』を収める鴎外初の作品集）目次頁、Wikimedia Commons 経由（PDF 第 1 页左半）。Commons 上没有单行本『舞姫』（鴎外）的书影，故用收录集代替",
@@ -134,6 +137,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0b/NDL1884801_%E5%9D%8A%E3%81%A4%E3%81%A1%E3%82%84%E3%82%93.pdf/page1-960px-NDL1884801_%E5%9D%8A%E3%81%A4%E3%81%A1%E3%82%84%E3%82%93.pdf.jpg",
         "sha256": "221f5fbc3b27ef52204b7d6a984027bf8747f9789d64bd79e7f055eee2d8f95e",
+        "originalSha1": "f818b9e084ce941d964b4290049c21ddbb6aaa0d",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:NDL1884801_%E5%9D%8A%E3%81%A4%E3%81%A1%E3%82%84%E3%82%93.pdf",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "国立国会図書館デジタルコレクション（NDL 1884801）『坊つちやん』岩波文庫 表紙、Wikimedia Commons 経由（PDF 第 1 页左半）",
@@ -188,6 +192,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/NDL917015_%E8%8D%89%E6%9E%95_part1.pdf/page2-960px-NDL917015_%E8%8D%89%E6%9E%95_part1.pdf.jpg",
         "sha256": "cc87e31aace7225e0875d1ce6b64c373a32209c09b7d809d8a079f12b72a8626",
+        "originalSha1": "52c415363c121e769e09f4afc34a0baaedf0c816",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:NDL917015_%E8%8D%89%E6%9E%95_part1.pdf",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "国立国会図書館デジタルコレクション（NDL 917015）『草枕』表紙、Wikimedia Commons 経由（PDF 第 2 页左半）",
@@ -218,6 +223,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c6/NDL1133078_%E6%B2%B3%E7%AB%A5.pdf/page3-960px-NDL1133078_%E6%B2%B3%E7%AB%A5.pdf.jpg",
         "sha256": "8cbacf6f5cbe17ca643925b0b5fb4772ebc98133e9e2237a11d8472470e978f1",
+        "originalSha1": "6a17a28af96efce25477bf803d8c5f229e1c38ed",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:NDL1133078_%E6%B2%B3%E7%AB%A5.pdf",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "国立国会図書館デジタルコレクション（NDL 1133078）『河童』扉、Wikimedia Commons 経由（PDF 第 3 页左半）",
@@ -318,6 +324,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/70/Tos-poster.png/960px-Tos-poster.png",
         "sha256": "4de360140a8614e7d939c4b7344d51505cbd0909eb0ca705575c42fde76dce48",
+        "originalSha1": "9b29496912eef6ebb10ac51748feab5979771746",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Tos-poster.png",
         "license": "CC BY 3.0",
         "attribution": "(CC) Blender Foundation | Project Mango"
@@ -337,6 +344,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0c/ElephantsDreamPoster.jpg/960px-ElephantsDreamPoster.jpg",
         "sha256": "5eb77c4848787562daedb12fb3f9d97c99975d3138283a06114f05e1180cd01d",
+        "originalSha1": "a05b65788e6bfc1f4d487970c1567347ea2fb00a",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:ElephantsDreamPoster.jpg",
         "license": "CC BY 4.0",
         "attribution": "Bassam Kurdali, Andy Goralczyk, and the Blender Foundation"
@@ -356,6 +364,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fd/Charge-movie_poster.jpg/960px-Charge-movie_poster.jpg",
         "sha256": "94cc2c3da12ca7e69fd26c39119a081636c12f85f528300585dc6c6cded8a3eb",
+        "originalSha1": "c192e60fee08bcbfb93ee59ec9288de1bd9d6fcc",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Charge-movie_poster.jpg",
         "license": "CC BY 4.0",
         "attribution": "Blender Studio"
@@ -672,6 +681,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/SuperTuxKart_in-race_%282018%29.png/960px-SuperTuxKart_in-race_%282018%29.png",
         "sha256": "52004fe08f1300fe6d8e2cd4afd9abe1e31bb392e010ec53a59a1d64b476b135",
+        "originalSha1": "49c273408a609aba3a685b7fd9a66e8f1510e7f4",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:SuperTuxKart_in-race_(2018).png",
         "license": "CC BY-SA 4.0",
         "attribution": "QwertyChouskie, Wikimedia Commons"
@@ -691,6 +701,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8e/0_A.D._alpha_25_-_playing_as_Spartans.jpg/960px-0_A.D._alpha_25_-_playing_as_Spartans.jpg",
         "sha256": "e7290d4478f50de0170881ed5d587d1bf9b964256745069b42742bfed48bacce",
+        "originalSha1": "b6b9839ccb01dd10487c600381e71217ddc793ff",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:0_A.D._alpha_25_-_playing_as_Spartans.jpg",
         "license": "CC BY-SA 3.0",
         "attribution": "Wildfire Games, Wikimedia Commons"
@@ -729,6 +740,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a8/The_Battle_for_Wesnoth-Title_Screen.png/960px-The_Battle_for_Wesnoth-Title_Screen.png",
         "sha256": "a69842223102766dbde6f190829d65539f64ed501be6b92fe38a0d12e99a5469",
+        "originalSha1": "b8e6ab4fc1c8ba7f61782c003752400a5c58cf61",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:The_Battle_for_Wesnoth-Title_Screen.png",
         "license": "GPL（Wikimedia Commons 标注）",
         "attribution": "Wesnoth Team, Wikimedia Commons"
@@ -756,6 +768,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a5/Tsunami_by_hokusai_19th_century.jpg/960px-Tsunami_by_hokusai_19th_century.jpg",
         "sha256": "f615e079c64a69bcb50bd6c832c9d5d35359077c216ed90bf5806ef28df01c0c",
+        "originalSha1": "e476be87b15afe8b9ae0060a4886305528f2eba5",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "葛飾北斎「神奈川沖浪裏」、Wikimedia Commons",
@@ -789,6 +802,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/57/Red_Fuji_southern_wind_clear_morning.jpg/960px-Red_Fuji_southern_wind_clear_morning.jpg",
         "sha256": "c0241037f41e21afd76877fb4e5593b6279f05d0eafc7c92f1f6fd980a1138c1",
+        "originalSha1": "ad10c5bf96a9956f862770118c1eaaf1ab14c71a",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "葛飾北斎「凱風快晴」、Wikimedia Commons",
@@ -823,6 +837,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5c/Plum_garden_at_Kameido_%28Kameido_umeyashiki%29_%28CBL_J_2693%29.jpg/960px-Plum_garden_at_Kameido_%28Kameido_umeyashiki%29_%28CBL_J_2693%29.jpg",
         "sha256": "4ff8d866e568b94ab2d8a808d7110e5fd79e0ac789d5e0b5262af1ff4abeb378",
+        "originalSha1": "6371a2f18a811f541127cc407a1ca466043a413d",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Plum_garden_at_Kameido_(Kameido_umeyashiki)_(CBL_J_2693).jpg",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "歌川広重「名所江戸百景 亀戸梅屋舗」、Chester Beatty Library、Wikimedia Commons",
@@ -856,6 +871,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Ando_Hiroshige_-_Kambara-_Evening_Snow_-_1940.984_-_Cleveland_Museum_of_Art.jpg/960px-Ando_Hiroshige_-_Kambara-_Evening_Snow_-_1940.984_-_Cleveland_Museum_of_Art.jpg",
         "sha256": "5cf566cf207c7894592a43bba677b27a72470d37ecfd9f5eaed109a3a425b57a",
+        "originalSha1": "35c1e02361be222ff1f6d28be49081d9e9e60f0b",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Ando_Hiroshige_-_Kambara-_Evening_Snow_-_1940.984_-_Cleveland_Museum_of_Art.jpg",
         "license": "CC0（Cleveland Museum of Art Open Access）",
         "attribution": "歌川広重「東海道五拾三次 蒲原 夜之雪」、Cleveland Museum of Art、Wikimedia Commons",
@@ -889,6 +905,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e3/Fireworks_at_Ryogoku_%28Ryogoku_Hanabi%29%2C_No._98_from_One_Hundred_Famous_Views_of_Edo.jpg/960px-Fireworks_at_Ryogoku_%28Ryogoku_Hanabi%29%2C_No._98_from_One_Hundred_Famous_Views_of_Edo.jpg",
         "sha256": "2dc03bc9f890d17c250a1b0bae59cdd6912e6bbbd8f7ac95cac739138b4bb51d",
+        "originalSha1": "a023017c29b6700adefe732db6a7a686bed54641",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Fireworks_at_Ryogoku_(Ryogoku_Hanabi),_No._98_from_One_Hundred_Famous_Views_of_Edo.jpg",
         "license": "Public domain（Wikimedia Commons 标注）",
         "attribution": "歌川広重「名所江戸百景 両国花火」、Wikimedia Commons",
@@ -922,6 +939,7 @@
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/14/Ueno_sannai_tsuki_no_matsu_LCCN2008660968.jpg/960px-Ueno_sannai_tsuki_no_matsu_LCCN2008660968.jpg",
         "sha256": "df6e195888cca31626979327fc53059564cb3c55518301470a2080b13d141f8f",
+        "originalSha1": "da7ebdd55fb412942b77b294a466c9d689f76d1b",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Ueno_sannai_tsuki_no_matsu_LCCN2008660968.jpg",
         "license": "Public domain（Library of Congress、Wikimedia Commons 标注）",
         "attribution": "歌川広重「名所江戸百景 上野山内月のまつ」、Library of Congress、Wikimedia Commons",

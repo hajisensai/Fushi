@@ -100,6 +100,7 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart'
 import 'package:fushi/src/srs/srs_providers.dart'
     show
         miningDestinationProvider,
+        srsChangeFeedScopeOverrides,
         srsEngineProvider,
         srsRevisionProvider,
         srsStoreChangeFeedProvider,

@@ -9,6 +9,7 @@ spec 见同目录 3.4.0.json：segments 依次是
   clip   实机片段：file（相对 --clips）/ from / to（秒，可省）/ caption / tag
          vertical: {"x": 0.3, "w": 0.6} 竖版只取画面横向这一段（省略 = 整幅，字会偏小）
   flash  文字快闪：items（[标题, 说明]）/ secondsEach
+         on: {"vertical": {"to": 6, "caption": "…"}} 该版式下覆盖本段的字段（短视频截短、换文案）
 任意段都可写 chapter（发布包章节名，缺省用 tag / title）与 skipOn（["vertical", "xiaohongshu"]，
 该版式 / 平台不用这一段）。
 无配音：字幕条烧进画面，片段保留 app 原声，--bgm 给了就垫在下面（片段原声处自动压低）。
@@ -34,8 +35,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from storyboard import used_segments
+
 FPS = 60
-FADE = 0.3  # 段间过渡（秒）：淡到品牌底色，不过黑，标题卡之间不闪
+SLIDE_IN, SLIDE_OUT = 0.42, 0.24  # 片段滑入 / 滑出（秒）：前一段加速离场、后一段接着这个速度刹停
+FADE = 0.3  # 文字卡收尾（秒）：文字淡出，底图不动
 ENTER = 0.7  # 卡片每行文字的进场时长（秒）
 STAGGER = 0.12  # 行与行错开（秒）
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"  # 成片响度（B 站等平台常见 -14～-16 LUFS）
@@ -94,6 +98,19 @@ def ease_out(t: float) -> float:
 
 
 def wrap(d: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
+    """折行；末行只剩一两个字时收窄重排，让各行匀一些（行数不变）。"""
+    lines = _wrap(d, text, font, width)
+    narrow = width
+    while len(lines) > 1 and len(lines[-1]) <= 2 and narrow > width * 0.6:
+        narrow -= width * 0.05
+        tighter = _wrap(d, text, font, narrow)
+        if len(tighter) != len(lines):
+            break
+        lines = tighter
+    return lines
+
+
+def _wrap(d: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
     """按宽度折行：西文单词不拆开，句读跟着前一个字走。"""
     lines: list[str] = []
     for para in text.split("\n"):
@@ -126,10 +143,6 @@ class Painter:
 
     def font(self, bold: bool, size: int) -> ImageFont.FreeTypeFont:
         return ImageFont.truetype(self.bold if bold else self.regular, size)
-
-    @property
-    def bg_hex(self) -> str:
-        return "0x%02X%02X%02X" % self.bg
 
     def _background(self) -> Image.Image:
         w, h = self.layout.w, self.layout.h
@@ -311,13 +324,10 @@ def card_frames(base: Image.Image, layers: list[Image.Image]):
         yield frame.tobytes()
 
 
-def fades(bg: str, seconds: float, fade_in: bool, fade_out: bool) -> str:
-    out = ""
-    if fade_in:
-        out += f",fade=t=in:d={FADE}:color={bg}"
-    if fade_out:
-        out += f",fade=t=out:st={max(0.0, seconds - FADE):.3f}:d={FADE}:color={bg}"
-    return out
+def slide_x(dur: float) -> str:
+    """片段的横向位移（像素，overlay 的 x 表达式）：右侧刹停入场，向左加速离场。"""
+    return (f"W*pow(1-clip(t/{SLIDE_IN},0,1),4)"
+            f"-W*pow(clip((t-{dur - SLIDE_OUT:.3f})/{SLIDE_OUT},0,1),3)")
 
 
 def text_segment(painter: Painter, base: Image.Image, layers: list[Image.Image], seconds: float, out: Path,
@@ -325,10 +335,15 @@ def text_segment(painter: Painter, base: Image.Image, layers: list[Image.Image],
     lay = painter.layout
     if seconds < ENTER + STAGGER * (len(layers) - 1) + 0.8:
         raise SpecError(f"文字卡只有 {seconds} 秒，进场动画放完就没时间读了")
+    graph = f"[0:v]tpad=stop_mode=clone:stop_duration={seconds},trim=duration={seconds:.3f},format=gbrp,settb=1/{FPS}"
+    plate = out.with_suffix(".plate.png")
+    painter.background.save(plate)
+    if fade_out:
+        graph += (f"[text];[2:v]format=gbrp,{HOLD},fps={FPS},trim=duration={seconds:.3f},settb=1/{FPS}[plate];"
+                  f"[text][plate]xfade=transition=fade:duration={FADE}:offset={seconds - FADE:.3f}")
     run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{lay.w}x{lay.h}", "-r", str(FPS), "-i", "-",
-         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-         "-vf", f"tpad=stop_mode=clone:stop_duration={seconds}" + fades(painter.bg_hex, seconds, False, fade_out)
-         + "," + TO_YUV,
+         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-i", str(plate),
+         "-filter_complex", graph + "," + TO_YUV + "[v]", "-map", "[v]", "-map", "1:a",
          "-t", f"{seconds:.3f}", *encoder(draft), str(out)], feed=card_frames(base, layers))
 
 
@@ -348,12 +363,12 @@ def clip_segment(seg: dict, src: Path, start: float, dur: float, out: Path, work
     lay = painter.layout
     cap = work / (out.stem + "-cap.png")
     painter.caption(seg.get("caption", ""), seg.get("tag", ""), seg.get("captionPos") == "top").save(cap)
-    inputs = ["-ss", f"{start}", "-t", f"{dur}", "-i", str(src),
-              "-i", str(cap)]
+    base = work / (out.stem + "-base.png")
+    painter.background.save(base)
+    inputs = ["-ss", f"{start}", "-t", f"{dur}", "-i", str(src), "-i", str(cap), "-i", str(base)]
+    slide = slide_x(dur)
     if lay.vertical:
         # 竖版：品牌底 + 上方大字 + 下方圆角画面。
-        base = work / (out.stem + "-base.png")
-        painter.background.save(base)
         crop = seg.get("vertical", {})
         cx, cw = float(crop.get("x", 0)), float(crop.get("w", 1))
         if not (0 <= cx and 0 < cw and cx + cw <= 1.0001):
@@ -366,10 +381,10 @@ def clip_segment(seg: dict, src: Path, start: float, dur: float, out: Path, work
         big = Image.new("L", (fw * 4, fh * 4), 0)
         ImageDraw.Draw(big).rounded_rectangle((0, 0, fw * 4 - 1, fh * 4 - 1), 144, fill=255)
         big.resize((fw, fh), Image.LANCZOS).save(mask)
-        inputs += ["-i", str(base), "-i", str(mask)]
+        inputs += ["-i", str(mask)]
         graph = (f"[0:v]fps={FPS},crop=iw*{cw}:ih:iw*{cx}:0,scale={fw}:{fh}:flags=lanczos,format=gbrp[fg];"
                  f"[3:v]format=gray,{HOLD}[m];[fg][m]alphamerge[card];"
-                 f"[2:v]format=gbrp,{HOLD}[canvas];[canvas][card]overlay=(W-w)/2:{560 + min(140, (box_h - fh) // 2)}:format=gbrp:shortest=1[base];")
+                 f"[2:v]format=gbrp,{HOLD}[canvas];[canvas][card]overlay=x='(W-w)/2+{slide}':y={560 + min(140, (box_h - fh) // 2)}:format=gbrp:shortest=1[base];")
         n_in = 4
     else:
         # 横版：同比例铺满；竖长片段（漫画）两侧用模糊放大的同一画面垫底。
@@ -378,11 +393,15 @@ def clip_segment(seg: dict, src: Path, start: float, dur: float, out: Path, work
                  f"crop={lay.w // 4}:{lay.h // 4},boxblur=10:2,eq=brightness=-0.08,scale={lay.w}:{lay.h}[bg];"
                  f"[b]scale={lay.w}:{lay.h}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
                  f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=gbrp[base];")
-        n_in = 2
-    graph += (f"[1:v]format=rgba,{HOLD},fade=t=in:st=0.35:d=0.35:alpha=1,"
+        n_in = 3
+    # 字幕条跟在画面后面进场（慢半拍），离场前先收掉。
+    graph += (f"[1:v]format=rgba,{HOLD},fade=t=in:st=0.4:d=0.35:alpha=1,"
               f"fade=t=out:st={max(0.0, dur - 0.6):.3f}:d=0.3:alpha=1[cap];"
-              f"[base][cap]overlay=0:'if(lt(t,1.1),28*pow(1-clip((t-0.35)/0.7,0,1),4),0)':format=gbrp:shortest=1"
-              + fades(painter.bg_hex, dur, True, True) + "," + TO_YUV + "[v]")
+              f"[base][cap]overlay=0:'if(lt(t,1.2),28*pow(1-clip((t-0.4)/0.7,0,1),4),0)':format=gbrp:shortest=1")
+    if not lay.vertical:
+        graph += (f"[full];[2:v]format=gbrp,{HOLD}[canvas];"
+                  f"[canvas][full]overlay=x='{slide}':y=0:format=gbrp:shortest=1")
+    graph += "," + TO_YUV + "[v]"
 
     # 原声，外加 audioCues：录屏只有画面时，把 app 当时播的音频按原时刻混回来（cues.json 由录制场景写，
     # [{"atMs": 相对片段开头, "file": 同目录文件名}]，文件可以是音频也可以是带声音的视频片段）。
@@ -412,10 +431,6 @@ def clip_segment(seg: dict, src: Path, start: float, dur: float, out: Path, work
 
 
 # ───────────────────────────── 分镜 ─────────────────────────────
-
-
-def used_segments(spec: dict, target: str) -> list[dict]:
-    return [s for s in spec["segments"] if target not in s.get("skipOn", [])]
 
 
 def check(spec: dict, clips: Path, painter: Painter) -> None:

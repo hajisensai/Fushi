@@ -720,6 +720,8 @@ Future<void> _sceneUvSrs(_Ctx c) async {
         builder: (_) => ProviderScope(
           overrides: <Override>[
             srsStoreProvider.overrideWith((Ref ref) async => store),
+            // 换库必须连变更流与派生信号一起换，否则 riverpod 拒读「只覆写了一半」的依赖。
+            ...srsChangeFeedScopeOverrides(),
           ],
           child: _UvSrsStatsPage(reviews: reviews),
         ),

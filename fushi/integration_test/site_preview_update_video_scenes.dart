@@ -478,10 +478,10 @@ Future<void> _sceneUvPaste(_Ctx c) async {
   await _hold(tester, const Duration(seconds: 1));
 }
 
-/// 音乐：在线音源（内置 YouTube）搜到的真歌，封面与逐行歌词由 app 自己拉（LRCLIB），
+/// 音乐：内置 YouTube 音源搜到的真歌，封面与逐行歌词由 app 自己拉（LRCLIB），声音放本地同一首，
 /// 连着放几段、每段换一种全屏歌词动画。素材夹具 `uv.json` 的 `music`：
-/// `{query, videoId, audio, startMs, stepMs, modes}`；`audio` 是同一首的本地音频，
-/// 只给后期混音（录屏本身无声），与 app 在放的位置逐段对齐。
+/// `{query, videoId, audio, startMs, stepMs, modes}`；`audio` 是同一首的本地音频，app 放它，
+/// 后期也用它混音（录屏本身无声），与 app 在放的位置逐段对齐。
 Future<void> _sceneUvLyrics(_Ctx c) async {
   expect(_kUv, isNotEmpty, reason: 'uv-lyrics 需要 SITE_PREVIEW_UV');
   final WidgetTester tester = c.tester;
@@ -504,7 +504,18 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
     (MusicServerTrack t) => t.id == m['videoId'],
     orElse: () => fail('YouTube 搜索结果里没有 ${m['videoId']}：${hits.tracks}'),
   );
-  final MusicPlayItem item = musicServerPlayItem(yt, track);
+  // 曲目信息来自搜索，声音放夹具里的同一首：YouTube 会按网络出口要求登录验证（取流全被拒），
+  // 录制不能依赖它。歌词仍由 app 自己按曲目信息在线匹配。
+  final MusicPlayItem online = musicServerPlayItem(yt, track);
+  final MusicPlayItem item = MusicPlayItem(
+    trackUid: 'site-preview-${track.id}',
+    path: audio,
+    title: online.title,
+    artist: online.artist,
+    album: online.album,
+    durationMs: online.durationMs,
+    coverPath: online.coverPath,
+  );
   final MusicPlayerEngine engine = c.appModel.musicHost.musicSession.engine;
 
   final String userMode = c.appModel.prefsRepo.musicVisualizerMode;
@@ -518,7 +529,7 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
       tester,
       () => engine.position > const Duration(seconds: 1),
       timeout: const Duration(seconds: 60),
-      what: '在线曲目起播',
+      what: '曲目起播',
     );
     await engine.seek(Duration(milliseconds: startMs - 3000));
     unawaited(
