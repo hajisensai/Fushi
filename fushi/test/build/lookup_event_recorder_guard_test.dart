@@ -249,6 +249,10 @@ const Map<String, _Surface> _surfaces = <String, _Surface>{
       _Surface.notALookup,
   // 收藏批量制卡：逐条预览已收藏的词条，不是查词。
   'lib/src/media/favorites/favorite_batch_mining.dart': _Surface.notALookup,
+  // 全屏字幕浏览器制卡卡片里的词条预览：给卡片取字段的只读件（IgnorePointer，host 没有制卡 / 收藏桥），
+  // 跟着长按选的制卡范围走，不是查词。
+  'lib/src/pages/implementations/video_subtitle_mine_preview.dart':
+      _Surface.notALookup,
   // 串流副屏面板：显示串流页那次查词的结果，制卡也转回串流页（game_stream_page 记这次查词）。
   'lib/src/pages/implementations/game_stream_companion_page.dart':
       _Surface.notALookup,
