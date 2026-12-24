@@ -769,7 +769,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
     ], _listIndex),
   },
   'lib/src/media/manga/audio/manga_audio_package_import.dart': <String, _Use>{
-    '_verifyVolumeFiles': _Use(<String>[r'relative(e.path)'], _relativeKey),
     'revertMangaAudioPackageImport': _Use(<String>[
       r"contains('$k')",
       r"contains('${add['bookKey']}')",

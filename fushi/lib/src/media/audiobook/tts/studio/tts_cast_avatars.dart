@@ -16,6 +16,7 @@ import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_origins.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
@@ -111,7 +112,9 @@ Map<int, ImageProvider> ttsCastAvatarImages(
 /// 系列里的一卷。
 typedef TtsCastVolume = ({String bookKey, String title});
 
-/// 这本书所属系列的各卷，按系列顺序；不属于系列时只有它自己。
+/// 这本书所属系列的各卷，按系列顺序；不属于系列时只有它自己。系列里等着某一卷导入的头像
+/// （[CastAvatar.isPending]），那一卷已经在系列里的顺带对上（[series] 就地更新）——书可以从
+/// 任何入口进书库，所以在用到各卷先后的这里对，不挂在某个导入流程上。
 Future<List<TtsCastVolume>> loadTtsCastVolumes(
   AudioProductionHost host,
   String bookKey,
@@ -120,6 +123,16 @@ Future<List<TtsCastVolume>> loadTtsCastVolumes(
   final List<String> keys = series == null
       ? <String>[bookKey]
       : await seriesMemberBooks(host, series.seriesKey);
+  if (series != null) {
+    final Directory dir = ttsCastAvatarDirFor(host);
+    for (final String name in await resolvePendingSeriesAvatars(
+      host,
+      series,
+      keys,
+    )) {
+      await deleteTtsCastAvatar(dir, name);
+    }
+  }
   return <TtsCastVolume>[
     for (final String key
         in keys.contains(bookKey) ? keys : <String>[...keys, bookKey])

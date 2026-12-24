@@ -138,6 +138,7 @@
   "audiobook_studio_cast_avatar_from_book": "Crop from the book's illustrations",
   "audiobook_studio_cast_avatar_from_file": "Choose an image",
   "audiobook_studio_cast_avatar_hint": "Shown in the chat-bubble playback animation. Add several to switch at later chapters or volumes; a single one is used throughout.",
+  "audiobook_studio_cast_avatar_missing_volume": "${title} (not on this device)",
   "audiobook_studio_cast_avatar_no_images": "This book has no usable illustrations",
   "audiobook_studio_cast_avatar_remove": "Remove avatar",
   "audiobook_studio_cast_avatar_scope": "New avatars: ${scope}",

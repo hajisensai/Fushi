@@ -101,6 +101,25 @@ class CastVoiceAssignment {
     }
   }
 
+  /// 整份换成 [source] 的内容（撤销导入时放回原样）。
+  void assignFrom(CastVoiceAssignment source) {
+    final CastVoiceAssignment from = source.copy();
+    defaultVoice = from.defaultVoice;
+    narrationVoice = from.narrationVoice;
+    byCharacter
+      ..clear()
+      ..addAll(from.byCharacter);
+    byCharacterKind
+      ..clear()
+      ..addAll(from.byCharacterKind);
+    retryVoices
+      ..clear()
+      ..addAll(from.retryVoices);
+    avatars
+      ..clear()
+      ..addAll(from.avatars);
+  }
+
   CastVoiceAssignment copy() => CastVoiceAssignment.fromJson(toJson());
 
   Map<String, Object?> toJson() => <String, Object?>{
