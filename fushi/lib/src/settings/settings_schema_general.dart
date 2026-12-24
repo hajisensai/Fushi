@@ -6,8 +6,11 @@
 library;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:fushi/src/settings/settings_schema_listening.dart';
 import 'package:fushi/src/settings/settings_schema_discord_presence.dart';
@@ -47,18 +50,8 @@ SettingsDestination buildGeneralDestination() {
       ),
       // 学习时长怎么算是跨媒介的同一套口径（空闲判定对小说 / PDF / 漫画 / 视频都
       // 生效，听歌是否计入也进同一份统计），所以从各自的阅读 / 音乐页提到这里；
-      // 计时器、字数等读数的显示开关仍留在各阅读界面。
-      SettingsSection(
-        id: 'general.section.study_clock',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_general_section_study_clock,
-        footer: t.settings_general_study_clock_footer,
-        items: <SettingsItem>[
-          ...buildStudyClockItems(),
-          buildMusicListeningCountsAsStudyItem(),
-          buildStudyGoalsNavigationItem('general.study_goals'),
-        ],
-      ),
+      // 计时器、字数等读数的显示开关仍留在各阅读界面。低频调优项，默认收起。
+      _studyClockSection(),
       // 听力保护：连续收听提醒对音乐 / 有声书 / 视频一视同仁，跨媒介所以放通用。
       SettingsSection(
         id: 'general.section.hearing',
@@ -84,3 +77,17 @@ SettingsDestination buildGeneralDestination() {
     ],
   );
 }
+
+SettingsSection _studyClockSection() => SettingsSection(
+  id: 'general.section.study_clock',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_general_section_study_clock,
+  footer: t.settings_general_study_clock_footer,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_studyClockSection(), c),
+  items: <SettingsItem>[
+    ...buildStudyClockItems(),
+    buildMusicListeningCountsAsStudyItem(),
+    buildStudyGoalsNavigationItem('general.study_goals'),
+  ],
+);

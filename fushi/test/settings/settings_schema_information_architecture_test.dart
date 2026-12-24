@@ -7,12 +7,14 @@ import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
+import 'package:fushi/src/settings/settings_schema_game.dart';
 import 'package:fushi/src/settings/settings_schema_general.dart';
 import 'package:fushi/src/settings/settings_schema_listening.dart';
 import 'package:fushi/src/settings/settings_schema_local_services.dart';
 import 'package:fushi/src/settings/settings_schema_lookup.dart';
 import 'package:fushi/src/settings/settings_schema_manga.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart';
+import 'package:fushi/src/settings/settings_schema_music.dart';
 import 'package:fushi/src/settings/settings_schema_navigation.dart';
 import 'package:fushi/src/settings/settings_schema_profiles.dart';
 import 'package:fushi/src/settings/settings_schema_reading.dart';
@@ -28,6 +30,8 @@ List<SettingsDestination> _destinations() => <SettingsDestination>[
   // 听书是独立分类，分区不再挂在阅读下面。
   buildListeningDestination(),
   buildMangaDestination(),
+  buildMusicDestination(),
+  buildGameDestination(),
   buildVideoDestination(),
   // 视频画面 / 字幕两组分区住在子页里，唯一性同样要覆盖它们。
   buildVideoPictureDestination(),
@@ -120,16 +124,26 @@ void main() {
       'video.subtitle.preview',
       reason: 'The subtitle style preview leads the subtitle group.',
     );
-    // 进阶组折叠：首页的音频与高级；子页本身已是二级入口，里面只有色彩折叠。
+    // 进阶 / 低频组默认折叠：首页保留播放、画面与字幕入口、操控、弹幕常显；
+    // 画面子页保留缩放与画质常显，HDR / 色彩收起；字幕子页保留外观、位置、轨道常显，
+    // 听力练习 / 硬字幕 / 获取与对齐收起。
     for (final SettingsSection section in <SettingsSection>[
       ...buildVideoDestination().sections,
       ...buildVideoPictureDestination().sections,
       ...buildVideoSubtitleDestination().sections,
     ]) {
       final bool advanced = <String>{
-        'video.section.color',
+        'video.section.immersive',
+        'video.section.disc',
         'video.section.audio',
+        'video.section.capture',
+        'video.section.library',
         'video.section.advanced',
+        'video.section.hdr',
+        'video.section.color',
+        'video.section.subtitle_listening',
+        'video.section.subtitle_hardsub',
+        'video.section.subtitle_behavior',
       }.contains(section.id);
       expect(
         section.presentation,

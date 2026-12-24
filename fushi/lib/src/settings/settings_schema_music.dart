@@ -16,6 +16,8 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/settings/settings_schema_music_lyrics.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -47,6 +49,8 @@ SettingsDestination buildMusicDestination() {
     icon: homeNavItemFor(HomeTab.music).icon,
     sections: <SettingsSection>[
       SettingsSection(
+        id: 'music.section.playback',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.music_playback_section,
         items: <SettingsItem>[
           SettingsSwitchItem(
@@ -136,7 +140,8 @@ SettingsDestination buildMusicDestination() {
                 },
             icon: FushiIcons.playlist,
             defaultValue: false,
-            // 只在交叉淡入真正生效时有意义（关 / 独占 / 硬件直出时置灰，原因见副标题）。
+            visible: (SettingsContext c) => c.prefs.musicCrossfadeMs > 0,
+            // 交叉淡入开启但处于独占 / 硬件直出时置灰，原因见副标题。
             enabled: (SettingsContext c) =>
                 musicCrossfadeAvailability(
                   c.appModel.musicHost.musicSession.engine.currentSettings,
@@ -173,203 +178,214 @@ SettingsDestination buildMusicDestination() {
         ],
       ),
       // 响度单独成组：ReplayGain 与响度测量都是让不同曲目听起来一样响，不属于播放行为。
-      SettingsSection(
-        id: 'music.section.loudness',
-        title: t.settings_music_loudness_section_title,
-        items: <SettingsItem>[
-          SettingsSwitchItem(
-            id: 'music.replaygain',
-            title: t.music_replaygain_title,
-            subtitle: t.music_replaygain_hint,
-            icon: FushiIcons.volumeUp,
-            defaultValue: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.musicReplayGain,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.musicHost.setMusicReplayGain(
-                value,
-              );
-            },
-          ),
-          SettingsSliderItem(
-            id: 'music.replaygain_preamp',
-            title: t.music_replaygain_preamp_title,
-            subtitle: t.settings_music_replaygain_preamp_hint,
-            icon: FushiIcons.volumeUp,
-            min: -15,
-            max: 15,
-            divisions: 30,
-            defaultValue: 0,
-            titleReadout: true,
-            commitOnRelease: true,
-            label: (double v) => '${v >= 0 ? '+' : ''}${v.round()} dB',
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicReplayGainPreampDb,
-            onChanged: (SettingsContext c, double v) => c.appModel.musicHost
-                .setMusicReplayGainPreampDb(v.roundToDouble()),
-          ),
-          SettingsSwitchItem(
-            id: 'music.loudness_scan',
-            title: t.music_loudness_scan_title,
-            subtitle: t.music_loudness_scan_hint,
-            icon: FushiIcons.highQuality,
-            defaultValue: true,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicLoudnessScan,
-            onChanged: (SettingsContext c, bool value) =>
-                c.appModel.musicHost.setMusicLoudnessScan(value),
-          ),
-          SettingsActionItem(
-            id: 'music.loudness_scan_now',
-            title: t.music_loudness_scan_now,
-            subtitle: t.settings_music_loudness_scan_now_hint,
-            icon: FushiIcons.highQuality,
-            cli: const SettingsCliAction.tap(),
-            onTap: (SettingsContext c) => unawaited(
-              c.appModel.musicHost.musicLoudness.schedule(force: true),
-            ),
-          ),
-        ],
-      ),
-      SettingsSection(
-        title: t.music_output_section,
-        items: <SettingsItem>[
-          SettingsSwitchItem(
-            id: 'music.exclusive',
-            title: t.music_exclusive_title,
-            subtitle: t.music_exclusive_hint,
-            icon: FushiIcons.verified,
-            defaultValue: false,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicExclusiveOutput,
-            onChanged: (SettingsContext c, bool value) =>
-                c.appModel.musicHost.setMusicExclusiveOutput(value),
-          ),
-          SettingsActionItem(
-            id: 'music.audio_device',
-            title: t.music_audio_device_title,
-            icon: FushiIcons.volumeUp,
-            subtitleBuilder: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicAudioDevice == 'auto'
-                ? t.music_audio_device_auto
-                : c.appModel.prefsRepo.musicAudioDevice,
-            cli: SettingsCliAction(
-              params: const <SettingsCliParam>[
-                SettingsCliParam(
-                  'device',
-                  help:
-                      'mpv audio-device name, e.g. wasapi/{guid}; auto = system default',
-                ),
-              ],
-              run: (SettingsContext c, Map<String, String> args) async {
-                await c.appModel.musicHost.setMusicAudioDevice(args['device']!);
-                return null;
-              },
-            ),
-            onTap: _pickAudioDevice,
-          ),
-          // 音效（P5，可选；id 沿用图示均衡器时代）：子页里总开关、预设、均衡 + 前级、
-          // 音色、声场、限幅器。任何一项生效即非 bit-perfect（信号路径面板单独标「音效」），
-          // 关 / 全部中性时不挂任何滤镜。
-          SettingsNavigationItem(
-            id: 'music.equalizer',
-            title: t.music_effects_title,
-            subtitleBuilder: (SettingsContext c) =>
-                musicAudioEffectsStatusLabel(
-                  c.appModel.musicHost.musicAudioEffects,
-                  c.appModel.musicHost.musicEqPreset,
-                ),
-            icon: FushiIcons.barChart,
-            showIcon: true,
-            child: buildMusicAudioEffectsDestination,
-          ),
-          SettingsSegmentedItem<int>(
-            id: 'music.dsd_rate',
-            title: t.music_dsd_rate_title,
-            subtitle: t.settings_music_dsd_rate_hint,
-            icon: FushiIcons.highQuality,
-            defaultValue: MusicDsdPcmRate.khz176.hz,
-            options: <SettingsSegmentOption<int>>[
-              for (final MusicDsdPcmRate r in MusicDsdPcmRate.values)
-                SettingsSegmentOption<int>(
-                  value: r.hz,
-                  label: '${(r.hz / 1000).toStringAsFixed(1)} kHz',
-                ),
-            ],
-            selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicDsdPcmRate,
-            onChanged: (SettingsContext c, int v) =>
-                c.appModel.musicHost.setMusicDsdPcmRate(v),
-          ),
-        ],
-      ),
+      _musicLoudnessSection(),
+      _musicOutputSection(),
       // 识别（P4，设计 §8.1）：MusicBrainz 主源；AcoustID 需要用户自己的应用 key（本仓
       // 不内置任何 key），没填时声纹这一步跳过并在这里说明；VGMdb 默认关。
-      SettingsSection(
-        title: t.settings_music_scrape_section_title,
-        items: <SettingsItem>[
-          SettingsTextItem(
-            id: 'music.acoustid_api_key',
-            title: t.music_setting_acoustid_key,
-            // 随包内置了应用 key 时，这里只是「填自己的 key 覆盖」；没内置（fork / 无 secret
-            // 的构建）才说明不填就没有声纹识别。
-            subtitle: musicAcoustidBuiltinKeyAvailable
-                ? t.music_setting_acoustid_key_builtin_hint
-                : t.music_setting_acoustid_key_hint,
-            icon: FushiIcons.key,
-            secret: true,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicAcoustidApiKey,
-            onChanged: (SettingsContext c, String v) =>
-                c.appModel.prefsRepo.setMusicAcoustidApiKey(v),
-          ),
-          SettingsSwitchItem(
-            id: 'music.vgmdb',
-            title: t.music_setting_vgmdb,
-            subtitle: t.music_setting_vgmdb_hint,
-            icon: FushiIcons.cloud,
-            defaultValue: false,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicVgmdbEnabled,
-            onChanged: (SettingsContext c, bool v) =>
-                c.appModel.prefsRepo.setMusicVgmdbEnabled(v),
-          ),
-          SettingsActionItem(
-            id: 'music.identify_library',
-            title: t.music_setting_identify_library,
-            subtitle: t.music_setting_identify_library_hint,
-            icon: FushiIcons.refresh,
-            onTap: _identifyLibrary,
-            cli: SettingsCliAction(
-              offPageRunnable: true,
-              run: (SettingsContext c, Map<String, String> args) async {
-                final MusicLibraryScrapeReport r = await c
-                    .appModel
-                    .musicHost
-                    .musicScrape
-                    .scrapeLibrary();
-                return <String, Object?>{
-                  'total': r.total,
-                  'matched': r.matched,
-                  'unmatched': r.unmatched,
-                  'failed': r.failed,
-                  'byMethod': r.byMethod,
-                  'dlsite': r.dlsite.toJson(),
-                };
-              },
-            ),
-          ),
-        ],
-      ),
+      _musicIdentifySection(),
       // 歌词：显示 / 背景 / 全屏动画 / 来源与行为收在一个带实时预览的子页
       // （settings_schema_music_lyrics.dart，用户 2026-12-10 拍板）。
       SettingsSection(
+        id: 'music.section.lyrics',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.music_lyrics_title,
         items: <SettingsItem>[buildMusicLyricsEntryItem()],
       ),
     ],
   );
 }
+
+SettingsSection _musicLoudnessSection() => SettingsSection(
+  id: 'music.section.loudness',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_music_loudness_section_title,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_musicLoudnessSection(), c),
+  items: <SettingsItem>[
+    SettingsSwitchItem(
+      id: 'music.replaygain',
+      title: t.music_replaygain_title,
+      subtitle: t.music_replaygain_hint,
+      icon: FushiIcons.volumeUp,
+      defaultValue: true,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.musicReplayGain,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.musicHost.setMusicReplayGain(value);
+      },
+    ),
+    SettingsSliderItem(
+      id: 'music.replaygain_preamp',
+      title: t.music_replaygain_preamp_title,
+      subtitle: t.settings_music_replaygain_preamp_hint,
+      icon: FushiIcons.volumeUp,
+      visible: (SettingsContext c) => c.prefs.musicReplayGain,
+      min: -15,
+      max: 15,
+      divisions: 30,
+      defaultValue: 0,
+      titleReadout: true,
+      commitOnRelease: true,
+      label: (double v) => '${v >= 0 ? '+' : ''}${v.round()} dB',
+      value: (SettingsContext c) =>
+          c.appModel.prefsRepo.musicReplayGainPreampDb,
+      onChanged: (SettingsContext c, double v) =>
+          c.appModel.musicHost.setMusicReplayGainPreampDb(v.roundToDouble()),
+    ),
+    SettingsSwitchItem(
+      id: 'music.loudness_scan',
+      title: t.music_loudness_scan_title,
+      subtitle: t.music_loudness_scan_hint,
+      icon: FushiIcons.highQuality,
+      defaultValue: true,
+      value: (SettingsContext c) => c.appModel.prefsRepo.musicLoudnessScan,
+      onChanged: (SettingsContext c, bool value) =>
+          c.appModel.musicHost.setMusicLoudnessScan(value),
+    ),
+    SettingsActionItem(
+      id: 'music.loudness_scan_now',
+      title: t.music_loudness_scan_now,
+      subtitle: t.settings_music_loudness_scan_now_hint,
+      icon: FushiIcons.highQuality,
+      cli: const SettingsCliAction.tap(),
+      onTap: (SettingsContext c) =>
+          unawaited(c.appModel.musicHost.musicLoudness.schedule(force: true)),
+    ),
+  ],
+);
+
+SettingsSection _musicOutputSection() => SettingsSection(
+  id: 'music.section.output',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.music_output_section,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_musicOutputSection(), c),
+  items: <SettingsItem>[
+    SettingsSwitchItem(
+      id: 'music.exclusive',
+      title: t.music_exclusive_title,
+      subtitle: t.music_exclusive_hint,
+      icon: FushiIcons.verified,
+      defaultValue: false,
+      value: (SettingsContext c) => c.appModel.prefsRepo.musicExclusiveOutput,
+      onChanged: (SettingsContext c, bool value) =>
+          c.appModel.musicHost.setMusicExclusiveOutput(value),
+    ),
+    SettingsActionItem(
+      id: 'music.audio_device',
+      title: t.music_audio_device_title,
+      icon: FushiIcons.volumeUp,
+      subtitleBuilder: (SettingsContext c) =>
+          c.appModel.prefsRepo.musicAudioDevice == 'auto'
+          ? t.music_audio_device_auto
+          : c.appModel.prefsRepo.musicAudioDevice,
+      cli: SettingsCliAction(
+        params: const <SettingsCliParam>[
+          SettingsCliParam(
+            'device',
+            help:
+                'mpv audio-device name, e.g. wasapi/{guid}; auto = system default',
+          ),
+        ],
+        run: (SettingsContext c, Map<String, String> args) async {
+          await c.appModel.musicHost.setMusicAudioDevice(args['device']!);
+          return null;
+        },
+      ),
+      onTap: _pickAudioDevice,
+    ),
+    // 音效（P5，可选；id 沿用图示均衡器时代）：子页里总开关、预设、均衡 + 前级、
+    // 音色、声场、限幅器。任何一项生效即非 bit-perfect（信号路径面板单独标「音效」），
+    // 关 / 全部中性时不挂任何滤镜。
+    SettingsNavigationItem(
+      id: 'music.equalizer',
+      title: t.music_effects_title,
+      subtitleBuilder: (SettingsContext c) => musicAudioEffectsStatusLabel(
+        c.appModel.musicHost.musicAudioEffects,
+        c.appModel.musicHost.musicEqPreset,
+      ),
+      icon: FushiIcons.barChart,
+      showIcon: true,
+      child: buildMusicAudioEffectsDestination,
+    ),
+    SettingsSegmentedItem<int>(
+      id: 'music.dsd_rate',
+      title: t.music_dsd_rate_title,
+      subtitle: t.settings_music_dsd_rate_hint,
+      icon: FushiIcons.highQuality,
+      defaultValue: MusicDsdPcmRate.khz176.hz,
+      options: <SettingsSegmentOption<int>>[
+        for (final MusicDsdPcmRate r in MusicDsdPcmRate.values)
+          SettingsSegmentOption<int>(
+            value: r.hz,
+            label: '${(r.hz / 1000).toStringAsFixed(1)} kHz',
+          ),
+      ],
+      selected: (SettingsContext c) => c.appModel.prefsRepo.musicDsdPcmRate,
+      onChanged: (SettingsContext c, int v) =>
+          c.appModel.musicHost.setMusicDsdPcmRate(v),
+    ),
+  ],
+);
+
+SettingsSection _musicIdentifySection() => SettingsSection(
+  id: 'music.section.identify',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_music_scrape_section_title,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_musicIdentifySection(), c),
+  items: <SettingsItem>[
+    SettingsTextItem(
+      id: 'music.acoustid_api_key',
+      title: t.music_setting_acoustid_key,
+      // 随包内置了应用 key 时，这里只是「填自己的 key 覆盖」；没内置（fork / 无 secret
+      // 的构建）才说明不填就没有声纹识别。
+      subtitle: musicAcoustidBuiltinKeyAvailable
+          ? t.music_setting_acoustid_key_builtin_hint
+          : t.music_setting_acoustid_key_hint,
+      icon: FushiIcons.key,
+      secret: true,
+      value: (SettingsContext c) => c.appModel.prefsRepo.musicAcoustidApiKey,
+      onChanged: (SettingsContext c, String v) =>
+          c.appModel.prefsRepo.setMusicAcoustidApiKey(v),
+    ),
+    SettingsSwitchItem(
+      id: 'music.vgmdb',
+      title: t.music_setting_vgmdb,
+      subtitle: t.music_setting_vgmdb_hint,
+      icon: FushiIcons.cloud,
+      defaultValue: false,
+      value: (SettingsContext c) => c.appModel.prefsRepo.musicVgmdbEnabled,
+      onChanged: (SettingsContext c, bool v) =>
+          c.appModel.prefsRepo.setMusicVgmdbEnabled(v),
+    ),
+    SettingsActionItem(
+      id: 'music.identify_library',
+      title: t.music_setting_identify_library,
+      subtitle: t.music_setting_identify_library_hint,
+      icon: FushiIcons.refresh,
+      onTap: _identifyLibrary,
+      cli: SettingsCliAction(
+        offPageRunnable: true,
+        run: (SettingsContext c, Map<String, String> args) async {
+          final MusicLibraryScrapeReport r = await c
+              .appModel
+              .musicHost
+              .musicScrape
+              .scrapeLibrary();
+          return <String, Object?>{
+            'total': r.total,
+            'matched': r.matched,
+            'unmatched': r.unmatched,
+            'failed': r.failed,
+            'byMethod': r.byMethod,
+            'dlsite': r.dlsite.toJson(),
+          };
+        },
+      ),
+    ),
+  ],
+);
 
 /// 「听歌计入学习」开关。它是学习统计口径，主家在设置 › 通用；这里只持有 id、偏好键与
 /// 回调，由通用分类调用。离开音乐分类后要自带模块门：音乐模块关掉时不显示。
