@@ -1,0 +1,11 @@
+## BUG-6470 · fushi_lints 插件让 flutter analyze 的内存与时间翻倍
+- **报告**：2026-12-24（用户：`flutter analyze` 为什么要吃 10～17 GB，要从根上降下来）
+- **真实性**：✅ 真 bug。`fushi_lints` 在分析服务器进程里另开一份完整的分析（自己的驱动、自己的元素模型），所以峰值是两份之和；上游 `analysis_server_plugin` 0.3.26 的 `lib/src/plugin_server.dart` 又让插件那一份比主分析更大、更慢：① `_handleResolvedUnit`（1117–1136 行）收到一个库的解析结果后只留定义单元，再调 `getResolvedLibrary` 把整个库重新解析一遍；② `_createContextCollection`（674 行）写死 `withFineDependencies: true`，而 `flutter analyze` 给主分析传的是 `--no-with-fine-dependencies`。GC 日志：`lib` 一份里主分析存活堆 3.9 GB，插件 6.1 GB。
+- **[x] ① 已修复** — `third_party/analysis_server_plugin/lib/src/plugin_server.dart`：把驱动连续报出的同库各单元收齐后直接过规则，不再解析第二遍；细粒度依赖关掉。写法、代价和清理条件见同目录 `PATCHES.md`。
+- **[x] ② 已加自动化测试** — `packages/fushi_lints/test/plugin_server_resolves_once_test.dart` 直接驱动仓库里的副本：每个库只解析一次、不记细粒度依赖、每个单元（含 part，以及缺失 / 重复的 part）都过规则、改了 part 会重新过规则。换成上游原版跑，前两条是红的（解析 6 次而不是 3 次）。
+- **备注**：
+  - 峰值与用时（同一台 Windows，空缓存，参数同 `flutter analyze`，各一次，机器另有任务，用时仅供参考），修复前 → 修复后：`lib` 12429 → 8888 MB、550 → 211 秒；`test` 14640 → 9023 MB、260 → 194 秒；`integration_test` 12536 → 7923 MB、170 → 116 秒。整仓一次没有重测。
+  - 没有漏报：临时去掉全部豁免、不计数位置和作用域限制，再打开哨兵，对 `lib` 用修复前、修复后各跑一次，按「规则 + 文件 + 起止行列 + 消息」比较，都是 242,510 条，差集为空。其中违规 90,625 条（23 条规则），163 个被分析的 part 文件都有命中；其余是哨兵。没有命中的规则只由哨兵证明在跑。
+  - 剩下的内存仍是主分析与插件各一份。不带插件的 `lib` 是 4552 MB / 106 秒。
+  - 翻译文件不是内存大头：`strings.g.dart` 只留接口（17.95 MB → 0.93 MB）后，不带插件的 `lib` 是 4518 MB，带未修复插件的是 12008 MB；import `main.dart` 的 `flutter test` 冷编，编译进程 4.5 GB 左右，前后没有变化。
+  - 代价：IDE 里改了一个库的对外声明，插件会把依赖它的库都重跑一遍，而不只是用到那一处的；只改函数体不受影响。
