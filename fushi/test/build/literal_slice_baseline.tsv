@@ -129,15 +129,11 @@ test/lookup/floating_lyric_lookup_reset_guard_test.dart	1
 test/lookup/gal_attached_capture_suppression_contract_test.dart	2
 test/lookup/gal_attached_click_inflight_guard_test.dart	2
 test/lookup/gal_attached_desktop_popup_click_swallow_guard_test.dart	2
-test/lookup/gal_card_static_prewarm_test.dart	3
 test/lookup/gal_hook_overlay_interaction_prefs_test.dart	2
 test/lookup/gal_hook_overlay_window_lifetime_guard_test.dart	1
 test/lookup/gal_ingame_gamepad_route_test.dart	4
-test/lookup/gal_ingame_lookup_click_swallow_guard_test.dart	3
 test/lookup/gal_ingame_lookup_contract_test.dart	1
 test/lookup/gal_ingame_lookup_single_click_guard_test.dart	1
-test/lookup/gal_lookup_provider_allowlist_parity_test.dart	3
-test/lookup/gal_overlay_click_shield_guard_test.dart	3
 test/lookup/global_lookup_card_selection_hotkey_test.dart	1
 test/lookup/global_lookup_dead_window_recreate_guard_test.dart	1
 test/lookup/global_lookup_desktop_prewarm_guard_test.dart	2
@@ -148,7 +144,6 @@ test/lookup/global_lookup_geometry_epoch_test.dart	1
 test/lookup/global_lookup_hotkey_guard_test.dart	2
 test/lookup/global_lookup_inapp_isolation_guard_test.dart	20
 test/lookup/global_lookup_live_resize_guard_test.dart	1
-test/lookup/global_lookup_no_audio_hint_guard_test.dart	3
 test/lookup/global_lookup_offscreen_repark_guard_test.dart	1
 test/lookup/global_lookup_overlay_copy_guard_test.dart	1
 test/lookup/global_lookup_overlay_hidden_guard_test.dart	2
@@ -160,10 +155,7 @@ test/lookup/global_lookup_status_bar_guard_test.dart	1
 test/lookup/global_lookup_transient_no_owner_guard_test.dart	1
 test/lookup/global_lookup_wheel_passthrough_guard_test.dart	7
 test/lookup/inapp_webview_status_bar_guard_test.dart	1
-test/lookup/ingame_mining_failure_visibility_guard_test.dart	3
-test/lookup/lookup_match_measure_test.dart	3
 test/lookup/lookup_refine_test.dart	1
-test/lookup/lookup_word_highlight_surfaces_guard_test.dart	3
 test/lookup/mac_global_lookup_selection_gate_test.dart	1
 test/lookup/overlay_ctrl_wheel_zoom_test.dart	1
 test/lookup/overlay_mine_reply_notice_test.dart	1

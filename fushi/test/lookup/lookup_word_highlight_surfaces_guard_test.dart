@@ -50,16 +50,13 @@ void main() {
         isTrue,
         reason: 'mixin 未 await onPush 取匹配字数用于高亮',
       );
-      final int link = src.indexOf('onLinkClick: (query, localRect) =>');
+      final List<String> linkBodies = namedArgumentValues(src, 'onLinkClick');
       expect(
-        link,
-        greaterThanOrEqualTo(0),
+        linkBodies,
+        hasLength(1),
         reason: 'mixin onLinkClick 必须是原地跳转（=> navigatePopupInPlace）',
       );
-      final String linkBody = src.substring(
-        link,
-        src.indexOf('onMineEntry:', link),
-      );
+      final String linkBody = linkBodies.single;
       expect(
         linkBody.contains('navigatePopupInPlace('),
         isTrue,
@@ -104,22 +101,16 @@ void main() {
 
     test('阅读器车道 onTextSelected 高亮父卡片；onLinkClick 原地跳转不叠层', () {
       final String src = base.readAsStringSync();
-      final int text = src.indexOf(
-        'onTextSelected: (text, localRect, rubySpans, _) async {',
+      final List<String> textBodies = namedArgumentValues(
+        src,
+        'onTextSelected',
       );
       expect(
-        text,
-        greaterThanOrEqualTo(0),
+        textBodies,
+        isNotEmpty,
         reason: 'base_source_page 缺 onTextSelected',
       );
-      final int idx = src.indexOf('onLinkClick: (query, localRect) =>', text);
-      expect(
-        idx,
-        greaterThanOrEqualTo(0),
-        reason: 'base_source_page 缺原地跳转形态的 onLinkClick',
-      );
-      // 定界用**下一个回调的起点**，不用固定字符数（BUG-2054 的教训）。
-      final String textBody = src.substring(text, idx);
+      final String textBody = textBodies.single;
       expect(
         // 折叠空白比对：`dart format` 会把 `?.highlightSelection(` 折到下一行。
         compactCode(
@@ -128,11 +119,13 @@ void main() {
         isTrue,
         reason: 'reader onTextSelected 未高亮点中的源词',
       );
-      final int nextCallback = src.indexOf('onScrolledToBottom', idx);
-      final String linkBody = src.substring(
-        idx,
-        nextCallback > idx ? nextCallback : src.length,
+      final List<String> linkBodies = namedArgumentValues(src, 'onLinkClick');
+      expect(
+        linkBodies,
+        hasLength(1),
+        reason: 'base_source_page 缺原地跳转形态的 onLinkClick',
       );
+      final String linkBody = linkBodies.single;
       expect(
         linkBody.contains('navigatePopupInPlace('),
         isTrue,
