@@ -3783,38 +3783,20 @@ mod tests {
     /// 1～4 通道、带行尾填充的跨度、偏移裁剪、同尺寸直拷与缩放。
     #[test]
     fn resize_chw_rot90ccw_matches_rotating_first() {
-        type ChwFn = unsafe extern "C" fn(
-            *const u8,
-            usize,
-            usize,
-            u32,
-            u32,
-            u32,
-            u32,
-            u32,
-            u32,
-            u32,
-            i32,
-            u32,
-            u32,
-            i32,
-            i32,
-            u32,
-            i32,
-            *const f64,
-            *const f64,
-            *mut f32,
-            usize,
-        ) -> i32;
         let (mean, std) = ([0.5, 0.4, 0.3], [0.5, 0.6, 0.7]);
-        let run = |f: ChwFn,
+        let run = |rot90ccw: bool,
                    src: &[u8],
                    stride,
                    ch: usize,
                    (x, y, w, h),
                    (dw, dh, pw),
                    out: &mut [f32]| unsafe {
-            f(
+            let entry = if rot90ccw {
+                ffc_image_resize_chw_rot90ccw
+            } else {
+                ffc_image_resize_chw
+            };
+            entry(
                 src.as_ptr(),
                 src.len(),
                 stride,
@@ -3863,27 +3845,11 @@ mod tests {
                     let whole = (0, 0, h as u32, w as u32);
                     let dst = (dw, dh, pw);
                     assert_eq!(
-                        run(
-                            ffc_image_resize_chw_rot90ccw,
-                            &src,
-                            stride,
-                            ch,
-                            rect,
-                            dst,
-                            &mut fused
-                        ),
+                        run(true, &src, stride, ch, rect, dst, &mut fused),
                         status::OK
                     );
                     assert_eq!(
-                        run(
-                            ffc_image_resize_chw,
-                            &rot,
-                            h * ch,
-                            ch,
-                            whole,
-                            dst,
-                            &mut want
-                        ),
+                        run(false, &rot, h * ch, ch, whole, dst, &mut want),
                         status::OK
                     );
                     assert_eq!(fused, want, "{ch}ch {rect:?} -> {dst:?}");
@@ -3893,21 +3859,20 @@ mod tests {
         // 越界裁剪 / 输出太小 / 空指针都给状态码，不碰输出。
         let src = [0u8; 12];
         let mut out = [7f32; 12];
-        let f = ffc_image_resize_chw_rot90ccw;
         assert_eq!(
-            run(f, &src, 6, 3, (1, 0, 2, 2), (2, 2, 2), &mut out),
+            run(true, &src, 6, 3, (1, 0, 2, 2), (2, 2, 2), &mut out),
             status::INVALID_ARGUMENT
         );
         assert_eq!(
-            run(f, &src, 6, 3, (0, 1, 2, 2), (2, 2, 2), &mut out),
+            run(true, &src, 6, 3, (0, 1, 2, 2), (2, 2, 2), &mut out),
             status::BUFFER_TOO_SMALL
         );
         assert_eq!(
-            run(f, &src, 6, 3, (0, 0, 2, 2), (2, 2, 3), &mut out),
+            run(true, &src, 6, 3, (0, 0, 2, 2), (2, 2, 3), &mut out),
             status::BUFFER_TOO_SMALL
         );
         assert_eq!(
-            run(f, &src, 6, 3, (0, 0, 0, 2), (2, 2, 2), &mut out),
+            run(true, &src, 6, 3, (0, 0, 0, 2), (2, 2, 2), &mut out),
             status::INVALID_ARGUMENT
         );
         assert!(out.iter().all(|&v| v == 7.0));
