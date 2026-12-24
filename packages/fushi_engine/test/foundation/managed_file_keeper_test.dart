@@ -33,14 +33,14 @@ final class _FlushRecordingDatabase extends FushiDatabase {
   final List<List<bool>> flushes = <List<bool>>[];
 
   /// 非空时落盘失败。
-  Object? failure;
+  Exception? failure;
 
   @override
   Future<void> flushCommitsToDisk() async {
     flushes.add(<bool>[
       for (final FileSystemEntity e in watched) e.existsSync(),
     ]);
-    if (failure case final Object error) throw error;
+    if (failure case final Exception error) throw error;
   }
 }
 
