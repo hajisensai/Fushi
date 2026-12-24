@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "Nu geen ondertitel",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Vorige aflevering",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "Kwaliteit",
   "video_quality_auto": "Automatisch",
   "video_quality_auto_lowered": "Netwerk is traag — kwaliteit verlaagd naar $label",

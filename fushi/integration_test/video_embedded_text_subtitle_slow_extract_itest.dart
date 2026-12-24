@@ -62,6 +62,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show openLocalVideoBook;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kVideoPrimarySubtitleSectionExpandedPref;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiIconButtonControl;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -394,6 +396,11 @@ void main() {
       if (!await waitForHome(tester)) throw StateError('主页 90s 内未出现');
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
+      // 主字幕折叠行默认收起，下面要读里面「关闭字幕」行的可点状态。
+      await appModel.prefsRepo.set(
+        kVideoPrimarySubtitleSectionExpandedPref,
+        true,
+      );
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final (String uid, String videoPath) = await _seedVideo(repo, realFfmpeg);
       path = videoPath;

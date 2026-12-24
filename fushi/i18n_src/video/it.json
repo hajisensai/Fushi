@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "Nessun sottotitolo al momento",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Episodio precedente",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "Qualità",
   "video_quality_auto": "Automatica",
   "video_quality_auto_lowered": "Rete lenta — qualità ridotta a $label",

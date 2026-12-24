@@ -268,52 +268,103 @@ extension _VideoSubtitle on _VideoFushiPageState {
               : () => unawaited(_openSubtitleStudio(controller)),
         ),
       const FushiDividerControl(height: 1),
-      FushiListTileControl(
-        key: const ValueKey<String>('video-subtitle-off'),
-        leading: const FushiIcon(Icons.subtitles_off),
-        title: Text(t.video_subtitle_off),
-        // TODO-818：「关闭」项高亮判据。本地用显式关闭哨兵；远端模式不落库（关闭仅
-        // 清内存 _currentSubtitleSource=null），故 null 也算关闭，覆盖两种表面。
-        selected:
-            SubtitleTrackRef.parse(_currentSubtitleSource)
-                is SubtitleTrackOff ||
-            (_driver.subtitleRoute.unsetPrimaryMeansOff &&
-                _currentSubtitleSource == null),
-        selectedColor: selectedFg,
-        enabled: !_subtitleLoadingShown,
-        onTap: _subtitleLoadingShown
-            ? null
-            : () => unawaited(_driver.subtitleRoute.turnOffPrimary(controller)),
-      ),
-      ..._driver.subtitleRoute.primarySourceRows(
-        context,
-        controller,
-        selectedFg,
+      // 主字幕与副字幕同一种折叠行（拍板 3g6YdW5W91-rest 第 1 项），收起时副行写出正在
+      // 用哪条。整轨抽取的进度行在上面、不收进来，收着也看得到。
+      VideoSubtitleTrackSection(
+        key: const ValueKey<String>('video-primary-subtitles'),
+        icon: const FushiIcon(FushiIcons.subtitles),
+        title: t.video_primary_subtitle_sources,
+        current: _subtitleTrackSectionLabel(controller, secondary: false),
+        initiallyExpanded:
+            _currentSubtitleSource == null ||
+            _primarySubtitleOff ||
+            appModel.prefsRepo.get(kVideoPrimarySubtitleSectionExpandedPref),
+        onExpansionChanged: (bool expanded) => unawaited(
+          appModel.prefsRepo.set(
+            kVideoPrimarySubtitleSectionExpandedPref,
+            expanded,
+          ),
+        ),
+        children: <Widget>[
+          FushiListTileControl(
+            key: const ValueKey<String>('video-subtitle-off'),
+            leading: const FushiIcon(Icons.subtitles_off),
+            title: Text(t.video_subtitle_off),
+            selected: _primarySubtitleOff,
+            selectedColor: selectedFg,
+            enabled: !_subtitleLoadingShown,
+            onTap: _subtitleLoadingShown
+                ? null
+                : () => unawaited(
+                    _driver.subtitleRoute.turnOffPrimary(controller),
+                  ),
+          ),
+          ..._driver.subtitleRoute.primarySourceRows(
+            context,
+            controller,
+            selectedFg,
+          ),
+        ],
       ),
       // TODO-857 / TODO-1312 视频双字幕：副字幕入口。副字幕走 Flutter overlay 副层
       // cue 流（可逐字符查词）。TODO-2837：远端也支持（host sidecar / host 内嵌轨
       // 抽取 / 本地文件，见 [_buildSecondarySubtitleRows] 远端分支）。
       // TODO-1350：副字幕源改内联可展开区（ExpansionTile），在「字幕」分类里就地切换，
       // 不再点一下跳到另一个浮层窗口（用户报「副字幕打开会去到另一个窗口」）。
-      const FushiDividerControl(height: 1),
-      FushiExpansionTile(
-        // TODO-1350：副字幕入口的 leading 图标要和上面字幕轨 ListTile 的图标同一
-        // 缩进（ListTile 默认水平 16px）。此前 tilePadding: EdgeInsets.zero 把表头
-        // 图标顶到最左边、比其它行图标偏左没对齐（用户报「副字幕图标位置不对」）；
-        // 去掉该覆盖走 ExpansionTile 默认 16px 缩进即与兄弟行对齐。childrenPadding
-        // 保持零：展开项本身是带默认 contentPadding 的 ListTile，各自缩进已对齐。
-        leading: const FushiIcon(Icons.subtitles_outlined),
-        title: Text(t.video_secondary_subtitle_sources),
+      VideoSubtitleTrackSection(
+        key: const ValueKey<String>('video-secondary-subtitles'),
+        icon: const FushiIcon(Icons.subtitles_outlined),
+        title: t.video_secondary_subtitle_sources,
+        current: _subtitleTrackSectionLabel(controller, secondary: true),
         // 竖屏工具栏「⋯ → 副字幕」开面板时直接展开（拍板台 jJt0PSb1LO）。
-        initiallyExpanded: _expandSecondarySubtitlesOnOpen,
-        childrenPadding: EdgeInsets.zero,
-        shape: const Border(),
-        collapsedShape: const Border(),
+        initiallyExpanded:
+            _expandSecondarySubtitlesOnOpen ||
+            appModel.prefsRepo.get(kVideoSecondarySubtitleSectionExpandedPref),
+        onExpansionChanged: (bool expanded) => unawaited(
+          appModel.prefsRepo.set(
+            kVideoSecondarySubtitleSectionExpandedPref,
+            expanded,
+          ),
+        ),
         children: _buildSecondarySubtitleRows(context, controller),
       ),
     ];
     return Column(mainAxisSize: MainAxisSize.min, children: rows);
   }
+
+  /// 主字幕此刻是关着的（TODO-818「关闭」项高亮判据）。本地用显式关闭哨兵；远端模式不
+  /// 落库（关闭仅清内存 [_currentSubtitleSource]），故 null 也算关闭，覆盖两种表面。
+  bool get _primarySubtitleOff =>
+      SubtitleTrackRef.parse(_currentSubtitleSource) is SubtitleTrackOff ||
+      (_driver.subtitleRoute.unsetPrimaryMeansOff &&
+          _currentSubtitleSource == null);
+
+  /// 折叠行的副行：正在用的轨名，关着写「关闭字幕」；轨表还没枚举出来 → null。
+  String? _subtitleTrackSectionLabel(
+    VideoPlayerController controller, {
+    required bool secondary,
+  }) {
+    final String? current = secondary
+        ? _currentSecondarySubtitleSource
+        : _currentSubtitleSource;
+    if (current == null ||
+        SubtitleTrackRef.parse(current) is SubtitleTrackOff) {
+      return t.video_subtitle_off;
+    }
+    return _loadedSubtitleTrackLabel(controller, secondary: secondary);
+  }
+
+  /// 轨表（字幕面板 / 遥控同一份 [_VideoSubtitleRoute.loadedTracks]）里正在当主 / 副字幕
+  /// 的那条的名字；没有 → null。
+  String? _loadedSubtitleTrackLabel(
+    VideoPlayerController controller, {
+    required bool secondary,
+  }) => _driver.subtitleRoute
+      .loadedTracks(_playbackRemote, controller)
+      .firstWhereOrNull(
+        (VideoRemoteSubtitleTrack t) => secondary ? t.secondary : t.primary,
+      )
+      ?.label;
 
   /// 远端流主字幕轨行「关闭」之后的字幕源行（[_RemoteSubtitleRoute.primarySourceRows]）：
   /// YouTube 字幕轨、后端默认字幕与本机字幕档、host / 流内封轨（图形轨带整轨 OCR 行）。

@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "현재 자막 없음",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "이전 에피소드",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "화질",
   "video_quality_auto": "자동",
   "video_quality_auto_lowered": "네트워크가 느립니다 · 화질을 $label(으)로 낮췄습니다",

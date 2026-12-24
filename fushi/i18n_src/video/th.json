@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "ไม่มีคำบรรยายในขณะนี้",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "ตอนก่อนหน้า",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "คุณภาพ",
   "video_quality_auto": "อัตโนมัติ",
   "video_quality_auto_lowered": "เครือข่ายช้า — ลดคุณภาพเป็น $label",

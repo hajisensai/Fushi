@@ -527,6 +527,11 @@ import 'package:fushi/src/media/video/video_portrait_layout.dart';
 import 'package:fushi/src/media/video/video_fullscreen_back_scope.dart';
 import 'package:fushi/src/media/video/video_side_panel.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
+import 'package:fushi/src/media/video/video_subtitle_track_section.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show
+        kVideoPrimarySubtitleSectionExpandedPref,
+        kVideoSecondarySubtitleSectionExpandedPref;
 import 'package:fushi/src/media/video/video_thumbnail_preview_controller.dart';
 import 'package:fushi/src/media/video/video_thumbnail_preview_overlay.dart';
 import 'package:fushi/src/media/video/video_episode_axis_source.dart';

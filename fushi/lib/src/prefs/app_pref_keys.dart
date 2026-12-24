@@ -342,10 +342,27 @@ const PrefKey<bool> kAudiobookVisualizerRandomPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 播放器「字幕」面板里主 / 副字幕折叠行上次是展开还是收起（拍板 3g6YdW5W91-rest）。面板
+/// 记忆，不随 Profile、不跨设备。
+const PrefKey<bool> kVideoPrimarySubtitleSectionExpandedPref = PrefKey<bool>(
+  'video_primary_subtitle_section_expanded',
+  defaultValue: false,
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.state,
+);
+const PrefKey<bool> kVideoSecondarySubtitleSectionExpandedPref = PrefKey<bool>(
+  'video_secondary_subtitle_section_expanded',
+  defaultValue: false,
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.state,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
   kDesktopCloseToTrayPref,
+  kVideoPrimarySubtitleSectionExpandedPref,
+  kVideoSecondarySubtitleSectionExpandedPref,
   kLearningAudioDuckOthersPref,
   kSrsRebuildAskedPref,
   kYoutubeSubscriptionsPref,

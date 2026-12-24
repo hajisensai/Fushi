@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "No subtitle right now",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Previous episode",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "Quality",
   "video_quality_auto": "Auto",
   "video_quality_auto_lowered": "Network is slow — quality lowered to $label",

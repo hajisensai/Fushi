@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "当前没有字幕",
   "video_portrait_secondary_subtitle_current": "副字幕：$name",
   "video_prev_episode": "上一集",
+  "video_primary_subtitle_sources": "主字幕",
   "video_quality": "画质",
   "video_quality_auto": "自动",
   "video_quality_auto_lowered": "网络较慢，画质已降到 $label",

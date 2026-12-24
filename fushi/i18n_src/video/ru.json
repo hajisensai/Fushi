@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "Сейчас нет субтитров",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Предыдущая серия",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "Качество",
   "video_quality_auto": "Авто",
   "video_quality_auto_lowered": "Сеть медленная · качество снижено до $label",

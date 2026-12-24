@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "Tidak ada subtitle saat ini",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Episode sebelumnya",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "Kualitas",
   "video_quality_auto": "Otomatis",
   "video_quality_auto_lowered": "Jaringan lambat — kualitas diturunkan ke $label",

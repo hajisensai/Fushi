@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "現在字幕はありません",
   "video_portrait_secondary_subtitle_current": "副字幕：$name",
   "video_prev_episode": "前のエピソード",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "画質",
   "video_quality_auto": "自動",
   "video_quality_auto_lowered": "ネットワークが遅いため、画質を$label に下げました",

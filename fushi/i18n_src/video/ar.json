@@ -604,6 +604,7 @@
   "video_portrait_no_cue": "لا توجد ترجمة الآن",
   "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "الحلقة السابقة",
+  "video_primary_subtitle_sources": "Primary subtitle",
   "video_quality": "الجودة",
   "video_quality_auto": "تلقائي",
   "video_quality_auto_lowered": "الشبكة بطيئة — تم خفض الجودة إلى $label",
