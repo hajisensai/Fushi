@@ -3,9 +3,17 @@
 
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Annotation,
+        ClassDeclaration,
+        FieldDeclaration,
+        MethodDeclaration,
+        VariableDeclaration;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
 // 「静态能力位 + 当场探测」成对覆盖守卫（BUG-4122）。
@@ -46,30 +54,36 @@ List<File> _dartFiles(Directory root) => root
     )
     .toList();
 
-/// [source] 里所有 `class Name extends DelegatingAnkiRepository` 的类体
-/// （从类声明行到下一个顶格 `}`）。键 = 类名。
-Map<String, String> _delegatingClassBodies(String source) {
-  final Map<String, String> bodies = <String, String>{};
-  final RegExp decl = RegExp(
-    r'^(?:abstract\s+)?class\s+(\w+)\s+extends\s+DelegatingAnkiRepository\b',
-    multiLine: true,
-  );
-  for (final RegExpMatch m in decl.allMatches(source)) {
-    final int end = source.indexOf('\n}', m.start);
-    bodies[m.group(1)!] = source.substring(
-      m.start,
-      end < 0 ? source.length : end,
-    );
+/// [cls] 里带 `@override` 注解的成员名（方法 / getter / setter / 字段）。
+Set<String> _overriddenMembers(ClassDeclaration cls) {
+  bool hasOverride(List<Annotation> metadata) =>
+      metadata.any((Annotation a) => a.name.name == 'override');
+
+  final Set<String> out = <String>{};
+  for (final MethodDeclaration m in nodesOf<MethodDeclaration>(cls)) {
+    if (hasOverride(m.metadata)) out.add(m.name.lexeme);
   }
-  return bodies;
+  for (final FieldDeclaration f in nodesOf<FieldDeclaration>(cls)) {
+    if (!hasOverride(f.metadata)) continue;
+    for (final VariableDeclaration v in f.fields.variables) {
+      out.add(v.name.lexeme);
+    }
+  }
+  return out;
 }
 
-/// [body] 里 `@override` 紧跟着声明的成员名。
-Set<String> _overriddenMembers(String body) {
-  final RegExp re = RegExp(
-    r'@override\s*\n\s*([^\n;{]*?)\b([a-zA-Z_]\w*)\s*[({=]',
-  );
-  return <String>{for (final RegExpMatch m in re.allMatches(body)) m.group(2)!};
+/// [source] 里所有 `class Name extends DelegatingAnkiRepository` 的类及其 `@override` 成员集。
+Map<String, Set<String>> _delegatingSubclasses(String source) {
+  final DartSource ast = DartSource(source);
+  final Map<String, Set<String>> out = <String, Set<String>>{};
+  for (final ClassDeclaration cls in nodesOf<ClassDeclaration>(ast.unit)) {
+    if (cls.extendsClause?.superclass.name.lexeme !=
+        'DelegatingAnkiRepository') {
+      continue;
+    }
+    out[cls.namePart.typeName.lexeme] = _overriddenMembers(cls);
+  }
+  return out;
 }
 
 void main() {
@@ -110,9 +124,12 @@ void main() {
     );
 
     // 装饰器基类本身必须两者都委派（否则子类不覆盖时连 inner 都问不到）。
-    final Set<String> delegated = _overriddenMembers(
-      decoratorFile.readAsStringSync(),
-    );
+    final ClassDeclaration decoratorClass =
+        DartSource.file(
+              decoratorFile.path,
+            ).typeDeclaration('DelegatingAnkiRepository')
+            as ClassDeclaration;
+    final Set<String> delegated = _overriddenMembers(decoratorClass);
     for (final String x in pairs) {
       expect(
         delegated,
@@ -131,9 +148,7 @@ void main() {
     for (final (String path, String src) in candidates) {
       if (p.equals(path, decoratorFile.path)) continue;
       if (!src.contains('extends DelegatingAnkiRepository')) continue;
-      _delegatingClassBodies(src).forEach((String name, String body) {
-        subclasses[name] = _overriddenMembers(body);
-      });
+      subclasses.addAll(_delegatingSubclasses(src));
     }
     // 哨兵：本仓至少有自动重排 / 待发队列 / 复习三个装饰器；SRS 是本守卫的起因。
     expect(

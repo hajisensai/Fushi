@@ -3,6 +3,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show ClassDeclaration, FieldDeclaration, VariableDeclaration;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_auto_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
@@ -15,6 +17,8 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+
+import '../helpers/dart_decl_ast.dart';
 
 // BUG-2493：iOS 上 AnkiMobile `infoForAdding` 往返回到 Fushi 后牌组/笔记类型不刷新。
 // 此前整条回传链只有一个入口——`fushi://ankiFetch` 回调——它没送达（或到得比预期
@@ -413,26 +417,33 @@ void main() {
     // 源码守卫：lib/src/anki 下每个「包着另一个 BaseAnkiRepository」的包装类都必须
     // 在解包器里登记，否则新加一层包装就会把 iOS 回传链再次静默切断。
     test('每个仓库包装类都在 resolveAnkiMobileRepository 里登记', () {
-      final RegExp classRe = RegExp(
-        r'class\s+(\w+)\s+extends\s+BaseAnkiRepository\b',
-      );
-      final RegExp innerFieldRe = RegExp(r'final\s+BaseAnkiRepository\s+_\w+;');
       final List<String> wrappers = <String>[];
       for (final FileSystemEntity entity in Directory(
         'lib/src/anki',
       ).listSync()) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String src = entity.readAsStringSync();
-        for (final RegExpMatch m in classRe.allMatches(src)) {
-          final String name = m.group(1)!;
+        final DartSource fileAst = DartSource.file(entity.path);
+        for (final ClassDeclaration cls in nodesOf<ClassDeclaration>(
+          fileAst.unit,
+        )) {
+          if (cls.extendsClause?.superclass.name.lexeme !=
+              'BaseAnkiRepository') {
+            continue;
+          }
+          final String name = cls.namePart.typeName.lexeme;
           if (name == 'AnkiMobileRepository') continue;
-          final int bodyStart = m.end;
-          final int bodyEnd = src.indexOf(RegExp(r'\nclass\s'), bodyStart);
-          final String body = src.substring(
-            bodyStart,
-            bodyEnd < 0 ? src.length : bodyEnd,
+          final bool hasInnerBaseRepo = nodesOf<FieldDeclaration>(cls).any(
+            (FieldDeclaration field) =>
+                field.fields.isFinal &&
+                sameCode(
+                  field.fields.type?.toSource() ?? '',
+                  'BaseAnkiRepository',
+                ) &&
+                field.fields.variables.any(
+                  (VariableDeclaration v) => v.name.lexeme.startsWith('_'),
+                ),
           );
-          if (innerFieldRe.hasMatch(body)) wrappers.add(name);
+          if (hasInnerBaseRepo) wrappers.add(name);
         }
       }
       expect(
@@ -445,17 +456,9 @@ void main() {
         reason: '扫描面自检：两种已知包装必须被扫出来，否则守卫空转',
       );
 
-      final String resolver = File(
+      final String fnBody = DartSource.library(
         'lib/src/anki/ankimobile_repository.dart',
-      ).readAsStringSync();
-      final int fnStart = resolver.indexOf(
-        'AnkiMobileRepository? resolveAnkiMobileRepository(',
-      );
-      expect(fnStart, greaterThan(-1));
-      final String fnBody = resolver.substring(
-        fnStart,
-        resolver.indexOf('\n}\n', fnStart),
-      );
+      ).bodyCode('resolveAnkiMobileRepository');
       for (final String wrapper in wrappers) {
         expect(
           fnBody,
@@ -480,7 +483,8 @@ void main() {
   // main.dart 进不了单元测试的 widget 树（页面 build 需要整套 ProviderScope），
   // 源码守卫是这层唯一可落地的自动化：回传入口必须解包、必须挂到 resumed。
   group('main.dart 回传入口（源码守卫）', () {
-    final String src = File('lib/app_main.dart').readAsStringSync();
+    final DartSource mainAst = DartSource.library('lib/app_main.dart');
+    final String src = mainAst.code(mainAst.unit);
 
     test('不再用 is! AnkiMobileRepository 判型丢弃回调', () {
       expect(src, isNot(contains('is! AnkiMobileRepository')));
@@ -488,13 +492,7 @@ void main() {
     });
 
     test('iOS 回到前台走 appResumed 兜底', () {
-      const String anchor =
-          'void didChangeAppLifecycleState(AppLifecycleState state)';
-      final int start = src.indexOf(anchor);
-      expect(start, greaterThan(-1), reason: '锚点漂移，守卫失效');
-      final int end = src.indexOf('\n  }\n', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = mainAst.bodyCode('didChangeAppLifecycleState');
       expect(body, contains('AppLifecycleState.resumed'));
       expect(body, contains('AnkiMobileInfoReturnTrigger.appResumed'));
     });

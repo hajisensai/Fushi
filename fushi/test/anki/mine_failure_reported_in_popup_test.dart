@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show AstNode, CompilationUnit, Expression, IfStatement, MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/ankimobile_repository.dart';
@@ -9,6 +11,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 // BUG-3652（用户 2026-10-21 iOS 反馈 + 截图）：
@@ -119,29 +122,45 @@ void main() {
 
     // 这些表面的制卡入口只由查词弹窗调用，失败结果回到弹窗、由 popup.js 在按钮旁显示。
     // 视频页（OSD）与串流页（自己的状态行）另有展示，不在此列。
-    final Map<String, String Function()> surfaces = <String, String Function()>{
-      'dictionary_page_mixin': () => File(
+    final Map<String, DartSource Function()>
+    surfaces = <String, DartSource Function()>{
+      'dictionary_page_mixin': () => DartSource.library(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
-      ).readAsStringSync(),
-      'reader_fushi': readReaderPageSource,
-      'manga_lookup_mining_controller': () => File(
+      ),
+      'reader_fushi': () => DartSource.files(<String>[
+        ...readerFushiPageFiles(),
+        ...readerFushiControllerFiles(),
+      ]),
+      'manga_lookup_mining_controller': () => DartSource.library(
         'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
-      ).readAsStringSync(),
-      'reader_pdf_page': () => File(
+      ),
+      'reader_pdf_page': () => DartSource.library(
         'lib/src/pages/implementations/reader_pdf_page.dart',
-      ).readAsStringSync(),
-      'texthooker_page': () => File(
+      ),
+      'texthooker_page': () => DartSource.library(
         'lib/src/pages/implementations/texthooker_page.dart',
-      ).readAsStringSync(),
-      'overlay_bridge_handlers': () => File(
-        'lib/src/lookup/overlay_bridge_handlers.dart',
-      ).readAsStringSync(),
+      ),
+      'overlay_bridge_handlers': () =>
+          DartSource.library('lib/src/lookup/overlay_bridge_handlers.dart'),
     };
 
-    for (final MapEntry<String, String Function()> surface
+    List<IfStatement> enclosingThenIfs(AstNode node) {
+      final List<IfStatement> result = <IfStatement>[];
+      for (AstNode? p = node.parent; p != null; p = p.parent) {
+        if (p is IfStatement &&
+            node.offset >= p.thenStatement.offset &&
+            node.end <= p.thenStatement.end) {
+          result.add(p);
+        }
+      }
+      return result;
+    }
+
+    for (final MapEntry<String, DartSource Function()> surface
         in surfaces.entries) {
       test('${surface.key}：失败把原因交给弹窗，结果 toast 只在被收下时弹', () {
-        final String src = surface.value();
+        final DartSource ast = surface.value();
+        final String src = ast.units.map(ast.code).join('\n');
         expect(
           src.contains('MinePopupResult.failed(outcome)'),
           isFalse,
@@ -156,32 +175,49 @@ void main() {
         // 每一处把 described.message 弹成 toast 的地方，都必须在成功分支里；唯一例外
         // 是发起制卡的浮窗已经收起（截屏识字框选页，`toastOutcome`）：结果只能由宿主
         // 说，而且同一个分支的回包必须带 hostReportedKey，让弹窗不再说第二遍。
-        final RegExp toast = RegExp(
-          r'FushiToast\.show(?:Mine)?\(\s*msg:\s*described\.message',
-        );
-        for (final RegExpMatch m in toast.allMatches(src)) {
-          final int from = m.start - 160 < 0 ? 0 : m.start - 160;
-          final String before = src.substring(from, m.start);
-          if (before.contains('if (toastOutcome) {')) {
-            final int branchEnd = src.indexOf('\n  }\n', m.end);
-            expect(branchEnd, greaterThan(m.end));
-            expect(
-              src.substring(m.end, branchEnd),
-              contains('MineFailureNotice.hostReportedKey: true'),
-              reason:
-                  '${surface.key} 的浮窗已收起分支弹了 toast，回包必须标记'
-                  '「宿主已说过」，否则弹窗还会再说一遍',
+        int toastCount = 0;
+        for (final CompilationUnit unit in ast.units) {
+          for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+            if (call.target?.toSource() != 'FushiToast') continue;
+            final String method = call.methodName.name;
+            if (method != 'show' && method != 'showMine') continue;
+            final Expression? msg = namedArgumentsOf(call)['msg'];
+            if (msg == null || !sameCode(msg.toSource(), 'described.message')) {
+              continue;
+            }
+            toastCount++;
+            final List<IfStatement> guards = enclosingThenIfs(call);
+            final Iterable<IfStatement> toastOutcomeIfs = guards.where(
+              (IfStatement s) =>
+                  sameCode(s.expression.toSource(), 'toastOutcome'),
             );
-            continue;
+            if (toastOutcomeIfs.isNotEmpty) {
+              expect(
+                ast.code(toastOutcomeIfs.first.thenStatement),
+                contains('MineFailureNotice.hostReportedKey: true'),
+                reason:
+                    '${surface.key} 的浮窗已收起分支弹了 toast，回包必须标记'
+                    '「宿主已说过」，否则弹窗还会再说一遍',
+              );
+              continue;
+            }
+            expect(
+              guards.any(
+                (IfStatement s) =>
+                    sameCode(s.expression.toSource(), 'described.success'),
+              ),
+              isTrue,
+              reason:
+                  '${surface.key} 在成功分支之外弹了制卡结果 toast：'
+                  '${ast.code(call)}',
+            );
           }
-          expect(
-            before.contains('if (described.success) {'),
-            isTrue,
-            reason:
-                '${surface.key} 在成功分支之外弹了制卡结果 toast：'
-                '${src.substring(m.start, m.end)}',
-          );
         }
+        expect(
+          toastCount,
+          greaterThan(0),
+          reason: '${surface.key} 扫描面未命中任何 described.message 的 toast 调用',
+        );
       });
     }
 
