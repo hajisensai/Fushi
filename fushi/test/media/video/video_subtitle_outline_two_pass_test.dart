@@ -31,7 +31,6 @@ List<AudioCue> _parse(String dialogue) =>
 Future<void> _pump(
   WidgetTester tester,
   List<AudioCue> cues, {
-  double width = 1920,
   double height = 1080,
 }) async {
   tester.view.physicalSize = const Size(1920, 1080);
@@ -48,7 +47,7 @@ Future<void> _pump(
     MaterialApp(
       home: Scaffold(
         body: SizedBox(
-          width: width,
+          width: 1920,
           height: height,
           child: VideoSubtitleOverlay(controller: c, respectAssStyle: true),
         ),
@@ -153,19 +152,24 @@ void main() {
 
   // 混用不同 `\blur`、或同一 `\blur` 下只有部分字带描边：描边遍与填充遍要在同一处断行。
   for (final (String name, String line) in <(String, String)>[
-    ('行内混用 blur', r'{\blur3}あいうえおかきくけこさし{\blur0}なにぬねのはひふへほまみ'),
-    ('同一 blur 部分字有描边', r'{\blur3}あいうえおかきくけこさし{\bord0}なにぬねのはひふへほまみ'),
+    (
+      '行内混用 blur',
+      r'{\blur3}あいうえおかきくけこさしすせそたちつてと{\blur0}なにぬねのはひふへほまみむめもやゆよらりるれろわん',
+    ),
+    (
+      '同一 blur 部分字有描边',
+      r'{\blur3}あいうえおかきくけこさしすせそたちつてと{\bord0}なにぬねのはひふへほまみむめもやゆよらりるれろわん',
+    ),
   ]) {
     testWidgets('$name 且需折行：描边遍与填充遍逐字矩形重合', (WidgetTester tester) async {
       await _pump(
         tester,
         _parse('Dialogue: 0,0:00:00.00,0:00:02.00,Bord2,,0,0,0,,$line'),
-        width: 900,
-        height: 1080,
       );
       final Finder overlay = find.byType(VideoSubtitleOverlay);
       expect(shapedVisualLines(tester, within: overlay).length, greaterThan(1));
-      for (final String ch in 'あいうえおかきくけこさしなにぬねのはひふへほまみ'.characters) {
+      for (final String ch
+          in 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわん'.characters) {
         final List<Rect> rects = _passRects(tester, ch, overlay);
         expect(rects, hasLength(2), reason: '$ch 描边遍 + 填充遍各一');
         expect(rects[0], rects[1], reason: '$ch 两遍错位');

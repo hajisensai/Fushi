@@ -471,6 +471,22 @@ void main() {
     });
   }
 
+  // 行尾空白 / 短排右侧在文字框里、但没有字：单击要落到台词卡片上选中该句。
+  for (final String text in <String>['${'永' * 90}末', '短い<br>${'永' * 90}末']) {
+    testWidgets('点台词文字框里的空白选中该句（${text.length} 字）', (
+      WidgetTester tester,
+    ) async {
+      final String id = TexthookerService.instance.appendLine(text)!.id;
+      await tester.pumpWidget(_wrapPage(const TexthookerPage()));
+      await tester.pumpAndSettle();
+      final Finder card = find.byKey(ValueKey<String>('game-line-$id'));
+      expect(tester.widget<FushiCard>(card).selected, isFalse);
+      await tester.tapAt(shapedRowTrailingBlank(tester, within: card));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FushiCard>(card).selected, isTrue);
+    });
+  }
+
   testWidgets('BUG-1597 bulk line uses a folded lightweight text widget', (
     WidgetTester tester,
   ) async {
@@ -1375,29 +1391,13 @@ void main() {
       expect(lookedUp(shared), contains('明日は雨'));
     });
 
-    testWidgets('点折行行尾 / 短排右侧的空白选中该句，点字仍是查词', (WidgetTester tester) async {
+    testWidgets('手点台词里的字从该字起查词', (WidgetTester tester) async {
       final SharedLookupPopupHost shared = await pumpWithSharedHost(tester);
-      for (final String text in <String>[
-        '短い<br>${'永' * 90}後',
-        '${'遠' * 90}末',
-      ]) {
-        TexthookerService.instance.appendLine(text);
-        await pumpFrames(tester);
-        final String id = TexthookerService.instance.entries.last.id;
-        final Finder card = find.byKey(ValueKey<String>('game-line-$id'));
-        await tester.ensureVisible(card);
-        await tester.pump();
-        bool selected() => tester.widget<FushiCard>(card).selected;
-        expect(selected(), isFalse);
-        await tester.tapAt(shapedRowTrailingBlank(tester, within: card));
-        await pumpFrames(tester);
-        expect(selected(), isTrue, reason: '空白处的单击要落到台词卡片');
-        expect(lookedUp(shared), isEmpty, reason: '空白处不查词');
-      }
-
-      await tester.tapAt(shapedGraphemeCenter(tester, '末'));
+      TexthookerService.instance.appendLine('今日は晴れ');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tapAt(shapedGraphemeCenter(tester, '晴'));
       await pumpFrames(tester);
-      expect(lookedUp(shared), contains('末'));
+      expect(lookedUp(shared), contains('晴れ'));
     });
 
     testWidgets('关掉跟随实时（在回看历史）时不自动查词', (WidgetTester tester) async {

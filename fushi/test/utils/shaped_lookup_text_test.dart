@@ -1,3 +1,5 @@
+import 'dart:ui' show BoxHeightStyle, BoxWidthStyle;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
