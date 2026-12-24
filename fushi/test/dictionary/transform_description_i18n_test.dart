@@ -241,6 +241,34 @@ void main() {
       expect(TransformDescriptionCatalog.localize('comparative'), '比较级');
     });
 
+    test('印地语每项变形名和说明都有中文和日语译文', () {
+      final Map<String, dynamic> asset =
+          jsonDecode(File('$_kTransformsDir/hi.json').readAsStringSync())
+              as Map<String, dynamic>;
+      final Map<String, dynamic> transforms =
+          asset['transforms'] as Map<String, dynamic>;
+      for (final String locale in <String>['zh-CN', 'ja']) {
+        TransformDescriptionCatalog.apply(
+          localeTag: locale,
+          translations: _loadTable(locale),
+        );
+        for (final dynamic value in transforms.values) {
+          final Map<String, dynamic> transform = value as Map<String, dynamic>;
+          final String name = transform['name'] as String;
+          final String description = transform['description'] as String;
+          final DeinflectionTag tag = localizeDeinflectionTags([
+            (name: name, description: description),
+          ]).single;
+          expect(tag.name, isNot(name), reason: '$locale missing name: $name');
+          expect(
+            tag.description,
+            isNot(description),
+            reason: '$locale missing description: $description',
+          );
+        }
+      }
+    });
+
     // 判据对 i18n/ 下**每一份**译文资产都成立，新增语言自动进守卫。
     final List<String> tags = _translatedTags();
 

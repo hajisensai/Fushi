@@ -47,6 +47,18 @@ inline constexpr std::size_t kMaxChineseTraditionalVariants = 16;
 /// 一次中文查词每个文本变体最多展开的简体拼写数。
 inline constexpr std::size_t kMaxChineseSimplifiedVariants = 16;
 
+/// 一次天城文查词最多额外展开的补 nukta（U+093C）变体数。覆盖印地语标准 7 个可带
+/// nukta 的辅音（क ख ग ज ड ढ फ），使省略 nukta 的查询（जिंदगी / बाजार / रोज / फिल्म /
+/// बाजारों）能双向命中规范带 nukta 的词典词头（ज़िंदगी / बाज़ार / रोज़ / फ़िल्म），同时
+/// 保证长串多词扫描不变体爆炸。
+inline constexpr std::size_t kMaxDevanagariNuktaVariants = 16;
+
+/// 为天城文串里未带 nukta 的标准七辅音（क ख ग ज ड ढ फ；ड/ढ 跳过词首与 virama 后）
+/// 按插入个数从小到大生成补 U+093C 变体（NFC），截断在 [max_variants] 个。
+/// 返回 `{变体, 插入的 nukta 个数}`；不含原文；无候选位点时返回空、不分配。单独导出供测试断言。
+std::vector<std::pair<std::u32string, int>> devanagari_nukta_insertion_variants(
+    const std::u32string& text, std::size_t max_variants = kMaxDevanagariNuktaVariants);
+
 /// 简体 → 繁體的全部拼写（逐字取 OpenCC 候选做组合，一简多繁全展开：头发 →
 /// 頭發 / 頭髮；按候选序号和从小到大截到 [max_variants] 个，首选项组合排第一）。
 /// 不含与 [text] 相同的那一个；不含表内字符时返回空、不分配。单独导出供测试断言。
@@ -87,8 +99,11 @@ namespace text_processor {
 /// （启动期维护流程逐本补建，每本只重建一次：重建后头部就是新版本）。
 ///   v1：删 Unicode Z* / P*；
 ///   v2：再删全部 ASCII 非字母数字（[mdx_strip_removes]，含 `$+<=>^`|~` 符号与控制字符），
-///       与 MDX StripKey 同一判据（BUG-6053：StripKey 词典里 `C` 与 `C++` 互相定位不到）。
-inline constexpr uint32_t kHeadwordFoldVersion = 2;
+///       与 MDX StripKey 同一判据（BUG-6053：StripKey 词典里 `C` 与 `C++` 互相定位不到）；
+///   v3：第 4 步不再无差别删全 Unicode Mn，只删拉丁/希腊/西里尔/希伯来/阿拉伯的可选变音符与
+///       元音点，保留天城文等婆罗米系元音附标文字构词必需的 Mn（halant ् / 元音符 ु ू ृ े ै /
+///       鼻化符 ं ँ / nukta ़）以及假名浊点 U+3099 / U+309A。
+inline constexpr uint32_t kHeadwordFoldVersion = 3;
 
 /// MDX `StripKey="Yes"` 删掉的字符：ASCII 里一切非字母数字（空白、标点、符号、控制字符）。
 /// 这是唯一的判据：[mdx_key_form] 的 strip 与 [headword_fold] 第 6 步都调它，不各写一份。
@@ -97,16 +112,17 @@ constexpr bool mdx_strip_removes(char32_t c) {
   return c < 0x80 && !((c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z'));
 }
 
-/// 词头折叠 fold v2（翻阅的前方 / 完全一致与首字分段用的检索键，也是 StripKey 查词按
+/// 词头折叠 fold v3（翻阅的前方 / 完全一致与首字分段用的检索键，也是 StripKey 查词按
 /// headwords.index 定位候选的键；spec docs/specs/2026-12-10-mdx-browse-mode.md §3.2）。
 /// 对任何语言的词典都是同一套规则：
 ///   1. 非法 UTF-8 按 U+FFFD 参与折叠；
 ///   2. NFKC（全半角、兼容字统一）；
 ///   3. Unicode 大小写折叠（utf8proc CASEFOLD）；
-///   4. 去变音符并删 ASCII 非字母数字：NFD 后删 Mn 类（但保留假名的浊点 / 半浊点
-///      U+3099 / U+309A）与 [mdx_strip_removes] 的字符，再 NFC。ASCII 非字母数字在合成与
-///      第 5 步之前删，删掉后两侧按「本来就没有它」处理（`ラ.ー` 同 `ラー`）；`C++` / `C#` /
-///      `C` 同为 `c`，全角 `＋` 经 NFKC 成 `+` 后同样删；
+///   4. 去可选变音符并删 ASCII 非字母数字：NFD 后删可选变音符 / 元音点（Combining Diacritical
+///      Marks、希伯来 niqqud / cantillation、阿拉伯 harakat / tashkil，保留天城文等元音附标
+///      文字必需的 Mn 与假名浊点 U+3099 / U+309A）与 [mdx_strip_removes] 的字符，再 NFC。ASCII
+///      非字母数字在合成与第 5 步之前删，删掉后两侧按「本来就没有它」处理（`ラ.ー` 同 `ラー`）；
+///      `C++` / `C#` / `C` 同为 `c`，全角 `＋` 经 NFKC 成 `+` 后同样删；
 ///   5. 片假名 → 平假名（长音符折成前一假名的元音：ラーメン → らあめん）；
 ///   6. 删除空白与标点（Unicode Z* / P* 类，`【】・　` 等非 ASCII 的在这一步删）；
 ///   7. 结果为空（键里没有字母数字以外的「实字」）时退回：对 `mdx_strip_key(key, true)`

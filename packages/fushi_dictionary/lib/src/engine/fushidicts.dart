@@ -970,10 +970,11 @@ abstract final class FushiDicts {
   // [corpusScanLength]（与语言无关）；后台 isolate 不读两个 reader（isolate 局部），
   // 由提交方在本 isolate 上取好值带过去。
   //
-  // 出厂值按查词语言分（用户 2026-12-14 拍板）：英语 32、其余 16。用户手动设过就一律
-  // 用设置值。
+  // 出厂值按查词语言分（用户 2026-12-14 拍板）：英语 / 印地语 32、其余 16。用户手动
+  // 设过就一律用设置值。
 
-  /// 出厂值（日语等非英语；Yomitan 默认）。英语见 [englishDefaultScanLength]。
+  /// 出厂值（日语等；Yomitan 默认）。英语 / 印地语见 [englishDefaultScanLength] /
+  /// [hindiDefaultScanLength]。
   static const int defaultScanLength = 16;
 
   /// 英语的出厂值：英语按字母计码点，多词词条动辄十几到二十几个码点。短语首词点击
@@ -981,15 +982,23 @@ abstract final class FushiDicts {
   /// 32 降到 0.8%。
   static const int englishDefaultScanLength = 32;
 
-  /// [languageTag]（BCP 47，如 `en` / `en-GB` / `ja`；null / 空 = 语言未知）的出厂
-  /// 窗口：英语 [englishDefaultScanLength]，其余（含未知）[defaultScanLength]。
+  /// 印地语的出厂值：天城文辅音与元音附标（matra）/ halant 各占一个 UTF-16 码元，
+  /// 多词习语与复合动词（如 "इंतज़ार कर रहा" / "इस्तेमाल कर रही"）常超过 16 码点，
+  /// 32 可完整容纳常见复合动词与多词短语。
+  static const int hindiDefaultScanLength = 32;
+
+  /// [languageTag]（BCP 47，如 `en` / `en-GB` / `hi` / `hi-IN` / `ja`；null / 空 =
+  /// 语言未知）的出厂窗口：英语 [englishDefaultScanLength]、印地语
+  /// [hindiDefaultScanLength]，其余（含未知）[defaultScanLength]。
   static int defaultScanLengthFor(String? languageTag) {
     final String primary = (languageTag ?? '')
         .trim()
         .split(RegExp('[-_]'))
         .first
         .toLowerCase();
-    return primary == 'en' ? englishDefaultScanLength : defaultScanLength;
+    if (primary == 'en') return englishDefaultScanLength;
+    if (primary == 'hi') return hindiDefaultScanLength;
+    return defaultScanLength;
   }
 
   /// 不带窗口后缀的缓存键 / 语料指纹对应的窗口。旧键当初在窗口 16 下省略后缀，
