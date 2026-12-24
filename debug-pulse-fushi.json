@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T16:31:31Z",
+ "generatedAt": "2026-12-24T17:25:30Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "085fbd1c8542e23e109ce0b76022b0ff27d17210",
-  "seq": 39770
+  "sha": "811fcb466b76eaf2fda7c6a1dbe07462c88223dc",
+  "seq": 39774
  },
  "builds": [
   {
@@ -41,7 +41,7 @@
    "version": "3.4.2",
    "sha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
    "unknown": false,
-   "publishedAt": "2026-12-24T13:21:33Z",
+   "publishedAt": "2026-12-24T17:25:17Z",
    "testflight": true,
    "baseSeq": 39578,
    "prs": [
@@ -56,8 +56,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356034"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -177,43 +176,13 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
     }
    }
-  },
-  {
-   "seq": 39239,
-   "version": "3.4.2",
-   "sha": "ea2eef835eeb03a6efa19f0184d78efbc92121c8",
-   "unknown": false,
-   "publishedAt": "2026-12-24T01:06:27Z",
-   "testflight": false,
-   "baseSeq": 39143,
-   "prs": [
-    5616
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51471219850"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51471219850"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51471219850"
-    }
-   }
   }
  ],
  "pending": {
-  "headSha": "085fbd1c8542e23e109ce0b76022b0ff27d17210",
-  "headSeq": 39770,
+  "headSha": "811fcb466b76eaf2fda7c6a1dbe07462c88223dc",
+  "headSeq": 39774,
   "prs": [
+   5802,
    5800,
    5798,
    5797,
@@ -226,32 +195,23 @@
   "platforms": {
    "android": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51618974264"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626694102"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818695"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626693890"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818695"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626693890"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818695"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626693890"
    }
   }
  },
  "prs": {
-  "5616": {
-   "number": 5616,
-   "title": "集成：外部与常规 PR 一批，含审查修正（2026-12-24）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T00:15:17Z",
-   "additions": 19585,
-   "deletions": 6139,
-   "labels": []
-  },
   "5622": {
    "number": 5622,
    "title": "集成：性能批次、Apple 外观改版与漫画有声换页",
@@ -358,6 +318,15 @@
    "mergedAt": "2026-12-24T15:52:49Z",
    "additions": 671,
    "deletions": 82,
+   "labels": []
+  },
+  "5802": {
+   "number": 5802,
+   "title": "fix(lints): 检查插件每个库只解析一遍，代码分析内存 12～15 GB 降到 9 GB（BUG-6470）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T16:39:22Z",
+   "additions": 321,
+   "deletions": 29,
    "labels": []
   }
  }
