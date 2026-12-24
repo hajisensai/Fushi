@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/stat_period_detail_sheet.dart';
@@ -9,23 +8,19 @@ import 'package:fushi/src/pages/implementations/stat_range_bar.dart'
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider;
 import 'package:fushi/src/stats/stat_range.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 阅读 / 视频 / 游戏三个域统计页共用的生命周期、会话增删改、时段明细弹窗与
-/// 删除收尾逻辑。各页独有的查询、聚合、图表与列表渲染仍保留在各自页面内。
+/// 阅读 / 视频 / 游戏三个域统计页共用的生命周期、会话增删改、时段明细弹窗。
+/// 各页独有的查询、聚合、图表、列表渲染与「清空统计」的收尾仍保留在各自页面内。
+///
+/// 与设计系统无关：只管状态与数据，不渲染任何控件。
 mixin StatDomainPageMixin<T extends BasePage>
     on BasePageState<T>, MediaVisibilityDependent<T> {
   /// 外部传入的共享范围状态（作为统计中心 tab 嵌入时非空）；为 null 时由本页自建。
   ValueNotifier<StatRangeSelection>? get externalRangeSelection;
-
-  /// 页面是否处于加载态（用于范围变更节流与删除期间禁用动作）。
-  bool get statLoading;
-  set statLoading(bool value);
 
   /// 重读数据库并重新聚合整页统计。
   Future<void> reloadStatDomain();
@@ -79,45 +74,26 @@ mixin StatDomainPageMixin<T extends BasePage>
     if (deleted && mounted) await reloadStatDomain();
   }
 
-  /// 删一次会话：段写零（同步安全），再从 DB 重新聚合。
+  /// 删一次会话：段写零（同步安全；游戏会话的 galgame_sessions 骨架行同一事务硬删），
+  /// 再从 DB 重新聚合。
   Future<void> deleteStatSession(StudySession s) async {
     await deleteStudySession(appModelNoUpdate.database, s);
     if (mounted) await reloadStatDomain();
   }
 
-  /// 改一次会话（日期 / 字数）：走会话编辑的唯一入口，再整页重聚合。
+  /// 改一次会话（日期 / 字数）：走会话编辑的唯一入口（先在 StudyClock 上退役 uid
+  /// 再写库），再整页重聚合——改完日期的会话要重新按 gap 归并、重新排序。游戏会话
+  /// 另有两处特例（骨架行跟着平移；纯时长会话改字数会新建一条 chars-only 段），
+  /// 都在 [applyStudySessionEdit] 里。
   Future<void> editStatSession(StudySession s, StudySessionEdit edit) async {
     await applyStudySessionEdit(appModelNoUpdate.database, s, edit);
     if (mounted) await reloadStatDomain();
   }
 
-  /// 清除这一批会话记录（防呆确认已在按钮里做掉），再整页重聚合。
+  /// 清除这一批会话记录（防呆确认已在按钮里做掉）：只清会话事实，收藏 / 制卡历史 /
+  /// 查词计数与游戏库一个都不动（与逐条删同一边界）。
   Future<void> clearStatSessions(List<StudySession> batch) async {
     await deleteStudySessions(appModelNoUpdate.database, batch);
     if (mounted) await reloadStatDomain();
-  }
-
-  /// 删除 / 清空统计的共同收尾：执行期间置加载态，写库抛错记日志不报成功，
-  /// 结束后整页重聚合并在成功时弹出提示。
-  Future<void> runStatDeletion(
-    String logSource,
-    Future<void> Function() mutate,
-  ) async {
-    setState(() => statLoading = true);
-    bool succeeded = false;
-    try {
-      await mutate();
-      succeeded = true;
-    } catch (e, stack) {
-      ErrorLogService.instance.log(logSource, e, stack);
-    }
-    if (!mounted) return;
-    await reloadStatDomain();
-    if (succeeded && mounted) {
-      FushiToast.show(
-        msg: t.stat_cleared_toast,
-        severity: ToastSeverity.success,
-      );
-    }
   }
 }

@@ -30,6 +30,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// 视频统计页：与阅读统计（[ReadingStatisticsPage]）位置对等、形态一致，但数据
@@ -63,12 +64,6 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   @override
   ValueNotifier<StatRangeSelection>? get externalRangeSelection =>
       widget.rangeSelection;
-
-  @override
-  bool get statLoading => _loading;
-
-  @override
-  set statLoading(bool value) => _loading = value;
 
   @override
   Future<void> reloadStatDomain() => _loadFromDatabase();
@@ -506,12 +501,6 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
     ];
   }
 
-  /// 长按 / 右键某个视频那一行 → 确认 → 删除该视频的纯统计并写 video 墓碑防复活，
-  /// 再从 DB 重新聚合刷新（TODO-1204 后续）。
-  ///
-  /// v76：身份感知删除——只删本 tile 展示的行：该 uid 的行 + 本 tile 吸收过的
-
-
   /// 点按视频 tile → 这部视频的会话列表 sheet。
   Future<void> _showVideoSessions(VideoStatBookData video) async {
     final String? uid = video.bookUid;
@@ -531,12 +520,16 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
     );
   }
 
+  /// 长按 / 右键某个视频那一行 → 确认 → 删除该视频的纯统计并写 video 墓碑防复活，
+  /// 再从 DB 重新聚合刷新（TODO-1204 后续）。
+  ///
+  /// v76：身份感知删除——只删本 tile 展示的行：该 uid 的行 + 本 tile 吸收过的
   /// 同 title 无身份遗留行（[VideoStatBookData.absorbedUnattributed]，与展示层
   /// 是同一次身份分组给出的同一个判据）。同名另一视频的 per-uid 行不再连坐。
   Future<void> _confirmAndDeleteVideo(VideoStatBookData video) async {
     final bool confirmed = await confirmDeleteStatistics(context, video.title);
     if (!confirmed || !mounted) return;
-    await runStatDeletion(
+    await _runStatDeletion(
       'VideoStatisticsPage.deleteVideo',
       () => appModelNoUpdate.database.deleteVideoStatisticsForIdentity(
         title: video.title,
@@ -554,13 +547,37 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       t.stat_clear_all_video_message,
     );
     if (!confirmed || !mounted) return;
-    await runStatDeletion(
+    await _runStatDeletion(
       'VideoStatisticsPage.clearAll',
       () => appModelNoUpdate.database.clearAllVideoStatistics(),
     );
   }
 
-
+  /// 删除 / 清空统计的共同收尾（2026-10 体验优化）：执行期间置 [_loading]（顶栏
+  /// 动作随之禁用、正文显示加载态，大库清空要跑一阵，此前界面毫无反应还能连点），
+  /// 结束后整页重聚合并给成功提示。写库抛错只记日志、不报成功；重聚合照跑，
+  /// [_loadFromDatabase] 负责把 [_loading] 复位。
+  Future<void> _runStatDeletion(
+    String logSource,
+    Future<void> Function() mutate,
+  ) async {
+    setState(() => _loading = true);
+    bool succeeded = false;
+    try {
+      await mutate();
+      succeeded = true;
+    } catch (e, stack) {
+      ErrorLogService.instance.log(logSource, e, stack);
+    }
+    if (!mounted) return;
+    await _loadFromDatabase();
+    if (succeeded && mounted) {
+      FushiToast.show(
+        msg: t.stat_cleared_toast,
+        severity: ToastSeverity.success,
+      );
+    }
+  }
 
   /// 按视频 tile 的所属合集名（书架同款「主合集」折叠归属，无则 null）。只认
   /// tile 自带的 bookUid（v76 身份分组）：无身份 tile 存在的意义就是「归属不可

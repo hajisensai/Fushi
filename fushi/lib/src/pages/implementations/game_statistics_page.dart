@@ -64,12 +64,6 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
       widget.rangeSelection;
 
   @override
-  bool get statLoading => _loading;
-
-  @override
-  set statLoading(bool value) => _loading = value;
-
-  @override
   Future<void> reloadStatDomain() => _load();
 
   @override
@@ -500,8 +494,6 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
           _collectionNamesById,
         );
 
-
-
   /// 只清游戏统计事实 `galgame_sessions`。游戏库与 `activity_events` 时间线必须保留。
   Future<void> _confirmAndClearAll() async {
     final bool confirmed = await confirmClearAllStatistics(
@@ -509,10 +501,9 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
       t.stat_clear_all_game_message,
     );
     if (!confirmed || !mounted) return;
-    await runStatDeletion(
-      'GameStatisticsPage.clearAll',
-      () => appModelNoUpdate.database.clearAllGalgameStatistics(),
-    );
+    await appModelNoUpdate.database.clearAllGalgameStatistics();
+    if (!mounted) return;
+    await _load();
   }
 }
 

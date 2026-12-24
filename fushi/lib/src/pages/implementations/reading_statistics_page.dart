@@ -109,12 +109,6 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       widget.rangeSelection;
 
   @override
-  bool get statLoading => _loading;
-
-  @override
-  set statLoading(bool value) => _loading = value;
-
-  @override
   Future<void> reloadStatDomain() => _loadFromDatabase();
 
   @override
@@ -1378,10 +1372,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       t.stat_clear_all_reading_message,
     );
     if (!confirmed || !mounted) return;
-    await runStatDeletion(
-      'ReadingStatisticsPage.clearAll',
-      () => appModelNoUpdate.database.clearAllReadingStatistics(),
-    );
+    await appModelNoUpdate.database.clearAllReadingStatistics();
+    if (!mounted) return;
+    await _loadFromDatabase();
   }
 
   /// 按书 tile 的所属合集名（书架同款「主合集」折叠归属，无则 null）。bookKey 优先
@@ -1439,8 +1432,6 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
           _primaryCollectionByEntry,
           _collectionNamesById,
         );
-
-
 
   /// 点按书 tile → 这本书的会话列表 sheet（legacy 无身份 tile 按 title 反查；
   /// 反查不到就没有会话——legacy 日行本来也没有会话）。
