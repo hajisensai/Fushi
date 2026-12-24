@@ -477,6 +477,7 @@ void main() {
     ).createBackup(zipPath);
     await src.close();
 
+    expect(await BackupRestoreService.libraryReplacedAt(curDir.path), isNull);
     await BackupRestoreService.restoreBackup(
       dbDirectory: curDir.path,
       zipPath: zipPath,
@@ -484,6 +485,15 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: curDir.path,
       zipPath: zipPath,
+    );
+    // 快照还留着：受管文件回收器据此不收覆盖之前就在盘上的有声书 / 封面。
+    expect(
+      await BackupRestoreService.libraryReplacedAt(curDir.path),
+      DateTime.parse(
+        File(
+          p.join(curDir.path, 'fushi.db.overwrite-snapshot-created'),
+        ).readAsStringSync(),
+      ).toLocal(),
     );
 
     // 只留最近一份：第二次覆盖前的库（已是空库）。

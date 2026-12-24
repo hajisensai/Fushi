@@ -35,6 +35,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:drift/drift.dart';
 
@@ -47,6 +48,7 @@ import 'database.dart';
 import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
 import 'migrations/v183/managed_file_triggers.dart';
 import 'stored_path_inventory.dart';
+import 'stored_path_roots.dart';
 
 /// 一列路径列的账本声明（见库文档「登记口径」）。
 final class ManagedLedgerSpec {
@@ -840,6 +842,10 @@ final class ManagedFileLedger {
   /// [keys] 里仍被库里**任何**路径列（不只账本列：最近打开的快照、音乐播放记录……都算）
   /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」；派生目录
   /// （[ManagedDerivedDir]）还认「有属主行的键派生出它」。
+  ///
+  /// 同一个文件在库里不只有 `fushi-root:` 一种写法（登记成来源后是 `fushi-src:`，作用域外是
+  /// `fushi-ext:`，大小写不敏感的盘上大小写也可能不同），所以按文本没找到的再按本机位置
+  /// 核对一遍（[_physicallyReferenced]）。
   Future<Set<ManagedFileKey>> referencedAnywhere(
     Iterable<(ManagedFileKey, bool)> keys,
   ) async {
@@ -855,7 +861,86 @@ final class ManagedFileLedger {
         await _referencedIn(column, chunk, out);
       }
     }
+    await _physicallyReferenced(all, out);
     return out;
+  }
+
+  /// [keys] 里还不在 [out] 中、但库里有别的写法指着同一个本机位置的，补进 [out]。里面有（或
+  /// 本身就是）某个本地来源根的目录一律算被引用：来源文件夹是用户的，不能整目录删。
+  Future<void> _physicallyReferenced(
+    List<(ManagedFileKey, bool)> keys,
+    Set<ManagedFileKey> out,
+  ) async {
+    final List<(ManagedFileKey, bool)> rest = <(ManagedFileKey, bool)>[
+      for (final (ManagedFileKey key, bool isDir) in keys)
+        if (!out.contains(key)) (key, isDir),
+    ];
+    if (rest.isEmpty) return;
+    final Map<int, String> sources = <int, String>{
+      for (final MapEntry<int, String> e in (await readDatabaseDefinedRoots(
+        _db,
+      )).sources.entries)
+        e.key: _comparablePath(e.value),
+    };
+    final Map<ManagedFileKey, List<String>> spellings =
+        <ManagedFileKey, List<String>>{};
+    for (final (ManagedFileKey key, bool isDir) in rest) {
+      final String? local = rootRegistry.tryResolve(key.stored);
+      if (local == null) continue;
+      final String path = _comparablePath(local);
+      final List<String> texts = <String>[
+        key.encoded,
+        ExternalPath(local).encode(),
+      ];
+      for (final MapEntry<int, String> source in sources.entries) {
+        if (path.startsWith('${source.value}/')) {
+          // 相对段从原文切：比较形只归一了分隔符与 ASCII 大小写，长度不变。
+          final String rel = local
+              .replaceAll(r'\', '/')
+              .substring(source.value.length + 1);
+          texts.add(SourcePath(source.key, rel).encode());
+        } else if (isDir &&
+            (source.value == path || source.value.startsWith('$path/'))) {
+          out.add(key);
+        }
+      }
+      spellings[key] = texts;
+    }
+    final List<(ManagedFileKey, bool)> pending = <(ManagedFileKey, bool)>[
+      for (final (ManagedFileKey key, bool isDir) in rest)
+        if (!out.contains(key) && spellings.containsKey(key)) (key, isDir),
+    ];
+    for (int i = 0; i < pending.length; i += 50) {
+      final List<(ManagedFileKey, bool)> chunk = pending.sublist(
+        i,
+        i + 50 > pending.length ? pending.length : i + 50,
+      );
+      for (final StoredPathColumn column in kStoredPathColumns) {
+        await _referencedIn(
+          column,
+          chunk,
+          out,
+          spellings: spellings,
+          ignoreCase: _kIgnoreCase,
+        );
+      }
+    }
+  }
+
+  /// 本机文件系统默认不分大小写（Windows / macOS）。
+  static final bool _kIgnoreCase = Platform.isWindows || Platform.isMacOS;
+
+  /// ASCII 小写：与 SQLite 内建 `lower()` 同一口径（它只折叠 ASCII）。
+  static String _asciiLower(String text) =>
+      text.replaceAllMapped(_upperAscii, (Match m) => m[0]!.toLowerCase());
+  static final RegExp _upperAscii = RegExp('[A-Z]+');
+
+  static String _comparablePath(String path) {
+    String out = path.replaceAll(r'\', '/');
+    while (out.length > 1 && out.endsWith('/')) {
+      out = out.substring(0, out.length - 1);
+    }
+    return _kIgnoreCase ? _asciiLower(out) : out;
   }
 
   /// [keys] 里是某个属主行按键派生出的目录的那些（派生目录只按目录键核对）。
@@ -899,70 +984,81 @@ final class ManagedFileLedger {
     return out;
   }
 
+  /// [keys] 里被 [column] 指着的，补进 [out]。[spellings] 给出每个键在库里的全部写法，缺省只认
+  /// 键自己的 `fushi-root:` 文本；[ignoreCase] 按 ASCII 大小写不敏感比。
   Future<void> _referencedIn(
     StoredPathColumn column,
     List<(ManagedFileKey, bool)> keys,
-    Set<ManagedFileKey> out,
-  ) async {
+    Set<ManagedFileKey> out, {
+    Map<ManagedFileKey, List<String>>? spellings,
+    bool ignoreCase = false,
+  }) async {
     final GeneratedColumn<Object> generated = column.of(_db);
     final String table = generated.tableName;
     final String col = '"${generated.name}"';
+    final String compared = ignoreCase ? 'lower($col)' : col;
+    String fold(String text) => ignoreCase ? _asciiLower(text) : text;
     final bool bare = switch (column.shape) {
       BarePathShape() || SubtitleSourceShape() => true,
       _ => false,
     };
+    // 每个键的每种写法：整值 / JSON 字符串，与目录键「落在里面」的前缀。
+    final List<({ManagedFileKey key, String whole, String? inside})>
+    wanted = <({ManagedFileKey key, String whole, String? inside})>[
+      for (final (ManagedFileKey key, bool isDir) in keys)
+        if (!out.contains(key))
+          for (final String text in spellings?[key] ?? <String>[key.encoded])
+            if (bare)
+              (
+                key: key,
+                whole: fold(text),
+                inside: isDir ? fold('$text/') : null,
+              )
+            else
+              // JSON / 编码值：按 JSON 字符串出现判（目录按「"<目录>/」出现判）。
+              (
+                key: key,
+                whole: fold(jsonEncode(text)),
+                inside: isDir
+                    ? fold(
+                        '${jsonEncode(text).substring(0, jsonEncode(text).length - 1)}/',
+                      )
+                    : null,
+              ),
+    ];
+    if (wanted.isEmpty) return;
     final List<String> conditions = <String>[];
     final List<Variable<Object>> variables = <Variable<Object>>[];
-    for (final (ManagedFileKey key, bool isDir) in keys) {
-      if (out.contains(key)) continue;
-      final String text = key.encoded;
-      if (bare) {
-        conditions.add('$col = ?');
-        variables.add(Variable<String>(text));
-        if (isDir) {
-          conditions.add('substr($col, 1, ${text.length + 1}) = ?');
-          variables.add(Variable<String>('$text/'));
-        }
-      } else {
-        // JSON / 编码值：按 JSON 字符串出现判（目录按「"<目录>/」出现判）。
-        final String quoted = jsonEncode(text);
-        conditions.add('instr($col, ?) > 0');
-        variables.add(Variable<String>(quoted));
-        if (isDir) {
-          conditions.add('instr($col, ?) > 0');
-          variables.add(
-            Variable<String>('${quoted.substring(0, quoted.length - 1)}/'),
-          );
-        }
-      }
+    for (final (key: _, :String whole, :String? inside) in wanted) {
+      conditions.add(bare ? '$compared = ?' : 'instr($compared, ?) > 0');
+      variables.add(Variable<String>(whole));
+      if (inside == null) continue;
+      conditions.add(
+        bare
+            ? 'substr($compared, 1, ${inside.length}) = ?'
+            : 'instr($compared, ?) > 0',
+      );
+      variables.add(Variable<String>(inside));
     }
-    if (conditions.isEmpty) return;
     final String filter = column.rowFilter == null
         ? ''
         : ' AND (${column.rowFilter})';
     final List<QueryRow> rows = await _db
         .customSelect(
-          'SELECT DISTINCT $col AS v FROM "$table" WHERE ($col IS NOT NULL) '
+          'SELECT DISTINCT $compared AS v FROM "$table" WHERE ($col IS NOT NULL) '
           'AND (${conditions.join(' OR ')})$filter',
           variables: variables,
         )
         .get();
-    if (rows.isEmpty) return;
-    final List<String> values = <String>[
-      for (final QueryRow row in rows) row.read<String>('v'),
-    ];
-    for (final (ManagedFileKey key, bool isDir) in keys) {
-      final String text = key.encoded;
-      final String quoted = jsonEncode(text);
-      final String dirQuoted = '${quoted.substring(0, quoted.length - 1)}/';
-      for (final String value in values) {
+    for (final QueryRow row in rows) {
+      final String value = row.read<String>('v');
+      for (final (:ManagedFileKey key, :String whole, :String? inside)
+          in wanted) {
         final bool hit = bare
-            ? value == text || (isDir && value.startsWith('$text/'))
-            : value.contains(quoted) || (isDir && value.contains(dirQuoted));
-        if (hit) {
-          out.add(key);
-          break;
-        }
+            ? value == whole || (inside != null && value.startsWith(inside))
+            : value.contains(whole) ||
+                  (inside != null && value.contains(inside));
+        if (hit) out.add(key);
       }
     }
   }

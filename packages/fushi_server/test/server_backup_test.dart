@@ -849,6 +849,26 @@ void main() {
     }, testOn: '!windows');
   });
 
+  test('serverLibraryReplacedAt：认旁边最新的 pre-restore 目录，过保留期为 null', () async {
+    final Directory root = Directory.systemTemp.createTempSync('replaced_at_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final String data = p.join(root.path, 'data');
+    expect(await serverLibraryReplacedAt(data), isNull);
+    for (final String name in <String>[
+      'data.pre-restore-20260101-010203',
+      'data.pre-restore-20260301-040506',
+      'data.pre-restore-junk',
+      'other.pre-restore-20270101-000000',
+    ]) {
+      Directory(p.join(root.path, name)).createSync();
+    }
+    expect(
+      await serverLibraryReplacedAt(data, now: DateTime(2026, 3, 2)),
+      DateTime(2026, 3, 1, 4, 5, 6),
+    );
+    expect(await serverLibraryReplacedAt(data, now: DateTime(2026, 5)), isNull);
+  });
+
   group('admin API /api/admin/backups', () {
     late Directory tmp;
     late FushiDatabase db;
