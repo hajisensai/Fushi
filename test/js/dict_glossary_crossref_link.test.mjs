@@ -62,6 +62,8 @@ const entryTargetSrc = extract("dictEntryLinkTarget");
 // onEntryLink（原始 href）还是 onLinkClick，页内跳转在竖排时横向定位——同为 handler 的真实依赖。
 const articleStateSrc = extract("__fushiArticleState");
 const articleRevealSrc = extract("__fushiArticleRevealElement");
+// 交给宿主的链接框（排向 / zoom 换算，BUG-6439）：同为 handler 的真实依赖。
+const linkRectSrc = `${extract("__fushiClientRect")}\n${extract("__fushiLinkRect")}`;
 
 /**
  * 在 jsdom 页面里注入真实 handleGlossaryAnchorClick + 真实 dict-media.js + 桩，
@@ -97,7 +99,7 @@ function clickAnchor(anchorHtml, { article = null } = {}) {
   win.__fushiArticle = article;
   // 把真实函数装进这个 window 作用域（它引用 openExternalLink /
   // rewriteDictionaryMediaPath / playWordAudio / window.flutter_inappwebview 这些全局）。
-  win.eval(`${gateSrc}\n${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${entryTargetSrc}\n${articleStateSrc}\n${articleRevealSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
+  win.eval(`${gateSrc}\n${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${entryTargetSrc}\n${articleStateSrc}\n${articleRevealSrc}\n${linkRectSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
   results.scrolled = [];
   // jsdom 不做布局：记下滚到了哪个元素，证明走的是页内跳转。
   win.eval(`scrollPopupToElementOffset = function (el) { window.__scrolled.push(el.id || el.getAttribute('name')); };`);
@@ -252,6 +254,7 @@ test("词典翻阅整条阅读：交叉引用交原始 href 给 onEntryLink，�
   assert.equal(r.entryLinkCalls.length, 1, "应交一次 onEntryLink");
   assert.equal(r.entryLinkCalls[0][0], "entry://きく【菊】#mk1", "交原始 href（含锚点）");
   assert.equal(r.entryLinkCalls[0][1], "きく", "可见文字作退路");
+  assert.equal(r.entryLinkCalls[0][2].vertical, false, "链接框带上排向");
 });
 
 test("词典翻阅横排整条阅读：页内 #id 仍在本块里纵向跳转，不交宿主", () => {
