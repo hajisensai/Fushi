@@ -211,7 +211,7 @@ CtlBodyPage _connectionPage() => CtlBodyPage(
       subtitle: t.anki_desktop_executable_unset_default,
       placeholder: '',
       // 制卡时会自动启动它：AI 改掉就等于让 app 去跑别的程序。
-      userOnly: true,
+      execTarget: true,
       visible: (SettingsContext _) => AnkiDesktopLauncher.isSupported,
       value: (SettingsContext c) => _cfg(c).ankiDesktopExecutable,
       onChanged: (SettingsContext c, String v) =>

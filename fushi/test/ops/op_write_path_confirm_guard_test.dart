@@ -36,6 +36,8 @@ const Map<String, String> _knownWritePathParams = <String, String>{
 const Map<String, List<String>> _knownExecTargetParams = <String, List<String>>{
   'settings.model.link': <String>['dir'],
   'game.edit': <String>['exePath', 'workdir', 'launchArgs'],
+  // 文件里装着整套设置，含 app 会执行的那些（原始 mpv 配置……）。
+  'settings.profile.import': <String>['path'],
 };
 
 OpCatalog _catalog() {
@@ -135,6 +137,7 @@ void main() {
               <String, Object?>{...model, 'dir': share},
             ),
             ('game.edit', <String, Object?>{'id': 'g', 'exePath': share}),
+            ('settings.profile.import', <String, Object?>{'path': share}),
           ]) {
         expect(
           () => build(id, args, OpCaller.model),

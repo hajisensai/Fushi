@@ -1182,6 +1182,14 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
 /// 字体目录 / 旧字体列表 / 本地发音库清单 / 音频来源配置在 `backupContentPrefKeyDefs`
 /// （备份内容通道，`backup_service.dart`）——一个键只在一处登记。
 final List<PrefKeyDef> _pathPrefKeyDefs = <PrefKeyDef>[
+  // 外部 mokuro 程序的位置，漫画 OCR 会直接启动它：是本机装在哪的事实，不随 Profile 走——
+  // 否则一份外来的 Profile 文件就能换掉要启动的程序（BUG-6457）。
+  PrefKey<String>(
+    'manga_external_mokuro_path',
+    defaultValue: '',
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.setting,
+  ),
   PrefKey.untyped(
     'local_audio_db_path',
     policy: PrefPolicy.profileUnsynced,

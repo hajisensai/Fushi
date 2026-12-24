@@ -15970,10 +15970,11 @@
     "settings.profile.import": {
       "describe": {
         "id": "settings.profile.import",
-        "summary": "Import a profile file as a new profile, or over an existing one (into). Undo deletes the new profile / restores the overwritten one.",
+        "summary": "Import a profile file as a new profile, or over an existing one (into). The file carries a whole set of settings, including ones the app executes (raw mpv config). Undo deletes the new profile / restores the overwritten one.",
         "method": "POST",
         "path": "/api/admin/profiles/import",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -16011,7 +16012,7 @@
           "path"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "settings.profile.list": {
       "describe": {

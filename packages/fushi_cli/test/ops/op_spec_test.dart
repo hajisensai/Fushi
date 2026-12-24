@@ -907,6 +907,39 @@ void main() {
       expect(() => validateOpSpec(link(confirm: true)), returnsNormally);
     });
 
+    test('程序 / 命令 / 启动参数类名字留在 plain：拒（BUG-6457）', () {
+      OpSpec withParam(OpParam param) => OpSpec(
+        id: 'thing.set',
+        method: 'POST',
+        pattern: '/api/admin/set',
+        summary: 'Set.',
+        risk: OpRisk.write,
+        params: <OpParam>[param],
+      );
+      for (final String name in <String>[
+        'command',
+        'launchArgs',
+        'program',
+        'mpvConf',
+        'startScript',
+      ]) {
+        expect(
+          () =>
+              validateOpSpec(withParam(OpParam.string(name, description: 'x'))),
+          throwsArgumentError,
+          reason: name,
+        );
+      }
+      for (final String name in <String>['conflict', 'describe', 'scripted']) {
+        expect(
+          () =>
+              validateOpSpec(withParam(OpParam.string(name, description: 'x'))),
+          returnsNormally,
+          reason: name,
+        );
+      }
+    });
+
     test('网络共享路径的各种写法都认得出，本机路径放行', () {
       for (final String share in <String>[
         r'\\nas\share',

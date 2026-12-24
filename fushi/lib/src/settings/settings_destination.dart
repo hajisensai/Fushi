@@ -1148,7 +1148,8 @@ class SettingsTextItem extends SettingsItem {
     this.resetValue,
     this.placeholder,
     this.keyboardType,
-    this.userOnly = false,
+    bool userOnly = false,
+    this.execTarget = false,
     super.subtitle,
     super.icon,
     super.visible,
@@ -1156,7 +1157,7 @@ class SettingsTextItem extends SettingsItem {
     super.requiresModules,
     super.reader,
     super.video,
-  });
+  }) : userOnly = userOnly || execTarget;
 
   final SettingsValueGetter<String> value;
   final SettingsValueChanged<String> onChanged;
@@ -1179,9 +1180,14 @@ class SettingsTextItem extends SettingsItem {
   /// null 时按 [secret] 取 visiblePassword / text。
   final TextInputType? keyboardType;
 
-  /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）：给「app 之后会执行它」的
-  /// 路径用（例如 Anki 桌面程序位置）。
+  /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）；[execTarget] 蕴含它。
   final bool userOnly;
+
+  /// 值会变成 app 之后执行的东西：程序位置、启动参数、脚本、能让播放器起外部程序的原始
+  /// 配置（例如 Anki 桌面程序位置）。操作参数侧的同一约束是 `OpParamRole.execTarget`；
+  /// 设置行没有「先给用户看一眼」的步骤，所以直接只许用户自己改。新增文本类设置漏判这一条
+  /// 由 `settings_exec_target_guard_test.dart` 拦。
+  final bool execTarget;
 }
 
 /// 一等数字输入项：文本框输入 int/double，镜像 [SettingsNumberField] 行为
@@ -1240,7 +1246,8 @@ class SettingsCustomItem extends SettingsItem {
     this.cliList,
     this.cliAction,
     this.child,
-    this.userOnly = false,
+    bool userOnly = false,
+    this.execTarget = false,
     super.subtitle,
     super.icon,
     super.visible,
@@ -1248,7 +1255,8 @@ class SettingsCustomItem extends SettingsItem {
     super.requiresModules,
     super.reader,
     super.video,
-  }) : rowsBuilder = null;
+  }) : rowsBuilder = null,
+       userOnly = userOnly || execTarget;
 
   /// 可增删的记录列表（自定义站点、仓库地址…）：schema 的 item 树表达不了「条数
   /// 随数据变」，但每条记录仍该是分组里的一行。[rowsBuilder] 返回的每个 widget
@@ -1264,7 +1272,8 @@ class SettingsCustomItem extends SettingsItem {
     this.cliValue,
     this.cliList,
     this.cliAction,
-    this.userOnly = false,
+    bool userOnly = false,
+    this.execTarget = false,
     super.subtitle,
     super.icon,
     super.visible,
@@ -1272,7 +1281,8 @@ class SettingsCustomItem extends SettingsItem {
     super.requiresModules,
     super.reader,
     super.video,
-  }) : reset = null,
+  }) : userOnly = userOnly || execTarget,
+       reset = null,
        child = null,
        builder = ((SettingsContext context) => Column(
          mainAxisSize: MainAxisSize.min,
@@ -1325,9 +1335,12 @@ class SettingsCustomItem extends SettingsItem {
 
   /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）：AI 助手经控制通道读得到、
   /// 写不进也恢复不了默认（`settings.set` / `settings.reset` 按 `CtlCall.fromModel` 拒）。
-  /// 给用户亲手写的内容用（例如卡片字段 AI 的提示词），以及 app 会执行的代码
-  /// （例如 mpv Lua 脚本列表）。
+  /// 给用户亲手写的内容用（例如卡片字段 AI 的提示词）；[execTarget] 蕴含它。
   final bool userOnly;
+
+  /// 值会变成 app 之后执行的东西（同 [SettingsTextItem.execTarget]；例如 mpv Lua 脚本列表、
+  /// 原始 mpv.conf）。
+  final bool execTarget;
 }
 
 /// [SettingsCustomItem.reset]：自绘行改没改过默认值、怎么恢复、恢复确认框里

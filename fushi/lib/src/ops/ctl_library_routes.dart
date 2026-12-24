@@ -93,6 +93,8 @@ List<CtlRoute> buildLibraryCtlRoutes(OpContext context) {
     CtlRoute.post(
       kLibraryCtlImportPath,
       handlers.importPaths,
+      // 参数错误与「AI 不能登记网络共享上的程序」都先于门、先于碰文件系统。
+      prepare: handlers.checkImportArgs,
       availabilityFor: gates.writes,
     ),
     CtlRoute.get(kLibraryCtlHistoryPath, handlers.history),
@@ -931,7 +933,8 @@ class _LibraryCtlHandlers {
 
   // ── import ───────────────────────────────────────────────────────────
 
-  Future<Object?> importPaths(CtlCall call) async {
+  /// `/import` 的参数核对（不碰文件系统）。
+  CtlCall checkImportArgs(CtlCall call) {
     final List<String> paths = call.stringList('paths');
     if (paths.isEmpty) throw const CtlFailure.badRequest('paths 缺失');
     for (final String path in paths) {
@@ -951,6 +954,24 @@ class _LibraryCtlHandlers {
         'PDF 不用指定 --kind（自动识别）；要导成漫画用 --kind manga',
       );
     }
+    if (call.fromModel) {
+      // 登记成游戏 = 决定之后「启动」运行哪个程序：与 `game.edit` 的 exePath
+      // （OpParamRole.execTarget）同一条取值门，整批一起判。
+      for (final String path in paths) {
+        if (!libraryImportRegistersGame(path, kind)) continue;
+        final CtlFailure? refused = networkShareNotForModel(path);
+        if (refused != null) throw refused;
+      }
+    }
+    return call;
+  }
+
+  Future<Object?> importPaths(CtlCall call) async {
+    final List<String> paths = call.stringList('paths');
+    final String? kindRaw = call.optString('kind');
+    final LibraryCtlKind? kind = kindRaw == null
+        ? null
+        : LibraryCtlKind.tryParse(kindRaw);
     final String duplicate = call.optString('duplicate') ?? 'skip';
     if (duplicate != 'skip' && duplicate != 'suffix') {
       throw const CtlFailure.badRequest('duplicate 只能是 skip 或 suffix');

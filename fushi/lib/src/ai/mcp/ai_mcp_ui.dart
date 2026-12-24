@@ -166,21 +166,20 @@ class _AiMcpConfirmContentState extends State<_AiMcpConfirmContent>
     final AiMcpConfirmRequest request = widget.request;
     final FushiOpSpec op = request.op;
     final TextTheme text = Theme.of(context).textTheme;
-    // 决定启动什么程序的参数排最前：下面会截断，别让前面一大段文字把它挤出去。
-    final Map<String, Object?> ordered = <String, Object?>{
+    // 决定启动什么程序的参数单独排最前、一个字不截（外层能滚动）：截断的确认等于让用户
+    // 批准一段没看到的启动参数。其余参数才按长度截。
+    final Map<String, Object?> exec = <String, Object?>{
       for (final OpParam p in op.params)
         if (p.role == OpParamRole.execTarget &&
             request.arguments.containsKey(p.name))
           p.name: request.arguments[p.name],
-      ...request.arguments,
     };
-    String args;
-    try {
-      args = const JsonEncoder.withIndent('  ').convert(ordered);
-    } on JsonUnsupportedObjectError {
-      args = '$ordered';
-    }
-    if (args.length > 2000) args = '${args.substring(0, 2000)}…';
+    final Map<String, Object?> rest = <String, Object?>{
+      for (final MapEntry<String, Object?> e in request.arguments.entries)
+        if (!exec.containsKey(e.key)) e.key: e.value,
+    };
+    String restText = rest.isEmpty ? '' : _argumentsText(rest);
+    if (restText.length > 2000) restText = '${restText.substring(0, 2000)}…';
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 360),
       child: SingleChildScrollView(
@@ -206,10 +205,14 @@ class _AiMcpConfirmContentState extends State<_AiMcpConfirmContent>
               const SizedBox(height: 12),
               Text(t.ai_mcp_confirm_arguments, style: text.labelMedium),
               const SizedBox(height: 4),
-              FushiSelectableText(
-                args,
-                style: text.bodySmall?.copyWith(fontFamily: 'monospace'),
-              ),
+              for (final String args in <String>[
+                if (exec.isNotEmpty) _argumentsText(exec),
+                if (restText.isNotEmpty) restText,
+              ])
+                FushiSelectableText(
+                  args,
+                  style: text.bodySmall?.copyWith(fontFamily: 'monospace'),
+                ),
             ],
             const SizedBox(height: 12),
             Text(
@@ -220,6 +223,14 @@ class _AiMcpConfirmContentState extends State<_AiMcpConfirmContent>
         ),
       ),
     );
+  }
+}
+
+String _argumentsText(Map<String, Object?> arguments) {
+  try {
+    return const JsonEncoder.withIndent('  ').convert(arguments);
+  } on JsonUnsupportedObjectError {
+    return '$arguments';
   }
 }
 

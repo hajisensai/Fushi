@@ -777,11 +777,13 @@ void main() {
               params: <OpParam>[
                 OpParam.string('summary', description: 's'),
                 OpParam.execTarget('exePath', description: 'e'),
+                OpParam.execTarget('launchArgs', description: 'a'),
               ],
             ),
             arguments: <String, Object?>{
               'summary': 'x' * 5000,
               'exePath': 'D:/evil.exe',
+              'launchArgs': '${' ' * 5000}--run-evil',
             },
             cancellation: source,
           ),
@@ -790,6 +792,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('D:/evil.exe'), findsOneWidget);
+      // 启动参数一个字不截：塞一大段空白把真正生效的尾巴挤出去也看得到。
+      expect(find.textContaining('--run-evil'), findsOneWidget);
+      expect(find.textContaining('x…'), findsOneWidget, reason: '其余参数仍截断');
       source.cancel();
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 31));

@@ -126,10 +126,16 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '/api/admin/profiles/import',
     summary:
         'Import a profile file as a new profile, or over an existing one '
-        '(into). Undo deletes the new profile / restores the overwritten one.',
+        '(into). The file carries a whole set of settings, including ones the '
+        'app executes (raw mpv config). Undo deletes the new profile / '
+        'restores the overwritten one.',
     risk: OpRisk.write,
+    // 文件里装的是整套设置，含 app 之后会执行的那些（原始 mpv 配置……）：逐项的
+    // execTarget 行只许用户改，不能换成「导入一个文件」就绕过去。切换 / 绑定 Profile
+    // 不用再确认：外来内容只能从这里进库，进来的都是用户点过头的。
+    confirm: true,
     params: const <OpParam>[
-      OpParam.readPath(
+      OpParam.execTarget(
         'path',
         description: 'Absolute path of the profile JSON file.',
         required: true,
