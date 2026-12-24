@@ -207,6 +207,20 @@ void main() {
       expect(decoded.getPixel(31, 1).r, 0);
     });
 
+    test('带透明通道的 RGBA PNG 打码后保持透明通道', () {
+      final img.Image rgba = img.Image(width: 40, height: 20, numChannels: 4);
+      img.fill(rgba, color: img.ColorRgba8(20, 180, 220, 96));
+      final MosaicEncodedImage out = mosaicEncodedImage(
+        Uint8List.fromList(img.encodePng(rgba)),
+        <MiningMosaicRegion>[region(0, 0, 0.5, 1)],
+      )!;
+      expect(out.isPng, isTrue);
+      final img.Image decoded = img.decodePng(out.bytes)!;
+      expect(decoded.numChannels, 4);
+      expect(decoded.getPixel(5, 5).a, 96);
+      expect(decoded.getPixel(30, 5).a, 96);
+    });
+
     test('JPEG 进 JPEG 出', () {
       final Uint8List jpg = img.encodeJpg(solidHalves());
       final MosaicEncodedImage out = mosaicEncodedImage(

@@ -23,7 +23,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcImageFormat, FushiComputeImage;
 import 'package:shelf/shelf.dart' as shelf;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -240,45 +241,96 @@ _DecodedFrame? _decodeFrame(
   ScreenOcrRegion? region, {
   bool encodeCrop = false,
 }) {
-  final img.Decoder? decoder = img.findDecoderForData(bytes);
-  if (decoder == null) return null;
-  final img.DecodeInfo? info = decoder.startDecode(bytes);
-  if (info == null || info.width * info.height > kScreenOcrMaxPixels) {
+  if (bytes.isEmpty) return null;
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final ({int width, int height, FfcImageFormat format})? info = kernel.probe(
+    bytes,
+    orient: false,
+  );
+  if (info == null ||
+      info.width <= 0 ||
+      info.height <= 0 ||
+      info.width * info.height > kScreenOcrMaxPixels) {
     return null;
   }
-  img.Image? image = decoder.decode(bytes);
-  if (image == null) return null;
-  final int imageWidth = image.width;
-  final int imageHeight = image.height;
+  if (region != null && !region.fitsIn(info.width, info.height)) {
+    return null;
+  }
+  final FfcDecodedImage? decoded = kernel.decode(bytes, orient: false);
+  if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+    return null;
+  }
+  final int imageWidth = decoded.width;
+  final int imageHeight = decoded.height;
+  Uint8List pixels = decoded.pixels;
+  int width = imageWidth;
+  int height = imageHeight;
   if (region != null) {
-    if (!region.fitsIn(image.width, image.height)) return null;
-    image = img.copyCrop(
-      image,
+    if (!region.fitsIn(imageWidth, imageHeight)) return null;
+    pixels = _cropTightPixels(
+      pixels,
+      srcWidth: imageWidth,
+      channels: decoded.channels,
       x: region.x,
       y: region.y,
       width: region.width,
       height: region.height,
     );
+    width = region.width;
+    height = region.height;
   }
   if (encodeCrop) {
     // 外部引擎吃编码图、不吃 RGBA：不做无用的像素转换。
+    final Uint8List? encodedCrop = region == null
+        ? null
+        : kernel.rawToPng(
+            pixels,
+            width: width,
+            height: height,
+            channels: decoded.channels,
+          );
+    if (region != null && encodedCrop == null) return null;
     return _DecodedFrame(
       Uint8List(0),
-      image.width,
-      image.height,
+      width,
+      height,
       imageWidth: imageWidth,
       imageHeight: imageHeight,
-      encodedCrop: region == null ? null : img.encodePng(image),
+      encodedCrop: encodedCrop,
     );
   }
-  final img.Image rgba = image.convert(numChannels: 4);
+  final Uint8List rgba = decoded.channels == 4
+      ? pixels
+      : kernel.toRgba8(pixels, decoded.channels, width, height);
   return _DecodedFrame(
-    rgba.getBytes(order: img.ChannelOrder.rgba),
-    rgba.width,
-    rgba.height,
+    rgba,
+    width,
+    height,
     imageWidth: imageWidth,
     imageHeight: imageHeight,
   );
+}
+
+Uint8List _cropTightPixels(
+  Uint8List src, {
+  required int srcWidth,
+  required int channels,
+  required int x,
+  required int y,
+  required int width,
+  required int height,
+}) {
+  final int srcStride = srcWidth * channels;
+  final int dstStride = width * channels;
+  if (x == 0 && width == srcWidth) {
+    return Uint8List.sublistView(src, y * srcStride, (y + height) * srcStride);
+  }
+  final Uint8List out = Uint8List(height * dstStride);
+  for (int row = 0; row < height; row++) {
+    final int srcOff = (y + row) * srcStride + x * channels;
+    out.setRange(row * dstStride, (row + 1) * dstStride, src, srcOff);
+  }
+  return out;
 }
 
 /// 截屏识字的 host 侧：持有一个常驻文字图会话，处理 [kScreenOcrPath]。
@@ -531,7 +583,7 @@ class ScreenOcrHost {
       );
     } on FormatException catch (e) {
       return shelf.Response(400, body: e.message);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       // 外部引擎（网络 / 对方服务）失败：502 让对端说清是引擎失败。本机模型的异常照旧上抛。
       if (engine == null) rethrow;
       return _jsonError(502, <String, String>{
