@@ -95,15 +95,17 @@ void main() {
           '-[NSView fooBar:]: unrecognized selector sent to instance',
         ),
       );
-      final int backtraceAt = summary.indexOf('last exception backtrace:');
-      final int threadAt = summary.indexOf('faulting thread #0');
-      expect(backtraceAt, greaterThan(0));
-      expect(threadAt, greaterThan(backtraceAt));
+      final List<String> byThread = summary.split('faulting thread #0');
+      expect(byThread, hasLength(2));
+      final List<String> byBacktrace = byThread.first.split(
+        'last exception backtrace:',
+      );
+      expect(byBacktrace, hasLength(2));
       expect(
-        summary.substring(backtraceAt, threadAt),
+        byBacktrace.last,
         contains('fushi_caller_plugin+0xabc -[FushiCaller handleEvent:]'),
       );
-      final String thread = summary.substring(threadAt);
+      final String thread = 'faulting thread #0${byThread.last}';
       expect(thread, contains('（跳过开头 8 帧 abort 机制）'));
       expect(thread, isNot(contains('__pthread_kill')));
       expect(thread, contains('libobjc.A.dylib+0x60 objc_exception_throw'));

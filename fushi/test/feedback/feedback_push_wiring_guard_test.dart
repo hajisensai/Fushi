@@ -76,14 +76,15 @@ void main() {
         'release-desktop.yml',
         'ios',
       ).stepRun('Install provisioning profile and signing xcconfig');
-      final int probe = wf.indexOf(':Entitlements:aps-environment');
-      final int wire = wf.indexOf(
-        'CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements',
-      );
+      const String probeMarker = ':Entitlements:aps-environment';
+      const String wireMarker =
+          'CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements';
+      final int probe = wf.indexOf(probeMarker);
+      final int wire = wf.indexOf(wireMarker);
       expect(probe, isNonNegative);
       expect(wire, greaterThan(probe));
       // 描述文件没有的项先从 runner 上的副本删掉，再接入（主屏小组件的 App Group 同理）。
-      final String gate = wf.substring(probe, wire);
+      final String gate = wf.split(wireMarker).first.split(probeMarker).last;
       // 逐项对照的通用不变式见 test/build/ios_entitlements_profile_gating_guard_test.dart。
       expect(
         gate,

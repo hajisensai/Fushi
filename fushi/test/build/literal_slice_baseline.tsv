@@ -85,12 +85,6 @@ test/build/windows_installer_no_child_process_guard_test.dart	2
 test/build/windows_installer_payload_guard_test.dart	1
 test/build/windows_native_tests_not_bundled_guard_test.dart	1
 test/build/windows_toast_ffi_boundary_guard_test.dart	2
-test/desktop/caption_tap_dismisses_lookup_test.dart	2
-test/desktop/desktop_title_bar_macos_frame_guard_test.dart	1
-test/diagnostics/diag_channels_test.dart	1
-test/diagnostics/fail_open_logging_guard_test.dart	1
-test/diagnostics/launch_presence_channel_contract_test.dart	2
-test/diagnostics/previous_exit_evidence_test.dart	1
 test/dictionary/dictionary_download_cancel_guard_test.dart	2
 test/dictionary/dictionary_rename_popup_guard_test.dart	1
 test/dictionary/fushidicts_ios_packaging_guard_test.dart	2
@@ -104,14 +98,11 @@ test/dictionary/popup_render_signal_guard_test.dart	3
 test/dictionary/remote_dictionary_order_axis_test.dart	1
 test/epub/epub_book_utils_test.dart	1
 test/epub/import_residue_startup_sweep_test.dart	1
-test/feedback/feedback_push_wiring_guard_test.dart	1
-test/feedback/feedback_reply_background_test.dart	2
 test/floating_ball/desktop_system_ball_native_guard_test.dart	5
 test/floating_ball/screen_ocr_card_frame_test.dart	1
 test/floating_ball/screen_ocr_launch_latch_guard_test.dart	1
 test/floating_ball/screen_ocr_session_and_card_image_guard_test.dart	2
 test/floating_ball/system_floating_ball_native_guard_test.dart	7
-test/focus/resumed_focus_reclaim_guard_test.dart	2
 test/helpers/reader_engine_sources.dart	2
 test/helpers/reader_js_event_source.dart	1
 test/helpers/scratch_root_reach.dart	1
@@ -359,8 +350,6 @@ test/native/linux_global_lookup_card_guard_static_test.dart	1
 test/native/linux_screen_ocr_guard_static_test.dart	1
 test/native/macos_hidden_test_mode_window_guard_test.dart	1
 test/native/windows_single_instance_guard_static_test.dart	1
-test/onboarding/onboarding_anki_auto_reposition_test.dart	1
-test/onboarding/onboarding_single_exit_guard_test.dart	1
 test/ops/ctl_library_srt_remove_static_test.dart	1
 test/pages/advanced_mining_dialog_zorder_guard_test.dart	1
 test/pages/ai_video_acquire_entry_guard_test.dart	2
