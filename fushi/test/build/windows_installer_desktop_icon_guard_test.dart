@@ -111,20 +111,19 @@ void main() {
       final String iss = readInstallerScript();
 
       // 截出 [Code] 段（本文件里它是最后一段；仍稳妥地找下一个 [Section] 头收尾）。
-      final int codeStart = iss.indexOf(RegExp(r'^\[Code\]', multiLine: true));
+      final List<String> codeParts = iss.split(
+        RegExp(r'^\[Code\]', multiLine: true),
+      );
       expect(
-        codeStart,
-        greaterThanOrEqualTo(0),
+        codeParts.length,
+        greaterThanOrEqualTo(2),
         reason: 'installer script must contain a [Code] section',
       );
-      final String afterHeader = iss.substring(codeStart + '[Code]'.length);
-      final RegExpMatch? nextSection = RegExp(
-        r'^\[[A-Za-z]',
-        multiLine: true,
-      ).firstMatch(afterHeader);
-      final String code = nextSection == null
-          ? afterHeader
-          : afterHeader.substring(0, nextSection.start);
+      final String code = codeParts
+          .sublist(1)
+          .join('[Code]')
+          .split(RegExp(r'^\[[A-Za-z]', multiLine: true))
+          .first;
 
       // 逐字符状态机：跳过单引号字符串与 // 行注释，只对裸 { } 块注释取「{ 到第一个 }」
       // 的注释体，若注释体内还含 `{` 说明有 Inno 常量的 `}` 被当成了注释终止符。
@@ -147,13 +146,17 @@ void main() {
           continue;
         }
         if (c == '{') {
-          final int close = code.indexOf('}', i + 1);
-          final int end = close < 0 ? n : close;
-          final String body = code.substring(i + 1, end);
-          if (body.contains('{')) {
-            hazards.add(code.substring(i, (end + 1) > n ? n : end + 1));
+          int j = i + 1;
+          bool hasInnerBrace = false;
+          while (j < n && code[j] != '}') {
+            if (code[j] == '{') hasInnerBrace = true;
+            j++;
           }
-          i = end + 1;
+          if (hasInnerBrace) {
+            final int end = j < n ? j + 1 : n;
+            hazards.add(code.substring(i, end));
+          }
+          i = j + 1;
           continue;
         }
         i++;

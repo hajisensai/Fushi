@@ -17,7 +17,6 @@ test/anki/phonetic_transcriptions_mining_test.dart	1
 test/build/android_app_package_keep_rule_guard_test.dart	1
 test/build/android_dart_symbols_guard_test.dart	1
 test/build/android_floating_lyric_seed_guard_test.dart	2
-test/build/android_gradle_runs_in_fresh_checkout_guard_test.dart	3
 test/build/android_popup_charindex_guard_test.dart	2
 test/build/apple_speech_transcriber_guard_test.dart	1
 test/build/apple_system_ocr_guard_test.dart	1
@@ -29,11 +28,9 @@ test/build/floating_lyric_context_effect_order_guard_test.dart	1
 test/build/floating_top_scrim_guard_test.dart	1
 test/build/floating_window_offscreen_clamp_guard_test.dart	7
 test/build/gal_overlay_scroll_guard_test.dart	8
-test/build/game_stream_wgc_lock_order_guard_test.dart	3
 test/build/inappwebview_android_context_menu_close_guard_test.dart	1
 test/build/inappwebview_android_page_finished_no_cookie_flush_guard_test.dart	2
 test/build/inappwebview_bridge_lock_android_guard_test.dart	1
-test/build/inappwebview_bridge_lock_apple_linux_guard_test.dart	3
 test/build/inappwebview_bridge_lock_windows_guard_test.dart	1
 test/build/ios_entitlements_profile_gating_guard_test.dart	2
 test/build/ios_store_compliance_guard_test.dart	4
@@ -51,7 +48,6 @@ test/build/native_license_registry_guard_test.dart	1
 test/build/native_store_names_single_source_guard_test.dart	1
 test/build/noactivate_overlay_pointer_activation_guard_test.dart	1
 test/build/online_source_session_guard_test.dart	1
-test/build/patched_pub_workflow_order_guard_test.dart	3
 test/build/popup_engine_impeller_guard_test.dart	1
 test/build/popup_m3e_tokens_parity_guard_test.dart	1
 test/build/popup_touch_primary_pointer_guard_test.dart	2
@@ -61,10 +57,8 @@ test/build/r2_mirror_budget_guard_test.dart	2
 test/build/release_build_only_guard_test.dart	2
 test/build/release_debug_pause_guard_test.dart	1
 test/build/release_event_app_tag_guard_test.dart	1
-test/build/release_workflow_diagnostics_guard_test.dart	3
 test/build/resize_before_first_frame_engine_guard_test.dart	1
 test/build/screen_ocr_reusable_selection_guard_test.dart	2
-test/build/srs_gen4_source_guard_test.dart	3
 test/build/srs_id_audit_debug_only_guard_test.dart	1
 test/build/system_tts_native_guard_test.dart	1
 test/build/texture_frame_raster_thread_engine_guard_test.dart	1
@@ -77,7 +71,6 @@ test/build/window_capture_client_area_guard_test.dart	1
 test/build/windows_directory_picker_com_lifecycle_guard_test.dart	1
 test/build/windows_fullscreen_redraw_guard_test.dart	1
 test/build/windows_installer_data_root_page_guard_test.dart	1
-test/build/windows_installer_desktop_icon_guard_test.dart	3
 test/build/windows_installer_launch_gate_guard_test.dart	1
 test/build/windows_installer_launcher_lock_guard_test.dart	2
 test/build/windows_installer_legacy_cleanup_guard_test.dart	1

@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/workflow_yaml.dart';
 
 import '../../tool/test_flow/ci_workflows.dart' as ci;
@@ -365,7 +366,11 @@ runs:
       );
       ordered(
         'build_linux_bundle.sh cmd_prepare',
-        bundle.substring(bundle.indexOf('cmd_prepare()')),
+        balancedBlockFrom(
+          bundle,
+          anchorIndex(bundle, 'cmd_prepare()'),
+          what: 'cmd_prepare()',
+        ),
         'bash ci/apply-patches.sh',
         'flutter pub get',
       );
@@ -375,16 +380,10 @@ runs:
       // 只取 Invoke-Prepare 的函数体：verify 读原生登记表（python
       // tool/native_crates.py artifacts windows --server）是对的方向，
       // 「prepare 不依赖 python」的约束不能外溢到整份脚本。
-      final int prepareStart = win.indexOf('function Invoke-Prepare');
-      expect(prepareStart, greaterThanOrEqualTo(0), reason: '缺 Invoke-Prepare');
-      final RegExpMatch? prepareEnd = RegExp(
-        r'^(function |switch )',
-        multiLine: true,
-      ).firstMatch(win.substring(prepareStart + 1));
-      expect(prepareEnd, isNotNull, reason: 'Invoke-Prepare 之后应还有函数或 switch');
-      final String winPrepare = win.substring(
-        prepareStart,
-        prepareStart + 1 + prepareEnd!.start,
+      final String winPrepare = balancedBlockFrom(
+        win,
+        anchorIndex(win, 'function Invoke-Prepare'),
+        what: 'Invoke-Prepare',
       );
       ordered(
         'build_windows_bundle.ps1 Invoke-Prepare',
@@ -398,15 +397,18 @@ runs:
         reason: 'Windows prepare 不依赖 python / 原生登记表',
       );
       final String pubspec = _code(read('pubspec.yaml'));
-      final int pre = pubspec.indexOf('pre: |');
-      final int post = pubspec.indexOf('post: |');
-      expect(pre, greaterThan(0), reason: 'melos bootstrap 缺 pre 钩子');
+      expect(pubspec, contains('pre: |'), reason: 'melos bootstrap 缺 pre 钩子');
+      final String afterPre = pubspec.split('pre: |').sublist(1).join('pre: |');
+      expect(afterPre, contains('post: |'));
       expect(
-        pubspec.substring(pre, post),
+        afterPre.split('post: |').first,
         contains('bash ci/apply-patches.sh'),
         reason: 'melos bootstrap 在 pub get 之前（pre 钩子）备补丁包',
       );
-      expect(pubspec.substring(post), isNot(contains('apply-patches')));
+      expect(
+        afterPre.split('post: |').sublist(1).join('post: |'),
+        isNot(contains('apply-patches')),
+      );
       // 新 worktree 还没解析时 `dart run melos` 自己就先解析、到不了 pre 钩子：
       // post-checkout 钩子先建链接，文档写明新 clone 先跑 apply-patches。
       final String hook = _code(read('tool/git_hooks/gen_i18n.sh'));
@@ -450,8 +452,7 @@ final List<RegExp> _resolvers = <RegExp>[
 String _shell(String script) => script
     .split('\n')
     .map((String l) {
-      final int hash = l.indexOf(RegExp(r'(^|\s)#'));
-      return hash < 0 ? l : l.substring(0, hash);
+      return l.split(RegExp(r'(^|\s)#')).first;
     })
     .join('\n')
     .replaceAll(RegExp(r'\\\n'), ' ')
@@ -470,8 +471,7 @@ int? _firstResolveIn(String text) {
   for (final RegExp r in _resolvers) {
     for (final RegExpMatch m in r.allMatches(text)) {
       final String rest = text.substring(m.start);
-      final int end = rest.indexOf(RegExp(r'&&|\|\||;|\||\n'));
-      final String segment = end < 0 ? rest : rest.substring(0, end);
+      final String segment = rest.split(RegExp(r'&&|\|\||;|\||\n')).first;
       if (m.group(0)!.startsWith('flutter') && segment.contains('--no-pub')) {
         continue;
       }

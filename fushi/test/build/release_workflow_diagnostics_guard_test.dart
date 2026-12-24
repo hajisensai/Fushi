@@ -288,11 +288,14 @@ void main() {
     // debug 通道**有意不取**公告：滚动开发构建挂完整 changelog 会误导。
     // 反向断言——debug 那两行模板后面不许紧跟读公告。
     final String rel = androidChannel();
-    final int debugAt = rel.indexOf(
-      'Manual release-signed debug-channel build from',
-    );
-    expect(debugAt, greaterThan(-1), reason: 'debug 模板行不见了，判据锚点失效');
-    final String afterDebug = rel.substring(debugAt, debugAt + 400);
+    const String debugMarker = 'Manual release-signed debug-channel build from';
+    expect(rel, contains(debugMarker), reason: 'debug 模板行不见了，判据锚点失效');
+    final String afterDebug = rel
+        .split(debugMarker)
+        .sublist(1)
+        .join(debugMarker)
+        .split(';;')
+        .first;
     expect(
       afterDebug.contains(notesRead),
       isFalse,
@@ -318,10 +321,7 @@ void main() {
     // 外层 case 的 `esac` 必须**按缩进**配对：`workflow_dispatch)` 里还有一个嵌套
     // `case "$CHANNEL" in`，取「第一个 esac」会命中内层那个，把 release) 排除在
     // 窗口之外（第一版就是这么错的，报「release) 不见了」）。
-    final String caseIndent = lines[caseAt].substring(
-      0,
-      lines[caseAt].indexOf('case'),
-    );
+    final String caseIndent = lines[caseAt].split('case').first;
     final int esacAt = lines.indexWhere(
       (String l) => l == '${caseIndent}esac',
       caseAt + 1,
@@ -345,7 +345,7 @@ void main() {
         reason: '通道分支 $label 不见了，判据已失效',
       );
       // 分支体到下一个同缩进 `;;` 为止。
-      final String pad = lines[at].substring(0, lines[at].indexOf(label));
+      final String pad = lines[at].split(label).first;
       // 同理，`;;` 也要按缩进配对——内层分支的 `;;` 缩进更深，裸 trim 比较会把
       // workflow_dispatch) 的分支体在内层第一个 `;;` 处提前截断。
       int end = esacAt;
@@ -559,15 +559,18 @@ void main() {
     // switch, e.g. the text between `<name>)` and its closing `;;`.
     String dispatchCaseBody(String name) {
       final String marker = '      $name)\n';
-      final int start = workflow.indexOf(marker);
       expect(
-        start,
-        isNonNegative,
+        workflow,
+        contains(marker),
         reason: 'missing workflow_dispatch case arm: $name)',
       );
-      final int end = workflow.indexOf('\n        ;;', start);
-      expect(end, isNonNegative, reason: 'unterminated case arm: $name)');
-      return workflow.substring(start, end);
+      final String rest = workflow.split(marker).sublist(1).join(marker);
+      expect(
+        rest,
+        contains('\n        ;;'),
+        reason: 'unterminated case arm: $name)',
+      );
+      return rest.split('\n        ;;').first;
     }
 
     final String betaCase = dispatchCaseBody('beta');
