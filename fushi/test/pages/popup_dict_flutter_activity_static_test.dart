@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   const String holderPath =
       'android/app/src/main/java/app/fushi/reader/PopupEngineHolder.kt';
@@ -40,11 +42,9 @@ void main() {
       'android/app/src/main/java/app/fushi/reader/constants/FushiEngineChannels.java',
     ).readAsStringSync();
     expect(generated, contains('POPUP_DART_ENTRYPOINT = "popupMain"'));
-    final int start = generated.indexOf('public static void startPopupEngine(');
-    expect(start, isNonNegative);
-    final String body = generated.substring(
-      start,
-      generated.indexOf('\n    }\n', start),
+    final String body = methodBody(
+      generated,
+      'public static void startPopupEngine(',
     );
     expect(
       body.indexOf('bindPopupEngine(engine, binder)'),
@@ -93,10 +93,9 @@ void main() {
     );
     expect(src, contains('PopupEngineHolder.pushProcessText'));
     expect(src, contains('override fun onNewIntent('));
-    final String extractSrc = _functionSource(
+    final String extractSrc = methodBody(
       src,
       'private fun extractProcessText(intent: Intent?): String? {',
-      '\n}',
     );
     final int pIdx = extractSrc.indexOf('EXTRA_PROCESS_TEXT');
     final int tIdx = extractSrc.indexOf('EXTRA_TEXT');
@@ -160,16 +159,4 @@ void main() {
       reason: 'popup 引擎不得带回 integration_test dev 插件（BUG-146 初衷）',
     );
   });
-}
-
-String _functionSource(String source, String startToken, String endToken) {
-  final int start = source.indexOf(startToken);
-  expect(start, isNonNegative, reason: 'missing $startToken');
-  final int end = source.indexOf(endToken, start + startToken.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: 'missing $endToken after $startToken',
-  );
-  return source.substring(start, end);
 }
