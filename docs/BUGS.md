@@ -46,10 +46,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5665 条。点号进各自文件。
+> 共 5667 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6427](bugs/BUG-6427-sched-config-reload-waits-for-idle.md) | ✅ | ✅ | 调度器忙时改 workers / cloud 配置迟迟不生效 |
+| [BUG-6424](bugs/BUG-6424-cloud-worker-no-gcc14.md) | ✅ | ✅ | 自动接活的云端机器没装 g++-14，派去的活全部准备失败 |
 | [BUG-6417](bugs/BUG-6417-collection-apply-deletes-standalone-member-work.md) | ✅ | ✅ | 合集建档 / 刮削落库会删掉自成一部作品的成员已刮好的资料 |
 | [BUG-6416](bugs/BUG-6416-srs-sync-ingest-per-slice-reopen.md) | ✅ | ✅ | 同步收段每 256 项重开整段、逐条进索引，收一次 4000 条笔记的导入要 37 秒以上 |
 | [BUG-6415](bugs/BUG-6415-dict-browse-shared-scroll-controller.md) | ✅ | ✅ | 宽屏词典翻阅与查词左栏共用一个滚动控制器，滚动条反复报错 |

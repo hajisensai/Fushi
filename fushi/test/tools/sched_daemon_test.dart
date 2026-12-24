@@ -701,7 +701,7 @@ void main() {
       );
     });
 
-    // BUG-6413: a change waited for a moment with no remote task at all, and
+    // BUG-6427: a change waited for a moment with no remote task at all, and
     // new batches kept being placed meanwhile, so on a busy day it never came.
     group('a changed config takes effect node by node', () {
       late List<SchedRemoteEntry> asked;
