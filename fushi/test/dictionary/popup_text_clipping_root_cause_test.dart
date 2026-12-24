@@ -122,16 +122,17 @@ void main() {
       expect(decl(appleChips, 'height'), isNull);
       expect(decl(appleChips, 'max-width'), '100%');
 
-      final String? m3eCrumb = ruleBody(css, 'html.fushi-m3e .fushi-toc-crumb');
-      expect(m3eCrumb, isNotNull);
-      expect(decl(m3eCrumb!, 'flex'), '0 100 auto', reason: '位置条先让');
-
-      final String? appleCrumb = ruleBody(
-        css,
+      final String? crumb = ruleBody(css, '.fushi-toc-crumb');
+      expect(crumb, isNotNull);
+      expect(decl(crumb!, 'flex'), '1 1 0', reason: '位置条只占剩余空间');
+      for (final String selector in <String>[
+        'html.fushi-m3e .fushi-toc-crumb',
         'html.fushi-apple:not(.eink) .fushi-toc-crumb',
-      );
-      expect(appleCrumb, isNotNull);
-      expect(decl(appleCrumb!, 'flex'), '0 100 auto', reason: '位置条先让');
+      ]) {
+        final String? skin = ruleBody(css, selector);
+        expect(skin, isNotNull);
+        expect(decl(skin!, 'flex'), isNull, reason: '伸缩规则只有基础层一份');
+      }
       final String? name = RegExp(
         r'\.fushi-toc-labelled > \.dict-name \{([^}]*)\}',
       ).firstMatch(css)?.group(1);
