@@ -152,18 +152,6 @@ void main() {
     final String src = readVideoFushiSource();
     final String code = maskCommentsAndScriptLines(src);
 
-    String region(String startSig, String endSig) {
-      final int start = src.indexOf(startSig);
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-      final int end = src.indexOf(endSig, start + startSig.length);
-      expect(
-        end,
-        greaterThan(start),
-        reason: 'missing $endSig after $startSig',
-      );
-      return code.substring(start, end);
-    }
-
     test('登记新档没有任何前置门', () {
       final String body = methodBody(
         code,
@@ -173,15 +161,15 @@ void main() {
       // 远端写偏好、本机库书不记），那是登记成功后的副作用，不是前置门。
       // 所以前置门只在「写进列表」之前那段里找。
       const String listWrite = '.importedSubtitleSources = <SubtitleSource>[';
-      final int writeAt = body.indexOf(listWrite);
       expect(
-        writeAt,
-        greaterThanOrEqualTo(0),
+        body.contains(listWrite),
+        isTrue,
         reason:
             '新档写进独立的导入档列表，而不是枚举缓存——后到的枚举结果会整体覆盖'
             '枚举缓存，写那里等于让新档随时可能被冲掉（BUG-1861）',
       );
-      final String gates = body.substring(0, writeAt);
+      final List<String> splitWrite = body.split(listWrite);
+      final String gates = splitWrite.first;
       // 「这个档案就在盘上、刚被应用」不依赖枚举是否跑过、跑成没跑成，也不分本地/远端。
       // 任一符号回到这里都意味着又给登记加回了一个会静默丢档的前置条件（BUG-1861）。
       for (final String gate in <String>[
@@ -198,7 +186,7 @@ void main() {
         );
       }
       // 写入之后只做按集持久化（BUG-3984），不再按后端分支。
-      final String after = body.substring(writeAt);
+      final String after = splitWrite.sublist(1).join(listWrite);
       expect(after, contains('_rememberLocalSubtitleFile('));
       expect(after, isNot(contains('_backend.remote')));
       // 扩展名同样不得成为登记的前置条件：provider 给的 fileName 不受白名单约束，
@@ -271,18 +259,18 @@ void main() {
         2,
         reason: '远端主字幕轨行 + 远端副字幕轨行，各一处（BUG-1861）',
       );
-      final String getter = region(
+      final String getter = methodBody(
+        code,
         'List<RemoteSubtitleFileEntry> get _remoteSubtitleFileRows =>',
-        'Widget _remoteSubtitleFileTile(',
       );
       expect(
         getter,
         contains('localFiles: _episode.importedSubtitleSources,'),
         reason: '行模型的本机档必须来自导入档列表，否则新下载的档仍然没有行（BUG-1861）',
       );
-      final String primary = region(
-        'Widget _buildSubtitleTrackRows(',
-        'List<Widget> _buildSecondarySubtitleRows(',
+      final String primary = methodBody(
+        code,
+        'List<Widget> _remotePrimarySubtitleRows(',
       );
       expect(
         primary.contains(row),
@@ -291,9 +279,9 @@ void main() {
             '远端主字幕行原本只有 YouTube 轨 / host sidecar / host 内封轨，本机'
             '下载的档案没有任何行能承载它——应用上了却在列表里找不到（BUG-1861）',
       );
-      final String secondary = region(
-        'List<Widget> _buildSecondarySubtitleRows(',
-        '/// 弹「字幕源」菜单',
+      final String secondary = methodBody(
+        code,
+        'List<Widget> _buildRemoteSecondarySubtitleRows(',
       );
       expect(
         secondary.contains(row),
@@ -305,35 +293,35 @@ void main() {
     });
 
     test('远端下载 / 导入两条落盘路径都登记', () {
-      final String jimaku = region(
-        'Future<void> _openSubtitleWorkbench(VideoPlayerController controller) async {',
-        'Future<void> _pickAndImportSubtitle(',
+      final String jimaku = methodBody(
+        code,
+        'Future<void> _applyDownloadedRemoteSubtitle(',
       );
-      final int remoteBranch = jimaku.indexOf('await _applyRemoteSubtitle(');
       expect(
-        remoteBranch,
-        greaterThanOrEqualTo(0),
+        jimaku.contains('await _applyRemoteSubtitle('),
+        isTrue,
         reason: 'missing remote branch',
       );
       expect(
         jimaku
-            .substring(0, remoteBranch)
+            .split('await _applyRemoteSubtitle(')
+            .first
             .contains('_registerImportedSubtitleSource(downloaded)'),
         isTrue,
         reason: '远端 Jimaku 下载也要登记（BUG-1861）',
       );
-      final String remoteImport = region(
-        'Future<void> _pickAndImportRemoteSubtitle(',
-        'Future<bool> _applyRemoteSubtitle(',
+      final String remoteImport = methodBody(
+        code,
+        'Future<bool> _importRemoteSubtitleFile(',
       );
       expect(
         remoteImport.contains('_registerImportedSubtitleSource(applyPath)'),
         isTrue,
         reason: '远端手动导入也要登记（BUG-1861）',
       );
-      final String remoteSecondaryImport = region(
-        'Future<void> _pickAndImportRemoteSecondarySubtitle(',
-        'Future<void> _clearRemoteSecondarySubtitle(',
+      final String remoteSecondaryImport = methodBody(
+        code,
+        'Future<void> _importRemoteSecondarySubtitleFile(',
       );
       expect(
         remoteSecondaryImport.contains(
@@ -369,9 +357,10 @@ void main() {
 
       // 本地：清空必须落在 `clipExportSourceChanged` 那个块里（与枚举缓存同一作用域），
       // 而不是块外的某处——块外清等于每次 load 都清，同一视频重载也会把刚下的档冲掉。
-      final String localReset = region(
-        'if (clipExportSourceChanged) {',
-        '_currentSubtitleSource = externalSubtitlePath ?? _currentSubtitleSource;',
+      final String localReset = balancedBlockFrom(
+        code,
+        anchorIndex(code, 'if (clipExportSourceChanged) {'),
+        what: 'clipExportSourceChanged 块',
       );
       expect(
         localReset.contains('_subtitleMenuSourcesPath = null;'),
@@ -422,19 +411,18 @@ void main() {
       expect(disc, contains(clear), reason: '原盘切标题也必须清导入档，不能让上一条播放列表的字幕进入新标题');
       // 远端原盘会话换 title 在早退分支里（没有本机书行可绑），那一支同样要清：
       // 上一条 title 生成 / 转录取回登记的外挂字幕不属于新 title。
-      final int remoteDisc = disc.indexOf(
-        'if (controller.isRemoteDiscSession) {',
-      );
-      final int remoteDiscReturn = disc.indexOf(
-        'controller.bindRemoteDiscTitle(',
+      final String remoteDiscBlock = balancedBlockFrom(
+        disc,
+        anchorIndex(disc, 'if (controller.isRemoteDiscSession) {'),
+        what: '远端原盘换 title 早退分支',
       );
       expect(
-        remoteDisc >= 0 && remoteDiscReturn > remoteDisc,
+        remoteDiscBlock.contains('controller.bindRemoteDiscTitle('),
         isTrue,
-        reason: '窗口自校验：远端原盘早退分支必须在 _bindDiscPlaylist 里',
+        reason: '窗口自校验：远端原盘早退分支必须调用 controller.bindRemoteDiscTitle',
       );
       expect(
-        disc.substring(remoteDisc, remoteDiscReturn),
+        remoteDiscBlock,
         contains(clear),
         reason: '远端原盘换 title 也必须清导入档（与本机原盘换标题同理）',
       );

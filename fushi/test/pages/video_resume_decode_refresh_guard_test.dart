@@ -97,49 +97,52 @@ void main() {
     final String src = readVideoFushiSource();
     final String code = maskCommentsAndScriptLines(src);
 
-    String region(String startSig, String endSig) {
-      final int start = src.indexOf(startSig);
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-      final int end = src.indexOf(endSig, start + startSig.length);
-      expect(
-        end,
-        greaterThan(start),
-        reason: 'missing $endSig after $startSig',
-      );
-      return code.substring(start, end);
-    }
-
     test('只有 paused / hidden 置「真进过后台」标记，inactive 不置', () {
-      final String body = region(
+      final String body = methodBody(
+        code,
         'void didChangeAppLifecycleState(AppLifecycleState state) {',
-        'Future<void> _flushAllForProcessExit() async {',
       );
-      final int inactive = body.indexOf('case AppLifecycleState.inactive:');
-      final int paused = body.indexOf('case AppLifecycleState.paused:');
-      final int resumed = body.indexOf('case AppLifecycleState.resumed:');
-      expect(inactive, greaterThanOrEqualTo(0));
-      expect(paused, greaterThan(inactive));
-      expect(resumed, greaterThan(paused));
+      final String inactiveCase = switchCaseBody(
+        body,
+        'case AppLifecycleState.inactive:',
+        nextLabels: const <String>[
+          'case AppLifecycleState.paused:',
+          'case AppLifecycleState.hidden:',
+          'case AppLifecycleState.resumed:',
+          'case AppLifecycleState.detached:',
+        ],
+      );
+      final String pausedCase = switchCaseBody(
+        body,
+        'case AppLifecycleState.paused:',
+        nextLabels: const <String>[
+          'case AppLifecycleState.resumed:',
+          'case AppLifecycleState.detached:',
+        ],
+      );
       // 标记只能出现在 paused/hidden 这一段里：落进 inactive 段就等于「通知栏下拉一下
       // 也要 seek」，落在 resumed 段之后就永远不会被置真。
       expect(
-        body.substring(inactive, paused).contains('_enteredRealBackground'),
+        inactiveCase.contains('_enteredRealBackground'),
         isFalse,
         reason: 'inactive 期间 app 仍持有解码器，不该记「进过后台」（BUG-1863）',
       );
       expect(
-        body
-            .substring(paused, resumed)
-            .contains('_enteredRealBackground = true'),
+        pausedCase.contains('_enteredRealBackground = true'),
         isTrue,
         reason: '真后台（paused / hidden）必须记下标记，否则回前台无从判断（BUG-1863）',
       );
     });
 
     test('resumed 分支调用解码链刷新', () {
-      final String body = region(
+      final String lifecycle = methodBody(
+        code,
+        'void didChangeAppLifecycleState(AppLifecycleState state) {',
+      );
+      final String body = switchCaseBody(
+        lifecycle,
         'case AppLifecycleState.resumed:',
-        'case AppLifecycleState.detached:',
+        nextLabels: const <String>['case AppLifecycleState.detached:'],
       );
       expect(
         body.contains('_refreshDecodeAfterResumeIfNeeded()'),
@@ -149,9 +152,9 @@ void main() {
     });
 
     test('标记无条件清除，不会攒到下一次 resume', () {
-      final String body = region(
+      final String body = methodBody(
+        code,
         'void _refreshDecodeAfterResumeIfNeeded() {',
-        'Future<void> _flushAllForProcessExit() async {',
       );
       final int read = body.indexOf('final bool wasBackgrounded =');
       final int clear = body.indexOf('_enteredRealBackground = false');
@@ -182,12 +185,10 @@ void main() {
       final String controllerCode = maskCommentsAndScriptLines(
         controllerSrc.replaceAll('\r\n', '\n'),
       );
-      const String sig = 'Future<void> refreshDecodeAfterResume() async {';
-      final int start = controllerCode.indexOf(sig);
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $sig');
-      final int end = controllerCode.indexOf('bool get isBuffering', start);
-      expect(end, greaterThan(start), reason: 'missing isBuffering after $sig');
-      final String body = controllerCode.substring(start, end);
+      final String body = methodBody(
+        controllerCode,
+        'Future<void> refreshDecodeAfterResume() async {',
+      );
       expect(
         body.contains('seekMs('),
         isFalse,
