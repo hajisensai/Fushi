@@ -27,6 +27,9 @@ void main() {
 
   group('_takeStableProgressSnapshot：唯一取样口', () {
     final String code = maskComments(methodBody(source, takeSignature));
+    final List<String> requestParts = code.split(
+      'await controller.evaluateJavascript(',
+    );
     final int request = code.indexOf('await controller.evaluateJavascript(');
 
     test('向 WebView 要的是 stableProgressInvocation，且只要一次', () {
@@ -37,13 +40,13 @@ void main() {
         reason: '一次取样对应一次闸；多一次 eval 就多一段没被闸住的往返',
       );
       expect(
-        code.substring(request),
+        requestParts.sublist(1).join('await controller.evaluateJavascript('),
         contains('ReaderPaginationScripts.stableProgressInvocation()'),
       );
     });
 
     test('取样之前记下 controller 与位置机的样本令牌', () {
-      final String before = code.substring(0, request);
+      final String before = requestParts.first;
       expect(
         before,
         contains('final InAppWebViewController? controller = _controller;'),
@@ -70,11 +73,15 @@ void main() {
     });
 
     test('取样之后、返回结果之前把过期快照丢掉', () {
-      final int returnResult = code.lastIndexOf(
+      final List<String> gateParts = requestParts
+          .sublist(1)
+          .join('await controller.evaluateJavascript(')
+          .split('return (token: token, result: result);');
+      expect(gateParts.length, greaterThanOrEqualTo(2));
+      gateParts.removeLast();
+      final String gate = gateParts.join(
         'return (token: token, result: result);',
       );
-      expect(returnResult, greaterThan(request));
-      final String gate = code.substring(request, returnResult);
       for (final String condition in <String>[
         '!mounted',
         'result == null',
@@ -125,13 +132,16 @@ void main() {
         isFalse,
         reason: '同上',
       );
-      final int parse = code.indexOf(
-        'parseReaderStableProgressDetails(sample.result)',
+      final List<String> afterTake = code.split(
+        'await _takeStableProgressSnapshot(',
       );
-      expect(parse, greaterThan(take));
-      // 取样之后、解析之前：null（被闸丢弃 / eval 失败 / JS 早退）必须先 return，
-      // 之间不得出现任何进度 / 恢复锚 / 账本写入。
-      final String between = code.substring(take, parse);
+      expect(afterTake.length, greaterThanOrEqualTo(2));
+      final List<String> betweenParts = afterTake
+          .sublist(1)
+          .join('await _takeStableProgressSnapshot(')
+          .split('parseReaderStableProgressDetails(sample.result)');
+      expect(betweenParts.length, greaterThanOrEqualTo(2));
+      final String between = betweenParts.first;
       expect(
         between,
         matches(RegExp(r'if \(sample == null\)')),
