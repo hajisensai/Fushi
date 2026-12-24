@@ -153,7 +153,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/mining/offline_installer_guard.dart': 1,
   'test/model_assets/model_asset_provisioning_guard_test.dart': 5,
   'test/models/ai_module_gate_guard_test.dart': 2,
-  'test/models/app_font_init_covers_refresh_guard_test.dart': 1,
   'test/models/download_start_generation_guard_test.dart': 2,
   'test/native/linux_global_lookup_card_guard_static_test.dart': 1,
   'test/native/macos_global_lookup_overlay_guard_static_test.dart': 1,

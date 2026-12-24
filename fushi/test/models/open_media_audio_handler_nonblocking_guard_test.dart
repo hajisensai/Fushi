@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart' show receiverOf;
 import '../helpers/dart_decl_ast.dart';
 
 /// 开媒体反馈守卫（渐进重建 phase2）：audio_service 冷启不得阻塞 Navigator.push。
@@ -81,7 +82,7 @@ void main() {
       afterReady.where(
         (Statement s) => nodesOf<MethodInvocation>(s).any(
           (MethodInvocation m) =>
-              m.target?.toSource() == 'audiobookSession' &&
+              receiverOf(m)?.toSource() == 'audiobookSession' &&
               m.methodName.name == 'start',
         ),
       ),
