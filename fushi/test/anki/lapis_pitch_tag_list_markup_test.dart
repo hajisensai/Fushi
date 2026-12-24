@@ -34,19 +34,9 @@ void main() {
   group('制卡侧 pitch 字段用 <ul>（BUG-2151）', () {
     final String src = File('assets/popup/popup.js').readAsStringSync();
 
-    /// 取顶层函数体：`function <name>(` 到下一个列首 `}`。用 [maskJsComments] 而不是
-    /// [maskComments]——后者不认模板串/正则，扫 JS 会把内容吃错。
-    String functionBody(String name) {
-      final int start = src.indexOf('function $name(');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'popup.js 缺少 function $name',
-      );
-      final int end = src.indexOf('\n}', start);
-      expect(end, greaterThan(start), reason: '$name 函数体未闭合？');
-      return maskJsComments(src.substring(start, end + 2));
-    }
+    /// 取顶层函数体（用 [SourceLexicon.js] 认模板串/正则并掩码注释）。
+    String functionBody(String name) =>
+        methodBody(src, 'function $name(', lexicon: SourceLexicon.js);
 
     for (final String name in <String>[
       'constructPitchPositionHtml',

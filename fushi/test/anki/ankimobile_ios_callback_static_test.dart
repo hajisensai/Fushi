@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('iOS declares Fushi and Anki URL schemes for AnkiMobile callbacks', () {
     final plist = File('ios/Runner/Info.plist').readAsStringSync();
@@ -33,17 +35,11 @@ void main() {
 
     // 方法通道的 case 只许分发给带时序门的 helper——不许在这里直接读剪贴板。
     const String caseAnchor = 'case "consumeInfoForAddingPasteboard":';
-    final int caseStart = src.indexOf(caseAnchor);
-    expect(caseStart, greaterThan(-1), reason: '锚点漂移，守卫失效');
-    final int caseEnd = src.indexOf(
-      'case "beginMediaImportBackgroundTask":',
-      caseStart,
-    );
-    expect(caseEnd, greaterThan(caseStart), reason: '找不到下一个 case，截取失败');
-    final String caseBody = src.substring(
-      caseStart + caseAnchor.length,
-      caseEnd,
-    );
+    final String caseBody = switchCaseBody(
+      src,
+      caseAnchor,
+      nextLabels: const <String>['case "beginMediaImportBackgroundTask":'],
+    ).substring(caseAnchor.length);
     // 自检：截出来的必须真是那个 case 的 body，否则下面两条断言都变成空转。
     expect(caseBody.trim(), isNotEmpty, reason: '截出的 case body 是空的');
     expect(

@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 // BUG-3652（用户 2026-10-21 iOS 反馈 + 截图）：
@@ -163,10 +164,14 @@ void main() {
           final int from = m.start - 160 < 0 ? 0 : m.start - 160;
           final String before = src.substring(from, m.start);
           if (before.contains('if (toastOutcome) {')) {
-            final int branchEnd = src.indexOf('\n  }\n', m.end);
-            expect(branchEnd, greaterThan(m.end));
+            final int branchStart = before.lastIndexOf('if (toastOutcome) {');
+            final String branch = balancedBlockFrom(
+              src,
+              from + branchStart,
+              what: '${surface.key} toastOutcome 分支',
+            );
             expect(
-              src.substring(m.end, branchEnd),
+              branch,
               contains('MineFailureNotice.hostReportedKey: true'),
               reason:
                   '${surface.key} 的浮窗已收起分支弹了 toast，回包必须标记'
