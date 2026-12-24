@@ -1,0 +1,82 @@
+// Fushi's patched Android engine (ci/patches/flutter-engine/<version>/android/):
+// io.flutter:<abi>_<mode>, the Maven modules that carry libflutter.so, resolve
+// to the build artifacts.json publishes instead of the official one. Modules it
+// does not list, the Java embedding and gen_snapshot stay the official ones;
+// without an artifacts.json, or with -Plocal-engine-repo, this does nothing.
+//
+// The version is rewritten while a configuration resolves, and only then is
+// that one module fetched (fushi/tool/flutter_sdk_store.dart android-engine:
+// pinned SHA-256, one download per machine). A patched module that cannot be
+// had fails the build; it never falls back to the unpatched engine.
+//
+// Fixture: gradle/engine-routing-test.
+import groovy.json.JsonSlurper
+
+def repoRoot = rootProject.ext.has('fushiRepoRoot') ? rootProject.ext.fushiRepoRoot as File : rootProject.file('../..')
+def override = System.getenv('FUSHI_FLUTTER_ANDROID_ENGINE_ARTIFACTS')
+def flutterVersion = new JsonSlurper().parse(new File(repoRoot, 'fushi/.fvmrc')).flutter
+def artifactsFile = override ? new File(override) :
+    new File(repoRoot, "ci/patches/flutter-engine/${flutterVersion}/android/artifacts.json")
+if ((!override && !artifactsFile.isFile()) || rootProject.hasProperty('local-engine-repo')) {
+    return
+}
+
+def artifacts = new JsonSlurper().parse(artifactsFile)
+def official = "1.0.0-${artifacts.engineVersion}".toString()
+def patched = "${official}-${artifacts.patchVersion}".toString()
+def engineRepo = new File(repoRoot, '.dart_tool/fushi_flutter_engine/download.flutter.io')
+// This script's own checkout, whatever fushiRepoRoot says.
+def storeTool = new File(buildscript.sourceFile.parentFile.parentFile.parentFile, 'tool/flutter_sdk_store.dart')
+
+def localProperties = new Properties()
+rootProject.file('local.properties').withInputStream { localProperties.load(it) }
+def dart = new File(localProperties.getProperty('flutter.sdk'),
+    "bin/cache/dart-sdk/bin/dart${File.separatorChar == '\\' as char ? '.exe' : ''}")
+
+def providerFactory = providers
+def installed = [] as Set
+def install = { String module ->
+    synchronized (installed) {
+        if (!installed.add(module)) {
+            return
+        }
+        def jar = new File(engineRepo, "io/flutter/${module}/${patched}/${module}-${patched}.jar")
+        def sidecar = new File("${jar.path}.sha256")
+        if (!jar.isFile() || !sidecar.isFile() || sidecar.text != artifacts.modules[module].sha256) {
+            providerFactory.exec {
+                commandLine dart.path, storeTool.path, 'android-engine',
+                    "--module=${module}", "--repo=${repoRoot.path}", "--out=${engineRepo.path}"
+            }.result.get().assertNormalExitValue()
+        }
+        logger.lifecycle("Flutter engine: io.flutter:${module} -> ${patched}")
+    }
+}
+
+allprojects { target ->
+    target.repositories.exclusiveContent {
+        forRepository {
+            target.repositories.maven {
+                name = 'fushiPatchedFlutterEngine'
+                url = engineRepo.toURI()
+            }
+        }
+        filter {
+            includeVersionByRegex('io\\.flutter', '.*', java.util.regex.Pattern.quote(patched))
+        }
+    }
+    target.configurations.configureEach { configuration ->
+        configuration.resolutionStrategy.eachDependency { details ->
+            def wanted = details.requested
+            if (wanted.group != 'io.flutter' || !artifacts.modules.containsKey(wanted.name) || wanted.version == patched) {
+                return
+            }
+            if (wanted.version != official) {
+                throw new GradleException("${artifactsFile} patches ${wanted.name} ${official}, but this Flutter SDK " +
+                    "wants ${wanted.version}: rebuild or drop the patched Android engine when bumping Flutter")
+            }
+            install(wanted.name)
+            details.useVersion(patched)
+            details.because('Fushi patched Flutter engine')
+        }
+    }
+}
