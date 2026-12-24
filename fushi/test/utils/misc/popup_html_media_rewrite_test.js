@@ -1,18 +1,12 @@
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const {
+  loadPopup,
+  loadDictMedia,
+  loadDefinition,
+} = require('../../pages/_popup_dom_host.js');
 
-const dictMediaPath = path.resolve(__dirname, '../../../assets/popup/dict-media.js');
-const popupPath = path.resolve(__dirname, '../../../assets/popup/popup.js');
-const definitionPath = path.resolve(__dirname, '../../../assets/popup/definition.js');
-
-function loadScript(scriptPath) {
-  const context = {
-    console,
-    document: {
-      addEventListener() {},
-    },
+function loadScript(kind) {
+  const opts = {
     window: {
       flutter_inappwebview: {
         callHandler() {
@@ -21,21 +15,14 @@ function loadScript(scriptPath) {
       },
     },
   };
-  context.globalThis = context;
-  vm.runInNewContext(fs.readFileSync(dictMediaPath, 'utf8'), context, {
-    filename: dictMediaPath,
-  });
-  vm.runInNewContext(fs.readFileSync(scriptPath, 'utf8'), context, {
-    filename: scriptPath,
-  });
-  return context;
+  return kind === 'definition' ? loadDefinition(opts) : loadPopup(opts);
 }
 
 const DICT = '故事ことわざの辞典';
 const DICT_ENC = encodeURIComponent(DICT);
 
 function testPopupHtmlImagesUseDictionaryMediaScheme() {
-  const context = loadScript(popupPath);
+  const context = loadScript('popup');
   const html = '<div><img src="img/example.png"><link href="styles.css"></div>';
   const rewritten = context.rewriteDictLinks(html, DICT);
 
@@ -54,7 +41,7 @@ function testPopupHtmlImagesUseDictionaryMediaScheme() {
 }
 
 function testDefinitionHtmlImagesUseDictionaryMediaScheme() {
-  const context = loadScript(definitionPath);
+  const context = loadScript('definition');
   const html = '<p><img src="/media/figure.svg"></p>';
   const rewritten = context.rewriteDictLinks(html, DICT);
 
@@ -67,7 +54,7 @@ function testDefinitionHtmlImagesUseDictionaryMediaScheme() {
 }
 
 function testStructuredImagesNormalizeDictionaryMediaPath() {
-  const context = loadScript(popupPath);
+  const context = loadScript('popup');
   const rewritten = context.rewriteDictionaryMediaPath('.\\media\\figure.svg', DICT);
 
   assert.strictEqual(
@@ -77,7 +64,7 @@ function testStructuredImagesNormalizeDictionaryMediaPath() {
 }
 
 function testExternalHtmlImagesRemainExternal() {
-  const context = loadScript(popupPath);
+  const context = loadScript('popup');
   const html = '<img src="https://example.com/example.png"><img src="data:image/png;base64,abc">';
   const rewritten = context.rewriteDictLinks(html, 'dict');
 
@@ -85,7 +72,7 @@ function testExternalHtmlImagesRemainExternal() {
 }
 
 function testLinkHrefNormalized() {
-  const context = loadScript(popupPath);
+  const context = loadScript('popup');
   const html = '<link href="./styles\\main.css">';
   const rewritten = context.rewriteDictLinks(html, DICT);
 
@@ -106,7 +93,7 @@ function testLinkHrefNormalized() {
 }
 
 function testDictMediaLoadedOnce() {
-  const context = loadScript(popupPath);
+  const context = loadScript('popup');
   assert.strictEqual(typeof context.rewriteDictLinks, 'function');
   assert.strictEqual(typeof context.rewriteDictionaryMediaPath, 'function');
   assert.strictEqual(typeof context.constructDictCss, 'function');
@@ -115,15 +102,8 @@ function testDictMediaLoadedOnce() {
 // 拍板台 design-popup-svg-mono-tint：app 内 .svg 的 image:// 带 ink=<词条容器文字色>，
 // 宿主（Dart DictionaryMediaRequest.finish）据此把单色 SVG 重涂；位图不带。
 function testSvgMediaUrlsCarryInk() {
-  const context = {
-    console,
-    document: { addEventListener() {}, documentElement: {} },
-    window: {},
-    getComputedStyle: () => ({ color: 'rgb(255, 255, 255)' }),
-  };
-  context.globalThis = context;
-  vm.runInNewContext(fs.readFileSync(dictMediaPath, 'utf8'), context, {
-    filename: dictMediaPath,
+  const context = loadDictMedia({
+    globals: { getComputedStyle: () => ({ color: 'rgb(255, 255, 255)' }) },
   });
   assert.strictEqual(
     context.rewriteDictionaryMediaPath('gaiji/a.svg', DICT),

@@ -8,6 +8,6 @@
   - `fushi/test/utils/misc/popup_asset_behavior_test.js`（自带 ~500 行 FakeElement / createPopupContext）、`popup_dict_css_atrule_scope_test.js`、`popup_dict_css_memo_test.js`、`popup_html_media_rewrite_test.js`
   其中一部分只切出 popup.js 的一段函数跑（不是整份），一部分整份装载但假 DOM 保真度各不相同；`popup_asset_behavior_test.js` 的 FakeElement 是最全的一套。
 - **根本方案**：把共享宿主挪到 `fushi/test/support/popup_dom_host.js`（目录无关），以 `popup_asset_behavior_test.js` 的 FakeElement 与 `_popup_dom_host.js` 的选择器 / 树操作合成一份假 DOM；「切一段函数跑」的测试改成整份装载后经 `exports` 取函数（与生产同一装载顺序）；守卫扫描范围从 test/pages 扩到 `fushi/test/**/*.js` 里凡读 `assets/popup/` 源码的文件。
-- **[ ] ① 未修复** —
+- **[ ] ① 未修复**（部分进度：已扩展 `_popup_dom_host.js` 增加 `loadDictMedia` / `loadDefinition`，并将 `anki/`（3 份）、`dictionary/`（2 份；另 2 份已走 `_popup_summary_host.js`）、`lookup/browser_extension_page_scroll_bug732_test.js`、`reader/popup_wheel_scroll_behavior_test.js`、`utils/misc/`（3 份）共 10 份测试收口到共享宿主；余项为合并 `popup_asset_behavior_test.js`、宿主迁至 `test/support/popup_dom_host.js` 及扩充守卫范围）—
 - **[ ] ② 未加自动化测试** — 守卫扩面后即是自动化判据
 - **备注**：Sonar 只对 PR 新增 / 改动行计重复率，本条这些文件 PR #4679 没碰，不影响该 PR 的质量门；但再改其中任何一个都会撞同一道门。

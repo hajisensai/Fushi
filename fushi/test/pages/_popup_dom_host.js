@@ -28,9 +28,11 @@ const vm = require('vm');
 
 const popupDir = path.resolve(__dirname, '../../assets/popup');
 function readScripts(dir) {
+  const defPath = path.join(dir, 'definition.js');
   return {
     dictMediaSource: fs.readFileSync(path.join(dir, 'dict-media.js'), 'utf8'),
     popupSource: fs.readFileSync(path.join(dir, 'popup.js'), 'utf8'),
+    definitionSource: fs.existsSync(defPath) ? fs.readFileSync(defPath, 'utf8') : null,
   };
 }
 const appScripts = readScripts(popupDir);
@@ -466,6 +468,38 @@ function loadPopup(opts) {
   return sandbox;
 }
 
+// 只装 dict-media.js（支持传 filePath 测浏览器扩展镜像，或 assetDir 指定目录）。
+function loadDictMedia(opts) {
+  const o = opts || {};
+  const dictMediaSource = o.filePath
+    ? fs.readFileSync(o.filePath, 'utf8')
+    : (o.assetDir ? fs.readFileSync(path.join(o.assetDir, 'dict-media.js'), 'utf8') : appScripts.dictMediaSource);
+  const sandbox = makeSandbox(o);
+  if (o.beforeRun) o.beforeRun(sandbox);
+  vm.createContext(sandbox);
+  const exported = o.exports
+    ? dictMediaSource + '\n;window.__test = {\n' + o.exports + '\n};\n'
+    : dictMediaSource;
+  vm.runInContext(exported, sandbox, { filename: o.filePath || 'dict-media.js' });
+  return sandbox;
+}
+
+// 照 definition.html 装载顺序：先 dict-media.js 再 definition.js。
+function loadDefinition(opts) {
+  const o = opts || {};
+  const { dictMediaSource, definitionSource } = o.assetDir ? readScripts(o.assetDir) : appScripts;
+  if (!definitionSource) throw new Error('definition.js not found in assetDir');
+  const sandbox = makeSandbox(o);
+  if (o.beforeRun) o.beforeRun(sandbox);
+  vm.createContext(sandbox);
+  vm.runInContext(dictMediaSource, sandbox, { filename: 'dict-media.js' });
+  const exported = o.exports
+    ? definitionSource + '\n;' + (o.prelude || '') + '\n;window.__test = {\n' + o.exports + '\n};\n'
+    : definitionSource;
+  vm.runInContext(exported, sandbox, { filename: 'definition.js' });
+  return sandbox;
+}
+
 // 在调用方给的极简沙盒里只跑「渲染完成信号」那一段（见 renderSignalSource）。
 function runRenderSignal(sandbox) {
   sandbox.globalThis = sandbox;
@@ -508,6 +542,10 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
 
 module.exports = {
   loadPopup,
+  loadDictMedia,
+  loadDefinition,
+  popupSource: appScripts.popupSource,
+  definitionSource: appScripts.definitionSource,
   makeSandbox,
   makeElement,
   makeTextNode,
