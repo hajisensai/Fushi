@@ -769,6 +769,7 @@
   "audiobook_tts_voice_picker_hint": "Tap a voice to hear it",
   "audiobook_tts_voice_picker_male": "Male",
   "audiobook_tts_voice_picker_more": "More languages",
+  "audiobook_tts_voice_picker_no_language": "ไม่ได้ระบุภาษา",
   "audiobook_tts_voice_picker_others": "Other voices",
   "audiobook_tts_voice_picker_recommended": "Try these first",
   "audiobook_tts_voice_picker_search_hint": "Search languages or voices",

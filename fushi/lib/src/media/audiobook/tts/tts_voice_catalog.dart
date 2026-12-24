@@ -35,7 +35,7 @@ class TtsVoicePerson {
   final String alias;
   final TtsVoiceGender gender;
 
-  /// 主语言子标签（`en`）；服务没报语言时为空。
+  /// 主语言子标签（`en`）；空串 = 服务没报语言，自成一组。
   final String language;
 
   /// 地区子标签（`US`）；没有时为空。
@@ -65,11 +65,15 @@ final RegExp _namedModel = RegExp(
 final RegExp _modelWords = RegExp('(?<=[a-z])(?=[A-Z])|(?<=HD)(?=[A-Z])');
 final RegExp _whitespace = RegExp(r'\s+');
 
-/// 微软声音 id 拆成人名与模型；不是这种 id 返回 null。
+/// 微软声音 id 拆成人名与模型；不是这种 id 返回 null。微软的 id 以自己的语言开头
+/// （`en-US-Ava:…`、多人对话的 `en-Multitalker:…`）；别家也有带冒号的 id
+/// （`model:alex`），那不是「人:模型」，拆了会把不同的人并成一个。
 ({String person, String model})? parseMicrosoftVoiceId(
   String id,
   String locale,
 ) {
+  final String language = locale.split('-').first;
+  if (language.isEmpty || !id.startsWith('$language-')) return null;
   if (!id.contains(':') && !id.endsWith('Neural')) return null;
   final String rest = id.startsWith('$locale-')
       ? id.substring(locale.length + 1)
@@ -222,11 +226,18 @@ class TtsVoiceCatalog {
   final List<TtsVoicePerson> people;
   final String uiTag;
 
-  /// 全部语言（按界面语言的名字排序）；服务没报语言时为空。
-  late final List<String> languages = sortLanguageCodes(<String>{
-    for (final TtsVoicePerson p in people)
-      if (p.language.isNotEmpty) p.language,
-  }, uiTag: uiTag);
+  /// 全部语言（按界面语言的名字排序）。没报语言的声音也算一门（空串），排在最后：
+  /// 漏掉它，按语言浏览时那些声音就谁也看不到。
+  late final List<String> languages = () {
+    final Set<String> codes = <String>{
+      for (final TtsVoicePerson p in people) p.language,
+    };
+    final bool unlabelled = codes.remove('');
+    return <String>[
+      ...sortLanguageCodes(codes, uiTag: uiTag),
+      if (unlabelled) '',
+    ];
+  }();
 
   TtsVoicePerson? personOf(String voiceId) =>
       people.where((TtsVoicePerson p) => p.hasVoice(voiceId)).firstOrNull;

@@ -25,7 +25,6 @@ import 'package:fushi/src/utils/components/fushi_skin.dart'
     show FushiDisclosureChevron;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/language_names.dart';
@@ -131,7 +130,7 @@ class _TtsVoicePickerState extends State<_TtsVoicePicker> {
   String? _initialLanguage() {
     if (!_hasLanguages) return null;
     final String? current = _currentPerson?.language;
-    if (current != null && current.isNotEmpty) return current;
+    if (current != null) return current;
     return widget.commonLanguages
             .where(widget.catalog.languages.contains)
             .firstOrNull ??
@@ -183,7 +182,9 @@ class _TtsVoicePickerState extends State<_TtsVoicePicker> {
     }
   }
 
-  String _languageName(String code) => languageDisplayName(code, uiTag: _uiTag);
+  String _languageName(String code) => code.isEmpty
+      ? t.audiobook_tts_voice_picker_no_language
+      : languageDisplayName(code, uiTag: _uiTag);
 
   // -- 列表内容 ---------------------------------------------------------------
 
@@ -214,9 +215,8 @@ class _TtsVoicePickerState extends State<_TtsVoicePicker> {
       return <_Entry>[
         for (final String code in <String>[
           ..._common.where(byLanguage.containsKey),
-          ...sortLanguageCodes(
-            byLanguage.keys.where((String c) => !_common.contains(c)),
-            uiTag: _uiTag,
+          ...widget.catalog.languages.where(
+            (String c) => byLanguage.containsKey(c) && !_common.contains(c),
           ),
         ]) ...<_Entry>[
           head(_languageName(code)),

@@ -769,6 +769,7 @@
   "audiobook_tts_voice_picker_hint": "点一个声音就会试听",
   "audiobook_tts_voice_picker_male": "男声",
   "audiobook_tts_voice_picker_more": "更多语言",
+  "audiobook_tts_voice_picker_no_language": "未標明語言",
   "audiobook_tts_voice_picker_others": "其他声音",
   "audiobook_tts_voice_picker_recommended": "先试这几个",
   "audiobook_tts_voice_picker_search_hint": "搜索语言或声音",

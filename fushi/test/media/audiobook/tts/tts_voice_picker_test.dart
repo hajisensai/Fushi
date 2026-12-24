@@ -1,5 +1,4 @@
 // 声音选择器：上千个声音按「语言 → 人 → 模型版本」挑，点一下先试听，按「使用」才算选。
-import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_catalog.dart';
@@ -66,6 +65,28 @@ void main() {
         model: 'Dragon HD',
       ));
       expect(parse('en-US-Chirp3-HD-Achernar', 'en-US'), isNull);
+      // 别家带冒号的 id 不是「人:模型」。
+      expect(parse('model:alex', ''), isNull);
+      expect(parse('model:alex', 'en-US'), isNull);
+    });
+
+    test('ids with a colon from other services stay separate people', () {
+      final TtsVoiceCatalog catalog = TtsVoiceCatalog(<TtsVoice>[
+        _v('model:alex', 'model:alex', '', 'Male'),
+        _v('model:anna', 'model:anna', '', 'Male'),
+      ], uiTag: 'en');
+      expect(catalog.people.map((TtsVoicePerson p) => p.name), <String>[
+        'model:alex',
+        'model:anna',
+      ]);
+    });
+
+    test('voices without a language are a language group of their own', () {
+      final TtsVoiceCatalog catalog = TtsVoiceCatalog(<TtsVoice>[
+        _v('x1', 'Mystery', '', 'Female'),
+        ..._voices,
+      ], uiTag: 'en');
+      expect(catalog.languages, <String>['cs', 'en', 'ja', '']);
     });
 
     test('one person per row, local name first, HD default unless billed', () {
@@ -130,7 +151,12 @@ void main() {
 
       Finder key(String value) => find.byKey(ValueKey<String>(value));
 
-      Future<void> open(WidgetTester tester, Size size) async {
+      Future<void> open(
+        WidgetTester tester,
+        Size size, {
+        List<TtsVoice>? voices,
+        String current = 'ja-JP-NanamiNeural',
+      }) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -158,8 +184,8 @@ void main() {
         result = showTtsVoicePicker(
           context: host,
           title: 'Voice',
-          catalog: TtsVoiceCatalog(_voices, uiTag: 'en'),
-          current: 'ja-JP-NanamiNeural',
+          catalog: TtsVoiceCatalog(voices ?? _voices, uiTag: 'en'),
+          current: current,
           commonLanguages: const <String>['ja', 'en'],
           defaultVoiceFor: EdgeTtsDescriptor.defaultVoiceForLanguage,
           preview: (
@@ -233,6 +259,45 @@ void main() {
         await tester.enterText(find.byType(EditableText), 'zzzz');
         await tester.pumpAndSettle();
         expect(key('tts-picker-empty'), findsOne);
+      });
+
+      testWidgets('voices without a language can be browsed and searched', (
+        WidgetTester tester,
+      ) async {
+        final List<TtsVoice> mixed = <TtsVoice>[
+          _v('own-1', 'Mystery', '', 'Female'),
+          _v('own-2', 'Enigma', '', 'Male'),
+          ..._voices.take(8),
+        ];
+        final Finder noLanguage = find.text(
+          t.audiobook_tts_voice_picker_no_language,
+        );
+        // 当前声音没有语言标签：停在「未标明语言」，并标出当前声音。
+        await open(
+          tester,
+          const Size(1280, 800),
+          voices: mixed,
+          current: 'own-1',
+        );
+        expect(find.text(t.audiobook_tts_voice_picker_current), findsOne);
+        expect(key('tts-picker-person-own-1'), findsOne);
+        expect(key('tts-picker-person-own-2'), findsOne);
+        expect(key('tts-picker-person-ja-JP-KeitaNeural'), findsNothing);
+        expect(noLanguage, findsOne);
+
+        // 从别的语言也能点回来。
+        await tester.tap(key('tts-picker-language-ja'));
+        await tester.pumpAndSettle();
+        expect(key('tts-picker-person-own-2'), findsNothing);
+        await tester.tap(key('tts-picker-language-'));
+        await tester.pumpAndSettle();
+        expect(key('tts-picker-person-own-2'), findsOne);
+
+        // 搜索结果的小标题也有名字：语言栏一处、列表里一处。
+        await tester.enterText(find.byType(EditableText), 'mystery');
+        await tester.pumpAndSettle();
+        expect(key('tts-picker-person-own-1'), findsOne);
+        expect(noLanguage, findsNWidgets(2));
       });
 
       testWidgets('narrow: language is a page of its own', (
