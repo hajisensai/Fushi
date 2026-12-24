@@ -171,6 +171,7 @@ void main() {
     SchedPriority priority = SchedPriority.normal,
     int bookMb = 1000,
     int capMb = 1000,
+    int weightMs = 1000,
   }) => SchedJobRequest(
     kind: kind,
     label: 'job',
@@ -180,7 +181,7 @@ void main() {
         unitList ??
         <SchedUnit>[
           for (int i = 0; i < units; i++)
-            SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: 1000),
+            SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: weightMs),
         ],
     work: work,
     localBookMb: bookMb,
@@ -387,6 +388,79 @@ void main() {
       ).readAsLinesSync();
       expect(journal, hasLength(2));
       expect(jsonDecode(journal.first), containsPair('peakMb', 700));
+    });
+
+    test('getting ready is measured, from nothing and from another commit '
+        'apart, and kept over a restart (BUG-6450)', () async {
+      final _FakeCloud one = _FakeCloud('cloud-1')
+        ..readyTakes = const Duration(milliseconds: 1500);
+      SchedNode at(SchedDaemon d, String node) =>
+          d.debugWorld().nodes.firstWhere((SchedNode n) => n.name == node);
+      final SchedDaemon d = await startDaemon(
+        place: _GreedyPolicy(remoteFirst: true).call,
+        remotes: <SchedRemote>[one, _FakeCloud('cloud-2')..away = true],
+      );
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'dist_test$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      Future<void> batch() async {
+        collect(c.submit(jobReq(1, localAllowed: false)));
+        await _until(() => one.running.isNotEmpty);
+        // A suite of 1 s: getting ready does not make the node look slow.
+        expect(at(d, 'cloud-1').speed, lessThan(1.4));
+        one.finish(0, exitCode: 0);
+        await _until(() => one.running.isEmpty);
+      }
+
+      await batch();
+      expect(at(d, 'cloud-2').freshPrepareMs, inInclusiveRange(1400, 9000));
+      expect(at(d, 'cloud-2').prepareMs, isNull);
+      one
+        ..warmOf = ((int _) => 'another')
+        ..readyTakes = const Duration(milliseconds: 100);
+      await batch();
+      expect(at(d, 'cloud-1').prepareMs, inInclusiveRange(80, 5000));
+      await _until(() => d.debugWorld().running.isEmpty);
+      await d.stop();
+      daemons.remove(d);
+      final SchedDaemon next = await startDaemon(
+        remotes: <SchedRemote>[_FakeCloud('cloud-3')],
+      );
+      expect(at(next, 'cloud-3').freshPrepareMs, greaterThanOrEqualTo(1400));
+      expect(at(next, 'cloud-3').prepareMs, greaterThanOrEqualTo(80));
+    });
+
+    test('cloud machines are asked for one by one, each counting for the next '
+        '(BUG-6451)', () async {
+      Future<int> asked(int minutes) async {
+        final List<_FakeCloud> nodes = <_FakeCloud>[
+          for (int i = 1; i <= 16; i++) _FakeCloud('cloud-$i')..away = true,
+        ];
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: nodes,
+        );
+        final SchedClient c = await SchedClient.connect(
+          purpose: 'dist_test$kSchedCloudPurposeSuffix',
+          environment: env(),
+        );
+        clients.add(c);
+        collect(
+          c.submit(jobReq(minutes, localAllowed: false, weightMs: 60000)),
+        );
+        await _until(() => nodes.any((_FakeCloud n) => n.asked > 0));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await d.stop();
+        daemons.remove(d);
+        return nodes.where((_FakeCloud n) => n.asked > 0).length;
+      }
+
+      expect(await asked(1), 1);
+      final int some = await asked(60);
+      expect(some, inInclusiveRange(4, 9));
+      expect(await asked(400), 16);
     });
 
     test(
@@ -4512,8 +4586,21 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   @override
   bool get coming => false;
 
+  /// Not there until it is asked for, and then on its way.
+  bool away = false;
+  int asked = 0;
+
   @override
-  void wanted(Duration waiting, {required void Function(String line) log}) {}
+  Duration? get arriving => asked > 0 ? const Duration(minutes: 3) : null;
+
+  @override
+  void wanted(Duration waiting, {required void Function(String line) log}) =>
+      asked++;
+
+  @override
+  Future<SchedProbe> probe({bool executables = false}) async => away
+      ? const SchedProbe(reachable: false, why: 'not there')
+      : await super.probe(executables: executables);
 }
 
 class _FakeRemote implements SchedRemote {
@@ -4654,6 +4741,9 @@ class _FakeRemote implements SchedRemote {
   /// What warmCommit() says, call by call (null: never warm).
   String? Function(int slot)? warmOf;
 
+  /// How long ready() is at it.
+  Duration? readyTakes;
+
   @override
   String? warmCommit(int slot) => warmOf?.call(slot);
 
@@ -4689,6 +4779,7 @@ class _FakeRemote implements SchedRemote {
     if (readyScript.isNotEmpty) throw readyScript.removeAt(0);
     final SchedRemoteFailure? fault = readyFault?.call();
     if (fault != null) throw fault;
+    if (readyTakes case final Duration d) await Future<void>.delayed(d);
     held.add(slot);
     log('ready');
   }

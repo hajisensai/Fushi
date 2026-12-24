@@ -592,7 +592,7 @@ void main() {
       expect(fired, 2);
       expect(first.coming, isFalse, reason: '上一次没来，不再为它耽误');
       answer = (why: 'the trigger answered 401', again: false);
-      await want(node(3), kSchedCloudWorkPerMachine * 3);
+      await want(node(3), const Duration(minutes: 30));
       expect(node(3).coming, isFalse);
     });
 
@@ -609,15 +609,29 @@ void main() {
       expect(fired, 2);
     });
 
-    test('等着的活够多才叫第二台', () async {
-      node(2).wanted(kSchedCloudWorkPerMachine, log: (String l) => fail(l));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(fired, 0);
-      await want(
-        node(2),
-        kSchedCloudWorkPerMachine + const Duration(minutes: 1),
-      );
+    test('叫的那一刻起就算在路上，按时间倒数；没叫过、迟到、被拒的不算（BUG-6451）', () async {
+      final CloudSchedRemote n = node(9);
+      expect(n.arriving, isNull);
+      n.wanted(const Duration(minutes: 1), log: (String _) {});
+      expect(n.arriving, kSchedCloudStart, reason: '同一轮里不能再多叫一台');
+      final DateTime end = DateTime.now().add(const Duration(seconds: 5));
+      while (fired == 0 && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
       expect(fired, 1);
+      now = now.add(const Duration(minutes: 1));
+      expect(
+        node(9).arriving,
+        kSchedCloudStart - const Duration(minutes: 1),
+        reason: '换个调度器也认',
+      );
+      now = now.add(const Duration(minutes: 4));
+      expect(node(9).arriving, Duration.zero);
+      now = now.add(kSchedCloudArrival);
+      expect(node(9).arriving, isNull);
+      answer = (why: 'the trigger answered 401', again: false);
+      await want(node(3), const Duration(minutes: 1));
+      expect(node(3).arriving, isNull);
     });
   });
 

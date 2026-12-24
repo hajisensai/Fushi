@@ -524,7 +524,13 @@ const int kSchedProtocol = 1;
 /// one for memory follows the room the worker measures at every admission
 /// (BUG-6441), not only the end of this scheduler's own work there. Wire
 /// unchanged.
-const int kSchedGeneration = 66;
+///
+/// 67: getting a slot ready is estimated by what it took there (journal
+/// `prepareMs`, `fresh`), and a cold slot is left alone when the slots running
+/// the job are done with it sooner (BUG-6450). A cloud machine is asked for
+/// while the work that waits keeps it busy longer than it takes to come and
+/// get ready (BUG-6451). Wire unchanged.
+const int kSchedGeneration = 67;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

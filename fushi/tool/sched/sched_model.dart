@@ -239,6 +239,8 @@ class SchedNode {
     this.memRoomMb,
     this.speed = 1.0,
     this.overheadMs,
+    this.prepareMs,
+    this.freshPrepareMs,
     this.healthy = true,
     this.unhealthyWhy,
     this.flutterVersion,
@@ -335,6 +337,13 @@ class SchedNode {
   /// (sched_stats.dart schedOverheadMs): the way there and back, starting and
   /// ending the process. Null: not measured yet.
   final int? overheadMs;
+
+  /// What getting a slot here ready for a job took, measured (sched_stats.dart
+  /// schedOverheadMs over the journal's `prepareMs`): from another commit, and
+  /// from nothing ([freshPrepareMs]: a cloud machine just started installs its
+  /// packages and builds the native libraries). Null: not measured yet.
+  final int? prepareMs;
+  final int? freshPrepareMs;
 
   /// False: no new task goes here ([unhealthyWhy] says why: unreachable,
   /// paused, low disk, wrong Flutter, worker setup too old).
