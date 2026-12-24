@@ -791,7 +791,11 @@ class SyncManager {
     // 逐个探针（jHQpTfjrNB）。列举方给不出完整清单时为 null，下游照旧自己去问。
     final Set<String>? remoteFileNames = syncFiles.fileNames;
     if (remoteFileNames != null) {
-      observations?.record(folderId, remoteFileNames);
+      observations?.record(
+        folderId,
+        remoteFileNames,
+        sizes: syncFiles.fileSizes,
+      );
     }
 
     onStage(SyncBookStage.progress);
@@ -1479,7 +1483,10 @@ class SyncManager {
           localStats,
           statsSyncMode,
         );
-        if (merged.isNotEmpty) {
+        // 没有新统计就不重写：每次导出进度都把同一份统计再传一遍，按文件名寻址的后端
+        // 还会「传新删旧」删到刚传的同名文件。
+        if (merged.isNotEmpty &&
+            (remoteStats == null || !_sameStatistics(merged, remoteStats))) {
           await _backend.updateStatsFile(
             folderId: folderId,
             fileId: statsFileId,
