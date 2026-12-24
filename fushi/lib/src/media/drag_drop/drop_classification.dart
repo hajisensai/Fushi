@@ -8,6 +8,8 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayDiscRootForFile;
 import 'package:fushi_engine/utils/archive/archive_volumes.dart'
     show isFirstSplitArchiveVolume;
+import 'package:fushi_engine/tts/package/audiobook_package.dart'
+    show kAudiobookPackageExtension;
 import 'package:path/path.dart' as p;
 
 /// 书籍扩展名（不带点，小写）。= epub + pdf + TextToEpub.supportedExtensions。
@@ -15,6 +17,9 @@ import 'package:path/path.dart' as p;
 /// `pdf` 在列：PDF 是 `EpubBooks.format` 的三种书身份之一（`ImportCarrier.pdf` →
 /// `PdfImporter`），导入对话框的文件选择器一直认它。此前只有这份拖放白名单漏了，
 /// 于是「按钮能导、拖进去说不支持」——同一件东西两个入口两种答案（用户实报）。
+///
+/// 有声书包（[kAudiobookPackageExtension]）拖进来同样归书（书籍导入框转给它的导入页），但不在
+/// 这份表里：收件箱与来源扫描按这份表收普通书，不会导有声书包。
 const Set<String> kDragBookExtensions = <String>{
   'epub',
   'pdf',
@@ -444,7 +449,8 @@ DroppedFiles classifyDroppedFiles(
       unsupportedMangas.add(path);
       matched = true;
     }
-    if (kDragBookExtensions.contains(ext)) {
+    if (kDragBookExtensions.contains(ext) ||
+        ext == kAudiobookPackageExtension.substring(1)) {
       books.add(path);
       matched = true;
     }

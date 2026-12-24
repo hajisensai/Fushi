@@ -4,7 +4,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart'
     show AudiobookAudioStreamParams, parseFfmpegAudioStreamParams;
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
+import 'package:fushi_engine/media/audio/mp4_presentation_duration.dart'
     show readMp4PresentationDurationMs;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 

@@ -12,6 +12,12 @@ import 'package:fushi/src/ai/mcp/ai_mcp_ui.dart' show buildAiMcpHttpEndpoint;
 import 'package:fushi/src/platform/desktop/windows_owned_file_picker.dart';
 import 'package:fushi/src/platform/file_picker_failure_notice.dart';
 import 'package:fushi/src/platform/mobile/file_picker_copy_notice.dart';
+import 'package:fushi/src/media/audiobook/package/audiobook_package_import.dart'
+    show recoverAudiobookPackageImports;
+import 'package:fushi/src/media/audiobook/package/audiobook_package_page.dart'
+    show refreshShelfAfterAudiobookPackage;
+import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
+    show MangaAudioPackageTasks;
 import 'package:fushi/src/media/video/windows_hwdec_capability.dart';
 import 'package:fushi/src/media/video/subtitle/opensubtitles_app_key.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
@@ -1116,6 +1122,18 @@ Future<void> _initialiseMain(
         );
         appInterconnectLanRelocator = relocator;
         installInterconnectLanRelocation(relocationRepo, relocator.urlsFor);
+        // 上一个进程没做完的有声书包导入 / 撤销：按日志放回原样，清掉暂存。
+        unawaited(
+          recoverAudiobookPackageImports(
+            appModel,
+            rules: TtsServices.of(
+              container.read(preferencesRepositoryProvider),
+            ).textRules,
+            tasks: MangaAudioPackageTasks.instance,
+          ).then((int recovered) {
+            if (recovered > 0) refreshShelfAfterAudiobookPackage(container);
+          }),
+        );
         // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
         // （与原文件同尺寸，有声书数百 MB）不会经 finally 删掉。启动时认领本进程的
         // 临时槽位，顺带删掉已死进程的槽位（活进程的锁拿不到、不删），并清旧版本留在

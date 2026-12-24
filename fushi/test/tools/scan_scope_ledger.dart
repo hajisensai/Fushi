@@ -105,7 +105,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/manga/audio/manga_audio_package_roundtrip_test.dart': (
-    sites: 1,
+    sites: 2,
     reason: _fixture,
   ),
   'fushi/test/media/manga/audio/manga_audio_render_backend_prepare_test.dart': (

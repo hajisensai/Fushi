@@ -38,6 +38,8 @@ import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_substitutions_page.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
+import 'package:fushi/src/media/audiobook/package/audiobook_package_export_section.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatar_picker.dart';
@@ -149,7 +151,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       const <int, TtsChapterAudioState>{};
   int _audioStatesGeneration = 0;
 
-  /// 本机 ffmpeg 有没有 loudnorm（打开制作台时查一次）。
+  /// 本机 ffmpeg 能不能量响度（打开制作台时查一次）。
   late final Future<bool> _loudnormAvailable = ttsStudioLoudnormAvailable()
       .catchError((Object _) => false);
 
@@ -248,14 +250,17 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     setState(() => _resolvingReferents = true);
     String message;
     try {
-      final CastNameReferentSummary done = await runTtsCastNameReferents(
-        settings: await SettingMap.load(),
-        cast: _cast,
-        plan: plan,
-        table: series.substitutions,
-        roster: series.roster,
-        ask: asker.ask,
-        commit: _updateCast,
+      final CastNameReferentSummary done = await runTtsCastAiEdit(
+        widget.bookKey,
+        () async => runTtsCastNameReferents(
+          settings: await SettingMap.load(),
+          cast: _cast,
+          plan: plan,
+          table: series.substitutions,
+          roster: series.roster,
+          ask: asker.ask,
+          commit: _updateCast,
+        ),
       );
       message = done.failure == null
           ? t.tts_name_referents_done(
@@ -263,6 +268,8 @@ class _TtsStudioPageState extends State<TtsStudioPage>
               asked: done.asked,
             )
           : t.tts_name_referents_failed(code: done.failure!);
+    } on TtsCastPackageBusy {
+      message = t.audiobook_package_error_busy;
     } on AiChatFailure catch (e) {
       message = t.tts_name_referents_failed(code: aiFailureText(e.message));
     } on FormatException {
@@ -399,9 +406,27 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       _loaded = loaded;
       _bookMissing = loaded == null;
       _existing = existing;
+      if (_queue.latestFor(widget.bookKey) == null && existing.isGenerated) {
+        _adoptOptions(existing);
+      }
     });
     unawaited(_loadVolumes());
     await _rebuildPlan();
+  }
+
+  /// 没有任务记录（成品是从别的设备装来的）：默认声音与成品选项从现有的章里取。
+  void _adoptOptions(TtsExistingAudiobook existing) {
+    final TtsStudioRenderOptions last = TtsStudioRenderOptions.forBook(
+      null,
+      existing,
+    );
+    _pause = last.pause;
+    _loudness = last.normalizeLoudness;
+    _opus = last.opus;
+    final String? preset = ttsStudioLastPresetId(null, existing);
+    if (_presets.any((TtsVoicePreset p) => p.id == preset)) {
+      _voice.pick(preset!);
+    }
   }
 
   /// 读这本书现有的有声书（与 `tts.studio.*` 操作同一个判据）。
@@ -922,6 +947,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
 
   /// 「某卷 · 某章」：本书写到章名，别的卷只写书名（章名要打开那本书才知道）。
   String _avatarStartLabel(CastAvatar avatar) {
+    if (avatar.origin case final CastAvatarOrigin origin) {
+      return t.audiobook_studio_cast_avatar_missing_volume(title: origin.title);
+    }
     if (avatar.book != widget.bookKey) {
       final String? title = _volumes
           .where((TtsCastVolume v) => v.bookKey == avatar.book)
@@ -2790,11 +2818,22 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         _hasAudiobook || job?.status == TtsRenderJobStatus.done;
     if (!available || _loaded == null) return const SizedBox.shrink();
     // 流程与「已附加有声书」对话框共用（[AudiobookM4bExportSection]）。
-    return AudiobookM4bExportSection(
-      database: widget.appModel.database,
-      bookKey: widget.bookKey,
-      keyPrefix: 'tts-studio-export',
-      title: _bookTitle,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        AudiobookPackageExportSection(
+          bookKey: widget.bookKey,
+          keyPrefix: 'tts-studio-package',
+          enabled: job == null || job.isTerminal,
+        ),
+        const SizedBox(height: 12),
+        AudiobookM4bExportSection(
+          database: widget.appModel.database,
+          bookKey: widget.bookKey,
+          keyPrefix: 'tts-studio-export',
+          title: _bookTitle,
+        ),
+      ],
     );
   }
 

@@ -90,6 +90,8 @@ const Map<String, String> _notRouted = <String, String>{
   'pickAndImportPrimary':
       'covered: 字幕面板「导入字幕文件」行按字幕路线的分流（_VideoSubtitleRoute，界面版只多一步系统选文件），fushi_cli video 字幕导入经 VideoPlayerRemoteControl.importSubtitle',
   // ── 不是用户动作 ──────────────────────────────────────────────────────
+  'importPackageSeries':
+      'internal: 有声书包 / 有声漫画包导入里合并系列档案的一步（audiobook.package.import、tts.manga.import-package）',
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#exportPackage':
       'internal: 追踪插件经互联共享时打包（interconnect_source_share_*）',
   'lib/src/sync/shared_plugin_store.dart#exportPackage':

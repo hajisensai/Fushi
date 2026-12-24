@@ -352,6 +352,10 @@ void main() {
         StorageEntryDeletability.no,
       ),
       'manga_audio': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'audiobook_package': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'manga_drama': (StorageCategoryId.database, StorageEntryDeletability.no),
       'audiobook_transcribe_jobs.json': (
         StorageCategoryId.database,

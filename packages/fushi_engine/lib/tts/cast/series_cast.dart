@@ -157,6 +157,22 @@ class SeriesCastProfile {
     }
   }
 
+  /// 除身份（[seriesKey]）与修改时刻外整份换成 [source] 的内容（撤销导入时放回原样）。
+  void assignFrom(SeriesCastProfile source) {
+    voices.assignFrom(source.voices);
+    roster
+      ..clear()
+      ..addAll(source.roster);
+    members
+      ..clear()
+      ..addAll(source.members);
+    substitutions
+      ..clear()
+      ..addAll(source.substitutions);
+    defaultSeed = source.defaultSeed;
+    title = source.title;
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
     'v': schemaVersion,
     'key': seriesKey,

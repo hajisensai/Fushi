@@ -126,6 +126,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 第 7 批接回「边下边播」（拍板台 design-b3-n1-play-while-dl，
   // `downloads.job.import-early`），同上。
   'POST /api/admin/downloads/:id/import-early': _Change.newRoute,
+  'GET /api/admin/audiobook-packages/tasks/:id': _Change.newRoute,
+  'POST /api/admin/audiobook-packages/tasks/:id/cancel': _Change.newRoute,
   'GET /api/admin/tts/studio/voices': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key/status': _Change.newRoute,
