@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T04:46:16Z",
+ "generatedAt": "2026-12-24T05:36:31Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "083320be65a1b280c145644e1f120be90d63f72c",
-  "seq": 39546
+  "sha": "d495754c522e294350c28ca56d3f7ec18ee38d3a",
+  "seq": 39551
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "636907b690b49b939a82811155b6dc3de9d4e3eb",
    "unknown": false,
    "publishedAt": "2026-12-24T04:46:00Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 39239,
    "prs": [
     5622
@@ -98,10 +98,17 @@
   }
  ],
  "pending": {
-  "headSha": "083320be65a1b280c145644e1f120be90d63f72c",
-  "headSeq": 39546,
-  "prs": [],
+  "headSha": "d495754c522e294350c28ca56d3f7ec18ee38d3a",
+  "headSeq": 39551,
+  "prs": [
+   5628,
+   5633
+  ],
   "direct": [
+   {
+    "sha": "d495754c522e294350c28ca56d3f7ec18ee38d3a",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 13461163b [skip ci]"
+   },
    {
     "sha": "083320be65a1b280c145644e1f120be90d63f72c",
     "subject": "chore(readme): refresh development activity chart [skip ci]"
@@ -114,7 +121,8 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51516880485"
    },
    "windows": {
     "state": "none"
@@ -153,6 +161,24 @@
    "mergedAt": "2026-12-24T03:33:34Z",
    "additions": 142127,
    "deletions": 37870,
+   "labels": []
+  },
+  "5628": {
+   "number": 5628,
+   "title": "fix: 调度器改配置按节点生效，不再等所有远程任务停下（BUG-6413）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T05:20:58Z",
+   "additions": 389,
+   "deletions": 83,
+   "labels": []
+  },
+  "5633": {
+   "number": 5633,
+   "title": "fix: 自动接活的云端机器也装 g++-14（BUG-6424）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T05:20:50Z",
+   "additions": 126,
+   "deletions": 6,
    "labels": []
   }
  }
