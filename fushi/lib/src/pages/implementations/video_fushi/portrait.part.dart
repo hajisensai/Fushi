@@ -142,6 +142,14 @@ extension _VideoPortrait on _VideoFushiPageState {
         onSelect: (VideoPortraitTab tab) => _portraitTab.value = tab,
         insets: insets,
         trailing: <Widget>[_portraitMineQueueButton()],
+        // 把下半屏往上拉满 = 全屏字幕浏览器；没有字幕时拉不动。
+        pullUp: VideoPortraitPanePullUp(
+          onStart: () {
+            if (_subtitleBrowserAvailable) _subtitleBrowser.dragStart();
+          },
+          onUpdate: _dragSubtitleBrowserBy,
+          onEnd: _endSubtitleBrowserDrag,
+        ),
       ),
       toolbar: _portraitToolbar(controller),
     );

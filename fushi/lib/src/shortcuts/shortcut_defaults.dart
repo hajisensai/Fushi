@@ -400,6 +400,7 @@ class ShortcutDefaults {
     ShortcutAction.videoSearchSubtitleList: _kb([
       _key(LogicalKeyboardKey.keyF, {ModifierKey.ctrl}),
     ]),
+    ShortcutAction.videoOpenSubtitleBrowser: const ShortcutBindingSet(),
     ShortcutAction.videoToggleImmersiveLock: _kb([
       _key(LogicalKeyboardKey.keyL, {ModifierKey.shift}),
     ]),

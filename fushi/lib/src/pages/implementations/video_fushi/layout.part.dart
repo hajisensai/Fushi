@@ -1366,7 +1366,7 @@ extension _VideoLayout on _VideoFushiPageState {
         );
       },
     );
-    return ValueListenableBuilder<VideoMiniSurface>(
+    final Widget page = ValueListenableBuilder<VideoMiniSurface>(
       valueListenable: _miniSurface,
       builder: (BuildContext context, VideoMiniSurface surface, __) {
         // 拍板台 P9AS-fvjJh：手机 / 平板竖屏看横版视频 → 竖屏学习版式（视频贴顶、
@@ -1389,6 +1389,11 @@ extension _VideoLayout on _VideoFushiPageState {
           bottomBuilder: (BuildContext _) => _videoTabletopPanel(controller),
         );
       },
+    );
+    return _withSubtitleBrowser(
+      controller,
+      page,
+      windowHost: surfaceKey != null,
     );
   }
 

@@ -123,6 +123,49 @@ const kDefaultMaterialVideoControlsThemeDataFullscreen =
   shiftSubtitlesOnControlsVisibilityChange: false,
 );
 
+/// Fushi patch: the vertical swipe that starts in the middle third of the
+/// surface, handed to the host (see
+/// [MaterialVideoControlsThemeData.centerVerticalSwipe]).
+class MaterialCenterVerticalSwipe {
+  const MaterialCenterVerticalSwipe({
+    required this.enabled,
+    required this.onStart,
+    required this.onUpdate,
+    required this.onEnd,
+  });
+
+  /// Asked at pointer down; false leaves this swipe to brightness / volume.
+  final bool Function() enabled;
+  final void Function() onStart;
+
+  /// Vertical delta in logical pixels, positive = down.
+  final void Function(double delta) onUpdate;
+
+  /// Release velocity in logical pixels per second, positive = down.
+  final void Function(double velocity) onEnd;
+}
+
+/// Fushi patch: what a vertical swipe adjusts. Decided once at pointer down and
+/// kept until the finger lifts.
+enum MaterialVerticalSwipeZone { brightness, center, volume }
+
+/// Zone of a vertical swipe that goes down at [dx] on a surface [width] wide:
+/// halves without a center swipe, thirds with one.
+MaterialVerticalSwipeZone resolveMaterialVerticalSwipeZone({
+  required double dx,
+  required double width,
+  required bool centerEnabled,
+}) {
+  if (!centerEnabled) {
+    return dx <= width / 2
+        ? MaterialVerticalSwipeZone.brightness
+        : MaterialVerticalSwipeZone.volume;
+  }
+  if (dx < width / 3) return MaterialVerticalSwipeZone.brightness;
+  if (dx > width * 2 / 3) return MaterialVerticalSwipeZone.volume;
+  return MaterialVerticalSwipeZone.center;
+}
+
 /// {@template material_video_controls_theme_data}
 ///
 /// Theming related data for [MaterialVideoControls]. These values are used to theme the descendant [MaterialVideoControls].
@@ -145,6 +188,10 @@ class MaterialVideoControlsThemeData {
 
   /// Whether to modify screen brightness on vertical drag gesture on the left side of the screen.
   final bool brightnessGesture;
+
+  /// Fushi patch: takes vertical swipes that start in the middle third; the
+  /// brightness / volume swipes then keep a third each. Null = halves.
+  final MaterialCenterVerticalSwipe? centerVerticalSwipe;
 
   /// Whether to seek on horizontal drag gesture.
   final bool seekGesture;
@@ -440,6 +487,7 @@ class MaterialVideoControlsThemeData {
     this.automaticallyImplySkipPreviousButton = true,
     this.volumeGesture = false,
     this.brightnessGesture = false,
+    this.centerVerticalSwipe,
     this.seekGesture = false,
     this.gesturesEnabledWhileControlsVisible = true,
     this.seekOnDoubleTap = false,
@@ -520,6 +568,7 @@ class MaterialVideoControlsThemeData {
     bool? automaticallyImplySkipPreviousButton,
     bool? volumeGesture,
     bool? brightnessGesture,
+    MaterialCenterVerticalSwipe? centerVerticalSwipe,
     bool? seekGesture,
     bool? gesturesEnabledWhileControlsVisible,
     bool? seekOnDoubleTap,
@@ -588,6 +637,7 @@ class MaterialVideoControlsThemeData {
               this.automaticallyImplySkipPreviousButton,
       volumeGesture: volumeGesture ?? this.volumeGesture,
       brightnessGesture: brightnessGesture ?? this.brightnessGesture,
+      centerVerticalSwipe: centerVerticalSwipe ?? this.centerVerticalSwipe,
       seekGesture: seekGesture ?? this.seekGesture,
       gesturesEnabledWhileControlsVisible:
           gesturesEnabledWhileControlsVisible ??
@@ -812,6 +862,39 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
 
   void _handleSurfaceDragDown(DragDownDetails details) {
     _dragDownOnChrome = _hitsChrome(details.globalPosition);
+  }
+
+  // Fushi patch: zone of the vertical swipe in progress, fixed at pointer down.
+  MaterialVerticalSwipeZone _verticalSwipeZone =
+      MaterialVerticalSwipeZone.brightness;
+
+  // Whether the host was told that a center swipe started.
+  bool _centerSwipeActive = false;
+
+  void _handleVerticalDragDown(DragDownDetails details) {
+    _handleSurfaceDragDown(details);
+    _verticalSwipeZone = resolveMaterialVerticalSwipeZone(
+      dx: details.localPosition.dx,
+      width: widgetWidth(context),
+      centerEnabled:
+          _theme(context).centerVerticalSwipe?.enabled() ?? false,
+    );
+  }
+
+  void _handleVerticalDragStart(DragStartDetails details) {
+    if (_dragDownOnChrome ||
+        _verticalSwipeZone != MaterialVerticalSwipeZone.center ||
+        (mount && !_theme(context).gesturesEnabledWhileControlsVisible)) {
+      return;
+    }
+    _centerSwipeActive = true;
+    _theme(context).centerVerticalSwipe?.onStart();
+  }
+
+  void _handleVerticalDragEnd(double velocity) {
+    if (!_centerSwipeActive) return;
+    _centerSwipeActive = false;
+    _theme(context).centerVerticalSwipe?.onEnd(velocity);
   }
 
   /// Fushi patch: a tap on the chrome only keeps the visible controls alive.
@@ -1368,7 +1451,14 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
                                 child: GestureDetector(
                                   behavior: HitTestBehavior.translucent,
                                   onHorizontalDragDown: _handleSurfaceDragDown,
-                                  onVerticalDragDown: _handleSurfaceDragDown,
+                                  onVerticalDragDown: _handleVerticalDragDown,
+                                  onVerticalDragStart: _handleVerticalDragStart,
+                                  onVerticalDragEnd: (details) =>
+                                      _handleVerticalDragEnd(
+                                    details.velocity.pixelsPerSecond.dy,
+                                  ),
+                                  onVerticalDragCancel: () =>
+                                      _handleVerticalDragEnd(0),
                                   onHorizontalDragUpdate: (details) {
                                     if (_dragDownOnChrome) return;
                                     if ((!mount &&
@@ -1385,10 +1475,18 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
                                   onVerticalDragUpdate: (e) async {
                                     if (_dragDownOnChrome) return;
                                     final delta = e.delta.dy;
-                                    final Offset position = e.localPosition;
 
-                                    if (position.dx <=
-                                        widgetWidth(context) / 2) {
+                                    if (_verticalSwipeZone ==
+                                        MaterialVerticalSwipeZone.center) {
+                                      if (_centerSwipeActive) {
+                                        _theme(context)
+                                            .centerVerticalSwipe
+                                            ?.onUpdate(delta);
+                                      }
+                                      return;
+                                    }
+                                    if (_verticalSwipeZone ==
+                                        MaterialVerticalSwipeZone.brightness) {
                                       // Left side of screen swiped
                                       if ((!mount &&
                                               _theme(context)

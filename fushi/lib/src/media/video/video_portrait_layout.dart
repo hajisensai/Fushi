@@ -351,6 +351,20 @@ class _PortraitSecondaryLineState extends State<_PortraitSecondaryLine> {
   }
 }
 
+/// 按住下半屏顶上往上拉的回调（位移 / 速度都是向下为正的逻辑像素）。
+@immutable
+class VideoPortraitPanePullUp {
+  const VideoPortraitPanePullUp({
+    required this.onStart,
+    required this.onUpdate,
+    required this.onEnd,
+  });
+
+  final VoidCallback onStart;
+  final ValueChanged<double> onUpdate;
+  final ValueChanged<double> onEnd;
+}
+
 /// 页签面板（设计图 B）：顶上一排分段页签（[adaptiveSegmentedButton]，M3E 胶囊 / Apple
 /// 分段同源）+ 可选的尾部动作，下面是当前页签内容，切换时交叉淡入。
 class VideoPortraitPane extends StatelessWidget {
@@ -360,8 +374,12 @@ class VideoPortraitPane extends StatelessWidget {
     required this.onSelect,
     required this.insets,
     this.trailing = const <Widget>[],
+    this.pullUp,
     super.key,
   });
+
+  /// 非空时顶上出一条拖动条，连同页签行可以往上拉。
+  final VideoPortraitPanePullUp? pullUp;
 
   final List<VideoPortraitTabSpec> tabs;
   final ValueListenable<VideoPortraitTab> selected;
@@ -385,40 +403,47 @@ class VideoPortraitPane extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (tabs.length > 1 || trailing.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                  child: Row(
-                    children: <Widget>[
-                      if (tabs.length > 1)
-                        Expanded(
-                          child: adaptiveSegmentedButton<VideoPortraitTab>(
-                            context: context,
-                            segments: <ButtonSegment<VideoPortraitTab>>[
-                              for (final VideoPortraitTabSpec s in tabs)
-                                ButtonSegment<VideoPortraitTab>(
-                                  value: s.tab,
-                                  icon: Icon(s.icon),
-                                  label: Text(
-                                    s.label,
-                                    key: ValueKey<String>(
-                                      'video-portrait-tab-${s.tab.name}',
-                                    ),
-                                  ),
+              _pullUpRegion(
+                context,
+                tabs.length > 1 || trailing.isNotEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                        child: Row(
+                          children: <Widget>[
+                            if (tabs.length > 1)
+                              Expanded(
+                                child: adaptiveSegmentedButton<VideoPortraitTab>(
+                                  context: context,
+                                  segments: <ButtonSegment<VideoPortraitTab>>[
+                                    for (final VideoPortraitTabSpec s in tabs)
+                                      ButtonSegment<VideoPortraitTab>(
+                                        value: s.tab,
+                                        icon: Icon(s.icon),
+                                        label: Text(
+                                          s.label,
+                                          key: ValueKey<String>(
+                                            'video-portrait-tab-${s.tab.name}',
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                  selected: <VideoPortraitTab>{spec.tab},
+                                  onSelectionChanged:
+                                      (Set<VideoPortraitTab> next) {
+                                        if (next.isNotEmpty) {
+                                          onSelect(next.first);
+                                        }
+                                      },
                                 ),
-                            ],
-                            selected: <VideoPortraitTab>{spec.tab},
-                            onSelectionChanged: (Set<VideoPortraitTab> next) {
-                              if (next.isNotEmpty) onSelect(next.first);
-                            },
-                          ),
-                        )
-                      else
-                        const Spacer(),
-                      ...trailing,
-                    ],
-                  ),
-                ),
+                              )
+                            else
+                              const Spacer(),
+                            ...trailing,
+                          ],
+                        ),
+                      )
+                    : null,
+              ),
               Expanded(
                 child: AnimatedSwitcher(
                   duration: fushiMotionDuration(context, FushiMotion.medium),
@@ -439,6 +464,41 @@ class VideoPortraitPane extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  /// 拖动条 + 页签行：两者一起是可拉的区域。
+  Widget _pullUpRegion(BuildContext context, Widget? tabRow) {
+    final VideoPortraitPanePullUp? pull = pullUp;
+    if (pull == null) return tabRow ?? const SizedBox.shrink();
+    return GestureDetector(
+      key: const ValueKey<String>('video-portrait-pane-pull-up'),
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: (DragStartDetails _) => pull.onStart(),
+      onVerticalDragUpdate: (DragUpdateDetails details) =>
+          pull.onUpdate(details.delta.dy),
+      onVerticalDragEnd: (DragEndDetails details) =>
+          pull.onEnd(details.velocity.pixelsPerSecond.dy),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            height: tabRow == null ? 24 : 14,
+            child: Center(
+              child: Container(
+                width: 32,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.outline,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ),
+          ?tabRow,
+        ],
+      ),
     );
   }
 }

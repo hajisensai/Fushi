@@ -127,6 +127,7 @@
   "shortcut_action_video_ocr_frame": "화면 속 텍스트 인식 (OCR)",
   "shortcut_action_video_open_statistics": "시청 통계 열기",
   "shortcut_action_video_open_subtitle_align": "자막 파형 정렬 열기",
+  "shortcut_action_video_open_subtitle_browser": "Open full-screen subtitles",
   "shortcut_action_video_pause": "일시정지",
   "shortcut_action_video_play": "재생",
   "shortcut_action_video_previous_chapter": "이전 챕터",

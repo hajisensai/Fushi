@@ -3851,7 +3851,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     try {
       await saveSubtitleSrt(
         context: context,
-        srt: subtitleTimelineToSrt(controller.wholePrimaryCues, shiftMs: delayMs),
+        srt: subtitleTimelineToSrt(
+          controller.wholePrimaryCues,
+          shiftMs: delayMs,
+        ),
         fileName: delayMs == 0 ? '$name.srt' : '$name.synced.srt',
         initialDirectory: local == null ? null : p.dirname(local),
         refuseTarget: (String path) =>
@@ -5031,9 +5034,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller, {
     _VideoSpeechTranscriber? transcribe,
   }) async {
-    final List<AudioCue> cues = List<AudioCue>.of(
-      controller.wholePrimaryCues,
-    );
+    final List<AudioCue> cues = List<AudioCue>.of(controller.wholePrimaryCues);
     if (cues.isEmpty) {
       _showOsd(
         t.video_subtitle_retime_no_track,
@@ -5846,17 +5847,22 @@ extension _VideoSubtitle on _VideoFushiPageState {
     required EdgeInsets safeInsets,
     required ColorScheme colorScheme,
     VoidCallback? onClose,
+    VideoSubtitleBrowserConfig? browser,
     Key? key,
   }) {
     return VideoSubtitleJumpPanel(
       key: key,
+      browser: browser,
+      onExpand: browser == null ? _openSubtitleBrowser : null,
       safeAreaInsets: safeInsets,
       controller: controller,
       onTapCue: _handleSubtitleJumpTap,
       onLookupCue: _handleSubtitleListLookup,
       // BUG-874：把命中句柄绑给面板，查词浮层 dismiss barrier 据此把
       // 「点列表下一个词」切换查词而非吞成关闭浮层。
-      hitTester: _subtitleListHitTester,
+      hitTester: browser == null
+          ? _subtitleListHitTester
+          : _subtitleBrowserHitTester,
       onCopyCue: _copyCueText,
       onFavoriteCue: _toggleFavoriteCueForVideo,
       isCueFavorited: _isCueFavorited,
@@ -5870,11 +5876,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 与画面上的字幕同一套，不再各用各的。
       fontFamily: appModel.subtitleFontFamily,
       // TODO-613：自动滚动开关初值从 Drift preferences 读，切换时落盘。
-      initialAutoScroll: appModel.prefsRepo.videoSubtitleListAutoScroll,
+      // 浏览器打开时总从当前句看起，页头也没有这两枚开关：点词查词、点空白跳转。
+      initialAutoScroll:
+          browser != null || appModel.prefsRepo.videoSubtitleListAutoScroll,
       onAutoScrollChanged: (bool value) =>
           unawaited(appModel.prefsRepo.setVideoSubtitleListAutoScroll(value)),
       // 「点字幕查词」开关：关掉后列表只做跳转，不再误触查词。
-      initialTapLookup: appModel.prefsRepo.videoSubtitleListTapLookup,
+      initialTapLookup:
+          browser != null || appModel.prefsRepo.videoSubtitleListTapLookup,
       onTapLookupChanged: (bool value) =>
           unawaited(appModel.prefsRepo.setVideoSubtitleListTapLookup(value)),
       // H7r4mf_z2n：「显示特效字幕」开关跨开关 / 跨重启记住。
@@ -5898,7 +5907,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       hoverLookupModifier: ReaderFushiSource.instance.hoverLookupModifier,
       onClose: onClose,
       colorScheme: colorScheme,
-      title: t.video_subtitle_list,
+      title: browser == null
+          ? t.video_subtitle_list
+          : t.video_subtitle_browser_title,
       emptyHint: t.video_subtitle_list_empty,
       loadingHint: t.video_subtitle_list_loading,
       fontSize: 14 * _videoUiScale,
@@ -5914,7 +5925,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
                 .keyboardBindings)
           b.toActivator(includeRepeats: false),
       ],
-      searchRequests: _subtitleSearchRequests,
+      searchRequests: browser == null ? _subtitleSearchRequests : null,
       onExportFavorites: _exportFavoriteCues,
     );
   }

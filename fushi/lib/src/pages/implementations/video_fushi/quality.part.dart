@@ -412,7 +412,9 @@ extension _VideoQuality on _VideoFushiPageState {
       },
       reloadWithFallback: (String fallback) {
         final int posMs = controller.resumePositionMs?.sinkMs ?? 0;
-        final List<AudioCue> cues = List<AudioCue>.of(controller.wholePrimaryCues);
+        final List<AudioCue> cues = List<AudioCue>.of(
+          controller.wholePrimaryCues,
+        );
         _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
           // 同一集内换一条流：仍是发现失败时的那一程。

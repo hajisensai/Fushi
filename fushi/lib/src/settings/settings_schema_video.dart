@@ -797,6 +797,26 @@ SettingsDestination buildVideoDestination() {
           // 旧行为），常误触的用户改用系统亮度条与实体音量键。仅移动端可见——桌面控制条
           // 本无这两个手势，显出来是假开关。播放页在场时经 host 回调即时生效。
           SettingsSwitchItem(
+            id: 'video.playback.subtitle_browser_swipe_gesture',
+            title: t.video_setting_subtitle_browser_swipe,
+            subtitle: t.video_setting_subtitle_browser_swipe_hint,
+            icon: Icons.swipe_up_outlined,
+            visible: (_) => isMobilePlatform,
+            video: VideoPlacement(group: VideoGroup.playback, order: 99),
+            value: (SettingsContext settingsContext) => currentVideoAsbConfig(
+              settingsContext,
+            ).subtitleBrowserSwipeGesture,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await commitVideoAsbConfig(
+                settingsContext,
+                (VideoAsbplayerConfig c) =>
+                    c.copyWith(subtitleBrowserSwipeGesture: value),
+              );
+            },
+            defaultValue:
+                VideoAsbplayerConfig.defaults.subtitleBrowserSwipeGesture,
+          ),
+          SettingsSwitchItem(
             id: 'video.playback.brightness_swipe_gesture',
             title: t.video_setting_brightness_swipe_gesture,
             subtitle: t.video_setting_brightness_swipe_gesture_hint,
