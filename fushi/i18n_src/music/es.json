@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Serif",
   "music_visualizer_subtitle_hide": "Ocultar subtítulos de la letra animada",
   "music_visualizer_subtitle_hide_hint": "Oculta las traducciones y la vista previa de la siguiente línea",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Intensidad del movimiento de cámara",
   "music_visualizer_tempera_color_duo": "Bitono del tema",
   "music_visualizer_tempera_color_gradient": "Degradado de la portada",

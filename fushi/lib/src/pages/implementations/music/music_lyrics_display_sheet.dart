@@ -1,37 +1,46 @@
-/// 歌词页快捷面板（设计稿 lyrics_settings.html B 节，用户 2026-12-10 拍板）。
+/// 播放界面的两个设置面板。都是一个入口、一个面板、按页签分（[MusicTabbedPanel]），改了
+/// 立即作用在背后的真画面上，不再叠第二层弹窗、没有「确定」：
 ///
-/// 两个面板，都是设置 › 音乐 › 歌词那一页的**投影**（settings_schema_music_lyrics.dart），
-/// 行对象就是设置页声明的那一份、经同一个设置渲染器画出来，不另写一套开关：
-/// - 「歌词显示」（歌词页顶栏）：翻译 / 罗马音 / 注音 / 字号 / 非当前行 / 背景，加上这首歌
-///   的整首偏移（原来在主控件下方那一排的「偏移 ±」挪到这里）和「全部歌词设置…」；
-/// - 「动画设置」（全屏歌词动画的悬停条）：「全屏动画」页签的全部分组 +「全部歌词设置…」。
+/// - 播放设置（歌词页顶栏「设置」，[showMusicPlayerSettingsPanel]）：「歌词」= 翻译 / 罗马音 /
+///   注音 / 字号 / 非当前行 / 背景 + 这首歌的整首偏移；「音乐」= 设置 › 音乐 整个分类。
+/// - 动画设置（全屏歌词动画的悬停条，[showMusicVisualizerPanel]）：「样式」= 随机 + 样式网格；
+///   「调整」= 当前样式与它的背景的参数；「动画」= AI 主题 + 强度 / 背景 / 字号；「字幕」。
 ///
-/// 外壳是播放页的浮层（[showMusicFloatingPanel]）：横屏靠右浮动、遮罩很淡，改了直接看到
-/// 歌词变化；竖屏是底部半屏。当前这首有哪些副行（翻译 / 罗马音 / 注音）由
-/// [MusicLyricsExtrasScope] 交给那三行的说明，面板开着时切歌也跟着变。
+/// 除样式网格与参数外都是设置 › 音乐 › 歌词那一页的**投影**（settings_schema_music_lyrics.dart），
+/// 行对象就是设置页声明的那一份、经同一个设置渲染器画出来，不另写一套开关。
+///
+/// 外壳是播放页的浮层（[showMusicFloatingPanel]）：横屏靠右浮动、遮罩很淡，竖屏是底部弹层。
+/// 当前这首有哪些副行（翻译 / 罗马音 / 注音）由 [MusicLyricsExtrasScope] 交给那三行的说明，
+/// 面板开着时切歌也跟着变。
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_sheet.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_extras.dart';
+import 'package:fushi/src/pages/implementations/music/music_settings_panel.dart';
+import 'package:fushi/src/pages/implementations/music/music_tabbed_panel.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
 import 'package:fushi/src/settings/settings_schema_music_lyrics.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 export 'package:fushi/src/pages/implementations/music/music_lyrics_extras.dart'
     show MusicLyricsExtras;
@@ -50,80 +59,259 @@ class MusicLyricsOffsetControl {
   final void Function(int deltaMs) nudge;
 }
 
-/// 快捷面板宽度上限（横屏靠右浮动时）。
-const double _kPanelMaxWidth = 380;
+/// 面板宽度上限（横屏靠右浮动时）；样式网格在这个宽度下是两列。
+const double _kPanelMaxWidth = 420;
 
-/// 打开歌词显示快捷面板。[extras] 是歌词页持有的「当前这首有哪些副行」；[offset] 为
-/// null 时（没有同步歌词，偏移无意义）不出偏移行。
-Future<void> showMusicLyricsDisplaySheet(
+/// 横屏浮动时离窗口四边的距离：靠右、让开右上角的工具栏，不挡居中 / 偏左的歌词。
+const EdgeInsets _kPanelMargin = EdgeInsets.fromLTRB(24, 72, 16, 16);
+
+/// 打开歌词页的播放设置面板。[extras] 是歌词页持有的「当前这首有哪些副行」，[offset] 为
+/// null 时（没有同步歌词，偏移无意义）不出偏移行；[hasLyrics] 为假时没有「歌词」页。
+/// [ref] 取自播放页，保证 [SettingsContext] 读到同一个 AppModel。
+Future<void> showMusicPlayerSettingsPanel(
   BuildContext context, {
+  required WidgetRef ref,
   required ValueListenable<MusicLyricsExtras> extras,
+  required bool hasLyrics,
   MusicLyricsOffsetControl? offset,
-}) => _showQuickPanel(
+}) => _showPanel(
   context,
   child: MusicLyricsExtrasScope(
     extras: extras,
-    child: MusicLyricsQuickPanel(
-      key: const ValueKey<String>('music_lyrics_quick_panel'),
-      title: t.music_lyrics_display_title,
-      sections: () => <SettingsSection>[
-        SettingsSection(
-          items: <SettingsItem>[
-            ...musicLyricsQuickItems(kMusicLyricsQuickItemIds),
-            ?_offsetItem(offset),
-          ],
+    child: MusicTabbedPanel(
+      key: const ValueKey<String>('music_player_settings_panel'),
+      title: t.settings,
+      tabs: <MusicPanelTab>[
+        if (hasLyrics)
+          MusicPanelTab(
+            id: 'lyrics',
+            label: t.music_lyrics_title,
+            builder: (BuildContext _, ValueChanged<String> _) =>
+                MusicLyricsSettingsBody(
+                  sections: () => <SettingsSection>[
+                    SettingsSection(
+                      items: <SettingsItem>[
+                        ...musicLyricsQuickItems(kMusicLyricsQuickItemIds),
+                        ?_offsetItem(offset),
+                      ],
+                    ),
+                  ],
+                  offset: offset,
+                ),
+          ),
+        MusicPanelTab(
+          id: 'music',
+          label: t.nav_music,
+          builder: (BuildContext _, ValueChanged<String> _) =>
+              MusicSettingsPanel(ref: ref),
         ),
       ],
-      offset: offset,
     ),
   ),
 );
 
-/// 只对音乐起作用的动画设置行：有声书自己记样式与随机，也没有 AI 主题和整首音频分析。
-const Set<String> kMusicOnlyVisualizerItemIds = <String>{
+/// 动画设置面板里的「正在用哪个样式」：音乐与有声书各记各的样式与随机开关。
+class MusicVisualizerStyleBinding {
+  const MusicVisualizerStyleBinding({
+    required this.changes,
+    required this.mode,
+    required this.random,
+    required this.setMode,
+    required this.setRandom,
+  });
+
+  /// [mode] / [random] 可能变了的通知（换歌、改偏好）；面板只在两者真的变了时重建。
+  final Listenable changes;
+
+  /// 画面上正在用的样式（开了随机时是本首抽中的那个）。
+  final LyricVisualizerMode Function() mode;
+  final bool Function() random;
+  final Future<void> Function(LyricVisualizerMode mode) setMode;
+  final Future<void> Function(bool random) setRandom;
+}
+
+/// 「样式」页已经有的两行，不在「动画」页重复列。
+const Set<String> _kStyleTabItemIds = <String>{
   'music.visualizer_mode',
   'music.visualizer_random',
+};
+
+/// 只对音乐起作用的动画设置行：有声书没有 AI 主题和整首音频分析。
+const Set<String> kMusicOnlyVisualizerItemIds = <String>{
   'music.visualizer_ai_theme_auto',
   'music.visualizer_models',
 };
 
-/// 打开全屏歌词动画的快捷面板（「全屏动画」页签的投影）。[omit] 是不列出的行 id。
-Future<void> showMusicVisualizerQuickPanel(
+/// 打开全屏歌词动画的设置面板。[aiTheme] 可用时「动画」页带本首的 AI 主题；[omit] 是不
+/// 列出的设置行 id。
+Future<void> showMusicVisualizerPanel(
   BuildContext context, {
+  required MusicVisualizerStyleBinding style,
+  LyricVisualizerAiThemeController? aiTheme,
   Set<String> omit = const <String>{},
-}) => _showQuickPanel(
+}) => _showPanel(
   context,
-  child: MusicLyricsQuickPanel(
-    key: const ValueKey<String>('music_visualizer_quick_panel'),
-    title: t.music_visualizer_settings,
-    sections: () => <SettingsSection>[
-      for (final SettingsSection s in musicLyricsTabSections(
-        kMusicLyricsVisualizerTab,
-      ))
-        s.withItems(<SettingsItem>[
-          for (final SettingsItem item in s.items)
-            if (!omit.contains(item.id)) item,
-        ]),
-    ],
-  ),
+  // 竖屏只占半屏多一点，上面露出正在变的画面。
+  sheetHeightFactor: 0.55,
+  child: MusicVisualizerPanel(style: style, aiTheme: aiTheme, omit: omit),
 );
 
-Future<void> _showQuickPanel(BuildContext context, {required Widget child}) {
-  final double height = MediaQuery.sizeOf(context).height;
-  return showMusicFloatingPanel(
-    context: context,
-    maxWidth: _kPanelMaxWidth,
-    // 横屏靠右浮动，不挡住居中 / 偏左的歌词列。
-    alignment: AlignmentDirectional.centerEnd,
-    margin: const EdgeInsets.fromLTRB(24, 72, 16, 16),
-    builder: (BuildContext _) => musicFloatingPanelFloats(context)
-        ? child
-        // 竖屏：底部半屏。
-        : ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: height * 0.55),
-            child: SingleChildScrollView(child: child),
+Future<void> _showPanel(
+  BuildContext context, {
+  required Widget child,
+  double sheetHeightFactor = 0.75,
+}) => showMusicFloatingPanel(
+  context: context,
+  maxWidth: _kPanelMaxWidth,
+  alignment: AlignmentDirectional.centerEnd,
+  margin: _kPanelMargin,
+  // 定高：换页签时面板不跳。
+  height: math.min(
+    math.max(0, MediaQuery.sizeOf(context).height - _kPanelMargin.vertical),
+    760,
+  ),
+  scrollable: false,
+  sheetHeightFactor: sheetHeightFactor,
+  builder: (BuildContext _) => child,
+);
+
+/// 动画设置面板本体。
+class MusicVisualizerPanel extends ConsumerStatefulWidget {
+  const MusicVisualizerPanel({
+    required this.style,
+    this.aiTheme,
+    this.omit = const <String>{},
+    super.key,
+  });
+
+  final MusicVisualizerStyleBinding style;
+  final LyricVisualizerAiThemeController? aiTheme;
+  final Set<String> omit;
+
+  @override
+  ConsumerState<MusicVisualizerPanel> createState() =>
+      _MusicVisualizerPanelState();
+}
+
+class _MusicVisualizerPanelState extends ConsumerState<MusicVisualizerPanel>
+    with StateResourceScope<MusicVisualizerPanel> {
+  late LyricVisualizerMode _mode = widget.style.mode();
+  late bool _random = widget.style.random();
+
+  @override
+  void initState() {
+    super.initState();
+    listenTo(widget.style.changes, _onStyleChanged);
+  }
+
+  void _onStyleChanged() {
+    if (!mounted) return;
+    final LyricVisualizerMode mode = widget.style.mode();
+    final bool random = widget.style.random();
+    if (mode == _mode && random == _random) return;
+    setState(() {
+      _mode = mode;
+      _random = random;
+    });
+  }
+
+  /// 指定了一张就是不要随机了，否则点了画面不变。
+  Future<void> _pick(LyricVisualizerMode mode) async {
+    if (widget.style.random()) await widget.style.setRandom(false);
+    await widget.style.setMode(mode);
+    _onStyleChanged();
+  }
+
+  Future<void> _setRandom(bool random) async {
+    await widget.style.setRandom(random);
+    _onStyleChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PreferencesRepository prefs = ref.watch(
+      preferencesRepositoryProvider,
+    );
+    return ListenableBuilder(
+      listenable: prefs,
+      builder: (BuildContext context, Widget? _) => _build(prefs),
+    );
+  }
+
+  Widget _build(PreferencesRepository prefs) {
+    final Map<String, Map<String, Object?>> tunings =
+        prefs.musicVisualizerTunings;
+    final String? backgroundId = prefs.musicVisualizerBackground;
+    final ({
+      LyricVisualizerEntry? style,
+      LyricVisualizerBackgroundEntry? background,
+    })
+    targets = lyricVisualizerTuningTargets(
+      mode: _mode,
+      tunings: tunings,
+      backgroundId: backgroundId,
+    );
+    final bool tunable = targets.style != null || targets.background != null;
+    return MusicTabbedPanel(
+      key: const ValueKey<String>('music_visualizer_panel'),
+      title: t.music_visualizer_settings,
+      tabs: <MusicPanelTab>[
+        MusicPanelTab(
+          id: 'style',
+          label: t.music_visualizer_tab_style,
+          builder: (BuildContext _, ValueChanged<String> goTo) =>
+              LyricVisualizerStylePage(
+                current: _mode,
+                random: _random,
+                onPick: (LyricVisualizerMode m) => unawaited(_pick(m)),
+                onRandomChanged: (bool v) => unawaited(_setRandom(v)),
+                onTune: tunable ? () => goTo('tuning') : null,
+              ),
+        ),
+        if (tunable)
+          MusicPanelTab(
+            id: 'tuning',
+            label: t.music_visualizer_tab_tuning,
+            builder: (BuildContext _, ValueChanged<String> _) =>
+                LyricVisualizerTuningPage(
+                  mode: _mode,
+                  tunings: tunings,
+                  backgroundId: backgroundId,
+                  onChanged: (String key, Map<String, Object?> values) =>
+                      unawaited(prefs.setMusicVisualizerTuning(key, values)),
+                ),
           ),
-  );
+        // 设置页「全屏动画」页签的分组，一组一页。
+        for (final (int i, SettingsSection s) in _sections().indexed)
+          MusicPanelTab(
+            id: 'section_$i',
+            label: s.title ?? t.music_visualizer_settings,
+            builder: (BuildContext _, ValueChanged<String> _) =>
+                MusicLyricsSettingsBody(
+                  // 页签已经是分组名，正文不再重复一遍标题。
+                  sections: () => <SettingsSection>[
+                    SettingsSection(items: _sections()[i].items),
+                  ],
+                  leading: i == 0 && (widget.aiTheme?.available ?? false)
+                      ? LyricVisualizerAiThemePanel(controller: widget.aiTheme!)
+                      : null,
+                ),
+          ),
+      ],
+    );
+  }
+
+  List<SettingsSection> _sections() => <SettingsSection>[
+    for (final SettingsSection s in musicLyricsTabSections(
+      kMusicLyricsVisualizerTab,
+    ))
+      s.withItems(<SettingsItem>[
+        for (final SettingsItem item in s.items)
+          if (!_kStyleTabItemIds.contains(item.id) &&
+              !widget.omit.contains(item.id))
+            item,
+      ]),
+  ];
 }
 
 /// 偏移行：本面板自己的行（偏移是这首歌的页面状态，不是设置），与投影行同一个渲染器。
@@ -144,29 +332,31 @@ SettingsItem? _offsetItem(MusicLyricsOffsetControl? offset) {
   );
 }
 
-/// 面板本体：标题 + 投影分组 +「全部歌词设置…」。行值永远取偏好仓库的当前值（设置页
-/// 同时改也会跟上）。
-class MusicLyricsQuickPanel extends ConsumerStatefulWidget {
-  const MusicLyricsQuickPanel({
-    required this.title,
+/// 一页投影行 +「全部歌词设置…」（自己滚动）。行值永远取偏好仓库的当前值（设置页同时改
+/// 也会跟上）。
+class MusicLyricsSettingsBody extends ConsumerStatefulWidget {
+  const MusicLyricsSettingsBody({
     required this.sections,
     this.offset,
+    this.leading,
     super.key,
   });
-
-  final String title;
 
   /// 投影出的分组（每次 build 现取：schema 行是缓存外的新实例，值闭包读当前偏好）。
   final List<SettingsSection> Function() sections;
   final MusicLyricsOffsetControl? offset;
 
+  /// 排在设置行之前的内容（本首的 AI 主题）。
+  final Widget? leading;
+
   @override
-  ConsumerState<MusicLyricsQuickPanel> createState() =>
-      _MusicLyricsQuickPanelState();
+  ConsumerState<MusicLyricsSettingsBody> createState() =>
+      _MusicLyricsSettingsBodyState();
 }
 
-class _MusicLyricsQuickPanelState extends ConsumerState<MusicLyricsQuickPanel>
-    with SettingsContextHost<MusicLyricsQuickPanel> {
+class _MusicLyricsSettingsBodyState
+    extends ConsumerState<MusicLyricsSettingsBody>
+    with SettingsContextHost<MusicLyricsSettingsBody> {
   @override
   Widget build(BuildContext context) {
     final SettingsContext settingsContext = createSettingsContext(ref: ref);
@@ -183,7 +373,7 @@ class _MusicLyricsQuickPanelState extends ConsumerState<MusicLyricsQuickPanel>
   Widget _build(BuildContext context, SettingsContext settingsContext) {
     final SettingsDestination page = SettingsDestination(
       id: SettingsDestinationId.music,
-      title: widget.title,
+      title: t.music_lyrics_title,
       icon: FushiIcons.lyrics,
       sections: <SettingsSection>[
         ...widget.sections(),
@@ -200,39 +390,17 @@ class _MusicLyricsQuickPanelState extends ConsumerState<MusicLyricsQuickPanel>
         ),
       ],
     );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  widget.title,
-                  style: context.fushiType.titleLarge.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              FushiIconButtonControl(
-                key: const ValueKey<String>('music_lyrics_display_close'),
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                icon: const FushiIcon(FushiIcons.close),
-                onPressed: () => unawaited(Navigator.of(context).maybePop()),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: resolveSettingsRenderer(context).buildDetailContent(
-              settingsContext: settingsContext,
-              destination: page,
-              shrinkWrap: true,
-              insetHorizontally: false,
-            ),
+          ?widget.leading,
+          resolveSettingsRenderer(context).buildDetailContent(
+            settingsContext: settingsContext,
+            destination: page,
+            shrinkWrap: true,
+            insetHorizontally: false,
           ),
         ],
       ),

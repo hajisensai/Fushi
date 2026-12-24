@@ -520,7 +520,7 @@ void main() {
             tunings: const <String, Map<String, Object?>>{},
             fontScale: 1,
             onExit: () {},
-            onPickStyle: () {},
+            onOpenSettings: () {},
             aiTheme: c,
           ),
         ),
@@ -539,7 +539,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('宿主：给了控制器才有 AI 主题按钮；主题配色套进样式', (WidgetTester tester) async {
+    testWidgets('宿主：主题配色套进样式', (WidgetTester tester) async {
       await tester.runAsync(
         () => store.save(
           't',
@@ -571,17 +571,13 @@ void main() {
             tunings: const <String, Map<String, Object?>>{},
             fontScale: 1,
             onExit: () {},
-            onPickStyle: () {},
+            onOpenSettings: () {},
             aiTheme: ai,
           ),
         ),
       );
       await tester.pumpWidget(host(null));
       await tester.pump(const Duration(milliseconds: 50));
-      expect(
-        find.byKey(const ValueKey<String>('music_visualizer_ai_theme')),
-        findsNothing,
-      );
       // 读缓存是真 IO，在假时钟里落不了地：先在真异步里把这首挂上（宿主再 attach 同一首是空操作，
       // 宿主自己 attach 的路径由控制器测试覆盖）。
       await tester.runAsync(
@@ -590,10 +586,6 @@ void main() {
       await tester.pumpWidget(host(c));
       await tester.pump(const Duration(milliseconds: 50));
       expect(c.current, _theme(0x123456));
-      expect(
-        find.byKey(const ValueKey<String>('music_visualizer_ai_theme')),
-        findsOneWidget,
-      );
       // still 不要共享背景：宿主铺的纯色底就是主题背景。
       expect(
         tester

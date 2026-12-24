@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Com serifa",
   "music_visualizer_subtitle_hide": "Ocultar legendas das letras animadas",
   "music_visualizer_subtitle_hide_hint": "Oculta as traduções e a prévia da próxima linha",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Intensidade do movimento da câmera",
   "music_visualizer_tempera_color_duo": "Duotone do tema",
   "music_visualizer_tempera_color_gradient": "Gradiente da capa",

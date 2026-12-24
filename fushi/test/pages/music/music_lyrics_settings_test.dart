@@ -614,11 +614,13 @@ void main() {
         harness.scope(
           child: MaterialApp(
             home: Scaffold(
-              body: Builder(
-                builder: (BuildContext context) => TextButton(
+              body: Consumer(
+                builder: (BuildContext context, WidgetRef ref, _) => TextButton(
                   key: const ValueKey<String>('open'),
-                  onPressed: () => showMusicLyricsDisplaySheet(
+                  onPressed: () => showMusicPlayerSettingsPanel(
                     context,
+                    ref: ref,
+                    hasLyrics: true,
                     extras: extras,
                     offset: MusicLyricsOffsetControl(
                       offsetMs: offset,
@@ -651,7 +653,7 @@ void main() {
       extras.value = MusicLyricsExtras.none;
       await tester.pump(const Duration(milliseconds: 100));
       expect(
-        find.byKey(const ValueKey<String>('music_lyrics_quick_panel')),
+        find.byKey(const ValueKey<String>('music_player_settings_panel')),
         findsOneWidget,
       );
       expect(

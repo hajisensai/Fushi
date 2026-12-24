@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "มีเชิง",
   "music_visualizer_subtitle_hide": "ซ่อนคำบรรยายรองของแอนิเมชันเนื้อเพลง",
   "music_visualizer_subtitle_hide_hint": "ซ่อนคำแปลและตัวอย่างบรรทัดถัดไป",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "ความแรงการเคลื่อนกล้อง",
   "music_visualizer_tempera_color_duo": "ทูโทนตามธีม",
   "music_visualizer_tempera_color_gradient": "ไล่สีจากปก",

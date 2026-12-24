@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Serif",
   "music_visualizer_subtitle_hide": "Nascondi i sottotitoli dei testi animati",
   "music_visualizer_subtitle_hide_hint": "Nasconde le traduzioni e l'anteprima della riga successiva",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Intensità del movimento della camera",
   "music_visualizer_tempera_color_duo": "Bicromia del tema",
   "music_visualizer_tempera_color_gradient": "Sfumatura della copertina",

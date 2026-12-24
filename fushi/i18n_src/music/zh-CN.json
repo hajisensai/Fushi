@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "衬线",
   "music_visualizer_subtitle_hide": "隐藏歌词动画副字幕",
   "music_visualizer_subtitle_hide_hint": "不显示翻译与下一句预览",
+  "music_visualizer_tab_style": "样式",
+  "music_visualizer_tab_tuning": "调整",
   "music_visualizer_tempera_camera_intensity": "镜头运动强度",
   "music_visualizer_tempera_color_duo": "主题双色",
   "music_visualizer_tempera_color_gradient": "封面渐变",

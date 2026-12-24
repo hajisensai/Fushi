@@ -137,9 +137,10 @@ import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.da
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart'
-    show kMusicOnlyVisualizerItemIds, showMusicVisualizerQuickPanel;
-import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart'
-    show MusicVisualizerTuningPreview;
+    show
+        MusicVisualizerStyleBinding,
+        kMusicOnlyVisualizerItemIds,
+        showMusicVisualizerPanel;
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kAudiobookVisualizerModePref, kAudiobookVisualizerRandomPref;
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';

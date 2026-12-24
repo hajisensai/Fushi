@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Schreef",
   "music_visualizer_subtitle_hide": "Ondertitels bij geanimeerde songtekst verbergen",
   "music_visualizer_subtitle_hide_hint": "Verbergt vertalingen en het voorbeeld van de volgende regel",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Intensiteit camerabeweging",
   "music_visualizer_tempera_color_duo": "Thema-duotoon",
   "music_visualizer_tempera_color_gradient": "Omslagverloop",

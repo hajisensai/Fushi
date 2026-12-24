@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Serif",
   "music_visualizer_subtitle_hide": "Animasyonlu şarkı sözü alt yazılarını gizle",
   "music_visualizer_subtitle_hide_hint": "Çevirileri ve sonraki satır önizlemesini gizler",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Kamera hareketi yoğunluğu",
   "music_visualizer_tempera_color_duo": "Tema çift tonu",
   "music_visualizer_tempera_color_gradient": "Kapak gradyanı",

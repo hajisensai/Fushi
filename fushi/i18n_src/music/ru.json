@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "С засечками",
   "music_visualizer_subtitle_hide": "Скрыть подстрочник анимированного текста",
   "music_visualizer_subtitle_hide_hint": "Скрывает переводы и предпросмотр следующей строки",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Интенсивность движения камеры",
   "music_visualizer_tempera_color_duo": "Дуотон темы",
   "music_visualizer_tempera_color_gradient": "Градиент обложки",

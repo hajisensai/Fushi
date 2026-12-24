@@ -6,6 +6,7 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:ui' show Size;
 
 import 'package:flutter/animation.dart' show Curves;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
@@ -62,6 +63,38 @@ const int kMonetRailMinRows = 7;
 
 /// 正方形封面比列宽多出的比例（folia 135.135% / -35.135%）。
 const double kMonetSquareBleed = 0.35135;
+
+/// 肖像框占舞台高的上限（竖版书封会比正方形高）。
+const double kMonetPortraitMaxHeightShare = 0.8;
+
+/// 「长方形」肖像框四周的留边。
+const double kMonetRectPortraitInset = 6;
+
+/// 肖像框的尺寸。[aspect] 是图的宽 / 高：方封面（专辑）照 folia 的正方形外扩；竖版（书封）与横版
+/// 按图自己的比例开框，图一点不裁。用户选了「长方形」时，竖版图同样照原比例，方图 / 横图仍按
+/// 0.74 的竖框取景。[inner] 是肖像栏宽，[stageHeight] 是舞台高。
+Size monetPortraitFrameSize({
+  required bool square,
+  required double inner,
+  required double stageHeight,
+  required double aspect,
+}) {
+  final double maxH = stageHeight * kMonetPortraitMaxHeightShare;
+  if (square) {
+    final double big = inner * (1 + kMonetSquareBleed);
+    if (aspect >= 1) return Size(big, big / aspect);
+    final double h = math.min(big / aspect, math.max(big, maxH));
+    return Size(h * aspect, h);
+  }
+  final double h = inner / 0.74;
+  if (aspect >= 1) return Size(inner, h);
+  const double pad = kMonetRectPortraitInset * 2;
+  final double imageH = math.min(
+    math.max(0, inner - pad) / aspect,
+    math.max(h, maxH) - pad,
+  );
+  return Size(imageH * aspect + pad, imageH + pad);
+}
 
 /// 超宽屏（> 2xl）整体放大，列宽与字号同倍，换行不变（folia `resolveMonetLargeScreenScale`）。
 double monetLargeScreenScale(double widthPx) {
@@ -590,6 +623,9 @@ const double kMonetCalmSeconds = 0.8;
 
 /// 封面交叉淡入时长（folia `MONET_PORTRAIT_FADE_MS`）。
 const double kMonetPortraitFadeSeconds = 0.9;
+
+/// 肖像框变形的时长：与 [kMonetPortraitFadeSeconds] 的交叉淡入同步。
+const Duration kMonetPortraitFade = Duration(milliseconds: 900);
 
 /// 肖像叠层上限（folia `MONET_PORTRAIT_MAX_LAYERS`）。
 const int kMonetPortraitMaxLayers = 4;

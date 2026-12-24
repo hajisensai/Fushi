@@ -301,6 +301,105 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    test('字号倍数不封顶：气泡、头像、名字、时间戳一起按比例变', () {
+      CappellaViewport at(double s) =>
+          CappellaViewport.of(const Size(1600, 900), s);
+      for (final double s in <double>[0.5, 1, 1.5, 2, 3]) {
+        expect(at(s).baseFontSize, closeTo(18 * s, 1e-9));
+        expect(at(s).avatarSize, closeTo(kCappellaAvatarSize * s, 1e-9));
+        expect(at(s).timestampFontSize, closeTo(11 * s, 1e-9));
+      }
+      final CappellaViewport phone = CappellaViewport.of(
+        const Size(390, 844),
+        3,
+      );
+      expect(phone.avatarSize, lessThan(phone.panelWidth * 0.17));
+      expect(
+        phone.maxTextWidth + phone.avatarSize + kCappellaGap,
+        lessThan(phone.panelWidth),
+      );
+    });
+
+    test('放大到放不下两条时只留当前句', () {
+      final List<CappellaMessage> m = messagesOf(null).take(3).toList();
+      expect(cappellaFitMessages(m, 844, (_) => 500), hasLength(1));
+      expect(cappellaFitMessages(m, 844, (_) => 320), hasLength(2));
+    });
+
+    testWidgets('点头像看大图、点字查词；点气泡空白留给宿主', (WidgetTester tester) async {
+      for (final bool motion in <bool>[true, false]) {
+        final FakeVisualizerClock clock = FakeVisualizerClock()
+          ..positionMs = 100;
+        final List<Widget> pictures = <Widget>[];
+        final List<LyricVisualizerTextHit> hits = <LyricVisualizerTextHit>[];
+        int host = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => host++,
+              child: CappellaVisualizer(
+                context:
+                    visualizerContextFor(
+                      cappellaVisualizerEntry,
+                      clock: clock,
+                      timeline: book(),
+                    ).copyWith(
+                      leadAgents: const <int>{2},
+                      motion: motion,
+                      onOpenPicture: pictures.add,
+                      onLookup: hits.add,
+                    ),
+              ),
+            ),
+          ),
+        );
+        // 走到第三句：前两句唱过（缩小），第三句是当前行（放大）。
+        clock.positionMs = book().lines[2].endMs - 1;
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        final CappellaScene scene = tester
+            .widgetList<CustomPaint>(find.byType(CustomPaint))
+            .map((CustomPaint p) => p.painter)
+            .whereType<CappellaPainter>()
+            .single
+            .scene;
+        final Map<String, Offset> chars = <String, Offset>{};
+        Offset? avatar;
+        for (double y = 0; y < 600; y += 3) {
+          for (double x = 0; x < 800; x += 3) {
+            final Offset at = Offset(x, y);
+            if (scene.avatarAt(at) != null) avatar ??= at + const Offset(1, 3);
+            final CappellaTextHit? hit = scene.textAt(at);
+            if (hit == null) continue;
+            expect(hit.rect.inflate(6).contains(at), isTrue);
+            chars['${hit.text}#${hit.charIndex}'] = hit.rect.center;
+          }
+        }
+        // 唱过的行与当前行，每个字都点得中。
+        for (final String line in <String>['せりふ0', 'せりふ2']) {
+          for (int i = 0; i < line.length; i++) {
+            expect(chars.keys, contains('$line#$i'), reason: 'motion=$motion');
+          }
+        }
+        await tester.tapAt(chars['せりふ2#1']!);
+        await tester.pump();
+        expect(hits.single.text, 'せりふ2');
+        expect(hits.single.charIndex, 1);
+        expect(book().lines[hits.single.timelineIndex].text, 'せりふ2');
+        expect(hits.single.globalRect.contains(chars['せりふ2#1']!), isTrue);
+        await tester.tapAt(avatar!);
+        await tester.pump();
+        expect(pictures, hasLength(1));
+        expect(host, 0);
+        await tester.tapAt(const Offset(795, 595));
+        await tester.pump();
+        expect(host, 1);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
     test('发送者认得出是哪位说话人；歌曲的发送者不是', () {
       final List<CappellaMessage> m = messagesOf(const <int>{2});
       expect(m.map((CappellaMessage x) => cappellaAgentOf(x.sender)), agents);
@@ -620,8 +719,9 @@ void main() {
         '28',
         '29',
       ]);
-      // 再高也至少两条。
-      expect(cappellaFitMessages(msgs, 720, (_) => 1000), hasLength(2));
+      // 超出预算也留两条；两条连屏幕都放不下时只留最新一条（不把当前句挤出去）。
+      expect(cappellaFitMessages(msgs, 720, (_) => 300), hasLength(2));
+      expect(cappellaFitMessages(msgs, 720, (_) => 1000), hasLength(1));
       // 最多 20 条。
       expect(cappellaFitMessages(msgs, 100000, (_) => 1), hasLength(20));
     });
@@ -676,8 +776,9 @@ void main() {
       );
       expect(wide.padX, 56);
       expect(wide.panelWidth, 896);
-      expect(wide.maxTextWidth, 553);
-      expect(wide.baseFontSize, 26);
+      // 200%：folia 在 26 封顶，这里如实放大；头像放大的 40 从文字宽里让出来。
+      expect(wide.maxTextWidth, 513);
+      expect(wide.baseFontSize, 36);
     });
 
     testWidgets('prefix bubble sizes grow and wrap within the max width', (

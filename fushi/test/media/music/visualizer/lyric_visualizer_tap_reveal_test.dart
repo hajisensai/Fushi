@@ -34,7 +34,7 @@ Future<void> _pumpView(WidgetTester tester, VoidCallback onExit) async {
           tunings: const <String, Map<String, Object?>>{},
           fontScale: 1,
           onExit: onExit,
-          onPickStyle: () {},
+          onOpenSettings: () {},
         ),
       ),
     ),

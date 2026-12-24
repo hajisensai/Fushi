@@ -578,6 +578,8 @@ List<CappellaMessage> cappellaFitMessages(
   for (int i = sent.length - 1; i >= 0; i--) {
     final double h = heightOf(sent[i]);
     if (acc + h > usable && out.length >= 2) break;
+    // 字号放得很大时只剩当前句也不能硬留上一句：消息自上而下排，会把当前句挤出屏幕。
+    if (out.isNotEmpty && acc + h > viewportHeight - kCappellaFitMargin) break;
     acc += h;
     out.insert(0, sent[i]);
     if (out.length >= kCappellaMaxVisibleMessages) break;

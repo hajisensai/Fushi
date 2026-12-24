@@ -23,7 +23,8 @@ bool musicFloatingPanelFloats(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= kMusicFloatingPanelMinWidth;
 
 /// 打开浮层。[builder] 给出卡片正文（自己负责内边距）；[scrollable] 为真时正文外包一层
-/// 纵向滚动（队列面板自带列表时传假，并给定 [height]）。
+/// 纵向滚动（队列面板自带列表时传假，并给定 [height]）。给了 [height] 时窄屏弹层占屏高的
+/// [sheetHeightFactor]（要露出背后画面的面板传小一点）。
 Future<void> showMusicFloatingPanel({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -32,6 +33,7 @@ Future<void> showMusicFloatingPanel({
   EdgeInsets margin = const EdgeInsets.all(24),
   double? height,
   bool scrollable = true,
+  double sheetHeightFactor = 0.75,
 }) {
   final Size screen = MediaQuery.sizeOf(context);
   if (!musicFloatingPanelFloats(context)) {
@@ -41,7 +43,9 @@ Future<void> showMusicFloatingPanel({
         final Widget body = builder(c);
         if (height != null) {
           return SizedBox(
-            height: (screen.height * 0.75).clamp(320, 720).toDouble(),
+            height: (screen.height * sheetHeightFactor)
+                .clamp(320, 720)
+                .toDouble(),
             child: body,
           );
         }

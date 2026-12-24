@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Serif",
   "music_visualizer_subtitle_hide": "Hide animated lyrics subtitles",
   "music_visualizer_subtitle_hide_hint": "Hides translations and the next-line preview",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Camera motion intensity",
   "music_visualizer_tempera_color_duo": "Theme duotone",
   "music_visualizer_tempera_color_gradient": "Cover gradient",

@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "بتذييل",
   "music_visualizer_subtitle_hide": "إخفاء الأسطر الفرعية للكلمات المتحركة",
   "music_visualizer_subtitle_hide_hint": "يخفي الترجمات ومعاينة السطر التالي",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "شدة حركة الكاميرا",
   "music_visualizer_tempera_color_duo": "ثنائية لونية من السمة",
   "music_visualizer_tempera_color_gradient": "تدرّج الغلاف",

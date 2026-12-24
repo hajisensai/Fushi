@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Avec empattement",
   "music_visualizer_subtitle_hide": "Masquer les sous-titres des paroles animées",
   "music_visualizer_subtitle_hide_hint": "Masque les traductions et l'aperçu de la ligne suivante",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Intensité du mouvement de caméra",
   "music_visualizer_tempera_color_duo": "Bichromie du thème",
   "music_visualizer_tempera_color_gradient": "Dégradé de la pochette",

@@ -1289,6 +1289,8 @@
   "music_visualizer_subtitle_font_serif": "Có chân",
   "music_visualizer_subtitle_hide": "Ẩn phụ đề lời bài hát động",
   "music_visualizer_subtitle_hide_hint": "Ẩn bản dịch và bản xem trước dòng tiếp theo",
+  "music_visualizer_tab_style": "Style",
+  "music_visualizer_tab_tuning": "Adjust",
   "music_visualizer_tempera_camera_intensity": "Cường độ chuyển động máy quay",
   "music_visualizer_tempera_color_duo": "Hai tông màu chủ đề",
   "music_visualizer_tempera_color_gradient": "Chuyển màu theo ảnh bìa",

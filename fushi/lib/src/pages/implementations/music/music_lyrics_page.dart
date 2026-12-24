@@ -278,6 +278,31 @@ int musicLyricsLookupStartAt(String lineText, int charIndex) {
   return latinWordRangeAt(lineText, at)?.start ?? at;
 }
 
+/// 纯函数：全屏动画里点中的字 → 歌词行的查词命中。动画里的文字去掉了首尾空白，下标换回
+/// [line] 原文（查词的注音、制卡句子都按原文认）。
+KaraokeLookupHit musicVisualizerLookupHit(
+  LyricVisualizerTextHit hit,
+  LyricLine line,
+) {
+  final int lead = line.text.indexOf(hit.text);
+  final String text = lead < 0 ? hit.text : line.text;
+  final int at = hit.charIndex + math.max(0, lead);
+  int syllable = 0;
+  int end = 0;
+  for (int i = 0; i < line.syllables.length; i++) {
+    syllable = i;
+    end += line.syllables[i].text.length;
+    if (at < end) break;
+  }
+  return KaraokeLookupHit(
+    lineIndex: hit.timelineIndex,
+    syllableIndex: syllable,
+    charIndexInLine: at,
+    lineText: text,
+    globalRect: hit.globalRect,
+  );
+}
+
 /// 纯函数：查词命中 → 查词起点文本（从 [musicLyricsLookupStart] 到行尾，查词引擎
 /// 自己取最长匹配）。[maxGraphemes]（手柄查词模式的选区右端上限，null = 不截）把它
 /// 截到最多这么多个字素，至少 1 个。
@@ -801,12 +826,12 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     setState(() {});
   }
 
-  // ── 全屏歌词动画（folia-major 式样式；纯观赏，点一下退出） ─────────────────
+  // ── 全屏歌词动画（folia-major 式样式；群唱可点字查词） ─────────────────
 
   /// 正在全屏歌词动画里。不落库：每次进歌词页回到原布局。
   bool _visualizerOn = false;
 
-  /// 每首的 AI 主题（读缓存 / 生成 / 撤销），全屏动画的悬停条里有入口。
+  /// 每首的 AI 主题（读缓存 / 生成 / 撤销），全屏动画的设置面板里有入口。
   late final LyricVisualizerAiThemeController _aiTheme =
       LyricVisualizerAiThemeController.forPrefs(
         appModelNoUpdate.prefsRepo,
@@ -821,34 +846,47 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     return LyricVisualizerMode.fromPref(appModel.prefsRepo.musicVisualizerMode);
   }
 
-  /// 选样式（工具栏按钮 / 全屏里的悬停条）。选中即进入全屏。
-  Future<void> _pickVisualizer() async {
+  /// 工具栏「歌词动画」：进全屏，并打开设置面板的样式页（背后就是正在动的画面）。
+  Future<void> _openVisualizer() async {
+    setState(() => _visualizerOn = true);
+    await _openVisualizerPanel();
+  }
+
+  Future<void> _openVisualizerPanel() {
     final PreferencesRepository prefs = appModel.prefsRepo;
-    final LyricVisualizerPick? pick = await showLyricVisualizerPicker(
-      context: _themedContext,
-      current: LyricVisualizerMode.fromPref(prefs.musicVisualizerMode),
-      random: prefs.musicVisualizerRandom,
-      tunings: prefs.musicVisualizerTunings,
-      backgroundId: prefs.musicVisualizerBackground,
-      tuningPreview:
-          (
-            BuildContext context,
-            LyricVisualizerMode mode,
-            Map<String, Map<String, Object?>> tunings,
-          ) => MusicVisualizerTuningPreview(
-            prefs: prefs,
-            mode: mode,
-            tunings: tunings,
-          ),
-      onTuningsChanged: (String mode, Map<String, Object?> values) async {
-        await prefs.setMusicVisualizerTuning(mode, values);
-        if (mounted) setState(() {});
-      },
+    return showMusicVisualizerPanel(
+      _themedContext,
+      aiTheme: _aiTheme,
+      style: MusicVisualizerStyleBinding(
+        // 换歌（随机时换样式）与改偏好。
+        changes: Listenable.merge(<Listenable>[_engine, prefs]),
+        mode: () => _visualizerModeFor(_engine.current),
+        random: () => prefs.musicVisualizerRandom,
+        setMode: (LyricVisualizerMode mode) =>
+            prefs.setMusicVisualizerMode(mode.prefValue),
+        setRandom: prefs.setMusicVisualizerRandom,
+      ),
     );
-    if (pick == null || !mounted) return;
-    await prefs.setMusicVisualizerMode(pick.mode.prefValue);
-    await prefs.setMusicVisualizerRandom(pick.random);
-    if (mounted) setState(() => _visualizerOn = true);
+  }
+
+  /// 动画里点中的字 → 与歌词行点字同一条查词链路。
+  void _onVisualizerLookup(LyricVisualizerTextHit hit) {
+    final LyricTimeline? timeline = _timeline;
+    if (timeline == null || hit.timelineIndex >= timeline.lines.length) return;
+    unawaited(
+      _onLookup(
+        musicVisualizerLookupHit(hit, timeline.lines[hit.timelineIndex]),
+      ),
+    );
+  }
+
+  /// 动画里的返回（Esc / 系统返回）：查词弹窗先关，再退出动画。
+  void _backOutOfVisualizer() {
+    if (dictionaryPopupShown) {
+      clearDictionaryResult();
+    } else {
+      _exitVisualizer();
+    }
   }
 
   void _exitVisualizer() {
@@ -948,10 +986,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       title: item?.title,
       artist: item?.artist,
       album: item?.album,
-      onExit: _exitVisualizer,
-      onPickStyle: () => unawaited(_pickVisualizer()),
-      onOpenSettings: () =>
-          unawaited(showMusicVisualizerQuickPanel(_themedContext)),
+      onExit: _backOutOfVisualizer,
+      onLookup: _onVisualizerLookup,
+      onOpenSettings: () => unawaited(_openVisualizerPanel()),
       onSeek: (int ms) => unawaited(_engine.seek(Duration(milliseconds: ms))),
     );
   }
@@ -2223,7 +2260,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           if (_cleanMv) {
             _exitCleanMv();
           } else {
-            _exitVisualizer();
+            _backOutOfVisualizer();
           }
         }
       },
@@ -2759,7 +2796,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             key: const ValueKey<String>('music_lyrics_visualizer'),
             icon: FushiIcons.animation,
             label: t.music_visualizer_open,
-            onPressed: () => unawaited(_pickVisualizer()),
+            onPressed: () => unawaited(_openVisualizer()),
           ),
           if (_hasKaraokeStage)
             FushiToolbarItem(
@@ -2780,26 +2817,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               selected: appModel.prefsRepo.musicDesktopLyrics,
               onPressed: () => unawaited(_toggleDesktopLyrics()),
             ),
-          // 歌词显示快捷面板：设置 › 音乐 › 歌词的投影（副行 / 字号 / 非当前行 / 背景）+
-          // 这首歌的整首偏移 +「全部歌词设置…」。
-          if (_lyrics?.timeline.lines.isNotEmpty ?? false)
-            FushiToolbarItem(
-              key: const ValueKey<String>('music_lyrics_display'),
-              icon: FushiIcons.language,
-              label: t.music_lyrics_display_title,
-              onPressed: () => unawaited(
-                showMusicLyricsDisplaySheet(
-                  _themedContext,
-                  extras: _lyricsExtras,
-                  offset: (_lyrics?.timeline.isSynced ?? false)
-                      ? MusicLyricsOffsetControl(
-                          offsetMs: _offset,
-                          nudge: _nudgeOffset,
-                        )
-                      : null,
-                ),
-              ),
-            ),
           if ((_lyrics?.timeline.lines.isNotEmpty ?? false) &&
               (_lyrics?.timeline.isSynced ?? false))
             FushiToolbarItem(
@@ -2808,14 +2825,26 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               label: t.music_lyrics_search_in_track,
               onPressed: () => unawaited(_searchInTrack()),
             ),
-          // 音乐设置：与视频 / 有声书播放界面里的设置入口同一机制，渲染设置页「音乐」
-          // 分类的同一份 schema（music_settings_panel.dart），不用退出去到全局设置。
+          // 播放设置：一个入口，面板里分「歌词」（副行 / 字号 / 非当前行 / 背景 / 整首
+          // 偏移）与「音乐」（设置页「音乐」分类的同一份 schema）两页。
           FushiToolbarItem(
             key: const ValueKey<String>('music_lyrics_settings'),
             icon: FushiIcons.settings,
             label: t.settings,
-            onPressed: () =>
-                unawaited(showMusicSettingsPanel(_themedContext, ref: ref)),
+            onPressed: () => unawaited(
+              showMusicPlayerSettingsPanel(
+                _themedContext,
+                ref: ref,
+                extras: _lyricsExtras,
+                hasLyrics: _lyrics?.timeline.lines.isNotEmpty ?? false,
+                offset: (_lyrics?.timeline.isSynced ?? false)
+                    ? MusicLyricsOffsetControl(
+                        offsetMs: _offset,
+                        nudge: _nudgeOffset,
+                      )
+                    : null,
+              ),
+            ),
           ),
           if (!menuActions)
             FushiToolbarItem(
