@@ -1,12 +1,41 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T14:17:39Z",
+ "generatedAt": "2026-12-24T15:58:34Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "bda9dbd572d1858c4f830e3a94e2a1370963be68",
-  "seq": 39674
+  "sha": "085fbd1c8542e23e109ce0b76022b0ff27d17210",
+  "seq": 39770
  },
  "builds": [
+  {
+   "seq": 39671,
+   "version": "3.4.2",
+   "sha": "f9e5b31946d73fcafc26fbd0dbd1bec796defe6b",
+   "unknown": false,
+   "publishedAt": "2026-12-24T15:58:17Z",
+   "testflight": true,
+   "baseSeq": 39644,
+   "prs": [
+    5762
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "superseded",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765395"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 39644,
    "version": "3.4.2",
@@ -118,8 +147,8 @@
    "version": "3.4.2",
    "sha": "636907b690b49b939a82811155b6dc3de9d4e3eb",
    "unknown": false,
-   "publishedAt": "2026-12-24T04:46:00Z",
-   "testflight": true,
+   "publishedAt": "2026-12-24T04:23:18Z",
+   "testflight": false,
    "baseSeq": 39239,
    "prs": [
     5622
@@ -136,13 +165,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
     }
    }
   },
@@ -179,30 +211,34 @@
   }
  ],
  "pending": {
-  "headSha": "bda9dbd572d1858c4f830e3a94e2a1370963be68",
-  "headSeq": 39674,
+  "headSha": "085fbd1c8542e23e109ce0b76022b0ff27d17210",
+  "headSeq": 39770,
   "prs": [
-   5788,
-   5762
+   5800,
+   5798,
+   5797,
+   5656,
+   5793,
+   5788
   ],
   "direct": [],
   "truncated": false,
   "platforms": {
    "android": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51598345213"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51618974264"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765291"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818695"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765291"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818695"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765291"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818695"
    }
   }
  },
@@ -261,6 +297,15 @@
    "deletions": 3909,
    "labels": []
   },
+  "5656": {
+   "number": 5656,
+   "title": "iOS 过审拆分（#5492）合到最新代码",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T15:08:16Z",
+   "additions": 22584,
+   "deletions": 18713,
+   "labels": []
+  },
   "5762": {
    "number": 5762,
    "title": "云端机器五项合并（#5698 #5637 #5688 #5665 #5708）",
@@ -277,6 +322,42 @@
    "mergedAt": "2026-12-24T13:50:03Z",
    "additions": 141,
    "deletions": 10,
+   "labels": []
+  },
+  "5793": {
+   "number": 5793,
+   "title": "云端：分析按目录拆开派、启动不再误隔离、节点自动清缓存（合 #5613 #5791）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T14:44:10Z",
+   "additions": 903,
+   "deletions": 135,
+   "labels": []
+  },
+  "5797": {
+   "number": 5797,
+   "title": "sched: 云端批次加大、原生库编完就共享、退回后跑绿不再重跑（BUG-6446/6447/6448）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T15:21:16Z",
+   "additions": 906,
+   "deletions": 62,
+   "labels": []
+  },
+  "5798": {
+   "number": 5798,
+   "title": "fix(sched): 内存拒收后缩小的批按 worker 实测空间恢复（BUG-6441）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T15:33:53Z",
+   "additions": 200,
+   "deletions": 10,
+   "labels": []
+  },
+  "5800": {
+   "number": 5800,
+   "title": "sched: 冷准备按实测估，云端机器划算才叫（BUG-6450/6451）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T15:52:49Z",
+   "additions": 671,
+   "deletions": 82,
    "labels": []
   }
  }
