@@ -5,13 +5,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-String _bodyOf(String src, String signature) {
-  final int start = src.indexOf(signature);
-  expect(start, isNonNegative, reason: '找不到 $signature');
-  final int end = src.indexOf('\n  }\n', start);
-  expect(end, greaterThan(start));
-  return src.substring(start, end);
-}
+import '../helpers/source_guard.dart';
+
+String _bodyOf(String src, String signature) => methodBody(src, signature);
 
 void main() {
   final String page = File(
@@ -92,15 +88,10 @@ void main() {
 
   group('播放器控制器', () {
     test('每次 load 轮换取消信号（换片撤掉上一片的自动抽取）', () {
-      final int loadAt = controller.indexOf('  Future<void> load({');
-      expect(loadAt, isNonNegative);
-      // 参数表很长：窗口取到 load 开头那段换片复位（`_audioOutputRecovery.reset()`）。
-      final int resetAt = controller.indexOf(
-        '_audioOutputRecovery.reset();',
-        loadAt,
-      );
-      expect(resetAt, greaterThan(loadAt));
-      final String head = controller.substring(loadAt, resetAt);
+      final int loadAt = anchorIndex(controller, '  Future<void> load({');
+      final String tail = controller.substring(loadAt);
+      expect(tail, contains('_audioOutputRecovery.reset();'));
+      final String head = tail.split('_audioOutputRecovery.reset();').first;
       expect(head, contains('_cancelEmbeddedTextExtract();'));
       expect(head, contains('_embeddedTextExtractCancel = Completer<void>();'));
     });

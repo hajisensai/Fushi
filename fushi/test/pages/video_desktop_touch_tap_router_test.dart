@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// Windows 触屏（Surface）视频页：桌面控制条的点击层按指针类型分流。
@@ -371,10 +372,10 @@ void main() {
         '../third_party/media_kit_video/lib/media_kit_video_controls/'
         'src/controls/material_desktop.dart',
       ).readAsStringSync();
-      final int start = source.indexOf('isInPlayPauseRegion: (Offset');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf('onAction:', start);
-      final String body = source.substring(start, end);
+      final int start = anchorIndex(source, 'isInPlayPauseRegion: (Offset');
+      final String tail = source.substring(start);
+      expect(tail, contains('onAction:'));
+      final String body = tail.split('onAction:').first;
       expect(
         body.contains('VideoControlsChromeRegion.hitsRegion('),
         isTrue,
@@ -397,13 +398,10 @@ void main() {
     });
 
     test('双击左/右 seek 不看指针类型；指针类型只决定落空双击（中带）的动作', () {
-      final int start = corpus.indexOf(
+      final String body = methodBody(
+        corpus,
         'void _handleVideoPointerUp(PointerUpEvent event) {',
       );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = corpus.indexOf('void _handleVideoWheelSignal(', start);
-      expect(end, greaterThan(start));
-      final String body = corpus.substring(start, end);
       final int seekIdx = body.indexOf('_handleDoubleTapSeek(');
       final int kindIdx = body.indexOf('event.kind');
       expect(seekIdx, greaterThanOrEqualTo(0));

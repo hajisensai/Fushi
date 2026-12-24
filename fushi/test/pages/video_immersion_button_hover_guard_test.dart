@@ -50,11 +50,7 @@ void main() {
   });
 
   test('锁按钮挂 keep-alive MouseRegion（opaque:false + 进按钮续命 + 出按钮置 false）', () {
-    final int start = src.indexOf('Widget _lockButtonHoverKeepAlive(');
-    expect(start, greaterThan(0), reason: '应有 _lockButtonHoverKeepAlive 构造器');
-    final int end = src.indexOf('Widget _buildVideoSideActionRail(', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = methodBody(src, 'Widget _lockButtonHoverKeepAlive(');
     expect(
       body.contains('opaque: false'),
       isTrue,
@@ -76,13 +72,10 @@ void main() {
   test('keep-alive 真正包住沉浸态侧栏（锁按钮所在的那一层）', () {
     // 沉浸布局（2026-10-25）之后锁按钮画在沉浸态侧栏里，整层由
     // _withImmersiveLockAutoHide 管显隐；keep-alive 必须挂在这一层上。
-    final int start = src.indexOf(
+    final String body = methodBody(
+      src,
       'Widget _withImmersiveLockAutoHide({required Widget child})',
     );
-    expect(start, greaterThan(0));
-    final int end = src.indexOf('Widget _buildVideoSideActionRail(', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
     expect(
       body.contains('_lockButtonHoverKeepAlive(child: child)'),
       isTrue,

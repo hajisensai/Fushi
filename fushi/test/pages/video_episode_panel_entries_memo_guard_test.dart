@@ -19,12 +19,7 @@ void main() {
     // 注释掩成空白：负向断言（原地改 / _currentEpisode）只看代码，不被注释里的
     // 同名 token 假阳性命中。
     src = maskComments(readVideoFushiSource());
-    final int start = src.indexOf(
-      'List<VideoEpisodeEntry> _episodePanelEntries() {',
-    );
-    expect(start, greaterThan(-1), reason: '应保留 _episodePanelEntries');
-    final int end = src.indexOf('\n  }', start);
-    body = src.substring(start, end);
+    body = methodBody(src, 'List<VideoEpisodeEntry> _episodePanelEntries() {');
   });
 
   test('命中 memo 时直接返回，三个输入按身份比较', () {
@@ -130,11 +125,10 @@ void main() {
       isFalse,
       reason: '把当前集揉进 entries 会让每次换集都失效 memo，且面板已单独接收',
     );
-    final int panelAt = src.indexOf(
+    final String panel = methodBody(
+      src,
       'Widget _episodeOverlayPanel(bool visible) {',
     );
-    expect(panelAt, greaterThan(-1));
-    final String panel = src.substring(panelAt, src.indexOf('\n  }', panelAt));
     expect(panel.contains('episodes: _episodePanelEntries(),'), isTrue);
     expect(panel.contains('currentIndex: _currentEpisode,'), isTrue);
   });

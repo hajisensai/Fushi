@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import '../helpers/source_guard.dart';
 import '../helpers/video_quick_settings_harness.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -309,11 +310,7 @@ void main() {
   test('BUG-1057 source guard: manual bind gates on fetch status before '
       'persisting the episode', () {
     final String page = readVideoFushiSource();
-    final int start = page.indexOf('Future<void> _bindDanmakuEpisode');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = page.indexOf('\n  /// 手动匹配侧栏内容', start);
-    expect(end, greaterThan(start));
-    final String body = page.substring(start, end);
+    final String body = methodBody(page, 'Future<void> _bindDanmakuEpisode');
 
     // 失败必须先于「落 episodeId」返回：此前非 2xx 被吞成空列表，直接走成功分支
     // （面板关闭 + episodeId 落库 + 弹幕为空 + 零提示）。
@@ -343,11 +340,12 @@ void main() {
     'empty hit',
     () {
       final String page = readVideoFushiSource();
-      final int start = page.indexOf('Future<void> _loadDanmakuForVideo');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = page.indexOf('void _clearDanmakuForCurrentVideo', start);
-      expect(end, greaterThan(start));
-      final String body = page.substring(start, end);
+      final String loadBody = methodBody(
+        page,
+        'Future<void> _loadDanmakuForVideo',
+      );
+      expect(loadBody, contains('_loadOnlineDanmaku('));
+      final String body = methodBody(page, 'Future<void> _loadOnlineDanmaku(');
 
       expect(
         body,
