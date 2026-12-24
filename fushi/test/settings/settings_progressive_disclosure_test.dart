@@ -507,11 +507,14 @@ void main() {
         expect(index, contains(parentId), reason: entry.key);
       }
 
-      final SettingsIndexEntry igdbId = index['game.galgame_igdb_client_id']!;
-      expect(igdbId.visible, isFalse);
+      // 提醒默认关：时长行隐藏，父开关本身在哪个平台都看得见。
+      final SettingsIndexEntry child =
+          index['general.listening_reminder_minutes']!;
+      expect(child.visible, isFalse);
+      expect(index['general.listening_reminder']!.visible, isTrue);
       expect(
-        settingsHiddenRejection(igdbId, index).message,
-        contains('game.galgame_igdb_enabled'),
+        settingsHiddenRejection(child, index).message,
+        contains('（general.listening_reminder）'),
       );
     });
 
