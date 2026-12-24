@@ -269,6 +269,71 @@ void main() {
     }
   });
 
+  test('accepts stored (uncompressed) single-entry keydb.cfg ZIP', () async {
+    final Archive archive = Archive()
+      ..addFile(
+        ArchiveFile.noCompress(
+          'keydb.cfg',
+          database().length,
+          utf8.encode(database()),
+        ),
+      );
+    aacsHttpClientFactory = () async => MockClient(
+      (request) async =>
+          http.Response.bytes(ZipEncoder().encode(archive)!, 200),
+    );
+    final result = await loadAacsConfiguration(root.path);
+    expect(result.volumeUniqueKey.length, 16);
+  });
+
+  test(
+    'rejects symlink, encrypted flag, and local/central filename mismatch',
+    () async {
+      // 1. Symlink externalFileAttributes (0xa1ff << 16)
+      final Uint8List symlinkZip = Uint8List.fromList(zip(database()));
+      final ByteData symData = ByteData.sublistView(symlinkZip);
+      for (int offset = 0; offset + 46 <= symlinkZip.length; offset++) {
+        if (symData.getUint32(offset, Endian.little) == 0x02014b50) {
+          symData.setUint32(offset + 38, 0xa1ff0000, Endian.little);
+          break;
+        }
+      }
+      aacsHttpClientFactory = () async =>
+          MockClient((request) async => http.Response.bytes(symlinkZip, 200));
+      await expectLater(
+        loadAacsConfiguration(root.path),
+        failure(AacsConfigurationError.invalidConfiguration),
+      );
+
+      // 2. Encrypted general purpose bit flag (bit 0)
+      final Uint8List encryptedZip = Uint8List.fromList(zip(database()));
+      final ByteData encData = ByteData.sublistView(encryptedZip);
+      encData.setUint16(
+        6,
+        encData.getUint16(6, Endian.little) | 1,
+        Endian.little,
+      );
+      aacsHttpClientFactory = () async =>
+          MockClient((request) async => http.Response.bytes(encryptedZip, 200));
+      await expectLater(
+        loadAacsConfiguration(root.path),
+        failure(AacsConfigurationError.invalidConfiguration),
+      );
+
+      // 3. Local header filename differs from central directory filename
+      final Uint8List mismatchedZip = Uint8List.fromList(zip(database()));
+      // Local file header filename starts at byte 30 ("keydb.cfg", 9 bytes).
+      mismatchedZip.setRange(30, 39, utf8.encode('other.cfg'));
+      aacsHttpClientFactory = () async => MockClient(
+        (request) async => http.Response.bytes(mismatchedZip, 200),
+      );
+      await expectLater(
+        loadAacsConfiguration(root.path),
+        failure(AacsConfigurationError.invalidConfiguration),
+      );
+    },
+  );
+
   group('local fallback chain (a candidate that cannot be used is skipped)', () {
     const List<int> expectedVuk = <int>[
       0,
