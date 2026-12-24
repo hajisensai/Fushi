@@ -48,7 +48,8 @@ class GameCoverCandidate {
 
 /// 允许作为封面来源的图片扩展名（小写，含点）＝图片扩展名基集显式增删：
 /// − `.gif`（动图不作封面，落盘归一化也不认它，维持既有行为）；
-/// ＋ `.ico`（galgame 目录常见现成图标文件，可作候选并原样落盘）。
+/// ＋ `.ico`（galgame 目录常见现成图标文件，可作候选；真是 ICO 字节的过不了落盘校验
+///   `isDecodableImageBytes`，会跳到下一个候选，扩展名是 `.ico` 而内容是 PNG 等的能用）。
 final Set<String> kGameCoverImageExtensions = Set<String>.unmodifiable(
   <String>{...kImageExtensionsBase, '.ico'}..remove('.gif'),
 );

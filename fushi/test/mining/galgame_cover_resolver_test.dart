@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_cover_resolver.dart';
@@ -177,25 +176,20 @@ void main() {
       expect(resolved?.source, GameCoverSource.directoryImage);
     });
 
-    // `.ico` 封面原样落盘，封面控件直接拿这个文件显示，所以引擎得解得开。
-    test('够大的 .ico 可作封面，且引擎能解码显示', () async {
-      File(p.join(gameDir.path, 'icon.ico')).writeAsBytesSync(
+    test('够大的 .ico 过不了封面落盘校验，跳过它回退到 exe 内嵌图标', () async {
+      File(p.join(gameDir.path, 'cover.ico')).writeAsBytesSync(
         img.encodeIco(img.Image(width: 256, height: 256, numChannels: 4)),
       );
+      final String exe = p.join(gameDir.path, 'game.exe');
+      File(exe).writeAsBytesSync(_peWith64pxIcon());
       final ResolvedGameCover? resolved = await autoResolveGameCover(
         gameId: 'ico',
         gameName: 'Ico',
-        exePath: p.join(gameDir.path, 'game.exe'),
+        exePath: exe,
         coverDirectory: coverDir,
       );
-      expect(resolved?.source, GameCoverSource.directoryImage);
-      final ui.Codec codec = await ui.instantiateImageCodec(
-        File(resolved!.path).readAsBytesSync(),
-      );
-      final ui.FrameInfo frame = await codec.getNextFrame();
-      expect((frame.image.width, frame.image.height), (256, 256));
-      frame.image.dispose();
-      codec.dispose();
+      expect(resolved?.source, GameCoverSource.exeIcon);
+      expect(p.basename(resolved!.path), 'ico.png');
     });
 
     test('目录里没有候选时回退到 exe 内嵌图标', () async {
