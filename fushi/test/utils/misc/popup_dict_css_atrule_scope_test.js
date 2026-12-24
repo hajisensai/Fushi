@@ -1,7 +1,5 @@
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { loadDictMedia } = require('../../pages/_popup_dom_host.js');
 
 // TODO-812: 明鏡国語辞典 第三版 ships a styles.css that contains an `@media`
 // at-rule. The legacy `constructDictCss` (a hand-written CSS scoper) treated the
@@ -12,15 +10,8 @@ const vm = require('vm');
 // asserts at-rules are scoped correctly while ordinary selectors keep their
 // prefix. Mirrors the Hoshi-Reader-Android rendering baseline.
 
-const dictMediaPath = path.resolve(__dirname, '../../../assets/popup/dict-media.js');
-
 function load() {
-  const context = { console };
-  context.globalThis = context;
-  vm.runInNewContext(fs.readFileSync(dictMediaPath, 'utf8'), context, {
-    filename: dictMediaPath,
-  });
-  return context;
+  return loadDictMedia();
 }
 
 const DICT = '明鏡国語辞典 第三版';

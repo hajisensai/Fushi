@@ -8,6 +8,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 AudioCue _cue(String raw) {
   final SubtitleMarkup m = parseSubtitleMarkup(
     raw,
@@ -63,10 +65,10 @@ void main() {
     c.setCues(<AudioCue>[sign]);
     c.debugUpdateCueForPosition(1000);
     await pumpOverlay();
-    final Offset spot = tester.getCenter(find.text('H').first);
+    final Offset spot = shapedGraphemeCenter(tester, 'H');
     c.debugUpdateCueForPosition(9000);
     await tester.pump();
-    expect(find.text('H'), findsNothing);
+    expect(shapedGraphemePassCount(tester, 'H'), 0);
 
     // 指针静止停在落点；招牌再次出现（MouseTracker 会对新挂的 MouseRegion 派 onEnter）。
     final TestGesture gesture = await tester.createGesture(
@@ -79,7 +81,7 @@ void main() {
     c.debugUpdateCueForPosition(1000);
     await tester.pump();
     await tester.pump();
-    expect(find.text('H'), findsWidgets);
+    expect(shapedGraphemePassCount(tester, 'H'), greaterThan(0));
     expect(events, isEmpty, reason: '鼠标没动，招牌自己出现在指针下不得算作用户 hover（BUG-2537）');
 
     // 指针真的动了 1px → 回报 true（且只回报一次）。

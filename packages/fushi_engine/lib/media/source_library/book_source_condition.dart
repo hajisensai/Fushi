@@ -63,7 +63,7 @@ Future<Map<String, BookSourceCondition>> loadBookSourceConditions(
   FushiDatabase db, {
   bool Function(String path)? exists,
 }) async =>
-    (await _probeConditions(db, exists: exists, onProbe: null)).conditions;
+    (await _probeConditions(db, exists: exists, onProbe: null))!.conditions;
 
 /// [loadBookSourceConditions] 的活表：订阅时全量算一次并发出，之后书行
 /// （`epub_books`）或来源成员表（`source_entries`）有写入就重算再发。
@@ -78,6 +78,8 @@ Future<Map<String, BookSourceCondition>> loadBookSourceConditions(
 /// - 静默不到 [quietGap] 的连续写入里只重探**事实变了**的书，外加当前标着不可用的书
 ///   （同键恢复正文时书行的事实可以一字不变）；静默之后的第一次写入照旧全量重探，
 ///   盘上被外部动过的书在那时、以及重新订阅（用户刷新书架）时认出来。
+///
+/// 取消订阅会让做到一半的重算停在当前这本书上，不再探下一本。
 Stream<Map<String, BookSourceCondition>> watchBookSourceConditions(
   FushiDatabase db, {
   bool Function(String path)? exists,
@@ -104,12 +106,14 @@ Stream<Map<String, BookSourceCondition>> watchBookSourceConditions(
     final _ConditionPass? baseline = probeAll ? null : previous;
     probeAll = false;
     try {
-      final _ConditionPass next = await _probeConditions(
+      final _ConditionPass? next = await _probeConditions(
         db,
         exists: exists,
         previous: baseline,
         onProbe: onProbe,
+        cancelled: () => out.isClosed,
       );
+      if (next == null) return;
       final _ConditionPass? shown = previous;
       previous = next;
       // 结论没变就不再发：订阅方一收到新表就整页重建。
@@ -187,12 +191,13 @@ typedef _ConditionPass = ({
 });
 
 /// 算一遍状况表。[previous] 非空时，事实与上一遍相同、且上一遍没标不可用的书沿用上一遍
-/// 的结论，不再探盘。
-Future<_ConditionPass> _probeConditions(
+/// 的结论，不再探盘。[cancelled] 变成 true 之后不再探下一本，返回 null。
+Future<_ConditionPass?> _probeConditions(
   FushiDatabase db, {
   required bool Function(String path)? exists,
   required void Function(String bookKey)? onProbe,
   _ConditionPass? previous,
+  bool Function()? cancelled,
 }) async {
   final bool Function(String path) present =
       exists ??
@@ -288,6 +293,7 @@ Future<_ConditionPass> _probeConditions(
       <String, BookSourceCondition>{};
   final Map<String, String> facts = <String, String>{};
   for (final BookSourceRow row in rows) {
+    if (cancelled != null && cancelled()) return null;
     final String fact = facts[row.bookKey] = factsOf(row);
     if (previous != null && previous.factsByBookKey[row.bookKey] == fact) {
       final BookSourceCondition? known = previous.conditions[row.bookKey];

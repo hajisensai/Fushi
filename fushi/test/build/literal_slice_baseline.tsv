@@ -146,7 +146,6 @@ test/lookup/global_lookup_entries_fetch_test.dart	1
 test/lookup/global_lookup_flaky_popup_guard_test.dart	2
 test/lookup/global_lookup_geometry_epoch_test.dart	1
 test/lookup/global_lookup_hotkey_guard_test.dart	2
-test/lookup/global_lookup_inapp_isolation_guard_test.dart	20
 test/lookup/global_lookup_live_resize_guard_test.dart	1
 test/lookup/global_lookup_no_audio_hint_guard_test.dart	3
 test/lookup/global_lookup_offscreen_repark_guard_test.dart	1
@@ -155,7 +154,6 @@ test/lookup/global_lookup_overlay_hidden_guard_test.dart	2
 test/lookup/global_lookup_overwrite_bridge_guard_test.dart	1
 test/lookup/global_lookup_popup_style_guard_test.dart	2
 test/lookup/global_lookup_shadow_guard_test.dart	6
-test/lookup/global_lookup_shell_region_guard_test.dart	9
 test/lookup/global_lookup_status_bar_guard_test.dart	1
 test/lookup/global_lookup_transient_no_owner_guard_test.dart	1
 test/lookup/global_lookup_wheel_passthrough_guard_test.dart	7
@@ -172,7 +170,6 @@ test/lookup/overlay_touch_side_swipe_close_test.dart	1
 test/lookup/pre_mine_sentence_edit_test.dart	1
 test/media/audiobook/audio_image_mask_reveal_test.dart	4
 test/media/audiobook/audio_reference_import_guard_test.dart	1
-test/media/audiobook/audiobook_background_resync_test.dart	8
 test/media/audiobook/audiobook_clip_dynamic_divergence_guard_test.dart	2
 test/media/audiobook/audiobook_clip_export_logging_guard_test.dart	2
 test/media/audiobook/audiobook_clip_export_too_long_bug1320_test.dart	1
@@ -283,7 +280,6 @@ test/media/video/video_import_cover_gate_guard_test.dart	1
 test/media/video/video_import_entry_gated_test.dart	1
 test/media/video/video_jump_history_test.dart	2
 test/media/video/video_lifecycle_static_test.dart	2
-test/media/video/video_lua_script_wiring_guard_test.dart	8
 test/media/video/video_mpv_config_test.dart	3
 test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart	5
 test/media/video/video_playable_end_test.dart	1
@@ -515,7 +511,6 @@ test/pages/video_bottom_bar_tooltips_guard_test.dart	2
 test/pages/video_center_controls_guard_test.dart	2
 test/pages/video_chapter_first_load_guard_test.dart	1
 test/pages/video_controls_cleanup_guard_test.dart	4
-test/pages/video_controls_customization_guard_test.dart	6
 test/pages/video_controls_size_parity_static_test.dart	5
 test/pages/video_danmaku_wiring_guard_test.dart	2
 test/pages/video_desktop_touch_swipe_test.dart	1
@@ -591,15 +586,12 @@ test/pages/video_subtitle_imported_list_guard_test.dart	4
 test/pages/video_subtitle_jump_list_guard_test.dart	2
 test/pages/video_subtitle_list_hover_popover_guard_test.dart	3
 test/pages/video_subtitle_list_panel_guards_test.dart	3
-test/pages/video_subtitle_list_push_aside_guard_test.dart	6
 test/pages/video_subtitle_loading_overlay_guard_test.dart	2
 test/pages/video_subtitle_menu_refresh_guard_test.dart	2
 test/pages/video_subtitle_pick_origin_guard_test.dart	1
-test/pages/video_subtitle_push_up_guard_test.dart	6
 test/pages/video_subtitle_reference_sync_delay_guard_test.dart	1
 test/pages/video_subtitle_resize_handle_cursor_guard_test.dart	2
 test/pages/video_theme_color_static_test.dart	1
-test/pages/video_topbar_guards_test.dart	7
 test/pages/video_volume_and_settings_dedupe_guard_test.dart	4
 test/pages/video_volume_osd_guard_test.dart	2
 test/pages/video_wheel_volume_guard_test.dart	1
@@ -858,4 +850,3 @@ test/widgets/wgc_pump_interval_guard_test.dart	1
 test/widgets/wgc_pump_tick_agile_guard_test.dart	1
 test/widgets/window_backdrop_decoupling_test.dart	1
 test/windows/location_capability_guard_test.dart	1
-test/windows/runner_cold_start_black_window_guard_test.dart	9

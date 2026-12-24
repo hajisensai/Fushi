@@ -36,6 +36,7 @@ import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/inert_profile_repository.dart';
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
@@ -441,9 +442,9 @@ void main() {
     );
   });
 
-  // BUG-6191：台词行逐词 Wrap、词内逐字 Row 的方向取自内容。阿拉伯语 / 希伯来语
-  // 界面下英文台词不倒排；希伯来文台词在任何界面下都从右往左，行里嵌的英文词
-  // 词内仍从左往右。
+  // BUG-6191 / BUG-6391：台词行按行整段塑形，方向取自该行内容（不继承界面方向）。
+  // 阿拉伯语 / 希伯来语界面下英文台词不倒排；希伯来文 / 波斯文台词在任何界面下都从右往左，
+  // 行里嵌的英文词词内仍从左往右。
   for (final TextDirection ui in TextDirection.values) {
     testWidgets('Hook line glyph order follows the content, not the '
         '${ui.name} UI', (WidgetTester tester) async {
@@ -456,16 +457,33 @@ void main() {
       );
       await tester.pump();
 
-      double x(String ch) => tester.getCenter(find.text(ch)).dx;
-      expect(x('A'), lessThan(x('B')));
-      expect(x('B'), lessThan(x('C')));
-      expect(x('C'), lessThan(x('D')));
+      double xIn(String row, String ch) =>
+          shapedGraphemeCenter(tester, ch, within: find.text(row)).dx;
+      expect(xIn('AB CD', 'A'), lessThan(xIn('AB CD', 'B')));
+      expect(xIn('AB CD', 'B'), lessThan(xIn('AB CD', 'C')));
+      expect(xIn('AB CD', 'C'), lessThan(xIn('AB CD', 'D')));
 
-      expect(x('א'), greaterThan(x('ב')));
-      expect(x('ב'), greaterThan(x('W')));
-      expect(x('X'), lessThan(x('Y')));
-      expect(x('Y'), lessThan(x('Z')));
-      expect(x('Z'), lessThan(x('W')));
+      expect(xIn('אב XY ZW', 'א'), greaterThan(xIn('אב XY ZW', 'ב')));
+      expect(xIn('אב XY ZW', 'ב'), greaterThan(xIn('אב XY ZW', 'W')));
+      expect(xIn('אב XY ZW', 'X'), lessThan(xIn('אב XY ZW', 'Y')));
+      expect(xIn('אב XY ZW', 'Y'), lessThan(xIn('אב XY ZW', 'Z')));
+      expect(xIn('אב XY ZW', 'Z'), lessThan(xIn('אב XY ZW', 'W')));
+    });
+  }
+
+  // 行尾空白 / 短排右侧在文字框里、但没有字：单击要落到台词卡片上选中该句。
+  for (final String text in <String>['${'永' * 90}末', '短い<br>${'永' * 90}末']) {
+    testWidgets('点台词文字框里的空白选中该句（${text.length} 字）', (
+      WidgetTester tester,
+    ) async {
+      final String id = TexthookerService.instance.appendLine(text)!.id;
+      await tester.pumpWidget(_wrapPage(const TexthookerPage()));
+      await tester.pumpAndSettle();
+      final Finder card = find.byKey(ValueKey<String>('game-line-$id'));
+      expect(tester.widget<FushiCard>(card).selected, isFalse);
+      await tester.tapAt(shapedRowTrailingBlank(tester, within: card));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FushiCard>(card).selected, isTrue);
     });
   }
 
@@ -1371,6 +1389,15 @@ void main() {
       TexthookerService.instance.appendLine('明日は雨');
       await pumpFrames(tester);
       expect(lookedUp(shared), contains('明日は雨'));
+    });
+
+    testWidgets('手点台词里的字从该字起查词', (WidgetTester tester) async {
+      final SharedLookupPopupHost shared = await pumpWithSharedHost(tester);
+      TexthookerService.instance.appendLine('今日は晴れ');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tapAt(shapedGraphemeCenter(tester, '晴'));
+      await pumpFrames(tester);
+      expect(lookedUp(shared), contains('晴れ'));
     });
 
     testWidgets('关掉跟随实时（在回看历史）时不自动查词', (WidgetTester tester) async {

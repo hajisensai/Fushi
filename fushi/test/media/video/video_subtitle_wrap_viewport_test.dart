@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// 字幕换行宽度必须锚在**视频内容矩形**，不能锚在容器。
 ///
 /// 用户实测：1440p 显示器放 1080p 视频，窗口保持 1080p 大小时字幕排版正常，**一最大化
@@ -57,47 +59,10 @@ Future<void> _pumpPillarbox(
   await tester.pump();
 }
 
-/// 按渲染几何重建可视行（同 video_subtitle_word_wrap_test 的做法）：收集所有单字符
-/// Text 的全局 topLeft，按 dy 分行、行内按 dx 排序拼接。
-List<String> _visualLines(WidgetTester tester) {
-  final Iterable<Element> elements = find
-      .descendant(
-        of: find.byType(VideoSubtitleOverlay),
-        matching: find.byType(Text),
-      )
-      .evaluate();
-  final List<({double dy, double dx, String ch})> glyphs =
-      <({double dy, double dx, String ch})>[];
-  for (final Element e in elements) {
-    final Text t = e.widget as Text;
-    final String? s = t.data;
-    if (s == null || s.isEmpty) continue;
-    final RenderObject? ro = e.renderObject;
-    if (ro is! RenderBox || !ro.hasSize) continue;
-    final Offset p = ro.localToGlobal(Offset.zero);
-    glyphs.add((dy: p.dy, dx: p.dx, ch: s));
-  }
-  glyphs.sort((
-    ({double dy, double dx, String ch}) a,
-    ({double dy, double dx, String ch}) b,
-  ) {
-    final int byY = a.dy.compareTo(b.dy);
-    return byY != 0 ? byY : a.dx.compareTo(b.dx);
-  });
-  final List<String> lines = <String>[];
-  double? lineY;
-  StringBuffer buf = StringBuffer();
-  for (final ({double dy, double dx, String ch}) g in glyphs) {
-    if (lineY == null || (g.dy - lineY).abs() > 1.0) {
-      if (buf.isNotEmpty) lines.add(buf.toString());
-      buf = StringBuffer();
-      lineY = g.dy;
-    }
-    buf.write(g.ch);
-  }
-  if (buf.isNotEmpty) lines.add(buf.toString());
-  return lines;
-}
+/// 按渲染几何重建可视行（同 video_subtitle_word_wrap_test 的做法）：从真实
+/// `RenderParagraph` 按字素簇矩形分行、行内按 dx 排序拼接。
+List<String> _visualLines(WidgetTester tester) =>
+    shapedVisualLines(tester, within: find.byType(VideoSubtitleOverlay));
 
 void main() {
   group('换行宽度锚在视频内容矩形，不随窗口宽高比变', () {

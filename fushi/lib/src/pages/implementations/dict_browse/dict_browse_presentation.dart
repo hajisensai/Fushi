@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/reader/vertical_glyph_features.dart';
 
 // 词典翻阅与查词结果 WebView 之间交换的纯数据（spec `docs/specs/2026-12-10-mdx-browse-mode.md`
-// §6.1 / §7.2）。单独成文件、只依赖 foundation：翻阅（dict_browse/）与查词弹窗那一簇
+// §6.1 / §7.2）。单独成文件、只依赖 foundation 与同样只依赖它的 VerticalGlyphFeatures：翻阅（dict_browse/）与查词弹窗那一簇
 // （dictionary_popup_webview / layer / page_mixin）都用它，翻阅不必为了这两个类型
 // import 查词弹窗那一簇（那会把 dict_browse 卷进 import 大环，见 import_cycle_guard_test）。
 
@@ -34,6 +35,7 @@ class DictionaryArticlePresentation {
     'vertical': vertical,
     'scale': scale,
     'emptyLabel': emptyLabel,
+    if (vertical) 'verticalFeatures': VerticalGlyphFeatures.value(),
   };
 
   @override

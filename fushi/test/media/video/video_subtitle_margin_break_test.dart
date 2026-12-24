@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// BUG-738 追加（「样式最好完整呈现」）：ASS `MarginL`/`MarginR` 水平边距 + `\N` 硬换行。
 ///
 /// 此前 Style 行只捕获 MarginV、Dialogue 行级 Margin 覆盖列整体被忽略、渲染端只有竖直
@@ -52,12 +54,8 @@ Future<void> _mount(WidgetTester tester, VideoPlayerController c) async {
   await tester.pump();
 }
 
-Rect _fillRect(WidgetTester tester, String ch) {
-  final Finder fill = find.byWidgetPredicate(
-    (Widget w) => w is Text && w.data == ch && w.style?.foreground == null,
-  );
-  return tester.getRect(fill.first);
-}
+Rect _fillRect(WidgetTester tester, String ch) =>
+    shapedGraphemeRect(tester, ch);
 
 void main() {
   test('解析：Style 行 MarginL/R 捕获 + Dialogue 行级覆盖 clone（不改共享样式）', () {

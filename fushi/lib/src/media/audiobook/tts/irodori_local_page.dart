@@ -16,35 +16,23 @@ import 'package:fushi_engine/tts/local/irodori_local_package.dart';
 import 'package:fushi_engine/tts/local/local_service_process.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart';
-import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
-import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart'
-    show formatGptSovitsBytes;
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_pack_page.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_local_log_dialog.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_local_page_shared.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart'
     show localInstallRemoveFailureText;
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -353,15 +341,11 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
 
   /// 新建一份指向本机服务的 Irodori 声音，返回给调用方去编辑（选声音、试听）。
   Future<void> _createVoice() async {
-    final TtsPresetStore store = widget.services.store;
-    final TtsProviderDescriptor descriptor =
-        widget.services.registry[IrodoriServerTtsDescriptor.providerId]!;
-    final TtsVoicePreset preset = TtsVoicePreset(
-      id: newTtsPresetId(),
-      providerId: descriptor.id,
+    final String id = await createAndSaveTtsLocalVoicePreset(
+      services: widget.services,
+      providerId: IrodoriServerTtsDescriptor.providerId,
       name: t.audiobook_tts_irodori_local_voice_name,
-      params: <String, String>{
-        ...ttsDefaultParams(descriptor),
+      extraParams: <String, String>{
         IrodoriServerTtsDescriptor.endpointKey: _engine.endpoint,
         // 新声音记下本机服务的代际（换本机模型后以引擎为准，见
         // AutoStartIrodoriServerTtsDescriptor）。
@@ -371,11 +355,7 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
           IrodoriServerTtsDescriptor.voiceKey: _lastUploaded!,
       },
     );
-    await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
-    if (store.activePresetId == null) {
-      await store.setFallbackPresetId(preset.id);
-    }
-    if (mounted) Navigator.of(context).pop(preset.id);
+    if (mounted) Navigator.of(context).pop(id);
   }
 
   String? _installFailureText(IrodoriInstallFailure? f) => switch (f) {
@@ -389,35 +369,7 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
       t.audiobook_tts_irodori_local_failure_environment,
   };
 
-  String _serverStatus() {
-    final LocalServiceProcess server = _engine.server;
-    return switch (server.phase) {
-      LocalServicePhase.stopped => t.audiobook_tts_local_server_stopped,
-      LocalServicePhase.starting => t.audiobook_tts_local_server_starting,
-      LocalServicePhase.running when server.isExternal =>
-        t.audiobook_tts_local_server_external(endpoint: _engine.endpoint),
-      LocalServicePhase.running => t.audiobook_tts_local_server_running(
-        endpoint: _engine.endpoint,
-      ),
-      LocalServicePhase.failed => switch (server.failure) {
-        LocalServiceFailure.notInstalled =>
-          t.audiobook_tts_local_server_failed_missing,
-        LocalServiceFailure.spawnFailed =>
-          t.audiobook_tts_local_server_failed_spawn,
-        LocalServiceFailure.timeout =>
-          t.audiobook_tts_local_server_failed_timeout,
-        LocalServiceFailure.exited ||
-        null => t.audiobook_tts_local_server_failed_exited,
-      },
-    };
-  }
-
-  Widget _secondary(String text) => Text(
-    text,
-    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: fushiNeutralSecondaryForeground(context),
-    ),
-  );
+  Widget _secondary(String text) => buildTtsLocalSecondaryText(context, text);
 
   /// 模型 / 端口两行（装前装后都能改）。
   List<Widget> _optionRows({required bool busy}) => <Widget>[
@@ -576,8 +528,8 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
       IrodoriInstallStep.downloadingSource ||
       IrodoriInstallStep.downloadingModel => (
         '${t.audiobook_tts_local_step_downloading(name: installer.currentItem ?? '')}\n'
-            '${formatGptSovitsBytes(installer.receivedBytes)}'
-            '${total == null ? '' : ' / ${formatGptSovitsBytes(total)}'}',
+            '${formatTtsLocalBytes(installer.receivedBytes)}'
+            '${total == null ? '' : ' / ${formatTtsLocalBytes(total)}'}',
         total == null || total == 0 ? null : installer.receivedBytes / total,
       ),
       IrodoriInstallStep.installingPython => (
@@ -586,33 +538,18 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
       ),
       _ => ('${t.audiobook_tts_irodori_local_step_packages}$lastLog', null),
     };
-    return Padding(
+    return buildTtsLocalProgressBlock(
+      context: context,
       key: const ValueKey<String>('irodori-local-progress'),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            label,
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 10),
-          FushiLinearProgressIndicator(value: value),
-        ],
-      ),
+      label: label,
+      value: value,
     );
   }
 
-  Widget _removeButton() => Center(
-    child: FushiTextButton.icon(
-      key: const ValueKey<String>('irodori-local-remove'),
-      destructive: true,
-      onPressed: () => unawaited(_remove()),
-      icon: const FushiIcon(FushiIcons.delete),
-      label: Text(t.audiobook_tts_irodori_local_delete),
-    ),
+  Widget _removeButton() => buildTtsLocalRemoveButton(
+    key: const ValueKey<String>('irodori-local-remove'),
+    label: t.audiobook_tts_irodori_local_delete,
+    onPressed: () => unawaited(_remove()),
   );
 
   Widget _voicesSection() {
@@ -671,39 +608,17 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
 
   List<Widget> _installedSections(IrodoriInstallLayout layout) {
     final LocalServiceProcess server = _engine.server;
-    final bool running = server.isRunning;
     final bool starting = server.phase == LocalServicePhase.starting;
     return <Widget>[
       AdaptiveSettingsSection(
         children: <Widget>[
-          AdaptiveSettingsRow(
-            key: const ValueKey<String>('irodori-local-server'),
-            icon: FushiIcons.server,
-            showIcon: true,
-            title: t.audiobook_tts_local_server,
-            subtitle: _serverStatus(),
-            subtitleMaxLines: 3,
-            trailing: starting
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : FushiTextButton.icon(
-                    key: const ValueKey<String>('irodori-local-start-stop'),
-                    onPressed: running
-                        ? (server.isExternal
-                              ? null
-                              : () => unawaited(_engine.stop()))
-                        : () => unawaited(_engine.start()),
-                    icon: FushiIcon(
-                      running ? FushiIcons.stop : FushiIcons.play,
-                    ),
-                    label: Text(
-                      running
-                          ? t.audiobook_tts_local_stop
-                          : t.audiobook_tts_local_start,
-                    ),
-                  ),
+          buildTtsLocalServerRow(
+            rowKey: const ValueKey<String>('irodori-local-server'),
+            actionKey: const ValueKey<String>('irodori-local-start-stop'),
+            server: server,
+            endpoint: _engine.endpoint,
+            onStart: () => unawaited(_engine.start()),
+            onStop: () => unawaited(_engine.stop()),
           ),
           AdaptiveSettingsRow(
             key: const ValueKey<String>('irodori-local-log'),
@@ -763,47 +678,17 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = settingsDetailHorizontalInset(context);
     final IrodoriInstallLayout? layout = _engine.layout;
     final bool installedView = layout != null && !_engine.installer.isBusy;
     final List<Widget> sections = installedView
         ? _installedSections(layout)
         : _installSections();
-    return SettingsKitScaffold(
+    return TtsLocalPageScaffold(
       title: t.audiobook_tts_irodori_local_title,
-      leadingIcon: FushiIcons.voice,
-      leadingTone: SettingsIconTone.purple,
-      bodyConsumesTopPadding: true,
-      bodyBuilder:
-          (
-            BuildContext context,
-            ScrollController controller,
-            SettingsSectionSpy spy,
-          ) => FushiEntranceScope(
-            // 装好 ↔ 安装中两套分组互换时重开进场窗口。
-            replayKey: installedView,
-            child: ListView(
-              controller: controller,
-              key: const ValueKey<String>('irodori-local-list'),
-              padding: EdgeInsets.fromLTRB(
-                inset,
-                tokens.spacing.gap + MediaQuery.paddingOf(context).top,
-                inset,
-                tokens.spacing.page + bottomSafeInsetOf(context),
-              ),
-              children: <Widget>[
-                for (int i = 0; i < sections.length; i++)
-                  FushiStaggeredEntrance(
-                    key: ValueKey<String>(
-                      'irodori-local-entrance-${installedView ? 'installed' : 'install'}-$i',
-                    ),
-                    index: i,
-                    child: sections[i],
-                  ),
-              ],
-            ),
-          ),
+      listKey: const ValueKey<String>('irodori-local-list'),
+      entranceKeyPrefix: 'irodori-local-entrance',
+      installedView: installedView,
+      sections: sections,
     );
   }
 }

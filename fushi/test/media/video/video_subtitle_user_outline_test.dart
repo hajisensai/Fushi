@@ -6,6 +6,8 @@ import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 AudioCue _cue(String text) => AudioCue()
   ..bookKey = 'video/1'
   ..chapterHref = 'video://default'
@@ -42,9 +44,8 @@ Future<void> _pump(
   await tester.pump();
 }
 
-Iterable<Text> _strokeTexts(WidgetTester tester, String ch) => tester
-    .widgetList<Text>(find.text(ch))
-    .where((Text t) => t.style?.foreground != null);
+TextStyle? _strokeStyle(WidgetTester tester, String ch) =>
+    maybeShapedGraphemeStyle(tester, ch, strokePass: true);
 
 void main() {
   group('VideoSubtitleStyle 描边字段', () {
@@ -91,36 +92,28 @@ void main() {
   group('VideoSubtitleOverlay 统一外观描边', () {
     testWidgets('粗细 0：不画描边层，只有带柔和投影的填充（历史外观）', (WidgetTester tester) async {
       await _pump(tester, outlineThickness: 0);
-      expect(_strokeTexts(tester, 'あ'), isEmpty);
-      final Text fill = tester.widget<Text>(find.text('あ').first);
-      expect(fill.style!.shadows, isNotEmpty);
-      expect(fill.style!.shadows!.first.color, const Color(0xE6FF0000));
+      expect(_strokeStyle(tester, 'あ'), isNull);
+      final TextStyle fill = shapedGraphemeStyle(tester, 'あ');
+      expect(fill.shadows, isNotEmpty);
+      expect(fill.shadows!.first.color, const Color(0xE6FF0000));
     });
 
     testWidgets('粗细 2：描边层用用户色、strokeWidth=4，投影在描边层、填充层无投影', (
       WidgetTester tester,
     ) async {
       await _pump(tester, outlineThickness: 2);
-      final List<Text> strokes = _strokeTexts(tester, 'あ').toList();
-      expect(strokes, isNotEmpty, reason: '开了描边必须有描边层');
-      final Paint paint = strokes.first.style!.foreground!;
+      final TextStyle? stroke = _strokeStyle(tester, 'あ');
+      expect(stroke, isNotNull, reason: '开了描边必须有描边层');
+      final Paint paint = stroke!.foreground!;
       expect(paint.color.toARGB32(), 0xFF123456);
       expect(paint.strokeWidth, closeTo(4, 1e-9));
+      expect(stroke.shadows!.first.color, const Color(0xE6FF0000));
+      final TextStyle fill = shapedGraphemeStyle(tester, 'あ');
       expect(
-        strokes.first.style!.shadows!.first.color,
-        const Color(0xE6FF0000),
+        fill.shadows ?? const <Shadow>[],
+        isEmpty,
+        reason: '填充层不重复挂投影（阴影 < 描边 < 填充）',
       );
-      final Iterable<Text> fills = tester
-          .widgetList<Text>(find.text('あ'))
-          .where((Text t) => t.style?.foreground == null);
-      expect(fills, isNotEmpty);
-      for (final Text f in fills) {
-        expect(
-          f.style!.shadows ?? const <Shadow>[],
-          isEmpty,
-          reason: '填充层不重复挂投影（阴影 < 描边 < 填充）',
-        );
-      }
     });
   });
 }

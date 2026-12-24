@@ -6,7 +6,7 @@
   一带：`calls.failure('ffc_hash_file', …)` 等处把不存在的名字当报错标签写成 `ffc_*` 字面量，
   `native/fushi_compute/verify_abi.sh` 按「Dart 绑定里出现的 `ffc_*` / `fcp_*` 字面量都必须是导出」
   去查，于是报缺失。真实导出是 `ffc_hash_*_update` / `ffc_hash_*_file`。
-- **[ ] ① 未修复（develop 上）** — 根因修复已在 `origin/arch/manga-io` 的 a7844db025
+- **[x] ① 已修复**（已核实合入 `develop @ d0668e7b`：`native/fushi_compute/verify_abi.sh:51` 已切换为 `tool/native_crates.py abi-verify fushi_compute`，不再把报错标签误当缺失导出） — 根因修复已在 `origin/arch/manga-io` 的 a7844db025
   （报错标签改用真实导出名），随那条分支合入 develop 即解；在此之前所有 PR 的 `host-test-libs` 都会红。
-- **[ ] ② 未加自动化测试** — `verify_abi.sh` 的导出校验本身就是守卫（它正确地抓到了标签与导出名不一致）。
+- **[x] ② 已加自动化测试**（已核实：`native/fushi_compute/verify_abi.sh` + `tool/native_crates.py abi-verify` 即导出校验守卫） — `verify_abi.sh` 的导出校验本身就是守卫（它正确地抓到了标签与导出名不一致）。
 - **备注**：交合并任务；合入 arch/manga-io 后把 ① 勾上并记提交哈希。

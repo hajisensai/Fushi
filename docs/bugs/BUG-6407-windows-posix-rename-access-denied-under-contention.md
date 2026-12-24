@@ -1,10 +1,15 @@
 ## BUG-6407 · Windows 并发读写同一个文件时，原子写的改名偶发「拒绝访问」
 - **报告**：2026-12-23（性能普查跑测试时发现，当时另登记了一条，2026-12-24 并入本条）；2026-12-24 合并门在 develop `29b8feae916` 的代码上也红。尚无用户报告。
-- **真实性**：✅ 有失败记录，根因未定。写者在 `packages/fushi_engine/lib/platform/windows_posix_rename.dart:198`（`renameReplacingWithPosixSemantics`）拿到 errno 5，这一次写入失败；临时文件原样留着，目标内容没坏。间歇红的用例：
-  - `packages/fushi_engine/test/utils/atomic_text_file_lock_contention_windows_test.dart`「多个进程读写同一个目标，同时有进程不停地删锁文件」（本机单跑 3 次红 1 次）；
-  - `packages/fushi_engine/test/utils/atomic_text_file_concurrent_test.dart`「四个 isolate 并发写同一个目标：都成功，目标是完整内容」（跑 9 次红 1 次）；
-  - `packages/fushi_engine/test/utils/windows_posix_rename_test.dart`「别的 isolate 循环 existsSync / statSync 目标时，替换全部成功」。这条只有一个写者、完全不经过锁文件，所以「锁文件被删后重建、两个写者互斥失效」解释不了它。
-- BUG-5651 已把替换换成 POSIX 语义，之后仍会出现，说明还有它没覆盖的来源。待证的猜测：目标或临时文件正被别的程序（杀软、索引器）以不带 `FILE_SHARE_DELETE` 的方式开着（本机装有杀软）。
-- **[ ] ① 未修复** — 先记下失败时的 NTSTATUS 与占着文件的进程，再决定怎么改。不要用重试掩盖。
-- **[ ] ② 未加自动化测试** — 上面几条能偶发撞上，根因定下来后补一条必现的。
-- **备注**：与 BUG-5620（打不开锁文件）不是同一处失败。
+- **真实性**：✅ 真 bug，根因已定。`packages/fushi_engine/lib/platform/windows_posix_rename.dart` 的 `renameReplacingWithPosixSemantics` 只用一次 POSIX 语义的替换；**目标正被人按文件 ID（`FILE_OPEN_BY_FILE_ID`）开着时，NTFS 不让改名顶掉这个文件的最后一个名字**，回 `STATUS_ACCESS_DENIED`（errno 5），哪怕那个句柄共享了一切。按名字打开的句柄没有这条限制，所以 BUG-5651 的修复没盖住它。间歇红的用例：`atomic_text_file_lock_contention_windows_test.dart`、`atomic_text_file_concurrent_test.dart`、`windows_posix_rename_test.dart`「别的 isolate 循环 existsSync / statSync 目标」。
+  - 失败现场（最小脚本，`dart.exe` 单写者循环「写临时文件 → 替换」，没有任何探测方）：约 0.1%～1% 失败，全部是 `NtSetInformationFile` 返回 `0xc0000022`；目标没有 delete pending，开着它的是 pid 4（System，即内核驱动），开着源的只有写者自己。占用持续几十到几百毫秒。目标就是上一次循环刚写完、改过名来的那个文件。
+  - 失败当下的判别（两个进程共 199 次失败，按 8 种动作轮流做，打印出的结果同种动作全部一致）：同一句柄或新开句柄再替换一次、换一个新文件去替换，都仍是 `0xc0000022`；源改名到别处成功；目标可以写打开、可以挪走、可以 POSIX 删除；目标挪走之后替换成功。
+  - 逐种占用方式的对照表（自己造句柄再替换）：按名字打开（共享全部 / 只读属性）、数据映射、字节锁、附加流、硬链接、改名前就开着的句柄都不挡；不共享删除的是 `0xc0000043`（errno 32）；delete pending 是 `0xc0000056`；可执行映像映射也是 `0xc0000022`，但它同时让目标写不开、删不掉，与现场不符；只读属性也是 `0xc0000022`，但现场的目标能写打开，而且忽略只读的替换照样失败。**只有按文件 ID 打开的句柄与现场每一项都一致。**
+  - 排除：并发写者互斥失效（单写者就能复现）、元数据探测（没有探测方也复现）、上一代目标处于 delete pending、源文件刚关闭（源改名到别处成功）、索引器等用户态进程（pid 是 4）。
+  - 没定的：是哪一个内核驱动（本机同时装着卡巴斯基与 Windows Defender，都在扫；分辨要管理员权限）。同一段循环由 `dart.exe` 跑会失败，编成 exe 或把 `dartvm.exe` 改名后跑是 0 失败，说明对方按写文件的进程决定扫不扫。
+- **[x] ① 已修复** — 文件还有别的名字时 NTFS 不设这条限制。所以替换得到 `STATUS_ACCESS_DENIED` 时，先给旧文件加一个临时硬链接，再做同样的原子替换，然后删掉硬链接（`_replaceTargetOpenedById`）。不是重试也不等待：对方仍开着目标，第二步照样成功；目标这个名字始终指着完整的旧文件或新文件，没有「目标不存在」的窗口。目标只读、不许删除时不走这条路，照旧报错。失败消息现在带上失败的步骤、`NTSTATUS`、源与目标的状况和开着它们的进程号。
+  - 没走的路：失败后隔一会儿再试（等多久取决于杀软）；先挪走 / 先删目标再改名（有目标不存在的窗口，崩溃会丢数据）。
+- **[x] ② 已加自动化测试** — `windows_posix_rename_test.dart`：用 `OpenFileById` 确定地造出占用，替换必须成功、开着的人仍读到旧内容、目录里不留多余的名字；目标只读时照旧报错且不留东西；失败消息带 `NTSTATUS` 与进程号。
+- **备注**：
+  - 与 BUG-5620（打不开锁文件）不是同一处失败。
+  - 进程恰好崩在加硬链接与删硬链接之间，会在目标旁留下一个 `.tmp`，与写到一半崩溃留下的临时文件同类。目标正作为可执行映像映射着时替换会成功，旧文件也以 `.tmp` 留下。
+  - 仓库别处直接用 `File.rename` 覆盖目标的写法不经过这里，仍会被任何打开着的句柄挡住（见 BUG-5651 备注）。

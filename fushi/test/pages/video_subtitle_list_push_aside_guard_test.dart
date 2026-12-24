@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -24,17 +25,16 @@ import 'video_fushi_page_source_corpus.dart';
 /// media_kit 在 headless test 跑不起真视频 widget，故断言源码层的可见性路由与结构。
 void main() {
   late String src;
+  late DartSource ast;
   setUpAll(() {
     src = readVideoFushiSource();
+    ast = DartSource.files(videoFushiPageFiles());
   });
 
   test(
     '字幕列表枚举已从 overlay side-panel 系统移除（subtitleList 不再是 _VideoSidePanelKind）',
     () {
-      final int enumStart = src.indexOf('enum _VideoSidePanelKind {');
-      expect(enumStart, greaterThan(-1), reason: '应有 _VideoSidePanelKind 枚举');
-      final int enumEnd = src.indexOf('}', enumStart);
-      final String enumBody = src.substring(enumStart, enumEnd);
+      final String enumBody = ast.typeCode('_VideoSidePanelKind');
       expect(
         enumBody.contains('subtitleList'),
         isFalse,
@@ -46,10 +46,10 @@ void main() {
   test(
     '_toggleSubtitleJumpList 驱动 _subtitleListVisible（push-aside），不走 overlay',
     () {
-      final int start = src.indexOf('void _toggleSubtitleJumpList() {');
-      expect(start, greaterThan(-1), reason: '应有 _toggleSubtitleJumpList 方法');
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
+      final String body = ast.bodyCode(
+        '_toggleSubtitleJumpList',
+        owner: '_VideoSubtitle',
+      );
       expect(
         body.contains('_subtitleListVisible.value'),
         isTrue,
@@ -65,23 +65,20 @@ void main() {
 
   test('字幕列表与浮层互斥：开 push-aside 列表先关浮层，开浮层关 push-aside 列表', () {
     // _toggleSubtitleJumpList 开列表前关浮层。
-    final int toggleStart = src.indexOf('void _toggleSubtitleJumpList() {');
-    final int toggleEnd = src.indexOf('\n  }', toggleStart);
-    final String toggleBody = src.substring(toggleStart, toggleEnd);
+    final String toggleBody = ast.bodyCode(
+      '_toggleSubtitleJumpList',
+      owner: '_VideoSubtitle',
+    );
     expect(
       toggleBody.contains('_hideVideoSidePanel()'),
       isTrue,
       reason: '开 push-aside 字幕列表前应关掉打开的浮层',
     );
     // _showVideoSidePanel 开浮层时关 push-aside 列表。
-    final int showStart = src.indexOf('void _showVideoSidePanel(');
-    expect(showStart, greaterThan(-1));
-    final int showEnd = src.indexOf(
-      '\n  void _hideVideoSidePanel()',
-      showStart,
+    final String showBody = ast.bodyCode(
+      '_showVideoSidePanel',
+      owner: '_VideoSidePanel',
     );
-    expect(showEnd, greaterThan(showStart));
-    final String showBody = src.substring(showStart, showEnd);
     expect(
       showBody.contains('_subtitleListVisible.value = false'),
       isTrue,
@@ -114,9 +111,10 @@ void main() {
           '选集横轨 barrier 必须由 episodeVisible 门控（BUG-1501）；'
           '门控没了就是画面区常驻一层罩子',
     );
+    final int firstOpaque = code.indexOf('HitTestBehavior.opaque');
     expect(
-      code.substring(0, episodeGate).contains('HitTestBehavior.opaque'),
-      isFalse,
+      firstOpaque < 0 || firstOpaque > episodeGate,
+      isTrue,
       reason:
           'video area must not have an opaque barrier '
           '(it would eat the picture-subtitle lookup gesture, TODO-636)',
@@ -179,10 +177,10 @@ void main() {
       '_closeSubtitleJumpList', () {
     test('_closeSubtitleJumpList 含全部三项关闭副作用'
         '（隐藏列表 + 唤回控制条 + 归还焦点）', () {
-      final int start = src.indexOf('void _closeSubtitleJumpList() {');
-      expect(start, greaterThan(-1), reason: '应有单一真相源 _closeSubtitleJumpList');
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
+      final String body = ast.bodyCode(
+        '_closeSubtitleJumpList',
+        owner: '_VideoSubtitle',
+      );
       expect(
         body.contains('_subtitleListVisible.value = false'),
         isTrue,
@@ -214,10 +212,10 @@ void main() {
 
     test('_toggleSubtitleJumpList 的关闭分支经 _closeSubtitleJumpList'
         '（Esc / 控制条字幕按钮共用此入口）', () {
-      final int start = src.indexOf('void _toggleSubtitleJumpList() {');
-      expect(start, greaterThan(-1));
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
+      final String body = ast.bodyCode(
+        '_toggleSubtitleJumpList',
+        owner: '_VideoSubtitle',
+      );
       // 关闭分支（else）应调单一真相源，而非内联重复写四项副作用。
       final int elseIdx = body.indexOf('} else {');
       expect(elseIdx, greaterThan(-1), reason: '应有关闭分支 else');

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -42,6 +43,7 @@ void main() {
     Listenable? memberInfoRefresh,
     Future<bool> Function()? onPickBanner,
     double width = 1400,
+    ThemeData? theme,
   }) async {
     tester.view.physicalSize = Size(width, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -50,6 +52,7 @@ void main() {
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(
+          theme: theme,
           home: MediaCollectionGridDetailPage(
             database: db,
             collection: collection,
@@ -221,7 +224,7 @@ void main() {
     final Rect search = tester.getRect(
       find.byKey(const ValueKey<String>('collection_detail_search')),
     );
-    expect((stats.center.dy - search.center.dy).abs(), lessThan(8));
+    expect(stats.center.dy, moreOrLessEquals(search.center.dy, epsilon: 1));
     expect(
       find.descendant(
         of: header,
@@ -233,6 +236,37 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('桌面宽屏资料只有一行但比工具高：搜索与动作仍和资料同一中线', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final int cid = await db.createMediaCollection('Plain');
+    await db.addToCollection(cid, MediaKind.epub, 'u1');
+    await pumpDetail(
+      tester,
+      db,
+      (await db.getMediaCollectionById(cid))!,
+      // 行高撑大，让这一行资料高过工具（40）又不到两行。
+      theme: ThemeData(
+        textTheme: const TextTheme(
+          bodyMedium: TextStyle(fontSize: 14, height: 3.4),
+        ),
+      ),
+    );
+
+    Rect rect(String key) =>
+        tester.getRect(find.byKey(ValueKey<String>(key)).first);
+    final Rect stats = rect('collection_detail_hero_meta');
+    final Rect search = rect('collection_detail_search');
+    final Rect select = rect('collection_detail_select');
+    expect(
+      stats.height,
+      greaterThan(math.max(search.height, select.height)),
+      reason: '前提：一行资料比工具高',
+    );
+    expect(search.center.dy, moreOrLessEquals(stats.center.dy, epsilon: 1));
+    expect(select.center.dy, moreOrLessEquals(stats.center.dy, epsilon: 1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('宽屏标签折成好几行：搜索与动作停在第一行，不悬在半腰', (WidgetTester tester) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());

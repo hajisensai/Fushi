@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// BUG-2032 接线守卫：Lua 脚本"导入了但用不了"的四条根因各自有一个接线点，
@@ -20,7 +21,13 @@ void main() {
 
   group('VideoPlayerController', () {
     late String src;
-    setUpAll(() => src = code(controllerPath));
+    late DartSource ast;
+    String memberBody(String name) => ast.code(ast.body(name));
+
+    setUpAll(() {
+      src = code(controllerPath);
+      ast = DartSource.file(controllerPath);
+    });
 
     test('Player 建好即订阅 mpv 日志做脚本报错归因', () {
       expect(
@@ -35,15 +42,8 @@ void main() {
     test('Player 置 null 的两处（dispose / _releaseMediaHandles）都走同一收口', () {
       // 去重集 / 状态表 / 日志订阅三者作用域都是单个 Player，漏一处就是新 Player
       // 一条 load-script 都不发、或旧 Player 的报错挂到新 Player 上。
-      final int disposeIdx = src.indexOf('void dispose() {');
-      final int releaseIdx = src.indexOf('Future<void> _releaseMediaHandles()');
-      expect(disposeIdx, greaterThan(0));
-      expect(releaseIdx, greaterThan(disposeIdx));
-      final String disposeBody = src.substring(disposeIdx, releaseIdx);
-      final String releaseBody = src.substring(
-        releaseIdx,
-        src.indexOf('}', src.indexOf('await player.dispose();', releaseIdx)),
-      );
+      final String disposeBody = memberBody('dispose');
+      final String releaseBody = memberBody('_releaseMediaHandles');
       expect(disposeBody, contains('_resetLuaScriptState();'));
       expect(releaseBody, contains('_resetLuaScriptState();'));
       // 不允许绕开收口直接 clear（那样状态表/订阅就漏了）。
@@ -55,9 +55,7 @@ void main() {
     });
 
     test('applyLuaScripts：先开文字 OSD 层再 load-script', () {
-      final int fn = src.indexOf('Future<void> applyLuaScripts(');
-      expect(fn, greaterThan(0));
-      final String body = src.substring(fn, src.indexOf('\n  }\n', fn));
+      final String body = memberBody('applyLuaScripts');
       final int osd = body.indexOf(
         '_setMpvProperties(buildLuaOsdProperties())',
       );
@@ -98,37 +96,28 @@ void main() {
       final int open = src.indexOf('await player.open(', probe);
       expect(baseline, greaterThan(probe));
       expect(open, greaterThan(baseline));
-      final int fn = src.indexOf('Future<void> applyLuaScripts(');
-      final String applyBody = src.substring(fn, src.indexOf('\n  }\n', fn));
+      final String applyBody = memberBody('applyLuaScripts');
       expect(applyBody, isNot(contains('buildLuaHostBaselineProperties')));
     });
 
     // #2014：字幕由 overlay 画、libmpv sid 恒为 no，sub-text 类脚本（字幕结束暂停）
     // 永远收不到字幕。镜像轨的接线点任何一处断掉都是静默失效。
     group('Lua 字幕镜像', () {
-      String body(String signature) {
-        final int fn = src.indexOf(signature);
-        expect(fn, greaterThan(0), reason: '找不到 $signature');
-        return src.substring(fn, src.indexOf('\n  }\n', fn));
-      }
-
       test('换主字幕（setCues）即重挂镜像', () {
         // setCues 的本体在 _replaceCues：内封轨抽完换装完整列表
         // （completeEmbeddedTextBridge）走的也是它，两条入口都要重挂。
         expect(
-          body('void setCues(List<AudioCue> cues) {'),
+          memberBody('setCues'),
           contains('_replaceCues(cues, newSource: true);'),
         );
         expect(
-          body(
-            'void _replaceCues(List<AudioCue> cues, {required bool newSource}) {',
-          ),
+          memberBody('_replaceCues'),
           contains('_scheduleLuaSubtitleMirrorSync();'),
         );
       });
 
       test('中途装脚本立刻镜像当前字幕', () {
-        final String fn = body('Future<void> applyLuaScripts(');
+        final String fn = memberBody('applyLuaScripts');
         expect(
           fn.indexOf('_scheduleLuaSubtitleMirrorSync();'),
           greaterThan(fn.indexOf('applyLuaScriptsToPlayer(player, fresh)')),
@@ -137,7 +126,7 @@ void main() {
 
       test('关字幕 no() 会把镜像一起取消选中，之后要重挂', () {
         expect(
-          body('Future<void> selectSubtitleTrack(SubtitleTrack track)'),
+          memberBody('selectSubtitleTrack'),
           contains("if (track.id == 'no') _scheduleLuaSubtitleMirrorSync();"),
         );
       });
@@ -161,18 +150,18 @@ void main() {
           reason: '裸 auto/no 过滤会把镜像轨数进真实轨，改用 _isRealSubtitleTrack',
         );
         expect(
-          body('static bool _isRealSubtitleTrack(SubtitleTrack t) =>'),
+          memberBody('_isRealSubtitleTrack'),
           contains('isLuaSubtitleMirrorTrack(t)'),
         );
       });
 
       test('调轴烘进镜像 SRT，并随调轴重挂（mpv 的 sub-end 不含 sub-delay）', () {
         expect(
-          body('Future<void> _syncLuaSubtitleMirror() async {'),
+          memberBody('_syncLuaSubtitleMirror'),
           contains('buildLuaSubtitleMirrorSrt(_cues, delayMs: _delayMs)'),
         );
         expect(
-          body('void setDelayMs(int delayMs) {'),
+          memberBody('setDelayMs'),
           contains('_scheduleLuaSubtitleMirrorSync();'),
         );
         expect(
@@ -187,7 +176,7 @@ void main() {
       // BUG-3325 审查①：TS / 网络流中途动态加流时 track-list 末尾未必是刚挂的镜像，
       // 认不回 id 就摘不掉它，每次同步再挂一条，孤儿轨越积越多。
       test('sub-add select 后从当前选中轨认回镜像 id，不按 track-list 末尾认', () {
-        final String fn = body('Future<void> _syncLuaSubtitleMirror() async {');
+        final String fn = memberBody('_syncLuaSubtitleMirror');
         final int add = fn.indexOf("'sub-add',");
         final int read = fn.indexOf("_getMpvProperty('current-tracks/sub/id')");
         expect(add, greaterThan(0));
@@ -203,7 +192,7 @@ void main() {
       // BUG-3325 审查②：写盘中途 dispose / 换 Player，写出的 SRT 不能再挂回控制器
       // （那时已没人删它），换 Player 时旧镜像 SRT 也要删。
       test('写盘后 load 已失效就当场删掉，不挂回 _luaSubtitleMirrorFile', () {
-        final String fn = body('Future<File?> _writeLuaSubtitleMirrorFile(');
+        final String fn = memberBody('_writeLuaSubtitleMirrorFile');
         final int write = fn.indexOf('await file.writeAsString(');
         final int check = fn.indexOf(
           'if (!_isCurrentLoad(player, loadToken)) {',
@@ -213,18 +202,16 @@ void main() {
         expect(write, greaterThan(0));
         expect(check, greaterThan(write));
         expect(adopt, greaterThan(check));
-        expect(
-          fn.substring(check, adopt),
-          contains('discardLuaSubtitleMirrorFile(file)'),
-        );
+        final String guardBlock = balancedBlockFrom(fn, check);
+        expect(guardBlock, contains('discardLuaSubtitleMirrorFile(file)'));
       });
 
       test('dispose 与 _releaseMediaHandles 都删旧镜像 SRT（等 Player 释放后）', () {
         expect(
-          body('  void dispose() {'),
+          memberBody('dispose'),
           contains('_deleteLuaSubtitleMirrorFile(after: nativeDisposal);'),
         );
-        final String release = body('Future<void> _releaseMediaHandles()');
+        final String release = memberBody('_releaseMediaHandles');
         final int take = release.indexOf('_takeLuaSubtitleMirrorFile();');
         final int dispose = release.indexOf('await player.dispose();');
         final int discard = release.indexOf(
@@ -248,15 +235,22 @@ void main() {
       final int dirIdx = src.indexOf("id: 'video.player.mpv_lua_scripts_dir'");
       expect(importIdx, greaterThan(0));
       expect(dirIdx, greaterThan(importIdx));
-      final String between = src.substring(importIdx, dirIdx);
-      expect(
-        between,
-        contains('?.onLuaScriptsChanged?.call()'),
-        reason: '导入后不装载 = 用户播视频什么都不发生（BUG-2032 根因②）',
+      final int changedAt = src.indexOf(
+        '?.onLuaScriptsChanged?.call()',
+        importIdx,
       );
       expect(
-        between,
-        contains('MpvLuaCapability.unavailable'),
+        changedAt,
+        allOf(greaterThan(importIdx), lessThan(dirIdx)),
+        reason: '导入后不装载 = 用户播视频什么都不发生（BUG-2032 根因②）',
+      );
+      final int unavailableAt = src.indexOf(
+        'MpvLuaCapability.unavailable',
+        importIdx,
+      );
+      expect(
+        unavailableAt,
+        allOf(greaterThan(importIdx), lessThan(dirIdx)),
         reason: '能力不可用要在副标题如实说明',
       );
     });
@@ -290,7 +284,7 @@ void main() {
       final int hook = src.indexOf('onLuaScriptsChanged: () async {');
       expect(hook, greaterThan(0));
       expect(
-        src.substring(hook, src.indexOf('},', hook)),
+        balancedBlockFrom(src, hook),
         contains('_controller?.applyLuaScripts(await listLuaScriptPaths())'),
       );
     });

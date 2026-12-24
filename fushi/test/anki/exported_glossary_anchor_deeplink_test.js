@@ -21,38 +21,17 @@
 // 由同名 .dart wrapper 通过 Process.run('node', ...) 驱动（无 node 时 skip）。
 
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { loadPopup, loadDefinition, definitionSource: defSrc } = require('../pages/_popup_dom_host.js');
 const {
   assertBuildersDelegate,
   exportedOutputs,
   loadGlossaryExporter,
 } = require('../pages/_popup_glossary_export_host.js');
 
-const popupSrc = fs.readFileSync(
-  path.resolve(__dirname, '..', '..', 'assets', 'popup', 'popup.js'),
-  'utf8',
-);
-
-// ---- 提取被测函数（不执行整个 popup.js：它依赖真实 DOM/window） ------------
-const fnMatch = popupSrc.match(
-  /function rewriteExportedGlossaryAnchors\(root\) \{[\s\S]*?\n\}/,
-);
-assert.ok(fnMatch, 'popup.js must define rewriteExportedGlossaryAnchors(root)');
-
-const baseTextMatch = popupSrc.match(/function linkVisibleBaseText\(root\) \{[\s\S]*?\n\}/);
-assert.ok(baseTextMatch, 'popup.js must define linkVisibleBaseText(root)');
-const entryTargetMatch = popupSrc.match(/function dictEntryLinkTarget\(href\) \{[\s\S]*?\n\}/);
-assert.ok(entryTargetMatch, 'popup.js must define dictEntryLinkTarget(href)');
-
-const context = { console, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 } };
-vm.createContext(context);
-vm.runInContext(
-  `${baseTextMatch[0]}\n${entryTargetMatch[0]}\n${fnMatch[0]}; this.__fn = rewriteExportedGlossaryAnchors;`,
-  context,
-);
-const rewriteExportedGlossaryAnchors = context.__fn;
+const popupHost = loadPopup({
+  exports: 'rewriteExportedGlossaryAnchors, linkVisibleBaseText',
+});
+const { rewriteExportedGlossaryAnchors, linkVisibleBaseText } = popupHost.window.__test;
 
 // ---- 两份导出字段里的交叉引用都已改写（真执行 constructGlossaryFields） ------
 {
@@ -223,15 +202,9 @@ function makeRoot(anchors) {
 // href 没带 ?query= 时退回可见文本——同样只取基字。definition.js 的 linkBaseText 是
 // popup.js linkVisibleBaseText 的同口径副本（两个页面互不加载对方的脚本），钉住两者输出一致。
 {
-  const defSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'assets', 'popup', 'definition.js'), 'utf8');
-  const defMatch = defSrc.match(/function linkBaseText\(root\) \{[\s\S]*?\n\}/);
-  assert.ok(defMatch, 'definition.js must define linkBaseText(root)');
-  const defContext = { Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 } };
-  vm.createContext(defContext);
-  vm.runInContext(`${defMatch[0]}; this.__base = linkBaseText;`, defContext);
-  const popupContext = { Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 } };
-  vm.createContext(popupContext);
-  vm.runInContext(`${baseTextMatch[0]}; this.__base = linkVisibleBaseText;`, popupContext);
+  const defHost = loadDefinition({ exports: 'linkBaseText' });
+  const defContext = { __base: defHost.window.__test.linkBaseText };
+  const popupContext = { __base: linkVisibleBaseText };
 
   const ruby = (base, reading) => elementNode('RUBY', [
     textNode(base),

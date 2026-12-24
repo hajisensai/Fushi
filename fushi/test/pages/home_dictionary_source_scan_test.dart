@@ -23,6 +23,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 
 /// 源文本条点字 = Yomitan 式**扫描**：整句留在条上、留在搜索框里，变的只有下方那份
 /// 查词结果和条上的高亮跨度。
@@ -267,10 +268,10 @@ void main() {
       );
 
       final int queries = appModel.searchedTerms.length;
-      await tester.scrollUntilVisible(
-        find.text(text[1599]),
-        250,
-        scrollable: scrollable,
+      await scrollShapedGraphemeIntoViewport(
+        tester,
+        viewport: sourceViewport,
+        grapheme: text[1599],
       );
       await tester.pumpAndSettle();
       expect(state.position.pixels, greaterThan(0));
@@ -291,7 +292,9 @@ void main() {
 
       expectDefinitionsStable();
 
-      await tester.tap(find.text(text[1599]));
+      await tester.tapAt(
+        shapedGraphemeCenter(tester, text[1599], within: sourceViewport),
+      );
       await _settle(tester);
       expect(appModel.searchedTerms.last, text.substring(1599));
       expect(_panel(tester).text, text);
@@ -323,7 +326,13 @@ void main() {
     expect(appModel.searchedTerms, <String>['と言いつつ']);
 
     // 点第 2 个字「言」（字素簇下标 1）。
-    await tester.tap(find.text('言'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        '言',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
     await _settle(tester);
     await _settle(tester);
 
@@ -357,7 +366,13 @@ void main() {
     await tester.pump();
 
     await _settle(tester, _debug(tester).debugSearch('と言いつつ'));
-    await tester.tap(find.text('言'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        '言',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
     await _settle(tester);
     await _settle(tester);
     expect(appModel.searchedTerms.last, '言いつつ');
@@ -390,12 +405,24 @@ void main() {
     await tester.pump();
 
     await _settle(tester, _debug(tester).debugSearch('と言いつつ'));
-    await tester.tap(find.text('言'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        '言',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
     await _settle(tester);
     await _settle(tester);
     expect(_panel(tester).highlight?.start, 1);
 
-    await tester.tap(find.text('と'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        'と',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
     await _settle(tester);
     await _settle(tester);
 

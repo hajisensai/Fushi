@@ -11,28 +11,7 @@
 // 由同名 .dart wrapper 通过 Process.run('node', ...) 驱动（无 node 时 skip）。
 
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-const popupSrc = fs.readFileSync(
-  path.resolve(__dirname, '..', '..', 'assets', 'popup', 'popup.js'), 'utf8');
-
-function extract(pattern, what) {
-  const m = popupSrc.match(pattern);
-  assert.ok(m, `popup.js 里找不到 ${what}`);
-  return m[0];
-}
-
-const signatureSrc = extract(
-  /var __FUSHI_M3E_TRANSIENT_CLASSES = [^\n]*\nfunction __fushiM3eToneSignature\(\) \{[\s\S]*?\n\}/,
-  '__fushiM3eToneSignature');
-const retoneSrc = extract(
-  /var __fushiM3eRestorePending = false;\nfunction __fushiRetoneDictColors\(\) \{[\s\S]*?\n\}/,
-  '__fushiRetoneDictColors');
-const scheduleSrc = extract(
-  /function __fushiScheduleM3eDictTone\(root\) \{[\s\S]*?\n\}/,
-  '__fushiScheduleM3eDictTone');
+const { loadPopup } = require('../pages/_popup_dom_host.js');
 
 class FakeStyle {
   constructor() { this._m = new Map(); }
@@ -59,30 +38,42 @@ const container = new FakeHost();
 
 const calls = [];
 const rafQueue = [];
-const context = {
-  document: { documentElement: root },
-  window: {},
-  requestAnimationFrame: (cb) => { rafQueue.push(cb); return rafQueue.length; },
-  getComputedStyle: () => ({}),
-  __fushiContainer: () => container,
-  __fushiM3eDarkSurface: () => root.getAttribute('data-theme') === 'dark',
-  __fushiDictUnifiedEnabled: () => false,
-  __fushiRestoreDictTone: () => calls.push('restore'),
-  __fushiClearDictToneMarks: () => calls.push('clearMarks'),
-  __fushiClearDictUnify: () => {},
-  __fushiToneDictColors: () => calls.push('tone'),
-  __fushiUnifyDictStyles: () => {},
-  __fushiPruneDetachedTone: () => {},
-  __fushiObserveM3eToneHosts: () => {},
-  __fushiM3eToneRoots: null,
-  __fushiM3eToneRaf: 0,
-  __fushiM3eKnownRoots: null,
-  __fushiM3eLastDark: null,
-  __fushiM3eLastToneSignature: null,
-};
-vm.createContext(context);
-vm.runInContext(`${signatureSrc}\n${retoneSrc}\n${scheduleSrc}\n` +
-  'this.sig = __fushiM3eToneSignature; this.retone = __fushiRetoneDictColors;', context);
+const context = loadPopup({
+  globals: {
+    requestAnimationFrame: (cb) => { rafQueue.push(cb); return rafQueue.length; },
+    getComputedStyle: () => ({}),
+    __testCalls: calls,
+    __testRoot: root,
+    __testContainer: container,
+  },
+  beforeRun(sb) {
+    sb.document.documentElement = root;
+  },
+  prelude: `
+    __fushiContainer = () => __testContainer;
+    __fushiM3eDarkSurface = () => __testRoot.getAttribute('data-theme') === 'dark';
+    __fushiDictUnifiedEnabled = () => false;
+    __fushiRestoreDictTone = () => __testCalls.push('restore');
+    __fushiClearDictToneMarks = () => __testCalls.push('clearMarks');
+    __fushiClearDictUnify = () => {};
+    __fushiToneDictColors = () => __testCalls.push('tone');
+    __fushiUnifyDictStyles = () => {};
+    __fushiPruneDetachedTone = () => {};
+    __fushiObserveM3eToneHosts = () => {};
+    __fushiM3eToneRoots = null;
+    __fushiM3eToneRaf = 0;
+    __fushiM3eKnownRoots = null;
+    __fushiM3eLastDark = null;
+    __fushiM3eLastToneSignature = null;
+  `,
+  exports: `
+    sig: __fushiM3eToneSignature,
+    retone: __fushiRetoneDictColors,
+    schedule: () => __fushiScheduleM3eDictTone(__fushiContainer()),
+  `,
+});
+context.sig = context.window.__test.sig;
+context.retone = context.window.__test.retone;
 
 // ── 1. 签名：瞬态写入不变，颜色输入才变 ──
 const base = context.sig();
@@ -125,7 +116,7 @@ assert.strictEqual(context.__fushiM3eLastToneSignature, context.sig(),
 
 // 普通排调色（没有挂起的复原）不复原。
 calls.length = 0;
-vm.runInContext('__fushiScheduleM3eDictTone(__fushiContainer());', context);
+context.window.__test.schedule();
 rafQueue.shift()();
 assert.deepStrictEqual(calls, ['tone'], `无挂起复原时只调色，实得 ${calls}`);
 

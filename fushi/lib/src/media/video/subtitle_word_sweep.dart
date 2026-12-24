@@ -16,7 +16,7 @@ import 'package:characters/characters.dart';
 /// `subtitle_transcript_text.dart` 里的 `sentence.characters`），而
 /// [JapaneseLanguage.textToWords] 按 UTF-16 码元切分。二者只在纯汉字 / 假名下相等，
 /// 带组合字符 / emoji / 代理对就会错位，故这里统一折算回 grapheme——**不照抄**
-/// `texthooker_page.dart` 的 `_indexedWordRows`（那份算的是 UTF-16 偏移）。
+/// `texthooker_page.dart` 的 `_indexedLineRows`（那份算的是 UTF-16 偏移）。
 class SubtitleSweepToken {
   const SubtitleSweepToken({
     required this.graphemeStart,

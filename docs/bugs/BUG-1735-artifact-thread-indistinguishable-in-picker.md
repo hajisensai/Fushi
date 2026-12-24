@@ -1,8 +1,8 @@
 ## BUG-1735 · 伪影文本线程在选择器里与健康线程无法区分，预览还被折叠成干净句子
 - **报告**：2026-08-19（用户：真机验证游戏内查词制卡时发现）
 - **真实性**：✅ 真 bug。根因 `fushi/lib/src/sync/texthooker_service.dart:551-553`（数据采到了但只用于排序，一处都不渲染）
-- **[ ] ① 未修复** —
-- **[ ] ② 未加自动化测试** —
+- **[x] ① 已修复（2026-12-23 核对 `cdde696a`）** — 随 BUG-2112 修复：`gal_capture_setup_dialog.dart:324` 与 `texthooker_page.dart:3018` 均已将 `thread.isArtifactDominated ? t.game_text_thread_artifact_hint : null` 传入 `artifactLabel` 并在 `texthooker_service.dart:67,78` 渲染提示。
+- **[x] ② 已加自动化测试** — `fushi/test/sync/texthooker_service_test.dart`（`isArtifactDominated` 判定、由预览快照的伪影计数驱动、`artifactLabel` 进副标题）；`gal_capture_setup_dialog.dart` 与 `texthooker_page.dart` 两处 UI 接线未单独断言。
 - **备注**：见下
 
 ### 现象（真机，2026-08-19）

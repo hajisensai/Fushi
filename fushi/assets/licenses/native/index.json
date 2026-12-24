@@ -6,7 +6,7 @@
     "native/fushi_anki_sync/Cargo.lock": "0423cf9ecbaa664832285f4f5230d9b0c691ea29c8c035b847a970ba077d398f",
     "native/fushi_anki_sync/Cargo.toml": "5e2fab544da4eb3ff0b9481130104a95c8ed094d7c54da1fe8959d3b1e22aecb",
     "native/fushi_compute/Cargo.lock": "642d93d92ab832f7a82402bec7f5a8d01bdbad4c5e6046fb0a2dfa32d4f24c45",
-    "native/fushi_compute/Cargo.toml": "7c699ba6a1f6aa17eebdb561ad1697a920cf16a7255f37fe630dee471c733cc2",
+    "native/fushi_compute/Cargo.toml": "0884e11e9224b51fafc3a24845aef8116ccb211414e97b4c3d3d34e90a40c417",
     "native/fushi_corpus/Cargo.lock": "05c524f4af891d942678fc8f5dffaf2c8cc1ebc9202757bfe7d34eaf8113bf21",
     "native/fushi_corpus/Cargo.toml": "6f3dd0283cce59a9c3f469c21cf9f00cb6ec76d01fd773224f84f29a07c84cf2",
     "native/fushi_ffi_core/Cargo.lock": "698ac7e5725df52ea85bf7c487541e0c01ed7b44125ce50a2cf0849b30656586",

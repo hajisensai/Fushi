@@ -2616,9 +2616,9 @@ class _CollectionFlatHeader extends StatelessWidget {
   }
 }
 
-/// 首个子件（资料）按行居中、其余子件（搜索与动作）整组贴行顶的 [Row]：资料只有
-/// 一行时矮于工具，工具本就占满行高，版式与普通居中行一致；资料折行高过工具时
-/// 工具停在第一行，彼此仍按中线对齐。只有首个子件比工具高时才有差别。
+/// 首个子件（资料）折成多行时，其余子件（搜索与动作）整组贴行顶的 [Row]，彼此仍
+/// 按中线对齐；资料只有一行时与普通居中行一致。一行资料也可能比工具略高（「编辑
+/// 标签」按钮的点按区），所以高出工具半行以上才算折行。
 class _TopToolsRow extends Row {
   const _TopToolsRow({required super.children, super.spacing});
 
@@ -2658,8 +2658,8 @@ class _RenderTopToolsRow extends RenderFlex {
     for (RenderBox? c = childAfter(facts); c != null; c = childAfter(c)) {
       tools = math.max(tools, c.size.height);
     }
+    if (facts.size.height < tools * 1.5) return;
     final double lift = (size.height - tools) / 2;
-    if (lift <= 0) return;
     for (RenderBox? c = childAfter(facts); c != null; c = childAfter(c)) {
       final FlexParentData data = c.parentData! as FlexParentData;
       data.offset = data.offset.translate(0, -lift);

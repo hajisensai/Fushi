@@ -1,8 +1,21 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show ValueNotifier, immutable, visibleForTesting;
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show
+        GpuAccelerationStatus,
+        GpuAwareOnnxSessionFactory,
+        GpuFallbackReason,
+        classifyWindowsCpuFallback,
+        gpuAccelerationStatus,
+        isGpuRuntimeSupported;
+import 'package:fushi/src/asr_host/gpu_runtime_pack.dart' show GpuRuntimeKind;
 import 'package:fushi/src/media/manga/manga_panel_detector.dart';
 import 'package:fushi/src/model_assets/app_model_assets.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
@@ -10,6 +23,7 @@ import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
+import 'package:fushi_engine/ocr/text_detector.dart' show kDetInputSize;
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:meta/meta.dart' show visibleForOverriding;
@@ -238,21 +252,314 @@ Stream<int> _downloadMangaPanelModelOnce({
   }
 }
 
+/// 分镜检测模型的后端状态（供设置页与诊断直接展示实际执行后端与退回 CPU 原因）。
+@immutable
+class MangaPanelBackendStatus {
+  const MangaPanelBackendStatus({
+    required this.effective,
+    this.fallbackReason,
+    this.detail,
+    this.missingRuntime,
+  });
+
+  final OcrExecutionProvider effective;
+  final GpuFallbackReason? fallbackReason;
+  final String? detail;
+  final GpuRuntimeKind? missingRuntime;
+}
+
+/// 最近一次探测或建会话得出的分镜模型后端状态。
+final ValueNotifier<MangaPanelBackendStatus?> mangaPanelBackendStatus =
+    ValueNotifier<MangaPanelBackendStatus?>(null);
+
+/// 纯函数：为 fp32 YOLO26n 分镜检测器挑选 ONNX EP（实测见 #5547）：
+/// - CUDA（Windows 插件 EP，或 Linux 运行时内建）：load 233 ms / infer 9 ms，与 CPU 误差 0.00；
+/// - Windows DirectML 有意不用，留 CPU 并标明原因：独显 infer 8 ms 比 CPU 的 22 ms 快，但建
+///   会话要 2.1 s（CPU 105 ms），而桌面 FFI 后端是在调用方（UI）isolate 上同步建会话的，每次
+///   开书界面都会卡住；低显存核显（Intel UHD 128 MiB）更是 load 33 s / infer 36 ms；
+/// - 其余平台（macOS / iOS / Android）待真机验证，留 CPU。
+({List<OcrExecutionProvider> providers, GpuFallbackReason? cpuReason})
+selectMangaPanelProviders({
+  required bool isWindows,
+  required bool isLinux,
+  required Set<OcrExecutionProvider> available,
+}) {
+  if (isWindows) {
+    if (available.contains(OcrExecutionProvider.cuda)) {
+      return (
+        providers: const <OcrExecutionProvider>[
+          OcrExecutionProvider.cuda,
+          OcrExecutionProvider.cpu,
+        ],
+        cpuReason: null,
+      );
+    }
+    return (
+      providers: const <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+      cpuReason: available.contains(OcrExecutionProvider.directml)
+          ? GpuFallbackReason.directMlNotUsed
+          : null,
+    );
+  }
+  if (isLinux && available.contains(OcrExecutionProvider.cuda)) {
+    return (
+      providers: const <OcrExecutionProvider>[
+        OcrExecutionProvider.cuda,
+        OcrExecutionProvider.cpu,
+      ],
+      cpuReason: null,
+    );
+  }
+  return (
+    providers: const <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+    cpuReason: GpuFallbackReason.platformCpuOnly,
+  );
+}
+
+Future<
+  ({
+    List<OcrExecutionProvider> providers,
+    GpuFallbackReason? cpuReason,
+    String? detail,
+    GpuRuntimeKind? missingRuntime,
+  })
+>
+_resolvePanelProviders(OcrSessionFactory factory) async {
+  Set<OcrExecutionProvider> available = const <OcrExecutionProvider>{};
+  String? probeError;
+  if (Platform.isWindows || Platform.isLinux) {
+    try {
+      available = await factory.availableAcceleratedProviders();
+    } on Object catch (error) {
+      probeError = '$error';
+    }
+  }
+  final ({List<OcrExecutionProvider> providers, GpuFallbackReason? cpuReason})
+  picked = selectMangaPanelProviders(
+    isWindows: Platform.isWindows,
+    isLinux: Platform.isLinux,
+    available: available,
+  );
+  if (picked.providers.first != OcrExecutionProvider.cpu) {
+    return (
+      providers: picked.providers,
+      cpuReason: null,
+      detail: null,
+      missingRuntime: null,
+    );
+  }
+  if (picked.cpuReason == GpuFallbackReason.directMlNotUsed) {
+    return (
+      providers: picked.providers,
+      cpuReason: picked.cpuReason,
+      detail: null,
+      missingRuntime: null,
+    );
+  }
+  if (probeError != null) {
+    return (
+      providers: picked.providers,
+      cpuReason: GpuFallbackReason.runtimeError,
+      detail: probeError,
+      missingRuntime: null,
+    );
+  }
+  if (Platform.isWindows) {
+    final GpuAccelerationStatus gpuStatus = await gpuAccelerationStatus();
+    final (
+      :GpuFallbackReason reason,
+      :String? detail,
+      :GpuRuntimeKind? missingRuntime,
+    ) = classifyWindowsCpuFallback(
+      gpuStatus,
+    );
+    return (
+      providers: picked.providers,
+      cpuReason: reason,
+      detail: detail,
+      missingRuntime: missingRuntime,
+    );
+  }
+  return (
+    providers: picked.providers,
+    cpuReason: picked.cpuReason ?? GpuFallbackReason.platformCpuOnly,
+    detail: null,
+    missingRuntime: null,
+  );
+}
+
+/// 探测分镜检测模型在本机将使用的后端（设置页在未打开漫画时也能展示实际后端与退回原因）。
+Future<MangaPanelBackendStatus> probeMangaPanelBackendStatus() async {
+  final OcrSessionFactory Function()? builder = ocrSessionFactoryBuilder;
+  if (builder == null) {
+    const MangaPanelBackendStatus status = MangaPanelBackendStatus(
+      effective: OcrExecutionProvider.cpu,
+      fallbackReason: GpuFallbackReason.platformCpuOnly,
+    );
+    mangaPanelBackendStatus.value = status;
+    return status;
+  }
+  final OcrSessionFactory raw = builder();
+  final OcrSessionFactory factory = isGpuRuntimeSupported
+      ? GpuAwareOnnxSessionFactory(raw)
+      : raw;
+  final (
+    :List<OcrExecutionProvider> providers,
+    :GpuFallbackReason? cpuReason,
+    :String? detail,
+    :GpuRuntimeKind? missingRuntime,
+  ) = await _resolvePanelProviders(
+    factory,
+  );
+  final MangaPanelBackendStatus status = MangaPanelBackendStatus(
+    effective: providers.first,
+    fallbackReason: providers.first == OcrExecutionProvider.cpu
+        ? cpuReason
+        : null,
+    detail: detail,
+    missingRuntime: missingRuntime,
+  );
+  mangaPanelBackendStatus.value = status;
+  return status;
+}
+
 Future<PanelDetector?> createMangaPanelDetector() async {
   final MangaPanelModelStatus status = await mangaPanelModelStatus();
   if (!status.available) return null;
   final OcrSessionFactory Function()? builder = ocrSessionFactoryBuilder;
   if (builder == null) return null;
-  final OcrSessionFactory factory = builder();
-  final File model = await mangaPanelModelFile();
-  final OcrSession session = await factory.createSession(
-    model.path,
-    providers: <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+  final OcrSessionFactory raw = builder();
+  final OcrSessionFactory factory = isGpuRuntimeSupported
+      ? GpuAwareOnnxSessionFactory(raw)
+      : raw;
+  final (
+    :List<OcrExecutionProvider> providers,
+    :GpuFallbackReason? cpuReason,
+    :String? detail,
+    :GpuRuntimeKind? missingRuntime,
+  ) = await _resolvePanelProviders(
+    factory,
+  );
+  final OcrSession session = await openMangaPanelSession(
+    factory,
+    (await mangaPanelModelFile()).path,
+    providers: providers,
+    cpuReason: cpuReason,
+    detail: detail,
+    missingRuntime: missingRuntime,
   );
   return OnnxPanelDetector(
     session,
     modelRevision: kMangaPanelModelManifest.revision,
   );
+}
+
+/// 建分镜会话并把实际后端写进 [mangaPanelBackendStatus]。
+///
+/// 落在 GPU 上的会话包一层 [_CpuFallbackSession]，并先拿一张空白输入跑一次：cuDNN 缺失 / 版本
+/// 不对、显存不够这类错建会话时都不报，第一次 Run 才失败。
+@visibleForTesting
+Future<OcrSession> openMangaPanelSession(
+  OcrSessionFactory factory,
+  String modelPath, {
+  required List<OcrExecutionProvider> providers,
+  GpuFallbackReason? cpuReason,
+  String? detail,
+  GpuRuntimeKind? missingRuntime,
+}) async {
+  OcrProviderResolution? resolved;
+  final OcrSession session = await factory.createSession(
+    modelPath,
+    providers: providers,
+    onProviderResolved: (OcrProviderResolution r) => resolved = r,
+  );
+  final OcrExecutionProvider effective = resolved?.effective ?? providers.first;
+  final String? failure = resolved?.fallbackReason;
+  if (effective == OcrExecutionProvider.cpu) {
+    mangaPanelBackendStatus.value = MangaPanelBackendStatus(
+      effective: effective,
+      fallbackReason: failure != null
+          ? GpuFallbackReason.runtimeError
+          : cpuReason,
+      detail: failure ?? detail,
+      missingRuntime: missingRuntime,
+    );
+    return session;
+  }
+  mangaPanelBackendStatus.value = MangaPanelBackendStatus(effective: effective);
+  final _CpuFallbackSession guarded = _CpuFallbackSession(
+    session,
+    openCpu: () => factory.createSession(
+      modelPath,
+      providers: const <OcrExecutionProvider>[OcrExecutionProvider.cpu],
+    ),
+    onFallback: (Object error) {
+      mangaPanelBackendStatus.value = MangaPanelBackendStatus(
+        effective: OcrExecutionProvider.cpu,
+        fallbackReason: GpuFallbackReason.runtimeError,
+        detail: '$error',
+      );
+    },
+  );
+  try {
+    await guarded.run(<String, OcrTensor>{
+      kPanelModelInputName: OcrTensor.float32(
+        Float32List(3 * kDetInputSize * kDetInputSize),
+        const <int>[1, 3, kDetInputSize, kDetInputSize],
+      ),
+    });
+  } on Object {
+    await guarded.close();
+    rethrow;
+  }
+  return guarded;
+}
+
+/// GPU 会话跑失败时换成 CPU 会话、把这次重跑一遍；之后一直用 CPU。
+///
+/// 调用方（[OnnxPanelDetector]）自己串行化 [run]，这里不另排队；[close] 可能与 [run] 交错
+/// （翻走关书），关掉之后不再建新会话。
+class _CpuFallbackSession implements OcrSession {
+  _CpuFallbackSession(
+    this._session, {
+    required Future<OcrSession> Function() openCpu,
+    required void Function(Object error) onFallback,
+  }) : _openCpu = openCpu,
+       _onFallback = onFallback;
+
+  OcrSession _session;
+  final Future<OcrSession> Function() _openCpu;
+  final void Function(Object error) _onFallback;
+  bool _onCpu = false;
+  bool _closed = false;
+
+  @override
+  Future<Map<String, OcrTensor>> run(Map<String, OcrTensor> inputs) async {
+    try {
+      return await _session.run(inputs);
+    } on Exception catch (error, stack) {
+      if (_onCpu || _closed) rethrow;
+      // CPU 会话也可能建不成，所以 GPU 的原因先落日志。
+      ErrorLogService.instance.log('MangaPanel.gpuRun', error, stack);
+      final OcrSession cpu = await _openCpu();
+      if (_closed) {
+        await cpu.close();
+        rethrow;
+      }
+      final OcrSession gpu = _session;
+      _session = cpu;
+      _onCpu = true;
+      _onFallback(error);
+      await gpu.close();
+      return cpu.run(inputs);
+    }
+  }
+
+  @override
+  Future<void> close() {
+    _closed = true;
+    return _session.close();
+  }
 }
 
 Future<String> _sha256(File file) => ffcSha256File(file.path);

@@ -16,6 +16,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
 import '../../helpers/source_guard.dart';
 
 AudioCue _cueOf(String raw) {
@@ -210,7 +211,11 @@ void main() {
     testWidgets('\\an5 居中锚点的旋转招牌几何不变（既有行为不被这次改动挪动）', (tester) async {
       // \an5 = 中中，对齐点本来就是盒中心 → 新旧原点同一个点，像素级不动。
       await pumpPositioned(tester, _cueOf(r'{\an5\frz30\pos(640,360)}看板'));
-      final Rect r = tester.getRect(find.text('看').first);
+      final Rect r = shapedGraphemeRect(
+        tester,
+        '看',
+        within: find.byType(VideoSubtitleOverlay),
+      );
       expect(
         r.center.dx,
         closeTo(640, 60),

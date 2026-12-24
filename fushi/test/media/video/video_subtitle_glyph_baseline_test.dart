@@ -19,6 +19,8 @@ import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 const String _kLatinFamily = 'SubtitleBaselineLatin';
 
 /// 字幕通用回退链（[kSubtitleCjkFontFallbacks]）里的族名。
@@ -139,13 +141,28 @@ void main() {
       );
       await tester.pump();
 
-      final double a = _baselineY(tester, find.text('A').first);
-      final double other = _baselineY(tester, find.text(_kFallbackChar).first);
-      final double b = _baselineY(tester, find.text('B').first);
-      expect(other, moreOrLessEquals(a, epsilon: 0.01));
-      expect(b, moreOrLessEquals(a, epsilon: 0.01));
+      // 整行落在单一强制 strut 的塑形段落里，三个字形共用同一基线与行盒顶底。
+      final Rect a = shapedGraphemeRect(
+        tester,
+        'A',
+        within: find.byType(VideoSubtitleOverlay),
+      );
+      final Rect other = shapedGraphemeRect(
+        tester,
+        _kFallbackChar,
+        within: find.byType(VideoSubtitleOverlay),
+      );
+      final Rect b = shapedGraphemeRect(
+        tester,
+        'B',
+        within: find.byType(VideoSubtitleOverlay),
+      );
+      expect(other.top, moreOrLessEquals(a.top, epsilon: 0.01));
+      expect(other.bottom, moreOrLessEquals(a.bottom, epsilon: 0.01));
+      expect(b.top, moreOrLessEquals(a.top, epsilon: 0.01));
+      expect(b.bottom, moreOrLessEquals(a.bottom, epsilon: 0.01));
 
-      // 每个字形 Text 都挂了强制 strut（含描边/填充分层的任何一层）。
+      // 段落 Text 仍挂强制 strut（含描边 / 填充分层的任何一层）。
       final Iterable<Text> glyphs = tester
           .widgetList<Text>(
             find.descendant(
@@ -153,15 +170,13 @@ void main() {
               matching: find.byType(Text),
             ),
           )
-          .where(
-            (Text t) => <String>{'A', _kFallbackChar, 'B'}.contains(t.data),
-          );
+          .where((Text t) => t.data == 'A${_kFallbackChar}B');
       expect(glyphs, isNotEmpty);
       for (final Text t in glyphs) {
         expect(
           t.strutStyle?.forceStrutHeight,
           isTrue,
-          reason: 'glyph "${t.data}" must carry the forced subtitle strut',
+          reason: 'paragraph "${t.data}" must carry the forced subtitle strut',
         );
       }
     },

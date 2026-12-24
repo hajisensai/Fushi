@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubChapter;
@@ -128,11 +131,20 @@ abstract final class ReaderResourceSanitizer {
   static Uint8List sanitizeCssBytes(Uint8List raw) => _native.css(raw);
 
   /// [sanitizeCssBytes] 的后台 isolate 版：自己读 [filePath]。
-  static Future<Uint8List> sanitizeCssFileOffUi(String filePath) =>
-      runIsolateWithRoots(
-        () => sanitizeCssBytes(File(filePath).readAsBytesSync()),
-        debugName: 'reader-css',
-      );
+  ///
+  /// Linux 上多一步：书自己转回横排的块补竖排字形特性的复位
+  /// （[VerticalGlyphFeatures.resetInHorizontalBlocks]），也在后台做；其它平台原样返回。
+  /// 平台在进 isolate 前取好传过去。
+  static Future<Uint8List> sanitizeCssFileOffUi(String filePath) {
+    final TargetPlatform platform = defaultTargetPlatform;
+    return runIsolateWithRoots(
+      () => VerticalGlyphFeatures.resetInHorizontalBlocksBytes(
+        sanitizeCssBytes(File(filePath).readAsBytesSync()),
+        platform: platform,
+      ),
+      debugName: 'reader-css',
+    );
+  }
 
   /// 单步：自闭合非 void 元素展开成成对标签。
   static String sanitizeXhtml(String html) =>
