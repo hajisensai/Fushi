@@ -36,6 +36,8 @@ import 'package:analyzer/src/dart/analysis/byte_store.dart';
 import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
 import 'package:analyzer/src/dart/analysis/file_content_cache.dart';
 import 'package:analyzer/src/dart/analysis/file_state.dart';
+import 'package:analyzer/src/dart/analysis/results.dart'
+    show ResolvedLibraryResultImpl, ResolvedUnitResultImpl;
 import 'package:analyzer/src/dart/analysis/status.dart';
 import 'package:analyzer/src/dart/element/element.dart';
 import 'package:analyzer/src/dart/element/type_system.dart';
@@ -656,6 +658,7 @@ class PluginServer {
     if (_eventsSubscription case var eventsSubscription?) {
       _eventsSubscription = null;
       await eventsSubscription.cancel();
+      _resolvedUnits.clear();
     }
 
     var contextCollection = AnalysisContextCollectionImpl(
@@ -671,15 +674,22 @@ class PluginServer {
           ({required analysisOptionsBuilder}) => analysisOptionsBuilder
             ..warning = false
             ..lint = false,
-      withFineDependencies: true,
+      // Fushi patch (PATCHES.md, BUG-6453): upstream passes `true`. The
+      // per-library requirement manifests it records are used to skip work
+      // after an edit; a one-shot analysis never reads them, and they cost
+      // more than a gigabyte on this repository.
+      withFineDependencies: false,
       drainStreams: false,
     );
     _contextCollection = contextCollection;
     _updatePriorityFiles();
     _eventsSubscription = contextCollection.scheduler.events.listen((event) {
-      if (event is ResolvedUnitResult) {
-        _handleResolvedUnit(event);
-      } else if (event is AnalysisStatus) {
+      if (event is ResolvedUnitResultImpl) {
+        _collectResolvedUnit(event);
+        return;
+      }
+      _finishResolvedLibrary();
+      if (event is AnalysisStatus) {
         _handleAnalysisStatus(event);
       } else if (event is ErrorsResult) {
         _handleErrorsResult(event);
@@ -1114,28 +1124,56 @@ class PluginServer {
     );
   }
 
-  Future<void> _handleResolvedUnit(ResolvedUnitResult unitResult) async {
-    var analysisContext = unitResult.session.analysisContext;
-    if (!analysisContext.contextRoot.isAnalyzed(unitResult.path)) {
-      return;
-    }
-    if (unitResult.unit.declaredFragment !=
-        unitResult.libraryElement.firstFragment) {
-      return;
-    }
-    var session = unitResult.session;
-    var activeSession = _filesBeingAnalyzed[unitResult.path];
-    if (activeSession == session) {
-      return;
-    }
-    _filesBeingAnalyzed[unitResult.path] = session;
-    try {
-      var file = _resourceProvider.getFile(unitResult.path);
-      var analysisOptions = analysisContext.getAnalysisOptionsForFile(file);
-      var libraryResult = await analysisContext.currentSession
-          .getResolvedLibrary(unitResult.path);
-      if (libraryResult is! ResolvedLibraryResult) return;
+  /// The units of the library the driver is reporting.
+  final List<ResolvedUnitResultImpl> _resolvedUnits = [];
 
+  /// Fushi patch (PATCHES.md, BUG-6453): the driver resolves a library as a
+  /// whole and reports its units one after another, with no other event in
+  /// between. Upstream keeps only the defining unit and asks the driver for the
+  /// library, which resolves every library a second time.
+  void _collectResolvedUnit(ResolvedUnitResultImpl unitResult) {
+    if (_resolvedUnits.isNotEmpty &&
+        (!identical(
+              _resolvedUnits.first.libraryElement,
+              unitResult.libraryElement,
+            ) ||
+            _resolvedUnits.any((e) => e.path == unitResult.path))) {
+      _finishResolvedLibrary();
+    }
+    _resolvedUnits.add(unitResult);
+  }
+
+  /// Analyzes the library collected by [_collectResolvedUnit], if any. Any
+  /// event that is not a unit of that library ends it.
+  void _finishResolvedLibrary() {
+    if (_resolvedUnits.isEmpty) return;
+    var units = _resolvedUnits.toList();
+    _resolvedUnits.clear();
+    _handleResolvedLibrary(
+      ResolvedLibraryResultImpl(
+        session: units.first.session,
+        element: units.first.libraryElement,
+        units: units,
+      ),
+    );
+  }
+
+  Future<void> _handleResolvedLibrary(
+    ResolvedLibraryResultImpl libraryResult,
+  ) async {
+    var session = libraryResult.session;
+    var analysisContext = session.analysisContext;
+    var path = libraryResult.element.firstFragment.source.fullName;
+    if (!analysisContext.contextRoot.isAnalyzed(path)) {
+      return;
+    }
+    if (_filesBeingAnalyzed[path] == session) {
+      return;
+    }
+    _filesBeingAnalyzed[path] = session;
+    try {
+      var file = _resourceProvider.getFile(path);
+      var analysisOptions = analysisContext.getAnalysisOptionsForFile(file);
       var diagnosticsContext = _LibraryDiagnosticsContext.forResolvedLibrary(
         analysisContext,
         libraryResult,
