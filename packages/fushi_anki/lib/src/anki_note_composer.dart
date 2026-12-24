@@ -344,30 +344,42 @@ mixin AnkiNoteComposer {
     return fallback;
   }
 
+  /// 刷新后把选中项对回新清单：真实 id 优先（Anki 里改名也跟得上），名字兜底；旧版存的
+  /// 列表下标不参与比较（[isAnkiListIndexId]，BUG-6451）。
   @protected
-  AnkiDeck selectDeckAfterFetch(List<AnkiDeck> decks, AnkiSettings current) =>
-      decks.firstWhereOrNull((d) => d.id == current.selectedDeckId) ??
-      (current.selectedDeckName != null
-          ? decks.firstWhereOrNull((d) => d.name == current.selectedDeckName)
-          : null) ??
-      decks.firstWhereOrNull(
-        (d) => !d.name.toLowerCase().startsWith('default'),
-      ) ??
-      decks.first;
+  AnkiDeck selectDeckAfterFetch(List<AnkiDeck> decks, AnkiSettings current) {
+    final int? id = current.selectedDeckId;
+    final bool idIsIndex = isAnkiListIndexId(
+      id,
+      current.availableDecks.map((AnkiDeck d) => d.id),
+    );
+    final String? name =
+        resolveSelectedDeck(current)?.name ?? current.selectedDeckName;
+    return (idIsIndex ? null : decks.firstWhereOrNull((d) => d.id == id)) ??
+        decks.firstWhereOrNull((d) => d.name == name) ??
+        decks.firstWhereOrNull(
+          (d) => !d.name.toLowerCase().startsWith('default'),
+        ) ??
+        decks.first;
+  }
 
   @protected
   AnkiNoteType selectNoteTypeAfterFetch(
     List<AnkiNoteType> noteTypes,
     AnkiSettings current,
-  ) =>
-      noteTypes.firstWhereOrNull((t) => t.id == current.selectedNoteTypeId) ??
-      (current.selectedNoteTypeName != null
-          ? noteTypes.firstWhereOrNull(
-              (t) => t.name == current.selectedNoteTypeName,
-            )
-          : null) ??
-      NoteTypePresets.preferred(noteTypes) ??
-      noteTypes.first;
+  ) {
+    final int? id = current.selectedNoteTypeId;
+    final bool idIsIndex = isAnkiListIndexId(
+      id,
+      current.availableNoteTypes.map((AnkiNoteType t) => t.id),
+    );
+    final String? name =
+        current.selectedNoteType?.name ?? current.selectedNoteTypeName;
+    return (idIsIndex ? null : noteTypes.firstWhereOrNull((t) => t.id == id)) ??
+        noteTypes.firstWhereOrNull((t) => t.name == name) ??
+        NoteTypePresets.preferred(noteTypes) ??
+        noteTypes.first;
+  }
 
   @protected
   Map<String, String> fieldMappingsAfterFetch(

@@ -191,6 +191,104 @@ void main() {
     },
   );
 
+  group('BUG-6451：AnkiMobile 里增删牌组 / 笔记类型后刷新', () {
+    Map<String, Object?> info(List<String> decks, List<String> types) =>
+        <String, Object?>{
+          'decks': <Object>[
+            for (final String d in decks) <String, Object?>{'name': d},
+          ],
+          'notetypes': <Object>[
+            for (final String t in types)
+              <String, Object?>{
+                'name': t,
+                'fields': <Object>[
+                  <String, Object?>{'name': '$t front'},
+                ],
+              },
+          ],
+        };
+
+    late Map<String, Object?> payload;
+    AnkiMobileRepository newRepo() => AnkiMobileRepository(
+      openUrl: (_) async => true,
+      readInfoForAddingJson: () async =>
+          AnkiMobilePasteboardRead.ok(jsonEncode(payload)),
+    );
+
+    void expectKept(AnkiSettings s) {
+      expect(s.selectedDeckName, 'Japanese');
+      expect(s.selectedNoteTypeName, 'Vocab');
+      expect(s.fieldMappings['Vocab front'], '{expression}');
+      // 界面按 id 勾选：id 必须指向清单里同名的那一项。
+      expect(
+        s.availableDecks.singleWhere((d) => d.id == s.selectedDeckId).name,
+        'Japanese',
+      );
+      expect(
+        s.availableNoteTypes
+            .singleWhere((t) => t.id == s.selectedNoteTypeId)
+            .name,
+        'Vocab',
+      );
+    }
+
+    test('选中项与字段映射不变', () async {
+      final AnkiMobileRepository repo = newRepo();
+      payload = info(
+        <String>['Default', 'Japanese', 'Mining'],
+        <String>['Basic', 'Vocab'],
+      );
+      await repo.consumeInfoForAddingPasteboard();
+      await repo.updateSettings(
+        (AnkiSettings s) => s.copyWith(
+          selectedDeckId: s.availableDecks[1].id,
+          selectedDeckName: 'Japanese',
+          selectedNoteTypeId: s.availableNoteTypes[1].id,
+          selectedNoteTypeName: 'Vocab',
+          fieldMappings: <String, String>{'Vocab front': '{expression}'},
+        ),
+      );
+
+      payload = info(
+        <String>['Default', 'English', 'Japanese', 'Mining'],
+        <String>['Basic', 'Cloze', 'Vocab'],
+      );
+      await repo.consumeInfoForAddingPasteboard();
+      expectKept(await repo.loadSettings());
+
+      payload = info(<String>['Japanese', 'Mining'], <String>['Vocab']);
+      await repo.consumeInfoForAddingPasteboard();
+      expectKept(await repo.loadSettings());
+    });
+
+    test('旧存档的 id 是列表下标：第一次刷新按名字对回', () async {
+      final AnkiMobileRepository repo = newRepo();
+      await repo.saveSettings(
+        const AnkiSettings(
+          selectedDeckId: 1,
+          selectedDeckName: 'Japanese',
+          selectedNoteTypeId: 1,
+          selectedNoteTypeName: 'Vocab',
+          availableDecks: <AnkiDeck>[
+            AnkiDeck(id: 0, name: 'Default'),
+            AnkiDeck(id: 1, name: 'Japanese'),
+          ],
+          availableNoteTypes: <AnkiNoteType>[
+            AnkiNoteType(id: 0, name: 'Basic', fields: <String>['Front']),
+            AnkiNoteType(id: 1, name: 'Vocab', fields: <String>['Vocab front']),
+          ],
+          fieldMappings: <String, String>{'Vocab front': '{expression}'},
+        ),
+      );
+      payload = info(
+        <String>['Default', 'English', 'Japanese'],
+        <String>['Basic', 'Cloze', 'Vocab'],
+      );
+      await repo.consumeInfoForAddingPasteboard();
+      expectKept(await repo.loadSettings());
+    });
+  });
+
   test('mineEntry opens addnote URL from persisted settings', () async {
     final launched = <Uri>[];
     final repo = AnkiMobileRepository(
