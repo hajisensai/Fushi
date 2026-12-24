@@ -777,9 +777,6 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   int? _wantedMs;
   int? _seenMs;
 
-  SchedRemoteFailure _down() =>
-      SchedRemoteFailure(SchedRemoteFailureKind.unreachable, link.downWhy);
-
   @override
   String get name => nodeName(link.machine);
 
@@ -854,8 +851,17 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     SchedSnapshot snapshot, {
     required void Function(String line) log,
   }) async {
+    // That the node is healthy is on record for every scheduler here: this
+    // one may have only just started and not have looked yet.
+    String? why;
+    if (_node == null || link.up?.boot != _boot) why = (await probe()).why;
     final SchedRemote? node = _node;
-    if (node == null || link.up?.boot != _boot) throw _down();
+    if (node == null || link.up?.boot != _boot) {
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.gone,
+        why ?? link.downWhy,
+      );
+    }
     _inUse = true;
     await node.ready(slot, snapshot, log: log);
   }

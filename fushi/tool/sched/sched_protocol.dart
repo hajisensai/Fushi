@@ -501,7 +501,18 @@ const int kSchedProtocol = 1;
 ///
 /// 61: a snapshot goes to a cloud machine as what differs from one the
 /// mailbox has, not whole every time (BUG-6439). Wire unchanged.
-const int kSchedGeneration = 61;
+///
+/// 62: the `exes` probe starts the sweep of a worker's unused caches
+/// (worker_cache.sh, BUG-6402), and a probed Chrome leaves no copy of
+/// itself on macOS. Wire unchanged.
+///
+/// 63: a scheduler that only just started looks for a cloud machine before it
+/// says there is none, and that there is none counts against neither the node
+/// nor the units. A batch the OOM killer ended says what its memory key needs
+/// at least, and the cloud machines go by each other's peaks. None of them
+/// takes an analyze of the whole app at once; its directories go there as it
+/// did. Wire unchanged.
+const int kSchedGeneration = 63;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

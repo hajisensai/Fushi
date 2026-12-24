@@ -65,6 +65,7 @@ import '../test_flow/dist_plan.dart'
     show
         DistPlatform,
         DistSpeed,
+        distAnalyzeScopeParent,
         distHostPlatform,
         kDistAppPackage,
         kDistCoverageProcessCost,
@@ -1278,7 +1279,7 @@ class SchedDaemon {
   /// whenever the file changed ([_refreshPeaks]).
   late final SchedPeakStore _peakStore = SchedPeakStore(heavyDir);
 
-  /// Remote node -> memory key (SchedJob.memKey) -> peaks its worker
+  /// Remote node ([schedMeasuredAs]) -> memory key (SchedJob.memKey) -> peaks its worker
   /// reported with each batch's size, oldest first ([_peakStore]): what a
   /// batch under that key books there ([SchedNode.measuredMb],
   /// schedMeasuredBookMb over the newest of all sizes), and what a test
@@ -1289,7 +1290,7 @@ class SchedDaemon {
 
   /// Remote node -> memory key -> the most a batch under that key had
   /// reached when its worker ended it at its ceiling there (DIST_MEM_CAP_MB,
-  /// at most the node's budget): one such end is a measurement past what
+  /// at most the node's budget), or the machine's OOM killer did: one such end is a measurement past what
   /// the node can give, so the key needs at least that there from then on
   /// and, past the node's budget, cannot run there ([_measuredOn]) --
   /// without five samples first, every one of them a batch run into the
@@ -1349,12 +1350,14 @@ class SchedDaemon {
     bool overCap = false,
   }) {
     final List<SchedPeakSample> peaks =
-        (_peaks[node] ??= <String, List<SchedPeakSample>>{})[key] ??=
+        (_peaks[schedMeasuredAs(node)] ??=
+                <String, List<SchedPeakSample>>{})[key] ??=
             <SchedPeakSample>[];
     peaks.add((mb: peakMb, units: units));
     if (peaks.length > kSchedPeakSamplesKept) peaks.removeAt(0);
     if (overCap && schedMemKeyFixedShape(key)) {
-      final Map<String, int> past = _pastCap[node] ??= <String, int>{};
+      final Map<String, int> past = _pastCap[schedMeasuredAs(node)] ??=
+          <String, int>{};
       if (peakMb > (past[key] ?? 0)) past[key] = peakMb;
     }
   }
@@ -1369,7 +1372,9 @@ class SchedDaemon {
     _refreshPeaks();
     final Map<String, int> out = <String, int>{
       for (final MapEntry<String, List<SchedPeakSample>> e
-          in (_peaks[node] ?? const <String, List<SchedPeakSample>>{}).entries)
+          in (_peaks[schedMeasuredAs(node)] ??
+                  const <String, List<SchedPeakSample>>{})
+              .entries)
         if (schedMeasuredBookMb(<int>[
               for (final SchedPeakSample s in e.value) s.mb,
             ])
@@ -1377,7 +1382,7 @@ class SchedDaemon {
           e.key: mb,
     };
     for (final MapEntry<String, int> e
-        in (_pastCap[node] ?? const <String, int>{}).entries) {
+        in (_pastCap[schedMeasuredAs(node)] ?? const <String, int>{}).entries) {
       final int past = heavyPadMb(e.value);
       if (past > (out[e.key] ?? 0)) out[e.key] = past;
     }
@@ -2462,7 +2467,7 @@ class SchedDaemon {
       n.memTotalMb,
       share: n.remote.memBudgetShare,
       dedicatedMemory: n.remote.dedicatedMemory,
-      pastCapMb: _pastCap[n.name]?[j.memKey],
+      pastCapMb: _pastCap[schedMeasuredAs(n.name)]?[j.memKey],
     );
     final int need = schedRemoteNeedMb(
       measuredMb: schedLeastMeasured(
@@ -2497,7 +2502,7 @@ class SchedDaemon {
     if (!measured &&
         n.remote is SchedWakeable &&
         j.kind == SchedJobKind.analyze &&
-        j.memScope == kDistAppPackage &&
+        distAnalyzeScopeParent(j.memScope ?? '') == kDistAppPackage &&
         admission > kSchedCloudAnalyzeMb) {
       admission = kSchedCloudAnalyzeMb;
     }
@@ -2534,7 +2539,8 @@ class SchedDaemon {
   /// null for a key of a fixed shape (an analyze, a build: one size) or
   /// with too few such batches.
   int? _batchMeasuredOn(String node, List<String> keys, int units) {
-    final Map<String, List<SchedPeakSample>>? byKey = _peaks[node];
+    final Map<String, List<SchedPeakSample>>? byKey =
+        _peaks[schedMeasuredAs(node)];
     if (byKey == null) return null;
     for (final String k in keys) {
       final List<SchedPeakSample>? samples = byKey[k];
@@ -2571,6 +2577,13 @@ class SchedDaemon {
       capMb: j.localCapMb,
       memMeasured: j.memMeasured,
       memScope: j.memScope,
+      analyzesTrees: switch (j.work) {
+        SchedAnalyzeWork(:final String dir, :final List<String> paths) =>
+          dir == kDistAppPackage &&
+              paths.isNotEmpty &&
+              !paths.any((String p) => p.endsWith('.dart')),
+        _ => false,
+      },
       light: j.light,
       worktreeExclusive: j.worktreeExclusive,
       flutterVersion: j.flutterVersion,
@@ -3550,13 +3563,24 @@ class SchedDaemon {
       final int? peak = r.peakMb;
       final ({int capMb, int seenMb})? over = r.overCap;
       final int? sample = peak ?? over?.seenMb;
+      // Ended without a verdict by the machine's memory: a SIGKILL from
+      // outside the worker (the OOM killer, jetsam;
+      // DistExitStatus.killedExit), or a red that is no verdict of the
+      // command (not its 1) while the kernel's OOM killer struck on the
+      // machine -- that counter is the machine's, so a 1 next to another
+      // slot's kill stays a verdict.
+      final int? killed = r.killedExit;
+      final int? oom = r.oomKills;
+      final bool outOfMemory =
+          r.exitCode != 0 &&
+          (killed != null || (oom != null && oom > 0 && r.exitCode != 1));
       if (sample != null) {
         // For every daemon of the machine, this one included.
         _peakStore.append((
           node: n.name,
           memKey: j.memKey,
           peakMb: sample,
-          overCapMb: over?.capMb,
+          overCapMb: over?.capMb ?? (outOfMemory ? sample : null),
           units: t.units.length,
           endedUs: _nowUs,
         ));
@@ -3619,17 +3643,9 @@ class SchedDaemon {
         );
         return;
       }
-      // Ended without a verdict by the machine's memory: a SIGKILL from
-      // outside the worker (the OOM killer, jetsam;
-      // DistExitStatus.killedExit), or a red that is no verdict of the
-      // command (not its 1) while the kernel's OOM killer struck on the
-      // machine -- that counter is the machine's, so a 1 next to another slot's kill stays a verdict. A memory
-      // failure of the node: it rests, the units go elsewhere, the peak
-      // above was noted for the job's memory key.
-      final int? killed = r.killedExit;
-      final int? oom = r.oomKills;
-      if (r.exitCode != 0 &&
-          (killed != null || (oom != null && oom > 0 && r.exitCode != 1))) {
+      // A memory failure of the node: it rests, the units go elsewhere, the
+      // peak above was noted for the job's memory key.
+      if (outOfMemory) {
         _remoteFailed(
           t,
           n,
@@ -3724,7 +3740,8 @@ class SchedDaemon {
         );
     // Busy, taken, leftovers: another run holds the slot. Memory: what this
     // job needs against what the machine has (refused) or could give (a
-    // kill, past the ceiling). Killed: this scheduler stopped it. None of it
+    // kill, past the ceiling). Killed: this scheduler stopped it. Gone:
+    // there is no machine it could be about. None of it
     // says the node cannot run work; every other failure does, whatever its
     // kind or text -- a prepare only as above.
     final bool againstNode =
@@ -3734,6 +3751,7 @@ class SchedDaemon {
           SchedRemoteFailureKind.busy ||
           SchedRemoteFailureKind.taken ||
           SchedRemoteFailureKind.leftovers ||
+          SchedRemoteFailureKind.gone ||
           SchedRemoteFailureKind.memory => false,
           SchedRemoteFailureKind.prepare => preparedElsewhere,
           SchedRemoteFailureKind.unreachable ||
@@ -3758,6 +3776,7 @@ class SchedDaemon {
           kind == SchedRemoteFailureKind.busy ||
           kind == SchedRemoteFailureKind.taken ||
           kind == SchedRemoteFailureKind.leftovers ||
+          kind == SchedRemoteFailureKind.gone ||
           kind == SchedRemoteFailureKind.memory,
     );
     _sendRemoteLost(t, '${kind.name}: $message');
@@ -3850,9 +3869,9 @@ class SchedDaemon {
       // keeps being refused is bounded by kSchedStalledFor, its units'
       // stall clocks going on across the backoffs (_Job.ran is called
       // only for a batch that ran).
-      case SchedRemoteFailureKind.unreachable:
+      case SchedRemoteFailureKind.unreachable || SchedRemoteFailureKind.gone:
         n.update(
-          (SchedRemoteNodeState s) => s.unhealthyWhy = 'unreachable: $message',
+          (SchedRemoteNodeState s) => s.unhealthyWhy = '${kind.name}: $message',
         );
       case SchedRemoteFailureKind.machine:
         // Quarantined at once (_noteNodeHealth above).
@@ -3886,6 +3905,7 @@ class SchedDaemon {
         kind == SchedRemoteFailureKind.busy ||
         kind == SchedRemoteFailureKind.taken ||
         kind == SchedRemoteFailureKind.leftovers ||
+        kind == SchedRemoteFailureKind.gone ||
         (kind == SchedRemoteFailureKind.memory && memShort != null);
     if (!noFault) {
       for (final int id in t.units) {

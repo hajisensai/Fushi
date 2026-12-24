@@ -54,6 +54,8 @@ Future<Map<String, dynamic>> runPopupPageInChrome(
     '--headless',
     // 管理员（提权）shell 下 Windows Chrome 会降权自重启、原进程立即 exit 0（BUG-5891）。
     '--do-not-de-elevate',
+    // macOS：被杀的 Chrome 不留自身副本（BUG-6402）。
+    '--disable-features=MacAppCodeSignClone',
     '--no-sandbox',
     '--disable-gpu',
     '--no-first-run',

@@ -383,7 +383,8 @@ void main() {
     File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
     expect('${shim('hello').stdout}', isNot(contains('exes=')));
     expect(
-      '${shim('hello tool=git gone=no-such-program-y').stdout}',
+      // A home of its own: exes starts the cache sweep there.
+      '${shim('hello tool=git gone=no-such-program-y', environment: <String, String>{'HOME': workerHome()}).stdout}',
       contains('exes=tool\n'),
     );
   });
