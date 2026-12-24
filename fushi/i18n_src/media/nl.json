@@ -218,7 +218,7 @@
   "media_lock_verify_blocked_title": "Kan niet verifiëren op dit apparaat",
   "media_lock_verify_failed": "Kon niet verifiëren: ${reason}",
   "media_nsfw_cleared_toast": "Niet langer NSFW",
-  "media_nsfw_hint": "Als „NSFW-covers vervagen” aan staat (Instellingen › Weergave), worden NSFW-covers in de bibliotheek en op „Verder”-kaarten vervaagd. Als „Kaartafbeeldingen ook vervagen” aan staat, gebruiken kaarten die ervan gemaakt worden een vervaagde afbeelding.",
+  "media_nsfw_hint": "Als „NSFW-covers vervagen” aan staat (Instellingen › Weergave), worden NSFW-covers in de bibliotheek en op „Verder”-kaarten vervaagd. Als „Kaartafbeeldingen ook vervagen” aan staat, blijven afbeeldingen op kaarten die ervan gemaakt worden vervaagd tot je erop tikt.",
   "media_nsfw_inherited_note": "NSFW omdat het in de NSFW-collectie „${collections}” staat. Zet NSFW op die collectie uit om dit te wijzigen.",
   "media_nsfw_marked_toast": "Gemarkeerd als NSFW",
   "media_nsfw_save_failed": "Kan NSFW niet wijzigen: ${reason}",

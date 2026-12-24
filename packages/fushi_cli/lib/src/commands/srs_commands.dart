@@ -7,6 +7,7 @@ import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
@@ -129,6 +130,17 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
         'Conflict center for held deletions, overwritten settings / flags, pending notes and likely duplicates',
     build: _buildConflicts,
     localizedRender: _renderConflicts,
+  ),
+  CtlCommandSpec(
+    name: 'lookup-exposures',
+    summary: '读到却没查的已学词，以及自动切词与实际所查词的一致率',
+    summaryEn:
+        'Known words read past without a look-up, and how often word splitting matches actual look-ups',
+    usage: '[天数]',
+    usageEn: '[days]',
+    op: SrsLookupOps.exposures,
+    call: _readExposures,
+    render: renderCtlJson,
   ),
   CtlCommandSpec(
     name: 'model-templates',
@@ -1355,6 +1367,17 @@ CtlOpCall _readModel(CtlCommandContext c) {
       SrsModelOps.modelName.name: c.positional(0, '笔记类型名'),
       ..._profileArg(c),
     },
+  );
+}
+
+CtlOpCall _readExposures(CtlCommandContext c) {
+  if (c.rest.length > 1) throw const CtlUsageError('最多给一个天数');
+  final int? days = c.rest.isEmpty ? null : int.tryParse(c.rest.single);
+  if (c.rest.isNotEmpty && (days == null || days < 1)) {
+    throw const CtlUsageError('天数要是正整数');
+  }
+  return CtlOpCall(
+    args: <String, Object?>{SrsLookupOps.days.name: ?days, ..._profileArg(c)},
   );
 }
 

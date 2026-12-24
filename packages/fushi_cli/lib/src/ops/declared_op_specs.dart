@@ -12,6 +12,7 @@ import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
@@ -87,6 +88,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ProfileComboOps.workSplit': ProfileComboOps.workSplit,
   'ProfileComboOps.workRestore': ProfileComboOps.workRestore,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
+  'SrsLookupOps.exposures': SrsLookupOps.exposures,
   'SrsRebuildOps.status': SrsRebuildOps.status,
   'SrsRebuildOps.start': SrsRebuildOps.start,
   'SrsRebuildOps.follow': SrsRebuildOps.follow,

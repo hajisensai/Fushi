@@ -74,7 +74,7 @@ class SrsDonationStatus {
 
   /// 服务端的内容撤回代号：每次关掉「词与查词数据」（[SrsDonationClient.deleteContent]）+1。内容上传原样带回
   /// （[SrsDonationClient.uploadContent] 的 `contentGen`），期间被撤回的上传服务端不收（409 content_revoked）。
-  /// 服务端还没有这一项（迁移 0037 之前）时为 0，与服务端列的默认值一致。
+  /// 服务端还没有这一项（迁移 0036 之前）时为 0，与服务端列的默认值一致。
   final int contentGen;
 
   bool get donated => donation != null;

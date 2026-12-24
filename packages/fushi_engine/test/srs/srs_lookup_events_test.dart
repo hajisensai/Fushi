@@ -46,6 +46,33 @@ SrsLookupEvent _event(
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
+  test('原句：写得进、要了才读得出，默认读（捐赠导出）里没有', () async {
+    final SrsStorage storage = await openTestSrsStorage();
+    final SrsDbStore s = await _open(storage);
+    final SrsLookupEvent plain = _event(1, 5000);
+    const SrsLookupContext context = SrsLookupContext(
+      sentence: '鯨を見た',
+      offset: 0,
+      shownMs: 2400,
+    );
+    final SrsLookupEvent full = SrsLookupEvent.fromJson(<String, Object?>{
+      ...plain.toJson(),
+      'context': context.toJson(),
+    });
+    expect(full.context, context);
+    expect(full.withCardId(_uuid(7)).context, context);
+    expect(await s.recordLookup(full), isTrue);
+    expect(await s.lookupEventsAll().toList(), <SrsLookupEvent>[plain]);
+    expect(
+      await s.lookupEventsAll(withContext: true).toList(),
+      <SrsLookupEvent>[full],
+    );
+    expect(
+      await s.lookupEventsAll(fromMs: 5001, withContext: true).toList(),
+      isEmpty,
+    );
+  });
+
   test('写进去什么读出来什么；同一个事件 ID 只记一次；窗口与词键', () async {
     final SrsStorage storage = await openTestSrsStorage();
     final SrsDbStore s = await _open(storage);

@@ -3916,6 +3916,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ({String? bookKey, String? title})? get lookupBookIdentity =>
       _studyStatsIdentity;
 
+  @override
+  int? get lookupTextShownMs => _controller?.shownMsOf(_lastLookupCue);
+
   /// 收藏词的上下文：查词所在字幕句 + 与视频收藏句同口径的锚点（集下标、cue 起点
   /// 毫秒 / 时长毫秒），收藏夹据此显示原句、跳到那一秒、截该句音频。
   @override

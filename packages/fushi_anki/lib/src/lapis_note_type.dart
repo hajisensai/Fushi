@@ -1993,6 +1993,14 @@ html.mobile .sentence, html:not(.mobile) .sentence-alt,
 .dh-vocab {
   min-width: 0;
 }
+
+/* NSFW 图只靠点按看原图：点开的大图不打码，关掉又遮住。上游悬停就揭开，鼠标扫过即露图，
+   触屏上点完还会一直停在悬停态。同特异性、后置胜出。 */
+.NSFW img:hover,
+.nsfw img:hover,
+.Nsfw img:hover {
+  filter: blur(30px);
+}
 ''';
 
   static final AnkiNoteTypeTemplate template = AnkiNoteTypeTemplate(

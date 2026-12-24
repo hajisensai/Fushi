@@ -270,6 +270,9 @@ class VideoPlayerController extends ChangeNotifier
   SubtitleCueLayer _cueLayer = SubtitleCueLayer();
   int _currentCueIndex = -1;
 
+  /// [_currentCue] 上屏以来的单调时钟（[shownMsOf]）。
+  final Stopwatch _currentCueShown = Stopwatch();
+
   /// TODO-1312：当前**主字幕**活动集（区间 [startMs,endMs] 覆盖 effective 位置的所有
   /// cue 下标，升序）。[_currentCue]/[_currentCueIndex] 仍是「代表」单条（查词锚 / 跳句
   /// / 收藏默认 / 暂停到句尾用，语义不变），本集额外承载「同一时刻重叠的多条 cue 都要
@@ -1016,6 +1019,11 @@ class VideoPlayerController extends ChangeNotifier
 
   @override
   AudioCue? get currentCue => _currentCue;
+
+  /// [cue] 正显示着时，它上屏了多久（真实时间，含暂停）；不是当前句为 null。
+  int? shownMsOf(AudioCue? cue) => cue != null && identical(cue, _currentCue)
+      ? _currentCueShown.elapsedMilliseconds
+      : null;
 
   @override
   int get currentCueIndex => _currentCueIndex;
@@ -5352,6 +5360,9 @@ class VideoPlayerController extends ChangeNotifier
     if (idx != _currentCueIndex) {
       _currentCueIndex = idx;
       _currentCue = _cues[idx];
+      _currentCueShown
+        ..reset()
+        ..start();
       changed = true;
     }
     if (changed) notifyListeners();

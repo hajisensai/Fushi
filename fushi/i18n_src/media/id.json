@@ -218,7 +218,7 @@
   "media_lock_verify_blocked_title": "Tidak dapat memverifikasi di perangkat ini",
   "media_lock_verify_failed": "Tidak dapat memverifikasi: ${reason}",
   "media_nsfw_cleared_toast": "Tidak lagi NSFW",
-  "media_nsfw_hint": "Saat “Buramkan sampul NSFW” aktif (Pengaturan › Tampilan), sampul NSFW diburamkan di pustaka dan di kartu “Lanjutkan”. Saat “Buramkan juga gambar kartu” aktif, kartu yang dibuat darinya memakai gambar yang diburamkan.",
+  "media_nsfw_hint": "Saat “Buramkan sampul NSFW” aktif (Pengaturan › Tampilan), sampul NSFW diburamkan di pustaka dan di kartu “Lanjutkan”. Saat “Buramkan juga gambar kartu” aktif, gambar pada kartu yang dibuat darinya tetap buram sampai Anda mengetuknya.",
   "media_nsfw_inherited_note": "NSFW karena ada di koleksi NSFW “${collections}”. Untuk mengubahnya, matikan NSFW pada koleksi itu.",
   "media_nsfw_marked_toast": "Ditandai sebagai NSFW",
   "media_nsfw_save_failed": "Tidak dapat mengubah NSFW: ${reason}",

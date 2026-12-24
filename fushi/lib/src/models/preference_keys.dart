@@ -256,7 +256,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'auto_update_dictionaries',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'backup_merge_import_settings',
-  // bool（默认 false）：从 NSFW 作品制卡时卡上的封面 / 页图用模糊副本。见
+  // bool（默认 false）：从 NSFW 作品制的卡打 NSFW 标签，卡面遮住封面 / 页图。见
   // media/nsfw/nsfw_card_image.dart。
   'blur_nsfw_card_images',
   // bool（默认 true）：NSFW 作品的封面在库页 / 继续卡等处打模糊。见

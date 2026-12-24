@@ -3056,6 +3056,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
               face: face,
               fields: rendered!.fields,
               definitionsHtml: rendered.fushiCardDefinitions!,
+              nsfw: rendered.nsfw,
               front: rendered.fushiCardFront,
               back: rendered.fushiCardBack,
               topInset: media.padding.top,

@@ -86,7 +86,9 @@ use rusqlite::{Connection, OptionalExtension};
 /// 40032：`erased` + `erased_todo`（彻底清除过什么，复习库重建的两代集合之间补清除用，`cmd/collection_rebuild_carry.rs`）。
 /// 同一号起库里可能有重建出来的集合（`rebuild-` 开头的系统 uid、目录名 `r1-`）：旧版本不认识它们，会把重建库照普通集合同步、
 /// 当无主数据清掉保留的旧库，所以必须打不开这个号的库。
-pub const SCHEMA: i64 = 40_032;
+/// 40033：`lookup_ctx`（查词出自的原句与文字出现多久后查的：只在本机，不进操作、不同步、不进捐赠）+ `lookup_ctx_erased`
+/// （这条查词被彻底清除的那一刻连原句一起删）。
+pub const SCHEMA: i64 = 40_033;
 
 /// 可以就地升到 [SCHEMA] 的旧号：从这些号到 [SCHEMA] 只**新增**表 / 索引 / 触发器（没改、没删任何已有对象），
 /// [install] 每次开库都跑的 `CREATE … IF NOT EXISTS` 补齐新对象、再写下 [SCHEMA]，就是完整的升级。新对象若是派生
@@ -99,7 +101,8 @@ pub const SCHEMA: i64 = 40_032;
 /// - 40029 → 40030：`lookup_card` + `dg_lookup_i` + `dg_lookup_d`（查词彻底清除；已有查词行补进摘要见 [install]）。
 /// - 40030 → 40031：note_languages。
 /// - 40031 → 40032：`erased` + `erased_todo` + `purge_erased_*`，`carried` + `carried_ask`。
-pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029, 40_030, 40_031];
+/// - 40032 → 40033：`lookup_ctx` + `lookup_ctx_erased`。
+pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029, 40_030, 40_031, 40_032];
 
 /// 查词进摘要（`digest.rs` `dg_lookup_*` 触发器、`dg_ix` 的 101 类）的第一个号；从更早的号就地升级时 [install] 补记。
 const LOOKUP_DIGEST_FROM: i64 = 40_030;
@@ -338,6 +341,19 @@ CREATE TABLE IF NOT EXISTS carried (
   PRIMARY KEY (col, kind, id, by)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS carried_ask ON carried (col) WHERE state = 2;
+-- 查词出自的原句（id = 查词事件 ID）。原句是用户在读的内容：只在记下它的这台设备上，不是操作、不同步。off = 查的词在句中的
+-- UTF-16 起点；shown = 这段文字出现到查词的毫秒数；都可能不知道。重建派生层不动它；清除查词时由触发器删。
+CREATE TABLE IF NOT EXISTS lookup_ctx (
+  col INTEGER NOT NULL,
+  id NOT NULL,
+  sentence TEXT NOT NULL,
+  off INTEGER,
+  shown INTEGER,
+  PRIMARY KEY (col, id)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS lookup_ctx_erased AFTER INSERT ON erased WHEN NEW.kind = 101 BEGIN
+  DELETE FROM lookup_ctx WHERE col = NEW.col AND id = NEW.id;
+END;
 CREATE TABLE IF NOT EXISTS media_gen (
   col INTEGER NOT NULL,
   loc TEXT NOT NULL,
@@ -1360,7 +1376,7 @@ mod tests {
                 .collect::<Result<_, _>>()
                 .unwrap()
         };
-        let want: [(&str, &[&str]); 19] = [
+        let want: [(&str, &[&str]); 20] = [
             (
                 "collections",
                 &[
@@ -1466,6 +1482,16 @@ mod tests {
                     "loc TEXT NN PK2",
                     "device BLOB NN PK3",
                     "gen INTEGER NN",
+                ],
+            ),
+            (
+                "lookup_ctx",
+                &[
+                    "col INTEGER NN PK1",
+                    "id  NN PK2",
+                    "sentence TEXT NN",
+                    "off INTEGER",
+                    "shown INTEGER",
                 ],
             ),
             (

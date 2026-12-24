@@ -102,6 +102,23 @@ void main() {
     expect(seen, greaterThanOrEqualTo(8), reason: '构造点扫描失效');
   });
 
+  test('建弹窗栈的每个文件都给原句来源（不给 = 那里的查词没有语境）', () {
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      if (f.isGenerated ||
+          _constructorCalls(f, 'DictionaryPopupController').isEmpty) {
+        continue;
+      }
+      expect(
+        containsIdentifierCall(f.masked, 'attachLookupCounter') ||
+            f.masked.contains('.lookupSentence = ') ||
+            // 共用栈：成为渲染方的宿主页经 onSharedLookupPopupClaimed 接。
+            f.masked.contains('onSharedLookupPopupClaimed('),
+        isTrue,
+        reason: '${f.path}：调 attachLookupCounter 或设 controller.lookupSentence',
+      );
+    }
+  });
+
   test('弹窗栈 controller 是 app 内弹窗查词的唯一收口', () {
     final String src = listedSourceFile(
       'lib/src/pages/implementations/dictionary_popup_controller.dart',

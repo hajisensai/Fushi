@@ -3196,8 +3196,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 「制卡图片也模糊」：从 NSFW 作品制卡时，卡上的封面 / 页图用模糊后的副本。
-  /// 默认关：卡里存的是模糊图，以后取消也恢复不了已制的卡（拍板台 w04vrhUAaX 建议）。
+  /// 「制卡图片也模糊」：从 NSFW 作品制的卡打 `NSFW` 标签，卡面默认遮住封面 / 页图，
+  /// 点按看原图（卡里存的是原图）。默认关。
   bool get blurNsfwCardImages => prefOf<bool>('blur_nsfw_card_images', false);
 
   Future<void> setBlurNsfwCardImages(bool value) async {
