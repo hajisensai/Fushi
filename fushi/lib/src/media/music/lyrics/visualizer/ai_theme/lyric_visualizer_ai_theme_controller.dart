@@ -8,12 +8,14 @@
 ///   自动生成静默跳过，不弹不扰。
 /// - 结果过 `sanitizeAiMusicVisualizerTheme` 才落地；每次改动留上一版可撤销（见 store）。
 /// - 自动生成只给「从没有过记录」的歌：用户改回过封面取色（记录非空）就不再自动生成。
+/// - 上锁 / 临时授权的歌（[MusicTrackPrivacy]）不自动发给 AI，用户点「生成」才发；临时授权的歌主题只留在内存里。
 library;
 
 import 'dart:async';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_music/fushi_music.dart' show LyricTimeline;
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +24,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/ai_music_visualizer_theme_assistant.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_store.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -31,6 +34,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 class LyricVisualizerAiThemeTrack {
   const LyricVisualizerAiThemeTrack({
     required this.uid,
+    this.path,
+    this.albumUid,
     this.title,
     this.artist,
     this.timeline,
@@ -38,6 +43,10 @@ class LyricVisualizerAiThemeTrack {
   });
 
   final String uid;
+
+  /// 播放路径与所在专辑：判这首能不能自动发给 AI、能不能落盘。路径不知道时都不许。
+  final String? path;
+  final String? albumUid;
   final String? title;
   final String? artist;
 
@@ -80,6 +89,10 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     required AiProviderConfig? Function() resolveProvider,
     required bool Function() autoGenerate,
     required bool Function() aiEnabled,
+    required Future<MusicTrackPrivacy> Function(
+      LyricVisualizerAiThemeTrack track,
+    )
+    privacyOf,
     LyricVisualizerAiThemeStore? store,
     LyricVisualizerAiThemeGenerator? generator,
     this.openAiSettings,
@@ -87,6 +100,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   }) : _resolveProvider = resolveProvider,
        _autoGenerate = autoGenerate,
        _aiEnabled = aiEnabled,
+       _privacyOf = privacyOf,
        _store = store ?? LyricVisualizerAiThemeStore(),
        _generator = generator ?? _defaultGenerator,
        _nowMs = nowMs ?? _wallClockMs;
@@ -94,18 +108,31 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   /// app 里的标准装配：提供商与模块门都走 [PreferencesRepository]。
   factory LyricVisualizerAiThemeController.forPrefs(
     PreferencesRepository prefs, {
+    required FushiDatabase Function() database,
     Future<void> Function(BuildContext context)? openAiSettings,
   }) => LyricVisualizerAiThemeController(
     resolveProvider: () =>
         prefs.resolveAiFeatureProvider(AiFeature.musicVisualizerTheme),
     autoGenerate: () => prefs.musicVisualizerAiThemeAuto,
     aiEnabled: () => prefs.moduleEnabled(ModuleId.ai),
+    privacyOf: (LyricVisualizerAiThemeTrack track) async =>
+        switch (track.path) {
+          final String path => await MusicTrackPrivacy.load(
+            database(),
+            trackUid: track.uid,
+            path: path,
+            albumUid: track.albumUid,
+          ),
+          null => MusicTrackPrivacy.unknown,
+        },
     openAiSettings: openAiSettings,
   );
 
   final AiProviderConfig? Function() _resolveProvider;
   final bool Function() _autoGenerate;
   final bool Function() _aiEnabled;
+  final Future<MusicTrackPrivacy> Function(LyricVisualizerAiThemeTrack track)
+  _privacyOf;
   final LyricVisualizerAiThemeStore _store;
   final LyricVisualizerAiThemeGenerator _generator;
   final int Function() _nowMs;
@@ -144,6 +171,52 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   /// 正在生成的曲目 uid（只允许一首在途：换歌后旧请求的结果照样写进它自己的缓存）。
   final Set<String> _inFlight = <String>{};
   bool _disposed = false;
+
+  /// 每首最近一次判定。锁可能中途改，自动生成前重新判；落盘按最近这次。
+  final Map<String, Future<MusicTrackPrivacy>> _privacy =
+      <String, Future<MusicTrackPrivacy>>{};
+
+  /// 不能在本机留痕的歌的主题：只活到本控制器销毁。
+  final Map<String, LyricVisualizerAiThemeRecord> _untraced =
+      <String, LyricVisualizerAiThemeRecord>{};
+
+  bool _autoBlocked = false;
+
+  /// 当前这首受保护，不会自动发给 AI（面板据此说明）。
+  bool get autoBlocked => _autoBlocked;
+
+  Future<MusicTrackPrivacy> _judge(LyricVisualizerAiThemeTrack track) =>
+      _privacy[track.uid] = () async {
+        try {
+          return await _privacyOf(track);
+        } on Exception catch (e, stack) {
+          // 判不了就当受保护：不自动发、不落盘。
+          ErrorLogService.instance.log(
+            'LyricVisualizerAiTheme.privacy',
+            e,
+            stack,
+          );
+          return MusicTrackPrivacy.unknown;
+        }
+      }();
+
+  Future<bool> _mayLeaveTrace(String uid) async =>
+      (await (_privacy[uid] ??
+              Future<MusicTrackPrivacy>.value(MusicTrackPrivacy.unknown)))
+          .mayLeaveTrace;
+
+  Future<LyricVisualizerAiThemeRecord> _load(String uid) async =>
+      await _mayLeaveTrace(uid)
+      ? _store.load(uid)
+      : _untraced[uid] ?? LyricVisualizerAiThemeRecord.empty;
+
+  Future<void> _save(String uid, LyricVisualizerAiThemeRecord record) async {
+    if (await _mayLeaveTrace(uid)) {
+      await _store.save(uid, record);
+    } else {
+      _untraced[uid] = record;
+    }
+  }
 
   /// 入口是否显示（AI 模块开着）。没指派提供商时入口仍显示，点了引导去设置。
   bool get available => _aiEnabled();
@@ -186,12 +259,16 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     // 宿主随后的 build 本来就会读到新状态（[themeFor] 对新 uid 先回 null）。
     _record = LyricVisualizerAiThemeRecord.empty;
     _failure = null;
+    _autoBlocked = false;
     _status = _inFlight.contains(track.uid)
         ? LyricVisualizerAiThemeStatus.generating
         : LyricVisualizerAiThemeStatus.loading;
+    final Future<MusicTrackPrivacy> judged = _judge(track);
     final LyricVisualizerAiThemeRecord loaded;
+    final MusicTrackPrivacy privacy;
     try {
-      loaded = await _store.load(track.uid);
+      privacy = await judged;
+      loaded = await _load(track.uid);
     } on Object catch (e, stack) {
       ErrorLogService.instance.log('LyricVisualizerAiTheme.load', e, stack);
       if (_track?.uid != track.uid) return;
@@ -204,6 +281,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     if (_disposed || _track?.uid != track.uid) return;
     _set(() {
       _record = loaded;
+      _autoBlocked = !privacy.mayAutoShare;
       if (_status == LyricVisualizerAiThemeStatus.loading) {
         _status = LyricVisualizerAiThemeStatus.idle;
       }
@@ -226,6 +304,18 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
         _resolveProvider() == null) {
       return;
     }
+    final MusicTrackPrivacy privacy = await _judge(track);
+    // 等判定期间换了歌、开始手动生成或主题已经有了：不再自动生成。
+    if (_disposed ||
+        _track?.uid != uid ||
+        _status != LyricVisualizerAiThemeStatus.idle ||
+        !_record.isEmpty) {
+      return;
+    }
+    if (_autoBlocked == privacy.mayAutoShare) {
+      _set(() => _autoBlocked = !privacy.mayAutoShare);
+    }
+    if (!privacy.mayAutoShare) return;
     await generate(auto: true);
   }
 
@@ -284,12 +374,12 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
     final LyricVisualizerAiThemeRecord base = _track?.uid == uid
         ? _record
-        : await _store.load(uid);
+        : await _load(uid);
     final LyricVisualizerAiThemeRecord next = base.replacedWith(
       theme,
       nowMs: _nowMs(),
     );
-    await _store.save(uid, next);
+    await _save(uid, next);
     if (_track?.uid != uid) return;
     _set(() {
       _record = next;
@@ -302,7 +392,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     final LyricVisualizerAiThemeTrack? track = _track;
     if (track == null || !_record.hasPrevious) return;
     final LyricVisualizerAiThemeRecord next = _record.reverted(nowMs: _nowMs());
-    await _store.save(track.uid, next);
+    await _save(track.uid, next);
     if (_track?.uid != track.uid) return;
     _set(() {
       _record = next;
@@ -318,7 +408,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
       null,
       nowMs: _nowMs(),
     );
-    await _store.save(track.uid, next);
+    await _save(track.uid, next);
     if (_track?.uid != track.uid) return;
     _set(() {
       _record = next;

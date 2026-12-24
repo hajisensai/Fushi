@@ -812,6 +812,7 @@
   "music_visualizer_ai_theme_generating": "이 노래의 테마를 생성하는 중…",
   "music_visualizer_ai_theme_none": "이 노래에는 아직 AI 테마가 없습니다. 색상은 표지에서 가져옵니다.",
   "music_visualizer_ai_theme_open_settings": "AI 설정 열기",
+  "music_visualizer_ai_theme_protected": "This song is locked or opened with temporary access, so Fushi doesn't send it to AI on its own. Generate sends its title, artist, and lyrics to your AI provider.",
   "music_visualizer_ai_theme_regenerate": "다시 생성",
   "music_visualizer_ai_theme_revert": "마지막 변경 취소",
   "music_visualizer_assets_add": "이미지 추가",

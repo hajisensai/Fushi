@@ -24,8 +24,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
-    show parseMusicPluginTrackPath;
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/music/music_embedded_cover_files.dart';
@@ -467,7 +466,9 @@ class MusicSession extends ChangeNotifier {
     final FushiDatabase? db = _database();
     if (db == null) return;
     await _finishPlayEvent(db, listened: listened);
-    if (next == null || isTransientMusicPath(next.path)) return;
+    if (next == null || !MusicTrackPrivacy.pathMayLeaveTrace(next.path)) {
+      return;
+    }
     _playEventItem = next;
     _playEventId = await db.startMusicPlayEvent(
       trackUid: next.trackUid,
@@ -547,9 +548,8 @@ class MusicSession extends ChangeNotifier {
   /// 上报器盯引擎自己判（只在锚点变化时 update）。没有开播的曲目就清空。
   void _syncPresence() {
     final MusicPlayItem? item = engine.startedItem;
-    if (item == null ||
-        _isLockedPluginItem(item) ||
-        isTransientMusicPath(item.path)) {
+    // 专辑锁由动态那边连同私密 / NSFW 一起判（`presenceSubjectBlocked`）。
+    if (item == null || !_sourcePrivacy(item).mayAutoShare) {
       if (_presenceTrackUid != null) {
         _presenceTrackUid = null;
         _presence.clear();
@@ -623,7 +623,7 @@ class MusicSession extends ChangeNotifier {
   /// [item] 的断点记不记：后端能从曲内起播（Apple Music 不能）、不是自管队列（电台）、
   /// 续播模式对这首曲长开着。
   bool _resumeTracked(MusicPlayItem item, int? durationMs) {
-    if (isTransientMusicPath(item.path)) return false;
+    if (!MusicTrackPrivacy.pathMayLeaveTrace(item.path)) return false;
     final MusicBackendCapabilities caps = engine.capabilitiesFor(item);
     if (!caps.startAt || caps.externalQueue) return false;
     return musicResumeApplies(mode: _resumeMode(), durationMs: durationMs);
@@ -745,7 +745,7 @@ class MusicSession extends ChangeNotifier {
     MusicPlayItem item,
     EpisodeStartIntent intent,
   ) async {
-    if (isTransientMusicPath(item.path)) return Duration.zero;
+    if (!MusicTrackPrivacy.pathMayLeaveTrace(item.path)) return Duration.zero;
     final MusicResumeMode mode = _resumeMode();
     if (!musicResumeApplies(mode: mode, durationMs: item.durationMs)) {
       return Duration.zero;
@@ -786,9 +786,20 @@ class MusicSession extends ChangeNotifier {
   StreamSubscription<MediaLockSnapshot>? _locksSub;
   MediaLockSnapshot? _locks;
 
-  bool _isLockedPluginItem(MusicPlayItem item) {
-    final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
-    return plugin != null && isLockedPlugin?.call(plugin) == true;
+  MusicTrackPrivacy _sourcePrivacy(MusicPlayItem item) =>
+      MusicTrackPrivacy.ofSource(item.path, isPluginLocked: isLockedPlugin);
+
+  /// 连同专辑锁一起判；[locks] 为 null（还没读到）按上锁算，没接上锁快照（测试）不判专辑。
+  bool _mayAutoShare(MusicPlayItem item, MediaLockSnapshot? locks) {
+    final MusicTrackPrivacy source = _sourcePrivacy(item);
+    if (watchLocks == null || !source.mayAutoShare) return source.mayAutoShare;
+    return source
+        .withLibraryLocks(
+          locks,
+          trackUid: item.trackUid,
+          albumUid: item.albumUid,
+        )
+        .mayAutoShare;
   }
 
   void _onRemoteAccessChanged() {
@@ -821,7 +832,7 @@ class MusicSession extends ChangeNotifier {
         // 不能撤销仍有效的远端授权；远端收回授权也不取决于本机锁。
         if (isTransientMusicPath(item.path)) return !_hostAuthorized(item);
         if (MediaLockSession.instance.isUnlocked) return false;
-        return _isLockedPluginItem(item) ||
+        return _sourcePrivacy(item).locked ||
             (watchLocks != null &&
                 (visibility.hidesMusicTrack(item.trackUid) ||
                     (item.albumUid != null &&
@@ -853,13 +864,8 @@ class MusicSession extends ChangeNotifier {
   }
 
   bool _suppressNotification(MusicPlayItem item) {
-    if (_isLockedPluginItem(item) || isTransientMusicPath(item.path)) {
-      return true;
-    }
-    if (watchLocks == null) return false;
     _watchQueueLocks();
-    final MediaLockSnapshot? snapshot = _locks;
-    return snapshot == null || _lockedBy(snapshot, item);
+    return !_mayAutoShare(item, _locks);
   }
 
   // ── 窗口外界面（锁屏 / 小组件 / 实时活动 / 伴屏）看到的曲目与封面 ──────────
@@ -933,11 +939,7 @@ class MusicSession extends ChangeNotifier {
         : _locks ?? await MediaLockSnapshot.load(db);
     for (final MusicRecentTrack r in await recentTracks()) {
       final MusicPlayItem item = r.item;
-      if (_isLockedPluginItem(item) ||
-          isTransientMusicPath(item.path) ||
-          (locks != null && _lockedBy(locks, item))) {
-        continue;
-      }
+      if (!_mayAutoShare(item, locks)) continue;
       final bool blur = _blurNsfwCovers?.value == true && _watchNsfw != null;
       final bool hideArt =
           blur &&
@@ -959,12 +961,6 @@ class MusicSession extends ChangeNotifier {
       );
     }
     return null;
-  }
-
-  static bool _lockedBy(MediaLockSnapshot snapshot, MusicPlayItem item) {
-    final String? album = item.albumUid;
-    return snapshot.isMusicTrackLocked(item.trackUid) ||
-        (album != null && snapshot.isMusicAlbumLocked(album));
   }
 
   void _publishMediaSession() {

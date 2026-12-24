@@ -82,6 +82,8 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.subtitle = LyricVisualizerSubtitleSettings.defaults,
     this.theme,
     this.audio,
+    this.trackPath,
+    this.albumUid,
     this.aiTheme,
     this.lyricsResolved = true,
     this.onOpenSettings,
@@ -133,6 +135,10 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 本首的音频分析；null = 样式回落歌词包络。
   final LyricVisualizerAudio? audio;
+
+  /// 播放路径与所在专辑（透传给 [LyricVisualizerAiThemeTrack.path]，判能不能自动发给 AI）。
+  final String? trackPath;
+  final String? albumUid;
 
   /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不提供 AI 主题入口。
   final LyricVisualizerAiThemeController? aiTheme;
@@ -269,6 +275,8 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
     widget.aiTheme?.attach(
       LyricVisualizerAiThemeTrack(
         uid: widget.trackUid,
+        path: widget.trackPath,
+        albumUid: widget.albumUid,
         title: widget.title,
         artist: widget.artist,
         timeline: widget.timeline,

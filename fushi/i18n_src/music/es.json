@@ -812,6 +812,7 @@
   "music_visualizer_ai_theme_generating": "Generando un tema para esta canción…",
   "music_visualizer_ai_theme_none": "Esta canción aún no tiene tema de IA. Los colores vienen de la portada.",
   "music_visualizer_ai_theme_open_settings": "Abrir ajustes de IA",
+  "music_visualizer_ai_theme_protected": "This song is locked or opened with temporary access, so Fushi doesn't send it to AI on its own. Generate sends its title, artist, and lyrics to your AI provider.",
   "music_visualizer_ai_theme_regenerate": "Regenerar",
   "music_visualizer_ai_theme_revert": "Deshacer el último cambio",
   "music_visualizer_assets_add": "Añadir imágenes",

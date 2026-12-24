@@ -812,6 +812,7 @@
   "music_visualizer_ai_theme_generating": "Bu şarkı için tema oluşturuluyor…",
   "music_visualizer_ai_theme_none": "Bu şarkının henüz yapay zeka teması yok. Renkler kapaktan alınır.",
   "music_visualizer_ai_theme_open_settings": "Yapay zeka ayarlarını aç",
+  "music_visualizer_ai_theme_protected": "This song is locked or opened with temporary access, so Fushi doesn't send it to AI on its own. Generate sends its title, artist, and lyrics to your AI provider.",
   "music_visualizer_ai_theme_regenerate": "Yeniden oluştur",
   "music_visualizer_ai_theme_revert": "Son değişikliği geri al",
   "music_visualizer_assets_add": "Görsel ekle",

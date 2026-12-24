@@ -91,6 +91,14 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
               : t.ai_assist_failed(reason: aiFailureText(controller.failure!)),
           style: TextStyle(color: theme.colorScheme.error),
         ),
+      if (controller.autoBlocked && status == LyricVisualizerAiThemeStatus.idle)
+        Text(
+          t.music_visualizer_ai_theme_protected,
+          key: const ValueKey<String>('music_visualizer_ai_theme_protected'),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
       if (current != null)
         _ThemePreview(variant: current.variantFor(theme.brightness))
       else if (!busy)
