@@ -14,6 +14,7 @@
 ///   一个字节都不写。
 library;
 
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
@@ -101,7 +102,10 @@ class ResourceIndexerUpdate {
 
 /// 解析 + 校验 PUT body（不落库）。body 形状：
 /// `{"torznab": [{id?, name, endpoint, apiKey?, clearApiKey?, enabled?, priority?,
-/// allowInsecureHttp?, categories?}, ...]}`，键可省。BT 站走单独的
+/// allowInsecureHttp?, categories?}, ...]}`，键可省，给了就是整表替换。
+/// `torznabPatch: {id: {只给要改的字段} | null = 删掉}` 与 `torznabAdd: [...]` 只动点名的条目，
+/// 其余（含调用方不知道的）原样留着——WebUI 用这两个。`torznabAdd` 的条目自带 id 时可安全重发：
+/// 同 id 已在就整条覆盖。BT 站走单独的
 /// `/api/admin/resource-indexers/bt-sites` 路由（要联网探测，不进整表替换）。
 ResourceIndexerUpdate parseResourceIndexerUpdate(
   PrefStore prefs,
@@ -115,11 +119,12 @@ ResourceIndexerUpdate parseResourceIndexerUpdate(
     );
   }
   List<TorznabIndexerConfig>? torznab;
-  final Object? rawList = body['torznab'];
+  final Object? replacement = body['torznab'];
+  if (replacement is! List?) {
+    throw const FormatException('torznab must be an array');
+  }
+  final List<Object?>? rawList = _patchedIndexers(prefs, replacement, body);
   if (rawList != null) {
-    if (rawList is! List) {
-      throw const FormatException('torznab must be an array');
-    }
     final Map<String, TorznabIndexerConfig> existing =
         <String, TorznabIndexerConfig>{
           for (final TorznabIndexerConfig c in readTorznabIndexerConfigs(prefs))
@@ -144,6 +149,68 @@ ResourceIndexerUpdate parseResourceIndexerUpdate(
     }
   }
   return ResourceIndexerUpdate(torznab: torznab);
+}
+
+/// 把 `torznabPatch` / `torznabAdd` 合到 [replacement]（没给就是现有清单）上；都没给 = null。
+List<Object?>? _patchedIndexers(
+  PrefStore prefs,
+  List<Object?>? replacement,
+  Map<String, dynamic> body,
+) {
+  final Object? patch = body['torznabPatch'];
+  final Object? add = body['torznabAdd'];
+  if (patch == null && add == null) return replacement;
+  if (patch is! Map?) {
+    throw const FormatException('torznabPatch must be an object');
+  }
+  if (add is! List?) {
+    throw const FormatException('torznabAdd must be an array');
+  }
+  final List<Object?> rows = <Object?>[
+    ...replacement ??
+        readTorznabIndexerConfigs(
+          prefs,
+        ).map((TorznabIndexerConfig c) => c.toJson(includeSecrets: false)),
+  ];
+  for (final MapEntry<Object?, Object?> e
+      in (patch ?? const <Object?, Object?>{}).entries) {
+    final int at = rows.indexWhere((Object? r) => r is Map && r['id'] == e.key);
+    final Object? fields = e.value;
+    if (fields == null) {
+      if (at >= 0) rows.removeAt(at);
+      continue;
+    }
+    if (fields is! Map) {
+      throw FormatException('torznabPatch["${e.key}"] must be an object');
+    }
+    if (at < 0) {
+      throw FormatException(
+        tr(
+          '这个索引器已经不在了（可能在别处被删掉）：${e.key}。请放弃修改后重来',
+          'This indexer no longer exists (it may have been removed elsewhere): ${e.key}. Discard your changes and try again',
+        ),
+      );
+    }
+    rows[at] = <Object?, Object?>{
+      ...rows[at]! as Map<Object?, Object?>,
+      ...fields,
+      'id': e.key,
+    };
+  }
+  for (final Object? raw in add ?? const <Object?>[]) {
+    final Object? rawId = raw is Map ? raw['id'] : null;
+    final String id = rawId is String ? rawId.trim() : '';
+    final int at = id.isEmpty
+        ? -1
+        : rows.indexWhere((Object? r) => r is Map && r['id'] == id);
+    if (at < 0) {
+      rows.add(raw);
+    } else {
+      // 上一次已写入、回应没送到时调用方会重发。clearApiKey：不让上一次的 key 顶回已清空的。
+      rows[at] = <Object?, Object?>{...raw! as Map, 'clearApiKey': true};
+    }
+  }
+  return rows;
 }
 
 TorznabIndexerConfig _parseIndexer(

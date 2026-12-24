@@ -558,6 +558,130 @@ void main() {
     },
   );
 
+  test(
+    'torznabPatch / torznabAdd：只改给了的字段和条目，其余原样；null 才删；找不到的 id 400',
+    () async {
+      final AdminApi api = await buildApi();
+      TorznabIndexerConfig stored(String id) => TorznabIndexerConfig(
+        id: id,
+        name: id,
+        endpoint: Uri.parse('https://$id.example/api'),
+        apiKey: 'key-$id',
+        priority: 3,
+        categories: const <int>[5070],
+      );
+      await writeTorznabIndexerConfigs(prefs, <TorznabIndexerConfig>[
+        stored('a'),
+        stored('b'),
+        stored('c'),
+      ]);
+      final ({int status, Map<String, dynamic> json, String raw}) r =
+          await call(api, 'PUT', <String, Object?>{
+            'torznabPatch': <String, Object?>{
+              'a': <String, Object?>{'name': 'A2'},
+              'c': null,
+              'already-gone': null,
+            },
+            'torznabAdd': <Object?>[
+              <String, Object?>{
+                'name': 'D',
+                'endpoint': 'https://d.example/api',
+              },
+            ],
+          });
+      expect(r.status, 200, reason: r.raw);
+      final List<TorznabIndexerConfig> now = readTorznabIndexerConfigs(prefs);
+      expect(now.map((TorznabIndexerConfig c) => c.name), <String>[
+        'A2',
+        'b',
+        'D',
+      ]);
+      expect(now.first.toJson(), <String, Object?>{
+        ...stored('a').toJson(),
+        'name': 'A2',
+      });
+      expect(now[1].toJson(), stored('b').toJson());
+
+      final String? before = rawPref(kVideoResourceTorznabConfigPref);
+      for (final Map<String, Object?> body in <Map<String, Object?>>[
+        <String, Object?>{
+          'torznabPatch': <String, Object?>{
+            'c': <String, Object?>{'name': 'back'},
+          },
+        },
+        <String, Object?>{'torznabPatch': <Object?>[]},
+        <String, Object?>{
+          'torznabPatch': <String, Object?>{'a': 'x'},
+        },
+        <String, Object?>{'torznabAdd': <String, Object?>{}},
+      ]) {
+        final ({int status, Map<String, dynamic> json, String raw}) bad =
+            await call(api, 'PUT', body);
+        expect(bad.status, 400, reason: '${jsonEncode(body)} → ${bad.raw}');
+        expect(rawPref(kVideoResourceTorznabConfigPref), before);
+      }
+    },
+  );
+
+  test('torznabAdd 带 id 可重发：同 id 原位整条覆盖，不追加也不报重复；没带 id 照旧追加', () async {
+    final AdminApi api = await buildApi();
+    await writeTorznabIndexerConfigs(prefs, <TorznabIndexerConfig>[
+      TorznabIndexerConfig(
+        id: 'keep',
+        name: 'Keep',
+        endpoint: Uri.parse('https://keep.example/api'),
+        apiKey: 'k',
+      ),
+    ]);
+    Future<List<(String, String, int, String)>> add(
+      Map<String, Object?> row,
+    ) async {
+      final ({int status, Map<String, dynamic> json, String raw}) r =
+          await call(api, 'PUT', <String, Object?>{
+            'torznabAdd': <Object?>[row],
+          });
+      expect(r.status, 200, reason: r.raw);
+      return readTorznabIndexerConfigs(prefs)
+          .map((TorznabIndexerConfig c) => (c.id, c.name, c.priority, c.apiKey))
+          .toList();
+    }
+
+    const (String, String, int, String) keep = ('keep', 'Keep', 100, 'k');
+    final Map<String, Object?> row = <String, Object?>{
+      'id': 'new-1',
+      'name': 'D',
+      'endpoint': 'https://d.example/api',
+      'apiKey': 'secret',
+      'priority': 5,
+    };
+    for (int i = 0; i < 2; i++) {
+      expect(await add(row), <Object>[keep, ('new-1', 'D', 5, 'secret')]);
+    }
+    // 重发前又改过：以最后一次为准，清空的 key 不能被上一次写进去的顶回来。
+    expect(
+      await add(<String, Object?>{
+        'id': 'new-1',
+        'name': 'D2',
+        'endpoint': 'https://d.example/api',
+        'apiKey': '',
+      }),
+      <Object>[keep, ('new-1', 'D2', 100, '')],
+    );
+    final Map<String, Object?> noId = <String, Object?>{...row}..remove('id');
+    await add(noId);
+    expect(await add(noId), hasLength(4));
+    // 空串也算没带：同一次请求里的两条不能互相覆盖。
+    final ({int status, Map<String, dynamic> json, String raw}) blank =
+        await call(api, 'PUT', <String, Object?>{
+          'torznabAdd': <Object?>[
+            <String, Object?>{...row, 'id': ''},
+            <String, Object?>{...row, 'id': ''},
+          ],
+        });
+    expect(blank.status, 200, reason: blank.raw);
+    expect(readTorznabIndexerConfigs(prefs), hasLength(6));
+  });
+
   test('非法输入一律 400，且偏好一个字节都不动（旧的 builtin 开关明确拒绝）', () async {
     final AdminApi api = await buildApi();
     await writeTorznabIndexerConfigs(prefs, <TorznabIndexerConfig>[

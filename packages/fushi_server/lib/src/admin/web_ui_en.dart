@@ -826,6 +826,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '更多': 'More',
   '放弃': 'Discard',
   '{0} 项未保存': 'Unsaved changes: {0}',
+  '「{0}」不能为空': '"{0}" cannot be empty',
+  'WebUI 端口设为 0 会关闭 WebUI：重启后这个页面和 ctl 都连不上，只能改配置文件里的 admin_port 再打开。确定关闭？':
+      'Setting the WebUI port to 0 turns the WebUI off: after a restart neither this page nor ctl can connect, and only editing admin_port in the config file brings it back. Turn it off?',
   '全部': 'All',
   '仅错误': 'Errors only',
   '没有错误': 'No errors',

@@ -16,7 +16,7 @@ void main() {
     lib = LibraryRootConfig(id: 'l', path: p.join(tmp.path, 'lib'));
     store = UploadStore(
       ledgerFile: File(p.join(tmp.path, 'ledger.json')),
-      quotaBytes: 1000,
+      quotaBytes: () => 1000,
     );
   });
 
@@ -177,7 +177,7 @@ void main() {
     );
     final UploadStore again = UploadStore(
       ledgerFile: store.ledgerFile,
-      quotaBytes: 1000,
+      quotaBytes: () => 1000,
     );
     expect(await again.used(), 5);
   });

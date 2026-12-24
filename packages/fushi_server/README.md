@@ -212,7 +212,7 @@ lookup_chinese_script_variants: false   # 中文查词简体 ↔ 繁體互查（
 # ffmpeg: "/usr/bin/ffmpeg"    # 可执行路径（优先于 FUSHI_FFMPEG 与 PATH）；空 = PATH
 # ffprobe: "/usr/bin/ffprobe"
 # onnxruntime_library: "/opt/ort-gpu/lib/libonnxruntime.so"   # 换 GPU 版 ORT 时指过去
-upload_quota_bytes: 53687091200   # WebUI 上传累计配额（50 GB），防被当网盘
+upload_quota_bytes: 53687091200   # WebUI 上传累计配额（50 GB），防被当网盘；WebUI 可改，保存即生效
 public_urls: []               # 公网 / 反代 / DDNS 地址（如 - "https://nas.example.com"），经 /api/host/addresses 公布给已配对设备自动学习
 trusted_proxies: []           # 可信反代地址（IP / CIDR，如 - "127.0.0.1"）：只用于配对限速与展示真实来源 IP；带转发头或经本机回环进来的配对请求一律要 PIN，与此项无关
 p2p: false                    # 允许经 iroh P2P 隧道远程连接（无公网 IP 时用；会连 iroh 公共中继与发现服务）。需随包 libfushi_p2p（bin/../lib/ 或 FUSHI_P2P_LIB）
@@ -280,6 +280,7 @@ libraries:
 ```
 
 WebUI「设置」页改的就是这个文件；端口 / TLS / 绑定 / torrent / qBittorrent / ORT 路径改后要重启 `serve`。
+保存时只提交改过的项，页面开着期间别处（`ctl`、AI 助手）改的设置不会被改回去（订阅页的资源索引器、Anki 页的设置同样，别处新加的索引器也会留着）；把 WebUI 端口设成 0（关闭 WebUI）要再确认一次。
 
 「设置」页的「远程访问」卡片管 `public_urls` / `p2p` / `p2p_relays` 三项，**保存即生效、不用重启**：
 公网地址由地址集实时读；打开 P2P 会在正在跑的 host 上起 iroh 端点 + 信任区监听口，关掉则停入站、关监听口、关端点（不再连中继）；
@@ -516,16 +517,16 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET jobs` / `DELETE jobs/<id>` | 互联任务（ASR 等） |
 | `GET|POST downloads` / `POST downloads/<id>/cancel|retry` / `DELETE downloads/<id>` | 代下载 |
 | `GET|POST subscriptions` / `POST subscriptions/check` / `POST subscriptions/<id>/enable|check` / `DELETE subscriptions/<id>` | 内容订阅（WebUI 只按搜索词建；客户端发现页建的带完整作品身份） |
-| `GET|PUT resource-indexers` | 资源索引器：GET 返回用户 BT 站列表（`btSites: [{id, name, host, displayName, domains, effectiveDomains, enabled, allowInsecureHttp, active}]`，只回显主机名，地址整串与站点接口格式不出境）+ Torznab indexer 清单；PUT 只改 Torznab（旧的 `builtin` 键已无内置源可开关，带了回 400）。Torznab indexer 清单（`torznab: [{id?, name, endpoint, apiKey?, clearApiKey?, enabled, priority, allowInsecureHttp, categories}]`，整表替换）。API key 不回显（只报 `apiKeySet`），留空沿用同 id 旧值；endpoint 带 `?apikey=` 自动拆出。任一条非法整个请求 400、不落半截。保存后下载管线与订阅服务按新 registry 立即重启（torrent 后端不动），响应的 `providers` 即新的订阅能力位 |
+| `GET|PUT resource-indexers` | 资源索引器：GET 返回用户 BT 站列表（`btSites: [{id, name, host, displayName, domains, effectiveDomains, enabled, allowInsecureHttp, active}]`，只回显主机名，地址整串与站点接口格式不出境）+ Torznab indexer 清单；PUT 只改 Torznab（旧的 `builtin` 键已无内置源可开关，带了回 400）。Torznab indexer 清单（`torznab: [{id?, name, endpoint, apiKey?, clearApiKey?, enabled, priority, allowInsecureHttp, categories}]`，整表替换）；只改几条用 `torznabPatch: {<id>: {只给要改的字段} \| null = 删掉}` 与 `torznabAdd: [...]`，没点名的条目原样保留，`torznabPatch` 的 id 已不存在回 400；`torznabAdd` 的条目自带 `id` 时可安全重发，同 id 已在就整条覆盖（WebUI 用这两个）。API key 不回显（只报 `apiKeySet`），留空沿用同 id 旧值；endpoint 带 `?apikey=` 自动拆出。任一条非法整个请求 400、不落半截。保存后下载管线与订阅服务按新 registry 立即重启（torrent 后端不动），响应的 `providers` 即新的订阅能力位 |
 | `POST resource-indexers/bt-sites` | 添加 BT 站：`{url, name?, domains?, enabled?, allowInsecureHttp?}`（`domains` 取 `anime` / `movie` / `tv` / `novel` / `audiobook` / `manga` / `game`，省略 = 全部）。服务端先自动检测站点，认得出才保存；认不出回 422 `{error, reason: unrecognized}`，超时 `timedOut`，地址非法 `invalidUrl`，明文 HTTP 未放行 `insecureHttp`。响应 = GET 的整份结果 + `site`（刚加的那条） |
 | `PUT resource-indexers/bt-sites/<id>` | 改 BT 站：`{name?, domains?, enabled?, allowInsecureHttp?, url?}`，只改带了的字段；带非空 `url` 即换地址、重新检测（认不出 422、不改） |
 | `POST resource-indexers/bt-sites/<id>/reprobe` | 按已存地址重新检测（站点改版后用） |
 | `DELETE resource-indexers/bt-sites/<id>` | 删除 BT 站；订阅改由同类其它站点接手，没有可用站点时暂停，加了站点后自动唤醒 |
 | `GET models` / `POST models/pull {model}` | ASR 各语言 + OCR 模型状态 / 后台拉取 |
-| `GET|PUT settings` | 配置读写（下节「远程访问三项」）。GET 另带 WebUI 下拉用的只读选项：`aiPresetOptions [{id, name, model}]`、`subtitleLanguageOptions` / `metadataLocaleOptions [{code, name}]` |
+| `GET|PUT settings` | 配置读写（下节「远程访问三项」）。GET 另带 WebUI 下拉用的只读选项：`aiPresetOptions [{id, name, model}]`、`subtitleLanguageOptions` / `metadataLocaleOptions [{code, name}]`。PUT 缺键或 `null` = 不改；`ffmpeg` / `ffprobe` / `onnxruntimeLibrary` / `torrent.library` / `qbittorrent.url` / `qbittorrent.username` 传空串 = 清掉；`port` 须在 1-65535、`adminPort` 须在 0-65535（0 = 关闭 WebUI），越界或把两个端口改成同一个回 400、什么都不写 |
 | `GET profiles` / `POST profiles/<id>/share` / `DELETE profiles/<id>` | 寄存的配置文件 + 开关状态 / 指定对端拉取时交出哪一份 / 删除（下节） |
 | `GET p2p` | P2P 隧道状态（同 `settings.p2pStatus`，WebUI 轮询用） |
-| `GET anki` / `POST anki/login|logout|sync|refresh|landing|run|retry` / `PUT anki/settings` | Anki 落地（下节） |
+| `GET anki` / `POST anki/login|logout|sync|refresh|landing|run|retry` / `PUT anki/settings` | Anki 落地（下节）。`PUT anki/settings {deck?, noteType?, tags?, fieldMappings?, fieldMappingsPatch?}` 只改带了的键；`fieldMappings` 整份替换，`fieldMappingsPatch` 只改给了的字段（当前笔记类型没有的字段回 400） |
 | `GET|PUT srs` / `GET srs/profiles` / `GET srs/decks?profile=<uid>` / `POST srs/sync {profile?}` | Fushi 复习：状态与配置 / 同步目录里能选的配置文件 / 那份已提供配置文件的牌组全名（`{decks}`，没提供 404 `profile_not_served`）/ 立即同步。PUT 只改带了的字段：`profiles`（整份）或 `addProfiles` / `removeProfiles`、`defaultProfile`、`rolloverHour`、`miningTarget`、`miningDecks`（整份替换）或 `miningDecksPatch`（只改给了的那几份，`""` 删掉那一项）、`profileNames`（整份替换，`""` = 不起名；最长 100 字符、不收控制字符）、`ankiConnect {enabled, bind, port, apiKey, profileKeys, corsOrigins}`。key 不回显（只报 `apiKeySet` / `profileKeysSet`），`apiKey: ""` 清掉；AnkiConnect 配置起不来（非本机地址没 key、key 重复）回 409 `ankiconnect_invalid`，不落地 |
 | `GET srs/retained` / `POST srs/retained/delete {confirm: true}` | 旧版本保留副本（换代迁移时原位封存的协议 3 `srs.db`）：`{copy: sealed|tombstone|absent|other, bytes, dueAtMs, due, error}` / 立即删除（不可撤销；先核对新代库，核对不过 409 `retained_copy_kept`、什么都不动；不带 `confirm: true` 400）。WebUI 复习页「删除保留副本」与 `ctl srs retained [status] | delete --yes` 走的就是它 |
 | `GET|PUT upload?library=<id>&path=<相对路径>` / `GET upload/folders?library=<id>` | 分块上传 / 库根下已有子目录（下节） |
