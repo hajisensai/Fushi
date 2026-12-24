@@ -102,13 +102,14 @@ void main() {
       greaterThan(execute),
       reason: 'flush() must run inside the executor task, never on the caller',
     );
+    final String beforeExecute = request.split('executor.execute(').first;
     expect(
-      request.substring(0, execute),
+      beforeExecute,
       contains('scheduled.compareAndSet(false, true)'),
       reason: 'duplicate requests are coalesced into one queued task',
     );
     expect(
-      request.substring(0, execute),
+      beforeExecute,
       contains('if (!dirty.get()) return;'),
       reason: 'no flush when no page finished since the last one',
     );

@@ -27,45 +27,17 @@ void main() {
     final String cpp = File(
       '../packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp',
     ).readAsStringSync();
-    final int start = cpp.indexOf('void InAppWebView::sendScroll');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'sendScroll must exist in the vendored in_app_webview.cpp',
-    );
-    final int end = cpp.indexOf('void InAppWebView::setScrollDelta', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: 'setScrollDelta must follow sendScroll',
-    );
-    // 断言前剥注释：解释性注释里出现的符号既能把要求型断言骗绿，
+    // methodBody 返回体时已剥注释：解释性注释里出现的符号既能把要求型断言骗绿，
     // 也能把禁止型断言误伤（captureScaleFactor_ 就在本段注释里）。
-    sendScrollBody = maskComments(cpp.substring(start, end));
+    sendScrollBody = methodBody(cpp, 'void InAppWebView::sendScroll');
 
     // BUG-1065 对照端：app 外查词弹窗的裸 WebView2 overlay 转发路径。
     final String overlayCpp = File(
       'windows/runner/global_lookup_window.cpp',
     ).readAsStringSync();
-    final int overlayStart = overlayCpp.indexOf(
+    forwardCompositionMouseBody = methodBody(
+      overlayCpp,
       'void GlobalLookupWindow::ForwardCompositionMouse',
-    );
-    expect(
-      overlayStart,
-      greaterThanOrEqualTo(0),
-      reason: 'ForwardCompositionMouse must exist in global_lookup_window.cpp',
-    );
-    final int overlayEnd = overlayCpp.indexOf(
-      'void GlobalLookupWindow::EnsureWebView',
-      overlayStart,
-    );
-    expect(
-      overlayEnd,
-      greaterThan(overlayStart),
-      reason: 'EnsureWebView must follow ForwardCompositionMouse',
-    );
-    forwardCompositionMouseBody = maskComments(
-      overlayCpp.substring(overlayStart, overlayEnd),
     );
   });
 

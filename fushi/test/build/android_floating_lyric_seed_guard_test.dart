@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Source-scan guards for BUG-400 / TODO-711 (also the "opened but nothing
 /// appears" half of TODO-707).
 ///
@@ -55,11 +57,11 @@ void main() {
       final String main = read('MainActivity.java');
 
       // Inspect only the updateText handler body.
-      final int start = main.indexOf('case "updateText":');
-      expect(start, isNonNegative, reason: 'updateText handler must exist');
-      final int end = main.indexOf('case "updateStyle":', start);
-      expect(end, greaterThan(start));
-      final String body = main.substring(start, end);
+      final String body = switchCaseBody(
+        main,
+        'case "updateText":',
+        nextLabels: const <String>['case "updateStyle":'],
+      );
 
       // TODO-708 P4 threaded the current-line interval (currentLineStart /
       // currentLineLength) through the persist call, so the exact arg list is
@@ -134,16 +136,10 @@ void main() {
     test('FloatingLyricService.readInitialState replays the current line', () {
       final String service = read('FloatingLyricService.java');
 
-      final int start = service.indexOf('private void readInitialState()');
-      expect(start, isNonNegative, reason: 'readInitialState must exist');
-      // readInitialState 之后紧跟的方法（bringAppToFront 已随后台启动逻辑抽进
-      // BackgroundActivityLauncher）。
-      final int end = service.indexOf(
-        'private static String extractLabel(',
-        start,
+      final String body = methodBody(
+        service,
+        'private void readInitialState()',
       );
-      expect(end, greaterThan(start));
-      final String body = service.substring(start, end);
 
       expect(
         body,

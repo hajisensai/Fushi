@@ -128,12 +128,15 @@ void main() {
         .toList();
     expect(keys, isNotEmpty);
     final String step = signingStep();
-    final int wire = step.indexOf(
-      'echo "CODE_SIGN_ENTITLEMENTS = FushiWidgets/FushiWidgets.entitlements"',
-    );
+    const String widgetsWireLine =
+        'echo "CODE_SIGN_ENTITLEMENTS = FushiWidgets/FushiWidgets.entitlements"';
+    final int wire = step.indexOf(widgetsWireLine);
     expect(wire, isNonNegative);
     expect(
-      step.substring(0, wire).lastIndexOf(r'if [ "$WIDGETS" = true ]; then'),
+      step
+          .split(widgetsWireLine)
+          .first
+          .lastIndexOf(r'if [ "$WIDGETS" = true ]; then'),
       isNonNegative,
       reason: '扩展 entitlements 只在扩展描述文件通过对照后才接入',
     );
@@ -146,10 +149,11 @@ void main() {
 
   test('entitlements are wired only when the profile grants at least one', () {
     final String step = signingStep();
-    final int wire = step.indexOf(
-      'echo "CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements"',
-    );
-    final String beforeWire = step.substring(0, wire);
+    const String runnerWireLine =
+        'echo "CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements"';
+    final int wire = step.indexOf(runnerWireLine);
+    expect(wire, isNonNegative);
+    final String beforeWire = step.split(runnerWireLine).first;
     expect(
       beforeWire.lastIndexOf(r'if [ "$WIRE_ENTITLEMENTS" = 1 ]; then'),
       greaterThan(beforeWire.lastIndexOf('Delete :')),
