@@ -868,18 +868,13 @@ void main() {
         'dist_test$kSchedCloudPurposeSuffix',
       );
       final String gate = File('tool/local_gate.dart').readAsStringSync();
-      // The tests, the analyze, and the analyze's own parameter. A merge
-      // base's run (it excuses a red) and a second run never say so.
+      // The tests, and the analyze in parts. A merge base's run (it excuses a
+      // red), a second run and the analyze as a whole never say so.
       expect(
         RegExp(
           r'\bcloud: \w+',
         ).allMatches(gate).map((Match m) => m[0]).toList(),
-        <String>[
-          'cloud: onCloud',
-          'cloud: cloud',
-          'cloud: onCloud',
-          'cloud: false',
-        ],
+        <String>['cloud: onCloud', 'cloud: onCloud'],
       );
     });
 
