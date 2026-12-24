@@ -1095,13 +1095,20 @@ class MusicAudioAnalysisService {
     final bool installed = requiredModels.every(
       (MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f),
     );
-    if (_usesDefaultRuntime) {
-      final ComputeOnnxRuntime? resolved = await resolveComputeOnnxRuntime();
-      _models.value = _models.value.copyWith(installed: installed);
-      _publishRuntime(resolved);
+    // 装没装只看文件，先发布：显卡探测要起外部进程、装插件，慢或失败都不该让
+    // 「已删除 / 已安装」停在旧状态。
+    _models.value = _models.value.copyWith(installed: installed);
+    if (!_usesDefaultRuntime) return;
+    final ComputeOnnxRuntime? resolved;
+    try {
+      resolved = await resolveComputeOnnxRuntime();
+    } on NativeLibraryUnavailableError {
+      rethrow;
+    } on Object catch (e, st) {
+      _log('probeRuntime', e, st);
       return;
     }
-    _models.value = _models.value.copyWith(installed: installed);
+    _publishRuntime(resolved);
   }
 
   /// 下载本平台要的模型（opt-in：只在用户点了才调）。完成后交给引擎；之后再请求的歌会补模型那几步。
