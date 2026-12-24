@@ -29,6 +29,21 @@ import 'helpers/library_fixture.dart';
 import 'helpers/ui_cpu_profile.dart';
 import 'support/test_app_launcher.dart';
 
+/// BUG-5583：把 [FushiFrameAttribution] 混进集成测试 binding，使 `[coll-perf] idle`
+/// 日志里的 `req=` / `fcb=` / `fvis=` 与生产 binding 一样能点名要帧来源。
+class _AttributedIntegrationBinding extends IntegrationTestWidgetsFlutterBinding
+    with FushiFrameAttribution {
+  static IntegrationTestWidgetsFlutterBinding ensureAttributedInitialized() {
+    try {
+      final WidgetsBinding existing = WidgetsBinding.instance;
+      if (existing is IntegrationTestWidgetsFlutterBinding) return existing;
+    } on Object {
+      // 尚未初始化 binding：走下面构造带归因的集成测试 binding。
+    }
+    return _AttributedIntegrationBinding();
+  }
+}
+
 /// 视频库 / 视频合集详情页滚动与打开耗时探针（本地测速用，profile 构建跑）。
 ///
 /// 复现 2026-11-22 反馈「视频合集滚动很卡、页面切换很卡」：走与库页同一条
@@ -45,21 +60,6 @@ import 'support/test_app_launcher.dart';
 ///     --target=integration_test/video_collection_perf_itest.dart
 ///     --dart-define=FUSHI_TEST_ROOT=<测试根>
 ///     --dart-define=FUSHI_PERF_COLLECTION=<合集 id>
-/// BUG-5583：把 [FushiFrameAttribution] 混进集成测试 binding，使 `[coll-perf] idle`
-/// 日志里的 `req=` / `fcb=` / `fvis=` 与生产 binding 一样能点名要帧来源。
-class _AttributedIntegrationBinding extends IntegrationTestWidgetsFlutterBinding
-    with FushiFrameAttribution {
-  static IntegrationTestWidgetsFlutterBinding ensureAttributedInitialized() {
-    try {
-      final WidgetsBinding existing = WidgetsBinding.instance;
-      if (existing is IntegrationTestWidgetsFlutterBinding) return existing;
-    } on Object {
-      // 尚未初始化 binding：走下面构造带归因的集成测试 binding。
-    }
-    return _AttributedIntegrationBinding();
-  }
-}
-
 void main() {
   final IntegrationTestWidgetsFlutterBinding binding =
       _AttributedIntegrationBinding.ensureAttributedInitialized();
