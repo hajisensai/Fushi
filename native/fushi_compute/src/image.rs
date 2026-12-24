@@ -458,6 +458,102 @@ fn resize_chw_view(
     }
 }
 
+/// [ffc_image_resize_chw] 与 [ffc_image_resize_chw_rot90ccw] 唯一的实现：校验参数，`rot90ccw`
+/// 时先把裁剪区逆时针转 90°，再交给 [resize_chw_view]。
+///
+/// # Safety
+/// 同两个导出入口：指针按给定长度可读 / 可写；`mean` / `std` 各 3 个 f64。
+#[allow(clippy::too_many_arguments)]
+unsafe fn resize_chw_entry(
+    rot90ccw: bool,
+    src: *const u8,
+    src_len: usize,
+    src_stride: usize,
+    channels: u32,
+    crop_x: u32,
+    crop_y: u32,
+    crop_w: u32,
+    crop_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    interp: i32,
+    canvas_w: u32,
+    canvas_h: u32,
+    pad_x: i32,
+    pad_y: i32,
+    plane_w: u32,
+    bgr: i32,
+    mean: *const f64,
+    std: *const f64,
+    out: *mut f32,
+    out_len: usize,
+) -> i32 {
+    guard(|| {
+        if src.is_null() || out.is_null() || mean.is_null() || std.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        if !valid_interp(interp)
+            || dst_w == 0
+            || dst_h == 0
+            || canvas_w == 0
+            || canvas_h == 0
+            || plane_w < canvas_w
+        {
+            return status::INVALID_ARGUMENT;
+        }
+        let view = match View::new(
+            slice(src, src_len),
+            src_stride,
+            channels,
+            crop_x,
+            crop_y,
+            crop_w,
+            crop_h,
+        ) {
+            Ok(v) => v,
+            Err(code) => return code,
+        };
+        let (dw, dh) = (dst_w as usize, dst_h as usize);
+        let (cw, chh, pw) = (canvas_w as usize, canvas_h as usize, plane_w as usize);
+        if out_len < 3 * chh * pw {
+            return status::BUFFER_TOO_SMALL;
+        }
+        let rotated;
+        let view = if rot90ccw {
+            let mut turned = vec![0u8; view.w * view.h * view.ch];
+            rotate_ccw90_into(&view, &mut turned);
+            rotated = turned;
+            View {
+                data: &rotated,
+                stride: view.h * view.ch,
+                ch: view.ch,
+                x0: 0,
+                y0: 0,
+                w: view.h,
+                h: view.w,
+            }
+        } else {
+            view
+        };
+        resize_chw_view(
+            &view,
+            dw,
+            dh,
+            interp,
+            cw,
+            chh,
+            pad_x as i64,
+            pad_y as i64,
+            pw,
+            bgr != 0,
+            slice(mean, 3),
+            slice(std, 3),
+            slice_mut(out, out_len),
+        );
+        status::OK
+    })
+}
+
 /// 缩放（同 [ffc_image_resize]）到 `dst_w × dst_h`，再转成 CHW float32 模型输入：
 /// `out[c][y][x] = (v / 255.0 - mean[c]) / std[c]`，`c` 是**输出**通道序（`bgr != 0` 时
 /// 0 = B、2 = R，否则 0 = R）。
@@ -493,53 +589,10 @@ pub unsafe extern "C" fn ffc_image_resize_chw(
     out: *mut f32,
     out_len: usize,
 ) -> i32 {
-    guard(|| {
-        if src.is_null() || out.is_null() || mean.is_null() || std.is_null() {
-            return status::NULL_ARGUMENT;
-        }
-        if !valid_interp(interp)
-            || dst_w == 0
-            || dst_h == 0
-            || canvas_w == 0
-            || canvas_h == 0
-            || plane_w < canvas_w
-        {
-            return status::INVALID_ARGUMENT;
-        }
-        let view = match View::new(
-            slice(src, src_len),
-            src_stride,
-            channels,
-            crop_x,
-            crop_y,
-            crop_w,
-            crop_h,
-        ) {
-            Ok(v) => v,
-            Err(code) => return code,
-        };
-        let (dw, dh) = (dst_w as usize, dst_h as usize);
-        let (cw, chh, pw) = (canvas_w as usize, canvas_h as usize, plane_w as usize);
-        if out_len < 3 * chh * pw {
-            return status::BUFFER_TOO_SMALL;
-        }
-        resize_chw_view(
-            &view,
-            dw,
-            dh,
-            interp,
-            cw,
-            chh,
-            pad_x as i64,
-            pad_y as i64,
-            pw,
-            bgr != 0,
-            slice(mean, 3),
-            slice(std, 3),
-            slice_mut(out, out_len),
-        );
-        status::OK
-    })
+    resize_chw_entry(
+        false, src, src_len, src_stride, channels, crop_x, crop_y, crop_w, crop_h, dst_w, dst_h,
+        interp, canvas_w, canvas_h, pad_x, pad_y, plane_w, bgr, mean, std, out, out_len,
+    )
 }
 
 /// 与 [ffc_image_resize_chw] 相同，但先把裁剪区逆时针旋转 90°（[rotate_ccw90_into]）再缩放并转 CHW，
@@ -572,64 +625,10 @@ pub unsafe extern "C" fn ffc_image_resize_chw_rot90ccw(
     out: *mut f32,
     out_len: usize,
 ) -> i32 {
-    guard(|| {
-        if src.is_null() || out.is_null() || mean.is_null() || std.is_null() {
-            return status::NULL_ARGUMENT;
-        }
-        if !valid_interp(interp)
-            || dst_w == 0
-            || dst_h == 0
-            || canvas_w == 0
-            || canvas_h == 0
-            || plane_w < canvas_w
-        {
-            return status::INVALID_ARGUMENT;
-        }
-        let view = match View::new(
-            slice(src, src_len),
-            src_stride,
-            channels,
-            crop_x,
-            crop_y,
-            crop_w,
-            crop_h,
-        ) {
-            Ok(v) => v,
-            Err(code) => return code,
-        };
-        let (dw, dh) = (dst_w as usize, dst_h as usize);
-        let (cw, chh, pw) = (canvas_w as usize, canvas_h as usize, plane_w as usize);
-        if out_len < 3 * chh * pw {
-            return status::BUFFER_TOO_SMALL;
-        }
-        let mut rotated = vec![0u8; view.w * view.h * view.ch];
-        rotate_ccw90_into(&view, &mut rotated);
-        let rot_view = View {
-            data: &rotated,
-            stride: view.h * view.ch,
-            ch: view.ch,
-            x0: 0,
-            y0: 0,
-            w: view.h,
-            h: view.w,
-        };
-        resize_chw_view(
-            &rot_view,
-            dw,
-            dh,
-            interp,
-            cw,
-            chh,
-            pad_x as i64,
-            pad_y as i64,
-            pw,
-            bgr != 0,
-            slice(mean, 3),
-            slice(std, 3),
-            slice_mut(out, out_len),
-        );
-        status::OK
-    })
+    resize_chw_entry(
+        true, src, src_len, src_stride, channels, crop_x, crop_y, crop_w, crop_h, dst_w, dst_h,
+        interp, canvas_w, canvas_h, pad_x, pad_y, plane_w, bgr, mean, std, out, out_len,
+    )
 }
 
 /// 行紧排的 3 / 4 通道 uint8 → RGBA8888（3 通道补 a = 255；同

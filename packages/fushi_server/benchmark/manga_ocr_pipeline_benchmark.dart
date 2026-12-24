@@ -20,7 +20,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart';
 import 'package:fushi_engine/ocr/charspot_ocr_recognizer.dart';
