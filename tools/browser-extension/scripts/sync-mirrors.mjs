@@ -60,8 +60,15 @@ const actions = [];
 
 // 可选：显式传 --sync-popup 且非 --check 时，先按真源方向将 assets/popup/ 四件套同步到 vendor/。
 if (syncPopup && !checkOnly) {
-  // popup.js 里有还没搬回 src 的改动时抛错，不盖掉。
-  if (buildPopup()) {
+  // popup.js 里有还没搬回 src 的改动时拒绝拼装：把原因和下一步原样打出来，什么都不写。
+  let assembled = false;
+  try {
+    assembled = buildPopup();
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  if (assembled) {
     drift++;
     actions.push('已从 tools/popup/src 拼装: fushi/assets/popup/popup.js');
   }
