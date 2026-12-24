@@ -174,7 +174,7 @@ void main() {
       final Map<String, Object?> unknown = await _post(server, 'nope');
       expect(unknown, <String, Object?>{
         'result': null,
-        'error': 'unsupported: nope',
+        'error': 'unsupported action',
       });
 
       expect(
@@ -189,6 +189,47 @@ void main() {
       );
     },
   );
+
+  // 新制卡流程用了 getActiveProfile 而假服务没跟上时，录屏场景里只表现为「等不到卡」
+  // 的超时。把「service 会发的动作」与「假服务认的动作」直接对齐。
+  test('AnkiConnectService 会发的动作假服务都认', () {
+    final String service = File(
+      '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_service.dart',
+    ).readAsStringSync();
+    final String fakeSource = File(
+      'integration_test/support/fake_ankiconnect.dart',
+    ).readAsStringSync();
+    Set<String> names(RegExp re, String source) => <String>{
+      for (final RegExpMatch m in re.allMatches(source)) m.group(1)!,
+    };
+    final Set<String> sent = names(
+      RegExp(r"(?:_request|AnkiConnectAction)\(\s*'(\w+)'"),
+      service,
+    );
+    expect(sent, containsAll(<String>['addNote', 'getActiveProfile']));
+    expect(
+      sent.difference(names(RegExp(r"case '([\w.]+)'"), fakeSource)),
+      isEmpty,
+      reason: '在 integration_test/support/fake_ankiconnect.dart 里补上这些动作',
+    );
+  });
+
+  test('getActiveProfile 与 deleteNotes', () async {
+    final FakeAnkiConnect own = await FakeAnkiConnect.start();
+    try {
+      final AnkiConnectService service = AnkiConnectService(
+        host: own.uri.host,
+        port: own.port,
+      );
+      expect(await service.activeProfile(), 'User 1');
+      own.notes.add(<String, Object?>{'noteId': 7});
+      own.notes.add(<String, Object?>{'noteId': 8});
+      await service.deleteNotes(<int>[7]);
+      expect(own.notes.single['noteId'], 8);
+    } finally {
+      await own.close();
+    }
+  });
 
   test('真 AnkiConnectService 走通制卡链路要用的 action', () async {
     final AnkiConnectService service = AnkiConnectService(
@@ -341,7 +382,7 @@ void main() {
         null,
       ],
     );
-    expect(batch[2].error, 'unsupported: nope');
+    expect(batch[2].error, 'unsupported action');
     expect(server.requestsFor('findNotes').length, greaterThanOrEqualTo(4));
 
     // 卡片级：findCards / cardsInfo / setSpecificValueOfCard / guiBrowse。

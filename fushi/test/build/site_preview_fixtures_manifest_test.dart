@@ -75,6 +75,45 @@ void main() {
     }
   });
 
+  // 缩略图由维基共享按需重新生成、字节会变，只钉 sha256 的条目迟早下载失败。
+  test('维基共享缩略图都钉了原图哈希', () {
+    for (final Map<String, dynamic> item in items) {
+      for (final Map<String, dynamic> asset in assetsOf(item)) {
+        final String url = asset['url'] as String;
+        if (!url.contains('wikimedia.org') || !url.contains('/thumb/')) {
+          continue;
+        }
+        expect(commonsFileOfThumb(url), contains('.'), reason: url);
+        expect(
+          asset['originalSha1'],
+          matches(RegExp(r'^[0-9a-f]{40}$')),
+          reason: '${item['id']}: $url',
+        );
+      }
+    }
+  });
+
+  test('缩略图 URL 与 imageinfo 应答的解析', () {
+    expect(
+      commonsFileOfThumb(
+        'https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/'
+        'Kart_%282018%29.png/960px-Kart_%282018%29.png',
+      ),
+      'Kart_(2018).png',
+    );
+    expect(
+      commonsSha1FromApi(
+        '{"query":{"pages":{"1":{"imageinfo":[{"sha1":"abc"}]}}}}',
+      ),
+      'abc',
+    );
+    // 文件被删：没有 imageinfo，不能当成「原图未变」。
+    expect(
+      commonsSha1FromApi('{"query":{"pages":{"-1":{"missing":""}}}}'),
+      isNull,
+    );
+  });
+
   test('音乐专辑有封面、艺人与曲目', () {
     final List<Map<String, dynamic>> albums = items
         .where((Map<String, dynamic> i) => i['kind'] == 'music')

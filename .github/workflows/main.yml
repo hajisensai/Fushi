@@ -565,6 +565,7 @@ jobs:
         #     build-multiplatform.yml 里那个带 FUSHI_TORRENT_LIB 的 job 专门跑。
         skip="$(dart fushi/tool/ci_skipped_packages.dart)"
         python3 fushi/tool/ci_package_selection_test.py
+        python3 fushi/tool/update_video/storyboard_test.py
         selected="$(python3 fushi/tool/ci_package_selection.py "$CHANGED_PACKAGES" "$skip")"
         echo "Test packages (including reverse dependencies): $selected"
         # PR heads may predate this matrix. Keep partitioning here and use

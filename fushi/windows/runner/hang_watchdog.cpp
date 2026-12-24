@@ -249,7 +249,7 @@ namespace fushi
         cloaked = 0;
       }
       if (IsWindowUserVisible(IsWindowVisible(g_main_window) != FALSE,
-            IsStartupCloaked(cloaked))) {
+            IsStartupCloaked(cloaked) && !IsTestCloakedMode())) {
         s.main_window_shown = true;
         SetPropW(g_main_window, kMainWindowShownProp,
           reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));

@@ -73,6 +73,15 @@ int main() {
                    "a normal (hidden) launch is cloaked until the reveal");
   passed &= Expect(!ShouldCloakAtCreation(true),
                    "integration-test windows stay capturable, never cloaked");
+  using fushi::ShouldKeepTestWindowCloaked;
+  passed &= Expect(ShouldKeepTestWindowCloaked(true, true, true),
+                   "the recording rig's window stays cloaked on-screen");
+  passed &= Expect(!ShouldKeepTestWindowCloaked(false, true, true),
+                   "a user launch can never be stuck cloaked");
+  passed &= Expect(!ShouldKeepTestWindowCloaked(true, false, true),
+                   "off-screen test windows are not cloaked");
+  passed &= Expect(!ShouldKeepTestWindowCloaked(true, true, false),
+                   "-Visible runs stay visible unless asked");
   passed &= Expect(IsWindowUserVisible(true, false),
                    "visible and not cloaked is user-visible");
   passed &= Expect(!IsWindowUserVisible(true, true),

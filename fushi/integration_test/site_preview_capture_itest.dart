@@ -99,6 +99,7 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart'
 import 'package:fushi/src/srs/srs_providers.dart'
     show
         miningDestinationProvider,
+        srsChangeFeedScopeOverrides,
         srsEngineProvider,
         srsRevisionProvider,
         srsStoreChangeFeedProvider,
@@ -111,6 +112,8 @@ import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/shell_style.dart'
+    show ShellContentLayout;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show kFushiToolbarOverflowKey;
@@ -199,7 +202,7 @@ bool _wants(String scene) {
 // ───────────────────────────── 窗口 / 抓图 ─────────────────────────────
 
 /// 把客户区调成 [logical]。setSize 设的是外框，客户区更小，按实测差补一次。
-Future<PhysicalRect> _resizeClient(WidgetTester tester, Size logical) async {
+Future<RecordingWindow> _resizeClient(WidgetTester tester, Size logical) async {
   Size target = logical;
   for (int attempt = 0; attempt < 3; attempt++) {
     await windowManager.setSize(target);
@@ -217,10 +220,10 @@ Future<PhysicalRect> _resizeClient(WidgetTester tester, Size logical) async {
     target = Size(target.width + delta.width, target.height + delta.height);
   }
   await tester.pump(const Duration(milliseconds: 600));
-  final PhysicalRect? rect = findOwnMainWindowClientRect();
-  debugPrint('[site-preview] client rect=$rect');
-  expect(rect, isNotNull, reason: '找不到本进程的主窗口');
-  return rect!;
+  final RecordingWindow? window = findOwnMainWindow();
+  debugPrint('[site-preview] window=$window');
+  expect(window, isNotNull, reason: '找不到本进程的主窗口');
+  return window!;
 }
 
 /// 根 RenderView 抓一帧写 PNG。
@@ -324,10 +327,13 @@ Future<void> _waitFor(
   bool Function() done, {
   Duration timeout = const Duration(seconds: 30),
   String what = '',
+  String Function()? diagnose,
 }) async {
   final Stopwatch sw = Stopwatch()..start();
   while (!done()) {
-    if (sw.elapsed > timeout) fail('等待超时：$what');
+    if (sw.elapsed > timeout) {
+      fail('等待超时：$what${diagnose == null ? '' : '\n${diagnose()}'}');
+    }
     await tester.pump(const Duration(milliseconds: 200));
   }
 }
@@ -530,6 +536,10 @@ Future<void> _mineFromPopup(
         : anki.notes.length > before,
     timeout: const Duration(seconds: 40),
     what: toSrs ? '卡片写进 Fushi 复习库' : '假 AnkiConnect 收到 addNote',
+    diagnose: () =>
+        '假 AnkiConnect 收到的请求：'
+        '${anki.requests.map((Map<String, Object?> r) => r['action']).join(', ')}\n'
+        '媒体：${anki.mediaFileNames.join(', ')}',
   );
 }
 
@@ -640,14 +650,14 @@ class _Ctx {
 
   Future<(SitePreviewRecording, SitePreviewTimeline, SitePreviewCursor)> begin(
     String scene,
-    PhysicalRect rect,
+    RecordingWindow window,
     Offset cursorAt,
   ) async {
     final SitePreviewCursor cursor = SitePreviewCursor.attach(tester);
     cursor.show(cursorAt);
     await tester.pump(const Duration(milliseconds: 100));
     final SitePreviewRecording rec = await SitePreviewRecording.start(
-      rect: rect,
+      window: window,
       output: File(p.join(out.path, '$scene.mp4')),
     );
     return (rec, SitePreviewTimeline(rec), cursor);
@@ -743,7 +753,7 @@ Future<void> _recordVideoLookup(
         hooks().debugCueCount > 0,
     what: '视频页就绪',
   );
-  final PhysicalRect rect = await _resizeClient(tester, size);
+  final RecordingWindow window = await _resizeClient(tester, size);
   await hooks().debugPause();
   await _prewarmLookup(
     tester,
@@ -761,7 +771,7 @@ Future<void> _recordVideoLookup(
     SitePreviewCursor cursor,
   ) = await c.begin(
     scene,
-    rect,
+    window,
     Offset(size.width - 220, size.height - 160),
   );
   await _hold(tester, const Duration(milliseconds: 500));
@@ -910,7 +920,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
     timeout: const Duration(seconds: 40),
     what: '有声书控制器挂上',
   );
-  final PhysicalRect rect = await _resizeClient(tester, _kSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kSceneSize);
   await _hold(tester, const Duration(milliseconds: 1500));
   final Finder webView = find.byKey(const ValueKey<String>('fushi_webview'));
   final Future<dynamic> Function(String)? eval =
@@ -942,7 +952,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'audiobook',
-    rect,
+    window,
     const Offset(1100, 600),
   );
   await _hold(tester, const Duration(milliseconds: 500));
@@ -1089,7 +1099,7 @@ Future<void> _sceneManga(_Ctx c) async {
     what: '漫画阅读页就绪',
   );
   // 竖版单页：窗口按页面比例开，16:9 会在页两侧留出大片黑边。
-  final PhysicalRect rect = await _resizeClient(tester, _kMangaSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kMangaSceneSize);
   await _hold(tester, const Duration(milliseconds: 2500));
   final dynamic reader = tester.state(find.byType(MangaFushiPage));
   final Finder webView = find.descendant(
@@ -1128,7 +1138,7 @@ Future<void> _sceneManga(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'manga',
-    rect,
+    window,
     Offset(_kMangaSceneSize.width - 90, _kMangaSceneSize.height - 140),
   );
   await _hold(tester, const Duration(milliseconds: 900));
@@ -1195,7 +1205,7 @@ Future<void> _sceneGal(_Ctx c) async {
       ),
     ),
   );
-  final PhysicalRect rect = await _resizeClient(tester, _kSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kSceneSize);
   await _hold(tester, const Duration(milliseconds: 1500));
   // 字格几何按替身页自己的尺寸算，再换成全局坐标：页面在 app 自绘标题栏下方，
   // 不是从窗口左上开始。
@@ -1232,7 +1242,7 @@ Future<void> _sceneGal(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'gal',
-    rect,
+    window,
     const Offset(1050, 300),
   );
   await _hold(tester, const Duration(milliseconds: 600));
@@ -1472,14 +1482,14 @@ void main() {
       final _Ctx c = _Ctx(tester, appModel, anki, out);
 
       if (_wants('selftest')) {
-        final PhysicalRect rect = await _resizeClient(tester, _kSceneSize);
+        final RecordingWindow window = await _resizeClient(tester, _kSceneSize);
         final (
           SitePreviewRecording rec,
           SitePreviewTimeline tl,
           SitePreviewCursor cursor,
         ) = await c.begin(
           'selftest',
-          rect,
+          window,
           const Offset(900, 600),
         );
         await cursor.moveTo(tester, const Offset(200, 150));
@@ -1529,6 +1539,7 @@ void main() {
       }
       if (uv('uv-yt')) await _sceneUvYoutube(c);
       if (uv('uv-home')) await _sceneUvHome(c);
+      if (uv('uv-library')) await _sceneUvLibrary(c);
       if (uv('uv-apple')) await _sceneUvApple(c);
       if (uv('uv-manga')) await _sceneUvManga(c);
       if (uv('uv-paste')) await _sceneUvPaste(c);

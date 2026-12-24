@@ -1,0 +1,24 @@
+{
+  "说明": "录屏场景登记：唯一真相源。record_site_previews.ps1 按它校验 -Only、决定要不要录屏 / 要不要书库素材；test/build/update_video_rig_guard_test.dart 核对它与 integration_test 的派发、更新视频分镜一致。record=false 只抓图（离屏）；library=true 要公有领域书库播种。",
+  "scenes": {
+    "overview": {"record": false, "library": true},
+    "selftest": {"record": true, "library": false},
+    "video": {"record": true, "library": false},
+    "manga": {"record": true, "library": false},
+    "gal": {"record": true, "library": false},
+    "audiobook": {"record": true, "library": false},
+    "uv-home": {"record": true, "library": true},
+    "uv-library": {"record": true, "library": true},
+    "uv-apple": {"record": true, "library": true},
+    "uv-manga": {"record": true, "library": false},
+    "uv-voiced": {"record": true, "library": false},
+    "uv-paste": {"record": true, "library": false},
+    "uv-lyrics": {"record": true, "library": false},
+    "uv-video": {"record": true, "library": false},
+    "uv-video2": {"record": true, "library": false},
+    "uv-yt": {"record": true, "library": false},
+    "uv-subtitle": {"record": true, "library": false},
+    "uv-srs": {"record": true, "library": false},
+    "uv-srs-card": {"record": true, "library": false}
+  }
+}
