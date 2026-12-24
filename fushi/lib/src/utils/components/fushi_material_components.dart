@@ -14,10 +14,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_soft_keyboard.dart';
 // SelectedContent 住在 rendering 层（selection.dart），material 不转出它。
-import 'package:flutter/rendering.dart'
-    show
-        RenderProxyBox,
-        SelectedContent;
+import 'package:flutter/rendering.dart' show RenderProxyBox, SelectedContent;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart'
     show
