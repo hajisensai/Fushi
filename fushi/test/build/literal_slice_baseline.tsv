@@ -36,7 +36,6 @@ test/build/inappwebview_bridge_lock_android_guard_test.dart	1
 test/build/inappwebview_bridge_lock_apple_linux_guard_test.dart	3
 test/build/inappwebview_bridge_lock_windows_guard_test.dart	1
 test/build/ios_entitlements_profile_gating_guard_test.dart	2
-test/build/ios_store_compliance_guard_test.dart	4
 test/build/kavita_isolation_guard_test.dart	1
 test/build/linux_fushidicts_toolchain_guard_test.dart	1
 test/build/linux_server_glibc_baseline_guard_test.dart	1
@@ -354,7 +353,6 @@ test/models/open_media_audio_handler_nonblocking_guard_test.dart	1
 test/models/theme_system_accent_test.dart	1
 test/native/gal_overlay_topmost_guard_static_test.dart	2
 test/native/inappwebview_orphan_hwnd_guard_static_test.dart	1
-test/native/linux_gamescope_overlay_guard_static_test.dart	4
 test/native/linux_global_lookup_card_guard_static_test.dart	1
 test/native/linux_screen_ocr_guard_static_test.dart	1
 test/native/macos_hidden_test_mode_window_guard_test.dart	1
@@ -812,10 +810,8 @@ test/tools/dict_legacy_marker_guard_test.dart	1
 test/tools/dist_host_exe_guard_test.dart	1
 test/tools/gal_diagnostics_track_autorefresh_guard_test.dart	1
 test/tools/gal_hook_overlay_buttons_guard_test.dart	2
-test/tools/gal_overlay_passthrough_dual_window_guard_test.dart	4
 test/tools/git_entry_env_test.dart	1
 test/tools/heavy_i18n_test.dart	1
-test/tools/load_paths_perf_guard_test.dart	4
 test/tools/macos_trafficlight_inset_guard_test.dart	1
 test/tools/onnxruntime_apple_gate_guard_test.dart	1
 test/tools/shallow_fetch_guard_test.dart	1
@@ -847,7 +843,6 @@ test/widgets/fushi_file_picker_row_tap_test.dart	1
 test/widgets/fushi_floating_toolbar_test.dart	1
 test/widgets/fushi_material_components_test.dart	2
 test/widgets/glass/glass_premium_own_layer_guard_test.dart	1
-test/widgets/inappwebview_windows_native_guards_test.dart	4
 test/widgets/log_panel_context_menu_crash_guard_test.dart	1
 test/widgets/log_panel_scroll_select_guard_test.dart	3
 test/widgets/texture_bridge_stop_guard_test.dart	2
