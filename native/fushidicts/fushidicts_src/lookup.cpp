@@ -904,9 +904,9 @@ void Lookup::filter_by_pos(std::vector<TermResult>& terms, const DeinflectionRes
     if (requires_pos) {
       const std::string own = explicit_rules(rules);
       if (own.empty()) return false;
-      return pos_conditions == 0 || (deinflector_.rules_to_conditions(own) & pos_conditions) != 0;
+      return pos_conditions == 0 || (deinflector_.rules_to_conditions(own, d.language) & pos_conditions) != 0;
     }
-    return (deinflector_.rules_to_conditions(rules) & pos_conditions) != 0;
+    return (deinflector_.rules_to_conditions(rules, d.language) & pos_conditions) != 0;
   };
   // BUG-6199：逐行（逐条 glossary）把关，不拿同键各行 rules 的并集——并集会让 `ly` 的
   // 纯重定向行（rules v，「lie 的废弃异体」）替它的名词行放行 lying → ly，也会让名词行

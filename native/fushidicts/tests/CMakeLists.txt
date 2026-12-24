@@ -216,6 +216,24 @@ add_test(NAME en_negative_contraction_phrase_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json"
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en_irregular.json")
 
+# 印地语（hi / 天城文）词形还原、正字法变体（nukta / 鼻音 / chandrabindu / joiner）、
+# 复合动词（conjunct verbs）与噪声护栏闭环。真 hi.json 路径经 argv 传入。
+add_executable(hi_inflection_lookup_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/hi_inflection_lookup_test.cpp")
+target_link_libraries(hi_inflection_lookup_test PRIVATE fushidicts)
+target_include_directories(hi_inflection_lookup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(hi_inflection_lookup_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME hi_inflection_lookup_test
+         COMMAND hi_inflection_lookup_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/hi.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/ar.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/de.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/es.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/ja.json")
+
 # 反馈 WIZUEQx1fY：标了语言的词典只接受本语言变形表的还原链（Our 不再被阿尔巴尼亚语
 # -ur 还原成 O），排序里变形链长先于预处理步数（My 不再排出 M 在 my 前面）。真变形表。
 add_executable(dictionary_language_gate_lookup_test

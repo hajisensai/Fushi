@@ -221,6 +221,95 @@ int main() {
     check("katakana-boundary-at-start", text_processor::process("テス", false, U'ト').size() > 1);
   }
 
+  // 天城文（印地语）预处理：早退零开销、原文始终 steps = 0、双向 nukta / 鼻音 / chandrabindu / joiners。
+  {
+    // 普通天城文（无 nukta 可补辅音 / 鼻音 / chandrabindu / joiner）：不凭空多出变体。
+    const auto plain = text_processor::process("लड़का");  // ड़ 含 nukta，应有去 nukta 变体
+    check("hi-nukta-plain-original-steps-0",
+          find(plain, "लड़का") && find(plain, "लड़का")->steps == 0);
+    const auto no_marks = text_processor::process("समय");
+    check("hi-no-trigger-single-variant", no_marks.size() == 1 && no_marks[0].text == "समय" &&
+                                              no_marks[0].steps == 0);
+    // 1. ZWJ / ZWNJ 剥离，且与鼻音归一组合生效（हिन्‌दी → हिन्दी → हिंदी）。
+    expect("hi-strip-zwj", "क\xE0\xA5\x8D\xE2\x80\x8Dष", "क्ष");
+    expect("hi-strip-zwnj-chain-nasal", "हिन\xE0\xA5\x8D\xE2\x80\x8C" "दी", "हिंदी");
+    // 2. nukta 双向：去点回落 + 反向补 nukta（标准 7 辅音 क ख ग ज ड ढ फ）+ 预组合互转。
+    expect("hi-nukta-strip-nfc", "क़िताब", "किताब");
+    expect("hi-nukta-strip-z", "ज़रूरत", "जरूरत");
+    expect("hi-nukta-strip-f", "फ़ैसला", "फैसला");
+    expect("hi-nukta-strip-zindagi", "ज़िंदगी", "जिंदगी");
+    expect("hi-nukta-strip-bazaar", "बाज़ार", "बाजार");
+    expect("hi-nukta-strip-roz", "रोज़", "रोज");
+    expect("hi-nukta-strip-film", "फ़िल्म", "फिल्म");
+    // 反向补 nukta：无 nukta 查询命中规范带 nukta 词头（含单点、双点与同部位鼻音组合）。
+    expect("hi-nukta-insert-zindagi", "जिंदगी", "ज़िंदगी");
+    expect("hi-nukta-insert-zindagi-half-nasal", "जिंदगी", "ज़िन्दगी");
+    expect("hi-nukta-insert-zindagi-from-half-nasal", "जिन्दगी", "ज़िंदगी");
+    expect("hi-nukta-insert-bazaar", "बाजार", "बाज़ार");
+    expect("hi-nukta-insert-bazaaron", "बाजारों", "बाज़ारों");
+    expect("hi-nukta-insert-roz", "रोज", "रोज़");
+    expect("hi-nukta-insert-film", "फिल्म", "फ़िल्म");
+    expect("hi-nukta-insert-filmon", "फिल्मों", "फ़िल्मों");
+    expect("hi-nukta-insert-qitaab", "किताब", "क़िताब");
+    expect("hi-nukta-insert-khush", "खुश", "ख़ुश");
+    expect("hi-nukta-insert-galat", "गलत", "ग़लत");
+    expect("hi-nukta-insert-ladka", "लडका", "लड़का");
+    expect("hi-nukta-insert-padhna", "पढना", "पढ़ना");
+    expect("hi-nukta-insert-double-fark", "फर्क", "फ़र्क़");
+    expect("hi-nukta-insert-double-kagaz", "कागज", "काग़ज़");
+    // 步数优先级：原文 steps = 0 < 单点补 nukta (steps = 1) < 双点补 nukta (steps = 2)。
+    {
+      const auto fark = text_processor::process("फर्क");
+      const TextVariant* v0 = find(fark, "फर्क");
+      const TextVariant* v1 = find(fark, "फ़र्क");
+      const TextVariant* v2 = find(fark, "फ़र्क़");
+      check("hi-nukta-steps-order", v0 && v1 && v2 && v0->steps == 0 && v1->steps == 1 && v2->steps == 2);
+    }
+    // 卷舌闪音 ड़ / ढ़ 不在词首或 virama 后补 nukta（डर / पण्डित 不产生伪变体）。
+    expect_absent("hi-nukta-skip-initial-dda", "डर", "ड़र");
+    expect_absent("hi-nukta-skip-initial-ddha", "ढंग", "ढ़ंग");
+    expect_absent("hi-nukta-skip-post-virama-dda", "पण्डित", "पण्ड़ित");
+    // 预组合 U+0958 (क़) 经 NFKC 归一为规范 क+़，同时反向也能命中预组合键。
+    expect("hi-nukta-precomposed-to-nfc", "\xE0\xA5\x98\xE0\xA4\xBF\xE0\xA4\xA4\xE0\xA4\xBE\xE0\xA4\xAC",
+           "क़िताब");
+    expect("hi-nukta-nfc-to-precomposed", "क़िताब",
+           "\xE0\xA5\x98\xE0\xA4\xBF\xE0\xA4\xA4\xE0\xA4\xBE\xE0\xA4\xAC");
+    // 3. 五类同部位鼻音 ↔ anusvara。
+    expect("hi-nasal-dental-to-anusvara", "हिन्दी", "हिंदी");
+    expect("hi-nasal-dental-to-half", "हिंदी", "हिन्दी");
+    expect("hi-nasal-multi-to-anusvara", "सम्बन्ध", "संबंध");
+    expect("hi-nasal-multi-to-half", "संबंध", "सम्बन्ध");
+    expect("hi-nasal-mixed-to-anusvara", "संबन्ध", "संबंध");
+    expect("hi-nasal-mixed-to-half", "संबन्ध", "सम्बन्ध");
+    expect("hi-nasal-velar", "शङ्का", "शंका");
+    expect("hi-nasal-velar-rev", "शंका", "शङ्का");
+    expect("hi-nasal-palatal", "पञ्च", "पंच");
+    expect("hi-nasal-palatal-rev", "पंच", "पञ्च");
+    expect("hi-nasal-retroflex", "पण्डित", "पंडित");
+    expect("hi-nasal-retroflex-rev", "पंडित", "पण्डित");
+    expect("hi-nasal-labial", "कम्पनी", "कंपनी");
+    expect("hi-nasal-labial-rev", "कंपनी", "कम्पनी");
+    // 负向：叠鼻音 / 非同部位复辅音 / 擦音前 / 词尾 anusvara 不误改。
+    expect_absent("hi-nasal-keep-geminate-nn", "अन्न", "अंन");
+    expect_absent("hi-nasal-keep-geminate-mm", "अम्मा", "अंमा");
+    expect_absent("hi-nasal-keep-nonhomorganic-nm", "जन्म", "जंम");
+    expect_absent("hi-nasal-keep-nonhomorganic-ny", "अन्य", "अंय");
+    expect_absent("hi-nasal-keep-before-sibilant", "संस्कृत", "सन्स्कृत");
+    expect_absent("hi-nasal-keep-before-h", "सिंह", "सिन्ह");
+    expect_absent("hi-nasal-keep-word-final", "किताबें", "किताबेन्");
+    // 4. chandrabindu ↔ anusvara。
+    expect("hi-chandra-to-anusvara", "गाँव", "गांव");
+    expect("hi-anusvara-to-chandra", "गांव", "गाँव");
+    expect("hi-chandra-to-anusvara-h", "हँसना", "हंसना");
+    expect("hi-anusvara-to-chandra-h", "हंसना", "हँसना");
+    // 扇出有界：四类特征同时出现与多可补位点长串时总变体数受常量上界约束，不指数爆炸。
+    const auto heavy = text_processor::process("क़िन्\xE2\x80\x8C" "दी गाँव");
+    check("hi-fanout-bounded-heavy", heavy.size() <= 40);
+    const auto many_nukta_sites = text_processor::process("कागज फर्क बाजार फिल्म लडका पढना");
+    check("hi-fanout-bounded-many-nuktas",
+          many_nukta_sites.size() == 1 + text_processor::kMaxDevanagariNuktaVariants);
+  }
+
   if (g_fail) {
     std::fprintf(stderr, "%d FAIL\n", g_fail);
     return 1;

@@ -226,11 +226,22 @@ const CP_06FA = '\u06FA';
 const CP_06FF = '\u06FF';
 const CP_0750 = '\u0750';
 const CP_08A0 = '\u08A0';
+const CP_0915 = '\u0915'; // क Devanagari letter
+const CP_094D = '\u094D'; // ् Devanagari virama / halant
+const CP_0964 = '\u0964'; // । Devanagari danda (excluded Po)
+const CP_0965 = '\u0965'; // ॥ Devanagari double danda (excluded Po)
+const CP_0966 = '\u0966'; // ० Devanagari digit zero (excluded Nd)
+const CP_0970 = '\u0970'; // ॰ Devanagari abbreviation sign (excluded Po)
+const CP_0972 = '\u0972'; // ॲ Devanagari extended vowel
 const CP_10A0 = '\u10A0';
 const CP_10D0 = '\u10D0';
+const CP_1CD0 = '\u1CD0'; // Vedic tone karshana
+const CP_1CD3 = '\u1CD3'; // Vedic sign nihshvasa (excluded Po)
 const CP_1E00 = '\u1E00';
 const CP_1EC7 = '\u1EC7';
 const CP_1F00 = '\u1F00';
+const CP_A8E0 = '\uA8E0'; // Devanagari extended combining digit zero
+const CP_A8FA = '\uA8FA'; // Devanagari caret (excluded Po)
 const CP_00D7 = '\u00D7';
 const CP_00F7 = '\u00F7';
 const CP_0530 = '\u0530';
@@ -273,11 +284,16 @@ const LETTER_RANGE_SAMPLES = [
   [CP_06FF, '阿拉伯 ۿ (\\u06FF)'],
   [CP_0750, '阿拉伯补充 ݐ (\\u0750-\\u077F)'],
   [CP_08A0, '阿拉伯扩展-A ࢠ (\\u08A0-\\u08BD)'],
+  [CP_0915, '天城文字母 क (\\u0900-\\u0963)'],
+  [CP_094D, '天城文 halant ् (\\u0900-\\u0963)'],
+  [CP_0972, '天城文扩展 ॲ (\\u0971-\\u097F)'],
   [CP_10A0, '格鲁吉亚 Asomtavruli Ⴀ (\\u10A0-\\u10C5)'],
   [CP_10D0, '格鲁吉亚 Mkhedruli ა (\\u10D0-\\u10FA)'],
+  [CP_1CD0, '吠陀扩展 (\\u1CD0-\\u1CD2\\u1CD4-\\u1CFA)'],
   [CP_1E00, '拉丁扩展附加 Ḁ (\\u1E00-\\u1EFF)'],
   [CP_1EC7, '越南语 ệ (\\u1E00-\\u1EFF)'],
   [CP_1F00, '希腊扩展 ἀ (\\u1F00-\\u1FFF)'],
+  [CP_A8E0, '天城文扩展 (\\uA8E0-\\uA8F7\\uA8FD-\\uA8FF)'],
 ];
 
 // 字母集的**空隙**：这些码点夹在上面的区间之间，必须仍然不算字母。
@@ -288,7 +304,11 @@ const LETTER_GAP_SAMPLES = [
   [CP_0530, '亚美尼亚段前的未分配位 —— \\u052F 与 \\u0531 之间'],
   [CP_0640, '阿拉伯 tatweel ـ —— \\u063F 与 \\u0641 之间被刻意排除'],
   [CP_0660, '阿拉伯-印度数字 ٠'],
+  [CP_0966, '天城文数字 ० —— \\u0966-\\u096F 被刻意排除'],
+  [CP_0970, '天城文缩写号 ॰ —— \\u0970 被刻意排除'],
   [CP_10FB, '格鲁吉亚段分隔符 ჻'],
+  [CP_1CD3, '吠陀标点 nihshvasa —— \\u1CD3 被刻意排除'],
+  [CP_A8FA, '天城文扩展标点 caret —— \\uA8FA 被刻意排除'],
   [CP_0E01, '泰文 ก —— 无空格分词脚本，整段不在字母集里'],
 ];
 
@@ -442,6 +462,18 @@ function runSuite(label, src) {
       `[${label}] ${why} 必须整词扫出`,
     );
   }
+
+  // ⑯ 天城文句号 । (U+0964) / ॥ (U+0965) 是扫描终点，不会连进查询串，也不算字母。
+  assert.strictEqual(
+    scan(src, [`किताबें${CP_0964} अगला`], 0, 0),
+    'किताबें',
+    `[${label}] 天城文 danda । 必须终止前向扫描`,
+  );
+  assert.strictEqual(
+    scan(src, [`शांति${CP_0965} अगला`], 0, 0),
+    'शांति',
+    `[${label}] 天城文 double danda ॥ 必须终止前向扫描`,
+  );
 
   // ⑫ 日文逐字扫描完全不受影响（回归护栏）。
   assert.strictEqual(

@@ -81,12 +81,29 @@ void main() {
       expect(FushiDicts.scanLength, FushiDicts.minScanLength);
     });
 
-    test('出厂值按查词语言分：英语 32，其余与未知 16', () {
+    test('出厂值按查词语言分：英语与印地语 32，其余与未知 16', () {
       expect(FushiDicts.englishDefaultScanLength, 32);
-      for (final String tag in <String>['en', 'en-GB', 'EN_us', ' en ']) {
+      expect(FushiDicts.hindiDefaultScanLength, 32);
+      for (final String tag in <String>[
+        'en',
+        'en-GB',
+        'EN_us',
+        ' en ',
+        'hi',
+        'hi-IN',
+        'HI_in',
+        ' hi ',
+      ]) {
         expect(FushiDicts.defaultScanLengthFor(tag), 32, reason: tag);
       }
-      for (final String? tag in <String?>[null, '', 'ja', 'zh-Hans', 'eng']) {
+      for (final String? tag in <String?>[
+        null,
+        '',
+        'ja',
+        'zh-Hans',
+        'eng',
+        'hin',
+      ]) {
         expect(FushiDicts.defaultScanLengthFor(tag), 16, reason: '$tag');
       }
     });

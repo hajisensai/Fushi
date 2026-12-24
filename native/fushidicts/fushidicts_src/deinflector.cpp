@@ -266,6 +266,8 @@ int Deinflector::language_index(const std::string& primary) {
   const int existing = language_id(primary);
   if (existing >= 0) return existing;
   languages_.push_back(primary);
+  pos_to_condition_by_language_.emplace_back();
+  next_condition_bit_by_language_.push_back(0);
   return static_cast<int>(languages_.size() - 1);
 }
 
@@ -287,8 +289,8 @@ void Deinflector::load_transforms_json(const std::string& json) {
   const std::string& lang = descriptor.language;
   const int language = language_index(fushi::primary_language_tag(lang));
 
-  // Per-language bit allocation
-  int next_bit = 0;
+  // Per-language bit allocation (persisted across multi-file languages like en + en_irregular)
+  int& next_bit = next_condition_bit_by_language_[static_cast<size_t>(language)];
   auto allocate_bit = [&]() -> uint64_t {
     // 最高位是 fushi::kRequiresPartOfSpeechBit，不分给词性条件。
     if (next_bit >= fushi::kRequiresPartOfSpeechBitIndex) {
@@ -329,15 +331,15 @@ void Deinflector::load_transforms_json(const std::string& json) {
     LOGW("language '%s': sub-condition expansion hit iteration limit, possible cycle", lang.c_str());
   }
 
-  // Bare POS tag → accumulated bits from all languages. |= means if two
-  // languages share a tag name (e.g. both define "v"), the bits merge.
-  // 合并是安全的：一条还原链只用一门语言的规则（deinflect_recursive），它的条件位
-  // 全是那门语言的位，filter_by_pos 做与运算时别的语言并进来的位不起作用。后缀本身
-  // 分不开语言——拉丁字母语言共用 -e / -ur / -y 这类后缀——跨语言的误命中由「词典
-  // 只接受本语言的还原链」挡掉（Lookup::lookup 的语言把关）。
+  // 每门语言的条件位都从 bit 0 起独立分配，因此按语言单独建一份 POS → bits 表供
+  // Lookup::filter_by_pos 按还原链语言查询（避免他语言同名 POS 如 "n" 与本语言另一条件
+  // 撞位）。无语言上下文的旧调用（如跨语言重定向比对）退回合并表 pos_to_condition_cache_。
+  auto& lang_pos_cache = pos_to_condition_by_language_[static_cast<size_t>(language)];
   for (const auto& [key, _] : descriptor.conditions) {
     std::string qualified = lang + ":" + key;
-    pos_to_condition_cache_[key] |= condition_bits_[qualified];
+    const uint64_t bits = condition_bits_[qualified];
+    pos_to_condition_cache_[key] |= bits;
+    lang_pos_cache[key] |= bits;
   }
 
   // 短语动词词表（Yomitan phrasalVerbParticles / phrasalVerbPrepositions）
@@ -497,7 +499,10 @@ bool Deinflector::stem_admitted(const PrefixRule& rule, const std::string& stem)
   return rule.stem_exclude == nullptr || !std::regex_match(stem, *rule.stem_exclude);
 }
 
-uint64_t Deinflector::pos_to_conditions(const std::vector<std::string>& part_of_speech) const {
+uint64_t Deinflector::pos_to_conditions(const std::vector<std::string>& part_of_speech, int language) const {
+  const auto& table = (language >= 0 && static_cast<size_t>(language) < pos_to_condition_by_language_.size())
+                          ? pos_to_condition_by_language_[static_cast<size_t>(language)]
+                          : pos_to_condition_cache_;
   uint64_t result = 0;
   for (const auto& p : part_of_speech) {
     if (p == "*") {
@@ -509,15 +514,18 @@ uint64_t Deinflector::pos_to_conditions(const std::vector<std::string>& part_of_
       // carry real POS tags and never use "*", so they are unaffected.
       return ~uint64_t{0};
     }
-    auto it = pos_to_condition_cache_.find(p);
-    if (it != pos_to_condition_cache_.end()) {
+    auto it = table.find(p);
+    if (it != table.end()) {
       result |= it->second;
     }
   }
   return result;
 }
 
-uint64_t Deinflector::rules_to_conditions(std::string_view rules) const {
+uint64_t Deinflector::rules_to_conditions(std::string_view rules, int language) const {
+  const auto& table = (language >= 0 && static_cast<size_t>(language) < pos_to_condition_by_language_.size())
+                          ? pos_to_condition_by_language_[static_cast<size_t>(language)]
+                          : pos_to_condition_cache_;
   // istringstream >> std::string 在 "C" locale 下以这六个字符为分隔（std::isspace）。
   constexpr std::string_view kSpace = " \t\n\v\f\r";
   uint64_t result = 0;
@@ -533,8 +541,8 @@ uint64_t Deinflector::rules_to_conditions(std::string_view rules) const {
       return ~uint64_t{0};  // 通配：见 pos_to_conditions
     }
     token.assign(tok);
-    auto it = pos_to_condition_cache_.find(token);
-    if (it != pos_to_condition_cache_.end()) {
+    auto it = table.find(token);
+    if (it != table.end()) {
       result |= it->second;
     }
     pos = end;

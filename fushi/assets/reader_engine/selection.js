@@ -1587,7 +1587,7 @@ window.fushiSelection = {
   activeHandle: null,
   highlightWrappers: [],
   selectionRubyElements: [],
-  scanDelimiters: '。、！？…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›',
+  scanDelimiters: '。、！？…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›।॥',
   // BUG-2196：**换行不是句子边界**。在 HTML 语义里 \n / \r 只是空白，
   // 而 EPUB 的 XHTML 正文普遍在源码里硬换行；把它们算作分隔符，
   // `shepherds abiding in the field,\n keeping watch...` 就会被切在逗号后的换行处，
@@ -1596,8 +1596,8 @@ window.fushiSelection = {
   // PDF 路径（reader_pdf_page.dart）则是先把 \n/\r 等长换成空格再分句。
   // **扁平文本那条路（lookup/sentence_extraction.dart）刻意保留换行**：Windows UIA
   // 抓到的是没有块级结构的裸串，galgame / 聊天窗里一行就是一句。
-  sentenceDelimiters: '。！？.!?',
-  trailingSentenceChars: '。、！？…‥」』）)】〉》〕｝}］]',
+  sentenceDelimiters: '。！？.!?।॥',
+  trailingSentenceChars: '。、！？…‥」』）)】〉》〕｝}］]।॥',
   brackets: {'「':'」', '『': '』', '（':'）', '(':')', '【':'】', '〈':'〉', '《':'》', '〔':'〕', '｛':'｝', '{':'}', '［':'］', '[':']'},
   isCodePointJapanese: function(codePoint) {
     return JAPANESE_RANGES.some(function(range) { return codePoint >= range[0] && codePoint <= range[1]; });
@@ -1696,12 +1696,18 @@ window.fushiSelection = {
   // ASCII 还原规则与 ASCII 条目键——U+2019 没有 NFKC 兼容分解，折不掉。
   //     闭环 e2e：native/fushidicts/tests/en_apostrophe_lookup_test.cpp
   intraWordApostrophePattern: /['‘’ʼ]/,
-  spaceDelimitedLetterPattern: /[A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0370-\u03FF\u0400-\u052F\u0531-\u0556\u0561-\u0587\u05D0-\u05EA\u05EF-\u05F2\u0620-\u063F\u0641-\u064A\u066E\u066F\u0671-\u06D3\u06D5\u06EE\u06EF\u06FA-\u06FC\u06FF\u0750-\u077F\u08A0-\u08BD\u10A0-\u10C5\u10D0-\u10FA\u1E00-\u1EFF\u1F00-\u1FFF]/,
+  spaceDelimitedLetterPattern: /[A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0370-\u03FF\u0400-\u052F\u0531-\u0556\u0561-\u0587\u05D0-\u05EA\u05EF-\u05F2\u0620-\u063F\u0641-\u064A\u066E\u066F\u0671-\u06D3\u06D5\u06EE\u06EF\u06FA-\u06FC\u06FF\u0750-\u077F\u08A0-\u08BD\u0900-\u0963\u0971-\u097F\u10A0-\u10C5\u10D0-\u10FA\u1CD0-\u1CD2\u1CD4-\u1CFA\u1E00-\u1EFF\u1F00-\u1FFF\uA8E0-\uA8F7\uA8FD-\uA8FF]/,
   isSpaceDelimitedLetter: function(char) {
     return char !== undefined && this.spaceDelimitedLetterPattern.test(char);
   },
   isIntraWordApostrophe: function(text, index) {
     return this.intraWordApostrophePattern.test(text[index] || '') &&
+      this.isSpaceDelimitedLetter(text[index - 1]) &&
+      this.isSpaceDelimitedLetter(text[index + 1]);
+  },
+  isIntraWordJoiner: function(text, index) {
+    var ch = text[index];
+    return (ch === '\u200C' || ch === '\u200D') &&
       this.isSpaceDelimitedLetter(text[index - 1]) &&
       this.isSpaceDelimitedLetter(text[index + 1]);
   },
@@ -2437,19 +2443,23 @@ window.fushiSelection = {
     if (!nodeA || !nodeB) return 0;
     return (nodeA.compareDocumentPosition(nodeB) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1;
   },
-  // 空格分词词的边界 [start, end)（`isSpaceDelimitedLetter` + 词内撇号，与扫描模型同一套
-  // 真值）。`index` 处的字符不属于这样的词（CJK / 标点 / 空白）时返回 null。
+  // 空格分词词的边界 [start, end)（`isSpaceDelimitedLetter` + 词内撇号 + 词内零宽连接符，
+  // 与扫描模型同一套真值）。`index` 处的字符不属于这样的词（CJK / 标点 / 空白）时返回 null。
   spaceDelimitedWordBounds: function(text, index) {
     if (!text || index < 0 || index >= text.length) return null;
     if (!this.isSpaceDelimitedLetter(text[index])) return null;
     var start = index;
     var end = index + 1;
     while (start > 0 &&
-        (this.isSpaceDelimitedLetter(text[start - 1]) || this.isIntraWordApostrophe(text, start - 1))) {
+        (this.isSpaceDelimitedLetter(text[start - 1]) ||
+         this.isIntraWordApostrophe(text, start - 1) ||
+         this.isIntraWordJoiner(text, start - 1))) {
       start--;
     }
     while (end < text.length &&
-        (this.isSpaceDelimitedLetter(text[end]) || this.isIntraWordApostrophe(text, end))) {
+        (this.isSpaceDelimitedLetter(text[end]) ||
+         this.isIntraWordApostrophe(text, end) ||
+         this.isIntraWordJoiner(text, end))) {
       end++;
     }
     return { start: start, end: end };

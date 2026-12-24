@@ -261,7 +261,7 @@ void walk_corpus(const std::string& text_utf8, std::size_t scan_length, Resolve&
     const bool letter = is_space_delimited_letter(values[i]);
     advance();
     if (letter) {
-      while (i < cps.size() && is_space_delimited_letter(values[i])) advance();
+      while (i < cps.size() && is_word_internal(values[i])) advance();
     }
   }
 }
