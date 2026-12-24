@@ -46,6 +46,7 @@
 #include "util/fs_utf8.hpp"
 #include "util/import_breadcrumb.hpp"
 #include "util/redirect_glossary.hpp"
+#include "util/single_byte_encoding.hpp"
 #include "util/term_rules_flag.hpp"
 #include "zip/zip.hpp"
 
@@ -2160,6 +2161,31 @@ std::string sanitize_title(const std::string& raw) {
   return title;
 }
 
+// DSL 头部行（`#NAME "…"`）里 [directive] 的值，去掉两边的空白和引号；不是这一行返回空。
+std::string dsl_header_value(std::string_view line, std::string_view directive) {
+  if (!line.starts_with(directive)) return {};
+  line.remove_prefix(directive.size());
+  constexpr std::string_view kPadding = " \t\r\"";
+  const size_t first = line.find_first_not_of(kPadding);
+  if (first == std::string_view::npos) return {};
+  return std::string(line.substr(first, line.find_last_not_of(kPadding) - first + 1));
+}
+
+// 没有 BOM 的 .dsl 声明的代码页（`#SOURCE_CODE_PAGE "Cyrillic"`）；没写为空。声明在词条之前的 # 行里。
+std::string dsl_code_page(std::string_view content) {
+  constexpr std::string_view kDirective = "#SOURCE_CODE_PAGE";
+  while (!content.empty()) {
+    const size_t eol = content.find('\n');
+    const std::string_view line = content.substr(0, eol);
+    if (!line.empty() && line[0] != '#' && line[0] != '\r') return {};
+    if (line.starts_with(kDirective)) return dsl_header_value(line, kDirective);
+    if (eol == std::string_view::npos) return {};
+    content.remove_prefix(eol + 1);
+  }
+  return {};
+}
+
+// 读不到文件返回空；编码认不出就抛异常（原样当 UTF-8 入库会「导入成功但全是乱码」）。
 std::string read_dsl_file_as_utf8(const std::string& dsl_path) {
   std::ifstream file(fushi::fs_path(dsl_path), std::ios::binary | std::ios::ate);
   if (!file.is_open()) return {};
@@ -2180,13 +2206,21 @@ std::string read_dsl_file_as_utf8(const std::string& dsl_path) {
     return result;
   }
 
-  // UTF-8 BOM: EF BB BF — skip it
-  size_t start = 0;
-  if (raw.size() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
-    start = 3;
-  }
+  const std::string_view content(reinterpret_cast<const char*>(raw.data()), raw.size());
+  // UTF-8 BOM: EF BB BF — skip it. 写明了是 UTF-8，坏了个别字节也照读。
+  if (content.starts_with("\xEF\xBB\xBF")) return std::string(content.substr(3));
+  if (utf8::is_valid(content.begin(), content.end())) return std::string(content);
 
-  return std::string(reinterpret_cast<char*>(raw.data() + start), raw.size() - start);
+  // 老 Lingvo 词典是单字节代码页，头部写着是哪一个；没写就不猜（猜错还是乱码）。
+  const std::string code_page = dsl_code_page(content);
+  if (const auto* table = fushi::single_byte_encoding::table_for(code_page)) {
+    return fushi::single_byte_encoding::to_utf8(content, *table);
+  }
+  throw std::runtime_error(
+      code_page.empty()
+          ? std::string("unsupported text encoding; save the .dsl dictionary as UTF-8 or UTF-16 and import it again")
+          : "unsupported text encoding \"" + code_page +
+                "\"; save the .dsl dictionary as UTF-8 or UTF-16 and import it again");
 }
 
 // DSL 转义：反斜杠去掉、后一个字符按字面保留（`\(`、`\{`、`\\` …）。末尾落单的反斜杠原样留着。
@@ -2201,7 +2235,12 @@ std::string unescape_dsl(std::string_view text) {
 }
 
 ImportResult import_dsl(const std::string& dsl_path, const std::string& output_dir) {
-  std::string content = read_dsl_file_as_utf8(dsl_path);
+  std::string content;
+  try {
+    content = read_dsl_file_as_utf8(dsl_path);
+  } catch (const std::exception& e) {
+    return {.success = false, .errors = {std::string("DSL parse error: ") + e.what()}};
+  }
   if (content.empty()) {
     return {.success = false, .errors = {"failed to open or read DSL file"}};
   }
@@ -2236,13 +2275,7 @@ ImportResult import_dsl(const std::string& dsl_path, const std::string& output_d
 
     if (line[0] == '#') {
       if (line.starts_with("#NAME")) {
-        title = line.substr(5);
-        while (!title.empty() && (title.front() == ' ' || title.front() == '\t' || title.front() == '"')) {
-          title.erase(title.begin());
-        }
-        while (!title.empty() && (title.back() == ' ' || title.back() == '\t' || title.back() == '"')) {
-          title.pop_back();
-        }
+        title = dsl_header_value(line, "#NAME");
       }
       continue;
     }

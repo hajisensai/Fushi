@@ -2,6 +2,8 @@
 // 导入报成功、词条数正常，中文词却全都查不到、释义是乱码。现在要失败，并在错误里说出是
 // 哪种编码。判据是「声明了别的编码 + 内容不是合法 UTF-8」，所以声明 GBK 的纯 ASCII 词典
 // 照常可用。
+// 单字节代码页（ISO8859-1、cp1251 …）一张小表就能解，内置转码：词头、释义、跳转目标都要
+// 变成正确的 UTF-8。
 //
 // Usage: mdx_legacy_encoding_test (no args) -> exit 0 PASS, non-zero FAIL.
 #include <cstdio>
@@ -54,17 +56,29 @@ void expect_rejected(const std::string& root, const std::string& name, const cha
   check(!std::filesystem::exists(std::filesystem::path(root + "/out/" + name)), name + ": no leftover directory");
 }
 
-void expect_imported(const std::string& root, const std::string& name, const char* encoding, const Rows& rows) {
-  const ImportResult r = import_rows(root, name, encoding, rows);
-  check(r.success, name + ": " + (r.errors.empty() ? std::string("import failed") : r.errors.front()));
-  if (!r.success) return;
+void check_found(const std::string& root, const std::string& name, const std::string& title, const Rows& rows) {
   DictionaryQuery q;
-  q.add_term_dict(root + "/out/" + r.title);
+  q.add_term_dict(root + "/out/" + title);
   for (const auto& [key, definition] : rows) {
     const auto terms = q.query(key);
     check(terms.size() == 1 && terms[0].glossaries.size() == 1 && terms[0].glossaries[0].glossary == definition,
           name + ": " + key + " must be found with its definition");
   }
+}
+
+void expect_imported(const std::string& root, const std::string& name, const char* encoding, const Rows& rows) {
+  const ImportResult r = import_rows(root, name, encoding, rows);
+  check(r.success, name + ": " + (r.errors.empty() ? std::string("import failed") : r.errors.front()));
+  if (!r.success) return;
+  check_found(root, name, r.title, rows);
+}
+
+// 按声明的单字节编码写进词典的 [encoded]，导入后要能按 [decoded] 查到。
+void expect_transcoded(const std::string& root, const std::string& name, const char* encoding, const Rows& encoded,
+                       const Rows& decoded) {
+  const ImportResult r = import_rows(root, name, encoding, encoded);
+  check(r.success, name + ": " + (r.errors.empty() ? std::string() : r.errors.front()));
+  if (r.success) check_found(root, name, r.title, decoded);
 }
 
 }  // namespace
@@ -82,6 +96,17 @@ int main() {
 
   expect_imported(root, "AsciiDeclaredGbk", "GBK", {{"cat", "a small animal"}, {"dog", "another one"}});
   expect_imported(root, "PlainUtf8", "UTF-8", {{"cat", kCatUtf8}, {kCatUtf8, "cat"}});
+  // 0x92 在 Windows-1252 里是弯引号；`@@@LINK=` 的目标与词头要按同一种编码转。
+  expect_transcoded(root, "Latin1", "ISO8859-1",
+                    {{"caf\xE9", "it\x92s caf\xE9"}, {"cat", "ascii"}, {"coffee", "@@@LINK=caf\xE9"}},
+                    {{"caf\xC3\xA9", "it\xE2\x80\x99s caf\xC3\xA9"}, {"cat", "ascii"},
+                     {"coffee", "it\xE2\x80\x99s caf\xC3\xA9"}});
+  // cp1251 的「Её」是 C5 B8，恰好也是合法 UTF-8：编码按整本词典判，不逐条判。
+  expect_transcoded(root, "Cp1251", "windows-1251", {{"\xC5\xB8", "her"}, {"\xEA\xEE\xF2", "\xEA\xEE\xF8\xEA\xE0"}},
+                    {{"\xD0\x95\xD1\x91", "her"},
+                     {"\xD0\xBA\xD0\xBE\xD1\x82", "\xD0\xBA\xD0\xBE\xD1\x88\xD0\xBA\xD0\xB0"}});
+  // 声明写错、实为 UTF-8 的照读。
+  expect_imported(root, "Utf8DeclaredLatin1", "ISO8859-1", {{"cat", kCatUtf8}, {kCatUtf8, "cat"}});
   expect_imported(root, "PlainUtf8Alias", "utf8", {{kCatUtf8, "cat"}});
 
   std::filesystem::remove_all(std::filesystem::path(root), ec);
