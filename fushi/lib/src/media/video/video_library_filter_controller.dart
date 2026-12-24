@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async' show unawaited;
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
@@ -16,7 +17,7 @@ import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
-    show VideoStreamFacts;
+    show VideoProbeFacts, VideoStreamFacts;
 
 /// 「全部视频」分区的布局：封面网格 / 紧凑列表。
 enum VideoAllVideosLayout { grid, list }
@@ -65,7 +66,7 @@ class VideoLibraryFilterController extends ChangeNotifier {
   Set<VideoSpecFilter> _specFilters = const <VideoSpecFilter>{};
 
   /// 规格筛选含 4K / HDR 时跟着的规格服务，与在它那里开的需求。三者同生同灭：
-  /// 判定、交批、收结论用的都是同一个实例。
+  /// 判定、交批、收结论（需求的回调）用的都是同一个实例。
   VoidCallback? _stopFollowingSpecs;
   VideoSpecsService? _specs;
   VideoSpecsDemand? _specsDemand;
@@ -74,6 +75,20 @@ class VideoLibraryFilterController extends ChangeNotifier {
   /// 不在 build 里逐条发 IO。交过没有、要不要再探由需求（[_specsDemand]）记。
   final Set<String> _pendingDiscResolve = <String>{};
   final Set<String> _pendingSpecPrime = <String>{};
+
+  /// 上次重筛之后：需求又推进了几条、其中几条命中 4K / HDR；攒到 [_refilterBatch] 条
+  /// 就重筛一次。
+  int _settledSinceRefilter = 0;
+  int _hitsSinceRefilter = 0;
+  int _refilterBatch = 1;
+
+  /// 一批最多攒多少条。
+  static const int _kMaxRefilterBatch = 32;
+
+  /// 页面在不在用户眼前（[setActive]）；不在时要重筛只记一笔 [_refilterDeferred]。
+  bool _active = true;
+  bool _refilterDeferred = false;
+  int _specResultsRevision = 0;
 
   bool _disposed = false;
 
@@ -158,6 +173,25 @@ class VideoLibraryFilterController extends ChangeNotifier {
     _syncSpecsSubscription();
     _specsDemand?.retry();
     notifyListeners();
+  }
+
+  /// 规格结论（原盘 / 4K / HDR）的代次：每次因结论变化而重筛时加一。选了「规格」档位时
+  /// 判定还取决于异步回来的结论，页面拿它当派生缓存键的一项——结论没变就不必对全库重判。
+  int get specResultsRevision => _specResultsRevision;
+
+  /// 页面在不在用户眼前（[isShownToUser] 且 app 在前台，页面给）。不在时停止给筛选起新的
+  /// 探测，结论回来只记一笔；回到眼前时没探成的再试一次，并补一次重筛（BUG-6483）。
+  void setActive(bool value) {
+    if (_active == value || _disposed) return;
+    _active = value;
+    if (!value) {
+      _specsDemand?.pause();
+      return;
+    }
+    final bool refilter = _refilterDeferred || _hitsSinceRefilter > 0;
+    _refilterDeferred = false;
+    _specsDemand?.resume();
+    if (refilter) _refilter();
   }
 
   // ── 当前分区的生效口径 ──────────────────────────────────────────────
@@ -321,8 +355,8 @@ class VideoLibraryFilterController extends ChangeNotifier {
       selected: _specFilters,
       discFormat: resolver.peek(path),
       isDiscMember: isDiscMemberPath(path),
-      is4k: video?.resolutionLabel == '4K',
-      isHdr: video?.dynamicRange.isHdr ?? false,
+      is4k: _is4k(video),
+      isHdr: _isHdr(video),
     );
   }
 
@@ -340,9 +374,7 @@ class VideoLibraryFilterController extends ChangeNotifier {
       final List<String> batch = _pendingDiscResolve.toList();
       _pendingDiscResolve.clear();
       if (_disposed || batch.isEmpty) return;
-      unawaited(
-        _discFormats().resolveAll(batch).then((_) => _onSpecsResolved()),
-      );
+      unawaited(_discFormats().resolveAll(batch).then((_) => _refilter()));
     });
   }
 
@@ -378,17 +410,56 @@ class VideoLibraryFilterController extends ChangeNotifier {
   void _bindSpecs(VideoSpecsService? service) {
     final VideoSpecsService? previous = _specs;
     if (identical(previous, service)) return;
-    previous?.removeListener(_onSpecsResolved);
     _specsDemand?.close();
     _specs = service;
-    _specsDemand = service?.openDemand();
-    service?.addListener(_onSpecsResolved);
-    if (previous != null && service != null) _onSpecsResolved();
+    _specsDemand = service?.openDemand(
+      onSettled: _onSpecsSettled,
+      onInvalidated: _refilter,
+    );
+    if (!_active) _specsDemand?.pause();
+    _refilterBatch = 1;
+    _settledSinceRefilter = 0;
+    _hitsSinceRefilter = 0;
+    if (previous != null && service != null) _refilter();
   }
 
-  /// 原盘规格 / 文件规格有新结论：重筛。解析在途时页面可能已经销毁。
-  void _onSpecsResolved() {
-    if (!_disposed) notifyListeners();
+  /// 需求推进了一步。没有结论的条目本来就不命中，所以只有新命中才需要重筛；命中也成批
+  /// 地筛：头几条立刻上墙，之后每批翻倍到 [_kMaxRefilterBatch]，这一轮收尾时把零头也筛掉。
+  /// 每条都筛一次，千来个文件就是千来次整页重建加全库重判（BUG-6483）。
+  void _onSpecsSettled(Map<String, VideoProbeFacts?> settled) {
+    _settledSinceRefilter += settled.isEmpty ? 1 : settled.length;
+    _hitsSinceRefilter += settled.values
+        .where((VideoProbeFacts? facts) => _isQualityHit(facts?.video))
+        .length;
+    if (_hitsSinceRefilter == 0) return;
+    if (_settledSinceRefilter < _refilterBatch &&
+        !(_specsDemand?.isIdle ?? true)) {
+      return;
+    }
+    _refilterBatch = min(_refilterBatch * 2, _kMaxRefilterBatch);
+    _refilter();
+  }
+
+  bool _isQualityHit(VideoStreamFacts? video) =>
+      (_specFilters.contains(VideoSpecFilter.uhd4k) && _is4k(video)) ||
+      (_specFilters.contains(VideoSpecFilter.hdr) && _isHdr(video));
+
+  static bool _is4k(VideoStreamFacts? video) => video?.resolutionLabel == '4K';
+
+  static bool _isHdr(VideoStreamFacts? video) =>
+      video?.dynamicRange.isHdr ?? false;
+
+  /// 规格结论变了：重筛。不在用户眼前就只记一笔；解析在途时页面可能已经销毁。
+  void _refilter() {
+    if (_disposed) return;
+    if (!_active) {
+      _refilterDeferred = true;
+      return;
+    }
+    _settledSinceRefilter = 0;
+    _hitsSinceRefilter = 0;
+    _specResultsRevision++;
+    notifyListeners();
   }
 
   @override

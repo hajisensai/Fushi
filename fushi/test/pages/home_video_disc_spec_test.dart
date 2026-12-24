@@ -329,9 +329,22 @@ class _KnownSpecs extends VideoSpecsService {
 
   bool _is4k = false;
 
+  void Function(Map<String, VideoProbeFacts?> settled)? _onSettled;
+
+  /// 换一个结论，并像真服务那样告诉开着的需求（筛选）与听通知的（角标）。
   set is4k(bool value) {
     _is4k = value;
+    _onSettled?.call(<String, VideoProbeFacts?>{'any': specsFor('any')});
     notifyListeners();
+  }
+
+  @override
+  VideoSpecsDemand openDemand({
+    void Function(Map<String, VideoProbeFacts?> settled)? onSettled,
+    VoidCallback? onInvalidated,
+  }) {
+    _onSettled = onSettled;
+    return super.openDemand(onSettled: onSettled, onInvalidated: onInvalidated);
   }
 
   @override

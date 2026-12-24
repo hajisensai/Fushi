@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -8,6 +9,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_dynamic_range.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
+import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart';
+import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
+
+import '../../helpers/real_until.dart';
 
 /// 规格服务：缓存三层（内存 → DB → ffprobe）、失效判据、并发上限。
 ///
@@ -169,7 +174,7 @@ void main() {
       expect(probeCalls, 1, reason: '字段集扩了，旧行的新字段是空的，必须重探');
     });
 
-    test('文件不存在 → 不探，记为无结论', () async {
+    test('文件不存在 → 不探，也不下「没有规格」的结论（BUG-6484）', () async {
       final String missing = '${tempDir.path}${Platform.pathSeparator}nope.mkv';
       int probeCalls = 0;
       final VideoSpecsService service = VideoSpecsService(
@@ -183,7 +188,10 @@ void main() {
 
       expect(await service.resolve(missing), isNull);
       expect(probeCalls, 0, reason: '文件都没有，起 ffprobe 是白起');
-      expect(service.isResolved(missing), isTrue, reason: '记下来别反复重试');
+      expect(service.isResolved(missing), isFalse, reason: '读不到不等于没有规格');
+      await service.prime(<String>[missing]);
+      await service.drain();
+      expect(probeCalls, 0);
     });
   });
 
@@ -711,14 +719,14 @@ void main() {
       await service.drain();
       expect(probed, hasLength(5));
 
-      demand.retry();
-      await service.drain();
-      expect(probed, hasLength(5), reason: '冷却没过，明示再试也不立刻重跑');
-
       passCooldown();
       await demand.want(paths);
       await service.drain();
       expect(probed, hasLength(5), reason: '没有新事件，重复交不算');
+
+      demand.retry();
+      await service.drain();
+      expect(probed, hasLength(10), reason: '用户明示再试：每条再探一轮，仍只一轮');
       expect(paths.every(demand.contains), isTrue, reason: '仍欠着结论');
     });
 
@@ -755,22 +763,21 @@ void main() {
       expect(service.isResolved(path), isTrue);
     });
 
-    test('确实没有规格的（含文件不存在）是终局结论：怎么催都不再探', () async {
+    test('确实没有规格的是终局结论：怎么催都不再探', () async {
       final String empty = writeFile('empty.mkv');
-      final String gone = '${tempDir.path}${Platform.pathSeparator}gone.mkv';
       answers[empty] = VideoProbeFacts.empty;
       final VideoSpecsDemand demand = service.openDemand();
-      await demand.want(<String>[empty, gone]);
+      await demand.want(<String>[empty]);
       await service.drain();
       expect(probed, <String>[empty]);
 
       passCooldown();
       demand.retry();
-      await demand.want(<String>[empty, gone]);
+      await demand.want(<String>[empty]);
       await service.resolve(writeFile('other.mkv'));
       await service.drain();
       expect(probed.where((String p) => p == empty), hasLength(1));
-      expect(service.isResolved(gone), isTrue);
+      expect(service.isResolved(empty), isTrue);
     });
 
     test('关掉需求：还没轮到的撤掉，关后的调用都是空操作', () async {
@@ -788,6 +795,254 @@ void main() {
       demand.retry();
       await service.drain();
       expect(probed, hasLength(before));
+    });
+  });
+
+  group('BUG-6476 复审：没有死角', () {
+    late List<String> probed;
+    late Map<String, VideoProbeFacts> answers;
+    late VideoSpecsService service;
+
+    setUp(() {
+      probed = <String>[];
+      answers = <String, VideoProbeFacts>{};
+      service = VideoSpecsService(
+        db,
+        probe: (String path) async {
+          probed.add(path);
+          return answers[path] ?? facts();
+        },
+      );
+    });
+
+    tearDown(() => service.dispose());
+
+    Future<void> seedBook(String uid, String path) => db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: uid,
+        videoPath: rootRegistry.toStored(path),
+      ),
+    );
+
+    test('冷却期内关掉再开：新需求照样全部探到', () async {
+      final List<String> paths = <String>[
+        for (int i = 0; i < 5; i++) writeFile('r$i.mkv'),
+      ];
+      for (final String path in paths) {
+        answers[path] = VideoProbeFacts.unavailable;
+      }
+      final VideoSpecsDemand first = service.openDemand();
+      await first.want(paths);
+      await service.drain();
+      first.close();
+      answers.clear();
+
+      await service.openDemand().want(paths);
+      await service.drain();
+      expect(paths.where(service.isResolved), hasLength(5));
+    });
+
+    test('冷却期内用户明示再试：立刻重探', () async {
+      final String path = writeFile('now.mkv');
+      answers[path] = VideoProbeFacts.unavailable;
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(<String>[path]);
+      await service.drain();
+      answers.clear();
+
+      demand.retry();
+      await service.drain();
+      expect(service.isResolved(path), isTrue);
+    });
+
+    test('BUG-6484 读不到的文件不是「没有规格」：回来后再试就有', () async {
+      final String path = writeFile('away.mkv');
+      File(path).renameSync('$path.away');
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(<String>[path]);
+      await service.drain();
+      expect(probed, isEmpty, reason: '文件都没有，起 ffprobe 是白起');
+      expect(service.isResolved(path), isFalse);
+
+      File('$path.away').renameSync(path);
+      demand.retry();
+      await service.drain();
+      expect(service.specsFor(path)?.video?.resolutionLabel, '4K');
+    });
+
+    test('BUG-6484 库里已有规格的文件，离开又回来：用库里的，不重探', () async {
+      final String path = writeFile('known.mkv');
+      await service.resolve(path);
+      File(path).renameSync('$path.away');
+      final List<String> again = <String>[];
+      final VideoSpecsService next = VideoSpecsService(
+        db,
+        probe: (String p) async {
+          again.add(p);
+          return VideoProbeFacts.empty;
+        },
+      );
+      addTearDown(next.dispose);
+      final VideoSpecsDemand demand = next.openDemand();
+      await demand.want(<String>[path]);
+      await next.drain();
+      File('$path.away').renameSync(path);
+      demand.retry();
+      await next.drain();
+      expect(next.specsFor(path)?.video?.resolutionLabel, '4K');
+      expect(again, isEmpty);
+    });
+
+    group('BUG-6484 整块存储离线', () {
+      late bool online;
+      late int asked;
+      late DateTime clock;
+      late VideoSpecsService nas;
+
+      setUp(() {
+        online = false;
+        asked = 0;
+        clock = DateTime(2026, 12, 25);
+        nas = VideoSpecsService(
+          db,
+          probe: (String path) async {
+            probed.add(path);
+            return facts();
+          },
+          now: () => clock,
+          volumeOnline: (String _) async {
+            asked++;
+            return online;
+          },
+        );
+      });
+
+      tearDown(() => nas.dispose());
+
+      void away(String path) => File(path).renameSync('$path.away');
+      void back(String path) => File('$path.away').renameSync(path);
+
+      test('只问一次在不在；接回来后有一个文件读到，其余全部自动补上', () async {
+        final List<String> paths = <String>[
+          for (int i = 0; i < 40; i++) writeFile('n$i.mkv'),
+        ];
+        paths.forEach(away);
+        final VideoSpecsDemand demand = nas.openDemand();
+        await demand.want(paths);
+        await nas.drain();
+        expect(probed, isEmpty);
+        expect(paths.where(nas.isResolved), isEmpty);
+        expect(asked, lessThanOrEqualTo(kVideoSpecsProbeConcurrency));
+
+        paths.forEach(back);
+        online = true;
+        await nas.resolve(writeFile('other.mkv'));
+        await nas.drain();
+        expect(paths.every(nas.isResolved), isTrue);
+      });
+
+      test('库里有上次探到的：离线时照用，不盖掉', () async {
+        final String path = writeFile('stored.mkv');
+        await service.resolve(path);
+        probed.clear();
+        away(path);
+        await nas.openDemand().want(<String>[path]);
+        await nas.drain();
+        expect(nas.specsFor(path)?.video?.resolutionLabel, '4K');
+        expect(probed, isEmpty);
+        expect(await db.videoFileSpec(rootRegistry.toStored(path)), isNotNull);
+      });
+
+      test('存储在线而文件没了：不拿旧规格充数', () async {
+        final String path = writeFile('deleted.mkv');
+        await service.resolve(path);
+        File(path).deleteSync();
+        online = true;
+        await nas.openDemand().want(<String>[path]);
+        await nas.drain();
+        expect(nas.specsFor(path), isNull);
+        expect(nas.isResolved(path), isFalse);
+      });
+
+      test('探到一半盘被拔了：不记成没有规格', () async {
+        final String path = writeFile('pulled.mkv');
+        final VideoSpecsService pulled = VideoSpecsService(
+          db,
+          probe: (String p) async {
+            away(p);
+            return VideoProbeFacts.empty;
+          },
+          volumeOnline: (String _) async => false,
+        );
+        addTearDown(pulled.dispose);
+        await pulled.openDemand().want(<String>[path]);
+        await pulled.drain();
+        expect(pulled.isResolved(path), isFalse);
+      });
+    });
+
+    test('正在探时文件又被换掉：旧内容的结果作废，接着重探', () async {
+      final String path = writeFile('racing.mkv');
+      final Completer<void> gate = Completer<void>();
+      final Completer<void> started = Completer<void>();
+      int runs = 0;
+      final VideoSpecsService racing = VideoSpecsService(
+        db,
+        probe: (String _) async {
+          if (++runs == 1) {
+            started.complete();
+            await gate.future;
+            return facts();
+          }
+          return facts(width: 1920, height: 1080);
+        },
+      );
+      addTearDown(racing.dispose);
+      final Future<VideoProbeFacts?> result = racing.resolve(path);
+      await started.future;
+      await racing.invalidate(path);
+      gate.complete();
+      expect((await result)?.video?.resolutionLabel, '1080p');
+      expect(runs, 2);
+    });
+
+    test('文件原地换过、来源重扫认出来：已有的结论作废重探', () async {
+      final String path = writeFile('swap.mkv');
+      await seedBook('video/swap', path);
+      await recheckVideoContentFingerprints(db, <String>{'video/swap'});
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(<String>[path]);
+      await service.drain();
+      expect(service.specsFor(path)?.video?.resolutionLabel, '4K');
+
+      answers[path] = facts(width: 1920, height: 1080);
+      service.retain(path);
+      writeFile('swap.mkv', size: 4096);
+      await recheckVideoContentFingerprints(db, <String>{'video/swap'});
+      await untilReal(
+        () =>
+            probed.length >= 2 &&
+            service.specsFor(path)?.video?.resolutionLabel == '1080p',
+        what: '换过的文件重探出 1080p',
+        timeout: const Duration(seconds: 20),
+      );
+      expect(probed, hasLength(2));
+    });
+
+    test('没有本机媒体字节的路径（.strm / DVD 标题 / 流）不起探测', () async {
+      final String strm = writeFile('live.strm');
+      final String dvd = dvdTitlePath('${tempDir.path}/Show', 1);
+      const String stream = 'https://example.invalid/a.mkv';
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(<String>[strm, dvd, stream]);
+      await service.prime(<String>[strm, dvd, stream]);
+      await service.drain();
+      expect(probed, isEmpty);
+      for (final String path in <String>[strm, dvd, stream]) {
+        expect(service.isResolved(path), isTrue, reason: path);
+        expect(service.specsFor(path), isNull);
+      }
     });
   });
 }
