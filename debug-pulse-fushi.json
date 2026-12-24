@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T01:06:39Z",
+ "generatedAt": "2026-12-24T01:19:06Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "ea2eef835eeb03a6efa19f0184d78efbc92121c8",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "ea2eef835eeb03a6efa19f0184d78efbc92121c8",
    "unknown": false,
-   "publishedAt": "2026-12-24T01:06:27Z",
+   "publishedAt": "2026-12-24T01:18:46Z",
    "testflight": false,
    "baseSeq": 39143,
    "prs": [
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51471219850"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51471219850"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51471219850"
+     "state": "ok"
     }
    }
   },
@@ -132,53 +129,10 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 39070,
-   "version": "3.4.2",
-   "sha": "c07a997d4b290c96dbf6cd2a3845ce3a0b15f867",
-   "unknown": false,
-   "publishedAt": "2026-12-23T07:22:35Z",
-   "testflight": true,
-   "baseSeq": 39049,
-   "prs": [
-    5498
-   ],
-   "direct": [
-    {
-     "sha": "6d3ec2e0761334843034aeac9db2f22973d2458c",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 5cdd868dd [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775187"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5498": {
-   "number": 5498,
-   "title": "换数据目录：回滚不丢数据，平台固定的私钥 / 密码不再被搬走，能迁回默认位置",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-23T06:20:19Z",
-   "additions": 4924,
-   "deletions": 245,
-   "labels": []
-  },
   "5514": {
    "number": 5514,
    "title": "第四批集成：8 个 PR 按审查意见修完合入（字幕工作台、原盘归档、原速重听、站点验证等）",
