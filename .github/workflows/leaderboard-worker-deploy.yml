@@ -12,7 +12,7 @@
 #
 # 每次部署都先 `d1 migrations apply --remote` 再 `deploy`，不提供开关：迁移幂等，没有待执行迁移时是
 # 空操作；而「先部署、后迁移」会让新 Worker 读到缺列 / 缺表，心跳、反馈提交等接口 500（#2433）。
-# 回滚部署旧 ref 时它目录里的迁移都已应用过，同样是空操作（D1 迁移只进不退）。
+# 回滚部署旧 ref（要勾 allow_regress）时它目录里的迁移都已应用过，同样是空操作（D1 迁移只进不退）。
 # 代价：迁移跑完到新 Worker 上线之间、以及回滚之后，在线的是旧 Worker，所以迁移必须对旧 Worker 向后兼容
 # （只加表 / 加可空或带默认值的列 / 加索引）；删列、改名、改约束要拆成「先发不再用它的 Worker，再迁移」两次部署。
 # token 缺「D1: Edit」时这一步报 `code: 7403`（not authorized to access this service），部署随之不执行。
@@ -29,6 +29,11 @@ on:
         required: true
         default: develop
         type: string
+      allow_regress:
+        description: '有意回滚：允许部署不含线上改动的旧版本'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -131,6 +136,19 @@ jobs:
             echo "- commit: \`$sha\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # 要部署的版本必须含线上正在跑的提交与已应用的全部迁移，否则会静默退掉线上改动（BUG-6430）。
+      - name: Refuse to regress production
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: read
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ALLOW_REGRESS: ${{ inputs.allow_regress }}
+        run: |
+          set -euo pipefail
+          node services/leaderboard/scripts/deploy_preflight.mjs "$WRANGLER_CONFIG" "$(git rev-parse HEAD)"
+
       # 必须在 Deploy 之前：新 Worker 一上线就读新列 / 新表。迁移失败则不部署。
       - name: Apply D1 migrations
         if: ${{ success() }}
@@ -154,16 +172,18 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
+          # 写实际检出的提交：GITHUB_SHA 是触发分支的尖端，与 inputs.ref 无关。
+          message="deploy $(git rev-parse HEAD) (run $GITHUB_RUN_ID)"
           out="$RUNNER_TEMP/wrangler-upload.ndjson"
           WRANGLER_OUTPUT_FILE_PATH="$out" $WRANGLER versions upload --config "$WRANGLER_CONFIG" \
-            --message "deploy ${GITHUB_SHA::12} (run $GITHUB_RUN_ID)"
+            --message "$message"
           version="$(jq -r 'select(.type == "version-upload") | .version_id' "$out" | tail -n 1)"
           if [ -z "$version" ] || [ "$version" = 'null' ]; then
             echo "::error::versions upload 没有返回 version_id"
             exit 1
           fi
           $WRANGLER versions deploy "$version@100%" --yes --config "$WRANGLER_CONFIG" \
-            --message "deploy ${GITHUB_SHA::12} (run $GITHUB_RUN_ID)"
+            --message "$message"
           echo "- version: \`$version\` (100%)" >> "$GITHUB_STEP_SUMMARY"
 
       # 触发器（自定义域名 / crons / workers.dev）与 wrangler.toml 一致就不动；不一致或核不了才 triggers deploy，

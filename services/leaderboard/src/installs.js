@@ -399,7 +399,7 @@ async function loadWindowDays(env, now) {
 }
 
 /**
- * 全历史里最早的已验证心跳日（留存的 seeded 判定）。钉在部分索引 idx_install_days_verified_day（迁移 0035，旧库由 0038 补齐）上
+ * 全历史里最早的已验证心跳日（留存的 seeded 判定）。钉在部分索引 idx_install_days_verified_day（迁移 0035，旧库由 0037 补齐）上
  * 按 day 序取第一条就停，读 1 行。不交给规划器挑：idx_install_days_version_first 对这条也是覆盖索引，
  * 规划器会改走「整条部分索引扫一遍 + 临时 B 树排序」，读量 ≈ 全部已验证行。
  * @param {*} env

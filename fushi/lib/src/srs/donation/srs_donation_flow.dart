@@ -348,7 +348,7 @@ String _pendingName(
     '$donorId-${v.revlogUpdatedAtMs}-${v.contentGen}'
     '${digest.isEmpty ? '' : '.$digest'}.${kind.suffix}';
 
-/// 找 [donorId] 待补传的 [kind] 文件、它对齐的版本与排除名单摘要。不带代号的旧名（迁移 0037 之前的版本留下的）不认：它说
+/// 找 [donorId] 待补传的 [kind] 文件、它对齐的版本与排除名单摘要。不带代号的旧名（迁移 0036 之前的版本留下的）不认：它说
 /// 不清取自哪一版，作废（[_discardPending] 按前缀删）。
 (File, _SideVersion, String)? _findPending(
   Directory pending,
