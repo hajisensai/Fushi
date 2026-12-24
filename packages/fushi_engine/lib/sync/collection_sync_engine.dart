@@ -4,6 +4,7 @@ import 'package:fushi_engine/media/collections/book_series_grouper.dart'
 import 'package:fushi_engine/media/video/download/downloaded_collection_order.dart';
 import 'package:fushi_engine/media/collections/library_organize/organize_convergence.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/collection_settled_tombstones.dart';
 import 'package:drift/drift.dart' show ResultSetImplementation, Value;
 import 'package:fushi_core/fushi_core.dart';
 
@@ -20,7 +21,9 @@ import 'package:fushi_core/fushi_core.dart';
 ///   (lastSyncedAtMs) ⇒「新闻」⇒ 成员删除生效；早于基线 ⇒ 本端早已见过并
 ///   裁决过该墓碑，此刻成员仍在 ⇒ 是之后的**重新加入**，成员胜、墓碑清除。
 ///   基线是本端与共享清单的因果分界（「参照 git」模型里的共同祖先时刻）：没有
-///   per-成员 addedAt 列，靠它区分「未见过的移出」与「移出后的重加」。
+///   per-成员 addedAt 列，靠它区分「未见过的移出」与「移出后的重加」。基线判不准
+///   本机自己刚发布 / 刚收下的那几条（对端的发布戳晚于基线），由 `settled` 点名补上
+///   （BUG-6443，见 `collection_settled_tombstones.dart`）。
 /// - **手动序整合集 LWW**：orderUpdatedAt 新者整表覆盖成员 sortIndex；平手取
 ///   远端（共享清单）序——两端从未手动排序(=0)时也能收敛到同一顺序，而不是各
 ///   持己序永久 ping-pong。不做逐成员位置合并（两个排列不存在有意义的合并）。
@@ -52,6 +55,8 @@ class CollectionSyncEngine {
   /// [ruleOrder] 给无人手动排序（orderUpdatedAt == 0）的活合集定规则序（见类注释）；
   /// 三个同步入口（云 / 互联 live / host POST）都必须传同一个
   /// [loadBookSeriesRuleOrder]，否则本地归组自愈出的卷序会被平手取远端冲回旧序。
+  /// [settled] 是本机在这条通道上已裁决过的墓碑（[settledAfterMerge]）：远端同一条墓碑
+  /// 不论发布戳多新都按旧闻处理。
   static CollectionSyncOutcome merge({
     required CollectionManifest local,
     required CollectionManifest remote,
@@ -60,6 +65,7 @@ class CollectionSyncEngine {
     bool localIsPeer = false,
     bool stampPublish = true,
     CollectionRuleOrder? ruleOrder,
+    Set<CollectionTombstoneId> settled = const <CollectionTombstoneId>{},
   }) => _merge(
     local: local,
     remote: remote,
@@ -68,7 +74,60 @@ class CollectionSyncEngine {
     localIsPeer: localIsPeer,
     stampPublish: stampPublish,
     ruleOrder: ruleOrder,
+    settled: settled,
     remoteWinsOrderTie: true,
+  );
+
+  /// 合并结果 [merged] 落库之后，本机要记住的已裁决墓碑（下一轮 [merge] 的 `settled`）。
+  /// 只留时间戳判不准的：远端还没有的（对端收到才盖戳，必晚于本轮基线），和远端的发布戳
+  /// 晚于 [lastSyncedAtMs] 的。基线追上发布戳、或远端不再有它之后自动出账，不随历史增长。
+  ///
+  /// [settled] 是合并前的账：加回后的推送可能失败，远端仍挂着那条墓碑时要继续记着。
+  static Set<CollectionTombstoneId> settledAfterMerge({
+    required CollectionManifest merged,
+    required CollectionManifest remote,
+    required int lastSyncedAtMs,
+    required Set<CollectionTombstoneId> settled,
+  }) {
+    final Map<CollectionTombstoneId, int?> remoteTombs = _tombstonesOf(remote);
+    bool looksNew(CollectionTombstoneId t) =>
+        (remoteTombs[t] ?? t.removedAt) > lastSyncedAtMs;
+    return <CollectionTombstoneId>{
+      for (final CollectionTombstoneId t in _tombstonesOf(merged).keys)
+        if (!remoteTombs.containsKey(t) || looksNew(t)) t,
+      for (final CollectionTombstoneId t in settled)
+        if (remoteTombs.containsKey(t) && looksNew(t)) t,
+    };
+  }
+
+  /// 清单里全部墓碑（成员移出 + 合集删除）→ 发布戳。
+  static Map<CollectionTombstoneId, int?> _tombstonesOf(
+    CollectionManifest m,
+  ) => <CollectionTombstoneId, int?>{
+    for (final CollectionManifestEntry e in m.collections)
+      if (e.deletedAt case final int deletedAt)
+        _deletionId(e.name, e.collectionType, deletedAt): e.deletedPublishedAt
+      else
+        for (final CollectionMemberTombstone t in e.memberTombstones)
+          (
+            name: e.name,
+            collectionType: e.collectionType,
+            mediaType: t.mediaType,
+            entryKey: t.entryKey,
+            removedAt: t.removedAt,
+          ): t.publishedAt,
+  };
+
+  static CollectionTombstoneId _deletionId(
+    String name,
+    String collectionType,
+    int deletedAt,
+  ) => (
+    name: name,
+    collectionType: collectionType,
+    mediaType: FushiDatabase.collectionTombstoneSentinel,
+    entryKey: FushiDatabase.collectionTombstoneSentinel,
+    removedAt: deletedAt,
   );
 
   /// 没有共同基线的「只并集」合并（备份合并导入用，架构重构 B7）：把 [remote]（另一份
@@ -138,6 +197,7 @@ class CollectionSyncEngine {
     bool localIsPeer = false,
     bool stampPublish = true,
     CollectionRuleOrder? ruleOrder,
+    Set<CollectionTombstoneId> settled = const <CollectionTombstoneId>{},
   }) {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     // 本端侧（未发布快照）的发布戳一律不读：本地 DB 的 publishedAt 是「进入本库的时刻」，
@@ -169,6 +229,7 @@ class CollectionSyncEngine {
         nowMs: now,
         lPeer: localIsPeer,
         remoteWinsOrderTie: remoteWinsOrderTie,
+        settled: settled,
       );
       if (merged == null) continue; // 双方都无知识（不可达）或全空壳被剪枝。
       merged = _withEpisodeOrder(merged);
@@ -294,6 +355,7 @@ class CollectionSyncEngine {
     bool lPeer = false,
     bool rPeer = true,
     bool remoteWinsOrderTie = true,
+    Set<CollectionTombstoneId> settled = const <CollectionTombstoneId>{},
   }) {
     // 单侧知识：原样并入（对侧从未见过该合集/墓碑）。
     if (l == null && r == null) return null;
@@ -332,12 +394,13 @@ class CollectionSyncEngine {
         return _prune(l.toEntry(), nowMs: nowMs);
       }
       // 本端活 / 对侧死：删除是新闻 ⇒ 生效；旧闻且本端活着 ⇒ 本端重建 ⇒ 活胜。
-      return _deleteIsNews(
-            rDead,
-            r.deletedPublishedAt,
-            peer: rPeer,
-            baseline: lastSyncedAtMs,
-          )
+      return !settled.contains(_deletionId(r.name, r.collectionType, rDead)) &&
+              _deleteIsNews(
+                rDead,
+                r.deletedPublishedAt,
+                peer: rPeer,
+                baseline: lastSyncedAtMs,
+              )
           ? _deadEntry(
               l,
               rDead,
@@ -392,6 +455,13 @@ class CollectionSyncEngine {
       } else if (lm) {
         // 本端有成员，对侧没有：无墓碑 = 纯本端独有 ⇒ 并集保留；有墓碑按对侧模式裁决。
         if (rt == null ||
+            settled.contains((
+              name: r.name,
+              collectionType: r.collectionType,
+              mediaType: _memberMediaType(mk),
+              entryKey: _memberEntryKey(mk),
+              removedAt: rt.removedAt,
+            )) ||
             !_tombIsNews(rt, peer: rPeer, baseline: lastSyncedAtMs)) {
           aliveMembers.add(mk); // 旧闻墓碑 + 成员仍在 ⇒ 重加胜，墓碑清除。
         } else {
