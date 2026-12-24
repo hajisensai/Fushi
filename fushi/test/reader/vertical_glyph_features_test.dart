@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 import 'dart:ui' show Color;
 
 import 'package:drift/native.dart';
@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
+import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
@@ -198,6 +199,41 @@ void main() {
         linux('.y { -webkit-writing-mode : horizontal-tb !important; }'),
         '.y { -webkit-writing-mode : horizontal-tb !important;'
         'font-feature-settings:normal; }',
+      );
+    });
+
+    test('@supports 括号里的条件不动，声明后跟注释照样补', () {
+      for (final String css in <String>[
+        '@supports (writing-mode: horizontal-tb) {.y{color:red}}',
+        '@supports (writing-mode: horizontal-tb !important ) {.y{color:red}}',
+      ]) {
+        expect(linux(css), css);
+      }
+      expect(
+        linux('.y{writing-mode:horizontal-tb /* 横 */;color:red}'),
+        '.y{writing-mode:horizontal-tb;font-feature-settings:normal'
+        ' /* 横 */;color:red}',
+      );
+    });
+
+    test('阅读器下发书内 CSS 的后台入口接了复位，只在 Linux', () async {
+      final Directory dir = Directory.systemTemp.createTempSync('fushi_vert_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final File file = File('${dir.path}/s.css')
+        ..writeAsStringSync('.y{writing-mode:horizontal-tb}');
+      Future<String> served(TargetPlatform platform) => onPlatform(
+        platform,
+        () async => utf8.decode(
+          await ReaderResourceSanitizer.sanitizeCssFileOffUi(file.path),
+        ),
+      );
+      expect(
+        await served(TargetPlatform.linux),
+        contains('horizontal-tb;font-feature-settings:normal'),
+      );
+      expect(
+        await served(TargetPlatform.windows),
+        isNot(contains('font-feature-settings')),
       );
     });
 

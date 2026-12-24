@@ -22,6 +22,7 @@ import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -37,6 +38,9 @@ import 'package:material_ui/material_ui.dart';
 SettingsDestination buildReadingDestination() {
   bool isVertical(SettingsContext c) =>
       c.readerSource.readerWritingMode.startsWith('vertical');
+  // 「竖排比例字距」只在会真的下发 vpal 的平台显示（Linux 上不发，见 VerticalGlyphFeatures）。
+  bool vpalApplies(SettingsContext c) =>
+      isVertical(c) && VerticalGlyphFeatures.supportsProportional();
   // 「单双页」只在翻页(paginated)模式生效：CSS multicol 列模型只存在于
   // _paginatedLayoutCss，连续(continuous)滚动与 VN 模式恒单页（resolveReaderSpreadLayout）。
   // 故非翻页模式下把该项隐藏，避免用户改了没反应、误判「功能坏了」。
@@ -1380,7 +1384,7 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_font_vpal,
             subtitle: t.settings_reading_vpal_hint,
             icon: FushiIcons.formatShapes,
-            visible: isVertical,
+            visible: vpalApplies,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 18),
             value: (SettingsContext c) => c.readerSource.readerEnableFontVPAL,
             onChanged: (SettingsContext c, bool value) {

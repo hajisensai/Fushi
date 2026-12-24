@@ -20,6 +20,11 @@ abstract final class VerticalGlyphFeatures {
   static bool _engineNeedsExplicitVert(TargetPlatform platform) =>
       platform == TargetPlatform.linux;
 
+  /// 「竖排比例字距」（`vpal`）在这个平台上会不会下发。不会的平台要把设置项藏起来，
+  /// 免得留一个拨了没反应的开关。
+  static bool supportsProportional({TargetPlatform? platform}) =>
+      !_engineNeedsExplicitVert(platform ?? defaultTargetPlatform);
+
   /// 竖排容器的 `font-feature-settings` 值；空串 = 什么都不用写。
   ///
   /// [proportional] 是阅读器的「竖排比例字距」（`vpal`）。Linux 上不与 `vert` 一起发：
@@ -43,9 +48,11 @@ abstract final class VerticalGlyphFeatures {
     return 'font-feature-settings: $v${important ? ' !important' : ''};';
   }
 
+  /// 末尾的否定先行断言跳过括号里的条件：`@supports (writing-mode: horizontal-tb)` 里插进
+  /// 分号，整个条件就作废、那一块样式全不生效。
   static final RegExp _horizontalWritingMode = RegExp(
     r'(?<![\w-])(?:-webkit-)?writing-mode\s*:\s*horizontal-tb'
-    r'(?:\s*!\s*important)?',
+    r'(?:\s*!\s*important)?(?!\s*(?:!\s*important\s*)?\))',
     caseSensitive: false,
   );
 
