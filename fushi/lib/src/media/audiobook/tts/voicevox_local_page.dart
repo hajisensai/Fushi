@@ -16,30 +16,18 @@ import 'package:fushi_engine/tts/local/local_service_support.dart'
     show LocalInstallRemoveException;
 import 'package:fushi_engine/tts/local/voicevox_local_engine.dart';
 import 'package:fushi_engine/tts/providers/voicevox_tts_provider.dart';
-import 'package:fushi_engine/tts/tts_provider.dart';
-import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart'
-    show formatGptSovitsBytes;
 import 'package:fushi/src/media/audiobook/tts/tts_local_log_dialog.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_local_page_shared.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
@@ -74,7 +62,7 @@ String voicevoxAccelLabel(VoicevoxAccel accel) => switch (accel) {
 /// 「添加声音」菜单里的副标题（含下载体积）。
 String voicevoxLocalAddHint(VoicevoxLocalEngine engine) =>
     t.audiobook_tts_voicevox_local_add_hint(
-      size: formatGptSovitsBytes(engine.selectedPackage?.totalBytes ?? 0),
+      size: formatTtsLocalBytes(engine.selectedPackage?.totalBytes ?? 0),
     );
 
 class VoicevoxLocalPage extends StatefulWidget {
@@ -146,7 +134,7 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
           FushiChoiceOption<VoicevoxAccel>(
             value: pkg.accel,
             label: voicevoxAccelLabel(pkg.accel),
-            subtitle: formatGptSovitsBytes(pkg.totalBytes),
+            subtitle: formatTtsLocalBytes(pkg.totalBytes),
           ),
       ],
     );
@@ -212,23 +200,15 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
 
   /// 新建一份指向本机引擎的声音，返回给调用方去编辑（选角色、试听）。
   Future<void> _createVoice() async {
-    final TtsPresetStore store = widget.services.store;
-    final TtsProviderDescriptor descriptor =
-        widget.services.registry[voicevoxLocalProviderId(_engine)]!;
-    final TtsVoicePreset preset = TtsVoicePreset(
-      id: newTtsPresetId(),
-      providerId: descriptor.id,
+    final String id = await createAndSaveTtsLocalVoicePreset(
+      services: widget.services,
+      providerId: voicevoxLocalProviderId(_engine),
       name: t.audiobook_tts_voicevox_local_voice_name(engine: _name),
-      params: <String, String>{
-        ...ttsDefaultParams(descriptor),
+      extraParams: <String, String>{
         VoicevoxCompatibleTtsDescriptor.endpointKey: _engine.endpoint,
       },
     );
-    await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
-    if (store.activePresetId == null) {
-      await store.setFallbackPresetId(preset.id);
-    }
-    if (mounted) Navigator.of(context).pop(preset.id);
+    if (mounted) Navigator.of(context).pop(id);
   }
 
   String? _installFailureText(VoicevoxInstallFailure? f) => switch (f) {
@@ -244,35 +224,7 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
       t.audiobook_tts_voicevox_local_failure_layout,
   };
 
-  String _serverStatus() {
-    final LocalServiceProcess server = _engine.server;
-    return switch (server.phase) {
-      LocalServicePhase.stopped => t.audiobook_tts_local_server_stopped,
-      LocalServicePhase.starting => t.audiobook_tts_local_server_starting,
-      LocalServicePhase.running when server.isExternal =>
-        t.audiobook_tts_local_server_external(endpoint: _engine.endpoint),
-      LocalServicePhase.running => t.audiobook_tts_local_server_running(
-        endpoint: _engine.endpoint,
-      ),
-      LocalServicePhase.failed => switch (server.failure) {
-        LocalServiceFailure.notInstalled =>
-          t.audiobook_tts_local_server_failed_missing,
-        LocalServiceFailure.spawnFailed =>
-          t.audiobook_tts_local_server_failed_spawn,
-        LocalServiceFailure.timeout =>
-          t.audiobook_tts_local_server_failed_timeout,
-        LocalServiceFailure.exited ||
-        null => t.audiobook_tts_local_server_failed_exited,
-      },
-    };
-  }
-
-  Widget _secondary(String text) => Text(
-    text,
-    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: fushiNeutralSecondaryForeground(context),
-    ),
-  );
+  Widget _secondary(String text) => buildTtsLocalSecondaryText(context, text);
 
   /// 角色使用条款：VOICEVOX 要求公开时标注「VOICEVOX:角色名」。
   Widget _termsNotice() => Padding(
@@ -324,7 +276,7 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
               : t.audiobook_tts_voicevox_local_intro(
                   engine: _name,
                   version: _engine.manifest.tag,
-                  size: formatGptSovitsBytes(pkg.totalBytes),
+                  size: formatTtsLocalBytes(pkg.totalBytes),
                 ),
         ),
       ),
@@ -403,8 +355,8 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
     final (String label, double? value) = switch (installer.step) {
       VoicevoxInstallStep.downloading => (
         '${t.audiobook_tts_local_step_downloading(name: installer.currentItem ?? '')}\n'
-            '${formatGptSovitsBytes(installer.receivedBytes)}'
-            '${total == null ? '' : ' / ${formatGptSovitsBytes(total)}'}',
+            '${formatTtsLocalBytes(installer.receivedBytes)}'
+            '${total == null ? '' : ' / ${formatTtsLocalBytes(total)}'}',
         total == null || total == 0 ? null : installer.receivedBytes / total,
       ),
       VoicevoxInstallStep.joining => (
@@ -416,71 +368,34 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
         installer.extractProgress?.fraction,
       ),
     };
-    return Padding(
+    return buildTtsLocalProgressBlock(
+      context: context,
       key: ValueKey<String>('$_keyPrefix-progress'),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            label,
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 10),
-          FushiLinearProgressIndicator(value: value),
-        ],
-      ),
+      label: label,
+      value: value,
     );
   }
 
-  Widget _removeButton() => Center(
-    child: FushiTextButton.icon(
-      key: ValueKey<String>('$_keyPrefix-remove'),
-      destructive: true,
-      onPressed: () => unawaited(_remove()),
-      icon: const FushiIcon(FushiIcons.delete),
-      label: Text(t.audiobook_tts_voicevox_local_delete(engine: _name)),
-    ),
+  Widget _removeButton() => buildTtsLocalRemoveButton(
+    key: ValueKey<String>('$_keyPrefix-remove'),
+    label: t.audiobook_tts_voicevox_local_delete(engine: _name),
+    onPressed: () => unawaited(_remove()),
   );
 
   List<Widget> _installedSections(VoicevoxInstallLayout layout) {
     final LocalServiceProcess server = _engine.server;
-    final bool running = server.isRunning;
     final bool starting = server.phase == LocalServicePhase.starting;
     return <Widget>[
       _termsNotice(),
       AdaptiveSettingsSection(
         children: <Widget>[
-          AdaptiveSettingsRow(
-            key: ValueKey<String>('$_keyPrefix-server'),
-            icon: FushiIcons.server,
-            showIcon: true,
-            title: t.audiobook_tts_local_server,
-            subtitle: _serverStatus(),
-            subtitleMaxLines: 3,
-            trailing: starting
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : FushiTextButton.icon(
-                    key: ValueKey<String>('$_keyPrefix-start-stop'),
-                    onPressed: running
-                        ? (server.isExternal
-                              ? null
-                              : () => unawaited(_engine.stop()))
-                        : () => unawaited(_engine.start()),
-                    icon: FushiIcon(
-                      running ? FushiIcons.stop : FushiIcons.play,
-                    ),
-                    label: Text(
-                      running
-                          ? t.audiobook_tts_local_stop
-                          : t.audiobook_tts_local_start,
-                    ),
-                  ),
+          buildTtsLocalServerRow(
+            rowKey: ValueKey<String>('$_keyPrefix-server'),
+            actionKey: ValueKey<String>('$_keyPrefix-start-stop'),
+            server: server,
+            endpoint: _engine.endpoint,
+            onStart: () => unawaited(_engine.start()),
+            onStop: () => unawaited(_engine.stop()),
           ),
           AdaptiveSettingsRow(
             key: ValueKey<String>('$_keyPrefix-log'),
@@ -520,47 +435,17 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = settingsDetailHorizontalInset(context);
     final VoicevoxInstallLayout? layout = _engine.layout;
     final bool installedView = layout != null && !_engine.installer.isBusy;
     final List<Widget> sections = installedView
         ? _installedSections(layout)
         : _installSections();
-    return SettingsKitScaffold(
+    return TtsLocalPageScaffold(
       title: t.audiobook_tts_voicevox_local_title(engine: _name),
-      leadingIcon: FushiIcons.voice,
-      leadingTone: SettingsIconTone.purple,
-      bodyConsumesTopPadding: true,
-      bodyBuilder:
-          (
-            BuildContext context,
-            ScrollController controller,
-            SettingsSectionSpy spy,
-          ) => FushiEntranceScope(
-            // 装好 ↔ 安装中两套分组互换时重开进场窗口。
-            replayKey: installedView,
-            child: ListView(
-              controller: controller,
-              key: ValueKey<String>('$_keyPrefix-list'),
-              padding: EdgeInsets.fromLTRB(
-                inset,
-                tokens.spacing.gap + MediaQuery.paddingOf(context).top,
-                inset,
-                tokens.spacing.page + bottomSafeInsetOf(context),
-              ),
-              children: <Widget>[
-                for (int i = 0; i < sections.length; i++)
-                  FushiStaggeredEntrance(
-                    key: ValueKey<String>(
-                      '$_keyPrefix-entrance-${installedView ? 'installed' : 'install'}-$i',
-                    ),
-                    index: i,
-                    child: sections[i],
-                  ),
-              ],
-            ),
-          ),
+      listKey: ValueKey<String>('$_keyPrefix-list'),
+      entranceKeyPrefix: '$_keyPrefix-entrance',
+      installedView: installedView,
+      sections: sections,
     );
   }
 }
