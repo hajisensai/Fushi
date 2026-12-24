@@ -89,6 +89,19 @@ class DictBrowseSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 宽屏转窄屏（拉窄窗口）：正在翻阅就接着翻阅——开着词条推到词条页，没有就停在候选页。
+  /// 翻阅此后由推入层表示，宽屏模式交还查词：退回查词再拉宽时不会又跳进翻阅。
+  void adoptCompactLayout() {
+    if (lastWideMode != DictionaryPageMode.browse) return;
+    lastWideMode = DictionaryPageMode.lookup;
+    _depth = controller.article != null
+        ? DictBrowseCompactDepth.article
+        : browseRoot
+        ? DictBrowseCompactDepth.none
+        : DictBrowseCompactDepth.list;
+    notifyListeners();
+  }
+
   /// 窄屏偏好「打开词典页时 = 翻阅」：候选页就是根，从词条页返回直接回到根（没有另外
   /// 推入的候选页可退）。由窄屏翻阅流同步。
   bool browseRoot = false;

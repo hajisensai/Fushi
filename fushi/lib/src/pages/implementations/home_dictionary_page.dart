@@ -1182,17 +1182,19 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
-  /// [_WideLayoutWatcher] 在宽 / 窄变化时调（首次挂载也调，[initial] 为 true）。窄屏翻阅中
-  /// 转成宽屏（旋转 / 拉宽窗口）：推入层清零、宽屏接着翻阅——帧后做，不在 build 里通知。
+  /// [_WideLayoutWatcher] 在宽 / 窄变化时调（首次挂载也调，[initial] 为 true）。翻阅中
+  /// 换布局（旋转 / 拖窗口）：换成另一种布局的翻阅形态接着看——帧后做，不在 build 里通知。
   void _onLayoutWideChanged(bool wide, {required bool initial}) {
     _layoutWide = wide;
     _syncResultLookupEvents();
-    if (!wide || initial) return;
+    if (initial || !kDictBrowseFeatureEnabled) return;
     final DictBrowseSession? session = _browseSessionOrNull;
-    if (session == null ||
-        session.compactDepth == DictBrowseCompactDepth.none) {
+    if (session == null) return;
+    if (!wide) {
+      schedulePostFrame((_) => session.adoptCompactLayout());
       return;
     }
+    if (session.compactDepth == DictBrowseCompactDepth.none) return;
     schedulePostFrame((_) => session.adoptWideLayout());
   }
 

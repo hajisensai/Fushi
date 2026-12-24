@@ -390,6 +390,39 @@ JSON.stringify((function () {
               await opening;
               record(id, 'switch', <String, Object?>{'key': row.key, 'at': at});
             }
+            // 同样切换，不截图：正文空白了多久（页面里逐帧看）。
+            final DictionaryPopupWebViewState s = tester.state(
+              articleView.first,
+            );
+            for (final HeadwordRow row in groups.first.rows.take(6)) {
+              await s.debugEval(r'''
+(() => {
+  const t0 = performance.now(), log = [];
+  let last = null;
+  window.__surveyBlank = log;
+  const tick = () => {
+    const now = performance.now() - t0;
+    const nodes = [...document.querySelectorAll('#entries-container .glossary-content, #entries-container iframe')];
+    const on = nodes.some((n) => getComputedStyle(n).visibility === 'visible' && n.getBoundingClientRect().height > 0);
+    if (on !== last) { log.push([Math.round(now), on]); last = on; }
+    if (now < 1800) requestAnimationFrame(tick);
+  };
+  tick();
+  return '';
+})()
+''');
+              final Stopwatch since = Stopwatch()..start();
+              await c.openRow(dict, row);
+              final int opened = since.elapsedMilliseconds;
+              await settle(20);
+              record(id, 'blank', <String, Object?>{
+                'key': row.key,
+                'opened': opened,
+                'log': await s.debugEval(
+                  'JSON.stringify(window.__surveyBlank)',
+                ),
+              });
+            }
           }
           // 窄屏：顶部的分类与检索栏。
           final Size original = await windowManager.getSize();
