@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T09:06:07Z",
+ "generatedAt": "2026-12-24T10:53:32Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "362dd5f16891287625f21f4186c33cd5a8671aa3",
-  "seq": 39579
+  "sha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
+  "seq": 39644
  },
  "builds": [
   {
@@ -37,7 +37,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "queued",
+     "state": "superseded",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/51535694041"
     },
     "windows": {
@@ -145,9 +145,11 @@
   }
  ],
  "pending": {
-  "headSha": "362dd5f16891287625f21f4186c33cd5a8671aa3",
-  "headSeq": 39579,
-  "prs": [],
+  "headSha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
+  "headSeq": 39644,
+  "prs": [
+   5655
+  ],
   "direct": [
    {
     "sha": "362dd5f16891287625f21f4186c33cd5a8671aa3",
@@ -157,16 +159,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356034"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
    }
   }
  },
@@ -223,6 +229,15 @@
    "mergedAt": "2026-12-24T05:20:50Z",
    "additions": 126,
    "deletions": 6,
+   "labels": []
+  },
+  "5655": {
+   "number": 5655,
+   "title": "第四批集成：桌面 GPU 加速、字幕整行排版与 14 个小 PR",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T10:44:31Z",
+   "additions": 9611,
+   "deletions": 3909,
    "labels": []
   }
  }
