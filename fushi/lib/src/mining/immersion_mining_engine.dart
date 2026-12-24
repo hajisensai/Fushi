@@ -911,6 +911,63 @@ class ImmersionMiningEngine {
       return animated?.path;
     }
 
+    Future<StillFrameExtraction?> extractStartFrameFrom(
+      String input, {
+      required bool fallbackFollows,
+    }) => extractStillWithFallback(
+      format: req.stillFormat,
+      // 后面还有一条流兜底时，这条失败不算封面失败（只留诊断日志）。
+      onFailure: fallbackFollows ? null : reportCover,
+      attempt:
+          (
+            MiningStillFormat attempt, {
+            required bool diagnosticOnly,
+            required FfmpegFailureReporter? onFailure,
+          }) => _frame(
+            inputPath: input,
+            outputPath: '$tempDir/immersion_frame.${attempt.fileExtension}',
+            // 静态帧锚点与音频窗起点分离：窗起点含用户头 padding，封面不该跟着往前。
+            atSeconds: (req.stillFrameAnchorMs - offsetMs) / 1000.0,
+            // 由收口原语决定这次尝试要不要报告（能力探测那次是 null）。
+            onFailure: onFailure,
+            tlsPinSha256: req.mediaSourceTlsPinSha256,
+            httpHeaders: req.mediaSourceHttpHeaders,
+            diagnosticOnly: diagnosticOnly || fallbackFollows,
+          ),
+    );
+
+    // 静帧专用清晰流（[ImmersionMiningRequest.stillSource]）：按截图分辨率选的流通常比
+    // 上限略大一档，抽到后缩到上限。没给 / 取不到 / 抽不出来都回 null，由调用方回落。
+    Future<StillFrameExtraction?> extractFromStillSource() async {
+      final Future<String?> Function()? resolve = req.stillSource;
+      if (resolve == null) return null;
+      final String? input;
+      try {
+        input = await resolve();
+      } on Exception catch (e) {
+        engineLog.logDiagnostic('Anki.stillSource.resolve', e);
+        return null;
+      }
+      if (input == null || input == src) return null;
+      final StillFrameExtraction? frame = await extractStartFrameFrom(
+        input,
+        fallbackFollows: true,
+      );
+      if (frame == null) return null;
+      final Uint8List small = await downsampleCardScreenshotAsync(
+        await File(frame.path).readAsBytes(),
+        maxLongEdge: compression.screenshotMaxLongEdge,
+        quality: compression.screenshotQuality,
+        encoding: cardScreenshotEncodingFor(frame.format),
+      );
+      final String path = await _writeBytes(
+        tempDir,
+        providedCoverFileName(p.basename(frame.path), small),
+        small,
+      );
+      return (path: path, format: frame.format);
+    }
+
     // 抽字幕 cue 起始时间点的单帧；无 src / 无字幕时间窗 → null。
     //
     // BUG-3319：没有时间窗（无 cue，`0..0` 哨兵）就没有「字幕起点」可言。以前这里只判
@@ -923,26 +980,9 @@ class ImmersionMiningEngine {
     // 缺 png 编码器时该丢的是这个格式，不是整张封面。
     Future<String?> tryStartFrame() async {
       if (src == null || !req.hasClipWindow) return null;
-      final StillFrameExtraction? produced = await extractStillWithFallback(
-        format: req.stillFormat,
-        onFailure: reportCover,
-        attempt:
-            (
-              MiningStillFormat attempt, {
-              required bool diagnosticOnly,
-              required FfmpegFailureReporter? onFailure,
-            }) => _frame(
-              inputPath: src,
-              outputPath: '$tempDir/immersion_frame.${attempt.fileExtension}',
-              // 静态帧锚点与音频窗起点分离：窗起点含用户头 padding，封面不该跟着往前。
-              atSeconds: (req.stillFrameAnchorMs - offsetMs) / 1000.0,
-              // 由收口原语决定这次尝试要不要报告（能力探测那次是 null）。
-              onFailure: onFailure,
-              tlsPinSha256: req.mediaSourceTlsPinSha256,
-              httpHeaders: req.mediaSourceHttpHeaders,
-              diagnosticOnly: diagnosticOnly,
-            ),
-      );
+      final StillFrameExtraction? produced =
+          await extractFromStillSource() ??
+          await extractStartFrameFrom(src, fallbackFollows: false);
       final String? path = produced?.path;
       final MiningStillOverlay? overlay = req.stillOverlay;
       if (path == null || overlay == null) return path;

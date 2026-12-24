@@ -9,6 +9,7 @@ class YoutubeClipRequest {
   const YoutubeClipRequest({
     required this.mediaSource,
     required this.audioSource,
+    required this.stillSource,
     required this.clipStartMs,
     required this.clipEndMs,
     required this.fields,
@@ -17,12 +18,16 @@ class YoutubeClipRequest {
     required this.documentTitle,
   });
 
-  /// GIF/帧的 ffmpeg 输入（低分辨率挖矿流 URL，无则回落播放流）。
+  /// 动图 / 片段（及静帧兜底）的 ffmpeg 输入（低分辨率挖矿流 URL，无则回落播放流）。
   final String mediaSource;
 
   /// 音频段抽取源：muxed 挖矿流自带音轨时为 null（引擎从 [mediaSource] 抽）；分离流时为
   /// audio-only 流 URL。
   final String? audioSource;
+
+  /// 静帧专用的清晰流（[pickYoutubeStillVideoUrl]），真要抽静帧时才换成中继地址。
+  /// null = 该视频没有分离流，静帧照旧从 [mediaSource] 抽。
+  final Future<String?> Function()? stillSource;
   final int clipStartMs;
   final int clipEndMs;
   final Map<String, String> fields;
@@ -64,12 +69,19 @@ class YoutubeClipMiner {
     required int endMs,
     required Map<String, String> fields,
     required String sentence,
+    // 截图长边上限（`MiningMediaCompression.screenshotMaxLongEdge`，0 = 原图直通）：
+    // 静帧按它选流。
+    required int screenshotMaxLongEdge,
     String? cueSentence,
     String? documentTitle,
   }) async {
     final YoutubeResolvedSource src = await _resolvedFor(videoId);
+    final String? still = pickYoutubeStillVideoUrl(
+      src.variants,
+      maxLongEdge: screenshotMaxLongEdge,
+    );
     return YoutubeClipRequest(
-      // GIF/帧从低分辨率挖矿流（miningVideoUrl，无则回落播放流）。
+      // 动图 / 片段从低分辨率挖矿流（miningVideoUrl，无则回落播放流）。
       mediaSource: await _relay(
         src.miningVideoUrl ?? src.streamUrl,
         src.httpHeaders,
@@ -81,6 +93,8 @@ class YoutubeClipMiner {
       // ffmpeg 直接对流 `-ss`——把两道既有防线一起绕开。物化失败的回退路径行为与
       // PR 前一致（同样 403），不在本次范围。
       audioSource: src.miningVideoHasAudio ? null : src.audioStreamUrl,
+      // 与 [mediaSource] 同样只能经中继读（googlevideo 只收有界 Range，BUG-2507）。
+      stillSource: still == null ? null : () => _relay(still, src.httpHeaders),
       clipStartMs: startMs,
       clipEndMs: endMs,
       fields: fields,

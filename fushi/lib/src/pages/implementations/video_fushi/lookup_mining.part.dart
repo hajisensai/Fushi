@@ -866,6 +866,15 @@ extension _VideoLookupMining on _VideoFushiPageState {
       controller.currentAudioStreamIndex,
     );
     final int? audioStreamIndex = audioPlan.audioStreamIndex;
+    // YouTube 的制卡源是为动图选的低清流，静帧另取一条按图片清晰度选的流。
+    final RemoteVideoClient? playbackClient = _backend
+        .capability<RemoteVideoClient>();
+    final Future<String?> Function()? stillSource =
+        playbackClient is UrlStreamVideoClient
+        ? playbackClient.miningStillSource(
+            maxLongEdge: mediaCompression.screenshotMaxLongEdge,
+          )
+        : null;
     final int audioStreamCount = controller.realAudioStreamCount;
     // 句子音频跟随播放音量（d7mXlstcv9，与歌曲 / 有声书卡同一开关同一套换算）：点击当下
     // 播放器的音量（静音按 0 算 → 不跟随，截一段无声的卡没有意义）；开关关 → null，
@@ -1217,6 +1226,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         sentence: sentence,
         cueSentence: cueSentence,
         subtitleTracks: subtitleTracks,
+        stillSource: stillSource,
         // TODO-761（方案 B）：播放列表下拼「系列名 - 剧集名」，单视频/远端仍是剧集名，零变化。
         documentTitle: documentTitle,
         audioStreamIndex: audioStreamIndex,
