@@ -31,7 +31,8 @@ typedef RemoteMiningAuthReporter = void Function(String message);
 ///
 /// 媒体的四个来源在客户端就地读成字节再随请求发出（服务端未必装同款词典/无法访问本机文件）：
 /// 封面 ← `context.coverPath`；句子音频 ← `context.sasayakiAudioPath`；单词音频 ←
-/// `fields['audio']`（仅本地文件搬字节，`http` URL 留给服务端下载）；词典外字 ←
+/// `fields['audio']`（`http` URL 先在本机下载：地址可能只有本机够得着，主机也只肯从公网
+/// 替对端下载）；词典外字 ←
 /// `FushiDicts.mediaFiles`（词典引擎 isolate 的媒体命令）。
 class RemoteMiningAnkiRepository extends BaseAnkiRepository {
   RemoteMiningAnkiRepository({
@@ -41,6 +42,7 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
     required RemoteMineSender client,
     DictMediaByteLoader? dictMediaLoader,
     LocalFileByteLoader? fileByteLoader,
+    RemoteAudioDownloader remoteAudioDownloader = _downloadWordAudio,
     RemoteMiningAuthReporter? onAuthRejected,
     String Function()? targetResetNotice,
   }) : _local = local,
@@ -48,9 +50,24 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
        _payloadBuilder = ForwardedMinePayloadBuilder(
          dictMediaLoader: dictMediaLoader,
          fileByteLoader: fileByteLoader,
+         remoteAudioDownloader: remoteAudioDownloader,
        ),
        _onAuthRejected = onAuthRejected,
        _targetResetNotice = targetResetNotice;
+
+  /// 与本机落卡同一个下载口；下不到就把 URL 留在载荷里交给主机。
+  static Future<String?> _downloadWordAudio(String url) async {
+    final AnkiLocalAudio audio =
+        await materializeAnkiWordAudio(
+          url,
+          httpFailureReason: (int status, String url) => 'HTTP $status',
+          errorReason: (Object error, String url) => '$error',
+        ).timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => const AnkiLocalAudio.none(),
+        );
+    return audio.file?.path;
+  }
 
   /// 主机拒绝互联 token 时给用户看的话。制卡失败与查重失败共用同一句，
   /// 因为它们是同一个 token 被同一台主机拒绝。

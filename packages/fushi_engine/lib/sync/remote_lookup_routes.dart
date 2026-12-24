@@ -405,10 +405,10 @@ class RemoteLookupRoutes {
   }
 
   /// BUG-2189：制卡时把 `fields.audio` 里本机签发的短命 token 换成自包含 `data:` URI
-  /// （见 [resolveRemoteMineWordAudio]）。token 仍活 → 直接取字节；已被 prune（批量
+  /// （见 [landPeerWordAudio]）。token 仍活 → 直接取字节；已被 prune（批量
   /// 队列几十分钟后才生成）→ 按同一个 [WordAudioRequest] 重走 [FushiRemoteLookupService.lookupAudio]。
   /// 选过的那条发音（[WordAudioRequest.choice]）已给不出时退回音频源顺序。
-  /// 音频库没这个词 → null，调用方保留原引用让既有 404 诊断浮出。
+  /// 音频库没这个词 → null，调用方置空并在回包里说明。
   Future<String?> resolveMineWordAudio(
     String tokenId,
     WordAudioRequest request,
@@ -444,7 +444,13 @@ class RemoteLookupRoutes {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     try {
-      return jsonResponse(await buildForwardedMineResponse(body, mining: svc));
+      return jsonResponse(
+        await buildForwardedMineResponse(
+          body,
+          mining: svc,
+          wordAudio: resolveMineWordAudio,
+        ),
+      );
     } on FormatException {
       return shelf.Response(400, body: 'Missing rawPayloadJson');
     }
@@ -461,7 +467,12 @@ class RemoteLookupRoutes {
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     try {
       return jsonResponse(
-        await buildSourceNoteResponse(path, body, mining: service),
+        await buildSourceNoteResponse(
+          path,
+          body,
+          mining: service,
+          wordAudio: resolveMineWordAudio,
+        ),
       );
     } on FormatException catch (error) {
       return shelf.Response(400, body: error.message);

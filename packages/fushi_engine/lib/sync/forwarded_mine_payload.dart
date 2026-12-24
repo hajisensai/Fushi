@@ -14,8 +14,9 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 /// 媒体的四个来源（见 `docs` / 映射结论）：
 /// * [coverBase64]      ← `context.coverPath`（EPUB 封面 / 视频 GIF·帧·截图临时文件）
 /// * [sentenceAudioBase64] ← `context.sasayakiAudioPath`（有声书裁句 / 视频音频临时文件）
-/// * [wordAudioBase64]  ← `fields['audio']` 为**本地文件**时的单词发音（`http(s)` URL 时
-///   不搬字节，原样留在 [rawPayloadJson] 由服务端下载）
+/// * [wordAudioBase64]  ← `fields['audio']` 的单词发音。`http(s)` URL 也由客户端下载好带走：
+///   主机不信任对端给的地址，只肯替它从公网下载（`landPeerWordAudio`）；客户端没下到时 URL
+///   才留在 [rawPayloadJson] 里
 /// * [dictionaryMedia]  ← 每条 `DictionaryMedia{dictionary,path}` 经 `FushiDicts.mediaFiles`
 ///   取到的外字/词典内嵌图字节（服务端未必装同款词典，必须由客户端搬字节）
 ///
