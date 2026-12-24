@@ -20,6 +20,7 @@ import 'package:flutter/rendering.dart'
         RenderBox,
         RenderBoxContainerDefaultsMixin,
         RenderObject,
+        RenderParagraph,
         RenderProxyBox;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:fushi/src/models/content_font_chain.dart';
@@ -38,6 +39,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
 import 'package:fushi/src/utils/content_text_direction.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 命中字幕某字符的结果：整条字幕、被点 grapheme 下标、该字符的全局屏幕矩形、
@@ -221,94 +223,6 @@ Set<AudioCue> resolveLookupHighlightOwners({
     if (claimedClips.add(clipKey)) owners.add(cue);
   }
   return owners;
-}
-
-/// 被查词高亮的单字底色盒（BUG-2091）。画在字形**之下**（background，不是
-/// foreground——盖在字上会把白字染色），只在区间首/尾字位收圆角，中间字位方角相接，
-/// 整词看起来是一条连续的选区带。不改布局几何（只画不占位），字幕排版与逐字命中矩形
-/// 零位移。公开类型仅为测试可 `find.byType`。
-///
-/// [bleedX] / [bleedY]：底色越出字位布局盒的左右 / 上下宽度（BUG-3287）。尊重 .ass
-/// 的描边沿字形轮廓向外扩 `strokeWidth/2`，伸出 advance × 行高的布局盒；底色只铺
-/// 布局盒时描边外缘露在高亮外面（用户：「查词背景没覆盖全文字」）。带 `\fscx` /
-/// `\fscy` 的字形连同描边被 span 缩放，外扩按同一缩放分轴（左右 × sx、上下 × sy）。
-/// 上下两侧每个字都外扩，左右只在区间首 / 尾外扩——中间字位相接处不外扩，半透明
-/// 底色不会叠出深色接缝。
-///
-/// 首 / 尾是**逻辑**位置，落在哪条物理边由所在行的 [Directionality] 决定
-/// （BUG-6191）：字幕行按内容方向排布，希伯来 / 阿拉伯行的首字在最右，首字的
-/// 圆角与外扩就在右边。所以这里全用 start / end，在 [build] 里按行方向解析。
-class SubtitleLookupHighlightBox extends StatelessWidget {
-  const SubtitleLookupHighlightBox({
-    required this.first,
-    required this.last,
-    required this.child,
-    this.bleedX = 0,
-    this.bleedY = 0,
-    super.key,
-  });
-
-  final bool first;
-  final bool last;
-  final double bleedX;
-  final double bleedY;
-  final Widget child;
-
-  static const double _radius = 4;
-
-  /// 底色矩形相对布局盒的外扩量（测试直接断言）：首字向行首侧、尾字向行尾侧。
-  EdgeInsetsDirectional get paintOutsets => EdgeInsetsDirectional.fromSTEB(
-    first ? bleedX : 0,
-    bleedY,
-    last ? bleedX : 0,
-    bleedY,
-  );
-
-  /// 底色矩形的圆角：只在区间首 / 尾收圆角。
-  BorderRadiusDirectional get paintRadius => BorderRadiusDirectional.horizontal(
-    start: first ? const Radius.circular(_radius) : Radius.zero,
-    end: last ? const Radius.circular(_radius) : Radius.zero,
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final TextDirection direction = Directionality.of(context);
-    return CustomPaint(
-      painter: _SubtitleLookupHighlightPainter(
-        color: scheme.primary.withValues(alpha: 0.45),
-        outsets: paintOutsets.resolve(direction),
-        radius: paintRadius.resolve(direction),
-      ),
-      child: child,
-    );
-  }
-}
-
-class _SubtitleLookupHighlightPainter extends CustomPainter {
-  const _SubtitleLookupHighlightPainter({
-    required this.color,
-    required this.outsets,
-    required this.radius,
-  });
-
-  final Color color;
-  final EdgeInsets outsets;
-  final BorderRadius radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRRect(
-      radius.toRRect(outsets.inflateRect(Offset.zero & size)),
-      Paint()..color = color,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_SubtitleLookupHighlightPainter oldDelegate) =>
-      oldDelegate.color != color ||
-      oldDelegate.outsets != outsets ||
-      oldDelegate.radius != radius;
 }
 
 /// 在一组字符矩形里按物理方向移动选词光标（纯函数，可测）。
@@ -692,8 +606,8 @@ class VideoSubtitleOverlay extends StatefulWidget {
   final int? caretEntryIndex;
 
   /// 正在查的词在字幕上的高亮范围（BUG-2091）；null = 不高亮。页面按弹窗栈可见性
-  /// 派生：栈空传 null，换词传新范围。命中区间内的非模糊字符套
-  /// [SubtitleLookupHighlightBox] 底色（不改布局几何）。
+  /// 派生：栈空传 null，换词传新范围。命中区间内的非模糊字形由
+  /// [ShapedParagraphDecoration] 在字形之下绘底色（不改布局几何）。
   final SubtitleLookupHighlight? lookupHighlight;
 
   /// 当前字幕句是否已收藏（TODO-301 / BUG-264）。非 null 时，当前句已收藏会在字幕盒
@@ -1117,6 +1031,28 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// 字间距。字幕字符集有限，进程内缓存足够小。
   final Map<String, Size> _charSizeCache = <String, Size>{};
 
+  /// 测量一段文本在 [span] + 行盒 [strut] + [textScaler] 下的布局尺寸（span 级 `\fscx`/`\fscy`
+  /// 缩放的布局盒用）。
+  Size _measureRunSize(
+    InlineSpan span, {
+    required StrutStyle? strut,
+    required TextDirection textDirection,
+    required TextScaler textScaler,
+    double maxWidth = double.infinity,
+  }) {
+    final TextPainter tp = TextPainter(
+      text: span,
+      strutStyle: strut,
+      textAlign: TextAlign.center,
+      textDirection: textDirection,
+      textScaler: textScaler,
+      textWidthBasis: TextWidthBasis.longestLine,
+    )..layout(maxWidth: maxWidth);
+    final Size size = tp.size;
+    tp.dispose();
+    return size;
+  }
+
   /// 测量 [char] 在 [style] + 行盒 [strut] + [textScaler] 下的布局尺寸（advance 宽 × 行盒高），带缓存。
   Size _charSize(
     String char,
@@ -1133,7 +1069,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       final TextPainter tp = TextPainter(
         text: TextSpan(text: char, style: style),
         strutStyle: strut,
-        textDirection: TextDirection.ltr,
+        textDirection: contentTextDirection(char),
         textScaler: textScaler,
       )..layout();
       final Size size = tp.size;
@@ -1165,7 +1101,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     if (_charEntries.isEmpty) return -1;
     final List<Rect> rects = <Rect>[
       for (final _SubtitleCharEntry e in _charEntries)
-        e.blurred ? Rect.zero : _globalRectOf(e.context),
+        e.blurred ? Rect.zero : _globalRectOfEntry(e),
     ];
     return resolveSubtitleCharHit(rects, globalPos, exactOnly: exactOnly);
   }
@@ -1180,7 +1116,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     return (
       sentence: e.sentence,
       graphemeIndex: e.graphemeIndex,
-      charRect: _globalRectOf(e.context),
+      charRect: _globalRectOfEntry(e),
       cue: e.cue,
     );
   }
@@ -1211,7 +1147,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     if (entryIndex < 0 || entryIndex >= _charEntries.length) return null;
     final _SubtitleCharEntry e = _charEntries[entryIndex];
     if (e.blurred) return null;
-    final Rect r = _globalRectOf(e.context);
+    final Rect r = _globalRectOfEntry(e);
     return (
       sentence: e.sentence,
       graphemeIndex: e.graphemeIndex,
@@ -1225,7 +1161,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   List<Rect> _caretEntryRects() {
     return <Rect>[
       for (final _SubtitleCharEntry e in _charEntries)
-        e.blurred ? Rect.zero : _globalRectOf(e.context),
+        e.blurred ? Rect.zero : _globalRectOfEntry(e),
     ];
   }
 
@@ -1235,7 +1171,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     int fallback = -1;
     for (int i = 0; i < _charEntries.length; i++) {
       final _SubtitleCharEntry e = _charEntries[i];
-      if (e.blurred || _globalRectOf(e.context) == Rect.zero) continue;
+      if (e.blurred || _globalRectOfEntry(e) == Rect.zero) continue;
       if (!e.isSecondary) return i;
       if (fallback < 0) fallback = i;
     }
@@ -1282,7 +1218,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     }
     _lastShiftHoverPos = event.position;
     _lastShiftHoverEntry = entryIndex;
-    onCharHover(e.sentence, e.graphemeIndex, _globalRectOf(e.context), e.cue);
+    onCharHover(e.sentence, e.graphemeIndex, _globalRectOfEntry(e), e.cue);
   }
 
   @override
@@ -2524,9 +2460,13 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
   }
 
-  /// TODO-1312：渲染一条 cue 的字幕盒（背景盒 + 逐字符描边文本 + 主层收藏角标）。逐字符
-  /// 登记进 [_charEntries]（携带整条 cue 文本、该 cue 内 grapheme 下标、字符 context、模糊
-  /// 态），供全局坐标反查命中。空文本 cue 返回零尺寸盒（不占位）。
+  /// TODO-1312 / BUG-6391：渲染一条 cue 的字幕盒（背景盒 + 整行塑形 `Text.rich` +
+  /// 查词底色高亮 + 选词光标环 + 主层收藏角标）。
+  ///
+  /// 整行交给 `Text.rich` 一次塑形（不再逐字拆成独立 `Text(char)` 放进 `Wrap`/`Row`），
+  /// HarfBuzz 得以对波斯语 / 阿拉伯语 / 乌尔都语 / 叙利亚语等连写文字做上下文连字塑形、
+  /// 成对标点镜像与 UAX#9 换行后双向重排，同时保留每字素簇的真实盒命中登记
+  /// （经 [RenderParagraph.getBoxesForSelection] 反查）、整行两遍描边/填充与 ASS 样式。
   /// [registerHits] 为 false（隐形占位，TODO-1372）时跳过字符登记与收藏角标——离场 cue
   /// 只保几何、不可交互。
   Widget _buildCueBox(
@@ -2558,94 +2498,9 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         : (widget.backgroundColor ?? kDefaultSubtitleBackgroundColor)
               .withValues(alpha: widget.backgroundOpacity);
 
-    // 单个 grapheme 的渲染 + 查词登记（所属 cue 文本 + 该 cue 内 grapheme 下标 + context
-    // + 模糊态，供全局坐标反查）。字符本身不各自包 opaque GestureDetector（会吞 hover /
-    // 光标，BUG-198）；tap 命中由整层的 [SubtitleLookupGestureLayer] + 本登记表反查承载
-    // （BUG-553 竞技场门控）。隐形占位（TODO-1372，registerHits 为 false）不登记：离场
-    // cue 不可点、不可查词。
-    Widget charWidget(int i, {_GlyphPass pass = _GlyphPass.composite}) {
-      return Builder(
-        builder: (BuildContext charContext) {
-          int entryIndex = -1;
-          // 描边遍只是同几何的底层拷贝：命中登记 / 查词高亮 / 光标环全归填充遍。
-          if (registerHits && pass != _GlyphPass.strokeOnly) {
-            entryIndex = _charEntries.length;
-            _charEntries.add(
-              _SubtitleCharEntry(
-                sentence: text,
-                graphemeIndex: i,
-                context: charContext,
-                blurred: blurred,
-                isSecondary: isSecondary,
-                cue: cue,
-              ),
-            );
-          }
-          Widget ch = _applyVerticalGlyphRotation(
-            _buildSubtitleChar(chars[i], i, markup, cue, pass: pass),
-            i,
-            markup,
-          );
-          // 被查词高亮（BUG-2091）：本字位落在页面传入的查词区间内则垫底色。只对
-          // 可交互字符（已登记、非模糊）画——与查词命中同一门控，模糊层/离场占位
-          // 不会带着高亮。底色在字形之下、光标环之上再叠，两者互不遮挡。
-          //
-          // BUG-3287：整行两遍时底色归**描边遍**（最底层）画，并按描边可见宽外扩——
-          // 底色 < 描边 < 填充。此前它挂在填充遍上：整个填充遍压在整个描边遍之上，
-          // 半透明底色盖住盒内描边，盒外的描边又完全没被覆盖。描边遍不登记命中
-          // （entryIndex 恒 -1），故门控看「本遍是否可交互」而非登记序。
-          final SubtitleLookupHighlight? highlight = widget.lookupHighlight;
-          if (registerHits &&
-              !blurred &&
-              pass != _GlyphPass.fillOnly &&
-              highlight != null &&
-              (isSecondary
-                      ? _lookupHighlightOwnersSecondary
-                      : _lookupHighlightOwnersMain)
-                  .contains(cue) &&
-              highlight.covers(
-                sentence: text,
-                cueStartMs: cue.startMs,
-                graphemeIndex: i,
-              )) {
-            final ({double x, double y}) bleed = _lookupHighlightBleed(
-              i,
-              markup,
-              cue,
-            );
-            ch = SubtitleLookupHighlightBox(
-              first: highlight.isFirst(i),
-              last: highlight.isLast(i),
-              bleedX: bleed.x,
-              bleedY: bleed.y,
-              child: ch,
-            );
-          }
-          // 选词光标环（手柄查词）：光标停在本字符时外画一圈主题色圆角框。
-          // foregroundDecoration 画在字形之上、不改变布局几何（字幕排版零位移）。
-          // 登记与画环同帧同源（entryIndex 即登记序），不存在几何滞后。
-          if (entryIndex >= 0 &&
-              !blurred &&
-              widget.caretEntryIndex == entryIndex) {
-            return Container(
-              foregroundDecoration: BoxDecoration(
-                border: Border.all(
-                  color: Theme.of(charContext).colorScheme.primary,
-                  width: 2,
-                ),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: ch,
-            );
-          }
-          return ch;
-        },
-      );
-    }
-
     // \N 硬换行（markup.lineBreakGraphemes）：按作者排好的断点切成多行，复现 libass
     // 布局（plainText 里断点处是空格、查词/制卡不变，仅渲染分行；断点空格本身不渲染
-    // ——libass 的 \N 同样被消费不显示）。无 \N（含 srt/vtt）恒单行 Wrap，几何像素级不变。
+    // ——libass 的 \N 同样被消费不显示）。
     final List<int> breakList = markup?.lineBreakGraphemes ?? const <int>[];
     final Set<int> breakSet = breakList.isEmpty
         ? const <int>{}
@@ -2658,112 +2513,659 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       }
       rowIndices.last.add(i);
     }
-    // 软换行单位从「单字符」提升为「断行机会组」（BUG-1730）：此前每个 grapheme 直接作
-    // Wrap child，Wrap 对词边界一无所知，整行超宽 1px 就把英文单词最后一个字符甩下一行
-    // （中词断行）。现按 [groupSubtitleGraphemesForWrap] 把拉丁词整组包进
-    // Row(mainAxisSize: min)——拉丁按词断、CJK 仍逐字断（≈libass WrapStyle 1 语义）。
-    // 逐字形样式与 [_charEntries] 逐字登记零改动：charWidget 仍按 grapheme 下标递增顺序
-    // 构建（Column→Wrap→Row 均按序 build，登记序不变）。crossAxisAlignment 取 start，
-    // 与 Wrap run 内默认 WrapCrossAlignment.start 的顶对齐一致（组内混排缩放字形不位移）。
-    // 已知极限：单词本身宽过容器时 Row 不再拆词（溢出裁切）——病态输入，接受。
-    // 行与词内的方向都取自内容，不继承界面方向（BUG-6191）：行用
-    // [ContentDirectionWrap]、词用 [ContentDirectionRow]，规则与已知限制见那两个类。
-    // 两者都按传入顺序持有 children，charWidget 的调用顺序（= 登记序）不变。
-    final TextScaler textScaler = MediaQuery.textScalerOf(context);
 
-    double measureGroupWidth(List<int> group) {
-      double total = 0;
-      for (final int idx in group) {
-        final ({TextStyle style, StrutStyle? strut}) styled = _styleForGrapheme(
-          chars[idx],
-          idx,
-          markup,
-          lineText: text,
-        );
-        final StrutStyle strut =
-            styled.strut ?? subtitleGlyphStrut(styled.style);
-        final (double sx, double _) = widget.respectAssStyle && markup != null
-            ? _spanStaticScale(idx, markup)
-            : (1.0, 1.0);
-        total +=
-            _charSize(chars[idx], styled.style, strut, textScaler).width * sx;
+    // 预登记本 cue 全部渲染字位（按严格逻辑序）：两遍绘制 / WidgetSpan 构建顺序都不影响
+    // `_charEntries` 的登记序，光标锚点与 `caretEntryIndex` 帧内立即可用。
+    final Map<int, _SubtitleCharEntry> entriesByGrapheme =
+        <int, _SubtitleCharEntry>{};
+    final Map<int, int> entryIndexByGrapheme = <int, int>{};
+    if (registerHits) {
+      for (final List<int> row in rowIndices) {
+        for (final int i in row) {
+          final int entryIdx = _charEntries.length;
+          final _SubtitleCharEntry entry = _SubtitleCharEntry(
+            sentence: text,
+            graphemeIndex: i,
+            blurred: blurred,
+            isSecondary: isSecondary,
+            cue: cue,
+          );
+          _charEntries.add(entry);
+          entriesByGrapheme[i] = entry;
+          entryIndexByGrapheme[i] = entryIdx;
+        }
       }
-      return total;
     }
 
-    List<List<int>> resolveRowGroups(List<int> row) {
-      final List<List<int>> rawGroups = groupSubtitleGraphemesForWrap(
-        chars,
-        row,
+    final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
+    final int elapsedMs = (posMs ?? cue.startMs) - cue.startMs;
+    final int durMs = cue.endMs - cue.startMs;
+    final bool respect = widget.respectAssStyle && markup != null;
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final List<Shadow> softShadows = !respect
+        ? buildSubtitleSoftShadow(
+            widget.shadowColor ?? colorScheme.shadow,
+            widget.shadowThickness,
+          )
+        : const <Shadow>[];
+    final Map<(int, double), Paint> strokePaintCache = <(int, double), Paint>{};
+    Paint? cachedStrokePaint(Color color, double width) {
+      if (width <= 0 || color.a <= 0) return null;
+      return strokePaintCache.putIfAbsent((
+        color.toARGB32(),
+        width,
+      ), () => buildSubtitleStrokePaint(color, width)!);
+    }
+
+    final Paint zeroStrokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0
+      ..color = const Color(0x00000000);
+
+    _ResolvedSubtitleGlyph resolveGlyph(int i) {
+      final String ch = chars[i];
+      final ({TextStyle style, StrutStyle? strut}) styled = _styleForGrapheme(
+        ch,
+        i,
+        markup,
+        lineText: text,
+        elapsedMs: elapsedMs,
+        durMs: durMs,
       );
-      final double? limit = maxTextWidth;
-      if (limit == null || !limit.isFinite || limit <= 0) {
-        return rawGroups;
-      }
-      final List<List<int>> resolved = <List<int>>[];
-      for (final List<int> group in rawGroups) {
-        // 一格最宽也就约一个字号；粗估都放得下的词不必逐字量。
-        final bool surelyFits =
-            markup == null &&
-            group.length * textScaler.scale(widget.fontSize) * 1.5 <= limit;
-        if (group.length <= 1 ||
-            surelyFits ||
-            measureGroupWidth(group) <= limit) {
-          resolved.add(group);
-          continue;
+      TextStyle fillStyle = styled.style;
+      final StrutStyle strut = styled.strut ?? subtitleGlyphStrut(fillStyle);
+      final double sigma = _blurSigmaFor(
+        i,
+        markup,
+        elapsedMs: elapsedMs,
+        durMs: durMs,
+      );
+      final (double sx, double sy) = respect
+          ? _spanStaticScale(i, markup)
+          : (1.0, 1.0);
+      final SubtitleSpan? span = _spanAt(i, markup);
+      final String? spanFont = span?.fontName;
+      final String? assFontName = (spanFont != null && spanFont.isNotEmpty)
+          ? spanFont
+          : markup?.cueStyle?.fontName;
+      final bool isVertical = respect && isAssVerticalFontName(assFontName);
+
+      TextStyle? strokeStyle;
+      TextStyle fillTopStyle;
+      bool hasStroke = false;
+      double bleedX = 0;
+      double bleedY = 0;
+
+      if (!respect && widget.outlineThickness <= 0) {
+        fillTopStyle = softShadows.isEmpty
+            ? fillStyle
+            : fillStyle.copyWith(shadows: softShadows);
+      } else {
+        final (Color strokeColor, double strokeWidth) = respect
+            ? _resolveStroke(i, markup, elapsedMs: elapsedMs, durMs: durMs)
+            : (
+                widget.outlineColor,
+                subtitleOutlineStrokeWidth(widget.outlineThickness),
+              );
+        if (!respect && softShadows.isNotEmpty) {
+          fillStyle = fillStyle.copyWith(shadows: softShadows);
         }
-        // 超宽不可断词组：先在连字符 / 破折号 / 斜杠处二次断词，仍超宽则退回逐字换行，
-        // 避免 ContentDirectionRow 撑破容器导致水平溢出裁切。
-        final List<List<int>> parts = <List<int>>[];
-        List<int> cur = <int>[];
-        for (final int idx in group) {
-          cur.add(idx);
-          if (_isFallbackBreakAfter(chars[idx])) {
-            parts.add(cur);
-            cur = <int>[];
+        final Paint? strokePaint = cachedStrokePaint(strokeColor, strokeWidth);
+        if (strokePaint == null) {
+          strokeStyle = fillStyle.copyWith(
+            color: null,
+            foreground: zeroStrokePaint,
+            shadows: const <Shadow>[],
+            decoration: TextDecoration.none,
+          );
+          fillTopStyle = fillStyle;
+        } else {
+          hasStroke = true;
+          strokeStyle = fillStyle.copyWith(
+            color: null,
+            foreground: strokePaint,
+            decoration: TextDecoration.none,
+          );
+          final bool hasShadows =
+              fillStyle.shadows != null && fillStyle.shadows!.isNotEmpty;
+          fillTopStyle = hasShadows
+              ? fillStyle.copyWith(shadows: const <Shadow>[])
+              : fillStyle;
+          if (respect) {
+            bleedX = strokeWidth / 2 * sx;
+            bleedY = strokeWidth / 2 * sy;
           }
         }
-        if (cur.isNotEmpty) parts.add(cur);
-        for (final List<int> part in parts) {
-          if (part.length <= 1 || measureGroupWidth(part) <= limit) {
-            resolved.add(part);
-          } else {
-            for (final int idx in part) {
-              resolved.add(<int>[idx]);
+      }
+
+      return _ResolvedSubtitleGlyph(
+        graphemeIndex: i,
+        char: ch,
+        fillStyle: fillStyle,
+        strokeStyle: strokeStyle,
+        fillTopStyle: fillTopStyle,
+        hasStroke: hasStroke,
+        strut: strut,
+        blurSigma: sigma,
+        scaleX: sx,
+        scaleY: sy,
+        isVertical: isVertical,
+        bleedX: bleedX,
+        bleedY: bleedY,
+      );
+    }
+
+    final List<List<_ResolvedSubtitleGlyph>> resolvedRows =
+        <List<_ResolvedSubtitleGlyph>>[
+          for (final List<int> row in rowIndices)
+            <_ResolvedSubtitleGlyph>[for (final int i in row) resolveGlyph(i)],
+        ];
+
+    // 尊重 .ass 时描边与填充分成**整行两遍**：描边遍（含 \shad 阴影 / \blur 辉光）整行
+    // 垫底，填充遍整行压顶——libass 先合成整行描边位图再叠整行填充位图。只有确有描边可画
+    // 的 cue 才两遍（`\bord0` 全行 / 无描边基线仍单遍，与历史零差异）。
+    // 统一外观（非尊重 .ass）开了用户描边时同样两遍。
+    final bool twoPass = respect
+        ? _cueHasVisibleOutline(chars.length, markup)
+        : widget.outlineThickness > 0;
+
+    final SubtitleLookupHighlight? highlight = widget.lookupHighlight;
+    final bool cueOwnsHighlight =
+        registerHits &&
+        !blurred &&
+        highlight != null &&
+        (isSecondary
+                ? _lookupHighlightOwnersSecondary
+                : _lookupHighlightOwnersMain)
+            .contains(cue);
+    final Color highlightColor = colorScheme.primary.withValues(alpha: 0.45);
+    final Color caretColor = colorScheme.primary;
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    final int? caretEntryIndex = registerHits && !blurred
+        ? widget.caretEntryIndex
+        : null;
+
+    TextStyle styleForPass(_ResolvedSubtitleGlyph g, _GlyphPass pass) =>
+        switch (pass) {
+          _GlyphPass.strokeOnly => g.strokeStyle ?? g.fillStyle,
+          _GlyphPass.fillOnly => g.fillTopStyle,
+          _GlyphPass.composite => g.fillTopStyle,
+        };
+
+    double effectiveBlurFor(_ResolvedSubtitleGlyph g, _GlyphPass pass) {
+      if (g.blurSigma <= 0) return 0;
+      return switch (pass) {
+        _GlyphPass.strokeOnly => g.hasStroke ? g.blurSigma : 0,
+        _GlyphPass.fillOnly => g.hasStroke ? 0 : g.blurSigma,
+        _GlyphPass.composite => g.blurSigma,
+      };
+    }
+
+    StrutStyle? rowStrutOf(List<_ResolvedSubtitleGlyph> glyphs) {
+      if (glyphs.isEmpty) return null;
+      final StrutStyle first = glyphs.first.strut;
+      final bool uniform = glyphs.every(
+        (_ResolvedSubtitleGlyph g) => _sameStrut(g.strut, first),
+      );
+      if (uniform) return first;
+      // 混排多字号（如 `{\fs60}大{\fs20}小`）时放开 forceStrutHeight，避免小字号行盒
+      // 压扁大字号 span；仍由统一基线对齐。
+      return StrutStyle(
+        fontFamily: first.fontFamily,
+        fontFamilyFallback: first.fontFamilyFallback,
+        fontSize: first.fontSize,
+        height: first.height,
+        leadingDistribution: first.leadingDistribution,
+        fontWeight: first.fontWeight,
+        fontStyle: first.fontStyle,
+        forceStrutHeight: false,
+      );
+    }
+
+    /// 把一组样式纯文本（无旋转 / 同缩放 / 同模糊）合成单段 `Text.rich`，合并连续
+    /// 同样式字素簇，使 HarfBuzz 整段塑形（阿拉伯 / 波斯连写、连字、字距、UAX#9）。
+    Widget buildPlainShapedRun(
+      List<_ResolvedSubtitleGlyph> runGlyphs,
+      _GlyphPass pass, {
+      required TextDirection textDirection,
+      required StrutStyle? strut,
+      required bool attachHits,
+      required bool allowHighlight,
+      required bool allowCaret,
+      double blurSigma = 0,
+      double scaleX = 1.0,
+      double scaleY = 1.0,
+      double? runMaxWidth,
+    }) {
+      final List<InlineSpan> spans = <InlineSpan>[];
+      final List<({_SubtitleCharEntry entry, int start, int end})> hitBindings =
+          <({_SubtitleCharEntry entry, int start, int end})>[];
+      int utf16 = 0;
+      int? hlStart;
+      int? hlEnd;
+      bool hlStartsHere = false;
+      bool hlEndsHere = false;
+      double hlBleedX = 0;
+      double hlBleedY = 0;
+      int? caretStart;
+      int? caretEnd;
+
+      int k = 0;
+      while (k < runGlyphs.length) {
+        final TextStyle spanStyle = styleForPass(runGlyphs[k], pass);
+        final StringBuffer buf = StringBuffer();
+        while (k < runGlyphs.length &&
+            _samePassStyle(styleForPass(runGlyphs[k], pass), spanStyle)) {
+          final _ResolvedSubtitleGlyph g = runGlyphs[k];
+          final int uStart = utf16;
+          final int uEnd = utf16 + g.char.length;
+          buf.write(g.char);
+          if (attachHits) {
+            final _SubtitleCharEntry? entry =
+                entriesByGrapheme[g.graphemeIndex];
+            if (entry != null) {
+              hitBindings.add((entry: entry, start: uStart, end: uEnd));
             }
           }
+          if (allowHighlight &&
+              cueOwnsHighlight &&
+              highlight.covers(
+                sentence: text,
+                cueStartMs: cue.startMs,
+                graphemeIndex: g.graphemeIndex,
+              )) {
+            hlStart ??= uStart;
+            hlEnd = uEnd;
+            if (highlight.isFirst(g.graphemeIndex)) hlStartsHere = true;
+            if (highlight.isLast(g.graphemeIndex)) hlEndsHere = true;
+            if (g.bleedX > hlBleedX) hlBleedX = g.bleedX;
+            if (g.bleedY > hlBleedY) hlBleedY = g.bleedY;
+          }
+          if (allowCaret &&
+              caretEntryIndex != null &&
+              entryIndexByGrapheme[g.graphemeIndex] == caretEntryIndex) {
+            caretStart = uStart;
+            caretEnd = uEnd;
+          }
+          utf16 = uEnd;
+          k++;
         }
+        spans.add(TextSpan(text: buf.toString(), style: spanStyle));
       }
-      return resolved;
+
+      Widget textWidget = spans.length == 1
+          ? Text(
+              (spans.single as TextSpan).text!,
+              style: (spans.single as TextSpan).style,
+              strutStyle: strut,
+              textAlign: TextAlign.center,
+              textDirection: textDirection,
+              textWidthBasis: TextWidthBasis.longestLine,
+            )
+          : Text.rich(
+              TextSpan(children: spans),
+              strutStyle: strut,
+              textAlign: TextAlign.center,
+              textDirection: textDirection,
+              textWidthBasis: TextWidthBasis.longestLine,
+            );
+
+      if (attachHits && hitBindings.isNotEmpty) {
+        final Widget rawText = textWidget;
+        textWidget = Builder(
+          builder: (BuildContext paragraphContext) {
+            for (final ({_SubtitleCharEntry entry, int start, int end}) b
+                in hitBindings) {
+              b.entry.attachParagraph(paragraphContext, b.start, b.end);
+            }
+            return rawText;
+          },
+        );
+      }
+
+      if (blurSigma > 0) {
+        textWidget = ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(
+            sigmaX: blurSigma,
+            sigmaY: blurSigma,
+          ),
+          child: textWidget,
+        );
+      }
+
+      if (scaleX != 1.0 || scaleY != 1.0) {
+        final InlineSpan measureSpan = spans.length == 1
+            ? spans.single
+            : TextSpan(children: spans);
+        final double measureLimit =
+            (runMaxWidth != null && runMaxWidth.isFinite && runMaxWidth > 0)
+            ? runMaxWidth / scaleX
+            : double.infinity;
+        final Size unscaled = _measureRunSize(
+          measureSpan,
+          strut: strut,
+          textDirection: textDirection,
+          textScaler: textScaler,
+          maxWidth: measureLimit,
+        );
+        textWidget = _wrapSpanScale(textWidget, unscaled, scaleX, scaleY);
+      }
+
+      final ShapedParagraphHighlightSpec? hlSpec =
+          (hlStart != null && hlEnd != null)
+          ? ShapedParagraphHighlightSpec(
+              utf16Start: hlStart,
+              utf16End: hlEnd,
+              color: highlightColor,
+              textDirection: textDirection,
+              cornerRadius: 4,
+              bleedX: hlBleedX,
+              bleedY: hlBleedY,
+              roundStart: hlStartsHere,
+              roundEnd: hlEndsHere,
+            )
+          : null;
+      final ShapedParagraphCaretSpec? caretSpec =
+          (caretStart != null && caretEnd != null)
+          ? ShapedParagraphCaretSpec(
+              utf16Start: caretStart,
+              utf16End: caretEnd,
+              color: caretColor,
+              borderWidth: 2,
+              cornerRadius: 4,
+              filled: false,
+            )
+          : null;
+
+      if (hlSpec != null || caretSpec != null) {
+        textWidget = ShapedParagraphDecoration(
+          highlight: hlSpec,
+          caret: caretSpec,
+          child: textWidget,
+        );
+      }
+      return textWidget;
     }
 
-    final List<List<List<int>>> resolvedRows = <List<List<int>>>[
-      for (final List<int> row in rowIndices) resolveRowGroups(row),
-    ];
+    Widget buildRow(List<_ResolvedSubtitleGlyph> rowGlyphs, _GlyphPass pass) {
+      if (rowGlyphs.isEmpty) return const SizedBox.shrink();
+      final String rowText = rowGlyphs
+          .map((_ResolvedSubtitleGlyph g) => g.char)
+          .join();
+      final TextDirection rowDirection = contentTextDirection(rowText);
+      final StrutStyle? rowStrut = rowStrutOf(rowGlyphs);
+      final bool attachHits = registerHits && pass != _GlyphPass.strokeOnly;
+      final bool allowHighlight = pass != _GlyphPass.fillOnly;
+      final bool allowCaret = pass != _GlyphPass.strokeOnly;
 
-    String textOf(List<int> indices) => indices.map((int i) => chars[i]).join();
+      final bool anyVertical = rowGlyphs.any(
+        (_ResolvedSubtitleGlyph g) => g.isVertical,
+      );
+      final double firstSx = rowGlyphs.first.scaleX;
+      final double firstSy = rowGlyphs.first.scaleY;
+      final bool uniformScale = rowGlyphs.every(
+        (_ResolvedSubtitleGlyph g) =>
+            g.scaleX == firstSx && g.scaleY == firstSy,
+      );
+      final double firstBlur = effectiveBlurFor(rowGlyphs.first, pass);
+      final bool uniformBlur = rowGlyphs.every(
+        (_ResolvedSubtitleGlyph g) => effectiveBlurFor(g, pass) == firstBlur,
+      );
+
+      // 快路径（涵盖全部 SRT / VTT / 纯字幕与 99%+ ASS 对白）：整行单一 `Text.rich`，
+      // 完整连写塑形、连字、字距、成对标点镜像与 UAX#9 换行重排。
+      if (!anyVertical && uniformScale && uniformBlur) {
+        return buildPlainShapedRun(
+          rowGlyphs,
+          pass,
+          textDirection: rowDirection,
+          strut: rowStrut,
+          attachHits: attachHits,
+          allowHighlight: allowHighlight,
+          allowCaret: allowCaret,
+          blurSigma: firstBlur,
+          scaleX: firstSx,
+          scaleY: firstSy,
+          runMaxWidth: maxTextWidth,
+        );
+      }
+
+      // 混合特殊 ASS 行（`@` 竖排预旋转字形、行内部分 `\fscx`/`\fscy` 缩放段、
+      // 或行内混用不同 `\blur` 值）：普通段仍合并成连续 `TextSpan` 保持塑形，
+      // 特殊字形 / 特殊段通过 `WidgetSpan` 嵌入同一段落，保证基线与换行同源。
+      final List<InlineSpan> spans = <InlineSpan>[];
+      final List<({_SubtitleCharEntry entry, int start, int end})> hitBindings =
+          <({_SubtitleCharEntry entry, int start, int end})>[];
+      int outerUtf16 = 0;
+      int? outerHlStart;
+      int? outerHlEnd;
+      bool outerHlStartsHere = false;
+      bool outerHlEndsHere = false;
+      double outerHlBleedX = 0;
+      double outerHlBleedY = 0;
+      int? outerCaretStart;
+      int? outerCaretEnd;
+
+      int k = 0;
+      while (k < rowGlyphs.length) {
+        final _ResolvedSubtitleGlyph g = rowGlyphs[k];
+        final double blur = effectiveBlurFor(g, pass);
+
+        if (g.isVertical) {
+          // `@` 竖排字体：逐字逆时针预旋转 90°（BUG-1331，承接调用必须留在
+          // `_buildCueBox` 内以保竖排守卫）。
+          final TextStyle glyphStyle = styleForPass(g, pass);
+          Widget glyphWidget = Text(
+            g.char,
+            style: glyphStyle,
+            strutStyle: g.strut,
+            textDirection: TextDirection.ltr,
+          );
+          if (blur > 0) {
+            glyphWidget = ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              child: glyphWidget,
+            );
+          }
+          if (g.scaleX != 1.0 || g.scaleY != 1.0) {
+            final Size cs = _charSize(g.char, g.fillStyle, g.strut, textScaler);
+            glyphWidget = _wrapSpanScale(glyphWidget, cs, g.scaleX, g.scaleY);
+          }
+          glyphWidget = _applyVerticalGlyphRotation(
+            glyphWidget,
+            g.graphemeIndex,
+            markup,
+          );
+          if (attachHits) {
+            final _SubtitleCharEntry? entry =
+                entriesByGrapheme[g.graphemeIndex];
+            if (entry != null) {
+              final Widget inner = glyphWidget;
+              glyphWidget = Builder(
+                builder: (BuildContext glyphContext) {
+                  entry.attachBox(glyphContext);
+                  return inner;
+                },
+              );
+            }
+          }
+          final int uStart = outerUtf16;
+          final int uEnd = outerUtf16 + 1;
+          if (allowHighlight &&
+              cueOwnsHighlight &&
+              highlight.covers(
+                sentence: text,
+                cueStartMs: cue.startMs,
+                graphemeIndex: g.graphemeIndex,
+              )) {
+            outerHlStart ??= uStart;
+            outerHlEnd = uEnd;
+            if (highlight.isFirst(g.graphemeIndex)) outerHlStartsHere = true;
+            if (highlight.isLast(g.graphemeIndex)) outerHlEndsHere = true;
+            if (g.bleedX > outerHlBleedX) outerHlBleedX = g.bleedX;
+            if (g.bleedY > outerHlBleedY) outerHlBleedY = g.bleedY;
+          }
+          if (allowCaret &&
+              caretEntryIndex != null &&
+              entryIndexByGrapheme[g.graphemeIndex] == caretEntryIndex) {
+            outerCaretStart = uStart;
+            outerCaretEnd = uEnd;
+          }
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: glyphWidget,
+            ),
+          );
+          outerUtf16 = uEnd;
+          k++;
+          continue;
+        }
+
+        if (g.scaleX != 1.0 || g.scaleY != 1.0 || blur > 0) {
+          // 连续同 (scaleX, scaleY, blur) 且非竖排的特殊段合为一段塑形子 `Text.rich`。
+          final int startK = k;
+          while (k < rowGlyphs.length &&
+              !rowGlyphs[k].isVertical &&
+              rowGlyphs[k].scaleX == g.scaleX &&
+              rowGlyphs[k].scaleY == g.scaleY &&
+              effectiveBlurFor(rowGlyphs[k], pass) == blur) {
+            k++;
+          }
+          final List<_ResolvedSubtitleGlyph> subGlyphs = rowGlyphs.sublist(
+            startK,
+            k,
+          );
+          final Widget subWidget = buildPlainShapedRun(
+            subGlyphs,
+            pass,
+            textDirection: rowDirection,
+            strut: rowStrutOf(subGlyphs),
+            attachHits: attachHits,
+            allowHighlight: allowHighlight,
+            allowCaret: allowCaret,
+            blurSigma: blur,
+            scaleX: g.scaleX,
+            scaleY: g.scaleY,
+            runMaxWidth: maxTextWidth,
+          );
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+              child: subWidget,
+            ),
+          );
+          outerUtf16 += 1;
+          continue;
+        }
+
+        // 普通无缩放无模糊段：合并连续同样式字素簇成单一 TextSpan。
+        final TextStyle spanStyle = styleForPass(g, pass);
+        final StringBuffer buf = StringBuffer();
+        while (k < rowGlyphs.length &&
+            !rowGlyphs[k].isVertical &&
+            rowGlyphs[k].scaleX == 1.0 &&
+            rowGlyphs[k].scaleY == 1.0 &&
+            effectiveBlurFor(rowGlyphs[k], pass) == 0 &&
+            _samePassStyle(styleForPass(rowGlyphs[k], pass), spanStyle)) {
+          final _ResolvedSubtitleGlyph cur = rowGlyphs[k];
+          final int uStart = outerUtf16;
+          final int uEnd = outerUtf16 + cur.char.length;
+          buf.write(cur.char);
+          if (attachHits) {
+            final _SubtitleCharEntry? entry =
+                entriesByGrapheme[cur.graphemeIndex];
+            if (entry != null) {
+              hitBindings.add((entry: entry, start: uStart, end: uEnd));
+            }
+          }
+          if (allowHighlight &&
+              cueOwnsHighlight &&
+              highlight.covers(
+                sentence: text,
+                cueStartMs: cue.startMs,
+                graphemeIndex: cur.graphemeIndex,
+              )) {
+            outerHlStart ??= uStart;
+            outerHlEnd = uEnd;
+            if (highlight.isFirst(cur.graphemeIndex)) outerHlStartsHere = true;
+            if (highlight.isLast(cur.graphemeIndex)) outerHlEndsHere = true;
+            if (cur.bleedX > outerHlBleedX) outerHlBleedX = cur.bleedX;
+            if (cur.bleedY > outerHlBleedY) outerHlBleedY = cur.bleedY;
+          }
+          if (allowCaret &&
+              caretEntryIndex != null &&
+              entryIndexByGrapheme[cur.graphemeIndex] == caretEntryIndex) {
+            outerCaretStart = uStart;
+            outerCaretEnd = uEnd;
+          }
+          outerUtf16 = uEnd;
+          k++;
+        }
+        spans.add(TextSpan(text: buf.toString(), style: spanStyle));
+      }
+
+      Widget rowWidget = Text.rich(
+        TextSpan(children: spans),
+        strutStyle: rowStrut,
+        textAlign: TextAlign.center,
+        textDirection: rowDirection,
+        textWidthBasis: TextWidthBasis.longestLine,
+      );
+
+      if (attachHits && hitBindings.isNotEmpty) {
+        final Widget raw = rowWidget;
+        rowWidget = Builder(
+          builder: (BuildContext paragraphContext) {
+            for (final ({_SubtitleCharEntry entry, int start, int end}) b
+                in hitBindings) {
+              b.entry.attachParagraph(paragraphContext, b.start, b.end);
+            }
+            return raw;
+          },
+        );
+      }
+
+      final ShapedParagraphHighlightSpec? hlSpec =
+          (outerHlStart != null && outerHlEnd != null)
+          ? ShapedParagraphHighlightSpec(
+              utf16Start: outerHlStart,
+              utf16End: outerHlEnd,
+              color: highlightColor,
+              textDirection: rowDirection,
+              cornerRadius: 4,
+              bleedX: outerHlBleedX,
+              bleedY: outerHlBleedY,
+              roundStart: outerHlStartsHere,
+              roundEnd: outerHlEndsHere,
+            )
+          : null;
+      final ShapedParagraphCaretSpec? caretSpec =
+          (outerCaretStart != null && outerCaretEnd != null)
+          ? ShapedParagraphCaretSpec(
+              utf16Start: outerCaretStart,
+              utf16End: outerCaretEnd,
+              color: caretColor,
+              borderWidth: 2,
+              cornerRadius: 4,
+              filled: false,
+            )
+          : null;
+      if (hlSpec != null || caretSpec != null) {
+        rowWidget = ShapedParagraphDecoration(
+          highlight: hlSpec,
+          caret: caretSpec,
+          child: rowWidget,
+        );
+      }
+      return rowWidget;
+    }
 
     Widget layoutRows(_GlyphPass pass) {
       final List<Widget> rows = <Widget>[
-        for (final List<List<int>> groups in resolvedRows)
-          ContentDirectionWrap(
-            alignment: WrapAlignment.center,
-            texts: <String>[
-              for (final List<int> group in groups) textOf(group),
-            ],
-            children: <Widget>[
-              for (final List<int> group in groups)
-                group.length == 1
-                    ? charWidget(group.single, pass: pass)
-                    : ContentDirectionRow(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        texts: <String>[for (final int i in group) chars[i]],
-                        children: <Widget>[
-                          for (final int i in group) charWidget(i, pass: pass),
-                        ],
-                      ),
-            ],
-          ),
+        for (final List<_ResolvedSubtitleGlyph> rowGlyphs in resolvedRows)
+          buildRow(rowGlyphs, pass),
       ];
       return rows.length == 1
           ? rows.single
@@ -2774,17 +3176,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             );
     }
 
-    // 尊重 .ass 时描边与填充分成**整行两遍**：描边遍（含 \shad 阴影 / \blur 辉光）整行
-    // 垫底，填充遍整行压顶——libass 先合成整行描边位图再叠整行填充位图。此前逐字
-    // 各自 Stack(描边, 填充)，后一个字的描边画在前一个字的填充**之上**：斜体 / 紧排 /
-    // 负字距时相邻字形重叠，黑描边啃进前字的白填充，笔画看着变粗；重叠量随字号 /
-    // 亚像素位置变，于是「字重随窗口大小变」。两遍几何完全同构（同样式、同约束，
-    // 只有画笔不同），Stack 取同尺寸，布局 / 命中零位移；填充遍在 Stack 后位 = 在上。
-    // 只有确有描边可画的 cue 才两遍（`\bord0` 全行 / 无描边基线仍单遍，与历史零差异）。
-    // 统一外观（非尊重 .ass）开了用户描边时同样两遍：同一行相邻字的描边不能啃进前字的填充。
-    final bool twoPass = widget.respectAssStyle && markup != null
-        ? _cueHasVisibleOutline(chars.length, markup)
-        : widget.outlineThickness > 0;
     final Widget textContent = twoPass
         ? Stack(
             children: <Widget>[
@@ -2935,31 +3326,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
   }
 
-  /// 查词高亮底色越出第 [i] 个字位布局盒的宽度（BUG-3287）：= 该字描边的可见外扩
-  /// （Flutter 居中 stroke，可见外缘 = strokeWidth / 2），再乘该字的 span 缩放
-  /// （[_spanStaticScale]，与 [_applySpanScale] 同一判据）——`\fscx` / `\fscy` 把字形
-  /// 连同描边一起缩放，左右外扩 × sx、上下外扩 × sy。不尊重 .ass（默认软投影，
-  /// 无硬描边）或该字无描边时为 0。与 [_buildSubtitleChar] 同一时刻取描边宽，
-  /// 描边动画下高亮与描边同帧同宽。
-  ({double x, double y}) _lookupHighlightBleed(
-    int i,
-    SubtitleMarkup? markup,
-    AudioCue cue,
-  ) {
-    if (!widget.respectAssStyle || markup == null) return (x: 0.0, y: 0.0);
-    final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
-    final int elapsedMs = (posMs ?? cue.startMs) - cue.startMs;
-    final double strokeWidth = _resolveStroke(
-      i,
-      markup,
-      elapsedMs: elapsedMs,
-      durMs: cue.endMs - cue.startMs,
-    ).$2;
-    if (strokeWidth <= 0) return (x: 0.0, y: 0.0);
-    final (double sx, double sy) = _spanStaticScale(i, markup);
-    return (x: strokeWidth / 2 * sx, y: strokeWidth / 2 * sy);
-  }
-
   /// 本 cue 是否有任一 grapheme 会画出描边（静态判定，不看 `\t`/`\ko` 时序）：决定
   /// [_buildCueBox] 是否走整行两遍绘制。
   bool _cueHasVisibleOutline(int graphemeCount, SubtitleMarkup markup) {
@@ -3060,192 +3426,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     return fade.opacityAt(pos - cue.startMs, cue.endMs - cue.startMs);
   }
 
-  /// 单个字幕字形的 [Text]：一律挂强制行盒 [strut]（[subtitleGlyphStrut] 或缺字体
-  /// ASS 的整行共用行盒，见 [_withSystemFallback]）。同一字的各层（描边 / 填充）
-  /// 共用同一个 strut。
-  Text _glyphText(String char, TextStyle style, StrutStyle strut) =>
-      Text(char, style: style, strutStyle: strut);
-
-  /// 渲染单个字幕字符。两条外观路径：
-  ///
-  /// **① 默认统一外观**（`!respectAssStyle` 或非 .ass 字幕 markup==null）：单层 fill [Text]
-  /// + Niratan 式**柔和投影**（[buildSubtitleSoftShadow]，黑@0.9、模糊半径=shadowThickness、
-  /// 向下 1px）。这是用户开箱看到的「默认阴影」——按用户决策抄 mac 的 Niratan，放弃 BUG-323
-  /// 的锐利硬描边。单层软投影（仅一份拷贝、偏移 (0,1)）不会重现 BUG-222/323 的 8 层模糊
-  /// glyph 拷贝外溢残影。
-  ///
-  /// **② 尊重 .ass 自带样式**（[VideoSubtitleOverlay.respectAssStyle] 开且 cue 带 markup）：
-  /// 底层 stroke [Text]（[buildSubtitleStrokePaint] 沿字形轮廓描一圈 .ass 的 \bord/\3c 硬
-  /// 描边）+ 上层 fill [Text]，并保留 .ass 的 \shad 硬投影（[_styleForGrapheme] 的
-  /// `shadows`）。忠实还原 .ass 文件明示的描边/阴影语义（TODO-1105/1246），不被默认软投影
-  /// 覆盖。描边宽<=0 时降级为单层 fill。
-  ///
-  /// \blur/\be 辉光（TODO-1373，仅 respect 时）对齐 libass `ass_bitmap.c` 语义：
-  /// **\bord>0 时只糊「描边（含 \shad 阴影）」层，字面 fill 保持锐利**（mpv 观感=清晰
-  /// 字面+柔光晕）；\bord==0 才糊整个字形（字面边缘发虚）。此前无条件把合成字形
-  /// （描边+填充+阴影）整体 [ImageFiltered]，带描边的 `{\blur5}` 对白被糊成一团不可读。
-  /// 命中矩形不因层数变化（ImageFiltered / Stack 不改布局），逐字查词照常。
-  Widget _buildSubtitleChar(
-    String char,
-    int i,
-    SubtitleMarkup? markup,
-    AudioCue cue, {
-    _GlyphPass pass = _GlyphPass.composite,
-  }) {
-    // \t 动画 / 卡拉 OK 需要 cue 内已播放时长（逐帧重算由 _syncFadeTicker 驱动）。
-    // TODO-2837：等效位置按 cue 所属流取轴（副字幕独立调轴后主副轴可不同）。
-    final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
-    final int elapsedMs = (posMs ?? cue.startMs) - cue.startMs;
-    final int durMs = cue.endMs - cue.startMs;
-    final ({TextStyle style, StrutStyle? strut}) styled = _styleForGrapheme(
-      char,
-      i,
-      markup,
-      lineText: cue.text,
-      elapsedMs: elapsedMs,
-      durMs: durMs,
-    );
-    TextStyle fillStyle = styled.style;
-    final StrutStyle strut = styled.strut ?? subtitleGlyphStrut(fillStyle);
-    final bool respect = widget.respectAssStyle && markup != null;
-    final double sigma = _blurSigmaFor(
-      i,
-      markup,
-      elapsedMs: elapsedMs,
-      durMs: durMs,
-    );
-    Widget glyph;
-    if (!respect && widget.outlineThickness <= 0) {
-      // 默认统一外观：Niratan 柔和投影。fillStyle 在非 respect 下 shadows==null，直接挂软
-      // 投影；thickness<=0（用户关阴影）时 soft 为空，渲染纯 fill（无投影、零多余层）。
-      final List<Shadow> soft = buildSubtitleSoftShadow(
-        widget.shadowColor ?? Theme.of(context).colorScheme.shadow,
-        widget.shadowThickness,
-      );
-      glyph = _glyphText(
-        char,
-        soft.isEmpty ? fillStyle : fillStyle.copyWith(shadows: soft),
-        strut,
-      );
-    } else {
-      // 尊重 .ass：\bord/\3c 真描边 + \shad ASS 硬投影（TODO-1105/1246），保持原样。
-      // 统一外观开了用户描边（#xif6-gtSz7）：同一套「描边层 + 填充层」，描边取用户色 /
-      // 粗细，柔和投影挂在描边层上（阴影 < 描边 < 填充，与 ASS 路径同一 z 序）。
-      final (Color strokeColor, double strokeWidth) = respect
-          ? _resolveStroke(i, markup, elapsedMs: elapsedMs, durMs: durMs)
-          : (
-              widget.outlineColor,
-              subtitleOutlineStrokeWidth(widget.outlineThickness),
-            );
-      if (!respect) {
-        final List<Shadow> soft = buildSubtitleSoftShadow(
-          widget.shadowColor ?? Theme.of(context).colorScheme.shadow,
-          widget.shadowThickness,
-        );
-        if (soft.isNotEmpty) fillStyle = fillStyle.copyWith(shadows: soft);
-      }
-      final Paint? strokePaint = buildSubtitleStrokePaint(
-        strokeColor,
-        strokeWidth,
-      );
-      if (strokePaint == null) {
-        // .ass 无描边（\bord 0）：单层 fill（自带 ASS 阴影，若有）。整行两遍时描边遍
-        // 仍要占同一格（几何同构）：画一个宽 0 的透明描边占位，不产出可见像素。
-        if (pass == _GlyphPass.strokeOnly) {
-          return _applySpanScale(
-            _glyphText(
-              char,
-              fillStyle.copyWith(
-                color: null,
-                foreground: Paint()
-                  ..style = PaintingStyle.stroke
-                  ..strokeWidth = 0
-                  ..color = const Color(0x00000000),
-                shadows: const <Shadow>[],
-                decoration: TextDecoration.none,
-              ),
-              strut,
-            ),
-            char,
-            i,
-            markup,
-            fillStyle,
-            strut,
-          );
-        }
-        glyph = _glyphText(char, fillStyle, strut);
-      } else {
-        // 描边层：复制 fill 的所有几何属性，但用 foreground 画笔取代 color（Flutter 断言
-        // foreground 与 color 不可共存，故显式重建而非 copyWith——copyWith 无法把 color 清空）。
-        final TextStyle strokeStyle = fillStyle.copyWith(
-          color: null,
-          foreground: strokePaint,
-          // 描边层不画下划线/删除线，避免与 fill 层重叠加粗装饰线（fill 层已画）。
-          decoration: TextDecoration.none,
-        );
-        // 阴影只保留在描边层（最底）→ 正确 z 序（阴影 < 描边 < 填充）；填充层清空阴影防重叠。
-        final bool hasShadows =
-            fillStyle.shadows != null && fillStyle.shadows!.isNotEmpty;
-        final TextStyle fillTopStyle = hasShadows
-            ? fillStyle.copyWith(shadows: const <Shadow>[])
-            : fillStyle;
-        // \bord>0 + \blur：只糊描边层（阴影挂在描边层上，随之同糊——libass 的阴影本就是
-        // 模糊后描边位图的平移拷贝）；fill 层留在 ImageFiltered 外保持锐利。
-        Widget strokeLayer = _glyphText(char, strokeStyle, strut);
-        if (sigma > 0) {
-          strokeLayer = ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-            child: strokeLayer,
-          );
-        }
-        // 整行两遍（[_buildCueBox]）：本字只出自己那一遍的层。
-        if (pass == _GlyphPass.strokeOnly) {
-          return _applySpanScale(
-            strokeLayer,
-            char,
-            i,
-            markup,
-            fillStyle,
-            strut,
-          );
-        }
-        if (pass == _GlyphPass.fillOnly) {
-          return _applySpanScale(
-            _glyphText(char, fillTopStyle, strut),
-            char,
-            i,
-            markup,
-            fillStyle,
-            strut,
-          );
-        }
-        // 底层 stroke 先画（在下），上层 fill 后画（在上）盖住描边内缘，露出外缘成轮廓。
-        return _applySpanScale(
-          Stack(
-            children: <Widget>[
-              strokeLayer,
-              _glyphText(char, fillTopStyle, strut),
-            ],
-          ),
-          char,
-          i,
-          markup,
-          fillStyle,
-          strut,
-        );
-      }
-    }
-    // 无描边（\bord 0 的 respect 分支；非 respect 分支 sigma 恒 0）：糊整个字形——libass
-    // 在没有描边位图时对字形位图本身做高斯，字面边缘发虚是原作者点名要的效果。
-    if (sigma > 0) {
-      glyph = ImageFiltered(
-        imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: glyph,
-      );
-    }
-    return _applySpanScale(glyph, char, i, markup, fillStyle, strut);
-  }
-
   /// GDI/ASS「`@` 前缀 = 竖排字体」约定的字形预旋转（BUG-1331）。
   ///
   /// 语义（VSFilter/libass 与 GDI 一致）：`@` 开头的字体，其**字形本身**逆时针预旋转
@@ -3257,20 +3437,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   ///
   /// ——`\frz270`（ASS 逆时针为正，270° 即顺时针 90°）把整行顺时针转 90°：行方向由水平
   /// 变竖直（自上而下），字形由躺倒转回正立。两次旋转互相抵消才得到「字正着、行竖排」。
-  ///
-  /// 旧实现只在 [_resolveAssFontFamily] 里把 `@` 当噪声剥掉（DirectWrite 家族名确实不含
-  /// `@`，那一步是对的），却没有任何地方承接被剥掉的**竖排语义**；而 `\frz270` 照转不误
-  /// ——于是只剩下单向的 90° 旋转，整行躺倒、盒几何随之错位到画面左缘外（用户报「左边的
-  /// 字都出去了」）。
-  ///
-  /// 修法是忠实建模「字形预旋转」本身，而不是新造一套竖排排版分支：每个字形绕自身中心
-  /// 逆时针转 90°（Flutter 的 Z 轴视觉正方向为顺时针，故取 `-π/2`；与 [_applyAssTransform]
-  /// 里 `\frz` 的取负同源）。`\pos` / `\an` / `\frz` / `\fad` / 分组 / 命中登记**全部照旧
-  /// 生效**，零特例分支。
-  ///
-  /// 近似说明：[Transform.rotate] 不改变布局尺寸，而 GDI 竖排字形的 advance 是宽高互换的。
-  /// CJK 全角字（含全角空格）宽≈高，故逐字盒几何几乎不变；`@` 字体本就是 CJK 竖排专用，
-  /// 混排窄拉丁字符时会有半字宽级别的偏差，接受。
   ///
   /// 纯字幕模式（respectAssStyle 关）位置/样式语义整体归零，竖排一并不生效。
   Widget _applyVerticalGlyphRotation(
@@ -3289,54 +3455,66 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     return Transform.rotate(angle: -math.pi / 2, child: glyph);
   }
 
-  /// 第 [i] 个 grapheme 实际生效的 span 级静态缩放 (sx, sy)：[_applySpanScale] 与
-  /// 查词高亮外扩（[_lookupHighlightBleed]）共用的唯一判据。行级 `\t` 缩放动画在场
-  /// 时恒 (1, 1)——动画拥有整行，span 缩放不再单独作用。
+  /// 第 [i] 个 grapheme 实际生效的 span 级静态缩放 (sx, sy)：[_wrapSpanScale] 与
+  /// 查词高亮外扩共用的唯一判据。行级 `\t` 缩放动画在场时恒 (1, 1)——动画拥有整行，
+  /// span 缩放不再单独作用。
   (double, double) _spanStaticScale(int i, SubtitleMarkup markup) {
     if (markup.scale?.isAnimated ?? false) return (1.0, 1.0);
     final SubtitleSpan? span = _spanAt(i, markup);
     return (span?.scaleX ?? 1.0, span?.scaleY ?? 1.0);
   }
 
-  /// span 级静态 `\fscx`/`\fscy` 缩放（ASS：标签处生效到下一次覆盖——说话人前缀
-  /// `{\fscx50}（名前）{\fscx100}本文` 与句尾 `…{\fscx50}。` 只缩所在段）。做法：
-  /// 布局盒宽压成 advance×sx（[SizedBox]+测量缓存），[OverflowBox] 里 [Transform]
-  /// 以底部中心为锚真缩放字形（基线贴行底，近似 libass 从基线缩放）。行高不变
-  /// （纵向布局压缩罕见，接受近似）。行级 `\t` 缩放动画在场时跳过（动画拥有整行，
-  /// 防双重缩放）。respect 关 / 无缩放恒原样返回（零改动）。
-  Widget _applySpanScale(
-    Widget glyph,
-    String char,
-    int i,
-    SubtitleMarkup? markup,
-    TextStyle style,
-    StrutStyle strut,
-  ) {
-    if (!widget.respectAssStyle || markup == null) return glyph;
-    final (double sx, double sy) = _spanStaticScale(i, markup);
-    if (sx == 1.0 && sy == 1.0) return glyph;
-    final TextScaler textScaler = MediaQuery.textScalerOf(context);
-    final Size cs = _charSize(char, style, strut, textScaler);
-    // 布局盒：宽压成 advance×sx（行内排版真实变窄），高保持行盒高（行高不随 \fscy
-    // 改变，接受近似）。OverflowBox 固定尺寸让内层字形以原尺寸布局再被 Transform
-    // 缩放，底部中心锚≈基线缩放。
+  /// 把一段已测尺寸的塑形文本按 span 级静态 `\fscx`/`\fscy` 缩放包装：
+  /// 布局盒宽压成 `unscaled.width * sx`（行内排版真实变窄），高保持 `unscaled.height`，
+  /// [OverflowBox] + [Transform] 以底部中心为锚真缩放字形（基线贴行底，近似 libass）。
+  Widget _wrapSpanScale(Widget child, Size unscaled, double sx, double sy) {
     return SizedBox(
-      width: cs.width * sx,
-      height: cs.height,
+      width: unscaled.width * sx,
+      height: unscaled.height,
       child: OverflowBox(
-        minWidth: cs.width,
-        maxWidth: cs.width,
-        minHeight: cs.height,
-        maxHeight: cs.height,
+        minWidth: unscaled.width,
+        maxWidth: unscaled.width,
+        minHeight: unscaled.height,
+        maxHeight: unscaled.height,
         alignment: Alignment.bottomCenter,
         child: Transform(
           alignment: Alignment.bottomCenter,
           transform: Matrix4.diagonal3Values(sx, sy, 1),
-          child: glyph,
+          child: child,
         ),
       ),
     );
   }
+
+  /// 两段同遍样式是否可合并进同一个 `TextSpan`（连写塑形不断开）。
+  /// `Paint` 不重写 `==`，描边画笔须按可见属性比较。
+  static bool _samePassStyle(TextStyle a, TextStyle b) {
+    if (identical(a, b)) return true;
+    final Paint? fa = a.foreground;
+    final Paint? fb = b.foreground;
+    if ((fa == null) != (fb == null)) return false;
+    if (fa != null && fb != null) {
+      if (fa.style != fb.style ||
+          fa.strokeWidth != fb.strokeWidth ||
+          fa.color.toARGB32() != fb.color.toARGB32() ||
+          fa.strokeJoin != fb.strokeJoin ||
+          fa.strokeCap != fb.strokeCap) {
+        return false;
+      }
+      return a.copyWith(foreground: fb) == b;
+    }
+    return a == b;
+  }
+
+  static bool _sameStrut(StrutStyle a, StrutStyle b) =>
+      a.fontFamily == b.fontFamily &&
+      listEquals(a.fontFamilyFallback, b.fontFamilyFallback) &&
+      a.fontSize == b.fontSize &&
+      a.height == b.height &&
+      a.leadingDistribution == b.leadingDistribution &&
+      a.fontWeight == b.fontWeight &&
+      a.fontStyle == b.fontStyle &&
+      a.forceStrutHeight == b.forceStrutHeight;
 
   /// 覆盖第 [i] 个 grapheme 的 `\blur`/`\be` 换算成 Flutter 高斯模糊 sigma（逻辑像素）。
   /// respectAssStyle 关 / 无 blur 返回 0。真换算（含 libass `2/sqrt(ln256)` 因子 + 夹范围）
@@ -4265,13 +4443,25 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
   }
 
-  /// 把 [charContext] 对应字符的局部布局矩形转成全局屏幕矩形（弹窗定位用）。
-  /// 无 RenderBox 时退化成 [Rect.zero]，调用方有 fallback。
-  static Rect _globalRectOf(BuildContext charContext) {
-    final RenderObject? ro = charContext.findRenderObject();
-    if (ro is! RenderBox || !ro.hasSize) return Rect.zero;
-    final Offset topLeft = ro.localToGlobal(Offset.zero);
-    return topLeft & ro.size;
+  /// 求 [entry] 对应字素簇的全局屏幕矩形：普通塑形段经所属 [RenderParagraph] 的
+  /// `getBoxesForSelection` 反查真实字形盒，独立竖排预旋转字形取自身 [RenderBox]。
+  /// 未挂载 / 未布局时退化成 [Rect.zero]。
+  static Rect _globalRectOfEntry(_SubtitleCharEntry entry) {
+    final BuildContext? ctx = entry.context;
+    if (ctx == null) return Rect.zero;
+    final RenderObject? ro = ctx.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return Rect.zero;
+    final int? start = entry.utf16Start;
+    final int? end = entry.utf16End;
+    if (start != null && end != null) {
+      final RenderParagraph? rp = findDescendantRenderParagraph(ro);
+      if (rp == null) return Rect.zero;
+      return paragraphRangeGlobalRect(rp, start, end);
+    }
+    return MatrixUtils.transformRect(
+      ro.getTransformTo(null),
+      Offset.zero & ro.size,
+    );
   }
 }
 
@@ -4954,14 +5144,48 @@ class _AssClipClipper extends CustomClipper<Path> {
       oldClipper.videoH != videoH;
 }
 
-/// TODO-1312：一个已渲染字幕字符的登记项（[_VideoSubtitleOverlayState._charEntries]
-/// 一条）。二维登记（主字幕活动集含重叠 cue + 副字幕活动集，每字符一条）后，按全局坐标
-/// 反查命中能回到「哪条 cue + 该 cue 内第几个 grapheme」，故点主 / 副 / 重叠某条都查得对。
+/// `_buildCueBox` 每帧预先解析好的单字素簇渲染属性（描边遍与填充遍共享同一份，
+/// 避免两遍重复算样式并保证两遍布局严格同构）。
+final class _ResolvedSubtitleGlyph {
+  const _ResolvedSubtitleGlyph({
+    required this.graphemeIndex,
+    required this.char,
+    required this.fillStyle,
+    required this.strokeStyle,
+    required this.fillTopStyle,
+    required this.hasStroke,
+    required this.strut,
+    required this.blurSigma,
+    required this.scaleX,
+    required this.scaleY,
+    required this.isVertical,
+    required this.bleedX,
+    required this.bleedY,
+  });
+
+  final int graphemeIndex;
+  final String char;
+  final TextStyle fillStyle;
+  final TextStyle? strokeStyle;
+  final TextStyle fillTopStyle;
+  final bool hasStroke;
+  final StrutStyle strut;
+  final double blurSigma;
+  final double scaleX;
+  final double scaleY;
+  final bool isVertical;
+  final double bleedX;
+  final double bleedY;
+}
+
+/// TODO-1312 / BUG-6391：一个已渲染字幕字符的登记项（[_VideoSubtitleOverlayState._charEntries]
+/// 一条）。按严格逻辑字素序预登记，渲染时绑定所属 [RenderParagraph] 的 [BuildContext]
+/// 与 UTF-16 区间 `[utf16Start, utf16End)`（或独立竖排字形的 [BuildContext]），按全局坐标
+/// 反查命中能回到「哪条 cue + 该 cue 内第几个 grapheme」。
 class _SubtitleCharEntry {
   _SubtitleCharEntry({
     required this.sentence,
     required this.graphemeIndex,
-    required this.context,
     required this.blurred,
     required this.isSecondary,
     required this.cue,
@@ -4970,16 +5194,19 @@ class _SubtitleCharEntry {
   /// 该字符所属的整条 cue 文本（查词 / 制卡取整句用）。
   final String sentence;
 
-  /// 该字符所属的那条 cue 本身（BUG-1592：制卡区间/句子音频的锚点）。[sentence] 是它的
-  /// 文本，但制卡还要它的 `startMs`/`endMs`——主字幕关闭、只开副字幕时页面侧无从从主流
-  /// 反推，必须由命中项直接带出。
+  /// 该字符所属的那条 cue 本身（BUG-1592：制卡区间/句子音频的锚点）。
   final AudioCue cue;
 
   /// 该字符在其所属 cue 内的 grapheme 下标（从该位置起最长匹配取词）。
   final int graphemeIndex;
 
-  /// 字符 widget 的 [BuildContext]（求其全局屏幕矩形做命中 / 弹窗定位）。
-  final BuildContext context;
+  /// 所属段落或独立竖排字形的 [BuildContext]（求其全局屏幕矩形做命中 / 弹窗定位）。
+  BuildContext? context;
+
+  /// 非 null 时表示该字素簇落在 [context] 对应 [RenderParagraph] 的 `[utf16Start, utf16End)`；
+  /// null 时表示 [context] 自身的 [RenderBox] 即该字形盒（`@` 竖排预旋转字形）。
+  int? utf16Start;
+  int? utf16End;
 
   /// 该字符所在层是否模糊（听力沉浸主层模糊时为 true）——模糊字符不参与命中反查
   /// （与点击不查词一致），命中扫描时按 [Rect.zero] 跳过。
@@ -4987,6 +5214,18 @@ class _SubtitleCharEntry {
 
   /// 是否属于副字幕层。选词光标进入锚点优先选主字幕层（副字幕是翻译参考）。
   final bool isSecondary;
+
+  void attachParagraph(BuildContext paragraphContext, int start, int end) {
+    context = paragraphContext;
+    utf16Start = start;
+    utf16End = end;
+  }
+
+  void attachBox(BuildContext boxContext) {
+    context = boxContext;
+    utf16Start = null;
+    utf16End = null;
+  }
 }
 
 /// [_VideoSubtitleOverlayState._groupSlots] 的一格（TODO-1372/BUG-698）：槽主 cue + 是否
@@ -5000,72 +5239,4 @@ class _GroupSlot {
 
   /// 槽主是否仍在活动集。false = 隐形占位。
   bool alive = true;
-}
-
-/// 一行（\N 硬断行之间）grapheme 的软换行「断行机会」分组（BUG-1730）。
-///
-/// 返回的每个组是 Wrap 的一个 child：组间可断行、组内不可断。规则（≈libass
-/// WrapStyle 0/1 共同子集的简化，不追 UAX#14 全集）：
-/// - CJK（汉字/假名/谚文/全角形式等，见 [_isCjkPerCharBreakable]）逐字成组——逐字可断；
-/// - 空白附着在当前词组尾部并闭合该组——断行发生在空格处、断点空格留在上一行行尾
-///   （Wrap 行尾空格只让上一行多一个空格宽，与 libass 断行处收掉空格的观感一致）；
-///   行首 / CJK 后的孤立空白并进前一组尾部（无前组时自成组，与改前行为一致）；
-/// - 其余（拉丁/西里尔等字母、数字、撇号连字符等词内标点）连续累进一组——单词不可拆。
-///
-/// [indices] 是本行 grapheme 在 [graphemes] 里的下标（升序）；返回组保持原顺序。
-@visibleForTesting
-List<List<int>> groupSubtitleGraphemesForWrap(
-  List<String> graphemes,
-  List<int> indices,
-) {
-  final List<List<int>> groups = <List<int>>[];
-  List<int> word = <int>[];
-  void flushWord() {
-    if (word.isEmpty) return;
-    groups.add(word);
-    word = <int>[];
-  }
-
-  for (final int i in indices) {
-    final String g = graphemes[i];
-    if (_isCjkPerCharBreakable(g)) {
-      flushWord();
-      groups.add(<int>[i]);
-    } else if (g != '\u00A0' && g.trim().isEmpty) {
-      if (word.isEmpty && groups.isNotEmpty) {
-        groups.last.add(i);
-      } else {
-        word.add(i);
-        flushWord();
-      }
-    } else {
-      word.add(i);
-    }
-  }
-  flushWord();
-  return groups;
-}
-
-/// 单词比整行还宽时，优先在哪些字符之后折（连字符、斜杠、破折号）。只用于这种兜底，
-/// 放得下的词不在这里断。
-bool _isFallbackBreakAfter(String grapheme) =>
-    const <String>{'-', '/', '\u2013', '\u2014'}.contains(grapheme);
-
-/// 该 grapheme 是否「逐字可断」（CJK 表意/假名/谚文/全角形式等——libass 对 CJK 同样
-/// 允许任意字间断行）。首码点判定即可：这些区段的 grapheme 簇几乎恒单码点；emoji
-/// 不在区段内，按词组累进也无害。
-bool _isCjkPerCharBreakable(String grapheme) {
-  if (grapheme.isEmpty) return false;
-  final int c = grapheme.runes.first;
-  return (c >= 0x1100 && c <= 0x11FF) || // 谚文字母
-      (c >= 0x2E80 && c <= 0x303F) || // CJK 部首/康熙部首/符号标点（含全角空格）
-      (c >= 0x3040 && c <= 0x30FF) || // 平/片假名
-      (c >= 0x3130 && c <= 0x318F) || // 谚文兼容字母
-      (c >= 0x31C0 && c <= 0x4DBF) || // 笔画/注音扩展/兼容/扩A
-      (c >= 0x4E00 && c <= 0x9FFF) || // CJK 统一表意
-      (c >= 0xAC00 && c <= 0xD7A3) || // 谚文音节
-      (c >= 0xF900 && c <= 0xFAFF) || // CJK 兼容表意
-      (c >= 0xFE30 && c <= 0xFE4F) || // CJK 兼容形式
-      (c >= 0xFF00 && c <= 0xFFEF) || // 全角/半角形式
-      (c >= 0x20000 && c <= 0x3FFFF); // 扩B 及以后
 }

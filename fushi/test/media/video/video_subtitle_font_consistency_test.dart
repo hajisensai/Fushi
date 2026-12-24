@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 AudioCue _cue(String text) {
   return AudioCue()
     ..bookKey = 'b'
@@ -28,23 +30,15 @@ Future<void> _pump(WidgetTester tester, Widget child) async {
   await tester.pump();
 }
 
-/// 取某字符的**填充层** [Text]（`style.foreground == null` 的那个）。默认统一外观每字
-/// 单层即填充层；ASS 尊重路径为 stroke+fill 双层、填充层同样 foreground==null。回退链/
-/// 字体一致性断言只看填充层即可。
-Text _fillTextOf(WidgetTester tester, String ch) {
-  final List<Text> all = tester.widgetList<Text>(find.text(ch)).toList();
-  return all.firstWhere((Text t) => t.style?.foreground == null);
-}
+/// 取某字符**填充层**的有效 [TextStyle]。
+TextStyle _fillStyleOf(WidgetTester tester, String ch) =>
+    shapedGraphemeStyle(tester, ch);
 
-/// 收集当前句每个字符**填充层** [Text] 的有效 [TextStyle]，验证整段字幕的字体回退链一致。
+/// 收集当前句每个字符**填充层**的有效 [TextStyle]，验证整段字幕的字体回退链一致。
 List<TextStyle> _charStyles(WidgetTester tester, String sentence) {
-  final List<TextStyle> styles = <TextStyle>[];
-  for (final String ch in sentence.characters) {
-    final Text txt = _fillTextOf(tester, ch);
-    expect(txt.style, isNotNull, reason: '字符「$ch」的 Text 缺 style');
-    styles.add(txt.style!);
-  }
-  return styles;
+  return <TextStyle>[
+    for (final String ch in sentence.characters) _fillStyleOf(tester, ch),
+  ];
 }
 
 void main() {
@@ -82,8 +76,8 @@ void main() {
       final VideoPlayerController c = _controllerWithCue('の');
       await _pump(tester, VideoSubtitleOverlay(controller: c));
 
-      final Text txt = _fillTextOf(tester, 'の');
-      final List<String> fallback = txt.style!.fontFamilyFallback!;
+      final TextStyle style = _fillStyleOf(tester, 'の');
+      final List<String> fallback = style.fontFamilyFallback!;
       // 至少要含覆盖各平台的若干日文系统字体名（引擎按平台忽略不存在的项）。
       // 不强求精确清单，但必须含 Win 与 Apple 平台的代表字体，否则该平台仍走默认 fallback。
       expect(fallback, contains('Yu Gothic'), reason: 'Windows 缺日文 fallback');
@@ -121,8 +115,8 @@ void main() {
       // fontFamilyFallback 会沿用 base 的——验证 span 覆盖后回退链不丢。
       final VideoPlayerController c = _controllerWithCue('の');
       await _pump(tester, VideoSubtitleOverlay(controller: c));
-      final Text txt = _fillTextOf(tester, 'の');
-      expect(txt.style!.fontFamilyFallback, isNotEmpty);
+      final TextStyle style = _fillStyleOf(tester, 'の');
+      expect(style.fontFamilyFallback, isNotEmpty);
     });
   });
 
@@ -148,7 +142,9 @@ void main() {
       // subtitleFontFamily 为 null → overlay 走平台默认字体 + CJK 回退链。
       final VideoPlayerController c = _controllerWithCue('の');
       await _pump(tester, VideoSubtitleOverlay(controller: c));
-      final Text txt = _fillTextOf(tester, 'の');
+      final Text txt = tester
+          .widgetList<Text>(find.text('の'))
+          .firstWhere((Text t) => t.style?.foreground == null);
       expect(txt.style!.fontFamily, isNull);
       expect(txt.style!.fontFamilyFallback, isNotEmpty);
     });

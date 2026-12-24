@@ -1,10 +1,13 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/subtitle_system_font_fallback.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
 
 /// 拍板台 design-ass-missing-font-fallback（原 BUG-929 守卫）：ASS 点名的字体本机
 /// 没装时，Fushi 自绘字幕的字形、字重、字号换算与行盒必须全部取系统回退面
@@ -59,13 +62,23 @@ class _FakeNative {
   }
 }
 
-Text _fill(WidgetTester tester, String character) => tester
-    .widgetList<Text>(find.text(character))
-    .firstWhere((Text text) => text.style?.foreground == null);
-
-Text _stroke(WidgetTester tester, String character) => tester
-    .widgetList<Text>(find.text(character))
-    .firstWhere((Text text) => text.style?.foreground != null);
+({TextStyle style, StrutStyle? strutStyle}) _glyphPass(
+  WidgetTester tester,
+  String character, {
+  required bool strokePass,
+}) {
+  final Element? el = findShapedRichTextElement(
+    tester,
+    character,
+    strokePass: strokePass,
+  );
+  expect(el, isNotNull, reason: '未找到「$character」(strokePass=$strokePass)');
+  final RenderParagraph rp = el!.renderObject! as RenderParagraph;
+  return (
+    style: shapedGraphemeStyle(tester, character, strokePass: strokePass),
+    strutStyle: rp.strutStyle,
+  );
+}
 
 Future<VideoPlayerController> _pumpReported(WidgetTester tester) async {
   await tester.binding.setSurfaceSize(const Size(1920, 1080));
@@ -137,24 +150,36 @@ void main() {
         await tester.pump();
         expect(native.batches, <List<int>>['きれえA'.runes.toList()]);
 
-        final Text fill = _fill(tester, 'き');
-        final Text stroke = _stroke(tester, 'き');
-        expect(fill.style?.fontFamily, 'Yu Gothic UI');
-        expect(fill.style?.fontWeight, FontWeight.w600);
+        final ({TextStyle style, StrutStyle? strutStyle}) fill = _glyphPass(
+          tester,
+          'き',
+          strokePass: false,
+        );
+        final ({TextStyle style, StrutStyle? strutStyle}) stroke = _glyphPass(
+          tester,
+          'き',
+          strokePass: true,
+        );
+        expect(fill.style.fontFamily, 'Yu Gothic UI');
+        expect(fill.style.fontWeight, FontWeight.w600);
         // 字号只按该面的 cell/em 换算（测试字体 cell/em=1），不乘 1.09。
-        expect(fill.style?.fontSize, closeTo(65, 0.01));
-        expect(fill.style?.letterSpacing, closeTo(2.5, 0.01));
-        expect(fill.style?.color?.toARGB32(), 0xFFFFFFFF);
-        expect(stroke.style?.fontFamily, 'Yu Gothic UI');
-        expect(stroke.style?.foreground?.color.toARGB32(), 0xFFD93F61);
-        expect(stroke.style?.foreground?.strokeWidth, closeTo(6, 0.01));
+        expect(fill.style.fontSize, closeTo(65, 0.01));
+        expect(fill.style.letterSpacing, closeTo(2.5, 0.01));
+        expect(fill.style.color?.toARGB32(), 0xFFFFFFFF);
+        expect(stroke.style.fontFamily, 'Yu Gothic UI');
+        expect(stroke.style.foreground?.color.toARGB32(), 0xFFD93F61);
+        expect(stroke.style.foreground?.strokeWidth, closeTo(6, 0.01));
         expect(fill.strutStyle?.fontFamily, 'Yu Gothic UI');
         expect(stroke.strutStyle, fill.strutStyle);
 
         // 拉丁字母走 libass 基底面 Arial，但与日文共用同一行盒（同一基线）。
-        final Text latin = _fill(tester, 'A');
-        expect(latin.style?.fontFamily, 'Arial');
-        expect(latin.style?.fontWeight, FontWeight.w400);
+        final ({TextStyle style, StrutStyle? strutStyle}) latin = _glyphPass(
+          tester,
+          'A',
+          strokePass: false,
+        );
+        expect(latin.style.fontFamily, 'Arial');
+        expect(latin.style.fontWeight, FontWeight.w400);
         expect(latin.strutStyle, fill.strutStyle);
       },
     );
@@ -166,14 +191,18 @@ void main() {
       // flutter test 宿主没有原生 runner：默认实例不带解析器。
       expect(SubtitleSystemFontFallback.instance.isActive, isFalse);
       await _pumpReported(tester);
-      final Text fill = _fill(tester, 'き');
-      expect(fill.style?.fontFamily, 'A-OTF Shin Maru Go Pr6N DB');
+      final ({TextStyle style, StrutStyle? strutStyle}) fill = _glyphPass(
+        tester,
+        'き',
+        strokePass: false,
+      );
+      expect(fill.style.fontFamily, 'A-OTF Shin Maru Go Pr6N DB');
       expect(
-        fill.style?.fontFamilyFallback,
+        fill.style.fontFamilyFallback,
         isNot(contains('Arial')),
         reason: 'no system answer → no guessed face',
       );
-      expect(fill.style?.fontSize, closeTo(65, 0.01));
+      expect(fill.style.fontSize, closeTo(65, 0.01));
     },
   );
 }

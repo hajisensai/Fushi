@@ -22,6 +22,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 
 class PopupTestAppModel extends AppModel {
   PopupTestAppModel() : super(testPlatformServices()) {
@@ -421,7 +422,13 @@ void main() {
     expect(find.textContaining('Clipboard'), findsNothing);
     expect(find.textContaining('剪贴板'), findsNothing);
 
-    await tester.tap(find.text('う'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        'う',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
     await tester.pump();
 
     // Yomitan 式扫描：点第 3 个字查的是后缀 'うえおか'，但条上的整句与搜索框里的整句都

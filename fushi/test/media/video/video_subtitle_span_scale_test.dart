@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// BUG 守卫：静态 `\fscx`/`\fscy` 是 **span 级**语义（标签处生效到下一次覆盖），
 /// 不得按行级「最后值生效」整行缩放。
 ///
@@ -67,16 +69,11 @@ void main() {
     );
     await tester.pump();
 
-    double textW(String ch) => tester
-        .getRect(
-          find
-              .byWidgetPredicate(
-                (Widget w) =>
-                    w is Text && w.data == ch && w.style?.foreground == null,
-              )
-              .first,
-        )
-        .width;
+    double textW(String ch) => shapedGraphemeRect(
+      tester,
+      ch,
+      within: find.byType(VideoSubtitleOverlay),
+    ).width;
 
     final double normal = textW('ま');
     // span 缩放经 SizedBox 压布局盒：overlay 里只有句号段带有限宽 SizedBox，宽度=正常

@@ -4,6 +4,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 import 'widget_test_helpers.dart';
 
 AudioCue _cue(String t, int s, int e) => AudioCue()
@@ -26,7 +27,11 @@ void main() {
       _cue('אב CD EF', 2000, 3000),
     ]);
     int? tappedIndex;
-    double x(String ch) => tester.getCenter(find.text(ch)).dx;
+    double x(String ch) => shapedGraphemeCenter(
+      tester,
+      ch,
+      within: find.byType(VideoSubtitleOverlay),
+    ).dx;
 
     for (final direction in TextDirection.values) {
       await tester.pumpWidget(
@@ -52,7 +57,13 @@ void main() {
       expect(x('ב'), greaterThan(x('D')));
       expect(x('C'), lessThan(x('D')));
       tappedIndex = null;
-      await tester.tap(find.text('C'));
+      await tester.tapAt(
+        shapedGraphemeCenter(
+          tester,
+          'C',
+          within: find.byType(VideoSubtitleOverlay),
+        ),
+      );
       expect(tappedIndex, 3);
 
       // RTL 行里连着的多个英文词是一个从左往右的整体，不排成「EF CD」。
@@ -64,7 +75,13 @@ void main() {
       expect(x('D'), lessThan(x('E')));
       expect(x('E'), lessThan(x('F')));
       tappedIndex = null;
-      await tester.tap(find.text('E'));
+      await tester.tapAt(
+        shapedGraphemeCenter(
+          tester,
+          'E',
+          within: find.byType(VideoSubtitleOverlay),
+        ),
+      );
       expect(tappedIndex, 6);
     }
   });
@@ -94,13 +111,16 @@ void main() {
 
     c.debugUpdateCueForPosition(500);
     await tester.pump();
-    // 'hello' 拆成逐字符可点；默认统一外观每字渲染成**单层** fill Text（Niratan 软投影，
-    // 非 respectAssStyle 路径），故每个唯一字符出现 1 个 Text，重复字符 'l'（2 次）共 2 个。
-    expect(find.text('h'), findsOneWidget);
-    expect(find.text('e'), findsOneWidget);
-    expect(find.text('l'), findsNWidgets(2));
+    // 整句落在单一塑形段落里（BUG-6391），默认统一外观为单层 fill Text（Niratan 软投影）。
+    expect(find.text('hello'), findsOneWidget);
 
-    await tester.tap(find.text('e'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        'e',
+        within: find.byType(VideoSubtitleOverlay),
+      ),
+    );
     expect(tappedSentence, 'hello');
     expect(tappedIndex, 1); // 'e' 是第 1 个 grapheme
     // 浮层定位用：被点字符报告非零屏幕矩形（弹窗据此定位到字符附近）。
@@ -111,8 +131,8 @@ void main() {
 
     c.debugUpdateCueForPosition(2500);
     await tester.pump();
-    expect(find.text('w'), findsOneWidget);
-    expect(find.text('h'), findsNothing);
+    expect(find.text('world'), findsOneWidget);
+    expect(find.text('hello'), findsNothing);
   });
 
   testWidgets('renders nothing when no current cue', (tester) async {
@@ -121,7 +141,7 @@ void main() {
     c.setCues([_cue('hello', 0, 1000)]);
     await tester.pumpWidget(buildTestApp(VideoSubtitleOverlay(controller: c)));
     await tester.pump();
-    expect(find.text('h'), findsNothing); // 未推进位置，无 current cue
+    expect(find.text('hello'), findsNothing); // 未推进位置，无 current cue
   });
 
   testWidgets(

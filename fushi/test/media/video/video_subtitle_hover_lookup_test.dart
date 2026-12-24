@@ -6,6 +6,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 AudioCue _cue(String text) {
   return AudioCue()
     ..bookKey = 'b'
@@ -54,9 +56,7 @@ void main() {
         ),
       );
 
-      final Offset target = tester.getCenter(
-        find.text('ス').first,
-      ); // grapheme 1
+      final Offset target = shapedGraphemeCenter(tester, 'ス'); // grapheme 1
       final TestGesture gesture = await tester.createGesture(
         kind: PointerDeviceKind.mouse,
       );
@@ -100,7 +100,7 @@ void main() {
       addTearDown(gesture.removePointer);
       await tester.pump();
 
-      await gesture.moveTo(tester.getCenter(find.text('ス').first));
+      await gesture.moveTo(shapedGraphemeCenter(tester, 'ス'));
       await tester.pump();
       expect(
         hovers,
@@ -123,7 +123,7 @@ void main() {
           ),
         );
 
-        final Offset target = tester.getCenter(find.text('ス').first);
+        final Offset target = shapedGraphemeCenter(tester, 'ス');
         final TestGesture gesture = await tester.createGesture(
           kind: PointerDeviceKind.mouse,
         );
@@ -160,8 +160,8 @@ void main() {
         ),
       );
 
-      final Offset c1 = tester.getCenter(find.text('ス').first); // grapheme 1
-      final Offset c2 = tester.getCenter(find.text('ト').first); // grapheme 2
+      final Offset c1 = shapedGraphemeCenter(tester, 'ス'); // grapheme 1
+      final Offset c2 = shapedGraphemeCenter(tester, 'ト'); // grapheme 2
 
       final TestGesture gesture = await tester.createGesture(
         kind: PointerDeviceKind.mouse,

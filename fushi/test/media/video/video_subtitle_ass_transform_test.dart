@@ -126,7 +126,7 @@ void main() {
       // 阈值 0.1 远高于数值噪声）。
       final Iterable<Transform> ancestors = tester.widgetList<Transform>(
         find.ancestor(
-          of: find.text('看').first,
+          of: find.text('看板').first,
           matching: find.byType(Transform),
         ),
       );
@@ -143,7 +143,7 @@ void main() {
       WidgetTester tester,
     ) async {
       await pump(tester, respect: true);
-      expect(find.text('看'), findsNWidgets(2)); // stroke+fill
+      expect(find.text('看板'), findsNWidgets(2)); // stroke+fill
       expect(hasRotation(tester), isTrue, reason: '\\frz30 应产出旋转 Transform');
     });
 
@@ -152,7 +152,7 @@ void main() {
     ) async {
       await pump(tester, respect: false);
       // 默认外观(OFF)=单层 fill+柔和阴影(PR#23/BUG-323)，无 stroke 层，故 1 个候选
-      expect(find.text('看'), findsNWidgets(1));
+      expect(find.text('看板'), findsNWidgets(1));
       expect(hasRotation(tester), isFalse, reason: '关开关时忽略 \\frz，不旋转');
     });
   });

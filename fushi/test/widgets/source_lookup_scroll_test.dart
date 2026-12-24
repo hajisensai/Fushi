@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 
+import '../helpers/shaped_lookup_text_test_helpers.dart';
+
 void main() {
   final String text = List<String>.generate(
     400,
@@ -107,7 +109,11 @@ void main() {
     final Rect viewport = tester.getRect(
       find.byKey(const ValueKey<String>('viewport')),
     );
-    final Rect selected = tester.getRect(find.text(text[360]));
+    final Rect selected = shapedGraphemeRect(
+      tester,
+      text[360],
+      within: find.byType(SourceLookupTextPanel),
+    );
     expect(controller.offset, greaterThan(0));
     expect(viewport.contains(selected.topLeft), isTrue);
     expect(
@@ -136,10 +142,14 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text(text[360]));
+    final Rect visible = shapedGraphemeRect(
+      tester,
+      text[360],
+      within: find.byType(SourceLookupTextPanel),
+    );
+    await tester.tapAt(visible.center);
     expect(index, 360);
     expect(query, text.substring(360));
-    final Rect visible = tester.getRect(find.text(text[360]));
     expect(anchor!.topLeft, visible.topLeft);
   });
 
@@ -170,7 +180,16 @@ void main() {
       final Rect viewport = tester.getRect(
         find.byKey(const ValueKey<String>('viewport')),
       );
-      expect(viewport.contains(tester.getCenter(find.text(text[390]))), isTrue);
+      expect(
+        viewport.contains(
+          shapedGraphemeCenter(
+            tester,
+            text[390],
+            within: find.byType(SourceLookupTextPanel),
+          ),
+        ),
+        isTrue,
+      );
       expect(outer.offset, 100);
     },
   );

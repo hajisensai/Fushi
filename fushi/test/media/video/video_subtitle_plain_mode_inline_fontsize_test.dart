@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// BUG-2157 守卫：纯字幕模式（`respectAssStyle` 关）下**行内 `\fs` 不得覆盖用户字号**。
 ///
 /// 开关文案明示「关闭则一律使用你的外观设置」，且兄弟属性（`\c`/`\1c` 主色 BUG-1285、
@@ -57,10 +59,9 @@ Future<void> _pump(
   await tester.pump();
 }
 
-/// 取填充层（非描边层）的 [Text]：描边层带 `foreground` paint。
-Text _fill(WidgetTester tester, String ch) => tester
-    .widgetList<Text>(find.text(ch))
-    .firstWhere((Text t) => t.style?.foreground == null);
+/// 取填充层（非描边层）的有效 [TextStyle]。
+TextStyle _fillStyle(WidgetTester tester, String ch) =>
+    shapedGraphemeStyle(tester, ch);
 
 void main() {
   group('纯字幕模式：行内 \\fs 不得覆盖用户字号', () {
@@ -72,7 +73,7 @@ void main() {
         fontSize: 36,
       );
       expect(
-        _fill(tester, 'あ').style?.fontSize,
+        _fillStyle(tester, 'あ').fontSize,
         36,
         reason: r'关闭「尊重字幕自带样式」后行内 \fs90 必须失效，用用户字号 36',
       );
@@ -86,7 +87,7 @@ void main() {
         fontSize: 60,
       );
       expect(
-        _fill(tester, 'あ').style?.fontSize,
+        _fillStyle(tester, 'あ').fontSize,
         60,
         reason: '同一条带 \\fs 的字幕，滑块调到 60 就必须渲染 60',
       );
@@ -102,9 +103,9 @@ void main() {
         respect: false,
         fontSize: 36,
       );
-      expect(_fill(tester, '大').style?.fontSize, 36);
+      expect(_fillStyle(tester, '大').fontSize, 36);
       expect(
-        _fill(tester, '小').style?.fontSize,
+        _fillStyle(tester, '小').fontSize,
         36,
         reason: '纯字幕模式外观统一：同一行不得因作者 \\fs 出现大小混排',
       );
@@ -122,7 +123,7 @@ void main() {
       // 显示区高 = 800×(720/1280) = 450 → 90×450/720 = 56.25（测试环境无真字体表，
       // cell 系数 1.0）。用户字号 36 不参与。
       expect(
-        _fill(tester, 'あ').style?.fontSize,
+        _fillStyle(tester, 'あ').fontSize,
         closeTo(56.25, 0.01),
         reason: r'尊重模式下 \fs90 仍按 PlayRes 缩放到 56.25',
       );

@@ -4,6 +4,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 import 'widget_test_helpers.dart';
 
 AudioCue _cue(String t, int s, int e) => AudioCue()
@@ -50,7 +51,7 @@ void main() {
     await tester.pump();
 
     // 在 'e'（第 1 个 grapheme）上按下。
-    final Offset eCenter = tester.getCenter(find.text('e').first);
+    final Offset eCenter = shapedGraphemeCenter(tester, 'e');
     final TestGesture gesture = await tester.startGesture(eCenter);
     await tester.pump();
 

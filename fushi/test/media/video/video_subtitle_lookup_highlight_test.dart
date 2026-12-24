@@ -1,12 +1,16 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:material_ui/material_ui.dart';
 
-/// BUG-2091：视频字幕查词后，被查词在字幕上垫底色高亮（与阅读器正文查词高亮同语义）。
-/// 高亮按 cue 身份（句文本 + 起点毫秒）+ grapheme 区间匹配；区间外 / 别的 cue /
-/// 传 null 一律不画；首尾字位各自收圆角、中间方角。
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
+/// BUG-2091 / BUG-3287 / BUG-3691 / BUG-6191 / BUG-6391：视频字幕查词后，被查词在
+/// 整段塑形字幕上由 [ShapedParagraphDecoration] 在字形之下垫底色高亮；区间外 /
+/// 别的 cue / 传 null 一律不画；单行四角收圆角、多行首尾按内容方向落边并外扩盖住描边。
 const String _kAss = r'''
 [Script Info]
 ScriptType: v4.00+
@@ -54,6 +58,22 @@ Format: Layer, Start, End, Style, Actor, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:02:23.10,0:02:24.47,Default,,0,0,0,,שלום עולם
 ''';
 
+/// 同一带描边样式的波斯文 cue（反馈 m7ADreEfaA）。
+const String _kAssPersian = r'''
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Trebuchet MS,45,&H00FFFFFF,&H000000FF,&H00020713,&H00000000,-1,0,0,0,100,100,0,0,1,1.7,0,2,10,10,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Actor, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:02:23.10,0:02:24.47,Default,,0,0,0,,و تو رو مسئول همه کارا قرار داد
+''';
+
 const int _kPosMs = 143500;
 
 /// BUG-3691：特效字幕把同一句拆成两层同文本、同起点的事件同位叠画（Layer 0 金色底、
@@ -97,6 +117,7 @@ Future<List<AudioCue>> _pumpAss(
   String ass, {
   required SubtitleLookupHighlight? Function(List<AudioCue> cues) highlight,
   TextDirection ui = TextDirection.ltr,
+  double? width,
 }) async {
   final List<AudioCue> cues = AssParser.parseString(
     content: ass,
@@ -107,17 +128,21 @@ Future<List<AudioCue>> _pumpAss(
   c.setCues(cues);
   c.debugSetPositionForTesting(_kPosMs);
   c.debugUpdateCueForPosition(_kPosMs);
+  Widget overlay = VideoSubtitleOverlay(
+    controller: c,
+    respectAssStyle: true,
+    lookupHighlight: highlight(cues),
+  );
+  if (width != null) {
+    overlay = Center(
+      child: SizedBox(width: width, height: 600, child: overlay),
+    );
+  }
   await tester.pumpWidget(
     MaterialApp(
       home: Directionality(
         textDirection: ui,
-        child: Scaffold(
-          body: VideoSubtitleOverlay(
-            controller: c,
-            respectAssStyle: true,
-            lookupHighlight: highlight(cues),
-          ),
-        ),
+        child: Scaffold(body: overlay),
       ),
     ),
   );
@@ -153,48 +178,47 @@ Future<VideoPlayerController> _pump(
   return c;
 }
 
-/// 高亮盒里包着的 Text（BUG-3287 起带描边的 cue 里是描边遍那份）。
-List<Text> _highlightedTexts(WidgetTester tester) {
-  return tester
-      .widgetList<SubtitleLookupHighlightBox>(
-        find.byType(SubtitleLookupHighlightBox),
-      )
-      .map(
-        (SubtitleLookupHighlightBox box) => tester.widget<Text>(
-          find
-              .descendant(of: find.byWidget(box), matching: find.byType(Text))
-              .first,
-        ),
-      )
-      .toList();
+/// 取出全部挂着查词高亮的 [RenderShapedParagraphDecoration]。
+List<RenderShapedParagraphDecoration> _highlightDecorations(
+  WidgetTester tester,
+) {
+  final List<RenderShapedParagraphDecoration> out =
+      <RenderShapedParagraphDecoration>[];
+  for (final Element e in find.byType(ShapedParagraphDecoration).evaluate()) {
+    final RenderObject? ro = e.renderObject;
+    if (ro is RenderShapedParagraphDecoration && ro.highlight != null) {
+      out.add(ro);
+    }
+  }
+  return out;
 }
 
-/// 高亮盒**实际交给画笔**的外扩与圆角（已按所在行方向解析成物理边）。painter 是
-/// 私有类型，经 dynamic 读它的两个字段：这里要钉的正是 build 里那一步解析。
-({EdgeInsets outsets, BorderRadius radius}) _paintedOf(
-  WidgetTester tester,
-  SubtitleLookupHighlightBox box,
-) {
-  final CustomPaint paint = tester.widget<CustomPaint>(
+/// 装饰层下高亮覆盖的那段文本。
+String _highlightedSlice(RenderShapedParagraphDecoration deco) {
+  final RenderParagraph rp = findDescendantRenderParagraph(deco.child)!;
+  final ShapedParagraphHighlightSpec spec = deco.highlight!;
+  final String plain = rp.text.toPlainText(includeSemanticsLabels: false);
+  return plain.substring(spec.utf16Start, spec.utf16End);
+}
+
+/// 装饰层直接包裹的段落 Text。
+Text _decoratedText(WidgetTester tester, RenderShapedParagraphDecoration deco) {
+  final Element element = find
+      .byType(ShapedParagraphDecoration)
+      .evaluate()
+      .firstWhere((Element e) => identical(e.renderObject, deco));
+  return tester.widget<Text>(
     find
-        .descendant(of: find.byWidget(box), matching: find.byType(CustomPaint))
+        .descendant(
+          of: find.byWidget(element.widget),
+          matching: find.byType(Text),
+        )
         .first,
   );
-  final dynamic painter = paint.painter;
-  return (
-    // ignore: avoid_dynamic_calls
-    outsets: painter.outsets as EdgeInsets,
-    // ignore: avoid_dynamic_calls
-    radius: painter.radius as BorderRadius,
-  );
 }
 
-/// 高亮盒里包着的字符。
-List<String> _highlightedChars(WidgetTester tester) =>
-    _highlightedTexts(tester).map((Text t) => t.data!).toList();
-
 void main() {
-  testWidgets('区间内的字位垫底色，首尾收圆角、中间方角', (WidgetTester tester) async {
+  testWidgets('区间内的字位垫底色，单行两端收圆角', (WidgetTester tester) async {
     final VideoPlayerController c = await _pump(
       tester,
       highlight: SubtitleLookupHighlight(
@@ -205,28 +229,24 @@ void main() {
       ),
     );
     expect(c.currentCue?.text, "She's not going for it…");
-    expect(_highlightedChars(tester), <String>['S', 'h', 'e', "'", 's']);
-    final List<SubtitleLookupHighlightBox> boxes = tester
-        .widgetList<SubtitleLookupHighlightBox>(
-          find.byType(SubtitleLookupHighlightBox),
-        )
-        .toList();
-    expect(
-      boxes.map((SubtitleLookupHighlightBox b) => b.first).toList(),
-      <bool>[true, false, false, false, false],
+    final List<RenderShapedParagraphDecoration> decos = _highlightDecorations(
+      tester,
     );
-    expect(boxes.map((SubtitleLookupHighlightBox b) => b.last).toList(), <bool>[
-      false,
-      false,
-      false,
-      false,
-      true,
-    ]);
+    expect(decos, hasLength(1));
+    expect(_highlightedSlice(decos.single), "She's");
+    final List<ParagraphHighlightShape> shapes = decos.single
+        .resolveHighlightShapes(decos.single.highlight);
+    expect(shapes, hasLength(1));
+    expect(shapes.single.radius, BorderRadius.circular(4));
   });
 
   testWidgets('高亮不改字符布局几何（逐字命中矩形零位移）', (WidgetTester tester) async {
     await _pump(tester, highlight: null);
-    final Rect plain = tester.getRect(find.text('S').first);
+    final Rect plain = shapedGraphemeRect(
+      tester,
+      'S',
+      within: find.byType(VideoSubtitleOverlay),
+    );
     await _pump(
       tester,
       highlight: SubtitleLookupHighlight(
@@ -236,12 +256,19 @@ void main() {
         graphemeCount: 5,
       ),
     );
-    expect(tester.getRect(find.text('S').first), plain);
+    expect(
+      shapedGraphemeRect(
+        tester,
+        'S',
+        within: find.byType(VideoSubtitleOverlay),
+      ),
+      plain,
+    );
   });
 
   testWidgets('cue 身份不匹配（别的句 / 别的起点）或 null 一律不画', (WidgetTester tester) async {
     await _pump(tester, highlight: null);
-    expect(find.byType(SubtitleLookupHighlightBox), findsNothing);
+    expect(_highlightDecorations(tester), isEmpty);
 
     await _pump(
       tester,
@@ -252,7 +279,7 @@ void main() {
         graphemeCount: 5,
       ),
     );
-    expect(find.byType(SubtitleLookupHighlightBox), findsNothing);
+    expect(_highlightDecorations(tester), isEmpty);
 
     await _pump(
       tester,
@@ -263,7 +290,7 @@ void main() {
         graphemeCount: 5,
       ),
     );
-    expect(find.byType(SubtitleLookupHighlightBox), findsNothing);
+    expect(_highlightDecorations(tester), isEmpty);
   });
 
   testWidgets('词中间的区间只亮那一段', (WidgetTester tester) async {
@@ -276,7 +303,11 @@ void main() {
         graphemeCount: 5,
       ),
     );
-    expect(_highlightedChars(tester), <String>['g', 'o', 'i', 'n', 'g']);
+    final List<RenderShapedParagraphDecoration> decos = _highlightDecorations(
+      tester,
+    );
+    expect(decos, hasLength(1));
+    expect(_highlightedSlice(decos.single), 'going');
   });
 
   // BUG-3287：带 .ass 描边的字幕，高亮底色必须画在描边遍（最底层）并按描边可见宽
@@ -291,46 +322,30 @@ void main() {
         graphemeCount: 5,
       ),
     );
-    // 每个高亮盒只包描边遍的字（foreground 是描边画笔），不再包填充遍的字。
-    final List<Text> texts = _highlightedTexts(tester);
-    expect(texts, hasLength(5));
-    for (final Text t in texts) {
-      expect(t.style?.foreground?.style, PaintingStyle.stroke);
-    }
-    final List<SubtitleLookupHighlightBox> boxes = tester
-        .widgetList<SubtitleLookupHighlightBox>(
-          find.byType(SubtitleLookupHighlightBox),
-        )
-        .toList();
-    final double strokeWidth = texts.first.style!.foreground!.strokeWidth;
-    expect(strokeWidth, greaterThan(0));
-    // 外扩 = 可见描边宽（居中 stroke 的外半边）；Paint.strokeWidth 以 float32 存。
-    expect(boxes.first.bleedX, closeTo(strokeWidth / 2, 1e-4));
-    expect(boxes.first.bleedY, closeTo(strokeWidth / 2, 1e-4));
-    // 上下每个字都外扩；左右只在首 / 尾外扩（中间相接不叠色）。
-    expect(boxes.first.paintOutsets.start, boxes.first.bleedX);
-    expect(boxes.first.paintOutsets.end, 0);
-    expect(
-      boxes[2].paintOutsets,
-      EdgeInsetsDirectional.fromSTEB(0, boxes[2].bleedY, 0, boxes[2].bleedY),
-    );
-    expect(boxes.last.paintOutsets.end, boxes.last.bleedX);
-    // LTR 行：首字在最左，外扩与圆角落在物理左边。
-    final ({EdgeInsets outsets, BorderRadius radius}) firstPaint = _paintedOf(
+    final RenderShapedParagraphDecoration deco = _highlightDecorations(
       tester,
-      boxes.first,
-    );
-    expect(firstPaint.outsets.left, boxes.first.bleedX);
-    expect(firstPaint.outsets.right, 0);
-    expect(firstPaint.radius.topLeft, isNot(Radius.zero));
-    expect(firstPaint.radius.topRight, Radius.zero);
+    ).single;
+    final Text strokeText = _decoratedText(tester, deco);
+    expect(strokeText.style?.foreground?.style, PaintingStyle.stroke);
+    final double strokeWidth = strokeText.style!.foreground!.strokeWidth;
+    expect(strokeWidth, greaterThan(0));
+    final ShapedParagraphHighlightSpec spec = deco.highlight!;
+    expect(spec.bleedX, closeTo(strokeWidth / 2, 1e-4));
+    expect(spec.bleedY, closeTo(strokeWidth / 2, 1e-4));
+    final ParagraphHighlightShape shape = deco
+        .resolveHighlightShapes(spec)
+        .single;
+    expect(shape.outsets.left, spec.bleedX);
+    expect(shape.outsets.right, spec.bleedX);
+    expect(shape.outsets.top, spec.bleedY);
+    expect(shape.outsets.bottom, spec.bleedY);
+    expect(shape.radius, BorderRadius.circular(4));
   });
 
-  // BUG-6191：字幕行按内容方向排布后，希伯来 / 阿拉伯行的首字在最右。高亮盒的
-  // 首 / 尾是逻辑位置，圆角与外扩必须跟着行方向落到物理右 / 左边，否则胶囊两端
-  // 形状反了、相邻字之间露缝。两种界面方向下都一样（方向取自内容）。
+  // BUG-6191 / BUG-6391：RTL 行（希伯来 / 波斯）按内容方向从右往左排，单行与跨行高亮
+  // 方向感知解析物理边，不受界面方向影响。
   for (final TextDirection ui in TextDirection.values) {
-    testWidgets('RTL 行（界面 ${ui.name}）：首字的外扩与圆角在右、尾字在左', (
+    testWidgets('RTL 行（界面 ${ui.name}）：段落方向为 RTL，跨行高亮首行圆角与外扩在右、末行在左', (
       WidgetTester tester,
     ) async {
       await _pumpAss(
@@ -344,48 +359,60 @@ void main() {
           graphemeCount: 4,
         ),
       );
-      expect(_highlightedChars(tester), <String>['ש', 'ל', 'ו', 'ם']);
-      final List<SubtitleLookupHighlightBox> boxes = tester
-          .widgetList<SubtitleLookupHighlightBox>(
-            find.byType(SubtitleLookupHighlightBox),
-          )
-          .toList();
-      expect(boxes.first.bleedX, greaterThan(0));
+      final RenderShapedParagraphDecoration deco = _highlightDecorations(
+        tester,
+      ).single;
+      expect(_highlightedSlice(deco), 'שלום');
+      expect(deco.highlight!.textDirection, TextDirection.rtl);
+      expect(deco.highlight!.bleedX, greaterThan(0));
       // 首字确实排在尾字右边。
       expect(
-        tester.getCenter(find.byWidget(boxes.first)).dx,
-        greaterThan(tester.getCenter(find.byWidget(boxes.last)).dx),
+        shapedGraphemeCenter(
+          tester,
+          'ש',
+          within: find.byType(VideoSubtitleOverlay),
+        ).dx,
+        greaterThan(
+          shapedGraphemeCenter(
+            tester,
+            'ם',
+            within: find.byType(VideoSubtitleOverlay),
+          ).dx,
+        ),
       );
-      final ({EdgeInsets outsets, BorderRadius radius}) first = _paintedOf(
+
+      // 窄容器使波斯语句跨多行高亮：首行逻辑起点在右（右缘外扩+收圆角），末行在左。
+      await _pumpAss(
         tester,
-        boxes.first,
+        _kAssPersian,
+        ui: ui,
+        width: 240,
+        highlight: (List<AudioCue> cues) => SubtitleLookupHighlight(
+          sentence: cues.single.text,
+          cueStartMs: cues.single.startMs,
+          graphemeStart: 0,
+          graphemeCount: cues.single.text.characters.length,
+        ),
       );
-      expect(first.outsets.right, boxes.first.bleedX);
-      expect(first.outsets.left, 0);
-      expect(first.radius.topRight, isNot(Radius.zero));
-      expect(first.radius.bottomRight, isNot(Radius.zero));
-      expect(first.radius.topLeft, Radius.zero);
-      final ({EdgeInsets outsets, BorderRadius radius}) last = _paintedOf(
+      final RenderShapedParagraphDecoration multiDeco = _highlightDecorations(
         tester,
-        boxes.last,
-      );
-      expect(last.outsets.left, boxes.last.bleedX);
-      expect(last.outsets.right, 0);
-      expect(last.radius.topLeft, isNot(Radius.zero));
-      expect(last.radius.topRight, Radius.zero);
-      // 中间字位两侧都不外扩、不收圆角。
-      final ({EdgeInsets outsets, BorderRadius radius}) mid = _paintedOf(
-        tester,
-        boxes[1],
-      );
-      expect(mid.outsets.left, 0);
-      expect(mid.outsets.right, 0);
-      expect(mid.radius, BorderRadius.zero);
+      ).single;
+      final List<ParagraphHighlightShape> shapes = multiDeco
+          .resolveHighlightShapes(multiDeco.highlight);
+      expect(shapes.length, greaterThan(1));
+      expect(shapes.first.outsets.right, multiDeco.highlight!.bleedX);
+      expect(shapes.first.outsets.left, 0);
+      expect(shapes.first.radius.topRight, isNot(Radius.zero));
+      expect(shapes.first.radius.topLeft, Radius.zero);
+      expect(shapes.last.outsets.left, multiDeco.highlight!.bleedX);
+      expect(shapes.last.outsets.right, 0);
+      expect(shapes.last.radius.topLeft, isNot(Radius.zero));
+      expect(shapes.last.radius.topRight, Radius.zero);
     });
   }
 
-  // 审查 PR #2083：`\fscx` / `\fscy` 把字形连同描边一起缩放（_applySpanScale），
-  // 高亮外扩必须按同一缩放分轴：左右 × sx、上下 × sy。
+  // 审查 PR #2083：`\fscx` / `\fscy` 把字形连同描边一起缩放，高亮外扩必须按同一缩放分轴：
+  // 左右 × sx、上下 × sy。
   testWidgets('带 span 缩放的 cue：外扩随缩放分轴', (WidgetTester tester) async {
     final List<AudioCue> cues = AssParser.parseString(
       content: _kAssScaled,
@@ -414,21 +441,15 @@ void main() {
     );
     await tester.pump();
     expect(c.currentCue?.text, 'Scaled');
-    final List<Text> texts = _highlightedTexts(tester);
-    expect(texts, hasLength(3));
-    final double strokeWidth = texts.first.style!.foreground!.strokeWidth;
+    final RenderShapedParagraphDecoration deco = _highlightDecorations(
+      tester,
+    ).single;
+    expect(_highlightedSlice(deco), 'Sca');
+    final Text strokeText = _decoratedText(tester, deco);
+    final double strokeWidth = strokeText.style!.foreground!.strokeWidth;
     expect(strokeWidth, greaterThan(0));
-    final List<SubtitleLookupHighlightBox> boxes = tester
-        .widgetList<SubtitleLookupHighlightBox>(
-          find.byType(SubtitleLookupHighlightBox),
-        )
-        .toList();
-    for (final SubtitleLookupHighlightBox b in boxes) {
-      expect(b.bleedX, closeTo(strokeWidth / 2 * 0.5, 1e-4));
-      expect(b.bleedY, closeTo(strokeWidth / 2 * 2.0, 1e-4));
-    }
-    expect(boxes.first.paintOutsets.start, boxes.first.bleedX);
-    expect(boxes.first.paintOutsets.top, boxes.first.bleedY);
+    expect(deco.highlight!.bleedX, closeTo(strokeWidth / 2 * 0.5, 1e-4));
+    expect(deco.highlight!.bleedY, closeTo(strokeWidth / 2 * 2.0, 1e-4));
   });
 
   testWidgets('不尊重 .ass（软投影外观）不外扩', (WidgetTester tester) async {
@@ -457,19 +478,13 @@ void main() {
       ),
     );
     await tester.pump();
-    final List<SubtitleLookupHighlightBox> boxes = tester
-        .widgetList<SubtitleLookupHighlightBox>(
-          find.byType(SubtitleLookupHighlightBox),
-        )
-        .toList();
-    expect(boxes, hasLength(5));
-    expect(
-      boxes.every(
-        (SubtitleLookupHighlightBox b) => b.bleedX == 0 && b.bleedY == 0,
-      ),
-      isTrue,
-    );
+    final RenderShapedParagraphDecoration deco = _highlightDecorations(
+      tester,
+    ).single;
+    expect(deco.highlight!.bleedX, 0);
+    expect(deco.highlight!.bleedY, 0);
   });
+
   // BUG-3691：两层同文本事件各自认领高亮时，底色在每层描边遍各画一次——半透明叠成
   // 近乎不透明，且上层那份画在下层填充遍之上，把下层字形整块盖住（用户截图）。
   testWidgets('多层同文本事件：高亮只画一份，且归最底层', (WidgetTester tester) async {
@@ -484,12 +499,18 @@ void main() {
       ),
     );
     expect(cues, hasLength(2));
-    // 两层都在屏上（各 8 个字形的填充遍 'o'）。
-    expect(find.text('o'), findsNWidgets(4));
-    final List<Text> texts = _highlightedTexts(tester);
-    expect(texts.map((Text t) => t.data).toList(), <String>['o']);
+    // 两层都在屏上（各描边 + 填充共 4 个 Knocking Text）。
+    expect(find.text('Knocking'), findsNWidgets(4));
+    final List<RenderShapedParagraphDecoration> decos = _highlightDecorations(
+      tester,
+    );
+    expect(decos, hasLength(1));
+    expect(_highlightedSlice(decos.single), 'o');
     // 认领的是 Layer 0（金色样式：描边色 &H00104060）——它的描边遍在整组最底。
-    expect(texts.single.style?.foreground?.color.toARGB32(), 0xFF604010);
+    expect(
+      _decoratedText(tester, decos.single).style?.foreground?.color.toARGB32(),
+      0xFF604010,
+    );
   });
 
   testWidgets('左右分屏 clip：每个裁剪窗各画自己那半，拼成整段', (WidgetTester tester) async {
@@ -504,7 +525,7 @@ void main() {
       ),
     );
     // 两个互不重叠的裁剪窗各认领一次（只认一条会只剩半边高亮）。
-    expect(find.byType(SubtitleLookupHighlightBox), findsNWidgets(16));
+    expect(_highlightDecorations(tester), hasLength(2));
   });
 
   group('resolveLookupHighlightOwners', () {
