@@ -130,6 +130,15 @@ void main() {
       expect(isSuspectMangaOcrText('Hello あ', language: 'en'), isTrue);
       expect(isSuspectMangaOcrText("I can't do it", language: 'en'), isFalse);
     });
+
+    test('天城文（印地语等）：纯拉丁乱码或混进中日韩文字判可疑，正常天城文与短大写缩写不判', () {
+      expect(isSuspectMangaOcrText('Il0', language: 'hi'), isTrue);
+      expect(isSuspectMangaOcrText('hello', language: 'hi-IN'), isTrue);
+      expect(isSuspectMangaOcrText('नमस्ते あ', language: 'hi'), isTrue);
+      expect(isSuspectMangaOcrText('नमस्ते दुनिया', language: 'hi'), isFalse);
+      expect(isSuspectMangaOcrText('नमस्कार', language: 'mr'), isFalse);
+      expect(isSuspectMangaOcrText('OK', language: 'hi'), isFalse);
+    });
   });
 
   test('低置信度档：没分数的块按可疑度送，有分数的仍按门槛', () async {

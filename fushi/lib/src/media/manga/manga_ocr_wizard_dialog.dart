@@ -32,7 +32,11 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_local_model_labels.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
+import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart'
+    show isSystemOcrModelUnavailableFailure;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
+    show showSystemOcrSetupDialog;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart'
@@ -146,7 +150,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
   /// [MangaOcrWizardDialog.resolveEngines] 换成新装配。
   late MangaOcrWizardEngines _engines = widget.engines;
 
-  /// Lens 识别语言（主子标签）。初值来自偏好；仅 Lens 引擎显示选择器。
+  /// 识别语言（主子标签，Google Lens 与系统 OCR 共用）。初值来自偏好。
   late String _lensLanguage = normalizeLensLanguage(
     _engines.initialLensLanguage,
   );
@@ -425,21 +429,27 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     });
     // 前台跑与后台任务是同一条事件流（[mangaOcrBackgroundEvents]）：重新识别清缓存、
     // 整卷命中回放、取消语义都与后台一致，对话框只负责显示进度与落库。
-    _runSub = mangaOcrBackgroundEvents(_jobSpec(dir)).listen((
-      MangaOcrBackgroundEvent event,
-    ) {
-      if (!mounted) return;
-      if (event.finished) {
-        unawaited(_onOcrFinished(event));
-      } else {
-        setState(() {
-          _remoteUploading = event.uploading;
-          _indeterminate = event.pagesTotal <= 0;
-          _pagesDone = event.pagesDone;
-          _pagesTotal = event.pagesTotal;
-        });
-      }
-    }, onError: (Object error) => _onOcrError(_runErrorMessage(error)));
+    _runSub = mangaOcrBackgroundEvents(_jobSpec(dir)).listen(
+      (MangaOcrBackgroundEvent event) {
+        if (!mounted) return;
+        if (event.finished) {
+          unawaited(_onOcrFinished(event));
+        } else {
+          setState(() {
+            _remoteUploading = event.uploading;
+            _indeterminate = event.pagesTotal <= 0;
+            _pagesDone = event.pagesDone;
+            _pagesTotal = event.pagesTotal;
+          });
+        }
+      },
+      onError: (Object error) {
+        _onOcrError(_runErrorMessage(error));
+        if (mounted && isSystemOcrModelUnavailableFailure(_engine, error)) {
+          unawaited(showSystemOcrSetupDialog(context, language: _lensLanguage));
+        }
+      },
+    );
   }
 
   Future<String> _ensureReadableImport() async {
@@ -489,7 +499,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     if (error is MokuroRunnerException) {
       ErrorLogService.instance.log('MangaOcrWizard.externalMokuro', error);
     }
-    return mangaOcrRunErrorMessage(error);
+    return mangaOcrRunErrorMessage(error, language: _lensLanguage);
   }
 
   Future<void> _onOcrFinished(MangaOcrBackgroundEvent event) async {
@@ -681,8 +691,11 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
                       _builtinSupported &&
                       !_checkingEngines)
                     ..._localModelFields(theme, busy),
-                  if (_engine == MangaOcrEngineId.googleLens && _lensAvailable)
-                    _lensLanguageSelector(busy),
+                  if ((_engine == MangaOcrEngineId.googleLens &&
+                          _lensAvailable) ||
+                      (_engine == MangaOcrEngineId.systemOcr &&
+                          _systemAvailable))
+                    _ocrLanguageSelector(busy),
                   FushiTextField(
                     controller: _titleCtrl,
                     enabled: !busy && widget.existingBook == null,
@@ -914,8 +927,8 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     ];
   }
 
-  /// Lens 识别语言下拉。选项存主子标签，显示语言自称名（无需翻译）。
-  Widget _lensLanguageSelector(bool busy) {
+  /// 识别语言下拉（Google Lens 与系统 OCR 共用）。选项存主子标签，显示语言自称名（无需翻译）。
+  Widget _ocrLanguageSelector(bool busy) {
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[
       for (final (String tag, String label) in kGoogleLensLanguageOptions)
         DropdownMenuItem<String>(value: tag, child: Text(label)),

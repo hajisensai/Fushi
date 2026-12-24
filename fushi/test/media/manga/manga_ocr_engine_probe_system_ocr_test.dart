@@ -12,12 +12,15 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
+import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
+import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 
@@ -331,5 +334,56 @@ void main() {
 
     expect(availability.systemOcrOffered, isFalse);
     expect(availability.isUsable(MangaOcrEngineId.systemOcr), isFalse);
+  });
+
+  test('系统 OCR 的直读与整卷跟随步骤都把识别语言（hi）透传给 AI 重读上下文', () async {
+    final AiProviderConfig provider = AiProviderConfig(
+      id: 'p',
+      presetId: kAiCustomPresetId,
+      name: 'p',
+      baseUrl: Uri.parse('https://example.com/v1'),
+      apiKey: 'k',
+      model: 'vision',
+    );
+    final MangaAiOcrRefiner streamRefiner = MangaAiOcrRefiner(
+      provider: provider,
+      mode: MangaAiOcrMode.lowConfidence,
+    );
+    final MangaStreamOcrSetup setup = await prepareMangaStreamOcr(
+      imageDirPath: '.',
+      engines: MangaOcrWizardEngines(
+        service: _FakeOcrService(modelsReady: false),
+        systemOcrRunner: _FakeSystemOcr(),
+        aiRefinerFactory: () => streamRefiner,
+      ),
+      preference: MangaOcrEnginePreference.systemOcr,
+      lensLanguage: 'hi',
+      confirmLensUpload: () async => false,
+    );
+    expect(setup, isA<MangaStreamOcrReady>());
+    final MangaStreamOcrReady ready = setup as MangaStreamOcrReady;
+    addTearDown(ready.recognizer.close);
+    expect(streamRefiner.context?.language, 'hi');
+
+    final MangaAiOcrRefiner volumeRefiner = MangaAiOcrRefiner(
+      provider: provider,
+      mode: MangaAiOcrMode.lowConfidence,
+    );
+    final follower = mangaOcrJobFollower(
+      MangaOcrJobSpec(
+        engine: MangaOcrEngineId.systemOcr,
+        engines: MangaOcrWizardEngines(
+          service: _FakeOcrService(modelsReady: false),
+          systemOcrRunner: _FakeSystemOcr(),
+          aiRefinerFactory: () => volumeRefiner,
+        ),
+        imageDirPath: '.',
+        lensLanguage: 'hi',
+        volumeTitle: 'Hindi Vol 1',
+      ),
+    );
+    expect(follower, isNotNull);
+    expect(volumeRefiner.context?.language, 'hi');
+    expect(volumeRefiner.context?.title, 'Hindi Vol 1');
   });
 }

@@ -9,12 +9,17 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_dialog.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
+import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
+import 'package:fushi/src/ocr/system_ocr_channel.dart'
+    show SystemOcrModelStatus;
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/pump_real_until.dart';
 
 class _UnavailableLocalService implements MangaOcrService {
   @override
@@ -68,6 +73,40 @@ class _FakeLensRunner implements GoogleLensMangaOcrRunner {
       blocks: const <MokuroBlock>[],
     );
   }
+}
+
+class _FakeSystemOcrRunner implements SystemOcrMangaRunner {
+  int requests = 0;
+  String? lastLanguage;
+
+  @override
+  Future<bool> isAvailable() async => true;
+
+  @override
+  Future<SystemOcrModelStatus> modelStatus({required String language}) async =>
+      SystemOcrModelStatus.ready;
+
+  @override
+  Future<MokuroImage> recognizePageBytes(
+    Uint8List bytes, {
+    required String relativeUrl,
+    required String language,
+  }) async {
+    requests += 1;
+    lastLanguage = language;
+    return MokuroImage(
+      url: relativeUrl,
+      size: const MokuroSize(10, 10),
+      blocks: const <MokuroBlock>[],
+    );
+  }
+
+  @override
+  Future<MokuroImage> recognizePagePixels(
+    OcrRgbaImage image, {
+    required String relativeUrl,
+    required String language,
+  }) => throw UnimplementedError();
 }
 
 void main() {
@@ -142,6 +181,93 @@ void main() {
             .onPressed,
         isNotNull,
       );
+    },
+  );
+
+  testWidgets(
+    'system OCR engine shows recognition language picker and runs with Hindi',
+    (WidgetTester tester) async {
+      final _FakeSystemOcrRunner system = _FakeSystemOcrRunner();
+      String? persistedLanguage;
+      String? poppedResult;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: TranslationProvider(
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (BuildContext context) => ElevatedButton(
+                    onPressed: () async {
+                      poppedResult = await showDialog<String>(
+                        context: context,
+                        builder: (_) => MangaOcrWizardDialog(
+                          engines: MangaOcrWizardEngines(
+                            service: _UnavailableLocalService(),
+                            systemOcrRunner: system,
+                            initialEnginePreference: 'system_ocr',
+                            initialLensLanguage: 'ja',
+                            lensLanguageSetter: (String value) {
+                              persistedLanguage = value;
+                            },
+                          ),
+                          db: db,
+                          initialImageDir: imageDir.path,
+                          initialFolderStatus: checkOcrFolder(imageDir.path),
+                          importOverride:
+                              ({
+                                required String path,
+                                required bool external,
+                                String? title,
+                              }) async => 'book-hi',
+                        ),
+                      );
+                    },
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      // Recognition language dropdown must be visible for System OCR too.
+      final Finder languageDropdown = find.byType(
+        FushiDropdownButtonFormField<String>,
+      );
+      expect(languageDropdown, findsOneWidget);
+      expect(find.text(t.manga_ocr_lens_language_label), findsOneWidget);
+      await tester.ensureVisible(languageDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(languageDropdown);
+      await tester.pumpAndSettle();
+      final Finder hiItem = find.text('हिन्दी');
+      await tester.scrollUntilVisible(
+        hiItem,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(hiItem.last);
+      await tester.pumpAndSettle();
+      expect(persistedLanguage, 'hi');
+
+      await tester.tap(
+        find.widgetWithText(FilledButton, t.manga_ocr_wizard_run),
+      );
+      await tester.pump();
+      await pumpRealUntil(
+        tester,
+        () => poppedResult != null,
+        what: 'wizard completes Hindi system OCR and pops',
+      );
+      await tester.pumpAndSettle();
+
+      expect(poppedResult, 'book-hi');
+      expect(system.requests, 1);
+      expect(system.lastLanguage, 'hi');
     },
   );
 }

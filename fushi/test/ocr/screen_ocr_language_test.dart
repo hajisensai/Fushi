@@ -11,5 +11,7 @@ void main() {
     expect(resolveScreenOcrLanguage('zh-Hans'), 'zh-Hans');
     expect(resolveScreenOcrLanguage(' zh-TW '), 'zh-TW');
     expect(resolveScreenOcrLanguage('ko'), 'ko');
+    expect(resolveScreenOcrLanguage('hi'), 'hi');
+    expect(resolveScreenOcrLanguage(' hi-IN '), 'hi-IN');
   });
 }
