@@ -1935,6 +1935,7 @@
   "srs_trust_confirm_title": "信任「$device」？",
   "srs_trust_device_id": "设备 ID $id",
   "srs_trust_first_seen": "首次出现 $time",
+  "srs_trust_history_held": "在你信任它之前，它从旧版本带过来的卡片与复习历史，以及图片和音频，都不会同步到本机。",
   "srs_trust_pending_body": "这台设备是在本机已有数据之后才第一次同步过来的。它的修改与复习已经生效；它的 ${deletes} 项删除、${purges} 项彻底清除先扣着，等你确认是自己的设备后才生效。",
   "srs_trust_rejected_body": "你拒绝了这台设备。它的 ${deletes} 项删除、${purges} 项彻底清除在本机继续扣着；它的其他修改照常同步。",
   "srs_trust_rejected_toast": "已拒绝「$device」，它的删除继续扣着",

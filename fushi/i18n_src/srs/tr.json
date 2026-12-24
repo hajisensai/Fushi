@@ -1935,6 +1935,7 @@
   "srs_trust_confirm_title": "$device cihazına güvenilsin mi?",
   "srs_trust_device_id": "Cihaz kimliği $id",
   "srs_trust_first_seen": "İlk görülme $time",
+  "srs_trust_history_held": "Ona güvenene kadar, eski bir sürümden getirdiği kartlar ve tekrar geçmişi ile görselleri ve sesleri bu cihaza eşitlenmez.",
   "srs_trust_pending_body": "Bu cihaz, bu kitaplıkta zaten veri varken ilk kez eşitlendi. Düzenlemeleri ve tekrarları uygulandı; ${deletes} silme ve ${purges} kalıcı kaldırma işlemi, sizin olduğunu onaylayana kadar bekletiliyor.",
   "srs_trust_rejected_body": "Bu cihazı reddettiniz. ${deletes} silme ve ${purges} kalıcı kaldırma işlemi bu cihazda bekletilmeye devam ediyor; diğer değişiklikleri yine eşitlenir.",
   "srs_trust_rejected_toast": "$device reddedildi; silmeleri bekletiliyor",

@@ -1935,6 +1935,7 @@
   "srs_trust_confirm_title": "「$device」を信頼しますか？",
   "srs_trust_device_id": "デバイス ID $id",
   "srs_trust_first_seen": "初回確認 $time",
+  "srs_trust_history_held": "信頼するまで、相手のデバイスが旧バージョンから引き継いだカードと復習履歴、および画像と音声は、このデバイスに同期されません。",
   "srs_trust_pending_body": "このデバイスは、このライブラリに既にデータがある状態で初めて同期しました。編集と復習は適用済みですが、${deletes} 件の削除と ${purges} 件の完全消去は、自分のデバイスであると確認するまで保留されます。",
   "srs_trust_rejected_body": "このデバイスを拒否しました。${deletes} 件の削除と ${purges} 件の完全消去はこのデバイスでは引き続き保留されます。その他の変更は引き続き同期されます。",
   "srs_trust_rejected_toast": "「$device」を拒否しました。削除は引き続き保留されます",

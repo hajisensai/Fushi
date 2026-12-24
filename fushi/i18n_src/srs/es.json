@@ -1935,6 +1935,7 @@
   "srs_trust_confirm_title": "¿Confiar en $device?",
   "srs_trust_device_id": "ID del dispositivo $id",
   "srs_trust_first_seen": "Visto por primera vez $time",
+  "srs_trust_history_held": "Hasta que confíes en él, las tarjetas y el historial de repaso que trajo de una versión anterior, así como sus imágenes y audio, no se sincronizan con este dispositivo.",
   "srs_trust_pending_body": "Este dispositivo se sincronizó por primera vez cuando esta biblioteca ya tenía datos. Sus ediciones y repasos se aplican; sus ${deletes} eliminaciones y ${purges} eliminaciones permanentes quedan retenidas hasta que confirmes que es tuyo.",
   "srs_trust_rejected_body": "Rechazaste este dispositivo. Sus ${deletes} eliminaciones y ${purges} eliminaciones permanentes siguen retenidas en este dispositivo; sus demás cambios se siguen sincronizando.",
   "srs_trust_rejected_toast": "$device rechazado; sus eliminaciones siguen retenidas",

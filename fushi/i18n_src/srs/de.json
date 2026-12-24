@@ -1935,6 +1935,7 @@
   "srs_trust_confirm_title": "$device vertrauen?",
   "srs_trust_device_id": "Geräte-ID $id",
   "srs_trust_first_seen": "Zuerst gesehen $time",
+  "srs_trust_history_held": "Bis du ihm vertraust, werden Karten und Wiederholungsverlauf, die es aus einer älteren Version mitgebracht hat, sowie seine Bilder und Audiodateien nicht auf dieses Gerät synchronisiert.",
   "srs_trust_pending_body": "Dieses Gerät hat erstmals synchronisiert, nachdem diese Bibliothek bereits Daten enthielt. Seine Bearbeitungen und Wiederholungen werden übernommen; seine ${deletes} Löschungen und ${purges} endgültigen Entfernungen werden zurückgehalten, bis du bestätigst, dass es dir gehört.",
   "srs_trust_rejected_body": "Du hast dieses Gerät abgelehnt. Seine ${deletes} Löschungen und ${purges} endgültigen Entfernungen bleiben auf diesem Gerät zurückgehalten; seine anderen Änderungen werden weiterhin synchronisiert.",
   "srs_trust_rejected_toast": "$device abgelehnt; seine Löschungen bleiben zurückgehalten",

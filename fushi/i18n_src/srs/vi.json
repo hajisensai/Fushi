@@ -1935,6 +1935,7 @@
   "srs_trust_confirm_title": "Tin cậy $device?",
   "srs_trust_device_id": "ID thiết bị $id",
   "srs_trust_first_seen": "Thấy lần đầu $time",
+  "srs_trust_history_held": "Cho đến khi bạn tin cậy, thẻ và lịch sử ôn tập mà thiết bị đó mang từ phiên bản cũ sang, cùng hình ảnh và âm thanh, sẽ không được đồng bộ sang thiết bị này.",
   "srs_trust_pending_body": "Thiết bị này đồng bộ lần đầu khi thư viện đã có dữ liệu. Các chỉnh sửa và lượt ôn tập của nó được áp dụng; ${deletes} thao tác xóa và ${purges} thao tác xóa vĩnh viễn của nó bị giữ lại cho đến khi bạn xác nhận nó là của bạn.",
   "srs_trust_rejected_body": "Bạn đã từ chối thiết bị này. ${deletes} thao tác xóa và ${purges} thao tác xóa vĩnh viễn của nó vẫn bị giữ lại trên thiết bị này; các thay đổi khác của nó vẫn được đồng bộ.",
   "srs_trust_rejected_toast": "Đã từ chối $device; các thao tác xóa của nó vẫn bị giữ lại",
