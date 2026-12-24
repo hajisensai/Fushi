@@ -4,9 +4,9 @@
   - `fushi/lib/src/pages/implementations/miscellaneous_settings_page.dart:52`：`_AppIconPresetGridState.initState` → `_loadCurrentIcon` → `unawaited(loadAppIconCustomSupport())`，这一串在 build 阶段执行。
   - `fushi/lib/src/utils/misc/app_icon_apply.dart:50-58`：`_probeAppIconCustomSupport` 在 Windows 分支上没有 `await`，于是 async 函数同步跑到 `appIconCustomSupported.value = supported`。这一步在 build 中途通知了分区的 `liveListenable`（`miscellaneous_settings_page.dart:352`）挂的 `ListenableBuilder`，触发 markNeedsBuild-during-build。
   - Android 分支先 `await` 了通道调用，赋值落在之后的微任务里，所以不出现。
-- **[ ] ① 未修复** — 根本方案：能力值在 Windows 上是平台常量，不该经「探测 → 发布」这条异步路径赋值，也不该由某个组件在 build 里触发发布。做法：
+- **[x] ① 已修复**（已核实合入 `develop @ d0668e7b`，同 `BUG-5754` / `BUG-5869`：`fushi/lib/main.dart:585-589` 已在 `runApp` 前调用 `await loadAppIconCustomSupport()`，`fushi/lib/src/utils/misc/app_icon_apply.dart:41-45` widget 只读不探） — 根本方案：能力值在 Windows 上是平台常量，不该经「探测 → 发布」这条异步路径赋值，也不该由某个组件在 build 里触发发布。做法：
   - `appIconCustomSupported` 的初值由平台判据直接给出；
   - 只有 Android 走通道探测，探测在首个可交互帧之后由拥有者（应用图标服务）发起，不从 `initState` 里起。
   - 不用 `addPostFrameCallback` / 延迟去绕开。
-- **[ ] ② 未加自动化测试** — 拟在 widget 测试里以 Windows 宿主平台渲染应用图标目的地，断言没有 build 期异常。现有 `settings_schema_coverage_test` 在 Windows 本机已经是端到端复现。
+- **[x] ② 已加自动化测试**（已核实合入：`fushi/test/pages/app_icon_custom_support_probe_test.dart`） — 拟在 widget 测试里以 Windows 宿主平台渲染应用图标目的地，断言没有 build 期异常。现有 `settings_schema_coverage_test` 在 Windows 本机已经是端到端复现。
 - **备注**：Linux / mac 的 CI 不渲染这个目的地，所以 PR CI 看不到这条红。
