@@ -125,15 +125,11 @@ void main() {
   test('expanded count is rows x effective columns, capped like masonry', () {
     final String js = File('assets/popup/popup.js').readAsStringSync();
 
-    final int fn = js.indexOf('function autoExpandCount(');
-    expect(
-      fn,
-      greaterThanOrEqualTo(0),
-      reason: 'the row->block threshold must live in autoExpandCount()',
+    final String body = methodBody(
+      js,
+      'function autoExpandCount(',
+      lexicon: SourceLexicon.js,
     );
-    final int fnEnd = js.indexOf('\n}', fn);
-    expect(fnEnd, greaterThan(fn));
-    final String body = js.substring(fn, fnEnd);
 
     // rows x columns is the whole point: a bare row count (or a bare block
     // count) would reintroduce the ragged half-row the fix removes.
@@ -209,23 +205,18 @@ void main() {
       );
       final String js = file.readAsStringSync();
 
-      final int fn = js.indexOf('function createGlossarySection(');
-      expect(
-        fn,
-        greaterThanOrEqualTo(0),
-        reason: '${mirror.key}: createGlossarySection must exist',
+      final String fnBody = methodBody(
+        js,
+        'function createGlossarySection(',
+        lexicon: SourceLexicon.js,
       );
-      // 切片锚到「决策块结尾」（`const summary = el(`）而不是一个魔数字符窗口：
-      // 窗口一旦被上面新增的注释顶出去，断言就会以「表达式不见了」的名义假红
-      // （BUG-2158 加注释时实测踩到过）。再用 maskJsComments 把注释换成等长空白，
-      // 保住原意——注释里复述一遍表达式不能把守卫骗绿。
-      final int decisionEnd = js.indexOf('const summary = el(', fn);
+      final List<String> decisionParts = fnBody.split('const summary = el(');
       expect(
-        decisionEnd,
-        greaterThan(fn),
+        decisionParts.length,
+        greaterThanOrEqualTo(2),
         reason: '${mirror.key}: createGlossarySection 的决策块结尾锚点没了',
       );
-      final String body = maskJsComments(js.substring(fn, decisionEnd));
+      final String body = maskJsComments(decisionParts.first);
 
       expect(
         body.contains(
@@ -300,24 +291,11 @@ void main() {
       'lib/src/settings/settings_schema_lookup.dart',
     ).readAsStringSync();
 
-    final int item = schema.indexOf(
-      "id: 'lookup.popup_auto_expand_dictionaries'",
-    );
-    expect(
-      item,
-      greaterThanOrEqualTo(0),
-      reason: 'the auto-expand slider item must exist',
-    );
-
-    // The slider min/max must equal the repository clamp range. Scope the
-    // window to this item (up to the next slider item) rather than a fixed
-    // character count, so extra item fields (visible/reader) cannot push
-    // min/max out of view.
-    final int next = schema.indexOf('SettingsSliderItem(', item);
-    final String window = schema.substring(
-      item,
-      next > item ? next : schema.length,
-    );
+    // The slider min/max must equal the repository clamp range.
+    final String window = enclosingCall(
+      schema,
+      anchorIndex(schema, "id: 'lookup.popup_auto_expand_dictionaries'"),
+    ).text;
     expect(window.contains('min: 0'), isTrue);
     expect(window.contains('max: 6'), isTrue);
   });

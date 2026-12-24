@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2122：音高区里同一个音调型被多本词典各占一行。
 ///
 /// 用户报告（官网首页 demo 弹窗查「ギター」）：音高区连出五行一模一样的
@@ -139,14 +141,21 @@ void main() {
       );
 
       // 去重分支不得直接 append：它得把合并结果攒进 groups，最后统一渲染。
-      final int render = js.indexOf('groups.forEach(', dedup);
+      final List<String> fromDedup = js
+          .substring(section)
+          .split('if (window.deduplicatePitchAccents)');
+      expect(fromDedup.length, greaterThanOrEqualTo(2));
+      final List<String> beforeRender = fromDedup
+          .sublist(1)
+          .join('if (window.deduplicatePitchAccents)')
+          .split('groups.forEach(');
       expect(
-        render,
-        greaterThan(dedup),
+        beforeRender.length,
+        greaterThanOrEqualTo(2),
         reason: 'groups must be rendered in one place after the dedup branch',
       );
       expect(
-        js.substring(dedup, render),
+        beforeRender.first,
         isNot(contains('pitchContainer.appendChild(createPitchGroup(')),
         reason:
             'the dedup branch must collect groups instead of appending '
@@ -154,11 +163,13 @@ void main() {
       );
 
       // 合并键必须排序后再比：同一音调型的两本词典给的位置顺序可能不同。
-      final int helperKey = js.indexOf(
+      final String helperBody = methodBody(
+        js,
         'function mergeIdenticalPitchGroups(groups)',
+        lexicon: SourceLexicon.js,
       );
       expect(
-        js.substring(helperKey, helperKey + 700),
+        helperBody,
         contains('.sort((a, b) => a - b)'),
         reason: '不排序会把 [1,0] 与 [0,1] 判成不同型，漏合',
       );
@@ -166,35 +177,36 @@ void main() {
       // createPitchGroup 吃来源列表：每本来源一枚药丸（BUG-2122，来源名单不能丢），
       // 合并行（≥2 本）再加一枚「N 本辞典」计数药丸，来源药丸默认收起、悬停看
       // title、点击展开——一排五枚药丸读起来仍像重复（用户 2026-09-30 要求）。
-      final int group = js.indexOf(
+      final String groupBody = methodBody(
+        js,
         'function createPitchGroup(pitchData, reading)',
+        lexicon: SourceLexicon.js,
       );
-      expect(group, greaterThanOrEqualTo(0));
       expect(
-        js.indexOf(
+        groupBody,
+        contains(
           'const dictionaries = pitchData.dictionaries || [pitchData.dictionary];',
-          group,
         ),
-        greaterThan(group),
         reason:
             'createPitchGroup must accept a dictionary LIST (single-source '
             'groups degrade to a one-element list)',
       );
-      final int groupEnd = js.indexOf('\nfunction ', group + 1);
-      final String groupBody = js.substring(group, groupEnd);
       // 钉不变式而不是写法：标签文本过一层显示名投影（__fushiDictDisplayName），
       // 但**必须逐来源**——写死成 pitchData.dictionary / dictionaries[0] 就退回
       // 「只剩第一本」。
-      final int pill = groupBody.indexOf("className: 'pitch-dict-label'");
+      final List<String> pillParts = groupBody.split(
+        "className: 'pitch-dict-label'",
+      );
       expect(
-        pill,
-        greaterThanOrEqualTo(0),
+        pillParts.length,
+        greaterThanOrEqualTo(2),
         reason: 'each source must render a .pitch-dict-label pill',
       );
-      final String pillLine = groupBody.substring(
-        pill,
-        groupBody.indexOf('\n', pill),
-      );
+      final String pillLine = pillParts
+          .sublist(1)
+          .join("className: 'pitch-dict-label'")
+          .split('\n')
+          .first;
       expect(
         pillLine,
         contains('__fushiDictDisplayName(dictionary)'),
