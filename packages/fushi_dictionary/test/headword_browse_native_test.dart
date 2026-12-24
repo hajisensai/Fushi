@@ -471,6 +471,38 @@ void main() {
       expect(words.groups.single.rows.single.text, isNull);
     });
 
+    test('存量词典补标竖排（declareVertical）：装载后读得到，重复标不再写', () async {
+      final Directory src = Directory('${root.path}/plain')..createSync();
+      final File file = File('${src.path}/Plain.mdx')
+        ..writeAsBytesSync(
+          buildMdx('Plain', <(String, String)>[('きく', '<b>kiku</b>')]),
+        );
+      final FushiImportResult imported = await FushiDicts.importDictionary(
+        file.path,
+        '${root.path}/out',
+      );
+      expect(imported.success, isTrue, reason: imported.error);
+      final String dir = '${root.path}/out/Plain';
+      expect(File('$dir/$kVerticalTextFlagFile').existsSync(), isFalse);
+      expect(await FushiDicts.declareVertical(dir), isTrue);
+      expect(await FushiDicts.declareVertical(dir), isFalse);
+      expect(
+        await FushiDicts.declareVertical('${root.path}/out/NoSuchDict'),
+        isFalse,
+      );
+      expect(Directory('${root.path}/out/NoSuchDict').existsSync(), isFalse);
+      unawaited(
+        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir, dir])),
+      );
+      expect(
+        await FushiDicts.headwordTraits(<String>[_title, 'Plain']),
+        <String, HeadwordTraits>{
+          _title: HeadwordTraits.none,
+          'Plain': const HeadwordTraits(vertical: true),
+        },
+      );
+    });
+
     test('Yomitan 词典不能翻阅：不建键表、报 unsupported、检索不出组', () async {
       final Archive zip = Archive();
       for (final MapEntry<String, Object?> f in <String, Object?>{

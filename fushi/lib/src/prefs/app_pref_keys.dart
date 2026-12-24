@@ -415,7 +415,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     kind: PrefKind.setting,
   ),
   // 词典翻阅的页面与阅读偏好（spec 2026-12-10-mdx-browse-mode §7.4），随 Profile。
-  // 「打开词典页时」只有手机读；每本词典的「竖排」暂存名单（D12 的数据库列待拍板）。
+  // 「打开词典页时」只有手机读。
   PrefKey<String>(
     'dict_browse_open_mode',
     defaultValue: 'lookup',
@@ -437,6 +437,20 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKey<double>(
     'dict_browse_font_scale',
     defaultValue: 1.0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 已停用（2026-12-24 起排向按词典声明呈现，不给切换）：旧版用户设过「竖排」的词典名单与
+  // 总开关，只在启动时读来给这些词典补上竖排标记（carryOverVerticalDictionaries）。
+  PrefKey<bool>(
+    'dict_browse_vertical_enabled',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'dict_browse_vertical_dictionaries',
+    defaultValue: '',
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),

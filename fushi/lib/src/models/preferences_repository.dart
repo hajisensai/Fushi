@@ -6120,7 +6120,7 @@ class PreferencesRepository extends ChangeNotifier
   String get dictBrowseHiddenKeyPrefixesRaw =>
       prefOf<String>(dictionaryHiddenPrefixesKey, '');
 
-  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、默认词典）。
+  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、旧竖排名单、默认词典）。
   Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
     final Set<String> gone = names.toSet();
     if (gone.isEmpty) return;
@@ -6132,6 +6132,15 @@ class PreferencesRepository extends ChangeNotifier
       await setPref(
         dictionaryHiddenPrefixesKey,
         hidden.isEmpty ? '' : jsonEncode(hidden),
+      );
+      changed = true;
+    }
+    final Set<String> vertical = _legacyVerticalDictionaries;
+    if (vertical.any(gone.contains)) {
+      final List<String> kept = vertical.difference(gone).toList()..sort();
+      await setPref(
+        'dict_browse_vertical_dictionaries',
+        kept.isEmpty ? '' : jsonEncode(kept),
       );
       changed = true;
     }
@@ -6197,6 +6206,30 @@ class PreferencesRepository extends ChangeNotifier
   Future<void> setDictBrowseDefaultDictionary(String name) async {
     await setPref('dict_browse_default_dictionary', name);
     notifyListeners();
+  }
+
+  /// 旧版用户设成竖排、而且当时真按竖排显示（总开关开着）的词典（真名）。排向现在只看词典
+  /// 声明，这份名单不再有界面，只供启动时给这些词典补竖排标记。
+  Set<String> get dictBrowseVerticalToCarryOver =>
+      prefOf<bool>('dict_browse_vertical_enabled', true)
+      ? _legacyVerticalDictionaries
+      : const <String>{};
+
+  Set<String> get _legacyVerticalDictionaries {
+    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
+    if (raw.isEmpty) return const <String>{};
+    try {
+      if (jsonDecode(raw) case final List<Object?> names) {
+        return names.whereType<String>().toSet();
+      }
+    } on FormatException catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.legacyVerticalDictionaries',
+        e,
+        stack,
+      );
+    }
+    return const <String>{};
   }
 
   /// 记住上次的匹配方式（默认前方一致）。按枚举名落盘，认不出的值按前方一致。

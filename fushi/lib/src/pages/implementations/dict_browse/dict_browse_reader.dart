@@ -198,10 +198,10 @@ class DictBrowseReaderState extends State<DictBrowseReader>
   }
 
   /// 左右滑翻条（窄屏词条页）。手势由页面里认（WebView 在 Flutter 手势竞技场里吃掉了
-  /// 水平拖，外层 GestureDetector 拿不到，见 `DictionaryPopupWebView.onArticleSwipe`）。
+  /// 水平拖，外层 GestureDetector 拿不到，见 `DictionaryPopupWebView.onArticleSwipe`），竖排的页面不报；
+  /// 这里不再按词典的排向拦：竖排词典也有横排的附录 / 索引。
   void _onSwipe(bool forward) {
-    final DictBrowseArticle? article = widget.controller.article;
-    if (article == null || _verticalFor(article.dictionary)) return;
+    if (widget.controller.article == null) return;
     unawaited(
       forward ? widget.controller.goNext() : widget.controller.goPrevious(),
     );

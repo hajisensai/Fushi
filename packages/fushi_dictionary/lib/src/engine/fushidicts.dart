@@ -880,6 +880,16 @@ abstract final class FushiDicts {
     _CmdHeadwordStates(List<String>.of(dictionaries)),
   );
 
+  /// 把 [dictDir] 标成「声明了竖排」（[HeadwordTraits.vertical]），与导入端认出
+  /// `settings.ini` 的 `direction = vertical` 时写的是同一个文件。目录不在或已经标过就不动，
+  /// 返回这次有没有写。原生侧打开词典时读一次并缓存，所以要在装载它之前写。
+  static Future<bool> declareVertical(String dictDir) async {
+    final File flag = File('$dictDir/$kVerticalTextFlagFile');
+    if (!await Directory(dictDir).exists() || await flag.exists()) return false;
+    await flag.writeAsString('1', flush: true);
+    return true;
+  }
+
   /// 给已导入的词典补建 `headwords.index`（原生 `fushidicts_ensure_headword_index`；新导入
   /// 的由导入端写好，这里只处理存量 / 失效的）。建好后同一引擎下一次翻阅调用即可用，
   /// 不重载引擎。没有词条记录的（频率 / 音高等）报 [HeadwordIndexOutcome.unsupported]、
@@ -1784,6 +1794,9 @@ class FushiRedirectFlagReport {
       if (e.value < 0) e.key,
   ];
 }
+
+/// 词典目录里的竖排标记文件，存在即是（原生 `headword_browser.hpp` 的 `kVerticalFlagFile`）。
+const String kVerticalTextFlagFile = 'vertical_text.flag';
 
 /// [FushiDicts.ensureHeadwordIndexes] 的后台 isolate debugName。
 const String kHeadwordIndexIsolateName = 'fushi-dict-headword-index';

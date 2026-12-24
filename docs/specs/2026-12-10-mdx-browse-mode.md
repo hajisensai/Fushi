@@ -6,7 +6,7 @@
 ## 0. 前提与合规检查
 
 - **黑名单**（`docs/agent/feature-blacklist.md`）：逐条核对，无冲突。本功能不做自动注音（竖排 / 横排只显示词典自带的 ruby）、不引入形态素分词器（翻阅的「前方一致」等是对键表做字符串匹配，查词模式的变形还原 + 最长匹配不动）、不接 AI。
-- **只按 MDict 通用规范 / 事实标准实现**：不为任何一家资源写特例（moopoint 物書堂转换版的 `data-mk-search-query` 占位壳、`monokakido-search/rows-*.js` 私有分类索引、`MONOKAKIDO:80:*` 内部键都不认）。通用 MDX 能稳定提供的分栏只有「词条」（键表）和「全文」（释义全文检索）；「惯用句 / 汉字 / 例句」分栏列为待决 D1。 **（2026-12-24 用户重开）**：对物書堂转换版认它自带的检索索引、竖排声明与检索占位，见 §7.5；别家资源仍按通用规范。
+- **只按 MDict 通用规范 / 事实标准实现**：不为任何一家资源写特例（moopoint 物書堂转换版的 `data-mk-search-query` 占位壳、`monokakido-search/rows-*.js` 私有分类索引、`MONOKAKIDO:80:*` 内部键都不认；**这一条已被 2026-12-24 的决定取代，见本条末尾与 §7.5**）。通用 MDX 能稳定提供的分栏只有「词条」（键表）和「全文」（释义全文检索）；「惯用句 / 汉字 / 例句」分栏列为待决 D1。 **（2026-12-24 用户重开）**：对物書堂转换版认它自带的检索索引、竖排声明与检索占位，见 §7.5；别家资源仍按通用规范。
 - **前置修复**：同一 headword 多条记录全部保留、`@@@LINK=` 解析到目标 headword 的全部记录。这一条在 `D:\fushi-wt\dict-render-survey` 分支上修（未提交改动：`native/fushidicts/fushidicts_src/mdx/mdx_reader.cpp` 的 `target_index` 改成一对多，配 `tests/mdx_duplicate_key_redirect_test.cpp`、`docs/bugs/BUG-6044-mdx-duplicate-key-records.md`）。本 spec 把它当前提，第 1 批开工前它应已合入 `develop`。
 - **命名**：「浏览」模块（在线源）已占用 `browse`（`docs/agent/online-sources.md`）。为避免同词两义，本功能的代码名一律带词典前缀：Dart / i18n 用 `dictBrowse*` / `dict_browse_*`，原生用 `headwords_*`（按数据命名，不按功能命名）。合入时在 `docs/agent/naming.md` 加一行「词典翻阅 → `dictBrowse`（恒带 dict 前缀）」。英文词的最终选择见待决 D9。
 - **架构**：键表索引和 `key.index` 同属词典磁盘格式，放在已有 C++ 模块 `fushidicts` 里扩展（CLAUDE.md「已有 C++ 模块不改写」）；Dart 只发粗粒度命令、不持镜像状态。书签 / 历史是普通用户数据，走 Drift。
@@ -282,7 +282,7 @@ GoldenDict-ng 对 `entry://` 是否限定在当前词典待确认；上面的顺
 
 ### 6.3 竖排
 
-- 判据：MDict 规范里没有「竖排词典」标志，不做自动探测（styles.css 里出现 `writing-mode: vertical-rl` 不能说明整本竖排：大辞林的 styles.css 里横竖规则都有）。改为**每本词典的用户设置**「按竖排显示」（工具栏「縦」按钮切换并记住），总开关是偏好「竖排词典按竖排显示」（设计稿 ④-②），关掉时一律横排。每本词典的设置存哪见 §7.3 / 待决 D12。 **（2026-12-24 改）**：词典自己声明了方向的（物書堂转换版 `settings.ini` 的 `direction`、Yomitan `index.json` 的 `writingMode`）按声明，用户可逐本改；没有声明的仍不猜。
+- 判据：MDict 规范里没有「竖排词典」标志，不做自动探测（styles.css 里出现 `writing-mode: vertical-rl` 不能说明整本竖排：大辞林的 styles.css 里横竖规则都有）。改为**每本词典的用户设置**「按竖排显示」（工具栏「縦」按钮切换并记住），总开关是偏好「竖排词典按竖排显示」（设计稿 ④-②），关掉时一律横排。每本词典的设置存哪见 §7.3 / 待决 D12。 **（2026-12-24 改）**：词典自己声明了方向的（物書堂转换版 `settings.ini` 的 `direction`）按声明，不给逐本切换；没有声明的仍不猜。
 - 实现：`article` 呈现给正文根容器 `writing-mode: vertical-rl; height: 100%`，横向滚动；滚轮 / 方向键 / 翻页键按视口宽横向翻页（右 → 左）。竖排下 RTL 横向滚动的 `scrollLeft` 正负号在 Chromium 与 WebKit 上口径不同（待确认），翻页逻辑只用 `scrollBy` + 读 `scrollWidth`，并必须 `ssh mac` 在 WKWebView 真机验证（本机 Playwright WebKit 不算数）。
 - 手机竖排时左右滑与横向滚动冲突：竖排下左右滑只滚动，上一条 / 下一条只走底部按钮。
 
@@ -351,7 +351,7 @@ class DictBrowseHistory extends Table {
 
 - **分类**（取代「日语 · N 本」词典组，D2）：专门辞书按书名（汉字 / 古语 / 发音 / 语法 / 类语・搭配 / 惯用语），命中不止一类的合订本不算；其余按语言，词典元数据优先、没有才看书名，不分方向（英和・和英同一类）；认不出的进「其他」，另有「全部」。默认是第一本可见词典那一类，会话内记住。窄屏是顶部横向滚动的分段，宽屏在左栏。唯一实现 `DictBrowseGroups.categoryOf`。
 - **检索范围**：词头，或词典自带的一栏（惯用语 / 例句 / 汉字 / 搭配 / 释义 / 分类 / 全文 / 复合词）。只列当前分类里有词典支持的；切到没有这一栏的分类时退回词头。结果行是命中的那一句，副标题是所属词头，点开滚到那一句；同一词条里换句只滚动、不重载。
-  - 数据来自词典自带的索引：物書堂 MDX 媒体库里的 `monokakido-search/`，或词典根目录的 `search_scopes.json`（本应用的中立格式，见 `scope_sources.cpp`）。导入时写成 `search_scopes.index`，存量词典启动期补建。
+  - 数据来自词典自带的索引：物書堂 MDX 媒体库里的 `monokakido-search/`（见 `scope_sources.cpp`）。导入时写成 `search_scopes.index`，存量词典启动期补建。
 - **竖排声明**：存进词典目录，`headwordTraits` 一次给出分栏与方向。
 - **检索占位**：物書堂 MDX 里约九成的键只是一张「打开自带检索网页」的占位。导入时按它自带的索引换成指向词条的别名（あい → 愛 / 藍 / 合い…十一条，按词典的先后），内部列表页与正文开头的 ⌕ 按钮不导入；只指向附录页的内部编号不进词条列表。已导入的词典要重新导入才生效。
 - **结果跳转列**：三本以上有结果时，右侧每本一块小方标，点了跳到那一组。
@@ -416,7 +416,7 @@ class DictBrowseHistory extends Table {
 > **第 4 批实现偏差**
 >
 > - **D12（每本词典「竖排」存哪）——已定（2026-12-11 用户确认）**：没有加 `DictionaryMetadata` 列，存成偏好名单 `dict_browse_vertical_dictionaries`（真名的 JSON 数组，随 Profile）。理由：本批不动 schema，书签 / 历史那次 schema 升级（第 5 批）若定为新列，届时从这份名单迁过去。草案担心的「删词典残留」已处理：删除词典（单本 `deleteDictionary` / 全部 `deleteDictionaries`）时 `PreferencesRepository.forgetDictBrowseDictionaries` 一并清掉该词典的竖排名单项、隐藏前缀与「默认词典」。
-> - **排向不给切换——2026-12-24 用户改定**：为横排排的版硬转竖排（或反过来）不少词典会整页显示不出来，阅读区只按词典自己声明的排向（`settings.ini` 的 `direction`）呈现；总开关、每本词典的开关、工具栏按钮与三个偏好键都删掉，本节 D12 及 7.3 / 7.4 里的竖排设置作废。
+> - **排向不给切换——2026-12-24 用户改定**：为横排排的版硬转竖排（或反过来）不少词典会整页显示不出来，阅读区只按词典自己声明的排向（`settings.ini` 的 `direction`）呈现；总开关、每本词典的开关与工具栏按钮都删掉，本节 D12 及 7.3 / 7.4 里的竖排设置作废。旧版已设成竖排的词典由启动时的 `carryOverVerticalDictionaries` 按旧名单 `dict_browse_vertical_dictionaries` 补上竖排标记（总开关关着的不补），不用重新导入；两个旧键只留作这一步的输入。
 > - **匹配方式只做两档**：第 3 批起是五档（见上），偏好 `dict_browse_match_mode` 存枚举名。
 > - **书签 / 历史未做**：侧栏不画入口（不放假的「即将推出」），`DictBrowseSidebar.extraEntries` 留位，属第 5 批。
 > - **「翻到这条」**做成查词弹窗卡头的「在 X 中翻阅 ↗」（与查词结果区同一个桥），不另加按钮。

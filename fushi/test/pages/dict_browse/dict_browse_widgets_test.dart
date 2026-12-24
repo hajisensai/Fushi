@@ -622,7 +622,11 @@ void main() {
     await tester.runAsync(() => c.openHeadword('KOUJIEN', 'きく'));
     await tester.pumpAndSettle();
     expect(host.lastArticle!.vertical, isTrue);
-    expect(host.lastOnSwipe, isNotNull, reason: '竖排词典也有横排的附录，由页面自己认');
+    final String first = c.article!.location.key;
+    host.lastOnSwipe!(1);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(c.article!.location.key, isNot(first), reason: '竖排词典也有横排的附录，由页面自己认');
   });
 
   testWidgets('换词条不重播入场：上一条还留在 WebView 里，正文一帧都不变淡、不挪位', (
@@ -824,12 +828,15 @@ void main() {
     final PreferencesRepository prefs = await openMemoryPrefs();
     await prefs.setDictBrowseHiddenKeyPrefixes('A', <String>['x']);
     await prefs.setDictBrowseHiddenKeyPrefixes('B', <String>['y']);
+    await prefs.setPref('dict_browse_vertical_dictionaries', '["A","B"]');
     await prefs.setDictBrowseDefaultDictionary('A');
     await prefs.forgetDictBrowseDictionaries(<String>['A']);
+    expect(prefs.dictBrowseVerticalToCarryOver, <String>{'B'});
     expect(prefs.dictBrowseHiddenKeyPrefixes.keys, <String>['B']);
     expect(prefs.dictBrowseDefaultDictionary, '');
     await prefs.forgetDictBrowseDictionaries(<String>['A', 'B']);
     expect(prefs.dictBrowseHiddenKeyPrefixesRaw, '');
+    expect(prefs.dictBrowseVerticalToCarryOver, isEmpty);
   });
 
   testWidgets('默认词典优先于词典排列顺序，决定首次进入索引时选中的词典', (WidgetTester tester) async {
