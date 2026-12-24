@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T05:36:31Z",
+ "generatedAt": "2026-12-24T07:28:16Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "d495754c522e294350c28ca56d3f7ec18ee38d3a",
-  "seq": 39551
+  "sha": "1ca8801607ad925d947dc87c93756924a609304e",
+  "seq": 39578
  },
  "builds": [
   {
@@ -98,9 +98,10 @@
   }
  ],
  "pending": {
-  "headSha": "d495754c522e294350c28ca56d3f7ec18ee38d3a",
-  "headSeq": 39551,
+  "headSha": "1ca8801607ad925d947dc87c93756924a609304e",
+  "headSeq": 39578,
   "prs": [
+   5626,
    5628,
    5633
   ],
@@ -122,16 +123,19 @@
   "platforms": {
    "android": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51516880485"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51535694041"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51535694031"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51535694031"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51535694031"
    }
   }
  },
@@ -161,6 +165,15 @@
    "mergedAt": "2026-12-24T03:33:34Z",
    "additions": 142127,
    "deletions": 37870,
+   "labels": []
+  },
+  "5626": {
+   "number": 5626,
+   "title": "第三批集成：重开查词目录与词典翻阅、移除更新日志页、文案统一用词",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T07:25:24Z",
+   "additions": 5380,
+   "deletions": 5539,
    "labels": []
   },
   "5628": {
