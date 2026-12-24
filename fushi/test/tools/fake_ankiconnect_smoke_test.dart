@@ -4,10 +4,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 
 import '../../integration_test/support/fake_ankiconnect.dart';
+import '../helpers/dart_decl_ast.dart';
 
 Future<Map<String, Object?>> _post(
   FakeAnkiConnect server,
@@ -193,22 +195,33 @@ void main() {
   // 新制卡流程用了 getActiveProfile 而假服务没跟上时，录屏场景里只表现为「等不到卡」
   // 的超时。把「service 会发的动作」与「假服务认的动作」直接对齐。
   test('AnkiConnectService 会发的动作假服务都认', () {
-    final String service = File(
+    final AstNode service = DartSource.file(
       '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_service.dart',
-    ).readAsStringSync();
-    final String fakeSource = File(
+    ).unit;
+    final AstNode fake = DartSource.file(
       'integration_test/support/fake_ankiconnect.dart',
-    ).readAsStringSync();
-    Set<String> names(RegExp re, String source) => <String>{
-      for (final RegExpMatch m in re.allMatches(source)) m.group(1)!,
+    ).unit;
+    // 动作名不是字面量的调用（批量时原样转发 `a.action`）跳过：名字在构造
+    // AnkiConnectAction 的地方已经收过。
+    final Set<String> sent = <String>{
+      for (final Expression call in <Expression>[
+        ...callsNamed(service, '_request'),
+        ...callsNamed(service, 'AnkiConnectAction'),
+      ])
+        if (nodesOf<ArgumentList>(call).first.arguments.firstOrNull
+            case final SimpleStringLiteral action)
+          action.value,
     };
-    final Set<String> sent = names(
-      RegExp(r"(?:_request|AnkiConnectAction)\(\s*'(\w+)'"),
-      service,
-    );
+    final Set<String> known = <String>{
+      for (final SwitchPatternCase c in nodesOf<SwitchPatternCase>(fake))
+        for (final SimpleStringLiteral s in nodesOf<SimpleStringLiteral>(
+          c.guardedPattern.pattern,
+        ))
+          s.value,
+    };
     expect(sent, containsAll(<String>['addNote', 'getActiveProfile']));
     expect(
-      sent.difference(names(RegExp(r"case '([\w.]+)'"), fakeSource)),
+      sent.difference(known),
       isEmpty,
       reason: '在 integration_test/support/fake_ankiconnect.dart 里补上这些动作',
     );
