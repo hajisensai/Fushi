@@ -138,6 +138,49 @@ headless_chrome() {
   return 1
 }
 
+# What the system lets this very session do, asked of a native program (Git
+# Bash follows a junction by itself, whatever the session enforces). Windows
+# only: a machine of any other system has them all, and the scheduler knows
+# (dist_plan.dart DistHostExecutable.onlyOn).
+on_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) return 1 ;; esac; }
+
+# A directory link made here can be read through here: under RedirectionGuard
+# it cannot (errno 448, BUG-5805).
+dir_link() {
+  on_windows || return 1
+  local dir ok=1
+  dir=$(mktemp -d 2>/dev/null) || return 1
+  mkdir "$dir/to" && echo fushi > "$dir/to/f"
+  (
+    cd "$dir" && cmd.exe //c 'mklink /J via to' &&
+      cmd.exe //c 'type via\f' | grep -q fushi
+  ) > /dev/null 2>&1 && ok=0
+  # The link first, so the delete cannot go through it.
+  (cd "$dir" && cmd.exe //c 'rmdir via') > /dev/null 2>&1
+  rm -rf "$dir"
+  return $ok
+}
+
+# The same commands as sched_exes.dart kSchedWindowsProbes
+# (dist_host_exe_guard_test.dart keeps them equal).
+windows_probe() {
+  on_windows &&
+    timeout 20 powershell.exe -NoProfile -NonInteractive -Command "$1" \
+      > /dev/null 2>&1 < /dev/null
+}
+dpapi_probe='Add-Type -AssemblyName System.Security -ErrorAction Stop; [void][Security.Cryptography.ProtectedData]::Protect([byte[]](1), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)'
+wmi_probe='if (-not (Get-CimInstance Win32_Process -ErrorAction Stop)) { exit 1 }'
+
+# Program $1 is a command here that starts. Windows puts stand-ins that only
+# open the Store under WindowsApps, beside programs that do come from there.
+runnable() {
+  local at
+  at=$(command -v "$1" 2>/dev/null) || return 1
+  case "$at" in
+    */WindowsApps/*) "$1" --version > /dev/null 2>&1 < /dev/null ;;
+  esac
+}
+
 # The installed worker_cache.sh: beside this file, or on a trusted machine
 # (this file on stdin) the scheduler's newest install there.
 start_sweep() {
@@ -158,7 +201,8 @@ start_sweep() {
 #       Prints `exes=<capability>,...`: the host executables this machine
 #       has (the scheduler daemon's probe, tool/test_flow/dist_plan.dart
 #       kDistHostExecutables builds the arguments). A program counts when
-#       it is a command on PATH; :chrome when a Chrome renders headless.
+#       it is a command on PATH; :chrome when a Chrome renders headless;
+#       .dir-link / .dpapi / .wmi when this session may do that (above).
 if [ "${1:-}" = exes ]; then
   shift
   found=()
@@ -171,9 +215,14 @@ if [ "${1:-}" = exes ]; then
       headless_chrome && found+=("$cap")
       continue
     fi
+    case "$progs" in
+      .dir-link) dir_link && found+=("$cap"); continue ;;
+      .dpapi) windows_probe "$dpapi_probe" && found+=("$cap"); continue ;;
+      .wmi) windows_probe "$wmi_probe" && found+=("$cap"); continue ;;
+    esac
     IFS=, read -r -a names <<< "$progs"
     for name in "${names[@]}"; do
-      if command -v "$name" > /dev/null 2>&1; then
+      if runnable "$name"; then
         found+=("$cap")
         break
       fi

@@ -355,7 +355,12 @@ kUnscopedListings = <String, UnscopedListing>{
         '行 1481 dirSize 递归列命令行 --out 给的输出目录（运行时参数）算产物体积，'
         '不是仓库树；这是抓取官网预览素材的命令行入口，不被测试 import',
   ),
-  'fushi/tool/sched/sched_dist_job.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_dist_job.dart': (
+    sites: 2,
+    reason:
+        '一处是运行时快照的索引（git read-tree 到临时索引再 ls-files），不是仓库树；'
+        'schedRepoScripts 列调用方给的仓库根下的 *.sh，本文件已声明 **/*.sh',
+  ),
   'fushi/tool/sched/sched_suites.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_worker_scripts.dart': (
     sites: 1,
@@ -432,6 +437,12 @@ kUnscopedListings = <String, UnscopedListing>{
 };
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
+  'fushi/tool/sched/sched_dist_job.dart': (
+    globs: <String>{'**/*.sh'},
+    reason:
+        '测试要哪些宿主程序随它起的脚本走（schedRepoScripts 读仓库里的全部 *.sh），'
+        '改任何一个脚本都可能改变单元派给谁',
+  ),
   'fushi/test/tools/local_gate_reuse_test.dart': (
     globs: <String>{'fushi/**', 'packages/**'},
     reason:

@@ -101,6 +101,7 @@ import '../test_flow/dist_plan.dart'
         DistSuiteQueue,
         DistUnit,
         distChunkBudgetMs,
+        distLacking,
         kDistAppPackage,
         kDistMaxBatchWall,
         kDistMinBatchWall,
@@ -823,9 +824,12 @@ String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
   if (ps != null && !ps.contains(node.platform)) {
     return 'platform ${node.platform.name}';
   }
-  if (!node.capabilities.containsAll(unit.capabilities)) {
-    return 'missing ${unit.capabilities.difference(node.capabilities).join(',')}';
-  }
+  final Set<String> lacking = distLacking(
+    unit.capabilities,
+    has: node.capabilities,
+    platform: node.platform,
+  );
+  if (lacking.isNotEmpty) return 'missing ${lacking.join(',')}';
   return null;
 }
 

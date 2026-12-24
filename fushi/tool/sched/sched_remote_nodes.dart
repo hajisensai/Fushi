@@ -120,6 +120,25 @@ class SchedRemoteNodeState {
   int trialUntilUs = 0;
   String? trialBy;
 
+  /// Capabilities a batch showed it to lack whatever its probe said
+  /// (SchedRemoteFailureKind.lacks), and until when that stands
+  /// ([kSchedLackingFor]).
+  Map<String, int> lackingUntilUs = <String, int>{};
+
+  /// What it lacks so as of [nowUs].
+  Set<String> lackingAt(int nowUs) => <String>{
+    for (final MapEntry<String, int> e in lackingUntilUs.entries)
+      if (e.value > nowUs) e.key,
+  };
+
+  void noteLacking(Set<String> capabilities, {required int nowUs}) {
+    lackingUntilUs = <String, int>{
+      for (final String c in lackingAt(nowUs)) c: lackingUntilUs[c]!,
+      for (final String c in capabilities)
+        c: nowUs + kSchedLackingFor.inMicroseconds,
+    };
+  }
+
   // A memory refusal is not here: it is one job's need against the room
   // the machine had, kept with that job by the daemon that sent it
   // (sched_daemon.dart _Job.memShort, BUG-5969). Records written before
@@ -163,6 +182,7 @@ class SchedRemoteNodeState {
     'quarantineUntilUs': quarantineUntilUs,
     'trialUntilUs': trialUntilUs,
     'trialBy': trialBy,
+    'lackingUntilUs': lackingUntilUs,
   };
 
   /// A fresh state ([SchedRemoteNodeState.new]) for anything unreadable.
@@ -187,7 +207,8 @@ class SchedRemoteNodeState {
         ..quarantineSinceUs = hi('quarantineSinceUs')
         ..quarantineUntilUs = hi('quarantineUntilUs')
         ..trialUntilUs = hi('trialUntilUs')
-        ..trialBy = hs('trialBy');
+        ..trialBy = hs('trialBy')
+        ..lackingUntilUs = _times(h['lackingUntilUs']);
     }
     if (data is! Map) return s;
     String? str(String k) => data[k] is String ? data[k] as String : null;
@@ -218,20 +239,20 @@ class SchedRemoteNodeState {
                   e.key! as String: e.value! as String,
             })
           : null
-      ..cannotPrepareUntilUs = <String, int>{
-        if (data['cannotPrepareUntilUs'] is Map)
-          for (final MapEntry<Object?, Object?> e
-              in (data['cannotPrepareUntilUs'] as Map<Object?, Object?>)
-                  .entries)
-            if (e.key is String && e.value is int)
-              e.key! as String: e.value! as int,
-      };
+      ..cannotPrepareUntilUs = _times(data['cannotPrepareUntilUs']);
     // A record that never had a probe keeps saying so.
     if (s.probedUs == 0 && s.unhealthyWhy == null) {
       s.unhealthyWhy = 'not probed yet';
     }
     return s;
   }
+
+  static Map<String, int> _times(Object? data) => <String, int>{
+    if (data is Map)
+      for (final MapEntry<Object?, Object?> e in data.entries)
+        if (e.key is String && e.value is int)
+          e.key! as String: e.value! as int,
+  };
 
   /// Where the node stands as of [nowUs] by its infra failures
   /// ([SchedQuarantine]); null: not quarantined.
@@ -361,6 +382,11 @@ const int kSchedQuarantineAfter = 3;
 /// ([SchedRemoteNodeState.noteInfra], BUG-6029): one may be the snapshot's
 /// (its units go elsewhere and say so there), two in a row is the node.
 const int kSchedNoEventsQuarantineAfter = 2;
+
+/// How long a node is taken to lack what a batch showed it to lack against
+/// its own probe: a day, after which it is tried again (its owner may have
+/// put it right).
+const Duration kSchedLackingFor = Duration(hours: 24);
 
 /// The first quarantine's rest; each one in a row doubles it, up to
 /// [kSchedQuarantineMax].

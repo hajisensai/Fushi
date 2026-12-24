@@ -5,6 +5,7 @@
 // (`DIST TEST VERDICT: ...`, `DIST ANALYZE: ...`, `DIST BUILD: ...`).
 // Entries: tool/heavy.dart and tool/dist_test.dart. Replaces dist_test's
 // `_main` / `_Scheduler` / `_jobOffMachine` and LocalDistWorker.
+// tests-for-changes: **/*.sh
 //
 // Observable by construction: every line printed also goes to
 // `<outputDir>/run.log`, and every batch (local or remote) leaves one line
@@ -562,15 +563,38 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
   final Map<String, Set<DistPlatform>> pins = app && affinity.existsSync()
       ? readDistAffinity(affinity.readAsStringSync())
       : <String, Set<DistPlatform>>{};
+  final Map<String, Set<String>> scripts = schedRepoScripts(spec.repoRoot);
   final Map<String, SuiteRequirement> requirements = <String, SuiteRequirement>{
     for (final String p in bytes.keys)
-      p: applyDistPin(scanSuiteRequirement(sources[p]!), pins[p]),
+      p: applyDistPin(
+        scanSuiteRequirement(sources[p]!, scripts: scripts),
+        pins[p],
+      ),
   };
   return SchedTestPlan(
     units: distUnits(weights: weights, requirements: requirements),
     weights: weights,
     excluded: excluded,
   );
+}
+
+/// What the shell scripts git tracks under [repoRoot] need of the host
+/// (dist_plan.dart distScriptCapabilities); none where git lists none.
+Map<String, Set<String>> schedRepoScripts(String repoRoot) {
+  final ProcessResult r = Process.runSync('git', <String>[
+    '-C',
+    repoRoot,
+    'ls-files',
+    '-z',
+    '--',
+    '*.sh',
+  ], stdoutEncoding: utf8);
+  if (r.exitCode != 0) return const <String, Set<String>>{};
+  return distScriptCapabilities(<String, String>{
+    for (final String p in '${r.stdout}'.split('\x00'))
+      if (p.isNotEmpty && File('$repoRoot/$p').existsSync())
+        p: File('$repoRoot/$p').readAsStringSync(),
+  });
 }
 
 /// Prints and journals one job's run: every line to the caller and to

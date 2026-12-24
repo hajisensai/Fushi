@@ -470,6 +470,11 @@ class _Job {
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
 
+  /// Units moved off a node that lacked what they need
+  /// (SchedRemoteFailureKind.lacks): their next red is the verdict, whatever
+  /// it says.
+  final Set<int> movedForLack = <int>{};
+
   /// Node name -> its worker's last memory refusal of a batch of this job
   /// (SchedJob.memShortWhy / memShortUnits); its rest ends once a batch of
   /// it runs there, its most units once what held the memory ends
@@ -710,8 +715,11 @@ class _RemoteNode {
   }
 
   /// The host executables its last probe that asked for them found
-  /// (sched_exes.dart); [exesWhy] says why there are none to go by.
-  Set<String> get exes => _state.exes;
+  /// (sched_exes.dart), less what a batch since showed it to lack
+  /// ([lacking]); [exesWhy] says why there are none to go by.
+  Set<String> get exes => _state.exes.difference(lacking);
+  Set<String> get lacking =>
+      _state.lackingAt(DateTime.now().microsecondsSinceEpoch);
   String? get exesWhy => _state.exesWhy;
   bool get exesDue =>
       _state.exesWhy == 'not probed yet' ||
@@ -2192,6 +2200,7 @@ class SchedDaemon {
       j.unresolved.add(u.id);
       j.ran(<int>[u.id]);
       j.infraNodes.remove(u.id);
+      j.movedForLack.remove(u.id);
     }
     final Object? avoid = m['avoid'];
     if (avoid is Map) {
@@ -3724,6 +3733,7 @@ class SchedDaemon {
     };
     final SchedRemoteResult r;
     String? lastEvent;
+    final SchedNodeFaultScan faults = SchedNodeFaultScan(n.remote.platform);
     try {
       r = await n.remote.run(
         t.slot,
@@ -3740,6 +3750,7 @@ class SchedDaemon {
         ),
         onLine: (String line) {
           if (line.startsWith('{')) lastEvent = line;
+          faults.add(line);
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
               'task': t.id,
@@ -3881,6 +3892,27 @@ class SchedDaemon {
         );
         return;
       }
+      // Red for nothing but what the node lacks (BUG-6497). Once per unit:
+      // what is red again elsewhere is red.
+      if (r.exitCode != 0 &&
+          j.kind == SchedJobKind.test &&
+          faults.lacks.isNotEmpty &&
+          !t.units.any(j.movedForLack.contains)) {
+        j.movedForLack.addAll(t.units);
+        n.update(
+          (SchedRemoteNodeState s) =>
+              s.noteLacking(faults.lacks, nowUs: _nowUs),
+        );
+        _remoteFailed(
+          t,
+          n,
+          SchedRemoteFailureKind.lacks,
+          'the node lacks ${_capsText(faults.lacks)}, which its tests need: '
+          '${faults.said}',
+          peakMb: peak,
+        );
+        return;
+      }
       // A verdict: whatever failed there before, the node works.
       _noteNodeHealth(t, n, _NodeHealth.verdict);
       if (j.kind == SchedJobKind.test) {
@@ -3981,6 +4013,7 @@ class SchedDaemon {
           SchedRemoteFailureKind.taken ||
           SchedRemoteFailureKind.leftovers ||
           SchedRemoteFailureKind.gone ||
+          SchedRemoteFailureKind.lacks ||
           SchedRemoteFailureKind.memory => false,
           SchedRemoteFailureKind.prepare => preparedElsewhere,
           SchedRemoteFailureKind.unreachable ||
@@ -4124,7 +4157,7 @@ class SchedDaemon {
         } else {
           (j.avoid[n.name] ??= <int>{}).addAll(t.units);
         }
-      case SchedRemoteFailureKind.other:
+      case SchedRemoteFailureKind.lacks || SchedRemoteFailureKind.other:
         (j.avoid[n.name] ??= <int>{}).addAll(t.units);
     }
     // Busy and a memory refusal are not failures of the units: someone
@@ -4897,6 +4930,7 @@ class SchedDaemon {
         'speed ${_speed(n.name, SchedJobKind.test).factor.toStringAsFixed(2)}'
         ', caps ${_capsText(<String>{...n.remote.capabilities, ...n.exes})}'
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
+        '${n.lacking.isEmpty ? '' : ' (a batch showed it lacks ${_capsText(n.lacking)})'}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
         '${n.elsewhere.isEmpty ? '' : ', in use here by ${n.elsewhere.entries.map((MapEntry<int, String> e) => '${schedSlotMark(e.key)} ${e.value}').join('; ')}'}'

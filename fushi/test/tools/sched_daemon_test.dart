@@ -1837,6 +1837,170 @@ void main() {
       });
     }
 
+    // BUG-6497: the merge gate went red round after round on suites that
+    // only wight-win failed: its session may not follow a junction, has no
+    // DPAPI key, no python3.
+    group('a red batch that says only what the node lacks (BUG-6497)', () {
+      String error(String text) => jsonEncode(<String, Object?>{
+        'testID': 3,
+        'error': text,
+        'stackTrace': '',
+        'isFailure': false,
+        'type': 'error',
+        'time': 1,
+      });
+      final String refused = error(
+        "Exists failed, path = 'C:\\\\t\\\\a' (OS Error: x, errno = 448)",
+      );
+      SchedUnit unit(int id, {Set<String> needs = const <String>{}}) =>
+          SchedUnit(
+            id: id,
+            path: 'test/u${id}_test.dart',
+            weightMs: 1000,
+            capabilities: needs,
+          );
+
+      late _FakeRemote bad;
+      late _FakeRemote good;
+      late SchedDaemon d;
+      Future<SchedClient> two() async {
+        bad = _FakeRemote('bad', platform: DistPlatform.windows)
+          ..memTotalMb = 65536
+          // Only it has node: a unit that needs it can only go there.
+          ..exes = <String>{'dir-links', 'node'};
+        good = _FakeRemote('good', platform: DistPlatform.windows)
+          ..memTotalMb = 65536
+          ..exes = <String>{'dir-links'}
+          ..probeGate = Completer<void>();
+        d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[bad, good],
+        );
+        final SchedClient c = await connect();
+        await _until(
+          () => d
+              .debugWorld()
+              .nodes
+              .singleWhere((SchedNode x) => x.name == 'bad')
+              .healthy,
+        );
+        return c;
+      }
+
+      test('it is no verdict: run elsewhere; the node takes no suite that '
+          'needs it any more, and all others', () async {
+        final SchedClient c = await two();
+        bad.says.add(refused);
+        final List<SchedJobEvent> ev = collect(
+          c.submit(
+            jobReq(0, localAllowed: false, unitList: <SchedUnit>[unit(0)]),
+          ),
+        );
+        await _until(() => bad.running.isNotEmpty);
+        bad.finish(0, exitCode: 1);
+        await _until(() => ev.whereType<SchedRemoteLost>().isNotEmpty);
+        expect(
+          ev.whereType<SchedRemoteLost>().single.why,
+          allOf(contains('lacks dir-links'), contains('errno = 448')),
+        );
+        good.probeGate!.complete();
+        await _until(() => good.running.isNotEmpty);
+        good.finish(0, exitCode: 0);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(
+          ev.whereType<SchedRemoteDone>().map(
+            (SchedRemoteDone e) => (e.node, e.exitCode),
+          ),
+          <(String, int)>[('good', 0)],
+        );
+        final SchedNode after = d.debugWorld().nodes.singleWhere(
+          (SchedNode x) => x.name == 'bad',
+        );
+        expect(after.healthy, isTrue);
+        expect(after.capabilities, <String>{
+          'node',
+        }, reason: 'its probe said it had dir-links');
+        expect(d.statusLines().join('\n'), contains('lacks dir-links'));
+
+        bad.says.clear();
+        final List<SchedJobEvent> next = collect(
+          c.submit(
+            jobReq(
+              0,
+              localAllowed: false,
+              unitList: <SchedUnit>[
+                unit(0, needs: const <String>{'dir-links'}),
+                unit(1, needs: const <String>{'dir-links'}),
+              ],
+            ),
+          ),
+        );
+        good.autoFinish = true;
+        await _until(() => next.whereType<SchedJobDone>().isNotEmpty);
+        expect(bad.runCount, 1);
+        final List<SchedJobEvent> plain = collect(
+          c.submit(
+            jobReq(
+              0,
+              localAllowed: false,
+              unitList: <SchedUnit>[
+                unit(0, needs: const <String>{'node'}),
+              ],
+            ),
+          ),
+        );
+        await _until(() => bad.runCount == 2);
+        bad.finish(0, exitCode: 0);
+        await _until(() => plain.whereType<SchedJobDone>().isNotEmpty);
+      });
+
+      test('red again elsewhere is red, whatever it says', () async {
+        final SchedClient c = await two();
+        bad.says.add(refused);
+        good.says.add(refused);
+        good.probeGate!.complete();
+        final List<SchedJobEvent> ev = collect(
+          c.submit(
+            jobReq(0, localAllowed: false, unitList: <SchedUnit>[unit(0)]),
+          ),
+        );
+        _FakeRemote at() => bad.running.isNotEmpty ? bad : good;
+        await _until(() => at().running.isNotEmpty);
+        final _FakeRemote first = at();
+        first.finish(0, exitCode: 1);
+        await _until(() => ev.whereType<SchedRemoteLost>().isNotEmpty);
+        final _FakeRemote second = first == bad ? good : bad;
+        await _until(() => second.running.isNotEmpty);
+        second.finish(0, exitCode: 1);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(
+          ev.whereType<SchedRemoteDone>().map(
+            (SchedRemoteDone e) => (e.node, e.exitCode),
+          ),
+          <(String, int)>[(second.name, 1)],
+        );
+      });
+
+      test(
+        'one error of a test\'s own beside it: the verdict stands',
+        () async {
+          final SchedClient c = await two();
+          bad.says.addAll(<String>[refused, error('Expected: true')]);
+          final List<SchedJobEvent> ev = collect(
+            c.submit(
+              jobReq(0, localAllowed: false, unitList: <SchedUnit>[unit(0)]),
+            ),
+          );
+          await _until(() => bad.running.isNotEmpty);
+          bad.finish(0, exitCode: 1);
+          await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+          expect(ev.whereType<SchedRemoteLost>(), isEmpty);
+          expect(ev.whereType<SchedRemoteDone>().single.exitCode, 1);
+          good.probeGate!.complete();
+        },
+      );
+    });
+
     // BUG-6029: wight-win ended every batch in 40 s with no test event --
     // its sqlite3.dll held by a process outside the batch -- and each went
     // down as a verdict: 1017 suites were "new reds" that never started.
