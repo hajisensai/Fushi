@@ -193,6 +193,7 @@ class MangaControlLayoutEditor extends StatelessWidget {
               itemStorageValue: (MangaControlItem item) => item.storageValue,
               itemIcon: mangaControlItemIcon,
               itemLabel: mangaControlItemLabel,
+              isRequired: (MangaControlItem item) => item.pinnedRequired,
               onDrop: (MangaControlItem item, int? index) =>
                   _move(item, slot, index: index),
               onChipActivate: _showMoveMenu,

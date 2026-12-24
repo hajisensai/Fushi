@@ -179,6 +179,7 @@ class LyricsControlLayoutEditor extends StatelessWidget {
               itemStorageValue: (LyricsControlItem item) => item.storageValue,
               itemIcon: lyricsControlItemIcon,
               itemLabel: lyricsControlItemLabel,
+              isRequired: (LyricsControlItem item) => item.pinnedRequired,
               onDrop: (LyricsControlItem item, int? index) =>
                   _move(item, slot, index: index),
               onChipActivate: _showMoveMenu,

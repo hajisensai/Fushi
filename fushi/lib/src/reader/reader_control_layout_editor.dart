@@ -278,6 +278,7 @@ class ReaderControlLayoutEditor extends StatelessWidget {
           itemStorageValue: (ReaderControlItem item) => item.storageValue,
           itemIcon: readerControlItemIcon,
           itemLabel: readerControlItemLabel,
+          isRequired: (ReaderControlItem item) => item.pinnedRequired,
           onDrop: (ReaderControlItem item, int? index) =>
               _move(context, item, slot, index: index),
           onChipActivate: _showMoveMenu,

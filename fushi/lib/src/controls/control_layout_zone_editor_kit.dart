@@ -193,6 +193,7 @@ class ControlLayoutZoneRow<S, I extends Object> extends StatelessWidget {
     required this.itemStorageValue,
     required this.itemIcon,
     required this.itemLabel,
+    required this.isRequired,
     required this.onDrop,
     required this.onChipActivate,
     this.label = '',
@@ -208,6 +209,9 @@ class ControlLayoutZoneRow<S, I extends Object> extends StatelessWidget {
   final String Function(I item) itemStorageValue;
   final IconData Function(I item) itemIcon;
   final String Function(I item) itemLabel;
+
+  /// 必需按钮（返回 / 设置……，不能移除）：胶囊画强调描边。
+  final bool Function(I item) isRequired;
   final void Function(I item, int? index) onDrop;
   final Future<void> Function(BuildContext chipContext, I item) onChipActivate;
   final String label;
@@ -262,6 +266,7 @@ class ControlLayoutZoneRow<S, I extends Object> extends StatelessWidget {
                                   item: items[i],
                                   icon: itemIcon(items[i]),
                                   label: itemLabel(items[i]),
+                                  isRequired: isRequired(items[i]),
                                   touch: touch,
                                   insertMarker: c.isNotEmpty,
                                   onActivate: onChipActivate,
@@ -329,6 +334,7 @@ class ControlLayoutDraggableChip<I extends Object> extends StatelessWidget {
     required this.item,
     required this.icon,
     required this.label,
+    required this.isRequired,
     required this.touch,
     required this.insertMarker,
     required this.onActivate,
@@ -337,6 +343,7 @@ class ControlLayoutDraggableChip<I extends Object> extends StatelessWidget {
   final I item;
   final IconData icon;
   final String label;
+  final bool isRequired;
   final bool touch;
   final bool insertMarker;
   final Future<void> Function(BuildContext chipContext, I item) onActivate;
@@ -349,6 +356,7 @@ class ControlLayoutDraggableChip<I extends Object> extends StatelessWidget {
         final Widget chip = ControlLayoutChipFace(
           icon: icon,
           label: label,
+          isRequired: isRequired,
           insertMarker: insertMarker,
         );
         // 拖动反馈画在 Overlay 里，拿到的是无界宽度；胶囊内的文字可收缩（Flexible），
@@ -364,6 +372,7 @@ class ControlLayoutDraggableChip<I extends Object> extends StatelessWidget {
               child: ControlLayoutChipFace(
                 icon: icon,
                 label: label,
+                isRequired: isRequired,
                 lifted: true,
               ),
             ),
@@ -402,11 +411,7 @@ class ControlLayoutDraggableChip<I extends Object> extends StatelessWidget {
               child: InkWell(
                 customBorder: const StadiumBorder(),
                 onTap: () => unawaited(onActivate(chipContext, item)),
-                child: Semantics(
-                  button: true,
-                  label: label,
-                  child: draggable,
-                ),
+                child: Semantics(button: true, label: label, child: draggable),
               ),
             ),
           ),
@@ -416,18 +421,20 @@ class ControlLayoutDraggableChip<I extends Object> extends StatelessWidget {
   }
 }
 
-/// 胶囊本体：圆角胶囊 + 细边框 + 图标 + 短标签。
+/// 胶囊本体：chip 底色 + 与它配对的前景 + 图标 + 短标签；必需按钮多一圈强调描边。
 class ControlLayoutChipFace extends StatelessWidget {
   const ControlLayoutChipFace({
     super.key,
     required this.icon,
     required this.label,
+    required this.isRequired,
     this.insertMarker = false,
     this.lifted = false,
   });
 
   final IconData icon;
   final String label;
+  final bool isRequired;
   final bool insertMarker;
   final bool lifted;
 
@@ -436,37 +443,32 @@ class ControlLayoutChipFace extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color bg = roles.chipSurface;
-    final Color fg = roles.label;
-    final Color accent = roles.accent;
+    final Color fg = roles.onChipSurface;
+    final Color marker = roles.accent;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         AnimatedContainer(
           duration: fushiMotionDuration(context, FushiMotion.short),
-          curve: FushiMotion.standard,
           width: insertMarker ? 3 : 0,
           height: 28,
           margin: EdgeInsets.only(right: insertMarker ? 4 : 0),
-          decoration: BoxDecoration(
-            color: accent,
-            borderRadius: BorderRadius.circular(2),
+          decoration: ShapeDecoration(
+            color: marker,
+            shape: const StadiumBorder(),
           ),
         ),
         // 长文案（窄槽 / 长译文）在槽宽内收缩、单行省略，而不是撑破 Row。
         Flexible(
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            constraints: const BoxConstraints(minHeight: 36),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: ShapeDecoration(
               color: bg,
               shape: StadiumBorder(
-                side: BorderSide(
-                  color: lifted
-                      ? accent
-                      : theme.colorScheme.outlineVariant.withValues(
-                          alpha: 0.75,
-                        ),
-                  width: lifted ? 1.5 : 1,
-                ),
+                side: isRequired
+                    ? BorderSide(color: marker.withValues(alpha: 0.6))
+                    : BorderSide.none,
               ),
               shadows: lifted
                   ? <BoxShadow>[
@@ -476,7 +478,7 @@ class ControlLayoutChipFace extends StatelessWidget {
                         offset: const Offset(0, 4),
                       ),
                     ]
-                  : null,
+                  : const <BoxShadow>[],
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -512,7 +514,11 @@ class ControlLayoutTargetSwitcher extends StatefulWidget {
 
   final bool Function(Size viewportSize) initialCompact;
   final String keyPrefix;
-  final Widget Function(BuildContext context, bool compact, VoidCallback refresh)
+  final Widget Function(
+    BuildContext context,
+    bool compact,
+    VoidCallback refresh,
+  )
   builder;
 
   @override
