@@ -148,7 +148,8 @@ void main() {
       },
     );
 
-    test('clock skew within tolerance is not evidence of movement', () {
+    test('clock skew within tolerance is not evidence of movement; no agreed '
+        'page and both still: the user decides', () {
       expect(
         _decide(
           serverPage: 7,
@@ -157,7 +158,7 @@ void main() {
           localAt: 10 * _min,
           lastSync: 10 * _min,
         ).action,
-        KavitaSyncAction.none,
+        KavitaSyncAction.conflict,
       );
     });
 

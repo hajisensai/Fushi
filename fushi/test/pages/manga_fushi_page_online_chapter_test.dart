@@ -5,10 +5,13 @@ import 'dart:typed_data';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
+import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -55,7 +58,7 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
   );
 
   @override
-  OnlineMangaRuntimeKind get kind => OnlineMangaRuntimeKind.mihon;
+  OnlineMangaRuntimeKind kind = OnlineMangaRuntimeKind.mihon;
 
   @override
   bool get isSupportedOnThisPlatform => true;
@@ -308,12 +311,21 @@ OnlineMangaLibraryEntry _entry() => const OnlineMangaLibraryEntry(
   chapters: _chapters,
 );
 
-Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
+Future<void> _writeDownloadedChapter(
+  String bookDir,
+  String chapterKey, {
+  int extraPages = 0,
+}) async {
   final Directory chapterDir = mangaChapterDirectory(bookDir, chapterKey);
   final Directory images = mangaChapterImagesDirectory(chapterDir);
   await images.create(recursive: true);
   await File(p.join(images.path, 'page-000001.jpg')).writeAsBytes(<int>[1]);
   await File(p.join(images.path, 'page-000002.jpg')).writeAsBytes(<int>[2]);
+  for (int i = 0; i < extraPages; i++) {
+    await File(
+      p.join(images.path, 'page-00000${i + 3}.jpg'),
+    ).writeAsBytes(<int>[3 + i]);
+  }
   await mangaChapterJsonFile(chapterDir).writeAsString(
     jsonEncode(<String, Object?>{
       'pages': <Map<String, Object?>>[
@@ -329,9 +341,87 @@ Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
           'height': 150,
           'blocks': <Object?>[],
         },
+        for (int i = 0; i < extraPages; i++)
+          <String, Object?>{
+            'url': 'images/page-00000${i + 3}.jpg',
+            'width': 100,
+            'height': 150,
+            'blocks': <Object?>[],
+          },
       ],
     }),
   );
+}
+
+const String _kavitaChapterKey = '201';
+
+OnlineMangaLibraryEntry _kavitaEntry() => const OnlineMangaLibraryEntry(
+  runtime: OnlineMangaRuntimeKind.kavita,
+  extensionPackage: '',
+  sourceId: 'srv',
+  series: OnlineMangaSeries(
+    key: '42',
+    title: 'Kavita series',
+    raw: <String, Object?>{'libraryId': 1},
+  ),
+  chapters: <OnlineMangaChapter>[
+    OnlineMangaChapter(
+      key: _kavitaChapterKey,
+      name: 'Chapter 1',
+      number: 1,
+      raw: <String, Object?>{'volumeId': 11, 'pages': 4},
+    ),
+  ],
+);
+
+/// 本机起的假 Kavita：读进度恒回 [page]（时刻 = 现在），记下推上来的页。
+class _KavitaServer {
+  _KavitaServer._(this._http, this.page) {
+    _http.listen((HttpRequest request) async {
+      final String body = await utf8.decodeStream(request);
+      final Object? reply;
+      switch (request.uri.path) {
+        case '/api/Plugin/authenticate':
+          reply = <String, Object?>{'token': 'jwt'};
+        case '/api/Reader/get-progress':
+          reply = <String, Object?>{
+            'chapterId': 201,
+            'pageNum': page,
+            'lastModifiedUtc': DateTime.now().toUtc().toIso8601String(),
+          };
+        case '/api/Reader/progress':
+          pushedPages.add(
+            (jsonDecode(body) as Map<String, Object?>)['pageNum']! as int,
+          );
+          reply = null;
+        default:
+          reply = null;
+      }
+      request.response.headers.contentType = ContentType.json;
+      if (reply != null) request.response.write(jsonEncode(reply));
+      await request.response.close();
+    });
+  }
+
+  static Future<_KavitaServer> start({required int page}) async =>
+      _KavitaServer._(
+        await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        page,
+      );
+
+  final HttpServer _http;
+  final int page;
+  final List<int> pushedPages = <int>[];
+
+  KavitaServerConfig get config => KavitaServerConfig(
+    id: 'srv',
+    name: 'Kavita',
+    serverUrl: Uri.parse('http://127.0.0.1:${_http.port}'),
+    apiKey: 'K',
+    allowInsecureHttp: true,
+  );
+
+  Future<void> stop() => _http.close(force: true);
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
@@ -517,6 +607,146 @@ void main() {
       );
     });
   });
+
+  // BUG-6475：冲突弹窗没选就关掉，关书补报的是**屏上的页**，它未必等于本地存的页
+  // （读完的章从头看、双页展开报一屏的首页）。没翻过页就不推，真翻了才推。
+  for (final ({
+        String name,
+        Size view,
+        int localPage,
+        bool finished,
+        int serverPage,
+        String landing,
+        int turned,
+      })
+      c
+      in <
+        ({
+          String name,
+          Size view,
+          int localPage,
+          bool finished,
+          int serverPage,
+          String landing,
+          int turned,
+        })
+      >[
+        (
+          name: '读完的章从头看',
+          view: const Size(600, 1000),
+          localPage: 3,
+          finished: true,
+          serverPage: 2,
+          landing: '1',
+          turned: 1,
+        ),
+        (
+          name: '双页展开',
+          view: const Size(1200, 700),
+          localPage: 2,
+          finished: false,
+          serverPage: 0,
+          landing: '2',
+          turned: 3,
+        ),
+      ]) {
+    testWidgets('Kavita 冲突没裁决（${c.name}）：不翻页关书不推落点，真翻页才推', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = c.view;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      adapter.kind = OnlineMangaRuntimeKind.kavita;
+      final HttpOverrides? overrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = overrides);
+      addTearDown(KavitaApiRegistry.instance.closeAll);
+      final Finder currentPage = find.byKey(
+        const ValueKey<String>('manga_slider_current_page'),
+      );
+
+      await tester.runAsync(() async {
+        final _KavitaServer server = await _KavitaServer.start(
+          page: c.serverPage,
+        );
+        try {
+          await _MangaTestAppModel(
+            db,
+            library,
+            root,
+          ).prefsRepo.setKavitaServers(<KavitaServerConfig>[server.config]);
+          final EpubBookRow row = await library.add(_kavitaEntry());
+          await _writeDownloadedChapter(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            _kavitaChapterKey,
+            extraPages: 2,
+          );
+          // 本机存的页与服务器不同、都是刚写的：从没同步过，时刻分不出先后 = 冲突。
+          final int now = DateTime.now().millisecondsSinceEpoch;
+          await landMangaChapterStates(
+            db,
+            bookUid: row.uid,
+            incoming: <String, RemoteMangaChapterState>{
+              _kavitaChapterKey: RemoteMangaChapterState(
+                lastPage: c.localPage,
+                lastFraction: 0,
+                pageCount: 4,
+                readAt: c.finished ? now : null,
+                updatedAtMs: now,
+              ),
+            },
+            nowMs: now,
+          );
+
+          Future<void> openAndDismiss() async {
+            // 页面拆掉时 ProviderScope 连 AppModel 一起释放：每次开书一份新的。
+            await tester.pumpWidget(
+              _harness(_MangaTestAppModel(db, library, root), row.bookKey),
+            );
+            final Finder dialog = find.byKey(
+              const ValueKey<String>('kavita-progress-conflict'),
+            );
+            await _pumpUntil(tester, dialog);
+            Navigator.of(tester.element(dialog)).pop();
+            await _pumpUntil(
+              tester,
+              find.byKey(const ValueKey<String>('manga_content_ready')),
+            );
+            await untilRealAsync(() async {
+              await tester.pump(const Duration(milliseconds: 50));
+              return dialog.evaluate().isEmpty;
+            }, what: 'conflict dialog closed');
+          }
+
+          Future<void> closeBook() async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await ExitFlushRegistry.instance.flushAll();
+          }
+
+          await openAndDismiss();
+          expect(tester.widget<Text>(currentPage).data, startsWith(c.landing));
+          await closeBook();
+
+          // 再开一次、真翻一页：推送按先后逐个发，上一次关书要是推了落点，会排在前面。
+          await openAndDismiss();
+          final String? before = tester.widget<Text>(currentPage).data;
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await untilRealAsync(() async {
+            await tester.pump();
+            return tester.widget<Text>(currentPage).data != before;
+          }, what: 'reader turned one page');
+          await closeBook();
+          await untilRealAsync(
+            () async => server.pushedPages.contains(c.turned),
+            what: 'the turned page reached the server',
+          );
+          expect(server.pushedPages, <int>[c.turned]);
+        } finally {
+          await server.stop();
+        }
+      });
+    });
+  }
 
   testWidgets('在线条目 + 当前章未下载且直读失败 → 「本章未下载」态：入队按钮在、返回键在', (
     WidgetTester tester,

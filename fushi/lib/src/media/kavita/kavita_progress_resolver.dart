@@ -5,7 +5,8 @@
 ///
 /// 1. 用「上次成功同步的时刻」[lastSyncAt] 作基线，问两个问题——自那以后服务器
 ///    变过吗？本地变过吗？（各自都加 [kKavitaClockSkewToleranceMs] 容差）
-/// 2. 只有一侧变过 → 以变过的一侧为准；两侧都变过 → 冲突，交给 UI 问用户；
+/// 2. 只有一侧变过 → 以变过的一侧为准；两侧都变过，或都没变而页号不同 → 冲突，
+///    交给 UI 问用户；
 /// 3. 从没同步过（[lastSyncAt] 为空）→ 只能直接比较两侧时间戳，差距在容差内按
 ///    冲突处理，免得因为时钟偏差悄悄丢掉一侧的进度。
 ///
@@ -156,8 +157,14 @@ KavitaSyncDecision resolveKavitaProgress({
   if (localMoved) {
     return const KavitaSyncDecision(KavitaSyncAction.pushLocal);
   }
-  // 两侧自上次同步后都没动，页号却不同（比如上次同步后用户在别处手改）：不动。
-  return const KavitaSyncDecision(KavitaSyncAction.none);
+  // 两侧自上次同步后都没动、页号却不同，又没有一致的页可依：这份分叉从没谈拢过（旧版本
+  // 给没裁决的冲突也记了同步时刻），时钟说不清谁更新，问用户。
+  return KavitaSyncDecision(
+    KavitaSyncAction.conflict,
+    preferred: server >= local
+        ? KavitaSyncAction.adoptServer
+        : KavitaSyncAction.pushLocal,
+  );
 }
 
 /// 一章读到哪算「读完」：最后一页（0 起：`page >= pages - 1`）。

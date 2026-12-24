@@ -273,17 +273,11 @@ class KavitaProgressSync {
     if (server.pageNum == _ownership.writtenSince(_lastSyncAt)) return false;
     final DateTime? modified = server.lastModifiedUtc;
     if (modified == null) return false; // 服务器没有这章记录
-    // 有「上次两侧一致的页」就不看时钟（同 [resolveKavitaProgress]）：按时刻比会把上次同步
-    // 后两分钟容差内的改动当成没动过。
+    // 只认「上次两侧一致的页」，不看时钟（同 [resolveKavitaProgress]）：按时刻比会把上次
+    // 同步后两分钟容差内的改动当成没动过。没有这一页（从没一致过，或旧版本只记了时刻）时
+    // 服务器有真实进度（>0 页）就不盲推，交给打开时的拉取流程裁决。
     final int? agreed = _lastPushedPage;
-    if (agreed != null) return server.pageNum != agreed;
-    final int? since = _lastSyncAt;
-    if (since == null) {
-      // 从没同步过：服务器有真实进度（>0 页）就不盲推，交给上层拉取流程裁决。
-      return server.pageNum > 0;
-    }
-    return modified.millisecondsSinceEpoch >
-        since + kKavitaClockSkewToleranceMs;
+    return agreed == null ? server.pageNum > 0 : server.pageNum != agreed;
   }
 
   void dispose() {

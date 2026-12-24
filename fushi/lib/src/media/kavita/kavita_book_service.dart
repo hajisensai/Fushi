@@ -17,7 +17,7 @@
 /// 所有删除都走书架删书原语 `ReaderFushiSource.deleteBook`（删行 + 解压目录 + 有声书
 /// 副本，与书架单删同一条路），不裸删目录。删之前若本地阅读位置还没同步到服务器，先
 /// 推一次（[KavitaProgressSync]，带「不覆盖更新的服务器进度」校验）；推不出去（离线 /
-/// 无服务器配置）就**保留**这本书，不丢本地进度。服务器进度本身在服务器上，绑定靠
+/// 无服务器配置 / 两侧进度分叉、要用户裁决）就**保留**这本书，不丢本地进度。服务器进度本身在服务器上，绑定靠
 /// 「服务器配置 id + chapterId」由 Kavita 页重建，所以删掉本地行不丢同步身份。
 ///
 /// 删书原语会连带删掉书签 / 单书 CSS / 有声书与字幕配对 / 标签 / 合集成员身份，以及
@@ -88,7 +88,8 @@ enum KavitaLocalRemoval {
   /// 本地文件与书架条目已删。
   removed,
 
-  /// 本地有尚未同步到服务器的进度、且这次推不出去：书保留。
+  /// 本地有尚未同步到服务器的进度、且这次推不出去（离线，或与服务器分叉、等用户打开时
+  /// 裁决）：书保留。
   keptUnsynced,
 
   /// 不是 Kavita 书 / 删除原语失败。
@@ -817,12 +818,13 @@ class KavitaBookService {
     return latest;
   }
 
-  /// 本地阅读位置是否已经和服务器一致（或已被服务器上更新的进度取代）。
+  /// 删本地副本之前的唯一判定：确认本地没有独有的进度，或服务器已经包含它。
   ///
   /// 基线是绑定里的 `lastPushedPage`（最近一次两侧一致的脊柱页；从没同步过 = 0，即
-  /// 书首）。本地停在基线上 = 没有要推的。动过就推一次：成功 = 已同步；服务器自上次
-  /// 同步后被别处推进过（[KavitaProgressSync] 拒推）= 服务器那边更新，本地这份已过时，
-  /// 删掉不丢东西；其余（离线 / 超时 / 无服务器配置）= 没保住，返回 false。
+  /// 书首）。本地停在基线上 = 没有要推的。动过就推一次：成功 = 已同步；其余都
+  /// 返回 false、保留：离线 / 超时 / 无服务器配置，以及服务器停在别的页（[KavitaProgressSync]
+  /// 拒推）——两侧分叉由用户下次打开时裁决，在这里删掉等于替用户选了服务器那份。旧版本
+  /// 留下的绑定（有同步时刻、没有一致的页）走同一条：打开时会问，选完就有了基线，照常能清。
   ///
   /// 阅读器正开着这本书时跳过（返回 false）：位置归阅读会话推。这里的推送也不接手写入，
   /// 推的途中书被打开，剩下的归那个会话。
@@ -846,7 +848,6 @@ class KavitaBookService {
     final int? lastSyncAt = pushedAt == null
         ? pulledAt
         : (pulledAt == null || pushedAt > pulledAt ? pushedAt : pulledAt);
-    bool serverNewer = false;
     final KavitaProgressSync sync = KavitaProgressSync(
       api: api,
       target: KavitaProgressTarget(
@@ -860,7 +861,6 @@ class KavitaBookService {
       lastPushedPage: binding.lastPushedPage,
       lastSyncAt: lastSyncAt,
       nowMs: _nowMs,
-      onServerNewer: (KavitaProgress _) => serverNewer = true,
     );
     try {
       sync.reportPage(local.sectionIndex);
@@ -868,15 +868,13 @@ class KavitaBookService {
         _pushTimeout,
         onTimeout: () => false,
       );
-      if (pushed) {
-        await bindings.recordSync(
-          row.bookKey,
-          pushed: true,
-          page: local.sectionIndex,
-        );
-        return true;
-      }
-      return serverNewer;
+      if (!pushed) return false;
+      await bindings.recordSync(
+        row.bookKey,
+        pushed: true,
+        page: local.sectionIndex,
+      );
+      return true;
     } finally {
       sync.dispose();
     }
