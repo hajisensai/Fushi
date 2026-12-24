@@ -190,6 +190,29 @@ void main() {
       );
     });
 
+    // BUG-6442：与 app 还原点同一个保留函数，逐日跑才看得出周档 / 月档攒不攒得下来。
+    test('每天自动备份、修剪一次，跑半年：始终有一份 60 天以前的', () {
+      List<ServerBackupEntry> list = <ServerBackupEntry>[];
+      for (int day = 0; day < 180; day++) {
+        final DateTime at = now.add(Duration(days: day));
+        list.insert(0, _e(ServerBackupKind.auto, at));
+        final List<ServerBackupEntry> doomed = planServerBackupPrune(
+          list,
+          now: at,
+          maxTotalBytes: null,
+        );
+        list = <ServerBackupEntry>[
+          for (final ServerBackupEntry e in list)
+            if (!doomed.contains(e)) e,
+        ];
+        if (day < 90) continue;
+        expect(
+          at.difference(list.last.createdAt).inDays,
+          inInclusiveRange(60, 89),
+        );
+      }
+    });
+
     test('总大小上限只删自动备份，最新一份与刚写好的那份不删', () {
       final List<ServerBackupEntry> list = <ServerBackupEntry>[
         _e(ServerBackupKind.auto, now.subtract(const Duration(hours: 1)), 600),

@@ -6,8 +6,9 @@
 /// 3. 年龄不超过 [BackupRetentionPolicy.keepAllWithin]（`<=`，正好等于也留）；
 /// 4. 分层：最近 [BackupRetentionPolicy.dailyDays] 天每天留最新一份、最近
 ///    [BackupRetentionPolicy.weeklyWeeks] 周每周一份、最近
-///    [BackupRetentionPolicy.monthlyMonths] 个月每月一份。桶按年龄切（第 n 天 = 年龄整天数 n，
-///    一周 = 7 天，一个月 = 30 天），与时区、夏令时无关。
+///    [BackupRetentionPolicy.monthlyMonths] 个月每月一份。窗口按年龄算；桶按备份自身时刻的
+///    UTC 天号切（一周 = 7 天，一个月 = 30 天），与时区、夏令时无关。桶不能按年龄切：那样备份
+///    每天往下一个桶挪，每天备份时刚满 7 天的总把更老的顶掉，周档月档永远攒不出来（BUG-6442）。
 ///
 /// 之后若设了 [BackupRetentionPolicy.maxTotalBytes]，在留下的那些里从最旧的开始删，直到总大小
 /// 不超过上限；[protect] 认出的（例如刚写好的那一份）和最新 [keepMinimum] 份不参与。
@@ -78,11 +79,13 @@ List<T> planBackupRetention<T>(
     final int days = age.inDays;
     // 新 → 旧遍历：每个桶第一次出现的就是那个桶里最新的一份。不管这一份是因为哪条规则
     // 留下的，它都占住自己的桶（同一天里已经有更新的一份留着，更旧的就不必再留）。
-    if (days < policy.dailyDays && dayBuckets.add(days)) keep[i] = true;
-    if (days < policy.weeklyWeeks * 7 && weekBuckets.add(days ~/ 7)) {
+    final int epochDay =
+        at.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+    if (days < policy.dailyDays && dayBuckets.add(epochDay)) keep[i] = true;
+    if (days < policy.weeklyWeeks * 7 && weekBuckets.add(epochDay ~/ 7)) {
       keep[i] = true;
     }
-    if (days < policy.monthlyMonths * 30 && monthBuckets.add(days ~/ 30)) {
+    if (days < policy.monthlyMonths * 30 && monthBuckets.add(epochDay ~/ 30)) {
       keep[i] = true;
     }
   }
