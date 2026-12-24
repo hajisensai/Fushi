@@ -722,7 +722,8 @@ final class FfcZipWriter {
     });
   }
 
-  /// 释放原生写入句柄；幂等。
+  /// 释放原生写入句柄；幂等。磁盘写入器没有成功 [finish] 就释放时，目标文件一并删掉——
+  /// 不留一个能打开、但条目不全的包。
   void close() {
     if (isClosed) return;
     _b.writerClose.fn(_handle);

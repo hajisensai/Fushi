@@ -12,7 +12,7 @@ use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Cursor, Read, Write};
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
@@ -282,6 +282,20 @@ enum ZipTarget {
 
 struct ZipWriterHandle {
     target: ZipTarget,
+    /// 磁盘写入器还没成功封口的目标文件；[finish_file](Self::finish_file) 成功后清空。
+    unfinished_path: Option<PathBuf>,
+}
+
+/// 没有成功封口就释放（取消、写失败、调用方中途抛错）时删掉目标文件：`ZipWriter` 自己的 `Drop`
+/// 会补写中央目录，留下的是一个能打开、但条目不全的包。
+impl Drop for ZipWriterHandle {
+    fn drop(&mut self) {
+        // 先放掉写入器、关上文件，再删（Windows 上打开着的文件删不掉）。
+        self.target = ZipTarget::Finished;
+        if let Some(path) = self.unfinished_path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 fn is_already_compressed_name(name: &str) -> bool {
@@ -378,10 +392,22 @@ fn write_bytes_to<W: Write + io::Seek>(
     writer
         .start_file(name, opts)
         .map_err(|e| FfiError::io("zip start_file", io::Error::other(e)))?;
-    writer
+    let written = writer
         .write_all(data)
-        .map_err(|e| FfiError::io("zip write_bytes", e))?;
-    Ok(())
+        .map_err(|e| FfiError::io("zip write_bytes", e));
+    keep_or_abort_entry(writer, written)
+}
+
+/// 条目内容写到一半失败 / 取消时把这个条目从包里撤掉：不撤的话它会带着截断的内容和一份
+/// 「正确」的 CRC 进中央目录，读方分不出来。撤不掉（底层写坏了）时仍报原来的错。
+fn keep_or_abort_entry<W: Write + io::Seek, T>(
+    writer: &mut ZipWriter<W>,
+    written: Result<T, FfiError>,
+) -> Result<T, FfiError> {
+    if written.is_err() {
+        let _ = writer.abort_file();
+    }
+    written
 }
 
 fn write_file_to<W: Write + io::Seek>(
@@ -428,6 +454,17 @@ fn write_file_to<W: Write + io::Seek>(
         .start_file(name, opts)
         .map_err(|e| FfiError::io("zip start_file", io::Error::other(e)))?;
 
+    let copied = copy_into_entry(writer, &mut file, cancel, progress);
+    keep_or_abort_entry(writer, copied)
+}
+
+/// 把 [file] 余下的内容流式写进当前条目，返回读入字节数。
+fn copy_into_entry<W: Write + io::Seek, R: Read>(
+    writer: &mut ZipWriter<W>,
+    file: &mut R,
+    cancel: Option<&AtomicU32>,
+    progress: Option<&[AtomicU64; 2]>,
+) -> Result<u64, FfiError> {
     let mut buf = vec![0u8; COPY_CHUNK];
     let mut written = 0u64;
     loop {
@@ -477,12 +514,14 @@ impl ZipWriterHandle {
         let writer = ZipWriter::new(BufWriter::with_capacity(COPY_CHUNK, file));
         Ok(Self {
             target: ZipTarget::File(writer),
+            unfinished_path: Some(path.to_path_buf()),
         })
     }
 
     fn create_mem() -> Self {
         Self {
             target: ZipTarget::Memory(ZipWriter::new(Cursor::new(Vec::new()))),
+            unfinished_path: None,
         }
     }
 
@@ -544,6 +583,7 @@ impl ZipWriterHandle {
                     .finish()
                     .map_err(|e| FfiError::io("finish zip", io::Error::other(e)))?;
                 buf.flush().map_err(|e| FfiError::io("flush zip", e))?;
+                self.unfinished_path = None;
                 Ok(())
             }
             ZipTarget::Memory(_) => Err(FfiError::invalid_argument(
@@ -962,7 +1002,7 @@ pub unsafe extern "C" fn ffc_archive_zip_writer_finish_mem(
     })
 }
 
-/// 释放 ZIP 写入器句柄（空指针无操作；未封口时自动丢弃清理）。
+/// 释放 ZIP 写入器句柄（空指针无操作；磁盘写入器没有成功封口时一并删掉目标文件）。
 ///
 /// # Safety
 /// `handle` 为空，或由本模块创建且尚未释放。
@@ -1094,6 +1134,81 @@ mod tests {
         );
         assert_eq!(fs::read(&dest).unwrap(), payload);
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unfinished_file_writer_leaves_no_archive_behind() {
+        let dir = temp_dir("unfinished");
+        let zip_path = dir.join("out.zip");
+        let mut w = ZipWriterHandle::create_file(&zip_path).unwrap();
+        w.add_bytes("a.txt", b"payload", write_method::STORED, -1, 0, 0)
+            .unwrap();
+        assert!(zip_path.exists());
+        drop(w);
+        assert!(!zip_path.exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 读到一半被取消：该条目整个撤掉，之前与之后写入的条目完好。
+    #[test]
+    fn entry_cancelled_midway_is_dropped_from_the_archive() {
+        /// 吐出第一块之后把取消标志置位的读取端。
+        struct CancelAfterFirstRead<'a> {
+            left: usize,
+            cancel: &'a AtomicU32,
+        }
+        impl Read for CancelAfterFirstRead<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let n = buf.len().min(self.left);
+                // 不可压缩的内容：确保已有字节落进底层写入器。
+                for (i, b) in buf[..n].iter_mut().enumerate() {
+                    *b = (i.wrapping_mul(2_654_435_761) >> 13) as u8;
+                }
+                self.left -= n;
+                self.cancel.store(1, Ordering::Release);
+                Ok(n)
+            }
+        }
+
+        for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
+            let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+            write_bytes_to(
+                &mut w,
+                "before.txt",
+                b"before",
+                write_method::STORED,
+                -1,
+                0,
+                0,
+            )
+            .unwrap();
+            w.start_file("big.bin", build_options(method, -1, 0, 0, 0).unwrap())
+                .unwrap();
+            let cancel = AtomicU32::new(0);
+            let mut src = CancelAfterFirstRead {
+                left: COPY_CHUNK * 4,
+                cancel: &cancel,
+            };
+            let copied = copy_into_entry(&mut w, &mut src, Some(&cancel), None);
+            let err = keep_or_abort_entry(&mut w, copied).unwrap_err();
+            assert_eq!(err.status, status::CANCELLED);
+            write_bytes_to(
+                &mut w,
+                "after.txt",
+                b"after",
+                write_method::DEFLATED,
+                -1,
+                0,
+                0,
+            )
+            .unwrap();
+            let bytes = w.finish().unwrap().into_inner();
+
+            let mut r = ZipReaderHandle::open_bytes(bytes).unwrap();
+            assert_eq!(r.entries().unwrap().0, vec!["before.txt", "after.txt"]);
+            assert_eq!(r.read_entry(0, 0).unwrap(), b"before");
+            assert_eq!(r.read_entry(1, 0).unwrap(), b"after");
+        }
     }
 
     #[test]

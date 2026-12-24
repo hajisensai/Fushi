@@ -150,6 +150,25 @@ void main() {
     }
   });
 
+  test('没有封口就 close 的磁盘写入器不留下文件（取消 / 中途失败）', () {
+    final File src = File(p.join(tmp.path, 'src.txt'))
+      ..writeAsStringSync('payload');
+    final String zipPath = p.join(tmp.path, 'cancelled.zip');
+    final FfcCancelFlag cancelled = FfcCancelFlag.create()..cancel();
+    final FfcZipWriter writer = FfcZipWriter.createFile(zipPath);
+    try {
+      writer.addBytes('done.txt', utf8.encode('done'));
+      expect(
+        () => writer.addFile('src.txt', src.path, cancel: cancelled),
+        throwsA(isA<NativeCallCancelled>()),
+      );
+    } finally {
+      writer.close();
+      cancelled.dispose();
+    }
+    expect(File(zipPath).existsSync(), isFalse);
+  });
+
   test('损坏 CRC 的 ZIP 条目会被拒绝，且流式解压不留半成品文件', () {
     final FfcZipWriter writer = FfcZipWriter.createInMemory();
     final Uint8List zipBytes;
