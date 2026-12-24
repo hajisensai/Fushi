@@ -106,6 +106,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/misc/visual_scroll_metrics.dart';
 
 // ── 「玻璃」设计系统的共享原语 ────────────────────────────────────────────
 //
@@ -5750,7 +5751,7 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     final double? after = widget.revealTitleAfterScroll;
     if (after == null) return;
     final ScrollMetrics? metrics = _verticalScrollMetrics(notification);
-    if (metrics != null) _titleRevealed.value = metrics.extentBefore > after;
+    if (metrics != null) _titleRevealed.value = metrics.extentAbove > after;
   }
 
   bool _trackScrolledUnder(Notification notification) {
@@ -5758,7 +5759,7 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     // 只看竖向轴、不限深度：正文常是横向 TabBarView 套各页竖向列表（统计
     // 中心），竖向滚动的 depth 是 1。
     final ScrollMetrics? metrics = _verticalScrollMetrics(notification);
-    if (metrics != null) _scrolledUnder.value = metrics.extentBefore > 0;
+    if (metrics != null) _scrolledUnder.value = metrics.extentAbove > 0;
     return false;
   }
 
@@ -5898,7 +5899,7 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
                                 );
                                 if (m != null) {
                                   _appleScrolledUnder.value =
-                                      m.extentBefore > 0.5;
+                                      m.extentAbove > 0.5;
                                 }
                               }
                               return floatingChrome &&

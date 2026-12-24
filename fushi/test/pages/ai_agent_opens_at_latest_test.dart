@@ -21,6 +21,11 @@ class _Controller extends ChangeNotifier
   @override
   final List<AgentEntry> entries;
 
+  void add(AgentEntry entry) {
+    entries.add(entry);
+    notifyListeners();
+  }
+
   @override
   int get undoableCount => 0;
   @override
@@ -63,24 +68,21 @@ class _Controller extends ChangeNotifier
   AiAgentSessionLibrary? get sessionLibrary => null;
 }
 
-void main() {
-  testWidgets('opening a long conversation lands on the latest message', (
-    WidgetTester tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(800, 700);
-    addTearDown(tester.view.reset);
+AgentEntry _entry(String id, String kind, String text) =>
+    AgentEntry.fromJson(<String, Object?>{
+      'id': id,
+      'kind': kind,
+      'createdAt': 0,
+      'text': text,
+      'status': 'none',
+    });
 
-    final List<AgentEntry> entries = <AgentEntry>[
-      for (int i = 0; i < 40; i++)
-        AgentEntry.fromJson(<String, Object?>{
-          'id': 's-$i',
-          'kind': 'user',
-          'createdAt': i,
-          'text': 'message-$i',
-          'status': 'none',
-        }),
-    ];
+void main() {
+  Future<void> pumpConversation(
+    WidgetTester tester,
+    _Controller controller, {
+    bool compact = false,
+  }) async {
     final ThemeData base = buildFushiThemeData(
       scheme: buildFushiColorScheme(
         seedColor: kFushiDefaultSeed,
@@ -96,13 +98,83 @@ void main() {
         builder: (BuildContext context, Widget? app) =>
             FushiFocusRoot(child: app!),
         home: Scaffold(
-          body: AiAgentConversation(controller: _Controller(entries)),
+          body: AiAgentConversation(controller: controller, compact: compact),
         ),
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('opening a long conversation lands on the latest message', (
+    WidgetTester tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 700);
+    addTearDown(tester.view.reset);
+
+    await pumpConversation(
+      tester,
+      _Controller(<AgentEntry>[
+        for (int i = 0; i < 40; i++) _entry('s-$i', 'user', 'message-$i'),
+      ]),
+    );
 
     expect(find.text('message-39'), findsOneWidget, reason: '最新一条要在视野里');
     expect(find.text('message-0'), findsNothing, reason: '第一条不该还在视野里');
+  });
+
+  // 开头几条很短、后面夹着很长的回复：按已建条目估出来的末尾离真正的末尾很远。
+  final String long = <String>[
+    for (int i = 0; i < 60; i++) '- 第 $i 项：这是一段比较长的说明文字',
+  ].join('\n');
+  List<AgentEntry> mixed() => <AgentEntry>[
+    for (int i = 0; i < 12; i++) _entry('short-$i', 'user', 'short-$i'),
+    for (int i = 0; i < 5; i++) ...<AgentEntry>[
+      _entry('long-$i', 'assistant', long),
+      _entry('q-$i', 'user', 'question-$i'),
+    ],
+  ];
+
+  for (final (String shape, bool compact, Size size) in <(String, bool, Size)>[
+    ('侧栏', true, const Size(420, 900)),
+    ('底部面板', true, const Size(390, 420)),
+    ('整页', false, const Size(900, 700)),
+  ]) {
+    testWidgets('夹着很长的回复，$shape打开也停在最新一条', (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+
+      await pumpConversation(tester, _Controller(mixed()), compact: compact);
+      expect(find.text('question-4').hitTestable(), findsOneWidget);
+    });
+  }
+
+  testWidgets('停在最新时新消息跟着露出来；翻上去看时不被拽回去', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 900);
+    addTearDown(tester.view.reset);
+    final _Controller controller = _Controller(<AgentEntry>[
+      for (int i = 0; i < 40; i++) _entry('s-$i', 'user', 'message-$i'),
+    ]);
+    await pumpConversation(tester, controller, compact: true);
+
+    controller.add(_entry('a', 'user', 'follow-me'));
+    await tester.pumpAndSettle();
+    expect(find.text('follow-me').hitTestable(), findsOneWidget);
+
+    await tester.drag(
+      find.byKey(const ValueKey<String>('ai-agent-transcript')),
+      const Offset(0, 600),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('follow-me'), findsNothing);
+    final double y = tester.getTopLeft(find.text('message-25')).dy;
+    controller.add(_entry('b', 'assistant', long));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('message-25')).dy,
+      moreOrLessEquals(y, epsilon: 0.5),
+    );
   });
 }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/focus_geometry.dart';
 import 'package:fushi/src/focus/page_scroll_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/misc/visual_scroll_metrics.dart';
 
 class FushiFocusScroll {
   const FushiFocusScroll._();
@@ -115,16 +116,18 @@ class FushiFocusScroll {
   ///
   /// [scrollByViewportFraction] / [scrollController] / 页面级滚动动作最终都落到
   /// 这里：一份 clamp + 「已到边界返回 false」判据，三条入口不再各抄一遍。
+  /// [signedFraction] 按屏幕方向：向下 / 向右为正，倒序列表也一样。
   static bool scrollPositionByViewportFraction(
     ScrollPosition position,
     double signedFraction,
   ) {
     if (!position.hasPixels || !position.hasContentDimensions) return false;
     final double target =
-        (position.pixels + position.viewportDimension * signedFraction).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
+        (position.pixels +
+                position.flipToVisual(
+                  position.viewportDimension * signedFraction,
+                ))
+            .clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - position.pixels).abs() < 0.5) return false;
     position.animateTo(
       target,
@@ -137,6 +140,10 @@ class FushiFocusScroll {
     return true;
   }
 
+  /// 屏幕上的「末端」（底 / 右）在像素轴上是不是最大的那一头：倒序列表相反。
+  static bool _isPixelEnd(ScrollPosition position, bool visualEnd) =>
+      visualEnd != axisDirectionIsReversed(position.axisDirection);
+
   /// 把 [position] 滚到顶（[toEnd] 为 false）或滚到底（true）。已在该端返回 false。
   ///
   /// 懒构建列表的 `maxScrollExtent` 只是估计值，一次 End 未必真到最底——那是列表
@@ -146,7 +153,7 @@ class FushiFocusScroll {
     required bool toEnd,
   }) {
     if (!position.hasPixels || !position.hasContentDimensions) return false;
-    final double target = toEnd
+    final double target = _isPixelEnd(position, toEnd)
         ? position.maxScrollExtent
         : position.minScrollExtent;
     if ((target - position.pixels).abs() < 0.5) return false;
@@ -167,7 +174,7 @@ class FushiFocusScroll {
     required bool towardEnd,
   }) {
     if (!position.hasPixels || !position.hasContentDimensions) return false;
-    return towardEnd
+    return _isPixelEnd(position, towardEnd)
         ? position.pixels < position.maxScrollExtent - 0.5
         : position.pixels > position.minScrollExtent + 0.5;
   }
