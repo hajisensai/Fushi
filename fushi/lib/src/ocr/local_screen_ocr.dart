@@ -70,15 +70,13 @@ class LocalScreenOcr implements SystemOcrPlatform {
     Uint8List imageBytes, {
     required String language,
     List<Rect> tiles = const <Rect>[],
-  }) async {
-    final _Rgba? frame = await runIsolateWithRoots(
-      () => _decodeRgba(imageBytes),
-    );
+  }) => _whileInUse(() async {
+    final _Rgba? frame = await _decodeRgbaInBackground(imageBytes);
     if (frame == null) {
       throw const FormatException('screenshot could not be decoded');
     }
     return recognizeRgba(frame.rgba, width: frame.width, height: frame.height);
-  }
+  });
 
   /// 直接识别一块 RGBA 像素（`width * height * 4` 字节），省掉编码 / 解码——给已经
   /// 拿到原始像素的调用方（智能遮布抽帧）用。结果坐标是这块图的像素坐标。
@@ -86,24 +84,30 @@ class LocalScreenOcr implements SystemOcrPlatform {
     Uint8List rgba, {
     required int width,
     required int height,
-  }) async {
+  }) => _whileInUse(() async {
+    if (!await isAvailable()) {
+      throw const SystemOcrUnavailableException(
+        kSystemOcrModelUnavailableReason,
+      );
+    }
+    final MangaOcrTextImageSession session = await _textSession();
+    final OcrRecognition result = await session.recognizeTextImage(
+      rgba,
+      width: width,
+      height: height,
+    );
+    return systemOcrPageFromRecognition(result, width: width, height: height);
+  });
+
+  /// [body] 跑着时会话不算空闲：空闲计时停掉，[dispose] 等它跑完。解码截图也算在内，
+  /// 否则解码比 [idleTimeout] 剩下的时间久时，会话会在马上要用之前被关掉、又重新加载模型。
+  Future<T> _whileInUse<T>(Future<T> Function() body) async {
     if (_disposed) throw StateError('LocalScreenOcr has been disposed');
     _idleTimer?.cancel();
     _idleTimer = null;
     _running++;
     try {
-      if (!await isAvailable()) {
-        throw const SystemOcrUnavailableException(
-          kSystemOcrModelUnavailableReason,
-        );
-      }
-      final MangaOcrTextImageSession session = await _textSession();
-      final OcrRecognition result = await session.recognizeTextImage(
-        rgba,
-        width: width,
-        height: height,
-      );
-      return systemOcrPageFromRecognition(result, width: width, height: height);
+      return await body();
     } finally {
       _running--;
       if (_running == 0) {
@@ -257,6 +261,10 @@ class _Rgba {
   final int width;
   final int height;
 }
+
+/// 顶层函数：发给后台 isolate 的闭包只捕获 [bytes]，不带上识别器（它持有发不出去的会话）。
+Future<_Rgba?> _decodeRgbaInBackground(Uint8List bytes) =>
+    runIsolateWithRoots(() => _decodeRgba(bytes));
 
 /// null = not an image, truncated, or too large.
 _Rgba? _decodeRgba(Uint8List bytes) {
