@@ -30,6 +30,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
@@ -39,49 +40,8 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 /// 两次字节进度事件之间至少累积的字节数（避免大 CBZ 每 chunk 一事件淹没 UI）。
 const int kMokuroMoeProgressInterval = 512 * 1024;
 
-/// 一卷下载所处阶段。
-enum MokuroMoeDownloadStage {
-  downloadingMokuro,
-  downloadingCbz,
-  extracting,
-  importing,
-  done,
-}
-
-/// 下载事件：阶段 + 字节进度（total 未知时为 null）+ 导入页进度。
-/// [stage] == done 时 [bookKey] 非空（DuplicatePolicy.skip() 命中则 [skippedExisting]
-/// 为 true、bookKey 为空——该卷已在库，视作成功但无新行）。
-class MokuroMoeVolumeDownloadEvent {
-  const MokuroMoeVolumeDownloadEvent({
-    required this.stage,
-    this.receivedBytes = 0,
-    this.totalBytes,
-    this.pagesDone = 0,
-    this.pagesTotal = 0,
-    this.bookKey,
-    this.skippedExisting = false,
-  });
-
-  final MokuroMoeDownloadStage stage;
-  final int receivedBytes;
-  final int? totalBytes;
-  final int pagesDone;
-  final int pagesTotal;
-  final String? bookKey;
-  final bool skippedExisting;
-}
-
-/// [MokuroMoeVolumeDownloader.cancel] 中止时抛出（事件流以此收尾）；`.part`
-/// 保留供下次续传。UI 层据类型区分「用户取消」与真实失败。
-class MokuroMoeDownloadCancelled implements Exception {
-  const MokuroMoeDownloadCancelled();
-
-  @override
-  String toString() => 'MokuroMoeDownloadCancelled';
-}
-
 /// 一卷的下载/解包/落库编排器（一次 [run]，不可复用）。
-class MokuroMoeVolumeDownloader {
+class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
   MokuroMoeVolumeDownloader({
     required this.client,
     HttpClient Function()? createClient,
@@ -107,6 +67,7 @@ class MokuroMoeVolumeDownloader {
 
   /// 请求中止当前 run：下载循环在下个 chunk 处、阶段切换处检查并抛
   /// [MokuroMoeDownloadCancelled]；`.part` 保留。
+  @override
   void cancel() => _cancelled = true;
 
   /// 一卷的确定性 staging 目录（`<根>/<系列>/<卷>/`，跨次运行可续传）。
@@ -124,6 +85,7 @@ class MokuroMoeVolumeDownloader {
   /// 用户**取消**任务（不可恢复）时丢掉这一卷的全部半成品：`.part`、已下完
   /// 未导入的 `.cbz` / `.mokuro`、解包残留。失败 / 服务停止不走这里——那两种
   /// 要留 `.part` 供重试续传。已导入进库的卷不在 staging 里，不受影响。
+  @override
   Future<void> discardStaging({
     required String seriesName,
     required String volumeName,
@@ -135,78 +97,25 @@ class MokuroMoeVolumeDownloader {
     if (await staging.exists()) await staging.delete(recursive: true);
   }
 
-  /// 入库标题：`<系列> <卷>`；卷名已含系列名时直接用卷名（照
-  /// [MangaImporter] `_deriveTitle` 的去重口径）；卷名只是系列名的 slug 加卷号
-  /// （`Karakai Jouzu no Takagi-san` / `Karakai-Jouzu-Takagi-san-02`）时规整成
-  /// `<系列> <卷号>`（`Karakai Jouzu no Takagi-san 02`）。
-  ///
-  /// vECncM6f8Y：以前 slug 卷名原样拼在系列名后，书名成了
-  /// `Karakai Jouzu no Takagi-san Karakai-Jouzu-Takagi-san-02`，书架卡与自动合集名
-  /// 都带着一串 slug。标题经 `sanitizeTtuFilename` 就是书的身份 key（冻结），
-  /// 已入库的卷不改名——「是否已在库」由 [volumeTitleCandidates] 新旧两种口径都认。
-  static String volumeTitle(String series, String volume) {
-    final String s = series.trim();
-    final String v = volume.trim();
-    if (s.isNotEmpty && !v.contains(s)) {
-      final String? number = _slugVolumeNumber(s, v);
-      if (number != null) return '$s $number';
-    }
-    return legacyVolumeTitle(series, volume);
-  }
-
-  /// vECncM6f8Y 之前的起名口径：`<系列> <卷名>`，卷名已含系列名时直接用卷名。
-  /// 只用于认出按它起名、已在库的旧卷（书 key 冻结不改）。
-  static String legacyVolumeTitle(String series, String volume) {
-    final String s = series.trim();
-    final String v = volume.trim();
-    if (s.isEmpty) return v.isEmpty ? 'manga' : v;
-    if (v.isEmpty) return s;
-    return v.contains(s) ? v : '$s $v';
-  }
-
-  /// 这一卷可能已经用过的入库标题（新口径在前；两种口径相同时只一个）。
-  static List<String> volumeTitleCandidates(String series, String volume) =>
-      <String>{
-        volumeTitle(series, volume),
-        legacyVolumeTitle(series, volume),
-      }.toList(growable: false);
-
-  /// slug 卷名：拉丁字母结尾的前缀 + `-` / `_` / 空白 + 1–4 位卷号。
-  static final RegExp _slugVolume = RegExp(r'^(.*[A-Za-z])[\s_\-]+(\d{1,4})$');
-
-  /// [volume] 的前缀每个词都出现在系列名 [series] 里（slug 常省掉 `no` 之类的
-  /// 虚词，所以按「子集」而不是「相等」比）时返回卷号原文；否则 null。非拉丁
-  /// 字母的系列名切不出词，一律不规整，走旧口径。
-  static String? _slugVolumeNumber(String series, String volume) {
-    final RegExpMatch? m = _slugVolume.firstMatch(volume);
-    if (m == null) return null;
-    final Set<String> seriesWords = _latinWords(series).toSet();
-    final List<String> slugWords = _latinWords(m.group(1)!);
-    if (slugWords.isEmpty || !slugWords.every(seriesWords.contains)) {
-      return null;
-    }
-    return m.group(2);
-  }
-
-  static List<String> _latinWords(String s) => s
-      .toLowerCase()
-      .split(RegExp(r'[^a-z0-9]+'))
-      .where((String w) => w.isNotEmpty)
-      .toList(growable: false);
-
-  /// 按 [legacyVolumeTitle] 起名的这一卷已在库（且新口径名与它不同）。
+  /// 按 [MokuroVolumeTitles.legacyVolumeTitle] 起名的这一卷已在库（且新口径名与它不同）。
   static Future<bool> _hasLegacyVolume(
     FushiDatabase db,
     String seriesName,
     String volumeName,
   ) async {
-    final String legacy = legacyVolumeTitle(seriesName, volumeName);
-    if (legacy == volumeTitle(seriesName, volumeName)) return false;
+    final String legacy = MokuroVolumeTitles.legacyVolumeTitle(
+      seriesName,
+      volumeName,
+    );
+    if (legacy == MokuroVolumeTitles.volumeTitle(seriesName, volumeName)) {
+      return false;
+    }
     return await db.getEpubBook(sanitizeTtuFilename(legacy)) != null;
   }
 
   /// 跑完一卷全流程。事件流以 done 事件正常结束；取消以
   /// [MokuroMoeDownloadCancelled] 错误结束；其余失败以原始异常结束。
+  @override
   Stream<MokuroMoeVolumeDownloadEvent> run({
     required FushiDatabase db,
     required String seriesName,
@@ -309,7 +218,7 @@ class MokuroMoeVolumeDownloader {
         ),
       );
       String? bookKey;
-      // 旧口径起名、已在库的卷（[legacyVolumeTitle]）同样算「已在库」，不按新名
+      // 旧口径起名、已在库的卷（[MokuroVolumeTitles.legacyVolumeTitle]）同样算「已在库」，不按新名
       // 再导一份重复的。
       bool skipped = await _hasLegacyVolume(db, seriesName, volumeName);
       if (!skipped) {
@@ -317,7 +226,7 @@ class MokuroMoeVolumeDownloader {
           bookKey = await MangaImporter.importFromMokuroPath(
             db: db,
             mokuroPath: placedMokuro.path,
-            title: volumeTitle(seriesName, volumeName),
+            title: MokuroVolumeTitles.volumeTitle(seriesName, volumeName),
             policy: const DuplicatePolicy.skip(),
             // 解包目录是本卷 staging，导入后整个删掉：页图直接移进书目录。
             pageSource: MangaPageSource.disposable,

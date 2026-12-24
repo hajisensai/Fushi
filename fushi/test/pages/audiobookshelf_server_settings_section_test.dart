@@ -15,7 +15,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
-import 'package:fushi/src/media/discovery/sources/audiobookshelf_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/audiobookshelf_discovery_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/audiobookshelf_server_settings_section.dart';

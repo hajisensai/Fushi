@@ -192,7 +192,7 @@ void main() {
       // justAudioUsesMediaKitBackend = Windows / Linux = JustAudioMediaKit's
       // default platform flags. Passing platform flags in main.dart would move
       // that line and must update the getter too.
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       expect(main, contains('JustAudioMediaKit.ensureInitialized();'));
     },
   );

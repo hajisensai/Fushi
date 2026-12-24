@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images_notice.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images_notice.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 可控的补取实现：每章缺几张 / 能否自动补取 / 每轮补到几张都由测试定。

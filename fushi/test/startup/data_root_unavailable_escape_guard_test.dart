@@ -29,7 +29,7 @@ void main() {
   }
 
   test('main.dart：dataRootUnavailable 逃生屏在裸 loading 分支之前，且接双按钮 (BUG-815)', () {
-    final String src = read('lib/main.dart');
+    final String src = read('lib/app_main.dart');
 
     // BUG-1666 起 main.dart 在 build 之外也有 `if (!appModel.isInitialised)`
     // （深链在未初始化时暂存词的分支），裸 indexOf 会锚到那一处，让整个守卫窗口错位。

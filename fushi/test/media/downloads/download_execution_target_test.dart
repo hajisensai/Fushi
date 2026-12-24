@@ -1,9 +1,10 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/download_tasks/download_execution_host_pref.dart';
+import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';

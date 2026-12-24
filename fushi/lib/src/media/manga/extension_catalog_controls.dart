@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/library_filter_dropdown.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_download_counts.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
@@ -63,11 +62,27 @@ List<T> sortExtensionsByDownloads<T>(
 bool passesExtensionMinDownloads(int? downloads, int minDownloads) =>
     minDownloads == 0 || (downloads ?? -1) >= minDownloads;
 
+/// 把下载量压成人眼一次扫得完的短形式：`999` / `1.2k` / `3.4M`。
+///
+/// 列表里每行都要显示这个数，精确到个位既没意义（它每小时都在变）又会让「哪个更
+/// 热门」需要数位数。千以下保留原数——ja 这类小语种的源普遍只有两三位数，压成
+/// `0.6k` 反而丢掉了唯一有效的区分度。
+String formatExtensionDownloadCount(int count) {
+  if (count < 0) return '0';
+  if (count < 1000) return '$count';
+  if (count < 1000000) {
+    final double thousands = count / 1000;
+    return '${thousands.toStringAsFixed(thousands < 10 ? 1 : 0)}k';
+  }
+  final double millions = count / 1000000;
+  return '${millions.toStringAsFixed(millions < 10 ? 1 : 0)}M';
+}
+
 /// 扩展行里的下载量文案：`1.2k 次下载` / `无下载数据`。
 String extensionDownloadCountLabel(int? downloads) => downloads == null
     ? t.mihon_extension_download_count_unknown
     : t.mihon_extension_download_count(
-        count: formatMihonDownloadCount(downloads),
+        count: formatExtensionDownloadCount(downloads),
       );
 
 /// 扩展目录「最低下载量」筛选：一枚下拉筛选胶囊（[LibraryFilterDropdown]，与
@@ -99,7 +114,7 @@ class ExtensionMinDownloadsFilter extends StatelessWidget {
         for (final int option in minDownloadOptions)
           if (option != 0) option,
       ],
-      labelOf: (int option) => '≥ ${formatMihonDownloadCount(option)}',
+      labelOf: (int option) => '≥ ${formatExtensionDownloadCount(option)}',
       title: t.mihon_extension_min_downloads,
       allLabel: t.mihon_extension_min_downloads_any,
       itemKeyOf: (int? option) =>

@@ -187,5 +187,5 @@ void main() {
 }
 
 String _readMain() {
-  return File('lib/main.dart').readAsStringSync();
+  return File('lib/app_main.dart').readAsStringSync();
 }

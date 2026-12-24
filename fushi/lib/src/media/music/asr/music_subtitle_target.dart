@@ -34,7 +34,7 @@ import 'package:fushi/src/media/music/asr/music_asr_subtitle_sink.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show parseMusicPluginTrackPath;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_types.dart';
 import 'package:fushi/src/storage/app_paths.dart';

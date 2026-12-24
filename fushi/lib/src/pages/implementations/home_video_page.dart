@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -79,7 +80,6 @@ import 'package:fushi_engine/media/video/media_image_user_store.dart'
 import 'package:fushi/src/models/video_collection_open_request.dart';
 import 'package:fushi/src/media/video/remote_video_source_resolver.dart';
 import 'package:fushi/src/media/video/remote_video_sources.dart';
-import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
 import 'package:fushi/src/media/video/cover_ui/cover_orientation_builder.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/media/video/cover_ui/landscape_cover_image.dart';
@@ -3614,7 +3614,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           return;
         }
         unawaited(
-          showManualDownloadTaskDialog(
+          downloadsUiFeature.required.showManualTaskDialog(
             context: context,
             appModel: appModel,
             torrentPaths: files.torrents,

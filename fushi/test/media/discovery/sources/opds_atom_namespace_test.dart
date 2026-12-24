@@ -21,7 +21,7 @@ import '../../../helpers/source_guard.dart';
 /// local-name 匹配成为本文件里**唯一**的查找方式。这条守卫钉的就是「唯一」。
 void main() {
   final File source = File(
-    'lib/src/media/discovery/sources/opds/opds_atom_parser.dart',
+    'lib/src/media/discovery/user_servers/opds/opds_atom_parser.dart',
   );
 
   late String code;

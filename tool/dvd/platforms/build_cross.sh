@@ -5,6 +5,7 @@
 #                                     = FUSHI_DVD_ROOT/<target> for the FFmpegKitNext
 #                                     patch (patches/ffmpeg-kit-next/0003-*)
 #   <work>/<target>/frameworks/       Apple only: libdvd{css,read,nav}.framework
+#                                     (iOS: no libdvdcss, see apple_cross)
 #   <out>/dvd-dev-<target>.tar.gz     the prefix, for the libmpv fork builds
 #
 # Both consumers link the SAME shared libraries (one copy per app): the unified
@@ -70,9 +71,12 @@ EOF
 apple_cross() {
   local sdk="$1" target="$2" system="$3" cpu_family="$4" cpu="$5"
   local sysroot cc defines=""
-  # iOS has no optical drive / IOKit DVD client: libdvdcss reads images only
-  # (tool/dvd/patches/libdvdcss/0001-no-drive-ioctls.patch).
-  [ "${system}" = ios ] && defines=", '-DFUSHI_DVDCSS_NO_DRIVE'"
+  # iOS ships no CSS decryption (App Store; store_compliance.dart
+  # dvdCssDecryptionAvailableOn): tool/dvd/patches/libdvdread/0001-no-dvdcss.patch.
+  if [ "${system}" = ios ]; then
+    defines=", '-DFUSHI_NO_DVDCSS'"
+    export DVD_WITHOUT_DVDCSS=1
+  fi
   sysroot="$(xcrun --sdk "${sdk}" --show-sdk-path)"
   cc="$(xcrun --sdk "${sdk}" --find clang)"
   cat > "${CROSS}" <<EOF

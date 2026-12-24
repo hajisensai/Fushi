@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart' show buildPlugin, manifest, testVaultKey;
@@ -323,10 +324,10 @@ module.exports = {
       if (root.existsSync()) root.deleteSync(recursive: true);
     });
 
-    Future<(MusicPluginManager, MusicPluginSource)> open(
+    Future<(LocalMusicPluginManager, MusicPluginSource)> open(
       Map<String, String?> redirects,
     ) async {
-      final MusicPluginManager m = MusicPluginManager(
+      final LocalMusicPluginManager m = LocalMusicPluginManager(
         ensureWritable: (String _) {},
         rootDir: root,
         vaultKey: testVaultKey,
@@ -350,7 +351,7 @@ module.exports = {
 
     test('授权内的重定向逐跳跟随，播放器拿到最终地址', () async {
       final (
-        MusicPluginManager m,
+        LocalMusicPluginManager m,
         MusicPluginSource src,
       ) = await open(<String, String?>{
         'https://m1.cdn.example.com/a.mp3': 'https://m2.cdn.example.com/b.mp3',
@@ -364,7 +365,7 @@ module.exports = {
     });
 
     test('重定向到授权外的地址就拒绝', () async {
-      final (MusicPluginManager m, MusicPluginSource src) = await open(
+      final (LocalMusicPluginManager m, MusicPluginSource src) = await open(
         <String, String?>{
           'https://m1.cdn.example.com/a.mp3': 'http://127.0.0.1/admin',
         },
@@ -374,7 +375,7 @@ module.exports = {
     });
 
     test('白名单外的请求头报错，不交给播放器', () async {
-      final (MusicPluginManager m, MusicPluginSource src) = await open(
+      final (LocalMusicPluginManager m, MusicPluginSource src) = await open(
         <String, String?>{},
       );
       addTearDown(m.dispose);

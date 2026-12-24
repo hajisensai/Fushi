@@ -6,7 +6,7 @@
     "native/fushi_anki_sync/Cargo.lock": "0423cf9ecbaa664832285f4f5230d9b0c691ea29c8c035b847a970ba077d398f",
     "native/fushi_anki_sync/Cargo.toml": "5e2fab544da4eb3ff0b9481130104a95c8ed094d7c54da1fe8959d3b1e22aecb",
     "native/fushi_compute/Cargo.lock": "642d93d92ab832f7a82402bec7f5a8d01bdbad4c5e6046fb0a2dfa32d4f24c45",
-    "native/fushi_compute/Cargo.toml": "7c699ba6a1f6aa17eebdb561ad1697a920cf16a7255f37fe630dee471c733cc2",
+    "native/fushi_compute/Cargo.toml": "c268b3066c7c15802e1dbe6a73b237628b28d969e36d3575d69b9e4b7c24e6d3",
     "native/fushi_corpus/Cargo.lock": "05c524f4af891d942678fc8f5dffaf2c8cc1ebc9202757bfe7d34eaf8113bf21",
     "native/fushi_corpus/Cargo.toml": "6f3dd0283cce59a9c3f469c21cf9f00cb6ec76d01fd773224f84f29a07c84cf2",
     "native/fushi_ffi_core/Cargo.lock": "698ac7e5725df52ea85bf7c487541e0c01ed7b44125ce50a2cf0849b30656586",
@@ -14,7 +14,7 @@
     "native/fushi_fsrs/Cargo.lock": "eda8c64b768c5a53643c7f632a98d0c4c60b0e0e10f7d485f5660e50ea2148d6",
     "native/fushi_fsrs/Cargo.toml": "4622875cdeace26f94e0d72d1d2839dc33115d9e33484210b37ef7ca0e9fdf16",
     "native/fushi_ios_umbrella/Cargo.lock": "4cdb5121b6015957c12c5139b7bfa7f540745aa52e513e9f6421b9cfcad173b6",
-    "native/fushi_ios_umbrella/Cargo.toml": "4ed339300c28218efbd798edb160922a79d1b77b2069937ae85c9a4455e1e9c7",
+    "native/fushi_ios_umbrella/Cargo.toml": "cbf3207d87e080941f3ac5c92e1186634ac0bbd781a6f1ef8c04aadc0895501c",
     "native/fushi_music/Cargo.lock": "9e4b648e94c06379eb0abda1555172b0959ebe5d8cc43f187a6f089df5aeb1d6",
     "native/fushi_music/Cargo.toml": "01a89ffe930b4a5fa854dc056b134301029e278e1e460abf686d220254604616",
     "native/fushi_p2p/Cargo.lock": "e50e51d44154f56bc3771a7278dbae39ba260f5d884fa68f9e98d0dd501be4e4",
@@ -37,7 +37,7 @@
     "native/galgame_hook/third_party/locale_emulator/LICENSE-LGPL.txt": "ea8af5e789cb2d4e9b10bce3874982ade163b749b6bfbdb32e2df21c4d106de1",
     "native/galgame_hook/third_party/lunahook/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "native/galgame_hook/third_party/minhook/LICENSE.txt": "2bfff5fa29fc5d1cb2745acfaad9d930e983f5c8dd97e0ec5735d9199cf8f416",
-    "native/third_party_licenses/manifest.json": "0f0aff05c3b47d066a8adad34fefbba82e97eb805d33d3130540e7cf51965bde",
+    "native/third_party_licenses/manifest.json": "c60663c8ad4109640165a388d97c87028d7b703fcbdec0764c9539655757197b",
     "native/third_party_licenses/texts/7zip-26.02/DOC-copying.txt": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
     "native/third_party_licenses/texts/7zip-26.02/License.txt": "32369594a3a9f7c643d124035120eaa6a7707e75e57c4386ef509f801447bc49",
     "native/third_party_licenses/texts/boost-1.91.0-LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
@@ -9847,11 +9847,10 @@
       ],
       "platforms": [
         "android",
-        "ios",
         "macos"
       ],
       "source": "tool/dvd/recipe.env LIBDVDCSS_VERSION=1.6.0, tarball https://download.videolan.org/pub/videolan/libdvdcss/1.6.0/libdvdcss-1.6.0.tar.xz sha256 7ea556c8… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841）",
-      "note": "Android libdvdcss.so / iOS libdvdcss.xcframework / macOS libdvdcss.framework。iOS 打 tool/dvd/patches/libdvdcss/0001-no-drive-ioctls.patch（FUSHI_DVDCSS_NO_DRIVE：无光驱 ioctl，只解镜像/目录）。"
+      "note": "Android libdvdcss.so / macOS libdvdcss.framework。iOS 不带（tool/dvd/README.md「iOS 不带 libdvdcss」）。"
     },
     {
       "name": "libdvdnav",
@@ -9886,7 +9885,7 @@
         "ios",
         "macos"
       ],
-      "source": "tool/dvd/recipe.env LIBDVDNAV_VERSION=7.0.0, tarball https://download.videolan.org/pub/videolan/libdvdnav/7.0.0/libdvdnav-7.0.0.tar.xz sha256 a2a18f5a… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841）",
+      "source": "tool/dvd/recipe.env LIBDVDNAV_VERSION=7.0.0, tarball https://download.videolan.org/pub/videolan/libdvdnav/7.0.0/libdvdnav-7.0.0.tar.xz sha256 a2a18f5a… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841；iOS 两片为 ios_dvd_only run 50995696313）",
       "note": "Android libdvdnav.so / iOS libdvdnav.xcframework / macOS libdvdnav.framework；一份同时供 libmpv dvd://（-Ddvdnav=enabled）与 FFmpeg dvdvideo（--enable-libdvdnav）。"
     },
     {
@@ -9922,8 +9921,8 @@
         "ios",
         "macos"
       ],
-      "source": "tool/dvd/recipe.env LIBDVDREAD_VERSION=7.1.1, tarball https://download.videolan.org/pub/videolan/libdvdread/7.1.1/libdvdread-7.1.1.tar.xz sha256 a0d47876… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841）",
-      "note": "Android libdvdread.so / iOS libdvdread.xcframework / macOS libdvdread.framework；libdvdnav 与 FFmpeg dvdvideo 解复用器共用。"
+      "source": "tool/dvd/recipe.env LIBDVDREAD_VERSION=7.1.1, tarball https://download.videolan.org/pub/videolan/libdvdread/7.1.1/libdvdread-7.1.1.tar.xz sha256 a0d47876… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841；iOS 两片为 ios_dvd_only run 50995696313）",
+      "note": "Android libdvdread.so / iOS libdvdread.xcframework / macOS libdvdread.framework（iOS 打 tool/dvd/patches/libdvdread/0001-no-dvdcss.patch：不链接也不 dlopen libdvdcss）；libdvdnav 与 FFmpeg dvdvideo 解复用器共用。"
     },
     {
       "name": "libffi",

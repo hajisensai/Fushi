@@ -216,8 +216,6 @@ fushi/tool/dist_test/cloud.local.json
 /third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavformat.xcframework/ios-arm64_x86_64-simulator/libavformat.framework/libavformat
 /third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavutil.xcframework/ios-arm64/libavutil.framework/libavutil
 /third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavutil.xcframework/ios-arm64_x86_64-simulator/libavutil.framework/libavutil
-/third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libdvdcss.xcframework/ios-arm64/libdvdcss.framework/libdvdcss
-/third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libdvdcss.xcframework/ios-arm64_x86_64-simulator/libdvdcss.framework/libdvdcss
 /third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libdvdnav.xcframework/ios-arm64/libdvdnav.framework/libdvdnav
 /third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libdvdnav.xcframework/ios-arm64_x86_64-simulator/libdvdnav.framework/libdvdnav
 /third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libdvdread.xcframework/ios-arm64/libdvdread.framework/libdvdread

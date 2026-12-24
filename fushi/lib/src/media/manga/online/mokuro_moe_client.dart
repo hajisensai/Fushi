@@ -15,10 +15,8 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'package:fushi_engine/utils/net/app_http.dart';
 
-/// 默认目录站点（偏好 `manga_online_catalog_base_url` 空值时的回退）。
-const String kMokuroMoeDefaultBaseUrl = 'https://mokuro.moe';
+import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// 带状态码的 HTTP 失败。实现 [HttpException] 的隐式接口，`is HttpException`
 /// 仍为真（旧调用点/测试的类型判断不受影响），额外暴露 [statusCode] 供下载
@@ -43,6 +41,9 @@ class MokuroMoeHttpException implements HttpException {
   @override
   String toString() => 'HttpException: $message, uri = $uri';
 }
+
+/// 默认目录站点（偏好 `manga_online_catalog_base_url` 空值时的回退）。
+const String kMokuroMoeDefaultBaseUrl = 'https://mokuro.moe';
 
 /// 归一 base URL：trim + 去尾斜杠；空串回退默认站点。
 String normalizeMokuroMoeBaseUrl(String raw) {

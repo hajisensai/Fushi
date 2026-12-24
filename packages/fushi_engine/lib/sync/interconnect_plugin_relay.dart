@@ -7,7 +7,8 @@
 /// 请求头，且请求头里可能带 host 上的登录 Cookie——这些都不该交给另一台设备）。
 ///
 /// 本文件只放 wire 形状、host 侧接口与流票登记表；插件管理器在 app
-/// （`fushi/lib/src/media/music/plugin/music_plugin_relay_*.dart`）。
+/// （`fushi/lib/src/media/music/plugin/music_plugin_relay_host.dart` 与
+/// `plugin_client/music_plugin_relay_client.dart`）。
 ///
 /// 路由（门与「来源共享」同一组：HTTPS + per-peer token + host 开关 + 「我的设备」）：
 ///

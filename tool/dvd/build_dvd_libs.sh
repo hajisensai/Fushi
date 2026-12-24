@@ -14,9 +14,12 @@
 #                        means on every platform that ships separate libmpv and
 #                        FFmpeg binaries; static is only for a single image.
 #   DVD_MESON_ARGS       extra meson arguments (space separated)
+#   DVD_WITHOUT_DVDCSS   1 = no libdvdcss: it is neither built, linked nor
+#                        dlopened (iOS, set by platforms/build_cross.sh; the
+#                        cross file must define FUSHI_NO_DVDCSS)
 #
 # Every tarball is verified against the recipe SHA256 before it is unpacked.
-# The build fails unless libdvdread really linked libdvdcss: without it,
+# Unless DVD_WITHOUT_DVDCSS=1, the build fails when libdvdread did not link libdvdcss: without it,
 # encrypted discs silently fail to decrypt (libdvdread would otherwise try to
 # dlopen a libdvdcss that the app does not ship).
 set -euo pipefail
@@ -31,6 +34,10 @@ CROSS="${3:-}"
 LIBRARY_KIND="${DVD_DEFAULT_LIBRARY:-shared}"
 case "${LIBRARY_KIND}" in shared|static) ;; *)
   echo "build_dvd_libs: DVD_DEFAULT_LIBRARY must be shared or static" >&2; exit 2 ;;
+esac
+WITHOUT_DVDCSS="${DVD_WITHOUT_DVDCSS:-0}"
+case "${WITHOUT_DVDCSS}" in 0|1) ;; *)
+  echo "build_dvd_libs: DVD_WITHOUT_DVDCSS must be 0 or 1" >&2; exit 2 ;;
 esac
 for cmd in curl meson ninja pkg-config tar; do
   command -v "${cmd}" >/dev/null || { echo "build_dvd_libs: missing ${cmd}" >&2; exit 2; }
@@ -109,21 +116,39 @@ build() {
   ninja -C "${dir}" install
 }
 
-css_src="$(fetch "${LIBDVDCSS_URL}" "${LIBDVDCSS_SHA256}")"
+if [ "${WITHOUT_DVDCSS}" = 0 ]; then
+  css_src="$(fetch "${LIBDVDCSS_URL}" "${LIBDVDCSS_SHA256}")"
+fi
 read_src="$(fetch "${LIBDVDREAD_URL}" "${LIBDVDREAD_SHA256}")"
 nav_src="$(fetch "${LIBDVDNAV_URL}" "${LIBDVDNAV_SHA256}")"
 
-build libdvdcss "${css_src}"
-build libdvdread "${read_src}" -Dlibdvdcss=enabled
+if [ "${WITHOUT_DVDCSS}" = 0 ]; then
+  build libdvdcss "${css_src}"
+  build libdvdread "${read_src}" -Dlibdvdcss=enabled
+else
+  build libdvdread "${read_src}" -Dlibdvdcss=disabled
+fi
 build libdvdnav "${nav_src}" -Denable_examples=false
 
 # libdvdread decrypts only when it was compiled against libdvdcss; a build that
 # silently fell back to dlopen would play unencrypted discs only.
-if ! grep -q 'HAVE_DVDCSS_DVDCSS_H' "${WORK}/build/libdvdread/config.h"; then
-  echo "build_dvd_libs: libdvdread was not built against libdvdcss" >&2
-  exit 4
+pcs=(dvdread:"${LIBDVDREAD_VERSION}" dvdnav:"${LIBDVDNAV_VERSION}")
+if [ "${WITHOUT_DVDCSS}" = 0 ]; then
+  if ! grep -q 'HAVE_DVDCSS_DVDCSS_H' "${WORK}/build/libdvdread/config.h"; then
+    echo "build_dvd_libs: libdvdread was not built against libdvdcss" >&2
+    exit 4
+  fi
+  pcs+=(libdvdcss:"${LIBDVDCSS_VERSION}")
+else
+  # Neither linked nor dlopened: no trace of the library may be left.
+  for lib in "${PREFIX}"/lib/libdvdread.*; do
+    if grep -q 'dvdcss_open\|libdvdcss\.' "${lib}"; then
+      echo "build_dvd_libs: ${lib} still refers to libdvdcss" >&2
+      exit 4
+    fi
+  done
 fi
-for pc in libdvdcss:"${LIBDVDCSS_VERSION}" dvdread:"${LIBDVDREAD_VERSION}" dvdnav:"${LIBDVDNAV_VERSION}"; do
+for pc in "${pcs[@]}"; do
   got="$(pkg-config --modversion "${pc%%:*}")"
   if [ "${got}" != "${pc#*:}" ]; then
     echo "build_dvd_libs: ${pc%%:*} resolves to ${got}, recipe says ${pc#*:}" >&2
@@ -131,8 +156,10 @@ for pc in libdvdcss:"${LIBDVDCSS_VERSION}" dvdread:"${LIBDVDREAD_VERSION}" dvdna
   fi
 done
 mkdir -p "${PREFIX}/share/licenses/fushi-dvd"
-cp "${css_src}/COPYING" "${PREFIX}/share/licenses/fushi-dvd/libdvdcss-COPYING"
+[ "${WITHOUT_DVDCSS}" = 1 ] || cp "${css_src}/COPYING" "${PREFIX}/share/licenses/fushi-dvd/libdvdcss-COPYING"
 cp "${read_src}/COPYING" "${PREFIX}/share/licenses/fushi-dvd/libdvdread-COPYING"
 cp "${nav_src}/COPYING" "${PREFIX}/share/licenses/fushi-dvd/libdvdnav-COPYING"
-echo "build_dvd_libs: libdvdcss ${LIBDVDCSS_VERSION}, libdvdread ${LIBDVDREAD_VERSION}" \
-  "(+libdvdcss), libdvdnav ${LIBDVDNAV_VERSION} -> ${PREFIX} (${LIBRARY_KIND})"
+css_note="+libdvdcss ${LIBDVDCSS_VERSION}"
+[ "${WITHOUT_DVDCSS}" = 1 ] && css_note="no libdvdcss"
+echo "build_dvd_libs: libdvdread ${LIBDVDREAD_VERSION}" \
+  "(${css_note}), libdvdnav ${LIBDVDNAV_VERSION} -> ${PREFIX} (${LIBRARY_KIND})"

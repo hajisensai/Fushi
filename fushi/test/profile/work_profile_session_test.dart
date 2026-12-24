@@ -317,7 +317,7 @@ void main() {
     expect(vmSrc.contains('autoApplyBinding'), isFalse);
     expect(vmSrc.contains('setFallbackProfileId(currentActiveId)'), isFalse);
 
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     expect(
       main.contains('mediaType: ProfileMediaKind.browser'),
       isFalse,

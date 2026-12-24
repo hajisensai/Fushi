@@ -10,7 +10,7 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver;
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
     show VideoScrapedWorkNotice;

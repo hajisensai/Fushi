@@ -54,13 +54,13 @@ abstract final class OpsGateReads {
       'AI 模块关着时关联推断只用规则',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_music_import_routes.dart',
+      'fushi/lib/src/ops/ctl_music_plugin_routes.dart',
       store,
       1,
-      '插件运行时判据接进路由声明的门（`MusicImportCtlDeps.pluginRuntime` 的唯一来源）',
+      '插件运行时判据接进路由声明的门（`MusicPluginCtlDeps.pluginRuntime` 的唯一来源）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_online_routes.dart',
+      'fushi/lib/src/ops/ctl_playback_routes.dart',
       module,
       1,
       '`navigation` 列出首页此刻有哪些页签',

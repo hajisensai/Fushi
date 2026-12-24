@@ -170,6 +170,10 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+        with:
+          # Only the texts main_ios.dart can reach: restricted features' texts stay out of the
+          # App Store binary (docs/agent/ios-store-split.md). A missed key fails the build.
+          entry: lib/main_ios.dart
 
       # Unsigned DEVICE build: needs no Development Team and links the device
       # arch of all plugins (incl. gamepads_ios / record_ios). The --simulator
@@ -268,7 +272,7 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/flutter-build-ios.log"
-          if ! flutter build ios --debug --no-codesign -v > "$log" 2>&1; then
+          if ! flutter build ios --debug --no-codesign -t lib/main_ios.dart -v > "$log" 2>&1; then
             grep -nE '(^|[^A-Za-z])error:|\*\* BUILD FAILED \*\*|The following build commands failed|Command [A-Za-z]+ failed' "$log" | sed -n '1,300p' || true
             echo "::group::log tail"
             tail -n 200 "$log"
@@ -296,10 +300,10 @@ jobs:
           if [ -f "$app/Runner.debug.dylib" ]; then bin="$app/Runner.debug.dylib"; fi
           bash ../native/fushi_p2p/verify_abi.sh "$bin" nm
           bash ../native/fushi_fsrs/verify_abi.sh "$bin" nm
-          bash ../native/fushi_compute/verify_abi.sh "$bin" nm
+          bash ../native/fushi_compute/verify_abi.sh --ios "$bin" nm
           bash ../native/fushi_web_core/verify_abi.sh "$bin" nm
           bash ../native/fushi_rwkv/verify_abi.sh "$bin" nm
-          bash ../native/fushi_music/verify_abi.sh --no-plugin "$bin" nm
+          bash ../native/fushi_music/verify_abi.sh --ios "$bin" nm
           bash ../native/fushi_corpus/verify_abi.sh "$bin" nm
 
       # BUG-4655：--split-debug-info 把 Dart AOT 的 CodeSourceMap 换成 DWARF 栈、调试信息拆到
@@ -314,6 +318,7 @@ jobs:
         working-directory: fushi
         run: >-
           flutter build ios --release --no-codesign
+          -t lib/main_ios.dart
           --split-debug-info=build/ios/dart-symbols-unsigned
           --build-name "${{ steps.channel.outputs.apple_build_version_name }}"
           --build-number "${{ steps.channel.outputs.release_sequence }}"
@@ -331,10 +336,10 @@ jobs:
           set -euo pipefail
           bash native/fushi_p2p/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_fsrs/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_compute/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
+          bash native/fushi_compute/verify_abi.sh --ios fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_web_core/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_rwkv/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_music/verify_abi.sh --no-plugin fushi/build/ios/iphoneos/Runner.app/Runner nm
+          bash native/fushi_music/verify_abi.sh --ios fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_corpus/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
 
       # BUG-4102 / BUG-4075：iOS 崩溃诊断只给 `Runner+偏移` 与镜像 UUID，没有这一次构建的
@@ -397,10 +402,10 @@ jobs:
           runner="$payload_dir/Payload/Runner.app/Runner"
           bash "$GITHUB_WORKSPACE/native/fushi_p2p/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_fsrs/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_web_core/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_rwkv/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --no-plugin "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_corpus/verify_abi.sh" "$runner" nm
           rm -f "$out_dir"/fushi-*-ios.ipa
           (
@@ -749,6 +754,7 @@ jobs:
         working-directory: fushi
         run: >-
           flutter build ipa --release
+          -t lib/main_ios.dart
           --split-debug-info=build/ios/dart-symbols-testflight
           --export-options-plist "$RUNNER_TEMP/ExportOptions.plist"
           --build-name "${{ steps.channel.outputs.apple_build_version_name }}"
@@ -765,10 +771,10 @@ jobs:
           runner=fushi/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/Runner
           bash native/fushi_p2p/verify_abi.sh "$runner" nm
           bash native/fushi_fsrs/verify_abi.sh "$runner" nm
-          bash native/fushi_compute/verify_abi.sh "$runner" nm
+          bash native/fushi_compute/verify_abi.sh --ios "$runner" nm
           bash native/fushi_web_core/verify_abi.sh "$runner" nm
           bash native/fushi_rwkv/verify_abi.sh "$runner" nm
-          bash native/fushi_music/verify_abi.sh --no-plugin "$runner" nm
+          bash native/fushi_music/verify_abi.sh --ios "$runner" nm
           bash native/fushi_corpus/verify_abi.sh "$runner" nm
 
       # BUG-4656：archive 动作下 Xcode 按 STRIP_STYLE=non-global 处理了 Runner（Mac 实测 strip -x
@@ -790,14 +796,18 @@ jobs:
           runner="$app/Runner"
           bash "$GITHUB_WORKSPACE/native/fushi_p2p/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_fsrs/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_web_core/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_rwkv/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --no-plugin "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_corpus/verify_abi.sh" "$runner" nm
           rm -rf build/ios/ipa
           xcodebuild -exportArchive -archivePath "$archive" -exportPath build/ios/ipa -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
           python3 "$GITHUB_WORKSPACE/ci/ios_sdk.py" build/ios/ipa/*.ipa
+          # App Store 2.5.19: the exact package that goes to TestFlight must not contain any
+          # store-restricted feature (docs/agent/ios-store-split.md). A finding fails this step,
+          # so the upload below never runs.
+          python3 "$GITHUB_WORKSPACE/tool/ios_store_scan.py" build/ios/ipa/*.ipa
 
       # TestFlight 用户跑的是这份归档里的 Runner（与上面未签名包不是同一个二进制、UUID 不同），
       # 它的 dSYM 单独存（BUG-4102 / BUG-4075）。

@@ -36,6 +36,7 @@ const List<String> kSettingsSchemaDomainFiles = <String>[
   'lib/src/settings/settings_schema_listening.dart',
   'lib/src/settings/settings_schema_web_browser.dart',
   'lib/src/settings/settings_schema_ai.dart',
+  'lib/src/settings/settings_schema_ai_video_download.dart',
   'lib/src/settings/settings_schema_system.dart',
   'lib/src/settings/settings_schema_fields.dart',
 ];

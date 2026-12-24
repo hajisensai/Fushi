@@ -9,7 +9,7 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show detectSubtitleLanguage, jimakuLanguageRank, parseSubtitleEpisode;
 import 'package:fushi/src/media/video/subtitle/subtitle_episode_matching.dart';

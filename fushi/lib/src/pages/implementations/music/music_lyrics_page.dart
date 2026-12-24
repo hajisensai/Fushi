@@ -38,6 +38,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show FushiRubySpan, TokenizationService;
+import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue, AudioPlaybackRange;
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart'
@@ -92,8 +93,8 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show FloatingBallScope;
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/media/music/music_session.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show isMusicPluginPath, MusicPluginStreamResolver, resolveMusicPluginStream;
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/shared/lyrics_shell/lyrics_shell_layout.dart';
@@ -142,11 +143,6 @@ import 'package:fushi/src/media/music/asr/music_server_asr_audio.dart'
 import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
     show MusicEngineClock, MusicVolumeButton, musicPlayModeButton;
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart'
-    show
-        musicLyricsCandidateTitle,
-        musicLyricsOnlineSourceName,
-        musicPluginErrorText;
 import 'package:fushi/src/pages/implementations/music/music_mv_page.dart'
     show MusicKaraokeTrack, openMusicKaraokePage;
 import 'package:fushi/src/utils/adaptive/fushi_page_transitions.dart';

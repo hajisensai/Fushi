@@ -30,10 +30,9 @@ const List<String> _disposeBaseline = <String>[
   'unawaited(TexthookerWsClientManager.instance.stop());',
   'unawaited(browserExtensionHost.stopFushiApiServer());',
   'musicHost.dispose();',
-  '_trackingPluginManager?.changes.removeListener(_applyTrackingProviders);',
-  'unawaited(_trackingPluginManager?.dispose());',
-  '_trackingPluginManager = null;',
-  '_trackingPluginProviders = null;',
+  '_trackingPlugins?.changes.removeListener(_applyTrackingProviders);',
+  'unawaited(_trackingPlugins?.dispose());',
+  '_trackingPlugins = null;',
   'onlineSourcesHost.dispose();',
   'if (_themeListenerAdded) {',
   'themeNotifier.dispose();',
@@ -82,7 +81,7 @@ final RegExp _handWrittenTeardown = RegExp(
   r'\.(dispose|disposeInstance|close|stop|stopAll|cancel|detach|removeListener'
   r'|quiesce\w*)\('
   r'|\buninstall\w*\('
-  r'|stopDrainTimeout',
+  r'|kVideoDownloadStopDrainTimeout',
 );
 
 /// `app_model.dart` 里现存的 `??=`（赋值目标 → 出现次数）。都不握某一代连接：要么与库无关，
@@ -106,8 +105,7 @@ const List<String> _mutableFieldBaseline = <String>[
   '_session',
   '_relaySrsNoteWriter',
   '_prefsRepo',
-  '_trackingPluginManager',
-  '_trackingPluginProviders',
+  '_trackingPlugins',
   '_fileExportManager',
   '_packageInfo',
   '_initInFlight',
@@ -462,7 +460,7 @@ void main() {
       '_embeddedTorrentHost?.stop();',
       'await _browserVideoStudyBridge?.stopAll();',
       'await database.quiesceBackgroundWork();',
-      'drainTimeout: VideoDownloadPipelineService.stopDrainTimeout,',
+      'drainTimeout: kVideoDownloadStopDrainTimeout,',
     ]) {
       expect(_handWrittenTeardown.hasMatch(line), isTrue, reason: line);
     }

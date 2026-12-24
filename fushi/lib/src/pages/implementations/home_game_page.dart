@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,8 +8,6 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart' show HomeTab;
 import 'package:fushi/src/models/module_registry.dart' show isHomeTabVisible;
-import 'package:fushi/src/pages/implementations/browse_page.dart'
-    show BrowseNavigationRequest, BrowseTab, externalBrowseRequest;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;

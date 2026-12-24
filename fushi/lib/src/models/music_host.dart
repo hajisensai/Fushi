@@ -14,13 +14,13 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/app_state_read_audit.dart';
+import 'package:fushi/src/restricted/music_plugin_feature.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -80,10 +80,10 @@ import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
 import 'package:fushi_music/fushi_music.dart'
     show InstalledMusicPlugin, MusicPluginManager, MusicPluginQuality;
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_relay_client.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_relay_client.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_catalog.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
@@ -93,7 +93,6 @@ import 'package:fushi/src/media/music/music_remote_tracks.dart'
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
 import 'package:fushi/src/media/music/server/music_server_loudness_resolver.dart'
     show BindingMusicServerLoudnessResolver, musicServerLoudnessResolver;
-import 'package:fushi/src/media/music/plugin/music_plugin_vault_key.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -619,46 +618,50 @@ class MusicHost extends ChangeNotifier
     final Directory pluginRoot = Directory(
       AppStorageArea.musicPlugins.pathUnder(_context.databaseDirectory.path),
     );
-    final MusicPluginManager manager = MusicPluginManager(
-      rootDir: pluginRoot,
-      sessionUnlocked: () => MediaLockSession.instance.unlocked.value,
-      onLockChanged: () {
-        final FushiDatabase? db = _activeMusicDb;
-        if (db == null) return;
-        db.markTablesUpdated([db.mediaLockedFlags]);
-      },
-      // 插件目录是数据目录里的受管文件：与库同一道存储只读门。
-      ensureWritable: ManagedFileWrites.ensureWritable,
-      // 非 Windows：保险库数据密钥在系统安全存储里（含旧版明文密钥文件的一次性迁移）。
-      vaultKey: MusicPluginVaultKey(
-        vaultRoot: pluginRoot.path,
-        store: const FlutterMusicPluginSecretStore(),
-      ).call,
-      httpClientFactory: createAppHttpClient,
-      // 插件日志是不可信文本：只进诊断日志，不进界面。
-      log: (String id, String level, String message) =>
-          debugPrint('[music-plugin] $id $level: $message'),
-      // 插件中继（拍板台 wOMR4_Er7s 方案 b）：互联开着、「接收共享来源」开着时，问已配对
-      // host 要它们愿意代跑的插件。
-      relay: _musicPluginRelay = isMusicPluginRelayClient
-          ? InterconnectMusicPluginRelay(
-              transport: InterconnectMusicPluginRelayTransport(
-                () => SyncRepository(_context.database),
-              ),
-              enabled: () async {
-                final FushiDatabase? db = _activeMusicDb;
-                if (db == null) return false;
-                final SyncRepository repo = SyncRepository(db);
-                // 「接收共享来源」开关随本机是不是互联 client 显隐，这里读同一个判据。
-                return kInterconnectClientApplicability.effective<bool>(
-                  await loadSyncApplicabilityInputs(repo),
-                  stored: await repo.isInterconnectSourceShareEnabled(),
-                  inert: false,
-                );
-              },
-            )
-          : null,
-    );
+    // 插件日志是不可信文本：只进诊断日志，不进界面。
+    void log(String id, String level, String message) =>
+        debugPrint('[music-plugin] $id $level: $message');
+    bool sessionUnlocked() => MediaLockSession.instance.unlocked.value;
+    // 本机能跑插件：受限实现建的管理器（安装 / 运行都在本机）。否则只有使用面，插件全经中继。
+    final MusicPluginManager manager;
+    if (isMusicPluginSourcesAvailable) {
+      manager = musicPluginFeature.required.createManager(
+        rootDir: pluginRoot,
+        log: log,
+        sessionUnlocked: sessionUnlocked,
+        onLockChanged: () {
+          final FushiDatabase? db = _activeMusicDb;
+          if (db == null) return;
+          db.markTablesUpdated([db.mediaLockedFlags]);
+        },
+      );
+    } else {
+      manager = MusicPluginManager(
+        rootDir: pluginRoot,
+        log: log,
+        sessionUnlocked: sessionUnlocked,
+        // 插件中继（拍板台 wOMR4_Er7s 方案 b）：互联开着、「接收共享来源」开着时，问已配对
+        // host 要它们愿意代跑的插件。
+        relay: _musicPluginRelay = isMusicPluginRelayClient
+            ? InterconnectMusicPluginRelay(
+                transport: InterconnectMusicPluginRelayTransport(
+                  () => SyncRepository(_context.database),
+                ),
+                enabled: () async {
+                  final FushiDatabase? db = _activeMusicDb;
+                  if (db == null) return false;
+                  final SyncRepository repo = SyncRepository(db);
+                  // 「接收共享来源」开关随本机是不是互联 client 显隐，这里读同一个判据。
+                  return kInterconnectClientApplicability.effective<bool>(
+                    await loadSyncApplicabilityInputs(repo),
+                    stored: await repo.isInterconnectSourceShareEnabled(),
+                    inert: false,
+                  );
+                },
+              )
+            : null,
+      );
+    }
     // 装卸 / 启停插件：收藏缓存跟着重拉（还没被问到过的不拉，首次读时自己会拉）。
     MediaLockSession.instance.unlocked.addListener(manager.sessionChanged);
     manager.changes.listen((_) {

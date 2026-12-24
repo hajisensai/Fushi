@@ -368,7 +368,7 @@ void main() {
       // 缓存按 locale 命中，改 schema 源码不会改 locale——debug 热重载下必须由
       // reassemble 主动丢弃，否则改了设置项却看不到效果。
       final String main = maskComments(
-        File('lib/main.dart').readAsStringSync(),
+        File('lib/app_main.dart').readAsStringSync(),
       );
       final String body = methodBody(main, 'void reassemble()');
       expect(

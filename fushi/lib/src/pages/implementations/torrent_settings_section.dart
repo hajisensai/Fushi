@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
@@ -17,7 +19,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -60,7 +62,7 @@ QbConnectionConfig currentTorrentConfig(AppModel appModel) =>
 Future<void> updateTorrentConfig(
   AppModel appModel,
   QbConnectionConfig Function(QbConnectionConfig c) mutate,
-) => appModel.downloadCenter.setQbConnectionConfig(
+) => appModel.downloadCenter.full.setQbConnectionConfig(
   mutate(currentTorrentConfig(appModel)),
 );
 
@@ -69,9 +71,8 @@ Future<TorrentProbeOutcome> probeTorrentConnection(
   AppModel appModel,
   QbConnectionConfig config,
 ) async {
-  final TorrentBackend backend = appModel.downloadCenter.createTorrentBackend(
-    config,
-  );
+  final TorrentBackend backend = appModel.downloadCenter.full
+      .createTorrentBackend(config);
   try {
     return await backend.probeConnection();
   } finally {
@@ -89,7 +90,9 @@ Future<List<String>> refreshTorrentTrackerSubscription(
     appModel,
     (QbConnectionConfig c) => c.copyWith(trackerSubscriptionUrl: url),
   );
-  return appModel.downloadCenter.refreshTrackerSubscription(sourceUrl: url);
+  return appModel.downloadCenter.full.refreshTrackerSubscription(
+    sourceUrl: url,
+  );
 }
 
 /// 「下载执行设备」的候选：已配对且启用的互联地址（含同一台 host 的多条）。
@@ -140,12 +143,6 @@ String downloadExecutionHostIdOf(
   _ => '',
 };
 
-/// 「下载执行设备」那一行的设置项 id（搜索落点 / 跨页跳转的定位挂点）。
-///
-/// 「AI › AI 下视频」里的「交给互联电脑办」是指向这一行的链接（反馈 sOLqsIv6R9：
-/// 同一偏好只在下载页渲染一份控件），跳转时把它写进 `SettingsSearchReveal`。
-const String kDownloadExecutionHostSettingsItemId = 'downloads.execution_host';
-
 /// 下载目录不可用原因的人读文案。设置页与控制通道共用。
 String downloadSaveRootIssueMessage(DownloadSaveRootIssue issue) {
   switch (issue) {
@@ -186,7 +183,7 @@ class _TorrentSettingsSectionState
   /// 悄悄分叉（一边显示得出选择器、另一边解析不出后端）。
   bool get _supportsEmbedded =>
       widget.embeddedSupportedOverride ??
-      ref.read(appProvider).downloadCenter.supportsEmbeddedTorrent;
+      ref.read(appProvider).downloadCenter.full.supportsEmbeddedTorrent;
 
   QbConnectionConfig get _config => currentTorrentConfig(ref.read(appProvider));
 

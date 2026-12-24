@@ -47,7 +47,7 @@ import 'package:fushi/src/media/music/music_loudness_scanner.dart'
     show MusicLoudnessOutcome, measureMusicLoudness;
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show musicServerKindStorable, musicServerRemoteTrackCompanion;
-import 'package:fushi/src/media/music/plugin/music_plugin_download.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugin_download.dart'
     show
         MusicPluginDownloadTarget,
         kMusicPluginDownloadAudioExtensions,
@@ -55,7 +55,7 @@ import 'package:fushi/src/media/music/plugin/music_plugin_download.dart'
         sniffAudioExtension,
         sniffCoverExtension;
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
-import 'package:fushi/src/media/video/online/anime_episode_downloader.dart';
+import 'package:fushi/src/media/video/anime_episode_downloader.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'

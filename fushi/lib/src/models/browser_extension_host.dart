@@ -14,7 +14,7 @@ import 'package:fushi/src/sync/host_remote_service_factory.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -116,7 +116,7 @@ abstract interface class BrowserExtensionContext {
   ResourceScope get processLifetime;
 
   /// 下载中心（在线字幕来源 registry 与视频页「找字幕」同一批）。
-  DownloadCenterHost get downloadCenter;
+  DownloadCenter get downloadCenter;
 
   /// 每一代关库前要等的收尾（网页视频沉浸桥封段落库）。
   void addDatabaseCloseQuiescer(Future<void> Function() quiesce);

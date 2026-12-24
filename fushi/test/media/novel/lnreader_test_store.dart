@@ -1,7 +1,7 @@
 import 'package:drift/native.dart';
-import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -35,10 +35,11 @@ Future<void> lnReaderAlreadyImported() async {}
 
 /// 直接往表里放已装插件 / 仓库（单测的「预置状态」）。
 Future<void> seedLnReaderState(
-  LnReaderStateStore store, {
+  FushiDatabase db, {
   List<LnReaderStore> stores = const <LnReaderStore>[],
   List<LnReaderInstalledPlugin> plugins = const <LnReaderInstalledPlugin>[],
-}) => store.importLegacy(
+}) => importLnReaderLegacySnapshot(
+  db,
   LnReaderLegacySnapshot(
     stores: stores,
     plugins: plugins,

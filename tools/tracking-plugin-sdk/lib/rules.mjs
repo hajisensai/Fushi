@@ -305,7 +305,7 @@ function checkNetworkRules(check, { domains, methods }) {
 }
 
 /// JS error type prefixes the host strips from the first line of a thrown error
-/// (packages/fushi_music/lib/src/plugin/plugin_instance.dart `musicPluginErrorSummary`). Any other name
+/// (packages/fushi_music/lib/src/plugin_client/plugin_runtime.dart `musicPluginErrorSummary`). Any other name
 /// (a custom `class MyError extends Error`) stays in front of the message, so a prefix after it is not seen.
 export const STRIPPED_ERROR_NAMES = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError'];
 

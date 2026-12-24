@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
 
 const String _downloadsPath = 'lib/src/pages/implementations/browse_page.dart';
+const String _navigationPath =
+    'lib/src/pages/implementations/browse_navigation.dart';
 const String _downloadActionsPath =
-    'lib/src/pages/implementations/download_actions.dart';
+    'lib/src/media/downloads/torrent_download_actions.dart';
 
 String _read(String path) {
   final File file = File(path);
@@ -22,9 +24,12 @@ void main() {
     final String source = _read(_downloadsPath);
     final String code = maskCommentsAndScriptLines(source);
     final String structural = maskCommentsAndStrings(source);
+    final String navigation = maskCommentsAndScriptLines(
+      _read(_navigationPath),
+    );
 
     expect(
-      code,
+      navigation,
       contains('enum BrowseTab { discover, sources, extensions, downloads }'),
       reason: '浏览页顶层只能有且必须有四个目的地，顺序即页头顺序',
     );
@@ -56,7 +61,7 @@ void main() {
     );
 
     expect(
-      code,
+      navigation,
       contains('enum BrowseDownloadsSection { tasks, subscriptions }'),
       reason: '「下载」页签必须保留任务 / 订阅两段',
     );
@@ -192,7 +197,7 @@ void main() {
       reason: '书架与游戏必须复用通用生产发现页',
     );
     expect(
-      identifierCall('MangaDiscoveryPage').hasMatch(downloadsStructural),
+      identifierCall('mangaDiscovery').hasMatch(downloadsStructural),
       isTrue,
       reason: '漫画必须复用漫画发现页',
     );
@@ -206,7 +211,7 @@ void main() {
     // dart format 重排一次就恒假——断言的是排版不是行为。
     expect(
       RegExp(
-        r'MangaDiscoveryPage\(\s*embedded:\s*true',
+        r'mihonPagesFeature\.required\.mangaDiscovery\(\s*embedded:\s*true',
       ).hasMatch(downloadsStructural),
       isTrue,
       reason: '漫画发现页必须以 embedded: true 打开（否则它会自带一整套页头/导航）',

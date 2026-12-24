@@ -16,7 +16,8 @@ import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
-import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
@@ -76,7 +77,7 @@ void main() {
     final Directory pluginRoot = Directory(p.join(root.path, 'lnreader'));
     await pluginRoot.create(recursive: true);
     await seedLnReaderState(
-      LnReaderStateStore(db),
+      db,
       plugins: <LnReaderInstalledPlugin>[
         testInstalledLnReaderPlugin(
           'syosetu',

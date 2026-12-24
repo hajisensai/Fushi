@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:fushi/src/media/manga/mihon/manga_page_files.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_files.dart';
 import 'package:test/test.dart';
 
 /// 守卫：扩展经 `AppInfo.getSupportedImageMimeTypes()`（extensions-lib 1.5）问到的

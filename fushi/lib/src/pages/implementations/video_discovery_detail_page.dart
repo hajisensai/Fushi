@@ -19,10 +19,8 @@ import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
 import 'package:fushi/src/pages/implementations/discovery/video_work_acquisition_section.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/video/airing_calendar_loader.dart';
-import 'package:fushi_engine/media/video/acquisition/host_video_acquisition_assembly.dart'
-    show videoDiscoveryIdentityMatches;
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -39,6 +37,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart'
+    show videoDiscoveryIdentityMatches;
 
 /// 详情页标题下方可复制的拉丁字母标题：罗马音在前、英文名在后，与展示标题 /
 /// 原名重复的（忽略大小写）不再列出。

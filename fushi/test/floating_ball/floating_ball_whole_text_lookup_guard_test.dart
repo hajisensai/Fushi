@@ -52,7 +52,7 @@ void main() {
 
   test('tray clipboard lookup uses the whole-text paths', () {
     final String body = DartSource.library(
-      'lib/main.dart',
+      'lib/app_main.dart',
     ).bodyCode('_trayClipboardLookup', owner: '_FushiReaderAppState');
     expect(body, contains('GlobalLookupController.instance.lookupWholeText('));
     expect(body, contains('queueExternalLookup(text)'));

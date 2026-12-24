@@ -11,6 +11,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
     show kSelectableVideoMetadataProviders;
 import 'package:fushi_core/fushi_core.dart';
@@ -27,7 +28,6 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
         VideoDownloadManualEnqueueRequest,
         VideoDownloadPipelineActionRequired,
         VideoDownloadPipelineService,
-        VideoDownloadSubtitlePolicy,
         buildPersistedVideoDownloadJobDetails;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;

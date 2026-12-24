@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 
 /// 一次扩展调用（桌面 `/dalvik` POST / Android method channel）在 Dart 侧放手的上界。
 ///

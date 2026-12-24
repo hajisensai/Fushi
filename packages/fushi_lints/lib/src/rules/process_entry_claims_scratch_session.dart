@@ -29,7 +29,8 @@ import '../ratchet.dart';
 /// `test/build/entry_point_host_bindings_guard_test.dart`）；别处的调 fushi_core 的
 /// `claimScratchSession()`。函数体里有 `runApp(` 的，要在它之前调。只有一句「转调另一个
 /// 入口」的（`main.dart` 里为了让引擎在根库找到入口而写的 `x.popupMain();`）不算：被转调
-/// 的那个自己也是入口，在它自己那里查。
+/// 的那个自己也是入口，在它自己那里查。各平台根库的 `main` 转调共用入口体 `runFushiApp`
+/// （[ProcessEntries.appMain]）同理：入口体按 `main` 查。
 ///
 /// 调用按解析出的元素判（函数名 + 声明它的库），不按文本。
 class ProcessEntryClaimsScratchSession extends RatchetedRule {
@@ -80,19 +81,27 @@ class ProcessEntryClaimsScratchSession extends RatchetedRule {
             ProcessEntries.appInstaller,
           )
         : (ProcessEntries.claimLibrary, ProcessEntries.claim);
+    final String appMainLibrary =
+        'package:$appPackage/${ProcessEntries.appMainPath}';
+    final bool inAppMain = app && self.toString() == appMainLibrary;
     final List<RuleSite> sites = <RuleSite>[];
     for (final CompilationUnitMember member in unit.declarations) {
       if (member is! FunctionDeclaration) continue;
       final Annotation? pragma = _entryPointPragma(member.metadata);
       final String? kind = pragma != null
           ? ProcessEntries.entryPointKind
-          : (mainFile && member.name.lexeme == 'main'
+          : ((mainFile && member.name.lexeme == 'main') ||
+                    (inAppMain && member.name.lexeme == ProcessEntries.appMain)
                 ? ProcessEntries.mainKind
                 : null);
       if (kind == null) continue;
       final FunctionBody body = member.functionExpression.body;
       if (_isForwarder(body)) continue;
-      final _Calls calls = _Calls(library, function);
+      final _Calls calls = _Calls(<(String, String)>{
+        (library, function),
+        if (app && member.name.lexeme == 'main')
+          (appMainLibrary, ProcessEntries.appMain),
+      });
       body.accept(calls);
       final String? problem = calls.claim == null
           ? 'it never calls $function().'
@@ -155,10 +164,10 @@ class ProcessEntryClaimsScratchSession extends RatchetedRule {
 
 /// 函数体里第一处认领调用与第一处 `runApp(` 的偏移。
 class _Calls extends CodeVisitor {
-  _Calls(this.library, this.function);
+  _Calls(this.claims);
 
-  final String library;
-  final String function;
+  /// 算作认领的（库 URI, 函数名）。
+  final Set<(String, String)> claims;
   int? claim;
   int? runApp;
 
@@ -166,8 +175,7 @@ class _Calls extends CodeVisitor {
   void visitMethodInvocation(MethodInvocation node) {
     final Element? element = node.methodName.element;
     if (element is TopLevelFunctionElement) {
-      if (element.name == function &&
-          element.library.uri.toString() == library) {
+      if (claims.contains((element.library.uri.toString(), element.name))) {
         claim ??= node.offset;
       } else if (element.name == 'runApp') {
         runApp ??= node.offset;

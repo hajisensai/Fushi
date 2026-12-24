@@ -2,12 +2,13 @@ import 'dart:math' as math;
 
 import 'dart:io';
 
+import 'package:fushi/src/pages/implementations/video_download_resource_settings_section.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -18,10 +19,15 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
 
 import '../helpers/glass_unwrap.dart';
 
-class _FakeStore implements VideoExternalSettingsStore {
-  _FakeStore(this.snapshot);
+class _FakeStore
+    implements VideoExternalSettingsStore, VideoDownloadResourceSettingsStore {
+  _FakeStore(
+    this.snapshot, {
+    this.resources = const VideoDownloadResourceSettingsSnapshot(),
+  });
 
   final VideoExternalSettingsSnapshot snapshot;
+  final VideoDownloadResourceSettingsSnapshot resources;
   final List<List<TorznabIndexerConfig>> torznabWrites =
       <List<TorznabIndexerConfig>>[];
   final List<OpenSubtitlesConfig> openSubtitlesWrites = <OpenSubtitlesConfig>[];
@@ -37,6 +43,10 @@ class _FakeStore implements VideoExternalSettingsStore {
 
   @override
   Future<VideoExternalSettingsSnapshot> load() async => snapshot;
+
+  @override
+  Future<VideoDownloadResourceSettingsSnapshot> loadResources() async =>
+      resources;
 
   @override
   Future<void> saveTorznabConfigs(List<TorznabIndexerConfig> configs) async {
@@ -96,10 +106,10 @@ class _FakeStore implements VideoExternalSettingsStore {
 /// 挂载点。每段一个独立 State、共用同一个 fake store。
 Widget _harness(
   _FakeStore store, {
-  List<VideoExternalProviderScope> scopes = const <VideoExternalProviderScope>[
+  List<Enum> scopes = const <Enum>[
     VideoExternalProviderScope.subtitleSources,
-    VideoExternalProviderScope.resourceSources,
-    VideoExternalProviderScope.downloadRouting,
+    VideoDownloadResourceScope.torznab,
+    VideoDownloadResourceScope.downloadRouting,
   ],
   double width = 560,
 }) => ProviderScope(
@@ -112,14 +122,21 @@ Widget _harness(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              for (final VideoExternalProviderScope scope in scopes)
-                VideoExternalProviderSettingsSection(
-                  // 同类型无 key 的重挂载会走 didUpdateWidget（不重跑
-                  // initState / _load），换 store 的用例会读到上一次的 store。
-                  key: ValueKey<String>('$scope@$width#${scopes.length}'),
-                  store: store,
-                  scope: scope,
-                ),
+              // 同类型无 key 的重挂载会走 didUpdateWidget（不重跑
+              // initState / _load），换 store 的用例会读到上一次的 store。
+              for (final Enum scope in scopes)
+                if (scope is VideoDownloadResourceScope)
+                  VideoDownloadResourceSettingsSection(
+                    key: ValueKey<String>('$scope@$width#${scopes.length}'),
+                    store: store,
+                    scope: scope,
+                  )
+                else if (scope is VideoExternalProviderScope)
+                  VideoExternalProviderSettingsSection(
+                    key: ValueKey<String>('$scope@$width#${scopes.length}'),
+                    store: store,
+                    scope: scope,
+                  ),
             ],
           ),
         ),
@@ -133,9 +150,7 @@ Widget _harness(
 /// 放过；1400 下差距是好几百像素，正是用户截图里的样子。
 Widget _wideHarness(_FakeStore store) => _harness(
   store,
-  scopes: const <VideoExternalProviderScope>[
-    VideoExternalProviderScope.subtitleSources,
-  ],
+  scopes: const <Enum>[VideoExternalProviderScope.subtitleSources],
   width: 1400,
 );
 
@@ -172,9 +187,7 @@ void main() {
       await tester.pumpWidget(
         _harness(
           store,
-          scopes: const <VideoExternalProviderScope>[
-            VideoExternalProviderScope.jimaku,
-          ],
+          scopes: const <Enum>[VideoExternalProviderScope.jimaku],
         ),
       );
       await tester.pumpAndSettle();
@@ -211,12 +224,7 @@ void main() {
       const VideoExternalSettingsSnapshot(subdlApiKey: 'old-key'),
     );
     await tester.pumpWidget(
-      _harness(
-        store,
-        scopes: const <VideoExternalProviderScope>[
-          VideoExternalProviderScope.subdl,
-        ],
-      ),
+      _harness(store, scopes: const <Enum>[VideoExternalProviderScope.subdl]),
     );
     await tester.pumpAndSettle();
     expect(
@@ -261,9 +269,7 @@ void main() {
     await tester.pumpWidget(
       _harness(
         store,
-        scopes: const <VideoExternalProviderScope>[
-          VideoExternalProviderScope.openSubtitles,
-        ],
+        scopes: const <Enum>[VideoExternalProviderScope.openSubtitles],
       ),
     );
     await tester.pumpAndSettle();
@@ -416,6 +422,13 @@ void main() {
     addTearDown(tester.view.reset);
     final _FakeStore store = _FakeStore(
       VideoExternalSettingsSnapshot(
+        openSubtitlesConfig: OpenSubtitlesConfig(
+          apiKey: 'sub-secret',
+          username: 'alice',
+          password: 'password',
+        ),
+      ),
+      resources: VideoDownloadResourceSettingsSnapshot(
         torznabConfigs: <TorznabIndexerConfig>[
           TorznabIndexerConfig(
             id: 'main',
@@ -424,11 +437,6 @@ void main() {
             apiKey: 'tor-secret',
           ),
         ],
-        openSubtitlesConfig: OpenSubtitlesConfig(
-          apiKey: 'sub-secret',
-          username: 'alice',
-          password: 'password',
-        ),
       ),
     );
 
@@ -503,7 +511,8 @@ void main() {
       addTearDown(tester.view.reset);
       final String localRoot = Directory.systemTemp.absolute.path;
       final _FakeStore store = _FakeStore(
-        VideoExternalSettingsSnapshot(
+        VideoExternalSettingsSnapshot(),
+        resources: VideoDownloadResourceSettingsSnapshot(
           managedVideoSources: <ManagedVideoSourceOption>[
             ManagedVideoSourceOption(
               id: 7,
@@ -622,9 +631,7 @@ void main() {
     await tester.pumpWidget(
       _harness(
         store,
-        scopes: const <VideoExternalProviderScope>[
-          VideoExternalProviderScope.subtitleSources,
-        ],
+        scopes: const <Enum>[VideoExternalProviderScope.subtitleSources],
       ),
     );
     await tester.pumpAndSettle();
@@ -670,12 +677,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      _harness(
-        store,
-        scopes: const <VideoExternalProviderScope>[
-          VideoExternalProviderScope.resourceSources,
-        ],
-      ),
+      _harness(store, scopes: const <Enum>[VideoDownloadResourceScope.torznab]),
     );
     await tester.pumpAndSettle();
     expect(
@@ -694,9 +696,7 @@ void main() {
     await tester.pumpWidget(
       _harness(
         store,
-        scopes: const <VideoExternalProviderScope>[
-          VideoExternalProviderScope.downloadRouting,
-        ],
+        scopes: const <Enum>[VideoDownloadResourceScope.downloadRouting],
       ),
     );
     await tester.pumpAndSettle();
@@ -729,9 +729,7 @@ void main() {
     await tester.pumpWidget(
       _harness(
         store,
-        scopes: const <VideoExternalProviderScope>[
-          VideoExternalProviderScope.subtitleSources,
-        ],
+        scopes: const <Enum>[VideoExternalProviderScope.subtitleSources],
       ),
     );
     await tester.pumpAndSettle();
@@ -804,9 +802,7 @@ void main() {
       await tester.pumpWidget(
         _harness(
           store,
-          scopes: const <VideoExternalProviderScope>[
-            VideoExternalProviderScope.subtitleSources,
-          ],
+          scopes: const <Enum>[VideoExternalProviderScope.subtitleSources],
         ),
       );
       await tester.pumpAndSettle();
@@ -840,6 +836,9 @@ void main() {
     final String localRoot = Directory.systemTemp.absolute.path;
     final _FakeStore store = _FakeStore(
       VideoExternalSettingsSnapshot(
+        openSubtitlesConfig: OpenSubtitlesConfig(apiKey: 'subtitle-secret'),
+      ),
+      resources: VideoDownloadResourceSettingsSnapshot(
         torznabConfigs: <TorznabIndexerConfig>[
           TorznabIndexerConfig(
             id: 'narrow',
@@ -849,7 +848,6 @@ void main() {
             categories: const <int>[5000, 5040],
           ),
         ],
-        openSubtitlesConfig: OpenSubtitlesConfig(apiKey: 'subtitle-secret'),
         pathMappings: <VideoDownloadBackendPathMappingConfig>[
           VideoDownloadBackendPathMappingConfig(
             backendProfileId: 'qb-profile',
