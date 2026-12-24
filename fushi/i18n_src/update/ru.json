@@ -13,6 +13,7 @@
   "update_channel_stable": "Стабильная",
   "update_check_failed": "Не удалось проверить обновления",
   "update_checking_now": "Проверка обновлений…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "Подключение…",
   "update_debug_channel": "Канал отладочных обновлений",
   "update_debug_channel_warning": "Сборки отладочного канала могут быть нестабильными. Используйте на свой риск.",

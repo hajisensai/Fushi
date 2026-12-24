@@ -282,27 +282,30 @@ void main() {
       final List<int> published = <int>[0x4D, 0x5A, 1, 2, 3, 4, 5, 6];
       final String digest = sha256.convert(published).toString();
 
-      Future<UpdateAsset> selectFromManifest() async {
+      Future<UpdateAsset> selectFromManifest({bool trusted = true}) async {
         final UpdateReleaseSelection?
         selection = await selectUpdateReleaseForCurrentPlatform(
           <Map<String, dynamic>>[
-            buildReleaseFromManifest(
-              _manifestJson(
-                tag: 'v0.10.2',
-                version: '0.10.2',
-                channel: 'formal',
-                prerelease: false,
-                assets: <Map<String, dynamic>>[
-                  <String, dynamic>{
-                    'name': name,
-                    'browser_download_url':
-                        'https://github.com/hajisensai/fushi/releases/download/v0.10.2/$name',
-                    'size': published.length,
-                    'sha256': digest,
-                  },
-                ],
-              ),
-            )!,
+            admitFetchedRelease(
+              buildReleaseFromManifest(
+                _manifestJson(
+                  tag: 'v0.10.2',
+                  version: '0.10.2',
+                  channel: 'formal',
+                  prerelease: false,
+                  assets: <Map<String, dynamic>>[
+                    <String, dynamic>{
+                      'name': name,
+                      'browser_download_url':
+                          'https://github.com/hajisensai/fushi/releases/download/v0.10.2/$name',
+                      'size': published.length,
+                      'sha256': digest,
+                    },
+                  ],
+                ),
+              )!,
+              trusted: trusted,
+            ),
           ],
           currentVersion: '0.10.1',
           channel: UpdateChannel.stable,
@@ -311,8 +314,8 @@ void main() {
         return selection!.asset!;
       }
 
-      Future<File> download(List<int> served) async {
-        final UpdateAsset asset = await selectFromManifest();
+      Future<File> download(List<int> served, {bool trusted = true}) async {
+        final UpdateAsset asset = await selectFromManifest(trusted: trusted);
         final Directory dir = await Directory.systemTemp.createTemp(
           'fushi_manifest_digest_',
         );
@@ -341,6 +344,15 @@ void main() {
       test('内容相符的包登记为已验证（Windows 提权安装只认它）', () async {
         final File file = await download(published);
         expect(UpdateDownloadTrust.verifiedSha256For(file), digest);
+      });
+
+      test('第三方镜像转述的哈希照样校验下载，但不登记为提权凭据（BUG-6474）', () async {
+        final File file = await download(published, trusted: false);
+        expect(UpdateDownloadTrust.verifiedSha256For(file), isNull);
+        await expectLater(
+          download(<int>[...published.take(7), 0xFF], trusted: false),
+          throwsA(isA<ResumableDownloadIntegrityException>()),
+        );
       });
 
       test('大小相同、内容被换的包拒收', () async {
@@ -450,7 +462,7 @@ void main() {
         manifestUrlForChannel(UpdateChannel.beta)!,
       );
       final String json = _manifestJson();
-      final String? body = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await fetchFirstSuccessfulBody(
         urls,
         fetch: (String u) async {
           attempted.add(u);
@@ -458,12 +470,12 @@ void main() {
           return json;
         },
       );
-      expect(body, json);
+      expect(body?.body, json);
       // TODO-821：串行逐个尝试改并发竞速 → 全部候选并发发起（含失败的直连），
       // 不多不少（串行只会 attempt 到第 2 个，unorderedEquals 直接转红）。
       expect(attempted, unorderedEquals(urls), reason: '并发竞速对所有候选并发发起 fetch');
       // 直连失败 → 镜像合法成功胜出，仍能拿到并重建 manifest。
-      expect(buildReleaseFromManifest(body!), isNotNull);
+      expect(buildReleaseFromManifest(body!.body), isNotNull);
     });
 
     test(
@@ -472,7 +484,7 @@ void main() {
         final List<String> urls = updateCheckUrls(
           manifestUrlForChannel(UpdateChannel.debug)!,
         );
-        final String? body = await fetchFirstSuccessfulBody(
+        final UpdateCheckResponse? body = await fetchFirstSuccessfulBody(
           urls,
           fetch: (String _) async => null,
         );

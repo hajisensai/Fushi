@@ -60,6 +60,9 @@ class AndroidUpdater extends PlatformUpdater {
   bool get restartsAfterInstall => false;
 
   @override
+  bool get systemVerifiesPackage => true;
+
+  @override
   AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 
   @override

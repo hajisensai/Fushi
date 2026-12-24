@@ -13,6 +13,7 @@
   "update_channel_stable": "مستقر",
   "update_check_failed": "فشل التحقق من التحديثات",
   "update_checking_now": "جارٍ التحقق من التحديثات…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "جارٍ الاتصال…",
   "update_debug_channel": "قناة تحديث التصحيح",
   "update_debug_channel_warning": "إصدارات قناة التصحيح قد تكون غير مستقرة. استخدمها على مسؤوليتك.",

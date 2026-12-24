@@ -140,14 +140,22 @@ class UpdateDownloadPlan {
 /// GitHub 直连 + 公共 gh 代理回退链。检查 manifest/API 仍使用 [updateCheckUrls]，不会把
 /// 非下载请求误送进 R2。
 ///
+/// [allowRelays] 为 false 时候选只剩官网 R2 与 GitHub 直连：手里没有可信哈希的包不能经第三方
+/// 镜像下载，镜像换掉它没有任何东西能发现（BUG-6455）。用户钉住的镜像此时同样不可用，
+/// 照常由 [UpdateDownloadPlan.preferenceUnavailable] 告知。
+///
 /// 用户显式选了来源且该来源在本资产上解析得出候选时，把它提到首位并记进
 /// [UpdateDownloadPlan.pinnedUrl]；解析不出（如对旧仓库资产选了 Cloudflare）时候选序
 /// 不变，由 [UpdateDownloadPlan.preferenceUnavailable] 把这个降级暴露给调用方。
-UpdateDownloadPlan resolveUpdateDownloadPlan(String url, {String? preference}) {
+UpdateDownloadPlan resolveUpdateDownloadPlan(
+  String url, {
+  required bool allowRelays,
+  String? preference,
+}) {
   final String? officialMirror = officialR2UrlForUpdateAsset(url);
   final List<String> candidates = <String>[
     if (officialMirror != null) officialMirror,
-    ...updateCheckUrls(url),
+    if (allowRelays) ...updateCheckUrls(url) else url,
   ];
   final String selected = preference ?? appUpdateDownloadSourceReader();
   final String? requested = switch (selected) {
@@ -176,7 +184,11 @@ UpdateDownloadPlan resolveUpdateDownloadPlan(String url, {String? preference}) {
 /// [resolveUpdateDownloadPlan] 的候选序（保留原名，供只关心顺序的调用方与既有测试）。
 @visibleForTesting
 List<String> updateDownloadUrls(String url, {String? preference}) =>
-    resolveUpdateDownloadPlan(url, preference: preference).candidates;
+    resolveUpdateDownloadPlan(
+      url,
+      allowRelays: true,
+      preference: preference,
+    ).candidates;
 
 /// **纯函数**：下载来源值 → 用户可读标签。设置页的选项标签与「本次没用上所选来源」
 /// 通告共用这一份，避免同一个来源在两处叫不同名字。未知值按「自动」处理。
@@ -228,6 +240,10 @@ List<String> updateCheckUrls(String url) {
 /// 实测吞吐派片（BUG-5673）。
 const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 
+/// 检查阶段胜出的响应。[viaRelay] = 正文来自第三方中转镜像：TLS 只证明「这是那个镜像」，正文里的
+/// 版本、地址、哈希都可能是它改的（BUG-6474）。
+typedef UpdateCheckResponse = ({String body, bool viaRelay});
+
 /// **可注入核心**：对 [urls] **全部候选并发**调用 [fetch]，返回**第一个合法成功**（非
 /// null）的响应体；全部失败才返回 null。这是更新检查可达性的真正逻辑（BUG-277 把它从原
 /// `_httpGetString` 的真实网络 IO 里抽出来，TODO-821 把串行逐个尝试改成并发竞速选最快活
@@ -246,7 +262,7 @@ const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 /// - [fetch] 返回 null 或抛异常 → 视为该候选失败，记 [onFailure]（主机标签 + 错误对象，
 ///   异常时非 null）；落败/失败候选**不**终止其他候选。异常不冒泡。
 /// - 全部候选耗尽仍无合法成功 → 返回 null（由调用方决定如何提示「全失败」）。
-Future<String?> fetchFirstSuccessfulBody(
+Future<UpdateCheckResponse?> fetchFirstSuccessfulBody(
   List<String> urls, {
   required Future<String?> Function(String url) fetch,
   void Function(String host, Object? error)? onFailure,
@@ -254,8 +270,7 @@ Future<String?> fetchFirstSuccessfulBody(
   return raceFirstSuccessfulBody(urls, fetch: fetch, onFailure: onFailure);
 }
 
-/// 一个并发候选 [fetch] 的结果（检查阶段竞速用）。[url] = 被抓的候选；[body] = 合法成功
-/// 响应体（null 表示该候选失败 / 不具胜出资格）；[isDirect] = 该候选是否直连（[url] ==
+/// 一个合法成功的并发候选（检查阶段竞速用）。[url] = 被抓的候选；[body] = 响应体；[isDirect] = 该候选是否直连（[url] ==
 /// 候选列表首项，tie-break 直连优先用）；[isRelay] = 该候选是否中转镜像（分档用）。
 class _UpdateCheckOutcome {
   const _UpdateCheckOutcome({
@@ -266,9 +281,11 @@ class _UpdateCheckOutcome {
   });
 
   final String url;
-  final String? body;
+  final String body;
   final bool isDirect;
   final bool isRelay;
+
+  UpdateCheckResponse get response => (body: body, viaRelay: isRelay);
 }
 
 /// **并发竞速取首个合法成功响应（TODO-821 核心）**。对 [urls] 里**所有**候选并发调用
@@ -284,7 +301,7 @@ class _UpdateCheckOutcome {
 /// **边界**：[urls] 为空 → null；单候选 → 退化为「跑那一个候选」（无并发开销、无 tie-break
 /// 窗口等待，直连/单镜像单请求行为零变化）。
 @visibleForTesting
-Future<String?> raceFirstSuccessfulBody(
+Future<UpdateCheckResponse?> raceFirstSuccessfulBody(
   List<String> urls, {
   required Future<String?> Function(String url) fetch,
   void Function(String host, Object? error)? onFailure,
@@ -369,19 +386,21 @@ Future<String?> raceFirstSuccessfulBody(
   return _selectCheckRaceWinner(succeeded);
 }
 
-/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出 body。存在直连成功 →
+/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出者。存在直连成功 →
 /// 直连优先（net.dart「直连恒首位」哲学）；
 /// 否则取首个到达的成功首选档；首选档全失败才取首个到达的成功中转镜像（[succeeded] 按
 /// admit 顺序，同档首项即最快返回者）。
-String? _selectCheckRaceWinner(List<_UpdateCheckOutcome> succeeded) {
+UpdateCheckResponse? _selectCheckRaceWinner(
+  List<_UpdateCheckOutcome> succeeded,
+) {
   if (succeeded.isEmpty) return null;
   for (final _UpdateCheckOutcome outcome in succeeded) {
-    if (outcome.isDirect) return outcome.body;
+    if (outcome.isDirect) return outcome.response;
   }
   for (final _UpdateCheckOutcome outcome in succeeded) {
-    if (!outcome.isRelay) return outcome.body;
+    if (!outcome.isRelay) return outcome.response;
   }
-  return succeeded.first.body;
+  return succeeded.first.response;
 }
 
 /// **纯函数（TODO-1123 / BUG-539）**：判定一次下载失败是否是「asset 已被 rolling tag

@@ -447,7 +447,7 @@ void main() {
         // delegate to it (a serial for-await regression drops these).
         expect(
           source,
-          contains('Future<String?> raceFirstSuccessfulBody('),
+          contains('Future<UpdateCheckResponse?> raceFirstSuccessfulBody('),
           reason: 'check phase needs a concurrent race primitive',
         );
         expect(

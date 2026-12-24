@@ -325,6 +325,10 @@ bool assetMatchesChannel(String assetName, UpdateChannel channel) {
   return channel == UpdateChannel.debug ? debugBuild : !debugBuild;
 }
 
+/// 资产 JSON 里的来源印记：值为 true = 名称 / 地址 / 版本 / 哈希来自直连 GitHub 的 TLS 响应（或验签
+/// 通过的清单）。它不是上游字段——拉取方对每份响应都要覆写它，响应自带的同名键不算数。
+const String kAssetMetadataTrustedKey = 'metadataTrusted';
+
 /// release（或更新清单）里的一个可下载资产。
 class UpdateAsset {
   const UpdateAsset({
@@ -334,6 +338,7 @@ class UpdateAsset {
     this.sha256Digest,
     this.version,
     this.dbSchemaVersion,
+    this.metadataTrusted = false,
   });
 
   /// 从 GitHub release 资产 / 更新清单资产 JSON 解析。摘要取 `digest`（GitHub）或
@@ -346,6 +351,7 @@ class UpdateAsset {
       sha256Digest: normalizeSha256Digest(asset['digest'] ?? asset['sha256']),
       version: _assetVersionStamp(asset['version']),
       dbSchemaVersion: _assetDbSchemaVersion(asset['dbSchemaVersion']),
+      metadataTrusted: asset[kAssetMetadataTrustedKey] == true,
     );
   }
 
@@ -365,6 +371,10 @@ class UpdateAsset {
   /// 新、app 拒绝打开，选包时一律跳过。非清单来源 / 旧清单 → null。
   final int? dbSchemaVersion;
 
+  /// 这些字段是否来自可信来源（[kAssetMetadataTrustedKey]）。false = 第三方镜像给的：
+  /// [sha256Digest] 与包可能出自同一个镜像，相符不能证明包没被换。
+  final bool metadataTrusted;
+
   UpdateAsset copyWith({
     String? name,
     String? url,
@@ -372,6 +382,7 @@ class UpdateAsset {
     String? sha256Digest,
     String? version,
     int? dbSchemaVersion,
+    bool? metadataTrusted,
   }) => UpdateAsset(
     name: name ?? this.name,
     url: url ?? this.url,
@@ -379,6 +390,7 @@ class UpdateAsset {
     sha256Digest: sha256Digest ?? this.sha256Digest,
     version: version ?? this.version,
     dbSchemaVersion: dbSchemaVersion ?? this.dbSchemaVersion,
+    metadataTrusted: metadataTrusted ?? this.metadataTrusted,
   );
 }
 

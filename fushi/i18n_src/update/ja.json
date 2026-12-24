@@ -13,6 +13,7 @@
   "update_channel_stable": "安定版",
   "update_check_failed": "アップデートの確認に失敗しました",
   "update_checking_now": "アップデートを確認中…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "更新元に接続中…",
   "update_debug_channel": "デバッグ更新チャンネル",
   "update_debug_channel_warning": "デバッグチャンネルのビルドは不安定な場合があります。自己責任でご使用ください。",

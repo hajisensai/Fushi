@@ -441,9 +441,10 @@ Future<File> downloadUpdateAsset({
     final File downloaded = await download;
     cancellation?.throwIfCancelled();
     // 每条返回路径（复用 / promote / 新下载）都已按 asset.sha256Digest 校验过内容；
-    // 把这个发布方公布的哈希登记给安装层（BUG-3567：Windows 提权安装只认它）。
+    // 把这个发布方公布的哈希登记给安装层（BUG-3567：Windows 提权安装只认它）。第三方镜像
+    // 转述的哈希不登记：它和恶意包可以出自同一个镜像，不能当管理员权限的凭据（BUG-6474）。
     final String? publishedDigest = asset.sha256Digest;
-    if (publishedDigest != null) {
+    if (publishedDigest != null && asset.metadataTrusted) {
       UpdateDownloadTrust.recordVerified(downloaded, publishedDigest);
     }
     return downloaded;
