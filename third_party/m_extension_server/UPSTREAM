@@ -385,6 +385,8 @@ overlay/.../AppModule.kt:
   extensions). The dependency was already on the classpath. The type argument
   is explicit because `ProtoBuf` is a companion object and inference would
   register it under ProtoBuf.Default.
+  Registers the Application under Context as well: Injekt matches the exact
+  type key, and Mihon serves both (BUG-6392).
 
 overlay/AndroidCompat/.../android/graphics/** (BUG-6388):
   Extensions of sites that serve shuffled or layered pages cut the page image
@@ -512,7 +514,8 @@ overlay/ (full-file replacements):
                                                 clearing and allows parallel
                                                 ordinary calls.
   .../AppModule.kt                              ProtoBuf registered in the
-                                                Injekt container next to Json
+                                                Injekt container next to Json;
+                                                Application also under Context
   .../network/interceptor/CloudflareInterceptor.kt
                                                 detects Cloudflare challenges
                                                 and reports URL + User-Agent

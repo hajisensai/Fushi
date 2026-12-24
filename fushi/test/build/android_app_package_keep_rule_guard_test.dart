@@ -165,7 +165,7 @@ void main() {
           'keep rules above become dead weight and should be revisited.',
     );
     expect(
-      RegExp(r'addSingleton(Factory)?\s*[({]').hasMatch(source),
+      RegExp(r'addSingleton(Factory)?\s*(<[^>]+>)?\s*[({]').hasMatch(source),
       isTrue,
       reason:
           'These reified inline calls are what generate the '

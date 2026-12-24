@@ -9,6 +9,7 @@ package eu.kanade.tachiyomi
  */
 
 import android.app.Application
+import android.content.Context
 import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -24,7 +25,11 @@ class AppModule(
 ) : InjektModule {
     @OptIn(ExperimentalSerializationApi::class)
     override fun InjektRegistrar.registerInjectables() {
-        addSingleton(app)
+        // Injekt looks up the exact type key, never a supertype: an instance registered as
+        // Application does not answer Injekt.get<Context>(). Mihon serves both keys, so code
+        // compiled against it may ask for either (BUG-6392).
+        addSingleton<Application>(app)
+        addSingleton<Context>(app)
 
         addSingletonFactory { NetworkHelper(app) }
         addSingletonFactory { JavaScriptEngine(app) }

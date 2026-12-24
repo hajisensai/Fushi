@@ -1,6 +1,7 @@
 package app.fushi.reader.mihon
 
 import android.app.Application
+import android.content.Context
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -19,7 +20,12 @@ import uy.kohesive.injekt.api.addSingletonFactory
  */
 internal class MihonInjektModule(private val app: Application) : InjektModule {
     override fun InjektRegistrar.registerInjectables() {
-        addSingleton(app)
+        // Injekt 按精确类型键取，不认父子类：`Injekt.get<Context>()` 拿不到注册在 Application
+        // 键下的实例。两个键都要有（Mihon 的 MetroInjektRegistrar 同样两个都给）：keiyoushi
+        // 扩展取 Application，source-api 的 `ConfigurableSource.getSourcePreferences()` 取
+        // Context，缺后者时每个带设置项的源任何请求都 InjektionException（BUG-6392）。
+        addSingleton<Application>(app)
+        addSingleton<Context>(app)
         addSingletonFactory { NetworkHelper(app) }
         importModule(MihonSerializerInjektModule)
     }
