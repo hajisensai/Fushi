@@ -15,10 +15,12 @@ import 'package:fushi/src/media/manga/manga_ocr_service_factory.dart'
     show createMangaOcrService;
 import 'package:fushi/src/ocr/local_screen_ocr.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FushiComputeImage;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_burned_in_evidence.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
-import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 生产实现：[modelKey] 现读设置里的本机 OCR 模型（换了模型下一次调用就跟着换）。
 class AppBurnedInSubtitleOcr implements SubtitleFrameTextReader {
@@ -85,29 +87,73 @@ class SubtitleBandCrop {
   final int frameHeight;
 }
 
-/// 解码一帧、裁出 [kSubtitleBurnedInBandTop] 以下的字幕带；解不了返回 null。
+/// 解码一帧、裁出 [kSubtitleBurnedInBandTop] 以下的字幕带并编成无压缩 24bpp BMP；
+/// 解不了返回 null。
 SubtitleBandCrop? cropSubtitleBand(Uint8List frame) {
-  final img.Image? image;
+  if (frame.isEmpty) return null;
+  final FfcDecodedImage? decoded;
   try {
-    image = img.decodeImage(frame);
+    decoded = FushiComputeImage.instance.decode(frame);
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } on Object {
     return null;
   }
-  if (image == null || image.width <= 0 || image.height <= 0) return null;
-  final int top = (image.height * kSubtitleBurnedInBandTop).floor();
-  final img.Image band = img.copyCrop(
-    image,
-    x: 0,
-    y: top,
-    width: image.width,
-    height: image.height - top,
-  );
+  if (decoded == null || decoded.width <= 0 || decoded.height <= 0) return null;
+  final int top = (decoded.height * kSubtitleBurnedInBandTop).floor();
+  final int bandHeight = decoded.height - top;
+  if (bandHeight <= 0) return null;
   return SubtitleBandCrop(
-    bytes: img.encodeBmp(band),
+    bytes: _encodeBandBmp24(
+      decoded.pixels,
+      width: decoded.width,
+      channels: decoded.channels,
+      top: top,
+      bandHeight: bandHeight,
+    ),
     top: top,
-    frameWidth: image.width,
-    frameHeight: image.height,
+    frameWidth: decoded.width,
+    frameHeight: decoded.height,
   );
+}
+
+/// 把 `[top, top + bandHeight)` 的 RGB/RGBA 行写为标准 24bpp `BITMAPINFOHEADER` BMP
+/// （自底向上行序，每行 4 字节对齐）。
+Uint8List _encodeBandBmp24(
+  Uint8List pixels, {
+  required int width,
+  required int channels,
+  required int top,
+  required int bandHeight,
+}) {
+  final int rowBytes = ((width * 3 + 3) ~/ 4) * 4;
+  final int pixelSize = rowBytes * bandHeight;
+  const int headerSize = 54;
+  final Uint8List out = Uint8List(headerSize + pixelSize);
+  final ByteData head = ByteData.sublistView(out);
+  out[0] = 0x42; // 'B'
+  out[1] = 0x4D; // 'M'
+  head.setUint32(2, out.length, Endian.little);
+  head.setUint32(10, headerSize, Endian.little);
+  head.setUint32(14, 40, Endian.little); // BITMAPINFOHEADER
+  head.setInt32(18, width, Endian.little);
+  head.setInt32(22, bandHeight, Endian.little);
+  head.setUint16(26, 1, Endian.little); // planes
+  head.setUint16(28, 24, Endian.little); // bpp
+  head.setUint32(34, pixelSize, Endian.little);
+  final int srcStride = width * channels;
+  for (int y = 0; y < bandHeight; y++) {
+    int si = (top + (bandHeight - 1 - y)) * srcStride;
+    int di = headerSize + y * rowBytes;
+    for (int x = 0; x < width; x++) {
+      out[di] = pixels[si + 2]; // B
+      out[di + 1] = pixels[si + 1]; // G
+      out[di + 2] = pixels[si]; // R
+      si += channels;
+      di += 3;
+    }
+  }
+  return out;
 }
 
 /// 字幕带上的 OCR 行（带内像素）→ 整帧归一化坐标的行。
