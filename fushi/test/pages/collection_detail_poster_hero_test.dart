@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -233,6 +234,27 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('桌面宽屏资料只有一行但比工具高：搜索与动作仍和资料同一中线', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final int cid = await db.createMediaCollection('Plain');
+    await db.addToCollection(cid, MediaKind.epub, 'u1');
+    await pumpDetail(tester, db, (await db.getMediaCollectionById(cid))!);
+
+    Rect rect(String key) =>
+        tester.getRect(find.byKey(ValueKey<String>(key)).first);
+    final Rect tags = rect('collection_detail_tag_row');
+    final Rect search = rect('collection_detail_search');
+    final Rect select = rect('collection_detail_select');
+    expect(
+      tags.height,
+      greaterThan(math.max(search.height, select.height)),
+      reason: '前提：一行资料比工具高',
+    );
+    expect(search.center.dy, moreOrLessEquals(tags.center.dy, epsilon: 1));
+    expect(select.center.dy, moreOrLessEquals(tags.center.dy, epsilon: 1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('宽屏标签折成好几行：搜索与动作停在第一行，不悬在半腰', (WidgetTester tester) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
