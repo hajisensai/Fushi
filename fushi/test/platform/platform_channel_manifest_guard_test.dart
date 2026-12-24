@@ -38,6 +38,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../tool/gen_platform_channels.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
 import '../helpers/source_corpus.dart';
+import '../helpers/source_guard.dart' show anchorIndex, balancedBlockFrom;
 import '../helpers/source_mask.dart';
 import '../../tool/platform_channels/manifest.dart';
 
@@ -1738,9 +1739,11 @@ void main() {
     }
     // 类型化入口本身不暴露按字符串发方法的口子。
     final String channelSrc = File(_fushiChannelSource).readAsStringSync();
-    final int start = channelSrc.indexOf('class FushiContractChannel');
-    final int end = channelSrc.indexOf('\n}\n', start);
-    final String body = channelSrc.substring(start, end);
+    final String body = balancedBlockFrom(
+      channelSrc,
+      anchorIndex(channelSrc, 'class FushiContractChannel'),
+      what: 'class FushiContractChannel',
+    );
     for (final RegExpMatch m in RegExp(
       r'^  (?!static)[\w<>?, ]+ (\w+)[<(]',
       multiLine: true,

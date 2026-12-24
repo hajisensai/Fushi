@@ -7,6 +7,8 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -278,9 +280,10 @@ void main() {
     final String base = File(
       'lib/src/pages/base_source_page.dart',
     ).readAsStringSync();
-    final int closeAt = base.indexOf('Future<bool> _closeForSourceReturn()');
-    expect(closeAt, greaterThan(0));
-    final String close = base.substring(closeAt, closeAt + 1400);
+    final String close = methodBody(
+      base,
+      'Future<bool> _closeForSourceReturn(',
+    );
     expect(close, contains('claimSourceExit()'));
     expect(close, contains('exitAfterPersist('));
     expect(close, isNot(contains('await onWillPop()')));
@@ -290,9 +293,11 @@ void main() {
       'lib/src/pages/implementations/reader_pdf_page.dart',
     ]) {
       final String src = File(page).readAsStringSync();
-      final int popAt = src.indexOf('onPopInvokedWithResult:');
-      final int exitAt = src.indexOf('exitAfterPersist(', popAt);
-      final String handler = src.substring(popAt, exitAt);
+      final String handler = balancedBlockFrom(
+        src,
+        anchorIndex(src, 'onPopInvokedWithResult:'),
+        what: 'onPopInvokedWithResult',
+      );
       expect(
         handler,
         contains('if (!claimSourceExit()) return;'),

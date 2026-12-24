@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// MainActivity native 契约合并守卫（mainactivity-native-contract）：单个
 /// setUpAll 读 MainActivity.java，各 group 保留原 test 名，断言逐字搬运。
 /// 合并自 android_focus_highlight_guard_test.dart +
@@ -115,13 +117,10 @@ void main() {
     test('音量键在拦截开/关两态都不调 super.dispatchKeyEvent（不进 FlutterView）', () {
       // 找出 dispatchKeyEvent 方法体，断言对音量键的分支都 return true（吞掉），
       // 而 super.dispatchKeyEvent 只用于非音量键的兜底。
-      final int idx = src.indexOf(
+      final String body = methodBody(
+        src,
         'public boolean dispatchKeyEvent(KeyEvent event)',
       );
-      expect(idx, greaterThan(0), reason: 'dispatchKeyEvent 必须存在。');
-      final int end = src.indexOf('\n    }', idx);
-      expect(end, greaterThan(idx));
-      final String body = src.substring(idx, end);
 
       // 音量键判定必须在方法内、且其所有分支吞掉事件（return true），不落到 super。
       expect(
