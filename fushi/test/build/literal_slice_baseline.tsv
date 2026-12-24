@@ -319,18 +319,14 @@ test/media/video/youtube_external_audio_before_play_guard_test.dart	1
 test/migration/bug_1505_import_failure_no_force_restart_test.dart	1
 test/migration/migration_importer_test.dart	3
 test/mining/advanced_mining/confirm_mine_choices_test.dart	1
-test/mining/gal_helper_bundled_as_plain_files_test.dart	3
 test/mining/gal_hook_launch_outcome_and_encoding_test.dart	1
-test/mining/gal_hook_session_controller_test.dart	3
 test/mining/gal_lookup_hook_liveness_guard_test.dart	2
 test/mining/gal_mining_animation_duration_wiring_guard_test.dart	1
 test/mining/gal_shm_open_error_test.dart	2
-test/mining/gal_voice_pairing_window_parity_test.dart	3
 test/mining/galgame_hook_code_paste_test.dart	1
 test/mining/galgame_import_ux_test.dart	1
 test/mining/immersion_capture_video_test.dart	2
 test/mining/magpie_native_guard_test.dart	1
-test/mining/magpie_upscaling_test.dart	3
 test/mining/mining_queue_and_popup_bounds_guard_test.dart	1
 test/mining/netflix_bug2170_intro_overlay_gate_test.dart	1
 test/mining/netflix_bug2260_advisory_overlay_guard_test.dart	6
@@ -342,7 +338,6 @@ test/mining/netflix_todo1361_fixes_guard_test.dart	1
 test/mining/remote_mine_fields_media_ready_test.dart	1
 test/mining/remote_mining_bilibili_branch_guard_test.dart	1
 test/mining/remote_mining_image_mode_test.dart	1
-test/mining/video_mine_delegate_guard_test.dart	3
 test/model_assets/model_asset_provisioning_guard_test.dart	2
 test/models/app_font_init_covers_refresh_guard_test.dart	1
 test/models/dictionary_download_error_surfacing_guard_test.dart	1

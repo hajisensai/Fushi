@@ -1291,15 +1291,10 @@ void main() {
     });
 
     test('预热起的进程必须被收掉（不能留游离 Magpie 顶掉单实例互斥体）', () {
-      final int bootstrapIndex = serviceSource.indexOf(
+      final String body = methodBody(
+        serviceSource,
         'Future<void> _ensureConfigMaterialized()',
       );
-      expect(bootstrapIndex, greaterThan(0));
-      final int endIndex = serviceSource.indexOf(
-        'Future<void> _waitForConfig()',
-        bootstrapIndex,
-      );
-      final String body = serviceSource.substring(bootstrapIndex, endIndex);
       expect(
         body.contains('_waitForExit(warmup)'),
         isTrue,
@@ -1365,20 +1360,9 @@ void main() {
         reason: '_setState 必须调对齐函数，而不是自己挑一侧挂钩',
       );
 
-      // 关的挂钩只能出现在对齐函数与退出收尾里，不许散回 stopCapture。
-      final int stopCaptureIndex = sessionSource.indexOf(
-        'Future<void> stopCapture(',
-      );
-      final int stopCaptureEnd = sessionSource.indexOf(
-        'static bool sameTrackMembership(',
-      );
-      expect(stopCaptureIndex, greaterThan(0));
-      expect(stopCaptureEnd, greaterThan(stopCaptureIndex));
       expect(
-        sessionSource
-            .substring(stopCaptureIndex, stopCaptureEnd)
-            .contains('_notifyMagpieSessionEnded'),
-        isFalse,
+        methodBody(sessionSource, 'Future<void> stopCapture('),
+        isNot(contains('_notifyMagpieSessionEnded')),
         reason: 'stopCapture 里再手写一次关闭，就又长回「某条早退分支漏关」',
       );
     });
@@ -1431,16 +1415,13 @@ void main() {
     });
 
     test('BUG-1292 契约：正式包缺 Magpie 必须进入 failed，不得伪装成 unavailable', () {
-      final int missingCase = serviceSource.indexOf(
+      final String branch = switchCaseBody(
+        serviceSource,
         'case MagpieInstallResult.bundleMissing:',
+        nextLabels: const <String>[
+          'case MagpieInstallResult.verificationFailed:',
+        ],
       );
-      final int invalidCase = serviceSource.indexOf(
-        'case MagpieInstallResult.verificationFailed:',
-      );
-      expect(missingCase, greaterThan(0));
-      expect(invalidCase, greaterThan(missingCase));
-
-      final String branch = serviceSource.substring(missingCase, invalidCase);
       expect(branch, contains('status: MagpieUpscalingStatus.failed'));
       expect(branch, contains('MagpieUpscalingFailureReason.bundleMissing'));
       expect(branch, isNot(contains('MagpieUpscalingStatus.unavailable')));

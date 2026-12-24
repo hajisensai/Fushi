@@ -152,21 +152,9 @@ void main() {
     test('折叠判据是块级分解，不是「开头二倍就截断」', () {
       // BUG-1175 打回原因：前缀判据会把「わかったわかった、もう行くよ」腰斩成
       // 「わかった」。块级判据要求整串能拆成 s1 s1 s2 s2 …，尾巴拆不动就原样放行。
-      final int foldStart = selectorSource.indexOf(
+      final String body = methodBody(
+        selectorSource,
         'inline int LunaNormalizedTextLength(',
-      );
-      expect(
-        foldStart,
-        greaterThanOrEqualTo(0),
-        reason: '找不到 LunaNormalizedTextLength——折叠守卫失去依据',
-      );
-      final int foldEnd = selectorSource.indexOf(
-        'LunaNormalizedTextLengthForHook',
-        foldStart,
-      );
-      expect(foldEnd, greaterThan(foldStart));
-      final String body = maskComments(
-        selectorSource.substring(foldStart, foldEnd),
       );
       expect(
         body.contains('if (doubled) return k;'),
@@ -181,18 +169,9 @@ void main() {
     });
 
     test('hook 面 id 只去掉 ctx，必须保留 ctx2（split H 码的角色名/正文分类）', () {
-      final int faceStart = selectorSource.indexOf(
+      final String body = methodBody(
+        selectorSource,
         'inline uint64_t LunaTextFaceIdFrom(',
-      );
-      expect(
-        faceStart,
-        greaterThanOrEqualTo(0),
-        reason: '找不到 LunaTextFaceIdFrom——分面守卫失去依据',
-      );
-      final int faceEnd = selectorSource.indexOf('\n}', faceStart);
-      expect(faceEnd, greaterThan(faceStart));
-      final String body = maskComments(
-        selectorSource.substring(faceStart, faceEnd),
       );
       expect(
         body.contains('&ctx2, sizeof(ctx2)'),
@@ -213,16 +192,9 @@ void main() {
       // 它按 face 放行，而 face 是 native 在这里算好、随 TextSlot::face_id 带出去的。
       // 所以这条登记必须继续为**每一行**执行——漏一行，那一行的 face 就是 0，消费期只能
       // 退回精确匹配，BUG-1159 原样复发。
-      final int fnStart = injectorSource.indexOf('bool LunaShouldWriteLine(');
-      expect(
-        fnStart,
-        greaterThanOrEqualTo(0),
-        reason: '找不到 LunaShouldWriteLine——face 登记守卫失去依据',
-      );
-      final int fnEnd = injectorSource.indexOf('// ── Luna_Start', fnStart);
-      expect(fnEnd, greaterThan(fnStart));
-      final String body = maskComments(
-        injectorSource.substring(fnStart, fnEnd),
+      final String body = methodBody(
+        injectorSource,
+        'bool LunaShouldWriteLine(',
       );
       // 位置在（剥过注释的）函数体内取：挡住「调用被注释掉」的假绿，也挡住「函数体里
       // 没有、却命中了文件后面别处那一处」的越界命中。
