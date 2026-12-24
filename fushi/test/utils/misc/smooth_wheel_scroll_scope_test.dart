@@ -688,47 +688,48 @@ void main() {
     testWidgets(
       '复现对照：TickerMode 静音时滚轮与 animateTo 均无法推进，而 jumpTo 仍可用且诊断环立即标记 tickerMuted',
       (WidgetTester tester) async {
-      final ScrollController controller = ScrollController();
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        TickerMode(
-          enabled: false,
-          child: scoped(
-            ListView(
-              controller: controller,
-              children: const <Widget>[SizedBox(height: 30000)],
+        final ScrollController controller = ScrollController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          TickerMode(
+            enabled: false,
+            child: scoped(
+              ListView(
+                controller: controller,
+                children: const <Widget>[SizedBox(height: 30000)],
+              ),
             ),
           ),
-        ),
-      );
+        );
 
-      // 1) 滚轮：DrivenScrollActivity 依赖 ticker，静音下被拉回起点后不再推进。
-      await tick(tester, 120);
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(controller.offset, 0);
+        // 1) 滚轮：DrivenScrollActivity 依赖 ticker，静音下被拉回起点后不再推进。
+        await tick(tester, 120);
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(controller.offset, 0);
 
-      // 2) 键盘 PageDown（animateTo）同样依赖 ticker，静音下无法推进。
-      final Future<void> pageDown = controller.animateTo(
-        300,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(controller.offset, 0);
+        // 2) 键盘 PageDown（animateTo）同样依赖 ticker，静音下无法推进。
+        final Future<void> pageDown = controller.animateTo(
+          300,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(controller.offset, 0);
 
-      // 3) 拖动滚动条（jumpTo / DragScrollActivity）不依赖 ticker，仍可正常移动。
-      controller.jumpTo(400);
-      await tester.pump();
-      expect(controller.offset, 400);
-      await pageDown;
+        // 3) 拖动滚动条（jumpTo / DragScrollActivity）不依赖 ticker，仍可正常移动。
+        controller.jumpTo(400);
+        await tester.pump();
+        expect(controller.offset, 400);
+        await pageDown;
 
-      // 4) 诊断环清晰记录了 tickerMuted=true 与 ease_started，便于现场日志归因。
-      final List<String> lines = SmoothWheelScrollDiagnostics.instance
-          .snapshotLines();
-      expect(lines, isNotEmpty);
-      expect(lines.first, contains('tickerMuted=true'));
-      expect(lines.any((String l) => l.contains('ease_started')), isTrue);
-    });
+        // 4) 诊断环清晰记录了 tickerMuted=true 与 ease_started，便于现场日志归因。
+        final List<String> lines = SmoothWheelScrollDiagnostics.instance
+            .snapshotLines();
+        expect(lines, isNotEmpty);
+        expect(lines.first, contains('tickerMuted=true'));
+        expect(lines.any((String l) => l.contains('ease_started')), isTrue);
+      },
+    );
 
     testWidgets('零副作用诊断环记录完整滚轮生命周期（resolving → ease_started → ease_done）', (
       WidgetTester tester,
