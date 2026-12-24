@@ -294,6 +294,28 @@ class SchedRemoteMemory {
   final int floorMb;
 }
 
+/// A remote node as the config asks for it, not made yet: what is compared
+/// when the config changes (sched_daemon.dart SchedDaemon._settleRemotes).
+class SchedRemoteEntry {
+  const SchedRemoteEntry({
+    required this.name,
+    required this.spec,
+    required this.make,
+  });
+
+  /// [SchedRemote.name] of what [make] makes.
+  final String name;
+
+  /// Everything the config says that [make] goes by, as text: two entries
+  /// with the same [name] and [spec] make the same node, so the one there is
+  /// stays. Something left out of it takes effect only once the scheduler is
+  /// started anew.
+  final String spec;
+
+  /// Makes the node. Nothing is taken or reached by it.
+  final SchedRemote Function() make;
+}
+
 abstract class SchedRemote {
   String get name;
 
