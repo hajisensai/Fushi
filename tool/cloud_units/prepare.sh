@@ -19,6 +19,7 @@ set -euo pipefail
 
 usage='usage: prepare.sh deps|libs <checkout>'
 mode=${1:?$usage}
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "${2:?$usage}"
 root=$PWD
 export PATH="${FUSHI_CLOUD_FLUTTER:-/opt/fushi-cloud/flutter}/bin:$PATH"
@@ -37,12 +38,7 @@ case "$mode" in
     ;;
   libs)
     platform=linux
-    # The C++ dictionary engine needs a newer standard library than the
-    # image's default compiler has (host-test-libs installs the same).
-    if ! command -v g++-14 > /dev/null; then
-      apt-get update -qq
-      apt-get install -y -qq ninja-build cmake gcc-14 g++-14 libstdc++-14-dev > /dev/null
-    fi
+    bash "$here/toolchain.sh"
     # Same settings as host-test-libs: disposable test libraries, no
     # whole-program LTO, one shared build directory.
     export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16

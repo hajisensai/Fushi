@@ -112,6 +112,8 @@ Do nothing else: no code changes, no commits. Reply with the failures in /tmp/un
 curl -fsSL https://raw.githubusercontent.com/hajisensai/Fushi/develop/tool/cloud_units/setup.sh | bash
 ```
 
+编词典库要 g++-14（镜像自带 GCC 13.3，没有 `std::ranges::to`），由 `tool/cloud_units/toolchain.sh` 装；`setup.sh`、`prepare.sh libs`、`start.sh` 都先跑它，装好了就什么也不做。
+
 ## 要多久、哪些必红（2026-12-23 实测，提交 `384c7fd3`）
 
 7 台同时开、每台一片，从第一台开机到最后一台结束 46 分钟。单台 38～46 分钟：装环境 3 分钟，现编原生测试库 9～13 分钟，跑一片 25～31 分钟（托管约 19 分钟）。台数少时每台多跑几片，约为「14 分钟 + 每台片数 × 27 分钟」（推算）。
