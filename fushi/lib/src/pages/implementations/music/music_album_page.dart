@@ -60,15 +60,12 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -216,7 +213,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
   Widget _selectionBar(Map<String, MusicAlbumRow> albums) {
     final AppModel app = _app;
     final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
-    final bool db = app.isDatabaseReady;
     final bool queue = musicQueueEditable(engine);
     return MusicTrackSelectionBar(
       count: _selection.length,
@@ -253,49 +249,41 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
               ),
             )
           : null,
-      onAddToPlaylist: db
-          ? () => unawaited(
-              _runBatch(
-                (List<MusicLibraryEntry> picked) =>
-                    musicAddEntriesToLocalPlaylist(
-                      context,
-                      app.database,
-                      picked,
-                    ),
-              ),
-            )
-          : null,
-      onGenerateSubtitles:
-          db &&
-              musicSubtitleGenerationAvailableForEntries(<MusicLibraryEntry>[
-                for (final MusicTrackRow t in tracks) MusicLocalEntry(t),
-              ])
-          ? () => unawaited(
-              _runBatch(
-                (List<MusicLibraryEntry> picked) =>
-                    openMusicEntriesSubtitleGenerateSheet(
-                      context: context,
-                      appModel: app,
-                      entries: picked,
-                      title: t.music_selection_count(n: picked.length),
-                    ),
-              ),
-            )
-          : null,
-      onRemoveFromLibrary: db
-          ? () => unawaited(
-              _runBatch(
-                (List<MusicLibraryEntry> picked) =>
-                    musicRemoveEntriesFromLibrary(
-                      context,
-                      app.database,
-                      picked,
-                    ),
-              ),
-            )
-          : null,
+      library: app.isDatabaseReady ? _selectionLibraryActions(app) : null,
     );
   }
+
+  MusicSelectionLibraryActions _selectionLibraryActions(AppModel app) =>
+      MusicSelectionLibraryActions(
+        addToPlaylist: () => unawaited(
+          _runBatch(
+            (List<MusicLibraryEntry> picked) =>
+                musicAddEntriesToLocalPlaylist(context, app.database, picked),
+          ),
+        ),
+        generateSubtitles:
+            musicSubtitleGenerationAvailableForEntries(<MusicLibraryEntry>[
+              for (final MusicTrackRow t in tracks) MusicLocalEntry(t),
+            ])
+            ? () => unawaited(
+                _runBatch(
+                  (List<MusicLibraryEntry> picked) =>
+                      openMusicEntriesSubtitleGenerateSheet(
+                        context: context,
+                        appModel: app,
+                        entries: picked,
+                        title: t.music_selection_count(n: picked.length),
+                      ),
+                ),
+              )
+            : null,
+        removeFromLibrary: () => unawaited(
+          _runBatch(
+            (List<MusicLibraryEntry> picked) =>
+                musicRemoveEntriesFromLibrary(context, app.database, picked),
+          ),
+        ),
+      );
 
   /// 把正文包上多选底栏浮层与「返回键先退出多选」。
   Widget _withSelection(Map<String, MusicAlbumRow> albums, Widget body) =>

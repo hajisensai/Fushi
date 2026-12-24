@@ -58,6 +58,8 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/pages/implementations/music/music_album_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_cd_detail.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
@@ -845,16 +847,37 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     );
   }
 
+  /// 歌单列表的排序：现在按哪种排、换一种、手动排序时行尾把手的拖拽（其它排序为 null）。
+  /// 测试注入快照 / 库没开着（关库窗口）时整个没有：排序钮与把手都不出，等菜单选完时库已
+  /// 关掉的那次换排序也不写。
+  ({
+    MusicPlaylistSort current,
+    Future<void> Function(MusicPlaylistSort next) select,
+    FushiReorderCallback? reorder,
+  })?
+  get _playlistSorting {
+    if (widget.snapshotLoader != null || !_app.isDatabaseReady) return null;
+    final MusicPlaylistSort current = _app.prefsRepo.musicPlaylistSort;
+    return (
+      current: current,
+      select: _setPlaylistSort,
+      reorder: current == MusicPlaylistSort.manual
+          ? (int from, int to) => unawaited(_reorderPlaylists(from, to))
+          : null,
+    );
+  }
+
   /// 换歌单列表的排序；重读由 [_onPrefsChanged] 触发。
   Future<void> _setPlaylistSort(MusicPlaylistSort sort) async {
-    if (!_app.isDatabaseReady) return;
+    final PreferencesRepository prefs = _app.prefsRepo;
+    final MusicPlaylistSort current = prefs.musicPlaylistSort;
     try {
       await switchMusicPlaylistSort(
         _app.database,
-        current: _app.prefsRepo.musicPlaylistSort,
+        current: current,
         next: sort,
         at: DateTime.now().millisecondsSinceEpoch,
-        write: _app.prefsRepo.setMusicPlaylistSort,
+        write: prefs.setMusicPlaylistSort,
       );
     } on Object catch (e) {
       FushiToast.show(
@@ -873,14 +896,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     setState(() => _shownPlaylistSort = sort);
     unawaited(_reload());
   }
-
-  /// 手动排序时歌单行带拖拽把手；其它排序（及没有数据库时）没有。
-  FushiReorderCallback? get _playlistReorder =>
-      widget.snapshotLoader == null &&
-          _app.isDatabaseReady &&
-          _app.prefsRepo.musicPlaylistSort == MusicPlaylistSort.manual
-      ? (int from, int to) => unawaited(_reorderPlaylists(from, to))
-      : null;
 
   /// 拖完先在页面上挪好（不等重读，免得松手后跳回原位），再写库。
   Future<void> _reorderPlaylists(int from, int to) async {
@@ -1306,14 +1321,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             tooltip: t.music_library_search_hint,
             onTap: () => unawaited(_openSearchPage()),
           ),
-          if (!_importOpen &&
-              _section == MusicLibrarySection.playlists &&
-              widget.snapshotLoader == null &&
-              _app.isDatabaseReady)
-            musicPlaylistSortButton(
-              current: _app.prefsRepo.musicPlaylistSort,
-              onChanged: _setPlaylistSort,
-            ),
+          if (!_importOpen && _section == MusicLibrarySection.playlists)
+            if (_playlistSorting case final sorting?)
+              musicPlaylistSortButton(
+                current: sorting.current,
+                // 菜单开着时可能开始关库，选完再过一次门。
+                onChanged: (MusicPlaylistSort next) async =>
+                    _playlistSorting?.select(next),
+              ),
           if (view != null)
             musicViewStyleToggleButton(
               view.$1,
@@ -2059,7 +2074,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           counts: snap.playlistTrackCounts,
           style: _libraryStyle(context, MusicLibrarySection.playlists),
           leading: leading,
-          onReorder: _playlistReorder,
+          onReorder: _playlistSorting?.reorder,
         );
       },
       material: buildMaterial,
@@ -2178,7 +2193,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 counts: snap.playlistTrackCounts,
                 style: _libraryStyle(context, MusicLibrarySection.playlists),
                 leading: leading,
-                onReorder: _playlistReorder,
+                onReorder: _playlistSorting?.reorder,
               ),
     };
   }
@@ -2283,7 +2298,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           counts: localCounts,
           shrinkWrap: true,
           style: _libraryStyle(context, MusicLibrarySection.playlists),
-          onReorder: _playlistReorder,
+          onReorder: _playlistSorting?.reorder,
         ),
     ];
     return FushiEntranceScope(
@@ -2827,10 +2842,20 @@ Future<void> _openLocalPlaylistByUid(
   openMusicLocalPlaylist(context, p);
 }
 
+/// 本地歌单的「新建」「导入歌单文件」；库没开着（关库窗口）时没有。
+({VoidCallback create, VoidCallback importFile})? _localPlaylistCommands(
+  BuildContext context,
+  AppModel app,
+) => app.isDatabaseReady
+    ? (
+        create: () => _createLocalPlaylist(context, app),
+        importFile: () => _importLocalPlaylist(context, app),
+      )
+    : null;
+
 /// 「新建歌单」：问名字建一个空的本地歌单（歌曲在曲目菜单「加入歌单」里加），建好
 /// 提示。M3E 色块按钮与 Apple「新建歌单…」行同用这一份。
 void _createLocalPlaylist(BuildContext context, AppModel app) {
-  if (!app.isDatabaseReady) return;
   unawaited(() async {
     final MusicPlaylistTarget? created = await musicCreatePlaylist(
       context,
@@ -2847,7 +2872,6 @@ void _createLocalPlaylist(BuildContext context, AppModel app) {
 /// 「导入歌单文件」：选一个 `.m3u` / `.m3u8`，条目对曲库后建成本地歌单并打开。M3E
 /// 色块按钮与 Apple「导入歌单文件…」行同用这一份。
 void _importLocalPlaylist(BuildContext context, AppModel app) {
-  if (!app.isDatabaseReady) return;
   final FushiDatabase db = app.database;
   unawaited(() async {
     final String? uid = await musicImportPlaylistFile(
@@ -2886,7 +2910,8 @@ class _ImportLocalPlaylistButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => FushiPressScale(
     child: FushiFilledButton.tonalIcon(
       key: const ValueKey<String>('music_import_local_playlist'),
-      onPressed: () => _importLocalPlaylist(context, ref.read(appProvider)),
+      onPressed: () =>
+          _localPlaylistCommands(context, ref.read(appProvider))?.importFile(),
       icon: const FushiIcon(FushiIcons.folderOpen),
       label: Text(t.music_action_import_playlist),
     ),
@@ -3117,14 +3142,18 @@ class _ApplePlaylists extends ConsumerWidget {
         key: const ValueKey<String>('music_new_local_playlist'),
         icon: FushiIcons.add,
         title: '${t.music_action_new_playlist}…',
-        onTap: () => _createLocalPlaylist(context, ref.read(appProvider)),
+        onTap: () =>
+            _localPlaylistCommands(context, ref.read(appProvider))?.create(),
       ),
       AppleMusicListActionRow(
         key: const ValueKey<String>('music_import_local_playlist'),
         icon: FushiIcons.folderOpen,
         title: '${t.music_action_import_playlist}…',
         separator: playlists.isNotEmpty && !blocks,
-        onTap: () => _importLocalPlaylist(context, ref.read(appProvider)),
+        onTap: () => _localPlaylistCommands(
+          context,
+          ref.read(appProvider),
+        )?.importFile(),
       ),
       if (blocks && playlists.isNotEmpty)
         Padding(
@@ -3213,7 +3242,8 @@ class _NewLocalPlaylistButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => FushiPressScale(
     child: FushiFilledButton.tonalIcon(
       key: const ValueKey<String>('music_new_local_playlist'),
-      onPressed: () => _createLocalPlaylist(context, ref.read(appProvider)),
+      onPressed: () =>
+          _localPlaylistCommands(context, ref.read(appProvider))?.create(),
       icon: const FushiIcon(FushiIcons.add),
       label: Text(t.music_action_new_playlist),
     ),

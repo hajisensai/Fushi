@@ -246,7 +246,7 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/pages/implementations/music/music_album_page.dart',
       readyCheck,
-      5,
+      4,
       '库的生命周期门：关库（备份恢复 / 数据根迁移 / 重试初始化 / 退出）开始后仍挂着的页面不'
           '取已关的连接、不出绑库入口（兼作测试 seam 的另登记 BUG-5638）',
     ),
@@ -294,7 +294,7 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/pages/implementations/music/music_track_list.dart',
       readyCheck,
-      6,
+      3,
       '库的生命周期门：关库（备份恢复 / 数据根迁移 / 重试初始化 / 退出）开始后仍挂着的页面不'
           '取已关的连接、不出绑库入口（兼作测试 seam 的另登记 BUG-5638）',
     ),

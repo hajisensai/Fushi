@@ -140,7 +140,8 @@ MusicItemMenu musicLocalTrackMenu(
           run: (BuildContext c) async =>
               openMusicTrackDetail(c, track.trackUid),
         ),
-        if (_appOf(context) case final AppModel app when app.isDatabaseReady)
+        if (_appOf(context) case final AppModel app
+            when app.isDatabaseReady) ...<MusicMenuAction>[
           MusicMenuAction(
             id: 'addToLocalPlaylist',
             label: t.music_action_add_to_playlist,
@@ -159,7 +160,6 @@ MusicItemMenu musicLocalTrackMenu(
               );
             },
           ),
-        if (_appOf(context) case final AppModel app when app.isDatabaseReady)
           MusicMenuAction(
             id: 'removeFromLibrary',
             label: t.music_action_remove_from_library,
@@ -172,6 +172,7 @@ MusicItemMenu musicLocalTrackMenu(
               );
             },
           ),
+        ],
         ...extra,
       ],
     ),
@@ -513,8 +514,6 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
   Widget _selectionBar() {
     final AppModel app = _app;
     final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
-    final bool db = app.isDatabaseReady;
-    final MusicTrackListPlaylist? playlist = widget.playlist;
     final bool queue = musicQueueEditable(engine);
     return MusicTrackSelectionBar(
       count: _selection.length,
@@ -551,20 +550,20 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
               ),
             )
           : null,
-      onAddToPlaylist: db
-          ? () => unawaited(
-              _runBatch(
-                (List<MusicLibraryEntry> picked) =>
-                    musicAddEntriesToLocalPlaylist(
-                      context,
-                      app.database,
-                      picked,
-                    ),
-              ),
-            )
-          : null,
-      onGenerateSubtitles:
-          db && musicSubtitleGenerationAvailableForEntries(entries)
+      library: app.isDatabaseReady ? _selectionLibraryActions(app) : null,
+    );
+  }
+
+  MusicSelectionLibraryActions _selectionLibraryActions(AppModel app) {
+    final MusicTrackListPlaylist? playlist = widget.playlist;
+    return MusicSelectionLibraryActions(
+      addToPlaylist: () => unawaited(
+        _runBatch(
+          (List<MusicLibraryEntry> picked) =>
+              musicAddEntriesToLocalPlaylist(context, app.database, picked),
+        ),
+      ),
+      generateSubtitles: musicSubtitleGenerationAvailableForEntries(entries)
           ? () => unawaited(
               _runBatch(
                 (List<MusicLibraryEntry> picked) =>
@@ -577,8 +576,8 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
               ),
             )
           : null,
-      onRemoveFromPlaylist:
-          db && playlist != null && playlist.entryIds.length == entries.length
+      removeFromPlaylist:
+          playlist != null && playlist.entryIds.length == entries.length
           ? () {
               final List<int> ids = <int>[
                 for (final int i in _selectedIndexes) playlist.entryIds[i],
@@ -596,7 +595,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
             }
           : null,
       // 歌单页的「移除」默认指从歌单移除；从音乐库移除只在曲库视图（歌曲 / 专辑 / 艺人）出。
-      onRemoveFromLibrary: db && playlist == null
+      removeFromLibrary: playlist == null
           ? () => unawaited(
               _runBatch(
                 (List<MusicLibraryEntry> picked) =>

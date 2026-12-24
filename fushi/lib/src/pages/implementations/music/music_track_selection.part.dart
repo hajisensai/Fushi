@@ -174,6 +174,23 @@ Future<void> musicQueueEntries(
   );
 }
 
+/// 多选底栏里要用数据库的动作：页面在「库开着」那一道门里一次给全，不逐个判。
+class MusicSelectionLibraryActions {
+  const MusicSelectionLibraryActions({
+    required this.addToPlaylist,
+    this.generateSubtitles,
+    this.removeFromPlaylist,
+    this.removeFromLibrary,
+  });
+
+  final VoidCallback addToPlaylist;
+
+  /// 为选中的曲目批量生成字幕（已生成的跳过）；列表里没有能生成的曲目时为 null。
+  final VoidCallback? generateSubtitles;
+  final VoidCallback? removeFromPlaylist;
+  final VoidCallback? removeFromLibrary;
+}
+
 /// 多选态的底部动作条：已选数 + 全选 / 接着播 / 加入队列 / 加入歌单 / 生成字幕 / 从歌单移除 /
 /// 从音乐库移除 / 退出。纯图标（文字进 tooltip 与无障碍名称），走共享
 /// [FushiBottomActionBar]；null 回调的动作不出现（选空时动作按钮禁用，见 [count]）。
@@ -185,10 +202,7 @@ class MusicTrackSelectionBar extends StatelessWidget {
     required this.onExit,
     this.onPlayNext,
     this.onAddToQueue,
-    this.onAddToPlaylist,
-    this.onGenerateSubtitles,
-    this.onRemoveFromPlaylist,
-    this.onRemoveFromLibrary,
+    this.library,
   });
 
   final int count;
@@ -196,16 +210,14 @@ class MusicTrackSelectionBar extends StatelessWidget {
   final VoidCallback onExit;
   final VoidCallback? onPlayNext;
   final VoidCallback? onAddToQueue;
-  final VoidCallback? onAddToPlaylist;
 
-  /// 为选中的曲目批量生成字幕（已生成的跳过）；列表里没有能生成的曲目时为 null。
-  final VoidCallback? onGenerateSubtitles;
-  final VoidCallback? onRemoveFromPlaylist;
-  final VoidCallback? onRemoveFromLibrary;
+  /// 要用数据库的那几个动作；库没开着（关库窗口）时为 null，一个都不出。
+  final MusicSelectionLibraryActions? library;
 
   @override
   Widget build(BuildContext context) {
     final bool empty = count == 0;
+    final MusicSelectionLibraryActions? library = this.library;
     Widget action(
       String key,
       IconData icon,
@@ -246,33 +258,33 @@ class MusicTrackSelectionBar extends StatelessWidget {
             t.music_queue_add,
             onAddToQueue,
           ),
-        if (onAddToPlaylist != null)
+        if (library != null)
           action(
             'music-selection-add-to-playlist',
             FushiIcons.playlist,
             t.music_action_add_to_playlist,
-            onAddToPlaylist,
+            library.addToPlaylist,
           ),
-        if (onGenerateSubtitles != null)
+        if (library?.generateSubtitles case final VoidCallback run)
           action(
             'music-selection-generate-subtitles',
             FushiIcons.subtitles,
             t.music_subtitle_generate,
-            onGenerateSubtitles,
+            run,
           ),
-        if (onRemoveFromPlaylist != null)
+        if (library?.removeFromPlaylist case final VoidCallback run)
           action(
             'music-selection-remove-from-playlist',
             FushiIcons.remove,
             t.music_action_remove_from_playlist,
-            onRemoveFromPlaylist,
+            run,
           ),
-        if (onRemoveFromLibrary != null)
+        if (library?.removeFromLibrary case final VoidCallback run)
           action(
             'music-selection-remove-from-library',
             FushiIcons.removeCircle,
             t.music_action_remove_from_library,
-            onRemoveFromLibrary,
+            run,
           ),
         FushiIconButtonControl(
           key: const ValueKey<String>('music-selection-exit'),
