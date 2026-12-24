@@ -3,6 +3,8 @@
 // （atomic_text_file.dart 的 `_replaceTarget`）；POSIX 的 rename 本来就能并发。
 // 两边的结局一样：全部写者成功，目标是其中一份完整内容。Windows 这一侧自己的
 // 断言（锁文件在哪、留不留东西）在 atomic_text_file_concurrent_windows_test.dart。
+// 每条几百次真落盘，慢盘的机器上会超过默认 30 秒。
+@Timeout(Duration(minutes: 2))
 library;
 
 import 'dart:convert';
@@ -274,8 +276,7 @@ void main() {
       List<int>.filled(20000, 600),
     );
     expect(_leftoverTemporaries(temporary), isEmpty);
-    // 600 次落盘，慢盘的机器上会超过默认 30 秒。
-  }, timeout: const Timeout(Duration(minutes: 2)));
+  });
 
   test('逐页缓存：页还没写过时读是未命中，不抛', () async {
     final File page = File(p.join(temporary.path, 'p1.png'))
