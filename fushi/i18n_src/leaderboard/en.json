@@ -60,7 +60,7 @@
   "leaderboard_error_rate_limited": "Too many requests. Try again later.",
   "leaderboard_error_self_target": "You cannot do that to yourself.",
   "leaderboard_error_too_many_attempts": "Too many attempts. Send a new code.",
-  "leaderboard_error_too_many_devices": "This account is signed in on too many devices. On a device that is already signed in, unlink an old device (Account → Signed-in devices).",
+  "leaderboard_error_too_many_devices": "This account is signed in on too many devices. On a device that is already signed in, unlink an old device (Account › Signed-in devices).",
   "leaderboard_error_unknown": "Server error (${detail})",
   "leaderboard_error_unknown_account": "This account was deleted on another device, or this device was unlinked.",
   "leaderboard_friends_add": "Send request",

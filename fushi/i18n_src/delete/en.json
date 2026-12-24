@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "The original audio files you imported",
   "delete_disclosure_audiobook_book_kept": "The book itself and its reading progress",
   "delete_disclosure_audiobook_files": "The audio and aligned subtitles Fushi copied into its own storage",
-  "delete_disclosure_audiobook_source_kept": "The original audio files you imported",
   "delete_disclosure_book_audiobook": "The audio and aligned subtitles of the attached audiobook, if any",
   "delete_disclosure_book_extracted": "The book files Fushi extracted into its own storage",
   "delete_disclosure_book_records": "Reading progress, bookmarks, tags and subtitle data",

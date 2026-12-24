@@ -12,13 +12,6 @@
   "subscription_edit_title": "編輯訂閱",
   "subscription_edit_title_exclude": "標題排除",
   "subscription_edit_title_include": "標題必須包含",
-  "subscription_error_backend_missing": "這條訂閱沒有綁定下載後端，請檢查下載設定",
-  "subscription_error_config_invalid": "訂閱設定無效，請刪除後重新訂閱",
-  "subscription_error_generic": "上次檢查失敗",
-  "subscription_error_provider_failed": "資源站存取失敗，下次檢查時會自動重試",
-  "subscription_error_provider_missing": "這部裝置上沒有設定這條訂閱的資源站",
-  "subscription_error_rules_invalid": "版本規則不完整，請編輯訂閱補全",
-  "subscription_error_target_source_missing": "這條訂閱要存入的影片庫已不存在，請編輯訂閱重新選擇",
   "subscription_fulfilled_chip": "已下載，自動關閉",
   "subscription_history_title": "比對記錄",
   "subscription_item_status_discovered": "待處理",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "添加時間",
   "subscription_sort_last_checked": "最近檢查",
   "subscription_sort_last_matched": "最近命中",
-  "subscription_stale_chip": "超過$period未更新",
-  "subscription_time_in_days": "$n 天後",
-  "subscription_time_in_hours": "$n 小時後",
-  "subscription_time_in_minutes": "$n 分鐘後",
-  "subscription_time_soon": "即將"
+  "subscription_stale_chip": "超過$period未更新"
 }

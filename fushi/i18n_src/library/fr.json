@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "Annuler cette exécution",
   "library_organize_no_provider": "Attribuez d'abord un fournisseur d'IA au rangement de la bibliothèque dans Paramètres › IA",
   "library_organize_nothing": "Rien à ranger",
-  "library_organize_over_budget": "Les requêtes de rangement automatique du jour sont épuisées ; il reprendra demain",
   "library_organize_progress": "Analyse… lot $done/$total",
   "library_organize_proposal_accept": "Accepter",
   "library_organize_proposal_applied": "Appliqué",

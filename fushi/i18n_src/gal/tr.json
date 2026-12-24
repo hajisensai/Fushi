@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Galgame kart görseli",
   "gal_mining_image_mode_screenshot": "Ekran görüntüsü",
   "gal_mining_image_mode_video_clip": "Video klip",
-  "gal_mining_image_mode_video_clip_hint": "Oyun penceresini, satır göründüğü andan kartı oluşturana kadar kaydeder ve cümle sesiyle karıştırır. Kayıt başlamadıysa veya 2'den az kare yakalandıysa animasyonlu görsele ya da ekran görüntüsüne geçer.",
   "gal_mining_still_format": "Oyun kartı ekran görüntüsü formatı"
 }

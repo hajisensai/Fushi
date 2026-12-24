@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "設定の転送にはホストとの HTTPS 接続が必要です。HTTPS で接続されるよう、ホストともう一度ペアリングしてください。",
   "interconnect_profile_reason_pairing": "ホストはペアリングしたデバイスからの設定転送のみ受け付けます。このデバイスをホストともう一度ペアリングしてから、もう一度お試しください。",
   "interconnect_profile_reason_unavailable": "ホストにはまだ共有できる設定がありません。先にいずれかのデバイスからアップロードしてください。",
-  "interconnect_profile_section": "設定ファイル",
   "interconnect_profile_unsupported": "ペアリング済みのホストは設定の転送に対応していません（HTTPS と新しいバージョンが必要です）。",
   "interconnect_profile_upload": "ホストに設定をアップロード",
   "interconnect_profile_upload_desc": "このデバイスの現在の設定をペアリング済みのホストに送信し、ホスト側で新しい設定として保存します。",

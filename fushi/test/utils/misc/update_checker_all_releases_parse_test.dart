@@ -4,8 +4,8 @@ import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 
-/// TODO-1310：`fetchAllGitHubReleases` 的纯解析核心 [parseGitHubReleasesResponse]
-/// 守卫——「查看更新日志」页依赖它把 GitHub `releases` 列表 API 响应体转成
+/// `fetchAllGitHubReleases` 的纯解析核心 [parseGitHubReleasesResponse]
+/// 守卫——「本版新内容」页依赖它把 GitHub `releases` 列表 API 响应体转成
 /// release map 列表，过滤草稿、拒绝非数组。
 void main() {
   group('parseGitHubReleasesResponse', () {

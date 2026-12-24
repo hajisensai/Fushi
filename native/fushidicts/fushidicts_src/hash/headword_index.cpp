@@ -185,6 +185,20 @@ bool headword_index::read_varint(const uint8_t*& p, const uint8_t* end, uint64_t
 
 // ── 构建 ──────────────────────────────────────────────────────────────
 
+bool headword_index::supports(const dict_index& index) {
+  const memory::blob_file& blobs = index.blobs();
+  bool supported = true;
+  index.for_each_location([&](location loc) -> bool {
+    for_each_record_offset(blobs, loc, [&](uint64_t record) -> bool {
+      term_head head;
+      if (read_term_head(blobs, record, head)) supported = head.type == 0 && head.reading_len == 0;
+      return false;
+    });
+    return false;
+  });
+  return supported;
+}
+
 headword_index::build_result headword_index::build(const dict_index& index, const std::string& path) {
   const memory::blob_file& blobs = index.blobs();
 
@@ -193,16 +207,7 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
   // 先看第一条记录：带读音 / 非 term 的（Yomitan 等）当场判不建。维护服务每次启动对
   // 全部释义词典调 ensure，不建的那些不该每次都走一遍整表计数。下面第一遍照旧逐条把关。
   {
-    bool probed_unsupported = false;
-    index.for_each_location([&](location loc) -> bool {
-      for_each_record_offset(blobs, loc, [&](uint64_t record) -> bool {
-        term_head head;
-        if (read_term_head(blobs, record, head)) probed_unsupported = head.type != 0 || head.reading_len != 0;
-        return false;
-      });
-      return false;
-    });
-    if (probed_unsupported) return build_result::unsupported;
+    if (!supports(index)) return build_result::unsupported;
   }
 
   std::vector<uint64_t> first;

@@ -92,7 +92,7 @@
   "profile_import_success": "配置方案已导入",
   "profile_label": "配置",
   "profile_language_bindings": "语言绑定",
-  "profile_language_bindings_hint": "在条目已标注内容语言时生效。EPUB 会自动读取文件里的声明；其它格式需要在条目上手动指定。",
+  "profile_language_bindings_hint": "在条目已标注内容语言时生效。EPUB 会自动读取文件里的声明；其他格式需要在条目上手动指定。",
   "profile_management": "配置管理",
   "profile_media_audiobook": "有声书",
   "profile_media_browser": "浏览器",

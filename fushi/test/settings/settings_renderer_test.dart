@@ -631,13 +631,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Error Log (1)'), findsOneWidget);
+    expect(find.text('Error log (1)'), findsOneWidget);
 
     await ErrorLogService.instance.clear();
     await tester.pumpAndSettle();
 
-    expect(find.text('Error Log (1)'), findsNothing);
-    expect(find.text('Error Log (0)'), findsOneWidget);
+    expect(find.text('Error log (1)'), findsNothing);
+    expect(find.text('Error log (0)'), findsOneWidget);
   });
 
   // TODO-323: 自动/自定义不再是独立全权重行，而是「界面大小」标题行尾的内联切换；

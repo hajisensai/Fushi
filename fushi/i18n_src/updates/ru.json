@@ -2,8 +2,6 @@
   "updates_center_empty": "Обновлений пока нет",
   "updates_center_empty_hint": "Здесь появляются подписанные аниме, главы манги, обновления расширений и выпуски приложения.",
   "updates_center_title": "Обновления",
-  "updates_check_now": "Проверить обновления сейчас",
-  "updates_checking": "Проверка...",
   "updates_extension_auto_update": "Автоматически обновлять расширения в фоне",
   "updates_extension_auto_update_failed": "Нужно обновить вручную: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

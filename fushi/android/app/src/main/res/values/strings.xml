@@ -32,4 +32,5 @@
     <string name="widget_anki_permission_short">Allow access</string>
     <string name="widget_anki_unavailable_short">Unavailable</string>
     <string name="widget_config_title">Widget settings</string>
+    <string name="quick_tile_dictionary">Dictionary</string>
 </resources>

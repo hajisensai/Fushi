@@ -246,7 +246,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <section id="s-libraries">
 <div class="segmented" id="lib-view" role="radiogroup" aria-label="库视图"><label><input type="radio" name="lib-view" value="contents" checked><span>内容</span></label><label><input type="radio" name="lib-view" value="roots"><span>扫描根</span></label></div>
 <div class="lib-pane" id="lib-pane-contents">
-<p class="note">已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其它已配对设备下次同步也会删除它。</p>
+<p class="note">已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其他已配对设备下次同步也会删除它。</p>
 <div class="lc-filters"><div class="segmented" id="lc-type" role="radiogroup" aria-label="类型"></div><div class="segmented" id="lc-source" role="radiogroup" aria-label="来源"></div><label class="field lc-search"><input type="text" id="lc-q" placeholder="搜索标题" aria-label="搜索标题" spellcheck="false"></label></div>
 <p class="note" id="lc-locked" hidden></p>
 <div class="setting-list is-surface" id="lib-contents"><div class="skeleton"></div><div class="skeleton"></div></div>
@@ -358,7 +358,7 @@ main{grid-column:1;padding:4px 16px 48px}
 
 <section id="s-anki">
 <div class="card"><h2 class="kit-title-medium">Anki 落地</h2>
-<p class="kit-supporting">打开后，其它设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。</p>
+<p class="kit-supporting">打开后，其他设备（没装 Anki 的手机等）经互联同步过来的待发卡片由本机写进 Anki，再同步到 AnkiWeb 或你的自建 Anki 同步服务器。本机需要随包的 fushi-anki-sync。</p>
 <div class="kv-grid" id="anki-status"></div>
 <div class="action-row"><label class="switch-row"><span class="switch"><input type="checkbox" id="anki-landing"><span></span></span><span>接收其他设备的卡片</span></label><span class="kit-spacer"></span>
 <button class="text-button" id="btn-anki-run">立即落地</button><button class="text-button" id="btn-anki-retry">重试失败的卡</button></div>
@@ -578,7 +578,7 @@ async function api(path, opts){
 const post = (p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 const del = (p)=>api(p,{method:'DELETE'});
 const put = (p,b)=>api(p,{method:'PUT',body:JSON.stringify(b||{})});
-function guard(fn){ return async (...a)=>{ try{ await fn(...a);}catch(e){ toast(T('失败: {0}', e.message), true);} }; }
+function guard(fn){ return async (...a)=>{ try{ await fn(...a);}catch(e){ toast(T('失败：{0}', e.message), true);} }; }
 const TONE = {ok:'success', err:'error', warn:'warn', info:'info'};
 const tag = (cls, text) => `<span class="status-chip${String(text).length>24?' is-wrap':''}"${TONE[cls]?` data-tone="${TONE[cls]}"`:''}>${esc(text)}</span>`;
 const empty = (text, ic) => `<div class="empty-state">${icon(ic||'empty')}<span>${esc(text)}</span></div>`;
@@ -858,7 +858,7 @@ function renderContents(){
   $('#lc-locked').textContent = lcLockedHidden ? T('已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。', lcLockedHidden) : '';
   bindMoreMenus(box);
   box.querySelectorAll('[data-lc-del]').forEach(b=>b.onclick=guard(async()=>{
-    if (!await ask(T('从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle), true)) return;
+    if (!await ask(T('从服务端删除「{0}」？\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle), true)) return;
     await del('library/contents/'+(b.dataset.lcDel==='video'?'videos':'books')+'/'+encodeURIComponent(b.dataset.lcId));
     toast(T('已删除'));
     await loadContents(true);
@@ -913,7 +913,7 @@ $('#btn-up').onclick = guard(async()=>{
   const files = Array.from($('#up-files').files); const lib=$('#up-lib').value; const sub=$('#up-sub').value.trim();
   if(!lib) throw new Error(T('先添加一个库根')); if(!files.length) throw new Error(T('没选文件'));
   $('#btn-up').disabled=true;
-  try{ for(const f of files){ const row=document.createElement('div'); row.className='setting-row'; row.innerHTML=`<div class="list-lead">${icon('upload')}</div><div class="setting-copy"><strong>${esc(f.name)}</strong><small class="st">${esc(T('等待'))}</small>${progress(0)}</div>`; $('#up-list').prepend(row); try{ await uploadOne(f,lib,sub,row);}catch(e){ const st=row.querySelector('.st'); st.className='is-error st'; st.textContent=T('失败: {0}', e.message); } } toast(T('上传结束，记得扫描库')); }
+  try{ for(const f of files){ const row=document.createElement('div'); row.className='setting-row'; row.innerHTML=`<div class="list-lead">${icon('upload')}</div><div class="setting-copy"><strong>${esc(f.name)}</strong><small class="st">${esc(T('等待'))}</small>${progress(0)}</div>`; $('#up-list').prepend(row); try{ await uploadOne(f,lib,sub,row);}catch(e){ const st=row.querySelector('.st'); st.className='is-error st'; st.textContent=T('失败：{0}', e.message); } } toast(T('上传结束，记得扫描库')); }
   finally{ $('#btn-up').disabled=false; loadStatus(); loadUploadFolders(); }
 });
 
@@ -929,7 +929,7 @@ async function loadJobs(){
 // ── 下载 ──
 async function loadDownloads(){
   const r = await api('downloads');
-  $('#dl-cap').textContent = r.supported ? T('后端: {0}', r.backend||'ok') : T('下载后端未配置：在「设置」填 qBittorrent WebUI 地址并重启。');
+  $('#dl-cap').textContent = r.supported ? T('后端：{0}', r.backend||'ok') : T('下载后端未配置：在「设置」填 qBittorrent WebUI 地址并重启。');
   $('#btn-dl-add').disabled = !r.supported;
   $('#dls').innerHTML = r.jobs.map(j=>{ const p = j.stageProgress!=null ? Number(j.stageProgress) : null;
     return `<div class="setting-row"><div class="list-lead">${icon(j.mediaKind==='tv'||j.mediaKind==='movie'?'video':'downloads')}</div><div class="setting-copy"><strong>${esc(j.title)}${stTag(j.lifecycle)}</strong><small>${esc([j.mediaKind, j.stage, p!=null?(p*100).toFixed(0)+'%':''].filter(Boolean).join(' · '))}</small><small class="mono">${esc(j.jobId)}</small>${p!=null&&stCls(j.lifecycle)!=='ok'?progress(p):''}${j.lastError?`<small class="is-error">${esc(j.lastError)}</small>`:''}</div><div class="setting-trail">${iconBtn('close', T('取消'), `data-dl="cancel" data-id="${esc(j.jobId)}"`)}${iconBtn('replay', T('重试'), `data-dl="retry" data-id="${esc(j.jobId)}"`)}${iconBtn('delete', T('清理'), `data-dl="delete" data-id="${esc(j.jobId)}"`, true)}</div></div>`; }).join('') || empty(T('没有下载任务'), 'downloads');
@@ -941,7 +941,7 @@ $('#btn-dl-add').onclick = guard(async()=>{ await post('downloads',{magnet:$('#d
 async function loadSubscriptions(){
   const r = await api('subscriptions');
   const opts = r.providerOptions||[];
-  $('#sub-cap').textContent = r.supported ? T('后端: {0}；可用来源: {1}', r.backend, opts.map(o=>o.label).join(', ')||T('无')) : T('下载后端未配置，订阅不可用。');
+  $('#sub-cap').textContent = r.supported ? T('后端：{0}；可用来源：{1}', r.backend, opts.map(o=>o.label).join(', ')||T('无')) : T('下载后端未配置，订阅不可用。');
   $('#btn-sub-add').disabled = !r.supported; $('#btn-sub-check-all').disabled = !r.supported;
   const sel = $('#sub-provider'); const cur = sel.value;
   sel.innerHTML = opts.map(o=>`<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
@@ -998,7 +998,7 @@ function renderBtSites(r){
     let res;
     b.disabled = true;
     try {
-      if (act==='delete'){ if(!await ask(T('删除这个 BT 站？（已建的订阅会改用其它来源，没有可用来源时暂停）'), true)) return; res = await del('resource-indexers/bt-sites/'+id); toast(T('已删除')); }
+      if (act==='delete'){ if(!await ask(T('删除这个 BT 站？（已建的订阅会改用其他来源，没有可用来源时暂停）'), true)) return; res = await del('resource-indexers/bt-sites/'+id); toast(T('已删除')); }
       else if (act==='reprobe'){ toast(T('正在检测站点…')); res = await post('resource-indexers/bt-sites/'+id+'/reprobe'); toast(T('检测完成')); }
       else {
         const v = (k)=>row.querySelector(`.bt-edit [data-k="${k}"]`);
@@ -1229,7 +1229,7 @@ async function srsClearPending(uid, collection){
   try {
     let r = await post('srs/rebuild/clear', body);
     while (r.review) {
-      if (!await ask(T('已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？', r.pending) + srsSharedNote(r.shared), true)) return;
+      if (!await ask(T('已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其他设备，在那里也会消失，不能恢复。现在清掉？', r.pending) + srsSharedNote(r.shared), true)) return;
       r = await post('srs/rebuild/clear', {...body, review: r.review});
     }
     toast(T('已清掉 {0} 条', r.cleared));
@@ -1263,7 +1263,7 @@ function renderSrsRebuild(rows){
   }).join('')}</div>`;
   const by = Object.fromEntries(rows.map(([p, r])=>[p.uid, r]));
   const ASK = {
-    start: ()=>T('开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。'),
+    start: ()=>T('开始安全重建？核对通过之前什么都不会换；换过去之后其他设备会各自询问是否跟过去。'),
     follow: ()=>T('切换到别的设备重建好的库？旧库保留在本机。'),
     'follow-review': (r)=>srsRebuildReview(r.found) + '\n' + T('这里独有的内容切换之后只留在保留的旧库里；不信任的设备在新库里仍待确认，它的删除不会生效。仍要切换？'),
     revert: (r, k)=>T('换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。') + (k.pending ? '\n' + T('这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。', k.pending) + T('换回不会清掉它们：换过去先同步一轮，再按最新的内容请你决定。') : ''),
@@ -1732,7 +1732,7 @@ function renderDictionaries(r){
   list.querySelectorAll('[data-dict-default]').forEach(c=>c.onchange=async()=>{
     const on=c.checked; c.disabled=true;
     try{ const r2 = await patchDict(c.dataset.dictDefault, {defaultEnabled:on}); toast(on?T('已默认启用'):T('已默认停用')); renderDictionaries(r2); }
-    catch(err){ c.checked=!on; c.disabled=false; toast(T('失败: {0}', err.message), true); }
+    catch(err){ c.checked=!on; c.disabled=false; toast(T('失败：{0}', err.message), true); }
   });
   list.querySelectorAll('[data-dict-lang]').forEach(sel=>{
     const prev = sel.value; const other = sel.nextElementSibling;

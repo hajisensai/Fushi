@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Galgame-Kartenbild",
   "gal_mining_image_mode_screenshot": "Screenshot",
   "gal_mining_image_mode_video_clip": "Videoclip",
-  "gal_mining_image_mode_video_clip_hint": "Nimmt das Spielfenster ab dem Moment auf, in dem die Zeile erscheint, bis du die Karte erstellst, gemischt mit dem Satz-Audio. Fällt auf ein animiertes Bild oder einen Screenshot zurück, wenn die Aufnahme nicht gestartet wurde oder weniger als 2 Frames erfasst wurden.",
   "gal_mining_still_format": "Screenshot-Format für Spielkarten"
 }

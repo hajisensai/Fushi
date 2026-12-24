@@ -12,13 +12,6 @@
   "subscription_edit_title": "Редактировать подписку",
   "subscription_edit_title_exclude": "Название не должно содержать",
   "subscription_edit_title_include": "Название должно содержать",
-  "subscription_error_backend_missing": "К этой подписке не привязан бэкенд загрузки. Проверьте настройки загрузки.",
-  "subscription_error_config_invalid": "Настройки этой подписки недействительны. Удалите её и подпишитесь заново.",
-  "subscription_error_generic": "Последняя проверка не удалась",
-  "subscription_error_provider_failed": "Не удалось подключиться к сайту ресурсов. Попытка повторится при следующей проверке.",
-  "subscription_error_provider_missing": "Сайт ресурсов для этой подписки не настроен на этом устройстве",
-  "subscription_error_rules_invalid": "Правила версий неполные. Отредактируйте подписку, чтобы заполнить их.",
-  "subscription_error_target_source_missing": "Библиотека, в которую сохраняет эта подписка, пропала. Отредактируйте подписку, чтобы выбрать другую.",
   "subscription_fulfilled_chip": "Скачано, отключено",
   "subscription_history_title": "История совпадений",
   "subscription_item_status_discovered": "Ожидает",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Дата добавления",
   "subscription_sort_last_checked": "Последняя проверка",
   "subscription_sort_last_matched": "Последнее совпадение",
-  "subscription_stale_chip": "Нет обновлений $period",
-  "subscription_time_in_days": "через $n дн.",
-  "subscription_time_in_hours": "через $n ч",
-  "subscription_time_in_minutes": "через $n мин",
-  "subscription_time_soon": "скоро"
+  "subscription_stale_chip": "Нет обновлений $period"
 }

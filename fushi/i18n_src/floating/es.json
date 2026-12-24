@@ -54,7 +54,6 @@
   "floating_ball_tap_action_expand": "Abrir botones",
   "floating_ball_tap_action_hint": "Fuera de la app, tocar la bola contraída ejecuta al instante la acción elegida; mantenla pulsada para abrir los botones",
   "floating_dict_close": "Cerrar",
-  "floating_dict_title": "Diccionario",
   "floating_lyric_appearance_section": "Apariencia de los subtítulos flotantes",
   "floating_lyric_bg_opacity": "Opacidad del fondo del subtítulo flotante",
   "floating_lyric_button_bg_opacity": "Opacidad del fondo de los botones del subtítulo flotante",

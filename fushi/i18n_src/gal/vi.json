@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Ảnh thẻ galgame",
   "gal_mining_image_mode_screenshot": "Ảnh chụp màn hình",
   "gal_mining_image_mode_video_clip": "Clip video",
-  "gal_mining_image_mode_video_clip_hint": "Ghi lại cửa sổ game từ lúc câu thoại xuất hiện cho đến khi bạn tạo thẻ, trộn với âm thanh của câu. Sẽ chuyển sang ảnh động hoặc ảnh chụp màn hình khi chưa bắt đầu ghi hoặc thu được ít hơn 2 khung hình.",
   "gal_mining_still_format": "Định dạng ảnh chụp thẻ trò chơi"
 }

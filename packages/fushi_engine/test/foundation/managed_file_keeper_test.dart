@@ -40,7 +40,9 @@ final class _FlushRecordingDatabase extends FushiDatabase {
     flushes.add(<bool>[
       for (final FileSystemEntity e in watched) e.existsSync(),
     ]);
-    if (failure case final Object error) throw error;
+    if (failure case final Object error) {
+      Error.throwWithStackTrace(error, StackTrace.current);
+    }
   }
 }
 

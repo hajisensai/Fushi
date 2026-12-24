@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "Отменить этот запуск",
   "library_organize_no_provider": "Сначала назначьте провайдера ИИ для упорядочивания библиотеки в «Настройки › ИИ»",
   "library_organize_nothing": "Нечего упорядочивать",
-  "library_organize_over_budget": "Лимит автоматических запросов на упорядочивание на сегодня исчерпан; продолжим завтра",
   "library_organize_progress": "Анализ… пакет $done/$total",
   "library_organize_proposal_accept": "Принять",
   "library_organize_proposal_applied": "Выполнено",

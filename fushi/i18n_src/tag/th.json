@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "รวมเข้ากับ…",
   "tag_manage_merge_confirm": "ทุกอย่างที่ติดแท็ก “$from” จะเปลี่ยนเป็นแท็ก “$to” แทน จากนั้น “$from” จะถูกลบ",
   "tag_manage_merge_done": "รวมเข้ากับ “$name” แล้ว",
-  "tag_manage_merge_selected": "รวมที่เลือก",
   "tag_manage_merge_title": "รวม “$name” เข้ากับ",
   "tag_manage_rename": "เปลี่ยนชื่อและสี",
   "tag_manage_reorder_hint": "ลากที่จับเพื่อจัดลำดับใหม่",

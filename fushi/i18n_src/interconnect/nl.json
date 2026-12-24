@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Configuratieoverdracht vereist een HTTPS-verbinding met de host. Koppel opnieuw met de host zodat de verbinding HTTPS gebruikt.",
   "interconnect_profile_reason_pairing": "De host accepteert configuratieoverdracht alleen van een gekoppeld apparaat. Koppel dit apparaat opnieuw met de host en probeer het opnieuw.",
   "interconnect_profile_reason_unavailable": "De host heeft nog geen configuratie om te delen. Upload er eerst een vanaf een apparaat.",
-  "interconnect_profile_section": "Configuratiebestand",
   "interconnect_profile_unsupported": "De gekoppelde host biedt geen configuratieoverdracht aan (vereist HTTPS en een nieuwere versie).",
   "interconnect_profile_upload": "Configuratie uploaden naar host",
   "interconnect_profile_upload_desc": "Stuur de actieve configuratie van dit apparaat naar de gekoppelde host, waar deze als nieuwe configuratie terechtkomt.",

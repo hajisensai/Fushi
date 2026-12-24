@@ -1,6 +1,5 @@
 {
   "migration_batch_core_label": "Instellingen, voortgang & statistieken",
-  "migration_batch_done": "$batch geëxporteerd",
   "migration_batch_running": "$batch exporteren…",
   "migration_download_fushi": "Fushi ophalen",
   "migration_export_done": "Export voltooid. Open Fushi om te importeren en te verifiëren.",
@@ -31,6 +30,5 @@
   "migration_start": "Migratie starten",
   "migration_target_missing": "Fushi is nog niet geïnstalleerd. Installeer eerst Fushi en kom dan hier terug.",
   "migration_uninstall_button": "Hibiki verwijderen",
-  "migration_uninstall_prompt": "Migratie voltooid. De oude Hibiki-app verwijderen?",
-  "migration_uninstall_still_installed": "Hibiki is nog geïnstalleerd. Je kunt het altijd verwijderen."
+  "migration_uninstall_prompt": "Migratie voltooid. De oude Hibiki-app verwijderen?"
 }

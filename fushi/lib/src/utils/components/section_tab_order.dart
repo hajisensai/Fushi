@@ -6,6 +6,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kSectionTabOrderPrefKeyPrefix;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/prefs_core_access.dart'
+    show PrefKeysListenable;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveModalSheet;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -66,6 +68,33 @@ List<LibrarySectionTab<T>> orderSectionTabs<T>(
 abstract interface class SectionTabOrderStore {
   List<String> read(String orderKey);
   Future<void> write(String orderKey, List<String> ids);
+
+  /// [orderKeys] 里任何一个的顺序变了就通知。读顺序的组件经
+  /// [SectionTabOrderBuilder] 挂着它：订阅跟着读的地方走，用到页签的库页不必各自
+  /// 声明这些键（漏一页，画面就停在旧顺序，BUG-6419）。
+  Listenable changesOf(Set<String> orderKeys);
+}
+
+/// 跟着 [orderKeys] 的存储顺序重建 [builder]。读 [SectionTabOrderStore] 的组件一律
+/// 在它里面读。[store] 为 null（没有可用存储）时只画一次。
+class SectionTabOrderBuilder extends StatelessWidget {
+  const SectionTabOrderBuilder({
+    required this.store,
+    required this.orderKeys,
+    required this.builder,
+    super.key,
+  });
+
+  final SectionTabOrderStore? store;
+  final Set<String> orderKeys;
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable:
+        store?.changesOf(orderKeys) ?? const AlwaysStoppedAnimation<double>(0),
+    builder: (BuildContext context, Widget? _) => builder(context),
+  );
 }
 
 /// 生产实现：读写 [PreferencesRepository] 里的 `<kSectionTabOrderPrefKeyPrefix><orderKey>`。
@@ -85,6 +114,14 @@ class PrefsSectionTabOrderStore implements SectionTabOrderStore {
   @override
   Future<void> write(String orderKey, List<String> ids) =>
       _prefs.setPref('$kSectionTabOrderPrefKeyPrefix$orderKey', ids.join(','));
+
+  @override
+  Listenable changesOf(Set<String> orderKeys) => PrefKeysListenable(
+    _prefs.core,
+    <String>{
+      for (final String key in orderKeys) '$kSectionTabOrderPrefKeyPrefix$key',
+    },
+  );
 }
 
 /// 没有显式 [SectionTabOrderScope] 时的应用级回落：由持有偏好仓库的上层

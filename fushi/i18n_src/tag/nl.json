@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Samenvoegen met…",
   "tag_manage_merge_confirm": "Alles met de tag “$from” krijgt in plaats daarvan de tag “$to”, daarna wordt “$from” verwijderd.",
   "tag_manage_merge_done": "Samengevoegd met “$name”",
-  "tag_manage_merge_selected": "Selectie samenvoegen",
   "tag_manage_merge_title": "“$name” samenvoegen met",
   "tag_manage_rename": "Hernoemen en kleuren",
   "tag_manage_reorder_hint": "Sleep de greep om te herschikken",

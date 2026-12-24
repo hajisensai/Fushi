@@ -186,6 +186,7 @@ SYMBOLS: list[tuple[str, str, str | None, str | None, str]] = [
     ("file", "description", "description_outlined", "description", "文件 / 文档"),
     ("image", "image", "image_outlined", "image", "图片"),
     ("imageSearch", "image_search", "image_search_outlined", "image_search", "以图搜索"),
+    ("imageClear", "hide_image", "hide_image_outlined", "hide_image", "清除图片（封面 / 横幅，不删条目）"),
     ("darkMode", "dark_mode", "dark_mode_outlined", "dark_mode", "深色"),
     ("lightMode", "light_mode", "light_mode_outlined", "light_mode", "浅色"),
     ("brightnessAuto", "brightness_6", "brightness_6_outlined", "brightness_6", "跟随系统明暗"),
@@ -389,7 +390,10 @@ APPLE_OVERRIDES: dict[str, tuple[str, str]] = {
     "brokenImage": ("photo", "photo_fill"),
     "mouse": ("cursor_rays", "cursor_rays"),
     "wifi": ("wifi", "wifi"),
-    "imageSearch": ("photo", "photo_fill"),
+    # 不能与「图片」同字形：合集页头两者并排（BUG-6421）。
+    "imageSearch": ("search_circle", "search_circle_fill"),
+    # 不用垃圾桶：它和「删除」并排，点错就把整个合集删了。
+    "imageClear": ("rectangle_badge_xmark", "rectangle_fill_badge_xmark"),
     "voice": ("waveform", "waveform"),
     "aiAssistant": ("sparkles", "sparkles"),
     "floatingBall": ("smallcircle_circle", "smallcircle_fill_circle"),

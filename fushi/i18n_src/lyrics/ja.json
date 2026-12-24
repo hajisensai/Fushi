@@ -35,7 +35,7 @@
   "lyrics_illustration_previous": "前の挿絵",
   "lyrics_layout_swap_sides": "左右を入れ替え",
   "lyrics_mode": "歌詞モード",
-  "lyrics_mode_hint_body": "歌詞モードには独自のフォントサイズ設定があります。⚙ 設定 → タイポグラフィで調整できます。",
+  "lyrics_mode_hint_body": "歌詞モードには独自のフォントサイズ設定があります。「設定 › タイポグラフィ」で調整できます。",
   "lyrics_mode_hint_title": "歌詞モード",
   "lyrics_search_empty_hint": "このオーディオブックの字幕を検索",
   "lyrics_search_results_truncated": "$total 件中、最初の $n 件を表示",

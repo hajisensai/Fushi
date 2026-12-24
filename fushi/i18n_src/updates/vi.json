@@ -2,8 +2,6 @@
   "updates_center_empty": "Chưa có cập nhật nào",
   "updates_center_empty_hint": "Anime đã đăng ký, chương manga, bản phát hành tiện ích mở rộng và ứng dụng sẽ hiện ở đây.",
   "updates_center_title": "Cập nhật",
-  "updates_check_now": "Kiểm tra cập nhật ngay",
-  "updates_checking": "Đang kiểm tra...",
   "updates_extension_auto_update": "Tự cập nhật tiện ích mở rộng trong nền",
   "updates_extension_auto_update_failed": "Cần cập nhật thủ công: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

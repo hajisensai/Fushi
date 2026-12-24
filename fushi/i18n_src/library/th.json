@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "ย้อนกลับรอบนี้",
   "library_organize_no_provider": "กำหนดผู้ให้บริการ AI ให้กับ การจัดระเบียบคลัง ใน การตั้งค่า › AI ก่อน",
   "library_organize_nothing": "ไม่มีอะไรต้องจัดระเบียบ",
-  "library_organize_over_budget": "คำขอจัดระเบียบอัตโนมัติของวันนี้หมดแล้ว จะทำต่อพรุ่งนี้",
   "library_organize_progress": "กำลังวิเคราะห์… ชุดที่ $done/$total",
   "library_organize_proposal_accept": "ยอมรับ",
   "library_organize_proposal_applied": "เสร็จแล้ว",

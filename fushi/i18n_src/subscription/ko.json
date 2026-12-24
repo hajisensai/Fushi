@@ -12,13 +12,6 @@
   "subscription_edit_title": "구독 편집",
   "subscription_edit_title_exclude": "제목에 포함되지 않아야 함",
   "subscription_edit_title_include": "제목에 포함되어야 함",
-  "subscription_error_backend_missing": "이 구독에 연결된 다운로드 백엔드가 없습니다. 다운로드 설정을 확인하세요.",
-  "subscription_error_config_invalid": "이 구독의 설정이 올바르지 않습니다. 삭제한 뒤 다시 구독하세요.",
-  "subscription_error_generic": "마지막 확인 실패",
-  "subscription_error_provider_failed": "리소스 사이트에 연결할 수 없습니다. 다음 확인 때 다시 시도합니다.",
-  "subscription_error_provider_missing": "이 구독의 리소스 사이트가 이 기기에 설정되어 있지 않습니다",
-  "subscription_error_rules_invalid": "버전 규칙이 불완전합니다. 구독을 편집해 채우세요.",
-  "subscription_error_target_source_missing": "이 구독이 저장하는 라이브러리가 사라졌습니다. 구독을 편집해 라이브러리를 선택하세요.",
   "subscription_fulfilled_chip": "다운로드 완료, 꺼짐",
   "subscription_history_title": "매칭 기록",
   "subscription_item_status_discovered": "대기 중",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "추가된 날짜",
   "subscription_sort_last_checked": "마지막 확인",
   "subscription_sort_last_matched": "마지막 일치",
-  "subscription_stale_chip": "$period 동안 업데이트 없음",
-  "subscription_time_in_days": "$n일 후",
-  "subscription_time_in_hours": "$n시간 후",
-  "subscription_time_in_minutes": "$n분 후",
-  "subscription_time_soon": "곧"
+  "subscription_stale_chip": "$period 동안 업데이트 없음"
 }

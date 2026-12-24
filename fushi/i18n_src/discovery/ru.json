@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "Сайт требует проверки «я не робот»",
   "discovery_download_queued": "Добавлено в загрузки",
   "discovery_empty": "Нет результатов",
-  "discovery_enter_query_hint": "Введите ключевое слово для поиска",
   "discovery_filter_hide_suspected_manga": "Скрыть предполагаемую мангу",
   "discovery_filter_hide_zero_seeders": "Скрыть без сидов",
   "discovery_game_type_all": "Все",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Подключить сервер",
   "discovery_source_add_title": "Добавить источник",
-  "discovery_source_capability_browsable": "Просмотр папок или поиск",
-  "discovery_source_capability_search_only": "Только поиск",
   "discovery_source_chip_browsable": "Можно просматривать",
   "discovery_source_chip_pinned": "Закреплён",
   "discovery_source_chip_preset": "Встроенный",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Сначала закреплённые, затем в вашем порядке",
   "discovery_sources_settings_hint": "Какие встроенные источники участвуют в поиске «Все источники» на странице обнаружения. Выбор одного источника в выпадающем списке всегда работает, даже если он здесь отключён.",
   "discovery_sources_settings_title": "Источники обнаружения",
-  "discovery_sources_unavailable": "Все источники недоступны",
-  "discovery_torrent_failed": "Не удалось добавить торрент-задачу",
-  "discovery_torrent_pushed": "Торрент-задача добавлена"
+  "discovery_sources_unavailable": "Все источники недоступны"
 }

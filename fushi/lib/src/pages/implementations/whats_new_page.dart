@@ -4,23 +4,25 @@
 /// - 本机跑的是**调试包**且两端序号都知道：调试版流水线（`debug-pulse-fushi.json`）
 ///   里落在 `(上次, 现在]` 的各个包的 PR 标题，按 新功能 / 修复 / 优化 / 其他 分组
 ///   （与更新中心的流水线面板同一个列表组件）。流水线只留最近一批包，区间开头被
-///   截掉时页尾提示去看更新日志。
-/// - 否则（正式版 / 预发布）：GitHub release 里版本落在区间内的发布说明（与「查看
-///   更新日志」页同一个版本卡片）。
+///   截掉时页尾提示打开发布页看完整历史。
+/// - 否则（正式版 / 预发布）：GitHub release 里版本落在区间内的发布说明
+///   （[ChangelogReleaseCard]）。
 library;
 
 import 'dart:async' show unawaited;
 
+import 'package:flutter/material.dart' as legacy show Theme;
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
-import 'package:fushi/src/pages/implementations/changelog_page.dart';
 import 'package:fushi/src/pages/implementations/debug_pulse_panel.dart';
 import 'package:fushi/src/updates/debug_pulse_service.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -30,7 +32,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart'
-    show fetchAllGitHubReleases;
+    show fetchAllGitHubReleases, kGitHubRepo;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart' show FushiTone;
 import 'package:fushi_engine/updates/debug_pulse.dart';
@@ -76,6 +78,7 @@ class WhatsNewPage extends StatefulWidget {
     this.customProxy = '',
     this.pulseService,
     this.fetchReleases,
+    this.openExternalUrl,
   });
 
   final String fromVersion;
@@ -91,6 +94,9 @@ class WhatsNewPage extends StatefulWidget {
 
   /// 测试注入口；生产用 [fetchAllGitHubReleases]。
   final Future<List<Map<String, dynamic>>> Function()? fetchReleases;
+
+  /// 测试注入口；生产用 `launchUrl(..., mode: LaunchMode.externalApplication)`。
+  final Future<void> Function(Uri url)? openExternalUrl;
 
   @override
   State<WhatsNewPage> createState() => _WhatsNewPageState();
@@ -164,15 +170,16 @@ class _WhatsNewPageState extends State<WhatsNewPage>
     return inRange.isEmpty ? const _EmptyContent() : _ReleaseContent(inRange);
   }
 
-  void _openChangelog() {
-    unawaited(
-      Navigator.of(context).push<void>(
-        adaptivePageRoute<void>(
-          context: context,
-          builder: (_) => ChangelogPage(customProxy: widget.customProxy),
-        ),
-      ),
-    );
+  static const String _releasesPageUrl =
+      'https://github.com/$kGitHubRepo/releases';
+
+  Future<void> _openReleasesPage() async {
+    final Uri uri = Uri.parse(_releasesPageUrl);
+    if (widget.openExternalUrl case final Future<void> Function(Uri) open) {
+      await open(uri);
+      return;
+    }
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   @override
@@ -181,9 +188,9 @@ class _WhatsNewPageState extends State<WhatsNewPage>
       title: t.whats_new_title,
       actions: <Widget>[
         FushiIconButton(
-          icon: FushiIcons.history,
-          tooltip: t.settings_view_changelog,
-          onTap: _openChangelog,
+          icon: FushiIcons.openInNew,
+          tooltip: t.changelog_open_releases,
+          onTap: () => unawaited(_openReleasesPage()),
         ),
         FushiIconButton(
           icon: FushiIcons.refresh,
@@ -207,9 +214,9 @@ class _WhatsNewPageState extends State<WhatsNewPage>
           icon: FushiIcons.celebration,
           message: t.whats_new_empty,
           action: FushiFilledButton.icon(
-            onPressed: _openChangelog,
-            icon: const FushiIcon(FushiIcons.history),
-            label: Text(t.settings_view_changelog),
+            onPressed: () => unawaited(_openReleasesPage()),
+            icon: const FushiIcon(FushiIcons.openInNew),
+            label: Text(t.changelog_open_releases),
           ),
         ),
       );
@@ -224,7 +231,10 @@ class _WhatsNewPageState extends State<WhatsNewPage>
       ...switch (content) {
         _PulseContent(:final DebugPulseReport report, :final range) => <Widget>[
           DebugPulseChangeList(report: report, changes: range),
-          if (!range.complete) _IncompleteNote(onOpenChangelog: _openChangelog),
+          if (!range.complete)
+            _IncompleteNote(
+              onOpenReleases: () => unawaited(_openReleasesPage()),
+            ),
         ],
         _ReleaseContent(:final List<Map<String, dynamic>> releases) => <Widget>[
           for (int i = 0; i < releases.length; i++)
@@ -331,9 +341,9 @@ class _RangeHeader extends StatelessWidget {
 }
 
 class _IncompleteNote extends StatelessWidget {
-  const _IncompleteNote({required this.onOpenChangelog});
+  const _IncompleteNote({required this.onOpenReleases});
 
-  final VoidCallback onOpenChangelog;
+  final VoidCallback onOpenReleases;
 
   @override
   Widget build(BuildContext context) {
@@ -350,10 +360,132 @@ class _IncompleteNote extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         FushiTextButton(
-          onPressed: onOpenChangelog,
-          child: Text(t.settings_view_changelog),
+          onPressed: onOpenReleases,
+          child: Text(t.changelog_open_releases),
         ),
       ],
+    );
+  }
+}
+
+/// 单个版本卡片：版本号 + 通道徽标 + 发布日期 + Markdown 正文。
+class ChangelogReleaseCard extends StatelessWidget {
+  const ChangelogReleaseCard({
+    super.key,
+    required this.release,
+    this.latest = false,
+  });
+
+  final Map<String, dynamic> release;
+
+  /// 列表首条（最新版本）：M3E 抬升卡 + primary 版本形状，与历史版本区分。
+  final bool latest;
+
+  /// 发布日期取 `published_at`（ISO8601）的日期段（`YYYY-MM-DD`）；缺失返空串。
+  String get _publishedDate {
+    final Object? raw = release['published_at'];
+    if (raw is! String || raw.isEmpty) return '';
+    final int tIndex = raw.indexOf('T');
+    return tIndex > 0 ? raw.substring(0, tIndex) : raw;
+  }
+
+  /// 是否预发布：轨道由 release 模型的 [releaseTrackOf] 认（beta/debug 统一显示一个
+  /// 「预发布」徽标）。
+  ///
+  /// 认不出轨道（null）也算预发布：上游已滤掉草稿与非版本 tag，剩下的 null 只可能是
+  /// GitHub 标了 prerelease、tag 却不是 beta/debug 形状的 release——那仍是预发布。
+  bool get _isPrerelease => releaseTrackOf(release) != UpdateChannel.stable;
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final Object? tagName = release['tag_name'];
+    final String title = tagName is String && tagName.isNotEmpty
+        ? tagName
+        : '—';
+    final Object? bodyRaw = release['body'];
+    final String body = bodyRaw is String ? bodyRaw.trim() : '';
+    final String date = _publishedDate;
+
+    return FushiCard(
+      variant: latest ? FushiCardVariant.elevated : FushiCardVariant.filled,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              FushiListLeadingIcon(
+                FushiIcons.tag,
+                shape: latest
+                    ? FushiLeadingShape.cookie
+                    : FushiLeadingShape.circle,
+                tone: latest ? FushiCardTone.primary : FushiCardTone.neutral,
+              ),
+              SizedBox(width: tokens.spacing.gap),
+              Flexible(
+                child: Text(
+                  title,
+                  style: context.fushiType.titleLargeEmphasized,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_isPrerelease) ...<Widget>[
+                SizedBox(width: tokens.spacing.gap / 2),
+                _ChannelBadge(label: t.changelog_prerelease),
+              ],
+            ],
+          ),
+          if (date.isNotEmpty) ...<Widget>[
+            SizedBox(height: tokens.spacing.gap / 4),
+            Text(date, style: tokens.type.metadata),
+          ],
+          if (body.isNotEmpty) ...<Widget>[
+            SizedBox(height: tokens.spacing.gap),
+            MarkdownBody(
+              data: body,
+              selectable: true,
+              // TODO-966: flutter_markdown 0.6.23 在 selectable 时会无条件解引用
+              // onSelectionChanged!，不传则选中文本即崩；补空回调保留可选能力
+              // （与 UpdateAvailableDialog 同一约定）。
+              onSelectionChanged:
+                  (
+                    String? text,
+                    TextSelection selection,
+                    SelectionChangedCause? cause,
+                  ) {},
+              onTapLink: (_, String? href, __) {
+                if (href == null) return;
+                launchUrl(
+                  Uri.parse(href),
+                  mode: LaunchMode.externalApplication,
+                );
+              },
+              // flutter_markdown 0.6 未迁 material_ui，只收 SDK 旧 ThemeData：经
+              // LegacyDesignCompatibility 桥出来的旧主题（与 app 主题同色同字）。
+              styleSheet: MarkdownStyleSheet.fromTheme(
+                legacy.Theme.of(context),
+              ).copyWith(p: tokens.type.listSubtitle),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ChannelBadge extends StatelessWidget {
+  const _ChannelBadge({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    // 标签统一（2026-10-04）：不可交互小标签走共享 FushiTag（MD3 圆角 6
+    // secondaryContainer，Apple 空心胶囊 + secondaryLabel 字）。
+    return FushiTag(
+      text: label,
+      backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+      dense: true,
     );
   }
 }

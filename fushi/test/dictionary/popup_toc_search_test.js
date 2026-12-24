@@ -840,6 +840,75 @@ function dispatchTo(node, type, event) {
 }
 
 // 小地图刻度：元素在还没渲染的按需段里时改量最外层那一段，不逼浏览器排版段内容。
+// 编号又从 1 数起 = 上面还有一层：组名取这一串所在范围开头的那一行，不要求它加粗
+// （日国 / 国語例解 / 大辞泉这类词典原来全堆成一串重复的 1、2、3）。
+function testGroupingLevels() {
+  const api = load();
+  // 汉字数字分组「一 …」「二 …」。
+  const kanji = api.buildBody(h('div', {},
+    h('div', {}, '一 自分のものとして持つ。'), h('div', {}, '1 手に持つ。'), h('div', {}, '2 使う。'),
+    h('div', {}, '二 引き離す。'), h('div', {}, '1 除き去る。'), h('div', {}, '2 脱ぐ。')));
+  eq(labels(kanji.nodes), ['一 自分のものとして持つ。', '二 引き離す。']);
+  eq(kanji.nodes.map((n) => n.count), [2, 2]);
+
+  // 每个词头各数各的：词头行 + 「〔名〕」两行合成一组，前一个词头末尾的小标题不抢义项。
+  const entry = (title, a, b) => h('section', { display: 'block' },
+    h('div', {}, title), h('div', {}, h('span', { color: 'red' }, '〔名〕')),
+    h('div', {}, h('b', { bold: true }, '(1)'), a), h('div', {}, h('b', { bold: true }, '(2)'), b));
+  const homographs = api.buildBody(h('div', {},
+    entry('こと', '仕掛け。', '発動機船。'), h('div', {}, '【方言】'), entry('こと【琴】', '弦楽器の総称。', '箏の通称。')));
+  const filled = homographs.nodes.filter((n) => n.children.length);
+  eq(labels(filled), ['こと 〔名〕', 'こと【琴】 〔名〕']);
+  eq(filled.map((n) => n.count), [2, 2]);
+
+  // 大类 ① ② 之后的短语动词照样分组，不全堆进最后一个大类。
+  const cobuild = api.buildBody(h('div', {},
+    h('div', {}, '① NOUN USES'), h('div', {}, '1 A set of things.'), h('div', {}, '2 In tennis, a set.'),
+    h('div', {}, '② VERB USES'), h('div', {}, '1 If you set something.'), h('div', {}, '2 When you set a clock.'),
+    h('div', {}, h('b', { bold: true }, 'set off')), h('div', {}, '1 When you set off, you start.'), h('div', {}, '2 If it sets off.')));
+  eq(labels(cobuild.nodes), ['① NOUN USES', '② VERB USES', 'set off']);
+  eq(cobuild.nodes.map((n) => n.count), [2, 2, 2]);
+}
+
+// 标签取释义本身：语法 / 语域标注（含双语译名）、数量、参见行、空装饰都不是标签。
+function testLabelsAreMeanings() {
+  const api = load();
+  const oald = api.buildBody(h('div', {},
+    h('div', {}, h('b', { bold: true }, '①'), ' ', h('span', { color: 'gray' }, 'transitive'), h('span', { color: 'gray' }, ' 及物'), ' to go with somebody'),
+    h('div', {}, h('b', { bold: true }, '②'), ' ', h('span', { color: 'gray' }, 'informal 非正式用语'), ' to steal something')));
+  eq(labels(oald.nodes), ['① to go with somebody', '② to steal something']);
+
+  // 「8 画」是数量；开头都是词头的「Good means …」用整句。
+  const same = api.buildBody(h('div', {},
+    h('div', {}, '8 画'),
+    h('div', {}, '1 ', h('b', { bold: true }, 'Good'), ' means pleasant.'),
+    h('div', {}, '2 ', h('b', { bold: true }, 'Good'), ' means of high quality.')));
+  eq(labels(same.nodes), ['1 Good means pleasant.', '2 Good means of high quality.']);
+
+  // 释义夹在行内元素里、排在编号块后面（大辞泉）。
+  const nested = api.buildBody(h('div', {},
+    h('span', {}, h('div', {}, '1'), '目で存在をとらえる。'),
+    h('span', {}, h('div', {}, '2'), '見物する。')));
+  eq(labels(nested.nodes), ['1 目で存在をとらえる。', '2 見物する。']);
+}
+
+// 只靠 <br> 换行的词典（JLPT 文法、どんなとき）：一行一条，不当成一整段。
+function testBrLines() {
+  const api = load();
+  const toc = api.buildBody(h('div', {}, '[意味]', h('br'), '① 途中まで', h('br'), '② しそうになる', h('br'), '[接続]', h('br'), 'Vます+かける'));
+  eq(labels(toc.nodes), ['[意味]', '[接続]']);
+  eq(labels(toc.nodes[0].children), ['① 途中まで', '② しそうになる']);
+}
+
+// 搭配词典：全大写行是组名，加粗的搭配是组员。
+function testCollocationGroups() {
+  const api = load();
+  const b = (t) => h('div', {}, h('b', { bold: true }, t));
+  const toc = api.buildBody(h('div', {}, b('ADVERB'), b('well'), b('badly'), b('seriously'), b('PREPOSITION'), b('as'), b('from')));
+  eq(labels(toc.nodes), ['ADVERB', 'PREPOSITION']);
+  eq(labels(toc.nodes[0].children), ['well', 'badly', 'seriously']);
+}
+
 function testMinimapSkipsUnrenderedContent() {
   const api = load();
   const target = h('b', {}, 'x');
@@ -865,6 +934,10 @@ testAnchorsSource();
 testLayoutSource();
 testCapsCategories();
 testHeadingsAndLists();
+testGroupingLevels();
+testLabelsAreMeanings();
+testBrLines();
+testCollocationGroups();
 testContext();
 testFindScopesAndCounts();
 testFoldAndClose();
