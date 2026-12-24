@@ -5494,10 +5494,38 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     };
     check();
   }
+  // 同一个 WebKit 缺陷也作用在排版上：根元素的可用宽度是 clientWidth 而不是看得见的 innerWidth——横排
+  // 一行排到 frame 外面，竖排从更右边起笔、开头几列看不见。把根元素按回看得见的宽度。
+  function fitRoot() {
+    var root = document.documentElement;
+    var extra = root.clientWidth - window.innerWidth;
+    var fix = extra > 1 && window.innerWidth > 0;
+    var vertical = /^(?:vertical|sideways)/.test(getComputedStyle(root).writingMode || '');
+    root.style.marginRight = fix && vertical ? extra + 'px' : '';
+    root.style.maxWidth = fix && !vertical ? window.innerWidth + 'px' : '';
+  }
+  window.addEventListener('resize', fitRoot);
+  // 内容在根元素上占多宽 / 多高。frame 被父页面的 CSS zoom 放大时，WebKit 的 clientWidth /
+  // clientHeight 多乘了一遍 zoom（innerWidth 没有），scrollWidth / scrollHeight 又不小于它：照它撑
+  // 大 frame，下一次量到的更大，一路涨到上限（BUG-6440）。这时改量内容自己的框。
+  function contentExtent(horizontal) {
+    var root = document.documentElement;
+    var scroll = horizontal ? root.scrollWidth : root.scrollHeight;
+    var client = horizontal ? root.clientWidth : root.clientHeight;
+    var view = horizontal ? window.innerWidth : window.innerHeight;
+    if (scroll > client || client <= view + 1 || !document.body) return scroll;
+    var range = document.createRange();
+    range.selectNodeContents(document.body);
+    var inner = range.getBoundingClientRect(), body = document.body.getBoundingClientRect();
+    // 横向只有竖排（从右沿往左长）才量。
+    var extent = horizontal ? view - Math.min(inner.left, body.left) : Math.max(inner.bottom, body.bottom);
+    return Math.max(view, Math.ceil(extent));
+  }
   function reportHeight() {
     if (!fontsSettled) return;
+    fitRoot();
     var root = document.documentElement;
-    var height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
+    var height = Math.ceil(Math.max(contentExtent(false), document.body ? document.body.scrollHeight : 0));
     var vertical = isVertical();
     var viewport = !vertical && isViewportBound();
     if (vertical) {
@@ -5883,7 +5911,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var reportWidth = function () {
       // 字体没换好时量到的宽度作不得数：报了父页面就撑一次 frame，换好再撑一次，白排两遍。
       if (articleMode !== 'vertical' || !fontsSettled) return;
-      var width = Math.ceil(document.documentElement.scrollWidth);
+      var width = contentExtent(true);
       if (width !== lastWidth) { lastWidth = width; post({ type: 'width', value: width }); }
     };
     // 词典自己的样式常把竖排正文限成一段高（物書堂转换版：min(40em, 80vh)），那是给几条叠着看
@@ -5909,11 +5937,12 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         if (style.display !== 'block' && style.display !== 'flow-root') return;
         if (style.position === 'absolute' || style.position === 'fixed' || style.float !== 'none') return;
         if ((style.writingMode || '').indexOf('vertical') !== 0) return;
-        var margin = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-        if (el.offsetHeight + margin >= window.innerHeight - 1 || !hasVisibleText(el)) return;
+        if (!hasVisibleText(el)) return;
         el.style.setProperty('box-sizing', 'border-box', 'important');
-        filled.push({ el: el, margin: margin });
         el.style.setProperty('max-height', 'none', 'important');
+        // 先放开高度再读外边距：高度写死、撑不满时，WebKit 把剩下的空也算进 marginBottom。
+        el.style.setProperty('height', 'auto', 'important');
+        filled.push({ el: el, margin: (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0) });
       };
       for (var c = document.body.firstElementChild; c; c = c.nextElementSibling) fill(c, 0);
       setFilled();
@@ -5951,6 +5980,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     beforeReveal = reportWidth;
     document.addEventListener('DOMContentLoaded', function () {
       settleOrientation();
+      fitRoot();
       fillHeight();
       reportWidth();
       var reflowed = function () { reportWidth(); reportAnchor(); };
