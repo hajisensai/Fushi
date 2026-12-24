@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart' show kFushiDbSchemaVersion;
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart';
 
 // 更新器绝不能把用户推到「带的用户库 schema 比本机低」的包：装上后用户库比程序新，
 // app 拒绝打开（FushiDatabaseDowngradeException）。CI 在清单每个 asset 上写
@@ -207,12 +208,7 @@ void main() {
     final String database = File(
       '../packages/fushi_core/lib/src/database/database.dart',
     ).readAsStringSync();
-    final int getterAt = database.indexOf('int get schemaVersion {');
-    expect(getterAt, isNonNegative, reason: 'schemaVersion getter 形状变了');
-    final String getter = database.substring(
-      getterAt,
-      database.indexOf(RegExp(r'\r?\n  \}\r?\n'), getterAt),
-    );
+    final String getter = methodBody(database, 'int get schemaVersion {');
     expect(
       getter,
       contains('if (target == null) return kFushiDbSchemaVersion;'),

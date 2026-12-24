@@ -387,13 +387,11 @@ void main() {
         final String control = File(
           'windows/installer/process_control.iss',
         ).readAsStringSync();
-        final int at = control.indexOf(
-          'procedure FushiTerminateAppProcessTree();',
-        );
-        expect(at, greaterThan(0));
-        final int end = control.indexOf('\nend;', at);
-        expect(end, greaterThan(at));
-        final String body = control.substring(at, end);
+        final RegExpMatch? procMatch = RegExp(
+          r'procedure FushiTerminateAppProcessTree\(\);[\s\S]*?\nend;',
+        ).firstMatch(control);
+        expect(procMatch, isNotNull);
+        final String body = procMatch!.group(0)!;
 
         final List<RegExpMatch> expansions = RegExp(
           r'if\s+([\s\S]*?)\s+then\s+begin\s+FushiAppendPid\(Targets, Pids\[I\]\);\s+Grew := True;',

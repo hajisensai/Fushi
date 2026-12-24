@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-829 平台分流守卫。
 ///
 /// 硬约束：桌面（含 Linux）严格走 [FilePicker.saveFile]，移动端才用
@@ -28,13 +30,19 @@ void main() {
     );
 
     // 桌面分支 = FilePicker；移动分支 = Share。
-    final int desktopBranch = src.indexOf('if (_isDesktop) {');
-    final int elseBranch = src.indexOf('} else {', desktopBranch);
-    expect(desktopBranch, greaterThanOrEqualTo(0));
-    expect(elseBranch, greaterThan(desktopBranch));
-
-    final String desktopBody = src.substring(desktopBranch, elseBranch);
-    final String mobileBody = src.substring(elseBranch);
+    final int desktopAt = anchorIndex(src, 'if (_isDesktop) {');
+    final String desktopBody = balancedBlockFrom(
+      src,
+      desktopAt,
+      what: 'if (_isDesktop) 分支',
+    );
+    final int elseAt = anchorIndex(src, '} else {', from: desktopAt);
+    final String mobileBody = balancedBlockFrom(
+      src,
+      elseAt,
+      openSearchFrom: elseAt + 1,
+      what: 'else (移动端) 分支',
+    );
 
     expect(
       desktopBody,

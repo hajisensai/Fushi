@@ -11,6 +11,8 @@ import 'package:fushi_core/fushi_core.dart' show CollectionScrapeMetaRow;
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show parsedEpisodeNumbersOf;
 
+import '../helpers/source_guard.dart';
+
 /// 计算函数在**本 isolate** 里被调用的次数。派生值在后台 isolate 算时，那边改的是
 /// 它自己那份全局变量，这里的计数保持 0——借此证明计算没落在调用方（UI）isolate。
 int _callsOnThisIsolate = 0;
@@ -180,17 +182,15 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
-    String body(String signature) {
-      final int start = page.indexOf(signature);
-      expect(start, isNonNegative, reason: '找不到 $signature');
-      final int end = page.indexOf('\n  }\n', start);
-      return page.substring(start, end);
-    }
 
-    final String blockMeta = body('FushiSeriesMeta _videoBlockMeta(');
+    final String blockMeta = methodBody(
+      page,
+      'FushiSeriesMeta _videoBlockMeta(',
+    );
     expect(blockMeta, isNot(contains('videoSeriesMeta(')));
     expect(blockMeta, contains('_seriesPlans.lookup('));
-    final String progress = body(
+    final String progress = methodBody(
+      page,
       '_collectionProgress(CollectionGroup<_VideoSlot> group)',
     );
     expect(progress, isNot(contains('collectionMemberEpisodeNumber(')));

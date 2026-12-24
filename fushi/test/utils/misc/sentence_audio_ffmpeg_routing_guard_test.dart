@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// TODO-970 source-scan guard: Android book/video sentence audio must be cut by
 /// **ffmpeg** (the same path as desktop), never by the native MediaChannel
 /// `extractAudioSegment` handler (androidx.media3 Transformer +
@@ -31,16 +33,10 @@ void main() {
       final String source = libFile('lib/src/utils/misc/tts_channel.dart');
 
       // Pin the method body window so the assertions are scoped to it.
-      final int start = source.indexOf('Future<String?> extractAudioSegment({');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'extractAudioSegment must still exist on TtsChannel.',
+      final String body = methodBody(
+        source,
+        'Future<String?> extractAudioSegment({',
       );
-      final int next = source.indexOf('Future<', start + 1);
-      final String body = next > start
-          ? source.substring(start, next)
-          : source.substring(start);
 
       expect(
         body,

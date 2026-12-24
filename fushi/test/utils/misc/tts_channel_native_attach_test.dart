@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// BUG-3439：Android 原生 `TtsChannelHandler` 随 Activity 新建 / 销毁，引擎却被
 /// audio_service 缓存复用。Activity 重建后新 handler 的本地音频库列表是空的，而
 /// Dart 只在 `initialise()` 推过一次配置 → 查词静默没有本地音频，重启才好。修法：
@@ -47,12 +49,9 @@ void main() {
       final String src = read(
         'android/app/src/main/java/app/fushi/reader/TtsChannelHandler.java',
       );
-      final int start = src.indexOf('public TtsMethodHandler attach(');
-      final int end = src.indexOf('public void destroy()', start);
-      expect(start, isNonNegative);
-      expect(end, greaterThan(start));
+      final String body = methodBody(src, 'public TtsMethodHandler attach(');
       expect(
-        src.substring(start, end),
+        body,
         contains(
           'invokeMethod(ChannelNames.TtsMethods.NATIVE_HANDLER_ATTACHED, null)',
         ),
@@ -61,14 +60,16 @@ void main() {
 
     test('main() 在 initialise() 之前装上重绑回调', () {
       final String src = read('lib/main.dart');
-      final int hook = src.indexOf('TtsChannel.onNativeHandlerAttached(');
+      final RegExpMatch? hookMatch = RegExp(
+        r'TtsChannel\.onNativeHandlerAttached\(([\s\S]*?)\);',
+      ).firstMatch(src);
+      expect(hookMatch, isNotNull);
       expect(
-        src.substring(hook, hook + 120),
+        hookMatch!.group(1)!,
         contains('appModel.rebindLocalAudioForNativeHandler'),
       );
-      final int init = src.indexOf('await appModel.initialise();');
-      expect(hook, isNonNegative);
-      expect(init, greaterThan(hook));
+      final int init = anchorIndex(src, 'await appModel.initialise();');
+      expect(init, greaterThan(hookMatch.start));
     });
   });
 }
