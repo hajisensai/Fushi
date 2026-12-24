@@ -1,6 +1,7 @@
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 拉过屏高的这个比例松手就打开 / 收起（拍板设计图 4-a）。
@@ -117,7 +118,7 @@ class VideoSubtitleBrowserHost extends StatefulWidget {
 }
 
 class _VideoSubtitleBrowserHostState extends State<VideoSubtitleBrowserHost>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, StateResourceScope {
   late final AnimationController _reveal = AnimationController(
     vsync: this,
     value: widget.controller.isOpen ? 1 : 0,
@@ -126,7 +127,7 @@ class _VideoSubtitleBrowserHostState extends State<VideoSubtitleBrowserHost>
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_sync);
+    listenTo(widget.controller, _sync, slot: #controller);
     _reveal.addStatusListener(_onRevealStatus);
   }
 
@@ -134,15 +135,13 @@ class _VideoSubtitleBrowserHostState extends State<VideoSubtitleBrowserHost>
   void didUpdateWidget(VideoSubtitleBrowserHost oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_sync);
-      widget.controller.addListener(_sync);
+      listenTo(widget.controller, _sync, slot: #controller);
       _reveal.value = widget.controller.isOpen ? 1 : 0;
     }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_sync);
     _reveal.dispose();
     super.dispose();
   }

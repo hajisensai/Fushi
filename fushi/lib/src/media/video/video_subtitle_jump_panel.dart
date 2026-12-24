@@ -15,6 +15,7 @@ import 'package:fushi/src/media/video/video_subtitle_list_layout.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/platform_modifier_state.dart';
 import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -2757,7 +2758,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                       child: filter,
                     ),
                   ),
-                AnimatedSize(
+                FushiAnimatedSize(
                   duration: fushiMotionDuration(context, FushiMotion.medium),
                   curve: FushiMotion.standard,
                   alignment: Alignment.topCenter,
@@ -3677,7 +3678,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
             ),
           ),
           // 搜索：展开成 M3E 搜索栏（收起时不占高度）。
-          AnimatedSize(
+          FushiAnimatedSize(
             duration: fushiMotionDuration(context, FushiMotion.medium),
             curve: FushiMotion.standard,
             alignment: Alignment.topCenter,

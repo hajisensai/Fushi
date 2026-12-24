@@ -418,13 +418,11 @@ SettingsDestination _buildLookupPopupDestination() {
             id: 'lookup.popup_nav_buttons',
             title: t.popup_nav_buttons,
             subtitle: t.popup_nav_buttons_hint,
-            icon: Icons.unfold_more_outlined,
+            icon: FushiIcons.swapVert,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.popupNavButtons,
+                settingsContext.prefs.popupNavButtons,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setPopupNavButtons(
-                value,
-              );
+              await settingsContext.prefs.setPopupNavButtons(value);
               settingsContext.refresh();
             },
             defaultValue: true,

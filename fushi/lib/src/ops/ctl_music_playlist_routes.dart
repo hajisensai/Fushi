@@ -30,7 +30,7 @@ List<FushiOp> buildMusicPlaylistOps(OpContext context) =>
     buildMusicPlaylistOpsFor(
       database: () => context.appModel.database,
       writeSort: (MusicPlaylistSort sort) =>
-          context.appModel.prefsRepo.setMusicPlaylistSort(sort),
+          context.preferences.setMusicPlaylistSort(sort),
       gates: context.gates,
     );
 

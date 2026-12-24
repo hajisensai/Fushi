@@ -5,7 +5,8 @@ import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 
 import 'package:flutter/gestures.dart';
-import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
+import 'package:fushi/src/models/app_model.dart'
+    show dictionaryLookupProvider, preferencesRepositoryProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
@@ -1514,7 +1515,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required String slot,
   }) async {
     if (!mounted) return;
-    final MiningRequestOverrides? preset = appModel.prefsRepo.popupHeaderButtons
+    final MiningRequestOverrides? preset = ref
+        .read(preferencesRepositoryProvider)
+        .popupHeaderButtons
         .overridesForSlot(slot);
     // BUG-6357：复习库在换代途中时卡写不进复习，不开窗，出与制卡失败同一条提示（「打开复习」）。
     if (!await ensureSrsMiningTargetReadable(ref) || !mounted) return;

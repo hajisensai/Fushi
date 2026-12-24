@@ -184,8 +184,6 @@ const Map<String, int> _legacy = <String, int>{
       1,
   'lib/src/media/tags/tag_picker_sheet.dart|fushiMotionDuration(context,FushiMotion.medium)':
       1,
-  'lib/src/media/video/video_subtitle_jump_panel.dart|fushiMotionDuration(context,FushiMotion.medium)':
-      1,
   'lib/src/ocr/system_ocr_setup_dialog.dart|motion.spatialDefault.duration': 1,
   'lib/src/onboarding/recommended_pack_download_mini_bar.dart|spring.duration':
       1,

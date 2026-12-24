@@ -15,6 +15,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_dist_job.dart' show schedRepoScripts;
 import '../../tool/sched/sched_exes.dart';
 import '../../tool/test_flow/dist_plan.dart';
 
@@ -26,8 +27,12 @@ List<String> _dartFiles() => <String>[
     if (e is File && e.path.endsWith('.dart')) e.path.replaceAll(r'\', '/'),
 ]..sort();
 
-Set<String> _caps(String path) =>
-    scanSuiteRequirement(File(path).readAsStringSync()).capabilities;
+final Map<String, Set<String>> _scripts = schedRepoScripts('..');
+
+Set<String> _caps(String path) => scanSuiteRequirement(
+  File(path).readAsStringSync(),
+  scripts: _scripts,
+).capabilities;
 
 void main() {
   final Set<String> registered = <String>{
@@ -116,6 +121,25 @@ void main() {
       _caps('test/media/manga/manga_touch_pinch_js_test.dart'),
       contains('chrome'),
     );
+    // 2026-12-25（BUG-6497）只在 wight-win 上红的那几条：脚本里才调 python3、
+    // 目录链接、DPAPI、WMI。
+    for (final (String path, String cap) in <(String, String)>[
+      ('test/tools/update_manifest_publish_race_test.dart', 'python3'),
+      ('test/tools/dist_plugin_junctions_test.dart', 'dir-links'),
+      ('test/storage/platform_fixed_provenance_test.dart', 'dir-links'),
+      ('test/storage/platform_fixed_provenance_test.dart', 'dpapi'),
+      (
+        '../packages/fushi_engine/test/sync/locked_music_backup_test.dart',
+        'dir-links',
+      ),
+      (
+        '../packages/fushi_engine/test/storage/real_path_resolver_test.dart',
+        'dir-links',
+      ),
+      ('test/tools/suite_load_stall_test.dart', 'wmi'),
+    ]) {
+      expect(_caps(path), contains(cap), reason: path);
+    }
     final Map<String, int> count = <String, int>{};
     for (final String path in _dartFiles()) {
       if (!path.endsWith('_test.dart')) continue;
@@ -124,6 +148,8 @@ void main() {
       }
     }
     for (final DistHostExecutable e in kDistHostExecutables) {
+      // 只有整套原生测试（SchedNativeWork）要它，没有 Dart 用例直接起。
+      if (!e.viaScripts) continue;
       expect(count[e.capability] ?? 0, greaterThan(0), reason: e.capability);
     }
   });
@@ -165,6 +191,14 @@ void main() {
     }
     final String sh = File('tool/dist_test/worker_slot.sh').readAsStringSync();
     expect(sh, contains(slot.pattern), reason: 'worker_slot.sh 的校验改了，这里跟上');
+    // 每种探测 worker_slot.sh 都认得，PowerShell 命令与本机探测同一份。
+    for (final DistExeProbe p in DistExeProbe.values) {
+      if (p == DistExeProbe.onPath) continue;
+      expect(sh, contains(p.wire), reason: p.name);
+    }
+    for (final String command in kSchedWindowsProbes.values) {
+      expect(sh, contains("_probe='$command'"));
+    }
   });
 
   test('配置里手填的宿主程序能力不算数，人工能力照旧', () {

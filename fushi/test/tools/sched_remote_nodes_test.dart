@@ -107,6 +107,24 @@ void main() {
     expect(s.claimTrial('next', nowUs: later), isTrue);
   });
 
+  // BUG-6497: what a batch showed the node to lack stands a day, in the
+  // health record older schedulers never rewrite.
+  test('a lack a batch showed is kept with the node\'s health for a day', () {
+    final SchedRemoteNodeState s = SchedRemoteNodeState()
+      ..noteLacking(<String>{'dir-links'}, nowUs: 0)
+      ..noteLacking(<String>{'dpapi'}, nowUs: _min);
+    expect(s.toJson(), isNot(contains('lackingUntilUs')));
+    final SchedRemoteNodeState back = SchedRemoteNodeState.fromJson(
+      s.toJson(),
+      health: s.healthToJson(),
+    );
+    final int day = kSchedLackingFor.inMicroseconds;
+    expect(back.lackingAt(day - 1), <String>{'dir-links', 'dpapi'});
+    expect(back.lackingAt(day), <String>{'dpapi'});
+    expect(back.lackingAt(day + _min), isEmpty);
+    expect(back.quarantineAt(0), isNull, reason: 'it works otherwise');
+  });
+
   // BUG-6029: a test batch that ran no test is no verdict; two in a row
   // since a verdict say the node, whatever the jobs (the 3-from-2-jobs rule
   // of other infra failures does not wait for them).

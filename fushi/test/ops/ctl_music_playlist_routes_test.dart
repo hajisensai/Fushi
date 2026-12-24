@@ -76,7 +76,7 @@ void main() {
     });
     final OpInvoker invoker = OpInvoker(OpCatalog(<FushiOp>[op]));
     Future<OpUndoRecord> run() async =>
-        (await invoker.invoke(op.id, <String, Object?>{
+        (await invoker.invoke('music.playlist.sort', <String, Object?>{
           'order': <String>[uids['A']!, uids['B']!, uids['C']!],
         }, captureUndo: true)).undo!;
     final OpUndoRecord first = await run();
@@ -94,5 +94,18 @@ void main() {
       OpUndoStatus.superseded,
     );
     expect(await readMusicPlaylistSort(db), MusicPlaylistSort.updated);
+
+    // 排序没变、只是之后又手动拖过一次，同样不动。
+    final OpUndoRecord third = await run();
+    await db.reorderMusicPlaylists(<String>[
+      uids['C']!,
+      uids['A']!,
+      uids['B']!,
+    ], at: 9);
+    expect(
+      (await op.undo!.revert(third.storagePayload)).status,
+      OpUndoStatus.superseded,
+    );
+    expect(await names(), <String>['C', 'A', 'B']);
   });
 }

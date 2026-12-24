@@ -28,6 +28,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/language_names.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show HorizontalDragScrollable;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// 对话框内容达到这个宽度才分两栏。
@@ -415,14 +417,16 @@ class _TtsVoicePickerState extends State<_TtsVoicePicker> {
             ),
           ),
         if (regionOrder.length > 1)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-            child: Row(
-              children: <Widget>[
-                regionChip(null),
-                for (final String code in regionOrder) regionChip(code),
-              ],
+          HorizontalDragScrollable(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+              child: Row(
+                children: <Widget>[
+                  regionChip(null),
+                  for (final String code in regionOrder) regionChip(code),
+                ],
+              ),
             ),
           ),
       ],

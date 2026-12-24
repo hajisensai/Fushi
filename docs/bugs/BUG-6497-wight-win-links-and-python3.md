@@ -1,9 +1,11 @@
 ## BUG-6497 · wight-win 上打不开目录链接、没有 python3，两类测试只在这台机器上红
 - **报告**：2026-12-25（PR #5808 的合并门）
-- **真实性**：✅ 机器环境的问题，不是被测代码的。同一提交上这些用例在本机 Windows 和其它节点都通过。
-  - 目录链接：`dist_plugin_junctions_test.dart` 建链接成功，随后经链接读目录得 false；`real_path_resolver_test.dart`、`irodori_redirection_guard_test.dart` 同类（errno 448）。
-  - 缺程序：`update_manifest_publish_race_test.dart` 9 条，脚本退出 127（找不到 `python3`）。
-- **根因**：链接这类推测是测试进程自带 Windows 的「重定向防护」（RedirectionGuard），不跟随普通用户建的链接，与 BUG-5745、BUG-5805 同源；没有在那台机器上取证（只接受固定命令，当时也连不上）。`python3` 是机器没装，或不在测试进程的 PATH 里。
-- **[ ] ① 未修复** — 方向：节点能力探测（`worker_slot.sh exes`）加两项实测，「经新建链接能否读到目录」和「`python3` 能否执行」；测试按需要的能力派发，缺的节点不接这类套件。这样同类机器都不会再误红。
-- **[ ] ② 未加自动化测试**
-- **备注**：这类红按合并门的规则不算既有红，会让落到这台机器的那个单元判红，由托管 CI 或其它节点重跑。
+- **真实性**：✅ 派发层的 bug：节点缺系统能力，调度器不知道，照派。同一提交上这些用例在本机 Windows 都通过。
+- **根因**：节点能力只登记了「装没装某个程序」（`fushi/tool/test_flow/dist_plan.dart` `kDistHostExecutables`），缺的四项都不在里面：
+  - 目录链接：`platform_fixed_provenance_test`、`real_path_resolver_test`、`irodori_redirection_guard_test`、`irodori_local_package_test`、`locked_music_backup_test`、`dist_plugin_junctions_test` 同一个原因——会话强制 RedirectionGuard（与 BUG-5745、BUG-5805 同源）。本机起一个开了该策略的进程复现出三种表现：读写报 errno 448，`existsSync` 得 false，`Directory(链接).deleteSync()` 报 errno 2「找不到指定的文件」（最后一种就是 `locked_music_backup_test` 的报错）。
+  - DPAPI：`platform_fixed_provenance_test` 两条，`CryptProtectData failed`。推测是用密钥登录的 ssh 会话没有主密钥，没有在那台机器上取证。
+  - `python3`：节点报的能力是 `python`，而它把 `python`、`python3` 当成任一即可；脚本 `tool/publish_update_manifest.sh` 只认 `python3`。测试只起 bash，静态识别也看不见脚本里的程序。
+  - WMI：`suite_load_stall_test`「真的把整棵树收掉」在 wight-win 的 3 次记录全是 30 秒超时，没有一次通过。`processTable()` 用 `Get-CimInstance` 列进程，被拒时返回空表，用例永远等不到子进程。`dist_shim_test` 早已记下这类账户没有 WMI 权限；没有在那台机器上单独取证。
+- **[x] ① 已修复** — 四项都登记成能力并实测（调度器代数 69）：`dir-links` / `dpapi` / `wmi` / `python3`，缺的节点不接要它们的套件，由有能力的节点（本机）跑；脚本里才调的程序随脚本识别；扫描漏认的，按报错识别后换节点跑一次、换了还红才判红。旧 worker 没报就当没有。机制见 `docs/agent/heavy-lease.md`「节点的会话能做什么也是能力」。顺带修：测试里只是写到 `cargo` 这个词就要求 cargo 能力，钉 macOS 的 `dist_shim_test` / `sched_daemon_test` 会因此没有节点可去。
+- **[x] ② 已加自动化测试**：`sched_node_abilities_test`（在真开了 RedirectionGuard 的进程里跑 `worker_slot.sh exes`；脚本与本机探测结果一致；按报错识别）、`sched_daemon_test`（换节点、换了还红判红、夹着别的报错照判、该节点不再接这类套件）、`sched_policy_test`、`dist_plan_test`、`dist_host_exe_guard_test`、`sched_remote_nodes_test`。
+- **备注**：wight-win 上的实际探测结果要等它的 worker 文件自动更新后才看得到（`--status` 的 caps）。`fushi_rwkv_test` 缺权重是 BUG-6052，不在这里：没有节点有权重，登记成能力只会变成没有节点能跑，要由 prepare 去下载。

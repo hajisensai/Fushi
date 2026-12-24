@@ -1512,13 +1512,24 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
+    final LyricTimeline? timeline = _timeline;
+    // 与音频片段同在曲目时间上裁，换成相对片段开头的秒数。
+    final String subtitleTimings = trackClip == null || timeline == null
+        ? ''
+        : AnkiHandlebarRenderer.encodeSubtitleTimings(
+            musicLyricCueTimings(
+              timeline,
+              trackDurationMs: _engine.duration?.inMilliseconds,
+            ),
+            clipStartMs: trackClip.startMs,
+            clipEndMs: trackClip.endMs,
+          );
     final bool wantImage = !(overrides?.omitImage ?? false);
     final int lookupGeneration = activeLookupGeneration;
     final String sentence = window?.text.isNotEmpty ?? false
         ? window!.text
         : (fields['sentence'] ?? '');
     final MusicLyricLineWindow? current = _lookupWindow;
-    final LyricTimeline? timeline = _timeline;
     final ({String furigana, String reading}) ruby =
         current == null ||
             timeline == null ||
@@ -1674,6 +1685,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             : null,
         clipStartMs: window?.startMs,
         clipEndMs: window?.endMs,
+        subtitleTimings: subtitleTimings,
         sourceLink: item == null || window == null
             ? null
             : musicCardSourceLink(

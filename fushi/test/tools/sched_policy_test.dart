@@ -560,6 +560,27 @@ void main() {
       },
     );
 
+    // BUG-6497: only Windows' nodes can lack it, so only they are asked: a
+    // worker too old to say is out on Windows and in anywhere else.
+    test('a capability of one platform is implied on the others', () {
+      SchedNode node(String name, DistPlatform p, Set<String> has) =>
+          _remote(name, platform: p, capabilities: has);
+      String? at(List<SchedNode> nodes) => schedPlace(
+        _world(nodes, <SchedJob>[
+          _remoteOne('J', 1000, capabilities: <String>{'dir-links'}),
+        ]),
+      ).firstOrNull?.node;
+      expect(at(<SchedNode>[node('w', DistPlatform.windows, {})]), isNull);
+      expect(
+        at(<SchedNode>[
+          node('w', DistPlatform.windows, <String>{'dir-links'}),
+        ]),
+        'w',
+      );
+      expect(at(<SchedNode>[node('m', DistPlatform.macos, {})]), 'm');
+      expect(at(<SchedNode>[node('l', DistPlatform.linux, {})]), 'l');
+    });
+
     test('unit capabilities need a node that has them', () {
       final List<SchedPlacement> ps = schedPlace(
         _world(

@@ -817,6 +817,7 @@ Future<SchedDelegateHello> _helloDelegate(
       wire,
       '${first['session']}',
       first['pid'] as int? ?? ep.pid,
+      generation: generation ?? 0,
     );
     router.onMessage = client._onMessage;
     return (client: client, generation: generation, why: null);
@@ -987,13 +988,21 @@ class _PendingLease {
 }
 
 class _DaemonClient implements SchedClient {
-  _DaemonClient(this._wire, this.session, this.daemonPid) {
+  _DaemonClient(
+    this._wire,
+    this.session,
+    this.daemonPid, {
+    this.generation = kSchedGeneration,
+  }) {
     unawaited(_wire.closed.then((Object? e) => _lost(e)));
   }
 
   final SchedWire _wire;
   final String session;
   final int daemonPid;
+
+  /// The daemon's: another than this client's only over the delegate wire.
+  final int generation;
   int _seq = 0;
   bool _closed = false;
   final Map<String, _PendingLease> _leases = <String, _PendingLease>{};
@@ -1060,7 +1069,7 @@ class _DaemonClient implements SchedClient {
         label: r.label,
         cwd: r.cwd,
         worktreeRoot: r.worktreeRoot,
-        units: r.units,
+        units: schedUnitsKnownTo(r.units, generation),
         work: r.work,
         localBookMb: r.localBookMb,
         localBookMeasured: r.localBookMeasured,
@@ -1442,7 +1451,11 @@ class _DaemonJob implements SchedJobHandle {
         'id': id,
         'seq': _moreSent,
         'units': <Map<String, Object?>>[
-          for (final SchedUnit u in units) schedUnitToJson(u),
+          for (final SchedUnit u in schedUnitsKnownTo(
+            units,
+            _client.generation,
+          ))
+            schedUnitToJson(u),
         ],
         'avoid': <String, String>{
           for (final MapEntry<int, String> e in avoid.entries)

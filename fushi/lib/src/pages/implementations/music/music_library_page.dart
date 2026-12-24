@@ -639,6 +639,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   AppModel get _app => ref.read(appProvider);
 
+  PreferencesRepository get _prefs => ref.read(preferencesRepositoryProvider);
+
   /// 插件管理器；只在能用插件音源的平台（[isMusicPluginSourcesUsable]）取。
   late final MusicPluginManager _plugins = ref
       .read(musicHostProvider)
@@ -725,8 +727,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       );
       // 解锁 / 重新隐藏上锁的作品。
       listenTo(MediaLockSession.instance.unlocked, _onLockSessionChanged);
-      _shownPlaylistSort = _app.prefsRepo.musicPlaylistSort;
-      listenTo(_app.prefsRepo, _onPrefsChanged);
+      _shownPlaylistSort = _prefs.musicPlaylistSort;
+      listenTo(_prefs, _onPrefsChanged);
     }
     // 首载起跑就撤不回来（只认 mounted），放在同步装配全部完成之后（BUG-5604）。
     if (_libraryRows == null) unawaited(_reload());
@@ -856,7 +858,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   })?
   get _playlistSorting {
     if (widget.snapshotLoader != null || !_app.isDatabaseReady) return null;
-    final MusicPlaylistSort current = _app.prefsRepo.musicPlaylistSort;
+    final MusicPlaylistSort current = _prefs.musicPlaylistSort;
     return (
       current: current,
       select: _setPlaylistSort,
@@ -868,7 +870,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   /// 换歌单列表的排序；重读由 [_onPrefsChanged] 触发。
   Future<void> _setPlaylistSort(MusicPlaylistSort sort) async {
-    final PreferencesRepository prefs = _app.prefsRepo;
+    final PreferencesRepository prefs = _prefs;
     final MusicPlaylistSort current = prefs.musicPlaylistSort;
     try {
       await switchMusicPlaylistSort(
@@ -890,7 +892,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   MusicPlaylistSort? _shownPlaylistSort;
 
   void _onPrefsChanged() {
-    final MusicPlaylistSort sort = _app.prefsRepo.musicPlaylistSort;
+    final MusicPlaylistSort sort = _prefs.musicPlaylistSort;
     if (sort == _shownPlaylistSort) return;
     setState(() => _shownPlaylistSort = sort);
     unawaited(_reload());
@@ -2081,16 +2083,15 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   }
 
   /// 专辑 / 光盘网格当前尺寸档下的「每行数量」，null = 自动。
-  int? _gridFixedColumns(BuildContext context) =>
-      _app.prefsRepo.libraryGridColumns(
-        LibraryGridDomain.music,
-        libraryGridSizeClassOf(context),
-      );
+  int? _gridFixedColumns(BuildContext context) => _prefs.libraryGridColumns(
+    LibraryGridDomain.music,
+    libraryGridSizeClassOf(context),
+  );
 
   /// 写回「每行数量」（null = 自动）。偏好没装好时不给（[_gridColumnsWriter]）。
   void _setGridColumns(int? columns) {
     unawaited(
-      _app.prefsRepo.setLibraryGridColumns(
+      _prefs.setLibraryGridColumns(
         LibraryGridDomain.music,
         libraryGridSizeClassOf(context),
         columns,

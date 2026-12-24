@@ -354,6 +354,8 @@ const Map<String, String> _surfaceComponents = <String, String>{
   'lib/src/pages/implementations/srs/srs_browse_preview.dart': '浏览页卡面预览',
   'lib/src/pages/implementations/srs/srs_card_lookup.dart': '卡面 / 浏览器查词宿主',
   'lib/src/pages/implementations/srs/srs_note_preview.dart': '笔记预览卡面',
+  'lib/src/pages/implementations/video_subtitle_mine_preview.dart':
+      '字幕浏览器制卡卡片的词条预览（IgnorePointer），焦点由视频页持有',
 };
 
 /// 挂原生表面、但不持 PageFocusOwnership 的库，以及为什么不需要回收。

@@ -202,9 +202,11 @@ extension _VideoSubtitleBrowser on _VideoFushiPageState {
     if (span.term.isEmpty) return null;
     final DictionarySearchResult result;
     try {
-      result = await appModel.dictionaryLookup.lookup(
-        LookupQuery(rawTerm: span.term, maxTerms: appModel.maximumTerms),
-      );
+      result = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(rawTerm: span.term, maxTerms: appModel.maximumTerms),
+          );
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('VideoSubtitleBrowser.lookup', error, stack);
       return null;

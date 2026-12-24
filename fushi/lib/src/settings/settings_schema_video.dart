@@ -559,7 +559,7 @@ SettingsDestination buildVideoDestination() {
             id: 'video.playback.subtitle_browser_swipe_gesture',
             title: t.video_setting_subtitle_browser_swipe,
             subtitle: t.video_setting_subtitle_browser_swipe_hint,
-            icon: Icons.swipe_up_outlined,
+            icon: FushiIcons.swipe,
             visible: (_) => isMobilePlatform,
             video: VideoPlacement(group: VideoGroup.playback, order: 99),
             value: (SettingsContext settingsContext) => currentVideoAsbConfig(

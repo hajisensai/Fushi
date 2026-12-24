@@ -51,6 +51,7 @@ const Set<String> kSchedCloudExpects = <String>{
   'ffmpeg',
   'node',
   'python',
+  'python3',
 };
 
 /// A node that has to be asked for before it is there.
