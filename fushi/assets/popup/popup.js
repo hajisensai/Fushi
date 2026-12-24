@@ -5554,6 +5554,22 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     return r ? { x: r.left, y: r.top, width: r.width, height: r.height }
              : { x: x, y: y, width: 0, height: 0 };
   }
+  // 点中的那个字的框，带上它是不是竖排：竖排时宿主把弹窗放在这一列的左右侧，不压住正在读的列。
+  function charRect(node, offset, x, y) {
+    var range = document.createRange();
+    range.setStart(node, offset);
+    range.setEnd(node, offset + 1);
+    var rects = range.getClientRects();
+    var hit = null;
+    for (var i = 0; i < rects.length && !hit; i++) {
+      var r = rects[i];
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) hit = r;
+    }
+    var rect = hit ? { x: hit.left, y: hit.top, width: hit.width, height: hit.height } : rectOf(x, y, null);
+    var parent = node.parentElement;
+    rect.vertical = !!parent && /^(?:vertical|sideways)/.test(getComputedStyle(parent).writingMode || '');
+    return rect;
+  }
   function baseText(anchor) {
     var clone = anchor.cloneNode(true);
     var ruby = clone.querySelectorAll('rt,rp');
@@ -5824,11 +5840,12 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (!isJapanese(data.charCodeAt(start))) {
       while (start > 0 && !stop.test(data[start - 1])) start--;
     }
+    var charAt = hitOffset(range.startContainer, range.startOffset, event.clientX, event.clientY);
     var end = start;
     while (end < data.length && end - start < 20 && !stop.test(data[end])) end++;
     if (end <= start) return;
     post({ type: 'select', text: data.slice(start, end),
-           rect: { x: event.clientX, y: event.clientY, width: 0, height: 0 } });
+           rect: charRect(range.startContainer, charAt, event.clientX, event.clientY) });
   });
   // 词典翻阅的整条阅读（宿主在 <html data-fushi-article> 上标了呈现）：竖排时 frame 的高度
   // 由父页面钉成整屏，这里报内容宽度让 frame 横向撑开、滚轮交给父页面横向翻页；锚点跳转
@@ -6446,6 +6463,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         y: frameRect.top + num(raw.y),
         width: num(raw.width),
         height: num(raw.height),
+        vertical: raw.vertical === true,
     };
     const bridge = window.flutter_inappwebview;
     if (!bridge || typeof bridge.callHandler !== 'function') return;
@@ -13173,6 +13191,8 @@ function isCoarsePointerType() {
 // px 装得下的列数)。CSS grid 经 --dict-columns-effective 消费、masonry 经 dictColumns() 消费，
 // 两者都走此函数——绝不再分叉（历史上 masonry 漏了视口收敛，自动调整对方框布局不生效）。
 function effectiveDictColumns() {
+    // 整条阅读一次只有一本词典的一条，不分列。
+    if (__fushiArticleState()) return 1;
     // 报告 #1295：coarse 不再「一律单列」，改为提高单列门槛（见上方注释）。
     const colFloor = isCoarsePointerType() ? DICT_COLUMN_MIN_WIDTH * 1.5 : DICT_COLUMN_MIN_WIDTH;
     let configured = 1;
@@ -14969,6 +14989,21 @@ function __fushiArticleSyncPageZoom() {
     }
 }
 
+// 正文容器的宽度由宿主按视口钉死（__fushiApplyPopupViewport），换了字号倍数、进出整条阅读都要按新的
+// 倍数重算。拖字号滑块时一帧只算一次。
+let __fushiArticleWidthScale = 1;
+let __fushiArticleWidthFrame = 0;
+function __fushiArticleSyncWidth() {
+    const scale = window.__fushiArticle ? window.__fushiArticle.scale : 1;
+    if (scale === __fushiArticleWidthScale || typeof window.__fushiApplyPopupViewport !== 'function') return;
+    if (__fushiArticleWidthFrame) return;
+    __fushiArticleWidthFrame = requestAnimationFrame(() => {
+        __fushiArticleWidthFrame = 0;
+        __fushiArticleWidthScale = window.__fushiArticle ? window.__fushiArticle.scale : 1;
+        window.__fushiApplyPopupViewport();
+    });
+}
+
 window.__fushiSetArticle = function (options) {
     const opts = options && typeof options === 'object' ? options : null;
     const root = document.documentElement;
@@ -14984,6 +15019,7 @@ window.__fushiSetArticle = function (options) {
         __dictRestorePageBackground(__fushiArticleClearedBackgrounds);
         __fushiArticleBodies.clear();
         root.classList.remove('fushi-article', 'fushi-article-vertical');
+        __fushiArticleSyncWidth();
         __fushiArticleSyncListeners();
         __fushiArticleSyncEmpty();
         return;
@@ -15012,6 +15048,7 @@ window.__fushiSetArticle = function (options) {
     root.classList.toggle('fushi-article-vertical', window.__fushiArticle.vertical);
     root.style.setProperty('--fushi-article-scale', String(window.__fushiArticle.scale));
     __fushiArticleSyncPageZoom();
+    __fushiArticleSyncWidth();
     // 阅读区只有这一本：它的记录一律展开（压过「折叠词典」设置，静态段重发也随之再补）。
     const dict = window.__fushiArticle.dictionary;
     const expanded = Array.isArray(window.expandedDictionaryNames)

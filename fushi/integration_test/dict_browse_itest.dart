@@ -572,43 +572,37 @@ void main() {
           find.byKey(ValueKey<String>('dict_browse_row:$dict:$bodyKey')).first,
         );
         await settle(30);
-        // 词典声明竖排的（明鏡 / 大辞林）打开就是竖排，再点按钮反而切回横排。
+        // 排向只看词典自己声明的：声明竖排的（明鏡 / 漢辞海）打开就是竖排。
         final bool declaredVertical = (await FushiDicts.headwordTraits(<String>[
           dict,
         ]))[dict]!.vertical;
-        if (!declaredVertical) {
-          await activate(
-            find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
-          );
-        }
         await settle(40);
         final Map<String, Object?> vertical = await waitReadable();
         record('vertical', <String, Object?>{'key': currentKey(), ...vertical});
-        // 竖排正文真的画出来，且 frame 占满阅读区高度、不是一条矮带。
-        final List<Object?> vFrames =
-            (vertical['frameInfo'] as List<Object?>?) ?? const <Object?>[];
-        final int viewportH =
-            ((vertical['viewport'] as List<Object?>?)?[1] as int?) ?? 0;
-        expect(
-          vFrames.any((Object? f) {
-            final Map<String, Object?> m = f! as Map<String, Object?>;
-            return m['v'] == true && ((m['h'] as int?) ?? 0) * 2 >= viewportH;
-          }),
-          isTrue,
-          reason: 'vertical body must fill the reader height: $vertical',
-        );
-        await shot('b4-09-vertical');
-        {
-          final DictionaryPopupWebViewState s = tester.state(articleView.first);
-          s.articlePage(forward: true);
+        if (declaredVertical) {
+          // 竖排正文真的画出来，且 frame 占满阅读区高度、不是一条矮带。
+          final List<Object?> vFrames =
+              (vertical['frameInfo'] as List<Object?>?) ?? const <Object?>[];
+          final int viewportH =
+              ((vertical['viewport'] as List<Object?>?)?[1] as int?) ?? 0;
+          expect(
+            vFrames.any((Object? f) {
+              final Map<String, Object?> m = f! as Map<String, Object?>;
+              return m['v'] == true && ((m['h'] as int?) ?? 0) * 2 >= viewportH;
+            }),
+            isTrue,
+            reason: 'vertical body must fill the reader height: $vertical',
+          );
+          await shot('b4-09-vertical');
+          {
+            final DictionaryPopupWebViewState s = tester.state(
+              articleView.first,
+            );
+            s.articlePage(forward: true);
+          }
+          await settle(10);
+          await shot('b4-10-vertical-paged');
         }
-        await settle(10);
-        await shot('b4-10-vertical-paged');
-        await appModel.prefsRepo.setDictBrowseVertical(
-          dict,
-          declaredVertical,
-          declared: declaredVertical,
-        );
 
         record('flutter-errors', <String, Object?>{'errors': flutterErrors});
       } finally {

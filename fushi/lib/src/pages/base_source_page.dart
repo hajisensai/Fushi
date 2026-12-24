@@ -464,6 +464,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     bool deferDisplay = false,
     LookupOrigin origin = LookupOrigin.explicit,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
+    bool verticalWriting = false,
   }) async {
     overrideMaximumTerms ??= appModel.maximumTerms;
 
@@ -524,6 +525,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         replaceStack: false,
         visible: false,
         rubySpans: rubySpans,
+        verticalWriting: verticalWriting,
       );
       // TODO-962：阅读器/有声书弹窗此前硬编码 allLoaded:true，关掉了「加载更多」分页
       // （[_buildPopupLayer] 的 onScrolledToBottom 恒 null），使弹窗永远停在第一页。
@@ -1312,6 +1314,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             selectionRect: childRect,
             origin: LookupOrigin.nested,
             rubySpans: rubySpans,
+            verticalWriting:
+                item.webViewKey.webViewState?.takeSelectionVertical() ?? false,
           );
           if (count > 0) {
             final int generation = activeLookupGeneration;
@@ -1749,11 +1753,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     onDictionaryStackChanged();
   }
 
-  /// 竖排避让（放当前列左/右侧而非上/下）只对**顶层弹窗**成立：顶层选区来自
-  /// 书面文字，可能是竖排列。嵌套层（index>0）的选区来自上一层弹窗内部，而弹
-  /// 窗内容（assets/popup/*）恒为横排，必须按横排上下避让——不能继承外层书的
-  /// 竖排设定。
-  bool _layerVerticalWriting(int index) => index == 0 && popupVerticalWriting;
+  /// 竖排避让（放当前列左/右侧而非上/下）看被查的字自己：顶层选区来自书面文字，跟书的
+  /// 排向；嵌套层（index>0）的选区来自上一层弹窗的正文，跟那本词典的排向（多数横排，
+  /// 竖排词典才竖）——不继承外层书的竖排设定。
+  bool _layerVerticalWriting(int index) => index == 0
+      ? popupVerticalWriting
+      : index < _popup.entries.length && _popup.entries[index].verticalWriting;
 
   Rect _calculatePopupPosition(
     Rect sel,

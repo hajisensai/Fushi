@@ -217,14 +217,6 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
     expect(host.lookedUp, <String>['存在しない']);
-
-    // 竖排：词典设了竖排且总开关开着时阅读区按竖排呈现。
-    await tester.runAsync(() => prefs.setDictBrowseVertical('DAIJIRIN', true));
-    await tester.pump();
-    expect(host.lastArticle!.vertical, isTrue);
-    await tester.runAsync(() => prefs.setDictBrowseVerticalEnabled(false));
-    await tester.pump();
-    expect(host.lastArticle!.vertical, isFalse, reason: '总开关关掉一律横排');
   });
 
   testWidgets('窄屏：候选页 → 词条页推入，返回逐层退回', (WidgetTester tester) async {
@@ -557,9 +549,8 @@ void main() {
     final int before = sections();
     expect(before, greaterThan(0));
     await tester.runAsync(() => prefs.setDictBrowseFontScale(1.5));
-    await tester.runAsync(() => prefs.setDictBrowseVertical('DAIJIRIN', true));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    expect(sections(), before, reason: '字号 / 竖排不是隐藏前缀');
+    expect(sections(), before, reason: '字号不是隐藏前缀');
     await tester.runAsync(
       () => prefs.setDictBrowseHiddenKeyPrefixes('DAIJIRIN', <String>['x']),
     );
@@ -596,8 +587,10 @@ void main() {
 
   testWidgets('M3：横排词条页把左右滑交给页面里认，回调翻条；竖排不翻条', (WidgetTester tester) async {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..traitsBy['KOUJIEN'] = const HeadwordTraits(vertical: true);
     final DictBrowseController c = DictBrowseController(
-      engine: _engine(),
+      engine: engine,
       groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
@@ -626,7 +619,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.article!.location.key, 'きく');
 
-    await tester.runAsync(() => prefs.setDictBrowseVertical('DAIJIRIN', true));
+    await tester.runAsync(() => c.openHeadword('KOUJIEN', 'きく'));
     await tester.pumpAndSettle();
     expect(host.lastArticle!.vertical, isTrue);
     expect(host.lastOnSwipe, isNull, reason: '竖排时左右滑只滚动');
@@ -831,16 +824,12 @@ void main() {
     final PreferencesRepository prefs = await openMemoryPrefs();
     await prefs.setDictBrowseHiddenKeyPrefixes('A', <String>['x']);
     await prefs.setDictBrowseHiddenKeyPrefixes('B', <String>['y']);
-    await prefs.setDictBrowseVertical('A', true);
-    await prefs.setDictBrowseVertical('B', true);
     await prefs.setDictBrowseDefaultDictionary('A');
     await prefs.forgetDictBrowseDictionaries(<String>['A']);
     expect(prefs.dictBrowseHiddenKeyPrefixes.keys, <String>['B']);
-    expect(prefs.dictBrowseVerticalDictionaries, <String>{'B'});
     expect(prefs.dictBrowseDefaultDictionary, '');
     await prefs.forgetDictBrowseDictionaries(<String>['A', 'B']);
     expect(prefs.dictBrowseHiddenKeyPrefixesRaw, '');
-    expect(prefs.dictBrowseVerticalDictionaries, isEmpty);
   });
 
   testWidgets('默认词典优先于词典排列顺序，决定首次进入索引时选中的词典', (WidgetTester tester) async {
@@ -1496,23 +1485,64 @@ void main() {
     await tester.runAsync(() => s.controller.openHeadword('DAIJIRIN', 'きく'));
     await tester.pumpAndSettle();
     expect(host.lastArticle!.vertical, isTrue);
-    for (final bool want in <bool>[false, true]) {
-      await tester.tap(
-        find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
-      );
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pumpAndSettle();
-      expect(host.lastArticle!.vertical, want);
-      expect(
-        prefs.dictBrowseHorizontalDictionaries,
-        want ? isEmpty : <String>{'DAIJIRIN'},
-      );
-    }
-    expect(prefs.dictBrowseVerticalDictionaries, isEmpty);
-    await tester.runAsync(() async {
-      await prefs.setDictBrowseVertical('DAIJIRIN', false, declared: true);
-      await prefs.forgetDictBrowseDictionaries(<String>['DAIJIRIN']);
-    });
-    expect(prefs.dictBrowseHorizontalDictionaries, isEmpty);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
+      findsNothing,
+      reason: '按词典自带的排向，不给切换',
+    );
+  });
+
+  testWidgets('字号：宽屏工具栏里直接是滑块，拖动即时生效、松手落盘；窄屏点图标展开一行', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final DictBrowseController c = DictBrowseController(
+      engine: _engine(),
+      groupOf: (_) => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    final _FakeReaderHost host = _FakeReaderHost();
+    Widget reader(double width) => _app(
+      Center(
+        child: SizedBox(
+          width: width,
+          child: DictBrowseReader(controller: c, host: host, prefs: prefs),
+        ),
+      ),
+    );
+    final Finder slider = find.byKey(
+      const ValueKey<String>('dict_browse_reader_font_slider'),
+    );
+    await tester.pumpWidget(reader(760));
+    await tester.runAsync(() => c.openHeadword('DAIJIRIN', 'きく'));
+    await tester.pumpAndSettle();
+    expect(slider, findsOneWidget);
+    expect(host.lastArticle!.scale, 1.0);
+
+    final TestGesture drag = await tester.startGesture(
+      tester.getCenter(slider),
+    );
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final double live = host.lastArticle!.scale;
+    expect(live, greaterThan(1.3), reason: '拖着的时候正文就跟着变');
+    expect(prefs.dictBrowseFontScale, 1.0, reason: '没松手不落盘');
+    await drag.up();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(prefs.dictBrowseFontScale, closeTo(live, 0.001));
+    expect(host.lastArticle!.scale, closeTo(live, 0.001));
+
+    await tester.pumpWidget(reader(380));
+    await tester.pumpAndSettle();
+    expect(slider, findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_reader_font')),
+    );
+    await tester.pumpAndSettle();
+    expect(slider, findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

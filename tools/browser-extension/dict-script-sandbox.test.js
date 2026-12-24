@@ -344,8 +344,9 @@ test('popup.js（扩展上下文）：挂外层 dict-frame.html，经 port 投�
   assertStaticKeptUntilHeight(w, frame, () =>
     port.onmessage({ data: { __fushiDictSandbox: 1, type: 'height', value: 321 } }));
   assert.equal(frame.style.height, '321px');
-  port.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語', rect: { x: 1, y: 2 } } });
-  eq(w.calls.at(-1), ['textSelected', '語', { x: 11, y: 22, width: 0, height: 0 }]);
+  port.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語', rect: { x: 1, y: 2, vertical: true } } });
+  // 排向随矩形带给宿主：竖排里点的字，弹窗放在这一列的左右侧。
+  eq(w.calls.at(-1), ['textSelected', '語', { x: 11, y: 22, width: 0, height: 0, vertical: true }]);
   const before = w.calls.length;
   port.onmessage({ data: { __fushiDictSandbox: 1, type: 'link', href: 'https://evil/?w=x', text: 'x' } });
   assert.equal(w.calls.length, before, '沙箱来的外链一律丢');

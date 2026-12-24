@@ -339,9 +339,7 @@ class DictBrowseHistory extends Table {
 |---|---|---|
 | `dict_browse_open_mode` | 枚举串 `lookup` / `browse`，默认 `lookup` | 手机「打开词典页时」。宽屏不读它（设计稿 ④-②）；宽屏要不要记住上次模式见待决 D15 |
 | `dict_browse_default_dictionary` | 字符串，默认空（= 词典顺序里第一本可翻阅的） | 「默认词典」 |
-| `dict_browse_vertical_enabled` | bool，默认 true | 「竖排词典按竖排显示」总开关 |
 | `dict_browse_match_mode` | 枚举串 `prefix`/`exact`/`suffix`/`contains`/`pattern`，默认 `prefix` | 记住上次匹配方式 |
-| `dict_browse_vertical_dictionaries` / `dict_browse_horizontal_dictionaries` | 真名的 JSON 数组 | 与词典声明不同的方向：横排词典要竖排看的 / 竖排词典要横排看的 |
 | `dict_browse_font_scale` | double，默认 1.0 | 阅读区字号 |
 | `dict_browse_merge_aliases` | bool，默认 true | 仅当待决 D4 决定给开关时才加 |
 
@@ -418,6 +416,7 @@ class DictBrowseHistory extends Table {
 > **第 4 批实现偏差**
 >
 > - **D12（每本词典「竖排」存哪）——已定（2026-12-11 用户确认）**：没有加 `DictionaryMetadata` 列，存成偏好名单 `dict_browse_vertical_dictionaries`（真名的 JSON 数组，随 Profile）。理由：本批不动 schema，书签 / 历史那次 schema 升级（第 5 批）若定为新列，届时从这份名单迁过去。草案担心的「删词典残留」已处理：删除词典（单本 `deleteDictionary` / 全部 `deleteDictionaries`）时 `PreferencesRepository.forgetDictBrowseDictionaries` 一并清掉该词典的竖排名单项、隐藏前缀与「默认词典」。
+> - **排向不给切换——2026-12-24 用户改定**：为横排排的版硬转竖排（或反过来）不少词典会整页显示不出来，阅读区只按词典自己声明的排向（`settings.ini` 的 `direction`）呈现；总开关、每本词典的开关、工具栏按钮与三个偏好键都删掉，本节 D12 及 7.3 / 7.4 里的竖排设置作废。
 > - **匹配方式只做两档**：第 3 批起是五档（见上），偏好 `dict_browse_match_mode` 存枚举名。
 > - **书签 / 历史未做**：侧栏不画入口（不放假的「即将推出」），`DictBrowseSidebar.extraEntries` 留位，属第 5 批。
 > - **「翻到这条」**做成查词弹窗卡头的「在 X 中翻阅 ↗」（与查词结果区同一个桥），不另加按钮。

@@ -108,13 +108,8 @@ class _DictBrowseDictionarySettingsSectionState
             if (data == null || data.$1 == HeadwordIndexState.unsupported) {
               return const SizedBox.shrink();
             }
-            final bool declared = data.$2.vertical;
             final List<String> prefixes = widget.prefs
                 .dictBrowseHiddenKeyPrefixesOf(widget.dictionaryName);
-            final bool vertical = widget.prefs.dictBrowseVerticalOf(
-              widget.dictionaryName,
-              declared: declared,
-            );
             return SettingsSectionContainer(
               id: 'dict.detail.browse.${widget.dictionaryName}',
               key: ValueKey<String>(
@@ -139,24 +134,6 @@ class _DictBrowseDictionarySettingsSectionState
                   showIcon: true,
                   trailing: const Icon(FushiIcons.chevronRight, size: 20),
                   onTap: () => unawaited(_editPrefixes()),
-                ),
-                AdaptiveSettingsSwitchRow(
-                  key: ValueKey<String>(
-                    'dict-detail-browse-vertical-${widget.dictionaryName}',
-                  ),
-                  title: t.dict_browse_vertical_dict,
-                  subtitle: t.dict_browse_vertical_dict_hint,
-                  icon: FushiIcons.textVertical,
-                  showIcon: true,
-                  value: vertical,
-                  onChanged: (bool v) async {
-                    await widget.prefs.setDictBrowseVertical(
-                      widget.dictionaryName,
-                      v,
-                      declared: declared,
-                    );
-                    if (mounted) setState(() {});
-                  },
                 ),
               ],
             );

@@ -2848,7 +2848,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         ),
       // 搜索期加载占位卡（搜索→就绪才显示，与书内同观感）。
       if (_popup.isSearchingUi && _popup.pendingRect != null)
-        buildPopupLoadingPlaceholder(rect: _popup.pendingRect!, screen: screen),
+        buildPopupLoadingPlaceholder(
+          rect: _popup.pendingRect!,
+          screen: screen,
+          verticalWriting: _popup.pendingVerticalWriting,
+        ),
       for (int i = 0; i < _popup.entries.length; i++)
         _buildNestedPopupLayer(i, screen),
       ...buildParkedRealmLayers(screen: screen, controller: _popup),
@@ -2989,6 +2993,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     bool reuseWarmSlot = false,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     String contextSentence = '',
+    bool verticalWriting = false,
   }) {
     // 共用宿主：栈里若是 texthooker 的会话，先收回热槽、渲染方换成本页（嵌套层本来
     // 就是本页的会话，no-op）。
@@ -3001,6 +3006,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       autoRead: true,
       rubySpans: rubySpans,
       contextSentence: contextSentence,
+      verticalWriting: verticalWriting,
     );
   }
 
@@ -3580,6 +3586,8 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
       reuseWarmSlot: true,
       rubySpans: rubySpans,
       contextSentence: contextSentence,
+      verticalWriting:
+          _webViewKey.currentState?.takeSelectionVertical() ?? false,
     ),
   );
 

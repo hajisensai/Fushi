@@ -6132,7 +6132,7 @@ class PreferencesRepository extends ChangeNotifier
   String get dictBrowseHiddenKeyPrefixesRaw =>
       prefOf<String>(dictionaryHiddenPrefixesKey, '');
 
-  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、竖排名单、默认词典）。
+  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、默认词典）。
   Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
     final Set<String> gone = names.toSet();
     if (gone.isEmpty) return;
@@ -6145,17 +6145,6 @@ class PreferencesRepository extends ChangeNotifier
         dictionaryHiddenPrefixesKey,
         hidden.isEmpty ? '' : jsonEncode(hidden),
       );
-      changed = true;
-    }
-    for (final String key in <String>[
-      _dictBrowseVerticalKey,
-      _dictBrowseHorizontalKey,
-    ]) {
-      final Set<String> names = _dictionaryNameSet(key);
-      final int before = names.length;
-      names.removeAll(gone);
-      if (names.length == before) continue;
-      await _setDictionaryNameSet(key, names);
       changed = true;
     }
     if (gone.contains(dictBrowseDefaultDictionary)) {
@@ -6222,15 +6211,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 「竖排词典按竖排显示」总开关：关掉时阅读区一律横排（每本词典的「竖排」不生效）。
-  bool get dictBrowseVerticalEnabled =>
-      prefOf<bool>('dict_browse_vertical_enabled', true);
-
-  Future<void> setDictBrowseVerticalEnabled(bool value) async {
-    await setPref('dict_browse_vertical_enabled', value);
-    notifyListeners();
-  }
-
   /// 记住上次的匹配方式（默认前方一致）。按枚举名落盘，认不出的值按前方一致。
   HeadwordMatch get dictBrowseMatchMode {
     final String raw = prefOf<String>(
@@ -6245,77 +6225,20 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号），0.7–2.0。
-  double get dictBrowseFontScale =>
-      prefOf<double>('dict_browse_font_scale', 1.0).clamp(0.7, 2.0);
+  static const double dictBrowseFontScaleMin = 0.7;
+  static const double dictBrowseFontScaleMax = 2.0;
+
+  double get dictBrowseFontScale => prefOf<double>(
+    'dict_browse_font_scale',
+    1.0,
+  ).clamp(dictBrowseFontScaleMin, dictBrowseFontScaleMax);
 
   Future<void> setDictBrowseFontScale(double scale) async {
-    await setPref('dict_browse_font_scale', scale.clamp(0.7, 2.0));
+    await setPref(
+      'dict_browse_font_scale',
+      scale.clamp(dictBrowseFontScaleMin, dictBrowseFontScaleMax),
+    );
     notifyListeners();
-  }
-
-  /// 词典自己声明了是不是竖排（[HeadwordTraits.vertical]），用户在阅读区或词典设置里可以改；
-  /// 这里只记与声明不同的：横排词典要竖排看的、竖排词典要横排看的。真名集合。
-  static const String _dictBrowseVerticalKey =
-      'dict_browse_vertical_dictionaries';
-  static const String _dictBrowseHorizontalKey =
-      'dict_browse_horizontal_dictionaries';
-
-  Set<String> get dictBrowseVerticalDictionaries =>
-      _dictionaryNameSet(_dictBrowseVerticalKey);
-
-  Set<String> get dictBrowseHorizontalDictionaries =>
-      _dictionaryNameSet(_dictBrowseHorizontalKey);
-
-  Set<String> _dictionaryNameSet(String key) {
-    final String raw = prefOf<String>(key, '');
-    if (raw.isEmpty) return <String>{};
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is List) {
-        return <String>{
-          for (final Object? v in decoded)
-            if (v is String && v.isNotEmpty) v,
-        };
-      }
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'PreferencesRepository.$key.decode',
-        e,
-        stack,
-      );
-    }
-    return <String>{};
-  }
-
-  Future<void> _setDictionaryNameSet(String key, Set<String> names) =>
-      setPref(key, names.isEmpty ? '' : jsonEncode(names.toList()..sort()));
-
-  /// 这本词典按不按竖排显示。[declared]：词典自己声明的方向。
-  bool dictBrowseVerticalOf(String dictionaryName, {bool declared = false}) =>
-      declared
-      ? !dictBrowseHorizontalDictionaries.contains(dictionaryName)
-      : dictBrowseVerticalDictionaries.contains(dictionaryName);
-
-  Future<void> setDictBrowseVertical(
-    String dictionaryName,
-    bool value, {
-    bool declared = false,
-  }) async {
-    bool changed = false;
-    // 与声明相同就两边都不记，只有不同的那一边留名字。
-    for (final (String key, bool wanted) in <(String, bool)>[
-      (_dictBrowseVerticalKey, value && !declared),
-      (_dictBrowseHorizontalKey, !value && declared),
-    ]) {
-      final Set<String> names = _dictionaryNameSet(key);
-      final bool moved = wanted
-          ? names.add(dictionaryName)
-          : names.remove(dictionaryName);
-      if (!moved) continue;
-      await _setDictionaryNameSet(key, names);
-      changed = true;
-    }
-    if (changed) notifyListeners();
   }
 
   // ── audio sources ────────────────────────────────────────────────────

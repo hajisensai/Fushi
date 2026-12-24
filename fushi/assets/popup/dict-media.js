@@ -600,9 +600,12 @@ function __dictInlineStyleText(css) {
 // 物書堂的 MDX 把字体按字切片，声明动辄几百条、占样式表的一大半（漢辞海 892 条、1.3 MB），每个沙箱
 // frame 都整份解析、登记一遍，切一条词条就要多等小半秒。拆出来后每份 srcdoc 只带用得上的几条
 // （fushiDictSandboxFacesFor），同一本词典只拆一次。
+const __dictSlicedFamilyMinFaces = 24;
+
 function __dictSplitFontFaces(css, dictName) {
     const text = `${css}`;
     const faces = [];
+    const sizes = new Map(); // 字族 + 字重 + 字形 -> 声明条数
     let rest = '';
     let from = 0;
     let depth = 0;
@@ -618,7 +621,11 @@ function __dictSplitFontFaces(css, dictName) {
             continue;
         }
         const range = /unicode-range\s*:\s*([^;}]+)/i.exec(match[0]);
+        const group = ['font-family', 'font-weight', 'font-style', 'font-stretch'].map((name) =>
+            (new RegExp(`[{;\\s]${name}\\s*:\\s*([^;}]+)`, 'i').exec(match[0]) || [])[1] || '').join('|');
+        sizes.set(group, (sizes.get(group) || 0) + 1);
         faces.push({
+            group,
             css: match[0].replace(__dictCssUrlRe, (whole, quote, ref) => {
                 const url = __dictCssRefUrl(ref, '', dictName);
                 return url ? `url("${url}")` : whole;
@@ -626,6 +633,9 @@ function __dictSplitFontFaces(css, dictName) {
             ranges: range ? __dictUnicodeRanges(range[1]) : null,
         });
     }
+    // 只筛按字切片的大族。几条的小族（多半是后备字体）整组留着：WebKit 给「谁都没有的字」挑系统
+    // 后备字体时，看的是字体栈里各族声明了哪些，缺了一条，漢辞海的正文就从宋体变成黑体。
+    for (const face of faces) if (sizes.get(face.group) < __dictSlicedFamilyMinFaces) face.ranges = null;
     return { rest: rest + text.slice(from), faces };
 }
 

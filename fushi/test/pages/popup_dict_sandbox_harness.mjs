@@ -1489,6 +1489,8 @@ try {
   {
     const slice = (name, range) => `@font-face{font-family:F;src:url("css/fonts/${name}.woff")${range ? ';unicode-range:' + range : ''}}`;
     const css = slice('any') + slice('a', 'U+4E00-4E0F') + slice('b', 'U+5F??') + slice('c', 'U+3042, U+6C34') +
+      Array.from({ length: 24 }, (_, n) => slice('fill', `U+E${100 + n}`)).join('') +
+      '@font-face{font-family:G;src:url("css/fonts/g.woff");unicode-range:U+E200}' +
       `@media print{${slice('print', 'U+4E00')}}` + '.s{font-family:F}/* 弓 */ .水{color:red}';
     const r = await driver.evalOnPage(page(LOCKED, { D: css }), `(async () => {
       const real = window.fetchDictMediaInline;
@@ -1515,11 +1517,12 @@ try {
       window.fetchDictMediaInline = real;
       return out;
     })()`);
-    // 序号：0 = 没有范围的，1 = 一，2 = 弓，3 = あ / 水。选择器与注释里的字不算正文。
-    assert.equal(r[0].given[0], '0,1', JSON.stringify(r));
+    // 序号：0 = 没有范围的，1 = 一，2 = 弓，3 = あ / 水，4～27 是凑成大族的切片，28 =
+    // 只有一条的小族（整组留着：WebKit 挑后备字体要看它）。选择器与注释里的字不算正文。
+    assert.equal(r[0].given[0], '0,1,28', JSON.stringify(r));
     assert.equal(r[0].given[1], '', JSON.stringify(r));
     assert.ok(r[0].asked.includes('a') && !r[0].asked.includes('b') && !r[0].asked.includes('c'), JSON.stringify(r));
-    assert.equal(r[1].given[0], '0,1', JSON.stringify(r));
+    assert.equal(r[1].given[0], '0,1,28', JSON.stringify(r));
     assert.ok(r[1].given[1].split(',').includes('1'), JSON.stringify(r));
     assert.ok(r[1].asked.includes('b') && !r[1].asked.includes('c'), JSON.stringify(r));
     passed++;

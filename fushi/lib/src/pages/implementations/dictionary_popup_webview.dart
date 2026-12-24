@@ -1223,6 +1223,16 @@ class DictionaryPopupWebViewState
       'cw=document.documentElement.clientWidth||0;'
       'return (iw>0&&cw>0)?Math.max(0,iw-cw):0;})()';
 
+  bool _selectionVertical = false;
+
+  /// 取走最近一次点词（`textSelected`）的排向：被点的字是竖排时，从它弹出的查词窗放在那一
+  /// 列的左右侧。取一次就清掉——不经点词弹出的查词（右键「查词」等）不沿用上一次的。
+  bool takeSelectionVertical() {
+    final bool vertical = _selectionVertical;
+    _selectionVertical = false;
+    return vertical;
+  }
+
   /// BUG-1812：iOS WKWebView 的 popup 文档可出现 `window.innerWidth == 0`，
   /// 即使 Flutter platform view 已有真实非零布局。把 Flutter 约束发布给弹窗 JS，
   /// 并按当前 document zoom 折回 layout px 后约束 `#entries-container`；不能直接写
@@ -1280,7 +1290,11 @@ class DictionaryPopupWebViewState
       var bodyStyle = getComputedStyle(document.body);
       var leftInset = parseFloat(bodyStyle.paddingLeft) || 0;
       var rightInset = parseFloat(bodyStyle.paddingRight) || 0;
-      var layoutWidth = Math.max(0, (width - gutter) / z - leftInset - rightInset);
+      // 整条阅读把字号倍数写在容器自己的 zoom 上：容器宽度按放大后的 px 算，要再除一次，
+      // 不然 175% 时正文被撑到 1.75 倍宽、右边切掉。
+      var article = window.__fushiArticle;
+      var scale = article && article.scale > 0 ? article.scale : 1;
+      var layoutWidth = Math.max(0, ((width - gutter) / z - leftInset - rightInset) / scale);
       container.style.width = layoutWidth + 'px';
       container.style.maxWidth = layoutWidth + 'px';
     }
@@ -4691,6 +4705,7 @@ JSON.stringify((function(){
             final text = args[0] as String;
             if (text.isNotEmpty) {
               Rect localRect = Rect.zero;
+              _selectionVertical = false;
               if (args.length > 1 && args[1] is Map) {
                 final r = args[1] as Map;
                 localRect = Rect.fromLTWH(
@@ -4699,6 +4714,7 @@ JSON.stringify((function(){
                   (r['width'] as num?)?.toDouble() ?? 1,
                   (r['height'] as num?)?.toDouble() ?? 1,
                 );
+                _selectionVertical = r['vertical'] == true;
               }
               widget.host.selection?.onTextSelected?.call(
                 text,
