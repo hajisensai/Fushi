@@ -1,12 +1,43 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T23:15:14Z",
+ "generatedAt": "2026-12-24T23:49:47Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "b2a2fd524e3e060d367ed9417287b6672f053789",
   "seq": 39842
  },
  "builds": [
+  {
+   "seq": 39842,
+   "version": "3.4.2",
+   "sha": "b2a2fd524e3e060d367ed9417287b6672f053789",
+   "unknown": false,
+   "publishedAt": "2026-12-24T23:49:33Z",
+   "testflight": false,
+   "baseSeq": 39774,
+   "prs": [
+    5808
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
+    },
+    "ios": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
+    }
+   }
+  },
   {
    "seq": 39774,
    "version": "3.4.2",
@@ -177,81 +208,10 @@
      "state": "none"
     }
    }
-  },
-  {
-   "seq": 39544,
-   "version": "3.4.2",
-   "sha": "636907b690b49b939a82811155b6dc3de9d4e3eb",
-   "unknown": false,
-   "publishedAt": "2026-12-24T04:23:18Z",
-   "testflight": false,
-   "baseSeq": 39239,
-   "prs": [
-    5622
-   ],
-   "direct": [
-    {
-     "sha": "16661edbdb49e0cac688139f991a2edef713422f",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
-    }
-   }
   }
  ],
- "pending": {
-  "headSha": "b2a2fd524e3e060d367ed9417287b6672f053789",
-  "headSeq": 39842,
-  "prs": [
-   5808
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384133"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
-   }
-  }
- },
+ "pending": null,
  "prs": {
-  "5622": {
-   "number": 5622,
-   "title": "集成：性能批次、Apple 外观改版与漫画有声换页",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T03:33:34Z",
-   "additions": 142127,
-   "deletions": 37870,
-   "labels": []
-  },
   "5626": {
    "number": 5626,
    "title": "第三批集成：重开查词目录与词典翻阅、移除更新日志页、文案统一用词",
