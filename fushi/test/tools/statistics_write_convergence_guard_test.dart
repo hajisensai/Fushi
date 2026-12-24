@@ -367,12 +367,12 @@ void main() {
         read(path),
         'void didChangeAppLifecycleState(',
       );
-      final int inactive = body.indexOf('AppLifecycleState.inactive');
-      final int resumed = body.indexOf('AppLifecycleState.resumed');
-      expect(inactive, greaterThanOrEqualTo(0), reason: path);
-      expect(resumed, greaterThan(inactive), reason: path);
-      final String bg = body.substring(inactive, resumed);
-      final String fg = body.substring(resumed);
+      final String bg = switchCaseBody(
+        body,
+        'AppLifecycleState.inactive',
+        nextLabels: const <String>['AppLifecycleState.resumed'],
+      );
+      final String fg = switchCaseBody(body, 'AppLifecycleState.resumed');
       // 三个阅读面的 start / stop 决策都收敛到统一判据：EPUB 是 BUG-2209 的
       // studyClockMayRun（生命周期分支只经 ReaderStudyClockController 置旗再按判据对齐）；漫画 / PDF
       // 自 BUG-3994 起共用 StudyClockRunGate（「生命周期 + 被路由盖住」，回前台时仍被
@@ -399,13 +399,11 @@ void main() {
       read('lib/src/pages/implementations/video_fushi_page.dart'),
       'void didChangeAppLifecycleState(',
     );
-    final int inactive = video.indexOf('case AppLifecycleState.inactive:');
-    final int paused = video.indexOf('case AppLifecycleState.paused:');
-    final int resumed = video.indexOf('case AppLifecycleState.resumed:');
-    expect(inactive, greaterThanOrEqualTo(0));
-    expect(paused, greaterThan(inactive));
-    expect(resumed, greaterThan(paused));
-    final String videoInactive = video.substring(inactive, paused);
+    final String videoInactive = switchCaseBody(
+      video,
+      'case AppLifecycleState.inactive:',
+      nextLabels: const <String>['case AppLifecycleState.paused:'],
+    );
     expect(
       videoInactive.contains('_watchTracker?.stop()'),
       isFalse,
@@ -418,14 +416,21 @@ void main() {
       isTrue,
       reason: '视频失焦必须喂计时门（停着就停表、在播照计）',
     );
-    final String videoBg = video.substring(paused, resumed);
+    final String videoBg = switchCaseBody(
+      video,
+      'case AppLifecycleState.paused:',
+      nextLabels: const <String>['case AppLifecycleState.resumed:'],
+    );
     expect(
       videoBg.contains('_watchTracker?.stop()') &&
           videoBg.contains('_studyClockGate.setLifecycleStopped(true);'),
       isTrue,
       reason: '真后台 / 熄屏才停',
     );
-    final String videoFg = video.substring(resumed);
+    final String videoFg = switchCaseBody(
+      video,
+      'case AppLifecycleState.resumed:',
+    );
     expect(
       videoFg.contains('_studyClockGate.setUnfocused(false);') &&
           videoFg.contains('_studyClockGate.setLifecycleStopped(false);'),

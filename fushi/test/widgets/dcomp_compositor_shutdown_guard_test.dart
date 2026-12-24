@@ -137,17 +137,10 @@ void main() {
 
     // ② 释放顺序：compositor_ 必须先于 dispatcher_queue_controller_ 置空，
     //    使 dcomp Compositor::CleanupSession 在 CoreMessaging 仍完整时运行。
-    final int relStart = src.indexOf(
+    final String relBody = methodBody(
+      src,
       'void InAppWebViewManager::releaseSharedCompositionResources',
     );
-    expect(relStart, greaterThanOrEqualTo(0));
-    final int relEnd = src.indexOf('\n  }', relStart);
-    expect(
-      relEnd,
-      greaterThan(relStart),
-      reason: 'releaseSharedCompositionResources 必须有完整函数体',
-    );
-    final String relBody = src.substring(relStart, relEnd);
     final int compositorNull = relBody.indexOf('compositor_ = nullptr');
     final int dqcNull = relBody.indexOf(
       'dispatcher_queue_controller_ = nullptr',
@@ -263,12 +256,10 @@ void main() {
       isTrue,
       reason: '必须有 composition_released_ 幂等 flag（WM_DESTROY 与析构两路径只释放一次）',
     );
-    final int relStart = s.indexOf(
+    final String relBody = methodBody(
+      s,
       'void InAppWebViewManager::releaseSharedCompositionResources',
     );
-    expect(relStart, greaterThanOrEqualTo(0));
-    final int relEnd = s.indexOf('\n  }', relStart);
-    final String relBody = s.substring(relStart, relEnd);
     expect(
       relBody.contains('composition_released_'),
       isTrue,
@@ -423,21 +414,9 @@ void main() {
       isTrue,
       reason: 'The native method channel must accept prepareForProcessExit.',
     );
-    final int nativeMethod = managerSrc.indexOf(
+    final String nativeBody = methodBody(
+      managerSrc,
       'void InAppWebViewManager::prepareForProcessExit()',
-    );
-    expect(
-      nativeMethod,
-      greaterThanOrEqualTo(0),
-      reason: 'Native pre-exit teardown must be auditable.',
-    );
-    final int nativeMethodEnd = managerSrc.indexOf(
-      'void InAppWebViewManager::',
-      nativeMethod + 1,
-    );
-    final String nativeBody = managerSrc.substring(
-      nativeMethod,
-      nativeMethodEnd > nativeMethod ? nativeMethodEnd : managerSrc.length,
     );
     expect(
       nativeBody.contains('webViews.clear()'),

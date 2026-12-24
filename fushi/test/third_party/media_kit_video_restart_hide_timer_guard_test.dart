@@ -5,6 +5,8 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-1059 zi wenti 2: kan shipin dianchu caidan, chixu dian dibu anniu
 /// (kuaijin/tui/bofang) reng zai controlsHoverDuration (2s) hou zidong yincang,
 /// shouzhi hai zai anniu shang -> luodao huamian wuchu. Genyin: fork yidong
@@ -131,9 +133,7 @@ void main() {
         isTrue,
         reason: 'must remove listener (no leak)',
       );
-      final int fn = forkSrc.indexOf('void _restartHideTimer()');
-      final int end = forkSrc.indexOf('\n  }', fn);
-      final String body = forkSrc.substring(fn, end);
+      final String body = methodBody(forkSrc, 'void _restartHideTimer()');
       expect(
         body.contains('!visible'),
         isTrue,
@@ -186,14 +186,10 @@ void main() {
       });
 
       test('_pokeControlsVisible mobile branch pokes signal', () {
-        final int fn = visibilitySrc.indexOf('void _pokeControlsVisible()');
-        expect(
-          fn,
-          greaterThanOrEqualTo(0),
-          reason: 'cannot find _pokeControlsVisible',
+        final String body = methodBody(
+          visibilitySrc,
+          'void _pokeControlsVisible()',
         );
-        final int end = visibilitySrc.indexOf('\n  }', fn);
-        final String body = visibilitySrc.substring(fn, end);
         expect(
           body.contains('_restartHideTimerSignal.poke()'),
           isTrue,
@@ -211,16 +207,10 @@ void main() {
       test(
         '_mobileControlsTheme passes restartHideTimerSignal into fork theme',
         () {
-          final int fn = themeSrc.indexOf(
+          final String body = methodBody(
+            themeSrc,
             'MaterialVideoControlsThemeData _mobileControlsTheme(',
           );
-          expect(
-            fn,
-            greaterThanOrEqualTo(0),
-            reason: 'cannot find _mobileControlsTheme',
-          );
-          final int end = themeSrc.indexOf('\n  }', fn);
-          final String body = themeSrc.substring(fn, end);
           expect(
             body.contains('restartHideTimerSignal: _restartHideTimerSignal'),
             isTrue,

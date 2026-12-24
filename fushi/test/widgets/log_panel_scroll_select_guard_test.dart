@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../helpers/source_guard.dart';
+
 // BUG-119 守卫（TODO-762 起从 TextField 迁到 ListView.builder 后更新）：
 // 日志页（错误日志 / 调试日志）按住鼠标拖拽选区想往上滑复制时，视口曾被「拽回」。
 // 旧的最早实现是「整段 SelectableText + 外层 SingleChildScrollView」，拖拽选区时内层
@@ -124,9 +126,9 @@ void main() {
     final String source = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
-    final String panel = source.substring(
-      source.indexOf('class _FushiLogPanelState'),
-      source.indexOf('class _LogSelectionScrollController'),
+    final String panel = balancedBlockFrom(
+      source,
+      anchorIndex(source, 'class _FushiLogPanelState'),
     );
 
     // 懒加载 + 选区结构。
@@ -227,9 +229,9 @@ void main() {
     final String source = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
-    final String panel = source.substring(
-      source.indexOf('class _FushiLogPanelState'),
-      source.indexOf('class _LogSelectionScrollController'),
+    final String panel = balancedBlockFrom(
+      source,
+      anchorIndex(source, 'class _FushiLogPanelState'),
     );
 
     // 复制全部走全量。
@@ -466,9 +468,9 @@ void main() {
       final String source = File(
         'lib/src/utils/components/fushi_material_components.dart',
       ).readAsStringSync();
-      final String panel = source.substring(
-        source.indexOf('class _FushiLogPanelState'),
-        source.indexOf('class _LogSelectionScrollController'),
+      final String panel = balancedBlockFrom(
+        source,
+        anchorIndex(source, 'class _FushiLogPanelState'),
       );
       // 行 Text 必须被宽度约束 + 裁切包裹（消除无界单行宽度）。
       expect(
