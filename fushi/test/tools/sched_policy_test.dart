@@ -57,6 +57,7 @@ SchedNode _remote(
   Set<String> capabilities = const <String>{},
   Set<String> cannotPrepare = const <String>{},
   Map<int, String> warm = const <int, String>{},
+  int? overheadMs,
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
   int? memRoomMb,
@@ -76,6 +77,7 @@ SchedNode _remote(
   flutterVersion: flutterVersion,
   cannotPrepare: cannotPrepare,
   warm: warm,
+  overheadMs: overheadMs,
   busySlots: busySlots,
 );
 
@@ -1549,6 +1551,147 @@ void main() {
       expect(schedEta(world, 'G'), isNull, reason: 'starts now');
       expect(schedEta(world, 'N'), const Duration(seconds: 60));
     });
+  });
+
+  group('batches of a node with an overhead (BUG-6447)', () {
+    const SchedWorldExtras warm = SchedWorldExtras(
+      jobCommit: <String, String>{'J': 'c'},
+    );
+    const Map<int, String> ready = <int, String>{0: 'c'};
+    SchedNode node(int i, {int? overheadMs, double speed = 1}) => _remote(
+      'cloud-$i',
+      slots: 1,
+      warm: ready,
+      speed: speed,
+      overheadMs: overheadMs,
+    );
+
+    int weight(SchedWorld w) => schedPlace(w, extras: warm).first.units.fold(
+      0,
+      (int s, int id) => s + w.jobs.first.pending[id].weightMs,
+    );
+
+    test('a batch is long enough to be worth its overhead', () {
+      SchedWorld world(int? overheadMs) => _world(
+        <SchedNode>[
+          for (int i = 0; i < 8; i++) node(i, overheadMs: overheadMs),
+        ],
+        <SchedJob>[
+          _job(
+            'J',
+            remoteAllowed: true,
+            localAllowed: false,
+            pending: _units(400, 1000, from: 0),
+            running: 7,
+          ),
+        ],
+        running: <SchedRunning>[
+          for (int i = 1; i < 8; i++)
+            _run('t$i', 'J', 'cloud-$i', 0, estMs: 200000),
+        ],
+      );
+      expect(weight(world(null)), 25000);
+      expect(weight(world(3000)), 25000, reason: 'an ssh node: as before');
+      expect(weight(world(27000)), 108000);
+      expect(weight(world(600000)), 120000, reason: 'bounded');
+    });
+
+    test('memory still says how many: the floor goes under it', () {
+      final SchedWorld w = _world(
+        <SchedNode>[node(0, overheadMs: 27000)],
+        <SchedJob>[
+          _job(
+            'J',
+            remoteAllowed: true,
+            localAllowed: false,
+            pending: _units(400, 1000, from: 0),
+            memShortUnits: const <String, int>{'cloud-0': 3},
+          ),
+        ],
+      );
+      expect(schedPlace(w, extras: warm).single.units, hasLength(3));
+    });
+
+    /// Runs [weights] on eight nodes, one of them [slow] times slower, each
+    /// batch taking 27 s besides its tests.
+    ({int batches, double doneS}) simulate(int? overheadMs, {double slow = 1}) {
+      final List<SchedNode> nodes = <SchedNode>[
+        for (int i = 0; i < 8; i++)
+          node(i, overheadMs: overheadMs, speed: i == 0 ? slow : 1),
+      ];
+      List<SchedUnit> pending = <SchedUnit>[
+        for (int i = 0; i < 600; i++) _u(i, 1000 + (i * 7919) % 5000),
+      ];
+      List<SchedRunning> running = <SchedRunning>[];
+      int now = _now;
+      int batches = 0;
+      while (true) {
+        final Map<int, SchedUnit> byId = <int, SchedUnit>{
+          for (final SchedUnit u in pending) u.id: u,
+        };
+        for (final SchedPlacement p in schedPlace(
+          SchedWorld(
+            nowUs: now,
+            nodes: nodes,
+            jobs: <SchedJob>[
+              _job(
+                'J',
+                remoteAllowed: true,
+                localAllowed: false,
+                pending: pending,
+                running: running.length,
+              ),
+            ],
+            running: running,
+          ),
+          extras: warm,
+        )) {
+          batches++;
+          final int ms = p.units.fold(
+            0,
+            (int s, int u) => s + byId[u]!.weightMs,
+          );
+          running.add(
+            _run(
+              't$batches',
+              'J',
+              p.node,
+              0,
+              startedUs: now,
+              estMs:
+                  27000 +
+                  (ms *
+                          nodes
+                              .firstWhere((SchedNode n) => n.name == p.node)
+                              .speed)
+                      .round(),
+            ),
+          );
+          pending = <SchedUnit>[
+            for (final SchedUnit u in pending)
+              if (!p.units.contains(u.id)) u,
+          ];
+        }
+        if (running.isEmpty) break;
+        int end(SchedRunning r) => r.startedUs + r.estMs * 1000;
+        now = running.map(end).reduce((int a, int b) => a < b ? a : b);
+        running = <SchedRunning>[
+          for (final SchedRunning r in running)
+            if (end(r) > now) r,
+        ];
+      }
+      return (batches: batches, doneS: (now - _now) / _sec);
+    }
+
+    for (final double slow in <double>[1, 3]) {
+      test('fewer batches and an earlier end, one node $slow x slower', () {
+        final before = simulate(null, slow: slow);
+        final after = simulate(27000, slow: slow);
+        printOnFailure('before $before, after $after');
+        expect(after.batches, lessThan(before.batches * 0.75));
+        expect(after.doneS, lessThan(before.doneS));
+      });
+    }
   });
 
   group('best slot', () {

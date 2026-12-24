@@ -238,6 +238,7 @@ class SchedNode {
     this.memBudgetMb,
     this.memRoomMb,
     this.speed = 1.0,
+    this.overheadMs,
     this.healthy = true,
     this.unhealthyWhy,
     this.flutterVersion,
@@ -329,6 +330,11 @@ class SchedNode {
 
   /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
   final double speed;
+
+  /// What every test batch here takes besides its tests, measured
+  /// (sched_stats.dart schedOverheadMs): the way there and back, starting and
+  /// ending the process. Null: not measured yet.
+  final int? overheadMs;
 
   /// False: no new task goes here ([unhealthyWhy] says why: unreachable,
   /// paused, low disk, wrong Flutter, worker setup too old).

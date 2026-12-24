@@ -188,6 +188,13 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
           in (decoded['paths'] as List<Object?>? ?? <Object?>[]))
         '$p',
     ];
+    if (outcome == kDistSettled) {
+      // Never for a suite without a fair run in this journal.
+      for (final String p in paths) {
+        if (suites.containsKey(p)) owed[p] = (owed[p] ?? 0) - 1;
+      }
+      continue;
+    }
     final bool rerun = purpose == 'rerun';
     if (outcome != 'ok' && outcome != 'failed') {
       if (!rerun) {

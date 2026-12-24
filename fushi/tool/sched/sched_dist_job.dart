@@ -29,7 +29,7 @@ import '../test_flow/heavy_exit_codes.dart';
 import '../test_flow/heavy_job.dart'
     show heavyLocalJobCapMb, withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
-    show renderFlutterTestFailureSummary;
+    show FlutterTestErrorEvent, renderFlutterTestFailureSummary;
 import '../test_flow/hosted_queue.dart'
     show
         kHostedStartedFile,
@@ -826,9 +826,13 @@ void _printPlan(_RunLog log, List<DistUnit> units) {
 enum _Purpose { first, retry, rerun }
 
 class _Unit {
-  _Unit(this.id, this.unit, this.purpose, {this.redOn});
+  _Unit(this.id, this.unit, this.purpose, {this.redOn, int? origin})
+    : origin = origin ?? id;
 
   final int id;
+
+  /// The placement it stands for: its own, or the first run's a retry is of.
+  final int origin;
   final DistUnit unit;
   final _Purpose purpose;
 
@@ -858,7 +862,10 @@ class _RemoteTask {
 /// on another node: dropped when they all come back, recorded red when any
 /// of them cannot be placed.
 class _Held {
-  _Held(this.result, this.retries, this.recovery);
+  _Held(this.result, this.ids, this.retries, this.recovery);
+
+  /// The batch's own units.
+  final List<int> ids;
   final StallRecovery? recovery;
   final DistBatchResult result;
   final Set<int> retries;
@@ -912,6 +919,11 @@ class _TestJob {
   final Map<String, SchedLocalTask> _localTasks = <String, SchedLocalTask>{};
   final List<RecoveredSuites> _recovered = <RecoveredSuites>[];
   final Map<int, _Held> _heldByRetry = <int, _Held>{};
+
+  /// [_Unit.origin] -> how many of its journaled first runs came to nothing
+  /// and no journaled retry answers for: what readGateDistRun would count as
+  /// owed ([_settle]).
+  final Map<int, int> _owed = <int, int>{};
 
   /// Every local task's whole handling (run, localDone, journal, result).
   final Set<Future<void>> _localFlows = <Future<void>>{};
@@ -996,8 +1008,14 @@ class _TestJob {
     return code;
   }
 
-  _Unit _add(DistUnit u, _Purpose purpose, {String? redOn}) {
-    final _Unit unit = _Unit(_nextUnit++, u, purpose, redOn: redOn);
+  _Unit _add(DistUnit u, _Purpose purpose, {String? redOn, int? origin}) {
+    final _Unit unit = _Unit(
+      _nextUnit++,
+      u,
+      purpose,
+      redOn: redOn,
+      origin: origin,
+    );
     _units[unit.id] = unit;
     _pending.add(unit.id);
     return unit;
@@ -1079,6 +1097,7 @@ class _TestJob {
       exitCode: null,
       outcome: 'infra',
     );
+    _owe(t.units);
   }
 
   void _remoteDone(SchedRemoteDone e) {
@@ -1270,6 +1289,7 @@ class _TestJob {
       outcome: 'cancelled',
       peakMb: peakMb,
     );
+    _owe(ids);
     if (_over) return;
     log.say('[local] batch $batch cancelled');
     _advance();
@@ -1278,8 +1298,59 @@ class _TestJob {
   String _path(int id) => _units[id]!.unit.path;
   bool _isRerun(List<int> ids) =>
       ids.isNotEmpty && _units[ids.first]!.purpose == _Purpose.rerun;
-  String _purposeOf(List<int> ids) =>
-      ids.isEmpty ? 'first' : _units[ids.first]!.purpose.name;
+
+  /// A batch of first runs and retries together is one of first runs: called
+  /// a retry, it would answer for a run its first ones do not have.
+  String _purposeOf(List<int> ids) => ids.isEmpty || ids.any(_isFirst)
+      ? _Purpose.first.name
+      : _units[ids.first]!.purpose.name;
+  bool _isFirst(int id) => _units[id]!.purpose == _Purpose.first;
+
+  /// The batch of [ids] was journaled as come to nothing.
+  void _owe(List<int> ids) {
+    if (!ids.any(_isFirst)) return;
+    for (final int id in ids) {
+      _owed.update(_units[id]!.origin, (int n) => n + 1, ifAbsent: () => 1);
+    }
+  }
+
+  /// A journaled row answers for one lost run of each of [ids].
+  void _credit(Iterable<int> ids) {
+    for (final int id in ids) {
+      final int origin = _units[id]!.origin;
+      final int left = (_owed[origin] ?? 0) - 1;
+      left > 0 ? _owed[origin] = left : _owed.remove(origin);
+    }
+  }
+
+  /// Says in the journal that the lost runs of [ids] are made up for: they
+  /// passed in [batch], just journaled. A batch the scheduler took back (its
+  /// node was busy, out of memory, gone) goes out again as the first run it
+  /// still is, so its own row cannot say so, and the merge gate ran every such
+  /// suite once more (BUG-6446). By placement, not by path: a suite that runs
+  /// on two platforms has one of each, and one never answers for the other.
+  void _settle(int batch, String task, String node, Iterable<int> ids) {
+    while (true) {
+      final List<int> owed = <int>[
+        for (final int id in ids)
+          if ((_owed[_units[id]!.origin] ?? 0) > 0) id,
+      ];
+      if (owed.isEmpty) return;
+      final DateTime now = DateTime.now();
+      log.batch(
+        batch: batch,
+        task: task,
+        node: node,
+        purpose: kDistSettled,
+        paths: <String>[for (final int id in owed) _path(id)],
+        start: now,
+        end: now,
+        exitCode: null,
+        outcome: kDistSettled,
+      );
+      _credit(owed);
+    }
+  }
 
   /// One batch came back (local or remote).
   void _accept({
@@ -1338,6 +1409,29 @@ class _TestJob {
       log.say('[$node] batch $batch: a second copy, ignored');
       return;
     }
+    if (!rerun) {
+      if (r.infraError != null) {
+        _owe(ids);
+      } else {
+        if (!ids.any(_isFirst)) _credit(ids);
+        // Only what this batch shows to have passed; a red whose suite is not
+        // known is everyone's.
+        final Set<String> red = failedSuitesOf(r).toSet();
+        if (failure == null ||
+            (red.isNotEmpty &&
+                r.summary.errors.every(
+                  (FlutterTestErrorEvent e) =>
+                      matchKnownSuite(e.suitePath, files.toSet()) != null,
+                ))) {
+          _settle(batch, task, node, <int>[
+            for (final int id in ids)
+              if (!red.contains(_path(id)) &&
+                  !r.missingSuites.contains(_path(id)))
+                id,
+          ]);
+        }
+      }
+    }
     if (rerun) {
       for (final int id in ids) {
         if (!_pending.remove(id)) continue;
@@ -1384,9 +1478,11 @@ class _TestJob {
       for (final int id in ids) {
         if (!_pending.remove(id)) continue;
         if (recovery != null && !recovery.needsRetry(_path(id))) continue;
-        retries.add(_add(_units[id]!.unit, _Purpose.retry));
+        retries.add(
+          _add(_units[id]!.unit, _Purpose.retry, origin: _units[id]!.origin),
+        );
       }
-      final _Held held = _Held(r, <int>{
+      final _Held held = _Held(r, ids, <int>{
         for (final _Unit u in retries) u.id,
       }, recovery);
       if (recovery != null) {
@@ -1426,6 +1522,12 @@ class _TestJob {
           exitCode: null,
           outcome: 'ok',
         );
+        final List<int> made = <int>[
+          for (final int id in held.ids)
+            if (confirmed.files.contains(_path(id))) id,
+        ];
+        _credit(made);
+        _settle(held.result.batchId, task, confirmed.worker, made);
         log.say(
           '[${confirmed.worker}] batch ${held.result.batchId}: '
           'confirmed ${confirmed.files.length} completed suites after retry',

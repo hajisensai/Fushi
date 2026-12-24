@@ -102,14 +102,27 @@ class CloudWorker {
   String get _peer => '$home/fushi-native';
   Set<String> _nativeKept = <String>{};
 
-  /// The tip of [kCloudNativeBranch] that [_peer] holds.
+  /// Where this machine's kind of libraries is ([cloudNativeBranch]).
+  late final String nativeBranch;
+
+  /// The tip of [nativeBranch] that [_peer] holds.
   String? _nativeTip;
+
+  /// [_shareNative] at work, and how long it rests after a failure.
+  Future<void>? _sharing;
+  Duration _shareWait = Duration.zero;
+  final Stopwatch _shareRest = Stopwatch()..start();
 
   Future<bool> serve() async {
     boot = _bootId();
     if (!await _claim()) return false;
     log('cloud machine $machine, disk $boot');
-    await _fetchNative((await box.tips())[kCloudNativeBranch]);
+    nativeBranch = cloudNativeBranch(await _toolchain());
+    try {
+      await _fetchNative((await box.tips())[nativeBranch]);
+    } on Object catch (e) {
+      log('native libraries from the mailbox: $e');
+    }
     _fixed = await _hello();
     log('ready: ${_fixed.entries.map((e) => '${e.key}=${e.value}').join(' ')}');
     _dirty = true;
@@ -119,7 +132,7 @@ class CloudWorker {
     while (true) {
       try {
         final Map<String, String> tips = await box.tips();
-        nativeTip = tips[kCloudNativeBranch];
+        nativeTip = tips[nativeBranch];
         final String? tip = tips[cloudBranch(machine, CloudLeg.inbox)];
         if (tip != null && tip != inTip) {
           await _take(await box.fetch(cloudBranch(machine, CloudLeg.inbox)));
@@ -144,11 +157,8 @@ class CloudWorker {
       } else if (_idle.elapsed >= idleFor) {
         log('nothing for ${idleFor.inMinutes} min');
         break;
-      } else {
-        // Between two calls: nothing reads the libraries now.
-        if (nativeTip != _nativeTip) await _fetchNative(nativeTip);
-        await _keepNative();
       }
+      _shareNative(nativeTip);
       await Future<void>.delayed(_busy ? tick : idleTick);
     }
     for (final _Call c in _calls.values) {
@@ -159,6 +169,7 @@ class CloudWorker {
     } on Object catch (e) {
       log('mailbox: $e');
     }
+    await _sharing;
     await _steps.close();
     await box.close();
     return true;
@@ -401,60 +412,140 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
 
   // --------------------------------------------------------------- native
 
+  /// The whole sets of [checkout] (`crate/key`); one still being copied has a
+  /// name that starts with a dot (worker_cache.sh copy_into).
   Set<String> _nativeSets(String checkout) {
     final Directory d = Directory('$checkout/.git/fushi-dist/native');
     if (!d.existsSync()) return <String>{};
     return <String>{
       for (final Directory crate in d.listSync().whereType<Directory>())
         for (final Directory key in crate.listSync().whereType<Directory>())
-          key.path.substring(d.path.length + 1),
+          if (!_nameOf(key).startsWith('.'))
+            '${_nameOf(crate)}/${_nameOf(key)}',
     };
   }
 
-  /// Brings what the other machines compiled ([tip]: their branch as it is
-  /// now): ten minutes of a cold start, and of every changed crate after it.
-  Future<void> _fetchNative(String? tip) async {
-    // Also when it fails: asked for again once there is something newer.
-    _nativeTip = tip;
-    if (tip == null) return;
+  static String _nameOf(Directory d) => d.path.split('/').last;
+
+  /// What this machine's compiled libraries depend on besides what their key
+  /// says: the system and the C and C++ tools.
+  Future<String> _toolchain() async {
+    final String id = (await _bash(r'''
+{
+  uname -sm
+  grep -E '^(ID|VERSION_ID)=' /etc/os-release
+  ldd --version | sed -n 1p
+  for t in gcc-14 g++-14 gcc g++ clang ld cmake ninja; do
+    if command -v "$t" > /dev/null; then "$t" --version | sed -n 1p; fi
+  done
+} 2> /dev/null | sha256sum | cut -c1-16
+''')).trim();
+    if (!RegExp(r'^[0-9a-f]{16}$').hasMatch(id)) {
+      throw StateError('no toolchain id: "$id"');
+    }
+    return id;
+  }
+
+  /// Brings what the others compiled and leaves what this machine did, beside
+  /// whatever runs here: a crate just built is there for every machine while
+  /// this one is still at the next crate, or at its tests (BUG-6448). One at a
+  /// time; [tip]: the branch as it is now.
+  void _shareNative(String? tip) {
+    if (_sharing != null || _shareRest.elapsed < _shareWait) return;
+    _sharing = _share(tip).whenComplete(() => _sharing = null);
+  }
+
+  Future<void> _share(String? tip) async {
     try {
-      await box.fetch(kCloudNativeBranch);
-      final String into = '$_peer/.git/fushi-dist/native';
-      await _bash(
-        'rm -rf "\$2" && mkdir -p "\$2" && '
-        'git -C "\$1" archive "refs/cloud/\$3" | tar -x -C "\$2"',
-        <String>[box.repo, into, kCloudNativeBranch],
-      );
-      _nativeKept = _nativeSets(_peer);
-      log('native libraries from the mailbox: ${_nativeKept.length} set(s)');
+      if (tip != _nativeTip) await _fetchNative(tip);
+      if (_haveNew()) await _keepNative();
+      _shareWait = Duration.zero;
     } on Object catch (e) {
-      log('native libraries from the mailbox: $e');
+      log('sharing the native libraries: $e');
+      _shareWait = const Duration(seconds: 20);
+      _shareRest.reset();
     }
   }
+
+  String get _checkout => '$home/fushi-dist/$boot';
+  bool _haveNew() => !_nativeKept.containsAll(_nativeSets(_checkout));
+
+  /// Brings what the other machines compiled ([tip]: their branch as it is
+  /// now): ten minutes of a cold start, and of every changed crate after it.
+  /// Each set appears whole, and none goes while a call may be reading it.
+  Future<void> _fetchNative(String? tip) async {
+    final Set<String> theirs = tip == null
+        ? <String>{}
+        : await _setsOf(nativeBranch);
+    if (tip != null) {
+      final String done = await _bash(
+        r'''
+set -euo pipefail
+rm -rf "$2.in" && mkdir -p "$2.in" "$2"
+git -C "$1" archive "refs/cloud/$3" | tar -x -C "$2.in"
+cd "$2.in"
+for set in */*/; do
+  set=${set%/}
+  [ ! -e "$2/$set" ] || continue
+  mkdir -p "$2/${set%/*}"
+  mv "$set" "$2/$set"
+done
+rm -rf "$2.in"
+echo whole
+''',
+        <String>[box.repo, '$_peer/.git/fushi-dist/native', nativeBranch],
+      );
+      if (done.trim() != 'whole') {
+        throw StateError('the sets from the mailbox did not unpack');
+      }
+    }
+    // Without a pause: no call starts in between.
+    if (!_busy) {
+      for (final String set in _nativeSets(_peer).difference(theirs)) {
+        Directory(
+          '$_peer/.git/fushi-dist/native/$set',
+        ).deleteSync(recursive: true);
+      }
+    }
+    _nativeTip = tip;
+    _nativeKept = theirs;
+    log('native libraries from the mailbox: ${theirs.length} set(s)');
+  }
+
+  Future<Set<String>> _setsOf(String branch) async => <String>{
+    for (final String path in (await box.fetch(branch)).keys)
+      path.split('/').take(2).join('/'),
+  };
+
+  /// The files of [sets] under [from], with their sizes.
+  Set<String> _filesOf(String from, Iterable<String> sets) => <String>{
+    for (final String set in sets)
+      for (final FileSystemEntity e
+          in Directory('$from/$set').existsSync()
+              ? Directory('$from/$set').listSync(recursive: true)
+              : const <FileSystemEntity>[])
+        if (e is File)
+          '${e.path.substring(from.length + 1)} ${e.statSync().size}',
+  };
 
   /// Leaves this machine's compiled libraries for the others, beside theirs:
   /// machines work on different branches, so none has every set in use.
   Future<void> _keepNative() async {
-    final String checkout = '$home/fushi-dist/$boot';
-    final Set<String> have = _nativeSets(checkout);
-    if (have.isEmpty || _nativeKept.containsAll(have)) return;
-    final String index = '${box.scratch.path}/native.index';
+    final Set<String> have = _nativeSets(_checkout);
+    final String index = '${box.scratch.path}/native-$boot.index';
     try {
-      final String from = '$checkout/.git/fushi-dist/native';
+      final String from = '$_checkout/.git/fushi-dist/native';
       final String gitDir = (await box.git(<String>[
         'rev-parse',
         '--absolute-git-dir',
       ])).trim();
-      final String? tip = (await box.tips())[kCloudNativeBranch];
+      final String? tip = (await box.tips())[nativeBranch];
       Set<String> theirs = <String>{};
       if (tip != null) {
-        theirs = <String>{
-          for (final String path in (await box.fetch(kCloudNativeBranch)).keys)
-            path.split('/').take(2).join('/'),
-        };
+        theirs = await _setsOf(nativeBranch);
         await box.git(<String>[
           'read-tree',
-          'refs/cloud/$kCloudNativeBranch',
+          'refs/cloud/$nativeBranch',
         ], index: index);
         final Set<String> drop = cloudNativeDrop(theirs, have);
         if (drop.isNotEmpty) {
@@ -470,34 +561,48 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
           theirs = theirs.difference(drop);
         }
       }
+      final Set<String> mine = have.difference(theirs);
+      if (mine.isEmpty) {
+        // Another machine left the same ones first.
+        _nativeKept = <String>{...theirs, ...have};
+        return;
+      }
+      final Set<String> before = _filesOf(from, mine);
       await box.git(
         <String>[
           '--git-dir=$gitDir',
           '--work-tree=.',
           'add',
-          '--ignore-removal',
           '--force',
-          '.',
+          '--',
+          ...mine,
         ],
         at: from,
         index: index,
         within: const Duration(minutes: 5),
       );
+      // The checkout keeps a few sets only and may just have dropped one
+      // (worker_cache.sh prune): half a set goes nowhere.
+      if (before.isEmpty ||
+          !_filesOf(from, mine).containsAll(before) ||
+          mine.any(
+            (String s) => !before.any((String f) => f.startsWith('$s/')),
+          )) {
+        throw StateError('a set changed while it was read');
+      }
       // Another machine's push in between: this one is refused, and the next
       // round starts from what is there then.
       await box.publishTree(
-        kCloudNativeBranch,
+        nativeBranch,
         (await box.git(<String>['write-tree'], index: index)).trim(),
         expect: tip ?? '',
         within: const Duration(minutes: 10),
       );
       _nativeKept = <String>{...theirs, ...have};
       log(
-        'left ${have.difference(theirs).length} native library set(s) in the '
+        'left ${mine.length} native library set(s) in the '
         'mailbox, ${_nativeKept.length} there now',
       );
-    } on Object catch (e) {
-      log('leaving the native libraries: $e');
     } finally {
       if (File(index).existsSync()) File(index).deleteSync();
     }

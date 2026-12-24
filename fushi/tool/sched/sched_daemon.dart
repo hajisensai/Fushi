@@ -98,7 +98,15 @@ import 'sched_remote_cloud.dart'
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
-    show SchedTaskOutcome, kSchedMeasuredWindow, schedMeasuredBookMb;
+    show
+        SchedTaskOutcome,
+        SchedTaskRecord,
+        kSchedMeasuredWindow,
+        kSchedOverheadSamples,
+        readSchedTasks,
+        schedBatchOverheadMs,
+        schedMeasuredBookMb,
+        schedOverheadMs;
 import 'sched_work.dart';
 import 'sched_worker_scripts.dart';
 
@@ -524,6 +532,10 @@ class _Task {
 
   /// Its job's SchedJob.memKey: what its peak is a sample of.
   final String memKey;
+
+  /// Remote test batch that came to a verdict: what of its run was not its
+  /// tests (sched_stats.dart schedBatchOverheadMs).
+  int? overheadMs;
   RandomAccessFile? slotLock;
 
   /// The grant lock file this local task's holder takes (`hold`), null
@@ -1170,6 +1182,11 @@ class SchedDaemon {
   Map<String, SchedRemoteEntry> _wantedRemotes = <String, SchedRemoteEntry>{};
   final Map<String, Map<SchedJobKind, DistSpeed>> _speeds =
       <String, Map<SchedJobKind, DistSpeed>>{};
+
+  /// Remote node ([schedMeasuredAs]: the cloud machines together) -> the
+  /// overheads of its last test batches, oldest first ([schedOverheadMs]).
+  /// Read back from the journal at start.
+  final Map<String, List<int>> _overheads = <String, List<int>>{};
   Map<String, Duration> _typical = const <String, Duration>{};
   int _typicalReadUs = 0;
 
@@ -1320,6 +1337,13 @@ class SchedDaemon {
     ].where((File f) => seen.add(f.absolute.path)).toList();
     _peakStore.seed(journals, window: kSchedMeasuredWindow);
     _refreshPeaks();
+    // Only the daemon that writes this journal sends batches elsewhere.
+    for (final SchedTaskRecord r in readSchedTasks(
+      journals.first,
+      since: DateTime.now().subtract(kSchedMeasuredWindow),
+    )) {
+      if (r.overheadMs case final int ms) _noteOverhead(r.node, ms);
+    }
   }
 
   /// Rebuilds [_peaks] / [_pastCap] when another daemon (or this one)
@@ -1429,6 +1453,7 @@ class SchedDaemon {
       // scripts predate the sampler or nothing measures there.
       'peakNone': peakMb == null ? peakNone : null,
       'overCapMb': overCapMb,
+      'overheadMs': t.overheadMs,
     }..removeWhere((String _, Object? v) => v == null);
     try {
       appendBoundedLog(
@@ -2407,6 +2432,9 @@ class SchedDaemon {
             _ => false,
           },
           speed: _liveSpeed(n.name, now),
+          overheadMs: schedOverheadMs(
+            _overheads[schedMeasuredAs(n.name)] ?? const <int>[],
+          ),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
           trialOnly: n.quarantine?.state == SchedQuarantineState.trialOpen,
@@ -3506,6 +3534,7 @@ class SchedDaemon {
       SchedBuildWork() => const <String>[],
     };
     final SchedRemoteResult r;
+    String? lastEvent;
     try {
       r = await n.remote.run(
         t.slot,
@@ -3521,6 +3550,7 @@ class SchedDaemon {
               .length,
         ),
         onLine: (String line) {
+          if (line.startsWith('{')) lastEvent = line;
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
               'task': t.id,
@@ -3663,6 +3693,13 @@ class SchedDaemon {
       }
       // A verdict: whatever failed there before, the node works.
       _noteNodeHealth(t, n, _NodeHealth.verdict);
+      if (j.kind == SchedJobKind.test) {
+        final int? overhead = schedBatchOverheadMs(r.ran, lastEvent);
+        if (overhead != null) {
+          t.overheadMs = overhead;
+          _noteOverhead(n.name, overhead);
+        }
+      }
       _finishTask(t, exitCode: r.exitCode, peakMb: peak, peakNone: r.peakNone);
       final _Job? live = _jobs[j.key];
       if (live == null || live.ended) {
@@ -4033,6 +4070,12 @@ class SchedDaemon {
 
   DistSpeed _speed(String node, SchedJobKind kind) =>
       (_speeds[node] ??= <SchedJobKind, DistSpeed>{})[kind] ??= DistSpeed();
+
+  void _noteOverhead(String node, int ms) {
+    final List<int> all = _overheads[schedMeasuredAs(node)] ??= <int>[];
+    all.add(ms);
+    if (all.length > kSchedOverheadSamples) all.removeAt(0);
+  }
 
   int _weight(_Job j, List<int> units) =>
       units.fold<int>(0, (int s, int id) => s + (j.units[id]?.weightMs ?? 0));

@@ -390,6 +390,50 @@ void main() {
     });
 
     test(
+      'what a node\'s batches take besides their tests is measured, the '
+      'cloud machines\' together, and kept over a restart (BUG-6447)',
+      () async {
+        _FakeCloud cloud(String name) =>
+            _FakeCloud(name)
+              ..says.add('{"success":true,"type":"done","time":4000}');
+        final List<_FakeCloud> nodes = <_FakeCloud>[
+          cloud('cloud-1'),
+          cloud('cloud-2'),
+        ];
+        int? overhead(SchedDaemon d, String node) => d
+            .debugWorld()
+            .nodes
+            .firstWhere((SchedNode n) => n.name == node)
+            .overheadMs;
+        final SchedDaemon d = await startDaemon(
+          place: _GreedyPolicy(remoteFirst: true).call,
+          remotes: nodes,
+        );
+        expect(overhead(d, 'cloud-2'), isNull);
+        final SchedClient c = await SchedClient.connect(
+          purpose: 'dist_test$kSchedCloudPurposeSuffix',
+          environment: env(),
+        );
+        clients.add(c);
+        collect(c.submit(jobReq(1, localAllowed: false)));
+        _FakeCloud? at() =>
+            nodes.where((_FakeCloud n) => n.running.isNotEmpty).firstOrNull;
+        await _until(() => at() != null);
+        at()!.finish(0, exitCode: 0, ran: const Duration(seconds: 31));
+        await _until(() => overhead(d, 'cloud-2') != null);
+        expect(overhead(d, 'cloud-1'), 27000);
+        expect(overhead(d, 'cloud-2'), 27000);
+        expect(overhead(d, kSchedLocalNode), isNull);
+        await d.stop();
+        daemons.remove(d);
+        final SchedDaemon next = await startDaemon(
+          remotes: <SchedRemote>[_FakeCloud('cloud-1')],
+        );
+        expect(overhead(next, 'cloud-1'), 27000);
+      },
+    );
+
+    test(
       'foreground arrives after idle assistance and takes the freed slot first',
       () async {
         final SchedDaemon d = await startDaemon(place: schedPlace);
@@ -4516,9 +4560,13 @@ class _FakeRemote implements SchedRemote {
   final Map<int, Completer<SchedRemoteResult>> running =
       <int, Completer<SchedRemoteResult>>{};
 
+  /// What every run() prints besides its start.
+  final List<String> says = <String>[];
+
   void finish(
     int slot, {
     required int exitCode,
+    Duration ran = const Duration(milliseconds: 50),
     int? peakMb,
     String? peakNone,
     ({int capMb, int seenMb})? overCap,
@@ -4532,7 +4580,7 @@ class _FakeRemote implements SchedRemote {
         .complete(
           SchedRemoteResult(
             exitCode: exitCode,
-            ran: const Duration(milliseconds: 50),
+            ran: ran,
             peakMb: peakMb,
             peakNone: peakNone,
             overCap: overCap,
@@ -4650,6 +4698,7 @@ class _FakeRemote implements SchedRemote {
     final Completer<SchedRemoteResult> c = Completer<SchedRemoteResult>();
     running[slot] = c;
     onLine('{"type":"start","units":${jsonEncode(units)}}');
+    says.forEach(onLine);
     return c.future;
   }
 

@@ -316,6 +316,53 @@ void main() {
       expect(lost.unplaceable, <String>{'test/a_test.dart'});
     });
 
+    test('补上了的记号只抵有结果的文件，抵一次算一次（BUG-6446）', () {
+      final Directory dir = _distDir(<
+        ({
+          String node,
+          String purpose,
+          String outcome,
+          Map<String, Map<String, String?>> suites,
+        })
+      >[
+        for (int i = 0; i < 2; i++)
+          (
+            node: 'self-mac',
+            purpose: 'first',
+            outcome: 'infra',
+            suites: <String, Map<String, String?>>{
+              'test/a_test.dart': <String, String?>{},
+              if (i == 0) 'test/b_test.dart': <String, String?>{},
+            },
+          ),
+        (
+          node: 'cloud-1',
+          purpose: 'first',
+          outcome: 'ok',
+          suites: <String, Map<String, String?>>{
+            'test/a_test.dart': <String, String?>{'a1': null},
+          },
+        ),
+      ]);
+      final File journal = File('${dir.path}/batches.jsonl');
+      GateDistRun settled() {
+        journal.writeAsStringSync(
+          '{"batch":3,"node":"cloud-1","purpose":"settled","outcome":"settled",'
+          '"paths":["test/a_test.dart","test/b_test.dart"]}\n',
+          mode: FileMode.append,
+        );
+        return readGateDistRun(dir, filtered: true);
+      }
+
+      expect(settled().unretried, <String>{
+        'test/a_test.dart',
+        'test/b_test.dart',
+      });
+      final GateDistRun both = settled();
+      expect(both.unretried, <String>{'test/b_test.dart'});
+      expect(both.noFairRun, <String>{'test/b_test.dart'});
+    });
+
     test('第二轮把第一轮有机器的留给 CI：算没跑成', () {
       const GateDistRun none = GateDistRun(
         suites: <String, GateSuiteRun>{},
