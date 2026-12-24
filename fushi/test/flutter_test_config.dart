@@ -9,6 +9,7 @@ import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart'
     show debugLibraryEnrichmentWorkerEnabled, debugManagedFileKeeperEnabled;
 import 'package:fushi/src/models/app_state_read_audit.dart';
+import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
@@ -87,6 +88,9 @@ import 'helpers/fake_video_specs_probe.dart';
 ///    counted as in flight forever. See [installPerTestSrsOpLedger].
 /// 16. Turns on the undeclared-read audit: a page or component whose `build` reads
 ///    app state it did not subscribe to fails the test. See [AppStateReadAudit].
+/// 17. Uses the local audio handler instead of `AudioService.init`, whose default
+///    image cache opens sqflite in the background on macOS hosts. See
+///    [AudioController.debugLocalHandlerOnly].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -100,6 +104,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installNoSentenceAudioEncoderProbe();
   installHostIndependentImageCacheRepository();
   installFakeAudiobookDurationProbe();
+  AudioController.debugLocalHandlerOnly = true;
   installNoGalgameProcessProbe();
   installInlineStatFacts();
   installNoLibraryEnrichmentWorker();
