@@ -25,7 +25,8 @@ import 'package:fushi/src/media/video/scraper/member_cover_cleanup.dart'
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
+import 'package:fushi_core/fushi_core.dart'
+    show CoalescedAsyncRunner, VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
 /// 自动刮削调度器。生命周期跟随视频页（initState 建 / dispose 销），无全局单例：
@@ -56,8 +57,13 @@ class VideoScrapeAutoService {
   /// 本进程内已尝试过的 bookUid（成功或失败都记），防止反复重刮。
   final Set<String> _attempted = <String>{};
 
-  /// 当前是否有一轮在跑（串行保证：第二次 [sweep] 直接返回，不并发开第二条流水线）。
-  bool _running = false;
+  /// 串行执行器：在跑时再来的 [sweep] 不并发，本轮结束后用最新快照补一轮。
+  late final CoalescedAsyncRunner<void> _runner = CoalescedAsyncRunner(
+    _sweepLatest,
+  );
+
+  /// 最近一次 [sweep] 送来、还没有哪一轮取走的快照（每份都是整库，后到的盖住先到的）。
+  List<VideoBookRow>? _latestBooks;
 
   /// 本进程是否已跑过存量子篇海报清理。
   /// 判据幂等，跑一次就够；失败也记，不在同一进程里反复重扫全库。
@@ -82,19 +88,24 @@ class VideoScrapeAutoService {
   /// 本进程已检查过的条目数，供测试断言与调试。
   int get attemptedCount => _attempted.length;
 
-  /// 是否正在跑。
-  bool get isRunning => _running;
-
   /// 扫一遍 [books]，对「兼容导入 + 本地 + 本进程没检查过」的书检查 sidecar。
   ///
-  /// 幂等且可重复调用：已在跑时直接返回（不排队、不并发）。全程不抛——单本失败
+  /// 幂等且可重复调用：已在跑时记下这份快照、本轮结束后补一轮（不并发）；返回的
+  /// Future 在补的那一轮之后完成。全程不抛——单本失败
   /// 由 [CoverScraperService.scrapeLibrary] 收成 [ScrapeFailed] 继续下一本，整轮
   /// 异常只吞在本方法边界（后台静默任务不该把页面搞崩），下次进页面自然重试。
-  Future<void> sweep(List<VideoBookRow> books) async {
-    if (_running || _disposed) return;
+  Future<void> sweep(List<VideoBookRow> books) {
+    if (_disposed) return Future<void>.value();
+    _latestBooks = books;
+    return _runner.trigger();
+  }
+
+  Future<void> _sweepLatest() async {
+    final List<VideoBookRow>? books = _latestBooks;
+    _latestBooks = null;
+    if (books == null || _disposed) return;
     // 总闸关 = 连「哪些书未处理」的本地库查询都省掉。
     if (_isEnabled != null && !_isEnabled()) return;
-    _running = true;
     try {
       // 存量清理先于本轮 sidecar 检查；判据幂等且不需要
       // CoverScraperService，本进程只跑一次。
@@ -129,8 +140,6 @@ class VideoScrapeAutoService {
     } catch (_) {
       // 后台静默刮削：整轮失败不影响页面。已进 _attempted 的书本进程不再重试，
       // 下次启动重来（资料是可重建缓存，丢一轮无害）。
-    } finally {
-      _running = false;
     }
   }
 

@@ -2184,6 +2184,16 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 额外制卡按钮的提示写出牌组、笔记类型、卡型、改写字段与媒体（拍板台 pr5389b）。默认开；
+  /// 关掉后提示只写按钮名，触屏长按也不再出提示。
+  bool get popupMiningSchemeDetails =>
+      prefOf<bool>(kPopupMiningSchemeDetailsPrefKey, true);
+
+  Future<void> setPopupMiningSchemeDetails(bool value) async {
+    await setPref(kPopupMiningSchemeDetailsPrefKey, value);
+    notifyListeners();
+  }
+
   // Default OFF (smooth/animated popup scrolling). Instant (no-animation)
   // jump scrolling is an e-ink opt-in enabled only by the dedicated lookup
   // setting. getPref returns this default solely when the key was never set,
@@ -2192,6 +2202,14 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setPopupInstantScroll(bool value) async {
     await setPref('popup_instant_scroll', value);
+    notifyListeners();
+  }
+
+  /// 查词弹窗 / 查词页底部的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
+  bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
+
+  Future<void> setPopupNavButtons(bool value) async {
+    await setPref('popup_nav_buttons', value);
     notifyListeners();
   }
 
@@ -6125,7 +6143,7 @@ class PreferencesRepository extends ChangeNotifier
   String get dictBrowseHiddenKeyPrefixesRaw =>
       prefOf<String>(dictionaryHiddenPrefixesKey, '');
 
-  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、竖排名单、默认词典）。
+  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、旧竖排名单、默认词典）。
   Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
     final Set<String> gone = names.toSet();
     if (gone.isEmpty) return;
@@ -6140,14 +6158,12 @@ class PreferencesRepository extends ChangeNotifier
       );
       changed = true;
     }
-    final Set<String> vertical = dictBrowseVerticalDictionaries;
-    final int verticalBefore = vertical.length;
-    vertical.removeAll(gone);
-    if (vertical.length != verticalBefore) {
-      final List<String> sorted = vertical.toList()..sort();
+    final Set<String> vertical = _legacyVerticalDictionaries;
+    if (vertical.any(gone.contains)) {
+      final List<String> kept = vertical.difference(gone).toList()..sort();
       await setPref(
         'dict_browse_vertical_dictionaries',
-        sorted.isEmpty ? '' : jsonEncode(sorted),
+        kept.isEmpty ? '' : jsonEncode(kept),
       );
       changed = true;
     }
@@ -6215,82 +6231,56 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 「竖排词典按竖排显示」总开关：关掉时阅读区一律横排（每本词典的「竖排」不生效）。
-  bool get dictBrowseVerticalEnabled =>
-      prefOf<bool>('dict_browse_vertical_enabled', true);
+  /// 旧版用户设成竖排、而且当时真按竖排显示（总开关开着）的词典（真名）。排向现在只看词典
+  /// 声明，这份名单不再有界面，只供启动时给这些词典补竖排标记。
+  Set<String> get dictBrowseVerticalToCarryOver =>
+      prefOf<bool>('dict_browse_vertical_enabled', true)
+      ? _legacyVerticalDictionaries
+      : const <String>{};
 
-  Future<void> setDictBrowseVerticalEnabled(bool value) async {
-    await setPref('dict_browse_vertical_enabled', value);
-    notifyListeners();
+  Set<String> get _legacyVerticalDictionaries {
+    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
+    if (raw.isEmpty) return const <String>{};
+    try {
+      if (jsonDecode(raw) case final List<Object?> names) {
+        return names.whereType<String>().toSet();
+      }
+    } on FormatException catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.legacyVerticalDictionaries',
+        e,
+        stack,
+      );
+    }
+    return const <String>{};
   }
 
-  /// 记住上次的匹配方式：前方一致（默认）/ 完全一致。按枚举名落盘（`prefix` / `exact`）；
-  /// 后方 / 部分一致属第 3 批，现在不记，认不出的值按前方一致。
+  /// 记住上次的匹配方式（默认前方一致）。按枚举名落盘，认不出的值按前方一致。
   HeadwordMatch get dictBrowseMatchMode {
     final String raw = prefOf<String>(
       'dict_browse_match_mode',
       HeadwordMatch.prefix.name,
     );
-    return raw == HeadwordMatch.exact.name
-        ? HeadwordMatch.exact
-        : HeadwordMatch.prefix;
+    return HeadwordMatch.values.asNameMap()[raw] ?? HeadwordMatch.prefix;
   }
 
   Future<void> setDictBrowseMatchMode(HeadwordMatch mode) async {
-    await setPref(
-      'dict_browse_match_mode',
-      mode == HeadwordMatch.exact
-          ? HeadwordMatch.exact.name
-          : HeadwordMatch.prefix.name,
-    );
+    await setPref('dict_browse_match_mode', mode.name);
   }
 
   /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号），0.7–2.0。
-  double get dictBrowseFontScale =>
-      prefOf<double>('dict_browse_font_scale', 1.0).clamp(0.7, 2.0);
+  static const double dictBrowseFontScaleMin = 0.7;
+  static const double dictBrowseFontScaleMax = 2.0;
+
+  double get dictBrowseFontScale => prefOf<double>(
+    'dict_browse_font_scale',
+    1.0,
+  ).clamp(dictBrowseFontScaleMin, dictBrowseFontScaleMax);
 
   Future<void> setDictBrowseFontScale(double scale) async {
-    await setPref('dict_browse_font_scale', scale.clamp(0.7, 2.0));
-    notifyListeners();
-  }
-
-  /// 按竖排显示的词典（真名）。每本词典的「竖排」是用户设置（spec §6.3 不做自动探测）；
-  /// spec 待决 D12 建议的 `DictionaryMetadata` 新列要改数据库，随书签 / 历史那次 schema
-  /// 升级再搬，搬时从这里迁过去。
-  Set<String> get dictBrowseVerticalDictionaries {
-    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
-    if (raw.isEmpty) return <String>{};
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is List) {
-        return <String>{
-          for (final Object? v in decoded)
-            if (v is String && v.isNotEmpty) v,
-        };
-      }
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'PreferencesRepository.dictBrowseVerticalDictionaries.decode',
-        e,
-        stack,
-      );
-    }
-    return <String>{};
-  }
-
-  bool dictBrowseVerticalOf(String dictionaryName) =>
-      dictBrowseVerticalDictionaries.contains(dictionaryName);
-
-  Future<void> setDictBrowseVertical(String dictionaryName, bool value) async {
-    final Set<String> names = dictBrowseVerticalDictionaries;
-    final bool changed = value
-        ? names.add(dictionaryName)
-        : names.remove(dictionaryName);
-    if (!changed) return;
-    final List<String> sorted = names.toList()..sort();
     await setPref(
-      'dict_browse_vertical_dictionaries',
-      sorted.isEmpty ? '' : jsonEncode(sorted),
+      'dict_browse_font_scale',
+      scale.clamp(dictBrowseFontScaleMin, dictBrowseFontScaleMax),
     );
     notifyListeners();
   }

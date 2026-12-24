@@ -275,6 +275,17 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// （或不明）时返回 `null`——别的收藏里同号笔记的字段不是这张卡的。
   Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
 
+  /// 带着 [overrides]（制卡方案按钮的覆盖项；null = 一键「+」）制的卡此刻会写进哪个牌组
+  /// （全名）。与真正制卡同一套解析（[resolveRequestedDeck]），所以点名的牌组找不到时答的
+  /// 是回落后的那个。null = 不知道（没选过牌组，或由已配对设备决定）。只读设置，不连后端。
+  Future<String?> miningTargetDeckName(
+    MiningRequestOverrides? overrides,
+  ) async {
+    final AnkiSettings settings = await loadSettings();
+    return resolveRequestedDeck(settings, overrides?.deckName)?.name ??
+        settings.selectedDeckName;
+  }
+
   /// 拍板 b3m0LAqu-p：这个后端能不能把一张已制卡的主释义换成另一本词典的释义
   /// （[swapMainDefinition]）。要能按句柄读字段、只写部分字段：AnkiConnect / AnkiDroid /
   /// Fushi 复习可以；AnkiMobile（只有 addnote）、Anki 同步客户端与转发到配对设备的仓库

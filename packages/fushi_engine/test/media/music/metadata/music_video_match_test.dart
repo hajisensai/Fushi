@@ -1,5 +1,5 @@
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart';
-import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
+import 'package:fushi_engine/media/video/youtube_search.dart';
 import 'package:test/test.dart';
 
 YoutubeSearchHit _hit(

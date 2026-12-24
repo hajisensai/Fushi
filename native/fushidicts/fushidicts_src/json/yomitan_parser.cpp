@@ -1,7 +1,12 @@
 #include "yomitan_parser.hpp"
 
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <string_view>
 #include <variant>
+
+#include "../util/fs_utf8.hpp"
 
 JsonText JsonText::from_raw(std::string_view raw) {
   if (raw.contains('\\')) {
@@ -317,4 +322,12 @@ bool yomitan_parser::parse_ipa(std::string_view content, ParsedPitch& out) {
     out.transcriptions.push_back(std::move(transcription.ipa));
   }
   return true;
+}
+
+bool is_simple_dict(const std::string& dir) {
+  std::ifstream in(fushi::fs_path(dir + "/index.json"), std::ios::binary);
+  if (!in) return false;
+  const std::string text((std::istreambuf_iterator<char>(in)), {});
+  Index index;
+  return !glz::read_json(index, text) && index.revision.empty();
 }

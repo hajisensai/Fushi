@@ -1204,6 +1204,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
   'lookup/Instant scroll touch step':
       'test/dictionary/popup_instant_scroll_step_guard_test.dart',
+  // 弹窗底部跳转按钮排（MDu3nqGVHc）：写 prefsRepo；注入 / theme 下发与真 Chrome 里按钮排的
+  // 出现 / 关闭由专项测试覆盖（harness 设置页里没有弹窗）。
+  'lookup/Show jump buttons':
+      'test/pages/popup_settings_injection_memo_test.dart + test/dictionary/popup_nav_buttons_test.dart',
   // TODO-108 / BUG-4713: 底部停靠开关——每个媒体模块一条独立开关 + 非模块宿主一条。
   // 生效点在纯函数 dockedPopupRect 与 base_source_page/dictionary_page_mixin 的路由分流
   // （非 reader CSS / 主题树），无 reader/appearance 探针；由专项纯函数 + widget 测试覆盖。
@@ -1267,6 +1271,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // ——制卡时卡片落进复习库还是 Anki。harness 里没有复习库可探；三种目标的落卡、
   // 判重、合并规则与「模块关着时链上没有这一层」由专项测试咬死。
   'cardCreation/Save to': 'test/srs/srs_mining_test.dart',
+  // 制卡按钮提示详情（pr5389b）：写 prefsRepo；生效点是下发给 popup.js 的按钮提示行。
+  'cardCreation/Show card details in button tips':
+      'test/models/popup_header_buttons_test.dart + test/utils/misc/popup_asset_behavior_test.js',
   'cardCreation/Audio padding before sentence':
       'test/settings/mining_audio_padding_guard_test.dart',
   'cardCreation/Audio padding after sentence':

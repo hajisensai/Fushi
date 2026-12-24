@@ -128,6 +128,29 @@ void main() {
     );
   });
 
+  testWidgets('卡片换过编号后，初值是文件现在绑的那一集，直接保存不会钉错', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final (int workId, _) = await seed(db);
+    // 用户当时钉的是旧编号 S2E1；重刮后那一集是现在的 S1E3，文件绑在它上面。
+    await db.setVideoEpisodeBindingOverride(
+      'f',
+      seasonNumber: 2,
+      episodeNumber: 1,
+    );
+    await open(tester, db, workId);
+    await tester.tap(find.text(t.dialog_save));
+    await tester.pumpAndSettle();
+
+    final VideoEpisodeBindingOverrideRow pin = (await db
+        .getVideoEpisodeBindingOverride('f'))!;
+    expect((pin.seasonNumber, pin.episodeNumber), (1, 3));
+    expect(
+      (await db.getVideoMetadataEpisodesByBook('f')).single.episodeNumber,
+      3,
+    );
+  });
+
   testWidgets('no scraped seasons → toast, no dialog', (
     WidgetTester tester,
   ) async {

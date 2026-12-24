@@ -1192,7 +1192,7 @@ void main() {
       );
       await _settle(tester);
 
-      // 旧一轮这时才落地。刷新是串行合并的（CoalescedRefresh）：暂停全部请求的
+      // 旧一轮这时才落地。刷新是串行合并的（CoalescedAsyncRunner）：暂停全部请求的
       // 那一轮排在旧一轮之后补跑，最终必须停在暂停态。
       release.complete();
       await _pumpUntil(

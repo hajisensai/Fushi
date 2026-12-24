@@ -1,5 +1,8 @@
 import 'dart:io';
-import 'package:test/test.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 
 /// 守卫：竖排查词避让的接线不被回退。
 void main() {
@@ -22,14 +25,16 @@ void main() {
     () {
       final String src = read('lib/src/pages/base_source_page.dart');
       expect(src.contains('bool get popupVerticalWriting'), isTrue);
-      // 竖排避让只对顶层成立：嵌套层（index>0）选区来自横排弹窗内部，必须强制横排。
+      // 顶层跟书的排向；嵌套层（index>0）选区来自上一层弹窗的正文，跟被点的字自己的
+      // 排向（BUG-6437），不继承书的竖排设定。
       expect(
         RegExp(
-          r'_layerVerticalWriting\(int index\)\s*=>\s*index == 0 && '
-          r'popupVerticalWriting',
+          r'_layerVerticalWriting\(int index\)\s*=>\s*index == 0\s*'
+          r'\? popupVerticalWriting\s*:[\s\S]{0,80}'
+          r'_popup\.entries\[index\]\.verticalWriting',
         ).hasMatch(src),
         isTrue,
-        reason: '_layerVerticalWriting 必须仅在顶层（index 0）取竖排避让',
+        reason: '_layerVerticalWriting：顶层取书的排向，嵌套层取条目自带的排向',
       );
       expect(
         src.contains('verticalWriting: _layerVerticalWriting('),
@@ -43,6 +48,43 @@ void main() {
       );
     },
   );
+
+  test('BUG-6437：被点的字的排向记在新条目上，换词时跟着换，占位卡同一判据', () {
+    final DictionaryPopupController c = DictionaryPopupController(
+      lowMemory: false,
+    )..seedWarmSlot();
+    DictionaryPopupEntry top({required bool vertical}) => c.beginTop(
+      term: '研',
+      rect: const Rect.fromLTWH(600, 300, 20, 20),
+      reuseWarmSlot: true,
+      replaceStack: false,
+      visible: false,
+      verticalWriting: vertical,
+    );
+    final DictionaryPopupEntry first = top(vertical: true);
+    expect(first.verticalWriting, isTrue);
+    c.beginSearchUi(first.selectionRect, first);
+    expect(c.pendingVerticalWriting, isTrue);
+    c.endSearchUi();
+    expect(c.pendingVerticalWriting, isFalse);
+    final DictionaryPopupEntry again = top(vertical: false);
+    expect(identical(again, first), isTrue);
+    expect(again.verticalWriting, isFalse);
+    c.dispose();
+  });
+
+  test('BUG-6437：竖排的字弹在这一列的旁边，横排的字弹在上下', () {
+    const Rect word = Rect.fromLTWH(600, 300, 20, 20);
+    Rect place({required bool vertical}) => calcPopupPosition(
+      selectionRect: word,
+      screen: const Size(1400, 900),
+      verticalWriting: vertical,
+    );
+    final Rect beside = place(vertical: true);
+    expect(beside.left >= word.right || beside.right <= word.left, isTrue);
+    final Rect below = place(vertical: false);
+    expect(below.top >= word.bottom || below.bottom <= word.top, isTrue);
+  });
 
   test('reader overrides popupVerticalWriting from writingMode', () {
     final String src = read(

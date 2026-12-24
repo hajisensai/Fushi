@@ -874,6 +874,11 @@ class ShortcutDefaults {
     ShortcutAction.popupOpenFind: _kb([
       _key(LogicalKeyboardKey.keyF, {ModifierKey.ctrl}),
     ]),
+    // 上 / 下一个词典、到顶 / 到底：屏上有跳转按钮排，出厂不占键。
+    ShortcutAction.popupPrevDictionary: const ShortcutBindingSet(),
+    ShortcutAction.popupNextDictionary: const ShortcutBindingSet(),
+    ShortcutAction.popupScrollTop: const ShortcutBindingSet(),
+    ShortcutAction.popupScrollBottom: const ShortcutBindingSet(),
 
     // 手柄查词模式（2026-11-22 统一设计）。制卡 X / 发音 Y 与弹窗兜底键、游戏内
     // 查词卡片同键：用户松开 L1 后对着同一个弹窗仍按同一个键。controllerLookup

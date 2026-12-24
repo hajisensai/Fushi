@@ -5,7 +5,7 @@ Set<int> detectVideoSeasonsInText(String rawName) {
   final String text = TitleNormalizer.normalize(rawName);
   final Set<int> seasons = <int>{};
   for (final RegExpMatch match in RegExp(
-    '第\\s*([0-9]+|[一二三四五六七八九十])\\s*[季期部]',
+    '第\\s*([0-9]+|[一二三四五六七八九十])\\s*(?:季(?!度)|[期部])',
   ).allMatches(text)) {
     final String digits = match.group(1)!;
     final int? value = int.tryParse(digits) ?? _cjkDigits[digits];

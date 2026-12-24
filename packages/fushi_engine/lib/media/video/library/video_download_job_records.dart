@@ -26,7 +26,7 @@ typedef DownloadReleaseAudioHandOff =
 typedef DownloadReleaseCompanionsRelocated =
     Future<void> Function(List<String> movedFromPaths);
 
-/// 单轮 `_drain` 收尾的等待上界。`_disposed` 只让 `_drain` 的循环条件提前结束，
+/// 单轮 `_drain` 收尾的等待上界。`_stopped` 只让 `_drain` 的循环条件提前结束，
 /// **当前那一个 `await _process(job)` 仍要跑完**——它做网络 + 文件 + Drift 工作，
 /// 时长不可控。此前这里是裸 `while (_running)` 无界忙等，而 `dispose()` 挂在
 /// `AppModel.closeDatabase()` → 退出路径上，等于让一个在飞的下载决定 app 什么时候

@@ -6,21 +6,25 @@
 //   [BDMV][120718] 劇場版なK-ON！あずにゃんにゃん/EIGA_K_ON, EIGA_K_ON_BONUS
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart'
     show loadLibraryOrganizeProposals;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
-    show discEpisodeOrdinalsOf;
+    show collectionGroupKeysForPaths, discEpisodeOrdinalsOf;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart'
+    show BlurayPlaylist;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
     show videoScrapeTitleCandidates;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_archive.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -382,6 +386,284 @@ void main() {
     });
   });
 
+  // BUG-6422：《ガールズバンドクライ》BD 真盘结构。每卷 `Vol.N/UMXX_108x/BDMV`，没有盘内
+  // 标题；第 1 卷只有一集（`00001` = 正片 + 6 秒黑场、`00002` = 正片），第 2 卷起
+  // `00001` 两集连播、`00002` 只播其中一集。
+  group('卷号目录里套着出厂编号目录、只有部分集另有播放列表', () {
+    late Directory temp;
+    late FushiDatabase db;
+    late DiscLibraryImporter importer;
+    late String release;
+
+    String volume(int n) => p.join(release, 'Vol.$n', 'UMXX_${1081 + n}');
+    String playlist(int n, String id) =>
+        p.join(volume(n), 'BDMV', 'PLAYLIST', '$id.mpls');
+    List<String> season(int volumes) => <String>[
+      playlist(1, '00001'),
+      for (int n = 2; n <= volumes; n++)
+        for (int i = 1; i <= 2; i++) episodePath(volume(n), i),
+    ];
+
+    setUp(() async {
+      temp = await Directory.systemTemp.createTemp('fushi-disc-volume-dir-');
+      release = p.join(temp.path, 'ガールズバンドクライ [BDMV] (2024)');
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      importer = DiscLibraryImporter(db);
+      writeFixturePlaylist(volume(1), '00001', <(String, int)>[
+        ('00002', 1422),
+        ('00019', 6),
+      ]);
+      writeFixturePlaylist(volume(1), '00002', <(String, int)>[
+        ('00002', 1422),
+      ]);
+      writeFixturePlaylist(volume(1), '00003', <(String, int)>[('00004', 102)]);
+      for (int n = 2; n <= 4; n++) {
+        writeFixturePlaylist(volume(n), '00001', <(String, int)>[
+          ('00002', 1422),
+          ('00004', 1422),
+          ('00019', 6),
+        ]);
+        // 第 4 卷另做的是第 1 集，其余是第 2 集。
+        writeFixturePlaylist(volume(n), '00002', <(String, int)>[
+          (n == 4 ? '00002' : '00004', 1422),
+        ]);
+      }
+    });
+
+    tearDown(() async {
+      await db.close();
+      try {
+        await temp.delete(recursive: true);
+      } on FileSystemException {
+        // Windows 上偶发句柄占用；临时目录留给系统清。
+      }
+    });
+
+    Future<DiscLibraryImportReport> import(List<int> volumes) =>
+        importer.importBlurayDiscs(
+          <String>[for (final int n in volumes) volume(n)],
+          sourceId: null,
+          restoreDissolvedGroups: false,
+        );
+
+    Future<List<String>> memberPaths(int id) async => <String>[
+      for (final MediaCollectionItemRow item in await db.getCollectionItems(id))
+        rootRegistry.localPathOrEmpty(
+          (await db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+        ),
+    ];
+
+    test('选标题：连播那条切成两集，单集播放列表是重复；第 1 卷只剩一集', () async {
+      final BlurayDisc second = (await readBlurayDisc(volume(2)))!;
+      expect(second.titles.map((BlurayTitle t) => t.playlist.id), <String>[
+        '00001.p01',
+        '00001.p02',
+      ]);
+      expect(second.extras, isEmpty);
+      final BlurayPlaylist single = second.playlists.singleWhere(
+        (BlurayPlaylist e) => e.id == '00002',
+      );
+      expect(second.duplicatedTitle(single)?.title.playlist.id, '00001.p02');
+
+      final BlurayDisc first = (await readBlurayDisc(volume(1)))!;
+      expect(first.titles.map((BlurayTitle t) => t.playlist.id), <String>[
+        '00001',
+      ]);
+      expect(first.extras.map((BlurayTitle t) => t.playlist.id), <String>[
+        '00003',
+      ]);
+      expect(isSingleEpisodeVolume(first), isTrue);
+    });
+
+    test('盘目录是写着卷号的那层，发布目录是作品目录；已落库的单盘键不变', () {
+      expect(discFolderPath(volume(3)), p.join(release, 'Vol.3'));
+      expect(discReleaseDirectory(volume(3)), release);
+      expect(discDirectoryVolumeOrder(volume(3)), 3);
+      expect(discOrganizeKey(volume(3)), 'd:video:disc:vol3/umxx1084');
+      // 介质目录（可能是整个片库 `BD/`）下的卷标盘不往上并。
+      final String library = p.join(temp.path, 'BD', 'K_ON');
+      expect(discFolderPath(library), library);
+      expect(
+        discPathTitleNames(r'D:\v\Show CD+BD\BD\UMXX_1081').release,
+        'Show CD+BD',
+      );
+    });
+
+    test('入库：全部卷一个合集，名字取作品目录，集号从第 1 卷连续编', () async {
+      final DiscLibraryImportReport report = await import(<int>[3, 1, 4, 2]);
+      expect(report.imported, 1);
+      final MediaCollectionRow row = (await db.getAllMediaCollections()).single;
+      expect(row.name, 'ガールズバンドクライ');
+      final List<String> members = await memberPaths(row.id);
+      expect(members, season(4));
+      expect(discEpisodeOrdinalsOf(members), <int>[1, 2, 3, 4, 5, 6, 7]);
+      expect(collectionGroupKeysForPaths(members).toSet(), <String>{'s1'});
+
+      // 只读到第 1 卷的那一轮：仍认得它在这个合集里，不另建单盘合集。
+      expect((await import(<int>[1])).imported, 0);
+      expect(await db.getAllMediaCollections(), hasLength(1));
+      expect(await memberPaths(row.id), season(4));
+    });
+
+    test('第 1 卷单独先到：按单盘入库；别的卷到了再并进来', () async {
+      await import(<int>[1]);
+      expect((await db.getAllMediaCollections()).single.name, 'UMXX_1082');
+      await import(<int>[1, 2]);
+      final MediaCollectionRow row = (await db.getAllMediaCollections()).single;
+      expect(await memberPaths(row.id), season(2));
+      await import(<int>[1, 2]);
+      expect(await db.getAllMediaCollections(), hasLength(1));
+    });
+
+    test('别的发布目录里的单集卷、时长对不上的卷不并', () async {
+      final String ova = p.join(release, 'Vol.9', 'UMXX_1099');
+      writeFixturePlaylist(ova, '00001', <(String, int)>[('00002', 2300)]);
+      final String other = p.join(temp.path, 'Other', 'Vol.1', 'ABCD_1');
+      writeFixturePlaylist(other, '00001', <(String, int)>[('00002', 1422)]);
+      final List<BlurayReleaseSet> sets = planBlurayReleaseSets(<BlurayDisc>[
+        for (final String root in <String>[volume(2), ova, other])
+          (await readBlurayDisc(root))!,
+      ]);
+      expect(sets.map((BlurayReleaseSet s) => s.episodic), <bool>[
+        true,
+        false,
+        false,
+      ]);
+    });
+
+    test('存量：连播行变第 1 集、单集行变对应那一集，进度跟着走，重复行回收', () async {
+      Future<void> legacy(
+        String uid,
+        String path,
+        int collection, {
+        int positionMs = 0,
+      }) async {
+        await db.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(uid),
+            title: Value<String>(uid),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+          ),
+        );
+        if (positionMs > 0) {
+          await VideoProgressStore.of(db).putPosition(
+            VideoProgressKey(uid),
+            positionMs: positionMs,
+            at: 1794318869583,
+          );
+        }
+        await db.addToCollection(
+          collection,
+          MediaKind.video,
+          uid,
+          userIntent: false,
+        );
+      }
+
+      final List<int> old = <int>[];
+      for (int n = 1; n <= 2; n++) {
+        final int id = await db.createMediaCollection(
+          'UMXX_${1081 + n}',
+          collectionType: 'playlist',
+        );
+        await db.setMediaCollectionOrganizeState(
+          id,
+          origin: CollectionOrigin.user,
+          organizeKey: discOrganizeKey(volume(n)),
+          organizeAliases: const <String>{},
+        );
+        old.add(id);
+        await legacy('video/v$n-1', playlist(n, '00001'), id);
+        await legacy(
+          'video/v$n-2',
+          playlist(n, '00002'),
+          id,
+          positionMs: n * 100000,
+        );
+      }
+
+      await import(<int>[1, 2]);
+      final MediaCollectionRow row = (await db.getAllMediaCollections())
+          .singleWhere((MediaCollectionRow c) => !old.contains(c.id));
+      expect(await memberPaths(row.id), season(2));
+      // 第 1 卷：两行是同一集，进度并到留下的那行，重复行回收。
+      expect(await db.getVideoBookByBookUid('video/v1-2'), isNull);
+      expect(
+        (await db.getVideoBookByBookUid('video/v1-1'))!.lastPositionMs,
+        100000,
+      );
+      // 第 2 卷：单集行就地变成第 2 集，身份与进度都在。
+      final VideoBookRow second = (await db.getVideoBookByBookUid(
+        'video/v2-2',
+      ))!;
+      expect(
+        rootRegistry.localPathOrEmpty(second.videoPath),
+        episodePath(volume(2), 2),
+      );
+      expect(second.lastPositionMs, 200000);
+      // 用户合集不直接拆，各记一条待确认建议。
+      expect(await loadLibraryOrganizeProposals(db), hasLength(2));
+    });
+
+    test('连播多带几秒零头仍是连播：不进标题，没看过的存量行回收', () async {
+      final String mv = p.join(temp.path, 'MV', 'ABCD_1090');
+      writeFixturePlaylist(mv, '00001', <(String, int)>[
+        ('00002', 90),
+        ('00004', 95),
+        ('00006', 200),
+        ('00017', 6),
+      ]);
+      writeFixturePlaylist(mv, '00002', <(String, int)>[('00002', 90)]);
+      writeFixturePlaylist(mv, '00003', <(String, int)>[('00004', 95)]);
+      writeFixturePlaylist(mv, '00004', <(String, int)>[('00006', 200)]);
+      final BlurayDisc disc = (await readBlurayDisc(mv))!;
+      expect(disc.titles.map((BlurayTitle t) => t.playlist.id), <String>[
+        '00002',
+        '00003',
+        '00004',
+      ]);
+      expect(disc.extras, isEmpty);
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/playall'),
+          title: const Value<String>('ABCD_1090 - 01'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(p.join(mv, 'BDMV', 'PLAYLIST', '00001.mpls')),
+          ),
+        ),
+      );
+      await importer.importBlurayDiscs(
+        <String>[mv],
+        sourceId: null,
+        restoreDissolvedGroups: false,
+      );
+      expect(await db.getVideoBookByBookUid('video/playall'), isNull);
+      expect(await db.allVideoBooks(), hasLength(3));
+    });
+
+    test('用户删过第 1 卷的合集：并组不把它带回来', () async {
+      final int id = (await import(<int>[1])).discs.single.collectionId;
+      await db.deleteMediaCollection(id);
+      await import(<int>[1, 2]);
+      final MediaCollectionRow row = (await db.getAllMediaCollections()).single;
+      expect(await memberPaths(row.id), <String>[
+        for (int i = 1; i <= 2; i++) episodePath(volume(2), i),
+      ]);
+    });
+
+    test('原盘菜单播单集播放列表：绑到切出来的那一集，不另建行', () async {
+      await import(<int>[2]);
+      final int before = (await db.allVideoBooks()).length;
+      final BlurayMenuTitleBinding binding =
+          (await ensureBlurayMenuTitleInLibrary(db, playlist(2, '00002')))!;
+      expect(
+        rootRegistry.localPathOrEmpty(binding.row!.videoPath),
+        episodePath(volume(2), 2),
+      );
+      expect(await db.allVideoBooks(), hasLength(before));
+    });
+  });
+
   group('刮削检索词：套装目录名', () {
     String member(String release, String disc, String playlist) =>
         r'V:\U2\'
@@ -406,6 +688,30 @@ void main() {
         videoPath: member(_season1, 'K_ON_BD_02', '00000.p01.mpls'),
       );
       expect(season1.first, 'けいおん！');
+    });
+
+    test('卷号目录 / 介质目录里套着出厂编号目录：取再往上的作品目录名（BUG-6422）', () {
+      const String release = 'ガールズバンドクライ [BDMV] (2024)';
+      expect(
+        videoScrapeTitleCandidates(
+          workTitle: 'UMXX_1083',
+          parsedSeries: '',
+          videoPath: member('$release\\Vol.2', 'UMXX_1083', '00001.p01.mpls'),
+        ).first,
+        'ガールズバンドクライ',
+      );
+      expect(
+        videoScrapeTitleCandidates(
+          workTitle: 'UMXX_1081',
+          parsedSeries: '',
+          videoPath: member(
+            '$release\\棘アリ CD+BD\\BD',
+            'UMXX_1081',
+            '00001.mpls',
+          ),
+        ),
+        contains('棘アリ CD+BD'),
+      );
     });
 
     test('盘内标题是片名时它在前；卷标盘目录的套装目录名仍进候选', () {

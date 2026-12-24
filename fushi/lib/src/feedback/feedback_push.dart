@@ -31,6 +31,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/feedback/feedback_reply_state.dart';
 import 'package:fushi/src/feedback/feedback_store.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show CoalescedAsyncRunner;
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
@@ -191,16 +192,20 @@ class FeedbackPushRegistrar {
   /// 令牌，最多晚这么久发现。
   final Duration reconfirmInterval;
 
-  Future<FeedbackPushSyncResult>? _inFlight;
+  /// 在跑时来的 [sync]（刚提交反馈、刚关开关）在本次之后按最新状态再对齐一次：本次
+  /// 可能已经读过开关与工单列表。
+  late final CoalescedAsyncRunner<FeedbackPushSyncResult> _syncs =
+      CoalescedAsyncRunner<FeedbackPushSyncResult>(_sync);
 
-  /// 按当前开关 / 权限 / 本机工单把服务端登记对齐（见文件头）。并发调用合并成一次。
+  /// 按当前开关 / 权限 / 本机工单把服务端登记对齐（见文件头）。不并发；在跑时来的
+  /// 多次调用合并成补的一次。
   Future<FeedbackPushSyncResult> sync() {
     if (!platform.supported) {
       return Future<FeedbackPushSyncResult>.value(
         const FeedbackPushSyncResult(),
       );
     }
-    return _inFlight ??= _sync().whenComplete(() => _inFlight = null);
+    return _syncs.trigger();
   }
 
   Future<FeedbackPushSyncResult> _sync() async {

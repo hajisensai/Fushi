@@ -59,6 +59,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'image file name in the avatar directory',
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._volumes':
       'volume label written in the package manifest',
+  // 词典翻阅的分类条：代码里写死的几类专门辞书（漢和 / 古語 / 発音 / 文法 …）的书名判据。
+  'lib/src/pages/implementations/dict_browse/dict_browse_group.dart#DictBrowseGroups._kinds':
+      'static dictionary category id',
   // 归档前批量解析真实路径的结果：键是调用方给的磁盘路径归一后的文本（platformPathKey）。
   '../packages/fushi_engine/lib/storage/real_path_resolver.dart#RealPathResolver._identities':
       'normalized absolute file path (platformPathKey)',

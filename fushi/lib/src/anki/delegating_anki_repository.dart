@@ -92,6 +92,10 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
       inner.noteFields(note);
 
   @override
+  Future<String?> miningTargetDeckName(MiningRequestOverrides? overrides) =>
+      inner.miningTargetDeckName(overrides);
+
+  @override
   bool get canSwapMainDefinition => inner.canSwapMainDefinition;
 
   @override

@@ -29,20 +29,16 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_locked_fields.d
 import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dart';
 
 /// 成员视频的本地 (季, 集) 键：优先协调器给出的覆盖（多季合集 / 绝对集号重定向），
-/// 否则按文件名解析（季缺省 1）；解不出集号返回 null。入库、sidecar、旧投影
-/// 三处必须用同一把键，否则同一集会在三个地方绑到不同文件。
-(int, int)? localEpisodeKeyFor(
+/// 否则从路径解析（[localEpisodeOfPath]）；解不出集号返回 null。入库、sidecar、旧投影、
+/// 暂定索引、字幕目标必须用同一把键，否则同一集会在几个地方绑到不同文件。
+LocalEpisodeKey? localEpisodeKeyFor(
   VideoBookRow book,
   Map<String, (int, int)> episodeOverrides,
 ) {
   final (int, int)? override = episodeOverrides[book.bookUid];
-  if (override != null) return override;
-  final VideoNameInfo parsed = parseVideoFilename(
-    p.basename(storedPathNamingText(book.videoPath)),
-  );
-  final int? episode = parsed.episode;
-  if (episode == null) return null;
-  return (parsed.season ?? 1, episode);
+  return override != null
+      ? LocalEpisodeKey.assigned(override)
+      : localEpisodeOfPath(storedPathNamingText(book.videoPath));
 }
 
 /// 分集行 `anidb_match_rating` 的「用户手动钉死」值（Shoko `MatchRating.UserVerified`）；
@@ -1883,7 +1879,7 @@ class VideoMetadataDatabaseStore {
           book,
     ];
     for (final VideoBookRow book in ordered) {
-      final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides);
+      final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides)?.key;
       if (key == null) continue;
       result.putIfAbsent(key, () => book);
     }

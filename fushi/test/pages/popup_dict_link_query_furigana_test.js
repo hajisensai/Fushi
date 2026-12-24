@@ -29,11 +29,13 @@ const assert = require('assert');
 const { loadPopup, makeElement: mkEl } = require('./_popup_dom_host.js');
 
 const linkCalls = [];
+const entryLinkCalls = [];
 const sandbox = loadPopup({
   window: {
     flutter_inappwebview: {
       callHandler(name, ...args) {
         if (name === 'onLinkClick') linkCalls.push(args);
+        if (name === 'onEntryLink') entryLinkCalls.push(args);
         return Promise.resolve(false);
       },
     },
@@ -137,6 +139,18 @@ function renderLink(href) {
   a.append('run '); const s = mkEl('span'); s.append('  away\n'); a.appendChild(s);
   assert.strictEqual(sandbox.window.__test.baseText(a), 'run away');
   assert.strictEqual(sandbox.window.__test.baseText(null), '');
+}
+
+// (6) 词典翻阅（整条阅读）：结构化释义里的链接交原始 href 给宿主按键路由，不直接查词。
+{
+  linkCalls.length = 0;
+  sandbox.window.__fushiArticle = { dictionary: '明鏡国語辞典 第三版', vertical: false, scale: 1 };
+  const a = renderLink('?query=足が棒になる&wildcards=off');
+  a.onclick(fakeEvent);
+  assert.strictEqual(linkCalls.length, 0, 'article mode must not fire a plain lookup');
+  assert.strictEqual(entryLinkCalls.length, 1);
+  assert.deepStrictEqual(entryLinkCalls[0].slice(0, 2), ['?query=足が棒になる&wildcards=off', '足が棒になる']);
+  sandbox.window.__fushiArticle = null;
 }
 
 console.log('all assertions passed');

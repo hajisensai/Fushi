@@ -64,6 +64,10 @@ void main() {
         'audio',
         'toc',
         'find',
+        'dictprev',
+        'dictnext',
+        'top',
+        'bottom',
       });
       expect(
         ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup).length,
