@@ -276,6 +276,7 @@ Future<KavitaSyncAction> _decideKavitaSync({
   required KavitaProgress remote,
   required MangaChapterStateRow? local,
   required KavitaMangaSyncStamp? stamp,
+  required RemoteProgressOwnership ownership,
   required KavitaMangaConflictPrompt? promptConflict,
 }) async {
   final KavitaSyncDecision decision = resolveKavitaProgress(
@@ -286,6 +287,7 @@ Future<KavitaSyncAction> _decideKavitaSync({
     lastSyncAt: stamp?.at,
     // 标已读等同页落库也会刷新 updatedAt；本地仍停在上次一致的页就不算动过。
     lastSyncedPage: stamp?.page,
+    locallyWrittenPage: ownership.writtenSince(stamp?.at),
   );
   if (decision.action != KavitaSyncAction.conflict) return decision.action;
   if (promptConflict == null || local == null) return KavitaSyncAction.none;
@@ -456,10 +458,23 @@ class KavitaMangaSyncSession {
     final String serverId = server.id;
     KavitaProgress? remote;
     KavitaChapterInfo? info;
+    final int descriptorPages = pages;
+    final Future<KavitaChapterInfo>? infoPull = needInfo
+        ? api.getChapterInfo(chapterId)
+        : null;
     final Stopwatch pullClock = Stopwatch()..start();
     final Future<List<Object?>> pull = Future.wait<Object?>(<Future<Object?>>[
-      api.getProgress(chapterId),
-      if (needInfo) api.getChapterInfo(chapterId),
+      api.getProgress(
+        chapterId,
+        totalPages:
+            infoPull?.then(
+              (KavitaChapterInfo i) => i.pages > 0 ? i.pages : descriptorPages,
+              // 章信息取不到时整次拉取由下面的 infoPull 报错，这里不再抛第二份。
+              onError: (Object _) => descriptorPages,
+            ) ??
+            descriptorPages,
+      ),
+      ?infoPull,
     ]);
     Future<List<Object?>>? probe;
     if (reach.isUnreachable(serverId, api, within: pullTimeout)) {
@@ -518,6 +533,7 @@ class KavitaMangaSyncSession {
         remote: remote,
         local: local,
         stamp: stamp,
+        ownership: ownership,
         promptConflict: promptConflict,
       );
       final _KavitaSyncApplied? applied = await _applyKavitaSync(
@@ -613,6 +629,7 @@ class KavitaMangaSyncSession {
             stamps: stamps,
             local: local,
             stamp: stamp,
+            ownership: ownership,
             pages: pages,
             promptConflict: promptConflict,
             now: now,
@@ -638,6 +655,7 @@ class KavitaMangaSyncSession {
     required KavitaMangaSyncStampStore stamps,
     required MangaChapterStateRow? local,
     required KavitaMangaSyncStamp? stamp,
+    required RemoteProgressOwnership ownership,
     required int pages,
     required KavitaMangaConflictPrompt? promptConflict,
     required int Function() now,
@@ -647,6 +665,7 @@ class KavitaMangaSyncSession {
       remote: remote,
       local: local,
       stamp: stamp,
+      ownership: ownership,
       promptConflict: promptConflict,
     );
     if (_closed) return;
@@ -768,10 +787,7 @@ Future<int> reconcileKavitaChapterStates({
       }
       final bool serverFinished = pagesRead >= pages;
       if (local != null && !(serverFinished && local.readAt == null)) continue;
-      final int page = (serverFinished ? pages - 1 : pagesRead).clamp(
-        0,
-        pages - 1,
-      );
+      final int page = kavitaPageIndex(pagesRead, totalPages: pages);
       writes.add((
         chapterKey: chapter.key,
         lastPage: serverFinished ? (local?.lastPage ?? page) : page,

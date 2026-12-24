@@ -119,6 +119,18 @@ void main() {
       );
     });
 
+    test('标已读而服务器章数更多：落到本机副本的最后一章，不越界', () async {
+      final EpubBookRow row = await insert(localSection: 3, baseline: 3);
+      await service.alignLocalWithServerMark(
+        serverConfigId: 'srv',
+        chapterId: 9,
+        read: true,
+        totalPages: 14,
+      );
+      expect((await db.getReaderPosition(row.uid))!.sectionIndex, 11);
+      expect((await service.bindings.bindingFor('B'))!.lastPushedPage, 11);
+    });
+
     test('mark unread without a local position does not invent one', () async {
       final EpubBookRow row = await insert(baseline: 3);
       await service.alignLocalWithServerMark(

@@ -104,29 +104,21 @@ class KavitaEpubSyncSession {
     final KavitaReachability reach = reachability ?? KavitaReachability.session;
     final String serverId = server.id;
     KavitaProgress? remote;
-    KavitaChapterInfo? info;
-    final Future<List<Object?>> pull = Future.wait<Object?>(<Future<Object?>>[
-      api.getProgress(binding.chapterId),
-      // 页数只用来核对两侧的脊柱下标是否对得上；拿不到就当未知放行。
-      api
-          .getChapterInfo(binding.chapterId)
-          .then<Object?>(
-            (KavitaChapterInfo i) => i,
-            onError: (Object _) => null,
-          ),
-    ]);
+    int? serverPages;
+    final Future<KavitaEpubPull> pull = pullKavitaEpubProgress(
+      api,
+      chapterId: binding.chapterId,
+      chapterCount: row.chapterCount,
+    );
     if (reach.isUnreachable(serverId, api, within: pullTimeout)) {
       // 已知不可达：不等，按离线放行（首次推送前再校验）。请求照发、只当探针——
       // 服务器答上来协议层的答话计数就动，标记随之失效。探针自己的失败不用处理。
-      unawaited(pull.then<void>((List<Object?> _) {}, onError: (Object _) {}));
+      unawaited(pull.then<void>((KavitaEpubPull _) {}, onError: (Object _) {}));
     } else {
       try {
-        final List<Object?> results = await pull.timeout(pullTimeout);
-        remote = results[0] as KavitaProgress?;
-        info = results[1] as KavitaChapterInfo?;
+        (:remote, :serverPages) = await pull.timeout(pullTimeout);
       } on Object catch (e, stack) {
         remote = null; // 离线 / 超时 / 服务器错误：放行，稍后首次推送前再校验。
-        info = null;
         reportKavitaSyncFailure(
           source: 'KavitaEpubSync.pull',
           error: e,
@@ -141,15 +133,15 @@ class KavitaEpubSyncSession {
     // 对应。不一致（Fushi 丢了非 HTML / 缺文件的脊柱项，或 Kavita 跳过了某些项）时
     // 任何拉取 / 推送都会落到错的一章，宁可整本不同步——但不能静默：交给调用方
     // 告诉用户这本书的进度不会同步（阅读器弹提示）。
-    if (info != null &&
-        info.pages > 0 &&
-        row.chapterCount > 0 &&
-        info.pages != row.chapterCount) {
+    if (isKavitaPageCountMismatch(
+      server: serverPages,
+      local: row.chapterCount,
+    )) {
       debugPrint(
-        '[kavita-sync] ${row.bookKey}: server lists ${info.pages} sections, '
+        '[kavita-sync] ${row.bookKey}: server lists $serverPages sections, '
         'local copy has ${row.chapterCount}; progress sync disabled',
       );
-      onSectionCountMismatch?.call(info.pages, row.chapterCount);
+      onSectionCountMismatch?.call(serverPages!, row.chapterCount);
       return null;
     }
 
@@ -163,6 +155,7 @@ class KavitaEpubSyncSession {
         binding: binding,
         remote: remote,
         local: local,
+        ownership: ownership,
       );
       KavitaSyncAction action = decision.action;
       if (action == KavitaSyncAction.conflict) {
@@ -233,6 +226,10 @@ class KavitaEpubSyncSession {
       lastSyncAt: _maxOrNull(fresh.lastPushedAt, fresh.lastPulledAt),
       // 拉取成功并决策过 = 已确认服务器状态，推送前不必再校验。
       serverVerified: remote != null,
+      // 没拉到的章数在首次推送前补核对：对不上就不推，同样告诉用户。
+      pageCountVerified: serverPages != null,
+      onPageCountMismatch: (int pages) =>
+          onSectionCountMismatch?.call(pages, row.chapterCount),
       heldPage: heldPage,
       ownership: ownership,
       nowMs: now,
@@ -289,21 +286,43 @@ class KavitaEpubSyncSession {
   }
 }
 
+/// 一次拉取的结果：服务器进度 + 服务器报的章数（给不出时 null）。
+typedef KavitaEpubPull = ({KavitaProgress? remote, int? serverPages});
+
+/// 打开时与后台对账共用的拉取：进度与章数一起取，章数只用来核对两侧的脊柱下标对不对得上。
+Future<KavitaEpubPull> pullKavitaEpubProgress(
+  KavitaApi api, {
+  required int chapterId,
+  required int chapterCount,
+}) async {
+  final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
+    api.getProgress(chapterId, totalPages: chapterCount),
+    fetchKavitaPageCount(api, chapterId),
+  ]);
+  return (
+    remote: results[0] as KavitaProgress?,
+    serverPages: results[1] as int?,
+  );
+}
+
 /// 打开时与后台对账共用的决策：服务器进度 [remote] 对本地位置 [local]，以绑定里的
-/// 同步戳与 `lastPushedPage` 为基线。
+/// 同步戳与 `lastPushedPage` 为基线；[ownership] 记着基线之后本机往服务器写过的页。
 KavitaSyncDecision decideKavitaEpubSync({
   required KavitaBookBinding binding,
   required KavitaProgress remote,
   required ReaderPositionRow? local,
+  required RemoteProgressOwnership ownership,
 }) {
+  final int? syncedAt = _maxOrNull(binding.lastPushedAt, binding.lastPulledAt);
   return resolveKavitaProgress(
     serverPage: remote.lastModifiedUtc == null ? null : remote.pageNum,
     serverModifiedAt: remote.lastModifiedUtc?.millisecondsSinceEpoch,
     localPage: local?.sectionIndex,
     localUpdatedAt: local?.updatedAt,
-    lastSyncAt: _maxOrNull(binding.lastPushedAt, binding.lastPulledAt),
+    lastSyncAt: syncedAt,
     // 章内滚动也会刷新 updatedAt；本地仍停在上次一致的那章就不算动过。
     lastSyncedPage: binding.lastPushedPage,
+    locallyWrittenPage: ownership.writtenSince(syncedAt),
   );
 }
 

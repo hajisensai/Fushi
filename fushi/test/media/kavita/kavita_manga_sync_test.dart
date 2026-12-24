@@ -80,6 +80,13 @@ class _Server {
   /// 非空时推进度挂到它完成，然后服务器才记下那一页（[saveModifiedAt] 为修改时刻）。
   Completer<void>? saveGate;
   int? saveModifiedAt;
+
+  /// 非空时像真 Kavita 那样记账：推进度记下那一页，标已读把进度设成**总页数**（上游
+  /// `ReaderService.MarkChaptersAsRead`：`PagesRead = chapter.Pages`）。
+  int? realPages;
+
+  /// 推进度照收、但答复丢在路上。
+  bool loseSaveResponse = false;
   final Completer<void> saveStarted = Completer<void>();
 
   int chapterInfoCalls = 0;
@@ -139,7 +146,20 @@ class _Server {
             (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
         modifiedAt = saveModifiedAt;
       }
+      if (realPages != null) {
+        if (r.url.path == '/api/Reader/progress') {
+          pageNum =
+              (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
+          modifiedAt = _base + 400 * _min;
+        } else if (r.url.path == '/api/Reader/mark-multiple-read') {
+          pageNum = realPages!;
+          modifiedAt = _base + 400 * _min;
+        }
+      }
       writes.add(r);
+      if (loseSaveResponse && r.url.path == '/api/Reader/progress') {
+        throw http.ClientException('response lost');
+      }
       return http.Response('', 200);
     }),
   );
@@ -904,7 +924,7 @@ void main() {
 
       // 之后答得快了才算恢复。
       server.hang = null;
-      await server.api().getProgress(201);
+      await server.api().getProgress(201, totalPages: 10);
       expect(unreachable(server, within: const Duration(seconds: 30)), isFalse);
     });
 
@@ -1440,5 +1460,90 @@ void main() {
       await session.lateReconcileDone;
       expect(await localPage(), isNull);
     });
+  });
+
+  group('标已读后服务器进度 = 总页数（末页的下一页）', () {
+    /// 读完 10 页的章：推第 9 页 + 标已读，服务器停在 10，基线是 9。
+    Future<_Server> finished() async {
+      await setLocal(8);
+      await stamps.record(_uid, _chapterKey, _base, page: 8);
+      final _Server server = _Server(pageNum: 8, modifiedAt: _base)
+        ..realPages = 10;
+      final KavitaMangaSyncSession session = (await attach(server))!;
+      session.onPageSaved(_chapterKey, 9);
+      await session.close();
+      await pumpEventQueue();
+      expect(server.pageNum, 10);
+      expect(stamps.stampOf(_uid, _chapterKey)?.page, 9);
+      return server;
+    }
+
+    test('重读时打开的拉取超时、之后网络恢复：翻到的页照常推上去', () async {
+      final _Server server = await finished();
+      final Completer<void> hang = Completer<void>();
+      server.hang = hang;
+      final KavitaMangaSyncSession session = (await attach(
+        server,
+        pullTimeout: const Duration(milliseconds: 50),
+      ))!;
+      server.hang = null;
+      hang.complete();
+      session.onPageSaved(_chapterKey, 3);
+      await session.close();
+      expect(server.pushedPages, <int>[9, 3]);
+      expect(server.pageNum, 3);
+    });
+
+    for (final bool withIds in <bool>[true, false]) {
+      test('全程离线重读，联网后打开：直接推本地页，不弹假冲突'
+          '（页数来自${withIds ? '描述符' : 'chapter-info'}）', () async {
+        // chapter-info 报 8 页：读完 = 服务器停在 8，基线 7。
+        final int total = withIds ? 10 : 8;
+        await setLocal(3);
+        await stamps.record(_uid, _chapterKey, _base, page: total - 1);
+        final _Server server = _Server(
+          pageNum: total,
+          modifiedAt: _base + _min,
+        );
+        final KavitaMangaSyncSession session = (await attach(
+          server,
+          entry: _entry(withIds: withIds),
+          prompt: (KavitaProgress s, MangaChapterStateRow _) =>
+              fail('没有别的设备动过，不该弹冲突（服务器页 ${s.pageNum}）'),
+        ))!;
+        await session.close();
+        expect(server.pushedPages, <int>[3]);
+      });
+    }
+  });
+
+  test('推送已被服务器收下、答复丢了：下次打开认得是本机写的，不弹冲突', () async {
+    await setLocal(5);
+    await stamps.record(_uid, _chapterKey, _base, page: 5);
+    final _Server server = _Server(pageNum: 5, modifiedAt: _base)
+      ..realPages = 10;
+    final KavitaMangaSyncSession first = (await attach(server))!;
+    server.loseSaveResponse = true;
+    // 打开时两侧一致、刚记过基线：推送要晚于它。
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    first.onPageSaved(_chapterKey, 7);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(server.pageNum, 7);
+    server.offline = true;
+    first.onPageSaved(_chapterKey, 8);
+    await first.close();
+    await setLocal(8);
+
+    server
+      ..offline = false
+      ..loseSaveResponse = false;
+    reachability = KavitaReachability();
+    final KavitaMangaSyncSession second = (await attach(
+      server,
+      prompt: (KavitaProgress _, MangaChapterStateRow _) =>
+          fail('服务器停在本机自己写的页'),
+    ))!;
+    await second.close();
+    expect(server.pushedPages, <int>[7, 8]);
   });
 }

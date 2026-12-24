@@ -48,6 +48,8 @@ import 'package:fushi/src/media/banner/book_banner_sources.dart'
     show loadBookBannerPickerTarget;
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
+import 'package:fushi_engine/media/kavita/kavita_models.dart'
+    show kavitaPageIndex;
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
@@ -1870,9 +1872,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     final int pages = _asPages(chapter.raw['pages']);
     final Object? rawRead = chapter.raw['pagesRead'];
     if (rawRead == null) return null;
-    final int pagesRead = _asPages(rawRead);
-    if (pages > 0 && pagesRead >= pages) return pages - 1;
-    return pagesRead;
+    return kavitaPageIndex(_asPages(rawRead), totalPages: pages);
   }
 
   static int _asPages(Object? v) => switch (v) {

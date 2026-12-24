@@ -46,7 +46,15 @@ KavitaBookBinding _binding(
 
 /// 假 Kavita：记录推上来的页号；[offline] 时除鉴权外一律断网。
 class _Server {
-  _Server({this.offline = false, this.serverPage = 0, this.serverModifiedAt});
+  _Server({
+    this.offline = false,
+    this.serverPage = 0,
+    this.serverModifiedAt,
+    this.infoPages,
+  });
+
+  /// `Reader/chapter-info` 报的页数；null = 该接口答不出页数。
+  int? infoPages;
 
   bool offline;
   int serverPage;
@@ -80,6 +88,12 @@ class _Server {
                 isUtc: true,
               ).toIso8601String(),
           }),
+          200,
+        );
+      }
+      if (r.url.path == '/api/Reader/chapter-info' && infoPages != null) {
+        return http.Response(
+          jsonEncode(<String, Object?>{'pages': infoPages}),
           200,
         );
       }
@@ -754,6 +768,93 @@ void main() {
       final _Server server = _Server(serverPage: 7, serverModifiedAt: 10);
       await insertBook('C1', _binding(1, lastPushedAt: 1000), localSection: 7);
       expect((await service(server: server).clearCache()).removed, 1);
+    });
+  });
+
+  test('读完后标过已读（服务器页 = 总页数）再重读：不是分叉，推上去就能清', () async {
+    final _Server server = _Server(
+      serverPage: 12,
+      serverModifiedAt: 500000,
+      infoPages: 12,
+    );
+    await insertBook(
+      'C1',
+      _binding(1, lastPushedPage: 11, lastPushedAt: 100),
+      localSection: 3,
+    );
+    final KavitaCacheCleanup result = await service(
+      server: server,
+    ).clearCache();
+    expect(server.pushedPages, <int>[3]);
+    expect(result.removed, 1);
+  });
+
+  group('服务器章数与本机副本对不上', () {
+    for (final int? modifiedAt in <int?>[null, 50]) {
+      test('清理不推错位的章号，也不擅自删'
+          '（服务器${modifiedAt == null ? '没有' : '有'}进度记录）', () async {
+        final _Server server = _Server(
+          serverPage: modifiedAt == null ? 0 : 2,
+          serverModifiedAt: modifiedAt,
+          infoPages: 13,
+        );
+        await insertBook(
+          'C1',
+          _binding(1, lastPushedPage: 2, lastPushedAt: 100),
+          localSection: 7,
+        );
+        final KavitaCacheCleanup result = await service(
+          server: server,
+        ).clearCache();
+        expect(server.pushedPages, isEmpty);
+        expect(result.removed, 0);
+        expect(result.keptUnsyncable, 1);
+        expect(result.keptUnsynced, 0, reason: '打开这本书也同步不了，不能那样提示');
+        expect(deleted, isEmpty);
+
+        // 用户确认放弃这份进度：照样不推，删得掉。
+        final KavitaCacheCleanup discarded = await service(
+          server: server,
+        ).clearCache(discardUnsyncable: true);
+        expect(server.pushedPages, isEmpty);
+        expect(discarded.removed, 1);
+        expect(deleted, <String>['C1']);
+      });
+    }
+
+    test('移除下载：先原样留着，用户确认放弃进度后才删', () async {
+      final _Server server = _Server(infoPages: 13);
+      await insertBook(
+        'D',
+        _binding(3, cachedOnly: false, lastPushedPage: 2),
+        localSection: 7,
+      );
+      expect(
+        await service(server: server).removeDownload('D'),
+        KavitaLocalRemoval.keptUnsyncable,
+      );
+      expect(deleted, isEmpty);
+      expect((await service().bindings.bindingFor('D'))!.cachedOnly, isFalse);
+      expect(
+        await service(
+          server: server,
+        ).removeDownload('D', discardUnsyncable: true),
+        KavitaLocalRemoval.removed,
+      );
+      expect(server.pushedPages, isEmpty);
+    });
+
+    test('确认放弃只对章数对不上的书生效：离线、分叉的照样保留', () async {
+      await insertBook('C1', _binding(1, lastPushedPage: 2), localSection: 7);
+      final KavitaCacheCleanup offline = await service(
+        server: _Server(offline: true, infoPages: 13),
+      ).clearCache(discardUnsyncable: true);
+      expect(offline.keptUnsynced, 1);
+      final KavitaCacheCleanup diverged = await service(
+        server: _Server(serverPage: 9, serverModifiedAt: 500000, infoPages: 12),
+      ).clearCache(discardUnsyncable: true);
+      expect(diverged.keptUnsynced, 1);
+      expect(deleted, isEmpty);
     });
   });
 

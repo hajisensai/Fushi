@@ -27,7 +27,9 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 
 class KavitaProgressRefresher {
   KavitaProgressRefresher({
@@ -142,26 +144,23 @@ class KavitaProgressRefresher {
     KavitaApi api,
   ) async {
     // 网络在锁外：拉取可能要几秒，不能挡开书 / 删书那把锁。
-    final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
-      api.getProgress(binding.chapterId),
-      api
-          .getChapterInfo(binding.chapterId)
-          .then<Object?>(
-            (KavitaChapterInfo i) => i,
-            onError: (Object _) => null,
-          ),
-    ]).timeout(pullTimeout);
-    final KavitaProgress? remote = results[0] as KavitaProgress?;
-    final KavitaChapterInfo? info = results[1] as KavitaChapterInfo?;
+    final (
+      :KavitaProgress? remote,
+      :int? serverPages,
+    ) = await pullKavitaEpubProgress(
+      api,
+      chapterId: binding.chapterId,
+      chapterCount: row.chapterCount,
+    ).timeout(pullTimeout);
     if (remote == null) return false;
-    if (info != null &&
-        info.pages > 0 &&
-        row.chapterCount > 0 &&
-        info.pages != row.chapterCount) {
+    if (isKavitaPageCountMismatch(
+      server: serverPages,
+      local: row.chapterCount,
+    )) {
       // 与开书时同一道安全检查：脊柱章数对不上时页号落不到对的章，整本不同步。
       // 开书时阅读器会提示用户；后台这里只留痕。
       debugPrint(
-        '[kavita-refresh] ${row.bookKey}: server lists ${info.pages} '
+        '[kavita-refresh] ${row.bookKey}: server lists $serverPages '
         'sections, local copy has ${row.chapterCount}; progress sync skipped',
       );
       return false;
@@ -171,7 +170,12 @@ class KavitaProgressRefresher {
       bookKey: row.bookKey,
       remote: remote,
       decide: (KavitaBookBinding fresh, ReaderPositionRow? local) =>
-          decideKavitaEpubSync(binding: fresh, remote: remote, local: local),
+          decideKavitaEpubSync(
+            binding: fresh,
+            remote: remote,
+            local: local,
+            ownership: RemoteProgressOwnership.join(api, binding.chapterId),
+          ),
     );
   }
 }

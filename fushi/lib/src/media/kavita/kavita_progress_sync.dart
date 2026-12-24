@@ -10,6 +10,8 @@
 /// - **不覆盖**：本实例没拉过服务器进度（[serverVerified] 为 false）时，首次推之前
 ///   先读一次服务器进度，若服务器自上次同步后被别处推进过且页号不同，拒绝推送并
 ///   通过 [onServerNewer] 交给 UI（用户裁决后调 [markServerVerified] 再推）；
+/// - **不推错位的页**：页数来自本地副本、没和服务器核对过（`pageCountVerified` 为 false）
+///   时，首次推之前先核对，对不上就此停推（[KavitaProgressSync.pageCountMismatched]）；
 /// - 同一章只有最近打开的会话能写，写入逐个发（[RemoteProgressOwnership]）：关书放手后
 ///   还挂着的旧推送不会把重开后的新页盖回去。
 library;
@@ -21,6 +23,7 @@ import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
 
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
+import 'package:fushi/src/media/kavita/kavita_reachability.dart';
 import 'package:fushi/src/media/remote_progress_ownership.dart';
 
 class KavitaProgressTarget {
@@ -41,6 +44,23 @@ class KavitaProgressTarget {
   final int totalPages;
 }
 
+/// 服务器报的本章页数；服务器答了但给不出页数时 null（当未知放行）。连不上 / 超时照抛：
+/// 那不是「未知」，是还没问到。
+Future<int?> fetchKavitaPageCount(KavitaApi api, int chapterId) async {
+  try {
+    final int pages = (await api.getChapterInfo(chapterId)).pages;
+    return pages > 0 ? pages : null;
+  } on Object catch (e) {
+    if (isKavitaUnreachableError(e)) rethrow;
+    return null;
+  }
+}
+
+/// 两侧页数对不上：Kavita 的页号与本地的脊柱下标不再一一对应，任何拉取 / 推送都会落到
+/// 错的一章。任一侧未知时不算。
+bool isKavitaPageCountMismatch({required int? server, required int local}) =>
+    server != null && local > 0 && server != local;
+
 /// 推送成功回调：页号 + 本地时刻，供调用方记进绑定 / 本地进度戳。
 typedef KavitaPushedCallback =
     void Function(int page, String? bookScrollId, int pushedAtMs);
@@ -60,10 +80,12 @@ class KavitaProgressSync {
     int? lastPushedPage,
     int? lastSyncAt,
     bool serverVerified = false,
+    bool pageCountVerified = true,
     int? heldPage,
     int Function()? nowMs,
     this.onPushed,
     this.onServerNewer,
+    this.onPageCountMismatch,
     this.onPushFailed,
     RemoteProgressOwnership? ownership,
   }) : _api = api,
@@ -72,6 +94,7 @@ class KavitaProgressSync {
        _lastPushedPage = lastPushedPage,
        _lastSyncAt = lastSyncAt,
        _serverVerified = serverVerified,
+       _pageCountVerified = pageCountVerified,
        _heldPage = heldPage,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
@@ -91,6 +114,9 @@ class KavitaProgressSync {
   /// 拒绝推送时回调，参数是服务器当前进度。
   final void Function(KavitaProgress server)? onServerNewer;
 
+  /// 推送前核对发现页数对不上时回调一次，参数是服务器的页数；此后本实例不再推。
+  final void Function(int serverPages)? onPageCountMismatch;
+
   /// 一次推送（含推送前校验、标已读）失败时回调；失败本身照旧按退避重排，不抛给
   /// [flush] 的调用方。调用方据此记诊断，不然离线 / 服务器报错时推送失败无迹可查。
   final void Function(Object error, StackTrace stack)? onPushFailed;
@@ -99,6 +125,13 @@ class KavitaProgressSync {
   int? _lastPushedPage;
   int? _lastSyncAt;
   bool _serverVerified;
+
+  /// [KavitaProgressTarget.totalPages] 已和服务器核对过（或本来就取自服务器）。
+  bool _pageCountVerified;
+  bool _pageCountMismatched = false;
+
+  /// 页数对不上，本地进度没法换成服务器的页号：永远推不了，不是这次没推成。
+  bool get pageCountMismatched => _pageCountMismatched;
 
   int? _pendingPage;
   String? _pendingScrollId;
@@ -157,7 +190,7 @@ class KavitaProgressSync {
   /// 翻页上报（防抖）。[atLanding] = 还停在打开时的落点（关书 / 换章的补报）：落点可能
   /// 与本地存的页不同（读完的章从头看），但同样不是用户翻出来的。
   void reportPage(int page, {String? bookScrollId, bool atLanding = false}) {
-    if (_disposed) return;
+    if (_disposed || _pageCountMismatched) return;
     if (page < 0) return;
     if (_heldPage != null) {
       if (atLanding || page == _heldPage) return;
@@ -202,9 +235,28 @@ class KavitaProgressSync {
     final String? scrollId = _pendingScrollId;
     try {
       if (page != null) {
+        if (!_pageCountVerified) {
+          final int? serverPages = await fetchKavitaPageCount(
+            _api,
+            target.chapterId,
+          );
+          if (isKavitaPageCountMismatch(
+            server: serverPages,
+            local: target.totalPages,
+          )) {
+            _pageCountMismatched = true;
+            _dropPending();
+            _timer?.cancel();
+            _timer = null;
+            onPageCountMismatch?.call(serverPages!);
+            return false;
+          }
+          _pageCountVerified = true;
+        }
         if (!_serverVerified) {
           final KavitaProgress server = await _api.getProgress(
             target.chapterId,
+            totalPages: target.totalPages,
           );
           if (_serverIsNewer(server, page)) {
             // 保持未校验：在用户裁决（[markServerVerified]）之前，之后每次推送都

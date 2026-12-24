@@ -295,8 +295,16 @@ void main() {
           'lastModifiedUtc': '2026-10-26T08:00:00',
         });
       });
-      final KavitaProgress p = await api.getProgress(2);
+      final KavitaProgress p = await api.getProgress(2, totalPages: 20);
       expect(p.pageNum, 9);
+      // 标已读把进度设成总页数：归一成末页的下标，页数晚到（chapter-info 同时在取）也一样。
+      expect((await api.getProgress(2, totalPages: 9)).pageNum, 8);
+      expect(
+        (await api.getProgress(2, totalPages: Future<int>.value(9))).pageNum,
+        8,
+      );
+      // 页数未知：原样。
+      expect((await api.getProgress(2, totalPages: 0)).pageNum, 9);
       expect(p.lastModifiedUtc, DateTime.utc(2026, 10, 26, 8));
     });
   });
@@ -600,13 +608,13 @@ void main() {
         });
         expect(api.answerCount, 0);
         expect(api.lastAnswerLatency, isNull);
-        await api.getProgress(1); // authenticate + get-progress
+        await api.getProgress(1, totalPages: 0); // authenticate + get-progress
         expect(api.answerCount, 2);
         expect(api.lastAnswerLatency, isNotNull);
 
         status = 500;
         await expectLater(
-          api.getProgress(1),
+          api.getProgress(1, totalPages: 0),
           throwsA(isA<KavitaApiException>()),
         );
         expect(api.answerCount, 3);
@@ -614,7 +622,7 @@ void main() {
         for (final int gateway in <int>[502, 503, 504]) {
           status = gateway;
           await expectLater(
-            api.getProgress(1),
+            api.getProgress(1, totalPages: 0),
             throwsA(
               isA<KavitaApiException>().having(
                 (KavitaApiException e) => e.isGatewayUnavailable,

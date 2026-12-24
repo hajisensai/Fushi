@@ -63,6 +63,9 @@ class KavitaSyncDecision {
 ///   两侧相同）；未知为 null。本地页号仍等于它时，本地**没有**动过同步单位——
 ///   [localUpdatedAt] 晚于基线只是因为同一页 / 同一章内的落库（EPUB 章内滚动、
 ///   漫画标已读），不能算「本地推进过」，否则另一台设备一推进就会被误判成冲突。
+/// - [locallyWrittenPage]：上次一致之后本机往服务器写过的页（含答复丢了、不知道成没成
+///   的，见 `RemoteProgressOwnership.writtenSince`）。服务器正停在这一页 = 那条记录是本机
+///   写的，它就是新的一致页，不是别的设备推进的。
 KavitaSyncDecision resolveKavitaProgress({
   required int? serverPage,
   required int? serverModifiedAt,
@@ -70,6 +73,7 @@ KavitaSyncDecision resolveKavitaProgress({
   required int? localUpdatedAt,
   required int? lastSyncAt,
   int? lastSyncedPage,
+  int? locallyWrittenPage,
   int toleranceMs = kKavitaClockSkewToleranceMs,
 }) {
   final bool hasServer = serverModifiedAt != null && serverPage != null;
@@ -92,6 +96,8 @@ KavitaSyncDecision resolveKavitaProgress({
   if (serverPage == localPage) {
     return const KavitaSyncDecision(KavitaSyncAction.none);
   }
+
+  if (serverPage == locallyWrittenPage) lastSyncedPage = serverPage;
 
   final int server = serverModifiedAt!;
   final int local = localUpdatedAt!;

@@ -59,6 +59,13 @@ class _Server {
   /// 非空时推进度挂到它完成，然后服务器才记下那一页（[saveModifiedAt] 为修改时刻）。
   Completer<void>? saveGate;
   int? saveModifiedAt;
+
+  /// 非空时像真 Kavita 那样记账：推进度记下那一页，标已读把进度设成**总页数**（上游
+  /// `ReaderService.MarkChaptersAsRead`：`PagesRead = chapter.Pages`）。
+  int? realPages;
+
+  /// 推进度照收、但答复丢在路上。
+  bool loseSaveResponse = false;
   final Completer<void> saveStarted = Completer<void>();
 
   /// `Reader/chapter-info` 报的页数；null = 该接口不可用（旧行为：放行）。
@@ -107,7 +114,20 @@ class _Server {
             (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
         modifiedAt = saveModifiedAt;
       }
+      if (realPages != null) {
+        if (r.url.path == '/api/Reader/progress') {
+          pageNum =
+              (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
+          modifiedAt = _base + 400 * _min;
+        } else if (r.url.path == '/api/Reader/mark-multiple-read') {
+          pageNum = realPages!;
+          modifiedAt = _base + 400 * _min;
+        }
+      }
       writes.add(r);
+      if (loseSaveResponse && r.url.path == '/api/Reader/progress') {
+        throw http.ClientException('response lost');
+      }
       return http.Response('', 200);
     }),
   );
@@ -638,5 +658,149 @@ void main() {
         isTrue,
       );
     });
+  });
+
+  group('标已读后服务器进度 = 总页数（末页的下一页）', () {
+    Future<KavitaSyncAction> mustNotAsk(
+      KavitaProgress s,
+      ReaderPositionRow? _,
+    ) => fail('没有别的设备动过，不该弹冲突（服务器页 ${s.pageNum}）');
+
+    /// 读完 12 章的书：推第 11 章 + 标已读，服务器停在 12，基线是 11。
+    Future<(EpubBookRow, _Server)> finished() async {
+      final EpubBookRow row = await insertBook(
+        meta: _binding(pushedAt: _base, page: 10).encode(),
+        localSection: 10,
+      );
+      final _Server server = _Server(
+        pageNum: 10,
+        modifiedAt: _base,
+        infoPages: 12,
+      )..realPages = 12;
+      final KavitaEpubSyncSession session = (await attach(row, server))!;
+      session.onPositionSaved(11);
+      await session.close();
+      await pumpEventQueue();
+      expect(server.pageNum, 12);
+      return ((await db.getEpubBook('Book'))!, server);
+    }
+
+    test('重读时打开的拉取超时、之后网络恢复：翻到的页照常推上去', () async {
+      final (EpubBookRow row, _Server server) = await finished();
+      final Completer<void> hang = Completer<void>();
+      server.hang = hang;
+      final KavitaEpubSyncSession session = (await attach(
+        row,
+        server,
+        pullTimeout: const Duration(milliseconds: 50),
+      ))!;
+      server.hang = null;
+      hang.complete();
+      session.onPositionSaved(3);
+      await session.close();
+      expect(server.pushedPages, <int>[11, 3]);
+      expect(server.pageNum, 3);
+    });
+
+    test('全程离线重读，联网后打开：直接推本地页，不弹假冲突', () async {
+      final (EpubBookRow row, _Server server) = await finished();
+      await db.upsertReaderPosition(
+        ReaderPositionsCompanion(
+          bookUid: Value(row.uid),
+          sectionIndex: const Value(3),
+          normCharOffset: const Value(0),
+          updatedAt: Value(_base + 450 * _min),
+        ),
+      );
+      final KavitaEpubSyncSession session = (await attach(
+        row,
+        server,
+        prompt: mustNotAsk,
+      ))!;
+      await session.close();
+      expect(server.pushedPages, <int>[11, 3]);
+    });
+
+    test('没有基线、本地也停在最后一章：两侧一致，记基线', () async {
+      final EpubBookRow row = await insertBook(
+        meta: _binding().encode(),
+        localSection: 11,
+      );
+      final _Server server = _Server(pageNum: 12, modifiedAt: _base);
+      final KavitaEpubSyncSession session = (await attach(
+        row,
+        server,
+        prompt: mustNotAsk,
+      ))!;
+      await session.close();
+      expect(server.pushedPages, isEmpty);
+      expect(
+        KavitaBookBinding.tryParse(
+          (await db.getEpubBook('Book'))!.sourceMetadata,
+        )!.lastPushedPage,
+        11,
+      );
+    });
+  });
+
+  test('打开时没拉到、之后才发现章数对不上：章号一次也不推，并告诉用户', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 2).encode(),
+      localSection: 7,
+    );
+    final _Server server = _Server(offline: true, infoPages: 13);
+    final List<(int, int)> mismatches = <(int, int)>[];
+    final KavitaEpubSyncSession session = (await KavitaEpubSyncSession.attach(
+      db: db,
+      row: row,
+      servers: <KavitaServerConfig>[_server()],
+      apiFor: (KavitaServerConfig _) => server.api(),
+      onSectionCountMismatch: (int s, int l) => mismatches.add((s, l)),
+      reachability: reachability,
+      debounce: const Duration(milliseconds: 20),
+      nowMs: () => _base + 500 * _min,
+    ))!;
+    server.offline = false;
+    session.onPositionSaved(8);
+    await session.close();
+    expect(server.pushedPages, isEmpty);
+    expect(mismatches, <(int, int)>[(13, 12)]);
+  });
+
+  test('推送已被服务器收下、答复丢了：下次打开认得是本机写的，不弹冲突', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 5).encode(),
+      localSection: 5,
+    );
+    final _Server server = _Server(pageNum: 5, modifiedAt: _base, infoPages: 12)
+      ..realPages = 12;
+    final KavitaEpubSyncSession first = (await attach(row, server))!;
+    server.loseSaveResponse = true;
+    first.onPositionSaved(9);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(server.pageNum, 9);
+    server.offline = true;
+    first.onPositionSaved(11);
+    await first.close();
+    await db.upsertReaderPosition(
+      ReaderPositionsCompanion(
+        bookUid: Value(row.uid),
+        sectionIndex: const Value(11),
+        normCharOffset: const Value(0),
+        updatedAt: Value(_base + 450 * _min),
+      ),
+    );
+
+    server
+      ..offline = false
+      ..loseSaveResponse = false;
+    reachability = KavitaReachability();
+    final KavitaEpubSyncSession second = (await attach(
+      (await db.getEpubBook('Book'))!,
+      server,
+      prompt: (KavitaProgress _, ReaderPositionRow? _) => fail('服务器停在本机自己写的页'),
+    ))!;
+    await second.close();
+    expect(server.pushedPages, <int>[9, 11]);
   });
 }

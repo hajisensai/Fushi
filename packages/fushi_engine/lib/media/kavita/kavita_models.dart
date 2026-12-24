@@ -426,6 +426,13 @@ class KavitaChapterInfo {
   bool get isEpub => seriesFormat == KavitaFormat.epub;
 }
 
+/// 服务器报的「读到第几页」换成本机口径的页下标（0 起、最大 [totalPages] - 1）。
+///
+/// Kavita 标已读把进度设成**总页数**（`ReaderService.MarkChaptersAsRead`），比逐页推能到的
+/// 末页大一；两者都是「停在末页」。[totalPages] <= 0 = 未知，原样返回。
+int kavitaPageIndex(int serverPage, {required int totalPages}) =>
+    totalPages > 0 && serverPage >= totalPages ? totalPages - 1 : serverPage;
+
 /// 阅读进度（`ProgressDto`）。`lastModifiedUtc` 只由服务器写入，客户端发送无效。
 class KavitaProgress {
   const KavitaProgress({
@@ -438,10 +445,15 @@ class KavitaProgress {
     this.lastModifiedUtc,
   });
 
-  factory KavitaProgress.fromJson(Map<String, Object?> json) => KavitaProgress(
+  /// [totalPages] 是本章总页数（未知 0）：[pageNum] 在这里就归一成页下标（见
+  /// [kavitaPageIndex]），之后的对账、推送前校验、清理都不会见到「末页的下一页」。
+  factory KavitaProgress.fromJson(
+    Map<String, Object?> json, {
+    required int totalPages,
+  }) => KavitaProgress(
     volumeId: _asInt(json['volumeId']),
     chapterId: _asInt(json['chapterId']),
-    pageNum: _asInt(json['pageNum']),
+    pageNum: kavitaPageIndex(_asInt(json['pageNum']), totalPages: totalPages),
     seriesId: _asInt(json['seriesId']),
     libraryId: _asInt(json['libraryId']),
     bookScrollId: _asStringOrNull(json['bookScrollId']),

@@ -7,6 +7,7 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:http/http.dart' as http;
@@ -55,7 +56,11 @@ class _Server {
   int? infoPages;
   final List<http.Request> writes = <http.Request>[];
 
-  KavitaApi api() => KavitaApi(
+  /// 同一台服务器始终是同一个协议层实例（生产里由 `KavitaApiRegistry` 保证）。
+  KavitaApi api() => _api ??= _newApi();
+  KavitaApi? _api;
+
+  KavitaApi _newApi() => KavitaApi(
     serverUrl: 'https://kavita.example.com',
     apiKey: 'K',
     client: MockClient((http.Request r) async {
@@ -171,6 +176,20 @@ void main() {
     final _Server server = _Server(pageNum: 9, modifiedAt: _base + 60 * _min);
     expect(await run(refresher(), server), 0);
     expect((await db.getReaderPosition(row.uid))!.sectionIndex, 5);
+  });
+
+  test('服务器停在本机自己写的页（答复丢了）、本地又翻回基线：不拿它盖本地', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 3).encode(),
+      localSection: 3,
+    );
+    final _Server server = _Server(pageNum: 9, modifiedAt: _base + 60 * _min);
+    RemoteProgressOwnership.join(
+      server.api(),
+      43011,
+    ).noteWritten(9, _base + 60 * _min);
+    expect(await run(refresher(), server), 0);
+    expect((await db.getReaderPosition(row.uid))!.sectionIndex, 3);
   });
 
   test('server reset to page 0 is a conflict, not adopted', () async {

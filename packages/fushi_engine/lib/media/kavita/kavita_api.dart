@@ -460,13 +460,22 @@ class KavitaApi {
   // ---- 进度 ----
 
   /// 读章节进度。服务器没有记录时回 pageNum 0 的空进度（`lastModifiedUtc` 缺）。
-  Future<KavitaProgress> getProgress(int chapterId) async {
+  ///
+  /// [totalPages] 是本章总页数，页号据此归一成页下标（见 [kavitaPageIndex]）；确实不知道
+  /// 传 0。要靠同时发出的 `chapter-info` 才知道的，直接传那个 future。
+  Future<KavitaProgress> getProgress(
+    int chapterId, {
+    required FutureOr<int> totalPages,
+  }) async {
     final http.Response res = await _send(
       'GET',
       '/api/Reader/get-progress',
       query: <String, String>{'chapterId': '$chapterId'},
     );
-    return KavitaProgress.fromJson(_decodeMap(res));
+    return KavitaProgress.fromJson(
+      _decodeMap(res),
+      totalPages: await totalPages,
+    );
   }
 
   Future<void> saveProgress(KavitaProgress progress) async {
