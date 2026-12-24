@@ -211,15 +211,19 @@ class MangaUpscaleService {
   MangaUpscaleService._()
     : _downloadModels = null,
       _assets = modelAssets,
+      _modelsDir = _defaultModelsDir,
+      _cacheDir = _defaultCacheDir,
       _resolveRuntime = resolveComputeOnnxRuntime,
       _claim = claimForNativeEngine,
       _testEngine = null;
 
-  /// 测试用：注入下载实现、管理器、运行时解析与引擎。
+  /// 测试用：注入下载实现、管理器、目录、运行时解析与引擎。
   @visibleForTesting
   MangaUpscaleService.forTesting({
     required MangaUpscaleModelDownload download,
     ModelAssetManager? assets,
+    Future<Directory> Function() modelsDir = _defaultModelsDir,
+    Future<Directory> Function() cacheDir = _defaultCacheDir,
     Future<ComputeOnnxRuntime?> Function() resolveRuntime =
         resolveComputeOnnxRuntime,
     ComputeOnnxRuntime Function(ComputeOnnxRuntime runtime) claim =
@@ -227,6 +231,8 @@ class MangaUpscaleService {
     FushiComputeUpscale? engine,
   }) : _downloadModels = download,
        _assets = assets ?? modelAssets,
+       _modelsDir = modelsDir,
+       _cacheDir = cacheDir,
        _resolveRuntime = resolveRuntime,
        _claim = claim,
        _testEngine = engine;
@@ -234,6 +240,8 @@ class MangaUpscaleService {
   /// null = 用 provider 自带的下载（[MangaUpscaleModelAsset.install]）。
   final MangaUpscaleModelDownload? _downloadModels;
   final ModelAssetManager _assets;
+  final Future<Directory> Function() _modelsDir;
+  final Future<Directory> Function() _cacheDir;
   final Future<ComputeOnnxRuntime?> Function() _resolveRuntime;
   final ComputeOnnxRuntime Function(ComputeOnnxRuntime runtime) _claim;
   final FushiComputeUpscale? _testEngine;
@@ -282,11 +290,7 @@ class MangaUpscaleService {
 
   Future<bool> _ensureEngineStarted(ComputeOnnxRuntime runtime) =>
       _started ??= () async {
-        final Directory cache = Directory(
-          AppStorageArea.mangaUpscaleCache.pathUnder(
-            (await AppPaths.appCacheRootDirectory()).path,
-          ),
-        );
+        final Directory cache = await _cacheDir();
         final NativeCallException? failed = _engine.start(
           ortPath: runtime.ortPath,
           cacheDir: cache.path,
@@ -311,7 +315,13 @@ class MangaUpscaleService {
         return true;
       }();
 
-  Future<Directory> _modelsDir() async => Directory(
+  static Future<Directory> _defaultCacheDir() async => Directory(
+    AppStorageArea.mangaUpscaleCache.pathUnder(
+      (await AppPaths.appCacheRootDirectory()).path,
+    ),
+  );
+
+  static Future<Directory> _defaultModelsDir() async => Directory(
     p.join(
       AppStorageArea.mangaUpscaleModels.pathUnder(
         (await AppPaths.supportRootDirectory()).path,

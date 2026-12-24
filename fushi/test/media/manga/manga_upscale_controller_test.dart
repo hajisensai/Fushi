@@ -11,8 +11,6 @@ import 'package:fushi/src/asr_host/gpu_acceleration.dart'
         claimForNativeEngine;
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
-import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_asr_core/asr_core.dart'
     show DownloadableModelFile, ModelDownloadEvent;
 import 'package:fushi_compute/fushi_compute.dart';
@@ -348,31 +346,22 @@ void main() {
     late Directory root;
     late _FakeUpscaleEngine engine;
 
-    setUp(() async {
+    setUp(() {
       root = Directory.systemTemp.createTempSync('manga_upscale_cuda_');
-      AppPaths.debugDataRootReader = () async => root.path;
       engine = _FakeUpscaleEngine();
-      final File model = File(
-        p.join(
-          AppStorageArea.mangaUpscaleModels.pathUnder(
-            (await AppPaths.supportRootDirectory()).path,
-          ),
-          kMangaUpscaleModelsVersion,
-          kMangaUpscaleArtCnn.fileName,
-        ),
-      )..createSync(recursive: true);
-      model.writeAsBytesSync(Uint8List(kMangaUpscaleArtCnn.expectedBytes));
+      File(
+        p.join(root.path, kMangaUpscaleArtCnn.fileName),
+      ).writeAsBytesSync(Uint8List(kMangaUpscaleArtCnn.expectedBytes));
     });
-    tearDown(() {
-      AppPaths.debugDataRootReader = null;
-      root.deleteSync(recursive: true);
-    });
+    tearDown(() => root.deleteSync(recursive: true));
 
     MangaUpscaleService service(bool Function() acquire) {
       final NativeCudaLease lease = NativeCudaLease(acquire);
       return MangaUpscaleService.forTesting(
         download: (Directory _, List<MangaUpscaleModelFile> _) =>
             const Stream<ModelDownloadEvent>.empty(),
+        modelsDir: () async => root,
+        cacheDir: () async => root,
         resolveRuntime: () async => const ComputeOnnxRuntime(
           ortPath: 'ort.dll',
           gpuBackend: FfcUpscaleBackend.cuda,
