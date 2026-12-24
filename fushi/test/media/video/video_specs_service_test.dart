@@ -900,7 +900,22 @@ void main() {
       late DateTime clock;
       late VideoSpecsService nas;
 
+      /// 服务此刻设着的唤醒（撤掉的、响过的不算）。
+      late List<_FakeTimer> timers;
+      List<_FakeTimer> armed() =>
+          timers.where((_FakeTimer t) => t.isActive).toList();
+
+      /// 时间走到下一次唤醒并让它响，返回等了多久。
+      Future<Duration> ring() async {
+        final _FakeTimer timer = armed().single;
+        clock = clock.add(timer.duration);
+        timer.fire();
+        await nas.drain();
+        return timer.duration;
+      }
+
       setUp(() {
+        timers = <_FakeTimer>[];
         online = false;
         asked = 0;
         clock = DateTime(2026, 12, 25);
@@ -914,6 +929,11 @@ void main() {
           volumeOnline: (String _) async {
             asked++;
             return online;
+          },
+          startTimer: (Duration duration, void Function() onFire) {
+            final _FakeTimer timer = _FakeTimer(duration, onFire);
+            timers.add(timer);
+            return timer;
           },
         );
       });
@@ -940,6 +960,105 @@ void main() {
         await nas.resolve(writeFile('other.mkv'));
         await nas.drain();
         expect(paths.every(nas.isResolved), isTrue);
+      });
+
+      List<String> offline(int count) {
+        final List<String> paths = <String>[
+          for (int i = 0; i < count; i++) writeFile('w$i.mkv'),
+        ];
+        paths.forEach(away);
+        return paths;
+      }
+
+      test('断开后没有别的文件可探：冷却到期只放一个去试，读到就自动补完', () async {
+        final List<String> paths = offline(30);
+        await nas.openDemand().want(paths);
+        await nas.drain();
+        expect(paths.where(nas.isResolved), isEmpty);
+
+        paths.forEach(back);
+        online = true;
+        expect(armed(), hasLength(1), reason: '一次性的唤醒，不是周期轮询');
+        expect(await ring(), kVideoSpecsProbeRetryCooldown);
+        expect(paths.every(nas.isResolved), isTrue);
+        expect(armed(), isEmpty, reason: '没有欠着的就不再设');
+      });
+
+      test('试的那个文件已经被删：存储在线就放开其余的', () async {
+        final List<String> paths = offline(5);
+        await nas.openDemand().want(paths);
+        await nas.drain();
+        paths.skip(1).forEach(back);
+        online = true;
+        await ring();
+        expect(paths.skip(1).every(nas.isResolved), isTrue);
+        expect(nas.isResolved(paths.first), isFalse);
+        expect(armed(), isEmpty);
+      });
+
+      test('一直离线：每次只问一个文件，间隔逐次翻倍', () async {
+        final List<String> paths = offline(20);
+        await nas.openDemand().want(paths);
+        await nas.drain();
+        final int first = asked;
+        final List<Duration> waits = <Duration>[
+          for (int i = 0; i < 4; i++) await ring(),
+        ];
+        expect(waits, <Duration>[
+          for (final int times in <int>[1, 2, 4, 8])
+            kVideoSpecsProbeRetryCooldown * times,
+        ]);
+        expect(asked - first, 4, reason: '每次唤醒只问一次在不在');
+        expect(probed, isEmpty);
+      });
+
+      test('暂停 / 关掉 / 销毁：唤醒立即撤掉', () async {
+        final List<String> paths = offline(3);
+        final VideoSpecsDemand demand = nas.openDemand();
+        await demand.want(paths);
+        await nas.drain();
+        demand.pause();
+        expect(armed(), isEmpty);
+        demand.resume();
+        await nas.drain();
+        expect(armed(), hasLength(1), reason: '回来后仍离线，重新设');
+        demand.close();
+        expect(armed(), isEmpty);
+
+        final VideoSpecsDemand again = nas.openDemand();
+        await again.want(paths);
+        again.retry();
+        await nas.drain();
+        expect(armed(), hasLength(1));
+        nas.dispose();
+        expect(armed(), isEmpty);
+        nas = VideoSpecsService(db);
+      });
+
+      test('暂停期间才读不到的：不设唤醒', () async {
+        final List<String> paths = offline(3);
+        final VideoSpecsDemand demand = nas.openDemand();
+        final Future<void> want = demand.want(paths);
+        demand.pause();
+        await want;
+        await nas.drain();
+        expect(armed(), isEmpty);
+      });
+
+      test('查在不在线的当口接回来了：当场读到，不搁下', () async {
+        final String path = offline(1).single;
+        final VideoSpecsService flap = VideoSpecsService(
+          db,
+          probe: (String _) async => facts(),
+          volumeOnline: (String _) async {
+            back(path);
+            return true;
+          },
+        );
+        addTearDown(flap.dispose);
+        await flap.openDemand().want(<String>[path]);
+        await flap.drain();
+        expect(flap.isResolved(path), isTrue);
       });
 
       test('库里有上次探到的：离线时照用，不盖掉', () async {
@@ -980,6 +1099,32 @@ void main() {
         await pulled.drain();
         expect(pulled.isResolved(path), isFalse);
       });
+    });
+
+    test('探测流程自己抛异常：搁下，不空转', () async {
+      final String path = writeFile('boom.mkv');
+      File(path).deleteSync();
+      int asked = 0;
+      final VideoSpecsService broken = VideoSpecsService(
+        db,
+        probe: (String _) async => facts(),
+        volumeOnline: (String _) async {
+          // 修前会一直重来：第 50 次起放行，用例才停得下来。
+          if (++asked < 50) throw StateError('boom');
+          return false;
+        },
+      );
+      addTearDown(broken.dispose);
+      final VideoSpecsDemand demand = broken.openDemand();
+      await demand.want(<String>[path]);
+      await broken.drain();
+      expect(asked, 1);
+      expect(demand.contains(path), isTrue, reason: '仍欠着结论');
+      expect(broken.isResolved(path), isFalse);
+
+      demand.retry();
+      await broken.drain();
+      expect(asked, 2, reason: '明示再试才再来一次');
     });
 
     test('正在探时文件又被换掉：旧内容的结果作废，接着重探', () async {
@@ -1045,4 +1190,27 @@ void main() {
       }
     });
   });
+}
+
+/// 由用例手动触发的 [Timer]。
+class _FakeTimer implements Timer {
+  _FakeTimer(this.duration, this._onFire);
+
+  final Duration duration;
+  final void Function() _onFire;
+  bool _active = true;
+
+  void fire() {
+    _active = false;
+    _onFire();
+  }
+
+  @override
+  void cancel() => _active = false;
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => _active ? 0 : 1;
 }
