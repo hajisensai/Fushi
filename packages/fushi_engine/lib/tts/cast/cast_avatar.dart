@@ -54,7 +54,7 @@ class CastAvatar {
     required this.section,
   }) : origin = null;
 
-  /// 从本机还没有的一卷起用：记录留着、[castAvatarAt] 不选它，等 [resolvePendingCastAvatars]
+  /// 从本机还没有的一卷起用：记录留着，等 [resolvePendingCastAvatars]
   /// 对上本机的书。
   const CastAvatar.pending({
     required this.file,
@@ -191,7 +191,8 @@ bool resolvePendingCastAvatars(
 
 /// 播到 [book] 的 [section] 时用哪张：起点已经到了的里面最靠后的；都没到就用最早的那张（只有
 /// 一张时全系列都是它）。[volumes] 是系列各卷的先后；不在里面的卷排在最前。起点相同取
-/// [avatars] 里靠后的。还等着那一卷导入的（[CastAvatar.isPending]）不参与。
+/// [avatars] 里靠后的。还等着那一卷导入的（[CastAvatar.isPending]）排不了先后，只在一张能排的
+/// 都没有时用第一张（只导入了第 2 卷、头像从第 1 卷起用时，角色仍有头像）。
 CastAvatar? castAvatarAt(
   Iterable<CastAvatar> avatars, {
   required String book,
@@ -209,8 +210,12 @@ CastAvatar? castAvatarAt(
   );
   CastAvatar? reached;
   CastAvatar? first;
+  CastAvatar? waiting;
   for (final CastAvatar a in avatars) {
-    if (a.isPending) continue;
+    if (a.isPending) {
+      waiting ??= a;
+      continue;
+    }
     final ({int volume, int section}) own = (
       volume: volumes.indexOf(a.book),
       section: a.section,
@@ -221,5 +226,5 @@ CastAvatar? castAvatarAt(
     }
     if (first == null || compare(first, own) >= 0) first = a;
   }
-  return reached ?? first;
+  return reached ?? first ?? waiting;
 }

@@ -463,7 +463,7 @@ void main() {
     expect(again.volumes.single.replacesAudio, isTrue);
     expect(again.needsConfirm, isTrue);
 
-    final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
+    final MediaPackageUndoResult undo = await revertMangaAudioPackageImport(
       target,
       'r1',
     );
@@ -505,7 +505,7 @@ void main() {
     final MangaAudioScript stale = await mangaAudioScriptStoreFor(
       source,
     ).load(_bookKey);
-    final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
+    final MediaPackageUndoResult undo = await revertMangaAudioPackageImport(
       source,
       'r2',
     );
@@ -610,7 +610,7 @@ void main() {
       runId: 'r-moved',
     );
     await retireOne(source);
-    final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
+    final MediaPackageUndoResult undo = await revertMangaAudioPackageImport(
       source,
       'r-moved',
     );
@@ -639,7 +639,7 @@ void main() {
       ),
     );
 
-    final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
+    final MediaPackageUndoResult undo = await revertMangaAudioPackageImport(
       target,
       'r5',
     );
@@ -888,7 +888,7 @@ void main() {
     expect(_avatarFiles(target), isEmpty, reason: '档案没存成，不留孤儿图片');
     expect(await targetDb.getAllMediaCollections(), hasLength(1));
 
-    final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
+    final MediaPackageUndoResult undo = await revertMangaAudioPackageImport(
       target,
       'r6',
     );

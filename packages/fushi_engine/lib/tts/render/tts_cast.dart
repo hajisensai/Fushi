@@ -801,6 +801,15 @@ class TtsCastStore {
   Future<void> save(String bookKey, TtsCast cast) =>
       _serialized(bookKey, () => _write(bookKey, cast));
 
+  /// 这本书有没有选角表。
+  Future<bool> exists(String bookKey) => _file(bookKey).exists();
+
+  /// 删掉整份选角表（撤销导入：导入之前没有）。
+  Future<void> delete(String bookKey) => _serialized(bookKey, () async {
+    final File f = _file(bookKey);
+    if (await f.exists()) await f.delete();
+  });
+
   Future<void> _write(String bookKey, TtsCast cast) async {
     final File f = _file(bookKey);
     await f.parent.create(recursive: true);

@@ -614,7 +614,11 @@ void mergeSeriesMemberOrder(List<String> members, List<String> ordered) {
     if (!members.contains(key)) {
       final int at = previous == null ? -1 : members.indexOf(previous);
       if (at < 0) {
-        members.add(key);
+        // 前面没有认识的卷：插在后面第一个已在的卷之前（先导入第 2 卷、再导入第 1 卷）。
+        final int next = members.indexWhere(
+          ordered.sublist(ordered.indexOf(key) + 1).contains,
+        );
+        members.insert(next < 0 ? members.length : next, key);
       } else {
         members.insert(at + 1, key);
       }

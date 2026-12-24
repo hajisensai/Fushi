@@ -296,6 +296,7 @@ Future<MangaBatchVolumeResult> _importOneVolume({
         );
       case ImportCarrier.mangaBatchFolder:
       case ImportCarrier.mangaAudioPackage:
+      case ImportCarrier.audiobookPackage:
       case ImportCarrier.epub:
       case ImportCarrier.text:
         // 有声漫画包不是一卷漫画，要走它自己的导入页（逐卷认本机同一卷、确认替换），

@@ -122,7 +122,7 @@ void main() {
     );
   });
 
-  test('等着的不参与选择，对上之后按卷章选；同一起点本机已有的留本机的', () {
+  test('等着的只作兜底，对上之后按卷章选；同一起点本机已有的留本机的', () {
     const CastAvatar waiting = CastAvatar.pending(
       file: 'w.png',
       origin: _vol2,
@@ -134,7 +134,7 @@ void main() {
       section: 5,
       volumes: <String>['k1', 'k2'],
     )?.file;
-    expect(pick(<CastAvatar>[waiting], 'k1'), isNull);
+    expect(pick(<CastAvatar>[waiting], 'k1'), 'w.png', reason: '一张能排的都没有');
     expect(pick(<CastAvatar>[_at('a.png', 'k1', 9), waiting], 'k1'), 'a.png');
 
     final CastAvatars avatars = _one(<CastAvatar>[_at('a.png', 'k1'), waiting]);

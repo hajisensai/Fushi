@@ -4730,6 +4730,7 @@ class SourceLibraryScanner {
       case ImportCarrier.mangaBatchFolder:
       case ImportCarrier.mangaMokuro:
       case ImportCarrier.mangaAudioPackage:
+      case ImportCarrier.audiobookPackage:
       case ImportCarrier.epub:
       case ImportCarrier.text:
         _log(

@@ -399,9 +399,27 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       _loaded = loaded;
       _bookMissing = loaded == null;
       _existing = existing;
+      if (_queue.latestFor(widget.bookKey) == null && existing.isGenerated) {
+        _adoptOptions(existing);
+      }
     });
     unawaited(_loadVolumes());
     await _rebuildPlan();
+  }
+
+  /// 没有任务记录（成品是从别的设备装来的）：默认声音与成品选项从现有的章里取。
+  void _adoptOptions(TtsExistingAudiobook existing) {
+    final TtsStudioRenderOptions last = TtsStudioRenderOptions.forBook(
+      null,
+      existing,
+    );
+    _pause = last.pause;
+    _loudness = last.normalizeLoudness;
+    _opus = last.opus;
+    final String? preset = ttsStudioLastPresetId(null, existing);
+    if (_presets.any((TtsVoicePreset p) => p.id == preset)) {
+      _voice.pick(preset!);
+    }
   }
 
   /// 读这本书现有的有声书（与 `tts.studio.*` 操作同一个判据）。

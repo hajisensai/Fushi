@@ -42,6 +42,10 @@ class MediaPackageException implements Exception {
       '${details.isEmpty ? '' : ' [${details.take(5).join(', ')}]'}';
 }
 
+/// 撤销导入的结论：`done` / `partial`（有的部分在导入之后又被改过，没覆盖）/ `superseded`
+/// （全都被改过或日志已不在）/ `failed`。
+typedef MediaPackageUndoResult = ({String status, String message});
+
 /// 用户取消了导出 / 导入。
 class MediaPackageCancelled implements Exception {
   const MediaPackageCancelled();

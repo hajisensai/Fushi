@@ -34,7 +34,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_origins.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_package.dart';
-import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
+import 'package:fushi/src/media/audiobook/tts/cast/series_cast_package.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart'
@@ -729,62 +729,6 @@ Future<Map<String, Object?>?> _importSeries(
       incoming = null;
     }
   }
-  final FushiDatabase db = host.database;
-  final SeriesCastStore store = seriesCastStoreFor(host);
-  String? seriesKey;
-  for (final _VolumeOutcome o in members) {
-    if (o.created) continue;
-    seriesKey = await resolveSeriesKey(host, o.bookKey!);
-    if (seriesKey != null) break;
-  }
-  final List<Map<String, Object?>> collectionAdds = <Map<String, Object?>>[];
-  final List<String> linksAdded = <String>[];
-  // 日志条目先登记、再逐步改：中途抛出时已做的那几步（建合集、进合集、关联）照样能撤。
-  final Map<String, Object?> entry = <String, Object?>{
-    'members': <String>[for (final _VolumeOutcome o in members) o.bookKey!],
-    'collectionAdds': collectionAdds,
-    'linksAdded': linksAdded,
-  };
-  journal.add(entry);
-  if (seriesKey == null) {
-    final String name = series.title.trim().isNotEmpty
-        ? series.title.trim()
-        : members.first.plan.volume.title.trim();
-    final bool existed =
-        await db.getMediaCollectionByNaturalKey(name, 'collection') != null;
-    final int id = await db.createMediaCollection(name);
-    if (!existed) entry['createdCollection'] = id;
-    seriesKey = '$kSeriesKeyCollectionPrefix$id';
-  }
-  entry['seriesKey'] = seriesKey;
-  final int? collection = seriesCollectionId(seriesKey);
-  final Map<String, String> joining = <String, String>{};
-  for (final _VolumeOutcome o in members) {
-    final String bookKey = o.bookKey!;
-    if (await resolveSeriesKey(host, bookKey) != null) continue;
-    if (collection != null) {
-      final EpubBookRow? row = await db.getEpubBook(bookKey);
-      if (row == null) continue;
-      joining[bookKey] = row.uid.isNotEmpty ? row.uid : bookKey;
-    } else {
-      await store.link(bookKey, seriesKey);
-      linksAdded.add(bookKey);
-    }
-  }
-  if (collection != null) {
-    await db.addAllToCollection(collection, <CollectionMemberAddition>[
-      for (final String entryKey in joining.values)
-        CollectionMemberAddition.of(MediaKind.epub, entryKey),
-    ]);
-    collectionAdds.addAll(<Map<String, Object?>>[
-      for (final MapEntry<String, String> e in joining.entries)
-        <String, Object?>{
-          'collection': collection,
-          'entryKey': e.value,
-          'bookKey': e.key,
-        },
-    ]);
-  }
   final CastAvatarImport avatars = await CastAvatarImport.open(
     host,
     stagingDir: staging,
@@ -809,45 +753,19 @@ Future<Map<String, Object?>?> _importSeries(
       ..clear()
       ..addAll(localized);
   }
-  final List<String> seriesBooks = await seriesMemberBooks(host, seriesKey);
-  List<String> installed = const <String>[];
-  Set<String> replaced = const <String>{};
-  final SeriesCastProfile after;
-  try {
-    after = await store.update(seriesKey, (SeriesCastProfile profile) async {
-      entry['before'] = jsonDecode(jsonEncode(profile.toJson()));
-      final Set<String> previous = castAvatarFiles(<CastAvatars>[
-        profile.voices.avatars,
-      ]);
-      if (incoming != null) mergeImportedSeriesProfile(profile, incoming);
-      mergeSeriesMemberOrder(profile.members, <String>[
-        for (final _VolumeOutcome o in members) o.bookKey!,
-      ]);
-      // 等着的头像（这个包带来的、以前导入留下的）：那一卷已经在系列里的对上。
-      resolvePendingCastAvatars(
-        profile.voices.avatars,
-        await castAvatarOriginCandidates(
-          host,
-          seriesBooks,
-          pendingCastAvatarOrigins(profile.voices.avatars),
-        ),
-      );
-      final List<CastAvatars> merged = <CastAvatars>[profile.voices.avatars];
-      replaced = previous.difference(castAvatarFiles(merged));
-      installed = avatars.usedBy(merged);
-      // 图片先落盘、档案后存：先登记，中途抛出撤销也删得掉。
-      entry['avatarFiles'] = installed;
-      await avatars.install(installed);
-    });
-  } catch (_) {
-    await avatars.discard(installed);
-    rethrow;
-  }
-  await deleteUnusedCastAvatars(host, replaced, <CastAvatars>[
-    after.voices.avatars,
-  ]);
-  entry['after'] = after.toJson();
-  return entry;
+  return importPackageSeries(
+    host,
+    title: series.title.trim().isNotEmpty
+        ? series.title
+        : members.first.plan.volume.title,
+    incoming: incoming,
+    members: <PackageSeriesMember>[
+      for (final _VolumeOutcome o in members)
+        (bookKey: o.bookKey!, created: o.created),
+    ],
+    avatars: avatars,
+    journal: journal,
+  );
 }
 
 Future<void> _pruneUndoRuns(
@@ -875,19 +793,8 @@ Future<void> _pruneUndoRuns(
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// 撤销
-// ─────────────────────────────────────────────────────────────────────────
-
-/// 撤销结论：`done` / `partial`（有卷 / 系列在导入之后又被改过，没覆盖）/
-/// `superseded`（全都被改过或日志已不在）/ `failed`。
-typedef MangaPackageUndoResult = ({String status, String message});
-
-Map<String, Object?> _withoutUpdated(Map<String, Object?> json) =>
-    Map<String, Object?>.of(json)..remove('updated');
-
 /// 按 [runId] 的撤销日志撤销一次导入。[busy] 判本机卷是否在标注 / 生成。
-Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
+Future<MediaPackageUndoResult> revertMangaAudioPackageImport(
   AudioProductionHost host,
   String runId, {
   MangaPackageBusyCheck? busy,
@@ -917,7 +824,6 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
         if (reason != null) return (status: 'failed', message: reason);
       }
       final FushiDatabase db = host.database;
-      final SeriesCastStore store = seriesCastStoreFor(host);
       final List<String> kept = <String>[];
       final Set<String> keptVolumes = <String>{};
       final Set<String> deletedVolumes = <String>{};
@@ -1001,66 +907,14 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
       // 系列在卷之后撤：留下没撤的卷（导入之后又被改过）还要待在原来的系列 / 合集里，
       // 这样的系列档案也不放回导入前（放回会把这些卷从成员里抹掉），只摘掉已撤卷的成员。
       for (final Map<String, Object?> s in series.reversed) {
-        final Object? rawKey = s['seriesKey'];
-        final String? seriesKey = rawKey is String ? rawKey : null;
-        final bool keepsMember = <Object?>[
-          ...?(s['members'] as List<Object?>?),
-        ].any((Object? k) => keptVolumes.contains('$k'));
-        final Object? before = s['before'];
-        final Object? after = s['after'];
-        if (seriesKey != null && after is Map) {
-          await store.update(seriesKey, (SeriesCastProfile profile) {
-            final bool untouched =
-                jsonEncode(_withoutUpdated(profile.toJson())) ==
-                jsonEncode(_withoutUpdated(Map<String, Object?>.from(after)));
-            final SeriesCastProfile? previous = SeriesCastProfile.fromJson(
-              before,
-            );
-            if (untouched && !keepsMember && previous != null) {
-              profile.assignFrom(previous);
-            } else {
-              if (!untouched) kept.add(seriesKey);
-              profile.members.removeWhere(deletedVolumes.contains);
-            }
-          });
-        }
-        if (seriesKey != null && s['avatarFiles'] is List) {
-          await deleteUnusedCastAvatars(
+        kept.addAll(
+          await revertPackageSeries(
             host,
-            (s['avatarFiles']! as List<Object?>).whereType<String>(),
-            <CastAvatars>[(await store.load(seriesKey)).voices.avatars],
-          );
-        }
-        final Map<int, List<CollectionMemberKey>> leaving =
-            <int, List<CollectionMemberKey>>{};
-        for (final Object? add
-            in (s['collectionAdds'] as List<Object?>?) ?? const <Object?>[]) {
-          if (add is! Map || keptVolumes.contains('${add['bookKey']}')) {
-            continue;
-          }
-          (leaving[(add['collection']! as num).toInt()] ??=
-                  <CollectionMemberKey>[])
-              .add((
-                mediaType: MediaKind.epub.dbValue,
-                entryKey: '${add['entryKey']}',
-              ));
-        }
-        for (final MapEntry<int, List<CollectionMemberKey>> e
-            in leaving.entries) {
-          await db.removeAllFromCollection(e.key, e.value);
-        }
-        for (final Object? k
-            in (s['linksAdded'] as List<Object?>?) ?? const <Object?>[]) {
-          if (keptVolumes.contains('$k')) continue;
-          if (await store.linkOf('$k') == seriesKey) {
-            await store.link('$k', null);
-          }
-        }
-        final Object? created = s['createdCollection'];
-        if (created is num &&
-            (await db.getCollectionItems(created.toInt())).isEmpty) {
-          await db.deleteMediaCollection(created.toInt());
-        }
+            s,
+            keptBooks: keptVolumes,
+            deletedBooks: deletedVolumes,
+          ),
+        );
       }
 
       // 撤销记录与备份只有这一份：撤回的登记先落盘再删。

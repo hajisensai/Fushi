@@ -315,6 +315,9 @@ void main() {
       final List<String> other = <String>['x'];
       mergeSeriesMemberOrder(other, <String>['y', 'z']);
       expect(other, <String>['x', 'y', 'z']);
+      final List<String> later = <String>['b'];
+      mergeSeriesMemberOrder(later, <String>['a', 'b']);
+      expect(later, <String>['a', 'b']);
     });
   });
 }
