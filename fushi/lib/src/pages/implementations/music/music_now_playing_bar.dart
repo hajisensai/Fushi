@@ -10,8 +10,6 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi/src/models/preferences_repository.dart'
-    show PreferencesRepository;
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -132,7 +130,9 @@ class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider.notifier);
+    final PreferencesRepository prefs = ref.watch(
+      preferencesRepositoryProvider,
+    );
     final MusicHost music = ref.watch(musicHostProvider);
     final AudiobookSessionHost audiobook = ref.watch(audiobookHostProvider);
     final AudioController audioCtrl = ref.watch(audioControllerProvider);
@@ -148,7 +148,7 @@ class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
         )) {
       return const SizedBox.shrink();
     }
-    return _musicBar(context, appModel, session, item);
+    return _musicBar(context, music, prefs, item);
   }
 }
 
@@ -163,10 +163,11 @@ String musicNowPlayingByline(MusicPlayItem item) => <String?>[
 /// 把音乐会话接到共用的 [FushiNowPlayingBar] 上。
 Widget _musicBar(
   BuildContext context,
-  AppModel appModel,
-  MusicSession session,
+  MusicHost music,
+  PreferencesRepository prefs,
   MusicPlayItem item,
 ) {
+  final MusicSession session = music.musicSession;
   final MusicPlayerEngine engine = session.engine;
   final String byline = musicNowPlayingByline(item);
   return FushiNowPlayingBar(
@@ -201,7 +202,7 @@ Widget _musicBar(
       onPressed: () => unawaited(engine.skipNext()),
     ),
     actions: <Widget>[
-      musicQueueButton(context, appModel),
+      _musicQueueButton(context, music, prefs),
       musicPlayModeButton(
         context,
         engine,
@@ -216,7 +217,7 @@ Widget _musicBar(
       ),
       _musicBarCloseButton(context, session),
     ],
-    onMore: () => unawaited(_musicBarMoreMenu(context, appModel, session)),
+    onMore: () => unawaited(_musicBarMoreMenu(context, music, prefs)),
     onTap: () => openMusicPlayerPage(context),
   );
 }
@@ -250,9 +251,10 @@ enum _MusicBarMore { quality, queue, signalPath, effects, stop }
 /// 弹统一右键菜单，长按 / 键盘走面板（容器分流只在那一处）。
 Future<void> _musicBarMoreMenu(
   BuildContext context,
-  AppModel appModel,
-  MusicSession session,
+  MusicHost music,
+  PreferencesRepository prefs,
 ) async {
+  final MusicSession session = music.musicSession;
   final bool signalPath = session.engine.capabilities.signalPath;
   final _MusicBarMore? choice = await showFushiActionMenu<_MusicBarMore>(
     context: context,
@@ -294,37 +296,45 @@ Future<void> _musicBarMoreMenu(
   if (choice == null || !context.mounted) return;
   switch (choice) {
     case _MusicBarMore.quality:
-      _openSound(context, appModel, MusicSoundTab.quality);
+      _openSound(context, music, prefs, MusicSoundTab.quality);
     case _MusicBarMore.queue:
-      _openQueue(context, appModel);
+      _openQueue(context, music, prefs);
     case _MusicBarMore.signalPath:
-      _openSound(context, appModel, MusicSoundTab.signal);
+      _openSound(context, music, prefs, MusicSoundTab.signal);
     case _MusicBarMore.effects:
-      _openSound(context, appModel, MusicSoundTab.effects);
+      _openSound(context, music, prefs, MusicSoundTab.effects);
     case _MusicBarMore.stop:
       unawaited(session.stop());
   }
 }
 
-void _openQueue(BuildContext context, AppModel appModel) => unawaited(
+void _openQueue(
+  BuildContext context,
+  MusicHost music,
+  PreferencesRepository prefs,
+) => unawaited(
   showMusicPlaybackPanel(
     context,
-    host: appModel.musicHost,
-    prefs: appModel.prefsRepo,
+    host: music,
+    prefs: prefs,
     initial: kMusicPanelQueue,
   ),
 );
 
-void _openSound(BuildContext context, AppModel appModel, MusicSoundTab tab) =>
-    unawaited(
-      showMusicPlaybackPanel(
-        context,
-        host: appModel.musicHost,
-        prefs: appModel.prefsRepo,
-        initial: kMusicPanelSound,
-        soundTab: tab,
-      ),
-    );
+void _openSound(
+  BuildContext context,
+  MusicHost music,
+  PreferencesRepository prefs,
+  MusicSoundTab tab,
+) => unawaited(
+  showMusicPlaybackPanel(
+    context,
+    host: music,
+    prefs: prefs,
+    initial: kMusicPanelSound,
+    soundTab: tab,
+  ),
+);
 
 /// 播放引擎的位置读口（波浪进度条用；播放条与歌词页共用）。
 class MusicEngineClock implements FushiPlaybackClock {
@@ -553,25 +563,28 @@ Widget musicPlayModeButton(
 
 /// 播放队列按钮（迷你条 / 停靠条，纯图标）：打开播放界面侧边栏的队列
 /// （[showMusicPlaybackPanel]）。Apple 下是 label 色裸字形（Apple Music 迷你播放器）。
-Widget musicQueueButton(BuildContext context, AppModel appModel) =>
-    FushiSkinSwitch(
-      apple: (BuildContext context) => FushiAppleGlyphButton(
-        key: const ValueKey<String>('music_bar_queue'),
-        icon: FushiIcons.playlist,
-        tooltip: t.music_queue_title,
-        secondary: false,
-        extent: kFushiNowPlayingAppleGlyphExtent,
-        onPressed: () => _openQueue(context, appModel),
-      ),
-      material: (BuildContext context) => FushiPressScale(
-        child: FushiIconButtonControl(
-          key: const ValueKey<String>('music_bar_queue'),
-          tooltip: t.music_queue_title,
-          onPressed: () => _openQueue(context, appModel),
-          icon: const FushiIcon(FushiIcons.playlist),
-        ),
-      ),
-    );
+Widget _musicQueueButton(
+  BuildContext context,
+  MusicHost music,
+  PreferencesRepository prefs,
+) => FushiSkinSwitch(
+  apple: (BuildContext context) => FushiAppleGlyphButton(
+    key: const ValueKey<String>('music_bar_queue'),
+    icon: FushiIcons.playlist,
+    tooltip: t.music_queue_title,
+    secondary: false,
+    extent: kFushiNowPlayingAppleGlyphExtent,
+    onPressed: () => _openQueue(context, music, prefs),
+  ),
+  material: (BuildContext context) => FushiPressScale(
+    child: FushiIconButtonControl(
+      key: const ValueKey<String>('music_bar_queue'),
+      tooltip: t.music_queue_title,
+      onPressed: () => _openQueue(context, music, prefs),
+      icon: const FushiIcon(FushiIcons.playlist),
+    ),
+  ),
+);
 
 /// 音量：点开一条横向滑杆（0–100，写偏好并即时下发给后端）。
 /// 关闭迷你条：停止音乐并释放媒体会话（条随之消失）。用户 2026-10-30「底部栏

@@ -272,7 +272,7 @@ class _MusicVisualizerPanelState extends ConsumerState<MusicVisualizerPanel>
   Widget _build(PreferencesRepository prefs) {
     final Map<String, Map<String, Object?>> tunings =
         prefs.musicVisualizerTunings;
-    final String? backgroundId = prefs.musicVisualizerBackground;
+    final String backgroundId = prefs.musicVisualizerBackground;
     final ({
       LyricVisualizerEntry? style,
       LyricVisualizerBackgroundEntry? background,
