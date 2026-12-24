@@ -72,10 +72,14 @@ class _CropImageDialogPageState extends State<CropImageDialogPage>
   /// 自己在同一个 completer 上挂带 `onError` 的监听者接住：留诊断痕迹、切成占位、
   /// 禁用「裁剪」。
   late final ImageStreamListener _decodeListener = ImageStreamListener(
-    (ImageInfo _, bool __) {},
+    _onDecoded,
     onError: _onDecodeError,
   );
   Object? _decodeError;
+
+  /// 源图解出来了没有：[CropController] 在那之前没有位图，裁剪会撞空值断言，「裁剪」
+  /// 先不可点。
+  bool _decoded = false;
 
   @override
   void initState() {
@@ -83,6 +87,12 @@ class _CropImageDialogPageState extends State<CropImageDialogPage>
     final ImageStream stream = _provider.resolve(ImageConfiguration.empty);
     stream.addListener(_decodeListener);
     onTeardown(() => stream.removeListener(_decodeListener));
+  }
+
+  void _onDecoded(ImageInfo info, bool synchronousCall) {
+    info.dispose();
+    if (_decoded || !mounted) return;
+    setState(() => _decoded = true);
   }
 
   void _onDecodeError(Object error, StackTrace? stack) {
@@ -166,7 +176,7 @@ class _CropImageDialogPageState extends State<CropImageDialogPage>
     return adaptiveDialogAction(
       context: context,
       isDefaultAction: true,
-      onPressed: _decodeError == null ? executeCrop : null,
+      onPressed: _decoded && _decodeError == null ? executeCrop : null,
       child: Text(t.dialog_crop),
     );
   }
