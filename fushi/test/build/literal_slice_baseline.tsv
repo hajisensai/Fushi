@@ -285,7 +285,6 @@ test/media/video/video_jump_history_test.dart	2
 test/media/video/video_lifecycle_static_test.dart	2
 test/media/video/video_lua_script_wiring_guard_test.dart	8
 test/media/video/video_mpv_config_test.dart	3
-test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart	5
 test/media/video/video_playable_end_test.dart	1
 test/media/video/video_player_keyboard_static_test.dart	2
 test/media/video/video_player_native_playback_uri_guard_test.dart	1
@@ -516,7 +515,6 @@ test/pages/video_center_controls_guard_test.dart	2
 test/pages/video_chapter_first_load_guard_test.dart	1
 test/pages/video_controls_cleanup_guard_test.dart	4
 test/pages/video_controls_customization_guard_test.dart	6
-test/pages/video_controls_size_parity_static_test.dart	5
 test/pages/video_danmaku_wiring_guard_test.dart	2
 test/pages/video_desktop_touch_swipe_test.dart	1
 test/pages/video_desktop_touch_tap_router_test.dart	2
@@ -534,11 +532,9 @@ test/pages/video_experimental_markers_guard_test.dart	1
 test/pages/video_fullscreen_episode_guard_static_test.dart	1
 test/pages/video_fullscreen_gamepad_wiring_static_test.dart	1
 test/pages/video_fullscreen_switch_flatten_guard_test.dart	3
-test/pages/video_graphic_subtitle_guard_test.dart	5
 test/pages/video_graphic_subtitle_ocr_cancel_on_switch_guard_test.dart	1
 test/pages/video_horizontal_seek_test.dart	1
 test/pages/video_immersion_button_hover_guard_test.dart	2
-test/pages/video_immersive_cursor_hide_guard_test.dart	5
 test/pages/video_immersive_idle_rehide_guard_test.dart	1
 test/pages/video_immersive_lock_guard_test.dart	4
 test/pages/video_immersive_rail_lock_fade_guard_test.dart	1
