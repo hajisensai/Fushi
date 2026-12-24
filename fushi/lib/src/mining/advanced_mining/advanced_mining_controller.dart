@@ -1017,7 +1017,7 @@ class AdvancedMiningController extends ChangeNotifier {
     if (section == null) return const <VideoMiningImageMode>[];
     return <VideoMiningImageMode>[
       for (final VideoMiningImageMode m in section.modes)
-        if (stillBaseMs(m) != null || !m.isStill) m,
+        if (!section.framesKnown || stillBaseMs(m) != null || !m.isStill) m,
     ];
   }
 
@@ -1128,7 +1128,9 @@ class AdvancedMiningController extends ChangeNotifier {
     if (_disposed) return;
     pageBytes = results[0] as Uint8List?;
     cropSuggestions = results[1] as MangaCropSuggestions?;
-    _initialCropChoice = _defaultCropChoice();
+    _initialCropChoice = _preset.omitImage
+        ? MangaCropChoice.none
+        : _defaultCropChoice();
     cropChoice = _initialCropChoice;
     customCropRect = cropRectFor(cropChoice) ?? kMangaWholePageRect;
     mangaLoading = false;
@@ -1372,10 +1374,26 @@ class AdvancedMiningController extends ChangeNotifier {
         (deck.decks.isEmpty ? null : deck.decks.first);
   }
 
+  /// 入口按钮的制卡方案（一键「+」为空）。
+  MiningRequestOverrides get _preset =>
+      capabilities.preset ?? const MiningRequestOverrides();
+
+  bool get _presetOmitsAudio => audioSection != null && _preset.omitAudio;
+
+  /// 打开 / 恢复默认时选中的图片方式：方案不要图片就是「不要」；方案不要音频而设置是视频片段
+  /// 时退回不依赖音频的方式（同 [setOmitAudio]）。
+  VideoMiningImageMode? get _defaultVideoImageMode {
+    if (_preset.omitImage) return null;
+    return _initialVideoImageMode == VideoMiningImageMode.videoClip &&
+            _presetOmitsAudio
+        ? _fallbackWithoutClip()
+        : _initialVideoImageMode;
+  }
+
   void _initDefaults() {
     deckName = _initialDeckName;
     setDeckAsDefault = false;
-    omitAudio = false;
+    omitAudio = _presetOmitsAudio;
     audioStartDeltaMs = 0;
     audioEndDeltaMs = 0;
     audioSource = audioSection?.sources?.defaultPick;
@@ -1386,7 +1404,7 @@ class AdvancedMiningController extends ChangeNotifier {
       _initialVideoImageMode = modes.contains(video.defaultMode)
           ? video.defaultMode
           : (modes.isEmpty ? null : modes.first);
-      videoImageMode = _initialVideoImageMode;
+      videoImageMode = _defaultVideoImageMode;
     }
     panelModelAvailable = mangaSection?.panelModelAvailable ?? false;
     final AdvancedMiningFieldsSection? fields = fieldsSection;
@@ -1406,12 +1424,12 @@ class AdvancedMiningController extends ChangeNotifier {
     deckName = _initialDeckName;
     setDeckAsDefault = false;
     wordAudioIndex = _initialWordAudioIndex;
-    omitAudio = false;
+    omitAudio = _presetOmitsAudio;
     audioStartDeltaMs = 0;
     audioEndDeltaMs = 0;
     audioSource = audioSection?.sources?.defaultPick;
     _stillDeltaMs.clear();
-    videoImageMode = _initialVideoImageMode;
+    videoImageMode = _defaultVideoImageMode;
     mosaicRegions = const <MiningMosaicRegion>[];
     // 手改的字段回到预填值 = 回到按映射自动生成（显示哪些字段是用户的长期偏好，不还原）。
     for (final MapEntry<String, TextEditingController> e
@@ -1497,23 +1515,28 @@ class AdvancedMiningController extends ChangeNotifier {
     final bool audio = audioSection != null;
     final SentenceAudioSourcePick? sourceDefault =
         audioSection?.sources?.defaultPick;
+    final MiningRequestOverrides preset = _preset;
     return MiningRequestOverrides(
       deckName: chosenDeck != null && chosenDeck != deck?.defaultDeckName
           ? chosenDeck
-          : null,
-      omitAudio: audio && omitAudio,
+          : preset.deckName,
+      // 对话框没给的分区，方案的选择照旧生效。
+      omitAudio: audio ? omitAudio : preset.omitAudio,
       audioStartDeltaMs: audio ? audioStartDeltaMs : 0,
       audioEndDeltaMs: audio ? audioEndDeltaMs : 0,
       // 与设置里的来源相同就不写：没动 = 一键「+」。
       audioSource: !omitAudio && audioSource != sourceDefault
           ? audioSource?.wireName
           : null,
-      omitImage: omitImage,
+      omitImage: video != null || manga != null ? omitImage : preset.omitImage,
       videoImageMode: modeWire,
       coverFrameAtMs: coverFrame,
       crop: crop,
       mosaic: mosaic,
       fieldValues: editedFieldValues,
+      fieldTemplates: preset.fieldTemplates,
+      noteTypeName: preset.noteTypeName,
+      cardType: preset.cardType,
     );
   }
 }

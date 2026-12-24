@@ -620,6 +620,39 @@ void main() {
       expect(host.confirms.single.omitAudio, isTrue);
     });
 
+    testWidgets('网页视频：只有「跟随 / 不要」与图片方式，不画试听、不报无音频', (
+      WidgetTester tester,
+    ) async {
+      await open(
+        tester,
+        host.capabilities(
+          sentence: host.sentence(),
+          audio: const AdvancedMiningAudioSection.keepOrOmit(),
+          video: const AdvancedMiningVideoImageSection.modesOnly(
+            modes: <VideoMiningImageMode>[VideoMiningImageMode.gif],
+            defaultMode: VideoMiningImageMode.gif,
+          ),
+        ),
+      );
+      expect(
+        find.text(t.popup_advanced_mining_audio_unavailable),
+        findsNothing,
+      );
+      expect(find.byType(AdvancedMiningPreviewButton), findsNothing);
+      for (final Finder none in <Finder>[
+        find.text(t.popup_advanced_mining_audio_none).first,
+        find.text(t.popup_advanced_mining_image_none).last,
+      ]) {
+        await tester.ensureVisible(none);
+        await tester.pumpAndSettle();
+        await tester.tap(none);
+        await tester.pumpAndSettle();
+      }
+      await confirm(tester);
+      expect(host.confirms.single.omitAudio, isTrue);
+      expect(host.confirms.single.omitImage, isTrue);
+    });
+
     testWidgets('音频终点 +0.25s：重新 describe，偏移进覆盖项', (WidgetTester tester) async {
       await open(tester, host.videoPage());
       await tester.ensureVisible(find.text('+0.25s').last);

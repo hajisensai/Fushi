@@ -56,6 +56,7 @@ void main() {
           secondary: 'secondary line',
         ),
         documentTitle: 'title',
+        subtitleTimings: '[{"text":"x","start":0.0,"end":1.0}]',
         coverPath: cover.path,
         nsfwCover: true,
         sentenceAudioPath: sentence.path,
@@ -97,6 +98,7 @@ void main() {
       expect(restored.sentence, context.sentence);
       expect(restored.cueSentence, context.cueSentence);
       expect(restored.subtitleTracks, context.subtitleTracks);
+      expect(restored.subtitleTimings, context.subtitleTimings);
       expect(restored.documentTitle, context.documentTitle);
       expect(restored.sentenceOffset, context.sentenceOffset);
       expect(restored.source, context.source);

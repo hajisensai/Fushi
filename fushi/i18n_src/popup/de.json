@@ -190,6 +190,8 @@
   "popup_mining_scheme_no_fields": "Fetch the Anki configuration first to change fields.",
   "popup_mining_scheme_omit_audio": "No sentence audio",
   "popup_mining_scheme_omit_image": "No picture",
+  "popup_mining_scheme_open_advanced": "Open advanced mining first",
+  "popup_mining_scheme_open_advanced_hint": "Adjust the sentence, audio, and picture before the card is made. This button's settings are the defaults.",
   "popup_mining_scheme_subtitle": "Extra mining button",
   "popup_mining_scheme_summary_fields": "${count} fields changed",
   "popup_mining_target_empty": "Noch keine Profile oder Stapel. Verbinde zuerst Anki in den Einstellungen.",

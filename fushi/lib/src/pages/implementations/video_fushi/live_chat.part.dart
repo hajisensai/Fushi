@@ -166,6 +166,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
         graphemeIndex,
         charRect,
         overrideCue: anchor,
+        origin: VideoLookupTextOrigin.chat,
       ).then((int count) {
         if (!mounted) return;
         final ({String messageId, int start, int count})? next =

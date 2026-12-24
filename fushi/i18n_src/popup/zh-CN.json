@@ -190,6 +190,8 @@
   "popup_mining_scheme_no_fields": "先在 Anki 设置里获取配置才能改字段。",
   "popup_mining_scheme_omit_audio": "不要句子音频",
   "popup_mining_scheme_omit_image": "不要卡图",
+  "popup_mining_scheme_open_advanced": "点按先打开高级制卡",
+  "popup_mining_scheme_open_advanced_hint": "制卡前先调句子、音频和图片，默认值取这颗按钮的设置。",
   "popup_mining_scheme_subtitle": "额外的制卡按钮",
   "popup_mining_scheme_summary_fields": "改了 ${count} 个字段",
   "popup_mining_target_empty": "还没有可选的配置或牌组，请先在设置里连接 Anki。",

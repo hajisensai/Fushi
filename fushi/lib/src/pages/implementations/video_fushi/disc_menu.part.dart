@@ -380,6 +380,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _miningDraft.clear();
       _lastLookupCue = null;
       _lastLookupSentence = '';
+      _lastLookupOrigin = VideoLookupTextOrigin.subtitle;
       _subtitleLookupHighlight = null;
       _clearClipExportState();
       _playbackHolds.surrender();

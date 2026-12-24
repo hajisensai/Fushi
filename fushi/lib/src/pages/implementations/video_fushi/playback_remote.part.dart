@@ -1022,6 +1022,7 @@ class _VideoPagePlaybackRemote
         ? ''
         : simultaneousCueText(controller.cueStreamOwning(cue), cue);
     _state._lastLookupSentence = cueSentence;
+    _state._lastLookupOrigin = VideoLookupTextOrigin.subtitle;
     _state._miningDraft.clear();
     final Map<String, String> payload = <String, String>{
       ...fields,

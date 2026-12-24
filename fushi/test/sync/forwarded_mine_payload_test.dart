@@ -268,6 +268,7 @@ void main() {
         rawPayloadJson: '{"expression":"猫"}',
         sentence: '猫がいる',
         subtitleTracks: SubtitleTrackTexts(primary: '猫がいる', secondary: '有猫'),
+        subtitleTimings: '[{"text":"猫がいる","start":0.0,"end":1.5}]',
       );
       final ForwardedMinePayload r = ForwardedMinePayload.fromJson(
         jsonDecode(jsonEncode(p.toJson())) as Map<String, dynamic>,
@@ -289,6 +290,8 @@ void main() {
         subtitleTracks: SubtitleTrackTexts(),
       );
       expect(empty.toJson().containsKey('subtitleTracks'), isFalse);
+      expect(empty.toJson().containsKey('subtitleTimings'), isFalse);
+      expect(r.subtitleTimings, p.subtitleTimings);
     });
 
     test('系列名（出处「系列 → 集」，反馈 MCJLSBR5Wg）：往返原样；旧对端不发 = null；null 不写键', () {

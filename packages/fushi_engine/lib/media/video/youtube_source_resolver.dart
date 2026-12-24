@@ -6,6 +6,7 @@ import 'dart:async' show TimeoutException;
 import 'dart:convert' show jsonDecode;
 import 'dart:io'
     show HandshakeException, HttpClient, HttpException, SocketException;
+import 'dart:math' as math;
 
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart';
 import 'package:collection/collection.dart' show mergeSort;
@@ -259,7 +260,8 @@ class YoutubeResolvedSource {
   /// 没给（测试假件 / 旧调用方），画质菜单照旧懒解析。
   final YoutubeVariantSet? variants;
 
-  /// TODO-1000（BUG-528）：**制卡 GIF/帧专用**的低分辨率视频流 URL（muxed 360p 或最低
+  /// TODO-1000（BUG-528）：**制卡动图 / 音频专用**（静帧见 [pickYoutubeStillVideoUrl]，
+  /// 它只在取不到清晰流时才回落到这里）的低分辨率视频流 URL（muxed 360p 或最低
   /// 码率 video-only）。播放用的 [streamUrl] 可达 4K，让 ffmpeg 从它按时间戳裁 GIF 会
   /// 因下载/解码 4K 帧而超时（实测 120s timeout）；制卡封面只需 ~320px，故另取一条小流。
   /// 音频段抽取源见 [miningVideoHasAudio]。null → 回落 [streamUrl]。
@@ -290,9 +292,16 @@ class YoutubeVideoVariant {
     required this.label,
     required this.videoUrl,
     required this.codec,
+    this.width,
   });
 
   final int height;
+
+  /// 画面宽度；null = 旧缓存没记（按 16:9 估，见 [longEdge]）。
+  final int? width;
+
+  /// 画面长边（px）。竖屏视频（Shorts）的长边是 [height]，不能一律按 16:9 横屏换算。
+  int get longEdge => math.max(height, width ?? (height * 16 / 9).round());
   final String label;
   final String videoUrl;
   final String codec;
@@ -1627,6 +1636,7 @@ YoutubeVariantSet youtubeVariantSetFromManifest(
     for (final yt.VideoOnlyStreamInfo s in deduped)
       YoutubeVideoVariant(
         height: s.videoResolution.height,
+        width: s.videoResolution.width,
         label: '${s.videoResolution.height}p',
         videoUrl: s.url.toString(),
         codec: s.videoCodec,
@@ -1648,6 +1658,38 @@ YoutubeVariantSet youtubeVariantSetFromManifest(
     audioStreamUrl: manifest.audioOnly.withHighestBitrate().url.toString(),
     defaultIndex: defaultIndex,
   );
+}
+
+/// 制卡静帧选流的长边上限：与默认播放策略的 1080p 上限同一档（[pickPlaybackVideoStream]
+/// 的 `maxHeight`）。截图档位要求更大（2000px / 原图直通）时也只取到这里——再往上只有
+/// vp9 / av01，为一帧去解 4K 不值得。
+const int kYoutubeStillMaxLongEdge = 1920;
+
+/// 纯函数：制卡**静帧**该从哪条 video-only 流抽（反馈 V3wN-M6hXm）。
+///
+/// 制卡低清流（[YoutubeResolvedSource.miningVideoUrl]，最高 360p）是为动图 / 音频的网络
+/// 抽取提速选的（BUG-528）；静帧只解一帧，没有那个代价，却一直从同一条流里抽，于是
+/// 「图片清晰度」在 YouTube 上不起作用。这里按截图长边上限 [maxLongEdge]
+/// （`MiningMediaCompression.screenshotMaxLongEdge`，0 = 原图直通）挑**够用的最低档**；
+/// 没有一档够用时取最高档。
+///
+/// 没有分离流（[variants] 为空 / null）返回 null，调用方照旧用制卡低清流。
+String? pickYoutubeStillVideoUrl(
+  YoutubeVariantSet? variants, {
+  required int maxLongEdge,
+}) {
+  if (variants == null || variants.isEmpty) return null;
+  final int target = maxLongEdge <= 0
+      ? kYoutubeStillMaxLongEdge
+      : math.min(maxLongEdge, kYoutubeStillMaxLongEdge);
+  YoutubeVideoVariant? enough;
+  YoutubeVideoVariant largest = variants.variants.first;
+  for (final YoutubeVideoVariant v in variants.variants) {
+    if (v.longEdge > largest.longEdge) largest = v;
+    if (v.longEdge < target) continue;
+    if (enough == null || v.longEdge < enough.longEdge) enough = v;
+  }
+  return (enough ?? largest).videoUrl;
 }
 
 /// 选制卡 GIF/帧的低分辨率视频源：优先 muxed（360p，抽 GIF 实测 ~1.4s），否则最低码率

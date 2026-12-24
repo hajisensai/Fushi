@@ -318,6 +318,25 @@ void main() {
     expect(inner.ankiCalls, 0);
   });
 
+  test('Fushi 复习：{subtitle-timings} 与 Anki 同值，原样落进字段', () async {
+    const String timings = r'[{"text":"雪 \u0026 雨","start":0.2,"end":1.5}]';
+    final Map<String, String> fields = MiningRequestOverrides.attach(
+      const <String, String>{'expression': '雪', 'reading': 'ゆき'},
+      const MiningRequestOverrides(
+        fieldTemplates: <String, String>{'MiscInfo': '{subtitle-timings}'},
+      ),
+    );
+    final MineOutcome out = await repoFor(_FakeAnki()).mineEntry(
+      rawPayloadJson: jsonEncode(fields),
+      context: const AnkiMiningContext(
+        sentence: '雪が降る。',
+        subtitleTimings: timings,
+      ),
+    );
+    expect(out.result, MineResult.success);
+    expect((await noteOf('雪', 'ゆき')).field(fid('MiscInfo')), timings);
+  });
+
   test('判重：同词同读重复；同形异读不算重复；allowDuplicate 跳过判重', () async {
     final SrsMiningAnkiRepository repo = repoFor(_FakeAnki());
     const AnkiMiningContext ctx = AnkiMiningContext(sentence: '');

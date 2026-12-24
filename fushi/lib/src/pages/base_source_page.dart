@@ -1445,12 +1445,14 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 String matched,
                 String expression,
                 WordAudioRequest wordAudio,
+                String slot,
               ) => _openAdvancedMiningDialog(
                 webViewKey: item.webViewKey,
                 entryIndex: entryIndex,
                 matched: matched,
                 expression: expression,
                 wordAudio: wordAudio,
+                slot: slot,
               )
             : null,
       ),
@@ -1505,18 +1507,22 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required String matched,
     required String expression,
     required WordAudioRequest wordAudio,
+    required String slot,
   }) async {
     if (!mounted) return;
+    final MiningRequestOverrides? preset = appModel.prefsRepo.popupHeaderButtons
+        .overridesForSlot(slot);
     // BUG-6357：复习库在换代途中时卡写不进复习，不开窗，出与制卡失败同一条提示（「打开复习」）。
     if (!await ensureSrsMiningTargetReadable(ref) || !mounted) return;
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection deck =
-          await loadAdvancedMiningDeckSection(ref);
+          await loadAdvancedMiningDeckSection(ref, preset: preset);
       final AdvancedMiningFieldsSection? fields =
           await loadAdvancedMiningFieldsSection(
             ref,
-            fetchPayload: () async =>
-                webViewKey.webViewState?.buildMinePayloadByIndex(entryIndex),
+            preset: preset,
+            fetchPayload: () async => webViewKey.webViewState
+                ?.buildMinePayloadByIndex(entryIndex, slot: slot),
             fallbackSentence: () => favoriteLookupContext?.sentence ?? '',
           );
       final AdvancedMiningSections sections = await buildAdvancedMiningSections(
@@ -1535,6 +1541,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           fields: fields,
           layout: appModel.prefsRepo.advancedMiningLayout,
           setLayout: appModel.prefsRepo.setAdvancedMiningLayout,
+          preset: preset,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
@@ -1562,6 +1569,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
               }) async =>
                   await webViewKey.webViewState?.mineEntryByIndex(
                     entryIndex,
+                    slot: slot,
                     // BUG-2634 第二轮：阅读器的 onMineFromPopup 经制卡串行队列
                     // 入队（TODO-644 / BUG-357），草稿要等前一次制卡整段跑完才被
                     // 读走——提前关窗会让弹窗关栈把草稿清掉，排到的任务用空草稿

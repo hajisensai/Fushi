@@ -144,6 +144,50 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     return identical(session.controller, controller) ? session : null;
   }
 
+  /// 句子分区：与原「调整上下文」对话框同一组宿主回调（草稿在本页），本机播放器与网页档
+  /// 共用。当前句是被查的那句（字幕或聊天）。
+  AdvancedMiningSentenceSection _advancedMiningSentenceSection() =>
+      AdvancedMiningSentenceSection(
+        fetchPreview: () async => buildSentenceContextPreview(
+          draft: _miningDraft,
+          current: _lastLookupSentence,
+          currentOffset: null,
+        ),
+        setContext: _setSentenceContextToDraft,
+        editSentence: _editSentenceContextText,
+        removeSentence: _removeSentenceContext,
+      );
+
+  /// 网页档的分区：句子照常可改；音频 / 图片制卡时才去视频流里裁或重放录制，对话框里没有
+  /// 可试听、可逐帧看的媒体，只给「要不要」与图片方式（反馈 riEwJuzcZl）。没有锚点字幕时
+  /// 卡片只写字段，不给音画分区。
+  Future<AdvancedMiningSections> _buildWebAdvancedMiningSections() async {
+    final VideoPlayerController? controller = _controller;
+    if (controller == null) return AdvancedMiningSections.none;
+    final AdvancedMiningSentenceSection sentence =
+        _advancedMiningSentenceSection();
+    if ((_lastLookupCue ?? controller.currentCue) == null) {
+      return AdvancedMiningSections(sentence: sentence);
+    }
+    final VideoMiningImageMode preferred =
+        appModel.prefsRepo.videoMiningImageMode;
+    final bool? templateRendersClip = await probeSynchronizedClipSupport(
+      ref.read(ankiRepositoryProvider),
+    ).timeout(_kAdvancedMiningTemplateProbeTimeout, onTimeout: () => null);
+    final List<VideoMiningImageMode> modes = webVideoAdvancedMiningImageModes(
+      preferred: preferred,
+      templateRendersClip: templateRendersClip,
+    );
+    return AdvancedMiningSections(
+      sentence: sentence,
+      audio: const AdvancedMiningAudioSection.keepOrOmit(),
+      videoImage: AdvancedMiningVideoImageSection.modesOnly(
+        modes: modes,
+        defaultMode: advancedMiningDefaultVideoImageMode(preferred, modes),
+      ),
+    );
+  }
+
   /// [buildAdvancedMiningSections] 的实现。**首个 await 之前**锁住查词画面：对话框里
   /// 的试听会挪动播放头，确认制卡时现场截图就不再是用户查词时看到的那一帧。
   Future<AdvancedMiningSections> _buildAdvancedMiningSectionsImpl() async {
@@ -176,18 +220,8 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     );
     _advancedMiningSession = session;
 
-    // 句子分区：与原「调整上下文」对话框同一组宿主回调（草稿在本页）。
     final AdvancedMiningSentenceSection sentence =
-        AdvancedMiningSentenceSection(
-          fetchPreview: () async => buildSentenceContextPreview(
-            draft: _miningDraft,
-            current: _lastLookupSentence,
-            currentOffset: null,
-          ),
-          setContext: _setSentenceContextToDraft,
-          editSentence: _editSentenceContextText,
-          removeSentence: _removeSentenceContext,
-        );
+        _advancedMiningSentenceSection();
     Future<void> onClosed() => _closeAdvancedMiningSession(session);
     // 蓝光导航会话禁止抽取时整张卡都制不了（[_mineVideoCard] 同一道门），音频 / 图片
     // 分区没有意义。

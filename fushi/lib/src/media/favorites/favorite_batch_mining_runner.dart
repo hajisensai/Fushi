@@ -178,7 +178,19 @@ class FavoriteBatchMiningRunner {
         sentence: item.sentence,
         cueSentence: item.sentence.isEmpty ? null : item.sentence,
         // 收藏那一刻冻结的主 / 副字幕原文（v187）：与视频页即时制卡同一份载体。
-        subtitleTracks: item.subtitleTracks,
+        // 收藏只冻结了整句的区间，逐句时间就是这一句占满片段。
+        subtitleTracks: SubtitleTrackTexts.ofStored(
+          primary: item.subtitleTracks?.primary,
+          secondary: item.subtitleTracks?.secondary,
+          cues: <SubtitleCueTiming>[
+            if (item.sentence.isNotEmpty)
+              SubtitleCueTiming(
+                text: item.sentence,
+                startMs: plan.startMs,
+                endMs: plan.endMs,
+              ),
+          ],
+        ),
         documentTitle: plan.documentTitle.isEmpty ? null : plan.documentTitle,
         source: AnkiMiningSource.video,
         bookTitleTag: tagTitles

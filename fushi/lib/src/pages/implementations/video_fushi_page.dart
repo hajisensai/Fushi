@@ -406,7 +406,9 @@ import 'package:fushi_engine/media/video/video_path_migration.dart'
 import 'package:fushi/src/media/video/video_chrome_colors.dart';
 import 'package:fushi/src/media/video/video_chrome_hit_test.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
+import 'package:fushi/src/media/video/video_mining_text.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart';
+import 'package:fushi/src/media/video/web_video_mine_snapshot.dart';
 import 'package:fushi/src/media/video/video_loop_cue_badge.dart';
 import 'package:fushi/src/media/video/video_mine_queue_badge.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
@@ -2354,6 +2356,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void debugSetLookupSentence(String sentence, AudioCue? cue) {
     _lastLookupSentence = sentence;
     _lastLookupCue = cue;
+    _lastLookupOrigin = VideoLookupTextOrigin.subtitle;
     _refreshVideoSentenceFavorite();
   }
 
@@ -3680,6 +3683,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 最近一次字幕查词所在 cue。制卡可能发生在弹窗打开后数秒，此时视频播放位置可能已
   /// 变化；GIF / sasayaki 音频必须仍然导出点词那句，而不是制卡瞬间的 currentCue。
   AudioCue? _lastLookupCue;
+
+  /// [_lastLookupSentence] 是从字幕还是聊天里点的，与上面两个字段同一刻写：聊天查词时
+  /// [_lastLookupCue] 只是音画锚点，不是句子（BUG-6490，取句见 [resolveVideoMiningText]）。
+  VideoLookupTextOrigin _lastLookupOrigin = VideoLookupTextOrigin.subtitle;
 
   /// 拍板台 lmJyeqpCaO：最近一次「无字幕时间」画面 OCR 查词猜出的句子音频锚点（它的
   /// cue 就是当时的 [_lastLookupCue]），见 `untimed_audio.part.dart`。

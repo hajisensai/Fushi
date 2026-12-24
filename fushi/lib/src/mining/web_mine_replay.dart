@@ -44,6 +44,7 @@ class WebMineReplayCapture {
     this.frames = const <WebMineReplayFrame>[],
     this.audioLeadMs = 0,
     this.clipDurationMs = 0,
+    this.clipStartMs = 0,
   });
 
   final Uint8List? audio;
@@ -52,6 +53,14 @@ class WebMineReplayCapture {
   final List<WebMineReplayFrame> frames;
   final int audioLeadMs;
   final int clipDurationMs;
+
+  /// 片段开头对应的播放器轴时刻（毫秒）：开播那一刻的播放位置减去 [audioLeadMs]。
+  final int clipStartMs;
+
+  /// 片段在播放器轴上的真实区间；没录到东西时 null。
+  ({int startMs, int endMs})? get clipWindow => clipDurationMs > 0
+      ? (startMs: clipStartMs, endMs: clipStartMs + clipDurationMs)
+      : null;
 }
 
 /// 网页播放器自动制卡的逐句重放：seek 到 cue 前 [preRollMs] → 播 → cue 中点截帧 →
@@ -114,10 +123,13 @@ class WebMineReplayRunner {
   int _playDeadlineMs(int cueStartMs, int cueEndMs) =>
       (cueEndMs - cueStartMs).clamp(0, kMaxBackMs) + 8000;
 
+  /// [captureFrames]：这一句要不要连续采帧；不给时用构造时的默认。
   Future<WebMineReplayCapture> capture({
     required int cueStartMs,
     required int cueEndMs,
+    bool? captureFrames,
   }) async {
+    final bool sampleFrames = captureFrames ?? this.captureFrames;
     final List<String> warnings = <String>[];
     final int endMs = cueEndMs > cueStartMs ? cueEndMs : cueStartMs + 1000;
     final int target = (cueStartMs - preRollMs).clamp(0, 1 << 31);
@@ -141,6 +153,7 @@ class WebMineReplayRunner {
       );
     }
     final DateTime t0 = _now();
+    final int startedAtMs = host.positionMs ?? target;
 
     Uint8List? cover;
     final List<WebMineReplayFrame> frames = <WebMineReplayFrame>[];
@@ -160,7 +173,7 @@ class WebMineReplayRunner {
         break;
       }
       int waitMs = pollMs;
-      if (captureFrames && frames.length < maxFrames) {
+      if (sampleFrames && frames.length < maxFrames) {
         final int at = _now().difference(t0).inMilliseconds;
         if (at >= nextFrameAtMs) {
           final Uint8List? shot = await host.frame();
@@ -176,7 +189,7 @@ class WebMineReplayRunner {
       }
       await _sleep(Duration(milliseconds: waitMs));
     }
-    if (captureFrames && frames.length < 2) warnings.add('frames_insufficient');
+    if (sampleFrames && frames.length < 2) warnings.add('frames_insufficient');
     await host.pause();
     if (!reachedEnd) warnings.add('cue_end_timeout');
     // 中点没轮到（cue 极短 / 位置轮询跳过）就在暂停处补一张。
@@ -219,6 +232,7 @@ class WebMineReplayRunner {
       frames: frames,
       audioLeadMs: audio == null ? 0 : audioLeadMs,
       clipDurationMs: clipDurationMs,
+      clipStartMs: startedAtMs - (audio == null ? 0 : audioLeadMs),
     );
   }
 

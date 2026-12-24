@@ -605,7 +605,11 @@ void main() {
       expect(payload.fields['expression'], '二');
       // 拍板台 design-di6Ket2Np7-web-queue：页面唯一的字幕流 = 主字幕，取手机冻结区间（未 pad）
       // 内的原文；没有副字幕流。
-      expect(payload.subtitleTracks, const SubtitleTrackTexts(primary: '二'));
+      expect(
+        payload.subtitleTracks?.withoutCues,
+        const SubtitleTrackTexts(primary: '二'),
+      );
+      expect(payload.subtitleTracks!.cues.map((c) => c.text), contains('二'));
     });
 
     test('Netflix / 取不到帧的普通站点 → video_extraction_unavailable', () async {

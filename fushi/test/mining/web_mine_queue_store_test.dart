@@ -280,6 +280,28 @@ void main() {
     }
   });
 
+  test('逐句字幕时间随行冻结往返，不混进制卡字段', () async {
+    const SubtitleTrackTexts tracks = SubtitleTrackTexts(
+      primary: '主',
+      cues: <SubtitleCueTiming>[
+        SubtitleCueTiming(text: '主', startMs: 1000, endMs: 2000),
+      ],
+    );
+    await store.enqueue(
+      bookUid: 'video/stream/t',
+      videoKey: 'k',
+      href: 'h',
+      cueStartMs: 1000,
+      cueEndMs: 2000,
+      sentence: '主',
+      fields: const <String, String>{'term': '主'},
+      subtitleTracks: tracks,
+    );
+    final WebMineQueueRow row = (await store.pending('video/stream/t')).single;
+    expect(row.subtitleTracks, tracks);
+    expect(decodeWebMineFields(row.fieldsJson), <String, String>{'term': '主'});
+  });
+
   test('decodeWebMineFields 坏 JSON 回空表而不抛', () {
     expect(decodeWebMineFields('not json'), isEmpty);
     expect(decodeWebMineFields('[1,2]'), isEmpty);

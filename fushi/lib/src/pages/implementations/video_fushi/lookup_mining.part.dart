@@ -281,14 +281,18 @@ extension _VideoLookupMining on _VideoFushiPageState {
         restored?.episodeIndex == currentEpisode &&
         _lastLookupCue == null &&
         _miningDraft.isEmpty) {
-      final String text = controller.miningCues
-          .where((AudioCue cue) {
-            final int delayMs = controller.delayMsForCue(cue);
-            return miningClipTimeMs(cue.endMs, delayMs) > restored!.startMs! &&
-                miningClipTimeMs(cue.startMs, delayMs) < restored.endMs!;
-          })
-          .map((AudioCue cue) => cue.text)
-          .join('\n');
+      // 聊天里查的词按聊天写句子，片段仍用卡片自己记的（BUG-6490）。
+      final String text = _lastLookupOrigin == VideoLookupTextOrigin.chat
+          ? _lastLookupSentence.trim()
+          : controller.miningCues
+                .where((AudioCue cue) {
+                  final int delayMs = controller.delayMsForCue(cue);
+                  return miningClipTimeMs(cue.endMs, delayMs) >
+                          restored!.startMs! &&
+                      miningClipTimeMs(cue.startMs, delayMs) < restored.endMs!;
+                })
+                .map((AudioCue cue) => cue.text)
+                .join('\n');
       return (
         clipStartMs: restored!.startMs!,
         clipEndMs: restored.endMs!,
@@ -323,8 +327,12 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // （人声检测已按余量外扩、固定窗口就是用户选的长度），不再按字幕邻句加余量；封面
     // 「字幕开头」帧取查词那一刻——画面上的字就是那时显示的。
     final _UntimedAudioAnchor? untimed = _untimedAudioAnchorFor(cue);
-    // 草稿全部句 + 当前查词句合成 sentence（草稿空 → 单句 _lastLookupSentence trim）。
-    final String mergedSentence = _miningDraft.composeText(_lastLookupSentence);
+    // 草稿全部句 + 当前查词句合成 sentence（草稿空 → 单句 _lastLookupSentence trim）；
+    // 聊天查词时两段文字都是聊天，锚点字幕只给时间窗（[resolveVideoMiningText]）。
+    final ({String sentence, String? cueSentence}) text = _videoMiningText(
+      controller,
+      cue,
+    );
     // 草稿全部句区间 + 当前 cue 区间合并成首句起→末句止（草稿空 → 单 cue 区间）。
     final AudioPlaybackRange? mergedRange = _miningDraft.composeAudioRange(
       cue == null
@@ -373,14 +381,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
           : mergedRange == null
           ? (controller.positionMs ?? 0)
           : miningClipTimeMs(mergedRange.startMs, clipDelayMs),
-      // 多句时 cueSentence 用合并文本与 sentence 一致；草稿空时退回单 cue 文本作 fallback。
-      // 反馈 rLCxUJ-2i4：单句时也取锚点 cue 所在整句（同时显示的多行合一）。
-      cueSentence: _miningDraft.isEmpty
-          ? (cue == null
-                ? null
-                : simultaneousCueText(controller.cueStreamOwning(cue), cue))
-          : mergedSentence,
-      sentence: mergedSentence,
+      cueSentence: text.cueSentence,
+      sentence: text.sentence,
       // 反馈 di6Ket2Np7：主 / 副字幕原文取制卡句**未 pad** 的时间窗（与封面锚点同一逆变换
       // 到播放器轴；两条流各按自己的调轴比），首尾留白不把邻句的译文带进来。无区间时为 null。
       subtitleTracks: mergedRange == null
@@ -391,6 +393,21 @@ extension _VideoLookupMining on _VideoFushiPageState {
             ),
     );
   }
+
+  /// 这张卡的 `{sentence}` / `{cue-sentence}`：本机播放器与网页档共用（见
+  /// [resolveVideoMiningText]）。[cue] 是音画锚点。
+  ({String sentence, String? cueSentence}) _videoMiningText(
+    VideoPlayerController? controller,
+    AudioCue? cue,
+  ) => resolveVideoMiningText(
+    lookupSentence: _lastLookupSentence,
+    origin: _lastLookupOrigin,
+    cue: cue,
+    cueStream: cue == null
+        ? const <AudioCue>[]
+        : controller?.cueStreamOwning(cue) ?? <AudioCue>[cue],
+    draft: _miningDraft,
+  );
 
   /// [awaitLocalLanding]：本地视频要不要等卡落地再回结果。查词弹窗（默认 false）不等——
   /// 反馈 OeS0m8tLHc，弹窗点「制卡」后立刻关、视频续播，卡在后台落地；手机遥控制卡传
@@ -849,6 +866,15 @@ extension _VideoLookupMining on _VideoFushiPageState {
     );
     final String? mediaSource = playbackInput.mediaSource;
     final String? audioSource = playbackInput.audioSource;
+    // YouTube 的制卡源是为动图选的低清流，静帧另取一条按图片清晰度选的流。
+    final RemoteVideoClient? playbackClient = _backend
+        .capability<RemoteVideoClient>();
+    final Future<String?> Function()? stillSource =
+        playbackClient is UrlStreamVideoClient
+        ? playbackClient.miningStillSource(
+            maxLongEdge: mediaCompression.screenshotMaxLongEdge,
+          )
+        : null;
     final Future<void>? mediaSourceRouteReady = playbackInput.routeReady;
     // 反馈 pNF2ZL7Kfc：句子音频来源（设置 / 高级制卡的本次覆盖）→ 这一次 map 哪条轨、
     // 要不要只取中置声道；取不到所选来源时回退当前播放音轨，落卡时提示（不静默）。
@@ -1200,6 +1226,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         fields: fields,
         mediaSource: mediaSource,
         audioSource: audioSource,
+        stillSource: stillSource,
         mediaSourceTlsPinSha256: playbackInput.tlsPinSha256,
         // BUG-2625：制卡源是远端流时，把**播放器取到这条流用的同一组防盗链请求头**
         // 一起交给引擎。在线视频源（Aniyomi 扩展）的 hoster 直链几乎都校验

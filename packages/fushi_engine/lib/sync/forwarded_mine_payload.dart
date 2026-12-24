@@ -42,6 +42,7 @@ class ForwardedMinePayload {
     this.clipStartMs,
     this.clipEndMs,
     this.nsfwCover = false,
+    this.subtitleTimings = '',
     this.coverBytes,
     this.coverExt,
     this.sentenceAudioBytes,
@@ -101,6 +102,9 @@ class ForwardedMinePayload {
   /// `nsfwCoverBase64`：不认识遮图标签的旧主机也就不认识这个键，落下的是没有图的卡，而不是
   /// 没遮的原图。
   final bool nsfwCover;
+  /// `AnkiMiningContext.subtitleTimings`：`{subtitle-timings}` 的成品值（发送端定下片段后算好）。
+  /// 空串不上 wire；旧版本对端不发 = 空串，占位符渲染成空。
+  final String subtitleTimings;
 
   final Uint8List? coverBytes;
 
@@ -140,6 +144,7 @@ class ForwardedMinePayload {
     if (charPositionText != null) 'charPositionText': charPositionText,
     if (clipStartMs != null) 'clipStartMs': clipStartMs,
     if (clipEndMs != null) 'clipEndMs': clipEndMs,
+    if (subtitleTimings.isNotEmpty) 'subtitleTimings': subtitleTimings,
     if (nsfwCover) 'nsfwCover': true,
     if (coverBytes case final Uint8List cover)
       (nsfwCover ? 'nsfwCoverBase64' : 'coverBase64'): base64Encode(cover),
@@ -197,6 +202,7 @@ class ForwardedMinePayload {
       charPositionText: json['charPositionText'] as String?,
       clipStartMs: (json['clipStartMs'] as num?)?.toInt(),
       clipEndMs: (json['clipEndMs'] as num?)?.toInt(),
+      subtitleTimings: json['subtitleTimings'] as String? ?? '',
       nsfwCover: json['nsfwCover'] == true,
       coverBytes: tryDecodeBase64(
         json['nsfwCoverBase64'] ?? json['coverBase64'],
