@@ -51,6 +51,38 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 - 服务端 `hajisensai/fushi-server`：`release-server.yml` 的 plan step 把同名变量交给 `tool/server_release_plan.py`，暂停时 auto 不再挑「develop 新提交 → debug」，app 正式版 / beta 的服务端候选照常。注意可复用 workflow 的 `vars` 取的是**调用方**仓的变量，所以要连服务端 debug 一起停，得在 fushi-server 上另设同名变量（`--repo hajisensai/fushi-server`）；只在本仓设时服务端 debug 照发（它不进五端 app 的更新通道，不影响测试版试用）。
 - 守卫：`fushi/test/build/release_debug_pause_guard_test.dart`（每处引用必须是 `!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug'))` 整体表达式、哪些 job 挡哪些不挡、服务端暂停判断排在 formal / beta 之后）、`tool/check_release_policy.ps1`（同一表达式与出现次数）、`tool/server_release_plan_test.py`。
 
+### 更新清单签名（BUG-6456）
+
+更新清单会经第三方 GitHub 镜像取回。配了签名私钥后，`tool/publish_update_manifest.sh` 在同一个提交里多写一份 `latest-<channel>-fushi.signed.json`（`tool/sign_update_manifest.py`，ECDSA P-256）：`payload` 是清单原始字节的 base64，`signedAt` 是签名时刻，`signature` 覆盖两者。未签名的 `latest-<channel>-fushi.json` 照常发，给没有内置公钥的旧客户端。
+
+客户端公钥在 `packages/fushi_engine/lib/updates/update_manifest_signature.dart` 的 `kUpdateManifestPublicKeys`。**列表为空（现状）= 不验签**：第三方镜像给的清单只用来提示有新版，不自动安装、包不走镜像（BUG-6474）。非空时：
+
+- 只认签名清单，每个镜像候选各自验签；验签通过就是可信的，自动安装和经镜像下载包都恢复；各通道记住接受过的最新 `signedAt`（偏好 `update_manifest_signed_at`），更早的一律不收，镜像不能重放旧清单。新装的客户端没有记录，挡不住第一次就拿到旧清单，版本比较仍不会让它装回比自己旧的版本，但镜像能让它装上比自己新、却已被撤回或不是最新的版本。
+- 取不到签名清单时只回退**直连**的 GitHub API，不走镜像，也不走 302 跳转（拿不到哈希）。
+- 没有公布 SHA-256 的包不提供安装。
+
+启用步骤（顺序不能反，先有签名再有验签）：
+
+```bash
+# 1. 在自己的机器上（Git Bash / Linux / macOS）生成主用和备用两把私钥，离线备份，不要放进仓库
+openssl ecparam -name prime256v1 -genkey -noout -out update-manifest.pem
+openssl ecparam -name prime256v1 -genkey -noout -out update-manifest-spare.pem
+# 2. 主用私钥存成仓库 secret
+gh secret set UPDATE_MANIFEST_SIGNING_KEY < update-manifest.pem
+# 3. 打印两把公钥，留到第 5 步
+python3 tool/sign_update_manifest.py public-key update-manifest.pem
+python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
+```
+
+4. 等 debug、beta、stable 各发过一次，确认 `update-manifest` 分支上三个 `latest-<channel>-fushi.signed.json` 都在。发正式版的那个提交必须已带签名脚本（`main` 要到正式版发布后才从 `develop` 同步），否则只更新未签名的那份。不想等正式版，就照下面「手工改清单」的命令给现有的 `latest-stable-fushi.json` 签一份提交上去。还没有签名清单的通道，新客户端只能靠直连 GitHub API 更新。
+5. 把两把公钥加进 `kUpdateManifestPublicKeys`，随下一版发出。主用私钥丢了或泄露，把 secret 换成备用那把就行；两把都丢时，已装的客户端只能靠直连 GitHub API 更新。此后装了新版的客户端才受保护。
+
+- **换钥匙**：先把新公钥加进列表（新旧并存）发一版，等用户升上来，再换 secret；等各通道的 `.signed.json` 都由新私钥签过，最后删旧公钥。secret 里的私钥不在这份列表里时，发布脚本直接报错。
+- **启用后不能删 secret**：分支上已有 `.signed.json` 而私钥为空时发布会失败，否则验签的客户端会停在旧清单上而没人发现。
+- **手工改清单（撤回坏版本）**：改完必须重签并一起提交，否则验签的客户端看不到：
+  `UPDATE_MANIFEST_SIGNING_KEY="$(cat update-manifest.pem)" python3 tool/sign_update_manifest.py sign latest-stable-fushi.json`
+  如果是用 `git revert` 把清单和 `.signed.json` 一起退回旧提交，先删掉 `.signed.json` 再签：内容相同的清单不会重签，而旧的签名时刻会被客户端当成重放拒收。
+
 ### 反馈修复的发布回填（2026-10-13）
 
 应用内反馈的状态挂在**修复 commit** 上：`.github/workflows/feedback-link.yml` 只挂 push develop/main，由 `tool/feedback_link.mjs` 逐个 commit 解析 message，并用 `GITHUB_TOKEN` 查 `GET /repos/{repo}/commits/{sha}/pulls` 取关联 PR（只认已合并、base 是本分支的）解析其描述，把 `Feedback: <id>[, <id>…]` / `Feedback-NoApp: <id>…` 行（行首、不区分大小写）登记到反馈服务 `POST /v1/ci/feedback/fixed`（幂等：sha 与 scope 不变的重登记不重置发布记录）。commit message 里的 id 归该 commit，PR 描述里的 id 归该 PR 在这次 push 里最后一个 commit，同一 id 多次出现取 push 顺序最后的那个；main 上只处理 distinct 的 commit（正式版后 develop 同步进 main 不重登记）。不用 `pull_request_target`：它要在有 secret 的上下文里处理外部 PR，而合并本身就是 push。两条发布 workflow 在「Publish mirror update manifest」之后各有回填步骤（`release.yml` = android；`release-desktop.yml` 的 publish job 按本次真实存在的产物分别回填 windows / macos / ios），跑 `tool/feedback_mark_released.sh`：GET `pending?channel&platform` → 本地 `git cat-file -e` + `git merge-base --is-ancestor <fix> <github.sha>` → POST `released`，把「这个通道 / 平台的这个版本已包含修复」记下（`manifest_channel` 的 `formal` 映射成 `stable`）。发布回填仍是 `continue-on-error: true`，不影响发版。独立登记工作流遇到 GitHub 查询失败、提交列表不完整时在写入前失败；反馈服务请求失败、缺号或回包未逐项确认时标红并列出待核对的批次。排除故障并确认没有更新的修复覆盖同一反馈后，重跑原 push 的失败任务，同提交同范围的重试不会清空发布进度。若已有后续修复，只按实际合入证据单独补漏，不重放旧批次。需要仓库 **secret `FEEDBACK_CI_TOKEN`**（与反馈 Worker 的同名 secret 一致；未配置时两个脚本 `::notice` 后直接跳过）与可选的仓库 **variable `FEEDBACK_API_BASE`**（接口根，缺省 `https://rank.fushi.moe`）。守卫 `fushi/test/build/feedback_workflow_guard_test.dart`，脚本离线测试 `fushi/test/tools/feedback_{mark_released,link}_script_test.dart`。

@@ -4644,6 +4644,9 @@ class AppModel
     // 那一刻），这样弹窗词典等**其它**入口不必各自记得补一行——漏一处就是一整个进程
     // 拿不到用户选的模式/凭据。这里只留更新专用的那个。
     appUpdateDownloadSourceReader = () => prefsRepo.updateDownloadSource;
+    updateManifestFloorReader = () => prefsRepo.updateManifestSignedAt;
+    updateManifestFloorWriter = (String value) =>
+        prefsRepo.setUpdateManifestSignedAt(value);
     // 主入口与精简词典入口共用装配，并等系统代理就绪后再启动网络服务。
     StartupTimeline.mark('pref-settles');
     await installAppNetworkBindings();

@@ -12,7 +12,8 @@ import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
 
 // BUG-6474：清单签名启用之前，第三方镜像给的更新信息只够提示「有新版」——地址必须指向本仓库
-// release、不自动安装、不当提权哈希的依据，包也不再经镜像下载。
+// release、不自动安装、不当提权哈希的依据，包也不再经镜像下载。启用之后见
+// update_checker_signed_manifest_test.dart。
 
 const String _name = 'fushi-9.0.0-windows-setup.exe';
 const String _url =
@@ -67,6 +68,7 @@ void main() {
             return direct[url];
           }),
           UpdateChannel.stable,
+          publicKeys: const <String>[],
         );
     final UpdateReleaseSelection? selection =
         await selectUpdateReleaseForCurrentPlatform(

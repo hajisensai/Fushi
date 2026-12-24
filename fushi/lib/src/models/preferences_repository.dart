@@ -9149,6 +9149,13 @@ class PreferencesRepository extends ChangeNotifier
   Future<void> setUpdateCheckCache(UpdateCheckCacheEntry entry) =>
       setPref(updateCheckCachePrefKey, entry.encode());
 
+  /// 各更新通道已接受过的最新签名时刻（JSON，防止镜像重放旧清单，BUG-6456）。
+  String get updateManifestSignedAt =>
+      prefOf<String>('update_manifest_signed_at', '');
+
+  Future<void> setUpdateManifestSignedAt(String value) =>
+      setPref('update_manifest_signed_at', value);
+
   // ── anki deck/model selection ────────────────────────────────────────
 
   String get lastSelectedDeckName =>

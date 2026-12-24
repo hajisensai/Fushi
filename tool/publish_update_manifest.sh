@@ -34,6 +34,11 @@
 #   ARTIFACTS_DIR     dir holding the built release assets for THIS platform
 #   ASSET_GLOB        glob (relative to ARTIFACTS_DIR) of this platform's assets
 #   PLATFORM_LABEL    short label for the commit message (android|desktop)
+#
+# Optional env:
+#   UPDATE_MANIFEST_SIGNING_KEY  P-256 private key (PEM). When set, the manifest
+#                     is also published as <name>.signed.json, the only file
+#                     clients with built-in public keys accept (BUG-6456).
 set -euo pipefail
 
 : "${CHANNEL:?CHANNEL required}"
@@ -332,6 +337,19 @@ while :; do
   fi
 
   git -C "$WORK_DIR" add "$MANIFEST_FILE"
+
+  # Same commit as the manifest it covers. Only the fushi-family file is signed:
+  # the retired hibiki clients cannot verify anything.
+  SIGNED_MANIFEST_FILE="${MANIFEST_FILE%.json}.signed.json"
+  if [ -n "${UPDATE_MANIFEST_SIGNING_KEY:-}" ]; then
+    python3 "$SCRIPT_DIR/sign_update_manifest.py" sign "$WORK_DIR/$MANIFEST_FILE"
+    git -C "$WORK_DIR" add "$SIGNED_MANIFEST_FILE"
+  elif [ -f "$WORK_DIR/$SIGNED_MANIFEST_FILE" ]; then
+    # Publishing unsigned now would freeze every verifying client on the old
+    # signed manifest without anyone noticing.
+    echo "::error title=Manifest signing key missing::$SIGNED_MANIFEST_FILE is published but UPDATE_MANIFEST_SIGNING_KEY is empty."
+    exit 1
+  fi
   if git -C "$WORK_DIR" diff --cached --quiet; then
     echo "Manifest $MANIFEST_FILE already up to date; nothing to push."
     break
