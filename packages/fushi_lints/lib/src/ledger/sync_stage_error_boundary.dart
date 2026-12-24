@@ -41,12 +41,6 @@ abstract final class SyncStageErrorBoundary {
       1,
       '一个本地音频库的身份标记：失败经 _noteDimensionError 记这一个，其余库照常',
     ),
-    Allowance(
-      _orchestrator,
-      'method_catch:_remotePackageIsBroken',
-      1,
-      '核一个远端包是不是只有半个：查不了的经 _noteDimensionError 记这一个、按完好算，其余包照常',
-    ),
     // ── 尽力而为的子步骤：失败后阶段主体照常继续 ──
     Allowance(
       _orchestrator,

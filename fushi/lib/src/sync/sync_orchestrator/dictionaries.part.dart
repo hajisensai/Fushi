@@ -264,8 +264,24 @@ extension _SyncOrchestratorDictionaries on SyncOrchestrator {
         final DictionaryMetaRow? row = local.rows[name];
         if (row == null ||
             repairAssetNames.containsKey(name) ||
-            !local.canPush(name) ||
-            !await _remotePackageIsBroken(report, e)) {
+            !local.canPush(name)) {
+          continue;
+        }
+        try {
+          if (!await isTruncatedRemotePackage(
+            _backend,
+            assetId: e.id,
+            remoteBytes: e.sizeBytes,
+          )) {
+            continue;
+          }
+        } catch (error) {
+          // 查不了的（没有读权限等）记这一个、按完好算，其余词典包照常。
+          _noteDimensionError(
+            report,
+            'verify remote package "${e.name}"',
+            error,
+          );
           continue;
         }
         toPush.add(row);

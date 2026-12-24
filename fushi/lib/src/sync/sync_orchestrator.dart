@@ -2313,12 +2313,23 @@ class SyncOrchestrator {
     if (direction.pushes) {
       for (final ({LocalAudioDbEntry entry, String? contentId}) l in locals) {
         for (final _CloudLocalAudio r in remoteLibs) {
-          if (!same(l, r) ||
-              !await _remotePackageIsBroken(
-                report,
-                r.asset,
-                storedBytes: await File(l.entry.path).length(),
-              )) {
+          if (!same(l, r)) continue;
+          try {
+            if (!await isTruncatedRemotePackage(
+              _backend,
+              assetId: r.asset.id,
+              remoteBytes: r.asset.sizeBytes,
+              storedBytes: await File(l.entry.path).length(),
+            )) {
+              continue;
+            }
+          } catch (e) {
+            // 查不了的（没有读权限等）记这一个、按完好算，其余库包照常。
+            _noteDimensionError(
+              report,
+              'verify remote package "${r.asset.name}"',
+              e,
+            );
             continue;
           }
           toPush.add(l);
@@ -2567,26 +2578,6 @@ class SyncOrchestrator {
       } finally {
         _safeDelete(tmp);
       }
-    }
-  }
-
-  /// 清单里的 [asset] 是不是只有半个的包（[isTruncatedRemotePackage]）。查不了的（没有读
-  /// 权限等）记一条错误、按完好算，不拖累同一阶段的其它包。
-  Future<bool> _remotePackageIsBroken(
-    SyncRunReport report,
-    AssetEntry asset, {
-    int? storedBytes,
-  }) async {
-    try {
-      return await isTruncatedRemotePackage(
-        _backend,
-        assetId: asset.id,
-        remoteBytes: asset.sizeBytes,
-        storedBytes: storedBytes,
-      );
-    } catch (e) {
-      _noteDimensionError(report, 'verify remote package "${asset.name}"', e);
-      return false;
     }
   }
 
