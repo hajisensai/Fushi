@@ -21,6 +21,7 @@ export 'src/parsers/subtitle_markup.dart';
 // Audiobook core
 export 'src/audiobook/audiobook_model.dart';
 export 'src/audiobook/audiobook_identity.dart';
+export 'src/audiobook/audiobook_cue_store.dart';
 export 'src/audiobook/audiobook_health.dart';
 export 'src/audiobook/audiobook_repository.dart';
 export 'src/audiobook/audiobook_storage.dart';
@@ -50,6 +51,7 @@ export 'src/matching/epub_srt_matcher.dart';
 export 'src/matching/epub_cue_matcher.dart';
 export 'src/matching/anchor_gap_filler.dart';
 export 'src/matching/collection_audio_matcher.dart';
+export 'src/matching/cue_char_timing.dart';
 export 'src/matching/cue_file_index_assigner.dart';
 export 'src/matching/cue_sentence_resegmenter.dart';
 export 'src/matching/subtitle_rematch_codec.dart';

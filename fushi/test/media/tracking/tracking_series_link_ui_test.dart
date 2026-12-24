@@ -262,7 +262,7 @@ void main() {
     String action,
   ) async {
     await tester.tap(find.byKey(ValueKey<String>(menuKey)));
-    await settle(tester, rounds: 3);
+    await settle(tester);
     await tester.tap(
       find.byKey(ValueKey<String>('tracking-row-action-$action')),
     );

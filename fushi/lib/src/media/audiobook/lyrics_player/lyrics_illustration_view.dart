@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
@@ -177,6 +178,28 @@ class _CoverWithIllustrationBadge extends StatelessWidget {
       if (start != null) controller.showAt(start);
     }
 
+    const ValueKey<String> badgeKey = ValueKey<String>('lyrics_artwork_badge');
+    final Widget badge = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          FushiIcon(
+            FushiIcons.image,
+            size: 16,
+            color: _illustrationControlFg(context),
+          ),
+          const SizedBox(width: 4),
+          // 全书插图数（大图浏览列出全部，未听到的遮着）。
+          Text(
+            '${controller.items.length}',
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: _illustrationControlFg(context),
+            ),
+          ),
+        ],
+      ),
+    );
     return Stack(
       children: <Widget>[
         Positioned.fill(
@@ -195,40 +218,22 @@ class _CoverWithIllustrationBadge extends StatelessWidget {
           child: Center(
             child: FushiTooltip(
               message: t.lyrics_illustration_open,
-              child: FushiPressScale(
-                child: Material(
-                  color: _illustrationControlBg(context),
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    key: const ValueKey<String>('lyrics_artwork_badge'),
-                    onTap: reveal,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          FushiIcon(
-                            FushiIcons.image,
-                            size: 16,
-                            color: _illustrationControlFg(context),
-                          ),
-                          const SizedBox(width: 4),
-                          // 全书插图数（大图浏览列出全部，未听到的遮着）。
-                          Text(
-                            '${controller.items.length}',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: _illustrationControlFg(context),
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
+              child: FushiSkinSwitch(
+                material: (BuildContext context) => FushiPressScale(
+                  child: Material(
+                    color: _illustrationControlBg(context),
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(key: badgeKey, onTap: reveal, child: badge),
                   ),
+                ),
+                // Apple：与插图层其它按钮同一套实色悬浮钮，按下变淡。
+                apple: (BuildContext context) => FushiPlainButton(
+                  key: badgeKey,
+                  onPressed: reveal,
+                  fill: _illustrationControlBg(context),
+                  borderRadius: const BorderRadius.all(Radius.circular(999)),
+                  child: badge,
                 ),
               ),
             ),

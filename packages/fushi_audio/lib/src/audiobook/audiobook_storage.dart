@@ -548,6 +548,7 @@ abstract final class AudiobookStorage {
     () => _syncAudioFiles(
       persistDir,
       sources,
+      contentSink: contentSink,
       copy: copy,
       onProgress: onProgress,
       onFile: onFile,
@@ -558,6 +559,7 @@ abstract final class AudiobookStorage {
   static Future<List<String>> _syncAudioFiles(
     Directory persistDir,
     List<String> sources, {
+    required ManagedContentSink contentSink,
     required bool copy,
     required void Function(int copiedBytes, int totalBytes)? onProgress,
     required void Function(String name)? onFile,
@@ -666,8 +668,19 @@ abstract final class AudiobookStorage {
     // 5. 库已指向新文件：回收目录里的东西（本次的批次，以及更早没挪回去的批次）
     // 从此都是垃圾。先落标记再删——删到一半被杀 / 删不掉时，下一次同步靠标记知道
     // 不能把它们挪回去。删不掉只记日志：换音频已经成立，不该让它报失败。
+    //
+    // 写库那次提交先落盘，断电后才不会剩下「库指着旧音频、旧音频已删」。落不了盘就这次
+    // 不删旧音频；标记照样落（库确实已经换了），留给下一次同步收拾。
+    bool durable = true;
+    try {
+      await contentSink.flushCommitsToDisk();
+    } on Exception catch (e) {
+      durable = false;
+      fushiDebugPrint('[fushi-import] flush commits failed: $e');
+    }
     _markRetiredCommitted(retired);
     await _deleteSwapDir(incoming, WriteResidueKind.staging);
+    if (!durable) return persisted;
     await _deleteSwapDir(retired, WriteResidueKind.replacedBackup);
     return persisted;
   }

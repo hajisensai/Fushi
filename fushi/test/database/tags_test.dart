@@ -136,7 +136,7 @@ void main() {
       expect(ids, isNot(contains(b2)));
     });
 
-    test('countBooksForTag returns correct count', () async {
+    test('countBooksPerTag returns correct count', () async {
       final db = await _openDb();
       final b1 = await _insertBook(db, 'A');
       final b2 = await _insertBook(db, 'B');
@@ -144,10 +144,10 @@ void main() {
       await db.addTagToBook(b1, tagId);
       await db.addTagToBook(b2, tagId);
 
-      expect(await db.countBooksForTag(tagId), 2);
+      expect((await db.countBooksPerTag())[tagId], 2);
     });
 
-    test('countBooksForTag sums EPUB + SRT + video (BUG: 标签管理器对有声书/视频'
+    test('countBooksPerTag sums EPUB + SRT + video (BUG: 标签管理器对有声书/视频'
         '标签显示 0——旧实现只 COUNT EPUB 一张映射表)', () async {
       final db = await _openDb();
       final tagId = await db.createTag('Finished', 0xFF000000);
@@ -178,7 +178,7 @@ void main() {
       await db.addTagToVideoBook('video/1', tagId);
 
       // 三种媒体共享同一标签池，计数必须是 3（修复前只返回 1 = EPUB）。
-      expect(await db.countBooksForTag(tagId), 3);
+      expect((await db.countBooksPerTag())[tagId], 3);
     });
 
     test('deleting a tag cascades to mappings', () async {

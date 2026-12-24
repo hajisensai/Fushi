@@ -170,7 +170,7 @@ CREATE TABLE galgame_tag_mappings (
     expect((await db.getTagsForCollection(42)).single.name, '收藏');
     expect((await db.getTagsForGame('173000000')).single.name, '收藏');
     expect(
-      await db.countBooksForTag(1),
+      (await db.countBooksPerTag())[1],
       4,
       reason: 'epub+srt+video+game 计入，合集是容器不计',
     );

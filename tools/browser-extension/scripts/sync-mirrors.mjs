@@ -3,14 +3,16 @@
 // asset 打包镜像）。此前同步靠「手动 cp + Dart 字节守卫兜底」，漏拷任一文件守卫即红且提示晦涩；
 // 现在改动扩展后跑一次本脚本即可，守卫只做最后防线。
 //
-//   node scripts/sync-mirrors.mjs          # 同步（新增/更新/删除多余文件）
-//   node scripts/sync-mirrors.mjs --check  # 只校验不写盘；有漂移 exit 1（可挂 CI/pre-commit）
+//   node scripts/sync-mirrors.mjs               # 同步（新增/更新/删除多余文件）
+//   node scripts/sync-mirrors.mjs --sync-popup  # 先把 fushi/assets/popup/ 四件套同步到 vendor/，再同步镜像
+//   node scripts/sync-mirrors.mjs --check       # 只校验不写盘；有漂移 exit 1（可挂 CI/pre-commit）
 //
 // 排除项（不进 app bundle）：*.test.js、scripts/、README.md。
 // 另外校验 vendor/ 四件套（popup.js/popup.css/popup.html/selection.js）与其上游
 // fushi/assets/popup/ 是否字节一致——它们的真源在 app 侧，方向是 assets/popup → 两处 vendor/，
-// 本脚本**绝不**反向覆盖，只报告漂移（同步命令见输出提示）。vendor/dict-media.js 允许有
-// 扩展侧分叉（image:// → http 重写），不在校验列表。
+// 默认**绝不**反向覆盖，只报告漂移；显式传 --sync-popup 时才按单向真源方向从 assets/popup/
+// 同步到 tools/browser-extension/vendor/，随后一并更新 fushi/assets/browser_extension/vendor/。
+// vendor/dict-media.js 允许有扩展侧分叉（image:// → http 重写），不在校验列表。
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
@@ -25,6 +27,7 @@ const POPUP_UPSTREAM = path.join(REPO, 'fushi', 'assets', 'popup');
 const VENDOR_FROM_POPUP = ['popup.js', 'popup.css', 'popup.html', 'selection.js'];
 
 const checkOnly = process.argv.includes('--check');
+const syncPopup = process.argv.includes('--sync-popup');
 
 function excluded(rel) {
   const top = rel.split(/[\\/]/)[0];
@@ -52,6 +55,22 @@ function sameBytes(a, b) {
 
 let drift = 0;
 const actions = [];
+
+// 可选：显式传 --sync-popup 且非 --check 时，先按真源方向将 assets/popup/ 四件套同步到 vendor/。
+if (syncPopup && !checkOnly) {
+  for (const name of VENDOR_FROM_POPUP) {
+    const upstream = path.join(POPUP_UPSTREAM, name);
+    const vendor = path.join(SRC, 'vendor', name);
+    if (!fs.existsSync(upstream)) {
+      throw new Error(`缺少上游文件: ${path.relative(REPO, upstream)}`);
+    }
+    if (sameBytes(upstream, vendor)) continue;
+    fs.mkdirSync(path.dirname(vendor), { recursive: true });
+    fs.copyFileSync(upstream, vendor);
+    drift++;
+    actions.push(`已从 assets/popup 同步: vendor/${name}`);
+  }
+}
 
 // 先生成扩展解码表，再把成品同步到 Flutter 镜像。
 drift += syncPopupBridges({ repo: REPO, checkOnly, actions });
@@ -94,7 +113,7 @@ for (const name of VENDOR_FROM_POPUP) {
     vendorDrift++;
     actions.push(
       `vendor 漂移: vendor/${name} ≠ fushi/assets/popup/${name}` +
-      `（上游在 assets/popup，手动: cp fushi/assets/popup/${name} tools/browser-extension/vendor/${name} 后重跑本脚本）`);
+      `（上游在 assets/popup，可执行: node tools/browser-extension/scripts/sync-mirrors.mjs --sync-popup）`);
   }
 }
 

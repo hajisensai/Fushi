@@ -1,5 +1,5 @@
 {
-  "kavita_api_key_hint": "Kavita: User settings > Account > API key",
+  "kavita_api_key_hint": "Kavita: User settings › Account › API key",
   "kavita_api_key_label": "API key",
   "kavita_book_cache_clear": "Clear cached books",
   "kavita_book_cache_cleared": "Removed ${count} cached books",
@@ -27,7 +27,6 @@
   "kavita_book_remove_download_kept": "Reading progress could not be synced to the server, so the book was kept as a cached copy",
   "kavita_books_empty": "No EPUB books found on this server",
   "kavita_books_search_hint": "Search books",
-  "kavita_books_servers_label": "Server",
   "kavita_browse_libraries_empty": "No manga libraries on this server",
   "kavita_browse_series_empty": "No manga in this library",
   "kavita_connect_failed": "Connection failed: ${reason}",
@@ -49,7 +48,6 @@
   "kavita_settings_hint": "Read manga and books from your own Kavita server, with streaming, downloads and two-way reading progress. Kavita OPDS keeps working as a download-only fallback.",
   "kavita_settings_title": "Kavita servers",
   "kavita_source_name": "Kavita",
-  "kavita_source_subtitle": "Stream manga from your Kavita server",
   "kavita_sync_section_mismatch": "Reading progress for this book isn't synced with Kavita: the server lists ${server} sections, this copy has ${local}",
   "kavita_url_hint": "For example http://192.168.1.10:5000",
   "kavita_url_http_optin_required": "Plain HTTP must be allowed below",

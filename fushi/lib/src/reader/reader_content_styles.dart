@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_book_font_aliases.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/vertical_glyph_features.dart';
 
 class ReaderLayoutDefaults {
   ReaderLayoutDefaults._();
@@ -55,7 +56,7 @@ typedef _LayoutCssArgs = ({
   String gridCss,
   String textIndentCss,
   String vertKerningCss,
-  String vpalCss,
+  String verticalFeaturesCss,
   String textOrientCss,
   String marginTopCss,
   String marginBottomCss,
@@ -906,8 +907,12 @@ svg.block-img.blurred {
         ? 'font-kerning: normal !important;'
         : '';
 
-    final String vpalCss = settings.enableFontVPAL && isVertical
-        ? "font-feature-settings: 'vpal' 1 !important;"
+    // 竖排比例字距（vpal）与 Linux 上要显式打开的 `vert` 是同一条属性，只能由一处拼。
+    final String verticalFeaturesCss = isVertical
+        ? VerticalGlyphFeatures.declaration(
+            proportional: settings.enableFontVPAL,
+            important: true,
+          )
         : '';
 
     final String textOrientCss = isVertical
@@ -941,7 +946,7 @@ svg.block-img.blurred {
       gridCss: gridCss,
       textIndentCss: textIndentCss,
       vertKerningCss: vertKerningCss,
-      vpalCss: vpalCss,
+      verticalFeaturesCss: verticalFeaturesCss,
       textOrientCss: textOrientCss,
       marginTopCss: marginTopCss,
       marginBottomCss: marginBottomCss,
@@ -1522,7 +1527,7 @@ a {
     final String gridCss = a.gridCss;
     final String textIndentCss = a.textIndentCss;
     final String vertKerningCss = a.vertKerningCss;
-    final String vpalCss = a.vpalCss;
+    final String verticalFeaturesCss = a.verticalFeaturesCss;
     final String textOrientCss = a.textOrientCss;
     final String marginTopCss = a.marginTopCss;
     final String marginBottomCss = a.marginBottomCss;
@@ -1591,7 +1596,7 @@ body {
   $textOrientCss
   $textIndentCss
   $vertKerningCss
-  $vpalCss
+  $verticalFeaturesCss
   $columnsCss
 }
 /* TODO-1285（相邻页/列泄露兜底）：在未被 body clip-path 裁剪的 html::before 上画与
@@ -1715,7 +1720,7 @@ $paragraph:where(body) {
     final String gridCss = a.gridCss;
     final String textIndentCss = a.textIndentCss;
     final String vertKerningCss = a.vertKerningCss;
-    final String vpalCss = a.vpalCss;
+    final String verticalFeaturesCss = a.verticalFeaturesCss;
     final String textOrientCss = a.textOrientCss;
     final String marginTopCss = a.marginTopCss;
     final String marginBottomCss = a.marginBottomCss;
@@ -1755,7 +1760,7 @@ body {
   $textOrientCss
   $textIndentCss
   $vertKerningCss
-  $vpalCss
+  $verticalFeaturesCss
 }
 .fushi-vn-stage {
   /* BUG-2638: absolute, NOT fixed. macOS WebKit composites a fixed stage as
@@ -1848,7 +1853,7 @@ body {
     final String gridCss = a.gridCss;
     final String textIndentCss = a.textIndentCss;
     final String vertKerningCss = a.vertKerningCss;
-    final String vpalCss = a.vpalCss;
+    final String verticalFeaturesCss = a.verticalFeaturesCss;
     final String textOrientCss = a.textOrientCss;
     final String marginTopCss = a.marginTopCss;
     final String marginBottomCss = a.marginBottomCss;
@@ -1950,7 +1955,7 @@ body {
   $textOrientCss
   $textIndentCss
   $vertKerningCss
-  $vpalCss
+  $verticalFeaturesCss
 }
 body::after {
   content: '' !important;

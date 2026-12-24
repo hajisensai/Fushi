@@ -64,6 +64,11 @@ class headword_index {
   // 逐字节一致。结果只取决于记录内容与记录偏移，与索引的槽位顺序无关。
   static build_result build(const dict_index& index, const std::string& path);
 
+  // 这类词典建不建索引：只看第一条记录，带读音 / 非 term 的（Yomitan 等）不建。
+  // build 的入口判断与「没有索引」是在等补建还是本来就没有（HeadwordBrowser::state）
+  // 共用这一个判据。
+  static bool supports(const dict_index& index);
+
   // [dir]/headwords.index 对 [index]（它的记录文件大小与种类）是否有效；有效时映射
   // 留在 [out]（经 map_rd_shared）并装载。
   static bool open(const std::string& dir, const dict_index& index, memory::shared_mapping& mapping,

@@ -7,6 +7,7 @@ import 'dart:ui' as ui show Image;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
@@ -102,6 +103,7 @@ import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart'
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_media_voice_scope.dart';
@@ -131,6 +133,15 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dar
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
+import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart'
+    show kMusicOnlyVisualizerItemIds, showMusicVisualizerQuickPanel;
+import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart'
+    show MusicVisualizerTuningPreview;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kAudiobookVisualizerModePref, kAudiobookVisualizerRandomPref;
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
@@ -147,6 +158,8 @@ import 'package:fushi/src/media/audiobook/audiobook_subtitle_export_flow.dart';
 import 'package:fushi/src/media/audiobook/audiobook_import_dialog.dart';
 import 'package:fushi/src/media/audiobook/srt_book_reimport_dialog.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show musicCoverSourceOrNull;
 import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
@@ -190,6 +203,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_book_session.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_text_maps.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_mining_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_page_turn_controller.dart';
@@ -200,7 +214,9 @@ import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_
 import 'package:fushi_compute/fushi_compute.dart'
     show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
+import 'package:fushi/src/reader/reader_chapter_head.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
@@ -217,6 +233,7 @@ import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/image_reveal_key.dart';
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi/src/reader/reader_exit_flush.dart';
+import 'package:fushi/src/reader/lyrics_cue_selection.dart';
 import 'package:fushi/src/reader/lyrics_position_jump.dart';
 import 'package:fushi/src/reader/reader_back_ladder.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
@@ -266,6 +283,7 @@ import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
+import 'package:fushi/src/reader/listenable_selector.dart';
 import 'package:fushi/src/reader/reader_top_progress.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
@@ -962,7 +980,7 @@ ${readerBodyEventBridgeScript(doc: documentId, gen: navigationGeneration)}
   // BUG-1745：改动前这里是手抄的第二份实现（旧的「轴」判据、只传 2 个参数），
   // 于是触摸板聚合闸门只修好了正文侧，双页模式上下滑一次照样翻 3 页。
 $kFushiTouchTrackerJs
-${ReaderEngineAssets.file('wheel_paged')}
+${ReaderEngineAssets.script('wheel_paged')}
   document.addEventListener('wheel', function(e){
     window.__fushiPagedWheel.handleTick(e);
   }, {passive: false});
@@ -1676,6 +1694,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// spread 文档和正文章节，于是在保留 baseUrl 的平台上会把整份正文引擎注进
   /// spread 文档。详见 `_onChapterLoadComplete` 的守卫注释。
   bool _spreadDocumentLoaded = false;
+
   ReaderSettings? _settings;
 
   /// 读配对 SrtBook 的封面列（BUG-5045：字幕 + 音频导入的书的唯一封面来源）；书没配
@@ -1922,18 +1941,25 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   );
   static const double _infoFontSize = kTopProgressFontSize;
 
-  /// 字数进度状态（[ReaderProgressState]）；下面四个同名 getter/setter 只是转发，
-  /// 保持既有调用点与源码守卫不变。
+  /// 字数进度的唯一可监听源（[ReaderProgressState]）；下面几个同名 getter/setter 只是
+  /// 转发。画进度的部件（顶部进度、状态行、进度线、页眉、播放条读数）各自监听它，
+  /// 采样落地不 `setState` 整页；页面自己只听「顶部进度条由无到有」
+  /// （[_onProgressChanged]）。
   final ReaderProgressState _progress = ReaderProgressState();
 
-  /// 常驻页眉 / 页脚「本章页码」读数的最近一次分页引擎回报（`pageInfo()`，1 起）。
-  /// 只在布局放了页码且非连续模式时由 [_refreshProgress] 采样；带章号，换章后旧值
-  /// 不再画（等下一次采样）。
-  ({int section, int page, int total})? _statusBarPageInfo;
   int? get _progressCurrentChars => _progress.currentChars;
   set _progressCurrentChars(int? v) => _progress.currentChars = v;
   int? get _progressTotalChars => _progress.totalChars;
-  set _progressTotalChars(int? v) => _progress.totalChars = v;
+
+  /// 当前版面是按哪个 [_showTopProgress] 排的（[build] 写）。
+  bool _topProgressLaidOut = false;
+
+  /// 顶部进度条的有无决定整页的顶部预留（[_readerTopOffset]：顶栏、页眉、焦点环、
+  /// 独立文档留白），所以只有它翻转时才整页重建（BUG-470）；其余进度变化由各进度部件
+  /// 自己重建。
+  void _onProgressChanged() {
+    if (_showTopProgress != _topProgressLaidOut) _rebuild(() {});
+  }
 
   /// 「读过」判据的唯一账本（入账额 = 会话翻过的并集 ∩ [0, 当前位置)，用户 2026-09-06
   /// 裁定，见 `docs/plans/2026-09-06-read-unit-ledger.md`）：单元 = 当前可见区间的全书
@@ -1964,10 +1990,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   int _lastTracedSkipStart = -1;
 
   List<int> get _chapterCharCounts => _progress.chapterCharCounts;
-  set _chapterCharCounts(List<int> v) => _progress.chapterCharCounts = v;
   List<int> get _chapterCumulativeChars => _progress.chapterCumulativeChars;
-  set _chapterCumulativeChars(List<int> v) =>
-      _progress.chapterCumulativeChars = v;
 
   /// 下发给正文 WebView 的章节内容缓存子域（G6）：章节 HTML LRU、书自带 CSS 净化
   /// 缓存、正文 `<style>` 标签与样式代际、章节路径反查表、在飞预取去重。
@@ -2708,6 +2731,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     );
     // chrome 状态机的变更（含自动收起计时到点）统一经此重建。
     _chrome.addListener(_onChromeControllerChanged);
+    _progress.addListener(_onProgressChanged);
     // 应用内悬浮球开关变了（设置 → 悬浮球、备份恢复、同步）：栏关掉只在球开着时
     // 生效，球一关栏就要回来。
     listenTo(appModelNoUpdate.prefsRepo, _onPrefsRepoChanged);
@@ -3029,7 +3053,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // back to a saved position, which would show unrelated text for this card.
     final CardSourceLink? sourceLink = _mining.review?.link;
     if (sourceLink != null) {
-      validateReaderSourceLocator(_session.book!, sourceLink);
+      await validateReaderSourceLocatorOffUi(_session.book!, sourceLink);
+      if (!mounted) return;
     }
 
     final List<int>? charsFromDb = opened.storedCharCounts;
@@ -3161,7 +3186,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         );
         restored = true;
       }
-      if (!restored) restored = _restoreFromCurrentAudioCue();
+      if (!restored) {
+        restored = await _restoreFromCurrentAudioCue();
+        if (!mounted) return;
+      }
     }
     _openTrace.mark('position');
 
@@ -3229,24 +3257,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// TODO-131: 落定每章字符数并重建累计前缀 + 刷新进度条总字数。开书时与延后重算
   /// 完成时共用。空/零计数也安全（消费点 >0 守卫），延后重算落定后再调一次补齐。
+  ///
+  /// 与滚动采样不同，换表很少发生，且不只影响进度读数（顶栏跳转记录 ↶ / ↷ 的全书
+  /// 百分比也按这张表折算），所以整页重建一次。
   void _applyCharCounts(List<int> counts) {
-    _chapterCharCounts = counts;
-    int cumulative = 0;
-    _chapterCumulativeChars = <int>[];
-    for (final int count in counts) {
-      _chapterCumulativeChars.add(cumulative);
-      cumulative += count;
-    }
-    if (mounted) {
-      final int newTotal = _chapterCumulativeChars.isNotEmpty
-          ? _chapterCumulativeChars.last + _chapterCharCounts.last
-          : 0;
-      if (newTotal > 0 && _progressTotalChars != newTotal) {
-        setState(() {
-          _progressTotalChars = newTotal;
-        });
-      }
-    }
+    _progress.applyChapterCharCounts(counts);
+    _rebuild(() {});
   }
 
   /// 在线小说书 / 网页小说书：拦截层确认一章刚换成正文（[_ensureOnlineChapter]）
@@ -3538,6 +3554,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _viewport.dispose();
     _chromeAutoHideTimer?.cancel();
     _chrome.removeListener(_onChromeControllerChanged);
+    _progress.removeListener(_onProgressChanged);
+    _progress.dispose();
     _chrome.dispose();
     VolumeKeyChannel.instance.setHandlers();
     VolumeKeyChannel.instance.setInterceptEnabled(false);
@@ -3881,8 +3899,27 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   // ── UI Build ──────────────────────────────────────────────────────
 
+  /// 内容未就绪时左上角的返回键：M3E 是半透明 surface 圆底，Apple 是独立玻璃圆钮。
+  Widget _buildUnloadedBackButton(BuildContext context) {
+    final Widget button = FushiIconButtonControl(
+      key: const ValueKey<String>('reader_unloaded_back'),
+      tooltip: t.back,
+      icon: const FushiIcon(FushiIcons.back),
+      onPressed: () => Navigator.of(context).maybePop(),
+    );
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => FushiAppleBarCircle(child: button),
+      material: (BuildContext context) => Material(
+        type: MaterialType.circle,
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.7),
+        child: button,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    _topProgressLaidOut = _showTopProgress;
     final Color bgColor = _themeBackgroundColor();
 
     // TODO-693: appUiScale 变化时（整体界面缩放），连续模式阅读位置会被 reflow 归零弹回
@@ -3953,10 +3990,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                   // [_exitBookRequested] 进来，整条阶梯跳过。
                   switch (resolveReaderBackStep(
                     dictionaryShown: isDictionaryShown,
+                    visualizerShown: _lyrics.visualizerShown,
                     explicitExit: _exitBookRequested,
                   )) {
                     case ReaderBackStep.closeDictionary:
                       clearDictionaryResult();
+                      return;
+                    case ReaderBackStep.closeVisualizer:
+                      _closeLyricsVisualizer();
                       return;
                     case ReaderBackStep.exitBook:
                       break;
@@ -4133,19 +4174,19 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           // 隐藏，阅读器再挂一条只会在顶栏下面多压一条不透明带。
                           _coveredByLyricsOverlay(
                             'top_progress',
-                            _buildTopProgressBar(),
+                            _withProgress(_buildTopProgressBar),
                           ),
                           // 桌面端顶边悬停热区（收起时才存在）+ 顶部工具栏（ッツ 形态）：与底栏
                           // 同一显隐状态机，排在词典弹层之前。
                           _coveredByLyricsOverlay(
                             'desktop_header',
-                            _buildDesktopHeader(),
+                            _withChapterLabel(_buildDesktopHeader),
                           ),
                           // 底部状态行 / 悬浮态收起后的屏底细进度线：排在词典弹层 /
                           // 底栏之前，让它们盖在其上。
                           _coveredByLyricsOverlay(
                             'progress_edge',
-                            _buildProgressEdgeLine(),
+                            _withProgress(_buildProgressEdgeLine),
                           ),
                           _coveredByLyricsOverlay(
                             'status_footer',
@@ -4157,7 +4198,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           ),
                           _coveredByLyricsOverlay(
                             'status_header',
-                            _buildStatusHeader(),
+                            _withProgress(_buildStatusHeader),
                           ),
                           // 悬浮球的阅读器场景按钮（零尺寸登记器，球画在根上）。
                           _coveredByLyricsOverlay(
@@ -4198,7 +4239,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           // RenderObject，Positioned 仍是 Stack 的直接 RenderObject 孩子。
                           _coveredByLyricsOverlay(
                             'bottom_chrome',
-                            _buildBottomChrome(),
+                            _withChapterLabel(_buildBottomChrome),
                           ),
                           // 在线书缺图提示（悬浮胶囊，不占正文位置）。
                           if (_session.missingImages
@@ -4234,20 +4275,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                               child: SafeArea(
                                 child: Padding(
                                   padding: const EdgeInsets.all(8),
-                                  child: Material(
-                                    type: MaterialType.circle,
-                                    color: Theme.of(context).colorScheme.surface
-                                        .withValues(alpha: 0.7),
-                                    child: FushiIconButtonControl(
-                                      key: const ValueKey<String>(
-                                        'reader_unloaded_back',
-                                      ),
-                                      tooltip: t.back,
-                                      icon: const FushiIcon(FushiIcons.back),
-                                      onPressed: () =>
-                                          Navigator.of(context).maybePop(),
-                                    ),
-                                  ),
+                                  child: _buildUnloadedBackButton(context),
                                 ),
                               ),
                             ),
@@ -4696,10 +4724,8 @@ $liveConfigJs
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source) =>
       _recordAudioJumpDeparture(fromGlobalMs, source);
 
-  /// 还没下发过的章节的坐标映射表（按章 LRU，见 [_chapterTextMapFor]）。已下发的章直接用
-  /// [_chapterContent] 里随 HTML 一起建的那份。
-  final LinkedHashMap<int, ({String html, ChapterTextMap? map})>
-  _chapterTextMaps = LinkedHashMap<int, ({String html, ChapterTextMap? map})>();
+  /// 还没下发过的章节的坐标映射表，见 [_chapterTextMapFor]。
+  final ReaderChapterTextMaps _chapterTextMaps = ReaderChapterTextMaps();
 
   /// 收藏 / 制卡写入与「是否已收藏」判定统一取的 section 来源：优先用选区时刻快照的
   /// [ReaderSelectionController.sectionIndex]（BUG-492：绑定到选中句所在真实章），无快照

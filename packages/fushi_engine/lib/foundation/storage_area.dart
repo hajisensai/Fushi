@@ -616,6 +616,33 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 有声书 / 漫画有声的选角与台本 `<support>/tts_cast`（用户做的）。
+  ttsCast(
+    id: 'tts_cast',
+    root: StorageRootId.support,
+    relativePath: 'tts_cast',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 漫画有声成品 `<support>/manga_audio/<书>`。
+  mangaAudio(
+    id: 'manga_audio',
+    root: StorageRootId.support,
+    relativePath: 'manga_audio',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 漫画广播剧轨 `<support>/manga_drama/<书>`。
+  mangaDrama(
+    id: 'manga_drama',
+    root: StorageRootId.support,
+    relativePath: 'manga_drama',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 排行榜的本机状态 `<support>/leaderboard/profile_<id>.*`（身份 / 上传标记）。
   leaderboard(
     id: 'leaderboard',

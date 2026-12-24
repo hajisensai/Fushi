@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Vorlage gesichert: $path",
   "anki_lapis_backup_done_pruned": "Gesichert unter $path ($count alte Sicherungen nach der 90-Tage-/10-behalten-Regel bereinigt)",
   "anki_lapis_backup_failed": "Sicherung fehlgeschlagen: $error",
-  "anki_lapis_custom_css": "Benutzerdefiniertes CSS",
   "anki_lapis_custom_css_hint": "Wird dem Lapis-Stylesheet in einem geschützten Benutzerbereich angehängt.",
   "anki_lapis_font_scale": "Kartenschriftgröße",
   "anki_lapis_font_scale_hint": "Skaliert alle Lapis-Schriftgrößen; wird über „Stil auf Anki anwenden\" wirksam.",

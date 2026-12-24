@@ -7,11 +7,13 @@
 //
 // 值走偏好 `manga_online_catalog_enabled`（默认 true，保持既有行为）。
 // `PreferencesRepository` 写完会 notifyListeners，`AppModel` 转发，所以这里
-// `ref.watch(appProvider)` 就能让「来源」与「浏览」两个视图同步——「浏览」在库页壳
+// `appProvider.select` 就能让「来源」与「浏览」两个视图同步——「浏览」在库页壳
 // 里是 Offstage 保活的，不靠 provider 通知它永远不会重建。
 
 import 'dart:async';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,8 +36,14 @@ class MokuroMoeSourceRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel appModel = ref.watch(appProvider);
-    final bool enabled = isMokuroMoeSourceEnabled(appModel);
+    final bool enabled = ref.watch(
+      appProvider.select(isMokuroMoeSourceEnabled),
+    );
+    final String baseUrl = ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => p.mangaOnlineCatalogBaseUrl,
+      ),
+    );
     // mokuro.moe 只有日文漫画：语言 tag 固定 JA，与扩展源行同一副标题形态。
     return FushiStaggeredEntrance(
       index: 0,
@@ -45,10 +53,13 @@ class MokuroMoeSourceRow extends ConsumerWidget {
         rowKey: const ValueKey<String>('mokuro_moe_source_row'),
         title: 'Mokuro.moe',
         enabled: enabled,
-        onEnabledChanged: (bool value) =>
-            unawaited(appModel.prefsRepo.setMangaOnlineCatalogEnabled(value)),
+        onEnabledChanged: (bool value) => unawaited(
+          ref
+              .read(preferencesRepositoryProvider)
+              .setMangaOnlineCatalogEnabled(value),
+        ),
         language: 'ja',
-        detail: _siteLabel(appModel.prefsRepo.mangaOnlineCatalogBaseUrl),
+        detail: _siteLabel(baseUrl),
         onOpen: onOpen,
       ),
     );

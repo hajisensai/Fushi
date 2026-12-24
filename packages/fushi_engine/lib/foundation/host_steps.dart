@@ -278,6 +278,7 @@ final class HostStepRunner {
 
   Future<HostStepOutcome> _runOne(FileHostStep step) async {
     if (await MigrationSegmentLedger.isRecorded(db, step.id.id)) {
+      await db.flushCommitsToDisk();
       await step.finish();
       return HostStepOutcome.alreadyDone;
     }
@@ -301,6 +302,8 @@ final class HostStepRunner {
       }
     });
     faults?.reached(MigrationFaultPoint.hostStepAfterCommit, step.id.id);
+    // finish 归档 / 删掉旧文件：导入结果先落盘。
+    await db.flushCommitsToDisk();
     await step.finish();
     return claimed ? HostStepOutcome.applied : HostStepOutcome.alreadyDone;
   }

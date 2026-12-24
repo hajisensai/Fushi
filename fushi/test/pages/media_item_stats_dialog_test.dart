@@ -2,7 +2,9 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/media_item_stats_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/stats/stat_derive.dart' show StatDayTotal;
 import 'package:fushi_engine/stats/stat_facts.dart';
+import 'package:fushi_engine/stats/study_sessions.dart' show StudySession;
 
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
@@ -35,10 +37,18 @@ StatFacts _facts(
 }) => StatFacts(
   daily: daily,
   hourly: const <StatFact>[],
-  segments: const <StudySegmentRow>[],
-  legacyActivity: const <ActivityEventRow>[],
   epubRows: const <EpubBookMeta>[],
-  counters: StatCounterFacts(lookupCounters: counters),
+  sessions: const <StudySession>[],
+  activityRows: const <ActivityEventRow>[],
+  dayTotals: const <StatDayTotal>[],
+  bookDayTotals: const <StatDayTotal>[],
+  counters: StatCounterFacts(
+    mining: const <MiningStatisticRow>[],
+    lookupCounters: counters,
+    favoriteWords: const <FavoriteWordRow>[],
+    favoriteSentences: const <FavoriteSentenceStatRow>[],
+  ),
+  derivedOnIsolate: null,
 );
 
 void main() {

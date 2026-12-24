@@ -8,7 +8,6 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
@@ -88,33 +87,6 @@ Future<String> _add(
 
 Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
   await srsSettle(tester, minRounds: rounds);
-}
-
-/// 选列偏好存在内存里的 AppModel（测试没有装配 prefs）。
-class _ColumnsPrefAppModel extends SrsTestAppModel {
-  String columns = '';
-
-  @override
-  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
-      super.wirePreferencesForTesting(
-        prefsRepo is _ColumnsPrefAppModelPrefs
-            ? prefsRepo
-            : _ColumnsPrefAppModelPrefs(prefsRepo, this),
-      );
-}
-
-/// [_ColumnsPrefAppModel] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
-class _ColumnsPrefAppModelPrefs extends SrsTestAppModelPrefs {
-  _ColumnsPrefAppModelPrefs(super.base, this._app);
-
-  final _ColumnsPrefAppModel _app;
-
-  @override
-  String get srsBrowseTableColumns => _app.columns;
-
-  @override
-  Future<void> setSrsBrowseTableColumns(String value) async =>
-      _app.columns = value;
 }
 
 /// 加一条带出处的 Lapis 笔记。
@@ -1103,16 +1075,14 @@ void main() {
     final String noteId = await _add(tester, store, '食べる', 'to eat');
     await _pump(tester, store: store, size: const Size(1300, 900));
 
-    await tester.tap(
-      find.byKey(const ValueKey<String>('srs-browse-tab-history')),
-    );
+    await tester.tap(find.text(t.srs_browse_tab_history));
     await _settle(tester, rounds: 6);
     expect(
       find.byKey(const ValueKey<String>('srs-browse-history')),
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const ValueKey<String>('srs-browse-tab-edit')));
+    await tester.tap(find.text(t.srs_browse_tab_edit));
     await _settle(tester, rounds: 6);
     final Finder field = find.descendant(
       of: find.byKey(const ValueKey<String>('srs-browse-field-MainDefinition')),
@@ -1233,7 +1203,7 @@ void main() {
     final String a = await _add(tester, store, '食べる', 'to eat');
     final String b = await _add(tester, store, '飲む', 'to drink');
     await _pump(tester, store: store, size: const Size(1300, 900));
-    await tester.tap(find.byKey(const ValueKey<String>('srs-browse-tab-edit')));
+    await tester.tap(find.text(t.srs_browse_tab_edit));
     await _settle(tester, rounds: 6);
 
     Finder tagsBox() => find.descendant(
@@ -1394,7 +1364,7 @@ void main() {
     ]);
     final SrsDbStore store = await _openStore(tester);
     final String eat = await _add(tester, store, '食べる', 'to eat');
-    final _ColumnsPrefAppModel app = _ColumnsPrefAppModel();
+    final AppModel app = SrsTestAppModel();
     await _pump(tester, store: store, size: const Size(1300, 900), app: app);
     await tester.tap(
       find.byKey(const ValueKey<String>('srs-browse-layout-table')),
@@ -1431,8 +1401,9 @@ void main() {
       find.byKey(const ValueKey<String>('srs-browse-columns-apply')),
     );
     await _settle(tester);
+    final String columns = app.prefsRepo.srsBrowseTableColumns;
     expect(
-      app.columns,
+      columns,
       encodeSrsBrowseColumns(<SrsBrowseTableColumn>[
         ...kSrsBrowseDefaultColumns,
         SrsBrowseTableColumn.tags,
@@ -1440,9 +1411,13 @@ void main() {
     );
     await _unmount(tester);
 
-    // 重开：选的列从偏好读回来（ProviderScope 卸载时 dispose 了上一个 AppModel，换一个读同一份偏好）。
-    final _ColumnsPrefAppModel reopened = _ColumnsPrefAppModel()
-      ..columns = app.columns;
+    // 重开：选的列从偏好读回来（ProviderScope 卸载时 dispose 了上一个 AppModel，换一个接上同样的偏好）。
+    final AppModel reopened = SrsTestAppModel();
+    final FushiDatabase prefsDb = await openLoadedMemoryDb(tester: tester);
+    await wireMemoryPrefs(reopened, tester: tester, db: prefsDb);
+    await switchProfilePrefs(reopened.prefsRepo, prefsDb, <String, Object>{
+      'srs_browse_table_columns': columns,
+    }, tester: tester);
     await _pump(
       tester,
       store: store,
@@ -1456,6 +1431,19 @@ void main() {
     final Finder tagsCell = find.byKey(
       const ValueKey<String>('srs-browse-cell-0-tags'),
     );
+    expect(tagsCell, findsOneWidget);
+
+    // 页面开着时切配置：列当场换成新配置的。
+    Future<void> switchColumns(String value) async {
+      await switchProfilePrefs(reopened.prefsRepo, prefsDb, <String, Object>{
+        'srs_browse_table_columns': value,
+      }, tester: tester);
+      await tester.pump();
+    }
+
+    await switchColumns('front');
+    expect(tagsCell, findsNothing);
+    await switchColumns(columns);
     expect(tagsCell, findsOneWidget);
     await _doubleTap(tester, tagsCell);
     await _settle(tester, rounds: 6);

@@ -549,18 +549,18 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
     final Map<String, SrsDeckSummary> byId = <String, SrsDeckSummary>{
       for (final SrsDeckSummary d in decks) d.deck.id: d,
     };
+    // 只看子牌组折叠；整组的展开 / 收起由外面那一个 [FushiTreeReveal.section] 管。
     final List<bool> visible = <bool>[
       for (final SrsDeckSummary d in decks)
-        open &&
-            !_srsDeckHiddenByCollapse(
-              d,
-              byId,
-              rootId: null,
-              collapsed: host.isCollapsed,
-            ),
+        !_srsDeckHiddenByCollapse(
+          d,
+          byId,
+          rootId: null,
+          collapsed: host.isCollapsed,
+        ),
     ];
     final int visibleRows = visible.where((bool v) => v).length;
-    final bool empty = open && decks.isEmpty;
+    final bool empty = decks.isEmpty;
     // 组头是分段卡的第 0 段，可见的牌组行（或「没有牌组」）接在后面。
     final int count = 1 + visibleRows + (empty ? 1 : 0);
     final Set<String> parents = <String>{
@@ -573,7 +573,7 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
     // 色块版式（与本机牌组树同一判据）：组头自成一张设备卡，牌组按顶层切成色块排在下面；
     // 墨水屏仍是组头 + 牌组行连成的一组分段卡。
     final bool bands = shellRedesignActive(context);
-    final int headerCount = bands ? 1 : count;
+    final int headerCount = bands || !open ? 1 : count;
     final List<Widget> rows = <Widget>[];
     if (ref != null) {
       final _PairedDeckActions actions = _PairedDeckActions(
@@ -623,15 +623,11 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
           rowAt: rowAt,
         );
         for (final Widget g in groups) {
-          // 组收起时整块色块跟着弹簧收起（块里的行另按子牌组折叠各自收放）。
           rows.add(
-            FushiTreeReveal(
-              key: ValueKey<Object?>(('srs-paired-reveal', g.key)),
-              visible: open,
-              child: Padding(
-                padding: const EdgeInsets.only(top: kFushiCoverBlockSpacing),
-                child: g,
-              ),
+            Padding(
+              key: ValueKey<Object?>(('srs-paired-group', g.key)),
+              padding: const EdgeInsets.only(top: kFushiCoverBlockSpacing),
+              child: g,
             ),
           );
         }
@@ -651,38 +647,45 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
           count: headerCount,
           ref: ref,
         ),
-        ...rows,
-        FushiTreeReveal(
-          key: ValueKey<String>('srs-paired-empty-$hostId'),
-          visible: empty,
-          child: Padding(
-            padding: EdgeInsets.only(top: bands ? kFushiCoverBlockSpacing : 0),
-            child: FushiGroupedListItem(
-              index: bands ? 0 : 1,
-              count: bands ? 1 : count,
-              child: FushiListItem(
-                density: srsListDensityOf(context),
-                title: Text(t.srs_remote_review_decks_empty),
-              ),
-            ),
-          ),
-        ),
-        FushiTreeReveal(
-          key: ValueKey<String>('srs-paired-hint-$hostId'),
-          visible: open && decks.isNotEmpty,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              tokens.spacing.rowHorizontal,
-              tokens.spacing.gap,
-              tokens.spacing.rowHorizontal,
-              0,
-            ),
-            child: Text(
-              t.srs_remote_review_hint,
-              style: context.fushiType.bodySmall.copyWith(
-                color: FushiRoleColors.of(context).secondaryLabel,
-              ),
-            ),
+        FushiTreeReveal.section(
+          key: ValueKey<String>('srs-paired-section-$hostId'),
+          visible: open,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ...rows,
+              if (decks.isEmpty)
+                Padding(
+                  key: ValueKey<String>('srs-paired-empty-$hostId'),
+                  padding: EdgeInsets.only(
+                    top: bands ? kFushiCoverBlockSpacing : 0,
+                  ),
+                  child: FushiGroupedListItem(
+                    index: bands ? 0 : 1,
+                    count: bands ? 1 : count,
+                    child: FushiListItem(
+                      density: srsListDensityOf(context),
+                      title: Text(t.srs_remote_review_decks_empty),
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  key: ValueKey<String>('srs-paired-hint-$hostId'),
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.spacing.rowHorizontal,
+                    tokens.spacing.gap,
+                    tokens.spacing.rowHorizontal,
+                    0,
+                  ),
+                  child: Text(
+                    t.srs_remote_review_hint,
+                    style: context.fushiType.bodySmall.copyWith(
+                      color: FushiRoleColors.of(context).secondaryLabel,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ],

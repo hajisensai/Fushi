@@ -351,7 +351,8 @@ class TtsRenderedChapter {
 
 /// 把这次的校对结果写进各章清单（[TtsChapterManifest.verification]）。没校对
 /// （[verified] 为 false）时原样返回：沿用的章带着它上次入库时的结果（音频没变），
-/// 新编的章没有结果。
+/// 新编的章没有结果。校对时补上的逐字时间（[TtsVerifySentence] 的识别结果，已挂在 cue 上）
+/// 一并写回清单，之后沿用这章时还在。
 List<TtsRenderedChapter> ttsRenderedWithVerification(
   List<TtsRenderedChapter> chapters, {
   required bool verified,
@@ -366,14 +367,20 @@ List<TtsRenderedChapter> ttsRenderedWithVerification(
       TtsRenderedChapter(
         section: c.section,
         audioPath: c.audioPath,
-        manifest: c.manifest.withVerification(
-          TtsChapterVerification(
-            checked: c.cues.length,
-            flagged: c.cues
-                .where((AudioCue cue) => flagged.contains(cue.sentenceIndex))
-                .length,
-          ),
-        ),
+        manifest: c.manifest
+            .withVerification(
+              TtsChapterVerification(
+                checked: c.cues.length,
+                flagged: c.cues
+                    .where(
+                      (AudioCue cue) => flagged.contains(cue.sentenceIndex),
+                    )
+                    .length,
+              ),
+            )
+            .withTimings(<CueTokenTiming?>[
+              for (final AudioCue cue in c.cues) cue.tokenTiming,
+            ]),
         cues: c.cues,
         fileDurationMs: c.fileDurationMs,
       ),

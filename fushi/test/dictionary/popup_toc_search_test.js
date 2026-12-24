@@ -73,6 +73,7 @@ function load(extraGlobals, opts) {
       'lookupPos: __fushiTocLookupPos,',
       'blocks: __fushiTocBlocks,',
       'tocOf: __fushiTocOf,',
+      'scanner: __fushiTocScanner,',
       'findOpen: __fushiFindOpen,',
       'findClose: __fushiFindClose,',
       'findState: () => __fushiFind,',
@@ -82,6 +83,7 @@ function load(extraGlobals, opts) {
       'findScopeCount: __fushiFindScopeCount,',
       'tocReset: __fushiTocReset,',
       'tocSchedule: __fushiTocSchedule,',
+      'skippedHost: __fushiSkippedHostOf,',
       'tipWithKey: __fushiTocTipWithKey,',
       'keyHint: __fushiTocKeyHint,',
     ].join('\n'),
@@ -735,12 +737,207 @@ function testDisabledByDefault() {
   assert.strictEqual(sb.window.fushiPopupRunAction('find'), false, 'find action returns false when disabled');
 }
 
+// 性能约束（BUG-6244 的后续）：① 扫描可以在块边界停下，分步与一次扫完结果相同，且扫描
+// 本身不写 DOM；② 粘顶偏移写在标题上，不写在会继承给整页的词条容器上；③ 高亮用
+// StaticRange，量几何复用同一个活 Range；④ user-select 按父元素只读一次。
+function testPerformanceContracts() {
+  const reads = new Map();
+  const highlights = new Map();
+  class FakeStaticRange { constructor(init) { Object.assign(this, init); } }
+  const api = load({
+    getComputedStyle(node) { reads.set(node, (reads.get(node) || 0) + 1); return fakeComputedStyle(node); },
+    CSS: { highlights: { set(k, v) { highlights.set(k, v); }, delete(k) { highlights.delete(k); } } },
+    Highlight: class { constructor(...r) { this.ranges = r; } },
+    StaticRange: FakeStaticRange,
+  });
+  let live = 0;
+  sb.document.createRange = () => {
+    live++;
+    return { setStart() {}, setEnd() {}, getBoundingClientRect() { return { top: 1, bottom: 2, width: 1, height: 1 }; } };
+  };
+  const container = buildEntries();
+  const block = api.blocks()[1];
+  const whole = api.buildBody(block.bodyEl);
+  const scanner = api.scanner(block.bodyEl);
+  let steps = 1;
+  while (!scanner.step(() => false)) steps++;
+  assert.ok(steps > 3, 'scan stops at every block when out of budget');
+  assert.strictEqual(block.summaryEl.querySelector('.fushi-toc-crumb'), null, 'scanning does not write to the DOM');
+  const sliced = api.buildBody(block.bodyEl, scanner);
+  assert.strictEqual(sliced.source, whole.source);
+  const digest = (toc) => JSON.stringify(toc.flat.map((n) => [n.label, n.order]));
+  assert.strictEqual(digest(sliced), digest(whole));
+
+  const written = [];
+  for (const node of [container, ...api.blocks().map((b) => b.summaryEl)]) {
+    node.style.setProperty = (name) => { written.push([node, name]); };
+  }
+  api.findOpen({ kind: 'all' });
+  const sticky = written.filter(([, name]) => name === '--fushi-sticky-top').map(([node]) => node);
+  assert.ok(sticky.length > 0 && !sticky.includes(container), 'sticky offset goes on the headers only');
+
+  const textParent = h('div', {}, 'place place place place');
+  block.bodyEl.appendChild(textParent);
+  api.findState().flowGen++;
+  reads.clear();
+  api.findQuery('place');
+  assert.strictEqual(reads.get(textParent), 1, 'user-select is read once per parent element');
+  const painted = highlights.get('fushi-find').ranges;
+  assert.ok(painted.length >= 4 && painted.every((r) => r instanceof FakeStaticRange), 'hits are painted with StaticRange');
+  api.findStep(1);
+  api.findStep(1);
+  assert.ok(live <= 1, 'one live Range is reused for measuring, got ' + live);
+  api.findClose();
+}
+
+// 总目录菜单不等目录建完：点开那一下不扫正文，没建好的行先占位（可点），后台补齐后与
+// 建好再打开的菜单逐行相同；用户已经动过菜单就不替他展开、挪焦点。
+function testMenuOpensBeforeBuild() {
+  const open = (touch) => {
+    let reads = 0;
+    const jobs = [];
+    load({
+      getComputedStyle(node) { reads++; return fakeComputedStyle(node); },
+      setTimeout(fn) { jobs.push(fn); return jobs.length; },
+      clearTimeout() {},
+      requestIdleCallback(fn) { jobs.push(fn); return jobs.length; },
+      MessageChannel: undefined,
+    });
+    buildEntries();
+    const menuState = () => sb.window.__fushiTocDebug.menu();
+    const rows = () => Array.from(menuState().menu.querySelectorAll('.fushi-toc-row'));
+    const shape = () => rows().map((r) => [r.className, r.getAttribute('aria-expanded'), r.textContent]);
+    const drain = () => { for (let i = 0; i < 500 && jobs.length; i++) jobs.shift()(); };
+    assert.strictEqual(sb.window.fushiPopupToggleToc(), true);
+    const bodyReads = reads;
+    const waiting = rows().filter((r) => r.__fushiSpec.pendingGroup);
+    assert.strictEqual(waiting.length, 3, 'every unbuilt dictionary is listed right away');
+    assert.ok(waiting.every((r) => typeof r.__fushiActivate === 'function'), 'placeholder rows still jump');
+    for (const g of sb.document.body.querySelectorAll('.glossary-group')) {
+      assert.strictEqual(g.__fushiToc, undefined, 'opening the menu must not build any TOC');
+    }
+    if (touch) dispatchTo(menuState().menu, 'keydown', { key: 'End', preventDefault() {}, stopPropagation() {} });
+    const focused = menuState().focused;
+    drain();
+    assert.ok(reads > bodyReads, 'the scan ran after opening');
+    assert.strictEqual(rows().filter((r) => r.__fushiSpec.pendingGroup).length, 0, 'all rows are filled in');
+    const filled = shape();
+    const after = menuState().focused;
+    sb.window.fushiPopupToggleToc();
+    sb.window.fushiPopupToggleToc();
+    return { filled, fresh: shape(), freshFocus: menuState().focused.textContent, focused, after };
+  };
+  const idle = open(false);
+  eq(idle.filled, JSON.parse(JSON.stringify(idle.fresh)), 'filled menu equals one opened after the build');
+  assert.strictEqual(idle.after.textContent, idle.freshFocus);
+  const busy = open(true);
+  assert.strictEqual(busy.after.__fushiSpec.label, busy.focused.__fushiSpec.label, 'focus stays on the row the user chose');
+  assert.ok(busy.filled.every((r) => r[1] !== 'true'), 'nothing is expanded under the user');
+}
+
+function dispatchTo(node, type, event) {
+  for (const fn of (node.listeners && node.listeners[type]) || []) fn(event);
+}
+
+// 小地图刻度：元素在还没渲染的按需段里时改量最外层那一段，不逼浏览器排版段内容。
+// 编号又从 1 数起 = 上面还有一层：组名取这一串所在范围开头的那一行，不要求它加粗
+// （日国 / 国語例解 / 大辞泉这类词典原来全堆成一串重复的 1、2、3）。
+function testGroupingLevels() {
+  const api = load();
+  // 汉字数字分组「一 …」「二 …」。
+  const kanji = api.buildBody(h('div', {},
+    h('div', {}, '一 自分のものとして持つ。'), h('div', {}, '1 手に持つ。'), h('div', {}, '2 使う。'),
+    h('div', {}, '二 引き離す。'), h('div', {}, '1 除き去る。'), h('div', {}, '2 脱ぐ。')));
+  eq(labels(kanji.nodes), ['一 自分のものとして持つ。', '二 引き離す。']);
+  eq(kanji.nodes.map((n) => n.count), [2, 2]);
+
+  // 每个词头各数各的：词头行 + 「〔名〕」两行合成一组，前一个词头末尾的小标题不抢义项。
+  const entry = (title, a, b) => h('section', { display: 'block' },
+    h('div', {}, title), h('div', {}, h('span', { color: 'red' }, '〔名〕')),
+    h('div', {}, h('b', { bold: true }, '(1)'), a), h('div', {}, h('b', { bold: true }, '(2)'), b));
+  const homographs = api.buildBody(h('div', {},
+    entry('こと', '仕掛け。', '発動機船。'), h('div', {}, '【方言】'), entry('こと【琴】', '弦楽器の総称。', '箏の通称。')));
+  const filled = homographs.nodes.filter((n) => n.children.length);
+  eq(labels(filled), ['こと 〔名〕', 'こと【琴】 〔名〕']);
+  eq(filled.map((n) => n.count), [2, 2]);
+
+  // 大类 ① ② 之后的短语动词照样分组，不全堆进最后一个大类。
+  const cobuild = api.buildBody(h('div', {},
+    h('div', {}, '① NOUN USES'), h('div', {}, '1 A set of things.'), h('div', {}, '2 In tennis, a set.'),
+    h('div', {}, '② VERB USES'), h('div', {}, '1 If you set something.'), h('div', {}, '2 When you set a clock.'),
+    h('div', {}, h('b', { bold: true }, 'set off')), h('div', {}, '1 When you set off, you start.'), h('div', {}, '2 If it sets off.')));
+  eq(labels(cobuild.nodes), ['① NOUN USES', '② VERB USES', 'set off']);
+  eq(cobuild.nodes.map((n) => n.count), [2, 2, 2]);
+}
+
+// 标签取释义本身：语法 / 语域标注（含双语译名）、数量、参见行、空装饰都不是标签。
+function testLabelsAreMeanings() {
+  const api = load();
+  const oald = api.buildBody(h('div', {},
+    h('div', {}, h('b', { bold: true }, '①'), ' ', h('span', { color: 'gray' }, 'transitive'), h('span', { color: 'gray' }, ' 及物'), ' to go with somebody'),
+    h('div', {}, h('b', { bold: true }, '②'), ' ', h('span', { color: 'gray' }, 'informal 非正式用语'), ' to steal something')));
+  eq(labels(oald.nodes), ['① to go with somebody', '② to steal something']);
+
+  // 「8 画」是数量；开头都是词头的「Good means …」用整句。
+  const same = api.buildBody(h('div', {},
+    h('div', {}, '8 画'),
+    h('div', {}, '1 ', h('b', { bold: true }, 'Good'), ' means pleasant.'),
+    h('div', {}, '2 ', h('b', { bold: true }, 'Good'), ' means of high quality.')));
+  eq(labels(same.nodes), ['1 Good means pleasant.', '2 Good means of high quality.']);
+
+  // 释义夹在行内元素里、排在编号块后面（大辞泉）。
+  const nested = api.buildBody(h('div', {},
+    h('span', {}, h('div', {}, '1'), '目で存在をとらえる。'),
+    h('span', {}, h('div', {}, '2'), '見物する。')));
+  eq(labels(nested.nodes), ['1 目で存在をとらえる。', '2 見物する。']);
+}
+
+// 只靠 <br> 换行的词典（JLPT 文法、どんなとき）：一行一条，不当成一整段。
+function testBrLines() {
+  const api = load();
+  const toc = api.buildBody(h('div', {}, '[意味]', h('br'), '① 途中まで', h('br'), '② しそうになる', h('br'), '[接続]', h('br'), 'Vます+かける'));
+  eq(labels(toc.nodes), ['[意味]', '[接続]']);
+  eq(labels(toc.nodes[0].children), ['① 途中まで', '② しそうになる']);
+}
+
+// 搭配词典：全大写行是组名，加粗的搭配是组员。
+function testCollocationGroups() {
+  const api = load();
+  const b = (t) => h('div', {}, h('b', { bold: true }, t));
+  const toc = api.buildBody(h('div', {}, b('ADVERB'), b('well'), b('badly'), b('seriously'), b('PREPOSITION'), b('as'), b('from')));
+  eq(labels(toc.nodes), ['ADVERB', 'PREPOSITION']);
+  eq(labels(toc.nodes[0].children), ['well', 'badly', 'seriously']);
+}
+
+function testMinimapSkipsUnrenderedContent() {
+  const api = load();
+  const target = h('b', {}, 'x');
+  const inner = h('div', { class: 'fushi-lazy-chunk' }, target);
+  const outer = h('div', { class: 'fushi-lazy-chunk' }, inner);
+  const entry = h('div', { class: 'entry fushi-lazy-entry' }, outer);
+  sb.document.body.appendChild(entry);
+  assert.strictEqual(api.skippedHost(target), null, 'rendered content is measured directly');
+  inner.__fushiRenderSkipped = true;
+  assert.strictEqual(api.skippedHost(target), inner);
+  outer.__fushiRenderSkipped = true;
+  assert.strictEqual(api.skippedHost(target.childNodes[0]), outer);
+  entry.__fushiRenderSkipped = true;
+  assert.strictEqual(api.skippedHost(target), entry);
+}
+
 testDisabledByDefault();
+testPerformanceContracts();
+testMenuOpensBeforeBuild();
+testMinimapSkipsUnrenderedContent();
 testTagsSource();
 testAnchorsSource();
 testLayoutSource();
 testCapsCategories();
 testHeadingsAndLists();
+testGroupingLevels();
+testLabelsAreMeanings();
+testBrLines();
+testCollocationGroups();
 testContext();
 testFindScopesAndCounts();
 testFoldAndClose();

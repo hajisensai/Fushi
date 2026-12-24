@@ -192,19 +192,24 @@ abstract final class MangaModule {
     bool onlyMissing = true,
     MangaOcrRemoteRunner? remoteRunnerOverride,
     bool? desktopOverride,
-  }) {
+  }) async {
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: db,
       remoteRunnerOverride: remoteRunnerOverride,
       desktopOverride: desktopOverride,
     );
+    final MangaOcrFolderStatus status = await checkOcrFolderOffUi(
+      rootRegistry.localPathOrEmpty(book.extractDir),
+    );
+    if (!context.mounted) return null;
     return showAppDialog<MangaOcrBackgroundJob>(
       context: context,
       builder: (_) => MangaOcrWizardDialog(
         engines: engines,
         db: db,
         existingBook: book,
+        initialFolderStatus: status,
         startPage: startPage,
         onlyMissing: onlyMissing,
         launchInBackground: true,

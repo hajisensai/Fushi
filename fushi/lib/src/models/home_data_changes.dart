@@ -29,13 +29,9 @@ Stream<void> watchHomeDataChanges(FushiDatabase db) {
       subscriptions
         ..add(db.watchDashboardDataChanges().listen((_) => emit()))
         ..add(
-          VideoLibraryProjection.of(db)
-              .changes()
-              .where(
-                (VideoLibrarySnapshot snapshot) =>
-                    snapshot.changedWhere(videoBookDisplayDiffers),
-              )
-              .listen((_) => emit()),
+          VideoLibraryProjection.of(
+            db,
+          ).changes(differs: videoBookDisplayDiffers).listen((_) => emit()),
         );
     },
     onCancel: () async {

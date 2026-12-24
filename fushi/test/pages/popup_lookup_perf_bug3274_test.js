@@ -85,7 +85,12 @@ function makeMasonryBody(sandbox, skipped) {
   assert.strictEqual(skipped.body.style.position, '', '被跳过渲染的词条不应被 masonry 改写');
 
   sandbox.__entry = skipped.entry;
-  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, skipped: false });
+  // 词条里的切段变可见，事件会冒泡到词条：不能当成整个词条变可见。
+  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, target: skipped.body, skipped: false });
+  assert.strictEqual(skipped.entry.__fushiRenderSkipped, true, '冒泡上来的切段事件改了词条自己的状态');
+  assert.strictEqual(skipped.reads(), 0, '冒泡上来的切段事件触发了整条重排');
+
+  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, target: skipped.entry, skipped: false });
   assert.strictEqual(skipped.entry.__fushiRenderSkipped, false);
   assert.ok(skipped.reads() > 0, '滚进视口后应当就地铺 masonry');
   assert.strictEqual(skipped.body.style.position, 'relative');
@@ -172,6 +177,44 @@ function chunkSandbox(dictStyles, userAgent) {
   assert.strictEqual(root.querySelectorAll('.fushi-lazy-chunk').length, 0, '计数器可能跨段累加，含 counter 的词典不切');
 }
 
+// 4b'. 样式里只有 list-item：折叠箭头不该让整本词典失去按需渲染；真正会打乱编号的只有
+//      <ol> 里面、不自成列表的段（Chrome 实测 ol 内的 div{display:list-item} 占一个编号）。
+{
+  const sandbox = chunkSandbox({ '大辞泉': 'details > summary { display: list-item; }' });
+  const outside = E('DIV', T(txt(800)));
+  const insideOl = E('DIV', T(txt(800)));
+  const nestedList = E('UL', E('LI', T(txt(800))));
+  const root = E('DIV', E('DIV', outside, E('OL', E('LI', insideOl, nestedList, E('DIV', T(txt(900)))))));
+  sandbox.__root = root;
+  sandbox.__fushiChunkLongGlossary(sandbox.__root, '大辞泉');
+  assert.ok(outside.classList.contains('fushi-lazy-chunk'), '<ol> 之外照切');
+  assert.ok(!insideOl.classList.contains('fushi-lazy-chunk'), '<ol> 里的普通段不切，否则后面的编号少算');
+  assert.ok(nestedList.classList.contains('fushi-lazy-chunk'), '嵌套列表自成一体，照切');
+}
+
+// 4b''. 全用 <span> 搭结构的 MDX 词典也要切：标上后继续往里找真正的块。
+{
+  const sandbox = chunkSandbox();
+  const inner = [0, 1].map(() => E('SPAN', T(txt(700))));
+  const outer = E('SPAN', ...inner);
+  const root = E('DIV', E('DIV', outer, E('SPAN', T(txt(1300)))));
+  sandbox.__root = root;
+  sandbox.__fushiChunkLongGlossary(sandbox.__root, '柯林斯');
+  assert.ok(outer.classList.contains('fushi-lazy-chunk'), 'span 段也标');
+  assert.ok(inner.every((n) => n.classList.contains('fushi-lazy-chunk')), '外层可能是行内，里面的 span 也要标');
+
+  // 预热一步只取一段，里面嵌着的段要跟着一起放开，不逐层重排。
+  const container = E('DIV', root);
+  container.id = 'entries-container';
+  sandbox.document._byId['entries-container'] = container;
+  const steps = [];
+  sandbox.requestIdleCallback = (fn) => steps.push(fn);
+  sandbox.window._renderGeneration = 5;
+  sandbox.__fushiWarmLazyContent(5);
+  steps.shift()();
+  assert.ok(![outer, ...inner].some((n) => n.classList.contains('fushi-lazy-chunk')), '外层与内层同一步放开');
+}
+
 // 4c. 平铺「文字 + <br>」正文不插包装（会让词典 CSS 的 > / + / :first-child 失配）；
 //     段进入预渲染区就回到普通渲染；内联样式含 counter 的卡不切；预热逐段释放。
 {
@@ -202,7 +245,7 @@ function chunkSandbox(dictStyles, userAgent) {
   // 浏览器判定第 0 段进入预渲染区：立刻回到普通渲染，用户看到的永远是原样排版。
   dispatch(blocks[0], 'contentvisibilityautostatechange', { skipped: false });
   assert.ok(!blocks[0].classList.contains('fushi-lazy-chunk'), '进入预渲染区的段要立刻摘掉 containment');
-  assert.strictEqual(blocks[0].style.containIntrinsicSize, '');
+  assert.ok(blocks[0].style.containIntrinsicSize.startsWith('auto '), '占位高度留着：没有 containment 时不参与排版，改宽重切时按它占位');
   assert.strictEqual((blocks[0].listeners.contentvisibilityautostatechange || []).length, 0, '监听要卸掉');
 
   // 空闲预热释放其余的段。
@@ -249,6 +292,7 @@ function chunkSandbox(dictStyles, userAgent) {
   sandbox.requestIdleCallback = (fn) => { idle.push(fn); return 1; };
   sandbox.setTimeout = (fn) => { timers.push(fn); return 1; };
   (listeners.scroll || []).forEach((fn) => fn({}));   // clock=1000 时用户在滚
+  timers.length = 0;   // 滚动还会排一个「停下后记住阅读位置」的计时器，与预热无关
   clock = 1050;
   sandbox.__fushiWarmLazyContent(3);
   idle.shift()();
@@ -258,6 +302,58 @@ function chunkSandbox(dictStyles, userAgent) {
   timers.shift()();
   idle.shift()();
   assert.ok(container.querySelectorAll('.fushi-lazy-chunk').length < 4, '滚动停下后预热应继续');
+}
+
+// 5. 改窗口宽度：预热早已把全部段转回普通渲染，不切回去的话整页要在一帧里按新宽度排完，
+//    旧宽度的画面停在屏幕上半秒以上。只有宽度真变了才切，切完停稳后重新预热。
+{
+  const listeners = {};
+  const sandbox = loadPopup({ beforeRun: (sb) => {
+    sb.window.oncontentvisibilityautostatechange = null;
+    sb.CSS = { supports: () => true };
+    sb.window.addEventListener = (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); };
+  } });
+  const E = (tag, ...kids) => { const n = sandbox.document.createElement(tag); kids.forEach((k) => n.appendChild(k)); return n; };
+  sandbox.document.documentElement.style.getPropertyValue = (k) => (k === '--dict-columns' ? '2' : '');
+  sandbox.window.dictionaryStyles = {};
+  sandbox.window.innerWidth = 900;
+  const blocks = [0, 1, 2, 3].map(() => E('DIV', makeTextNode('あ'.repeat(800))));
+  const root = E('DIV', E('DIV', ...blocks));
+  const container = E('DIV', root);
+  container.isConnected = true;
+  blocks.forEach((b) => { b.isConnected = true; });
+  sandbox.document.getElementById = (id) => (id === 'entries-container' ? container : null);
+  const timers = [];
+  sandbox.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  sandbox.requestAnimationFrame = () => 1;
+  sandbox.cancelAnimationFrame = () => {};
+  const resize = (width) => { sandbox.window.innerWidth = width; (listeners.resize || []).forEach((fn) => fn({})); };
+  const lazy = () => blocks.filter((b) => b.classList.contains('fushi-lazy-chunk')).length;
+
+  sandbox.__fushiResetRelazy();
+  sandbox.__fushiChunkLongGlossary(root, '明鏡');
+  const reserved = blocks[0].style.containIntrinsicSize;
+  blocks.forEach((b) => sandbox.__fushiReleaseLazyChunk(b));
+  assert.strictEqual(lazy(), 0);
+  assert.strictEqual(blocks[0].style.containIntrinsicSize, reserved, '放开后要留着占位高度，重新切块时按真实高度占位');
+
+  resize(900);
+  assert.strictEqual(lazy(), 0, '宽度没变（只变高、或重复通知）不得重切');
+  sandbox.window._renderInProgress = true;
+  resize(600);
+  assert.strictEqual(lazy(), 0, '尾批在途时新内容本来就是按需渲染的，不插手');
+  sandbox.window._renderInProgress = false;
+  timers.length = 0;
+  resize(500);
+  assert.strictEqual(lazy(), 4, '改宽后全部段要切回按需渲染');
+  assert.ok(blocks.every((b) => b.__fushiRenderSkipped === true));
+  assert.ok(timers.length >= 1, '宽度停稳后要重新预热');
+
+  // 换一次查询：上一轮的节点不再登记，改宽不碰它们。
+  blocks.forEach((b) => sandbox.__fushiReleaseLazyChunk(b));
+  sandbox.__fushiResetRelazy();
+  resize(700);
+  assert.strictEqual(lazy(), 0, '换代后不得再动上一轮的段');
 }
 
 console.log('all assertions passed');

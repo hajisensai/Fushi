@@ -177,6 +177,24 @@ class _FakeLeaderboard {
 }
 
 void main() {
+  final img.Image rgbaCover = img.Image(
+    width: 600,
+    height: 900,
+    numChannels: 4,
+  );
+  img.fill(rgbaCover, color: img.ColorRgba8(120, 60, 200, 128));
+  for (final MapEntry<String, Uint8List> e in <String, Uint8List>{
+    'RGBA PNG': img.encodePng(rgbaCover),
+    'GIF': img.encodeGif(img.Image(width: 600, height: 900)),
+  }.entries) {
+    test('封面缩略图：${e.key} 也编成长边 300 的 JPEG', () {
+      final img.Image thumb = img.decodeJpg(
+        encodeLeaderboardCoverThumb(e.value)!,
+      )!;
+      expect((thumb.width, thumb.height), (200, 300));
+    });
+  }
+
   late Directory tmp;
   late File configFile;
   late _FakeLeaderboard server;

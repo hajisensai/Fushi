@@ -25,6 +25,10 @@ class MediaSourcePickerDialogPage extends BasePage {
 
 class _MediaSourcePickerDialogPageState
     extends BasePageState<MediaSourcePickerDialogPage> {
+  /// 列出全部来源并标记当前来源，只在打开期间存在。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   final ScrollController _scrollController = ScrollController();
 
   @override

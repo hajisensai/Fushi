@@ -419,110 +419,126 @@ Future<IptvPlaylistImportResult> importIptvChannels({
     };
     final Set<String> desiredAll = <String>{};
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    final List<List<String>> desiredByGroup = <List<String>>[];
+    final List<MediaCollectionDraft> drafts = <MediaCollectionDraft>[];
+
+    // 缺的频道行一批建好（同一地址跨分组只建一次），再逐个分组对齐合集。
+    final List<RemoteVideoReferenceAdmission> missing =
+        <RemoteVideoReferenceAdmission>[];
+    for (final IptvChannelGroup group in groups) {
+      for (final M3uChannel c in group.channels) {
+        final String uid = iptvChannelBookUid(sourceKey, c.url);
+        if (!existingOwnUids.add(uid)) continue;
+        missing.add(
+          RemoteVideoReferenceAdmission(
+            path: c.url,
+            identity: VideoUidIdentity(uid),
+            prepare: videoRowDraft(
+              VideoRowDraft(
+                title: c.title,
+                fields: VideoBooksCompanion(
+                  embeddedSubtitleTrack: const Value<int?>(0),
+                  importedAt: Value(nowMs),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    if (missing.isNotEmpty) {
+      await VideoLibraryIntake(db).admitRemoteReferences(
+        missing,
+        atomicity: VideoAdmissionAtomicity.allOrNothing,
+      );
+    }
 
     for (int i = 0; i < groups.length; i++) {
       final IptvChannelGroup group = groups[i];
-      // 本分组的频道行（同一地址在组内重复只算一次），缺的行现建。
+      // 本分组的频道（同一地址在组内重复只算一次）。
       final List<String> desired = <String>[];
       final Set<String> desiredSet = <String>{};
       for (final M3uChannel c in group.channels) {
         final String uid = iptvChannelBookUid(sourceKey, c.url);
         if (!desiredSet.add(uid)) continue;
         desired.add(uid);
-        if (existingOwnUids.add(uid)) {
-          (await VideoLibraryIntake(db).admitRemoteReferences(
-            <RemoteVideoReferenceAdmission>[
-              RemoteVideoReferenceAdmission(
-                path: c.url,
-                identity: VideoUidIdentity(uid),
-                prepare: videoRowDraft(
-                  VideoRowDraft(
-                    title: c.title,
-                    fields: VideoBooksCompanion(
-                      embeddedSubtitleTrack: const Value<int?>(0),
-                      importedAt: Value(nowMs),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          )).single.admittedOrThrow;
-        }
       }
       desiredAll.addAll(desired);
-
-      final MediaCollectionRow? target = targets[i];
-      final bool created = target == null;
-      final int collectionId;
-      if (target == null) {
+      desiredByGroup.add(desired);
+      if (targets[i] == null) {
         final String name = _uniqueCollectionName(
           group.collectionName,
           playlistNames,
         );
         playlistNames.add(name);
-        collectionId = await db.createMediaCollection(
-          name,
-          collectionType: 'playlist',
-        );
-      } else {
-        collectionId = target.id;
+        drafts.add(MediaCollectionDraft(name, collectionType: 'playlist'));
       }
-      ids.add(collectionId);
+    }
 
-      // 先加后删：合集绝不瞬时变空（移空会被自动删掉）。
-      final List<MediaCollectionItemRow> current =
-          itemsByCollection[collectionId] ?? const <MediaCollectionItemRow>[];
+    final Iterator<int> created = (await db.createMediaCollections(
+      drafts,
+    )).iterator;
+    final Map<int, List<CollectionMemberAddition>> joining =
+        <int, List<CollectionMemberAddition>>{};
+    // 有新频道加入的已有合集按列表顺序排本来源的成员（其余成员的相对位置不动）。
+    final Map<int, List<CollectionMemberKey>> reordering =
+        <int, List<CollectionMemberKey>>{};
+    for (int i = 0; i < groups.length; i++) {
+      final List<String> desired = desiredByGroup[i];
+      final int? existing = targets[i]?.id;
+      final int collectionId = existing ?? (created..moveNext()).current;
+      ids.add(collectionId);
       final Set<String> currentKeys = <String>{
-        for (final MediaCollectionItemRow item in current)
+        for (final MediaCollectionItemRow item
+            in itemsByCollection[collectionId] ??
+                const <MediaCollectionItemRow>[])
           if (item.mediaType == videoType) item.entryKey,
       };
-      int added = 0;
-      for (final String uid in desired) {
-        if (currentKeys.contains(uid)) continue;
-        await db.addToCollection(
-          collectionId,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
-        added++;
+      joining[collectionId] = <CollectionMemberAddition>[
+        for (final String uid in desired)
+          if (!currentKeys.contains(uid))
+            CollectionMemberAddition.of(MediaKind.video, uid),
+      ];
+      if (existing == null) {
+        if (desired.isNotEmpty) firstUid ??= desired.first;
+      } else if (joining[collectionId]!.isNotEmpty) {
+        reordering[collectionId] = <CollectionMemberKey>[
+          for (final String uid in desired)
+            (mediaType: videoType, entryKey: uid),
+        ];
       }
-      for (final MediaCollectionItemRow item in current) {
-        if (!ownsMember(item) || desiredSet.contains(item.entryKey)) continue;
-        await db.removeFromCollection(
-          collectionId,
-          MediaKind.video,
-          item.entryKey,
-          userIntent: false,
-        );
-        removed++;
-      }
-      // 有新频道加入时按列表顺序排本来源的成员（其余成员的相对位置不动）。
-      if (added > 0 && !created) {
-        await db.reorderCollectionItemsAutomatically(
-          collectionId,
-          <CollectionMemberKey>[
-            for (final String uid in desired)
-              (mediaType: videoType, entryKey: uid),
-          ],
-        );
-      }
-      if (created && desired.isNotEmpty) firstUid ??= desired.first;
     }
+    // 先加后删：合集绝不瞬时变空（移空会被自动删掉）。
+    await db.addAllToCollections(joining, userIntent: false);
+    for (int i = 0; i < groups.length; i++) {
+      final int collectionId = ids[i];
+      final Set<String> desiredSet = desiredByGroup[i].toSet();
+      final List<MediaCollectionItemRow> current =
+          itemsByCollection[collectionId] ?? const <MediaCollectionItemRow>[];
+      final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
+        for (final MediaCollectionItemRow item in current)
+          if (ownsMember(item) && !desiredSet.contains(item.entryKey))
+            (mediaType: item.mediaType, entryKey: item.entryKey),
+      ];
+      await db.removeAllFromCollection(
+        collectionId,
+        leaving,
+        userIntent: false,
+      );
+      removed += leaving.length;
+    }
+    await db.reorderCollectionsAutomatically(reordering);
 
     // 清单里已没有对应分组的本来源合集：移出本来源的频道（移空即随之删除）。
     for (final MediaCollectionRow c in unmatched) {
-      for (final MediaCollectionItemRow item
-          in itemsByCollection[c.id] ?? const <MediaCollectionItemRow>[]) {
-        if (!ownsMember(item)) continue;
-        await db.removeFromCollection(
-          c.id,
-          MediaKind.video,
-          item.entryKey,
-          userIntent: false,
-        );
-        removed++;
-      }
+      final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
+        for (final MediaCollectionItemRow item
+            in itemsByCollection[c.id] ?? const <MediaCollectionItemRow>[])
+          if (ownsMember(item))
+            (mediaType: item.mediaType, entryKey: item.entryKey),
+      ];
+      await db.removeAllFromCollection(c.id, leaving, userIntent: false);
+      removed += leaving.length;
     }
     staleUids = existingOwnUids.difference(desiredAll);
   });
@@ -548,9 +564,7 @@ Future<IptvPlaylistImportResult> importIptvChannels({
       } on StateError {
         // 刮削资料维护正占着操作门：资产回收要等门，行本身不能等——先只删行，
         // 封面文件留给下次维护的孤儿清理。
-        for (final String uid in orphans) {
-          await repo.deleteVideoBook(uid);
-        }
+        await repo.deleteVideoBooks(orphans);
       }
     }
   }

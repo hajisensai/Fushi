@@ -578,7 +578,7 @@ pub fn merge_notes(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String
 const DEFAULT_LIMIT: i64 = 500;
 
 /// 一组 ID 的 JSON 参数（`[[1, "<hex>"], [0, "<文本>"]]`，SQL 里还原成存储形，`cmd/mod.rs` [super::Sel::ids] 同形）。
-fn ids_json(ids: &[String]) -> String {
+pub(super) fn ids_json(ids: &[String]) -> String {
     let list: Vec<Value> = ids
         .iter()
         .map(|id| match ref_of(id) {
@@ -590,7 +590,7 @@ fn ids_json(ids: &[String]) -> String {
 }
 
 /// 子查询：参数 [p] 是 [ids_json] 的结果。
-fn in_ids(p: &str) -> String {
+pub(super) fn in_ids(p: &str) -> String {
     format!(
         "(SELECT CASE value ->> 0 WHEN 1 THEN unhex(value ->> 1) ELSE value ->> 1 END FROM json_each({p}))"
     )

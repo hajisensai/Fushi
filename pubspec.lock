@@ -632,14 +632,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.0"
-  float_column:
-    dependency: transitive
-    description:
-      name: float_column
-      sha256: a76861b509861fe6d5d4ed6382e8e21dc7f12de08031664596339554cdaef550
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.0.3"
   flutter:
     dependency: transitive
     description: flutter
@@ -726,14 +718,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.5.2"
-  flutter_html:
-    dependency: transitive
-    description:
-      name: flutter_html
-      sha256: "38a2fd702ffdf3243fb7441ab58aa1bc7e6922d95a50db76534de8260638558d"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.0.0"
   flutter_inappwebview:
     dependency: transitive
     description:
@@ -1394,21 +1378,12 @@ packages:
     source: hosted
     version: "2.1.0"
   liquid_glass_widgets:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: liquid_glass_widgets
-      sha256: "013d252e7462618ef399e80b6af58f019f4d78275fc904a8088030777d66cccb"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/liquid_glass_widgets"
+      relative: true
+    source: path
     version: "1.30.0"
-  list_counter:
-    dependency: transitive
-    description:
-      name: list_counter
-      sha256: c447ae3dfcd1c55f0152867090e67e219d42fe6d4f2807db4bbe8b8d69912237
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.2"
   listen:
     dependency: transitive
     description:
@@ -1973,14 +1948,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.7"
-  remove_emoji:
-    dependency: transitive
-    description:
-      name: remove_emoji
-      sha256: d75024ae134328c38871c0fe73ada15ebeb635fca8903d039f5090a3e902c2b2
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.0.9"
   restart_app:
     dependency: transitive
     description:
@@ -2186,14 +2153,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.17.0"
-  sliver_tools:
-    dependency: transitive
-    description:
-      name: sliver_tools
-      sha256: eae28220badfb9d0559207badcbbc9ad5331aac829a88cb0964d330d2a4636a6
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.2.12"
   source_gen:
     dependency: transitive
     description:

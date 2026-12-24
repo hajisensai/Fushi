@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
@@ -168,5 +169,56 @@ void main() {
     expect(fieldNames((await a.noteType(lapis))!), contains('単語'));
     expect(names(await a.noteTypes()), contains('FromB'));
     expect((await a.noteType(custom))!.name, 'FromB');
+  });
+
+  test('一次写入之后几处同时要：每种读一条命令；没变的牌组沿用原对象，变了的换新', () async {
+    final (SrsDbStore s, SrsReadCounter counter) = await counted('a');
+    final String deck = await s.createDeck('D');
+    final String other = await s.createDeck('E');
+    final SrsDeckTree before = await s.deckTree();
+    final List<SrsDeckSummary> rows = await s.deckSummaries();
+
+    await s.createNote(
+      noteTypeId: s.lapisNoteTypeId,
+      deckId: deck,
+      fieldsById: <String, String>{
+        srsLapisFieldId(kNtProfile, 'Expression'): '猫',
+      },
+    );
+    counter.reset();
+    final List<SrsDeckTree> trees = await Future.wait(<Future<SrsDeckTree>>[
+      s.deckTree(),
+      s.deckTree(),
+    ]);
+    final List<Object> types = await Future.wait(<Future<Object>>[
+      s.noteTypes(),
+      s.noteTypes(),
+      s.noteTypesWithDeleted(),
+      s.legacyLapisPendingCounts(),
+    ]);
+    await Future.wait(<Future<Object>>[s.dayContext(), s.dayContext()]);
+    expect(counter.counts['deck_tree'], 1);
+    expect(counter.counts['note_type_views'], 1);
+    expect(counter.counts['edits'], 1);
+    expect(names(types[0] as List<SrsNoteTypeView>), isNotEmpty);
+    expect(identical(trees[0], trees[1]), isTrue);
+    expect(identical(trees[0], before), isTrue, reason: '记笔记不改任何牌组设置');
+
+    SrsDeckSummary row(List<SrsDeckSummary> l, String id) =>
+        l.singleWhere((SrsDeckSummary d) => d.deck.id == id);
+    final List<SrsDeckSummary> after = await s.deckSummaries();
+    expect(row(after, other), row(rows, other));
+    expect(row(after, deck), isNot(row(rows, deck)));
+
+    t += 1000;
+    await s.editField(SrsEntityKind.deck, deck, SrsFieldKeys.name, 'Renamed');
+    final SrsDeckTree renamed = await s.deckTree();
+    expect(renamed[deck]!.name, 'Renamed');
+    expect(identical(renamed[other], before[other]), isTrue);
+
+    await s.deleteDeck(other, deleteCards: true);
+    final SrsDeckTree deleted = await s.deckTree();
+    expect(deleted[other], isNull);
+    expect(identical(deleted[deck], renamed[deck]), isTrue);
   });
 }

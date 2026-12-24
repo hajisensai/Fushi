@@ -1,0 +1,6 @@
+## BUG-6406 · 墨水屏或减弱动态效果下，直接用 AnimatedSize 的地方会报「mutated in its own performLayout」
+- **报告**：2026-12-24（合入 #5496 时离屏截图发现，切到墨水屏或在墨水屏下改窗口大小时出现；没有用户报告）
+- **真实性**：✅ 报错实际出现；具体是哪一处还没逐帧确认，首先怀疑首页更新横幅 `fushi/lib/src/pages/implementations/updates_dashboard_banner.dart:91`。机制：时长被压成 0 时，Flutter 的 `AnimatedSize` 会在布局过程中把自己标脏。`fushi/lib/src/utils/components/fushi_animated_size.dart` 就是为此写的包装，但存量调用只记在 `fushi/test/build/animated_size_guard_test.dart` 的账本里，没有迁移。
+- **[ ] ① 未修复** — 把账本里的直接调用全部换成 `FushiAnimatedSize`，账本清空，守卫改成不许再出现直接调用。
+- **[ ] ② 未加自动化测试** — 零时长下切换内容与窗口尺寸不报错的组件测试。
+- **备注**：与 #5496 无关，它没有改动直接用 `AnimatedSize` 的地方。

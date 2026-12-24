@@ -128,25 +128,14 @@ void main() {
     // A 的统计没被 B 的作答带上。
     expect((await (await loadSrsStats(a)).report()).todayStats.count, 1);
 
-    // C 直出入口的页里带 profile 行：B 问 A 的卡，按 B 的集合读 = 没有历史；只按卡认的话会读到 A 的那条评分。
+    // 训练集按 profile 读：B 问 A 的卡，按 B 的集合读 = 没有历史；只按卡认的话会读到 A 的那条评分。
     final SrsDayContext day = await b.dayContext();
     expect(
-      (await b.optimizerTrainingSet(
-        <String>[cardA],
-        algorithm: SrsAlgorithm.fsrs6,
-        day: day,
-      )).reviewTotal,
+      _reviewsOf(b, cardA, day),
       0,
       reason: 'B reads its own collection, not the one the card has history in',
     );
-    expect(
-      (await a.optimizerTrainingSet(
-        <String>[cardA],
-        algorithm: SrsAlgorithm.fsrs6,
-        day: day,
-      )).reviewTotal,
-      greaterThan(0),
-    );
+    expect(_reviewsOf(a, cardA, day), greaterThan(0));
   });
 
   test('辅助进程：主进程还没给这个 profile 建身份时是等待状态，建好之后照常只读打开', () async {
@@ -225,4 +214,20 @@ void main() {
     expect(a.debugBindingChanges, 2);
     expect(notified, 1);
   });
+}
+
+/// [store] 的 profile 里，[card] 有多少条评分进训练集。
+int _reviewsOf(SrsDbStore store, String card, SrsDayContext day) {
+  final NativeSrsTrainingSet set = store.core.trainingSet(
+    profile: store.profileUid,
+    cardIds: <String>[card],
+    algorithm: SrsAlgorithm.fsrs6,
+    utcOffsetMin: day.utcOffsetMin,
+    rolloverHour: day.rolloverHour,
+  );
+  try {
+    return set.reviewCount;
+  } finally {
+    set.dispose();
+  }
 }

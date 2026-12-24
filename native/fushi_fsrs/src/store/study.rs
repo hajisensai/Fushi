@@ -38,7 +38,11 @@ use rusqlite::{Connection, params_from_iter, types::Value as Sql};
 use serde_json::{Value, json};
 
 use crate::projection::Day;
-use crate::store::queue::{DeckRaw, DueCand, LEARN_AHEAD_MS, LogState, Session, StudyHub};
+use std::sync::Arc;
+
+use crate::store::queue::{
+    DayAhead, DeckRaw, DueCand, LEARN_AHEAD_MS, LogState, Session, StudyHub,
+};
 use crate::store::sync2::config::DeckTree;
 use crate::store::sync2::sql;
 
@@ -452,7 +456,7 @@ struct InstantDeck {
 
 /// 一次排队的上下文：牌组树、「今天」、日志里来的那部分（会话常驻的，或测试基准每次扫的）。
 struct Ctx<'a> {
-    tree: DeckTree,
+    tree: Arc<DeckTree>,
     day: Day,
     now: i64,
     today: i64,
@@ -728,6 +732,71 @@ impl Source for SessionSource<'_> {
     fn ensure_order(&mut self, order: ReviewOrder) {
         self.0.ensure_order(order);
     }
+}
+
+/// 会话按以后某一天重新计数的原料（[run_ahead]）：只有计数那几样，出卡的几条报错。
+struct AheadSource<'a> {
+    s: &'a Session,
+    ahead: &'a DayAhead,
+    tb: &'a dyn Tables,
+}
+
+const AHEAD_COUNTS_ONLY: &str = "study: a projected day only has counts";
+
+impl Source for AheadSource<'_> {
+    fn tables(&self) -> &dyn Tables {
+        self.tb
+    }
+
+    fn logs(&self) -> &LogState {
+        &self.ahead.logs
+    }
+
+    fn resident(&self) -> Option<&LogState> {
+        Some(&self.ahead.logs)
+    }
+
+    fn tallies(
+        &self,
+        now: i64,
+        decks: Option<&[String]>,
+    ) -> Result<HashMap<String, DeckRaw>, String> {
+        if now != self.ahead.now || decks.is_some() {
+            return Err(AHEAD_COUNTS_ONLY.into());
+        }
+        Ok(self.ahead.raw.clone())
+    }
+
+    fn decks_of(&self, ids: &HashSet<String>) -> Result<HashMap<String, (String, bool)>, String> {
+        Ok(self.s.decks_of(ids))
+    }
+
+    fn first_learning(
+        &self,
+        _decks: &[&str],
+        _limit: i64,
+        _exclude: &[&str],
+    ) -> Result<Option<(String, Option<i64>)>, String> {
+        Err(AHEAD_COUNTS_ONLY.into())
+    }
+
+    fn first_due(
+        &self,
+        _decks: &[&str],
+        _order: ReviewOrder,
+        _now: i64,
+        _exclude: &HashSet<&str>,
+    ) -> Result<Option<DueCand>, String> {
+        Err(AHEAD_COUNTS_ONLY.into())
+    }
+
+    fn first_waiting(&self, _decks: &[&str], _exclude: &[&str]) -> Result<Option<String>, String> {
+        Err(AHEAD_COUNTS_ONLY.into())
+    }
+
+    fn ensure_waiting(&mut self) {}
+
+    fn ensure_order(&mut self, _order: ReviewOrder) {}
 }
 
 /// 新卡的「按索引序取第一张」（`idx_srs_cards_cache_new_*` 部分索引）。
@@ -1922,7 +1991,7 @@ pub(crate) fn study(
 ) -> Result<Value, String> {
     let (now, day) = when(req)?;
     hub.with_session(c, profile, day, day.index(now), uncommitted, |s| {
-        let tree = DeckTree::load(c, profile)?;
+        let tree = Arc::new(DeckTree::load(c, profile)?);
         run(&mut SessionSource(s, &P3Tables { c, profile }), tree, req)
     })
 }
@@ -1931,7 +2000,7 @@ pub(crate) fn study(
 #[cfg(test)]
 pub(crate) fn run_with(
     src: &mut SqlSource<'_>,
-    tree: DeckTree,
+    tree: Arc<DeckTree>,
     req: &Value,
 ) -> Result<Value, String> {
     run(src, tree, req)
@@ -1941,13 +2010,32 @@ pub(crate) fn run_with(
 pub(crate) fn run_session(
     s: &mut Session,
     tb: &dyn Tables,
-    tree: DeckTree,
+    tree: Arc<DeckTree>,
     req: &Value,
 ) -> Result<Value, String> {
     run(&mut SessionSource(s, tb), tree, req)
 }
 
-fn run(src: &mut dyn Source, tree: DeckTree, req: &Value) -> Result<Value, String> {
+/// 按 [ahead]（[Session::ahead]：同一份会话按以后某一天重新计数）算牌组树的计数：规则与 [run_session] 同一份，只是没有
+/// 出卡（请求不得带 `deck` / `pick` / `custom`）。
+pub(crate) fn run_ahead(
+    s: &Session,
+    ahead: &DayAhead,
+    tb: &dyn Tables,
+    tree: Arc<DeckTree>,
+    req: &Value,
+) -> Result<Value, String> {
+    let given = |k: &str| {
+        req.get(k)
+            .is_some_and(|v| !v.is_null() && *v != Value::Bool(false))
+    };
+    if given("deck") || given("pick") || given("custom") {
+        return Err("study: `then` only counts the whole deck tree".into());
+    }
+    run(&mut AheadSource { s, ahead, tb }, tree, req)
+}
+
+fn run(src: &mut dyn Source, tree: Arc<DeckTree>, req: &Value) -> Result<Value, String> {
     let (now, day) = when(req)?;
     let root = req.get("deck").and_then(Value::as_str);
     // 出卡顺序随所点牌组的 own 祖先（读完牌组树才知道）；要出卡、不是自定义学习时才让会话建这个顺序的索引。
@@ -2415,7 +2503,7 @@ mod tests {
                 today,
                 logs: LogState::scan(c, profile, day, today)?,
             };
-            let tree = DeckTree::load(c, profile)?;
+            let tree = Arc::new(DeckTree::load(c, profile)?);
             run(&mut src, tree, req)
         }
     }

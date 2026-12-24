@@ -1,4 +1,5 @@
 import 'backup_merge_database_handle.dart';
+import 'batch_db_writes.dart';
 import 'boundary_failures_are_exceptions.dart';
 import 'episode_session_threading.dart';
 import 'exit_code_from_table.dart';
@@ -6,12 +7,14 @@ import 'host_assembly_shape.dart';
 import 'import_section_order.dart';
 import 'isolate_with_roots.dart';
 import 'ledger.dart';
+import 'loop_db_reads.dart';
 import 'manga_chapter_navigation_boundary.dart';
 import 'no_dynamic_calls.dart';
 import 'no_legacy_design_import.dart';
 import 'ops_gate_reads.dart';
 import 'no_raw_design_controls.dart';
 import 'no_state_error_receiver.dart';
+import 'partial_index_lookup.dart';
 import 'platform_dirs_via_app_paths.dart';
 import 'playback_play_sites.dart';
 import 'popup_projection_via_selection.dart';
@@ -38,10 +41,12 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   BackupMergeDatabaseHandle.ledger,
   BoundaryFailures.ledger,
   HostAssemblyShapes.ledger,
+  LoopDbReads.ledger,
   MangaChapterNavigationBoundary.ledger,
   LegacyDesignImports.ledger,
   DesignControls.ledger,
   StateErrorReceivers.ledger,
+  PartialIndexLookups.ledger,
   PlatformDirs.ledger,
   PopupProjection.ledger,
   PreferencesViaPrefsCore.ledger,
@@ -64,6 +69,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
   VideoRowsViaIntake.ledger,
+  BatchDbWrites.ledger,
   SourceRootViaRegistry.ledger,
   ImportSectionOrder.ledger,
   DynamicCalls.ledger,

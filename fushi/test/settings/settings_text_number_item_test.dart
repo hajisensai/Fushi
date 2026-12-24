@@ -309,6 +309,9 @@ void main() {
     await tester.enterText(delayField, '99');
     await tester.pump();
     expect(intValue, 99);
+    // 正在输入时不显示重置钮，失焦后才出现。
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
 
     final Finder delayRow = find.widgetWithText(AdaptiveSettingsRow, 'Delay');
     await tester.tap(

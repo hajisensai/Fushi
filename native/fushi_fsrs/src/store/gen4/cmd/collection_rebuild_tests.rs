@@ -500,6 +500,38 @@ fn a_forged_log_source_cannot_reorder_reviews() {
     assert_eq!(forged_log(&mut d, T1 + 50, past), T1 - 500);
 }
 
+/// 重建切换之后接着作答（老卡再答、新卡首答、另一张卡穿插）：增量维护的派生层与缓存，与整层重建逐行相同。
+#[test]
+fn answers_after_a_rebuild_match_a_full_rebuild_row_by_row() {
+    let mut d = device("rbinc");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    let day = 86_400_000;
+    for (i, (note, rating)) in [(N1, 3), (N2, 1), (N1, 1), (N2, 3), (N1, 4)]
+        .into_iter()
+        .enumerate()
+    {
+        let at = T1 + (i as i64 + 1) * day;
+        let id = format!("0193a1b2-0000-7000-8000-0000000001{i:02}");
+        apply(
+            d.h,
+            at,
+            vec![json!({"e": review(&id, &card(note, "t1"), at, rating, "review"), "note": note})],
+        );
+        d.direct(|t, col| {
+            let logs: i64 = t
+                .conn()
+                .query_row("SELECT count(*) FROM log_ix WHERE col = ?1", [col], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert!(logs >= i as i64 + 2, "{logs}");
+            assert_rebuild_is_identity(t, col);
+            Ok(())
+        });
+    }
+}
+
 /// 设备时钟曾经快过、有复习记录的时刻在未来：照样建得成，本机时钟不被那个时刻带走；建好之后原库又有新复习也补得上。
 #[test]
 fn reviews_recorded_by_a_fast_clock_survive_the_rebuild() {

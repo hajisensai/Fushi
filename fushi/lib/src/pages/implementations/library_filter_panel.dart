@@ -8,13 +8,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show
-        FushiAppleCheckmark,
         FushiAppleFormScope,
         FushiAppleMetrics,
         fushiAppleMacScale,
         fushiAppleUsesMacMetrics;
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show FushiAppleMenuSurface;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show
@@ -23,17 +20,20 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
         AdaptiveSettingsSegmentedRow,
         GlassSettingsPopUpButton;
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     hide FushiSpringCurve;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
+    show
+        FushiAnchoredPopover,
+        FushiAnchoredPopoverRoute,
+        FushiPopoverSurfaceScope;
 
 // 库页「筛选」面板（游戏库 / 视频库共用，2026-10-14 用户定案）。
 //
@@ -42,8 +42,8 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 // 即时生效，面板不必「确定」，底部只有一个「清除全部」。形态：
 //
 // - 宽窗（≥ [kFushiSheetWideBreakpoint]，Material = M3E）：锚定在「筛选」按钮
-//   正下方的下拉面板（popover）——圆角 tonal 底 + 阴影、最大高度到窗口底可滚动、
-//   从按钮处弹簧展开；点外部 / Esc / 手柄 B 关闭，打开时焦点进面板首项，关闭后
+//   处的下拉面板（popover）——Fushi 设计与菜单 / 下拉同一套流体形变，实色面
+//   （[FushiAnchoredPopoverRoute]）；墨水屏是按钮正下方描边的静态面板；点外部 / Esc / 手柄 B 关闭，打开时焦点进面板首项，关闭后
 //   焦点回到筛选按钮。按钮被收进页头「⋯」时锚到「⋯」（页头右侧动作区下沿）。
 //   触发控件经 [FushiActionOrigin] 取得（页头按钮 / 「⋯」派发时同步登记）。
 // - 窄窗 / 手机（M3E）：全应用唯一的弹层入口 [adaptiveModalSheet]（底部弹层），
@@ -226,36 +226,25 @@ Future<void> _showLibraryFilterPopover({
       ancestor: overlay,
     ),
   );
-  final bool motion = fushiMotionEnabled(context);
   final CapturedThemes themes = InheritedTheme.capture(
     from: context,
     to: navigator.context,
   );
   await navigator.push<void>(
-    RawDialogRoute<void>(
-      barrierDismissible: true,
-      // 下拉面板不压暗页面（M3 菜单 / 下拉同口径），点外部即关。
-      barrierColor: Colors.transparent,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      transitionDuration: fushiMotionDuration(context, FushiMotion.medium),
+    FushiAnchoredPopoverRoute<void>(
+      context: context,
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
-      pageBuilder:
-          (
-            BuildContext routeContext,
-            Animation<double> animation,
-            Animation<double> secondaryAnimation,
-          ) => themes.wrap(
-            _LibraryFilterPopover(
-              anchor: anchor,
-              animation: motion ? animation : null,
-              title: title,
-              sections: sections,
-              clearLabel: clearLabel,
-              onClearAll: onClearAll,
-              canClear: canClear,
-              clearKey: clearKey,
-            ),
-          ),
+      builder: (BuildContext routeContext) => themes.wrap(
+        _LibraryFilterPopover(
+          anchor: anchor,
+          title: title,
+          sections: sections,
+          clearLabel: clearLabel,
+          onClearAll: onClearAll,
+          canClear: canClear,
+          clearKey: clearKey,
+        ),
+      ),
     ),
   );
   // 关闭后焦点回到触发它的按钮（被收进「⋯」时回到「⋯」）。
@@ -286,7 +275,6 @@ FocusNode? _firstFocusNodeIn(BuildContext context) {
 class _LibraryFilterPopover extends StatefulWidget {
   const _LibraryFilterPopover({
     required this.anchor,
-    required this.animation,
     required this.title,
     required this.sections,
     required this.clearLabel,
@@ -298,8 +286,6 @@ class _LibraryFilterPopover extends StatefulWidget {
   /// 锚点矩形（Navigator overlay 坐标）。
   final Rect anchor;
 
-  /// 进出场动画；null = 无动效（墨水屏 / 减弱动态效果）。
-  final Animation<double>? animation;
   final String title;
   final LibraryFilterSectionsBuilder sections;
   final String clearLabel;
@@ -309,6 +295,31 @@ class _LibraryFilterPopover extends StatefulWidget {
 
   @override
   State<_LibraryFilterPopover> createState() => _LibraryFilterPopoverState();
+}
+
+/// [child] 第一次排好版后调一次 [onMounted]。
+class _AfterMount extends StatefulWidget {
+  const _AfterMount({required this.onMounted, required this.child});
+
+  final VoidCallback onMounted;
+  final Widget child;
+
+  @override
+  State<_AfterMount> createState() => _AfterMountState();
+}
+
+class _AfterMountState extends State<_AfterMount>
+    with StateResourceScope<_AfterMount> {
+  @override
+  void initState() {
+    super.initState();
+    schedulePostFrame((_) {
+      if (mounted) widget.onMounted();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
@@ -321,16 +332,20 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
   @override
   void initState() {
     super.initState();
-    // 打开即把焦点放到面板首项（第一枚 chip），键盘 / 手柄不必先按一次 Tab。
-    schedulePostFrame((_) {
-      if (!mounted) return;
-      for (final FocusNode node in _contentNode.traversalDescendants) {
-        if (node.canRequestFocus) {
-          node.requestFocus();
-          return;
-        }
-      }
-    });
+    // 流体弹层的内容等展开才挂上，由 [_AfterMount] 触发。
+    schedulePostFrame((_) => _focusFirst());
+  }
+
+  /// 打开即把焦点放到面板首项（第一枚 chip），键盘 / 手柄不必先按一次 Tab。
+  void _focusFirst() {
+    if (!mounted) return;
+    // 遍历序按挂载先后，弹层展开时重挂过就不再是从上到下，所以按位置挑。
+    final List<FocusNode> nodes = _contentNode.traversalDescendants.toList()
+      ..sort((FocusNode a, FocusNode b) {
+        final int row = a.rect.top.compareTo(b.rect.top);
+        return row != 0 ? row : a.rect.left.compareTo(b.rect.left);
+      });
+    nodes.firstOrNull?.requestFocus();
   }
 
   @override
@@ -344,8 +359,7 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     setState(() {});
   }
 
-  /// Apple macOS 档：玻璃 popover（与菜单同一块 [FushiAppleMenuSurface]，圆角取
-  /// 菜单规格）——标题行（标题 + 行尾「清除」），下面是 macOS 27 grouped form
+  /// Apple macOS 档：库的 [GlassPopover] 里的内容——标题行（标题 + 行尾「清除」），下面是 macOS 27 grouped form
   /// 的分组（[FushiAppleFormScope]：分组框底 + 发丝描边，圆角走
   /// [FushiAppleMetrics.groupRadius]）。没有底部按钮区。
   Widget _buildApplePanel(BuildContext context) {
@@ -354,7 +368,8 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     final TextStyle titleStyle = FushiAppleMetrics.of(
       context,
     ).titleStyle(context).copyWith(fontWeight: FontWeight.w600);
-    return FushiAppleMenuSurface(
+    return Material(
+      type: MaterialType.transparency,
       child: FushiDialogScope(
         child: FushiAppleFormScope(
           child: Column(
@@ -409,22 +424,23 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     );
   }
 
-  /// M3E 面板：surfaceContainerHigh 圆角 24、level 6 投影（墨水屏描边不投影）。
+  /// M3E 面板内容。Fushi 设计的面与投影由流体弹层画，这里透明；墨水屏自己画描边面板。
   Widget _buildMaterialPanel(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool eink = isEinkTheme(context);
-    const BorderRadius radius = BorderRadius.all(Radius.circular(24));
+    // 弹层已经画了面、圆角与投影时不再铺底。
+    final bool hosted = FushiPopoverSurfaceScope.of(context);
     return Material(
-      color: cs.surfaceContainerHigh,
+      type: hosted ? MaterialType.transparency : MaterialType.canvas,
+      color: hosted ? null : cs.surfaceContainerHigh,
       surfaceTintColor: Colors.transparent,
-      elevation: eink ? 0 : 6,
-      shadowColor: cs.shadow,
-      shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-      ),
-      clipBehavior: Clip.antiAlias,
+      shape: hosted
+          ? null
+          : RoundedRectangleBorder(
+              borderRadius: const BorderRadius.all(Radius.circular(24)),
+              side: BorderSide(color: cs.outline),
+            ),
+      clipBehavior: hosted ? Clip.none : Clip.antiAlias,
       child: FushiDialogScope(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -486,6 +502,34 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
   @override
   Widget build(BuildContext context) {
     final MediaQueryData media = MediaQuery.of(context);
+    final double maxHeight = math.max(
+      _kPopoverMinHeight,
+      media.size.height - media.padding.vertical - _kPopoverMargin * 2,
+    );
+    return FushiAnchoredPopover(
+      anchor: widget.anchor,
+      width: math.min(
+        _FilterPopoverSkin.of(context).preferredWidth(context),
+        media.size.width - _kPopoverMargin * 2,
+      ),
+      contentBuilder: (BuildContext context) => Semantics(
+        role: SemanticsRole.dialog,
+        label: widget.title,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: _AfterMount(
+            onMounted: _focusFirst,
+            child: _FilterPopoverSkin.of(context).panel(context, this),
+          ),
+        ),
+      ),
+      flatBuilder: _buildStaticPopover,
+    );
+  }
+
+  /// 墨水屏：不形变，直接摆在按钮下方。
+  Widget _buildStaticPopover(BuildContext context) {
+    final MediaQueryData media = MediaQuery.of(context);
     final Size screen = media.size;
     final _FilterPopoverSkin skin = _FilterPopoverSkin.of(context);
 
@@ -506,14 +550,9 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
       _kPopoverMinHeight,
       screen.height - top - _kPopoverMargin - media.padding.bottom,
     );
-    // 弹簧展开的原点：锚点中心在面板里的横向位置，纵向贴顶。
-    final double originX = ((widget.anchor.center.dx - left) / width).clamp(
-      0.0,
-      1.0,
-    );
     final Widget panel = skin.panel(context, this);
 
-    Widget body = Semantics(
+    final Widget body = Semantics(
       role: SemanticsRole.dialog,
       label: widget.title,
       child: ConstrainedBox(
@@ -521,40 +560,6 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
         child: panel,
       ),
     );
-    final Animation<double>? animation = widget.animation;
-    if (animation != null) {
-      // M3E 下拉：从锚点处纵向弹簧展开 + 轻缩放（带一点回弹），透明度只吃
-      // 前段并夹到 0..1（弹簧会过冲）。
-      final Animation<double> spatial = CurvedAnimation(
-        parent: animation,
-        curve: FushiSpringCurve.spatial,
-        reverseCurve: FushiMotion.exit,
-      );
-      final Animation<double> fade = fushiUnitClamped(
-        CurvedAnimation(
-          parent: animation,
-          curve: const Interval(0, 0.5, curve: FushiMotion.enter),
-          reverseCurve: FushiMotion.exit,
-        ),
-      );
-      final Alignment alignment = Alignment(originX * 2 - 1, -1);
-      body = FadeTransition(
-        opacity: fade,
-        child: AnimatedBuilder(
-          animation: spatial,
-          child: body,
-          builder: (BuildContext context, Widget? child) => Transform(
-            alignment: alignment,
-            transform: Matrix4.diagonal3Values(
-              0.92 + 0.08 * spatial.value,
-              0.8 + 0.2 * spatial.value,
-              1,
-            ),
-            child: child,
-          ),
-        ),
-      );
-    }
     return Stack(
       children: <Widget>[
         Positioned(left: left, top: top, width: width, child: body),
@@ -701,7 +706,16 @@ class LibraryFilterSection extends StatelessWidget {
                 top: tokens.spacing.gap * 2,
                 bottom: tokens.spacing.gap,
               ),
-              child: Text(title, style: tokens.type.sectionLabel),
+              // 菜单 / 弹层里的文字不着强调色（与下拉同口径）。
+              child: FushiContentSkinSwitch(
+                apple: (_) => Text(
+                  title,
+                  style: tokens.type.sectionLabel.copyWith(
+                    color: tokens.surfaces.onVariant,
+                  ),
+                ),
+                material: (_) => Text(title, style: tokens.type.sectionLabel),
+              ),
             ),
             Wrap(
               spacing: tokens.spacing.gap,
@@ -867,11 +881,15 @@ class LibraryFilterMultiChoiceSection<T> extends StatelessWidget {
       title: title,
       children: <Widget>[
         for (final T value in values)
-          _AppleCheckRow(
+          // 勾上时行尾是强调色对勾（列表行的选择型选中态）。
+          Semantics(
             key: _keyOf(value),
-            label: labelOf(value),
             checked: selected.contains(value),
-            onChanged: (bool on) => _toggle(value, on),
+            child: FushiListItem(
+              title: Text(labelOf(value)),
+              selected: selected.contains(value),
+              onTap: () => _toggle(value, !selected.contains(value)),
+            ),
           ),
       ],
     ),
@@ -890,36 +908,6 @@ class LibraryFilterMultiChoiceSection<T> extends StatelessWidget {
             onSelected: (bool on) => _toggle(value, on),
           ),
       ],
-    );
-  }
-}
-
-/// Apple 多选对勾行：标题 + 勾上时行尾强调色对勾（不勾时留同宽空位，行宽
-/// 不跳）；整行点按 / Enter 切换。语义上是一个可勾选项。
-class _AppleCheckRow extends StatelessWidget {
-  const _AppleCheckRow({
-    required this.label,
-    required this.checked,
-    required this.onChanged,
-    super.key,
-  });
-
-  final String label;
-  final bool checked;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      checked: checked,
-      child: AdaptiveSettingsRow(
-        title: label,
-        trailing: Opacity(
-          opacity: checked ? 1 : 0,
-          child: const FushiAppleCheckmark(),
-        ),
-        onTap: () => onChanged(!checked),
-      ),
     );
   }
 }

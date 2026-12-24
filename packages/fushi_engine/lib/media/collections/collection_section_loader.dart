@@ -17,18 +17,13 @@ Future<Map<String, CollectionSectionResolution>> loadCollectionSections(
   if (derivedKeyByUid.isEmpty) {
     return const <String, CollectionSectionResolution>{};
   }
-  final Iterable<String> uids = derivedKeyByUid.keys;
-  final Map<String, String> manual = await db
-      .getVideoCollectionSectionOverrides(uids);
-  final Map<String, VideoEpisodeBindingOverrideRow> pins = await db
-      .getVideoEpisodeBindingOverrides(uids);
+  final _SectionOverrides overrides = await _loadSectionOverrides(
+    db,
+    derivedKeyByUid.keys,
+  );
   return <String, CollectionSectionResolution>{
     for (final MapEntry<String, String> entry in derivedKeyByUid.entries)
-      entry.key: resolveCollectionSection(
-        derivedKey: entry.value,
-        manualKey: manual[entry.key],
-        pinnedSeason: pins[entry.key]?.seasonNumber,
-      ),
+      entry.key: _resolveSection(overrides, entry.key, entry.value),
   };
 }
 
@@ -38,19 +33,73 @@ Future<Map<String, CollectionSectionResolution>> loadCollectionSections(
 Future<Map<String, String>> loadCollectionGroupKeysForVideos(
   FushiDatabase db,
   Iterable<VideoBookRow> videos,
+) async => <String, String>{
+  for (final MapEntry<String, CollectionSectionResolution> entry
+      in (await loadCollectionSections(db, _derivedKeysOf(videos))).entries)
+    entry.key: entry.value.groupKey,
+};
+
+/// 多个合集各自的生效分栏键（与各自成员同序同长），手动分栏 / 季集指定只查一次。
+/// 派生键仍按**每个合集自己的成员**整批派生，与逐个调
+/// [loadCollectionGroupKeysForVideos] 的结果相同。
+Future<Map<int, List<String>>> loadCollectionGroupKeysByCollection(
+  FushiDatabase db,
+  Map<int, List<VideoBookRow>> videosByCollection,
 ) async {
+  final Set<String> uids = <String>{
+    for (final List<VideoBookRow> videos in videosByCollection.values)
+      for (final VideoBookRow video in videos) video.bookUid,
+  };
+  if (uids.isEmpty) {
+    return <int, List<String>>{
+      for (final int id in videosByCollection.keys) id: const <String>[],
+    };
+  }
+  final _SectionOverrides overrides = await _loadSectionOverrides(db, uids);
+  return <int, List<String>>{
+    for (final MapEntry<int, List<VideoBookRow>> entry
+        in videosByCollection.entries)
+      entry.key: <String>[
+        for (final MapEntry<String, String> derived in _derivedKeysOf(
+          entry.value,
+        ).entries)
+          _resolveSection(overrides, derived.key, derived.value).groupKey,
+      ],
+  };
+}
+
+/// `book_uid → 文件名派生键`，与 [videos] 同序。
+Map<String, String> _derivedKeysOf(Iterable<VideoBookRow> videos) {
   final List<VideoBookRow> rows = videos.toList(growable: false);
   final List<String> derived = collectionGroupKeysForPaths(<String>[
     for (final VideoBookRow video in rows)
       rootRegistry.localPathOrEmpty(video.videoPath),
   ]);
-  final Map<String, CollectionSectionResolution> resolved =
-      await loadCollectionSections(db, <String, String>{
-        for (int i = 0; i < rows.length; i++) rows[i].bookUid: derived[i],
-      });
   return <String, String>{
-    for (final MapEntry<String, CollectionSectionResolution> entry
-        in resolved.entries)
-      entry.key: entry.value.groupKey,
+    for (int i = 0; i < rows.length; i++) rows[i].bookUid: derived[i],
   };
 }
+
+/// 一批视频的手动分栏与手动季集指定。
+typedef _SectionOverrides = ({
+  Map<String, String> manual,
+  Map<String, VideoEpisodeBindingOverrideRow> pins,
+});
+
+Future<_SectionOverrides> _loadSectionOverrides(
+  FushiDatabase db,
+  Iterable<String> uids,
+) async => (
+  manual: await db.getVideoCollectionSectionOverrides(uids),
+  pins: await db.getVideoEpisodeBindingOverrides(uids),
+);
+
+CollectionSectionResolution _resolveSection(
+  _SectionOverrides overrides,
+  String uid,
+  String derivedKey,
+) => resolveCollectionSection(
+  derivedKey: derivedKey,
+  manualKey: overrides.manual[uid],
+  pinnedSeason: overrides.pins[uid]?.seasonNumber,
+);

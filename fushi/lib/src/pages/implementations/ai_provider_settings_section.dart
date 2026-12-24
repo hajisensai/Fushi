@@ -38,6 +38,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart'
     show InterconnectHostTarget;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/settings/settings_destination.dart'
@@ -149,9 +150,12 @@ class _AiProviderSettingsSectionState
 
   /// 功能 → 提供商映射：没有草稿态，每次都读落盘真值（`fushi_cli ai assign`
   /// 等别处写入后页面立即看到，改动也总是基于最新值，不会拿旧快照整体覆盖）。
-  AiFeatureAssignments get _assignments =>
-      _appModel?.prefsRepo.storedAiFeatureAssignments ??
-      const AiFeatureAssignments();
+  AiFeatureAssignments get _assignments => readWithoutSubscribing(
+    '_onPrefsChanged 随每一次偏好变化重建本页',
+    () =>
+        _appModel?.prefsRepo.storedAiFeatureAssignments ??
+        const AiFeatureAssignments(),
+  );
 
   /// 上次与磁盘对齐时每家的落盘版本（id → `toJson` 编码）。
   ///
@@ -250,7 +254,7 @@ class _AiProviderSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
     if (!identical(_listenedPrefs, appModel.prefsRepo)) {
       _listenedPrefs?.removeListener(_onPrefsChanged);
@@ -258,7 +262,10 @@ class _AiProviderSettingsSectionState
     }
     if (!_loaded) {
       _loaded = true;
-      final List<AiProviderConfig> persisted = appModel.prefsRepo.aiProviders;
+      final List<AiProviderConfig> persisted = readWithoutSubscribing(
+        '载入编辑草稿；之后的变化由 _onPrefsChanged 合进草稿',
+        () => appModel.prefsRepo.aiProviders,
+      );
       _drafts = <_AiProviderDraft>[
         for (final AiProviderConfig config in persisted)
           _AiProviderDraft.fromConfig(config),

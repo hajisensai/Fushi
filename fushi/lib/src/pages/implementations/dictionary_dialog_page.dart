@@ -409,6 +409,10 @@ class DictionaryDialogPage extends BasePage {
 }
 
 class _DictionaryDialogPageState extends BasePageState {
+  /// 词典清单、远端词典与更新状态的变化只由 AppModel 广播。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   DictionaryMaintenanceService get _maintenance =>
       ref.read(dictionaryMaintenanceProvider);
   DictionaryLookupService get _lookup => ref.read(dictionaryLookupProvider);
@@ -4891,7 +4895,7 @@ class DictionaryLowMemoryDialog extends StatelessWidget {
       maxHeightFactor: 0.72,
       child: FushiModalSheetFrame(
         title: t.low_memory_mode,
-        leadingIcon: Icons.memory_outlined,
+        leadingIcon: FushiIcons.chip,
         bodyPadding: EdgeInsets.fromLTRB(
           tokens.spacing.card,
           0,

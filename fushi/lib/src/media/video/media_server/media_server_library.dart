@@ -105,8 +105,7 @@ class MediaServerVideoLibrary {
   /// 只发订阅**之后**的变化（不重放当前快照）：订阅方订阅时自己读一次当前在库状态
   /// （[statusOf]）。读缓存加载失败由它自己记日志，不作为错误事件送达。
   Stream<void> get membershipChanges => VideoLibraryProjection.of(database)
-      .changes()
-      .where((VideoLibrarySnapshot snapshot) => snapshot.uidSetChanged)
+      .changes(differs: videoBookMembershipDiffers)
       .map((VideoLibrarySnapshot _) {});
 
   /// 加入媒体库：电影一行；剧把**全部季**的集逐页取回各落一行，归进剧名合集。
@@ -688,11 +687,16 @@ buildMediaServerLaunch({
           // 没有这一段时同槽的集超过 32 条就会被打乱。
           : a.entryKey.compareTo(b.entryKey),
     );
+    final Map<String, VideoBookRow> rows = await database
+        .videoBooksByUids(<String>[
+          for (final MediaCollectionItemRow item in items)
+            if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+        ]);
     for (final MediaCollectionItemRow item in items) {
       if (item.mediaType != MediaKind.video.dbValue) continue;
       final VideoBookRow? member = item.entryKey == row.bookUid
           ? row
-          : await repository.getByBookUid(item.entryKey);
+          : rows[item.entryKey];
       if (member == null ||
           !isMediaServerVideoPath(
             rootRegistry.tryResolveNullable(member.videoPath),

@@ -36,7 +36,7 @@
 // (driven from restore_reanchor_transient_viewport_behavior_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const { readPayload, shellObjectLiteral, compileScript } = require('./reader_harness_support.js');
+const { readPayload, shellObjectLiteral, compileScript, fakeImageBoxElement } = require('./reader_harness_support.js');
 const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 
 const data = readPayload();
@@ -65,6 +65,7 @@ function instantiate(shellSource) {
     scrollingElement: null,
     body: { clientWidth: 402, clientHeight: 874 },
     caretRangeFromPoint: () => null,
+    getElementById: (id) => (id === '__fushi-image-box' ? fakeImageBoxElement(rootStyle) : null),
     fonts: { ready: Promise.resolve() },
   };
   window.scrollBy = () => {};

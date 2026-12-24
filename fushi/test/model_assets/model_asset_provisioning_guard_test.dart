@@ -81,7 +81,7 @@ final RegExp _writesFile = RegExp(
 const ({int wrapped, int pending, int nonModel}) _registryCounts = (
   wrapped: 4,
   pending: 8,
-  nonModel: 51,
+  nonModel: 52,
 );
 
 /// 只定义下载流、由 provider 包成 `ModelAsset` 的文件 → (包它的 provider 文件,
@@ -126,6 +126,8 @@ const Map<String, String> _pending = <String, String>{
 
 /// 下载到盘、但下的不是本机模型的文件 → 下的是什么。
 const Map<String, String> _nonModelDownloads = <String, String>{
+  '../packages/fushi_engine/lib/tts/providers/fish_audio_tts_provider.dart':
+      'Fish Audio 云端合成出来的音频',
   '../packages/fushi_engine/lib/utils/misc/resumable_downloader.dart':
       '断点续传原语本身（谁构造它由本守卫逐文件分类）',
   'lib/src/creator/enhancements/local_audio_enhancement.dart': '制卡单词音频',

@@ -71,8 +71,9 @@ Future<List<VideoLibraryFile>> listVideoLibraryFiles(FushiDatabase db) async {
           s.id: s,
       };
   final Map<String, List<(int, int)>> slotsOf = <String, List<(int, int)>>{};
-  for (final VideoMetadataEpisodeRow e
-      in await db.getAllVideoMetadataEpisodes()) {
+  for (final VideoEpisodeSlotRow e in await db.getVideoEpisodeSlots(
+    boundOnly: true,
+  )) {
     final String? uid = e.bookUid;
     final VideoMetadataSeasonRow? season = seasonById[e.seasonId];
     if (uid == null || season == null) continue;

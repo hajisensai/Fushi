@@ -8,7 +8,6 @@
   "tts_substitutions_add": "إضافة استبدال",
   "tts_substitutions_add_name": "إضافة قراءة اسم",
   "tts_substitutions_delete": "حذف",
-  "tts_substitutions_edit": "تعديل",
   "tts_substitutions_empty": "لا توجد استبدالات بعد",
   "tts_substitutions_enabled": "مفعّل",
   "tts_substitutions_evidence_official": "مصدر رسمي ${host}",

@@ -15,13 +15,6 @@ import 'package:fushi_srs/fushi_srs.dart';
 /// 「没有」在 i64 列里的哨兵（history.rs `NONE_I64`）。
 const int _none = -0x8000000000000000;
 
-/// projection.rs `Alg` 的编码。
-int srsProjectionAlgorithmCode(SrsAlgorithm a) => switch (a) {
-  SrsAlgorithm.fsrs6 => 0,
-  SrsAlgorithm.fsrs7 => 1,
-  SrsAlgorithm.rwkv => 2,
-};
-
 /// history.rs `RType` 的编码 → reviewType（持久化名）。
 String srsReviewTypeOfCode(int code) => switch (code) {
   0 => SrsReviewType.learn,
@@ -57,110 +50,6 @@ List<String> _strings(Uint8List bytes, int at, int n) {
         ),
       ),
   ];
-}
-
-// ---------------------------------------------------------------- 优化器
-
-/// 优化器训练集（`ffsrs_store_optimizer_items` 的输出，原样跨 isolate：只有一块字节）。
-///
-/// 序列 = 一张进训练集的卡的完整评审；条目 = 它到第 len 次评分为止的前缀，按最后一次评分时刻升序。
-/// [items] / [cardIds] 在第一次读时才展开成 FSRS 引擎要的对象（在拟合用的后台 isolate 里）。
-class SrsTrainingSet {
-  SrsTrainingSet(this.bytes)
-    : _d = ByteData.sublistView(bytes),
-      seqCount = ByteData.sublistView(bytes).getInt64(0, Endian.little),
-      reviewTotal = ByteData.sublistView(bytes).getInt64(8, Endian.little),
-      itemCount = ByteData.sublistView(bytes).getInt64(16, Endian.little);
-
-  /// 空训练集（没有卡）。
-  factory SrsTrainingSet.empty() => SrsTrainingSet(Uint8List(32));
-
-  final Uint8List bytes;
-  final ByteData _d;
-  final int seqCount;
-  final int reviewTotal;
-
-  /// 进训练集的评分条数（门槛与基线用）。
-  final int itemCount;
-
-  int _w(int k) => _d.getInt64(8 * k, Endian.little);
-  int get _seqStart => 3;
-  int get _seqCard => _seqStart + seqCount + 1;
-  int get _ratings => _seqCard + seqCount;
-  int get _deltas => _ratings + reviewTotal;
-  int get _items => _deltas + reviewTotal;
-
-  /// 换成 FSRS 引擎的打包训练集（每张卡一份完整历史 + 按时刻排好的（卡，前缀长度）条目，前缀在
-  /// `ffsrs_fit` 里展开）。第一次读时转换（在拟合用的后台 isolate 里），O(总评分数)。
-  late final SrsFsrsTrainingSet fsrs = () {
-    final Uint8List ratings = Uint8List(reviewTotal);
-    final Float32List deltas = Float32List(reviewTotal);
-    for (int r = 0; r < reviewTotal; r++) {
-      ratings[r] = _w(_ratings + r);
-      deltas[r] = _d.getFloat64(8 * (_deltas + r), Endian.little);
-    }
-    final Uint32List offsets = Uint32List(seqCount + 1);
-    final Int64List ids = Int64List(seqCount);
-    for (int c = 0; c <= seqCount; c++) {
-      offsets[c] = _w(_seqStart + c);
-      if (c < seqCount) ids[c] = _w(_seqCard + c);
-    }
-    final Uint32List itemCards = Uint32List(itemCount);
-    final Uint32List itemLengths = Uint32List(itemCount);
-    for (int i = 0; i < itemCount; i++) {
-      itemCards[i] = _w(_items + 2 * i);
-      itemLengths[i] = _w(_items + 2 * i + 1);
-    }
-    return SrsFsrsTrainingSet(
-      ratings: ratings,
-      deltaDays: deltas,
-      cardOffsets: offsets,
-      cardIds: ids,
-      itemCards: itemCards,
-      itemLengths: itemLengths,
-    );
-  }();
-}
-
-/// 复习统计页校准图的训练集（`ffsrs_store_calibration_items`）：前半段就是优化器训练集（[training]，同一布局），
-/// 末尾按列接每个条目的五列。列直接取字节视图（不逐条解码），原样交给 `ffsrs_calibration_report`。
-class SrsCalibrationItems {
-  SrsCalibrationItems(this.bytes) : training = SrsTrainingSet(bytes);
-
-  final Uint8List bytes;
-  final SrsTrainingSet training;
-
-  int get length => training.itemCount;
-
-  /// 目标评分的时刻（毫秒）。
-  Int64List get ats => _column(0);
-
-  /// 目标评分的复习日志数字 ID（与 RWKV 回放行的标签同一个）。
-  Int64List get tags => _column(1);
-
-  /// 距上一次评分的复习日天数。
-  Int64List get elapsed => _column(2);
-
-  /// 卡的数字 id。
-  Int64List get cards => _column(3);
-
-  /// 1 = 记住（评分 > 1）。
-  Int64List get actual => _column(4);
-
-  Int64List _column(int k) {
-    final SrsTrainingSet t = training;
-    final int words =
-        3 + t.seqCount + 1 + t.seqCount + 2 * t.reviewTotal + 2 * t.itemCount;
-    final int at = 8 * (words + k * t.itemCount);
-    if ((bytes.offsetInBytes + at) % 8 == 0) {
-      return Int64List.sublistView(bytes, at, at + 8 * t.itemCount);
-    }
-    final ByteData d = ByteData.sublistView(bytes);
-    return Int64List.fromList(<int>[
-      for (int i = 0; i < t.itemCount; i++)
-        d.getInt64(at + 8 * i, Endian.little),
-    ]);
-  }
 }
 
 // ---------------------------------------------------------------- RWKV

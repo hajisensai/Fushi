@@ -2,10 +2,15 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -48,8 +53,6 @@ import 'package:fushi/src/pages/implementations/games_library_page.dart'
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show allTagsProvider, filteredGameIdsProvider, gameTagMapProvider;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
-    show galgameCoverFlightShuttle, galgameCoverHeroTag;
 import 'package:fushi/src/pages/implementations/galgame_mining_overrides_section.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
@@ -109,7 +112,6 @@ class GalgameDetailPage extends ConsumerStatefulWidget {
     super.key,
     this.initialTab = 0,
     this.onLaunch,
-    this.coverHeroTag,
   });
 
   /// `galgames.id`。
@@ -121,11 +123,6 @@ class GalgameDetailPage extends ConsumerStatefulWidget {
   /// 启动游戏（null = 不显示启动按钮，如非 Windows 或独立打开）。
   final VoidCallback? onLaunch;
 
-  /// 非 null = 封面挂同 tag 的 [Hero]，与发起放大的游戏首页首块封面配对飞行
-  /// （[galgameCoverHeroTag]，GA24）。别处打开详情不传：首页常驻在 IndexedStack
-  /// 里，藏着的首块封面也会被 HeroController 收集，不传才不会凭空飞一段。
-  final String? coverHeroTag;
-
   @override
   ConsumerState<GalgameDetailPage> createState() => _GalgameDetailPageState();
 }
@@ -133,7 +130,8 @@ class GalgameDetailPage extends ConsumerStatefulWidget {
 class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     with
         SingleTickerProviderStateMixin,
-        FushiPagePlaceholders<GalgameDetailPage> {
+        FushiPagePlaceholders<GalgameDetailPage>,
+        StateResourceScope<GalgameDetailPage> {
   late final AppModel _appModel = ref.read(appProvider);
   late final GalgameRepository _repo = _appModel.galgameRepo;
   late final TabController _tabs = TabController(
@@ -180,6 +178,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   @override
   void initState() {
     super.initState();
+    listenTo(LocalCoverPresence.instance, _onCoverPresence);
     unawaited(_load());
   }
 
@@ -187,6 +186,11 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   void dispose() {
     _tabs.dispose();
     super.dispose();
+  }
+
+  /// 封面文件缺失是后台探到的：探到后换成无封面版式。
+  void _onCoverPresence() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _load() async {
@@ -587,13 +591,8 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   }
 
   /// 本地封面文件（两栏时垫在整页背景里）；没有 / 不存在为 null。
-  ImageProvider? _coverImage(GalgameEntry game) {
-    final String? cover = game.coverPath;
-    if (cover == null || cover.isEmpty || !File(cover).existsSync()) {
-      return null;
-    }
-    return FileImage(File(cover));
-  }
+  ImageProvider? _coverImage(GalgameEntry game) =>
+      presentCoverImage(game.coverPath);
 
   /// Hero 头：与其它作品详情页同一套紧凑排法（[MediaDetailCompactHero]）——小封面
   /// 旁放标题 / 开发商 / 状态·发行日·评分胶囊，按钮组（大号主按钮「启动游戏」+
@@ -641,10 +640,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     final Color page = fushiOpaquePageColor(context);
     final String? cover = game.coverPath;
     final bool show =
-        !isEinkTheme(context) &&
-        cover != null &&
-        cover.isNotEmpty &&
-        File(cover).existsSync();
+        !isEinkTheme(context) && LocalCoverPresence.instance.mayExist(cover);
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     // M3E 饱和色晕：Material 设计系统在模糊 key art 上再叠一层 primaryContainer
     // 从左上角散开的径向色块（无封面时它就是 hero 的底色）；Apple / 墨水屏透明。
@@ -674,7 +670,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
               imageFilter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
               child: show
                   ? ShelfFileCover(
-                      path: cover,
+                      path: cover!,
                       placeholder: const SizedBox.shrink(),
                     )
                   : const SizedBox.shrink(),
@@ -1116,17 +1112,9 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       backgroundColor: FushiDesignTokens.of(context).surfaces.overlay,
     );
     final String? cover = game.coverPath;
-    final Widget art =
-        cover != null && cover.isNotEmpty && File(cover).existsSync()
-        ? ShelfFileCover(path: cover, placeholder: placeholder)
+    return LocalCoverPresence.instance.mayExist(cover)
+        ? ShelfFileCover(path: cover!, placeholder: placeholder)
         : placeholder;
-    final String? heroTag = widget.coverHeroTag;
-    if (heroTag == null) return art;
-    return Hero(
-      tag: heroTag,
-      flightShuttleBuilder: galgameCoverFlightShuttle,
-      child: art,
-    );
   }
 
   // ── 统计 tab ───────────────────────────────────────────────────────────
@@ -2051,10 +2039,17 @@ class _GalgameMiningOverridesHostState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel app = ref.watch(appProvider);
+    final GalMiningSettings global = ref.watch(
+      appProvider.select((AppModel m) => m.galMiningGlobalSettings),
+    );
+    final GalGameMiningOverrides overrides = ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => p.galMiningOverrides(widget.gameId),
+      ),
+    );
     return GalgameMiningOverridesSection(
-      overrides: app.prefsRepo.galMiningOverrides(widget.gameId),
-      global: app.galMiningGlobalSettings,
+      overrides: overrides,
+      global: global,
       onChanged: (GalGameMiningOverrides next) => unawaited(_save(next)),
     );
   }

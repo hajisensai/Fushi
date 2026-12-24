@@ -248,8 +248,8 @@ libraryVideoEpisodeBinding(FushiDatabase database, String bookUid) async {
   final Map<int, int> seasonNumbers = <int, int>{
     for (final VideoMetadataSeasonRow s in rows.seasons) s.id: s.seasonNumber,
   };
-  VideoMetadataEpisodeRow? first;
-  for (final VideoMetadataEpisodeRow e in rows.episodes) {
+  VideoEpisodeSlotRow? first;
+  for (final VideoEpisodeSlotRow e in rows.episodes) {
     if (!seasonNumbers.containsKey(e.seasonId)) continue;
     if (first == null ||
         seasonNumbers[e.seasonId]! < seasonNumbers[first.seasonId]! ||

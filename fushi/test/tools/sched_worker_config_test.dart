@@ -13,6 +13,7 @@ import '../../tool/test_flow/flutter_sdk_executables.dart';
 import '../../tool/test_flow/step_processes.dart';
 import '../../tool/test_flow/step_processes_windows.dart'
     show processHasConsole;
+import '../helpers/sdk_dart_executable.dart';
 
 void main() {
   test('every ssh call turns off agent / X11 / port forwarding', () {
@@ -736,10 +737,12 @@ void main() {
           "  stdout.writeln('==> ready');\n"
           '}\n',
         );
-      final String dart = FlutterSdkExecutables.current().dart();
-      final Process p = await steps.start(dart, <String>[
+      // The SDK's own dart, not the launcher in front of it: that one greets
+      // root on a machine without CI=true (a cloud machine), and a first line
+      // is what this child must not print before its end.
+      final Process p = await steps.start(sdkDartExecutable(), <String>[
         f.path,
-      ], shellOnWindows: dart.toLowerCase().endsWith('.bat'));
+      ]);
       final ({ProcessResult result, bool stalled, bool overran}) r =
           await collectDistProcess(
             p,

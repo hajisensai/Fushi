@@ -6,6 +6,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show fushiMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_widgets/theme/glass_theme_helpers.dart';
 
 /// 「玻璃」设计系统的根作用域：把 Fushi 的 [ColorScheme] 与玻璃画质档位映射成
 /// `liquid_glass_widgets` 的 [GlassTheme]（[GlassStyle.ios27]），让子树里所有
@@ -27,8 +28,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 /// app 自己的动效（`fushiMotionDuration`）同一开关。
 ///
 /// 结构恒定：无论设计系统，[child] 永远挂在同一个 [GlassTheme] 与
-/// [GlassAccessibilityScope] 下（MD3 时给库默认数据，反正 MD3 子树里没有玻璃
-/// 组件）。按设计系统增删这一层会让整棵 Navigator（满是 GlobalKey）在 main 的
+/// [GlassAccessibilityScope] 下（Fushi 设计与墨水屏时是实色档，见 build）。按设计系统增删这一层会让整棵 Navigator（满是 GlobalKey）在 main 的
 /// LayoutBuilder 重建中被重挂，触发 framework `_elements.contains(element)` 断言。
 class FushiGlassScope extends StatelessWidget {
   const FushiGlassScope({super.key, required this.child});
@@ -42,10 +42,15 @@ class FushiGlassScope extends StatelessWidget {
       reduceTransparency: MediaQuery.maybeHighContrastOf(context) ?? false,
       child: child,
     );
-    if (!isGlassDesign(context)) {
-      return GlassTheme(data: GlassThemeData.fallback(), child: scoped);
-    }
     final GlassThemeVariant variant = fushiGlassVariant(context);
+    // Fushi 设计不用液态玻璃：借用的库组件（菜单 / 弹层 / 对话框的外壳）一律落到
+    // 实色档，不按库默认挂着色器透镜。
+    if (!isGlassDesign(context)) {
+      return GlassTheme(
+        data: GlassThemeData(light: variant, dark: variant),
+        child: scoped,
+      );
+    }
     return GlassTheme(
       data: GlassThemeData(
         light: variant,
@@ -93,6 +98,35 @@ bool fushiGlassNeedsOwnLayer(BuildContext context) =>
             .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>()
             ?.avoidsRefraction ??
         false);
+
+/// 子树正被画进离屏图层（遮罩 / 渐隐）时设 [active]：离屏图层里没有背后的画面，
+/// 取背景的玻璃（分段 / 开关的选中透镜等）会折射出一块黑（BUG-6413）。打开后库的
+/// 玻璃件走它自己的嵌套形态——半透明填充 + 高光，不取背景。关着时原样透传祖先层。
+class FushiGlassNoBackdropScope extends StatelessWidget {
+  const FushiGlassNoBackdropScope({
+    required this.active,
+    required this.child,
+    super.key,
+  });
+
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final InheritedLiquidGlass? outer = context
+        .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>();
+    return InheritedLiquidGlass(
+      settings: outer?.settings ?? GlassThemeHelpers.resolveSettings(context),
+      quality: outer?.quality ?? GlassThemeHelpers.resolveQuality(context),
+      isBlurProvidedByAncestor: outer?.isBlurProvidedByAncestor ?? false,
+      avoidsRefraction: active || (outer?.avoidsRefraction ?? false),
+      hasExplicitSettings: outer?.hasExplicitSettings ?? false,
+      hasExplicitQuality: outer?.hasExplicitQuality ?? false,
+      child: child,
+    );
+  }
+}
 
 /// 玻璃填充色。着色器档（standard / premium）与精简档都取库 iOS 27 的中性色调
 /// （浅 #F8F8F8 @53%、深 白 @12%，`GlassThemeSettings.ios27Light` /
@@ -469,22 +503,21 @@ class FushiAppleDarkTier extends StatelessWidget {
     final Color accent =
         theme.extension<FushiAppleColors>()?.accent ??
         theme.colorScheme.primary;
-    final int argb = accent.toARGB32();
-    final bool monochrome = argb == 0xFF000000 || argb == 0xFFFFFFFF;
+    final Color darkAccent = appleDarkTierAccent(accent);
     // 浅色主题的字阶把黑色字色烤进了每一档；ThemeData 工厂里显式传入的字色
     // 优先于按亮度合并的默认字色，所以先换成深色档的 label 白。
     const Color label = Color(0xFFFFFFFF);
     final ThemeData rebuilt = buildFushiThemeData(
       scheme: theme.colorScheme.copyWith(
         brightness: Brightness.dark,
-        primary: monochrome ? accent : appleDarkTierAccent(accent),
+        primary: darkAccent,
       ),
       textTheme: theme.textTheme.apply(bodyColor: label, displayColor: label),
       glass:
           theme.extension<FushiGlassTheme>()?.material ??
           FushiGlassMaterial.off,
       glassDesign: true,
-      monochromeAccent: monochrome,
+      appleAccent: darkAccent,
       // 外壳样式必须传回工厂（BUG-5208）：工厂缺省 `const FushiShellTheme()`
       // 不只产出同类扩展，平滑圆角还烤进菜单 / 对话框 / 卡片等组件形状，事后
       // 合并扩展救不回来。

@@ -4,6 +4,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 VideoPlayerController _stubWithCue(AudioCue cue) {
   final VideoPlayerController c = VideoPlayerController();
   c.setCues(<AudioCue>[cue]);
@@ -51,12 +53,11 @@ void main() {
 
     // 顶部锚点：字幕盒落在 overlay 上半部。
     final Rect overlayRect = tester.getRect(find.byType(VideoSubtitleOverlay));
-    // 默认统一外观：每字单层 Text（Niratan 软投影），取 .first 兼容有无描边。
-    final Offset boxCenter = tester.getCenter(find.text('プ').first);
+    final Offset boxCenter = shapedGraphemeCenter(tester, 'プ');
     expect(boxCenter.dy, lessThan(overlayRect.center.dy));
 
     // 逐字查词仍传纯文本 + 正确 grapheme 索引。
-    await tester.tapAt(tester.getCenter(find.text('ト').first));
+    await tester.tapAt(shapedGraphemeCenter(tester, 'ト'));
     expect(tappedSentence, 'トップ');
     expect(tappedIndex, 0);
   });
@@ -72,14 +73,10 @@ void main() {
     );
     await tester.pump();
     // 取填充层（foreground==null）断言样式：默认单层即该层，ASS 尊重路径为双层的 fill 层。
-    final Text a = tester
-        .widgetList<Text>(find.text('A'))
-        .firstWhere((Text t) => t.style?.foreground == null);
-    final Text b = tester
-        .widgetList<Text>(find.text('B'))
-        .firstWhere((Text t) => t.style?.foreground == null);
-    expect(a.style?.fontStyle, FontStyle.italic);
-    expect(b.style?.fontStyle, isNot(FontStyle.italic));
+    final TextStyle a = shapedGraphemeStyle(tester, 'A');
+    final TextStyle b = shapedGraphemeStyle(tester, 'B');
+    expect(a.fontStyle, FontStyle.italic);
+    expect(b.fontStyle, isNot(FontStyle.italic));
   });
 
   testWidgets('no markup falls back to bottom-center (backward compatible)', (
@@ -102,8 +99,7 @@ void main() {
     );
     await tester.pump();
     final Rect overlayRect = tester.getRect(find.byType(VideoSubtitleOverlay));
-    // 默认单层 Text，取 .first 兼容有无描边。
-    final Offset boxCenter = tester.getCenter(find.text('そ').first);
+    final Offset boxCenter = shapedGraphemeCenter(tester, 'そ');
     expect(boxCenter.dy, greaterThan(overlayRect.center.dy)); // 底部
   });
   testWidgets('respectAssStyle ON: inline c/fn/3c apply; OFF: unified style wins', (
@@ -563,7 +559,7 @@ void main() {
     );
     await tester.pump();
     // ImageFiltered 不改布局尺寸 → 命中矩形不变 → 逐字查词照常。
-    await tester.tapAt(tester.getCenter(find.text('い').first));
+    await tester.tapAt(shapedGraphemeCenter(tester, 'い'));
     expect(tapped, 'あい');
     expect(idx, 1);
   });

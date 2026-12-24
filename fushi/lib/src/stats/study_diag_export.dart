@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/pages/implementations/stat_trends.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -10,7 +11,8 @@ import 'package:fushi_engine/stats/study_sessions.dart';
 /// + [StudyDiagLog] 持久化流水。会话快照给排查者一眼就能看到「哪一段的字/时爆
 /// 了」，再拿它的起止时刻去流水里找那一段的入账 / 跳页事件。
 ///
-/// [db] 只读 `loadStatFacts`（统计读取面唯一入口，不直读表）。
+/// [db] 只读 `loadVisibleStatFacts`（统计读取面唯一入口，不直读表）：会话快照带标题且
+/// 会离开设备，上锁作品（本次会话未解锁）不进。
 Future<String> buildStudyDiagExport(
   FushiDatabase db, {
   required String appVersion,
@@ -33,7 +35,7 @@ Future<String> buildStudyDiagExport(
     ..writeln();
 
   try {
-    final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+    final StatFacts facts = await loadVisibleStatFacts(db);
     final List<StudySession> sessions = facts.sessions;
     buf.writeln(
       '── recent sessions (${sessions.length} total, newest first) ──',

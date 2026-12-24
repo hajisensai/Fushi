@@ -61,7 +61,7 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '  resetSentenceAudioCues: function() {},' +
   '  buildNodeOffsets: function() {}' +
   '};' +
-  'window.__fushiReaderParts = {};' + scripts.seamless +
+  scripts.core + scripts.seamless +
   'window.__install = function(C) { window.__fushiReaderParts.seamlessChapters(C); };' +
   '</script></head><body class="ch2"><h1>Chapter 2</h1>' + paras(2) + '</body></html>';
 

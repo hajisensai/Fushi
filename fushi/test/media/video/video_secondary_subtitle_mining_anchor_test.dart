@@ -5,6 +5,8 @@ import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// BUG-1592 守卫：**主字幕关掉、只开副字幕时也要能制卡**。
 ///
 /// 病根链（用户报「制卡黑屏」，卡片图片是一整块纯黑）：
@@ -53,7 +55,7 @@ void main() {
         ),
       );
 
-      await tester.tapAt(tester.getCenter(find.text('う').first));
+      await tester.tapAt(shapedGraphemeCenter(tester, 'う'));
       await tester.pump();
 
       expect(anchor, isNotNull, reason: '点副字幕必须回传锚点 cue，否则制卡无区间可用');

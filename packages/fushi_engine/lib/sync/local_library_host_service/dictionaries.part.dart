@@ -98,6 +98,7 @@ final class LocalDictionaryLibraryHost extends _LibraryHostModule
       // 这一次 refresh 不能省成「交给原语的 reloadEngine」：目录不存在时原语直接
       // 返回、不碰引擎，cache 就会停在「已删的词典还在」的旧状态上。
       await _refreshDictionaryCache();
+      await _db.flushCommitsToDisk();
       await deleteDictionaryDirectory(
         Directory(p.join(_dictionaryResourceRoot.path, name)),
         reloadEngine: _refreshDictionaryCache,

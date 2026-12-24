@@ -97,7 +97,7 @@ void main() {
       expect(
         _stripLineComments(webview).contains(
           RegExp(
-            r'ReaderEngineBundle\.source\(\s*engineConfig\.viewMode,?\s*\)',
+            r'ReaderEngineBundle\.script\(\s*engineConfig\.viewMode,?\s*\)',
           ),
         ),
         isTrue,

@@ -67,15 +67,25 @@ class SrsFsrsReview {
   final double deltaDays;
 }
 
-/// 参数优化 / 评估的训练集，打包成 TypedData（BUG-3745）。
+/// 参数优化 / 评估的训练集。生产路径上是留在原生侧的 `NativeSrsTrainingSet`（数据不进 Dart）；[SrsPackedTrainingSet] 是
+/// 拼在 Dart 侧的那一种。
+abstract interface class SrsFsrsTrainingSet {
+  /// 训练条目数。
+  int get length;
+
+  /// 进训练集的卡数。
+  int get cardCount;
+}
+
+/// 打包成 TypedData 的训练集（BUG-3745）。
 ///
 /// 优化器的训练条目是「一张卡到某次评分为止的历史前缀」，一张 n 次评分的卡贡献 n-1 条。
 /// 这里每张卡只存一份完整历史（[ratings] / [deltaDays] 按 [cardOffsets] 切段），条目只记
 /// `(卡序号, 前缀长度)`（[itemCards] / [itemLengths]，顺序即训练顺序：按评分时刻排好，供时间序列切分
 /// 与 fsrs-rs 的按序近期权重）。前缀由原生侧展开，Dart 侧与 FFI 边界只有 O(总评分数) 的数据。
 /// 全是 TypedData，跨 isolate 发送是一次内存拷贝。
-class SrsFsrsTrainingSet {
-  SrsFsrsTrainingSet({
+class SrsPackedTrainingSet implements SrsFsrsTrainingSet {
+  SrsPackedTrainingSet({
     required this.ratings,
     required this.deltaDays,
     required this.cardOffsets,
@@ -88,7 +98,7 @@ class SrsFsrsTrainingSet {
         cardOffsets.last != ratings.length ||
         itemLengths.length != itemCards.length ||
         (cardIds != null && cardIds!.length != cardOffsets.length - 1)) {
-      throw ArgumentError('inconsistent SrsFsrsTrainingSet buffers');
+      throw ArgumentError('inconsistent SrsPackedTrainingSet buffers');
     }
   }
 
@@ -111,9 +121,10 @@ class SrsFsrsTrainingSet {
   /// 第 i 条训练条目的前缀长度（≥ 1，不超过该卡评分数）。
   final Uint32List itemLengths;
 
-  /// 训练条目数。
+  @override
   int get length => itemCards.length;
 
+  @override
   int get cardCount => cardOffsets.length - 1;
 
   /// 第 [i] 条训练条目展开成的历史（测试替身与调试用；生产路径不展开）。
@@ -126,7 +137,7 @@ class SrsFsrsTrainingSet {
   }
 }
 
-/// 逐卡拼装 [SrsFsrsTrainingSet]：先 [addCard] 登记每张卡的完整历史，再按训练顺序 [addItem]。
+/// 逐卡拼装 [SrsPackedTrainingSet]：先 [addCard] 登记每张卡的完整历史，再按训练顺序 [addItem]。
 class SrsFsrsTrainingSetBuilder {
   final List<int> _ratings = <int>[];
   final List<double> _deltas = <double>[];
@@ -165,7 +176,7 @@ class SrsFsrsTrainingSetBuilder {
     _itemLengths.add(length);
   }
 
-  SrsFsrsTrainingSet build() => SrsFsrsTrainingSet(
+  SrsPackedTrainingSet build() => SrsPackedTrainingSet(
     ratings: Uint8List.fromList(_ratings),
     deltaDays: Float32List.fromList(_deltas),
     cardOffsets: Uint32List.fromList(_offsets),

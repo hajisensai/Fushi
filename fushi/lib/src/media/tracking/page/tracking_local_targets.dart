@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/collections/collection_season_groups.dart'
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
 import 'package:fushi_engine/media/tracking/local_title_clean.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 
 /// A local item that can be linked (video collection, video, book, game).
 class MediaTrackingLocalTarget {
@@ -166,14 +167,15 @@ Future<List<MediaTrackingLocalTarget>> loadMediaTrackingLocalTargets(
   FushiDatabase database,
 ) async {
   final List<EpubBookRow> books = await database.getAllEpubBooks();
-  final List<VideoBookRow> videos = await database.allVideoBooks();
+  final List<VideoBookRow> videos = await VideoLibraryProjection.of(
+    database,
+  ).rows();
   final List<GalgameRow> games = await database.getAllGalgames();
   final List<MediaCollectionRow> collections = await database
       .getAllMediaCollections();
   final List<MediaCollectionItemRow> members = await database
-      .getAllCollectionItems();
+      .getCollectionItemsOfKinds(const <MediaKind>{MediaKind.video});
   final Set<int> videoPlaylists = members
-      .where((MediaCollectionItemRow row) => row.mediaType == 'video')
       .map((MediaCollectionItemRow row) => row.collectionId)
       .toSet();
   final Map<String, String> videoPathByUid = <String, String>{
@@ -185,7 +187,6 @@ Future<List<MediaTrackingLocalTarget>> loadMediaTrackingLocalTargets(
       await loadCollectionGroupKeysForVideos(database, videos);
   final Map<int, List<String>> groupKeysByCollection = <int, List<String>>{};
   for (final MediaCollectionItemRow row in members) {
-    if (row.mediaType != 'video') continue;
     final String? path = videoPathByUid[row.entryKey];
     if (path == null) continue;
     groupKeysByCollection

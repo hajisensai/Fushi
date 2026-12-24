@@ -13,6 +13,7 @@ import '../../tool/sched/sched_peaks.dart' show kSchedPeaksFile;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
+import '../../tool/sched/sched_remote_cloud.dart' show SchedWakeable;
 import '../../tool/sched/sched_remote_nodes.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
@@ -66,6 +67,7 @@ void main() {
     SchedPlaceFn? place,
     SchedEtaFn? eta,
     List<SchedRemote> remotes = const <SchedRemote>[],
+    SchedRemotesFn? remotesOf,
     int slots = 1,
     int? budgetMb,
     bool compat = true,
@@ -84,7 +86,7 @@ void main() {
     void Function(String line)? onLog,
     bool drivesRemotes = true,
   }) async {
-    if (remotes.isNotEmpty) {
+    if (remotes.isNotEmpty || remotesOf != null) {
       File(configPath()).writeAsStringSync(
         jsonEncode(<String, Object?>{
           'workers': <Object?>[
@@ -104,7 +106,11 @@ void main() {
       environment: env(),
       place: place ?? _GreedyPolicy().call,
       eta: eta ?? _noEta,
-      remotes: (String _) => remotes,
+      remotes:
+          remotesOf ??
+          (String _) => <SchedRemoteEntry>[
+            for (final SchedRemote r in remotes) _entry(r),
+          ],
       localExecutables: () async => localExes,
       localSlots: slots,
       localBudgetMb: budgetMb,
@@ -694,6 +700,114 @@ void main() {
             a.whereType<SchedJobDone>().isNotEmpty &&
             b.whereType<SchedJobDone>().isNotEmpty,
       );
+    });
+
+    // BUG-6427: a change waited for a moment with no remote task at all, and
+    // new batches kept being placed meanwhile, so on a busy day it never came.
+    group('a changed config takes effect node by node', () {
+      late List<SchedRemoteEntry> asked;
+      late List<String> log;
+      int writes = 0;
+
+      /// What an editor's save of the config is to the daemon.
+      void change(List<SchedRemoteEntry> entries) {
+        asked = entries;
+        File(
+          configPath(),
+        ).setLastModifiedSync(DateTime(2026, 1, 1, 0, 0, ++writes));
+      }
+
+      Future<SchedDaemon> start(List<SchedRemoteEntry> entries) {
+        asked = entries;
+        log = <String>[];
+        return startDaemon(
+          remotesOf: (String _) => asked,
+          onLog: log.add,
+          place: _GreedyPolicy(remoteFirst: true).call,
+        );
+      }
+
+      int count(String text) =>
+          log.where((String l) => l.contains(text)).length;
+
+      SchedNode? node(SchedDaemon d, String name) => d
+          .debugWorld()
+          .nodes
+          .where((SchedNode n) => n.name == name)
+          .firstOrNull;
+
+      test('a new node is there while another one works, which keeps its '
+          'batch and its locks', () async {
+        final _FakeRemote r1 = _FakeRemote('r1');
+        final _FakeRemote r2 = _FakeRemote('r2');
+        final SchedDaemon d = await start(<SchedRemoteEntry>[_entry(r1)]);
+        final SchedClient c = await connect();
+        await _until(() => node(d, 'r1')?.healthy ?? false);
+        final SchedJobHandle h = c.submit(jobReq(3, localAllowed: false));
+        collect(h);
+        await _until(() => r1.running.isNotEmpty);
+
+        change(<SchedRemoteEntry>[_entry(r1), _entry(r2)]);
+        await _until(() => r2.running.isNotEmpty);
+        expect(r1.running, isNotEmpty, reason: 'its batch still runs');
+        expect((r1.closes, r1.kills.length), (0, 0));
+        // r1 goes on with the last unit.
+        r1.finish(0, exitCode: 0);
+        await _until(() => r1.runCount == 2);
+        // Several ticks later: the one change was told once.
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        expect(count('workers config changed'), 1);
+      });
+
+      test('a node whose entry changed ends its batch, takes no new one, and '
+          'the new one takes its place', () async {
+        final _FakeRemote was = _FakeRemote('r1');
+        final _FakeRemote now = _FakeRemote('r1');
+        final SchedDaemon d = await start(<SchedRemoteEntry>[
+          _entry(was, spec: 'a'),
+        ]);
+        final SchedClient c = await connect();
+        await _until(() => node(d, 'r1')?.healthy ?? false);
+        final SchedJobHandle h = c.submit(jobReq(2, localAllowed: false));
+        final List<SchedJobEvent> events = collect(h);
+        await _until(() => was.running.isNotEmpty);
+
+        change(<SchedRemoteEntry>[_entry(now, spec: 'b')]);
+        await _until(() => count('r1: replaced in the config') == 1);
+        expect(was.closes, 0);
+        expect(
+          node(d, 'r1')!.healthy,
+          isTrue,
+          reason: 'work only it can do waits for the next one',
+        );
+        was.finish(0, exitCode: 0);
+        await _until(() => now.running.isNotEmpty);
+        expect((was.runCount, was.closes, was.kills.length), (1, 1, 0));
+        now.finish(0, exitCode: 0);
+        await _until(() => events.whereType<SchedJobDone>().isNotEmpty);
+        expect(now.closes, 0);
+      });
+
+      test('a removed node ends its batch and goes; put back before that, it '
+          'stays', () async {
+        final _FakeRemote r1 = _FakeRemote('r1');
+        final SchedDaemon d = await start(<SchedRemoteEntry>[_entry(r1)]);
+        final SchedClient c = await connect();
+        await _until(() => node(d, 'r1')?.healthy ?? false);
+        collect(c.submit(jobReq(1, localAllowed: false)));
+        await _until(() => r1.running.isNotEmpty);
+
+        change(const <SchedRemoteEntry>[]);
+        await _until(() => node(d, 'r1')?.healthy == false);
+        change(<SchedRemoteEntry>[_entry(r1)]);
+        await _until(() => node(d, 'r1')!.healthy);
+        change(const <SchedRemoteEntry>[]);
+        await _until(() => node(d, 'r1')?.healthy == false);
+        expect((r1.closes, r1.kills.length), (0, 0));
+        r1.finish(0, exitCode: 0);
+        await _until(() => node(d, 'r1') == null);
+        expect(r1.closes, 1);
+      });
     });
 
     test('a slot only a prefetch locked is released when idle and at exit; '
@@ -3263,6 +3377,38 @@ void main() {
       },
     );
 
+    test('an analyze of the whole app asks a cloud machine for what one took, '
+        'not for all it had free at the probe', () async {
+      final _FakeCloud r = _FakeCloud('cloud-1')
+        ..memTotalMb = 16087
+        ..memIdleMb = 15177;
+      await startDaemon(place: schedPlace, remotes: <SchedRemote>[r]);
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'dist_test$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          jobReq(
+            1,
+            localAllowed: false,
+            kind: SchedJobKind.analyze,
+            work: const SchedAnalyzeWork(
+              options: <String>[],
+              paths: <String>[],
+            ),
+            bookMb: 19456,
+            capMb: 16384,
+          ),
+        ),
+      );
+      await _until(() => r.running.isNotEmpty);
+      expect(r.memoryAsked.single!.needMb, kSchedCloudAnalyzeMb);
+      r.finish(r.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+    });
+
     test('a job whose measurement there is past the room waits for the node '
         '(unavailable, not "cannot run"), is never sent there to be '
         'refused, and is handed back after stalledFor', () async {
@@ -3909,7 +4055,7 @@ void main() {
           stateDir: Directory('${tmp.path}/sched'),
           environment: env(),
           place: _GreedyPolicy().call,
-          remotes: (String _) => const <SchedRemote>[],
+          remotes: (String _) => const <SchedRemoteEntry>[],
           localSlots: 1,
         ).start(),
         throwsA(isA<SchedDaemonLocked>()),
@@ -3929,7 +4075,7 @@ void main() {
           stateDir: other,
           environment: env(),
           place: _GreedyPolicy().call,
-          remotes: (String _) => const <SchedRemote>[],
+          remotes: (String _) => const <SchedRemoteEntry>[],
           localSlots: 1,
         ).start(),
         throwsA(isA<SchedDaemonLocked>()),
@@ -4131,6 +4277,23 @@ class _GreedyPolicy {
         )
         .toList();
   }
+}
+
+/// [r] as a config entry that says [spec] of it.
+SchedRemoteEntry _entry(SchedRemote r, {String spec = ''}) =>
+    SchedRemoteEntry(name: r.name, spec: spec, make: () => r);
+
+class _FakeCloud extends _FakeRemote implements SchedWakeable {
+  _FakeCloud(super.name) : super(platform: DistPlatform.linux);
+
+  @override
+  HeavyBudgetShare get memBudgetShare => (num: 9, den: 10);
+
+  @override
+  bool get coming => false;
+
+  @override
+  void wanted(Duration waiting, {required void Function(String line) log}) {}
 }
 
 class _FakeRemote implements SchedRemote {
@@ -4447,12 +4610,14 @@ Future<String> _probe(String dart, Directory tmp, String path) async {
   return '${r.stdout}'.trim();
 }
 
+/// Waits for the lock: the daemon under test tries the slot files' locks at
+/// every scan, and a holder that met one of those tries would end at once.
 const String _holdLockScript = '''
 import 'dart:io';
 
 void main(List<String> args) {
   final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);
-  f.lockSync(FileLock.exclusive);
+  f.lockSync(FileLock.blockingExclusive);
   stdout.writeln('locked');
   stdin.listen((_) {}, onDone: () {
     f.closeSync();

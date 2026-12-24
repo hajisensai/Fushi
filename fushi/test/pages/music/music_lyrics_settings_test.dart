@@ -204,8 +204,14 @@ void main() {
       );
     }
 
-    double opacityOf(WidgetTester tester, int row) =>
-        tester.widget<AnimatedOpacity>(find.byKey(ValueKey<int>(row))).opacity;
+    double opacityOf(WidgetTester tester, int row) => tester
+        .widget<AnimatedOpacity>(
+          find.descendant(
+            of: find.byKey(ValueKey<int>(row)),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        )
+        .opacity;
 
     bool blurredRow(WidgetTester tester, int row) => tester
         .widget<ImageFiltered>(

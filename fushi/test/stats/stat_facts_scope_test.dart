@@ -293,7 +293,12 @@ void main() {
       );
       expect(scoped.daily.where((StatFact f) => !f.isBook), isEmpty);
       expect(scoped.daily.where((StatFact f) => f.mediaKey == 'b4'), isEmpty);
-      expect(scoped.recentGameSessions, isEmpty);
+      expect(
+        scoped.sessions.where(
+          (StudySession s) => s.mediaKind == kActivityMediaGame,
+        ),
+        isEmpty,
+      );
       expect(scoped.counters.favoriteSentences, isEmpty);
     });
   });

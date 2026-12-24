@@ -1,8 +1,5 @@
-import 'dart:math' as math;
-
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
-    show textLineHeight;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiSheetHeaderActionScope;
@@ -112,8 +109,9 @@ class FushiSheetActionLayout {
   }
 }
 
-/// iOS 27 sheet 的导航栏头部（Apple 设计系统 iOS 档专用）：左端取消 / 关闭、
-/// 中间居中标题（17 semibold label）、右端主操作，两端按钮经
+/// iOS 27 sheet 的导航栏头部（Apple 设计系统 iOS 档专用）：cupertino_ui 的
+/// [CupertinoNavigationBar]（透明底、无分隔线），左端取消 / 关闭、中间居中标题、
+/// 右端主操作，两端按钮经
 /// [FushiSheetHeaderActionScope] 画成导航栏玻璃胶囊（取消 = 无色玻璃，主操作
 /// = 强调色 `.glassProminent`，禁用褪灰）。[subtitle] 是导航栏下方一行居中
 /// 的 footnote 说明（iOS 不在导航栏里放长说明）。
@@ -140,9 +138,6 @@ class FushiAppleSheetHeader extends StatelessWidget {
   /// 右端（主操作）。
   final Widget? trailing;
 
-  /// 导航栏内容高（iOS 按钮 44）。
-  static const double barHeight = 44;
-
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
@@ -151,39 +146,44 @@ class FushiAppleSheetHeader extends StatelessWidget {
     final String? sub = subtitle;
     final Widget? lead = leading;
     final Widget? trail = trailing;
-    final TextStyle titleStyle = (tt.titleLarge ?? const TextStyle()).copyWith(
-      fontWeight: FontWeight.w600,
-      letterSpacing: -0.4,
-      height: math.max(1.3, tt.titleLarge?.height ?? 1.3),
-      color: apple.label,
-    );
-    final double effectiveBarHeight = math.max(
-      barHeight,
-      textLineHeight(context, titleStyle) + 12,
-    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          SizedBox(
-            height: effectiveBarHeight,
-            child: NavigationToolbar(
-              middleSpacing: 12,
+          // 导航栏自己按状态栏高度加高；这里不在屏幕顶端，外边距由本组件给。栏内文字
+          // 的系统字号倍率由它自己夹在 1.235 以内（iOS 导航栏同），44 高里放得下、不裁字。
+          MediaQuery.removePadding(
+            context: context,
+            removeLeft: true,
+            removeTop: true,
+            removeRight: true,
+            child: CupertinoNavigationBar(
+              automaticallyImplyLeading: false,
+              automaticallyImplyMiddle: false,
+              automaticBackgroundVisibility: false,
+              enableBackgroundFilterBlur: false,
+              transitionBetweenRoutes: false,
+              backgroundColor: Colors.transparent,
+              brightness: Theme.of(context).brightness,
+              border: null,
+              padding: EdgeInsetsDirectional.zero,
               leading: lead == null
                   ? null
                   : FushiSheetHeaderActionScope(child: lead),
               middle: head == null
                   ? null
-                  : Semantics(
-                      header: true,
-                      child: Text(
-                        head,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: titleStyle,
+                  : Text(
+                      head,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      // 字号 / 字重取导航栏自己的；字体跟随应用设置。
+                      style: TextStyle(
+                        color: apple.label,
+                        fontFamily: tt.titleLarge?.fontFamily,
+                        fontFamilyFallback: tt.titleLarge?.fontFamilyFallback,
                       ),
                     ),
               trailing: trail == null

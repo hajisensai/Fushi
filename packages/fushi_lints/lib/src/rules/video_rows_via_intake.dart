@@ -100,7 +100,7 @@ class _Collector extends CodeVisitor {
   void visitSimpleIdentifier(SimpleIdentifier node) {
     final Element? element = node.element;
     if (element is MethodElement &&
-        element.name == VideoRowsViaIntake.upsertKind &&
+        VideoRowsViaIntake.upsertMethods.contains(element.name) &&
         _inFushiCore(element.library)) {
       _add(
         node,

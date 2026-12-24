@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/privacy/media_visibility_providers.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
@@ -22,6 +24,7 @@ import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
+import 'package:fushi_engine/srs/srs_store_change.dart' show SrsStoreChange;
 import 'package:fushi_engine/mining/mining_destination.dart'
     show resolveMiningDestination;
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -117,7 +120,7 @@ const int _kCoverProbeLimit = kWidgetShelfLimit;
 ///     对应 tab（与首页远端卡一致）。
 ///   - 用户自配服务器条目：与「接下来」同一份 [ServerContinueFeed] 缓存、同一道
 ///     opt-in 门控，点卡走 `fushi://widget/server`。
-/// - 今日 / 近 7 天 / 35 天 / 16 周热力图：[loadStatFacts] 的完整日面（阅读 + 视频 +
+/// - 今日 / 近 7 天 / 35 天 / 16 周热力图：去掉上锁作品的统计日面（阅读 + 视频 +
 ///   游戏，与首页「今日」卡同一批行），窗口 [StatWindow]；下一个统计日边界给快照的
 ///   `rollover`（小组件零点自己换日）。
 /// - 复习到期预排：内置 SRS 时按学习步 `dueAt` 与次日到期复习卡排出 `srs.timeline`
@@ -162,6 +165,7 @@ class WidgetSnapshotSource {
   bool _nowPlayingRunning = false;
   bool _nowPlayingRerun = false;
   ProviderSubscription<int>? _srsSubscription;
+  ProviderSubscription<MediaVisibility>? _lockSubscription;
   Timer? _debounceTimer;
 
   // ---- Downloads widget: light republish loop (see [_scheduleDownloadsTick]) ----
@@ -190,7 +194,7 @@ class WidgetSnapshotSource {
       appModel.database,
     ).listen((_) => requestRefresh());
     _srsSubscription = _ref.listenManual<int>(
-      srsRevisionProvider,
+      srsDeckCountsRevisionProvider,
       (int? _, int __) => requestRefresh(),
     );
     final MusicSession music = _ref.read(musicHostProvider).musicSession
@@ -202,6 +206,12 @@ class WidgetSnapshotSource {
     audiobook.surfacePrivacy
       ..ensureWatching()
       ..addListener(requestRefresh);
+    // 锁定 / 解锁：小组件在 app 外面，不等去抖，当场重出快照。首次读完上锁快照也要重出：
+    // 上一份采集之后才上的锁可能就混在这第一次里。内容没变时发布端自己去重。
+    _lockSubscription = _ref.listenManual<MediaVisibility>(
+      mediaVisibilityProvider,
+      (MediaVisibility? _, MediaVisibility _) => unawaited(refreshNow()),
+    );
     _playback = (music: music, audiobook: audiobook);
     _playbackKeyLast = playbackKey(music, audiobook.audiobookSession);
     _startProgressFeeds(appModel);
@@ -257,6 +267,8 @@ class WidgetSnapshotSource {
     _dataSubscription = null;
     _srsSubscription?.close();
     _srsSubscription = null;
+    _lockSubscription?.close();
+    _lockSubscription = null;
     _cancelLibraryWatches();
     _started = false;
   }
@@ -347,7 +359,11 @@ class WidgetSnapshotSource {
       _ref.read(activeStatCalendarProvider),
     );
 
-    final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+    // 目标分子按全量算（[StatRawUse.studyGoals]）；其余各块用下面滤掉上锁作品的 [facts]。
+    final StatFacts goalFacts = await loadRawStatFacts(
+      db,
+      use: StatRawUse.studyGoals,
+    );
     final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
     final Map<String, String> goalMediaLanguages =
         await loadStudyGoalMediaLanguagesFor(db, goals);
@@ -355,6 +371,7 @@ class WidgetSnapshotSource {
     // 桌面 / 锁屏小组件在 app 外面，更不能露出上锁（未解锁）的作品
     // （[MediaVisibility]，唯一的上锁过滤入口）。
     final MediaVisibility lockVisibility = await MediaVisibility.load(db);
+    final StatFacts facts = lockVisibility.visibleStatFacts(goalFacts);
     final List<WidgetMediaInput> media = <WidgetMediaInput>[
       for (final WidgetMediaInput m in <WidgetMediaInput>[
         if (modules.isEnabled(ModuleId.books) ||
@@ -412,7 +429,7 @@ class WidgetSnapshotSource {
             db: db,
             profile: profile,
             modules: modules,
-            facts: facts,
+            goalFacts: goalFacts,
             now: now,
             srsFor: srsFor,
           )
@@ -427,12 +444,15 @@ class WidgetSnapshotSource {
       nowPlaying: await _collectCurrentNowPlaying(),
       media: await _withCovers(media, appModel),
       immersion: immersion,
+      goalImmersion: identical(facts, goalFacts)
+          ? immersion
+          : buildStudyImmersionInput(goalFacts.daily, window),
       // 目标：与首页「目标」格同一份装配（study_goals.dart）。
       goals: buildStudyGoalsInput(
         prefs: appModel.prefsRepo,
         goals: goals,
         mediaLanguages: goalMediaLanguages,
-        daily: facts.daily,
+        daily: goalFacts.daily,
         window: window,
         minedByDay: minedByDay,
       ),
@@ -474,7 +494,7 @@ class WidgetSnapshotSource {
 
   /// 非激活配置的小组件输入（目标 + 复习去向），读 [ProfileRepository.loadSettingsView]
   /// 的只读视图——与浏览器扩展「按别的配置查词 / 制卡」同一套合成规则，不切配置、不碰
-  /// live 状态。目标进度的日面原料（[facts]）是同一个库，与激活配置共用；制卡日表按这份配置的窗口裁。
+  /// live 状态。目标进度的日面原料（[goalFacts]）是同一个库，与激活配置共用；制卡日表按这份配置的窗口裁。
   ///
   /// 配置行已不存在（视图为 null）的配置直接缺席：选了它的小组件由原生侧退回激活配置。
   ///
@@ -485,7 +505,7 @@ class WidgetSnapshotSource {
     required FushiDatabase db,
     required ProfileUiState profile,
     required ModuleVisibility modules,
-    required StatFacts facts,
+    required StatFacts goalFacts,
     required DateTime now,
     required Future<WidgetSrsInput> Function(
       WidgetSrsProvider provider, {
@@ -506,7 +526,7 @@ class WidgetSnapshotSource {
         prefs: prefs,
         goals: goals,
         mediaLanguages: await loadStudyGoalMediaLanguagesFor(db, goals),
-        daily: facts.daily,
+        daily: goalFacts.daily,
         window: window,
         minedByDay: await loadStudyMinedByDay(db, window),
       );
@@ -621,15 +641,16 @@ class WidgetSnapshotSource {
     try {
       do {
         _nowPlayingRerun = false;
-        final Map<String, Object?>? base = _lastSnapshot;
-        if (base == null) {
+        if (_lastSnapshot == null) {
           await refreshNow();
           return;
         }
         if (!_isActive()) return;
         final AppModel appModel = _ref.read(appProvider);
         final WidgetNowPlayingInput? input = await _collectCurrentNowPlaying();
-        if (!_isActive()) return;
+        // 等完才取底稿：等待期间可能刚因锁定重出过，拿旧底稿会把上锁作品又发回去。
+        final Map<String, Object?>? base = _lastSnapshot;
+        if (base == null || !_isActive()) return;
         final Map<String, Object?> next = <String, Object?>{
           ...base,
           'generatedAt': DateTime.now().millisecondsSinceEpoch,
@@ -828,15 +849,7 @@ class WidgetSnapshotSource {
     final SrsDbStore? store = decks?.store;
     final _SrsStatsDigest? digest = store == null
         ? null
-        : await _srsStatsDigest(
-            store,
-            nowMs,
-            // 评分只 bump 本地写入号、不 bump 修订号（复习页里直接回桌面时也要新数字）。
-            // RWKV 就绪不是 store 的写入（不 bump 修订号），却会让明天的数从「不知道」变成真实计数。
-            revision:
-                '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}'
-                '/${store.rwkv?.ready ?? false}',
-          );
+        : await _srsStatsDigest(store, nowMs);
     // RWKV 还没给出到期数（[SrsDeckListData.rwkvPending]）时复习数不全，估出来的用时会偏少：不估算。
     final SrsDueCosts? cost = _showSrsEta && !(decks?.rwkvPending ?? false)
         ? await _guardDueCost(() => _ref.read(srsDueCostProvider.future))
@@ -887,11 +900,7 @@ class WidgetSnapshotSource {
       ),
       revision: revision,
     );
-    final _SrsStatsDigest? digest = await _srsStatsDigest(
-      store,
-      nowMs,
-      revision: '$revision',
-    );
+    final _SrsStatsDigest? digest = await _srsStatsDigest(store, nowMs);
     final SrsDueCosts? cost = _showSrsEta && !decks.rwkvPending
         ? await _guardDueCost(store.dueCost)
         : null;
@@ -970,8 +979,8 @@ class WidgetSnapshotSource {
     );
   }
 
-  /// 别的复习库的事件订阅（复习库 uid → 订阅时的副本与订阅）。复习页看的那份库由 [srsRevisionProvider]
-  /// 管，这里只管 [_collectLibrarySrs] 读过的库；一轮采集没再用到的库在 [_releaseUnusedLibraries] 里退订。
+  /// 别的复习库的事件订阅（复习库 uid → 订阅时的副本与订阅）。复习页看的那份库由
+  /// [srsDeckCountsRevisionProvider] 管，这里只管 [_collectLibrarySrs] 读过的库；一轮采集没再用到的库在 [_releaseUnusedLibraries] 里退订。
   final Map<String, ({SrsDbStore store, StreamSubscription<Object?> sub})>
   _libraryWatches =
       <String, ({SrsDbStore store, StreamSubscription<Object?> sub})>{};
@@ -989,7 +998,10 @@ class WidgetSnapshotSource {
     unawaited(current?.sub.cancel());
     _libraryWatches[uid] = (
       store: store,
-      sub: store.changes.listen((_) => requestRefresh()),
+      // 只落了查词日志的变化不改变任何复习数，不为它重采。
+      sub: store.changes
+          .where((SrsStoreChange c) => c.structure || c.stats || c.rwkv)
+          .listen((_) => requestRefresh()),
     );
   }
 
@@ -1016,14 +1028,14 @@ class WidgetSnapshotSource {
   final Map<String, _SrsStatsDigest> _srsStatsCache =
       <String, _SrsStatsDigest>{};
 
-  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、[revision]、统计日 + SRS 日）缓存，
-  /// 只有复习数据真变了、翻日（或调用方把别的状态编进 [revision]，如 RWKV 刚就绪）才重算。失败返回 null（计数当 0）。
-  Future<_SrsStatsDigest?> _srsStatsDigest(
-    SrsDbStore store,
-    int nowMs, {
-    required String revision,
-  }) async {
+  /// 整库统计 + 明天的计数，较重：按（store 实例、复习数据的指纹、统计日 + SRS 日）缓存，只有复习数据真变了、RWKV 刚
+  /// 就绪、翻日才重算（指纹由内核按类别记，评分 / 收段都推进；查词、收起牌组不动它）。失败返回 null（计数当 0）。
+  Future<_SrsStatsDigest?> _srsStatsDigest(SrsDbStore store, int nowMs) async {
     try {
+      // 算之前取：途中有写入时存下的是旧指纹，下次照样重算。RWKV 就绪不是库的写入，却会让明天的数从「不知道」变成
+      // 真实计数。
+      final String revision =
+          '${store.statsFingerprint}/${store.rwkvScoresKey}/${store.rwkv?.ready ?? false}';
       final SrsDayContext srsDay = await store.dayContext();
       // SRS 日（默认凌晨 4 点翻日）与统计日各有各的日界，两个都换才算同一天。
       final String day =
@@ -1081,6 +1093,10 @@ class WidgetSnapshotSource {
     final List<MinedSentenceRow> mined = await db.getRecentMinedSentences(
       kWidgetVocabLimit,
     );
+    // 小组件只显示释义文字（[widgetPlainText] 丢掉整个 `<style>`），不取样式。
+    final Map<int, String> glossaries = await db.minedGlossaryMarkupsOf(
+      mined.map((MinedSentenceRow m) => m.id),
+    );
     final List<FavoriteWordRow> favorites = await db.getRecentFavoriteWords(
       kWidgetVocabLimit,
     );
@@ -1089,7 +1105,7 @@ class WidgetSnapshotSource {
         WidgetVocabInput(
           term: m.expression,
           reading: m.reading,
-          definition: m.glossary,
+          definition: glossaries[m.id] ?? '',
           sentence: m.sentence,
           source: m.documentTitle ?? '',
           origin: 'mined',
@@ -1150,8 +1166,7 @@ class WidgetSnapshotSource {
   /// vocab / SRS re-collection) and republishes it.
   Future<void> _downloadsTick() async {
     if (!enabled || !_started || !_isActive()) return;
-    final Map<String, Object?>? base = _lastSnapshot;
-    if (base == null) {
+    if (_lastSnapshot == null) {
       unawaited(refreshNow());
       return;
     }
@@ -1161,7 +1176,10 @@ class WidgetSnapshotSource {
       final WidgetDownloadsInput input = await _collectDownloads(
         _ref.read(appProvider),
       );
-      if (!_isActive()) return;
+      // Read after the await, like [_publishNowPlaying]: a refresh for a lock
+      // change may have replaced the snapshot meanwhile.
+      final Map<String, Object?>? base = _lastSnapshot;
+      if (base == null || !_isActive()) return;
       final Map<String, Object?> next = <String, Object?>{
         ...base,
         'generatedAt': DateTime.now().millisecondsSinceEpoch,

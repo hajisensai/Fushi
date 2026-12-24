@@ -25,14 +25,14 @@ void main() {
   test('命中区按字素簇逐个建，不是整词一个', () {
     final String masked = maskComments(page);
     expect(
-      masked.contains('for (final String grapheme in word.characters)'),
+      masked.contains('graphemeUtf16Ranges(widget.text)'),
       isTrue,
       reason: '必须按字素簇切——用 UTF-16 code unit 会劈开代理对/浊点/组合字',
     );
     expect(
-      masked.contains('class _CharSpan'),
+      masked.contains('hitParagraphGrapheme('),
       isTrue,
-      reason: '单字命中区必须是独立 widget，整词一个 InkWell 就退回原状了',
+      reason: '点击位置必须反查到单个字素簇的真实字形盒，整词一个 InkWell 就退回原状了',
     );
   });
 
@@ -78,10 +78,9 @@ void main() {
 
   test('词首偏移按前缀长度累加，不在原文里搜索', () {
     final String masked = maskComments(page);
-    // 词按 Hook 换行拆成多行片段后，逐片段累加长度，换行符本身再占一位。
-    expect(masked.contains('offset += part.length'), isTrue);
+    // 整句按 Hook 换行拆成多排后，逐排累加长度，换行符本身再占一位。
     expect(
-      masked.contains('offset++'),
+      masked.contains('offset += parts[i].length + 1'),
       isTrue,
       reason: '换行符在原文里占一个下标，漏加会让后续行整体左移',
     );

@@ -16,6 +16,8 @@ import 'package:fushi/src/media/video/subtitle/opensubtitles_app_key.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
+import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart'
+    show hasDownloadedMangaUpscaleModel;
 import 'package:fushi/src/focus/main_window_focus_gate.dart';
 import 'package:macos_window_utils/macos_window_utils.dart'
     show WindowManipulator;
@@ -39,12 +41,15 @@ import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/startup/root_app_view.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kDesktopCloseToTrayPref;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_job_notices.dart'
     show registerTtsRenderJobNotices;
+import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
+    show bindMangaAudioPageUpdates;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
     show registerMangaAudioWorkbenchEntry;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -122,7 +127,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiCheckboxListTile;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -315,6 +319,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/fushi_theme_cross_fade.dart';
 
 Color? _savedSplashColor;
 
@@ -406,7 +411,8 @@ void srsWriteHostMain() {
   srs_write_host_entrypoint.srsWriteHostMain();
 }
 
-/// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。永不以错误结束。
+/// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。运行期失败它自己收住，
+/// 程序错误上抛时显窗走兜底（[_FushiReaderAppState._releaseStartupFrame] 的 catch）。
 Future<void>? _startupWindowIconRestore;
 
 /// Application execution starts here.
@@ -471,6 +477,8 @@ void main([List<String> args = const <String>[]]) {
       // 第一步（守卫 test/startup/headless_launch_entry_guard_test.dart）。
       await holdHeadlessLaunchUntilUi(binding: binding);
       StartupTimeline.mark('binding+headless-gate');
+      // 只在 debug 下生效：build 里读了没订阅的状态就报错。
+      AppStateReadAudit.install();
       final bool hiddenTestMode =
           Platform.environment['FUSHI_TEST_HIDDEN']?.isNotEmpty == true ||
           Platform.environment.containsKey('HIBIKI_TEST_HIDDEN');
@@ -537,11 +545,13 @@ void main([List<String> args = const <String>[]]) {
       // 不 await 的话第一次转录会按内置表规划，用户的选择要等下一次才生效。
       await loadAsrModelCatalog();
       StartupTimeline.mark('asr-catalog');
-      // 老用户：语音模型早已下好、不会再经过「下模型阶段」，以前靠随包的 DirectML
-      // 跑 GPU。后台补下 15 MB 的 DirectML 环境，不补就会悄悄掉到 CPU。
+      // 老用户：已下过语音识别 / 漫画超分模型的，不会再经过「下模型阶段」；后台补下 15 MB 的
+      // DirectML 环境，避免悄悄掉到 CPU。漫画分镜不用 DirectML，不算；音乐分析也不算：DirectML
+      // 会把整个进程换成 ORT 1.24.4 core，它能不能加载 htdemucs 还没核实过。
       unawaited(
         backfillGpuRuntimeForExistingModels(
-          hasDownloadedModel: hasDownloadedAsrModel,
+          hasSpeechModel: hasDownloadedAsrModel,
+          hasOtherGpuModel: hasDownloadedMangaUpscaleModel,
         ),
       );
       AppIconSelection startupAppIcon = currentAppIconSelection.value;
@@ -1602,6 +1612,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       prefs: () => ref.read(preferencesRepositoryProvider),
     );
     // 制作任务失败 / 完成但有静音占位时的全局提示（挂到唯一的制作队列上）。
+    bindMangaAudioPageUpdates(ref.read(appProvider));
     registerTtsRenderJobNotices(
       prefs: () => ref.read(preferencesRepositoryProvider),
     );
@@ -3301,6 +3312,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (appModel.isInitialised ||
         appModel.initError != null ||
         appModel.dataRootUnavailable != null ||
+        appModel.dataRootRecoveryActive ||
         _loadingTimedOut ||
         crashPrompt != null) {
       // Release the held first frame after the home page or error UI is built.
@@ -3311,6 +3323,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (appModel.isInitialised ||
         appModel.initError != null ||
         appModel.dataRootMigrationActive ||
+        appModel.dataRootRecoveryActive ||
         appModel.backupImportActive) {
       _cancelLoadingWatchdog();
     }
@@ -3714,6 +3727,23 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         ),
       );
     }
+    // 启动时恢复上次中断的搬移：同一块遮罩换标题与说明。文件多时要跑很久，这里没有超时、
+    // 也不给「重试」（重试只会等同一次恢复）。
+    if (appModel.dataRootRecoveryActive) {
+      final brightness =
+          WidgetsBinding.instance.platformDispatcher.platformBrightness;
+      final ThemeData fallbackTheme = buildFushiFallbackTheme(brightness);
+      return TranslationProvider(
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: fallbackTheme,
+          home: DataRootMigrationView(
+            recovering: true,
+            background: _savedSplashColor,
+          ),
+        ),
+      );
+    }
     // TODO-1151: 本地备份「导入/恢复」期间会 closeDatabase() 置 isInitialised=false。
     // 若落到下面的裸 loading 分支，设置页会「突然消失」变近黑转圈，导入完再 exit(0)，
     // 用户误以为崩溃/失败。这里镜像上面的迁移遮罩：running 显「正在导入备份，请勿关闭」
@@ -3924,12 +3954,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
           // 桌面端自动滚动条：外观不变，按偏一点也能抓住拇指拖、点轨道不再
           // 整页乱跳（见 FushiScrollBehavior）。
           scrollBehavior: const FushiScrollBehavior(),
-          // 启动首帧从 fallback 主题切到持久化主题时不做过渡；首帧呈现后恢复
-          // 正常的主题交叉过渡。墨水屏下始终关闭（中间灰帧每帧一次局部刷新）。
-          themeAnimationStyle:
-              (!_initialThemePresented || appModel.themeNotifier.einkMode)
-              ? AnimationStyle.noAnimation
-              : fushiThemeAnimationStyle,
+          // 换主题的过渡由下面 builder 里的 [FushiThemeCrossFade] 画（旧画面整屏
+          // 淡出）；框架自带的逐帧插值会让整棵树重建几十次，关掉。
+          themeAnimationStyle: AnimationStyle.noAnimation,
           // This is responsible for the initialising the global spacing across
           // the entire project, making use of the [spaces] package.
           builder: (context, child) {
@@ -4178,7 +4205,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // 第二块屏：新副屏出现时在主屏问一次「要用这块屏幕吗」（auto 策略）。
             return SecondScreenApprovalHost(
               openLink: _openCompanionLink,
-              child: SmoothWheelScrollScope(child: gated),
+              // 启动首帧从 fallback 主题切到持久化主题时不淡变；墨水屏下始终关闭
+              // （中间灰帧每帧一次局部刷新）。
+              child: FushiThemeCrossFade(
+                enabled:
+                    _initialThemePresented && !appModel.themeNotifier.einkMode,
+                child: SmoothWheelScrollScope(child: gated),
+              ),
             );
           },
         ),

@@ -158,9 +158,9 @@ Finder get _field => find.descendant(
 bool _fieldFocused(WidgetTester tester) =>
     tester.widget<EditableText>(_field).focusNode.hasFocus;
 
-/// 按 Tab 把焦点走进输入框（块本身也是焦点目标，可能先落在块上）。
+/// 按 Tab 把焦点走进输入框（先经过块本身与三条示例，输入框在最下面）。
 Future<void> _tabIntoField(WidgetTester tester) async {
-  for (int i = 0; i < 4 && !_fieldFocused(tester); i++) {
+  for (int i = 0; i < 8 && !_fieldFocused(tester); i++) {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
   }

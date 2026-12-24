@@ -19,7 +19,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -32,6 +31,12 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show
+        AdaptiveSettingsPickerOption,
+        AdaptiveSettingsPickerRow,
+        AdaptiveSettingsSwitchRow,
+        SettingsGroupRows;
 
 /// 区块的显示名（笔记编辑页的字段分组与区块布局编辑共用）。
 String srsFushiBlockLabel(FushiCardBlock b) => switch (b) {
@@ -377,7 +382,7 @@ class _SrsFushiBlockLayoutPanelState extends State<SrsFushiBlockLayoutPanel> {
           alignment: Alignment.topCenter,
           child: open
               ? Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
+                  padding: const EdgeInsets.only(bottom: 8),
                   child: _editor(context, e, key),
                 )
               : const SizedBox(width: double.infinity),
@@ -387,26 +392,28 @@ class _SrsFushiBlockLayoutPanelState extends State<SrsFushiBlockLayoutPanel> {
   }
 
   Widget _editor(BuildContext context, _Entry e, String key) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiCardItem item = e.item;
     final List<Widget> children = switch (item) {
       FushiCardBlockItem(:final Enum block) => <Widget>[
         for (final FushiCardBlockOption o in fushiCardBlockOptions(block))
           switch (o.kind) {
-            FushiCardOptionKind.toggle => FushiSwitchListTile(
+            FushiCardOptionKind.toggle => AdaptiveSettingsSwitchRow(
               key: ValueKey<String>('srs-fushi-layout-$key-opt-${o.name}'),
-              title: Text(_optionLabel(o.name)),
+              title: _optionLabel(o.name),
               value: item.flag(o.name),
               onChanged: (bool v) => _update(
                 () => e.item = item.withOption(o.name, v ? '1' : '0'),
               ),
             ),
-            FushiCardOptionKind.choice => GamepadMenuDropdown<String>(
+            FushiCardOptionKind.choice => AdaptiveSettingsPickerRow<String>(
               key: ValueKey<String>('srs-fushi-layout-$key-opt-${o.name}'),
-              label: _optionLabel(o.name),
-              entries: <GamepadDropdownEntry<String>>[
+              title: _optionLabel(o.name),
+              options: <AdaptiveSettingsPickerOption<String>>[
                 for (final String v in <String>[o.defaultValue, ...o.choices])
-                  (value: v, label: _choiceLabel(o.name, v)),
+                  AdaptiveSettingsPickerOption<String>(
+                    value: v,
+                    label: _choiceLabel(o.name, v),
+                  ),
               ],
               selected: item.text(o.name),
               onChanged: (String v) => _update(
@@ -430,12 +437,12 @@ class _SrsFushiBlockLayoutPanelState extends State<SrsFushiBlockLayoutPanel> {
           },
       ],
       FushiCardFieldItem() => <Widget>[
-        GamepadMenuDropdown<String>(
+        AdaptiveSettingsPickerRow<String>(
           key: ValueKey<String>('srs-fushi-layout-$key-field'),
-          label: t.srs_fushi_block_field_label,
-          entries: <GamepadDropdownEntry<String>>[
+          title: t.srs_fushi_block_field_label,
+          options: <AdaptiveSettingsPickerOption<String>>[
             for (final String f in <String>{item.field, ...widget.fieldNames})
-              (value: f, label: f),
+              AdaptiveSettingsPickerOption<String>(value: f, label: f),
           ],
           selected: item.field,
           onChanged: (String f) => _update(
@@ -482,12 +489,7 @@ class _SrsFushiBlockLayoutPanelState extends State<SrsFushiBlockLayoutPanel> {
         _htmlCheck(html),
       ],
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      spacing: tokens.spacing.gap,
-      children: children,
-    );
+    return SettingsGroupRows.fields(leadingDivider: true, fields: children);
   }
 
   /// HTML 区块当场判一次：标签是否配对（写回模板后区块布局还读得回来），原生画不画得了

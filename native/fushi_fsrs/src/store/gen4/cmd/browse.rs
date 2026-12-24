@@ -11,11 +11,9 @@
 //!
 //! - 笔记 / 卡片行：缓存层的 `notes` / `cards`（列与协议 3 的缓存表相同，`cache.rs`；ID 列是 [Ref] 存储形，解回文本，
 //!   `browse::id_col`）。按 ID 点读走主键 `(col, id)`。
-//! - 字段原文、最后改动时刻、出处：每条笔记按类判定活着的修改行（`class.rs` [Index::class_lines]，缓存层物化笔记行的
-//!   同一份），连同读命令同一份的合成 `tags` 行（`edit_rows`，最后一次改标签算进最后改动时刻），交给协议 3 同一个
-//!   `registers::note_browse_values` / `note_browse_detail`。协议 3 按修改记录表一次顺序扫；
-//!   这里每条笔记几次索引点读——全集合装字段（`edited:`、按修改时间排、全文检索第一次）比协议 3 慢一个常数，之后常驻、
-//!   随写入按笔记重读，与协议 3 同阶。
+//! - 字段原文、最后改动时刻、出处：每条笔记按类判定的生效写入（`cmd/mod.rs` `note_content`），连同最后一条标签操作（最后
+//!   一次改标签算进最后改动时刻）。协议 3 按修改记录表一次顺序扫；这里每条笔记几次索引点读——全集合装字段（`edited:`、按
+//!   修改时间排、全文检索第一次）比协议 3 慢一个常数，之后常驻、随写入按笔记重读，与协议 3 同阶。
 //! - `rated:`：统计表 `stats`（有效复习投影，主键 `(col, at, log)` 按时刻聚簇，范围扫）。
 //! - `anki_dupes`：笔记行上的查重规范形，`notes_dupe (col, dupe_norm)` 索引（schema 40016 加的，协议 3 v15 的
 //!   `idx_srs_notes_cache_dupe`）；牌组范围按 `cards_note` 读可见卡。
@@ -64,10 +62,9 @@
 //! 笔记一次 `cards_note` 点读 + 会话里卡的一遍线性扫（找这些笔记的旧卡，O(会话卡数)，十万张卡约 1 ms）+ 按 id 重读。
 //! 整份建会话：`notes` / `cards` 各一次顺序扫（同协议 3）。
 //!
-//! 取修改行（`edits_with`，`edited:`、按修改时间排序、全文检索首次都走它）每条笔记一次按类判定（[Index::class_lines]；
-//! 限了键时只判、只拼这些键，`cmd/mod.rs` `edit_rows_where`）；要合成 `tags` 行时（不限键、或键里有 `tags`）再加每份
-//! 成员一次 `tag_ix` / `reg_ix` 查询 + 每条标签操作一次日志点读 + 一次按类求标签值（`cmd/mod.rs` `tags_row`）。只要
-//! 字段键时不拼这一行，不付这份。
+//! 取内容（[Source::contents]，`edited:`、按修改时间排序、全文检索首次都走它）每条笔记一次寄存器范围读 + 每个要的寄存器
+//! 一次操作点读（`cmd/mod.rs` `note_content`：直接取索引里判好的胜者，不拼修改行）；不限键时再加每份成员一次 `tag_ix` /
+//! `reg_ix` 查询 + 每条标签操作一次信封点读（最后一次改标签也算修改）。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -77,8 +74,8 @@ use rusqlite::OptionalExtension;
 use serde_json::Value;
 
 use super::columns::{Table, resolve};
-use super::{Files, Sel, canon_keyed, ref_of, snapshot};
-use crate::registers::StoredEdit;
+use super::{Files, Sel, canon_keyed, note_content, ref_of, snapshot};
+use crate::registers::NoteContent;
 use crate::store::browse::{self, Card, Note, Sessions, Source, card_of, note_of};
 use crate::store::gen4::derive::{Index, Ref};
 use crate::store::gen4::schema::sql;
@@ -86,7 +83,6 @@ use crate::store::gen4::truth::Truth;
 use crate::store::queue::Dirty;
 use crate::store::schema::anki_numeric_id;
 use crate::store::series::SeriesIndex;
-use crate::sync2::op::EntKind;
 
 /// 笔记行的列（与 `browse::NOTE_COLUMNS` 一一对应，ID 列是存储形）。
 const NOTE_COLS: &str =
@@ -181,11 +177,11 @@ impl Source for G4<'_, '_> {
         q.each(self.t, |r| sink(card_of(r).map_err(sql)?))
     }
 
-    fn edits(
+    fn contents(
         &self,
         notes: Option<&[String]>,
         keys: &[String],
-        sink: &mut dyn FnMut(&str, &[StoredEdit<'_>]) -> Result<(), String>,
+        sink: &mut dyn FnMut(&str, NoteContent),
     ) -> Result<(), String> {
         let all: Vec<String>;
         let notes: &[String] = match notes {
@@ -198,9 +194,17 @@ impl Source for G4<'_, '_> {
             }
         };
         let mut ix = self.ix.borrow_mut();
-        // 归回的写入者表与规则表在这一条命令里不变（同一个读快照）：按类拼行每条笔记都要它，读一次（同 `cache.rs` 的
+        let wanted = |f: &str| keys.iter().any(|k| k == f);
+        let filter: Option<&dyn Fn(&str) -> bool> =
+            if keys.is_empty() { None } else { Some(&wanted) };
+        // 归回的写入者表与规则表在这一条命令里不变（同一个读快照）：按类判每条笔记都要它，读一次（同 `cache.rs` 的
         // `cache_pass`），不让每条笔记各读一遍整张表。
-        ix.in_read_pass(|ix| edits_with(self.t, ix, notes, keys, sink))
+        ix.in_read_pass(|ix| {
+            for id in notes {
+                sink(id, note_content(self.t, ix, &ref_of(id), filter)?);
+            }
+            Ok(())
+        })
     }
 
     fn rated(&self, since: i64, rating: Option<i64>) -> Result<Vec<String>, String> {
@@ -258,37 +262,6 @@ impl Source for G4<'_, '_> {
         })?;
         Ok(out)
     }
-}
-
-/// [Source::edits] 的本体：[notes] 每条的修改行（[keys] 非空 = 只要这些键的），交给 [sink]。
-///
-/// 行与读命令同一份（[super::edit_rows]）：按类判定活着的修改行，笔记的 `tags` 是那一行合成行（`hlc` = 最后一条标签
-/// 操作，与协议 3 修改记录表 `srs_field_edits` 里的那一行同形）。新代的标签增删是 `tag_ix` 里的 OR-Set 操作，不进寄存器、
-/// 不在 [Index::class_lines] 里；只拿寄存器行时 `edited:` 与按修改时间排漏掉最后一次改标签。合成行的键不是 `f/` 开头，
-/// 不当字段原文（`registers::note_browse_values`）。
-fn edits_with(
-    t: &Truth<'_>,
-    ix: &mut Index<'_, '_>,
-    notes: &[String],
-    keys: &[String],
-    sink: &mut dyn FnMut(&str, &[StoredEdit<'_>]) -> Result<(), String>,
-) -> Result<(), String> {
-    // 只要几个键时只拼这几个键的行（[super::edit_rows_where]）：别的字段的正文不读，不要 `tags` 时也不拼合成
-    // `tags` 行（文件头「代价」）。
-    let wanted = |f: &str| keys.iter().any(|k| k == f);
-    let filter: Option<&dyn Fn(&str) -> bool> = if keys.is_empty() { None } else { Some(&wanted) };
-    for id in notes {
-        let rows = super::edit_rows_where(t, ix, EntKind::Note, &ref_of(id), "", filter)?;
-        let stored: Vec<StoredEdit<'_>> = rows
-            .iter()
-            .map(|(_, j, s)| (j.as_str(), *s, None))
-            .collect();
-        if stored.is_empty() {
-            continue;
-        }
-        sink(id, &stored)?;
-    }
-    Ok(())
 }
 
 /// 新代的浏览会话表：一个打开的库文件一份（命令层持有：`kernel.rs` `G4Core` 的 `browse`，在它自己的锁里）。会话按

@@ -29,6 +29,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -234,72 +235,83 @@ class _SubtitleWaveformAlignPanelState
     // M3E：入口是一块 tonal 分区卡（Apple 下这些容器角色已由
     // [_alignPanelScheme] 换成 Apple 填充 / 强调色淡底）（面板中性主题下的 surfaceContainer），前置
     // 波形图标放进 secondaryContainer 圆形色块，与设置侧板里的分组卡同一层级。
-    return Material(
-      key: const ValueKey<String>('subtitle-waveform-open-button'),
-      color: cs.surfaceContainer,
-      borderRadius: fushiCardBorderRadius(context),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: _probing ? null : _openZoomView,
-        child: Padding(
-          padding: EdgeInsets.all(gap),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: cs.secondaryContainer,
-                  shape: BoxShape.circle,
+    final Widget content = Padding(
+      padding: EdgeInsets.all(gap),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: cs.secondaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: FushiIcon(
+              FushiIcons.audio,
+              color: cs.onSecondaryContainer,
+              size: 22,
+            ),
+          ),
+          SizedBox(width: gap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  t.video_subtitle_waveform_open,
+                  style: context.fushiType.titleSmallEmphasized,
                 ),
-                child: FushiIcon(
-                  FushiIcons.audio,
-                  color: cs.onSecondaryContainer,
+                Text(
+                  hint,
+                  style: context.fushiType.bodySmall.copyWith(
+                    color: _probeUnavailable ? cs.error : cs.onSurfaceVariant,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: gap),
+          _probing
+              ? SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: FushiCircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: cs.primary,
+                  ),
+                )
+              : FushiIcon(
+                  FushiIcons.zoomIn,
+                  color: cs.onSurfaceVariant,
                   size: 22,
                 ),
-              ),
-              SizedBox(width: gap),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      t.video_subtitle_waveform_open,
-                      style: context.fushiType.titleSmallEmphasized,
-                    ),
-                    Text(
-                      hint,
-                      style: context.fushiType.bodySmall.copyWith(
-                        color: _probeUnavailable
-                            ? cs.error
-                            : cs.onSurfaceVariant,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(width: gap),
-              _probing
-                  ? SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: FushiCircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: cs.primary,
-                      ),
-                    )
-                  : FushiIcon(
-                      FushiIcons.zoomIn,
-                      color: cs.onSurfaceVariant,
-                      size: 22,
-                    ),
-            ],
-          ),
-        ),
+        ],
+      ),
+    );
+    const ValueKey<String> buttonKey = ValueKey<String>(
+      'subtitle-waveform-open-button',
+    );
+    final BorderRadius radius = fushiCardBorderRadius(context);
+    final VoidCallback? onOpen = _probing ? null : _openZoomView;
+    return FushiSkinSwitch(
+      material: (_) => Material(
+        key: buttonKey,
+        color: cs.surfaceContainer,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onOpen, child: content),
+      ),
+      // Apple：卡片式按钮，系统填充底，按下变淡。
+      apple: (_) => FushiPlainButton(
+        key: buttonKey,
+        onPressed: onOpen,
+        fill: cs.surfaceContainer,
+        borderRadius: radius,
+        child: content,
       ),
     );
   }
@@ -1512,10 +1524,9 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
             borderRadius: FushiM3eShape.smallRadius,
           ),
           clipBehavior: Clip.antiAlias,
-          child: ValueListenableBuilder<int>(
-            valueListenable: _livePositionMs,
-            builder: (BuildContext _, int posMs, __) {
-              final int activeIdx = _currentCueIndex(posMs);
+          child: Builder(
+            // 行高 / 时间戳列宽随字号，与位置无关：不跟着每秒 30 次的位置推送重算。
+            builder: (BuildContext context) {
               final double itemExtent = _listItemExtentFor(context);
               _currentListItemExtent = itemExtent;
               final double timestampWidth = _timestampColumnWidthFor(
@@ -1534,70 +1545,75 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
                     final String text = cue.text.trim();
                     final int rawSeekMs = cue.startMs + (_dragMs ?? _delayMs);
                     final int seekMs = rawSeekMs < 0 ? 0 : rawSeekMs;
-                    final bool active = i == activeIdx;
-                    return Material(
-                      // M3E：当前句是 secondaryContainer tonal 色块（不叠透明主色）。
-                      color: active
-                          ? cs.secondaryContainer
-                          : Colors.transparent,
-                      child: InkWell(
-                        onTap: canPlay
-                            ? () => widget.onPlayCue!.call(seekMs)
-                            : null,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10.0,
-                            vertical: 6.0,
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              if (canPlay)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8.0),
-                                  child: FushiIcon(
-                                    active
-                                        ? FushiIcons.play
-                                        : FushiIcons.playCircle,
-                                    size: 18,
-                                    color: active
-                                        ? cs.onSecondaryContainer
-                                        : cs.onSurfaceVariant,
+                    // 位置每秒推 30 次，换句才有行要重画：按行订阅「是不是当前句」。
+                    return FushiRowSelector<bool>(
+                      changes: _livePositionMs,
+                      select: () =>
+                          i == _currentCueIndex(_livePositionMs.value),
+                      builder: (BuildContext context, bool active) => Material(
+                        // M3E：当前句是 secondaryContainer tonal 色块（不叠透明主色）。
+                        color: active
+                            ? cs.secondaryContainer
+                            : Colors.transparent,
+                        child: InkWell(
+                          onTap: canPlay
+                              ? () => widget.onPlayCue!.call(seekMs)
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10.0,
+                              vertical: 6.0,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                if (canPlay)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8.0),
+                                    child: FushiIcon(
+                                      active
+                                          ? FushiIcons.play
+                                          : FushiIcons.playCircle,
+                                      size: 18,
+                                      color: active
+                                          ? cs.onSecondaryContainer
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minWidth: timestampWidth,
+                                  ),
+                                  child: Text(
+                                    _formatTime(cue.startMs),
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: context.fushiType.labelSmall.tabular
+                                        .copyWith(
+                                          color: active
+                                              ? cs.onSecondaryContainer
+                                              : cs.onSurfaceVariant,
+                                        ),
                                   ),
                                 ),
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minWidth: timestampWidth,
-                                ),
-                                child: Text(
-                                  _formatTime(cue.startMs),
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  style: context.fushiType.labelSmall.tabular
-                                      .copyWith(
-                                        color: active
-                                            ? cs.onSecondaryContainer
-                                            : cs.onSurfaceVariant,
-                                      ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  text,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: active
-                                        ? cs.onSecondaryContainer
-                                        : cs.onSurface,
-                                    height: 1.2,
-                                    fontWeight: active
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    text,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: active
+                                          ? cs.onSecondaryContainer
+                                          : cs.onSurface,
+                                      height: 1.2,
+                                      fontWeight: active
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),

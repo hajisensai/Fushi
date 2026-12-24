@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -42,6 +43,7 @@ import 'package:fushi/src/media/music/apple_music/apple_music_account.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_favorites.dart';
 import 'package:fushi/src/media/music/server/music_server_playback_reporter.dart';
 import 'package:fushi/src/media/music/server/music_server_track_ref.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show
         MusicServerBrowser,
@@ -196,7 +198,10 @@ class MusicHost extends ChangeNotifier
   /// 进程级音乐会话（音乐模块，docs/specs/2026-10-23-music-module-design.md §7）：独立
   /// libmpv 实例（首次播放才建）、队列 / 无缝 / ReplayGain 编排，与有声书互斥持有
   /// 媒体会话。
-  late final MusicSession musicSession = _createMusicSession();
+  late final MusicSession musicSession = readWithoutSubscribing(
+    '首次取用时建会话：会话自己听它读的偏好',
+    _createMusicSession,
+  );
 
   MusicLyricsLive? _musicLyricsLive;
 
@@ -259,6 +264,7 @@ class MusicHost extends ChangeNotifier
       ),
       capabilitiesOf: (MusicPlayItem item) =>
           musicBackendCapabilitiesFor(backendRoutes, item),
+      refreshOnEnqueue: _withLatestLoudness,
       gaplessEnabled: () => _prefsRepo.musicGapless,
       replayGainEnabled: () => _prefsRepo.musicReplayGain,
       baseSettings: _musicBaseOutputSettings,
@@ -686,6 +692,15 @@ class MusicHost extends ChangeNotifier
   Future<void> setMusicLoudnessScan(bool value) async {
     await _prefsRepo.setMusicLoudnessScan(value);
     if (value) unawaited(musicLoudness.schedule());
+  }
+
+  /// 曲库页的行不为测响度重建，手上的可能是测完之前的：入队时从行读缓存补。
+  MusicPlayItem _withLatestLoudness(MusicPlayItem item) {
+    final FushiDatabase? db = _activeMusicDb;
+    final MusicTrackRow? row = db == null
+        ? null
+        : MusicLibraryProjection.of(db).latest?.trackByUid[item.trackUid];
+    return row == null ? item : item.withLibraryLoudness(row);
   }
 
   /// 音乐输出偏好（设计 §7.4）。直接读偏好：音乐会话首次播放才建，那时偏好早已装载；

@@ -549,19 +549,23 @@ Future<int> revertMusicLinkBatch(
   FushiDatabase db,
   MusicLinkBatchResult batch,
 ) async {
-  int reverted = 0;
-  for (final MusicLinkBatchWrite w in batch.writes.reversed) {
-    final bool ok = switch (w.disposition) {
-      MediaLinkDisposition.apply => await db.revertAiMediaLink(
-        w.id,
-        previous: w.previous,
-      ),
-      MediaLinkDisposition.suggest => await db.discardMediaLinkSuggestion(w.id),
-      MediaLinkDisposition.discard => false,
-    };
-    if (ok) reverted++;
-  }
-  return reverted;
+  return db.transaction(() async {
+    int reverted = 0;
+    for (final MusicLinkBatchWrite w in batch.writes.reversed) {
+      final bool ok = switch (w.disposition) {
+        MediaLinkDisposition.apply => await db.revertAiMediaLink(
+          w.id,
+          previous: w.previous,
+        ),
+        MediaLinkDisposition.suggest => await db.discardMediaLinkSuggestion(
+          w.id,
+        ),
+        MediaLinkDisposition.discard => false,
+      };
+      if (ok) reverted++;
+    }
+    return reverted;
+  });
 }
 
 // ── 从本地库装载 ────────────────────────────────────────────────────────────
@@ -587,6 +591,16 @@ Future<MusicLinkLibrary> loadMusicLinkLibrary(FushiDatabase db) async {
     }
   }
 
+  final Map<String, MusicMetadataRawSnapshotRow> releases = await db
+      .getMusicRawSnapshots(
+        provider: 'musicbrainz',
+        snapshotKind: 'release',
+        externalIds: <String>{
+          for (final MusicAlbumRow a in albums)
+            if (a.mbReleaseId?.trim() case final String rid when rid.isNotEmpty)
+              rid,
+        },
+      );
   final List<MusicLinkAlbum> out = <MusicLinkAlbum>[];
   for (final MusicAlbumRow a in albums) {
     final List<MusicTrackRow> rows =
@@ -611,13 +625,8 @@ Future<MusicLinkLibrary> loadMusicLinkLibrary(FushiDatabase db) async {
     }
     Set<String> groupTypes = const <String>{};
     if (a.mbReleaseId case final String rid when rid.trim().isNotEmpty) {
-      final MusicMetadataRawSnapshotRow? snap = await db.getMusicRawSnapshot(
-        provider: 'musicbrainz',
-        snapshotKind: 'release',
-        externalId: rid.trim(),
-      );
       final ({String? title, Set<String> types}) group = _releaseGroupOf(
-        snap?.rawJson,
+        releases[rid.trim()]?.rawJson,
       );
       addTitle(group.title, MediaLinkSource.musicbrainz);
       groupTypes = group.types;

@@ -21,7 +21,7 @@
   "dialog_import_dictionary": "导入词典",
   "dialog_import_folder": "导入文件夹词典",
   "dialog_importing": "正在导入…",
-  "dialog_launch_ankidroid": "启动 ANKIDROID",
+  "dialog_launch_ankidroid": "启动 AnkiDroid",
   "dialog_ok": "确定",
   "dialog_play": "播放",
   "dialog_read": "阅读",
@@ -34,5 +34,5 @@
   "dialog_stash": "暂存",
   "dialog_stop": "停止",
   "dialog_title_dictionary_clear": "清除所有词典？",
-  "dialog_title_dictionary_delete": "删除『$name』？"
+  "dialog_title_dictionary_delete": "删除「$name」？"
 }

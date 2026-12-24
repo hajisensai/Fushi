@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -188,7 +189,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(ValueKey<String>('home_video_collection_card_$cid')),
-        matching: find.byIcon(Icons.check),
+        matching: find.byIcon(FushiIcons.check),
       ),
       findsOneWidget,
       reason: '合集封面卡多选态画整选勾选框',

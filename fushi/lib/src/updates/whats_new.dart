@@ -51,6 +51,20 @@ class WhatsNewStatus {
   final int? toSeq;
 
   bool get pending => stage != WhatsNewStage.none;
+
+  /// 值相等：页面按它声明订阅（`AppModelScope.select` 用 `==` 判变没变）。
+  @override
+  bool operator ==(Object other) =>
+      other is WhatsNewStatus &&
+      other.stage == stage &&
+      other.fromVersion == fromVersion &&
+      other.fromSeq == fromSeq &&
+      other.toVersion == toVersion &&
+      other.toSeq == toSeq;
+
+  @override
+  int get hashCode =>
+      Object.hash(stage, fromVersion, fromSeq, toVersion, toSeq);
 }
 
 /// 纯判定：本机跑着 [runningVersion]，上次看过 [seenVersion]（空串 = 没有基线），

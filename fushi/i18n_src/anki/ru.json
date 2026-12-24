@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Шаблон сохранён: $path",
   "anki_lapis_backup_done_pruned": "Сохранено в $path (удалено $count старых копий по правилу 90 дней / хранить 10)",
   "anki_lapis_backup_failed": "Ошибка резервного копирования: $error",
-  "anki_lapis_custom_css": "Пользовательский CSS",
   "anki_lapis_custom_css_hint": "Добавляется к таблице стилей Lapis в защищённой пользовательской секции.",
   "anki_lapis_font_scale": "Масштаб шрифта карточки",
   "anki_lapis_font_scale_hint": "Масштабирует все размеры шрифтов Lapis; применяется через «Применить стиль к Anki».",

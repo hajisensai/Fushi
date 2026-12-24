@@ -23,7 +23,7 @@ import '../../tool/sched/sched_launch.dart'
     show SchedScope, kSchedScopeEnv, schedDartExecutable, schedScope;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
-import '../../tool/sched/sched_remote.dart' show SchedRemote;
+import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
 import '../../tool/test_flow/local_gate_lock.dart';
 import '../../tool/test_flow/local_gate_conclusion.dart';
 
@@ -268,10 +268,22 @@ void main() {
             json,
             configPath: '${repo.path}/fushi/tool/dist_test/workers.local.json',
             cloudCounts: cloud,
+            assistRuns: 3,
           );
       final AutoGateConfig on = read(<String, Object?>{});
       expect(on.enabled, isTrue, reason: on.why);
       expect(on.assistOnly, isTrue);
+      expect(on.maxRunning, 3, reason: 'as many as the machines are for');
+      expect(
+        read(<String, Object?>{
+          'autoAssist': <String, Object?>{'enabled': true, 'maxRunning': 1},
+        }).maxRunning,
+        1,
+      );
+      expect(
+        read(<String, Object?>{'autoGate': <String, Object?>{}}).maxRunning,
+        kAutoGateMaxRunning,
+      );
       expect(read(<String, Object?>{}, cloud: false).enabled, isFalse);
       expect(
         read(<String, Object?>{
@@ -488,6 +500,30 @@ void main() {
         ),
         'a draft',
       );
+      expect(
+        autoGateSkipReason(
+          _pr(1, draft: true),
+          base: 'develop',
+          allowlist: _allow,
+          assist: true,
+        ),
+        isNull,
+        reason: 'its queued hosted shards may be run for it',
+      );
+      for (final AutoGatePr pr in <AutoGatePr>[
+        _pr(1, draft: true, fork: true),
+        _pr(1, draft: true, author: 'external'),
+      ]) {
+        expect(
+          autoGateSkipReason(
+            pr,
+            base: 'develop',
+            allowlist: _allow,
+            assist: true,
+          ),
+          isNotNull,
+        );
+      }
     });
 
     test('a head that already has gate = success is not', () {
@@ -640,17 +676,32 @@ void main() {
     late AutoGateLedger ledger;
     setUp(() => ledger = AutoGateLedger(Directory('${tmp.path}/claims')));
 
+    test('assistance that ended green may be repeated, a few times', () {
+      for (int i = 1; i <= kAutoAssistMaxStarts; i++) {
+        expect(ledger.read(_sha(1))?.settled(assist: true), isNull);
+        ledger.noteStart(1, _sha(1));
+        ledger.noteEnd(_sha(1), 0, cancelled: false);
+        expect(ledger.read(_sha(1))!.settled(), isNotNull);
+      }
+      expect(ledger.read(_sha(1))!.settled(assist: true), isNotNull);
+      ledger.noteStart(1, _sha(2));
+      ledger.noteEnd(_sha(2), 1, cancelled: false);
+      expect(ledger.read(_sha(2))!.settled(assist: true), isNotNull);
+    });
+
     test('a head that came out red is settled: never claimed again', () {
       ledger.noteStart(1, _sha(1));
-      expect(ledger.read(_sha(1))!.settled, isNull, reason: 'still going');
+      expect(ledger.read(_sha(1))!.settled(), isNull, reason: 'still going');
       ledger.noteEnd(_sha(1), 1, cancelled: false);
       expect(
-        ledger.read(_sha(1))!.settled,
+        ledger.read(_sha(1))!.settled(),
         'claimed before: local_gate exited 1',
       );
       // Read back by another instance (the next daemon).
       expect(
-        AutoGateLedger(Directory('${tmp.path}/claims')).read(_sha(1))!.settled,
+        AutoGateLedger(
+          Directory('${tmp.path}/claims'),
+        ).read(_sha(1))!.settled(),
         isNotNull,
       );
     });
@@ -660,7 +711,7 @@ void main() {
         ledger
           ..noteStart(code, _sha(code))
           ..noteEnd(_sha(code), code, cancelled: false);
-        expect(ledger.read(_sha(code))!.settled, isNotNull, reason: '$code');
+        expect(ledger.read(_sha(code))!.settled(), isNotNull, reason: '$code');
       }
     });
 
@@ -668,12 +719,12 @@ void main() {
       ledger
         ..noteStart(1, _sha(1))
         ..noteEnd(_sha(1), kAutoGateExitSetup, cancelled: false);
-      expect(ledger.read(_sha(1))!.settled, isNull);
+      expect(ledger.read(_sha(1))!.settled(), isNull);
       ledger
         ..noteStart(1, _sha(1))
         ..noteEnd(_sha(1), kAutoGateExitSetup, cancelled: false);
       expect(
-        ledger.read(_sha(1))!.settled,
+        ledger.read(_sha(1))!.settled(),
         'started 2 times without a conclusion',
       );
     });
@@ -682,7 +733,7 @@ void main() {
       ledger
         ..noteStart(1, _sha(1))
         ..noteEnd(_sha(1), -1, cancelled: true);
-      expect(ledger.read(_sha(1))!.settled, isNull);
+      expect(ledger.read(_sha(1))!.settled(), isNull);
     });
 
     test('a run refused because another holds the lock was no start', () {
@@ -692,14 +743,14 @@ void main() {
           ..noteEnd(_sha(1), kAutoGateExitBusy, cancelled: false);
       }
       expect(ledger.read(_sha(1))!.starts, 0);
-      expect(ledger.read(_sha(1))!.settled, isNull);
+      expect(ledger.read(_sha(1))!.settled(), isNull);
     });
 
     test('a start nobody saw end (the daemon died) is repeated once', () {
       ledger.noteStart(1, _sha(1));
-      expect(ledger.read(_sha(1))!.settled, isNull);
+      expect(ledger.read(_sha(1))!.settled(), isNull);
       ledger.noteStart(1, _sha(1));
-      expect(ledger.read(_sha(1))!.settled, isNotNull);
+      expect(ledger.read(_sha(1))!.settled(), isNotNull);
     });
   });
 
@@ -827,17 +878,23 @@ void main() {
         expect(w.started, isEmpty);
         w.idle = true;
         await g.debugPoll();
-        await g.debugPoll();
         expect(_numbers(w.started), <int>[1]);
         expect(w.started.single.priority, SchedPriority.normal);
         await w.end(5001, 0);
         expect(AutoGateLedger.of(w.common).read(_sha(77)), isNull);
         expect(
-          AutoGateLedger.of(w.common, assistOnly: true).read(_sha(77))!.settled,
-          isNotNull,
+          AutoGateLedger.of(
+            w.common,
+            assistOnly: true,
+          ).read(_sha(77))!.settled(assist: true),
+          isNull,
+          reason: 'only nothing queued any more: more of it may be later',
         );
+        w.open = <AutoGatePr>[
+          _pr(2, queued: {unit}),
+        ];
         await g.debugPoll();
-        expect(_numbers(w.started), <int>[1, 2]);
+        expect(_numbers(w.started), <int>[1, 2], reason: 'one start a poll');
         w.open = <AutoGatePr>[_pr(2, gateGreen: true)];
         await g.debugPoll();
         expect(w.killed, <int>[5002]);
@@ -862,10 +919,12 @@ void main() {
         await g.debugPoll();
         expect(w.started, isEmpty);
         await g.debugPoll();
-        expect(_numbers(w.started), <int>[1]);
+        expect(_numbers(w.started), <int>[3], reason: 'a draft too');
+        await g.debugPoll();
+        expect(_numbers(w.started), <int>[3, 1], reason: 'one start a poll');
         g.configure(w.config());
         await pumpEventQueue();
-        expect(w.killed, <int>[5001]);
+        expect(w.killed, <int>[5001, 5002]);
         expect(AutoGateLedger.of(w.common).read(_sha(1)), isNull);
         expect(
           AutoGateLedger.of(
@@ -875,7 +934,7 @@ void main() {
           isTrue,
         );
         await g.debugPoll();
-        expect(_numbers(w.started), <int>[1, 1]);
+        expect(_numbers(w.started), <int>[3, 1, 1]);
       },
     );
 
@@ -1012,7 +1071,7 @@ void main() {
           <String>[_sha(101)],
         );
         // The ended run is no conclusion about the old head.
-        expect(AutoGateLedger.of(w.common).read(_sha(100))!.settled, isNull);
+        expect(AutoGateLedger.of(w.common).read(_sha(100))!.settled(), isNull);
       },
     );
 
@@ -1162,7 +1221,7 @@ void main() {
       expect(g.keepsAlive, isFalse);
       // Its end is a conclusion like any other: not one of the starts that
       // came to nothing.
-      expect(AutoGateLedger.of(w.common).read(_sha(1))!.settled, isNotNull);
+      expect(AutoGateLedger.of(w.common).read(_sha(1))!.settled(), isNotNull);
     });
 
     test(
@@ -1293,7 +1352,7 @@ void main() {
               'FUSHI_HEAVY_DIR': tmp.path,
               'FUSHI_DIST_CONFIG': ?config,
             },
-        remotes: (String _) => const <SchedRemote>[],
+        remotes: (String _) => const <SchedRemoteEntry>[],
         localExecutables: () async => const <String>{},
         localSlots: 1,
         budgetUnlimited: true,

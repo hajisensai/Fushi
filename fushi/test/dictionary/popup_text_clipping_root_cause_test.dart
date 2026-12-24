@@ -248,7 +248,7 @@ void main() {
       await tester.pump();
 
       final Finder katakanaSection = find.byKey(
-        const ValueKey<String>('dict_browse_section:katakana'),
+        const ValueKey<String>('dict_browse_section:katakana:1'),
       );
       expect(katakanaSection, findsOneWidget);
       final Size cellSize = tester.getSize(katakanaSection);

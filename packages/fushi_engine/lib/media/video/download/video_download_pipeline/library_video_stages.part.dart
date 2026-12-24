@@ -81,10 +81,9 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     }
     _pipeline._ensureLeaseHeld();
     final int now = _pipeline._now().millisecondsSinceEpoch;
-    await _pipeline.database.transaction(() async {
-      for (final TorrentFileEntry file in files) {
-        final bool selected = !extras.contains(file.index);
-        await _pipeline.database.upsertVideoDownloadJobFile(
+    await _pipeline.database.writeVideoDownloadJobFiles(
+      upserts: <VideoDownloadJobFilesCompanion>[
+        for (final TorrentFileEntry file in files)
           VideoDownloadJobFilesCompanion(
             jobId: Value<String>(job.jobId),
             backendFileIndex: Value<int?>(file.index),
@@ -92,20 +91,21 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
             currentRelativePath: Value<String>(file.name),
             // 'extra' 把「自动跳过的特典」与用户亲手取消选择的文件区分开，
             // 见 [_isAutoSkippedExtraRow]。
-            kind: Value<String>(selected ? 'other' : 'extra'),
+            kind: Value<String>(
+              !extras.contains(file.index) ? 'other' : 'extra',
+            ),
             sizeBytes: Value<int?>(file.size),
-            selected: Value<bool>(selected),
+            selected: Value<bool>(!extras.contains(file.index)),
             status: Value<String>(
-              selected
+              !extras.contains(file.index)
                   ? VideoDownloadJobFileStatus.downloading
                   : VideoDownloadJobFileStatus.skipped,
             ),
             createdAt: Value<int>(now),
             updatedAt: Value<int>(now),
           ),
-        );
-      }
-    });
+      ],
+    );
     _extrasSkipAppliedJobIds.add(job.jobId);
   }
 
@@ -849,31 +849,35 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       ),
     );
     _pipeline._ensureLeaseHeld();
-    for (final VideoOrganizationFilePlan file in plan.files) {
-      _pipeline._ensureLeaseHeld();
-      final VideoDownloadJobFileRow? row = await _pipeline._jobFileByIndex(
-        job.jobId,
-        file.backendFileIndex,
-      );
-      if (row == null) continue;
-      await _pipeline.database.updateVideoDownloadJobFile(
-        row.id,
-        VideoDownloadJobFilesCompanion(
-          targetRelativePath: Value<String?>(file.targetRelativePath),
-          finalAbsolutePath: Value<StoredPath?>(
-            rootRegistry.toStoredNullable(file.finalLocalPath),
-          ),
-          // 同包并列作品也是 `video`，靠「无集号」区分（见
-          // [ReleasePayload.isSiblingWork]）；原盘里的文件（BUG-4245）是 `other`，入库
-          // 按整盘走（[videoDownloadJobDiscs] 从路径认回盘）；外挂件不当视频入库。
-          kind: Value<String>(file.jobFileKind),
-          season: Value<int?>(file.seasonNumber),
-          episode: Value<int?>(file.episodeNumber),
-          sizeBytes: Value<int?>(files[file.backendFileIndex]?.size),
-          updatedAt: Value<int>(now),
-        ),
-      );
+    // 同一个后端下标有几行时认第一行，与 [_jobFileByIndex] 同一口径。
+    final Map<int, int> rowIds = <int, int>{};
+    for (final VideoDownloadJobFileRow row
+        in await _pipeline.database.getVideoDownloadJobFiles(job.jobId)) {
+      if (row.backendFileIndex case final int index) {
+        rowIds.putIfAbsent(index, () => row.id);
+      }
     }
+    _pipeline._ensureLeaseHeld();
+    await _pipeline.database.writeVideoDownloadJobFiles(
+      updates: <int, VideoDownloadJobFilesCompanion>{
+        for (final VideoOrganizationFilePlan file in plan.files)
+          if (rowIds[file.backendFileIndex] case final int rowId)
+            rowId: VideoDownloadJobFilesCompanion(
+              targetRelativePath: Value<String?>(file.targetRelativePath),
+              finalAbsolutePath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(file.finalLocalPath),
+              ),
+              // 同包并列作品也是 `video`，靠「无集号」区分（见
+              // [ReleasePayload.isSiblingWork]）；原盘里的文件（BUG-4245）是 `other`，入库
+              // 按整盘走（[videoDownloadJobDiscs] 从路径认回盘）；外挂件不当视频入库。
+              kind: Value<String>(file.jobFileKind),
+              season: Value<int?>(file.seasonNumber),
+              episode: Value<int?>(file.episodeNumber),
+              sizeBytes: Value<int?>(files[file.backendFileIndex]?.size),
+              updatedAt: Value<int>(now),
+            ),
+      },
+    );
   }
 
   Future<void> _advanceToSubtitle(
@@ -917,17 +921,17 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
 
   Future<void> _markFilesOrganized(List<VideoDownloadJobFileRow> rows) async {
     final int now = _pipeline._now().millisecondsSinceEpoch;
-    for (final VideoDownloadJobFileRow row in rows) {
-      _pipeline._ensureLeaseHeld();
-      if (row.finalAbsolutePath == null) continue;
-      await _pipeline.database.updateVideoDownloadJobFile(
-        row.id,
-        VideoDownloadJobFilesCompanion(
-          status: const Value<String>(VideoDownloadJobFileStatus.organized),
-          updatedAt: Value<int>(now),
-        ),
-      );
-    }
+    _pipeline._ensureLeaseHeld();
+    await _pipeline.database.writeVideoDownloadJobFiles(
+      updates: <int, VideoDownloadJobFilesCompanion>{
+        for (final VideoDownloadJobFileRow row in rows)
+          if (row.finalAbsolutePath != null)
+            row.id: VideoDownloadJobFilesCompanion(
+              status: const Value<String>(VideoDownloadJobFileStatus.organized),
+              updatedAt: Value<int>(now),
+            ),
+      },
+    );
   }
 
   @override
@@ -1565,6 +1569,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     // 抢先按别的（重叠的）来源建了行、或旧行挂在已删来源上时，计划器按
     // `source_id` 过滤会看不到它们，整条任务就落成「映射不回来源」。
     final List<String> unindexed = <String>[];
+    final Set<String> strays = <String>{};
     // 逐个按 `video_books(video_path)` 索引查（BUG-5878），不整表读。
     for (final String importedPath in importedPaths) {
       final VideoBookRow? book = await _pipeline._videoRepository
@@ -1579,7 +1584,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
           'source ${book.sourceId}, reassigning to managed source '
           '${source.id}',
         );
-        await _pipeline.database.assignVideoBookSource(book.bookUid, source.id);
+        strays.add(book.bookUid);
       }
     }
     // 原盘（BUG-4245）的库行是盘上的标题（`.mpls` / DVD title），按盘根认回，
@@ -1599,12 +1604,12 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
           continue;
         }
         if (book.sourceId != source.id) {
-          await _pipeline.database.assignVideoBookSource(
-            book.bookUid,
-            source.id,
-          );
+          strays.add(book.bookUid);
         }
       }
+    }
+    if (strays.isNotEmpty) {
+      await _pipeline.database.assignVideoBooksSource(strays, source.id);
     }
     _pipeline._ensureLeaseHeld();
     if (unindexed.isNotEmpty) {

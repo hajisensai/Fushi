@@ -65,16 +65,34 @@ class FushiTreeReveal extends StatefulWidget {
     required this.visible,
     required this.child,
     this.enterOffset = 10,
-  });
+  }) : section = false;
+
+  /// 整段内容（一组色块、说明文字……）作为一个整体展开：高度临界阻尼（下面的内容
+  /// 不会被整段的高度回弹顶来顶去），内容不位移、不缩放。一段里有几样东西就用
+  /// **一个** section 包住，不要各包一层——各自裁切、各自走弹簧时，展开途中每样都
+  /// 只露出一截，嵌套时高度 / 透明度还会叠乘两遍（反馈视频 2026-12-23）。
+  const FushiTreeReveal.section({
+    super.key,
+    required this.visible,
+    required this.child,
+  }) : enterOffset = 0,
+       section = true;
 
   final bool visible;
   final Widget child;
+
+  /// 见 [FushiTreeReveal.section]。
+  final bool section;
 
   /// 进场时从上方滑入的位移（dp），同时从 `1 - offset/120` 缩放到 1。
   final double enterOffset;
 
   /// 展开起始速度（全程 / 秒）：越大越「蹦」出来。
   static const double expandVelocity = 6;
+
+  /// 裁切框左右与上方外扩的距离：行 / 色块的投影画在自己的边界外，只有高度方向的
+  /// 下沿需要裁。
+  static const double shadowBleed = 32;
 
   @override
   State<FushiTreeReveal> createState() => _FushiTreeRevealState();
@@ -101,8 +119,8 @@ class _FushiTreeRevealState extends State<FushiTreeReveal>
       unawaited(
         _size.fushiSpringTo(
           1,
-          s.expand,
-          velocity: FushiTreeReveal.expandVelocity,
+          widget.section ? s.collapse : s.expand,
+          velocity: widget.section ? 0 : FushiTreeReveal.expandVelocity,
         ),
       );
       unawaited(_fade.fushiSpringTo(1, s.effects));
@@ -140,6 +158,7 @@ class _FushiTreeRevealState extends State<FushiTreeReveal>
               // 子树不重挂。
               final bool settled = (v - 1).abs() < 1e-3;
               return ClipRect(
+                clipper: _TreeRevealClipper(v),
                 clipBehavior: settled ? Clip.none : Clip.hardEdge,
                 child: Align(
                   alignment: AlignmentDirectional.topStart,
@@ -164,6 +183,31 @@ class _FushiTreeRevealState extends State<FushiTreeReveal>
       ),
     );
   }
+}
+
+/// 高度动画途中的裁切框：左右、上方外扩 [FushiTreeReveal.shadowBleed]（投影不被切成
+/// 硬边）；下沿贴着当前高度，最后两成行程里连续放开到完整投影，动画落定停止裁切时
+/// 投影不会突然冒出来。
+class _TreeRevealClipper extends CustomClipper<Rect> {
+  const _TreeRevealClipper(this.progress);
+
+  final double progress;
+
+  @override
+  Rect getClip(Size size) {
+    const double bleed = FushiTreeReveal.shadowBleed;
+    final double tail = ((progress - 0.8) / 0.2).clamp(0.0, 1.0);
+    return Rect.fromLTRB(
+      -bleed,
+      -bleed,
+      size.width + bleed,
+      size.height + bleed * tail,
+    );
+  }
+
+  @override
+  bool shouldReclip(_TreeRevealClipper oldClipper) =>
+      oldClipper.progress != progress;
 }
 
 /// 展开箭头：展开时转 90°（指向下），走 spatial 弹簧（回弹时会略过 90°）。

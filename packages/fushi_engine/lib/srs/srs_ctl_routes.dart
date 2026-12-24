@@ -152,7 +152,7 @@ List<CtlRoute> srsCtlRoutes(
 ]);
 
 /// 复习控制路由（[kSrsCtlRoot] 下）的关库映射：执行途中库被关（换库 / 切 profile，[SrsCoreClosedException]：
-/// Dart 侧已关与内核报 `CLOSED` 同一个类型）或副本已作废（[SrsStoreUnusableError]）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别
+/// Dart 侧已关与内核报 `CLOSED` 同一个类型）或副本已作废（[SrsStoreUnusableException]）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别
 /// 路由按别的异常顺手接成别的码。[kSrsCtlRoot] 下的每张路由表都在装配处套这一次（engine 的 [srsCtlRoutes]、
 /// app 的制卡历史导入）；装配点有守卫按 [srsCtlMapsClosedStore] 查，漏套就红。
 ///
@@ -171,7 +171,9 @@ bool srsCtlMapsClosedStore(CtlRoute route) =>
 CtlFailure? srsCtlClosedStoreFailure(Object error) => switch (error) {
   SrsCoreClosedException(:final String message) => CtlFailure.conflict(message),
   // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
-  SrsStoreUnusableError(:final String message) => CtlFailure.conflict(message),
+  SrsStoreUnusableException(:final String message) => CtlFailure.conflict(
+    message,
+  ),
   _ => null,
 };
 

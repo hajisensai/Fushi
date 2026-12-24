@@ -547,5 +547,63 @@ void _kernelSuite<V, B>(_Kind<V, B> kind) {
         isFalse,
       );
     });
+
+    test('lacksOnlyBaseline：两端同值同戳、没有基线也没有待确认、戳可信，缺一不可', () async {
+      bool lacks(V l, V r, RegisterBaselineSnapshot snap) =>
+          kernel.lacksOnlyBaseline('k', local: l, remote: r, snapshot: snap);
+      final V at = v(5, now - 3000);
+      final RegisterBaselineSnapshot blank = await kernel
+          .loadBaselineSnapshot();
+      expect(lacks(at, at, blank), isTrue);
+      expect(lacks(at, v(5, now - 2000), blank), isFalse, reason: '戳不同');
+      expect(lacks(at, v(7, now - 3000), blank), isFalse, reason: '值不同');
+      final V poison = v(5, now + const Duration(days: 365).inMilliseconds);
+      expect(lacks(poison, poison, blank), isFalse, reason: '毒戳走原路径截断');
+
+      remote
+        ..values['k'] = v(1, now - 9000)
+        ..loseAck = true;
+      try {
+        await kernel.pushLocal('k', local: at, remote: v(1, now - 9000));
+      } on Object {
+        // 确认丢失：留下待确认行。
+      }
+      final RegisterBaselineSnapshot pending = await kernel
+          .loadBaselineSnapshot();
+      expect(pending.pending, isNotEmpty);
+      expect(lacks(at, at, pending), isFalse, reason: '待确认推送要重读核对');
+
+      await kernel.recordBaseline('k', sem.baselineOf(v(1, 1)));
+      expect(
+        lacks(at, at, await kernel.loadBaselineSnapshot()),
+        isFalse,
+        reason: '已有基线（哪怕旧）归三方判定',
+      );
+    });
+
+    test('backfillBaselines：只补缺的，期间别处记下的基线原样保留；不读写远端', () async {
+      await kernel.recordBaseline('newer', sem.baselineOf(v(9, 1)));
+      await kernel.backfillBaselines(<String, V>{
+        'newer': v(5, now - 3000),
+        'a': v(5, now - 3000),
+        'b': v(6, now - 3000),
+      });
+      final Map<String, int> stored =
+          (await kernel.loadBaselineSnapshot()).baselines;
+      expect(stored['newer'], sem.encodeBaseline(sem.baselineOf(v(9, 1))));
+      expect(stored['a'], sem.encodeBaseline(sem.baselineOf(v(5, 1))));
+      expect(stored['b'], sem.encodeBaseline(sem.baselineOf(v(6, 1))));
+      expect(remote.writes, 0);
+    });
+
+    test('BUG-4434 backfillBaselines：会话换了远端就抛，一条都不写', () async {
+      await kernel.baseline('a'); // 先绑定
+      remote.moved = true;
+      await expectLater(
+        kernel.backfillBaselines(<String, V>{'a': v(5, now - 3000)}),
+        throwsA(isA<StateError>()),
+      );
+      expect((await kernel.loadBaselineSnapshot()).baselines, isEmpty);
+    });
   });
 }

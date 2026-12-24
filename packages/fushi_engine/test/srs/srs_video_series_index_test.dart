@@ -4,6 +4,7 @@
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_series_index.dart';
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
@@ -93,6 +94,27 @@ void main() {
     final SrsSeriesIndex renamed = await source.current();
     expect(renamed.titles[_sha(1)], 'RWBY (2013)');
     expect(renamed.rev, isNot(index.rev));
+  });
+
+  test('播放断点不让索引重建；分组方式、来源变了才重建', () async {
+    await video('v1');
+    await video('v2');
+    final int show = await db.createMediaCollection('Show');
+    await db.addToCollection(show, MediaKind.video, 'v1');
+    final SrsSeriesIndex index = await source.current();
+    expect(index.titles, <String, String>{'v1': 'Show'});
+    for (int i = 1; i <= 5; i++) {
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(const VideoProgressKey('v1'), positionMs: i, at: i);
+      await pumpEventQueue();
+      expect(identical(await source.current(), index), isTrue);
+    }
+    await db.customStatement(
+      "UPDATE video_books SET video_grouping_mode = 'standalone' "
+      "WHERE book_uid = 'v2'",
+    );
+    expect(identical(await source.current(), index), isFalse);
   });
 
   test('存量卡按视频库归进系列：出处视图、统计、只复习这一作；数据不回填', () async {

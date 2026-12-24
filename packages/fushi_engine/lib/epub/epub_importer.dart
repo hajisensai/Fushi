@@ -49,12 +49,14 @@ class EpubImporter {
   /// 只真跑一次，之后立即返回；失败只记日志。app 启动开库后调一次（BUG-4841 的启动
   /// 挂点，#3722 c07 遗留），导入入口建暂存目录前也经这里等它跑完。
   static Future<void> ensureImportResidueSwept(FushiDatabase db) =>
-      EpubStorage.ensureImportResidueSwept(
-        () async => <String>[
-          for (final EpubBookMeta b in await db.getEpubBookMetas())
-            rootRegistry.localPathOrEmpty(b.extractDir),
-        ],
-      );
+      EpubStorage.ensureImportResidueSwept(() => _liveExtractDirs(db));
+
+  /// 当前书库全部活行的书目录。
+  static Future<List<String>> _liveExtractDirs(FushiDatabase db) async =>
+      <String>[
+        for (final EpubBookMeta b in await db.getEpubBookMetas())
+          rootRegistry.localPathOrEmpty(b.extractDir),
+      ];
 
   /// Import an EPUB file into the database.
   ///
@@ -212,7 +214,7 @@ class EpubImporter {
             (
               String storedTitle,
               String bookKey,
-              List<EpubBookMeta> liveBooks,
+              LiveExtractDirs liveExtractDirs,
             ) async {
               // Move the freshly-extracted temp dir to the key-named
               // directory.
@@ -232,13 +234,10 @@ class EpubImporter {
                 // Already in place (the key equals the staging name).
               } else if (srcDir.existsSync()) {
                 try {
-                  extractDir = EpubStorage.moveDirIntoPlace(
+                  extractDir = await EpubStorage.placeBookDir(
                     srcDir: srcDir,
                     targetDir: realDir,
-                    liveExtractDirs: liveBooks.map(
-                      (EpubBookMeta b) =>
-                          rootRegistry.localPathOrEmpty(b.extractDir),
-                    ),
+                    liveExtractDirs: liveExtractDirs,
                   );
                 } catch (e) {
                   engineLog.log('EpubImporter.rename', e, StackTrace.current);
@@ -316,13 +315,14 @@ class EpubImporter {
   /// 「定书名 → 落位 → 插行」的**唯一**编排，EPUB 与漫画导入共用（BUG-4837 /
   /// BUG-4840）。
   ///
-  /// 1. 锁外：取书库快照，按 [policy] 解决同名（[DuplicatePolicy.ask] 会停在用户
+  /// 1. 锁外：取同名的书，按 [policy] 解决同名（[DuplicatePolicy.ask] 会停在用户
   ///    对话框上，所以这一步绝不能持锁）；随后跑一次 [stage]（调用方把内容备进自己
   ///    的暂存目录，要求幂等——极少数情况下会被再调一次）。
-  /// 2. 持 [EpubStorage.withBookPlacementLock]：**重取**快照；定下的书名键若在这
+  /// 2. 持 [EpubStorage.withBookPlacementLock]：**重查**书名键；定下的那个若在这
   ///    期间被别的导入占了，放锁回到第 1 步按同一 [policy] 重新定夺（跳过 / 再问 /
-  ///    再加后缀）；没被占就调 [place]，由它「挪目录 → 插行」。[place] 拿到的
-  ///    `liveBooks` 是锁内的新快照，目录归属只能按它判。
+  ///    再加后缀）；没被占就调 [place]，由它「挪目录 → 插行」。目录归属
+  ///    只能按 [place] 拿到的 `liveExtractDirs` 判（锁内现读，见
+  ///    [EpubStorage.placeBookDir]：目标目录真的已存在时才读）。
   ///
   /// 判「被占」与 [resolveDuplicateTitle] 用同一口径（净化后的标题），所以回到第 1 步
   /// 必然得到一个不同的结论，不会原地打转。
@@ -342,7 +342,7 @@ class EpubImporter {
     required Future<T> Function(
       String storedTitle,
       String bookKey,
-      List<EpubBookMeta> liveBooks,
+      LiveExtractDirs liveExtractDirs,
     )
     place,
     required Future<T> Function(EpubBookRow existing) restore,
@@ -370,8 +370,10 @@ class EpubImporter {
         if (restored != null) return restored.value;
         continue;
       }
-      // 瘦投影：重复检查只要 title（+ 落位时的 extractDir），不拉整库章节 JSON。
-      final List<EpubBookMeta> existingBooks = await db.getEpubBookMetas();
+      // 只取同名与占着后缀名的那几行：判重不枚举书库。
+      final List<EpubBookMeta> existingBooks = await db.getEpubBookMetas(
+        sharingTitle: proposedTitle,
+      );
       final String storedTitle = await resolveDuplicateTitle(
         existingTitles: existingBooks.map((EpubBookMeta b) => b.title).toList(),
         proposedTitle: proposedTitle,
@@ -384,12 +386,16 @@ class EpubImporter {
       await stage?.call();
       final ({T value})? placed = await EpubStorage.withBookPlacementLock(
         () async {
-          final List<EpubBookMeta> liveBooks = await db.getEpubBookMetas();
-          final bool taken = liveBooks.any(
-            (EpubBookMeta b) => sanitizeTtuFilename(b.title) == bookKey,
+          if (await findBookByTitleIdentity(db, storedTitle) != null) {
+            return null;
+          }
+          return (
+            value: await place(
+              storedTitle,
+              bookKey,
+              () => _liveExtractDirs(db),
+            ),
           );
-          if (taken) return null;
-          return (value: await place(storedTitle, bookKey, liveBooks));
         },
       );
       if (placed != null) return placed.value;
@@ -686,9 +692,17 @@ class _ParseResult {
 List<int> _computeCharacterCounts(EpubBook book) {
   return List<int>.generate(
     book.chapters.length,
-    (int index) => book.chapterCharacterCount(index),
+    (int index) => _countChapterThenRelease(book, index),
     growable: false,
   );
+}
+
+/// 数一章的字数，数完就放掉它的正文：不放的话数过的章文本都留在内存里、随返回的
+/// [EpubBook] 一直带到入库结束，而入库只要章名与字数。
+int _countChapterThenRelease(EpubBook book, int index) {
+  final int count = book.chapterCharacterCount(index);
+  book.chapters[index].discardCachedHtml();
+  return count;
 }
 
 /// 解析一个**已经解压好**的书目录（不解压、不写盘），供「漫画 → 书」转回重算
@@ -727,7 +741,7 @@ _ParseResult _reindexExtractedInIsolate(_ReindexArgs args) {
       final int? previous = args.changedHrefs.contains(href)
           ? null
           : reusable[href];
-      return previous ?? book.chapterCharacterCount(index);
+      return previous ?? _countChapterThenRelease(book, index);
     }, growable: false),
   );
 }

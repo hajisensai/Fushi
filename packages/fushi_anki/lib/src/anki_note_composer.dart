@@ -14,7 +14,7 @@ import 'lapis_note_type.dart';
 import 'note_type_preset.dart';
 
 /// TODO-779：单词远程音频获取的结果载体。两 backend 的远程音频路径
-/// （`_storeRemoteAudio` / `_addRemoteAudio`）共用，把过去只能返回的裸 ref
+/// （`_prepareWordAudio` / `_addRemoteAudio`）共用，把过去只能返回的裸 ref
 /// （`String?`，失败时静默 `null`）升级成「ref + 可见失败原因」二元组。
 ///
 /// - [ref] 非空 = 成功：裸媒体引用（AnkiConnect 的裸文件名 / AnkiDroid `addFileToMedia`

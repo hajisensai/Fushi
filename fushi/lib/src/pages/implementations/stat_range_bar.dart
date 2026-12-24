@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_date_time_picker.dart'
+    show showFushiDateRangePicker;
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
@@ -14,9 +16,11 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi_engine/stats/stat_derive.dart' show StatDayTotal;
+import 'package:fushi_engine/stats/stat_derive.dart'
+    show StatDayTotal, statDayTotalsOf;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/stats/stat_window.dart';
@@ -66,7 +70,7 @@ class StatRangeBar extends StatelessWidget {
     );
   }
 
-  /// 「自定义」：弹 Material 日期区间选择器，初值 = 当前所选区间，可选到今日
+  /// 「自定义」：弹日期区间选择器（[showFushiDateRangePicker]），初值 = 当前所选区间，可选到今日
   /// （统计日口径的今日——重置整点前的凌晨仍算昨天）为止；取消则范围不变。
   /// 选择器给的是日历日，按 [FushiDatabase.statCalendarDayKeyOf] 直接当统计日
   /// key（统计日的标签就是它那一天的日历日），不再过 [StatCalendar.dateKeyOf]
@@ -90,7 +94,7 @@ class StatRangeBar extends StatelessWidget {
         : d.isAfter(lastDate)
         ? lastDate
         : d;
-    final DateTimeRange? picked = await showDateRangePicker(
+    final DateTimeRange? picked = await showFushiDateRangePicker(
       context: context,
       firstDate: firstDate,
       lastDate: lastDate,
@@ -194,15 +198,25 @@ class StatRangeBar extends StatelessWidget {
   /// 自定义区间下，步进器中间的区间文字本身可点 → 重新选区间。
   Widget _customAware(BuildContext context, Widget child) {
     if (range.mode != StatRangeMode.custom) return child;
+    const Key key = ValueKey<String>('stat-range-custom-label');
+    final Widget label = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: child,
+    );
     return FushiTooltip(
       message: t.stat_range_custom_edit,
-      child: InkWell(
-        key: const ValueKey<String>('stat-range-custom-label'),
-        customBorder: const StadiumBorder(),
-        onTap: () => _pickCustomRange(context),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          child: child,
+      child: FushiSkinSwitch(
+        apple: (BuildContext context) => FushiPlainButton(
+          key: key,
+          onPressed: () => _pickCustomRange(context),
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          child: label,
+        ),
+        material: (BuildContext context) => InkWell(
+          key: key,
+          customBorder: const StadiumBorder(),
+          onTap: () => _pickCustomRange(context),
+          child: label,
         ),
       ),
     );
@@ -398,18 +412,8 @@ Map<String, StatDayData> statDaysByKeyOf(Iterable<StatDayTotal> totals) =>
     };
 
 /// 纯函数：把日面行按 dateKey 汇总（范围图表 / 日历热力图共用的输入形状）。
-Map<String, StatDayData> sumStatDaysByKey(Iterable<StatFact> rows) {
-  final Map<String, StatDayData> byDay = <String, StatDayData>{};
-  for (final StatFact r in rows) {
-    final StatDayData day = byDay.putIfAbsent(
-      r.dateKey,
-      () => StatDayData(dateKey: r.dateKey),
-    );
-    day.chars += r.chars;
-    day.ms += r.ms;
-  }
-  return byDay;
-}
+Map<String, StatDayData> sumStatDaysByKey(Iterable<StatFact> rows) =>
+    statDaysByKeyOf(statDayTotalsOf(rows));
 
 /// 纯函数：计数面事件（dateKey, 次数）落在 [range] 内的合计（查词 / 制卡 /
 /// 收藏按范围求和，与 [bucketActivityByDateKey] 同一批事件）。

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -107,16 +108,11 @@ void main() {
     'saved on-video layout notifies the active controls builder immediately',
     () {
       final String page = readVideoFushiSource();
-      final int setStart = page.indexOf('Future<void> _setVideoControlLayout');
-      expect(setStart, greaterThanOrEqualTo(0));
-      // 阶段B：死代码 _showVideoControlEditOverlay 已删（旧面板从未渲染其入口），
-      // _setVideoControlLayout 的紧邻后继改为仍在用的 _hideVideoControlEditOverlay。
-      final int setEnd = page.indexOf(
-        'void _hideVideoControlEditOverlay',
-        setStart,
+      final DartSource ast = DartSource.files(videoFushiPageFiles());
+      final String setBody = ast.bodyCode(
+        '_setVideoControlLayout',
+        owner: '_VideoFushiPageState',
       );
-      expect(setEnd, greaterThan(setStart));
-      final String setBody = page.substring(setStart, setEnd);
 
       expect(
         page,
@@ -165,20 +161,10 @@ void main() {
   test(
     'editable item model includes all clickable chrome requested by TODO-452',
     () {
-      final String model = read(
+      final DartSource modelAst = DartSource.file(
         'lib/src/media/video/video_control_customization.dart',
       );
-      // 枚举实现泛型 ControlItemSpec（src/controls/control_layout.dart）。
-      final int enumStart = model.indexOf(
-        'enum VideoControlItem implements ControlItemSpec<VideoControlSlot> {',
-      );
-      expect(enumStart, greaterThanOrEqualTo(0));
-      final int enumEnd = model.indexOf(
-        ';\n\n  const VideoControlItem',
-        enumStart,
-      );
-      expect(enumEnd, greaterThan(enumStart));
-      final String enumBlock = model.substring(enumStart, enumEnd);
+      final String enumBlock = modelAst.typeCode('VideoControlItem');
 
       for (final String item in <String>[
         'back',
@@ -201,12 +187,10 @@ void main() {
         expect(enumBlock, contains('$item('), reason: '$item must be editable');
       }
 
-      final int customStart = model.indexOf(
-        'static List<VideoControlItem> get customizableItems',
+      final String customBlock = modelAst.bodyCode(
+        'customizableItems',
+        owner: 'VideoControlItem',
       );
-      expect(customStart, greaterThanOrEqualTo(0));
-      final int customEnd = model.indexOf('];', customStart);
-      final String customBlock = model.substring(customStart, customEnd);
       expect(customBlock, isNot(contains('VideoControlItem.title')));
       expect(
         customBlock,
@@ -267,32 +251,14 @@ void main() {
     expect(page, isNot(contains('_VideoSidePanelKind.subtitleSources')));
     expect(page, isNot(contains('_VideoSidePanelKind.audioTracks')));
 
-    String body(String start, String end) {
-      final int startIndex = page.indexOf(start);
-      expect(startIndex, greaterThanOrEqualTo(0), reason: start);
-      final int endIndex = page.indexOf(end, startIndex);
-      expect(endIndex, greaterThan(startIndex), reason: end);
-      return page.substring(startIndex, endIndex);
-    }
-
-    final String subtitleMenu = body(
-      'Future<void> _showSubtitleSourceMenu',
-      'Future<SubtitleCollectionSpec?> _subtitleCollectionSpec(',
-    );
-    // TODO-590 batch9：_showAudioTrackMenu 已抽到 video_fushi/audio_track.part.dart。
-    // TODO-1351：其紧邻后继改为 _buildAudioTrackSettingsSection（设置面板「音频」分类的
-    // 音轨切换区），改用它作终点。
-    final String audioMenu = body(
-      'void _showAudioTrackMenu',
-      'Widget _buildAudioTrackSettingsSection(',
-    );
-    final String subtitleLoading = body(
-      'void _showSubtitleLoadingOverlay',
-      '/// 选中某字幕源',
+    final DartSource ast = DartSource.files(videoFushiPageFiles());
+    final String subtitleLoading = ast.bodyCode(
+      '_showSubtitleLoadingOverlay',
+      owner: '_VideoSubtitle',
     );
 
-    expect(subtitleMenu, isNot(contains('showModalBottomSheet')));
-    expect(audioMenu, isNot(contains('showModalBottomSheet')));
+    // 播放页任何一处都不许再弹底部模态菜单（注释里会提到这个名字，掩掉再查）。
+    expect(maskComments(page), isNot(contains('showModalBottomSheet')));
     expect(subtitleLoading, isNot(contains('showDialog')));
     expect(subtitleLoading, isNot(contains('Navigator.of')));
   });
@@ -300,13 +266,7 @@ void main() {
   test('TODO-476 side panel launchers preserve the source slot side', () {
     final String page = readVideoFushiSource();
 
-    String body(String start, String end) {
-      final int startIndex = page.indexOf(start);
-      expect(startIndex, greaterThanOrEqualTo(0), reason: start);
-      final int endIndex = page.indexOf(end, startIndex);
-      expect(endIndex, greaterThan(startIndex), reason: end);
-      return page.substring(startIndex, endIndex);
-    }
+    final DartSource ast = DartSource.files(videoFushiPageFiles());
 
     expect(page, contains('class _VideoSidePanelState'));
     expect(page, contains('final _VideoSidePanelKind kind;'));
@@ -317,9 +277,9 @@ void main() {
     );
     expect(page, contains('_sidePanelAlignmentForSlot(sourceSlot)'));
 
-    final String bottomButton = body(
-      'Widget _buildBottomSlotButton(',
-      'Widget _plainSlotButton(',
+    final String bottomButton = ast.bodyCode(
+      '_buildBottomSlotButton',
+      owner: '_VideoFushiPageState',
     );
     expect(
       bottomButton,
@@ -329,16 +289,16 @@ void main() {
       reason: 'bottom left/right/center slots must preserve their source slot',
     );
 
-    final String plainSlot = body(
-      'Widget _plainSlotButton(',
-      'bool _shouldRenderControlItem',
+    final String plainSlot = ast.declarationCode(
+      '_plainSlotButton',
+      owner: '_VideoFushiPageState',
     );
     expect(plainSlot, contains('required VideoControlSlot slot'));
     expect(plainSlot, contains('sourceSlot: slot'));
 
-    final String topSlot = body(
-      'Widget _topBarSlotGroup(',
-      'String get _clipExportTooltip',
+    final String topSlot = ast.bodyCode(
+      '_topBarSlotGroup',
+      owner: '_VideoFushiPageState',
     );
     expect(
       topSlot,
@@ -346,9 +306,9 @@ void main() {
       reason: 'topLeft/topRight buttons must open panels on their own side',
     );
 
-    final String legacyButton = body(
-      'Widget _buildVideoControlButton(',
-      'IconData _videoControlButtonIcon',
+    final String legacyButton = ast.declarationCode(
+      '_buildVideoControlButton',
+      owner: '_VideoFushiPageState',
     );
     expect(legacyButton, contains('required VideoControlSlot slot'));
     expect(
@@ -357,9 +317,9 @@ void main() {
       reason: 'legacy learning buttons must not drop the slot',
     );
 
-    final String activateItem = body(
-      'void _activateVideoControlItem(',
-      '/// 底栏传输组',
+    final String activateItem = ast.declarationCode(
+      '_activateVideoControlItem',
+      owner: '_VideoFushiPageState',
     );
     expect(activateItem, contains('VideoControlSlot? sourceSlot'));
     expect(activateItem, contains('sourceSlot: sourceSlot'));
@@ -372,9 +332,9 @@ void main() {
       contains('_showChapterPanel(controller, sourceSlot: sourceSlot)'),
     );
 
-    final String activateLegacy = body(
-      'void _activateVideoControlButton(',
-      'double _videoBottomSystemInset(',
+    final String activateLegacy = ast.declarationCode(
+      '_activateVideoControlButton',
+      owner: '_VideoFushiPageState',
     );
     expect(activateLegacy, contains('VideoControlSlot? sourceSlot'));
     expect(
@@ -382,9 +342,9 @@ void main() {
       contains('_showPlayerSettings(sourceSlot: sourceSlot)'),
     );
 
-    final String sideRail = body(
-      'Widget _buildVideoSideRailFor(',
-      '/// 把 [video]',
+    final String sideRail = ast.bodyCode(
+      '_buildVideoSideRailFor',
+      owner: '_VideoLayout',
     );
     expect(
       sideRail,
@@ -392,10 +352,10 @@ void main() {
       reason: 'screenLeft/screenRight rail buttons must preserve side',
     );
 
-    // TODO-590 batch10：_buildVideoSidePanelContent 已抽到 video_fushi/side_panel.part.dart
-    // 并是该 part 的末方法；旧的 _handlePlaybackDrop 终点失效（它在主壳前段，排在搬出后的
-    // content 之前）。改用 part 顶格 extension 闭合 `\n}` 作终点（content 体内无顶格 `}`）。
-    final String content = body('Widget _buildVideoSidePanelContent(', '\n}');
+    final String content = ast.bodyCode(
+      '_buildVideoSidePanelContent',
+      owner: '_VideoSidePanel',
+    );
     expect(content, contains('alignment: panelState.alignment'));
   });
 
@@ -531,20 +491,16 @@ void main() {
   });
 
   test('TODO-266 playback preview and auto-read do not gate Anki sentence audio', () {
-    final String page = readVideoFushiSource();
-    final int mineStart = page.indexOf(
-      'Future<MinePopupResult> _mineVideoCard',
-    );
-    // TODO-590 batch14：_mineVideoCard 已随制卡域抽到 lookup_mining.part.dart（合并语料
-    // 末段），其后紧邻 _recordMinedSentenceForVideo；主壳的 _handleBackOrExit 现排在
-    // part 之前会切片失败，改用 part 内真实后继 _recordMinedSentenceForVideo 作终点。
-    final int mineEnd = page.indexOf(
-      'Future<void> _recordMinedSentenceForVideo',
-      mineStart,
-    );
-    expect(mineStart, greaterThanOrEqualTo(0));
-    expect(mineEnd, greaterThan(mineStart));
-    final String mineBody = page.substring(mineStart, mineEnd);
+    final DartSource ast = DartSource.files(videoFushiPageFiles());
+    // 制卡从发起、落卡到记统计的三个方法都不许看预览 / 自动朗读状态。
+    final String mineBody = <String>[
+      for (final String method in <String>[
+        '_mineVideoCard',
+        '_landVideoMine',
+        '_recordVideoMineStat',
+      ])
+        ast.bodyCode(method, owner: '_VideoLookupMining'),
+    ].join('\n');
 
     // TODO-1000: the media-degradation ladder / audio extraction / no-audio abort
     // / AnkiMiningContext assembly moved out of _mineVideoCard into the shared

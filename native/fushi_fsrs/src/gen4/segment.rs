@@ -690,11 +690,31 @@ impl OpenNative<'_> {
     /// 流式解一遍、重算链，链对上才交回。不超过 [KEEP_RAW_BYTES] 的段直接交回这一遍解出的，超过的交回第二遍的流：
     /// 不会先投出半段链对不上的操作，内存峰值也不随段的解压后体积增长。
     pub fn verify(&self) -> Result<VerifiedNative<'_>, SegmentError> {
+        Ok(match self.verify_chained(|_| Ok(()))? {
+            Some(items) => VerifiedNative::Whole(
+                items
+                    .into_iter()
+                    .map(|(item, _)| item)
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            ),
+            None => VerifiedNative::Stream(self.items()?),
+        })
+    }
+
+    /// [OpenNative::verify]，同一遍里逐项过 [check]（它报错 = 整段不收），每一项另带它之后的链值——调用方不必为核对
+    /// 信封再解一遍、为接链再算一遍。None = 整段验过了，但超过 [KEEP_RAW_BYTES]、没留在内存里（用 [OpenNative::items]
+    /// 再流一遍）。
+    pub fn verify_chained(
+        &self,
+        mut check: impl FnMut(&NativeItem) -> Result<(), SegmentError>,
+    ) -> Result<Option<Vec<(NativeItem, Chain)>>, SegmentError> {
         let mut chain = self.header.prev_chain;
-        let mut kept: Option<Vec<NativeItem>> = Some(Vec::new());
+        let mut kept: Option<Vec<(NativeItem, Chain)>> = Some(Vec::new());
         let mut kept_raw: u64 = 0;
         for item in self.items()? {
             let item = item?;
+            check(&item)?;
             match &item {
                 NativeItem::Op(op) => {
                     chain = chain_next4(&chain, op);
@@ -709,17 +729,14 @@ impl OpenNative<'_> {
                 if kept_raw > KEEP_RAW_BYTES {
                     kept = None;
                 } else {
-                    k.push(item);
+                    k.push((item, chain));
                 }
             }
         }
         if chain != self.header.last_chain {
             return Err(SegmentError::ChainMismatch);
         }
-        Ok(match kept {
-            Some(items) => VerifiedNative::Whole(items.into_iter()),
-            None => VerifiedNative::Stream(self.items()?),
-        })
+        Ok(kept)
     }
 }
 

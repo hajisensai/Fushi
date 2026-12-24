@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
@@ -785,8 +786,11 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
             )
           : ClipPath(
               clipper: ShapeBorderClipper(shape: coverShape),
-              child: Image.file(
-                File(coverPath),
+              child: Image(
+                image: resizedFileImage(
+                  File(coverPath),
+                  width: kMiniCoverDecodePixelWidth,
+                ),
                 key: const ValueKey<String>('audiobook_mini_player_cover'),
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => ColoredBox(color: cs.primary),
@@ -985,48 +989,57 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
     final Widget progress = _withJumpMarks(progressBar(context, fraction, fg));
+    final Widget infoContent = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AnimatedSwitcher(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            switchInCurve: FushiMotion.enter,
+            switchOutCurve: FushiMotion.exit,
+            layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: <Widget>[...previous, if (current != null) current],
+            ),
+            child: Text(
+              label,
+              key: ValueKey<String>('mini_cue_$label'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: fg,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          progress,
+        ],
+      ),
+    );
+    const ValueKey<String> openKey = ValueKey<String>(
+      'audiobook_mini_player_open',
+    );
+    const BorderRadius openRadius = BorderRadius.all(Radius.circular(20));
     final Widget info = Expanded(
       child: Semantics(
         button: widget.onOpenPanel != null,
         label: t.reader_mini_player_open,
-        child: InkWell(
-          key: const ValueKey<String>('audiobook_mini_player_open'),
-          borderRadius: const BorderRadius.all(Radius.circular(20)),
-          onTap: widget.onOpenPanel,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                AnimatedSwitcher(
-                  duration: fushiMotionDuration(context, FushiMotion.short),
-                  switchInCurve: FushiMotion.enter,
-                  switchOutCurve: FushiMotion.exit,
-                  layoutBuilder: (Widget? current, List<Widget> previous) =>
-                      Stack(
-                        alignment: AlignmentDirectional.centerStart,
-                        children: <Widget>[
-                          ...previous,
-                          if (current != null) current,
-                        ],
-                      ),
-                  child: Text(
-                    label,
-                    key: ValueKey<String>('mini_cue_$label'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                progress,
-              ],
-            ),
+        child: FushiSkinSwitch(
+          material: (_) => InkWell(
+            key: openKey,
+            borderRadius: openRadius,
+            onTap: widget.onOpenPanel,
+            child: infoContent,
+          ),
+          apple: (_) => FushiPlainButton(
+            key: openKey,
+            borderRadius: openRadius,
+            onPressed: widget.onOpenPanel,
+            child: infoContent,
           ),
         ),
       ),

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_solid_controls.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
 import 'package:fushi/src/media/video/video_volume_overlays.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
@@ -60,21 +61,13 @@ Future<void> _pump(
 
 void main() {
   for (final double uiScale in <double>[1, 1.5]) {
-    testWidgets('MD3E volume popover uses the 2024 slider, not the MD2 round '
-        'thumb (scale $uiScale)', (WidgetTester tester) async {
+    testWidgets('Fushi volume popover uses the solid slider '
+        '(scale $uiScale)', (WidgetTester tester) async {
       await _pump(tester, apple: false, uiScale: uiScale);
-      expect(find.byType(Slider), findsOneWidget);
-      final SliderThemeData slider = SliderTheme.of(
-        tester.element(find.byType(Slider)),
-      );
-      // ignore: deprecated_member_use
-      expect(slider.year2023, isFalse);
-      expect(slider.thumbShape, isNot(isA<RoundSliderThumbShape>()));
-      expect(slider.trackHeight, closeTo(16 * uiScale, 0.01));
-      final Size? handle = slider.thumbSize?.resolve(<WidgetState>{});
-      expect(handle, isNotNull);
-      expect(handle!.width, 4);
-      expect(handle.height, closeTo(40 * uiScale, 0.01));
+      // 维护者 2026-12-24 拍板（pr5496 选 a）：默认 Fushi 外观的滑条是自绘实色件；
+      // M3E 滑条只剩墨水屏在用。
+      expect(find.byType(Slider), findsNothing);
+      expect(find.byType(FushiSolidSlider), findsOneWidget);
 
       final DecoratedBox frame = tester.widget<DecoratedBox>(
         find.byKey(videoVolumePopoverFrameKey),

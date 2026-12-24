@@ -792,14 +792,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  late MusicLyricsLayout _layout = MusicLyricsLayout.fromPref(
-    appModelNoUpdate.prefsRepo.musicLyricsLayout,
-  );
+  MusicLyricsLayout get _layout =>
+      MusicLyricsLayout.fromPref(appModelNoUpdate.prefsRepo.musicLyricsLayout);
 
   void _setLayout(MusicLyricsLayout layout) {
     if (layout == _layout) return;
-    setState(() => _layout = layout);
     unawaited(appModel.prefsRepo.setMusicLyricsLayout(layout.prefValue));
+    setState(() {});
   }
 
   // ── 全屏歌词动画（folia-major 式样式；纯观赏，点一下退出） ─────────────────

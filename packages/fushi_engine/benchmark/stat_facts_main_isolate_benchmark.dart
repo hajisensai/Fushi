@@ -1,7 +1,7 @@
 // BUG-4960：统计中心总览的 loadStatFacts 在调用方（UI）isolate 上的最长同步段。
 //
 // 合成大库（文件库，与生产同款 drift 后台连接）：一年多的段 + legacy 四表 + 游玩会话。
-// 每种模式跑 5 次，期间主 isolate 上挂一个 1 ms 周期的 Timer，记录相邻两次回调的最大
+// 每种模式跑 5 次（每次先写一笔），期间主 isolate 上挂一个 1 ms 周期的 Timer，记录相邻两次回调的最大
 // 间隔 = 这次加载在主 isolate 上造成的最长阻塞（掉帧的直接量）。
 //
 // 用法（packages/fushi_engine 下）：
@@ -38,13 +38,24 @@ Future<void> main(List<String> args) async {
     stdout.writeln(
       'idle baseline          : max timer gap median ${idle[2] ~/ 1000} ms',
     );
-    for (final bool inline in <bool>[true, false]) {
+    // 写了一段（常驻派生状态按段增量补，都在调用方）对只写了无关的偏好（应当命中缓存）；不先写点什么，第二轮
+    // 起量到的就全是缓存命中。
+    for (final (bool inline, bool factWrite) in <(bool, bool)>[
+      (true, true),
+      (false, true),
+      (false, false),
+    ]) {
       // 基准要两种执行位置对比（inline = 迁移前的执行位置）。
       // ignore: invalid_use_of_visible_for_testing_member
       debugStatFactsInline = inline;
       final List<int> gaps = <int>[];
       final List<int> walls = <int>[];
       for (int run = 0; run < 6; run++) {
+        await (factWrite
+            ? db.customStatement(
+                "UPDATE study_segments SET chars = chars + 1 WHERE uid = 's0'",
+              )
+            : db.setPref('stat_bench_unrelated', '$run'));
         final (int gapUs, int wallUs, int daily, int sessions) = await _measure(
           db,
         );
@@ -61,7 +72,8 @@ Future<void> main(List<String> args) async {
       gaps.sort();
       walls.sort();
       stdout.writeln(
-        '${inline ? 'caller isolate (inline)' : 'background isolate     '}: '
+        '${inline ? 'caller isolate (inline)' : 'production path        '} '
+        '${factWrite ? 'after a segment write  ' : 'after an unrelated pref'}: '
         'max main-isolate block median ${gaps[2] ~/ 1000} ms '
         '(min ${gaps.first ~/ 1000}, max ${gaps.last ~/ 1000}); '
         'wall median ${walls[2] ~/ 1000} ms',

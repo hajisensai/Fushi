@@ -535,7 +535,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     // 库在本页之外变了（同步拉入、操作目录 / AI 写入、压在上面的页面写入）：listen 而不是 watch——修订号
     // 一跳不重建本页，由 [_syncWithStore] 判断关不关正在显示的卡。
     ref.listenManual<int>(
-      srsRevisionProvider,
+      srsDeckCountsRevisionProvider,
       (int? previous, int next) =>
           srsRunLogged('SrsReviewPage.syncWithStore', _syncWithStore),
     );

@@ -2,10 +2,12 @@ import 'dart:async' show FutureOr, unawaited;
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoIcons;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
     show OverlayChromeWheelForwarder;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -97,6 +99,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         GlassColorWell,
         GlassContainer,
+        GlassListTile,
         LiquidRoundedRectangle,
         LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -112,112 +115,6 @@ import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 /// 玻璃组件的形状：按 Fushi 圆角令牌取左上角半径的连续曲率超椭圆。
 LiquidRoundedSuperellipse fushiGlassShapeOf(BorderRadius radius) =>
     LiquidRoundedSuperellipse(borderRadius: radius.topLeft.x);
-
-/// 玻璃背衬：把一层玻璃画在 [child] **背后**（Stack 的兄弟层），而不是把
-/// [child] 包进玻璃。
-///
-/// 存在的理由是**结构恒定**：导航栏 / 工具条底下挂着带 GlobalKey 的子树，
-/// 若按「是否玻璃」把它们包进 / 拆出 GlassContainer，设计系统或材质一切换，
-/// 整棵子树就在同一帧里被重挂（LayoutBuilder 里还会触发 framework 的
-/// `_elements.contains(element)` 断言，Mac 调试版红屏）。这里外层永远是同一个
-/// Stack、[child] 永远在同一个槽位，切换时只换背景槽里的那一层。
-///
-/// [enabled] 为 false（MD3）时背景槽是空盒，布局与绘制都与不包时一致
-/// （passthrough：[child] 拿到的约束与不包时一字不差）。
-class FushiGlassBackdrop extends StatelessWidget {
-  const FushiGlassBackdrop({
-    required this.child,
-    required this.enabled,
-    super.key,
-    this.borderRadius = BorderRadius.zero,
-    this.tint,
-    this.prominent = false,
-  });
-
-  final Widget child;
-  final bool enabled;
-  final BorderRadius borderRadius;
-
-  /// 玻璃着色；null = 主题默认（surfaceContainerHigh 色阶）。
-  final Color? tint;
-
-  /// 静态主表面（导航栏、顶栏）在液态档用 premium 渲染。
-  final bool prominent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.passthrough,
-      children: <Widget>[
-        Positioned.fill(
-          child: enabled
-              ? IgnorePointer(
-                  child: GlassContainer(
-                    // premium 档必须自带 LiquidGlassLayer（BUG-2957）。
-                    useOwnLayer: true,
-                    shape: fushiGlassShapeOf(borderRadius),
-                    quality: fushiGlassQuality(context, prominent: prominent),
-                    settings: tint == null
-                        ? null
-                        : fushiGlassSettings(context, tint: tint),
-                    child: const SizedBox.expand(),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        child,
-      ],
-    );
-  }
-}
-
-/// 玻璃设计系统下的按压高亮层：给没有自带交互外观的实色行（设置行、分组
-/// 折叠头、可点卡片）一个 iOS 单元格口径的按下反馈——systemFill 灰底（不是
-/// MD3 的墨水涟漪）。只旁观指针，不进手势竞技场。
-class FushiGlassPressHighlight extends StatefulWidget {
-  const FushiGlassPressHighlight({
-    required this.child,
-    super.key,
-    this.borderRadius,
-  });
-
-  final Widget child;
-  final BorderRadius? borderRadius;
-
-  @override
-  State<FushiGlassPressHighlight> createState() =>
-      _FushiGlassPressHighlightState();
-}
-
-class _FushiGlassPressHighlightState extends State<FushiGlassPressHighlight> {
-  bool _pressed = false;
-
-  void _set(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final Color pressedColor = appleColorsOf(context).fill;
-    return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: AnimatedContainer(
-        duration: _pressed
-            ? Duration.zero
-            : fushiMotionDuration(context, Durations.short3),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: _pressed ? pressedColor : Colors.transparent,
-          borderRadius: widget.borderRadius,
-        ),
-        child: widget.child,
-      ),
-    );
-  }
-}
 
 class FushiCard extends StatefulWidget {
   const FushiCard({
@@ -241,7 +138,12 @@ class FushiCard extends StatefulWidget {
     this.tone = FushiCardTone.neutral,
     this.morph,
     this.stateLayer = true,
+    this.zoomSource = false,
   });
+
+  /// 从这张卡打开的详情页是否从它原位放大（[FushiZoomSource]）。封面卡
+  /// （[shelfCoverCard]）恒开；同一调用点恒定，不随状态切换。
+  final bool zoomSource;
 
   /// M3 卡片三类容器（填充 / 抬升 / 描边），默认填充。调用点显式 [color] /
   /// [borderColor] 仍优先。
@@ -318,7 +220,21 @@ class _FushiCardState extends State<FushiCard>
 
   /// 点按回调：卡片在带色组件里时放进该组件的弹层来源里跑——这次点按经页面
   /// State 转弹的对话框 / 弹层也承接组件配色（见 `fushi_popup_origin.dart`）。
-  VoidCallback? get _onTap => fushiPopupOriginTap(context, widget.onTap);
+  VoidCallback? get _onTap =>
+      fushiPopupOriginTap(context, _fromCard(widget.onTap));
+  VoidCallback? get _onLongPress => _fromCard(widget.onLongPress);
+  VoidCallback? get _onSecondaryTap => _fromCard(widget.onSecondaryTap);
+
+  final FushiZoomHandle _zoom = FushiZoomHandle();
+
+  /// 回调跑之前先记下「接下来打开的页来自这张卡」。
+  VoidCallback? _fromCard(VoidCallback? action) {
+    if (action == null || !widget.zoomSource) return action;
+    return () {
+      _zoom.activate();
+      action();
+    };
+  }
 
   bool get _interactive =>
       widget.onTap != null ||
@@ -444,12 +360,12 @@ class _FushiCardState extends State<FushiCard>
     final bool appleSurface = widget.grouped
         ? usesAppleContentLayer(context)
         : isGlassDesign(context);
-    final Widget card = appleSurface
+    final Widget surface = appleSurface
         ? _buildGlassCard(context, content, toneColors: toneColors)
         : ContextMenuTrigger(
             // 右键菜单不再硬绑鼠标次按钮：改由绑定表决定哪个鼠标键唤出（默认仍是右键），
             // 用户把右键绑给页面动作时菜单自动让位。InkWell 只留 tap / longPress。
-            onInvoke: contextMenuInvoker(widget.onSecondaryTap),
+            onInvoke: contextMenuInvoker(_onSecondaryTap),
             child: Padding(
               padding: widget.margin ?? EdgeInsets.zero,
               // 可点的卡片按下即轻微下沉（2026-10 交互重做）：只旁观指针事件，不进
@@ -473,6 +389,13 @@ class _FushiCardState extends State<FushiCard>
               ),
             ),
           );
+    final Widget card = widget.zoomSource
+        ? FushiZoomSource(
+            handle: _zoom,
+            id: widget.focusId ?? widget.key,
+            child: surface,
+          )
+        : surface;
     if (widget.onTap == null) return card;
     if (FushiFocusRoot.maybeControllerOf(context) == null) return card;
 
@@ -542,7 +465,7 @@ class _FushiCardState extends State<FushiCard>
                 ? content
                 : InkWell(
                     onTap: _onTap,
-                    onLongPress: widget.onLongPress,
+                    onLongPress: _onLongPress,
                     onHover: _setHovered,
                     onHighlightChanged: _setPressed,
                     // 状态层 / 水波按卡片外形走：Material 裁剪时与之重合
@@ -607,7 +530,7 @@ class _FushiCardState extends State<FushiCard>
     if (interactive) {
       body = FushiAppleRow(
         onTap: _onTap,
-        onLongPress: widget.onLongPress,
+        onLongPress: _onLongPress,
         selected: widget.selected,
         // 卡片选中靠下面的强调色描边，不铺选中底。
         selectedBackground: Colors.transparent,
@@ -636,7 +559,7 @@ class _FushiCardState extends State<FushiCard>
       child: body,
     );
     return ContextMenuTrigger(
-      onInvoke: contextMenuInvoker(widget.onSecondaryTap),
+      onInvoke: contextMenuInvoker(_onSecondaryTap),
       child: Padding(
         padding: widget.margin ?? EdgeInsets.zero,
         // 分组单元格（[grouped]）只高亮不缩放，见 [FushiCard.grouped]。
@@ -981,11 +904,10 @@ class _FushiListItemState extends State<FushiListItem> {
     return target;
   }
 
-  /// 玻璃设计系统：iOS inset grouped 的**实色行**（[FushiAppleRow]，不是玻璃）。
-  /// 最小高 44（桌面 38；compact 密度再收 4）、左右 16、标题 17 label /
-  /// 副标题 15 secondaryLabel（桌面 15 / 13）、行首图标强调色、行尾附件
-  /// secondaryLabel；悬停 = tertiaryFill、按下 = systemFill。选中按列表性质
-  /// 分两种（与设置侧栏 / 菜单同一口径）：
+  /// Apple：库的 [GlassListTile] 排版（行首件 / 标题 / 副标题 / 行尾件），外面是
+  /// [FushiAppleRow] 的交互面（悬停 = tertiaryFill、按下 = systemFill）。最小高、
+  /// 内边距、字号取 [FushiAppleMetrics]，行首图标强调色、行尾附件
+  /// secondaryLabel。选中按列表性质分两种（与设置侧栏 / 菜单同一口径）：
   /// - 导航型（[FushiListItemSelectedShape.pill]，不在对话框里）= 强调色实底 +
   ///   onAccent 图标 / 文字，圆角桌面 8 / 移动 12；
   /// - 选择型（平铺列表、对话框里的单选）= 不铺底、不加粗，行尾强调色对勾
@@ -1028,55 +950,39 @@ class _FushiListItemState extends State<FushiListItem> {
             : metrics.rowMinHeight);
     final Widget content = ConstrainedBox(
       constraints: BoxConstraints(minHeight: minHeight),
-      child: Padding(
-        padding:
+      child: GlassListTile(
+        contentPadding:
             widget.padding ??
             EdgeInsets.symmetric(
               horizontal: metrics.rowHorizontal,
               vertical: compact ? metrics.rowVertical - 2 : metrics.rowVertical,
             ),
-        child: Row(
-          children: <Widget>[
-            if (widget.leading != null) ...<Widget>[
-              IconTheme.merge(
-                data: IconThemeData(
-                  color: navForeground ?? apple.accent,
-                  size: metrics.leadingIconSize,
-                ),
+        titleStyle: titleStyle,
+        subtitleStyle: subtitleStyle,
+        leading: widget.leading == null
+            ? null
+            : fushiGlassTileLeading(
+                color: navForeground ?? apple.accent,
+                iconSize: metrics.leadingIconSize,
                 child: widget.leading!,
               ),
-              SizedBox(width: metrics.leadingGap),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  DefaultTextStyle.merge(
-                    style: titleStyle,
-                    maxLines: widget.titleMaxLines,
-                    // 不限行时不能带 ellipsis（同 MD3 分支的说明）。
-                    overflow: widget.titleMaxLines == null
-                        ? null
-                        : TextOverflow.ellipsis,
-                    child: widget.title,
-                  ),
-                  if (widget.subtitle != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: DefaultTextStyle.merge(
-                        style: subtitleStyle,
-                        maxLines: widget.subtitleMaxLines,
-                        overflow: TextOverflow.ellipsis,
-                        child: widget.subtitle!,
-                      ),
-                    ),
-                ],
+        // 库在标题外套的 DefaultTextStyle 会清掉行数限制，限制放在它里面。
+        title: DefaultTextStyle.merge(
+          maxLines: widget.titleMaxLines,
+          // 不限行时不能带 ellipsis（同 MD3 分支的说明）。
+          overflow: widget.titleMaxLines == null ? null : TextOverflow.ellipsis,
+          child: widget.title,
+        ),
+        subtitle: widget.subtitle == null
+            ? null
+            : DefaultTextStyle.merge(
+                maxLines: widget.subtitleMaxLines,
+                overflow: TextOverflow.ellipsis,
+                child: widget.subtitle!,
               ),
-            ),
-            if (trailing != null) ...<Widget>[
-              const SizedBox(width: 8),
-              DefaultTextStyle.merge(
+        trailing: trailing == null
+            ? null
+            : DefaultTextStyle.merge(
                 style: subtitleStyle,
                 child: IconTheme.merge(
                   data: IconThemeData(
@@ -1087,9 +993,6 @@ class _FushiListItemState extends State<FushiListItem> {
                   child: trailing,
                 ),
               ),
-            ],
-          ],
-        ),
       ),
     );
     final BorderRadius radius = pill || inDialog
@@ -1135,7 +1038,12 @@ class FushiSearchField extends StatelessWidget {
     this.leading,
     this.autofocus = false,
     this.keyboardType = TextInputType.text,
+    this.hideAssistWhenFilled = false,
   });
+
+  /// 有内容时收起输入辅助钮（移动端粘贴 / 桌面屏幕键盘），位置让给输入框；清空后
+  /// 回来。窄屏上一行还要放别的动作时用，两套设计系统同一语义。
+  final bool hideAssistWhenFilled;
 
   /// 软键盘类型。地址栏传 [TextInputType.url]：移动端给出带「/」「.」的网址键盘，
   /// 且不对网址做自动更正 / 首字母大写（[TextInputType.url] 下 autocorrect 关闭）。
@@ -1189,7 +1097,7 @@ class FushiSearchField extends StatelessWidget {
     // Apple（iOS 27 UISearchTextField / macOS 27 NSSearchField）：清除钮是灰色
     // 实心 ⊗（xmark.circle.fill），屏幕键盘 / 粘贴辅助钮同为灰色小图标、排在
     // 清除钮之后；macOS 宽窗的搜索框只有 28 高，图标再收一档。
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     final bool appleDesktop = apple && FushiAppleMetrics.of(context).desktop;
     final double appleIconSize = appleDesktop
         ? 14 * fushiAppleMacScale(context)
@@ -1223,7 +1131,9 @@ class FushiSearchField extends StatelessWidget {
             }
           },
         ),
-      if (inputSuffix != null) inputSuffix,
+      if (inputSuffix != null &&
+          !(hideAssistWhenFilled && value.text.isNotEmpty))
+        inputSuffix,
       for (final Widget action in trailing)
         large
             ? ConstrainedBox(
@@ -1385,7 +1295,7 @@ class FushiSearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget searchBar;
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       // Apple 设计系统：内容层的搜索框是 systemFill 实色胶囊（UISearchBar 的
       // searchTextField，高 36），不是玻璃——玻璃只给浮在内容上的导航层。
       // 走 FushiTextFieldControl 的 Apple 分支（前缀放大镜 → 胶囊形态），与
@@ -1891,7 +1801,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
     if (widget.suffixIcon != null) return widget.suffixIcon;
     final TextEditingController? controller = widget.controller;
     final bool editable = !widget.readOnly && (widget.enabled ?? true);
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       return _buildAppleSuffix(context, controller, editable);
     }
     // 尺寸档下尾部钮收成紧凑尺寸（20 + 6 = 32），否则 48 的标准触控区会把
@@ -2028,7 +1938,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
+    final bool glass = usesAppleContentLayer(context);
     final Widget? effectiveSuffix = _buildSuffix(context);
     final FushiInputSize? size = widget.size;
     final bool singleLine = !widget.expands && (widget.maxLines ?? 2) == 1;
@@ -2051,7 +1961,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
       )..layout();
       sizedVertical = math.max(
         0,
-        (fushiInputSizeHeight(size) - painter.height) / 2,
+        (fushiInputSizeHeight(context, size) - painter.height) / 2,
       );
       painter.dispose();
     }
@@ -2104,7 +2014,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
         isDense: size != null ? true : null,
         constraints: size == null
             ? null
-            : BoxConstraints(minHeight: fushiInputSizeHeight(size)),
+            : BoxConstraints(minHeight: fushiInputSizeHeight(context, size)),
         // 图标槽给满档高：InputDecorator 的容器高取图标槽与正文的较大者，
         // 槽比档高矮时容器贴在盒子顶上，正文偏离中线（同 FushiSearchField
         // large 档的处理）。
@@ -2112,13 +2022,13 @@ class _FushiTextFieldState extends State<FushiTextField> {
             ? null
             : BoxConstraints(
                 minWidth: 40,
-                minHeight: fushiInputSizeHeight(size),
+                minHeight: fushiInputSizeHeight(context, size),
               ),
         prefixIconConstraints: size == null || !singleLine
             ? null
             : BoxConstraints(
                 minWidth: 40,
-                minHeight: fushiInputSizeHeight(size),
+                minHeight: fushiInputSizeHeight(context, size),
               ),
         // 占位符与正文同一字号 / 行高（M3 规格：placeholder 只换颜色）。
         // BUG-2973：此前用更小的 listSubtitle，InputDecorator 把占位符的首行
@@ -2168,12 +2078,16 @@ enum FushiTextFieldVariant {
 /// 默认 56；工具条 / 对话框里的紧凑输入用 40 / 48）。
 enum FushiInputSize { small, medium, large }
 
-/// [FushiInputSize] 的单行最小高度。
-double fushiInputSizeHeight(FushiInputSize size) => switch (size) {
-  FushiInputSize.small => 40,
-  FushiInputSize.medium => 48,
-  FushiInputSize.large => 56,
-};
+/// [FushiInputSize] 的单行最小高度。[CupertinoTextField] 按 iOS 的控件高排（工具条
+/// 36、表单 44），M3 的 48 / 56 只剩墨水屏用。
+double fushiInputSizeHeight(BuildContext context, FushiInputSize size) =>
+    usesAppleContentLayer(context)
+    ? (size == FushiInputSize.small ? 36 : 44)
+    : switch (size) {
+        FushiInputSize.small => 40,
+        FushiInputSize.medium => 48,
+        FushiInputSize.large => 56,
+      };
 
 /// The input-assist suffix icon for a text field. On desktop (no system IME) it
 /// opens the on-screen [showGamepadKeyboard]; on mobile it offers one-tap
@@ -2195,9 +2109,9 @@ Widget? _fushiTextFieldInputSuffix({
   FocusNode? revealOnFocus,
 }) {
   if (controller == null) return null;
-  // Apple（iOS / macOS 没有常驻的输入辅助钮）：给了字段焦点节点就只在字段聚焦
+  // Cupertino 输入框（Apple 与 Fushi；iOS / macOS 没有常驻的输入辅助钮）：给了字段焦点节点就只在字段聚焦
   // （或钮自己拿着焦点）时出现，不在每个框尾巴上常驻一枚键盘 / 粘贴图标。
-  if (revealOnFocus != null && isGlassDesign(context)) {
+  if (revealOnFocus != null && usesAppleContentLayer(context)) {
     final Widget? button = _fushiTextFieldInputSuffix(
       context: context,
       controller: controller,
@@ -2252,12 +2166,12 @@ Widget? _fushiTextFieldInputSuffix({
   );
 }
 
-/// 输入框尾部「只在编辑中出现」的件（Apple 的清除钮 / 输入辅助钮）：[builder]
+/// 输入框尾部「只在编辑中出现」的件（Cupertino 输入框的清除钮 / 输入辅助钮）：[builder]
 /// 的 `active` = 字段 [fieldFocus] 聚焦，或这组件里的按钮自己拿着焦点（键盘 /
 /// 手柄从字段 Tab 到按钮上时不消失）。整组挂在字段的 [TextFieldTapRegion] 里：
 /// 点按钮不算「点到字段外」，桌面上不会先失焦把按钮收掉、点击落空。
 ///
-/// 与设计系统无关的行为原语（外观由 [builder] 给）；目前只有 Apple 分支用。
+/// 与设计系统无关的行为原语（外观由 [builder] 给）；墨水屏不用。
 class FushiFieldFocusReveal extends StatefulWidget {
   const FushiFieldFocusReveal({
     required this.fieldFocus,
@@ -2951,7 +2865,7 @@ class FushiModalSheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glassDesign = isGlassDesign(context);
+    final bool glassDesign = usesAppleControls(context);
     // 放在对话框面板里（FushiDialogFrame 包了 [FushiDialogScope]）时按对话框
     // 规范排：底部动作区不再压分隔线；底部区包 [FushiDialogActionScope]，
     // Apple 下取消类文字按钮画成系统灰胶囊。作底部 sheet 用时维持原样。
@@ -3019,7 +2933,7 @@ class FushiModalSheetFrame extends StatelessWidget {
     FushiDesignTokens tokens,
     ColorScheme colors,
   ) {
-    if (isGlassDesign(context)) return _buildAppleHeader(context, tokens);
+    if (usesAppleControls(context)) return _buildAppleHeader(context, tokens);
     final bool inDialog = FushiDialogScope.of(context);
     if (inDialog) return _buildMd3DialogHeader(context, tokens, colors);
     final Widget text = Column(
@@ -3210,18 +3124,11 @@ class FushiDialogFrame extends StatelessWidget {
     this.insetPadding,
     this.padding = EdgeInsets.zero,
     this.scrollable = true,
-    this.appleLiquidGlass = false,
   });
 
   final Widget child;
   final double maxWidth;
   final double maxHeightFactor;
-
-  /// Apple 设计系统下面板用真·液态玻璃（厚档 + premium 渲染，见
-  /// [FushiAppleDialogPanel.liquidGlass]），而不是默认的近实色面板。只给内容
-  /// 本身就是「浮在页面上的预览」、文字不多的对话框（右键详情）用；系统降低
-  /// 透明度时自动回落实色。MD3 不受影响。
-  final bool appleLiquidGlass;
 
   /// 对话框与屏幕边缘的留白。null = 按屏宽自适应（见 [_resolveInsetPadding]）。
   ///
@@ -3271,8 +3178,8 @@ class FushiDialogFrame extends StatelessWidget {
     );
     if (isGlassDesign(context)) {
       // Apple 设计系统：Dialog 只剩布局职责（insetPadding、键盘避让、语义），
-      // 自身完全透明无阴影；表面是 macOS 26 sheet 式的实色面板（圆角 24、
-      // 柔和大阴影，见 [FushiAppleDialogPanel]），面板内是菜单式列表选中。
+      // 自身完全透明无阴影；表面是玻璃面板（圆角 24，见
+      // [FushiAppleDialogPanel]），面板内是菜单式列表选中。
       return Dialog(
         clipBehavior: Clip.none,
         insetPadding: _resolveInsetPadding(screenSize),
@@ -3280,11 +3187,7 @@ class FushiDialogFrame extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
         elevation: 0,
-        child: FushiAppleDialogPanel(
-          radius: 24,
-          liquidGlass: appleLiquidGlass,
-          child: body,
-        ),
+        child: FushiAppleDialogPanel(radius: 24, child: body),
       );
     }
     // MD3：surfaceContainerHigh 面板（主题给）、圆角 28、无 tint；墨水屏下
@@ -3523,57 +3426,6 @@ extension on FushiColorSwatch {
   }
 }
 
-/// Apple 下色块的按下反馈：按住整块降到 0.5 不透明度、松开 150ms 回升（iOS
-/// `.plain` 按钮口径），不是水波。只旁观指针（[Listener]），点按由
-/// [GestureDetector] 接；焦点 / 激活仍由外层 [FushiActivatableFocusTarget] 负责。
-class _AppleSwatchPressDim extends StatefulWidget {
-  const _AppleSwatchPressDim({
-    required this.onTap,
-    required this.child,
-    this.onLongPress,
-  });
-
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-  final Widget child;
-
-  @override
-  State<_AppleSwatchPressDim> createState() => _AppleSwatchPressDimState();
-}
-
-class _AppleSwatchPressDimState extends State<_AppleSwatchPressDim> {
-  bool _pressed = false;
-
-  void _set(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onLongPress: widget.onLongPress,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: AnimatedOpacity(
-            opacity: _pressed ? 0.5 : 1,
-            duration: _pressed
-                ? Duration.zero
-                : fushiMotionDuration(context, Durations.short3),
-            child: widget.child,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Shared interactive wrapper for swatch widgets: InkWell ripple + a single
 /// gamepad/keyboard focus stop + selection semantics + optional caption label.
 ///
@@ -3603,12 +3455,21 @@ Widget _buildSwatchInteractive(
   } else {
     final bool underFocusRoot =
         FushiFocusRoot.maybeControllerOf(context) != null;
-    // Apple：按下整块变淡（[_AppleSwatchPressDim]），无 InkWell 水波 / 高亮层。
+    // Apple：[CupertinoButton] 按下整块变淡，无 InkWell 水波。它总带一个焦点节点，
+    // 有焦点根时排除掉（停靠点是外层的 FushiActivatableFocusTarget）。
     final Widget inkSwatch = isGlassDesign(context)
-        ? _AppleSwatchPressDim(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: visual,
+        ? ExcludeFocus(
+            excluding: underFocusRoot,
+            child: CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: Size.zero,
+              borderRadius: inkRadius,
+              focusColor: appleColorsOf(context).accent,
+              mouseCursor: SystemMouseCursors.click,
+              onPressed: onTap,
+              onLongPress: onLongPress,
+              child: visual,
+            ),
           )
         : Material(
             color: Colors.transparent,
@@ -7973,8 +7834,8 @@ final BackdropKey kFushiLookupPopupBackdropKey = BackdropKey();
 
 /// Apple 查词浮层的玻璃背衬（[FushiPopupSurface] 装平台视图时用）。
 ///
-/// 与 [FushiGlassBackdrop] 同一形态（Stack 兄弟层、passthrough、[enabled] 为
-/// false 时背景槽是空盒），区别在材质参数：查词面板背后是正文（阅读器 /
+/// 玻璃画在 [child] 背后（Stack 兄弟层、passthrough；[enabled] 为 false 时背景槽
+/// 是空盒），换档时平台视图不重挂。查词面板背后是正文（阅读器 /
 /// 视频 / 漫画 / 上一层查词卡），要读得清词条，所以不用控件层那种几乎透明的
 /// 薄玻璃，而是「面板底色 亮 90% / 暗 88% + 20 模糊」。
 ///
@@ -8377,7 +8238,9 @@ class FushiCompactSearchRow extends StatelessWidget {
     // Apple 复用 [FushiSearchField] 的 Apple 分支（[FushiTextFieldControl] 认出
     // 前缀放大镜 → iOS 搜索胶囊：SF 放大镜、36 高、聚焦强调色内环），见
     // [_buildApple]。
-    if (isGlassDesign(context)) return _buildApple(context, keyboardSuffix);
+    if (usesAppleContentLayer(context)) {
+      return _buildApple(context, keyboardSuffix);
+    }
     final TextStyle fieldStyle = fushiFieldTextStyle(tokens.type.listTitle);
     final double rowHeight = math.max(
       44.0,
@@ -8466,7 +8329,7 @@ extension on FushiCompactSearchRow {
               decoration: InputDecoration(
                 hintText: hintText,
                 filled: true,
-                fillColor: apple.tertiaryFill,
+                fillColor: isGlassDesign(context) ? apple.tertiaryFill : null,
                 prefixIcon: const FushiIcon(
                   FushiIcons.search,
                   size: kFushiSearchFieldIconSize,

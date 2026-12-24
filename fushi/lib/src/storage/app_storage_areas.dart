@@ -389,15 +389,6 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
-  /// 有声书 / 漫画有声的选角与台本 `<support>/tts_cast`（用户做的）。
-  ttsCast(
-    id: 'tts_cast',
-    root: StorageRootId.support,
-    relativePath: 'tts_cast',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.userData,
-  ),
-
   /// 有声书制作台的渲染工作目录 `<support>/tts_render`（排队 / 做了一半的成品）。
   ttsRender(
     id: 'tts_render',
@@ -452,24 +443,6 @@ enum AppStorageArea implements StorageArea {
     id: 'tts_reference_audio',
     root: StorageRootId.support,
     relativePath: 'tts_reference_audio',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.userData,
-  ),
-
-  /// 漫画有声成品 `<support>/manga_audio/<书>`。
-  mangaAudio(
-    id: 'manga_audio',
-    root: StorageRootId.support,
-    relativePath: 'manga_audio',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.userData,
-  ),
-
-  /// 漫画广播剧轨 `<support>/manga_drama/<书>`。
-  mangaDrama(
-    id: 'manga_drama',
-    root: StorageRootId.support,
-    relativePath: 'manga_drama',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),
@@ -1239,6 +1212,19 @@ enum AppStorageArea implements StorageArea {
     looseNamePatterns: <String>['shared_preferences*'],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 数据根搬移的持久化账本 `<平台 support>/data_root_move.json`（BUG-6371）：与
+  /// `shared_preferences.json` 同目录、不随数据根搬走。每搬一项前先记录意图并刷盘，
+  /// 改写 fast-resume 前记录原字节，提交前写 `committing`、提交后写 `committed`；
+  /// 启动时在 `AppPaths.resolve()` 与开库之前按它恢复。
+  dataRootMoveJournal(
+    id: 'data_root_move_journal',
+    root: StorageRootId.platformSupport,
+    relativePath: 'data_root_move.json',
+    looseNamePatterns: <String>['data_root_move.json*'],
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
   ),
 
   /// 从 AnkiMobile 备份导入的已制卡词条快照

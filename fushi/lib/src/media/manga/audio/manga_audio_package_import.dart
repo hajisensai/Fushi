@@ -24,6 +24,7 @@ import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
@@ -280,8 +281,7 @@ Future<List<MangaPackageLocalVolume>> _localVolumes(
 Future<MokuroPayload?> _readPayload(File mangaJson) async {
   if (!await mangaJson.exists()) return null;
   try {
-    final String raw = await mangaJson.readAsString();
-    return await runIsolateWithRoots(() => parseMangaJson(raw));
+    return await readMangaJsonInBackground(mangaJson.path);
   } on Object {
     return null;
   }
@@ -589,7 +589,10 @@ Future<void> _importVolume(
         o.bookKey = bookKey;
         journal
           ..['bookKey'] = bookKey
-          ..['created'] = o.created;
+          ..['created'] = o.created
+          ..['pageEpoch'] = (await mangaRetiredStoreFor(
+            host,
+          ).load(bookKey)).epoch;
 
         // 演出稿：经店写入（同一卷的读写串行、打开着的会话能察觉被别处存过）。
         final String? scriptRel = volume.script;
@@ -780,23 +783,32 @@ Future<Map<String, Object?>?> _importSeries(
   }
   entry['seriesKey'] = seriesKey;
   final int? collection = seriesCollectionId(seriesKey);
+  final Map<String, String> joining = <String, String>{};
   for (final _VolumeOutcome o in members) {
     final String bookKey = o.bookKey!;
     if (await resolveSeriesKey(host, bookKey) != null) continue;
     if (collection != null) {
       final EpubBookRow? row = await db.getEpubBook(bookKey);
       if (row == null) continue;
-      final String entryKey = row.uid.isNotEmpty ? row.uid : bookKey;
-      await db.addToCollection(collection, MediaKind.epub, entryKey);
-      collectionAdds.add(<String, Object?>{
-        'collection': collection,
-        'entryKey': entryKey,
-        'bookKey': bookKey,
-      });
+      joining[bookKey] = row.uid.isNotEmpty ? row.uid : bookKey;
     } else {
       await store.link(bookKey, seriesKey);
       linksAdded.add(bookKey);
     }
+  }
+  if (collection != null) {
+    await db.addAllToCollection(collection, <CollectionMemberAddition>[
+      for (final String entryKey in joining.values)
+        CollectionMemberAddition.of(MediaKind.epub, entryKey),
+    ]);
+    collectionAdds.addAll(<Map<String, Object?>>[
+      for (final MapEntry<String, String> e in joining.entries)
+        <String, Object?>{
+          'collection': collection,
+          'entryKey': e.value,
+          'bookKey': e.key,
+        },
+    ]);
   }
   final SeriesCastProfile after = await store.update(seriesKey, (
     SeriesCastProfile profile,
@@ -893,6 +905,14 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
           keptVolumes.add(bookKey);
           continue;
         }
+        // 导入之后卷换过页号：备份里的演出稿 / 成品 / 登记都是旧页号的。
+        if (v['created'] != true &&
+            v['pageEpoch'] !=
+                (await mangaRetiredStoreFor(host).load(bookKey)).epoch) {
+          kept.add(bookKey);
+          keptVolumes.add(bookKey);
+          continue;
+        }
         final Object? script = v['script'];
         if (script is String &&
             (!await File(script).exists() ||
@@ -911,6 +931,7 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
         if (v['created'] == true) {
           await _deleteCreatedBook(db, bookKey);
           deletedVolumes.add(bookKey);
+          await db.flushCommitsToDisk();
           for (final Object? d in dirs.values) {
             if (d is! Map) continue;
             final Directory dir = Directory('${d['dir']}');
@@ -976,16 +997,23 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
             }
           });
         }
+        final Map<int, List<CollectionMemberKey>> leaving =
+            <int, List<CollectionMemberKey>>{};
         for (final Object? add
             in (s['collectionAdds'] as List<Object?>?) ?? const <Object?>[]) {
           if (add is! Map || keptVolumes.contains('${add['bookKey']}')) {
             continue;
           }
-          await db.removeFromCollection(
-            (add['collection']! as num).toInt(),
-            MediaKind.epub,
-            '${add['entryKey']}',
-          );
+          (leaving[(add['collection']! as num).toInt()] ??=
+                  <CollectionMemberKey>[])
+              .add((
+                mediaType: MediaKind.epub.dbValue,
+                entryKey: '${add['entryKey']}',
+              ));
+        }
+        for (final MapEntry<int, List<CollectionMemberKey>> e
+            in leaving.entries) {
+          await db.removeAllFromCollection(e.key, e.value);
         }
         for (final Object? k
             in (s['linksAdded'] as List<Object?>?) ?? const <Object?>[]) {
@@ -1001,6 +1029,8 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
         }
       }
 
+      // 撤销记录与备份只有这一份：撤回的登记先落盘再删。
+      await db.flushCommitsToDisk();
       await undoDir.delete(recursive: true);
       if (kept.isEmpty) {
         return (status: 'done', message: '已撤销 $undone 卷');

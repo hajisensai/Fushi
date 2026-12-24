@@ -13,6 +13,7 @@ import 'package:fushi/src/models/cjk_font_families.dart' show CjkFontStyle;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// 歌词层「手动滚动脱离跟随」诊断（JS `onLyricsBrowseDiag`，反馈 0rvPl6s6tR）的一行文字。[args] =
@@ -322,6 +323,7 @@ class LyricsModeHtml {
     final String htmlBodyAxisCss = vertical
         ? 'writing-mode: vertical-rl; overflow-x: auto; overflow-y: hidden; '
               'text-orientation: ${_cssIdent(verticalTextOrientation)};'
+              '${VerticalGlyphFeatures.declaration(platform: platform)}'
         : 'overflow-x: hidden;';
     // flex 主轴跟随 writing-mode：vertical-rl 下 column = 块方向 = 从右往左，句子
     // 一列一句右起排开；row 是行内方向（自上而下），会把所有句子塞进一屏高里竖着
@@ -1899,6 +1901,35 @@ _lc.addEventListener('mousedown', function(e) {
     return origSelectText.apply(window.fushiSelection, arguments);
   };
 })();
+
+// 选区盖住的行：导出片段 / 从此句播放按它认 cue（本文档没有正文的章内坐标）。首尾落在
+// 跳读灰显行时另报该行的 data-after，宿主据此把那段正文算进选区。
+window.__lyricsSelectionRows = function(parts) {
+  function rowOf(part, selector) {
+    var el = part && part.node ? part.node.parentElement : null;
+    return el ? el.closest(selector) : null;
+  }
+  function gapAfter(part) {
+    var gap = rowOf(part, '.ly-gap');
+    return gap ? parseInt(gap.getAttribute('data-after'), 10) : null;
+  }
+  var cues = [];
+  var last = null;
+  for (var i = 0; i < parts.length; i++) {
+    var row = rowOf(parts[i], '.cue');
+    if (!row || row === last) continue;
+    last = row;
+    cues.push({
+      textFragmentId: row.getAttribute('data-text-fragment-id'),
+      cueIndex: parseInt(row.getAttribute('data-cue-index'), 10),
+    });
+  }
+  return {
+    cues: cues,
+    leadingGapAfter: gapAfter(parts[0]),
+    trailingGapAfter: gapAfter(parts[parts.length - 1]),
+  };
+};
 
 // ── 收藏标记 ──
 window.__lyricsMarkFavorites = function(texts) {

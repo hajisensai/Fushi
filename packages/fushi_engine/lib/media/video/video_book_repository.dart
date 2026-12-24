@@ -125,14 +125,14 @@ class VideoBookRepository {
       VideoContentFullHashUpgrader.of(_db).request();
 
   /// 复用同路径视频时只回填空的来源归属，不覆盖任何媒体或用户字段。
-  Future<bool> assignSourceIfNull(String bookUid, int sourceId) async =>
-      await _db.assignVideoBookSourceIfNull(bookUid, sourceId) > 0;
+  Future<void> assignSourcesIfNull(Iterable<String> bookUids, int sourceId) =>
+      _db.assignVideoBooksSourceIfNull(bookUids, sourceId);
 
   /// 无条件把视频改归属到 [sourceId]（只写 `source_id`）：文件物理上已经在这个
   /// 来源的根下（扫描认出的搬家改指，BUG-5530），归属必须跟着文件走，否则移除旧源
   /// 会按 `source_id` 连带删掉新源下的集。
-  Future<void> assignSource(String bookUid, int sourceId) =>
-      _db.assignVideoBookSource(bookUid, sourceId);
+  Future<void> assignSources(Iterable<String> bookUids, int sourceId) =>
+      _db.assignVideoBooksSource(bookUids, sourceId);
 
   /// 一本视频的历史刮削资料原始行（播放器剧集面板判「真·集级集名」要
   /// `episodeNumber` 列，与合集详情页 `_episodeMetaByUid` 同一判据同一取数口）。
@@ -215,16 +215,16 @@ class VideoBookRepository {
       collectionId,
     );
     if (items.length < 2) return;
-    final Map<String, String> videoPathByUid = <String, String>{};
-    for (final MediaCollectionItemRow item in items) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? book = await _db.getVideoBookByBookUid(item.entryKey);
-      if (book != null) {
-        videoPathByUid[book.bookUid] = rootRegistry.localPathOrEmpty(
-          book.videoPath,
+    final Map<String, String> videoPathByUid =
+        (await _db.videoBooksByUids(<String>[
+          for (final MediaCollectionItemRow item in items)
+            if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+        ])).map(
+          (String uid, VideoBookRow book) => MapEntry<String, String>(
+            uid,
+            rootRegistry.localPathOrEmpty(book.videoPath),
+          ),
         );
-      }
-    }
     // 与合集同步对 episodeOrdered 条目的合并同一个函数（BUG-2941）：两处口径
     // 不同，同步就会每轮判「本地与合并结果不一致」来回改写。
     await _db.reorderCollectionItemsAutomatically(
@@ -243,6 +243,10 @@ class VideoBookRepository {
   /// [getByBookUid]（BUG-4748：上万条 = 上万次查询）。
   Future<List<VideoBookRow>> getByBookUids(Iterable<String> bookUids) =>
       _db.getVideoBooksByBookUids(bookUids);
+
+  /// 合集的视频成员行，按合集内顺序（见 [FushiDatabase.getCollectionVideoBooks]）。
+  Future<List<VideoBookRow>> getCollectionVideos(int collectionId) =>
+      _db.getCollectionVideoBooks(collectionId);
 
   /// 播放器剧集面板（合集里的一集打开时）一次取齐的合集快照（video-5）。
   ///
@@ -881,6 +885,8 @@ class VideoBookRepository {
         }
       }
     });
+    // 文件已经改名 / 搬走，库里的新路径丢了就对不上号。
+    await _db.flushCommitsToDisk();
     return touchedBooks.length;
   }
 
@@ -1262,6 +1268,7 @@ class VideoBookRepository {
         ];
         report(reclaimSteps + n);
         if (candidates.isNotEmpty) {
+          await _db.flushCommitsToDisk();
           // 先让引用方放手，再销毁实体：还在做种的文件必须先在下载后端标 skip，
           // 否则文件一消失，libtorrent / qB 下一次校验就把整个种子停掉。
           await _runLocalFileHook(
@@ -1531,7 +1538,14 @@ class VideoBookRepository {
   Future<void> saveCues({
     required String bookUid,
     required List<AudioCue> cues,
-  }) => _db.replaceCuesForBook(bookUid, _persistableCues(cues));
+  }) => saveCuesOf(<String, List<AudioCue>>{bookUid: cues});
+
+  /// [saveCues] 的批量版（bookUid → 新的全部 cue），一个事务。
+  Future<void> saveCuesOf(Map<String, List<AudioCue>> cuesByBook) =>
+      _db.replaceCuesForBooks(<String, List<AudioCuesCompanion>>{
+        for (final MapEntry<String, List<AudioCue>> e in cuesByBook.entries)
+          e.key: _persistableCues(e.value),
+      });
 
   Future<List<AudioCue>> loadCues(String bookUid) async {
     final List<AudioCueRow> rows = await _db.getCuesForBook(bookUid);

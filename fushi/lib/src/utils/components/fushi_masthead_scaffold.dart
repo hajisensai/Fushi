@@ -20,6 +20,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
     show OverlayChromeWheelForwarder;
@@ -74,6 +75,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
         kFushiAppleScrollEdgeTail;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show fushiAppleCompact, fushiAppleMacScale;
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiTooltip;
+import 'package:fushi/src/utils/components/title_overflow_tooltip.dart'
+    show ShelfTitleOverflowTooltip;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:window_manager/window_manager.dart' show DragToMoveArea;
 
@@ -258,6 +263,12 @@ class _MastheadTitleBoxState extends State<_MastheadTitleBox> {
         );
         final double inkTop =
             _titleInkFromTop(context, widget.title, style) * fitScale;
+        final Widget titleText = FushiMastheadTitle(
+          title: widget.title,
+          compact: widget.compact,
+          maxLines: fit.lines,
+          tier: widget.tier,
+        );
         return Container(
           width: width,
           height: lineHeight * fit.lines * fitScale,
@@ -280,12 +291,16 @@ class _MastheadTitleBoxState extends State<_MastheadTitleBox> {
               alignment: AlignmentDirectional.topStart.resolve(direction),
               child: Align(
                 alignment: AlignmentDirectional.topStart,
-                child: FushiMastheadTitle(
-                  title: widget.title,
-                  compact: widget.compact,
-                  maxLines: fit.lines,
-                  tier: widget.tier,
-                ),
+                // 溢出判定用缓存的 [fit]，不用自带测量的溢出提示组件：页头在
+                // 滚动收缩的每一帧都重建。
+                child: fit.ellipsized
+                    ? FushiTooltip(
+                        message: widget.title,
+                        triggerMode: TooltipTriggerMode.longPress,
+                        excludeFromSemantics: true,
+                        child: titleText,
+                      )
+                    : titleText,
               ),
             ),
           ),
@@ -432,15 +447,14 @@ class FushiMastheadHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          // 顶对齐：页名盒顶自带补白、徽标按 [anchor] 居中，两者与返回键同一条
+          // 中线。按底边对齐时比页名盒高的徽标会把页名整个往下推。
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Flexible(child: titleBox),
             if (badge != null) ...<Widget>[
               const SizedBox(width: 12),
-              Padding(
-                padding: EdgeInsets.only(bottom: compact ? 2 : 6),
-                child: badge(context, compact, p),
-              ),
+              _centerOnLine(anchor, badge(context, compact, p)),
             ],
           ],
         ),
@@ -538,9 +552,10 @@ class FushiMastheadHeader extends StatelessWidget {
             children: <Widget>[
               if (lead != null) ...<Widget>[lead, const SizedBox(width: 6)],
               Expanded(
-                // 页名只是滚过正文大标题后的定位提示，不吃指针（空白处要落到
-                // 拖窗区）。
-                child: IgnorePointer(
+                // 页名只是滚过正文大标题后的定位提示，不吃指针（要落到下面的
+                // 拖窗区），但省略时悬停 / 长按仍能看全名；没淡入时什么都不接。
+                child: _PointerPassThrough(
+                  ignoring: opacity == 0,
                   child: Align(
                     // 页名盒顶自带补白，首行字面中心落在行中线上（与返回键 /
                     // 动作图标同一条线）。
@@ -591,6 +606,37 @@ class _MastheadActions extends StatelessWidget {
     role: FushiMastheadRole.primary,
     child: FushiShellHeaderActions(actions: actions),
   );
+}
+
+/// 子树照常收到指针（悬停提示、长按），但命中测试报「没打中」，叠在下面的层
+/// （拖窗区）同时也收得到。[ignoring] 时子树也不收。
+class _PointerPassThrough extends SingleChildRenderObjectWidget {
+  const _PointerPassThrough({required this.ignoring, required super.child});
+
+  final bool ignoring;
+
+  @override
+  _RenderPointerPassThrough createRenderObject(BuildContext context) =>
+      _RenderPointerPassThrough(ignoring);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderPointerPassThrough renderObject,
+  ) => renderObject.ignoring = ignoring;
+}
+
+class _RenderPointerPassThrough extends RenderProxyBox {
+  _RenderPointerPassThrough(this.ignoring);
+
+  /// 只影响命中测试，不触发布局 / 重画。
+  bool ignoring;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!ignoring) super.hitTest(result, position: position);
+    return false;
+  }
 }
 
 // =============================================================================
@@ -717,6 +763,7 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
     final ValueListenable<double>? offset = widget.titleRevealOffset;
     if (offset != null) {
       listenTo(offset, _syncReveal, slot: #reveal);
+      _syncReveal();
     } else {
       onTeardown(() {}, slot: #reveal);
     }
@@ -830,16 +877,25 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
     final ValueListenable<double>? revealStart = widget.titleRevealOffset;
     final Widget inlineTitle = ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[_offset, _reveal]),
-      child: Text(widget.title),
+      child: ShelfTitleOverflowTooltip(
+        title: widget.title,
+        style: null,
+        maxLines: 1,
+        triggerMode: TooltipTriggerMode.longPress,
+        child: Text(widget.title),
+      ),
       builder: (BuildContext context, Widget? child) {
         final double o = titleInBody
             ? (revealStart == null
                   ? (_offset.value > kFushiMastheadRestOffset ? 1.0 : 0.0)
                   : _reveal.value)
             : fushiAppleInlineTitleOpacity(_appleProgress(band));
-        return ExcludeSemantics(
-          excluding: o == 0,
-          child: Opacity(opacity: o, child: child),
+        return IgnorePointer(
+          ignoring: o == 0,
+          child: ExcludeSemantics(
+            excluding: o == 0,
+            child: Opacity(opacity: o, child: child),
+          ),
         );
       },
     );

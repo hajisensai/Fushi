@@ -18,6 +18,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart'
     show kSeriesKeyCollectionPrefix, resolveSeriesKey, seriesMemberBooks;
+import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
+    show kMangaAudioExternalOwed;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
@@ -51,13 +53,18 @@ String? ttsMangaBusyReason(
   MangaVolumeBusy.rendering => '正在生成，等它结束或先取消（tts render-cancel）',
   MangaVolumeBusy.importing => '正在导入有声漫画包，等它结束（tts package-task）',
   MangaVolumeBusy.exporting => '正在导出有声漫画包，等它结束（tts package-task）',
+  MangaVolumeBusy.updatingPages => '来源里的页变了，正在把有声内容对到新页号，稍后再试',
 };
 
 /// 导出 / 导入的业务错误 → 控制通道错误（码 `manga_package_<code>`）。
 CtlFailure ttsMangaPackageFailure(MangaAudioPackageException e) {
   final int status = switch (e.code) {
     'not_found' => 404,
-    'busy' || 'export_running' || 'import_running' || 'plan_stale' => 409,
+    'busy' ||
+    'export_running' ||
+    'import_running' ||
+    'plan_stale' ||
+    kMangaAudioExternalOwed => 409,
     _ => 422,
   };
   final String details = e.details.isEmpty

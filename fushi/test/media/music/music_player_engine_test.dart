@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_core/fushi_core.dart' show musicServerIdOfPlaySource;
+import 'package:fushi_core/fushi_core.dart'
+    show MusicTrackRow, StoredPath, musicServerIdOfPlaySource;
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
@@ -134,6 +135,44 @@ void main() {
 
     backend.controller.add(const MusicBackendCompleted());
     expect(engine.isPlaying, isFalse);
+  });
+
+  test('入队时补上播放项里没有的响度（页面建好之后才测出来的），已有的不改', () async {
+    final MusicTrackRow row = MusicTrackRow(
+      trackUid: 'a',
+      path: StoredPath.external('/m/a.flac'),
+      title: 'a',
+      isLossless: true,
+      hasEmbeddedCover: false,
+      fileMtimeAt: 1,
+      fileSize: 1,
+      addedAt: 1,
+      rgTrackGain: -7,
+      rgTrackPeak: 0.9,
+    );
+    final MusicPlayerEngine e = MusicPlayerEngine(
+      backendFactory: () => backend,
+      refreshOnEnqueue: (MusicPlayItem item) => item.withLibraryLoudness(row),
+    );
+    addTearDown(e.dispose);
+    await e.playQueue(<MusicPlayItem>[_item('a')]);
+    expect(backend.current!.rgTrackGain, -7);
+    expect(backend.current!.rgTrackPeak, 0.9);
+    expect(backend.current!.durationMs, 200000);
+    await e.addToQueue(<MusicPlayItem>[
+      const MusicPlayItem(
+        trackUid: 'b',
+        path: '/m/b.flac',
+        title: 'b',
+        rgTrackGain: -3,
+      ),
+    ]);
+    await e.playNext(<MusicPlayItem>[_item('c')]);
+    await e.appendToQueue(<MusicPlayItem>[_item('d')]);
+    expect(
+      <double?>[for (final MusicPlayItem i in e.queue) i.rgTrackGain],
+      <double>[-7, -7, -3, -7],
+    );
   });
 
   test('换曲时 onTrackStarted 里读得到上一首清零前的播放位置（播放事件结算用）', () async {

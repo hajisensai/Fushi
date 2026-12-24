@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -982,8 +983,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
         cached.size == stat.size) {
       return cached.sha256;
     }
-    final Digest digest = await sha256.bind(File(apkPath).openRead()).first;
-    final String hex = digest.toString();
+    final String hex = await ffcSha256File(apkPath);
     _apkCache[apkPath] = _CachedApk(
       modifiedAt: stat.modified,
       size: stat.size,

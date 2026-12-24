@@ -164,7 +164,8 @@ Future<String?> showSrsRemoteProfileChoice(
 final Provider<SrsRemoteHostConnector> srsRemoteHostConnectorProvider =
     Provider<SrsRemoteHostConnector>(
       (Ref ref) => SrsRemoteHostConnector(
-        ref.watch(appProvider),
+        // 只要模型本身（连接时现读偏好与配对），不随它的通知重建连接器。
+        ref.watch(appProvider.notifier),
         ref.watch(srsEngineProvider),
       ),
     );
@@ -200,9 +201,7 @@ class SrsRemoteCollectionScope extends StatelessWidget {
       srsRwkvStatusProvider.overrideWith((Ref ref) => store.hostRwkv),
       srsAppRuntimeProvider.overrideWith((Ref ref) => null),
       // 变更流也是作用域自己的：订阅远程库（写操作成功后它自己合成事件），不与本机库的流相混。
-      srsStoreChangeFeedProvider.overrideWith(SrsStoreChangeFeed.new),
-      srsRevisionProvider.overrideWith(srsDataTickOf),
-      srsLocalWriteProvider.overrideWith(srsLocalWriteTickOf),
+      ...srsChangeFeedScopeOverrides(),
       // 「正在复习」的计数也是作用域自己的：本机 runtime 只按本机的复习页批量推送、给参数优化让路。
       srsActiveReviewSessionsProvider.overrideWith(
         (Ref ref) => ValueNotifier<int>(0),

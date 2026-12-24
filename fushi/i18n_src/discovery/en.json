@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "Site requires human verification",
   "discovery_download_queued": "Added to downloads",
   "discovery_empty": "No results",
-  "discovery_enter_query_hint": "Enter a keyword to search",
   "discovery_filter_hide_suspected_manga": "Hide suspected manga",
   "discovery_filter_hide_zero_seeders": "Hide unseeded",
   "discovery_game_type_all": "All",
@@ -124,11 +123,9 @@
   "discovery_seeders_leechers": "Seeding ${seeders} / downloading ${leechers}",
   "discovery_source_action_browse": "Browse",
   "discovery_source_add_hint_extensions": "Install from Extensions",
-  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
+  "discovery_source_add_hint_no_host": "Extensions aren't supported on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Connect a server",
   "discovery_source_add_title": "Add source",
-  "discovery_source_capability_browsable": "Browse folders or search",
-  "discovery_source_capability_search_only": "Search only",
   "discovery_source_chip_browsable": "Browsable",
   "discovery_source_chip_pinned": "Pinned",
   "discovery_source_chip_preset": "Built-in",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Pinned first, then in your order",
   "discovery_sources_settings_hint": "Which built-in sources take part in the Discover page's All sources search. Picking a single source in the source dropdown always works, even when it is off here.",
   "discovery_sources_settings_title": "Discovery sources",
-  "discovery_sources_unavailable": "All sources are unavailable",
-  "discovery_torrent_failed": "Failed to add torrent task",
-  "discovery_torrent_pushed": "Torrent task added"
+  "discovery_sources_unavailable": "All sources are unavailable"
 }

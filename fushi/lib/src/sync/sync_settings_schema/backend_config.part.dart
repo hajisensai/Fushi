@@ -198,35 +198,33 @@ class _CredentialConfigWidgetState extends State<_CredentialConfigWidget>
   Widget build(BuildContext context) {
     if (!_loaded) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: SettingsCardBody(
         children: <Widget>[
-          for (int i = 0; i < widget.fields.length; i++) ...<Widget>[
-            if (i > 0) const SizedBox(height: 12),
-            FushiTextField(
-              controller: _controllers[i],
-              labelText: widget.fields[i].label,
-              hintText: widget.fields[i].hint,
-              obscureText: widget.fields[i].obscure,
-              keyboardType: widget.fields[i].keyboardType,
-              maxLines: widget.fields[i].maxLines,
-              onChanged: (_) => _onEdited(),
-            ),
-          ],
-          if (widget.switchTitle != null) ...<Widget>[
-            const SizedBox(height: 8),
-            AdaptiveSettingsSwitchRow(
-              title: widget.switchTitle!,
-              value: _switchValue,
-              onChanged: (bool v) {
-                setState(() => _switchValue = v);
-                _onEdited();
-              },
-            ),
-            const SizedBox(height: 8),
-          ] else
-            const SizedBox(height: 12),
+          SettingsGroupRows.fields(
+            fields: <Widget>[
+              for (int i = 0; i < widget.fields.length; i++)
+                FushiTextField(
+                  controller: _controllers[i],
+                  labelText: widget.fields[i].label,
+                  hintText: widget.fields[i].hint,
+                  obscureText: widget.fields[i].obscure,
+                  keyboardType: widget.fields[i].keyboardType,
+                  maxLines: widget.fields[i].maxLines,
+                  onChanged: (_) => _onEdited(),
+                ),
+              if (widget.switchTitle != null)
+                AdaptiveSettingsSwitchRow(
+                  title: widget.switchTitle!,
+                  value: _switchValue,
+                  onChanged: (bool v) {
+                    setState(() => _switchValue = v);
+                    _onEdited();
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerRight,
             // 测试中 ↔ 按钮之间走 effects 弹簧交叉淡入（减弱动态效果下瞬切）。

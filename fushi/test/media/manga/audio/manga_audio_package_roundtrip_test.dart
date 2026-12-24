@@ -31,6 +31,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart'
     show MangaAnnotateRunSummary;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -258,7 +259,7 @@ void main() {
     );
     await expectLater(
       run(MangaAudioAction.cleanUnlinkedFiles),
-      throwsStateError,
+      throwsA(isA<MangaAudioStillRegisteredException>()),
     );
     for (final MangaAudioAction action in MangaAudioAction.values) {
       for (final MangaVolumeBusy busy in MangaVolumeBusy.values) {
@@ -441,6 +442,99 @@ void main() {
     );
     expect(scriptBefore, isNotEmpty);
     expect(await sourceDb.getEpubBook(_bookKey), isNotNull, reason: '已有的卷不删');
+  });
+
+  /// 这一卷退下来过一页（一句旧台词与它的声音）。
+  Future<File> retireOne(_Host host) async {
+    final MangaRetiredStore store = mangaRetiredStoreFor(host);
+    final MangaRetiredAudio audio = MangaRetiredAudio(
+      updateId: 'u1',
+      fromPage: 0,
+      product: MangaAudioProduct.audio,
+      row: const <String, Object?>{'f': 'u1/audio/old.m4a'},
+    );
+    await store.save(
+      _bookKey,
+      MangaRetiredContent(
+        epoch: 'u1',
+        pages: const <MangaRetiredPage>[
+          MangaRetiredPage(
+            updateId: 'u1',
+            fromPage: 0,
+            toPage: null,
+            lines: <MangaRetiredLine>[],
+          ),
+        ],
+        audio: <MangaRetiredAudio>[audio],
+      ),
+    );
+    final File file = File(
+      p.join(store.audioDirectoryFor(_bookKey).path, audio.file),
+    );
+    await file.create(recursive: true);
+    return file;
+  }
+
+  test('本机退下来的旧台词与声音：不进导出的包；导入同一卷、撤销、清理成品都不动它', () async {
+    final File kept = await retireOne(source);
+    final String path = await exportPackage();
+    final Directory unpacked = Directory(p.join(tmp.path, 'unpacked'));
+    await extractMangaAudioPackageZip(zipPath: path, outputDir: unpacked.path);
+    for (final FileSystemEntity e in unpacked.listSync(recursive: true)) {
+      expect(e.path, isNot(contains('old.m4a')));
+      if (e is File && e.path.endsWith('.json')) {
+        expect(e.readAsStringSync(), isNot(contains('old.m4a')));
+      }
+    }
+    Future<void> intact() async {
+      final MangaRetiredContent content = await mangaRetiredStoreFor(
+        source,
+      ).load(_bookKey);
+      expect(content.pages, hasLength(1));
+      expect(content.audio, hasLength(1));
+      expect(await kept.exists(), isTrue);
+    }
+
+    final Map<String, Object?> result = await runMangaAudioPackageImport(
+      source,
+      await planMangaAudioPackageImport(source, path),
+      runId: 'r-keep',
+    );
+    expect(result['imported'], 1, reason: '$result');
+    await intact();
+    expect(
+      (await revertMangaAudioPackageImport(source, 'r-keep')).status,
+      'done',
+    );
+    await intact();
+    await manageMangaAudio(
+      source,
+      _bookKey,
+      MangaAudioAction.unlink,
+      checkBusy: (String _) => null,
+    );
+    await manageMangaAudio(
+      source,
+      _bookKey,
+      MangaAudioAction.cleanUnlinkedFiles,
+      checkBusy: (String _) => null,
+    );
+    await intact();
+  });
+
+  test('导入之后卷换过页号：撤销不把旧页号的演出稿与成品放回来', () async {
+    final String path = await exportPackage();
+    await runMangaAudioPackageImport(
+      source,
+      await planMangaAudioPackageImport(source, path),
+      runId: 'r-moved',
+    );
+    await retireOne(source);
+    final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
+      source,
+      'r-moved',
+    );
+    expect(undo.status, 'superseded', reason: undo.message);
   });
 
   test('撤销时卷在导入之后又被改过：卷留下，也留在原系列 / 合集里', () async {

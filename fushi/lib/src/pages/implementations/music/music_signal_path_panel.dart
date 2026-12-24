@@ -14,6 +14,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_platform_output.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
+import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_labels.dart';
@@ -97,7 +98,7 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
         ? <Widget>[Text(t.music_signal_path_idle)]
         : _rows(context, s);
     return FushiAlertDialog(
-      icon: const Icon(FushiIcons.highQuality),
+      icon: const FushiSkinGlyph(FushiIcons.highQuality),
       title: Text(t.music_signal_path_title),
       scrollable: true,
       content: SizedBox(
@@ -347,7 +348,7 @@ class _VerdictBanner extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Icon(
+            FushiSkinGlyph(
               perfect ? FushiIcons.verified : FushiIcons.highQuality,
               color: perfect ? scheme.onPrimaryContainer : scheme.onSurface,
             ),
@@ -448,7 +449,7 @@ class _Note extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Icon(icon, size: 18, color: color),
+        FushiSkinGlyph(icon, size: 18, color: color),
         const SizedBox(width: 8),
         Expanded(
           child: Text(

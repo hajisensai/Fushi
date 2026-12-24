@@ -327,7 +327,7 @@ flutter_tester 有 94 个差 1 ULP，旧实现自己在两个宿主上也不一�
 | 符号 | 作用 |
 |---|---|
 | `ffc_mana_start(post, port)` | 启动工作线程（幂等）；`post` = `NativeApi.postCObject`、`port` = `SendPort.nativePort`。换端口 = 旧 isolate 没了：它排队的任务丢掉、在跑的取消，事件只发提交者的端口 |
-| `ffc_mana_configure(ort, beat_this, htdemucs, threads, backend)` | 配置可选模型；有模型时经 `upscale::runtime` 接上本进程那份 ORT；`backend` 与超分同码（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK），失败退 CPU 并发一次 `EVENT_BACKEND_FALLBACK` |
+| `ffc_mana_configure(ort, beat_this, htdemucs, threads, backend)` | 配置可选模型；有模型时经 `upscale::runtime` 接上本进程那份 ORT；`backend` 与超分同码（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK / 4 CUDA），失败退 CPU 并发一次 `EVENT_BACKEND_FALLBACK` |
 | `ffc_mana_submit(token, pcm, out, flags)` / `ffc_mana_cancel(token)` | 排队一首（44.1 kHz 立体声 s16le raw）/ 取消 |
 | `ffc_mana_analyze_file(pcm, out, flags)` | 同步分析（无头 / 测试） |
 | `ffc_mana_format_version()` / `ffc_mana_pipeline_version()` / `ffc_mana_last_error` | 版本与错误 |
@@ -642,12 +642,18 @@ crate 的 AES 指令，跳过）。
 
 | 符号 | 作用 |
 |---|---|
-| `ffc_stats_derive(const i64* ints, usize, const u32* ends, usize, const u16* text, usize, u8** out, usize* out_len) -> i32` | 统计事实面的整份派生：legacy 四表 / 游戏日时长 / legacy 游戏字数 / 段 / 复习格子 / 游玩会话骨架 → 日面、小时面、会话流、全域与阅读域按日合计；输入是整数流 + UTF-16 字符串流，输出 `[nInts][nEnds][nText]` 头 + 整数流 + 去重字符串表（格式见文件头）。坏输入 `-3` |
+| `ffc_stats_open(i64 gap_ms) -> handle*` | 新建一份空的常驻派生状态（一个（库, Profile）一份）；`gap_ms` 是会话归并间隔 |
+| `ffc_stats_apply(handle*, const i64* ints, usize, const u32* ends, usize, const u16* text, usize) -> i32` | 应用一批改动：来源表（legacy 四表 / 游戏日时长 / 游玩会话 / 名字……）整份替换，段按 uid 增改 / 删除。坏输入 `-3`；失败后状态不可信，调用方关掉重建 |
+| `ffc_stats_view(handle*, 同上六个输入参数, u8** out, usize* out_len) -> i32` | 按请求（域 / 活动流条数 / 骨架条数 / 复习格子）取日面、小时面、会话流、按日合计、活动流、段内查词合计；只编码与请求里 `baseGeneration` 那份快照的差异 |
+| `ffc_stats_close(handle*)` | 释放（空指针 no-op，可直接给 `NativeFinalizer`） |
 
-唯一调用方是 `packages/fushi_engine/lib/stats/stat_facts.dart` 的 `loadStatFacts`（在一次性后台 isolate 里，
-经 `stat_derive.dart` 打包 / 解快照）。迁自 Dart：字符串比较按 UTF-16 码元（= `String.compareTo`），会话两处排序
-用 `dart::sort`（`List.sort` 逐步复刻，并列元素去向一致）。回归向量是迁移前 Dart 实现冻结的
-`packages/fushi_engine/test/stats/fixtures/stat_facts_parity.json`。
+输入是整数流 + UTF-16 字符串流，输出 `[nInts][nEnds][nText]` 头 + 整数流 + 去重字符串表，格式见 `src/stats.rs`
+文件头；状态本身在 `src/stats/state.rs`：改一段只重算它碰到的格子、会话组与查词组。唯一调用方是
+`packages/fushi_engine/lib/stats/`（`stat_resident.part.dart` 持有句柄，`stat_derive.dart` 打包 / 解快照）。
+字符串比较按 UTF-16 码元（= `String.compareTo`），次序全由内容决定、不看装入顺序，所以增量与整份重算逐项相等
+（`src/stats/tests.rs`、`packages/fushi_engine/test/stats/stat_facts_incremental_test.dart` 用随机操作序列对拍）。
+口径回归向量是迁移前 Dart 实现冻结的 `packages/fushi_engine/test/stats/fixtures/stat_facts_parity.json`。
+常驻内存约 300 B/段（12 万段约 34 MB，含一份请求快照）。
 
 ## 构建
 

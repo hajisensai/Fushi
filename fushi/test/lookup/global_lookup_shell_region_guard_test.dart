@@ -58,13 +58,28 @@ void main() {
     voiceReader = read('windows/runner/voice_hook_reader.cpp');
   });
 
-  /// 抽出一个顶层函数体（从签名行到下一个左对齐 `}`）。
+  /// 抽出一个顶层函数体（按配对花括号定边界）。
   String functionBody(String src, String signature) {
     final int at = src.indexOf(signature);
     expect(at, greaterThanOrEqualTo(0), reason: '必须存在：$signature');
-    final int end = src.indexOf('\n}', at);
-    expect(end, greaterThan(at));
-    return src.substring(at, end);
+    return balancedBlockFrom(
+      src,
+      at,
+      lexicon: SourceLexicon.dart,
+      what: signature,
+    );
+  }
+
+  /// 抽出一个 JS 函数体（按配对花括号定边界）。
+  String jsFunctionBody(String src, String signature) {
+    final int at = src.indexOf(signature);
+    expect(at, greaterThanOrEqualTo(0), reason: '必须存在：$signature');
+    return balancedBlockFrom(
+      src,
+      at,
+      lexicon: SourceLexicon.js,
+      what: signature,
+    );
   }
 
   test('native 拦截 shellRects 且不转发 Dart（region 是纯 Win32 状态）', () {
@@ -520,8 +535,13 @@ void main() {
 
   test('迟到的 shellRects 路由不能覆盖当前 lookup 的 capture mask', () {
     final int intercept = cpp.indexOf('"\\"handler\\":\\"shellRects\\""');
-    final int set = cpp.indexOf('SetShellRectsFromCsv(body)', intercept);
-    final String gate = cpp.substring(intercept, set);
+    expect(intercept, greaterThanOrEqualTo(0));
+    final String gate = balancedBlockFrom(
+      cpp,
+      intercept,
+      lexicon: SourceLexicon.dart,
+      what: 'shellRects 路由拦截块',
+    );
     expect(gate, contains('RouteForMessage(body)'));
     expect(
       gate,
@@ -531,14 +551,18 @@ void main() {
       gate,
       contains('shell_route.lookup_epoch == route_context_.lookup_epoch'),
     );
+    expect(
+      gate.indexOf('RouteForMessage(body)'),
+      lessThan(gate.indexOf('SetShellRectsFromCsv(body)')),
+    );
   });
 
   test('host：measureAndReport 发 shellRects 且在 overlaySize 之前', () {
     // 量测按路由快照上报：同一个 host 同时服务桌面与游戏内两条路由。
-    final int at = hostJs.indexOf('function measureAndReport(routeSnapshot');
-    expect(at, greaterThanOrEqualTo(0));
-    final int end = hostJs.indexOf('\n  function ', at + 10);
-    final String body = hostJs.substring(at, end > at ? end : hostJs.length);
+    final String body = jsFunctionBody(
+      hostJs,
+      'function measureAndReport(routeSnapshot',
+    );
     final int rects = body.indexOf("postToHost('shellRects'");
     final int size = body.indexOf("postToHost('overlaySize'");
     expect(
@@ -564,14 +588,9 @@ void main() {
   });
 
   test('pending HRGN 在 layer shift 完成后提交且 composition 不请求整窗重绘', () {
-    final int regionAt = cpp.indexOf(
+    final String regionBody = functionBody(
+      cpp,
       'void GlobalLookupWindow::ApplyRoundedRegion()',
-    );
-    expect(regionAt, greaterThanOrEqualTo(0));
-    final int regionEnd = cpp.indexOf('\n}', regionAt);
-    final String regionBody = cpp.substring(
-      regionAt,
-      regionEnd > regionAt ? regionEnd : cpp.length,
     );
     expect(
       regionBody,
@@ -579,26 +598,19 @@ void main() {
       reason: 'DComp 仍保留 shell HRGN 供 gap 输入穿透，但不请求 user32 重绘整窗',
     );
 
-    final int at = cpp.indexOf(
+    final String body = functionBody(
+      cpp,
       'void GlobalLookupWindow::SetShellRectsFromCsv(',
     );
-    expect(at, greaterThanOrEqualTo(0));
-    final int end = cpp.indexOf('\n}', at);
-    final String body = cpp.substring(at, end > at ? end : cpp.length);
     expect(
       body,
       isNot(contains('ApplyRoundedRegion();')),
       reason: 'shellRects 到达时 HWND/layer 还是旧原点，pending HRGN 不得抢跑',
     );
 
-    final int finalizeAt = cpp.indexOf(
+    final String finalizeBody = functionBody(
+      cpp,
       'void GlobalLookupWindow::FinalizePendingShellGeometry(',
-    );
-    expect(finalizeAt, greaterThanOrEqualTo(0));
-    final int finalizeEnd = cpp.indexOf('\n}', finalizeAt);
-    final String finalizeBody = cpp.substring(
-      finalizeAt,
-      finalizeEnd > finalizeAt ? finalizeEnd : cpp.length,
     );
     expect(
       finalizeBody,
@@ -649,10 +661,7 @@ void main() {
   });
 
   test('host：beginLookup 重置 shellRects 去重键', () {
-    final int at = hostJs.indexOf('function beginLookup(');
-    expect(at, greaterThanOrEqualTo(0));
-    final int end = hostJs.indexOf('\n  }', at);
-    final String body = hostJs.substring(at, end);
+    final String body = jsFunctionBody(hostJs, 'function beginLookup(');
     expect(
       body,
       contains("lastShellRectsKey = ''"),
@@ -661,16 +670,7 @@ void main() {
   });
 
   test('gal captureReady 在屏外 rAF 暂停时有 route/epoch 安全的有界回退', () {
-    final int armAt = hostJs.indexOf('function armCaptureReady(');
-    expect(armAt, greaterThanOrEqualTo(0));
-    final int armEnd = hostJs.indexOf(
-      '\n  function commitLayerShiftAndArmCapture(',
-      armAt,
-    );
-    final String arm = hostJs.substring(
-      armAt,
-      armEnd > armAt ? armEnd : hostJs.length,
-    );
+    final String arm = jsFunctionBody(hostJs, 'function armCaptureReady(');
     expect(
       hostJs,
       contains('var GAL_CAPTURE_READY_RAF_FALLBACK_MS = 120;'),
@@ -717,10 +717,7 @@ void main() {
   });
 
   test('host：handleGlobalClick 的 gap dismiss 立即 post（不走 200ms slide）', () {
-    final int at = hostJs.indexOf('function handleGlobalClick(');
-    expect(at, greaterThanOrEqualTo(0));
-    final int end = hostJs.indexOf('\n  }', at);
-    final String body = hostJs.substring(at, end);
+    final String body = jsFunctionBody(hostJs, 'function handleGlobalClick(');
     expect(
       body,
       contains("postToHost('dismissPopupAt', [0])"),

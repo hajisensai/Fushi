@@ -1837,18 +1837,11 @@ class _BindingKeycap extends StatelessWidget {
             child: Semantics(
               button: true,
               label: t.shortcut_remove_binding,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                canRequestFocus: false,
-                onTap: onRemove,
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: FushiIcon(
-                    FushiIcons.close,
-                    size: 14,
-                    color: roles.secondaryLabel,
-                  ),
-                ),
+              child: _BindingRemoveButton(
+                onPressed: onRemove!,
+                color: roles.secondaryLabel,
+                padding: const EdgeInsets.all(2),
+                focusable: false,
               ),
             ),
           ),

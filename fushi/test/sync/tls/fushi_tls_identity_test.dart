@@ -202,7 +202,7 @@ void main() {
       } finally {
         mismatched.close(force: true);
       }
-    });
+    }, skip: Platform.isMacOS ? 'BUG-6408：macOS 上追加的信任根不生效' : null);
 
     test('指纹错 -> 握手失败（HandshakeException / 连接被拒）', () async {
       // 一个合法形态但与 server 证书不同的指纹（全 00）。

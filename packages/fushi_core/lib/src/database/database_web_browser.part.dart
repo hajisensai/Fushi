@@ -44,6 +44,26 @@ bool isWebHistorySuppressed({
   return false;
 }
 
+/// 一个 url 的历史在合并时参与裁决的三列。
+typedef WebHistoryVisits = ({String title, int lastVisitedAt, int visitCount});
+
+/// 同一 url 两份历史的合并（可交换、幂等）：次数与最近访问取大；标题跟较新的访问走，同刻
+/// 取字典序较大的，较新那份没有标题时用另一份的。
+///
+/// 快照折叠与落库**共用这一条**：折叠选中的值若落库时另判为「不更新」，这一行就每轮都算
+/// 「对端缺」、每轮重推，标题也永远到不了对端。
+WebHistoryVisits mergeWebHistoryVisits(WebHistoryVisits a, WebHistoryVisits b) {
+  final bool bNewer =
+      b.lastVisitedAt > a.lastVisitedAt ||
+      (b.lastVisitedAt == a.lastVisitedAt && b.title.compareTo(a.title) > 0);
+  final WebHistoryVisits newer = bNewer ? b : a;
+  return (
+    title: newer.title.isNotEmpty ? newer.title : (bNewer ? a : b).title,
+    lastVisitedAt: newer.lastVisitedAt,
+    visitCount: max(a.visitCount, b.visitCount),
+  );
+}
+
 mixin _FushiDbWebBrowser on _$FushiDatabase {
   /// 写一条浏览器删除墓碑（与 `writeSyncDeletionTombstone` 同语义：同键 upsert 刷新
   /// deletedAt、重置发布状态）。本 mixin 只能看到生成的表访问器，故内联一份。
@@ -171,52 +191,82 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
     });
   }
 
-  /// 同步落地：把一条对端历史并进本机（url 并集；次数取大、最近访问取大、标题跟较新的
-  /// 访问走）。幂等：重复应用同一条不改变任何行。
+  /// [mergeWebBrowserHistoryEntries] 的单条形态。
   Future<void> mergeWebBrowserHistoryEntry({
     required String url,
     required String title,
     required int lastVisitedAt,
     required int visitCount,
-  }) async {
-    final WebBrowserHistoryRow? existing =
-        await (select(webBrowserHistory)
-              ..where(($WebBrowserHistoryTable t) => t.url.equals(url)))
-            .getSingleOrNull();
-    if (existing == null) {
-      await into(webBrowserHistory).insert(
-        WebBrowserHistoryCompanion.insert(
-          url: url,
-          title: Value(title),
-          lastVisitedAt: lastVisitedAt,
-          visitCount: Value(visitCount),
+  }) => mergeWebBrowserHistoryEntries([
+    (
+      url: url,
+      title: title,
+      lastVisitedAt: lastVisitedAt,
+      visitCount: visitCount,
+    ),
+  ]);
+
+  /// 同步落地：把一批对端历史并进本机（url 并集，同 url 按 [mergeWebHistoryVisits]）。
+  /// 幂等：重复应用同一批不改变任何行。现值一次读齐、变化的行一次 [batch] 写回。
+  Future<void> mergeWebBrowserHistoryEntries(
+    Iterable<({String url, String title, int lastVisitedAt, int visitCount})>
+    entries,
+  ) => transaction(() async {
+    final List<({String url, String title, int lastVisitedAt, int visitCount})>
+    inputs = entries.toList();
+    if (inputs.isEmpty) return;
+    final Map<String, WebHistoryVisits> held = <String, WebHistoryVisits>{
+      for (final WebBrowserHistoryRow r
+          in await (select(webBrowserHistory)..where(
+                ($WebBrowserHistoryTable t) =>
+                    t.url.isInKeys(<String>{for (final e in inputs) e.url}),
+              ))
+              .get())
+        r.url: (
+          title: r.title,
+          lastVisitedAt: r.lastVisitedAt,
+          visitCount: r.visitCount,
         ),
+    };
+    final Set<String> changed = <String>{};
+    for (final e in inputs) {
+      final WebHistoryVisits incoming = (
+        title: e.title,
+        lastVisitedAt: e.lastVisitedAt,
+        visitCount: e.visitCount,
       );
-      return;
+      final WebHistoryVisits? old = held[e.url];
+      final WebHistoryVisits next = old == null
+          ? incoming
+          : mergeWebHistoryVisits(old, incoming);
+      if (next == old) continue;
+      held[e.url] = next;
+      changed.add(e.url);
     }
-    final bool incomingNewer = lastVisitedAt > existing.lastVisitedAt;
-    final String mergedTitle = incomingNewer && title.isNotEmpty
-        ? title
-        : existing.title;
-    final int mergedAt = incomingNewer ? lastVisitedAt : existing.lastVisitedAt;
-    final int mergedCount = visitCount > existing.visitCount
-        ? visitCount
-        : existing.visitCount;
-    if (mergedTitle == existing.title &&
-        mergedAt == existing.lastVisitedAt &&
-        mergedCount == existing.visitCount) {
-      return;
-    }
-    await (update(
-      webBrowserHistory,
-    )..where(($WebBrowserHistoryTable t) => t.id.equals(existing.id))).write(
-      WebBrowserHistoryCompanion(
-        title: Value(mergedTitle),
-        lastVisitedAt: Value(mergedAt),
-        visitCount: Value(mergedCount),
-      ),
-    );
-  }
+    if (changed.isEmpty) return;
+    await batch((Batch b) {
+      for (final String url in changed) {
+        final (:String title, :int lastVisitedAt, :int visitCount) = held[url]!;
+        b.insert(
+          webBrowserHistory,
+          WebBrowserHistoryCompanion.insert(
+            url: url,
+            title: Value(title),
+            lastVisitedAt: lastVisitedAt,
+            visitCount: Value(visitCount),
+          ),
+          onConflict: DoUpdate<$WebBrowserHistoryTable, WebBrowserHistoryRow>(
+            (_) => WebBrowserHistoryCompanion(
+              title: Value(title),
+              lastVisitedAt: Value(lastVisitedAt),
+              visitCount: Value(visitCount),
+            ),
+            target: [webBrowserHistory.url],
+          ),
+        );
+      }
+    });
+  });
 
   /// 同步落地：删掉本机被墓碑集合 [tombstones]（itemKey → deletedAt）压制的历史行
   /// （判据 [isWebHistorySuppressed]）。不写墓碑（墓碑由调用方按对端原戳落表）。

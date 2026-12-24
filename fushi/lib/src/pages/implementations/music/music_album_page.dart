@@ -4,11 +4,11 @@ library;
 
 import 'dart:async';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 
 import 'package:fushi/src/media/links/media_link_entries.dart'
     show MediaLinkEntry;
@@ -298,52 +298,52 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
     super.initState();
     _syncSelectionOrder();
     if (_app.isDatabaseReady) {
-      final FushiDatabase db = _app.database;
-      // 表级变更流（不是 drift .watch()：长驻页面订阅 watch 会在 dispose 时挂死测试）。
-      // 章节导入 / MusicBrainz 对号 / 重扫都在别处落库，这里跟着重读。
+      // 章节导入 / MusicBrainz 对号 / 重扫都在别处落库，这里跟着共用的行读缓存走。
+      final MusicLibraryProjection library = MusicLibraryProjection.of(
+        _app.database,
+      );
+      _libraryRevision = library.latest?.libraryRevision;
       ownSubscription(
-        db
-            .tableUpdates(
-              TableUpdateQuery.onAllTables(
-                <ResultSetImplementation<Object?, Object?>>[
-                  db.musicTracks,
-                  db.musicAlbums,
-                  db.musicDiscSources,
-                ],
-              ),
-            )
-            .listen((_) => unawaited(_reload())),
+        library.watch().listen(
+          _onLibraryRows,
+          // 失败已由读缓存记日志，下一次写入再试。
+          onError: (Object _, StackTrace _) {},
+        ),
       );
     }
   }
 
-  Future<void> _reload() async {
-    final FushiDatabase db = _app.database;
-    final MusicAlbumRow? a = await db.getMusicAlbum(album.albumUid);
-    if (!mounted || _leaving) return;
+  /// 手上的行对应的 [MusicLibraryRows.libraryRevision]：打开时带来的行取自那时的曲库快照；
+  /// 读缓存那时还没加载过就以头一份为准。
+  int? _libraryRevision;
+
+  void _onLibraryRows(MusicLibraryRows rows) {
+    final int shown = _libraryRevision ??= rows.libraryRevision;
+    if (_leaving || rows.libraryRevision == shown) return;
+    _libraryRevision = rows.libraryRevision;
+    final MusicAlbumRow? a = rows.albumByUid[album.albumUid];
     if (a == null) {
-      // 专辑被移除（光盘从曲库移除）：退回曲库。
+      // 专辑被移除（光盘从曲库移除），或曲目全被移出音乐库（整张移除 / 多选全移除）：专辑墙
+      // 已不列它，退回曲库；撤销提示挂在曲库那层的 ScaffoldMessenger 上，照样能点。
       _leave();
       return;
     }
-    final List<MusicTrackRow> rows = sortAlbumTracks(
-      await db.listMusicTracks(albumUid: album.albumUid),
-    );
-    if (!mounted || _leaving) return;
-    if (a.discUid == null && rows.isEmpty) {
-      // 普通专辑的曲目全被移出音乐库（整张移除 / 多选全移除）：专辑墙已不列它，退回曲库；
-      // 撤销提示挂在曲库那层的 ScaffoldMessenger 上，照样能点。
-      _leave();
-      return;
-    }
+    final List<MusicTrackRow> tracksNow = sortAlbumTracks(<MusicTrackRow>[
+      for (final MusicTrackRow t in rows.tracks)
+        if (t.albumUid == a.albumUid) t,
+    ]);
     final String? discUid = a.discUid;
     final MusicDiscSourceRow? d = discUid == null
         ? null
-        : await db.getMusicDiscSource(discUid);
-    if (!mounted) return;
+        : <MusicDiscSourceRow?>[
+            for (final MusicDiscSourceRow d in rows.discs)
+              if (d.discUid == discUid) d,
+          ].firstOrNull;
+    // 别的专辑变了：这页不用重建。
+    if (a == album && d == disc && listEquals(tracksNow, tracks)) return;
     setState(() {
       album = a;
-      tracks = rows;
+      tracks = tracksNow;
       disc = d;
       _syncSelectionOrder();
     });

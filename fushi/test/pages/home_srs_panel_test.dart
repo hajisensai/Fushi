@@ -30,6 +30,8 @@ import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show homeShellTabNotifier, HomeTab;
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
+import 'package:fushi/src/pages/implementations/home_widget_frame.dart'
+    show HomeWidgetFrame;
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -39,6 +41,8 @@ import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/srs/srs_due_eta.dart';
+import 'package:fushi/src/srs/srs_home_stats.dart';
+import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -48,6 +52,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -55,6 +60,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/book_stream_overrides.dart';
 
@@ -84,6 +90,60 @@ void main() {
       );
       expect(homeSrsAutoDefault(miningToReview: false, totalCards: 3), isTrue);
     });
+  });
+
+  test('首页卸载后，首页用的复习数据不再随写库重算', () async {
+    final Map<String, int> reads = <String, int>{};
+    void count(String name) => reads[name] = (reads[name] ?? 0) + 1;
+    final StateProvider<int> writes = StateProvider<int>((Ref ref) => 0);
+    final ProviderContainer c = ProviderContainer(
+      overrides: <Override>[
+        srsDeckListProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('decks');
+          return null;
+        }),
+        srsDueCostProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('cost');
+          return null;
+        }),
+        srsTodayReviewSummaryProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('today');
+          return null;
+        }),
+        srsHomeStatsProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('stats');
+          return null;
+        }),
+      ],
+    );
+    addTearDown(c.dispose);
+    final List<ProviderSubscription<Object?>> home =
+        <ProviderSubscription<Object?>>[
+          c.listen<Object?>(homeSrsDeckListProvider, (_, _) {}),
+          c.listen<Object?>(homeSrsDueCostProvider, (_, _) {}),
+          c.listen<Object?>(homeSrsTodayReviewsProvider, (_, _) {}),
+          c.listen<Object?>(homeSrsStatsProvider, (_, _) {}),
+        ];
+    c.read(writes.notifier).state++;
+    await c.pump();
+    const Map<String, int> mounted = <String, int>{
+      'decks': 2,
+      'cost': 2,
+      'today': 2,
+      'stats': 2,
+    };
+    expect(reads, mounted, reason: '对照：首页在时每次写库都重算');
+    for (final ProviderSubscription<Object?> s in home) {
+      s.close();
+    }
+    await c.pump();
+    c.read(writes.notifier).state++;
+    await c.pump();
+    expect(reads, mounted);
   });
 
   group('migrateHomeWidgetLayout · 复习组件', () {
@@ -329,6 +389,22 @@ void main() {
     }
   }
 
+  /// 等到 [done] 成立再断言：只看状态，不赌几轮够不够。成立之后仍转满 [minRounds]
+  /// 轮，让尾活（后到的读库、动画）落定。
+  Future<void> settleUntil(
+    WidgetTester tester,
+    bool Function() done, {
+    required String what,
+    int minRounds = 12,
+  }) => pumpRealUntil(
+    tester,
+    done,
+    what: what,
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 60),
+    minRounds: minRounds,
+  );
+
   Future<void> unmount(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
@@ -369,8 +445,21 @@ void main() {
         await addNote('食べる');
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => panel.evaluate().isNotEmpty,
+        what: '复习块出现',
+      );
       expect(panel, findsOneWidget);
+      // 维护者 2026-12-24 拍板：复习卡保留主题色铺底。
+      expect(
+        tester
+            .widget<HomeWidgetFrame>(
+              find.byKey(const ValueKey<String>('home-srs-panel')),
+            )
+            .tinted,
+        isTrue,
+      );
       await unmount(tester);
     });
 
@@ -408,7 +497,11 @@ void main() {
       );
 
       await tester.runAsync(() => useSrs(target: SrsMiningTarget.anki));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => panel.evaluate().isNotEmpty,
+        what: '模块打开后复习块回来',
+      );
       expect(panel, findsOneWidget, reason: '布局里保留着，模块打开就回来');
 
       await tester.runAsync(
@@ -454,7 +547,14 @@ void main() {
             layout: layout,
           ),
         );
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => find
+              .byKey(const ValueKey<String>('home-srs-panel-counts'))
+              .evaluate()
+              .isNotEmpty,
+          what: '首页三色计数出现',
+        );
         // 封面网格（卡片外观）与拼贴（海报色块）的 2×1 复习块都挂同一个三色计数
         // `home-srs-panel-counts`（SrsCountTriple）。
         final SrsCountTriple home = tester.widget<SrsCountTriple>(
@@ -471,7 +571,18 @@ void main() {
           store.deckSummaries,
         ))!;
         page.value = const SrsDeckListPage();
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => decks
+              .where((SrsDeckSummary d) => d.depth == 0)
+              .every(
+                (SrsDeckSummary d) => find
+                    .byKey(ValueKey<String>('srs-deck-${d.deck.id}'))
+                    .evaluate()
+                    .isNotEmpty,
+              ),
+          what: '牌组列表的顶层行都出现',
+        );
         int sumNew = 0, sumLearn = 0, sumReview = 0;
         for (final SrsDeckSummary d in decks.where(
           (SrsDeckSummary d) => d.depth == 0,
@@ -517,7 +628,11 @@ void main() {
         await addNote('食べる');
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => start.evaluate().isNotEmpty,
+        what: '「开始」按钮出现',
+      );
       expect(start, findsOneWidget);
 
       await tester.tap(
@@ -528,7 +643,11 @@ void main() {
       homeShellTabNotifier.value = HomeTab.home;
 
       await tester.tap(start);
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find.byType(SrsReviewPage).evaluate().isNotEmpty,
+        what: '进到复习页',
+      );
       final SrsReviewPage review = tester.widget<SrsReviewPage>(
         find.byType(SrsReviewPage),
       );
@@ -542,7 +661,11 @@ void main() {
       useSize(tester, const Size(420, 900));
       await tester.runAsync(() => useSrs(target: SrsMiningTarget.srs));
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find.text(t.home_srs_panel_done).evaluate().isNotEmpty,
+        what: '复习块显示已完成',
+      );
       expect(panel, findsOneWidget);
       expect(find.text(t.home_srs_panel_done), findsOneWidget);
       expect(start, findsNothing);
@@ -570,7 +693,14 @@ void main() {
         }
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey<String>('home-srs-panel-today'))
+            .evaluate()
+            .isNotEmpty,
+        what: '今天一行出现',
+      );
       final Finder today = find.descendant(
         of: panel,
         matching: find.byKey(const ValueKey<String>('home-srs-panel-today')),
@@ -590,7 +720,11 @@ void main() {
         tester.element(panel),
       );
       container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => tester.widget<Text>(today).data!.contains('%'),
+        what: '今天一行带上正确率',
+      );
       final SrsTodayReviewSummary summary = (await tester.runAsync(
         store.todayReviewSummary,
       ))!;
@@ -622,7 +756,14 @@ void main() {
         }
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey<String>('home-srs-panel-eta'))
+            .evaluate()
+            .isNotEmpty,
+        what: '预计用时出现',
+      );
       final SrsDueCosts costs = (await tester.runAsync(store.dueCost))!;
       // 还没有作答：每卡按默认用时（新卡 20 秒 + 一轮学习步 20 秒），也没有哪个顶层牌组有自己的一份。
       expect(costs.all.samples, 0);
@@ -652,6 +793,46 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('$ds · 有复习目标的首页被整页盖住时，写库不重算复习统计；露出后补上', (
+      WidgetTester tester,
+    ) async {
+      useSize(tester, const Size(1280, 900));
+      await tester.runAsync(() async {
+        await useSrs(target: SrsMiningTarget.srs);
+        await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+          StudyGoal(
+            id: 'reviews',
+            metric: StudyGoalId.reviews,
+            period: StudyGoalPeriod.daily,
+            target: 50,
+          ),
+        ]);
+      });
+      int statsReads() =>
+          SrsOpLedger.debugWindow()['dart:load_stats']?.count ?? 0;
+      SrsOpLedger.reset();
+      await tester.pumpWidget(app(dashboard(), apple: apple));
+      await settleUntil(tester, () => statsReads() > 0, what: '首页读了复习统计');
+      expect(statsReads(), greaterThan(0), reason: '对照：首页在屏上确实读这份统计');
+
+      final BuildContext home = tester.element(find.byType(HomeDashboardPage));
+      final ProviderContainer container = ProviderScope.containerOf(home);
+      final NavigatorState navigator = Navigator.of(home);
+      navigator
+          .push<void>(MaterialPageRoute<void>(builder: (_) => const Scaffold()))
+          .ignore();
+      await settle(tester);
+      SrsOpLedger.reset();
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
+      await settle(tester);
+      expect(SrsOpLedger.debugWindow()['dart:load_stats'], isNull);
+
+      navigator.pop();
+      await settleUntil(tester, () => statsReads() > 0, what: '回到首页后补读复习统计');
+      expect(statsReads(), 1);
+      await unmount(tester);
+    });
+
     // 网格格子定高：封面网格（卡片外观）与拼贴（海报色块）都是骨架与加载完、
     // 有卡与没卡同一高度。宽网格 2×1 档（计数 + 开始按钮都挂）。
     for (final ShellContentLayout layout in ShellContentLayout.values) {
@@ -671,7 +852,11 @@ void main() {
           findsOneWidget,
         );
         final double loadingHeight = tester.getSize(panel).height;
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => find.text(t.home_srs_panel_done).evaluate().isNotEmpty,
+          what: '复习块显示已完成',
+        );
         expect(tester.getSize(panel).height, loadingHeight);
         expect(find.text(t.home_srs_panel_done), findsOneWidget);
 
@@ -681,7 +866,11 @@ void main() {
           tester.element(panel),
         );
         container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => start.evaluate().isNotEmpty,
+          what: '制卡后「开始」按钮出现',
+        );
         expect(start, findsOneWidget);
         expect(
           tester
@@ -727,7 +916,14 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull, reason: '骨架溢出');
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => find
+              .byKey(const ValueKey<String>('home-srs-panel-remaining'))
+              .evaluate()
+              .isNotEmpty,
+          what: '剩余数出现',
+        );
         expect(
           find.byKey(const ValueKey<String>('home-srs-panel-remaining')),
           findsOneWidget,
@@ -756,7 +952,7 @@ void main() {
       'desktop-wide': Size(1920, 1080),
       'phone': Size(392, 820),
     };
-    // 改前量得的卡片尺寸（[_kCardSizes]）：本组断言改后完全一致。
+    // 卡片尺寸钉在 [_kCardSizes]：不靠把卡变大来放下文字。
     for (final bool apple in <bool>[false, true]) {
       for (final ShellContentLayout? layout in <ShellContentLayout?>[
         null,
@@ -811,19 +1007,30 @@ void main() {
               }
               await store.answer(cards[0], 3, durationMs: 46 * 60000);
               await store.answer(cards[1], 1, durationMs: 5000);
+              // 钉住尺寸：自适应组件有空位会自己长大，那就查不到小卡了。
               await storeLayout(
                 compact: const <HomeWidgetItem>[
-                  HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
+                  HomeWidgetItem(
+                    HomeWidgetKind.today,
+                    HomeWidgetSize(2, 1),
+                    fixed: true,
+                  ),
                   HomeWidgetItem(
                     HomeWidgetKind.srsReview,
                     HomeWidgetSize(2, 1),
+                    fixed: true,
                   ),
                 ],
                 wide: const <HomeWidgetItem>[
-                  HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
+                  HomeWidgetItem(
+                    HomeWidgetKind.today,
+                    HomeWidgetSize(2, 1),
+                    fixed: true,
+                  ),
                   HomeWidgetItem(
                     HomeWidgetKind.srsReview,
                     HomeWidgetSize(1, 1),
+                    fixed: true,
                   ),
                 ],
               );
@@ -831,7 +1038,20 @@ void main() {
             await tester.pumpWidget(
               app(dashboard(), apple: apple, layout: layout),
             );
-            await settle(tester, rounds: 20);
+            await settleUntil(
+              tester,
+              () =>
+                  find
+                      .byKey(const ValueKey<String>('home-study-card'))
+                      .evaluate()
+                      .isNotEmpty &&
+                  find
+                      .byKey(const ValueKey<String>('home-srs-panel-remaining'))
+                      .evaluate()
+                      .isNotEmpty,
+              what: '今日卡与复习卡都读到数',
+              minRounds: 20,
+            );
             expect(tester.takeException(), isNull);
 
             final Finder today = find.byKey(
@@ -956,7 +1176,12 @@ void main() {
           });
           useSize(tester, shot.$2, dpr: 2);
           await tester.pumpWidget(app(dashboard(), apple: apple));
-          await settle(tester, rounds: 20);
+          await settleUntil(
+            tester,
+            () => panel.evaluate().isNotEmpty,
+            what: '复习块出现',
+            minRounds: 20,
+          );
           expect(panel, findsOneWidget);
           await tester.runAsync(() async {
             final RenderRepaintBoundary boundary =
@@ -979,38 +1204,18 @@ void main() {
   }
 }
 
-/// 「今日 / 复习卡文字完整」组：改前量得的卡片尺寸（键 = 用例标签 + 卡名）。
-const Map<String, Size> _kCardSizes = <String, Size>{
-  'MD3 · collage · desktop review': Size(195.0, 131.6),
-  'MD3 · collage · desktop-wide today': Size(617.3, 140.0),
-  'MD3 · collage · desktop-wide review': Size(301.7, 140.0),
-  'MD3 · grid · desktop-wide today': Size(617.3, 140.0),
-  'MD3 · grid · desktop-wide review': Size(301.7, 140.0),
-  'Apple · collage · desktop review': Size(195.0, 131.6),
-  'Apple · collage · desktop-wide today': Size(617.3, 140.0),
-  'Apple · collage · desktop-wide review': Size(301.7, 140.0),
-  'Apple · grid · desktop-wide today': Size(617.3, 140.0),
-  'Apple · grid · desktop-wide review': Size(301.7, 140.0),
-  'MD3 · collage · desktop today': Size(404.0, 131.6),
-  'MD3 · collage · phone review': Size(352.0, 81.1),
-  'MD3 · collage · phone today': Size(352.0, 81.1),
-  'MD3 · collage · wide-min review': Size(85.0, 104.0),
-  'MD3 · collage · wide-min today': Size(184.0, 104.0),
-  'MD3 · grid · desktop review': Size(195.0, 131.6),
-  'MD3 · grid · desktop today': Size(404.0, 131.6),
-  'MD3 · grid · phone review': Size(352.0, 81.1),
-  'MD3 · grid · phone today': Size(352.0, 81.1),
-  'MD3 · grid · wide-min review': Size(85.0, 104.0),
-  'MD3 · grid · wide-min today': Size(184.0, 104.0),
-  'Apple · collage · desktop today': Size(404.0, 131.6),
-  'Apple · collage · phone review': Size(352.0, 81.1),
-  'Apple · collage · phone today': Size(352.0, 81.1),
-  'Apple · collage · wide-min review': Size(85.0, 104.0),
-  'Apple · collage · wide-min today': Size(184.0, 104.0),
-  'Apple · grid · desktop review': Size(195.0, 131.6),
-  'Apple · grid · desktop today': Size(404.0, 131.6),
-  'Apple · grid · phone review': Size(352.0, 81.1),
-  'Apple · grid · phone today': Size(352.0, 81.1),
-  'Apple · grid · wide-min review': Size(85.0, 104.0),
-  'Apple · grid · wide-min today': Size(184.0, 104.0),
+/// 「今日 / 复习卡文字完整」组：卡片尺寸（键 = 用例标签 + 卡名）。两张卡都钉住格数，
+/// 页面有空位时行高最多放大到 1.2 倍（[kHomeWidgetRowStretch]）。
+final Map<String, Size> _kCardSizes = <String, Size>{
+  for (final String design in <String>['MD3', 'Apple'])
+    for (final String layout in <String>['collage', 'grid']) ...<String, Size>{
+      '$design · $layout · wide-min today': const Size(184.0, 124.8),
+      '$design · $layout · wide-min review': const Size(85.0, 124.8),
+      '$design · $layout · desktop today': const Size(404.0, 157.9),
+      '$design · $layout · desktop review': const Size(195.0, 157.9),
+      '$design · $layout · desktop-wide today': const Size(617.3, 168.0),
+      '$design · $layout · desktop-wide review': const Size(301.7, 168.0),
+      '$design · $layout · phone today': const Size(352.0, 97.3),
+      '$design · $layout · phone review': const Size(352.0, 97.3),
+    },
 };

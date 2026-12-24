@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
@@ -1164,4 +1165,14 @@ class _CountingManifestBodies implements HostManifestBodyHost {
     if (kind is CollectionsManifestKind) _owner.mergePosts++;
     return _inner.mergeManifestBody(kind, body, encodingName: encodingName);
   }
+
+  @override
+  Future<HostManifestBody> getAggregateManifestBody() =>
+      _inner.getAggregateManifestBody();
+
+  @override
+  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(
+    Uint8List body, {
+    String? heldEtag,
+  }) => _inner.applyAggregateBodyWithReceipt(body, heldEtag: heldEtag);
 }

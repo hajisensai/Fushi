@@ -50,6 +50,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -65,7 +67,7 @@ class JellyfinConnectFailure implements Exception {
   final Object cause;
 
   @override
-  String toString() => '无法连接 $url: $cause';
+  String toString() => '无法连接 $url：$cause';
 }
 
 /// 备用线路已存在。
@@ -75,7 +77,7 @@ class JellyfinRouteExistsException implements Exception {
   final String url;
 
   @override
-  String toString() => '线路已存在: $url';
+  String toString() => '线路已存在：$url';
 }
 
 /// 备用线路可达但现有令牌在新地址上验证失败（别家服务器 / 令牌过期）。
@@ -86,7 +88,7 @@ class JellyfinRouteVerifyFailure implements Exception {
   final Object cause;
 
   @override
-  String toString() => '线路 $url 验证失败: $cause';
+  String toString() => '线路 $url 验证失败：$cause';
 }
 
 JellyfinApi _settingsJellyfinApi({
@@ -958,21 +960,26 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        FushiTextField(
-          controller: _urlController,
-          labelText: t.jellyfin_server_url,
-          hintText: 'http://192.168.1.10:8096',
-          // 局域网 IP：scheme 冒号 + 三个点 + 端口冒号，中文输入法下全中
-          // （BUG-1807）。归一化在 JellyfinApi.normalizeServerUrl 里兜底。
-          keyboardType: TextInputType.url,
-        ),
-        const SizedBox(height: 12),
-        FushiTextField(controller: _userController, labelText: t.sync_username),
-        const SizedBox(height: 12),
-        FushiTextField(
-          controller: _passwordController,
-          labelText: t.sync_password,
-          obscureText: true,
+        SettingsFieldGroup(
+          fields: <Widget>[
+            FushiTextField(
+              controller: _urlController,
+              labelText: t.jellyfin_server_url,
+              hintText: 'http://192.168.1.10:8096',
+              // 局域网 IP：scheme 冒号 + 三个点 + 端口冒号，中文输入法下全中
+              // （BUG-1807）。归一化在 JellyfinApi.normalizeServerUrl 里兜底。
+              keyboardType: TextInputType.url,
+            ),
+            FushiTextField(
+              controller: _userController,
+              labelText: t.sync_username,
+            ),
+            FushiTextField(
+              controller: _passwordController,
+              labelText: t.sync_password,
+              obscureText: true,
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         Align(

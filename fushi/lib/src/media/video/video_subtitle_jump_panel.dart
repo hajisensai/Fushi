@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -33,6 +34,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:fushi/src/media/video/video_clip_subtitle_image.dart'
     show buildClipSubtitleStyledSpan;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -857,6 +859,26 @@ class VideoSubtitleJumpPanel extends StatefulWidget {
   State<VideoSubtitleJumpPanel> createState() => _VideoSubtitleJumpPanelState();
 }
 
+/// 一行此刻的样子：换句 / 悬停 / 聚焦 / 复制 / 收藏后逐行比对，没变的行不重建。
+typedef _RowLook = ({
+  bool selected,
+  bool previous,
+  bool hovered,
+  bool focusWithin,
+  bool copied,
+  bool favorited,
+});
+
+typedef _RowBuilder =
+    Widget Function(
+      BuildContext context,
+      ColorScheme colorScheme,
+      AudioCue cue,
+      int index,
+      int rawIndex,
+      _RowLook look,
+    );
+
 class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     with StateResourceScope<VideoSubtitleJumpPanel> {
   late final ScrollController _scrollController;
@@ -888,7 +910,25 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   /// 判成没变、列表不跟随；跟目标行比才是真的「要滚的行变了吗」。
   int _lastControllerCueIndex = -1;
   bool _lastSubtitleCuesLoading = false;
-  int? _scrollTargetRawIndex;
+
+  /// 正在播放的行（代表行 raw 下标，没有时 -1）：强高亮、加粗与加粗后的行高都只认它。
+  int _currentRawRow = -1;
+
+  /// 行状态（当前 / 上一句 / 悬停 / 聚焦 / 刚复制）变了：各行自己比对（[_RowLook]），只有变了的行重建。
+  /// 换句时面板整棵重建过，视口里每一行、页头和整表行高都跟着重算一遍。
+  final FushiRowSignal _rowSignal = FushiRowSignal();
+
+  /// 某行的行高变了（换句：旧行去粗、新行加粗）：只让列表重新布局，行不重建。
+  final FushiRowSignal _extentSignal = FushiRowSignal();
+
+  /// 上次整表构建用的 cue 列表与可见行：播放中换了字幕列表（[_onControllerChanged]）据此认出来要整表重建。
+  List<AudioCue>? _builtCues;
+  int _builtCuesLength = -1;
+  List<int> _builtVisibleIndexes = const <int>[];
+
+  /// 逐行收藏判定（代表行 raw 下标 → 收藏否），一次整表构建内有效：计数、行高、行渲染共用一次谓词调用。
+  /// 收藏变化的契约见 [_rowExtentMemo]。
+  final Map<int, bool> _favoritedByRaw = <int, bool>{};
   int _hoveredIndex = -1;
 
   /// M3E：焦点落在哪一行（含行内动作钮）——聚焦时行尾动作叠层常显，手柄 / Tab 能
@@ -937,19 +977,14 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
 
   /// 行内复制刚成功的那一行（raw 下标），[kCopyFeedbackDuration] 后回落 null。
   ///
-  /// BUG-2093：状态**必须归面板**，不能归行内的 [StatefulWidget]。行的 Element 身份由
-  /// 列表控制——[trackKey]（`selected || rawIndex == _scrollTargetRawIndex`）会随播放头
-  /// 移动在 [GlobalKey] 与 [ValueKey] 之间翻转，key 一翻 Element 就重建、行内 State 连同
-  /// 「已复制」瞬态一起清零。于是「复制正在播的那句」——最常用的那条路径——上，✓ 会在
-  /// 播放头离开该行的那一帧提前消失（短台词几百毫秒即走）。面板知道 rawIndex，是这份
-  /// 状态的真正拥有者；顺带白送「同一时刻只有一行是 ✓」（点 B 时 A 立刻复位）。
+  /// BUG-2093：状态归面板，不归行内的 [StatefulWidget]：行滚出视口再滚回来会重建，「已复制」
+  /// 瞬态不该跟着清零；顺带「同一时刻只有一行是 ✓」（点 B 时 A 立刻复位）。
   int? _copiedRawIndex;
   Timer? _copyFeedbackTimer;
 
-  /// 只给当前/待滚动目标行保留 [GlobalKey]，供自适应行高下精确
-  /// [FushiFocusScroll.ensureVisible]。普通可见行走 [ValueKey]，避免长列表滚动后
-  /// [GlobalKey] map 按历史 visibleIndex 无限制增长。
-  final Map<int, GlobalKey> _rowKeys = <int, GlobalKey>{};
+  /// 挂载着的行（按代表行 raw 下标）：跟随滚动据此拿到目标行，精确
+  /// [FushiFocusScroll.ensureVisible]。
+  final FushiMountedRows<int> _mountedRows = FushiMountedRows<int>();
 
   /// BUG-874：当前已构建（可见）行的文本 [RenderParagraph] 命中登记表，键为 ListView.builder
   /// 的 **builder 下标 i**（同一时刻每 i 唯一，稳定不撞 GlobalKey）。逐行在 [_buildRow] 里把
@@ -1117,6 +1152,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     AudioCue cue,
     double rowWidth, {
     required bool bold,
+    required bool favorited,
     InlineSpan? effectSpan,
   }) {
     // 排版环境签名：宽度 / 字号 / textScaler / 字体 / 书写方向 / 时间戳列宽任一
@@ -1135,22 +1171,21 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       timestampColumnWidth: _timestampColumnWidth,
     ));
     // M3E：收藏行在时间戳胶囊下多一颗星，行高可能变高——收藏态进缓存键。
-    final bool favorited =
-        _listLayout == VideoSubtitleListLayout.m3e &&
-        widget.isCueFavorited(cue);
+    final bool starred =
+        favorited && _listLayout == VideoSubtitleListLayout.m3e;
     // 特效着色（粗体 / 斜体会改字宽）进键：同文本的纯文本行与着色行各量各的。
     final String effectKey = effectSpan == null
         ? ''
         : 'e${effectSpan.hashCode}';
     final String key =
-        '${_listLayout == VideoSubtitleListLayout.m3e ? 'm' : 'c'}${bold ? 1 : 0}${favorited ? 1 : 0}$effectKey\u0000${cue.text}';
+        '${_listLayout == VideoSubtitleListLayout.m3e ? 'm' : 'c'}${bold ? 1 : 0}${starred ? 1 : 0}$effectKey\u0000${cue.text}';
     final double? cached = _rowExtentCache[key];
     if (cached != null) return cached;
     final double extent = _measureRowExtent(
       cue.text,
       rowWidth,
       bold,
-      favorited: favorited,
+      favorited: starred,
       effectSpan: effectSpan,
     );
     _rowExtentCache.store(key, extent);
@@ -1165,25 +1200,35 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   /// 十几万次收藏谓词，帧耗时随行数线性涨。这里把一次构建内算过的行高按下标
   /// 记下：布局 / 滚动帧只读数组。
   ///
-  /// 生命期 = 一次构建：两个列表构建点（经典 / M3E）进来先 [_resetRowExtentMemo]，
+  /// 生命期 = 一次整表构建：两个列表构建点（经典 / M3E）进来先 [_beginListBuild]，
   /// 字号 / 字体 / 宽度档位这些会改行高的输入都经 setState 重建，自然换一份新备忘；
-  /// 同一次构建里行高与已构建的行严格一致。不重建也可能变的输入另作备忘键：行宽
-  /// （父级只改约束）、当前句（加粗改断行，决定 [_isRowBold]）——任一变了整份作废，
-  /// 不依赖「换句一定 setState」这条隐式契约。
+  /// 同一次构建里行高与已构建的行严格一致。行宽（父级只改约束）作备忘键，变了整份作废。
+  /// 换句（加粗改断行，[_isRowBold]）不重建面板，由 [_applyCueMarker] 只作废旧行与新行。
   ///
-  /// 收藏态（M3E 收藏行多一颗星）是唯一靠重建作废的行高输入：[isCueFavorited] 是
+  /// 收藏态（M3E 收藏行多一颗星）与 [_favoritedByRaw] 一样靠重建作废：[isCueFavorited] 是
   /// 谓词、没有版本号可做键，逐行调它正是本备忘要省掉的开销。契约：收藏变化必须
-  /// 让面板重建（页面层 toggle 收藏后 setState，面板的 `isCueFavorited` 参数随之
-  /// 重新下发）；以后若改成不重建面板的 Listenable 驱动，必须同时在那条通知里调
-  /// [_resetRowExtentMemo]。
+  /// 让面板重建（页面层 toggle 收藏后 setState，面板随之重建）；列表自己触发的收藏
+  /// 由 [_favoriteCue] 核对。
   List<double?> _rowExtentMemo = const <double?>[];
   List<int>? _rowExtentMemoIndexes;
   double? _rowExtentMemoWidth;
-  int? _rowExtentMemoCurrentCue;
 
-  void _resetRowExtentMemo() {
+  /// 整表构建的开头：上一次构建的行高备忘与收藏判定作废，当前行与控制器对齐。
+  /// 返回本次的可见行。
+  List<int> _beginListBuild(List<AudioCue> cues) {
     _rowExtentMemoIndexes = null;
+    _favoritedByRaw.clear();
+    _currentRawRow = _representativeRaw(widget.controller.currentCueIndex);
+    _builtCues = cues;
+    _builtCuesLength = cues.length;
+    return _builtVisibleIndexes = _visibleCueIndexes(cues);
   }
+
+  bool _isRowFavorited(List<AudioCue> cues, int rawIndex) =>
+      _favoritedByRaw.putIfAbsent(
+        rawIndex,
+        () => widget.isCueFavorited(_rowCue(cues, rawIndex)),
+      );
 
   /// 可见行 [visibleIndex] 的行高：本次构建内同一份 [visibleIndexes]、同一行宽下
   /// 只量一次（见 [_rowExtentMemo]）。
@@ -1193,14 +1238,11 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     int visibleIndex,
     double rowWidth,
   ) {
-    final int currentCue = widget.controller.currentCueIndex;
     if (!identical(visibleIndexes, _rowExtentMemoIndexes) ||
         rowWidth != _rowExtentMemoWidth ||
-        currentCue != _rowExtentMemoCurrentCue ||
         _rowExtentMemo.length != visibleIndexes.length) {
       _rowExtentMemoIndexes = visibleIndexes;
       _rowExtentMemoWidth = rowWidth;
-      _rowExtentMemoCurrentCue = currentCue;
       _rowExtentMemo = List<double?>.filled(visibleIndexes.length, null);
     }
     final double? memo = _rowExtentMemo[visibleIndex];
@@ -1210,6 +1252,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       _rowCue(cues, rawIndex),
       rowWidth,
       bold: _isRowBold(rawIndex),
+      favorited: _isRowFavorited(cues, rawIndex),
       effectSpan: _effectSpanForRow(cues, rawIndex),
     );
     _rowExtentMemo[visibleIndex] = extent;
@@ -1279,12 +1322,12 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     InlineSpan? effectSpan,
   }) {
     final TextPainter painter = TextPainter(
-      // 与 [SubtitleTranscriptText] 渲染特效行同构：特效 span 挂在行样式之下。
+      // 与 [SubtitleTranscriptText] 渲染特效行同构：特效 span 挂在行样式之下，方向取自内容。
       text: effectSpan == null
           ? TextSpan(text: text, style: style)
           : TextSpan(style: style, children: <InlineSpan>[effectSpan]),
       textAlign: TextAlign.start,
-      textDirection: _textDirection,
+      textDirection: contentTextDirection(text),
       textScaler: _textScaler,
       textHeightBehavior: heightBehavior,
       maxLines: null,
@@ -1299,8 +1342,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
 
   /// 行是否按「当前播放」加粗——加粗会改变断行，故行高测量必须同步判定
   /// （与 [_buildRowText] 的 `selected` 同源，BUG-1034）。
-  bool _isRowBold(int rawIndex) =>
-      rawIndex == _representativeRaw(widget.controller.currentCueIndex);
+  bool _isRowBold(int rawIndex) => rawIndex == _currentRawRow;
 
   double _estimatedScrollOffsetForVisibleIndex(
     int visibleIndex,
@@ -1355,17 +1397,12 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     _cueMarker = _readCueMarker();
     _lastControllerCueIndex = _followCueIndex();
     _lastSubtitleCuesLoading = widget.controller.isSubtitleCuesLoading;
-    // BUG-841：当前句可能落在被折叠的重复项上——追踪其**代表行** raw（列表渲染的唯一行），
-    // 否则高亮 / 滚动定位不到（rowKey 按代表行 raw 挂）。
-    final int initialRawIndex = _representativeRaw(_lastControllerCueIndex);
-    _scrollTargetRawIndex = _isCurrentCueVisible(initialRawIndex)
-        ? initialRawIndex
-        : null;
-    _retainRowKeyFor(_scrollTargetRawIndex);
+    _currentRawRow = _representativeRaw(widget.controller.currentCueIndex);
     // 滚动控制器在首次 [didChangeDependencies] 里建：初始偏移要按**真实**的行形态
     // （M3E / 经典）与排版环境估算，这些只能从 context 读。
     _attachPlaybackListeners();
     _listenSearchRequests();
+    listenTo(PaintingBinding.instance.systemFonts, _onSystemFontsChanged);
     // PR#1032 审查 B1：挂载即对齐水位线。Ctrl+F 在列表关着时按下，页面会先开列表再立刻 +1，
     // 而面板要到下一帧才 mount —— 那一刻 notifier 上零监听者。只靠 addListener 的边沿
     // 通知必然丢掉这次请求（症状：第一次 Ctrl+F 只把列表开出来，要再按一次才出搜索框）。
@@ -1493,12 +1530,6 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       _lastControllerCueIndex = _followCueIndex();
       _lastSubtitleCuesLoading = widget.controller.isSubtitleCuesLoading;
       _lastScrolledIndex = -1;
-      final int currentRep = _representativeRaw(_lastControllerCueIndex);
-      _scrollTargetRawIndex = _isCurrentCueVisible(currentRep)
-          ? currentRep
-          : null;
-      _rowKeys.clear();
-      _retainRowKeyFor(_scrollTargetRawIndex);
       _scheduleScrollToCurrentCue();
     }
     // PR#1032 审查 B1：换了请求通道就重挂监听并重新对齐水位线（新通道可能已经有未服务的请求）。
@@ -1520,6 +1551,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _rowSignal.dispose();
+    _extentSignal.dispose();
     super.dispose();
   }
 
@@ -1527,12 +1560,35 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   /// 再复制（同行或换行）重新计时。BUG-2093：见 [_copiedRawIndex]。
   void _markCueCopied(int rawIndex) {
     _copyFeedbackTimer?.cancel();
-    _copyFeedbackTimer = Timer(
-      kCopyFeedbackDuration,
-      () => setState(() => _copiedRawIndex = null),
-    );
-    if (_copiedRawIndex != rawIndex) {
-      setState(() => _copiedRawIndex = rawIndex);
+    _copyFeedbackTimer = Timer(kCopyFeedbackDuration, () => _setCopied(null));
+    _setCopied(rawIndex);
+  }
+
+  void _setCopied(int? rawIndex) {
+    if (_copiedRawIndex == rawIndex) return;
+    _copiedRawIndex = rawIndex;
+    _rowSignal.notify();
+  }
+
+  void _setHovered(int index, {required bool inside}) {
+    if (inside == (_hoveredIndex == index)) return;
+    _hoveredIndex = inside ? index : -1;
+    _rowSignal.notify();
+  }
+
+  void _setFocusWithin(int index, {required bool inside}) {
+    if (inside == (_focusWithinIndex == index)) return;
+    _focusWithinIndex = inside ? index : -1;
+    _rowSignal.notify();
+  }
+
+  /// 列表自己触发的收藏：页面层改完收藏会让面板重建；没重建的调用方在这里补上，否则按行缓存的
+  /// 判定会一直停在旧值。
+  Future<void> _favoriteCue(AudioCue cue, int rawIndex) async {
+    await widget.onFavoriteCue(cue);
+    if (!mounted) return;
+    if (_favoritedByRaw[rawIndex] != widget.isCueFavorited(cue)) {
+      setState(() {});
     }
   }
 
@@ -1576,6 +1632,13 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     );
   }
 
+  /// 字体在运行期装好 / 换掉：字宽变了，行文本自己会重排，按旧字宽量的行高也要整份作废——换句只重量两行，
+  /// 不重建就一直拿旧行高裁掉多出来的那行（BUG-1034）。行高变了偏移也跟着变，当前句重新居中。
+  void _onSystemFontsChanged() {
+    setState(() => _lastScrolledIndex = -1);
+    _scheduleScrollToCurrentCue();
+  }
+
   // 在两个空档之间跳转时，控制器的命中仍是 -1，只有位置推送会到。
   // 普通播放仍在同一空档时跳过定位，避免每帧扫描整条字幕轨。
   void _onPositionChanged() {
@@ -1605,17 +1668,61 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     final bool cuesLoading = widget.controller.isSubtitleCuesLoading;
     final bool cueChanged = currentIndex != _lastControllerCueIndex;
     final bool loadingChanged = cuesLoading != _lastSubtitleCuesLoading;
-    if (!markerChanged && !cueChanged && !loadingChanged) return;
+    final List<AudioCue> cues = widget.controller.cues;
+    final bool cuesReplaced =
+        !identical(cues, _builtCues) || cues.length != _builtCuesLength;
+    if (!markerChanged && !cueChanged && !loadingChanged && !cuesReplaced) {
+      return;
+    }
     _lastControllerCueIndex = currentIndex;
     _lastSubtitleCuesLoading = cuesLoading;
-    setState(() {
-      // BUG-841：追踪代表行 raw（当前句可能是被折叠的重复项）。
-      _scrollTargetRawIndex = currentIndex >= 0
-          ? _representativeRaw(currentIndex)
-          : null;
-      _retainRowKeyFor(_scrollTargetRawIndex);
-    });
+    if (loadingChanged || cuesReplaced || _favoriteRowsChanged(cues)) {
+      setState(() {});
+    } else {
+      _applyCueMarker(cues);
+    }
     if (cueChanged) _scheduleScrollToCurrentCue();
+  }
+
+  /// 收藏档的成员是不是与画着的不同了。收藏谓词可以在面板不重建的情况下变（TODO-632 / BUG-359），
+  /// 收藏档的列表成员由它决定，所以这一档换句时重跑一遍谓词核对；全部档的成员与它无关。
+  bool _favoriteRowsChanged(List<AudioCue> cues) {
+    if (_filter != VideoSubtitleListFilter.favorites) return false;
+    _favoritedByRaw.clear();
+    return !listEquals(_visibleCueIndexes(cues), _builtVisibleIndexes);
+  }
+
+  /// 换句：只动旧的当前行与新的当前行。行的样子由 [_rowSignal] 逐行比对；加粗改断行，这两行的行高
+  /// 重量一次，真变了才让列表重新布局。
+  void _applyCueMarker(List<AudioCue> cues) {
+    final int previousRow = _currentRawRow;
+    // BUG-841：当前句可能是被折叠的重复项，高亮的是它的代表行（列表渲染的唯一行）。
+    _currentRawRow = _representativeRaw(widget.controller.currentCueIndex);
+    if (previousRow != _currentRawRow) {
+      final bool moved = _remeasureRow(cues, previousRow);
+      if (_remeasureRow(cues, _currentRawRow) || moved) _extentSignal.notify();
+    }
+    _rowSignal.notify();
+  }
+
+  /// 重量 [rawIndex] 行的行高（这次构建还没量过的不用管），返回变了没有。
+  bool _remeasureRow(List<AudioCue> cues, int rawIndex) {
+    final double? width = _rowExtentMemoWidth;
+    if (rawIndex < 0 ||
+        width == null ||
+        !identical(_rowExtentMemoIndexes, _builtVisibleIndexes)) {
+      return false;
+    }
+    final int visible = _visibleIndexForRawIndex(
+      rawIndex,
+      _builtVisibleIndexes,
+    );
+    if (visible < 0) return false;
+    final double? before = _rowExtentMemo[visible];
+    if (before == null) return false;
+    _rowExtentMemo[visible] = null;
+    return _visibleRowExtent(cues, _builtVisibleIndexes, visible, width) !=
+        before;
   }
 
   void _scheduleScrollToCurrentCue() {
@@ -1626,6 +1733,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       _scrollPostFrameScheduled = false;
       if (mounted) _scrollToCurrentCueIfNeeded();
     });
+    // 换到视口外的句子时没有一行要重建，不会自己排帧；帧后回调要有一帧才会跑。
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _scrollToCurrentCueIfNeeded() {
@@ -1633,8 +1742,9 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     final int rawIndex = _followCueIndex();
     final List<AudioCue> cues = widget.controller.cues;
     if (rawIndex < 0 || rawIndex >= cues.length) return;
-    final List<int> visibleIndexes = _visibleCueIndexes(cues);
-    // BUG-841：当前句若是被折叠的重复项，定位到其代表行（列表渲染的唯一行、rowKey 所在）。
+    // 用列表此刻画着的那份可见行：收藏档 / 搜索态重算会得到新列表，行高备忘随之整份作废。
+    final List<int> visibleIndexes = _builtVisibleIndexes;
+    // BUG-841：当前句若是被折叠的重复项，定位到其代表行（列表渲染的唯一行）。
     final int currentIndex = _representativeRaw(rawIndex);
     final int visibleIndex = _visibleIndexForRawIndex(
       currentIndex,
@@ -1643,15 +1753,13 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     if (visibleIndex < 0 || visibleIndex == _lastScrolledIndex) return;
     if (!_scrollController.hasClients) return;
     _lastScrolledIndex = visibleIndex;
-    _scrollTargetRawIndex = currentIndex;
-    _retainRowKeyFor(currentIndex);
     // 自动跟随滚动：墨水屏 / 系统「减弱动态效果」下归零，直接到位。
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     const Curve curve = FushiMotion.enter;
     // 可变行高下优先用 ensureVisible 把当前行精确居中（alignment 0.5）；目标行已挂载
     // 才有 RenderObject。未挂载（在远处视口外）时先按估算行高粗滚使其进入视口、下一帧
     // 再精确居中（TODO-340）。
-    final BuildContext? rowContext = _rowKeys[currentIndex]?.currentContext;
+    final BuildContext? rowContext = _mountedRows.contextOf(currentIndex);
     if (rowContext != null) {
       FushiFocusScroll.ensureVisible(rowContext, duration: duration);
       return;
@@ -1664,14 +1772,11 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       cues,
       rowWidth,
     );
-    final AudioCue targetCue = _rowCue(cues, currentIndex);
-    final double rowExtent = _rowExtentForCue(
-      targetCue,
+    final double rowExtent = _visibleRowExtent(
+      cues,
+      visibleIndexes,
+      visibleIndex,
       rowWidth,
-      effectSpan: _effectSpanForRow(cues, currentIndex),
-      // 与 [_estimatedScrollOffsetForVisibleIndex] / 真实渲染同源判加粗：目标行正在播放
-      // 时加粗，落在静默 gap 里回落到的最近行则不加粗（BUG-1484），否则估算行高偏大。
-      bold: _isRowBold(currentIndex),
     );
     final double target = rowOffset - (viewport / 2) + (rowExtent / 2);
     final double clamped = target.clamp(
@@ -1688,7 +1793,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     // 粗滚后下一帧目标行多半已挂载，再精确居中一次。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final BuildContext? settled = _rowKeys[currentIndex]?.currentContext;
+      final BuildContext? settled = _mountedRows.contextOf(currentIndex);
       if (settled != null) {
         FushiFocusScroll.ensureVisible(settled, duration: duration);
       }
@@ -1720,8 +1825,6 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   void _toggleTapLookup() {
     setState(() {
       _tapLookup = !_tapLookup;
-      // 行文本是否登记命中随之翻转，旧 key 映射作废。
-      _rowKeys.clear();
     });
     widget.onTapLookupChanged?.call(_tapLookup);
   }
@@ -1735,8 +1838,6 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     setState(() {
       _fontScaleIndex = next;
       _lastScrolledIndex = -1;
-      // 字号变 → 行高变，旧 visibleIndex→key 映射作废（TODO-340）。
-      _rowKeys.clear();
     });
     // BUG-878：通知页面层把新档位落 Drift preferences（null 时纯本地调整）。
     widget.onFontScaleIndexChanged?.call(next);
@@ -1751,8 +1852,6 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       _filter = picked;
       _hoveredIndex = -1;
       _lastScrolledIndex = -1;
-      // 过滤集变 → visibleIndex 重排，旧 visibleIndex→key 映射作废（TODO-340）。
-      _rowKeys.clear();
       _clearCueCaches();
     });
     // xlzGuK5YmD：通知页面层记住这次的页签。
@@ -1791,7 +1890,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   /// 保证「收藏 N 句」= 导出 N 句。
   List<AudioCue> _favoriteCuesForExport(List<AudioCue> cues) => <AudioCue>[
     for (final int i in _listBaseRawIndexes(cues))
-      if (widget.isCueFavorited(_rowCue(cues, i))) _rowCue(cues, i),
+      if (_isRowFavorited(cues, i)) _rowCue(cues, i),
   ];
 
   /// BUG-1907：页面层（整表快捷键）请求打开搜索。
@@ -1855,8 +1954,6 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     if (value == _searchQuery) return;
     setState(() {
       _searchQuery = value;
-      // 过滤集变 → 旧 visibleIndex→key 映射作废（与 _setFilter 同理）。
-      _rowKeys.clear();
       _clearCueCaches();
     });
   }
@@ -1866,7 +1963,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     // [_listBaseRawIndexes]），与 favorites 档实际渲染的行一一对应。
     int count = 0;
     for (final int i in _listBaseRawIndexes(cues)) {
-      if (widget.isCueFavorited(_rowCue(cues, i))) count++;
+      if (_isRowFavorited(cues, i)) count++;
     }
     return count;
   }
@@ -1963,7 +2060,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       case VideoSubtitleListFilter.favorites:
         indexes = <int>[
           for (final int i in base)
-            if (widget.isCueFavorited(_rowCue(cues, i))) i,
+            if (_isRowFavorited(cues, i)) i,
         ];
         break;
     }
@@ -1987,13 +2084,6 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     // raw→代表行→可见位置映射；当前句落在被折叠的重复项时，定位到其代表行。
     final int rep = _cachedRepresentativeByRaw[rawIndex] ?? rawIndex;
     return _cachedVisibleIndexByRawIndex[rep] ?? -1;
-  }
-
-  bool _isCurrentCueVisible(int rawIndex) {
-    final List<AudioCue> cues = widget.controller.cues;
-    if (rawIndex < 0 || rawIndex >= cues.length) return false;
-    final List<int> visibleIndexes = _visibleCueIndexes(cues);
-    return _visibleIndexForRawIndex(rawIndex, visibleIndexes) >= 0;
   }
 
   double _initialScrollOffsetForCurrentCue() {
@@ -2035,10 +2125,6 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     _cachedEffectSpanByRaw.clear();
   }
 
-  void _retainRowKeyFor(int? rawIndex) {
-    _rowKeys.removeWhere((int key, _) => key != rawIndex);
-  }
-
   String _filterLabel(VideoSubtitleListFilter filter) {
     switch (filter) {
       case VideoSubtitleListFilter.all:
@@ -2051,7 +2137,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   @override
   Widget build(BuildContext context) {
     // BUG-874：把当前可见行的命中实现绑给查词浮层 dismiss barrier；每帧重置行 cue 登记表，
-    // 仅本帧真正构建（itemBuilder 调用）的行回填，避免读到上一帧的旧 cue。
+    // 仅本帧真正构建（列表 delegate 调用）的行回填，避免读到上一帧的旧 cue。
     widget.hitTester?.bindHitTest(_hitTestRows);
     _rowHitCues.clear();
     // BUG-1034：行高测量必须用与渲染一致的排版环境（文字缩放 / 书写方向）。
@@ -2072,14 +2158,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     }
     final ColorScheme cs = widget.colorScheme;
     final List<AudioCue> cues = widget.controller.cues;
-    final List<int> visibleIndexes = _visibleCueIndexes(cues);
-    _resetRowExtentMemo();
-    // BUG-841：当前句可能是被折叠的重复项——映射到其代表行 raw（列表渲染的唯一行）供高亮
-    // 与 rowKey 保留，否则当前句落在重复拷贝时整行都不高亮。
-    final int currentIndex = _representativeRaw(
-      widget.controller.currentCueIndex,
-    );
-    _retainRowKeyFor(currentIndex >= 0 ? currentIndex : _scrollTargetRawIndex);
+    final List<int> visibleIndexes = _beginListBuild(cues);
     final bool showLoading =
         cues.isEmpty && widget.controller.isSubtitleCuesLoading;
     // BUG-1907：Ctrl+F 必须由面板**自己**接一份。
@@ -2123,11 +2202,9 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                     ? _buildLoading(cs)
                     : cues.isEmpty || visibleIndexes.isEmpty
                     ? _buildEmpty(cs, cuesLoaded: cues.isNotEmpty)
-                    // 行高按真实文本布局测量（[_rowExtentForCue]，BUG-1034），与
-                    // itemExtentBuilder 的硬约束一致，长句换行不会被裁掉末行。每行包
-                    // 一个 GlobalKey（存 _rowKeys，按 rawIndex）供 ensureVisible 自动滚动。
-                    : ListView.builder(
-                        controller: _scrollController,
+                    : _buildRowList(
+                        cues: cues,
+                        visibleIndexes: visibleIndexes,
                         // 经典面板同样铺进底部安全区，只给最后一行留出被遮的一截。
                         // 不传（0）时保持 null：沿用 ListView 自取 MediaQuery 内边距的旧行为。
                         padding: widget.safeAreaInsets.bottom > 0
@@ -2135,38 +2212,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                                 bottom: widget.safeAreaInsets.bottom,
                               )
                             : null,
-                        // BUG-878：Ctrl / ⌘ 按住时禁列表滚动，让 Ctrl+滚轮只缩字号
-                        // （[_handleZoomWheel]）；松开恢复默认滚动物理。
-                        physics: _zoomModifierHeld
-                            ? const NeverScrollableScrollPhysics()
-                            : null,
-                        itemExtentBuilder:
-                            (int i, SliverLayoutDimensions dimensions) {
-                              if (i < 0 || i >= visibleIndexes.length) {
-                                return null;
-                              }
-                              return _visibleRowExtent(
-                                cues,
-                                visibleIndexes,
-                                i,
-                                dimensions.crossAxisExtent,
-                              );
-                            },
-                        itemCount: visibleIndexes.length,
-                        itemBuilder: (BuildContext _, int i) {
-                          final int rawIndex = visibleIndexes[i];
-                          final AudioCue cue = _rowCue(cues, rawIndex);
-                          final bool selected = rawIndex == currentIndex;
-                          final bool trackKey =
-                              selected || rawIndex == _scrollTargetRawIndex;
-                          final Key rowKey = trackKey
-                              ? _rowKeys.putIfAbsent(rawIndex, GlobalKey.new)
-                              : ValueKey<int>(rawIndex);
-                          return KeyedSubtree(
-                            key: rowKey,
-                            child: _buildRow(cs, cue, i, rawIndex, selected),
-                          );
-                        },
+                        rowBuilder: _buildRow,
+                        colorScheme: cs,
                       ),
               ),
             ),
@@ -2525,24 +2572,90 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     );
   }
 
+  /// 两种排法共用的列表。行高按真实文本布局测量（[_rowExtentForCue]，BUG-1034），与
+  /// itemExtentBuilder 的硬约束一致，长句换行不会被裁掉末行。
+  ///
+  /// 行只在自己的 [_RowLook] 变了时重建；行高变了（[_extentSignal]）只换一份 itemExtentBuilder
+  /// 让列表重新布局，[SliverChildDelegate] 是同一份，行不跟着重建。
+  Widget _buildRowList({
+    required List<AudioCue> cues,
+    required List<int> visibleIndexes,
+    required EdgeInsets? padding,
+    required ColorScheme colorScheme,
+    required _RowBuilder rowBuilder,
+  }) {
+    final SliverChildBuilderDelegate rows = SliverChildBuilderDelegate((
+      BuildContext _,
+      int i,
+    ) {
+      final int rawIndex = visibleIndexes[i];
+      final AudioCue cue = _rowCue(cues, rawIndex);
+      return FushiMountedRow<int>(
+        key: ValueKey<int>(rawIndex),
+        rows: _mountedRows,
+        row: rawIndex,
+        child: FushiRowSelector<_RowLook>(
+          changes: _rowSignal,
+          select: () => _rowLook(cues, i, rawIndex),
+          builder: (BuildContext context, _RowLook look) =>
+              rowBuilder(context, colorScheme, cue, i, rawIndex, look),
+        ),
+      );
+    }, childCount: visibleIndexes.length);
+    return ListenableBuilder(
+      listenable: _extentSignal,
+      builder: (BuildContext _, Widget? _) => ListView.custom(
+        controller: _scrollController,
+        padding: padding,
+        // BUG-878：Ctrl / ⌘ 按住时禁列表滚动，让 Ctrl+滚轮只缩字号
+        // （[_handleZoomWheel]）；松开恢复默认滚动物理。
+        physics: _zoomModifierHeld
+            ? const NeverScrollableScrollPhysics()
+            : null,
+        itemExtentBuilder: (int i, SliverLayoutDimensions dimensions) {
+          if (i < 0 || i >= visibleIndexes.length) return null;
+          return _visibleRowExtent(
+            cues,
+            visibleIndexes,
+            i,
+            dimensions.crossAxisExtent,
+          );
+        },
+        semanticChildCount: visibleIndexes.length,
+        childrenDelegate: rows,
+      ),
+    );
+  }
+
+  /// 行 [rawIndex]（可见位置 [index]）此刻的样子。
+  _RowLook _rowLook(List<AudioCue> cues, int index, int rawIndex) => (
+    selected: rawIndex == _currentRawRow,
+    previous: _isPreviousRow(rawIndex),
+    hovered: index == _hoveredIndex,
+    focusWithin: index == _focusWithinIndex,
+    copied: rawIndex == _copiedRawIndex,
+    favorited: _isRowFavorited(cues, rawIndex),
+  );
+
   Widget _buildRow(
+    BuildContext context,
     ColorScheme cs,
     AudioCue cue,
     int index,
     int rawIndex,
-    bool selected,
+    _RowLook look,
   ) {
+    final bool selected = look.selected;
     // BUG-874：可查词时给本行文本一个稳定 [GlobalKey]（按 builder 下标）并登记所属 cue，供
     // [_hitTestRows] 反查。不可查词（onLookupCue==null）时不登记，行为与历史一致。
     final GlobalKey? textKey = _lookupCue == null
         ? null
         : _rowTextKeys.putIfAbsent(index, GlobalKey.new);
     if (textKey != null) _rowHitCues[index] = cue;
-    final bool hovered = index == _hoveredIndex;
     // 收藏（[favorited]）是持久属性，不抢「正在播 / hover」的背景色：用左侧竖色条 +
     // 行内实心星标记，与两种瞬态背景正交叠加（BUG-264）。背景优先级仍为
     // current > hover。
-    final bool favorited = widget.isCueFavorited(cue);
+    final bool favorited = look.favorited;
     // 当前行前景色与 SubtitleTranscriptRow 的当前行底色成对（MD3 tonal 容器 /
     // Apple 中性填充），由共享行统一给出。
     final Color tsColor = SubtitleTranscriptRow.secondaryColorOf(
@@ -2556,10 +2669,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       selected: selected,
     );
     return MouseRegion(
-      onEnter: (_) => setState(() => _hoveredIndex = index),
-      onExit: (_) {
-        if (_hoveredIndex == index) setState(() => _hoveredIndex = -1);
-      },
+      onEnter: (_) => _setHovered(index, inside: true),
+      onExit: (_) => _setHovered(index, inside: false),
       child: _withRowMenuGestures(
         cue: cue,
         rawIndex: rawIndex,
@@ -2571,8 +2682,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
           child: SubtitleTranscriptRow(
             colorScheme: cs,
             selected: selected,
-            hovered: hovered,
-            previous: _isPreviousRow(rawIndex),
+            hovered: look.hovered,
+            previous: look.previous,
             favorited: favorited,
             leading: SizedBox(
               width: _timestampColumnWidth,
@@ -2597,7 +2708,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
               textKey,
               effectSpan: _effectSpanForRow(widget.controller.cues, rawIndex),
             ),
-            trailing: _buildRowActions(cs, cue, rawIndex, selected, favorited),
+            trailing: _buildRowActions(context, cs, cue, rawIndex, look),
           ),
         ),
       ),
@@ -2657,19 +2768,21 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   }
 
   Widget _buildRowActions(
+    BuildContext context,
     ColorScheme cs,
     AudioCue cue,
     int rawIndex,
-    bool selected,
-    bool favorited,
+    _RowLook look,
   ) {
+    final bool selected = look.selected;
+    final bool favorited = look.favorited;
+    final bool copied = look.copied;
     final Color iconColor = SubtitleTranscriptRow.secondaryColorOf(
       context,
       cs,
       selected: selected,
     );
     final double iconSize = _effectiveFontSize + 2;
-    final bool copied = rawIndex == _copiedRawIndex;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -2698,7 +2811,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
           tooltip: t.collection_sentence,
           color: favorited ? cs.primary : iconColor,
           size: iconSize,
-          onPressed: () => widget.onFavoriteCue(cue),
+          onPressed: () => _favoriteCue(cue, rawIndex),
         ),
       ],
     );
@@ -2711,12 +2824,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   Widget _buildM3ePanel(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final List<AudioCue> cues = widget.controller.cues;
-    final List<int> visibleIndexes = _visibleCueIndexes(cues);
-    _resetRowExtentMemo();
-    final int currentIndex = _representativeRaw(
-      widget.controller.currentCueIndex,
-    );
-    _retainRowKeyFor(currentIndex >= 0 ? currentIndex : _scrollTargetRawIndex);
+    final List<int> visibleIndexes = _beginListBuild(cues);
     final bool showLoading =
         cues.isEmpty && widget.controller.isSubtitleCuesLoading;
     final Widget body;
@@ -2725,9 +2833,9 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     } else if (cues.isEmpty || visibleIndexes.isEmpty) {
       body = _buildM3eEmpty(cs, cuesLoaded: cues.isNotEmpty);
     } else {
-      final int count = visibleIndexes.length;
-      body = ListView.builder(
-        controller: _scrollController,
+      body = _buildRowList(
+        cues: cues,
+        visibleIndexes: visibleIndexes,
         // 底部：面板压进系统底部安全区（iOS 横屏 home 指示条），列表内容一路
         // 铺到面板底、只给最后一行留出被遮的那一截（反馈 Lgp-nUrh6V）。
         padding: EdgeInsets.fromLTRB(
@@ -2736,32 +2844,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
           _kM3eListPaddingH,
           8 + widget.safeAreaInsets.bottom,
         ),
-        physics: _zoomModifierHeld
-            ? const NeverScrollableScrollPhysics()
-            : null,
-        itemExtentBuilder: (int i, SliverLayoutDimensions dimensions) {
-          if (i < 0 || i >= count) return null;
-          return _visibleRowExtent(
-            cues,
-            visibleIndexes,
-            i,
-            dimensions.crossAxisExtent,
-          );
-        },
-        itemCount: count,
-        itemBuilder: (BuildContext _, int i) {
-          final int rawIndex = visibleIndexes[i];
-          final AudioCue cue = _rowCue(cues, rawIndex);
-          final bool selected = rawIndex == currentIndex;
-          final bool trackKey = selected || rawIndex == _scrollTargetRawIndex;
-          final Key rowKey = trackKey
-              ? _rowKeys.putIfAbsent(rawIndex, GlobalKey.new)
-              : ValueKey<int>(rawIndex);
-          return KeyedSubtree(
-            key: rowKey,
-            child: _buildM3eRow(context, cs, cue, i, rawIndex, selected),
-          );
-        },
+        rowBuilder: _buildM3eRow,
+        colorScheme: cs,
       );
     }
     // 贴边布局列：底色（不透明 surfaceContainer）铺满整列、含安全区；不留外边距、
@@ -3245,17 +3329,17 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     AudioCue cue,
     int index,
     int rawIndex,
-    bool selected,
+    _RowLook look,
   ) {
     final GlobalKey? textKey = _lookupCue == null
         ? null
         : _rowTextKeys.putIfAbsent(index, GlobalKey.new);
     if (textKey != null) _rowHitCues[index] = cue;
-    final bool hovered = index == _hoveredIndex;
-    final bool focusWithin = index == _focusWithinIndex;
-    final bool favorited = widget.isCueFavorited(cue);
-    final bool copied = rawIndex == _copiedRawIndex;
-    final bool showActions = hovered || focusWithin || copied;
+    final bool selected = look.selected;
+    final bool hovered = look.hovered;
+    final bool favorited = look.favorited;
+    final bool copied = look.copied;
+    final bool showActions = hovered || look.focusWithin || copied;
     final Duration stateDuration = fushiMotionDuration(
       context,
       FushiMotion.medium,
@@ -3264,7 +3348,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     final Color hoverSurface = FushiDesignTokens.of(context).surfaces.overlay;
     final Color background = selected
         ? cs.primaryContainer
-        : _isPreviousRow(rawIndex)
+        : look.previous
         ? cs.primaryContainer.withValues(alpha: hovered ? 0.55 : 0.32)
         : hovered
         ? hoverSurface
@@ -3369,7 +3453,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                     tooltip: t.collection_sentence,
                     color: favorited ? cs.tertiary : secondary,
                     size: iconSize,
-                    onPressed: () => widget.onFavoriteCue(cue),
+                    onPressed: () => _favoriteCue(cue, rawIndex),
                   ),
                 ],
               ),
@@ -3384,20 +3468,10 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       child: Focus(
         canRequestFocus: false,
         skipTraversal: true,
-        onFocusChange: (bool has) {
-          if (has) {
-            if (_focusWithinIndex != index) {
-              setState(() => _focusWithinIndex = index);
-            }
-          } else if (_focusWithinIndex == index) {
-            setState(() => _focusWithinIndex = -1);
-          }
-        },
+        onFocusChange: (bool has) => _setFocusWithin(index, inside: has),
         child: MouseRegion(
-          onEnter: (_) => setState(() => _hoveredIndex = index),
-          onExit: (_) {
-            if (_hoveredIndex == index) setState(() => _hoveredIndex = -1);
-          },
+          onEnter: (_) => _setHovered(index, inside: true),
+          onExit: (_) => _setHovered(index, inside: false),
           // 触屏没有悬停：长按行弹出行菜单；桌面右键同一份菜单（行尾悬停动作列之外的
           // 编辑字幕 / 还原原文只在菜单里）。
           child: _withRowMenuGestures(
@@ -3567,7 +3641,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       case 1:
         if (widget.onCopyCue(cue)) _markCueCopied(rawIndex);
       case 2:
-        await widget.onFavoriteCue(cue);
+        await _favoriteCue(cue, rawIndex);
       case 3:
         await widget.onEditCue?.call(cue);
       case 4:

@@ -846,9 +846,10 @@ const List<String> _deviceLocalTables = <String>[
   // book_uid 可能是另一份片源，设备本地。无外键，删除 / 回灌顺序无约束。
   'video_content_fingerprints',
   // v172：本地 MV 自动匹配的视频声纹 / 已对齐记录。纯缓存、由本机文件算出，键是本机
-  // 路径与 track_uid，设备本地。无外键，删除 / 回灌顺序无约束。
+  // 路径与 track_uid，设备本地。v191 起配对外键指着视频表，子表在前。
   'music_video_prints',
   'music_video_match_checks',
+  'music_video_match_files',
   // v185：自动导入歌单的列表文件指纹（本机那份文件的修改时刻 / 大小 / 摘要 + 导入基线），
   // 设备本地。无外键，删除 / 回灌顺序无约束。
   'music_playlist_file_imports',
@@ -924,6 +925,7 @@ const List<String> _deviceLocalTablesParentFirst = <String>[
   'media_link_ai_verdicts',
   'video_content_fingerprints',
   'music_video_prints',
+  'music_video_match_files',
   'music_video_match_checks',
   'music_playlist_file_imports',
   'game_voice_casts',
@@ -1231,13 +1233,13 @@ Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
-    for (final EpubBookRow b in await db.getAllEpubBooks()) {
-      if (keep.contains(b.bookKey)) continue;
-      // Default (tombstone: false): stripping a book from an export copy is
-      // NOT a user deletion, so it must never write a resurrection tombstone
-      // into the backup DB (TODO-1195 part B interaction).
-      await db.deleteEpubBook(b.bookKey);
-    }
+    // Default (tombstone: false): stripping a book from an export copy is
+    // NOT a user deletion, so it must never write a resurrection tombstone
+    // into the backup DB (TODO-1195 part B interaction).
+    await db.deleteEpubBooks(<String>[
+      for (final EpubBookRow b in await db.getAllEpubBooks())
+        if (!keep.contains(b.bookKey)) b.bookKey,
+    ]);
     await db.customStatement('VACUUM');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
@@ -1263,16 +1265,14 @@ Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
-    for (final VideoBookRow v in await db.allVideoBooks()) {
-      if (keep.contains(v.bookUid)) continue;
-      await db.transaction(() async {
-        await db.deleteVideoBook(v.bookUid);
-        await db.customUpdate(
-          'DELETE FROM video_progress WHERE video_uid = ?',
-          variables: <Variable<Object>>[Variable<String>(v.bookUid)],
-        );
-      });
-    }
+    final List<String> dropped = <String>[
+      for (final VideoBookRow v in await db.allVideoBooks())
+        if (!keep.contains(v.bookUid)) v.bookUid,
+    ];
+    await db.transaction(() async {
+      await db.deleteVideoBooks(dropped, removeFromCollections: false);
+      await db.deleteVideoProgressOf(dropped);
+    });
     await db.customStatement('VACUUM');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
@@ -1303,10 +1303,12 @@ Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
   );
   try {
     final AudiobookRepository audiobooks = AudiobookRepository(db);
-    for (final AudiobookRow a in await db.getAllAudiobooks()) {
-      if (keep.contains(a.bookKey)) continue;
-      await audiobooks.deleteAudiobookIdentity(audiobookIdForBook(a.bookKey));
-    }
+    await db.transaction(() async {
+      for (final AudiobookRow a in await db.getAllAudiobooks()) {
+        if (keep.contains(a.bookKey)) continue;
+        await audiobooks.deleteAudiobookIdentity(audiobookIdForBook(a.bookKey));
+      }
+    });
     await db.customStatement('VACUUM');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
@@ -3412,9 +3414,11 @@ class BackupService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      for (final String name in names) {
-        await db.deleteDictionaryMeta(name);
-      }
+      await db.transaction(() async {
+        for (final String name in names) {
+          await db.deleteDictionaryMeta(name);
+        }
+      });
       await db.customStatement('VACUUM');
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
     } finally {

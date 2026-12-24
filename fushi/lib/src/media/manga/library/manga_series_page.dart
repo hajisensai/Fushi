@@ -11,7 +11,6 @@ import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
-import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -77,6 +76,8 @@ import 'package:fushi_audio/fushi_audio.dart'
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -249,8 +250,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   OnlineMangaUnavailable? _refreshError;
   Future<void> Function()? _challengeRetry;
 
-  /// 章节排序：初值读全局偏好（阅读器章节抽屉同一份），切换即写回。
-  bool _newestFirst = true;
+  /// 章节排序：全局偏好（阅读器章节抽屉同一份）。没有 AppModel 时只在本页生效。
+  bool get _newestFirst =>
+      _prefsOrNull?.mangaChapterListNewestFirst ?? _localNewestFirst;
+  bool _localNewestFirst = true;
   bool _unreadOnly = false;
 
   /// 正文滚动（窄屏整页 / 宽屏右栏）：快速滚动条与「跳到当前章节」都挂在它上。
@@ -355,6 +358,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     }
   }
 
+  /// 偏好；没有 AppModel 的树（见 [_appModelOrNull]）里是 null。
+  PreferencesRepository? get _prefsOrNull =>
+      _appModelOrNull == null ? null : ref.read(preferencesRepositoryProvider);
+
   /// 书架半边，按需解析。解析不到就一直是 null，页面照常展示。
   OnlineMangaLibraryService? _shelfServiceFor(OnlineMangaLibraryEntry entry) {
     final OnlineMangaLibraryService? existing = _service;
@@ -405,8 +412,14 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   @override
   void initState() {
     super.initState();
-    _newestFirst =
-        _appModelOrNull?.prefsRepo.mangaChapterListNewestFirst ?? true;
+    if (_prefsOrNull case final PreferencesRepository prefs) {
+      listenTo(
+        PrefKeysListenable(prefs.core, const <String>{
+          'manga_chapter_list_newest_first',
+        }),
+        _onSortPrefChanged,
+      );
+    }
     unawaited(_load());
   }
 
@@ -2450,13 +2463,15 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 切换章节排序并写回全局偏好（阅读器章节抽屉同一份）。没有 AppModel（源浏览
   /// 立起的无 ProviderScope 树）时只在本页生效。
   void _toggleSort() {
-    setState(() => _newestFirst = !_newestFirst);
-    final AppModel? appModel = _appModelOrNull;
-    if (appModel != null) {
-      unawaited(
-        appModel.prefsRepo.setMangaChapterListNewestFirst(_newestFirst),
-      );
-    }
+    final bool next = !_newestFirst;
+    final PreferencesRepository? prefs = _prefsOrNull;
+    if (prefs != null) unawaited(prefs.setMangaChapterListNewestFirst(next));
+    setState(() => _localNewestFirst = next);
+  }
+
+  /// 切配置、阅读器抽屉里切换都会改它。
+  void _onSortPrefChanged() {
+    if (mounted) setState(() {});
   }
 
   /// 快速滚动条只跟正文那个滚动视图：宽屏两栏时左栏（hero）也会冒滚动通知。

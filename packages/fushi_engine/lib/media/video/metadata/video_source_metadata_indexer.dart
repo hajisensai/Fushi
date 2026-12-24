@@ -2,7 +2,11 @@ library;
 
 export 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
+import 'dart:async';
+import 'dart:math' show min;
+
+import 'package:drift/drift.dart' show Value;
+import 'package:fushi_engine/foundation/isolating_commit.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
@@ -13,7 +17,6 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_nfo_reader.dart';
 import 'package:fushi_engine/media/video/metadata/video_sidecar_artifact_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
@@ -55,8 +58,13 @@ class VideoSourceMetadataIndexer {
     final VideoScrapeOperationLease? lease =
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) return Future<bool>.value(false);
+    // 门只挡 maintenance：在线刮削、别端同步、删视频都能与本轮并行改作品行。判「还没
+    // 建档」因此一律在写入的那个事务里现读（[_settle]）。
     return _indexUnlocked(source).whenComplete(lease.release);
   }
+
+  /// 一次建档 / 取作品行的作品部数。
+  static const int _blockSize = 100;
 
   Future<bool> _indexUnlocked(SourceLibraryRow source) async {
     // 认领孤儿蓝光标题要把它们挂到一个真实来源行上；无来源范围没有扫描根、也没有
@@ -87,74 +95,63 @@ class VideoSourceMetadataIndexer {
       ),
     );
     final Map<int, _IndexedWorkRoot> indexed = <int, _IndexedWorkRoot>{};
-    for (final VideoSourceScrapeWork work in works) {
-      final VideoMetadataWorkRow? existing = work.collection == null
-          ? await database.getVideoMetadataWorkByBook(
-              work.members.single.bookUid,
-            )
-          : await database.getVideoMetadataWorkByCollection(
-              work.collection!.id,
-            );
-      final List<String> videoPaths = <String>[
-        for (final VideoBookRow member in work.members)
-          rootRegistry.localPathOrEmpty(member.videoPath),
-      ];
-      final String scopeRoot = videoScrapeRootFor(source, videoPaths);
-      if (existing != null) {
-        // 已建档作品：NFO 自作品行上次落库后没改过（或根本没有 NFO），这次读到的
-        // 内容上次已经吃进去了（在线刮削也经 mergeNfoAuthority 合并过），下面的
-        // 分支必然保留现行——只 stat 不解析，直接跳过。
-        final DateTime? nfoModifiedAt = await nfoReader.newestModifiedAt(
-          sourceRoot: scopeRoot,
-          videoPaths: videoPaths,
-        );
-        if (nfoModifiedAt == null ||
-            nfoModifiedAt.millisecondsSinceEpoch <= existing.updatedAt) {
-          indexed[existing.id] = _IndexedWorkRoot(
-            workId: existing.id,
-            root: _workRoot(work.members, scopeRoot),
-            memberPaths: _memberPaths(work),
-            episodic: work.isEpisodic,
+    for (int start = 0; start < works.length; start += _blockSize) {
+      final List<VideoSourceScrapeWork> block = works.sublist(
+        start,
+        min(start + _blockSize, works.length),
+      );
+      final _KnownWorks known = await _knownWorks(block);
+      final List<_WorkToSettle> unsettled = <_WorkToSettle>[];
+      for (final VideoSourceScrapeWork work in block) {
+        final VideoMetadataWorkRow? existing = known.of(work);
+        final List<String> videoPaths = <String>[
+          for (final VideoBookRow member in work.members)
+            rootRegistry.localPathOrEmpty(member.videoPath),
+        ];
+        final String scopeRoot = videoScrapeRootFor(source, videoPaths);
+        DateTime? nfoModifiedAt;
+        if (existing != null) {
+          // 已建档作品：NFO 自作品行上次落库后没改过（或根本没有 NFO），这次读到的
+          // 内容上次已经吃进去了（在线刮削也经 mergeNfoAuthority 合并过），下面的
+          // 分支必然保留现行——只 stat 不解析，直接跳过。
+          nfoModifiedAt = await nfoReader.newestModifiedAt(
+            sourceRoot: scopeRoot,
+            videoPaths: videoPaths,
           );
-          continue;
+          if (nfoModifiedAt == null ||
+              nfoModifiedAt.millisecondsSinceEpoch <= existing.updatedAt) {
+            indexed[existing.id] = _indexedRoot(existing.id, work, scopeRoot);
+            continue;
+          }
         }
+        unsettled.add(
+          _WorkToSettle(
+            work: work,
+            scopeRoot: scopeRoot,
+            nfoModifiedAt: nfoModifiedAt,
+            nfoMetadata: await nfoReader.readForPaths(
+              sourceRoot: scopeRoot,
+              fallbackTitle: work.title,
+              videoPaths: videoPaths,
+            ),
+          ),
+        );
       }
-      final VideoMetadataWork? nfoMetadata = await nfoReader.readForPaths(
-        sourceRoot: scopeRoot,
-        fallbackTitle: work.title,
-        videoPaths: videoPaths,
+      final List<({int workId, bool written})> settled = await commitInBlocks(
+        unsettled,
+        commit: (List<_WorkToSettle> part) =>
+            database.transaction(() => _settle(part, store)),
+        blockSize: _blockSize,
       );
-      final VideoMetadataLookup? existingLookup = existing == null
-          ? null
-          : await store.confirmedLookup(work);
-      final bool existingIsAniDb =
-          existingLookup?.provider == VideoMetadataProviderKind.anidb;
-      int workId;
-      if (existing != null && (existingIsAniDb || nfoMetadata == null)) {
-        // A source rescan never replaces an established AniDB identity (or
-        // its TMDB cross references) from a sidecar snapshot. With no external
-        // NFO it also preserves pre-AniDB metadata and historical identities;
-        // the canonical scrape path can migrate those only after AniDB has
-        // resolved successfully instead of erasing them during local indexing.
-        workId = existing.id;
-      } else {
-        final VideoMetadataWork metadata = nfoMetadata ?? _provisional(work);
-        workId = (await store.apply(
-          work,
-          metadata,
-          // 占位作品（没有 NFO）只补旧投影的空位：库里已有的旧刮削行带着在线身份与
-          // 简介，不能被文件名推出的空壳顶掉（BUG-5418 审查）。
-          preserveExistingLegacyProjection: nfoMetadata == null,
-          seasonEpisodesAuthoritative: metadata.seasons.isNotEmpty,
-        )).workId;
-        changed = true;
+      for (int i = 0; i < unsettled.length; i++) {
+        final (:int workId, :bool written) = settled[i];
+        if (written) changed = true;
+        indexed[workId] = _indexedRoot(
+          workId,
+          unsettled[i].work,
+          unsettled[i].scopeRoot,
+        );
       }
-      indexed[workId] = _IndexedWorkRoot(
-        workId: workId,
-        root: _workRoot(work.members, scopeRoot),
-        memberPaths: _memberPaths(work),
-        episodic: work.isEpisodic,
-      );
     }
 
     final List<VideoBookRow> books = (await database.allVideoBooks())
@@ -165,6 +162,9 @@ class VideoSourceMetadataIndexer {
         (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
       ),
     );
+    final Set<String> discExtraUids = <String>{};
+    final List<({VideoBookRow book, _IndexedWorkRoot owner, String kind})>
+    bindings = <({VideoBookRow book, _IndexedWorkRoot owner, String kind})>[];
     for (final VideoBookRow book in books) {
       final VideoLocalExtraMatch? match = classifyLocalVideoExtra(
         rootRegistry.localPathOrEmpty(book.videoPath),
@@ -180,7 +180,7 @@ class VideoSourceMetadataIndexer {
           rootRegistry.localPathOrEmpty(book.videoPath),
         );
       } else if (discMain != null) {
-        if (await _dropStaleDiscExtraEpisode(book)) changed = true;
+        discExtraUids.add(book.bookUid);
         // 蓝光特典挂在同盘父标题的作品下：同一个 PLAYLIST 目录里可能并排着几条
         // 正片级标题，按目录就近会二义，按「含父标题那条 .mpls 的作品」才唯一。
         // 正片不在库时父标题是顶上来的最长特典，它自己进了计划、有作品
@@ -195,77 +195,184 @@ class VideoSourceMetadataIndexer {
         continue;
       }
       if (owner == null) continue;
-      // 旧版本把 NCOP/NCED 当独立电影建立过 book-owned work。现在已能唯一绑定
-      // 父作品时原地清掉这份错误规范实体；VideoBook 本身不删，仍留在“全部视频”。
-      final int removed = await (database.delete(
-        database.videoMetadataWorks,
-      )..where((table) => table.bookUid.equals(book.bookUid))).go();
-      if (removed > 0) changed = true;
-      final String kind = _kindName(
-        match?.kind ?? VideoMetadataExtraKind.extra,
-      );
-      final VideoMetadataExtraRow? current = await database
-          .getVideoMetadataExtraByBook(book.bookUid);
-      if (current != null &&
-          current.extraKey == 'local:${book.bookUid}' &&
-          current.workId == owner.workId &&
-          current.kind == kind &&
-          current.sourceKind == 'local' &&
-          current.title == book.title &&
-          current.thumbnailPath == book.coverPath &&
-          current.sortOrder == 0) {
-        // 绑定没变：不写，免得每次启动都刷新 updatedAt、触发展示层整页重载。
-        continue;
-      }
-      changed = true;
-      final int now = DateTime.now().millisecondsSinceEpoch;
-      await database.upsertVideoMetadataExtra(
-        VideoMetadataExtrasCompanion.insert(
-          extraKey: 'local:${book.bookUid}',
-          workId: owner.workId,
-          bookUid: Value<String?>(book.bookUid),
-          kind: kind,
-          sourceKind: 'local',
-          title: book.title,
-          thumbnailPath: Value<StoredPath?>(book.coverPath),
-          sortOrder: const Value<int>(0),
-          updatedAt: now,
-        ),
-      );
+      bindings.add((
+        book: book,
+        owner: owner,
+        kind: _kindName(match?.kind ?? VideoMetadataExtraKind.extra),
+      ));
     }
+    if (await _dropStaleDiscExtraEpisodes(discExtraUids)) changed = true;
+    if (await _bindLocalExtras(bindings)) changed = true;
     return changed;
   }
 
-  /// 原盘特典 [book] 身上残留的刮削身份：选片判据改过之前它被选成盘标题、进了盘
+  /// 把 [works] 建档：已有作品行的保留，没有的写 NFO 资料或占位，返回同序的作品行 id。
+  /// 调用方已开事务——「有没有作品行」在同一个事务里现读，别的写手在读 NFO 的那段时间里
+  /// 刮好的作品不会被占位资料顶掉。
+  Future<List<({int workId, bool written})>> _settle(
+    List<_WorkToSettle> works,
+    VideoMetadataDatabaseStore store,
+  ) async {
+    final _KnownWorks known = await _knownWorks(<VideoSourceScrapeWork>[
+      for (final _WorkToSettle w in works) w.work,
+    ]);
+    final List<({int workId, bool written})?> settled =
+        List<({int workId, bool written})?>.filled(works.length, null);
+    final List<int> placeholders = <int>[];
+    for (int i = 0; i < works.length; i++) {
+      final _WorkToSettle w = works[i];
+      final VideoMetadataWorkRow? existing = known.of(w.work);
+      if (existing == null) {
+        if (w.nfoMetadata == null) placeholders.add(i);
+        continue;
+      }
+      // A source rescan never replaces an established AniDB identity (or
+      // its TMDB cross references) from a sidecar snapshot. With no external
+      // NFO it also preserves pre-AniDB metadata and historical identities;
+      // the canonical scrape path can migrate those only after AniDB has
+      // resolved successfully instead of erasing them during local indexing.
+      //
+      // [_WorkToSettle.nfoModifiedAt] 为空 = 预取时还没有作品行，这一行是读 NFO 期间别的
+      // 写手刚写的；有值则按此刻的 updatedAt 再比一次，期间被重写过的也算吃进去了。
+      final DateTime? nfoModifiedAt = w.nfoModifiedAt;
+      if (w.nfoMetadata == null ||
+          nfoModifiedAt == null ||
+          nfoModifiedAt.millisecondsSinceEpoch <= existing.updatedAt ||
+          (await store.confirmedLookup(w.work))?.provider ==
+              VideoMetadataProviderKind.anidb) {
+        settled[i] = (workId: existing.id, written: false);
+      }
+    }
+    if (placeholders.isNotEmpty) {
+      final List<int> ids = await store.applyPlaceholders(
+        <({VideoSourceScrapeWork work, VideoMetadataWork metadata})>[
+          for (final int i in placeholders)
+            (work: works[i].work, metadata: _provisional(works[i].work)),
+        ],
+      );
+      for (int k = 0; k < placeholders.length; k++) {
+        settled[placeholders[k]] = (workId: ids[k], written: true);
+      }
+    }
+    for (int i = 0; i < works.length; i++) {
+      if (settled[i] != null) continue;
+      final VideoMetadataWork metadata = works[i].nfoMetadata!;
+      settled[i] = (
+        workId: (await store.apply(
+          works[i].work,
+          metadata,
+          seasonEpisodesAuthoritative: metadata.seasons.isNotEmpty,
+        )).workId,
+        written: true,
+      );
+    }
+    return settled.nonNulls.toList();
+  }
+
+  /// 把本地特典绑到各自的作品，返回有没有写库。绑定没变的不写，免得每次启动都刷新
+  /// updatedAt、触发展示层整页重载。
+  Future<bool> _bindLocalExtras(
+    List<({VideoBookRow book, _IndexedWorkRoot owner, String kind})> bindings,
+  ) async {
+    if (bindings.isEmpty) return false;
+    final List<String> uids = <String>[
+      for (final b in bindings) b.book.bookUid,
+    ];
+    final Map<String, VideoMetadataExtraRow> current = await database
+        .getVideoMetadataExtrasByBooks(uids);
+    final bool ownsWorks = (await database.getVideoMetadataWorksFor(
+      collectionIds: const <int>[],
+      bookUids: uids,
+    )).isNotEmpty;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final List<VideoMetadataExtrasCompanion> rows =
+        <VideoMetadataExtrasCompanion>[
+          for (final (:VideoBookRow book, :_IndexedWorkRoot owner, :String kind)
+              in bindings)
+            if (current[book.bookUid] case final VideoMetadataExtraRow row
+                when row.extraKey == 'local:${book.bookUid}' &&
+                    row.workId == owner.workId &&
+                    row.kind == kind &&
+                    row.sourceKind == 'local' &&
+                    row.title == book.title &&
+                    row.thumbnailPath == book.coverPath &&
+                    row.sortOrder == 0)
+              ...const <VideoMetadataExtrasCompanion>[]
+            else
+              VideoMetadataExtrasCompanion.insert(
+                extraKey: 'local:${book.bookUid}',
+                workId: owner.workId,
+                bookUid: Value<String?>(book.bookUid),
+                kind: kind,
+                sourceKind: 'local',
+                title: book.title,
+                thumbnailPath: Value<StoredPath?>(book.coverPath),
+                sortOrder: const Value<int>(0),
+                updatedAt: now,
+              ),
+        ];
+    if (!ownsWorks && rows.isEmpty) return false;
+    return database.transaction(() async {
+      // 旧版本把 NCOP/NCED 当独立电影建立过 book-owned work。现在已能唯一绑定
+      // 父作品时原地清掉这份错误规范实体；VideoBook 本身不删，仍留在“全部视频”。
+      final int removed = ownsWorks
+          ? await database.deleteVideoMetadataWorksOfBooks(uids)
+          : 0;
+      await database.upsertVideoMetadataExtras(rows);
+      return removed > 0 || rows.isNotEmpty;
+    });
+  }
+
+  /// 原盘特典 [bookUids] 身上残留的刮削身份：选片判据改过之前它被选成盘标题、进了盘
   /// 合集，刮削按合集顺序给了它集号（《ぼっち・ざ・ろっく！》BD 每卷的采访被编成
   /// 第 3 集，集名、剧照都是「馳せサンズ」），或者单独成过一部作品（临时资料行顶着
   /// 「BOCCHI THE ROCK! 6 - 03」）。特典不进刮削计划，重刮不会再写它，这些行只会
   /// 一直顶着正片的集名 / 剧照。结构上已确证它是特典：删掉它的刮削行、解开分集
   /// 绑定——用户手动钉死的绑定（[kUserVerifiedMatchRating]）除外。有改动时返回 true。
-  Future<bool> _dropStaleDiscExtraEpisode(VideoBookRow book) async {
-    bool changed = false;
-    final VideoScrapeMetaRow? meta = await database.getVideoScrapeMeta(
-      book.bookUid,
+  Future<bool> _dropStaleDiscExtraEpisodes(Set<String> bookUids) async {
+    if (bookUids.isEmpty) return false;
+    final int dropped = await database.deleteVideoScrapeMetas(bookUids);
+    final int unbound = await database.unbindVideoMetadataEpisodes(
+      bookUids,
+      keepMatchRating: kUserVerifiedMatchRating,
     );
-    if (meta != null) {
-      await database.deleteVideoScrapeMeta(book.bookUid);
-      changed = true;
-    }
-    final int unbound =
-        await (database.update(database.videoMetadataEpisodes)..where(
-              (table) =>
-                  table.bookUid.equals(book.bookUid) &
-                  (table.anidbMatchRating.isNull() |
-                      table.anidbMatchRating
-                          .equals(kUserVerifiedMatchRating)
-                          .not()),
-            ))
-            .write(
-              const VideoMetadataEpisodesCompanion(
-                bookUid: Value<String?>(null),
-              ),
-            );
-    return changed || unbound > 0;
+    return dropped > 0 || unbound > 0;
+  }
+
+  _IndexedWorkRoot _indexedRoot(
+    int workId,
+    VideoSourceScrapeWork work,
+    String scopeRoot,
+  ) => _IndexedWorkRoot(
+    workId: workId,
+    root: _workRoot(work.members, scopeRoot),
+    memberPaths: _memberPaths(work),
+    episodic: work.isEpisodic,
+  );
+
+  /// [works] 在库里已有的作品行：合集作品按合集 id，单条作品按 `book_uid`。
+  Future<_KnownWorks> _knownWorks(List<VideoSourceScrapeWork> works) async {
+    final List<VideoMetadataWorkRow> rows = await database
+        .getVideoMetadataWorksFor(
+          collectionIds: <int>[
+            for (final VideoSourceScrapeWork w in works)
+              if (w.collection case final MediaCollectionRow c) c.id,
+          ],
+          bookUids: <String>[
+            for (final VideoSourceScrapeWork w in works)
+              if (w.collection == null) w.members.single.bookUid,
+          ],
+        );
+    return _KnownWorks(
+      byCollection: <int, VideoMetadataWorkRow>{
+        for (final VideoMetadataWorkRow row in rows)
+          if (row.collectionId case final int id) id: row,
+      },
+      byBook: <String, VideoMetadataWorkRow>{
+        for (final VideoMetadataWorkRow row in rows)
+          if (row.bookUid case final String uid) uid: row,
+      },
+    );
   }
 
   /// 认领本来源目录下没有来源的蓝光盘标题（BUG-3231 / 3233）。
@@ -281,9 +388,10 @@ class VideoSourceMetadataIndexer {
     // 按盘归组：一张盘读一次、一个事务认领完（[ensureBlurayDiscTitlesInLibrary]）。
     final Map<String, List<String>> orphansByDisc = <String, List<String>>{};
     final Map<String, String> discRootOf = <String, String>{};
-    for (final VideoBookRow row in await database.allVideoBooks()) {
-      if (row.sourceId != null ||
-          !isBlurayPlaylistPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
+    for (final VideoBookRow row in await (database.select(
+      database.videoBookEntries,
+    )..where((t) => t.sourceId.isNull())).get()) {
+      if (!isBlurayPlaylistPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
         continue;
       }
       if (!p.isWithin(
@@ -439,6 +547,37 @@ class VideoSourceMetadataIndexer {
     VideoMetadataExtraKind.deletedScene => 'deleted_scene',
     _ => kind.name,
   };
+}
+
+/// 一批作品在库里已有的作品行。
+class _KnownWorks {
+  const _KnownWorks({required this.byCollection, required this.byBook});
+
+  final Map<int, VideoMetadataWorkRow> byCollection;
+  final Map<String, VideoMetadataWorkRow> byBook;
+
+  VideoMetadataWorkRow? of(VideoSourceScrapeWork work) =>
+      switch (work.collection) {
+        final MediaCollectionRow collection => byCollection[collection.id],
+        null => byBook[work.members.single.bookUid],
+      };
+}
+
+/// 预取时还没建档、或 NFO 比作品行新的一部，等着在事务里落定。
+class _WorkToSettle {
+  const _WorkToSettle({
+    required this.work,
+    required this.scopeRoot,
+    required this.nfoModifiedAt,
+    required this.nfoMetadata,
+  });
+
+  final VideoSourceScrapeWork work;
+  final String scopeRoot;
+
+  /// 已建档作品的 NFO 最新修改时刻；预取时没有作品行为 null。
+  final DateTime? nfoModifiedAt;
+  final VideoMetadataWork? nfoMetadata;
 }
 
 class _IndexedWorkRoot {

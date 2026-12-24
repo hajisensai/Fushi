@@ -597,11 +597,13 @@ class VideoSourceScrapeCoordinator
     final Map<int, int> seasonIds = <int, int>{};
     final Map<(int, int), int> episodeIds = <(int, int), int>{};
     final Map<String, (int, int)> episodeOverrides = <String, (int, int)>{};
-    for (final VideoMetadataSeasonRow season
-        in await database.getVideoMetadataSeasons(workId)) {
+    for (final (
+          :VideoMetadataSeasonRow season,
+          :List<VideoMetadataEpisodeRow> episodes,
+        )
+        in await database.getVideoMetadataSeasonsWithEpisodes(workId)) {
       seasonIds[season.seasonNumber] = season.id;
-      for (final VideoMetadataEpisodeRow episode
-          in await database.getVideoMetadataEpisodes(season.id)) {
+      for (final VideoMetadataEpisodeRow episode in episodes) {
         episodeIds[(season.seasonNumber, episode.episodeNumber)] = episode.id;
         if (episode.bookUid case final String bookUid) {
           episodeOverrides[bookUid] = (
@@ -2560,14 +2562,11 @@ class VideoSourceScrapeCoordinator
       // 刮削按 AniDB 作品拆分是自动整理，不是用户拒绝这个分组（不记整理分组键）。
       await database.deleteMediaCollection(collection.id, userIntent: false);
     } else {
-      for (final String uid in splitUids) {
-        await database.removeFromCollection(
-          collection.id,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
-      }
+      await database
+          .removeAllFromCollection(collection.id, <CollectionMemberKey>[
+            for (final String uid in splitUids)
+              (mediaType: MediaKind.video.dbValue, entryKey: uid),
+          ], userIntent: false);
       await _store.removeCollectionOwnedWork(collection.id);
       await database.deleteCollectionScrapeMeta(collection.id);
     }
@@ -2743,7 +2742,7 @@ class VideoSourceScrapeCoordinator
   /// 主循环让哈希决定作品身份的前提是「已确认 / 已落库 / NFO / 路径显式 id 都
   /// 没有」（[_resolveWork] 的 `hashDecidesIdentity`）。合并预处理跑在主循环之前，
   /// 必须按同一优先级放行：用户手动确认过的散文件（身份持久在 book 级作品行）若被
-  /// 按哈希合进新合集，落库时 `_removeBookOwnedWorksForCollection` 会把那一行连同
+  /// 按哈希合进新合集，落库时 `VideoMetadataDatabaseStore.apply` 会把那一行连同
   /// 用户的确认一起删掉——哈希静默换掉了手动指定的身份，正是拆分路径明文禁止的
   /// 事，合并路径没有理由例外。
   Future<bool> _hasAuthoritativeIdentity(
@@ -2859,14 +2858,10 @@ class VideoSourceScrapeCoordinator
       name,
       collectionType: 'playlist',
     );
-    for (final VideoBookRow member in group.members) {
-      await database.addToCollection(
-        newId,
-        MediaKind.video,
-        member.bookUid,
-        userIntent: false,
-      );
-    }
+    await database.addAllToCollection(newId, <CollectionMemberAddition>[
+      for (final VideoBookRow member in group.members)
+        CollectionMemberAddition.of(MediaKind.video, member.bookUid),
+    ], userIntent: false);
     if (replacing != null) {
       await database.carryCollectionContentLanguage(
         targetId: newId,
@@ -4868,6 +4863,11 @@ class VideoSourceScrapeCoordinator
     Directory? directory;
     int downloaded = 0;
     final Set<String> seen = <String>{};
+    final Map<String, VideoMetadataPersonRow> people = await database
+        .getVideoMetadataPeopleByKeys(<String>{
+          for (final VideoMetadataCredit credit in metadata.credits)
+            VideoMetadataDatabaseStore.personKeyFor(credit.person),
+        });
     for (final VideoMetadataCredit credit in metadata.credits) {
       if (downloaded >= kVideoMetadataMaxStaffImages) break;
       final String? url = credit.person.profileUrl?.trim();
@@ -4876,9 +4876,7 @@ class VideoSourceScrapeCoordinator
         credit.person,
       );
       if (!seen.add(personKey)) continue;
-      final VideoMetadataPersonRow? row = await database.getVideoMetadataPerson(
-        personKey,
-      );
+      final VideoMetadataPersonRow? row = people[personKey];
       if (row == null) continue;
       if (row.profilePath case final StoredPath existing
           when File(rootRegistry.localPathOrEmpty(existing)).existsSync()) {
@@ -5953,7 +5951,7 @@ class VideoSourceScrapeCoordinator
     String? lastError,
   }) {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    return database.updateVideoSourceScrapeRun(
+    return database.finishVideoSourceScrapeRun(
       runId,
       VideoSourceScrapeRunsCompanion(
         status: Value<String>(status),

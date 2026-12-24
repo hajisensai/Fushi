@@ -83,6 +83,8 @@ class HomeWidgetGrid extends StatefulWidget {
     required this.onMove,
     required this.onRemove,
     required this.onResize,
+    this.viewportHeight,
+    this.onAutoSize,
     this.onConfigure,
     this.revealSlot,
     this.onRevealed,
@@ -91,6 +93,10 @@ class HomeWidgetGrid extends StatefulWidget {
   /// 可见组件，按布局顺序。
   final List<HomeWidgetItem> items;
   final HomeGridKind grid;
+
+  /// 页面里能给网格的高度：整份布局差一点点就放得下时，行高收一点凑整
+  /// （[homeWidgetFittedRowExtent]）。null = 行高只看宽度。
+  final double? viewportHeight;
   final bool editing;
   final HomeWidgetCellBuilder cellBuilder;
 
@@ -111,6 +117,10 @@ class HomeWidgetGrid extends StatefulWidget {
 
   /// 第 [index] 块改成 [size]（网格已钳进可调范围）。
   final void Function(int index, HomeWidgetSize size) onResize;
+
+  /// 第 [index] 块改回「自动」尺寸（尺寸面板里的按钮，只对
+  /// [HomeWidgetKind.adaptive] 出现）。
+  final void Function(int index)? onAutoSize;
 
   /// 改第 [index] 块的配置（「语言目标」格的语言）；只对可重复的组件
   /// （[HomeWidgetKind.repeatable]）出现右上角标 / 手柄 Y / 菜单键。
@@ -458,17 +468,26 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
   Future<void> _openSizePicker(String kind) async {
     final int index = _indexOf(kind);
     if (index < 0) return;
-    final HomeWidgetSize? picked = await showHomeWidgetSizePicker(
+    final HomeWidgetItem item = widget.items[index];
+    final HomeWidgetSizeChoice? picked = await showHomeWidgetSizePicker(
       context,
-      kind: widget.items[index].kind,
+      kind: item.kind,
       grid: widget.grid,
-      current: widget.items[index].size,
-      label: '${t.home_widget_resize} · ${widget.labelOf(widget.items[index])}',
+      current: item.size,
+      automatic: widget.onAutoSize == null || !item.kind.adaptive
+          ? null
+          : !item.fixed,
+      label: '${t.home_widget_resize} · ${widget.labelOf(item)}',
     );
     if (picked == null || !mounted || !widget.editing) return;
     final int now = _indexOf(kind);
-    if (now >= 0 && widget.items[now].size != picked) {
-      widget.onResize(now, picked);
+    if (now >= 0) {
+      switch (picked) {
+        case HomeWidgetAutoSize():
+          widget.onAutoSize?.call(now);
+        case HomeWidgetFixedSize(:final HomeWidgetSize size):
+          widget.onResize(now, size);
+      }
     }
     _focusNodes[kind]?.requestFocus();
   }
@@ -534,10 +553,8 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
         final double width = constraints.maxWidth;
         const double gap = kFushiCoverBlockSpacing;
         final int columns = widget.grid.columns;
-        final double rowExtent = homeWidgetRowExtent(widget.grid, width, gap);
         final double colWidth = (width - gap * (columns - 1)) / columns;
         _colWidth = colWidth;
-        _rowExtent = rowExtent;
         final bool rtl = Directionality.of(context) == TextDirection.rtl;
 
         final String? dragKind = _dragKind;
@@ -558,6 +575,17 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
           }
         }
         final HomeWidgetPacking packing = packHomeWidgets(shown, columns);
+        final double baseRow = homeWidgetRowExtent(widget.grid, width, gap);
+        final double? viewport = widget.viewportHeight;
+        final double rowExtent = viewport == null
+            ? baseRow
+            : homeWidgetFittedRowExtent(
+                packing.rowCount,
+                viewport,
+                baseRow,
+                gap,
+              );
+        _rowExtent = rowExtent;
         Rect rectOf(HomeWidgetPlacement p) {
           final double w = p.cols * colWidth + (p.cols - 1) * gap;
           final double h = p.rows * rowExtent + (p.rows - 1) * gap;

@@ -61,10 +61,12 @@ import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/peer_delete_operation.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart'
     show CanonicalJsonManifest;
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/host_request_observer.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
@@ -184,6 +186,61 @@ const int _kGzipOffloadMinBytes = 256 * 1024;
 /// 中间件作用域里的请求 / 响应（含不可发送的流）带进 `Isolate.run`。
 Future<List<int>> _gzipInIsolate(Uint8List plain) =>
     runIsolateWithRoots(() => gzip.encode(plain), debugName: 'gzip-response');
+
+/// 在一次性 isolate 里算 [plain] 的内容 ETag；顶层函数的理由同 [_gzipInIsolate]。
+Future<String> _etagInIsolate(Uint8List plain) =>
+    runIsolateWithRoots(() => weakContentEtag(plain), debugName: 'json-etag');
+
+/// [plain] 的内容 ETag 与接在 [previous] 之后的变更记录，在一次性 isolate 里算。
+Future<(String, BodyHistory)> _recordInIsolate(
+  Uint8List plain,
+  BodyHistory? previous,
+) => runIsolateWithRoots(() {
+  final String etag = weakContentEtag(plain);
+  return (etag, BodyHistory.record(previous, plain, etag));
+}, debugName: 'json-history');
+
+/// 增量要插入的字节超过这个数就放到一次性 isolate 里拼（同 [_kGzipOffloadMinBytes]）。
+const int _kDeltaInlineMaxInsert = 64 * 1024;
+
+Future<Uint8List?> _deltaInIsolate(
+  BodyHistory history,
+  String base,
+  Uint8List body,
+) => runIsolateWithRoots(
+  () => _encodeDelta(history.deltaFrom(base, body)),
+  debugName: 'json-delta',
+);
+
+Uint8List? _encodeDelta(BodyDelta? delta) =>
+    delta == null ? null : utf8.encode(jsonEncode(delta.toJson()));
+
+/// 正文 [body] 该怎么发给 [request]：它报了一份 [history] 认得的旧正文、增量又更小，就发
+/// 增量（附应答头 [kBodyDeltaHeader]），否则发整份。
+Future<(Uint8List, Map<String, String>)> _deltaOrWhole(
+  shelf.Request request,
+  Uint8List body,
+  BodyHistory? history,
+) async {
+  final String? base = request.headers[kBodyDeltaHeader];
+  if (base == null || history == null || !history.knows(base)) {
+    return (body, const <String, String>{});
+  }
+  final Uint8List? delta =
+      _encodeDelta(
+        history.deltaFrom(
+          base,
+          body,
+          maxInsert: min(_kDeltaInlineMaxInsert, body.length ~/ 2),
+        ),
+      ) ??
+      (body.length ~/ 2 > _kDeltaInlineMaxInsert
+          ? await _deltaInIsolate(history, base, body)
+          : null);
+  return delta == null || delta.length >= body.length
+      ? (body, const <String, String>{})
+      : (delta, <String, String>{kBodyDeltaHeader: base});
+}
 
 /// 请求上下文里标记信任区的键：P2P 隧道监听口进来的请求为 `'p2p'`。
 const String kFushiRequestZone = 'fushi.zone';
@@ -1312,6 +1369,7 @@ class FushiSyncServer {
   shelf.Handler _buildHandler() => const shelf.Pipeline()
       .addMiddleware(_requestObserver.middleware())
       .addMiddleware(_gzipTextMiddleware())
+      .addMiddleware(_conditionalJsonMiddleware())
       .addMiddleware(bodyLimitMiddleware())
       .addHandler(_handleRequest);
 
@@ -1497,6 +1555,94 @@ class FushiSyncServer {
     await _modules.disposeAll();
     await _screenOcr?.dispose();
     await _stopVideoFingerprintWarmup();
+  }
+
+  /// 每条 JSON GET 都是条件请求：200 应答带弱内容 ETag（正文摘要，[weakContentEtag]），
+  /// 请求的 `If-None-Match` 命中就回 304 空体，其余响应头照发。
+  ///
+  /// 收在这一层而不是各 handler：能力表、媒体清单、进度批量、在线源条目、删除墓碑、
+  /// WebDAV 上的设置快照每轮同步都要问一遍，内容多半没变；新加的 GET 端点天然有份。
+  /// 正文每次照常现算，版本就是正文本身，所以不存在「该失效没失效」。不带
+  /// `If-None-Match` 的老 client 照旧拿 200 全文。
+  ///
+  /// 不管的：自己已经带 ETag 的（后台所有者连摘要一起算好的清单体，[_conditionalBody]；
+  /// 导出包的续传验证器）、声明 `no-store` 的（凭据 / 整套设置）、边写边发的流。
+  shelf.Middleware _conditionalJsonMiddleware() =>
+      (shelf.Handler innerHandler) => (shelf.Request request) async {
+        final shelf.Response response = await innerHandler(request);
+        final Map<String, String> headers = response.headers;
+        if (request.method != 'GET' ||
+            response.statusCode != 200 ||
+            !(headers['content-type'] ?? '').toLowerCase().startsWith(
+              'application/json',
+            ) ||
+            headers.containsKey('etag') ||
+            (headers['cache-control'] ?? '').contains('no-store') ||
+            response.context[kShelfIoBufferOutput] == false) {
+          return response;
+        }
+        final BytesBuilder read = BytesBuilder(copy: false);
+        await response.read().forEach(read.add);
+        final Uint8List body = read.takeBytes();
+        final BodyHistory? history;
+        final String etag;
+        if (body.length >= kBodyDeltaMinBytes &&
+            request.headers.containsKey(kBodyDeltaHeader)) {
+          (etag, history) = await _recordJsonBody('${request.url}', body);
+        } else {
+          history = null;
+          etag = body.length >= _kGzipOffloadMinBytes
+              ? await _etagInIsolate(body)
+              : weakContentEtag(body);
+        }
+        final Map<String, String> conditional = <String, String>{
+          'ETag': etag,
+          // 允许对端缓存，但每次都要带 ETag 回来问（内容随时会变）。
+          'Cache-Control': 'no-cache',
+        };
+        if (ifNoneMatchHits(request.headers['if-none-match'], etag)) {
+          return shelf.Response.notModified(
+            headers: <String, String>{
+              for (final MapEntry<String, String> h in headers.entries)
+                if (!h.key.toLowerCase().startsWith('content-')) h.key: h.value,
+              ...conditional,
+            },
+          );
+        }
+        final (Uint8List bytes, Map<String, String> delta) =
+            await _deltaOrWhole(request, body, history);
+        return response.change(
+          headers: <String, String>{
+            ...conditional,
+            ...delta,
+            if (headers.containsKey('content-length'))
+              'Content-Length': '${bytes.length}',
+          },
+          body: bytes,
+        );
+      };
+
+  /// [_conditionalJsonMiddleware] 管的大正文的变更记录，键是路径 + 查询串，最近用过的在后。
+  /// 没有清单缓存可以挂，单独留着；只有哈希，不留正文。
+  final Map<String, BodyHistory> _jsonHistories = <String, BodyHistory>{};
+
+  static const int _jsonHistoriesMax = 32;
+
+  Future<(String, BodyHistory)> _recordJsonBody(
+    String route,
+    Uint8List body,
+  ) async {
+    final (String, BodyHistory) made = await _recordInIsolate(
+      body,
+      _jsonHistories[route],
+    );
+    _jsonHistories
+      ..remove(route)
+      ..[route] = made.$2;
+    if (_jsonHistories.length > _jsonHistoriesMax) {
+      _jsonHistories.remove(_jsonHistories.keys.first);
+    }
+    return made;
   }
 
   /// gzip 压缩 JSON/XML 文本响应（`Accept-Encoding: gzip` 内容协商）。
@@ -2267,7 +2413,7 @@ class ExportPackageCache {
     // 几 GB 的包同步哈希会冻住 host 所在 isolate（BUG-3756 同理）。
     try {
       _reprDigests[target.path] = await computeReprDigestSha256(target);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 只损失整体校验（client 退回长度校验），不影响下载本身。
       engineLog.log('ExportPackageCache.reprDigest', e, stack);
     }

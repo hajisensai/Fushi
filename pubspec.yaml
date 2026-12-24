@@ -209,6 +209,8 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/image_picker_android
   just_audio_media_kit:
     path: .dart_tool/fushi_patched/just_audio_media_kit
+  liquid_glass_widgets:
+    path: .dart_tool/fushi_patched/liquid_glass_widgets
   media_kit:
     path: .dart_tool/fushi_patched/media_kit
   package_info_plus:

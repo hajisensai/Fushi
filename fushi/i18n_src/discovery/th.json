@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "ไซต์ต้องการการยืนยันว่าเป็นมนุษย์",
   "discovery_download_queued": "เพิ่มในรายการดาวน์โหลดแล้ว",
   "discovery_empty": "ไม่มีผลลัพธ์",
-  "discovery_enter_query_hint": "ป้อนคำค้นหา",
   "discovery_filter_hide_suspected_manga": "ซ่อนที่สงสัยว่าเป็นมังงะ",
   "discovery_filter_hide_zero_seeders": "ซ่อนที่ไม่มีผู้แชร์",
   "discovery_game_type_all": "ทั้งหมด",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "เชื่อมต่อเซิร์ฟเวอร์",
   "discovery_source_add_title": "เพิ่มแหล่ง",
-  "discovery_source_capability_browsable": "เรียกดูโฟลเดอร์หรือค้นหา",
-  "discovery_source_capability_search_only": "ค้นหาเท่านั้น",
   "discovery_source_chip_browsable": "เรียกดูได้",
   "discovery_source_chip_pinned": "ปักหมุดแล้ว",
   "discovery_source_chip_preset": "ในตัว",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "ที่ปักหมุดก่อน แล้วตามลำดับของคุณ",
   "discovery_sources_settings_hint": "แหล่งในตัวที่มีส่วนร่วมในการค้นหา \"แหล่งทั้งหมด\" ของหน้าค้นพบ การเลือกแหล่งเดียวในดร็อปดาวน์จะใช้ได้เสมอ แม้จะปิดอยู่ที่นี่",
   "discovery_sources_settings_title": "แหล่งค้นพบ",
-  "discovery_sources_unavailable": "แหล่งทั้งหมดไม่พร้อมใช้งาน",
-  "discovery_torrent_failed": "ไม่สามารถเพิ่มงาน torrent ได้",
-  "discovery_torrent_pushed": "เพิ่มงาน torrent แล้ว"
+  "discovery_sources_unavailable": "แหล่งทั้งหมดไม่พร้อมใช้งาน"
 }

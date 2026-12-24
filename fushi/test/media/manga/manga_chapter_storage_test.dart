@@ -4,8 +4,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
-    show MokuroBlock, MokuroImage, MokuroPayload, MokuroSize, parseMangaJson;
+    show MokuroBlock, MokuroImage, MokuroPayload, MokuroSize;
 import 'package:path/path.dart' as p;
 
 /// 章目录布局与「已下载」判据（设计稿 2026-09-12 §2.1）。
@@ -167,26 +168,22 @@ void main() {
     expect(index[p.join(bookDir.path, 'chapters', 'nope')], isNull);
   });
 
-  test(
-    'readDownloadedChapterPayload 用调用方的 parse，并把 payload 交回（manga-4）',
-    () async {
-      final Directory dir = await writeChapter(
-        '/c/1',
-        urls: <String>['images/page-000001.jpg'],
-      );
-      int parses = 0;
-      final payload = await readDownloadedChapterPayload(
-        dir,
-        parse: (String source) async {
-          parses++;
-          return parseMangaJson(source);
-        },
-      );
-      expect(parses, 1);
-      expect(payload, isNotNull);
-      expect(payload!.images.single.url, 'images/page-000001.jpg');
-    },
-  );
+  test('判过关的那份直接交回，内容坏的章交回 null（manga-4）', () async {
+    final Directory dir = await writeChapter(
+      '/c/1',
+      urls: <String>['images/page-000001.jpg'],
+    );
+    final MokuroPayload? payload = await readDownloadedChapterPayload(dir);
+    expect(payload!.images.single.url, 'images/page-000001.jpg');
+    final MangaJsonDocument? document = await readDownloadedChapterDocument(
+      dir,
+    );
+    expect(document!.urls, <String>['images/page-000001.jpg']);
+    mangaChapterJsonFile(dir).writeAsStringSync(
+      '{"pages":[{"url":"images/page-000001.jpg","blocks":[{"box":nope}]}]}',
+    );
+    expect(await readDownloadedChapterPayload(dir), isNull);
+  });
 
   group('源端页身份旁注（review-interconnect-page-id-on-download）', () {
     MokuroPayload payloadOf(List<(String, int, int)> pages) => MokuroPayload(

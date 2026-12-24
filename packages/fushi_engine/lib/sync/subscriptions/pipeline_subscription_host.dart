@@ -350,17 +350,17 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
         ),
       );
     } else {
-      for (final VideoDownloadSubscriptionRow row
-          in await db.getVideoDownloadSubscriptions()) {
-        if (!row.enabled) continue;
-        await db.updateVideoDownloadSubscription(
-          row.subscriptionId,
-          VideoDownloadSubscriptionsCompanion(
-            nextCheckAt: Value<int?>(now),
-            updatedAt: Value<int>(now),
-          ),
-        );
-      }
+      await db.updateVideoDownloadSubscriptions(
+        <String>[
+          for (final VideoDownloadSubscriptionRow row
+              in await db.getVideoDownloadSubscriptions())
+            if (row.enabled) row.subscriptionId,
+        ],
+        VideoDownloadSubscriptionsCompanion(
+          nextCheckAt: Value<int?>(now),
+          updatedAt: Value<int>(now),
+        ),
+      );
     }
     await svc.checkNow();
   }

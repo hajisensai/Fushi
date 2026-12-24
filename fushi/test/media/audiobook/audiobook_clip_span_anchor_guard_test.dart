@@ -89,6 +89,18 @@ void main() {
         );
       });
 
+      test('BUG-6411: 歌词页拖选的导出只认选中的行', () {
+        expect(
+          methodBody(audiobookPart, '_buildAudiobookClipPlan({'),
+          contains('singleFileCueSpan(lyricsSelection.cues)'),
+        );
+        expect(
+          methodBody(audiobookPart, 'void _exportAudiobookClip() {'),
+          contains('_selection.lyricsSelection != null ||'),
+          reason: '解析不出时必须拒绝，不能回落当前句。',
+        );
+      });
+
       test('_buildAudiobookClipPlan anchors via matchableSpan, not the raw '
           'sentence range', () {
         // BUG-1320：构造器返回类型改成记录 ({plan, range})，签名不再以 `(` 结尾；

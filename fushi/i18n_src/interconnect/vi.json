@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Chuyển cấu hình cần kết nối HTTPS tới máy chủ. Hãy ghép nối lại với máy chủ để kết nối dùng HTTPS.",
   "interconnect_profile_reason_pairing": "Máy chủ chỉ chấp nhận chuyển cấu hình từ thiết bị đã ghép nối. Hãy ghép nối lại thiết bị này với máy chủ rồi thử lại.",
   "interconnect_profile_reason_unavailable": "Máy chủ chưa có cấu hình nào để chia sẻ. Hãy tải một cấu hình lên từ một thiết bị trước.",
-  "interconnect_profile_section": "Tệp cấu hình",
   "interconnect_profile_unsupported": "Máy chủ đã ghép nối không hỗ trợ chuyển cấu hình (cần HTTPS và phiên bản mới hơn).",
   "interconnect_profile_upload": "Tải cấu hình lên máy chủ",
   "interconnect_profile_upload_desc": "Gửi cấu hình đang dùng của thiết bị này tới máy chủ đã ghép nối, nơi nó được thêm thành một cấu hình mới.",

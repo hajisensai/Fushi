@@ -187,6 +187,14 @@ _users = <String, ({Set<String> states, String why})>{
     states: <String>{},
     why: '本机作为 host 时自己目录的位置身份，用的是本机设备 id，不是所连 host 的键',
   ),
+  'packages/fushi_engine/lib/media/video/video_archive.dart': (
+    states: <String>{},
+    why: '磁盘路径的真身键（RealPathResolver.identityOf），与所连 host 无关',
+  ),
+  'packages/fushi_engine/lib/storage/real_path_resolver.dart': (
+    states: <String>{},
+    why: '磁盘路径的真身键定义处，与所连 host 无关',
+  ),
   'packages/fushi_server/lib/src/server_srs.dart': (
     states: <String>{},
     why: '服务端自己目录的位置身份，用的是本机设备 id，不是所连 host 的键',
@@ -230,6 +238,10 @@ _users = <String, ({Set<String> states, String why})>{
   'fushi/lib/src/sync/sync_orchestrator/aggregate.part.dart': (
     states: <String>{'sourceShareLedger'},
     why: '来源共享账本分账',
+  ),
+  'fushi/lib/src/sync/sync_orchestrator/video_metadata.part.dart': (
+    states: <String>{'videoMetadataPull'},
+    why: '刮削元数据的拉取基线与账只对一台 host 成立',
   ),
   'fushi/lib/src/sync/sync_orchestrator/dictionaries.part.dart': (
     states: <String>{'remoteDictionaryCatalog'},

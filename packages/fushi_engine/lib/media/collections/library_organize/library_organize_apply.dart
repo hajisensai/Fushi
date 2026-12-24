@@ -52,23 +52,14 @@ Future<Set<int>> applyOrganizeActions(
           ))
             '${i.mediaType}\u0000${i.entryKey}',
         };
-        for (final OrganizeEntry e in a.entries) {
-          for (final OrganizeMemberRow r in e.rows) {
-            if (!present.contains('${r.mediaType}\u0000${r.entryKey}')) {
-              continue;
-            }
-            // 自动移出入口：用户亲手放进来 / 撤销过移出的成员（pinned）拒绝移出，
-            // 不改合集所有权（AI 库管家设计稿 §7）。
-            final CollectionAutoRemoveResult result = await db
-                .removeFromCollectionAutomatically(
-                  c.id,
-                  r.mediaType,
-                  r.entryKey,
-                );
-            if (result != CollectionAutoRemoveResult.removed) continue;
-            removed.add(r);
-          }
-        }
+        final List<OrganizeMemberRow> leaving = <OrganizeMemberRow>[
+          for (final OrganizeEntry e in a.entries)
+            for (final OrganizeMemberRow r in e.rows)
+              if (present.remove('${r.mediaType}\u0000${r.entryKey}')) r,
+        ];
+        // 自动移出入口：用户亲手放进来 / 撤销过移出的成员（pinned）拒绝移出，
+        // 不改合集所有权（AI 库管家设计稿 §7）。
+        removed.addAll(await _removeAutomatically(db, c.id, leaving));
         if (removed.isEmpty) continue;
         touched.add(c.id);
         await _record(
@@ -108,34 +99,28 @@ Future<Set<int>> applyOrganizeActions(
         final Set<String> inTo = await _memberKeysOf(db, to.id);
         final List<OrganizeMemberRow> moved = <OrganizeMemberRow>[];
         final List<OrganizeMemberRow> added = <OrganizeMemberRow>[];
+        final List<OrganizeMemberRow> leaving = <OrganizeMemberRow>[];
         for (final OrganizeEntry e in a.entries) {
           // 用户从去处移出过（整卷看主行）：不挪，留在原处——先移出再发现放不进去
           // 会让它变成散条目。
           if (tombstoned.contains(e.tombstoneKey)) continue;
           for (final OrganizeMemberRow r in e.rows) {
             final String key = '${r.mediaType}\u0000${r.entryKey}';
-            if (!inFrom.contains(key) || tombstoned.contains(r.tombstoneKey)) {
+            if (tombstoned.contains(r.tombstoneKey) || !inFrom.remove(key)) {
               continue;
             }
-            final CollectionAutoRemoveResult result = await db
-                .removeFromCollectionAutomatically(
-                  from.id,
-                  r.mediaType,
-                  r.entryKey,
-                );
-            if (result != CollectionAutoRemoveResult.removed) continue;
-            moved.add(r);
-            if (inTo.add(key)) {
-              await db.addToCollectionRaw(
-                to.id,
-                r.mediaType,
-                r.entryKey,
-                userIntent: false,
-              );
-              added.add(r);
-            }
+            leaving.add(r);
           }
         }
+        moved.addAll(await _removeAutomatically(db, from.id, leaving));
+        added.addAll(<OrganizeMemberRow>[
+          for (final OrganizeMemberRow r in moved)
+            if (inTo.add('${r.mediaType}\u0000${r.entryKey}')) r,
+        ]);
+        await db.addAllToCollection(to.id, <CollectionMemberAddition>[
+          for (final OrganizeMemberRow r in added)
+            CollectionMemberAddition(r.mediaType, r.entryKey),
+        ], userIntent: false);
         if (moved.isEmpty) continue;
         touched
           ..add(from.id)
@@ -266,13 +251,12 @@ Future<Set<int>> applyOrganizeActions(
         );
       case OrganizeActionKind.tag:
         final int tagId = await db.getOrCreateTagByName(a.name!);
-        final List<String> hosts = <String>[];
-        for (final OrganizeEntry e in a.entries) {
-          if (e.mediaType != MediaKind.video.dbValue) continue;
-          await db.addTagToVideoBook(e.entryKey, tagId);
-          hosts.add(e.entryKey);
-        }
+        final List<String> hosts = <String>[
+          for (final OrganizeEntry e in a.entries)
+            if (e.mediaType == MediaKind.video.dbValue) e.entryKey,
+        ];
         if (hosts.isEmpty) continue;
+        await db.addTagToVideoBooks(hosts, tagId);
         await _record(
           db,
           runId,
@@ -467,17 +451,41 @@ Future<List<OrganizeMemberRow>> _addRows(
     for (final OrganizeMemberRow r in e.rows) {
       if (present.contains('${r.mediaType}\u0000${r.entryKey}')) continue;
       if (tombstoned.contains(r.tombstoneKey)) continue;
-      await db.addToCollectionRaw(
-        c.id,
-        r.mediaType,
-        r.entryKey,
-        userIntent: false,
-      );
       added.add(r);
     }
   }
+  await db.addAllToCollection(c.id, <CollectionMemberAddition>[
+    for (final OrganizeMemberRow r in added)
+      CollectionMemberAddition(r.mediaType, r.entryKey),
+  ], userIntent: false);
   return added;
 }
+
+/// 走自动移出入口移出 [rows]，返回真移出了的（用户钉住的留在原处）。
+Future<List<OrganizeMemberRow>> _removeAutomatically(
+  FushiDatabase db,
+  int collectionId,
+  List<OrganizeMemberRow> rows,
+) async {
+  if (rows.isEmpty) return const <OrganizeMemberRow>[];
+  final Map<CollectionMemberKey, CollectionAutoRemoveResult> results = await db
+      .removeAllFromCollectionAutomatically(collectionId, <CollectionMemberKey>[
+        for (final OrganizeMemberRow r in rows)
+          (mediaType: r.mediaType, entryKey: r.entryKey),
+      ]);
+  return <OrganizeMemberRow>[
+    for (final OrganizeMemberRow r in rows)
+      if (results[(mediaType: r.mediaType, entryKey: r.entryKey)] ==
+          CollectionAutoRemoveResult.removed)
+        r,
+  ];
+}
+
+List<CollectionMemberKey> _memberKeys(List<({String t, String k})> members) =>
+    <CollectionMemberKey>[
+      for (final ({String t, String k}) m in members)
+        (mediaType: m.t, entryKey: m.k),
+    ];
 
 List<Map<String, String>> _rowsJson(List<OrganizeMemberRow> rows) =>
     <Map<String, String>>[
@@ -563,16 +571,19 @@ Future<int> undoLibraryOrganizeChanges(
             c.organizeKey == r.organizeKey) {
           await db.deleteMediaCollection(c.id);
         } else {
-          for (final ({String t, String k}) m in _members(payload['members'])) {
-            await db.removeFromCollectionRaw(c.id, m.t, m.k);
-          }
+          await db.removeAllFromCollection(
+            c.id,
+            _memberKeys(_members(payload['members'])),
+          );
         }
         did = true;
       case 'add':
         if (c == null) break;
-        for (final ({String t, String k}) m in _members(payload['members'])) {
-          await db.removeFromCollectionRaw(c.id, m.t, m.k, userIntent: false);
-        }
+        await db.removeAllFromCollection(
+          c.id,
+          _memberKeys(_members(payload['members'])),
+          userIntent: false,
+        );
         did = true;
       case 'evict':
         // 移出最后一个成员时合集会被移空自删（不写合集墓碑）：按身份快照原 id 还原，
@@ -595,9 +606,11 @@ Future<int> undoLibraryOrganizeChanges(
       case 'move':
         // 去处：只移出这次才放进去的（原本就在的不动），走自动入口语义但写墓碑。
         if (c != null) {
-          for (final ({String t, String k}) m in _members(payload['added'])) {
-            await db.removeFromCollectionRaw(c.id, m.t, m.k, userIntent: false);
-          }
+          await db.removeAllFromCollection(
+            c.id,
+            _memberKeys(_members(payload['added'])),
+            userIntent: false,
+          );
         }
         final Object? rawFrom = payload['from'];
         if (rawFrom is! Map ||
@@ -630,10 +643,11 @@ Future<int> undoLibraryOrganizeChanges(
         final String? tagName = payload['tagName'] as String?;
         if (tagName == null) break;
         final int tagId = await db.getOrCreateTagByName(tagName);
-        for (final Object? v
-            in (payload['videos'] as List<Object?>? ?? const <Object?>[])) {
-          if (v is String) await db.removeTagFromVideoBook(v, tagId);
-        }
+        await db.removeTagFromVideoBooks(
+          (payload['videos'] as List<Object?>? ?? const <Object?>[])
+              .whereType<String>(),
+          tagId,
+        );
         did = true;
       case 'rename':
         final Object? oldName = payload['from'];
@@ -708,20 +722,18 @@ Future<void> _undoMergeSnapshot(
       organizeKey: s['key'] as String?,
       organizeAliases: sourceAliases,
     );
-    for (final ({String t, String k, bool pinned}) m in _membersWithPin(
+    final List<({String t, String k, bool pinned})> members = _membersWithPin(
       s['members'],
-    )) {
-      await db.addToCollectionRaw(
-        id,
-        m.t,
-        m.k,
-        userIntent: false,
-        pinnedByUser: m.pinned,
-      );
-      if (!before.contains('${m.t}\u0000${m.k}')) {
-        await db.removeFromCollectionRaw(c.id, m.t, m.k, userIntent: false);
-      }
-    }
+    );
+    await db.addAllToCollection(id, <CollectionMemberAddition>[
+      for (final ({String t, String k, bool pinned}) m in members)
+        CollectionMemberAddition(m.t, m.k, pinnedByUser: m.pinned),
+    ], userIntent: false);
+    await db.removeAllFromCollection(c.id, <CollectionMemberKey>[
+      for (final ({String t, String k, bool pinned}) m in members)
+        if (!before.contains('${m.t}\u0000${m.k}'))
+          (mediaType: m.t, entryKey: m.k),
+    ], userIntent: false);
   }
   final MediaCollectionRow? target = await db.getMediaCollectionById(c.id);
   if (target != null) {
@@ -772,17 +784,10 @@ Future<void> _restorePinned(
   FushiDatabase db,
   int collectionId,
   List<({String t, String k})> members,
-) async {
-  for (final ({String t, String k}) m in members) {
-    await db.addToCollectionRaw(
-      collectionId,
-      m.t,
-      m.k,
-      userIntent: false,
-      pinnedByUser: true,
-    );
-  }
-}
+) => db.addAllToCollection(collectionId, <CollectionMemberAddition>[
+  for (final ({String t, String k}) m in members)
+    CollectionMemberAddition(m.t, m.k, pinnedByUser: true),
+], userIntent: false);
 
 CollectionOrigin _originOr(Object? raw, CollectionOrigin fallback) =>
     raw is String ? CollectionOrigin.parse(raw) : fallback;
@@ -1366,21 +1371,14 @@ Future<void> _pinPresentMembers(
   FushiDatabase db,
   int collectionId,
   Set<String> keys,
-) async {
+) async => db.addAllToCollection(collectionId, <CollectionMemberAddition>[
   for (final MediaCollectionItemRow i in await db.getCollectionItems(
     collectionId,
-  )) {
-    if (i.pinnedByUser) continue;
-    if (!keys.contains(_memberSigPart(i.mediaType, i.entryKey))) continue;
-    await db.addToCollectionRaw(
-      collectionId,
-      i.mediaType,
-      i.entryKey,
-      userIntent: false,
-      pinnedByUser: true,
-    );
-  }
-}
+  ))
+    if (!i.pinnedByUser &&
+        keys.contains(_memberSigPart(i.mediaType, i.entryKey)))
+      CollectionMemberAddition(i.mediaType, i.entryKey, pinnedByUser: true),
+], userIntent: false);
 
 /// 用户处理一条待确认建议（返回处理后的状态；建议不存在或不在等确认返回 null）：
 /// - [OrganizeProposalDecision.accept]：以**用户身份**执行（`userIntent: true`）。合并
@@ -1531,13 +1529,10 @@ _acceptProposal(FushiDatabase db, LibraryOrganizeProposalView view) async {
       final Map<String, Object?>? identity = removed.length == items.length
           ? await db.captureMediaCollectionSnapshot(target.id)
           : null;
-      for (final Map<String, Object?> m in removed) {
-        await db.removeFromCollectionRaw(
-          target.id,
-          m['t']! as String,
-          m['k']! as String,
-        );
-      }
+      await db.removeAllFromCollection(target.id, <CollectionMemberKey>[
+        for (final Map<String, Object?> m in removed)
+          (mediaType: m['t']! as String, entryKey: m['k']! as String),
+      ]);
       return (
         state: OrganizeProposalState.accepted,
         applied: <String, Object?>{
@@ -1673,17 +1668,14 @@ Future<bool> _undoRemoveMembers(
       return id;
     },
   );
-  final Set<String> restored = <String>{};
-  for (final ({String t, String k, int pos, bool pinned}) m in removed) {
-    await db.addToCollectionRaw(
-      id,
-      m.t,
-      m.k,
-      userIntent: false,
-      pinnedByUser: m.pinned,
-    );
-    restored.add(_memberSigPart(m.t, m.k));
-  }
+  await db.addAllToCollection(id, <CollectionMemberAddition>[
+    for (final ({String t, String k, int pos, bool pinned}) m in removed)
+      CollectionMemberAddition(m.t, m.k, pinnedByUser: m.pinned),
+  ], userIntent: false);
+  final Set<String> restored = <String>{
+    for (final ({String t, String k, int pos, bool pinned}) m in removed)
+      _memberSigPart(m.t, m.k),
+  };
   // 按移出前的位置插回：其余成员保持现有相对顺序，放回的按原下标升序插入。
   final List<CollectionMemberKey> order = <CollectionMemberKey>[
     for (final MediaCollectionItemRow i in await db.getCollectionItems(id))

@@ -5,6 +5,7 @@
 /// 同名字段都只经这里编码、比较，DAO、同步引擎、整理器不各写一份。
 library;
 
+import '../storage/stored_path.dart';
 import '../utils/media_title_fold.dart';
 import '../utils/stable_hash.dart';
 
@@ -142,3 +143,31 @@ String? titleOrganizeKey(String domain, String title) {
 /// 仍按自然键对齐（spec §8.7：合集名是 wire 自然键，两个系列不能同名）。
 String disambiguatedOrganizeName(String name, String organizeKey) =>
     '$name · ${fnv1a32Hex(organizeKey.codeUnits).substring(0, 4)}';
+
+/// 要新建的一个合集（[FushiDatabase.createMediaCollections]）。
+final class MediaCollectionDraft {
+  const MediaCollectionDraft(
+    this.name, {
+    this.collectionType = 'collection',
+    this.origin = CollectionOrigin.user,
+    this.organizeKey,
+    this.createdAt,
+    this.sourceFolderPath,
+  });
+
+  final String name;
+  final String collectionType;
+
+  /// 整理器（规则归组、AI 整理）建合集时标明来源与分组键（schema v124）。
+  final CollectionOrigin origin;
+  final String? organizeKey;
+
+  /// 建行时刻（毫秒）；null = 现在。同步落地「用户建的空合集」时传清单里的建行时刻
+  /// （BUG-5715），各端同一个值。
+  final int? createdAt;
+
+  /// 目录自动合集对应的目录。
+  final StoredPath? sourceFolderPath;
+
+  (String, String) get naturalKey => (name, collectionType);
+}

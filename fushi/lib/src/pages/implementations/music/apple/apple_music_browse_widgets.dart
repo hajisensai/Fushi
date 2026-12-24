@@ -14,16 +14,18 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoColors, CupertinoDynamicColor;
 import 'package:flutter/rendering.dart' show SliverConstraints;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show LiquidOval;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show fushiAppleSolidButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiAppleMetrics;
+    show FushiAppleMetrics, FushiAppleRow;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
@@ -107,46 +109,25 @@ class AppleMusicEqualizerGlyph extends StatelessWidget {
   );
 }
 
-/// Apple 列表行的按下高亮：按下整行铺 fill 底（不缩放），可聚焦、Enter 激活。
-class AppleMusicRowHighlight extends StatefulWidget {
-  const AppleMusicRowHighlight({
-    super.key,
-    required this.onTap,
-    required this.child,
-  });
+/// Apple 列表行的交互面：外层 [FushiFocusable] 是焦点停靠点（方向键 / 手柄、
+/// Enter 激活、焦点环），里面的公共 [FushiAppleRow] 铺悬停 / 按下底色（不缩放）。
+class _AppleMusicRowSurface extends StatelessWidget {
+  const _AppleMusicRowSurface({required this.onTap, required this.child});
 
   final VoidCallback? onTap;
   final Widget child;
 
   @override
-  State<AppleMusicRowHighlight> createState() => _AppleMusicRowHighlightState();
-}
-
-class _AppleMusicRowHighlightState extends State<AppleMusicRowHighlight> {
-  bool _pressed = false;
-
-  void _set(bool v) {
-    if (_pressed != v && mounted) setState(() => _pressed = v);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final FushiAppleColors c = appleColorsOf(context);
-    return Listener(
-      onPointerDown: widget.onTap == null ? null : (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: FushiFocusable(
-        onTap: widget.onTap,
-        borderRadius: FushiAppleRadii.of(context).highlightRadius,
-        child: AnimatedContainer(
-          duration: fushiMotionDuration(context, FushiMotion.micro),
-          decoration: BoxDecoration(
-            color: _pressed ? c.fill : c.fill.withValues(alpha: 0),
-            borderRadius: FushiAppleRadii.of(context).highlightRadius,
-          ),
-          child: widget.child,
-        ),
+    final BorderRadius radius = FushiAppleRadii.of(context).highlightRadius;
+    return FushiFocusable(
+      onTap: onTap,
+      borderRadius: radius,
+      child: FushiAppleRow(
+        onTap: onTap,
+        focusable: false,
+        borderRadius: radius,
+        child: child,
       ),
     );
   }
@@ -163,35 +144,36 @@ class AppleMusicMvBadge extends StatelessWidget {
   final VoidCallback onTap;
   final String semanticLabel;
 
+  /// 命中区 / 按下高亮圆的直径。
+  static const double _extent = 44;
+
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors c = appleColorsOf(context);
     final double k = FushiAppleMetrics.of(context).scale;
     return FushiFocusable(
       onTap: onTap,
-      child: Semantics(
-        button: true,
-        label: semanticLabel,
-        excludeSemantics: true,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: 3 * k),
-              decoration: BoxDecoration(
-                border: Border.all(color: c.tertiaryLabel),
-                borderRadius: FushiAppleRadii.of(context).badgeRadius,
-              ),
-              child: Text(
-                'MV',
-                style: appleMusicText(
-                  context,
-                  size: 9.5 * k,
-                  weight: FontWeight.w700,
-                  color: c.secondaryLabel,
-                ),
-              ),
+      borderRadius: BorderRadius.circular(_extent / 2),
+      child: fushiAppleSolidButton(
+        context,
+        onPressed: onTap,
+        shape: const LiquidOval(),
+        extent: _extent,
+        semanticLabel: semanticLabel,
+        focusable: false,
+        child: Container(
+          padding: EdgeInsets.symmetric(horizontal: 3 * k),
+          decoration: BoxDecoration(
+            border: Border.all(color: c.tertiaryLabel),
+            borderRadius: FushiAppleRadii.of(context).badgeRadius,
+          ),
+          child: Text(
+            'MV',
+            style: appleMusicText(
+              context,
+              size: 9.5 * k,
+              weight: FontWeight.w700,
+              color: c.secondaryLabel,
             ),
           ),
         ),
@@ -249,7 +231,7 @@ class AppleMusicSongRow extends StatelessWidget {
     final String? no = ordinal;
     return SizedBox(
       height: heightOf(context),
-      child: AppleMusicRowHighlight(
+      child: _AppleMusicRowSurface(
         onTap: onTap,
         child: Row(
           children: <Widget>[
@@ -543,7 +525,7 @@ double appleMusicRowCoverRadius(BuildContext context) =>
 
 /// Apple 列表行的骨架（实体行 / 歌单页「新建歌单…」等动作行共用）：最小行高 64、
 /// 行首 [leading]（封面 / 方块）+ 11 间距 + [child]；按下整行铺 fill 底、可聚焦、
-/// Enter 激活（[AppleMusicRowHighlight]）。[separator] 在**行底**画 0.5 细线，左端
+/// Enter 激活（[_AppleMusicRowSurface]）。[separator] 在**行底**画 0.5 细线，左端
 /// 与文字左缘对齐（UITableView 的 separatorInset），不随内容高度漂。
 class AppleMusicListRowFrame extends StatelessWidget {
   const AppleMusicListRowFrame({
@@ -571,7 +553,7 @@ class AppleMusicListRowFrame extends StatelessWidget {
     final double gap = appleMusicRowLeadingGap(context);
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: 64 * k),
-      child: AppleMusicRowHighlight(
+      child: _AppleMusicRowSurface(
         onTap: onTap,
         child: Stack(
           alignment: AlignmentDirectional.centerStart,

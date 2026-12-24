@@ -13,7 +13,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/video_metadata_host_listing.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
@@ -372,6 +374,51 @@ void main() {
       VideoMetadataWriteResult.fromJson(res.json).entry!.lockedFields,
       <String>['overview'],
     );
+  });
+
+  test('7c GET：组装与编码不在 host 所在 isolate；坏行只跳过自己并记日志；改了再拉是新值', () async {
+    final VideoMetadataDatabaseStore store = VideoMetadataDatabaseStore(db);
+    await store.apply(localWork, work());
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'broken',
+        title: 'broken',
+        videoPath: rootRegistry.toStored('D:/Shows/broken.mkv'),
+      ),
+    );
+    await db.upsertVideoMetadataWork(
+      VideoMetadataWorksCompanion.insert(
+        bookUid: const Value<String?>('broken'),
+        mediaType: 'bogus',
+        title: 'broken',
+        updatedAt: 1,
+      ),
+    );
+    int onCaller = 0;
+    debugVideoMetadataEntriesHook = () => onCaller++;
+    addTearDown(() => debugVideoMetadataEntriesHook = null);
+    final EngineLogSink previousLog = engineLog;
+    final _RecordingLogSink log = _RecordingLogSink();
+    engineLog = log;
+    addTearDown(() => engineLog = previousLog);
+
+    Future<List<String?>> plots() async => <String?>[
+      for (final Object? e
+          in ((await call('GET', '/api/library/metadata')).json!
+                  as Map<String, Object?>)['works']!
+              as List<Object?>)
+        VideoMetadataWorkEntry.fromJson(e).work.plot,
+    ];
+    expect(await plots(), <String?>['plot']);
+    expect(log.errors.single, contains('bogus'));
+    await store.apply(localWork, work(plot: 'changed'));
+    expect(await plots(), <String?>['changed']);
+    expect(onCaller, 0);
+
+    debugAggregateSyncOwnerInline = true;
+    addTearDown(() => debugAggregateSyncOwnerInline = false);
+    await plots();
+    expect(onCaller, 1, reason: '对照：不起后台时组装确实会被这个钩子记到');
   });
 
   // 审查 PR#1431 #2：合集在计划器里是 N 个成员级作品（无集号的电影合集）时，

@@ -38,6 +38,7 @@ import 'package:fushi/src/utils/components/fushi_followable_color_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -1214,7 +1215,22 @@ class _Swatch extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Apple：颜色选择器的色点（选中外圈强调色环，不画对勾）。
+    apple: (BuildContext context) => Padding(
+      padding: const EdgeInsets.all(2),
+      child: FushiColorSwatch(
+        color: color,
+        size: 44,
+        shape: FushiColorSwatchShape.dot,
+        selected: selected,
+        onTap: onTap,
+      ),
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     return FushiPressScale(
       child: Semantics(

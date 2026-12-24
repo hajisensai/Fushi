@@ -54,7 +54,6 @@
   "floating_ball_tap_action_expand": "Открыть кнопки",
   "floating_ball_tap_action_hint": "Вне приложения нажатие на свёрнутый шар сразу выполняет выбранное действие; удерживайте его, чтобы открыть кнопки",
   "floating_dict_close": "Закрыть",
-  "floating_dict_title": "Словарь",
   "floating_lyric_appearance_section": "Вид плавающих субтитров",
   "floating_lyric_bg_opacity": "Непрозрачность фона плавающих субтитров",
   "floating_lyric_button_bg_opacity": "Непрозрачность фона кнопок плавающих субтитров",

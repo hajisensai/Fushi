@@ -371,8 +371,21 @@ Future<List<_Unit>> _loadUnits(
       meta['${r.mediaType}|${r.entryKey}']?.title ?? r.entryKey;
 
   if (kind == AiCollectionOrderKind.video) {
-    final Map<int, int> seasonNumberById = <int, int>{};
-    bool seasonsLoaded = false;
+    final List<String> videoUids = <String>[
+      for (final MediaCollectionItemRow r in rows)
+        if (r.mediaType == MediaKind.video.dbValue) r.entryKey,
+    ];
+    final Map<String, VideoBookRow> books = await db.videoBooksByUids(
+      videoUids,
+    );
+    final Map<String, List<VideoMetadataEpisodeRow>> episodesByUid = await db
+        .getVideoMetadataEpisodesOfBooks(videoUids);
+    final Map<int, int> seasonNumberById = <int, int>{
+      if (episodesByUid.isNotEmpty)
+        for (final VideoMetadataSeasonRow s
+            in await db.getAllVideoMetadataSeasons())
+          s.id: s.seasonNumber,
+    };
     final List<_Unit> out = <_Unit>[];
     for (final MediaCollectionItemRow r in rows) {
       if (r.mediaType != MediaKind.video.dbValue) {
@@ -384,16 +397,9 @@ Future<List<_Unit>> _loadUnits(
         );
         continue;
       }
-      final VideoBookRow? book = await db.getVideoBookByBookUid(r.entryKey);
-      final List<VideoMetadataEpisodeRow> episodes = await db
-          .getVideoMetadataEpisodesByBook(r.entryKey);
-      if (episodes.isNotEmpty && !seasonsLoaded) {
-        seasonsLoaded = true;
-        for (final VideoMetadataSeasonRow s
-            in await db.getAllVideoMetadataSeasons()) {
-          seasonNumberById[s.id] = s.seasonNumber;
-        }
-      }
+      final VideoBookRow? book = books[r.entryKey];
+      final List<VideoMetadataEpisodeRow> episodes =
+          episodesByUid[r.entryKey] ?? const <VideoMetadataEpisodeRow>[];
       out.add(
         _Unit(
           AiCollectionOrderMember.video(

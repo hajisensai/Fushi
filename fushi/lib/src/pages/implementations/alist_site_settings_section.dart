@@ -17,6 +17,7 @@ import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -60,13 +61,15 @@ class _AListSiteSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AListDraft>[
-        for (final AListSiteConfig config
-            in appModel.prefsRepo.discoveryAListSites)
+        for (final AListSiteConfig config in readWithoutSubscribing(
+          '载入编辑草稿：跟着偏好重建会冲掉正在输入的内容',
+          () => appModel.prefsRepo.discoveryAListSites,
+        ))
           _AListDraft.fromConfig(config),
       ];
     }
@@ -123,9 +126,8 @@ class _AListSiteSettingsSectionState
     return FushiCard(
       key: ValueKey<String>('alist-site-${draft.id}'),
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: SettingsCardBody(
         children: <Widget>[
           Row(
             children: <Widget>[
@@ -154,40 +156,46 @@ class _AListSiteSettingsSectionState
               ),
             ],
           ),
-          SettingsFormField(
-            key: ValueKey<String>('alist-site-$index-name'),
-            label: t.discovery_alist_name,
-            initialValue: draft.name,
-            hintText: t.discovery_alist_name_hint,
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(name: value)),
+          SettingsGroupRows.fields(
+            leadingDivider: true,
+            fields: <Widget>[
+              SettingsFormField(
+                key: ValueKey<String>('alist-site-$index-name'),
+                label: t.discovery_alist_name,
+                initialValue: draft.name,
+                hintText: t.discovery_alist_name_hint,
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(name: value)),
+              ),
+              SettingsFormField(
+                key: ValueKey<String>('alist-site-$index-url'),
+                label: t.discovery_alist_url,
+                initialValue: draft.url,
+                helperText: t.discovery_alist_url_hint,
+                keyboardType: TextInputType.url,
+                errorText: draft.urlError,
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(url: value)),
+              ),
+              SettingsFormField(
+                key: ValueKey<String>('alist-site-$index-username'),
+                label: t.discovery_alist_username,
+                initialValue: draft.username,
+                helperText: t.discovery_alist_username_hint,
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(username: value)),
+              ),
+              SettingsFormField(
+                key: ValueKey<String>('alist-site-$index-password'),
+                label: t.discovery_alist_password,
+                initialValue: draft.password,
+                obscureText: true,
+                onChanged: (String value) =>
+                    _update(index, draft.copyWith(password: value)),
+              ),
+            ],
           ),
-          SettingsFormField(
-            key: ValueKey<String>('alist-site-$index-url'),
-            label: t.discovery_alist_url,
-            initialValue: draft.url,
-            helperText: t.discovery_alist_url_hint,
-            keyboardType: TextInputType.url,
-            errorText: draft.urlError,
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(url: value)),
-          ),
-          SettingsFormField(
-            key: ValueKey<String>('alist-site-$index-username'),
-            label: t.discovery_alist_username,
-            initialValue: draft.username,
-            helperText: t.discovery_alist_username_hint,
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(username: value)),
-          ),
-          SettingsFormField(
-            key: ValueKey<String>('alist-site-$index-password'),
-            label: t.discovery_alist_password,
-            initialValue: draft.password,
-            obscureText: true,
-            onChanged: (String value) =>
-                _update(index, draft.copyWith(password: value)),
-          ),
+          const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 4),
             child: Text(

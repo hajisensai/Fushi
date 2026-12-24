@@ -17,29 +17,19 @@ import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart'
     show LocalInstallRemoveException;
 import 'package:fushi_engine/tts/providers/gpt_sovits_tts_provider.dart';
-import 'package:fushi_engine/tts/tts_provider.dart';
-import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/audiobook/tts/tts_local_log_dialog.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_local_page_shared.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart'
     show localInstallRemoveFailureText;
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -54,13 +44,8 @@ Future<String?> openGptSovitsLocalPage(
   ),
 );
 
-/// 字节数的人类可读形式（GB 保留一位）。
-String formatGptSovitsBytes(int bytes) {
-  const int mb = 1024 * 1024;
-  const int gb = 1024 * mb;
-  if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(1)} GB';
-  return '${(bytes / mb).toStringAsFixed(0)} MB';
-}
+/// 字节数的人类可读形式（保留旧导出名，实现已收口至 `tts_local_page_shared.dart`）。
+String formatGptSovitsBytes(int bytes) => formatTtsLocalBytes(bytes);
 
 class GptSovitsLocalPage extends StatefulWidget {
   const GptSovitsLocalPage({required this.services, super.key});
@@ -208,23 +193,15 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
 
   /// 新建一份指向本机服务的 GPT-SoVITS 声音，返回给调用方去编辑（选参考音频）。
   Future<void> _createVoice() async {
-    final TtsPresetStore store = widget.services.store;
-    final TtsProviderDescriptor descriptor =
-        widget.services.registry[GptSovitsTtsDescriptor.providerId]!;
-    final TtsVoicePreset preset = TtsVoicePreset(
-      id: newTtsPresetId(),
-      providerId: descriptor.id,
+    final String id = await createAndSaveTtsLocalVoicePreset(
+      services: widget.services,
+      providerId: GptSovitsTtsDescriptor.providerId,
       name: t.audiobook_tts_local_voice_name,
-      params: <String, String>{
-        ...ttsDefaultParams(descriptor),
+      extraParams: <String, String>{
         GptSovitsTtsDescriptor.endpointKey: _engine.endpoint,
       },
     );
-    await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
-    if (store.activePresetId == null) {
-      await store.setFallbackPresetId(preset.id);
-    }
-    if (mounted) Navigator.of(context).pop(preset.id);
+    if (mounted) Navigator.of(context).pop(id);
   }
 
   static String _sourceLabel(GptSovitsPackageSource s) => switch (s) {
@@ -248,35 +225,7 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
     GptSovitsInstallFailure.disk => t.audiobook_tts_local_failure_disk,
   };
 
-  String _serverStatus() {
-    final GptSovitsLocalServer server = _engine.server;
-    return switch (server.phase) {
-      GptSovitsServerPhase.stopped => t.audiobook_tts_local_server_stopped,
-      GptSovitsServerPhase.starting => t.audiobook_tts_local_server_starting,
-      GptSovitsServerPhase.running when server.isExternal =>
-        t.audiobook_tts_local_server_external(endpoint: _engine.endpoint),
-      GptSovitsServerPhase.running => t.audiobook_tts_local_server_running(
-        endpoint: _engine.endpoint,
-      ),
-      GptSovitsServerPhase.failed => switch (server.failure) {
-        GptSovitsServerFailure.notInstalled =>
-          t.audiobook_tts_local_server_failed_missing,
-        GptSovitsServerFailure.spawnFailed =>
-          t.audiobook_tts_local_server_failed_spawn,
-        GptSovitsServerFailure.timeout =>
-          t.audiobook_tts_local_server_failed_timeout,
-        GptSovitsServerFailure.exited ||
-        null => t.audiobook_tts_local_server_failed_exited,
-      },
-    };
-  }
-
-  Widget _secondary(String text) => Text(
-    text,
-    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: fushiNeutralSecondaryForeground(context),
-    ),
-  );
+  Widget _secondary(String text) => buildTtsLocalSecondaryText(context, text);
 
   List<Widget> _installSections() {
     final GptSovitsInstaller installer = _engine.installer;
@@ -384,8 +333,8 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
     final (String label, double? value) = switch (installer.step) {
       GptSovitsInstallStep.downloading => (
         '${t.audiobook_tts_local_step_downloading(name: installer.package?.name ?? '')}\n'
-            '${formatGptSovitsBytes(installer.receivedBytes)}'
-            '${total == null ? '' : ' / ${formatGptSovitsBytes(total)}'}',
+            '${formatTtsLocalBytes(installer.receivedBytes)}'
+            '${total == null ? '' : ' / ${formatTtsLocalBytes(total)}'}',
         total == null || total == 0 ? null : installer.receivedBytes / total,
       ),
       GptSovitsInstallStep.extracting => (
@@ -398,55 +347,27 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
       ),
       _ => (t.audiobook_tts_local_step_listing, null),
     };
-    return Padding(
+    return buildTtsLocalProgressBlock(
+      context: context,
       key: const ValueKey<String>('gsv-local-progress'),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(label, style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 10),
-          FushiLinearProgressIndicator(value: value),
-        ],
-      ),
+      label: label,
+      value: value,
+      maxLines: null,
     );
   }
 
   List<Widget> _installedSections(GptSovitsInstallLayout layout) {
     final GptSovitsLocalServer server = _engine.server;
-    final bool running = server.isRunning;
-    final bool starting = server.phase == GptSovitsServerPhase.starting;
     return <Widget>[
       AdaptiveSettingsSection(
         children: <Widget>[
-          AdaptiveSettingsRow(
-            key: const ValueKey<String>('gsv-local-server'),
-            icon: FushiIcons.server,
-            showIcon: true,
-            title: t.audiobook_tts_local_server,
-            subtitle: _serverStatus(),
-            subtitleMaxLines: 3,
-            trailing: starting
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : FushiTextButton.icon(
-                    key: const ValueKey<String>('gsv-local-start-stop'),
-                    onPressed: running
-                        ? (server.isExternal
-                              ? null
-                              : () => unawaited(_engine.stop()))
-                        : () => unawaited(_engine.start()),
-                    icon: FushiIcon(
-                      running ? FushiIcons.stop : FushiIcons.play,
-                    ),
-                    label: Text(
-                      running
-                          ? t.audiobook_tts_local_stop
-                          : t.audiobook_tts_local_start,
-                    ),
-                  ),
+          buildTtsLocalServerRow(
+            rowKey: const ValueKey<String>('gsv-local-server'),
+            actionKey: const ValueKey<String>('gsv-local-start-stop'),
+            server: server,
+            endpoint: _engine.endpoint,
+            onStart: () => unawaited(_engine.start()),
+            onStop: () => unawaited(_engine.stop()),
           ),
           AdaptiveSettingsRow(
             key: const ValueKey<String>('gsv-local-log'),
@@ -476,65 +397,29 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
           ),
         ],
       ),
-      Center(
-        child: FushiTextButton.icon(
-          key: const ValueKey<String>('gsv-local-remove'),
-          destructive: true,
-          onPressed: () => unawaited(_remove()),
-          icon: const FushiIcon(FushiIcons.delete),
-          label: Text(
-            _engine.canDeleteFiles
-                ? t.audiobook_tts_local_delete
-                : t.audiobook_tts_local_remove,
-          ),
-        ),
+      buildTtsLocalRemoveButton(
+        key: const ValueKey<String>('gsv-local-remove'),
+        label: _engine.canDeleteFiles
+            ? t.audiobook_tts_local_delete
+            : t.audiobook_tts_local_remove,
+        onPressed: () => unawaited(_remove()),
       ),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = settingsDetailHorizontalInset(context);
     final GptSovitsInstallLayout? layout = _engine.layout;
     final bool installedView = layout != null && !_engine.installer.isBusy;
     final List<Widget> sections = installedView
         ? _installedSections(layout)
         : _installSections();
-    return SettingsKitScaffold(
+    return TtsLocalPageScaffold(
       title: t.audiobook_tts_local_title,
-      leadingIcon: FushiIcons.voice,
-      leadingTone: SettingsIconTone.purple,
-      bodyConsumesTopPadding: true,
-      bodyBuilder:
-          (
-            BuildContext context,
-            ScrollController controller,
-            SettingsSectionSpy spy,
-          ) => FushiEntranceScope(
-            // 装好 ↔ 安装中两套分组互换时重开进场窗口。
-            replayKey: installedView,
-            child: ListView(
-              controller: controller,
-              key: const ValueKey<String>('gsv-local-list'),
-              padding: EdgeInsets.fromLTRB(
-                inset,
-                tokens.spacing.gap + MediaQuery.paddingOf(context).top,
-                inset,
-                tokens.spacing.page + bottomSafeInsetOf(context),
-              ),
-              children: <Widget>[
-                for (int i = 0; i < sections.length; i++)
-                  FushiStaggeredEntrance(
-                    key: ValueKey<String>(
-                      'gsv-local-entrance-${installedView ? 'installed' : 'install'}-$i',
-                    ),
-                    index: i,
-                    child: sections[i],
-                  ),
-              ],
-            ),
-          ),
+      listKey: const ValueKey<String>('gsv-local-list'),
+      entranceKeyPrefix: 'gsv-local-entrance',
+      installedView: installedView,
+      sections: sections,
     );
   }
 }

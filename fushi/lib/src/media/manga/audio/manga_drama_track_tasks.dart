@@ -11,6 +11,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_drama_track.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart'
     show TtsRenderCancelToken, TtsRenderCancelled;
@@ -46,6 +47,16 @@ class MangaDramaTaskBusy implements Exception {
 
   @override
   String toString() => 'MangaDramaTaskBusy(${running.bookKey})';
+}
+
+/// 这一卷的页号还没对完，不能按页产出成品。
+class MangaDramaVolumeBlocked implements Exception {
+  const MangaDramaVolumeBlocked(this.bookKey);
+
+  final String bookKey;
+
+  @override
+  String toString() => 'MangaDramaVolumeBlocked($bookKey)';
 }
 
 /// 一卷的一次匹配任务。进度、结束都会通知。
@@ -96,7 +107,11 @@ class MangaDramaTask extends ChangeNotifier {
 }
 
 class MangaDramaTrackTasks extends ChangeNotifier {
-  MangaDramaTrackTasks({this.onSettled});
+  MangaDramaTrackTasks({this.onSettled, this.isBlocked});
+
+  /// 这一卷现在不许开始（生产 = 页号还没对完，BUG-6339）；[start] 抛
+  /// [MangaDramaVolumeBlocked]。
+  final bool Function(String bookKey)? isBlocked;
 
   /// 任务结束时调用（生产 = 全局 toast）。
   final void Function(MangaDramaTask task)? onSettled;
@@ -113,7 +128,8 @@ class MangaDramaTrackTasks extends ChangeNotifier {
 
   bool isRunning(String bookKey) => runningFor(bookKey) != null;
 
-  /// 发起本卷的匹配。同一卷已有任务在跑时抛 [MangaDramaTaskBusy]。
+  /// 发起本卷的匹配。同一卷已有任务在跑时抛 [MangaDramaTaskBusy]，卷被占着抛
+  /// [MangaDramaVolumeBlocked]。
   MangaDramaTask start({
     required MangaDramaVolume volume,
     required List<String> audioPaths,
@@ -121,6 +137,9 @@ class MangaDramaTrackTasks extends ChangeNotifier {
   }) {
     final MangaDramaTask? running = runningFor(volume.bookKey);
     if (running != null) throw MangaDramaTaskBusy(running);
+    if (isBlocked?.call(volume.bookKey) ?? false) {
+      throw MangaDramaVolumeBlocked(volume.bookKey);
+    }
     final MangaDramaTask task = MangaDramaTask._(
       bookKey: volume.bookKey,
       audioPaths: audioPaths,
@@ -206,4 +225,7 @@ final Expando<MangaDramaTrackTasks> _registries = Expando<MangaDramaTrackTasks>(
 
 /// 每个 `AppModel` 一张表，结束时弹全局 toast。
 MangaDramaTrackTasks mangaDramaTrackTasksFor(AudioProductionHost appModel) =>
-    _registries[appModel] ??= MangaDramaTrackTasks(onSettled: _toastSettled);
+    _registries[appModel] ??= MangaDramaTrackTasks(
+      onSettled: _toastSettled,
+      isBlocked: MangaAudioPageUpdates.isBlocked,
+    );

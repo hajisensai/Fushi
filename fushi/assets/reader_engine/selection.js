@@ -1303,6 +1303,9 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
         var els = document.body.querySelectorAll(group.selector);
         for (var i = 0; i < els.length; i++) elementRects(els[i], seen, pieces);
       }
+      // 没有要画的、窄条层也还没建：没有旧条要撤，不为它建层。往 body 里加节点在横排分栏里会让
+      // 整章重新分栏，而每次装章都会走到这里一次，绝大多数时候没有高亮。
+      if (!pieces.length && !(host && host.parentNode === document.body)) return;
       // 按所在的层分开并条：书底色元素里的字进它自己的层，其余进 body 层。
       var byLayer = new Map();
       byLayer.set(hostEl(), []);
@@ -1363,7 +1366,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       queued = false;
       var names = dirty;
       dirty = {};
-      if (!hostEl()) return;
+      if (!document.body) return;
       hookRegistry();
       var reg = registry();
       var marks = markConfigs();
@@ -2942,6 +2945,11 @@ window.fushiSelection = {
   // getSentenceContext + getNormalizedOffset 机制，回传字段与 onTextSelected 同构，
   // 故宿主可填进同样的 _cachedSelectionRange / _cachedSentenceRange 状态后走既有导出链。
   // 无选区 / 选区不在文本节点上 → 返回 null（宿主走空选区兜底 toast）。
+  // 歌词文档没有 fushiReader（章内坐标一律 null），由它自己报选区盖住了哪几行 cue；
+  // 正文文档没有这个钩子，返回 null。parts 是按文档序的 {node} 列表。
+  lyricsSelectionRows: function(parts) {
+    return window.__lyricsSelectionRows ? window.__lyricsSelectionRows(parts) : null;
+  },
   nativeSelectionSentenceRange: function() {
     var sel = window.getSelection ? window.getSelection() : null;
     if (!sel || sel.rangeCount === 0) return null;
@@ -3036,6 +3044,7 @@ window.fushiSelection = {
       sentenceRubyReadings: this.sentenceRubyReadings(
         span && span.merged ? span : sentenceContext, sentence),
       sentence: sentence,
+      lyricsRows: this.lyricsSelectionRows(selected),
       audioCuePayload: window.fushiReader
         ? window.fushiReader.cueIdAtDomPoint(startNode, startOffset) : null,
       normalizedOffset: normalizedOffset,
@@ -3607,6 +3616,7 @@ window.fushiSelection = {
       sentenceMatchableOffset: matchSentence.offset,
       sentenceMatchableLength: matchSentence.length,
       text: text,
+      lyricsRows: this.lyricsSelectionRows(ranges),
       rubyReadings: this.rubyReadingSpans(ranges, text),
       sentenceRubyReadings: mangaSentence ? [] :
         this.sentenceRubyReadings(sentenceContext, sentenceContext.sentence),

@@ -10,9 +10,12 @@ const Duration kHostVideoListReuseMaxAge = Duration(seconds: 2);
 /// [SyncOrchestrator._syncVideosLive] 交给进度阶段的 host 视频清单，带着它的年龄
 /// （从发出清单请求那一刻起算）。
 class _HostVideoListSnapshot {
-  _HostVideoListSnapshot(this.videos, this._age);
+  _HostVideoListSnapshot(this.videos, this._age, this.pin);
 
   final List<RemoteVideoInfo> videos;
+
+  /// 取清单之前会话所连的 host。
+  final InterconnectHostPin pin;
   final Stopwatch _age;
 
   Duration get age => _age.elapsed;
@@ -76,10 +79,14 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     // 先等 host 清单、再读本机快照（HBK-AUDIT-213）：清单 GET 可能要等好几秒，先读
     // 本机的话，这期间用户删掉的本机独有流媒体书仍在快照里，会被当成「本机有、host
     // 没有」注册给 host。推之前 [_pushStreamVideosLive] 还会逐条再确认一次。
-    final List<RemoteVideoInfo> hostSnapshot =
+    final _HostVideoListSnapshot? reused =
         hostVideos != null && hostVideos.age <= hostVideoListReuseMaxAge
-        ? hostVideos.videos
-        : await backend.listRemoteVideos();
+        ? hostVideos
+        : null;
+    final InterconnectHostPin listedPin =
+        reused?.pin ?? (await backend.liveHostScope()).pin;
+    final List<RemoteVideoInfo> hostSnapshot =
+        reused?.videos ?? await backend.listRemoteVideos();
     List<VideoBookRow> localRows = await _db.allVideoBooks();
     final Map<String, String> allPrefs = await _db.getAllPrefs();
     final VideoProgressStore progressStore = VideoProgressStore.of(_db);
@@ -147,6 +154,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     await _syncPositionsLive(
       report,
       sync: sync,
+      listedPin: listedPin,
       errorLabel: 'live video progress',
       localKeys: localUids,
       hostKeys: <String>{...hostById.keys, ...?progressOnly?.keys},
@@ -363,6 +371,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     InterconnectSyncBackend backend,
   ) async {
     // host 既有视频（uid → 清单条目；sizeBytes null=host 无法 stat）。
+    final InterconnectHostPin listedPin = (await backend.liveHostScope()).pin;
     final Stopwatch hostVideosAge = Stopwatch()..start();
     final List<RemoteVideoInfo> hostVideos = await backend.listRemoteVideos();
     final Map<String, RemoteVideoInfo> hostByUid = <String, RemoteVideoInfo>{
@@ -489,7 +498,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
       index++;
     }
     return toPush.isEmpty
-        ? _HostVideoListSnapshot(hostVideos, hostVideosAge)
+        ? _HostVideoListSnapshot(hostVideos, hostVideosAge, listedPin)
         : null;
   }
 

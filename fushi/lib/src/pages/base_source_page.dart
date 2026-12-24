@@ -95,6 +95,12 @@ abstract class BaseSourcePage extends BasePage {
 abstract class BaseSourcePageState<T extends BaseSourcePage>
     extends BasePageState<T>
     implements PopupBodyWebViewProvider {
+  /// 查词弹窗与制卡弹层在 builder / overlay 里现读约 20 项状态（弹窗尺寸、字号、界面缩放、
+  /// 词典主题覆盖、模块开关、当前媒体源、低内存……），列不全就会停在旧值；阅读中的页面
+  /// 同时只有一个，整页跟随通知。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   /// 本页所属的功能模块：「底部停靠」按模块细分开关听哪一个
   /// （[AppModel.popupBottomDockedFor]，`null` = 听非模块宿主的开关），「制卡后行为」
   /// 听哪一行（[afterMiningPopupAction]，`null` 归查词那行）。

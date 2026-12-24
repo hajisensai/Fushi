@@ -30,7 +30,7 @@
 //! # 事务
 //!
 //! 每条命令一个读快照或一个写事务（`dispatch.rs`）。只改本机同步状态（水位、位置上的 head、公钥与名字、加密记忆、
-//! 停用记录）的命令走 `G4Core::write_local`，不推进写入代数；会落真相的（[ingest]、[ingest_finish]、[retire]、
+//! 停用记录）的命令走 `G4Core::write_local`，（不碰派生层与缓存层）；会落真相的（[ingest]、[ingest_finish]、[retire]、
 //! [rotate]）走 `G4Core::write`，并推进本机修订号（`local.rs` `persist`，Dart 的刷新键随之变）。
 
 pub mod rename;

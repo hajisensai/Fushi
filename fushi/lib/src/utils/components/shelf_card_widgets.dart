@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -13,9 +15,12 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/utils/components/title_overflow_tooltip.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+
+export 'package:fushi/src/utils/components/title_overflow_tooltip.dart';
 
 /// 书架卡片 footer / 勾选圈 / 选中罩的共享实现。
 ///
@@ -148,7 +153,7 @@ class ShelfSelectionCheck extends StatelessWidget {
         ),
         padding: EdgeInsets.all(tokens.spacing.gap / 4),
         child: FushiIcon(
-          Icons.check,
+          FushiIcons.check,
           size: tokens.spacing.gap * 1.75,
           color: selected ? checkColor : Colors.transparent,
         ),
@@ -270,6 +275,9 @@ TextStyle shelfCardTitleStyle(BuildContext context) {
 ///
 /// 选中态不再上整卡色块 / 描边——选中信号统一画在封面上
 /// （[ShelfSelectedOverlay] + [ShelfSelectionCheck]），所以这里恒不选中。
+///
+/// 从它打开的详情页可以从卡片原位放大：推页时用
+/// `adaptivePageRoute(zoomFromCard: true)`，卡这边不用再做什么。
 FushiCard shelfCoverCard({
   required Widget child,
   Key? key,
@@ -293,6 +301,7 @@ FushiCard shelfCoverCard({
     // 封面卡不画状态层：卡面透明，悬停 / 按下的灰底会在封面后面露出一块
     // 底板（2026-10-25 用户截图指出）；反馈由 FushiHoverLift 与材质扫光负责。
     stateLayer: false,
+    zoomSource: true,
     onTap: onTap,
     onLongPress: onLongPress,
     onSecondaryTap: onSecondaryTap,
@@ -385,6 +394,14 @@ class ShelfCoverFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 平贴在色块里 / 缩略图：放大的起点是整块，不是里面这张小封面。
+    if (flat || density == ShelfCoverDensity.compact) {
+      return _buildFrame(context);
+    }
+    return FushiZoomArea(child: _buildFrame(context));
+  }
+
+  Widget _buildFrame(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool compact = density == ShelfCoverDensity.compact;
     final ColorScheme cs = Theme.of(context).colorScheme;
@@ -788,67 +805,6 @@ class ShelfFileCover extends StatelessWidget {
       image: resizedFileImage(File(path)),
       alignment: alignment,
       fit: fit,
-    );
-  }
-}
-
-/// 卡片标题溢出提示（TODO-2490）：三库页卡片标题统一「最多两行 + 省略号」
-/// （BUG-1184），但两行仍放不下的长名此前没有任何看全名的途径。本组件用与
-/// 内部 [Text] 相同的 [style] / [maxLines] 先测量
-/// （[TextPainter.didExceedMaxLines]，与 `fushi_marquee.dart` 的溢出探测同
-/// 范式），**仅溢出时**才包 [Tooltip]：
-///
-/// - 桌面：鼠标悬停气泡显示完整标题；
-/// - 触屏：不新造交互——`triggerMode: manual` 不注册点按/长按识别器，不与
-///   卡片自身的长按菜单抢手势竞技场；长按菜单（`MediaItemDialogFrame`）标题
-///   不限行，是触屏侧的看全名路径；
-/// - 读屏：[Text] 语义本就携带完整字符串，`excludeFromSemantics` 避免重复播报。
-class ShelfTitleOverflowTooltip extends StatelessWidget {
-  const ShelfTitleOverflowTooltip({
-    required this.title,
-    required this.style,
-    required this.maxLines,
-    required this.child,
-    super.key,
-  });
-
-  /// 完整标题（Tooltip 消息），与 [child] 里 Text 的 data 同源。
-  final String title;
-
-  /// 与 [child] 里 Text 相同的样式——测量必须同参，否则溢出判定失真。
-  final TextStyle? style;
-
-  /// 与 [child] 里 Text 相同的行数上限。
-  final int maxLines;
-
-  /// 实际渲染的标题 [Text]（省略号截断的那份）。
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        if (!constraints.hasBoundedWidth) return child;
-        // 与 [Text] 相同的样式合成路径（inherit 时并入 DefaultTextStyle）。
-        final TextStyle effective = DefaultTextStyle.of(
-          context,
-        ).style.merge(style);
-        final TextPainter painter = TextPainter(
-          text: TextSpan(text: title, style: effective),
-          maxLines: maxLines,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: constraints.maxWidth);
-        final bool overflowed = painter.didExceedMaxLines;
-        painter.dispose();
-        if (!overflowed) return child;
-        return FushiTooltip(
-          message: title,
-          triggerMode: TooltipTriggerMode.manual,
-          excludeFromSemantics: true,
-          child: child,
-        );
-      },
     );
   }
 }

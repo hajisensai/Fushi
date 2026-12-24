@@ -16,10 +16,10 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcImageFormat, FushiComputeImage;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
-import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
-import 'package:image/image.dart' as img;
 
 /// 上传图的长边上限（像素）：认字够用，体积也在两家服务的接收范围内。
 const int kVisualSearchMaxSide = 1200;
@@ -205,28 +205,30 @@ class HttpVisualSearchClient implements VisualSearchClient {
 /// 裁切结果 → 上传图：转正、长边不超过 [kVisualSearchMaxSide]、透明处垫白（外字图多是
 /// 透明底黑字，直接丢掉 alpha 会变成黑底黑字）、重编码成不带元数据的 JPEG。解不出来
 /// 返回 null。确认框预览的就是这份字节。
+///
+/// 经 Rust `compositeRgbaJpeg`（传全透明空覆盖层）：先垫白再按面积平均缩小，避免透明像素
+/// 的隐藏颜色污染缩小后的边缘，且一次 FFI 调用完成解码、转正、缩放与编码。
 Uint8List? encodeVisualSearchImage(Uint8List bytes) {
-  final img.Image? decoded = decodeImageNative(bytes);
-  if (decoded == null) return null;
-  img.Image image = decoded;
-  final int longEdge = math.max(image.width, image.height);
+  final FushiComputeImage ops = FushiComputeImage.instance;
+  final ({int width, int height, FfcImageFormat format})? info = ops.probe(
+    bytes,
+  );
+  if (info == null || info.width <= 0 || info.height <= 0) return null;
+  int width = info.width;
+  int height = info.height;
+  final int longEdge = math.max(width, height);
   if (longEdge > kVisualSearchMaxSide) {
     final double scale = kVisualSearchMaxSide / longEdge;
-    image = resizeImageExact(
-      image,
-      width: math.max(1, (image.width * scale).round()),
-      height: math.max(1, (image.height * scale).round()),
-      interpolation: img.Interpolation.average,
-    );
+    width = math.max(1, (width * scale).round());
+    height = math.max(1, (height * scale).round());
   }
-  if (image.hasAlpha) {
-    image = img.compositeImage(
-      img.Image(width: image.width, height: image.height)
-        ..clear(img.ColorRgb8(255, 255, 255)),
-      image,
-    );
-  }
-  return img.encodeJpg(image, quality: kVisualSearchJpegQuality);
+  return ops.compositeRgbaJpeg(
+    bytes,
+    Uint8List(width * height * 4),
+    width: width,
+    height: height,
+    quality: kVisualSearchJpegQuality,
+  );
 }
 
 /// [encodeVisualSearchImage] 的后台 isolate 变体。

@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import 'support/per_item_multi.dart';
+
 /// 反馈 u1ikGj0ams：点已有卡时「追加语境」——把这次的例句 / 图 / 音频写进笔记类型的
 /// 下一个空编号槽（`Sentence1` → `Sentence2`），原有内容与没编号的字段一个都不动。
 void main() {
@@ -389,7 +391,7 @@ void main() {
   });
 }
 
-class _RecordingService extends AnkiConnectService {
+class _RecordingService extends AnkiConnectService with PerItemMulti {
   /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

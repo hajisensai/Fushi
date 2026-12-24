@@ -71,6 +71,7 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
 | `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
+| `mangaAudioVolumeGate` | 不适用 | 服务端没有漫画有声的标注 / 生成 / 导入任务：没有人会占着一卷，就地更新时只按卷排队 |
 <!-- END GENERATED: server-engine-host-bindings -->
 
 Download runtime (`DownloadRuntimeAssembly`, the dependencies `ServerDownloadHost` hands to the
@@ -299,8 +300,7 @@ Dictionary browse (`server.dictionary.headwords.search` / `server.dictionary.art
 same engine code as the app (`packages/fushi_engine/lib/dictionary/dictionary_browse_ops.dart`).
 Both hosts apply the active profile’s hidden key prefixes to searches. Exact article reads retain D17 semantics. A missing article index returns 409 (headword_index_not_ready). Server startup
 runs the same dictionary backfills as the app (`dictionary_startup_backfill.dart`); building
-missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` switch, which is
-off while browse is being reworked.
+missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` switch (on).
 
 <!-- BEGIN GENERATED: server-app-op-parity -->
 | 操作 | 状态 | 说明 |

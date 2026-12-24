@@ -14,19 +14,12 @@
 // 由同名 .dart wrapper 通过 Process.run('node', ...) 驱动（无 node 时 skip）。
 
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { loadPopup, popupSource: popupSrc } = require('../pages/_popup_dom_host.js');
 const {
   assertBuildersDelegate,
   exportedOutputs,
   loadGlossaryExporter,
 } = require('../pages/_popup_glossary_export_host.js');
-
-const popupSrc = fs.readFileSync(
-  path.resolve(__dirname, '..', '..', 'assets', 'popup', 'popup.js'),
-  'utf8',
-);
 
 // ---- 最小 fake DOM ---------------------------------------------------------
 // 只实现被测代码真正用到的原语，语义按 DOM 标准复刻：
@@ -146,55 +139,22 @@ function createTreeWalker(root, whatToShow, filter) {
   };
 }
 
-const documentStub = {
-  createElement: (tag) => new FakeElement(tag),
-  createTreeWalker,
-};
-
-// ---- 提取被测函数（不执行整个 popup.js：它依赖真实 DOM/window） -------------
-function extract(pattern, what) {
-  const match = popupSrc.match(pattern);
-  assert.ok(match, 'popup.js must define ' + what);
-  return match[0];
-}
-
-const walkerFn = extract(
-  /function createGlossaryTextWalker\(root\) \{[\s\S]*?\n\}/,
-  'createGlossaryTextWalker(root)',
-);
-const wrapPiecesFn = extract(
-  /function __fushiWrapTextNodePieces\(piecesByNode, makeMark\) \{[\s\S]*?\n\}/,
-  '__fushiWrapTextNodePieces(piecesByNode, makeMark)',
-);
-const applyFn = extract(
-  /function applyGlossarySelectionHighlight\(root, spans\) \{[\s\S]*?\n\}/,
-  'applyGlossarySelectionHighlight(root, spans)',
-);
-const markClass = extract(
-  /const GLOSSARY_SELECTION_MARK_CLASS = '[^']*';/,
-  'GLOSSARY_SELECTION_MARK_CLASS',
-);
-const markStyle = extract(
-  /const GLOSSARY_SELECTION_MARK_STYLE =\n?\s*'[^']*';/,
-  'GLOSSARY_SELECTION_MARK_STYLE',
-);
-
-const context = {
-  console,
-  document: documentStub,
-  NodeFilter: NodeFilterStub,
-};
-vm.createContext(context);
-vm.runInContext(
-  markClass + '\n' + markStyle + '\n' + walkerFn + '\n' + wrapPiecesFn + '\n' + applyFn +
-  '\nthis.__apply = applyGlossarySelectionHighlight;' +
-  '\nthis.__markClass = GLOSSARY_SELECTION_MARK_CLASS;' +
-  '\nthis.__markStyle = GLOSSARY_SELECTION_MARK_STYLE;',
-  context,
-);
-const applyGlossarySelectionHighlight = context.__apply;
-const MARK_CLASS = context.__markClass;
-const MARK_STYLE = context.__markStyle;
+const host = loadPopup({
+  globals: { NodeFilter: NodeFilterStub },
+  beforeRun(sb) {
+    sb.document.createElement = (tag) => new FakeElement(tag);
+    sb.document.createTreeWalker = createTreeWalker;
+  },
+  exports: `
+    apply: applyGlossarySelectionHighlight,
+    markClass: GLOSSARY_SELECTION_MARK_CLASS,
+    markStyle: GLOSSARY_SELECTION_MARK_STYLE,
+    wrap: createGlossarySectionWrapper,
+  `,
+});
+const applyGlossarySelectionHighlight = host.window.__test.apply;
+const MARK_CLASS = host.window.__test.markClass;
+const MARK_STYLE = host.window.__test.markStyle;
 
 // ---- 两份导出字段都落了高亮（真执行 constructGlossaryFields） ---------------
 {
@@ -240,35 +200,7 @@ assert.ok(
 // 集成测试的 fixture 是「三条义项同属一本词典、无隐藏、无重定向」，那种形状下
 // 分组内序号**恒等于**原始下标——它再怎么跑也证明不了这条不变式。这里专门造出
 // 两者必然不等的形状。
-const wrapperFn = extract(
-  /function createGlossarySectionWrapper\(entry\) \{[\s\S]*?\n\}/,
-  'createGlossarySectionWrapper(entry)',
-);
-const elFn = extract(
-  /function el\(tag, props = \{\}, children = \[\]\) \{[\s\S]*?\n\}/,
-  'el(tag, props, children)',
-);
-const redirectKindFn = extract(
-  /function redirectMarkerKind\(content\) \{[\s\S]*?\n\}/,
-  'redirectMarkerKind(content)',
-);
-const isRedirectFn = extract(
-  /function isRedirectGlossary\(glossary\) \{[\s\S]*?\n\}/,
-  'isRedirectGlossary(glossary)',
-);
-
-const groupingContext = {
-  console,
-  document: documentStub,
-  window: {},
-};
-vm.createContext(groupingContext);
-vm.runInContext(
-  elFn + '\n' + redirectKindFn + '\n' + isRedirectFn + '\n' + wrapperFn +
-  '\nthis.__wrap = createGlossarySectionWrapper;',
-  groupingContext,
-);
-const createGlossarySectionWrapper = groupingContext.__wrap;
+const createGlossarySectionWrapper = host.window.__test.wrap;
 
 (function groupingKeepsRawIndices() {
   const g = (dictionary, content, tags) => ({

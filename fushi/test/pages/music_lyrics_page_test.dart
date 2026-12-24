@@ -808,6 +808,45 @@ void main() {
     await unmountPage(tester);
   });
 
+  testWidgets('歌词页开着时切配置：布局当场换成新配置的', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1424, 951);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await app.prefsRepo.setMusicLyricsLayout(MusicLyricsLayout.stage.prefValue);
+    final String disc = '${dir.path}${Platform.pathSeparator}disc.png';
+    File(disc).writeAsBytesSync(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+      ),
+    );
+    addTearDown(
+      () => MusicDiscArtIndex.instance.publish(const <String, String>{}),
+    );
+    MusicDiscArtIndex.instance.publish(<String, String>{'al-1': disc});
+    await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
+      MusicPlayItem(
+        trackUid: 'uid-1',
+        path: '${dir.path}${Platform.pathSeparator}song.flac',
+        title: 'Night Run',
+        albumUid: 'al-1',
+        durationMs: 60000,
+      ),
+    ]);
+    await app.musicHost.musicSession.engine.pause();
+    await pumpPage(tester);
+    const ValueKey<String> realDisc = ValueKey<String>(
+      'music-player-real-disc',
+    );
+    expect(find.byKey(realDisc), findsNothing, reason: '前提：歌词居中布局没有唱片');
+
+    await switchProfilePrefs(app.prefsRepo, db, <String, Object>{
+      'music_lyrics_layout': MusicLyricsLayout.disc.prefValue,
+    });
+    await tester.pump();
+    expect(find.byKey(realDisc), findsOneWidget);
+    await unmountPage(tester);
+  });
+
   testWidgets('分栏布局：有盘面扫描图才把唱片插在封面后面，没有只摆封面', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1;

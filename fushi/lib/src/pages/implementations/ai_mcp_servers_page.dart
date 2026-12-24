@@ -482,7 +482,7 @@ class _AiMcpServerEditPageState extends State<AiMcpServerEditPage> {
           ) {
             final double top = MediaQuery.paddingOf(context).top;
             final List<Widget> children = <Widget>[
-              ..._fields(),
+              SettingsFieldGroup(fields: _fields()),
               _confirmSwitch(),
               ..._toolsSection(),
               _actions(),
@@ -508,19 +508,16 @@ class _AiMcpServerEditPageState extends State<AiMcpServerEditPage> {
     String? hint,
     int maxLines = 1,
     String? error,
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-    child: FushiTextField(
-      key: ValueKey<String>(key),
-      controller: controller,
-      labelText: label,
-      helperText: hint,
-      errorText: error,
-      maxLines: maxLines,
-      minLines: maxLines > 1 ? 2 : null,
-      keyboardType: maxLines > 1 ? TextInputType.multiline : TextInputType.text,
-      onChanged: (_) => setState(() {}),
-    ),
+  }) => FushiTextField(
+    key: ValueKey<String>(key),
+    controller: controller,
+    labelText: label,
+    helperText: hint,
+    errorText: error,
+    maxLines: maxLines,
+    minLines: maxLines > 1 ? 2 : null,
+    keyboardType: maxLines > 1 ? TextInputType.multiline : TextInputType.text,
+    onChanged: (_) => setState(() {}),
   );
 
   List<Widget> _fields() {

@@ -328,7 +328,7 @@ extension _AppleBrowseLayout on _BrowsePageState {
 
   /// 一个一级页签的正文：二级页面（iOS 档横滑 / macOS 档交叉淡入）。
   Widget _appleTabBody(BrowseTab tab) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.read(appProvider);
     return switch (tab) {
       BrowseTab.discover => () {
         final List<_DownloadsResourceDomain> domains = _visibleResourceDomains(

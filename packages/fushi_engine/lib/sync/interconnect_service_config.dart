@@ -161,20 +161,20 @@ class InterconnectServiceConfigSnapshot {
   /// 水位归零本身不计入返回值——它是令牌那一行的副作用，不是导入的一条配置。
   @rawPrefAccess
   Future<int> applyTo(FushiDatabase db) async {
-    int changed = 0;
-    bool bangumiTokenChanged = false;
+    final Map<String, String> writes = <String, String>{};
     for (final MapEntry<String, String> entry in preferences.entries) {
       if (!sharedPreferenceKeys.contains(entry.key)) continue;
       if (await db.getPref(entry.key) == entry.value) continue;
-      await db.setPref(entry.key, entry.value);
-      if (entry.key == kBangumiAccessTokenPref) bangumiTokenChanged = true;
-      changed++;
+      writes[entry.key] = entry.value;
     }
-    if (bangumiTokenChanged) {
+    final int changed = writes.length;
+    // 令牌与它名下的水位归零同一次提交落库，中途被打断也不会只换了令牌。
+    if (writes.containsKey(kBangumiAccessTokenPref)) {
       for (final String key in kBangumiTokenScopedWatermarkPrefs) {
-        await db.setPref(key, PrefCodec.encode(0));
+        writes[key] = PrefCodec.encode(0);
       }
     }
+    await db.setPrefs(writes);
     return changed;
   }
 }

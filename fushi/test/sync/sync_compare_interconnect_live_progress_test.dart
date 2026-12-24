@@ -12,6 +12,7 @@ import 'package:fushi/src/sync/playback_position_conflict_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_peer_gap_ui.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
@@ -130,7 +131,9 @@ class _FakeInterconnectBackend extends InterconnectSyncBackend
   }
 
   @override
-  Future<AggregateRemoteRead> getRemoteAggregateBody() async {
+  Future<AggregateRemoteRead> getRemoteAggregateBody({
+    String? ifNoneMatch,
+  }) async {
     aggregateGets++;
     final AggregateSnapshot? snapshot = hostAggregate;
     return snapshot == null
@@ -139,8 +142,12 @@ class _FakeInterconnectBackend extends InterconnectSyncBackend
   }
 
   @override
-  Future<void> putRemoteAggregateBody(Uint8List body) async {
+  Future<AggregatePushReceipt?> putRemoteAggregateBody(
+    Uint8List body, {
+    String? heldEtag,
+  }) async {
     aggregatePuts++;
+    return null;
   }
 
   // ── 会话面（弹窗 _load / Apply 会碰到；互联后端没有文件箱那一半）──

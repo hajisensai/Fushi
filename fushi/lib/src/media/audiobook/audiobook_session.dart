@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -774,50 +773,36 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   /// 写入从此按新 cue 编码。此前要等到 [stop] 才换编码（BUG-3197），期间 app 被直接
   /// 杀掉，库里留下的就是旧编码，下次开书按新 cue 一拆，断点落到别的文件 / 偏移。
   /// 仓库层把「换 cue + 换算库里进度」放在同一事务里，提交通知一定晚于换算。
-  StreamSubscription<Set<TableUpdate>>? _storedCuesSub;
+  ///
+  /// 只跟**这本书自己的** cue（[AudiobookCueStore.watch]）：导入 / 互联写别的书不重读。
+  /// 订阅时先到的那一份补上「取完启动材料到起好会话」之间换过的字幕。
+  StreamSubscription<List<AudioCue>>? _storedCuesSub;
 
   void _watchStoredCues() {
     _storedCuesSub?.cancel();
     _storedCuesSub = null;
     final FushiDatabase? db = _databaseGetter();
-    if (db == null) return;
+    final SessionBookInfo? book = _book;
+    if (db == null || book == null || book.bookKey.isEmpty) return;
     // TTS 朗读的 cue 不在库里：库里那份是同一本书的录音有声书（或为空），不能拿来
     // 覆盖朗读会话的时间轴。播放端自排 cue 的会话（漫画有声）同理：库里是另一种编码。
-    if ((_book?.isTtsSource ?? false) || _book?.cueLayoutId != null) return;
-    _storedCuesSub = db
-        .tableUpdates(TableUpdateQuery.onTable(db.audioCues))
-        .listen((_) => unawaited(_adoptStoredCues(db)));
+    if (book.isTtsSource || book.cueLayoutId != null) return;
+    _storedCuesSub = AudiobookCueStore.of(db)
+        .watch(_cueOwnerOf(book))
+        .listen(
+          // 换书 / 停播会撤掉订阅，到这里的一定是在播这本的。
+          (List<AudioCue> stored) => _controller?.adoptReplacedBookCues(stored),
+          onError: (Object error, StackTrace stack) => ErrorLogService.instance
+              .log('AudiobookSession.adoptStoredCues', error, stack),
+        );
   }
 
-  Future<void> _adoptStoredCues(FushiDatabase db) async {
-    final AudiobookPlayerController? controller = _controller;
-    final SessionBookInfo? book = _book;
-    if (controller == null || book == null || book.bookKey.isEmpty) return;
-    try {
-      final List<AudioCue> stored = await _storedCuesFor(db, book);
-      // 读库期间会话换了书 / 停了：不把这本的 cue 灌给别的控制器。
-      if (!identical(_controller, controller) ||
-          _book?.bookKey != book.bookKey) {
-        return;
-      }
-      controller.adoptReplacedBookCues(stored);
-    } catch (error, stack) {
-      ErrorLogService.instance.log(
-        'AudiobookSession.adoptStoredCues',
-        error,
-        stack,
-      );
-    }
-  }
-
-  /// 这本书在库里的全书 cue：字幕书按 uid 取扁平 cue，EPUB 有声书按 bookKey 取全书
-  /// cue（与 `AudiobookSessionLauncher` / 阅读器灌 cue 同源）。
-  static Future<List<AudioCue>> _storedCuesFor(
-    FushiDatabase db,
-    SessionBookInfo book,
-  ) => book.isSrtBookSource
-      ? SrtBookRepository(db).cuesFor(book.bookKey)
-      : AudiobookRepository(db).cuesForBook(book.bookKey);
+  /// 这本书的 cue 归谁：字幕书按 uid，EPUB 有声书按 bookKey（与
+  /// `AudiobookSessionLauncher` / 阅读器灌 cue 同一份共享仓）。
+  static AudiobookCueOwner _cueOwnerOf(SessionBookInfo book) =>
+      book.isSrtBookSource
+      ? AudiobookCueOwner.srtBook(book.bookKey)
+      : AudiobookCueOwner.book(book.bookKey);
 
   /// BUG-3197：按库里当前那份全书 cue 给 [controller] 的 stop 位置换编码（仅当
   /// 两者推出的文件时长不同，即会话期间字幕被整组替换过）。cue 的命名空间与
@@ -830,7 +815,9 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     final FushiDatabase? db = _databaseGetter();
     if (db == null || book == null || book.bookKey.isEmpty) return;
     if (book.isTtsSource || book.cueLayoutId != null) return;
-    final List<AudioCue> stored = await _storedCuesFor(db, book);
+    final List<AudioCue> stored = await AudiobookCueStore.of(
+      db,
+    ).cuesOf(_cueOwnerOf(book));
     await controller.reencodeStoppedPositionForCues(stored);
   }
 

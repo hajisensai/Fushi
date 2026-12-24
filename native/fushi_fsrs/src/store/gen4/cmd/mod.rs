@@ -17,7 +17,7 @@
 //! - [study]：出卡与牌组计数 `study`（协议 3 `store/study.rs`，同一份排队规则；常驻会话与索引的取舍见那里的文件头）。
 //! - [preview]：评分预览 `preview`（协议 3 `sync2_preview`，同一份重放与回包；G7-4f）。
 //! - [training]：逐卡重放与训练集的直读命令——C 直出入口 `ffsrs_store_history_states` / `_stat_projection` /
-//!   `_optimizer_items` / `_calibration_items` / `_rwkv_rows` / `_rwkv_log_tail` 的新代版（同一份投影与输出布局；G7-4f）。
+//!   `_training_set` / `_rwkv_rows` / `_rwkv_log_tail` 的新代版（同一份投影与输出布局；G7-4f）。
 //! - [lookups]：查词事件 `lookup_record` / `lookup_read`（种类 16 `Lookup` 与它的投影 `lookup_ix`）。
 //! - [media_gc]：媒体回收 `media_gc_queue` / `media_gc_collect` / `media_live_refs`（协议 3 `store/media_gc.rs`，同一份
 //!   逐名规则；待回收集合在本机状态行里，存活引用读缓存层；S1b）。
@@ -48,6 +48,7 @@ use super::schema::sql;
 use super::truth::Truth;
 use crate::gen4::name::write_edit_key;
 use crate::gen4::op::{Body4, Log4};
+use crate::registers::NoteContent;
 use crate::store::bulk::{self, Col};
 use crate::store::gen4::weigh::S_PURGED;
 use crate::store::sync2::canonical;
@@ -56,6 +57,7 @@ use crate::sync2::codec::Writer;
 use crate::sync2::id::Key;
 use crate::sync2::op::EntKind;
 use crate::sync2::vv::OpId;
+use std::sync::Arc;
 
 pub mod backup;
 pub mod browse;
@@ -112,11 +114,17 @@ mod id_reply_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
+mod import_run_tests;
+#[cfg(test)]
+mod ingest_run_tests;
+#[cfg(test)]
 mod lookups_tests;
 #[cfg(test)]
 mod purge_scrub_tests;
 #[cfg(test)]
 mod refresh_tests;
+#[cfg(test)]
+mod resident_tests;
 #[cfg(test)]
 mod study_bench_tests;
 #[cfg(test)]
@@ -141,6 +149,8 @@ mod sync_trust_tests;
 mod tests;
 #[cfg(test)]
 pub(in crate::store::gen4) mod tests_class;
+#[cfg(test)]
+mod training_set_tests;
 #[cfg(test)]
 mod training_tests;
 #[cfg(test)]
@@ -167,6 +177,7 @@ pub fn snapshot<'c, T>(
         return f(t);
     }
     t.reset();
+    t.mark_decks();
     conn.execute_batch("BEGIN").map_err(sql)?;
     match f(t) {
         Ok(v) => match conn.execute_batch("COMMIT") {
@@ -243,8 +254,27 @@ pub(super) fn default_deck(t: &Truth<'_>, ix: &Index<'_, '_>, col: i64) -> Resul
 }
 
 /// 此刻的牌组树（未删除的牌组，ID 是规范 ID）：每个规范牌组的定义 + 按类判定活着的写入拼视图，再走协议 3 同一份
-/// 拼树规则（`DeckTree::of_views`）。写命令（[writes]）与出卡读命令（[study]）共用。
-pub(super) fn deck_tree(ix: &mut Index<'_, '_>, default: String) -> Result<DeckTree, String> {
+/// 拼树规则（`DeckTree::of_views`）。写命令（[writes]）与出卡读命令（[study]）共用。库句柄常驻着一份（`deck_trees.rs`）：
+/// 这个事务里的牌组与它是同一代就直接用，否则现拼。
+pub(super) fn deck_tree(ix: &mut Index<'_, '_>, default: String) -> Result<Arc<DeckTree>, String> {
+    let t = ix.t;
+    let at = t.decks_at()?;
+    if let Some(tree) = at.and_then(|(decks, gen)| decks.get(ix.col, gen, &default)) {
+        return Ok(tree);
+    }
+    let tree = Arc::new(build_deck_tree(ix, default)?);
+    if let Some((decks, gen)) = at {
+        #[cfg(test)]
+        decks
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        decks.put(ix.col, gen, &tree);
+    }
+    Ok(tree)
+}
+
+/// 现拼一棵牌组树（[deck_tree]）。
+pub(super) fn build_deck_tree(ix: &mut Index<'_, '_>, default: String) -> Result<DeckTree, String> {
     let ids: Vec<Ref> = {
         let mut stmt =
             ix.t.conn()
@@ -561,6 +591,25 @@ fn tags_row(
     c: &Ref,
     profile: &str,
 ) -> Result<Option<Value>, String> {
+    let Some((wall, logical, device)) = last_tag_op(t, ix, c)? else {
+        return Ok(None);
+    };
+    let note = c.text();
+    let writer = format!("sync2:tags:{note}");
+    let row = serde_json::json!({
+        "id": crate::registers::edit_id(&writer, 1), "p": profile, "k": "note", "e": note, "f": "tags",
+        "w": writer, "s": 1, "ctx": {"vv": {}}, "v": ix.class_tags(c)?,
+        "hlc": format!("{wall}:{logical}:{}", crate::sync2::id::Id(device).text()), "ts": "wall",
+    });
+    Ok(Some(row))
+}
+
+/// 笔记类 [c]（规范 ID）没被清除的最后一条标签操作的 HLC（物理时刻, 计数, 设备）；没碰过标签 = None。
+fn last_tag_op(
+    t: &Truth<'_>,
+    ix: &Index<'_, '_>,
+    c: &Ref,
+) -> Result<Option<(i64, i64, [u8; 16])>, String> {
     let tags_key = {
         let mut w = Writer::new();
         write_edit_key(&mut w, "tags");
@@ -595,17 +644,37 @@ fn tags_row(
             }
         }
     }
-    let Some((wall, logical, device)) = last else {
-        return Ok(None);
-    };
-    let note = c.text();
-    let writer = format!("sync2:tags:{note}");
-    let row = serde_json::json!({
-        "id": crate::registers::edit_id(&writer, 1), "p": profile, "k": "note", "e": note, "f": "tags",
-        "w": writer, "s": 1, "ctx": {"vv": {}}, "v": ix.class_tags(c)?,
-        "hlc": format!("{wall}:{logical}:{}", crate::sync2::id::Id(device).text()), "ts": "wall",
-    });
-    Ok(Some(row))
+    Ok(last)
+}
+
+/// 笔记类 [c] 的内容投影（[NoteContent]）；[keys] 给了 = 只要这些规范键。碰过标签的笔记，最后一条标签操作也算一次改动
+/// （标签是 OR-Set、不进寄存器；[edit_rows] 里它是那一行合成的 `tags`）。
+///
+/// = `NoteContent::of_edits(edit_rows(c))`，但直接读索引里判好的胜者（[Index::class_winning_values]），不拼修改行。
+pub(super) fn note_content(
+    t: &Truth<'_>,
+    ix: &mut Index<'_, '_>,
+    c: &Ref,
+    keys: Option<&dyn Fn(&str) -> bool>,
+) -> Result<NoteContent, String> {
+    let mut out = NoteContent::default();
+    ix.class_winning_values(
+        EntKind::Note,
+        c,
+        keys,
+        &NoteContent::wants_value,
+        &mut |key, physical, value| {
+            if key != "tags" {
+                out.add(key, physical, value);
+            }
+        },
+    )?;
+    if keys.is_none_or(|k| k("tags")) {
+        if let Some((wall, ..)) = last_tag_op(t, ix, c)? {
+            out.add("tags", wall, &Value::Null);
+        }
+    }
+    Ok(out)
 }
 
 /// 一张列式表的构造器：列名与类型（`bulk::KIND_*`）先定，逐行往里推。

@@ -476,7 +476,7 @@ abstract class MediaSource {
     int decodeWidth,
   ) => decodeWidth == kLocalCoverDecodePixelWidth
       ? provider
-      : ResizeImage(provider, width: decodeWidth, allowUpscaling: false);
+      : redecodedImage(provider, width: decodeWidth);
 
   /// Given a [MediaItem], return its thumbnail. Some media items may allow
   /// overriding of values for display purposes.

@@ -71,23 +71,34 @@ Future<bool> isRestorableBookRow(EpubBookRow row, String format) async {
   return bookDirWithinLibrary(rootRegistry.localPathOrEmpty(row.extractDir));
 }
 
+/// 库里与书名 [title] 同身份（净化后的标题相同，`resolveDuplicateTitle` 判重的口径）的
+/// 那一本，没有返回 null。「这本书在不在库里」一律问这里，不各自枚举书库。
+Future<EpubBookMeta?> findBookByTitleIdentity(
+  FushiDatabase db,
+  String title,
+) async {
+  final String key = sanitizeTtuFilename(title);
+  for (final EpubBookMeta meta in await db.getEpubBookMetas(
+    sharingTitle: title,
+  )) {
+    if (sanitizeTtuFilename(meta.title) == key) return meta;
+  }
+  return null;
+}
+
 /// 书名 [proposedTitle] 撞上的那一行（与判重复同一口径：净化后的标题），且它能由
 /// [format] 格式的新导入就地恢复（[isRestorableBookRow]）时返回它；不撞名 / 撞上的
-/// 行内容完好 / 格式不同 / 在库外都返回 null。只读一次瘦投影书目快照加几次 stat。
+/// 行内容完好 / 格式不同 / 在库外都返回 null。只按书名定位那几行，加几次 stat。
 Future<EpubBookRow?> findRestorableDuplicate({
   required FushiDatabase db,
   required String proposedTitle,
   required String format,
 }) async {
-  final String key = sanitizeTtuFilename(proposedTitle);
-  for (final EpubBookMeta meta in await db.getEpubBookMetas()) {
-    if (sanitizeTtuFilename(meta.title) != key) continue;
-    if (meta.format != format) return null;
-    final EpubBookRow? row = await db.getEpubBook(meta.bookKey);
-    if (row == null) return null;
-    return await isRestorableBookRow(row, format) ? row : null;
-  }
-  return null;
+  final EpubBookMeta? meta = await findBookByTitleIdentity(db, proposedTitle);
+  if (meta == null || meta.format != format) return null;
+  final EpubBookRow? row = await db.getEpubBook(meta.bookKey);
+  if (row == null) return null;
+  return await isRestorableBookRow(row, format) ? row : null;
 }
 
 /// [DuplicatePolicy.skip] 的导入前预检（manga-10 / PDF）：[proposedTitle] 已在书库里、
@@ -101,11 +112,7 @@ Future<void> precheckSkippedDuplicate({
   required DuplicatePolicy policy,
 }) async {
   if (policy is! SkipDuplicate) return;
-  final List<EpubBookMeta> books = await db.getEpubBookMetas();
-  final String key = sanitizeTtuFilename(proposedTitle);
-  if (!books.any((EpubBookMeta b) => sanitizeTtuFilename(b.title) == key)) {
-    return;
-  }
+  if (await findBookByTitleIdentity(db, proposedTitle) == null) return;
   if (policy.restoreMissing &&
       await findRestorableDuplicate(
             db: db,

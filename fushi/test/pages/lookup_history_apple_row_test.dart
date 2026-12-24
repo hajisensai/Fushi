@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassContainer, LiquidVerticalRoundedSuperellipse;
 import 'package:material_ui/material_ui.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/shortcut_scope.dart';
@@ -142,19 +144,19 @@ void main() {
     expect(surfaces.first.borderRadius!.topLeft, token);
     expect(surfaces.first.borderRadius!.bottomLeft, Radius.zero);
     expect(surfaces.last.borderRadius!.bottomRight, token);
-    final Material surface = tester.widget<Material>(
+    // 面是库的实色 GlassContainer，连续曲率。
+    final GlassContainer surface = tester.widget<GlassContainer>(
       find
           .descendant(
             of: find.byType(FushiAppleGroupSurface).first,
-            matching: find.byType(Material),
+            matching: find.byType(GlassContainer),
           )
           .first,
     );
-    expect(surface.shape, isA<RoundedSuperellipseBorder>());
-    expect(
-      (surface.shape! as RoundedSuperellipseBorder).borderRadius,
-      BorderRadius.vertical(top: token),
-    );
+    final LiquidVerticalRoundedSuperellipse shape =
+        surface.shape as LiquidVerticalRoundedSuperellipse;
+    expect(shape.topRadius, token.x);
+    expect(shape.bottomRadius, 0);
 
     // 计数是纯文字：不是 FushiTag，祖先里也没有胶囊底。
     expect(find.byType(FushiTag), findsNothing);
@@ -201,6 +203,43 @@ void main() {
     );
     expect(subtitle.data, '知識・ちしき');
     expect(subtitle.style?.color, metrics.subtitleStyle(ctx).color);
+  });
+
+  testWidgets('没悬停时计数贴行尾内边距；悬停时计数淡出、「⋯」淡入', (WidgetTester tester) async {
+    final _Log log = _Log();
+    await _pumpApple(tester, log);
+    final Finder row = find.byKey(const ValueKey<String>('row_1'));
+    Finder inRow(String key) =>
+        find.descendant(of: row, matching: find.byKey(ValueKey<String>(key)));
+    final Finder count = inRow('lookup_history_apple_count');
+    double opacityOf(Finder f) => tester
+        .widget<AnimatedOpacity>(
+          find.ancestor(of: f, matching: find.byType(AnimatedOpacity)).first,
+        )
+        .opacity;
+
+    final Rect cell = tester.getRect(
+      find.descendant(of: row, matching: find.byType(FushiAppleGroupSurface)),
+    );
+    expect(
+      cell.right - tester.getRect(count).right,
+      moreOrLessEquals(
+        FushiAppleMetrics.of(tester.element(row)).rowHorizontal,
+        epsilon: 0.01,
+      ),
+    );
+    expect(opacityOf(count), 1);
+    expect(opacityOf(inRow('lookup_history_apple_more')), 0);
+
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(cell.center);
+    await tester.pumpAndSettle();
+    expect(opacityOf(count), 0);
+    expect(opacityOf(inRow('lookup_history_apple_more')), 1);
   });
 
   testWidgets('「⋯」、右键、长按都能打开全部动作', (WidgetTester tester) async {

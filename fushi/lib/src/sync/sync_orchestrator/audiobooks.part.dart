@@ -37,6 +37,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     // 的进度行（键 = uid）永远落不进 hostKeys → 听书进度跨设备完全不同步——
     // 而 host 端 get/putAudiobookPosition 本就按 identity（bookKey ∪ SrtBooks.uid）
     // 命中（BUG-1637）。空 identity（异常行）跳过不进集合。
+    final InterconnectHostPin listedPin = (await backend.liveHostScope()).pin;
     final Map<String, RemoteAudiobookInfo> hostById =
         <String, RemoteAudiobookInfo>{
           for (final RemoteAudiobookInfo info
@@ -103,6 +104,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     await _syncPositionsLive(
       report,
       sync: sync,
+      listedPin: listedPin,
       // 与 [InterconnectPlaybackPositionSync.localValue] 同口径，读上面已取来
       // 的进度快照，零查询。
       localFromSnapshot: (String identity) =>
@@ -115,13 +117,13 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
         return title == null || title.isEmpty ? identity : title;
       },
       // 新 host 清单已内联断点（互联完整支持批次）→ 免逐本 GET；旧 host 清单无此
-      // 字段（0@0）→ 退回逐本 GET（真无进度的书多打一次也无害，幂等）。
+      // 字段（[RemoteAudiobookInfo.inlinesPosition]）→ 退回逐本 GET。
       // progress-only 记录取上面那次批量读。
       readHost: (String bookKey) async {
         final PlaybackPosition? record = progressOnly?[bookKey];
         if (record != null) return record;
         final RemoteAudiobookInfo info = hostById[bookKey]!;
-        if (info.positionUpdatedAtMs > 0) {
+        if (info.inlinesPosition) {
           return (
             positionMs: info.positionMs,
             updatedAtMs: info.positionUpdatedAtMs,
@@ -412,7 +414,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               );
             }
         }
-      } catch (e) {
+      } on Exception catch (e) {
         _noteDimensionError(report, 'live push audiobook "$key"', e);
       } finally {
         _safeDelete(tmp);
@@ -632,7 +634,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               'yours.',
             );
         }
-      } catch (e) {
+      } on Exception catch (e) {
         _noteDimensionError(report, 'live audiobook update "$bookKey"', e);
       }
     }

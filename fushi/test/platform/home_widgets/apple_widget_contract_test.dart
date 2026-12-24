@@ -94,6 +94,7 @@ void main() {
         remainingMs: 3600000,
       ),
     ],
+    goalImmersion: const WidgetImmersionInput(),
     immersion: const WidgetImmersionInput(
       msByDay: <String, Map<WidgetImmersionCategory, int>>{
         '2026-10-23': <WidgetImmersionCategory, int>{

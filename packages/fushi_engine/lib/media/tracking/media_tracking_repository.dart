@@ -3,11 +3,12 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
-    show collectionGroupKeyForFilename, isMultiSeasonGrouped;
+    show isMultiSeasonGrouped;
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
 import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/episode_near_end.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show parseVideoFilename;
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
@@ -868,9 +869,11 @@ class MediaTrackingRepository {
     // Members are keyed by the book's uid (v82); older rows by its book key.
     final Map<String, EpubBookRow> byEntry = <String, EpubBookRow>{};
     for (final List<String> chunk in _chunks(entryKeys)) {
-      for (final EpubBookRow book in await (_db.select(
-        _db.epubBooks,
-      )..where((t) => t.uid.isIn(chunk) | t.bookKey.isIn(chunk))).get()) {
+      for (final EpubBookRow book
+          in await (_db.select(_db.epubBooks)..where(
+                (t) => t.uid.isInIndexedKeys(chunk) | t.bookKey.isIn(chunk),
+              ))
+              .get()) {
         byEntry[book.bookKey] = book;
         if (book.uid.isNotEmpty) byEntry[book.uid] = book;
       }
@@ -1185,16 +1188,14 @@ class MediaTrackingRepository {
         mapped.contains('${type.value}|$key') ||
         (type == TrackingMediaType.book && seriesBooks.contains(key));
 
-    final List<VideoBookRow> videos = await _db.allVideoBooks();
+    final VideoLibrarySnapshot library = await VideoLibraryProjection.of(
+      _db,
+    ).current();
+    final List<VideoBookRow> videos = library.rows;
+    final Map<String, VideoBookRow> videosByUid = library.byUid;
     final Map<String, int> durations = await VideoProgressStore.of(
       _db,
     ).knownDurationsMs();
-    final Map<String, VideoBookRow> videosByUid = <String, VideoBookRow>{
-      for (final VideoBookRow video in videos) video.bookUid: video,
-    };
-    // 分栏与合集详情页同一入口（手动分栏 / 手动季集指定优先）。
-    final Map<String, String> sectionKeys =
-        await loadCollectionGroupKeysForVideos(_db, videos);
     // 下面只认库内视频（videosByUid）：不含库内视频的合集（媒体服务器镜像的
     // 播放列表可达数万成员）一条也贡献不了，不读进来。
     final List<MediaCollectionRow> collections = await _db
@@ -1236,6 +1237,11 @@ class MediaTrackingRepository {
         }
       }
     }
+    // 要提示关联的合集：完成时刻 + 合集里的库内视频（下面据此判多季）。
+    final List<(MediaCollectionRow, int)> unlinkedCollections =
+        <(MediaCollectionRow, int)>[];
+    final Map<int, List<VideoBookRow>> videosOfUnlinked =
+        <int, List<VideoBookRow>>{};
     for (final MediaCollectionRow collection in collections) {
       if (collection.collectionType != 'playlist' ||
           serverCollections.contains(collection.id)) {
@@ -1263,21 +1269,24 @@ class MediaTrackingRepository {
       }
       if (completedMembers.isEmpty) continue;
       videosCoveredByPlaylist.addAll(completedMembers);
+      unlinkedCollections.add((collection, lastCompletedAt));
+      videosOfUnlinked[collection.id] = _videosOfMembers(
+        collectionMembers,
+        videosByUid,
+      );
+    }
+    // 分栏与合集详情页同一入口（手动分栏 / 手动季集指定优先），只查要列出的合集。
+    final Map<int, List<String>> groupKeys =
+        await loadCollectionGroupKeysByCollection(_db, videosOfUnlinked);
+    for (final (MediaCollectionRow collection, int at) in unlinkedCollections) {
       result.add(
         MediaTrackingUnlinkedItem(
           mediaType: TrackingMediaType.videoCollection,
-          mediaKey: key,
+          mediaKey: collection.id.toString(),
           mediaTitle: collection.name,
           kind: TrackingKind.anime,
-          lastActivityAt: lastCompletedAt,
-          multiSeason: isMultiSeasonGrouped(<String>[
-            for (final MediaCollectionItemRow member in collectionMembers)
-              if (videosByUid[member.entryKey] case final VideoBookRow video)
-                sectionKeys[video.bookUid] ??
-                    collectionGroupKeyForFilename(
-                      rootRegistry.localPathOrEmpty(video.videoPath),
-                    ),
-          ]),
+          lastActivityAt: at,
+          multiSeason: isMultiSeasonGrouped(groupKeys[collection.id]!),
         ),
       );
     }
@@ -1349,8 +1358,9 @@ class MediaTrackingRepository {
     // link covers it), a movie on its own.
     final Map<String, List<MediaTrackingRemoteEpisodeRow>> remoteGroups =
         <String, List<MediaTrackingRemoteEpisodeRow>>{};
-    for (final MediaTrackingRemoteEpisodeRow row
-        in await listRemoteEpisodes()) {
+    final List<MediaTrackingRemoteEpisodeRow> remoteEpisodes =
+        await listRemoteEpisodes();
+    for (final MediaTrackingRemoteEpisodeRow row in remoteEpisodes) {
       if (isMapped(TrackingMediaType.remoteVideo, row.mediaKey)) continue;
       remoteGroups
           .putIfAbsent(row.groupKey, () => <MediaTrackingRemoteEpisodeRow>[])
@@ -1366,8 +1376,7 @@ class MediaTrackingRepository {
         '${r.type}|${r.key}',
     };
     final Set<String> partlyLinkedSeasons = <String>{
-      for (final MediaTrackingRemoteEpisodeRow row
-          in await listRemoteEpisodes())
+      for (final MediaTrackingRemoteEpisodeRow row in remoteEpisodes)
         if (isMapped(TrackingMediaType.remoteVideo, row.mediaKey) &&
             row.groupKey != row.mediaKey)
           row.groupKey,
@@ -1683,28 +1692,24 @@ class MediaTrackingRepository {
   /// 入口 [loadCollectionGroupKeysForVideos]）。service 据此判定「多季合集」并绕开
   /// 结构性失真的合集级映射；存量合集零迁移即受保护。
   Future<List<String>> loadCollectionVideoGroupKeys(int collectionId) async {
-    final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
+    final List<VideoBookRow> videos = await _db.getCollectionVideoBooks(
       collectionId,
     );
-    final List<VideoBookRow> videos = <VideoBookRow>[];
-    for (final MediaCollectionItemRow item in items) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? video = await _db.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (video == null) continue;
-      videos.add(video);
-    }
-    final Map<String, String> sectionKeys =
-        await loadCollectionGroupKeysForVideos(_db, videos);
-    return <String>[
-      for (final VideoBookRow video in videos)
-        sectionKeys[video.bookUid] ??
-            collectionGroupKeyForFilename(
-              rootRegistry.localPathOrEmpty(video.videoPath),
-            ),
-    ];
+    return (await loadCollectionGroupKeysByCollection(
+      _db,
+      <int, List<VideoBookRow>>{collectionId: videos},
+    ))[collectionId]!;
   }
+
+  /// The library videos of [members], in the members' order.
+  static List<VideoBookRow> _videosOfMembers(
+    Iterable<MediaCollectionItemRow> members,
+    Map<String, VideoBookRow> videosByUid,
+  ) => <VideoBookRow>[
+    for (final MediaCollectionItemRow member in members)
+      if (member.mediaType == MediaKind.video.dbValue)
+        ?videosByUid[member.entryKey],
+  ];
 
   /// Collection [collectionId] holds more than one season: a link for the
   /// whole collection could never send (see
@@ -1751,56 +1756,75 @@ class MediaTrackingRepository {
     ];
   }
 
-  /// Links that can never send: a video collection link of a collection
-  /// that holds more than one season (saved before the link dialog refused
-  /// them, or the collection got a second season later). Shown under
-  /// "Needs attention" so the user can remove them.
+  /// Links that can never send. `all`: a video collection link of a
+  /// collection that holds more than one season (saved before the link dialog
+  /// refused them, or the collection got a second season later), and every
+  /// link in `mediaServer`. Shown under "Needs attention" so the user can
+  /// remove them.
   ///
-  /// Also a `video` / `video_collection` link of a library row added from a
-  /// media server, or of a collection holding one: such rows send through
-  /// their server identity only ([isTrackedThroughMediaServer]), so the link
-  /// was made before that rule and never sends.
-  Future<Set<int>> inertMappingIds() async {
-    final Set<int> ids = await mediaServerLibraryMappingIds();
-    final List<MediaTrackingMappingRow> rows =
-        await (_db.select(_db.mediaTrackingMappings)..where(
-              (t) =>
-                  t.mediaType.equals(TrackingMediaType.videoCollection.value),
-            ))
-            .get();
-    for (final MediaTrackingMappingRow row in rows) {
-      if (ids.contains(row.id)) continue;
-      final int? collectionId = int.tryParse(row.mediaKey);
-      if (collectionId != null &&
-          await isMultiSeasonVideoCollection(collectionId)) {
-        ids.add(row.id);
-      }
-    }
-    return ids;
-  }
-
-  /// `video` / `video_collection` links of a library row added from a media
-  /// server, or of a collection holding one: they never send (the part of
-  /// [inertMappingIds] that has this reason).
-  Future<Set<int>> mediaServerLibraryMappingIds() async {
+  /// `mediaServer`: a `video` / `video_collection` link of a library row added
+  /// from a media server, or of a collection holding one: such rows send
+  /// through their server identity only ([isTrackedThroughMediaServer]), so
+  /// the link was made before that rule and never sends.
+  ///
+  /// One read of the links and one of their collections' members, however
+  /// many links there are; the videos come from [VideoLibraryProjection].
+  Future<({Set<int> all, Set<int> mediaServer})> inertMappingIds() async {
+    final String collectionType = TrackingMediaType.videoCollection.value;
     final List<MediaTrackingMappingRow> rows =
         await (_db.select(_db.mediaTrackingMappings)..where(
               (t) => t.mediaType.isIn(<String>[
-                TrackingMediaType.videoCollection.value,
+                collectionType,
                 TrackingMediaType.video.value,
               ]),
             ))
             .get();
-    return <int>{
+    if (rows.isEmpty) return (all: const <int>{}, mediaServer: const <int>{});
+    final Map<String, VideoBookRow> videosByUid =
+        (await VideoLibraryProjection.of(_db).current()).byUid;
+    final Map<int, int> collectionOf = <int, int>{
       for (final MediaTrackingMappingRow row in rows)
-        if (await isMediaServerLibraryItem(
-          row.mediaType == TrackingMediaType.video.value
-              ? TrackingMediaType.video
-              : TrackingMediaType.videoCollection,
-          row.mediaKey,
-        ))
+        if (row.mediaType == collectionType)
+          if (int.tryParse(row.mediaKey) case final int id) row.id: id,
+    };
+    final Map<int, List<MediaCollectionItemRow>> members = await _db
+        .getItemsOfCollections(collectionOf.values);
+    final Set<int> serverCollections = _mediaServerCollections(
+      members.values.expand((List<MediaCollectionItemRow> rows) => rows),
+      videosByUid,
+    );
+    final Set<int> mediaServer = <int>{
+      for (final MediaTrackingMappingRow row in rows)
+        if (row.mediaType == collectionType
+            ? serverCollections.contains(collectionOf[row.id])
+            : switch (videosByUid[row.mediaKey]) {
+                final VideoBookRow video => isTrackedThroughMediaServer(video),
+                null => false,
+              })
           row.id,
     };
+    final Map<int, List<String>> groupKeys =
+        await loadCollectionGroupKeysByCollection(
+          _db,
+          <int, List<VideoBookRow>>{
+            for (final int id in collectionOf.values)
+              if (!serverCollections.contains(id))
+                id: _videosOfMembers(
+                  members[id] ?? const <MediaCollectionItemRow>[],
+                  videosByUid,
+                ),
+          },
+        );
+    return (
+      all: <int>{
+        ...mediaServer,
+        for (final MapEntry<int, int> link in collectionOf.entries)
+          if (groupKeys[link.value] case final List<String> keys
+              when isMultiSeasonGrouped(keys))
+            link.key,
+      },
+      mediaServer: mediaServer,
+    );
   }
 
   /// [mediaType] + [mediaKey] is a library row added from a media server, or
@@ -1816,16 +1840,9 @@ class MediaTrackingRepository {
     if (mediaType != TrackingMediaType.videoCollection) return false;
     final int? collectionId = int.tryParse(mediaKey);
     if (collectionId == null) return false;
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
+    return (await _db.getCollectionVideoBooks(
       collectionId,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? video = await _db.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (video != null && isTrackedThroughMediaServer(video)) return true;
-    }
-    return false;
+    )).any(isTrackedThroughMediaServer);
   }
 
   /// Collections holding a library row added from a media server.
@@ -1851,7 +1868,9 @@ class MediaTrackingRepository {
   /// ([remoteAnimeItemId]). Local reads only.
   Future<MediaServerLibraryCoverage> loadMediaServerLibraryCoverage() async {
     final Set<String> serverVideos = <String>{
-      for (final VideoBookRow video in await _db.allVideoBooks())
+      for (final VideoBookRow video in await VideoLibraryProjection.of(
+        _db,
+      ).rows())
         if (isTrackedThroughMediaServer(video)) video.bookUid,
     };
     if (serverVideos.isEmpty) return MediaServerLibraryCoverage.empty;
@@ -1887,11 +1906,7 @@ class MediaTrackingRepository {
     }
     final Map<int, List<String>> membersOf = <int, List<String>>{};
     for (final MediaCollectionItemRow member
-        in await _db.getAllCollectionItems()) {
-      if (member.mediaType != MediaKind.video.dbValue ||
-          !serverVideos.contains(member.entryKey)) {
-        continue;
-      }
+        in await _db.getMembershipsOfVideos(serverVideos)) {
       membersOf
           .putIfAbsent(member.collectionId, () => <String>[])
           .add(member.entryKey);
@@ -2365,15 +2380,41 @@ class MediaTrackingRepository {
       _db,
     ).knownDurationsMs();
 
-    for (final MediaTrackingMappingRow mapping in mappings) {
-      if (mapping.progressMode != TrackingProgressMode.episode.value) {
-        continue;
-      }
-
-      if (mapping.mediaType == TrackingMediaType.video.value) {
-        final VideoBookRow? video = await _db.getVideoBookByBookUid(
-          mapping.mediaKey,
+    final List<MediaTrackingMappingRow> episodeLinks =
+        <MediaTrackingMappingRow>[
+          for (final MediaTrackingMappingRow mapping in mappings)
+            if (mapping.progressMode == TrackingProgressMode.episode.value)
+              mapping,
+        ];
+    // 成员与视频各一次批量读，不按映射、不按成员往返。
+    final Map<int, List<MediaCollectionItemRow>> membersOf = await _db
+        .getItemsOfCollections(<int>[
+          for (final MediaTrackingMappingRow mapping in episodeLinks)
+            if (mapping.mediaType == TrackingMediaType.videoCollection.value)
+              ?int.tryParse(mapping.mediaKey),
+        ]);
+    final Map<String, VideoBookRow> videosByUid = await _db
+        .videoBooksByUids(<String>[
+          for (final MediaTrackingMappingRow mapping in episodeLinks)
+            if (mapping.mediaType == TrackingMediaType.video.value)
+              mapping.mediaKey,
+          for (final List<MediaCollectionItemRow> members in membersOf.values)
+            for (final MediaCollectionItemRow member in members)
+              if (member.mediaType == MediaKind.video.dbValue) member.entryKey,
+        ]);
+    final Map<int, List<String>> groupKeys =
+        await loadCollectionGroupKeysByCollection(
+          _db,
+          <int, List<VideoBookRow>>{
+            for (final MapEntry<int, List<MediaCollectionItemRow>> entry
+                in membersOf.entries)
+              entry.key: _videosOfMembers(entry.value, videosByUid),
+          },
         );
+
+    for (final MediaTrackingMappingRow mapping in episodeLinks) {
+      if (mapping.mediaType == TrackingMediaType.video.value) {
+        final VideoBookRow? video = videosByUid[mapping.mediaKey];
         // A media server row sends through its server identity only.
         final int? watchedAt =
             video == null || isTrackedThroughMediaServer(video)
@@ -2397,16 +2438,11 @@ class MediaTrackingRepository {
       }
       final int? collectionId = int.tryParse(mapping.mediaKey);
       if (collectionId == null) continue;
-      final List<MediaCollectionItemRow> items =
-          (await _db.getCollectionItems(collectionId))
-              .where(
-                (MediaCollectionItemRow item) =>
-                    item.mediaType == MediaKind.video.dbValue,
-              )
-              .toList(growable: false);
       final List<VideoBookRow?> videos = <VideoBookRow?>[
-        for (final MediaCollectionItemRow item in items)
-          await _db.getVideoBookByBookUid(item.entryKey),
+        for (final MediaCollectionItemRow item
+            in membersOf[collectionId] ?? const <MediaCollectionItemRow>[])
+          if (item.mediaType == MediaKind.video.dbValue)
+            videosByUid[item.entryKey],
       ];
       // A collection of media server rows sends through their server
       // identity only.
@@ -2419,19 +2455,7 @@ class MediaTrackingRepository {
       // 多季分组合集（分组按文件名现场派生、叠上手动分栏）：整合集映射结构性失真
       // （Bangumi 一季一条目，合集下标当集数会把第二季完结报给第一季 subject）。
       // 补发跳过合集级映射，按集映射的补发由上面的 video 分支承担。
-      final Map<String, String> sectionKeys =
-          await loadCollectionGroupKeysForVideos(
-            _db,
-            videos.whereType<VideoBookRow>(),
-          );
-      if (isMultiSeasonGrouped(<String>[
-        for (final VideoBookRow? video in videos)
-          if (video != null)
-            sectionKeys[video.bookUid] ??
-                collectionGroupKeyForFilename(
-                  rootRegistry.localPathOrEmpty(video.videoPath),
-                ),
-      ])) {
+      if (isMultiSeasonGrouped(groupKeys[collectionId] ?? const <String>[])) {
         continue;
       }
       int highestCompletedIndex = -1;
@@ -2452,7 +2476,7 @@ class MediaTrackingRepository {
         mediaType: TrackingMediaType.videoCollection,
         mediaKey: mapping.mediaKey,
         localProgress: highestCompletedIndex,
-        completed: highestCompletedIndex == items.length - 1,
+        completed: highestCompletedIndex == videos.length - 1,
         evidenceAt: evidenceAt,
       ));
     }

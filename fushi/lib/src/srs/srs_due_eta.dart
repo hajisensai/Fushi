@@ -33,10 +33,10 @@ import 'package:fushi/src/srs/srs_providers.dart';
 }
 
 /// 每张待复习卡做完的期望用时，整体一份、每个顶层牌组一份（[SrsDbStore.dueCost]，内核按最近 10 个有作答的 SRS 日
-/// 估算）：首页复习条与桌面小组件共用这一份，库变了（[srsRevisionProvider]）就重读。没有复习库时为 null。
+/// 估算）：首页复习条与桌面小组件共用这一份，复习数据变了（[srsStatsRevisionProvider]）就重读。没有复习库时为 null。
 final FutureProvider<SrsDueCosts?> srsDueCostProvider =
     FutureProvider<SrsDueCosts?>((Ref ref) async {
-      ref.watch(srsRevisionProvider);
+      ref.watch(srsStatsRevisionProvider);
       final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
       return store?.dueCost();
     });

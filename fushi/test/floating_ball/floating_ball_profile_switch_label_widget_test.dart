@@ -74,7 +74,9 @@ class _SlowApplyPrefs extends PreferencesRepository {
 }
 
 /// [_SlowApplyAppModel] 覆写的 [ThemeNotifier] 成员。
-class _SlowApplyAppModelTheme extends Fake implements ThemeNotifier {
+class _SlowApplyAppModelTheme extends Fake
+    with ChangeNotifier
+    implements ThemeNotifier {
   @override
   bool get einkMode => false;
 }

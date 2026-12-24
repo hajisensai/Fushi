@@ -941,7 +941,7 @@ void main() {
         },
       );
       expect(await undo(tagged), OpUndoStatus.superseded);
-      expect(await db.countBooksForTag(replacement), 1);
+      expect((await db.countBooksPerTag())[replacement], 1);
     });
 
     test('合集打标签（顺手新建）→ 撤销摘掉并删掉新建的标签；摘标签 → 撤销打回；'

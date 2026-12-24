@@ -8,7 +8,7 @@
   "page_backdrop_blur_none": "无",
   "page_backdrop_follow_accent": "从图片取色",
   "page_backdrop_follow_accent_hint": "用图片的主色作为整个应用的配色",
-  "page_backdrop_hint": "每一页底下的装饰：形状、光晕或你自己的图片",
+  "page_backdrop_hint": "页面背景装饰：可选几何图案、柔和光晕或自定义图片",
   "page_backdrop_image": "图片",
   "page_backdrop_image_empty": "从这台设备里选一张图片",
   "page_backdrop_image_import_failed": "无法使用这张图片",

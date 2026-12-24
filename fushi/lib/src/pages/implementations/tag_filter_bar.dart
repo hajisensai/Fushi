@@ -23,13 +23,12 @@ import 'package:fushi/src/utils/components/fushi_divider.dart';
 import 'package:fushi/src/utils/components/fushi_header_menu_anchor.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show fushiAppleMacScale, fushiAppleUsesMacMetrics;
+    show FushiVerticalDivider, fushiAppleMacScale, fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -359,7 +358,7 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
       if (tagsOnly && widget.leadingChips.isNotEmpty && widget.tags.isNotEmpty)
         SizedBox(
           height: 20,
-          child: VerticalDivider(
+          child: FushiVerticalDivider(
             width: 1,
             thickness: 1,
             color: tokens.surfaces.outline,
@@ -1292,18 +1291,16 @@ class _AppleTagCapsule extends StatelessWidget {
         : 15;
     // 图标 / 色点与文字的间距取间距令牌（与标签胶囊之间的间隔同源）。
     final double iconGap = FushiDesignTokens.of(context).spacing.gap * 0.75;
-    return FushiPressScale(
-      child: FushiPlainButton(
-        onPressed: onTap,
-        onLongPress: onLongPress,
-        borderRadius: radius,
-        fill: fill,
-        semanticLabel: label,
-        child: AnimatedContainer(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          height: height,
+    return FushiPlainButton(
+      onPressed: onTap,
+      onLongPress: onLongPress,
+      borderRadius: radius,
+      fill: fill,
+      semanticLabel: label,
+      child: SizedBox(
+        height: height,
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(color: fill, borderRadius: radius),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[

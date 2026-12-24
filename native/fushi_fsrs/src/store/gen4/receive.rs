@@ -21,7 +21,7 @@
 //! - 段里已有的部分（seq ≤ 本机末尾）：不再落；在本机末尾那个 seq 上（或段整个落在本机日志里面时在段尾）比一次链值，
 //!   不等 = 作者的日志与本机记的分叉了（克隆、回滚过的设备），答 [Taken::Diverged]，交给 G8-6 的身份分叉处理，这一段之后的
 //!   部分不落。本机那里是空洞内部（已清除，没有链值）时比不了，跳过（作者签过的空洞本机照收，见下）。
-//! - 正好接在末尾、依赖（`deps`，不含作者自己）都已在本机日志里：落库（[Truth::append_native]），本机算出的链值必须等于
+//! - 正好接在末尾、依赖（`deps`，不含作者自己）都已在本机日志里：落库（[Truth::append_native_run]，连着的一串一次落），本机算出的链值必须等于
 //!   段里的，不等同样是 [Taken::Diverged]。
 //! - 接得上本机日志的项**先比前一环、再看依赖**：正好接在末尾的比本机末尾，越过末尾的空洞比本机在它前一格的链值（那一格
 //!   在本机空洞内部时比不了，跳过），不等就是 [Taken::Diverged]，与依赖齐不齐无关——否则依赖还没到的分叉项会先进缓冲，
@@ -81,10 +81,11 @@
 //! `relay_auth`）：本机以后清除了这位作者的操作、要从日志重切这一段时用。
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::params;
 
-use super::derive::{Index, Settled};
+use super::derive::{Index, Settled, applied_op};
 use super::import::HERITAGE_MARK_EVERY;
 use super::ingest::{Settle, ingest_settle};
 use super::schema::{k_range, k_seq, sql};
@@ -97,7 +98,7 @@ use crate::gen4::heritage::{
 use crate::gen4::op::{Body4, KIND_PURGE, Op4, chain_next4};
 use crate::gen4::recut::{self, RecutItem, Stub, open_recut4, peek_recut4};
 use crate::gen4::relay::{self, open_any4, peek_relay4};
-use crate::gen4::segment::{NativeHeader, NativeItem, VerifiedNative, peek_native_header};
+use crate::gen4::segment::{ItemStream, NativeHeader, NativeItem, OpenNative, peek_native_header};
 use crate::gen4::translate::{T_VERSION, translate};
 use crate::store::sync2::collection_of;
 use crate::sync2::id::Id;
@@ -210,12 +211,242 @@ struct DrainPass {
     diverged: BTreeSet<(Id, u64)>,
 }
 
+/// 验过、解开的一个原生段（段 / 中继件 / 重切件）：签名、链、每条操作的信封都核对过，之后按项落库不再碰字节。
+pub(crate) struct Verified {
+    header: NativeHeader,
+    /// 这份字节本身是否加密落盘（同步层核对「加密位置上的明文件」）。
+    stored_sealed: bool,
+    author_sig: [u8; 64],
+    /// 作者签的空洞（首 seq、长度、之后的链值）。重切件的剔除项不在里面。
+    voids: Vec<(u64, u64, Chain)>,
+    items: Vec<Held>,
+}
+
+/// 一项：首 seq、内容、之后的链值、它是重切件的剔除项时的剔除记录。
+#[derive(Clone)]
+struct Held {
+    seq: u64,
+    item: NativeItem,
+    after: Chain,
+    /// 装箱：几乎每一项都没有，别让每一项都占着它的大小。
+    stub: Option<Box<Stub>>,
+}
+
+impl Held {
+    fn end(&self) -> u64 {
+        self.seq + self.item.span() - 1
+    }
+}
+
+impl Verified {
+    /// 验一个原生段 / 中继件：签名、链、每条操作的信封（作者的、依赖里不点作者自己——真相层的原生日志拒收这两样，到落库
+    /// 时才发现就晚了），流式解一遍做完。
+    fn native<'a>(
+        bytes: &'a [u8],
+        public: &[u8; 32],
+        key: Option<&CollectionKey>,
+    ) -> Result<(Verified, Option<OpenNative<'a>>), SegmentError> {
+        #[cfg(test)]
+        SEGMENTS_OPENED.with(|n| n.set(n.get() + 1));
+        let open = open_any4(bytes, public, key)?;
+        let device = open.header.device;
+        let (mut seq, mut voids) = (open.header.first, Vec::new());
+        let kept = open.verify_chained(|item| {
+            match item {
+                NativeItem::Op(op) if op.hlc.device != device || op.deps.get(&device) != 0 => {
+                    return Err(SegmentError::Corrupt(format!(
+                        "op {} names the wrong device in its envelope",
+                        op.id.seq
+                    )));
+                }
+                NativeItem::Void { count, chain_after } => voids.push((seq, *count, *chain_after)),
+                NativeItem::Op(_) => {}
+            }
+            seq += item.span();
+            Ok(())
+        })?;
+        let v = Verified {
+            header: open.header.clone(),
+            stored_sealed: open.stored_sealed,
+            author_sig: open.author_sig(),
+            voids,
+            items: Vec::new(),
+        };
+        Ok(match kept {
+            Some(items) => {
+                let items = items.into_iter().map(|(item, after)| (item, after, None));
+                (v.with(items), None)
+            }
+            None => (v, Some(open)),
+        })
+    }
+
+    /// 验一个重切件：作者的原签名与链照样验，剔除项落成一条的空洞、带着它的剔除记录。
+    fn recut(
+        bytes: &[u8],
+        public: &[u8; 32],
+        recutter: &[u8; 32],
+        key: Option<&CollectionKey>,
+    ) -> Result<Verified, SegmentError> {
+        #[cfg(test)]
+        SEGMENTS_OPENED.with(|n| n.set(n.get() + 1));
+        let open = open_recut4(bytes, public, recutter, key)?;
+        let (mut seq, mut voids) = (open.header.first, Vec::new());
+        for item in &open.items {
+            if let RecutItem::Void { count, chain_after } = item {
+                voids.push((seq, *count, *chain_after));
+            }
+            seq += item.span();
+        }
+        let mut chain = open.header.prev_chain;
+        let items: Vec<_> = open
+            .landing_items()
+            .into_iter()
+            .map(|(item, stub)| {
+                chain = after_of(&chain, &item);
+                (item, chain, stub.map(Box::new))
+            })
+            .collect();
+        Ok(Verified {
+            header: open.header,
+            stored_sealed: open.stored_sealed,
+            author_sig: open.author_sig,
+            voids,
+            items: Vec::new(),
+        }
+        .with(items.into_iter()))
+    }
+
+    /// 按序的 [items] 编上 seq。
+    fn with(self, items: impl Iterator<Item = (NativeItem, Chain, Option<Box<Stub>>)>) -> Verified {
+        let mut seq = self.header.first;
+        let items = items
+            .map(|(item, after, stub)| {
+                let at = seq;
+                seq += item.span();
+                Held {
+                    seq: at,
+                    item,
+                    after,
+                    stub,
+                }
+            })
+            .collect();
+        Verified { items, ..self }
+    }
+}
+
+/// 一项之后的链值。
+fn after_of(prev: &Chain, item: &NativeItem) -> Chain {
+    match item {
+        NativeItem::Op(op) => chain_next4(prev, op),
+        NativeItem::Void { chain_after, .. } => *chain_after,
+    }
+}
+
+/// 一个 [Verified] 里按序的项：留在内存里的从第几项起，或太大没留的第二遍流。
+enum Source<'s> {
+    Held(Arc<Verified>, usize),
+    Stream(ItemStream<'s>, u64, Chain),
+}
+
+impl Source<'_> {
+    fn next(&mut self) -> Option<Result<Held, String>> {
+        match self {
+            Source::Held(v, i) => {
+                let h = v.items.get(*i)?.clone();
+                *i += 1;
+                Some(Ok(h))
+            }
+            Source::Stream(s, seq, chain) => Some(match s.next()? {
+                Ok(item) => {
+                    let h = Held {
+                        seq: *seq,
+                        after: after_of(chain, &item),
+                        item,
+                        stub: None,
+                    };
+                    *seq += h.item.span();
+                    *chain = h.after;
+                    Ok(h)
+                }
+                // 整段校验过了；第二遍流式解不该再出错，出了就是库外的意外，整笔回滚。
+                Err(e) => Err(format!("gen4 receive: segment changed while reading: {e}")),
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 从头解开、验过几次原生段（测试：一段切成几个事务落，只该验一次）。
+    pub(crate) static SEGMENTS_OPENED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// 收段在两个事务之间留着的一个 [Verified]（库句柄一份，`kernel.rs` `G4Core::truth` 交给每条命令的 [Truth]）。
+///
+/// 一段按预算切成几个事务落（[Receiver::with_budget]），每个事务都会原样再交这一段：不留着的话每片都要从头解压、验签、
+/// 解每一条、重算整条链，才能走到上一片停下的地方——4000 条笔记的段每片 256 项时，这占收段的七成。只留最近停下的那
+/// 一段，钥匙是这份字节、作者公钥与位置密钥的摘要（换一样就对不上、重新验）；整段走完就放掉，收段会话结束也放掉
+/// （`dispatch.rs` `ingest_end`）。留在内存里的上限是 [crate::gen4::segment::KEEP_RAW_BYTES]，更大的段不留。
+#[derive(Default)]
+pub(crate) struct SegmentMemo(Mutex<Option<([u8; 32], Arc<Verified>)>>);
+
+impl SegmentMemo {
+    fn key(bytes: &[u8], keys: &[&[u8; 32]], sealed: Option<&CollectionKey>) -> [u8; 32] {
+        let mut h = blake3::Hasher::new();
+        h.update(&[keys.len() as u8, u8::from(sealed.is_some())]);
+        for k in keys {
+            h.update(*k);
+        }
+        if let Some(k) = sealed {
+            h.update(&k.0);
+        }
+        h.update(bytes);
+        *h.finalize().as_bytes()
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<([u8; 32], Arc<Verified>)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn take(&self, key: &[u8; 32]) -> Option<Arc<Verified>> {
+        let v = self.slot().take()?;
+        (v.0 == *key).then_some(v.1)
+    }
+
+    fn keep(&self, key: [u8; 32], seg: Arc<Verified>) {
+        *self.slot() = Some((key, seg));
+    }
+
+    pub(crate) fn clear(&self) {
+        *self.slot() = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> bool {
+        self.slot().is_some()
+    }
+}
+
+/// 攒着还没落库的一串原生操作（同一台设备、seq 连着、接在本机末尾之后）与各自之后的链值（段里 / 等待缓冲里记的）。
+#[derive(Default)]
+struct Run {
+    ops: Vec<Op4>,
+    chains: Vec<Chain>,
+}
+
+/// 一串最多攒多少条（内存有界）。
+const RUN_MAX: usize = 16 * 1024;
+
 /// 一批收段。
 pub struct Receiver<'t, 'c> {
     t: &'t Truth<'c>,
     idx: Index<'t, 'c>,
     col: i64,
     mode: Settle,
+    /// 接得上、还没落库的原生操作（[Receiver::land] / [Receiver::land_run]）。
+    run: Run,
     /// 本集合与被它并入过的集合。
     collections: BTreeSet<Id>,
     /// 它们的位置目录名（旧根捡漏认来源用）。
@@ -265,6 +496,7 @@ impl<'t, 'c> Receiver<'t, 'c> {
             idx,
             col,
             mode,
+            run: Run::default(),
             collections,
             dirs,
             me,
@@ -324,7 +556,11 @@ impl<'t, 'c> Receiver<'t, 'c> {
                 .t
                 .entry(self.col, id)?
                 .ok_or_else(|| format!("gen4 receive: {}:{} did not land", id.device, id.seq))?;
-            self.idx.add(&e)?;
+            self.idx.queue(&e)?;
+            #[cfg(test)]
+            if super::cmd::writes::ONE_BY_ONE.get() {
+                self.idx.flush_rows()?;
+            }
         }
         Ok(())
     }
@@ -387,15 +623,9 @@ impl<'t, 'c> Receiver<'t, 'c> {
             return Ok(Taken::Deferred(Defer::UnknownSigner(device)));
         };
         let start_last = self.t.last_of(self.col, &device)?;
-        // 验过之后要落的项（重切件的剔除项带着它的剔除记录）、作者签名、作者签的空洞。
-        let author_sig: [u8; 64];
-        let items: Vec<(NativeItem, Option<Stub>)>;
-        let author_voids: Option<Vec<(u64, u64, Chain)>>;
-        let open_native_piece;
-        let mut stream: Option<VerifiedNative<'_>> = None;
-        match recutter {
-            // 重切中继件（`gen4/recut.rs`）：作者的原签名与链照样验；重切者只为挖掉哪些负责（每个要落的剔除项核对它
-            // 声称的 Purge），另外只收本机信任的重切者签的（同承袭段的上传者，D20）。
+        // 重切中继件（`gen4/recut.rs`）：作者的原签名与链照样验；重切者只为挖掉哪些负责（每个要落的剔除项核对它声称的
+        // Purge），另外只收本机信任的重切者签的（同承袭段的上传者，D20）。
+        let recut_key = match recutter {
             Some(r) => {
                 let Some(rp) = self.public_of(&r)? else {
                     return Ok(Taken::Deferred(Defer::UnknownSigner(r)));
@@ -405,99 +635,80 @@ impl<'t, 'c> Receiver<'t, 'c> {
                 {
                     return Ok(Taken::Deferred(Defer::UntrustedUploader(r)));
                 }
-                let open = match open_recut4(bytes, &public, &rp, key) {
-                    Ok(o) => o,
-                    Err(e) => return Ok(reject_of(e)),
-                };
-                if key.is_some() && !open.stored_sealed {
-                    return Ok(Taken::Rejected(Reject::PlainOnSealed));
-                }
-                if open.header != header {
-                    return Ok(Taken::Rejected(Reject::Corrupt(
-                        "header changed under the signature".into(),
-                    )));
-                }
-                for item in &open.items {
-                    if let RecutItem::Stub(s) = item {
-                        if s.op.id.seq > start_last {
-                            if let Some(t) = self.purge_vouches(s)? {
-                                return Ok(t);
-                            }
-                        }
-                    }
-                }
-                let mut seq = header.first;
-                let mut voids = Vec::new();
-                for item in &open.items {
-                    if let RecutItem::Void { count, chain_after } = item {
-                        voids.push((seq, *count, *chain_after));
-                    }
-                    seq += item.span();
-                }
-                author_sig = open.author_sig;
-                author_voids = Some(voids);
-                items = open.landing_items();
+                Some(rp)
             }
+            None => None,
+        };
+        // 上一个事务在这一段中途停下时验过、解开的那一份（[SegmentMemo]），没有就现在验。
+        let memo = self.t.segments();
+        let signers: Vec<&[u8; 32]> = std::iter::once(&public).chain(&recut_key).collect();
+        let memo_key = SegmentMemo::key(bytes, &signers, key);
+        let open_piece;
+        let mut whole = None;
+        let seg = match memo.and_then(|m| m.take(&memo_key)) {
+            Some(v) => v,
             None => {
-                let open = match open_any4(bytes, &public, key) {
-                    Ok(o) => o,
-                    Err(e) => return Ok(reject_of(e)),
+                let opened = match &recut_key {
+                    Some(rp) => Verified::recut(bytes, &public, rp, key).map(|v| (v, None)),
+                    None => Verified::native(bytes, &public, key),
                 };
-                if key.is_some() && !open.stored_sealed {
-                    return Ok(Taken::Rejected(Reject::PlainOnSealed));
-                }
-                // 签名之下的段头才可信（peek 的只是提示）。
-                if open.header != header {
-                    return Ok(Taken::Rejected(Reject::Corrupt(
-                        "header changed under the signature".into(),
-                    )));
-                }
-                // 每条操作的信封：作者的、依赖里不点作者自己（真相层的原生日志拒收这两样，到落库时才发现就晚了）。流式解
-                // 一遍、不落库；整段的链在下面 verify。
-                let check = match open.items() {
-                    Ok(s) => s,
-                    Err(e) => return Ok(reject_of(e)),
-                };
-                for item in check {
-                    match item {
-                        Err(e) => return Ok(reject_of(e)),
-                        Ok(NativeItem::Op(op))
-                            if op.hlc.device != device || op.deps.get(&device) != 0 =>
-                        {
-                            return Ok(Taken::Rejected(Reject::Corrupt(format!(
-                                "op {} names the wrong device in its envelope",
-                                op.id.seq
-                            ))));
+                match opened {
+                    Ok((v, big)) => {
+                        if let Some(o) = big {
+                            open_piece = o;
+                            whole = Some(&open_piece);
                         }
-                        Ok(_) => {}
+                        Arc::new(v)
                     }
-                }
-                author_sig = open.author_sig();
-                author_voids = None;
-                items = Vec::new();
-                open_native_piece = open;
-                stream = match open_native_piece.verify() {
-                    Ok(v) => Some(v),
                     Err(e) => return Ok(reject_of(e)),
-                };
-            }
-        }
-        let mut native_voids: Vec<(u64, u64, Chain)> = Vec::new();
-        let mut pairs = items.into_iter();
-        let mut next = || -> Option<Result<(NativeItem, Option<Stub>), SegmentError>> {
-            match stream.as_mut() {
-                Some(s) => s.next().map(|r| r.map(|i| (i, None))),
-                None => pairs.next().map(Ok),
+                }
             }
         };
+        if key.is_some() && !seg.stored_sealed {
+            return Ok(Taken::Rejected(Reject::PlainOnSealed));
+        }
+        // 签名之下的段头才可信（peek 的只是提示）。
+        if seg.header != header {
+            return Ok(Taken::Rejected(Reject::Corrupt(
+                "header changed under the signature".into(),
+            )));
+        }
+        for s in seg.items.iter().filter_map(|h| h.stub.as_deref()) {
+            if s.op.id.seq > start_last {
+                if let Some(t) = self.purge_vouches(s)? {
+                    return Ok(t);
+                }
+            }
+        }
         let mut last = start_last;
         let mut tail = self.tail(&device, last)?;
         let (mut landed, mut known, mut parked) = (0u64, 0u64, 0u64);
-        let mut chain = header.prev_chain;
-        let mut seq = header.first;
-        while let Some(item) = next() {
+        let mut prev = header.prev_chain;
+        let mut source = match whole {
+            Some(o) => match o.items() {
+                Ok(s) => Source::Stream(s, header.first, header.prev_chain),
+                Err(e) => return Ok(reject_of(e)),
+            },
+            None => {
+                // 整个已在本机日志里的那些项不用逐条走：只有落在本机末尾那一处的要比链值。
+                let i = seg.items.partition_point(|h| h.end() <= last);
+                if let Some(h) = i.checked_sub(1).map(|i| &seg.items[i]) {
+                    known = h.end() + 1 - header.first;
+                    if h.end() == last && h.after != tail {
+                        return Ok(Taken::Diverged { device, seq: last });
+                    }
+                    prev = h.after;
+                }
+                Source::Held(Arc::clone(&seg), i)
+            }
+        };
+        while let Some(held) = source.next() {
             if self.exhausted() {
                 // 预算用完：停在这一项之前。已落的是日志前缀，下一批再交这一段时按已有跳过。
+                self.land_run()?;
+                if let (Some(m), None) = (memo, whole) {
+                    m.keep(memo_key, seg);
+                }
                 self.cut = true;
                 self.tally.landed += landed;
                 return Ok(Taken::Landed {
@@ -506,62 +717,52 @@ impl<'t, 'c> Receiver<'t, 'c> {
                     parked,
                 });
             }
-            // verify() 已整段校验过；第二遍流式解（超大的段）不该再出错，出了就是库外的意外，整笔回滚。
-            let (item, stub) =
-                item.map_err(|e| format!("gen4 receive: segment changed while reading: {e}"))?;
-            let prev = chain;
-            let end = seq + item.span() - 1;
-            let after = match &item {
-                NativeItem::Op(op) => chain_next4(&prev, op),
-                NativeItem::Void { chain_after, .. } => *chain_after,
-            };
-            if let (NativeItem::Void { count, .. }, None) = (&item, &stub) {
-                native_voids.push((seq, *count, after));
-            }
+            let held = held?;
+            let (seq, end, after) = (held.seq, held.end(), held.after);
+            let before = std::mem::replace(&mut prev, after);
             if end <= last {
-                known += item.span();
+                known += held.item.span();
                 if end == last && after != tail {
                     self.tally.landed += landed;
                     return Ok(Taken::Diverged { device, seq: end });
                 }
-            } else {
-                // 接得上本机日志的（正好接在末尾，或空洞越过末尾）先比前一环，再看依赖：分叉与依赖齐不齐无关，
-                // 依赖还没到就先进缓冲的话，分叉要等依赖到了才看得出来，一批之内的结果就取决于到达顺序了。
-                if seq <= last + 1 {
-                    let here = if seq == last + 1 {
-                        Some(tail)
-                    } else {
-                        self.t.chain_known(self.col, &device, seq - 1)?
-                    };
-                    if here.is_some_and(|h| h != prev) {
-                        self.tally.landed += landed;
-                        return Ok(Taken::Diverged { device, seq });
-                    }
-                }
-                // 剔除项落成空洞之前（或进等待缓冲之前）记下它的剔除记录：本机以后重切这一段要用。
-                if let Some(s) = &stub {
-                    self.t.put_stub(self.col, s)?;
-                }
-                if seq > last + 1 || !self.ready(&item) {
-                    if self.park(&device, seq, &prev, &after, &item)? {
-                        self.spent += 1;
-                    }
-                    parked += 1;
-                    chain = after;
-                    seq = end + 1;
-                    continue;
-                }
-                // 正好接在末尾（seq == last + 1），或空洞越过末尾（seq <= last < end）。
-                known += last + 1 - seq;
-                self.land(&device, seq, last, &item, &after)?;
-                landed += 1;
-                self.spent += 1;
-                last = end;
-                tail = after;
+                continue;
             }
-            chain = after;
-            seq = end + 1;
+            // 接得上本机日志的（正好接在末尾，或空洞越过末尾）先比前一环，再看依赖：分叉与依赖齐不齐无关，
+            // 依赖还没到就先进缓冲的话，分叉要等依赖到了才看得出来，一批之内的结果就取决于到达顺序了。
+            if seq <= last + 1 {
+                let here = if seq == last + 1 {
+                    Some(tail)
+                } else {
+                    self.land_run()?;
+                    self.t.chain_known(self.col, &device, seq - 1)?
+                };
+                if here.is_some_and(|h| h != before) {
+                    self.land_run()?;
+                    self.tally.landed += landed;
+                    return Ok(Taken::Diverged { device, seq });
+                }
+            }
+            // 剔除项落成空洞之前（或进等待缓冲之前）记下它的剔除记录：本机以后重切这一段要用。
+            if let Some(s) = &held.stub {
+                self.t.put_stub(self.col, s)?;
+            }
+            if seq > last + 1 || !self.ready(&held.item) {
+                if self.park(&device, seq, &before, &after, &held.item)? {
+                    self.spent += 1;
+                }
+                parked += 1;
+                continue;
+            }
+            // 正好接在末尾（seq == last + 1），或空洞越过末尾（seq <= last < end）。
+            known += last + 1 - seq;
+            self.land(&device, seq, last, held.item, after)?;
+            landed += 1;
+            self.spent += 1;
+            last = end;
+            tail = after;
         }
+        self.land_run()?;
         self.tally.landed += landed;
         // 段整个落在本机日志里面：在段尾比一次链值。
         if header.last < last {
@@ -581,8 +782,8 @@ impl<'t, 'c> Receiver<'t, 'c> {
                 self.col,
                 &AuthorVersion {
                     header,
-                    sig: author_sig,
-                    voids: author_voids.unwrap_or(native_voids),
+                    sig: seg.author_sig,
+                    voids: seg.voids.clone(),
                 },
             )?;
         }
@@ -658,15 +859,18 @@ impl<'t, 'c> Receiver<'t, 'c> {
         }
     }
 
-    /// 落一项。[seq] 是这一项的第一个 seq，[last] 是本机现在的末尾（`seq == last + 1`，或空洞越过末尾时
-    /// `seq <= last`：只落多出来的那一截）。
+    /// 落一项，[after] 是它之后的链值。[seq] 是这一项的第一个 seq，[last] 是本机现在的末尾（`seq == last + 1`，或空洞
+    /// 越过末尾时 `seq <= last`：只落多出来的那一截）。
+    ///
+    /// 操作先攒进 [Receiver::run]、由 [Receiver::land_run] 整串落库；[Receiver::applied] 当场推进（后面的项按它看依赖）。
+    /// 所以读真相层这位作者日志末尾的（落空洞、按 seq 问链值）之前先 [Receiver::land_run]。
     fn land(
         &mut self,
         device: &Id,
         seq: u64,
         last: u64,
-        item: &NativeItem,
-        after: &Chain,
+        item: NativeItem,
+        after: Chain,
     ) -> Result<(), String> {
         match item {
             NativeItem::Op(op) => {
@@ -676,28 +880,55 @@ impl<'t, 'c> Receiver<'t, 'c> {
                         op.id.device, op.id.seq
                     ));
                 }
-                let chain = self.t.append_native(self.col, op)?;
-                if chain != *after {
-                    // 前一环已核对过等于本机末尾，同一个函数算不出两个值。
-                    return Err(format!(
-                        "gen4 receive: {}:{} chained differently from its segment",
-                        op.id.device, op.id.seq
-                    ));
+                if self.run.ops.len() >= RUN_MAX {
+                    self.land_run()?;
                 }
                 self.applied.set(*device, op.id.seq);
-                self.tell(&op.id)?;
+                self.run.ops.push(op);
+                self.run.chains.push(after);
+                #[cfg(test)]
+                if super::cmd::writes::ONE_BY_ONE.get() {
+                    self.land_run()?;
+                    self.idx.flush_rows()?;
+                }
             }
-            NativeItem::Void { count, chain_after } => {
+            NativeItem::Void { count, .. } => {
                 let end = seq + count - 1;
                 if seq > last + 1 || end <= last {
                     return Err(format!(
                         "gen4 receive: void {seq}..={end} of {device} does not extend {last}"
                     ));
                 }
+                self.land_run()?;
                 self.t
-                    .append_native_void(self.col, device, end - last, chain_after)?;
+                    .append_native_void(self.col, device, end - last, &after)?;
                 self.applied.set(*device, end);
             }
+        }
+        Ok(())
+    }
+
+    /// 把攒着的一串落库、告诉索引（索引行也攒着，收尾一次写）。
+    fn land_run(&mut self) -> Result<(), String> {
+        let Run { ops, chains } = std::mem::take(&mut self.run);
+        if ops.is_empty() {
+            return Ok(());
+        }
+        let got = self.t.append_native_run(self.col, &ops)?;
+        if let Some((op, _)) = ops
+            .iter()
+            .zip(got.iter().zip(&chains))
+            .find(|(_, (got, want))| got != want)
+        {
+            // 前一环已核对过等于本机末尾，同一个函数算不出两个值。
+            return Err(format!(
+                "gen4 receive: {}:{} chained differently from its segment",
+                op.id.device, op.id.seq
+            ));
+        }
+        if self.mode == Settle::Incremental {
+            let bodies = ops.iter().map(applied_op).collect();
+            self.idx.queue_run(&ops, bodies)?;
         }
         Ok(())
     }
@@ -1163,6 +1394,7 @@ impl<'t, 'c> Receiver<'t, 'c> {
                 let here = if seq == last + 1 {
                     Some(tail)
                 } else {
+                    self.land_run()?;
                     self.t.chain_known(self.col, &device, seq - 1)?
                 };
                 let mut fits: Vec<&Row> = Vec::new();
@@ -1209,13 +1441,14 @@ impl<'t, 'c> Receiver<'t, 'c> {
                     self.drain_cut = true;
                     break;
                 }
-                self.land(&device, seq, last, &item, &after)?;
+                self.land(&device, seq, last, item, after)?;
                 self.spent += 1;
                 stale.push(key(&r));
                 pass.delivered += 1;
                 last = span_end(&r);
                 tail = after;
             }
+            self.land_run()?;
             self.delete_waiting(&stale)?;
         }
         Ok(pass)

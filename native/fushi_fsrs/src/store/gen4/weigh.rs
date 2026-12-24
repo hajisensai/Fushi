@@ -55,7 +55,7 @@ use rusqlite::params;
 use serde_json::Value;
 
 use super::cache::MOVES_IN_PLACE;
-use super::derive::{Index, R_DOMINATED, R_LIVE, R_WINNER, Ref, Reg, Settled, body_of};
+use super::derive::{Index, R_DOMINATED, R_LIVE, R_WINNER, Ref, Reg, Rows, Settled, body_of};
 use super::schema::sql;
 use super::truth::Head;
 use crate::gen4::op::{Body4, Edit4, KIND_EDIT};
@@ -132,27 +132,23 @@ impl<'t, 'c> Index<'t, 'c> {
         &self,
         note: &Ref,
         k: i64,
-        rows: &[(i64, &str)],
+        tags: &[(i64, &str)],
         add: bool,
+        rows: &mut Rows,
     ) -> Result<(), String> {
-        let conn = self.t.conn();
         if !add {
-            conn.prepare_cached("DELETE FROM tag_ix WHERE col = ?1 AND note = ?2 AND k = ?3")
+            self.t
+                .conn()
+                .prepare_cached("DELETE FROM tag_ix WHERE col = ?1 AND note = ?2 AND k = ?3")
                 .map_err(sql)?
                 .execute(params![self.col, note, k])
                 .map_err(sql)?;
             return Ok(());
         }
-        for &(what, tag) in rows {
-            let state = if what == T_ORDER { R_WINNER } else { R_LIVE };
-            // 同一条整列表里重复的标签只算一个添加点。
-            conn.prepare_cached(
-                "INSERT OR IGNORE INTO tag_ix (col, note, k, what, tag, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )
-            .map_err(sql)?
-            .execute(params![self.col, note, k, what, tag, state])
-            .map_err(sql)?;
-        }
+        rows.tags.extend(
+            tags.iter()
+                .map(|&(what, tag)| (note.clone(), k, what, tag.to_owned())),
+        );
         Ok(())
     }
 
@@ -163,15 +159,17 @@ impl<'t, 'c> Index<'t, 'c> {
         what: i64,
         k: i64,
         add: bool,
+        rows: &mut Rows,
     ) -> Result<(), String> {
-        let q = if add {
-            "INSERT INTO ent_ops (col, ekind, ent, what, k) VALUES (?1, ?2, ?3, ?4, ?5)"
-        } else {
-            "DELETE FROM ent_ops WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND what = ?4 AND k = ?5"
-        };
+        if add {
+            rows.ent_ops.push((kind as i64, ent.clone(), what, k));
+            return Ok(());
+        }
         self.t
             .conn()
-            .prepare_cached(q)
+            .prepare_cached(
+                "DELETE FROM ent_ops WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND what = ?4 AND k = ?5",
+            )
             .map_err(sql)?
             .execute(params![self.col, kind as i64, ent, what, k])
             .map_err(sql)?;

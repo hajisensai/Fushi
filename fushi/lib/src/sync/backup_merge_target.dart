@@ -90,6 +90,9 @@ enum BackupMergeTable implements BackupMergeWriteTarget {
   mangaReaderOverrides('manga_reader_overrides'),
   mediaOpenHistory('media_open_history'),
   mediaTypeProfiles('media_type_profiles'),
+  minedGlossaries('mined_glossaries'),
+  minedGlossaryStyleRefs('mined_glossary_style_refs'),
+  minedGlossaryStyles('mined_glossary_styles'),
   minedSentences('mined_sentences'),
   miningStatistics('mining_statistics'),
   musicLyrics('music_lyrics'),
@@ -137,6 +140,9 @@ enum BackupMergeScratchTable implements BackupMergeWriteTarget {
 
   /// 这次要整份换成员的歌单 uid。
   musicPlaylists('merge_music_pl', 'uid TEXT PRIMARY KEY'),
+
+  /// 这次搬进来的制卡历史：src id → 新行的 id。
+  minedMap('merge_mined_map', 'src_id INTEGER PRIMARY KEY, dst_id INTEGER'),
 
   /// src `profiles.id` → 本机对应的 Profile id；`is_new` = 这份是合并时新建的（本机原先
   /// 没有对应的）。

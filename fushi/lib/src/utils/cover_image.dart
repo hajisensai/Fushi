@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/misc/image_analysis_cache.dart';
@@ -48,6 +49,60 @@ ImageProvider resizedFileImage(
       ? AvifFileImage(file, maxWidth: width)
       : ResizeImage(FileImage(file), width: width, allowUpscaling: false);
 }
+
+/// [path] 的封面图源（限尺寸解码）；没有路径或文件已知不在时为 null。可在 build 里调：
+/// 存在性读 [LocalCoverPresence]，不做同步 IO。
+ImageProvider? presentCoverImage(
+  String? path, {
+  int width = kLocalCoverDecodePixelWidth,
+}) => LocalCoverPresence.instance.mayExist(path)
+    ? resizedFileImage(File(path!), width: width)
+    : null;
+
+/// 把一张来路不明的封面换成按 [width] 解码：封面多半已包过一层 [ResizeImage]，而它
+/// 不能嵌套（内层断言 `getTargetSize == null`，图直接加载失败），所以先剥掉再包；
+/// [AvifFileImage] 自带宽度上限，换掉上限即可。
+///
+/// 与 [resizedFileImage] 一样把 [width] 记进 [_resizedFileImageWidths]：同路径覆盖写
+/// 后这个宽度的旧解码也要清掉。
+ImageProvider redecodedImage(ImageProvider source, {required int width}) {
+  _resizedFileImageWidths.add(width);
+  ImageProvider base = source;
+  while (base is ResizeImage) {
+    base = base.imageProvider;
+  }
+  return base is AvifFileImage
+      ? AvifFileImage(base.file, maxWidth: width)
+      : ResizeImage(base, width: width, allowUpscaling: false);
+}
+
+/// [source] 套着比 [width] 小的解码上限时换成按 [width] 解码；没有上限、或上限已够
+/// 大的原样返回（多包一层就是多一次解码，远端图还会多一次下载）。
+ImageProvider decodedAtLeast(ImageProvider source, {required int width}) {
+  final int? cap = switch (source) {
+    final ResizeImage image => image.width,
+    final AvifFileImage image => image.maxWidth,
+    _ => null,
+  };
+  return cap == null || cap >= width
+      ? source
+      : redecodedImage(source, width: width);
+}
+
+/// 整宽横幅的解码宽度档位（物理像素）。最高一档封顶内存：2560×1440 约 14 MB。
+const List<int> _kBannerDecodeSteps = <int>[
+  kLocalCoverDecodePixelWidth,
+  1280,
+  1920,
+  2560,
+];
+
+/// 横幅画成 [physicalWidth] 物理像素宽时该用的解码宽度：取不小于它的最近一档。分档
+/// 而不是逐像素跟随——宽度是 [ImageCache] 键的一部分，拖动窗口时每一帧都会是新键。
+int bannerDecodeWidth(double physicalWidth) => _kBannerDecodeSteps.firstWhere(
+  (int step) => step >= physicalWidth,
+  orElse: () => _kBannerDecodeSteps.last,
+);
 
 /// 本进程里 [resizedFileImage] 出现过的全部解码宽度（含默认 720）。
 ///
@@ -173,4 +228,6 @@ Future<void> evictLocalCoverCache(String path) async {
     // 取色种子、背景图主体位置等按图缓存的分析结果（代际号已由上面推进）。
     ImageAnalysisCache.evictEverywhere(provider);
   }
+  // 这条路径上的文件刚写好或刚删掉。只探它自己：批量刮削逐张走到这里。
+  LocalCoverPresence.instance.recheck(path);
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
@@ -130,6 +131,10 @@ class CustomThemePage extends BasePage {
 }
 
 class _CustomThemePageState extends BasePageState<CustomThemePage> {
+  /// 编辑页实时预览整套主题：取色覆盖、墨水屏、纯黑、系统色、已存主题都参与。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   /// 用户选的主题色。`_accentAutoTone` 关闭（默认）时它就是最终 primary，所见即
   /// 所得；开启时只作 seed，由 Material 按明暗各自派生色调。
   late Color _accent;
@@ -2548,31 +2553,39 @@ class _ShapeSwatch extends StatelessWidget {
           final double settled = v.clamp(0.0, 1.0);
           final double radius = style.swatchRadius(size, v);
           final BorderRadius shape = BorderRadius.circular(radius);
+          final Widget face = Container(
+            width: size,
+            height: size,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: shape,
+              border: Border.all(
+                width: 1 + 1.5 * settled,
+                color: Color.lerp(cs.outlineVariant, ring, settled)!,
+              ),
+            ),
+            child: style.swatchCheck(
+              opacity: settled,
+              size: size,
+              color: check,
+            ),
+          );
           return Semantics(
             selected: selected,
             button: true,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: onTap,
-                customBorder: RoundedRectangleBorder(borderRadius: shape),
-                child: Container(
-                  width: size,
-                  height: size,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: shape,
-                    border: Border.all(
-                      width: 1 + 1.5 * settled,
-                      color: Color.lerp(cs.outlineVariant, ring, settled)!,
-                    ),
-                  ),
-                  child: style.swatchCheck(
-                    opacity: settled,
-                    size: size,
-                    color: check,
-                  ),
+            child: FushiSkinSwitch(
+              apple: (BuildContext context) => FushiPlainButton(
+                onPressed: onTap,
+                borderRadius: shape,
+                child: face,
+              ),
+              material: (BuildContext context) => Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: onTap,
+                  customBorder: RoundedRectangleBorder(borderRadius: shape),
+                  child: face,
                 ),
               ),
             ),
@@ -2718,11 +2731,10 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
               ),
             ),
             const Spacer(),
-            ColorPickerInput(
-              current,
-              (Color c) => _set(HSVColor.fromColor(c)),
+            FushiHexColorField(
+              color: current,
+              onColorChanged: (Color c) => _set(HSVColor.fromColor(c)),
               enableAlpha: widget.enableAlpha,
-              embeddedText: true,
             ),
           ],
         ),

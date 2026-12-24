@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "다음으로 병합…",
   "tag_manage_merge_confirm": "“$from” 태그가 붙은 모든 항목에 대신 “$to” 태그를 붙이고, “$from”은 삭제합니다.",
   "tag_manage_merge_done": "“$name”(으)로 병합했습니다",
-  "tag_manage_merge_selected": "선택 항목 병합",
   "tag_manage_merge_title": "“$name”을(를) 다음으로 병합",
   "tag_manage_rename": "이름 및 색상 변경",
   "tag_manage_reorder_hint": "핸들을 끌어 순서를 바꾸세요",

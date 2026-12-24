@@ -13,30 +13,7 @@
 // 由同名 .dart wrapper 通过 Process.run('node', ...) 驱动（无 node 时 skip）。
 
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-const assetsDir = path.resolve(__dirname, '..', '..', 'assets', 'popup');
-const popupSrc = fs.readFileSync(path.join(assetsDir, 'popup.js'), 'utf8');
-const dictMediaSrc = fs.readFileSync(path.join(assetsDir, 'dict-media.js'), 'utf8');
-
-// ---- 从 popup.js 抽顶层声明（函数到列 0 的 `}` 为止，常量到列 0 起的 `;` 结尾行）----
-function extractFunction(name) {
-  let start = popupSrc.indexOf(`\nfunction ${name}(`);
-  if (start < 0) start = popupSrc.indexOf(`\nasync function ${name}(`);
-  assert.ok(start >= 0, `popup.js must define function ${name}`);
-  const end = popupSrc.indexOf('\n}\n', start);
-  assert.ok(end > start, `function ${name} must end with a column-0 brace`);
-  return popupSrc.slice(start + 1, end + 2);
-}
-
-function extractConst(name) {
-  const re = new RegExp(`\\nconst ${name} = [\\s\\S]*?;\\n`);
-  const match = popupSrc.match(re);
-  assert.ok(match, `popup.js must define const ${name}`);
-  return match[0].slice(1);
-}
+const { loadPopup } = require('../pages/_popup_dom_host.js');
 
 // ---- 最小 fake DOM ---------------------------------------------------------
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'input', 'source', 'track', 'link', 'meta']);
@@ -232,45 +209,32 @@ function fakeSelection(ranges, text) {
 }
 
 // ---- 执行环境 -------------------------------------------------------------
-const context = {
-  window: {},
-  document: { createElement: tag => new FakeElement(tag) },
-  console,
-};
-context.window.dictionaryStyles = {
-  大辞林: '.dict-note { color: red; } span[data-sc-class="tag"] { font-weight: bold; }',
-  // BUG-3762 回归：词典 CSS 里的 </style> 不能闭合导出卡片里的样式标签。
-  恶意辞書: '.x { color: blue; } .y::after { content: "</style><script>alert(1)</script>"; }',
-};
-vm.createContext(context);
-vm.runInContext(dictMediaSrc, context, { filename: 'dict-media.js' });
-vm.runInContext([
-  extractConst('DICT_HTML_BLOCKED_SELECTOR'),
-  extractConst('DICT_AUTO_FETCH_ATTRS'),
-  extractConst('DICT_CSS_REMOTE_URL_RE'),
-  extractConst('SELECTION_HTML_DROPPED_SELECTOR'),
-  'let lastSelection = "";',
-  'let lastSelectionSpans = [];',
-  'let lastSelectionHtml = "";',
-  'let __testSelection = null;',
-  'function __fushiSel() { return __testSelection; }',
-  'function collectGlossarySelectionSpans() { return [{ glossaryIndex: 0, start: 0, end: 1 }]; }',
-  extractFunction('stripDictCssRemoteRefs'),
-  extractFunction('exportedDictStyleTag'),
-  extractFunction('sanitizeSelectionElementAttributes'),
-  extractFunction('sanitizeSelectionHtmlTree'),
-  extractFunction('selectionRangeDictionary'),
-  extractFunction('snapshotSelectionHtml'),
-  extractFunction('serializeSelectionHtml'),
-  extractFunction('snapshotSelection'),
-  extractFunction('clearSelectionSnapshot'),
-  'globalThis.__api = {',
-  '  snapshotSelectionHtml, snapshotSelection, clearSelectionSnapshot,',
-  '  setSelection(sel) { __testSelection = sel; },',
-  '  state() { return { text: lastSelection, html: lastSelectionHtml, spans: lastSelectionSpans }; },',
-  '};',
-].join('\n'), context, { filename: 'popup.js (extracted)' });
-const api = context.__api;
+const context = loadPopup({
+  window: {
+    dictionaryStyles: {
+      大辞林: '.dict-note { color: red; } span[data-sc-class="tag"] { font-weight: bold; }',
+      // BUG-3762 回归：词典 CSS 里的 </style> 不能闭合导出卡片里的样式标签。
+      恶意辞書: '.x { color: blue; } .y::after { content: "</style><script>alert(1)</script>"; }',
+    },
+  },
+  beforeRun(sb) {
+    sb.document.createElement = (tag) => new FakeElement(tag);
+  },
+  prelude: `
+    let __testSelection = null;
+    __fushiSel = function() { return __testSelection; };
+    collectGlossarySelectionSpans = function() { return [{ glossaryIndex: 0, start: 0, end: 1 }]; };
+  `,
+  exports: `
+    snapshotSelectionHtml,
+    snapshotSelection,
+    clearSelectionSnapshot,
+    buildMinePayload,
+    setSelection(sel) { __testSelection = sel; },
+    state() { return { text: lastSelection, html: lastSelectionHtml, spans: lastSelectionSpans }; },
+  `,
+});
+const api = context.window.__test;
 
 // ---- 屏幕树：一本词典的 structured-content 释义 + 弹窗自己的交互件 -------------
 function buildScreen() {
@@ -396,7 +360,7 @@ function buildScreen() {
 
 // ⑥ 源级：buildMinePayload 只在纯文本就是这次快照时带上 HTML，并把它作为 wire 键上报。
 {
-  const build = extractFunction('buildMinePayload');
+  const build = String(api.buildMinePayload);
   assert.ok(/const popupSelectionHtml = popupSelectionText && popupSelectionText === lastSelection\s*\?\s*lastSelectionHtml\s*:\s*'';/.test(build),
     'buildMinePayload must tie popupSelectionHtml to the same snapshot as popupSelectionText');
   assert.ok(/\n\s+popupSelectionHtml,\n/.test(build), 'buildMinePayload must send popupSelectionHtml');

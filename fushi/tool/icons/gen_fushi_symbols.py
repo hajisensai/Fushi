@@ -186,6 +186,7 @@ SYMBOLS: list[tuple[str, str, str | None, str | None, str]] = [
     ("file", "description", "description_outlined", "description", "文件 / 文档"),
     ("image", "image", "image_outlined", "image", "图片"),
     ("imageSearch", "image_search", "image_search_outlined", "image_search", "以图搜索"),
+    ("imageClear", "hide_image", "hide_image_outlined", "hide_image", "清除图片（封面 / 横幅，不删条目）"),
     ("darkMode", "dark_mode", "dark_mode_outlined", "dark_mode", "深色"),
     ("lightMode", "light_mode", "light_mode_outlined", "light_mode", "浅色"),
     ("brightnessAuto", "brightness_6", "brightness_6_outlined", "brightness_6", "跟随系统明暗"),
@@ -201,6 +202,7 @@ SYMBOLS: list[tuple[str, str, str | None, str | None, str]] = [
     ("aiAssistant", "smart_toy", "smart_toy_outlined", "smart_toy", "AI 助手 / AI 设置"),
     ("floatingBall", "blur_circular", "blur_circular_outlined", "blur_circular", "悬浮球"),
     ("modelTraining", "model_training", "model_training_outlined", "model_training", "模型 / 训练"),
+    ("chip", "memory", "memory_outlined", "memory", "芯片 / 本机算力（SF 风格没有对应字形，两套外观都画它）"),
     ("profiles", "manage_accounts", "manage_accounts_outlined", "manage_accounts", "档案管理"),
     ("sdStorage", "sd_storage", "sd_storage_outlined", "sd_storage", "存储位置"),
     ("system", "settings_suggest", "settings_suggest_outlined", "settings_suggest", "系统 / 通用"),
@@ -388,7 +390,10 @@ APPLE_OVERRIDES: dict[str, tuple[str, str]] = {
     "brokenImage": ("photo", "photo_fill"),
     "mouse": ("cursor_rays", "cursor_rays"),
     "wifi": ("wifi", "wifi"),
-    "imageSearch": ("photo", "photo_fill"),
+    # 不能与「图片」同字形：合集页头两者并排（BUG-6421）。
+    "imageSearch": ("search_circle", "search_circle_fill"),
+    # 不用垃圾桶：它和「删除」并排，点错就把整个合集删了。
+    "imageClear": ("rectangle_badge_xmark", "rectangle_fill_badge_xmark"),
     "voice": ("waveform", "waveform"),
     "aiAssistant": ("sparkles", "sparkles"),
     "floatingBall": ("smallcircle_circle", "smallcircle_fill_circle"),
@@ -452,6 +457,11 @@ APPLE_OVERRIDES: dict[str, tuple[str, str]] = {
     "upgrade": ("arrow_up_circle", "arrow_up_circle_fill"),
     "splitscreen": ("rectangle_grid_1x2", "rectangle_grid_1x2_fill"),
     "screenRotation": ("rotate_right", "rotate_right_fill"),
+    # iOS「自动」外观是半实心圆；旧映射给的是太阳，和「浅色」同一个字形，分不出来。
+    "brightnessAuto": ("circle_lefthalf_fill", "circle_lefthalf_fill"),
+    # 逐帧用细尖角：实心三角和播放键同形，摆在传输键旁边分不清。
+    "stepBackward": ("chevron_left", "chevron_left"),
+    "stepForward": ("chevron_right", "chevron_right"),
 }
 
 

@@ -1,0 +1,15 @@
+## BUG-6414 · 查词目录 / 内容内搜索卡顿且「词性标签」目录来源失效，MDX 导入与建键表过慢
+- **报告**：2026-12-23（BUG-6244 关闭两个功能后的性能复查）
+- **真实性**：✅ 真 bug。真实词典数据（取る：105 本次词典块、5.7 万节点；take：38 块、3.1 万节点）在本机 Chrome 上复现，根因：
+  - **目录空闲片一次占 0.8～1 秒**：`popup.js` 渲染完成后才给 `<html>` 加 `fushi-toc-enabled`，祖先选择器让整页重算样式；且一本词典的扫描中途不能让出，空闲片还会用满浏览器给的 50 ms。
+  - **打开 / 关闭搜索各约 1 秒以上**：`__fushiFindUpdateBar` 把会继承的 `--fushi-sticky-top` 写在词条容器上，整页重算样式。
+  - **命中多时换词搜索 5～6 秒**：`__fushiFindRange` 给每处命中建活 `Range`，之后每次改 DOM 都要逐个维护；`__fushiFindNeedsMark` 逐命中读计算样式。
+  - **目录没建完就点开总目录，同步卡 2～3 秒**：`__fushiTocOpenAllMenu` 先把全部词典扫完才开菜单（逐元素读计算样式）；随后画小地图又逐个刻度量几何，刻度落在未渲染的按需段里就逼浏览器当场排版整段（单帧约 1.2 秒）。
+  - **「词性标签」目录来源从不生效**：`createGlossarySection` 里判断的是改名前的函数名 `__fushiTocFeatureEnabled()`，浏览器里那是个布尔值，`__fushiTocItems` 从未挂上；Dart 侧也没有注入 JS 总开关，单开 `kPopupTocSearchFeatureEnabled` 目录不会出现。
+  - **MDX 导入慢**：`SimpleEntryAccumulator::add` 在单线程上逐条 zstd 压缩，占导入一半以上时间。
+  - **建 `headwords.index` 慢**：`headword_index::build` 按哈希槽顺序编键号，读键、折叠、排序全是随机访问；400 万条的新和英光排序就 4.5 秒。
+- **[x] ① 已修复** — 弹窗：开关类在 `renderPopup` 开头就挂；扫描改成可在块边界停下的扫描器、每片最多 8 ms，位置条全部扫完再写；粘顶偏移只写在标题上；高亮用 `StaticRange`、量几何复用一个活 `Range`；滚动时先读后写，小地图滑块用 `transform`；总目录菜单立即打开，没建好的行先占位、后台加急补齐后整行替换；小地图对未渲染的段改量段的占位框，预热完再重画；修正函数名并由 `popup_settings_injection.dart` 注入总开关。引擎：新 blob 攒小批并行压缩、按到达顺序写出（`util/parallel_batch.hpp`，最多 4 线程）；键号改按文件顺序编、折叠分批并行、排序改自然归并。
+- **[x] ② 已加自动化测试** — `fushi/test/dictionary/popup_toc_search_test.js` 的 `testPerformanceContracts`（分步扫描与一次扫完同结果且不写 DOM、粘顶偏移不写容器、StaticRange、活 Range 与样式读取次数）、`testMenuOpensBeforeBuild`、`testMinimapSkipsUnrenderedContent`；`dict_browse_and_toc_hidden_guard_test.dart`（函数名与开关注入）；引擎由既有 `headword_index_test`（导入与补建逐字节一致）、`headword_index_memory_test`、`import_memory_bound_test` 覆盖。
+- **实测**（Chrome，渲染刚完就点总目录，旧 → 新，点开耗时 / 之后单次最长卡住）：take 2398 → 34 ms / 无长任务；取る 3164 → 33 ms / 183 ms；neko 349 → 40 ms / 55 ms。全部行补齐要 5.3 / 3.4 / 0.4 秒，补齐后的菜单与旧版逐行相同。
+- **备注**：两个功能开关（`kPopupTocSearchFeatureEnabled` / `kDictBrowseFeatureEnabled`）已随本次提速重新打开。
+  - 引擎产物格式不变：三本真实 MDX（77 万 / 123 万 / 400 万条）新旧产物逐文件逐字节相同。

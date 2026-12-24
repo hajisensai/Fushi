@@ -194,7 +194,8 @@ class SettingsNumberField extends StatefulWidget {
   final IconData? icon;
   final String initialValue;
 
-  /// 非 null（连同 [onReset]）时行尾提供重置按钮：回填输入框 + 触发 [onReset]。
+  /// 非 null（连同 [onReset]）且当前值不是它时，行尾提供重置按钮：回填输入框 +
+  /// 触发 [onReset]。
   final String? resetValue;
   final String? suffixText;
 
@@ -224,6 +225,26 @@ class SettingsNumberFieldState extends State<SettingsNumberField> {
     _controller = TextEditingController(text: widget.initialValue);
     _focusNode = FocusNode();
     _focusNode.addListener(_syncCommittedOnUnfocus);
+    _modified = _differsFromReset();
+  }
+
+  @override
+  void didUpdateWidget(SettingsNumberField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_focusNode.hasFocus) _modified = _differsFromReset();
+  }
+
+  /// 此刻的值不是默认值：只有这时才给重置钮。编辑途中不变，免得一边打字一边冒出
+  /// 按钮把输入框挤走。
+  late bool _modified;
+
+  bool _differsFromReset() {
+    final String? reset = widget.resetValue;
+    if (reset == null) return false;
+    final String text = _controller.text.trim();
+    final num? value = num.tryParse(text);
+    final num? target = num.tryParse(reset);
+    return value == null || target == null ? text != reset : value != target;
   }
 
   @override
@@ -241,11 +262,14 @@ class SettingsNumberFieldState extends State<SettingsNumberField> {
     if (committed != null && committed != _controller.text) {
       _controller.text = committed;
     }
+    final bool modified = _differsFromReset();
+    if (modified != _modified) setState(() => _modified = modified);
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool resettable = widget.resetValue != null && widget.onReset != null;
+    final bool resettable =
+        _modified && widget.resetValue != null && widget.onReset != null;
     return AdaptiveSettingsRow(
       title: widget.title,
       subtitle: widget.subtitle,
@@ -265,6 +289,7 @@ class SettingsNumberFieldState extends State<SettingsNumberField> {
                 onTap: () {
                   _controller.text = widget.resetValue!;
                   widget.onReset!();
+                  setState(() => _modified = false);
                   FocusScope.of(context).unfocus();
                 },
               )

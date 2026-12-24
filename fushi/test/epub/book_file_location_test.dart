@@ -139,7 +139,7 @@ void main() {
 
         // 目录不存在，probe 只会报 sourceExists=false，不碰真实磁盘内容。
         expect(
-          BookFormatRebuild.probeSource(row).sourcePath,
+          (await BookFormatRebuild.probeSource(row)).sourcePath,
           bookMainFilePath(row),
           reason: '转化探测与「打开文件位置」对「源在哪」不许各答各的',
         );

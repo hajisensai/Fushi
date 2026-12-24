@@ -4,8 +4,11 @@
 /// 2026-12-22，库页布局是拼贴还是封面网格都一样）：
 /// - 统一卡面（默认）：Fushi 与 Apple 设计都是 iOS 小组件卡（连续曲率、分组底色），
 ///   墨水屏是带 1px 描边的 M3E 卡；
-/// - [HomeWidgetFrame.tinted]：主题色铺底（只有「复习」用）；
+/// - [HomeWidgetFrame.tinted]：主题色铺底（只有「复习」用，维护者 2026-12-24 拍板保留）；
 /// - [HomeWidgetFrame.bare]：不画框，内容直接摆在页面上（「最近添加」的封面架）。
+///
+/// 除「复习」外卡面一律中性：主题色只给图标、按钮、进度这些小处，不整块铺底（用户
+/// 2026-12-23「首页还有色块」）。
 ///
 /// 框里是「小标题行 + 内容」，内容拿到剩余的全部空间（紧约束），按格子大小自己
 /// 排版。内容里的文字配色经 [HomeWidgetStyle] 取，各形态共用同一份内容代码。
@@ -40,12 +43,8 @@ class HomeWidgetStyle extends InheritedWidget {
     required this.muted,
     required this.accent,
     required this.dense,
-    this.tinted = false,
     required super.child,
   });
-
-  /// true = 主题色铺底的卡（[HomeWidgetFrame.tinted]）。
-  final bool tinted;
 
   /// 正文 / 大字颜色。
   final Color foreground;
@@ -72,7 +71,6 @@ class HomeWidgetStyle extends InheritedWidget {
 
   @override
   bool updateShouldNotify(HomeWidgetStyle oldWidget) =>
-      tinted != oldWidget.tinted ||
       foreground != oldWidget.foreground ||
       muted != oldWidget.muted ||
       accent != oldWidget.accent ||
@@ -147,6 +145,7 @@ class HomeWidgetFrame extends StatelessWidget {
     this.semanticLabel,
     this.tinted = false,
     this.bare = false,
+    this.titleInset = 0,
   });
 
   final String title;
@@ -172,6 +171,9 @@ class HomeWidgetFrame extends StatelessWidget {
   /// true = 不画外框，只留分区标题 + 内容直接摆在页面底上、四周不留内边距。内容
   /// 本身就是一排封面时用（「最近添加」）：封面自己就是卡，外面不再套一层底。
   final bool bare;
+
+  /// 小标题起始侧再让开多少：[bare] 时标题顶着格子角，编辑首页时要给角标让位。
+  final double titleInset;
 
   @override
   Widget build(BuildContext context) {
@@ -200,7 +202,6 @@ class HomeWidgetFrame extends StatelessWidget {
       homeWidgetLineExtent(context, headerStyle).ceilToDouble(),
     );
     final Widget body = HomeWidgetStyle(
-      tinted: fillTint,
       foreground: palette.foreground,
       muted: palette.muted,
       accent: palette.accent,
@@ -213,6 +214,11 @@ class HomeWidgetFrame extends StatelessWidget {
               height: headerHeight,
               child: Row(
                 children: <Widget>[
+                  AnimatedContainer(
+                    duration: fushiMotionDuration(context, FushiMotion.short),
+                    curve: FushiMotion.standard,
+                    width: titleInset,
+                  ),
                   // 封面架的分区标题不带图标（与封面左缘对齐）。
                   if (!bare) ...<Widget>[
                     FushiIcon(
@@ -359,11 +365,16 @@ class HomeAppleWidgetCard extends StatefulWidget {
     this.onTap,
     this.tapKey,
     this.semanticLabel,
+    this.inset = false,
     this.fill,
   });
 
   /// 卡面底色；null = secondarySystemGroupedBackground。
   final Color? fill;
+
+  /// true = 卡里的一块点按区（「继续」卡里的主条目）：静止时没有自己的底、不裁内容，
+  /// 只在按下 / 键盘聚焦时画高亮与描边。
+  final bool inset;
   final EdgeInsetsGeometry padding;
   final Widget child;
   final VoidCallback? onTap;
@@ -386,10 +397,19 @@ class _HomeAppleWidgetCardState extends State<HomeAppleWidgetCard> {
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors a = appleColorsOf(context);
-    const BorderRadius radius = kHomeWidgetCardRadius;
+    final BorderRadius radius = widget.inset
+        ? FushiBorderRadius.card
+        : kHomeWidgetCardRadius;
     final VoidCallback? tap = widget.onTap;
-    final Color base = widget.fill ?? a.secondaryGroupedBackground;
+    final Color base = widget.inset
+        ? a.tertiaryFill.withValues(alpha: 0)
+        : widget.fill ?? a.secondaryGroupedBackground;
     final Color fill = _pressed ? Color.alphaBlend(a.tertiaryFill, base) : base;
+    // 透明 Material：内容里的 Material 系控件（按钮等）有墨水宿主，不画到页面底上。
+    final Widget content = Material(
+      type: MaterialType.transparency,
+      child: Padding(padding: widget.padding, child: widget.child),
+    );
     final Widget surface = AnimatedContainer(
       duration: _pressed
           ? Duration.zero
@@ -403,15 +423,9 @@ class _HomeAppleWidgetCardState extends State<HomeAppleWidgetCard> {
               : BorderSide.none,
         ),
       ),
-      child: ClipRSuperellipse(
-        borderRadius: radius,
-        // 透明 Material：内容里的 Material 系控件（按钮等）有墨水宿主，不画到
-        // 页面底上。
-        child: Material(
-          type: MaterialType.transparency,
-          child: Padding(padding: widget.padding, child: widget.child),
-        ),
-      ),
+      child: widget.inset
+          ? content
+          : ClipRSuperellipse(borderRadius: radius, child: content),
     );
     if (tap == null) return surface;
     return FocusableActionDetector(
@@ -807,10 +821,10 @@ class HomeCapsuleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget text = Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+    // 最窄的格子放不下时等比缩小，不出省略号（首页大字 / 计数同一规则）。
+    final Widget text = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(label, maxLines: 1, softWrap: false),
     );
     return FushiContentSkinSwitch(
       apple: (BuildContext context) => fushiAppleBorderedButton(

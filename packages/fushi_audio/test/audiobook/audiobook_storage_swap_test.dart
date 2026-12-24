@@ -91,6 +91,38 @@ void main() {
     },
   );
 
+  test('写库的提交落盘之后才删旧音频；落不了盘就先留着旧音频', () async {
+    final Directory dir = persistDir();
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
+      dir,
+      <String>[source('old.mp3', 'OLD').path],
+    );
+    bool oldKept() => dir
+        .listSync(recursive: true)
+        .whereType<File>()
+        .any((File f) => f.readAsStringSync() == 'OLD');
+    final List<String> order = <String>[];
+    final RecordingContentSink sink = RecordingContentSink()
+      ..onFlush = () {
+        order.add('flush old=${oldKept()}');
+        throw const FileSystemException('flush refused');
+      };
+
+    await AudiobookStorage.syncAudioFiles(contentSink: sink, dir, <String>[
+      source('new.mp3', 'NEW').path,
+    ], commit: (List<String> _) async => order.add('commit'));
+    expect(order, <String>['commit', 'flush old=true']);
+    expect(oldKept(), isTrue);
+
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
+      dir,
+      <String>[p.join(dir.path, 'new.mp3')],
+    );
+    expect(snapshot(dir), <String, String>{'new.mp3': 'NEW'});
+  });
+
   test('a plain copy whose destination cannot be written throws instead of '
       'hanging', () async {
     final Directory dir = persistDir();

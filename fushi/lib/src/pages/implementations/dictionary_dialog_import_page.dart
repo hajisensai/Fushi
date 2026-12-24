@@ -36,6 +36,9 @@ class DictionaryDialogImportPage extends BasePage {
 class _DictionaryDialogImportPageState
     extends BasePageState<DictionaryDialogImportPage> {
   @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
+  @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 

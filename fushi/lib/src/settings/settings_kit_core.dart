@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -57,6 +57,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
     show FushiPageTitleTier;
+import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show
         FushiAppleLargeTitle,
@@ -440,13 +441,15 @@ enum SettingsKitStyle implements FushiSkinStyle {
   final bool dark = Theme.of(context).brightness == Brightness.dark;
   final FushiAppleColors apple = appleColorsOf(context);
   final Color fill = switch (tone) {
-    SettingsIconTone.blue => apple.accent,
     SettingsIconTone.green => apple.success,
     SettingsIconTone.orange => apple.warning,
     SettingsIconTone.red => apple.destructive,
     SettingsIconTone.gray => apple.secondaryLabel,
-    // 三种 iOS 系统色在 FushiAppleColors 里没有命名槽位，按 iOS HIG 的
-    // 明 / 暗两档取值（teal / purple / pink）。
+    // 这几种 iOS 系统色在 FushiAppleColors 里没有命名槽位，按 iOS HIG 的
+    // 明 / 暗两档取值。蓝是固定的系统蓝，不借强调色：强调色跟随系统，用户选红色
+    // 时「蓝」图标会变红。
+    SettingsIconTone.blue =>
+      dark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF),
     SettingsIconTone.teal =>
       dark ? const Color(0xFF40C8E0) : const Color(0xFF30B0C7),
     SettingsIconTone.purple =>
@@ -666,6 +669,46 @@ class SettingsShapeIcon extends StatelessWidget {
   }
 }
 
+/// Apple 设置分类列表的行首图标：iPhone「设置」的彩色圆角方块 + 白色字形（用户
+/// 2026-12-22「以 iphone 为准」）。只用在分类列表；页内标题与行仍不带图标。
+class SettingsAppleCategoryIcon extends StatelessWidget {
+  const SettingsAppleCategoryIcon({
+    required this.icon,
+    required this.tone,
+    required this.size,
+    super.key,
+  });
+
+  final IconData icon;
+  final SettingsIconTone tone;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color container, Color glyph) = settingsToneColors(context, tone);
+    // 外层松开父约束：库的列表行给行首件一个最小宽度，直接放会被横向拉成长方形。
+    return Center(
+      widthFactor: 1,
+      heightFactor: 1,
+      child: SizedBox.square(
+        dimension: size,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: container,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(size * 0.25),
+            ),
+          ),
+          child: Center(
+            // 实心字形：iPhone「设置」的图标都是实心白，细线在小色块上发虚。
+            child: FushiIcon(icon, size: size * 0.7, fill: 1, color: glyph),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 无底色图标的字形色（M3E）：分类图标一律 primary 实色（用户 2026-11-05
 /// 「设置页图标统一颜色、不要发虚」——tertiary / secondary 在浅色主题里是
 /// 发灰的淡色，onSurfaceVariant 更淡；且宽屏二级导航行本就全用 primary，按
@@ -775,7 +818,8 @@ class _SettingsSearchBarState extends State<SettingsSearchBar>
 
   @override
   Widget build(BuildContext context) {
-    final Widget field = FushiSkinSwitch(
+    // 输入框随内容层：Fushi 与 Apple 同走共享搜索框，M3E 那份只剩墨水屏在用。
+    final Widget field = FushiContentSkinSwitch(
       material: _buildExpressive,
       apple: _buildApple,
     );
@@ -1260,18 +1304,21 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
               // FushiFloatingTopBar 同一档），块间留 gap；单颗图标的胶囊塌成
               // 圆，按钮经 [FushiFillSlot] 撑满（ink / 命中区 = 可见圆）。
               if (widget.onBack != null) ...<Widget>[
-                capsule(
-                  t: 1,
-                  shape: const CircleBorder(),
-                  child: FushiFillSlot.wrap(
-                    extent: Size.square(extent),
+                FushiElasticPress(
+                  group: true,
+                  child: capsule(
+                    t: 1,
                     shape: const CircleBorder(),
-                    child: FushiIconButtonControl(
-                      icon: const FushiIcon(FushiIcons.back),
-                      tooltip: MaterialLocalizations.of(
-                        context,
-                      ).backButtonTooltip,
-                      onPressed: widget.onBack,
+                    child: FushiFillSlot.wrap(
+                      extent: Size.square(extent),
+                      shape: const CircleBorder(),
+                      child: FushiIconButtonControl(
+                        icon: const FushiIcon(FushiIcons.back),
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).backButtonTooltip,
+                        onPressed: widget.onBack,
+                      ),
                     ),
                   ),
                 ),
@@ -1301,34 +1348,39 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
               ),
               if (widget.actions.isNotEmpty) ...<Widget>[
                 SizedBox(width: tokens.spacing.gap),
-                capsule(
-                  t: math.max(t, 0.6),
-                  shape:
-                      widget.actions.length == 1 &&
-                          fushiIsChromeIconButton(widget.actions.single)
-                      ? const CircleBorder()
-                      : const StadiumBorder(),
-                  child:
-                      widget.actions.length == 1 &&
-                          fushiIsChromeIconButton(widget.actions.single)
-                      ? FushiFillSlot.wrap(
-                          extent: Size.square(extent),
-                          shape: const CircleBorder(),
-                          child: widget.actions.single,
-                        )
-                      : ConstrainedBox(
-                          constraints: BoxConstraints(minHeight: extent),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Center(
-                              widthFactor: 1,
-                              child: FushiButtonGroup(
-                                spacing: 2,
-                                children: widget.actions,
+                FushiElasticPress(
+                  group: true,
+                  child: capsule(
+                    t: math.max(t, 0.6),
+                    shape:
+                        widget.actions.length == 1 &&
+                            fushiIsChromeIconButton(widget.actions.single)
+                        ? const CircleBorder()
+                        : const StadiumBorder(),
+                    child:
+                        widget.actions.length == 1 &&
+                            fushiIsChromeIconButton(widget.actions.single)
+                        ? FushiFillSlot.wrap(
+                            extent: Size.square(extent),
+                            shape: const CircleBorder(),
+                            child: widget.actions.single,
+                          )
+                        : ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: extent),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              child: Center(
+                                widthFactor: 1,
+                                child: FushiButtonGroup(
+                                  spacing: 2,
+                                  children: widget.actions,
+                                ),
                               ),
                             ),
                           ),
-                        ),
+                  ),
                 ),
               ],
             ],
@@ -1358,6 +1410,20 @@ class SettingsSectionJumpBar extends StatefulWidget {
     super.key,
     this.padding,
   });
+
+  /// Apple 分组标签的字样；并排的页标题也用它（同字号同行高，基线对齐）。
+  static TextStyle appleLabelStyleOf(BuildContext context, FontWeight weight) {
+    final bool desktop = FushiAppleMetrics.of(context).desktop;
+    return TextStyle(
+      fontSize: desktop ? 13 * fushiAppleMacScale(context) : 15,
+      height: math.max(
+        1.25,
+        Theme.of(context).textTheme.bodyMedium?.height ?? 1.25,
+      ),
+      color: appleColorsOf(context).label,
+      fontWeight: weight,
+    );
+  }
 
   /// (分组 id, 分组标题)。
   final List<(String, String)> sections;
@@ -1456,30 +1522,32 @@ class _SettingsSectionJumpBarState extends State<SettingsSectionJumpBar>
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
       child: HorizontalDragScrollable(
-        child: SingleChildScrollView(
-          key: const ValueKey<String>('settings-jump-bar-scroll'),
-          controller: _controller,
-          scrollDirection: Axis.horizontal,
-          padding:
-              widget.padding ??
-              EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                for (final (int index, (String id, String title))
-                    in widget.sections.indexed) ...<Widget>[
-                  if (index > 0) const SizedBox(width: 6),
-                  _JumpChip(
-                    key: _keyFor(id),
-                    valueKey: ValueKey<String>('settings-jump.$id'),
-                    label: title,
-                    selected: id == widget.activeId,
-                    onTap: () => widget.onSelected(id),
-                  ),
+        // 放不下时在还有内容的那一侧渐隐，不硬切。
+        child: FushiHorizontalEdgeFade(
+          child: SingleChildScrollView(
+            key: const ValueKey<String>('settings-jump-bar-scroll'),
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            padding:
+                widget.padding ??
+                EdgeInsets.symmetric(horizontal: tokens.spacing.page),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Row(
+                children: <Widget>[
+                  for (final (int index, (String id, String title))
+                      in widget.sections.indexed) ...<Widget>[
+                    if (index > 0) const SizedBox(width: 6),
+                    _JumpChip(
+                      key: _keyFor(id),
+                      valueKey: ValueKey<String>('settings-jump.$id'),
+                      label: title,
+                      selected: id == widget.activeId,
+                      onTap: () => widget.onSelected(id),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -1505,56 +1573,33 @@ class _JumpChip extends StatelessWidget {
   final VoidCallback onTap;
 
   /// Apple：macOS 27 系统设置 / iOS 27 的无底文字标签——未选中透明、label 色
-  /// regular；选中是中性灰（secondaryFill）圆角底 + semibold，不用强调色实心。
-  /// 字号随 [FushiAppleMetrics]（桌面宽窗 13 / 触屏与窄窗 15）。填色按设置弹簧
-  /// 过渡（[SettingsSpringValue]），按下缩放（[FushiPressScale]）。
+  /// regular；选中是中性灰（secondaryFill）胶囊底 + semibold，不用强调色实心。
+  /// 字号随 [FushiAppleMetrics]（桌面宽窗 13 / 触屏与窄窗 15）。按钮本体
+  /// 是 [CupertinoButton]（[FushiPlainButton]）。
   Widget _buildApple(BuildContext context) {
     final FushiAppleColors colors = appleColorsOf(context);
     final bool desktop = FushiAppleMetrics.of(context).desktop;
     final double macScale = fushiAppleMacScale(context);
-    final Color active = colors.secondaryFill;
-    final Color idle = active.withValues(alpha: 0);
     return KeyedSubtree(
       key: valueKey,
-      child: SettingsSpringValue(
-        value: selected ? 1 : 0,
-        builder: (BuildContext context, double t, Widget? _) {
-          final double c = t.clamp(0.0, 1.0);
-          return FushiPressScale(
-            child: Material(
-              color: Color.lerp(idle, active, c),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(desktop ? 6 * macScale : 8),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onTap,
-                splashFactory: NoSplash.splashFactory,
-                hoverColor: colors.tertiaryFill,
-                highlightColor: colors.fill,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: desktop ? 10 * macScale : 12,
-                    vertical: desktop ? 4 * macScale : 6,
-                  ),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: desktop ? 13 * macScale : 15,
-                      height: math.max(
-                        1.25,
-                        Theme.of(context).textTheme.bodyMedium?.height ?? 1.25,
-                      ),
-                      color: colors.label,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
+      child: FushiPlainButton(
+        onPressed: onTap,
+        fill: selected ? colors.secondaryFill : null,
+        borderRadius: const BorderRadius.all(Radius.circular(999)),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: desktop ? 10 * macScale : 12,
+            vertical: desktop ? 4 * macScale : 6,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: SettingsSectionJumpBar.appleLabelStyleOf(
+              context,
+              selected ? FontWeight.w600 : FontWeight.w400,
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -2110,7 +2155,7 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
 
   /// Apple（Cupertino）= iOS 27 / macOS 27 的设置子页：最上面一行导航栏
   /// （[FushiAppleNavBar]：透明栏、玻璃返回圆钮、动作进共享玻璃胶囊），下面是
-  /// 靠前的大标题（带分类形状图标）与分组跳转条。正文顶部让位 = 大标题行 + 跳转
+  /// 靠前的大标题与分组跳转条。正文顶部让位 = 大标题行 + 跳转
   /// 条；正文往下滚时大标题随内容上移、被导航栏下沿收走并淡出，栏里淡入居中的
   /// 17pt 小标题（UIKit `prefersLargeTitles` 的两段式交叉淡变）；跳转条随之上移
   /// 后吸在栏下。内容压到栏 / 跳转条下面时下沿是库的 soft scroll edge。
@@ -2139,19 +2184,8 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
         : consumes
         ? (offset() / band).clamp(0.0, 1.0)
         : (offset() > 12 ? 1.0 : 0.0);
-    final IconData? icon = widget.leadingIcon;
-    final Widget largeTitle = FushiAppleLargeTitle(
-      title: widget.title,
-      badge: icon == null
-          ? null
-          : SettingsShapeIcon(
-              icon: icon,
-              tone: widget.leadingTone,
-              size: fushiAppleCompact(context)
-                  ? 26 * fushiAppleMacScale(context)
-                  : 30,
-            ),
-    );
+    // iOS 大标题只有文字、与下面的卡片左对齐，不带分类图标。
+    final Widget largeTitle = FushiAppleLargeTitle(title: widget.title);
     final double inset = settingsGlassDetailHorizontalInset(context);
     return SafeArea(
       bottom: false,
@@ -2180,11 +2214,10 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
                       )
                     : null,
                 centerTitle: false,
-                titleTextStyle: TextStyle(
-                  fontSize: context.fushiType.bodySmall.fontSize,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
-                  color: appleColorsOf(context).label,
+                // 与紧挨着的分组跳转条同字号同行高，基线才对得齐。
+                titleTextStyle: SettingsSectionJumpBar.appleLabelStyleOf(
+                  context,
+                  FontWeight.w700,
                 ),
                 title: Row(
                   mainAxisSize: MainAxisSize.min,

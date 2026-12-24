@@ -775,6 +775,24 @@ void main() {
       );
     });
   });
+
+  test('封面收尾几张一起跑，同时在途不超过上限', () async {
+    int inFlight = 0;
+    int peak = 0;
+    int done = 0;
+    await runCoverFollowUps(<Future<void> Function()>[
+      for (int i = 0; i < kCoverFollowUpConcurrency * 3; i++)
+        () async {
+          inFlight++;
+          if (inFlight > peak) peak = inFlight;
+          await pumpEventQueue();
+          inFlight--;
+          done++;
+        },
+    ]);
+    expect(done, kCoverFollowUpConcurrency * 3);
+    expect(peak, kCoverFollowUpConcurrency);
+  });
 }
 
 /// 测试小工具：把 [from] 当前的清单并进 applier 的库，返回改动条数。

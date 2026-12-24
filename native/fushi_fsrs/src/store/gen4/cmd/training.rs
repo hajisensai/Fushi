@@ -1,5 +1,5 @@
 //! 逐卡重放与训练集的直读命令的新代实现（规划 §2.1 G7-4f）：协议 3 的 C 直出入口 `ffsrs_store_history_states` /
-//! `ffsrs_store_stat_projection`（`store/mod.rs`）与 `ffsrs_store_optimizer_items` / `ffsrs_store_calibration_items` /
+//! `ffsrs_store_stat_projection`（`store/mod.rs`）与训练集（`ffsrs_store_training_set`）/
 //! `ffsrs_store_rwkv_rows` / `ffsrs_store_rwkv_log_tail`（`store/projections.rs`）。S1b 接线：C 入口（`store/ffi.rs`）照旧
 //! 解码输入页与参数，经 `gen4/dispatch.rs` 的「C 直出入口」一节换出集合号（输入页带 profile 行就按它，否则按卡认集合），
 //! 在一个读快照里调这里。
@@ -7,13 +7,14 @@
 //! # 一份规则
 //!
 //! 投影、训练集、RWKV 行、分歧时刻、输出布局都只写一次：协议 3 的 `history_states_of` / `stat_projection_of`
-//! （`store/mod.rs`）、`optimizer_items_of` / `calibration_items_of` / `rwkv_cards_of` / `ReplayScan` /
+//! （`store/mod.rs`）、`training_set_of` / `rwkv_cards_of` / `ReplayScan` /
 //! `rwkv_log_tail_of`（`store/projections.rs`）。两边只是往里灌的数据来源不同：
 //!
 //! - **日志**：协议 3 读 `srs_review_logs` 的落库行（`res` 是协议 3 按血统重放写回的）。新代按血统重放取同一份
 //!   （`cache.rs` `Index::replayed_logs`：卡所在的 historyFrom 连通分量整个重放、取它那一段，与缓存层、`read` 的 `logs`
 //!   同一份），每个规范日志 ID 一条代表（`card_logs`）。一批最多 [BATCH] 张卡一起重放（整个集合的 RWKV 回放不把全部
-//!   日志原文同时留在内存里：每批取出就解析成紧凑形态，BUG-4012）。
+//!   日志原文同时留在内存里：每批取出就解析成紧凑形态，BUG-4012）。训练集不重放、从操作体直接解（`training_logs.rs`），
+//!   结果与重放那条路逐位相同（`training_set_tests.rs` 随机对拍）。
 //! - **血统展开**（训练集与 RWKV：调用方只给卡自己）：`cmd/lineage.rs` `lineages`（与协议 3 `caches::lineage_ids` 同一个
 //!   判定函数，按类读前身链接），合并规则 `projections::expand_with` 同一份。
 //! - **rowid**：协议 3 的日志行 rowid 是本机落库序：同步收来的、别的设备早就写下的日志也排在已有的之后，RWKV 才能按
@@ -46,17 +47,20 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use rusqlite::{OptionalExtension, params};
 
 use super::lineage::lineages;
-use super::{ref_of, snapshot};
+use super::{ref_of, snapshot, sql_order};
 use crate::gen4::op::Body4;
 use crate::projection::{Alg, Day};
 use crate::store::gen4::cache::{LogIn, RWKV_FILL_KEY};
 use crate::store::gen4::derive::{Index, Ref, body_of};
 use crate::store::gen4::schema::sql;
+use crate::store::gen4::training_logs::SCAN_CARDS;
 use crate::store::gen4::truth::Truth;
 use crate::store::projections::{
-    self, LogsByCard, ReplayScan, RwkvRange, TAIL_UNDO, TailRow, tail_kind,
+    self, Check, LogsByCard, ReplayScan, RwkvRange, TAIL_UNDO, TailRow, tail_kind,
 };
+use crate::store::schema::anki_numeric_id;
 use crate::store::{LogRow, history_states_of, stat_projection_of};
+use crate::training_set::TrainingSet;
 
 /// 一次一起重放的卡数（`cache.rs` 的批大小）。
 const BATCH: usize = 512;
@@ -81,47 +85,126 @@ pub fn stat_projection(t: &Truth<'_>, col: i64, groups: &[Vec<String>]) -> Resul
     })
 }
 
-/// `optimizer_items`：优化器训练集（`groups[g]` 是一张卡，全部前身在同一快照里补齐；`card_ids[g]` 是它的数字 id），
-/// 输出同协议 3 `SrsCore::optimizer_items`。
-pub fn optimizer_items(
+/// 训练集取哪些卡。
+pub enum TrainingScope {
+    /// 这些牌组里的可见卡（参数优化、校准图：一个参数组的继承子树）。
+    Decks(Vec<String>),
+    /// 指定的卡。
+    Cards(Vec<String>),
+}
+
+/// `training_set`：一批卡的 FSRS 训练集（参数优化；[samples] = 校准图，连条目列一起给）。卡按 ID 排（同一时刻的条目按这个
+/// 次序，`reads.rs` `cards` 命令的序），全部前身在同一快照里补齐，数字 id 由 ID 派生。日志从操作体直接解，只有手动改过
+/// 排程的卡才重放（`training_logs.rs` 文件头）。[check] 在批次边界上调，报错就停。
+pub(crate) fn training_set(
     t: &Truth<'_>,
     col: i64,
-    groups: &[Vec<String>],
-    card_ids: &[i64],
+    scope: &TrainingScope,
     alg: Alg,
     day: &Day,
-) -> Result<Vec<u8>, String> {
-    if card_ids.len() != groups.len() {
-        return Err("optimizer: card id count differs from group count".into());
-    }
+    samples: bool,
+    check: Check<'_>,
+) -> Result<TrainingSet, String> {
+    training_set_by(t, col, scope, alg, day, samples, check, SCAN_CARDS)
+}
+
+/// [training_set]，[scan_from] 张卡起整个集合扫一遍日志索引（测试两种取法各跑一遍）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn training_set_by(
+    t: &Truth<'_>,
+    col: i64,
+    scope: &TrainingScope,
+    alg: Alg,
+    day: &Day,
+    samples: bool,
+    check: Check<'_>,
+    scan_from: usize,
+) -> Result<TrainingSet, String> {
     snapshot(t, |t| {
-        let mut ix = Index::new(t, col);
-        let groups = expand(t, col, &ix, groups)?;
-        let logs = logs_by_card(&mut ix, &projections::wanted_cards(&groups))?;
-        projections::optimizer_items_of(&groups, &logs, card_ids, alg, day)
+        Index::new(t, col).in_read_pass(|ix| {
+            let cards = scope_cards(ix, scope)?;
+            let scan = cards.len() >= scan_from;
+            if scan {
+                ix.warm_aliases()?;
+            }
+            check()?;
+            let texts: Vec<String> = cards.iter().map(Ref::text).collect();
+            let ids: Vec<i64> = texts.iter().map(|c| anki_numeric_id(c)).collect();
+            let mut groups: Vec<Vec<String>> = texts.into_iter().map(|c| vec![c]).collect();
+            // 只有写过 `historyFrom/` 的卡才可能有前身：判血统要逐卡读修改记录，别的卡不付这份钱。
+            let linked = ix.cards_with_predecessors()?;
+            let at: Vec<usize> = (0..cards.len())
+                .filter(|&i| linked.contains(&cards[i]))
+                .collect();
+            let seeds: Vec<Vec<String>> = at.iter().map(|&i| groups[i].clone()).collect();
+            for (&i, full) in at.iter().zip(expand(t, col, ix, &seeds)?) {
+                groups[i] = full;
+            }
+            let wanted: Vec<Ref> = projections::wanted_cards(&groups)
+                .into_iter()
+                .map(ref_of)
+                .collect();
+            let logs = ix.training_logs(&wanted, scan, check)?;
+            projections::training_set_of(&groups, &logs, &ids, alg, day, samples, check)
+        })
     })
 }
 
-/// `calibration_items`：校准图的训练集与条目元数据（参数同 [optimizer_items]），输出同协议 3
-/// `SrsCore::calibration_items`。
-pub fn calibration_items(
+/// [scope] 里的卡（规范 ID，不重复）。牌组里的可见卡按 ID 的 SQLite 序；指定的卡保输入次序。
+fn scope_cards(ix: &Index<'_, '_>, scope: &TrainingScope) -> Result<Vec<Ref>, String> {
+    let canon = |ids: &[String]| -> Result<Vec<Ref>, String> {
+        let mut seen: HashSet<Ref> = HashSet::new();
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let c = ix.canonical(&ref_of(id))?;
+            if seen.insert(c.clone()) {
+                out.push(c);
+            }
+        }
+        Ok(out)
+    };
+    match scope {
+        TrainingScope::Cards(ids) => canon(ids),
+        TrainingScope::Decks(decks) => {
+            let mut stmt = ix.t.conn().prepare_cached(DECK_CARDS_SQL).map_err(sql)?;
+            let mut out: Vec<Ref> = Vec::new();
+            for d in canon(decks)? {
+                let rows = stmt
+                    .query_map(params![ix.col, d], |r| r.get::<_, Ref>(0))
+                    .map_err(sql)?;
+                for r in rows {
+                    out.push(r.map_err(sql)?);
+                }
+            }
+            out.sort_unstable_by(|a, b| sql_order(a).cmp(&sql_order(b)));
+            Ok(out)
+        }
+    }
+}
+
+/// [training_set] 的对照：血统逐卡判、每张卡整批重放写回再解（`rwkv_cards` 同一条取数路）。
+#[cfg(test)]
+pub(super) fn replayed_training_set(
     t: &Truth<'_>,
     col: i64,
-    groups: &[Vec<String>],
-    card_ids: &[i64],
+    scope: &TrainingScope,
     alg: Alg,
     day: &Day,
-) -> Result<Vec<u8>, String> {
-    if card_ids.len() != groups.len() {
-        return Err("calibration: card id count differs from group count".into());
-    }
+) -> Result<TrainingSet, String> {
     snapshot(t, |t| {
         let mut ix = Index::new(t, col);
-        let groups = expand(t, col, &ix, groups)?;
+        let cards: Vec<String> = scope_cards(&ix, scope)?.iter().map(Ref::text).collect();
+        let ids: Vec<i64> = cards.iter().map(|c| anki_numeric_id(c)).collect();
+        let groups: Vec<Vec<String>> = cards.into_iter().map(|c| vec![c]).collect();
+        let groups = expand(t, col, &ix, &groups)?;
         let logs = logs_by_card(&mut ix, &projections::wanted_cards(&groups))?;
-        projections::calibration_items_of(&groups, &logs, card_ids, alg, day)
+        projections::training_set_of(&groups, &logs, &ids, alg, day, true, &|| Ok(()))
     })
 }
+
+/// 一个牌组里的可见卡（按 (col, deck_id) 走索引）。
+pub(super) const DECK_CARDS_SQL: &str =
+    "SELECT id FROM cards WHERE col = ?1 AND deck_id = ?2 AND hidden = 0";
 
 /// `rwkv_rows` 逐卡模式：每份历史的保留评分行与摘要（`ids[4g..4g+4]` = 卡 / 笔记 / 牌组 / 预设数字 id），输出同协议 3
 /// `SrsCore::rwkv_cards`。

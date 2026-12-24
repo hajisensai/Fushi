@@ -155,6 +155,7 @@ void main() {
                           engines: MangaOcrWizardEngines(service: service),
                           db: db,
                           initialImageDir: imageDir.path,
+                          initialFolderStatus: checkOcrFolder(imageDir.path),
                         ),
                       ),
                     );

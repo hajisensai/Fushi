@@ -160,10 +160,12 @@ void main() {
       final String presets = _encoded(store);
       final Map<String, Object?> media = store.loadMediaVoices().toJson();
 
-      final TtsVoiceRemoval removal = await removeTtsVoices(store, <String>{
-        'b',
-        'd',
-      }, referenceDir: root);
+      final TtsVoiceRemoval removal = await removeTtsVoices(
+        store,
+        <String>{'b', 'd'},
+        referenceDir: root,
+        flushCommitsToDisk: () async {},
+      );
       expect(store.loadPresets().map((TtsVoicePreset v) => v.id), <String>[
         'a',
         'c',
@@ -180,9 +182,12 @@ void main() {
     });
 
     test('默认声音没存过：删掉第一份后报的接替者就是朗读实际会用的下一份', () async {
-      final TtsVoiceRemoval removal = await removeTtsVoices(store, <String>{
-        'a',
-      }, referenceDir: root);
+      final TtsVoiceRemoval removal = await removeTtsVoices(
+        store,
+        <String>{'a'},
+        referenceDir: root,
+        flushCommitsToDisk: () async {},
+      );
       expect(removal.activeId, 'b');
       expect(store.activePreset()?.id, 'b');
     });
@@ -192,9 +197,12 @@ void main() {
       await store.saveMediaVoices(
         TtsMediaVoices(books: <String, String>{'book': 'b'}),
       );
-      final TtsVoiceRemoval removal = await removeTtsVoices(store, <String>{
-        'b',
-      }, referenceDir: root);
+      final TtsVoiceRemoval removal = await removeTtsVoices(
+        store,
+        <String>{'b'},
+        referenceDir: root,
+        flushCommitsToDisk: () async {},
+      );
       await store.setActivePresetId('c', selected: true);
       await store.saveMediaVoices(
         TtsMediaVoices(books: <String, String>{'book': 'c'}),
@@ -217,14 +225,28 @@ void main() {
         },
       );
       await store.savePresets(<TtsVoicePreset>[clone('x'), clone('y')]);
-      await removeTtsVoices(store, <String>{'x'}, referenceDir: root);
+      await removeTtsVoices(
+        store,
+        <String>{'x'},
+        referenceDir: root,
+        flushCommitsToDisk: () async {},
+      );
       expect(audio.existsSync(), isTrue);
 
       await store.savePresets(<TtsVoicePreset>[clone('x'), clone('y')]);
-      final TtsVoiceRemoval removal = await removeTtsVoices(store, <String>{
-        'x',
-        'y',
-      }, referenceDir: root);
+      int flushes = 0;
+      final TtsVoiceRemoval removal = await removeTtsVoices(
+        store,
+        <String>{'x', 'y'},
+        referenceDir: root,
+        flushCommitsToDisk: () async {
+          flushes++;
+          // 落盘时声音已经从库里删掉、音频还在：断电停在哪一步都不会缺文件。
+          expect(store.loadPresets(), isEmpty);
+          expect(audio.existsSync(), isTrue);
+        },
+      );
+      expect(flushes, 1);
       expect(audio.existsSync(), isFalse);
       await removal.restore(store);
       expect(audio.readAsBytesSync(), <int>[1, 2, 3]);
@@ -244,7 +266,7 @@ void main() {
       await store.setActivePresetId('b', selected: true);
       await tester.runAsync(() async {
         final Directory cast = await enginePaths.areaDirectory(
-          AppStorageArea.ttsCast,
+          EngineStorageArea.ttsCast,
         );
         await cast.create(recursive: true);
         await File(p.join(cast.path, 'x.json')).writeAsString('{"voice":"b"}');

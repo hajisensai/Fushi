@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "Die Original-Audiodateien, die Sie importiert haben",
   "delete_disclosure_audiobook_book_kept": "Das Buch selbst und sein Lesefortschritt",
   "delete_disclosure_audiobook_files": "Das Audio und die zugeordneten Untertitel, die Fushi in seinen eigenen Speicher kopiert hat",
-  "delete_disclosure_audiobook_source_kept": "Die Original-Audiodateien, die Sie importiert haben",
   "delete_disclosure_book_audiobook": "Das Audio und die zugeordneten Untertitel des angehängten Hörbuchs, falls vorhanden",
   "delete_disclosure_book_extracted": "Die Buchdateien, die Fushi in seinen eigenen Speicher extrahiert hat",
   "delete_disclosure_book_records": "Lesefortschritt, Lesezeichen, Tags und Untertiteldaten",

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/sync/delete_sync_everywhere_confirm.dart';
 import 'package:fushi/src/sync/deletion_disclosure.dart';
@@ -16,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -103,8 +106,9 @@ class DeleteArchiveOption {
   /// 分段里「只删文件」那一档。
   final String archiveLabel;
 
-  /// 选了「只删文件」时正文下的说明（删什么、留什么）。
-  final String description;
+  /// 选了「只删文件」时正文下的说明（删什么、留什么）。算它要去盘上核对路径，盘离线时会等很久，
+  /// 所以可以是还没算完的：框先弹出来，这一档在算出来之前点不了确认，「删除条目」不受影响。
+  final FutureOr<String> description;
 
   /// 选了「只删文件」时确认按钮的字。
   final String confirmLabel;
@@ -229,16 +233,43 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
   /// 「只删文件」那一档里勾了「把归档标记同步到其他设备」。不沿用上次、也不写回记忆。
   bool _syncArchiveMark = false;
 
+  /// [DeleteArchiveOption.description] 算出来的文案；null = 还在算，或没算成（[_archiveError]）。
+  String? _archiveDescription;
+  Object? _archiveError;
+
   @override
   void initState() {
     super.initState();
+    switch (widget.archive?.description) {
+      case null:
+        break;
+      case final String ready:
+        _archiveDescription = ready;
+      case final Future<String> pending:
+        unawaited(_loadArchiveDescription(pending));
+    }
     _syncDelete = widget.rememberedChoices?.syncEverywhere ?? false;
     _deleteLocalFiles = widget.rememberedChoices?.deleteLocalFiles ?? false;
+  }
+
+  Future<void> _loadArchiveDescription(Future<String> pending) async {
+    try {
+      final String ready = await pending;
+      if (mounted) setState(() => _archiveDescription = ready);
+    } on Exception catch (error, stackTrace) {
+      ErrorLogService.instance.log(
+        'DeleteScopeConfirm.archivePlan',
+        error,
+        stackTrace,
+      );
+      if (mounted) setState(() => _archiveError = error);
+    }
   }
 
   Future<void> _confirm() async {
     if (_saving) return;
     if (_archiveMode && widget.archive != null) {
+      if (_archiveDescription == null) return;
       // 只删文件：删除范围 / 统计勾选都不适用，也不写回勾选记忆。
       Navigator.pop(
         context,
@@ -311,7 +342,18 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
-      Text(archive.description, style: tokens.type.listSubtitle),
+      if (_archiveDescription case final String description)
+        Text(description, style: tokens.type.listSubtitle)
+      else if (_archiveError case final Object error)
+        Text(
+          t.video_library_delete_failed(reason: '$error'),
+          style: tokens.type.listSubtitle,
+        )
+      else
+        Center(
+          key: const ValueKey<String>('delete-confirm-archive-loading'),
+          child: adaptiveIndicator(context: context),
+        ),
       if (_offersArchiveSync(archive)) ...<Widget>[
         SizedBox(height: tokens.spacing.gap),
         FushiGroupedList(
@@ -444,7 +486,13 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
             adaptiveDialogAction(
               context: context,
               isDestructiveAction: true,
-              onPressed: _saving ? null : _confirm,
+              onPressed:
+                  _saving ||
+                      (_archiveMode &&
+                          widget.archive != null &&
+                          _archiveDescription == null)
+                  ? null
+                  : _confirm,
               child: Text(
                 _archiveMode && widget.archive != null
                     ? widget.archive!.confirmLabel

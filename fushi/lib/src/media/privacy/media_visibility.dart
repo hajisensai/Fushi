@@ -23,7 +23,11 @@ library;
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show kFavoriteSentenceSourceWeb;
+import 'package:fushi/src/utils/misc/reload_triggers.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart'
     show TrackingMediaType;
 import 'package:fushi_engine/privacy/media_lock.dart';
@@ -77,19 +81,26 @@ Stream<MediaLockSnapshot> watchMediaLockSnapshot(FushiDatabase db) {
   });
 }
 
-Stream<void> _lockReloadTriggers(FushiDatabase db) async* {
-  yield null;
-  yield* db.tableUpdates(
-    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
-      db.mediaLockedFlags,
-      db.mediaCollectionItems,
-      // 上锁专辑新扫进来的曲目（[MediaVisibility.hidesMusicTrack]）。
-      db.musicTracks,
-      db.musicRemoteTracks,
-      db.musicPlayEvents,
-    ]),
-  );
-}
+/// 音乐库只看改得动锁的那部分：曲目归属（上锁专辑新扫进来的曲目，
+/// [MediaVisibility.hidesMusicTrack]）；远程曲目与播放事件只在有上锁插件时才参与反查
+/// （`collectLockedPluginMusic`）。测响度、改标题、播放一首都不重读。
+Stream<void> _lockReloadTriggers(FushiDatabase db) => reloadTriggers(
+  <Stream<Object?>>[
+    db.tableUpdates(
+      TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+        db.mediaLockedFlags,
+        db.mediaCollectionItems,
+      ]),
+    ),
+    MusicLibraryProjection.of(db).deltas().where(
+      (MusicLibraryDelta? d) =>
+          d == null ||
+          d.memberTrackUids.isNotEmpty ||
+          (d.remoteTracksChanged || d.playEventsChanged) &&
+              db.lockedMusicPluginIds().isNotEmpty,
+    ),
+  ],
+);
 
 /// 一份显示口径：哪些作品此刻要从列表里拿掉。
 ///
@@ -242,66 +253,49 @@ final class MediaVisibility {
     return work.members.any((VideoBookRow m) => hidesVideo(m.bookUid));
   }
 
-  /// 统计事实（日面 / 小时面）是否属于上锁作品。复习事实不属于任何作品。
-  bool hidesStatFact(StatFact fact) =>
-      !fact.isReview && hidesWork(key: fact.mediaKey, title: fact.title);
+  /// 收藏句 / 收藏词 / 制卡行的来源作品是否上锁。网页收藏的 [bookKey] 是网址，不是
+  /// 作品身份，按 [title] 判。
+  bool hidesFavorite({
+    required String source,
+    String? bookKey,
+    String title = '',
+  }) => hidesWork(
+    key: source == kFavoriteSentenceSourceWeb ? null : bookKey,
+    title: title,
+  );
 
-  /// 统计事实面去掉上锁作品的全部行（日面 / 小时面 / 段 / 活动 / 游玩会话 / 按书
-  /// 计数 / 收藏词），统计页、首页、活动时间线、伴屏都只吃这一份。没有要藏的时
-  /// 原样返回。总量随之不含上锁作品——解锁前它们在这台设备上就像不存在。
+  /// 统计事实面去掉上锁作品（[StatFacts.withoutWorks]，每一面与合计都不含它们）。
+  /// 没有要藏的时原样返回。总量随之不含上锁作品——解锁前它们在这台设备上就像不存在。
+  ///
+  /// 同一份 [facts] × 内容相同的口径返回同一个对象（只记最近一种口径，随 [facts]
+  /// 回收）：共享事实面没换时重复读不重算，按身份记忆的派生（首页）也不会白算。
   StatFacts visibleStatFacts(StatFacts facts) {
     if (!hidesAnything) return facts;
-    final StatCounterFacts counters = facts.counters;
-    return StatFacts(
-      daily: <StatFact>[
-        for (final StatFact f in facts.daily)
-          if (!hidesStatFact(f)) f,
-      ],
-      hourly: <StatFact>[
-        for (final StatFact f in facts.hourly)
-          if (!hidesStatFact(f)) f,
-      ],
-      segments: <StudySegmentRow>[
-        for (final StudySegmentRow s in facts.segments)
-          if (!hidesWork(key: s.mediaKey, title: s.title)) s,
-      ],
-      legacyActivity: visibleActivityRows(facts.legacyActivity),
-      epubRows: <EpubBookMeta>[
-        for (final EpubBookMeta r in facts.epubRows)
-          if (!hidesBook(r.bookKey)) r,
-      ],
-      recentGameSessions: <GalgameSessionRow>[
-        for (final GalgameSessionRow g in facts.recentGameSessions)
-          if (!hidesGame(g.gameId)) g,
-      ],
-      gameNamesById: <String, String>{
-        for (final MapEntry<String, String> e in facts.gameNamesById.entries)
-          if (!hidesGame(e.key)) e.key: e.value,
-      },
-      counters: StatCounterFacts(
-        mining: counters.mining,
-        lookupCounters: <LookupMiningCounterRow>[
-          for (final LookupMiningCounterRow c in counters.lookupCounters)
-            if (!hidesWork(key: c.bookKey, title: c.title)) c,
-        ],
-        favoriteWords: <FavoriteWordRow>[
-          for (final FavoriteWordRow w in counters.favoriteWords)
-            if (!hidesWork(key: w.bookKey, title: w.title)) w,
-        ],
-        favoriteSentences: counters.favoriteSentences,
+    final ({MediaVisibility by, StatFacts visible})? last = _visibleOf[facts];
+    if (last != null && last.by._hidesSameAs(this)) return last.visible;
+    final StatFacts visible = facts.withoutWorks(
+      hidesWork: hidesWork,
+      hidesFavorite: (FavoriteSentenceStatRow s) => hidesFavorite(
+        source: s.source,
+        bookKey: s.bookKey,
+        title: s.bookTitle,
       ),
-      activityLimit: facts.activityLimit,
     );
+    _visibleOf[facts] = (by: this, visible: visible);
+    return visible;
   }
 
-  /// 活动流行（legacy `activity_events` / 合成行）去掉上锁作品的。
-  List<ActivityEventRow> visibleActivityRows(List<ActivityEventRow> rows) =>
-      !hidesAnything
-      ? rows
-      : <ActivityEventRow>[
-          for (final ActivityEventRow r in rows)
-            if (!hidesWork(key: r.mediaKey, title: r.title)) r,
-        ];
+  static final Expando<({MediaVisibility by, StatFacts visible})> _visibleOf =
+      Expando<({MediaVisibility by, StatFacts visible})>('visibleStatFacts');
+
+  /// 与 [other] 藏的本机作品相同（快照按内容比，不按实例）。
+  bool _hidesSameAs(MediaVisibility other) {
+    if (identical(this, other)) return true;
+    if (_pending != other._pending) return false;
+    final MediaLockSnapshot? a = _snapshot;
+    final MediaLockSnapshot? b = other._snapshot;
+    return a == null || b == null ? a == b : a.sameAs(b);
+  }
 
   /// 现读一份口径（没有 BuildContext 的异步 loader 用）：已解锁 = [all]。
   static Future<MediaVisibility> load(FushiDatabase db) async {

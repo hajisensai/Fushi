@@ -11,7 +11,9 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/reader_js_event_source.dart';
+import '../../helpers/source_guard.dart';
 
 /// BUG-2961：后台挂有声书——切回来高亮 / 视口与音频不同步；挂久了音频断掉且点不起来。
 ///
@@ -372,16 +374,18 @@ void main() {
   });
 
   group('装配守卫', () {
-    String read(String path) => File(path).readAsStringSync();
+    String dartBody(String path, String name) {
+      final DartSource src = DartSource.file(path);
+      return src.code(src.body(name));
+    }
 
     test('生命周期把阅读器可见性喂给控制器（D）', () {
-      final String src = read(
+      final String body = dartBody(
         'lib/src/pages/implementations/reader_fushi_page.dart',
-      ).replaceAll('\r\n', '\n');
-      final int start = src.indexOf('void didChangeAppLifecycleState(');
-      final int end = src.indexOf('\n  }\n', start);
+        'didChangeAppLifecycleState',
+      );
       expect(
-        src.substring(start, end),
+        body,
         contains(
           'setReaderVisible(\n      readerVisibleForLifecycleState(state)',
         ),
@@ -389,30 +393,28 @@ void main() {
     });
 
     test('回前台按当前位置重推歌词层快照；歌词文档变可见同样重推（R2）', () {
-      final String page = read(
+      final String lifecycle = dartBody(
         'lib/src/pages/implementations/reader_fushi_page.dart',
-      ).replaceAll('\r\n', '\n');
-      final int start = page.indexOf('void didChangeAppLifecycleState(');
-      final int resumed = page.indexOf(
-        'state == AppLifecycleState.resumed',
-        start,
+        'didChangeAppLifecycleState',
       );
-      final int end = page.indexOf('\n  }\n', resumed);
+      final int resumed = lifecycle.indexOf(
+        'state == AppLifecycleState.resumed',
+      );
+      expect(resumed, greaterThan(-1));
       expect(
-        page.substring(resumed, end),
+        balancedBlockFrom(lifecycle, resumed),
         contains('_resyncLyricsOverlayToAudio()'),
       );
-      final String lyrics = read(
+      final String lyrics = File(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
-      ).replaceAll('\r\n', '\n');
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       expect(
         readerJsEventCaseBody(lyrics, 'LyricsVisible'),
         contains('_resyncLyricsOverlayToAudio()'),
       );
-      final int sync = lyrics.indexOf('void _syncLyricsOverlayCue(');
-      final String body = lyrics.substring(
-        sync,
-        lyrics.indexOf('\n  }\n', sync),
+      final String body = dartBody(
+        'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
+        '_syncLyricsOverlayCue',
       );
       expect(body, contains('controller.lyricsCueAllBookIdx'), reason: 'R1');
       expect(
@@ -423,13 +425,9 @@ void main() {
     });
 
     test('控制器订阅播放器平台错误并记日志（F）', () {
-      final String src = read(
+      final String body = dartBody(
         'lib/src/media/audiobook/audiobook_controller.dart',
-      );
-      final int start = src.indexOf('void _startPositionTracking()');
-      final String body = src.substring(
-        start,
-        src.indexOf('bool get shouldRevealCurrentCue', start),
+        '_startPositionTracking',
       );
       expect(body, contains('_player.playbackEventStream.listen('));
       expect(body, contains('onError:'));
@@ -437,18 +435,15 @@ void main() {
     });
 
     test('回前台（resumed）在第一帧后按跟随意图重投影', () {
-      final String src = read(
+      final String lifecycle = dartBody(
         'lib/src/pages/implementations/reader_fushi_page.dart',
+        'didChangeAppLifecycleState',
       );
-      final int start = src.indexOf('void didChangeAppLifecycleState(');
-      expect(start, greaterThan(-1));
-      final int resumed = src.indexOf(
+      final int resumed = lifecycle.indexOf(
         'state == AppLifecycleState.resumed',
-        start,
       );
-      expect(resumed, greaterThan(start));
-      final int end = src.indexOf('\n  }\n', resumed);
-      final String body = src.substring(resumed, end);
+      expect(resumed, greaterThan(-1));
+      final String body = balancedBlockFrom(lifecycle, resumed);
       expect(
         body,
         contains('addPostFrameCallback'),
@@ -458,25 +453,20 @@ void main() {
     });
 
     test('恢复重锚落定后把视口归属交还给跟随音频', () {
-      final String src = read(
+      final String fn = dartBody(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
+        '_reanchorContinuousAfterRestore',
       );
-      final int start = src.indexOf(
-        'Future<void> _reanchorContinuousAfterRestore()',
-      );
-      expect(start, greaterThan(-1));
-      final int commit = src.indexOf('onAfterCommit:', start);
-      final int end = src.indexOf('\n      },', commit);
-      expect(src.substring(commit, end), contains('resyncReaderToAudio()'));
+      final int commit = fn.indexOf('onAfterCommit:');
+      expect(commit, greaterThan(-1));
+      expect(balancedBlockFrom(fn, commit), contains('resyncReaderToAudio()'));
     });
 
     test('播放激活串行尾按 playActivationSettled 结束，不押 play() 的 Future', () {
-      final String src = read(
+      final String body = dartBody(
         'lib/src/media/audiobook/audiobook_controller.dart',
+        '_activateMainPlayer',
       );
-      final int start = src.indexOf('Future<void> _activateMainPlayer()');
-      final int end = src.indexOf('Future<void> pause()', start);
-      final String body = src.substring(start, end);
       expect(
         body,
         contains(
@@ -487,10 +477,14 @@ void main() {
     });
 
     test('会话按意图落控制器，不再把系统 PLAY 当 toggle', () {
-      final String src = read('lib/src/media/audiobook/audiobook_session.dart');
+      final String src = maskComments(
+        File(
+          'lib/src/media/audiobook/audiobook_session.dart',
+        ).readAsStringSync().replaceAll('\r\n', '\n'),
+      );
       final int start = src.indexOf('_playStreamSub = _controlStreams');
-      final int end = src.indexOf(';', src.indexOf('listen(', start));
-      final String body = src.substring(start, end);
+      expect(start, greaterThan(-1));
+      final String body = balancedBlockFrom(src, start);
       expect(body, contains('playIntentStream'));
       expect(body, contains('applyMediaPlayIntent'));
       expect(body, isNot(contains('togglePlayPause')));

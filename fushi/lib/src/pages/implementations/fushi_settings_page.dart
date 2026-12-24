@@ -23,6 +23,9 @@ class FushiSettingsDialogPage extends BasePage {
 
 class _FushiSettingsDialogPageState extends BasePageState
     with SettingsContextHost {
+  @override
+  AppModelScope get appModelScope => AppModelScope.anyPref;
+
   final ScrollController _contentScrollController = ScrollController();
 
   @override
@@ -33,6 +36,7 @@ class _FushiSettingsDialogPageState extends BasePageState
 
   @override
   Widget build(BuildContext context) {
+    watchAppModelScope();
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 
     return FushiDialogFrame(

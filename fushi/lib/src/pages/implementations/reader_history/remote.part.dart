@@ -1023,25 +1023,20 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   }
 
   ImageProvider? _remoteBookCoverBackdrop(RemoteBookInfo book) {
-    final String? coverPath = book.coverPath;
-    if (coverPath != null && File(coverPath).existsSync()) {
-      return resizedFileImage(File(coverPath));
-    }
-    return _remoteBookNetworkCover(book);
+    return presentCoverImage(book.coverPath) ?? _remoteBookNetworkCover(book);
   }
 
   Widget _buildRemoteBookCover(RemoteBookInfo book) {
     final String safeKey = _safeRemoteBookKey(book.title);
-    final String? coverPath = book.coverPath;
-    if (coverPath != null && File(coverPath).existsSync()) {
+    final ImageProvider? local = presentCoverImage(book.coverPath);
+    if (local != null) {
       return FadeInImage(
         key: ValueKey<String>('remote_book_cover_$safeKey'),
         imageErrorBuilder: (_, __, ___) =>
             _coverPlaceholderIcon(Icons.menu_book_outlined),
         placeholder: MemoryImage(kTransparentImage),
         // BUG-959: 降采样解码，已下载书封面同样避免整帧撑爆 ImageCache。
-        image: resizedFileImage(File(coverPath)),
-        alignment: Alignment.topCenter,
+        image: local,
         fit: _bookCardCoverFit,
       );
     }
@@ -1050,7 +1045,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       return Image(
         image: image,
         key: ValueKey<String>('remote_book_cover_$safeKey'),
-        alignment: Alignment.topCenter,
         fit: _bookCardCoverFit,
         errorBuilder: (_, __, ___) =>
             _coverPlaceholderIcon(Icons.menu_book_outlined),
@@ -1623,7 +1617,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           package: audioTmp,
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteAudiobook',
         e,
@@ -1717,7 +1711,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                   manager.reportBytes(taskId, received, total),
             ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       final Object cause = e is _RemoteAudiobookException ? e.cause : e;
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteAudiobookOnly',
@@ -1890,7 +1884,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 fresh: true,
               ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       final Object cause = e is _RemoteAudiobookException ? e.cause : e;
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.refetchRemoteAudiobook',
@@ -2280,7 +2274,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
               onProgress: onProgress,
             ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteSrtAudiobook',
         e,
@@ -2408,7 +2402,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 fresh: true,
               ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.refetchRemoteSrtAudiobook',
         e,

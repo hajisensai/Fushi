@@ -53,6 +53,13 @@ class ErrorLogEntry {
   }
 }
 
+/// 查词 / 词典导入面包屑的文件名（诊断目录内）。写入端在 [ErrorLogService]（第三个由
+/// native 写，须与 `import_breadcrumb::kStepFileName` 一致），读出与定性在
+/// `PreviousExitLog`，两边共用这几个常量。
+const String kLookupBreadcrumbFileName = 'lookup_crash_breadcrumb.txt';
+const String kImportBreadcrumbFileName = 'import_crash_breadcrumb.txt';
+const String kImportStepBreadcrumbFileName = 'import_step_breadcrumb.txt';
+
 class ErrorLogService extends ChangeNotifier
     with FrameSafeNotifier
     implements EngineLogSink {
@@ -171,8 +178,8 @@ class ErrorLogService extends ChangeNotifier
   /// **同步**覆写 [_importStepFile]（`import_step_breadcrumb.txt`），文件名与 native
   /// `import_breadcrumb::kStepFileName` 保持一致。导入热路径在 worker 线程并发解压时
   /// 发生 native 访问违例（SEH，绕过所有 Dart / C++ try-catch）会带崩进程，此文件因
-  /// 同步落盘而存活；下次启动把「崩前最后一步（哪本词典 / 哪个 bank / 解压 vs 写盘）」
-  /// 折进 [_breadcrumbFile] 的 `DictImport.crashRecovered`，回应「日志写不清楚」。
+  /// 同步落盘而存活；下次启动由 `PreviousExitLog` 把「崩前最后一步（哪本词典 / 哪个
+  /// bank / 解压 vs 写盘）」折进错误日志，回应「日志写不清楚」。
   Directory? _appDir;
   File? _importStepFile;
 
@@ -181,9 +188,9 @@ class ErrorLogService extends ChangeNotifier
   /// 写入当前栈深度 + 顶层词。嵌套查词触发的 native 进程级闪退（跨线程 teardown
   /// 竞态，文档推断同 603-B / BUG-344，待 dump 坐实）会绕过所有 Dart 错误捕获
   /// （`FlutterError.onError` / `runZonedGuarded` / `PlatformDispatcher.onError`），
-  /// 异步日志缓冲来不及落盘；这个文件因为**同步**写入而能存活崩溃，下次启动折成
-  /// [_foldLookupBreadcrumb] 的 `Lookup.crashRecovered`，记下「上次嵌套查词把进程
-  /// 带崩 + 崩时第几层」。与导入面包屑分文件，互不覆盖。
+  /// 异步日志缓冲来不及落盘；这个文件因为**同步**写入而能存活崩溃，下次启动由
+  /// `PreviousExitLog` 按上次会话的判定折进错误日志，记下当时第几层。残留本身不等于
+  /// 崩溃：弹窗开着时正常退出也会留下（BUG-6395）。与导入面包屑分文件，互不覆盖。
   File? _lookupBreadcrumbFile;
 
   /// TODO-1260：**启动步进面包屑**文件（`init_step_breadcrumb.txt`，独立于导入 /
@@ -293,10 +300,9 @@ class ErrorLogService extends ChangeNotifier
         directoryOverride ?? await AppPaths.diagnosticsDirectory();
     _appDir = dir;
     _logFile = File('${dir.path}/error_log.txt');
-    _breadcrumbFile = File('${dir.path}/import_crash_breadcrumb.txt');
-    // 文件名必须与 native `import_breadcrumb::kStepFileName` 完全一致（TODO-892）。
-    _importStepFile = File('${dir.path}/import_step_breadcrumb.txt');
-    _lookupBreadcrumbFile = File('${dir.path}/lookup_crash_breadcrumb.txt');
+    _breadcrumbFile = File('${dir.path}/$kImportBreadcrumbFileName');
+    _importStepFile = File('${dir.path}/$kImportStepBreadcrumbFileName');
+    _lookupBreadcrumbFile = File('${dir.path}/$kLookupBreadcrumbFileName');
     _initStepFile = File('${dir.path}/init_step_breadcrumb.txt');
     // BUG-5492：取证环落「撑得过书库被外部清空」的目录（Android 内部 support 根），旧版
     // 写在外部诊断目录的那份第一次搬过来。
@@ -328,45 +334,9 @@ class ErrorLogService extends ChangeNotifier
     } catch (e) {
       debugPrint('[ErrorLogService] init failed: $e');
     }
-    // 崩溃恢复：上次有面包屑残留 = 那本词典的 native 导入没返回就崩了。
-    try {
-      final String? culprit = readAndClearBreadcrumb(_breadcrumbFile!);
-      // TODO-892：native 步进面包屑（崩前最后处理到的 bank / 阶段）。即便导入面包屑
-      // 不在（正常清掉），步进文件若残留也单独读出，定位到「哪一步」而不仅「哪本词典」。
-      final String? nativeStep = readAndClearBreadcrumb(_importStepFile!);
-      if (culprit != null || nativeStep != null) {
-        final String stepSuffix = nativeStep != null
-            ? '，native 最后步骤=$nativeStep'
-            : '';
-        final String head = culprit ?? '（无导入面包屑残留）';
-        log(
-          'DictImport.crashRecovered',
-          '上次词典导入疑似让 app 崩溃（native 进程级，Dart 无法捕获）：$head$stepSuffix',
-        );
-      }
-    } catch (e) {
-      debugPrint('[ErrorLogService] breadcrumb recovery failed: $e');
-    }
-    // 查词崩溃恢复（TODO-607 P0-2）：上次有**查词**面包屑残留 = 进程在某查词栈层
-    // 活跃时没有正常退出——native 崩了，或者卡死后被用户强杀（BUG-2588：视频页
-    // Shift 换词卡死就是后者，面包屑层面两者不可区分）。独立文件、独立分支，折成
-    // `Lookup.crashRecovered`（日志 label，非 i18n key），记下当时栈深度。卡死那条
-    // 由 Windows 看门狗另折 `MainThread.hangRecovered`（带 hang dump 路径）。
-    try {
-      final String? lookupCulprit = readAndClearBreadcrumb(
-        _lookupBreadcrumbFile!,
-      );
-      if (lookupCulprit != null) {
-        log(
-          'Lookup.crashRecovered',
-          '上次查词期间进程没有正常退出（native 崩溃，或卡死后被强杀——若同时有 '
-              'MainThread.hangRecovered 即为卡死，dump 见诊断区「崩溃转储」）：'
-              '$lookupCulprit',
-        );
-      }
-    } catch (e) {
-      debugPrint('[ErrorLogService] lookup breadcrumb recovery failed: $e');
-    }
+    // 导入 / 查词面包屑的残留不在这里下结论：残留只说明「进程没的时候在做什么」，是不是
+    // 崩溃要看上次会话的判定（正常退出时弹窗还开着同样会留下）。由 `PreviousExitLog`
+    // 与活动面包屑一起读出、清掉、按同一判据定严重级（BUG-6395）。
     // TODO-1260：启动 hang 恢复。上次有**启动步进**面包屑残留 = 进程在某启动步骤活跃时
     // 没跑完就被（用户强杀 / OS 杀）终止，最可能是那一步的 IO（掉线数据根盘）永不返回。
     // 折成 `AppInit.hangRecovered`（日志 label，非 i18n key），记下卡在哪一步。
@@ -394,9 +364,8 @@ class ErrorLogService extends ChangeNotifier
   /// 在调用 native 词典导入 FFI 之前**同步**落盘一条面包屑。[detail] 应能唯一
   /// 标识本次导入（如词典文件名）。必须同步写（写进页缓存即可，不 fsync），否则进程在异步写排上队前就已崩溃。
   ///
-  /// 写入内容带时间戳：用户「正常强杀」恰好命中某本 FFI 执行中时，下次启动会
-  /// 把残留误报为崩溃（与真硬崩在文件层不可区分）；带上时间戳让人工读日志时
-  /// 能判断这条残留有多旧，区分「刚导一半被杀」和「很久以前的残留」。
+  /// 写入内容带时间戳：强杀与真硬崩在文件层不可区分，时间戳让人工读日志时能判断
+  /// 这条残留有多旧。
   /// TODO-892：native 词典导入步进面包屑要写入的固定目录（[AppPaths.diagnosticsDirectory]）。导入管理器
   /// 把它经 FFI 透传给 native；[init] 未跑完（极早期）时返回 `''`，native 视为禁用。
   String get importStepBreadcrumbDir => _appDir?.path ?? '';
@@ -434,8 +403,7 @@ class ErrorLogService extends ChangeNotifier
   /// 此后再崩与查词无关——避免把「正常关弹窗后很久的崩溃」误报成查词崩）。
   ///
   /// 由 [DictionaryPopupController] 的栈进出方法经注入回调驱动（三查词表面共用一份
-  /// 栈原语，一处接通覆盖书内 / 视频 / 首页查词全部路径）。带时间戳：用户「正常强杀」
-  /// 恰好命中查词活跃期时下次启动会把残留报为崩溃，时间戳让人工读日志能判断残留新旧。
+  /// 栈原语，一处接通覆盖书内 / 视频 / 首页查词全部路径）。带时间戳，便于对齐时间线。
   void markLookupStackDepth(int depth, {String? topTerm}) {
     if (depth <= 0) {
       clearLookupBreadcrumb();

@@ -8,7 +8,6 @@
   "tts_substitutions_add": "Değiştirme ekle",
   "tts_substitutions_add_name": "İsim okunuşu ekle",
   "tts_substitutions_delete": "Sil",
-  "tts_substitutions_edit": "Düzenle",
   "tts_substitutions_empty": "Henüz değiştirme yok",
   "tts_substitutions_enabled": "Etkin",
   "tts_substitutions_evidence_official": "resmî kaynak ${host}",

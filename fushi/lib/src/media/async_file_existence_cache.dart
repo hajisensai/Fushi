@@ -35,13 +35,30 @@ class AsyncFileExistenceCache {
   AsyncFileExistenceCache({
     required void Function() onChanged,
     int maxConcurrent = kAsyncFileExistenceMaxConcurrent,
+    bool? unknownDrawnAs,
+    Duration? missingValidFor,
+    @visibleForTesting DateTime Function() now = DateTime.now,
   }) : _onChanged = onChanged,
+       _unknownDrawnAs = unknownDrawnAs,
+       _missingValidFor = missingValidFor,
+       _now = now,
        _maxConcurrent = maxConcurrent;
 
   final void Function() _onChanged;
   final int _maxConcurrent;
 
+  /// 调用方把「还不知道」画成哪种结果；探到的与它相同就不通知（画面本来就对）。
+  final bool? _unknownDrawnAs;
+
+  /// 「不在」这个答案的有效期：过期后再被问到就重探一次（旧答案用到新答案回来）。
+  /// null = 一直有效，由持有方在数据刷新时调 [revalidateMissing]。
+  final Duration? _missingValidFor;
+  final DateTime Function() _now;
+
   final Map<String, bool> _known = <String, bool>{};
+
+  /// 已知「不在」的路径上次探到的时刻（只在有 [_missingValidFor] 时记）。
+  final Map<String, DateTime> _missingAt = <String, DateTime>{};
   final Set<String> _queued = <String>{};
   final Queue<String> _queue = Queue<String>();
   int _running = 0;
@@ -52,9 +69,20 @@ class AsyncFileExistenceCache {
   /// 经 onChanged 通知）。零同步 IO，可在 build 里调。
   bool? lookup(String path) {
     final bool? known = _known[path];
-    if (known != null) return known;
+    if (known != null) {
+      if (!known && _missingExpired(path)) _enqueue(path);
+      return known;
+    }
     _enqueue(path);
     return null;
+  }
+
+  bool _missingExpired(String path) {
+    final Duration? validFor = _missingValidFor;
+    final DateTime? at = _missingAt[path];
+    return validFor != null &&
+        at != null &&
+        _now().difference(at).abs() >= validFor;
   }
 
   /// 三态封装：null / 空串 → false（没有候选），其余同 [lookup]。
@@ -73,9 +101,15 @@ class AsyncFileExistenceCache {
     }
   }
 
+  /// [path] 上的文件刚被写过或删掉：已知的答案（不论在不在）重探一次。没问过的不探。
+  void revalidate(String path) {
+    if (_known.containsKey(path)) _enqueue(path);
+  }
+
   /// 丢弃全部记忆（数据源整体换了，例如远端清单重取）。
   void clear() {
     _known.clear();
+    _missingAt.clear();
   }
 
   /// State.dispose 时调用：之后的探测结果不再通知。
@@ -108,8 +142,13 @@ class AsyncFileExistenceCache {
       _queued.remove(path);
     }
     if (_disposed) return;
-    final bool? before = _known[path];
+    final bool? before = _known[path] ?? _unknownDrawnAs;
     _known[path] = exists;
+    if (exists) {
+      _missingAt.remove(path);
+    } else if (_missingValidFor != null) {
+      _missingAt[path] = _now();
+    }
     if (before != exists) _scheduleNotify();
     _pump();
   }
@@ -157,3 +196,35 @@ class PendingCoverImage extends ImageProvider<PendingCoverImage> {
 
 /// 永不出帧的图流：Image 停在加载态。
 class _PendingImageStreamCompleter extends ImageStreamCompleter {}
+
+/// 全 App 共用的「本地封面文件不在了」登记：给没有自己 [AsyncFileExistenceCache] 的库页 /
+/// 卡片在 build 里问，零同步 IO。
+///
+/// 还不知道时一律按「在」画（图片加载失败由各处的占位兜底），所以只有探到**缺失**、或
+/// 缺失的又回来了才通知；页面订阅它重建即可换成无封面版式。按路径记忆、进程级共用，
+/// 同一张封面在几个页面上只探一次。
+///
+/// 「不在」只记 [_missingValidFor]：盘重新挂上、别的写口把文件补到同一路径上都没有信号，
+/// 永久记住会让封面到重启前都不回来。
+class LocalCoverPresence extends ChangeNotifier {
+  LocalCoverPresence._();
+
+  static final LocalCoverPresence instance = LocalCoverPresence._();
+
+  late final AsyncFileExistenceCache _files = AsyncFileExistenceCache(
+    onChanged: notifyListeners,
+    unknownDrawnAs: true,
+    missingValidFor: _missingValidFor,
+  );
+
+  static const Duration _missingValidFor = Duration(seconds: 5);
+
+  /// 有这条路径、且没探到它缺失。
+  bool mayExist(String? path) => _files.lookupOptional(path) != false;
+
+  /// [path] 上的封面刚被写过或删掉：重探这一条。
+  void recheck(String path) => _files.revalidate(path);
+
+  /// 重新探测已知缺失的路径（库数据重载）。
+  void recheckMissing() => _files.revalidateMissing();
+}

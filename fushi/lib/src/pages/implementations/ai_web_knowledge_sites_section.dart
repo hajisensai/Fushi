@@ -141,12 +141,11 @@ class _AiWebKnowledgeCustomSitesSectionState
     extends ConsumerState<AiWebKnowledgeCustomSitesSection> {
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
     return AdaptiveSettingsSection(
       key: const ValueKey<String>('ai-web-knowledge-custom-sites'),
       children: buildAiWebKnowledgeCustomSiteRows(
         context,
-        appModel.prefsRepo,
+        ref.watch(preferencesRepositoryProvider),
         _refresh,
       ),
     );
@@ -370,10 +369,9 @@ class _AddSiteDialogState extends State<_AddSiteDialog> {
           tokens.spacing.card,
           tokens.spacing.card,
         ),
-        body: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
+        body: SettingsFieldGroup(
+          bottomSpacing: 0,
+          fields: <Widget>[
             SettingsFormField(
               key: const ValueKey<String>('ai-web-knowledge-custom-name'),
               label: t.ai_web_knowledge_custom_name,

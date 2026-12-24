@@ -162,7 +162,10 @@ const RUN = String.raw`(async (mode, inset) => {
 })`;
 
 // Desktop WebViews reserve space for scrollbars; force that where Chrome would overlay them.
-const CLASSIC_SCROLLBAR = '<style>::-webkit-scrollbar { width: 15px; height: 15px; }</style>';
+// Chrome ignores ::-webkit-scrollbar while the reader CSS's standard properties are set, and then
+// macOS draws its overlay scrollbar, so those go back to auto here.
+const CLASSIC_SCROLLBAR = '<style>html { scrollbar-width: auto !important; scrollbar-color: auto !important; }' +
+  '::-webkit-scrollbar { width: 15px; height: 15px; }</style>';
 
 // Mid chapter in vertical continuous mode. The host reports a new window size 50 ms after the
 // window changed (its debounce), so the page first lives with the new viewport on its own.

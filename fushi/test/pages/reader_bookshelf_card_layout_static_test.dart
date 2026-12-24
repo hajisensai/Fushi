@@ -83,8 +83,10 @@ void main() {
     );
   });
 
-  test('book cover artwork scales by height (no distortion) across all shelf '
-      'sources (TODO-552)', () {
+  // 维护者 2026-12-24 拍板（pr5496-cover 选 a）推翻 TODO-552 的「不裁切」：封面铺满
+  // 书皮、允许裁边，仍等比不变形。
+  test('book cover artwork fills the book shape (no distortion, no bare board) '
+      'across all shelf sources', () {
     final String source = readReaderHistorySource();
     final String remoteCover = _functionSource(
       source,
@@ -99,15 +101,8 @@ void main() {
 
     expect(
       source,
-      contains('BoxFit get _bookCardCoverFit => BoxFit.fitHeight;'),
-      reason:
-          'book card artwork must scale by height to keep aspect ratio; '
-          'BoxFit.cover crops and distorts the cover (TODO-552)',
-    );
-    expect(
-      source,
-      isNot(contains('BoxFit get _bookCardCoverFit => BoxFit.cover;')),
-      reason: 'BoxFit.cover distorts/crops the cover under the footer layout',
+      contains('BoxFit get _bookCardCoverFit => BoxFit.cover;'),
+      reason: '封面铺满书皮：等比不变形，窄封面两侧不露衬底（2026-12-24 拍板）',
     );
     expect(
       RegExp(r'fit: _bookCardCoverFit').allMatches(remoteCover).length,
@@ -186,10 +181,12 @@ void main() {
       matches(
         RegExp(
           r'onInvoke: contextMenuInvoker\(\s*_selectionMode\s*\?\s*'
-          r'\(slot == null \? null : _showBatchMenu\)\s*:\s*onLongPress,?\s*\)',
+          r'\(slot == null \? null : _showBatchMenu\)\s*:\s*longPress,?\s*\)',
         ),
       ),
     );
+    // [longPress] 就是 onLongPress，只多记下从哪张封面放大。
+    expect(shell, contains('FushiZoomSource.opener(card, onLongPress)'));
     expect(
       shell,
       contains('FushiFocusTarget('),
@@ -220,8 +217,8 @@ void main() {
       contains('const double kShelfBookCardAspectRatio = 180 / 320;'),
       reason:
           'book/audiobook/SRT/remote cards keep a ~1:1.42 cover above the '
-          'ShelfCardMeta text block (2026-10-25), so fitHeight fills the slot '
-          'without side white (TODO-786)',
+          'ShelfCardMeta text block (2026-10-25), so the cover fills the slot '
+          'with almost no cropping (TODO-786)',
     );
 
     // ② 书架不再渲染视频卡/分区（视频归「视频」tab 独占，书架视频分区死路径已删）。
@@ -258,27 +255,6 @@ void main() {
       mediaSource,
       contains('double get aspectRatio => kShelfBookCardAspectRatio;'),
       reason: 'the reader media source must default to the book cover ratio',
-    );
-
-    // ④ 注释钉死 TODO-786 是 TODO-552「不裁切」的延续，同向非回退。
-    expect(
-      source,
-      contains('TODO-786'),
-      reason: 'the ratio change must be attributed to TODO-786 in comments',
-    );
-    expect(
-      source,
-      contains('TODO-552'),
-      reason:
-          'TODO-786 must reference TODO-552: 552 keeps the cover '
-          'undistorted (fitHeight), 786 removes the side white — same '
-          'direction, not a regression',
-    );
-    // 仍保持 fitHeight 与 cover 禁令（不与既有守卫冲突，这里再点一次方向）。
-    expect(
-      source,
-      contains('BoxFit get _bookCardCoverFit => BoxFit.fitHeight;'),
-      reason: 'TODO-786 narrows the slot but must NOT switch to BoxFit.cover',
     );
   });
 }

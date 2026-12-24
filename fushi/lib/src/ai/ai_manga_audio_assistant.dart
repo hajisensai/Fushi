@@ -17,12 +17,13 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/media/image_kernels.dart'
+    show FittedJpeg, fitImageLongEdgeAsJpeg;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -32,6 +33,8 @@ import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
@@ -53,7 +56,7 @@ const int _kAnnotateMaxTokens = 8192;
 const int _kAnnotateJpegQuality = 85;
 
 /// 标注没法开始（[code]：`no_ai_provider` / `not_found` / `online_unsupported` /
-/// `no_ocr` / `unreadable`）。
+/// `no_ocr` / `unreadable` / [kMangaAudioPagesUpdating]）。
 class MangaAudioAnnotateError implements Exception {
   const MangaAudioAnnotateError(this.code);
   final String code;
@@ -190,7 +193,7 @@ Future<AiChatImage?> loadMangaAnnotatePageImage(
           : AiChatImage(bytes: replaced, mimeType: 'image/jpeg');
     }
     final ({Uint8List bytes, String mime})? out = await runIsolateWithRoots(
-      () => _preparePageImage(path, target),
+      () => _preparePageImage(path, shrink: target != null),
     );
     return out == null
         ? null
@@ -201,30 +204,24 @@ Future<AiChatImage?> loadMangaAnnotatePageImage(
 }
 
 ({Uint8List bytes, String mime})? _preparePageImage(
-  String path,
-  ({int width, int height})? target,
-) {
+  String path, {
+  required bool shrink,
+}) {
   final Uint8List bytes = File(path).readAsBytesSync();
-  final FushiComputeImage kernel = FushiComputeImage.instance;
-  if (target != null) {
-    final Uint8List? fitted = kernel.fitJpeg(
-      bytes,
-      width: target.width,
-      height: target.height,
-      quality: _kAnnotateJpegQuality,
-    );
-    if (fitted != null) return (bytes: fitted, mime: 'image/jpeg');
-  }
   final String? mime = switch (p.extension(path).toLowerCase()) {
     '.jpg' || '.jpeg' => 'image/jpeg',
     '.png' => 'image/png',
     '.webp' => 'image/webp',
     _ => null,
   };
-  if (target == null && mime != null) return (bytes: bytes, mime: mime);
-  // 需要缩却缩不了（带 alpha 等）或格式不在三家共同支持的集合里：转 JPEG。
-  final Uint8List? jpeg = kernel.toJpeg(bytes, quality: _kAnnotateJpegQuality);
-  return jpeg == null ? null : (bytes: jpeg, mime: 'image/jpeg');
+  if (!shrink && mime != null) return (bytes: bytes, mime: mime);
+  // 太大，或格式不在三家共同支持的集合里：缩到长边上限的 JPEG。
+  final FittedJpeg? fitted = fitImageLongEdgeAsJpeg(
+    bytes,
+    maxLongEdge: kMangaAnnotateImageMaxSide,
+    qualities: const <int>[_kAnnotateJpegQuality],
+  );
+  return fitted == null ? null : (bytes: fitted.bytes, mime: 'image/jpeg');
 }
 
 /// 一卷的标注会话：演出稿、失败账本与系列档案一起读、一起存。
@@ -234,6 +231,7 @@ class MangaAudioAnnotateSession {
     required this.volume,
     required this.script,
     required this.ledger,
+    required this.retired,
     required this.seriesKey,
     required this.series,
   });
@@ -242,6 +240,13 @@ class MangaAudioAnnotateSession {
   final MangaAnnotateVolume volume;
   final MangaAudioScript script;
   final MangaAnnotationLedger ledger;
+
+  /// 卷就地更新时退下来的旧台词与声音（只读；丢弃走 `discardMangaRetiredPage`）。
+  final MangaRetiredContent retired;
+
+  /// 图换过、还没重新标注的页。
+  List<int> get pagesAwaitingReannotation =>
+      retired.pagesAwaiting(script.annotatedPages);
 
   /// 所属系列；null = 不属于任何系列（角色表只存在本卷）。
   final String? seriesKey;
@@ -267,6 +272,10 @@ class MangaAudioAnnotateSession {
     AudioProductionHost appModel,
     String bookKey,
   ) async {
+    // 上次卷更新没把页号对完的先补完：拿旧页号的演出稿来看、来改都会错位。
+    if (!await MangaAudioPageUpdates.settle(appModel.database, bookKey)) {
+      throw const MangaAudioAnnotateError(kMangaAudioPagesUpdating);
+    }
     final MangaAnnotateVolume volume = await loadMangaAnnotateVolume(
       appModel,
       bookKey,
@@ -284,6 +293,7 @@ class MangaAudioAnnotateSession {
       volume: volume,
       script: script,
       ledger: await mangaAnnotationLedgerStoreFor(appModel).load(bookKey),
+      retired: await mangaRetiredStoreFor(appModel).load(bookKey),
       seriesKey: seriesKey,
       series: series,
     );

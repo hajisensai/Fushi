@@ -42,6 +42,33 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets('focusable: false 的可点行不留焦点节点，点按照常', (WidgetTester tester) async {
+    int taps = 0;
+    late FocusNode seen;
+    final FocusNode outer = FocusNode();
+    addTearDown(outer.dispose);
+    await _pump(
+      tester,
+      Focus(
+        focusNode: outer,
+        child: FushiAppleRow(
+          focusable: false,
+          onTap: () => taps++,
+          child: Builder(
+            builder: (BuildContext context) {
+              seen = Focus.of(context);
+              return const Text('row');
+            },
+          ),
+        ),
+      ),
+      glass: true,
+    );
+    expect(seen, same(outer));
+    await tester.tap(find.text('row'));
+    expect(taps, 1);
+  });
+
   group('FushiListTileControl', () {
     testWidgets('e-ink builds the original ListTile', (
       WidgetTester tester,
@@ -67,7 +94,9 @@ void main() {
       );
       expect(find.byType(FushiAppleRow), findsOneWidget);
       expect(find.byType(ListTile), findsNothing);
-      expect(find.byType(GlassListTile), findsNothing);
+      // 排版是库行，底是实色：没有玻璃渲染层。
+      expect(find.byType(GlassListTile), findsOneWidget);
+      expect(find.byType(AdaptiveGlass), findsNothing);
     });
 
     testWidgets('glass renders a solid Apple row with all slots', (
@@ -86,7 +115,8 @@ void main() {
       );
       expect(find.byType(ListTile), findsNothing);
       expect(find.byType(InkWell), findsNothing);
-      expect(find.byType(GlassListTile), findsNothing);
+      expect(find.byType(GlassListTile), findsOneWidget);
+      expect(find.byType(AdaptiveGlass), findsNothing);
       expect(find.byType(FushiAppleRow), findsOneWidget);
       expect(find.text('Title'), findsOneWidget);
       expect(find.text('Subtitle'), findsOneWidget);
@@ -494,41 +524,44 @@ void main() {
       expect(find.byType(VerticalDivider), findsNothing);
       expect(find.byType(Card), findsNothing);
       expect(find.byType(Badge), findsNothing);
-      // 内容层是实色：分隔线与卡片都不是玻璃组件。
-      expect(find.byType(GlassDivider), findsNothing);
+      // 内容层是实色：库的分隔线 / 容器取实色面，没有玻璃渲染层。
+      expect(find.byType(GlassDivider), findsNWidgets(2));
+      expect(find.byType(AdaptiveGlass), findsNothing);
       expect(find.byType(GlassCard), findsNothing);
       expect(find.byType(FushiAppleGroupSurface), findsOneWidget);
       expect(find.text('card'), findsOneWidget);
       final BuildContext ctx = tester.element(find.text('card'));
-      final Material surface = tester.widget<Material>(
+      final GlassContainer surface = tester.widget<GlassContainer>(
         find
             .descendant(
               of: find.byType(FushiAppleGroupSurface),
-              matching: find.byType(Material),
+              matching: find.byType(GlassContainer),
             )
             .first,
       );
+      expect(solidSurface(surface), isTrue);
       expect(surface.color, appleColorsOf(ctx).secondaryGroupedBackground);
-      // 徽标是 iOS 实色 systemRed + 白字，不是 GlassBadge；isLabelVisible:false
-      // 不出徽标。
-      expect(find.byType(GlassBadge), findsNothing);
+      // 徽标是库的实色角标：systemRed + 白字；isLabelVisible:false 时角标仍在树里
+      // （child 不重挂）但透明、不报数。
+      GlassBadge badgeOf(IconData icon) => tester.widget<GlassBadge>(
+        find.ancestor(of: find.byIcon(icon), matching: find.byType(GlassBadge)),
+      );
+      final Color red = appleColorsOf(ctx).destructive;
       expect(find.text('3'), findsOneWidget);
       expect(find.text('7'), findsOneWidget);
-      expect(find.text('new'), findsOneWidget);
       expect(find.text('2'), findsNothing);
-      final DecoratedBox countPill = tester.widget<DecoratedBox>(
-        find
-            .ancestor(of: find.text('3'), matching: find.byType(DecoratedBox))
-            .first,
-      );
-      expect(
-        (countPill.decoration as BoxDecoration).color,
-        appleColorsOf(ctx).destructive,
-      );
-      expect(
-        DefaultTextStyle.of(tester.element(find.text('3'))).style.color,
-        Colors.white,
-      );
+      for (final IconData icon in <IconData>[Icons.inbox, Icons.alarm]) {
+        final GlassBadge badge = badgeOf(icon);
+        expect(badge.surfaceStyle, GlassSurfaceStyle.solid);
+        expect(badge.backgroundColor, red);
+        expect(badge.textColor, Colors.white);
+      }
+      expect(badgeOf(Icons.mail).dotColor, red);
+      // 库角标只有圆点与数字：文字标签画成圆点，文字进读屏。
+      expect(badgeOf(Icons.star).dotColor, red);
+      expect(badgeOf(Icons.star).semanticLabel, 'new');
+      expect(badgeOf(Icons.home).dotColor, Colors.transparent);
+      expect(badgeOf(Icons.home).semanticLabel, isEmpty);
     });
 
     testWidgets('toggling a glass badge keeps the child mounted (focus)', (
@@ -552,3 +585,17 @@ void main() {
     });
   });
 }
+
+/// 库的容器不公开自己的 surfaceStyle，读它传给子树的那一份。
+bool solidSurface(GlassContainer container) =>
+    (find
+                .descendant(
+                  of: find.byWidget(container),
+                  matching: find.byType(InheritedGlassSurfaceStyle),
+                )
+                .evaluate()
+                .first
+                .widget
+            as InheritedGlassSurfaceStyle)
+        .surfaceStyle ==
+    GlassSurfaceStyle.solid;

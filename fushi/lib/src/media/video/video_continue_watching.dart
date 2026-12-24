@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_continue.dart'
     show CollectionMemberProgress;
@@ -36,8 +37,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
     show isLiveIptvBook;
 import 'package:fushi_engine/media/collections/remote_series_overlay.dart';
-import 'package:fushi_engine/stats/stat_facts.dart'
-    show StatRecency, loadStatRecency;
+import 'package:fushi_engine/stats/stat_facts.dart' show StatRecency;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
@@ -519,11 +519,11 @@ Map<String, DateTime> _epochMsToDateTime(Map<String, int> ms) =>
         e.key: DateTime.fromMillisecondsSinceEpoch(e.value),
     };
 
-/// 当前 Profile 的「最近观看」：经共享事实面（[loadStatRecency]）取，遵守 Profile
+/// 当前 Profile 的「最近观看」：经共享事实面（[loadVisibleStatRecency]）取，遵守 Profile
 /// 隔离与 legacy 可见性。视频页的全量 / 窄刷新、侧栏速览的现读都走这里，与首页
 /// 「继续观看」同一份投影。
 Future<VideoWatchRecency> loadVideoWatchRecency(FushiDatabase db) =>
-    loadStatRecency(db, kActivityMediaVideo).then(videoWatchRecencyOf);
+    loadVisibleStatRecency(db, kActivityMediaVideo).then(videoWatchRecencyOf);
 
 /// 首页可见的远端占位（不过任何筛选）：「显示远端条目」开着、清单没失败、对端没
 /// 上锁（或本次会话已解锁），且本机同一合集里没有同一集（BUG-2978）。首页与速览

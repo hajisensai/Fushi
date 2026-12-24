@@ -35,10 +35,24 @@ void main() {
   Future<void> bench(int limit) async {
     final Database src = sqlite3.open(source!, mode: OpenMode.readOnly);
     final List<Row> rows = src.select(
-      'SELECT expression, reading, glossary, sentence FROM mined_sentences '
-      'ORDER BY id DESC LIMIT ?',
+      'SELECT m.id, m.expression, m.reading, m.sentence, '
+      "coalesce(g.markup, '') AS markup FROM mined_sentences AS m "
+      'LEFT JOIN mined_glossaries AS g ON g.mined_sentence_id = m.id '
+      'ORDER BY m.id DESC LIMIT ?',
       <Object?>[limit],
     );
+    final List<String> glossaries = <String>[
+      for (final Row r in rows)
+        joinMinedGlossary(r['markup'] as String, <({int position, String css})>[
+          for (final Row s in src.select(
+            'SELECT r.position, y.css FROM mined_glossary_style_refs AS r '
+            'JOIN mined_glossary_styles AS y ON y.id = r.style_id '
+            'WHERE r.mined_sentence_id = ? ORDER BY r.position',
+            <Object?>[r['id']],
+          ))
+            (position: s['position'] as int, css: s['css'] as String),
+        ]),
+    ];
     src.dispose();
     final Directory tmp = Directory.systemTemp.createTempSync('srs_bench_');
     final SrsStorage plainDb = await openTestSrsStorage();
@@ -63,8 +77,8 @@ void main() {
       final Set<String> distinct = <String>{};
       int glossaryBytes = 0;
       int styleBytes = 0;
-      for (final Row r in rows) {
-        final String gloss = r['glossary'] as String;
+      for (final (int i, Row r) in rows.indexed) {
+        final String gloss = glossaries[i];
         glossaryBytes += gloss.length;
         final SrsStyleDedup d = srsDedupStyles(gloss);
         for (final MapEntry<String, String> e in d.styles.entries) {

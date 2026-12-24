@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/source_corpus.dart';
+import '../helpers/table_update_calls.dart';
 
 /// 架构重构 H5（审计 video-library-projection）的类守卫：视频库行只有一个读缓存。
 ///
@@ -46,19 +47,7 @@ void main() {
   bool watchesVideoBooks(String source) {
     final RegExp table = RegExp(r'\bvideoBooks\b|\bvideo_books\b');
     final RegExp watch = RegExp(r'\.watch(?:Single(?:OrNull)?)?\(\)');
-    for (final RegExpMatch call in RegExp(
-      r'(?:\btableUpdates|TableUpdateQuery\.(?:onTable|onAllTables|onTableName))\(',
-    ).allMatches(source)) {
-      int depth = 1;
-      int i = call.end;
-      while (i < source.length && depth > 0) {
-        final String c = source[i];
-        if (c == '(') depth++;
-        if (c == ')') depth--;
-        i++;
-      }
-      if (table.hasMatch(source.substring(call.end, i))) return true;
-    }
+    if (tableUpdateCallArguments(source).any(table.hasMatch)) return true;
     for (final String statement in source.split(';')) {
       if (watch.hasMatch(statement) && table.hasMatch(statement)) return true;
     }
@@ -98,8 +87,8 @@ void main() {
       offenders,
       isEmpty,
       reason:
-          '要跟着视频库行变化走，订阅 VideoLibraryProjection.of(db).watch() / '
-          'changes()（首页类信号用 watchHomeDataChanges）；不要再对 video_books '
+          '要跟着视频库行变化走，订阅 VideoLibraryProjection.of(db) 的 '
+          'watch / changes(differs: 关心的字段)（首页类信号用 watchHomeDataChanges）；不要再对 video_books '
           '挂表级监听（tableUpdates / onTable / onAllTables / .watch() / readsFrom）',
     );
   });
@@ -122,7 +111,7 @@ void main() {
       'notifyUpdates({TableUpdate.onTable(videoBooks, kind: k)});',
       'select(videoBooks).get();',
       'tableUpdates(TableUpdateQuery.onTable(db.preferences)).listen(f);',
-      'VideoLibraryProjection.of(db).watch().listen(f);',
+      'VideoLibraryProjection.of(db).watch(differs: d).listen(f);',
     ];
     for (final String snippet in allowed) {
       expect(watchesVideoBooks(snippet), isFalse, reason: snippet);
@@ -146,7 +135,7 @@ void main() {
     // 该整表读的展示源）；写路径 / 迁移 / 备份 / 刮削规划需要与写入一致的读，留在
     // 这里。新增展示类读取请改用 `VideoLibraryProjection.of(db).rows()`；迁走一处就
     // 把基线调小，多了少了都红。
-    const int baseline = 65;
+    const int baseline = 53;
     int count = 0;
     for (final SourceFile file in dartSources()) {
       final String path = normalized(file.path);
@@ -162,7 +151,12 @@ void main() {
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
     expect(src, contains('VideoLibraryProjection.of('));
-    expect(src, contains('.watch().listen(_onLibrarySnapshot'));
+    expect(
+      RegExp(
+        r'\.watch\(differs: \w+\)\s*\.listen\(\s*_onLibrarySnapshot\b',
+      ).hasMatch(src),
+      isTrue,
+    );
     // 订阅经 StateResourceScope 登记（BUG-5604）：dispose 与挂载失败共用撤销。
     expect(
       RegExp(r'ownSubscription\(\s*VideoLibraryProjection\.of\(').hasMatch(src),

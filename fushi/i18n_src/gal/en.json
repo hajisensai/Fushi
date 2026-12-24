@@ -29,7 +29,7 @@
   "gal_hook_style_presets_game_running": "Running now: $game. A preset you switch to or create here is remembered for this game and restored the next time it starts.",
   "gal_hook_style_presets_hint": "Save the caption style as named presets. Each game remembers which one it uses.",
   "gal_hook_style_presets_in_use": "In use: $name",
-  "gal_hook_style_presets_intro": "A preset keeps the font size, spacing, alignment, colors, outline, padding and corners of the caption window. While a preset is in use, every style change belongs to it. The window position and the font are not part of a preset.",
+  "gal_hook_style_presets_intro": "A preset keeps the font size, letter spacing, line height, alignment, colors, outline, padding and corners of the caption window. While a preset is in use, every style change belongs to it. The window position and the font are not part of a preset.",
   "gal_hook_style_presets_name_label": "Preset name",
   "gal_hook_style_presets_release": "Stop using a preset",
   "gal_hook_style_presets_release_hint": "Keeps the current style. Later changes are no longer saved to any preset.",
@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Galgame card image",
   "gal_mining_image_mode_screenshot": "Screenshot",
   "gal_mining_image_mode_video_clip": "Video clip",
-  "gal_mining_image_mode_video_clip_hint": "Records the game window from the moment the line appears until you mine the card, mixed with the sentence audio. Falls back to an animated image or screenshot when recording has not started or fewer than 2 frames were captured.",
   "gal_mining_still_format": "Game card screenshot format"
 }

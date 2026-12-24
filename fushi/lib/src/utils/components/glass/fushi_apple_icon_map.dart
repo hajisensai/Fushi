@@ -58,7 +58,7 @@ const Map<int, IconData> kFushiAppleIconMap = <int, IconData>{
   0xe0fa: CupertinoIcons.pencil, // border_color
   0xe10a: CupertinoIcons.sun_max_fill, // brightness_6
   0xe10b: CupertinoIcons.sun_max_fill, // brightness_7
-  0xe10c: CupertinoIcons.sun_max_fill, // brightness_auto
+  0xe10c: CupertinoIcons.circle_lefthalf_fill, // brightness_auto
   0xe10d: CupertinoIcons.sun_max_fill, // brightness_high
   0xe10e: CupertinoIcons.sun_min, // brightness_low
   0xe10f: CupertinoIcons.sun_max, // brightness_medium
@@ -425,7 +425,7 @@ const Map<int, IconData> kFushiAppleIconMap = <int, IconData>{
   0xe7f7: CupertinoIcons.pencil, // border_color_sharp
   0xe807: CupertinoIcons.sun_max_fill, // brightness_6_sharp
   0xe808: CupertinoIcons.sun_max_fill, // brightness_7_sharp
-  0xe809: CupertinoIcons.sun_max_fill, // brightness_auto_sharp
+  0xe809: CupertinoIcons.circle_lefthalf_fill, // brightness_auto_sharp
   0xe80a: CupertinoIcons.sun_max_fill, // brightness_high_sharp
   0xe80b: CupertinoIcons.sun_min, // brightness_low_sharp
   0xe80c: CupertinoIcons.sun_max, // brightness_medium_sharp
@@ -796,7 +796,7 @@ const Map<int, IconData> kFushiAppleIconMap = <int, IconData>{
   0xeee9: CupertinoIcons.pencil, // border_color_outlined
   0xeef9: CupertinoIcons.sun_max, // brightness_6_outlined
   0xeefa: CupertinoIcons.sun_max, // brightness_7_outlined
-  0xeefb: CupertinoIcons.sun_max, // brightness_auto_outlined
+  0xeefb: CupertinoIcons.circle_lefthalf_fill, // brightness_auto_outlined
   0xeefc: CupertinoIcons.sun_max, // brightness_high_outlined
   0xeefd: CupertinoIcons.sun_min, // brightness_low_outlined
   0xeefe: CupertinoIcons.sun_max, // brightness_medium_outlined
@@ -1170,7 +1170,7 @@ const Map<int, IconData> kFushiAppleIconMap = <int, IconData>{
   0xf5d6: CupertinoIcons.pencil, // border_color_rounded
   0xf5e6: CupertinoIcons.sun_max_fill, // brightness_6_rounded
   0xf5e7: CupertinoIcons.sun_max_fill, // brightness_7_rounded
-  0xf5e8: CupertinoIcons.sun_max_fill, // brightness_auto_rounded
+  0xf5e8: CupertinoIcons.circle_lefthalf_fill, // brightness_auto_rounded
   0xf5e9: CupertinoIcons.sun_max_fill, // brightness_high_rounded
   0xf5ea: CupertinoIcons.sun_min, // brightness_low_rounded
   0xf5eb: CupertinoIcons.sun_max, // brightness_medium_rounded
@@ -1411,7 +1411,7 @@ const Map<int, IconData> kFushiAppleIconMap = <int, IconData>{
   0xf00f1: CupertinoIcons.minus, // remove_rounded
   0xf00f7: CupertinoIcons.repeat, // repeat_rounded
   0xf00f8: CupertinoIcons.gobackward_10, // replay_10_rounded
-  0xf00fc: CupertinoIcons.gobackward, // replay_rounded
+  0xf00fc: CupertinoIcons.arrow_uturn_left, // replay_rounded（重播本句；圆箭头留给 ±N 秒）
   0xf0101:
       CupertinoIcons.exclamationmark_triangle_fill, // report_problem_rounded
   0xf0106: CupertinoIcons.arrow_counterclockwise, // restart_alt_rounded

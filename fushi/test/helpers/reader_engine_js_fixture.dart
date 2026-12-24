@@ -5,6 +5,7 @@ import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
 import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
@@ -28,47 +29,51 @@ String readerInjectionSegmentPlaceholder(ReaderInjectionSegment segment) =>
 const String kReaderEngineConfigPlaceholder = '/*@config*/';
 
 /// jsdom 测试用的一份完整 config（每个字段都给值；mode 由 [mode] 定）。
-ReaderEngineConfig readerEngineFixtureConfig(ReaderViewMode mode) =>
-    ReaderEngineConfig(
-      navigationGeneration: 1,
-      viewMode: mode,
-      vnClickAdvance: true,
-      scanNonJapaneseText: false,
-      hoverAutoLookup: false,
-      highlightOnTap: true,
-      showChrome: true,
-      debugLogging: false,
-      swipeDistThreshold: 50,
-      swipeFastDistThreshold: 20,
-      swipeFastVelocity: 300,
-      wheelGestureQuietMs: 120,
-      continuousTurnPullPx: 72,
-      continuousTurnPinMidGesture: false,
-      furiganaMode: 'show',
-      caretColor: 'rgba(255,138,0,0.98)',
-      caretInsetTop: 0,
-      caretInsetBottom: 0,
-      initialProgress: 0,
-      initialCharOffset: -1,
-      initialCharOffsetEnd: -1,
-      initialFragment: null,
-      chromeTopInset: 0,
-      chromeBottomInset: 0,
-      dartPageWidth: 400,
-      dartPageHeight: 700,
-      marginTop: 0,
-      marginBottom: 0,
-      marginLeft: 0,
-      marginRight: 0,
-      blurImages: false,
-      revealedKeys: const <String>[],
-      perfTraceEnabled: false,
-      vnRevealSpeed: 0,
-      vnScreenMode: 'fill',
-      vnSentencesPerScreen: 1,
-      vnPreserveDialogue: true,
-      vnMergeCrossScreenSentenceAudioCues: false,
-    );
+ReaderEngineConfig readerEngineFixtureConfig(
+  ReaderViewMode mode, [
+  ReaderLayoutGeometry layout = const ReaderLayoutGeometry(
+    chromeTopInset: 0,
+    chromeBottomInset: 0,
+    pageWidth: 400,
+    pageHeight: 700,
+    marginTop: 0,
+    marginBottom: 0,
+    marginLeft: 0,
+    marginRight: 0,
+  ),
+]) => ReaderEngineConfig(
+  navigationGeneration: 1,
+  viewMode: mode,
+  vnClickAdvance: true,
+  scanNonJapaneseText: false,
+  hoverAutoLookup: false,
+  highlightOnTap: true,
+  showChrome: true,
+  debugLogging: false,
+  swipeDistThreshold: 50,
+  swipeFastDistThreshold: 20,
+  swipeFastVelocity: 300,
+  wheelGestureQuietMs: 120,
+  continuousTurnPullPx: 72,
+  continuousTurnPinMidGesture: false,
+  furiganaMode: 'show',
+  caretColor: 'rgba(255,138,0,0.98)',
+  caretInsetTop: 0,
+  caretInsetBottom: 0,
+  initialProgress: 0,
+  initialCharOffset: -1,
+  initialCharOffsetEnd: -1,
+  initialFragment: null,
+  layout: layout,
+  blurImages: false,
+  revealedKeys: const <String>[],
+  perfTraceEnabled: false,
+  vnRevealSpeed: 0,
+  vnScreenMode: 'fill',
+  vnSentencesPerScreen: 1,
+  vnPreserveDialogue: true,
+  vnMergeCrossScreenSentenceAudioCues: false,
+);
 
 /// 夹具全文：test/js 的 harness 只从这里拿装配结构、常量、宿主片段、config 与注入批的
 /// 外壳，自己不再重写一遍 Dart 的装配逻辑——两边因此不会悄悄分叉

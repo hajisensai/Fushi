@@ -124,37 +124,30 @@ mixin _LivePushEndpoints
     InterconnectHostPin? pin,
   }) => _pinned(pin, () async {
     await _resolvedForLive();
-    final String label =
-        'GET $kProgressOnlyPositionsPath?kind=${kind.wireValue}';
-    final _HostReply res = await _send(
-      _request(
-        'GET',
-        '$_apiBase$kProgressOnlyPositionsPath?kind=${kind.wireValue}',
-      ),
-    );
-    if (res.statusCode >= 300) {
-      _checkStatus(res.statusCode, label, serverReason: res.errorBody);
-    }
-    // 同其它 live 读口：带 [kLiveWriteHeader] 的成功响应记下 host 支持带回执的写入。host
-    // 库里没有的条目单条 GET 会 404（不带头），不在这里记的话随后的 PUT 会退回旧契约，
-    // 带不上 `createProgressOnly`。
-    _noteLiveWriteSupport(res);
-    return res.decodeObject((Map<String, dynamic> json) {
-      final Object? positions = json[kProgressOnlyPositionsKey];
-      if (positions is! Map) {
-        throw FormatException(
-          '$label: expected {"$kProgressOnlyPositionsKey": {...}}',
-        );
-      }
-      return <String, LivePosition>{
-        for (final MapEntry<Object?, Object?> e in positions.entries)
-          if (e.value case final Map<Object?, Object?> v)
-            e.key.toString(): (
-              positionMs: (v['positionMs'] as num?)?.toInt() ?? 0,
-              updatedAtMs: (v['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
-            ),
-      };
-    });
+    final String route = '$kProgressOnlyPositionsPath?kind=${kind.wireValue}';
+    return (await _getConditional<Map<String, LivePosition>>(
+      route,
+      (_HostReply res) => res.decodeObject((Map<String, dynamic> json) {
+        final Object? positions = json[kProgressOnlyPositionsKey];
+        if (positions is! Map) {
+          throw FormatException(
+            'GET $route: expected {"$kProgressOnlyPositionsKey": {...}}',
+          );
+        }
+        return Map<String, LivePosition>.unmodifiable(<String, LivePosition>{
+          for (final MapEntry<Object?, Object?> e in positions.entries)
+            if (e.value case final Map<Object?, Object?> v)
+              e.key.toString(): (
+                positionMs: (v['positionMs'] as num?)?.toInt() ?? 0,
+                updatedAtMs: (v['positionUpdatedAtMs'] as num?)?.toInt() ?? 0,
+              ),
+        });
+      }),
+      // 同其它 live 读口：带 [kLiveWriteHeader] 的成功响应记下 host 支持带回执的写入。host
+      // 库里没有的条目单条 GET 会 404（不带头），不在这里记的话随后的 PUT 会退回旧契约，
+      // 带不上 `createProgressOnly`。
+      onReply: _noteLiveWriteSupport,
+    ))!;
   });
 
   // ── live 写入（三方同步专用，BUG-4431）──────────────────────────────────────

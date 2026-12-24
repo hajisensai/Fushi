@@ -2,6 +2,11 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
+import 'package:fushi/src/pages/implementations/home_cover_shelf.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show authenticatedInterconnectClient;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -81,9 +86,11 @@ import 'package:fushi/src/pages/implementations/home_panorama_panel.dart';
 import 'package:fushi/src/media/panorama/panorama_library.dart'
     show PanoramaWork, PanoramaWorkKind;
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
+import 'package:fushi/src/pages/implementations/stat_summary.dart'
+    show computeReadingStreak;
 import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
-    show pendingMineCountProvider;
+    show pendingMineCountProvider, pendingMineRecentProvider;
 import 'package:fushi/src/pages/implementations/home_pending_cards_panel.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart'
     show openPendingMinesPage;
@@ -192,11 +199,11 @@ import 'package:fushi/src/platform/widget_snapshot.dart'
         StudyGoalProgress,
         StudyGoalState,
         WidgetGoalsInput,
+        WidgetImmersionInput,
         computeStudyGoals,
         studyGoalDailySeries,
         studyGoalDailyShare;
-import 'package:fushi/src/srs/srs_home_stats.dart'
-    show SrsHomeStats, srsHomeStatsProvider;
+import 'package:fushi/src/srs/srs_home_stats.dart' show SrsHomeStats;
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
@@ -204,7 +211,7 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart';
 import 'package:fushi/src/stats/study_goals.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
-    show StudyGoalUnit, loadStudyGoalMediaLanguages;
+    show StudyGoalLanguageScope, StudyGoalUnit, loadStudyGoalMediaLanguages;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -688,7 +695,6 @@ class _ContinueEntry {
 /// 重跑整批聚合——几百毫秒里各区只能挂骨架。快照让重建的首帧直接用上一轮的结果
 /// 渲染（旧数据先上屏），后台照常重拉一轮再替换，体感从「每次都等」变成「瞬开」。
 /// 只存本地聚合，远端补位（互联）仍由 [_loadRemoteDashboardData] 增量到达。
-/// 近 7 天柱条的一份数据（[_HomeDashboardPageState._weekBarsData]）。
 /// 「继续」视频卡的封面候选与签名（[_HomeDashboardPageState._videoCoverCandidates]）。
 typedef _VideoCoverCandidates = ({
   List<String> collection,
@@ -697,11 +703,18 @@ typedef _VideoCoverCandidates = ({
   String key,
 });
 
+/// 「继续」大卡的外框身份：总的「继续」，或某一类（阅读 / 观看 / 游玩）。
+typedef _ContinueHost = ({String id, String title, IconData icon});
+
+/// 近 7 天柱条的一份数据（[_HomeDashboardPageState._weekBarsData]）。
 typedef _WeekBarsData = ({
   List<int> values,
   List<String> labels,
   double? reference,
   String semantic,
+
+  /// 数值是毫秒（时长），否则是字数 / 目标自己的单位。
+  bool time,
 });
 
 class _HomeDashboardSnapshot {
@@ -711,16 +724,13 @@ class _HomeDashboardSnapshot {
     required this.videos,
     required this.games,
     required this.tracking,
-    required this.readingRows,
-    required this.watchRows,
-    required this.gameRows,
+    required this.facts,
     required this.collectionNamesById,
     required this.primaryCollectionByEntry,
     required this.collectionCoverById,
     required this.epubUidByBookKey,
     required this.epubLocalAddedAtByKey,
     required this.memberSortIndex,
-    required this.videoWatchAtByUid,
     required this.videoDurationMsByPath,
     required this.goalMediaLanguages,
     required this.minedByDay,
@@ -736,16 +746,15 @@ class _HomeDashboardSnapshot {
   final List<VideoBookRow> videos;
   final List<GalgameEntry> games;
   final MediaTrackingHomeSnapshot tracking;
-  final List<StatFact> readingRows;
-  final List<StatFact> watchRows;
-  final List<StatFact> gameRows;
+
+  /// 未过滤的统计事实面：目标分子按全量算，其余各处经 [_HomeDashboardPageState._visibleFacts]。
+  final StatFacts facts;
   final Map<int, String> collectionNamesById;
   final Map<String, int> primaryCollectionByEntry;
   final Map<int, List<String>> collectionCoverById;
   final Map<String, String> epubUidByBookKey;
   final Map<String, int> epubLocalAddedAtByKey;
   final Map<String, int> memberSortIndex;
-  final Map<String, int> videoWatchAtByUid;
   final Map<String, int> videoDurationMsByPath;
 
   /// 媒体身份 → 内容语言（限定了语言的目标按它过滤分子）。
@@ -755,11 +764,50 @@ class _HomeDashboardSnapshot {
   final Map<String, int> minedByDay;
 }
 
+/// 首页各格读到的 AppModel 状态。小组件库里自带订阅的那些（复习、AI、排行榜、统计……）
+/// 不在此列；远端「继续」的重取由 `_onPrefsChangedForRemoteGate` 直接听偏好。
+final AppModelScope _homeDashboardScope = AppModelScope.select((
+  AppModel model,
+  PreferencesRepository prefs,
+) {
+  final ModuleVisibility visibility = model.moduleVisibility;
+  return (
+    visibility: visibility,
+    layout: encodeHomeWidgetLayout(prefs.homeWidgetLayout),
+    panels: '${prefs.homeDashboardPanelModes}',
+    onboardingDismissed: prefs.onboardingHomeCardDismissed,
+    onboardingFinished: prefs.onboardingFinished,
+    migrationImported: prefs.getPref(kMigrationImportDonePrefKey) == true,
+    goals: encodeStudyGoals(prefs.studyGoals),
+    mainGoal: prefs.homeTodayMainGoal,
+    pageGoal: prefs.homeTodayPageGoal,
+    swipeGoals: prefs.homeTodaySwipeGoals,
+    todayLayout: prefs.homeTodayLayout,
+    textUnit: prefs.readingGoalTextUnit,
+    // 「今日」从几点开始、一周从星期几开始：目标进度的窗口按它算。
+    calendar: prefs.statCalendar,
+    // 限定语言的目标把没标语言的作品算进默认内容语言（[studyGoalScopeFor]）。
+    contentLanguage: prefs.defaultContentLanguage,
+    serverContinue: serverContinueGates(
+      prefs: prefs,
+      visibility: visibility,
+    ).signature,
+    storageReadonly: model.storageReadonly.isReadonly,
+    whatsNew: model.whatsNew,
+    // 页头胶囊、顶栏入口、卡片都从它现算；控制器自己不变，要比的是它这一刻的状态。
+    whatsNewStatus: model.whatsNew?.status,
+  );
+});
+
 class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     with MediaVisibilityDependent<HomeDashboardPage> {
+  @override
+  AppModelScope get appModelScope => _homeDashboardScope;
+
   /// 上锁口径变了：远端「继续」按新口径重算（本地卡片在 build 里现算）。
   @override
   void onMediaVisibilityChanged() {
+    // 统计行由 [_statFacts] 按口径现算（[_visibleFacts]），随本次依赖变化的重建换新。
     _appliedRemoteBooks = null;
     _appliedRemoteVideos = null;
     if (_remoteGateAtLastLoad) unawaited(_loadRemoteDashboardData());
@@ -807,6 +855,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// （build 写入，编辑操作 / 添加面板读）。
   HomeGridKind _widgetGrid = HomeGridKind.compact;
   List<HomeWidgetItem> _widgetItemsShown = const <HomeWidgetItem>[];
+
+  /// 首页此刻真的画着「过去一周」：「今日」就不再画同一份近 7 天柱条。
+  bool _weekWidgetShown = false;
+
+  /// 复习组件可用（模块开着）：「今日」明细才列「复习」。
+  bool _srsWidgetAvailable = false;
   Set<HomeWidgetKind> _widgetAvailableKinds = const <HomeWidgetKind>{};
 
   /// 刚添加 / 刚改配置的组件（[HomeWidgetItem.slot]）：网格下一帧把它滚进视野并聚焦。
@@ -866,6 +920,21 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   final HomeDashboardMemo<_WeekBarsData> _weekBarsMemo =
       HomeDashboardMemo<_WeekBarsData>();
 
+  /// 今日字数 / 时长、每日沉浸量、各语言目标的沉浸量：都要把整张日面扫一遍，同样只在
+  /// 日面（[_dayDeps]）换新时重算。
+  final HomeDashboardMemo<({int chars, int ms})> _todayTotalsMemo =
+      HomeDashboardMemo<({int chars, int ms})>();
+  final HomeDashboardMemo<({int readMs, int watchMs, int gameMs, int streak})>
+  _todayDetailsMemo =
+      HomeDashboardMemo<({int readMs, int watchMs, int gameMs, int streak})>();
+  final HomeDashboardMemo<Map<String, int>> _videoWatchAtMemo =
+      HomeDashboardMemo<Map<String, int>>();
+  final HomeDashboardMemo<int> _todayGoalCharsMemo = HomeDashboardMemo<int>();
+  final HomeDashboardMemo<WidgetImmersionInput> _immersionMemo =
+      HomeDashboardMemo<WidgetImmersionInput>();
+  final Map<String, HomeDashboardMemo<WidgetImmersionInput>>
+  _languageImmersionMemos = <String, HomeDashboardMemo<WidgetImmersionInput>>{};
+
   /// [_loadDashboardDataUnsafe] 载入的游戏库整表缓存（P4：日明细「游戏」节 +
   /// 活动时间轴游戏行的显示名反查用；空表 = 库为空或尚未载入）。
   List<GalgameEntry> _allGames = const <GalgameEntry>[];
@@ -899,16 +968,41 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// `_remoteGateAtLastLoad`），用于在 prefsRepo 的高频通知里只识别门控翻转。
   bool _remoteGateAtLastLoad = true;
 
-  /// 已加载的统一事实面日行（v92：[StatFacts.daily] 按 mediaKind 分三份；今日
-  /// 目标分子 / 今日时长 / 近 7 日日均都对它求和，免重查）。
-  List<StatFact> _readingRows = const <StatFact>[];
-  List<StatFact> _watchRows = const <StatFact>[];
-  List<StatFact> _gameRows = const <StatFact>[];
+  /// 已加载的统一事实面（未按上锁过滤）。直接用它的只有目标分子（[_goalDailyRows]）。
+  StatFacts _statFacts = StatFacts.empty;
 
-  /// 完整日面（阅读 + 观看 + 游戏），今日目标 / 今日时长 / 近 7 日日均的数据源
-  /// （BUG-1993：目标口径 = 学习域）。派生 getter，不另存状态。
-  Iterable<StatFact> get _dailyRows =>
-      _readingRows.followedBy(_watchRows).followedBy(_gameRows);
+  /// [_statFacts] 去掉上锁作品（本次会话未解锁）。口径没变时恒为同一个对象，
+  /// 按身份记忆的派生不重算；口径一变，下一次 build 当场换成新的一份。
+  StatFacts get _visibleFacts => mediaVisibility.visibleStatFacts(_statFacts);
+
+  /// 完整日面（阅读 + 观看 + 游戏），今日字数 / 今日时长 / 近 7 天柱条的数据源，
+  /// 不含上锁作品。
+  List<StatFact> get _dailyRows => _dailyRowsMemo.get(<Object?>[
+    _visibleFacts,
+  ], () => _studyRowsOf(_visibleFacts));
+
+  /// 目标分子的完整日面（BUG-1993：目标口径 = 学习域）。目标不列作品，按全量算
+  /// （[StatRawUse.studyGoals]），与阅读统计页的目标环同源。
+  List<StatFact> get _goalDailyRows => _goalDailyRowsMemo.get(<Object?>[
+    _statFacts,
+  ], () => _studyRowsOf(_statFacts));
+
+  final HomeDashboardMemo<List<StatFact>> _dailyRowsMemo =
+      HomeDashboardMemo<List<StatFact>>();
+  final HomeDashboardMemo<List<StatFact>> _goalDailyRowsMemo =
+      HomeDashboardMemo<List<StatFact>>();
+
+  static List<StatFact> _studyRowsOf(StatFacts facts) => <StatFact>[
+    ...facts.dailyBooks,
+    ...facts.dailyVideos,
+    ...facts.dailyGames,
+  ];
+
+  /// 按日派生的记忆依赖：日面 + 统计窗口（换日 / 改日界 / 改周起始日都换新）。
+  List<Object?> get _dayDeps => <Object?>[_dailyRows, _statWindow];
+
+  /// 同 [_dayDeps]，目标分子用。
+  List<Object?> get _goalDayDeps => <Object?>[_goalDailyRows, _statWindow];
 
   /// 目标分子用的媒体语言表与制卡日表（随快照加载，改目标后 [_reloadGoalData] 重载）。
   Map<String, String> _goalMediaLanguages = const <String, String>{};
@@ -941,7 +1035,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Map<String, int> _memberSortIndex = const <String, int>{};
 
   /// 每个视频 bookUid 的最近观看时刻（epoch 毫秒），继续观看排序用。
-  Map<String, int> _videoWatchAtByUid = const <String, int>{};
+  Map<String, int> get _videoWatchAtByUid => _videoWatchAtMemo.get(<Object?>[
+    _visibleFacts,
+  ], () => statRecencyOf(_visibleFacts.dailyVideos).byKey);
 
   /// Tracking as the home page shows it: every site's state, the links and
   /// the local items no site is linked to
@@ -1344,7 +1440,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // v92：学习统计只经统一事实面读取（study_segments + 冻结的 legacy 投影表，
     // 游戏时长来自 galgame_sessions、游戏 hook 字数来自 legacy game 行 + 段），
     // 首页不再自己读六张表各自累加——与阅读/视频/游戏统计页同一份事实。
-    final Future<StatFacts> factsF = loadStatFacts(db, profileId: profileId);
+    // 读全量（目标分子要）；上屏的行在 [_visibleFacts] 按此刻的上锁口径过滤。
+    final Future<StatFacts> factsF = loadRawStatFacts(
+      db,
+      use: StatRawUse.studyGoals,
+      profileId: profileId,
+    );
     // 目标记录可能在别处（设置页）改出限定语言的目标：媒体语言表总是加载（三条
     // 只取两列的查询），不随此刻的目标列表决定。
     final Future<Map<String, String>> goalMediaF = loadStudyGoalMediaLanguages(
@@ -1392,9 +1493,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     ]);
     final List<VideoBookRow> videos = await videosF;
     final StatFacts facts = await factsF;
-    final List<StatFact> reading = facts.dailyBooks.toList(growable: false);
-    final List<StatFact> watch = facts.dailyVideos.toList(growable: false);
-    final List<StatFact> game = facts.dailyGames.toList(growable: false);
     final List<GalgameEntry> games = await gamesF;
     // 合集归属映射（统计页/书架同源）：显示名规则「非合集上下文拼合集名」用。
     final List<MediaCollectionRow> collections = await collectionsF;
@@ -1436,9 +1534,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         if (r.localAddedAt != null) r.bookKey: r.localAddedAt!,
     };
 
-    // 每个视频的最近观看时刻（首页速览用同一份派生）。
-    final Map<String, int> watchAt = statRecencyOf(watch).byKey;
-
     final MediaTrackingHomeSnapshot tracking = await trackingF;
 
     // 在看视频的总时长（「继续」卡进度条 / 百分比角标）：只查有断点的本地文件，
@@ -1464,16 +1559,13 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       videos: videos,
       games: games,
       tracking: tracking,
-      readingRows: reading,
-      watchRows: watch,
-      gameRows: game,
+      facts: facts,
       collectionNamesById: collectionNamesById,
       primaryCollectionByEntry: primaryByEntry,
       collectionCoverById: collectionCoverById,
       epubUidByBookKey: epubUidByBookKey,
       epubLocalAddedAtByKey: epubLocalAddedAtByKey,
       memberSortIndex: memberSortIndex,
-      videoWatchAtByUid: watchAt,
       videoDurationMsByPath: durationByPath,
       goalMediaLanguages: await goalMediaF,
       minedByDay: await minedByDayF,
@@ -1493,16 +1585,13 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _allVideos = s.videos;
     _allGames = s.games;
     _allTracking = s.tracking;
-    _readingRows = s.readingRows;
-    _watchRows = s.watchRows;
-    _gameRows = s.gameRows;
+    _statFacts = s.facts;
     _collectionNamesById = s.collectionNamesById;
     _primaryCollectionByEntry = s.primaryCollectionByEntry;
     _collectionCoverById = s.collectionCoverById;
     _epubUidByBookKey = s.epubUidByBookKey;
     _epubLocalAddedAtByKey = s.epubLocalAddedAtByKey;
     _memberSortIndex = s.memberSortIndex;
-    _videoWatchAtByUid = s.videoWatchAtByUid;
     _videoDurationMsByPath = s.videoDurationMsByPath;
     _goalMediaLanguages = s.goalMediaLanguages;
     _minedByDay = s.minedByDay;
@@ -1821,6 +1910,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             Navigator.of(context, rootNavigator: true).push<void>(
               adaptivePageRoute<void>(
                 context: context,
+                zoomFromCard: true,
                 builder: (BuildContext _) => AudiobookshelfItemDetailPage(
                   server: server,
                   api: api,
@@ -1857,7 +1947,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = this.appModel;
+    // 「继续」与收藏格按书键现查显示名。
+    ref.watch(displayTitleEditsProvider);
     // 上锁（未解锁）的书 / 视频 / 游戏不进首页任何卡片（[MediaVisibility]，唯一的
     // 上锁过滤入口）；「继续」的 FAB 续读也只从可见条目里挑。
     final MediaVisibility lockVisibility = MediaVisibility.of(context);
@@ -1933,18 +2025,21 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           completedBookKeys,
         );
         List<HomeWidgetItem> items = _widgetItemsFor(appModel, grid);
-        List<HomeWidgetItem> visible = <HomeWidgetItem>[
+        final List<HomeWidgetItem> visible = <HomeWidgetItem>[
           for (final HomeWidgetItem item in items)
             if (availableKinds.contains(item.kind)) item,
         ];
         // 默认布局（这份网格没编辑过、也没在编辑）按此刻可见的组件补洞填满；
-        // 自定义过的完全按存档尺寸（用户 2026-11-17）。补出来的尺寸回写进完整列表，
-        // 首次编辑以填满后的样子为起点，进编辑态不会缩回去露出空洞。
-        if (_widgetSessions[grid] == null &&
-            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null) {
-          visible = fillHomeWidgetGaps(visible, grid);
+        // 自定义过的按存档尺寸（用户 2026-11-17），只有自适应组件按空间伸缩（用户
+        // 2026-12-23）。补洞的尺寸回写进完整列表，首次编辑以填满后的样子为起点，进
+        // 编辑态不会缩回去露出空洞；自适应组件只存下限，伸缩结果不落盘。
+        final bool untouched =
+            _widgetSessions[grid] == null &&
+            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null;
+        if (untouched) {
           final Map<String, HomeWidgetSize> filled = <String, HomeWidgetSize>{
-            for (final HomeWidgetItem e in visible) e.slot: e.size,
+            for (final HomeWidgetItem e in fillHomeWidgetGaps(visible, grid))
+              if (!e.kind.adaptive) e.slot: e.size,
           };
           items = <HomeWidgetItem>[
             for (final HomeWidgetItem e in items)
@@ -1952,6 +2047,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ];
         }
         _widgetItemsShown = items;
+        _weekWidgetShown = visible.any(
+          (HomeWidgetItem e) => e.kind == HomeWidgetKind.week,
+        );
+        _srsWidgetAvailable = availableKinds.contains(HomeWidgetKind.srsReview);
         // 新手引导卡（用户 2026-10-21：跳过了引导 / 还没导入任何东西时，首页常驻
         // 一个回到引导的入口）。排在网格上面、最先进场。
         final Widget? onboardingCard =
@@ -1977,45 +2076,80 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             );
         final Widget body = visible.isEmpty
             ? _buildWidgetEmptyState()
-            : HomeWidgetGrid(
-                key: const ValueKey<String>('home-widget-grid'),
-                items: visible,
-                grid: grid,
-                editing: _editingWidgets,
-                cellBuilder: (BuildContext context, HomeWidgetItem item) =>
-                    _buildWidgetCell(
-                      tokens: tokens,
-                      appModel: appModel,
-                      entries: continueEntries,
-                      books: books,
-                      item: item,
+            : Builder(
+                // 页头让位只有滚动区里面才读得到，放得下几行在这里算。
+                builder: (BuildContext context) {
+                  final double viewport = _widgetViewportHeight(
+                    context,
+                    tokens,
+                    constraints,
+                  );
+                  final double side = shellRedesignActive(context)
+                      ? tokens.spacing.page
+                      : tokens.spacing.card;
+                  const double gap = kFushiCoverBlockSpacing;
+                  return HomeWidgetGrid(
+                    key: const ValueKey<String>('home-widget-grid'),
+                    viewportHeight: viewport,
+                    items: resolveHomeWidgetSizes(
+                      visible,
+                      grid,
+                      fitRows: homeWidgetRowsThatFit(
+                        viewport,
+                        homeWidgetRowExtent(
+                          grid,
+                          constraints.maxWidth - side * 2,
+                          gap,
+                        ),
+                        gap,
+                      ),
+                      fillAll: untouched,
                     ),
-                labelOf: homeWidgetItemLabel,
-                onEnterEdit: _enterWidgetEdit,
-                onExitEdit: () => unawaited(_finishWidgetEdit()),
-                onMove: (int from, int to) => _editWidgets(
-                  (List<HomeWidgetItem> full) => moveHomeWidget(
-                    full,
-                    fullIndexOf(full, from),
-                    fullIndexOf(full, to),
-                  ),
-                ),
-                onRemove: (int index) => _editWidgets(
-                  (List<HomeWidgetItem> full) =>
-                      removeHomeWidgetAt(full, fullIndexOf(full, index)),
-                ),
-                onResize: (int index, HomeWidgetSize size) => _editWidgets(
-                  (List<HomeWidgetItem> full) => setHomeWidgetSize(
-                    full,
-                    fullIndexOf(full, index),
-                    grid,
-                    size,
-                  ),
-                ),
-                onConfigure: (int index) =>
-                    unawaited(_configureWidgetLanguage(visible[index])),
-                revealSlot: _revealWidget,
-                onRevealed: () => _revealWidget = null,
+                    grid: grid,
+                    editing: _editingWidgets,
+                    cellBuilder: (BuildContext context, HomeWidgetItem item) =>
+                        _buildWidgetCell(
+                          tokens: tokens,
+                          appModel: appModel,
+                          entries: continueEntries,
+                          books: books,
+                          item: item,
+                        ),
+                    labelOf: homeWidgetItemLabel,
+                    onEnterEdit: _enterWidgetEdit,
+                    onExitEdit: () => unawaited(_finishWidgetEdit()),
+                    onMove: (int from, int to) => _editWidgets(
+                      (List<HomeWidgetItem> full) => moveHomeWidget(
+                        full,
+                        fullIndexOf(full, from),
+                        fullIndexOf(full, to),
+                      ),
+                    ),
+                    onRemove: (int index) => _editWidgets(
+                      (List<HomeWidgetItem> full) =>
+                          removeHomeWidgetAt(full, fullIndexOf(full, index)),
+                    ),
+                    onResize: (int index, HomeWidgetSize size) => _editWidgets(
+                      (List<HomeWidgetItem> full) => setHomeWidgetSize(
+                        full,
+                        fullIndexOf(full, index),
+                        grid,
+                        size,
+                      ),
+                    ),
+                    onAutoSize: (int index) => _editWidgets(
+                      (List<HomeWidgetItem> full) => setHomeWidgetAutoSize(
+                        full,
+                        fullIndexOf(full, index),
+                        grid,
+                      ),
+                    ),
+                    onConfigure: (int index) =>
+                        unawaited(_configureWidgetLanguage(visible[index])),
+                    revealSlot: _revealWidget,
+                    onRevealed: () => _revealWidget = null,
+                  );
+                },
               );
         // 2026-10 首页统一浮动工具栏：顶部不再是贴边实体条，栏与「继续」FAB
         // 悬浮在列表之上（Stack），列表顶部让出栏高、底部让出 FAB 与外壳
@@ -2144,6 +2278,24 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       grid: grid,
       modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: true),
+    );
+  }
+
+  /// 不滚动时页面里能给小组件网格的高度。列表末尾给悬浮按钮留的空白不算占用。
+  double _widgetViewportHeight(
+    BuildContext context,
+    FushiDesignTokens tokens,
+    BoxConstraints page,
+  ) {
+    final double top = shellRedesignActive(context)
+        ? FushiFloatingChromeInset.of(context)
+        : homeToolbarExtent(context) + tokens.spacing.card;
+    return math.max(
+      0,
+      page.maxHeight -
+          top -
+          tokens.spacing.card -
+          MediaQuery.paddingOf(context).bottom,
     );
   }
 
@@ -2543,31 +2695,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         },
       ),
     );
-  }
-
-  /// 封面色块取色的图源：直接按条目取封面图（书 = 书架缩略图、视频 = 海报、
-  /// 游戏 = 本地封面）。不能靠 [fushiCoverImageOf] 从封面 widget 里扒——
-  /// [_continueCover] 外面包了 [MediaNsfwCover]，扒不到图就只剩中性灰。NSFW
-  /// 模糊中的条目不取色（色块颜色也会透出封面内容），回落中性色。
-  ImageProvider? _continueTintImage(AppModel appModel, _ContinueEntry entry) {
-    if (mediaNsfwBlurOf(context, _continueNsfwTarget(entry))) return null;
-    if (entry.isVideo) return _videoCoverImage(entry);
-    if (entry.game case final GalgameEntry game) {
-      return resolveMediaCoverImage(
-        kind: MediaKind.game,
-        localPath: game.coverPath,
-        decodeWidth: kLocalCoverDecodePixelWidth,
-      );
-    }
-    if (entry.remote != null || entry.server != null) return null;
-    final MediaItem? book = entry.book;
-    if (book == null) return null;
-    final ImageProvider image = ReaderFushiSource.instance
-        .getDisplayThumbnailFromMediaItem(appModel: appModel, item: book);
-    if (image is MemoryImage && identical(image.bytes, kTransparentImage)) {
-      return null;
-    }
-    return image;
   }
 
   /// 「类型 ·（合集里的这一集）·（远端设备 / 服务器）」：主角卡副标题与色块署名
@@ -3063,10 +3190,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       // 学习字数版只依赖日面三份行集与统计窗口（及界面语言）：按身份记忆，日面
       // 重载前的每次 build 直接复用，不再每帧对整张日面扫 7 遍。
       return _weekBarsMemo.get(<Object?>[
-        _readingRows,
-        _watchRows,
-        _gameRows,
-        _statWindow,
+        ..._dayDeps,
         t,
       ], _computeStudyCharsWeekBars);
     }
@@ -3074,7 +3198,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final List<int> values = studyGoalDailySeries(
       goal: goal.goal,
       goals: input,
-      immersion: buildStudyImmersionInput(_dailyRows, _statWindow),
+      immersion: _studyImmersion,
       dayKeys: keys,
       reviewsByDay: _studyGoalReviews(input),
     );
@@ -3095,24 +3219,36 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       semantic:
           '${t.stat_week_past} · ${studyGoalProgressLabel(goal, input)} · '
           '${labels.join(', ')}',
+      time: goal.id.isTime,
     );
   }
 
-  /// [_weekBarsData] 的学习字数版（全部语言），由 [_weekBarsMemo] 记忆。
+  /// [_weekBarsData] 的学习字数版（全部语言），由 [_weekBarsMemo] 记忆。整周
+  /// 一个字没有、却有学习时长（看视频 / 听书）时换成每天的时长，不画一排 0。
   _WeekBarsData _computeStudyCharsWeekBars() {
     final List<String> keys = _statWindow.lastDayKeys(7);
-    final List<int> values = <int>[
+    final List<int> chars = <int>[
       for (final String k in keys) studyGoalCharsForDay(_dailyRows, k),
     ];
+    final Map<String, int> ms = <String, int>{};
+    for (final StatFact f in _dailyRows) {
+      ms[f.dateKey] = (ms[f.dateKey] ?? 0) + f.ms;
+    }
+    final List<int> times = <int>[for (final String k in keys) ms[k] ?? 0];
+    final bool time =
+        chars.every((int v) => v == 0) && times.any((int v) => v > 0);
+    final List<int> values = time ? times : chars;
     final List<String> labels = <String>[
       for (int i = 0; i < keys.length; i++)
-        '${keys[i]} · ${formatStatChars(values[i])}',
+        '${keys[i]} · '
+            '${time ? formatStatTime(values[i]) : formatStatChars(values[i])}',
     ];
     return (
       values: values,
       labels: labels,
       reference: null,
       semantic: '${t.stat_week_past} · ${labels.join(', ')}',
+      time: time,
     );
   }
 
@@ -3818,7 +3954,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (coverUrl == null || coverUrl.isEmpty || fetcher == null) {
       return _coverPlaceholder(tokens, icon, title: title);
     }
-    // 远端封面横竖不可知（host 侧可能是截帧也可能是海报）：竖卡，横图裁进去。
     return PortraitCoverImage(
       image: RemoteCoverImage(coverUrl, fetcher, cacheKey: remote.id),
       cropMismatch: true,
@@ -4259,11 +4394,69 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       prefs: appModel.prefsRepo,
       goals: appModel.prefsRepo.studyGoals,
       mediaLanguages: _goalMediaLanguages,
-      daily: _dailyRows,
+      daily: _goalDailyRows,
       window: _statWindow,
       minedByDay: _minedByDay,
+      rememberImmersion:
+          (
+            StudyGoalLanguageScope scope,
+            WidgetImmersionInput Function() compute,
+          ) =>
+              (_languageImmersionMemos[scope.language ?? ''] ??=
+                      HomeDashboardMemo<WidgetImmersionInput>())
+                  .get(<Object?>[
+                    ..._goalDayDeps,
+                    scope.mediaLanguages,
+                    scope.fallbackLanguage,
+                    scope.onlyLanguage,
+                  ], compute),
     );
   }
+
+  /// 全部语言的每日沉浸量（目标分子与目标柱条共用，按全量算）。
+  WidgetImmersionInput get _studyImmersion => _immersionMemo.get(
+    _goalDayDeps,
+    () => buildStudyImmersionInput(_goalDailyRows, _statWindow),
+  );
+
+  /// 今日学习字数（全部语言）的目标分子。
+  int get _todayGoalChars => _todayGoalCharsMemo.get(
+    _goalDayDeps,
+    () => studyGoalCharsForDay(_goalDailyRows, _statWindow.todayKey),
+  );
+
+  /// 今日学习字数 / 时长（全部语言），不含上锁作品。
+  ({int chars, int ms}) get _todayTotals => _todayTotalsMemo.get(_dayDeps, () {
+    final String todayKey = _statWindow.todayKey;
+    int ms = 0;
+    for (final StatFact f in _dailyRows) {
+      if (f.dateKey == todayKey) ms += f.ms;
+    }
+    return (chars: studyGoalCharsForDay(_dailyRows, todayKey), ms: ms);
+  });
+
+  /// 「今日」格当天明细里的阅读 / 观看 / 游戏时长与连续天数，不含上锁作品。
+  ({int readMs, int watchMs, int gameMs, int streak}) get _todayDetailFigures =>
+      _todayDetailsMemo.get(_dayDeps, () {
+        final String today = _statWindow.todayKey;
+        int readMs = 0;
+        int watchMs = 0;
+        int gameMs = 0;
+        final Set<String> activeDays = <String>{};
+        for (final StatFact f in _dailyRows) {
+          if (f.ms > 0 || f.chars > 0) activeDays.add(f.dateKey);
+          if (f.dateKey != today) continue;
+          if (f.isBook) readMs += f.ms;
+          if (f.isVideo) watchMs += f.ms;
+          if (f.isGame) gameMs += f.ms;
+        }
+        return (
+          readMs: readMs,
+          watchMs: watchMs,
+          gameMs: gameMs,
+          streak: computeReadingStreak(activeDays, today),
+        );
+      });
 
   /// 复习日表（统计日 → 复习数）：只在有复习目标且走内置 SRS 时读（与复习首页共用
   /// 一份统计）；null = 复习数不可得（复习目标不出现）。
@@ -4272,7 +4465,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         input.goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews) &&
         ref.watch(miningDestinationProvider).reviewsInFushi;
     if (!wantsReviews) return null;
-    final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).value;
+    final SrsHomeStats? stats = ref.watch(homeSrsStatsProvider).value;
     return stats == null
         ? <String, int>{}
         : studyReviewsByDateKey(
@@ -4287,7 +4480,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   List<StudyGoalProgress> _studyGoalProgress(WidgetGoalsInput input) {
     return computeStudyGoals(
       goals: input,
-      immersion: buildStudyImmersionInput(_dailyRows, _statWindow),
+      immersion: _studyImmersion,
       day: _statWindow.todayKey,
       reviewsByDay: _studyGoalReviews(input),
     );

@@ -112,10 +112,12 @@ final class ReaderProgressStore {
 
   /// [writes] 里有多少条按现在的库会写进去（只读：不开事务、不写；备份合并的预览）。
   Future<int> countLandings(List<ReaderProgressWrite> writes) async {
+    final Map<String, BookPosition> current = await _db.getBookPositionsFor(
+      <String>[for (final ReaderProgressWrite write in writes) write.bookUid],
+    );
     int n = 0;
     for (final ReaderProgressWrite write in writes) {
-      final BookPosition? current = await _db.getBookPosition(write.bookUid);
-      if (_decide(write, current) is _WriteRow) n++;
+      if (_decide(write, current[write.bookUid]) is _WriteRow) n++;
     }
     return n;
   }

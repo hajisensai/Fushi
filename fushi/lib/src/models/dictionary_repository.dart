@@ -1046,7 +1046,7 @@ class DictionaryRepository {
           if (d.name == name) return d.metadata[DictionaryInstall.stampKey];
         }
         return null;
-      });
+      }, flushCommits: _db.flushCommitsToDisk);
       installRecoveryFailure.value = null;
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('DictionaryInstall.recover', error, stack);
@@ -1087,7 +1087,10 @@ class DictionaryRepository {
             onCommitted: () => committed = true,
           );
         } finally {
-          await plan.finish(committed: committed);
+          await plan.finish(
+            committed: committed,
+            flushCommits: _db.flushCommitsToDisk,
+          );
         }
       } finally {
         // 创建日志本身也可能因磁盘满失败，此时同样需要重新装载。

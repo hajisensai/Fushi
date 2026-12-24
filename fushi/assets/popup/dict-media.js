@@ -194,10 +194,10 @@ function applyDictTreeTheme(root, theme, refresh = false) {
     root.querySelectorAll('style,[media]').forEach(node => applyDictMediaTheme(node, theme, refresh));
 }
 
-function hostedDictCss(css, dictName, theme) {
+function hostedDictCss(css, dictName, theme, scopePrefix) {
     return dictName === null
         ? rewriteDictScheme(css, theme)
-        : constructDictCss(css, dictName, undefined, theme);
+        : constructDictCss(css, dictName, scopePrefix, theme);
 }
 
 function constructDictCss(css, dictName, scopePrefix, theme) {

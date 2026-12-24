@@ -464,24 +464,6 @@ SettingsDestination buildAppearanceDestination() {
             searchTitle: t.dark_mode,
             builder: buildBrightnessSelector,
           ),
-          // 阅读器纸色（拍板台 vJSj4RsKFt）：浅色 / 深色各一行，默认跟随 app 主题，
-          // 显式选羊皮纸 / 护眼 / 深灰等即覆盖；与主题种子色无关。
-          SettingsCustomItem(
-            id: 'appearance.reader_paper_light',
-            icon: FushiIcons.lightMode,
-            searchTitle: t.reader_paper_light,
-            builder: (SettingsContext settingsContext) =>
-                buildReaderPaperSelector(settingsContext, dark: false),
-            cliValue: readerPaperCliValue(dark: false),
-          ),
-          SettingsCustomItem(
-            id: 'appearance.reader_paper_dark',
-            icon: FushiIcons.darkMode,
-            searchTitle: t.reader_paper_dark,
-            builder: (SettingsContext settingsContext) =>
-                buildReaderPaperSelector(settingsContext, dark: true),
-            cliValue: readerPaperCliValue(dark: true),
-          ),
           // 「纯黑深色背景」：原「纯黑」预设的语义（2026-10 预设只决定种子色、不再
           // 自带明暗 / 纯黑），改成明暗旁的独立开关；对系统取色 / 预设 / 自定义主题
           // 一律生效，只在深色下起作用。
@@ -500,6 +482,116 @@ SettingsDestination buildAppearanceDestination() {
             },
             defaultValue: false,
           ),
+          // 玻璃画质（2026-11 用户拍板）：只在 Apple（Cupertino）设计系统下出现，
+          // M3E 不显示。四档 实色 / 精简 / 标准 / 高级，默认精简；只影响悬浮控件层，
+          // 正文、视频画面不变。墨水屏、系统增强对比度 / 降低透明度下自动实色，
+          // 高级档在引擎不支持着色器 ImageFilter 时降为标准——这些回退都在
+          // glassMaterialOf 里判，这里只存用户的选择（偏好 `glass_quality`，随
+          // Profile 走）。schema id 沿用 `appearance.glass_material`（设置搜索 /
+          // 深链只认 id，不是存储名）。
+          SettingsSegmentedItem<FushiGlassMaterial>(
+            id: 'appearance.glass_material',
+            title: t.glass_quality,
+            subtitle: t.glass_quality_hint,
+            icon: Icons.blur_on_outlined,
+            visible: (SettingsContext settingsContext) =>
+                fushiSkinHas(settingsContext.context, FushiSkinOnly.apple),
+            options: <SettingsSegmentOption<FushiGlassMaterial>>[
+              SettingsSegmentOption<FushiGlassMaterial>(
+                value: FushiGlassMaterial.off,
+                label: t.glass_quality_solid,
+              ),
+              SettingsSegmentOption<FushiGlassMaterial>(
+                value: FushiGlassMaterial.minimal,
+                label: t.glass_quality_minimal,
+              ),
+              SettingsSegmentOption<FushiGlassMaterial>(
+                value: FushiGlassMaterial.standard,
+                label: t.glass_quality_standard,
+              ),
+              SettingsSegmentOption<FushiGlassMaterial>(
+                value: FushiGlassMaterial.premium,
+                label: t.glass_quality_premium,
+              ),
+            ],
+            selected: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .themeNotifier
+                .designSystemPreference
+                .glassMaterialTier,
+            onChanged:
+                (SettingsContext settingsContext, FushiGlassMaterial value) =>
+                    settingsContext
+                        .appModel
+                        .themeNotifier
+                        .designSystemPreference
+                        .setGlassMaterial(value),
+            defaultValue: FushiGlassMaterial.defaultTier,
+          ),
+        ],
+      ),
+      // 每组只放同一件事的几行（iPhone「设置」的分组方式）；空组自动不显示。
+      SettingsSection(
+        id: 'appearance.section.reader_paper',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.settings_appearance_section_reader_paper,
+        items: <SettingsItem>[
+          // 阅读器纸色（拍板台 vJSj4RsKFt）：浅色 / 深色各一行，默认跟随 app 主题，
+          // 显式选羊皮纸 / 护眼 / 深灰等即覆盖；与主题种子色无关。
+          SettingsCustomItem(
+            id: 'appearance.reader_paper_light',
+            icon: FushiIcons.lightMode,
+            searchTitle: t.reader_paper_light,
+            builder: (SettingsContext settingsContext) =>
+                buildReaderPaperSelector(settingsContext, dark: false),
+            cliValue: readerPaperCliValue(dark: false),
+          ),
+          SettingsCustomItem(
+            id: 'appearance.reader_paper_dark',
+            icon: FushiIcons.darkMode,
+            searchTitle: t.reader_paper_dark,
+            builder: (SettingsContext settingsContext) =>
+                buildReaderPaperSelector(settingsContext, dark: true),
+            cliValue: readerPaperCliValue(dark: true),
+          ),
+        ],
+      ),
+      SettingsSection(
+        id: 'appearance.section.layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.settings_appearance_section_layout,
+        items: <SettingsItem>[
+          // 外壳重设计的几项（设计稿 S1）：生效范围同 `shellRedesignActive`——非墨水屏
+          // 一律生效（MD3 与 Apple 都是），墨水屏保持原外壳（库页恒为封面网格），所以
+          // 都不显示。三项各是一行：左边标题，右边一组带迷你示意的紧凑选择块
+          // （shell_style_preview.dart 的 Shell*ChoiceTiles；升级弹窗与新手引导用同一套
+          // 示意的大卡）。不再单列整块「实时预览」：所有者反馈太占位置，每个选项的
+          // 迷你示意已看得出差别。色块摆放只属于拼贴，选封面网格时整行隐藏；侧栏样式
+          // 只管 MD3 侧栏（Apple 设计系统用系统侧栏，不读它）。
+          _shellContentLayoutItem(),
+          _shellBlockArrangementItem(),
+          _shellRailStyleItem(),
+          SettingsSwitchItem(
+            id: 'appearance.shell_smooth_corners',
+            title: t.theme_smooth_corners,
+            subtitle: t.theme_smooth_corners_hint,
+            icon: FushiIcons.widgets,
+            visible: (SettingsContext c) => !isEinkTheme(c.context),
+            value: (SettingsContext settingsContext) =>
+                settingsContext.appModel.themeNotifier.shellSmoothCorners,
+            onChanged: (SettingsContext settingsContext, bool value) =>
+                settingsContext.appModel.themeNotifier
+                    .setShellSmoothCorners(value)
+                    .then((_) => settingsContext.refresh()),
+            defaultValue: true,
+          ),
+        ],
+      ),
+      SettingsSection(
+        id: 'appearance.section.eink',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.settings_appearance_section_eink,
+        items: <SettingsItem>[
           // 墨水屏模式：全局单开关（设备属性，不随 Profile 快照），叠加在主题/
           // 明暗机制之上——开=纯黑白+无动画+线式高亮，关=还原原主题。
           SettingsSwitchItem(
@@ -572,76 +664,13 @@ SettingsDestination buildAppearanceDestination() {
                 },
             defaultValue: EinkFullRefreshMethod.auto,
           ),
-          // 玻璃画质（2026-11 用户拍板）：只在 Apple（Cupertino）设计系统下出现，
-          // M3E 不显示。四档 实色 / 精简 / 标准 / 高级，默认精简；只影响悬浮控件层，
-          // 正文、视频画面不变。墨水屏、系统增强对比度 / 降低透明度下自动实色，
-          // 高级档在引擎不支持着色器 ImageFilter 时降为标准——这些回退都在
-          // glassMaterialOf 里判，这里只存用户的选择（偏好 `glass_quality`，随
-          // Profile 走）。schema id 沿用 `appearance.glass_material`（设置搜索 /
-          // 深链只认 id，不是存储名）。
-          SettingsSegmentedItem<FushiGlassMaterial>(
-            id: 'appearance.glass_material',
-            title: t.glass_quality,
-            subtitle: t.glass_quality_hint,
-            icon: Icons.blur_on_outlined,
-            visible: (SettingsContext settingsContext) =>
-                fushiSkinHas(settingsContext.context, FushiSkinOnly.apple),
-            options: <SettingsSegmentOption<FushiGlassMaterial>>[
-              SettingsSegmentOption<FushiGlassMaterial>(
-                value: FushiGlassMaterial.off,
-                label: t.glass_quality_solid,
-              ),
-              SettingsSegmentOption<FushiGlassMaterial>(
-                value: FushiGlassMaterial.minimal,
-                label: t.glass_quality_minimal,
-              ),
-              SettingsSegmentOption<FushiGlassMaterial>(
-                value: FushiGlassMaterial.standard,
-                label: t.glass_quality_standard,
-              ),
-              SettingsSegmentOption<FushiGlassMaterial>(
-                value: FushiGlassMaterial.premium,
-                label: t.glass_quality_premium,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .themeNotifier
-                .designSystemPreference
-                .glassMaterialTier,
-            onChanged:
-                (SettingsContext settingsContext, FushiGlassMaterial value) =>
-                    settingsContext
-                        .appModel
-                        .themeNotifier
-                        .designSystemPreference
-                        .setGlassMaterial(value),
-            defaultValue: FushiGlassMaterial.defaultTier,
-          ),
-          // 外壳重设计的几项（设计稿 S1）：生效范围同 `shellRedesignActive`——非墨水屏
-          // 一律生效（MD3 与 Apple 都是），墨水屏保持原外壳（库页恒为封面网格），所以
-          // 都不显示。三项各是一行：左边标题，右边一组带迷你示意的紧凑选择块
-          // （shell_style_preview.dart 的 Shell*ChoiceTiles；升级弹窗与新手引导用同一套
-          // 示意的大卡）。不再单列整块「实时预览」：所有者反馈太占位置，每个选项的
-          // 迷你示意已看得出差别。色块摆放只属于拼贴，选封面网格时整行隐藏；侧栏样式
-          // 只管 MD3 侧栏（Apple 设计系统用系统侧栏，不读它）。
-          _shellContentLayoutItem(),
-          _shellBlockArrangementItem(),
-          _shellRailStyleItem(),
-          SettingsSwitchItem(
-            id: 'appearance.shell_smooth_corners',
-            title: t.theme_smooth_corners,
-            subtitle: t.theme_smooth_corners_hint,
-            icon: FushiIcons.widgets,
-            visible: (SettingsContext c) => !isEinkTheme(c.context),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.themeNotifier.shellSmoothCorners,
-            onChanged: (SettingsContext settingsContext, bool value) =>
-                settingsContext.appModel.themeNotifier
-                    .setShellSmoothCorners(value)
-                    .then((_) => settingsContext.refresh()),
-            defaultValue: true,
-          ),
+        ],
+      ),
+      SettingsSection(
+        id: 'appearance.section.second_screen',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.settings_appearance_section_second_screen,
+        items: <SettingsItem>[
           // 第二块屏（双屏掌机下屏 / 外接显示器）：只在系统报告有可用副屏时出现。
           SettingsSegmentedItem<SecondScreenMode>(
             id: 'appearance.second_screen_mode',
@@ -729,7 +758,6 @@ SettingsDestination buildAppearanceDestination() {
           SettingsSliderItem(
             id: 'appearance.app_ui_scale',
             title: t.app_ui_scale,
-            subtitle: t.app_ui_scale_hint,
             icon: Icons.format_size_outlined,
             min: FushiAppUiScale.minScale,
             max: FushiAppUiScale.maxScale,
@@ -794,7 +822,6 @@ SettingsDestination buildAppearanceDestination() {
           SettingsNavigationItem(
             id: 'appearance.app_icon',
             title: t.app_icon_label,
-            subtitle: t.settings_appearance_app_icon_hint,
             icon: FushiIcons.widgets,
             visible: (_) => appIconSwitchSupported,
             child: buildAppIconSettingsDestination,

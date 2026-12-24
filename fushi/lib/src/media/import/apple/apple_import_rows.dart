@@ -11,9 +11,12 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/import/import_collage_blocks.dart'
     show ImportDestinationLabel;
 import 'package:fushi/src/media/import/import_surface_spec.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiCircularProgressIndicator;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -81,7 +84,8 @@ class AppleImportRowSpinner extends StatelessWidget {
 }
 
 /// 分组外标题行尾的文字动作（「编辑」/「完成」），挂在
-/// [AdaptiveSettingsSection.titleTrailing]：字号行高与组标题相同，标题行不因它
+/// [AdaptiveSettingsSection.titleTrailing]：公共 plain 按钮 [FushiPlainButton]，不带
+/// 最小高，字号行高与组标题相同，标题行不因它
 /// 变高，并排两栏的组标题基线与卡片顶边因此齐平。
 class AppleImportSectionAction extends StatelessWidget {
   const AppleImportSectionAction({
@@ -95,21 +99,16 @@ class AppleImportSectionAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final VoidCallback? action = onTap;
-    return Semantics(
-      button: true,
-      enabled: action != null,
-      child: FushiPressScale(
-        enabled: action != null,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: action,
-          child: Text(
-            label,
-            style: settingsSectionTitleActionStyle(
-              context,
-              enabled: action != null,
-            ),
+    return FushiPlainButton(
+      onPressed: onTap,
+      borderRadius: FushiAppleRadii.of(context).selectionRadius,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Text(
+          label,
+          style: settingsSectionTitleActionStyle(
+            context,
+            enabled: onTap != null,
           ),
         ),
       ),

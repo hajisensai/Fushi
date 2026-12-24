@@ -2,8 +2,6 @@
   "updates_center_empty": "暂无更新",
   "updates_center_empty_hint": "订阅的番剧新集、漫画新章、扩展与应用新版本都会出现在这里。",
   "updates_center_title": "更新",
-  "updates_check_now": "立即检查更新",
-  "updates_checking": "检查中…",
   "updates_extension_auto_update": "后台自动更新扩展",
   "updates_extension_auto_update_failed": "需手动更新：$reason",
   "updates_extension_auto_update_hint": "启动时自动安装漫画与视频扩展的新版本（只装签名未变的）。",

@@ -349,7 +349,7 @@ void main() {
         ),
       );
 
-      // 副本被换掉（retire）之后的写入：SrsStoreRetiredError → 409，不当成请求不成立的 400 / 404。
+      // 副本被换掉（retire）之后的写入：SrsStoreRetiredException → 409，不当成请求不成立的 400 / 404。
       await env.ja.retire(() async {});
       await expectLater(merge(<String>[other]), _failure(409, 'conflict'));
     });

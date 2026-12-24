@@ -287,6 +287,47 @@ class _MouseChip extends StatelessWidget {
   );
 }
 
+/// 绑定 chip 尾部的「×」：M3E 是圆形水波，Apple 是无底圆钮（按下变淡、悬停浅灰底）。
+class _BindingRemoveButton extends StatelessWidget {
+  const _BindingRemoveButton({
+    required this.onPressed,
+    required this.color,
+    this.padding = EdgeInsets.zero,
+    this.focusable = true,
+  });
+
+  final VoidCallback onPressed;
+  final Color color;
+  final EdgeInsets padding;
+
+  /// false = 不进焦点链（外层那一行已是焦点目标）。
+  final bool focusable;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget glyph = Padding(
+      padding: padding,
+      child: FushiIcon(FushiIcons.close, size: 14, color: color),
+    );
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => ExcludeFocus(
+        excluding: !focusable,
+        child: FushiPlainButton(
+          onPressed: onPressed,
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          child: glyph,
+        ),
+      ),
+      material: (BuildContext context) => InkWell(
+        onTap: onPressed,
+        customBorder: const CircleBorder(),
+        canRequestFocus: focusable,
+        child: glyph,
+      ),
+    );
+  }
+}
+
 /// 「图标 + 名称」的小 chip（FushiTagChip 无 leading icon 位，这里用同款 surface
 /// 观感自绘，与文字 chip 并排展示，不改公共组件）。鼠标按钮与滚轮两条通道共用。
 class _InputIconChip extends StatelessWidget {
@@ -382,11 +423,7 @@ class _InputIconChip extends StatelessWidget {
           ),
           if (onDeleted != null) ...<Widget>[
             SizedBox(width: tokens.spacing.gap * 0.375),
-            InkWell(
-              onTap: onDeleted,
-              customBorder: const CircleBorder(),
-              child: FushiIcon(FushiIcons.close, size: 14, color: fg),
-            ),
+            _BindingRemoveButton(onPressed: onDeleted!, color: fg),
           ],
         ],
       ),

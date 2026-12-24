@@ -28,6 +28,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
 
@@ -290,10 +291,14 @@ Future<void> _settle(WidgetTester tester) async {
 /// 原文条里的那个字。查不到结果时空态会把查询词拆成可点的词块
 /// （`LookupRefinePanel`，拍板台 Um72dWD9Cz），同一个字会在词块里再出现一次，
 /// 所以按字找必须限定在原文条 [SourceLookupTextPanel] 里。
-Finder _sourceGlyph(String glyph) => find.descendant(
-  of: find.byType(SourceLookupTextPanel),
-  matching: find.text(glyph),
+Rect _sourceGlyphRect(WidgetTester tester, String glyph) => shapedGraphemeRect(
+  tester,
+  glyph,
+  within: find.byType(SourceLookupTextPanel),
 );
+
+Offset _sourceGlyphCenter(WidgetTester tester, String glyph) =>
+    _sourceGlyphRect(tester, glyph).center;
 
 DictionaryPopupLayer _baseLayer(WidgetTester tester) =>
     tester.widget(find.byType(DictionaryPopupLayer).first);
@@ -358,15 +363,15 @@ void main() {
         definitionsBefore.top,
         greaterThanOrEqualTo(tester.getRect(viewport).bottom),
       );
-      await tester.scrollUntilVisible(
-        find.text(text[1599]),
-        250,
-        scrollable: scrollable,
+      await scrollShapedGraphemeIntoViewport(
+        tester,
+        viewport: viewport,
+        grapheme: text[1599],
       );
       await tester.pumpAndSettle();
       expect(state.position.pixels, greaterThan(0));
       expect(tester.getRect(definitions), definitionsBefore);
-      await tester.tap(find.text(text[1599]));
+      await tester.tapAt(_sourceGlyphCenter(tester, text[1599]));
       await _settle(tester);
       expect(appModel.searched.last, text.substring(1599));
       expect(
@@ -413,7 +418,7 @@ void main() {
       expect(
         tester
             .getRect(viewport)
-            .contains(tester.getCenter(_sourceGlyph(text[360]))),
+            .contains(_sourceGlyphCenter(tester, text[360])),
         isTrue,
       );
       expect(
@@ -527,7 +532,7 @@ void main() {
       final double height = tester.getSize(viewport).height;
       expect(height, greaterThan(0));
       expect(height, lessThan(200));
-      final Rect selected = tester.getRect(_sourceGlyph(text[360]));
+      final Rect selected = _sourceGlyphRect(tester, text[360]);
       expect(tester.getRect(viewport).contains(selected.center), isTrue);
       expect(
         tester.getSize(find.byType(DictionaryPopupLayer).first).height,
@@ -565,7 +570,7 @@ void main() {
       expect(panel.highlight?.start, 5, reason: '高亮锚在被点的那个字上。');
 
       // 条上仍能点同一行的别的字（此前整行丢了，左边的字根本不在条上）。
-      await tester.tap(find.text('今'));
+      await tester.tapAt(_sourceGlyphCenter(tester, '今'));
       await tester.pump();
       await tester.pump();
       expect(appModel.searched.last, '今日は良い天気ですね');
@@ -594,7 +599,7 @@ void main() {
       expect(appModel.searched.first, '呼んでいた');
       expect(headwords, <String>['呼ぶ']);
 
-      await tester.tap(find.text('先'));
+      await tester.tapAt(_sourceGlyphCenter(tester, '先'));
       await _settle(tester);
       expect(headwords, <String>['呼ぶ']);
     },
@@ -815,7 +820,7 @@ void main() {
       );
 
       // 再在源文本条上点行里的字：词条重新出自这一行，句子回来。
-      await tester.tap(find.text('今'));
+      await tester.tapAt(_sourceGlyphCenter(tester, '今'));
       await _settle(tester);
       expect(appModel.searched.last, '今日は良い天気ですね');
       expect(await _mineSentence(tester, repo), '今日は良い天気ですね');
@@ -880,7 +885,7 @@ void main() {
       expect(await _mineSentence(tester, repo), 'もう行く。');
 
       // 同一行上点「雨」：它在块里的下一句。
-      await tester.tap(_sourceGlyph('雨'));
+      await tester.tapAt(_sourceGlyphCenter(tester, '雨'));
       await _settle(tester);
       expect(appModel.searched.last, '雨');
       expect(await _mineSentence(tester, repo), '今日は雨');
@@ -922,7 +927,7 @@ void main() {
       expect(await _mineSentence(tester, repo), 'さっき新しいコラボLINEスタンプが映りました。');
 
       // 下一行折过来的字也在条上，能直接点。
-      await tester.tap(_sourceGlyph('映'));
+      await tester.tapAt(_sourceGlyphCenter(tester, '映'));
       await _settle(tester);
       expect(appModel.searched.last, '映りました。次は');
       expect(await _mineSentence(tester, repo), 'さっき新しいコラボLINEスタンプが映りました。');
@@ -965,7 +970,7 @@ void main() {
       expect(await _mineSentence(tester, repo), '今日は良い天気ですね。');
 
       // 条上再点「良」：后缀同样接上下一行。
-      await tester.tap(find.text('良'));
+      await tester.tapAt(_sourceGlyphCenter(tester, '良'));
       await _settle(tester);
       expect(appModel.searched.last, '良い天気ですね。散歩に行こう。');
       expect(await _mineSentence(tester, repo), '今日は良い天気ですね。');

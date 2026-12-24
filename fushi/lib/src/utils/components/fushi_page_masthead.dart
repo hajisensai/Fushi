@@ -18,7 +18,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
     show FushiAppleColors, appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show fushiAppleCompact, fushiAppleMacScale;
+    show FushiPlainButton, fushiAppleCompact, fushiAppleMacScale;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiAppleScrollEdgeBackdrop, FushiAppleSoftScrollEdge;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
@@ -588,6 +588,12 @@ TextStyle fushiMastheadTitleStyle(
   );
 }
 
+/// 一级切换顶替页名当标题时（[FushiMastheadSwitchHeadline]）选中项的字阶，宽窄窗
+/// 都是手机档页名字号。画字（[FushiMastheadSwitch]）与页头量字（动作图标对到它的
+/// 字面中心）都取这里，两边各取一档会让图标与标题上下错开。
+TextStyle fushiMastheadHeadlineStyle(BuildContext context) =>
+    fushiMastheadTitleStyle(context, compact: true);
+
 /// 一级切换顶替页名当标题时（[FushiMastheadSwitchHeadline]）未选项的字号：
 /// 选中项直接用页名字阶（[fushiMastheadTitleStyle]，与其它模块页的页名一模一样，
 /// 主标题不缩，11-20 #18），未选项收小变淡——大小差本身就说明「现在在哪」
@@ -635,11 +641,15 @@ class FushiMastheadTitleFit {
     required this.scale,
     required this.lines,
     required this.lineWidth,
+    this.ellipsized = false,
   });
 
   final double scale;
   final int lines;
   final double lineWidth;
+
+  /// 缩到下限仍放不下、末尾省略了（页名盒据此挂全名提示）。
+  final bool ellipsized;
 }
 
 /// 页名 [text]（满字号 [style]）在 [maxWidth] 里的排法，依次取第一个放得下的：
@@ -691,6 +701,7 @@ FushiMastheadTitleFit fushiMastheadTitleFit({
       scale: singleLineMinScale,
       lines: 1,
       lineWidth: maxWidth / singleLineMinScale,
+      ellipsized: true,
     );
   }
   // 两行：按满字号排进 maxWidth / s 宽（等价于 s 倍字号排进 maxWidth）。
@@ -722,8 +733,14 @@ FushiMastheadTitleFit fushiMastheadTitleFit({
   }
   final TextPainter wrapped = layout(maxWidth / s, 2);
   final double lineWidth = math.min(maxWidth / s, wrapped.width + 1);
+  final bool ellipsized = wrapped.didExceedMaxLines;
   wrapped.dispose();
-  return FushiMastheadTitleFit(scale: s, lines: 2, lineWidth: lineWidth);
+  return FushiMastheadTitleFit(
+    scale: s,
+    lines: 2,
+    lineWidth: lineWidth,
+    ellipsized: ellipsized,
+  );
 }
 
 /// 一行大字的竖向度量（都从行盒底边量起）：[baseline] 字母基线、[inkCenter]
@@ -1064,7 +1081,7 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
     final TextStyle style = fushiMastheadSwitchStyle(context, compact: compact);
     // 标题形态：选中项大、未选项小，按字面基线对齐；其余形态各项同字号。
     final TextStyle selectedStyle = headline
-        ? fushiMastheadTitleStyle(context, compact: true)
+        ? fushiMastheadHeadlineStyle(context)
         : style;
     final TextStyle idleStyle = headline
         ? fushiMastheadSwitchStyle(
@@ -1745,29 +1762,8 @@ extension on FushiMastheadPanel {
   );
 }
 
-/// 库 `GlassScrollEdgeEffect` soft 档的渐隐曲线（`_kFadeCurves[soft]`，库未导出，
-/// 照抄数值）：边缘不透明，先缓后急，长尾在 92% 处归零，没有接缝。
-const List<double> kFushiAppleSoftEdgeAlphas = <double>[
-  1.0,
-  0.70,
-  0.30,
-  0.04,
-  0.0,
-];
-const List<double> kFushiAppleSoftEdgeStops = <double>[
-  0.0,
-  0.15,
-  0.45,
-  0.75,
-  0.92,
-];
-
 /// Apple scroll edge 从透明到满所需的滚动距离（逻辑 px）。
 const double kFushiAppleScrollEdgeDistance = 24;
-
-/// Apple scroll edge 在最后一行吸顶工具（分段 / 标签行）下沿之外再延伸的缓冲
-/// （逻辑 px）：soft 曲线的尾巴落在这里，工具行背后仍有一层可读的底色。
-const double kFushiAppleScrollEdgeFade = 24;
 
 /// `LibrarySectionTabs` 与页头大字一级 / 二级切换（[FushiMastheadSwitch] /
 /// [FushiMastheadSegmentedTabs]）在 Apple 设计系统下的呈现层：原生 Cupertino 分段控件
@@ -1971,22 +1967,17 @@ class _AppleSegmentsMoreButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return FushiTooltip(
       message: t.common_more_actions,
-      child: Semantics(
-        button: true,
-        label: t.common_more_actions,
-        child: InkResponse(
-          onTap: onTap,
-          radius: _kAppleSegmentsMoreWidth / 2,
-          splashFactory: NoSplash.splashFactory,
-          highlightColor: const Color(0x00000000),
-          child: SizedBox(
-            width: _kAppleSegmentsMoreWidth,
-            height: _kAppleSegmentsMoreWidth,
-            child: Icon(
-              CupertinoIcons.chevron_down,
-              size: 17,
-              color: appleColorsOf(context).secondaryLabel,
-            ),
+      excludeFromSemantics: true,
+      child: FushiPlainButton(
+        onPressed: onTap,
+        semanticLabel: t.common_more_actions,
+        borderRadius: BorderRadius.circular(_kAppleSegmentsMoreWidth / 2),
+        child: SizedBox.square(
+          dimension: _kAppleSegmentsMoreWidth,
+          child: Icon(
+            CupertinoIcons.chevron_down,
+            size: 17,
+            color: appleColorsOf(context).secondaryLabel,
           ),
         ),
       ),

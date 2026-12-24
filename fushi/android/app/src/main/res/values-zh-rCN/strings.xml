@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_continue_label">Fushi 继续学习</string>
+    <string name="widget_continue_desc">从上次离开的位置继续阅读书籍、漫画或观看视频。</string>
+    <string name="widget_shelf_label">Fushi 媒体库</string>
+    <string name="widget_shelf_desc">展示最近打开作品的封面。</string>
+    <string name="widget_today_label">Fushi 今日沉浸</string>
+    <string name="widget_today_desc">按分类显示今日沉浸时长、目标进度和连续学习天数。</string>
+    <string name="widget_srs_label">Fushi 复习</string>
+    <string name="widget_srs_desc">显示 Fushi 复习或 AnkiDroid 的待复习卡片，并提供一键复习入口。</string>
+    <string name="widget_srs_small_label">Fushi 待复习（小）</string>
+    <string name="widget_srs_small_desc">单格显示待复习卡片数与预计完成时间。</string>
+    <string name="widget_week_label">Fushi 本周进度</string>
+    <string name="widget_week_desc">展示本周学习柱状图、较上周变化及 35 天热力图。</string>
+    <string name="widget_shortcuts_label">Fushi 快捷入口</string>
+    <string name="widget_shortcuts_desc">快速进入复习、书籍、视频、词典、生词本、统计和设置。</string>
+    <string name="widget_goals_label">Fushi 每日目标</string>
+    <string name="widget_goals_desc">以进度环展示各项每日学习目标的完成情况。</string>
+    <string name="widget_streak_label">Fushi 连续学习</string>
+    <string name="widget_streak_desc">展示连续学习天数、近七日记录和月度活跃日历。</string>
+    <string name="widget_vocab_label">Fushi 生词本</string>
+    <string name="widget_vocab_desc">展示生词本中的一个词条，支持一键切换下一个。</string>
+    <string name="widget_nowplaying_label">Fushi 正在播放</string>
+    <string name="widget_nowplaying_desc">显示当前音乐或有声书的封面、进度与播放控制。</string>
+    <string name="widget_downloads_label">Fushi 下载任务</string>
+    <string name="widget_downloads_desc">显示活跃下载任务的整体进度、速度与队列前列任务。</string>
+    <string name="widget_on_deck_label">Fushi 正在追看</string>
+    <string name="widget_on_deck_desc">显示你在媒体服务器上正在观看或收听的内容。</string>
+    <string name="widget_anki_missing">未安装 AnkiDroid</string>
+    <string name="widget_anki_unavailable">AnkiDroid 不可用</string>
+    <string name="widget_anki_missing_short">无 AnkiDroid</string>
+    <string name="widget_anki_permission_short">需要授权</string>
+    <string name="widget_anki_unavailable_short">不可用</string>
+    <string name="widget_config_title">小组件设置</string>
+    <string name="quick_tile_dictionary">悬浮查词</string>
+</resources>

@@ -46,7 +46,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -610,13 +610,19 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       VideoWorkClaimRevertStatus.failed,
       '刮削批次进行中，等它结束再撤销',
     );
-  } on Object catch (error) {
+  } on Exception catch (error) {
     await journal.rollback();
     return VideoWorkClaimRevertResult(
       VideoWorkClaimRevertStatus.failed,
       '恢复失败，状态未变：$error',
     );
+  } on Error {
+    // 程序错误与原生库加载失败（硬依赖）不说成「恢复失败」：已动过的文件照样回滚，错误
+    // 原样上抛（BUG-5813）。
+    await journal.rollback();
+    rethrow;
   }
+  await db.flushCommitsToDisk();
   await journal.commit();
   await discardVideoWorkClaimBackups(snapshot);
   db.notifyUpdates(<TableUpdate>{
@@ -1211,7 +1217,7 @@ List<String> _lockNames(List<VideoClaimSqlRow> works) => <String>{
 }.toList()..sort();
 
 Future<String> _sha256(File file) async =>
-    (await sha256.bind(file.openRead()).first).toString().toLowerCase();
+    (await ffcSha256File(file.path)).toLowerCase();
 
 // ─────────────────────────────────────────────────────────────────────────
 // SQL 小工具（按列名原样搬行：表加列后旧载荷照样能插回，新列取默认值）

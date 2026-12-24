@@ -121,21 +121,29 @@ class LocalAudioDb {
 
   /// 枚举库内全部子来源名（`SELECT DISTINCT source`），用于「编辑来源」UI。
   /// 返回空表示库为空 / 读失败。
-  static List<String> listSources(String dbPath) {
+  ///
+  /// `source` 上没有能单独用的索引，这句是整表扫描（GB 级库可达数百 ms 以上），
+  /// 所以只有这一个异步入口、固定在后台 isolate 里跑：调用方 isolate 上写不出
+  /// 同步扫描。失败在调用方 isolate 记日志（后台 isolate 的日志服务不落主日志）。
+  static Future<List<String>> listSources(String dbPath) async {
     if (dbPath.isEmpty || !File(dbPath).existsSync()) return const <String>[];
-    Database? db;
     try {
-      db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
-      final ResultSet rows = db.select('SELECT DISTINCT source FROM entries');
-      return <String>[
-        for (final Row r in rows)
-          if (r['source'] is String) r['source'] as String,
-      ];
+      return await runIsolateWithRoots<List<String>>(() {
+        final Database db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+        try {
+          return <String>[
+            for (final Row r in db.select(
+              'SELECT DISTINCT source FROM entries',
+            ))
+              if (r['source'] is String) r['source'] as String,
+          ];
+        } finally {
+          db.dispose();
+        }
+      });
     } catch (e, stack) {
       ErrorLogService.instance.log('LocalAudioDb.listSources', e, stack);
       return const <String>[];
-    } finally {
-      db?.dispose();
     }
   }
 

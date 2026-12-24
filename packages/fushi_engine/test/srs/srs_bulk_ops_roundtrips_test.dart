@@ -195,8 +195,10 @@ void main() {
     expectFlat(
       'prepareOptimization',
       await measure(
-        (SrsDbStore s) async =>
-            srsPrepareOptimization(s, await deckId(s, 'Lang')),
+        (SrsDbStore s) async => (await srsPrepareOptimization(
+          s,
+          await deckId(s, 'Lang'),
+        ))!.dispose(),
       ),
     );
   });

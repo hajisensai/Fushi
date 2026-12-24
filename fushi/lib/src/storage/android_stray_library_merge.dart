@@ -188,7 +188,8 @@ class AndroidStrayLibraryMerge {
         }
         rethrow;
       }
-      // ⑤ 提交。
+      // ⑤ 提交。改根的那次写库先落盘，再改名 / 删原件。
+      await db.flushCommitsToDisk();
       for (final String rel in planned.moves) {
         await _stagedPart(
           libraryRoot,

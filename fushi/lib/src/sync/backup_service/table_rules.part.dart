@@ -325,6 +325,15 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'mined_sentences': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.statistics,
   }),
+  // v191：制卡释义（拆自 mined_sentences.glossary）与去重后的样式。历史行裁掉时级联删掉，
+  // 引用删光的样式由触发器回收；不单独计数，「统计」的行数口径不变。
+  'mined_glossaries': BackupTableRule.rowLevel('随 mined_sentences FK cascade'),
+  'mined_glossary_style_refs': BackupTableRule.rowLevel(
+    '随 mined_glossaries FK cascade',
+  ),
+  'mined_glossary_styles': BackupTableRule.rowLevel(
+    '随 mined_glossary_style_refs 的回收触发器',
+  ),
   'favorite_words': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.statistics,
   }),
@@ -431,6 +440,7 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'video_content_fingerprints': BackupTableRule.deviceLocal(),
   // v172：本地 MV 自动匹配缓存，设备本地（见 _deviceLocalTables）。
   'music_video_prints': BackupTableRule.deviceLocal(),
+  'music_video_match_files': BackupTableRule.deviceLocal(),
   'music_video_match_checks': BackupTableRule.deviceLocal(),
   // v185：自动导入歌单的列表文件指纹，设备本地（见 _deviceLocalTables）。
   'music_playlist_file_imports': BackupTableRule.deviceLocal(),

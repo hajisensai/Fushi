@@ -118,7 +118,7 @@ headless_chrome() {
     [ -x "$c" ] || continue
     dir=$(mktemp -d 2>/dev/null) || return 1
     "$c" --headless=new --disable-gpu --no-sandbox \
-      --disable-features=MacAppCodeSignClone \
+      --do-not-de-elevate --disable-features=MacAppCodeSignClone \
       --user-data-dir="$dir" --dump-dom about:blank \
       > "$dir/out" 2>/dev/null &
     pid=$!

@@ -82,12 +82,14 @@ import 'package:fushi/src/utils/components/fushi_poster_block.dart'
         FushiPosterText,
         FushiPosterWatermarkEdge;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -178,9 +180,14 @@ class _MusicPluginManagementPage extends StatelessWidget {
   );
 }
 
-Future<void> _push(BuildContext context, Widget page) => Navigator.of(
-  context,
-).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page));
+Future<void> _push(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        zoomFromCard: true,
+        builder: (_) => page,
+      ),
+    );
 
 /// 一组插件曲目交给音乐引擎（不可播放的跳过；起点按跳过后的位置换算）。
 void _playTracks(
@@ -370,9 +377,9 @@ class _TrackRow extends StatelessWidget {
                       .musicSession
                       .engine;
                   final String uid = musicPluginTrackUid(plugin, track.id);
-                  return MusicNowPlayingMatch(
-                    listenable: engine,
-                    isCurrent: () => engine.current?.trackUid == uid,
+                  return FushiRowSelector<bool>(
+                    changes: engine,
+                    select: () => engine.current?.trackUid == uid,
                     builder: (BuildContext context, bool playing) =>
                         row(playing),
                   );
@@ -3816,9 +3823,11 @@ class _LikedMusic extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites =
-        app.musicHost.musicSession.favorites;
+    final AppModel app = ref.watch(appProvider.notifier);
+    final MusicPluginFavorites? favorites = ref
+        .watch(musicHostProvider)
+        .musicSession
+        .favorites;
     if (favorites == null) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: favorites,

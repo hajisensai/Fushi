@@ -34,8 +34,9 @@ void main() {
   // 画廊前后两张相邻图同帧预热正是错误日志里「两条同毫秒」的形状。
   final Map<RegExp, String> bareForms = <RegExp, String>{
     RegExp(r'\bImage\.file\('): 'errorBuilder:',
-    RegExp(r'\bImage\(\s*image:\s*(?:ResizeImage\(\s*)?FileImage\('):
-        'errorBuilder:',
+    RegExp(
+      r'\bImage\(\s*image:\s*(?:(?:ResizeImage\(\s*)?FileImage|resizedFileImage)\(',
+    ): 'errorBuilder:',
     RegExp(r'\bprecacheImage\(\s*(?:ResizeImage\(\s*)?FileImage\('): 'onError:',
   };
 

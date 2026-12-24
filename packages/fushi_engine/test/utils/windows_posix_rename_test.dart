@@ -1,7 +1,8 @@
 // Windows 专属：`renameReplacingWithPosixSemantics` 的契约（BUG-5651）。经典替换
 // （`File.rename` / `MoveFileEx`）在目标还有任何打开着的句柄时「拒绝访问」，连
 // `existsSync` / `stat` 在内核里那一下短暂打开都算；POSIX 语义下带
-// `FILE_SHARE_DELETE` 的句柄不再挡替换，不带的（`dart:io` 打开着读）照样挡。
+// `FILE_SHARE_DELETE` 的句柄不再挡替换，不带的（`dart:io` 打开着读）照样挡；按文件
+// ID 打开着的（杀软扫描，BUG-6407）也不挡。
 @TestOn('windows')
 library;
 
@@ -11,6 +12,14 @@ import 'package:fushi_engine/platform/windows_posix_rename.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+
+import '../support/windows_file_opened_by_id.dart';
+
+/// [directory] 里的全部文件名，排好序。
+List<String> _names(Directory directory) => <String>[
+  for (final FileSystemEntity entry in directory.listSync())
+    p.basename(entry.path),
+]..sort();
 
 void main() {
   late Directory temporary;
@@ -106,6 +115,75 @@ void main() {
       expect(target.readAsStringSync(), 'old');
     },
   );
+
+  // 杀软的内核驱动扫刚写完的文件时留着这样的句柄（BUG-6407）；这里由本进程确定地
+  // 造出来，不靠撞。
+  group('目标正被别人按文件 ID 打开着', () {
+    test('替换照样成功：开着的人继续读旧内容，目录里不留多余的名字', () {
+      final File target = File(p.join(temporary.path, 'page.json'))
+        ..writeAsStringSync('old');
+      final File source = File(p.join(temporary.path, 'page.json.1.tmp'))
+        ..writeAsStringSync('new');
+      final FileOpenedById holder = FileOpenedById(target.path);
+      try {
+        expect(
+          renameReplacingWithPosixSemantics(source.path, target.path),
+          isTrue,
+        );
+        expect(target.readAsStringSync(), 'new');
+        expect(holder.readAsString(), 'old');
+        expect(_names(temporary), <String>['page.json']);
+      } finally {
+        holder.close();
+      }
+      expect(_names(temporary), <String>['page.json']);
+    });
+
+    test('目标只读：照常抛 PathAccessException，源与目标原样，不留多余的名字', () {
+      final File target = File(p.join(temporary.path, 'page.json'))
+        ..writeAsStringSync('old');
+      final File source = File(p.join(temporary.path, 'page.json.1.tmp'))
+        ..writeAsStringSync('new');
+      Process.runSync('attrib', <String>['+R', target.path]);
+      final FileOpenedById holder = FileOpenedById(target.path);
+      try {
+        expect(
+          () => renameReplacingWithPosixSemantics(source.path, target.path),
+          throwsA(isA<PathAccessException>()),
+        );
+        expect(_names(temporary), <String>['page.json', 'page.json.1.tmp']);
+        expect(target.readAsStringSync(), 'old');
+      } finally {
+        holder.close();
+        Process.runSync('attrib', <String>['-R', target.path]);
+      }
+    });
+  });
+
+  test('替换失败的消息带上原始 NTSTATUS、失败的步骤和开着目标的进程', () {
+    final File target = File(p.join(temporary.path, 'page.json'))
+      ..writeAsStringSync('old');
+    final File source = File(p.join(temporary.path, 'page.json.1.tmp'))
+      ..writeAsStringSync('new');
+    final RandomAccessFile reader = target.openSync();
+    try {
+      expect(
+        () => renameReplacingWithPosixSemantics(source.path, target.path),
+        throwsA(
+          isA<PathAccessException>().having(
+            (PathAccessException e) => e.osError!.message,
+            'osError.message',
+            allOf(
+              contains('NtSetInformationFile returned 0xc0000043'),
+              contains('target open by pids [$pid]'),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      reader.closeSync();
+    }
+  });
 
   test('NT 路径超过 UNICODE_STRING 能装的长度：抛 FileSystemException，不截断', () {
     final String tooLong = p.join(temporary.path, 'a' * 33000);

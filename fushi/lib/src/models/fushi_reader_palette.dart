@@ -214,7 +214,13 @@ FushiReaderPalette _buildReaderPalette(
       background: background,
     ),
     rubyText: rubyText,
-    chromeContainer: neutral(dark ? 17 : 92),
+    // 彩度上限只管整页铺满的纸色：工具栏、进度胶囊与设置面板并排出现，取主题
+    // 面板自己的彩度，否则同一屏里一个淡蓝一个偏灰。
+    chromeContainer: hctToneKeepingHue(
+      neutralAnchor.hue,
+      neutralAnchor.chroma,
+      dark ? 17 : 92,
+    ),
     mangaBackground: neutral(pureBlack ? 0 : (dark ? 4 : 95)),
   );
 }

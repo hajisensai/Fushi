@@ -39,6 +39,9 @@ class ExampleSentencesDialogPage extends BasePage {
 
 class _ExampleSentencesDialogPageState
     extends BasePageState<ExampleSentencesDialogPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   final ScrollController _scrollController = ScrollController();
 
   final Map<int, ValueNotifier<bool>> _valuesSelected = {};

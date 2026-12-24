@@ -37,6 +37,26 @@ MediaLinkId mediaLinkIdFor(
   );
 }
 
+/// 一条连接两端的无序键（不分关系与方向）：否决、去重、「同一对」的一切判断都按它，
+/// 不各拼各的。
+String mediaLinkPairKeyOf(MediaLinkId id) {
+  final String a = '${id.fromKind}\u0000${id.fromKey}';
+  final String b = '${id.toKind}\u0000${id.toKey}';
+  return a.compareTo(b) <= 0 ? '$a\u0001$b' : '$b\u0001$a';
+}
+
+/// [mediaLinkPairKeyOf] 的端点版。
+String mediaLinkPairKey(MediaLinkEndpoint a, MediaLinkEndpoint b) =>
+    mediaLinkPairKeyOf(mediaLinkIdFor(MediaLinkRelation.sameWork, a, b));
+
+/// [FushiDatabase.restoreMediaLinkSnapshots] 的一条：身份、那次写入留下的时钟、写入前
+/// 的整行。
+typedef MediaLinkSnapshotRestore = ({
+  MediaLinkId id,
+  int writtenAt,
+  MediaLinkRow previous,
+});
+
 /// 一行实际的生效方（[MediaLinkConfirmer]）：`user` / `ai` / null（建议）。
 /// `is_user_confirmed` 是 `confirmed_by == 'user'` 的镜像，两者任一说 user 都算
 /// user——只写了旧列的行（旧备份、旧对端、迁移前构造的内存行）按旧语义读；`user`
@@ -477,7 +497,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
               updatedAt: Value<int>(stamp),
             ),
     );
-    if (previous == null) await enforceMediaLinkVetoes(at: stamp);
+    if (previous == null) await _enforcePairVeto(id, at: stamp);
     return true;
   });
 
@@ -493,44 +513,96 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   ///
   /// 违反经合并出现（另一台设备在见到否决之前以别的关系 / 方向让 AI 生效了同一对），
   /// 合并后用户再否决其中一行时也会出现，所以各处各自保证：[applyAiMediaLink] 写入前
-  /// 检查、互联清单合并（`applyMediaLinkManifest`）完、备份合并完，以及本机写墓碑的
-  /// [removeMediaLink] / [revertAiMediaLink] / [restoreMediaLinkSnapshot]。各端按同一
-  /// 份数据执行结果一致，再经 LWW 同步后收敛。
+  /// 检查、互联清单合并（`applyMediaLinkManifest`）完、备份合并完扫全表（本方法）；本机写
+  /// 墓碑的 [removeMediaLinks] / [revertAiMediaLink] / [restoreMediaLinkSnapshot] 只动了
+  /// 一对，就只查那一对（[_vetoStamps] 是同一个判定）。各端按同一份数据执行结果一致，
+  /// 再经 LWW 同步后收敛。
   Future<int> enforceMediaLinkVetoes({int? at}) => transaction(() async {
-    final List<MediaLinkRow> rows = await allMediaLinks();
-    String end(String kind, String key) => '$kind\u0000$key';
-    String pairOf(MediaLinkRow r) {
-      final String a = end(r.fromKind, r.fromKey);
-      final String b = end(r.toKind, r.toKey);
-      return a.compareTo(b) <= 0 ? '$a\u0001$b' : '$b\u0001$a';
-    }
+    final Map<MediaLinkId, int> stamps = _vetoStamps(
+      await allMediaLinks(),
+      at ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    await _writeMediaLinkTombstones(stamps);
+    return stamps.length;
+  });
 
+  /// [enforceMediaLinkVetoes] 只查 [id] 这一对（本机刚给它写了否决墓碑）。
+  Future<void> _enforcePairVeto(MediaLinkId id, {required int at}) async =>
+      _writeMediaLinkTombstones(
+        _vetoStamps(await mediaLinksOfPairs(<MediaLinkId>[id]), at),
+      );
+
+  /// [rows] 里违反否决不变量的 AI 生效行 → 该写的墓碑时钟。[rows] 必须含涉及各对的
+  /// 全部行。
+  static Map<MediaLinkId, int> _vetoStamps(List<MediaLinkRow> rows, int now) {
     // 「被取代」的旧行（AI 改关系类型留下的）不是否决，见 [mediaLinkIsVetoTombstone]。
     final Set<String> vetoed = <String>{
       for (final MediaLinkRow r in rows)
-        if (mediaLinkIsVetoTombstone(r)) pairOf(r),
+        if (mediaLinkIsVetoTombstone(r)) mediaLinkPairKeyOf(mediaLinkIdOf(r)),
     };
-    if (vetoed.isEmpty) return 0;
-    final int now = at ?? DateTime.now().millisecondsSinceEpoch;
-    int written = 0;
-    for (final MediaLinkRow r in rows) {
-      if (r.deletedAt != null ||
-          mediaLinkConfirmerOf(r) != MediaLinkConfirmer.ai ||
-          !vetoed.contains(pairOf(r))) {
-        continue;
+    return <MediaLinkId, int>{
+      if (vetoed.isNotEmpty)
+        for (final MediaLinkRow r in rows)
+          if (r.deletedAt == null &&
+              mediaLinkConfirmerOf(r) == MediaLinkConfirmer.ai &&
+              vetoed.contains(mediaLinkPairKeyOf(mediaLinkIdOf(r))))
+            mediaLinkIdOf(r): now > r.updatedAt ? now : r.updatedAt + 1,
+    };
+  }
+
+  /// 把 [stamps] 的各行写成墓碑（时钟即值）。
+  Future<void> _writeMediaLinkTombstones(Map<MediaLinkId, int> stamps) async {
+    if (stamps.isEmpty) return;
+    await batch((Batch b) {
+      for (final MapEntry<MediaLinkId, int> e in stamps.entries) {
+        b.update(
+          mediaLinks,
+          MediaLinksCompanion(
+            deletedAt: Value<int?>(e.value),
+            updatedAt: Value<int>(e.value),
+          ),
+          where: ($MediaLinksTable t) => _mediaLinkIdIs(t, e.key),
+        );
       }
-      final int stamp = now > r.updatedAt ? now : r.updatedAt + 1;
-      final MediaLinkId id = mediaLinkIdOf(r);
-      await (update(mediaLinks)..where((t) => _mediaLinkIdIs(t, id))).write(
-        MediaLinksCompanion(
-          deletedAt: Value<int?>(stamp),
-          updatedAt: Value<int>(stamp),
-        ),
-      );
-      written++;
+    });
+  }
+
+  /// [ids] 各自那一对端点之间的全部行（任意关系、任意方向、含墓碑），一次读完。
+  Future<List<MediaLinkRow>> mediaLinksOfPairs(
+    Iterable<MediaLinkId> ids,
+  ) async {
+    final Set<String> pairs = <String>{};
+    final Set<String> kinds = <String>{};
+    final Set<String> keys = <String>{};
+    for (final MediaLinkId id in ids) {
+      pairs.add(mediaLinkPairKeyOf(id));
+      kinds.addAll(<String>[id.fromKind, id.toKind]);
+      keys.addAll(<String>[id.fromKey, id.toKey]);
     }
-    return written;
-  });
+    if (pairs.isEmpty) return const <MediaLinkRow>[];
+    return <MediaLinkRow>[
+      for (final MediaLinkRow row
+          in await (select(mediaLinks)..where(
+                (t) =>
+                    t.fromKind.isInKeys(kinds) &
+                    t.fromKey.isInKeys(keys) &
+                    t.toKey.isInKeys(keys),
+              ))
+              .get())
+        if (pairs.contains(mediaLinkPairKeyOf(mediaLinkIdOf(row)))) row,
+    ];
+  }
+
+  /// [ids] 里在库的行（含墓碑），一次读完。
+  Future<Map<MediaLinkId, MediaLinkRow>> mediaLinksByIds(
+    Iterable<MediaLinkId> ids,
+  ) async {
+    final Set<MediaLinkId> wanted = ids.toSet();
+    return <MediaLinkId, MediaLinkRow>{
+      for (final MediaLinkRow row in await mediaLinksOfPairs(wanted))
+        if (wanted.contains(mediaLinkIdOf(row))) mediaLinkIdOf(row): row,
+    };
+  }
 
   /// 两个端点之间的全部行（任意关系、任意方向、含墓碑）。
   Future<List<MediaLinkRow>> mediaLinksBetween(
@@ -719,44 +791,91 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
           updatedAt: Value<int>(stamp),
         ),
       );
-      await enforceMediaLinkVetoes(at: stamp);
+      await _enforcePairVeto(write.id, at: stamp);
     }
     return true;
   });
 
   /// 用户确认一条建议或一条 AI 生效的连接（升为 `user`）。行不存在 / 已是墓碑返回
   /// false（被别处否决的不复活）。
-  Future<bool> confirmMediaLink(MediaLinkId id, {int? at}) =>
-      transaction(() async {
-        final MediaLinkRow? row = await mediaLinkById(id);
-        if (row == null || row.deletedAt != null) return false;
-        if (mediaLinkConfirmerOf(row) == MediaLinkConfirmer.user) return true;
-        await (update(mediaLinks)..where((t) => _mediaLinkIdIs(t, id))).write(
+  Future<bool> confirmMediaLink(MediaLinkId id, {int? at}) async =>
+      (await confirmMediaLinks(<MediaLinkId>[id], at: at)).isNotEmpty;
+
+  /// [confirmMediaLink] 的整批版：一次读、一次写、一次提交。返回现在是用户确认的那些
+  /// （含本来就是的）。
+  Future<Set<MediaLinkId>> confirmMediaLinks(
+    Iterable<MediaLinkId> ids, {
+    int? at,
+  }) => transaction(() async {
+    final List<MediaLinkRow> live = <MediaLinkRow>[
+      for (final MediaLinkRow r in (await mediaLinksByIds(ids)).values)
+        if (r.deletedAt == null) r,
+    ];
+    final List<MediaLinkId> pending = <MediaLinkId>[
+      for (final MediaLinkRow r in live)
+        if (mediaLinkConfirmerOf(r) != MediaLinkConfirmer.user)
+          mediaLinkIdOf(r),
+    ];
+    if (pending.isNotEmpty) {
+      final MediaLinksCompanion confirmed =
           _confirmerColumns(MediaLinkConfirmer.user).copyWith(
             updatedAt: Value<int>(at ?? DateTime.now().millisecondsSinceEpoch),
-          ),
-        );
-        return true;
+          );
+      await batch((Batch b) {
+        for (final MediaLinkId id in pending) {
+          b.update(
+            mediaLinks,
+            confirmed,
+            where: ($MediaLinksTable t) => _mediaLinkIdIs(t, id),
+          );
+        }
       });
+    }
+    return <MediaLinkId>{for (final MediaLinkRow r in live) mediaLinkIdOf(r)};
+  });
 
   /// 删除一条连接 / 否决一条建议：写墓碑（不删行，见 [MediaLinks] 注释）。
   /// 行不存在返回 false。
-  Future<bool> removeMediaLink(MediaLinkId id, {int? at}) =>
-      transaction(() async {
-        final MediaLinkRow? row = await mediaLinkById(id);
-        if (row == null) return false;
-        if (row.deletedAt != null) return true;
-        final int now = at ?? DateTime.now().millisecondsSinceEpoch;
-        await (update(mediaLinks)..where((t) => _mediaLinkIdIs(t, id))).write(
-          MediaLinksCompanion(
-            deletedAt: Value<int?>(now),
-            updatedAt: Value<int>(now),
-          ),
-        );
-        // 否决管一整对：同一对上别的关系 / 方向的 AI 生效（合并带来的）一并收掉。
-        await enforceMediaLinkVetoes(at: now);
-        return true;
-      });
+  Future<bool> removeMediaLink(MediaLinkId id, {int? at}) async =>
+      (await removeMediaLinks(<MediaLinkId>[id], at: at)).isNotEmpty;
+
+  /// [removeMediaLink] 的整批版：涉及各对的行一次读完，墓碑一次写完，一次提交。返回
+  /// 在库的那些 id（含本来就是墓碑的）。
+  Future<Set<MediaLinkId>> removeMediaLinks(
+    Iterable<MediaLinkId> ids, {
+    int? at,
+  }) => transaction(() async {
+    final Set<MediaLinkId> wanted = ids.toSet();
+    final int now = at ?? DateTime.now().millisecondsSinceEpoch;
+    final Set<MediaLinkId> found = <MediaLinkId>{};
+    final Map<MediaLinkId, int> stamps = <MediaLinkId, int>{};
+    final Set<String> touched = <String>{};
+    final List<MediaLinkRow> next = <MediaLinkRow>[];
+    for (final MediaLinkRow row in await mediaLinksOfPairs(wanted)) {
+      final MediaLinkId id = mediaLinkIdOf(row);
+      if (!wanted.contains(id)) {
+        next.add(row);
+        continue;
+      }
+      found.add(id);
+      if (row.deletedAt != null) {
+        next.add(row);
+        continue;
+      }
+      stamps[id] = now;
+      touched.add(mediaLinkPairKeyOf(id));
+      next.add(row.copyWith(deletedAt: Value<int?>(now), updatedAt: now));
+    }
+    // 否决管一整对：同一对上别的关系 / 方向的 AI 生效（合并带来的）一并收掉。
+    stamps.addAll(
+      _vetoStamps(<MediaLinkRow>[
+        for (final MediaLinkRow r in next)
+          if (touched.contains(mediaLinkPairKeyOf(mediaLinkIdOf(r)))) r,
+      ], now),
+    );
+    await _writeMediaLinkTombstones(stamps);
+    return found;
+  });
 
   /// [confirmMediaLink] 的反向（撤销「接受建议」）：一条已生效、未删的**推断**
   /// 连接退回建议，刷新 `updatedAt`（LWW 下这是一次新的用户动作）。手动连接
@@ -842,18 +961,58 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
               ),
               updatedAt: Value<int>(stamp),
             )
-          : _confirmerColumns(mediaLinkConfirmerOf(previous)).copyWith(
-              role: Value<String?>(previous.role),
-              episodeRange: Value<String?>(previous.episodeRange),
-              source: Value<String>(previous.source),
-              confidence: Value<double?>(previous.confidence),
-              reason: Value<String?>(previous.reason),
-              deletedAt: Value<int?>(previous.deletedAt),
-              updatedAt: Value<int>(stamp),
-            ),
+          : _snapshotColumns(previous, stamp),
     );
-    if (previous == null) await enforceMediaLinkVetoes(at: stamp);
+    if (previous == null) await _enforcePairVeto(id, at: stamp);
     return true;
+  });
+
+  /// [previous] 的内容整份写回，时钟取 [stamp]。
+  static MediaLinksCompanion _snapshotColumns(
+    MediaLinkRow previous,
+    int stamp,
+  ) => _confirmerColumns(mediaLinkConfirmerOf(previous)).copyWith(
+    role: Value<String?>(previous.role),
+    episodeRange: Value<String?>(previous.episodeRange),
+    source: Value<String>(previous.source),
+    confidence: Value<double?>(previous.confidence),
+    reason: Value<String?>(previous.reason),
+    deletedAt: Value<int?>(previous.deletedAt),
+    updatedAt: Value<int>(stamp),
+  );
+
+  /// [restoreMediaLinkSnapshot]（写入前有行的那种）的整批版：一次读、一次写、一次提交。
+  /// 返回恢复了几行。
+  Future<int> restoreMediaLinkSnapshots(
+    Iterable<MediaLinkSnapshotRestore> changes, {
+    int? at,
+  }) => transaction(() async {
+    final int now = at ?? DateTime.now().millisecondsSinceEpoch;
+    final Map<MediaLinkId, MediaLinkRow> current = await mediaLinksByIds(
+      <MediaLinkId>[for (final MediaLinkSnapshotRestore c in changes) c.id],
+    );
+    final Map<MediaLinkId, MediaLinksCompanion> writes =
+        <MediaLinkId, MediaLinksCompanion>{
+          for (final MediaLinkSnapshotRestore c in changes)
+            if (current[c.id]?.updatedAt == c.writtenAt &&
+                mediaLinkIdOf(c.previous) == c.id)
+              c.id: _snapshotColumns(
+                c.previous,
+                now > c.writtenAt ? now : c.writtenAt + 1,
+              ),
+        };
+    if (writes.isEmpty) return 0;
+    await batch((Batch b) {
+      for (final MapEntry<MediaLinkId, MediaLinksCompanion> w
+          in writes.entries) {
+        b.update(
+          mediaLinks,
+          w.value,
+          where: ($MediaLinksTable t) => _mediaLinkIdIs(t, w.key),
+        );
+      }
+    });
+    return writes.length;
   });
 
   /// 把对端一行（键已换算成本机键）按 LWW 并入。**只在结果与本机不同时写库**，
@@ -872,8 +1031,67 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
     bool confirmerKnown = true,
     int? nowMs,
   }) => transaction(() async {
+    final MediaLinkRow? merged = _mergedMediaLink(
+      await mediaLinkById(mediaLinkIdOf(remote)),
+      remote,
+      confirmerKnown: confirmerKnown,
+      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    if (merged == null) return false;
+    await into(mediaLinks).insertOnConflictUpdate(merged.toCompanion(false));
+    return true;
+  });
+
+  /// [mergeRemoteMediaLink] 的整份版：本机全部连接读一次、逐条按同一判据裁决、只把真正
+  /// 变了的行一次写完，同一事务里再收一遍否决不变量（[enforceMediaLinkVetoes]：对端带来
+  /// 的否决可能落在同一对的另一种关系 / 方向上，逐 id 的 LWW 管不到）。返回改动行数。
+  Future<int> mergeRemoteMediaLinks(
+    List<({MediaLinkRow row, bool confirmerKnown})> remote, {
+    int? nowMs,
+  }) => transaction(() async {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final MediaLinkRow? local = await mediaLinkById(mediaLinkIdOf(remote));
+    final Map<MediaLinkId, MediaLinkRow> local = <MediaLinkId, MediaLinkRow>{
+      for (final MediaLinkRow row in await allMediaLinks())
+        mediaLinkIdOf(row): row,
+    };
+    int accepted = 0;
+    final Map<MediaLinkId, MediaLinkRow> changed =
+        <MediaLinkId, MediaLinkRow>{};
+    for (final (:MediaLinkRow row, :bool confirmerKnown) in remote) {
+      final MediaLinkId id = mediaLinkIdOf(row);
+      final MediaLinkRow? merged = _mergedMediaLink(
+        local[id],
+        row,
+        confirmerKnown: confirmerKnown,
+        nowMs: now,
+      );
+      if (merged == null) continue;
+      local[id] = changed[id] = merged;
+      accepted++;
+    }
+    if (changed.isNotEmpty) {
+      await batch(
+        (Batch batch) =>
+            batch.insertAllOnConflictUpdate(mediaLinks, <MediaLinksCompanion>[
+              for (final MediaLinkRow row in changed.values)
+                row.toCompanion(false),
+            ]),
+      );
+    }
+    return accepted + await enforceMediaLinkVetoes();
+  });
+
+  /// [remote] 并入本机同一条（[local]，没有为 null）后要落库的行；本机不变为 null。
+  ///
+  /// 落库一律用 `toCompanion(false)`：null 列（deletedAt / role / reason …）必须显式写成
+  /// NULL。直接传数据类时 drift 按 nullToAbsent 省略 null 列，冲突更新就保留本机旧值——
+  /// 对端复活一条连接时墓碑会原地不动。
+  static MediaLinkRow? _mergedMediaLink(
+    MediaLinkRow? local,
+    MediaLinkRow remote, {
+    required bool confirmerKnown,
+    required int nowMs,
+  }) {
     MediaLinkRow incoming = _normalizedConfirmer(remote);
     if (!confirmerKnown &&
         local != null &&
@@ -886,18 +1104,13 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
         isUserConfirmed: false,
       );
     }
-    if (local != null && !mediaLinkRemoteWins(local, incoming, nowMs: now)) {
-      return false;
+    if (local != null && !mediaLinkRemoteWins(local, incoming, nowMs: nowMs)) {
+      return null;
     }
-    incoming = incoming.copyWith(
-      updatedAt: capFutureSyncStamp(incoming.updatedAt, nowMs: now),
+    return incoming.copyWith(
+      updatedAt: capFutureSyncStamp(incoming.updatedAt, nowMs: nowMs),
     );
-    // toCompanion(false)：null 列（deletedAt / role / reason …）必须显式写成
-    // NULL。直接传数据类时 drift 按 nullToAbsent 省略 null 列，冲突更新就保留
-    // 本机旧值——对端复活一条连接时墓碑会原地不动。
-    await into(mediaLinks).insertOnConflictUpdate(incoming.toCompanion(false));
-    return true;
-  });
+  }
 
   Expression<bool> _mediaLinkTouches(
     $MediaLinksTable t,

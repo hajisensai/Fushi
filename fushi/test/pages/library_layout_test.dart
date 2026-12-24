@@ -57,6 +57,10 @@ class _MemoryStore implements SectionTabOrderStore {
 
   @override
   Future<void> write(String orderKey, List<String> next) async => ids = next;
+
+  @override
+  Listenable changesOf(Set<String> orderKeys) =>
+      const AlwaysStoppedAnimation<double>(0);
 }
 
 void main() {

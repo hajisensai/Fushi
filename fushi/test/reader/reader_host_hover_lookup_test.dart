@@ -3,6 +3,7 @@ import 'dart:ui' show Offset, Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
@@ -156,14 +157,16 @@ void main() {
         initialCharOffset: -1,
         initialCharOffsetEnd: -1,
         initialFragment: null,
-        chromeTopInset: 0,
-        chromeBottomInset: 0,
-        dartPageWidth: 800,
-        dartPageHeight: 600,
-        marginTop: 0,
-        marginBottom: 0,
-        marginLeft: 0,
-        marginRight: 0,
+        layout: ReaderLayoutGeometry(
+          chromeTopInset: 0,
+          chromeBottomInset: 0,
+          pageWidth: 800,
+          pageHeight: 600,
+          marginTop: 0,
+          marginBottom: 0,
+          marginLeft: 0,
+          marginRight: 0,
+        ),
         blurImages: false,
         revealedKeys: <String>[],
         perfTraceEnabled: false,

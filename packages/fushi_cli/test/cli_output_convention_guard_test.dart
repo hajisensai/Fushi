@@ -77,8 +77,6 @@ const Map<String, int> _kEncoderLedger = <String, int>{
   'fushi_server/lib/src/commands/dict_commands.dart': 1,
   // Plex 凭据文件（缩进两格的既有落盘格式）。
   'fushi_server/lib/src/commands/media_server_commands.dart': 1,
-  // 漫画 OCR 结果的旁路 JSON 文件。
-  'fushi_server/lib/src/commands/ocr_commands.dart': 1,
   // AI 字幕失败时落盘的专名表候选（缩进一格的既有格式）。
   'fushi_server/lib/src/commands/subgen_commands.dart': 1,
   // `subs search` 的结果缓存文件。

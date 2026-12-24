@@ -159,12 +159,6 @@ abstract final class StateErrorReceivers {
       '_requireMangaRow：漫画不在',
     ),
     Allowance(
-      'packages/fushi_engine/lib/sync/local_library_host_service/video_metadata.part.dart',
-      StateErrorReceivers.onKind,
-      1,
-      'loadVideoMetadataWork：作品不在',
-    ),
-    Allowance(
       'packages/fushi_server/lib/src/commands/video_commands.dart',
       StateErrorReceivers.onKind,
       1,

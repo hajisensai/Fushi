@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// BUG-1017 源码守卫：固定版式 SVG 竖排 EPUB 打开一片空白。
@@ -99,6 +100,23 @@ void main() {
       RegExp(r"getElementById\('fushi-cloak'\)").allMatches(iife).length >= 2,
       isTrue,
       reason: '兜底 microtask 与尾部快路径两处都要摘 fushi-cloak',
+    );
+  });
+
+  test('引擎没装上的失败路径由宿主摘文档遮罩（引擎不在就没有别人会摘）', () {
+    const String pages = 'lib/src/pages/implementations/reader_fushi';
+    expect(
+      read('$pages/webview.part.dart'),
+      contains('revealDocument: () => _revealBodyDocument(controller),'),
+      reason: '装章流水线失败',
+    );
+    final String failed = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    ).bodyCode('_onRestoreFailed', owner: '_ReaderNavigation');
+    expect(
+      failed.indexOf('_revealBodyDocument(controller)'),
+      allOf(isNonNegative, lessThan(failed.indexOf('if (!failure.revealed'))),
+      reason: '看门狗到点 / 文档装载失败',
     );
   });
 }

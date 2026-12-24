@@ -282,8 +282,8 @@ class StudySession {
       : 'seg:${segmentUids.first}';
 }
 
-/// 从事实派生会话列表，按结束时刻倒序（派生在 Rust：`native/fushi_compute/src/stats.rs`
-/// 的 `derive_sessions`，BUG-4960 起没有 Dart 实现）。
+/// 从事实派生会话列表，按结束时刻倒序（派生在 Rust：
+/// `native/fushi_compute/src/stats/state.rs`，BUG-4960 起没有 Dart 实现）。
 ///
 /// 规则：游戏以 [gameSessions]（`galgame_sessions` 行）为骨架，一行一会话，吸收时间区间
 /// 相交的同游戏非零段；骨架窗口（最早一条骨架的起点）之前的游戏段不做会话（调用方按
@@ -292,7 +292,7 @@ class StudySession {
 /// 相邻间隔 ≤ [gap] 归并（会话 title 取组内最后一段非空的 title 快照）。[segments] 里写零
 /// 的行（用户已删）不进任何会话；legacy 日行没有 uid、没有起止时刻，本来就不在这里。
 ///
-/// 统计页读的是 [StatFacts.sessions]（[loadStatFacts] 在后台 isolate 里一并派生）；
+/// 统计页读的是 [StatFacts.sessions]（随 [loadStatFacts] 一并派生）；
 /// 本函数是同一派生的小输入入口，会同步调原生库。
 List<StudySession> deriveStudySessions({
   required List<StudySegmentRow> segments,
@@ -300,8 +300,10 @@ List<StudySession> deriveStudySessions({
   Map<String, String> gameNamesById = const <String, String>{},
   Duration gap = kStudySessionGap,
 }) => deriveStatFacts(
-  segments: segments,
-  gameSessions: gameSessions,
-  gameNames: gameNamesById,
+  StatChanges()
+    ..gameSessions(gameSessions)
+    ..gameNames(gameNamesById)
+    ..upsertSegments(segments),
+  StatViewRequest(skeletonLimit: gameSessions.length),
   gap: gap,
 ).sessions;

@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_ingest_pace.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
@@ -567,7 +568,7 @@ void main() {
           'abababababababababababababababababababababababababababababababab',
           reason: '每个事务都带这一轮的指纹',
         );
-        expect(q['maxItems'], kSrsSync4OldRootSliceItems);
+        expect(q['maxItems'], kSrsIngestSliceMin);
       }
       expect(r.applied, 2, reason: '新根的段不在位置上，只有旧根落的');
       expect(r.errors, contains('old root: seg-3-4: Deferred'));
@@ -629,7 +630,7 @@ void main() {
         keyHex: null,
         report: report,
         nowMs: () => 1,
-        sliceItems: 4,
+        pace: SrsIngestPace(min: 4, max: 4),
       );
       final List<Map<String, Object?>> ings = host.requests
           .where((Map<String, Object?> q) => q['op'] == 'oldroot_ingest')

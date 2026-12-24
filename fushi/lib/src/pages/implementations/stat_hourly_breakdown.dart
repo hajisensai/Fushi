@@ -10,7 +10,7 @@ const int kStatHourlyBuckets = 24;
 /// - v67 之前 `reading_hourly_logs` 没有 `format` 列，同一小时的 EPUB / PDF / 漫画
 ///   时长在写入时就被加成了一行，信息已经丢了，事后没有任何依据能把它分开；
 /// - 云聚合从不带 format 的旧端拿到的逐时差额同样无法归因，落在 `''` 桶
-///   （`addUnattributedHourlyReadingTime`）。
+///   （`raiseReadingHourlyLogs`）。
 ///
 /// 这些行**不得**被默默归进任何一个阅读面。把它们算进 EPUB 只是让图好看，代价是
 /// 给用户编造一个数据里根本不存在的归属。UI 的义务是把它单独画出来、并写明它是

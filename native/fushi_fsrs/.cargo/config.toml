@@ -10,5 +10,12 @@
 # 守卫：src/store/compact.rs 的 tests::temp_store_compiled_to_files。
 # `force = true`：环境里已有的 LIBSQLITE3_FLAGS（CI / 本机 shell 残留）也被这里覆盖，产物恒为 TEMP_STORE=1；
 # build_android_so.* 再按产物字节核对一遍。
+#
+# 语句日志（带触发器 / 可能中途 ABORT 的语句在改页之前留的旧页，sub-journal）在内存里放到 124 KiB 才落临时文件（SQLite 缺省
+# 64 KiB）。上限是 128 KiB：落文件时 SQLite 按这个大小整块写，而它的 unix VFS 单次写只认低 17 位（`seekAndWriteFd` 的
+# `nBuf &= 0x1ffff`），262144 这样的整块变成写 0 字节，Linux / macOS / Android / iOS 上那条语句报「database or disk is
+# full」。守卫：src/store/compact.rs 的 tests::statement_journal_spills_to_disk。
+#一次命令写几千条带触发器的语句，一笔事务里只要有一条越过缺省值，后面每条语句的每一页都改走临时文件：.apkg
+# 导入有 27% 的时间在写它（BUG-6382）。每条语句结束就清空，占用以一条语句碰的页数计，仍有上限。
 [env]
-LIBSQLITE3_FLAGS = { value = "-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1", force = true }
+LIBSQLITE3_FLAGS = { value = "-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976", force = true }

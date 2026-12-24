@@ -697,7 +697,9 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
   /// 可视化页看结果（结果仍只进草稿）。AI 模块关着时没有这个按钮。
   FushiToolbarItem? get _aiItem {
     if (_type == null ||
-        !isAiModuleEnabled(ref.watch(appProvider).moduleVisibility)) {
+        !isAiModuleEnabled(
+          ref.watch(appProvider.select((AppModel m) => m.moduleVisibility)),
+        )) {
       return null;
     }
     return FushiToolbarItem(
@@ -1012,7 +1014,9 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool native = srsTemplateIsNative(_front.text);
     final AnkiRenderedCard? shown = _shown;
-    final String language = ref.read(appProvider).defaultContentLanguage;
+    final String language = ref.watch(
+      appProvider.select((AppModel m) => m.defaultContentLanguage),
+    );
     final List<String>? reasons = !native || shown == null
         ? null
         : srsForcedNativeHtmlCard(
@@ -1068,7 +1072,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
       ctx,
     );
     final bool aiEnabled = isAiModuleEnabled(
-      ref.watch(appProvider).moduleVisibility,
+      ref.watch(appProvider.select((AppModel m) => m.moduleVisibility)),
     );
     return Column(
       key: const ValueKey<String>('srs-template-visual'),
@@ -1133,7 +1137,9 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final AnkiRenderedCard? card = _preview.card;
     final AnkiRenderedCard? shown = _shown;
-    final String language = ref.read(appProvider).defaultContentLanguage;
+    final String language = ref.watch(
+      appProvider.select((AppModel m) => m.defaultContentLanguage),
+    );
     final SrsNoteView? sample = _sample;
     final String sampleLabel = sample == null
         ? t.srs_note_types_preview_placeholder

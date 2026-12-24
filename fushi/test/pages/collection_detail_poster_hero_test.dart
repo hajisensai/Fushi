@@ -1,7 +1,9 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -13,16 +15,18 @@ import 'package:fushi/src/media/collections/collection_art_scrape.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/pages/implementations/media_collection_grid_detail_page.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiTooltip;
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:path/path.dart' as p;
 
 import '../helpers/pump_real_until.dart';
 
-/// 合集详情页头部（重设计外壳，2026-11-16 所有者「封面显示位置有问题」「合集样式
-/// 都改成这种」）：所有合集都是同一个海报 hero（[MediaPosterDetailHero]）——横版
-/// 背景带（合集附加图组里 position 最小且文件还在的那张；没有就封面模糊垫底）与
-/// 斜放封面在同一块里，标题下「共 N 项」、类型 / 评分 / 年份胶囊、简介，「编辑
-/// 标签」在 hero 的动作行；不再有上下分开的信息卡 + 系列横幅。
+/// 合集详情页头部（重设计外壳）：有横版背景图时是海报 hero（背景带、斜放封面、标题、
+/// 「共 N 项」、胶囊、简介在同一块里）；没有背景图时是平铺的一行资料（用户 2026-12-23
+/// 「左边那个直接移除、全部平铺」），宽屏连同搜索 / 视图动作排在一行。
 void main() {
   setUp(() {
     LocaleSettings.setLocale(AppLocale.zhCn);
@@ -37,14 +41,18 @@ void main() {
     ({FushiSeriesMeta meta, String? summary})? Function()?
     collectionSeriesFallback,
     Listenable? memberInfoRefresh,
+    Future<bool> Function()? onPickBanner,
+    double width = 1400,
+    ThemeData? theme,
   }) async {
-    tester.view.physicalSize = const Size(1400, 1200);
+    tester.view.physicalSize = Size(width, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(
+          theme: theme,
           home: MediaCollectionGridDetailPage(
             database: db,
             collection: collection,
@@ -58,6 +66,7 @@ void main() {
             artScrape: artScrape,
             collectionSeriesFallback: collectionSeriesFallback,
             memberInfoRefresh: memberInfoRefresh,
+            onPickBanner: onPickBanner,
           ),
         ),
       ),
@@ -173,7 +182,7 @@ void main() {
     );
   });
 
-  testWidgets('没有刮削资料也没有背景图：同一个海报 hero，只是没有背景图 / 资料胶囊', (
+  testWidgets('没有背景图：平铺头部，不画海报 hero、不重复封面，统计与搜索同一行', (
     WidgetTester tester,
   ) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -185,33 +194,188 @@ void main() {
     ))!;
     await pumpDetail(tester, db, collection);
 
-    final Finder heroKey = find.byKey(
+    final Finder header = find.byKey(
       const ValueKey<String>('collection_detail_poster_hero'),
     );
-    expect(heroKey, findsOneWidget);
-    final MediaPosterDetailHero hero = tester.widget<MediaPosterDetailHero>(
-      find.descendant(
-        of: heroKey,
-        matching: find.byType(MediaPosterDetailHero),
-      ),
+    expect(header, findsOneWidget);
+    expect(find.byType(MediaPosterDetailHero), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('collection_detail_header_cover')),
+      findsNothing,
     );
-    expect(hero.backdrop, isNull);
-    expect(hero.summary, isNull);
-    expect(hero.pills, isEmpty);
+    // 宽屏：合集名在页头那一行从一开始就看得见，正文不再重复一行。
+    expect(find.text('Plain'), findsOneWidget);
+    expect(
+      tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.text('Plain'),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity,
+      1,
+    );
+    final Rect stats = tester.getRect(
+      find.byKey(const ValueKey<String>('collection_detail_hero_meta')),
+    );
+    final Rect search = tester.getRect(
+      find.byKey(const ValueKey<String>('collection_detail_search')),
+    );
+    expect(stats.center.dy, moreOrLessEquals(search.center.dy, epsilon: 1));
     expect(
       find.descendant(
-        of: heroKey,
+        of: header,
         matching: find.byKey(
           const ValueKey<String>('collection_detail_edit_tags'),
         ),
       ),
       findsOneWidget,
     );
-    expect(
-      find.byKey(const ValueKey<String>('collection_detail_series_rating')),
-      findsNothing,
-    );
+    expect(tester.takeException(), isNull);
   });
+
+  testWidgets('桌面宽屏资料只有一行但比工具高：搜索与动作仍和资料同一中线', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final int cid = await db.createMediaCollection('Plain');
+    await db.addToCollection(cid, MediaKind.epub, 'u1');
+    await pumpDetail(
+      tester,
+      db,
+      (await db.getMediaCollectionById(cid))!,
+      // 行高撑大，让这一行资料高过工具（40）又不到两行。
+      theme: ThemeData(
+        textTheme: const TextTheme(
+          bodyMedium: TextStyle(fontSize: 14, height: 3.4),
+        ),
+      ),
+    );
+
+    Rect rect(String key) =>
+        tester.getRect(find.byKey(ValueKey<String>(key)).first);
+    final Rect stats = rect('collection_detail_hero_meta');
+    final Rect search = rect('collection_detail_search');
+    final Rect select = rect('collection_detail_select');
+    expect(
+      stats.height,
+      greaterThan(math.max(search.height, select.height)),
+      reason: '前提：一行资料比工具高',
+    );
+    expect(search.center.dy, moreOrLessEquals(stats.center.dy, epsilon: 1));
+    expect(select.center.dy, moreOrLessEquals(stats.center.dy, epsilon: 1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('宽屏标签折成好几行：搜索与动作停在第一行，不悬在半腰', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final int cid = await db.createMediaCollection('Tagged');
+    await db.addToCollection(cid, MediaKind.epub, 'u1');
+    for (int i = 0; i < 24; i++) {
+      final int tag = await db.createTag('一个比较长的标签 $i', 0xFF3F51B5);
+      await db.addTagToCollection(cid, tag);
+    }
+    await pumpDetail(tester, db, (await db.getMediaCollectionById(cid))!);
+
+    Rect rect(String key) =>
+        tester.getRect(find.byKey(ValueKey<String>(key)).first);
+    final Rect header = rect('collection_detail_poster_hero');
+    final Rect stats = rect('collection_detail_hero_meta');
+    final Rect search = rect('collection_detail_search');
+    final Rect select = rect('collection_detail_select');
+    final Rect tags = rect('collection_detail_tag_row');
+    expect(tags.height, greaterThan(search.height * 2), reason: '标签要真折了好几行');
+    expect(select.top, moreOrLessEquals(stats.top, epsilon: 4));
+    expect(search.center.dy, moreOrLessEquals(select.center.dy, epsilon: 1));
+    expect(search.bottom, lessThan(header.center.dy));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏页头合集名省略后，悬停看得到全名；放得下时不挂提示', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    Finder tooltip(String name) => find.byWidgetPredicate(
+      (Widget w) => w is FushiTooltip && w.message == name,
+    );
+    final int shortId = await db.createMediaCollection('Short');
+    await db.addToCollection(shortId, MediaKind.epub, 'u1');
+    await pumpDetail(tester, db, (await db.getMediaCollectionById(shortId))!);
+    expect(tooltip('Short'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final String name = '很长很长的一个合集名字' * 12;
+    final int cid = await db.createMediaCollection(name);
+    await db.addToCollection(cid, MediaKind.epub, 'u1');
+    await pumpDetail(tester, db, (await db.getMediaCollectionById(cid))!);
+    expect(tooltip(name), findsOneWidget);
+    expect(find.text(name), findsOneWidget);
+
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(tooltip(name)));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text(name), findsNWidgets(2), reason: '气泡里是全名');
+  });
+
+  testWidgets('页头图片动作与删除在 Apple 外观下各是各的字形', (WidgetTester tester) async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final int cid = await db.createMediaCollection('Icons');
+    await db.addToCollection(cid, MediaKind.epub, 'u1');
+    await pumpDetail(
+      tester,
+      db,
+      (await db.getMediaCollectionById(cid))!,
+      onPickBanner: () async => false,
+      artScrape: CollectionArtScrape(
+        database: db,
+        thumbnailsDirectory: Directory.systemTemp,
+        servicesEnabled: () => true,
+      ),
+    );
+    final List<IconData> glyphs = <IconData>[
+      for (final String key in <String>[
+        'collection_detail_rename',
+        'collection_detail_header_save_order',
+        'collection_detail_header_banner',
+        'collection_detail_art_scrape',
+        'collection_detail_art_clear',
+        'collection_detail_delete',
+      ])
+        fushiAppleIcon(
+          tester
+              .widget<FushiIconButton>(find.byKey(ValueKey<String>(key)))
+              .icon,
+        )!,
+    ];
+    expect(glyphs.toSet(), hasLength(glyphs.length), reason: '$glyphs');
+  });
+
+  for (final double width in <double>[360, 600, 760, 1000, 1600]) {
+    testWidgets('平铺头部在 $width 宽不溢出，成员铺满整行', (WidgetTester tester) async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final int cid = await db.createMediaCollection('很长很长的一个合集名字' * 3);
+      for (int i = 0; i < 5; i++) {
+        await db.addToCollection(cid, MediaKind.epub, 'u$i');
+      }
+      final MediaCollectionRow collection = (await db.getMediaCollectionById(
+        cid,
+      ))!;
+      await pumpDetail(tester, db, collection, width: width);
+      expect(tester.takeException(), isNull);
+      final Rect first = tester.getRect(find.text('u0'));
+      expect(first.left, lessThan(60));
+    });
+  }
 
   // BUG-6012：「获取各卷封面与横幅」的横幅贴在每卷的背景图上（item_images），合集页
   // 经书架借来的那卷（collectionSeriesFallback）显示，不再另读刮削层的第二份横幅。
@@ -228,16 +392,11 @@ void main() {
       } catch (_) {}
     });
 
+    // 没有背景图时头部是平铺资料，没有海报 hero。
     ImageProvider? heroBackdrop(WidgetTester tester) => tester
-        .widget<MediaPosterDetailHero>(
-          find.descendant(
-            of: find.byKey(
-              const ValueKey<String>('collection_detail_poster_hero'),
-            ),
-            matching: find.byType(MediaPosterDetailHero),
-          ),
-        )
-        .backdrop;
+        .widgetList<MediaPosterDetailHero>(find.byType(MediaPosterDetailHero))
+        .firstOrNull
+        ?.backdrop;
 
     String? backdropPath(ImageProvider? image) => image == null
         ? null

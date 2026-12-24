@@ -48,6 +48,8 @@ void main() {
     final ImageProvider png = resizedFileImage(File('a/003.png'));
     expect(png, isA<ResizeImage>());
     expect((png as ResizeImage).imageProvider, isA<FileImage>());
+    expect(png.width, kLocalCoverDecodePixelWidth);
+    expect(png.allowUpscaling, isFalse);
     expect(
       resizedFileImage(File('x.avif'), width: 240),
       AvifFileImage(File('x.avif'), maxWidth: 240),

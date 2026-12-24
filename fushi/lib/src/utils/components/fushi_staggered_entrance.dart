@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// 冷启动首帧的进场开关。
@@ -172,7 +173,9 @@ class _FushiStaggeredEntranceState extends State<FushiStaggeredEntrance>
     if (_playedGeneration == generation) return;
     _playedGeneration = generation;
     final bool open = scope?.isOpen ?? !FushiColdStartEntrance.pending;
-    if (!open || !fushiMotionEnabled(context)) {
+    if (!open ||
+        !fushiMotionEnabled(context) ||
+        FushiZoomPageRoute.arrivingIn(context)) {
       _controller.value = 1;
       return;
     }

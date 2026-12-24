@@ -412,12 +412,22 @@ final class ManagedFileKeeper {
         await _ledger.revive(referenced);
         report.revived += referenced.length;
       }
+      // 释放这些文件的提交先落盘再动文件：断电后库不会退回到还引用它们的状态。写锁已
+      // 拿到，之后不会再有新的引用提交进来。
+      if (rows.any((ManagedFileRow row) {
+        final ManagedFileKey? key = _keyOf(row);
+        return key != null && !referenced.contains(key);
+      })) {
+        await _db.flushCommitsToDisk();
+      }
       for (final ManagedFileRow row in rows) {
         final ManagedFileKey? key = _keyOf(row);
         if (key == null || referenced.contains(key)) continue;
         await _reclaimOneLocked(row, key, report, tombstones, done);
       }
     });
+    // 墓碑的账本键也先落盘：递归删到一半断电，下一轮仍按墓碑键接着删。
+    if (tombstones.isNotEmpty) await _db.flushCommitsToDisk();
     for (final ({String path, ManagedFileKey tomb, ManagedFileKey key}) t
         in tombstones) {
       seen.add(t.tomb);

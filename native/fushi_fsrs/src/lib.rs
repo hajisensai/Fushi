@@ -25,6 +25,8 @@
 //!   （开机时钟：含睡眠、不受改系统时间影响，可信时间按它推算，见 boot_clock.rs）/
 //!   ffsrs_predict_tss / ffsrs_calibration_report
 //!   （复习统计页的校准图与 UM+：FSRS 时间序列切分的留出预测、分箱与自助法区间，见 calibration.rs）/
+//!   ffsrs_training_set_new / ffsrs_training_set_free / ffsrs_training_set_view
+//!   （FSRS 训练集句柄，见 training_set.rs；从复习库选出来的入口是 store/ffi.rs 的 ffsrs_store_training_set）/
 //!   ffsrs_volume_free_bytes / ffsrs_volume_id
 //!   （某路径所在卷的可用空间与卷身份：app 与无头服务端写备份前查空间，与复习库压缩共用 store/compact.rs 的平台实现）
 //!   ffsrs_age_encrypt
@@ -50,6 +52,7 @@ pub mod store;
 pub mod style_dedup;
 pub mod sync2;
 pub mod text_import;
+pub mod training_set;
 
 /// 协议 4 的规范 ID 与别名规则；Dart 经 `ffsrs_call` 的 `ids` 向它要 ID（见模块说明）。
 pub mod gen4_ids;
@@ -64,10 +67,11 @@ use std::time::Duration;
 
 use fsrs::{
     CombinedProgressState, ComputeParametersInput, ComputeParametersVersion, DEFAULT_PARAMETERS,
-    FSRS, FSRS6_DEFAULT_PARAMETERS, FSRSError, FSRSItem, FSRSReview, MemoryState,
+    FSRS, FSRS6_DEFAULT_PARAMETERS, FSRSError, MemoryState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use training_set::TrainingSet;
 
 /// C ABI 版本。Dart 侧加载时比对，不一致视为库不可用（不崩）。4：删掉整批搜索语料的 `ffsrs_search_corpus_*` / `ffsrs_search_chunk_*`（L-5）。
 /// 5：`ffsrs_history_select` 列模式每条日志从 3 个串改为 4 个串（多 cardId，`offs` 长 `4n+1`；BUG-4218）。
@@ -85,8 +89,19 @@ use serde_json::{Value, json};
 /// 10：查词捐赠分支单独增加 ffsrs_age_encrypt，未含卷 API。
 /// 11：合流后同时提供卷 API 和捐赠加密，拒绝两种不完整的旧符号集。
 /// 12：`study` 回包 `counts` 每行加第 10 项「每日上限截断前的合格复习数」，旧库的回包没有它。
-/// 13：复习库安全重建的命令 `collection_rebuild_*`；`purge` 的 `kept` 参数与回包，旧库会把它当没说、把还留着原文的旧库瞒过去。
-pub const ABI_VERSION: i32 = 13;
+/// 13～16 在两条分支上各自长过：复习库重建那边的 13 与下面内核训练集那边的 13～16 含义不同，合流后的 17 才同时有两边。
+/// 13（重建分支）：复习库安全重建的命令 `collection_rebuild_*`；`purge` 的 `kept` 参数与回包，旧库会把它当没说、把还留着
+/// 原文的旧库瞒过去。
+/// 13：`dup_groups` 自己去掉标过「不是重复」的对（以前由 Dart 去；旧库配新绑定会让用户标过的建议不声不响地回来），`study`
+/// 支持 `then`，读命令加 `attention`、`reviewed_decks` 换成 `limit_unit_legacy`。
+/// 14：读命令加 `note_fields`（成批只读几个字段的原文），旧库没有它、「按词频重排新卡」会报未知读命令。
+/// 15：`import_drafts` 的输入可以是多个字节块、按序接起来是整份，请求认 `echoEdits`。旧库只读第一块：一批里后面的草稿会
+/// 不声不响地丢掉。
+/// 16：FSRS 训练集留在内核里：`ffsrs_store_training_set` 按牌组选出句柄（换掉把整份训练集搬给 Dart 的
+/// `ffsrs_store_optimizer_items` / `_calibration_items`），`ffsrs_fit` / `ffsrs_predict_tss` 改收句柄，加
+/// `ffsrs_training_set_new` / `_free` / `_view`。
+/// 17：上面两条分支合流，拒绝只有其中一边的旧库。
+pub const ABI_VERSION: i32 = 17;
 
 /// 钉定的 fsrs-rs 源码版本，写进参数组的 algorithmRev：crates.io `fsrs = "=7.0.0"` 包内 `.cargo_vcs_info.json`
 /// 记的发布提交（与 GitHub tag v7.0.0 的 `47b8a16f…` 是同父的两个 bump 提交，只差 Cargo.toml / Cargo.lock）。
@@ -160,81 +175,6 @@ impl Memory {
             difficulty: self.d,
             stability_fast: self.sf.unwrap_or(self.s),
         }
-    }
-}
-
-/// 优化 / 评估的训练集，打包形态（`ffsrs_fit` 的输入，BUG-3745）。
-///
-/// 每张卡只传一份完整历史（`ratings` / `delta_days` 按 `card_offsets` 切段），外加按评分时刻排好序的
-/// 训练条目 `(item_cards[i], item_lengths[i])`：第 i 条 = 卡 `item_cards[i]` 的前 `item_lengths[i]` 次评分。
-/// fsrs-rs 的 API 收 `Vec<FSRSItem>`（每条自带一份前缀），前缀在这里展开：Dart 侧与 FFI 边界只有
-/// O(总评分数) 的数据，展开后的 O(Σ 前缀长度) 只存在于本次调用期间的 Rust 堆上。
-struct TrainingSet<'a> {
-    ratings: &'a [u8],
-    delta_days: &'a [f32],
-    card_offsets: &'a [u32],
-    /// 每张卡的 ID（可空）；按条目展开成 fsrs-rs 要的「与 train_set 对齐的 card_ids」。
-    card_ids: Option<&'a [i64]>,
-    item_cards: &'a [u32],
-    item_lengths: &'a [u32],
-}
-
-impl TrainingSet<'_> {
-    fn validate(&self) -> Result<(), String> {
-        let n_cards = self.card_offsets.len().saturating_sub(1);
-        if self.card_offsets.first() != Some(&0) {
-            return Err("bad training set: card_offsets must start at 0".into());
-        }
-        if self.card_offsets.windows(2).any(|w| w[0] > w[1]) {
-            return Err("bad training set: card_offsets must be non-decreasing".into());
-        }
-        if self.card_offsets[n_cards] as usize != self.ratings.len() {
-            return Err("bad training set: card_offsets do not cover the reviews".into());
-        }
-        if self.card_ids.is_some_and(|ids| ids.len() != n_cards) {
-            return Err("bad training set: one card id per card".into());
-        }
-        for (&card, &len) in self.item_cards.iter().zip(self.item_lengths) {
-            let card = card as usize;
-            if card >= n_cards {
-                return Err(format!("bad training set: item card {card} out of range"));
-            }
-            let history = (self.card_offsets[card + 1] - self.card_offsets[card]) as usize;
-            if len == 0 || len as usize > history {
-                return Err(format!(
-                    "bad training set: prefix length {len} for a {history}-review card"
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// 展开成 fsrs-rs 的条目（顺序 = 输入顺序，即按评分时刻）。`with_card_ids` 时同时给出对齐的 card_ids。
-    fn expand(&self, with_card_ids: bool) -> (Vec<FSRSItem>, Option<Vec<i64>>) {
-        let items = self
-            .item_cards
-            .iter()
-            .zip(self.item_lengths)
-            .map(|(&card, &len)| {
-                let from = self.card_offsets[card as usize] as usize;
-                let to = from + len as usize;
-                FSRSItem {
-                    reviews: self.ratings[from..to]
-                        .iter()
-                        .zip(&self.delta_days[from..to])
-                        .map(|(&rating, &delta_t)| FSRSReview {
-                            rating: rating as u32,
-                            delta_t,
-                        })
-                        .collect(),
-                }
-            })
-            .collect();
-        let card_ids = match (with_card_ids, self.card_ids) {
-            (true, Some(ids)) => Some(self.item_cards.iter().map(|&c| ids[c as usize]).collect()),
-            _ => None,
-        };
-        (items, card_ids)
     }
 }
 
@@ -369,59 +309,15 @@ pub extern "C" fn ffsrs_call(request: *const c_char) -> *mut c_char {
 /// - `evaluate_tss`：时间序列切分的外样本评估（第六轮审查第 11 条）：每折只用之前的数据训练、在之后的数据上评估，
 ///   FSRS-7 34 个参数在训练集内过拟合的优势不会被算进去。条目必须按复习时间排好序。
 ///
-/// 两种评估与旧的 JSON 口径一致，不带 card_ids。训练集见 [TrainingSet]：
-/// `ratings` / `delta_days` 长 `n_reviews`，`card_offsets` 长 `n_cards + 1`，`card_ids` 长 `n_cards`（可空），
-/// `item_cards` / `item_lengths` 长 `n_items`。
+/// 两种评估与旧的 JSON 口径一致，不带 card_ids。`set` 是训练集句柄（training_set.rs），只读、调用期间借用。
 ///
 /// - `cancel`：调用方持有的 int32，任意线程写非 0 即请求取消；取消后返回 `{"error":"cancelled"}`，不留半成品。
 /// - `progress`：长度 2 的 int64 数组 [已处理, 总数]，参数优化运行中持续写入，可从别的 isolate 读。
 ///   两者都可为空指针，只对 `compute_parameters` 生效。
-/// `ffsrs_fit` / `ffsrs_predict_tss` 共用的训练集入口：校验缓冲指针、按长度切片并整体校验。
-/// 调用方自己的输出缓冲（`out`）由调用方先行检查。
-#[allow(clippy::too_many_arguments)]
-fn training_set_from_raw<'a>(
-    ratings: *const u8,
-    delta_days: *const f32,
-    n_reviews: usize,
-    card_offsets: *const u32,
-    card_ids: *const i64,
-    n_cards: usize,
-    item_cards: *const u32,
-    item_lengths: *const u32,
-    n_items: usize,
-) -> Result<TrainingSet<'a>, String> {
-    if card_offsets.is_null()
-        || item_cards.is_null()
-        || item_lengths.is_null()
-        || (n_reviews > 0 && (ratings.is_null() || delta_days.is_null()))
-    {
-        return Err("null buffer".into());
-    }
-    let set = TrainingSet {
-        ratings: bytes(ratings, n_reviews),
-        delta_days: bytes(delta_days, n_reviews),
-        card_offsets: bytes(card_offsets, n_cards + 1),
-        card_ids: (!card_ids.is_null()).then(|| bytes(card_ids, n_cards)),
-        item_cards: bytes(item_cards, n_items),
-        item_lengths: bytes(item_lengths, n_items),
-    };
-    set.validate()?;
-    Ok(set)
-}
-
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn ffsrs_fit(
     request: *const c_char,
-    ratings: *const u8,
-    delta_days: *const f32,
-    n_reviews: usize,
-    card_offsets: *const u32,
-    card_ids: *const i64,
-    n_cards: usize,
-    item_cards: *const u32,
-    item_lengths: *const u32,
-    n_items: usize,
+    set: *const TrainingSet,
     cancel: *const AtomicI32,
     progress: *const AtomicI64,
 ) -> *mut c_char {
@@ -431,30 +327,16 @@ pub extern "C" fn ffsrs_fit(
         let req = read_request(request)?;
         let op = str_field(&req, "op")?;
         let algorithm = Algorithm::parse(str_field(&req, "algorithm")?)?;
-        if n_items == 0 {
-            return Err("not enough data".into());
-        }
-        let set = training_set_from_raw(
-            ratings,
-            delta_days,
-            n_reviews,
-            card_offsets,
-            card_ids,
-            n_cards,
-            item_cards,
-            item_lengths,
-            n_items,
-        )?;
+        let set = training_set::non_empty(set)?;
         match op {
             "compute_parameters" => {
-                let (items, card_ids) = set.expand(true);
                 let state = CombinedProgressState::new_shared();
                 let done = Arc::new(AtomicBool::new(false));
                 let watcher =
                     spawn_watcher(state.clone(), done.clone(), cancel_addr, progress_addr);
                 let input = ComputeParametersInput {
-                    train_set: items,
-                    card_ids,
+                    train_set: set.expand(),
+                    card_ids: set.item_card_ids(),
                     progress: Some(state.clone()),
                     model_version: algorithm.compute_version(),
                     ..Default::default()
@@ -474,16 +356,14 @@ pub extern "C" fn ffsrs_fit(
                 // 训练集内评估：只用于展示「当前参数在这份数据上的 log loss」。
                 // 跨算法 / 新旧参数的采用判定一律用 evaluate_tss（外样本），见 PR6。
                 let model = build_model(algorithm, req.get("params"))?;
-                let (items, _) = set.expand(false);
                 let eval = model
-                    .evaluate(items, |_| true)
+                    .evaluate(set.expand(), |_| true)
                     .map_err(|e| format!("evaluate: {e:?}"))?;
                 Ok(json!({ "logLoss": eval.log_loss, "rmseBins": eval.rmse_bins }))
             }
             "evaluate_tss" => {
-                let (items, _) = set.expand(false);
                 let input = ComputeParametersInput {
-                    train_set: items,
+                    train_set: set.expand(),
                     model_version: algorithm.compute_version(),
                     ..Default::default()
                 };
@@ -533,22 +413,13 @@ fn spawn_watcher(
 /// `evaluate_tss` 同一切分，fsrs-rs `TimeSeriesSplit`；kuma3-anki-core 的 `FsrsCalibrationFinalFit` 同一做法）。
 /// 第一段只训练不预测。某一折数据不够训练（fsrs-rs NotEnoughData）就跳过那一折。
 ///
-/// 训练集参数同 [ffsrs_fit]（条目必须按复习时间排好序，要有卡 ID）；`request` = `{"algorithm", "folds"?}`（缺省 5）；
-/// `out` 长 `n_items`：第 i 条的预测，没预测的写 NaN。`progress` = `[已完成, 总数]`（按折累加各折的训练进度）。
+/// `set` 同 [ffsrs_fit]（条目必须按复习时间排好序，要有卡 ID）；`request` = `{"algorithm", "folds"?}`（缺省 5）；
+/// `out` 长 = 训练集的条目数：第 i 条的预测，没预测的写 NaN。`progress` = `[已完成, 总数]`（按折累加各折的训练进度）。
 /// 响应 `{"ok":{"folds":训练成功的折数,"predicted":条数}}` / `{"error":"…"}`，用 [ffsrs_free_string] 释放。
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn ffsrs_predict_tss(
     request: *const c_char,
-    ratings: *const u8,
-    delta_days: *const f32,
-    n_reviews: usize,
-    card_offsets: *const u32,
-    card_ids: *const i64,
-    n_cards: usize,
-    item_cards: *const u32,
-    item_lengths: *const u32,
-    n_items: usize,
+    set: *const TrainingSet,
     out: *mut f32,
     cancel: *const AtomicI32,
     progress: *const AtomicI64,
@@ -563,25 +434,13 @@ pub extern "C" fn ffsrs_predict_tss(
         if folds == 0 {
             return Err("folds must be positive".into());
         }
-        if n_items == 0 {
-            return Err("not enough data".into());
-        }
+        let set = training_set::non_empty(set)?;
+        let n_items = set.item_cards.len();
         if out_addr == 0 {
             return Err("null buffer".into());
         }
-        let set = training_set_from_raw(
-            ratings,
-            delta_days,
-            n_reviews,
-            card_offsets,
-            card_ids,
-            n_cards,
-            item_cards,
-            item_lengths,
-            n_items,
-        )?;
-        let (items, ids) = set.expand(true);
-        let ids = ids.ok_or("card ids required")?;
+        let items = set.expand();
+        let ids = set.item_card_ids().ok_or("card ids required")?;
         let out = unsafe { std::slice::from_raw_parts_mut(out_addr as *mut f32, n_items) };
         out.fill(f32::NAN);
         let segment = n_items / (folds + 1);
@@ -686,7 +545,7 @@ fn spawn_fold_watcher(
 
 /// 校准图与 UM+ 的一整份结果（[calibration::report]），一次调用：
 ///
-/// - 样本 `n` 条（与 `ffsrs_store_calibration_items` 的条目一一对应）：`cards` / `tags`（复习日志数字 ID）/ `ats`（毫秒）/
+/// - 样本 `n` 条（与训练集的校准条目列一一对应）：`cards` / `tags`（复习日志数字 ID）/ `ats`（毫秒）/
 ///   `elapsed`（距上次评分的复习日天数）/ `actual`（1 = 记住）/ `fsrs`（[ffsrs_predict_tss] 的预测，NaN = 没有）；
 /// - RWKV 回放预测 `n_rwkv` 条：`rwkv_tags` 与 `rwkv_preds`（可为 0 条）；
 /// - 范围 `n_scope` 张卡（0 = 全部）。
@@ -997,6 +856,12 @@ fn set_error(error_out: *mut *mut c_char, message: &str) {
         let text = CString::new(message.replace('\0', " ")).unwrap_or_default();
         unsafe { *error_out = text.into_raw() };
     }
+}
+
+fn error_text(message: &str) -> *mut c_char {
+    CString::new(message.replace('\0', " "))
+        .unwrap_or_default()
+        .into_raw()
 }
 
 fn bytes<'a, T>(ptr: *const T, n: usize) -> &'a [T] {
@@ -1539,10 +1404,10 @@ mod tests {
         }
     }
 
-    fn fit(op: &str, p: &Packed) -> Value {
-        let req = CString::new(json!({"op": op, "algorithm": "fsrs6"}).to_string()).unwrap();
-        let out = ffsrs_fit(
-            req.as_ptr(),
+    /// 经 C 入口建一份训练集：句柄，或者校验报的错。
+    fn build(p: &Packed) -> Result<*mut TrainingSet, String> {
+        let mut err: *mut c_char = std::ptr::null_mut();
+        let set = training_set::ffsrs_training_set_new(
             p.ratings.as_ptr(),
             p.deltas.as_ptr(),
             p.ratings.len(),
@@ -1552,9 +1417,21 @@ mod tests {
             p.item_cards.as_ptr(),
             p.item_lengths.as_ptr(),
             p.item_cards.len(),
-            std::ptr::null(),
-            std::ptr::null(),
+            &mut err,
         );
+        if set.is_null() {
+            let text = unsafe { CStr::from_ptr(err) }.to_str().unwrap().to_string();
+            ffsrs_free_string(err);
+            return Err(text);
+        }
+        Ok(set)
+    }
+
+    fn fit(op: &str, p: &Packed) -> Value {
+        let set = build(p).unwrap();
+        let req = CString::new(json!({"op": op, "algorithm": "fsrs6"}).to_string()).unwrap();
+        let out = ffsrs_fit(req.as_ptr(), set, std::ptr::null(), std::ptr::null());
+        training_set::ffsrs_training_set_free(set);
         let text = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_string();
         ffsrs_free_string(out);
         serde_json::from_str(&text).unwrap()
@@ -1562,18 +1439,10 @@ mod tests {
 
     #[test]
     fn training_set_expands_prefixes_in_item_order() {
-        let p = packed();
-        let set = TrainingSet {
-            ratings: &p.ratings,
-            delta_days: &p.deltas,
-            card_offsets: &p.offsets,
-            card_ids: Some(&p.ids),
-            item_cards: &p.item_cards,
-            item_lengths: &p.item_lengths,
-        };
-        set.validate().unwrap();
-        let (items, ids) = set.expand(true);
-        let flat: Vec<Vec<(u32, f32)>> = items
+        let handle = build(&packed()).unwrap();
+        let mut set = *unsafe { Box::from_raw(handle) };
+        let flat: Vec<Vec<(u32, f32)>> = set
+            .expand()
             .iter()
             .map(|i| i.reviews.iter().map(|r| (r.rating, r.delta_t)).collect())
             .collect();
@@ -1585,36 +1454,61 @@ mod tests {
                 vec![(3, 0.0), (1, 1.5), (4, 3.0)],
             ]
         );
-        assert_eq!(ids, Some(vec![11, 22, 11]));
-        assert_eq!(set.expand(false).1, None);
+        assert_eq!(set.item_card_ids(), Some(vec![11, 22, 11]));
+        set.card_ids.clear();
+        assert_eq!(set.item_card_ids(), None);
+    }
+
+    /// 借出来的列就是建进去的那几列；没有校准条目时报 0 条。
+    #[test]
+    fn training_set_view_lends_the_columns() {
+        let p = packed();
+        let set = build(&p).unwrap();
+        let mut counts = [9usize; 4];
+        let mut cols = [0usize; 11];
+        training_set::ffsrs_training_set_view(set, counts.as_mut_ptr(), cols.as_mut_ptr());
+        assert_eq!(counts, [5, 2, 3, 0]);
+        assert_eq!(bytes(cols[0] as *const u8, 5), p.ratings);
+        assert_eq!(bytes(cols[1] as *const f32, 5), p.deltas);
+        assert_eq!(bytes(cols[2] as *const u32, 3), p.offsets);
+        assert_eq!(bytes(cols[3] as *const i64, 2), p.ids);
+        assert_eq!(bytes(cols[4] as *const u32, 3), p.item_cards);
+        assert_eq!(bytes(cols[5] as *const u32, 3), p.item_lengths);
+        training_set::ffsrs_training_set_free(set);
+        training_set::ffsrs_training_set_free(std::ptr::null_mut());
+    }
+
+    /// 没有句柄、一条条目都没有：报错，不解引用、不 panic。
+    #[test]
+    fn fit_without_data_is_an_error() {
+        let req =
+            CString::new(json!({"op": "evaluate", "algorithm": "fsrs6"}).to_string()).unwrap();
+        let out = ffsrs_fit(
+            req.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+        let text = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_string();
+        ffsrs_free_string(out);
+        assert!(text.contains("null training set"), "{text}");
+        let mut p = packed();
+        p.item_cards.clear();
+        p.item_lengths.clear();
+        assert_eq!(fit("evaluate", &p)["error"], "not enough data");
     }
 
     #[test]
     fn fit_rejects_malformed_training_sets() {
         let mut p = packed();
         p.item_lengths[1] = 3; // 卡 1 只有 2 次评分
-        assert!(
-            fit("evaluate", &p)["error"]
-                .as_str()
-                .unwrap()
-                .contains("prefix length")
-        );
+        assert!(build(&p).unwrap_err().contains("prefix length"));
         let mut p = packed();
         p.item_cards[0] = 2;
-        assert!(
-            fit("evaluate", &p)["error"]
-                .as_str()
-                .unwrap()
-                .contains("out of range")
-        );
+        assert!(build(&p).unwrap_err().contains("out of range"));
         let mut p = packed();
         p.offsets[2] = 4;
-        assert!(
-            fit("evaluate", &p)["error"]
-                .as_str()
-                .unwrap()
-                .contains("cover")
-        );
+        assert!(build(&p).unwrap_err().contains("cover"));
         assert!(
             fit("nope", &packed())["error"]
                 .as_str()

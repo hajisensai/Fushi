@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTextField;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -638,7 +639,7 @@ void main() {
       await _openZoom(tester);
       final Finder field = find.descendant(
         of: find.byType(SubtitleWaveformZoomView),
-        matching: find.byType(TextField),
+        matching: find.byType(CupertinoTextField),
       );
       expect(field, findsOneWidget);
       await tester.ensureVisible(field);
@@ -675,7 +676,7 @@ void main() {
       await _openZoom(tester);
       final Finder field = find.descendant(
         of: find.byType(SubtitleWaveformZoomView),
-        matching: find.byType(TextField),
+        matching: find.byType(CupertinoTextField),
       );
       await tester.ensureVisible(field);
       await tester.pumpAndSettle();
@@ -702,7 +703,7 @@ void main() {
       await _openZoom(tester);
       final Finder field = find.descendant(
         of: find.byType(SubtitleWaveformZoomView),
-        matching: find.byType(TextField),
+        matching: find.byType(CupertinoTextField),
       );
       await tester.ensureVisible(field);
       await tester.pumpAndSettle();
@@ -1263,7 +1264,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.byIcon(FushiIcons.close), findsOneWidget);
-      expect(find.byType(TextField), findsWidgets);
+      expect(find.byType(CupertinoTextField), findsWidgets);
     });
   }
 }

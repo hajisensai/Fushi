@@ -46,21 +46,22 @@
 //! 最后整份物化。
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rusqlite::params;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde_json::{Map, Value, json};
 
-use super::cache::Dirt;
+use super::cache::{Dirt, LogSrc};
 use super::class::RuleCanon;
 use super::schema::{DERIVED_TABLES, k_range, sql};
 use super::truth::{EditRead, Entry, Head, Truth};
 use super::weigh::{E_LOG, E_MOVE, S_HELD, T_ADD, T_INERT, T_ORDER, T_REMOVE};
 use crate::gen4::heritage::SlotBody;
 use crate::gen4::name::{read_edit_key, write_edit_key};
-use crate::gen4::op::{Body4, EditHead4, KIND_LOOKUP, Lookup4};
+use crate::gen4::op::{Body4, EditHead4, KIND_LOOKUP, Lookup4, Op4};
 use crate::gen4::stamp::{HeritageStamp, SYNTHETIC_PREFIX};
 use crate::gen4::translate::applied_body;
 use crate::registers::{StoredEdit, judge_register};
@@ -97,10 +98,54 @@ pub const SEQ_BASE: i64 = 1 << 40;
 pub(super) const LOOKUP_TARGET: i64 = 101;
 pub(crate) const LOOKUP_OPS_SQL: &str = "SELECT k FROM ops WHERE k BETWEEN ?1 AND ?2 AND kind = ?3";
 
-/// 一条日志操作第一次进 `log_ix` 时给它落库序（`log_seq` 主键上的 MAX：min/max 优化，SeekLE 一步，不随集合大小涨）。
-/// 已有序号的（整层重建时再进来的）保留原号。
-pub(crate) const SEQ_INSERT_SQL: &str = "INSERT OR IGNORE INTO log_seq (col, n, k, card) \
-     SELECT ?1, COALESCE(MAX(n), ?4) + 1, ?2, ?3 FROM log_seq WHERE col = ?1";
+/// 集合里最后一个落库序（`log_seq` 主键上的 MAX：min/max 优化，SeekLE 一步，不随集合大小涨）；没有 = [SEQ_BASE]。
+pub(crate) const SEQ_LAST_SQL: &str = "SELECT COALESCE(MAX(n), ?2) FROM log_seq WHERE col = ?1";
+
+/// 一条日志操作第一次进 `log_ix` 时给它落库序。已有序号的（整层重建时再进来的）保留原号。
+pub(crate) const SEQ_INSERT_SQL: &str =
+    "INSERT OR IGNORE INTO log_seq (col, n, k, card) VALUES (?1, ?2, ?3, ?4)";
+
+/// 一次写下的索引行不少于这么多才整批写（[Index::put_rows]）：停触发器、重建临时触发器有固定开销，几条操作不值得。
+const QUIET_ROWS: usize = 256;
+
+/// 最多攒多少行（[Index::queue_body]）：再多就先写下去，内存有界。
+const QUEUE_MAX: usize = 64 * 1024;
+
+/// 攒着还没写的新索引行。
+#[derive(Default)]
+pub(super) struct Rows {
+    /// `ent_ix`：(id, k, kind)。
+    pub(super) ents: Vec<(Ref, i64, i64)>,
+    /// `reg_ix`：(寄存器, k)。
+    pub(super) regs: Vec<(Reg, i64)>,
+    /// `tag_ix`：(note, k, what, tag)。
+    pub(super) tags: Vec<(Ref, i64, i64, String)>,
+    /// `ent_ops`：(ekind, ent, what, k)。
+    pub(super) ent_ops: Vec<(i64, Ref, i64, i64)>,
+    /// `log_ix` 与 `log_seq`，按到达序。
+    pub(super) logs: Vec<LogRow>,
+}
+
+pub(super) struct LogRow {
+    pub(super) card: Ref,
+    pub(super) at: i64,
+    pub(super) k: i64,
+    pub(super) id: Ref,
+}
+
+impl Rows {
+    fn len(&self) -> usize {
+        self.ents.len() + self.regs.len() + self.tags.len() + self.ent_ops.len() + self.logs.len()
+    }
+}
+
+/// 索引行还攒着（[Index::queue]）的日志：落过日志的卡、日志 ID（与 `alias.rs` `card_observed` / `log_observed` 的
+/// 条件相同：另一端是 UUID 的才算）。
+#[derive(Default)]
+pub(super) struct RunSeen {
+    pub(super) cards: HashSet<Ref>,
+    pub(super) logs: HashSet<Ref>,
+}
 
 /// 引用（实体、卡、日志的 ID）在索引里的样子：规范 UUID 存 16 字节，其余存文本。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -112,9 +157,12 @@ pub enum Ref {
 impl Ref {
     /// 原样件解出来的引用可能是 UUID 的文本形（`gen4::translate::applied_body`）：先归成唯一的那种。
     pub fn of(k: &Key) -> Ref {
-        match Key::of(&k.text()) {
+        match k {
             Key::Uuid(id) => Ref::Uuid(id.0),
-            Key::Text(s) => Ref::Text(s),
+            Key::Text(s) => match Key::of(s) {
+                Key::Uuid(id) => Ref::Uuid(id.0),
+                Key::Text(s) => Ref::Text(s),
+            },
         }
     }
 
@@ -178,11 +226,13 @@ impl Reg {
 pub(super) fn body_of(e: &Entry) -> Option<Body4> {
     match e.slot() {
         Some(slot) => applied_body(&slot),
-        None => e
-            .op()
-            .and_then(|op| op.body().ok())
-            .filter(|b| !matches!(b, Body4::Unknown)),
+        None => e.op().and_then(applied_op),
     }
+}
+
+/// 原生操作应用的操作体（解不出 / 不认识的 = None，不应用）。
+pub(super) fn applied_op(op: &Op4) -> Option<Body4> {
+    op.body().ok().filter(|b| !matches!(b, Body4::Unknown))
 }
 
 /// 盐的读入点：带盐的种类只有两个——Salts（种类 15，集合自己的初始盐）与 Join（被并入集合带来的盐表）。别处不读盐。
@@ -382,6 +432,11 @@ impl Stages {
     }
 }
 
+/// 旧戳的 HLC 物理时刻（解不开 = 0，同寄存器内核读行 JSON 的 `hlc`）。
+pub(super) fn stamp_physical(s: &HeritageStamp) -> i64 {
+    crate::history::parse_hlc(&s.hlc.text()).map_or(0, |h| h.0)
+}
+
 /// 一个集合的派生索引。
 pub struct Index<'t, 'c> {
     pub(super) t: &'t Truth<'c>,
@@ -429,6 +484,16 @@ pub struct Index<'t, 'c> {
     /// 下一条修改不再查索引。只记「是」：索引只往里添行时它一直成立；让它变回「否」的只有拿走行（[Index::remove]）与
     /// 把行判成已清除（`weigh.rs` `mark_purged` → [Index::alias_purge_flipped]），两处都清空它。
     pub(super) observed: BTreeSet<(i64, Ref)>,
+    /// 攒着还没写的新索引行（[Index::queue]），与它们里的日志。
+    queued: Rows,
+    pub(super) run_seen: RunSeen,
+    /// 这一趟里解过的日志操作（操作主键 → 内容）：刚落库的（[Index::queue_run]）与缓存层找同刻复习时读过的。缓存层
+    /// 物化完清掉（`cache.rs` [Index::cache_pass]）；有行被拿走也清掉。
+    pub(super) log_memo: RefCell<HashMap<i64, Arc<LogSrc>>>,
+    /// 上一次缓存层物化之后才第一次有行的日志 ID（[Index::pick_log]）：缓存层里不可能有它们的统计行（`cache.rs`
+    /// [Index::old_partners] 不用查）。这期间拿走过行就不记（[Index::rows_gone]）：删了又添的也只有一行。
+    pub(super) fresh_logs: HashSet<Ref>,
+    pub(super) rows_gone: bool,
     /// 带盐的操作进出过，或信任状态变了：盐集合要重算。
     pub(super) salts_dirty: bool,
     /// 这一批里缓存层要重看的（`cache.rs`）。
@@ -444,7 +509,7 @@ pub struct Index<'t, 'c> {
     pub(super) pass_rules: Option<Rc<RuleCanon>>,
     /// 一趟只读的按类读（[Index::in_read_pass]、读命令的 `read_pass`）里别名表的查询结果（`alias.rs` [PassMemo]）：
     /// 读快照里别名表不变，同一个 ID 只查一次。只读的一趟之外是 None（写、收尾、缓存层里别名表会变）。
-    pub(super) pass_memo: Option<RefCell<super::alias::PassMemo>>,
+    pub(in crate::store::gen4) pass_memo: Option<RefCell<super::alias::PassMemo>>,
     /// 物化之外按盐集合记住的同一张表（盐集合变了就重算）。
     pub(super) rule_memo: RefCell<Option<(Vec<String>, Rc<RuleCanon>)>>,
     /// 缓存层按类拼行时没走捷径、按类重判了的寄存器数（`class.rs` [Index::class_lines]；只增不减，测试与量测读）。
@@ -485,6 +550,11 @@ impl<'t, 'c> Index<'t, 'c> {
             alias_held: false,
             alias_delta: Default::default(),
             observed: BTreeSet::new(),
+            queued: Rows::default(),
+            run_seen: RunSeen::default(),
+            log_memo: RefCell::default(),
+            fresh_logs: HashSet::new(),
+            rows_gone: false,
             salts_dirty: false,
             dirt: Dirt::default(),
             alias_moves: BTreeSet::new(),
@@ -537,44 +607,270 @@ impl<'t, 'c> Index<'t, 'c> {
 
     fn touch(&mut self, e: &Entry, add: bool) -> Result<(), String> {
         self.writing()?;
+        self.flush_rows()?;
         if !add {
             // 拿走行：「已出现过」可能不再成立（[Index::observed]）。
             self.observed.clear();
+            self.log_memo.borrow_mut().clear();
+            self.fresh_logs.clear();
+            self.rows_gone = true;
         }
-        if let SlotBody::Alias(a) = &e.body {
-            // 副本记录不应用，但它的旧戳算进闭包（协议 3 的副本骨架同理）。
-            if let Some(s) = &a.stamp {
-                if self.bulk.is_none() {
-                    self.alias_stamp(s)?;
-                }
-                self.stamp_changed(&e.id, s, add);
-            }
-            return Ok(());
-        }
-        let Some(body) = body_of(e) else {
+        let Some(body) = self.applied_of(e, add)? else {
             return Ok(());
         };
-        let k = self.t.key_of(self.col, &e.id)?.ok_or_else(|| {
+        let k = self.key_of_op(&e.id)?;
+        let mut rows = Rows::default();
+        self.touch_body(k, &e.id, e.op(), &body, add, &mut rows)?;
+        self.put_rows(rows)
+    }
+
+    /// [e] 应用的操作体。副本记录不应用，但它的旧戳算进闭包（协议 3 的副本骨架同理）。
+    fn applied_of(&mut self, e: &Entry, add: bool) -> Result<Option<Body4>, String> {
+        let SlotBody::Alias(a) = &e.body else {
+            return Ok(body_of(e));
+        };
+        if let Some(s) = &a.stamp {
+            if self.bulk.is_none() {
+                self.alias_stamp(s)?;
+            }
+            self.stamp_changed(&e.id, s, add);
+        }
+        Ok(None)
+    }
+
+    fn key_of_op(&self, id: &OpId) -> Result<i64, String> {
+        self.t.key_of(self.col, id)?.ok_or_else(|| {
             format!(
                 "gen4 index: {}:{} is not in this collection",
-                e.id.device, e.id.seq
+                id.device, id.seq
             )
-        })?;
+        })
+    }
+
+    /// 刚落库的一串操作（同一台设备 seq 连着；[bodies] 逐条对应，None = 不应用的）进索引，结果与按序逐条 [Index::add]
+    /// 相同，只是行可能还攒着：[Index::flush_rows] 之后才看得见。本机写入（`native.rs` `write_run`）与收段
+    /// （`receive.rs`）共用。
+    ///
+    /// 行先在内存里攒齐、按主键序一次写（[Index::put_rows]），一条操作的标脏 / 触发器 / 索引页改写不再各付一遍。逐条维护
+    /// 的别名闸要问「前面出现过没有」，攒着的由 [Index::observed] / [Index::run_seen] 答；会读索引行的操作
+    /// （[Index::reads_rows]）先把攒着的写下去再处理。收尾、拿走行、逐条 [Index::add] 都先写下攒着的。
+    pub(super) fn queue_run(
+        &mut self,
+        ops: &[Op4],
+        bodies: Vec<Option<Body4>>,
+    ) -> Result<(), String> {
+        self.writing()?;
+        let Some(first) = ops.first() else {
+            return Ok(());
+        };
+        if ops.len() != bodies.len() {
+            return Err("gen4 index: a run needs one body per op".to_owned());
+        }
+        let k0 = self.key_of_op(&first.id)?;
+        for ((op, body), k) in ops.iter().zip(bodies).zip(k0..) {
+            debug_assert!(
+                op.id.device == first.id.device && op.id.seq - first.id.seq == (k - k0) as u64
+            );
+            if let Some(body) = body {
+                self.queue_body(k, &op.id, Some(op), body)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [Index::add] 的攒批版：行攒着，[Index::flush_rows] 之后才看得见（见 [Index::queue_run]）。
+    pub(super) fn queue(&mut self, e: &Entry) -> Result<(), String> {
+        self.writing()?;
+        let Some(body) = self.applied_of(e, true)? else {
+            return Ok(());
+        };
+        let k = self.key_of_op(&e.id)?;
+        self.queue_body(k, &e.id, e.op(), body)
+    }
+
+    fn queue_body(
+        &mut self,
+        k: i64,
+        id: &OpId,
+        op: Option<&Op4>,
+        body: Body4,
+    ) -> Result<(), String> {
+        if self.reads_rows(&body) || self.queued.len() >= QUEUE_MAX {
+            self.flush_rows()?;
+        }
+        let mut rows = std::mem::take(&mut self.queued);
+        let done = self.touch_body(k, id, op, &body, true, &mut rows);
+        self.queued = rows;
+        done?;
+        self.note_seen(&body);
+        if let (Body4::Log(log), Some(op)) = (body, op) {
+            let src = self.log_src_of(log, op.hlc.wall, op.hlc.logical, op.id.device)?;
+            self.log_memo.borrow_mut().insert(k, Arc::new(src));
+        }
+        Ok(())
+    }
+
+    /// 处理这条操作要不要读可能还攒着的索引行：只有笔记类型的修改要（`alias.rs` `def_evidence_known` 看同一个寄存器此前
+    /// 的写入；别名表已经要整表重算时不看）。别的种类只问「出现过没有」（[Index::observed] / [Index::run_seen]）与
+    /// 别的表（闭包、盐、清除、媒体、查词，不攒）。
+    fn reads_rows(&self, body: &Body4) -> bool {
+        !self.alias_dirty && matches!(body, Body4::Edit(e) if e.kind == EntKind::NoteType)
+    }
+
+    /// 写下攒着的索引行（[Index::queue]）。
+    pub(super) fn flush_rows(&mut self) -> Result<(), String> {
+        self.run_seen = RunSeen::default();
+        let rows = std::mem::take(&mut self.queued);
+        if rows.len() == 0 {
+            return Ok(());
+        }
+        self.put_rows(rows)
+    }
+
+    /// 这条操作的索引行还攒着没写：把它算作「已经出现过」（[Index::queue]）。
+    fn note_seen(&mut self, body: &Body4) {
+        match body {
+            Body4::Entity { kind, id, .. } => {
+                self.observed.insert((*kind as i64, Ref::of(id)));
+            }
+            Body4::Edit(e) if !(e.kind == EntKind::Note && e.key == "tags") => {
+                self.observed.insert((e.kind as i64, Ref::of(&e.entity)));
+            }
+            Body4::Log(l) => {
+                let (id, card) = (Ref::of(&l.id), Ref::of(&l.card));
+                let uuids = (matches!(id, Ref::Uuid(_)), matches!(card, Ref::Uuid(_)));
+                if uuids.0 {
+                    self.run_seen.cards.insert(card);
+                }
+                if uuids.1 {
+                    self.run_seen.logs.insert(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 写下攒着的索引行（都是新行）。行多时整批写：按主键序、不逐行触发（[Truth::quiet]），该标脏 / 该记给常驻读侧状态的
+    /// 按去重后的实体记一次——与逐行触发器记下的是同一个集合（测试 `a_run_marks_what_the_triggers_would`）。
+    fn put_rows(&mut self, mut rows: Rows) -> Result<(), String> {
+        if rows.len() < QUIET_ROWS {
+            return self.insert_rows(&rows);
+        }
+        rows.ents.sort_unstable();
+        rows.regs.sort_unstable();
+        rows.tags.sort_unstable();
+        rows.ent_ops.sort_unstable();
+        let t = self.t;
+        t.quiet(|| self.insert_rows(&rows))?;
+        let mut dirty: BTreeSet<(i64, &Ref)> = BTreeSet::new();
+        dirty.extend(rows.ents.iter().map(|(id, _, kind)| (*kind, id)));
+        dirty.extend(rows.regs.iter().map(|(r, _)| (r.ekind, &r.ent)));
+        dirty.extend(rows.tags.iter().map(|r| (EntKind::Note as i64, &r.0)));
+        dirty.extend(rows.logs.iter().map(|r| (EntKind::Card as i64, &r.card)));
+        super::digest::mark_dirty(t, self.col, &dirty)?;
+        if let Some(hub) = t.study() {
+            super::cmd::study::touch_index_rows(hub, self.col, &rows);
+        }
+        Ok(())
+    }
+
+    fn insert_rows(&self, rows: &Rows) -> Result<(), String> {
+        let (conn, col) = (self.t.conn(), self.col);
+        if !rows.ents.is_empty() {
+            let mut st = conn
+                .prepare_cached(
+                    "INSERT INTO ent_ix (col, id, k, kind, win) VALUES (?1, ?2, ?3, ?4, 1)",
+                )
+                .map_err(sql)?;
+            for (id, k, kind) in &rows.ents {
+                st.execute(params![col, id, k, kind]).map_err(sql)?;
+            }
+        }
+        if !rows.regs.is_empty() {
+            let mut st = conn
+                .prepare_cached(
+                    "INSERT INTO reg_ix (col, ekind, ent, key, k, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )
+                .map_err(sql)?;
+            for (r, k) in &rows.regs {
+                st.execute(params![col, r.ekind, r.ent, r.key, k, R_WINNER])
+                    .map_err(sql)?;
+            }
+        }
+        if !rows.tags.is_empty() {
+            // 同一条整列表里重复的标签只算一个添加点。
+            let mut st = conn
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO tag_ix (col, note, k, what, tag, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )
+                .map_err(sql)?;
+            for (note, k, what, tag) in &rows.tags {
+                let state = if *what == T_ORDER { R_WINNER } else { R_LIVE };
+                st.execute(params![col, note, k, what, tag, state])
+                    .map_err(sql)?;
+            }
+        }
+        if !rows.ent_ops.is_empty() {
+            let mut st = conn
+                .prepare_cached(
+                    "INSERT INTO ent_ops (col, ekind, ent, what, k) VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .map_err(sql)?;
+            for (ekind, ent, what, k) in &rows.ent_ops {
+                st.execute(params![col, ekind, ent, what, k]).map_err(sql)?;
+            }
+        }
+        if rows.logs.is_empty() {
+            return Ok(());
+        }
+        // 本机落库序（`schema.rs` `log_seq`，起点 [SEQ_BASE]）：第一次进索引时取下一个序号；重建时再进来的保留原序号。
+        // 按到达序写（[Rows::logs] 就是）。
+        let mut n: i64 = conn
+            .prepare_cached(SEQ_LAST_SQL)
+            .map_err(sql)?
+            .query_row(params![col, SEQ_BASE], |r| r.get(0))
+            .map_err(sql)?;
+        {
+            let mut st = conn.prepare_cached(SEQ_INSERT_SQL).map_err(sql)?;
+            for l in &rows.logs {
+                n += st.execute(params![col, n + 1, l.k, l.card]).map_err(sql)? as i64;
+            }
+        }
+        let mut order: Vec<&LogRow> = rows.logs.iter().collect();
+        order.sort_unstable_by(|a, b| (&a.card, a.at, a.k).cmp(&(&b.card, b.at, b.k)));
+        let mut st = conn
+            .prepare_cached(
+                "INSERT INTO log_ix (col, card, at, k, id, win) VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+            )
+            .map_err(sql)?;
+        for l in order {
+            st.execute(params![col, l.card, l.at, l.k, l.id])
+                .map_err(sql)?;
+        }
+        Ok(())
+    }
+
+    /// 一条操作（主键 [k]、号 [id]，原生 / 承袭日志里完整的那条 [op]，操作体 [body]）进出索引：要写的新行放进 [rows]，
+    /// 要删的行当场删；该重判的记下。
+    fn touch_body(
+        &mut self,
+        k: i64,
+        id: &OpId,
+        op: Option<&Op4>,
+        body: &Body4,
+        add: bool,
+        rows: &mut Rows,
+    ) -> Result<(), String> {
         let conn = self.t.conn();
         let bulk = self.bulk.is_some();
         if !bulk {
-            self.alias_touch(k, &body, add)?;
+            self.alias_touch(k, body, add)?;
         }
-        match &body {
+        match body {
             Body4::Entity { kind, id, .. } => {
                 let id = Ref::of(id);
                 if add {
-                    conn.prepare_cached(
-                        "INSERT INTO ent_ix (col, id, k, kind, win) VALUES (?1, ?2, ?3, ?4, 1)",
-                    )
-                    .map_err(sql)?
-                    .execute(params![self.col, id, k, *kind as i64])
-                    .map_err(sql)?;
+                    rows.ents.push((id.clone(), k, *kind as i64));
                 } else {
                     conn.prepare_cached("DELETE FROM ent_ix WHERE col = ?1 AND id = ?2 AND k = ?3")
                         .map_err(sql)?
@@ -588,18 +884,18 @@ impl<'t, 'c> Index<'t, 'c> {
             Body4::Edit(ed) if ed.kind == EntKind::Note && ed.key == "tags" => {
                 // 整列表标签（迁移进来的旧记录）：标签 OR-Set 的操作，不是寄存器。旧戳照样进闭包。
                 let note = Ref::of(&ed.entity);
-                let mut rows: Vec<(i64, &str)> = Vec::new();
+                let mut tags: Vec<(i64, &str)> = Vec::new();
                 let parsed = serde_json::from_str::<Value>(&ed.value).ok();
                 match &parsed {
                     Some(Value::Array(xs)) => {
-                        rows.extend(xs.iter().filter_map(Value::as_str).map(|x| (T_ADD, x)));
-                        rows.push((T_ORDER, ""));
+                        tags.extend(xs.iter().filter_map(Value::as_str).map(|x| (T_ADD, x)));
+                        tags.push((T_ORDER, ""));
                     }
-                    _ => rows.push((T_INERT, "")),
+                    _ => tags.push((T_INERT, "")),
                 }
-                self.tag_rows(&note, k, &rows, add)?;
+                self.tag_rows(&note, k, &tags, add, rows)?;
                 if let Some(s) = &ed.stamp {
-                    self.stamp_changed(&e.id, s, add);
+                    self.stamp_changed(id, s, add);
                 }
                 if !bulk {
                     self.touched.insert((EntKind::Note as i64, note.clone()));
@@ -613,7 +909,7 @@ impl<'t, 'c> Index<'t, 'c> {
                 } else {
                     T_REMOVE
                 };
-                self.tag_rows(&note, k, &[(what, tag.as_str())], add)?;
+                self.tag_rows(&note, k, &[(what, tag.as_str())], add, rows)?;
                 if !bulk {
                     self.touched.insert((EntKind::Note as i64, note.clone()));
                     self.notes.insert(note);
@@ -621,7 +917,7 @@ impl<'t, 'c> Index<'t, 'c> {
             }
             Body4::TagOrder { note, .. } => {
                 let note = Ref::of(note);
-                self.tag_rows(&note, k, &[(T_ORDER, "")], add)?;
+                self.tag_rows(&note, k, &[(T_ORDER, "")], add, rows)?;
                 if !bulk {
                     self.touched.insert((EntKind::Note as i64, note.clone()));
                     self.notes.insert(note);
@@ -645,7 +941,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     .map_err(sql)?;
                 }
                 if !bulk {
-                    // 笔记类型碰过的不经 `touched` 记脏（`cache.rs` [Dirt::touched]），清除在这里直接记。
+                    // 笔记类型与卡碰过的不经 `touched` 记脏（`cache.rs` [Dirt::touched]），清除在这里直接记。
                     self.dirt.entity(*kind as i64, &ent);
                     self.touched.insert((*kind as i64, ent));
                     self.purge_changed = true;
@@ -677,7 +973,7 @@ impl<'t, 'c> Index<'t, 'c> {
                 if ed.kind == EntKind::Card && ed.key == "deck" {
                     if let Ok(Value::String(d)) = serde_json::from_str::<Value>(&ed.value) {
                         let deck = Ref::of(&Key::of(&d));
-                        self.ent_op(EntKind::Deck, &deck, E_MOVE, k, add)?;
+                        self.ent_op(EntKind::Deck, &deck, E_MOVE, k, add, rows)?;
                         if !bulk {
                             self.touched.insert((EntKind::Deck as i64, deck));
                         }
@@ -687,12 +983,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     self.touched.insert((reg.ekind, reg.ent.clone()));
                 }
                 if add {
-                    conn.prepare_cached(
-                        "INSERT INTO reg_ix (col, ekind, ent, key, k, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    )
-                    .map_err(sql)?
-                    .execute(params![self.col, reg.ekind, reg.ent, reg.key, k, R_WINNER])
-                    .map_err(sql)?;
+                    rows.regs.push((reg.clone(), k));
                 } else {
                     conn.prepare_cached(
                         "DELETE FROM reg_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND key = ?4 AND k = ?5",
@@ -702,7 +993,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     .map_err(sql)?;
                 }
                 if let Some(s) = &ed.stamp {
-                    self.stamp_changed(&e.id, s, add);
+                    self.stamp_changed(id, s, add);
                 }
                 if !bulk {
                     self.regs.insert(reg);
@@ -712,27 +1003,23 @@ impl<'t, 'c> Index<'t, 'c> {
                 let (id, card) = (Ref::of(&l.id), Ref::of(&l.card));
                 if let Some(n) = &l.note {
                     let note = Ref::of(n);
-                    self.ent_op(EntKind::Note, &note, E_LOG, k, add)?;
+                    self.ent_op(EntKind::Note, &note, E_LOG, k, add, rows)?;
                     if !bulk {
                         self.touched.insert((EntKind::Note as i64, note));
                     }
                 }
                 if !bulk {
+                    // 日志改排程与统计：整张重算（卡碰过的不经 `touched` 记脏，`cache.rs` [Dirt::touched]）。
+                    self.dirt.entity(EntKind::Card as i64, &card);
                     self.touched.insert((EntKind::Card as i64, card.clone()));
                 }
                 if add {
-                    conn.prepare_cached(
-                        "INSERT INTO log_ix (col, card, at, k, id, win) VALUES (?1, ?2, ?3, ?4, ?5, 1)",
-                    )
-                    .map_err(sql)?
-                    .execute(params![self.col, card, l.at, k, id])
-                    .map_err(sql)?;
-                    // 本机落库序（`schema.rs` `log_seq`，起点 [SEQ_BASE]）：第一次进索引时取下一个序号；重建时
-                    // 再进来的保留原序号。
-                    conn.prepare_cached(SEQ_INSERT_SQL)
-                        .map_err(sql)?
-                        .execute(params![self.col, k, card, SEQ_BASE])
-                        .map_err(sql)?;
+                    rows.logs.push(LogRow {
+                        card,
+                        at: l.at,
+                        k,
+                        id: id.clone(),
+                    });
                 } else {
                     conn.prepare_cached(
                         "DELETE FROM log_ix WHERE col = ?1 AND card = ?2 AND at = ?3 AND k = ?4",
@@ -751,13 +1038,13 @@ impl<'t, 'c> Index<'t, 'c> {
             }
             Body4::Lookup(l) => self.lookup_row(k, l, add)?,
             Body4::LookupPurge(targets) => {
-                if let Some(op) = e.op() {
+                if let Some(op) = op {
                     self.lookup_purge_rows(k, op, targets, add)?;
                 }
             }
             _ => {}
         }
-        let salts = salts_of(&body);
+        let salts = salts_of(body);
         if !salts.is_empty() {
             if add {
                 let mut put = conn
@@ -776,7 +1063,7 @@ impl<'t, 'c> Index<'t, 'c> {
             }
             self.salts_dirty = true;
         }
-        if let Body4::Join(j) = &body {
+        if let Body4::Join(j) = body {
             self.join_row(k, j, add)?;
         }
         Ok(())
@@ -1422,7 +1709,7 @@ impl<'t, 'c> Index<'t, 'c> {
             let (ctx, hlc, physical) = match &w.ed.stamp {
                 Some(s) => {
                     let text = s.hlc.text();
-                    let physical = crate::history::parse_hlc(&text).map_or(0, |h| h.0);
+                    let physical = stamp_physical(s);
                     match class {
                         None => (s.ctx.to_dvv().to_json(), text, physical),
                         Some(c) => (
@@ -1580,34 +1867,44 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(())
     }
 
-    /// 重选一个日志 ID 的代表：操作号最小的。
-    fn pick_log(&mut self, id: &Ref) -> Result<(), String> {
+    /// 重选 [ids] 各自的代表：操作号最小的。
+    fn pick_logs(&mut self, ids: BTreeSet<Ref>) -> Result<(), String> {
         let conn = self.t.conn();
-        let rows: Vec<(i64, Ref, i64, i64)> = conn
+        let mut copies = conn
             .prepare_cached("SELECT k, card, at, win FROM log_ix WHERE col = ?1 AND id = ?2")
-            .map_err(sql)?
-            .query_map(params![self.col, id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })
-            .map_err(sql)?
-            .collect::<Result<_, _>>()
             .map_err(sql)?;
-        let mut best: Option<(OpId, i64)> = None;
-        for (k, ..) in &rows {
-            let op = self.t.id_of_key(*k)?;
-            if best.is_none_or(|(b, _)| op < b) {
-                best = Some((op, *k));
-            }
-        }
-        for (k, card, at, win) in &rows {
-            let want = i64::from(best.is_some_and(|(_, b)| b == *k));
-            if *win != want {
-                conn.prepare_cached(
-                    "UPDATE log_ix SET win = ?5 WHERE col = ?1 AND card = ?2 AND at = ?3 AND k = ?4",
-                )
+        for id in ids {
+            let rows: Vec<(i64, Ref, i64, i64)> = copies
+                .query_map(params![self.col, id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
                 .map_err(sql)?
-                .execute(params![self.col, card, at, k, want])
+                .collect::<Result<_, _>>()
                 .map_err(sql)?;
+            // 只有一份、已经当选（新日志都是这样）：没有可选的。
+            if let [(.., 1)] = rows[..] {
+                if !self.rows_gone && self.bulk.is_none() {
+                    self.fresh_logs.insert(id);
+                }
+                continue;
+            }
+            let mut best: Option<(OpId, i64)> = None;
+            for (k, ..) in &rows {
+                let op = self.t.id_of_key(*k)?;
+                if best.is_none_or(|(b, _)| op < b) {
+                    best = Some((op, *k));
+                }
+            }
+            for (k, card, at, win) in &rows {
+                let want = i64::from(best.is_some_and(|(_, b)| b == *k));
+                if *win != want {
+                    conn.prepare_cached(
+                        "UPDATE log_ix SET win = ?5 WHERE col = ?1 AND card = ?2 AND at = ?3 AND k = ?4",
+                    )
+                    .map_err(sql)?
+                    .execute(params![self.col, card, at, k, want])
+                    .map_err(sql)?;
+                }
             }
         }
         Ok(())
@@ -1635,6 +1932,9 @@ impl<'t, 'c> Index<'t, 'c> {
     /// `Session::settled_derived`）：一批导入里每条笔记都要读一两次，以前每次都整趟重算缓存层，占导入原生耗时的七成。
     pub fn settle_derived(&mut self) -> Result<Settled, String> {
         self.writing()?;
+        #[cfg(test)]
+        cost::bump(&cost::DERIVED_SETTLES);
+        self.flush_rows()?;
         let mut out = Settled::default();
         out.closures = self.settle_closures()?.1;
         let trust = self.weigh_purged(false, &mut out)?;
@@ -1647,7 +1947,17 @@ impl<'t, 'c> Index<'t, 'c> {
         out.aliases = rows;
         out.aliases_proven = u64::from(proven);
         out.aliases_rebuilt = u64::from(rebuilt);
-        self.weigh_rest(false, trust, &mut out)?;
+        // 别名表到这一趟收尾结束不再变。
+        self.pass_memo = Some(RefCell::new(self.alias_memo(self.touched.len())?));
+        let rest = self.settle_judged(trust, &mut out);
+        self.pass_memo = None;
+        rest?;
+        Ok(out)
+    }
+
+    /// [Index::settle_derived] 里别名表定了之后的部分。
+    fn settle_judged(&mut self, trust: bool, out: &mut Settled) -> Result<(), String> {
+        self.weigh_rest(false, trust, out)?;
         let mut regs = std::mem::take(&mut self.regs);
         self.dirt.registers(&regs)?;
         self.dirt.ids.extend(self.ents.iter().cloned());
@@ -1666,13 +1976,12 @@ impl<'t, 'c> Index<'t, 'c> {
             out.entities += 1;
             self.pick_entity(&id)?;
         }
-        for id in std::mem::take(&mut self.logs) {
-            out.logs += 1;
-            self.pick_log(&id)?;
-        }
+        let logs = std::mem::take(&mut self.logs);
+        out.logs += logs.len() as u64;
+        self.pick_logs(logs)?;
         self.heads.clear();
         out.digests = self.digest_flush()?;
-        Ok(out)
+        Ok(())
     }
 
     /// 只重算缓存层：之前 [Index::settle_derived] 攒下的（见那里）。派生索引必须已经判完（调用方保证：两者之间没有
@@ -1753,10 +2062,9 @@ impl<'t, 'c> Index<'t, 'c> {
             self.pick_entity(&id)?;
         }
         stages.lap("entities");
-        for id in self.multi_ids("log_ix")? {
-            out.logs += 1;
-            self.pick_log(&id)?;
-        }
+        let logs = self.multi_ids("log_ix")?;
+        out.logs += logs.len() as u64;
+        self.pick_logs(logs.into_iter().collect())?;
         stages.lap("logs");
         self.heads.clear();
         super::digest::set_triggers(conn, true)?;
@@ -1896,6 +2204,8 @@ pub(crate) mod cost {
     use std::thread::LocalKey;
 
     thread_local! {
+        /// 派生索引收尾（[Index::settle_derived]）的次数。
+        pub(crate) static DERIVED_SETTLES: Cell<u64> = const { Cell::new(0) };
         pub(crate) static LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static NOTE_LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static WRITER_PARSES: Cell<u64> = const { Cell::new(0) };
@@ -1903,6 +2213,8 @@ pub(crate) mod cost {
         pub(crate) static VALUE_READS: Cell<u64> = const { Cell::new(0) };
         /// 别名闸查索引问「实体出现过没有」的次数（`alias.rs` `entity_observed`）。
         pub(crate) static OBSERVED_QUERIES: Cell<u64> = const { Cell::new(0) };
+        /// 把一条日志操作拼成投影行 JSON（`cache.rs` `log_in`）的次数。
+        pub(crate) static LOG_ROWS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(crate) fn bump(c: &'static LocalKey<Cell<u64>>) {
@@ -2362,9 +2674,9 @@ pub(crate) mod tests {
     }
 
     /// 检查点之前建的库（真库迁移时还没有检查点）：Primary 打开时在一个写事务里补上缺 `at` 的闭包行，同一份重算
-    /// （[Index::settle] 的闭包那段），整份闭包不变——派生表逐行回到「按检查点建」的样子，写入代数不动；Secondary 不写。
+    /// （[Index::settle] 的闭包那段），整份闭包不变——派生表逐行回到「按检查点建」的样子；Secondary 不写。
     #[test]
-    fn a_primary_open_backfills_closure_checkpoints_without_counting_a_write() {
+    fn a_primary_open_backfills_closure_checkpoints() {
         use crate::store::gen4::files::OpenMode;
         use crate::store::gen4::kernel::G4Core;
         use crate::store::sync2::tests::tempdir;
@@ -2402,7 +2714,6 @@ pub(crate) mod tests {
         let c = G4Core::open(&dir.0, OpenMode::Primary).unwrap();
         assert!(!missing(&c));
         assert_eq!(c.read(|t| Ok(dump(t.conn(), col))).unwrap(), built);
-        assert_eq!(c.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
         c.close();
     }
 

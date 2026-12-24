@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart';
@@ -685,7 +686,7 @@ class _CoverTileState extends State<_CoverTile>
 
   /// 读封面真实尺寸：方形的有声书封面和竖长的书封都按原比例放，不硬裁。
   void _resolveAspect() {
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     final ImageStream? next = cover?.resolve(
       createLocalImageConfiguration(context),
     );
@@ -742,7 +743,7 @@ class _CoverTileState extends State<_CoverTile>
     final bool fitWidth = _aspect >= boxW / math.max(1, boxH);
     final double w = fitWidth ? boxW : boxH * _aspect;
     final double h = fitWidth ? boxW / _aspect : boxH;
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     final double badge = math.min(w, h) * 0.46;
     final Widget face = SizedBox(
       width: w,
@@ -1178,6 +1179,15 @@ Widget? _md3ControlButton(
         tooltip: t.lyrics_control_item_export_subtitle,
         onPressed: onExport,
         icon: FushiIcons.subtitles,
+      );
+    case LyricsControlItem.visualizer:
+      final VoidCallback? onVisualizer = callbacks.onOpenVisualizer;
+      if (onVisualizer == null) return null;
+      return iconButton(
+        key: const ValueKey<String>('lyrics_visualizer_button'),
+        tooltip: t.music_visualizer_open,
+        onPressed: onVisualizer,
+        icon: FushiIcons.animation,
       );
   }
 }

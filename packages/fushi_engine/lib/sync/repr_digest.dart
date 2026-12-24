@@ -10,7 +10,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show FfcSha256Hasher;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 响应头名（host 与 client 共用的唯一字面量）。
@@ -42,10 +42,24 @@ List<int>? parseReprDigestSha256(String? header) {
   return null;
 }
 
-/// 在当前 isolate 里流式计算 [path] 的 SHA-256（不整份读入内存）。
+/// 在当前 isolate 里流式计算 [path] 的 SHA-256（不整份读入内存，走原生计算内核）。
 Future<List<int>> sha256OfFileBytes(String path) async {
-  final Digest digest = await sha256.bind(File(path).openRead()).first;
-  return digest.bytes;
+  final FfcSha256Hasher hasher = FfcSha256Hasher.create();
+  try {
+    final RandomAccessFile input = await File(path).open();
+    try {
+      while (true) {
+        final int count = await input.readInto(hasher.buffer);
+        if (count == 0) break;
+        hasher.update(count);
+      }
+    } finally {
+      await input.close();
+    }
+    return hasher.finishBytes();
+  } finally {
+    hasher.close();
+  }
 }
 
 /// 在**后台 isolate** 里算 [file] 的 `Repr-Digest` 头值：几 GB 的文件同步哈希要

@@ -62,6 +62,8 @@ class CloudWorker {
     required this.log,
     this.tick = const Duration(seconds: 2),
     this.beat = kCloudBeat,
+    this.idleTick = kCloudIdleTick,
+    this.idleBeat = kCloudIdleBeat,
     this.environment = const <String, String>{},
   });
 
@@ -73,6 +75,10 @@ class CloudWorker {
   final Duration idleFor;
   final Duration tick;
   final Duration beat;
+
+  /// [tick] and [beat] while nothing runs here.
+  final Duration idleTick;
+  final Duration idleBeat;
 
   /// Added to the environment of every call.
   final Map<String, String> environment;
@@ -89,31 +95,42 @@ class CloudWorker {
   final Stopwatch _idle = Stopwatch()..start();
   Map<String, String> _fixed = const <String, String>{};
 
+  bool get _busy => _calls.values.any((_Call c) => !c.over);
+
   /// The libraries another machine compiled, as a checkout
   /// worker_cache.sh can take them from (DIST_NATIVE_PEER).
   String get _peer => '$home/fushi-native';
   Set<String> _nativeKept = <String>{};
 
+  /// The tip of [kCloudNativeBranch] that [_peer] holds.
+  String? _nativeTip;
+
   Future<bool> serve() async {
     boot = _bootId();
     if (!await _claim()) return false;
     log('cloud machine $machine, disk $boot');
-    await _fetchNative();
+    await _fetchNative((await box.tips())[kCloudNativeBranch]);
     _fixed = await _hello();
     log('ready: ${_fixed.entries.map((e) => '${e.key}=${e.value}').join(' ')}');
     _dirty = true;
     String? inTip;
+    String? nativeTip = _nativeTip;
     int failures = 0;
     while (true) {
       try {
-        final String? tip = (await box
-            .tips())[cloudBranch(machine, CloudLeg.inbox)];
+        final Map<String, String> tips = await box.tips();
+        nativeTip = tips[kCloudNativeBranch];
+        final String? tip = tips[cloudBranch(machine, CloudLeg.inbox)];
         if (tip != null && tip != inTip) {
           await _take(await box.fetch(cloudBranch(machine, CloudLeg.inbox)));
           inTip = tip;
         }
         final bool ended = _calls.values.any((_Call c) => c.over && !c.told);
-        if (_dirty || ended || _sincePush.elapsed >= beat) await _push();
+        if (_dirty ||
+            ended ||
+            _sincePush.elapsed >= (_busy ? beat : idleBeat)) {
+          await _push();
+        }
         failures = 0;
       } on Object catch (e) {
         failures++;
@@ -122,15 +139,17 @@ class CloudWorker {
         if (failures > 60) break;
         await Future<void>.delayed(const Duration(seconds: 5));
       }
-      if (_calls.values.any((_Call c) => !c.over)) {
+      if (_busy) {
         _idle.reset();
       } else if (_idle.elapsed >= idleFor) {
         log('nothing for ${idleFor.inMinutes} min');
         break;
       } else {
+        // Between two calls: nothing reads the libraries now.
+        if (nativeTip != _nativeTip) await _fetchNative(nativeTip);
         await _keepNative();
       }
-      await Future<void>.delayed(tick);
+      await Future<void>.delayed(_busy ? tick : idleTick);
     }
     for (final _Call c in _calls.values) {
       if (!c.over) await _steps.end(c.process!);
@@ -392,15 +411,18 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
     };
   }
 
-  /// Brings what an earlier machine compiled: ten minutes of a cold start.
-  Future<void> _fetchNative() async {
+  /// Brings what the other machines compiled ([tip]: their branch as it is
+  /// now): ten minutes of a cold start, and of every changed crate after it.
+  Future<void> _fetchNative(String? tip) async {
+    // Also when it fails: asked for again once there is something newer.
+    _nativeTip = tip;
+    if (tip == null) return;
     try {
-      if ((await box.tips())[kCloudNativeBranch] == null) return;
       await box.fetch(kCloudNativeBranch);
       final String into = '$_peer/.git/fushi-dist/native';
       await _bash(
-        'mkdir -p "\$2" && git -C "\$1" archive "refs/cloud/\$3" | '
-        'tar -x -C "\$2"',
+        'rm -rf "\$2" && mkdir -p "\$2" && '
+        'git -C "\$1" archive "refs/cloud/\$3" | tar -x -C "\$2"',
         <String>[box.repo, into, kCloudNativeBranch],
       );
       _nativeKept = _nativeSets(_peer);
@@ -410,13 +432,12 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
     }
   }
 
-  /// Leaves this machine's compiled libraries for the next one, while it has
-  /// nothing to do.
+  /// Leaves this machine's compiled libraries for the others, beside theirs:
+  /// machines work on different branches, so none has every set in use.
   Future<void> _keepNative() async {
     final String checkout = '$home/fushi-dist/$boot';
     final Set<String> have = _nativeSets(checkout);
     if (have.isEmpty || _nativeKept.containsAll(have)) return;
-    _nativeKept = <String>{..._nativeKept, ...have};
     final String index = '${box.scratch.path}/native.index';
     try {
       final String from = '$checkout/.git/fushi-dist/native';
@@ -424,12 +445,37 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
         'rev-parse',
         '--absolute-git-dir',
       ])).trim();
+      final String? tip = (await box.tips())[kCloudNativeBranch];
+      Set<String> theirs = <String>{};
+      if (tip != null) {
+        theirs = <String>{
+          for (final String path in (await box.fetch(kCloudNativeBranch)).keys)
+            path.split('/').take(2).join('/'),
+        };
+        await box.git(<String>[
+          'read-tree',
+          'refs/cloud/$kCloudNativeBranch',
+        ], index: index);
+        final Set<String> drop = cloudNativeDrop(theirs, have);
+        if (drop.isNotEmpty) {
+          await box.git(<String>[
+            'rm',
+            '-r',
+            '--force',
+            '--cached',
+            '--quiet',
+            '--',
+            ...drop,
+          ], index: index);
+          theirs = theirs.difference(drop);
+        }
+      }
       await box.git(
         <String>[
           '--git-dir=$gitDir',
           '--work-tree=.',
           'add',
-          '--all',
+          '--ignore-removal',
           '--force',
           '.',
         ],
@@ -437,18 +483,54 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
         index: index,
         within: const Duration(minutes: 5),
       );
+      // Another machine's push in between: this one is refused, and the next
+      // round starts from what is there then.
       await box.publishTree(
         kCloudNativeBranch,
         (await box.git(<String>['write-tree'], index: index)).trim(),
+        expect: tip ?? '',
         within: const Duration(minutes: 10),
       );
-      log('left ${have.length} native library set(s) in the mailbox');
+      _nativeKept = <String>{...theirs, ...have};
+      log(
+        'left ${have.difference(theirs).length} native library set(s) in the '
+        'mailbox, ${_nativeKept.length} there now',
+      );
     } on Object catch (e) {
       log('leaving the native libraries: $e');
     } finally {
       if (File(index).existsSync()) File(index).deleteSync();
     }
   }
+}
+
+/// How many library sets of one crate the mailbox keeps: the branches in
+/// work at one time, about 10 MB each.
+const int kCloudNativePerCrate = 8;
+
+/// Which of [theirs] (`crate/key`, what the mailbox has) make room for
+/// [mine]. Which are in use is not known here: a set dropped too early is
+/// compiled once more.
+Set<String> cloudNativeDrop(Set<String> theirs, Set<String> mine) {
+  final Map<String, int> room = <String, int>{};
+  int left(String set) => room.putIfAbsent(
+    set.split('/').first,
+    () =>
+        kCloudNativePerCrate -
+        mine
+            .where((String m) => m.split('/').first == set.split('/').first)
+            .length,
+  );
+  final Set<String> drop = <String>{};
+  for (final String set in theirs.difference(mine)) {
+    final int n = left(set);
+    if (n > 0) {
+      room[set.split('/').first] = n - 1;
+    } else {
+      drop.add(set);
+    }
+  }
+  return drop;
 }
 
 class _Call {

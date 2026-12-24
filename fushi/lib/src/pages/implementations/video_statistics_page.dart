@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -54,6 +55,9 @@ class VideoStatisticsPage extends BasePage {
 
 class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
     with MediaVisibilityDependent<VideoStatisticsPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品不进统计，[MediaVisibility]）。
   @override
   void onMediaVisibilityChanged() => unawaited(_loadFromDatabase());
@@ -203,13 +207,12 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       // activityLimit 0：统计页不需要活动流行。只读观看域（m5：书 / 游戏的段与
       // legacy 表本页一行不用）；计数面不收窄，「总览 = 各域之和」照旧成立。
       // 上锁作品（本次会话未解锁）的行不进任何数字与列表（唯一过滤入口）。
-      final StatFacts facts = mediaVisibility.visibleStatFacts(
-        await loadStatFacts(
-          db,
-          activityLimit: 0,
-          includeCounters: true,
-          scope: const StatFactsScope.domain(kActivityMediaVideo),
-        ),
+      final StatFacts facts = await loadVisibleStatFacts(
+        db,
+        visibility: () => mediaVisibility,
+        activityLimit: 0,
+        includeCounters: true,
+        scope: const StatFactsScope.domain(kActivityMediaVideo),
       );
       final List<StatFact> stats = facts.dailyVideos.toList();
       _videoFacts = stats;

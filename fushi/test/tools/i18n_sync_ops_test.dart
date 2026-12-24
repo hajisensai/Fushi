@@ -88,6 +88,27 @@ void main() {
         isZhCn: true,
       );
       expect(zh.json, <String, dynamic>{'one': '一', 'two': '二'});
+
+      final I18nCommand addCmd = parseI18nCommand(<String>[
+        '--add',
+        'one',
+        'One',
+        '一',
+      ]);
+      final I18nApplyResult zhHk = applyI18nOps(
+        json: <String, dynamic>{},
+        ops: addCmd.ops,
+        locale: 'zh-HK',
+      );
+      expect(zhHk.json, <String, dynamic>{
+        'one': '一',
+      }, reason: 'zh-HK 新增 key 应与 missingKeyFillValue 一致回落中文，不再灌入英文');
+      final I18nApplyResult ja = applyI18nOps(
+        json: <String, dynamic>{},
+        ops: addCmd.ops,
+        locale: 'ja',
+      );
+      expect(ja.json, <String, dynamic>{'one': 'One'});
     });
 
     test('不同 flag 混用按给出的顺序执行', () {
@@ -698,6 +719,52 @@ void main() {
       expect(legacyI18nLocale('strings.i18n.json'), 'en');
       expect(legacyI18nLocale('strings_pt-BR.i18n.json'), 'pt-BR');
       expect(legacyI18nLocale('strings.g.dart'), isNull);
+    });
+  });
+
+  group('--add 与缺 key 补全对 zh-* 口径一致 + --add-domain 干跑预览', () {
+    test('--add 给 zh-HK 填中文占位值，给非中文语言填英文（与 missingKeyFillValue 一致）', () {
+      final I18nCommand command = parseI18nCommand(<String>[
+        '--add',
+        'sample_key',
+        'Sample',
+        '示例',
+      ]);
+      final I18nApplyResult zhHk = applyI18nOps(
+        json: <String, dynamic>{},
+        ops: command.ops,
+        locale: 'zh-HK',
+      );
+      expect(zhHk.json['sample_key'], '示例');
+
+      final I18nApplyResult ja = applyI18nOps(
+        json: <String, dynamic>{},
+        ops: command.ops,
+        locale: 'ja',
+      );
+      expect(ja.json['sample_key'], 'Sample');
+    });
+
+    test('writeAll(dryRun: true, extraDomains: ...) 预告新建域的路由改动但不落盘', () {
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'i18n_dom_dry_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final I18nSource src = I18nSource(tmp.path);
+      Directory('${src.rootPath}/_misc').createSync(recursive: true);
+      src.writeAll(<String, Map<String, dynamic>>{
+        'en': <String, dynamic>{'foo_bar': 'Bar', 'other_key': 'Other'},
+      });
+      final I18nWriteResult preview = src.writeAll(
+        <String, Map<String, dynamic>>{
+          'en': <String, dynamic>{'foo_bar': 'Bar', 'other_key': 'Other'},
+        },
+        dryRun: true,
+        extraDomains: const <String>['foo'],
+      );
+      expect(preview.written, contains('i18n_src/foo/en.json'));
+      expect(preview.written, contains('i18n_src/_misc/en.json'));
+      expect(Directory('${src.rootPath}/foo').existsSync(), isFalse);
     });
   });
 }

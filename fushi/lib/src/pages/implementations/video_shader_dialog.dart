@@ -604,11 +604,7 @@ class _AppleSeparator extends StatelessWidget {
                   FushiDesignTokens.of(context).spacing.gap +
                   4
             : 0);
-    return Container(
-      height: fushiHairline(context),
-      margin: EdgeInsetsDirectional.only(start: start),
-      color: appleColorsOf(context).separator,
-    );
+    return FushiDividerControl(height: fushiHairline(context), indent: start);
   }
 }
 

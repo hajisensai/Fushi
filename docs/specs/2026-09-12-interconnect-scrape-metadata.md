@@ -46,11 +46,12 @@ host 从 DB 反向装载：新增 `loadVideoMetadataWork(db, workRow)`（`video_
 | 方法 | 路径 | 用途 | 批次 |
 |---|---|---|---|
 | GET | `/api/library/metadata` | 全部作品 `MetadataWorkEntry[]`（`?since=<ms>` 只回 updatedAt 更新的） | 7c |
+| POST | `/api/library/metadata/works` | `{keys: [MetadataWorkKey…]}` → 只回这几部的 `{works: [...]}`，host 没有 / 没刮过的键不出现；缺 `keys` 或键不合法 400（2026-12-23） | 7c |
 | POST | `/api/library/metadata/candidates` | `{key, query}` → `[{lookup, work}]`（host 跑 `searchManualCandidates`） | 7a |
 | POST | `/api/library/metadata/scrape` | `{key, lookup}` → host 跑 `rescrapeWorkWithLookup`，同步返回 `{ok, entry?}` | 7a |
 | PUT | `/api/library/metadata` | `{key, lookup, work, replaceIdentity}` → host `store.apply` 落库 | 7b |
 
-`/api/capabilities` 加 `videoMetadata: true`；旧 host 404 → 客户端静默跳过（不报错、不阻塞其余同步）。
+`/api/capabilities` 加 `videoMetadata: true`；旧 host 404 → 客户端静默跳过（不报错、不阻塞其余同步）。按键端点另有一位 `videoMetadataByKeys`（登记在 `kinds/host_capability.dart`，与 `videoMetadata` 同一个 host 槽位）。
 
 ## 2. 覆盖保护（7a / 7b 共用）
 
@@ -94,7 +95,18 @@ host 从 DB 反向装载：新增 `loadVideoMetadataWork(db, workRow)`（`video_
 
 **DB 有列但模型没有（wire entry 另带或无视）**：`lockedFields / updatedAt`（entry 另带）、`VideoMetadataSeasons.endDate`、`VideoMetadataImages.width/height/sha256/localPath`、`VideoMetadataPeople.profilePath`、`VideoMetadataCharacters.imagePath`、`VideoMetadataProviderIdentities.externalUrl`、`VideoMetadataExtras.thumbnailPath/bookUid`。图片只带 `remoteUrl`，客户端沿用「无 localPath 用 remoteUrl」回落。
 
-### 6.2 未做 / 真机缺口
+### 6.2 基线与「目标还没到」分开记（2026-12-23）
+
+以前只要有一部作品在客户端没有目标（合集没同步到 / 视频没下载），`since` 就整个不推进：库里长期有「只在 host」的条目时，每轮都把全部作品重拉一遍。现在 `since` 每轮照常推进，见过的每部作品另记一笔「落到了本机哪个目标上」（`packages/fushi_engine/lib/sync/video_metadata_pull_ledger.dart`，偏好 `sync_video_metadata_pull_ledger__<通道>`，按通道分槽、设备本地，与 `since` 同一事务写）：
+
+- 目标标识：合集用自增行 id，视频用 `local_added_at`（为空退 `imported_at`）。标识与记下的不同（从无到有、删掉重下）→ 下一轮按键补拉那几部。记全部作品而不只记「没有目标」的，才认得出删掉重下。
+- 清理刮削资料期间没轮到的作品同样留到之后补拉（以前基线照推，会永远漏掉）。
+- 账与基线属于一台 host；换了 host 从头拉一次。
+- 兼容：新客户端遇到没有 `videoMetadataByKeys` 的 host，按待补作品里最早的 `updatedAt` 用 `since` 拉一次、只留要的；旧客户端不碰新端点，行为不变。
+
+守卫：`fushi/test/sync/interconnect_sync_contract_test.dart`（按请求数断言，含新旧两端组合）。
+
+### 6.3 未做 / 真机缺口
 
 - 真机双端（host 刮 → 客户端同步；客户端在 host 上重刮；客户端代刮回写）未实测，只有内存 DB + 真 HTTP 的端到端测试。
 - 7a/7b 入口只做了视频合集；单条目视频（`book:<uid>`）的客户端入口未加（wire 与 host 已支持 `bookUid` 键）。

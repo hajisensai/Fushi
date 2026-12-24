@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "サイトが人間確認を要求しています",
   "discovery_download_queued": "ダウンロードに追加しました",
   "discovery_empty": "結果なし",
-  "discovery_enter_query_hint": "キーワードを入力して検索",
   "discovery_filter_hide_suspected_manga": "マンガの疑いがあるものを非表示",
   "discovery_filter_hide_zero_seeders": "シード0を非表示",
   "discovery_game_type_all": "すべて",
@@ -124,11 +123,9 @@
   "discovery_seeders_leechers": "シード ${seeders} / ダウンロード中 ${leechers}",
   "discovery_source_action_browse": "閲覧",
   "discovery_source_add_hint_extensions": "拡張機能からインストール",
-  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
+  "discovery_source_add_hint_no_host": "このプラットフォームでは拡張機能を使えません：内蔵ソースを使うか、サーバーに接続してください",
   "discovery_source_add_hint_server": "サーバーに接続",
   "discovery_source_add_title": "ソースを追加",
-  "discovery_source_capability_browsable": "フォルダを閲覧、または検索",
-  "discovery_source_capability_search_only": "キーワード検索のみ",
   "discovery_source_chip_browsable": "閲覧可能",
   "discovery_source_chip_pinned": "ピン留め",
   "discovery_source_chip_preset": "内蔵",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "ピン留めを先頭に、あとは指定した順",
   "discovery_sources_settings_hint": "発見ページの「すべてのソース」検索に参加する組み込みソース。ソースドロップダウンで単一ソースを選択すれば、ここでオフでも常に機能します。",
   "discovery_sources_settings_title": "発見ソース",
-  "discovery_sources_unavailable": "すべてのソースが利用できません",
-  "discovery_torrent_failed": "トレントタスクの追加に失敗しました",
-  "discovery_torrent_pushed": "トレントタスクを追加しました"
+  "discovery_sources_unavailable": "すべてのソースが利用できません"
 }

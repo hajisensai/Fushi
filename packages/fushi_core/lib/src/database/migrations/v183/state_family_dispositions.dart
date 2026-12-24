@@ -94,6 +94,15 @@ kV183StatePrefFamilyDispositions = <String, StatePrefFamilyDisposition>{
     StatePrefFamilyFate.keptInPreferences,
     '互联在线源条目清单信箱（拍板台 mY5VWg1nD-）：按对端设备计数、设备本地。',
   ),
+  'sync_aggregate_host_ledger__': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '互联聚合上传的本机账：一条互联通道一个键、设备本地，纯缓存，丢了最多多传一次。',
+  ),
+  'sync_video_metadata_pull_ledger__': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '刮削元数据的拉取账：一条互联通道一个键、设备本地（作品记在值里，键数不随作品增长），'
+    '丢了只会重新拉一次。',
+  ),
   'media_source_secret_': StatePrefFamilyDisposition(
     StatePrefFamilyFate.keptInPreferences,
     '来源凭据：登记为凭据（不进备份 / 快照 / 同步、控制口打码）。凭据该不该挪进系统'

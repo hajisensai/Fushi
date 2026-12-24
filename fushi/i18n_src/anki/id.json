@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Templat dicadangkan: $path",
   "anki_lapis_backup_done_pruned": "Dicadangkan ke $path ($count cadangan lama dihapus berdasarkan kebijakan 90 hari / simpan 10)",
   "anki_lapis_backup_failed": "Pencadangan gagal: $error",
-  "anki_lapis_custom_css": "CSS kustom",
   "anki_lapis_custom_css_hint": "Ditambahkan ke stylesheet Lapis dalam bagian pengguna yang dilindungi.",
   "anki_lapis_font_scale": "Skala font kartu",
   "anki_lapis_font_scale_hint": "Menskalakan semua ukuran font Lapis; berlaku melalui \"Terapkan gaya ke Anki\".",

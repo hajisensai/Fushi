@@ -894,10 +894,10 @@
     "byId": "backend"
   },
   "tts.manga.character.edit": {
-    "empty": "error:type",
-    "snapshot": "error:type",
-    "scoped": "error:type",
-    "byId": "error:type"
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
   },
   "tts.manga.character.regenerate": {
     "empty": "backend",
@@ -918,16 +918,16 @@
     "byId": "superseded"
   },
   "tts.manga.line.edit": {
-    "empty": "error:type",
-    "snapshot": "error:type",
-    "scoped": "error:type",
-    "byId": "error:type"
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
   },
   "tts.manga.line.regenerate": {
-    "empty": "error:type",
-    "snapshot": "error:type",
-    "scoped": "error:type",
-    "byId": "error:type"
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
   },
   "tts.manga.lines.replace": {
     "empty": "backend",

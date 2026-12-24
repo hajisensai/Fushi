@@ -491,10 +491,18 @@ const int kSchedProtocol = 1;
 /// purpose `dist_assist +cloud`), and what they can run leaves this machine
 /// alone. Wire unchanged.
 ///
-/// 59: the `exes` probe starts the sweep of a worker's unused caches
+/// 59: a changed workers config takes effect node by node instead of once no
+/// remote task runs (BUG-6427). Wire unchanged.
+///
+/// 60: an analyze of the whole app leaves this machine to the cloud machines
+/// too, and long work waits a few minutes for one that was asked for instead
+/// of starting here. Cloud machines take GitHub's queued shards of drafts too,
+/// and of more than one pull request at once. Wire unchanged.
+///
+/// 61: the `exes` probe starts the sweep of a worker's unused caches
 /// (worker_cache.sh, BUG-6402), and a probed Chrome leaves no copy of
 /// itself on macOS. Wire unchanged.
-const int kSchedGeneration = 59;
+const int kSchedGeneration = 61;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

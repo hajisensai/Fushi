@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart'
     show ExternalMediaNavigation;
@@ -80,8 +81,6 @@ import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_model
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/stats/stat_facts.dart'
-    show loadStatFacts, loadStatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
@@ -346,7 +345,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       books: books,
     );
     // 最近观看：共享事实面上的唯一投影（与视频页 / 首页同一份口径）。
-    final Map<String, int> watchedAt = (await loadStatRecency(
+    final Map<String, int> watchedAt = (await loadVisibleStatRecency(
       _db,
       kActivityMediaVideo,
     )).byKey;
@@ -428,10 +427,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
   }
 
   /// 曲库快照去掉上锁（未解锁）的专辑与其曲目。
-  Future<MusicLibrarySnapshot> _musicSnapshot() async =>
-      (await MusicLibrarySnapshot.load(
-        _db,
-      )).withoutAlbums((await MediaVisibility.load(_db)).hidesMusicAlbum);
+  Future<MusicLibrarySnapshot> _musicSnapshot() =>
+      MusicLibrarySnapshot.load(_db);
 
   @override
   Future<List<CompanionLibraryRecord>> videos() async {
@@ -576,7 +573,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final List<CompanionContinueCandidate> candidates =
         await collectCompanionContinueCandidates(
           _ref,
-          facts: await loadStatFacts(_db, activityLimit: 0),
+          facts: await loadVisibleStatFacts(_db),
         );
     final List<SrtBook> srtBooks = await readCompanionProviderFuture(
       _ref,
@@ -1133,10 +1130,12 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       ).rows()) {
         rows[v.bookUid] = v;
       }
+      final Map<String, List<VideoMetadataEpisodeRow>> episodes = await _db
+          .getVideoMetadataEpisodesOfBooks(<String>[
+            for (final CompanionLibraryRecord m in members) m.key,
+          ]);
       for (final CompanionLibraryRecord m in members) {
-        final List<VideoMetadataEpisodeRow> eps = await _db
-            .getVideoMetadataEpisodesByBook(m.key);
-        if (eps.isNotEmpty) {
+        if (episodes[m.key] case final List<VideoMetadataEpisodeRow> eps) {
           if (eps.first.episodeNumber case final int n) numbers[m.key] = n;
           runtimes[m.key] = eps.first.runtimeMinutes;
           episodeTitles[m.key] = eps.first.title;
@@ -1209,21 +1208,22 @@ class AppCompanionLibraryData implements CompanionLibraryData {
   }
 
   Future<List<String>> _cast(int workId) async {
+    final List<String> personKeys = <String>[
+      for (final VideoMetadataCreditRow c in await _db.getVideoMetadataCredits(
+        workId: workId,
+      ))
+        if (const <String>{
+          'actor',
+          'voice_actor',
+          'cast',
+        }.contains(c.creditKind))
+          c.personKey,
+    ];
+    final Map<String, VideoMetadataPersonRow> people = await _db
+        .getVideoMetadataPeopleByKeys(personKeys);
     final List<String> names = <String>[];
-    for (final VideoMetadataCreditRow c in await _db.getVideoMetadataCredits(
-      workId: workId,
-    )) {
-      if (!const <String>{
-        'actor',
-        'voice_actor',
-        'cast',
-      }.contains(c.creditKind)) {
-        continue;
-      }
-      final VideoMetadataPersonRow? person = await _db.getVideoMetadataPerson(
-        c.personKey,
-      );
-      final String name = person?.name.trim() ?? '';
+    for (final String key in personKeys) {
+      final String name = people[key]?.name.trim() ?? '';
       if (name.isNotEmpty && !names.contains(name)) names.add(name);
       if (names.length >= 6) break;
     }

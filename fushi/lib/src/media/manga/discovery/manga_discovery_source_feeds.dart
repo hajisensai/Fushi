@@ -127,6 +127,7 @@ Future<MangaDiscoverySourcePage> _loadMihonPopular(
           Navigator.of(context).push(
             adaptivePageRoute<void>(
               context: context,
+              zoomFromCard: true,
               builder: (BuildContext context) => MihonMangaDetailPage(
                 manager: manager,
                 sourceContext: sourceContext,

@@ -50,7 +50,8 @@ import 'package:fushi/src/sync/sync_progress_banner.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_kept_libraries.dart';
-import 'package:fushi/src/srs/srs_retained_copy.dart' show SrsScrubErrorNotice;
+import 'package:fushi/src/srs/srs_retained_copy.dart'
+    show SrsScrubErrorNotice, srsScrubErrorOf, srsScrubStateProvider;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -1272,11 +1273,15 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       Padding(
         padding: EdgeInsets.only(bottom: tokens.spacing.gap),
         child: SrsSyncSettingsNotice(
-          modules: ref.watch(appProvider).moduleVisibility,
+          modules: ref.watch(
+            appProvider.select((AppModel m) => m.moduleVisibility),
+          ),
         ),
       ),
       // 彻底清除的字节层收尾出错（内核 `scrub_state`）：清除的原文还在磁盘上。
-      const SrsScrubErrorNotice(),
+      SrsScrubErrorNotice(
+        error: ref.watch(srsScrubStateProvider.select(srsScrubErrorOf)),
+      ),
       if (_status['enabled'] == true) _buildStatus(context),
       if (_status['enabled'] == true && _devices.isNotEmpty)
         _buildDevices(context),
@@ -1592,24 +1597,29 @@ class _SrsPassphraseDialogState extends State<SrsPassphraseDialog> {
                 ? t.srs_timeline_location_encrypt_body
                 : t.srs_timeline_location_unlock_body,
           ),
-          FushiTextField(
-            key: const ValueKey<String>('srs_timeline_passphrase'),
-            controller: _a,
-            obscureText: true,
-            autofocus: true,
-            labelText: t.srs_timeline_passphrase,
-            errorText: widget.confirm ? null : _error,
-            onSubmitted: widget.confirm ? null : (_) => _submit(),
+          SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
+              FushiTextField(
+                key: const ValueKey<String>('srs_timeline_passphrase'),
+                controller: _a,
+                obscureText: true,
+                autofocus: true,
+                labelText: t.srs_timeline_passphrase,
+                errorText: widget.confirm ? null : _error,
+                onSubmitted: widget.confirm ? null : (_) => _submit(),
+              ),
+              if (widget.confirm)
+                FushiTextField(
+                  key: const ValueKey<String>('srs_timeline_passphrase_again'),
+                  controller: _b,
+                  obscureText: true,
+                  labelText: t.srs_timeline_passphrase_again,
+                  errorText: _error,
+                  onSubmitted: (_) => _submit(),
+                ),
+            ],
           ),
-          if (widget.confirm)
-            FushiTextField(
-              key: const ValueKey<String>('srs_timeline_passphrase_again'),
-              controller: _b,
-              obscureText: true,
-              labelText: t.srs_timeline_passphrase_again,
-              errorText: _error,
-              onSubmitted: (_) => _submit(),
-            ),
         ],
       ),
       actions: <Widget>[

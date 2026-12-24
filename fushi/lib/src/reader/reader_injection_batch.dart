@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+
 /// 装章 / 无缝换章时并进**同一次** `evaluateJavascript` 的各段脚本。
 ///
 /// 段的顺序就是执行顺序；每段各自隔离运行时异常（见 [ReaderInjectionBatch]）。解析
@@ -9,7 +11,9 @@ enum ReaderInjectionSegment {
   /// 必须排第一：其余各段与它们的失败回报都经它发事件。
   bridge,
 
-  /// 正文引擎源码（按 view mode memoized 的那份，定义 `window.__fushiEngine`）。
+  /// 正文引擎源码（定义 `window.__fushiEngine`）。只给文档自己回报引擎没就位的情况
+  /// （[ReaderInjectionBatch.requiredEngine]）：`<head>` 里的 `<script src>` 没取到 / 没执行
+  /// 成、不是我们净化下发的章节文件（SVG 页、取不到的章），或下发之后换过 view mode。
   engine,
 
   /// 本次导航的 config + `window.__fushiEngine.install(...)`。
@@ -56,6 +60,12 @@ enum ReaderInjectionSegment {
 /// JS 侧报告某段执行失败的 handler 名：`(segmentWireName, errorText)`。
 const String kReaderInjectionSegmentFailedHandler = 'onInjectionSegmentFailed';
 
+/// 结果表里「引擎没就位、整批没执行」的键。
+const String _engineMissingKey = 'engineMissing';
+
+/// 结果表里「`<head>` 引用过引擎脚本」的键（只在 [_engineMissingKey] 时有）。
+const String _engineReferencedKey = 'engineReferenced';
+
 /// 把几段脚本拼成一次 `evaluateJavascript`，**每段各自隔离运行时异常**。
 ///
 /// 以前这几块是各自独立的 evaluate：引擎 install 同步抛错（`R.assertInterface`、
@@ -86,17 +96,36 @@ const String kReaderInjectionSegmentFailedHandler = 'onInjectionSegmentFailed';
 /// 失败、一段都不执行，evaluate 返回 null、也不经 onInjectionSegmentFailed 回报——
 /// 成败表缺失就是这种情况的唯一信号，消费方须把「段不在成败表上」当没执行处理
 /// （装章见 `readerEngineInstallOutcomeOf`，旁路段见 [ReaderInjectionResult.succeeded]）。
+///
+/// 给了 [requiredEngine] 时，文档里就位的不是那份引擎就**一段都不执行**，直接回
+/// [ReaderInjectionResult.engineMissing]：引擎在不在只有文档自己知道（`<head>` 引用了脚本
+/// 不等于它取到、解析、执行完了），问与装是同一次往返。
 class ReaderInjectionBatch {
-  ReaderInjectionBatch(Map<ReaderInjectionSegment, String> segments)
-    : segments = Map<ReaderInjectionSegment, String>.unmodifiable(segments);
+  ReaderInjectionBatch(
+    Map<ReaderInjectionSegment, String> segments, {
+    this.requiredEngine,
+  }) : segments = Map<ReaderInjectionSegment, String>.unmodifiable(segments);
+
+  /// 执行之前文档里必须已就位的引擎；null = 不检查。
+  final ReaderEngineScript? requiredEngine;
 
   /// 按执行顺序（插入顺序）排列的段。
   final Map<ReaderInjectionSegment, String> segments;
 
   /// 拼好的整段脚本。
   String get script {
-    final StringBuffer out = StringBuffer()
-      ..writeln('(function() {')
+    final StringBuffer out = StringBuffer()..writeln('(function() {');
+    final ReaderEngineScript? engine = requiredEngine;
+    if (engine != null) {
+      out.writeln(
+        'if (window.${ReaderEngineScript.idGlobal} !== '
+        '${jsonEncode(engine.id)}) '
+        'return JSON.stringify({$_engineMissingKey: true, '
+        '$_engineReferencedKey: '
+        "!!document.querySelector('script[${ReaderEngineScript.tagAttribute}]')});",
+      );
+    }
+    out
       ..writeln('var ok = {};')
       ..writeln('function report(id, e) {')
       ..writeln(
@@ -135,7 +164,11 @@ class ReaderInjectionBatch {
 
 /// [ReaderInjectionBatch] 的 evaluate 返回值：各段是否执行成功。
 class ReaderInjectionResult {
-  const ReaderInjectionResult._(this._succeeded);
+  const ReaderInjectionResult._(
+    this._succeeded, {
+    this.engineMissing = false,
+    this.engineReferenced = false,
+  });
 
   /// 读 evaluate 的返回值（JSON 文本；个别平台已解码成 Map）。读不出来时一律当失败：
   /// 宁可不提交，也不在 JS 没装好的情况下认定桥已就位。
@@ -156,10 +189,20 @@ class ReaderInjectionResult {
         if (segment != null && value == true) ok.add(segment);
       });
     }
-    return ReaderInjectionResult._(ok);
+    return ReaderInjectionResult._(
+      ok,
+      engineMissing: decoded is Map && decoded[_engineMissingKey] == true,
+      engineReferenced: decoded is Map && decoded[_engineReferencedKey] == true,
+    );
   }
 
   final Set<ReaderInjectionSegment> _succeeded;
+
+  /// 文档里没有 [ReaderInjectionBatch.requiredEngine] 那份引擎，整批没有执行。
+  final bool engineMissing;
+
+  /// [engineMissing] 时：文档的 `<head>` 引用过引擎脚本，只是没执行成。
+  final bool engineReferenced;
 
   bool succeeded(ReaderInjectionSegment segment) =>
       _succeeded.contains(segment);

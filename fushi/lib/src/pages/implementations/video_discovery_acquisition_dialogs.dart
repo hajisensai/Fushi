@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
@@ -283,8 +284,10 @@ Future<String> installDiscoverySubtitle({
     final String leaf = '$baseName${suffix == 0 ? '' : '.$suffix'}$extension';
     final File destination = File(p.join(directory.path, leaf));
     if (await destination.exists()) {
-      final Digest existing = await sha256.bind(destination.openRead()).first;
-      if (existing == sha256.convert(download.bytes)) return destination.path;
+      final String existing = await ffcSha256File(destination.path);
+      if (existing == sha256.convert(download.bytes).toString()) {
+        return destination.path;
+      }
       continue;
     }
     final File temporary = File(

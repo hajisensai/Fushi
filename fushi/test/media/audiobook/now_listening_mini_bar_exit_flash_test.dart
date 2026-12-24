@@ -11,12 +11,17 @@ import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/now_listening_mini_bar.dart';
+import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_session.dart';
+import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/test_music_host.dart';
 
 /// TODO-831 行为守卫：关「退出后续播」(audiobookBackgroundPlay=false) 退出有声书时，
 /// 书架 [NowListeningMiniBar] 不得「先显一帧播放条再收起」。
@@ -43,6 +48,42 @@ class _MiniBarAppModel extends AppModel {
             ? prefsRepo
             : _MiniBarAppModelPrefs(prefsRepo),
       );
+
+  late final _MusicSession music = _MusicSession(
+    engine: MusicPlayerEngine(
+      backendFactory: () => throw StateError('本测试不放音乐'),
+    ),
+    audio: audioCtrl,
+    hasSystemMediaSession: false,
+    audiobook: audiobookHost.audiobookSession,
+    database: () => throw StateError('本测试不读库'),
+    showMediaNotification: () => false,
+  );
+
+  @override
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => music);
+}
+
+/// 只有「在不在放」可控的音乐会话。
+class _MusicSession extends MusicSession {
+  _MusicSession({
+    required super.engine,
+    required super.audio,
+    required super.hasSystemMediaSession,
+    required super.audiobook,
+    required super.database,
+    required super.showMediaNotification,
+  });
+
+  bool active = false;
+
+  @override
+  bool get isActive => active;
+
+  void setActive(bool value) {
+    active = value;
+    notifyListeners();
+  }
 }
 
 /// [_MiniBarAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
@@ -191,6 +232,53 @@ void main() {
       );
     },
   );
+
+  testWidgets('音乐拿走媒体会话时让位，还回来后再出现', (WidgetTester tester) async {
+    installPlatform();
+    final _MiniBarAppModel appModel = _MiniBarAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
+    await session.start(
+      info: SessionBookInfo(
+        bookKey: 'a',
+        audiobook: ab('a'),
+        title: 'Test Book',
+        mediaIdentifier: 'fushi://book/a',
+      ),
+      audioFiles: <File>[makeFile('fushi-minibar-yield.mp3')],
+      prefs: const SessionPrefs(
+        followAudio: true,
+        delayMs: 0,
+        speed: 1.0,
+        positionMs: 0,
+        volume: 1.0,
+      ),
+      persist: persist(),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+        child: TranslationProvider(
+          child: const MaterialApp(home: Scaffold(body: NowListeningMiniBar())),
+        ),
+      ),
+    );
+    expect(find.text('Test Book'), findsOneWidget);
+
+    // 两个条件由不同的对象通知，先后都可能：各自到齐时都要跟上。
+    appModel.audioCtrl.sessionOwner.value = MediaSessionOwner.music;
+    await tester.pump();
+    expect(find.text('Test Book'), findsOneWidget);
+    appModel.music.setActive(true);
+    await tester.pump();
+    expect(find.text('Test Book'), findsNothing);
+
+    appModel.audioCtrl.sessionOwner.value = MediaSessionOwner.audiobook;
+    await tester.pump();
+    expect(find.text('Test Book'), findsOneWidget);
+    await tester.runAsync(() => session.stop());
+    await tester.pump();
+  });
 
   testWidgets(
     'mini bar defers session notifications during tree finalization',

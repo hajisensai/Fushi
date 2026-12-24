@@ -9,23 +9,29 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+/// 一批语句里有没有写主题键（偏好的多键写入走一次 batch）。
+bool _writesThemeKey(BatchedStatements batch) => batch.arguments.any(
+  (ArgumentsForBatchedStatement a) =>
+      batch.statements[a.statementIndex].toLowerCase().contains(
+        'preferences',
+      ) &&
+      a.arguments.contains('app_theme_key'),
+);
+
 class _ThemeWriteFault extends QueryInterceptor {
   bool armed = false;
   int failures = 0;
 
   @override
-  Future<int> runInsert(
+  Future<void> runBatched(
     QueryExecutor executor,
-    String statement,
-    List<Object?> args,
+    BatchedStatements statements,
   ) async {
-    if (armed &&
-        statement.toLowerCase().contains('preferences') &&
-        args.contains('app_theme_key')) {
+    if (armed && _writesThemeKey(statements)) {
       failures++;
       throw StateError('round8 injected theme transaction failure');
     }
-    return executor.runInsert(statement, args);
+    return executor.runBatched(statements);
   }
 }
 
@@ -37,14 +43,11 @@ class _HeldThemeWrite extends QueryInterceptor {
   int themeWrites = 0;
 
   @override
-  Future<int> runInsert(
+  Future<void> runBatched(
     QueryExecutor executor,
-    String statement,
-    List<Object?> args,
+    BatchedStatements statements,
   ) async {
-    if (armed &&
-        statement.toLowerCase().contains('preferences') &&
-        args.contains('app_theme_key')) {
+    if (armed && _writesThemeKey(statements)) {
       themeWrites++;
       if (themeWrites == 1) {
         entered.complete();
@@ -53,7 +56,7 @@ class _HeldThemeWrite extends QueryInterceptor {
         throw StateError('injected second theme transaction failure');
       }
     }
-    return executor.runInsert(statement, args);
+    return executor.runBatched(statements);
   }
 }
 

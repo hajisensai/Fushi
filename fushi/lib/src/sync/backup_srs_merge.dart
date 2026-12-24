@@ -53,7 +53,7 @@ Future<int> insertSrsRestoredProfile(
 }) async {
   final QueryRow? existing = await db
       .customSelect(
-        'SELECT id FROM main.profiles WHERE uid = ?',
+        "SELECT id FROM main.profiles WHERE uid = ? AND uid != ''",
         variables: <Variable<Object>>[Variable<String>(uid)],
       )
       .getSingleOrNull();

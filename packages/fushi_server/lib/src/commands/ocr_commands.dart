@@ -23,7 +23,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -33,8 +32,8 @@ import 'package:fushi_asr_core/asr_core.dart'
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart' show findUsableOrtRuntime;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
-import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
@@ -42,6 +41,7 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/media/image_kernels.dart' show decodeImageToRgba8;
 import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
@@ -57,7 +57,6 @@ import 'package:fushi_server/src/host_bindings.dart'
 import 'package:fushi_server/src/ocr_session_factory.dart'
     show serverOrtLibraryPath;
 import 'package:fushi_server/src/server_runtime.dart';
-import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
@@ -157,24 +156,15 @@ String _modelName(String key) => switch (key) {
 /// 与 app 侧 `writeMangaJsonAtomically` 同口径：覆写前把旧文件里的 PDF 文字层块并进来，
 /// 服务端整卷 OCR 不会冲掉由 PDF 转来的卷的文字层。
 Future<void> _writeMangaJson(String path, MokuroPayload payload) async {
-  MokuroPayload? existing;
-  final File current = File(path);
-  if (await current.exists()) {
-    final String source = await current.readAsString();
-    if (source.contains('"pdf_text_layer')) existing = parseMangaJson(source);
-  }
-  final MokuroPayload merged = preservePdfTextLayer(
-    incoming: payload,
-    existing: existing,
+  replaceMangaJson(
+    path,
+    await encodeMangaJsonInSlices(payload),
+    existing: readMangaJsonForOverwrite(path),
+    // app 可能同时在写同一份：临时文件带进程号，不与它的 `.tmp` 相撞。
+    temporary: File(
+      '$path.${pid}_${DateTime.now().microsecondsSinceEpoch}.tmp',
+    ),
   );
-  final File temporary = File(
-    '$path.${pid}_${DateTime.now().microsecondsSinceEpoch}.tmp',
-  );
-  await temporary.writeAsString(
-    jsonEncode(mangaPayloadToJson(merged)),
-    flush: true,
-  );
-  await temporary.rename(path);
 }
 
 /// 把 [fresh] 里各页的文字层并进 [existing]（按归一 url 对页，其余页原样）。返回合并结果与
@@ -522,8 +512,12 @@ class OcrCommands extends CliModule {
         if (mode != 'text') {
           reports.addAll(await _screenPageMode(service, images, repeat));
         }
+      } on NativeLibraryUnavailableError {
+        // 原生库加载失败（硬依赖）归 CLI 总出口报（退出码 69），不说成「OCR 失败」。
+        rethrow;
       } on Object catch (e, stack) {
-        // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。
+        // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。识别管线的运行期
+        // 失败（模型没下、解不开页图、模型输出不对）还以 StateError 回到这里，先不收窄（BUG-5816）。
         rt.log.log('cli.ocr.screen', e, stack);
         return io.fail(kExitFailure, tr('OCR 失败: $e', 'OCR failed: $e'));
       }
@@ -562,7 +556,8 @@ class OcrCommands extends CliModule {
       final MangaOcrTextImageSession textSession =
           session as MangaOcrTextImageSession;
       for (final File image in images) {
-        final img.Image? decoded = img.decodeImage(await image.readAsBytes());
+        final ({Uint8List pixels, int width, int height})? decoded =
+            decodeImageToRgba8(await image.readAsBytes(), orient: false);
         if (decoded == null) {
           throw FormatException(
             tr(
@@ -571,16 +566,14 @@ class OcrCommands extends CliModule {
             ),
           );
         }
-        final img.Image rgbaImage = decoded.convert(numChannels: 4);
-        final Uint8List rgba = rgbaImage.getBytes(order: img.ChannelOrder.rgba);
         final List<int> runsMs = <int>[];
         OcrRecognition? last;
         for (int i = 0; i < repeat; i++) {
           final Stopwatch run = Stopwatch()..start();
           last = await textSession.recognizeTextImage(
-            rgba,
-            width: rgbaImage.width,
-            height: rgbaImage.height,
+            decoded.pixels,
+            width: decoded.width,
+            height: decoded.height,
           );
           runsMs.add(run.elapsedMilliseconds);
         }
@@ -590,8 +583,8 @@ class OcrCommands extends CliModule {
         reports.add(<String, Object?>{
           'mode': 'text',
           'image': image.path,
-          'width': rgbaImage.width,
-          'height': rgbaImage.height,
+          'width': decoded.width,
+          'height': decoded.height,
           'sessionMs': sessionMs,
           'runsMs': runsMs,
           'vertical': result.vertical,

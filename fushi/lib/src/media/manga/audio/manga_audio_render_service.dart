@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend, FfmpegRunResult, resolveFfmpegBackend;
@@ -27,6 +28,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_coverage.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
@@ -61,6 +63,7 @@ class MangaAudioVolume {
     required this.script,
     required this.seriesKey,
     required this.series,
+    this.retired = MangaRetiredContent.none,
   });
 
   final EpubBookRow row;
@@ -68,6 +71,9 @@ class MangaAudioVolume {
 
   /// 演出稿（`series` 已挂上系列声音指派）。
   final MangaAudioScript script;
+
+  /// 卷就地更新时退下来的旧台词与声音。
+  final MangaRetiredContent retired;
   final String? seriesKey;
 
   /// 系列档案（没有系列为 null）。写系列后换成存盘后的最新档案。
@@ -108,10 +114,9 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
     p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
   );
   if (!await json.exists()) return null;
-  final String raw = await json.readAsString();
   final MokuroPayload payload;
   try {
-    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
+    payload = await readMangaJsonInBackground(json.path);
   } on FormatException {
     return null;
   }
@@ -137,6 +142,7 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
     row: row,
     payload: payload,
     script: script,
+    retired: await mangaRetiredStoreFor(appModel).load(bookKey),
     seriesKey: seriesKey,
     series: series,
   );

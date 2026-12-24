@@ -1,6 +1,8 @@
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/db_backed_provider.dart';
 import 'package:fushi/src/media/tags/tag_chips.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/tag_management_page.dart';
@@ -13,16 +15,35 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 
 final selectedTagIdsProvider = StateProvider<Set<int>>((_) => {});
 
+/// 本文件各标签 provider 的共用装载：标签池或打标表一变就重算，不论是谁写的（标签管理、
+/// 批量打标、同步落库、删书级联、ctl / AI 操作）。
+Future<T> _loadTagData<T>(
+  Ref<AsyncValue<T>> ref,
+  Future<T> Function(FushiDatabase db) load,
+) {
+  final FushiDatabase db = ref.watch(fushiDatabaseProvider);
+  return loadFromDatabase<T>(
+    ref,
+    db: db,
+    tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
+      db.bookTags: null,
+      db.tagAssignments: null,
+    },
+    load: () => load(db),
+  );
+}
+
 final filteredBookIdsProvider = FutureProvider<Set<String>?>((ref) async {
   final tagIds = ref.watch(selectedTagIdsProvider);
   if (tagIds.isEmpty) return null;
-  final db = ref.watch(appProvider).database;
-  return db.getBookKeysForAllTags(tagIds);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => db.getBookKeysForAllTags(tagIds),
+  );
 });
 
 final allTagsProvider = FutureProvider<List<BookTagRow>>((ref) async {
-  final db = ref.watch(appProvider).database;
-  return db.getAllTags();
+  return _loadTagData(ref, (FushiDatabase db) => db.getAllTags());
 });
 
 /// v79 合表后的通用组装：某 kind 的「entryKey → 标签列表」。kind 过滤在 SQL
@@ -47,14 +68,20 @@ Future<Map<String, List<BookTagRow>>> _tagMapForKind(
 final bookTagMapProvider = FutureProvider<Map<String, List<BookTagRow>>>((
   ref,
 ) async {
-  return _tagMapForKind(ref.watch(appProvider).database, TagHostKind.epub);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => _tagMapForKind(db, TagHostKind.epub),
+  );
 });
 
 /// SRT 书 → 标签列表（v77 起 keyed by SrtBooks.uid，弃本机自增 int id）。
 final srtBookTagMapProvider = FutureProvider<Map<String, List<BookTagRow>>>((
   ref,
 ) async {
-  return _tagMapForKind(ref.watch(appProvider).database, TagHostKind.srt);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => _tagMapForKind(db, TagHostKind.srt),
+  );
 });
 
 /// 合集 → 标签列表（keyed by collectionId）。与 [bookTagMapProvider] 等同形，
@@ -63,22 +90,26 @@ final srtBookTagMapProvider = FutureProvider<Map<String, List<BookTagRow>>>((
 final collectionTagMapProvider = FutureProvider<Map<int, List<BookTagRow>>>((
   ref,
 ) async {
-  final byKey = await _tagMapForKind(
-    ref.watch(appProvider).database,
-    TagHostKind.collection,
-  );
-  return <int, List<BookTagRow>>{
-    for (final MapEntry<String, List<BookTagRow>> e in byKey.entries)
-      if (collectionIdOfTagEntryKey(e.key) case final int id) id: e.value,
-  };
+  return _loadTagData(ref, (FushiDatabase db) async {
+    final Map<String, List<BookTagRow>> byKey = await _tagMapForKind(
+      db,
+      TagHostKind.collection,
+    );
+    return <int, List<BookTagRow>>{
+      for (final MapEntry<String, List<BookTagRow>> e in byKey.entries)
+        if (collectionIdOfTagEntryKey(e.key) case final int id) id: e.value,
+    };
+  });
 });
 
 /// v77 起返回 srt uid 集合（弃 int id）。
 final filteredSrtBookUidsProvider = FutureProvider<Set<String>?>((ref) async {
   final tagIds = ref.watch(selectedTagIdsProvider);
   if (tagIds.isEmpty) return null;
-  final db = ref.watch(appProvider).database;
-  return db.getSrtUidsForAllTags(tagIds);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => db.getSrtUidsForAllTags(tagIds),
+  );
 });
 
 /// 视频书 → 标签列表（keyed by bookUid）。与 [bookTagMapProvider] /
@@ -86,7 +117,10 @@ final filteredSrtBookUidsProvider = FutureProvider<Set<String>?>((ref) async {
 final videoBookTagMapProvider = FutureProvider<Map<String, List<BookTagRow>>>((
   ref,
 ) async {
-  return _tagMapForKind(ref.watch(appProvider).database, TagHostKind.video);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => _tagMapForKind(db, TagHostKind.video),
+  );
 });
 
 /// 当前标签筛选下命中的视频 bookUid 集合（共享 [selectedTagIdsProvider]，与
@@ -94,8 +128,10 @@ final videoBookTagMapProvider = FutureProvider<Map<String, List<BookTagRow>>>((
 final filteredVideoBookUidsProvider = FutureProvider<Set<String>?>((ref) async {
   final tagIds = ref.watch(selectedTagIdsProvider);
   if (tagIds.isEmpty) return null;
-  final db = ref.watch(appProvider).database;
-  return db.getVideoBookUidsForAllTags(tagIds);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => db.getVideoBookUidsForAllTags(tagIds),
+  );
 });
 
 /// 游戏 → 用户标签列表（keyed by `galgames.id`）。与 [bookTagMapProvider] /
@@ -107,7 +143,10 @@ final filteredVideoBookUidsProvider = FutureProvider<Set<String>?>((ref) async {
 final gameTagMapProvider = FutureProvider<Map<String, List<BookTagRow>>>((
   ref,
 ) async {
-  return _tagMapForKind(ref.watch(appProvider).database, TagHostKind.game);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => _tagMapForKind(db, TagHostKind.game),
+  );
 });
 
 /// 当前标签筛选下命中的游戏 id 集合（共享 [selectedTagIdsProvider]，与书架 / 视频
@@ -115,16 +154,20 @@ final gameTagMapProvider = FutureProvider<Map<String, List<BookTagRow>>>((
 final filteredGameIdsProvider = FutureProvider<Set<String>?>((ref) async {
   final tagIds = ref.watch(selectedTagIdsProvider);
   if (tagIds.isEmpty) return null;
-  final db = ref.watch(appProvider).database;
-  return db.getGameIdsForAllTags(tagIds);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => db.getGameIdsForAllTags(tagIds),
+  );
 });
 
 /// 含【全部】选中标签的合集 id（无选中标签时 null = 不过滤）。合集卡按此显隐。
 final filteredCollectionIdsProvider = FutureProvider<Set<int>?>((ref) async {
   final Set<int> tagIds = ref.watch(selectedTagIdsProvider);
   if (tagIds.isEmpty) return null;
-  final db = ref.watch(appProvider).database;
-  return db.getCollectionIdsForAllTags(tagIds);
+  return _loadTagData(
+    ref,
+    (FushiDatabase db) => db.getCollectionIdsForAllTags(tagIds),
+  );
 });
 
 class TagFilterSheet extends ConsumerStatefulWidget {

@@ -926,11 +926,6 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
       });
 }
 
-final fushiDatabaseProvider = Provider<FushiDatabase>((ref) {
-  final appModel = ref.watch(appProvider);
-  return appModel.database;
-});
-
 final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
   final db = ref.watch(fushiDatabaseProvider);
   // 裸本机仓库（默认 = live Anki 设置存储）：快照 / 应用配置读写的是**激活配置**的 live

@@ -32,8 +32,12 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   ///
   /// GET /api/library/aggregate — materialize host 自己的聚合快照（四张统计表 +
   /// 挖掘计数 + 收藏词 + 收藏句）返回 JSON，供 client 拉取 host 真相源。
+  /// GET 带弱 ETag 与收取条件标记（[kAggregateAcceptanceHeader]，304 也带）；
+  /// `If-None-Match` 命中回 304 空体，带着旧正文来的只回变了的行（[_conditionalBody]）。
   /// PUT /api/library/aggregate — client 上报（已在 client 端与 host 并集合并的）
-  /// 快照，host 用 MAX / 并集 upsert 折叠进自己 DB（幂等，删除不跨端传播）。
+  /// 快照，host 用 MAX / 并集 upsert 折叠进自己 DB（幂等，删除不跨端传播）。请求带
+  /// [kAggregateReceiptRequestHeader] 时应答体是 [AggregatePushReceipt]，否则照旧空体；再带
+  /// [kBodyDeltaHeader]（手上那份正文的 ETag）时回执附上推完之后的正文增量。
   ///
   /// 鉴权：不在中间件豁免名单，故自动走 Basic token 全量校验（已配对 peer 才可访问）。
   /// 容错：坏 JSON → 400；service 未接线 → 404；apply 内部错误经 500 暴露（不静默）。
@@ -43,10 +47,17 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     String reqPath,
     FushiLibraryHostService svc,
   ) async {
+    final HostManifestBodyHost? bodies = _manifestBodies;
     switch (method) {
       // HBK-AUDIT-028：快照的组装、裁剪、折叠与 JSON 编 / 解码都在 host 服务的
       // 后台所有者里做（app 里 host 与 UI 同一个 isolate），这里只搬字节。
       case 'GET':
+        if (bodies != null) {
+          return _conditionalBody(
+            request,
+            await bodies.getAggregateManifestBody(),
+          );
+        }
         return shelf.Response.ok(
           await svc.getAggregateBody(),
           // charset=utf-8 必带：快照里的书名/标题/义项含 CJK，client 用
@@ -61,7 +72,18 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
           declaredLength: request.contentLength,
           maxBytes: kInterconnectJsonBodyMaxBytes,
         );
-        // 非法 UTF-8 / JSON、顶层不是 object（含空体）→ false，什么都没写。
+        // 非法 UTF-8 / JSON、顶层不是 object（含空体）→ null / false，什么都没写。
+        if (bodies != null &&
+            request.headers[kAggregateReceiptRequestHeader] == '1') {
+          final AggregatePushReceipt? receipt = await bodies
+              .applyAggregateBodyWithReceipt(
+                body,
+                heldEtag: request.headers[kBodyDeltaHeader],
+              );
+          return receipt == null
+              ? shelf.Response(400, body: 'Invalid JSON')
+              : jsonResponse(receipt.toJson());
+        }
         if (!await svc.applyAggregateBody(body)) {
           return shelf.Response(400, body: 'Invalid JSON');
         }
@@ -118,13 +140,45 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
         } on FormatException catch (e) {
           return shelf.Response(400, body: 'Invalid manifest: $e');
         }
-        return shelf.Response.ok(
-          (await merge(incoming)).canonicalJson(),
-          headers: jsonHeaders,
-        );
+        final M merged = await merge(incoming);
+        if (request.headers[kPreferHeader] == kPreferMinimal) {
+          return shelf.Response(204);
+        }
+        return shelf.Response.ok(merged.canonicalJson(), headers: jsonHeaders);
       default:
         return shelf.Response(405);
     }
+  }
+
+  /// 编码好的报文体 [body] 的条件应答：请求的 `If-None-Match` 按弱比较命中回 304 空体，
+  /// 带着认得的旧正文来的（[kBodyDeltaHeader]）只回增量，否则 200 全文（老 client 两个头都
+  /// 不发，照旧拿全文）。
+  Future<shelf.Response> _conditionalBody(
+    shelf.Request request,
+    HostManifestBody body,
+  ) async {
+    final Map<String, String> headers = <String, String>{
+      'ETag': body.etag,
+      // 允许对端缓存，但每次都要带 ETag 回来问（内容随时会变）。
+      'Cache-Control': 'no-cache',
+      kAggregateAcceptanceHeader: ?body.acceptance,
+    };
+    if (ifNoneMatchHits(request.headers['if-none-match'], body.etag)) {
+      return shelf.Response.notModified(headers: headers);
+    }
+    final (Uint8List bytes, Map<String, String> delta) = await _deltaOrWhole(
+      request,
+      body.bytes,
+      body.history,
+    );
+    return shelf.Response.ok(
+      bytes,
+      headers: <String, String>{
+        ...headers,
+        ...delta,
+        'Content-Type': 'application/json; charset=utf-8',
+      },
+    );
   }
 
   /// 并集清单端点的字节进字节出路径：读库、合并、JSON
@@ -133,7 +187,8 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   ///
   /// GET 带弱 ETag（`W/"…"`，gzip 与明文共用，见 [weakContentEtag]）；请求带的
   /// `If-None-Match` 按弱比较命中就回 304 空体（老 client 不发这个头，照旧拿 200
-  /// 全量）。POST 回并入后的清单，与旧对象接口同形（400 文案一致）。
+  /// 全量）。POST 回并入后的清单，与旧对象接口同形（400 文案一致）；client 声明不要
+  /// 应答体（[kPreferMinimal]）时回 204。
   Future<shelf.Response> _handleManifestBody(
     shelf.Request request,
     String method,
@@ -142,22 +197,7 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   ) async {
     switch (method) {
       case 'GET':
-        final HostManifestBody body = await host.getManifestBody(kind);
-        final Map<String, String> headers = <String, String>{
-          'ETag': body.etag,
-          // 允许对端缓存，但每次都要带 ETag 回来问（清单随时会变）。
-          'Cache-Control': 'no-cache',
-        };
-        if (ifNoneMatchHits(request.headers['if-none-match'], body.etag)) {
-          return shelf.Response.notModified(headers: headers);
-        }
-        return shelf.Response.ok(
-          body.bytes,
-          headers: <String, String>{
-            ...headers,
-            'Content-Type': 'application/json; charset=utf-8',
-          },
-        );
+        return _conditionalBody(request, await host.getManifestBody(kind));
       case 'POST':
         final Uint8List bytes = await readBoundedRequestBody(
           request.read(),
@@ -171,6 +211,9 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
         )) {
           case HostManifestRejected(:final String message):
             return shelf.Response(400, body: message);
+          case HostManifestMerged()
+              when request.headers[kPreferHeader] == kPreferMinimal:
+            return shelf.Response(204);
           case HostManifestMerged(bytes: final Uint8List merged):
             return shelf.Response.ok(
               merged,

@@ -186,7 +186,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/reader/masked_illustration_cover_test.dart': 1,
   // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
   'test/reader/reader_favorite_coordinates_test.dart': 1,
-  'test/reader/reader_image_multicol_fit_guard_test.dart': 2,
   'test/reader/reader_js_bridge_guard_test.dart': 1,
   'test/reader/reader_webview_overscroll_never_guard_test.dart': 1,
   'test/reader/ruby_highlight_guard_test.dart': 1,

@@ -1,11 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import 'support/per_item_multi.dart';
+
 // 反馈 MhQHXQI-sB：「制卡位置」不再打成一卡一个的 `chars_12345` 标签（把 Anki 标签列表
 // 撑爆），而是写进来源字段——Lapis 的 MiscInfo；其它笔记类型写映射里的 MiscInfo 等价
 // 字段（`MiscInfo` / `miscInfo` / `Source`），没有就不写。
 
-class _RecordingAnkiConnectService extends AnkiConnectService {
+class _RecordingAnkiConnectService extends AnkiConnectService
+    with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

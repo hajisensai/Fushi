@@ -37,6 +37,7 @@
 #include "json/yomitan_parser.hpp"
 #include "mdx/mdx_reader.hpp"
 #include "util/mdx_key_compare.hpp"
+#include "util/parallel_batch.hpp"
 #include "memory/memory.hpp"
 #include "stardict/stardict_reader.hpp"
 #include "hash/headword_index.hpp"
@@ -1291,14 +1292,23 @@ struct SimpleDictSink {
 class SimpleEntryAccumulator {
  public:
   // `blobs` is the dictionary's blobs.bin, already open. Each newly-seen
-  // glossary is compressed and written to it immediately; only its offset and
+  // glossary is compressed and written to it a batch at a time; only its offset and
   // size are remembered (24 bytes), never the compressed bytes. That is what
   // makes peak memory scale with the entry COUNT rather than with the
   // dictionary's total text -- the 389 MB sample expands to 8.6 GB of HTML,
   // whose compressed form alone is 1.24 GB.
-  explicit SimpleEntryAccumulator(std::ostream& blobs) : blobs_(blobs), cctx_(ZSTD_createCCtx()) {}
-  ~SimpleEntryAccumulator() {
-    if (cctx_) ZSTD_freeCCtx(cctx_);
+  //
+  // Compression is where most of a large MDX import's time went (over half, one
+  // blob at a time on one thread), so new glossaries are collected into a small
+  // bounded batch, compressed on a few threads and written in arrival order.
+  // Output bytes do not depend on the thread count or the batch size.
+  explicit SimpleEntryAccumulator(std::ostream& blobs) : blobs_(blobs) {
+    const unsigned workers = fushi::parallel_batch::workers();
+    for (unsigned i = 0; i < workers; i++) {
+      ZSTD_CCtx* cctx = ZSTD_createCCtx();
+      if (!cctx) break;
+      cctxs_.emplace_back(cctx);
+    }
   }
   SimpleEntryAccumulator(const SimpleEntryAccumulator&) = delete;
   SimpleEntryAccumulator& operator=(const SimpleEntryAccumulator&) = delete;
@@ -1317,7 +1327,7 @@ class SimpleEntryAccumulator {
   // feeding, and anything fed afterwards is ignored. An entry rejected on its
   // own merits (oversized glossary or headword) is skipped but returns true.
   bool add(std::string_view headword, std::string_view glossary) {
-    if (!cctx_ || stopped_) return false;
+    if (cctxs_.empty() || stopped_) return false;
 
     if (records_.data.size() > kMaxDataBufferBytes) {
       FUSHI_LOGW("simple entries data buffer exceeded %zu bytes, stopping", kMaxDataBufferBytes);
@@ -1354,20 +1364,14 @@ class SimpleEntryAccumulator {
     uint64_t glossary_hash = XXH3_64bits(glossary.data(), glossary.size());
     auto it = blob_of_.find(glossary_hash);
     if (it == blob_of_.end()) {
-      const size_t bound = ZSTD_compressBound(glossary.size());
-      compressed_.resize(bound);
-      const size_t compressed_size =
-          ZSTD_compressCCtx(cctx_, compressed_.data(), bound, glossary.data(), glossary.size(), 0);
-      if (ZSTD_isError(compressed_size)) {
-        throw std::runtime_error("failed to compress glossary");
-      }
       if (!records_.redirects_present && fushi::redirect_glossary::is_redirect(glossary)) {
         records_.redirects_present = true;
       }
-      BlobRef ref{records_.blob_region_size, static_cast<uint32_t>(compressed_size)};
-      blobs_.write(compressed_.data(), static_cast<std::streamsize>(compressed_size));
-      records_.blob_region_size += compressed_size;
-      it = blob_of_.emplace(glossary_hash, ref).first;
+      // Not compressed yet: until the batch is flushed the ref holds its place
+      // in the batch, marked by kPendingSize.
+      it = blob_of_.emplace(glossary_hash, BlobRef{pending_.size(), kPendingSize}).first;
+      pending_text_.append(glossary);
+      pending_.push_back({glossary_hash, pending_text_.size()});
     }
     const BlobRef blob = it->second;
 
@@ -1378,8 +1382,11 @@ class SimpleEntryAccumulator {
     write_str(records_.data, headword);
     write_val<uint16_t>(records_.data, 0);  // reading_len = 0
 
-    // The blob is already on disk at a known offset, so the term record carries
-    // the final value -- no placeholder and no whole-file patch-up pass.
+    // Final values when the blob is already on disk; a record whose blob is still
+    // in the batch is patched when that batch is flushed.
+    if (blob.size == kPendingSize) {
+      fixups_.push_back({records_.data.size(), static_cast<size_t>(blob.offset)});
+    }
     write_val<uint64_t>(records_.data, blob.offset);
     write_val<uint32_t>(records_.data, blob.size);
 
@@ -1394,10 +1401,14 @@ class SimpleEntryAccumulator {
 
     records_.offsets.emplace_back(XXH3_64bits(headword.data(), headword.size()), offset);
     records_.count++;
+    if (pending_text_.size() >= kBatchTextBytes || pending_.size() >= kBatchBlobs) flush_pending();
     return true;
   }
 
-  SimpleDictRecords finish() { return std::move(records_); }
+  SimpleDictRecords finish() {
+    flush_pending();
+    return std::move(records_);
+  }
 
  private:
   // Fixed part of a term record (21 B) plus room for a typical headword; only a
@@ -1408,12 +1419,86 @@ class SimpleEntryAccumulator {
     uint64_t offset;
     uint32_t size;
   };
+  // No compressed glossary reaches this: kMaxGlossarySizeBytes caps the input.
+  static constexpr uint32_t kPendingSize = std::numeric_limits<uint32_t>::max();
+  // A batch holds this much glossary text (plus at most one entry over it), and
+  // its compressed form: a fixed few MB on top of the per-entry bytes.
+  static constexpr size_t kBatchTextBytes = size_t{4} << 20;
+  static constexpr size_t kBatchBlobs = 8192;
+  static constexpr size_t kChunkBlobs = 16;
+
+  struct PendingBlob {
+    uint64_t hash;
+    size_t text_end;  // its text is pending_text_[previous text_end, text_end)
+  };
+  struct Fixup {
+    size_t at;       // where the record's blob offset + size go in records_.data
+    size_t pending;  // index into pending_
+  };
+  struct CompressedChunk {
+    std::vector<char> data;
+    std::vector<uint32_t> sizes;
+  };
+
+  void flush_pending() {
+    if (pending_.empty()) return;
+    const size_t chunks = (pending_.size() + kChunkBlobs - 1) / kChunkBlobs;
+    if (compressed_.size() < chunks) compressed_.resize(chunks);
+    fushi::parallel_batch::run(chunks, static_cast<unsigned>(cctxs_.size()), [&](unsigned worker, size_t c) {
+      CompressedChunk& out = compressed_[c];
+      out.data.clear();
+      out.sizes.clear();
+      const size_t end = std::min(pending_.size(), (c + 1) * kChunkBlobs);
+      for (size_t i = c * kChunkBlobs; i < end; i++) {
+        const size_t from = i == 0 ? 0 : pending_[i - 1].text_end;
+        const size_t text_size = pending_[i].text_end - from;
+        const size_t at = out.data.size();
+        const size_t bound = ZSTD_compressBound(text_size);
+        out.data.resize(at + bound);
+        const size_t compressed_size = ZSTD_compressCCtx(cctxs_[worker].get(), out.data.data() + at, bound,
+                                                         pending_text_.data() + from, text_size, 0);
+        if (ZSTD_isError(compressed_size)) {
+          throw std::runtime_error("failed to compress glossary");
+        }
+        out.data.resize(at + compressed_size);
+        out.sizes.push_back(static_cast<uint32_t>(compressed_size));
+      }
+    });
+
+    std::vector<BlobRef> refs;
+    refs.reserve(pending_.size());
+    for (size_t c = 0; c < chunks; c++) {
+      const CompressedChunk& chunk = compressed_[c];
+      blobs_.write(chunk.data.data(), static_cast<std::streamsize>(chunk.data.size()));
+      for (uint32_t size : chunk.sizes) {
+        const BlobRef ref{records_.blob_region_size, size};
+        records_.blob_region_size += size;
+        blob_of_[pending_[refs.size()].hash] = ref;
+        refs.push_back(ref);
+      }
+    }
+    for (const Fixup& f : fixups_) {
+      const BlobRef& ref = refs[f.pending];
+      std::memcpy(records_.data.data() + f.at, &ref.offset, sizeof(ref.offset));
+      std::memcpy(records_.data.data() + f.at + sizeof(ref.offset), &ref.size, sizeof(ref.size));
+    }
+    pending_.clear();
+    fixups_.clear();
+    pending_text_.clear();
+  }
+
+  struct FreeCCtx {
+    void operator()(ZSTD_CCtx* cctx) const { ZSTD_freeCCtx(cctx); }
+  };
 
   std::ostream& blobs_;
   ankerl::unordered_dense::map<uint64_t, BlobRef> blob_of_;
   SimpleDictRecords records_;
-  ZSTD_CCtx* cctx_ = nullptr;
-  std::vector<char> compressed_;
+  std::vector<std::unique_ptr<ZSTD_CCtx, FreeCCtx>> cctxs_;  // one per worker
+  std::string pending_text_;
+  std::vector<PendingBlob> pending_;
+  std::vector<Fixup> fixups_;
+  std::vector<CompressedChunk> compressed_;
   bool stopped_ = false;
 };
 

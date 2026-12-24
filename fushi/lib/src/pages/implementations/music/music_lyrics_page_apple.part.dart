@@ -480,7 +480,10 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
     );
     final List<Widget> lyricTools = <Widget>[
       if (synced) ...<Widget>[
-        FushiAppleMenuSectionHeader(t.music_lyrics_offset_value(ms: _offsetMs)),
+        FushiAppleMenuSectionHeader(
+          t.music_lyrics_offset_value(ms: _offsetMs),
+          verbatim: true,
+        ),
         action(
           'music_lyrics_offset_earlier',
           FushiIcons.remove,

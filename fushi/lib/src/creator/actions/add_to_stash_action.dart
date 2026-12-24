@@ -26,21 +26,6 @@ class AddToStashAction extends QuickAction {
   String getLocalisedLabel(AppModel appModel) => t.creator_action_add_to_stash;
 
   @override
-  Future<Color?> getIconColor({
-    required AppModel appModel,
-    required DictionaryEntry entry,
-  }) async {
-    if (appModel.mediaHistoryRepo.isTermInStash(entry.word)) {
-      final cs = appModel.themeNotifier.isDarkMode
-          ? appModel.themeNotifier.darkTheme.colorScheme
-          : appModel.themeNotifier.theme.colorScheme;
-      return cs.error;
-    } else {
-      return null;
-    }
-  }
-
-  @override
   Future<void> executeAction({
     required BuildContext context,
     required WidgetRef ref,

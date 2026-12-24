@@ -91,9 +91,13 @@ AppModel _app(BuildContext context) =>
     ProviderScope.containerOf(context, listen: false).read(appProvider);
 
 void _push(BuildContext context, Widget page) => unawaited(
-  Navigator.of(
-    context,
-  ).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page)),
+  Navigator.of(context).push<void>(
+    adaptivePageRoute<void>(
+      context: context,
+      zoomFromCard: true,
+      builder: (_) => page,
+    ),
+  ),
 );
 
 void _toastError(Object e) => FushiToast.show(

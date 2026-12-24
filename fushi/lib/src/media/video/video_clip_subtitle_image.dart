@@ -23,6 +23,7 @@ import 'package:fushi_engine/media/video/video_clip_subtitle.dart'
     show ClipSubtitleCue;
 import 'package:fushi_engine/media/video/video_clip_subtitle_burn.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 /// 视频显示区高度取不到时的回退基准（逻辑像素）。
 ///
@@ -165,6 +166,7 @@ Future<Uint8List?> renderClipSubtitlePng({
             style.resolveOutlineColor(),
             subtitleOutlineStrokeWidth(style.outlineThickness * layout.scale),
           );
+    final TextDirection textDirection = contentTextDirection(text);
     TextPainter painterFor(TextStyle s) => TextPainter(
       text: markup == null
           ? TextSpan(text: text, style: s)
@@ -174,7 +176,7 @@ Future<Uint8List?> renderClipSubtitlePng({
               shadowThickness: layout.shadowThickness,
             ),
       textAlign: TextAlign.center,
-      textDirection: TextDirection.ltr,
+      textDirection: textDirection,
       maxLines: null,
     )..layout(maxWidth: layout.maxWidth);
     final TextPainter? strokePainter = outline == null

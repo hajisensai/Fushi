@@ -102,13 +102,13 @@ void main() {
       );
       expect(
         popup,
-        contains('hostedDictCss(stripDictCssRemoteRefs(dictStyle)'),
+        contains('__fushiHostedDictCss(stripDictCssRemoteRefs(dictStyle)'),
       );
       expect(
         popup,
-        contains('hostedDictCss(node.raw, desired[i].dictName, theme)'),
+        contains('__fushiHostedDictCss(node.raw, desired[i].dictName, theme)'),
       );
-      expect(popup, contains('hostedDictCss(d.raw, d.dictName, theme)'));
+      expect(popup, contains('__fushiHostedDictCss(d.raw, d.dictName, theme)'));
       expect(popup, contains('rewriteDictScheme.toString()'));
       expect(
         media,

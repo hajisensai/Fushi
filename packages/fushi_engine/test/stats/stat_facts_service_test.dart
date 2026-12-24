@@ -185,14 +185,256 @@ void main() {
     final StatFacts f = await load();
     expect(() => f.daily.add(f.daily.first), throwsUnsupportedError);
     expect(() => f.sessions.clear(), throwsUnsupportedError);
-    expect(() => f.gameNamesById['x'] = 'y', throwsUnsupportedError);
+    expect(() => f.epubRows.clear(), throwsUnsupportedError);
   });
 
-  test('变更戳：读不改戳，写改戳', () async {
-    final StatFactsChangeStamp s0 = await StatFactsChangeStamp.read(db);
-    await db.customSelect('SELECT COUNT(*) FROM study_segments').get();
-    expect(await StatFactsChangeStamp.read(db), s0);
-    await _addSegment(db, chars: 1);
-    expect(await StatFactsChangeStamp.read(db) == s0, isFalse);
+  group('只认读到的表', () {
+    late _Recorder reads;
+    late FushiDatabase rdb;
+
+    setUp(() async {
+      debugStatFactsInline = true; // 读库走本连接，拦截器数得到。
+      reads = _Recorder();
+      rdb = FushiDatabase.forTesting(
+        NativeDatabase.memory().interceptWith(reads),
+      );
+      await _seedEveryTable(rdb);
+    });
+
+    tearDown(() async {
+      debugStatFactsInline = false;
+      await rdb.close();
+    });
+
+    final List<
+      ({StatFactsScope scope, int activityLimit, bool includeCounters})
+    >
+    requests =
+        <({StatFactsScope scope, int activityLimit, bool includeCounters})>[
+          for (final StatFactsScope scope in <StatFactsScope>[
+            StatFactsScope.all,
+            const StatFactsScope.since('2026-01-01'),
+            const StatFactsScope.domain(kActivityMediaBook),
+            const StatFactsScope.domain(kActivityMediaVideo),
+            const StatFactsScope.domain(kActivityMediaGame),
+            const StatFactsScope.media(
+              mediaKind: kActivityMediaBook,
+              mediaKey: 'book-1',
+              title: 'T',
+            ),
+            const StatFactsScope.media(
+              mediaKind: kActivityMediaVideo,
+              mediaKey: 'v1',
+              title: 'T',
+            ),
+          ])
+            for (final int limit in <int>[0, 50])
+              for (final bool counters in <bool>[false, true])
+                (scope: scope, activityLimit: limit, includeCounters: counters),
+        ];
+
+    Future<StatFacts> run(
+      ({StatFactsScope scope, int activityLimit, bool includeCounters}) r,
+    ) => loadStatFacts(
+      rdb,
+      profileId: _profile,
+      scope: r.scope,
+      activityLimit: r.activityLimit,
+      includeCounters: r.includeCounters,
+    );
+
+    test('每种请求真实读到的表 = 登记的依赖表（漏登记 = 快了但旧了）', () async {
+      for (final r in requests) {
+        StatFactsService.releaseAllCached();
+        reads.tables.clear();
+        await run(r);
+        // 归属偏好按值进缓存键，不是依赖表。
+        reads.tables.remove('preferences');
+        expect(
+          reads.tables,
+          StatFactsService.tablesReadBy(
+            scope: r.scope,
+            activityLimit: r.activityLimit,
+            includeCounters: r.includeCounters,
+          ),
+          reason: '$r',
+        );
+      }
+    });
+
+    test('无关写入（偏好、别的表）后仍命中：一条事实表查询都不发', () async {
+      final StatFacts first = await loadStatFacts(rdb, profileId: _profile);
+      reads.tables.clear();
+      await rdb.setPref('reader_font_size', '20');
+      await rdb.customStatement(
+        'INSERT INTO reader_positions (book_uid, section_index, '
+        "norm_char_offset, updated_at) VALUES ('book-1', 0, 5, 1)",
+      );
+      // 计数面没要，查词计数变了也与它无关。
+      await rdb.customStatement(
+        'UPDATE lookup_mining_counters SET lookup_count = lookup_count + 1',
+      );
+      final StatFacts again = await loadStatFacts(rdb, profileId: _profile);
+      expect(identical(again, first), isTrue);
+      expect(
+        reads.tables.intersection(
+          StatFactsService.tablesReadBy(includeCounters: true),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('每一张依赖表的写入都让依赖它的请求重派生', () async {
+      const ({StatFactsScope scope, int activityLimit, bool includeCounters})
+      everything = (
+        scope: StatFactsScope.all,
+        activityLimit: 50,
+        includeCounters: true,
+      );
+      for (final String table in StatFactsService.tablesReadBy(
+        activityLimit: 50,
+        includeCounters: true,
+      )) {
+        final StatFacts before = await run(everything);
+        expect(identical(await run(everything), before), isTrue);
+        await rdb.customStatement('UPDATE $table SET rowid = rowid');
+        expect(
+          identical(await run(everything), before),
+          isFalse,
+          reason: table,
+        );
+      }
+    });
+
+    test('首页 / 小组件 / 伴屏的缺省请求是同一份派生', () async {
+      final StatFacts home = await loadStatFacts(rdb, profileId: _profile);
+      expect(
+        identical(
+          await loadStatFacts(rdb, activityLimit: 0, profileId: _profile),
+          home,
+        ),
+        isTrue,
+      );
+      expect(home.activityRows, isEmpty);
+      expect(
+        (await loadStatFacts(
+          rdb,
+          activityLimit: 50,
+          profileId: _profile,
+        )).activityRows,
+        isNotEmpty,
+      );
+    });
+
+    test('最近时刻：有整份事实面就切它，不再按域另派生一份；写入后跟上', () async {
+      final int profile = await rdb.insertProfile(
+        ProfilesCompanion.insert(name: 'A', createdAt: 1, updatedAt: 1),
+      );
+      expect(profile, _profile);
+      final StatRecency byDomain = await loadStatRecency(
+        rdb,
+        kActivityMediaVideo,
+      );
+      StatFactsService.releaseAllCached();
+      await loadStatFacts(rdb);
+      reads.tables.clear();
+      final StatRecency sliced = await loadStatRecency(
+        rdb,
+        kActivityMediaVideo,
+      );
+      expect(sliced.byKey, byDomain.byKey);
+      expect(sliced.legacyByTitle, byDomain.legacyByTitle);
+      expect(reads.tables.contains('study_segments'), isFalse);
+      await _addSegment(
+        rdb,
+        chars: 1,
+        mediaKind: kActivityMediaVideo,
+        mediaKey: 'v-new',
+      );
+      expect(
+        (await loadStatRecency(rdb, kActivityMediaVideo)).byKey,
+        contains('v-new'),
+      );
+    });
+
+    test('legacy 归属改变（只写偏好）后按新归属给', () async {
+      final StatFacts visible = await loadStatFacts(rdb, profileId: _profile);
+      expect(
+        visible.daily.where((StatFact f) => f.title == 'Legacy'),
+        hasLength(1),
+      );
+      await rdb.setPref(kStatLegacyProfileIdPrefKey, '${_profile + 1}');
+      final StatFacts hidden = await loadStatFacts(rdb, profileId: _profile);
+      expect(hidden.daily.where((StatFact f) => f.title == 'Legacy'), isEmpty);
+    });
   });
+}
+
+/// 记下每条 SELECT 从哪些真实表读（忽略 TEMP / pragma / sqlite 内部表）。
+final class _Recorder extends QueryInterceptor {
+  final Set<String> tables = <String>{};
+
+  static final RegExp _from = RegExp(
+    r'\b(?:FROM|JOIN)\s+"?(\w+)"?(?!\s*[.(\w]*\()',
+    caseSensitive: false,
+  );
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    for (final RegExpMatch m in _from.allMatches(statement)) {
+      final String name = m.group(1)!;
+      if (name == 'temp' || name.startsWith(RegExp('sqlite_|pragma_'))) {
+        continue;
+      }
+      tables.add(name);
+    }
+    return super.runSelect(executor, statement, args);
+  }
+}
+
+/// 每张事实表至少一行（没有行的表上 UPDATE 不触发触发器）。
+Future<void> _seedEveryTable(FushiDatabase db) async {
+  await _addSegment(db, chars: 100);
+  await _addSegment(
+    db,
+    chars: 5,
+    mediaKind: kActivityMediaVideo,
+    mediaKey: 'v1',
+  );
+  for (final String sql in <String>[
+    'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+        'chapter_count, chapters_json, imported_at) '
+        "VALUES ('book-1', 'T', 'a', '', 1, '[]', 1)",
+    'INSERT INTO reading_statistics (title, date_key, characters_read, '
+        'reading_time_ms, last_statistic_modified) '
+        "VALUES ('Legacy', '2026-07-01', 1, 1000, 1)",
+    'INSERT INTO reading_hourly_logs (date_key, hour, reading_time_ms) '
+        "VALUES ('2026-07-01', 3, 1000)",
+    'INSERT INTO video_watch_statistics (title, book_uid, date_key, '
+        'subtitle_chars, watch_time_ms, last_modified) '
+        "VALUES ('T', 'v1', '2026-07-01', 1, 1000, 1)",
+    'INSERT INTO video_hourly_logs (date_key, hour, watch_time_ms) '
+        "VALUES ('2026-07-01', 3, 1000)",
+    'INSERT INTO galgames (id, name, exe_path, workdir, added_at) '
+        "VALUES ('g1', 'G', '', '', 1)",
+    'INSERT INTO galgame_sessions (game_id, start_ms, end_ms, '
+        'duration_seconds, date_key, profile_id) '
+        "VALUES ('g1', 1, 60001, 60, '2026-07-02', $_profile)",
+    'INSERT INTO activity_events (event_type, media_type, title, date_key, '
+        "timestamp_ms) VALUES ('added', 'book', 'T', '2026-07-02', 5)",
+    'INSERT INTO lookup_mining_counters (source_type, date_key, book_key, '
+        "lookup_count) VALUES ('book', '2026-07-02', 'book-1', 2)",
+    'INSERT INTO mining_statistics (source_type, date_key, count) '
+        "VALUES ('book', '2026-07-02', 2)",
+    'INSERT INTO favorite_words (expression, source_type, date_key, '
+        "created_at) VALUES ('w', 'book', '2026-07-02', 1)",
+    'INSERT INTO favorite_sentences (id, sentence, created_at_us) '
+        "VALUES ('s', 'x', 1)",
+  ]) {
+    await db.customStatement(sql);
+  }
 }

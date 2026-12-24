@@ -196,6 +196,26 @@ typedef _ToPngC =
     );
 typedef _ToPngDart =
     int Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>, Pointer<Size>);
+typedef _RawToPngC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Uint32,
+      Uint32,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+typedef _RawToPngDart =
+    int Function(
+      Pointer<Uint8>,
+      int,
+      int,
+      int,
+      int,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
 typedef _ProbeC = Int32 Function(Pointer<Uint8>, Size, Int32, Pointer<Uint32>);
 typedef _ProbeDart = int Function(Pointer<Uint8>, int, int, Pointer<Uint32>);
 typedef _ToJpegC =
@@ -661,6 +681,19 @@ class FushiComputeImage {
       );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image to png', e.message ?? e);
+    }
+  }
+
+  NativeFn<_RawToPngDart>? _rawToPng;
+
+  NativeFn<_RawToPngDart> get _rawToPngFunction {
+    try {
+      return _rawToPng ??= NativeFn(
+        'ffc_image_raw_to_png',
+        (String s) => _lib.library.lookupFunction<_RawToPngC, _RawToPngDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image raw to png', e.message ?? e);
     }
   }
 
@@ -1224,6 +1257,42 @@ class FushiComputeImage {
       );
       if (failed != null) {
         if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
+      return _takeBytes(outPtr, outLen);
+    } finally {
+      malloc.free(outPtr);
+      malloc.free(outLen);
+    }
+  }
+
+  /// 原始 uint8 像素（[channels] = 1 灰度 / 2 灰度+A / 3 RGB / 4 RGBA，紧排无行填充）
+  /// 无损编码成 PNG；尺寸或长度非法返回 null。
+  Uint8List? rawToPng(
+    Uint8List pixels, {
+    required int width,
+    required int height,
+    required int channels,
+  }) {
+    if (width <= 0 ||
+        height <= 0 ||
+        channels < 1 ||
+        channels > 4 ||
+        pixels.length != width * height * channels) {
+      return null;
+    }
+    final NativeFn<_RawToPngDart> rawToPng = _rawToPngFunction;
+    final Pointer<Uint8> src = _copyIn(pixels);
+    final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
+    final Pointer<Size> outLen = malloc<Size>();
+    try {
+      final NativeCallException? failed = _lib.calls.failure(
+        rawToPng,
+        (f) => f(src, pixels.length, width, height, channels, outPtr, outLen),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
+      );
+      if (failed != null) {
+        if (failed is NativeInputRejected) return null;
         throw failed;
       }
       return _takeBytes(outPtr, outLen);

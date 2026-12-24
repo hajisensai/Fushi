@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_localisations.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -208,7 +209,6 @@ Widget buildDesignSystemSelector(SettingsContext settingsContext) {
       settingsContext.appModel.themeNotifier.designSystemPreference;
   return AdaptiveSettingsSegmentedRow<String>(
     title: t.design_system_label,
-    subtitle: t.design_system_hint,
     icon: Icons.devices_outlined,
     segments: <ButtonSegment<String>>[
       for (final DesignSystemChoice choice in designSystemChoices())
@@ -287,7 +287,6 @@ Widget buildLanguageSelector(SettingsContext settingsContext) {
   final String current = appModel.appLocale.toLanguageTag();
   return AdaptiveSettingsPickerRow<String>(
     title: t.options_language,
-    icon: Icons.translate_outlined,
     selected: current,
     options: <AdaptiveSettingsPickerOption<String>>[
       for (final MapEntry<String, String> entry
@@ -311,8 +310,7 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
   return ListenableBuilder(
     listenable: appModel,
     builder: (BuildContext context, Widget? _) {
-      final Color systemColor =
-          appModel.themeNotifier.systemPrimaryColor ?? const Color(0xFF1F4959);
+      final Color systemColor = appModel.themeNotifier.systemThemeSwatchColor;
       final FushiDesignTokens tokens = FushiDesignTokens.of(
         settingsContext.context,
       );
@@ -490,26 +488,40 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
   );
 }
 
+/// 明暗三段的内容：M3E 是图标（名字进 tooltip），Apple 是文字（iPhone「设置 › 显示与
+/// 亮度」写明「浅色 / 深色」）。
+class _BrightnessSegmentStyle implements FushiSkinStyle {
+  const _BrightnessSegmentStyle({required this.labeled});
+
+  final bool labeled;
+
+  ButtonSegment<String> segment(String value, IconData icon, String name) =>
+      labeled
+      ? ButtonSegment<String>(value: value, label: Text(name), tooltip: name)
+      : ButtonSegment<String>(
+          value: value,
+          icon: FushiIcon(icon, size: 16),
+          tooltip: name,
+        );
+}
+
 Widget buildBrightnessSelector(SettingsContext settingsContext) {
+  final _BrightnessSegmentStyle style = fushiStyleBySkin(
+    settingsContext.context,
+    material: () => const _BrightnessSegmentStyle(labeled: false),
+    apple: () => const _BrightnessSegmentStyle(labeled: true),
+  );
   return AdaptiveSettingsSegmentedRow<String>(
     title: t.dark_mode,
     icon: Icons.contrast_outlined,
     segments: <ButtonSegment<String>>[
-      ButtonSegment<String>(
-        value: 'light',
-        icon: const FushiIcon(Icons.light_mode_outlined, size: 16),
-        tooltip: t.dark_mode_light,
+      style.segment('light', Icons.light_mode_outlined, t.dark_mode_light),
+      style.segment(
+        'system',
+        Icons.brightness_auto_outlined,
+        t.dark_mode_system,
       ),
-      ButtonSegment<String>(
-        value: 'system',
-        icon: const FushiIcon(Icons.brightness_auto_outlined, size: 16),
-        tooltip: t.dark_mode_system,
-      ),
-      ButtonSegment<String>(
-        value: 'dark',
-        icon: const FushiIcon(Icons.dark_mode_outlined, size: 16),
-        tooltip: t.dark_mode_dark,
-      ),
+      style.segment('dark', Icons.dark_mode_outlined, t.dark_mode_dark),
     ],
     selected: settingsContext.appModel.themeNotifier.brightnessMode,
     onChanged: (String value) async {
@@ -602,9 +614,7 @@ Widget buildReaderPaperSelector(
 
       return AdaptiveSettingsRow(
         title: dark ? t.reader_paper_dark : t.reader_paper_light,
-        subtitle: eink
-            ? t.reader_paper_eink_hint
-            : (dark ? t.reader_paper_dark_hint : t.reader_paper_light_hint),
+        subtitle: eink ? t.reader_paper_eink_hint : null,
         icon: dark ? FushiIcons.darkMode : FushiIcons.lightMode,
         // 纸色只有四张小卡：与同组「深色模式」等行一样放行尾（2026-12-15 用户：
         // 堆在标题下靠左一小撮、右边大片空着，看着奇怪）。窄到放不下时行本身

@@ -389,17 +389,15 @@ class AppleMusicSourcePills extends StatelessWidget {
           children: <Widget>[
             for (int i = 0; i < pills.length; i++) ...<Widget>[
               if (i > 0) SizedBox(width: gap),
-              FushiPressScale(
-                child: KeyedSubtree(
-                  key: pills[i].labelKey,
-                  child: AnimatedSwitcher(
-                    duration: fushiMotionDuration(context, FushiMotion.short),
-                    switchInCurve: FushiMotion.standard,
-                    switchOutCurve: FushiMotion.standard,
-                    child: KeyedSubtree(
-                      key: ValueKey<bool>(pills[i].value == current),
-                      child: _pill(context, pills[i], current, apple),
-                    ),
+              KeyedSubtree(
+                key: pills[i].labelKey,
+                child: AnimatedSwitcher(
+                  duration: fushiMotionDuration(context, FushiMotion.short),
+                  switchInCurve: FushiMotion.standard,
+                  switchOutCurve: FushiMotion.standard,
+                  child: KeyedSubtree(
+                    key: ValueKey<bool>(pills[i].value == current),
+                    child: _pill(context, pills[i], current, apple),
                   ),
                 ),
               ),

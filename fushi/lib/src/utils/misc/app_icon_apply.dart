@@ -151,7 +151,7 @@ Future<bool> requestAndroidCustomIconShortcut(Uint8List bytes) async {
 }
 
 /// 按 [selection] 恢复 Windows 窗口 / 任务栏图标（冷启动与 `d2/layout_app` 搬完图标后各调
-/// 一次）。永不以错误结束。
+/// 一次）。运行期失败只记日志；程序错误 / 原生库加载失败原样上抛。
 Future<void> restoreWindowsWindowIcon(AppIconSelection selection) async {
   try {
     final String? iconPath = selection.usesCustomFile
@@ -169,25 +169,25 @@ Future<void> restoreWindowsWindowIcon(AppIconSelection selection) async {
           try {
             final Uint8List iconBytes = await File(iconPath).readAsBytes();
             await syncWindowsShortcutIcons(iconBytes);
-          } catch (e) {
+          } on Exception catch (e) {
             debugPrint('[Fushi] shortcut icon sync failed: $e');
           }
         }());
       }
     }
-  } catch (e) {
+  } on Exception catch (e) {
     debugPrint('[Fushi] window icon restore failed: $e');
   }
 }
 
 /// v183 宿主步骤 `d2/layout_app` 把自选窗口图标搬进 `window_icons/` 之后，按新落点重读选择
 /// 并重设窗口图标（启动早期读选择时文件还在旧处，那一次退回了默认图标）。只有 Windows 的
-/// 自选图标是文件；别的平台只重新发布选择。永不以错误结束。
+/// 自选图标是文件；别的平台只重新发布选择。运行期失败只记日志，程序错误原样上抛。
 Future<void> reloadAppIconAfterLayoutMove() async {
   try {
     final AppIconSelection selection = await loadAppIconSelection();
     if (Platform.isWindows) await restoreWindowsWindowIcon(selection);
-  } catch (e) {
+  } on Exception catch (e) {
     debugPrint('[Fushi] app icon reload after layout move failed: $e');
   }
 }

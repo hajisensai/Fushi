@@ -60,8 +60,9 @@ void main() {
     final String registry = _source(
       'lib/src/media/manga/ocr/manga_ocr_job_registry.dart',
     );
-    expect(registry, contains('await parseMangaJsonOffUi(source)'));
-    expect(registry, contains('await parseMokuroOffUi(source)'));
+    // 注册表只把产物路径交出去，读、解析、合并、写都在后台那一次里。
+    expect(registry, contains('await persistMangaOcrResult('));
+    expect(registry, isNot(contains('readAsString')));
     expect(
       RegExp(r'\bparse(MangaJson|Mokuro)\(').hasMatch(registry),
       isFalse,
@@ -71,13 +72,16 @@ void main() {
 
   test('逐页缓存与整卷产物走共用原子写 helper', () {
     // 所有逐页引擎的缓存与整卷产物只在这两处写（MangaOcrVolume 独占整卷编排）。
-    const List<String> writers = <String>[
-      '../packages/fushi_engine/lib/ocr/manga_ocr_page_cache_store.dart',
-      '../packages/fushi_engine/lib/ocr/manga_ocr_volume_runner.dart',
-    ];
-    for (final String path in writers) {
+    // 整卷产物先编成字节，走同一个 helper 的字节版。
+    const Map<String, String> writers = <String, String>{
+      '../packages/fushi_engine/lib/ocr/manga_ocr_page_cache_store.dart':
+          'writeTextFileAtomically(',
+      '../packages/fushi_engine/lib/ocr/manga_ocr_volume_runner.dart':
+          'writeBytesAtomically(',
+    };
+    for (final String path in writers.keys) {
       final String source = _source(path);
-      expect(source, contains('writeTextFileAtomically('), reason: path);
+      expect(source, contains(writers[path]!), reason: path);
       expect(source, isNot(contains('.rename(')), reason: path);
       expect(source, isNot(contains(".tmp'")), reason: path);
     }

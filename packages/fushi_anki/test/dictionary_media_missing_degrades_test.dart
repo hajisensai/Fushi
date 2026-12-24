@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import 'support/per_item_multi.dart';
+
 /// BUG-1265 守卫：AnkiConnect 制卡时**取不到词典媒体（外字 gaiji / 义项内嵌图）
 /// 必须降级这一条，绝不能把整张卡拖垮**。
 ///
@@ -19,7 +21,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 ///    未初始化 / `getMediaFile` 取不到字节（分卷 MDD 未挂载、词典里本就没这个资源、
 ///    词典删除重导）/ 写盘失败，三种情况都跳过不落盘，契约是「该条退回 alt 文本，
 ///    不阻断制卡」。
-/// 2. 读取方 `AnkiConnectRepository._storeDictionaryMedia` 却在文件缺失时
+/// 2. 读取方 `AnkiConnectRepository._storeDictionaryMedia`（现 `_collectDictionaryMedia`）却在文件缺失时
 ///    `throw FileSystemException`，抛穿 `Future.wait` → `_renderMinedFields` →
 ///    `mineEntry`，整次制卡失败。commit 35e8c96b5「require media before adding
 ///    cards」把封面/句子音频的「缺媒体就别建卡」策略**误扫**到了装饰性词典媒体上。
@@ -210,7 +212,8 @@ class _ConfiguredAnkiConnectRepository extends AnkiConnectRepository {
   Future<AnkiSettings> loadSettings() async => settings;
 }
 
-class _RecordingAnkiConnectService extends AnkiConnectService {
+class _RecordingAnkiConnectService extends AnkiConnectService
+    with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

@@ -14,22 +14,15 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 // 对勾，可 Tab 聚焦、Enter 激活；纯展示标签是 systemFill 灰胶囊；界面里没有
 // RawChip。
 
-/// [text] 所在胶囊的实色底（最近一层带底色的 DecoratedBox）。
-Finder _pill(String text) => find
-    .ancestor(
-      of: find.text(text),
-      matching: find.byWidgetPredicate(
-        (Widget w) =>
-            w is DecoratedBox &&
-            w.decoration is BoxDecoration &&
-            (w.decoration as BoxDecoration).color != null,
-      ),
-    )
-    .first;
+/// [text] 所在的可交互胶囊：库的实色 [GlassButton]。
+Finder _pill(String text) =>
+    find.ancestor(of: find.text(text), matching: find.byType(GlassButton));
 
-Color? _pillColor(WidgetTester tester, String text) =>
-    (tester.widget<DecoratedBox>(_pill(text)).decoration as BoxDecoration)
-        .color;
+Color? _pillColor(WidgetTester tester, String text) {
+  final GlassButton button = tester.widget<GlassButton>(_pill(text));
+  expect(button.surfaceStyle, GlassSurfaceStyle.solid, reason: '$text 是实色');
+  return button.color;
+}
 
 Future<void> _pump(
   WidgetTester tester,
@@ -231,9 +224,10 @@ void main() {
       );
       expect(find.byType(RawChip), findsNothing);
       expect(find.byType(ChoiceChip), findsNothing);
-      // 标签是内容层实色胶囊，不是玻璃。
+      // 标签是内容层实色胶囊：没有任何玻璃渲染层。
       expect(find.byType(GlassChip), findsNothing);
-      expect(find.byType(GlassButton), findsNothing);
+      expect(find.byType(GlassButton), findsNWidgets(4));
+      expect(find.byType(AdaptiveGlass), findsNothing);
       // 选中的 ChoiceChip / FilterChip 都靠强调色实底表达，不画对勾。
       expect(find.byIcon(Icons.check), findsNothing);
       expect(find.byIcon(CupertinoIcons.checkmark), findsNothing);
@@ -245,7 +239,18 @@ void main() {
       expect(DefaultTextStyle.of(ctx).style.color, Colors.white);
       expect(_pillColor(tester, 'action'), apple.tertiaryFill);
       expect(_pillColor(tester, 'input'), apple.tertiaryFill);
-      expect(_pillColor(tester, 'plain'), apple.fill);
+      // 纯展示标签不是按钮，是同一形状的实色容器。
+      expect(_pill('plain'), findsNothing);
+      final GlassContainer plain = tester.widget<GlassContainer>(
+        find
+            .ancestor(
+              of: find.text('plain'),
+              matching: find.byType(GlassContainer),
+            )
+            .first,
+      );
+      expect(solidSurface(plain), isTrue);
+      expect(plain.color, apple.fill);
       // 高 32（移动端）。
       expect(tester.getSize(_pill('action')).height, 32);
     });
@@ -364,10 +369,25 @@ void main() {
         glass: true,
       );
       expect(find.byType(RawChip), findsNothing);
-      expect(find.byType(GlassButton), findsNothing);
+      expect(_pillColor(tester, 'a'), isNotNull);
+      expect(find.byType(GlassButton), findsOneWidget);
       expect(find.text('a'), findsOneWidget);
       await _tabThenEnter(tester);
       expect(pressed, 1);
     });
   });
 }
+
+/// 库的容器不公开自己的 surfaceStyle，读它传给子树的那一份。
+bool solidSurface(GlassContainer container) =>
+    (find
+                .descendant(
+                  of: find.byWidget(container),
+                  matching: find.byType(InheritedGlassSurfaceStyle),
+                )
+                .evaluate()
+                .first
+                .widget
+            as InheritedGlassSurfaceStyle)
+        .surfaceStyle ==
+    GlassSurfaceStyle.solid;

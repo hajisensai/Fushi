@@ -107,9 +107,17 @@ class VideoMineQueue {
   /// 删掉一张暂存卡（行 + 媒体）。
   Future<void> discard(int id) async {
     await _store.remove(id);
+    await _deleteBundle(id);
+  }
+
+  /// 删一张已出表的卡的暂存媒体。删行先落盘：断电后行退回来而媒体没了，已写入的卡会变回
+  /// 「暂存媒体丢了」的失败行，还没写入的就再也写不出去。落不了盘 / 删不掉只留孤儿目录。
+  Future<void> _deleteBundle(int id) async {
     final Directory dir = bundleDir(id);
     try {
-      if (dir.existsSync()) await dir.delete(recursive: true);
+      if (!dir.existsSync()) return;
+      await db.flushCommitsToDisk();
+      await dir.delete(recursive: true);
     } catch (_) {}
   }
 
@@ -276,9 +284,7 @@ class VideoMineQueue {
     await _recordLanded(meta, fields, row.sentence, outcome.note, now());
     // 写完即出表（行与暂存媒体一起）：完成行没有读取方，见 [WebMineQueueStore.markDone]。
     await _store.markDone(row.id);
-    try {
-      if (dir.existsSync()) await dir.delete(recursive: true);
-    } catch (_) {}
+    await _deleteBundle(row.id);
     return _Landed(mineOutcomeNoticeText(outcome));
   }
 

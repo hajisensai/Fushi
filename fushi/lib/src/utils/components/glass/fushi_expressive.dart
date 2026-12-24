@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/physics.dart';
@@ -9,17 +11,16 @@ import 'package:flutter/rendering.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_segment_widths.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi/src/utils/state_resource_scope.dart';
 
 // Material 3 Expressive（Google 2025-05，Android 16）的按钮动效：Flutter 3.44
 // 核心库还没有 Expressive 组件，这里自己实现三样共享件——
 //
-// - [FushiPressMorph]：按压变形。保留 Material 按钮本体（行为 / 焦点 / 语义
-//   不变），只把 `style.shape` 换成随弹簧插值的 [FushiMorphBorder]：静止全胶囊，
-//   按下弹到小圆角，松手弹回；toggle 选中态常驻方圆角。
+// - [FushiButtonMorph]：选中形变 + 按压回弹。保留 Material 按钮本体（行为 / 焦点 /
+//   语义不变），`style.shape` 随选中弹簧在胶囊与方圆角之间插值；按下不收圆角，整体
+//   鼓起再弹回（[FushiElasticPress]，用户 2026-12-23：参考 prism_ui）。
 // - [FushiConnectedButtonGroup]：连接式按钮组（MD3 的 SegmentedButton）。段间
 //   2px 缝、外端全圆角、内侧小圆角，选中段弹成全胶囊，按下的段变宽、邻段让出。
-// - [FushiButtonGroup]：标准按钮组。一排按钮，按下的变宽、邻居只让出富余（不折行）。
+// - [FushiButtonGroup]：标准按钮组。一排按钮，放不下时按固有宽等比收窄。
 //
 // 弹簧取 M3 Expressive 的 motion scheme（官方 [Springs] 的 expressive 一族，
 // material_ui 1.11 起）：按压用 spatial fast（刚度 800、阻尼比 0.6），选中
@@ -83,17 +84,13 @@ class FushiSpring {
   void dispose() => _controller.dispose();
 }
 
-/// M3E 图标按钮各尺寸档的方形 / 按下圆角（与官方 M3E [IconButton] 默认样式
-/// 同表：xSmall / small 12→8，medium 16→12，large / xLarge 28→16）。
-({double square, double pressed}) fushiExpressiveIconButtonRadii(
-  ButtonSizeVariant size,
-) => switch (size) {
-  ButtonSizeVariant.xSmall ||
-  ButtonSizeVariant.small => (square: 12, pressed: 8),
-  ButtonSizeVariant.medium => (square: 16, pressed: 12),
-  ButtonSizeVariant.large ||
-  ButtonSizeVariant.xLarge => (square: 28, pressed: 16),
-};
+/// M3E 图标按钮各尺寸档的方形圆角（与官方 M3E [IconButton] 默认样式同表）。
+double fushiExpressiveIconButtonRadius(ButtonSizeVariant size) =>
+    switch (size) {
+      ButtonSizeVariant.xSmall || ButtonSizeVariant.small => 12,
+      ButtonSizeVariant.medium => 16,
+      ButtonSizeVariant.large || ButtonSizeVariant.xLarge => 28,
+    };
 
 /// 标准图标按钮选中态的浅色底（用户 2026-10-23 拍板保留）：官方 M3E 标准
 /// toggle 选中只把图标染 primary、不加容器，选中与否不好认；这里在官方按钮上
@@ -133,14 +130,13 @@ ButtonStyle fushiSelectedTonalIconButtonStyle(
   );
 }
 
-/// 在官方 M3E [IconButton] 上补齐 M3E 弹簧形变。
+/// 在官方 M3E [IconButton] 上补齐选中形变的弹簧。
 ///
-/// material_ui 1.8～1.10 的官方 M3E IconButton 只给出各状态的目标形状（round：静止
-/// 胶囊、选中方圆角；square：静止方圆角、选中胶囊；按下统一收到小圆角），状态
-/// 之间是 200 ms 定时补间（`kThemeChangeDuration`），没有 M3E 的 spatial 弹簧。
-/// 这里经官方按钮自己的 [WidgetStatesController] 读 pressed、[selected] 由调用方
-/// 给，用 [FushiSpring] 在**官方同一组目标形状**之间插值，结果作为固定 shape
-/// 交回官方按钮（animationDuration 归零，盖掉官方补间）。官方自带弹簧后删掉这层。
+/// 官方 M3E IconButton 只给出各状态的目标形状（round：静止胶囊、选中方圆角；
+/// square 反之），状态之间是 200 ms 定时补间，没有 M3E 的 spatial 弹簧。这里用
+/// [FushiSpring] 在**官方同一组目标形状**之间插值，结果作为固定 shape 交回官方按钮
+/// （animationDuration 归零，盖掉官方补间）。官方自带弹簧后删掉这层。按下不收圆角：
+/// 按压反馈是按钮整体鼓起（[FushiElasticPress]，由按钮组件自己包）。
 ///
 /// 减少动画 / 墨水屏下 [builder] 收到的 springStyle 为 null：直接用官方状态形状。
 class FushiIconButtonSpring extends StatefulWidget {
@@ -155,12 +151,7 @@ class FushiIconButtonSpring extends StatefulWidget {
   final ButtonSizeVariant size;
   final ButtonShapeVariant shapeVariant;
   final bool selected;
-  final Widget Function(
-    BuildContext context,
-    WidgetStatesController states,
-    ButtonStyle? springStyle,
-  )
-  builder;
+  final Widget Function(BuildContext context, ButtonStyle? springStyle) builder;
 
   @override
   State<FushiIconButtonSpring> createState() => _FushiIconButtonSpringState();
@@ -168,11 +159,6 @@ class FushiIconButtonSpring extends StatefulWidget {
 
 class _FushiIconButtonSpringState extends State<FushiIconButtonSpring>
     with TickerProviderStateMixin {
-  final WidgetStatesController _states = WidgetStatesController();
-
-  /// 0 = 静止，1 = 按下（fast spatial 弹簧，快速连点带速度续上）。
-  late final FushiSpring _press = FushiSpring(vsync: this);
-
   /// 0 = 未选，1 = 选中（default spatial 弹簧）。
   late final FushiSpring _select = FushiSpring(
     vsync: this,
@@ -183,15 +169,8 @@ class _FushiIconButtonSpringState extends State<FushiIconButtonSpring>
   @override
   void initState() {
     super.initState();
-    _states.addListener(_onStates);
-  }
-
-  void _onStates() {
-    if (!mounted) return;
-    _press.animateTo(
-      _states.value.contains(WidgetState.pressed) ? 1 : 0,
-      animate: fushiMotionEnabled(context),
-    );
+    // 懒建若首访落在 dispose，会在停用元素上 createTicker 而断言。
+    _select;
   }
 
   @override
@@ -207,43 +186,27 @@ class _FushiIconButtonSpringState extends State<FushiIconButtonSpring>
 
   @override
   void dispose() {
-    _states
-      ..removeListener(_onStates)
-      ..dispose();
-    _press.dispose();
     _select.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!fushiMotionEnabled(context)) {
-      return widget.builder(context, _states, null);
-    }
-    final ({double square, double pressed}) radii =
-        fushiExpressiveIconButtonRadii(widget.size);
+    if (!fushiMotionEnabled(context)) return widget.builder(context, null);
+    final double radius = fushiExpressiveIconButtonRadius(widget.size);
     final bool round = widget.shapeVariant == ButtonShapeVariant.round;
     return AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[
-        _press.animation,
-        _select.animation,
-      ]),
+      animation: _select.animation,
       builder: (BuildContext context, Widget? _) {
-        final double press = _press.value.clamp(0.0, 1.0);
         final double select = _select.value.clamp(0.0, 1.0);
-        // 静止形状的胶囊度：round 未选 = 胶囊、选中 = 方圆角；square 反之。
-        final double restPill = round ? 1 - select : select;
-        final double pill = restPill * (1 - press);
-        final OutlinedBorder shape = FushiMorphBorder(
-          radius: lerpDouble(radii.square, radii.pressed, press)!,
-          startPill: pill,
-          endPill: pill,
-        );
+        // 胶囊度：round 未选 = 胶囊、选中 = 方圆角；square 反之。
+        final double pill = round ? 1 - select : select;
         return widget.builder(
           context,
-          _states,
           ButtonStyle(
-            shape: WidgetStatePropertyAll<OutlinedBorder>(shape),
+            shape: WidgetStatePropertyAll<OutlinedBorder>(
+              FushiMorphBorder(radius: radius, startPill: pill, endPill: pill),
+            ),
             animationDuration: Duration.zero,
           ),
         );
@@ -392,139 +355,65 @@ class FushiMorphBorder extends OutlinedBorder {
   int get hashCode => Object.hash(side, radius, startPill, endPill, axis);
 }
 
-/// [FushiPressMorph.builder] 的签名：拿到（可能已替换 shape 的）style 与应传给
-/// Material 按钮的 statesController，构造原 Material 按钮。
-typedef FushiPressMorphBuilder =
-    Widget Function(
-      BuildContext context,
-      ButtonStyle? style,
-      WidgetStatesController? statesController,
-    );
+/// [FushiButtonMorph.builder] 的签名：拿到（可能已替换 shape 的）style，构造原
+/// Material 按钮。
+typedef FushiButtonMorphBuilder =
+    Widget Function(BuildContext context, ButtonStyle? style);
 
-/// M3 Expressive 按压变形包装：静止全胶囊（或 toggle 选中态的方圆角），按下
-/// 弹簧过渡到 [pressedRadius]，松手弹回。
+/// 按钮的形变外壳：静止全胶囊、[selected]（方形档 / toggle 选中）弹成
+/// [selectedRadius] 的方圆角；按下整体鼓起再弹回（[FushiElasticPress]）。
 ///
-/// - 文字 / 填充 / 描边按钮经 `statesController` 读 [WidgetState.pressed]
-///   （与 InkWell 高亮同一判据，滚动取消的按下不会变形）；调用方自带
-///   controller 时监听它，否则自建一个。
-/// - [IconButton] 不暴露 statesController，设 [trackPointer] 改用指针事件。
-/// - 调用方 style 显式给了 shape 的不变形（尊重调用方）；墨水屏 / 减少动画
-///   下原样构造。Material 的 shape 隐式动画被置零，避免与弹簧叠加出拖影。
-class FushiPressMorph extends StatefulWidget {
-  const FushiPressMorph({
+/// 调用方 style 显式给了 shape 的不变形（尊重调用方），按压照样鼓起；墨水屏 /
+/// 减少动画下原样构造。Material 的 shape 隐式动画被置零，避免与弹簧叠加出拖影。
+class FushiButtonMorph extends StatefulWidget {
+  const FushiButtonMorph({
     super.key,
     required this.enabled,
     required this.style,
     required this.builder,
-    this.statesController,
-    this.trackPointer = false,
-    this.pressedRadius = 10,
     this.selected = false,
     this.selectedRadius = 14,
   });
 
   final bool enabled;
   final ButtonStyle? style;
-  final WidgetStatesController? statesController;
-  final bool trackPointer;
-  final double pressedRadius;
   final bool selected;
   final double selectedRadius;
-  final FushiPressMorphBuilder builder;
+  final FushiButtonMorphBuilder builder;
 
   @override
-  State<FushiPressMorph> createState() => _FushiPressMorphState();
+  State<FushiButtonMorph> createState() => _FushiButtonMorphState();
 }
 
-class _FushiPressMorphState extends State<FushiPressMorph>
-    with TickerProviderStateMixin, StateResourceScope<FushiPressMorph> {
-  late final FushiSpring _press = FushiSpring(vsync: this);
+class _FushiButtonMorphState extends State<FushiButtonMorph>
+    with TickerProviderStateMixin {
   late final FushiSpring _select = FushiSpring(
     vsync: this,
     initial: widget.selected ? 1 : 0,
     spring: fushiExpressiveDefaultSpatial,
   );
-  WidgetStatesController? _ownController;
-  WidgetStatesController? _listened;
-  bool _pressed = false;
-
-  WidgetStatesController get _controller =>
-      widget.statesController ?? (_ownController ??= WidgetStatesController());
 
   @override
   void initState() {
     super.initState();
-    // 两个弹簧在 initState 里就建好：`late final` 懒初始化若首次访问发生在
-    // dispose（从没按过 / 没切过选中），会在已停用的元素上 createTicker，
-    // 查 TickerMode 祖先直接断言，卸载中途抛错还会把整棵树搞乱（切设计系统
-    // 时的连环红屏）。
-    _press;
+    // 即刻建好：懒初始化首访若落在 dispose（从没切过选中），会在已停用的元素上
+    // createTicker，查 TickerMode 祖先直接断言（切设计系统时的连环红屏）。
     _select;
-    _relisten();
-  }
-
-  void _relisten() {
-    final WidgetStatesController? next = widget.trackPointer
-        ? null
-        : _controller;
-    if (identical(next, _listened)) return;
-    _listened?.removeListener(_onStates);
-    _listened = next;
-    if (next != null) {
-      listenTo(next, _onStates, slot: #states);
-    } else {
-      onTeardown(() {}, slot: #states);
-    }
   }
 
   @override
-  void didUpdateWidget(FushiPressMorph oldWidget) {
+  void didUpdateWidget(FushiButtonMorph oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _relisten();
     if (oldWidget.selected != widget.selected) {
       _select.animateTo(
         widget.selected ? 1 : 0,
         animate: fushiMotionEnabled(context),
       );
     }
-    if (!widget.enabled) _setPressed(false);
-  }
-
-  // 停用（移出树 / GlobalKey 换父）期间不听按钮状态：子树卸载时 InkWell 的
-  // 手势识别器在 dispose 里补发 tap cancel，会经共享的 statesController 回调到
-  // 这里，而停用元素上再查 Theme 等祖先会断言（BUG-3058）。重新激活时挂回并
-  // 按当前状态对齐一次。
-  @override
-  void deactivate() {
-    _listened?.removeListener(_onStates);
-    _listened = null;
-    super.deactivate();
-  }
-
-  @override
-  void activate() {
-    super.activate();
-    _relisten();
-    _onStates();
-  }
-
-  void _onStates() {
-    final WidgetStatesController? c = _listened;
-    if (c == null) return;
-    _setPressed(c.value.contains(WidgetState.pressed));
-  }
-
-  void _setPressed(bool value) {
-    if (_pressed == value || !mounted) return;
-    _pressed = value;
-    _press.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
   }
 
   @override
   void dispose() {
-    _listened?.removeListener(_onStates);
-    _ownController?.dispose();
-    _press.dispose();
     _select.dispose();
     super.dispose();
   }
@@ -533,128 +422,82 @@ class _FushiPressMorphState extends State<FushiPressMorph>
   Widget build(BuildContext context) {
     final bool morph =
         fushiMotionEnabled(context) && widget.style?.shape == null;
-    if (!morph) {
-      return widget.builder(context, widget.style, widget.statesController);
-    }
-    final WidgetStatesController? controller = widget.trackPointer
-        ? widget.statesController
-        : _controller;
-    Widget child = AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[
-        _press.animation,
-        _select.animation,
-      ]),
-      builder: (BuildContext context, Widget? _) {
-        final double p = _press.value.clamp(0.0, 1.0);
-        final double s = _select.value.clamp(0.0, 1.0);
-        final double pill = ((1 - s) * (1 - p)).clamp(0.0, 1.0);
-        final double radius = lerpDouble(
-          widget.selectedRadius,
-          widget.pressedRadius,
-          p,
-        )!;
-        final ButtonStyle style = (widget.style ?? const ButtonStyle())
-            .copyWith(
-              shape: WidgetStatePropertyAll<OutlinedBorder>(
-                FushiMorphBorder(
-                  radius: radius,
-                  startPill: pill,
-                  endPill: pill,
-                ),
-              ),
-              animationDuration: Duration.zero,
-            );
-        return widget.builder(context, style, controller);
-      },
+    return FushiElasticPress(
+      enabled: widget.enabled,
+      child: !morph
+          ? widget.builder(context, widget.style)
+          : AnimatedBuilder(
+              animation: _select.animation,
+              builder: (BuildContext context, Widget? _) {
+                final double pill = 1 - _select.value.clamp(0.0, 1.0);
+                return widget.builder(
+                  context,
+                  (widget.style ?? const ButtonStyle()).copyWith(
+                    shape: WidgetStatePropertyAll<OutlinedBorder>(
+                      FushiMorphBorder(
+                        radius: widget.selectedRadius,
+                        startPill: pill,
+                        endPill: pill,
+                      ),
+                    ),
+                    animationDuration: Duration.zero,
+                  ),
+                );
+              },
+            ),
     );
-    if (widget.trackPointer) {
-      child = Listener(
-        onPointerDown: (_) {
-          if (widget.enabled) _setPressed(true);
-        },
-        onPointerUp: (_) => _setPressed(false),
-        onPointerCancel: (_) => _setPressed(false),
-        child: child,
-      );
-    }
-    return child;
   }
 }
 
 // ---------------------------------------------------------------------------
-// 挤压排布：一排子项，按下的那个按比例变宽，宽度从相邻项匀出（总宽不变，
-// 组的外框不抖）。只给标准按钮组用；分段（连接式按钮组）的段宽走
-// [FushiSegmentRow] / [fushiSegmentWidths]，不在这里另写一份等宽逻辑（BUG-4205）。
+// 按钮排布：放得下按固有宽，放不下 / 撑满时按固有宽等比缩放。只给标准按钮组用；
+// 分段（连接式按钮组）的段宽走 [FushiSegmentRow] / [fushiSegmentWidths]，不在这里
+// 另写一份等宽逻辑（BUG-4205）。
 // ---------------------------------------------------------------------------
 
-class _FushiSqueezeParentData extends ContainerBoxParentData<RenderBox> {}
+class _FushiButtonRowParentData extends ContainerBoxParentData<RenderBox> {}
 
-class _FushiSqueezeRow extends MultiChildRenderObjectWidget {
-  const _FushiSqueezeRow({
-    required this.press,
-    required this.growFactor,
+class _FushiButtonRow extends MultiChildRenderObjectWidget {
+  const _FushiButtonRow({
     required this.gap,
     required this.expand,
     required super.children,
   });
 
-  final List<double> press;
-  final double growFactor;
   final double gap;
   final bool expand;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderFushiSqueeze(
-    press: press,
-    growFactor: growFactor,
-    gap: gap,
-    expand: expand,
-    textDirection: Directionality.of(context),
-  );
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderFushiButtonRow(
+        gap: gap,
+        expand: expand,
+        textDirection: Directionality.of(context),
+      );
 
   @override
   void updateRenderObject(
     BuildContext context,
-    _RenderFushiSqueeze renderObject,
+    _RenderFushiButtonRow renderObject,
   ) {
     renderObject
-      ..press = press
-      ..growFactor = growFactor
       ..gap = gap
       ..expand = expand
       ..textDirection = Directionality.of(context);
   }
 }
 
-class _RenderFushiSqueeze extends RenderBox
+class _RenderFushiButtonRow extends RenderBox
     with
-        ContainerRenderObjectMixin<RenderBox, _FushiSqueezeParentData>,
-        RenderBoxContainerDefaultsMixin<RenderBox, _FushiSqueezeParentData> {
-  _RenderFushiSqueeze({
-    required List<double> press,
-    required double growFactor,
+        ContainerRenderObjectMixin<RenderBox, _FushiButtonRowParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _FushiButtonRowParentData> {
+  _RenderFushiButtonRow({
     required double gap,
     required bool expand,
     required TextDirection textDirection,
-  }) : _press = press,
-       _growFactor = growFactor,
-       _gap = gap,
+  }) : _gap = gap,
        _expand = expand,
        _textDirection = textDirection;
-
-  List<double> _press;
-  set press(List<double> value) {
-    if (listEquals(_press, value)) return;
-    _press = value;
-    markNeedsLayout();
-  }
-
-  double _growFactor;
-  set growFactor(double value) {
-    if (_growFactor == value) return;
-    _growFactor = value;
-    markNeedsLayout();
-  }
 
   double _gap;
   set gap(double value) {
@@ -679,8 +522,8 @@ class _RenderFushiSqueeze extends RenderBox
 
   @override
   void setupParentData(RenderBox child) {
-    if (child.parentData is! _FushiSqueezeParentData) {
-      child.parentData = _FushiSqueezeParentData();
+    if (child.parentData is! _FushiButtonRowParentData) {
+      child.parentData = _FushiButtonRowParentData();
     }
   }
 
@@ -741,12 +584,7 @@ class _RenderFushiSqueeze extends RenderBox
       defaultComputeDistanceToHighestActualBaseline(baseline);
 
   /// 各子项的最终宽度：基准宽（各自的最大固有宽，受约束时按比例缩放 /
-  /// 撑满），再按按下进度把宽度从邻居匀给按下的那个。
-  ///
-  /// 邻居只让出「超出自身单行固有宽」的那部分富余（反馈 orCq_DE1i7：按下
-  /// 「更多」把「分享主题」挤到比单行还窄，文字折成两行、按钮高度跳变）。
-  /// 按自然宽排布的组没有富余，按下只剩按钮自身的形变，不再挤压邻居；撑满
-  /// 整行（[expand]）这类有富余的组照常挤压，但永远不会挤到折行。
+  /// 撑满）。按下不改宽：按压反馈是按钮自己鼓起，邻居纹丝不动。
   List<double> _widths(BoxConstraints constraints, List<RenderBox> children) {
     final int n = children.length;
     final double gaps = _gaps(n);
@@ -768,31 +606,7 @@ class _RenderFushiSqueeze extends RenderBox
           ? base.map((double w) => w * target / content).toList()
           : List<double>.filled(n, target / n);
     }
-    final List<double> widths = List<double>.of(base);
-    for (int i = 0; i < n && i < _press.length; i++) {
-      // 弹簧是无界的：松手回弹会短暂冲到 0 以下。负进度会把刚松手的按钮挤得比
-      // 自身固有宽还窄（文字按钮当场折行，「1.5×」变成两行），所以只认 ≥ 0。
-      final double p = math.max(0.0, _press[i]);
-      if (p == 0) continue;
-      final List<int> neighbours = <int>[
-        if (i > 0) i - 1,
-        if (i < n - 1) i + 1,
-      ];
-      if (neighbours.isEmpty) continue;
-      final List<double> spare = <double>[
-        for (final int j in neighbours) math.max(0.0, widths[j] - natural[j]),
-      ];
-      final double totalSpare = spare.fold<double>(0, (double a, double b) {
-        return a + b;
-      });
-      if (totalSpare <= 0) continue;
-      final double grow = math.min(_growFactor * base[i] * p, totalSpare);
-      widths[i] += grow;
-      for (int k = 0; k < neighbours.length; k++) {
-        widths[neighbours[k]] -= grow * spare[k] / totalSpare;
-      }
-    }
-    return widths.map((double w) => math.max(0.0, w)).toList();
+    return base.map((double w) => math.max(0.0, w)).toList();
   }
 
   Size _layout(BoxConstraints constraints, {required bool dry}) {
@@ -823,8 +637,8 @@ class _RenderFushiSqueeze extends RenderBox
       double x = 0;
       final bool rtl = _textDirection == TextDirection.rtl;
       for (int i = 0; i < children.length; i++) {
-        final _FushiSqueezeParentData data =
-            children[i].parentData! as _FushiSqueezeParentData;
+        final _FushiButtonRowParentData data =
+            children[i].parentData! as _FushiButtonRowParentData;
         final double dx = rtl ? size.width - x - sizes[i].width : x;
         data.offset = Offset(dx, (size.height - sizes[i].height) / 2);
         x += sizes[i].width + _gap;
@@ -1120,7 +934,7 @@ class _FushiConnectedButtonGroupState<T>
     final Widget? selectedIcon = widget.showSelectedIcon
         ? widget.selectedIcon ??
               segTheme.selectedIcon ??
-              const Icon(Icons.check)
+              const Icon(FushiIcons.check)
         : null;
     // 对勾槽的宽：按钮实际图标尺寸（调用方 / 主题 style 的 iconSize，缺省 18）。
     final double iconExtent =
@@ -1594,102 +1408,33 @@ class _RenderCheckSlotRow extends RenderBox
 // 标准按钮组
 // ---------------------------------------------------------------------------
 
-/// 一排并列按钮。MD3 下是 M3 Expressive 标准按钮组：按下的按钮变宽
-/// （至多 +[growFactor]），宽度只从相邻按钮「超出单行固有宽」的富余里匀出
-/// ——邻居永远不会被挤到折行；没有富余（按自然宽排布）就不挤（fast spatial 弹簧），
-/// 子按钮本身（FushiFilledButton 等）再各自做按压变形；Apple 设计系统下就是
-/// 间距 [spacing] 的普通 Row，不挤压。
+/// 一排并列按钮，间距 [spacing]；放不下时按固有宽等比收窄，不溢出。按压反馈由
+/// 各颗按钮自己给（Fushi 整体鼓起，Apple 随系统控件），按下不挤邻居。
 ///
-/// [expanded] = 在有界宽度里按各自固有宽的比例撑满整行（对话框动作行）。
-/// 按压由指针事件判定（不认识子组件的启用态：禁用按钮被按下也会挤一下）。
-class FushiButtonGroup extends StatefulWidget {
+/// [expanded] = 在有界宽度里撑满整行（对话框动作行）：Apple 等宽，Fushi 按各自
+/// 固有宽的比例。
+class FushiButtonGroup extends StatelessWidget {
   const FushiButtonGroup({
     super.key,
     required this.children,
     this.spacing = 8,
     this.expanded = false,
-    this.growFactor = 0.15,
   });
 
   final List<Widget> children;
   final double spacing;
   final bool expanded;
-  final double growFactor;
-
-  @override
-  State<FushiButtonGroup> createState() => _FushiButtonGroupState();
-}
-
-class _FushiButtonGroupState extends State<FushiButtonGroup>
-    with TickerProviderStateMixin {
-  final List<FushiSpring> _press = <FushiSpring>[];
-
-  void _sync(int n) {
-    while (_press.length < n) {
-      _press.add(FushiSpring(vsync: this));
-    }
-    while (_press.length > n) {
-      _press.removeLast().dispose();
-    }
-  }
-
-  void _setPressed(int index, bool pressed) {
-    if (index >= _press.length) return;
-    if (!fushiMotionEnabled(context)) return;
-    _press[index].animateTo(pressed ? 1 : 0, animate: true);
-  }
-
-  @override
-  void dispose() {
-    for (final FushiSpring s in _press) {
-      s.dispose();
-    }
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      if (widget.expanded) {
-        return Row(
-          spacing: widget.spacing,
-          children: <Widget>[
-            for (final Widget child in widget.children) Expanded(child: child),
-          ],
-        );
-      }
-      // 不挤压，但和 MD3 一样「放不下就按固有宽等比收窄」：裸 Row 在窄屏
-      // （如 420 宽的自定义主题 hero：导入 / 分享 / 更多）会横向溢出。
-      return _FushiSqueezeRow(
-        press: List<double>.filled(widget.children.length, 0),
-        growFactor: 0,
-        gap: widget.spacing,
-        expand: false,
-        children: widget.children,
+    if (expanded && isGlassDesign(context)) {
+      return Row(
+        spacing: spacing,
+        children: <Widget>[
+          for (final Widget child in children) Expanded(child: child),
+        ],
       );
     }
-    final int n = widget.children.length;
-    _sync(n);
-    final List<Widget> items = <Widget>[
-      for (int i = 0; i < n; i++)
-        Listener(
-          onPointerDown: (_) => _setPressed(i, true),
-          onPointerUp: (_) => _setPressed(i, false),
-          onPointerCancel: (_) => _setPressed(i, false),
-          child: widget.children[i],
-        ),
-    ];
-    return AnimatedBuilder(
-      animation: Listenable.merge(
-        _press.map((FushiSpring s) => s.animation).toList(),
-      ),
-      builder: (BuildContext context, Widget? _) => _FushiSqueezeRow(
-        press: _press.map((FushiSpring s) => s.value).toList(),
-        growFactor: widget.growFactor,
-        gap: widget.spacing,
-        expand: widget.expanded,
-        children: items,
-      ),
-    );
+    return _FushiButtonRow(gap: spacing, expand: expanded, children: children);
   }
 }

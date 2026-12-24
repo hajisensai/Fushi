@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 装章那一次注入的分段与成败回读。段在 JS 里真执行（含「引擎 install 抛错时其余段
 /// 照常、失败经 onInjectionSegmentFailed 回报」）的行为测试在
@@ -26,6 +29,120 @@ void main() {
       expect(script, contains(kReaderInjectionSegmentFailedHandler));
       expect(script.trimRight(), endsWith('return JSON.stringify(ok);\n})()'));
     });
+  });
+
+  group('requiredEngine', () {
+    final ReaderEngineScript engine = ReaderEngineBundle.script(
+      ReaderViewMode.vn,
+    );
+
+    test('asks the document before the first segment, only when given', () {
+      const Map<ReaderInjectionSegment, String> segments =
+          <ReaderInjectionSegment, String>{ReaderInjectionSegment.boot: 'BOOT'};
+      final String guarded = ReaderInjectionBatch(
+        segments,
+        requiredEngine: engine,
+      ).script;
+      final int asked = guarded.indexOf(
+        'if (window.__fushiEngineId !== "${engine.id}") return ',
+      );
+      expect(asked, isNonNegative);
+      expect(asked, lessThan(guarded.indexOf('try {')));
+      expect(
+        ReaderInjectionBatch(segments).script,
+        isNot(contains('__fushiEngineId')),
+      );
+    });
+
+    Future<ReaderEngineInstallOutcome> inject(
+      List<Object?> replies, {
+      required List<String> sent,
+      bool current = true,
+      List<bool>? missing,
+    }) async => (await injectReaderChapterEngine(
+      bridge: 'BRIDGE',
+      engine: engine,
+      segments: const <ReaderInjectionSegment, String>{
+        ReaderInjectionSegment.boot: 'BOOT',
+      },
+      evaluate: (String script) async {
+        sent.add(script);
+        return replies[sent.length - 1];
+      },
+      isCurrent: () => current,
+      onEngineMissing: ({required bool referenced}) => missing?.add(referenced),
+    )).outcome;
+
+    test('engine in place: one round trip without its source', () async {
+      final List<String> sent = <String>[];
+      expect(
+        await inject(<Object?>['{"bridge":true,"boot":true}'], sent: sent),
+        ReaderEngineInstallOutcome.installed,
+      );
+      expect(sent.single, isNot(contains(engine.source)));
+      expect(
+        sent.single.indexOf('BRIDGE'),
+        lessThan(sent.single.indexOf('BOOT')),
+      );
+    });
+
+    test('engine missing: sent again with its source, before boot', () async {
+      final List<String> sent = <String>[];
+      final List<bool> missing = <bool>[];
+      expect(
+        await inject(
+          <Object?>[
+            '{"engineMissing":true,"engineReferenced":false}',
+            '{"bridge":true,"engine":true,"boot":true}',
+          ],
+          sent: sent,
+          missing: missing,
+        ),
+        ReaderEngineInstallOutcome.installed,
+      );
+      expect(missing, <bool>[false]);
+      expect(sent, hasLength(2));
+      final int source = sent.last.indexOf(engine.source);
+      expect(source, greaterThan(sent.last.indexOf('BRIDGE')));
+      expect(source, lessThan(sent.last.indexOf('BOOT')));
+    });
+
+    test('a failed second attempt is failed, never retried', () async {
+      for (final Object? reply in <Object?>[
+        null,
+        '{"bridge":true,"boot":true}',
+        '{"bridge":true,"engine":false,"boot":false}',
+        '{"engineMissing":true}',
+      ]) {
+        final List<String> sent = <String>[];
+        expect(
+          await inject(<Object?>['{"engineMissing":true}', reply], sent: sent),
+          ReaderEngineInstallOutcome.failed,
+          reason: '$reply',
+        );
+        expect(sent, hasLength(2));
+      }
+    });
+
+    test(
+      'an unreadable first reply is failed, a stale one superseded',
+      () async {
+        final List<String> sent = <String>[];
+        expect(
+          await inject(<Object?>[null], sent: sent),
+          ReaderEngineInstallOutcome.failed,
+        );
+        expect(
+          await inject(
+            <Object?>['{"engineMissing":true}'],
+            sent: sent..clear(),
+            current: false,
+          ),
+          ReaderEngineInstallOutcome.superseded,
+        );
+        expect(sent, hasLength(1));
+      },
+    );
   });
 
   group('ReaderInjectionResult.parse', () {

@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "Deze run ongedaan maken",
   "library_organize_no_provider": "Wijs eerst een AI-provider toe aan Bibliotheekordening in Instellingen › AI",
   "library_organize_nothing": "Niets te ordenen",
-  "library_organize_over_budget": "De automatische ordeningsverzoeken voor vandaag zijn op; morgen gaat het verder",
   "library_organize_progress": "Analyseren… batch $done/$total",
   "library_organize_proposal_accept": "Accepteren",
   "library_organize_proposal_applied": "Klaar",

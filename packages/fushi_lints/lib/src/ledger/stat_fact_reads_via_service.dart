@@ -78,6 +78,9 @@ abstract final class StatFactReads {
   /// 后台连接）。这些照常在哪都能调。
   static const Map<String, String> nonFactReads = <String, String>{
     // 事实面要用的共享读取 / 判据。
+    'readTableRevisions': '各表的写入修订号（缓存失效信号），不读统计行',
+    'kStatFactTables': '各来源的表名（只给修订号点名用），不读统计行',
+    'readRowChanges': '哪些行变过（只给行键，增量派生用），不读统计行',
     'getEpubBookMetas': '书表瘦投影，书架 / 阅读器共用',
     'getAllGalgames': '游戏库表',
     'hasGalgameSessionsForUndo': '撤销导入时的跨配置引用检查，只返回是否使用过，不向上层交付会话行',
@@ -96,7 +99,6 @@ abstract final class StatFactReads {
     'addLookupCount': _write,
     'addMineCountPerBook': _write,
     'addMiningCount': _write,
-    'addUnattributedHourlyReadingTime': _write,
     'recordMiningEvent': _write,
     'insertGalgameSession': _write,
     'insertManualStudyEntry': _write,
@@ -105,6 +107,13 @@ abstract final class StatFactReads {
     'upsertStudySegment': _write,
     'upsertStudySegmentsIfNewer': _syncWrite,
     'applyStudySegmentTombstone': _syncWrite,
+    'applyStudySegmentTombstones': _syncWrite,
+    'raiseLookupMiningCounters': _syncWrite,
+    'raiseMiningCounts': _syncWrite,
+    'raiseReadingHourlyLogs': _syncWrite,
+    'raiseReadingStatistics': _syncWrite,
+    'raiseVideoHourlyLogs': _syncWrite,
+    'raiseVideoWatchStatistics': _syncWrite,
     'setLookupCount': _syncWrite,
     'setMineCountPerBook': _syncWrite,
     'setMiningCount': _syncWrite,
@@ -154,6 +163,7 @@ abstract final class StatFactReads {
     // 变更信号 / 迁移。
     'watchDashboardDataChanges': _changeSignal,
     'watchFavoriteSentencesChanged': _changeSignal,
+    'watchSavedEntriesChanged': _changeSignal,
     'migration': 'schema 迁移（建表 / 改列 / 回填）',
     // v187 台阶（段 7–9 加列 / 建表，#5049 / #5062 / #5063）：按名字的传递闭包经建表 / 表存在性探测
     // 连到统计表，本身不读统计行。
@@ -171,6 +181,8 @@ abstract final class StatFactReads {
     // 动没动过」，只取时刻、不出任何统计数。
     'getReadingStatisticsLatestModifiedByTitle':
         '云同步逐书变更戳：每个书名最新的统计修改时刻（不出统计数）',
+    // 聚合同步的收取条件标记：报文里会出现哪些媒体（再问锁挡不挡），只取去重的媒体键。
+    'getStudySyncMediaKeys': '同步收取条件：某种媒体有段 / 段墓碑的媒体键去重集合（不出统计行、不出统计数）',
     // v183 路径列盘点：登记不承载文件引用的文本列（表名 / 列名 + 理由），不读行。
     'kNotStoredPathTextColumns': '路径列盘点：列出不承载文件引用的文本列（只登记表名 / 列名，不读行）',
   };
@@ -299,7 +311,7 @@ abstract final class StatFactReads {
     Allowance(
       'packages/fushi_engine/lib/sync/aggregate_sync_service.dart',
       'getAllReadingHourlyLogs',
-      2,
+      1,
       _syncWire,
     ),
     Allowance(

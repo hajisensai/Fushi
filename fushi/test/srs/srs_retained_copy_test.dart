@@ -211,7 +211,12 @@ void main() {
   ) async {
     Future<void> withState(SrsScrubState? s) => pump(
       tester,
-      const SrsScrubErrorNotice(),
+      Consumer(
+        builder: (BuildContext context, WidgetRef ref, Widget? _) =>
+            SrsScrubErrorNotice(
+              error: ref.watch(srsScrubStateProvider.select(srsScrubErrorOf)),
+            ),
+      ),
       overrides: <Override>[
         srsScrubStateProvider.overrideWith((Ref ref) async => s),
       ],

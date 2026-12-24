@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "สำรองเทมเพลตแล้ว: $path",
   "anki_lapis_backup_done_pruned": "สำรองไว้ที่ $path ($count ข้อมูลสำรองเก่าถูกลบตามนโยบาย 90 วัน / เก็บ 10)",
   "anki_lapis_backup_failed": "สำรองข้อมูลล้มเหลว: $error",
-  "anki_lapis_custom_css": "CSS กำหนดเอง",
   "anki_lapis_custom_css_hint": "ต่อท้ายสไตล์ชีต Lapis ในส่วนผู้ใช้ที่ได้รับการป้องกัน",
   "anki_lapis_font_scale": "ขนาดฟอนต์การ์ด",
   "anki_lapis_font_scale_hint": "ปรับขนาดฟอนต์ Lapis ทั้งหมด; มีผลผ่าน \"ใช้สไตล์กับ Anki\"",

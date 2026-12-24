@@ -374,6 +374,7 @@ void main() {
 /// 换笔记类型再少 1 条、迁移再少 3 条、补迁再少 2 条。
 /// BUG-5940 起换笔记类型也走内核 `retype`：认源类型只读笔记缓存的类型列（一块一条，6 条笔记一块），不物化笔记、
 /// 不读卡片，再少 1 条。
+/// 含已删除类型的那次读与 `noteTypes` 共用一份缓存（[SrsDbStore.noteTypesWithDeleted]）：迁移与补迁各再少 1 条。
 const int kChangeNoteTypeStatements = 2;
-const int kMigrateLegacyLapisStatements = 5;
-const int kApplyLapisBackfillStatements = 4;
+const int kMigrateLegacyLapisStatements = 4;
+const int kApplyLapisBackfillStatements = 3;

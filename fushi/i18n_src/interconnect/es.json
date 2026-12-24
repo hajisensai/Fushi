@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "La transferencia de configuración necesita una conexión HTTPS con el anfitrión. Vuelva a emparejar con el anfitrión para que la conexión use HTTPS.",
   "interconnect_profile_reason_pairing": "El anfitrión solo acepta transferencias de configuración desde un dispositivo emparejado. Vuelva a emparejar este dispositivo con el anfitrión e inténtelo de nuevo.",
   "interconnect_profile_reason_unavailable": "El anfitrión aún no tiene ninguna configuración para compartir. Suba primero una desde un dispositivo.",
-  "interconnect_profile_section": "Archivo de configuración",
   "interconnect_profile_unsupported": "El anfitrión emparejado no ofrece transferencia de configuración (requiere HTTPS y una versión más reciente).",
   "interconnect_profile_upload": "Subir configuración al anfitrión",
   "interconnect_profile_upload_desc": "Envía la configuración activa de este dispositivo al anfitrión emparejado, donde se guarda como una configuración nueva.",

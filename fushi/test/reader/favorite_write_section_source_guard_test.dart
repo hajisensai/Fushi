@@ -124,9 +124,10 @@ void main() {
     );
     // 原生选区路径（导出/制卡）也写快照。
     expect(
-      chrome,
+      chrome.replaceAll(RegExp(r'\s+'), ''),
       contains(
-        '_selection.adoptSelectionData(data, sectionIndex: _lookupSectionIndex);',
+        '_selection.adoptSelectionData(data,sectionIndex:_lookupSectionIndex,'
+        'lyricsSelection:_lyricsSelectionFor(data),);',
       ),
       reason: '原生选区路径同样锁定所属章号',
     );

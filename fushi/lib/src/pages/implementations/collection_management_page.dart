@@ -157,8 +157,7 @@ class _CollectionManagementPageState extends State<CollectionManagementPage>
         key: ValueKey<String>('collection-manage-row-${collection.id}'),
         index: index,
         count: count,
-        separatorIndent:
-            metrics.rowHorizontal + leadingWidth + metrics.leadingGap,
+        separatorIndent: metrics.textInset(leadingWidth),
         child: ContextMenuTrigger(
           // 与库页合集卡同一约定：右键经 contextMenuInvoker 暴露锚点 → 指针处
           // 右键菜单；长按 / ⋯ 无锚点 → 抽屉 / 对话框。

@@ -96,6 +96,11 @@ class AnimeSourceLibrary {
   final FushiDatabase database;
   final VideoBookRepository repository;
 
+  Future<Map<String, VideoBookRow>> _rowsOf(AnimeSourceVideoClient client) =>
+      database.videoBooksByUids(<String>[
+        for (final RemoteVideoInfo info in client.remoteVideos) info.id,
+      ]);
+
   /// 本作品各集的入库状态：有在线行 / 已下载 / 库里没有。
   Future<AnimeSourceEpisodeStatus> episodeStatus(
     AnimeSourceVideoClient client,
@@ -103,8 +108,9 @@ class AnimeSourceLibrary {
     final Set<String> online = <String>{};
     final Set<String> downloaded = <String>{};
     final Set<String> missing = <String>{};
+    final Map<String, VideoBookRow> rows = await _rowsOf(client);
     for (final RemoteVideoInfo info in client.remoteVideos) {
-      final VideoBookRow? row = await repository.getByBookUid(info.id);
+      final VideoBookRow? row = rows[info.id];
       if (row == null) {
         missing.add(info.id);
       } else if (isAnimeSourceVideoPath(
@@ -204,8 +210,9 @@ class AnimeSourceLibrary {
   /// 不跟着移出（删它们走媒体库自己的删除，那里有「同时删除本地文件」的确认）。
   Future<int> removeFromLibrary(AnimeSourceVideoClient client) async {
     final List<String> online = <String>[];
+    final Map<String, VideoBookRow> rows = await _rowsOf(client);
     for (final RemoteVideoInfo info in client.remoteVideos) {
-      final VideoBookRow? row = await repository.getByBookUid(info.id);
+      final VideoBookRow? row = rows[info.id];
       if (row != null &&
           isAnimeSourceVideoPath(
             rootRegistry.tryResolveNullable(row.videoPath),
@@ -452,11 +459,16 @@ buildAnimeSourceLaunch({
       (MediaCollectionItemRow a, MediaCollectionItemRow b) =>
           a.sortIndex.compareTo(b.sortIndex),
     );
+    final Map<String, VideoBookRow> rows = await database
+        .videoBooksByUids(<String>[
+          for (final MediaCollectionItemRow item in items)
+            if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+        ]);
     for (final MediaCollectionItemRow item in items) {
       if (item.mediaType != MediaKind.video.dbValue) continue;
       final VideoBookRow? member = item.entryKey == row.bookUid
           ? row
-          : await repository.getByBookUid(item.entryKey);
+          : rows[item.entryKey];
       if (member == null ||
           !isAnimeSourceVideoPath(
             rootRegistry.tryResolveNullable(member.videoPath),

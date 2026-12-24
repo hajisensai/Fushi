@@ -251,6 +251,33 @@ void main() {
       expect((ms(recorded), chars(recorded)), (70 * 60000, 0));
       expect(recorded.sessions.any((StudySession s) => s.isManual), isFalse);
     }
+
+    // 两份常驻状态都装好之后再写：增量补段走的是按 uid 读的另一条路。
+    await save(
+      entry(
+        libraryBook,
+        start: DateTime(2026, 12, 20, 15),
+        minutes: 30,
+        chars: 7,
+      ),
+    );
+    await timed('k1', DateTime(2026, 12, 19, 9), 5);
+    final StatFacts all = await loadStatFacts(db);
+    final StatFacts recorded = await loadStatFacts(db, includeManual: false);
+    expect((ms(all), chars(all)), (225 * 60000, 37));
+    expect((ms(recorded), chars(recorded)), (75 * 60000, 0));
+    expect(recorded.sessions.any((StudySession s) => s.isManual), isFalse);
+
+    // 单域取数借用全域缓存时不能借到排行榜那份。
+    final StatFacts games = await StatFactsService.of(
+      db,
+    ).loadDomain(kActivityMediaGame);
+    expect(
+      games.daily
+          .where((StatFact x) => x.mediaKind == kActivityMediaGame)
+          .fold<int>(0, (int a, StatFact x) => a + x.ms),
+      120 * 60000,
+    );
   });
 
   test('issueAt：未来 / 时长 / 数量 / 标题', () {

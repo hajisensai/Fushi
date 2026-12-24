@@ -20,9 +20,13 @@ import 'package:fushi_engine/sync/sync_manifest_codec.dart'
     show CanonicalJsonManifest;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
     show
+        AggregateRemoteDelta,
         AggregateRemoteEndpointMissing,
+        AggregateRemoteNotModified,
         AggregateRemoteRead,
         AggregateRemoteSnapshot;
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
@@ -1607,6 +1611,7 @@ abstract class _InterconnectSession extends SyncRemote
         await _dav.downloadBytes(
           assetId,
           maxBytes: WebDavOps.maxJsonDownloadSize,
+          conditional: true,
         ),
       ),
       'GET ${Uri.tryParse(assetId)?.path ?? assetId}',
@@ -1657,6 +1662,8 @@ abstract class _InterconnectSession extends SyncRemote
 
   /// 互联「列清单」端点的共同骨架：解析会话 → GET → 逐条 fromJson（TODO-2120）。
   ///
+  /// 经条件请求复用上一次的解析结果（[_getConditional]），每次交出一份新列表。
+  ///
   /// 五个域此前各抄一份 12 行的同构代码。**降级必须逐域按现状显式传入**，
   /// 不能图省事统一给所有域打开：
   /// - [degradeOn404]：只有 videos / activity 这类**后加的**端点才降级——老 host 没有
@@ -1672,21 +1679,130 @@ abstract class _InterconnectSession extends SyncRemote
     bool degradeOn404 = false,
   }) async {
     await _resolvedForLive();
-    final _HostRequest req = _request('GET', '$_apiBase$path');
-    final _HostReply res = await _send(req);
-    if (degradeOn404 && res.statusCode == 404) {
-      return <T>[];
-    }
-    if (res.statusCode >= 400) {
-      // BUG-1323：错误路径把服务端给的原因带上（成功路径下面才读完整 body）。
-      _checkStatus(res.statusCode, 'GET $path', serverReason: res.errorBody);
-    }
-    return res.decodeList(
-      (List<Object?> arr) => <T>[
-        for (final Object? e in arr) parse((e as Map).cast<String, Object?>()),
-      ],
-    );
+    return <T>[
+      ...?await _getConditional<List<T>>(
+        path,
+        (_HostReply res) => res.decodeList(
+          (List<Object?> arr) => <T>[
+            for (final Object? e in arr)
+              parse((e as Map).cast<String, Object?>()),
+          ],
+        ),
+        absentOn: degradeOn404 ? const <int>{404} : const <int>{},
+      ),
+    ];
   }
+
+  // ── 条件 GET ───────────────────────────────────────────────────────
+
+  /// 条件 GET 的上一次结果，键是路由（一条路由只有一种解析）。只在内存里，与本实例同寿。
+  ///
+  /// 一格里的 ETag 与结果出自同一次 200，互相配得上；并发的几次请求谁后写都对。
+  final Map<String, _ConditionalSlot> _conditionalSlots =
+      <String, _ConditionalSlot>{};
+
+  static const int _conditionalSlotsMax = 48;
+
+  /// 当前会话的配对身份：配置签名（地址集 / 启用 / 指纹 / 令牌，见
+  /// [_sessionSignature]）+ 选中的 host 身份与凭据。任一变了（取消配对、重新配对、
+  /// 换了一台 host），旧 ETag 不再带出去。同一台 host 的地址之间切换不算变。
+  String get _conditionalScope =>
+      '${_configSignature ?? ''}\n${_activeHostIdentity ?? ''}\n'
+      '${_activeToken ?? ''}\n${_activeFingerprint ?? ''}';
+
+  /// GET host 的 [route]，内容没变时复用上一次 [parse] 的结果（不下载、不解析）。
+  /// 调用方先解析会话。
+  ///
+  /// - 手上有同一配对身份下带 ETag 的结果：带 `If-None-Match` 去问，304 就原样交回那个
+  ///   对象，所以 [T] 必须是不可变的，或由调用方拷一份再交出去。
+  /// - 内容变了但 host 还记得手上那份：只回变了的部分（`body_delta.dart`），在留着的正文上
+  ///   改出整份再 [parse]；改出来的对不上 ETag 就不带条件重来一次。只有大正文留原文。
+  /// - 老 host（200 不带 ETag）：不缓存，每次整份下载解析。
+  /// - [absentOn] 里的状态码（老 host 无端点）→ null；连不上 / 超时 / 其它非 2xx / 解析
+  ///   失败：清掉这一格再抛，下一次整份重来。
+  /// - 每次都真的问一次 host、不合并并发请求：刚写过 host 的调用方要看到写后的内容。
+  /// - [onReply]：200 与 304 都会拿到应答（读响应头）。
+  /// - [keep]：结果留不留到下一次（缺省留）。
+  Future<T?> _getConditional<T extends Object>(
+    String route,
+    T Function(_HostReply res) parse, {
+    Set<int> absentOn = const <int>{},
+    void Function(_HostReply res)? onReply,
+    bool Function(T value)? keep,
+    String? url,
+  }) async {
+    final String scope = _conditionalScope;
+    final _ConditionalSlot? cached = switch (_conditionalSlots.remove(route)) {
+      final _ConditionalSlot slot when slot.scope == scope && slot.value is T =>
+        slot,
+      _ => null,
+    };
+    final _HostRequest req = _request('GET', url ?? '$_apiBase$route');
+    if (cached != null) {
+      req.setHeader(HttpHeaders.ifNoneMatchHeader, cached.etag);
+    }
+    final Uint8List? base = cached?.body;
+    req.setHeader(
+      kBodyDeltaHeader,
+      base == null ? kBodyDeltaNoBase : cached!.etag,
+    );
+    _HostReply res = await _send(req);
+    if (res.statusCode == HttpStatus.notModified && cached != null) {
+      onReply?.call(res);
+      _conditionalSlots[route] = cached;
+      return cached.value as T;
+    }
+    if (absentOn.contains(res.statusCode)) return null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      // BUG-1323：错误路径把服务端给的原因带上。含没带条件却回来的 304（host 契约外）：
+      // 没有可复用的东西，按失败处理。
+      _checkStatus(res.statusCode, 'GET $route', serverReason: res.errorBody);
+      throw SyncBackendError('GET $route: unexpected HTTP ${res.statusCode}');
+    }
+    final String? etag = res.header(HttpHeaders.etagHeader);
+    if (res.header(kBodyDeltaHeader) != null) {
+      final Uint8List? whole = base == null || etag == null
+          ? null
+          : await _applyBodyDelta(base, res.bodyBytes, etag);
+      if (whole == null) {
+        // 这一格已经摘掉，重来就是不带条件的整份。
+        return _getConditional<T>(
+          route,
+          parse,
+          absentOn: absentOn,
+          onReply: onReply,
+          keep: keep,
+          url: url,
+        );
+      }
+      res = res.withBody(whole);
+    }
+    onReply?.call(res);
+    final T value = parse(res);
+    if (etag != null && etag.isNotEmpty && (keep?.call(value) ?? true)) {
+      // 每次用过都重新放到最后，满了丢最久没用的（设备多时的设置快照）。
+      if (_conditionalSlots.length >= _conditionalSlotsMax) {
+        _conditionalSlots.remove(_conditionalSlots.keys.first);
+      }
+      _conditionalSlots[route] = _ConditionalSlot(
+        scope,
+        etag,
+        value,
+        res.bodyBytes.length >= kBodyDeltaMinBytes ? res.bodyBytes : null,
+      );
+    }
+    return value;
+  }
+
+  /// 核对要对整份正文算 SHA-256，放到一次性 isolate 里（正文至少 [kBodyDeltaMinBytes]）。
+  static Future<Uint8List?> _applyBodyDelta(
+    Uint8List base,
+    Uint8List delta,
+    String etag,
+  ) => runIsolateWithRoots(
+    () => BodyDelta.decode(delta)?.apply(base, etag: etag),
+    debugName: 'body-delta',
+  );
 
   /// host 是否在 live 位置端点上宣告了带回执的写入契约（[kLiveWriteHeader]），按
   /// [_activeHostIdentity] 缓存：带头的成功响应记 true，不带头的成功响应记 false。
@@ -1961,17 +2077,6 @@ class HostUpdateOtherHost implements Exception {
       'HostUpdateOtherHost(expected: $expected, actual: $actual)';
 }
 
-/// [InterconnectSyncBackend] 一条清单 GET 的条件请求缓存槽：[scope] 是写入时的配对
-/// 身份，[etag] / [value] 是上一次带 ETag 的 200 与它解析出的清单（null = 还在飞 /
-/// 没有可复用的结果），[flight] 是在途那一次请求。
-final class _ManifestEtagSlot {
-  _ManifestEtagSlot(this.scope);
-  final String scope;
-  String? etag;
-  Object? value;
-  Future<Object?>? flight;
-}
-
 /// 会话的配对配置快照（见 [InterconnectSyncBackend._pairing]）。
 final class _SessionPairing implements InterconnectPairingSource {
   const _SessionPairing(this._session);
@@ -2083,6 +2188,18 @@ T? _tryReadRemoteJson<T>(String text, T? Function(Object? json) parse) {
   }
 }
 
+/// 条件 GET 的一格缓存：配对身份、host 给的 ETag、同一次应答解析出的结果。
+final class _ConditionalSlot {
+  const _ConditionalSlot(this.scope, this.etag, this.value, this.body);
+
+  final String scope;
+  final String etag;
+  final Object value;
+
+  /// 大正文的原文，下次内容变了时当增量的基底；小正文不留（null），变了就整份再下。
+  final Uint8List? body;
+}
+
 /// host 的一份完整应答（任何状态码）。
 
 final class _HostReply {
@@ -2119,6 +2236,17 @@ final class _HostReply {
   /// 「不是 JSON / 形状不符就当没有」版（回执、可选的拒绝原因）：两种情况都回 null。
   T? tryDecode<T>(T? Function(Object? json) parse) =>
       _tryReadRemoteJson(text, parse);
+
+  /// 同一个应答，正文换成 [body]（由增量还原出来的整份）。
+  _HostReply withBody(Uint8List body) => _HostReply(
+    InterconnectChannelResponse(
+      statusCode: _response.statusCode,
+      bodyBytes: body,
+      headers: _response.headers,
+      via: _response.via,
+    ),
+    context: context,
+  );
 
   int get statusCode => _response.statusCode;
   String get text => _response.text;
@@ -2196,19 +2324,35 @@ final class _InterconnectDav implements DavPathOps {
     return res.statusCode >= 200 && res.statusCode < 300;
   }
 
-  /// GET [fileId] 的整份响应体，超过 [maxBytes] 抛错。
+  /// [downloadBytes] 的 `conditional` 只留不大于这个字节数的响应体。
+  static const int _keptBodyMaxBytes = 1024 * 1024;
+
+  /// GET [fileId] 的整份响应体，超过 [maxBytes] 抛错。[conditional]：每轮都要重读的 JSON
+  /// 资产（各设备的设置快照）内容没变就用上一次的字节。
   Future<Uint8List> downloadBytes(
     String fileId, {
     required int maxBytes,
+    bool conditional = false,
   }) async {
-    final _HostReply res = await _session._send(
-      _session._request('GET', fileId),
-    );
-    _session._checkStatus(res.statusCode, 'GET $fileId');
-    if (res.bodyBytes.length > maxBytes) {
+    final Uint8List body;
+    if (conditional) {
+      body = (await _session._getConditional<Uint8List>(
+        fileId,
+        (_HostReply res) => res.bodyBytes,
+        keep: (Uint8List bytes) => bytes.length <= _keptBodyMaxBytes,
+        url: fileId,
+      ))!;
+    } else {
+      final _HostReply res = await _session._send(
+        _session._request('GET', fileId),
+      );
+      _session._checkStatus(res.statusCode, 'GET $fileId');
+      body = res.bodyBytes;
+    }
+    if (body.length > maxBytes) {
       throw SyncBackendError('GET $fileId failed: response too large');
     }
-    return res.bodyBytes;
+    return body;
   }
 
   @override

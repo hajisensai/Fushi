@@ -187,8 +187,7 @@ class ExtensionStoreTile extends StatelessWidget {
         bottom: index >= count - 1 ? tokens.spacing.gap : 0,
       ),
       // Apple 分隔线从名称起点开始（跳过行首图标列）。
-      separatorIndent:
-          metrics.rowHorizontal + metrics.leadingIconSize + metrics.leadingGap,
+      separatorIndent: metrics.textInset(metrics.leadingIconSize),
       // 行尾动作：Apple 恒收进「⋯」菜单；M3E 放得下就平铺、窄了才收。
       child: FushiSkinSwitch(
         apple: (BuildContext context) => row(context, menu: true),

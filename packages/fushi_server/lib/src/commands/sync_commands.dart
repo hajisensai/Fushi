@@ -23,12 +23,14 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
@@ -206,7 +208,8 @@ abstract class AggregateRemote {
   /// host 的聚合快照报文体；老 host 无端点（404）= [AggregateRemoteEndpointMissing]。
   Future<AggregateRemoteRead> fetch();
 
-  Future<void> push(Uint8List body);
+  /// 推合并结果，返回 host 的回执；老 host 没有 = null。
+  Future<AggregatePushReceipt?> push(Uint8List body);
 
   void close();
 }
@@ -245,6 +248,7 @@ class HttpAggregateRemote implements AggregateRemote {
       req.headers.set(HttpHeaders.authorizationHeader, _auth);
       if (body != null) {
         req.headers.contentType = ContentType.json;
+        req.headers.set(kAggregateReceiptRequestHeader, '1');
         req.contentLength = body.length;
         req.add(body);
       }
@@ -304,14 +308,25 @@ class HttpAggregateRemote implements AggregateRemote {
       BytesBuilder(copy: false),
       (BytesBuilder b, List<int> chunk) => b..add(chunk),
     );
-    return AggregateRemoteSnapshot(body.takeBytes());
+    return AggregateRemoteSnapshot(
+      body.takeBytes(),
+      etag: res.headers.value(HttpHeaders.etagHeader),
+      acceptance: res.headers.value(kAggregateAcceptanceHeader),
+    );
   }
 
   @override
-  Future<void> push(Uint8List body) async {
+  Future<AggregatePushReceipt?> push(Uint8List body) async {
     final HttpClientResponse res = await _send('PUT', body: body);
-    await res.drain<void>();
+    final String reply = await utf8.decodeStream(res);
     _checkStatus(res, 'PUT $_aggregatePath');
+    return reply.isEmpty
+        ? null
+        : parseRemoteJson(
+            'PUT $_aggregatePath',
+            jsonDecode(reply),
+            AggregatePushReceipt.fromJson,
+          );
   }
 
   @override
@@ -332,7 +347,7 @@ Map<String, int> aggregateSnapshotCounts(AggregateSnapshot s) => <String, int>{
 
 /// 跑一次聚合同步。默认只拉（host 快照折进本机 DB，只增不减、幂等，不写 host）；
 /// [push] 时走与 app 互联通道同一个 [AggregateSyncService.syncOverClient]
-/// （拉 → 并集 → 写回本机 → 合并结果推回 host）。
+/// （拉 → 并集 → 写回本机 → host 缺的行推回去，不缺就不推）。
 ///
 /// 老 host 无聚合端点时两种模式都抛 [SyncRemoteException]（69）：host 上 GET 与 PUT
 /// 是同一个处理器，GET 404 时 PUT 也必然 404，没有可退化的路径。
@@ -349,14 +364,15 @@ Future<Map<String, Object?>> runAggregatePull(
     Uint8List? fetched;
     bool pushed = false;
     final AggregateLiveSyncOutcome outcome = await service.syncOverClient(
-      fetchRemote: () async {
+      fetchRemote: ({String? ifNoneMatch}) async {
         final AggregateRemoteRead read = await remote.fetch();
         if (read is AggregateRemoteSnapshot) fetched = read.body;
         return read;
       },
-      pushMerged: (Uint8List body) async {
-        await remote.push(body);
+      pushMerged: (Uint8List body, {String? heldEtag}) async {
+        final AggregatePushReceipt? receipt = await remote.push(body);
         pushed = true;
+        return receipt;
       },
       shareStats: stats,
       shareFavorites: favorites,
@@ -385,6 +401,10 @@ Future<Map<String, Object?>> runAggregatePull(
   final Uint8List body = switch (await remote.fetch()) {
     AggregateRemoteSnapshot(:final Uint8List body) => body,
     AggregateRemoteEndpointMissing() => throw _aggregateEndpointMissing(),
+    AggregateRemoteNotModified() ||
+    AggregateRemoteDelta() => throw const FormatException(
+      'aggregate: no snapshot for an unconditional request',
+    ),
   };
   // 顶层非 object 的报文体按 fromJson 同律当空快照；非法 JSON 抛 FormatException。
   final AggregateSnapshot incoming =

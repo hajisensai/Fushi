@@ -124,7 +124,7 @@ LibraryCurateLinkWrite? libraryCurateLinkWriteFromJson(Object? raw) {
 Future<int> revertLibraryCurateLinkWrites(
   FushiDatabase db,
   List<LibraryCurateLinkWrite> writes,
-) async {
+) => db.transaction(() async {
   int reverted = 0;
   for (final LibraryCurateLinkWrite w in writes.reversed) {
     final bool ok = w.applied
@@ -133,7 +133,7 @@ Future<int> revertLibraryCurateLinkWrites(
     if (ok) reverted++;
   }
   return reverted;
-}
+});
 
 /// 推断用的外部依赖（测试注入离线桩）。
 class LibraryCurateLinkDeps {

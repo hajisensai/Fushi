@@ -23,65 +23,65 @@ const String _bound = '按连接身份：LibraryBound';
 const String _tagged = '按连接身份：每项记签发时的连接';
 
 /// 类名 → 字段名 → 归类。
-const Map<String, Map<String, String>> _inventory =
-    <String, Map<String, String>>{
-      'FushiSyncServer': <String, String>{
-        '_injectedModules': '与库无关：装配带进来的模块（构造参数的 host 槽位），构造时定型、拼进端点表',
-        '_musicModule':
-            '与库无关：音乐库模块实例（构造参数的 host 槽位），构造时定型、拼进端点表；流媒体出票按它的临时读票选解析器',
-        '_modules': '与库无关：端点表，构造时定型',
-        '_features': '与库无关：各功能的装没装声明，读装配',
-        '_peerPopupDictionaryCss': '与库无关：按宿主交来的词典样式 map 的身份复用（词典集合一换 map 就换）',
-        '_videoFingerprintWarmStart': '与库无关：预热定时器，随起停',
-        '_videoFingerprintWarmer': '与库无关：预热器每轮现列视频；指纹按路径 + 大小 + 修改时间缓存',
-        '_videoFingerprintWork': '与库无关：在途指纹计算的登记，停机时等它们',
-        '_videoFingerprintCancel': '与库无关：本次运行的取消信号',
-        '_videoFingerprintsClosed': '与库无关：停机闸',
-        '_audioTokens': '与库无关：单词音频 token，来自查词结果，不是库里的对象',
-        '_lookupRoutes': '与库无关：查词 / 制卡端点的 handler',
-        '_mediaStreams': _tagged,
-        '_transcodeSegments': '与库无关：键是流票，票被摘掉连同它的段一起清（流票按连接身份失效）',
-        '_transcodePrefetches': '与库无关：按流票分组，票被摘掉即取消',
-        '_transcodePrefetchRuns': '与库无关：在途预取的完成信号',
-        '_sourceBitrateCache': '与库无关：键是文件路径 + 大小 + 修改时间',
-        '_discShares': _bound,
-        '_davWriteChain': '与库无关：WebDAV 按路径串行闸门',
-        '_pairSessions': '与库无关：进行中的配对会话（内存态）',
-        '_pinRateLimiter': '与库无关：PIN 爆破限速',
-        '_pinBudgets': '与库无关：PIN 失败预算',
-        '_server': '与库无关：监听句柄',
-        '_aiRelayService': '与库无关：AI 中继，按请求现读本机 AI 设置',
-        '_hostUpdateNonces': '与库无关：远程更新的一次性 nonce',
-        '_pairTicket': '与库无关：一次性配对票据',
-        '_pluginRelayTickets': '与库无关：插件中继的一次性票，按对端凭据签发',
-        '_requestObserver': '与库无关：请求计数 / 日志观察者',
-        '_inProcessHandler': '与库无关：进程内调用复用的 handler 链（路由读的都是现取的模块）',
-        '_p2pServer': '与库无关：P2P 隧道的监听句柄',
-        '_p2pStarting': '与库无关：P2P 监听启动中的 future',
-        '_p2pPeerResolver': '与库无关：隧道端口 → 对端解析，随 startP2pListener 给',
-        '_peerCredentials': _bound,
-        '_exportCache': _bound,
-        '_gateAuthority': '与库无关：判门时问 host 的口',
-        'srsChanges': '与库无关：SRS 变更流（SRS 存储不随库换代）',
-      },
-      'InterconnectHostRuntime': <String, String>{
-        '_server': '与库无关：接管的 server',
-        '_peerNames': _bound,
-        '_p2pAddresses': '与库无关：P2P 端点给的地址读取口',
-        '_p2pAttachedTo': '与库无关：P2P 挂在哪台 server 上',
-        '_p2pLastError': '与库无关：P2P 最近一次失败原因',
-        '_p2pGeneration': '与库无关：P2P 对账的趟次（不是库的代）',
-        '_p2pOps': '与库无关：P2P 对账串行链',
-      },
-      'LocalLibraryHostService': <String, String>{
-        'modules': '与库无关：模块表，装配期定型；连接身份经它的 generation 现取',
-      },
-      'LocalLibrarySyncStateHost': <String, String>{
-        '_collectionsBodyCache': _bound,
-      },
-      // 只存进度的记录（#5063）：每条连接一个收养器，换库时撤旧的（retire 关订阅）。
-      'LocalProgressOnlyHost': <String, String>{'_adopter': _bound},
-    };
+const Map<String, Map<String, String>>
+_inventory = <String, Map<String, String>>{
+  'FushiSyncServer': <String, String>{
+    '_injectedModules': '与库无关：装配带进来的模块（构造参数的 host 槽位），构造时定型、拼进端点表',
+    '_musicModule': '与库无关：音乐库模块实例（构造参数的 host 槽位），构造时定型、拼进端点表；流媒体出票按它的临时读票选解析器',
+    '_modules': '与库无关：端点表，构造时定型',
+    '_features': '与库无关：各功能的装没装声明，读装配',
+    '_peerPopupDictionaryCss': '与库无关：按宿主交来的词典样式 map 的身份复用（词典集合一换 map 就换）',
+    '_videoFingerprintWarmStart': '与库无关：预热定时器，随起停',
+    '_videoFingerprintWarmer': '与库无关：预热器每轮现列视频；指纹按路径 + 大小 + 修改时间缓存',
+    '_videoFingerprintWork': '与库无关：在途指纹计算的登记，停机时等它们',
+    '_videoFingerprintCancel': '与库无关：本次运行的取消信号',
+    '_videoFingerprintsClosed': '与库无关：停机闸',
+    '_audioTokens': '与库无关：单词音频 token，来自查词结果，不是库里的对象',
+    '_lookupRoutes': '与库无关：查词 / 制卡端点的 handler',
+    '_mediaStreams': _tagged,
+    '_transcodeSegments': '与库无关：键是流票，票被摘掉连同它的段一起清（流票按连接身份失效）',
+    '_transcodePrefetches': '与库无关：按流票分组，票被摘掉即取消',
+    '_transcodePrefetchRuns': '与库无关：在途预取的完成信号',
+    '_sourceBitrateCache': '与库无关：键是文件路径 + 大小 + 修改时间',
+    '_jsonHistories':
+        '与库无关：只有正文分块的哈希，每次都与当场算出的正文比对着接着记；换了库只是变得多，'
+        '结果由 client 拿整份正文的 ETag 核对',
+    '_discShares': _bound,
+    '_davWriteChain': '与库无关：WebDAV 按路径串行闸门',
+    '_pairSessions': '与库无关：进行中的配对会话（内存态）',
+    '_pinRateLimiter': '与库无关：PIN 爆破限速',
+    '_pinBudgets': '与库无关：PIN 失败预算',
+    '_server': '与库无关：监听句柄',
+    '_aiRelayService': '与库无关：AI 中继，按请求现读本机 AI 设置',
+    '_hostUpdateNonces': '与库无关：远程更新的一次性 nonce',
+    '_pairTicket': '与库无关：一次性配对票据',
+    '_pluginRelayTickets': '与库无关：插件中继的一次性票，按对端凭据签发',
+    '_requestObserver': '与库无关：请求计数 / 日志观察者',
+    '_inProcessHandler': '与库无关：进程内调用复用的 handler 链（路由读的都是现取的模块）',
+    '_p2pServer': '与库无关：P2P 隧道的监听句柄',
+    '_p2pStarting': '与库无关：P2P 监听启动中的 future',
+    '_p2pPeerResolver': '与库无关：隧道端口 → 对端解析，随 startP2pListener 给',
+    '_peerCredentials': _bound,
+    '_exportCache': _bound,
+    '_gateAuthority': '与库无关：判门时问 host 的口',
+    'srsChanges': '与库无关：SRS 变更流（SRS 存储不随库换代）',
+  },
+  'InterconnectHostRuntime': <String, String>{
+    '_server': '与库无关：接管的 server',
+    '_peerNames': _bound,
+    '_p2pAddresses': '与库无关：P2P 端点给的地址读取口',
+    '_p2pAttachedTo': '与库无关：P2P 挂在哪台 server 上',
+    '_p2pLastError': '与库无关：P2P 最近一次失败原因',
+    '_p2pGeneration': '与库无关：P2P 对账的趟次（不是库的代）',
+    '_p2pOps': '与库无关：P2P 对账串行链',
+  },
+  'LocalLibraryHostService': <String, String>{
+    'modules': '与库无关：模块表，装配期定型；连接身份经它的 generation 现取',
+  },
+  'LocalLibrarySyncStateHost': <String, String>{'_manifestBodyCaches': _bound},
+  // 只存进度的记录（#5063）：每条连接一个收养器，换库时撤旧的（retire 关订阅）。
+  'LocalProgressOnlyHost': <String, String>{'_adopter': _bound},
+};
 
 String _read(String path) =>
     File(path).readAsStringSync().replaceAll('\r\n', '\n');
@@ -349,8 +349,8 @@ void main() {
     );
     expect(
       syncState,
-      contains('_collectionsBodyCache = _context.bind('),
-      reason: '合集清单缓存（连同它的两条订阅）必须经 LibraryHostContext.bind 按连接身份建',
+      contains('_manifestBodyCaches = _context.bind('),
+      reason: '清单报文体缓存（连同它的两条订阅）必须经 LibraryHostContext.bind 按连接身份建',
     );
   });
 }

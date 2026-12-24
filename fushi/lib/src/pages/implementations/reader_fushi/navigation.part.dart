@@ -34,6 +34,16 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   void _onRestoreFailed(RestoreFailed failure) {
     debugPrint('[ReaderFushi] restore failed: ${failure.cause}');
     _unwindNavigation();
+    // Flutter 侧的遮罩撤了，章节文档自带的那层也得一起撤：它平时由引擎摘，而失败的来由
+    // 正可能是引擎没装上（含看门狗到点时文档还没装完的情况）。
+    final InAppWebViewController? controller = _controller;
+    if (mounted && controller != null) {
+      unawaited(
+        _revealBodyDocument(controller).onError((Object e, StackTrace stack) {
+          _logChapterInstallFailure('revealDocument', e, stack);
+        }),
+      );
+    }
     if (!failure.revealed || !mounted) return;
     // BUG-2424：失败也算内容就绪——积压的翻页意图必须在这里也放行，否则一次 JS
     // 卡死会把用户此后拨的所有滚轮永久压在队列里。
@@ -278,8 +288,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 净化，这里省的是读盘+解码，后者在带插图的章里大一个数量级（见
       // _prefetchAdjacentChapterImages 的实测注释与配额）。方向来自 _beginNavigation 的
       // 采样：倒着读时预热上一章，而不是刚离开的那一章。
-      _prefetchAdjacentChapterImages(
-        _currentChapter + _pageTurn.advanceDirection,
+      unawaited(
+        _prefetchAdjacentChapterImages(
+          _currentChapter + _pageTurn.advanceDirection,
+        ),
       );
       // BUG-2424：积压的翻页意图在收尾的**最后**重放——此刻遮罩已撤、新章可见、
       // `fushiReader` 已就绪，页边界判定是在真实状态上做的（这正是原始「跳两章」
@@ -1428,18 +1440,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 18px 进度条预留）。首载后再无任何路径在「进度由空→正」的跃迁上重推 inset，于是正文首行
       // 被顶部进度条压住，直到下次样式变更/切主题/toggle 底栏/旋屏触发 inset 重推才自愈。
       //
-      // 修复：捕获 rebuild 前后的 [_showTopProgress]（顶部预留的唯一门控真相源），仅在它由
+      // 修复：捕获写入前后的 [_showTopProgress]（顶部预留的唯一门控真相源），仅在它由
       // false→true 的**上升沿**补一次 inset 重推；用 [_applyChromeInsetsAndReanchor] 走 begin→commit
       // 重锚，先下发含 18px 顶部预留的新 inset、再把阅读位置滚回（连续模式裸改 inset 会 reflow 归零
       // 弹回章首，分页模式 JS 侧整体 no-op）。只在上升沿补推，避免每次进度刷新都重推 inset 抖动。
       final bool topProgressWasShown = _showTopProgress;
-      if (_progressCurrentChars != absoluteChars ||
-          _progressTotalChars != newTotal) {
-        _rebuild(() {
-          _progressCurrentChars = absoluteChars;
-          _progressTotalChars = newTotal;
-        });
-      }
+      // 只写进度源：各进度部件自己重建，整页只在上面那个布尔翻转时重建
+      // （[_onProgressChanged]）。
+      _progress.update(currentChars: absoluteChars, totalChars: newTotal);
       unawaited(_refreshStatusBarPageInfo());
       if (!topProgressWasShown && _showTopProgress) {
         unawaited(
@@ -1478,14 +1486,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
           charCounts: _chapterCharCounts,
         );
     if (anchor == null) return;
-    if (_progressCurrentChars == anchor.currentChars &&
-        _progressTotalChars == anchor.totalChars) {
-      return;
-    }
-    _rebuild(() {
-      _progressCurrentChars = anchor.currentChars;
-      _progressTotalChars = anchor.totalChars;
-    });
+    _progress.update(
+      currentChars: anchor.currentChars,
+      totalChars: anchor.totalChars,
+    );
   }
 
   Future<void> _syncPositionFromWebViewProgress() async {

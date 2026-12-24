@@ -100,6 +100,8 @@ void main() {
           '窄写入口改行前读本行（ensureAudiobook 之后，行必在）',
       'packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
           '同步包按行原样序列化 audiobooks 段',
+      'packages/fushi_engine/lib/tts/manga_audio/manga_audio_page_update.dart':
+          '漫画卷换页号时读清单登记行（alignmentFormat = manga）认外部清单',
       'fushi/lib/src/media/manga/audio/manga_audio_library.dart':
           '漫画有声成品的清单登记行（alignmentFormat = manga）与它的快照 / 指纹',
       'fushi/lib/src/media/manga/audio/manga_audio_package_export.dart':
@@ -146,9 +148,7 @@ void main() {
     // `playbackAudiobook` / `registrationForBook`，要判「这本在不在」用 `exists`。
     const Map<String, String> rowLevel = <String, String>{
       'packages/fushi_audio/lib/src/audiobook/audiobook_identity.dart':
-          '定义处：按身份装行（resolveAudiobookSession）、playbackAudiobook、exists',
-      'packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart':
-          'recordsForBody 把行级结果装成模型版',
+          '定义处：按身份装行并映射成模型版（audiobookSessionRecordOf）、playbackAudiobook、exists',
       'packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart':
           '互联 host 的内容版本按两表的行原样算（audiobookContentState）',
       'fushi/lib/src/sync/remote_audiobook_revision_store.dart':

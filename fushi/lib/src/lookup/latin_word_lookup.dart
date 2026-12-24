@@ -1,26 +1,33 @@
-// 「点一个字 → 查哪个词」在空格分词文本（英语等拉丁文）上的取词规则。
+// 「点一个字 → 查哪个词」在空格分词文本（拉丁 / 阿拉伯含波斯 / 希伯来 / 西里尔 /
+// 希腊 / 亚美尼亚 / 格鲁吉亚）上的取词规则。
 //
 // 日语分词器 [JapaneseLanguage.wordFromIndex] 从被点字起向后做词典最长匹配：
-// 这对日文成立，对英文却会从单词中间起查——点 "world" 的 'r' 查的是 "rld…"，
-// 匹配不到就退化成单个字母 'r'。截屏识字（字框按行宽等分估计，几乎总落在词中）
-// 与悬浮字幕点词最容易踩到。
+// 这对日文成立，对空格分词语言却会从单词中间起查——点 "world" 的 'r' 查的是 "rld…"，
+// 点波斯语 "مسئول" 的 'ئ' 查的是 "ئول…"，匹配不到就退化成单个字母。截屏识字、
+// 视频字幕与悬浮字幕点词最容易踩到。
 //
-// 规则与视频字幕点词（`subtitleTranscriptLookupSpan`）同口径：拉丁单词字符先把
-// 起点回退到词首，其余脚本起点就是被点字本身。
+// 字母集复用全仓唯一真相 [spaceDelimitedLetterClass]（`lookup_text.dart`，与
+// `word_scan.cpp` / `selection.js` 逐区间对齐），再加拉丁扩展与 ASCII 数字；
+// 其余脚本（CJK 等无空格语言）起点仍是局部被点字本身。
 library;
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+/// 空格分词词内字符：全仓统一的 [spaceDelimitedLetterClass]（含阿拉伯 / 波斯 / 希伯来 /
+/// 西里尔 / 希腊 / 亚美尼亚 / 格鲁吉亚 / 拉丁）、其余拉丁脚本字母与 ASCII 数字。
 final RegExp _latinWordCharRegExp = RegExp(
-  r'^[\p{Script=Latin}0-9]',
+  '^(?:[\\p{Script=Latin}0-9]|$spaceDelimitedLetterClass)',
   unicode: true,
 );
 
-/// 组合附加符（NFD 的 é = e + U+0301）：本身不是拉丁脚本，但属于前一个字母。
+/// 组合附加符（NFD 的 é = e + U+0301、阿拉伯语 harakat 音符等）：本身不是字母，但属于前一个字母。
 final RegExp _combiningMarkRegExp = RegExp(r'^\p{M}', unicode: true);
 
-/// 一个字位簇（或单个 UTF-16 码元）是否是「拉丁单词字符」：拉丁字母（含重音字母）
-/// 或 ASCII 数字。CJK / 空白 / 标点恒为 false。
+/// 波斯语半空格（ZWNJ，如 `می‌خواهم`、`کتاب‌ها`）：夹在词内字母之间时视作同一词。
+const String _zwnjChar = '\u200C';
+
+/// 一个字位簇（或单个 UTF-16 码元）是否是空格分词语言的词字符（拉丁 / 阿拉伯含波斯 /
+/// 希伯来 / 西里尔 / 希腊 / 亚美尼亚 / 格鲁吉亚字母或 ASCII 数字）。CJK / 空白 / 标点恒为 false。
 bool isLatinWordGrapheme(String grapheme) {
   if (grapheme.isEmpty) return false;
   return _latinWordCharRegExp.hasMatch(grapheme);
@@ -28,8 +35,18 @@ bool isLatinWordGrapheme(String grapheme) {
 
 bool _isLatinWordUnit(String text, int i) {
   final String unit = text[i];
-  return _latinWordCharRegExp.hasMatch(unit) ||
-      _combiningMarkRegExp.hasMatch(unit);
+  if (_latinWordCharRegExp.hasMatch(unit) ||
+      _combiningMarkRegExp.hasMatch(unit)) {
+    return true;
+  }
+  if (unit == _zwnjChar && i > 0 && i + 1 < text.length) {
+    final String prev = text[i - 1];
+    final String next = text[i + 1];
+    return (_latinWordCharRegExp.hasMatch(prev) ||
+            _combiningMarkRegExp.hasMatch(prev)) &&
+        _latinWordCharRegExp.hasMatch(next);
+  }
+  return false;
 }
 
 /// 撇号类字符（ASCII ' / ‘ / ’ / ʼ），与 `assets/popup/selection.js` 的
@@ -94,18 +111,23 @@ int latinGraphemeWordStart(List<String> graphemes, int index) {
   return backOverContractionTails(graphemes, start, isLatinWordGrapheme);
 }
 
-/// [index]（UTF-16 下标）所在拉丁单词的 `[start, end)`；被点的不是拉丁单词字符时
+/// [index]（UTF-16 下标）所在空格分词单词的 `[start, end)`；被点的不是空格分词字符时
 /// 返回 null。
 ({int start, int end})? latinWordRangeAt(String text, int index) {
   if (index < 0 || index >= text.length) return null;
-  if (!_latinWordCharRegExp.hasMatch(text[index])) return null;
+  if (!_isLatinWordUnit(text, index)) return null;
   int start = index;
   while (start > 0 && _isLatinWordUnit(text, start - 1)) {
     start--;
   }
-  // 起点不能停在组合附加符上（它属于更前面那个非拉丁字）。
-  while (start < index && _combiningMarkRegExp.hasMatch(text[start])) {
+  // 起点不能停在组合附加符或 ZWNJ 上（它属于更前面那个非词字）。
+  while (start <= index &&
+      (_combiningMarkRegExp.hasMatch(text[start]) ||
+          text[start] == _zwnjChar)) {
     start++;
+  }
+  if (start >= text.length || !_latinWordCharRegExp.hasMatch(text[start])) {
+    return null;
   }
   start = backOverContractionTails(
     text.split(''),

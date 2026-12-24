@@ -34,6 +34,7 @@ void main() {
     required double progress,
     bool titleInBody = false,
     Widget? subtitle,
+    FushiMastheadBadgeBuilder? badge,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -50,6 +51,7 @@ void main() {
               titleInBody: titleInBody,
               titleReveal: 1,
               subtitle: subtitle,
+              badge: badge,
               onBack: () {},
               actions: <Widget>[
                 FushiIconButton(
@@ -85,6 +87,35 @@ void main() {
         expect(back.center.dy, moreOrLessEquals(ink, epsilon: 0.5));
         expect(search.center.dy, moreOrLessEquals(ink, epsilon: 0.5));
       });
+    }
+  }
+
+  // 徽标比页名盒高时曾按底边对齐，把页名整个往下推约 10px（2026-12-22 用户截图：
+  // 设置分类页的返回箭头、分类图标都比标题高一截）。
+  for (final Size size in const <Size>[Size(402, 874), Size(1400, 900)]) {
+    for (final double progress in const <double>[0, 0.5, 1]) {
+      testWidgets(
+        '二级页带徽标 ${size.width.toInt()} 宽 p=$progress：徽标 / 返回键与页名同一条中线',
+        (WidgetTester tester) async {
+          const String title = '字幕';
+          const Key badgeKey = ValueKey<String>('badge');
+          await pumpHeader(
+            tester,
+            size: size,
+            title: title,
+            progress: progress,
+            badge: (BuildContext context, bool compact, double p) =>
+                const SizedBox.square(key: badgeKey, dimension: 44),
+          );
+          final double ink = titleInkY(tester, title);
+          final Rect back = tester.getRect(find.byType(FushiIconButton).first);
+          expect(back.center.dy, moreOrLessEquals(ink, epsilon: 0.5));
+          expect(
+            tester.getRect(find.byKey(badgeKey)).center.dy,
+            moreOrLessEquals(ink, epsilon: 0.5),
+          );
+        },
+      );
     }
   }
 

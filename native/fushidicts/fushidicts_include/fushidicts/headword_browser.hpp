@@ -21,7 +21,7 @@ enum class HeadwordMatch : int32_t { Prefix = 0, Exact = 1, Suffix = 2, Contains
 enum class HeadwordIndexState : int32_t {
   Ready = 0,        // 有合法的 headwords.index
   Missing = 1,      // 是已装载的 term 词典，但没有合法索引（ensure_headword_index 后可用）
-  Unsupported = 2,  // 没有这本已装载的 term 词典
+  Unsupported = 2,  // 没有这本已装载的 term 词典，或它不是简单词典（Yomitan 等，不建索引）
 };
 
 struct HeadwordRow {

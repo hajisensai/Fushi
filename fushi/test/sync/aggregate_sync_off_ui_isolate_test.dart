@@ -79,8 +79,12 @@ void main() {
     final List<Uint8List> pushed = <Uint8List>[];
     final List<String> callerWork = await _callerSnapshotWork(
       () => AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
-        pushMerged: (Uint8List body) async => pushed.add(body),
+        fetchRemote: ({String? ifNoneMatch}) async =>
+            AggregateRemoteSnapshot(hostBody),
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
+          pushed.add(body);
+          return null;
+        },
       ),
     );
 
@@ -94,7 +98,8 @@ void main() {
     final AggregateSnapshot sent = decodeAggregateWireSnapshot(pushed.single)!;
     expect(
       sent.miningStats.map((MiningRecord r) => r.dateKey).toSet(),
-      <String>{'2026-10-01', '2026-10-02'},
+      <String>{'2026-10-01'},
+      reason: '只推 host 缺的',
     );
   });
 
@@ -119,8 +124,12 @@ void main() {
               return body();
             },
           ).syncOverClient(
-            fetchRemote: () async => AggregateRemoteSnapshot(same),
-            pushMerged: (Uint8List _) async => pushes++,
+            fetchRemote: ({String? ifNoneMatch}) async =>
+                AggregateRemoteSnapshot(same),
+            pushMerged: (Uint8List _, {String? heldEtag}) async {
+              pushes++;
+              return null;
+            },
           ),
     );
     expect(callerWork, isEmpty);
@@ -140,8 +149,12 @@ void main() {
     AggregateLiveSyncOutcome? outcome;
     final List<String> callerWork = await _callerSnapshotWork(() async {
       outcome = await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => const AggregateRemoteEndpointMissing(),
-        pushMerged: (Uint8List body) async => pushed.add(body),
+        fetchRemote: ({String? ifNoneMatch}) async =>
+            const AggregateRemoteEndpointMissing(),
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
+          pushed.add(body);
+          return null;
+        },
       );
     });
     expect(outcome, AggregateLiveSyncOutcome.endpointMissing);
@@ -177,8 +190,9 @@ void main() {
               );
             },
           ).syncOverClient(
-            fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
-            pushMerged: (Uint8List _) async {},
+            fetchRemote: ({String? ifNoneMatch}) async =>
+                AggregateRemoteSnapshot(hostBody),
+            pushMerged: (Uint8List _, {String? heldEtag}) async => null,
           ),
     );
     expect(callerWork, isEmpty);
@@ -363,8 +377,9 @@ void main() {
         .tableUpdates(TableUpdateQuery.onTable(db.miningStatistics))
         .first;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
-      pushMerged: (Uint8List body) async {},
+      fetchRemote: ({String? ifNoneMatch}) async =>
+          AggregateRemoteSnapshot(hostBody),
+      pushMerged: (Uint8List body, {String? heldEtag}) async => null,
     );
     expect(await _miningCount(db, '2026-10-21'), 2, reason: '确实在后台写了库');
     await notified;
@@ -443,7 +458,7 @@ void main() {
     expect((await db.getMiningStatisticsBySource('book')).single.count, 8);
   });
 
-  test('planFold 与直接组合 merge / localDelta / 指纹逐项一致', () {
+  test('planLiveFold 与直接组合 merge / localDelta 一致，上行只含 host 缺的行', () {
     const AggregateSnapshot local = AggregateSnapshot(
       miningStats: <MiningRecord>[
         MiningRecord(sourceType: 'book', dateKey: '2026-10-01', count: 2),
@@ -457,33 +472,29 @@ void main() {
         MiningRecord(sourceType: 'video', dateKey: '2026-10-02', count: 1),
       ],
     );
-    final AggregateFoldPlan plan = AggregateSyncService.planFold(
+    final AggregateFoldPlan plan = AggregateSyncService.planLiveFold(
       local: local,
-      peerJsons: <Object?>[remote.toJson()],
+      remoteBody: encodeAggregateWireJson(remote.toJson()),
       stats: true,
       favorites: true,
       webHistory: false,
-      fingerprintPeer: true,
     );
     expect(
       plan.merged.toJson(),
       AggregateSyncService.mergeSnapshots(local, remote).toJson(),
     );
     expect(plan.applyNeeded, isTrue);
+    expect(plan.peer.toJson(), remote.toJson());
     expect(
-      plan.peerFingerprint,
-      AggregateSyncService.unorderedSnapshotFingerprint(remote.toJson()),
+      AggregateSyncService.pushDelta(plan.peer, plan.merged)!.toJson(),
+      const AggregateSnapshot(
+        miningStats: <MiningRecord>[
+          MiningRecord(sourceType: 'book', dateKey: '2026-09-30', count: 1),
+        ],
+      ).toJson(),
     );
-    final Uint8List? body = AggregateSyncService.liveOutgoingIfChanged(
-      plan.merged,
-      plan.peerFingerprint!,
-    );
-    expect(decodeAggregateWireJson(body!), plan.merged.toJson());
-    // 合并结果与 host 内容相同（不计顺序）就不 PUT。
-    expect(
-      AggregateSyncService.liveOutgoingIfChanged(remote, plan.peerFingerprint!),
-      isNull,
-    );
+    // host 什么都不缺就不 PUT。
+    expect(AggregateSyncService.pushDelta(plan.peer, remote), isNull);
   });
 
   test('planLiveFold：坏 JSON 抛 FormatException、非 object 当空快照', () {

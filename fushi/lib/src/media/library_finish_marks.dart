@@ -52,9 +52,7 @@ Future<void> setBooksFinished({
     return;
   }
   final DateTime at = now ?? DateTime.now();
-  for (final String key in keys) {
-    await db.setEpubBookCompleted(key, at);
-  }
+  await db.setEpubBooksCompleted(keys, at);
   await tracking.onBooksFinished(keys);
 }
 
@@ -63,9 +61,7 @@ Future<void> setBooksFinished({
 Future<void> clearBooksFinished({
   required FushiDatabase db,
   required Iterable<String> bookKeys,
-}) async {
-  for (final String key in bookKeys) {
-    if (key.isEmpty) continue;
-    await db.setEpubBookCompleted(key, null);
-  }
-}
+}) => db.setEpubBooksCompleted(<String>[
+  for (final String key in bookKeys)
+    if (key.isNotEmpty) key,
+], null);

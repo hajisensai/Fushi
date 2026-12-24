@@ -10,7 +10,12 @@
 //   写入碰到的 uid，任何写入路径都逃不掉），收到表级通知后只按 uid 重读变了的行；
 // - 它是 DB 的读缓存，不是另一个真相源：日志失效（连接重开 / 裁剪）或一次变更太多
 //   时整表重读，结果与整表读逐项相同；
-// - 派生（合集折叠、继续观看、筛选）一律是吃快照的纯函数，不在这里存。
+// - 派生（合集折叠、继续观看、筛选）一律是吃快照的纯函数，不在这里存；
+// - 播放时断点每秒写一次，行因此每秒都在变。订阅方必须声明自己关心哪些字段
+//   （[VideoBookRowDiffers]），没声明就编译不过——漏过滤 = 每秒白重算一遍。
+//
+// 同一份日志还记着进度表的写入（任一集，含本机没有行的远端视频）：
+// [VideoLibraryProjection.progressChanges] 把它们按 uid 发出，读日志仍只有这里一家。
 //
 // 每个库连接一份（[VideoLibraryProjection.of]），app 与 fushi_server 都用同一个入口。
 import 'dart:async';
@@ -21,6 +26,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:meta/meta.dart';
 
+/// 一行的变更算不算订阅方关心的变化。收到变更前 / 后的行：新增时前者为 null、删除时
+/// 后者为 null。现成的见 [videoBookAdded] / [videoBookMembershipDiffers] /
+/// [videoBookDisplayDiffers] / [anyVideoBookFieldDiffers]。
+typedef VideoBookRowDiffers =
+    bool Function(VideoBookRow? before, VideoBookRow? after);
+
 /// 视频库行的一份不可变快照。
 @immutable
 final class VideoLibrarySnapshot {
@@ -29,7 +40,6 @@ final class VideoLibrarySnapshot {
     required this.revision,
     required this.changedUids,
     required Map<String, VideoBookRow> previousByUid,
-    required this.uidSetChanged,
   }) : previousByUid = Map<String, VideoBookRow>.unmodifiable(previousByUid),
        rows = List<VideoBookRow>.unmodifiable(rows),
        byUid = Map<String, VideoBookRow>.unmodifiable(<String, VideoBookRow>{
@@ -55,20 +65,53 @@ final class VideoLibrarySnapshot {
   /// 视频路径变了」，不因每秒一次的断点写入排活）。
   final Map<String, VideoBookRow> previousByUid;
 
-  /// 相对上一份快照新增或删除了行（uid 集合变了）。整表重读一律视为变了。
-  final bool uidSetChanged;
-
-  /// 相对上一份快照，是否有行在 [differs] 关心的列上变了（[differs] 收到变更前 / 后
-  /// 的行，新增时前者为 null、删除时后者为 null）。整表重读一律视为变了。
-  bool changedWhere(
-    bool Function(VideoBookRow? before, VideoBookRow? after) differs,
-  ) {
+  /// 相对上一份快照，是否有行在 [differs] 关心的列上变了。整表重读一律视为变了。
+  bool changedWhere(VideoBookRowDiffers differs) {
     final Set<String>? changed = changedUids;
     if (changed == null) return true;
     for (final String uid in changed) {
       if (differs(previousByUid[uid], byUid[uid])) return true;
     }
     return false;
+  }
+
+  /// 相对任意一份更早拿到的快照 [base]，是否有行在 [differs] 关心的列上变了。中间隔了
+  /// 几份、有没有整表重读都无所谓：[changedWhere] 只跟**上一份**比，攒着没用过几份的
+  /// 消费方拿它判断会漏掉中间的变化。没被写到的行两份快照里是同一个对象，整库也只比引用。
+  bool differsFrom(VideoLibrarySnapshot base, VideoBookRowDiffers differs) {
+    if (identical(this, base)) return false;
+    for (final VideoBookRow after in rows) {
+      final VideoBookRow? before = base.byUid[after.bookUid];
+      if (!identical(before, after) && differs(before, after)) return true;
+    }
+    for (final VideoBookRow before in base.rows) {
+      if (!byUid.containsKey(before.bookUid) && differs(before, null)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+/// 一批落库的视频进度变化（不带数据，只说是哪些视频）。
+@immutable
+final class VideoProgressChange {
+  /// 见 [videoUids]。
+  const VideoProgressChange(this.videoUids);
+
+  /// 进度行被写到的视频 uid（任一集；同值重写也算）。null = 说不清是哪些（变更日志失效
+  /// 后整表重读），按全部处理。
+  final Set<String>? videoUids;
+
+  /// [videoUid] 的进度可能变了。
+  bool touches(String videoUid) => videoUids?.contains(videoUid) ?? true;
+
+  /// 两批合成一批（不在眼前的页面攒着，露出来时一次补读）。
+  VideoProgressChange merge(VideoProgressChange other) {
+    final Set<String>? mine = videoUids;
+    final Set<String>? theirs = other.videoUids;
+    if (mine == null || theirs == null) return const VideoProgressChange(null);
+    return VideoProgressChange(<String>{...mine, ...theirs});
   }
 }
 
@@ -88,6 +131,23 @@ final class VideoLibraryProjection {
     projection._dispose();
   }
 
+  /// [db] 的 `video_books`（及 [alsoTables] 这几张表）刚被写过的**原始**信号：给「拿着自己
+  /// 查出来的行，写入一到就得作废」的一方用（入库批的预取快照）。
+  ///
+  /// 与 [changes] 不同：这里就是表级通知本身，不等读缓存把变了的行重读回来，空写也发。
+  /// [changes] 在重读落地后才发，拿它作废快照会有一段时间照旧用着过期的行。要新行的消费方
+  /// 用 [watch] / [changes]。
+  static Stream<Set<TableUpdate>> rowsTouched(
+    FushiDatabase db, {
+    List<ResultSetImplementation<dynamic, dynamic>> alsoTables =
+        const <ResultSetImplementation<dynamic, dynamic>>[],
+  }) => db.tableUpdates(
+    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+      db.videoBooks,
+      ...alsoTables,
+    ]),
+  );
+
   static final Expando<VideoLibraryProjection> _byDatabase =
       Expando<VideoLibraryProjection>('VideoLibraryProjection');
 
@@ -98,6 +158,8 @@ final class VideoLibraryProjection {
   final FushiDatabase _db;
   final StreamController<VideoLibrarySnapshot> _published =
       StreamController<VideoLibrarySnapshot>.broadcast(sync: true);
+  final StreamController<VideoProgressChange> _progress =
+      StreamController<VideoProgressChange>.broadcast();
 
   StreamSubscription<Set<TableUpdate>>? _tableUpdates;
   VideoLibrarySnapshot? _snapshot;
@@ -118,20 +180,22 @@ final class VideoLibraryProjection {
   /// [current] 的行。
   Future<List<VideoBookRow>> rows() async => (await current()).rows;
 
-  /// 订阅快照：先发一份当前快照（已加载过就立即发，否则等首次加载），之后每次库行
-  /// 变化发一份新的。投影被撤（[release]）时流结束。
+  /// 订阅快照：先发一份当前快照（已加载过就立即发，否则等首次加载），之后有行在
+  /// [differs] 关心的字段上变了就发一份新的。投影被撤（[release]）时流结束。
   ///
   /// 加载失败经错误事件送达：这是给要**画状态**的订阅方（库页首屏）的——它据此收起
   /// 骨架、按空库画。下一次库写入或任意 [current] 调用会再试，成功后照常发快照。
   /// 只要「变了就重算」信号的订阅方用 [changes]。
-  Stream<VideoLibrarySnapshot> watch() {
+  Stream<VideoLibrarySnapshot> watch({required VideoBookRowDiffers differs}) {
     StreamSubscription<VideoLibrarySnapshot>? inner;
     late final StreamController<VideoLibrarySnapshot> out;
     out = StreamController<VideoLibrarySnapshot>(
       onListen: () {
         // 投影被撤（关库 / 换库）时订阅随之结束。
         inner = _published.stream.listen(
-          out.add,
+          (VideoLibrarySnapshot snapshot) {
+            if (snapshot.changedWhere(differs)) out.add(snapshot);
+          },
           onError: out.addError,
           onDone: out.close,
         );
@@ -146,10 +210,11 @@ final class VideoLibraryProjection {
     return out.stream;
   }
 
-  /// 订阅之后的每次库行变化（不重放当前快照、首次加载也不算变化，适合「变了就重算」
+  /// 订阅之后、有行在 [differs] 关心的字段上变了的每次变化（不重放当前快照、首次加载
+  /// 也不算变化，适合「变了就重算」
   /// 的信号订阅方，它们订阅时已经自己对齐过一次）。加载失败不作为错误事件送达——读缓存在 [_drain]
   /// 一处记日志，下一次库写入或 [current] 调用会再试；投影被撤时流结束。
-  Stream<VideoLibrarySnapshot> changes() {
+  Stream<VideoLibrarySnapshot> changes({required VideoBookRowDiffers differs}) {
     StreamSubscription<VideoLibrarySnapshot>? inner;
     late final StreamController<VideoLibrarySnapshot> out;
     out = StreamController<VideoLibrarySnapshot>(
@@ -158,12 +223,31 @@ final class VideoLibraryProjection {
           (VideoLibrarySnapshot snapshot) {
             // 首次加载不是「变化」（订阅方自己对齐过当前状态）；之后的整表重读
             // （日志失效等）照常算变化。
-            if (snapshot.revision > 1) out.add(snapshot);
+            if (snapshot.revision > 1 && snapshot.changedWhere(differs)) {
+              out.add(snapshot);
+            }
           },
           onError: (Object _, StackTrace _) {},
           onDone: out.close,
         );
         // 挂上表级监听（首次订阅时库可能还没人读过）；失败已在 [_drain] 记过。
+        _sync().ignore();
+      },
+      onCancel: () async => inner?.cancel(),
+    );
+    return out.stream;
+  }
+
+  /// 订阅之后每批落库的进度变化，按 uid（`VideoProgressStore.changes` 是它的公开入口）。
+  /// 记在 SQLite 层的日志里：互联 / 同步落库、共享连接的后台 isolate、裸 SQL 写的都到，
+  /// 不靠写入方通知。发出时行快照（[latest]）已经跟上这批写入。投影被撤时流结束。
+  Stream<VideoProgressChange> progressChanges() {
+    StreamSubscription<VideoProgressChange>? inner;
+    late final StreamController<VideoProgressChange> out;
+    out = StreamController<VideoProgressChange>(
+      onListen: () {
+        inner = _progress.stream.listen(out.add, onDone: out.close);
+        // 挂上表级监听、登记游标；失败已在 [_drain] 记过，下次写入再试。
         _sync().ignore();
       },
       onCancel: () async => inner?.cancel(),
@@ -222,6 +306,7 @@ final class VideoLibraryProjection {
     }
     if (changes.bookUids.isEmpty) {
       _cursor = changes.cursor;
+      _publishProgress(changes.progressUids);
       return;
     }
     final List<VideoBookRow> fresh = await _db.getVideoBooksByBookUids(
@@ -234,15 +319,20 @@ final class VideoLibraryProjection {
     }
     _cursor = changes.cursor;
     _patch(base, fresh, changes.bookUids);
+    _publishProgress(changes.progressUids);
   }
 
   /// 整表重读。游标先于读取取：读到的快照至少包含游标之前的全部写入，之后的由
   /// 下一轮增量补上（重读一次已包含的行是幂等的）。
+  ///
+  /// 游标往前跳过的那一段没有逐条看过（日志失效，或读完日志到取新游标之间又有写入），
+  /// 进度变化因此按「说不清是哪些」发；首次加载没有「变化」可发。
   Future<void> _reload() async {
     final VideoScrapeJournalCursor cursor = await _db
         .videoScrapePresentationJournalCursor();
     final List<VideoBookRow> rows = await _db.allVideoBooks();
     if (_disposed) return;
+    final bool first = _snapshot == null;
     _cursor = cursor;
     _publish(
       VideoLibrarySnapshot._(
@@ -250,9 +340,15 @@ final class VideoLibraryProjection {
         revision: (_snapshot?.revision ?? 0) + 1,
         changedUids: null,
         previousByUid: const <String, VideoBookRow>{},
-        uidSetChanged: true,
       ),
     );
+    if (!first) _publishProgress(null);
+  }
+
+  /// [uids] 为 null = 说不清是哪些，按全部发；空集不发。
+  void _publishProgress(Set<String>? uids) {
+    if (_progress.isClosed || (uids != null && uids.isEmpty)) return;
+    _progress.add(VideoProgressChange(uids));
   }
 
   void _patch(
@@ -265,7 +361,6 @@ final class VideoLibraryProjection {
     };
     final Set<String> changed = <String>{};
     final Map<String, VideoBookRow> previous = <String, VideoBookRow>{};
-    bool uidSetChanged = false;
     final List<VideoBookRow> rows = <VideoBookRow>[];
     for (final VideoBookRow row in base.rows) {
       if (!touched.contains(row.bookUid)) {
@@ -276,7 +371,6 @@ final class VideoLibraryProjection {
       if (next == null) {
         changed.add(row.bookUid);
         previous[row.bookUid] = row;
-        uidSetChanged = true;
         continue;
       }
       if (next != row) {
@@ -288,7 +382,6 @@ final class VideoLibraryProjection {
     for (final VideoBookRow added in freshByUid.values) {
       rows.add(added);
       changed.add(added.bookUid);
-      uidSetChanged = true;
     }
     // 只有空写（UPDATE 成同值）：不发新快照，消费方不白重建。
     if (changed.isEmpty) return;
@@ -298,7 +391,6 @@ final class VideoLibraryProjection {
         revision: base.revision + 1,
         changedUids: changed,
         previousByUid: previous,
-        uidSetChanged: uidSetChanged,
       ),
     );
   }
@@ -313,8 +405,21 @@ final class VideoLibraryProjection {
     unawaited(_tableUpdates?.cancel());
     _tableUpdates = null;
     unawaited(_published.close());
+    unawaited(_progress.close());
   }
 }
+
+/// 任一字段变了都算：手里要**留着整行**用的订阅方（库页）才用它。
+bool anyVideoBookFieldDiffers(VideoBookRow? before, VideoBookRow? after) =>
+    before != after;
+
+/// 只认新增与删除（库里有哪些视频变了）。改 uid 是「删旧加新」，也算。
+bool videoBookMembershipDiffers(VideoBookRow? before, VideoBookRow? after) =>
+    (before == null) != (after == null);
+
+/// 只认新增的行。
+bool videoBookAdded(VideoBookRow? before, VideoBookRow? after) =>
+    before == null && after != null;
 
 /// 视频卡 / 「继续观看」这类展示面关心的列有没有变（[VideoLibrarySnapshot.changedWhere]
 /// 的判据）。新增 / 删除一律算变。只排除**播放配置**列（字幕来源 / 格式 / 内嵌轨、

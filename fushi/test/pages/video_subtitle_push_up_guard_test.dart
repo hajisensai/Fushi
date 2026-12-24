@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -31,12 +32,14 @@ void main() {
   final File overlay = File('lib/src/media/video/video_subtitle_overlay.dart');
 
   late String src;
+  late DartSource ast;
   late String styleSrc;
   late String overlaySrc;
   setUpAll(() {
     expect(style.existsSync(), isTrue, reason: '字幕样式源文件应存在');
     expect(overlay.existsSync(), isTrue, reason: '字幕 overlay 源文件应存在');
     src = readVideoFushiSource();
+    ast = DartSource.files(videoFushiPageFiles());
     styleSrc = style.readAsStringSync();
     overlaySrc = overlay.readAsStringSync();
   });
@@ -115,9 +118,10 @@ void main() {
       contains('void _applyControlsVisibilityFromMediaKit()'),
       reason: '应有唯一派生函数把 media_kit 真实可见性 + 门控派生进 _videoControlsVisible',
     );
-    final int fn = src.indexOf('void _applyControlsVisibilityFromMediaKit()');
-    final int fnEnd = src.indexOf('\n  }', fn);
-    final String body = src.substring(fn, fnEnd);
+    final String body = ast.bodyCode(
+      '_applyControlsVisibilityFromMediaKit',
+      owner: '_VideoControlsVisibility',
+    );
     expect(
       body,
       contains('_mediaKitControlsVisible.value'),
@@ -151,14 +155,10 @@ void main() {
       reason: 'overlay 必须接上视频页计算的真实几何 reserve，否则回退裸常量 56 被遮',
     );
     // 计算函数由真实控制条 getter 加总（均已 ×_videoUiScale），故随界面缩放。
-    final int fn = src.indexOf('double _subtitleControlsBottomReserve()');
-    expect(
-      fn,
-      greaterThanOrEqualTo(0),
-      reason: '应有 _subtitleControlsBottomReserve 计算真实几何 reserve',
+    final String body = ast.bodyCode(
+      '_subtitleControlsBottomReserve',
+      owner: '_VideoFushiPageState',
     );
-    final int fnEnd = src.indexOf('\n  }', fn);
-    final String body = src.substring(fn, fnEnd);
     expect(
       body,
       contains('videoSubtitleControlsReserve('),
@@ -287,9 +287,10 @@ void main() {
     );
     // non-opaque：不阻断 hover 下探到 media_kit 自己的 MouseRegion（BUG-198 纪律）——这正是
     // TODO-364 把可见性交还 media_kit 的前提：真实 hover 命中其 onHover 翻 visible 并推送。
-    final int wrap = src.indexOf('Widget _videoControlsHoverWrap(');
-    final int wrapEnd = src.indexOf('\n  }', wrap);
-    final String wrapBody = src.substring(wrap, wrapEnd);
+    final String wrapBody = ast.bodyCode(
+      '_videoControlsHoverWrap',
+      owner: '_VideoLayout',
+    );
     expect(
       wrapBody,
       contains('opaque: false'),
@@ -312,13 +313,10 @@ void main() {
     );
     // TODO-364：hover handler 不再乐观翻镜像可见（避免与 media_kit 真实态相位反）；
     // 可见性交给 media_kit 自己的 onHover 推送。撤回成 `_markControlsVisible(true)` → 红。
-    final int enter = src.indexOf('void _handleVideoControlsHover(');
-    expect(
-      enter,
-      greaterThanOrEqualTo(0),
-      reason: '应有 _handleVideoControlsHover',
+    final String enterBody = ast.bodyCode(
+      '_handleVideoControlsHover',
+      owner: '_VideoControlsVisibility',
     );
-    final String enterBody = src.substring(enter, src.indexOf('\n  }', enter));
     expect(
       enterBody,
       isNot(contains('_markControlsVisible(true)')),
@@ -353,13 +351,10 @@ void main() {
   });
 
   test('移动端点画面 toggle 交给 media_kit onTap（不再 Fushi 镜像旁路，TODO-364）', () {
-    final int handler = src.indexOf('void _handleVideoPointerUp(');
-    expect(handler, greaterThanOrEqualTo(0));
-    final int handlerEnd = src.indexOf(
-      '\n  void _handleVideoWheelSignal(',
-      handler,
+    final String body = ast.bodyCode(
+      '_handleVideoPointerUp',
+      owner: '_VideoFushiPageState',
     );
-    final String body = src.substring(handler, handlerEnd);
     expect(
       body,
       isNot(contains('_toggleControlsVisibleForTap()')),
@@ -368,10 +363,10 @@ void main() {
   });
 
   test('锁定 / 沉浸 / 真 overlay 侧栏门控下派生强制不可见，但字幕列表不门控（BUG-371）', () {
-    final int fn = src.indexOf('void _applyControlsVisibilityFromMediaKit()');
-    expect(fn, greaterThanOrEqualTo(0), reason: '应有唯一派生函数');
-    final int fnEnd = src.indexOf('\n  }', fn);
-    final String body = src.substring(fn, fnEnd);
+    final String body = ast.bodyCode(
+      '_applyControlsVisibilityFromMediaKit',
+      owner: '_VideoControlsVisibility',
+    );
     for (final String gate in <String>[
       '_immersiveLocked.value',
       '_videoSidePanel.value != null',

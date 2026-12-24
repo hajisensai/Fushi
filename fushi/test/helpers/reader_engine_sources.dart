@@ -52,6 +52,7 @@ String readerEngineModeJs(ReaderViewMode mode) {
   final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
   return <String>[
     'var K = ${jsonEncode(ReaderEngineConstants.values)};',
+    ReaderEngineAssets.file(manifest.head),
     ReaderEngineAssets.file('core'),
     ReaderEngineAssets.file('part_ruby_gap'),
     for (final String name in manifest.modes[mode]!)
@@ -94,7 +95,8 @@ List<String> readerEngineShellStageModules() {
 /// `(function(C, K) {<name>.js})(C, K);`。嵌入处须让 `C`、`K` 在作用域里（见
 /// [readerEngineShellScript]）；跑完后 `window.__fushiInstallShell(C)` 可用。
 String readerEngineShellStageJs(ReaderViewMode mode) {
-  final StringBuffer out = StringBuffer();
+  final StringBuffer out = StringBuffer()
+    ..writeln(ReaderEngineAssets.file(ReaderEngineAssets.manifest.head));
   for (final String name in <String>[
     ...readerEngineShellStageModules(),
     ...ReaderEngineAssets.manifest.modes[mode]!,

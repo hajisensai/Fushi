@@ -1,6 +1,5 @@
 {
   "migration_batch_core_label": "設定、進捗、統計",
-  "migration_batch_done": "$batchをエクスポートしました",
   "migration_batch_running": "$batchをエクスポート中…",
   "migration_download_fushi": "Fushiを入手",
   "migration_export_done": "エクスポート完了。Fushiを開いてインポートと検証を行ってください。",
@@ -31,6 +30,5 @@
   "migration_start": "移行を開始",
   "migration_target_missing": "Fushiがまだインストールされていません。先にFushiをインストールしてから戻ってください。",
   "migration_uninstall_button": "Hibikiをアンインストール",
-  "migration_uninstall_prompt": "移行が完了しました。旧Hibikiアプリをアンインストールしますか？",
-  "migration_uninstall_still_installed": "Hibikiがまだインストールされています。いつでもアンインストールできます。"
+  "migration_uninstall_prompt": "移行が完了しました。旧Hibikiアプリをアンインストールしますか？"
 }

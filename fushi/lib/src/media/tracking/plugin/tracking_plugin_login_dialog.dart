@@ -25,6 +25,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup, SettingsGroupField;
 
 /// Opens an external link for the "Open site" button.
 typedef TrackingPluginUrlOpener = Future<void> Function(Uri url);
@@ -342,8 +344,14 @@ class _TrackingPluginLoginDialogState extends State<TrackingPluginLoginDialog> {
           key: const ValueKey<String>('tracking-plugin-login-message'),
           style: context.fushiType.bodyMedium,
         ),
-      for (final TrackingPluginLoginField field in challenge.fields)
-        _fieldWithPaste(field, _fields[field.id]),
+      if (challenge.fields.isNotEmpty)
+        SettingsFieldGroup(
+          bottomSpacing: 0,
+          fields: <Widget>[
+            for (final TrackingPluginLoginField field in challenge.fields)
+              _fieldWithPaste(field, _fields[field.id]),
+          ],
+        ),
       ..._formActions(context, challenge),
     ];
   }
@@ -376,16 +384,13 @@ class _TrackingPluginLoginDialogState extends State<TrackingPluginLoginDialog> {
       variant: FushiTextFieldVariant.outlined,
     );
     if (controller == null) return input;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Expanded(child: input),
-        TrackingTokenPasteButton(
-          key: ValueKey<String>('tracking-plugin-login-paste-${field.id}'),
-          controller: controller,
-          enabled: !_busy,
-        ),
-      ],
+    return SettingsGroupField(
+      field: input,
+      trailing: TrackingTokenPasteButton(
+        key: ValueKey<String>('tracking-plugin-login-paste-${field.id}'),
+        controller: controller,
+        enabled: !_busy,
+      ),
     );
   }
 

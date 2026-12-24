@@ -216,11 +216,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
         subscriptions
           ..add(
             VideoLibraryProjection.of(_db)
-                .changes()
-                .where(
-                  (VideoLibrarySnapshot snapshot) =>
-                      snapshot.changedWhere(_coverInputsDiffer),
-                )
+                .changes(differs: _coverInputsDiffer)
                 .listen((_) => merged.add(null)),
           )
           ..add(
