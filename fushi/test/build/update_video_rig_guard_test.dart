@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 Map<String, dynamic> _json(String path) =>
@@ -25,12 +26,10 @@ void main() {
   test('测试里派发的场景与登记一一对应', () {
     final Set<String> dispatched = <String>{
       for (final IfStatement s in nodesOf<IfStatement>(itest.unit))
-        if (s.expression case MethodInvocation(
-          target: null,
-          methodName: SimpleIdentifier(name: '_wants' || 'uv'),
-          :final ArgumentList argumentList,
-        ))
-          stringValue(argumentList.arguments.single as Expression),
+        if (s.expression case final MethodInvocation call
+            when isBareCall(call) &&
+                const <String>{'_wants', 'uv'}.contains(call.methodName.name))
+          stringValue(call.argumentList.arguments.single as Expression),
     };
     expect(dispatched, isNotEmpty);
     expect(dispatched, registry.keys.toSet());
