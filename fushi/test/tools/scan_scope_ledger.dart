@@ -359,6 +359,13 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 2,
     reason: _toolRuntime,
   ),
+  'fushi/tool/test_flow/heavy_analyze_split.dart': (
+    sites: 1,
+    reason:
+        'heavyAnalyzeParts 列 appDir 的顶层目录：local_gate 给的是门的临时 worktree 里的 '
+        'fushi/（运行时路径），追不到根；测试传工作目录的那条调用追得到，由该文件头声明的 '
+        'fushi/*、fushi/*/** 覆盖',
+  ),
   'fushi/tool/test_flow/heavy_result_cache.dart': (
     sites: 1,
     reason: _toolRuntime,
