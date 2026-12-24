@@ -593,23 +593,11 @@ fn resolve(key: &str, edits: &[Edit<'_>], idx: &[usize]) -> Register {
     }
 }
 
-// ---------------------------------------------------------------- 物化：强转（与 Dart `as T?` 同语义）
-
-fn as_str<'v>(v: &'v Value, what: &str) -> Result<Option<&'v str>, String> {
-    match v {
-        Value::Null => Ok(None),
-        Value::String(s) => Ok(Some(s)),
-        _ => Err(format!("{what}: expected String?, got {v}")),
-    }
-}
-
-fn as_int(v: &Value, what: &str) -> Result<Option<i64>, String> {
-    match v {
-        Value::Null => Ok(None),
-        Value::Number(n) if n.is_i64() => Ok(n.as_i64()),
-        _ => Err(format!("{what}: expected int?, got {v}")),
-    }
-}
+// ---------------------------------------------------------------- 物化：取值
+//
+// 寄存器的值来自别的设备 / 导入包，落日志时不校验类型。类型不符一律按没写过（`as_str()` / `as_i64()` 取不到就走
+// 缺省那一支）：视图是整批一起出的（牌组树、全部笔记类型、一趟缓存刷新），一处坏值让这里报错就等于整批都没有，
+// 而日志会随同步扩散、删不掉（BUG-6458）。笔记只有身份记录缺 `guid` / `noteTypeId` 才算不成形。
 
 fn get<'v>(m: &'v Value, key: &str) -> &'v Value {
     static NULL: Value = Value::Null;
@@ -619,9 +607,9 @@ fn get<'v>(m: &'v Value, key: &str) -> &'v Value {
     }
 }
 
-/// `SrsEntityRecord.createdAt`：`(payload['createdAt'] as int?) ?? 0`。
-fn created_at(payload: &Value) -> Result<i64, String> {
-    Ok(as_int(get(payload, "createdAt"), "createdAt")?.unwrap_or(0))
+/// `SrsEntityRecord.createdAt`，没有 = 0。
+fn created_at(payload: &Value) -> i64 {
+    get(payload, "createdAt").as_i64().unwrap_or(0)
 }
 
 // ---------------------------------------------------------------- 物化：笔记
@@ -661,25 +649,20 @@ fn note_view(ent: &Entity<'_, '_>, payload: &Value, concurrent: &[usize]) -> Res
         Value::Array(xs) => xs.iter().filter(|x| x.is_string()).cloned().collect(),
         _ => Vec::new(),
     };
-    let note_type = match as_str(ent.value("noteType"), "noteType")? {
-        Some(s) => s.to_owned(),
-        None => as_str(get(payload, "noteTypeId"), "noteTypeId")?
-            .ok_or("noteTypeId missing")?
-            .to_owned(),
-    };
-    let guid = as_str(get(payload, "guid"), "guid")?
-        .ok_or("guid missing")?
-        .to_owned();
-    let created = created_at(payload)?;
-    let deck = as_str(ent.value("deck"), "deck")?.map(str::to_owned);
+    let note_type = ent
+        .value("noteType")
+        .as_str()
+        .or_else(|| get(payload, "noteTypeId").as_str())
+        .ok_or("noteTypeId missing")?;
+    let guid = get(payload, "guid").as_str().ok_or("guid missing")?;
     Ok(json!({
         "nt": note_type,
         "g": guid,
-        "ca": created,
+        "ca": created_at(payload),
         "f": fields,
         "t": tags,
         "s": ent.value("source"),
-        "dk": deck,
+        "dk": ent.value("deck").as_str(),
         "da": ent.deleted_at(),
         "pd": ent.pending_decision(concurrent),
     }))
@@ -687,17 +670,10 @@ fn note_view(ent: &Entity<'_, '_>, payload: &Value, concurrent: &[usize]) -> Res
 
 // ---------------------------------------------------------------- 物化：卡片标志
 
-fn card_flags(
-    inherited: &HashMap<&str, &Value>,
-    note_deck: Option<&str>,
-    fallback: &str,
-) -> Result<Value, String> {
+fn card_flags(inherited: &HashMap<&str, &Value>, note_deck: Option<&str>, fallback: &str) -> Value {
     static NULL: Value = Value::Null;
     let val = |k: &str| -> &Value { inherited.get(k).copied().unwrap_or(&NULL) };
-    let deck = match as_str(val("deck"), "deck")? {
-        Some(d) => d.to_owned(),
-        None => note_deck.unwrap_or(fallback).to_owned(),
-    };
+    let deck = val("deck").as_str().or(note_deck).unwrap_or(fallback);
     let new_pos = match val("newPos") {
         Value::Number(n) => match n.as_i64() {
             Some(i) if n.is_i64() => Some(i),
@@ -706,13 +682,13 @@ fn card_flags(
         },
         _ => None,
     };
-    Ok(json!({
+    json!({
         "dk": deck,
         "su": *val("suspended") == Value::Bool(true),
-        "bu": as_int(val("buried"), "buried")?,
-        "fl": as_int(val("flag"), "flag")?.unwrap_or(0),
+        "bu": val("buried").as_i64(),
+        "fl": val("flag").as_i64().unwrap_or(0),
         "np": new_pos,
-    }))
+    })
 }
 
 // ---------------------------------------------------------------- 物化：笔记类型
@@ -738,36 +714,33 @@ struct TemplateDef {
     deleted: bool,
 }
 
-/// Dart `SrsFieldDef.fromValue`：不是对象当空对象；name / ord / ankiNum 强转。
-fn field_def(id: &str, v: &Value) -> Result<FieldDef, String> {
-    Ok(FieldDef {
-        id: id.to_owned(),
-        name: as_str(get(v, "name"), "fieldDef.name")?
-            .unwrap_or("")
-            .to_owned(),
-        ord: as_int(get(v, "ord"), "fieldDef.ord")?.unwrap_or(0),
-        anki_num: as_int(get(v, "ankiNum"), "fieldDef.ankiNum")?,
-        description: String::new(),
-        deleted: *get(v, "deleted") == Value::Bool(true),
-    })
+/// 定义 [v] 里的字符串 [key]，没有 = 空串。
+fn def_text(v: &Value, key: &str) -> String {
+    get(v, key).as_str().unwrap_or("").to_owned()
 }
 
-fn template_def(id: &str, v: &Value) -> Result<TemplateDef, String> {
-    Ok(TemplateDef {
+/// Dart `SrsFieldDef.fromValue`：不是对象当空对象。
+fn field_def(id: &str, v: &Value) -> FieldDef {
+    FieldDef {
         id: id.to_owned(),
-        name: as_str(get(v, "name"), "tmplDef.name")?
-            .unwrap_or("")
-            .to_owned(),
-        ord: as_int(get(v, "ord"), "tmplDef.ord")?.unwrap_or(0),
-        front: as_str(get(v, "front"), "tmplDef.front")?
-            .unwrap_or("")
-            .to_owned(),
-        back: as_str(get(v, "back"), "tmplDef.back")?
-            .unwrap_or("")
-            .to_owned(),
-        anki_num: as_int(get(v, "ankiNum"), "tmplDef.ankiNum")?,
+        name: def_text(v, "name"),
+        ord: get(v, "ord").as_i64().unwrap_or(0),
+        anki_num: get(v, "ankiNum").as_i64(),
+        description: String::new(),
         deleted: *get(v, "deleted") == Value::Bool(true),
-    })
+    }
+}
+
+fn template_def(id: &str, v: &Value) -> TemplateDef {
+    TemplateDef {
+        id: id.to_owned(),
+        name: def_text(v, "name"),
+        ord: get(v, "ord").as_i64().unwrap_or(0),
+        front: def_text(v, "front"),
+        back: def_text(v, "back"),
+        anki_num: get(v, "ankiNum").as_i64(),
+        deleted: *get(v, "deleted") == Value::Bool(true),
+    }
 }
 
 fn field_json(f: &FieldDef) -> Value {
@@ -796,8 +769,7 @@ fn by_ord(a_ord: i64, a_id: &str, b_ord: i64, b_id: &str) -> std::cmp::Ordering 
     a_ord.cmp(&b_ord).then_with(|| cmp_utf16(a_id, b_id))
 }
 
-fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Result<Value, String> {
-    let has_builtin = !builtin.is_null();
+fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Value {
     let mut fields = Ordered::<FieldDef> { items: Vec::new() };
     let mut templates = Ordered::<TemplateDef> { items: Vec::new() };
     // 内置字段 id → (改名前的默认名, 现在的默认名)。字段定义修改记录是整份快照（调序 / 改名都写全份），
@@ -806,22 +778,19 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
     let mut legacy_names: Vec<(String, String, String)> = Vec::new();
     if let Value::Array(bf) = get(builtin, "fields") {
         for f in bf {
-            let id = as_str(get(f, "id"), "builtin field id")?.unwrap_or("");
-            if let Some(legacy) = as_str(get(f, "legacyName"), "builtin legacyName")? {
-                let current = as_str(get(f, "name"), "builtin field name")?.unwrap_or("");
-                legacy_names.push((id.to_owned(), legacy.to_owned(), current.to_owned()));
+            let id = get(f, "id").as_str().unwrap_or("");
+            if let Some(legacy) = get(f, "legacyName").as_str() {
+                legacy_names.push((id.to_owned(), legacy.to_owned(), def_text(f, "name")));
             }
-            let mut d = field_def(id, f)?;
-            d.description = as_str(get(f, "description"), "builtin description")?
-                .unwrap_or("")
-                .to_owned();
+            let mut d = field_def(id, f);
+            d.description = def_text(f, "description");
             fields.put(id, d, |x| &x.id);
         }
     }
     if let Value::Array(bt) = get(builtin, "templates") {
         for t in bt {
-            let id = as_str(get(t, "id"), "builtin template id")?.unwrap_or("");
-            templates.put(id, template_def(id, t)?, |x| &x.id);
+            let id = get(t, "id").as_str().unwrap_or("");
+            templates.put(id, template_def(id, t), |x| &x.id);
         }
     }
     // 每条字段 / 模板定义修改记录本身（含已删除的）：Anki 导入按它解析字段 ID（definedFields）。
@@ -832,7 +801,7 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
             continue;
         }
         if let Some(id) = r.key.strip_prefix("fieldDef/") {
-            let mut d = field_def(id, ent.value(&r.key))?;
+            let mut d = field_def(id, ent.value(&r.key));
             if let Some((_, _, current)) = legacy_names
                 .iter()
                 .find(|(lid, legacy, _)| lid == id && *legacy == d.name)
@@ -842,7 +811,7 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
             edited_fields.push(d.clone());
             fields.put(id, d, |x| &x.id);
         } else if let Some(id) = r.key.strip_prefix("tmplDef/") {
-            let t = template_def(id, ent.value(&r.key))?;
+            let t = template_def(id, ent.value(&r.key));
             edited_templates.push(t.clone());
             templates.put(id, t, |x| &x.id);
         }
@@ -895,26 +864,18 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         defined_templates.put(&id, t, |x| &x.id);
     }
 
-    let pick = |key: &str, fallback: &str, what: &str| -> Result<String, String> {
-        Ok(match as_str(ent.value(key), what)? {
-            Some(s) => s.to_owned(),
-            None if has_builtin => as_str(get(builtin, key), what)?
-                .unwrap_or(fallback)
-                .to_owned(),
-            None => fallback.to_owned(),
-        })
+    // 修改记录优先，没写过用内置的代码默认值（不是内置类型 = null，取不到）。
+    let pick = |key: &str, builtin_key: &str| -> Option<String> {
+        ent.value(key)
+            .as_str()
+            .or_else(|| get(builtin, builtin_key).as_str())
+            .map(str::to_owned)
     };
-    let name = pick("name", "", "name")?;
-    let css = pick("css", "", "css")?;
-    let term = match as_str(ent.value("termField"), "termField")? {
-        Some(s) => Some(s.to_owned()),
-        None => as_str(get(builtin, "termFieldId"), "termFieldId")?.map(str::to_owned),
-    };
+    let name = pick("name", "name").unwrap_or_default();
+    let css = pick("css", "css").unwrap_or_default();
+    let term = pick("termField", "termFieldId");
     // 词频序字段（新卡按词频出卡的排序键来源）：与词条字段同一套「修改记录优先、否则内置默认」。
-    let freq = match as_str(ent.value("freqField"), "freqField")? {
-        Some(s) => Some(s.to_owned()),
-        None => as_str(get(builtin, "freqFieldId"), "freqFieldId")?.map(str::to_owned),
-    };
+    let freq = pick("freqField", "freqFieldId");
     // 实际生效的词频序字段（缓存行 `freq_rank` 的来源、编辑页「词频序字段」标签都读它，规则只在这里写一次）：
     // 显式设的 `freq`（字段还在时），否则名为 `FreqSort` / `FrequencyRank` 的字段（去首尾空白、不分大小写——Lapis 及其衍生类型、
     // 从 Anki 导入的同类笔记都用这个名字）；都没有 = None。
@@ -926,9 +887,8 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
     let term_effective = effective_term_field(term.as_deref(), &live_fields);
     // 排序字段（Anki 的 sort field `sortf`）：浏览页的主字段、排序列与笔记缓存 `sort_field` 都读它。显式设的字段
     // 还在就用它，否则第一个字段（规则只在这里写一次，`se` 是生效值）。
-    let sort = as_str(ent.value("sortField"), "sortField")?.map(str::to_owned);
+    let sort = ent.value("sortField").as_str();
     let sort_effective = sort
-        .as_deref()
         .filter(|id| live_fields.iter().any(|f| f.id == *id))
         .map(str::to_owned)
         .or_else(|| live_fields.first().map(|f| f.id.clone()));
@@ -939,13 +899,13 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         ent.value("browseFields"),
         &live_fields,
         sort_effective.as_deref(),
-    )?;
+    );
     // 媒体别名表（BUG-5950，Dart `SrsMediaAliases`）：Anki 原媒体名 → 内容寻址的存储名。机器写的，值坏了不让整个
     // 笔记类型物化失败：不是列表 / 校验后一对都不剩 = null（Dart 读成空表）。
     let media_aliases = media_aliases(ent.value("mediaAliases"));
-    Ok(json!({
-        "ak": as_int(get(payload, "ankiNum"), "ankiNum")?.unwrap_or(0),
-        "nk": as_str(get(payload, "ntKind"), "ntKind")?.unwrap_or("standard"),
+    json!({
+        "ak": get(payload, "ankiNum").as_i64().unwrap_or(0),
+        "nk": get(payload, "ntKind").as_str().unwrap_or("standard"),
         "nm": name,
         "fs": live_fields.iter().map(field_json).collect::<Vec<_>>(),
         "ts": live_templates.iter().map(template_json).collect::<Vec<_>>(),
@@ -961,8 +921,8 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         "bf": browse,
         "ma": media_aliases,
         "da": ent.deleted_at(),
-        "bk": as_str(get(payload, "builtin"), "builtin")?,
-    }))
+        "bk": get(payload, "builtin").as_str(),
+    })
 }
 
 /// 一张媒体别名表最多几对（Dart `kSrsMediaAliasesMaxPairs`）。
@@ -1025,18 +985,10 @@ fn media_aliases(v: &Value) -> Option<Vec<[String; 2]>> {
 pub(crate) const BROWSE_FIELDS_MAX: usize = 2;
 
 /// 见 [note_type_view] 里 `bf` 的说明。
-fn browse_fields(
-    v: &Value,
-    fields: &[FieldDef],
-    sort: Option<&str>,
-) -> Result<Option<Vec<String>>, String> {
-    let picked: Vec<&str> = match v {
-        Value::Null => return Ok(None),
-        Value::Array(xs) => xs.iter().filter_map(Value::as_str).collect(),
-        _ => return Err(format!("browseFields: expected List<String>?, got {v}")),
-    };
+fn browse_fields(v: &Value, fields: &[FieldDef], sort: Option<&str>) -> Option<Vec<String>> {
+    let picked: Vec<&str> = v.as_array()?.iter().filter_map(Value::as_str).collect();
     if picked.is_empty() {
-        return Ok(Some(Vec::new()));
+        return Some(Vec::new());
     }
     let live: Vec<String> = fields
         .iter()
@@ -1046,7 +998,7 @@ fn browse_fields(
         .collect();
     // 选过的字段一个都不剩（被删 / 后来被选成排序字段 / 同步来的别名对不上）：回到自动，而不是悄悄变成
     // 「不显示副字段」——那只有显式存空列表才算。
-    Ok(if live.is_empty() { None } else { Some(live) })
+    if live.is_empty() { None } else { Some(live) }
 }
 
 /// 单词字段的候选名（已按 [normalize_field_role_name] 归一），见 [note_type_view] 里 `te` 的说明。
@@ -1306,7 +1258,7 @@ fn cards_group(
             .into_iter()
             .map(|(key, (_, k, _))| (key, entities[k].value(key)))
             .collect();
-        let flags = card_flags(&inherited, note_deck.as_deref(), fallback)?;
+        let flags = card_flags(&inherited, note_deck.as_deref(), fallback);
         wants.push(json!({"l": lineage, "f": flags}));
     }
     Ok(json!({
@@ -1511,7 +1463,7 @@ pub fn materialize(
                 let edits = take(*n)?;
                 let ent = Entity::build(&edits);
                 let payload = rec;
-                let view = note_type_view(&ent, &payload, b)?;
+                let view = note_type_view(&ent, &payload, b);
                 entity_json(&ent, Some(view))
             }
             Group::Deck { n, rec } => {
@@ -1671,7 +1623,7 @@ pub(crate) fn note_type_entity_of(
 ) -> Result<Value, String> {
     let parsed = parse_stored(edits)?;
     let ent = Entity::build(&parsed);
-    let view = note_type_view(&ent, payload, builtin)?;
+    let view = note_type_view(&ent, payload, builtin);
     Ok(entity_json(&ent, Some(view)))
 }
 
@@ -1684,7 +1636,34 @@ pub(crate) fn note_type_view_of(
 ) -> Result<Value, String> {
     let parsed = parse_stored(edits)?;
     let ent = Entity::build(&parsed);
-    note_type_view(&ent, payload, builtin)
+    Ok(note_type_view(&ent, payload, builtin))
+}
+
+/// 这个笔记类型在缓存推导口径 13 及以前是不是算不出视图（有类型不符的值就整个报错、当作不在）：就地升级
+/// `store/gen4/cache.rs` `InPlaceStep::MistypedValues` 据此只重算受影响的类型。
+pub(crate) fn note_type_had_mistyped_values(
+    payload: &Value,
+    edits: &[StoredEdit<'_>],
+) -> Result<bool, String> {
+    let text = |v: &Value| v.is_null() || v.is_string();
+    let int = |v: &Value| v.is_null() || v.is_i64();
+    let parsed = parse_stored(edits)?;
+    let ent = Entity::build(&parsed);
+    let fine = int(get(payload, "ankiNum"))
+        && ["ntKind", "builtin"].iter().all(|k| text(get(payload, k)))
+        && ent.regs.iter().all(|r| {
+            let v = ent.value(&r.key);
+            match r.key.as_str() {
+                "name" | "css" | "termField" | "freqField" | "sortField" => text(v),
+                "browseFields" => v.is_null() || v.is_array(),
+                k if k.starts_with("fieldDef/") || k.starts_with("tmplDef/") => {
+                    ["name", "front", "back"].iter().all(|k| text(get(v, k)))
+                        && ["ord", "ankiNum"].iter().all(|k| int(get(v, k)))
+                }
+                _ => true,
+            }
+        });
+    Ok(!fine)
 }
 
 /// 卡片 ID（Dart `SrsIds.card`）：UUIDv5(笔记 ID, `<模板 ID>/<cloze 序号>`)。笔记 ID 不是 UUID = 错误
@@ -2018,6 +1997,117 @@ mod tests {
         );
     }
 
+    /// 笔记类型的值类型不符 = 没写过（BUG-6473）：以前一处坏值让 `read note_type_views` 整批失败、这个类型的卡全部隐藏。
+    #[test]
+    fn note_type_values_of_the_wrong_type_read_as_never_written() {
+        let builtin = json!({
+            "name": "Lapis", "css": "c", "termFieldId": "x", "freqFieldId": "x",
+            "fields": [{"id": "x", "name": "Expression", "ord": 0}],
+            "templates": [{"id": "t", "name": "Card", "ord": 0, "front": "{{Expression}}", "back": "b"}],
+        });
+        let texts = |values: &[(&str, Value)]| -> Vec<String> {
+            values
+                .iter()
+                .enumerate()
+                .map(|(i, (key, v))| {
+                    note_edit(i as u8, "a", i as i64 + 1, json!({}), key, v.clone())
+                })
+                .collect()
+        };
+        let stored = |texts: &[String]| -> Vec<(String, bool)> {
+            let es: Vec<StoredEdit<'_>> = texts.iter().map(|j| (j.as_str(), None, None)).collect();
+            let payload = json!({"ntKind": "standard"});
+            [&builtin, &Value::Null]
+                .iter()
+                .map(|b| {
+                    let v = note_type_view_of(&payload, &es, b).unwrap();
+                    let old = note_type_had_mistyped_values(&payload, &es).unwrap();
+                    (v.to_string(), old)
+                })
+                .collect()
+        };
+        let clean = stored(&[]);
+        assert!(clean.iter().all(|(_, mistyped)| !mistyped));
+        for (key, bad) in [
+            ("name", json!(1)),
+            ("css", json!(["x"])),
+            ("termField", json!(1)),
+            ("freqField", json!({})),
+            ("sortField", json!(true)),
+            ("browseFields", json!("x")),
+        ] {
+            let got = stored(&texts(&[(key, bad.clone())]));
+            for ((v, mistyped), (want, _)) in got.iter().zip(&clean) {
+                assert_eq!(v, want, "{key} = {bad}");
+                assert!(mistyped, "{key} = {bad}");
+            }
+        }
+        // 字段 / 模板定义是整份快照：坏的那一项按快照里没写，其余照旧。
+        for key in ["fieldDef/x", "tmplDef/t"] {
+            let good = json!({"name": "N", "front": "f", "back": "b", "ord": 2, "ankiNum": 3});
+            for (k, bad) in [
+                ("name", json!(1)),
+                ("front", json!(1)),
+                ("back", json!([])),
+                ("ord", json!("2")),
+                ("ankiNum", json!(1.5)),
+            ] {
+                let (mut without, mut with) = (good.clone(), good.clone());
+                without.as_object_mut().unwrap().remove(k);
+                with[k] = bad.clone();
+                let got = stored(&texts(&[(key, with)]));
+                let want = stored(&texts(&[(key, without)]));
+                assert_eq!(got[0].0, want[0].0, "{key}.{k} = {bad}");
+                assert!(got[0].1 && !want[0].1, "{key}.{k} = {bad}");
+            }
+        }
+        // 身份记录里的也一样。
+        let bad = json!({"ntKind": 1, "ankiNum": "7", "builtin": []});
+        assert_eq!(
+            note_type_view_of(&bad, &[], &builtin).unwrap(),
+            note_type_view_of(&json!({}), &[], &builtin).unwrap()
+        );
+        assert!(note_type_had_mistyped_values(&bad, &[]).unwrap());
+    }
+
+    /// 笔记与卡片标志同一条规则（BUG-6473）。卡片标志是一趟缓存刷新整批算的：以前别的设备同步来一条类型不对的
+    /// 旗标，整次收尾失败、这个库再也写不进去。笔记缺 `guid` / `noteTypeId` 仍是不成形。
+    #[test]
+    fn note_and_card_values_of_the_wrong_type_read_as_never_written() {
+        let payload = json!({"noteTypeId": "NT", "guid": "g", "createdAt": 5});
+        let view = |payload: &Value, values: &[(&str, Value)]| {
+            let texts: Vec<String> = values
+                .iter()
+                .enumerate()
+                .map(|(i, (k, v))| note_edit(i as u8, "a", i as i64 + 1, json!({}), k, v.clone()))
+                .collect();
+            let es: Vec<StoredEdit<'_>> = texts.iter().map(|j| (j.as_str(), None, None)).collect();
+            note_view_of(payload, &es)
+        };
+        let clean = view(&payload, &[]).unwrap();
+        for (key, bad) in [("noteType", json!(1)), ("deck", json!({"id": "D"}))] {
+            assert_eq!(view(&payload, &[(key, bad)]).unwrap(), clean, "{key}");
+        }
+        assert!(view(&json!({"guid": "g"}), &[]).is_err());
+        assert!(view(&json!({"noteTypeId": "NT", "guid": 1}), &[]).is_err());
+
+        let none = card_flags(&HashMap::new(), Some("ND"), "DEF");
+        for (key, bad) in [
+            ("deck", json!(1)),
+            ("buried", json!("2")),
+            ("flag", json!("red")),
+            ("flag", json!(1.5)),
+            ("newPos", json!("3")),
+            ("suspended", json!("true")),
+        ] {
+            assert_eq!(
+                card_flags(&HashMap::from([(key, &bad)]), Some("ND"), "DEF"),
+                none,
+                "{key} = {bad}"
+            );
+        }
+    }
+
     fn pending_and_noop(texts: &[String], key: &str, v: &Value) -> (bool, Option<i64>, bool) {
         let stored: Vec<StoredEdit<'_>> = texts.iter().map(|j| (j.as_str(), None, None)).collect();
         let parsed = parse_stored(&stored).unwrap();
@@ -2062,6 +2152,20 @@ mod tests {
         assert_eq!((pending, deleted, noop), (true, Some(950), false));
     }
 
+    /// 卡片修改记录 [json]：标志的值类型不符就换成 null（没写过），否则原样。
+    fn unset_mistyped(json: &str) -> String {
+        let mut e: Value = serde_json::from_str(json).unwrap();
+        let fine = match e["f"].as_str() {
+            Some("deck") => e["v"].is_string(),
+            Some("flag" | "buried") => e["v"].is_i64(),
+            _ => true,
+        };
+        if !fine {
+            e["v"] = Value::Null;
+        }
+        e.to_string()
+    }
+
     /// 卡片血统与继承后的标志（[card_lineage_flags] / [cards_group]）：tests/fixtures/card_lineage_vectors.json 是
     /// packages/fushi_srs/test/registers/fixtures/register_vectors.json.gz 里的 300 个 `card` 用例（由**删除前的
     /// Dart 实现**生成：成环、缺失前身、historyFrom 值不为 true、坏类型），以前经 Dart `srsCardLineages`（`cards`
@@ -2076,6 +2180,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(vectors.len(), 300);
         let mut multi = 0;
+        let mut mistyped = 0;
         let mut retie = 0;
         for v in &vectors {
             let server = v["server"].as_object().cloned().unwrap_or_default();
@@ -2127,8 +2232,19 @@ mod tests {
                 counts.push((id.clone(), es.len()));
             }
             let got = parse_stored(&all).and_then(|parsed| cards_group(&parsed, &counts, &want));
+            // 旧实现在这里抛类型错误的（BUG-6473）：现在类型不符的值 = 没写过，与把它换成 null 的同一份输入结果相同。
             if e.get("error").is_some() {
-                assert!(got.is_err(), "{v}");
+                let unset: Vec<String> = all.iter().map(|(j, ..)| unset_mistyped(j)).collect();
+                let edits: Vec<StoredEdit<'_>> = unset
+                    .iter()
+                    .zip(&all)
+                    .map(|(j, (_, s, _))| (j.as_str(), *s, None))
+                    .collect();
+                let want = parse_stored(&edits)
+                    .and_then(|parsed| cards_group(&parsed, &counts, &want))
+                    .unwrap();
+                assert_eq!(got.unwrap()["w"], want["w"], "{v}");
+                mistyped += 1;
                 continue;
             }
             let got = got.unwrap_or_else(|err| panic!("{err}: {v}"));
@@ -2150,8 +2266,7 @@ mod tests {
                 &oracle.iter().map(|(k, v)| (k.as_str(), v)).collect(),
                 want[0].1.as_deref(),
                 &want[0].2,
-            )
-            .unwrap();
+            );
             let by_latest = json!({
                 "deckId": f["dk"],
                 "suspended": f["su"] == Value::Bool(true),
@@ -2192,6 +2307,8 @@ mod tests {
         }
         assert!(multi > 60);
         assert_eq!(retie, RETIED_VECTORS);
+        // BUG-6473 语义偏离的向量条数（旧实现抛类型错误的，全部在内）。
+        assert_eq!(mistyped, 16);
     }
 
     /// 旧 Dart 用例里「同一层几张前身都对同一个键有生效写入、最新的那张不是卡 ID 序在前的那张」的个数。
