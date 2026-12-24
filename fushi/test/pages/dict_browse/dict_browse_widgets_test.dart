@@ -286,6 +286,37 @@ void main() {
     expect(s.popCompact(), isFalse, reason: '回到查词根页后返回交给页面');
   });
 
+  testWidgets('窄屏词条页：前后条栏让开悬浮导航（padding.bottom）', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final DictBrowseSession s = _session(prefs, _engine());
+    addTearDown(s.dispose);
+    await tester.runAsync(() => s.controller.openHeadword('DAIJIRIN', 'きく'));
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (BuildContext context) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(padding: const EdgeInsets.only(bottom: 90)),
+            child: DictBrowseCompactArticlePage(
+              session: s,
+              host: _FakeReaderHost(),
+            ),
+          ),
+        ),
+        size: const Size(400, 800),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final double page = tester
+        .getRect(find.byType(DictBrowseCompactArticlePage))
+        .bottom;
+    expect(
+      tester.getRect(find.byType(DictBrowseNeighborBar)).bottom,
+      page - 90,
+    );
+  });
+
   testWidgets('宽屏三栏：左栏切索引 / 检索，展开阅读区收起左两栏', (WidgetTester tester) async {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     final DictBrowseSession s = _session(prefs, _engine());

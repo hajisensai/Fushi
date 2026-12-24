@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show FlutterExceptionHandler;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_page_mode.dart';
@@ -400,14 +401,16 @@ JSON.stringify((function () {
   const t0 = performance.now(), log = [];
   let last = null;
   window.__surveyBlank = log;
-  const tick = () => {
-    const now = performance.now() - t0;
-    const nodes = [...document.querySelectorAll('#entries-container .glossary-content, #entries-container iframe')];
-    const on = nodes.some((n) => getComputedStyle(n).visibility === 'visible' && n.getBoundingClientRect().height > 0);
-    if (on !== last) { log.push([Math.round(now), on]); last = on; }
-    if (now < 1800) requestAnimationFrame(tick);
-  };
-  tick();
+  let ticks = 0;
+  const timer = setInterval(() => {
+    ticks++;
+    const now = Math.round(performance.now() - t0);
+    const nodes = [...document.querySelectorAll('#entries-container iframe, #entries-container .glossary-content')];
+    const on = nodes.filter((n) => getComputedStyle(n).visibility === 'visible' && n.getBoundingClientRect().height > 0)
+      .map((n) => n.tagName).join('+');
+    if (on !== last) { log.push([now, on]); last = on; }
+    if (now >= 1800) { clearInterval(timer); log.push([now, 'ticks=' + ticks]); }
+  }, 5);
   return '';
 })()
 ''');
@@ -429,6 +432,14 @@ JSON.stringify((function () {
           await windowManager.setSize(const Size(430, 900));
           await settle(20);
           await captureFlutterFrame(tester, '$id-6-narrow', settle: false);
+          await driver.focusWidget(
+            find.byKey(
+              const ValueKey<String>('dict_browse_compact_article_close'),
+            ),
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await settle(20);
+          await captureFlutterFrame(tester, '$id-6-narrow-list', settle: false);
           await windowManager.setSize(original);
           await settle(20);
           if (parts.length > 2 && parts[2] == 'keep') continue;

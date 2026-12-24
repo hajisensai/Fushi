@@ -646,8 +646,8 @@ class DictBrowseCompactArticlePage extends StatelessWidget {
     return Material(
       key: const ValueKey<String>('dict_browse_compact_article_page'),
       color: Theme.of(context).colorScheme.surface,
+      // 底部也让：悬浮导航的高度在 padding.bottom 里，不让的话前后条栏被它盖住。
       child: SafeArea(
-        bottom: false,
         child: DictBrowseReader(
           key: readerKey,
           controller: session.controller,
