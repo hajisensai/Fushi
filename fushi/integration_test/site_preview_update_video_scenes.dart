@@ -86,12 +86,14 @@ Future<void> _uvPress(
 
 bool _uvLibrarySeeded = false;
 
-/// 首页 / 外观段要有内容：播种与官网全貌同一套公有领域书库（只做一次）。
+/// 首页 / 外观 / 媒体库段要有内容：播种书库（只做一次），媒体库布局用封面网格
+/// （所有者 2026-12-24 定：对外视频里不用拼贴布局）。
 Future<void> _uvSeedLibrary(_Ctx c) async {
   if (_uvLibrarySeeded) return;
   _uvLibrarySeeded = true;
   expect(_kLibrary, isNotEmpty, reason: '首页 / 外观段需要 SITE_PREVIEW_LIBRARY');
   await seedSitePreviewLibrary(c.appModel, Directory(_kLibrary));
+  await c.appModel.themeNotifier.setShellContentLayout(ShellContentLayout.grid);
   final ProviderContainer container = ProviderScope.containerOf(
     c.tester.element(find.byType(MaterialApp).first),
   );
@@ -205,6 +207,74 @@ Future<void> _sceneUvHome(_Ctx c) async {
     tl,
     cursor,
     posterMs: 3000,
+    outSize: _kUvSceneSize,
+  );
+}
+
+/// 媒体库：小说 → 漫画 → 视频三页的封面网格，每页停一会儿、能滚就往下滚一段。
+Future<void> _sceneUvLibrary(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  await _uvSeedLibrary(c);
+  // 系列合集拆开，每卷各占一格，网格才铺得满（与用户解散合集同一接口，书架不会再自动归回去）。
+  final FushiDatabase db = c.appModel.database;
+  for (final MediaCollectionRow row in await db.getAllMediaCollections()) {
+    await db.deleteMediaCollection(row.id);
+  }
+  ProviderScope.containerOf(
+    tester.element(find.byType(MaterialApp).first),
+  ).invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+  // 视频页先切到「系列」海报墙：录制中途再切会看到分区跳变。
+  await _showOverviewTab(tester, HomeTab.video);
+  await _hold(tester, const Duration(milliseconds: 1500));
+  HomePage.debugSelectTab!(HomeTab.manga);
+  await _hold(tester, const Duration(milliseconds: 1500));
+  HomePage.debugSelectTab!(HomeTab.books);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
+  await _hold(tester, const Duration(milliseconds: 3500));
+  final (
+    SitePreviewRecording rec,
+    SitePreviewTimeline tl,
+    SitePreviewCursor cursor,
+  ) = await c.begin(
+    'uv-library',
+    window,
+    const Offset(1300, 700),
+  );
+  cursor.hide();
+  for (final HomeTab tab in <HomeTab>[
+    HomeTab.books,
+    HomeTab.manga,
+    HomeTab.video,
+  ]) {
+    HomePage.debugSelectTab!(tab);
+    await _hold(tester, const Duration(milliseconds: 1600));
+    ScrollPosition? grid;
+    for (final Element e in find.byType(Scrollable).hitTestable().evaluate()) {
+      final ScrollPosition pos =
+          ((e as StatefulElement).state as ScrollableState).position;
+      if (pos.axis == Axis.vertical &&
+          pos.hasContentDimensions &&
+          pos.maxScrollExtent > (grid?.maxScrollExtent ?? 0)) {
+        grid = pos;
+      }
+    }
+    if (grid != null) {
+      unawaited(
+        grid.animateTo(
+          math.min(grid.maxScrollExtent, 520),
+          duration: const Duration(milliseconds: 1800),
+          curve: Curves.easeInOutCubic,
+        ),
+      );
+    }
+    await _hold(tester, const Duration(milliseconds: 2600));
+  }
+  await c.end(
+    'uv-library',
+    rec,
+    tl,
+    cursor,
+    posterMs: 1200,
     outSize: _kUvSceneSize,
   );
 }

@@ -113,6 +113,8 @@ import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/shell_style.dart'
+    show ShellContentLayout;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show kFushiToolbarOverflowKey;
@@ -1538,6 +1540,7 @@ void main() {
       }
       if (uv('uv-yt')) await _sceneUvYoutube(c);
       if (uv('uv-home')) await _sceneUvHome(c);
+      if (uv('uv-library')) await _sceneUvLibrary(c);
       if (uv('uv-apple')) await _sceneUvApple(c);
       if (uv('uv-manga')) await _sceneUvManga(c);
       if (uv('uv-paste')) await _sceneUvPaste(c);
