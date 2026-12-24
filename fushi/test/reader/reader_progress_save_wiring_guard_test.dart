@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// TODO-736 接线守卫（源码扫描）：锁住 B-1（样式重锚两阶段编排）/ B-3（settle 尾沿去抖）
 /// 这两层确实**被接进真实路径**，且 _refreshProgress 的落库门控是「无条件落库」——
@@ -26,15 +27,6 @@ void main() {
     ],
     engine: const <String>['install', 'wheel_paged'],
   );
-
-  /// 切 [src] 里名为 [name] 的方法体（从签名到下一处 `\n  }` 顶层闭合）。
-  String methodBody(String src, String signature) {
-    final int idx = src.indexOf(signature);
-    expect(idx, greaterThanOrEqualTo(0), reason: '找不到方法 $signature');
-    final int end = src.indexOf('\n  }', idx);
-    expect(end, greaterThan(idx), reason: '找不到方法 $signature 的体结尾');
-    return src.substring(idx, end);
-  }
 
   group('B-3：settle 尾沿去抖接进 _handleReaderScroll（在落库刷新之前）', () {
     test('_handleReaderScroll 把回传交给位置机，由它判 settle 窗；页面不自己采样', () {
@@ -121,10 +113,10 @@ void main() {
     });
 
     test('_reanchorForStyleChange 用样式专入口 + 编排 + 开 settle 窗', () {
-      final int idx = chrome.indexOf('Future<void> _reanchorForStyleChange(');
-      expect(idx, greaterThanOrEqualTo(0));
-      final int end = chrome.indexOf('\n  }\n', idx);
-      final String body = chrome.substring(idx, end < 0 ? chrome.length : end);
+      final String body = methodBody(
+        chrome,
+        'Future<void> _reanchorForStyleChange(',
+      );
       expect(
         body,
         contains('runUiScaleReanchorOrchestration'),
@@ -159,15 +151,9 @@ void main() {
     // 开 settle 窗，故连续模式 reflow 归零 scroll 裸奔经 _handleReaderScroll 落库
     // progress≈0 → 滚动模式历史记录恒回章首（TODO-724 回归再现）。三条 reanchor-commit 路径
     // 必须统一武装 B-3 窗；撤掉任一打点 → 转红。
-    String reanchorBody(String signature) {
-      final int idx = chrome.indexOf(signature);
-      expect(idx, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-      final int end = chrome.indexOf('\n  }\n', idx);
-      return chrome.substring(idx, end < 0 ? chrome.length : end);
-    }
-
     test('_reanchorContinuousAfterRestore 的 commit 开 settle 窗', () {
-      final String body = reanchorBody(
+      final String body = methodBody(
+        chrome,
         'Future<void> _reanchorContinuousAfterRestore() {',
       );
       expect(
@@ -185,7 +171,8 @@ void main() {
     });
 
     test('_reanchorContinuousForUiScale 的 commit 开 settle 窗', () {
-      final String body = reanchorBody(
+      final String body = methodBody(
+        chrome,
         'Future<void> _reanchorContinuousForUiScale() {',
       );
       expect(

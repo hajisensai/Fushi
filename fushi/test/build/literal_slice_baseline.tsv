@@ -620,7 +620,6 @@ test/reader/audiobook_follow_scroll_settle_guard_test.dart	2
 test/reader/book_open_perf_wiring_guard_test.dart	2
 test/reader/chapter_jump_late_load_reanchor_test.dart	1
 test/reader/chapter_text_map_test.dart	1
-test/reader/chrome_click_only_toggle_test.dart	3
 test/reader/continuous_progress_text_index_test.dart	1
 test/reader/continuous_seamless_chapters_test.dart	4
 test/reader/continuous_vertical_scrollbar_height_test.dart	1
@@ -646,12 +645,10 @@ test/reader/reader_chapter_path_index_test.dart	1
 test/reader/reader_character_anchor_rect_test.dart	1
 test/reader/reader_chrome_floating_test.dart	1
 test/reader/reader_chrome_focus_guard_728_test.dart	4
-test/reader/reader_chrome_inset_metrics_guard_static_test.dart	3
 test/reader/reader_context_selection_regression_guard_test.dart	1
 test/reader/reader_continuous_user_scroll_anchor_behavior_test.dart	1
 test/reader/reader_eink_mode_test.dart	1
 test/reader/reader_engine_live_config_test.dart	5
-test/reader/reader_engine_static_source_guard_test.dart	3
 test/reader/reader_exit_position_guard_static_test.dart	1
 test/reader/reader_floating_chrome_shortcut_guard_test.dart	1
 test/reader/reader_follow_audio_position_single_owner_guard_test.dart	1
@@ -664,10 +661,8 @@ test/reader/reader_horizontal_pitch_invariant_test.dart	2
 test/reader/reader_hover_lookup_direct_behavior_test.dart	1
 test/reader/reader_ios_highlight_user_select_bug2607_test.dart	1
 test/reader/reader_located_range_test.dart	1
-test/reader/reader_longpress_drag_select_guard_test.dart	3
 test/reader/reader_longpress_selection_menu_guard_test.dart	1
 test/reader/reader_lookup_eval_guard_test.dart	1
-test/reader/reader_mining_race_guard_test.dart	3
 test/reader/reader_mobile_selection_export_menu_guard_test.dart	1
 test/reader/reader_mouse_drag_scroll_guard_static_test.dart	1
 test/reader/reader_mouse_paging_boundary_guard_static_test.dart	1
@@ -679,8 +674,6 @@ test/reader/reader_panels_redesign_test.dart	1
 test/reader/reader_pointer_seek_focus_reclaim_test.dart	1
 test/reader/reader_popup_caret_static_test.dart	1
 test/reader/reader_popup_scroll_dismiss_wiring_test.dart	1
-test/reader/reader_progress_save_wiring_guard_test.dart	3
-test/reader/reader_progress_snapshot_generation_guard_test.dart	3
 test/reader/reader_read_ledger_wiring_guard_static_test.dart	2
 test/reader/reader_reanchor_hidden_fallback_test.dart	2
 test/reader/reader_selection_action_bar_nonmodal_guard_test.dart	1

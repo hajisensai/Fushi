@@ -50,9 +50,10 @@ void main() {
     late final String src = readReaderPageSource();
 
     test('_handleFloatingChromeReveal 是纯 toggle、不武装计时', () {
-      final int start = src.indexOf('bool _handleFloatingChromeReveal() {');
-      expect(start, isNot(-1));
-      final String body = src.substring(start, src.indexOf('\n  }', start) + 4);
+      final String body = methodBody(
+        src,
+        'bool _handleFloatingChromeReveal() {',
+      );
       expect(
         body.contains('_armChromeAutoHide'),
         isFalse,
@@ -74,13 +75,9 @@ void main() {
             '占死，是唯一还需要计时收起的路径；多出来的武装点意味着某条路又能'
             '不点击就关栏',
       );
-      final int start = src.indexOf('void _revealFloatingChromeForVnAdvance()');
-      expect(start, isNot(-1));
       expect(
-        src
-            .substring(start, src.indexOf('\n  }', start))
-            .contains('_armChromeAutoHide()'),
-        isTrue,
+        methodBody(src, 'void _revealFloatingChromeForVnAdvance()'),
+        contains('_armChromeAutoHide()'),
       );
     });
   });
@@ -129,11 +126,9 @@ void main() {
       expect(page.contains('kMangaChromeAutoHide'), isFalse);
       expect(chrome.contains('kMangaChromeAutoHide'), isFalse);
       expect(visibility.contains('kMangaChromeAutoHide'), isFalse);
-      final int start = visibility.indexOf('void toggleFloatingChrome() {');
-      expect(start, isNot(-1));
-      final String body = visibility.substring(
-        start,
-        visibility.indexOf('\n  }', start),
+      final String body = methodBody(
+        visibility,
+        'void toggleFloatingChrome() {',
       );
       expect(body.contains('_transient.showTransient()'), isTrue);
       expect(body.contains('_transient.hideTransient()'), isTrue);

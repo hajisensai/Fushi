@@ -20,47 +20,29 @@ String _stripLineComments(String code) => maskCommentsAndScriptLines(code);
 
 void main() {
   late String source;
-  late int prepareStart;
-  late int prepareEnd;
-  late int extractAwaitIndex;
+  late String prepareBody;
+  late String preAwait;
+  late String postAwait;
 
   setUpAll(() {
     source = readReaderPageSource();
 
     // 签名带可选的「高级制卡」覆盖项参数（#2150），按声明前缀定位，不钉参数表。
-    prepareStart = source.indexOf('_prepareMiningContext({');
+    prepareBody = methodBody(source, '_prepareMiningContext({');
+    const String extractAnchor =
+        'await TtsChannel.instance.extractAudioSegment';
+    final List<String> parts = prepareBody.split(extractAnchor);
     expect(
-      prepareStart,
-      greaterThanOrEqualTo(0),
-      reason: '必须能定位 _prepareMiningContext。',
-    );
-
-    // _prepareMiningContext 之后第一个出现的方法签名作为函数体的结束边界。
-    prepareEnd = source.indexOf(
-      'Future<MinePopupResult> _onMineFromPopupInner',
-      prepareStart,
-    );
-    expect(
-      prepareEnd,
-      greaterThan(prepareStart),
-      reason: '必须能定位 _prepareMiningContext 的函数体结束边界。',
-    );
-
-    extractAwaitIndex = source.indexOf(
-      'await TtsChannel.instance.extractAudioSegment',
-      prepareStart,
-    );
-    expect(extractAwaitIndex, greaterThan(prepareStart));
-    expect(
-      extractAwaitIndex,
-      lessThan(prepareEnd),
+      parts.length,
+      greaterThanOrEqualTo(2),
       reason: 'extractAudioSegment await 必须在 _prepareMiningContext 函数体内。',
     );
+    preAwait = parts.first;
+    postAwait = parts.sublist(1).join(extractAnchor);
   });
 
   group('TODO-644 制卡并发 race 守卫', () {
     test('await 前快照 cue 句 + 加粗偏移成局部 final', () {
-      final String preAwait = source.substring(prepareStart, extractAwaitIndex);
       expect(
         preAwait,
         contains('final String snapshotCueSentence ='),
@@ -78,9 +60,7 @@ void main() {
     test('await 之后不再读会被并发查词改写的共享可变成员', () {
       // 只扫真实代码（剥掉 // 注释），避免「不再读 currentCueSentence」这类说明性
       // 注释误命中。
-      final String postAwaitCode = _stripLineComments(
-        source.substring(extractAwaitIndex, prepareEnd),
-      );
+      final String postAwaitCode = _stripLineComments(postAwait);
       expect(
         postAwaitCode,
         isNot(contains('currentCueSentence')),
@@ -98,17 +78,13 @@ void main() {
     });
 
     test('AnkiMiningContext 用快照值构造，不读共享可变成员', () {
-      final int ctxIndex = source.indexOf(
-        'final AnkiMiningContext miningContext = AnkiMiningContext(',
-        prepareStart,
-      );
-      expect(
-        ctxIndex,
-        greaterThan(extractAwaitIndex),
-        reason: 'AnkiMiningContext 在 await 之后构造。',
-      );
-      final int ctxEnd = source.indexOf(');', ctxIndex);
-      final String ctxBlock = source.substring(ctxIndex, ctxEnd);
+      const String ctxAnchor =
+          'final AnkiMiningContext miningContext = AnkiMiningContext(';
+      final int ctxIndex = anchorIndex(postAwait, ctxAnchor);
+      final String ctxBlock = enclosingCall(
+        postAwait,
+        ctxIndex + ctxAnchor.length,
+      ).text;
       expect(
         ctxBlock,
         contains('cueSentence: snapshotCueSentence.isNotEmpty'),

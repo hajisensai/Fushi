@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   test('paginated chrome inset changes invalidate cached pagination metrics', () {
@@ -7,13 +8,15 @@ void main() {
       dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
       engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
-    final int start = source.indexOf(
-      '  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {',
+    final String function = balancedBlockFrom(
+      source,
+      anchorIndex(
+        source,
+        '  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {',
+        lexicon: SourceLexicon.js,
+      ),
+      lexicon: SourceLexicon.js,
     );
-    final int end = source.indexOf('\n  },\n', start);
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final String function = source.substring(start, end);
 
     final int bottomInsetWrite = function.indexOf(
       'window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);',
@@ -61,8 +64,11 @@ void main() {
         reason: '分页 + 连续两个 shell 各一份 setChromeInsets',
       );
       for (final int start in starts) {
-        final int end = source.indexOf('\n  },\n', start);
-        final String function = source.substring(start, end);
+        final String function = balancedBlockFrom(
+          source,
+          start,
+          lexicon: SourceLexicon.js,
+        );
         final int bottomInsetWrite = function.indexOf(
           'window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);',
         );
@@ -97,22 +103,22 @@ void main() {
       final String context = _functionSource(
         source,
         '  getScrollContext: function() {',
-        '\n  getPagePosition:',
       );
       final String metrics = _functionSource(
         source,
         '  buildPaginationMetrics: function() {',
-        '\n  calculateProgress:',
       );
       final String paginate = _functionSource(
         source,
         '  paginate: function(direction) {',
-        '\n  getFirstVisibleCharOffset:',
+      );
+      final String adjacentPageStep = _functionSource(
+        source,
+        '  adjacentPageStep: function(direction) {',
       );
       final String pageInfo = _functionSource(
         source,
-        '  pageInfo: function() {',
-        '\n  restoreProgress:',
+        '\n  pageInfo: function() {',
       );
 
       expect(
@@ -138,6 +144,11 @@ void main() {
       );
       expect(
         paginate,
+        contains('this.adjacentPageStep(direction)'),
+        reason: 'paginate 必须经 adjacentPageStep 计算目标页',
+      );
+      expect(
+        adjacentPageStep,
         contains(
           'if (targetForward > maxAlignedScroll) '
           'targetForward = maxAlignedScroll;',
@@ -164,10 +175,10 @@ void main() {
   );
 }
 
-String _functionSource(String source, String startMarker, String endMarker) {
-  final int start = source.indexOf(startMarker);
-  final int end = source.indexOf(endMarker, start + startMarker.length);
-  expect(start, greaterThanOrEqualTo(0), reason: 'Missing $startMarker');
-  expect(end, greaterThan(start), reason: 'Missing $endMarker');
-  return source.substring(start, end);
+String _functionSource(String source, String startMarker) {
+  return balancedBlockFrom(
+    source,
+    anchorIndex(source, startMarker, lexicon: SourceLexicon.js),
+    lexicon: SourceLexicon.js,
+  );
 }
