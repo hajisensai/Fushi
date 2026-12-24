@@ -124,15 +124,24 @@ void main() {
 
   test('本地 Windows 构建同样走普通文件安装且无新 dist 时清旧 helper (BUG-1881)', () {
     final String src = windowsCmake.readAsStringSync();
-    final int start = src.indexOf('# === galgame hook helper 随包普通文件');
-    final int end = src.indexOf('# === Magpie', start);
+    final List<String> fromHeader = src.split(
+      '# === galgame hook helper 随包普通文件',
+    );
     expect(
-      start,
-      greaterThanOrEqualTo(0),
+      fromHeader.length,
+      greaterThanOrEqualTo(2),
       reason: '找不到 galgame helper CMake 段',
     );
-    expect(end, greaterThan(start), reason: '找不到 galgame helper CMake 段结束');
-    final String block = src.substring(start, end);
+    final List<String> beforeMagpie = fromHeader
+        .sublist(1)
+        .join('# === galgame hook helper 随包普通文件')
+        .split('# === Magpie');
+    expect(
+      beforeMagpie.length,
+      greaterThanOrEqualTo(2),
+      reason: '找不到 galgame helper CMake 段结束',
+    );
+    final String block = beforeMagpie.first;
 
     expect(block, contains('install_into_bundle.ps1'));
     expect(block, contains('-AllowMissingDistribution'));
@@ -163,11 +172,17 @@ void main() {
   /// 所以判断只能是 generator expression，不能在 configure 期算好再写死。
   test('陈旧 dist 的宽容按配置门控，只有 Debug 拿得到 (BUG-1880)', () {
     final String src = windowsCmake.readAsStringSync();
-    final int start = src.indexOf('# === galgame hook helper 随包普通文件');
-    final int end = src.indexOf('# === Magpie', start);
+    final List<String> fromHeader = src.split(
+      '# === galgame hook helper 随包普通文件',
+    );
+    expect(fromHeader.length, greaterThanOrEqualTo(2));
+    final List<String> beforeMagpie = fromHeader
+        .sublist(1)
+        .join('# === galgame hook helper 随包普通文件')
+        .split('# === Magpie');
+    expect(beforeMagpie.length, greaterThanOrEqualTo(2));
     // 注释里也会写到这个开关名，断言只看真正传参的那几行。
-    final String code = src
-        .substring(start, end)
+    final String code = beforeMagpie.first
         .split('\n')
         .where((String line) => !line.trimLeft().startsWith('#'))
         .join('\n');
@@ -472,11 +487,23 @@ void main() {
       isTrue,
       reason: 'fushi.iss 没有 [InstallDelete] 段',
     );
-    final int start = src.indexOf('[InstallDelete]');
-    final int end = src.indexOf('[Files]', start);
-    expect(end, greaterThan(start), reason: '[InstallDelete] 之后应有 [Files]');
+    final List<String> fromDelete = src.split('[InstallDelete]');
     expect(
-      src.substring(start, end).contains(r'{app}\galgame_helper'),
+      fromDelete.length,
+      greaterThanOrEqualTo(2),
+      reason: 'fushi.iss 没有 [InstallDelete] 段',
+    );
+    final List<String> beforeFiles = fromDelete
+        .sublist(1)
+        .join('[InstallDelete]')
+        .split('[Files]');
+    expect(
+      beforeFiles.length,
+      greaterThanOrEqualTo(2),
+      reason: '[InstallDelete] 之后应有 [Files]',
+    );
+    expect(
+      beforeFiles.first.contains(r'{app}\galgame_helper'),
       isTrue,
       reason:
           '升级时不清掉旧 galgame_helper：用户一旦删过 installed.sha256，'

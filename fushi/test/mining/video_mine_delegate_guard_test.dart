@@ -17,30 +17,21 @@ void main() {
   );
 
   test('delegate passes playlist documentTitle (TODO-761 guard)', () {
-    final int mineStart = src.indexOf(
+    final String mineBody = methodBody(
+      src,
       'Future<MinePopupResult> _mineVideoCard({',
     );
-    final int mineEnd = src.indexOf(
-      'Future<void> _recordMinedSentenceForVideo(',
-      mineStart,
-    );
-    expect(mineStart, greaterThanOrEqualTo(0));
-    expect(mineEnd, greaterThan(mineStart));
-    final String mineBody = src.substring(mineStart, mineEnd);
     expect(
       mineBody,
       contains('final String? documentTitle = _videoMiningDocumentTitle();'),
       reason:
           'queued mining must snapshot the playlist-aware title at tap time',
     );
-    final int requestStart = mineBody.indexOf('ImmersionMiningRequest(');
-    final int requestEnd = mineBody.indexOf(
-      'source: AnkiMiningSource.video',
-      requestStart,
-    );
-    expect(requestStart, greaterThanOrEqualTo(0));
-    expect(requestEnd, greaterThan(requestStart));
-    final String request = mineBody.substring(requestStart, requestEnd);
+    const String reqMarker = 'ImmersionMiningRequest(';
+    final String request = enclosingCall(
+      mineBody,
+      anchorIndex(mineBody, reqMarker) + reqMarker.length,
+    ).text;
     expect(request, contains('documentTitle: documentTitle,'));
     expect(request, isNot(contains('documentTitle: _title,')));
   });
@@ -52,11 +43,10 @@ void main() {
 
   test('aborted branch still surfaces an OSD (no silent failure)', () {
     // 不陪等的制卡（带 retry）走结果卡 _showMineOsd，其余走 _showOsd：两条都是可见提示。
-    final int at = src.indexOf('if (res.aborted) {');
-    expect(at, isNonNegative);
-    final int end = src.indexOf('return const MinePopupResult();', at);
-    expect(end, greaterThan(at));
-    final String branch = src.substring(at, end);
+    final String branch = balancedBlockFrom(
+      src,
+      anchorIndex(src, 'if (res.aborted) {'),
+    );
     expect(branch, contains('_showOsd('));
     expect(branch, contains('_showMineOsd('));
   });

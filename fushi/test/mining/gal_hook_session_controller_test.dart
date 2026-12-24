@@ -3575,16 +3575,10 @@ void _playTrackerWiringGuard() {
       isTrue,
       reason: 'galgame_sessions 事实表必须由会话结算 sink 落库（B1）',
     );
-    final int launchAt = body.indexOf(
+    final String launchBody = methodBody(
+      body,
       'Future<GalHookLaunchResult> launchGame(',
     );
-    expect(launchAt, greaterThan(0), reason: 'launchGame 不存在，守卫需更新');
-    final int launchEnd = body.indexOf(
-      'void _startWindowRebindWatch',
-      launchAt,
-    );
-    expect(launchEnd, greaterThan(launchAt), reason: '找不到 launchGame 结尾');
-    final String launchBody = body.substring(launchAt, launchEnd);
     expect(
       RegExp(r'_startPlayTracker\(').allMatches(launchBody).length,
       2,
@@ -3597,20 +3591,10 @@ void _playTrackerWiringGuard() {
     );
 
     // BUG-1892：附着捕获与启动捕获是同一件事的两条入口，计时接线必须对称。
-    final int attachAt = body.indexOf(
+    final String attachBody = methodBody(
+      body,
       'Future<void> startAttachedCapture(ExternalWindowInfo',
     );
-    expect(attachAt, greaterThan(0), reason: 'startAttachedCapture 不存在，守卫需更新');
-    final int attachEnd = body.indexOf(
-      'Future<GalHookLaunchResult> launchGame(',
-      attachAt,
-    );
-    expect(
-      attachEnd,
-      greaterThan(attachAt),
-      reason: '找不到 startAttachedCapture 结尾',
-    );
-    final String attachBody = body.substring(attachAt, attachEnd);
     expect(
       attachBody.contains('_startPlayTracker('),
       isTrue,
@@ -3627,16 +3611,9 @@ void _playTrackerWiringGuard() {
       reason: 'attach 的身份必须走与 launch 共用的解析，不得另写一份',
     );
 
-    final int stopAt = body.indexOf('Future<void> stopCapture({');
-    expect(stopAt, greaterThan(0), reason: 'stopCapture 不存在，守卫需更新');
-    final int stopEnd = body.indexOf(
-      'static bool sameTrackMembership(',
-      stopAt,
-    );
-    expect(stopEnd, greaterThan(stopAt), reason: '找不到 stopCapture 结尾');
     expect(
-      body.substring(stopAt, stopEnd).contains('_stopPlayTracker('),
-      isTrue,
+      methodBody(body, 'Future<void> stopCapture({'),
+      contains('_stopPlayTracker('),
       reason: '「停止捕获」就是这局游玩的终点，必须当场结算（BUG-1892）',
     );
   });
