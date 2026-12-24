@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/pubspec_lock.dart';
+import '../helpers/source_guard.dart';
 
 /// Source guard for the Linux / iOS / macOS bridge lock (BUG-3762, contract in
 /// `docs/specs/2026-10-23-dictionary-script-sandbox.md`).
@@ -141,7 +142,14 @@ void main() {
         reason: 'the gate must run before internal and Dart handlers',
       );
 
-      final String lockBlock = handler.substring(lock, gate);
+      final String lockBlock = balancedBlockFrom(
+        handler,
+        anchorIndex(
+          handler,
+          'if (handlerName == kFushiLockBridgeHandlerName) {',
+        ),
+        what: 'kFushiLockBridgeHandlerName 块',
+      );
       expect(
         lockBlock,
         contains('if (!bridge_lock_token_.empty() || !isMainFrame) {'),
@@ -154,7 +162,11 @@ void main() {
       expect(lockBlock, contains('GenerateBridgeLockToken(&newToken)'));
       expect(lockBlock, contains('webkit_script_message_reply_ref(reply)'));
 
-      final String gateBlock = handler.substring(gate, firstInternal);
+      final String gateBlock = balancedBlockFrom(
+        handler,
+        anchorIndex(handler, 'if (!bridge_lock_token_.empty()) {'),
+        what: 'bridge_lock_token_ gate 块',
+      );
       expect(
         gateBlock,
         contains(
@@ -264,7 +276,11 @@ void main() {
           isTrue,
           reason: 'lock handling, then the gate, then all dispatch',
         );
-        final String gateBlock = didReceive.substring(gate, firstDispatch);
+        final String gateBlock = balancedBlockFrom(
+          didReceive,
+          anchorIndex(didReceive, 'if let lockToken = fushiBridgeLockToken {'),
+          what: 'fushiBridgeLockToken gate 块',
+        );
         expect(gateBlock, contains('if !message.frameInfo.isMainFrame {'));
         expect(
           gateBlock,

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 新 checkout / 新 worktree 里 `fushi/android` 下的 gradle 任务要能直接跑。
 ///
 /// 起因（2026-11-20 统计本机 11-15～11-20 的 heavy 历史与会话记录）：61 次本机
@@ -53,22 +55,23 @@ void main() {
   test('原生库硬依赖检查不挂 preBuild：JVM 单测与纯编译不需要预编译 .so', () {
     final String gradle = read('android/app/build.gradle');
     expect(gradle, isNot(contains('task.name == "preBuild"')));
-    final int hook = gradle.indexOf(
-      'if (task.name.startsWith("merge") && '
-      'task.name.endsWith("JniLibFolders")) {',
+    final String body = balancedBlockFrom(
+      gradle,
+      anchorIndex(
+        gradle,
+        'if (task.name.startsWith("merge") && '
+        'task.name.endsWith("JniLibFolders")) {',
+      ),
+      what: 'mergeJniLibFolders hook',
     );
-    expect(hook, greaterThanOrEqualTo(0));
-    final int end = gradle.indexOf('\n    }', hook);
-    final String body = gradle.substring(hook, end);
     // 每个出包变体（Debug 也算）都查登记表里 required: always 的库；检查必须是任务（排在
     // ensureFushiAndroidNative 之后）：早先在 gradle.taskGraph.whenReady 里查，任何任务都还没跑，
     // 自动备库永远来不及。
     expect(body, contains('task.dependsOn(checkFushiNativeLibs)'));
-    final int ready = gradle.indexOf('gradle.taskGraph.whenReady');
-    expect(ready, greaterThanOrEqualTo(0));
-    final String readyBody = gradle.substring(
-      ready,
-      gradle.indexOf('\n}\n', ready),
+    final String readyBody = balancedBlockFrom(
+      gradle,
+      anchorIndex(gradle, 'gradle.taskGraph.whenReady'),
+      what: 'gradle.taskGraph.whenReady',
     );
     expect(readyBody, isNot(contains('WebCore')));
   });
@@ -79,12 +82,10 @@ void main() {
     expect(gradle, contains("file('../../../tool/native_libs.ps1')"));
     // 每次都交给 native_libs.ps1 按源码戳记判，不能「库在就不管」：check 只看文件在不在，
     // 源码变了的旧 .so 会被静默打进包（合 #3951 时 fushi_compute 就是这样）。
-    final int ensure = gradle.indexOf(
-      'tasks.register("ensureFushiAndroidNative")',
-    );
-    final String ensureBody = gradle.substring(
-      ensure,
-      gradle.indexOf('\n}\n', ensure),
+    final String ensureBody = balancedBlockFrom(
+      gradle,
+      anchorIndex(gradle, 'tasks.register("ensureFushiAndroidNative")'),
+      what: 'ensureFushiAndroidNative task',
     );
     expect(ensureBody, isNot(contains('.isFile()')));
     expect(ensureBody, isNot(contains('if (!missing)')));

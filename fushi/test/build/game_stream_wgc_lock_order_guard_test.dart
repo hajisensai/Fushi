@@ -14,14 +14,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// 取类内（两格缩进）方法体：从签名到第一个两格缩进的闭合花括号。
-String methodBody(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, isNonNegative, reason: '找不到方法：$signature');
-  final int end = source.indexOf('\n  }\n', start);
-  expect(end, isNonNegative, reason: '找不到方法结尾：$signature');
-  return source.substring(start, end);
-}
+import '../helpers/source_guard.dart';
 
 void main() {
   final String capture = File(
@@ -68,9 +61,11 @@ void main() {
     final int lastDevice = teardown.lastIndexOf(deviceLock);
     expect(lastDevice, isNonNegative, reason: 'Teardown 收尾块缺设备锁');
     expect(lastDevice < lastFrame, isTrue);
+    final String afterLastDevice = teardown.split(deviceLock).last;
+    expect(afterLastDevice, contains(frameLock));
     expect(
-      teardown.substring(lastDevice, lastFrame).trim(),
-      deviceLock,
+      afterLastDevice.split(frameLock).first.trim(),
+      isEmpty,
       reason: '设备锁必须紧挨着收尾块的 frame_mutex_',
     );
   });
@@ -116,7 +111,13 @@ void main() {
     final int startAt = threadMain.indexOf('error = StartCaptureSession();');
     expect(setupAt, isNonNegative);
     expect(startAt, isNonNegative);
-    final String between = threadMain.substring(setupAt, startAt);
+    final String afterSetup = threadMain
+        .split('error = SetupCaptureLocked();')
+        .last;
+    expect(afterSetup, contains('error = StartCaptureSession();'));
+    final String between = afterSetup
+        .split('error = StartCaptureSession();')
+        .first;
     expect(
       between.contains('}'),
       isTrue,

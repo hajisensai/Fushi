@@ -40,14 +40,8 @@ String _read(String relToRepo) => File(
   p.join(_repo.path, relToRepo),
 ).readAsStringSync().replaceAll('\r\n', '\n');
 
-/// [src] 里 `head` 起、到行首 `}` 为止的函数体。
-String _fnBody(String src, String head) {
-  final int from = src.indexOf(head);
-  expect(from, isNonNegative, reason: 'missing $head');
-  final int end = src.indexOf('\n}\n', from);
-  expect(end, isNonNegative);
-  return src.substring(from, end);
-}
+/// [src] 里 `head` 起的函数体（花括号配对）。
+String _fnBody(String src, String head) => methodBody(src, head);
 
 /// Rust 匹配臂头里的命令名：缩进正好 [indent] 格、以字符串字面量开头（rustfmt 折行的续行以 `| "` 开头），到 `=>` 为止；
 /// 值是 `=>` 之后的文字（臂体另起一行的 `=> {` 取下一行）。
@@ -58,8 +52,7 @@ Map<String, String> _rustArms(String body, int indent) {
   List<String>? cur;
   for (int i = 0; i < lines.length; i++) {
     final String line = lines[i];
-    final bool atIndent =
-        line.startsWith(pad) && !line.substring(indent).startsWith(' ');
+    final bool atIndent = line.startsWith(pad) && !line.startsWith('$pad ');
     final String text = line.trimLeft();
     if (atIndent && text.startsWith('"')) {
       cur = <String>[];
@@ -67,13 +60,13 @@ Map<String, String> _rustArms(String body, int indent) {
       cur = null;
       continue;
     }
-    final int arrow = line.indexOf('=>');
-    final String head = arrow < 0 ? line : line.substring(0, arrow);
+    final bool hasArrow = line.contains('=>');
+    final String head = hasArrow ? line.split('=>').first : line;
     for (final RegExpMatch m in RegExp(r'"([a-z0-9_]+)"').allMatches(head)) {
       cur.add(m.group(1)!);
     }
-    if (arrow >= 0) {
-      String tail = line.substring(arrow + 2).trim();
+    if (hasArrow) {
+      String tail = line.split('=>').sublist(1).join('=>').trim();
       if (tail == '{' && i + 1 < lines.length) tail = lines[i + 1].trim();
       for (final String op in cur) {
         out[op] = tail;
@@ -90,14 +83,13 @@ Map<String, String> _opCatalogWiring() {
   final String src = maskComments(
     _read('native/fushi_fsrs/src/store/gen4/op_catalog.rs'),
   );
-  final int from = src.indexOf('pub const OP_CATALOG');
-  expect(from, isNonNegative, reason: 'missing OP_CATALOG');
-  final int end = src.indexOf('\n];', from);
-  expect(end, isNonNegative);
+  expect(src, contains('pub const OP_CATALOG'), reason: 'missing OP_CATALOG');
+  final String rest = src.split('pub const OP_CATALOG').sublist(1).join('');
+  expect(rest, contains('\n];'));
   return <String, String>{
     for (final RegExpMatch m in RegExp(
       r'\b(op|gone)\(\s*"([a-z0-9_]+)"',
-    ).allMatches(src.substring(from, end)))
+    ).allMatches(rest.split('\n];').first))
       m.group(2)!: m.group(1) == 'op' ? 'Wired' : 'Removed',
   };
 }
