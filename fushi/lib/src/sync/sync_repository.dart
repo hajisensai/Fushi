@@ -45,6 +45,8 @@ import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinServerConfig, JellyfinVideoClient;
 import 'package:fushi/src/sync/remote_video_list_store.dart'
     show RemoteVideoListStore;
+import 'package:fushi/src/sync/ssh_connection.dart'
+    show kSshKnownHostPrefPrefix;
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show kInterconnectAudiobookRevisionsPrefKey;
 import 'package:fushi_engine/sync/sync_backend_type.dart' show SyncBackendType;
@@ -368,6 +370,9 @@ abstract interface class InterconnectPairingSource {
 class SyncRepository implements InterconnectPairingSource {
   SyncRepository(this._db);
   final FushiDatabase _db;
+
+  /// 本仓库读写的库。
+  FushiDatabase get database => _db;
 
   static const _keyRootFolderId = 'sync_root_folder_id';
   static const _keyFolderCache = 'sync_folder_cache';
@@ -3570,6 +3575,15 @@ class SyncRepository implements InterconnectPairingSource {
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.state,
+    ),
+    // 已信任的 SSH 主机密钥指纹：信任是这台设备自己建立的，随备份 / 设置同步带走等于替
+    // 别的设备跳过首次信任。
+    const PrefKeyFamily<String?>(
+      prefix: kSshKnownHostPrefPrefix,
+      defaultValue: null,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+      codec: PrefRawStringCodec(),
     ),
   ];
 

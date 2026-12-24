@@ -7,7 +7,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart'
-    show SourceConfig, SourceLibraryKind;
+    show FushiDatabase, SourceConfig, SourceLibraryKind;
 
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 
@@ -25,6 +25,7 @@ final Set<String> kStreamableVideoSourceTransports = Set<String>.unmodifiable(
 /// 借它断言路由正确。WebDAV 的 host/port/useTls 不参与传输（URL 即 rootPath，
 /// 自带 scheme/host/端口），此处仍原样填入仅为字段对齐，NetworkSourceFileSystem 忽略。
 SourceFileSystem buildSourceFileSystem({
+  required FushiDatabase db,
   required String transport,
   required Map<String, Object?> config,
   String? password,
@@ -49,6 +50,7 @@ SourceFileSystem buildSourceFileSystem({
       useTls: cfg.flag('useTls') ?? false,
       baseUrl: cfg.string('baseUrl'),
     ),
+    db: db,
     onDirectoryListed: onDirectoryListed,
   );
 }

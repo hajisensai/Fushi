@@ -116,4 +116,8 @@ kV183StatePrefFamilyDispositions = <String, StatePrefFamilyDisposition>{
     StatePrefFamilyFate.keptInPreferences,
     '追番「不合并」名单：一个追踪站点一个键（有上界），值是本机系列卡 id，设备本地。',
   ),
+  'ssh_known_host|': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '已信任的 SSH 主机密钥指纹（BUG-6448）：一台服务器一个键、设备本地，不随内容实体增长。',
+  ),
 };

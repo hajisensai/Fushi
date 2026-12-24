@@ -137,6 +137,10 @@ enum SyncAuthFailureKind {
   /// 单立枚举值的理由：只有它的可操作项是「换个地址 / 这不是 WebDAV 端点」；而
   /// `serverReason` 在这条上只放网页 `<title>`（读不出就为空），整页标记绝不上屏。
   htmlPage,
+
+  /// SFTP 服务器的主机密钥与首次连接时记下的不一致（BUG-6448），连接在发送凭据之前就
+  /// 断开了。凭据没被评估过，不得登出；可操作项是到「测试连接」确认改信新密钥。
+  hostKeyChanged,
 }
 
 class SyncAuthError implements Exception {

@@ -6,6 +6,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sftp_range_read.dart';
+import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
@@ -17,6 +18,7 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 
 /// SFTP v3 `ATTRS.mtime`（uint32，Unix 纪元**秒**，与时区无关）→ UTC 毫秒。
 /// 服务器没带 ACMODTIME 标志时为 null。上传不 setstat，mtime 就是服务器写入时刻。
@@ -55,6 +57,9 @@ class SftpSyncBackend extends SyncBackend
   /// 上传临时名里的设备标识（[stagedUploadName]）。
   String _deviceId = '';
 
+  /// 主机密钥的信任记录所在的库，与凭据同时取得。
+  FushiDatabase? _db;
+
   // ── Auth ──────────────────────────────────────────────────────────
 
   @override
@@ -88,6 +93,7 @@ class SftpSyncBackend extends SyncBackend
     _password = pass;
     _privateKey = key;
     _deviceId = await repo.getOrCreateDeviceId();
+    _db = repo.database;
 
     await _ensureConnected();
   }
@@ -122,6 +128,7 @@ class SftpSyncBackend extends SyncBackend
     _password = pass;
     _privateKey = key;
     _deviceId = await repo.getOrCreateDeviceId();
+    _db = repo.database;
     return true;
   }
 
@@ -500,7 +507,10 @@ class SftpSyncBackend extends SyncBackend
 
   // ── Test connection ───────────────────────────────────────────────
 
-  Future<void> testConnection({
+  /// 用给定凭据连一次；成功返回服务器主机密钥的指纹（界面上给用户核对）。密钥与记下的
+  /// 不一致时抛 [SshHostKeyChangedException]，由界面问用户要不要改信。
+  Future<String> testConnection({
+    required FushiDatabase db,
     required String host,
     required int port,
     required String username,
@@ -513,15 +523,20 @@ class SftpSyncBackend extends SyncBackend
 
     SSHClient? client;
     try {
-      client = SSHClient(
-        await SSHSocket.connect(host, port),
+      client = await connectSsh(
+        db: db,
+        host: host,
+        port: port,
         username: username,
-        onPasswordRequest: password != null ? () => password : null,
+        password: password,
         identities: privateKey != null ? _parseIdentities(privateKey) : null,
       );
       // Verify the connection is usable by opening an SFTP session.
       final sftp = await client.sftp();
       sftp.close();
+      return (await trustedSshHostKey(db, host, port))!;
+    } on SshHostKeyChangedException {
+      rethrow;
     } on SSHAuthFailError {
       throw SyncAuthError('Authentication failed');
     } on SSHAuthAbortError {
@@ -566,14 +581,18 @@ class SftpSyncBackend extends SyncBackend
     }
 
     try {
-      _sshClient = SSHClient(
-        await SSHSocket.connect(_host!, _port ?? 22),
+      _sshClient = await connectSsh(
+        db: _db!,
+        host: _host!,
+        port: _port ?? 22,
         username: _username!,
-        onPasswordRequest: _password != null ? () => _password! : null,
+        password: _password,
         identities: _privateKey != null ? _parseIdentities(_privateKey!) : null,
       );
       _sftpClient = await _sshClient!.sftp();
       return _sftpClient!;
+    } on SshHostKeyChangedException catch (e) {
+      throw SyncAuthError('$e', kind: SyncAuthFailureKind.hostKeyChanged);
     } on SSHAuthFailError {
       _disconnect();
       throw SyncAuthError('Authentication failed');

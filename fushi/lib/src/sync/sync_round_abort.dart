@@ -45,4 +45,5 @@ bool syncAuthFailureAbortsRound(SyncAuthFailureKind kind) => switch (kind) {
   SyncAuthFailureKind.pairingRejected => true,
   SyncAuthFailureKind.pairingNotConfigured => true,
   SyncAuthFailureKind.htmlPage => false,
+  SyncAuthFailureKind.hostKeyChanged => true,
 };
