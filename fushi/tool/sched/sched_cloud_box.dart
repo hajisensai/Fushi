@@ -299,15 +299,20 @@ class CloudBox {
       );
     }
     if (done.result.exitCode != 0) {
-      // The last lines: git's very last one is often only "the remote end
-      // hung up", with what happened above it.
+      // Its very last line is often only "the remote end hung up" or advice:
+      // what happened is in the ones it marks.
       final List<String> lines = <String>[
         for (final String l in const LineSplitter().convert(err))
           if (l.trim().isNotEmpty) l.trim(),
       ];
+      final List<String> marked = <String>[
+        for (final String l in lines)
+          if (RegExp(r'^(error|fatal|remote|!)').hasMatch(l)) l,
+      ];
+      final List<String> why = marked.isEmpty ? lines : marked;
       throw CloudBoxError(
         'git ${args.first} failed (${done.result.exitCode}): '
-        '${lines.skip(lines.length > 3 ? lines.length - 3 : 0).join(' | ')}',
+        '${why.skip(why.length > 4 ? why.length - 4 : 0).join(' | ')}',
       );
     }
     return '${done.result.stdout}';
