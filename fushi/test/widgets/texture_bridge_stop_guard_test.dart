@@ -13,17 +13,8 @@ String _read(List<String> candidates, String name) {
   return file!.readAsStringSync();
 }
 
-String _body(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '$signature not found');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(
-    end,
-    greaterThan(start),
-    reason: '$signature must be bounded by $nextMarker',
-  );
-  return src.substring(start, end);
-}
+String _body(String src, String signature, String nextMarker) =>
+    methodBody(src, signature);
 
 void main() {
   test('BUG-4114: WGC pulls frames on a joined worker, not FrameArrived', () {
@@ -357,17 +348,9 @@ void main() {
     );
     expect(src.contains('MarkRetired('), isTrue);
 
-    final int destructorStart = platformViewSrc.indexOf(
+    final String destructorBody = methodBody(
+      platformViewSrc,
       'CustomPlatformView::~CustomPlatformView()',
-    );
-    final int nextMethodStart = platformViewSrc.indexOf(
-      'void CustomPlatformView::RegisterEventHandlers()',
-    );
-    expect(destructorStart, greaterThanOrEqualTo(0));
-    expect(nextMethodStart, greaterThan(destructorStart));
-    final String destructorBody = platformViewSrc.substring(
-      destructorStart,
-      nextMethodStart,
     );
     final int severIndex = destructorBody.indexOf(
       'SetOnFrameAvailable(nullptr)',

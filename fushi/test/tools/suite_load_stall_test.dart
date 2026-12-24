@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/suite_load_stall.dart';
-import '../helpers/source_mask.dart';
+import '../helpers/source_guard.dart';
 import '../helpers/real_until.dart';
 
 String _suite(int id, String path) => jsonEncode(<String, Object?>{
@@ -456,10 +456,7 @@ void main() {
     final String source = File(
       'tool/test_flow/suite_load_stall.dart',
     ).readAsStringSync();
-    final String pump = source.substring(
-      source.indexOf('void pump() {'),
-      source.indexOf('void close() {'),
-    );
+    final String pump = methodBody(source, 'void pump() {');
     expect(
       pump.indexOf('try {'),
       lessThan(pump.indexOf('file.')),
@@ -478,11 +475,13 @@ void main() {
       final String source = File(entry).readAsStringSync();
       expect(source, contains('SuiteLoadGuard('), reason: entry);
       expect(source, contains('loadStallMessage('), reason: entry);
-      final String call = source.substring(source.indexOf('SuiteLoadGuard('));
+      const String guardCallHead = 'SuiteLoadGuard(';
+      final String call = enclosingCall(
+        source,
+        anchorIndex(source, guardCallHead) + guardCallHead.length,
+      ).text;
       expect(
-        RegExp(
-          r'cpuTime: \w+\??\.cpuTime',
-        ).hasMatch(call.substring(0, call.length.clamp(0, 700))),
+        RegExp(r'cpuTime: \w+\??\.cpuTime').hasMatch(call),
         isTrue,
         reason: '$entry 没把 job 的 CPU 读数交给监视：它就只能看事件，慢加载会被当成卡死',
       );

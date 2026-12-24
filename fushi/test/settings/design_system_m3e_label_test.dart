@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../../tool/i18n_source.dart';
+import '../helpers/source_guard.dart';
 
 /// 用户 2026-10-05 先把外观页设计系统选项改名「M3E」，2026-10-17 再拍板
 /// 「M3E 改名 Material」，2026-12-15 又改名「Fushi」：选项与 tooltip 都显示
@@ -16,13 +17,10 @@ void main() {
     final String choicesSrc = File(
       'lib/src/utils/adaptive/design_system_preference.dart',
     ).readAsStringSync();
-    final int choicesStart = choicesSrc.indexOf(
+    final String choices = methodBody(
+      choicesSrc,
       'List<DesignSystemChoice> designSystemChoices()',
     );
-    expect(choicesStart, isNonNegative);
-    final int choicesEnd = choicesSrc.indexOf('];', choicesStart);
-    expect(choicesEnd, greaterThan(choicesStart));
-    final String choices = choicesSrc.substring(choicesStart, choicesEnd);
     expect(choices, contains("(value: 'material', label: 'Fushi')"));
     expect(choices, isNot(contains("label: 'Material'")));
     expect(choices, isNot(contains("'M3E'")));
@@ -33,10 +31,7 @@ void main() {
     final String src = File(
       'lib/src/settings/settings_actions.dart',
     ).readAsStringSync();
-    final int start = src.indexOf('Widget buildDesignSystemSelector(');
-    expect(start, isNonNegative);
-    final int end = src.indexOf('\nWidget ', start + 1);
-    final String body = src.substring(start, end < 0 ? src.length : end);
+    final String body = methodBody(src, 'Widget buildDesignSystemSelector(');
 
     expect(body, contains('designSystemChoices()'));
     expect(body, contains('label: Text(choice.label)'));

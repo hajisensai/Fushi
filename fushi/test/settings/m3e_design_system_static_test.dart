@@ -4553,7 +4553,7 @@ String _functionSource(String source, String startToken, String endToken) {
     greaterThan(start),
     reason: 'missing $endToken after $startToken',
   );
-  return source.substring(start, end);
+  return source.split(startToken)[1].split(endToken).first;
 }
 
 String _sectionSource(String source, String startToken, Object endToken) {
@@ -4569,7 +4569,11 @@ String _sectionSource(String source, String startToken, Object endToken) {
     greaterThan(start),
     reason: 'missing $endToken after $startToken',
   );
-  return source.substring(start, end);
+  return switch (endToken) {
+    final int endIndex => source.substring(start, endIndex),
+    final String token => source.split(startToken).last.split(token).first,
+    _ => throw ArgumentError.value(endToken, 'endToken'),
+  };
 }
 
 String _nextWidgetAfter(String source, String startToken) {
