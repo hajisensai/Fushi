@@ -72,6 +72,18 @@ List<String> _oneFinishedOneLoading({bool firstFails = false}) => <String>[
   _done(5),
 ];
 
+/// Whether [pid] is a killed process nobody has collected yet (a zombie): in a
+/// container without an init, a cloud machine, an orphan stays in the process
+/// table as one. Only Linux has this file.
+bool _isZombie(int pid) {
+  final File stat = File('/proc/$pid/stat');
+  try {
+    return stat.readAsStringSync().contains(') Z ');
+  } on FileSystemException {
+    return false;
+  }
+}
+
 /// Starting a process killer by name: taskkill, or kill.
 final RegExp _startsKiller = RegExp(
   r"""Process\.(?:start|run|runSync)\(\s*['"](?:taskkill(?:\.exe)?|kill)['"]""",
@@ -582,7 +594,8 @@ void main() {
       expect(killProcessTreeCounted(shell.pid), greaterThanOrEqualTo(2));
       await shell.exitCode.timeout(const Duration(seconds: 20));
       final Set<int> alive = <int>{
-        for (final (int pid, int _) in processTable()) pid,
+        for (final (int pid, int _) in processTable())
+          if (!_isZombie(pid)) pid,
       };
       expect(alive.intersection(before.toSet()), isEmpty);
     });
