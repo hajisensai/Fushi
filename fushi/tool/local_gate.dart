@@ -866,10 +866,11 @@ RegExp? _planPattern(String mainWorkflow, String variable) {
 /// Why main.yml's plan runs the full suite on this commit, or null when it
 /// runs the fast gate. The same rule, in the same order, as plan's "Decide
 /// fast gate vs full suite" step: not a pull request (`--ref`: the hosted
-/// equivalent is a workflow_dispatch), a base other than develop, a fork PR,
-/// the `full-ci` label, an empty or possibly truncated change list, or a
-/// changed file matching [pattern] (null: the pattern could not be read --
-/// fail safe, full).
+/// equivalent is a workflow_dispatch), a base other than develop, a fork PR
+/// (here only: its hosted run may take the fast gate, because it cannot set
+/// `gate`; this run can), the `full-ci` label, an empty or possibly truncated
+/// change list, or a changed file matching [pattern] (null: the pattern could
+/// not be read -- fail safe, full).
 String? hostedFullReason({
   required bool pullRequest,
   required String? baseRef,
