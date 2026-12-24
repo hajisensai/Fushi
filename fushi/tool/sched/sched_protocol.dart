@@ -498,7 +498,10 @@ const int kSchedProtocol = 1;
 /// too, and long work waits a few minutes for one that was asked for instead
 /// of starting here. Cloud machines take GitHub's queued shards of drafts too,
 /// and of more than one pull request at once. Wire unchanged.
-const int kSchedGeneration = 60;
+///
+/// 61: a snapshot goes to a cloud machine as what differs from one the
+/// mailbox has, not whole every time (BUG-6439). Wire unchanged.
+const int kSchedGeneration = 61;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
