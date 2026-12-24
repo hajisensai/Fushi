@@ -4,6 +4,7 @@
 /// 用一个假的 admin HTTP 服务记录收到的请求，不起真 host（ctl 本来就只发 HTTP）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -1259,6 +1260,43 @@ void main() {
       expect(admin.seen, isEmpty);
     });
 
+    test('--json：提交、写文件、文本结果、失败都是一个 JSON 对象（BUG-6482）', () async {
+      Future<Map<String, Object?>> json(int code, List<String> args) async {
+        out.clear();
+        expect(await ctl(<String>['jobs', ...args, '--json']), code);
+        return jsonDecode(out.toString()) as Map<String, Object?>;
+      }
+
+      final File audio = File('${tmp.path}/a.mp3')..writeAsStringSync('x');
+      final String srt = '${tmp.path}/a.srt';
+      admin.nextBody = <String, Object?>{'jobId': 'j9', 'state': 'done'};
+      expect(await json(0, <String>['submit', 'asr', audio.path]), {
+        'jobId': 'j9',
+      });
+      expect(await json(0, <String>['submit', 'asr', audio.path, '-o', srt]), {
+        'jobId': 'j9',
+        'file': srt,
+      });
+      final String srt2 = '${tmp.path}/b.srt';
+      expect(await json(0, <String>['result', 'j9', '-o', srt2]), {
+        'jobId': 'j9',
+        'file': srt2,
+      });
+      // 结构化结果照旧原样。
+      expect(await json(0, <String>['result', 'j9']), admin.nextBody);
+      admin.nextBody = '1\n00:00:00,000 --> 00:00:01,000\nhi\n';
+      expect(await json(0, <String>['result', 'j9']), {
+        'jobId': 'j9',
+        'result': admin.nextBody,
+      });
+      admin.nextBody = <String, Object?>{'jobId': 'j9', 'state': 'error'};
+      final Map<String, Object?> failed = await json(1, <String>[
+        'submit', 'asr', audio.path, '--wait', //
+      ]);
+      expect(failed['ok'], isFalse);
+      expect('${failed['error']}', startsWith('Job error'));
+    });
+
     test('jobs ls / rm 仍走 admin 自己的接口', () async {
       await ctl(<String>['jobs']);
       await ctl(<String>['jobs', 'rm', 'j1', '--yes']);
@@ -1449,6 +1487,41 @@ void main() {
         'l4',
       ]);
     });
+  });
+
+  test('logs -f --json：一行一个事件，断开时最后一行是失败文档（BUG-6482）', () async {
+    admin.nextBody = <String, Object?>{
+      'lines': <String>['l1', 'l"2'],
+    };
+    int polls = 0;
+    final int code = await runCtlAction(
+      client,
+      buildCtlParser().parse(<String>['logs', '-f', '--json']),
+      out: out,
+      err: err,
+      followInterval: Duration.zero,
+      keepFollowing: () {
+        if (++polls == 2) {
+          admin
+            ..nextStatus = 401
+            ..nextBody = <String, Object?>{'error': 'no'};
+        }
+        return true;
+      },
+    );
+    expect(code, 77);
+    final List<Object?> events = out
+        .toString()
+        .trim()
+        .split('\n')
+        .map(jsonDecode)
+        .toList();
+    expect(events.take(2), <Object?>[
+      <String, Object?>{'line': 'l1'},
+      <String, Object?>{'line': 'l"2'},
+    ]);
+    expect(events, hasLength(3));
+    expect((events.last! as Map<String, Object?>)['exitCode'], 77);
   });
 
   group('互联模式（--interconnect：直连运行中的 Fushi app）', () {
@@ -1863,6 +1936,17 @@ void main() {
         ),
         69,
       );
+      outputLanguage = 'en';
+      expect(
+        await add(<String>[
+          '--torrent',
+          'https://example.invalid/x',
+          '--title',
+          't',
+        ], fetch: (Uri url) async => throw TimeoutException('slow')),
+        69,
+      );
+      expect(err.toString(), contains('Timed out downloading .torrent'));
       expect(admin.seen, isEmpty);
     });
 

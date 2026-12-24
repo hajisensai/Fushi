@@ -702,9 +702,10 @@ Future<ExitCode> _jobResult(
   CommandIo io,
 ) async {
   final String name = ctx.rest.length > 1 ? '/${_segment(ctx, 1)}' : '';
+  final String id = ctx.positional(0, 'id');
   final String path = '$kHostProxy/jobs/${_segment(ctx)}/result$name';
   final Object? result = await (await connect()).call('GET', path);
-  return _writeResult(result, ctx.args['out'] as String?, io);
+  return _writeResult(id, result, ctx.args['out'] as String?, io);
 }
 
 Future<ExitCode> _submitAsr(
@@ -835,7 +836,7 @@ Future<ExitCode> _submitJob(
   await client.post('$base/start');
   final bool wait = command['wait'] as bool || command['out'] != null;
   if (!wait) {
-    io.out.writeln(id);
+    io.emit(<String, Object?>{'jobId': id}, id);
     return kExitOk;
   }
   while (true) {
@@ -849,14 +850,15 @@ Future<ExitCode> _submitJob(
     if (state == 'done') {
       io.err.writeln();
       final Object? result = await client.get('$base/result');
-      return _writeResult(result, command['out'] as String?, io);
+      return _writeResult(id, result, command['out'] as String?, io);
     }
     if (state == 'error' || state == 'cancelled') {
+      io.err.writeln();
       return io.fail(
         kExitFailure,
         tr(
-          '\n任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
-          '\nJob $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
+          '任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
+          'Job $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
         ),
       );
     }
@@ -864,11 +866,17 @@ Future<ExitCode> _submitJob(
   }
 }
 
-/// 任务结果：文本原样；结构化结果是机器可读输出，走统一的 JSON 渲染（写文件时同一份文本）。
-ExitCode _writeResult(Object? result, String? outPath, CommandIo io) {
+/// 任务结果：文本原样（`--json` 时包成 `{jobId, result}`）；结构化结果是机器可读输出，走统一的
+/// JSON 渲染（写文件时同一份文本）。
+ExitCode _writeResult(
+  String id,
+  Object? result,
+  String? outPath,
+  CommandIo io,
+) {
   if (outPath == null) {
     if (result is String) {
-      io.out.writeln(result);
+      io.emit(<String, Object?>{'jobId': id, 'result': result}, result);
     } else {
       io.writeJson(result);
     }
@@ -876,7 +884,10 @@ ExitCode _writeResult(Object? result, String? outPath, CommandIo io) {
     File(
       outPath,
     ).writeAsStringSync(result is String ? result : formatJson(result));
-    io.out.writeln(tr('已写入 $outPath', 'Written to $outPath'));
+    io.emit(<String, Object?>{
+      'jobId': id,
+      'file': outPath,
+    }, tr('已写入 $outPath', 'Written to $outPath'));
   }
   return kExitOk;
 }
