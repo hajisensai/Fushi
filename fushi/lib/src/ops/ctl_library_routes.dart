@@ -38,6 +38,7 @@ import 'package:fushi/src/ops/ctl_manga_ocr_routes.dart';
 import 'package:fushi/src/ops/ctl_reader_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:path/path.dart' as p;
 
 /// library 域控制通道路由（CLI 侧命令见 `packages/fushi_cli/lib/src/commands/library_commands.dart`）。
 ///
@@ -938,7 +939,8 @@ class _LibraryCtlHandlers {
     final List<String> paths = call.stringList('paths');
     if (paths.isEmpty) throw const CtlFailure.badRequest('paths 缺失');
     for (final String path in paths) {
-      if (!File(path).isAbsolute) {
+      // Windows 上 `\foo` 只有根、没有盘符，不算绝对路径。
+      if (!p.isAbsolute(path) || p.isRootRelative(path)) {
         throw CtlFailure.badRequest('路径必须是绝对路径：$path');
       }
     }

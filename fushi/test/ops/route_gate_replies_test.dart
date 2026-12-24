@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_routes.dart'
+    show kLibraryCtlImportPath;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -325,6 +327,14 @@ CtlCall _callFor(CtlRoute route, String? kind) {
         'mediaKind': kind,
         'key': key,
         'keys': <String>[key],
+      },
+      // 导入先核对参数、再判只读门：参数不合法的话各状态都先回 400，看不到门。
+      // （`kind` 可省，且不收 pdf / music，所以不传。）
+      if (route.pattern == kLibraryCtlImportPath) ...<String, Object?>{
+        'kind': null,
+        'paths': <String>[
+          Platform.isWindows ? r'C:\gate\1.epub' : '/gate/1.epub',
+        ],
       },
     },
   );
