@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -9,14 +8,14 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
+import '../anki_local_media.dart'
+    show downloadRemoteAudioToStagingFile, writeAnkiMediaStagingFile;
 import '../anki_context_slots.dart';
 import '../anki_models.dart';
 import '../anki_note_handle.dart';
 import '../card_source_link.dart';
 import '../fushi_card_fields.dart';
 import '../anki_note_type_definition.dart';
-import '../anki_remote_media_http.dart';
 import '../base_anki_repository.dart';
 import '../main_definition_swap.dart';
 import '../mining_request_overrides.dart';
@@ -184,23 +183,7 @@ class AnkiRepository extends BaseAnkiRepository {
         );
       }
 
-      final updated = await updateSettings((current) {
-        final selectedDeck = selectDeckAfterFetch(decks, current);
-        final selectedNoteType = selectNoteTypeAfterFetch(noteTypes, current);
-        return current.copyWith(
-          selectedDeckId: selectedDeck.id,
-          selectedDeckName: selectedDeck.name,
-          selectedNoteTypeId: selectedNoteType.id,
-          selectedNoteTypeName: selectedNoteType.name,
-          availableDecks: decks,
-          availableNoteTypes: noteTypes,
-          fieldMappings: fieldMappingsAfterFetch(selectedNoteType, current),
-        );
-      });
-      return AnkiFetchResult.success(
-        decks: updated.availableDecks,
-        noteTypes: updated.availableNoteTypes,
-      );
+      return persistFetchedConfiguration(decks: decks, noteTypes: noteTypes);
     } on PlatformException catch (e) {
       // TODO-292: carry the stable channel error code (e.g.
       // ANKI_COLLECTION_UNAVAILABLE) back to the UI so it can map a known
@@ -278,41 +261,12 @@ class AnkiRepository extends BaseAnkiRepository {
     await _ensurePermission();
     final AnkiSettings loaded = await loadSettings();
 
-    // 「高级制卡」的卡组覆盖在 payload 里，目标卡组必须在 payload 解析**之后**才能定
-    // （见 resolveTargetDeck）。解析失败时沿用旧判定次序：设置里根本没有卡组 → 仍报
-    // notConfigured（旧代码先查卡组），否则报同样的 payload failure。
-    final AnkiMiningPayload payload;
-    try {
-      final json = Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map);
-      payload = AnkiMiningPayload.fromJson(json);
-    } catch (e, stack) {
-      if (resolveSelectedDeck(loaded) == null) {
-        return const MineOutcome.notConfigured();
-      }
-      return MineOutcome.failure(
-        'Invalid card data (payload parse failed): $e',
-        error: e,
-        stackTrace: stack,
-      );
-    }
-    // 这一次的制卡方案（笔记类型 / 字段模板）叠到设置上，下面一律用这一份。
-    final AnkiSettings settings = loaded.forRequest(payload.overrides);
-
-    // 覆盖卡组命中时即便设置里没选卡组也能落卡（它取自 availableDecks，是用户这一次
-    // 明确挑的）；没有覆盖 / 没命中 → 退回设置卡组，为空仍是 notConfigured。
-    final AnkiDeck? deck = resolveTargetDeck(settings, payload);
-    if (deck == null) return const MineOutcome.notConfigured();
-
-    final noteType =
-        settings.availableNoteTypes.firstWhereOrNull(
-          (t) => t.id == settings.selectedNoteTypeId,
-        ) ??
-        (settings.selectedNoteTypeName != null
-            ? settings.availableNoteTypes.firstWhereOrNull(
-                (t) => t.name == settings.selectedNoteTypeName,
-              )
-            : null);
-    if (noteType == null) return const MineOutcome.notConfigured();
+    final target = prepareMiningTarget(loaded, rawPayloadJson);
+    if (target.failure != null) return target.failure!;
+    final AnkiMiningPayload payload = target.payload!;
+    final AnkiSettings settings = target.settings!;
+    final AnkiDeck deck = target.deck!;
+    final AnkiNoteType noteType = target.noteType!;
 
     final rendered = await _renderMinedFields(
       settings: settings,
@@ -378,17 +332,10 @@ class AnkiRepository extends BaseAnkiRepository {
     // TODO-062: append the `fushi` tag (de-duped, order preserved) to the
     // user's configured tags via the shared base helper — same behavior as the
     // AnkiConnect backend.
-    final tags = buildNoteTags(
+    final tags = buildNoteTagsForContext(
       await newNoteUserTags(settings, context),
-      source: context.source,
-      includeHibiki: settings.tagIncludeHibiki,
-      includeCategory: settings.tagIncludeCategory,
-      nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
-      // TODO-681 / BUG-393：调用方按「自动添加书名到标签」开关注入已清洗书名/番名标签
-      // （书籍/视频同语义）；关闭或无标题时为 null，buildNoteTags 不追加。
-      titleTag: context.bookTitleTag,
-      // 合集/系列名标签（同上开关）：视频=播放列表系列名、书籍=所属合集名；不属合集时 null。
-      collectionTag: context.collectionTag,
+      settings,
+      context,
     );
 
     try {
@@ -574,19 +521,9 @@ class AnkiRepository extends BaseAnkiRepository {
       // 在 requestAnkidroidPermissions 上，所以每个碰 provider 的用户主动入口都得
       // 先过这道门 —— 漏掉就等于该入口再也弹不出权限框，只剩 PERMISSION_DENIED。
       await _ensurePermission();
-      final AnkiMiningPayload payload;
-      try {
-        final json = Map<String, dynamic>.from(
-          jsonDecode(rawPayloadJson) as Map,
-        );
-        payload = AnkiMiningPayload.fromJson(json);
-      } catch (e, stack) {
-        return MineOutcome.failure(
-          'Invalid card data (payload parse failed): $e',
-          error: e,
-          stackTrace: stack,
-        );
-      }
+      final parsed = parseMiningPayload(rawPayloadJson);
+      if (parsed.failure != null) return parsed.failure!;
+      final AnkiMiningPayload payload = parsed.payload!;
       final AnkiSettings settings = (await loadSettings()).forRequest(
         payload.overrides,
       );
@@ -664,14 +601,10 @@ class AnkiRepository extends BaseAnkiRepository {
       }
 
       // BUG-2606：与 [mineEntry] 同一组标签、同一个 helper。
-      final List<String> tags = buildNoteTags(
+      final List<String> tags = buildNoteTagsForContext(
         settings.noteTags,
-        source: context.source,
-        includeHibiki: settings.tagIncludeHibiki,
-        includeCategory: settings.tagIncludeCategory,
-        nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
-        titleTag: context.bookTitleTag,
-        collectionTag: context.collectionTag,
+        settings,
+        context,
       );
 
       try {
@@ -1275,42 +1208,17 @@ class AnkiRepository extends BaseAnkiRepository {
               ? AudioFetchOutcome.stored(localRef)
               : const AudioFetchOutcome.none();
         case AnkiAudioRefKind.remoteUrl:
-          // BUG-1498：任意公网 URL（Forvo / 词典音频源），必须经应用代理出口。
-          final client = createAnkiRemoteMediaHttpClient();
-          try {
-            final request = await client.getUrl(Uri.parse(url));
-            final response = await request.close();
-            // A non-200 returns an HTML/JSON error body; writing it verbatim to
-            // .mp3 would embed a broken "audio" file into the card
-            // (HBK-AUDIT-019). TODO-779: surface the failure instead of dropping
-            // it silently — the card is still created, only the audio is missing.
-            if (response.statusCode != 200) {
-              final reason = audioFetchHttpFailureReason(
-                response.statusCode,
-                url,
-              );
-              debugPrint('AnkiRepository._addRemoteAudio: $reason');
-              return AudioFetchOutcome.failed(reason);
-            }
-            final bytes = await response.fold<List<int>>(
-              [],
-              (a, b) => a..addAll(b),
+          final remote = await downloadRemoteAudioToStagingFile(
+            url,
+            httpFailureReason: audioFetchHttpFailureReason,
+          );
+          if (remote.httpFailureReason != null) {
+            debugPrint(
+              'AnkiRepository._addRemoteAudio: ${remote.httpFailureReason}',
             );
-            final ext = _audioExtension(response.headers.contentType, url);
-            // BUG-933：远端音频 sha256 卸到后台 isolate。
-            final preferredName = await fushiAnkiMediaFilenameForBytesAsync(
-              prefix: 'fushi_audio_',
-              bytes: bytes,
-              sourceName: url,
-              fallbackExtension: ext,
-            );
-            audioFile = await writeAnkiMediaStagingFile(
-              preferredName,
-              bytes: bytes,
-            );
-          } finally {
-            client.close();
+            return AudioFetchOutcome.failed(remote.httpFailureReason!);
           }
+          audioFile = remote.file!;
       }
       // Every switch branch above either returns or assigns audioFile, so it is
       // non-null here; only existence can still fail (missing local file or a
@@ -1419,36 +1327,6 @@ class AnkiRepository extends BaseAnkiRepository {
     final dir = Directory(ankiDictionaryMediaCacheDirPath());
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;
-  }
-
-  String _audioExtension(ContentType? contentType, String url) {
-    switch (contentType?.mimeType) {
-      case 'audio/mpeg':
-        return 'mp3';
-      case 'audio/aac':
-        return 'aac';
-      case 'audio/mp4':
-      case 'audio/x-m4a':
-        return 'm4a';
-      case 'audio/wav':
-      case 'audio/x-wav':
-        return 'wav';
-      case 'audio/ogg':
-      case 'audio/opus':
-        return 'ogg';
-      case 'audio/webm':
-        return 'webm';
-      case 'audio/flac':
-      case 'audio/x-flac':
-        return 'flac';
-    }
-    final path = Uri.tryParse(url)?.path ?? url;
-    final lastDot = path.lastIndexOf('.');
-    final lastSlash = path.lastIndexOf('/');
-    if (lastDot > lastSlash && lastDot < path.length - 1) {
-      return path.substring(lastDot + 1).toLowerCase();
-    }
-    return 'mp3';
   }
 
   int _findReadingFieldIndex(
