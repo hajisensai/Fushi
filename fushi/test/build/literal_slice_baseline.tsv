@@ -753,17 +753,6 @@ test/shortcuts/visual_settings_page_guard_test.dart	1
 test/srs/srs_card_visual_viewport_pin_test.dart	1
 test/srs/srs_conflicts_group_count_test.dart	1
 test/srs/srs_sync_scheduler_test.dart	1
-test/startup/data_root_unavailable_escape_guard_test.dart	2
-test/startup/desktop_window_state_memory_test.dart	1
-test/startup/exit_flush_test.dart	2
-test/startup/headless_launch_entry_guard_test.dart	2
-test/startup/root_app_view_test.dart	1
-test/startup/webview_prewarm_gating_test.dart	1
-test/stats/stat_range_test.dart	1
-test/stats/study_char_caliber_guard_test.dart	1
-test/stats/study_diag_log_test.dart	2
-test/storage/app_paths_data_root_timeout_test.dart	1
-test/storage/data_root_migration_view_test.dart	1
 test/sync/app_host_assembly_parity_doc_test.dart	2
 test/sync/backup_device_local_leak_guard_test.dart	7
 test/sync/backup_export_file_picker_guard_test.dart	1

@@ -8,43 +8,62 @@ library;
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
-  final String mainSrc = maskComments(File('lib/main.dart').readAsStringSync());
-  final int mainStart = mainSrc.indexOf(
-    'void main([List<String> args = const <String>[]])',
-  );
-  final int mainEnd = mainSrc.indexOf('class FushiReaderApp ', mainStart);
-  final String mainBody = mainSrc.substring(mainStart, mainEnd);
+  final DartSource mainAst = DartSource.library('lib/main.dart');
+  final FunctionBody mainFnBody = mainAst.body('main');
+  final String mainBody = mainAst.code(mainFnBody);
+  final String initBody = mainAst.bodyCode('_initialiseMain');
 
-  int at(String needle) {
-    final int i = mainBody.indexOf(needle);
-    expect(i, isNonNegative, reason: 'main() 里找不到 $needle');
+  int atIn(String source, String where, String needle) {
+    final int i = source.indexOf(needle);
+    expect(i, isNonNegative, reason: '$where 里找不到 $needle');
     return i;
   }
 
   test('精简入口是 binding 初始化之后的第一步', () {
-    final int binding = at('FushiWidgetsFlutterBinding.ensureInitialized();');
-    final int gate = at('await holdHeadlessLaunchUntilUi(binding: binding);');
-    expect(gate, greaterThan(binding));
-    // binding 与这一关之间不许夹别的语句（只允许空白）。
-    final String between = mainBody.substring(
-      mainBody.indexOf(';', binding) + 1,
-      gate,
-    );
-    expect(between.trim(), isEmpty, reason: '这一关之前跑的都会在无界面引擎里执行');
+    final List<Statement> bindingStmts = <Statement>[
+      for (final Statement stmt in nodesOf<Statement>(mainFnBody))
+        if (stmt is VariableDeclarationStatement &&
+            mainAst
+                .code(stmt)
+                .contains('FushiWidgetsFlutterBinding.ensureInitialized()'))
+          stmt,
+    ];
+    expect(bindingStmts, hasLength(1), reason: 'main() 应恰有 1 处 binding 初始化');
+    final List<Statement> afterBinding = statementsAfter(bindingStmts.single);
     expect(
-      'await holdHeadlessLaunchUntilUi('.allMatches(mainBody).length,
-      1,
+      afterBinding,
+      isNotEmpty,
+      reason: 'binding 初始化之后必须紧跟 holdHeadlessLaunchUntilUi',
+    );
+    // binding 与这一关之间不许夹别的语句。
+    expect(
+      sameCode(
+        afterBinding.first.toSource(),
+        'await holdHeadlessLaunchUntilUi(binding: binding);',
+      ),
+      isTrue,
+      reason: '这一关之前跑的都会在无界面引擎里执行',
+    );
+    expect(
+      callsNamed(mainFnBody, 'holdHeadlessLaunchUntilUi'),
+      hasLength(1),
       reason: '只拦一次',
     );
   });
 
   test('完整初始化的每一步都排在这一关之后', () {
-    final int gate = at('await holdHeadlessLaunchUntilUi(');
+    final int gate = atIn(
+      mainBody,
+      'main()',
+      'await holdHeadlessLaunchUntilUi(',
+    );
     for (final String step in <String>[
       // 数据目录搬迁 / prefs：完整初始化的第一批 IO。
       'await migrateLegacySupportDir();',
@@ -53,6 +72,16 @@ void main() {
       // UI。
       'runApp(',
       'SystemChrome.setPreferredOrientations(',
+      // 完整初始化主体委托给 _initialiseMain。
+      '_initialiseMain(',
+    ]) {
+      expect(
+        atIn(mainBody, 'main()', step),
+        greaterThan(gate),
+        reason: '$step 必须在精简入口之后',
+      );
+    }
+    for (final String step in <String>[
       // 会话标记 / 进程退出记录（process_exit 通道）/ 闪退判定。
       'await ErrorLogService.instance.init();',
       'PreviousExitLog.foldIntoErrorLog()',
@@ -62,15 +91,23 @@ void main() {
       // 数据库 / 同步 / 词典。
       'await appModel.initialise();',
     ]) {
-      expect(at(step), greaterThan(gate), reason: '$step 必须在精简入口之后');
+      atIn(initBody, '_initialiseMain()', step);
     }
   });
 
   test('等过界面的进程在错误日志里留证据', () {
-    final int logInit = at('await ErrorLogService.instance.init();');
-    final int note = at('lastHeadlessLaunchOutcome?.describe()');
+    final int logInit = atIn(
+      initBody,
+      '_initialiseMain()',
+      'await ErrorLogService.instance.init();',
+    );
+    final int note = atIn(
+      initBody,
+      '_initialiseMain()',
+      'lastHeadlessLaunchOutcome?.describe()',
+    );
     expect(note, greaterThan(logInit));
-    expect(mainBody, contains('kHeadlessLaunchLogSource'));
+    expect(initBody, contains('kHeadlessLaunchLogSource'));
   });
 
   test('Android：放行后调用的通道都在 configureFlutterEngine 里注册（onResume 之前）', () {
@@ -81,12 +118,12 @@ void main() {
     );
     // 缓存引擎被 Activity 接管的前提：MainActivity 用 audio_service 的缓存引擎。
     expect(java, contains('class MainActivity extends AudioServiceActivity'));
-    final int cfg = java.indexOf(
-      'public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine)',
+    final String body = maskComments(
+      methodBody(
+        java,
+        'public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine)',
+      ),
     );
-    expect(cfg, isNonNegative);
-    final int cfgEnd = java.indexOf('\n    }\n', cfg);
-    final String body = java.substring(cfg, cfgEnd);
     // 主引擎的 app 通道（含 process_exit / tts）全部在这一处经通道清单生成的绑定接口注册。
     expect(
       body,

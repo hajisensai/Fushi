@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 bool hasExitFlushRegistration(String source) {
@@ -167,7 +169,9 @@ void main() {
   group(
     'source guard: main.dart desktop close = fast exit, not engine teardown',
     () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      const String mainPath = 'lib/main.dart';
+      final String main = File(mainPath).readAsStringSync();
+      final DartSource mainAst = DartSource.library(mainPath);
 
       test('onWindowClose no longer synchronously tears down the engine', () {
         expect(
@@ -234,24 +238,21 @@ void main() {
       );
 
       test('Android view events return before destructive detach cleanup', () {
-        final int lifecycleAt = main.indexOf(
-          'void didChangeAppLifecycleState(AppLifecycleState state)',
+        final FunctionBody lifecycleBody = mainAst.body(
+          'didChangeAppLifecycleState',
         );
-        expect(lifecycleAt, greaterThanOrEqualTo(0));
         // resumed 分支里另有 Android 专属的偏好重读（BUG-4289），所以不能取方法里第一个
-        // `if (Platform.isAndroid)`：以 view lifecycle 交接为锚，回找它所在的早返回块。
-        final int handoffAt = main.indexOf(
-          '_androidViewLifecycle.handleState(state)',
-          lifecycleAt,
-        );
-        expect(handoffAt, greaterThan(lifecycleAt));
-        final int androidAt = main.lastIndexOf(
-          'if (Platform.isAndroid)',
-          handoffAt,
-        );
-        expect(androidAt, greaterThan(lifecycleAt));
-        final int androidEnd = main.indexOf('\n    }', androidAt);
-        final String android = main.substring(androidAt, androidEnd);
+        // `if (Platform.isAndroid)`：按 AST 找含 view lifecycle 交接的早返回块。
+        final List<IfStatement> androidGuards = <IfStatement>[
+          for (final IfStatement stmt in nodesOf<IfStatement>(lifecycleBody))
+            if (sameCode(stmt.expression.toSource(), 'Platform.isAndroid') &&
+                mainAst
+                    .code(stmt)
+                    .contains('_androidViewLifecycle.handleState(state)'))
+              stmt,
+        ];
+        expect(androidGuards, hasLength(1));
+        final String android = mainAst.code(androidGuards.single);
         expect(android, contains('_androidViewLifecycle.handleState(state)'));
         expect(android, contains('return;'));
         expect(android, isNot(contains('_flushAndCloseForLifecycleDetach')));
@@ -262,16 +263,9 @@ void main() {
       test(
         'non-Android detach fallback flushes before closing the database',
         () {
-          final int hookAt = main.indexOf(
-            '_flushAndCloseForLifecycleDetach() async',
+          final String body = mainAst.bodyCode(
+            '_flushAndCloseForLifecycleDetach',
           );
-          expect(
-            hookAt,
-            greaterThanOrEqualTo(0),
-            reason: 'non-Android fallback must retain its existing exit gate',
-          );
-
-          final String body = main.substring(hookAt);
           final int flushAt = body.indexOf(
             'ExitFlushRegistry.instance.flushAll()',
           );
@@ -307,10 +301,10 @@ void main() {
         reason: 'dispose 必须注销，避免对已销毁页面 flush',
       );
       // 退出 flush 不得依赖 WebView eval（退出期 WebView2 正在拆，eval 会挂死退出）。
-      final int methodAt = reader.indexOf('_flushAllForProcessExit() async');
-      expect(methodAt, greaterThanOrEqualTo(0));
-      final int methodEnd = reader.indexOf('\n  }', methodAt);
-      final String body = reader.substring(methodAt, methodEnd);
+      final DartSource readerAst = DartSource.library(
+        'lib/src/pages/implementations/reader_fushi_page.dart',
+      );
+      final String body = readerAst.bodyCode('_flushAllForProcessExit');
       expect(
         body.contains('_syncPositionFromWebViewProgress'),
         isFalse,

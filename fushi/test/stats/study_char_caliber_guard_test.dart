@@ -398,14 +398,12 @@ void main() {
   /// 形态（守卫 `test/tools/source_guard_adoption_test.dart`）：它放过块注释与行尾注释，
   /// 删行还会让下标与原文错位。
   List<String> jsFunctionBodies(String source, String header) {
-    final List<String> lines = source.split('\n');
+    final List<String> lines = maskJsComments(source).split('\n');
     final List<String> bodies = <String>[];
     for (int i = 0; i < lines.length; i++) {
       final String line = lines[i];
       final int at = line.indexOf(header);
       if (at < 0) continue;
-      // 注释行里的同名文本不算（这三份文件的注释里确实反复提到这些函数名）。
-      if (line.substring(0, at).contains('//')) continue;
       final String indent = RegExp(r'^\s*').firstMatch(line)!.group(0)!;
       final StringBuffer body = StringBuffer();
       bool closed = false;

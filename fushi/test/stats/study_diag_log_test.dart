@@ -7,6 +7,7 @@ import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 用户 2026-09-12：「要有个导出日志的方式用于排查阅读速度异常」。
@@ -145,26 +146,18 @@ void main() {
     });
 
     test('设置 › 诊断：导出动作走 saveLogToFile + buildStudyDiagExport', () {
-      final String settings = File(
-        'lib/src/settings/settings_schema_system.dart',
-      ).readAsStringSync();
+      const String settingsPath =
+          'lib/src/settings/settings_schema_system.dart';
+      final String settings = File(settingsPath).readAsStringSync();
       expect(settings, contains("id: 'diagnostics.study_diag_export'"));
       expect(settings, contains('onTap: _exportStudyDiagLog,'));
-      final int fn = settings.indexOf('Future<void> _exportStudyDiagLog(');
-      expect(fn, greaterThanOrEqualTo(0));
-      final String body = settings.substring(fn, settings.indexOf('\n}\n', fn));
+      final DartSource settingsAst = DartSource.library(settingsPath);
+      final String body = settingsAst.bodyCode('_exportStudyDiagLog');
       // 正文组装抽成 _buildStudyDiagLog，供 UI 导出与控制通道（cli:）共用同一份
       // 正文与参数；守卫跟着两跳：动作走 _buildStudyDiagLog，它再走
       // buildStudyDiagExport。
       expect(body, contains('_buildStudyDiagLog('));
-      final int builder = settings.indexOf(
-        'Future<String> _buildStudyDiagLog(',
-      );
-      expect(builder, greaterThanOrEqualTo(0));
-      final String builderBody = settings.substring(
-        builder,
-        settings.indexOf(');\n', builder),
-      );
+      final String builderBody = settingsAst.bodyCode('_buildStudyDiagLog');
       expect(builderBody, contains('=> buildStudyDiagExport('));
       expect(builderBody, contains('appModel.database'));
       expect(body, contains('saveLogToFile('));
