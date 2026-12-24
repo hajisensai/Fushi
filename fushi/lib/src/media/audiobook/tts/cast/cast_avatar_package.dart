@@ -13,7 +13,6 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 import 'package:fushi_engine/tts/cast/cast_avatar_package.dart';
-import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_origins.dart';
