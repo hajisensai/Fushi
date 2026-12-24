@@ -58,6 +58,11 @@ abstract interface class SchedWakeable {
   /// no node yet. Called often; asks for the machine when that is worth it
   /// and it was not asked for just now.
   void wanted(Duration waiting, {required void Function(String line) log});
+
+  /// It is not there yet, but has just been asked for (or is, as soon as
+  /// anything waits): worth waiting for. False again once it is late, so that
+  /// nothing waits for a machine that will not come.
+  bool get coming;
 }
 
 class SchedCloudConfig {
@@ -222,6 +227,11 @@ const Duration kSchedCloudWakeRest = Duration(hours: 6);
 /// One machine more for each of these waiting: below it, another machine's
 /// own start takes longer than it saves.
 const Duration kSchedCloudWorkPerMachine = Duration(minutes: 8);
+
+/// How long long work waits for a machine that was asked for before it starts
+/// elsewhere ([SchedWakeable.coming]). Measured 2026-12-24: 3 min 14 s and
+/// 3 min 38 s from asking to its first word.
+const Duration kSchedCloudArrival = Duration(minutes: 6);
 
 /// How often a call's answer is looked for.
 const Duration kSchedCloudPoll = Duration(seconds: 3);
@@ -701,9 +711,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     platform: DistPlatform.linux,
     host: 'cloud@$name',
     workdir: 'fushi-dist/$boot',
-    // Nothing else runs there, and it has no swap.
+    // Nothing else runs there, and it has no swap. 9/10 of its 16 GB: a full
+    // analyze peaked at 11462 MB there (2026-12-24) and books a tenth more,
+    // which 4/5 barely held.
     dedicatedMemory: true,
-    memBudgetShare: (num: 4, den: 5),
+    memBudgetShare: (num: 9, den: 10),
   );
 
   late final DistWorkerConfig _any = _config('0' * 16);
@@ -714,6 +726,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   /// ready() until yieldSlot(): the node in between stays the one it was.
   bool _inUse = false;
   bool _waking = false;
+
+  /// Since when work waits for this machine and none was there, and when the
+  /// one that is up was first seen (this scheduler's own observations).
+  int? _wantedMs;
+  int? _seenMs;
 
   SchedRemoteFailure _down() =>
       SchedRemoteFailure(SchedRemoteFailureKind.unreachable, link.downWhy);
@@ -903,7 +920,24 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
         '${r.why == null ? '' : ': ${r.why}'}';
   }
 
+  @override
+  bool get coming {
+    if (_closing != null) return false;
+    bool within(int sinceMs) =>
+        _clock().millisecondsSinceEpoch - sinceMs <
+        kSchedCloudArrival.inMilliseconds;
+    // Up, and not known to be fit for work yet: one probe away from it.
+    if (link.up != null) return _seenMs != null && within(_seenMs!);
+    final ({int askedMs, int tries, String? why}) last = _read();
+    if (last.why != null || last.tries > 1) return false;
+    if (last.tries == 1) return within(last.askedMs);
+    // Not asked for: the first machine is with any work that waits.
+    return link.machine == 1 && (_wantedMs == null || within(_wantedMs!));
+  }
+
   void _answered(CloudOut up) {
+    _wantedMs = null;
+    _seenMs ??= _clock().millisecondsSinceEpoch;
     if (_read().tries != 0) _write(askedMs: 0, tries: 0);
   }
 
@@ -911,6 +945,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   void wanted(Duration waiting, {required void Function(String line) log}) {
     if (_waking || _closing != null || link.up != null) return;
     if (waiting <= kSchedCloudWorkPerMachine * (link.machine - 1)) return;
+    _seenMs = null;
+    _wantedMs ??= _clock().millisecondsSinceEpoch;
     final ({int askedMs, int tries, String? why}) last = _read();
     final int now = _clock().millisecondsSinceEpoch;
     final Duration rest = last.tries >= kSchedCloudWakeTries

@@ -7,8 +7,10 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/sched/sched_launch.dart' show kSchedGenerationFile;
 import '../../tool/sched/sched_model.dart'
     show SchedPriority, kLocalGatePriorityEnv;
+import '../../tool/test_flow/cloud_credit.dart' show CloudUnproven;
 import '../../tool/test_flow/local_gate_baseline.dart';
 
 void main() {
@@ -513,6 +515,121 @@ void main() {
       expect(v.ok, isTrue);
       expect(v.summary, contains('1 suite(s) no node can run'));
     });
+  });
+
+  group('云端跑过的一轮：证不了的不带云端重跑，以重跑为准', () {
+    GateSuiteRun run(String suite, String node, {bool ok = true}) =>
+        GateSuiteRun(
+          suite: suite,
+          node: node,
+          ok: ok,
+          failing: ok ? const <String>{} : const <String>{'test: t'},
+        );
+    GateDistRun dist(
+      List<GateSuiteRun> runs, {
+      Set<String> noFairRun = const <String>{},
+    }) => GateDistRun(
+      suites: <String, GateSuiteRun>{
+        for (final GateSuiteRun r in runs) r.suite: r,
+      },
+      reruns: const <String, List<GateSuiteRun>>{},
+      noFairRun: noFairRun,
+      leftToCi: const <String>{},
+    );
+    const List<String> files = <String>['a', 'b', 'c'];
+    final GateDistRun first = dist(<GateSuiteRun>[
+      run('a', 'cloud-1'),
+      run('b', 'cloud-1', ok: false),
+    ]);
+    const CloudUnproven unproven = CloudUnproven(
+      used: true,
+      ran: true,
+      why: <String, List<String>>{
+        'b': <String>['red'],
+      },
+    );
+
+    test('重跑哪些：证不了的，加上没有一次算数的；没用过云端就一个不多跑', () {
+      expect(gateSuitesAgain(first, unproven, files), <String>{'b', 'c'});
+      expect(
+        gateSuitesAgain(first, const CloudUnproven.none(), files),
+        isEmpty,
+      );
+      expect(
+        gateSuitesAgain(
+          first,
+          const CloudUnproven(
+            used: true,
+            ran: true,
+            why: <String, List<String>>{},
+            unreadable: true,
+          ),
+          files,
+        ),
+        files.toSet(),
+      );
+    });
+
+    test('重跑全绿才绿；红的、没跑成的都不放过', () {
+      const Set<String> again = <String>{'b', 'c'};
+      GateVerdict judge(GateDistRun second, GateVerdict later) => judgeRunAgain(
+        first.replaced(again, second),
+        later,
+        files: files,
+        again: again,
+      );
+      const GateVerdict pass = GateVerdict.pass('2 tests passed');
+      final GateDistRun green = dist(<GateSuiteRun>[
+        run('b', 'local'),
+        run('c', 'local'),
+      ]);
+      expect(judge(green, pass).ok, isTrue);
+      expect(judge(green, const GateVerdict.fail('exit 71')).ok, isFalse);
+      expect(judge(green, const GateVerdict.fail(kNoTestsRan)).ok, isTrue);
+      expect(judge(dist(<GateSuiteRun>[run('b', 'local')]), pass).ok, isFalse);
+      final GateDistRun red = dist(<GateSuiteRun>[
+        run('b', 'local', ok: false),
+        run('c', 'local'),
+      ]);
+      expect(judge(red, const GateVerdict.fail('FAILED')).ok, isFalse);
+      expect(first.replaced(again, red).red.single.node, 'local');
+      expect(
+        judgeRunAgain(
+          dist(<GateSuiteRun>[for (final String f in files) run(f, 'local')]),
+          const GateVerdict.fail(kNoTestsRan),
+          files: files,
+          again: files.toSet(),
+        ).ok,
+        isFalse,
+        reason: '一条都没跑不算结果',
+      );
+    });
+  });
+
+  test('被验提交的调度器比 develop 旧：连共用的，才上得了云；没发布的不连', () {
+    final Directory dir = Directory.systemTemp.createTempSync('gate_head');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    bool uses(int? head, {int? released = 60}) {
+      final File record = File('${dir.path}/$kSchedGenerationFile');
+      record.parent.createSync(recursive: true);
+      record.writeAsStringSync(
+        head == null ? '{}' : '{"generation": $head, "behaviourHash": "x"}',
+      );
+      return gateHeadUsesShared(
+        dir.path,
+        released: (String _) => released == null
+            ? null
+            : (generation: released, behaviourHash: 'y'),
+      );
+    }
+
+    expect(uses(59), isTrue);
+    expect(uses(58), isTrue);
+    expect(uses(57), isFalse, reason: '那时替 GitHub 跑的分片还不会说可以上云');
+    expect(uses(60), isFalse, reason: '同一代：发布的自己就连共用的');
+    expect(uses(61), isFalse);
+    expect(uses(null), isFalse);
+    expect(uses(59, released: null), isFalse);
   });
 
   group('judgeDistAnalyze', () {

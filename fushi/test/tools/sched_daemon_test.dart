@@ -13,6 +13,7 @@ import '../../tool/sched/sched_peaks.dart' show kSchedPeaksFile;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
+import '../../tool/sched/sched_remote_cloud.dart' show SchedWakeable;
 import '../../tool/sched/sched_remote_nodes.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
@@ -3376,6 +3377,38 @@ void main() {
       },
     );
 
+    test('an analyze of the whole app asks a cloud machine for what one took, '
+        'not for all it had free at the probe', () async {
+      final _FakeCloud r = _FakeCloud('cloud-1')
+        ..memTotalMb = 16087
+        ..memIdleMb = 15177;
+      await startDaemon(place: schedPlace, remotes: <SchedRemote>[r]);
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'dist_test$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          jobReq(
+            1,
+            localAllowed: false,
+            kind: SchedJobKind.analyze,
+            work: const SchedAnalyzeWork(
+              options: <String>[],
+              paths: <String>[],
+            ),
+            bookMb: 19456,
+            capMb: 16384,
+          ),
+        ),
+      );
+      await _until(() => r.running.isNotEmpty);
+      expect(r.memoryAsked.single!.needMb, kSchedCloudAnalyzeMb);
+      r.finish(r.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+    });
+
     test('a job whose measurement there is past the room waits for the node '
         '(unavailable, not "cannot run"), is never sent there to be '
         'refused, and is handed back after stalledFor', () async {
@@ -4249,6 +4282,19 @@ class _GreedyPolicy {
 /// [r] as a config entry that says [spec] of it.
 SchedRemoteEntry _entry(SchedRemote r, {String spec = ''}) =>
     SchedRemoteEntry(name: r.name, spec: spec, make: () => r);
+
+class _FakeCloud extends _FakeRemote implements SchedWakeable {
+  _FakeCloud(super.name) : super(platform: DistPlatform.linux);
+
+  @override
+  HeavyBudgetShare get memBudgetShare => (num: 9, den: 10);
+
+  @override
+  bool get coming => false;
+
+  @override
+  void wanted(Duration waiting, {required void Function(String line) log}) {}
+}
 
 class _FakeRemote implements SchedRemote {
   _FakeRemote(this.name, {this.platform = DistPlatform.macos, this.slots = 1});

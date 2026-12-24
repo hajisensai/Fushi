@@ -98,12 +98,13 @@ const String kSchedAssistPurpose = 'dist_assist';
 /// Ends the hello purpose of a client whose jobs may go to a cloud machine
 /// ([SchedNode.cloud]). A cloud session is not allowed to say what CI goes
 /// by; this machine's tool/local_gate.dart does, with its owner's sign-in. It
-/// sets [kSchedNoCloudEnv] for everything it runs, so nothing of a gate goes
-/// there, but for one thing: the unit shards it runs in place of queued
-/// hosted ones ([kSchedAssistPurpose]) carry [kSchedAssistCloudEnv] unless
-/// the owner turned that off (SchedCloudConfig.countForCi), and count only
-/// when nothing in them was left out (test_flow/cloud_credit.dart). A client
-/// that says nothing -- an older checkout's gate -- gets no cloud machine.
+/// sets [kSchedNoCloudEnv] for everything it runs, but for what it checks
+/// before believing it (test_flow/cloud_credit.dart), unless the owner turned
+/// that off (SchedCloudConfig.countForCi): the unit shards it runs in place
+/// of queued hosted ones ([kSchedAssistPurpose], [kSchedAssistCloudEnv]), and
+/// the merge gate's own tests and analyze, of which anything but a proven
+/// green runs again without a cloud machine. A client that says nothing -- an
+/// older checkout's gate -- gets no cloud machine.
 const String kSchedCloudPurposeSuffix = ' +cloud';
 const String kSchedNoCloudEnv = 'FUSHI_SCHED_NO_CLOUD';
 const String kSchedAssistCloudEnv = 'FUSHI_SCHED_ASSIST_CLOUD';
@@ -149,6 +150,20 @@ const Map<String, String> kSchedCloudUnfit = <String, String>{
 /// worth the way there. Anything longer leaves this machine alone while one
 /// is up (sched_policy.dart _sparedBar).
 const int kSchedCloudSpareMs = 20000;
+
+/// With at least this left to run, a job of tests that a cloud machine could
+/// take waits for one that is coming ([SchedNode.coming]) instead of starting
+/// here: one is there about 3 and ready about 5 minutes after it was asked
+/// for (measured 2026-12-24). An analyze of the whole app always does: it took
+/// the owner's machine 24 to 29 minutes, a cloud machine 6.
+const int kSchedCloudWaitMs = 300000;
+
+/// What an analyze of the whole app is estimated to take on a cloud machine
+/// before that very machine has measured it: 11462 MB at its peak there
+/// (2026-12-24), and some room. They are all alike and each is new, so the
+/// room of the last probe, all of a 16 GB machine, would be asked for every
+/// time, and a few MB less free than at the probe turned it away.
+const int kSchedCloudAnalyzeMb = 12800;
 
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
@@ -223,6 +238,7 @@ class SchedNode {
     this.trialOnly = false,
     this.standby = false,
     this.cloud = false,
+    this.coming = false,
   });
 
   final String name;
@@ -230,6 +246,11 @@ class SchedNode {
   /// A cloud machine (sched_remote_cloud.dart): takes only jobs that say so
   /// ([SchedJob.cloudOk]).
   final bool cloud;
+
+  /// A [cloud] machine that is not there yet and should be in a few minutes
+  /// (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
+  /// instead of starting here (sched_policy.dart _sparedBar).
+  final bool coming;
   bool get local => name == kSchedLocalNode;
 
   /// A remote node its owner keeps in reserve (workers.local.json
