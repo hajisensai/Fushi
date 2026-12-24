@@ -46,8 +46,16 @@ const Duration kCloudBeat = Duration(seconds: 45);
 /// No sign of a machine for this long: it is gone (paused, reclaimed).
 const Duration kCloudGone = Duration(seconds: 210);
 
-/// Machines one mailbox may have.
-const int kCloudMachinesMost = 8;
+/// The same of a machine that runs nothing, and how often it looks for work:
+/// GitHub recommends at most 15 reads a second and 6 pushes a minute on one
+/// repository, and the machines share it. (Past the second already with six
+/// of them, 31 in a minute on 2026-12-24, without a refusal.)
+const Duration kCloudIdleBeat = Duration(seconds: 80);
+const Duration kCloudIdleTick = Duration(seconds: 5);
+
+/// Machines one mailbox may have. With more, their reads alone (one each two
+/// seconds while they work) come near GitHub's 15 a second.
+const int kCloudMachinesMost = 16;
 
 enum CloudLeg { inbox, code, outbox }
 

@@ -496,7 +496,8 @@ const int kSchedProtocol = 1;
 ///
 /// 60: an analyze of the whole app leaves this machine to the cloud machines
 /// too, and long work waits a few minutes for one that was asked for instead
-/// of starting here. Wire unchanged.
+/// of starting here. Cloud machines take GitHub's queued shards of drafts too,
+/// and of more than one pull request at once. Wire unchanged.
 const int kSchedGeneration = 60;
 
 /// The delegate wire's version: the part of the protocol

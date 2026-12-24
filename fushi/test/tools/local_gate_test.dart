@@ -7,7 +7,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
-import '../../tool/sched/sched_launch.dart' show kSchedGenerationFile;
+import '../../tool/sched/sched_launch.dart'
+    show SchedReleased, kSchedGenerationFile;
 import '../../tool/sched/sched_model.dart'
     show SchedPriority, kLocalGatePriorityEnv;
 import '../../tool/test_flow/cloud_credit.dart' show CloudUnproven;
@@ -630,6 +631,19 @@ void main() {
     expect(uses(61), isFalse);
     expect(uses(null), isFalse);
     expect(uses(59, released: null), isFalse);
+  });
+
+  test('替 GitHub 跑分片：提交自己改了调度器、或旧到不会说可以上云，就不接', () {
+    const SchedReleased now = (generation: 60, behaviourHash: 'y');
+    bool takes(int head, {String hash = 'x'}) =>
+        assistReachesCloud((generation: head, behaviourHash: hash), now);
+    expect(takes(60, hash: 'y'), isTrue);
+    expect(takes(59), isTrue);
+    expect(takes(57), isFalse);
+    expect(takes(60), isFalse);
+    expect(takes(61), isFalse);
+    expect(assistReachesCloud(null, now), isFalse);
+    expect(assistReachesCloud(now, null), isFalse);
   });
 
   group('judgeDistAnalyze', () {

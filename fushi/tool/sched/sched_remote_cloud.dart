@@ -166,8 +166,22 @@ class SchedCloudConfig {
 /// shards ([SchedCloudConfig.countForCi]); not when there are none, or their
 /// config cannot be used.
 bool schedCloudCounts(String? workersConfig) =>
-    workersConfig != null &&
-    (SchedCloudConfig.usableBeside(workersConfig)?.countForCi ?? false);
+    schedCloudAssistMachines(workersConfig) > 0;
+
+/// How many cloud machines there may be for that; 0 when none.
+int schedCloudAssistMachines(String? workersConfig) {
+  final SchedCloudConfig? c = workersConfig == null
+      ? null
+      : SchedCloudConfig.usableBeside(workersConfig);
+  return c != null && c.countForCi ? c.machines : 0;
+}
+
+/// How many units of one pull request may run on [machines] cloud machines at
+/// once, and how many pull requests: enough that the last batches of one do
+/// not leave machines idle, few enough that each is soon over. 8 machines:
+/// 3 and 3; 16: 5 and 4.
+int schedAssistUnits(int machines) => (1 + machines ~/ 4).clamp(2, 5);
+int schedAssistRuns(int machines) => (1 + machines ~/ 4).clamp(1, 4);
 
 /// Asks for a machine; null when it was asked, else why not. [again]: it may
 /// go through later as things are (the network, a limit); without it, only
@@ -244,22 +258,53 @@ String schedCloudId([Random? random]) {
   ].join();
 }
 
+/// The mailbox's tips for all machines together: one answer of GitHub's names
+/// every branch, so one question each [keep] is enough however many there are.
+class SchedCloudTips {
+  SchedCloudTips(this._read, {this.keep = kSchedCloudPoll});
+
+  final Future<Map<String, String>> Function() _read;
+  final Duration keep;
+  final Stopwatch _age = Stopwatch();
+  Future<Map<String, String>>? _last;
+
+  Future<Map<String, String>> call() {
+    final Future<Map<String, String>>? last = _last;
+    if (last != null && _age.elapsed < keep) return last;
+    _age
+      ..reset()
+      ..start();
+    late final Future<Map<String, String>> asked;
+    asked = _read().onError((Object e, StackTrace st) {
+      // The next one asks again.
+      if (identical(_last, asked)) _last = null;
+      Error.throwWithStackTrace(e, st);
+    });
+    return _last = asked;
+  }
+}
+
 /// This end of the mailbox for machine [machine]: the calls in flight, and
 /// what the machine last said.
 class CloudLink {
   CloudLink({
     required this.machine,
     required this.box,
+    Future<Map<String, String>> Function()? tips,
     this.poll = kSchedCloudPoll,
     this.gone = kCloudGone,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  }) : _tips = tips ?? box.tips,
+       _clock = clock ?? DateTime.now;
 
   final int machine;
   final CloudBox box;
   final Duration poll;
   final Duration gone;
   final DateTime Function() _clock;
+
+  /// The tips of the mailbox, [CloudBox.tips] or [SchedCloudTips].
+  final Future<Map<String, String>> Function() _tips;
 
   final Map<String, _CloudCall> _calls = <String, _CloudCall>{};
   final Stopwatch _sinceBeat = Stopwatch();
@@ -304,7 +349,7 @@ class CloudLink {
 
   Future<void> _look() async {
     final String branch = cloudBranch(machine, CloudLeg.outbox);
-    final String? tip = (await box.tips())[branch];
+    final String? tip = (await _tips())[branch];
     if (tip != null && tip != _outTip) {
       final Map<String, String> files = await box.fetch(branch);
       final String? state = files[kCloudStateFile];
@@ -1008,9 +1053,17 @@ List<SchedRemoteEntry> createCloudRemotes(
   );
   if (config == null) return const <SchedRemoteEntry>[];
   final Directory dir = Directory('${stateDir.path}/cloud');
+  final SchedCloudTips tips = SchedCloudTips(
+    CloudBox(
+      repo: '${dir.path}/tips.git',
+      remote: config.box,
+      scratch: dir,
+    ).tips,
+  );
   CloudSchedRemote node(int k) {
     final CloudLink link = CloudLink(
       machine: k,
+      tips: tips.call,
       box: CloudBox(
         repo: '${dir.path}/box-$k.git',
         remote: config.box,

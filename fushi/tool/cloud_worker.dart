@@ -62,6 +62,8 @@ class CloudWorker {
     required this.log,
     this.tick = const Duration(seconds: 2),
     this.beat = kCloudBeat,
+    this.idleTick = kCloudIdleTick,
+    this.idleBeat = kCloudIdleBeat,
     this.environment = const <String, String>{},
   });
 
@@ -73,6 +75,10 @@ class CloudWorker {
   final Duration idleFor;
   final Duration tick;
   final Duration beat;
+
+  /// [tick] and [beat] while nothing runs here.
+  final Duration idleTick;
+  final Duration idleBeat;
 
   /// Added to the environment of every call.
   final Map<String, String> environment;
@@ -88,6 +94,8 @@ class CloudWorker {
   final Stopwatch _sincePush = Stopwatch()..start();
   final Stopwatch _idle = Stopwatch()..start();
   Map<String, String> _fixed = const <String, String>{};
+
+  bool get _busy => _calls.values.any((_Call c) => !c.over);
 
   /// The libraries another machine compiled, as a checkout
   /// worker_cache.sh can take them from (DIST_NATIVE_PEER).
@@ -118,7 +126,11 @@ class CloudWorker {
           inTip = tip;
         }
         final bool ended = _calls.values.any((_Call c) => c.over && !c.told);
-        if (_dirty || ended || _sincePush.elapsed >= beat) await _push();
+        if (_dirty ||
+            ended ||
+            _sincePush.elapsed >= (_busy ? beat : idleBeat)) {
+          await _push();
+        }
         failures = 0;
       } on Object catch (e) {
         failures++;
@@ -127,7 +139,7 @@ class CloudWorker {
         if (failures > 60) break;
         await Future<void>.delayed(const Duration(seconds: 5));
       }
-      if (_calls.values.any((_Call c) => !c.over)) {
+      if (_busy) {
         _idle.reset();
       } else if (_idle.elapsed >= idleFor) {
         log('nothing for ${idleFor.inMinutes} min');
@@ -137,7 +149,7 @@ class CloudWorker {
         if (nativeTip != _nativeTip) await _fetchNative(nativeTip);
         await _keepNative();
       }
-      await Future<void>.delayed(tick);
+      await Future<void>.delayed(_busy ? tick : idleTick);
     }
     for (final _Call c in _calls.values) {
       if (!c.over) await _steps.end(c.process!);

@@ -158,7 +158,8 @@ import 'sched/sched_model.dart'
         SchedPriority,
         kSchedPriorityEnv,
         localGatePriority;
-import 'sched/sched_remote_cloud.dart' show schedCloudCounts;
+import 'sched/sched_remote_cloud.dart'
+    show schedAssistUnits, schedCloudAssistMachines, schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/cloud_credit.dart';
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
@@ -1252,6 +1253,7 @@ class LocalUnitQueue {
     required this.readStatuses,
     required this.readPlacement,
     this.queuedOnly = false,
+    this.width = kLocalGateUnitConcurrency,
   }) : _remaining = <int>{for (int i = 0; i < total; i++) i};
 
   final int total;
@@ -1259,6 +1261,10 @@ class LocalUnitQueue {
   final Future<List<CommitStatus>?> Function() readStatuses;
   final Future<HostedPlacement> Function() readPlacement;
   final bool queuedOnly;
+
+  /// How many units run at once. What a unit still has to run on this machine
+  /// (a few suites a cloud machine cannot) must not leave those idle.
+  final int width;
   final Set<int> _remaining;
   final List<int> greenElsewhere = <int>[];
   Future<HostedPlacement>? _pending;
@@ -1280,16 +1286,38 @@ class LocalUnitQueue {
   }
 
   bool get hasWork => _remaining.isNotEmpty;
+  int _out = 0;
 
-  /// A full gate must finish the whole suite, so overlap the tail of
-  /// one unit with the next. A helper competes with the hosted queue:
-  /// two partial units earn no credit. Give the first claim the entire
-  /// idle pool, then refresh the queue before taking another. The dist
-  /// scheduler still runs batches on multiple machines concurrently.
+  /// Units overlap, so that the tail of one does not hold the next up.
   Future<void> runWorkers(Future<void> Function() worker) async {
-    final width = queuedOnly ? 1 : kLocalGateUnitConcurrency;
     await Future.wait(<Future<void>>[for (int w = 0; w < width; w++) worker()]);
   }
+
+  /// [claim], and for a helper: while another of its units still runs, waits
+  /// for one to be queued (the matrix may not exist yet when the first is
+  /// claimed). Pair each unit with [finished].
+  Future<({int index, bool hosted})?> next({
+    Duration every = const Duration(seconds: 60),
+  }) async {
+    while (true) {
+      ({int index, bool hosted})? c;
+      try {
+        c = await claim();
+      } on Object {
+        // GitHub not readable: no new unit, and no harm to the one that runs.
+        if (!queuedOnly || _out == 0) rethrow;
+      }
+      if (c != null) {
+        _out++;
+        return c;
+      }
+      if (!queuedOnly || !hasWork || _out == 0) return null;
+      await Future<void>.delayed(every);
+    }
+  }
+
+  /// A unit of [next] is over, whatever came of it.
+  void finished() => _out--;
 
   Future<HostedPlacement> _refresh() async {
     final (statuses, placement) = await (_statuses(), readPlacement()).wait;
@@ -1429,6 +1457,16 @@ bool _gateOnCloud(LocalGateOptions options) =>
     !options.assistHosted &&
     (Platform.environment[kSchedNoCloudEnv] ?? '').isEmpty &&
     schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp));
+
+/// Whether the cloud machines can run anything of a commit with the scheduler
+/// [head] while [released] is develop's. A commit that changes the scheduler
+/// gets one of its own, which has none of them: its shards would wait for a
+/// machine that never comes and hold up the other pull requests.
+bool assistReachesCloud(SchedReleased? head, SchedReleased? released) =>
+    head != null &&
+    released != null &&
+    head.generation >= _kCloudClientGeneration &&
+    (head.generation < released.generation || head == released);
 
 /// The app directory of this very script.
 final String _toolApp = File(Platform.script.toFilePath()).parent.parent.path;
@@ -1883,7 +1921,25 @@ Future<int> _gate(LocalGateOptions o) async {
   if (o.assistHosted) {
     if (units == null) {
       stdout.writeln('LOCAL ASSIST: no shared full suite on $sha');
-      return 0;
+      return 1;
+    }
+    if (schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp))) {
+      final ProcessResult record = Process.runSync('git', <String>[
+        'show',
+        '$sha:fushi/tool/$kSchedGenerationFile',
+      ], workingDirectory: root);
+      if (!assistReachesCloud(
+        record.exitCode == 0
+            ? schedParseGenerationRecord('${record.stdout}')
+            : null,
+        schedReadReleased('$_toolApp/tool'),
+      )) {
+        stdout.writeln(
+          'LOCAL ASSIST: the scheduler of $sha is not one that hands work to '
+          'cloud machines; its shards are left to GitHub',
+        );
+        return 1;
+      }
     }
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
     if (checks == null) return 70;
@@ -3164,6 +3220,13 @@ Future<GateVerdict> _runUnits({
       }
     },
     queuedOnly: o.assistHosted,
+    width: o.assistHosted
+        ? schedAssistUnits(
+            schedCloudAssistMachines(
+              heavyOffloadConfig(Platform.environment, _toolApp),
+            ),
+          )
+        : kLocalGateUnitConcurrency,
     readPlacement: () async {
       final List<Map<String, dynamic>>? rows = await hostedChecks(o.repo, sha);
       if (rows == null && o.assistHosted) {
@@ -3196,106 +3259,112 @@ Future<GateVerdict> _runUnits({
         superseded = true;
         return;
       }
-      final claim = await queue.claim();
+      final claim = await queue.next();
       if (claim == null) return;
-      final int i = claim.index;
-      stdout.writeln(
-        '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
-        '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
-      );
-      final tag = 'unit-$i-of-$total';
-      Future<GateVerdict> run() =>
-          runUnit(tag, shards[i], File('${logs.path}/$tag.log'), timings);
-      final marker = watchGreen ? kGreenUnitFile : kHostedStartedFile;
-      final signal = File('${logs.path}/dist-$tag/$marker');
-      final GateVerdict v = o.assistHosted && assistPlan != null
-          ? await whileAssisting(
-              signal: signal,
-              started: () => hostedTestsStarted(
-                repo: o.repo,
-                sha: sha,
-                plan: assistPlan,
-                index: i,
-                total: total,
-              ),
-              run: run,
-            )
-          : watchGreen
-          ? await whileAssisting(
-              signal: signal,
-              head: head,
-              started: () => queue.confirmed(i),
-              run: run,
-            )
-          : await run();
-      if (watchGreen && head?.superseded == true) {
-        superseded = true;
-        return;
-      }
-      if (watchGreen &&
-          signal.existsSync() &&
-          v.summary.endsWith('NOT RUN - $kGreenUnitReason') &&
-          await queue.confirmed(i)) {
-        greenElsewhere.add(i);
-        stdout.writeln('  [units] $tag: verified elsewhere; no local credit');
-        continue;
-      }
-      if (o.assistHosted &&
-          signal.existsSync() &&
-          v.summary.endsWith('NOT RUN - $kHostedYieldReason')) {
-        stdout.writeln('  [units] $tag: hosted tests started; no local credit');
-        continue;
-      }
-      stdout.writeln('  [units] ${unitContext(i, total)}: $v');
-      if (!v.ok) {
-        // Never written to the unit's status: the hosted shard may green it.
-        red[i] = v.summary;
-        continue;
-      }
-      if (!unitWhollyGreen(v, shards[i])) {
-        notWhole[i] = v;
-        continue;
-      }
-      // Green is not enough when a cloud machine says so: nothing may have
-      // been left out there that GitHub's own shard runs.
-      final CloudCredit cloud = o.assistHosted
-          ? cloudCredit(
-              Directory('${logs.path}/dist-$tag'),
-              skippedByHosted: readHostedSkips(timings),
-            )
-          : const CloudCredit.none();
-      if (cloud.why.isNotEmpty) {
+      try {
+        final int i = claim.index;
         stdout.writeln(
-          '  [units] $tag: left to GitHub, not counted (a suite the machine '
-          'itself gets wrong belongs in kSchedCloudUnfit):',
+          '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
+          '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
         );
-        for (final String w in cloud.why.take(20)) {
-          stdout.writeln('    $w');
+        final tag = 'unit-$i-of-$total';
+        Future<GateVerdict> run() =>
+            runUnit(tag, shards[i], File('${logs.path}/$tag.log'), timings);
+        final marker = watchGreen ? kGreenUnitFile : kHostedStartedFile;
+        final signal = File('${logs.path}/dist-$tag/$marker');
+        final GateVerdict v = o.assistHosted && assistPlan != null
+            ? await whileAssisting(
+                signal: signal,
+                started: () => hostedTestsStarted(
+                  repo: o.repo,
+                  sha: sha,
+                  plan: assistPlan,
+                  index: i,
+                  total: total,
+                ),
+                run: run,
+              )
+            : watchGreen
+            ? await whileAssisting(
+                signal: signal,
+                head: head,
+                started: () => queue.confirmed(i),
+                run: run,
+              )
+            : await run();
+        if (watchGreen && head?.superseded == true) {
+          superseded = true;
+          return;
         }
-        notWhole[i] = v;
-        continue;
-      }
-      ranHere.add(i);
-      // A merge gate's unit was checked as it ran (runSuites).
-      final CloudUnproven rested = cloudUnproven(
-        Directory('${logs.path}/dist-$tag'),
-        skippedByHosted: null,
-      );
-      if (o.postStatus) {
-        await gh(
-          unitStatusCommand(
-            repo: o.repo,
-            sha: sha,
-            index: i,
-            total: total,
-            description: unitDescription(
-              digest: digest,
-              table: table,
-              by: cloud.ran || rested.ran ? 'cloud' : 'local',
-              detail: v.summary,
-            ),
-          ),
+        if (watchGreen &&
+            signal.existsSync() &&
+            v.summary.endsWith('NOT RUN - $kGreenUnitReason') &&
+            await queue.confirmed(i)) {
+          greenElsewhere.add(i);
+          stdout.writeln('  [units] $tag: verified elsewhere; no local credit');
+          continue;
+        }
+        if (o.assistHosted &&
+            signal.existsSync() &&
+            v.summary.endsWith('NOT RUN - $kHostedYieldReason')) {
+          stdout.writeln(
+            '  [units] $tag: hosted tests started; no local credit',
+          );
+          continue;
+        }
+        stdout.writeln('  [units] ${unitContext(i, total)}: $v');
+        if (!v.ok) {
+          // Never written to the unit's status: the hosted shard may green it.
+          red[i] = v.summary;
+          continue;
+        }
+        if (!unitWhollyGreen(v, shards[i])) {
+          notWhole[i] = v;
+          continue;
+        }
+        // Green is not enough when a cloud machine says so: nothing may have
+        // been left out there that GitHub's own shard runs.
+        final CloudCredit cloud = o.assistHosted
+            ? cloudCredit(
+                Directory('${logs.path}/dist-$tag'),
+                skippedByHosted: readHostedSkips(timings),
+              )
+            : const CloudCredit.none();
+        if (cloud.why.isNotEmpty) {
+          stdout.writeln(
+            '  [units] $tag: left to GitHub, not counted (a suite the machine '
+            'itself gets wrong belongs in kSchedCloudUnfit):',
+          );
+          for (final String w in cloud.why.take(20)) {
+            stdout.writeln('    $w');
+          }
+          notWhole[i] = v;
+          continue;
+        }
+        ranHere.add(i);
+        // A merge gate's unit was checked as it ran (runSuites).
+        final CloudUnproven rested = cloudUnproven(
+          Directory('${logs.path}/dist-$tag'),
+          skippedByHosted: null,
         );
+        if (o.postStatus) {
+          await gh(
+            unitStatusCommand(
+              repo: o.repo,
+              sha: sha,
+              index: i,
+              total: total,
+              description: unitDescription(
+                digest: digest,
+                table: table,
+                by: cloud.ran || rested.ran ? 'cloud' : 'local',
+                detail: v.summary,
+              ),
+            ),
+          );
+        }
+      } finally {
+        queue.finished();
       }
     }
   }
