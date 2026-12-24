@@ -13,6 +13,7 @@ const String _about =
     '</ul></li><li>索引<ul>'
     '<li><a href="entry://X:99:File:ALPHA">アルファベット索引</a></li>'
     '<li><a href="columns.plist">コラム一覧</a></li>'
+    '<li><a href="https://example.com/">外部サイト</a></li>'
     '</ul></li></ul>'
     '<b><a href="entry://X:99:Contents">All pages</a></b></div>';
 
@@ -56,9 +57,9 @@ Future<DictBrowseController> _open(
 
 void main() {
   group('目录页解析', () {
-    test('分组标题 + 条目；列表外的链接、不是词条的链接不收', () {
+    test('分组标题 + 条目；列表外的链接、不是词条的链接不收（相对链接是词条键）', () {
       final List<DictBrowseOutlineSection> o = parseDictBrowseOutline(_about);
-      expect(_outline(o), '凡例[編者のことば|略号・記号一覧]索引[アルファベット索引]');
+      expect(_outline(o), '凡例[編者のことば|略号・記号一覧]索引[アルファベット索引|コラム一覧]');
       expect(o.first.items.first.key, 'X:99:File:HR1.html');
     });
 
@@ -97,7 +98,7 @@ void main() {
   });
 
   group('控制器', () {
-    test('有 :about 目录：照目录列，标题与上一页 / 下一页都按目录走', () async {
+    test('有 :about 目录：照目录列、去掉词典里没有的页，标题与上一页 / 下一页都按目录走', () async {
       final DictBrowseController c = await _open(
         <String, String>{
           ':about': _about,

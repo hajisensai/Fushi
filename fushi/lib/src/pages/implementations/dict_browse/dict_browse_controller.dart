@@ -900,7 +900,10 @@ class DictBrowseController extends ChangeNotifier {
       final List<DictBrowseOutlineSection> outline = await read(key);
       // 「付録」这个名字也可能是正文本身（一整页索引），那种页的条目全是词头。
       if (outline.isNotEmpty && _outlineLength(outline) <= _kMaxOutlineItems) {
-        return _expandOutline(dictionary, outline);
+        return _existingOnly(
+          dictionary,
+          await _expandOutline(dictionary, outline),
+        );
       }
     }
     for (final String key in _kBareContentsKeys) {
@@ -909,10 +912,40 @@ class DictBrowseController extends ChangeNotifier {
         (DictBrowseOutlineSection s) =>
             s.items.any((DictBrowseOutlineItem i) => pages.contains(i.key)),
       )) {
-        return outline;
+        return _existingOnly(dictionary, outline);
       }
     }
     return const <DictBrowseOutlineSection>[];
+  }
+
+  /// 去掉词典里没有的条目：转换工具常漏掉个别页面、链接却留着，列出来点开是空的。
+  Future<List<DictBrowseOutlineSection>> _existingOnly(
+    String dictionary,
+    List<DictBrowseOutlineSection> outline,
+  ) async {
+    final Set<String> keys = <String>{
+      for (final DictBrowseOutlineSection s in outline)
+        for (final DictBrowseOutlineItem i in s.items) i.key,
+    };
+    final Set<String> missing = <String>{};
+    await Future.wait(<Future<void>>[
+      for (final String key in keys)
+        engine.records(dictionary, key).then((List<String> records) {
+          if (records.isEmpty) missing.add(key);
+        }),
+    ]);
+    if (missing.isEmpty) return outline;
+    return <DictBrowseOutlineSection>[
+      for (final DictBrowseOutlineSection s in outline)
+        if (s.items.any((DictBrowseOutlineItem i) => !missing.contains(i.key)))
+          DictBrowseOutlineSection(
+            title: s.title,
+            items: <DictBrowseOutlineItem>[
+              for (final DictBrowseOutlineItem i in s.items)
+                if (!missing.contains(i.key)) i,
+            ],
+          ),
+    ];
   }
 
   /// 有的词典目录只写一条「インデックス」，真正的目录在它的下一层、下两层：换成那一层，
