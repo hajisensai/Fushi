@@ -28,11 +28,12 @@ void main() {
   ]) {
     test('${route.$1} clears selection before ${route.$2}', () {
       final String body = maskComments(methodBody(chrome, route.$1));
-      final int clear = body.indexOf('await _clearReaderAppSelection();');
-      final int present = body.indexOf(route.$2);
-      expect(clear, greaterThanOrEqualTo(0));
-      expect(present, greaterThan(clear));
-      expect(body.substring(clear, present), contains('if (!mounted) return;'));
+      final String beforePresent = body.split(route.$2).first;
+      expect(beforePresent, contains('await _clearReaderAppSelection();'));
+      expect(
+        beforePresent.split('await _clearReaderAppSelection();').last,
+        contains('if (!mounted) return;'),
+      );
     });
   }
 
@@ -52,11 +53,13 @@ void main() {
     final int guard = body.indexOf('!owner.isCurrent');
     final int insert = body.indexOf('_selection.showActionBar(');
     expect(guard, lessThan(insert));
-    expect(
-      body.substring(guard, insert),
-      contains('await _clearReaderAppSelection();'),
-    );
-    expect(body.substring(guard, insert), contains('return;'));
+    final String guardToInsert = body
+        .split('!owner.isCurrent')
+        .last
+        .split('_selection.showActionBar(')
+        .first;
+    expect(guardToInsert, contains('await _clearReaderAppSelection();'));
+    expect(guardToInsert, contains('return;'));
   });
 
   test(
@@ -116,7 +119,11 @@ void main() {
     expect(clear, greaterThan(lock));
     expect(show, greaterThan(clear));
     expect(
-      boundary.substring(clear, show),
+      boundary
+          .split('await _beforeCover();')
+          .last
+          .split('return await body();')
+          .first,
       contains('if (!_isMounted()) return null;'),
     );
     expect(boundary, contains('finally'));
@@ -229,9 +236,10 @@ void main() {
       greaterThan(send),
       reason: 'handlesBoxes 必须紧跟同一段 payload 装配，不散落他处',
     );
-    final String boxes = scripts.substring(
-      scripts.indexOf('selectionHandlesBoxes: function('),
-      scripts.indexOf('showSelectionHandles: function('),
+    final String boxes = methodBody(
+      scripts,
+      'selectionHandlesBoxes: function(',
+      lexicon: SourceLexicon.js,
     );
     expect(boxes, contains('getBoundingClientRect()'));
     expect(boxes, contains('boxes.push('));
