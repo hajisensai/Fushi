@@ -75,10 +75,11 @@ void main() {
     final String manifest = File(
       'android/app/src/main/AndroidManifest.xml',
     ).readAsStringSync();
-    final int queries = manifest.indexOf('<queries>');
-    final int queriesEnd = manifest.indexOf('</queries>');
-    expect(queries, greaterThan(-1));
-    final String block = manifest.substring(queries, queriesEnd);
+    final RegExpMatch? queriesMatch = RegExp(
+      r'<queries>([\s\S]*?)</queries>',
+    ).firstMatch(manifest);
+    expect(queriesMatch, isNotNull);
+    final String block = queriesMatch!.group(1)!;
     expect(
       block,
       contains('<action android:name="android.intent.action.VIEW" />'),

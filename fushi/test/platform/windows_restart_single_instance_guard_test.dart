@@ -22,6 +22,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/desktop/desktop_lifecycle_service.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   String readSource(String rel) {
     final File f = File(rel);
@@ -96,11 +98,7 @@ void main() {
       final String src = readSource(
         'lib/src/platform/desktop/desktop_lifecycle_service.dart',
       );
-      final int start = src.indexOf('Future<void> restartApp(');
-      expect(start, isNonNegative, reason: 'restartApp must exist');
-      final int end = src.indexOf('\n  }', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = methodBody(src, 'Future<void> restartApp(');
       // 新进程 argv 第一个就是 restartMarkerArg，runner 才能识别这是自动重启。
       expect(
         body.contains('restartMarkerArg'),

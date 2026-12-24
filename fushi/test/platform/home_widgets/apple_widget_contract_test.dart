@@ -9,6 +9,8 @@ import 'package:fushi/src/platform/home_widgets/live_activity_controller.dart';
 import 'package:fushi/src/platform/widget_links.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 
+import '../../helpers/source_guard.dart';
+
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
   weekStartDay: DateTime.monday,
@@ -331,13 +333,15 @@ void main() {
         '$appleDir/Shared/FushiActivityAttributes.swift',
       ).readAsStringSync();
       Set<String> swiftFields(String structName) {
-        final int start = attributes.indexOf('struct $structName:');
-        expect(start, isNonNegative, reason: '$structName not found');
-        final int end = attributes.indexOf('\n}', start);
-        return RegExp(r'^\s*var (\w+):', multiLine: true)
-            .allMatches(attributes.substring(start, end))
-            .map((Match m) => m.group(1)!)
-            .toSet();
+        final String body = balancedBlockFrom(
+          attributes,
+          anchorIndex(attributes, 'struct $structName:'),
+          what: 'struct $structName',
+        );
+        return RegExp(
+          r'^\s*var (\w+):',
+          multiLine: true,
+        ).allMatches(body).map((Match m) => m.group(1)!).toSet();
       }
 
       const PlaybackActivityState playback = PlaybackActivityState(

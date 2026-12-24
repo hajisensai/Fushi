@@ -8,7 +8,7 @@ import 'package:fushi/src/platform/windows_process_exit.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-import '../helpers/source_guard.dart' show maskComments;
+import '../helpers/source_guard.dart' show methodBody;
 
 import '../helpers/sdk_dart_executable.dart';
 
@@ -121,14 +121,10 @@ void main() {
     });
 
     test('AppExitCoordinator._systemExit 确实接入 exitProcessForPlatform', () {
-      final String src = maskComments(
-        File('lib/src/platform/app_exit_coordinator.dart').readAsStringSync(),
-      );
-      final int fnStart = src.indexOf('void _systemExit(int code)');
-      expect(fnStart, isNonNegative);
-      final int nextClass = src.indexOf('class AppExitCoordinator', fnStart);
-      expect(nextClass, greaterThan(fnStart));
-      final String fnSlice = src.substring(fnStart, nextClass);
+      final String src = File(
+        'lib/src/platform/app_exit_coordinator.dart',
+      ).readAsStringSync();
+      final String fnSlice = methodBody(src, 'void _systemExit(int code)');
       expect(fnSlice, contains('exitProcessForPlatform('));
     });
   });
