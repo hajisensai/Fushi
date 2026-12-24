@@ -1043,7 +1043,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// 组装某次制卡或覆写要写入的最终标签（含 `fushi` / 分类 / 书名 / 合集标签）。
   @protected
   List<String> buildNoteTagsForContext(
-    List<String> userTags,
+    String userTags,
     AnkiSettings settings,
     AnkiMiningContext context,
   ) => buildNoteTags(
