@@ -1270,6 +1270,14 @@ class SubtitleTrackTexts {
       'SubtitleTrackTexts(primary: $primary, secondary: $secondary)';
 }
 
+/// 「卡图要遮住」的 Anki 标签：Lapis 与 Fushi 卡片模板都把标签写进图片容器的 class，
+/// 样式表按 `.NSFW` 打模糊。字面量必须与样式表一致。
+const String kAnkiNsfwTag = 'NSFW';
+
+/// 笔记标签里有没有 [kAnkiNsfwTag]（Anki 标签不分大小写）。
+bool ankiTagsMarkNsfw(Iterable<String> tags) =>
+    tags.any((String tag) => tag.toUpperCase() == kAnkiNsfwTag);
+
 class AnkiMiningContext {
   const AnkiMiningContext({
     required this.sentence,
@@ -1279,6 +1287,7 @@ class AnkiMiningContext {
     this.subtitleTracks,
     this.documentTitle,
     this.coverPath,
+    this.nsfwCover = false,
     this.sentenceAudioPath,
     this.originalSentenceAudioMissed = false,
     this.synchronizedVideo = false,
@@ -1305,6 +1314,10 @@ class AnkiMiningContext {
   final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final String? coverPath;
+
+  /// 卡图来自 NSFW 作品、卡面上要默认遮住：落卡时追加 [kAnkiNsfwTag] 标签，卡片模板按它
+  /// 打模糊、点按看原图。卡里存的始终是原图。
+  final bool nsfwCover;
   final String? sentenceAudioPath;
 
   /// 来源本来有这句的原声（挂了有声书、漫画有声成品、正在捕获的应用声音），但这次没取到。
@@ -1392,6 +1405,7 @@ class AnkiMiningContext {
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverPath,
+    nsfwCover: nsfwCover,
     sentenceAudioPath: sentenceAudioPath,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
@@ -1428,6 +1442,7 @@ class AnkiMiningContext {
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverRef,
+    nsfwCover: nsfwCover,
     sentenceAudioPath: sentenceAudioRef,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,

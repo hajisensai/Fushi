@@ -85,6 +85,7 @@ Future<T> withMaterializedMiningContext<T>(
       subtitleTracks: payload.subtitleTracks,
       documentTitle: payload.documentTitle,
       coverPath: coverPath,
+      nsfwCover: payload.nsfwCover,
       sentenceAudioPath: sentenceAudioPath,
       originalSentenceAudioMissed: payload.originalSentenceAudioMissed,
       synchronizedVideo: payload.synchronizedVideo,

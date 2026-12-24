@@ -433,7 +433,11 @@ Future<Map<String, dynamic>> buildSourceNoteResponse(
       final Map<String, String> fields = decodeRemoteSourceFields(
         body['fields'],
       );
-      await mining.patchSourceNote(original: original, fields: fields);
+      await mining.patchSourceNote(
+        original: original,
+        fields: fields,
+        nsfwCover: body['nsfwCover'] == true,
+      );
       return <String, dynamic>{'ok': true};
     default:
       throw const FormatException('Unknown source endpoint');

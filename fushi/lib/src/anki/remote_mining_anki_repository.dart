@@ -268,7 +268,12 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
-  }) => _sourceClient.patchSourceNote(original: original, fields: fields);
+    bool nsfwCover = false,
+  }) => _sourceClient.patchSourceNote(
+    original: original,
+    fields: fields,
+    nsfwCover: nsfwCover,
+  );
 
   // ---- 配置类：委派本地仓库，保持设置页可配置本地 Anki ----
 

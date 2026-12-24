@@ -218,7 +218,7 @@
   "media_lock_verify_blocked_title": "Không thể xác minh trên thiết bị này",
   "media_lock_verify_failed": "Không thể xác minh: ${reason}",
   "media_nsfw_cleared_toast": "Không còn là NSFW",
-  "media_nsfw_hint": "Khi bật “Làm mờ bìa NSFW” (Cài đặt › Giao diện), bìa NSFW được làm mờ trong thư viện và trên thẻ “Tiếp tục”. Khi bật “Làm mờ cả ảnh thẻ”, thẻ tạo từ tác phẩm này dùng ảnh đã làm mờ.",
+  "media_nsfw_hint": "Khi bật “Làm mờ bìa NSFW” (Cài đặt › Giao diện), bìa NSFW được làm mờ trong thư viện và trên thẻ “Tiếp tục”. Khi bật “Làm mờ cả ảnh thẻ”, ảnh trên thẻ tạo từ tác phẩm này được làm mờ cho đến khi bạn chạm vào.",
   "media_nsfw_inherited_note": "Là NSFW vì nằm trong bộ sưu tập NSFW “${collections}”. Để thay đổi, hãy tắt NSFW ở bộ sưu tập đó.",
   "media_nsfw_marked_toast": "Đã đánh dấu là NSFW",
   "media_nsfw_save_failed": "Không thể thay đổi NSFW: ${reason}",

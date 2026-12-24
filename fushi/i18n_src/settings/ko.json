@@ -192,7 +192,7 @@
   "settings_navigation_summary": "모듈, 하단 막대, 시작 페이지 및 이동 기록",
   "settings_navigation_title": "탐색 및 홈",
   "settings_nsfw_blur_card_images": "카드 이미지도 흐리게",
-  "settings_nsfw_blur_card_images_hint": "NSFW 책이나 만화로 만든 카드의 표지·페이지 이미지를 흐린 이미지로 넣습니다. 카드에는 흐린 이미지가 저장되므로 나중에 NSFW를 해제해도 이미 만든 카드는 복원되지 않습니다.",
+  "settings_nsfw_blur_card_images_hint": "NSFW 책, 만화, 음악으로 만든 카드의 이미지를 흐리게 표시합니다. 탭하면 원본이 열리고, 닫으면 다시 흐려집니다. 카드에는 원본 이미지가 저장되며 Lapis와 Fushi 카드 템플릿에서만 흐려집니다.",
   "settings_nsfw_blur_covers": "NSFW 표지 흐리게",
   "settings_nsfw_blur_covers_hint": "NSFW로 표시한 작품(길게 누르기 메뉴 › NSFW, 게임은 편집 화면의 \"성인용 타이틀\")과 NSFW 컬렉션 안의 모든 작품의 표지를 라이브러리와 \"이어서\" 카드에서 흐리게 표시합니다.",
   "settings_number_input_edit": "값 입력",

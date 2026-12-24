@@ -192,7 +192,7 @@
   "settings_navigation_summary": "Modul, bilah bawah, halaman awal, dan riwayat lompatan",
   "settings_navigation_title": "Navigasi dan beranda",
   "settings_nsfw_blur_card_images": "Buramkan juga gambar kartu",
-  "settings_nsfw_blur_card_images_hint": "Kartu yang dibuat dari buku atau manga NSFW mendapat gambar sampul atau halaman yang diburamkan. Gambar buram itulah yang disimpan di kartu, jadi mematikan NSFW nanti tidak memulihkan kartu yang sudah dibuat.",
+  "settings_nsfw_blur_card_images_hint": "Gambar pada kartu yang dibuat dari buku, manga, dan musik NSFW tetap buram. Ketuk untuk melihat gambar asli; setelah ditutup, gambar kembali buram. Kartu menyimpan gambar asli, dan hanya templat kartu Lapis dan Fushi yang memburamkannya.",
   "settings_nsfw_blur_covers": "Buramkan sampul NSFW",
   "settings_nsfw_blur_covers_hint": "Sampul judul yang ditandai NSFW (menu tekan lama › NSFW; game: Judul dewasa) dan semua isi koleksi NSFW diburamkan di pustaka dan di kartu “Lanjutkan”.",
   "settings_number_input_edit": "Masukkan nilai",

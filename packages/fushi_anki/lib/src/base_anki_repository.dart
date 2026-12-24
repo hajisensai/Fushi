@@ -455,8 +455,9 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   @protected
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async => throw UnsupportedError('Source note editing is unavailable');
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async => throw UnsupportedError('Source note editing is unavailable');
 
   /// Resolve the single note carrying [sourceId] in a `fushi://source` href.
   /// A substring candidate that parses to a different (or no) source link is
@@ -499,10 +500,14 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// Optimistic conflict check immediately before a partial field update.
   /// AnkiConnect exposes no atomic compare-and-swap operation; edits made in
   /// another Anki window between this check and write cannot be locked out.
-  /// Untouched fields, tags and card scheduling are never submitted.
+  /// Untouched fields, tags and card scheduling are never submitted, except that
+  /// [nsfwCover] ([AnkiMiningContext.nsfwCover]) adds [kAnkiNsfwTag] so the card
+  /// templates mask the picture. The tag lands no later than the fields: a
+  /// partial failure must not leave an unmasked picture behind.
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async {
     if (fields.isEmpty) return;
     requireLocalSourceNote(original);
@@ -521,7 +526,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
         throw AnkiSourceNoteException('Source note field changed: $field');
       }
     }
-    await writeSourceNoteFields(current.note, patch);
+    await writeSourceNoteFields(current.note, patch, nsfwCover: nsfwCover);
     // Never retry or restore the old snapshot after a mismatch: another editor
     // may already have saved a newer value. The caller retains its draft and
     // asks the user to resolve the conflict explicitly.

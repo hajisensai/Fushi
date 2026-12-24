@@ -525,8 +525,9 @@ class SrsMiner with AnkiNoteComposer {
   /// 按字段名写一条现存笔记的部分字段（未给出的字段、标签、排程都不动）。
   Future<void> writeFieldsByName(
     String noteId,
-    Map<String, String> fields,
-  ) async {
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async {
     final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
     if (live == null) {
       throw const AnkiSourceNoteException('Fushi review note not found');
@@ -545,6 +546,9 @@ class SrsMiner with AnkiNoteComposer {
         for (final MapEntry<String, String> e in fields.entries)
           idByName[e.key]!: e.value,
       },
+      tags: nsfwCover && !ankiTagsMarkNsfw(live.$1.tags)
+          ? <String>[...live.$1.tags, kAnkiNsfwTag]
+          : null,
     );
   }
 
@@ -637,6 +641,7 @@ class SrsMiner with AnkiNoteComposer {
         nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
         titleTag: context.bookTitleTag,
         collectionTag: context.collectionTag,
+        nsfwCover: context.nsfwCover,
       );
 
   static MineOutcome? _parse(
