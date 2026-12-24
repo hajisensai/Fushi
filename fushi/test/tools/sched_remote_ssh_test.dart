@@ -2233,7 +2233,9 @@ void main() {
       t.reply = (_Call c) => c.step.contains('worker_analyze.sh')
           ? (
               out: 'No issues found!\n$_exit 0 over-cap=13928/14100\n',
-              err: '::fushi-dist peak-mb:: 14100\n',
+              err:
+                  '::fushi-dist mem-room:: 11200\n'
+                  '::fushi-dist peak-mb:: 14100\n',
               exit: 0,
             )
           : trusted(c);
@@ -2264,6 +2266,7 @@ void main() {
         ),
       );
       expect(capped.peakMb, 14100);
+      expect(capped.memRoomMb, 11200);
       expect(capped.overCap, (capMb: 13928, seenMb: 14100));
       expect(capped.exitCode, 0);
       expect(capped.memShort, isNull);

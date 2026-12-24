@@ -2399,6 +2399,63 @@ void main() {
       },
     );
 
+    test('the most units that fit after a memory refusal follow the room the '
+        'worker measures at later admissions, when what held the memory is no '
+        'work of this scheduler (BUG-6441: its end was never seen, and the job '
+        'went out one or two suites at a time to its end)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 65536;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      r1.shortOnce = (needMb: 4000, availMb: 5000, heldMb: 2000, floorMb: 2000);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          jobReq(
+            120,
+            localAllowed: false,
+            unitList: <SchedUnit>[
+              for (int i = 0; i < 120; i++)
+                SchedUnit(id: i, path: 'test/w${i}_test.dart', weightMs: 8000),
+            ],
+          ),
+        ),
+      );
+      int? cap() => d.debugWorld().jobs.single.memShortUnits['r1'];
+      await _until(() => r1.running.containsKey(0));
+      final int refused = r1.batchSizes.first;
+      expect(refused, greaterThanOrEqualTo(3), reason: 'the setup: a batch');
+      expect(cap(), refused - 1);
+
+      // A worker that says nothing of its room (an older one): the limit
+      // stays (BUG-5978).
+      r1.finish(0, exitCode: 0);
+      await _until(() => r1.running.containsKey(0));
+      expect(cap(), refused - 1);
+
+      // Room, but less than the refused batch asked for: still fewer
+      // units than were refused.
+      r1.finish(0, exitCode: 0, memRoomMb: 3999);
+      await _until(() => r1.running.containsKey(0));
+      expect(cap(), refused - 1);
+
+      // The memory is back, whoever held it: no limit any more.
+      r1.finish(0, exitCode: 0, memRoomMb: 4000);
+      await _until(() => r1.running.containsKey(0));
+      expect(cap(), isNull);
+      expect(
+        r1.batchSizes.last,
+        greaterThan(refused),
+        reason: 'the next batch goes out whole again',
+      );
+      while (ev.whereType<SchedJobDone>().isEmpty) {
+        if (r1.running.isNotEmpty) r1.finish(0, exitCode: 0);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    });
+
     for (final heavyIndex in [0, 9]) {
       test(
         'mixed refusal isolates heavy suite at $heavyIndex without splitting ordinary work',
@@ -4661,6 +4718,7 @@ class _FakeRemote implements SchedRemote {
     int? killedExit,
     String? tmpGone,
     String? transcript,
+    int? memRoomMb,
   }) {
     running
         .remove(slot)!
@@ -4670,6 +4728,7 @@ class _FakeRemote implements SchedRemote {
             ran: ran,
             peakMb: peakMb,
             peakNone: peakNone,
+            memRoomMb: memRoomMb,
             overCap: overCap,
             oomKills: oomKills,
             killedExit: killedExit,
