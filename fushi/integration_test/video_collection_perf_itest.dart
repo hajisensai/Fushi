@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/baked_surface.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
+import 'package:fushi/src/diagnostics/fushi_binding.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
 import 'package:fushi/src/diagnostics/windows_memory_probe.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
@@ -27,6 +28,21 @@ import 'package:vm_service/vm_service.dart' as vm;
 import 'helpers/library_fixture.dart';
 import 'helpers/ui_cpu_profile.dart';
 import 'support/test_app_launcher.dart';
+
+/// BUG-5583：把 [FushiFrameAttribution] 混进集成测试 binding，使 `[coll-perf] idle`
+/// 日志里的 `req=` / `fcb=` / `fvis=` 与生产 binding 一样能点名要帧来源。
+class _AttributedIntegrationBinding extends IntegrationTestWidgetsFlutterBinding
+    with FushiFrameAttribution {
+  static IntegrationTestWidgetsFlutterBinding ensureAttributedInitialized() {
+    try {
+      final WidgetsBinding existing = WidgetsBinding.instance;
+      if (existing is IntegrationTestWidgetsFlutterBinding) return existing;
+    } on Object {
+      // 尚未初始化 binding：走下面构造带归因的集成测试 binding。
+    }
+    return _AttributedIntegrationBinding();
+  }
+}
 
 /// 视频库 / 视频合集详情页滚动与打开耗时探针（本地测速用，profile 构建跑）。
 ///
@@ -46,7 +62,7 @@ import 'support/test_app_launcher.dart';
 ///     --dart-define=FUSHI_PERF_COLLECTION=<合集 id>
 void main() {
   final IntegrationTestWidgetsFlutterBinding binding =
-      IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+      _AttributedIntegrationBinding.ensureAttributedInitialized();
 
   testWidgets('video collection scroll timing', (WidgetTester tester) async {
     await launchFushiTestApp();

@@ -580,4 +580,217 @@ void main() {
       12.34,
     );
   });
+
+  group('BUG-6232 滚轮失效排查：状态机排除与零副作用诊断', () {
+    setUp(() => SmoothWheelScrollDiagnostics.instance.resetForTest());
+    tearDown(() => SmoothWheelScrollDiagnostics.instance.resetForTest());
+
+    testWidgets('排除路径 1：补间飞行中切页销毁旧 ListView，新页面滚轮立即可用', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<int> page = ValueNotifier<int>(0);
+      final ScrollController pageA = ScrollController();
+      final ScrollController pageB = ScrollController();
+      addTearDown(page.dispose);
+      addTearDown(pageA.dispose);
+      addTearDown(pageB.dispose);
+
+      await tester.pumpWidget(
+        scoped(
+          ValueListenableBuilder<int>(
+            valueListenable: page,
+            builder: (BuildContext context, int index, Widget? _) {
+              return ListView(
+                key: ValueKey<int>(index),
+                controller: index == 0 ? pageA : pageB,
+                children: const <Widget>[SizedBox(height: 30000)],
+              );
+            },
+          ),
+        ),
+      );
+
+      // 页面 A 拨滚轮进入补间飞行中，未等落定立即切到页面 B（销毁 A 的 ScrollPosition）。
+      await tick(tester, 120);
+      await tester.pump(const Duration(milliseconds: 32));
+      expect(pageA.offset, greaterThan(0));
+
+      page.value = 1;
+      await tester.pump();
+      expect(pageA.hasClients, isFalse);
+      expect(pageB.hasClients, isTrue);
+
+      // 页面 B 滚轮立即生效，不受 A 销毁残留影响。
+      await tick(tester, 120);
+      await tester.pumpAndSettle();
+      expect(pageB.offset, 120);
+      expect(SmoothWheelScrollScope.isRewinding, isFalse);
+    });
+
+    testWidgets('排除路径 2：补间飞行中被拖动滚动条（jumpTo）打断后，后续滚轮恢复正常', (
+      WidgetTester tester,
+    ) async {
+      final ScrollController controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        scoped(
+          ListView(
+            controller: controller,
+            children: const <Widget>[SizedBox(height: 30000)],
+          ),
+        ),
+      );
+
+      await tick(tester, 120);
+      await tester.pump(const Duration(milliseconds: 32));
+      // 模拟拖动滚动条直接 jumpTo 跳转。
+      controller.jumpTo(500);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(controller.offset, 500);
+
+      // 再次拨滚轮应从 500 正常推进到 620。
+      await tick(tester, 120);
+      await tester.pumpAndSettle();
+      expect(controller.offset, 620);
+    });
+
+    testWidgets('排除路径 3：快速正反连拨叠加惯性取消后，状态机不卡死', (WidgetTester tester) async {
+      final ScrollController controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        scoped(
+          ListView(
+            controller: controller,
+            children: const <Widget>[SizedBox(height: 30000)],
+          ),
+        ),
+      );
+
+      for (int i = 0; i < 4; i++) {
+        await tick(tester, 120);
+        await tester.pump(const Duration(milliseconds: 16));
+        await tick(tester, -120);
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.sendEventToBinding(
+          const PointerScrollInertiaCancelEvent(position: Offset(20, 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      final double settled = controller.offset;
+
+      await tick(tester, 240);
+      await tester.pumpAndSettle();
+      expect(controller.offset, closeTo(settled + 240, 1.0));
+      expect(SmoothWheelScrollScope.isRewinding, isFalse);
+    });
+
+    testWidgets(
+      '复现对照：TickerMode 静音时滚轮与 animateTo 均无法推进，而 jumpTo 仍可用且诊断环立即标记 tickerMuted',
+      (WidgetTester tester) async {
+        final ScrollController controller = ScrollController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          TickerMode(
+            enabled: false,
+            child: scoped(
+              ListView(
+                controller: controller,
+                children: const <Widget>[SizedBox(height: 30000)],
+              ),
+            ),
+          ),
+        );
+
+        // 1) 滚轮：DrivenScrollActivity 依赖 ticker，静音下被拉回起点后不再推进。
+        await tick(tester, 120);
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(controller.offset, 0);
+
+        // 2) 键盘 PageDown（animateTo）同样依赖 ticker，静音下无法推进。
+        final Future<void> pageDown = controller.animateTo(
+          300,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(controller.offset, 0);
+
+        // 3) 拖动滚动条（jumpTo / DragScrollActivity）不依赖 ticker，仍可正常移动。
+        controller.jumpTo(400);
+        await tester.pump();
+        expect(controller.offset, 400);
+        await pageDown;
+
+        // 4) 诊断环清晰记录了 tickerMuted=true 与 ease_started，便于现场日志归因。
+        final List<String> lines = SmoothWheelScrollDiagnostics.instance
+            .snapshotLines();
+        expect(lines, isNotEmpty);
+        expect(lines.first, contains('tickerMuted=true'));
+        expect(lines.any((String l) => l.contains('ease_started')), isTrue);
+      },
+    );
+
+    testWidgets('诊断读 TickerMode 不登记依赖：滚过之后翻转 TickerMode，ScrollPosition 仍是同一个', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<bool> ticking = ValueNotifier<bool>(true);
+      final ScrollController controller = ScrollController();
+      addTearDown(ticking.dispose);
+      addTearDown(controller.dispose);
+      final Widget list = ListView(
+        controller: controller,
+        children: const <Widget>[SizedBox(height: 30000)],
+      );
+      await tester.pumpWidget(
+        scoped(
+          ValueListenableBuilder<bool>(
+            valueListenable: ticking,
+            builder: (BuildContext context, bool enabled, Widget? child) =>
+                TickerMode(enabled: enabled, child: child!),
+            child: list,
+          ),
+        ),
+      );
+
+      await tick(tester, 120);
+      await tester.pumpAndSettle();
+      expect(controller.offset, 120);
+      final ScrollPosition position = controller.position;
+
+      ticking.value = false;
+      await tester.pump();
+      ticking.value = true;
+      await tester.pump();
+      expect(controller.position, same(position));
+    });
+
+    testWidgets('零副作用诊断环记录完整滚轮生命周期（resolving → ease_started → ease_done）', (
+      WidgetTester tester,
+    ) async {
+      final ScrollController controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        scoped(
+          ListView(
+            controller: controller,
+            children: const <Widget>[SizedBox(height: 30000)],
+          ),
+        ),
+      );
+
+      expect(SmoothWheelScrollDiagnostics.instance.snapshotLines(), isEmpty);
+      await tick(tester, 120);
+      await tester.pumpAndSettle();
+      expect(controller.offset, 120);
+
+      final List<String> lines = SmoothWheelScrollDiagnostics.instance
+          .snapshotLines();
+      expect(lines.first, contains('activeEases=0'));
+      expect(lines.first, contains('tickerMuted=false'));
+      expect(lines.any((String l) => l.contains('resolving')), isTrue);
+      expect(lines.any((String l) => l.contains('ease_started')), isTrue);
+      expect(lines.any((String l) => l.contains('ease_done')), isTrue);
+    });
+  });
 }

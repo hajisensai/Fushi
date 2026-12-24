@@ -119,8 +119,12 @@ void main() {
   /// 要统一」。四个 tab 横过去时不能有任何一个自带页面级宽度上限，也不能有哪一颗
   /// 顶栏按钮凭空多出来或凭空消失——这两件事都是纯排布，回潮时功能测试一条都不会红。
   group('四个 tab 统一', () {
+    const String overviewPage =
+        'lib/src/pages/implementations/statistics_center_page.dart';
+    const String mixinPath =
+        'lib/src/pages/implementations/stat_domain_page_mixin.dart';
     const List<String> tabPages = <String>[
-      'lib/src/pages/implementations/statistics_center_page.dart',
+      overviewPage,
       'lib/src/pages/implementations/reading_statistics_page.dart',
       'lib/src/pages/implementations/video_statistics_page.dart',
       'lib/src/pages/implementations/game_statistics_page.dart',
@@ -161,6 +165,16 @@ void main() {
       }
     });
 
+    void expectOpensRangeSheet(String body, String reason) {
+      expect(body, contains('showStatPeriodDetailSheet('), reason: reason);
+      expect(
+        body,
+        contains('periodLabel: formatStatRange(range)'),
+        reason: reason,
+      );
+      expect(body, contains('contains: range.contains'), reason: reason);
+    }
+
     test('四个 tab 的范围条都有「明细」入口：打开所选范围的时段明细 sheet', () {
       // 2026-10-09 删掉「时段明细」卡后补回的入口（齿轮旁，不是再加一张卡）。
       // 时段 = 范围条当前所选区间：谓词就是 StatRange.contains（周 = 自然周，
@@ -177,14 +191,24 @@ void main() {
         );
         expect(start, greaterThanOrEqualTo(0), reason: path);
         final String body = src.substring(start, src.indexOf('\n  }\n', start));
-        expect(body, contains('showStatPeriodDetailSheet('), reason: path);
-        expect(
-          body,
-          contains('periodLabel: formatStatRange(range)'),
-          reason: path,
-        );
-        expect(body, contains('contains: range.contains'), reason: path);
+        if (path == overviewPage) {
+          expectOpensRangeSheet(body, path);
+        } else {
+          // 三个域页共用 StatDomainPageMixin 的入口，谓词与标题在那里定。
+          expect(
+            body,
+            matches(RegExp(r'openStatRangeDetail\(\s*range,')),
+            reason: path,
+          );
+        }
       }
+      final String mixin = File(mixinPath).readAsStringSync();
+      final int start = mixin.indexOf('Future<void> openStatRangeDetail(');
+      expect(start, greaterThanOrEqualTo(0));
+      expectOpensRangeSheet(
+        mixin.substring(start, mixin.indexOf('\n  }\n', start)),
+        mixinPath,
+      );
     });
 
     test('四个 tab 同形：顶部学习日历（含过去一周）+ 所选范围卡带计数行，无时段卡', () {
@@ -219,6 +243,18 @@ void main() {
         final String src = File(path).readAsStringSync();
         expect(src, contains('onEdit:'), reason: '$path 会话区块漏传编辑回调');
         expect(src, contains('onClearAll:'), reason: '$path 会话区块漏传清除回调');
+        expect(
+          src,
+          isNot(contains('database.updateStudySession(')),
+          reason: '$path 不许绕过 applyStudySessionEdit 直接调 DB 层',
+        );
+        if (path == overviewPage) continue;
+        // 三个域页的会话编辑 / 清除都接 StatDomainPageMixin 那一份。
+        expect(src, contains('onEdit: editStatSession,'), reason: path);
+        expect(src, contains('onClearAll: clearStatSessions,'), reason: path);
+      }
+      for (final String path in <String>[overviewPage, mixinPath]) {
+        final String src = File(path).readAsStringSync();
         expect(
           src,
           contains('applyStudySessionEdit('),

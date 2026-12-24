@@ -20,6 +20,7 @@ import 'package:fushi/src/stats/stat_range.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/pages/implementations/stat_session_list.dart';
 import 'package:fushi/src/pages/implementations/stat_manual_entry_dialog.dart';
+import 'package:fushi/src/pages/implementations/stat_domain_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi/src/pages/implementations/video_stat_aggregates.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -54,13 +55,24 @@ class VideoStatisticsPage extends BasePage {
 }
 
 class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
-    with MediaVisibilityDependent<VideoStatisticsPage> {
+    with
+        MediaVisibilityDependent<VideoStatisticsPage>,
+        StatDomainPageMixin<VideoStatisticsPage> {
   @override
   AppModelScope get appModelScope => AppModelScope.handleOnly;
 
-  /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品不进统计，[MediaVisibility]）。
   @override
-  void onMediaVisibilityChanged() => unawaited(_loadFromDatabase());
+  ValueNotifier<StatRangeSelection>? get externalRangeSelection =>
+      widget.rangeSelection;
+
+  @override
+  Future<void> reloadStatDomain() => _loadFromDatabase();
+
+  @override
+  void onStatRangeChanged() => _onRangeChanged();
+
+  @override
+  void onStatInitialPostFrame() => _syncAndLoad();
 
   bool _loading = true;
   String? _error;
@@ -94,11 +106,6 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   // 今日每小时观看时长（0-23，毫秒）。
   List<int> _hourlyMs = List.filled(24, 0);
 
-  /// 范围选择：统计中心传进来的共享那份，或独立页自持的一份。
-  late final ValueNotifier<StatRangeSelection> _rangeSelection =
-      widget.rangeSelection ??
-      ValueNotifier<StatRangeSelection>(const StatRangeSelection());
-
   /// 观看域逐日合计（范围图表 / 所选范围卡 / 学习日历共用）。
   Map<String, StatDayData> _byDay = <String, StatDayData>{};
 
@@ -124,7 +131,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
 
   /// 当前范围：共享选择 × 本轮今日 × 观看域最早有数据的一天。
   StatRange get _range => StatRange.resolve(
-    _rangeSelection.value,
+    rangeSelection.value,
     todayKey: _window.todayKey,
     calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
@@ -133,22 +140,13 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   @override
   void initState() {
     super.initState();
-    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
-    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
-    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
-      StatCalendar? previous,
-      StatCalendar next,
-    ) {
-      if (previous != next && mounted) unawaited(_loadFromDatabase());
-    });
-    listenTo(_rangeSelection, _onRangeChanged);
-    schedulePostFrame((_) => _syncAndLoad());
+    initStatDomainLifecycle();
   }
 
   @override
   void dispose() {
     _midnightReload?.cancel();
-    if (widget.rangeSelection == null) _rangeSelection.dispose();
+    disposeStatDomainRange();
     super.dispose();
   }
 
@@ -377,7 +375,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       context,
       byDay: _byDay,
       window: _window,
-      onDaySelected: (String dateKey) => _rangeSelection.value =
+      onDaySelected: (String dateKey) => rangeSelection.value =
           StatRangeSelection(mode: StatRangeMode.day, anchorKey: dateKey),
     );
     if (!_hasData) {
@@ -404,9 +402,9 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
           titleOf: (StudySession s) => s.title,
           collectionOf: _sessionCollectionName,
           coverOf: _sessionCover,
-          onDelete: _deleteSession,
-          onEdit: _editSession,
-          onClearAll: _clearSessions,
+          onDelete: deleteStatSession,
+          onEdit: editStatSession,
+          onClearAll: clearStatSessions,
         ),
         Padding(
           padding: EdgeInsets.only(
@@ -438,10 +436,8 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       for (final Set<String> uids in _libraryUidsByTitle.values) ...uids,
     };
     final FushiDatabase db = appModelNoUpdate.database;
-    final bool deleted = await showStatPeriodDetailSheet(
-      context,
-      periodLabel: formatStatRange(range),
-      contains: range.contains,
+    await openStatRangeDetail(
+      range,
       facts: _videoFacts,
       resolvers: StatPeriodDetailResolvers(
         titleOf: (StatFact f) => f.title,
@@ -468,8 +464,6 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
             deleteStatPeriodEntry(db, t),
       ),
     );
-    // 删过就从 DB 重新聚合：所选范围卡 / 排行都得跟着变。
-    if (deleted && mounted) await _loadFromDatabase();
   }
 
   /// 范围区块：范围条（时间窗口分段 + 日期翻页）→ 范围时长图 → 所选范围卡
@@ -479,7 +473,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
     return <Widget>[
       StatRangeBar(
         range: range,
-        onChanged: (StatRangeSelection s) => _rangeSelection.value = s,
+        onChanged: (StatRangeSelection s) => rangeSelection.value = s,
         trailing: StatRangeActions(
           settings: _statSettings,
           onOpenDetail: () => unawaited(_showRangeDetail(range)),
@@ -507,30 +501,6 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
     ];
   }
 
-  /// 长按 / 右键某个视频那一行 → 确认 → 删除该视频的纯统计并写 video 墓碑防复活，
-  /// 再从 DB 重新聚合刷新（TODO-1204 后续）。
-  ///
-  /// v76：身份感知删除——只删本 tile 展示的行：该 uid 的行 + 本 tile 吸收过的
-  /// 删一次会话：段写零（同步安全），再从 DB 重新聚合。
-  Future<void> _deleteSession(StudySession s) async {
-    await deleteStudySession(appModelNoUpdate.database, s);
-    if (mounted) await _loadFromDatabase();
-  }
-
-  /// 改一次会话（日期 / 字数）：走会话编辑的唯一入口（先在 StudyClock 上退役 uid
-  /// 再写库），再整页重聚合——改完日期的会话要重新按 gap 归并、重新排序。
-  Future<void> _editSession(StudySession s, StudySessionEdit edit) async {
-    await applyStudySessionEdit(appModelNoUpdate.database, s, edit);
-    if (mounted) await _loadFromDatabase();
-  }
-
-  /// 清除这一批会话记录（防呆确认已在按钮里做掉）：只清会话事实，收藏 / 制卡历史 /
-  /// 查词计数一个都不动（与逐条删同一边界）。
-  Future<void> _clearSessions(List<StudySession> batch) async {
-    await deleteStudySessions(appModelNoUpdate.database, batch);
-    if (mounted) await _loadFromDatabase();
-  }
-
   /// 点按视频 tile → 这部视频的会话列表 sheet。
   Future<void> _showVideoSessions(VideoStatBookData video) async {
     final String? uid = video.bookUid;
@@ -544,12 +514,16 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       titleOf: (StudySession s) => s.title,
       collectionOf: _sessionCollectionName,
       coverOf: _sessionCover,
-      onDelete: _deleteSession,
-      onEdit: _editSession,
-      onClearAll: _clearSessions,
+      onDelete: deleteStatSession,
+      onEdit: editStatSession,
+      onClearAll: clearStatSessions,
     );
   }
 
+  /// 长按 / 右键某个视频那一行 → 确认 → 删除该视频的纯统计并写 video 墓碑防复活，
+  /// 再从 DB 重新聚合刷新（TODO-1204 后续）。
+  ///
+  /// v76：身份感知删除——只删本 tile 展示的行：该 uid 的行 + 本 tile 吸收过的
   /// 同 title 无身份遗留行（[VideoStatBookData.absorbedUnattributed]，与展示层
   /// 是同一次身份分组给出的同一个判据）。同名另一视频的 per-uid 行不再连坐。
   Future<void> _confirmAndDeleteVideo(VideoStatBookData video) async {

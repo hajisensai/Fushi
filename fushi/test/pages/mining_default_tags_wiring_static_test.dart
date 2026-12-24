@@ -64,19 +64,37 @@ void main() {
     );
   });
 
-  test('两后端 mineEntry 都把 context.source 传给 buildNoteTags', () {
-    for (final String path in <String>[
-      '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart',
-      '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
-    ]) {
-      final String src = File(path).readAsStringSync();
+  test(
+    '两后端 mineEntry 都经 buildNoteTagsForContext 把 context.source 传给 buildNoteTags',
+    () {
+      for (final String path in <String>[
+        '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart',
+        '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
+      ]) {
+        final String src = File(path).readAsStringSync();
+        expect(
+          src,
+          contains('buildNoteTagsForContext('),
+          reason: '$path 必须经共用的 buildNoteTagsForContext 组装标签',
+        );
+        expect(
+          src,
+          isNot(contains('buildNoteTags(')),
+          reason: '$path 不得绕过共用函数自己拼标签（会漏传来源）',
+        );
+      }
+      final String base = File(
+        '../packages/fushi_anki/lib/src/base_anki_repository.dart',
+      ).readAsStringSync();
+      final int start = base.indexOf('List<String> buildNoteTagsForContext(');
+      expect(start, greaterThanOrEqualTo(0));
       expect(
-        src,
+        base.substring(start, base.indexOf(');', start)),
         allOf(contains('buildNoteTags('), contains('source: context.source')),
-        reason: '$path 必须把来源透传给 buildNoteTags（否则分类标签不生效）',
+        reason: '必须把来源透传给 buildNoteTags（否则分类标签不生效）',
       );
-    }
-  });
+    },
+  );
 
   test('reader 制卡入口指定 book 来源', () {
     final String src = readReaderPageSource();

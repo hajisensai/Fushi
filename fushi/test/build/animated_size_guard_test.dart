@@ -219,8 +219,6 @@ const Map<String, int> _legacy = <String, int>{
       1,
   'lib/src/pages/implementations/updates_dashboard_banner.dart|fushiMotionDuration(context,Durations.short4)':
       1,
-  'lib/src/reader/reader_control_layout_editor.dart|fushiMotionDuration(context,FushiMotion.short)':
-      1,
   'lib/src/reader/reader_control_layout_editor.dart|fushiMotionDuration(context,FushiMotion.medium)':
       1,
   'lib/src/sync/jellyfin_settings_widget.dart|motion.spatialDefault.duration':

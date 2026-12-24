@@ -1299,7 +1299,9 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
   'lib/src/utils/components/fushi_bottom_action_bar.dart': 1,
   'lib/src/utils/components/fushi_design_tokens.dart': 1,
-  'lib/src/utils/components/fushi_material_components.dart': 5,
+  // 自 fushi_material_components.dart 拆出（#5577），两文件合计不变（4 + 1 = 5）。
+  'lib/src/utils/components/fushi_chips_and_badge.dart': 1,
+  'lib/src/utils/components/fushi_material_components.dart': 4,
   'lib/src/utils/components/fushi_placeholder_message.dart': 1,
   'lib/src/utils/components/fushi_tag.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_bars.dart': 1,
