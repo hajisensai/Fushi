@@ -161,4 +161,31 @@ void main() {
     acConfig = const ServerAnkiConnectConfig(enabled: true);
     expect(await call('deckNames'), 403);
   });
+
+  test('默认那份还在打开：回「正在打开」，不把卡交给另一门语言的库（BUG-6484）', () async {
+    acConfig = const ServerAnkiConnectConfig(enabled: true, apiKey: 'shared');
+    srsConfig = const ServerSrsConfig(profiles: <String>[kZh]);
+    await srs.applyConfig();
+    srsConfig = const ServerSrsConfig(
+      profiles: <String>[kJa, kZh],
+      defaultProfile: kJa,
+    );
+    await srs.applyConfig();
+    expect(srs.isOpening(kJa), isTrue);
+    final shelf.Response opening = await ac.handle(
+      shelf.Request(
+        'POST',
+        Uri.parse('http://server:8765/'),
+        body: jsonEncode(<String, Object?>{
+          'action': 'getActiveProfile',
+          'version': 6,
+          'key': 'shared',
+        }),
+      ),
+    );
+    expect(opening.statusCode, 503);
+    expect(await opening.readAsString(), contains('still opening'));
+    await srs.openingSettled(kJa);
+    expect(await call('getActiveProfile', key: 'shared'), kJa);
+  });
 }
