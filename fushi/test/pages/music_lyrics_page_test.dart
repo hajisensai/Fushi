@@ -1303,6 +1303,12 @@ void main() {
     expect(ctx.sentenceAudioPath, isNotNull);
     expect(ctx.clipStartMs, 4000);
     expect(ctx.clipEndMs, 8000);
+    // {subtitle-timings}：相对片段 [3.5 s, 8.5 s) 开头的秒数，留白里带到的邻句也在。
+    expect(jsonDecode(ctx.subtitleTimings), <Object>[
+      <String, Object>{'text': '夜に駆ける', 'start': 0, 'end': 0.5},
+      <String, Object>{'text': '沈むように', 'start': 0.5, 'end': 4.5},
+      <String, Object>{'text': '溶けていく', 'start': 4.5, 'end': 5},
+    ]);
     expect(ctx.sourceLink?.toUri().toString(), contains('kind=music'));
 
     await tester.runAsync(
@@ -1464,6 +1470,15 @@ void main() {
     expect(ctx.sentence, '夜に駆ける\n沈むように\n溶けていく');
     expect(ctx.sentenceAudioPath, isNotNull);
     expect((ctx.clipStartMs, ctx.clipEndMs), (1000, 12000));
+    // 微调过的片段 [0.3 s, 12.8 s)：逐句时间跟着新的开头走。
+    final List<Object?> timings =
+        jsonDecode(ctx.subtitleTimings) as List<Object?>;
+    expect(timings.first, <String, Object>{
+      'text': '夜に駆ける',
+      'start': 0.7,
+      'end': 3.7,
+    });
+    expect(timings, hasLength(greaterThanOrEqualTo(3)));
 
     // 制卡成功后前后文清空：下一次「+」回到单行；「不要音频」不截片段。
     await tester.runAsync(
