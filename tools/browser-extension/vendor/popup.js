@@ -10267,9 +10267,9 @@ function __fushiArticleTrackBody(wrapper) {
     queueMicrotask(prepare);
 }
 
-// 换词条：宿主在重渲染之前调。把正显示着的正文原样挪到一层覆盖里（位置、滚动不变），新的一条在
-// 下面备好再撤（__fushiArticleReleaseHeld）——不然每次切换都先空白半秒。frame 换父节点会重新加载，
-// 只有 moveBefore 不会；没有它的内核（WebKit、旧 Chromium）遇到沙箱正文就不留，照旧先空白。
+// 换词条：宿主在重渲染之前调。正显示着的那个正文容器原地留下（位置、滚动不变，脱离排版流），
+// 前面插一个空的新容器给新的一条；新的亮出来再撤旧的（__fushiArticleReleaseHeld）——不然每次切换
+// 都先空白半秒。旧容器一步都不挪：frame 一换父节点就会重新加载。
 let __fushiArticleRenderedVertical = null;
 window.__fushiArticleHold = function () {
     const state = window.__fushiArticle;
@@ -10290,38 +10290,35 @@ window.__fushiArticleHold = function () {
         queueMicrotask(settle);
         return;
     }
-    const framed = !!container.querySelector('iframe');
-    if (!sameLayout || !container.firstChild || !container.querySelector('.glossary-content') ||
-        (framed && typeof container.moveBefore !== 'function')) {
-        return;
-    }
     const body = container.querySelector('.glossary-content');
+    if (!sameLayout || !body) return;
     const at = body.getBoundingClientRect();
     const left = container.scrollLeft, top = container.scrollTop;
     const width = container.offsetWidth, height = container.offsetHeight;
-    const layer = document.createElement('div');
-    layer.className = 'fushi-article-held';
-    layer.setAttribute('aria-hidden', 'true');
-    layer.inert = true;
-    layer.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:1';
-    // 同一个 id：词典样式与阅读样式都按 #entries-container 写。真容器在文档里排在前面，按 id 找到的仍是它。
-    const copy = container.cloneNode(false);
-    copy.style.cssText += `;position:absolute;left:0;top:0;margin:0;box-sizing:border-box;` +
-        `width:${width}px;height:${height}px;max-width:none;max-height:none;min-height:0`;
-    layer.appendChild(copy);
-    document.body.appendChild(layer);
-    while (container.firstChild) {
-        if (framed) copy.moveBefore(container.firstChild, null);
-        else copy.appendChild(container.firstChild);
-    }
-    copy.scrollLeft = left;
-    copy.scrollTop = top;
-    // 按正文本身对回原位：页面可能有 zoom（按比例折算），外边距合并在覆盖层里也不一样。
+    // 两个容器同一个 id：词典样式与阅读样式都按 #entries-container 写。新的在文档里排在前面，
+    // 按 id 找到的就是它。
+    const fresh = container.cloneNode(false);
+    container.before(fresh);
+    container.classList.add('fushi-article-held');
+    container.setAttribute('aria-hidden', 'true');
+    container.inert = true;
+    container.style.cssText += `;position:fixed;left:0;top:0;margin:0;box-sizing:border-box;` +
+        `width:${width}px;height:${height}px;max-width:none;max-height:none;min-height:0;` +
+        `pointer-events:none;z-index:1`;
+    container.scrollLeft = left;
+    container.scrollTop = top;
+    // 按正文本身对回原位：页面可能有 zoom（按比例折算），外边距合并脱离排版流后也不一样。
     const now = body.getBoundingClientRect();
-    const ratio = width > 0 ? copy.getBoundingClientRect().width / width || 1 : 1;
-    copy.style.left = `${(at.left - now.left) / ratio}px`;
-    copy.style.top = `${(at.top - now.top) / ratio}px`;
-    __fushiArticleHeld = { layer, timer: setTimeout(__fushiArticleReleaseHeld, 3500) };
+    const ratio = width > 0 ? container.getBoundingClientRect().width / width || 1 : 1;
+    container.style.left = `${(at.left - now.left) / ratio}px`;
+    container.style.top = `${(at.top - now.top) / ratio}px`;
+    // 盯着容器的观察器跟到新容器上。
+    if (__fushiContentResizeObserver) {
+        __fushiContentResizeObserver.unobserve(container);
+        __fushiContentResizeObserver.observe(fresh);
+    }
+    if (__fushiM3eObserver) __fushiObserveM3eToneHosts();
+    __fushiArticleHeld = { layer: container, timer: setTimeout(__fushiArticleReleaseHeld, 3500) };
     queueMicrotask(settle);
 };
 

@@ -1467,15 +1467,16 @@ try {
   {
     const r = await driver.evalOnPage(page(LOCKED), `(async () => {
       const tick = () => new Promise((f) => requestAnimationFrame(f));
-      const root = document.createElement('div');
-      root.id = 'entries-container';
-      document.body.replaceChildren(root);
+      const make = document.createElement('div');
+      make.id = 'entries-container';
+      document.body.replaceChildren(make);
+      const box = () => document.getElementById('entries-container');
       const show = (word, script, vertical) => {
         window.__fushiSetArticle({ dictionary: 'D', vertical });
         window.__fushiArticleHold();
-        root.innerHTML = '';
+        box().innerHTML = '';
         if (!word) return;
-        root.appendChild(createGlossarySection('D', [{ content: '<div id="' + word + '">' +
+        box().appendChild(createGlossarySection('D', [{ content: '<div id="' + word + '">' +
           '<p>本文本文本文</p>'.repeat(120) + '</div>' + (script ? '<script>void 0</script>' : ''),
           definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
       };
@@ -1490,7 +1491,7 @@ try {
         show('a', script, vertical);
         for (let i = 0; i < 60; i++) await tick();
         const first = bodies()[0];
-        const scroller = vertical ? root : document.scrollingElement;
+        const scroller = vertical ? box() : document.scrollingElement;
         if (vertical) scroller.scrollLeft = -300; else scroller.scrollTop = 300;
         await tick();
         const before = first.getBoundingClientRect();
