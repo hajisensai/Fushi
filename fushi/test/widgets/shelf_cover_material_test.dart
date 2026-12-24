@@ -17,6 +17,7 @@ void main() {
     Widget child, {
     ShelfCoverMaterial? material,
     bool eink = false,
+    double width = 120,
   }) {
     final Widget scoped = material == null
         ? child
@@ -26,7 +27,9 @@ void main() {
         extensions: <ThemeExtension<dynamic>>[FushiEinkTheme(eink)],
       ),
       home: Scaffold(
-        body: Center(child: SizedBox(width: 120, height: 170, child: scoped)),
+        body: Center(
+          child: SizedBox(width: width, height: 170, child: scoped),
+        ),
       ),
     );
   }
@@ -562,6 +565,8 @@ void main() {
             ],
           ),
         ),
+        // 120 宽时两枚标签都被压成零宽（文字在树上、画面上没有）。
+        width: 240,
       ),
     );
     expect(tester.takeException(), isNull);
@@ -570,6 +575,59 @@ void main() {
     expect(find.text('+1'), findsOneWidget);
     expect(find.textContaining('#'), findsNothing, reason: '用户：「#4⭐」太抽象');
     expect(find.text('读完'), findsOneWidget);
+  });
+
+  testWidgets('副行标签：任何宽度、多少枚、大字号都不溢出（BUG-6420）', (WidgetTester tester) async {
+    for (final double scale in <double>[1, 1.6]) {
+      for (final int count in <int>[1, 2, 3, 15]) {
+        for (double width = 0; width <= 200; width += 7) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: ShelfMetaTags(
+                      tags: <ShelfMetaTag>[
+                        for (int i = 0; i < count; i++)
+                          (label: '适合睡前读的短篇$i', color: Colors.red),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'width=$width count=$count scale=$scale',
+          );
+        }
+      }
+    }
+  });
+
+  testWidgets('副行标签：窄到排不下两枚时并进 +N，不只剩圆点', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 90,
+            child: ShelfMetaTags(
+              tags: <ShelfMetaTag>[
+                for (int i = 0; i < 15; i++) (label: '标签$i', color: Colors.red),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('标签0'), findsOneWidget);
+    expect(find.text('标签1'), findsNothing);
+    expect(find.text('+14'), findsOneWidget);
   });
 
   testWidgets('副行尾部最多占六成宽，状态文字始终留得出地方', (WidgetTester tester) async {
