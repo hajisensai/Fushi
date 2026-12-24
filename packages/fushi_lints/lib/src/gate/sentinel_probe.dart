@@ -180,7 +180,11 @@ Future<List<String>> runSentinel(
   );
   try {
     final File report = File(p.join(scratch.path, 'rules.json'));
-    final MountProbe first = probes.first;
+    // 不拿 app 的文件：它把整个应用的依赖都带进来，服务器里还要算两份。
+    final MountProbe one = probes.firstWhere(
+      (MountProbe probe) => probe.mount.dir != 'fushi',
+      orElse: () => probes.first,
+    );
     // 编出来再跑：十几个包的分析，直接从源码跑要慢几倍。
     final String host = p.join(scratch.path, 'run_rules.exe');
     final ({int? exit, String output}) compiled = await _run(
@@ -214,9 +218,9 @@ Future<List<String>> runSentinel(
       ),
       ...await probe(
         'dart analyze',
-        <MountProbe>[first],
+        <MountProbe>[one],
         Platform.resolvedExecutable,
-        <String>['analyze', '--format=machine', absolute(first)],
+        <String>['analyze', '--format=machine', absolute(one)],
         parseSentinels,
       ),
     ];
