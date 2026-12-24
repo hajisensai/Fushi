@@ -410,7 +410,11 @@ void main() {
           remotes: nodes,
         );
         expect(overhead(d, 'cloud-2'), isNull);
-        final SchedClient c = await connect();
+        final SchedClient c = await SchedClient.connect(
+          purpose: 'dist_test$kSchedCloudPurposeSuffix',
+          environment: env(),
+        );
+        clients.add(c);
         collect(c.submit(jobReq(1, localAllowed: false)));
         _FakeCloud? at() =>
             nodes.where((_FakeCloud n) => n.running.isNotEmpty).firstOrNull;
