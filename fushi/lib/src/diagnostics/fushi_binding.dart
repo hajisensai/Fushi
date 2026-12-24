@@ -28,19 +28,10 @@ import 'package:fushi/src/utils/misc/semantics_ax_tree_contract.dart';
 import 'package:fushi/src/utils/scheduling/ambient_ticker.dart';
 import 'package:fushi/src/utils/scheduling/frame_paced_task_scheduler.dart';
 
-/// [WidgetsFlutterBinding] + 要帧归因 + AXTree 失步哨兵。仍是 [WidgetsFlutterBinding] 子类（`is WidgetsFlutterBinding`
-/// 的判断不变）。
-class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
-    with FramePacedTaskScheduler {
-  /// 还没有 binding 时建一个本类；已有（integration_test / flutter_test 先建了自己的 binding 再调
-  /// `main()`）时原样返回已有的，不另建。
-  ///
-  /// 无论 binding 是谁建的，都把调度策略换成 [ambientAwareSchedulingStrategy]：常驻装饰
-  /// 动画不算「忙」，否则 [Priority.idle] 任务让调度器零延迟定时器无限空转、Windows
-  /// 主线程被 WM_NULL 唤醒淹没、输入全丢（BUG-4387）。集成测试走同一条入口，行为与生产一致。
-  static WidgetsBinding ensureInitialized() =>
-      _ensureSchedulingBinding(FushiWidgetsFlutterBinding.new);
-
+/// 给任意 [SchedulerBinding]（生产 [FushiWidgetsFlutterBinding] 或集成测试
+/// binding）混入要帧归因：在 [scheduleFrameCallback] 与 [scheduleFrame] 处向
+/// [UiActivityProbe] 记账，只观察、不改帧调度行为（BUG-4075 / BUG-5583）。
+mixin FushiFrameAttribution on SchedulerBinding {
   @override
   int scheduleFrameCallback(
     FrameCallback callback, {
@@ -62,8 +53,6 @@ class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
     }
   }
 
-  // ---- 深度归因的帧分段（SlowTaskTracer 关着时都只多一次判断）----
-
   /// 动画（瞬时帧回调）逐个计时；调用点沿用要帧归因已记下的注册点。
   static FrameCallback _timedFrameCallback(FrameCallback callback) =>
       (Duration timeStamp) {
@@ -78,6 +67,30 @@ class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
           );
         }
       };
+
+  @override
+  void scheduleFrame() {
+    if (!hasScheduledFrame && framesEnabled) {
+      UiActivityProbe.recordFrameRequest();
+    }
+    super.scheduleFrame();
+  }
+}
+
+/// [WidgetsFlutterBinding] + 要帧归因 + AXTree 失步哨兵。仍是 [WidgetsFlutterBinding] 子类（`is WidgetsFlutterBinding`
+/// 的判断不变）。
+class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
+    with FramePacedTaskScheduler, FushiFrameAttribution {
+  /// 还没有 binding 时建一个本类；已有（integration_test / flutter_test 先建了自己的 binding 再调
+  /// `main()`）时原样返回已有的，不另建。
+  ///
+  /// 无论 binding 是谁建的，都把调度策略换成 [ambientAwareSchedulingStrategy]：常驻装饰
+  /// 动画不算「忙」，否则 [Priority.idle] 任务让调度器零延迟定时器无限空转、Windows
+  /// 主线程被 WM_NULL 唤醒淹没、输入全丢（BUG-4387）。集成测试走同一条入口，行为与生产一致。
+  static WidgetsBinding ensureInitialized() =>
+      _ensureSchedulingBinding(FushiWidgetsFlutterBinding.new);
+
+  // ---- 深度归因的帧分段（SlowTaskTracer 关着时都只多一次判断）----
 
   @override
   void addPostFrameCallback(
@@ -163,14 +176,6 @@ class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
     } finally {
       SlowTaskTracer.noteInputDispatch(t0, event.runtimeType.toString());
     }
-  }
-
-  @override
-  void scheduleFrame() {
-    if (!hasScheduledFrame && framesEnabled) {
-      UiActivityProbe.recordFrameRequest();
-    }
-    super.scheduleFrame();
   }
 
   @override
