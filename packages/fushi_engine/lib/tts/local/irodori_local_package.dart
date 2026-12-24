@@ -29,7 +29,11 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
-import 'package:archive/archive.dart';
+import 'dart:typed_data';
+
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcZipEntry, FfcZipReader;
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/model_assets/model_write_revision.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
@@ -1208,23 +1212,41 @@ class IrodoriInstaller extends EngineChangeNotifier {
     IrodoriUvAsset asset,
   ) async {
     try {
-      final List<int> bytes = await archive.readAsBytes();
-      final Archive decoded = asset.isZip
-          ? ZipDecoder().decodeBytes(bytes)
-          : TarDecoder().decodeBytes(GZipDecoder().decodeBytes(bytes));
       final String wanted = _windowsPaths ? 'uv.exe' : 'uv';
-      final ArchiveFile? entry = decoded.files
-          .where(
-            (ArchiveFile f) => f.isFile && p.posix.basename(f.name) == wanted,
-          )
-          .firstOrNull;
-      if (entry == null) {
-        return _fail(IrodoriInstallFailure.corrupt, 'no $wanted in archive');
+      if (asset.isZip) {
+        final FfcZipReader reader = FfcZipReader.openFile(archive.path);
+        try {
+          final FfcZipEntry? entry = reader.entries
+              .where(
+                (FfcZipEntry f) =>
+                    f.isFile && p.posix.basename(f.name) == wanted,
+              )
+              .firstOrNull;
+          if (entry == null) {
+            return _fail(
+              IrodoriInstallFailure.corrupt,
+              'no $wanted in archive',
+            );
+          }
+          await Directory(layout.uvDir).create(recursive: true);
+          reader.extractEntry(entry.index, layout.uvExecutable);
+        } finally {
+          reader.close();
+        }
+      } else {
+        final Uint8List tarBytes = Uint8List.fromList(
+          gzip.decode(await archive.readAsBytes()),
+        );
+        final Uint8List? entryBytes = extractIrodoriTarEntryByBasename(
+          tarBytes,
+          wanted,
+        );
+        if (entryBytes == null) {
+          return _fail(IrodoriInstallFailure.corrupt, 'no $wanted in archive');
+        }
+        await Directory(layout.uvDir).create(recursive: true);
+        await File(layout.uvExecutable).writeAsBytes(entryBytes, flush: true);
       }
-      await Directory(layout.uvDir).create(recursive: true);
-      await File(
-        layout.uvExecutable,
-      ).writeAsBytes(entry.content as List<int>, flush: true);
       if (!_windowsPaths) {
         final ProcessResult r = await Process.run('chmod', <String>[
           '755',
@@ -1239,7 +1261,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
       return true;
     } on FileSystemException catch (e) {
       return _fail(IrodoriInstallFailure.disk, e.message);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       return _fail(IrodoriInstallFailure.corrupt, 'uv archive: $e');
     }
   }
@@ -1256,31 +1278,34 @@ class IrodoriInstaller extends EngineChangeNotifier {
       final Directory dir = Directory(target);
       if (await dir.exists()) await dir.delete(recursive: true);
       await dir.create(recursive: true);
-      final Archive decoded = ZipDecoder().decodeBytes(await zip.readAsBytes());
-      for (final ArchiveFile f in decoded.files) {
-        final List<String> parts = f.name
-            .split('/')
-            .where((String s) => s.isNotEmpty)
-            .toList();
-        if (parts.length < 2) continue;
-        final String relative = parts.skip(1).join('/');
-        final String out = p.normalize(p.join(target, relative));
-        if (!p.isWithin(target, out)) {
-          return _fail(IrodoriInstallFailure.corrupt, 'bad entry ${f.name}');
+      final FfcZipReader reader = FfcZipReader.openFile(zip.path);
+      try {
+        for (final FfcZipEntry f in reader.entries) {
+          final List<String> parts = f.name
+              .split('/')
+              .where((String s) => s.isNotEmpty)
+              .toList();
+          if (parts.length < 2) continue;
+          final String relative = parts.skip(1).join('/');
+          final String out = p.normalize(p.join(target, relative));
+          if (!p.isWithin(target, out)) {
+            return _fail(IrodoriInstallFailure.corrupt, 'bad entry ${f.name}');
+          }
+          if (f.isFile) {
+            reader.extractEntry(f.index, out);
+          } else if (f.isDirectory) {
+            await Directory(out).create(recursive: true);
+          }
         }
-        if (f.isFile) {
-          await File(out).parent.create(recursive: true);
-          await File(out).writeAsBytes(f.content as List<int>);
-        } else {
-          await Directory(out).create(recursive: true);
-        }
+      } finally {
+        reader.close();
       }
       await File(_sourceMarker(target)).writeAsString(archive.commit);
       await zip.delete();
       return true;
     } on FileSystemException catch (e) {
       return _fail(IrodoriInstallFailure.disk, e.message);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       return _fail(IrodoriInstallFailure.corrupt, '${archive.repo}: $e');
     }
   }
@@ -1500,4 +1525,109 @@ class IrodoriInstaller extends EngineChangeNotifier {
     }
     return true;
   }
+}
+
+/// 从已解压的 POSIX ustar / GNU / PAX TAR 字节流里按 POSIX basename 找到首个普通文件
+/// 条目并返回其字节（供 Linux / macOS 的 `uv-*.tar.gz` 发行包用，无需 `package:archive`）。
+@visibleForTesting
+Uint8List? extractIrodoriTarEntryByBasename(
+  Uint8List tar,
+  String wantedBasename,
+) {
+  int offset = 0;
+  String? nextLongName;
+  while (offset + 512 <= tar.length) {
+    bool allZero = true;
+    for (int i = 0; i < 512; i++) {
+      if (tar[offset + i] != 0) {
+        allZero = false;
+        break;
+      }
+    }
+    if (allZero) break;
+
+    final int size = _parseTarSize(tar, offset + 124, 12);
+    if (size < 0) throw const FormatException('invalid tar entry size');
+    final int typeFlag = tar[offset + 156];
+    final int dataStart = offset + 512;
+    final int dataEnd = dataStart + size;
+    if (dataEnd > tar.length) {
+      throw const FormatException('truncated tar entry');
+    }
+
+    String name = nextLongName ?? _readTarName(tar, offset);
+    nextLongName = null;
+
+    if (typeFlag == 0x4C) {
+      // GNU LongName ('L')
+      nextLongName = _readCString(tar, dataStart, size);
+    } else if (typeFlag == 0x78) {
+      // PAX extended header ('x')
+      final String pax = utf8.decode(
+        Uint8List.sublistView(tar, dataStart, dataEnd),
+        allowMalformed: true,
+      );
+      final String? paxPath = _parsePaxPath(pax);
+      if (paxPath != null) nextLongName = paxPath;
+    } else if (typeFlag == 0 || typeFlag == 0x30) {
+      // 普通文件（'\0' 或 '0'）
+      if (p.posix.basename(name) == wantedBasename) {
+        return Uint8List.fromList(
+          Uint8List.sublistView(tar, dataStart, dataEnd),
+        );
+      }
+    }
+
+    final int padded = ((size + 511) ~/ 512) * 512;
+    offset = dataStart + padded;
+  }
+  return null;
+}
+
+String _readTarName(Uint8List tar, int headerOffset) {
+  final String name = _readCString(tar, headerOffset, 100);
+  final String prefix = _readCString(tar, headerOffset + 345, 155);
+  return prefix.isEmpty ? name : '$prefix/$name';
+}
+
+String _readCString(Uint8List bytes, int start, int maxLen) {
+  int end = start;
+  final int limit = start + maxLen;
+  while (end < limit && bytes[end] != 0) {
+    end++;
+  }
+  return utf8.decode(
+    Uint8List.sublistView(bytes, start, end),
+    allowMalformed: true,
+  );
+}
+
+int _parseTarSize(Uint8List bytes, int start, int len) {
+  if ((bytes[start] & 0x80) != 0) {
+    // GNU base-256（大端，最高位已置 1）
+    int value = bytes[start] & 0x7F;
+    for (int i = 1; i < len; i++) {
+      value = (value << 8) | bytes[start + i];
+    }
+    return value;
+  }
+  final String raw = _readCString(bytes, start, len).trim();
+  if (raw.isEmpty) return 0;
+  return int.tryParse(raw, radix: 8) ?? -1;
+}
+
+String? _parsePaxPath(String pax) {
+  int pos = 0;
+  while (pos < pax.length) {
+    final int space = pax.indexOf(' ', pos);
+    if (space < 0) break;
+    final int? recordLen = int.tryParse(pax.substring(pos, space));
+    if (recordLen == null || recordLen <= 0 || pos + recordLen > pax.length) {
+      break;
+    }
+    final String kv = pax.substring(space + 1, pos + recordLen).trimRight();
+    if (kv.startsWith('path=')) return kv.substring(5);
+    pos += recordLen;
+  }
+  return null;
 }
