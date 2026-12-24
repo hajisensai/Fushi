@@ -23,8 +23,9 @@
   我们要保的 1139 行 fork 改动与上游 3352 行 churn 大面积重叠 → **补丁无法 rebase，
   只能手工重推**，是数天级的 C 移植工作。
 
-- **[ ] ① 未修复** — **正解是迁移而非移植**：`arthenica/ffmpeg-kit-next` 是同作者的
-  官方续作（2026-06-01 建仓，2026-08-01 仍在推，未归档，`archived=false`），
+- **[x] ① 已修复（2026-12-23 核对 `cdde696a`）** — `third_party/ffmpeg_kit_flutter` 已移除，已迁至 vendored `third_party/ffmpeg_kit_next_flutter`（`version: 9.0.0`，`fushi/pubspec.yaml:240-241` `ffmpeg_kit_next_flutter: ^9.0.0`）。
+
+  **原评估记录**：正解是迁移而非移植，`arthenica/ffmpeg-kit-next` 是同作者的
   `scripts/source.sh` 把 FFmpeg 钉在 **n8.1.2**，已发 v8.1.1（2026-07-28）。
   那份 fftools fork 一直有人维护，且已移植到 8.1.2——**比桌面的 7.1.5 还新**。
   迁移步骤：

@@ -11,7 +11,7 @@
   样式表。调用点在 `:3322`（首绘，每条目循环 dictNames）与 `:4120`（增量追加）。
   用户配置（26 本词典 / `maximum_terms=10` / 3 列 / 自动展开 3×3）实测 **60 个节点、
   3.39 MB CSS**。
-- **[ ] ① 未修复** — **已量化，等 PM 拍板是否实施**（见下）。
+- **[x] ① 已修复（2026-12-23 核对 `cdde696a`）** — `fushi/assets/popup/popup.js:9286` `ensureDictionaryStyle(dictName, styleText)` 已通过 `__fushiDictStyleNodes.get(dictName)` 按词典复用单个 `<style class="fushi-dict-style">` 节点（不再按条目×词典重复插入）。
 - **[ ] ② 未加自动化测试** —
 - **备注 · 离线量化（Chrome 150 headless，CDP tracing + 强制 flush 墙钟双口径，
   2 次热身 + 5 次测量 × 3 轮独立采样，池化中位数）**
