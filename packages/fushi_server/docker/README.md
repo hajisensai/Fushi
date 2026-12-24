@@ -120,7 +120,10 @@ so there is no arm64 image (Raspberry Pi, ARM NAS) yet.
 - **Host networking** (Linux hosts only): uncomment `network_mode: host` in
   `docker-compose.yml` and remove `ports:`. Still no mDNS; pair by address.
 - **CLI.** Any server command runs inside the container as `PUID`:
-  `docker compose exec fushi-server fushi_server ctl status`.
+  `docker compose exec fushi-server fushi_server ctl status`. It uses
+  `/config/fushi_server.yaml` unless you pass `-c`. Relative paths mean the
+  directory you run it in: `docker compose exec -w /media fushi-server
+  fushi_server ctl lib add ./anime` adds `/media/anime`.
 
 ## NAS
 

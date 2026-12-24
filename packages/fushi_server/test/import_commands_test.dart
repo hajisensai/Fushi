@@ -2,8 +2,10 @@
 /// 真 FushiDatabase，命令跑完重新打开库核对落库行。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/commands/import_commands.dart';
@@ -12,6 +14,11 @@ import 'package:test/test.dart';
 
 import 'command_harness.dart';
 import 'minimal_pdf.dart';
+
+/// 1×1 PNG。
+final List<int> _kPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+);
 
 void main() {
   late CommandHarness h;
@@ -304,6 +311,166 @@ void main() {
       final List<EpubBookRow> rows = await books();
       expect(rows, hasLength(1));
       expect(rows.single.format, BookFormat.pdf.dbValue);
+    });
+  });
+
+  // BUG-6486：一包多本里有坏书时，其余照样入库、逐本报结果。
+  group('import auto 一包多本', () {
+    List<(String, Object?)> itemsOf() => <(String, Object?)>[
+      for (final Object? i in h.json()['items']! as List<Object?>)
+        (
+          p.basename('${(i! as Map<Object?, Object?>)['path']}'),
+          (i as Map<Object?, Object?>)['status'],
+        ),
+    ];
+
+    test('目录里中间一本 EPUB 坏了：后面的照样入库，退出码 11；重跑其余按重复跳过', () async {
+      final String dir = p.join(h.tmp.path, 'lib');
+      for (final String name in <String>['1', '2', '4', '5']) {
+        writeTestEpub(p.join(dir, '$name.epub'), 'Book $name');
+      }
+      File(p.join(dir, '3.epub')).writeAsStringSync('not a zip');
+
+      expect(
+        await h.run(module, <String>['import', 'auto', dir, '--json']),
+        kExitPartial,
+        reason: '${h.err}',
+      );
+      expect(h.json()['imported'], 4);
+      expect(h.json()['failed'], 1);
+      expect(itemsOf(), <(String, Object?)>[
+        ('1.epub', 'imported'),
+        ('2.epub', 'imported'),
+        ('3.epub', 'failed'),
+        ('4.epub', 'imported'),
+        ('5.epub', 'imported'),
+      ]);
+      final List<EpubBookRow> rows = await books();
+      expect(rows.map((EpubBookRow b) => b.title).toSet(), <String>{
+        'Book 1',
+        'Book 2',
+        'Book 4',
+        'Book 5',
+      });
+      expect(<Object?>{
+        for (final Object? i in h.json()['items']! as List<Object?>)
+          ...(i! as Map<Object?, Object?>)['bookKeys']! as List<Object?>,
+      }, rows.map((EpubBookRow b) => b.bookKey).toSet());
+
+      expect(
+        await h.run(module, <String>['import', 'auto', dir, '--json']),
+        kExitPartial,
+      );
+      expect(h.json()['skipped'], 4);
+      expect(h.json()['failed'], 1);
+      expect(await books(), hasLength(4));
+    });
+
+    // archive 按乱掉的偏移切缓冲，抛的是 RangeError（Error），逐本的 `on Exception` 接不住。
+    for (final String command in <String>['auto', 'epub']) {
+      test('import $command：EPUB 的 zip 中央目录缺一段，按坏文件报，后面的照样入库', () async {
+        final String dir = p.join(h.tmp.path, 'lib');
+        for (final String name in <String>['1', '2', '4', '5']) {
+          writeTestEpub(p.join(dir, '$name.epub'), 'Book $name');
+        }
+        final File bad = File(p.join(dir, '3.epub'));
+        writeTestEpub(
+          bad.path,
+          'Book 3',
+          body: List<String>.generate(500, (int i) => 'w$i').join(' '),
+        );
+        final List<int> bytes = bad.readAsBytesSync();
+        // 尾记录 22 字节，往前是最后一条中央目录记录。
+        final int cut = bytes.length - 83;
+        bad.writeAsBytesSync(<int>[
+          ...bytes.sublist(0, cut),
+          ...bytes.sublist(cut + 16),
+        ]);
+
+        expect(
+          await h.run(module, <String>['import', command, dir, '--json']),
+          kExitPartial,
+          reason: '${h.err}',
+        );
+        expect(itemsOf(), <(String, Object?)>[
+          ('1.epub', 'imported'),
+          ('2.epub', 'imported'),
+          ('3.epub', 'failed'),
+          ('4.epub', 'imported'),
+          ('5.epub', 'imported'),
+        ]);
+        expect(
+          '${(h.json()['items']! as List<Object?>)[2]}',
+          contains('EpubArchiveCorruptException'),
+        );
+        expect(await books(), hasLength(4));
+      });
+    }
+
+    test('漫画目录里一卷图包坏了：其余卷照样入库', () async {
+      final String dir = p.join(h.tmp.path, 'vols');
+      Directory(dir).createSync();
+      File(p.join(dir, 'a.cbz')).writeAsStringSync('not a zip');
+      final Archive archive = Archive()
+        ..addFile(ArchiveFile('001.png', _kPng.length, _kPng));
+      File(
+        p.join(dir, 'b.cbz'),
+      ).writeAsBytesSync(ZipEncoder().encode(archive)!);
+      expect(
+        await h.run(module, <String>['import', 'auto', dir, '--json']),
+        kExitPartial,
+        reason: '${h.err}',
+      );
+      expect(itemsOf(), <(String, Object?)>[
+        ('a.cbz', 'failed'),
+        ('b.cbz', 'imported'),
+      ]);
+      expect((await books()).single.format, BookFormat.manga.dbValue);
+    });
+
+    test('漫画图包的 zip 中央目录缺一段：同样按坏文件报，其余卷照样入库', () async {
+      final String dir = p.join(h.tmp.path, 'vols');
+      Directory(dir).createSync();
+      final Archive archive = Archive();
+      for (int i = 0; i < 4; i++) {
+        archive.addFile(ArchiveFile('00$i.png', _kPng.length, _kPng));
+      }
+      final List<int> good = ZipEncoder().encode(archive)!;
+      File(p.join(dir, 'b.cbz')).writeAsBytesSync(good);
+      // 尾记录 22 字节 + 最后一条中央目录记录 53 字节：从那条记录中间挖掉一段。
+      final int cut = good.length - 22 - 53 + 8;
+      final List<int> gapped = <int>[
+        ...good.sublist(0, cut),
+        ...good.sublist(cut + 16),
+      ];
+      expect(() => ZipDecoder().decodeBytes(gapped), throwsRangeError);
+      File(p.join(dir, 'a.cbz')).writeAsBytesSync(gapped);
+      expect(
+        await h.run(module, <String>['import', 'auto', dir, '--json']),
+        kExitPartial,
+        reason: '${h.err}',
+      );
+      expect(itemsOf(), <(String, Object?)>[
+        ('a.cbz', 'failed'),
+        ('b.cbz', 'imported'),
+      ]);
+    });
+
+    test('全坏：退出码 1；整包级的失败仍是输入自己一条', () async {
+      final String dir = p.join(h.tmp.path, 'bad');
+      Directory(dir).createSync();
+      File(p.join(dir, 'a.epub')).writeAsStringSync('x');
+      File(p.join(dir, 'b.epub')).writeAsStringSync('x');
+      expect(await h.run(module, <String>['import', 'auto', dir, '--json']), 1);
+      expect(h.json()['failed'], 2);
+
+      final File zip = File(p.join(h.tmp.path, 'broken.zip'))
+        ..writeAsStringSync('not a zip');
+      expect(
+        await h.run(module, <String>['import', 'auto', zip.path, '--json']),
+        1,
+      );
+      expect(itemsOf(), <(String, Object?)>[('broken.zip', 'failed')]);
     });
   });
 

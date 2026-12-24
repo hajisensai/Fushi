@@ -95,7 +95,10 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'add',
         summary: '添加库根',
         summaryEn: 'Add a library root',
-        usage: '<path> [--kind video|book|manga|audiobook] [--id x]',
+        usage:
+            '<path> [--kind video|book|manga|audiobook] [--id x]（配 --url 时 path 要写服务端上的绝对路径）',
+        usageEn:
+            '<path> [--kind video|book|manga|audiobook] [--id x] (with --url, path must be absolute on the server)',
         op: ServerOps.libraryAdd,
         call: _libraryAdd,
         write: _renderLibraries,
@@ -834,11 +837,27 @@ CtlOpCall _pairOwner(CtlCommandContext ctx) => CtlOpCall(
 
 CtlOpCall _libraryAdd(CtlCommandContext ctx) => CtlOpCall(
   args: <String, Object?>{
-    'path': ctx.positional(0, 'path'),
+    'path': _serverFolder(ctx, ctx.positional(0, 'path')),
     'kind': ctx.args['kind'],
     'id': ctx.args['id'],
   },
 );
+
+/// 给服务端的目录：连的是本机服务时按当前目录补全相对路径；给了 `--url` 的（可能是别的机器、别的系统，经端口转发
+/// 的 127.0.0.1 也是）没法替它补，要求写绝对路径。
+String _serverFolder(CtlCommandContext ctx, String raw) {
+  if (ctx is! _ServerContext || ctx.localServer) {
+    return p.normalize(p.absolute(raw));
+  }
+  if (p.posix.isAbsolute(raw) || p.windows.isAbsolute(raw)) return raw;
+  throw CtlUsageError(
+    tr(
+      '用 --url 连接时要写服务端上的绝对路径，收到 "$raw"',
+      'With --url, give an absolute path on the server, got "$raw"',
+    ),
+  );
+}
+
 CtlOpCall _libraryRemove(CtlCommandContext ctx) => ctx.flag('purge')
     ? CtlOpCall(
         op: AdminEndpoints.libraryRemovePurge,

@@ -99,6 +99,11 @@ SourceLibraryKind parseServerLibraryRootKind(String raw) {
   );
 }
 
+/// [path] 自己就说得清是哪个目录，不看服务端此刻的工作目录：绝对路径，以及 Windows 上省略盘符的
+/// `\media`（按服务端所在盘解析）。新增库根只收这种；yaml 里已登记的相对路径照旧按工作目录用。
+bool isRootedServerPath(String path) =>
+    p.isAbsolute(path) || p.isRootRelative(path);
+
 /// 一条扫描根：服务端库的来源目录。
 class LibraryRootConfig {
   const LibraryRootConfig({

@@ -265,6 +265,22 @@ String? zipEntryOutputPath(String outputDir, String entryName) {
   return target;
 }
 
+/// 读 zip 的中央目录（[ZipDecoder.decodeBuffer]）；坏包一律抛 [FormatException]。
+///
+/// 目录里缺一段 / 有乱字节时，archive 按乱掉的偏移去切缓冲，抛的是 [RangeError]。它是 Error：按 [Exception]
+/// 收坏文件的调用方（逐本导入、扫描、代下载）接不住，一个坏包就停下整批。这一步只有纯 Dart 解析，没有原生调用，
+/// [RangeError] 只能来自文件内容；别的 Error 照旧上抛。
+Archive decodeZip(InputStreamBase input, {ZipDecoder? decoder}) {
+  try {
+    return (decoder ?? ZipDecoder()).decodeBuffer(input);
+  } on RangeError catch (e, stack) {
+    Error.throwWithStackTrace(
+      FormatException('Corrupt zip directory: $e'),
+      stack,
+    );
+  }
+}
+
 /// 把磁盘上的 zip [zipPath] 整包流式解到 [outputDir]：只读中央目录，条目逐个
 /// 原生解压落盘，任何时刻只有一个读块在内存里。
 ///
@@ -279,7 +295,7 @@ void extractZipFileToDirectory(
   Directory(outputDir).createSync(recursive: true);
   final InputFileStream input = InputFileStream(zipPath);
   try {
-    final Archive archive = ZipDecoder().decodeBuffer(input);
+    final Archive archive = decodeZip(input);
     for (final ArchiveFile file in archive.files) {
       final String? target = zipEntryOutputPath(outputDir, file.name);
       if (target == null) continue;

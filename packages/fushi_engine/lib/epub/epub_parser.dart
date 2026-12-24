@@ -53,25 +53,19 @@ class EpubParser {
   /// 与 `verify: true` 一致：全部条目都核对，核对完才交给调用方解压落盘。
   /// zip 层的任何失败（找不到尾记录、条目解压失败、CRC 不符）统一抛
   /// [EpubArchiveCorruptException]，`message` 保留 archive 的原始原因供日志诊断。
-  static Archive _decodeVerified(Uint8List bytes) {
-    final Archive archive;
-    try {
-      archive = ZipDecoder().decodeBytes(bytes);
-      for (final ArchiveFile file in archive.files) {
-        final Object? content = file.content;
-        if (content is List<int> && ffcCrc32(content) != file.crc32) {
-          throw EpubArchiveCorruptException(
-            'Invalid CRC for file in archive: ${file.name}',
-          );
+  static Archive _decodeVerified(Uint8List bytes) =>
+      _corruptAsEpubException(() {
+        final Archive archive = ZipDecoder().decodeBytes(bytes);
+        for (final ArchiveFile file in archive.files) {
+          final Object? content = file.content;
+          if (content is List<int> && ffcCrc32(content) != file.crc32) {
+            throw EpubArchiveCorruptException(
+              'Invalid CRC for file in archive: ${file.name}',
+            );
+          }
         }
-      }
-    } on EpubArchiveCorruptException {
-      rethrow;
-    } on FormatException catch (e) {
-      throw EpubArchiveCorruptException(e.message);
-    }
-    return archive;
-  }
+        return archive;
+      });
 
   /// Parse EPUB [bytes], extract to [extractDir], return [EpubBook].
   static Future<EpubBook> parse(Uint8List bytes, String extractDir) async {
@@ -163,9 +157,7 @@ class EpubParser {
     Archive? archive;
     try {
       debugZipDirectoryReadCount += 1;
-      final Archive decoded = _corruptAsEpubException(
-        () => ZipDecoder().decodeBuffer(input),
-      );
+      final Archive decoded = _corruptAsEpubException(() => decodeZip(input));
       archive = decoded;
       final EpubStagedExtraction staged = EpubStagedExtraction._(
         input: input,
@@ -194,7 +186,7 @@ class EpubParser {
   }
 
   /// zip 层的 [FormatException]（含 archive 的 `ArchiveException`）统一换成
-  /// [EpubArchiveCorruptException]，与 [_decodeVerified] 同口径。
+  /// [EpubArchiveCorruptException]，与 [_decodeVerified] 同口径。[RangeError] 也算：理由见 [decodeZip]。
   static T _corruptAsEpubException<T>(T Function() action) {
     try {
       return action();
@@ -202,6 +194,8 @@ class EpubParser {
       rethrow;
     } on FormatException catch (e) {
       throw EpubArchiveCorruptException(e.message);
+    } on RangeError catch (e) {
+      throw EpubArchiveCorruptException('Corrupt zip: $e');
     }
   }
 
@@ -223,9 +217,7 @@ class EpubParser {
   static String? _readOpfMetadataSync(String filePath, String name) {
     final InputFileStream input = InputFileStream(filePath);
     try {
-      final Archive archive = _corruptAsEpubException(
-        () => ZipDecoder().decodeBuffer(input),
-      );
+      final Archive archive = _corruptAsEpubException(() => decodeZip(input));
       final ArchiveFile? container = _findArchiveFile(
         archive,
         p.posix.join('META-INF', 'container.xml'),
