@@ -1,5 +1,7 @@
 // tests-for-changes: .github/workflows/main.yml
 // tests-for-changes: tool/cloud_units/*
+// tests-for-changes: tool/cloud_worker/*
+// tests-for-changes: .github/actions/host-test-libs/action.yml
 //
 // Full-suite shards on Claude cloud machines (tool/cloud_units.dart): which
 // units each machine runs, whose code it runs, and that it runs what the
@@ -114,6 +116,84 @@ void main() {
     });
   });
 
+  // BUG-6424: only the full-suite way installed it, so every job the
+  // scheduler sent to a cloud machine failed at the dictionary engine.
+  group('the C++ toolchain', () {
+    const String script = '../tool/cloud_units/toolchain.sh';
+
+    test('every way to build on a cloud machine installs it, by the one '
+        'script', () {
+      for (final String user in <String>[
+        '../tool/cloud_units/setup.sh',
+        '../tool/cloud_units/prepare.sh',
+        '../tool/cloud_worker/start.sh',
+      ]) {
+        final String text = File(user).readAsStringSync();
+        expect(
+          text,
+          matches(RegExp(r'^ *bash "\$\S+/toolchain\.sh"', multiLine: true)),
+          reason: user,
+        );
+        expect(text, isNot(contains('g++-14')), reason: user);
+      }
+    });
+
+    test('it is the hosted one', () {
+      Set<String> packages(String path) =>
+          RegExp(r'apt-get install (.*gcc-14.*)')
+              .firstMatch(File(path).readAsStringSync())!
+              .group(1)!
+              .split(' ')
+              .where((String w) => !w.startsWith('-') && !w.contains('/'))
+              .where((String w) => w != '>')
+              .toSet();
+      expect(
+        packages(script),
+        packages('../.github/actions/host-test-libs/action.yml'),
+      );
+    });
+
+    test('it installs where a tool is missing, and only there', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('toolchain');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final File log = File('${tmp.path}/apt.log');
+      void tool(String name, String body) {
+        final File f = File('${tmp.path}/$name')
+          ..writeAsStringSync('#!/bin/sh\n$body\n');
+        if (!Platform.isWindows) {
+          Process.runSync('chmod', <String>['+x', f.path]);
+        }
+      }
+
+      List<String> run() {
+        if (log.existsSync()) log.deleteSync();
+        final ProcessResult r = Process.runSync(
+          _bash(),
+          <String>[
+            '-c',
+            r'PATH=$(cd "$1" && pwd); export PATH; . "$2"',
+            '-',
+            tmp.path.replaceAll(r'\', '/'),
+            File(script).absolute.path.replaceAll(r'\', '/'),
+          ],
+          environment: <String, String>{
+            'APT_LOG': log.path.replaceAll(r'\', '/'),
+          },
+        );
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        return log.existsSync() ? log.readAsLinesSync() : <String>[];
+      }
+
+      tool('apt-get', r'echo "$1" >> "$APT_LOG"');
+      for (final String t in <String>['gcc-14', 'cmake', 'ninja']) {
+        tool(t, ':');
+      }
+      expect(run(), <String>['update', 'install'], reason: 'no g++-14');
+      tool('g++-14', ':');
+      expect(run(), isEmpty);
+    });
+  });
+
   test('a cloud machine runs the very command of the hosted shard', () {
     final CiJob job = parseCiWorkflow(
       'main.yml',
@@ -143,4 +223,15 @@ void main() {
       r'--suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"',
     );
   });
+}
+
+/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
+/// `bash` elsewhere.
+String _bash() {
+  if (!Platform.isWindows) return 'bash';
+  final String exec =
+      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
+  // <Git>/mingw64/libexec/git-core -> <Git>/bin/bash.exe
+  final String root = File(exec).parent.parent.parent.path;
+  return '$root/bin/bash.exe';
 }
