@@ -98,7 +98,6 @@ test/dictionary/mdx_block_bounds_guard_test.dart	2
 test/dictionary/popup_apple_design_layer_guard_test.dart	3
 test/dictionary/popup_conjugation_description_guard_test.dart	3
 test/dictionary/popup_instant_scroll_guard_test.dart	1
-test/dictionary/popup_instant_scroll_step_guard_test.dart	5
 test/dictionary/popup_native_title_tooltip_guard_test.dart	2
 test/dictionary/popup_render_signal_guard_test.dart	3
 test/dictionary/remote_dictionary_order_axis_test.dart	1
@@ -380,7 +379,6 @@ test/pages/continue_cover_portrait_guard_test.dart	1
 test/pages/continue_hero_hover_parity_guard_test.dart	1
 test/pages/dict_style_preview_handler_coverage_test.dart	1
 test/pages/dictionary_child_popup_close_guard_test.dart	2
-test/pages/dictionary_popup_inplace_navigation_test.dart	5
 test/pages/dictionary_popup_layer_body_swipe_close_test.dart	1
 test/pages/dictionary_popup_mining_target_remote_guard_test.dart	1
 test/pages/dictionary_popup_webview_test.dart	2
