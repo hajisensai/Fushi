@@ -1,7 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// BUG-116 回归守卫（源码扫描；vendored 的 Windows 原生插件 C++ 在 headless Dart
@@ -54,9 +55,9 @@ void main() {
       );
       // 轮询线程 read_gamepad 体内不得自删 GamepadData；合法的 delete 只在
       // owner 侧的 join_and_destroy（join 之后）。
-      final int readStart = gamepadCpp.indexOf('::read_gamepad');
-      expect(readStart, greaterThanOrEqualTo(0));
-      final String readBody = gamepadCpp.substring(readStart);
+      final String readBody = maskComments(
+        methodBody(gamepadCpp, 'void Gamepads::read_gamepad('),
+      );
       expect(
         readBody.contains('delete gamepad'),
         isFalse,
@@ -94,24 +95,27 @@ void main() {
         reason: '②：须用 message-only 窗口在平台线程接收事件',
       );
       // emit_gamepad_event（轮询线程）函数体内不得出现 InvokeMethod。
-      final int emitStart = pluginCpp.indexOf('::emit_gamepad_event');
-      final int drainStart = pluginCpp.indexOf('::drain_event_queue');
-      expect(emitStart, greaterThanOrEqualTo(0));
-      expect(
-        drainStart,
-        greaterThan(emitStart),
-        reason: 'drain_event_queue 应定义在 emit_gamepad_event 之后',
+      final String emitBody = maskComments(
+        methodBody(
+          pluginCpp,
+          'void GamepadsWindowsPlugin::emit_gamepad_event(',
+        ),
       );
-      final String emitBody = pluginCpp.substring(emitStart, drainStart);
       expect(
         emitBody.contains('InvokeMethod'),
         isFalse,
         reason: '②：emit_gamepad_event（轮询线程）内不得调 channel->InvokeMethod',
       );
+      final String drainBody = maskComments(
+        methodBody(
+          pluginCpp,
+          'void GamepadsWindowsPlugin::drain_event_queue()',
+        ),
+      );
       expect(
-        pluginCpp,
+        drainBody,
         contains('_channel->InvokeMethod'),
-        reason: '②：InvokeMethod 仍须存在，但只在平台线程的 drain 里',
+        reason: '②：InvokeMethod 仍须存在，且只在平台线程的 drain_event_queue 里',
       );
     });
 

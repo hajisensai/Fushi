@@ -1,7 +1,9 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/reader_space_override.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-1370 / BUG-687：长按左右键连续切句 / 连续翻页。
@@ -70,33 +72,48 @@ void main() {
 
   group('_handleKeyEvent KeyRepeat 分支源码守卫', () {
     late final String reader = readReaderPageSource();
+    late final DartSource readerAst = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    );
+
+    IfStatement findTopLevelIf(FunctionBody body, String condition) {
+      expect(body, isA<BlockFunctionBody>());
+      final List<Statement> stmts =
+          (body as BlockFunctionBody).block.statements;
+      final List<IfStatement> matches = <IfStatement>[
+        for (final Statement stmt in stmts)
+          if (stmt is IfStatement &&
+              sameCode(stmt.expression.toSource(), condition))
+            stmt,
+      ];
+      expect(matches, hasLength(1), reason: '顶层语句应恰有 1 处 if ($condition)');
+      return matches.single;
+    }
 
     test('存在 KeyRepeat 分支并落在 KeyDown-only 闸门之前', () {
-      final int repeatIdx = reader.indexOf('if (event is KeyRepeatEvent) {');
-      expect(
-        repeatIdx,
-        isNonNegative,
-        reason: '_handleKeyEvent 必须显式处理 KeyRepeatEvent 才能长按连发',
+      final FunctionBody keyBody = readerAst.body('_handleKeyEvent');
+      final IfStatement repeatIf = findTopLevelIf(
+        keyBody,
+        'event is KeyRepeatEvent',
       );
-      final int gateIdx = reader.indexOf(
-        'if (event is! KeyDownEvent) return KeyEventResult.ignored;',
-        repeatIdx,
+      final IfStatement gateIf = findTopLevelIf(
+        keyBody,
+        'event is! KeyDownEvent',
       );
-      expect(gateIdx, isNonNegative);
       expect(
-        repeatIdx,
-        lessThan(gateIdx),
+        repeatIf.offset,
+        lessThan(gateIf.offset),
         reason: 'KeyRepeat 分支必须在 KeyDown-only 闸门之前，否则闸门先拦掉重复事件',
       );
     });
 
     test('长按分支经共享解析器 + 白名单谓词执行，且排除手柄键与光标激活态', () {
-      final int repeatIdx = reader.indexOf('if (event is KeyRepeatEvent) {');
-      final int nextGate = reader.indexOf(
-        'if (event is! KeyDownEvent) return KeyEventResult.ignored;',
-        repeatIdx,
+      final FunctionBody keyBody = readerAst.body('_handleKeyEvent');
+      final IfStatement repeatIf = findTopLevelIf(
+        keyBody,
+        'event is KeyRepeatEvent',
       );
-      final String branch = reader.substring(repeatIdx, nextGate);
+      final String branch = readerAst.code(repeatIf);
       // 白名单谓词把关，只连发可重复动作。
       expect(
         branch,

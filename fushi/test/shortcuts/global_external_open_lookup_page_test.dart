@@ -8,6 +8,8 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 用户请求：一个键把 Fushi 主窗置顶并直接显示查词页
 /// （[ShortcutAction.globalExternalOpenLookupPage]）。
 ///
@@ -232,20 +234,10 @@ void main() {
     // 闪烁回归，TODO-341/615），落地面走 requestHomeDictionaryTab（HomePage 侧的
     // _revealDictionary 负责 tab 在/不在两种承载）。
     test('执行体复用 bringMainWindowToFront + requestHomeDictionaryTab', () {
-      final String src = File(
+      final DartSource controllerAst = DartSource.library(
         'lib/src/lookup/global_lookup_controller.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int body = src.indexOf(
-        'Future<void> openLookupPageInMainWindow() async {',
       );
-      expect(
-        body,
-        greaterThan(0),
-        reason: '执行体必须收口在 openLookupPageInMainWindow 这一个地方',
-      );
-      final int end = src.indexOf('\n  }', body);
-      expect(end, greaterThan(body));
-      final String fn = src.substring(body, end);
+      final String fn = controllerAst.bodyCode('openLookupPageInMainWindow');
 
       expect(
         fn.contains('DesktopLookupService.instance.bringMainWindowToFront()'),

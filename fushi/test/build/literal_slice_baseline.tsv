@@ -714,17 +714,6 @@ test/settings/master_detail_settings_sheet_test.dart	1
 test/settings/page_backdrop_crop_test.dart	1
 test/settings/popup_dictionary_columns_test.dart	1
 test/settings/settings_downloads_open_page_subtitle_guard_test.dart	1
-test/shortcuts/android_focus_highlight_reset_test.dart	2
-test/shortcuts/directional_page_turn_parity_test.dart	1
-test/shortcuts/gamepads_ios_single_joycon_test.dart	1
-test/shortcuts/gamepads_windows_crash_guard_test.dart	1
-test/shortcuts/global_external_lookup_hotkey_test.dart	1
-test/shortcuts/global_external_open_lookup_page_test.dart	1
-test/shortcuts/key_event_device_type_test.dart	1
-test/shortcuts/page_turn_unify_test.dart	2
-test/shortcuts/reader_keyboard_repeat_test.dart	1
-test/shortcuts/universal_back_test.dart	1
-test/shortcuts/visual_settings_page_guard_test.dart	1
 test/startup/data_root_unavailable_escape_guard_test.dart	2
 test/startup/desktop_window_state_memory_test.dart	1
 test/startup/exit_flush_test.dart	2
