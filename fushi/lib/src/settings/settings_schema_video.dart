@@ -468,9 +468,9 @@ SettingsDestination buildVideoDestination() {
             title: t.video_setting_long_seek_seconds,
             icon: Icons.fast_forward_outlined,
             video: VideoPlacement(group: VideoGroup.playback, order: 81),
-            value: (SettingsContext settingsContext) =>
-                currentVideoAsbConfig(settingsContext).longSeekSeconds
-                    .toDouble(),
+            value: (SettingsContext settingsContext) => currentVideoAsbConfig(
+              settingsContext,
+            ).longSeekSeconds.toDouble(),
             step: 5,
             min: VideoAsbplayerConfig.seekStepSecondsMin,
             max: VideoAsbplayerConfig.longSeekSecondsMax.toDouble(),
@@ -762,8 +762,9 @@ SettingsDestination buildVideoDestination() {
             value: (SettingsContext c) =>
                 snapVideoSpeed(videoQuickSettingsHostOf(c)!.speed()),
             onChanged: (SettingsContext c, double v) async {
-              await videoQuickSettingsHostOf(c)!
-                  .onPreviewSpeed(snapVideoSpeed(v));
+              await videoQuickSettingsHostOf(
+                c,
+              )!.onPreviewSpeed(snapVideoSpeed(v));
             },
             onChangeEnd: (SettingsContext c, double v) async {
               await videoQuickSettingsHostOf(c)!.onSetSpeed(snapVideoSpeed(v));
@@ -1737,8 +1738,9 @@ SettingsDestination buildVideoSubtitleDestination() {
             divisions: (kVideoSubtitleMaxOutline * 2).round(),
             label: (double v) => '${v.toStringAsFixed(1)}px',
             value: (SettingsContext settingsContext) =>
-                currentVideoSubtitleStyle(settingsContext).outlineThickness
-                    .clamp(0, kVideoSubtitleMaxOutline),
+                currentVideoSubtitleStyle(
+                  settingsContext,
+                ).outlineThickness.clamp(0, kVideoSubtitleMaxOutline),
             onChanged: (SettingsContext settingsContext, double v) {
               previewVideoSubtitleStyle(
                 settingsContext,
@@ -1776,8 +1778,9 @@ SettingsDestination buildVideoSubtitleDestination() {
             ),
             divisions: 20,
             value: (SettingsContext settingsContext) =>
-                currentVideoSubtitleStyle(settingsContext).backgroundOpacity
-                    .clamp(0, 1),
+                currentVideoSubtitleStyle(
+                  settingsContext,
+                ).backgroundOpacity.clamp(0, 1),
             onChanged: (SettingsContext settingsContext, double v) {
               previewVideoSubtitleStyle(
                 settingsContext,
@@ -1884,8 +1887,9 @@ SettingsDestination buildVideoSubtitleDestination() {
             max: kVideoSubtitleMaxPadding,
             divisions: 40,
             value: (SettingsContext settingsContext) =>
-                currentVideoSubtitleStyle(settingsContext).bottomPadding
-                    .clamp(0, kVideoSubtitleMaxPadding),
+                currentVideoSubtitleStyle(
+                  settingsContext,
+                ).bottomPadding.clamp(0, kVideoSubtitleMaxPadding),
             onChanged: (SettingsContext settingsContext, double v) {
               previewVideoSubtitleStyle(
                 settingsContext,
@@ -1985,9 +1989,9 @@ SettingsDestination buildVideoSubtitleDestination() {
               ],
             ),
             onTap: (SettingsContext settingsContext) async {
-              videoQuickSettingsHostOf(settingsContext)
-                  ?.onEnterSubtitleDragAdjust
-                  ?.call();
+              videoQuickSettingsHostOf(
+                settingsContext,
+              )?.onEnterSubtitleDragAdjust?.call();
             },
           ),
         ],
@@ -2717,8 +2721,9 @@ SettingsSection _videoAdvancedSection() => SettingsSection(
         if (!imported) return;
         // BUG-2032：导入即生效。host 在场把目录（含刚导入的）即时装进活播放器
         // （幂等）；不在场时下次进入视频页按目录装载。
-        await videoQuickSettingsHostOf(settingsContext)?.onLuaScriptsChanged
-            ?.call();
+        await videoQuickSettingsHostOf(
+          settingsContext,
+        )?.onLuaScriptsChanged?.call();
         _showVideoSettingsSnackBar(
           settingsContext,
           t.video_setting_mpv_lua_scripts_imported,
@@ -3346,8 +3351,9 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
         },
       ),
       onTap: (SettingsContext settingsContext) async {
-        videoQuickSettingsHostOf(settingsContext)?.onEnterSubtitleMaskEdit
-            ?.call();
+        videoQuickSettingsHostOf(
+          settingsContext,
+        )?.onEnterSubtitleMaskEdit?.call();
       },
     ),
     // 暂停 OCR 点字查词的范围：以前只在图形字幕时识别，2026-10-13 用户要求扩大到
@@ -3544,10 +3550,9 @@ SettingsSliderItem _videoMpvColorSliderItem({
     max: 100,
     divisions: 200,
     label: (double v) => v.round().toString(),
-    value: (SettingsContext settingsContext) =>
-        read(currentVideoMpvConfig(settingsContext))
-            .toDouble()
-            .clamp(-100, 100),
+    value: (SettingsContext settingsContext) => read(
+      currentVideoMpvConfig(settingsContext),
+    ).toDouble().clamp(-100, 100),
     onChanged: (SettingsContext settingsContext, double v) async {
       if (!videoHostVisible(settingsContext)) return;
       await commitVideoMpvConfig(

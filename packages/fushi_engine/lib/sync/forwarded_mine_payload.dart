@@ -102,6 +102,7 @@ class ForwardedMinePayload {
   /// `nsfwCoverBase64`：不认识遮图标签的旧主机也就不认识这个键，落下的是没有图的卡，而不是
   /// 没遮的原图。
   final bool nsfwCover;
+
   /// `AnkiMiningContext.subtitleTimings`：`{subtitle-timings}` 的成品值（发送端定下片段后算好）。
   /// 空串不上 wire；旧版本对端不发 = 空串，占位符渲染成空。
   final String subtitleTimings;
