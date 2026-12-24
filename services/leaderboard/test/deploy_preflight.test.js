@@ -55,7 +55,7 @@ describe('部署前置门（BUG-6430）', () => {
   });
 
   it('workflow 在迁移之前跑前置门，部署消息写实际检出的提交', () => {
-    const gate = WORKFLOW.indexOf('scripts/deploy_preflight.mjs "$WRANGLER_CONFIG"');
+    const gate = WORKFLOW.indexOf('node services/leaderboard/scripts/deploy_preflight.mjs');
     expect(gate).toBeGreaterThan(0);
     expect(gate).toBeLessThan(WORKFLOW.indexOf('$WRANGLER d1 migrations apply'));
     // GITHUB_SHA 是触发分支的尖端，不是 inputs.ref 检出的提交。

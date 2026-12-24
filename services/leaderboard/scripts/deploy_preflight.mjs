@@ -10,16 +10,17 @@
 //   ② 提交：线上部署消息里的提交必须是要部署的提交的祖先（或同一个），否则线上有这个版本没有的改动。
 // 有意回滚时设 ALLOW_REGRESS=true：照样列出问题，但不拦。读不到线上状态一律当不通过。
 //
-// 用法：node scripts/deploy_preflight.mjs <wrangler.toml> <要部署的提交完整 SHA>
+// 用法：node scripts/deploy_preflight.mjs <要部署的提交完整 SHA>（配置与迁移固定取本脚本所在的服务目录）
 // 环境：wrangler 的凭据、GITHUB_REPOSITORY、GITHUB_TOKEN（只读 compare API）、ALLOW_REGRESS（可选）。
 // 退出码：0 = 放行；1 = 拒绝。
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DATABASE = 'fushi-leaderboard';
+const CONFIG = fileURLToPath(new URL('../wrangler.toml', import.meta.url));
+const MIGRATIONS = new URL('../migrations/', import.meta.url);
 const WRANGLER = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url));
 
 /**
@@ -94,19 +95,18 @@ async function compareCommits(base, head) {
 
 /** @param {string[]} argv @returns {Promise<number>} */
 async function main(argv) {
-  const [, , configPath, target] = argv;
-  if (!configPath || !/^[0-9a-f]{40}$/.test(target ?? '')) {
-    console.error('usage: node deploy_preflight.mjs <wrangler.toml> <40 位提交 SHA>');
+  const target = argv[2];
+  if (!/^[0-9a-f]{40}$/.test(target ?? '')) {
+    console.error('usage: node deploy_preflight.mjs <40 位提交 SHA>');
     return 1;
   }
-  const config = resolve(configPath);
-  const [{ results }] = wranglerJson(['d1', 'execute', DATABASE, '--remote', '--json', '--config', config,
+  const [{ results }] = wranglerJson(['d1', 'execute', DATABASE, '--remote', '--json', '--config', CONFIG,
     '--command', 'SELECT name FROM d1_migrations ORDER BY id']);
-  const message = wranglerJson(['deployments', 'status', '--json', '--config', config]).annotations?.['workers/message'];
+  const message = wranglerJson(['deployments', 'status', '--json', '--config', CONFIG]).annotations?.['workers/message'];
   const live = deployedCommit(message);
   const problems = regressions({
     applied: results.map((/** @type {{name: string}} */ r) => r.name),
-    files: readdirSync(join(dirname(config), 'migrations')),
+    files: readdirSync(MIGRATIONS),
     message,
     compareStatus: live ? await compareCommits(live, target) : null,
   });
