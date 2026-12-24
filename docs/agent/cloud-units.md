@@ -45,7 +45,7 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 - analyze 要退出码为 0，并且有分析器自己的 `No issues found!`。不是的话，包括在云端内存不够被杀掉，不带云端重跑一遍，以重跑为准。
 - merge-base 那一侧（它能给红开脱）从不上云。
 
-`format`、`browser-extension`、只能在 Windows 跑的和 `kSchedCloudUnfit` 里的仍在本机。门跑的是被验那个提交自己的 `dist_test.dart`，所以早于云端机器（代数 57）的提交整轮还在本机。
+`format`、`browser-extension`、只能在 Windows 跑的和 `kSchedCloudUnfit` 里的仍在本机。门跑的是被验那个提交自己的 `dist_test.dart`：它的调度器比 develop 旧但代数不低于 58 的，门让它直接连共用调度器，照样上云（替 GitHub 跑分片也一样）；更旧的，和自己改了调度器还没发布的，整轮还在本机。
 
 关掉：和替 GitHub 跑分片同一个开关，`cloud.local.json` 写 `"countForCi": false`；只这一轮不上云，给 `local_gate.dart` 带上环境变量 `FUSHI_SCHED_NO_CLOUD=1`。
 

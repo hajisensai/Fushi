@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/sched/sched_launch.dart' show kSchedGenerationFile;
 import '../../tool/sched/sched_model.dart'
     show SchedPriority, kLocalGatePriorityEnv;
 import '../../tool/test_flow/cloud_credit.dart' show CloudUnproven;
@@ -590,6 +591,32 @@ void main() {
         reason: '一条都没跑不算结果',
       );
     });
+  });
+
+  test('被验提交的调度器比 develop 旧：连共用的，才上得了云；没发布的不连', () {
+    final Directory dir = Directory.systemTemp.createTempSync('gate_head');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    bool uses(int? head, {int? released = 60}) {
+      final File record = File('${dir.path}/$kSchedGenerationFile');
+      record.parent.createSync(recursive: true);
+      record.writeAsStringSync(
+        head == null ? '{}' : '{"generation": $head, "behaviourHash": "x"}',
+      );
+      return gateHeadUsesShared(
+        dir.path,
+        released: (String _) => released == null
+            ? null
+            : (generation: released, behaviourHash: 'y'),
+      );
+    }
+
+    expect(uses(59), isTrue);
+    expect(uses(58), isTrue);
+    expect(uses(57), isFalse, reason: '那时替 GitHub 跑的分片还不会说可以上云');
+    expect(uses(60), isFalse, reason: '同一代：发布的自己就连共用的');
+    expect(uses(61), isFalse);
+    expect(uses(null), isFalse);
+    expect(uses(59, released: null), isFalse);
   });
 
   group('judgeDistAnalyze', () {

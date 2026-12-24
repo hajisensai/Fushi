@@ -144,6 +144,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_launch.dart'
+    show
+        SchedReleased,
+        kSchedGenerationFile,
+        kSchedScopeEnv,
+        schedParseGenerationRecord,
+        schedReadReleased;
 import 'sched/sched_model.dart'
     show
         kSchedAssistCloudEnv,
@@ -1377,9 +1384,38 @@ Future<_Ran> _runDistTest(
         schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))
       kSchedAssistCloudEnv: '1',
     if (cloud) kSchedNoCloudEnv: '',
+    if ((cloud || options.assistHosted) && gateHeadUsesShared('$cwd/tool'))
+      kSchedScopeEnv: 'shared',
     if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,
   },
 );
+
+/// The first scheduler generation whose clients say that a run, one in a
+/// hosted shard's place included, may go to a cloud machine.
+const int _kCloudClientGeneration = 58;
+
+/// Whether the gated commit, whose scheduler is in [toolDir], should talk to
+/// this machine's shared scheduler although develop has a newer one by now.
+/// Left to itself such a checkout runs a private one, whose jobs reach the
+/// shared one without that word (sched_protocol.dart kSchedDelegatePurpose), so every new
+/// generation on develop kept all open pull requests off the cloud machines
+/// (2026-12-24, #5637). The shared scheduler serves older clients as they are.
+/// Not for a commit whose scheduler is newer or another one: that one is not
+/// released, and nothing of it may drive the shared one.
+bool gateHeadUsesShared(
+  String toolDir, {
+  SchedReleased? Function(String toolDir) released = schedReadReleased,
+}) {
+  final File record = File('$toolDir/$kSchedGenerationFile');
+  final SchedReleased? head = record.existsSync()
+      ? schedParseGenerationRecord(record.readAsStringSync())
+      : null;
+  final SchedReleased? now = released(toolDir);
+  return head != null &&
+      now != null &&
+      head.generation >= _kCloudClientGeneration &&
+      head.generation < now.generation;
+}
 
 /// Whether cloud machines may run tests and the analyze of a merge gate run:
 /// its owner has some and lets them count (SchedCloudConfig.countForCi), and

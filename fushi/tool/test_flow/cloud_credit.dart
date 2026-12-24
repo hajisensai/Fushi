@@ -203,8 +203,9 @@ Map<String, List<String>> _batchBars(
   final Set<String> seen = <String>{};
   bool ended = false;
   void close() {
-    if (!ended)
+    if (!ended) {
       bar(null, 'the event log of ${suites.length} suites is cut off');
+    }
     for (final ({String? suite, String name}) t in open.values) {
       bar(t.suite, '${t.suite}: "${t.name}" never ended');
     }
