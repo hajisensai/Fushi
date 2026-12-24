@@ -236,6 +236,11 @@ class _WheelEase {
   final WheelGlideSimulation? glide;
 }
 
+/// 诊断读 [TickerMode]，不登记依赖：`TickerMode.valuesOf` 会让被滚动的 Scrollable 依赖
+/// 它，之后切页（TickerMode 翻转）就换掉整个 [ScrollPosition]，正好扰动要诊断的对象。
+bool _readTickerEnabled(BuildContext context) =>
+    TickerMode.getValuesNotifier(context).value.enabled;
+
 class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
   /// 正在裁决的滚轮事件；microtask 里清空。
   PointerScrollEvent? _resolving;
@@ -268,7 +273,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
         event,
         outcome: 'skip_motion_off',
         activeEases: _eases.length,
-        tickerEnabled: TickerMode.valuesOf(context).enabled,
+        tickerEnabled: _readTickerEnabled(context),
       );
       return;
     }
@@ -277,7 +282,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
         event,
         outcome: 'skip_fine_pointer',
         activeEases: _eases.length,
-        tickerEnabled: TickerMode.valuesOf(context).enabled,
+        tickerEnabled: _readTickerEnabled(context),
       );
       return;
     }
@@ -287,7 +292,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       event,
       outcome: 'resolving',
       activeEases: _eases.length,
-      tickerEnabled: TickerMode.valuesOf(context).enabled,
+      tickerEnabled: _readTickerEnabled(context),
     );
     scheduleMicrotask(() => _flush(event));
   }
@@ -370,7 +375,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
         event,
         outcome: 'flush_no_steps',
         activeEases: _eases.length,
-        tickerEnabled: mounted ? TickerMode.valuesOf(context).enabled : null,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
       );
       return;
     }
@@ -385,7 +390,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
         outcome: delta == 0 ? 'skip_zero_delta' : 'skip_no_dimensions',
         activeEases: _eases.length,
-        tickerEnabled: mounted ? TickerMode.valuesOf(context).enabled : null,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
         delta: delta,
       );
       return;
@@ -396,7 +401,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
         outcome: 'skip_is_scrolling',
         activeEases: _eases.length,
-        tickerEnabled: mounted ? TickerMode.valuesOf(context).enabled : null,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
         delta: delta,
       );
       return;
@@ -441,7 +446,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
         outcome: 'ease_noop_target_eq_from',
         activeEases: _eases.length,
-        tickerEnabled: mounted ? TickerMode.valuesOf(context).enabled : null,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
         delta: delta,
         from: from,
         target: target,
@@ -487,7 +492,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     final _WheelEase ease = _WheelEase(target, forward, glide);
     _eases[p] = ease;
     final bool? positionTickerEnabled = p.context.storageContext.mounted
-        ? TickerMode.valuesOf(p.context.storageContext).enabled
+        ? _readTickerEnabled(p.context.storageContext)
         : null;
     SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
       outcome: 'ease_started',
