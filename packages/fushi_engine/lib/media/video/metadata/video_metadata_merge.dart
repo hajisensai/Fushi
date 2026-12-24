@@ -544,10 +544,17 @@ class TmdbCardNumbering {
   }
 }
 
-/// 映射表没说位置（[known] 里没有）的正片季，凭自己的集名 / 播出日在 TMDB 里认位置。
+/// 映射表没说位置（[known] 里没有）的正片季，凭自己的集名在 TMDB 里认位置。
 ///
-/// 只认标题真对上的集（日期接近、顺序兜底都不算证据），且至少两集、全部指向同一个偏移
-/// （整季只有一集时要求标题与播出日都对上）；对不出来就不给切片，合并退回同号对应。
+/// 位置错了会把整季的分集 id 贴到别的季上，所以只认能**唯一定位**的证据：
+/// - 集名在本季和整个 TMDB 候选池里都只出现一次。几季都叫 `Chapter 1`、`第一話` 的，指向
+///   好几个等价位置，是歧义不是证据。
+/// - 集名对上、集号也相同时，集名可能只是编号（TMDB 只收了首季时 `Chapter 1` 也只出现
+///   一次），必须播出日也对上。
+///
+/// 全部证据要指向同一个位置，且至少两集、不少于本季落在那一段里的集数的一半：短集名零星
+/// 撞名撞不出一致的偏移，也撞不满半季。整季只有一集时没有第二集可印证，要求播出日对上。
+/// 认不出来就不给切片，合并退回同号对应。
 Map<int, TmdbSeasonSlice> inferTmdbSeasonSlices(
   VideoMetadataWork card,
   VideoMetadataWork tmdb,
@@ -557,49 +564,82 @@ Map<int, TmdbSeasonSlice> inferTmdbSeasonSlices(
     for (final VideoMetadataSeason season in tmdb.seasons)
       if (season.seasonNumber != 0) ...season.episodes,
   ];
-  if (pool.isEmpty) return const <int, TmdbSeasonSlice>{};
+  final List<VideoMetadataSeason> open = <VideoMetadataSeason>[
+    for (final VideoMetadataSeason season in card.seasons)
+      if (season.seasonNumber != 0 &&
+          season.episodes.isNotEmpty &&
+          !known.containsKey(season.seasonNumber))
+        season,
+  ];
+  if (pool.isEmpty || open.isEmpty) return const <int, TmdbSeasonSlice>{};
+  final Map<String, List<VideoMetadataEpisode>> poolByTitle = _episodesByTitle(
+    pool,
+  );
   final Map<int, TmdbSeasonSlice> inferred = <int, TmdbSeasonSlice>{};
-  for (final VideoMetadataSeason season in card.seasons) {
-    if (season.seasonNumber == 0 ||
-        season.episodes.isEmpty ||
-        known.containsKey(season.seasonNumber)) {
-      continue;
-    }
-    final Map<int, TmdbEpisodeMatch> matches = matchEpisodesToTmdb(
-      <TmdbEpisodeMatchSource>[
-        for (final VideoMetadataEpisode episode in season.episodes)
-          TmdbEpisodeMatchSource(
-            number: episode.episodeNumber,
-            titles: <String>[episode.title],
-            airDate: episode.airDate,
-          ),
-      ],
-      pool,
-    );
+  for (final VideoMetadataSeason season in open) {
     final Set<TmdbSeasonSlice> positions = <TmdbSeasonSlice>{};
     int proven = 0;
     bool dated = true;
-    matches.forEach((int number, TmdbEpisodeMatch match) {
-      if (match.rating.index > TmdbEpisodeMatchRating.title.index) return;
+    for (final MapEntry<String, List<VideoMetadataEpisode>> entry
+        in _episodesByTitle(season.episodes).entries) {
+      final VideoMetadataEpisode? own = entry.value.singleOrNull;
+      final VideoMetadataEpisode? hit = poolByTitle[entry.key]?.singleOrNull;
+      if (own == null || hit == null) continue;
+      final bool sameDate = _airedTogether(own.airDate, hit.airDate);
+      if (own.episodeNumber == hit.episodeNumber && !sameDate) continue;
       proven++;
-      if (match.rating != TmdbEpisodeMatchRating.dateAndTitle) dated = false;
+      if (!sameDate) dated = false;
       positions.add((
-        tmdbSeason: match.episode.seasonNumber,
-        offset: match.episode.episodeNumber - number,
+        tmdbSeason: hit.seasonNumber,
+        offset: hit.episodeNumber - own.episodeNumber,
       ));
-    });
-    if (positions.length != 1 ||
-        positions.single.offset < 0 ||
-        !(proven >= 2 || (dated && season.episodes.length == 1))) {
-      continue;
     }
-    final TmdbSeasonSlice position = positions.single;
-    if (known.containsValue(position) || inferred.containsValue(position)) {
+    final TmdbSeasonSlice? position = positions.singleOrNull;
+    if (position == null || position.offset < 0) continue;
+    final Set<int> covered = <int>{
+      for (final VideoMetadataEpisode episode in pool)
+        if (episode.seasonNumber == position.tmdbSeason)
+          episode.episodeNumber - position.offset,
+    };
+    final int overlap = season.episodes
+        .where((VideoMetadataEpisode e) => covered.contains(e.episodeNumber))
+        .length;
+    final bool enough = season.episodes.length == 1
+        ? dated
+        : proven >= 2 && proven * 2 >= overlap;
+    if (!enough ||
+        known.containsValue(position) ||
+        inferred.containsValue(position)) {
       continue;
     }
     inferred[season.seasonNumber] = position;
   }
   return inferred;
+}
+
+/// 归一化集名 → 叫这个名字的集；没有集名的不收。
+Map<String, List<VideoMetadataEpisode>> _episodesByTitle(
+  List<VideoMetadataEpisode> episodes,
+) {
+  final List<String> titles = TitleNormalizer.normalizeAll(<String>[
+    for (final VideoMetadataEpisode episode in episodes) episode.title,
+  ]);
+  final Map<String, List<VideoMetadataEpisode>> byTitle =
+      <String, List<VideoMetadataEpisode>>{};
+  for (int i = 0; i < episodes.length; i++) {
+    if (titles[i].isEmpty) continue;
+    (byTitle[titles[i]] ??= <VideoMetadataEpisode>[]).add(episodes[i]);
+  }
+  return byTitle;
+}
+
+/// 两个 `yyyy-MM-dd` 播出日相差不超过两天（时区 / 深夜档）；缺一个就不算对上。
+bool _airedTogether(String? a, String? b) {
+  final DateTime? first = DateTime.tryParse(a?.trim() ?? '');
+  final DateTime? second = DateTime.tryParse(b?.trim() ?? '');
+  return first != null &&
+      second != null &&
+      first.difference(second).inDays.abs() <= 2;
 }
 
 /// 换算后的 TMDB 资料 [projected] 拆成「现在就能合的」与「多出来的集」。

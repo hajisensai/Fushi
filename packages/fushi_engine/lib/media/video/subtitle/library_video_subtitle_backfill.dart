@@ -170,7 +170,7 @@ libraryVideoSubtitleTarget(
       await libraryVideoEpisodeBinding(database, book.bookUid);
   final (int, int)? parsed = disc
       ? null
-      : localEpisodeKeyFor(book, const <String, (int, int)>{});
+      : localEpisodeKeyFor(book, const <String, (int, int)>{})?.key;
   // 单文件电影没有集号（「Doraemon Movie 25」的 25 是系列序号），同
   // scrapedSubtitleTargets。
   final bool movie = single && work.mediaType == 'movie';

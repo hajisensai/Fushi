@@ -3,6 +3,9 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
+import 'package:fushi_engine/media/video/disc/disc_release_set.dart'
+    show isGenericDiscDirectoryName;
+import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show decodedSourceBasename;
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
@@ -141,25 +144,16 @@ VideoNameInfo _videoNameInfoOf(
 /// 分季 tab 和「按季拆分」自然什么也分不出来。
 ///
 /// 回落只在剧集文件上生效（`info.episode != null`）：电影目录 `Ip Man 2/xxx.mkv`
-/// 没有集号，季语义不成立，保持原样不动。先取目录名明写的季号
-/// （[directorySeasonOfVideoPath]），没有再试父目录尾部裸数字
-/// （[trailingDirectorySeasonOfVideoPath]）。
+/// 没有集号，季语义不成立，保持原样不动。先取目录名上属于这部作品的季号，没有再取父目录
+/// 上的线索（规则见 [_directorySeasonOf]）。
+///
+/// 线索在这里不经核对就采纳，所以本函数只给没有资料可核对的显示 / 分组用；要拿季集去
+/// 绑分集、比对库存的一律用 [localEpisodeOfPath]。
 VideoNameInfo parseVideoPath(String path) {
-  final List<String> segments = _pathSegments(path);
-  // 网络来源的 URL 段是百分号编码的，必须与 [groupVideosIntoPlaylists] 同口径
-  // 先解码：`Show%20A%20S01E01` 里 `S` 前面是 `0`，`SxxEyy` 的分隔边界不成立，
-  // 不解码就整批解不出集号（两条通路口径分叉，同一文件两处不同解）。
-  final String filename = _decodedSegment(
-    path,
-    segments.isEmpty ? path : segments.last,
-  );
-  final VideoNameInfo info = parseVideoFilename(filename);
-  if (info.season != null || info.episode == null || segments.length < 2) {
-    return info;
-  }
-  final int? dirSeason =
-      directorySeasonOfVideoPath(path) ??
-      trailingDirectorySeasonOfVideoPath(path)?.season;
+  final VideoNameInfo info = _fileNameInfoOf(path);
+  if (info.season != null || info.episode == null) return info;
+  final (:int? stated, :DirectorySeasonHint? hint) = _directorySeasonOf(path);
+  final int? dirSeason = stated ?? hint?.season;
   if (dirSeason == null) return info;
   return VideoNameInfo(
     series: info.series,
@@ -171,37 +165,192 @@ VideoNameInfo parseVideoPath(String path) {
   );
 }
 
-/// 目录名上**明写**的季号（`Season 2` / `S02` / `第2季` / `2nd Season`）：父目录优先、
-/// 其次祖父目录（`Show Season 2/Disc 1/01.mkv`）；都没写返回 null。
-///
-/// 这是「季号只写在目录上」的唯一判据：卡片编到第几季（刮削的季号线索）与文件绑到
-/// 第几季（`localEpisodeKeyFor`）都从这里取，两边各写一套就会出现「资料是第 2 季、
-/// 文件按第 1 季找」而一集都绑不上。目录名末尾的裸数字不算明写，见
-/// [trailingDirectorySeasonOfVideoPath]。
-int? directorySeasonOfVideoPath(String path) {
-  final List<String> segments = _pathSegments(path);
-  final List<String> directories = <String>[
-    for (int up = 2; up <= 3 && up <= segments.length; up++)
-      _decodedSegment(path, segments[segments.length - up]),
-  ];
-  if (directories.isEmpty) return null;
-  for (final ParsedMediaName directory in FilenameParser.parseAll(
-    directories,
-  )) {
-    if (directory.season case final int season) return season;
-  }
-  return null;
+/// 目录名上的季号线索：写着季号，但还不能确定说的是**这部作品**的季。拿资料核对过
+/// （[LocalEpisodeKey.confirmHint]）才算数。
+class DirectorySeasonHint {
+  const DirectorySeasonHint({
+    required this.title,
+    required this.season,
+    required this.marked,
+  });
+
+  /// 这个季号从属的名字；核对时看它是不是这部作品的名字。
+  final String title;
+  final int season;
+
+  /// true = 有季标记（`Season 2` / `第2季`），只是从属的名字与文件上的作品名对不上
+  /// （译名目录、归档目录）；false = 名字末尾一个裸数字，可能就是作品名的一部分。
+  final bool marked;
 }
 
-/// 父目录名末尾的裸数字（`Hibike! Euphonium 2/`）。它可能是季号，也可能就是作品名的
-/// 一部分（`Babylon 5/`），所以是弱线索：拿它定分集前要用资料核对。
-TrailingSeason? trailingDirectorySeasonOfVideoPath(String path) {
+/// 目录名上的季号。[stated] 是这部作品自己的季号，[hint] 是还要核对的线索。
+///
+/// 目录名写着「第 2」只说明**某个东西**是第 2——可能是这部作品的季（`Show Season 2/`），
+/// 也可能是播出季度、归档分卷、别的作品（`2024年第2季/`、`Part 2/`）。所以季号要看它从属于
+/// 谁：季标记前后剩下的名字，剥完什么都不剩（`Season 2/`）时是上一层目录的名字。从属的名字
+/// 就是文件上写的作品名才算数；对不上时父目录的只当线索，再往上一层的不看——中间隔着的
+/// 目录已经说明了作品是谁。文件名没写作品名（`01.mkv`）时，作品名取最近一层写着名字的目录。
+({int? stated, DirectorySeasonHint? hint}) _directorySeasonOf(String path) {
+  const ({int? stated, DirectorySeasonHint? hint}) none = (
+    stated: null,
+    hint: null,
+  );
   final List<String> segments = _pathSegments(path);
-  if (segments.length < 2) return null;
-  return FilenameParser.takeTrailingNumericSeason(
-    FilenameParser.parse(
-      _decodedSegment(path, segments[segments.length - 2]),
-    ).title,
+  if (segments.length < 2) return none;
+  // 0 = 文件，1 = 父目录，2 = 祖父目录，3 = 曾祖父目录（只用来问名字）。
+  final List<String> names = <String>[
+    for (int up = 1; up <= 4 && up <= segments.length; up++)
+      _decodedSegment(path, segments[segments.length - up]),
+  ];
+  final List<ParsedMediaName> parsed = FilenameParser.parseAll(names);
+  final int level = parsed[1].season != null
+      ? 1
+      : (parsed.length > 2 && parsed[2].season != null ? 2 : 0);
+  if (level == 0) {
+    final TrailingSeason? trailing = FilenameParser.takeTrailingNumericSeason(
+      parsed[1].title,
+    );
+    return trailing == null
+        ? none
+        : (
+            stated: null,
+            hint: DirectorySeasonHint(
+              title: trailing.title,
+              season: trailing.season,
+              marked: false,
+            ),
+          );
+  }
+  final int season = parsed[level].season!;
+  String owner = parsed[level].title.trim();
+  final bool ownerIsAbove = owner.isEmpty;
+  if (ownerIsAbove && parsed.length > level + 1) {
+    owner = parsed[level + 1].title.trim();
+  }
+  String work = parsed[0].title.trim();
+  if (work.isEmpty && level == 2 && !isGenericDiscDirectoryName(names[1])) {
+    work = parsed[1].title.trim();
+  }
+  if (work.isEmpty) return (stated: season, hint: null);
+  final [String workKey, String ownerKey, String directoryKey] =
+      TitleNormalizer.normalizeAll(<String>[work, owner, names[level]]);
+  // 纯数字的作品名（`86 第2季/`）会被规则引擎连同季标记一起剥掉，从目录原名上认。
+  if (workKey == ownerKey ||
+      (ownerIsAbove && directoryKey.startsWith('$workKey '))) {
+    return (stated: season, hint: null);
+  }
+  if (level != 1) return none;
+  return (
+    stated: null,
+    hint: DirectorySeasonHint(title: owner, season: season, marked: true),
+  );
+}
+
+/// 目录名上属于这部作品的季号，没有返回 null（规则见 [_directorySeasonOf]）。没有集号的文件也能问；
+/// 有集号的一律用 [localEpisodeOfPath]，季号来源一并带出来。
+int? directorySeasonOfVideoPath(String path) => _directorySeasonOf(path).stated;
+
+/// [LocalEpisodeKey] 的季号从哪来。
+enum VideoSeasonSource {
+  /// 不是从路径解析的：用户指定，或刮削已经折算成卡片编号。
+  assigned,
+
+  /// 文件名写着。
+  fileName,
+
+  /// 目录名写着这部作品的季号，或目录上的线索已经资料核对确认。
+  directory,
+
+  /// 目录名上只有一条没核对过的线索（[LocalEpisodeKey.hint]）：季号先按缺省的第 1 季，
+  /// 资料核对确认后才换（[LocalEpisodeKey.confirmHint]）。
+  directoryHint,
+
+  /// 哪里都没写，缺省第 1 季。
+  unspecified,
+}
+
+/// 一个本地文件的 (季, 集) 键，带着季号的来源。
+///
+/// 唯一的产出入口是 [localEpisodeOfPath]（刮削侧经 `localEpisodeKeyFor` 叠加覆盖）。来源
+/// 跟着键走，下游不再拿路径或「有没有覆盖」去反推季号是哪来的。
+class LocalEpisodeKey {
+  const LocalEpisodeKey(this.season, this.episode, this.source, {this.hint});
+
+  LocalEpisodeKey.assigned((int, int) key)
+    : this(key.$1, key.$2, VideoSeasonSource.assigned);
+
+  final int season;
+  final int episode;
+  final VideoSeasonSource source;
+
+  /// 目录名上的季号线索；只在 [VideoSeasonSource.directoryHint] 时有。
+  final DirectorySeasonHint? hint;
+
+  (int, int) get key => (season, episode);
+
+  /// 有依据的季号；季号是缺省值（或只有未核对的弱线索）时为 null。
+  int? get statedSeason => switch (source) {
+    VideoSeasonSource.assigned ||
+    VideoSeasonSource.fileName ||
+    VideoSeasonSource.directory => season,
+    VideoSeasonSource.directoryHint || VideoSeasonSource.unspecified => null,
+  };
+
+  /// 换集号，季号与来源不变。
+  LocalEpisodeKey withEpisode(int episode) =>
+      LocalEpisodeKey(season, episode, source, hint: hint);
+
+  /// 资料核对确认 [hint] 就是季号。
+  LocalEpisodeKey confirmHint() => hint == null
+      ? this
+      : LocalEpisodeKey(hint!.season, episode, VideoSeasonSource.directory);
+
+  @override
+  bool operator ==(Object other) =>
+      other is LocalEpisodeKey &&
+      other.season == season &&
+      other.episode == episode &&
+      other.source == source;
+
+  @override
+  int get hashCode => Object.hash(season, episode, source);
+
+  @override
+  String toString() => 'LocalEpisodeKey($key, ${source.name})';
+}
+
+/// 从完整路径解析本地文件的 (季, 集) 键；解不出集号返回 null。纯函数，无 IO。
+///
+/// 季号依次取：文件名 → 目录名明写的 → 缺省第 1 季（还要核对的线索只作为
+/// [LocalEpisodeKey.hint] 带出来）。
+LocalEpisodeKey? localEpisodeOfPath(String path) {
+  final VideoNameInfo info = _fileNameInfoOf(path);
+  final int? episode = info.episode;
+  if (episode == null) return null;
+  if (info.season case final int season) {
+    return LocalEpisodeKey(season, episode, VideoSeasonSource.fileName);
+  }
+  final (:int? stated, :DirectorySeasonHint? hint) = _directorySeasonOf(path);
+  if (stated != null) {
+    return LocalEpisodeKey(stated, episode, VideoSeasonSource.directory);
+  }
+  return LocalEpisodeKey(
+    1,
+    episode,
+    hint == null
+        ? VideoSeasonSource.unspecified
+        : VideoSeasonSource.directoryHint,
+    hint: hint,
+  );
+}
+
+/// 路径里的文件名解析结果。网络来源的 URL 段是百分号编码的，必须与
+/// [groupVideosIntoPlaylists] 同口径先解码：`Show%20A%20S01E01` 里 `S` 前面是 `0`，
+/// `SxxEyy` 的分隔边界不成立，不解码就整批解不出集号。
+VideoNameInfo _fileNameInfoOf(String path) {
+  final List<String> segments = _pathSegments(path);
+  return parseVideoFilename(
+    _decodedSegment(path, segments.isEmpty ? path : segments.last),
   );
 }
 

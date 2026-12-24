@@ -1,6 +1,6 @@
 ## BUG-6445 · 季号只写在目录名上时，刮出来的分集绑不到文件
 - **报告**：2026-12-24（#5757 拆分协调器时记录的可疑规则，用户要求修）
 - **真实性**：✅ 真 bug。同一个季号有两套判据：资料编到第几季看文件名、父目录、祖父目录（`packages/fushi_engine/lib/media/video/metadata/video_scrape_identity_policy.dart:464` `videoScrapeParsedSeason`），文件绑到第几季只看文件名、缺省第 1 季（`packages/fushi_engine/lib/media/video/metadata/video_metadata_database_store.dart:34` `localEpisodeKeyFor`）。`Show Season 2/[Sub] Show - 01.mkv` 的资料是第 2 季、文件去第 1 季找，一集都绑不上；TMDB 主源则绑到首季的同号集上，多季目录的合集会串季。暂定索引、字幕目标、识别词偏移、分集 NFO 也各自按文件名缺省第 1 季。
-- **[x] ① 已修复** — 目录上明写的季号收成唯一判据 `directorySeasonOfVideoPath`（`video_filename_parser.dart`），`localEpisodeKeyFor` 与上述各处都从它取；资料合完后由 `resolveCardEpisodeOverrides` 按资料核对：季号只来自目录、资料里没有这一季、整部作品又只有这一个季号时按第 1 季（`The 4th Season/`）；目录以裸数字结尾只在去掉数字正好是作品名时才算季号（`Babylon 5/` 不算）。
-- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/video/metadata/scrape_matching_contrast_test.dart`「目录季号」组走完整刮削流程（Bangumi / MAL / AniDB / TMDB 主源 × 多种目录写法）；另有 `fushi/test/media/video/video_filename_parser_test.dart`、`scraped_subtitle_targets_test.dart`、`video_nfo_reader_test.dart`。
-- **备注**：已入库的作品重刮后按新规则重绑。
+- **[x] ① 已修复** — 季集键 `LocalEpisodeKey`（`video_filename_parser.dart`）带着季号来源（文件名 / 目录 / 未核对的目录线索 / 缺省 / 已指定），只由 `localEpisodeOfPath` 产出，入库、暂定索引、字幕目标、识别词偏移、分集 NFO、`subs` 命令、库存判断都从它取，下游不再反推季号是哪来的。目录上的「第 2」只有从属于文件上写的那个作品名时才算这部作品的季号；名字对不上的（译名目录、归档目录）和裸数字只是线索，`confirmVideoSeasonHints` 拿资料核对上才生效。资料合完后 `resolveCardEpisodeOverrides` 按来源核对：季号来自目录、资料里没有这一季、整部作品又只有这一个季号时按第 1 季（`The 4th Season/`）。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/video/metadata/scrape_matching_contrast_test.dart`「目录季号」「季号来源与位置证据」组走完整刮削流程；另有 `fushi/test/media/video/video_filename_parser_test.dart`、`scraped_subtitle_targets_test.dart`、`video_nfo_reader_test.dart`、`packages/fushi_server/test/subs_commands_test.dart`。
+- **备注**：第一版修法（提交 44f47662afa）无条件认祖父目录的季号，把 `2024年第2季度/Show/`、`Part 2/Show/` 这类归档目录当成季号，审查时发现，未合入。文件名和上一层目录都没写作品名时（`2024年第2季/01.mkv`）没有可比的名字，仍按目录季号算。文件名自己末尾的数字见 BUG-6452。

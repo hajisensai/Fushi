@@ -553,7 +553,7 @@ void main() {
     );
   });
 
-  test('只补不删的一轮：同一集换了编号时清掉没绑文件的旧行，其余旧行不动', () async {
+  test('同一集换了编号：只补不删的一轮一行都不删，资料取全的一轮清掉旧编号', () async {
     VideoMetadataEpisode episode(int number, String id) => VideoMetadataEpisode(
       seasonNumber: 1,
       episodeNumber: number,
@@ -576,6 +576,18 @@ void main() {
             ),
           ],
         );
+    Future<Map<int, String?>> episodeBooks() async {
+      final VideoMetadataWorkRow stored =
+          (await database.getAllVideoMetadataWorks()).single;
+      final VideoMetadataSeasonRow season =
+          (await database.getVideoMetadataSeasons(stored.id)).single;
+      return <int, String?>{
+        for (final VideoMetadataEpisodeRow row
+            in await database.getVideoMetadataEpisodes(season.id))
+          row.episodeNumber: row.bookUid,
+      };
+    }
+
     await store.apply(
       localWork,
       show(<VideoMetadataEpisode>[
@@ -592,18 +604,19 @@ void main() {
       episodeOverrides: const <String, (int, int)>{'movie-1': (1, 5)},
       seasonEpisodesAuthoritative: false,
     );
-
-    final VideoMetadataWorkRow stored =
-        (await database.getAllVideoMetadataWorks()).single;
-    final VideoMetadataSeasonRow season =
-        (await database.getVideoMetadataSeasons(stored.id)).single;
-    final Map<int, String?> bound = <int, String?>{
-      for (final VideoMetadataEpisodeRow row
-          in await database.getVideoMetadataEpisodes(season.id))
-        row.episodeNumber: row.bookUid,
-    };
-    expect(bound.keys.toSet(), <int>{1, 2, 3, 5});
-    expect(bound[5], 'movie-1', reason: '绑着文件的行不删');
+    expect(await episodeBooks(), <int, String?>{
+      1: null,
+      2: null,
+      3: null,
+      4: null,
+      5: 'movie-1',
+    });
+    await store.apply(
+      localWork,
+      show(<VideoMetadataEpisode>[episode(1, '904'), episode(2, '905')]),
+      episodeOverrides: const <String, (int, int)>{'movie-1': (1, 2)},
+    );
+    expect(await episodeBooks(), <int, String?>{1: null, 2: 'movie-1'});
     expect(await database.getVideoBookByBookUid('movie-1'), isNotNull);
   });
 

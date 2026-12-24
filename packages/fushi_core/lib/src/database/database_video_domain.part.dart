@@ -1200,6 +1200,61 @@ mixin _FushiDbVideoDomain
     return out;
   }
 
+  /// 一批文件的手动季集指定**现在落在卡片的哪一集**；没有指定的文件不在表里。
+  ///
+  /// 指定那一行记的是用户当时看到的编号，之后卡片换过编号时（续作不再套 TMDB 整季的
+  /// 集号）刮削把文件绑到同一集的新位置，指定行原样保留。展示、对话框初值、分栏都要用
+  /// 这里的结果，不能直接拿 [getVideoEpisodeBindingOverrides] 的原始编号；后者只给刮削
+  /// 换算与撤销快照用。
+  Future<Map<String, (int season, int episode)>> getPinnedVideoEpisodes(
+    Iterable<String> bookUids,
+  ) async {
+    final Map<String, VideoEpisodeBindingOverrideRow> pins =
+        await getVideoEpisodeBindingOverrides(bookUids);
+    if (pins.isEmpty) return const <String, (int, int)>{};
+    final Map<String, List<((int, int), String?)>> bound =
+        <String, List<((int, int), String?)>>{};
+    for (final TypedResult row
+        in await (select(videoMetadataEpisodes).join(<Join>[
+          innerJoin(
+            videoMetadataSeasons,
+            videoMetadataSeasons.id.equalsExp(videoMetadataEpisodes.seasonId),
+          ),
+        ])..where(videoMetadataEpisodes.bookUid.isInKeys(pins.keys))).get()) {
+      final VideoMetadataEpisodeRow episode = row.readTable(
+        videoMetadataEpisodes,
+      );
+      (bound[episode.bookUid!] ??= <((int, int), String?)>[]).add((
+        (
+          row.readTable(videoMetadataSeasons).seasonNumber,
+          episode.episodeNumber,
+        ),
+        episode.anidbMatchRating,
+      ));
+    }
+    return <String, (int, int)>{
+      for (final VideoEpisodeBindingOverrideRow pin in pins.values)
+        pin.bookUid: _pinnedEpisodeOf((
+          pin.seasonNumber,
+          pin.episodeNumber,
+        ), bound[pin.bookUid] ?? const <((int, int), String?)>[]),
+    };
+  }
+
+  /// 手动指定的绑定优先级最高，所以文件绑在哪一集，指定就落在哪一集。一个文件可以绑
+  /// 多集：指定的编号还在其中就是它，否则取评级记着 `userVerified` 的，再否则取唯一一条；
+  /// 都不成立（还没刮过、绑定有歧义）时照指定行。
+  (int, int) _pinnedEpisodeOf(
+    (int, int) pin,
+    List<((int, int), String?)> bound,
+  ) {
+    if (bound.any((((int, int), String?) row) => row.$1 == pin)) return pin;
+    for (final ((int, int) key, String? rating) in bound) {
+      if (rating == 'userVerified') return key;
+    }
+    return bound.length == 1 ? bound.single.$1 : pin;
+  }
+
   /// 写 / 覆盖某文件的手动季集指定。
   Future<void> setVideoEpisodeBindingOverride(
     String bookUid, {
@@ -1651,35 +1706,6 @@ mixin _FushiDbVideoDomain
         ]);
     return query.get();
   }
-
-  /// 作品 [workId] 全部分集的资料源身份行（`episodeId` 必非 null）。
-  Future<List<VideoMetadataProviderIdentityRow>>
-  getVideoMetadataEpisodeIdentitiesOfWork(
-    int workId,
-  ) async => <VideoMetadataProviderIdentityRow>[
-    for (final TypedResult row
-        in await (select(videoMetadataProviderIdentities).join(<Join>[
-          innerJoin(
-            videoMetadataEpisodes,
-            videoMetadataEpisodes.id.equalsExp(
-              videoMetadataProviderIdentities.episodeId,
-            ),
-          ),
-          innerJoin(
-            videoMetadataSeasons,
-            videoMetadataSeasons.id.equalsExp(videoMetadataEpisodes.seasonId),
-          ),
-        ])..where(videoMetadataSeasons.workId.equals(workId))).get())
-      row.readTable(videoMetadataProviderIdentities),
-  ];
-
-  /// 删分集行（身份 / 演职员 / 图片随外键一起清）；只删没绑文件的。
-  Future<void> deleteUnboundVideoMetadataEpisodes(Iterable<int> episodeIds) =>
-      (delete(videoMetadataEpisodes)..where(
-            ($VideoMetadataEpisodesTable t) =>
-                t.id.isInKeys(episodeIds) & t.bookUid.isNull(),
-          ))
-          .go();
 
   /// 已经以 AniDB 作为规范主身份完成刮削的合集 id。
   ///

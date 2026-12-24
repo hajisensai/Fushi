@@ -431,7 +431,7 @@ class VideoSourceMetadataIndexer {
       final (int, int)? key = localEpisodeKeyFor(
         member,
         const <String, (int, int)>{},
-      );
+      )?.key;
       if (key == null) continue;
       final (int season, int episode) = key;
       episodes

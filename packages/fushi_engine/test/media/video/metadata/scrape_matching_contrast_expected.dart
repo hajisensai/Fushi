@@ -286,8 +286,6 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '作品 合集「Show」 tv Show null anidb plot 100 [anidb:100* tmdb:7]',
     '  S1E1 Winter ← book-0 eid=301 epno=1 dateAndTitle',
     '  S1E2 Spring ← book-1 eid=302 epno=2 dateAndTitle',
-    '说明 Show <[Sub] Show - 04.mkv>: 绝对集号 4 超出已知各季集数或续作集数未知，未自动折算；保留原编号待人工确认。',
-    '说明 Show <[Sub] Show - 05.mkv>: 绝对集号 5 超出已知各季集数或续作集数未知，未自动折算；保留原编号待人工确认。',
     '说明 Show: AniDB 文件身份 → TMDB 集逐集链接（Shoko 式）：2 个文件对上（标题+日期 2），与文件名一致。',
   ],
   'collection.hash-splits-works': <String>[

@@ -191,7 +191,7 @@ void main() {
         List<VideoDownloadSubscriptionItemRow> items,
       })
     >
-    runCheck({required bool legacyItems}) async {
+    runCheck({required bool legacyItems, int? season}) async {
       const String id = 'zero-based';
       final FushiDatabase database = await _openDatabase();
       final int sourceId = await _insertVideoSource(database);
@@ -202,6 +202,7 @@ void main() {
         resourceProvider: 'nyaa',
         mediaKind: 'tv',
         discoveryCategory: 'anime',
+        season: season,
         filters: <String, Object?>{
           'strict': true,
           'releaseGroup': 'SubsPlease',
@@ -246,6 +247,22 @@ void main() {
         items: await database.getVideoDownloadSubscriptionItems(id),
       );
     }
+
+    test('订阅写明第 2 季：不套用第 1 季文件的编号换算', () async {
+      final ({
+        List<VideoDownloadEnqueueRequest> enqueued,
+        List<VideoDownloadSubscriptionItemRow> items,
+      })
+      result = await runCheck(legacyItems: false, season: 2);
+
+      expect(
+        result.items.map(
+          (VideoDownloadSubscriptionItemRow item) => item.logicalItemKey,
+        ),
+        unorderedEquals(<String>['S02E09', 'S02E10', 'S02E11']),
+      );
+      expect(result.enqueued, hasLength(3));
+    });
 
     test('新发布 [11] 识别为 E12 并下载，[10] 不重下', () async {
       final ({

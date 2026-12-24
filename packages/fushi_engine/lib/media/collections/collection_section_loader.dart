@@ -83,7 +83,7 @@ Map<String, String> _derivedKeysOf(Iterable<VideoBookRow> videos) {
 /// 一批视频的手动分栏与手动季集指定。
 typedef _SectionOverrides = ({
   Map<String, String> manual,
-  Map<String, VideoEpisodeBindingOverrideRow> pins,
+  Map<String, (int season, int episode)> pins,
 });
 
 Future<_SectionOverrides> _loadSectionOverrides(
@@ -91,7 +91,7 @@ Future<_SectionOverrides> _loadSectionOverrides(
   Iterable<String> uids,
 ) async => (
   manual: await db.getVideoCollectionSectionOverrides(uids),
-  pins: await db.getVideoEpisodeBindingOverrides(uids),
+  pins: await db.getPinnedVideoEpisodes(uids),
 );
 
 CollectionSectionResolution _resolveSection(
@@ -101,5 +101,5 @@ CollectionSectionResolution _resolveSection(
 ) => resolveCollectionSection(
   derivedKey: derivedKey,
   manualKey: overrides.manual[uid],
-  pinnedSeason: overrides.pins[uid]?.seasonNumber,
+  pinnedSeason: overrides.pins[uid]?.$1,
 );

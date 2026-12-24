@@ -159,6 +159,31 @@ void main() {
     expect(pairs, isEmpty);
   });
 
+  test('季号只写在目录上：远端按 host 下发的分栏归并，两侧同一把键（BUG-6451）', () {
+    Map<String, String> pair(String path, {String? sectionKey}) =>
+        pairRemoteEpisodesWithLocal(
+          local: <VideoBookRow>[localRow('a', path)],
+          remote: <RemoteVideoInfo>[
+            RemoteVideoInfo(
+              id: 'r',
+              title: 'Pilot',
+              fileName: '[Sub] Show - 01.mkv',
+              sectionKey: sectionKey,
+            ),
+          ],
+        );
+    const String season2 = '/anime/Show Season 2/[Sub] Show - 01.mkv';
+    expect(pair(season2, sectionKey: 's2'), <String, String>{'r': 'a'});
+    expect(
+      pair('/anime/Show 2/[Sub] Show - 01.mkv', sectionKey: 's2'),
+      <String, String>{'r': 'a'},
+    );
+    // host 上是第 2 季、本机是第 1 季的同号集不能并成一张卡。
+    expect(pair('/anime/Show/[Sub] Show - 01.mkv', sectionKey: 's2'), isEmpty);
+    // 旧 host 不带分栏：照旧按文件名缺省第 1 季。
+    expect(pair('/anime/Show/[Sub] Show - 01.mkv'), <String, String>{'r': 'a'});
+  });
+
   test('库页口径：按合集分桶判重，不在合集里的远端条目不判', () {
     final Map<String, int> collectionOf = <String, int>{
       'l1': 7,

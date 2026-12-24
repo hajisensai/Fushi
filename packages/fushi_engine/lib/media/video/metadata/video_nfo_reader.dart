@@ -48,12 +48,12 @@ class VideoNfoReader {
       if (document?.rootElement.name.local.toLowerCase() != 'episodedetails') {
         continue;
       }
-      final VideoNameInfo parsed = parseVideoFilename(p.basename(videoPath));
+      final LocalEpisodeKey? local = localEpisodeOfPath(videoPath);
       final int? season =
           _int(document!, 'season') ??
-          parsed.season ??
-          directorySeasonOfVideoPath(videoPath);
-      final int? episode = _int(document, 'episode') ?? parsed.episode;
+          parseVideoFilename(p.basename(videoPath)).season ??
+          local?.statedSeason;
+      final int? episode = _int(document, 'episode') ?? local?.episode;
       if (season == null || episode == null) continue;
       episodeNfos.add(
         _EpisodeNfo(

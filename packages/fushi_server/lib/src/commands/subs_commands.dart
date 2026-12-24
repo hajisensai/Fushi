@@ -406,9 +406,9 @@ Future<ExitCode> subsSearch(
     season:
         season ??
         parsed?.season ??
-        (videoPath == null || parsed?.episode == null
+        (videoPath == null
             ? null
-            : directorySeasonOfVideoPath(videoPath)),
+            : localEpisodeOfPath(videoPath)?.statedSeason),
     episode: episode ?? parsed?.episode,
     languages: splitLanguages(sub['language'] as List<String>),
     videoPath: videoPath,
