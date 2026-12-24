@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:xml/xml.dart';
 
 /// 服务端错误响应体里读出来的拒绝原因（BUG-1323 / BUG-2631）。
 ///
@@ -480,46 +481,47 @@ class WebDavOps implements DavPathOps {
     return parsePropfindResponse(body, path);
   }
 
+  /// 解析 PROPFIND 的 207 multistatus。
+  ///
+  /// 元素只按 local name 匹配：命名空间前缀是任意的（`D:` / `d:` / `lp1:` / 无前缀），
+  /// 属性也可以随便带（rclone 的目录是 `<D:collection xmlns:D="DAV:"/>`，BUG-6450）。
+  /// 回包不是合法 XML 时抛 [SyncBackendError]，不当成空目录。
   static List<DavEntry> parsePropfindResponse(String xml, String basePath) {
+    final XmlDocument document;
+    try {
+      document = XmlDocument.parse(xml);
+    } on XmlException catch (e) {
+      throw SyncBackendError('Invalid PROPFIND response: $e');
+    }
     final entries = <DavEntry>[];
-    final responsePattern = RegExp(
-      r'<(?:[a-zA-Z0-9]+:)?response[>\s](.*?)</(?:[a-zA-Z0-9]+:)?response>',
-      dotAll: true,
-    );
-    final hrefPattern = RegExp(
-      r'<(?:[a-zA-Z0-9]+:)?href>(.*?)</(?:[a-zA-Z0-9]+:)?href>',
-    );
-    final collectionPattern = RegExp(r'<(?:[a-zA-Z0-9]+:)?collection\s*/?>');
-    final displayNamePattern = RegExp(
-      r'<(?:[a-zA-Z0-9]+:)?displayname>(.*?)</(?:[a-zA-Z0-9]+:)?displayname>',
-    );
-    final etagPattern = RegExp(
-      r'<(?:[a-zA-Z0-9]+:)?getetag>(.*?)</(?:[a-zA-Z0-9]+:)?getetag>',
-      dotAll: true,
-    );
-    // 允许带属性（IIS / SabreDAV 会写 `<d:getlastmodified ns0:dt="dateTime.rfc1123">`）。
-    final lastModifiedPattern = RegExp(
-      r'<(?:[a-zA-Z0-9]+:)?getlastmodified(?:\s[^>]*)?>(.*?)</(?:[a-zA-Z0-9]+:)?getlastmodified>',
-      dotAll: true,
-    );
+    for (final XmlElement response in _davChildren(
+      document.rootElement,
+      'response',
+    )) {
+      final String? rawHref = _davChildren(
+        response,
+        'href',
+      ).firstOrNull?.innerText.trim();
+      if (rawHref == null) continue;
 
-    final contentLengthPattern = RegExp(
-      r'<(?:[a-zA-Z0-9]+:)?getcontentlength(?:\s[^>]*)?>\s*(\d+)\s*</(?:[a-zA-Z0-9]+:)?getcontentlength>',
-    );
+      final List<XmlElement> props = <XmlElement>[
+        for (final XmlElement propstat in _davChildren(response, 'propstat'))
+          ..._davChildren(propstat, 'prop'),
+      ];
+      // 服务端没有的属性会以空元素出现在 404 的 propstat 里，跳过空值即可。
+      String? prop(String name) => props
+          .expand((XmlElement e) => _davChildren(e, name))
+          .map((XmlElement e) => e.innerText.trim())
+          .where((String v) => v.isNotEmpty)
+          .firstOrNull;
 
-    for (final match in responsePattern.allMatches(xml)) {
-      final block = match.group(1)!;
-      final hrefMatch = hrefPattern.firstMatch(block);
-      if (hrefMatch == null) continue;
+      final href = decodedDavHref(rawHref);
+      final isCollection = props
+          .expand((XmlElement e) => _davChildren(e, 'resourcetype'))
+          .any((XmlElement e) => _davChildren(e, 'collection').isNotEmpty);
 
-      final href = decodedDavHref(hrefMatch.group(1)!.trim());
-      final isCollection = collectionPattern.hasMatch(block);
-      final displayMatch = displayNamePattern.firstMatch(block);
-
-      String displayName;
-      if (displayMatch != null && displayMatch.group(1)!.trim().isNotEmpty) {
-        displayName = displayMatch.group(1)!.trim();
-      } else {
+      String? displayName = prop('displayname');
+      if (displayName == null) {
         var cleaned = href;
         if (cleaned.endsWith('/')) {
           cleaned = cleaned.substring(0, cleaned.length - 1);
@@ -527,28 +529,26 @@ class WebDavOps implements DavPathOps {
         displayName = readableDavSegment(cleaned.split('/').last);
       }
 
-      final String? etag = etagPattern.firstMatch(block)?.group(1)?.trim();
-
-      final resolvedHref = resolveHref(href, basePath);
+      // 负数不是大小（服务端拿它表示「未知」），按没给算。
+      final int? length = int.tryParse(prop('getcontentlength') ?? '');
       entries.add(
         DavEntry(
-          href: resolvedHref,
+          href: resolveHref(href, basePath),
           displayName: displayName,
           isCollection: isCollection,
-          etag: etag == null || etag.isEmpty ? null : etag,
-          modifiedAt: parseDavLastModified(
-            lastModifiedPattern.firstMatch(block)?.group(1),
-          ),
-          contentLength: isCollection
+          etag: prop('getetag'),
+          modifiedAt: parseDavLastModified(prop('getlastmodified')),
+          contentLength: isCollection || length == null || length < 0
               ? null
-              : int.tryParse(
-                  contentLengthPattern.firstMatch(block)?.group(1) ?? '',
-                ),
+              : length,
         ),
       );
     }
     return entries;
   }
+
+  static Iterable<XmlElement> _davChildren(XmlElement parent, String name) =>
+      parent.findElements(name, namespace: '*');
 
   /// PROPFIND 返回的 href 解码成 [DavEntry.href]（之后原样当 URL 交给 [buildRequest]）。
   ///
