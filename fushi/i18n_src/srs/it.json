@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "La preimpostazione \"$preset\" aveva parametri $alg; i suoi mazzi ora usano il predefinito di Fushi, RWKV, che mette in coda i ripassi in base a quanto ricordi ogni carta in questo momento. I parametri $alg vengono conservati: per restare su $alg, scegli Mantieni FSRS qui sotto o torna indietro in Impostazioni del mazzo › Algoritmo",
   "srs_import_report_fushi_restored": "Cronologia dei ripassi SRS ripristinata: $n voci",
   "srs_import_report_future": "$n carte hanno orari nel futuro e sono state importate senza pianificazione",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Preimpostazione \"$preset\": i suoi parametri non erano validi e non sono stati importati",
   "srs_import_report_keep_fsrs": "Mantieni FSRS",
   "srs_import_report_lapis_decks_renamed": "Rinominati in Fushi Card: $n mazzi",

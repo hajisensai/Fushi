@@ -611,14 +611,6 @@ fn as_int(v: &Value, what: &str) -> Result<Option<i64>, String> {
     }
 }
 
-fn as_num(v: &Value, what: &str) -> Result<Option<f64>, String> {
-    match v {
-        Value::Null => Ok(None),
-        Value::Number(n) => Ok(n.as_f64()),
-        _ => Err(format!("{what}: expected num?, got {v}")),
-    }
-}
-
 fn get<'v>(m: &'v Value, key: &str) -> &'v Value {
     static NULL: Value = Value::Null;
     match m {
@@ -1132,35 +1124,26 @@ fn effective_frequency_field(explicit: Option<&str>, fields: &[FieldDef]) -> Opt
 /// 牌组的标量设置。参数组 / 步长 / RWKV 排队设置是值对象，原值交给 Dart 的值对象解析
 /// （`SrsParamSet.fromValue` / `srsSanitizeSteps` / `SrsRwkvQueueSettings.fromValue`，别处也在用）；
 /// 算法缺省值（`srsDefaultAlgorithm`）同样由 Dart 填。
-fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
+///
+/// 类型不符的值一律按没写过，所以没有失败这一说：值来自导入包 / 别的设备，会随日志同步、删了牌组也还在，
+/// 一处坏值让这里报错就等于整棵牌组树（列表、出卡、写命令）永远打不开（BUG-6458）。
+fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Value {
     let limits = ent.value("limits");
     let steps = ent.value("steps");
     let alg = ent.value("algorithm");
     let baseline = ent.value("optimizeBaseline");
-    let parent = as_str(ent.value("parent"), "parent")?;
-    let limit = |k: &str, d: i64| -> Result<i64, String> {
-        if limits.is_object() {
-            Ok(as_int(get(limits, k), "limits")?.unwrap_or(d))
-        } else {
-            Ok(d)
-        }
-    };
+    let parent = ent.value("parent").as_str();
+    let limit = |k: &str, d: i64| get(limits, k).as_i64().unwrap_or(d);
     let (alg_wire, alg_auto) = if alg.is_object() {
         (
-            as_str(get(alg, "alg"), "alg")?.map(str::to_owned),
+            get(alg, "alg").as_str().map(str::to_owned),
             *get(alg, "auto") != Value::Bool(false),
         )
     } else {
         (None, true)
     };
-    let (baseline_at, baseline_n) = if baseline.is_object() {
-        (
-            as_int(get(baseline, "at"), "baseline.at")?,
-            as_int(get(baseline, "n"), "baseline.n")?,
-        )
-    } else {
-        (None, None)
-    };
+    let baseline_at = get(baseline, "at").as_i64();
+    let baseline_n = get(baseline, "n").as_i64();
     let position = match ent.value("position") {
         Value::Number(n) => n.as_f64().filter(|f| f.is_finite()),
         _ => None,
@@ -1170,7 +1153,7 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
     } else {
         (Value::Null, Value::Null)
     };
-    let builtin = as_str(get(payload, "builtin"), "builtin")?;
+    let builtin = get(payload, "builtin").as_str();
     // 内置默认牌组没有「新建」那一刻（身份记录每台设备确定性生成、不写修改记录），没改过 RWKV 排队设置时
     // 按代码里的推荐值算——与内置笔记类型「没改过就跟代码默认」同一个做法。值 = Dart
     // `SrsRwkvQueueSettings.forNewDeck`（新建牌组写进去的那份），两边一致由 Dart 测试咬住。
@@ -1179,31 +1162,30 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
         v => v.clone(),
     };
     let mut view = json!({
-        "nm": as_str(ent.value("name"), "name")?.unwrap_or("Default"),
+        "nm": ent.value("name").as_str().unwrap_or("Default"),
         "pa": parent,
         "own": parent.is_none() || *ent.value("paramsMode") == Value::String("own".to_owned()),
-        "np": limit("new", 20)?,
-        "rp": limit("review", 200)?,
+        "np": limit("new", 20),
+        "rp": limit("review", 200),
         // 每日上限的单位（store/study.rs `LimitUnit`：reviews / cards / minutes；没写过 = null = reviews）。
         // 单独一个寄存器而不放进 `limits`：旧版只认识 `limits` 的两项，改上限时整份重写会把单位冲掉。
-        // 不是字符串的值按没写过（不让一个坏值把整个牌组的物化弄失败）。
         "lu": ent.value("limitUnit").as_str(),
         "ls": learn,
         "rs": relearn,
-        "ret": as_num(ent.value("retention"), "retention")?.unwrap_or(0.8),
+        "ret": ent.value("retention").as_f64().unwrap_or(0.8),
         "alg": alg_wire,
         "aa": alg_auto,
         "f6": ent.value("fsrs6Params"),
         "f7": ent.value("fsrs7Params"),
         "ao": *ent.value("autoOptimize") != Value::Bool(false),
-        "mi": as_int(ent.value("maxInterval"), "maxInterval")?.unwrap_or(36500),
+        "mi": ent.value("maxInterval").as_i64().unwrap_or(36500),
         "co": *ent.value("collapsed") == Value::Bool(true),
         "po": position,
         "ap": *ent.value("autoplay") != Value::Bool(false),
-        "no": as_str(ent.value("newOrder"), "newOrder")?,
+        "no": ent.value("newOrder").as_str(),
         // 复习顺序 / 新卡与复习怎么排（store/study.rs `ReviewOrder` / `NewMix`；`nm` 已被名字占用）。
-        "ro": as_str(ent.value("reviewOrder"), "reviewOrder")?,
-        "mx": as_str(ent.value("newMix"), "newMix")?,
+        "ro": ent.value("reviewOrder").as_str(),
+        "mx": ent.value("newMix").as_str(),
         "rq": *ent.value("replayQuestion") != Value::Bool(false),
         // 没有音频就出朗读键的音频字段（Dart `SrsFieldKeys.deckTtsFill`）：原样透传，认哪些字段名由渲染方筛。
         "tf": ent.value("ttsFill"),
@@ -1215,7 +1197,7 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
         "bn": baseline_n,
         "da": ent.deleted_at(),
         "bk": builtin,
-        "ca": created_at(payload)?,
+        "ca": get(payload, "createdAt").as_i64().unwrap_or(0),
     });
     // 旧客户端重写 limits / rwkvQueue 时保留独立设置。没配置的旧牌组不增键。
     let units = ["reviews", "cards", "minutes"];
@@ -1243,7 +1225,7 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
     {
         view["mlu"] = Value::from(unit);
     }
-    Ok(view)
+    view
 }
 
 // ---------------------------------------------------------------- 卡片血统
@@ -1536,7 +1518,7 @@ pub fn materialize(
                 let edits = take(*n)?;
                 let ent = Entity::build(&edits);
                 let payload = rec;
-                let view = deck_view(&ent, &payload)?;
+                let view = deck_view(&ent, &payload);
                 entity_json(&ent, Some(view))
             }
             Group::Land { n, e } => {
@@ -1637,7 +1619,7 @@ pub(crate) fn land_stored(
 pub(crate) fn deck_view_of(payload: &Value, edits: &[StoredEdit<'_>]) -> Result<Value, String> {
     let parsed = parse_stored(edits)?;
     let ent = Entity::build(&parsed);
-    deck_view(&ent, payload)
+    Ok(deck_view(&ent, payload))
 }
 
 /// 笔记的物化视图（与 `materialize` 的 `note` 组同一份，键见 [note_view]）。
@@ -1676,7 +1658,7 @@ pub(crate) fn note_entity_of_objects(
 pub(crate) fn deck_entity_of(payload: &Value, edits: &[StoredEdit<'_>]) -> Result<Value, String> {
     let parsed = parse_stored(edits)?;
     let ent = Entity::build(&parsed);
-    let view = deck_view(&ent, payload)?;
+    let view = deck_view(&ent, payload);
     Ok(entity_json(&ent, Some(view)))
 }
 
@@ -1979,6 +1961,61 @@ mod tests {
             "s": s, "ts": "wall", "v": v, "w": w,
         })
         .to_string()
+    }
+
+    /// BUG-6458：每个牌组设置都写成错的类型，视图与「一项都没写过」逐字节相同（以前整棵牌组树报错）；类型对的照旧读出。
+    #[test]
+    fn deck_settings_of_the_wrong_type_read_as_never_written() {
+        let view = |values: &[(&str, Value)]| {
+            let texts: Vec<String> = values
+                .iter()
+                .enumerate()
+                .map(|(i, (key, v))| {
+                    let mut e: Value = serde_json::from_str(&note_edit(
+                        i as u8,
+                        "a",
+                        i as i64 + 1,
+                        json!({}),
+                        key,
+                        v.clone(),
+                    ))
+                    .unwrap();
+                    e["k"] = json!("deck");
+                    e.to_string()
+                })
+                .collect();
+            let stored: Vec<StoredEdit<'_>> =
+                texts.iter().map(|j| (j.as_str(), None, None)).collect();
+            deck_view_of(&json!({"createdAt": 5}), &stored)
+                .unwrap()
+                .to_string()
+        };
+        let clean = view(&[]);
+        for (key, bad) in [
+            ("name", json!(1)),
+            ("parent", json!(["x"])),
+            ("limits", json!({"new": "20", "review": 1.5})),
+            ("limits", json!("20")),
+            ("algorithm", json!({"alg": 7})),
+            ("optimizeBaseline", json!({"at": "x", "n": []})),
+            ("retention", json!("0.9")),
+            ("maxInterval", json!("100")),
+            ("newOrder", json!(1)),
+            ("reviewOrder", json!({})),
+            ("newMix", json!(false)),
+        ] {
+            assert_eq!(view(&[(key, bad.clone())]), clean, "{key} = {bad}");
+        }
+        // 一项坏的不影响同一个值对象 / 同一个牌组里好的。
+        let v: Value = serde_json::from_str(&view(&[
+            ("limits", json!({"new": "x", "review": 50})),
+            ("retention", json!(0.9)),
+        ]))
+        .unwrap();
+        assert_eq!(
+            (&v["np"], &v["rp"], &v["ret"]),
+            (&json!(20), &json!(50), &json!(0.9))
+        );
     }
 
     fn pending_and_noop(texts: &[String], key: &str, v: &Value) -> (bool, Option<i64>, bool) {

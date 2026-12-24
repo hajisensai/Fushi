@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "ค่าตั้งล่วงหน้า \"$preset\" มาพร้อมพารามิเตอร์ $alg ตอนนี้สำรับใช้ค่าเริ่มต้นของ Fushi คือ RWKV ซึ่งจัดคิวการทบทวนตามว่าคุณจำการ์ดแต่ละใบได้ดีแค่ไหน ณ ตอนนี้ พารามิเตอร์ $alg ยังถูกเก็บไว้: หากต้องการใช้ $alg ต่อ ให้เลือก ใช้ FSRS ต่อ ด้านล่าง หรือสลับกลับในการตั้งค่าสำรับ › อัลกอริทึม",
   "srs_import_report_fushi_restored": "กู้คืนประวัติการทบทวน SRS แล้ว: $n รายการ",
   "srs_import_report_future": "การ์ด $n ใบมีเวลาในอนาคต จึงถูกนำเข้าโดยไม่มีตาราง",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "ค่าตั้งล่วงหน้า \"$preset\": พารามิเตอร์ไม่ถูกต้องและไม่ได้นำเข้า",
   "srs_import_report_keep_fsrs": "ใช้ FSRS ต่อ",
   "srs_import_report_lapis_decks_renamed": "เปลี่ยนชื่อเป็น Fushi Card: $n สำรับ",

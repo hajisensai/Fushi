@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "جاء الإعداد المسبق \"$preset\" بمعاملات $alg؛ وتستخدم مجموعاته الآن الافتراضي في Fushi، RWKV، الذي يرتب المراجعات حسب مدى تذكرك لكل بطاقة الآن. تُحفظ معاملات $alg: للبقاء على $alg، اختر الإبقاء على FSRS أدناه أو عُد إليه من إعدادات المجموعة › الخوارزمية",
   "srs_import_report_fushi_restored": "تمت استعادة سجل مراجعة SRS: $n إدخال",
   "srs_import_report_future": "$n بطاقة لها أوقات في المستقبل واستُوردت دون جدولها",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "الإعداد المسبق \"$preset\": كانت معاملاته غير صالحة ولم تُستورد",
   "srs_import_report_keep_fsrs": "الإبقاء على FSRS",
   "srs_import_report_lapis_decks_renamed": "أُعيدت تسميتها إلى Fushi Card: $n مجموعة",

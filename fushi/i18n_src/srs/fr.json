@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "Le préréglage « $preset » était fourni avec des paramètres $alg ; ses paquets utilisent désormais l'algorithme par défaut de Fushi, RWKV, qui ordonne les révisions selon votre mémorisation actuelle de chaque carte. Les paramètres $alg sont conservés : pour rester sur $alg, choisissez Garder FSRS ci-dessous ou repassez-y dans Paramètres du paquet › Algorithme",
   "srs_import_report_fushi_restored": "Historique de révision SRS restauré : $n entrées",
   "srs_import_report_future": "$n cartes ont des dates dans le futur et ont été importées sans leur planification",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Préréglage « $preset » : ses paramètres étaient invalides et n'ont pas été importés",
   "srs_import_report_keep_fsrs": "Garder FSRS",
   "srs_import_report_lapis_decks_renamed": "Renommés en Fushi Card : $n paquets",

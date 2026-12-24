@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "Preset \"$preset\" datang dengan parameter $alg; deknya kini memakai default Fushi, RWKV, yang mengantrekan ulasan berdasarkan seberapa baik Anda mengingat setiap kartu saat ini. Parameter $alg tetap disimpan: untuk tetap memakai $alg, pilih Pertahankan FSRS di bawah atau kembalikan di pengaturan dek › Algoritma",
   "srs_import_report_fushi_restored": "Riwayat ulasan SRS dipulihkan: $n entri",
   "srs_import_report_future": "$n kartu memiliki waktu di masa depan dan diimpor tanpa jadwalnya",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Preset \"$preset\": parameternya tidak valid dan tidak diimpor",
   "srs_import_report_keep_fsrs": "Pertahankan FSRS",
   "srs_import_report_lapis_decks_renamed": "Diganti nama menjadi Fushi Card: $n dek",
