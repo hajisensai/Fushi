@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 
+import '../helpers/source_guard.dart';
+
 void main() {
   group('BackupImportOverlayView（修①/修②：两阶段遮罩）', () {
     testWidgets('running：明确「正在导入备份/请勿关闭」文案 + 进度条，无重启按钮', (
@@ -383,13 +385,18 @@ void main() {
           reason: '导入失败必须切 failed 态（根治「失败显绿✓」，TODO-1183）',
         );
         expect(src.contains('t.backup_import_failed('), isTrue);
-        // _import 里不得再有「延迟 500ms 后自动退出」的旧逻辑。
-        final int importIdx = src.indexOf('Future<void> _import()');
-        final int nextTop = src.indexOf(
-          'Future<_BackupImportChoice?>',
-          importIdx,
+        // _import → runBackupImportFlowForFile → _runBackupImportFlow；不得再有「延迟 500ms 后自动退出」。
+        final String importEntry = methodBody(src, 'Future<void> _import()');
+        expect(importEntry, contains('runBackupImportFlowForFile('));
+        final String flowEntry = methodBody(
+          src,
+          'Future<void> runBackupImportFlowForFile(',
         );
-        final String importBody = src.substring(importIdx, nextTop);
+        expect(flowEntry, contains('_runBackupImportFlow('));
+        final String importBody = methodBody(
+          src,
+          'Future<void> _runBackupImportFlow(',
+        );
         expect(
           importBody.contains('Duration(milliseconds: 500)'),
           isFalse,
@@ -407,12 +414,10 @@ void main() {
       final String src = readSource(
         'lib/src/sync/sync_settings_schema/backup.part.dart',
       ).readAsStringSync();
-      final int fnIdx = src.indexOf(
+      final String fnBody = methodBody(
+        src,
         'Future<void> backupImportRestart(AppModel appModel)',
       );
-      expect(fnIdx, greaterThan(0), reason: '必须有供确认按钮+自动重启调用的重启函数');
-      final int fnEnd = src.indexOf('\n}', fnIdx);
-      final String fnBody = src.substring(fnIdx, fnEnd);
       // 优先走经过验证的 lifecycle.restartApp()（真拉新进程，带前台标志/ macOS bundle 处理），
       // 由 supportsRestart 门控；消除本文件里 ad-hoc Process.start 的劣质重复。
       expect(
@@ -436,12 +441,17 @@ void main() {
       final String src = readSource(
         'lib/src/sync/sync_settings_schema/backup.part.dart',
       ).readAsStringSync();
-      final int importIdx = src.indexOf('Future<void> _import()');
-      final int nextTop = src.indexOf(
-        'Future<_BackupImportChoice?>',
-        importIdx,
+      final String importEntry = methodBody(src, 'Future<void> _import()');
+      expect(importEntry, contains('runBackupImportFlowForFile('));
+      final String flowEntry = methodBody(
+        src,
+        'Future<void> runBackupImportFlowForFile(',
       );
-      final String importBody = src.substring(importIdx, nextTop);
+      expect(flowEntry, contains('_runBackupImportFlow('));
+      final String importBody = methodBody(
+        src,
+        'Future<void> _runBackupImportFlow(',
+      );
       // 成功路径：completeBackupImport 之后延时(~1s)自动调 backupImportRestart。
       final int completeIdx = successExit.firstMatch(importBody)?.start ?? -1;
       final int autoRestartIdx = importBody.indexOf(

@@ -767,14 +767,12 @@ test/storage/data_root_migration_view_test.dart	1
 test/sync/app_host_assembly_parity_doc_test.dart	2
 test/sync/backup_device_local_leak_guard_test.dart	7
 test/sync/backup_export_file_picker_guard_test.dart	1
-test/sync/backup_import_overlay_test.dart	3
 test/sync/browser_extension_lookup_cache_guard_test.dart	4
 test/sync/desktop_lookup_foreground_guard_static_test.dart	4
 test/sync/fushi_sync_server_asset_gate_test.dart	1
 test/sync/fushi_sync_server_hardening_test.dart	1
 test/sync/interconnect_client_panel_guard_test.dart	1
 test/sync/interconnect_download_failure_surface_test.dart	1
-test/sync/interconnect_fingerprint_trust_test.dart	3
 test/sync/interconnect_host_device_name_test.dart	2
 test/sync/interconnect_host_failure_surface_guard_test.dart	1
 test/sync/interconnect_manual_pair_guard_test.dart	1
@@ -782,8 +780,6 @@ test/sync/interconnect_manual_url_scheme_guard_test.dart	1
 test/sync/interconnect_paired_peer_notify_test.dart	2
 test/sync/interconnect_pairing_fixes_guard_test.dart	2
 test/sync/interconnect_tls_entry_guard_test.dart	2
-test/sync/interconnect_token_display_guard_test.dart	3
-test/sync/interconnect_video_default_subtitle_test.dart	3
 test/sync/manga_ocr_output_atomic_readers_guard_test.dart	1
 test/sync/oauth_proxy_and_browser_timeout_test.dart	1
 test/sync/pairing/pin_no_plaintext_guard_test.dart	1
@@ -794,7 +790,6 @@ test/sync/remote_mine_dictionary_media_cache_guard_test.dart	2
 test/sync/server_enabled_persist_test.dart	1
 test/sync/server_start_lifecycle_test.dart	1
 test/sync/sync_compare_orphan_test.dart	1
-test/sync/sync_settings_visibility_test.dart	3
 test/sync/sync_signin_error_log_guard_test.dart	1
 test/sync/webdav_metadata_in_book_folder_guard_test.dart	2
 test/third_party/media_kit_video_angle_interop_guard_test.dart	2

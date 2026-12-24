@@ -21,6 +21,8 @@ import 'package:fushi/src/sync/interconnect_role.dart'
         kInterconnectRemoteDebugApplicability,
         kManualSyncApplicability;
 
+import '../helpers/source_guard.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -312,12 +314,15 @@ void main() {
       final String src = File(
         'lib/src/sync/sync_settings_schema.dart',
       ).readAsStringSync();
-      final int noteAt = src.indexOf("id: 'sync.server_mode_note'");
-      final int syncNowAt = src.indexOf("id: 'sync.sync_now'");
-      expect(noteAt, greaterThanOrEqualTo(0));
-      expect(syncNowAt, greaterThan(noteAt));
+      final List<String> fromNote = src.split("id: 'sync.server_mode_note'");
+      expect(fromNote.length, greaterThanOrEqualTo(2));
+      final List<String> beforeSyncNow = fromNote
+          .sublist(1)
+          .join("id: 'sync.server_mode_note'")
+          .split("id: 'sync.sync_now'");
+      expect(beforeSyncNow.length, greaterThanOrEqualTo(2));
       expect(
-        src.substring(noteAt, syncNowAt),
+        beforeSyncNow.first,
         isNot(contains('AdaptiveSettingsRow(')),
         reason: '状态行不再手拼',
       );
@@ -338,9 +343,7 @@ void main() {
       final String src = File(
         'lib/src/sync/sync_settings_schema/backend_config.part.dart',
       ).readAsStringSync();
-      final int fnAt = src.indexOf('bool _isBackendSelectable(');
-      expect(fnAt, greaterThanOrEqualTo(0));
-      final String fn = src.substring(fnAt, src.indexOf('\n}', fnAt));
+      final String fn = methodBody(src, 'bool _isBackendSelectable(');
       final int caseAt = fn.indexOf('case SyncBackendType.fushiServer:');
       expect(caseAt, greaterThanOrEqualTo(0));
       final String afterCase = fn.substring(caseAt, caseAt + 80);
@@ -812,12 +815,10 @@ void main() {
       final String src = File(
         'lib/src/sync/sync_auto_trigger.dart',
       ).readAsStringSync();
-      final int head = src.indexOf(
+      final String body = methodBody(
+        src,
         'Future<ManualSyncResult> runManualAssetTransfer(',
       );
-      expect(head, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\n}\n', head);
-      final String body = src.substring(head, end);
       expect(
         body,
         contains('SyncAssetChannelScope scope = SyncAssetChannelScope.cloud'),
