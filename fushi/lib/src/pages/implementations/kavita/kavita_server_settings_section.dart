@@ -85,18 +85,23 @@ class _KavitaServerSettingsSectionState
     setState(() => _clearingCache = true);
     KavitaCacheCleanup? result;
     int removed = 0;
+    int keptUnsynced = 0;
     try {
       final KavitaBookService service = _bookService(appModel);
       result = await service.clearCache();
       removed = result.removed;
+      keptUnsynced = result.keptUnsynced;
       if (result.keptUnsyncable > 0 &&
           mounted &&
           await confirmDiscardUnsyncableKavitaBooks(
             context,
             count: result.keptUnsyncable,
           )) {
-        result = await service.clearCache(discardUnsyncable: true);
-        removed += result.removed;
+        final KavitaCacheCleanup discarded = await service.discardUnsyncable(
+          result.unsyncable,
+        );
+        removed += discarded.removed;
+        keptUnsynced += discarded.keptUnsynced;
       }
     } on NativeLibraryUnavailableError {
       rethrow;
@@ -110,9 +115,9 @@ class _KavitaServerSettingsSectionState
     ScaffoldMessenger.of(context).showSnackBar(
       FushiSnackBar(
         content: Text(
-          result.keptUnsynced > 0
+          keptUnsynced > 0
               ? '${t.kavita_book_cache_cleared(count: removed)}  '
-                    '${t.kavita_book_cache_kept_unsynced(count: result.keptUnsynced)}'
+                    '${t.kavita_book_cache_kept_unsynced(count: keptUnsynced)}'
               : t.kavita_book_cache_cleared(count: removed),
         ),
       ),

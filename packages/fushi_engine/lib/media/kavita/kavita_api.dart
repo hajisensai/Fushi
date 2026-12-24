@@ -459,23 +459,34 @@ class KavitaApi {
 
   // ---- 进度 ----
 
-  /// 读章节进度。服务器没有记录时回 pageNum 0 的空进度（`lastModifiedUtc` 缺）。
+  /// 服务器此刻报的本章总页数；正常答复但给不出（0 页）时 null。报错（含 404 / 500）与
+  /// 连不上照抛：那是没问到，不是「未知」。
+  Future<int?> getPageCount(int chapterId) async {
+    final int pages = (await getChapterInfo(chapterId)).pages;
+    return pages > 0 ? pages : null;
+  }
+
+  /// 读章节进度，页号是页下标。服务器没有记录时回 pageNum 0 的空进度（`lastModifiedUtc`
+  /// 缺）。
   ///
-  /// [totalPages] 是本章总页数，页号据此归一成页下标（见 [kavitaPageIndex]）；确实不知道
-  /// 传 0。要靠同时发出的 `chapter-info` 才知道的，直接传那个 future。
+  /// [totalPages] 是调用方手里的本章总页数（可能是旧的；不知道传 0）。进度没到它就是普通
+  /// 的页下标；到了或超过，才分得出「标已读」还是「服务器加了页、别的设备读到了这里」要看
+  /// 服务器此刻的总页数：用 [serverPages]（同时在取的那份），没给就现问。加过页而进度恰好
+  /// 等于旧页数的分不出来，原样保留——它不等于任何旧的一致页，对账会当成别的设备的进度。
   Future<KavitaProgress> getProgress(
     int chapterId, {
     required FutureOr<int> totalPages,
+    Future<int?>? serverPages,
   }) async {
     final http.Response res = await _send(
       'GET',
       '/api/Reader/get-progress',
       query: <String, String>{'chapterId': '$chapterId'},
     );
-    return KavitaProgress.fromJson(
-      _decodeMap(res),
-      totalPages: await totalPages,
-    );
+    final KavitaProgress raw = KavitaProgress.fromJson(_decodeMap(res));
+    final int known = await totalPages;
+    if (known <= 0 || raw.pageNum < known) return raw;
+    return raw.resolvedAgainst(await (serverPages ?? getPageCount(chapterId)));
   }
 
   Future<void> saveProgress(KavitaProgress progress) async {

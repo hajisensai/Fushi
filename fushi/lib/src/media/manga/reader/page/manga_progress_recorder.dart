@@ -44,7 +44,11 @@ abstract interface class MangaProgressHost {
   bool get progressPayloadEndCompletesBook;
 
   /// 一章的位置已落库：转发给 Kavita 等外部进度同步。
-  void onChapterPageSaved(String shelfChapterKey, int page);
+  void onChapterPageSaved(
+    String shelfChapterKey,
+    int page, {
+    bool readToEnd = false,
+  });
 
   /// 整本读完：写书行「已读完」。
   Future<void> markBookCompleted();
@@ -105,6 +109,21 @@ final class MangaProgressRecorder {
   /// 没翻过的位置在下一次提交时照样让位给外部落地），屏上的页码也还不属于这一章。
   bool _chapterPresented = false;
 
+  /// 开章时库里那一行的页（没有行为 null）。
+  int? _openedChapterPage;
+
+  /// 阅读器自己挑的落点与库里存的页不同（读完的章从头看、双页展开落到一屏的首页）时，
+  /// 那个落点页：用户离开它之前不落库——站着没动不是进度，写下去会把存着的页改成落点，
+  /// 下次同步再把它推出去。
+  int? _landingPage;
+
+  bool _stillAtLanding(int page) {
+    if (_landingPage == null) return false;
+    if (_landingPage == page) return true;
+    _landingPage = null;
+    return false;
+  }
+
   /// 防抖和在途写入只属于发起时的进度会话。换章后即使又回到同一章也已换了会话。
   Object? get _session => _volumeSession ?? _chapterSession;
 
@@ -151,6 +170,8 @@ final class MangaProgressRecorder {
     unawaited(_chapterSession?.close());
     _chapterSession = null;
     _chapterPresented = false;
+    _openedChapterPage = null;
+    _landingPage = null;
     if (bookUid.isEmpty || shape is! MangaChapteredProgress) return;
     final MangaProgressStore store = MangaProgressStore(_database());
     MangaChapterProgress? opened;
@@ -160,6 +181,7 @@ final class MangaProgressRecorder {
       ErrorLogService.instance.log('MangaFushiPage.openChapter', e, stack);
     }
     if (!_host.progressAlive) return;
+    _openedChapterPage = opened?.page;
     _chapterSession = store.openChapterSession(
       bookUid: bookUid,
       chapterKey: chapterKey,
@@ -171,8 +193,13 @@ final class MangaProgressRecorder {
   }
 
   /// 章会话那一章的载荷呈现了（或没能呈现）：呈现之后外部落地才跳页、当前位置才提交。
-  void markChapterPresented({required bool presented}) {
+  /// [resumed] = 落点是阅读器按续读规则挑的，不是用户点名的页。
+  void markChapterPresented({required bool presented, bool resumed = false}) {
     _chapterPresented = presented;
+    final int? opened = _openedChapterPage;
+    if (!presented || !resumed || opened == null || opened < 0) return;
+    final int landed = _host.progressCurrentPosition.$1;
+    if (landed != opened) _landingPage = landed;
   }
 
   /// 开书 / 换章恢复位置后对齐「已落盘」基线：有存档时记下存档位置（站着不动退出不
@@ -193,6 +220,7 @@ final class MangaProgressRecorder {
     _debounce?.cancel();
     final Object? session = _session;
     if (session == null || _host.progressSuspended) return;
+    _stillAtLanding(page); // 离开过落点就记下，翻回来也算翻过。
     _debounce = Timer(const Duration(milliseconds: 600), () {
       if (_owns(session)) unawaited(persist(page, fraction));
     });
@@ -214,6 +242,10 @@ final class MangaProgressRecorder {
     if (_host.progressSuspended) return;
     final Object? session = _session;
     if (session == null || !_owns(session)) return;
+    if (_stillAtLanding(page)) {
+      _reportTracking(reachedEnd: false);
+      return;
+    }
     // 翻到最后一页 → 幂等写「已读完」（判据用总页数；双页展开看整屏，见
     // [mangaSpreadReachesLastPage]）。
     final int pageCount = _host.progressPageCount;
@@ -254,7 +286,7 @@ final class MangaProgressRecorder {
     if (_debounce?.isActive ?? false) {
       _debounce?.cancel();
       await persist(page, fraction);
-    } else {
+    } else if (!_stillAtLanding(page)) {
       await _writeChapter(page: page, fraction: fraction);
     }
   }
@@ -270,6 +302,7 @@ final class MangaProgressRecorder {
         page: page,
         fraction: fraction,
         readAt: DateTime.now().millisecondsSinceEpoch,
+        readToEnd: true,
       );
       if (saved) _reportTracking(reachedEnd: true);
     }
@@ -281,6 +314,7 @@ final class MangaProgressRecorder {
     required int page,
     required double fraction,
     int? readAt,
+    bool readToEnd = false,
   }) async {
     final String? bookUid = _host.progressBookUid;
     final Object? session = _session;
@@ -302,7 +336,7 @@ final class MangaProgressRecorder {
     if (!inPlace || !_owns(session)) return false;
     final String? shelfChapterKey = _host.progressShelfChapterKey;
     if (shelfChapterKey != null) {
-      _host.onChapterPageSaved(shelfChapterKey, page);
+      _host.onChapterPageSaved(shelfChapterKey, page, readToEnd: readToEnd);
     }
     return true;
   }

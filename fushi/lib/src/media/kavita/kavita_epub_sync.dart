@@ -145,30 +145,32 @@ class KavitaEpubSyncSession {
       return null;
     }
 
-    int? lastPushedPage = binding.lastPushedPage;
-    bool pushLocalNow = false;
-    int? localPageToPush;
-    int? heldPage;
+    // 绑定重读一次：拉取期间旧会话的推送可能刚记过账。
+    final KavitaBookBinding fresh =
+        await store.bindingFor(row.bookKey) ?? binding;
+    final ReaderPositionRow? local = await db.getReaderPosition(row.uid);
+    int? agreedPage = ownership.confirmedPage ?? fresh.lastPushedPage;
+    int? ruledPage;
+    int? overwriteOnTurn;
+    int restingPage = local?.sectionIndex ?? 0;
+    bool pushLocal = false;
     if (remote != null) {
-      // 对上账了：只有下面确认两侧一致的页才算「已推过、不必再推」。留着旧基线的话，本地
-      // 停在 / 翻回那一页会被当成已推，而服务器其实在别的页。
-      lastPushedPage = null;
-      final ReaderPositionRow? local = await db.getReaderPosition(row.uid);
-      final KavitaSyncDecision decision = decideKavitaEpubSync(
-        binding: binding,
-        remote: remote,
-        local: local,
-        ownership: ownership,
+      KavitaSyncAction action = resolveKavitaProgress(
+        serverPage: remote.recordedPage,
+        localPage: local?.sectionIndex,
+        agreedPage: agreedPage,
       );
-      KavitaSyncAction action = decision.action;
-      if (action == KavitaSyncAction.conflict) {
-        action = KavitaSyncAction.none;
-        if (promptConflict != null) {
-          try {
-            action = await promptConflict(remote, local);
-          } on Object {
-            action = KavitaSyncAction.none;
+      if (action == KavitaSyncAction.conflict && promptConflict != null) {
+        try {
+          action = await promptConflict(remote, local);
+          if (action == KavitaSyncAction.pushLocal) {
+            ruledPage = remote.pageNum;
+          } else if (action != KavitaSyncAction.adoptServer) {
+            // 看过、没选：两边原样保留，接着真翻页才算选了本机。
+            overwriteOnTurn = remote.pageNum;
           }
+        } on Object {
+          action = KavitaSyncAction.conflict; // 没问成，不算用户看过。
         }
       }
       switch (action) {
@@ -186,35 +188,33 @@ class KavitaEpubSyncSession {
                 ),
               );
           if (adopted.written) {
-            lastPushedPage = page;
+            agreedPage = restingPage = page;
             await store.recordSync(row.bookKey, pulled: true, page: page);
           } else {
-            // 这次对账作废，等于没谈拢：现行本地页先不推。
-            heldPage = (await db.getReaderPosition(row.uid))?.sectionIndex;
+            restingPage =
+                (await db.getReaderPosition(row.uid))?.sectionIndex ??
+                restingPage;
           }
         case KavitaSyncAction.pushLocal:
-          pushLocalNow = local != null;
-          // 基线等推成功（onPushed）再记：现在记，推不出去时下次会判成两侧都没动过。
-          localPageToPush = local?.sectionIndex;
+          // 基线等推成功（onPushed）再记。
+          pushLocal = true;
         case KavitaSyncAction.none:
         case KavitaSyncAction.conflict:
+          // 只在两侧同页时记基线；没谈拢的不记，下次还问。
           if (local != null && local.sectionIndex == remote.pageNum) {
-            lastPushedPage = remote.pageNum;
+            agreedPage = remote.pageNum;
             await store.recordSync(
               row.bookKey,
               pulled: true,
               page: remote.pageNum,
             );
-          } else {
-            // 没谈拢：不推本地停着的这一章，也不记基线（记了下次就当成两侧都没动过，不再
-            // 问，清理缓存 / 离线重开还会把它推上去）。
-            heldPage = local?.sectionIndex;
           }
       }
+    } else {
+      // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推。
+      pushLocal = local != null && local.sectionIndex != (agreedPage ?? 0);
     }
 
-    final KavitaBookBinding fresh =
-        await store.bindingFor(row.bookKey) ?? binding;
     final KavitaProgressSync sync = KavitaProgressSync(
       api: api,
       target: KavitaProgressTarget(
@@ -225,15 +225,14 @@ class KavitaEpubSyncSession {
         totalPages: row.chapterCount,
       ),
       debounce: debounce,
-      lastPushedPage: lastPushedPage,
-      lastSyncAt: _maxOrNull(fresh.lastPushedAt, fresh.lastPulledAt),
-      // 拉取成功并决策过 = 已确认服务器状态，推送前不必再校验。
-      serverVerified: remote != null,
+      agreedPage: agreedPage,
+      ruledPage: ruledPage,
+      overwriteOnTurn: overwriteOnTurn,
+      restingPage: restingPage,
       // 没拉到的章数在首次推送前补核对：对不上就不推，同样告诉用户。
       pageCountVerified: serverPages != null,
       onPageCountMismatch: (int pages) =>
           onSectionCountMismatch?.call(pages, row.chapterCount),
-      heldPage: heldPage,
       ownership: ownership,
       nowMs: now,
       onPushed: (int page, String? scrollId, int at) {
@@ -256,15 +255,9 @@ class KavitaEpubSyncSession {
       sync: sync,
       bookKey: row.bookKey,
     );
-    if (pushLocalNow && localPageToPush != null) {
-      sync.reportPage(localPageToPush);
-      unawaited(sync.flush());
-    } else if (remote == null) {
-      // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推。
-      final ReaderPositionRow? local = await db.getReaderPosition(row.uid);
-      if (local != null && local.sectionIndex != (fresh.lastPushedPage ?? 0)) {
-        sync.offerLocalPage(local.sectionIndex);
-      }
+    if (pushLocal && local != null) {
+      sync.offerLocalPage(local.sectionIndex);
+      if (remote != null) unawaited(sync.flush());
     }
     return session;
   }
@@ -292,45 +285,20 @@ class KavitaEpubSyncSession {
 /// 一次拉取的结果：服务器进度 + 服务器报的章数（给不出时 null）。
 typedef KavitaEpubPull = ({KavitaProgress? remote, int? serverPages});
 
-/// 打开时与后台对账共用的拉取：进度与章数一起取，章数只用来核对两侧的脊柱下标对不对得上。
+/// 打开时与后台对账共用的拉取：进度与章数一起取，章数用来核对两侧的脊柱下标对不对得上。
+/// 任一样没问到都算没拉到。
 Future<KavitaEpubPull> pullKavitaEpubProgress(
   KavitaApi api, {
   required int chapterId,
   required int chapterCount,
 }) async {
+  final Future<int?> pages = api.getPageCount(chapterId);
   final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
-    api.getProgress(chapterId, totalPages: chapterCount),
-    fetchKavitaPageCount(api, chapterId),
+    api.getProgress(chapterId, totalPages: chapterCount, serverPages: pages),
+    pages,
   ]);
   return (
     remote: results[0] as KavitaProgress?,
     serverPages: results[1] as int?,
   );
-}
-
-/// 打开时与后台对账共用的决策：服务器进度 [remote] 对本地位置 [local]，以绑定里的
-/// 同步戳与 `lastPushedPage` 为基线；[ownership] 记着基线之后本机往服务器写过的页。
-KavitaSyncDecision decideKavitaEpubSync({
-  required KavitaBookBinding binding,
-  required KavitaProgress remote,
-  required ReaderPositionRow? local,
-  required RemoteProgressOwnership ownership,
-}) {
-  final int? syncedAt = _maxOrNull(binding.lastPushedAt, binding.lastPulledAt);
-  return resolveKavitaProgress(
-    serverPage: remote.lastModifiedUtc == null ? null : remote.pageNum,
-    serverModifiedAt: remote.lastModifiedUtc?.millisecondsSinceEpoch,
-    localPage: local?.sectionIndex,
-    localUpdatedAt: local?.updatedAt,
-    lastSyncAt: syncedAt,
-    // 章内滚动也会刷新 updatedAt；本地仍停在上次一致的那章就不算动过。
-    lastSyncedPage: binding.lastPushedPage,
-    serverPageWrittenHere: ownership.wroteSince(remote.pageNum, syncedAt),
-  );
-}
-
-int? _maxOrNull(int? a, int? b) {
-  if (a == null) return b;
-  if (b == null) return a;
-  return a > b ? a : b;
 }

@@ -109,12 +109,9 @@ void main() {
       expect(
         resolveKavitaProgress(
           serverPage: 0,
-          serverModifiedAt: 6000,
           localPage: pos.sectionIndex,
-          localUpdatedAt: pos.updatedAt,
-          lastSyncAt: b.lastPulledAt,
-          lastSyncedPage: b.lastPushedPage,
-        ).action,
+          agreedPage: b.lastPushedPage,
+        ),
         KavitaSyncAction.none,
       );
     });

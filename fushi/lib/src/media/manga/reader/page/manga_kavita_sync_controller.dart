@@ -71,8 +71,16 @@ class MangaKavitaSyncController {
   void noteLanding(int? page) => _landingPage = page;
 
   /// 章进度落库后转发给 Kavita 同步（防抖上报；非 Kavita 条目为空操作）。
-  void onChapterPageSaved(String shelfChapterKey, int page) =>
-      _session?.onPageSaved(shelfChapterKey, page, atLanding: _atLanding(page));
+  void onChapterPageSaved(
+    String shelfChapterKey,
+    int page, {
+    bool readToEnd = false,
+  }) => _session?.onPageSaved(
+    shelfChapterKey,
+    page,
+    atLanding: _atLanding(page),
+    readToEnd: readToEnd,
+  );
 
   /// [page] 与开章落点在同一屏（双页展开时报的是一屏的首页，不能直接比页号）。
   bool _atLanding(int page) {

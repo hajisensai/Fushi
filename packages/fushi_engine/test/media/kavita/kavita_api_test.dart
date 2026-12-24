@@ -297,15 +297,52 @@ void main() {
       });
       final KavitaProgress p = await api.getProgress(2, totalPages: 20);
       expect(p.pageNum, 9);
+      expect(p.lastModifiedUtc, DateTime.utc(2026, 10, 26, 8));
+    });
+
+    test('getProgress：只有恰好等于服务器此刻总页数才换算成末页', () async {
+      int infoStatus = 200;
+      int serverPages = 9;
+      int infoCalls = 0;
+      final KavitaApi api = _api((http.Request r) async {
+        switch (r.url.path) {
+          case '/api/Plugin/authenticate':
+            return _json(_auth('jwt'));
+          case '/api/Reader/chapter-info':
+            infoCalls++;
+            return _json(<String, Object?>{
+              'pages': serverPages,
+            }, status: infoStatus);
+        }
+        return _json(<String, Object?>{'chapterId': 2, 'pageNum': 9});
+      });
       // 标已读把进度设成总页数：归一成末页的下标，页数晚到（chapter-info 同时在取）也一样。
       expect((await api.getProgress(2, totalPages: 9)).pageNum, 8);
       expect(
         (await api.getProgress(2, totalPages: Future<int>.value(9))).pageNum,
         8,
       );
-      // 页数未知：原样。
+      // 没到已知的末页 / 页数未知：原样，也不多问一次。
+      infoCalls = 0;
       expect((await api.getProgress(2, totalPages: 0)).pageNum, 9);
-      expect(p.lastModifiedUtc, DateTime.utc(2026, 10, 26, 8));
+      expect((await api.getProgress(2, totalPages: 10)).pageNum, 9);
+      expect(infoCalls, 0);
+      // 服务器加过页：手里的旧页数是 5 或 9，进度都是别的设备真读到的第 9 页。
+      serverPages = 12;
+      for (final int stale in <int>[5, 9]) {
+        final KavitaProgress p = await api.getProgress(2, totalPages: stale);
+        expect(p.pageNum, 9);
+        expect(p.serverPages, 12);
+      }
+      // 给不出页数：分不清，原样。
+      serverPages = 0;
+      expect((await api.getProgress(2, totalPages: 9)).pageNum, 9);
+      // 没问到：整次失败，不猜。
+      infoStatus = 500;
+      await expectLater(
+        api.getProgress(2, totalPages: 9),
+        throwsA(isA<KavitaApiException>()),
+      );
     });
   });
 

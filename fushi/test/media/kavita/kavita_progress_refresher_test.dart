@@ -7,7 +7,6 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
-import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:http/http.dart' as http;
@@ -52,7 +51,7 @@ class _Server {
   int? modifiedAt;
   bool offline;
 
-  /// `Reader/chapter-info` 报的页数；null = 该接口不可用（旧行为：放行）。
+  /// `Reader/chapter-info` 报的页数；null = 答了但给不出（0 页）：按未知放行。
   int? infoPages;
   final List<http.Request> writes = <http.Request>[];
 
@@ -83,9 +82,9 @@ class _Server {
           200,
         );
       }
-      if (r.url.path == '/api/Reader/chapter-info' && infoPages != null) {
+      if (r.url.path == '/api/Reader/chapter-info') {
         return http.Response(
-          jsonEncode(<String, Object?>{'pages': infoPages}),
+          jsonEncode(<String, Object?>{'pages': infoPages ?? 0}),
           200,
         );
       }
@@ -176,20 +175,6 @@ void main() {
     final _Server server = _Server(pageNum: 9, modifiedAt: _base + 60 * _min);
     expect(await run(refresher(), server), 0);
     expect((await db.getReaderPosition(row.uid))!.sectionIndex, 5);
-  });
-
-  test('服务器停在本机自己写的页（答复丢了）、本地又翻回基线：不拿它盖本地', () async {
-    final EpubBookRow row = await insertBook(
-      meta: _binding(pushedAt: _base, page: 3).encode(),
-      localSection: 3,
-    );
-    final _Server server = _Server(pageNum: 9, modifiedAt: _base + 60 * _min);
-    RemoteProgressOwnership.join(
-      server.api(),
-      43011,
-    ).noteWritten(9, _base + 60 * _min);
-    expect(await run(refresher(), server), 0);
-    expect((await db.getReaderPosition(row.uid))!.sectionIndex, 3);
   });
 
   test('server reset to page 0 is a conflict, not adopted', () async {

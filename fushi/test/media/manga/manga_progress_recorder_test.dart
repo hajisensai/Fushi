@@ -24,7 +24,8 @@ final class _Host implements MangaProgressHost {
   @override
   int get progressPageCount => 10;
   @override
-  (int, double) get progressCurrentPosition => (9, 0.0);
+  (int, double) get progressCurrentPosition => position;
+  (int, double) position = (9, 0.0);
   @override
   bool get progressPayloadEndCompletesBook => progressShelfChapterKey == 'b';
 
@@ -32,7 +33,8 @@ final class _Host implements MangaProgressHost {
   int reports = 0;
   final List<String> saved = <String>[];
   @override
-  void onChapterPageSaved(String key, int page) => saved.add(key);
+  void onChapterPageSaved(String key, int page, {bool readToEnd = false}) =>
+      saved.add(key);
   @override
   Future<void> markBookCompleted() async {
     completions++;
@@ -134,5 +136,42 @@ void main() {
     expect(current?.lastFraction, 650);
     expect(current?.readAt, isNull);
     expect(host.completions, 0);
+  });
+
+  group('读完的章从头看（落点与存着的页不同）', () {
+    Future<MangaChapterStateRow?> chapterA() =>
+        db.getMangaChapterState(bookUid: 'u', chapterKey: 'a');
+
+    Future<void> reopenFinished() async {
+      await recorder.persist(9, 0);
+      host.position = (0, 0.0);
+      await open('a');
+      recorder.markChapterPresented(presented: true, resumed: true);
+    }
+
+    test('没翻页就换章：存着的页不改成落点', () async {
+      await reopenFinished();
+      await recorder.saveCurrentChapter();
+      expect((await chapterA())?.lastPage, 9);
+      expect((await chapterA())?.readAt, isNotNull);
+    });
+
+    test('翻走再翻回落点：照常落库', () async {
+      await reopenFinished();
+      recorder
+        ..schedule(1, 0)
+        ..schedule(0, 0);
+      await recorder.saveCurrentChapter();
+      expect((await chapterA())?.lastPage, 0);
+    });
+
+    test('用户点名打开的页：不算落点，照常落库', () async {
+      await recorder.persist(9, 0);
+      host.position = (0, 0.0);
+      await open('a');
+      recorder.markChapterPresented(presented: true);
+      await recorder.saveCurrentChapter();
+      expect((await chapterA())?.lastPage, 0);
+    });
   });
 }

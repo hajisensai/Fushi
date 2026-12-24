@@ -81,14 +81,12 @@ class _Server {
   Completer<void>? saveGate;
   int? saveModifiedAt;
 
-  /// 非空时像真 Kavita 那样记账：推进度记下那一页，标已读把进度设成**总页数**（上游
-  /// `ReaderService.MarkChaptersAsRead`：`PagesRead = chapter.Pages`）。
-  int? realPages;
-
   /// 推进度照收、但答复丢在路上。
   bool loseSaveResponse = false;
   final Completer<void> saveStarted = Completer<void>();
 
+  /// chapter-info 报的总页数。
+  int pages = 10;
   int chapterInfoCalls = 0;
 
   /// 写请求（推进度 / 标已读）的 HTTP 状态（非 200 = 服务器在、但拒绝）。
@@ -129,7 +127,7 @@ class _Server {
         chapterInfoCalls++;
         return http.Response(
           jsonEncode(<String, Object?>{
-            'pages': 8,
+            'pages': pages,
             'seriesId': 42,
             'volumeId': 11,
             'libraryId': 1,
@@ -139,22 +137,19 @@ class _Server {
         );
       }
       if (writeStatus != 200) return http.Response('', writeStatus);
-      if (r.url.path == '/api/Reader/progress' && saveGate != null) {
-        if (!saveStarted.isCompleted) saveStarted.complete();
-        await saveGate!.future;
+      if (r.url.path == '/api/Reader/progress') {
+        final Completer<void>? gate = saveGate;
+        if (gate != null) {
+          if (!saveStarted.isCompleted) saveStarted.complete();
+          await gate.future;
+        }
         pageNum =
             (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
-        modifiedAt = saveModifiedAt;
-      }
-      if (realPages != null) {
-        if (r.url.path == '/api/Reader/progress') {
-          pageNum =
-              (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
-          modifiedAt = _base + 400 * _min;
-        } else if (r.url.path == '/api/Reader/mark-multiple-read') {
-          pageNum = realPages!;
-          modifiedAt = _base + 400 * _min;
-        }
+        modifiedAt = saveModifiedAt ?? _base + 400 * _min;
+      } else if (r.url.path == '/api/Reader/mark-multiple-read') {
+        // 上游 `ReaderService.MarkChaptersAsRead`：`PagesRead = chapter.Pages`。
+        pageNum = pages;
+        modifiedAt = _base + 400 * _min;
       }
       writes.add(r);
       if (loseSaveResponse && r.url.path == '/api/Reader/progress') {
@@ -288,7 +283,7 @@ void main() {
   });
 
   test('missing descriptor ids fall back to chapter-info', () async {
-    final _Server server = _Server(pageNum: 99, modifiedAt: _base);
+    final _Server server = _Server(pageNum: 99, modifiedAt: _base)..pages = 8;
     final KavitaMangaSyncSession? session = await attach(
       server,
       entry: _entry(withIds: false),
@@ -303,7 +298,7 @@ void main() {
     await setLocal(7);
     final int now = DateTime.now().millisecondsSinceEpoch;
     // 上次同步在本地这次推进之前很久；服务器自那以后没动。
-    await stamps.record(_uid, _chapterKey, now - 100 * _min);
+    await stamps.record(_uid, _chapterKey, now - 100 * _min, page: 2);
     final _Server server = _Server(pageNum: 2, modifiedAt: now - 101 * _min);
     final KavitaMangaSyncSession? session = await attach(server);
     expect(session!.adoptedPage, isNull);
@@ -1467,8 +1462,7 @@ void main() {
     Future<_Server> finished() async {
       await setLocal(8);
       await stamps.record(_uid, _chapterKey, _base, page: 8);
-      final _Server server = _Server(pageNum: 8, modifiedAt: _base)
-        ..realPages = 10;
+      final _Server server = _Server(pageNum: 8, modifiedAt: _base);
       final KavitaMangaSyncSession session = (await attach(server))!;
       session.onPageSaved(_chapterKey, 9);
       await session.close();
@@ -1501,10 +1495,8 @@ void main() {
         final int total = withIds ? 10 : 8;
         await setLocal(3);
         await stamps.record(_uid, _chapterKey, _base, page: total - 1);
-        final _Server server = _Server(
-          pageNum: total,
-          modifiedAt: _base + _min,
-        );
+        final _Server server = _Server(pageNum: total, modifiedAt: _base + _min)
+          ..pages = total;
         final KavitaMangaSyncSession session = (await attach(
           server,
           entry: _entry(withIds: withIds),
@@ -1517,15 +1509,12 @@ void main() {
     }
   });
 
-  test('推送已被服务器收下、答复丢了：下次打开认得是本机写的，不弹冲突', () async {
+  test('推送的答复丢了：证明不了是本机写的，下次打开问用户，不静默覆盖', () async {
     await setLocal(5);
     await stamps.record(_uid, _chapterKey, _base, page: 5);
-    final _Server server = _Server(pageNum: 5, modifiedAt: _base)
-      ..realPages = 10;
+    final _Server server = _Server(pageNum: 5, modifiedAt: _base);
     final KavitaMangaSyncSession first = (await attach(server))!;
     server.loseSaveResponse = true;
-    // 打开时两侧一致、刚记过基线：推送要晚于它。
-    await Future<void>.delayed(const Duration(milliseconds: 5));
     first.onPageSaved(_chapterKey, 7);
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(server.pageNum, 7);
@@ -1538,12 +1527,16 @@ void main() {
       ..offline = false
       ..loseSaveResponse = false;
     reachability = KavitaReachability();
+    int? asked;
     final KavitaMangaSyncSession second = (await attach(
       server,
-      prompt: (KavitaProgress _, MangaChapterStateRow _) =>
-          fail('服务器停在本机自己写的页'),
+      prompt: (KavitaProgress s, MangaChapterStateRow _) async {
+        asked = s.pageNum;
+        return KavitaSyncAction.none;
+      },
     ))!;
     await second.close();
-    expect(server.pushedPages, <int>[7, 8]);
+    expect(asked, 7);
+    expect(server.pushedPages, <int>[7]);
   });
 }

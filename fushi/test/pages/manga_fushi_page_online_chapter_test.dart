@@ -390,10 +390,14 @@ class _KavitaServer {
             'lastModifiedUtc': DateTime.now().toUtc().toIso8601String(),
           };
         case '/api/Reader/progress':
-          pushedPages.add(
-            (jsonDecode(body) as Map<String, Object?>)['pageNum']! as int,
-          );
+          page = (jsonDecode(body) as Map<String, Object?>)['pageNum']! as int;
+          pushedPages.add(page);
           reply = null;
+        case '/api/Reader/mark-multiple-read':
+          page = _pages;
+          reply = null;
+        case '/api/Reader/chapter-info':
+          reply = <String, Object?>{'pages': _pages};
         default:
           reply = null;
       }
@@ -409,8 +413,10 @@ class _KavitaServer {
         page,
       );
 
+  static const int _pages = 4;
+
   final HttpServer _http;
-  final int page;
+  int page;
   final List<int> pushedPages = <int>[];
 
   KavitaServerConfig get config => KavitaServerConfig(
@@ -645,7 +651,7 @@ void main() {
           view: const Size(1200, 700),
           localPage: 2,
           finished: false,
-          serverPage: 0,
+          serverPage: 1,
           landing: '2',
           turned: 3,
         ),
@@ -681,7 +687,7 @@ void main() {
             _kavitaChapterKey,
             extraPages: 2,
           );
-          // 本机存的页与服务器不同、都是刚写的：从没同步过，时刻分不出先后 = 冲突。
+          // 本机存的页与服务器不同、从没一致过：分不出谁新 = 冲突。
           final int now = DateTime.now().millisecondsSinceEpoch;
           await landMangaChapterStates(
             db,
@@ -740,6 +746,11 @@ void main() {
             () async => server.pushedPages.contains(c.turned),
             what: 'the turned page reached the server',
           );
+          // 翻到末页还会接着标已读：等它也到了再关服务器。
+          await untilRealAsync(
+            () async => c.turned < 3 || server.page == 4,
+            what: 'the finished chapter was marked read',
+          );
           expect(server.pushedPages, <int>[c.turned]);
         } finally {
           await server.stop();
@@ -747,6 +758,85 @@ void main() {
       });
     });
   }
+
+  testWidgets('联网打开 Kavita 上读完的漫画、不翻页就关：服务器与本机都还是读完', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    adapter.kind = OnlineMangaRuntimeKind.kavita;
+    final HttpOverrides? overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    addTearDown(KavitaApiRegistry.instance.closeAll);
+
+    await tester.runAsync(() async {
+      final _KavitaServer server = await _KavitaServer.start(page: 4);
+      try {
+        await _MangaTestAppModel(
+          db,
+          library,
+          root,
+        ).prefsRepo.setKavitaServers(<KavitaServerConfig>[server.config]);
+        final EpubBookRow row = await library.add(_kavitaEntry());
+        await _writeDownloadedChapter(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          _kavitaChapterKey,
+          extraPages: 2,
+        );
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        await landMangaChapterStates(
+          db,
+          bookUid: row.uid,
+          incoming: <String, RemoteMangaChapterState>{
+            _kavitaChapterKey: RemoteMangaChapterState(
+              lastPage: 3,
+              lastFraction: 0,
+              pageCount: 4,
+              readAt: now,
+              updatedAtMs: now,
+            ),
+          },
+          nowMs: now,
+        );
+        // 开两次：第一次关书要是把本机页改成落点，第二次打开就会把它推上去。
+        for (int i = 0; i < 2; i++) {
+          await tester.pumpWidget(
+            _harness(_MangaTestAppModel(db, library, root), row.bookKey),
+          );
+          await _pumpUntil(
+            tester,
+            find.byKey(const ValueKey<String>('manga_content_ready')),
+          );
+          expect(
+            tester
+                .widget<Text>(
+                  find.byKey(
+                    const ValueKey<String>('manga_slider_current_page'),
+                  ),
+                )
+                .data,
+            startsWith('1'),
+            reason: '读完的章从头看',
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+          await ExitFlushRegistry.instance.flushAll();
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        expect(server.pushedPages, isEmpty);
+        expect(server.page, 4);
+        final MangaChapterStateRow state = (await db.getMangaChapterState(
+          bookUid: row.uid,
+          chapterKey: _kavitaChapterKey,
+        ))!;
+        expect(state.lastPage, 3);
+        expect(state.readAt, isNotNull);
+      } finally {
+        await server.stop();
+      }
+    });
+  });
 
   testWidgets('在线条目 + 当前章未下载且直读失败 → 「本章未下载」态：入队按钮在、返回键在', (
     WidgetTester tester,

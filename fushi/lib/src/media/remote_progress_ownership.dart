@@ -9,7 +9,9 @@
 library;
 
 class RemoteProgressOwnership {
-  RemoteProgressOwnership._(this._lane) : _generation = _lane.generation;
+  RemoteProgressOwnership._(this._lane)
+    : _generation = _lane.generation,
+      _seenConfirmations = _lane.confirmations;
 
   /// 接手 [server]（共享的协议层实例）上 [key] 那份进度的写入：此前的持有者全部作废。
   /// 只有阅读 / 播放会话打开时调用。
@@ -32,6 +34,7 @@ class RemoteProgressOwnership {
 
   final _ProgressLane _lane;
   final int _generation;
+  final int _seenConfirmations;
 
   /// 还没有别的会话接手。
   bool get isCurrent => _lane.generation == _generation;
@@ -43,18 +46,21 @@ class RemoteProgressOwnership {
     return result;
   }
 
-  /// 记下本机在 [atMs] 往外写了 [page]（发出前与落定后各记一次，含不知道成没成的）。
-  void noteWritten(int page, int atMs) => _lane.written[page] = atMs;
-
-  /// 本机在 [baselineAt]（上次两侧一致的时刻；从没一致过为 null）之后是否往外写过
-  /// [page]。服务器正停在这样一页 = 那条记录是本机自己写的，不是别的设备推进的。不能只认
-  /// 最后一次写的：前一次其实送到了、答复丢了，后一次根本没送到，服务器就停在前一页。
-  /// 基线之前写的不算：那之后两侧已经重新对齐过（采用服务器、标记已读……），再停回这一页
-  /// 就是别的设备写的。
-  bool wroteSince(int page, int? baselineAt) {
-    final int? atMs = _lane.written[page];
-    return atMs != null && (baselineAt == null || atMs > baselineAt);
+  /// 服务器答复收下了本机写的 [page]（或推送前核对时看到它本来就停在这一页）：两侧此刻
+  /// 一致。
+  ///
+  /// 只有收到答复才记。没收到的（断网、超时、答复丢失）可能没送到，之后别的设备完全可能
+  /// 真读到同一页；服务器的修改时刻也区分不了两者（时钟有偏差，容差内谁都可能写），所以
+  /// 一律不作数，由对账去问用户。
+  void confirmAgreed(int page) {
+    _lane.confirmed = page;
+    _lane.confirmations++;
   }
+
+  /// 本句柄建立之后被服务器确认的最近一页，不论哪个会话写的（多半是旧会话挂住的推送
+  /// 刚落地）；没有则 null。比调用方存着的旧基线新。
+  int? get confirmedPage =>
+      _lane.confirmations > _seenConfirmations ? _lane.confirmed : null;
 
   /// 关掉的会话把没报上去的收听时长留给接手的（或下次打开的）会话：时长是增量，和位置
   /// 不同，迟到也不会盖掉谁。
@@ -71,8 +77,8 @@ class RemoteProgressOwnership {
 class _ProgressLane {
   int generation = 0;
 
-  /// 页 -> 本机最近一次往外写它的时刻。
-  final Map<int, int> written = <int, int>{};
+  int? confirmed;
+  int confirmations = 0;
   Duration unreported = Duration.zero;
   Future<void> tail = Future<void>.value();
 }

@@ -53,8 +53,9 @@ class _Server {
     this.infoPages,
   });
 
-  /// `Reader/chapter-info` 报的页数；null = 该接口答不出页数。
+  /// `Reader/chapter-info` 报的页数；null = 答了但给不出（0 页）。
   int? infoPages;
+  int infoStatus = 200;
 
   bool offline;
   int serverPage;
@@ -91,19 +92,20 @@ class _Server {
           200,
         );
       }
-      if (r.url.path == '/api/Reader/chapter-info' && infoPages != null) {
+      if (r.url.path == '/api/Reader/chapter-info') {
         return http.Response(
-          jsonEncode(<String, Object?>{'pages': infoPages}),
-          200,
+          jsonEncode(<String, Object?>{'pages': infoPages ?? 0}),
+          infoStatus,
         );
       }
       if (r.url.path == '/api/Reader/progress') {
         if (!pushStarted.isCompleted) pushStarted.complete();
         final Completer<void>? g = gate;
         if (g != null) await g.future;
-        pushedPages.add(
-          (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int,
-        );
+        serverPage =
+            (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
+        serverModifiedAt = 600000;
+        pushedPages.add(serverPage);
       }
       return http.Response('', 200);
     }),
@@ -406,7 +408,6 @@ void main() {
               libraryId: 5,
               totalPages: 12,
             ),
-            serverVerified: true,
             ownership: KavitaProgressSync.takeOwnership(server.api(), 1),
           );
         },
@@ -815,10 +816,38 @@ void main() {
         // 用户确认放弃这份进度：照样不推，删得掉。
         final KavitaCacheCleanup discarded = await service(
           server: server,
-        ).clearCache(discardUnsyncable: true);
+        ).discardUnsyncable(result.unsyncable);
         expect(server.pushedPages, isEmpty);
         expect(discarded.removed, 1);
         expect(deleted, <String>['C1']);
+      });
+    }
+
+    test('确认后只处理弹框列出的那批：这期间才变得对不上的书不动', () async {
+      final _Server server = _Server(infoPages: 13);
+      await insertBook('C1', _binding(1, lastPushedPage: 2), localSection: 7);
+      final KavitaCacheCleanup asked = await service(
+        server: server,
+      ).clearCache();
+      expect(asked.unsyncable, <String>['C1']);
+      await insertBook('C2', _binding(2, lastPushedPage: 2), localSection: 8);
+      final KavitaCacheCleanup discarded = await service(
+        server: server,
+      ).discardUnsyncable(asked.unsyncable);
+      expect(discarded.removed, 1);
+      expect(deleted, <String>['C1']);
+    });
+
+    for (final int status in <int>[500, 404]) {
+      test('章数没问到（$status）不等于未知：不推也不删', () async {
+        final _Server server = _Server()..infoStatus = status;
+        await insertBook('C1', _binding(1, lastPushedPage: 2), localSection: 7);
+        final KavitaCacheCleanup result = await service(
+          server: server,
+        ).clearCache();
+        expect(server.pushedPages, isEmpty);
+        expect(result.keptUnsynced, 1);
+        expect(deleted, isEmpty);
       });
     }
 
@@ -848,11 +877,11 @@ void main() {
       await insertBook('C1', _binding(1, lastPushedPage: 2), localSection: 7);
       final KavitaCacheCleanup offline = await service(
         server: _Server(offline: true, infoPages: 13),
-      ).clearCache(discardUnsyncable: true);
+      ).discardUnsyncable(<String>['C1']);
       expect(offline.keptUnsynced, 1);
       final KavitaCacheCleanup diverged = await service(
         server: _Server(serverPage: 9, serverModifiedAt: 500000, infoPages: 12),
-      ).clearCache(discardUnsyncable: true);
+      ).discardUnsyncable(<String>['C1']);
       expect(diverged.keptUnsynced, 1);
       expect(deleted, isEmpty);
     });

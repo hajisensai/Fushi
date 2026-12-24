@@ -746,6 +746,8 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
       chapterKey: chapter.key,
     );
     if (!_host.loaderHostAlive) return;
+    // 落点是阅读器自己挑的（续读点 / 采用的服务器页），不是用户点名或往回翻过来的。
+    final bool resumed = explicitInitialPage == null && !landOnLastPage;
     MangaChapterStart start = mangaPageStart(
       landOnLastPage ? kMangaLandOnLastPage : 0,
     );
@@ -792,6 +794,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
       )) {
         _progress.markChapterPresented(
           presented: _host.loaderHostAlive && _host.loaderHostPayload != null,
+          resumed: resumed,
         );
         return;
       }
@@ -814,6 +817,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     );
     _progress.markChapterPresented(
       presented: _host.loaderHostAlive && _host.loaderHostPayload != null,
+      resumed: resumed,
     );
   }
 

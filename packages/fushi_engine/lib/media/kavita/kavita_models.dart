@@ -426,12 +426,13 @@ class KavitaChapterInfo {
   bool get isEpub => seriesFormat == KavitaFormat.epub;
 }
 
-/// 服务器报的「读到第几页」换成本机口径的页下标（0 起、最大 [totalPages] - 1）。
+/// 服务器报的「读到第几页」换成页下标（0 起）：Kavita 标已读把进度设成**总页数**
+/// （`ReaderService.MarkChaptersAsRead`），比逐页推能到的末页大一，两者都是「停在末页」。
 ///
-/// Kavita 标已读把进度设成**总页数**（`ReaderService.MarkChaptersAsRead`），比逐页推能到的
-/// 末页大一；两者都是「停在末页」。[totalPages] <= 0 = 未知，原样返回。
+/// [totalPages] 必须是服务器**此刻**的总页数（未知 0，原样返回）。只有恰好等于它才是
+/// 「读完」；拿旧页数来比，会把服务器加页之后别的设备读到的页也当成读完。
 int kavitaPageIndex(int serverPage, {required int totalPages}) =>
-    totalPages > 0 && serverPage >= totalPages ? totalPages - 1 : serverPage;
+    totalPages > 0 && serverPage == totalPages ? totalPages - 1 : serverPage;
 
 /// 阅读进度（`ProgressDto`）。`lastModifiedUtc` 只由服务器写入，客户端发送无效。
 class KavitaProgress {
@@ -443,21 +444,29 @@ class KavitaProgress {
     required this.libraryId,
     this.bookScrollId,
     this.lastModifiedUtc,
+    this.serverPages,
   });
 
-  /// [totalPages] 是本章总页数（未知 0）：[pageNum] 在这里就归一成页下标（见
-  /// [kavitaPageIndex]），之后的对账、推送前校验、清理都不会见到「末页的下一页」。
-  factory KavitaProgress.fromJson(
-    Map<String, Object?> json, {
-    required int totalPages,
-  }) => KavitaProgress(
+  factory KavitaProgress.fromJson(Map<String, Object?> json) => KavitaProgress(
     volumeId: _asInt(json['volumeId']),
     chapterId: _asInt(json['chapterId']),
-    pageNum: kavitaPageIndex(_asInt(json['pageNum']), totalPages: totalPages),
+    pageNum: _asInt(json['pageNum']),
     seriesId: _asInt(json['seriesId']),
     libraryId: _asInt(json['libraryId']),
     bookScrollId: _asStringOrNull(json['bookScrollId']),
     lastModifiedUtc: parseKavitaUtc(json['lastModifiedUtc']),
+  );
+
+  /// 页号按服务器此刻的总页数 [serverPages] 换成页下标（见 [kavitaPageIndex]）。
+  KavitaProgress resolvedAgainst(int? serverPages) => KavitaProgress(
+    volumeId: volumeId,
+    chapterId: chapterId,
+    pageNum: kavitaPageIndex(pageNum, totalPages: serverPages ?? 0),
+    seriesId: seriesId,
+    libraryId: libraryId,
+    bookScrollId: bookScrollId,
+    lastModifiedUtc: lastModifiedUtc,
+    serverPages: serverPages,
   );
 
   final int volumeId;
@@ -467,6 +476,12 @@ class KavitaProgress {
   final int libraryId;
   final String? bookScrollId;
   final DateTime? lastModifiedUtc;
+
+  /// 取进度时顺带问到的服务器当前总页数；没问（进度没到已知的末页）或给不出时 null。
+  final int? serverPages;
+
+  /// 服务器停在第几页；服务器没有这章的记录时 null。
+  int? get recordedPage => lastModifiedUtc == null ? null : pageNum;
 
   /// 上报体：不带 `lastModifiedUtc`（服务器自己盖章）。
   Map<String, Object?> toRequestJson() => <String, Object?>{

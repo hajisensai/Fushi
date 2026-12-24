@@ -3,7 +3,7 @@
 /// 打开书时 [KavitaEpubSyncSession.attach] 才会拉服务器进度；在 Kavita 网页端改了
 /// 页码或标已读 / 未读后，首页「继续」卡与书架进度条在下次开书前一直显示旧值。
 /// 这里在两个界面出现 / 回前台时，对最近用过的若干本绑定书做一次**静默**对账：
-/// 拉服务器进度，用与打开时同一个决策（[decideKavitaEpubSync]），**只处理
+/// 拉服务器进度，用与打开时同一个决策（[resolveKavitaProgress]），**只处理
 /// adoptServer**——写本地阅读位置并记同步戳；冲突 / 推本地 / 无需动作一律不碰，
 /// 留给开书时的 attach（那里有冲突对话框与推送）。
 ///
@@ -27,6 +27,7 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/remote_progress_ownership.dart';
@@ -143,6 +144,11 @@ class KavitaProgressRefresher {
     KavitaBookBinding binding,
     KavitaApi api,
   ) async {
+    // 先登记再拉：拉取期间旧会话的推送若落地，以它为准。
+    final RemoteProgressOwnership ownership = RemoteProgressOwnership.join(
+      api,
+      binding.chapterId,
+    );
     // 网络在锁外：拉取可能要几秒，不能挡开书 / 删书那把锁。
     final (
       :KavitaProgress? remote,
@@ -170,11 +176,10 @@ class KavitaProgressRefresher {
       bookKey: row.bookKey,
       remote: remote,
       decide: (KavitaBookBinding fresh, ReaderPositionRow? local) =>
-          decideKavitaEpubSync(
-            binding: fresh,
-            remote: remote,
-            local: local,
-            ownership: RemoteProgressOwnership.join(api, binding.chapterId),
+          resolveKavitaProgress(
+            serverPage: remote.recordedPage,
+            localPage: local?.sectionIndex,
+            agreedPage: ownership.confirmedPage ?? fresh.lastPushedPage,
           ),
     );
   }

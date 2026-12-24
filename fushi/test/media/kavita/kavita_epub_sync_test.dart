@@ -60,15 +60,11 @@ class _Server {
   Completer<void>? saveGate;
   int? saveModifiedAt;
 
-  /// 非空时像真 Kavita 那样记账：推进度记下那一页，标已读把进度设成**总页数**（上游
-  /// `ReaderService.MarkChaptersAsRead`：`PagesRead = chapter.Pages`）。
-  int? realPages;
-
   /// 推进度照收、但答复丢在路上。
   bool loseSaveResponse = false;
   final Completer<void> saveStarted = Completer<void>();
 
-  /// `Reader/chapter-info` 报的页数；null = 该接口不可用（旧行为：放行）。
+  /// `Reader/chapter-info` 报的页数；null = 答了但给不出（0 页）：按未知放行。
   int? infoPages;
   final List<http.Request> writes = <http.Request>[];
 
@@ -101,28 +97,25 @@ class _Server {
           200,
         );
       }
-      if (r.url.path == '/api/Reader/chapter-info' && infoPages != null) {
+      if (r.url.path == '/api/Reader/chapter-info') {
         return http.Response(
-          jsonEncode(<String, Object?>{'pages': infoPages}),
+          jsonEncode(<String, Object?>{'pages': infoPages ?? 0}),
           200,
         );
       }
-      if (r.url.path == '/api/Reader/progress' && saveGate != null) {
-        if (!saveStarted.isCompleted) saveStarted.complete();
-        await saveGate!.future;
+      if (r.url.path == '/api/Reader/progress') {
+        final Completer<void>? gate = saveGate;
+        if (gate != null) {
+          if (!saveStarted.isCompleted) saveStarted.complete();
+          await gate.future;
+        }
         pageNum =
             (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
-        modifiedAt = saveModifiedAt;
-      }
-      if (realPages != null) {
-        if (r.url.path == '/api/Reader/progress') {
-          pageNum =
-              (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
-          modifiedAt = _base + 400 * _min;
-        } else if (r.url.path == '/api/Reader/mark-multiple-read') {
-          pageNum = realPages!;
-          modifiedAt = _base + 400 * _min;
-        }
+        modifiedAt = saveModifiedAt ?? _base + 400 * _min;
+      } else if (r.url.path == '/api/Reader/mark-multiple-read') {
+        // 上游 `ReaderService.MarkChaptersAsRead`：`PagesRead = chapter.Pages`。
+        pageNum = infoPages ?? 12;
+        modifiedAt = _base + 400 * _min;
       }
       writes.add(r);
       if (loseSaveResponse && r.url.path == '/api/Reader/progress') {
@@ -677,7 +670,7 @@ void main() {
         pageNum: 10,
         modifiedAt: _base,
         infoPages: 12,
-      )..realPages = 12;
+      );
       final KavitaEpubSyncSession session = (await attach(row, server))!;
       session.onPositionSaved(11);
       await session.close();
@@ -727,7 +720,11 @@ void main() {
         meta: _binding().encode(),
         localSection: 11,
       );
-      final _Server server = _Server(pageNum: 12, modifiedAt: _base);
+      final _Server server = _Server(
+        pageNum: 12,
+        modifiedAt: _base,
+        infoPages: 12,
+      );
       final KavitaEpubSyncSession session = (await attach(
         row,
         server,
@@ -791,19 +788,27 @@ void main() {
       localAt: _base + 30 * _min,
     );
     final _Server server = _Server(pageNum: 9, modifiedAt: _base + 60 * _min);
-    final KavitaEpubSyncSession session = (await attach(row, server))!;
+    final KavitaEpubSyncSession session = (await attach(
+      row,
+      server,
+      prompt: (KavitaProgress _, ReaderPositionRow? _) async =>
+          KavitaSyncAction.none,
+    ))!;
     session.onPositionSaved(5);
     await session.close();
     expect(server.pushedPages, <int>[5]);
   });
 
-  test('推送已被服务器收下、答复丢了：下次打开认得是本机写的，不弹冲突', () async {
+  test('推送的答复丢了：证明不了是本机写的，下次打开问用户，不静默覆盖', () async {
     final EpubBookRow row = await insertBook(
       meta: _binding(pushedAt: _base, page: 5).encode(),
       localSection: 5,
     );
-    final _Server server = _Server(pageNum: 5, modifiedAt: _base, infoPages: 12)
-      ..realPages = 12;
+    final _Server server = _Server(
+      pageNum: 5,
+      modifiedAt: _base,
+      infoPages: 12,
+    );
     int now = _base + 300 * _min;
     final KavitaEpubSyncSession first = (await attach(
       row,
@@ -830,12 +835,34 @@ void main() {
       ..offline = false
       ..loseSaveResponse = false;
     reachability = KavitaReachability();
+    int? asked;
     final KavitaEpubSyncSession second = (await attach(
       (await db.getEpubBook('Book'))!,
       server,
-      prompt: (KavitaProgress _, ReaderPositionRow? _) => fail('服务器停在本机自己写的页'),
+      prompt: (KavitaProgress s, ReaderPositionRow? _) async {
+        asked = s.pageNum;
+        return KavitaSyncAction.none;
+      },
     ))!;
     await second.close();
-    expect(server.pushedPages, <int>[9, 11]);
+    expect(asked, 9);
+    expect(server.pushedPages, <int>[9]);
+  });
+
+  test('联网打开、停在存档那一章就关书：补报不推，服务器不变', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 11).encode(),
+      localSection: 11,
+    );
+    final _Server server = _Server(
+      pageNum: 12,
+      modifiedAt: _base,
+      infoPages: 12,
+    );
+    final KavitaEpubSyncSession session = (await attach(row, server))!;
+    session.onPositionSaved(11);
+    await session.close();
+    expect(server.writes, isEmpty);
+    expect(server.pageNum, 12);
   });
 }
