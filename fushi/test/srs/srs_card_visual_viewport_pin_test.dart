@@ -8,10 +8,11 @@
 // - 卡面 InAppWebView 在触屏端不关系统选区菜单（长按选词后唯一的复制入口）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   test(
@@ -77,25 +78,32 @@ void main() {
   });
 
   test('守卫：卡面 InAppWebView 在触屏端保留系统选区菜单（复制）', () {
-    final String src = maskComments(
-      File(
-        'lib/src/pages/implementations/srs/srs_card_face.dart',
-      ).readAsStringSync(),
+    final DartSource ast = DartSource.library(
+      'lib/src/pages/implementations/srs/srs_card_face.dart',
     );
-    final int at = src.indexOf('initialSettings: InAppWebViewSettings(');
-    expect(at, greaterThan(0));
-    final int end = src.indexOf('shouldOverrideUrlLoading:', at);
-    expect(end, greaterThan(at));
-    final String settings = src.substring(at, end);
+    final List<Expression> settingsCalls = callsNamed(
+      ast.body('build', owner: '_SrsWebCardFaceState'),
+      'InAppWebViewSettings',
+    );
+    expect(settingsCalls, hasLength(1));
+    final Map<String, Expression> args = namedArgumentsOf(settingsCalls.single);
+    final Expression? disableContextMenu = args['disableContextMenu'];
     expect(
-      RegExp(r'disableContextMenu:\s*!isMobilePlatform').hasMatch(settings),
+      disableContextMenu,
+      isNotNull,
+      reason:
+          'Android / iOS 长按选词后系统选区菜单是唯一的复制入口（cQFqqg193s）；'
+          '桌面端原生右键菜单带「刷新」，会把外壳页重载成空卡，照旧关',
+    );
+    expect(
+      sameCode(disableContextMenu!.toSource(), '!isMobilePlatform'),
       isTrue,
       reason:
           'Android / iOS 长按选词后系统选区菜单是唯一的复制入口（cQFqqg193s）；'
           '桌面端原生右键菜单带「刷新」，会把外壳页重载成空卡，照旧关',
     );
     expect(
-      RegExp(r'disableContextMenu:\s*true').hasMatch(settings),
+      sameCode(disableContextMenu.toSource(), 'true'),
       isFalse,
       reason: '无条件关掉会让触屏端选中释义后没有复制按钮',
     );

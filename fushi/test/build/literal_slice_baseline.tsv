@@ -102,8 +102,6 @@ test/dictionary/popup_instant_scroll_step_guard_test.dart	5
 test/dictionary/popup_native_title_tooltip_guard_test.dart	2
 test/dictionary/popup_render_signal_guard_test.dart	3
 test/dictionary/remote_dictionary_order_axis_test.dart	1
-test/epub/epub_book_utils_test.dart	1
-test/epub/import_residue_startup_sweep_test.dart	1
 test/feedback/feedback_push_wiring_guard_test.dart	1
 test/feedback/feedback_reply_background_test.dart	2
 test/floating_ball/desktop_system_ball_native_guard_test.dart	5
@@ -121,7 +119,6 @@ test/helpers/web_ctl_fakes.dart	1
 test/ios/info_plist_file_sharing_guard_test.dart	1
 test/ios/info_plist_media_permission_guard_test.dart	1
 test/ios/uiscene_startup_guard_test.dart	1
-test/leaderboard/leaderboard_service_test.dart	1
 test/lookup/advanced_mining_handoff_test.dart	1
 test/lookup/browser_extension_auto_refresh_guard_test.dart	2
 test/lookup/browser_extension_lookup_highlight_guard_test.dart	2
@@ -361,7 +358,6 @@ test/native/macos_hidden_test_mode_window_guard_test.dart	1
 test/native/windows_single_instance_guard_static_test.dart	1
 test/onboarding/onboarding_anki_auto_reposition_test.dart	1
 test/onboarding/onboarding_single_exit_guard_test.dart	1
-test/ops/ctl_library_srt_remove_static_test.dart	1
 test/pages/advanced_mining_dialog_zorder_guard_test.dart	1
 test/pages/ai_video_acquire_entry_guard_test.dart	2
 test/pages/anki_deck_refresh_label_todo400_test.dart	1
@@ -613,9 +609,6 @@ test/platform/platform_channel_manifest_guard_test.dart	1
 test/platform/source_url_native_contract_test.dart	1
 test/platform/windows_process_exit_test.dart	1
 test/platform/windows_restart_single_instance_guard_test.dart	1
-test/profile/profile_list_refresh_on_external_write_test.dart	1
-test/profile/work_profile_engine_load_test.dart	1
-test/profile/work_profile_full_scope_test.dart	1
 test/reader/audiobook_follow_scroll_settle_guard_test.dart	2
 test/reader/book_open_perf_wiring_guard_test.dart	2
 test/reader/chapter_jump_late_load_reanchor_test.dart	1
@@ -750,9 +743,6 @@ test/shortcuts/page_turn_unify_test.dart	2
 test/shortcuts/reader_keyboard_repeat_test.dart	1
 test/shortcuts/universal_back_test.dart	1
 test/shortcuts/visual_settings_page_guard_test.dart	1
-test/srs/srs_card_visual_viewport_pin_test.dart	1
-test/srs/srs_conflicts_group_count_test.dart	1
-test/srs/srs_sync_scheduler_test.dart	1
 test/startup/data_root_unavailable_escape_guard_test.dart	2
 test/startup/desktop_window_state_memory_test.dart	1
 test/startup/exit_flush_test.dart	2
@@ -841,7 +831,6 @@ test/utils/misc/update_checker_db_schema_guard_test.dart	1
 test/utils/misc/update_checker_updates_dir_guard_test.dart	1
 test/utils/misc/update_install_evidence_test.dart	1
 test/utils/misc/update_stack_single_source_guard_test.dart	1
-test/video/macos_video_trafficlight_hide_guard_test.dart	1
 test/widgets/dcomp_compositor_shutdown_guard_test.dart	3
 test/widgets/fushi_file_picker_row_tap_test.dart	1
 test/widgets/fushi_floating_toolbar_test.dart	1
