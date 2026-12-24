@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource;
 
 /// BUG-447 source guards: the online "download recommended dictionaries" loop
 /// must not swallow per-dictionary failures silently. TODO-892 regression had
@@ -12,34 +14,27 @@ import 'package:test/test.dart';
 /// progress dialog. They also pin the per-import result-summary logging that
 /// makes a "0 entries imported" (the native silent-empty symptom) diagnosable.
 void main() {
-  final dialog = File(
+  final DartSource dialogAst = DartSource.library(
     'lib/src/pages/implementations/dictionary_dialog_page.dart',
-  ).readAsStringSync();
-  final manager = File(
+  );
+  final String manager = File(
     'lib/src/models/dictionary_import_manager.dart',
   ).readAsStringSync();
 
-  // Isolate the download method body so the guards target the right loop and
-  // are not satisfied by an unrelated catch elsewhere in the file. Pure string
-  // slicing (no expect()) so it is safe to evaluate at group-build time.
-  String downloadMethod() {
-    final int start = dialog.indexOf('_downloadSelectedDictionaries(');
-    if (start < 0) return '';
-    // Slice to the next member declaration ("_safChannel" const follows it).
-    final int end = dialog.indexOf('static const _safChannel', start);
-    return end > start ? dialog.substring(start, end) : '';
-  }
-
   group('dictionary_dialog_page.dart download loop (BUG-447)', () {
-    final String body = downloadMethod();
+    late String body;
+    setUpAll(() {
+      body = dialogAst.bodyCode(
+        '_downloadSelectedDictionaries',
+        owner: '_DictionaryDialogPageState',
+      );
+    });
 
     test('the download method body was located', () {
       expect(
         body,
         isNotEmpty,
-        reason:
-            '_downloadSelectedDictionaries(...) up to _safChannel '
-            'must be sliceable',
+        reason: '_downloadSelectedDictionaries(...) must be locatable via AST',
       );
     });
 

@@ -74,7 +74,6 @@ test/build/windows_installer_no_child_process_guard_test.dart	2
 test/build/windows_installer_payload_guard_test.dart	1
 test/build/windows_native_tests_not_bundled_guard_test.dart	1
 test/build/windows_toast_ffi_boundary_guard_test.dart	2
-test/dictionary/dictionary_download_cancel_guard_test.dart	2
 test/dictionary/dictionary_rename_popup_guard_test.dart	1
 test/dictionary/fushidicts_ios_packaging_guard_test.dart	2
 test/dictionary/mdx_block_bounds_guard_test.dart	2
@@ -317,7 +316,6 @@ test/mining/remote_mining_image_mode_test.dart	1
 test/mining/video_mine_delegate_guard_test.dart	3
 test/model_assets/model_asset_provisioning_guard_test.dart	2
 test/models/app_font_init_covers_refresh_guard_test.dart	1
-test/models/dictionary_download_error_surfacing_guard_test.dart	1
 test/models/dictionary_multi_archive_import_test.dart	3
 test/models/fushi_api_key_seed_on_enable_test.dart	2
 test/models/game_stream_button_profile_test.dart	1
@@ -357,7 +355,6 @@ test/pages/favorite_video_jump_collection_memory_guard_test.dart	1
 test/pages/favorited_sentence_stats_bug893_test.dart	1
 test/pages/floating_lyric_lock_icon_static_test.dart	1
 test/pages/fushi_settings_dialog_md3_static_test.dart	1
-test/pages/games_library_pending_download_test.dart	1
 test/pages/header_action_focus_static_test.dart	4
 test/pages/home_continue_compose_test.dart	2
 test/pages/home_dashboard_page_test.dart	1
@@ -378,11 +375,9 @@ test/pages/home_video_refresh_remote_guard_test.dart	4
 test/pages/home_video_subtitle_drop_guard_test.dart	1
 test/pages/import_network_transports_summary_test.dart	1
 test/pages/import_page_unification_guard_test.dart	1
-test/pages/interconnect_download_tasks_page_test.dart	1
 test/pages/jimaku_two_pane_layout_test.dart	1
 test/pages/lookup_overlay_owner_route_cover_test.dart	4
 test/pages/manga_fushi_page_online_chapter_test.dart	1
-test/pages/manual_download_task_dialog_torrent_drop_test.dart	1
 test/pages/media_collection_detail_escape_test.dart	1
 test/pages/media_item_edit_dialog_md3_static_test.dart	1
 test/pages/mining_count_wiring_static_test.dart	1
@@ -661,7 +656,6 @@ test/reader/vn_measure_box_restore_progress_behavior_test.dart	2
 test/reader/vn_non_sasayaki_follow_guard_test.dart	1
 test/reader/vn_shell_smoke_test.dart	5
 test/reader/vn_wheel_page_turn_test.dart	2
-test/settings/settings_downloads_open_page_subtitle_guard_test.dart	1
 test/sync/app_host_assembly_parity_doc_test.dart	2
 test/sync/backup_device_local_leak_guard_test.dart	7
 test/sync/backup_export_file_picker_guard_test.dart	1
@@ -671,7 +665,6 @@ test/sync/desktop_lookup_foreground_guard_static_test.dart	4
 test/sync/fushi_sync_server_asset_gate_test.dart	1
 test/sync/fushi_sync_server_hardening_test.dart	1
 test/sync/interconnect_client_panel_guard_test.dart	1
-test/sync/interconnect_download_failure_surface_test.dart	1
 test/sync/interconnect_fingerprint_trust_test.dart	3
 test/sync/interconnect_host_device_name_test.dart	2
 test/sync/interconnect_host_failure_surface_guard_test.dart	1
@@ -724,8 +717,6 @@ test/tools/test_source_path_exists_guard_test.dart	1
 test/tools/url_input_keyboard_guard_test.dart	1
 test/tools/voice_hook_ipc_contract_test.dart	7
 test/tools/voice_hook_reader_write_access_guard_test.dart	1
-test/torrent/download_http_client_proxy_test.dart	4
-test/torrent/resource_search_spelling_and_torznab_presence_test.dart	1
 test/utils/background_keyed_derivation_test.dart	1
 test/utils/collection_exporter_platform_guard_test.dart	1
 test/utils/misc/ios_update_landing_test.dart	1

@@ -1,6 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        Expression,
+        FunctionBody,
+        GuardedPattern,
+        SwitchCase,
+        SwitchMember,
+        SwitchPatternCase;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -10,8 +19,29 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:path/path.dart' as p;
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
 import '../helpers/glass_unwrap.dart';
 import '../helpers/real_until.dart';
+
+SwitchMember _switchCaseFor(AstNode scope, String patternSource) {
+  final List<SwitchMember> found = <SwitchMember>[
+    for (final SwitchMember member in nodesOf<SwitchMember>(scope))
+      if (switch (member) {
+        SwitchPatternCase(:final GuardedPattern guardedPattern) => sameCode(
+          guardedPattern.toSource(),
+          patternSource,
+        ),
+        SwitchCase(:final Expression expression) => sameCode(
+          expression.toSource(),
+          patternSource,
+        ),
+        _ => false,
+      })
+        member,
+  ];
+  expect(found, hasLength(1), reason: 'switch case $patternSource 应恰有 1 处');
+  return found.single;
+}
 
 /// 拖入 `.torrent` 种子的三条入口都汇到 [ManualDownloadTaskDialog]：
 ///
@@ -406,34 +436,42 @@ void main() {
   });
 
   group('drop surfaces route importTorrent into the dialog (source guard)', () {
-    const Map<String, String> surfaces = <String, String>{
-      'home-video': 'lib/src/pages/implementations/home_video_page.dart',
+    const List<({String name, String path, String method, String? owner})>
+    surfaces = <({String name, String path, String method, String? owner})>[
+      (
+        name: 'home-video',
+        path: 'lib/src/pages/implementations/home_video_page.dart',
+        method: '_handleVideoDrop',
+        owner: '_HomeVideoPageState',
+      ),
       // 书架 / 漫画库 / 书与漫画导入视图共用的分发（IM2）。
-      'reader-shelf': 'lib/src/media/drag_drop/reader_shelf_drop_router.dart',
-    };
-    surfaces.forEach((String name, String path) {
-      test('$name handles DropIntent.importTorrent', () {
-        final String src = File(path).readAsStringSync();
-        final int at = src.indexOf('case DropIntent.importTorrent:');
-        expect(
-          at,
-          greaterThan(-1),
-          reason: '$name must switch on DropIntent.importTorrent',
+      (
+        name: 'reader-shelf',
+        path: 'lib/src/media/drag_drop/reader_shelf_drop_router.dart',
+        method: 'routeReaderShelfDrop',
+        owner: null,
+      ),
+    ];
+    for (final ({String name, String path, String method, String? owner}) s
+        in surfaces) {
+      test('${s.name} handles DropIntent.importTorrent', () {
+        final DartSource ast = DartSource.library(s.path);
+        final FunctionBody dropBody = ast.body(s.method, owner: s.owner);
+        final String body = ast.code(
+          _switchCaseFor(dropBody, 'DropIntent.importTorrent'),
         );
-        final int next = src.indexOf('case DropIntent.', at + 1);
-        final String body = src.substring(at, next > at ? next : src.length);
         expect(
           body.contains('showManualTaskDialog('),
           isTrue,
-          reason: '$name must open the manual download dialog for torrents',
+          reason: '${s.name} must open the manual download dialog for torrents',
         );
         expect(
           body.contains('torrentPaths: files.torrents'),
           isTrue,
-          reason: '$name must hand every dropped torrent to the dialog',
+          reason: '${s.name} must hand every dropped torrent to the dialog',
         );
       });
-    });
+    }
 
     test('downloads page is itself a .torrent drop surface', () {
       final String src = File(
