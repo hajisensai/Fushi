@@ -620,11 +620,9 @@ class HeadlessHost {
       ),
       // 把本机 BT 引擎借给已配对设备当下载后端（桌面端「下载后端 = 互联设备」）。
       torrentEngine: HostProvided<PeerTorrentEngineModuleFactory>(
-        (PairedPeerIdsByCredentialFingerprint pairedPeerIds) =>
-            HostTorrentEngineInterconnectModule(
-              ServerPeerTorrentEngine(downloads),
-              pairedPeerIdsByCredentialFingerprint: pairedPeerIds,
-            ),
+        HostTorrentEngineInterconnectModule.factoryFor(
+          ServerPeerTorrentEngine(downloads),
+        ),
       ),
       subscriptions: HostProvided<InterconnectHostModule>(
         HostSubscriptionsInterconnectModule(downloads.subscriptions),

@@ -546,6 +546,14 @@ class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
     required this.pairedPeerIdsByCredentialFingerprint,
   });
 
+  /// 出借 [engine] 的装配工厂：服务器建好配对表后带着它来取模块。
+  static PeerTorrentEngineModuleFactory factoryFor(HostTorrentEngine engine) =>
+      (PairedPeerIdsByCredentialFingerprint pairedPeerIds) =>
+          HostTorrentEngineInterconnectModule(
+            engine,
+            pairedPeerIdsByCredentialFingerprint: pairedPeerIds,
+          );
+
   final HostTorrentEngine? engine;
 
   /// host 配对表此刻的「凭据指纹 → peerId」（v1 租约文件换算 owner 用）。

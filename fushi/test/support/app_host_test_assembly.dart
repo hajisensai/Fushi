@@ -109,12 +109,9 @@ AppHostServices partialAppHostServices({
   torrentEngineFactory: testSlot<PeerTorrentEngineModuleFactory Function()>(
     torrentEngineFactory == null
         ? null
-        : () =>
-              (PairedPeerIdsByCredentialFingerprint pairedPeerIds) =>
-                  HostTorrentEngineInterconnectModule(
-                    torrentEngineFactory(),
-                    pairedPeerIdsByCredentialFingerprint: pairedPeerIds,
-                  ),
+        : () => HostTorrentEngineInterconnectModule.factoryFor(
+            torrentEngineFactory(),
+          ),
   ),
   assistantFactory: testSlot<HostAssistantProvider Function()>(
     assistantFactory,

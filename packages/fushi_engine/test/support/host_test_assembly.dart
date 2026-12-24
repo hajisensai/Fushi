@@ -199,11 +199,7 @@ FushiHostAssembly partialHostAssembly({
   torrentEngine: testSlot<PeerTorrentEngineModuleFactory>(
     torrentEngine == null
         ? null
-        : (PairedPeerIdsByCredentialFingerprint pairedPeerIds) =>
-              HostTorrentEngineInterconnectModule(
-                torrentEngine,
-                pairedPeerIdsByCredentialFingerprint: pairedPeerIds,
-              ),
+        : HostTorrentEngineInterconnectModule.factoryFor(torrentEngine),
   ),
   assistant: testSlot<HostAssistantProvider>(assistant),
   musicLibrary: testSlot<EngineMusicLibraryHost>(musicLibrary),

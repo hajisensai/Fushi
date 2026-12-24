@@ -111,12 +111,9 @@ final class _DownloadsFeature implements DownloadsFeature {
     subscriptions: () => HostSubscriptionsInterconnectModule(
       downloadCenter.full.appDownloadHost.subscriptions,
     ),
-    torrentEngine: () =>
-        (PairedPeerIdsByCredentialFingerprint pairedPeerIds) =>
-            HostTorrentEngineInterconnectModule(
-              downloadCenter.full.appPeerTorrentEngine,
-              pairedPeerIdsByCredentialFingerprint: pairedPeerIds,
-            ),
+    torrentEngine: () => HostTorrentEngineInterconnectModule.factoryFor(
+      downloadCenter.full.appPeerTorrentEngine,
+    ),
   );
 }
 
