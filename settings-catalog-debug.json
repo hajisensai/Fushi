@@ -5194,7 +5194,7 @@
     "en": "Appearance › Custom layouts › Custom layouts › Audiobook lyrics mode › Lyrics mode buttons",
     "zh-CN": "外观 › 自定义布局 › 自定义布局 › 有声书歌词模式 › 歌词模式按钮"
    },
-   "default": "{\"wide\":{\"version\":1,\"slots\":{\"top\":[\"bookMode\",\"swapSides\"],\"toolbar\":[\"speed\",\"avSync\",\"studyTimer\",\"replayCue\",\"mask\",\"typography\",\"statistics\"],\"overflow\":[\"positionJump\",\"jumpHistory\",\"exportSubtitle\"]}},\"compact\":{\"version\":1,\"slots\":{\"top\":[\"mask\",\"typography\",\"statistics\"],\"toolbar\":[\"speed\",\"studyTimer\",\"replayCue\",\"exportSubtitle\"],\"overflow\":[\"positionJump\",\"jumpHistory\",\"avSync\"]},\"removed\":[\"bookMode\",\"swapSides\"]}}",
+   "default": "{\"wide\":{\"version\":1,\"slots\":{\"top\":[\"bookMode\",\"swapSides\"],\"toolbar\":[\"speed\",\"avSync\",\"studyTimer\",\"replayCue\",\"mask\",\"typography\",\"visualizer\",\"statistics\"],\"overflow\":[\"positionJump\",\"jumpHistory\",\"exportSubtitle\"]}},\"compact\":{\"version\":1,\"slots\":{\"top\":[\"mask\",\"typography\",\"statistics\"],\"toolbar\":[\"speed\",\"studyTimer\",\"replayCue\",\"exportSubtitle\"],\"overflow\":[\"visualizer\",\"positionJump\",\"jumpHistory\",\"avSync\"]},\"removed\":[\"bookMode\",\"swapSides\"]}}",
    "help": "{\"wide\": <布局 JSON，含 version 与 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
   },
   {
@@ -5730,7 +5730,7 @@
     "zh-CN": "悬浮球 › 显示"
    },
    "description": {
-    "en": "Size of the in-app floating ball. The off-app ball keeps its fixed size.",
+    "en": "Size of the in-app floating ball. The floating ball outside the app keeps its fixed size.",
     "zh-CN": "应用内悬浮球的直径；应用外悬浮球保持固定大小。"
    },
    "min": 40.0,
