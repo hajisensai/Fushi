@@ -15,7 +15,6 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/package/media_package_io.dart';
@@ -72,7 +71,24 @@ class _Device implements AudioProductionHost {
 
   @override
   final FushiDatabase database = FushiDatabase.forTesting(
-    NativeDatabase.memory(),
+    NativeDatabase.memory(
+      setup: (raw) => raw.createFunction(
+        functionName: 'on_book_insert',
+        directOnly: false,
+        function: (_) {
+          onBookInsert?.call();
+          return null;
+        },
+      ),
+    ),
+  );
+
+  /// 插入 epub_books 那一刻同步调（要先挂 [watchBookInserts]）。
+  void Function()? onBookInsert;
+
+  Future<void> watchBookInserts() => database.customStatement(
+    'CREATE TEMP TRIGGER watch_book_insert AFTER INSERT ON epub_books '
+    'BEGIN SELECT on_book_insert(); END',
   );
 
   @override
@@ -99,44 +115,31 @@ const String _title = '走れメロス';
 const String _seriesName = '太宰治集';
 
 /// 两章的一本最小 EPUB。
-File _epub(Directory dir, String title, String text) {
-  final Archive zip = Archive();
-  void add(String name, String content) {
-    final List<int> bytes = utf8.encode(content);
-    zip.addFile(ArchiveFile(name, bytes.length, bytes));
-  }
-
-  add('mimetype', 'application/epub+zip');
-  add(
-    'META-INF/container.xml',
-    '<?xml version="1.0"?><container version="1.0" '
-        'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
-        '<rootfile full-path="book.opf" '
-        'media-type="application/oebps-package+xml"/></rootfiles></container>',
-  );
-  add(
-    'book.opf',
-    '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" '
-        'version="3.0" unique-identifier="id"><metadata '
-        'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">'
-        '$title</dc:identifier><dc:title>$title</dc:title>'
-        '<dc:language>ja</dc:language></metadata><manifest>'
-        '<item id="c0" href="c0.xhtml" media-type="application/xhtml+xml"/>'
-        '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
-        '</manifest><spine><itemref idref="c0"/><itemref idref="c1"/></spine>'
-        '</package>',
-  );
-  for (int i = 0; i < 2; i++) {
-    add(
-      'c$i.xhtml',
-      '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c$i</title>'
-          '</head><body><p>$text$i。</p></body></html>',
-    );
-  }
-  return File(p.join(dir.path, '$title.epub'))
-    ..createSync(recursive: true)
-    ..writeAsBytesSync(ZipEncoder().encode(zip)!);
-}
+File _epub(Directory dir, String title, String text) =>
+    File(p.join(dir.path, '$title.epub'))
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(
+        EpubBuilder.assemblePackage(
+          EpubPackage(
+            identifier: title,
+            title: title,
+            languageTag: 'ja',
+            manifest: <EpubManifestItem>[
+              for (int i = 0; i < 2; i++)
+                EpubManifestItem.xhtml(
+                  id: 'c$i',
+                  href: 'c$i.xhtml',
+                  xhtml:
+                      '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                      '<title>c$i</title></head><body><p>$text$i。</p></body>'
+                      '</html>',
+                ),
+            ],
+            spine: const <String>['c0', 'c1'],
+            toc: const <EpubTocEntry>[],
+          ),
+        ),
+      );
 
 Future<String> _importBook(_Device device, String title, String text) =>
     EpubImporter.importFromPath(
@@ -658,6 +661,30 @@ void main() {
     expect(await recover(), 0);
     expect(journalOf('k1').parent.existsSync(), isFalse);
     expect(await _audioBytes(target, book), mine);
+  });
+
+  test('新书刚建好就被杀：日志已经在盘上，启动时删掉这本没有音频的书', () async {
+    final String path = await export();
+    await target.watchBookInserts();
+    String? atInsert;
+    target.onBookInsert = () => atInsert = journalOf('k3').readAsStringSync();
+    final String book =
+        (await runImport(await planImport(path), 'k3'))['bookKey']! as String;
+    target.onBookInsert = null;
+
+    // 键相同、但不是这次建的那一本：不删。
+    final Map<String, Object?> other =
+        jsonDecode(atInsert!) as Map<String, Object?>;
+    expect(other['bookKey'], book);
+    other['importedAt'] = (other['importedAt']! as int) - 1;
+    journalOf('k3').writeAsStringSync(jsonEncode(other));
+    await recover();
+    expect(await target.database.getEpubBook(book), isNotNull);
+
+    journalOf('k3').writeAsStringSync(atInsert!);
+    expect(await recover(), 1);
+    expect(await target.database.getEpubBook(book), isNull);
+    expect(journalOf('k3').parent.existsSync(), isFalse);
   });
 
   test('做完的导入启动时不动', () async {

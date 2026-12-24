@@ -530,11 +530,16 @@ class _Import {
         filePath: _path(AudiobookPackagePaths.epub),
         fileName: '${plan.manifest.epubTitle}.epub',
         policy: const DuplicatePolicy.suffix(restoreMissing: false),
+        // 建书与补记 uid 之间被杀，恢复时靠键 + 导入时刻认出这本新书。
+        beforeInsert: (String bookKey, int importedAt) {
+          journal
+            ..['bookKey'] = bookKey
+            ..['created'] = true
+            ..['importedAt'] = importedAt;
+          return saveJournal();
+        },
       );
-      final EpubBookRow row = (await db.getEpubBook(bookKey))!;
-      journal
-        ..['uid'] = row.uid
-        ..['importedAt'] = row.importedAt;
+      journal['uid'] = (await db.getEpubBook(bookKey))!.uid;
     }
     journal
       ..['bookKey'] = bookKey
@@ -835,6 +840,13 @@ Future<MediaPackageUndoResult> _revert(
   if (journal['bookKey'] case final String bookKey) {
     final bool created = journal['created'] == true;
     final EpubBookRow? row = await db.getEpubBook(bookKey);
+    if (created &&
+        journal['uid'] == null &&
+        row != null &&
+        row.importedAt == journal['importedAt']) {
+      // 建好书、还没补记 uid 就被打断。
+      journal['uid'] = row.uid;
+    }
     final String? revision = await _audioFingerprint(db, bookKey);
     final String? castNow = await casts.exists(bookKey)
         ? jsonEncode((await casts.load(bookKey)).toJson())
