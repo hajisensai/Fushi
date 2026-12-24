@@ -120,8 +120,9 @@ void main() {
 
     /// 按花括号配平取顶层函数体，并用 [maskJsComments] 把注释换成等长空白，
     /// 保留模板串 / 引号串内容，防「把代码注释掉但字面量还在」的假绿。
-    String functionBody(String name) =>
-        maskJsComments(methodBody(src, 'function $name('));
+    String functionBody(String name) => maskJsComments(
+      methodBody(src, 'function $name(', lexicon: SourceLexicon.js),
+    );
 
     test('constructPitchPositionHtml folds transcriptions into '
         '{pitch-accent-positions}（英语默认路径）', () {

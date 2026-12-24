@@ -36,8 +36,9 @@ void main() {
 
     /// 按花括号配平取顶层函数体。用 [maskJsComments] 而不是 [maskComments]——
     /// 后者不认模板串/正则，扫 JS 会把内容吃错。
-    String functionBody(String name) =>
-        maskJsComments(methodBody(src, 'function $name('));
+    String functionBody(String name) => maskJsComments(
+      methodBody(src, 'function $name(', lexicon: SourceLexicon.js),
+    );
 
     for (final String name in <String>[
       'constructPitchPositionHtml',

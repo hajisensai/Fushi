@@ -41,9 +41,8 @@
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/android/local_audio_null_reading_query_guard_test.dart': 1,
   'test/android/notification_small_icon_guard_test.dart': 1,
-  'test/anki/ankimobile_info_return_coordinator_test.dart': 1,
   'test/anki/auto_reposition_repository_delegation_test.dart': 1,
-  'test/anki/delegating_capability_probe_pairing_test.dart': 3,
+  'test/anki/delegating_capability_probe_pairing_test.dart': 1,
   'test/anki/mine_notice_single_exit_guard_test.dart': 1,
   'test/build/android_agp9_gradle9_compat_guard_test.dart': 1,
   'test/build/aot_deferred_final_switch_capture_guard_test.dart': 1,

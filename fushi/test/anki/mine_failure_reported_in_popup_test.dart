@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/ast_receiver.dart' show receiverOf;
 import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -178,7 +179,7 @@ void main() {
         int toastCount = 0;
         for (final CompilationUnit unit in ast.units) {
           for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
-            if (call.target?.toSource() != 'FushiToast') continue;
+            if (receiverOf(call)?.toSource() != 'FushiToast') continue;
             final String method = call.methodName.name;
             if (method != 'show' && method != 'showMine') continue;
             final Expression? msg = namedArgumentsOf(call)['msg'];
