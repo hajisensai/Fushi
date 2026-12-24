@@ -320,25 +320,6 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
 final ProcessLocalTable<DiscoveryResourceItem> _discoveryResults =
     ProcessLocalTable<DiscoveryResourceItem>('r', capacity: 500);
 
-/// 有声书的互联播放快照（wire）；视频的是 [ctlVideoPlaybackJson]。
-Map<String, Object?> ctlAudiobookPlaybackJson(
-  AudiobookPlayerController controller, {
-  String? bookKey,
-  String? title,
-}) => <String, Object?>{
-  'active': true,
-  'kind': 'audiobook',
-  'bookKey': bookKey,
-  'title': title,
-  'playing': controller.isPlaying,
-  // 汇点：互联播放快照（wire）。
-  'positionMs': controller.globalPosition.sinkMs,
-  'durationMs': controller.totalDuration.inMilliseconds,
-  // 用户选定的倍速：调速的撤销快照也取自这里，重听期间临时的 1× 不能进来。
-  'speed': controller.selectedSpeed,
-  'cue': controller.currentCue?.text,
-};
-
 class _OnlineCtl {
   _OnlineCtl(this.context);
 

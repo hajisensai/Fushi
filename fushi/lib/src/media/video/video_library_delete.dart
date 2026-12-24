@@ -209,7 +209,7 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
 Future<VideoLibraryDeleteResult> deleteDownloadedPeerVideoCopy({
   required VideoBookRepository repo,
   required FushiDatabase database,
-  required VideoDownloadPipelineService? pipeline,
+  required VideoDownloadJobController? pipeline,
   required String bookUid,
   bool compactDatabase = true,
 }) async {
