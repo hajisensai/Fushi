@@ -63,6 +63,23 @@ void main() {
     );
   });
 
+  test('出帧数差得多时不判按帧的分位数', () {
+    List<UiPerfLaunch> side(double frames, double p90) => <UiPerfLaunch>[
+      for (int i = 0; i < 3; i++)
+        <String, Map<String, double>>{
+          'startup': <String, double>{'frames': frames, 'buildP90': p90},
+        },
+    ];
+    expect(
+      compareUiPerf(side(150, 1), side(110, 4)).of(UiPerfVerdict.worse),
+      isEmpty,
+    );
+    expect(
+      compareUiPerf(side(150, 1), side(145, 4)).of(UiPerfVerdict.worse),
+      hasLength(1),
+    );
+  });
+
   test('现在有一次没量到的场景按失败处理', () {
     final List<UiPerfLaunch> head = _launches(<double>[10, 10, 10]);
     head[1].remove('tab-revisit/video');

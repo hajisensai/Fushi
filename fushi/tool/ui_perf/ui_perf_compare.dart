@@ -30,6 +30,10 @@ const Map<String, double> kUiPerfAbsoluteFloor = <String, double>{
   'imagesMs': 80,
 };
 
+/// 按帧取的分位数。两侧出帧数差得多时不可比：少出一批空帧，分位数就被抬高，活一点没多
+/// （总量看 `buildTotal`，最坏一帧看 `*Max` / `jankFrames`）。
+const Set<String> _framePercentiles = <String>{'buildP90', 'rasterP90'};
+
 /// 静止场景里 `frames` 也参与判定：没有操作却在出帧就是白耗电。
 const double kUiPerfIdleFramesFloor = 5;
 
@@ -122,7 +126,12 @@ UiPerfComparison compareUiPerf(
       missing.add(scenario);
       continue;
     }
+    double frames(List<Map<String, double>> side) =>
+        uiPerfMedian(<double>[for (final s in side) s['frames'] ?? 0]);
+    final bool sameFrames =
+        (frames(h) - frames(b)).abs() <= frames(b) * kUiPerfRelativeFloor;
     for (final String metric in b.first.keys) {
+      if (!sameFrames && _framePercentiles.contains(metric)) continue;
       final double? floor = _absoluteFloor(scenario, metric);
       if (floor == null) continue;
       final List<double> bv = <double>[for (final s in b) ?s[metric]];
