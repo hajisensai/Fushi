@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-885 守卫：远端视频「剧集列表」四层接线在 UI 层真正落地（源码守卫）。
@@ -24,29 +25,21 @@ void main() {
     'lib/src/pages/implementations/home_video_page.dart',
   );
 
-  late String pageSrc;
-  late String episodeSrc;
+  late DartSource videoAst;
   late String homeSrc;
 
   setUpAll(() {
     expect(videoPage.existsSync(), isTrue);
     expect(episodePart.existsSync(), isTrue);
     expect(homeVideo.existsSync(), isTrue);
-    pageSrc = videoPage.readAsStringSync();
-    episodeSrc = episodePart.readAsStringSync();
+    videoAst = DartSource.library(videoPage.path);
     homeSrc = homeVideo.readAsStringSync();
   });
 
   test(
     '_initRemote maps info.episodes into _episodes (no longer always empty)',
     () {
-      final int start = pageSrc.indexOf(
-        'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
-      );
-      expect(start, isNonNegative);
-      final int end = pageSrc.indexOf('Future<void> _loadRemoteStream(', start);
-      expect(end, isNonNegative);
-      final String initRemote = pageSrc.substring(start, end);
+      final String initRemote = videoAst.bodyCode('_initRemote');
       expect(
         initRemote.contains(
           'for (final RemoteVideoEpisode ep in info.episodes)',
@@ -65,20 +58,9 @@ void main() {
   test(
     'remote episode switch streams by episodeIndex (DB-only, not host path)',
     () {
-      // _loadRemoteEpisode 向 host 按主机侧集序号 streamEpisodeIndex 换流式 url 与字幕
+      // _loadRemoteStream 向 host 按主机侧集序号 streamEpisodeIndex 换流式 url 与字幕
       // （绝不用本地 path；合集连播下 index 是合集位置、主机侧恒 0，见 BUG-3804）。
-      final int loadStart = pageSrc.indexOf('Future<void> _loadRemoteStream(');
-      expect(loadStart, isNonNegative);
-      // TODO-1000：分离流（video-only + 外挂 audio-only）接线把 _loadRemoteEpisode 撑大，
-      // getRemoteVideoSubtitle 落到旧 1200 字窗外 → 守卫误报。改切到方法体真实终点（下一
-      // Future 成员声明），不变量强度不变：仍断言按 episodeIndex 取流 + 字幕。
-      final int loadEnd = pageSrc.indexOf('\n  Future<', loadStart + 10);
-      expect(
-        loadEnd,
-        greaterThan(loadStart),
-        reason: '缺 _loadRemoteEpisode 方法体终点锚',
-      );
-      final String loadEp = pageSrc.substring(loadStart, loadEnd);
+      final String loadEp = videoAst.bodyCode('_loadRemoteStream');
       expect(
         loadEp.contains('remoteVideoStreamUrls(') &&
             loadEp.contains('episodeIndex: streamEpisodeIndex'),
@@ -92,14 +74,16 @@ void main() {
         isTrue,
         reason: 'remote episode subtitle must also be fetched by this episode',
       );
-      // _switchEpisode 远端分支接通 _loadRemoteEpisode。
+      // _switchEpisode 远端分支接通 _openRemoteEpisode。
+      final String switchRemote = videoAst.bodyCode(
+        '_switchRemoteEpisodeInPage',
+      );
       expect(
-        episodeSrc.contains('Future<void> _switchRemoteEpisodeInPage(') &&
-            episodeSrc.contains(
-              '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
-            ),
+        switchRemote.contains(
+          '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
+        ),
         isTrue,
-        reason: 'episode switch must route remote videos to _loadRemoteEpisode',
+        reason: 'episode switch must route remote videos to _openRemoteEpisode',
       );
     },
   );
