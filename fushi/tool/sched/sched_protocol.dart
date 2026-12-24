@@ -519,7 +519,15 @@ const int kSchedProtocol = 1;
 /// measured, is no more than a quarter of it, unless all pending work is done
 /// sooner (BUG-6447); a cloud machine leaves a native library for the others
 /// as soon as it is built, by its toolchain (BUG-6448). Wire unchanged.
-const int kSchedGeneration = 65;
+///
+/// 66: kept for the change of 64.
+///
+/// 67: getting a slot ready is estimated by what it took there (journal
+/// `prepareMs`, `fresh`), and a cold slot is left alone when the slots running
+/// the job are done with it sooner (BUG-6450). A cloud machine is asked for
+/// while the work that waits keeps it busy longer than it takes to come and
+/// get ready (BUG-6451). Wire unchanged.
+const int kSchedGeneration = 67;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

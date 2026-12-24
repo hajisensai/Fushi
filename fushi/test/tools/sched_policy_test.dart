@@ -58,6 +58,9 @@ SchedNode _remote(
   Set<String> cannotPrepare = const <String>{},
   Map<int, String> warm = const <int, String>{},
   int? overheadMs,
+  int? prepareMs,
+  int? freshPrepareMs,
+  bool cloud = false,
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
   int? memRoomMb,
@@ -78,6 +81,9 @@ SchedNode _remote(
   cannotPrepare: cannotPrepare,
   warm: warm,
   overheadMs: overheadMs,
+  prepareMs: prepareMs,
+  freshPrepareMs: freshPrepareMs,
+  cloud: cloud,
   busySlots: busySlots,
 );
 
@@ -94,8 +100,13 @@ SchedUnit _u(
   capabilities: capabilities,
 );
 
-List<SchedUnit> _units(int count, int weightMs, {int from = 1}) => <SchedUnit>[
-  for (int i = 0; i < count; i++) _u(from + i, weightMs),
+List<SchedUnit> _units(
+  int count,
+  int weightMs, {
+  int from = 1,
+  Set<DistPlatform>? platforms,
+}) => <SchedUnit>[
+  for (int i = 0; i < count; i++) _u(from + i, weightMs, platforms: platforms),
 ];
 
 SchedJob _job(
@@ -123,7 +134,9 @@ SchedJob _job(
   Set<String> memShortCongested = const <String>{},
   SchedPriority priority = SchedPriority.normal,
   bool assistHosted = false,
+  bool cloudOk = false,
 }) => SchedJob(
+  cloudOk: cloudOk,
   id: id,
   session: 's-$id',
   kind: kind,
@@ -1692,6 +1705,161 @@ void main() {
         expect(after.doneS, lessThan(before.doneS));
       });
     }
+  });
+
+  group('getting ready as measured (BUG-6450)', () {
+    const SchedWorldExtras c = SchedWorldExtras(
+      jobCommit: <String, String>{'J': 'c'},
+    );
+    test(
+      'from nothing, from another commit, there already, never measured',
+      () {
+        int ms(Map<int, String> warm, {int? prepareMs, int? freshPrepareMs}) =>
+            schedPrepareMs(
+              _remote(
+                'n',
+                warm: warm,
+                prepareMs: prepareMs,
+                freshPrepareMs: freshPrepareMs,
+              ),
+              0,
+              'c',
+            );
+        const Map<int, String> other = <int, String>{0: 'b'};
+        expect(ms(<int, String>{}, prepareMs: 9, freshPrepareMs: 600), 600);
+        expect(ms(other, prepareMs: 9, freshPrepareMs: 600), 9);
+        expect(ms(<int, String>{0: 'c'}, prepareMs: 9), 0);
+        expect(ms(<int, String>{}, prepareMs: 9), 9);
+        expect(ms(other, freshPrepareMs: 600), kSchedColdPrepareMs);
+      },
+    );
+
+    SchedWorld world({
+      required int tests,
+      required int coldMs,
+      bool runs = true,
+      Set<DistPlatform>? only,
+    }) => _world(
+      <SchedNode>[
+        _remote(
+          'warm',
+          slots: 1,
+          platform: DistPlatform.macos,
+          warm: const <int, String>{0: 'c'},
+        ),
+        _remote(
+          'cold',
+          slots: 1,
+          freshPrepareMs: coldMs,
+          platform: DistPlatform.linux,
+        ),
+      ],
+      <SchedJob>[
+        _job(
+          'J',
+          remoteAllowed: true,
+          localAllowed: false,
+          pending: _units(tests, 1000, from: 0, platforms: only),
+          running: runs ? 1 : 0,
+        ),
+      ],
+      running: <SchedRunning>[
+        _run('t', runs ? 'J' : 'X', 'warm', 0, estMs: 60000),
+      ],
+    );
+
+    test('a slot ready only after the others are done gets nothing', () {
+      List<String> on(SchedWorld w) => <String>[
+        for (final SchedPlacement p in schedPlace(w, extras: c)) p.node,
+      ];
+      // Done by `warm` after 60 + 100 s.
+      expect(on(world(tests: 100, coldMs: 600000)), isEmpty);
+      expect(on(world(tests: 100, coldMs: 30000)), <String>['cold']);
+      expect(on(world(tests: 900, coldMs: 600000)), <String>['cold']);
+      expect(on(world(tests: 100, coldMs: 600000, runs: false)), <String>[
+        'cold',
+      ], reason: 'nothing of the job runs: nobody is sure to do it');
+      expect(
+        on(
+          world(
+            tests: 100,
+            coldMs: 600000,
+            only: const <DistPlatform>{DistPlatform.linux},
+          ),
+        ),
+        <String>['cold'],
+        reason: 'the other cannot run them',
+      );
+    });
+  });
+
+  group('asking for one more cloud machine (BUG-6451)', () {
+    // How many of sixteen are asked for with [there] at work already.
+    int asked(
+      int workMin, {
+      int there = 0,
+      int freshS = 300,
+      double speed = 1,
+    }) {
+      final SchedWorld w = _world(
+        <SchedNode>[
+          for (int i = 1; i <= 16; i++)
+            _remote(
+              'cloud-$i',
+              slots: 1,
+              speed: speed,
+              cloud: true,
+              platform: DistPlatform.linux,
+              healthy: i <= there,
+              warm: i <= there
+                  ? const <int, String>{0: 'c'}
+                  : const <int, String>{},
+              freshPrepareMs: freshS * 1000,
+            ),
+        ],
+        <SchedJob>[
+          _job(
+            'J',
+            remoteAllowed: true,
+            localAllowed: false,
+            cloudOk: true,
+            pending: _units(workMin * 6, 10000, from: 0),
+          ),
+        ],
+      );
+      final Map<String, int> arriving = <String, int>{};
+      for (final SchedNode n in w.nodes) {
+        if (n.healthy) continue;
+        if (schedWorthAsking(
+          w,
+          n,
+          arrivingMs: arriving,
+          startMs: 210000,
+          extras: const SchedWorldExtras(jobCommit: <String, String>{'J': 'c'}),
+        )) {
+          arriving[n.name] = 210000;
+        }
+      }
+      return arriving.length;
+    }
+
+    test('each works longer than it takes to be of use', () {
+      expect(asked(1), 1, reason: 'the first comes with anything');
+      expect(asked(16), 1);
+      // S = 8.5 min: n machines work W / n each, more than S.
+      expect(asked(60), 7);
+      expect(asked(120), 14);
+      expect(asked(400), 16);
+    });
+
+    test('those there count, slower ones need more, a longer start fewer', () {
+      expect(asked(60, there: 4), 0);
+      expect(asked(120, there: 4), 6);
+      expect(asked(60, speed: 2), 14);
+      expect(asked(120, freshS: 90), 16);
+      expect(asked(60, freshS: 690), 3);
+      expect(asked(0), 0);
+    });
   });
 
   group('best slot', () {

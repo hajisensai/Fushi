@@ -91,6 +91,7 @@ import 'sched_remote_nodes.dart';
 import 'sched_remote_cloud.dart'
     show
         SchedWakeable,
+        kSchedCloudStart,
         createCloudRemotes,
         schedAssistRuns,
         schedCloudAssistMachines,
@@ -536,6 +537,14 @@ class _Task {
   /// Remote test batch that came to a verdict: what of its run was not its
   /// tests (sched_stats.dart schedBatchOverheadMs).
   int? overheadMs;
+
+  /// Remote: when its slot was ready and its run began; 0 before.
+  int ranUs = 0;
+
+  /// How long the slot took to get ready, and whether it had no commit ready
+  /// before; null while it is at it and when it was ready already.
+  int? prepareMs;
+  bool fresh = false;
   RandomAccessFile? slotLock;
 
   /// The grant lock file this local task's holder takes (`hold`), null
@@ -1187,6 +1196,11 @@ class SchedDaemon {
   /// overheads of its last test batches, oldest first ([schedOverheadMs]).
   /// Read back from the journal at start.
   final Map<String, List<int>> _overheads = <String, List<int>>{};
+
+  /// The same for how long its slots took to get ready for another commit,
+  /// and from nothing (BUG-6450).
+  final Map<String, List<int>> _prepares = <String, List<int>>{};
+  final Map<String, List<int>> _freshPrepares = <String, List<int>>{};
   Map<String, Duration> _typical = const <String, Duration>{};
   int _typicalReadUs = 0;
 
@@ -1342,7 +1356,10 @@ class SchedDaemon {
       journals.first,
       since: DateTime.now().subtract(kSchedMeasuredWindow),
     )) {
-      if (r.overheadMs case final int ms) _noteOverhead(r.node, ms);
+      if (r.overheadMs case final int ms) _noteMs(_overheads, r.node, ms);
+      if (r.prepareMs case final int ms) {
+        _noteMs(r.fresh ? _freshPrepares : _prepares, r.node, ms);
+      }
     }
   }
 
@@ -1454,6 +1471,8 @@ class SchedDaemon {
       'peakNone': peakMb == null ? peakNone : null,
       'overCapMb': overCapMb,
       'overheadMs': t.overheadMs,
+      'prepareMs': t.prepareMs,
+      'fresh': t.fresh ? true : null,
     }..removeWhere((String _, Object? v) => v == null);
     try {
       appendBoundedLog(
@@ -1926,25 +1945,51 @@ class SchedDaemon {
     }
   }
 
-  /// Tells the nodes that have to be asked for ([SchedWakeable]) what work
-  /// waits that they could take.
+  /// Asks for the nodes that have to be asked for ([SchedWakeable]) and are
+  /// worth it for the work that waits, one after the other: each counts for
+  /// the next.
   void _wantNodes() {
     if (!drivesRemotes ||
         !_remotes.values.any((_RemoteNode n) => n.remote is SchedWakeable)) {
       return;
     }
-    final List<SchedJob> jobs = <SchedJob>[
-      for (final _Job j in _jobs.values)
-        if (j.pending.isNotEmpty && j.remoteAllowed) _jobView(j),
-    ];
-    if (jobs.isEmpty) return;
-    for (final SchedNode node in _nodes(_nowUs)) {
+    if (!_jobs.values.any(
+      (_Job j) => j.pending.isNotEmpty && j.remoteAllowed,
+    )) {
+      return;
+    }
+    final SchedWorld world = _world(_nowUs);
+    final Map<String, int> arrivingMs = <String, int>{};
+    final List<(SchedNode, SchedWakeable)> away =
+        <(SchedNode, SchedWakeable)>[];
+    for (final SchedNode node in world.nodes) {
       final _RemoteNode? n = _remotes[node.name];
-      if (n == null || n.leaving != null) continue;
+      if (n == null || n.leaving != null || node.healthy) continue;
       if (n.remote case final SchedWakeable w) {
-        final Duration waiting = schedWaitingFor(node, jobs);
-        if (waiting == Duration.zero) continue;
-        w.wanted(waiting, log: (String l) => _log('${node.name}: $l'));
+        if (w.arriving case final Duration d) {
+          arrivingMs[node.name] = d.inMilliseconds;
+        } else {
+          away.add((node, w));
+        }
+      }
+    }
+    for (final (SchedNode node, SchedWakeable w) in away) {
+      if (!schedWorthAsking(
+        world,
+        node,
+        arrivingMs: arrivingMs,
+        startMs: kSchedCloudStart.inMilliseconds,
+        extras: _extras(),
+      )) {
+        continue;
+      }
+      w.wanted(
+        schedWaitingFor(node, world.jobs),
+        log: (String l) => _log('${node.name}: $l'),
+      );
+      // Null: it has not come when asked before, and is left alone for now.
+      if (w.arriving case final Duration d) {
+        arrivingMs[node.name] = d.inMilliseconds;
       }
     }
   }
@@ -2374,13 +2419,25 @@ class SchedDaemon {
   /// loaded node looks slow while its batch still runs, not only once it
   /// ends and is recorded.
   double _liveSpeed(String node, int now) => schedLiveSpeed(
-    _speed(node, SchedJobKind.test).factor,
+    (_speed(node, SchedJobKind.test).measured
+            ? _speed(node, SchedJobKind.test)
+            // A cloud machine that ran nothing yet is like the others.
+            : _speed(schedMeasuredAs(node), SchedJobKind.test))
+        .factor,
     <({int ranMs, int weightMs})>[
       for (final _Task t in _tasks.values)
         if (t.node == node &&
             (t.kind == SchedJobKind.test || t.kind == SchedJobKind.itest))
           if (_jobs[t.job] case final _Job j?)
-            (ranMs: (now - t.startedUs) ~/ 1000, weightMs: _weight(j, t.units)),
+            (
+              // Not the time its slot took to get ready.
+              ranMs: t.local
+                  ? (now - t.startedUs) ~/ 1000
+                  : t.ranUs == 0
+                  ? 0
+                  : (now - t.ranUs) ~/ 1000,
+              weightMs: _weight(j, t.units),
+            ),
     ],
   );
 
@@ -2434,6 +2491,12 @@ class SchedDaemon {
           speed: _liveSpeed(n.name, now),
           overheadMs: schedOverheadMs(
             _overheads[schedMeasuredAs(n.name)] ?? const <int>[],
+          ),
+          prepareMs: schedOverheadMs(
+            _prepares[schedMeasuredAs(n.name)] ?? const <int>[],
+          ),
+          freshPrepareMs: schedOverheadMs(
+            _freshPrepares[schedMeasuredAs(n.name)] ?? const <int>[],
           ),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -3492,8 +3555,18 @@ class SchedDaemon {
       });
     }
 
+    final String? before = n.remote.warmCommit(t.slot);
+    final int readyFrom = _nowUs;
     try {
       await n.remote.ready(t.slot, j.snapshot!, log: say);
+      t.ranUs = _nowUs;
+      if (before != j.snapshot!.commit) {
+        final int ms = (t.ranUs - readyFrom) ~/ 1000;
+        t
+          ..prepareMs = ms
+          ..fresh = before == null;
+        _noteMs(t.fresh ? _freshPrepares : _prepares, n.name, ms);
+      }
       n.busyStreak.remove(t.slot);
       _prepared(j, n.name);
     } on SchedRemoteFailure catch (f) {
@@ -3697,7 +3770,7 @@ class SchedDaemon {
         final int? overhead = schedBatchOverheadMs(r.ran, lastEvent);
         if (overhead != null) {
           t.overheadMs = overhead;
-          _noteOverhead(n.name, overhead);
+          _noteMs(_overheads, n.name, overhead);
         }
       }
       _finishTask(t, exitCode: r.exitCode, peakMb: peak, peakNone: r.peakNone);
@@ -3706,11 +3779,13 @@ class SchedDaemon {
         _kick();
         return;
       }
-      _speed(n.name, j.kind).record(
-        wallMs: r.ran.inMilliseconds,
-        weightMs: _weight(j, t.units),
-        remoteTest: j.kind == SchedJobKind.test,
-      );
+      for (final String as in <String>{n.name, schedMeasuredAs(n.name)}) {
+        _speed(as, j.kind).record(
+          wallMs: r.ran.inMilliseconds,
+          weightMs: _weight(j, t.units),
+          remoteTest: j.kind == SchedJobKind.test,
+        );
+      }
       _resolved(j, t);
       _send(j, 'remoteDone', <String, Object?>{
         'task': t.id,
@@ -4071,8 +4146,8 @@ class SchedDaemon {
   DistSpeed _speed(String node, SchedJobKind kind) =>
       (_speeds[node] ??= <SchedJobKind, DistSpeed>{})[kind] ??= DistSpeed();
 
-  void _noteOverhead(String node, int ms) {
-    final List<int> all = _overheads[schedMeasuredAs(node)] ??= <int>[];
+  void _noteMs(Map<String, List<int>> of, String node, int ms) {
+    final List<int> all = of[schedMeasuredAs(node)] ??= <int>[];
     all.add(ms);
     if (all.length > kSchedOverheadSamples) all.removeAt(0);
   }
