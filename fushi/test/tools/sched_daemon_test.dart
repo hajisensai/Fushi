@@ -3436,6 +3436,86 @@ void main() {
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
 
+    test('一台云端机器内存不够，其余的都不再接整仓 analyze；拆开的照接', () async {
+      _FakeCloud cloud(String name) => _FakeCloud(name)
+        ..memTotalMb = 16087
+        ..memBudgetShare = (num: 9, den: 10)
+        ..dedicatedMemory = true
+        ..memIdleMb = 15177;
+      final List<_FakeCloud> rs = <_FakeCloud>[
+        cloud('cloud-1'),
+        cloud('cloud-2'),
+      ];
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: rs,
+        stalledFor: const Duration(milliseconds: 300),
+      );
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'dist_test$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      const SchedAnalyzeWork whole = SchedAnalyzeWork(
+        options: <String>[],
+        paths: <String>[],
+      );
+      const SchedAnalyzeWork lib = SchedAnalyzeWork(
+        options: <String>[],
+        paths: <String>['lib'],
+      );
+      List<SchedJobEvent> analyze(SchedAnalyzeWork w) => collect(
+        c.submit(
+          jobReq(
+            1,
+            localAllowed: false,
+            kind: SchedJobKind.analyze,
+            work: w,
+            bookMb: 19456,
+            capMb: 16384,
+          ),
+        ),
+      );
+      final List<SchedJobEvent> ev = analyze(whole);
+      await _until(() => rs.any((_FakeCloud r) => r.running.isNotEmpty));
+      rs
+          .firstWhere((_FakeCloud r) => r.running.isNotEmpty)
+          .finish(0, exitCode: 247, killedExit: 247, peakMb: 13357);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), hasLength(1));
+      expect(
+        rs.map((_FakeCloud r) => r.runCount),
+        unorderedEquals(<int>[0, 1]),
+      );
+      expect(
+        await c.placeable(
+          const SchedPlaceableRequest(
+            kind: SchedJobKind.analyze,
+            works: <SchedWork>[whole, lib],
+            capMb: 16384,
+            flutterVersion: '3.50.0',
+          ),
+        ),
+        <Set<String>>[
+          <String>{},
+          <String>{'cloud-1', 'cloud-2'},
+        ],
+      );
+
+      final List<SchedJobEvent> part = analyze(lib);
+      await _until(() => rs.any((_FakeCloud r) => r.running.isNotEmpty));
+      final _FakeCloud on = rs.firstWhere(
+        (_FakeCloud r) => r.running.isNotEmpty,
+      );
+      expect(on.memoryAsked.last!.needMb, kSchedCloudAnalyzeMb);
+      on.finish(0, exitCode: 0);
+      await _until(() => part.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        d.debugWorld().nodes.where((SchedNode n) => n.healthy),
+        isNotEmpty,
+      );
+    });
+
     test('a job whose measurement there is past the room waits for the node '
         '(unavailable, not "cannot run"), is never sent there to be '
         'refused, and is handed back after stalledFor', () async {

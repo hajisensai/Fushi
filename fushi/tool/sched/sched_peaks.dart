@@ -52,7 +52,8 @@ const String kSchedPeaksFile = 'node_peaks_v3.jsonl';
 const int kSchedPeaksMaxBytes = 2 * 1024 * 1024;
 
 /// One batch's measurement (a remote node's or this machine's): its peak, and [overCapMb] when its
-/// worker ended it at that ceiling ([peakMb] then is what it had reached).
+/// worker ended it at that ceiling ([peakMb] then is what it had reached), or
+/// the machine's OOM killer did (the ceiling then is what it had reached).
 typedef SchedPeak = ({
   String node,
   String memKey,

@@ -149,7 +149,7 @@ curl -fsSL https://raw.githubusercontent.com/hajisensai/Fushi/develop/tool/cloud
 | `fushi/test`、packages 的测试（开发会话的定向测试和全量） | 能，两种用法都行；packages 只有自动接活会派 |
 | 只查几个文件的 analyze | 能，自动接活会派 |
 | Linux 上的 Rust 测试 | 机器跑得动，这里没接 |
-| 全量 `flutter analyze` | 能，自动接活会派：2026-12-24 在真机器上 5 分 47 秒跑完，峰值 11.5 GB（机器 16 GB，调度器最多给它 9/10）。哪天量出来超过这个数，调度器就不再派给云端，回本机跑 |
+| 全量 `flutter analyze` | 整仓一次不能：2026-12-24 在云端跑 13 分钟后到 13.4 GB 被系统杀掉（在 Mac 上到过 15.4 GB）。被杀一次后，调度器就不再把它派给任何一台云端机器。拆成 `lib` 和 `test` 两部分能上云：峰值各 11.5 和 11.3 GB，`lib` 用了 5 分 47 秒 |
 | Windows / macOS / iOS 构建与测试、金图、模拟器 | 不能，只有 Linux x64，没有 `/dev/kvm` |
 | 发布、签名 | 不搬：密钥不进这种会话 |
 | 要写 CI 状态的 | 云端只管跑，由主人的电脑核对后写，见上 |
