@@ -5,6 +5,8 @@ import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('audio resolves the second repeated sentence after a Latin prefix', () {
     // Learning units collapse ABC to one unit, whereas audio retains ABC.
@@ -85,9 +87,9 @@ void main() {
       final String selection = File(
         '${directory}controllers/reader_selection_controller.dart',
       ).readAsStringSync();
-      final String adoptMatchable = selection.substring(
-        selection.indexOf('  void _adoptMatchable(ReaderSelectionData data) {'),
-        selection.indexOf('  Object get imagesOwner'),
+      final String adoptMatchable = methodBody(
+        selection,
+        'void _adoptMatchable(ReaderSelectionData data) {',
       );
       expect(adoptMatchable, contains('data.matchableOffset'));
       expect(adoptMatchable, contains('data.sentenceMatchableOffset'));
@@ -106,13 +108,9 @@ void main() {
       final String chrome = File(
         '${directory}chrome.part.dart',
       ).readAsStringSync();
-      final int helperAt = chrome.indexOf(
+      final String helper = methodBody(
+        chrome,
         'AudioCue? _cueForSelectionData(ReaderSelectionData data) {',
-      );
-      expect(helperAt, isNonNegative);
-      final String helper = chrome.substring(
-        helperAt,
-        chrome.indexOf('\n  }\n', helperAt),
       );
       expect(helper, contains('_audioCues.cueForOffset('));
       expect(helper, contains('MatchableOffset(data.matchableOffset!)'));
@@ -120,18 +118,15 @@ void main() {
       final String audio = File(
         '${directory}audiobook.part.dart',
       ).readAsStringSync();
-      final String span = selection.substring(
-        selection.indexOf('  ({int offset, int length})? get matchableSpan {'),
-        selection.indexOf('  /// 关弹窗 / 清查词结果'),
+      final String span = methodBody(
+        selection,
+        '({int offset, int length})? get matchableSpan {',
       );
       expect(span, contains('_matchableSentenceRange'));
       expect(span, contains('_matchableSelectionRange'));
       expect(span, isNot(contains(' _sentenceRange')));
       expect(span, isNot(contains(' _selectionRange')));
-      final String export = audio.substring(
-        audio.indexOf('  _buildAudiobookClipPlan('),
-        audio.indexOf('    final String sentence = resolvedSelection.text;'),
-      );
+      final String export = methodBody(audio, '_buildAudiobookClipPlan({');
       expect(export, contains('_selection.matchableSelectionRange'));
     },
   );

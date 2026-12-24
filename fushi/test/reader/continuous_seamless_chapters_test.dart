@@ -288,15 +288,13 @@ void main() {
     });
 
     test('换章在第一个 await 之前完成：结算账本、递增代际、换章号', () {
-      final int start = page.indexOf(
+      final String body = methodBody(
+        page,
         'Future<void> _onSeamlessChapterActivated(',
       );
-      expect(start, greaterThan(0));
-      final String body = page.substring(start);
-      final int firstAwaitAfterValid = body.indexOf(
-        'await controller.evaluateJavascript',
-      );
-      final String syncPart = body.substring(0, firstAwaitAfterValid);
+      const String firstAwait = 'await controller.evaluateJavascript';
+      expect(body, contains(firstAwait));
+      final String syncPart = body.split(firstAwait).first;
       for (final String needle in <String>[
         '_readLedger.leave();',
         // 代际 +1、换章号、恢复目标 / 可信位置落新章章首：位置机一次写齐（机测
@@ -319,14 +317,12 @@ void main() {
     });
 
     test('两边对不上时整章重载到 JS 的活动章（不在不一致状态上继续）', () {
-      final int start = page.indexOf(
+      final String body = methodBody(
+        page,
         'Future<void> _onSeamlessChapterActivated(',
       );
-      final String body = page.substring(start);
-      final int rejected = body.indexOf('if (!valid) {');
-      expect(rejected, greaterThan(0));
       expect(
-        body.substring(rejected, rejected + 1200),
+        balancedBlockFrom(body, anchorIndex(body, 'if (!valid) {')),
         contains('_navigateToChapter(to, manual: true)'),
       );
     });
@@ -383,11 +379,15 @@ void main() {
     });
 
     test('模块的认领：邻章已挂 → 晋升并对齐；挂载中归模块；给不了邻章才交还 Dart', () {
-      final int start = module.indexOf('S.claimBoundaryTurn = function(dir) {');
-      expect(start, greaterThan(0));
-      final String body = module.substring(
-        start,
-        module.indexOf('function scheduleEvaluate()', start),
+      final String body = balancedBlockFrom(
+        module,
+        anchorIndex(
+          module,
+          'S.claimBoundaryTurn = function(dir) {',
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: 'S.claimBoundaryTurn',
       );
       for (final String line in <String>[
         'if (!S.started) return S._starting === true;',
@@ -402,11 +402,15 @@ void main() {
     });
 
     test('触摸边界控制器：手势里文档内换过章就不再换章，回传前先问认领', () {
-      final int start = continuous.indexOf('function _bEnd(x, y, src) {');
-      expect(start, greaterThan(0));
-      final String bEnd = continuous.substring(
-        start,
-        continuous.indexOf("document.addEventListener('touchstart'", start),
+      final String bEnd = balancedBlockFrom(
+        continuous,
+        anchorIndex(
+          continuous,
+          'function _bEnd(x, y, src) {',
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: '_bEnd',
       );
       final int epoch = bEnd.indexOf(
         'if (r.chapterTurnEpoch() !== downEpoch) return;',
@@ -419,10 +423,15 @@ void main() {
       expect(claim, greaterThan(epoch));
       expect(handoff, greaterThan(claim));
       // 起点记下当时的计数。
-      final int bStart = continuous.indexOf('function _bStart(x, y) {');
-      final String bStartBody = continuous.substring(
-        bStart,
-        continuous.indexOf('function _bMove(', bStart),
+      final String bStartBody = balancedBlockFrom(
+        continuous,
+        anchorIndex(
+          continuous,
+          'function _bStart(x, y) {',
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: '_bStart',
       );
       expect(
         containsCodeLine(

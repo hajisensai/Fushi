@@ -208,16 +208,10 @@ void main() {
     });
 
     test('🔴 唤栏助手每次都重新武装自动收起，且绝不 toggle 关掉底栏', () {
-      final int start = chrome.indexOf(
+      final String body = methodBody(
+        chrome,
         'void _revealFloatingChromeForVnAdvance()',
       );
-      expect(start, greaterThanOrEqualTo(0), reason: 'VN 推进专用的唤栏助手必须存在');
-      final int end = chrome.indexOf(
-        'bool _handleFloatingChromeReveal()',
-        start,
-      );
-      expect(end, greaterThan(start));
-      final String body = chrome.substring(start, end);
 
       expect(
         body.contains('_armChromeAutoHide()'),
@@ -275,18 +269,17 @@ void main() {
 
     test('onVnBlankTap 只在 VN 分支里回传，非 VN 走不到', () {
       final String code = _stripLineComments(webview);
-      final int callAt = code.indexOf("fushiBridge.emit('onVnBlankTap')");
-      expect(callAt, greaterThan(0));
+      const String emitCall = "fushiBridge.emit('onVnBlankTap')";
+      expect(code.contains(emitCall), isTrue);
       // 回传点之前最近的分支条件必须问 mode 的策略 blankTapAdvances()：只有 VN 且开了
       // 「点击前进」时为真（分页 / 连续是 R.wholeDocumentSemantics 的恒 false）。
-      final String before = code.substring(0, callAt);
-      final int branchAt = before.lastIndexOf('blankTapAdvances()');
+      final String before = code.split(emitCall).first;
       expect(
-        branchAt,
-        greaterThan(0),
+        before.contains('blankTapAdvances()'),
+        isTrue,
         reason: 'onVnBlankTap 必须落在 blankTapAdvances() 门控之内',
       );
-      final String guard = before.substring(branchAt);
+      final String guard = before.split('blankTapAdvances()').last;
       final String vn = readerEngineFile('mode_vn');
       expect(
         vn.contains('var vnClickAdvance = !!C.vnClickAdvance;') &&
@@ -327,11 +320,10 @@ void main() {
         isTrue,
         reason: '既有悬浮唤出/收起状态机必须保留给非 VN 路径',
       );
-      final int start = chrome.indexOf('bool _handleFloatingChromeReveal()');
-      final int end = chrome.indexOf('\n  ///', start + 10);
-      final String body = end > start
-          ? chrome.substring(start, end)
-          : chrome.substring(start);
+      final String body = methodBody(
+        chrome,
+        'bool _handleFloatingChromeReveal()',
+      );
       expect(
         body.contains('_chromeTransientVisible = !_chromeTransientVisible'),
         isTrue,
@@ -357,21 +349,9 @@ void main() {
   });
 }
 
-/// 取 `_handleVnBlankTap` 的函数体源码（到下一个成员为止）。
-String _vnBlankTapBody(String chrome) {
-  final int start = chrome.indexOf('void _handleVnBlankTap()');
-  expect(
-    start,
-    greaterThanOrEqualTo(0),
-    reason: '_handleVnBlankTap must exist in chrome.part.dart',
-  );
-  final int end = chrome.indexOf(
-    'Future<void> _reanchorContinuousForUiScale',
-    start,
-  );
-  expect(end, greaterThan(start));
-  return chrome.substring(start, end);
-}
+/// 取 `_handleVnBlankTap` 的函数体源码。
+String _vnBlankTapBody(String chrome) =>
+    methodBody(chrome, 'void _handleVnBlankTap()');
 
 /// 去掉行注释（Dart 与注入 JS 同用 `//`），使守卫只看真代码——注释里正当地引用了
 /// 被修掉的旧写法。
