@@ -153,3 +153,15 @@ frost 会把 `frostWeight` 写进 alpha，真背景的 alpha 落在 `[min(w, 1/w
 影响范围：显式传 true 的对话框。无原生改动。
 
 **删除条件**：上游 `GlassDialog` 支持该参数后，升级并删除这处与本节。
+
+# Fushi：平台视图上的系统模糊盖掉底下的原字
+
+`platformViewBackdrop` 走 `BackdropFilter`。画在平台视图之上的 Flutter 内容（阅读器顶栏的标题）落在一层
+透明底的叠层里，模糊出来是半透明的，默认的 `srcOver` 把它叠在清晰的原字上，菜单底下仍看得见一层字影。
+
+改法：`lib/widgets/shared/adaptive_glass.dart` 的兜底模糊在 `platformViewBackdrop` 时用 `BlendMode.src`，
+裁剪范围内直接换成模糊结果。没有平台视图时不变。
+
+影响范围：显式传 `platformViewBackdrop: true` 的玻璃。无原生改动。
+
+**删除条件**：上游在平台视图上替换（而不是叠加）模糊结果后，升级并删除这处与本节。

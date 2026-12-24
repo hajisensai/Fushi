@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart' show FushiShellTheme;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show fushiMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:liquid_glass_widgets/theme/glass_theme_helpers.dart';
 
@@ -360,6 +361,9 @@ ShapeDecoration fushiAppleSolidFloatingDecoration(
 /// [thick] = 承载成片正文的内容面板（视频设置 / 选集 / 章节 / 字幕面板、面板切换
 /// 竖条）：取厚材质 [fushiThickMaterialSettings]，而不是控件级的薄玻璃。null =
 /// 读祖先 [FushiThickMaterialScope]（默认薄）。
+///
+/// 自带 [FushiMenuTriggerHost]：里面只有一枚弹菜单的按钮时，菜单从整枚胶囊变形展开。
+/// 只把图标交出去的话，胶囊的圆底会留在菜单底下、从圆角外露出一条边。
 class FushiAppleFloatingSurface extends StatelessWidget {
   const FushiAppleFloatingSurface({
     super.key,
@@ -375,7 +379,10 @@ class FushiAppleFloatingSurface extends StatelessWidget {
   final Widget? child;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiMenuTriggerHost(child: _surface(context));
+
+  Widget _surface(BuildContext context) {
     if (glassMaterialOf(context) == FushiGlassMaterial.off) {
       return DecoratedBox(
         decoration: fushiAppleSolidFloatingDecoration(
@@ -409,6 +416,9 @@ class FushiAppleFloatingSurface extends StatelessWidget {
 const double kFushiThickMaterialDarkAlpha = 0.86;
 const double kFushiThickMaterialLightAlpha = 0.90;
 
+/// 厚材质的模糊半径（sigma）：底下的文字糊成色块，认不出字形。
+const double kFushiThickMaterialBlur = 30;
+
 /// 厚材质（macOS `.regularMaterial` / `.thickMaterial`、iOS systemThickMaterial）
 /// 的填充色：系统材质实色（深 #1C1C1E / 浅 #F9F9F9，[tint] 覆盖色相）按
 /// [kFushiThickMaterialDarkAlpha] / [kFushiThickMaterialLightAlpha] 铺不透明度；
@@ -439,7 +449,7 @@ LiquidGlassSettings fushiThickMaterialSettings(
   final bool off = glassMaterialOf(context) == FushiGlassMaterial.off;
   return LiquidGlassSettings(
     glassColor: fushiThickMaterialFill(context, tint: tint),
-    blur: off ? 0 : 30,
+    blur: off ? 0 : kFushiThickMaterialBlur,
     thickness: 8,
     lightIntensity: 0,
     ambientStrength: 0,
