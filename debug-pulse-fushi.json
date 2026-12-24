@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T13:21:51Z",
+ "generatedAt": "2026-12-24T14:17:39Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
-  "seq": 39644
+  "sha": "bda9dbd572d1858c4f830e3a94e2a1370963be68",
+  "seq": 39674
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
    "unknown": false,
    "publishedAt": "2026-12-24T13:21:33Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 39578,
    "prs": [
     5655
@@ -178,7 +178,34 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "bda9dbd572d1858c4f830e3a94e2a1370963be68",
+  "headSeq": 39674,
+  "prs": [
+   5788,
+   5762
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51598345213"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765291"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765291"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765291"
+   }
+  }
+ },
  "prs": {
   "5616": {
    "number": 5616,
@@ -232,6 +259,24 @@
    "mergedAt": "2026-12-24T10:44:31Z",
    "additions": 9611,
    "deletions": 3909,
+   "labels": []
+  },
+  "5762": {
+   "number": 5762,
+   "title": "云端机器五项合并（#5698 #5637 #5688 #5665 #5708）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T13:21:58Z",
+   "additions": 1930,
+   "deletions": 324,
+   "labels": []
+  },
+  "5788": {
+   "number": 5788,
+   "title": "fix(sched): 推给云端的快照只传差异，不再每次整份重传（BUG-6439）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-24T13:50:03Z",
+   "additions": 141,
+   "deletions": 10,
    "labels": []
   }
  }
