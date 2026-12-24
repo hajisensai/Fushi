@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 排除名单一变就删服务端旧内容（srs_donation_exclusions.dart，BUG-6489）：牌组 / 逐卡 / 撤销都删、离线补做、
 // 改名单期间的并发不漏删，以及唯一写入口的守卫。
 import 'dart:async';
@@ -23,6 +24,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/source_corpus.dart';
 import '../srs_test_support.dart';
 
 const String _donated =
@@ -313,11 +315,7 @@ void main() {
       },
     };
     final Map<String, String> sources = <String, String>{
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (e is File && e.path.endsWith('.dart'))
-          e.path.replaceAll(r'\', '/'): e.readAsStringSync(),
+      for (final SourceFile f in dartSourcesUnder('lib')) f.path: f.text,
     };
     rules.forEach((RegExp call, Set<String> allowed) {
       expect(

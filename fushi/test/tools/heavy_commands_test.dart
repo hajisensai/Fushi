@@ -1,3 +1,9 @@
+// tests-for-changes: **/*.bat
+// tests-for-changes: **/*.cmd
+// tests-for-changes: **/*.mjs
+// tests-for-changes: **/*.ps1
+// tests-for-changes: **/*.py
+// tests-for-changes: **/*.sh
 // The one list of heavy commands (tool/test_flow/heavy_commands.dart) and
 // everything that derives from it or has to be in it.
 import 'dart:io';
@@ -72,12 +78,12 @@ String? _heavyIn(String code) {
               '''['"]?(?:${next.map(RegExp.escape).join('|')})(?![\\w-])'''
               // An argument list kept in a variable may be anything.
               '''|['"]? +['"]?(?:\\\$\\{\\w+\\[@\\]|@\\w)''';
-    final RegExpMatch? m = RegExp(
+    final String? m = RegExp(
       '''(?:^|[\\s;&|(\\['"/\\\\\${])(?:$exe)(?:Exe|Bin)?(?:\\.bat|\\.exe|\\.cmd)?\\}?(?:$tail)''',
       multiLine: true,
       caseSensitive: false,
-    ).firstMatch(code);
-    if (m != null) return m[0]!.trim();
+    ).stringMatch(code);
+    if (m != null) return m.trim();
   }
   return null;
 }

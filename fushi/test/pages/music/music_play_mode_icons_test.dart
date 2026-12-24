@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/music/**
 // BUG-6487：顺序播放与列表循环曾共用同一个循环图标（播放条 / 播放队列 / Apple 歌词页各写一份），
 // 插件页的「随机播放」也画成了循环图标。每种播放模式的图标必须互不相同，且全 app 只有一份映射。
 import 'dart:io';

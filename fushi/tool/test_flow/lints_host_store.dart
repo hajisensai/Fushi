@@ -24,10 +24,11 @@ const int kLintsHostKept = 8;
 /// Next to the Flutter SDK store (tool/flutter_sdk_store.dart);
 /// FUSHI_LINTS_HOST_STORE names another place.
 String defaultLintsHostStore(Map<String, String> env) {
-  final String own = env['FUSHI_LINTS_HOST_STORE'] ?? '';
-  if (own.isNotEmpty) return own.replaceAll(r'\', '/');
-  final String local = env['LOCALAPPDATA'] ?? '';
-  if (Platform.isWindows && local.isNotEmpty) {
+  if (env['FUSHI_LINTS_HOST_STORE'] case final String own when own.isNotEmpty) {
+    return own.replaceAll(r'\', '/');
+  }
+  if (env['LOCALAPPDATA'] case final String local
+      when Platform.isWindows && local.isNotEmpty) {
     return '$local/fushi/lints-host'.replaceAll(r'\', '/');
   }
   return '${env['HOME']}/.cache/fushi/lints-host';

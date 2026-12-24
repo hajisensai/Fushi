@@ -5,10 +5,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:test/test.dart';
 
+import '../../helpers/dart_decl_ast.dart' show namedArgumentNodes;
 import '../../helpers/product_source_roots.dart';
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_corpus_ast.dart';
 
 /// 自更新栈合一（架构重构 Q1 / update-stack-fork）的结构守卫。
 ///
@@ -90,10 +93,9 @@ void main() {
     // 盖可信印记的唯一关口：只许传来源的结论；写死 true 只有验签通过那一处。
     final List<String> stamps = <String>[
       for (final SourceFile f in sources)
-        for (final RegExpMatch m in RegExp(
-          r'\btrusted:\s*([^,)\n]+)',
-        ).allMatches(f.text))
-          if (f.path != home) m.group(1)!,
+        if (f.path != home)
+          for (final Expression e in namedArgumentNodes(f.unit, 'trusted'))
+            e.toSource(),
     ];
     expect(stamps.where((String s) => s == 'true'), hasLength(1));
     expect(

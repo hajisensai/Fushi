@@ -1,6 +1,5 @@
+// tests-for-changes: fushi/lib/**
 // 「能否自动交给外部服务 / 能否本机留痕」的唯一判据（music_track_privacy.dart），与各消费端都经它判的守卫。
-import 'dart:io';
-
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
@@ -12,6 +11,8 @@ import 'package:fushi_engine/media/music/music_plugin_identity.dart'
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show fushiHostMusicTrackPath;
 import 'package:fushi_engine/privacy/media_lock.dart';
+
+import '../../helpers/source_corpus.dart';
 
 class _Hosts extends InterconnectMusicHosts {
   _Hosts() : super(() => throw StateError('unexpected network request'));
@@ -110,13 +111,8 @@ void main() {
       r'lockedEntryKeys\(\s*TagHostKind\.musicAlbum|\blockedMusicPluginIds\(',
     );
     final Set<String> found = <String>{
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            raw.hasMatch(e.readAsStringSync()))
-          e.path.replaceAll(r'\', '/'),
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (raw.hasMatch(f.text)) f.path,
     };
     expect(
       found.difference(allowed.keys.toSet()),

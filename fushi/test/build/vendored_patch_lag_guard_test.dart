@@ -1,3 +1,4 @@
+// tests-for-changes: docs/bugs/*
 // tests-for-changes: tool/ffmpeg-unified/patches/ffmpeg/**
 // tests-for-changes: tool/ffmpeg-unified/vendored_patch_lag.json
 // tests-for-changes: tool/bluray/libbluray/**
@@ -25,10 +26,15 @@ Set<String> _patchNames(String dir) => Directory(dir)
     .toSet();
 
 /// 源码声明里 `- patches/ffmpeg/<名>` 的各行。
-Set<String> _noticePatches(String notice) => RegExp(
-  r'^\s*- patches/ffmpeg/(\S+\.patch)\s*$',
-  multiLine: true,
-).allMatches(notice).map((RegExpMatch m) => m.group(1)!).toSet();
+Set<String> _noticePatches(String notice) {
+  const String prefix = '- patches/ffmpeg/';
+  return <String>{
+    for (final String line in const LineSplitter().convert(notice))
+      if (line.trim() case final String entry
+          when entry.startsWith(prefix) && entry.endsWith('.patch'))
+        entry.substring(prefix.length),
+  };
+}
 
 Object? _json(String path) => jsonDecode(File(path).readAsStringSync());
 

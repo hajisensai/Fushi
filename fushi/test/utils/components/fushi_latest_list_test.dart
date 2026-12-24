@@ -1,9 +1,10 @@
-import 'dart:io';
-
+// tests-for-changes: fushi/lib/**
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/utils/components/fushi_latest_list.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// 「最新的在最下面」的列表：打开停在最新、停在最新时跟随、翻上去时画面不动。
 void main() {
@@ -207,12 +208,8 @@ void main() {
       'lib/src/media/manga/reader/manga_chapter_drawer.dart',
     };
     final List<String> hits = <String>[
-      for (final FileSystemEntity file in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (file is File && file.path.endsWith('.dart'))
-          if (jump.hasMatch(file.readAsStringSync()))
-            file.path.replaceAll(r'\', '/'),
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (jump.hasMatch(f.text)) f.path,
     ];
     expect(hits.toSet().difference(allowed), isEmpty);
     expect(hits, containsAll(allowed), reason: '名单里的文件已不需要豁免，删掉它');
