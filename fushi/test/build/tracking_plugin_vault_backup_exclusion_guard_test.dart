@@ -34,14 +34,14 @@ void main() {
     final String modern = read(
       'android/app/src/main/res/xml/data_extraction_rules.xml',
     );
-    final String cloud = modern.substring(
-      modern.indexOf('<cloud-backup>'),
-      modern.indexOf('</cloud-backup>'),
-    );
-    final String transfer = modern.substring(
-      modern.indexOf('<device-transfer>'),
-      modern.indexOf('</device-transfer>'),
-    );
+    final String cloud = modern
+        .split('<cloud-backup>')[1]
+        .split('</cloud-backup>')
+        .first;
+    final String transfer = modern
+        .split('<device-transfer>')[1]
+        .split('</device-transfer>')
+        .first;
     for (final String rule in rules) {
       expect(legacy, contains(rule));
       expect(cloud, contains(rule));

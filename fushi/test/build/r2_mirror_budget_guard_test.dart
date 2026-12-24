@@ -210,7 +210,7 @@ Map<String, String> _jobs(String workflow) {
   const String marker = '\njobs:\n';
   final int jobsStart = workflow.indexOf(marker);
   expect(jobsStart, greaterThan(-1), reason: 'workflow 里必须有 jobs: 段');
-  final String body = workflow.substring(jobsStart + marker.length);
+  final String body = workflow.split(marker).sublist(1).join(marker);
   final RegExp header = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$', multiLine: true);
   final List<RegExpMatch> heads = header.allMatches(body).toList();
   expect(heads, isNotEmpty, reason: 'jobs: 段里至少要有一个 job');
@@ -245,5 +245,6 @@ String _step(String workflow, String name) {
   final int start = workflow.indexOf('- name: $name');
   expect(start, greaterThan(-1), reason: 'workflow 里必须有步骤「$name」');
   final int next = workflow.indexOf('\n      - name: ', start + 1);
-  return workflow.substring(start, next == -1 ? workflow.length : next);
+  expect(next, anyOf(-1, greaterThan(start)));
+  return workflow.split('- name: $name')[1].split('\n      - name: ').first;
 }
