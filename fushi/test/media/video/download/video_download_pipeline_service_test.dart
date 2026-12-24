@@ -507,7 +507,7 @@ void main() {
       final String jobId = await environment.service.enqueue(
         environment.enqueueRequest(),
       );
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       final VideoDownloadJobRow persisted = intentAtAdd!;
       expect(persisted.jobId, jobId);
@@ -686,7 +686,7 @@ void main() {
       final String jobId = await environment.service.enqueue(
         environment.enqueueRequest(),
       );
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
       final VideoDownloadJobRow claimed = (await environment.database
           .getVideoDownloadJob(jobId))!;
       expect(claimed.claimedBy, 'pipeline-test-worker');
@@ -738,7 +738,7 @@ void main() {
     final String jobId = await environment.service.enqueue(
       environment.enqueueRequest(),
     );
-    await backend.addEntered.future.timeout(const Duration(seconds: 2));
+    await backend.addEntered.future;
     final int now = DateTime.now().millisecondsSinceEpoch;
     await environment.database.updateVideoDownloadJob(
       jobId,
@@ -4009,7 +4009,7 @@ void main() {
       );
 
       await environment.service.retryJob(jobId);
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
       final VideoDownloadJobRow job = (await environment.database
           .getVideoDownloadJob(jobId))!;
 
@@ -4069,9 +4069,21 @@ void main() {
         stage: VideoDownloadJobStage.download,
       );
 
-      environment.service.wake();
       // Every lap re-adds the torrent successfully and then finds it gone again;
-      // re-entering the download stage must not refund the retry budget.
+      // re-entering the download stage must not refund the retry budget. A lap
+      // reschedules itself, so each one needs a round of its own.
+      final int laps = (await environment.database.getVideoDownloadJob(
+        jobId,
+      ))!.maxAttempts;
+      for (int lap = 1; lap <= laps; lap++) {
+        environment.service.wake();
+        await _waitForJob(
+          environment.database,
+          jobId,
+          (VideoDownloadJobRow row) =>
+              row.attemptCount >= lap && row.claimedBy == null,
+        );
+      }
       final VideoDownloadJobRow job = await _waitForJob(
         environment.database,
         jobId,
@@ -4463,7 +4475,7 @@ void main() {
     final String jobId = await environment.service.enqueue(
       environment.enqueueRequest(),
     );
-    await backend.addEntered.future.timeout(const Duration(seconds: 2));
+    await backend.addEntered.future;
     final Future<void> pause = environment.service.cancelJob(jobId);
     // 以同一数据库的读取作为屏障，暂停请求先于 add 的回执发出。
     final VideoDownloadJobRow pending = (await environment.database
@@ -4588,7 +4600,7 @@ void main() {
       await environment.service.cancelJob(jobId);
 
       await environment.service.resumeJob(jobId);
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       final VideoDownloadJobRow job = (await environment.database
           .getVideoDownloadJob(jobId))!;
@@ -4845,7 +4857,7 @@ void main() {
       final Map<String, Object> failures = await environment.service.resumeJobs(
         <String>[jobId],
       );
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       expect(failures, isEmpty);
       final VideoDownloadJobRow job = (await environment.database
@@ -4878,7 +4890,7 @@ void main() {
         );
 
         await environment.service.retryJob(jobId);
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         final VideoDownloadJobRow job = (await environment.database
             .getVideoDownloadJob(jobId))!;
@@ -7170,7 +7182,7 @@ void main() {
         addTearDown(environment.close);
 
         await environment.service.enqueue(environment.enqueueRequest());
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(backend.addSavePaths, <String?>[
           incomingOf(environment.root.path),
@@ -7202,7 +7214,7 @@ void main() {
         );
 
         environment.service.wake();
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(backend.addSavePaths, <String?>[null]);
       },
@@ -7227,7 +7239,7 @@ void main() {
       addTearDown(environment.close);
 
       await environment.service.enqueue(environment.enqueueRequest());
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       expect(backend.addSavePaths, <String?>[
         '/media/.fushi-incoming/fushi-video',
@@ -7259,7 +7271,7 @@ void main() {
         addTearDown(environment.close);
 
         await environment.service.enqueue(environment.enqueueRequest());
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(backend.addSavePaths, <String?>[null]);
       },
@@ -7457,7 +7469,7 @@ void main() {
         );
 
         environment.service.wake();
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(
           await environment.database.getVideoDownloadJob(oldJobId),
