@@ -40,6 +40,12 @@ const Map<String, String> _windows = <String, String>{
       '`Link.create` 建的是符号链接、不是 junction；开始复制前先在目标盘上试建，建不了就'
       '拒绝迁移。搬回时重建同一条。同盘改名后，指向书库内部的绝对链接也照此改写；建不了就'
       '保留原链接、在完成页列出',
+  'packages/fushi_server/lib/src/backup/server_backup.dart':
+      '还原整机备份时，备份没跟进去的链接照原样带进新数据（不重建就是还原后少内容）。'
+      '`Link.create` 建的是符号链接、不是 junction；建不了就抛错，整次还原撤回',
+  'packages/fushi_server/lib/src/backup/server_restore_swap.dart':
+      '还原时跨盘搬移旧数据，照原样重建用户自己放在里面的链接。同上：符号链接，建不了就'
+      '整次还原撤回',
 };
 
 /// 只在 macOS / Linux 上跑的位置：那里没有 RedirectionGuard。

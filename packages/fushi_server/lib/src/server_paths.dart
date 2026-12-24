@@ -33,6 +33,12 @@ const String kServerLockHolderName = 'fushi_server.lock.owner';
 /// 数据目录下存放 admin API 生成的备份的子目录（[ServerStorageArea.backups]）。
 const String kServerBackupDirName = 'backups';
 
+/// 还原时解包暂存与搬移记录所在的子目录（[ServerStorageArea.restoreStaging]）。
+const String kServerRestoreStagingDirName = 'restore-staging';
+
+/// 还原换下来的旧数据的子目录，每次还原一个 `<时间>/`（[ServerStorageArea.preRestore]）。
+const String kServerPreRestoreDirName = 'pre-restore';
+
 /// 服务端独有的区域：app 没有对应的子系统，或者 app 把同样的东西放在数据库 / 偏好里而
 /// 不是磁盘目录（逐项写在各自的注释里）。两个宿主都有的在引擎（[EngineStorageArea]）。
 /// 布局冻结：这些路径是现网服务端 `data_dir` 的磁盘布局，改名 / 换根要带搬迁。
@@ -62,6 +68,25 @@ enum ServerStorageArea implements StorageArea {
     id: 'backups',
     root: StorageRootId.hostData,
     relativePath: kServerBackupDirName,
+    category: StorageCategoryId.backups,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 还原整机备份时的暂存（`backup/server_restore_swap.dart`）：平时不存在，还原中断后由
+  /// 下一个拿到数据目录锁的进程按里面的记录收尾。
+  restoreStaging(
+    id: 'restore_staging',
+    root: StorageRootId.hostData,
+    relativePath: kServerRestoreStagingDirName,
+    category: StorageCategoryId.backups,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 历次还原换下来的旧数据。与数据目录同在一个卷上才能改名搬移；只由用户自己删。
+  preRestore(
+    id: 'pre_restore',
+    root: StorageRootId.hostData,
+    relativePath: kServerPreRestoreDirName,
     category: StorageCategoryId.backups,
     lifecycle: StorageLifecycle.userData,
   ),

@@ -21,6 +21,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/backup/server_restore_swap.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/self_update/server_update_recovery.dart';
@@ -163,12 +164,34 @@ Future<ExitCode> withServerRuntime(
     // 日志文件与 WebUI 日志页（ServerLog.recent），不能只落 stderr。建目录 / 开
     // 日志文件不碰数据库。
     final ServerPaths paths = ServerPaths(config.dataDir);
+    // 上次还原换到一半：先挪回原样。要在建目录、开库之前，否则会在空出来的位置上建出新的空库。
+    final bool restoreRolledBack;
+    try {
+      restoreRolledBack = await recoverInterruptedServerRestore(config.dataDir);
+    } on FileSystemException catch (e) {
+      await dataLock.release();
+      return io.fail(
+        kExitFailure,
+        tr(
+          '上次还原备份中断，没能把数据目录挪回原样：$e',
+          'A previous backup restore was interrupted and the data directory could not be put back: $e',
+        ),
+      );
+    }
     await paths.ensureLayout();
     final ServerLog opened = log = ServerLog(
       file: File(p.join(paths.logs.path, 'fushi_server.log')),
       verbose: verbose,
     );
     await opened.open();
+    if (restoreRolledBack) {
+      opened.info(
+        tr(
+          '上次还原备份中断，已恢复还原之前的数据；需要的话重新运行 backup restore',
+          'The previous backup restore was interrupted; the data from before it was put back. Run backup restore again if you still want it',
+        ),
+      );
+    }
     if (await recoverSelfUpdate(opened) ==
         ServerUpdateRecovery.restartRequired) {
       opened.info(
