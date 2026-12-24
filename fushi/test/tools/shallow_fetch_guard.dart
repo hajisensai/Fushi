@@ -591,6 +591,25 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     },
   ),
   ...reviewedIn(
+    'tool/flutter_engine/build_patched_android_engine.sh',
+    ReviewedKind.newDirectory,
+    r'只在 <--root>/depot_tools 还不存在时把 depot_tools 克隆进去；只在 <--root>/flutter 还没有 .git 时把 Flutter 克隆进去',
+    <String, int>{
+      r'git clone -¦-depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$root/depot_tools"':
+          1,
+      r'git clone -¦-depth 1 --branch "$flutter_version" https://github.com/flutter/flutter.git "$flutter"':
+          1,
+    },
+  ),
+  ...reviewedIn(
+    'tool/flutter_engine/build_patched_android_engine.sh',
+    ReviewedKind.ownRepository,
+    r'$flutter = <--root>/flutter，只赋值一次。这一行在「$flutter/.git 不存在才克隆」的 else 分支：取的是那里已经存在的引擎构建树（由本脚本上面那行浅克隆出来，本来就是浅克隆），把它挪到新的 Flutter tag。成立的前提是 --root 是引擎构建专用的工作目录，不是开发者的仓库',
+    <String, int>{
+      r'git -C "$flutter" fetch -¦-depth 1 origin tag "$flutter_version"': 1,
+    },
+  ),
+  ...reviewedIn(
     'tool/flutter_engine/build_patched_engine.ps1',
     ReviewedKind.newDirectory,
     r'只在 <-Root>/flutter 还没有 .git 时（:132）把 Flutter 克隆进去',
@@ -664,7 +683,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 53;
+const int reviewedTotal = 56;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =
