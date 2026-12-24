@@ -1273,7 +1273,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'cardCreation/Save to': 'test/srs/srs_mining_test.dart',
   // 制卡按钮提示详情（pr5389b）：写 prefsRepo；生效点是下发给 popup.js 的按钮提示行。
   'cardCreation/Show card details in button tips':
-      'test/models/popup_header_buttons_test.dart + test/utils/misc/popup_asset_behavior_test.dart',
+      'test/models/popup_header_buttons_test.dart + test/utils/misc/popup_asset_behavior_test.js',
   'cardCreation/Audio padding before sentence':
       'test/settings/mining_audio_padding_guard_test.dart',
   'cardCreation/Audio padding after sentence':
