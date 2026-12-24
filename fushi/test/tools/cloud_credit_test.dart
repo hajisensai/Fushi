@@ -194,9 +194,26 @@ void main() {
       expect(read().why, hasLength(2));
     });
 
-    test('以最后一次算数的跑为准；复核不算，没跑成的只记下用过云端', () {
+    test('别的机器后来的绿洗不掉云端的红、跳过；复核不算，没跑成的只记下用过云端', () {
       const List<Map<String, Object?>> none = <Map<String, Object?>>[];
-      run([('cloud-1', 'ok', 'first', none), ('local', 'ok', 'retry', none)]);
+      // One file on two platforms: the journal has it twice.
+      run([
+        (
+          'cloud-1',
+          'failed',
+          'first',
+          [ends(0, result: 'failure'), ends(1), done(success: false)],
+        ),
+        ('mac', 'ok', 'first', [ends(0), ends(1), done()]),
+        ('cloud-2', 'ok', 'first', [ends(0), ends(1), done()]),
+      ]);
+      expect(read().why.keys, <String>[suite]);
+      run([
+        ('cloud-1', 'ok', 'first', [ends(0, skipped: true), ends(1), done()]),
+        ('mac', 'ok', 'first', [ends(0), ends(1), done()]),
+      ]);
+      expect(read().why.keys, <String>[suite]);
+      run([('cloud-1', 'infra', 'first', none), ('mac', 'ok', 'retry', none)]);
       expect(read().ran, isFalse);
       expect(read().why, isEmpty);
       run([
@@ -210,6 +227,25 @@ void main() {
       run([('mac', 'failed', 'first', none)]);
       expect(read().used, isFalse);
       expect(read().why, isEmpty);
+    });
+
+    test('日志里结束了一条没见过开头的测试：这批一个都不算', () {
+      run([
+        ('cloud-1', 'failed', 'first', [ends(0), ends(1), ends(9), done()]),
+      ]);
+      expect(read().why, hasLength(2));
+    });
+
+    test('记录有一行读不了：记下来，由合并门全部重跑', () {
+      run([
+        ('cloud-1', 'ok', 'first', [ends(0), ends(1), done()]),
+      ]);
+      expect(read().unreadable, isFalse);
+      File(
+        '${dir.path}/batches.jsonl',
+      ).writeAsStringSync('{"batch": 1, "node": "clo');
+      expect(read().used, isTrue);
+      expect(read().unreadable, isTrue);
     });
 
     test('analyze：云端要有分析器自己的「没有问题」，红或被内存杀掉都重跑', () {

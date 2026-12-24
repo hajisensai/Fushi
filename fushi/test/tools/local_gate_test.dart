@@ -555,6 +555,19 @@ void main() {
         gateSuitesAgain(first, const CloudUnproven.none(), files),
         isEmpty,
       );
+      expect(
+        gateSuitesAgain(
+          first,
+          const CloudUnproven(
+            used: true,
+            ran: true,
+            why: <String, List<String>>{},
+            unreadable: true,
+          ),
+          files,
+        ),
+        files.toSet(),
+      );
     });
 
     test('重跑全绿才绿；红的、没跑成的都不放过', () {

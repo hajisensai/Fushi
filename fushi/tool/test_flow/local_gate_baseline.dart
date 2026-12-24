@@ -84,9 +84,11 @@ class GateDistRun {
     required this.noFairRun,
     required this.leftToCi,
     this.unplaceable = const <String>{},
+    this.unretried = const <String>{},
   });
 
-  /// Suites with a fair first (or retried) run.
+  /// Suites with a fair first (or retried) run. One that runs on two platforms
+  /// has one of each: a red of either is what is kept.
   final Map<String, GateSuiteRun> suites;
 
   /// The classification re-runs dist_test made of red suites on another node.
@@ -101,6 +103,11 @@ class GateDistRun {
   /// Suites the scheduler handed back unrun for any other reason (a node
   /// exists but may not / could not run them): not run, so not comparable.
   final Set<String> unplaceable;
+
+  /// Suites with a first run that came to nothing and no fair retry of it:
+  /// what fair run they have can be of the other platform they run on (or of a
+  /// second copy of that run; not told apart here).
+  final Set<String> unretried;
 
   /// Suites that ran and were red.
   List<GateSuiteRun> get red => <GateSuiteRun>[
@@ -133,7 +140,10 @@ class GateDistRun {
     unplaceable: <String>{
       ...unplaceable.difference(again),
       ...later.unplaceable,
+      // Had a node the first time: none now is no pass.
+      ...later.leftToCi.intersection(again).difference(leftToCi),
     },
+    unretried: <String>{...unretried.difference(again), ...later.unretried},
   );
 }
 
@@ -153,6 +163,8 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
   final Map<String, GateSuiteRun> suites = <String, GateSuiteRun>{};
   final Map<String, List<GateSuiteRun>> reruns = <String, List<GateSuiteRun>>{};
   final Set<String> infra = <String>{};
+  // First runs that came to nothing, less the fair retries since.
+  final Map<String, int> owed = <String, int>{};
   final File batches = File('${dir.path}/batches.jsonl');
   final List<String> entries = batches.existsSync()
       ? batches.readAsLinesSync()
@@ -178,7 +190,14 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
     ];
     final bool rerun = purpose == 'rerun';
     if (outcome != 'ok' && outcome != 'failed') {
-      if (!rerun) infra.addAll(paths);
+      if (!rerun) {
+        infra.addAll(paths);
+        if (purpose == 'first') {
+          for (final String p in paths) {
+            owed[p] = (owed[p] ?? 0) + 1;
+          }
+        }
+      }
       continue;
     }
     final File events = File(
@@ -198,7 +217,20 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
     final Set<String> failed = outcome == 'ok'
         ? <String>{}
         : failedSuitesOf(r).toSet();
-    if (outcome == 'failed' && failed.isEmpty) failed.addAll(paths);
+    if (outcome == 'failed' &&
+        (failed.isEmpty ||
+            r.summary.errors.any(
+              (FlutterTestErrorEvent e) =>
+                  matchKnownSuite(e.suitePath, paths.toSet()) == null,
+            ))) {
+      // Red, and not known of which suite: of any.
+      failed.addAll(paths);
+    }
+    if (purpose == 'retry' || purpose == 'recovered') {
+      for (final String p in paths) {
+        owed[p] = (owed[p] ?? 0) - 1;
+      }
+    }
     for (final String path in paths) {
       final bool ok = !failed.contains(path);
       final GateSuiteRun run = GateSuiteRun(
@@ -209,7 +241,7 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
       );
       if (rerun) {
         reruns.putIfAbsent(path, () => <GateSuiteRun>[]).add(run);
-      } else {
+      } else if (suites[path]?.ok ?? true) {
         suites[path] = run;
       }
     }
@@ -228,7 +260,12 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
     reruns: reruns,
     noFairRun: infra.difference(suites.keys.toSet()),
     leftToCi: leftToCi,
-    unplaceable: unplaceable.difference(suites.keys.toSet()),
+    // With a fair run on another platform too: that one is no run of this.
+    unplaceable: unplaceable,
+    unretried: <String>{
+      for (final MapEntry<String, int> e in owed.entries)
+        if (e.value > 0) e.key,
+    },
   );
 }
 

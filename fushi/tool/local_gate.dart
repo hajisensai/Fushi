@@ -721,18 +721,22 @@ GateVerdict judgeDistTest(int exitCode, String output) {
 
 /// The suites of a merge gate's run [head] of [files] that run again without
 /// cloud machines: with any there, whatever [unproven] says is not proven
-/// green, and whatever got no fair run, which they may be the reason of. Empty
-/// when no cloud machine was given any of it.
+/// green, and whatever got no fair run (on one of its platforms), which they
+/// may be the reason of. Empty when no cloud machine was given any of it, all
+/// of [files] when the journal cannot be read whole.
 Set<String> gateSuitesAgain(
   GateDistRun head,
   CloudUnproven unproven,
   List<String> files,
 ) => !unproven.used
     ? const <String>{}
+    : unproven.unreadable
+    ? files.toSet()
     : <String>{
         ...unproven.why.keys,
         ...head.noFairRun,
         ...head.unplaceable,
+        ...head.unretried,
         ...head.unaccounted(files),
       };
 

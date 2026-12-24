@@ -89,33 +89,41 @@ class CloudUnproven {
     required this.used,
     required this.ran,
     required this.why,
+    this.unreadable = false,
   });
   const CloudUnproven.none()
     : used = false,
       ran = false,
+      unreadable = false,
       why = const <String, List<String>>{};
 
   /// A cloud machine was given some of it, whatever came of that.
   final bool used;
 
-  /// The last fair run of some suite was a cloud machine's.
+  /// Some suite had a fair run on a cloud machine.
   final bool ran;
+
+  /// The journal has a line that cannot be read: nothing is known for sure.
+  final bool unreadable;
 
   /// Those of these suites that are not proven green there, and why.
   final Map<String, List<String>> why;
 }
 
-/// Reads a run of the merge gate, green or red: every suite whose last fair
-/// run was on a cloud machine must be shown to have passed there, a red
-/// batch's other suites included.
+/// Reads a run of the merge gate, green or red: every suite that had a fair
+/// run on a cloud machine must be shown to have passed there, a red batch's
+/// other suites included. A run elsewhere takes nothing back: the journal names
+/// a suite by its path only, and one that runs on two platforms has a run of
+/// each.
 CloudUnproven cloudUnproven(
   Directory dir, {
   required Map<String, Set<String>>? skippedByHosted,
 }) {
   final File batches = File('${dir.path}/batches.jsonl');
   bool used = false;
-  // Suite -> why not (empty: proven), of the suites last run by a cloud machine.
-  final Map<String, List<String>> cloud = <String, List<String>>{};
+  bool ran = false;
+  bool unreadable = false;
+  final Map<String, List<String>> why = <String, List<String>>{};
   for (final String line
       in batches.existsSync() ? batches.readAsLinesSync() : <String>[]) {
     if (line.trim().isEmpty) continue;
@@ -123,6 +131,8 @@ CloudUnproven cloudUnproven(
     try {
       entry = jsonDecode(line);
     } on FormatException {
+      used = true;
+      unreadable = true;
       continue;
     }
     if (entry is! Map<String, Object?>) continue;
@@ -130,37 +140,28 @@ CloudUnproven cloudUnproven(
     final bool there = kCloudNodeName.hasMatch(node);
     used |= there;
     final Object? outcome = entry['outcome'];
-    if (entry['purpose'] == 'rerun' ||
+    if (!there ||
+        entry['purpose'] == 'rerun' ||
         (outcome != 'ok' && outcome != 'failed')) {
       continue;
     }
+    ran = true;
     final Object? paths = entry['paths'];
     final Set<String> suites = <String>{
       if (paths is List<Object?>)
         for (final Object? p in paths) '$p',
     };
-    if (!there) {
-      suites.forEach(cloud.remove);
-      continue;
-    }
     final Map<String, List<String>> bars = _batchBars(
       File('${dir.path}/batch-${entry['batch']}.$node.jsonl'),
       suites,
       skippedByHosted,
       red: outcome == 'failed',
     );
-    for (final String s in suites) {
-      cloud[s] = bars[s] ?? const <String>[];
+    for (final MapEntry<String, List<String>> e in bars.entries) {
+      why.putIfAbsent(e.key, () => <String>[]).addAll(e.value);
     }
   }
-  return CloudUnproven(
-    used: used,
-    ran: cloud.isNotEmpty,
-    why: <String, List<String>>{
-      for (final MapEntry<String, List<String>> e in cloud.entries)
-        if (e.value.isNotEmpty) e.key: e.value,
-    },
-  );
+  return CloudUnproven(used: used, ran: ran, why: why, unreadable: unreadable);
 }
 
 /// Why the [output] of a `dist_test --analyze` that ended with [exitCode] on
@@ -245,7 +246,12 @@ Map<String, List<String>> _batchBars(
       case {'type': 'testDone', 'testID': final int id}:
         final ({String? suite, String name})? t = open.remove(id);
         final String? suite = t?.suite;
-        if (t == null || suite == null) continue;
+        if (t == null || suite == null) {
+          // Its start is not in the log (it can be glued to what a test
+          // printed): whose it is is not known.
+          bar(null, 'a test ended that never began');
+          continue;
+        }
         seen.add(suite);
         final Map<Object?, Object?> done = event;
         if (done['result'] != 'success') {
