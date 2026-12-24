@@ -15,6 +15,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/sync/desktop_foreground_guard.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -56,10 +58,10 @@ void main() {
       final String source = File(
         'lib/src/sync/desktop_foreground_guard.dart',
       ).readAsStringSync();
-      final int start = source.indexOf('static bool isMainWindowForeground()');
-      expect(start, greaterThan(-1));
-      final int end = source.indexOf('\n  }\n', start);
-      final String body = source.substring(start, end);
+      final String body = methodBody(
+        source,
+        'static bool isMainWindowForeground()',
+      );
       final int hidden = body.indexOf(
         'if (isHiddenWindowsRunner) return true;',
       );
@@ -120,10 +122,7 @@ void main() {
       final File source = File('lib/src/pages/implementations/home_page.dart');
       expect(source.existsSync(), isTrue);
       final String text = source.readAsStringSync();
-      final int reclaimAt = text.indexOf('void _reclaimHomeFocusIfOwned()');
-      expect(reclaimAt, greaterThan(0), reason: '首页回收方法改名了，同步更新本守卫');
-      final int end = text.indexOf('\n  }', reclaimAt);
-      final String body = text.substring(reclaimAt, end);
+      final String body = methodBody(text, 'void _reclaimHomeFocusIfOwned()');
       expect(
         body.contains('isMainWindowForeground'),
         isTrue,

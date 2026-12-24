@@ -103,10 +103,10 @@ void main() {
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync(),
     );
-    final int entryAt = schema.indexOf("id: 'card_creation.fields.open'");
-    expect(entryAt, greaterThanOrEqualTo(0), reason: '非 Lapis 卡型仍需要全量字段映射入口');
-    final int nextEntryAt = schema.indexOf('SettingsNavigationItem(', entryAt);
-    final String entry = schema.substring(entryAt, nextEntryAt);
+    final String entry = schema
+        .split("id: 'card_creation.fields.open'")[1]
+        .split('SettingsNavigationItem(')
+        .first;
     expect(entry, contains('title: t.anki_field_mappings'));
     expect(entry, contains('isConfigured'));
     expect(entry, contains('child:'));
@@ -124,12 +124,12 @@ void main() {
     );
     final int mainBodyAt = build.indexOf('return FushiEntranceScope(');
     expect(mainBodyAt, greaterThanOrEqualTo(0));
-    final String routing = build.substring(0, mainBodyAt);
+    final String routing = build.split('return FushiEntranceScope(').first;
     expect(routing, contains('if (widget.panel != null)'));
     expect(routing, contains('AnkiSettingsPanel.fields =>'));
     expect(routing, contains('_buildFieldsPanel(uiState, vm)'));
     expect(
-      build.substring(mainBodyAt),
+      build.split('return FushiEntranceScope(')[1],
       isNot(contains('_buildFieldMappings(')),
       reason: '首页不应再平铺低频的全量字段映射表单',
     );

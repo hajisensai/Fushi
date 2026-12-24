@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2365 源码守卫：台词浮窗**正文窗**的置顶重申。
 ///
 /// 根因：穿透态下浮层是两个窗口——正文窗 + 独立逃生工具条窗。
@@ -68,11 +70,10 @@ void main() {
 
   test('置顶守卫尊重 pin：用户取消置顶后不得把正文窗顶回去', () {
     // 📌 是显式意图。守卫无条件抬窗 = 这个按钮再也关不掉置顶。
-    final int fn = body.indexOf('void FloatingLyricWindow::ReassertTopmost()');
-    expect(fn, greaterThan(0));
-    final int end = body.indexOf('\n}\n', fn);
-    expect(end, greaterThan(fn));
-    final String bodyBlock = body.substring(fn, end);
+    final String bodyBlock = methodBody(
+      body,
+      'void FloatingLyricWindow::ReassertTopmost()',
+    );
     expect(
       bodyBlock.contains('!topmost_'),
       isTrue,
@@ -98,9 +99,10 @@ void main() {
       isTrue,
       reason: '正文窗必须能接收 Z 序天花板',
     );
-    final int fn = body.indexOf('void FloatingLyricWindow::ReassertTopmost()');
-    final int end = body.indexOf('\n}\n', fn);
-    final String bodyBlock = body.substring(fn, end);
+    final String bodyBlock = methodBody(
+      body,
+      'void FloatingLyricWindow::ReassertTopmost()',
+    );
     expect(
       bodyBlock.contains('topmost_ceiling_'),
       isTrue,

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 /// Android 截屏识字的原生接线守卫（本仓 CI 不跑 Android JVM 单测，这里按源码钉住）：
 ///
@@ -16,11 +17,7 @@ void main() {
   const String javaRoot = 'android/app/src/main/java/app/fushi/reader';
   String read(String name) => File('$javaRoot/$name').readAsStringSync();
 
-  String body(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNot(-1), reason: '找不到 $signature');
-    return source.substring(start, source.indexOf('\n    }\n', start));
-  }
+  String body(String source, String signature) => methodBody(source, signature);
 
   group('保持截屏会话', () {
     test('发起时先试保持着的会话：命中就不登记发起、不起确认框 Activity', () {
@@ -39,7 +36,10 @@ void main() {
       expect(latch, greaterThan(reuse), reason: '命中会话的那次不能留下「发起被丢」欠账');
       expect(start, greaterThan(reuse));
       // 命中后：上流程锁、藏球、直接返回。
-      final String hit = launch.substring(reuse, latch);
+      final String hit = launch
+          .split('ScreenOcrService.captureWithKeptSession(language, labels)')[1]
+          .split('LATCH.onLaunchRequested()')
+          .first;
       expect(hit, contains('FloatingBallService.setCaptureHidden(true);'));
       expect(hit, contains('return true;'));
       expect(launch, contains('flowActive = true;'));

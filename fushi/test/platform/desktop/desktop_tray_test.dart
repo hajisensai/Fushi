@@ -8,6 +8,8 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/platform/desktop/desktop_tray.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 托盘菜单拼装、通道去重与原生侧「只拦用户关闭手势」的契约。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -280,11 +282,12 @@ void main() {
 
     test('藏在托盘的首实例按「运行中」转交，不当退出中白等互斥量', () {
       final String main = read('windows/runner/main.cpp');
-      final int classify = main.indexOf('ClassifyExistingInstance(');
-      expect(classify, greaterThan(0));
-      final int end = main.indexOf(');', classify);
+      const String classifyHead = 'ClassifyExistingInstance(';
       expect(
-        main.substring(classify, end),
+        enclosingCall(
+          main,
+          anchorIndex(main, classifyHead) + classifyHead.length,
+        ).text,
         contains('::fushi::kTrayHiddenWindowProp'),
         reason: '收进托盘的主窗显示过又不可见，不带托盘标记就会被判成退出中',
       );
@@ -316,11 +319,13 @@ void main() {
       // Win32Window 处理 WM_DESTROY 时先清 window_handle_ 再调 OnDestroy，
       // OnDestroy 里 GetHandle() 已是 nullptr，在那里摘属性永远走不到。
       final String fw = read('windows/runner/flutter_window.cpp');
-      final int handler = fw.indexOf('FlutterWindow::MessageHandler(');
-      expect(handler, greaterThan(0));
-      final int destroy = fw.indexOf('if (message == WM_DESTROY) {', handler);
-      expect(destroy, greaterThan(handler));
-      final String block = fw.substring(destroy, fw.indexOf('}', destroy));
+      final int handler = anchorIndex(fw, 'FlutterWindow::MessageHandler(');
+      final int destroy = anchorIndex(
+        fw,
+        'if (message == WM_DESTROY) {',
+        from: handler,
+      );
+      final String block = balancedBlockFrom(fw, destroy);
       expect(
         block,
         contains('RemovePropW(hwnd, ::fushi::kMainWindowShownProp);'),
@@ -329,11 +334,9 @@ void main() {
         block,
         contains('RemovePropW(hwnd, ::fushi::kTrayHiddenWindowProp);'),
       );
-      final int onDestroy = fw.indexOf('void FlutterWindow::OnDestroy()');
-      expect(onDestroy, greaterThan(0));
-      final String onDestroyBody = fw.substring(
-        onDestroy,
-        fw.indexOf('Win32Window::OnDestroy();', onDestroy),
+      final String onDestroyBody = methodBody(
+        fw,
+        'void FlutterWindow::OnDestroy()',
       );
       expect(onDestroyBody, isNot(contains('RemovePropW')));
     });

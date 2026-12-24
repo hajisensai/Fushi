@@ -137,9 +137,10 @@ void main() {
     );
     expect(src, contains('FushiDesktopTitleBar.addCaptionTapListener('));
     expect(src, contains('FushiDesktopTitleBar.removeCaptionTapListener('));
-    final int start = src.indexOf('void _onCaptionTap(Offset globalPosition)');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = src.substring(start, src.indexOf('\n  }', start));
+    final String body = methodBody(
+      src,
+      'void _onCaptionTap(Offset globalPosition)',
+    );
     expect(body, contains('isDictionaryShown'));
     expect(body, contains('isCurrent'));
     expect(body, contains('onDismissBarrierTap(globalPosition)'));
@@ -172,11 +173,10 @@ void main() {
         'lib/src/pages/implementations/reader_fushi_page.dart',
       ).readAsStringSync(),
     );
-    final int start = src.indexOf(
+    final String body = methodBody(
+      src,
       'void onCaptionBlankTap(Offset globalPosition)',
     );
-    expect(start, greaterThanOrEqualTo(0), reason: '阅读器必须覆写顶部空白单击');
-    final String body = src.substring(start, src.indexOf('\n  }', start));
     // 与 onTapEmpty 同一入口（悬浮态 → _handleFloatingChromeReveal 纯开关）。
     expect(body, contains('_handleReaderBlankTap('));
     // 歌词覆盖层自带手势，不经这里。

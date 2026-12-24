@@ -392,8 +392,7 @@ String? _declarationName(String header) {
     RegExp(r'\bFunction\s*(?:<[^<>]*>)?\s*\((?:[^()]|\([^()]*\))*\)\??'),
     'Fn',
   );
-  final int stop = flat.indexOf(RegExp(r'[(={;]'));
-  final String prefix = stop < 0 ? flat : flat.substring(0, stop);
+  final String prefix = flat.split(RegExp(r'[(={;]')).first;
   return RegExp(r'(\w+)\s*(?:<[^<>]*>)?\s*$').firstMatch(prefix)?.group(1);
 }
 
@@ -479,8 +478,8 @@ bool _isConstructor(String className, _TopLevel member) => RegExp(
   ({List<_TopLevel> fields, String entry}) done(int bodyStart) => (
     fields: out,
     entry:
-        '${code.substring(0, colon)}\n${eager.join(',\n')}\n'
-        '${code.substring(bodyStart)}',
+        '${code.replaceRange(colon, code.length, '')}\n${eager.join(',\n')}\n'
+        '${code.replaceRange(0, bodyStart, '')}',
   );
 
   depth = 0;

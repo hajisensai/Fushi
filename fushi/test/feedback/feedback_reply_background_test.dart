@@ -197,12 +197,16 @@ void main() {
     );
     expect(keyAt, isNonNegative);
     expect(
-      plist.substring(keyAt, plist.indexOf('</array>', keyAt)),
+      plist
+          .split('<key>BGTaskSchedulerPermittedIdentifiers</key>')[1]
+          .split('</array>')
+          .first,
       contains('<string>$kFeedbackReplyTaskName</string>'),
     );
     final int modesAt = plist.indexOf('<key>UIBackgroundModes</key>');
+    expect(modesAt, isNonNegative);
     expect(
-      plist.substring(modesAt, plist.indexOf('</array>', modesAt)),
+      plist.split('<key>UIBackgroundModes</key>')[1].split('</array>').first,
       contains('<string>fetch</string>'),
     );
     expect(delegate, contains('withIdentifier: "$kFeedbackReplyTaskName"'));
