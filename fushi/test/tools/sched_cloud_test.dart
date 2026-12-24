@@ -26,6 +26,7 @@ import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
 import '../../tool/sched/sched_remote_cloud.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory tmp;
@@ -202,6 +203,62 @@ void main() {
       expect(late.err, contains('ended'));
       expect(await worker('c').serve(), isFalse, reason: '没有新的召唤');
     }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('各台编好的原生库合在一起：不盖掉别人的，后编好的也传到已经开着的机器', () async {
+      void lib(CloudWorker w, String set) {
+        final String disk = File(
+          '${w.home}/.fushi-cloud-boot',
+        ).readAsStringSync().trim();
+        File('${w.home}/fushi-dist/$disk/.git/fushi-dist/native/$set/lib.so')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(set);
+      }
+
+      Set<String> there() => git(<String>[
+        'ls-tree',
+        '-r',
+        '--name-only',
+        kCloudNativeBranch,
+      ], at: mailbox()).split('\n').toSet();
+
+      Future<void> until(String what, bool Function() ok) =>
+          untilReal(ok, what: what);
+
+      final CloudLink one = link();
+      await one.offer();
+      final CloudWorker a = worker('a', idle: const Duration(minutes: 1));
+      unawaited(a.serve());
+      await up(one);
+      lib(a, 'dict/k1');
+      await until(
+        '第一台的没交上去',
+        () => said.any((String s) => s.startsWith('left 1 native')),
+      );
+
+      final CloudLink two = CloudLink(
+        machine: 2,
+        box: end('pc2'),
+        poll: const Duration(milliseconds: 100),
+      );
+      addTearDown(two.close);
+      await two.offer();
+      final CloudWorker b = worker('b', idle: const Duration(minutes: 1));
+      unawaited(b.serve());
+      await up(two);
+      lib(b, 'dict/k2');
+      final File reached = File(
+        '${a.home}/fushi-native/.git/fushi-dist/native/dict/k2/lib.so',
+      );
+      await until(
+        '第二台编的没传到第一台',
+        () =>
+            there().length == 2 &&
+            reached.existsSync() &&
+            reached.readAsStringSync().isNotEmpty,
+      );
+      expect(there(), <String>{'dict/k1/lib.so', 'dict/k2/lib.so'});
+      expect(reached.readAsStringSync(), 'dict/k2');
+    }, timeout: const Timeout(Duration(minutes: 2)));
   }, testOn: 'linux');
 
   group('本机这一端', () {
@@ -348,6 +405,19 @@ void main() {
       );
       expect(fired, 1);
     });
+  });
+
+  test('信箱里每个库最多留 $kCloudNativePerCrate 份，自己的先留，别的库不受影响', () {
+    final Set<String> mine = <String>{'a/new', 'a/k0'};
+    final Set<String> theirs = <String>{
+      for (int i = 0; i < kCloudNativePerCrate; i++) 'a/k$i',
+      'b/k0',
+    };
+    final Set<String> drop = cloudNativeDrop(theirs, mine);
+    expect(drop, hasLength(1));
+    expect(drop.single, startsWith('a/'));
+    expect(mine.intersection(drop), isEmpty);
+    expect(cloudNativeDrop(theirs, <String>{'b/new'}), isEmpty);
   });
 
   test('配置：令牌只发给 Anthropic，不合规的一律拒绝', () {
