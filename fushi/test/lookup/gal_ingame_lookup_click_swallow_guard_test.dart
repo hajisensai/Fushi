@@ -198,11 +198,11 @@ void main() {
       isTrue,
       reason: '安装失败必须 return 给 RevealOverProcessClient 触发既有 fallback',
     );
-    final int show = reveal.indexOf('if(!SetWindowPos(hwnd_,HWND_TOPMOST');
-    final int showWindow = reveal.indexOf('ShowWindow(hwnd_', show);
-    expect(show, greaterThanOrEqualTo(0));
-    expect(showWindow, greaterThan(show));
-    final String failedShow = reveal.substring(show, showWindow);
+    final String failedShow = balancedBlockFrom(
+      reveal,
+      anchorIndex(reveal, 'if(!SetWindowPos(hwnd_,HWND_TOPMOST'),
+      what: 'SetWindowPos 失败回滚分支',
+    );
     // 撤钩收口在 RollBackRevealArm（BUG-1471 / BUG-2746：上屏失败回滚只有一个出口），
     // 这里认调用，再单独确认该出口真的解钩并清 armed 标记。
     final String rollback = compactCode(
@@ -520,12 +520,11 @@ void main() {
       reason: '丢失 up 只能按当前物理状态清残留，不能无条件清真实长按',
     );
 
-    final int armBranch = threadMain.indexOf('msg.message==kThreadArm');
-    final int livenessBranch = threadMain.indexOf(
-      'msg.message==WM_TIMER&&liveness_timer',
-      armBranch,
+    final String armCode = balancedBlockFrom(
+      threadMain,
+      anchorIndex(threadMain, 'msg.message==kThreadArm'),
+      what: 'kThreadArm 分支',
     );
-    final String armCode = threadMain.substring(armBranch, livenessBranch);
     expect(
       armCode.contains('ReconcileSwallowedButtonsWithPhysicalState()'),
       isFalse,
@@ -953,12 +952,12 @@ void main() {
     const String leafContractDeclaration =
         'constexpr SampledInputShieldContract '
         'kLeafAquaplusSampledInputShieldContract =';
-    final int leafContractStart = hookSource.indexOf(leafContractDeclaration);
-    final int leafContractEnd = hookSource.indexOf('};', leafContractStart);
-    expect(leafContractStart, greaterThanOrEqualTo(0));
-    expect(leafContractEnd, greaterThan(leafContractStart));
     final String leafContract = compactCode(
-      hookSource.substring(leafContractStart, leafContractEnd),
+      balancedBlockFrom(
+        hookSource,
+        anchorIndex(hookSource, leafContractDeclaration),
+        what: 'kLeafAquaplusSampledInputShieldContract',
+      ),
     );
     final String barrier = compactCode(
       methodBody(

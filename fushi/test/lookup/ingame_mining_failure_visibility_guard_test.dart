@@ -115,8 +115,13 @@ void main() {
       expect(sequenceGate, greaterThanOrEqualTo(0));
       expect(sequenceMatch, greaterThan(sequenceGate));
       expect(textFallback, greaterThan(sequenceMatch));
+      final String sequenceBlock = balancedBlockFrom(
+        resolver,
+        anchorIndex(resolver, 'if(textGeneration!=null)'),
+        what: 'textGeneration!=null 分支',
+      );
       expect(
-        resolver.substring(sequenceMatch, textFallback).contains('returnnull;'),
+        sequenceBlock.contains('returnnull;'),
         isTrue,
         reason: 'generation 存在但未命中必须 fail closed，不能落入文本/containment fallback',
       );
@@ -130,24 +135,26 @@ void main() {
       // 紧跟日文行发出，latest 恒是译文。必须在有界窗口内按原文精确回查，且回查排在
       // fail-closed 之后、containment 之前（tenshi_sz 真机，2026-09-04）。
       // generation 精确匹配也是同形的 reversed 循环，必须从文本回退锚点之后开始找。
-      final int recentExact = resolver.indexOf(
+      final int recentExact = anchorIndex(
+        resolver,
         'for(finalTexthookerLineEntryentryinlines.reversed)',
-        textFallback,
+        from: textFallback,
       );
       final int containment = resolver.indexOf('normalizedLatest.contains(');
       expect(recentExact, greaterThan(textFallback));
       expect(containment, greaterThan(recentExact));
+      final String recentLoop = balancedBlockFrom(
+        resolver,
+        recentExact,
+        what: '原文回查循环',
+      );
       expect(
-        resolver
-            .substring(recentExact, containment)
-            .contains('_ingameMiningRecentLineWindow'),
+        recentLoop.contains('_ingameMiningRecentLineWindow'),
         isTrue,
         reason: '原文回查必须有界，不能扫整场会话',
       );
       expect(
-        resolver
-            .substring(recentExact, containment)
-            .contains('entry.text==line'),
+        recentLoop.contains('entry.text==line'),
         isTrue,
         reason: '回查只认逐字相等（另允许去空白相等），不做包含',
       );

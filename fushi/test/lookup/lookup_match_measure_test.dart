@@ -107,9 +107,14 @@ void main() {
       final String src = _read(
         'lib/src/pages/implementations/reader_fushi/lookup.part.dart',
       );
-      final int route = src.indexOf('await _routeLookupToCompanion(data');
-      expect(route, greaterThan(0));
-      final String branch = src.substring(route, src.indexOf('return;', route));
+      const String marker = 'await _routeLookupToCompanion(data';
+      expect(src, contains(marker));
+      final String branch = src
+          .split(marker)
+          .sublist(1)
+          .join(marker)
+          .split('return;')
+          .first;
       expect(branch, contains('controller != null'));
       expect(branch, contains('measureLookupMatchGraphemes('));
       expect(
@@ -126,12 +131,14 @@ void main() {
       final String src = _read(
         'lib/src/pages/implementations/video_fushi/lookup_favorite.part.dart',
       );
-      final int route = src.indexOf('await routeCompanionLookup(');
-      expect(route, greaterThan(0));
-      final String branch = src.substring(
-        route,
-        src.indexOf('_lastLookupPositionMs', route),
-      );
+      const String marker = 'await routeCompanionLookup(';
+      expect(src, contains(marker));
+      final String branch = src
+          .split(marker)
+          .sublist(1)
+          .join(marker)
+          .split('_lastLookupPositionMs')
+          .first;
       expect(branch, contains('measureLookupMatchGraphemes('));
       expect(branch, contains('ref.read(dictionaryLookupProvider)'));
       expect(branch, isNot(contains('return 0;\n    }')));
@@ -145,11 +152,15 @@ void main() {
       final String src = _read(
         'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       );
-      final int route = src.indexOf(
-        'await routeCompanionLookup(text: term, sentence: _lastSentence)',
-      );
-      expect(route, greaterThan(0));
-      final String branch = src.substring(route, src.indexOf('return;', route));
+      const String marker =
+          'await routeCompanionLookup(text: term, sentence: _lastSentence)';
+      expect(src, contains(marker));
+      final String branch = src
+          .split(marker)
+          .sublist(1)
+          .join(marker)
+          .split('return;')
+          .first;
       expect(
         branch,
         contains('measureLookupMatchGraphemes(_matchSearch, term)'),

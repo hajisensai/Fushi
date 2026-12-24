@@ -13,6 +13,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 
+import '../helpers/source_guard.dart';
+
 const String _ipcHeader = '../native/galgame_hook/include/voice_hook_ipc.h';
 const String _registryHeader =
     '../native/galgame_hook/hook/geometry_provider_registry.h';
@@ -34,9 +36,11 @@ Map<String, int> _ipcConstants() {
 Set<String> _nativePairs() {
   final Map<String, int> constants = _ipcConstants();
   final String source = File(_registryHeader).readAsStringSync();
-  final int start = source.indexOf('kLookupGeometryProductionProviderPairs[]');
-  expect(start, greaterThan(0), reason: 'native 白名单表改名了，更新守卫');
-  final String table = source.substring(start, source.indexOf('};', start));
+  final String table = balancedBlockFrom(
+    source,
+    anchorIndex(source, 'kLookupGeometryProductionProviderPairs[]'),
+    what: 'kLookupGeometryProductionProviderPairs',
+  );
   final Set<String> pairs = <String>{};
   for (final RegExpMatch m in RegExp(
     r'\{\s*(kLookupGeometryProvider\w+),\s*(kLookupGeometryProviderId\w+)\s*\}',
@@ -53,9 +57,7 @@ Set<String> _nativePairs() {
 
 Set<String> _runnerPairs() {
   final String source = File(_runnerHeader).readAsStringSync();
-  final int start = source.indexOf('IsProductionProviderPair(');
-  expect(start, greaterThan(0), reason: 'runner 白名单函数改名了，更新守卫');
-  final String body = source.substring(start, source.indexOf('\n}\n', start));
+  final String body = methodBody(source, 'IsProductionProviderPair(');
   final Set<String> pairs = <String>{};
   for (final RegExpMatch c in RegExp(
     r'case (\d+)u:[^\n]*\n\s*return ([^;]+);',
@@ -99,11 +101,10 @@ void main() {
     final String source = File(
       'windows/runner/attached_text_surface_window.cpp',
     ).readAsStringSync();
-    final int start = source.indexOf(
+    final String body = methodBody(
+      source,
       'bool AttachedTextSurfaceWindow::NativeProviderPreferred() const {',
     );
-    expect(start, greaterThan(0));
-    final String body = source.substring(start, source.indexOf('\n}\n', start));
     expect(body, contains('IsProductionProviderPair('));
     expect(body, isNot(contains('provider_id ==')));
   });
