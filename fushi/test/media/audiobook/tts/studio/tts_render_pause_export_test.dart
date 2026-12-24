@@ -6,6 +6,7 @@ import 'package:fushi/src/media/audiobook/audiobook_duration_probe.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi_engine/media/audio/mp4_presentation_duration.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
@@ -740,8 +741,8 @@ void main() {
         chapters.add(out);
         durations.add((await readMp4PresentationDurationMs(out))!);
       }
-      // 句段前后各垫一帧静音。
-      expect(durations, <int>[1546, 746]);
+      // 句段前后各垫一帧静音（1546.44 / 746.44 ms，ffmpeg 写 mvhd 时向上取整）。
+      expect(durations, <int>[1547, 747]);
       final File cover = File(p.join(tmp.path, 'cover.png'));
       final FfmpegRunResult png = await backend.run(<String>[
         '-y',
@@ -802,7 +803,9 @@ void main() {
       expect(info, contains('Subtitle: mov_text'));
       expect(info, contains('著者'));
       expect(
-        ((await readMp4PresentationDurationMs(m4b))! - 2200).abs(),
+        ((await readMp4PresentationDurationMs(m4b))! -
+                (durations[0] + durations[1]))
+            .abs(),
         lessThan(60),
       );
     },

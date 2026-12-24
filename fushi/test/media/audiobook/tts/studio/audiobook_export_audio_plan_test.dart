@@ -879,21 +879,28 @@ void main() {
       expect(info, contains('(attached pic)'));
       expect(info, contains('Subtitle: mov_text'));
       expect(info, contains('Invented Author'));
-      // 章节起点 = 前面文件的实际时长之和 + 该章首句在文件内的起点（100 ms），
-      // 误差在 AAC 帧粒度内。
+      // 章节起点 = 前面文件在成品里真正占的时长 + 该章首句在文件内的起点（100 ms）。占的
+      // 时长是整数个 AAC 帧：前导一帧 + 内容向上取整（BUG-6437）。
+      double framed(int ms) => ((ms * 48 / 1024).ceil() + 1) * 1024 / 48;
       final RegExpMatch second = RegExp(
         r'Chapter #0:1: start (\d+\.\d+)',
       ).firstMatch(info)!;
       expect(
-        (double.parse(second.group(1)!) * 1000 - 1600).abs(),
-        lessThan(30),
+        double.parse(second.group(1)!) * 1000,
+        closeTo(framed(1500) + 100, 2),
       );
       final RegExpMatch third = RegExp(
         r'Chapter #0:2: start (\d+\.\d+)',
       ).firstMatch(info)!;
-      expect((double.parse(third.group(1)!) * 1000 - 2300).abs(), lessThan(30));
+      expect(
+        double.parse(third.group(1)!) * 1000,
+        closeTo(framed(1500) + framed(700) + 100, 2),
+      );
       final int total = (await readMp4PresentationDurationMs(out))!;
-      expect((total - 2700).abs(), lessThan(60));
+      expect(
+        total,
+        closeTo(framed(1500) + framed(700) + framed(500) - 1024 / 48, 3),
+      );
       // 整本解码无错（BUG-6016 的坏文件在这里会报 invalid zero block size 等）。
       final FfmpegRunResult decode = await backend.run(<String>[
         '-v',

@@ -167,10 +167,10 @@ void main() {
       );
       expect(
         floor('filters'),
-        containsAll(<String>[
+        containsAll(<String>{
           for (final String f in args[args.indexOf('-af') + 1].split(','))
             f.split('=').first,
-        ]),
+        }),
       );
       expect(floor('encoders'), contains(codec.encoder));
     }

@@ -28,6 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show serializeAudioCuesToSrt;
+import 'package:fushi_engine/media/audio/mp4_audio_frames.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart'
@@ -270,10 +271,76 @@ class AudiobookExportCover {
       streamIndex == null ? '$input:v:0' : '$input:$streamIndex';
 }
 
-/// 导出的 ffmpeg 参数。输入依次是：0 拼接清单、1 FFMETADATA、（有字幕时）字幕 SRT、
+/// [joinAudiobookTracks] 的产物：[path] 是接好的单个文件，[durationsMs] 是每个来源文件在它
+/// 里面占的时长（按各文件声音起点的间隔，累加不带舍入误差）。
+typedef AudiobookJoinedAudio = ({String path, List<int> durationsMs});
+
+/// 帧数据超过这么多就不自己接（采样表用 32 位偏移）。
+const int _kMaxJoinedBytes = 0xF0000000;
+
+/// 把 [files] 的编码帧原样接成 [outputPath]。
+///
+/// 不能交给 ffmpeg 的 concat 直接拷贝：它把每个文件的编码器前导与末帧补齐都留在声音里，而
+/// 按呈现时长累加的时间轴不含它们，字幕与章节每过一个文件就早 20～50 毫秒，越往后越多
+/// （BUG-6437）。这里按真实帧数算每个文件的起点，前导只在整个文件开头扣一次。
+///
+/// 有文件不是逐帧可读的 MP4 / M4A（MP3、FLAC…）、编码参数不同，或总量太大时返回 null。
+Future<AudiobookJoinedAudio?> joinAudiobookTracks({
+  required List<String> files,
+  required String outputPath,
+}) async {
+  final List<Mp4AudioTrack> tracks = <Mp4AudioTrack>[];
+  int bytes = 0;
+  for (final String file in files) {
+    final Mp4AudioTrack track;
+    try {
+      track = await readMp4AudioTrack(file);
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      // 读不到的文件交给 ffmpeg，由它的失败信息如实报出来。
+      return null;
+    }
+    if (tracks.isNotEmpty &&
+        (track.codec != tracks.first.codec ||
+            track.sampleRate != tracks.first.sampleRate ||
+            track.samplesPerFrame != tracks.first.samplesPerFrame)) {
+      return null;
+    }
+    tracks.add(track);
+    for (final int size in track.sizes) {
+      bytes += size;
+    }
+  }
+  if (tracks.isEmpty || bytes > _kMaxJoinedBytes) return null;
+  await writeMp4AudioFrames(
+    outputPath: outputPath,
+    runs: <Mp4FrameRun>[
+      for (final Mp4AudioTrack t in tracks) Mp4FrameRun.whole(t),
+    ],
+  );
+  int msOf(int samples) => (samples * 1000 / tracks.first.sampleRate).round();
+  final List<int> startsMs = <int>[];
+  int at = 0;
+  for (final Mp4AudioTrack t in tracks) {
+    startsMs.add(msOf(at + t.primingSamples - tracks.first.primingSamples));
+    at += t.frameCount * t.samplesPerFrame;
+  }
+  startsMs.add(msOf(at - tracks.first.primingSamples));
+  return (
+    path: outputPath,
+    durationsMs: <int>[
+      for (int i = 0; i < tracks.length; i++) startsMs[i + 1] - startsMs[i],
+    ],
+  );
+}
+
+/// 导出的 ffmpeg 参数。输入依次是：0 音频（接好的单个文件 [joinedPath]，没有时是拼接清单
+/// [listPath]）、1 FFMETADATA、（有字幕时）字幕 SRT、
 /// （有封面时）封面来源。字幕转 `mov_text` 封进去，音频与封面照旧 `-c copy`。
 List<String> buildAudiobookExportArgs({
   required String listPath,
+  String? joinedPath,
   required String metadataPath,
   required AudiobookExportCover? cover,
   required String? subtitlePath,
@@ -284,12 +351,14 @@ List<String> buildAudiobookExportArgs({
   final int? coverInput = cover == null ? null : (subtitlePath == null ? 2 : 3);
   return <String>[
     '-y',
-    '-f',
-    'concat',
-    '-safe',
-    '0',
-    '-i',
-    listPath,
+    if (joinedPath != null) ...<String>['-i', joinedPath] else ...<String>[
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      listPath,
+    ],
     '-f',
     'ffmetadata',
     '-i',
@@ -688,7 +757,7 @@ Future<String?> exportAudiobookM4b({
     // 拼接的输入：拷贝时就是源文件，重新编码时是统一参数后的中间文件。时长按实际
     // 进拼接的文件取，单时间轴（字幕 / 章节）与拼出来的音频一致。
     final List<String> concatFiles;
-    final List<int> durations;
+    final List<int> probedDurations;
     final bool ipodCodec;
     switch (plan) {
       case AudiobookExportReencode(:final AudiobookReencodeTarget target):
@@ -707,17 +776,26 @@ Future<String?> exportAudiobookM4b({
               logLabel: logLabel,
             );
         concatFiles = encoded.files;
-        durations = encoded.durationsMs;
+        probedDurations = encoded.durationsMs;
         ipodCodec = true;
       case AudiobookExportCopy(:final bool ipodCompatible):
         concatFiles = files;
-        durations = <int>[
+        probedDurations = <int>[
           for (final AudiobookProbedAudio a in probed) a.durationMs,
         ];
         ipodCodec = ipodCompatible;
       case AudiobookExportImpossible():
         throw StateError('unreachable');
     }
+    // 只有一个文件时没有相接的误差，直接交给 ffmpeg。
+    final AudiobookJoinedAudio? joined = concatFiles.length < 2
+        ? null
+        : await joinAudiobookTracks(
+            files: concatFiles,
+            outputPath: p.join(work.path, 'joined.m4a'),
+          );
+    token.throwIfCancelled();
+    final List<int> durations = joined?.durationsMs ?? probedDurations;
     final double packagingStart = plan is AudiobookExportReencode
         ? kAudiobookReencodeProgressShare
         : 0;
@@ -778,6 +856,7 @@ Future<String?> exportAudiobookM4b({
     }
     final List<String> args = buildAudiobookExportArgs(
       listPath: listPath,
+      joinedPath: joined?.path,
       metadataPath: metadataPath,
       cover: cover,
       subtitlePath: subtitlePath,

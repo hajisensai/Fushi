@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_build.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
@@ -507,18 +508,22 @@ void main() {
         );
         expect(now.manifest.durationsMs, <int>[600, 1234, 700]);
 
-        final String wav = p.join(tmp.path, 'out.wav');
-        final FfmpegRunResult r = await backend.run(<String>[
-          '-y', '-i', now.audioPath, '-ac', '1', '-ar', '48000', //
-          '-c:a', 'pcm_s16le', '-bitexact', '-f', 'wav', wav,
-        ], const Duration(seconds: 60));
-        expect(r.isSuccess, isTrue, reason: r.failureSummary);
-        final Uint8List bytes = await File(wav).readAsBytes();
-        final Int16List pcm = Int16List.sublistView(
-          bytes,
-          44,
-          bytes.length - bytes.length % 2,
-        );
+        Future<Int16List> decode(String path) async {
+          final String wav = '$path.wav';
+          final FfmpegRunResult r = await backend.run(<String>[
+            '-y', '-i', path, '-ac', '1', '-ar', '48000', //
+            '-c:a', 'pcm_s16le', '-bitexact', '-f', 'wav', wav,
+          ], const Duration(seconds: 60));
+          expect(r.isSuccess, isTrue, reason: r.failureSummary);
+          final Uint8List bytes = await File(wav).readAsBytes();
+          return Int16List.sublistView(
+            bytes,
+            44,
+            bytes.length - bytes.length % 2,
+          );
+        }
+
+        Int16List pcm = await decode(now.audioPath);
         int peak(int fromMs, int toMs) {
           int out = 0;
           for (int i = fromMs * 48; i < math.min(toMs * 48, pcm.length); i++) {
@@ -543,6 +548,49 @@ void main() {
         final int total = (await readMp4PresentationDurationMs(now.audioPath))!;
         expect(total, now.manifest.fileDurationMs);
         expect((pcm.length / 48 - total).abs(), lessThan(30));
+
+        // M4B 导出：章文件不重编、直接相接。章数取多一点：误差会逐章累积（BUG-6437）。
+        const int chapters = 12;
+        final AudiobookJoinedAudio joined = (await joinAudiobookTracks(
+          files: List<String>.filled(chapters, now.audioPath),
+          outputPath: p.join(tmp.path, 'joined.m4a'),
+        ))!;
+        final File meta = File(p.join(tmp.path, 'meta.txt'));
+        await meta.writeAsString(
+          buildFfmetadata(
+            title: 'b',
+            artist: null,
+            chapters: const <AudiobookExportChapter>[],
+          ),
+        );
+        final String book = p.join(tmp.path, 'book.m4b');
+        final FfmpegRunResult muxed = await backend.run(
+          buildAudiobookExportArgs(
+            listPath: '',
+            joinedPath: joined.path,
+            metadataPath: meta.path,
+            cover: null,
+            subtitlePath: null,
+            muxer: opus ? 'mp4' : 'ipod',
+            outputPath: book,
+          ),
+          const Duration(seconds: 60),
+        );
+        expect(muxed.isSuccess, isTrue, reason: muxed.failureSummary);
+        pcm = await decode(book);
+        for (int chapter = 0; chapter < chapters; chapter++) {
+          final int start = joined.durationsMs
+              .take(chapter)
+              .fold(0, (int a, int b) => a + b);
+          for (int k = 0; k < 3; k++) {
+            final int at = start + starts[k];
+            int onset = at - 300;
+            while (onset < at + 300 && peak(onset, onset + 1) < 1500) {
+              onset++;
+            }
+            expect(onset, closeTo(at, 5), reason: '第 $chapter 章第 $k 句');
+          }
+        }
       },
       skip: exe == null || exe.isEmpty ? 'FUSHI_FFMPEG not set' : false,
     );
