@@ -148,6 +148,94 @@ void main() {
     );
   });
 
+  group('网页视频：只能要 / 不要（反馈 riEwJuzcZl）', () {
+    AdvancedMiningCapabilities web({MiningRequestOverrides? preset}) =>
+        AdvancedMiningCapabilities(
+          matched: '草',
+          deck: host.deck(),
+          sections: AdvancedMiningSections(
+            sentence: host.sentence(),
+            audio: const AdvancedMiningAudioSection.keepOrOmit(),
+            videoImage: const AdvancedMiningVideoImageSection.modesOnly(
+              modes: <VideoMiningImageMode>[
+                VideoMiningImageMode.gif,
+                VideoMiningImageMode.currentFrame,
+              ],
+              defaultMode: VideoMiningImageMode.currentFrame,
+            ),
+          ),
+          preset: preset,
+          onConfirm: (MiningRequestOverrides _, {String? wordAudioUrl}) async =>
+              true,
+        );
+
+    test('没有帧时刻也能选静态方式；不动 = 一键「+」', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(web()),
+      );
+      expect(c.videoImageMode, VideoMiningImageMode.currentFrame);
+      expect(c.buildOverrides().isEmpty, isTrue);
+    });
+
+    test('去掉音频和图片 → omitAudio + omitImage', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(web()),
+      );
+      c.setOmitAudio(true);
+      c.selectVideoImageMode(null);
+      final MiningRequestOverrides o = c.buildOverrides();
+      expect(o.omitAudio, isTrue);
+      expect(o.omitImage, isTrue);
+    });
+
+    test('从方案按钮进来：方案是默认值，没改的项原样带回，改了的以对话框为准', () async {
+      const MiningRequestOverrides preset = MiningRequestOverrides(
+        omitAudio: true,
+        omitImage: true,
+        noteTypeName: 'Sentence',
+        fieldTemplates: <String, String>{'Expression': '{reading}'},
+      );
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(web(preset: preset)),
+      );
+      expect(c.omitAudio, isTrue);
+      expect(c.videoImageMode, isNull);
+      expect(c.buildOverrides().toJson(), preset.toJson());
+
+      c.setOmitAudio(false);
+      c.selectVideoImageMode(VideoMiningImageMode.gif);
+      final MiningRequestOverrides o = c.buildOverrides();
+      expect(o.omitAudio, isFalse);
+      expect(o.omitImage, isFalse);
+      expect(o.videoImageMode, VideoMiningImageMode.gif.wireName);
+      expect(o.noteTypeName, 'Sentence');
+
+      await c.resetToDefaults();
+      expect(c.buildOverrides().toJson(), preset.toJson());
+    });
+
+    test('页面没给的分区：方案的「不要」照旧生效', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(
+          AdvancedMiningCapabilities(
+            matched: '草',
+            sections: AdvancedMiningSections.none,
+            preset: const MiningRequestOverrides(
+              deckName: 'D',
+              omitAudio: true,
+              omitImage: true,
+            ),
+            onConfirm:
+                (MiningRequestOverrides _, {String? wordAudioUrl}) async =>
+                    true,
+          ),
+        ),
+      );
+      final MiningRequestOverrides o = c.buildOverrides();
+      expect((o.deckName, o.omitAudio, o.omitImage), ('D', true, true));
+    });
+  });
+
   group('漫画裁切', () {
     test('模型可用：默认所在分镜，确认带 crop + 页号', () async {
       final AdvancedMiningController c = await loaded(

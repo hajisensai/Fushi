@@ -1557,6 +1557,11 @@ final SettingsCliList popupHeaderButtonsCliList = SettingsCliList(
     ),
     SettingsCliParam('omit_audio', help: 'true = 不要句子音频', required: false),
     SettingsCliParam('omit_image', help: 'true = 不要卡图', required: false),
+    SettingsCliParam(
+      'open_advanced',
+      help: 'true = 点按先打开高级制卡，确认后才制卡',
+      required: false,
+    ),
     SettingsCliParam('hidden', help: 'true = 在词条头上隐藏', required: false),
     SettingsCliParam(
       'position',

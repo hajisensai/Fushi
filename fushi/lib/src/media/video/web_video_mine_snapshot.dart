@@ -1,0 +1,74 @@
+import 'package:fushi/src/media/video/web_video_session.dart'
+    show webVideoDirectMineVideoId;
+import 'package:fushi/src/mining/web_mine_queue_store.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_engine/sync/immersion_mine_payload.dart';
+
+/// 网页视频制一句卡时，点下那一刻冻结的全部输入。
+///
+/// 同一份快照要么交给 YouTube 直裁（[directPayload]），要么进重放队列（[enqueueTo]）；直裁
+/// 失败退回队列时已过了几秒，用户可能换了集 / 换了字幕轨，所以两条路都只读这里，不再回头
+/// 问页面。原生播放器页的网页档与网页播放器页、本机弹窗与手机遥控四个入口都构造它：此前
+/// 四处各抄一遍，句子取锚点字幕、时间窗漏算字幕延迟的错各处都有（BUG-6490）。
+class WebVideoMineSnapshot {
+  const WebVideoMineSnapshot({
+    required this.bookUid,
+    required this.videoKey,
+    required this.href,
+    required this.documentTitle,
+    required this.fields,
+    required this.sentence,
+    required this.cueSentence,
+    required this.subtitleTracks,
+    required this.sentenceStartMs,
+    required this.sentenceEndMs,
+    required this.clipStartMs,
+    required this.clipEndMs,
+  });
+
+  final String bookUid;
+  final String videoKey;
+  final String href;
+  final String? documentTitle;
+  final Map<String, String> fields;
+
+  final String sentence;
+  final String? cueSentence;
+  final SubtitleTrackTexts? subtitleTracks;
+
+  /// 制卡句**未留白**的时间窗，播放器轴（已计入字幕延迟）。重放按它定位到站点播放器，首尾
+  /// 余量由录制端自己加（`WebMineReplayRunner.preRollMs` / `tailMs`）。
+  final int sentenceStartMs;
+  final int sentenceEndMs;
+
+  /// 含首尾留白的时间窗，播放器轴：YouTube 直裁按它裁，服务端不再加留白（BUG-3350）。
+  final int clipStartMs;
+  final int clipEndMs;
+
+  /// 能直裁的 YouTube 视频 id；null = 只能入队重放。
+  String? get youtubeVideoId => webVideoDirectMineVideoId(href);
+
+  ImmersionMinePayload directPayload(String youtubeVideoId) =>
+      ImmersionMinePayload(
+        fields: fields,
+        sentence: sentence,
+        cueSentence: cueSentence,
+        subtitleTracks: subtitleTracks,
+        documentTitle: documentTitle,
+        youtubeVideoId: youtubeVideoId,
+        clipStartMs: clipStartMs,
+        clipEndMs: clipEndMs,
+      );
+
+  Future<int> enqueueTo(WebMineQueueStore store) => store.enqueue(
+    bookUid: bookUid,
+    videoKey: videoKey,
+    href: href,
+    cueStartMs: sentenceStartMs,
+    cueEndMs: sentenceEndMs,
+    sentence: sentence,
+    cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
+    fields: fields,
+  );
+}

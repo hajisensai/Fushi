@@ -190,6 +190,8 @@
   "popup_mining_scheme_no_fields": "先在 Anki 設定裡取得設定才能改欄位。",
   "popup_mining_scheme_omit_audio": "不要句子音訊",
   "popup_mining_scheme_omit_image": "不要卡圖",
+  "popup_mining_scheme_open_advanced": "點按先打開進階製卡",
+  "popup_mining_scheme_open_advanced_hint": "製卡前先調句子、音訊和圖片，預設值取這顆按鈕的設定。",
   "popup_mining_scheme_subtitle": "額外的製卡按鈕",
   "popup_mining_scheme_summary_fields": "改了 ${count} 個欄位",
   "popup_mining_target_empty": "還沒有可選的配置或牌組，請先在設定裡連接 Anki。",

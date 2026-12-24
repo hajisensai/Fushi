@@ -4887,9 +4887,58 @@ async function testAdvancedMiningButtonOpensHostDialog() {
       entryIndex: 1, matched: '事典', expression: '事典', reading: '事典',
       // 对话框单词音频分区的请求：同一个 wordAudioRequestOf 构造（BUG-5946）。
       wordAudio: { expression: '事典', reading: '事典', matched: '事典', dictionary: '' },
+      slot: 'mine',
     });
   assert.equal(calls.some(([name]) => name === 'openSentenceContextModal'), false,
     'the in-app surface has a single entry point');
+}
+
+// 反馈 riEwJuzcZl：「点按先打开高级制卡」的方案按钮。点它只开对话框（带自己的槽位），确认后按槽位
+// 回点才真正制卡、覆盖项是方案的；没有高级制卡宿主（浏览器扩展）时照常直接制卡。
+async function testSchemeButtonOpensAdvancedMiningThenMinesItself() {
+  const overrides = {omitAudio: true};
+  const load = (advanced) => {
+    const context = loadPopup();
+    const calls = [];
+    context.window.__fushiHeaderButtons = {
+      order: [], hidden: [],
+      schemes: {'scheme:quiet': {label: 'Quiet', overrides, openAdvanced: true}},
+    };
+    context.window.flutter_inappwebview.callHandler = (name, payload) => {
+      calls.push([name, payload]);
+      if (name === 'duplicateCheck') return Promise.resolve(false);
+      if (name === 'mineEntry') return Promise.resolve({ankiConnect: true, noteId: 9});
+      return Promise.resolve(null);
+    };
+    if (advanced) context.window.advancedMiningEnabled = true;
+    mountEntriesWith(context, ['辞書', '事典']);
+    return { context, calls };
+  };
+  const named = (calls, name) => calls.filter(([n]) => n === name);
+
+  const { context, calls } = load(true);
+  await flush();
+  const entry = context.window.__fushiRoot.children[0].children[1];
+  await findByClassDeep(entry, 'mine-scheme-button').onclick();
+  await flush();
+  assert.equal(named(calls, 'mineEntry').length, 0, 'the click only opens the dialog');
+  assert.equal(named(calls, 'openAdvancedMining').length, 1);
+  assert.equal(named(calls, 'openAdvancedMining')[0][1].slot, 'scheme:quiet');
+  assert.equal(named(calls, 'openAdvancedMining')[0][1].entryIndex, 1);
+
+  assert.equal(await context.window.fushiPopupMineEntryByIndex(1, null, 'scheme:quiet'), true);
+  await flush();
+  assert.equal(named(calls, 'openAdvancedMining').length, 1, 'the confirm does not reopen it');
+  assert.equal(named(calls, 'mineEntry').length, 1);
+  assert.deepStrictEqual(
+    JSON.parse(named(calls, 'mineEntry')[0][1].miningOverrides), overrides);
+
+  const plain = load(false);
+  await flush();
+  const first = plain.context.window.__fushiRoot.children[0].children[0];
+  await findByClassDeep(first, 'mine-scheme-button').onclick();
+  await flush();
+  assert.equal(named(plain.calls, 'mineEntry').length, 1, 'no dialog host: mines directly');
 }
 
 async function testAdvancedMiningButtonGating() {
@@ -5104,6 +5153,7 @@ Promise.all([
   testAdjustContextButtonSnapshotsSelectionForConfirm(),
   testAdvancedMiningButtonOpensHostDialog(),
   testAdvancedMiningButtonGating(),
+  testSchemeButtonOpensAdvancedMiningThenMinesItself(),
   testEntryDomIndexForHandoff(),
   testShortcutMineUsesLiveSelection(),
   testShortcutMineCapturesLiveSelection(),

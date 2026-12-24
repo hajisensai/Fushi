@@ -179,6 +179,25 @@ void main() {
     expect(cap.cover, isNotNull, reason: '中点封面照截，合片段失败时兜底');
   });
 
+  test('这一句不要图片：capture 关掉采帧，只留中点封面', () async {
+    final _FakeClock clock = _FakeClock();
+    final _FakeHost host = _FakeHost(clock);
+    clock.host = host;
+    final WebMineReplayRunner r = _runner(
+      host,
+      clock,
+      audio: _FakeAudio(),
+      captureFrames: true,
+    );
+    final WebMineReplayCapture cap = await r.capture(
+      cueStartMs: 10000,
+      cueEndMs: 13000,
+      captureFrames: false,
+    );
+    expect(cap.frames, isEmpty);
+    expect(cap.warnings, isEmpty, reason: cap.warnings.join(','));
+  });
+
   test('无 loopback（非 Windows / 插件缺失）：只截帧、audio null、warning 说明', () async {
     final _FakeClock clock = _FakeClock();
     final _FakeHost host = _FakeHost(clock);

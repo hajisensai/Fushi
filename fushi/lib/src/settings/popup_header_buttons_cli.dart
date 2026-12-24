@@ -75,6 +75,7 @@ Map<String, Object?> _record(PopupHeaderButtonsConfig config, int index) {
       'field_templates': scheme.fieldTemplates,
       'omit_audio': scheme.omitAudio,
       'omit_image': scheme.omitImage,
+      'open_advanced': scheme.openAdvanced,
     },
   };
 }
@@ -113,6 +114,7 @@ PopupMiningScheme _applySchemeFields(
   final String? templates = fields['field_templates'];
   final String? omitAudio = fields['omit_audio'];
   final String? omitImage = fields['omit_image'];
+  final String? openAdvanced = fields['open_advanced'];
   return scheme.copyWith(
     label: label?.trim(),
     deckName: deck == null ? null : _optionalName(deck),
@@ -122,6 +124,9 @@ PopupMiningScheme _applySchemeFields(
     fieldTemplates: templates == null ? null : _parseTemplates(templates),
     omitAudio: omitAudio == null ? null : _parseBool(omitAudio, 'omit_audio'),
     omitImage: omitImage == null ? null : _parseBool(omitImage, 'omit_image'),
+    openAdvanced: openAdvanced == null
+        ? null
+        : _parseBool(openAdvanced, 'open_advanced'),
   );
 }
 
@@ -161,6 +166,7 @@ Future<Map<String, Object?>> updatePopupHeaderButtonForCli(
     'field_templates',
     'omit_audio',
     'omit_image',
+    'open_advanced',
   };
   final Iterable<String> schemeGiven = fields.keys.where(schemeFields.contains);
   if (schemeGiven.isNotEmpty) {

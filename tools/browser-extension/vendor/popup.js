@@ -8550,6 +8550,29 @@ function createEntryHeader(entry, idx) {
     // overrides，宿主走 isDuplicateFor / findMatchingNotesFor），所以「+」已制卡不会让「+假名」也画 ✓，
     // 「+」那张还在后台写入也不挡「+假名」另起一张。快捷键 / 高级制卡回点 / 宿主刷新入口找的
     // `.mine-button` 只有一键「+」带，方案按钮挂 `.mine-scheme-button`。
+    const advancedMiningAvailable = () =>
+        window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
+    // 词条在 :scope > .entry 里的稳定 DOM 序：与确认制卡回点的 fushiPopupMineEntryByIndex 同一套索引。
+    const entryDomIndexOf = (button) => {
+        const entryEl = button.closest('.entry');
+        if (!entryEl || !entryEl.parentNode) return 0;
+        const siblings = entryEl.parentNode.querySelectorAll(':scope > .entry');
+        return Math.max(0, Array.prototype.indexOf.call(siblings, entryEl));
+    };
+    // 打开宿主的「高级制卡」对话框。slot = 从哪颗制卡按钮进来，确认时回点同一颗。
+    //
+    // BUG-1326：参数必须原样传**对象**（与本文件其余 callHandler 一致）。曾经独一份地
+    // JSON.stringify 过，宿主 handler 只认 Map，于是 entryIndex 恒退化成 0、matched 恒为空——
+    // 「确认制卡」永远去点第一个词条的按钮。
+    // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时按它们找回
+    // 同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，同样只由
+    // wordAudioRequestOf 构造（BUG-5946），选过发音时带上它的身份。
+    const openAdvancedMiningDialog = (button, slot) => {
+        const wordAudio = wordAudioRequestOf(entry);
+        __fushiPopupBridge.callHandler(
+            'openAdvancedMining',
+            { entryIndex: entryDomIndexOf(button), matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))), slot: slot });
+    };
     const buildMineButton = (scheme) => {
         const slot = scheme ? scheme.slot : 'mine';
         const schemeOverrides = scheme && scheme.overrides && typeof scheme.overrides === 'object'
@@ -8663,6 +8686,16 @@ function createEntryHeader(entry, idx) {
                 // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
                 if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
                     delete mineButton.dataset.fushiSuppressClick;
+                    return;
+                }
+                // 「点按先打开高级制卡」的方案按钮（反馈 riEwJuzcZl）：这一下只开对话框，确认后宿主经
+                // fushiPopupMineEntryByIndex 回点本按钮（confirmed）才真正制卡。后台那张还在写入 /
+                // 等着重试时照常走下面的分支，不再开一次对话框。
+                const confirmed = mineButton.__fushiMineConfirmedOnce === true;
+                mineButton.__fushiMineConfirmedOnce = false;
+                if (!confirmed && !openChooser && !queuedLocally && !retryToken &&
+                    scheme && scheme.openAdvanced && advancedMiningAvailable()) {
+                    openAdvancedMiningDialog(mineButton, slot);
                     return;
                 }
                 // Single-flight guard against double-firing one click. Always cleared
@@ -9095,6 +9128,7 @@ function createEntryHeader(entry, idx) {
                     slot: schemeSlot,
                     label,
                     overrides: scheme.overrides,
+                    openAdvanced: scheme.openAdvanced === true,
                 }));
             }
         }
@@ -9176,7 +9210,7 @@ function createEntryHeader(entry, idx) {
         buttonsContainer.appendChild(buildSentenceEditButton());
     }
 
-    const advancedMining = window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
+    const advancedMining = advancedMiningAvailable();
     const contextPreview = window.sentenceContextPreviewEnabled && fushiHasBridge('openSentenceContextModal');
     if (miningEnabled && (advancedMining || contextPreview)) {
         const adjustBtn = el('button', {
@@ -9190,31 +9224,12 @@ function createEntryHeader(entry, idx) {
                 snapshotSelection();
             },
             onclick: function() {
-                // entryIndex 用点击时的稳定 DOM 序（:scope > .entry），与确认制卡回点的
-                // fushiPopupMineEntryByIndex 同一套索引。
-                var entryEl = adjustBtn.closest('.entry');
-                var idx = 0;
-                if (entryEl && entryEl.parentNode) {
-                    var siblings = entryEl.parentNode.querySelectorAll(':scope > .entry');
-                    idx = Array.prototype.indexOf.call(siblings, entryEl);
-                    if (idx < 0) idx = 0;
-                }
-                // BUG-1326：参数必须原样传**对象**（与本文件其余 callHandler 一致）。
-                // 曾经独一份地 JSON.stringify 过，宿主 handler 只认 Map（args[0] is
-                // Map），于是 entryIndex 恒退化成 0、matched 恒为空——「确认制卡」永远去
-                // 点第一个词条的按钮（用户在第 2+ 个词条上点，看到的就是「没反应」）。
-                // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时
-                // 按它们找回同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，
-                // 同样只由 wordAudioRequestOf 构造（BUG-5946），选过发音时带上它的身份。
                 if (advancedMining) {
-                    const wordAudio = wordAudioRequestOf(entry);
-                    __fushiPopupBridge.callHandler(
-                        'openAdvancedMining',
-                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))) });
+                    openAdvancedMiningDialog(adjustBtn, 'mine');
                 } else {
                     __fushiPopupBridge.callHandler(
                         'openSentenceContextModal',
-                        { entryIndex: idx, matched: matched });
+                        { entryIndex: entryDomIndexOf(adjustBtn), matched: matched });
                 }
             },
         });
@@ -9419,8 +9434,15 @@ try {
     document.addEventListener('keydown', window.__fushiPopupKeyListener, true);
 } catch (_) { /* 无 document（node 单测直接 require 本文件）：跳过 */ }
 
+// 词条 [entry] 里槽位 [slot] 那颗制卡按钮：'mine' = 一键「+」，其余是绑了方案的按钮。
+function fushiMineButtonOfSlot(entry, slot) {
+    return slot === 'mine' ? entry.querySelector('.mine-button') :
+        Array.from(entry.querySelectorAll('.mine-scheme-button')).find(node => node.dataset.miningSlot === slot) || null;
+}
+
 // BUG-763/766：确认「制卡前调整」原生对话框时，Dart 回点第 idx 个词条（:scope > .entry
 // DOM 序，与打开对话框时的 entryIndex 同源）的制卡按钮，复用其全部制卡/查重/覆写逻辑。
+// [slot]：回点哪颗制卡按钮（默认一键「+」；绑了方案的按钮给它的槽位名）。
 // [miningOverrides]（可选）：这一笔制卡的覆盖项（「调整句子音频」面板），只随这一次回点交给「+」。
 window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine') {
     if (!fushiHasBridge('mineEntry')) return false;
@@ -9431,8 +9453,7 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine'
     const entries = container.querySelectorAll(':scope > .entry');
     const entry = entries[idx];
     if (!entry) return false;
-    const b = slot === 'mine' ? entry.querySelector('.mine-button') :
-        Array.from(entry.querySelectorAll('.mine-scheme-button')).find(node => node.dataset.miningSlot === slot);
+    const b = fushiMineButtonOfSlot(entry, slot);
     if (!b || b.disabled) return false;
     // 回点后**等它落地**再回给 Dart（BUG-2627 审查）：mine 按钮的 onclick 是 async
     // （查重 → 取音 → mineEntry 桥调用），同步 `return true` 只代表「点下去
@@ -9443,25 +9464,27 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine'
     // 覆盖项只交给这一次调用：处理器在第一个 await 之前就读走并清掉；这里调用后再清一次，
     // 处理器提前返回（单飞守卫等）时也不会留给下一次普通点击。
     b.__fushiMiningOverridesOnce = miningOverrides || null;
+    b.__fushiMineConfirmedOnce = true;
     let result;
     try {
         result = typeof b.onclick === 'function' ? b.onclick() : b.click();
     } finally {
         b.__fushiMiningOverridesOnce = null;
+        b.__fushiMineConfirmedOnce = false;
     }
     return Promise.resolve(result).then(() => true);
 };
 
 // 反馈 -K86qlwBg6：「高级制卡」的卡片字段预填。按与 fushiPopupMineEntryByIndex 相同的
 // DOM 序（:scope > .entry）找到第 idx 个词条的「+」，取回它点下去会发出的 payload
-// （按钮上挂的 __fushiBuildMinePayload），不点按钮、不走桥。找不到 → null。
-window.fushiPopupBuildMinePayloadByIndex = async function(idx) {
+// （按钮上挂的 __fushiBuildMinePayload），不点按钮、不走桥。[slot] 同上。找不到 → null。
+window.fushiPopupBuildMinePayloadByIndex = async function(idx, slot = 'mine') {
     const root = __fushiRootNode();
     const first = root && root.querySelector('.entry');
     const container = first && first.parentNode;
     if (!container) return null;
     const entry = container.querySelectorAll(':scope > .entry')[idx];
-    const b = entry && entry.querySelector('.mine-button');
+    const b = entry && fushiMineButtonOfSlot(entry, slot);
     if (!b || typeof b.__fushiBuildMinePayload !== 'function') return null;
     return await b.__fushiBuildMinePayload();
 };

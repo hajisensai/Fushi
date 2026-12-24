@@ -842,7 +842,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _resultWebViewKey,
       lookupContext: () => _resultLookupContext,
       sentenceSection: _capturedSentenceSection,
-    )?.call(index, handoff.matched, handoff.expression, handoff.wordAudio);
+    )?.call(
+      index,
+      handoff.matched,
+      handoff.expression,
+      handoff.wordAudio,
+      handoff.slot,
+    );
   }
 
   /// 主窗结果里没有这个词条（两边词典配置不同步、读音对不上之类）。结果已经摆在

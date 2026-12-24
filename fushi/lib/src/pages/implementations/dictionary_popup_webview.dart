@@ -490,13 +490,19 @@ Map<String, String> applyConfirmMineChoices(
 /// * [wordAudio]：单词音频分区的请求——popup.js 用 `wordAudioRequestOf(entry)` 构造、
 ///   宿主用 [WordAudioRequest.fromJson] 解析（BUG-5946），与 ♪ 同一组音源、同一个 TTS
 ///   兜底口径（含词条的词典）。
+/// * [slot]：从哪颗制卡按钮进来的（一键「+」= [kPopupMineSlot]；绑了方案的按钮是它的槽位名），
+///   对话框以那套方案为默认值，确认时回点同一颗。
 typedef OpenAdvancedMiningCallback =
     Future<void> Function(
       int entryIndex,
       String matched,
       String expression,
       WordAudioRequest wordAudio,
+      String slot,
     );
+
+/// 一键「+」的槽位名（popup.js `fushiPopupMineEntryByIndex` 的默认 `slot`）。
+const String kPopupMineSlot = 'mine';
 
 /// 查词弹窗 / 结果区 WebView 里「选中了一段文本要查」的回调。
 ///
@@ -2279,6 +2285,7 @@ JSON.stringify((function(){
   /// `AdvancedMiningConfirm`。
   Future<bool> mineEntryByIndex(
     int idx, {
+    String slot = kPopupMineSlot,
     required bool releaseWhenPayloadConsumed,
     MiningRequestOverrides? overrides,
     String? wordAudioUrl,
@@ -2308,7 +2315,8 @@ JSON.stringify((function(){
           .callAsyncJavaScript(
             functionBody:
                 'return await (window.fushiPopupMineEntryByIndex'
-                ' ? window.fushiPopupMineEntryByIndex($idx) : false);',
+                ' ? window.fushiPopupMineEntryByIndex('
+                '$idx, null, ${jsonEncode(slot)}) : false);',
           )
           .then<bool>(
             (CallAsyncJavaScriptResult? result) {
@@ -2397,11 +2405,13 @@ JSON.stringify((function(){
   /// 失败 → null（失败原因写 [ErrorLogService]）。
   Future<Map<String, String>?> buildMinePayloadByIndex(
     int idx, {
+    String slot = kPopupMineSlot,
     Duration timeout = _kMineRoundTripTimeout,
   }) => _buildPayloadViaJs(
     functionBody:
         'return await (window.fushiPopupBuildMinePayloadByIndex'
-        ' ? window.fushiPopupBuildMinePayloadByIndex($idx) : null);',
+        ' ? window.fushiPopupBuildMinePayloadByIndex('
+        '$idx, ${jsonEncode(slot)}) : null);',
     logTag: 'DictPopupWebview.buildMinePayloadByIndex',
     timeout: timeout,
   );
@@ -4657,6 +4667,7 @@ JSON.stringify((function(){
             data?['expression']?.toString() ?? '',
             // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
             WordAudioRequest.fromJson(data?['wordAudio']),
+            data?['slot']?.toString() ?? kPopupMineSlot,
           );
           return null;
         },

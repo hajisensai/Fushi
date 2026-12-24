@@ -357,6 +357,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
       t.popup_mining_scheme_summary_fields(count: s.fieldTemplates.length),
     if (s.omitAudio) t.popup_mining_scheme_omit_audio,
     if (s.omitImage) t.popup_mining_scheme_omit_image,
+    if (s.openAdvanced) t.popup_mining_scheme_open_advanced,
   ].join(' · ');
 }
 
@@ -502,6 +503,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
   late String _cardType = widget.existing?.cardType?.wire ?? '';
   late bool _omitAudio = widget.existing?.omitAudio ?? false;
   late bool _omitImage = widget.existing?.omitImage ?? false;
+  late bool _openAdvanced = widget.existing?.openAdvanced ?? false;
 
   bool _customLabel = false;
 
@@ -590,6 +592,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
         cardType: CardType.tryParse(_cardType),
         omitAudio: _omitAudio,
         omitImage: _omitImage,
+        openAdvanced: _openAdvanced,
       ),
     );
   }
@@ -667,6 +670,14 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
             title: Text(t.popup_mining_scheme_omit_image),
             value: _omitImage,
             onChanged: (bool v) => setState(() => _omitImage = v),
+          ),
+          FushiSwitchListTile(
+            key: const ValueKey<String>('popup-mining-scheme-open-advanced'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(t.popup_mining_scheme_open_advanced),
+            subtitle: Text(t.popup_mining_scheme_open_advanced_hint),
+            value: _openAdvanced,
+            onChanged: (bool v) => setState(() => _openAdvanced = v),
           ),
           const SizedBox(height: 8),
           Text(t.popup_mining_scheme_fields, style: text.labelLarge),

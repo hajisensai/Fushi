@@ -41,6 +41,9 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   ///
   /// 查词/递归查词/单词发音/auto-read/制卡全部走 [DictionaryPageMixin]，与书内一致。
   ///
+  /// [origin]：[sentence] 是字幕还是聊天。聊天查词的 [overrideCue] 只是音画锚点，制卡 /
+  /// 复制用聊天文本（BUG-6490）。
+  ///
   /// [maxGraphemes]：手柄查词模式的选区右端上限（null = 不截，交给词典最长匹配）。
   /// 只把查询串截到前 [maxGraphemes] 个字素（[capSubtitleLookupTerm]），其余不变。
   ///
@@ -53,6 +56,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     int graphemeIndex,
     Rect charRect, {
     AudioCue? overrideCue,
+    VideoLookupTextOrigin origin = VideoLookupTextOrigin.subtitle,
     int? maxGraphemes,
     bool measureMatch = false,
   }) async {
@@ -98,6 +102,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     _lastLookupPositionMs = controller.positionMs;
     _pauseForLookup(PlaybackHoldReason.lookup);
     _lastLookupSentence = sentence;
+    _lastLookupOrigin = origin;
     // TODO-393 / BUG-缓存串味：每次新查词都从「只制当前句」起步，丢弃上一个词的
     // 「上 N 句 / 下 N 句」上下文选择。热槽 WebView 复用使弹窗 DOM 不重载，草稿若不
     // 在此清空，上一个词攒的上下文会带到下一个词的卡（用户报「弹窗会缓存」）。
@@ -124,7 +129,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     // 反馈 rLCxUJ-2i4：被点的行和别的行同时显示、属于同一句（ASS 把一句拆成几条
     // Dialogue）时，制卡 / 收藏 / 「+句」用整句。高亮仍按被点的行（[sentence]）。
     final AudioCue? anchorCue = _lastLookupCue;
-    if (anchorCue != null) {
+    if (anchorCue != null && origin == VideoLookupTextOrigin.subtitle) {
       _lastLookupSentence = videoLookupMiningSentence(
         cues: controller.cueStreamOwning(anchorCue),
         anchor: anchorCue,
@@ -391,7 +396,11 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     final VideoPlayerController? controller = _controller;
     // 反馈 rLCxUJ-2i4：ASS 把一句拆成几条同时显示的行时，复制整句
     // （[simultaneousCueText]，与制卡取句同一判据）。
-    final String text = (cue != null && cue.text.trim().isNotEmpty)
+    // 聊天查词时锚点字幕只是音画时间窗，要复制的是那条聊天（BUG-6490）。
+    final String text =
+        (_lastLookupOrigin == VideoLookupTextOrigin.subtitle &&
+            cue != null &&
+            cue.text.trim().isNotEmpty)
         ? simultaneousCueText(
             controller?.cueStreamOwning(cue) ?? <AudioCue>[cue],
             cue,

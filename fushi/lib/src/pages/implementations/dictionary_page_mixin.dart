@@ -449,12 +449,14 @@ mixin DictionaryPageMixin {
           String matched,
           String expression,
           WordAudioRequest wordAudio,
+          String slot,
         ) => _openAdvancedMiningDialog(
           webViewKey: webViewKey,
           entryIndex: entryIndex,
           matched: matched,
           expression: expression,
           wordAudio: wordAudio,
+          slot: slot,
           lookupContext: lookupContext ?? () => favoriteLookupContext,
           sentenceSection: sentenceSection,
         )
@@ -476,6 +478,7 @@ mixin DictionaryPageMixin {
     required String matched,
     required String expression,
     required WordAudioRequest wordAudio,
+    required String slot,
     required FavoriteLookupContext? Function() lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) async {
@@ -483,6 +486,10 @@ mixin DictionaryPageMixin {
     // 本 mixin 没有 State 的 mounted 语义可借（mounted 是抽象成员），按 lint 的要求
     // 用 BuildContext 自己的 mounted 判断跨 await 之后还能不能弹窗。
     final BuildContext dialogContext = context;
+    final MiningRequestOverrides? preset = ref
+        .read(preferencesRepositoryProvider)
+        .popupHeaderButtons
+        .overridesForSlot(slot);
     // BUG-6357：卡落进本机复习而复习库在换代途中时不开窗，出与制卡失败同一条提示（「打开复习」）。
     // 远端制卡（popupResourceSource）落在另一台机器上，不看本机的库。
     if (popupResourceSource == null &&
@@ -493,7 +500,7 @@ mixin DictionaryPageMixin {
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection? deck =
           popupResourceSource == null && advancedMiningDeckChoiceAvailable
-          ? await loadAdvancedMiningDeckSection(ref)
+          ? await loadAdvancedMiningDeckSection(ref, preset: preset)
           : null;
       // 卡片字段与卡组同一门槛：远端制卡（popupResourceSource）的字段映射在另一台
       // 机器上，这里的映射对不上，不给改。
@@ -501,8 +508,9 @@ mixin DictionaryPageMixin {
           popupResourceSource == null && advancedMiningDeckChoiceAvailable
           ? await loadAdvancedMiningFieldsSection(
               ref,
-              fetchPayload: () async =>
-                  webViewKey.webViewState?.buildMinePayloadByIndex(entryIndex),
+              preset: preset,
+              fetchPayload: () async => webViewKey.webViewState
+                  ?.buildMinePayloadByIndex(entryIndex, slot: slot),
               fallbackSentence: () => lookupContext()?.sentence ?? '',
             )
           : null;
@@ -525,6 +533,7 @@ mixin DictionaryPageMixin {
           setLayout: ref
               .read(preferencesRepositoryProvider)
               .setAdvancedMiningLayout,
+          preset: preset,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
@@ -553,6 +562,7 @@ mixin DictionaryPageMixin {
               }) async =>
                   await webViewKey.webViewState?.mineEntryByIndex(
                     entryIndex,
+                    slot: slot,
                     // BUG-2634 第二轮：_onMineEntryImpl 在 await _mineVideoCard
                     // 之前就把草稿 / cue / 历史快照读完，连当前帧截图的 Future 都
                     // 在点击当下同步启动，所以提前关窗不会截到别的帧。

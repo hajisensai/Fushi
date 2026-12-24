@@ -38,6 +38,7 @@ void main() {
               'matched': '晴れた',
               'expression': '晴れる',
               'reading': 'はれる',
+              'slot': 'scheme:kana',
               'wordAudio': <String, Object?>{
                 'expression': '晴れる',
                 'reading': 'はれる',
@@ -59,6 +60,7 @@ void main() {
             matched: '晴れた',
             dictionaryName: 'JMdict',
           ),
+          slot: 'scheme:kana',
         ),
       );
     });
@@ -319,7 +321,7 @@ void main() {
       expect(
         home,
         contains(
-          'sentenceSection:_capturedSentenceSection,)?.call(index,handoff.matched,handoff.expression,handoff.wordAudio);',
+          'sentenceSection:_capturedSentenceSection,)?.call(index,handoff.matched,handoff.expression,handoff.wordAudio,handoff.slot,);',
         ),
       );
     });

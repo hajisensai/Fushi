@@ -190,6 +190,8 @@
   "popup_mining_scheme_no_fields": "フィールドを変えるには、先に Anki 設定で構成を取得してください。",
   "popup_mining_scheme_omit_audio": "文の音声なし",
   "popup_mining_scheme_omit_image": "画像なし",
+  "popup_mining_scheme_open_advanced": "先に詳細カード作成を開く",
+  "popup_mining_scheme_open_advanced_hint": "カード作成の前に文・音声・画像を調整します。初期値はこのボタンの設定です。",
   "popup_mining_scheme_subtitle": "追加のカード作成ボタン",
   "popup_mining_scheme_summary_fields": "${count} 個のフィールドを変更",
   "popup_mining_target_empty": "プロファイルやデッキがまだありません。先に設定で Anki に接続してください。",

@@ -114,10 +114,13 @@ class WebMineReplayRunner {
   int _playDeadlineMs(int cueStartMs, int cueEndMs) =>
       (cueEndMs - cueStartMs).clamp(0, kMaxBackMs) + 8000;
 
+  /// [captureFrames]：这一句要不要连续采帧；不给时用构造时的默认。
   Future<WebMineReplayCapture> capture({
     required int cueStartMs,
     required int cueEndMs,
+    bool? captureFrames,
   }) async {
+    final bool sampleFrames = captureFrames ?? this.captureFrames;
     final List<String> warnings = <String>[];
     final int endMs = cueEndMs > cueStartMs ? cueEndMs : cueStartMs + 1000;
     final int target = (cueStartMs - preRollMs).clamp(0, 1 << 31);
@@ -160,7 +163,7 @@ class WebMineReplayRunner {
         break;
       }
       int waitMs = pollMs;
-      if (captureFrames && frames.length < maxFrames) {
+      if (sampleFrames && frames.length < maxFrames) {
         final int at = _now().difference(t0).inMilliseconds;
         if (at >= nextFrameAtMs) {
           final Uint8List? shot = await host.frame();
@@ -176,7 +179,7 @@ class WebMineReplayRunner {
       }
       await _sleep(Duration(milliseconds: waitMs));
     }
-    if (captureFrames && frames.length < 2) warnings.add('frames_insufficient');
+    if (sampleFrames && frames.length < 2) warnings.add('frames_insufficient');
     await host.pause();
     if (!reachedEnd) warnings.add('cue_end_timeout');
     // 中点没轮到（cue 极短 / 位置轮询跳过）就在暂停处补一张。

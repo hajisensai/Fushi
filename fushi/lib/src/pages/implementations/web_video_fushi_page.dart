@@ -30,6 +30,7 @@ import 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
+import 'package:fushi/src/media/video/video_mining_text.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
@@ -42,6 +43,7 @@ import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/media/video/web_video_host_fullscreen.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
+import 'package:fushi/src/media/video/web_video_mine_snapshot.dart';
 import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/media/video/web_video_track_selection.dart';
@@ -58,6 +60,8 @@ import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
+import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/immersion_capture.dart'
@@ -475,6 +479,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<void> _playbackHoldCommand = Future<void>.value();
   AudioCue? _lastLookupCue;
 
+  /// 与 [_lastLookupCue] 同一刻记下的被查那句（同时显示的多行合一），制卡写进卡片。
+  String _lastLookupSentence = '';
+
   OverlayEntry? _popupOverlayEntry;
   bool _overlayInert = false;
 
@@ -719,6 +726,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
             (cues.isEmpty ? null : cues[nearestCueIndexAtOrBefore(cues, pos)]);
         if (cue == null) return null;
         _lastLookupCue = cue;
+        _lastLookupSentence = '';
         await onMineEntry(fields);
         final List<WebMineQueueRow> rows = await _mineQueue.pending(
           widget.bookUid,
@@ -1271,7 +1279,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
     final AudioCue? cue = _lastLookupCue ?? _controller.currentCue;
     final VideoBookRow? row = _row;
-    if (cue == null || row == null) return super.onMineEntry(fields);
+    if (cue == null || row == null) {
+      return super.onMineEntry(
+        withVideoMiningSentence(fields, _lastLookupSentence.trim()),
+      );
+    }
     if (await _mineLocalCue(fields, cue, row)) {
       FushiToast.show(msg: t.web_video_mine_background);
       return const MinePopupResult.queued();
@@ -1281,6 +1293,16 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     return const MinePopupResult();
   }
 
+  /// 覆盖最新那张卡：没有可裁的媒体，只覆盖字段，句子补上被查的那句。
+  @override
+  Future<MinePopupResult> onUpdateEntry(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => super.onUpdateEntry(
+    note,
+    withVideoMiningSentence(fields, _lastLookupSentence.trim()),
+  );
+
   /// 本页一句制卡（弹窗 / 顶层查词窗口）的分流：YouTube 在后台直裁（返回 true，结局由 toast
   /// 报），其它站点入队（返回 false 时已入队）。
   Future<bool> _mineLocalCue(
@@ -1288,86 +1310,93 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     AudioCue cue,
     VideoBookRow row,
   ) async {
-    final ({
-      String href,
-      String sentence,
-      SubtitleTrackTexts? subtitleTracks,
-      Future<void> Function() enqueue,
-    })
-    frozen = _freezeMineEnqueue(fields, cue, row);
-    final String? youtubeId = webVideoDirectMineVideoId(frozen.href);
+    final WebVideoMineSnapshot snapshot = _localMineSnapshot(fields, cue, row);
+    final String? youtubeId = snapshot.youtubeVideoId;
     if (youtubeId == null) {
-      await frozen.enqueue();
+      await _enqueueMine(snapshot);
       return false;
     }
     unawaited(
       _mineYoutubeCueInBackground(
-        ImmersionMinePayload(
-          fields: fields,
-          sentence: frozen.sentence,
-          cueSentence: cue.text,
-          subtitleTracks: frozen.subtitleTracks,
-          documentTitle: _barTitle(row),
-          youtubeVideoId: youtubeId,
-          clipStartMs: cue.startMs,
-          clipEndMs: cue.endMs,
-        ),
-        frozen.enqueue,
+        snapshot.directPayload(youtubeId),
+        () => _enqueueMine(snapshot),
       ),
     );
     return true;
   }
 
-  /// 入队一句要的东西在点下这一刻冻结（字段、时间窗、所在视频与地址）：YouTube 直裁失败
-  /// 退回入队时已过了几秒，用户可能换了集。返回的 `enqueue` 真正写库，可以晚些调。
-  ({
-    String href,
-    String sentence,
-    SubtitleTrackTexts? subtitleTracks,
-    Future<void> Function() enqueue,
-  })
-  _freezeMineEnqueue(
+  /// 本页弹窗制一句卡的快照：句子是查词那一刻被点的那句（[resolveVideoMiningText]），时间窗
+  /// 与主 / 副字幕原文按锚点 cue 取，都换到播放器轴。
+  WebVideoMineSnapshot _localMineSnapshot(
     Map<String, String> fields,
     AudioCue cue,
     VideoBookRow row,
   ) {
-    final String fieldSentence = (fields['sentence'] ?? '').trim();
-    final String videoKey = _trackSel.videoKey;
-    final String href = _state?.href.isNotEmpty == true
-        ? _state!.href
-        : rootRegistry.localPathOrEmpty(row.videoPath);
-    final String sentence = fieldSentence.isEmpty
-        ? simultaneousCueText(_controller.cueStreamOwning(cue), cue)
-        : fieldSentence;
-    // 主 / 副字幕原文（拍板台 design-di6Ket2Np7-web-queue）：锚点 cue 的未 pad 区间按所属流
-    // 调轴换到播放器轴取，与本机制卡同一实现。
-    final SubtitleTrackTexts? subtitleTracks = _controller
-        .subtitleTrackTextsForCueRange(
-          anchor: cue,
-          startMs: cue.startMs,
-          endMs: cue.endMs,
+    final int delayMs = _controller.delayMsForCue(cue);
+    final ({String sentence, String? cueSentence}) text =
+        resolveVideoMiningText(
+          lookupSentence: _lastLookupSentence,
+          origin: VideoLookupTextOrigin.subtitle,
+          cue: cue,
+          cueStream: _controller.cueStreamOwning(cue),
+          // 本页没有「上 N 句 / 下 N 句」。
+          draft: MiningSentenceDraft(),
         );
-    Future<void> enqueue() async {
-      await _mineQueue.enqueue(
-        bookUid: widget.bookUid,
-        videoKey: videoKey,
-        href: href,
-        cueStartMs: cue.startMs,
-        cueEndMs: cue.endMs,
-        sentence: sentence,
-        cueSentence: cue.text,
-        subtitleTracks: subtitleTracks,
-        fields: fields,
-      );
-      await _refreshMinePending();
-    }
-
-    return (
-      href: href,
-      sentence: sentence,
-      subtitleTracks: subtitleTracks,
-      enqueue: enqueue,
+    return _mineSnapshot(
+      row: row,
+      fields: fields,
+      sentence:
+          withVideoMiningSentence(fields, text.sentence)['sentence'] ?? '',
+      cueSentence: text.cueSentence,
+      startMs: cue.startMs,
+      endMs: cue.endMs,
+      delayMs: delayMs,
     );
+  }
+
+  /// 点下这一刻冻结字段、时间窗、所在视频与地址：YouTube 直裁失败退回入队时已过了几秒，用户
+  /// 可能换了集。[startMs] / [endMs] 是未留白的字幕时间，[delayMs] 是所属流的调轴。
+  WebVideoMineSnapshot _mineSnapshot({
+    required VideoBookRow row,
+    required Map<String, String> fields,
+    required String sentence,
+    required String? cueSentence,
+    required int startMs,
+    required int endMs,
+    required int delayMs,
+  }) {
+    final ({int clipStartMs, int clipEndMs}) window = _paddedMiningWindow(
+      startMs,
+      endMs,
+      delayMs: delayMs,
+    );
+    final int sentenceStartMs = miningClipTimeMs(startMs, delayMs);
+    final int sentenceEndMs = miningClipTimeMs(endMs, delayMs);
+    return WebVideoMineSnapshot(
+      bookUid: widget.bookUid,
+      videoKey: _trackSel.videoKey,
+      href: _state?.href.isNotEmpty == true
+          ? _state!.href
+          : rootRegistry.localPathOrEmpty(row.videoPath),
+      documentTitle: _barTitle(row),
+      fields: fields,
+      sentence: sentence,
+      cueSentence: cueSentence,
+      // 主 / 副字幕原文（拍板台 design-di6Ket2Np7-web-queue）：未留白的窗，与本机制卡同一实现。
+      subtitleTracks: _controller.subtitleTrackTextsInWindow(
+        windowStartMs: sentenceStartMs,
+        windowEndMs: sentenceEndMs,
+      ),
+      sentenceStartMs: sentenceStartMs,
+      sentenceEndMs: sentenceEndMs,
+      clipStartMs: window.clipStartMs,
+      clipEndMs: window.clipEndMs,
+    );
+  }
+
+  Future<void> _enqueueMine(WebVideoMineSnapshot snapshot) async {
+    await snapshot.enqueueTo(_mineQueue);
+    await _refreshMinePending();
   }
 
   /// YouTube 后台直裁的结局只剩 toast 能告诉用户（弹窗早已收下）；拿不到媒体退回队列，与取
@@ -1867,12 +1896,19 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
             if (surfaceLost() || _mineStopRequested) {
               throw StateError('web_mine_interrupted');
             }
+            // 这张卡自己的选择（「高级制卡」/ 制卡按钮方案：不要音频、不要图片、图片方式）
+            // 随字段冻结在行里，重放时与直裁走同一个解析口。
+            final VideoMiningMediaChoice media = await _rowMediaChoice(
+              row,
+              imageMode,
+            );
             final WebMineReplayCapture cap = await _siteGate.capture(
               videoKey: row.videoKey,
               audio: _replayOrigin?.siteAudioTrack ?? '',
               run: () => runner.capture(
                 cueStartMs: row.cueStartMs,
                 cueEndMs: row.cueEndMs,
+                captureFrames: !media.omitCover && !media.imageMode.isStill,
               ),
             );
             // 录的途中表面死了：抓到的是死页面（停住的画面、空音频）或重建后别处的东西，
@@ -1884,7 +1920,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
               cap,
               compression,
               tempDir,
-              imageMode,
+              media,
             );
             return error == null;
           },
@@ -1961,6 +1997,34 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
   }
 
+  /// 这一行实际用的媒体选择：设置（[preferred]，已按目标模板生效）叠上行里冻结的覆盖项。
+  Future<VideoMiningMediaChoice> _rowMediaChoice(
+    WebMineQueueRow row,
+    VideoMiningImageMode preferred,
+  ) async {
+    final VideoMiningMediaChoice choice = resolveVideoMiningMediaChoice(
+      preferred: preferred,
+      overrides: MiningRequestOverrides.readFrom(
+        decodeWebMineFields(row.fieldsJson),
+      ),
+    );
+    final VideoMiningImageMode mode = choice.imageMode == preferred
+        ? preferred
+        : await resolveTargetMiningImageMode(
+            choice.imageMode,
+            repo: ref.read(ankiRepositoryProvider),
+          );
+    return (
+      // 片段 = 画面 + 句子声音；不要音频时出动图（与引擎同一降级）。
+      imageMode: choice.omitAudio && mode.isVideoClip
+          ? VideoMiningImageMode.gif
+          : mode,
+      omitAudio: choice.omitAudio,
+      omitCover: choice.omitCover,
+      coverMosaic: choice.coverMosaic,
+    );
+  }
+
   /// 抓到的媒体 + 行里冻结的字段 → 沉浸制卡引擎。返回 null = 成功；否则失败原因
   /// （已写进队列行 error 列）。
   Future<String?> _mineQueuedRow(
@@ -1968,14 +2032,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     WebMineReplayCapture cap,
     MiningMediaCompression compression,
     String tempDir,
-    VideoMiningImageMode imageMode,
+    VideoMiningMediaChoice choice,
   ) async {
     final String? title = _row?.title;
     final _WebMineCardMedia media = await _resolveCardMedia(
       cap,
       compression,
       tempDir,
-      imageMode,
+      choice.imageMode,
     );
     final ImmersionMiningResult res;
     try {
@@ -2003,6 +2067,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           // 缺音频只记一条诊断日志（行落卡后直接出表，见 [WebMineQueueStore.markDone]），
           // 不整行报废。
           requireAudio: false,
+          omitAudio: choice.omitAudio,
+          omitCover: choice.omitCover,
+          coverMosaic: choice.coverMosaic,
           stillFormat: _appModel.prefsRepo.videoMiningStillFormat,
         ),
         compression: compression,
@@ -2280,6 +2347,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       cues: _controller.miningCues,
       positionMs: _controller.positionMs ?? 0,
       delayMs: _controller.miningDelayMs,
+    );
+    final AudioCue? anchor = _lastLookupCue;
+    _lastLookupSentence = videoLookupMiningSentence(
+      cues: anchor == null
+          ? const <AudioCue>[]
+          : _controller.cueStreamOwning(anchor),
+      anchor: anchor,
+      tappedSentence: sentence,
     );
     await pushNestedPopup(
       query: term,
@@ -2879,7 +2954,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     VideoRemoteCue anchor,
     int startMs,
     int endMs,
-  ) {
+  ) => _paddedMiningWindow(startMs, endMs, delayMs: anchor.delayMs);
+
+  ({int clipStartMs, int clipEndMs}) _paddedMiningWindow(
+    int startMs,
+    int endMs, {
+    required int delayMs,
+  }) {
     final ({int startMs, int endMs}) padded = videoRemotePaddedMiningRange(
       startMs: startMs,
       endMs: endMs,
@@ -2888,8 +2969,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       tailPadMs: _appModel.prefsRepo.miningAudioTailPadMs,
     );
     return (
-      clipStartMs: miningClipTimeMs(padded.startMs, anchor.delayMs),
-      clipEndMs: miningClipTimeMs(padded.endMs, anchor.delayMs),
+      clipStartMs: miningClipTimeMs(padded.startMs, delayMs),
+      clipEndMs: miningClipTimeMs(padded.endMs, delayMs),
     );
   }
 
@@ -3037,56 +3118,28 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       throw const VideoRemoteException(409, 'no_video');
     }
     final VideoRemoteMineRequest parsed = parseVideoRemoteMineRequest(request);
-    final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
-    final String href = _state?.href.isNotEmpty == true
-        ? _state!.href
-        : rootRegistry.localPathOrEmpty(row.videoPath);
-    final String videoKey = _trackSel.videoKey;
-    // 主 / 副字幕原文取手机冻结的合并区间（未 pad，换到播放器轴），与本机遥控制卡同一取法。
-    final SubtitleTrackTexts? subtitleTracks = _controller
-        .subtitleTrackTextsInWindow(
-          windowStartMs: miningClipTimeMs(selection.startMs, cue.delayMs),
-          windowEndMs: miningClipTimeMs(selection.endMs, cue.delayMs),
-        );
+    final WebVideoMineSnapshot snapshot = _mineSnapshot(
+      row: row,
+      fields: parsed.fields,
+      sentence: videoRemoteMineSentence(selection, parsed.sentence),
+      cueSentence: selection.cueSentence,
+      startMs: selection.startMs,
+      endMs: selection.endMs,
+      delayMs: cue.delayMs,
+    );
     Future<void> enqueue() async {
-      await _mineQueue.enqueue(
-        bookUid: widget.bookUid,
-        videoKey: videoKey,
-        href: href,
-        cueStartMs: selection.startMs,
-        cueEndMs: selection.endMs,
-        sentence: sentence,
-        cueSentence: selection.cueSentence,
-        subtitleTracks: subtitleTracks,
-        fields: parsed.fields,
-      );
-      await _refreshMinePending();
+      await _enqueueMine(snapshot);
       if (mounted) {
         FushiToast.show(msg: t.web_video_mine_queued(count: _minePending));
       }
     }
 
-    final String? youtubeId = webVideoDirectMineVideoId(href);
+    final String? youtubeId = snapshot.youtubeVideoId;
     if (youtubeId != null) {
-      final ({int clipStartMs, int clipEndMs}) window = _remoteMiningWindow(
-        cue,
-        selection.startMs,
-        selection.endMs,
-      );
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () =>
-            _appModel.syncHost.createRemoteMiningService().mineImmersion(
-              ImmersionMinePayload(
-                fields: parsed.fields,
-                sentence: sentence,
-                cueSentence: selection.cueSentence,
-                subtitleTracks: subtitleTracks,
-                documentTitle: _barTitle(row),
-                youtubeVideoId: youtubeId,
-                clipStartMs: window.clipStartMs,
-                clipEndMs: window.clipEndMs,
-              ),
-            ),
+        mineDirect: () => _appModel.syncHost
+            .createRemoteMiningService()
+            .mineImmersion(snapshot.directPayload(youtubeId)),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
