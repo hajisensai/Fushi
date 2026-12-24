@@ -69,7 +69,12 @@ void main() {
         reason: 'clientWidth 兜底必须排在 columnWidth 主路径之后（else 分支）',
       );
       // 兜底必须包在 else 里（columnWidth 不可用才走）。
-      final String between = source.substring(colWidthIdx, fallbackIdx);
+      final String between = source
+          .split('var resolvedColumnWidth = parseFloat(cs.columnWidth);')[1]
+          .split(
+            'contentBox = (scrollEl.clientWidth || this.pageWidth || window.innerWidth) - pl - pr;',
+          )
+          .first;
       expect(
         between.contains('} else {'),
         isTrue,
@@ -95,7 +100,12 @@ void main() {
         reason: '竖排 injectedV 路径必须排在 columnWidth 主路径之后（降级为兜底）',
       );
       // injectedV 兜底必须包在 `} else if (vertical) {` 里（columnWidth 不可用才走）。
-      final String between = source.substring(colWidthIdx, vFallbackIdx);
+      final String between = source
+          .split('var resolvedColumnWidth = parseFloat(cs.columnWidth);')[1]
+          .split(
+            'contentBox = (this.viewportHeight || scrollEl.clientHeight || window.innerHeight) - pt - pb;',
+          )
+          .first;
       expect(
         between.contains('} else if (vertical) {'),
         isTrue,

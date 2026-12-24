@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// TODO-825：连续/滚动模式有声书逐句高亮跟随滚动，恢复平滑动画且不再「滚动结束闪一下屏幕」。
 ///
@@ -35,18 +36,12 @@ void main() {
   /// mode 的滚动函数当成命中。
   String continuousShellBody() => readerEngineFile('mode_continuous');
 
-  /// 取 `scrollToTarget` 函数体（从签名到本函数末尾 `},` 之前）。
-  String scrollToTargetBody() {
-    final String shell = continuousShellBody();
-    final int fnIdx = shell.indexOf('scrollToTarget: function(target)');
-    expect(
-      fnIdx,
-      greaterThanOrEqualTo(0),
-      reason: '连续 shell 必须有 scrollToTarget（有声书 cue reveal 跟随滚动原语）',
-    );
-    final int end = shell.indexOf('revealElement: function', fnIdx);
-    return shell.substring(fnIdx, end >= 0 ? end : shell.length);
-  }
+  /// 取 `scrollToTarget` 函数体（花括号配平）。
+  String scrollToTargetBody() => methodBody(
+    continuousShellBody(),
+    'scrollToTarget: function(target)',
+    lexicon: SourceLexicon.js,
+  );
 
   group('TODO-825 跟随滚动恢复平滑动画（不得退化 instant）', () {
     // 墨水屏模式（eink）更新：三条 scrollBy 的 behavior 收敛为一个共享变量——
@@ -116,19 +111,9 @@ void main() {
   });
 
   group('TODO-825 闪屏靠 settle 窗治住（reveal 分支必须开 settle 窗）', () {
-    /// 取 `_onCueChanged` 方法体（从签名到下一个 `Future<void> _handleCueCrossChapter`）。
-    String onCueChangedBody() {
-      final int start = audiobookPart.indexOf('void _onCueChanged() {');
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到 _onCueChanged 定义');
-      final int end = audiobookPart.indexOf(
-        'Future<void> _handleCueCrossChapter(',
-        start,
-      );
-      return audiobookPart.substring(
-        start,
-        end >= 0 ? end : audiobookPart.length,
-      );
-    }
+    /// 取 `_onCueChanged` 方法体（花括号配平）。
+    String onCueChangedBody() =>
+        methodBody(audiobookPart, 'void _onCueChanged() {');
 
     test('cue reveal 分支在发起跟随滚动前开 B-3 settle 窗', () {
       final String body = onCueChangedBody();

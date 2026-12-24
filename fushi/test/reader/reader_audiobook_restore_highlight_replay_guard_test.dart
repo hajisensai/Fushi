@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 void main() {
@@ -54,7 +55,11 @@ void main() {
             'early return',
       );
       expect(
-        update.substring(forceNotifyIndex, returnIndex),
+        balancedBlockFrom(
+          update,
+          anchorIndex(update, 'if (forceNotify)', from: sameCueIndex),
+          what: 'forceNotify 重放分支',
+        ),
         contains('_notifyCueListeners()'),
       );
     },
@@ -145,5 +150,5 @@ String _functionSource(String source, String start, String end) {
   expect(startIndex, isNonNegative, reason: 'missing start marker: $start');
   final int endIndex = source.indexOf(end, startIndex + start.length);
   expect(endIndex, isNonNegative, reason: 'missing end marker: $end');
-  return source.substring(startIndex, endIndex);
+  return source.split(start)[1].split(end).first;
 }

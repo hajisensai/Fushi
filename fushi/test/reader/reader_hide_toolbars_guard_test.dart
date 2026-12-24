@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 
+import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// 阅读器「关掉顶栏和底栏，由悬浮球接管」（取代已删除的专注模式）。
@@ -11,12 +12,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///  * 页面上**每一条**唤出 / 切换入口都过了闸门——漏一条，栏就能被那条路唤出来；
 ///  * 点词、VN 推进不被它误伤；返回键照常退书（专注模式那一级已删）；
 ///  * 阅读器场景把返回 / 设置 / 开回栏固定在球上。
-String _body(String src, String signature) {
-  final int start = src.indexOf(signature);
-  expect(start, isNot(-1), reason: '找不到 $signature');
-  final int end = src.indexOf('\n  }\n', start);
-  return src.substring(start, end);
-}
+String _body(String src, String signature) => methodBody(src, signature);
 
 void main() {
   final String src = readReaderPageSource();
@@ -48,10 +44,12 @@ void main() {
       contains('listenTo(appModelNoUpdate.prefsRepo, _onPrefsRepoChanged);'),
     );
     // 设置页拨开关走重锚通道，那条回调里要同步状态。
-    final int hook = src.indexOf('chromeReanchor: () {');
-    expect(hook, isNot(-1));
     expect(
-      src.substring(hook, src.indexOf('},', hook)),
+      balancedBlockFrom(
+        src,
+        anchorIndex(src, 'chromeReanchor: () {'),
+        what: 'chromeReanchor 回调',
+      ),
       contains('_syncToolbarsHidden(reanchor: false);'),
     );
   });
