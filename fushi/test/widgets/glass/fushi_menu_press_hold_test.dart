@@ -9,9 +9,9 @@ import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 按住会弹菜单的按钮：菜单立即展开、不弹名称提示；手指不抬滑到某项松开即选，
-/// 原地松开则菜单留着。三种外观都能按住打开，滑选由流体菜单（Fushi / Apple）接手。
+/// 原地松开则菜单留着。三种外观一样。
 ///
-/// 菜单是路由时 [Navigator] 会在 push 里取消按着的指针，所以测试 binding 必须和真
+/// 菜单打开时按着的指针会被取消，滑选靠 binding 给的原始事件，所以测试 binding 必须和真
 /// App 一样混入 [FushiHeldFingerBinding]，否则测的不是用户走的那条路径。
 class _Binding extends AutomatedTestWidgetsFlutterBinding
     with FushiHeldFingerBinding {}
@@ -134,7 +134,7 @@ void main() {
     }
   }
 
-  for (final _Skin skin in <_Skin>[_Skin.fushi, _Skin.apple]) {
+  for (final _Skin skin in _Skin.values) {
     testWidgets('${skin.name}: 按住展开菜单，滑到某项松开即选', (WidgetTester tester) async {
       final List<int> picked = await pumpMenu(tester, skin: skin);
       final TestGesture finger = await hold(tester);
@@ -192,23 +192,6 @@ void main() {
     await settle(tester);
     expect(picked, hasLength(1));
     expect(picked.single, greaterThan(10), reason: '选中的是滚出来的那一项');
-  });
-
-  testWidgets('墨水屏：按住展开菜单，不弹名称提示', (WidgetTester tester) async {
-    final List<int> picked = await pumpMenu(
-      tester,
-      skin: _Skin.eink,
-      platform: TargetPlatform.android,
-    );
-    final TestGesture finger = await hold(tester);
-    expect(find.text('item 1'), findsOneWidget);
-    expect(find.text('more-tip'), findsNothing);
-    await finger.up();
-    await settle(tester);
-    expect(find.text('item 1'), findsOneWidget);
-    await tester.tap(find.text('item 1'));
-    await settle(tester);
-    expect(picked, <int>[1]);
   });
 
   testWidgets('禁用的按钮按住不展开', (WidgetTester tester) async {

@@ -299,6 +299,7 @@ class DictBrowseReaderState extends State<DictBrowseReader>
               key: const ValueKey<String>('dict_browse_reader_font'),
               icon: FushiIcons.fontSize,
               tooltip: t.dict_browse_font_size,
+              opensMenu: true,
               onTap: () => unawaited(_pickFontScale(anchor)),
             ),
           ),

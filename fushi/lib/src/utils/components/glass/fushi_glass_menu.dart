@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_divider.dart';
+import 'package:fushi/src/utils/components/fushi_haptics.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -952,15 +953,13 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
 
   final Object _hoverSlot = Object();
   final Object _pointerSlot = Object();
+  final Object _fingerSlot = Object();
 
   /// 指针进过当前这张子菜单卡片（进过才谈得上移出）。
   bool _hoverInCard = false;
 
-  /// 打开时还按着的手指（长按打开）：抬起前由它滑选。
-  int? _finger;
-  Offset _fingerOrigin = Offset.zero;
-
-  /// 它离开按下处之后的位置；还没挪动为 null——原地抬手只是打开菜单。
+  /// 打开时还按着的手指（长按打开）离开按下处之后的位置，抬起前由它滑选；还没挪动为
+  /// null——原地抬手只是打开菜单。
   Offset? _fingerAt;
 
   /// 菜单压在原生平台视图上（见 [fushiPlatformViewOnScreen]），打开时定下。
@@ -992,9 +991,15 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     _levels.clear();
     _hoverRow = null;
     _hoverAdopt = false;
-    _finger = FushiHeldFinger.instance.pointer;
-    _fingerOrigin = FushiHeldFinger.instance.origin;
     _fingerAt = null;
+    final FushiHeldFinger finger = FushiHeldFinger.instance;
+    if (finger.follow(_followFinger)) {
+      onTeardown(() => finger.unfollow(_followFinger), slot: _fingerSlot);
+      // 菜单还没开，手指就已经滑出去停住了。
+      if ((finger.position - finger.origin).distance > kTouchSlop) {
+        _fingerAt = finger.position;
+      }
+    }
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
     onTeardown(
       () => GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer),
@@ -1172,16 +1177,15 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     switch (event) {
       case PointerMoveEvent():
         if (_fingerAt == null &&
-            (event.position - _fingerOrigin).distance <= kTouchSlop) {
+            (event.position - FushiHeldFinger.instance.origin).distance <=
+                kTouchSlop) {
           return;
         }
         _fingerAt = event.position;
         _menu.glideTo(event.position);
       case PointerUpEvent():
-        _finger = null;
         if (_fingerAt != null) _menu.endGlide();
       case PointerCancelEvent():
-        _finger = null;
         if (_fingerAt != null) _menu.cancelGlide();
       default:
         break;
@@ -1192,10 +1196,6 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
   /// 本身（会照抄成新的一行），行外包不了 [MouseRegion]，菜单又画在库自己的浮层里，
   /// 所以直接按行的矩形看指针落在哪。
   void _onPointer(PointerEvent event) {
-    if (event.pointer == _finger) {
-      _followFinger(event);
-      return;
-    }
     if (event is! PointerHoverEvent ||
         event.kind == PointerDeviceKind.touch ||
         !_open ||
@@ -1277,7 +1277,7 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     if (!_open) return;
     _open = false;
     _keyboardFocus = null;
-    _finger = null;
+    FushiHeldFinger.instance.unfollow(_followFinger);
     releaseSlot(_pointerSlot);
     releaseSlot(_hoverSlot);
     if (_fromTrigger) _trigger.close();
@@ -1500,6 +1500,17 @@ class FushiGlassPopoverState extends State<FushiGlassPopover>
   /// 同 [FushiGlassMenuState._overPlatformView]。
   bool _overPlatformView = false;
 
+  /// 按住打开时，那根手指在面板里滑选。
+  late final FushiFingerGlide _glide = FushiFingerGlide(
+    onTargetChanged: () => fushiSelectionHaptic(context),
+  );
+
+  @override
+  void dispose() {
+    _glide.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1517,6 +1528,7 @@ class FushiGlassPopoverState extends State<FushiGlassPopover>
   void open() {
     if (_open || !mounted) return;
     _open = true;
+    _glide.start(context);
     setState(() => _overPlatformView = fushiPlatformViewOnScreen(context));
     // 等这一帧把 platformViewBackdrop 交给库再开。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1536,6 +1548,7 @@ class FushiGlassPopoverState extends State<FushiGlassPopover>
   void _closed() {
     if (!_open) return;
     _open = false;
+    _glide.stop();
     widget.route?._menuClosed();
     widget.onClose?.call();
   }
@@ -1565,9 +1578,12 @@ class FushiGlassPopoverState extends State<FushiGlassPopover>
           const SizedBox.expand(),
       contentBuilder: (BuildContext context, VoidCallback close) =>
           FushiPopoverSurfaceScope(
-            child: Builder(
-              builder: (BuildContext context) =>
-                  widget.contentBuilder(context, close),
+            child: FushiFingerGlideArea(
+              glide: _glide,
+              child: Builder(
+                builder: (BuildContext context) =>
+                    widget.contentBuilder(context, close),
+              ),
             ),
           ),
     );
@@ -1637,7 +1653,7 @@ class FushiAnchoredPopover extends StatelessWidget {
   Widget build(BuildContext context) {
     final ModalRoute<Object?>? route = ModalRoute.of(context);
     if (route is! FushiAnchoredPopoverRoute<Object?> || !route.usesGlassMenu) {
-      return flatBuilder(context);
+      return FushiHeldFingerSurface(child: Builder(builder: flatBuilder));
     }
     return Stack(
       children: <Widget>[

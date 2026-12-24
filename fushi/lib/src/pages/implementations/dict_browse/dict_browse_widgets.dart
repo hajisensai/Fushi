@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
@@ -924,15 +925,18 @@ class _DictionaryHeader extends StatelessWidget {
             ),
           ),
           if (canChange)
-            FushiTextButton(
-              key: const ValueKey<String>('dict_browse_change_dictionary'),
-              onPressed: onChange,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(t.dict_browse_change_dictionary),
-                  const Icon(FushiIcons.expandMore, size: 18),
-                ],
+            FushiMenuPressHold(
+              onOpen: onChange,
+              child: FushiTextButton(
+                key: const ValueKey<String>('dict_browse_change_dictionary'),
+                onPressed: onChange,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(t.dict_browse_change_dictionary),
+                    const Icon(FushiIcons.expandMore, size: 18),
+                  ],
+                ),
               ),
             ),
         ],
@@ -1052,19 +1056,22 @@ class DictBrowseGroupButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    return FushiTextButton(
-      key: const ValueKey<String>('dict_browse_group_button'),
-      onPressed: onPick,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(FushiIcons.language, size: 18, color: scheme.primary),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-          if (onPick != null) const Icon(FushiIcons.expandMore, size: 18),
-        ],
+    return FushiMenuPressHold(
+      onOpen: onPick,
+      child: FushiTextButton(
+        key: const ValueKey<String>('dict_browse_group_button'),
+        onPressed: onPick,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(FushiIcons.language, size: 18, color: scheme.primary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            if (onPick != null) const Icon(FushiIcons.expandMore, size: 18),
+          ],
+        ),
       ),
     );
   }

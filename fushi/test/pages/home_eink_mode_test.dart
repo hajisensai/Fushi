@@ -518,7 +518,9 @@ void main() {
       expect(
         read('lib/src/pages/implementations/library_filter_panel.dart'),
         matches(
-          RegExp(r'class LibraryActiveFilterChip[\s\S]*?return FushiTagChip\('),
+          RegExp(
+            r'class LibraryActiveFilterChip(?:(?!\nclass )[\s\S])*?\bFushiTagChip\(',
+          ),
         ),
       );
       expect(

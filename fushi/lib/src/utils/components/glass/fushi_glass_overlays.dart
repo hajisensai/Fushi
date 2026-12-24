@@ -1547,18 +1547,10 @@ Future<T?> showFushiMenu<T>({
   );
   // 在场登记由路由自己按生命周期管（install 登记，didComplete / dispose 注销），
   // 不靠 push 返回的 future：菜单开着时整个 Navigator 被销毁，future 不会完成。
-  Future<T?> push() {
-    // 任何时刻至多一个菜单：平台视图（macOS WebView）吞掉点击时旧菜单的遮罩收不到
-    // 事件，不先关掉就会一层层叠上去（反馈 U_8sCB0h_f）。
-    FushiMenuPresence.instance.dismissAll();
-    return navigator.push(route);
-  }
-
-  // 按住打开的菜单接着用那根手指滑选，进出路由时不取消它。墨水屏菜单不滑选。
-  final Future<T?> opened = apple
-      ? FushiHeldFinger.instance.keepDuring(push)
-      : push();
-  return opened.then<T?>((T? value) {
+  // 任何时刻至多一个菜单：平台视图（macOS WebView）吞掉点击时旧菜单的遮罩收不到
+  // 事件，不先关掉就会一层层叠上去（反馈 U_8sCB0h_f）。
+  FushiMenuPresence.instance.dismissAll();
+  return navigator.push(route).then<T?>((T? value) {
     // 取消（Esc / B / 点外面）后把焦点还给打开前的节点：路由出栈时
     // 下层作用域只会恢复「它记得的」焦点，触发器若是被代码 / 手柄聚焦的，
     // 这里显式补一次。选中某项后不抢焦点（选项可能已推了新页面）。
@@ -1755,7 +1747,12 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
         final Widget content = FadeTransition(
           opacity: _opacity!,
           child: capturedThemes.wrap(
-            _FushiMenuBody<T>(route: this, constraints: menuConstraints),
+            FushiHeldFingerSurface(
+              child: _FushiMenuBody<T>(
+                route: this,
+                constraints: menuConstraints,
+              ),
+            ),
           ),
         );
         return _FushiMenuLayout(
@@ -2740,7 +2737,16 @@ class FushiMenuAnchor extends StatelessWidget {
       useRootOverlay: useRootOverlay,
       animated: animated,
       onAnimationStatusChanged: onAnimationStatusChanged,
-      menuChildren: menuChildren,
+      // 整张菜单是一块滑选范围；排法与 [MenuAnchor] 自己的那一列相同。
+      menuChildren: <Widget>[
+        FushiHeldFingerSurface(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: menuChildren,
+          ),
+        ),
+      ],
       builder: anchorBuilder == null
           ? null
           : (BuildContext context, MenuController controller, Widget? child) =>
