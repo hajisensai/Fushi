@@ -12,6 +12,7 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart'
     show AudiobookClipEmphasisRange, splitAudiobookClipEmphasis;
 import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
 import 'package:fushi/src/models/content_font_chain.dart' show htmlLanguageTag;
+import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show EpubRubyAnnotation;
@@ -56,6 +57,10 @@ String buildAudiobookClipHtml({
       .replaceAll(
         r'$WRITINGMODE',
         layout.vertical ? 'vertical-rl' : 'horizontal-tb',
+      )
+      .replaceAll(
+        r'$VERTICALFEATURES',
+        layout.vertical ? VerticalGlyphFeatures.declaration() : '',
       )
       .replaceAll(r'$FURIGANA', _furiganaCss(layout.furigana))
       .replaceAll(r'$BG', bg)
@@ -129,7 +134,7 @@ String _htmlLangAttr(String? contentLanguage) {
   return tag == null ? '' : ' lang="$tag"';
 }
 
-/// 片段画面 HTML 模板。占位符（$HTMLLANG/$WRITINGMODE/$FURIGANA/$BG/$FG/$HIGHLIGHT/
+/// 片段画面 HTML 模板。占位符（$HTMLLANG/$WRITINGMODE/$VERTICALFEATURES/$FURIGANA/$BG/$FG/$HIGHLIGHT/
 /// $FONTSIZE/$LINEHEIGHT/$PADDING/$CUES）由 [buildAudiobookClipHtml] 替换。
 const String _kClipHtmlHead = r'''
 <!DOCTYPE html>
@@ -149,7 +154,7 @@ body {
 }
 #clip {
   writing-mode: $WRITINGMODE;
-  text-orientation: mixed;
+  text-orientation: mixed;$VERTICALFEATURES
   max-width: 100%;
   max-height: 100%;
   overflow: hidden;

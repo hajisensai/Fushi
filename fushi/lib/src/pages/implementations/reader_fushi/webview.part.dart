@@ -316,7 +316,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
     if (mime == 'text/css') {
       // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
       // (decode + rewrite + encode run natively in one FFI call).
-      data = ReaderResourceSanitizer.sanitizeCssBytes(data);
+      data = VerticalGlyphFeatures.resetInHorizontalBlocksBytes(
+        ReaderResourceSanitizer.sanitizeCssBytes(data),
+      );
       // 按插入序逐出最老条目（[ReaderChapterContentCache.cssLimit] 封顶）。
       _chapterContent.putCss(resolved, data);
     }

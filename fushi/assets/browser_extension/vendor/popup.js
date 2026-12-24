@@ -6416,7 +6416,9 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
     const article = __fushiArticleState();
     const articleMode = article ? (article.vertical ? 'vertical' : 'horizontal') : '';
     const articleCss = articleMode === 'vertical'
-        ? '<style>html{writing-mode:vertical-rl;height:100%;overflow-x:auto;overflow-y:hidden;}body{height:100%;}</style>'
+        ? '<style>html{writing-mode:vertical-rl;height:100%;overflow-x:auto;overflow-y:hidden;' +
+            (article.verticalFeatures ? `font-feature-settings:${escapeStyle(article.verticalFeatures)};` : '') +
+            '}body{height:100%;}</style>'
         : '';
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
         (articleMode ? ` data-fushi-article="${articleMode}"` : '') +
@@ -13987,6 +13989,8 @@ html.fushi-article #entries-container { zoom: var(--fushi-article-scale, 1); }
 html.fushi-article-vertical, html.fushi-article-vertical body { height: 100%; overflow: hidden; }
 html.fushi-article-vertical #entries-container {
     writing-mode: vertical-rl;
+    /* 宿主给的竖排字形特性（Linux 引擎不自动开 vert，见 VerticalGlyphFeatures）。 */
+    font-feature-settings: var(--fushi-article-vertical-features, normal);
     /* 正交流：竖排块在横排父级里的宽度默认随内容撑开（整条几千 px 宽、不滚动），
        必须钉成视口宽，横向溢出才落在它自己的滚动条上。zoom 之前的尺寸要除回倍数。 */
     width: calc(100% / var(--fushi-article-scale, 1));
@@ -14017,6 +14021,7 @@ window.__fushiSetArticle = function (options) {
         vertical: opts.vertical === true,
         scale: Number.isFinite(scale) && scale > 0 ? Math.min(Math.max(scale, 0.5), 3) : 1,
         emptyLabel: `${opts.emptyLabel || ''}`.slice(0, 200),
+        verticalFeatures: `${opts.verticalFeatures || ''}`.slice(0, 200),
     };
     if (!document.getElementById('fushi-article-style')) {
         const style = document.createElement('style');
@@ -14027,6 +14032,8 @@ window.__fushiSetArticle = function (options) {
     root.classList.add('fushi-article');
     root.classList.toggle('fushi-article-vertical', window.__fushiArticle.vertical);
     root.style.setProperty('--fushi-article-scale', String(window.__fushiArticle.scale));
+    root.style.setProperty(
+        '--fushi-article-vertical-features', window.__fushiArticle.verticalFeatures || 'normal');
     // 阅读区只有这一本：它的记录一律展开（压过「折叠词典」设置，静态段重发也随之再补）。
     const dict = window.__fushiArticle.dictionary;
     const expanded = Array.isArray(window.expandedDictionaryNames)

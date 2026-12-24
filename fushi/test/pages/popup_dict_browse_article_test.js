@@ -111,6 +111,11 @@ function frameIn(container, dict) {
     w.__fushiSetArticle({ dictionary: '大辞林', vertical: true, scale: 99 });
     assert.ok(root.classList.contains('fushi-article-vertical'), 'vertical class set');
     assert.strictEqual(w.__fushiArticle.scale, 3, 'scale clamped to 3');
+    // Linux 引擎不自动开 vert：宿主给了特性就下发成变量，没给就是 normal。
+    const features = () => root.style.getPropertyValue('--fushi-article-vertical-features');
+    assert.strictEqual(features(), 'normal', 'no vertical features by default');
+    w.__fushiSetArticle({ dictionary: '大辞林', vertical: true, verticalFeatures: "'vert' 1" });
+    assert.strictEqual(features(), "'vert' 1", 'vertical features passed through');
     assert.strictEqual(
       w.expandedDictionaryNames.filter((d) => d === '大辞林').length, 1, 'expanded list not duplicated');
     w.__fushiSetArticle(null);
