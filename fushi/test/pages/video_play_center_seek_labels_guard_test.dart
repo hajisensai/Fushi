@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：视频底栏 play 钉在几何中心 + seek 按钮带可见标注（TODO-315 / BUG-257）。
@@ -25,24 +26,8 @@ void main() {
     // 两个委托点现在分别落在桌面/移动主题（part 文件），单读主壳已找不到，故必须读合并语料。
     // `_centeredBottomControlBar` / `_buildBottomSlotButton` 等切片仍在主壳，落在语料开头不受影响。
     src = readVideoFushiSource();
-    final int start = src.indexOf('Widget _centeredBottomControlBar(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '需有共享底栏构造器 _centeredBottomControlBar',
-    );
-    final int end = src.indexOf('Widget _seekLabelButton(', start);
-    expect(end, greaterThan(start));
-    helper = src.substring(start, end);
-    final int slotStart = src.indexOf('Widget _buildBottomSlotButton(');
-    expect(
-      slotStart,
-      greaterThanOrEqualTo(0),
-      reason: '底栏 slot button builder 应承载具体 seek/cue 控件',
-    );
-    final int slotEnd = src.indexOf('Widget _plainSlotButton(', slotStart);
-    expect(slotEnd, greaterThan(slotStart));
-    slotButtonBuilder = src.substring(slotStart, slotEnd);
+    helper = methodBody(src, 'Widget _centeredBottomControlBar(');
+    slotButtonBuilder = methodBody(src, 'Widget _buildBottomSlotButton(');
   });
 
   test('桌面 + 移动底栏共用同一居中 helper（不再各自 Spacer 平铺 5 键）', () {
@@ -166,9 +151,11 @@ void main() {
   });
 
   test('「⋯」溢出菜单收短 / 长步进，文案与执行都跟设置走', () {
-    final int start = src.indexOf('_kVideoBottomFoldedItems =');
-    expect(start, greaterThanOrEqualTo(0));
-    final String folded = src.substring(start, src.indexOf('};', start));
+    final String folded = balancedBlockFrom(
+      src,
+      anchorIndex(src, '_kVideoBottomFoldedItems ='),
+      what: '_kVideoBottomFoldedItems',
+    );
     for (final String item in <String>[
       'VideoControlItem.seekBackward',
       'VideoControlItem.seekForward',
@@ -177,10 +164,9 @@ void main() {
     ]) {
       expect(folded.contains(item), isTrue, reason: '右下「⋯」应收 $item');
     }
-    final int fStart = src.indexOf('List<VideoBarEntry> _foldedBarEntries(');
-    final String foldedEntries = src.substring(
-      fStart,
-      src.indexOf('Widget _bottomPositionIndicator(', fStart),
+    final String foldedEntries = methodBody(
+      src,
+      'List<VideoBarEntry> _foldedBarEntries(',
     );
     expect(
       foldedEntries.contains('VideoControlItem.longSeek'),

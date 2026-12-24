@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫（BUG-284）：视频右 / 左浮动学习按钮 rail 在鼠标 hover 时不闪烁。
@@ -38,26 +40,14 @@ void main() {
       isTrue,
       reason: 'rail 隐藏判据应为「控制条不可见 且 不在 hover」，hover 期间永不收走（BUG-284）',
     );
-    final int railStart = src.indexOf('Widget _buildVideoSideActionRail(');
-    expect(railStart, greaterThanOrEqualTo(0));
-    final int mergeStart = src.indexOf(
-      'Listenable.merge(<Listenable>[',
-      railStart,
-    );
-    expect(mergeStart, greaterThanOrEqualTo(0));
-    final int mergeEnd = src.indexOf('])', mergeStart);
-    expect(mergeEnd, greaterThan(mergeStart));
-    final String merge = src.substring(mergeStart, mergeEnd);
+    final String rail = methodBody(src, 'Widget _buildVideoSideActionRail(');
+    final String merge = enclosingCallOf(rail, '<Listenable>[').text;
     expect(merge.contains('_videoControlsVisible'), isTrue);
     expect(merge.contains('_railHovered'), isTrue);
   });
 
   test('rail 按钮列挂 keep-alive MouseRegion（opaque:false + 进 rail 续命）', () {
-    final int start = src.indexOf('Widget _railHoverKeepAlive(');
-    expect(start, greaterThan(0), reason: '应有 _railHoverKeepAlive 构造器');
-    final int end = src.indexOf('Widget _buildVideoSideActionRail(', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = methodBody(src, 'Widget _railHoverKeepAlive(');
     expect(
       body.contains('opaque: false'),
       isTrue,
@@ -81,11 +71,7 @@ void main() {
   });
 
   test('hover keep-alive 真正包住按钮列（不是整片 Positioned.fill）', () {
-    final int railForIdx = src.indexOf('Widget _buildVideoSideRailFor(');
-    expect(railForIdx, greaterThan(0));
-    final int next = src.indexOf('Widget _videoWithSubtitlePanel(', railForIdx);
-    expect(next, greaterThan(railForIdx));
-    final String railFor = src.substring(railForIdx, next);
+    final String railFor = methodBody(src, 'Widget _buildVideoSideRailFor(');
     expect(
       railFor.contains('_railHoverKeepAlive('),
       isTrue,
@@ -99,9 +85,10 @@ void main() {
       isTrue,
       reason: '应有字幕盒 hover 处理 _handleSubtitleHover',
     );
-    final int start = src.indexOf('void _handleSubtitleHover(bool hovering)');
-    final int end = src.indexOf('\n  }', start);
-    final String body = src.substring(start, end);
+    final String body = methodBody(
+      src,
+      'void _handleSubtitleHover(bool hovering)',
+    );
     expect(
       body.contains('_setCursorHidden(false)'),
       isTrue,

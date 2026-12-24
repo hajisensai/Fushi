@@ -44,19 +44,14 @@ void main() {
   });
 
   test('动作执行在 onTap（竞技场裁决后），onTapDown 只记录资格', () {
-    final int tapDownIdx = routerSrc.indexOf('onTapDown: !tapEnabled');
-    expect(tapDownIdx, greaterThanOrEqualTo(0), reason: '路由层需有 onTapDown 记录资格');
-    final int onTapIdx = routerSrc.indexOf('onTap: !tapEnabled', tapDownIdx);
-    expect(
-      onTapIdx,
-      greaterThan(tapDownIdx),
-      reason: 'BUG-374：必须有 onTap 分支承载竞技场裁决后的动作',
-    );
-    final int tapUpIdx = routerSrc.indexOf('onTapUp: widget.onTapUp', onTapIdx);
-    expect(tapUpIdx, greaterThan(onTapIdx), reason: '需有 onTapUp 透传作为段终点');
+    final List<String> tapDowns = namedArgumentValues(routerSrc, 'onTapDown');
+    expect(tapDowns, hasLength(1), reason: '路由层需有 onTapDown 记录资格');
+    final String tapDownBlock = tapDowns.single;
+    final List<String> onTaps = namedArgumentValues(routerSrc, 'onTap');
+    expect(onTaps, hasLength(1), reason: 'BUG-374：必须有 onTap 分支承载竞技场裁决后的动作');
+    final String onTapBlock = onTaps.single;
 
     // onTapDown 块内**不得**执行动作（抢跑根因），只记录资格与指针类型。
-    final String tapDownBlock = routerSrc.substring(tapDownIdx, onTapIdx);
     expect(
       tapDownBlock.contains('onAction('),
       isFalse,
@@ -73,8 +68,7 @@ void main() {
       reason: 'onTapDown 应记录指针类型供 onTap 分流',
     );
 
-    // onTap 块（onTap..onTapUp）才是裁决后决定并执行动作的地方。
-    final String onTapBlock = routerSrc.substring(onTapIdx, tapUpIdx);
+    // onTap 块才是裁决后决定并执行动作的地方。
     expect(
       onTapBlock.contains('resolveDesktopControlsTap('),
       isTrue,
@@ -93,19 +87,16 @@ void main() {
   });
 
   test('控制条 State 把 playOrPause 动作落到 player.playOrPause()', () {
-    final int routerIdx = src.indexOf('child: MaterialDesktopTapRouter(');
-    expect(
-      routerIdx,
-      greaterThanOrEqualTo(0),
-      reason: '桌面控制条点击层必须经 MaterialDesktopTapRouter',
-    );
-    final int onActionIdx = src.indexOf('onAction:', routerIdx);
-    final int tapUpIdx = src.indexOf('onTapUp:', onActionIdx);
-    expect(onActionIdx, greaterThan(routerIdx));
-    expect(tapUpIdx, greaterThan(onActionIdx));
-    final String onActionBlock = src.substring(onActionIdx, tapUpIdx);
+    final int routerIdx = anchorIndex(src, 'child: MaterialDesktopTapRouter(');
+    final String routerCall = enclosingCall(
+      src,
+      routerIdx + 'child: MaterialDesktopTapRouter('.length,
+    ).text;
+    final List<String> onActions = namedArgumentValues(routerCall, 'onAction');
+    expect(onActions, hasLength(1), reason: '桌面控制条点击层必须传 onAction');
+    final String onActionBlock = onActions.single;
     // 动作执行体与宿主转交的单击（surfaceTapSignal）共用 _runTapAction。
-    expect(onActionBlock.contains('_runTapAction,'), isTrue);
+    expect(onActionBlock.contains('_runTapAction'), isTrue);
     expect(
       methodBody(src, 'void _runTapAction(').contains('player.playOrPause()'),
       isTrue,
@@ -113,9 +104,8 @@ void main() {
     );
     // 控件区排除（不在进度条 / 底栏附近误暂停）走真实 hit-test（BUG-3517），
     // 不再由 State 按主题几何推底部条带。
-    final String routerBlock = src.substring(routerIdx, onActionIdx);
     expect(
-      routerBlock.contains('VideoControlsChromeRegion.hitsRegion('),
+      routerCall.contains('VideoControlsChromeRegion.hitsRegion('),
       isTrue,
       reason: '播放/暂停资格须排除控件区（进度条、底栏及其空隙）',
     );
