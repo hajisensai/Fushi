@@ -1590,6 +1590,17 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   @override
   String? get popupBaseSentence => _activeSentence;
 
+  @override
+  int? get lookupTextShownMs {
+    final String? lineId = _activeLineId;
+    final TexthookerLineEntry? line = lineId == null
+        ? null
+        : _session.entryById(lineId);
+    return line == null
+        ? null
+        : DateTime.now().difference(line.receivedAt).inMilliseconds;
+  }
+
   Map<String, String> _fieldsForMine(Map<String, String> fields) {
     final String? lineId = _activeLineId;
     final TexthookerLineEntry? line = lineId == null

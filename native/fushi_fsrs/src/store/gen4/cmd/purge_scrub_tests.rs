@@ -803,3 +803,28 @@ fn lookup_purge_recut_erases_bytes_and_keeps_the_author_chain() {
         json!([])
     );
 }
+
+/// 查词的原句只在记下它的那台设备的库里：同步位置上没有它的字节；清掉这条查词之后本机的库与 WAL 里也没有。
+#[test]
+fn a_lookup_sentence_never_leaves_the_device_and_is_scrubbed() {
+    use super::dispatch_tests::g4;
+    let a = Dev::new("lk-ctx-bytes");
+    let mut l1 = Loc::new();
+    let o = Opts::default();
+    g4(
+        a.h,
+        "lookup_record",
+        T1 + 1,
+        json!({"event":{"id":N1,"at":123,"headword":"w","reading":"test","source":"reader","keySrc":"local","dwellMs":4,"candidates":[],
+            "context":{"sentence":"scrub-sentence-secret"}}}),
+    );
+    round(&a, &mut l1, "L1", T1 + 2, o);
+    assert!(bytes_carrying(&a.dir.0, "scrub-sentence-secret") > 0);
+    let needle = b"scrub-sentence-secret";
+    assert!(
+        l1.values()
+            .all(|f| !f.windows(needle.len()).any(|w| w == needle))
+    );
+    g4(a.h, "purge", T1 + 4, json!({"kind":"lookup","scope":"all"}));
+    assert_eq!(bytes_carrying(&a.dir.0, "scrub-sentence-secret"), 0);
+}

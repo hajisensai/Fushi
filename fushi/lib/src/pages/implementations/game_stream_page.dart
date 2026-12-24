@@ -315,7 +315,12 @@ class _GameStreamPageState extends State<GameStreamPage>
     final DictionarySearchResult? result = _lookupController?.result;
     _lookupEvents.sync(<LookupEventSurface<DictionarySearchResult>>[
       if (result != null && onScreen && (_lookupShown || _companionActive))
-        (key: result, source: SrsLookupSource.galgame, result: result),
+        (
+          key: result,
+          source: SrsLookupSource.galgame,
+          result: result,
+          sentence: null,
+        ),
     ]);
   }
 

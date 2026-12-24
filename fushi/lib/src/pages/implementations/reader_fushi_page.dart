@@ -1951,6 +1951,15 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   set _progressCurrentChars(int? v) => _progress.currentChars = v;
   int? get _progressTotalChars => _progress.totalChars;
 
+  /// 停在当前位置（翻页 / 滚动到这里）以来的单调时钟，与它对应的位置。
+  final Stopwatch _positionShown = Stopwatch();
+  int? _positionShownChars;
+
+  /// 这一页显示了多久。一页有很多句，读到这句之前的时间也在里面（句子在页里的位置不在这里扣）。
+  @override
+  int? get lookupTextShownMs =>
+      _positionShown.isRunning ? _positionShown.elapsedMilliseconds : null;
+
   /// 当前版面是按哪个 [_showTopProgress] 排的（[build] 写）。
   bool _topProgressLaidOut = false;
 
@@ -1958,6 +1967,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 独立文档留白），所以只有它翻转时才整页重建（BUG-470）；其余进度变化由各进度部件
   /// 自己重建。
   void _onProgressChanged() {
+    final int? chars = _progressCurrentChars;
+    if (chars != _positionShownChars) {
+      _positionShownChars = chars;
+      _positionShown
+        ..reset()
+        ..start();
+    }
     if (_showTopProgress != _topProgressLaidOut) _rebuild(() {});
   }
 

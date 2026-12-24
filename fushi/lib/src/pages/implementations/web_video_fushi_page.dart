@@ -2227,6 +2227,10 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }
 
   @override
+  int? get lookupTextShownMs =>
+      _controller.shownMsOf(_lastLookupCue ?? _controller.currentCue);
+
+  @override
   String? get popupBaseSentence =>
       (_lastLookupCue ?? _controller.currentCue)?.text;
 

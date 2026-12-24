@@ -197,6 +197,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     // 此刻 AppModel 已初始化（源页开页在 init 之后）→ 安全设真实 lowMemory。
     _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     _popup.onLookupStarted = _recordLookupCounter;
+    _popup.lookupSentence = () {
+      final String? sentence = favoriteLookupContext?.sentence;
+      return sentence == null
+          ? null
+          : (sentence: sentence, shownMs: lookupTextShownMs);
+    };
     _popup.seedWarmSlot(seedResult: kPopupSearchingPlaceholderResult);
   }
 
@@ -2037,6 +2043,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     if (sentence.isEmpty) return null;
     return FavoriteLookupContext(sentence: sentence);
   }
+
+  /// 这次查词出自的那一段文字已经显示了多久（毫秒，记进查词事件）；不知道何时出现的页面为 null。
+  @protected
+  int? get lookupTextShownMs => null;
 
   /// TODO-1204：[DictionaryPopupController.onLookupStarted] 注入点——每次查词
   /// （顶层 / 嵌套 / 重复查各一次）累加 [FushiDatabase.addLookupCount]。best-effort，

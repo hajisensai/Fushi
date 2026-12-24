@@ -256,13 +256,45 @@ void main() {
     });
   });
 
+  group('lookupEventContextFor', () {
+    LookupSentence from(String s, [int? ms]) => (sentence: s, shownMs: ms);
+
+    test('查词串从点中处起，可能取到句尾之后：起点能定出来', () {
+      expect(
+        lookupEventContextFor(from('鯨を食べた。', 900), '食べた。次の文'),
+        const SrsLookupContext(sentence: '鯨を食べた。', offset: 2, shownMs: 900),
+      );
+    });
+
+    test('句里不止一处：不猜起点', () {
+      expect(
+        lookupEventContextFor(from('犬と犬'), '犬'),
+        const SrsLookupContext(sentence: '犬と犬'),
+      );
+    });
+
+    test('对不上的句子（另输的词）、过长的文本、没有句子：不记', () {
+      expect(lookupEventContextFor(from('鯨を見た'), '猫'), isNull);
+      expect(
+        lookupEventContextFor(from('猫' * (kLookupEventMaxSentence + 1)), '猫'),
+        isNull,
+      );
+      expect(lookupEventContextFor(null, '猫'), isNull);
+    });
+  });
+
   group('LookupEventSessionSet', () {
     test('新键开、消失的键结束、同键换结果是同一次查词（加载更多）', () async {
       final LookupEventSessionSet<int> set = LookupEventSessionSet<int>(
         recorder: recorder,
       );
       set.sync(<LookupEventSurface<int>>[
-        (key: 1, source: SrsLookupSource.reader, result: taberu),
+        (
+          key: 1,
+          source: SrsLookupSource.reader,
+          result: taberu,
+          sentence: null,
+        ),
       ]);
       clock.advance(100);
       final DictionarySearchResult more = _result('食べる', <DictionaryEntry>[
@@ -270,7 +302,7 @@ void main() {
         _entry('大辞林', '食む', 'はむ'),
       ]);
       set.sync(<LookupEventSurface<int>>[
-        (key: 1, source: SrsLookupSource.reader, result: more),
+        (key: 1, source: SrsLookupSource.reader, result: more, sentence: null),
       ]);
       expect(set.sessions, hasLength(1));
       clock.advance(100);
@@ -285,6 +317,31 @@ void main() {
       );
     });
 
+    test('原句按打开那一刻记：之后宿主换句、换结果都不改它', () async {
+      final LookupEventSessionSet<int> set = LookupEventSessionSet<int>(
+        recorder: recorder,
+      );
+      String current = '魚を${taberu.searchTerm}';
+      void sync() => set.sync(<LookupEventSurface<int>>[
+        (
+          key: 1,
+          source: SrsLookupSource.video,
+          result: taberu,
+          sentence: () => (sentence: current, shownMs: 1500),
+        ),
+      ]);
+      sync();
+      final String opened = current;
+      current = '次の句';
+      sync();
+      set.endAll();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        written.single.event.context,
+        SrsLookupContext(sentence: opened, offset: 2, shownMs: 1500),
+      );
+    });
+
     test('空结果的键不开查词，之后换成有词条的结果再开', () async {
       final LookupEventSessionSet<int> set = LookupEventSessionSet<int>(
         recorder: recorder,
@@ -294,11 +351,16 @@ void main() {
         const <DictionaryEntry>[],
       );
       set.sync(<LookupEventSurface<int>>[
-        (key: 1, source: SrsLookupSource.reader, result: empty),
+        (key: 1, source: SrsLookupSource.reader, result: empty, sentence: null),
       ]);
       expect(set.sessions, isEmpty);
       set.sync(<LookupEventSurface<int>>[
-        (key: 1, source: SrsLookupSource.reader, result: taberu),
+        (
+          key: 1,
+          source: SrsLookupSource.reader,
+          result: taberu,
+          sentence: null,
+        ),
       ]);
       expect(set.sessions, hasLength(1));
       set.noteMined(

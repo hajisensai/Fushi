@@ -489,7 +489,17 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     }
     _resultLookupEvents.sync(<LookupEventSurface<int>>[
       if (live && onScreen && seq != _resultLookupRetired)
-        (key: seq, source: lookupEventSource, result: result),
+        (
+          key: seq,
+          source: lookupEventSource,
+          result: result,
+          sentence: () {
+            final String? sentence = _resultLookupContext?.sentence;
+            return sentence == null
+                ? null
+                : (sentence: sentence, shownMs: null);
+          },
+        ),
     ]);
   }
 

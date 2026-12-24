@@ -585,3 +585,67 @@ fn lookup_purge_by_word_scale() {
         assert_eq!(v["clearedLookups"], 0);
     }
 }
+
+/// 原句只在本机：默认读不带、同步不带走、重建派生层不丢；清除这条查词（本机或别的设备发起）时一起没，字节也不留。
+#[test]
+fn lookup_context_stays_on_this_device_and_dies_with_the_lookup() {
+    let mut a = Dev::new("lk-ctx-a");
+    let b = Dev::new("lk-ctx-b");
+    let context = json!({"sentence": "secret-lk-sentence 鯨を見た", "offset": 19, "shownMs": 2400});
+    let with = |n: u32, w: &str| {
+        let mut e = event(n, 1_000 * i64::from(n), w, "よみ", "reader");
+        e["context"] = context.clone();
+        e
+    };
+    for (n, w) in [(1, "鯨"), (2, "見る"), (3, "犬")] {
+        assert_eq!(record(&a, &with(n, w))["recorded"], json!(true));
+    }
+    let mut bad = with(9, "猫");
+    bad["context"]["sentence"] = json!("");
+    let req = super::dispatch_tests::g4req("lookup_record", T1, json!({"event": bad}));
+    assert!(raw(a.h, &req, &[]).is_err());
+
+    let contexts = |d: &Dev| -> Vec<Value> {
+        events(&read(d, json!({"context": true})))
+            .iter()
+            .map(|e| e["context"].clone())
+            .collect()
+    };
+    assert_eq!(contexts(&a), vec![context.clone(); 3]);
+    assert!(
+        read_all(&a, P, 9)
+            .iter()
+            .all(|e| e.get("context").is_none())
+    );
+    a.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        Ok(())
+    });
+    assert_eq!(contexts(&a), vec![context.clone(); 3]);
+
+    let mut loc = Loc::new();
+    sync_all(&[&a, &b], &mut loc, T1 + 10, Opts::default());
+    assert_eq!(contexts(&b), vec![Value::Null; 3]);
+
+    let word = |w: &str| json!({"kind": "lookup", "scope": "word", "headword": w});
+    g4(a.h, "purge", T1 + 20, word("鯨"));
+    assert_eq!(contexts(&a), vec![context.clone(); 2]);
+    // 别的设备发起的清除同步过来，本机的原句也删。
+    let trust = json!({"device": b.device(), "trust": true});
+    g4(a.h, "trust", T1 + 21, trust);
+    g4(b.h, "purge", T1 + 21, word("見る"));
+    sync_all(&[&b, &a], &mut loc, T1 + 22, Opts::default());
+    assert_eq!(contexts(&a), vec![context.clone(); 1]);
+    a.direct(|t, col| {
+        let left: i64 = t
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM lookup_ctx WHERE col = ?1",
+                [col],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 1);
+        Ok(())
+    });
+}

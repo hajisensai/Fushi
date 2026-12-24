@@ -340,6 +340,9 @@ class DictionaryPopupController extends ChangeNotifier {
   /// 来源记完。
   SrsLookupSource? lookupSource;
 
+  /// 顶层查词出自的那一句（宿主挂查词计数时一起设）。嵌套层的词是从释义里点的，不是用户在读的文字，不问它。
+  LookupSentence? Function()? lookupSentence;
+
   /// 本栈各层的查词（键 = 层 + 该层的查词会话代次：热槽复用 / 原地跳转 / 后退前进都换代次，即换一次查词）。
   final LookupEventSessionSet<(DictionaryPopupEntry, int)> _lookupEvents;
 
@@ -356,7 +359,12 @@ class DictionaryPopupController extends ChangeNotifier {
         if (_lookupResultOf(e) case final DictionarySearchResult result)
           if (e.visible ||
               _lookupEvents.sessionFor((e, e._lookupGeneration)) != null)
-            (key: (e, e._lookupGeneration), source: source, result: result),
+            (
+              key: (e, e._lookupGeneration),
+              source: source,
+              result: result,
+              sentence: identical(e, _entries.first) ? lookupSentence : null,
+            ),
     ]);
   }
 

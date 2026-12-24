@@ -112,21 +112,7 @@ Future<void> recordLookupInStore(
       if (cards.isNotEmpty) cardId = cards.first.id;
     }
   }
-  await store.recordLookup(
-    cardId == null
-        ? event
-        : SrsLookupEvent(
-            id: event.id,
-            atMs: event.atMs,
-            headword: event.headword,
-            reading: event.reading,
-            keySource: event.keySource,
-            source: event.source,
-            dwellMs: event.dwellMs,
-            cardId: cardId,
-            candidates: event.candidates,
-          ),
-  );
+  await store.recordLookup(cardId == null ? event : event.withCardId(cardId));
 }
 
 /// 在本进程的库上直接写（主进程）。

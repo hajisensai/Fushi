@@ -51,6 +51,54 @@ enum SrsLookupKeySource {
 /// 一个词键（词头 + 读音；读音可空串）。
 typedef SrsLookupKey = ({String headword, String reading});
 
+/// 查词出自的原句（内核本机附表 `lookup_ctx`）。这是用户在读的内容：只留在记下它的这台设备上——不进操作日志、不同步、
+/// 不进备份与捐赠；清除这条查词时一起删。
+final class SrsLookupContext {
+  const SrsLookupContext({required this.sentence, this.offset, this.shownMs});
+
+  /// 原句（非空）。
+  final String sentence;
+
+  /// 查的词在 [sentence] 里的 UTF-16 起点；句里不止一处、分不清是哪一处时为 null。
+  final int? offset;
+
+  /// 这段文字出现多久之后查的（毫秒）；宿主不知道文字何时出现时为 null。
+  final int? shownMs;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'sentence': sentence,
+    'offset': offset,
+    'shownMs': shownMs,
+  };
+
+  static SrsLookupContext? fromJson(Object? json) {
+    if (json == null) return null;
+    if (json is Map) {
+      final Object? sentence = json['sentence'];
+      final Object? offset = json['offset'];
+      final Object? shownMs = json['shownMs'];
+      if (sentence is String && offset is int? && shownMs is int?) {
+        return SrsLookupContext(
+          sentence: sentence,
+          offset: offset,
+          shownMs: shownMs,
+        );
+      }
+    }
+    throw InvariantError('srs lookup event: bad context');
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SrsLookupContext &&
+      other.sentence == sentence &&
+      other.offset == offset &&
+      other.shownMs == shownMs;
+
+  @override
+  int get hashCode => Object.hash(sentence, offset, shownMs);
+}
+
 /// 一次查词（弹窗关闭时写一条，只增不改）。
 final class SrsLookupEvent {
   const SrsLookupEvent({
@@ -63,6 +111,7 @@ final class SrsLookupEvent {
     this.dwellMs = 0,
     this.cardId,
     this.candidates = const <SrsLookupKey>[],
+    this.context,
   });
 
   /// 事件 UUID（调用方生成；同一个 ID 在一个集合里只记一次）。
@@ -89,6 +138,23 @@ final class SrsLookupEvent {
   /// 同形的其余候选词键（最多 256 个，词头非空）。
   final List<SrsLookupKey> candidates;
 
+  /// 出自的原句（只在本机，见 [SrsLookupContext]）；没有原句、或读的时候没有要它时为 null。
+  final SrsLookupContext? context;
+
+  /// 换上关联的卡。
+  SrsLookupEvent withCardId(String cardId) => SrsLookupEvent(
+    id: id,
+    atMs: atMs,
+    headword: headword,
+    reading: reading,
+    keySource: keySource,
+    source: source,
+    dwellMs: dwellMs,
+    cardId: cardId,
+    candidates: candidates,
+    context: context,
+  );
+
   /// 内核 `lookup_record` 的 `event` / `lookup_read` 回包里一条事件的形状。
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
@@ -103,6 +169,7 @@ final class SrsLookupEvent {
       for (final SrsLookupKey c in candidates)
         <String, String>{'headword': c.headword, 'reading': c.reading},
     ],
+    'context': ?context?.toJson(),
   };
 
   /// 内核回包里的一条事件。形状不符是契约错误（[InvariantError]）。
@@ -135,6 +202,7 @@ final class SrsLookupEvent {
           else
             throw InvariantError('srs lookup event: bad candidate $c'),
       ],
+      context: SrsLookupContext.fromJson(j['context']),
     );
   }
 
@@ -149,6 +217,7 @@ final class SrsLookupEvent {
       other.source == source &&
       other.dwellMs == dwellMs &&
       other.cardId == cardId &&
+      other.context == context &&
       _sameKeys(other.candidates, candidates);
 
   @override
@@ -161,6 +230,7 @@ final class SrsLookupEvent {
     source,
     dwellMs,
     cardId,
+    context,
     Object.hashAll(candidates),
   );
 
