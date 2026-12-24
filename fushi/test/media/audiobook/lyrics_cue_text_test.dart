@@ -8,6 +8,8 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
 
+import '../../helpers/source_guard.dart';
+
 EpubBook _book(List<String> bodies) => EpubBook(
   title: 'Lyrics regression',
   chapters: <EpubChapter>[
@@ -295,21 +297,17 @@ void main() {
       final String lyrics = File(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
       ).readAsStringSync();
-      final int generateStart = lyrics.indexOf('LyricsModeHtml.generate(');
-      final String generate = lyrics.substring(
-        generateStart,
-        lyrics.indexOf('\n    );', generateStart),
-      );
+      const String generateMarker = 'LyricsModeHtml.generate(';
+      final String generate = enclosingCall(
+        lyrics,
+        anchorIndex(lyrics, generateMarker) + generateMarker.length,
+      ).text;
       // 书归 ReaderBookSession 持有（G6 第二轮 #4917）。
       expect(generate, contains('book: _session.book,'));
       final String audio = File(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       ).readAsStringSync();
-      final int syncStart = audio.indexOf('void _syncCueSentence()');
-      final String sync = audio.substring(
-        syncStart,
-        audio.indexOf('\n  ///', syncStart),
-      );
+      final String sync = methodBody(audio, 'void _syncCueSentence()');
       expect(sync, contains('_lyrics.mode && book != null'));
       // 解析器按书持有（自带章缓存），不能每次查词 new 一个——那等于每次
       // 查词整章重解析 DOM。
@@ -322,13 +320,9 @@ void main() {
         'lib/src/pages/implementations/reader_fushi/controllers/'
         'reader_lyrics_controller.dart',
       ).readAsStringSync();
-      final int forStart = owner.indexOf(
+      final String resolverFor = methodBody(
+        owner,
         'LyricsCueTextResolver cueTextResolverFor(EpubBook book)',
-      );
-      expect(forStart, greaterThan(-1));
-      final String resolverFor = owner.substring(
-        forStart,
-        owner.indexOf('\n  }', forStart),
       );
       expect(resolverFor, contains('identical(cached.book, book)'));
       expect(sync, contains('setCurrentCueSentence('));

@@ -15,6 +15,7 @@ import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/source_guard.dart';
 
 /// 歌词模式反馈批次：BUG-3279（竖排查词弹窗）/ BUG-3280（WebKit 竖排长句扫过
 /// 消失）/ BUG-3281（标点字形与正文不一致）/ BUG-3282（滚动掉帧）以及每本书
@@ -292,24 +293,26 @@ void main() {
     test('滚轮横竖排都接管成无极缓动，不再一格一跳', () {
       for (final bool vertical in <bool>[true, false]) {
         final String html = _html(vertical: vertical);
-        final int at = html.indexOf(
+        final int at = anchorIndex(
+          html,
           "window.addEventListener('wheel', function(e)",
+          lexicon: SourceLexicon.js,
         );
-        expect(at, isNonNegative, reason: 'vertical=$vertical');
-        final String handler = html.substring(
+        final String handler = balancedBlockFrom(
+          html,
           at,
-          html.indexOf('}, {passive: false});', at),
+          lexicon: SourceLexicon.js,
         );
         expect(handler, contains('e.preventDefault();'));
         expect(handler, contains('_lyWheelTarget += px;'));
         expect(handler, contains('requestAnimationFrame(_lyWheelFrame)'));
         // 一步落位只留给「减弱动态效果」与触控板这类小增量（本就连续）。
-        final int direct = handler.indexOf(
+        final List<String> directParts = handler.split(
           '_lySetAxisPos(s, _lyAxisPos(s) + px)',
         );
-        expect(direct, isNonNegative);
+        expect(directParts.length, greaterThanOrEqualTo(2));
         expect(
-          handler.substring(0, direct),
+          directParts.first,
           contains('if (window.__lyricsReduceMotion ||'),
         );
         // 不再只给竖排注册（横排原生滚轮同样逐格停顿）。
@@ -324,11 +327,14 @@ void main() {
         contains('function __lyricsWheelStep(cur, target, dtMs, tauMs)'),
       );
       // 程序化回中接管时停掉在途滚轮动画。
-      final int center = html.indexOf('function scrollToCenter(');
-      expect(
-        html.substring(center, html.indexOf('var diff', center)),
-        contains('_lyWheelStop();'),
+      final String center = methodBody(
+        html,
+        'function scrollToCenter(',
+        lexicon: SourceLexicon.js,
       );
+      final List<String> beforeDiff = center.split('var diff');
+      expect(beforeDiff.length, greaterThanOrEqualTo(2));
+      expect(beforeDiff.first, contains('_lyWheelStop();'));
     });
   });
 
