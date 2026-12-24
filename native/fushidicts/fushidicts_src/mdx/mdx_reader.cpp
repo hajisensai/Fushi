@@ -236,6 +236,8 @@ struct ContainerIndex {
   bool strip_key = false;
   bool key_case_sensitive = false;
   bool is_utf16 = false;
+  // 头部声明的既不是 UTF-16 也不是 UTF-8（GBK / Big5 / GB18030 / ISO8859-1 …）。
+  bool is_legacy_encoding = false;
   std::vector<KeyEntry> keys;
   std::vector<RecordBlockMeta> record_metas;
   uint64_t total_decompressed = 0;
@@ -598,6 +600,7 @@ ContainerIndex parse_container_index(const uint8_t* data, size_t size) {
   }
 
   result.is_utf16 = is_utf16;
+  result.is_legacy_encoding = !is_utf16 && enc_lower != "utf-8" && enc_lower != "utf8";
   result.keys = std::move(keys);
   result.record_metas = std::move(record_metas);
   return result;
@@ -801,6 +804,17 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
                                     const MetaSink& on_meta) {
   ContainerIndex idx = parse_container_index(data, size);
 
+  // 读取器没有 GBK / Big5 等编码的码表：原样当 UTF-8 入库会「导入成功但查不到词、释义
+  // 乱码」，所以报错。看内容而不只看声明，是因为纯 ASCII（或声明写错、实为 UTF-8）的
+  // 词典照读没有问题。只管 .mdx 文字：.mdd 的记录是二进制文件。
+  auto require_utf8 = [&idx](std::string_view text) {
+    if (idx.is_legacy_encoding && !utf8::is_valid(text.begin(), text.end())) {
+      throw std::runtime_error("unsupported text encoding \"" + idx.encoding +
+                               "\"; only UTF-8 and UTF-16 .mdx dictionaries can be imported");
+    }
+  };
+  for (const auto& key : idx.keys) require_utf8(key.headword);
+
   MdxMeta meta;
   meta.title = idx.title;
   meta.description = idx.description;
@@ -814,10 +828,11 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
 
   // Text semantics for one record slice.
   const bool is_utf16 = idx.is_utf16;
-  auto to_text = [is_utf16](const uint8_t* rec, size_t len) -> std::string {
+  auto to_text = [is_utf16, &require_utf8](const uint8_t* rec, size_t len) -> std::string {
     std::string s = is_utf16 ? utf16le_to_utf8(rec, len)
                              : std::string(reinterpret_cast<const char*>(rec), len);
     while (!s.empty() && s.back() == '\0') s.pop_back();
+    require_utf8(s);
     return s;
   };
 
