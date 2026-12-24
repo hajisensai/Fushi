@@ -6,7 +6,9 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
-import 'package:fushi/src/utils/components/fushi_action_menu.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_outline.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_search_bar.dart'
+    show DictBrowseDropdown;
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -163,6 +165,10 @@ class DictBrowseNeighborBar extends StatelessWidget {
                 forward ? 'dict_browse_next' : 'dict_browse_prev',
               ),
               onPressed: forward ? onNext : onPrevious,
+              // 正文底下常驻的两个词头：用次要文字色，不和正文抢。
+              style: TextButton.styleFrom(
+                foregroundColor: tokens.surfaces.onVariant,
+              ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: forward
@@ -323,6 +329,7 @@ class DictBrowseIndexPane extends StatefulWidget {
     required this.controller,
     required this.onOpenHeadword,
     required this.onOpenSpecial,
+    required this.onOpenOutline,
     required this.onOpenAbout,
     super.key,
   });
@@ -330,6 +337,10 @@ class DictBrowseIndexPane extends StatefulWidget {
   final DictBrowseController controller;
   final void Function(String dictionary, HeadwordRow row) onOpenHeadword;
   final void Function(String dictionary, SpecialKeyPage page) onOpenSpecial;
+
+  /// 打开付録目录里的一条。
+  final void Function(String dictionary, DictBrowseOutlineItem item)
+  onOpenOutline;
   final void Function(String dictionary) onOpenAbout;
 
   @override
@@ -402,26 +413,6 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
     return false;
   }
 
-  Future<void> _pickDictionary() async {
-    final DictBrowseController c = widget.controller;
-    final String? picked = await showFushiActionMenu<String>(
-      context: context,
-      title: t.dict_browse_change_dictionary,
-      actions: <FushiMenuAction<String>>[
-        for (final DictBrowseDictionary d in c.readyDictionaries)
-          FushiMenuAction<String>(
-            key: ValueKey<String>('dict_browse_pick:${d.name}'),
-            value: d.name,
-            icon: d.name == c.indexDictionary
-                ? FushiIcons.check
-                : FushiIcons.dictionary,
-            label: d.displayName,
-          ),
-      ],
-    );
-    if (picked != null) c.setIndexDictionary(picked);
-  }
-
   @override
   Widget build(BuildContext context) {
     final DictBrowseController c = widget.controller;
@@ -449,8 +440,8 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
         _DictionaryHeader(
           dictionaryName: dict,
           displayName: c.displayNameOf(dict),
-          canChange: c.readyDictionaries.length > 1,
-          onChange: () => unawaited(_pickDictionary()),
+          dictionaries: c.readyDictionaries,
+          onChanged: c.setIndexDictionary,
         ),
         Expanded(
           child: AnimatedSwitcher(
@@ -536,14 +527,44 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
       title(t.dict_browse_sections_other);
       grid(layout.others, cell: 72);
     }
-    final List<SpecialKeyGroup> appendix = _visibleAppendix(
-      dict,
-      c.specialKeys,
-    );
+    // 词典自带目录：照原书的分组列。没有目录的才列引擎认出的付録页。
+    final List<DictBrowseOutlineSection> outline = c.outline;
+    if (outline.isNotEmpty) {
+      title(t.dict_browse_appendix_title);
+      final String? current = c.article?.location.key;
+      for (final DictBrowseOutlineSection s in outline) {
+        if (s.title.isNotEmpty) {
+          children.add(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(
+                s.title,
+                style: text.titleSmall?.copyWith(color: scheme.onSurface),
+              ),
+            ),
+          );
+        }
+        for (final DictBrowseOutlineItem i in s.items) {
+          children.add(
+            DictBrowseRowTile(
+              key: ValueKey<String>(
+                'dict_browse_outline:${i.key}#${i.anchor ?? ''}',
+              ),
+              label: i.label,
+              selected: i.key == current,
+              onTap: () => widget.onOpenOutline(dict, i),
+            ),
+          );
+        }
+      }
+    }
+    final List<SpecialKeyGroup> appendix = outline.isNotEmpty
+        ? const <SpecialKeyGroup>[]
+        : _visibleAppendix(dict, c.specialKeys);
     if (appendix.isNotEmpty) title(t.dict_browse_appendix_title);
     // 付録逐行懒建（展开后可能上千行）：插在 [children] 的这个位置。
     final int appendixAt = children.length;
-    if (appendix.length < c.specialKeys.length) {
+    if (outline.isEmpty && appendix.length < c.specialKeys.length) {
       children.add(
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -690,20 +711,22 @@ class _DictionaryHeader extends StatelessWidget {
   const _DictionaryHeader({
     required this.dictionaryName,
     required this.displayName,
-    required this.canChange,
-    required this.onChange,
+    required this.dictionaries,
+    required this.onChanged,
   });
 
   final String dictionaryName;
   final String displayName;
-  final bool canChange;
-  final VoidCallback onChange;
+  final List<DictBrowseDictionary> dictionaries;
+  final ValueChanged<String> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
+    final Map<String, String> names = <String, String>{
+      for (final DictBrowseDictionary d in dictionaries) d.name: d.displayName,
+    };
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 4),
       child: Row(
         children: <Widget>[
           DictBrowseBadge(
@@ -712,25 +735,24 @@ class _DictionaryHeader extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              displayName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: text.titleMedium,
-            ),
+            child: names.length < 2
+                ? Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  )
+                : DictBrowseDropdown<String>(
+                    key: const ValueKey<String>(
+                      'dict_browse_change_dictionary',
+                    ),
+                    title: t.dict_browse_change_dictionary,
+                    values: names.keys.toList(),
+                    selected: dictionaryName,
+                    labelOf: (String name) => names[name] ?? name,
+                    onSelected: onChanged,
+                  ),
           ),
-          if (canChange)
-            FushiTextButton(
-              key: const ValueKey<String>('dict_browse_change_dictionary'),
-              onPressed: onChange,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(t.dict_browse_change_dictionary),
-                  const Icon(FushiIcons.expandMore, size: 18),
-                ],
-              ),
-            ),
         ],
       ),
     );

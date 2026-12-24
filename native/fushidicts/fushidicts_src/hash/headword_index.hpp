@@ -44,7 +44,7 @@ inline constexpr std::string_view kHeadwordIndexFile = "headwords.index";
 
 class headword_index {
  public:
-  static constexpr uint32_t kFormatVersion = 3;
+  static constexpr uint32_t kFormatVersion = 4;
   static constexpr uint32_t kBlockRows = 32;
   static constexpr size_t kHeaderBytes = 64;
   static constexpr size_t kBlockEntryBytes = 16;

@@ -1175,17 +1175,19 @@ std::vector<char> DictionaryQuery::get_media_file(const std::string& dict_name, 
       return {};
     };
 
-    std::vector<char> found = find_by_indexed_path(normalized_media_path);
-    if (!found.empty()) {
-      return found;
-    }
-
-    std::string legacy_media_path = normalized_media_path;
-    std::ranges::replace(legacy_media_path, '/', '\\');
-    if (legacy_media_path != normalized_media_path) {
-      return find_by_indexed_path(legacy_media_path);
-    }
-    return {};
+    // 先按原名（文件名里可以真有 `%`），再按 URL 解码后的名字；各自再试旧索引的反斜杠写法。
+    const auto find = [&](const std::string& target) {
+      std::vector<char> found = find_by_indexed_path(target);
+      if (!found.empty()) return found;
+      std::string legacy = target;
+      std::ranges::replace(legacy, '/', '\\');
+      return legacy == target ? found : find_by_indexed_path(legacy);
+    };
+    std::vector<char> found = find(normalized_media_path);
+    if (!found.empty()) return found;
+    const std::string decoded = fushidicts::normalize_media_path(
+        fushidicts::percent_decode_media_path(normalized_media_path));
+    return decoded == normalized_media_path ? found : find(decoded);
   }
   return {};
 }

@@ -352,6 +352,59 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
   for (uint32_t k = 0; k < keys; k++) {
     if (!(flags[k] & kOwns) && origin[k] != kNoRank && internal[origin[k]]) internal[k] = 1;
   }
+  // 有的词典整本拿编号当正文的键（`435`、`SSKW0180030`），真正的词头全是指过去的链接。编号不给人看：
+  // 每条正文改由一个词头代表，优先全汉字、最短的写法，其次最早的那个；其余词头是它的别名。
+  {
+    constexpr uint32_t kSample = 512;
+    std::vector<uint32_t> owners;
+    for (uint32_t k = 0; k < keys; k++) {
+      if (flags[k] & kOwns) owners.push_back(k);
+    }
+    const auto is_code = [&](uint32_t k, bool& code) {
+      term_head head;
+      if (!read_term_head(blobs, first[k], head)) return false;
+      code = appendix::is_serial_code(head.key);
+      return true;
+    };
+    const uint32_t sample = std::min<uint32_t>(kSample, static_cast<uint32_t>(owners.size()));
+    uint32_t coded = 0;
+    for (uint32_t i = 0; i < sample; i++) {
+      bool code = false;
+      if (!is_code(owners[static_cast<size_t>(i) * owners.size() / sample], code)) return build_result::failed;
+      coded += code ? 1 : 0;
+    }
+    if (sample > 0 && coded * 2 > sample) {
+      std::vector<uint32_t> rep(keys, kNoRank);
+      std::vector<size_t> rep_han(keys, 0);
+      for (uint32_t k = 0; k < keys; k++) {
+        const uint32_t o = origin[k];
+        if (o == kNoRank || o == k || internal[o]) continue;
+        term_head head;
+        if (!read_term_head(blobs, first[k], head)) return build_result::failed;
+        if (appendix::is_serial_code(head.key) || appendix::classify(head.key, true) == appendix::kind::marked) continue;
+        const size_t han = appendix::han_length(head.key);
+        if (rep[o] == kNoRank || (han != 0 && (rep_han[o] == 0 || han < rep_han[o]))) {
+          rep[o] = k;
+          rep_han[o] = han;
+        }
+      }
+      for (const uint32_t o : owners) {
+        bool code = false;
+        if (!is_code(o, code)) return build_result::failed;
+        if (!code) rep[o] = kNoRank;
+      }
+      for (uint32_t k = 0; k < keys; k++) {
+        const uint32_t o = origin[k];
+        if (o == kNoRank || rep[o] == kNoRank) continue;
+        if (o == k) {
+          flags[k] |= kSpecial;
+        } else {
+          origin[k] = rep[o];
+          if (rep[o] == k) flags[k] |= kOwns;
+        }
+      }
+    }
+  }
   // 名字像附录的普通键（「凡例」）要另看内容：附录页是整页文字，比一般词条长得多。
   constexpr uint64_t kBarePageFactor = 4;
   const uint64_t bare_min = refs.empty() ? 0 : glossary_bytes / refs.size() * kBarePageFactor;

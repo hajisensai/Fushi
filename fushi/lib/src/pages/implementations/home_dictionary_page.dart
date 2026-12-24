@@ -372,6 +372,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   Widget _buildModeSwitch() {
     return adaptiveSegmentedButton<DictionaryPageMode>(
       context: context,
+      tonal: true,
       segments: <ButtonSegment<DictionaryPageMode>>[
         ButtonSegment<DictionaryPageMode>(
           value: DictionaryPageMode.lookup,

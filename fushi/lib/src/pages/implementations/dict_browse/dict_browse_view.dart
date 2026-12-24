@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controll
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_engine.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_outline.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_results.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_search_bar.dart';
@@ -380,6 +381,9 @@ class _DictBrowseWideViewState extends State<DictBrowseWideView>
                                 unawaited(c.openRow(d, k)),
                             onOpenSpecial: (String d, SpecialKeyPage p) =>
                                 unawaited(c.openSpecial(d, p)),
+                            onOpenOutline:
+                                (String d, DictBrowseOutlineItem i) =>
+                                    unawaited(c.openOutlineItem(d, i)),
                             onOpenAbout: (String d) =>
                                 unawaited(c.openAbout(d)),
                           ),
@@ -617,6 +621,8 @@ class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
                             _open(() => c.openRow(d, k)),
                         onOpenSpecial: (String d, SpecialKeyPage p) =>
                             _open(() => c.openSpecial(d, p)),
+                        onOpenOutline: (String d, DictBrowseOutlineItem i) =>
+                            _open(() => c.openOutlineItem(d, i)),
                         onOpenAbout: (String d) => _open(() => c.openAbout(d)),
                       ),
               ),

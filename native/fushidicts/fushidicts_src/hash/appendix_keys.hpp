@@ -63,6 +63,40 @@ inline bool is_book_id(std::string_view key) {
          key.substr(name + 1, number - name - 1).find_first_not_of("0123456789") == std::string_view::npos;
 }
 
+// 纯编号：`435`、`SSKW0180030`、`SSKW0180030-0010`（大写代号可有可无 + 数字，可再接 `-数字`）。
+// 单看一个键说明不了什么（`10` 也可能就是词头），调用方要看整本词典是不是都拿编号当键。
+inline bool is_serial_code(std::string_view key) {
+  const size_t digits = key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+  if (digits == std::string_view::npos || digits == 1) return false;
+  bool number = false;
+  for (const char c : key.substr(digits)) {
+    if (c >= '0' && c <= '9') {
+      number = true;
+    } else if (c == '-' && number) {
+      number = false;
+    } else {
+      return false;
+    }
+  }
+  return number;
+}
+
+// 全是汉字时的字数，否则 0。
+inline size_t han_length(std::string_view key) {
+  size_t n = 0;
+  for (size_t i = 0; i < key.size(); n++) {
+    const auto at = [&](size_t j) { return static_cast<uint32_t>(static_cast<unsigned char>(key[j])); };
+    const uint32_t lead = at(i);
+    const size_t len = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 0;
+    if (len == 0 || i + len > key.size()) return 0;
+    uint32_t cp = lead & (len == 4 ? 0x07u : 0x0Fu);
+    for (size_t j = 1; j < len; j++) cp = (cp << 6) | (at(i + j) & 0x3Fu);
+    if (!(cp == 0x3005 || (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || cp >= 0x20000)) return 0;
+    i += len;
+  }
+  return n;
+}
+
 enum class kind : uint8_t {
   none,
   // 只可能是附录：`:` 开头（仅 MDX 等简单词典），或名字带「（付録）」「（目次）」标记。不进词条列表。

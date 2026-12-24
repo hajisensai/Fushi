@@ -33,8 +33,8 @@ String dictBrowseScopeLabel(HeadwordScope scope) => switch (scope) {
 
 /// 单选下拉框，只显示当前这一个：选项数量与长短不定、栏又窄，平铺会被切断。外观与展开全归
 /// [GamepadMenuDropdown]（两套设计系统各自的样子），这里只配行内高度与读屏名称。宽度由父级给。
-class _BrowseDropdown<T extends Object> extends StatelessWidget {
-  const _BrowseDropdown({
+class DictBrowseDropdown<T extends Object> extends StatelessWidget {
+  const DictBrowseDropdown({
     required this.title,
     required this.values,
     required this.selected,
@@ -81,7 +81,7 @@ class DictBrowseCategoryButton extends StatelessWidget {
       ? const SizedBox.shrink()
       : ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 240),
-          child: _BrowseDropdown<String>(
+          child: DictBrowseDropdown<String>(
             key: const ValueKey<String>('dict_browse_category_button'),
             title: t.dict_browse_category_title,
             values: categories,
@@ -114,7 +114,7 @@ class DictBrowseSearchBar extends StatelessWidget {
           spacing: 8,
           children: <Widget>[
             Expanded(
-              child: _BrowseDropdown<HeadwordMatch>(
+              child: DictBrowseDropdown<HeadwordMatch>(
                 key: const ValueKey<String>('dict_browse_match_button'),
                 title: t.dict_browse_match_title,
                 values: const <HeadwordMatch>[
@@ -131,7 +131,7 @@ class DictBrowseSearchBar extends StatelessWidget {
             ),
             if (scopes.length > 1)
               Expanded(
-                child: _BrowseDropdown<HeadwordScope>(
+                child: DictBrowseDropdown<HeadwordScope>(
                   key: const ValueKey<String>('dict_browse_scope_button'),
                   title: t.dict_browse_scope_title,
                   values: scopes,

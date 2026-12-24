@@ -16603,7 +16603,6 @@ function __fushiTocOnScroll(e) {
     __fushiTocScrollRaf = requestAnimationFrame(() => {
         __fushiTocScrollRaf = 0;
         __fushiTocUpdateCrumbs();
-        __fushiTocMinimapViewport();
     });
 }
 
@@ -17222,7 +17221,8 @@ function __fushiTocPaintMinimap() {
         map.style.top = ((view.top + 4 - box.origin.top) / box.sy) + 'px';
         map.style.height = Math.max(0, (viewH - 8) / box.sy) + 'px';
         map.style.left = '';
-        map.style.right = '';
+        // 滚动条占着版面时紧挨着它；浮在内容上时（CSS 的 9px）让出它的宽度。
+        map.style.right = window.innerWidth > document.documentElement.clientWidth ? '2px' : '';
     } else {
         const r = scroller.getBoundingClientRect();
         map.style.top = ((r.top + 4 - box.origin.top) / box.sy) + 'px';
@@ -17238,25 +17238,8 @@ function __fushiTocPaintMinimap() {
         tick.__fushiMark = m;
         frag.appendChild(tick);
     }
-    const thumb = el('b', { className: 't-thumb' });
-    frag.appendChild(thumb);
     map.replaceChildren(frag);
     map.classList.add('visible');
-    __fushiTocMinimapViewport();
-}
-
-function __fushiTocMinimapViewport() {
-    const map = __fushiTocMinimapEl;
-    if (!map || !map.isConnected) return;
-    const thumb = map.querySelector('.t-thumb');
-    if (!thumb) return;
-    const scroller = __fushiPopupScroller();
-    const h = scroller.scrollHeight || 1;
-    const view = __fushiTocViewport(scroller);
-    const unit = __fushiTocScrollUnit(scroller);
-    // 每个滚动帧都来：用 transform 挪，改 top 会让下一次读几何重新排版。
-    thumb.style.transform = 'translateY(' + ((scroller.scrollTop || 0) / h * (map.clientHeight || 0)) + 'px)';
-    thumb.style.height = Math.max(2, (view.bottom - view.top) / unit / h * 100) + '%';
 }
 
 function __fushiTocMinimapClick(e) {

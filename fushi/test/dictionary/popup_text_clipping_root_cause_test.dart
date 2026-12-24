@@ -238,6 +238,7 @@ void main() {
                   controller: controller,
                   onOpenHeadword: (String _, HeadwordRow _) {},
                   onOpenSpecial: (String _, SpecialKeyPage _) {},
+                  onOpenOutline: (_, _) {},
                   onOpenAbout: (String _) {},
                 ),
               ),

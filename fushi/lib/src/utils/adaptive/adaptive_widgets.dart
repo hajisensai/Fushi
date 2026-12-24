@@ -679,6 +679,8 @@ Widget adaptiveSegmentedButton<T extends Object>({
   required Set<T> selected,
   required ValueChanged<Set<T>> onSelectionChanged,
   ButtonStyle? style,
+  // 只影响 MD3 胶囊（见 [FushiPillSegmentedButton.tonal]）；Apple 分段的滑块本来就不着强调色。
+  bool tonal = false,
 }) {
   if (isGlassDesign(context)) {
     // Apple 设计系统：委托给 FushiSegmentedButton 的 iOS 分段（systemFill 灰轨 +
@@ -709,6 +711,7 @@ Widget adaptiveSegmentedButton<T extends Object>({
     // 否则 SegmentedButton 的断言直接把宿主打崩。
     emptySelectionAllowed: selected.isEmpty,
     style: style,
+    tonal: tonal,
   );
 }
 

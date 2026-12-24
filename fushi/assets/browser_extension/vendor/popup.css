@@ -5691,15 +5691,6 @@ html.fushi-toc-enabled .glossary-group > :not(summary) {
     background-color: #ff7a00;
 }
 
-.fushi-minimap > .t-thumb {
-    position: absolute;
-    left: -1px;
-    right: -1px;
-    border-radius: 3px;
-    background-color: color-mix(in srgb, var(--text-color) 12%, transparent);
-    pointer-events: none;
-}
-
 /* ── M3 Expressive ── */
 html.fushi-m3e .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
     background-color: var(--md-sys-color-surface-container);

@@ -18,6 +18,7 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
     Map<String, HeadwordIndexState>? states,
     this.specials = const <String, List<SpecialKeyGroup>>{},
     this.descriptions = const <String, String>{},
+    this.html = const <String, String>{},
   }) : stateOverrides = <String, HeadwordIndexState>{...?states};
 
   /// 词典 → 键表（下标 = rank）。可变：测试里删词典 / 加词典。
@@ -27,6 +28,9 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   final Map<String, HeadwordIndexState> stateOverrides;
   final Map<String, List<SpecialKeyGroup>> specials;
   final Map<String, String> descriptions;
+
+  /// 键 → 正文（没写的按键表给一句占位）。
+  final Map<String, String> html;
 
   final List<String> log = <String>[];
   final List<int> cancelled = <int>[];
@@ -248,6 +252,7 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
     if (fail?.call('records:$dictionary:$key') ?? false) {
       throw StateError('fake engine failure: records:$dictionary:$key');
     }
+    if (html[key] case final String body) return <String>[body];
     final bool special = (specials[dictionary] ?? const <SpecialKeyGroup>[])
         .any((SpecialKeyGroup g) => g.pages.any((p) => p.key == key));
     if (special) return <String>['<p>$key</p>'];

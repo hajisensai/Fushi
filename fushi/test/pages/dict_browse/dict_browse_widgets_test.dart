@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_outline.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_dictionary_settings.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart';
 import 'package:fushi/src/models/dictionary_page_mode.dart';
@@ -797,6 +798,7 @@ void main() {
           controller: c,
           onOpenHeadword: (_, _) {},
           onOpenSpecial: (_, _) {},
+          onOpenOutline: (_, _) {},
           onOpenAbout: (_) {},
         ),
       ),
@@ -979,6 +981,7 @@ void main() {
                 controller: c,
                 onOpenHeadword: (String d, HeadwordRow r) {},
                 onOpenSpecial: (String d, SpecialKeyPage p) {},
+                onOpenOutline: (_, _) {},
                 onOpenAbout: (String d) {},
               ),
             ),
@@ -1137,6 +1140,7 @@ void main() {
           controller: c,
           onOpenHeadword: (String d, HeadwordRow r) {},
           onOpenSpecial: (String d, SpecialKeyPage p) => opened = p.key,
+          onOpenOutline: (_, _) {},
           onOpenAbout: (_) {},
         ),
       ),
@@ -1158,6 +1162,66 @@ void main() {
     expect(find.text('表39'), findsOneWidget);
   });
 
+  testWidgets('付録：词典自带目录时照原书分组列，不再给「显示全部」', (WidgetTester tester) async {
+    final DictBrowseController c = DictBrowseController(
+      engine: FakeDictBrowseEngine(
+        <String, List<String>>{
+          'DAIJIRIN': <String>['きか'],
+        },
+        specials: <String, List<SpecialKeyGroup>>{
+          'DAIJIRIN': <SpecialKeyGroup>[
+            for (final String key in <String>[
+              ':about',
+              for (int i = 0; i < 40; i++) ':appendix-難読$i',
+            ])
+              SpecialKeyGroup(
+                name: key.substring(1),
+                pages: <SpecialKeyPage>[
+                  SpecialKeyPage(
+                    key: key,
+                    page: 0,
+                    pageCount: 0,
+                    recordCount: 1,
+                  ),
+                ],
+              ),
+          ],
+        },
+        html: const <String, String>{
+          ':about':
+              '<ul><li>凡例<ul><li><a href="entry://HR1">編者のことば</a></li></ul></li>'
+              '<li>索引<ul><li><a href="entry://NAN">難読語索引</a></li></ul></li></ul>',
+        },
+      ),
+      groupOf: (_) => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await c.refreshGroup();
+    String? opened;
+    await tester.pumpWidget(
+      _app(
+        DictBrowseIndexPane(
+          controller: c,
+          onOpenHeadword: (String d, HeadwordRow r) {},
+          onOpenSpecial: (String d, SpecialKeyPage p) {},
+          onOpenOutline: (String d, DictBrowseOutlineItem i) => opened = i.key,
+          onOpenAbout: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('凡例'), findsOneWidget);
+    expect(find.text('索引'), findsOneWidget);
+    expect(find.textContaining('難読0'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_appendix_all')),
+      findsNothing,
+    );
+    await tester.tap(find.text('難読語索引'));
+    expect(opened, 'NAN');
+  });
+
   testWidgets('「关于」：没有简介的不列；开始保留简介之前导入的提示重新导入', (WidgetTester tester) async {
     Future<void> show(Map<String, String> descriptions) async {
       final DictBrowseController c = DictBrowseController(
@@ -1176,6 +1240,7 @@ void main() {
             controller: c,
             onOpenHeadword: (String d, HeadwordRow r) {},
             onOpenSpecial: (String d, SpecialKeyPage p) {},
+            onOpenOutline: (_, _) {},
             onOpenAbout: (_) {},
           ),
         ),

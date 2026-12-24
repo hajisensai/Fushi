@@ -79,6 +79,7 @@ Future<T?> showFushiActionMenu<T>({
       title: title,
       subtitle: subtitle,
       leadingIcon: leadingIcon,
+      scrollable: true,
       body: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[

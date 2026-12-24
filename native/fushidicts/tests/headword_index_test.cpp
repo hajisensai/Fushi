@@ -600,6 +600,49 @@ void test_appendix_and_match_modes(const std::string& out_dir) {
          "a table scan stops when its ticket is cancelled");
 }
 
+// 整本拿编号当正文键的词典：编号不露面，由词头代表；偶尔有个数字词头的普通词典不受影响。
+void test_serial_keys(const std::string& out_dir) {
+  const std::string dir = import_mdx("Codes",
+                                     {
+                                         {"AB0180030", "suru"},
+                                         {"する", "@@@LINK=AB0180030"},
+                                         {"刷", "@@@LINK=AB0180030"},
+                                         {"さつ", "@@@LINK=AB0180030"},
+                                         {"AB0180030-0010", "renewal"},
+                                         {"さっしん", "@@@LINK=AB0180030-0010"},
+                                         {"刷新", "@@@LINK=AB0180030-0010"},
+                                         {"435", "no way"},
+                                         {"すべがない", "@@@LINK=435"},
+                                         {"436", "nobody links here"},
+                                     },
+                                     out_dir);
+  const std::string plain = import_mdx("Plain", {{"10", "ten"}, {"ten", "@@@LINK=10"}, {"cat", "c"}, {"dog", "d"}},
+                                       out_dir);
+  if (dir.empty() || plain.empty()) return;
+  DictionaryQuery q;
+  q.add_term_dict(dir);
+  q.add_term_dict(plain);
+  HeadwordBrowser b(q);
+  const auto find = [&](const std::string& dict, const std::string& query) {
+    const std::vector<std::string> one = {dict};
+    const auto g = b.search(query, HeadwordMatch::Prefix, one, 50);
+    return g.empty() ? std::string() : keys_of(g.front().rows);
+  };
+  const auto want = [&](const std::string& dict, const std::string& query, const std::string& rows) {
+    const std::string got = find(dict, query);
+    expect(got == rows, dict + " '" + query + "': got [" + got + "], want [" + rows + "]");
+  };
+  want("Codes", "する", "刷 <- する");
+  want("Codes", "さつ", "刷 <- さつ");
+  want("Codes", "さっしん", "刷新 <- さっしん");
+  want("Codes", "すべ", "すべがない");
+  want("Codes", "AB", "");
+  want("Codes", "43", "436");
+  expect(b.records("Codes", "刷") == std::vector<std::string>{"suru"}, "the stand-in opens the numbered entry");
+  expect(b.records("Codes", "AB0180030") == std::vector<std::string>{"suru"}, "links to a number still open");
+  want("Plain", "ten", "10 <- ten");
+}
+
 // ── C ABI ─────────────────────────────────────────────────────────────
 
 void test_ffi(const std::string& dir) {
@@ -1180,6 +1223,7 @@ int main() {
   test_unsupported(fresh_dir("out_freq"));
   test_yomitan(fresh_dir("out_yomi"));
   test_appendix_and_match_modes(fresh_dir("out_apx"));
+  test_serial_keys(fresh_dir("out_codes"));
 
   const std::string out_h = fresh_dir("out_hide");
   const std::string dir_h = import_mdx("Hide", hide_entries(), out_h, kDescriptionAttr);
