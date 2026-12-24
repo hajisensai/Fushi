@@ -28,6 +28,7 @@ import 'package:fushi/src/models/dictionary_repository.dart'
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/sync/peer_book_tombstone_alias.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
+import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
@@ -2280,11 +2281,11 @@ class SyncOrchestrator {
           ),
     ];
     // 「本端有」只认库文件真在本机的条目（同 _syncLocalAudioLive，BUG-3702）：
-    // 文件不在本机的同名引用不能挡住远端那份被拉下来。
+    // 文件不在本机、或残缺（BUG-6481）的同名引用不能挡住远端那份被拉下来。
     final List<({LocalAudioDbEntry entry, String? contentId})> locals =
         <({LocalAudioDbEntry entry, String? contentId})>[
           for (final LocalAudioDbEntry d in localAudioEntries)
-            if (File(d.path).existsSync())
+            if (await hasLocalAudioLibrary(d.path))
               (entry: d, contentId: await resolveLocalAudioContentId(d)),
         ];
     bool same(

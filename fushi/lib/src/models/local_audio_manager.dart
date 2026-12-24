@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 
 import 'package:fushi_engine/models/local_audio_content_id.dart';
+import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
     show kLocalAudioCopyDbName;
@@ -303,12 +304,14 @@ class LocalAudioManager {
     }
   }
 
-  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有文件。
-  Future<bool> isAvailable(String path) => File(path).exists();
+  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有一份能用的文件。写了一半 /
+  /// 已损坏的不算有：来源列表据此提示重新选择，同步据此用对端那份换掉它（BUG-6481）。
+  Future<bool> isAvailable(String path) => hasLocalAudioLibrary(path);
 
-  /// 枚举一个本地音频库内的全部子来源名（「编辑来源」对话框 / CLI）。
+  /// 枚举一个本地音频库内的全部子来源名（「编辑来源」对话框 / CLI）。没读成抛
+  /// [LocalAudioUnavailableError]，见 [LocalAudioDb.listSources]。
   Future<List<String>> listSources(String path) =>
-      TtsChannel.instance.listLocalAudioSources(path);
+      LocalAudioDb.listSources(path);
 
   /// 该库当前已存的子来源偏好（优先级序 + 逐源启用）；未登记 / 未配置返回空。
   List<LocalAudioSourcePref> sourcesFor(String path) {
@@ -403,6 +406,7 @@ class LocalAudioManager {
       await libraryDirectory.create(recursive: true);
       await sourceFile.copy(internalPath);
     } on FileSystemException catch (e) {
+      await _discardPartialCopy(internalPath);
       // copy 失败（磁盘满 / 无写权限 / 目录不存在 / 源被占用）：带上真 errno
       // （FileSystemException.osError）重抛，让上层日志能定位具体系统级原因。
       throw FileSystemException(
@@ -419,6 +423,17 @@ class LocalAudioManager {
       // 内容身份在导入时就算好（后台 isolate），跨设备同步与导入去重认它。
       contentId: await computeLocalAudioContentIdInBackground(internalPath),
     );
+  }
+
+  /// 拷到一半失败留下的副本：几 GB 的残片不等到下次回收孤儿才删。删不掉就留给
+  /// [pruneOrphans]，抛给用户的是拷贝失败的原因。
+  static Future<void> _discardPartialCopy(String internalPath) async {
+    final File partial = File(internalPath);
+    try {
+      if (await partial.exists()) await partial.delete();
+    } on FileSystemException {
+      // 见上。
+    }
   }
 
   /// 给没存内容身份的登记条目补写身份（拍板 pr3481；旧版本导入的库都没有）。

@@ -1772,7 +1772,7 @@ Future<void> _moveFileInto(File src, File dest) async {
   try {
     await src.rename(dest.path);
   } on FileSystemException {
-    await src.copy(dest.path);
+    await copyFileAtomically(src, dest);
     try {
       await src.delete();
     } catch (_) {

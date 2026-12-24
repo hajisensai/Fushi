@@ -280,6 +280,47 @@ void main() {
     expect(entryNamed(decoded, 'empty').content, isEmpty);
   });
 
+  test('BUG-6481：没解完不出现最终文件；中途失败时旧文件原样、不留残片', () {
+    final Uint8List data = payload(9 * 1024 * 1024, randomBytes: 1024 * 1024);
+    final Archive decoded = ZipDecoder().decodeBytes(
+      ZipEncoder().encode(
+        Archive()..addFile(ArchiveFile('big.db', data.length, data)),
+      )!,
+    );
+    final ArchiveFile entry = entryNamed(decoded, 'big.db');
+    final Directory dir = Directory(p.join(tmp.path, 'dest'));
+    final String dest = p.join(dir.path, 'big.db');
+
+    void interrupted() => extractZipEntryToFile(
+      entry,
+      dest,
+      onBytes: (int _) {
+        // 进程恰在这一刻被杀时盘上的样子。
+        expect(
+          File(dest).existsSync() && File(dest).lengthSync() < data.length,
+          isFalse,
+        );
+        throw StateError('interrupted');
+      },
+    );
+    expect(interrupted, throwsStateError);
+    expect(dir.listSync(), isEmpty);
+
+    extractZipEntryToFile(entry, dest);
+    expect(File(dest).readAsBytesSync(), data);
+    File(dest).writeAsStringSync('old');
+    expect(
+      () => extractZipEntryToFile(
+        entry,
+        dest,
+        onBytes: (int _) => throw StateError('interrupted'),
+      ),
+      throwsStateError,
+    );
+    expect(File(dest).readAsStringSync(), 'old');
+    expect(dir.listSync(), hasLength(1));
+  });
+
   test('extractZipFileToDirectory：保留目录层级，越界条目跳过', () {
     final Uint8List mdd = payload(5 * 1024 * 1024, randomBytes: 1024 * 1024);
     final Archive archive = Archive()

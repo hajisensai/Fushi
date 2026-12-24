@@ -229,8 +229,6 @@ class WebDavSyncBackend extends SyncBackend
       destination: destination,
       totalBytes: response.contentLength,
       onProgress: onProgress,
-      onCleanupError: (e) =>
-          debugPrint('[webdav] failed to clean up temp file: $e'),
     );
   }
 

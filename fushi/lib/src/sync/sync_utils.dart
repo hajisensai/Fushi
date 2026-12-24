@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:fushi/src/sync/sync_file_ref.dart'
     show SyncFileRef, SyncFileTrio;
 import 'package:fushi_core/fushi_core.dart' show mimeTypeForFilePath;
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show writeFileAtomically;
 import 'package:fushi_engine/sync/sync_asset_store.dart'
     show SyncTransferProgress;
 
@@ -185,21 +187,17 @@ mixin SyncFolderCache {
 /// 云端/远端后端（Google Drive / OneDrive / Dropbox / WebDAV / SFTP）的
 /// downloadContentFile 曾各持一份逐字节相同的实现。
 ///
-/// 语义（保持逐字节等价）：逐块写入并按 [totalBytes] 上报进度（仅当已知且 > 0），
-/// 全部写完才把 `success` 置真；任何异常都在 finally 里先关闭 sink，再删除半写文件
-/// 并把异常继续上抛——绝不留下截断文件冒充完整下载。删除半写文件时的失败经
-/// [onCleanupError] 回调上报（默认静默吞掉，与原 OneDrive/Dropbox/SFTP 行为一致；
-/// WebDAV/Drive 传入回调打 debugPrint）。
+/// 逐块写入同目录的临时文件并按 [totalBytes] 上报进度（仅当已知且 > 0），全部写完才换到
+/// [destination] 上（[writeFileAtomically]）：下载失败、进程中途被杀都不会留下截断文件冒充
+/// 完整下载（BUG-6481），[destination] 原有内容也不动。
 Future<void> writeSyncStreamToFile({
   required Stream<List<int>> source,
   required File destination,
   int? totalBytes,
   SyncTransferProgress? onProgress,
-  void Function(Object error)? onCleanupError,
-}) async {
-  final IOSink sink = destination.openWrite();
+}) => writeFileAtomically(destination, (File temporary) async {
+  final IOSink sink = temporary.openWrite();
   int bytesReceived = 0;
-  bool success = false;
   try {
     await for (final List<int> chunk in source) {
       sink.add(chunk);
@@ -208,15 +206,7 @@ Future<void> writeSyncStreamToFile({
         onProgress?.call(bytesReceived / totalBytes, bytesReceived);
       }
     }
-    success = true;
   } finally {
     await sink.close();
-    if (!success) {
-      try {
-        destination.deleteSync();
-      } catch (e) {
-        onCleanupError?.call(e);
-      }
-    }
   }
-}
+});

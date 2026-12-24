@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
+import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/media/video/video_library_import.dart'
     show parseSubtitleCues;
@@ -138,6 +139,8 @@ import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
     show kMangaAlignmentFormat;
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show copyFileAtomically;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show extractAudioSegmentViaFfmpeg;
 import 'package:fushi_engine/media/video/video_clip_exporter.dart'

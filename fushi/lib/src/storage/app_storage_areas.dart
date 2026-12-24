@@ -1822,4 +1822,9 @@ final StorageAreaRegistry kAppStorageAreas = StorageAreaRegistry(<StorageArea>[
   ...AppStorageArea.values,
   for (final StorageArea target in kTreeImportTargetAreas)
     ...TreeImportStagingArea.allOf(target),
+  // 发音库恢复逐个文件替换、不是整树换入，只有解包暂存、没有换下的旧树。
+  const TreeImportStagingArea(
+    EngineStorageArea.localAudioLibraries,
+    TreeImportStaging.staged,
+  ),
 ]);

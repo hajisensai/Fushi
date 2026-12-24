@@ -13,6 +13,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show writeFileAtomically;
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -465,14 +467,16 @@ class FtpSyncBackend extends SyncBackend
     final name = _fileName(fileId);
     try {
       await _client!.changeDirectory(dir);
-      await _client!.downloadFile(
-        name,
-        destination,
-        onProgress: onProgress != null
-            ? (percent, received, total) =>
-                  onProgress(percent / 100.0, received)
-            : null,
-      );
+      await writeFileAtomically(destination, (File temporary) async {
+        await _client!.downloadFile(
+          name,
+          temporary,
+          onProgress: onProgress != null
+              ? (percent, received, total) =>
+                    onProgress(percent / 100.0, received)
+              : null,
+        );
+      });
     } catch (e) {
       if (e is SyncBackendError || e is SyncAuthError) rethrow;
       _resetConnection();

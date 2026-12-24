@@ -1206,6 +1206,14 @@ class BackupRestoreService {
             restoreFiles(BackupCategory.localAudio) &&
             (!fullDatabase || _archiveLocalAudioCopyNames(archive).isNotEmpty);
 
+        final List<_LocalAudioRestore> localAudioPlan = restoreLocalAudio
+            ? await _planLocalAudioRestore(
+                archive,
+                dbDirectory,
+                overwrite: true,
+              )
+            : const <_LocalAudioRestore>[];
+
         final String? dictionaryReapplyDirectory = dictionaryResourceDirectory;
         List<MapEntry<ArchiveFile, String>>? dictionaryReapplyPlan;
         if (dictionaryReapplyDirectory != null) {
@@ -1505,14 +1513,12 @@ class BackupRestoreService {
         //     They are extracted file-by-file (never the destructive tree swap). When the
         //     backup carries no localAudio/ prefix the existing local-audio DBs
         //     are left untouched (same preserve-on-absent contract as the trees).
-        if (restoreLocalAudio) {
-          await _reapplyLocalAudioFiles(
-            zipPath,
-            archive,
-            dbDirectory,
-            onBytes: reportBytes,
-          );
-        }
+        await _restoreLocalAudio(
+          zipPath,
+          localAudioPlan,
+          dbDirectory,
+          onBytes: reportBytes,
+        );
 
         // 2d) BUG-5290：备份里的播放流快照可能带着旧版本落的服务器凭据（Jellyfin
         //     api_key、Subsonic u + t + s / apiKey）。打开时迁移（< v172）会清洗一遍；
@@ -2283,6 +2289,10 @@ class BackupRestoreService {
         final ArchiveFile? m = archive.findFile(kSrsBackupManifestEntry);
         if (m != null) SrsBackupBundleManifest.parse(m.content as List<int>);
       }
+      final List<_LocalAudioRestore> localAudioPlan =
+          wants(BackupCategory.localAudio)
+          ? await _planLocalAudioRestore(archive, dbDirectory, overwrite: false)
+          : const <_LocalAudioRestore>[];
 
       // 1) Extract the backup DB to a sibling temp file (NEVER overwrite the
       //    live DB). Drop any stale merge-src/-wal/-shm from a prior crash.
@@ -2509,17 +2519,13 @@ class BackupRestoreService {
           onBytes: reportBytes,
         );
       }
-      // Local-audio DBs are copy-if-absent into the local-audio library
-      // directory (never overwrite the device's own local_audio_*.db files).
-      if (wants(BackupCategory.localAudio)) {
-        await _reapplyLocalAudioFiles(
-          zipPath,
-          archive,
-          dbDirectory,
-          overwrite: false,
-          onBytes: reportBytes,
-        );
-      }
+      // 本机能用的发音库保留；没有的、坏掉的由包里那份补上。
+      await _restoreLocalAudio(
+        zipPath,
+        localAudioPlan,
+        dbDirectory,
+        onBytes: reportBytes,
+      );
 
       // 6) 合并进来的行是逻辑路径，整树内容原样就能解析；随包散文件（导入视频、下载根
       //    漫画）落点与原值不同，改引用它们的值（第 3 批设计 §4.1）。
@@ -2701,6 +2707,9 @@ class BackupRestoreService {
   /// SKIPPING any whose destination already exists (the merge-import invariant:
   /// never delete or overwrite the device's own content). Reuses the same path
   /// traversal safety checks as the overwrite path's [_buildTreeReapplyPlan].
+  ///
+  /// 本机那份比包里的短时再看一步：它若正好是包里内容的开头一段，就是以前直接解到最终路径、
+  /// 中途被杀留下的半截文件，不是本机自己的内容，换成完整的那份（[_repairTornCopy]）。
   static Future<void> _copyTreeIfAbsent(
     String zipPath,
     Archive archive,
@@ -2714,13 +2723,21 @@ class BackupRestoreService {
       targetRootPath: targetRootPath,
     );
     final List<MapEntry<String, String>> toWrite = <MapEntry<String, String>>[];
+    final List<MapEntry<String, String>> maybeTorn =
+        <MapEntry<String, String>>[];
     for (final MapEntry<ArchiveFile, String> entry in plan) {
-      if (await File(entry.value).exists()) continue; // copy-if-absent
-      toWrite.add(MapEntry<String, String>(entry.key.name, entry.value));
+      final FileStat existing = await FileStat.stat(entry.value);
+      if (existing.type == FileSystemEntityType.notFound) {
+        toWrite.add(MapEntry<String, String>(entry.key.name, entry.value));
+      } else if (existing.type == FileSystemEntityType.file &&
+          existing.size < entry.key.size) {
+        maybeTorn.add(MapEntry<String, String>(entry.key.name, entry.value));
+      }
     }
     await _extractEntriesStreaming(
       zipPath: zipPath,
       entries: toWrite,
+      repairIfTorn: maybeTorn,
       onBytes: onBytes,
     );
   }
@@ -2734,6 +2751,7 @@ class BackupRestoreService {
       AppStorageArea.mergePendingMarker.pathUnder(dbDirectory),
     );
     if (!sidecar.existsSync()) return false;
+    await _clearLocalAudioStaging(dbDirectory);
     // 标记只用来找额外的暂存库；读不懂（坏 JSON / 不是对象）就只清固定位置的那些。
     try {
       if (jsonDecode(await sidecar.readAsString()) case <String, Object?>{
@@ -2773,6 +2791,7 @@ class BackupRestoreService {
       AppStorageArea.restoreLocalLayer.pathUnder(dbDirectory),
     );
     await _discardStagedSrsLibrary(dbDirectory);
+    await _clearLocalAudioStaging(dbDirectory);
   }
 
   /// 覆盖导入没走到提交点（暂存主库还在 = 主库 rename 没发生）的收尾：先撤标记、后清暂存，
@@ -3336,31 +3355,37 @@ class BackupRestoreService {
     });
   }
 
-  /// Extracts the packed local-audio databases (`localAudio/<file>`) straight
-  /// into the local-audio library directory under the support directory
-  /// [dbDirectory] ([_localAudioLibraryDirectory] —
-  /// `EngineStorageArea.localAudioLibraries`, where the registry's logical
-  /// paths point; v182 packages carry the same flat `localAudio/` layout).
-  /// They are written file-by-file rather than via the destructive tree swap
-  /// (the directory may also hold copies this backup does not carry). Only file
-  /// names matching [kLocalAudioCopyFileName] are accepted (defense in depth: an
-  /// archive entry naming `fushi.db` under `localAudio/` is rejected).
+  /// 解包本地发音库的暂存目录 `<库目录>.import-tmp`（登记在 `kAppStorageAreas`）。中途被杀
+  /// 留下的由下一次恢复开头、或启动恢复清掉。
+  static Directory _localAudioStagingDirectory(String dbDirectory) => Directory(
+    TreeImportStaging.staged.siblingOf(
+      _localAudioLibraryDirectory(dbDirectory).path,
+    ),
+  );
+
+  static Future<void> _clearLocalAudioStaging(String dbDirectory) =>
+      deleteWriteResidue(
+        _localAudioStagingDirectory(dbDirectory),
+        WriteResidueKind.staging,
+      );
+
+  /// 包里（`localAudio/<文件>`，v182 的包同样是这个扁平布局）哪些发音库这次要落到本机，按库
+  /// 分组（库文件连同它的 `-wal` / `-shm` 一起走）。在动任何文件之前算：坏路径、空间不够都在
+  /// 这里拒绝，不留下恢复到一半的现场。包里没有发音库时返回空，本机的库原样不动。
   ///
-  /// When the backup carries no `localAudio/` entries this is a no-op, so an
-  /// audio-less backup leaves this device's local-audio DBs intact (the same
-  /// preserve-on-absent contract the content trees follow — BUG-454 family).
+  /// 文件名只认 [kLocalAudioCopyFileName]（在 `localAudio/` 下放 `fushi.db` 之类的包直接判坏）。
   ///
-  /// [overwrite] true (overwrite import) replaces an existing same-named file;
-  /// false (merge import) keeps the device's own file (copy-if-absent).
-  static Future<void> _reapplyLocalAudioFiles(
-    String zipPath,
+  /// [overwrite] 为 false（合并导入）时本机已有的库保留——前提是它还能用。不完整 / 损坏的同名
+  /// 文件不算「已有」：早先直接解到最终文件名，中途被系统杀掉就留下半截库，之后每次合并导入又
+  /// 因同名跳过，再也修不好（BUG-6481）。旁文件跟着库走：不给本机保留的库配上包里那份的 `-wal`。
+  static Future<List<_LocalAudioRestore>> _planLocalAudioRestore(
     Archive archive,
     String dbDirectory, {
-    bool overwrite = true,
-    void Function(int deltaBytes)? onBytes,
+    required bool overwrite,
   }) async {
-    final Directory targetRoot = _localAudioLibraryDirectory(dbDirectory);
-    final List<MapEntry<String, String>> plan = <MapEntry<String, String>>[];
+    final String targetRoot = _localAudioLibraryDirectory(dbDirectory).path;
+    final Map<String, List<ArchiveFile>> byLibrary =
+        <String, List<ArchiveFile>>{};
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
       final String? name = slashPathUnder(
@@ -3368,24 +3393,76 @@ class BackupRestoreService {
         file.name.replaceAll(r'\', '/'),
       );
       if (name == null) continue;
-      // Reject nested paths / traversal / non-local-audio names: these files
-      // must land flat in the library directory and never escape it.
-      if (name.isEmpty ||
-          name.contains('/') ||
-          !kLocalAudioCopyFileName.hasMatch(name)) {
+      if (!kLocalAudioCopyFileName.hasMatch(name)) {
         throw FormatException('Invalid local audio backup path: ${file.name}');
       }
-      final File dest = File(p.join(targetRoot.path, name));
-      if (!overwrite && await dest.exists()) continue; // copy-if-absent (merge)
-      plan.add(MapEntry<String, String>(file.name, dest.path));
+      final String library = name.replaceFirst(RegExp(r'-(wal|shm)$'), '');
+      (byLibrary[library] ??= <ArchiveFile>[]).add(file);
     }
+    final List<_LocalAudioRestore> plan = <_LocalAudioRestore>[];
+    // 逐个库解包、落位：峰值 = 正在解的这个，加上前面已经落位的净增量。
+    int grown = 0;
+    int peak = 0;
+    String baseName(ArchiveFile f) =>
+        p.posix.basename(f.name.replaceAll(r'\', '/'));
+    for (final MapEntry<String, List<ArchiveFile>> e in byLibrary.entries) {
+      // 只有旁文件、没有库文件的不成一份库。
+      if (!e.value.any((ArchiveFile f) => baseName(f) == e.key)) {
+        continue;
+      }
+      final String target = p.join(targetRoot, e.key);
+      final LocalAudioLibraryHealth existing =
+          await probeLocalAudioLibraryInBackground(target);
+      if (!overwrite && !existing.needsReplacement) continue;
+      plan.add(
+        _LocalAudioRestore(
+          targetPath: target,
+          entries: <String, String>{
+            for (final ArchiveFile f in e.value) f.name: baseName(f),
+          },
+          existing: existing,
+          overwrite: overwrite,
+        ),
+      );
+      final int size = e.value.fold<int>(
+        0,
+        (int sum, ArchiveFile f) => sum + f.size,
+      );
+      if (grown + size > peak) peak = grown + size;
+      grown += size - fileBytesOrZero(target);
+    }
+    if (plan.isNotEmpty) {
+      ensureFreeSpace(<SpaceNeed>[SpaceNeed(dbDirectory, peak)]);
+    }
+    return plan;
+  }
+
+  /// 执行 [_planLocalAudioRestore] 的结果：每个库先整份解进暂存目录、看过能不能用，再改名到库
+  /// 目录。逐个文件替换而不是整树换入：库目录里可能有这个包没带的库。
+  static Future<void> _restoreLocalAudio(
+    String zipPath,
+    List<_LocalAudioRestore> plan,
+    String dbDirectory, {
+    void Function(int deltaBytes)? onBytes,
+  }) async {
+    await _clearLocalAudioStaging(dbDirectory);
     if (plan.isEmpty) return;
-    await targetRoot.create(recursive: true);
-    await _extractEntriesStreaming(
-      zipPath: zipPath,
-      entries: plan,
-      onBytes: onBytes,
-    );
+    final String staging = _localAudioStagingDirectory(dbDirectory).path;
+    try {
+      for (final _LocalAudioRestore library in plan) {
+        await _extractEntriesStreaming(
+          zipPath: zipPath,
+          entries: <MapEntry<String, String>>[
+            for (final MapEntry<String, String> e in library.entries.entries)
+              MapEntry<String, String>(e.key, p.join(staging, e.value)),
+          ],
+          onBytes: onBytes,
+        );
+        await library.publishFrom(staging);
+      }
+    } finally {
+      await _clearLocalAudioStaging(dbDirectory);
+    }
   }
 
   /// Files in [archive] under `<prefix>/`, validated against path traversal and
@@ -3603,19 +3680,19 @@ class BackupRestoreService {
   /// chunk's byte count as it lands, so callers accumulate determinate progress.
   /// A worker failure is rethrown here as the worker's original error object
   /// (a native zlib load failure stays an `Error`), preserving the caller's
-  /// existing try/catch crash-safety.
+  /// existing try/catch crash-safety. [repairIfTorn] entries already exist on
+  /// disk and are only replaced when [_repairTornCopy] finds them truncated.
   static Future<void> _extractEntriesStreaming({
     required String zipPath,
     required List<MapEntry<String, String>> entries,
+    List<MapEntry<String, String>> repairIfTorn =
+        const <MapEntry<String, String>>[],
     void Function(int deltaBytes)? onBytes,
   }) async {
-    if (entries.isEmpty) return;
-    await runIsolateJobWithRoots<
-      (String, List<MapEntry<String, String>>),
-      void
-    >(
+    if (entries.isEmpty && repairIfTorn.isEmpty) return;
+    await runIsolateJobWithRoots<_BackupExtractRequest, void>(
       _backupExtractWorker,
-      (zipPath, entries),
+      (zipPath: zipPath, entries: entries, repairIfTorn: repairIfTorn),
       onProgress: (Object? bytes) => onBytes?.call(bytes! as int),
       debugName: 'backup-extract',
     );
@@ -3626,23 +3703,24 @@ class BackupRestoreService {
   /// boundary), then streams each requested entry to disk, reporting progress
   /// through [emit].
   static void _backupExtractWorker(
-    (String, List<MapEntry<String, String>>) request,
+    _BackupExtractRequest request,
     void Function(Object? progress) emit,
   ) {
-    final (String zipPath, List<MapEntry<String, String>> entries) = request;
     InputFileStream? input;
     try {
-      input = InputFileStream(zipPath);
+      input = InputFileStream(request.zipPath);
       final Archive archive = ZipDecoder().decodeBuffer(input);
       final Map<String, ArchiveFile> byName = <String, ArchiveFile>{
         for (final ArchiveFile file in archive.files) file.name: file,
       };
-      for (final MapEntry<String, String> entry in entries) {
-        final ArchiveFile? file = byName[entry.key];
-        if (file == null) {
-          throw StateError('Backup archive missing entry: ${entry.key}');
-        }
-        _streamArchiveFileToDisk(file, entry.value, emit);
+      ArchiveFile entryOf(String name) =>
+          byName[name] ??
+          (throw StateError('Backup archive missing entry: $name'));
+      for (final MapEntry<String, String> entry in request.entries) {
+        _streamArchiveFileToDisk(entryOf(entry.key), entry.value, emit);
+      }
+      for (final MapEntry<String, String> entry in request.repairIfTorn) {
+        _repairTornCopy(entryOf(entry.key), entry.value, emit);
       }
     } finally {
       input?.closeSync();
@@ -3664,6 +3742,109 @@ class BackupRestoreService {
     void Function(int bytes) onBytes,
   ) {
     extractZipEntryToFile(file, destPath, onBytes: onBytes);
+  }
+
+  /// [destPath] 若是 [file] 内容的开头一段（写到一半的残留），换成完整的 [file]；内容不同就是
+  /// 本机自己的文件，不碰。先整份解到旁边再比：内容只能顺序解出来，边解边比到头还得再解一遍。
+  static void _repairTornCopy(
+    ArchiveFile file,
+    String destPath,
+    void Function(int bytes) onBytes,
+  ) {
+    final File full = File('${zipEntryStagingPath(destPath)}-full');
+    try {
+      _streamArchiveFileToDisk(file, full.path, onBytes);
+      if (_isPrefixOf(File(destPath), full)) {
+        replaceFileAtomicallySync(full, File(destPath));
+      }
+    } finally {
+      if (full.existsSync()) full.deleteSync();
+    }
+  }
+
+  static bool _isPrefixOf(File part, File whole) {
+    final RandomAccessFile a = part.openSync();
+    try {
+      final RandomAccessFile b = whole.openSync();
+      try {
+        while (true) {
+          final Uint8List x = a.readSync(1 << 20);
+          if (x.isEmpty) return true;
+          if (!listEquals(x, b.readSync(x.length))) return false;
+        }
+      } finally {
+        b.closeSync();
+      }
+    } finally {
+      a.closeSync();
+    }
+  }
+}
+
+/// [BackupRestoreService._extractEntriesStreaming] 交给后台 isolate 的活（条目名 → 落点）。
+typedef _BackupExtractRequest = ({
+  String zipPath,
+  List<MapEntry<String, String>> entries,
+  List<MapEntry<String, String>> repairIfTorn,
+});
+
+/// 恢复里要落到本机的一个发音库（[BackupRestoreService._planLocalAudioRestore]）。
+final class _LocalAudioRestore {
+  const _LocalAudioRestore({
+    required this.targetPath,
+    required this.entries,
+    required this.existing,
+    required this.overwrite,
+  });
+
+  /// 库文件在库目录里的最终路径。
+  final String targetPath;
+
+  /// 包内条目名 → 文件名（库文件与它的旁文件）。
+  final Map<String, String> entries;
+
+  /// 动手前本机同名库的状况。
+  final LocalAudioLibraryHealth existing;
+  final bool overwrite;
+
+  /// 把解在 [staging] 里的这个库换到 [targetPath]。包里那份自己就是坏的时，不拿它换掉本机
+  /// 能用的库，合并导入也不用一份坏的换另一份坏的。
+  Future<void> publishFrom(String staging) async {
+    final String name = p.basename(targetPath);
+    final File staged = File(p.join(staging, name));
+    if (existing != LocalAudioLibraryHealth.missing) {
+      final LocalAudioLibraryHealth incoming =
+          await probeLocalAudioLibraryInBackground(staged.path);
+      if (incoming.needsReplacement &&
+          !(overwrite && existing.needsReplacement)) {
+        return;
+      }
+    }
+    await Directory(p.dirname(targetPath)).create(recursive: true);
+    final List<String> sidecars = <String>[
+      for (final String suffix in const <String>['-wal', '-shm'])
+        if (File('${staged.path}$suffix').existsSync() &&
+            entries.containsValue('$name$suffix'))
+          suffix,
+    ];
+    // 旁文件只对它自己那份库成立：旧库的日志留在新库旁边会被重放进去。包里自带日志时先撤掉旧
+    // 库再放日志，中途被杀只会是「库不在」（下次恢复照常补上），不会是旧库配新日志。
+    if (sidecars.isNotEmpty) await _deleteIfPresent(targetPath);
+    for (final String suffix in const <String>['-wal', '-shm', '-journal']) {
+      await _deleteIfPresent('$targetPath$suffix');
+    }
+    for (final String suffix in sidecars) {
+      await replaceFileAtomically(
+        File('${staged.path}$suffix'),
+        File('$targetPath$suffix'),
+      );
+    }
+    await replaceFileAtomically(staged, File(targetPath));
+  }
+
+  static Future<void> _deleteIfPresent(String path) async {
+    final File file = File(path);
+    if (await file.exists()) await file.delete();
   }
 }
 
