@@ -81,6 +81,7 @@ String? normalizeSubtitleLanguageCode(String? tag) {
     'bul': 'bg',
     'srp': 'sr',
     'fas': 'fa',
+    'hin': 'hi',
   };
   final String? alias = aliases[base];
   if (alias != null) return alias;
@@ -213,6 +214,7 @@ const Map<String, String> _trackLanguageNames = <String, String>{
   'spanish': 'es', 'portuguese': 'pt', 'italian': 'it', 'russian': 'ru',
   'arabic': 'ar', 'thai': 'th', 'vietnamese': 'vi', 'indonesian': 'id',
   'dutch': 'nl', 'turkish': 'tr',
+  'hindi': 'hi', 'हिन्दी': 'hi', 'हिंदी': 'hi', '印地语': 'hi',
 };
 
 /// 偏好条目 / 轨语言 / 标签词 → 两字母语言码；不是语言写法返回 null。只把 2–3 个
@@ -229,17 +231,84 @@ String? trackPreferenceLanguageCode(String? token) {
   return code != null && code.length == 2 ? code : null;
 }
 
-Iterable<String> _labelWords(String label) => label
+/// 已知的字幕 ISO 639-1 语言码集合：用于区分真语言段（`en` / `fr` / `de`）与非语言
+/// 缩写（`tv` / `hd` / `bd` / `cc`）。
+const Set<String> _kKnownSubtitleLanguageCodes = <String>{
+  'ja',
+  'en',
+  'zh',
+  'ko',
+  'es',
+  'pt',
+  'fr',
+  'de',
+  'it',
+  'ru',
+  'ar',
+  'th',
+  'vi',
+  'id',
+  'nl',
+  'tr',
+  'pl',
+  'uk',
+  'bg',
+  'sr',
+  'fa',
+  'hi',
+  'cs',
+  'da',
+  'el',
+  'fi',
+  'he',
+  'hu',
+  'no',
+  'ro',
+  'sv',
+};
+
+/// 仅对已知语言名或已知 ISO 639-1/2 码返回规范两字母语言码；未知 2–3 字母缩写
+/// （`cc` / `tv` / `hd` / `bd` 等）返回 null。
+String? knownSubtitleLanguageCode(String? token) {
+  final String? code = trackPreferenceLanguageCode(token);
+  if (code == null || !_kKnownSubtitleLanguageCodes.contains(code)) return null;
+  return code;
+}
+
+final RegExp _kSubtitleLabelSeparator = RegExp(
+  r'[^\p{L}\p{N}\p{M}]+',
+  unicode: true,
+);
+
+/// 字幕轨标签 / 文件名按词切分（保留 `\p{M}` 组合记号，天城文等元音符号不截断词）。
+Iterable<String> subtitleLabelWords(String label) => label
     .toLowerCase()
-    .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+    .split(_kSubtitleLabelSeparator)
     .where((String w) => w.isNotEmpty);
+
+/// 常见字幕文件名修饰段（`forced` / `sdh` / `cc` 等）：不是语言标签，用于跳过夹在
+/// 语言段与 `.hi`（Hearing Impaired）之间的修饰段（如 `ep01.en.forced.hi.srt`）。
+const Set<String> _kSubtitleFilenameModifiers = <String>{
+  'forced',
+  'sdh',
+  'cc',
+  'default',
+  'dub',
+  'full',
+  'signs',
+  'songs',
+};
+
+/// [token] 是否是字幕文件名里的常见修饰段（大小写不敏感）。
+bool isSubtitleFilenameModifierToken(String token) =>
+    _kSubtitleFilenameModifiers.contains(token.trim().toLowerCase());
 
 bool _partMatches(SubtitleSource source, String part) {
   final String label = source.label.toLowerCase();
   final String? want = trackPreferenceLanguageCode(part);
   if (want != null) {
     if (trackPreferenceLanguageCode(source.language) == want) return true;
-    if (_labelWords(
+    if (subtitleLabelWords(
       label,
     ).any((String w) => trackPreferenceLanguageCode(w) == want)) {
       return true;

@@ -29,6 +29,7 @@ if (!window.fushiSentenceAudioRelocation) {
     function foldCodePoint(cp) {
       var out = cp;
       if (cp >= 0x41 && cp <= 0x5A) out = cp + 0x20;            // ASCII A-Z -> a-z
+      else if (cp >= 0x0966 && cp <= 0x096F) out = cp - 0x0936; // Devanagari 0-9 -> ASCII 0-9
       else if (cp >= 0xFF21 && cp <= 0xFF3A) out = cp - 0xFEC0; // fullwidth A-Z -> a-z
       else if (cp >= 0xFF41 && cp <= 0xFF5A) out = cp - 0xFEE0; // fullwidth a-z -> a-z
       else if (cp >= 0xFF10 && cp <= 0xFF19) out = cp - 0xFEE0; // fullwidth 0-9 -> 0-9

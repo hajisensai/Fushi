@@ -35,7 +35,56 @@ void main() {
         ]),
         'en',
       );
+      expect(
+        detectSubtitleTextLanguage(<String>['आज मौसम बहुत अच्छा है।']),
+        'hi',
+      );
+      expect(detectSubtitleTextLanguage(<String>['हाँ']), isNull);
       expect(detectSubtitleTextLanguage(<String>['はい']), isNull);
+    });
+
+    test('天城文书写系统：hi / mr / ne / sa / hi-Deva 保留标签，hi-Latn 保留，错标按文字改判', () {
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'hi', detected: 'hi'),
+        'hi',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'hi-IN', detected: 'hi'),
+        'hi-IN',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'hi-Deva', detected: 'hi'),
+        'hi-Deva',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'mr', detected: 'hi'),
+        'mr',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'ne', detected: 'hi'),
+        'ne',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'sa', detected: 'hi'),
+        'sa',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'hi-Latn', detected: 'en'),
+        'hi-Latn',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'en', detected: 'hi'),
+        'hi',
+      );
+      expect(
+        resolveSubtitleEvidenceLanguage(tagged: 'hi', detected: 'ja'),
+        'ja',
+      );
+    });
+
+    test('天城文组合记号参与写法键比较（किताब ≠ कुतुब），句末 danda 忽略', () {
+      expect(subtitleSpellingKey('किताब।'), subtitleSpellingKey('किताब'));
+      expect(subtitleSpellingKey('किताब'), isNot(subtitleSpellingKey('कुतुब')));
     });
 
     test('文字判得出就信文字；拉丁系只判出 en 时信标签', () {

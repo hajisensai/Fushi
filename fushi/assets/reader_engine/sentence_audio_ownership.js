@@ -21,7 +21,7 @@
 if (!window.fushiSentenceAudioOwnership) {
   window.fushiSentenceAudioOwnership = (function() {
     var OPENING = '「『（〔［｛〈《【〖〘〚“‘｢([{';
-    var TRAILING = '」』）〕］｝〉》】〗〙〛”’｣)]}。、，．！？!?‼⁇⁈⁉､｡・･：；:;';
+    var TRAILING = '」』）〕］｝〉》】〗〙〛”’｣)]}。、，．！？!?‼⁇⁈⁉､｡・･：；:;।॥';
     var NEUTRAL = '…‥—―–─〜～';
     var BLOCK = /^(address|article|aside|blockquote|body|dd|div|dl|dt|fieldset|figcaption|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|ul|table|thead|tbody|tfoot|tr|td|th|caption)$/;
     var BARRIER = /^(br|img|svg|image|video|audio|canvas|picture|figure|iframe|object|embed|script|style)$/;

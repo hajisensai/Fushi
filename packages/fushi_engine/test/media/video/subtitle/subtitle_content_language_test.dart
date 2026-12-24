@@ -152,6 +152,40 @@ void main() {
       );
     });
 
+    test('天城文足量 → 印地语（含少量拉丁片尾字幕也不误判英语）', () {
+      expect(
+        detectSubtitleContentLanguage(
+          _srt(<String>[
+            'आज मौसम बहुत अच्छा है।',
+            'हम पार्क में टहलने जाएंगे।',
+          ]),
+        ),
+        SubtitleContentLanguage.hindi,
+      );
+      expect(
+        detectSubtitleContentLanguage(
+          _srt(<String>[
+            'Subtitled by Example Fansub Group Release',
+            'आज मौसम बहुत अच्छा है। हम पुस्तकालय जाकर किताब पढ़ेंगे।',
+          ]),
+        ),
+        SubtitleContentLanguage.hindi,
+      );
+    });
+
+    test('英语正文引用零星天城文短语 → 英语（不误判成印地语）', () {
+      expect(
+        detectSubtitleContentLanguage(
+          _srt(<String>[
+            'We walked through the crowded market before sunset.',
+            'He turned around, smiled warmly, and said "नमस्ते जी" to everyone.',
+            'Then we continued talking about our travel plans for tomorrow.',
+          ]),
+        ),
+        SubtitleContentLanguage.english,
+      );
+    });
+
     test('样本不足 → unknown（不猜）', () {
       expect(
         detectSubtitleContentLanguage(_srt(<String>['ok'])),
@@ -167,12 +201,44 @@ void main() {
   test('coarse 投影与母语标签', () {
     expect(coarseLanguageCode(SubtitleContentLanguage.japanese), 'ja');
     expect(coarseLanguageCode(SubtitleContentLanguage.bilingualJaZh), 'zh');
+    expect(coarseLanguageCode(SubtitleContentLanguage.hindi), 'hi');
     expect(coarseLanguageCode(SubtitleContentLanguage.unknown), isNull);
     expect(
       subtitleContentLanguageNativeLabel(
         SubtitleContentLanguage.simplifiedChinese,
       ),
       '简体中文',
+    );
+    expect(
+      subtitleContentLanguageNativeLabel(SubtitleContentLanguage.hindi),
+      'हिन्दी',
+    );
+  });
+
+  test('subtitleContentContradictsLanguage：印地语与英语互斥，同书写系统不矛盾', () {
+    expect(
+      subtitleContentContradictsLanguage(SubtitleContentLanguage.hindi, 'hi'),
+      isFalse,
+    );
+    expect(
+      subtitleContentContradictsLanguage(SubtitleContentLanguage.hindi, 'mr'),
+      isFalse,
+    );
+    expect(
+      subtitleContentContradictsLanguage(SubtitleContentLanguage.hindi, 'ne'),
+      isFalse,
+    );
+    expect(
+      subtitleContentContradictsLanguage(SubtitleContentLanguage.hindi, 'ja'),
+      isTrue,
+    );
+    expect(
+      subtitleContentContradictsLanguage(SubtitleContentLanguage.hindi, 'en'),
+      isTrue,
+    );
+    expect(
+      subtitleContentContradictsLanguage(SubtitleContentLanguage.english, 'hi'),
+      isTrue,
     );
   });
 }

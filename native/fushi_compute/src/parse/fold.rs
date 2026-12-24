@@ -3,11 +3,13 @@
 //! packages/fushi_audio/lib/src/matching/audio_text_normalizer.dart）。
 //!
 //! 口径（逐码点、上下文无关）：
-//! 1. 白名单：只保留假名 / 汉字 / CJK 扩展 / 字母数字（[is_keepable]），其余丢弃；
+//! 1. 白名单：只保留假名 / 汉字 / CJK 扩展 / 天城文（字母、数字及组合元音/半音/鼻音/点号，
+//!    不含句末标点 `।` `॥` 与缩写号 `॰`）/ 字母数字（[is_keepable]），其余丢弃；
 //! 2. 全角 ASCII（U+FF01..U+FF5E）→ 半角（白名单内实际只有全角字母数字）；
-//! 3. A-Z → a-z（含全角大写折成半角后的）；
-//! 4. 半角片假名 U+FF66..U+FF9D → 全角片假名（查 [HALFWIDTH_KATAKANA_TO_FULLWIDTH]）；
-//! 5. 片假名基本区 U+30A1..U+30F6 → 平假名（-0x60）。
+//! 3. 天城文数字（U+0966..U+096F ०..९）→ ASCII 0..9（-0x0936）；
+//! 4. A-Z → a-z（含全角大写折成半角后的）；
+//! 5. 半角片假名 U+FF66..U+FF9D → 全角片假名（查 [HALFWIDTH_KATAKANA_TO_FULLWIDTH]）；
+//! 6. 片假名基本区 U+30A1..U+30F6 → 平假名（-0x60）。
 //!
 //! 这是 sasayaki 匹配坐标系：任何输出变化都会改变既有匹配 / 高亮落点。阅读器注入 JS
 //! （`reader_pagination_scripts.dart` 的 `foldCodePoint`）持有同口径的 JS 副本，由
@@ -48,6 +50,9 @@ fn is_keepable(c: u32) -> bool {
         0x30..=0x39 // 0-9
         | 0x41..=0x5A // A-Z
         | 0x61..=0x7A // a-z
+        | 0x0900..=0x0963 // 天城文字母、组合元音符号、halant、nukta、鼻音符号
+        | 0x0966..=0x096F // 天城文数字 ०-९
+        | 0x0971..=0x097F // 天城文补充字母（含 ॲ 等；跳过 0x0964 । / 0x0965 ॥ / 0x0970 ॰）
         | 0x3005..=0x3007 // 々〆〇
         | 0x3041..=0x3096 // ひらがな
         | 0x309D..=0x309F // ゝゞゟ
@@ -92,6 +97,9 @@ pub fn fold_code_point(cp: u32) -> Option<u32> {
         return None;
     }
     let mut out = fullwidth_ascii_to_halfwidth(cp);
+    if (0x0966..=0x096F).contains(&out) {
+        out -= 0x0936;
+    }
     if (0x41..=0x5A).contains(&out) {
         out += 0x20;
     }
@@ -264,10 +272,11 @@ pub fn fold_study_utf16(
 mod tests {
     use super::*;
 
-    /// 旧 Dart `AudioTextNormalizer.foldCodePoint` 对 0..=0x10FFFF 每个码点的结果
-    /// （丢弃记 -1）按小端 i32 四字节喂 FNV-1a 32 位得到的摘要；Dart 侧回归测试
-    /// （packages/fushi_audio/test/matching/audio_text_normalizer_native_test.dart）钉同一个值。
-    const FOLD_FNV1A: u32 = 0x078e_ced4;
+    /// 对 0..=0x10FFFF 每个码点的折叠结果（丢弃记 -1）按小端 i32 四字节喂 FNV-1a 32 位
+    /// 得到的摘要；Dart 侧回归测试（packages/fushi_audio/test/matching/
+    /// audio_text_normalizer_native_test.dart）与 JS 侧全码点对拍测试
+    /// （test/js/reader_engine_modes.test.mjs）钉同一个值。
+    const FOLD_FNV1A: u32 = 0x2cdc_06ee;
 
     fn fnv_i32(hash: &mut u32, v: i32) {
         for b in v.to_le_bytes() {
@@ -401,6 +410,51 @@ mod tests {
         assert_eq!(starts, vec![0, 1, 1, 4]);
         // 不在白名单的补充平面码点丢弃。
         assert_eq!(fold_str("😀x").0, "x");
+    }
+
+    #[test]
+    fn devanagari_letters_marks_digits_and_punctuation() {
+        // 基本字母 + 元音符号 + 半音符 (halant) + 鼻音符号 + 句末标点 (danda / double danda / abbrev)
+        assert_eq!(
+            fold_str("नमस्ते दुनिया। यह हैं कहाँ, दुःख॥").0,
+            "नमस्तेदुनियायहहैंकहाँदुःख"
+        );
+        // Nukta 分解形 (NFC: क + ़) 与预组合形 (U+0958 क़) 均保留；ॲ (U+0972) 保留；॰ (U+0970) 丢弃。
+        assert_eq!(
+            fold_str("क़िताब \u{0958} ॲप डॉ\u{0970}").0,
+            "क़िताब\u{0958}ॲपडॉ"
+        );
+        // 天城文数字 ०..९ (U+0966..U+096F) 折成 ASCII 0..9，与全角数字同口径。
+        assert_eq!(fold_str("अध्याय ०१२३४५६७८९।").0, "अध्याय0123456789");
+        // ZWJ / ZWNJ 仍丢弃（格式控制符不进匹配坐标）。
+        assert_eq!(fold_str("क्\u{200D}ष क्\u{200C}ष").0, "क्षक्ष");
+        // 偏移映射：被保留的码点逐码元 1:1 映回原文 UTF-16 下标。
+        let (text, starts) = fold_str("नमस्ते। १");
+        assert_eq!(text, "नमस्ते1");
+        assert_eq!(starts, vec![0, 1, 2, 3, 4, 5, 8]);
+    }
+
+    #[test]
+    fn devanagari_fold_study_matches_per_node_reference() {
+        let nodes: Vec<Vec<u16>> = vec![
+            "नमस्ते ".encode_utf16().collect(),
+            "दुनिया। १२३".encode_utf16().collect(),
+        ];
+        let mut joined: Vec<u16> = Vec::new();
+        joined.extend_from_slice(&nodes[0]);
+        joined.push(0);
+        joined.extend_from_slice(&nodes[1]);
+        let (text, offsets, ends, total) = study_reference(&nodes);
+        let mut out = vec![0u16; joined.len()];
+        let mut o = vec![0u32; joined.len()];
+        let mut e = vec![0u32; joined.len()];
+        let (n, study) = fold_study_utf16(&joined, &mut out, &mut o, &mut e);
+        assert_eq!(&out[..n], &text[..]);
+        assert_eq!(&o[..n], &offsets[..]);
+        assert_eq!(&e[..n], &ends[..]);
+        assert_eq!(study, total);
+        assert_eq!(study, 3); // नमस्ते, दुनिया, १२३
+        assert_eq!(String::from_utf16(&out[..n]).unwrap(), "नमस्तेदुनिया123");
     }
 
     #[test]

@@ -147,6 +147,39 @@ void main() {
       expect(detectSubtitleLanguage('ep01.fr.srt'), isNull); // 白名单外
       expect(detectSubtitleLanguage('ep01.1080p.srt'), isNull);
     });
+
+    test('印地语标记：.hi. / .hin. / [Hindi] / 天城文标记；不误判英文 hi 或听障 [HI]', () {
+      expect(detectSubtitleLanguage('ep01.hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('ep01.hin.ass'), 'hi');
+      expect(detectSubtitleLanguage('ep01.hi-IN.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show.S01E01.WEBRip.hi[cc].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show.S01E01.TV.hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [BD].hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('ep01.hindi.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [Hindi].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show (Hindi).srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [HIN].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show (HIN).srt'), 'hi');
+      expect(detectSubtitleLanguage('Show [hi-IN].srt'), 'hi');
+      expect(detectSubtitleLanguage('Show हिन्दी.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show हिंदी.srt'), 'hi');
+      expect(detectSubtitleLanguage('Show 印地语.srt'), 'hi');
+      // 英文标题里的裸词 hi 与听障标记 [HI] / .en.hi.srt 不误判成印地语。
+      expect(detectSubtitleLanguage('Hi Score Girl - 01.srt'), isNull);
+      expect(detectSubtitleLanguage('Say Hi.srt'), isNull);
+      expect(detectSubtitleLanguage('High School DxD - 01.srt'), isNull);
+      expect(detectSubtitleLanguage('Show [HI].srt'), isNull);
+      expect(detectSubtitleLanguage('Show (HI).srt'), isNull);
+      expect(detectSubtitleLanguage('Show [HI-CC].srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-sdh.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.en.hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.eng.HI.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.fr.hi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.de.HI.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.en.forced.hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show [en].hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show [fr].hi.srt'), isNull);
+    });
   });
 
   group('buildListFilesUri (TODO-674)', () {
@@ -171,6 +204,8 @@ void main() {
     test('结尾集号带字幕扩展名 + 语言子标签', () {
       // `.srt` 扩展名 + `.ja` 语言子标签都被剥掉后才能命中破折号集号。
       expect(parseSubtitleEpisode('[Group] Show - 12.ja.srt'), 12);
+      expect(parseSubtitleEpisode('[Group] Show - 12.hi.srt'), 12);
+      expect(parseSubtitleEpisode('[Group] Show - 12.hin.srt'), 12);
       expect(parseSubtitleEpisode('Show - 05.srt'), 5);
     });
 

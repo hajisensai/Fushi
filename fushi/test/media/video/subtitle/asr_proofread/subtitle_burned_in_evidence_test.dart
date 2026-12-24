@@ -411,6 +411,11 @@ void main() {
       expect(mergeSubtitleOcrSpelling('行こう、ね', '行こうよね'), '行こうよ、ね');
       expect(mergeSubtitleOcrSpelling('…行こう', '島に行こう'), '…島に行こう');
       expect(mergeSubtitleOcrSpelling('。', '島'), isNull);
+      expect(mergeSubtitleOcrSpelling('यह किताब है।', 'यह किताब है'), isNull);
+      expect(
+        mergeSubtitleOcrSpelling('यह कुतुब है।', 'यह किताब है'),
+        'यह किताब है।',
+      );
     });
 
     test('内封图形字幕（PGS 等）的 OCR 轨不走确定性替换，只认画面硬字幕', () {

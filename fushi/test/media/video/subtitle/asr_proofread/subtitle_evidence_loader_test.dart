@@ -220,4 +220,31 @@ void main() {
       reason: '收进来的外挂轨按识别稿改写到了本片的时间轴',
     );
   });
+
+  test('外挂天城文字幕：.hi.srt / .hin.srt 归一为 hi，标错 .en.srt 按正文改判 hi', () async {
+    final List<double> truth = _speech(7);
+    final String video = p.join(tmp.path, 'ep10.mkv');
+    File(video).writeAsBytesSync(<int>[0, 1, 2, 3]);
+    String hi(int i) => 'आज मौसम बहुत अच्छा है।';
+    File(p.join(tmp.path, 'ep10.hi.srt')).writeAsStringSync(_srt(truth, hi));
+    File(p.join(tmp.path, 'ep10.hin.srt')).writeAsStringSync(_srt(truth, hi));
+    File(p.join(tmp.path, 'ep10.en.srt')).writeAsStringSync(_srt(truth, hi));
+    const SubtitleEvidenceCollector collector = SubtitleEvidenceCollector();
+
+    final List<SubtitleEvidenceTrack> tracks = await collector.load(
+      SubtitleEvidenceLoadRequest(
+        videoPath: video,
+        drafts: _drafts(truth),
+        isOwnOutput: (String _) => false,
+        targetLanguage: 'ja',
+      ),
+    );
+    final Map<String, SubtitleEvidenceTrack> byLabel =
+        <String, SubtitleEvidenceTrack>{
+          for (final SubtitleEvidenceTrack t in tracks) t.label: t,
+        };
+    expect(byLabel['ep10.hi.srt']?.language, 'hi');
+    expect(byLabel['ep10.hin.srt']?.language, 'hi');
+    expect(byLabel['ep10.en.srt']?.language, 'hi');
+  });
 }
