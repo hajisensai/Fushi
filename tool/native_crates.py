@@ -85,6 +85,8 @@ Commands (cwd anywhere inside the repo):
   stamp-json <library> [<tree>]
       the stamp's path, and with <tree> a second line: the stamp to write for <library> now. For
       native_libs.ps1, which writes it with its own atomic rename (Win32 POSIX-semantics rename).
+  lock <file> <command>...
+                         runs the command holding the file's lock (one build per source key on a machine)
   stamp-write <library> [<tree>]
       writes the stamp (temp file + os.replace), or deletes it without <tree>. For native_libs.sh.
   route-paths <windows|macos|ios|server> [<path>...]
@@ -216,7 +218,37 @@ def stamp_write(lib: str, tree: Optional[str]) -> None:
             os.remove(tmp)
 
 
-_STAMP_COMMANDS = ("stamp-check", "stamp-json", "stamp-write")
+def _run_locked(args: Sequence[str]) -> int:
+    """`lock <file> <command...>`: runs the command holding the file's lock (the system lets go of it when this
+    process ends, however it ends), and exits with its code."""
+    if len(args) < 2:
+        raise RegistryError("usage: lock <file> <command>...")
+    import subprocess
+    import time
+
+    with open(args[0], "a+b") as f:
+        said = False
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if not said:
+                    print(f"another worktree is building the same source; waiting for it ({args[0]})", flush=True)
+                said = True
+                time.sleep(1)
+        return subprocess.call(list(args[1:]))
+
+
+_STAMP_COMMANDS = ("stamp-check", "stamp-json", "stamp-write", "lock")
 
 
 def main(argv: Sequence[str]) -> int:
@@ -229,6 +261,8 @@ def main(argv: Sequence[str]) -> int:
         return 2
     cmd, args = argv[0], list(argv[1:])
     # The stamp commands read no registry: they are about one file and the tree it is checked against.
+    if cmd == "lock":
+        return _run_locked(args)
     if cmd == "stamp-check":
         if len(args) < 2:
             raise RegistryError("usage: stamp-check <tree> <library>...")
