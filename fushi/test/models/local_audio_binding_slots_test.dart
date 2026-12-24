@@ -13,6 +13,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../helpers/source_guard.dart';
+
 void main() {
   late FushiDatabase db;
   late PreferencesRepository prefs;
@@ -166,12 +168,11 @@ void main() {
       final String java = File(
         'android/app/src/main/java/app/fushi/reader/TtsChannelHandler.java',
       ).readAsStringSync();
-      final int start = java.indexOf('for (String dbPath : paths)');
-      expect(start, isNonNegative);
-      final String loop = java.substring(
-        start,
-        java.indexOf('indexFuture =', start),
+      final String loop = methodBody(
+        methodBody(java, 'private void handleSetLocalAudioDb('),
+        'for (String dbPath : paths)',
       );
+      expect(loop, contains('localAudioDbs.add(null)'));
       expect(
         loop.indexOf('localAudioDbs.add(null)'),
         lessThan(loop.indexOf('if (dbPath == null')),
@@ -179,18 +180,19 @@ void main() {
       expect(loop, contains('localAudioDbs.set(slot, db)'));
       expect(loop, isNot(contains('localAudioDbs.add(db)')));
       expect(loop, contains('indexTargets.add(dbPath)'));
-      final String query = java.substring(
-        java.indexOf('private void handleQueryLocalAudio('),
-        java.indexOf('private static String[] pickByOrder('),
+      final String query = methodBody(
+        java,
+        'private void handleQueryLocalAudio(',
       );
       expect(query, contains('if (db == null || !db.isOpen()) continue'));
-      final String extract = java.substring(
-        java.indexOf('private void handleExtractLocalAudio('),
-        java.indexOf('private static String localAudioCacheKey('),
+      final String extract = methodBody(
+        java,
+        'private void handleExtractLocalAudio(',
       );
       expect(extract, contains('if (db == null || !db.isOpen())'));
-      final String close = java.substring(
-        java.indexOf('private void closeAllAudioDbsLocked()'),
+      final String close = methodBody(
+        java,
+        'private void closeAllAudioDbsLocked()',
       );
       expect(close, contains('if (db != null && db.isOpen())'));
     },

@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-1505 守卫：迁移导入失败时，**页面不许被强制重启带走**，失败原因必须落盘，
@@ -23,61 +25,81 @@ import '../helpers/source_guard.dart';
 ///    `test/models/app_model_database_session_test.dart`）；关库路径里不许手写收尾、不许把
 ///    排空上界写死（`test/startup/app_model_dispose_ratchet_test.dart`）。
 void main() {
-  final String importPage = File(
+  final DartSource importPage = DartSource.library(
     'lib/src/pages/implementations/migration_import_page.dart',
-  ).readAsStringSync();
+  );
+  // 导入主流程：`_runImport` 里上遮罩的那个 try。
+  final TryStatement importTry =
+      nodesOf<TryStatement>(
+        importPage.body('_runImport', owner: '_MigrationImportPageState'),
+      ).singleWhere(
+        (TryStatement t) => callsNamed(t.body, 'beginBackupImport').isNotEmpty,
+      );
+  // 两条失败路径：行数校验不过的分支、catch 分支。
+  final Statement countsBranch = nodesOf<IfStatement>(importTry.body)
+      .singleWhere(
+        (IfStatement s) =>
+            sameCode(s.expression.toSource(), 'countProblems.isNotEmpty'),
+      )
+      .thenStatement;
+  final Block catchBranch = importTry.catchClauses.single.body;
 
   group('BUG-1505 导入失败不再强制重启', () {
     test('两条失败路径都不再自动重启（成功路径保留）', () {
-      // 失败分支的标志句：countProblems / catch。两处都不许再出现 backupImportRestart。
-      final int catchIndex = importPage.indexOf('} catch (e, st) {');
-      expect(catchIndex, isNot(-1));
-      final String catchBlock = importPage.substring(catchIndex);
       expect(
-        catchBlock.contains('backupImportRestart'),
-        isFalse,
+        identifiersIn(catchBranch),
+        isNot(contains('backupImportRestart')),
         reason: '失败要停在遮罩上让用户读完原因，重启由他手点',
       );
-
-      final int countsIndex = importPage.indexOf('countProblems.isNotEmpty');
-      expect(countsIndex, isNot(-1));
-      // 切片终点用**代码符号**而不是中文注释：上一版拿「校验通过」这句注释当锚点，
-      // BUG-1510 顺手改了那行注释，守卫就 indexOf 返回 -1 直接炸。
-      final int countsEnd = importPage.indexOf(
-        'MigrationImporter.writeCompletionPrefs(',
-      );
-      expect(countsEnd, greaterThan(countsIndex));
-      final String countsBlock = importPage.substring(countsIndex, countsEnd);
       expect(
-        countsBlock.contains('backupImportRestart'),
-        isFalse,
+        identifiersIn(countsBranch),
+        isNot(contains('backupImportRestart')),
         reason: '行数校验失败同理：不许把页面和原因一起带走',
       );
 
-      // 成功路径仍自动重启（DB 已关，且没有要读的东西）。
-      expect(importPage, contains('completeBackupImport'));
+      // 成功路径仍自动重启（DB 已关，且没有要读的东西）。全页只此一处重启：它与
+      // completeBackupImport、writeCompletionPrefs 同在 try 主体的直属语句里，且排在
+      // 两者之后——finally、校验通过之前、页面别的方法里都不许再有。
+      final List<Statement> steps = importTry.body.statements;
+      int stepOf(String call) =>
+          steps.indexWhere((Statement s) => callsNamed(s, call).isNotEmpty);
+      expect(stepOf('writeCompletionPrefs'), isNonNegative);
       expect(
-        importPage,
-        contains('await backupImportRestart(appModel)'),
+        stepOf('completeBackupImport'),
+        greaterThan(stepOf('writeCompletionPrefs')),
+      );
+      expect(
+        <Expression>[
+          for (final CompilationUnit unit in importPage.units)
+            ...callsNamed(unit, 'backupImportRestart'),
+        ],
+        hasLength(1),
+        reason: '自动重启只属于成功路径',
+      );
+      expect(
+        steps.lastIndexWhere(
+          (Statement s) =>
+              sameCode(s.toSource(), 'await backupImportRestart(appModel);'),
+        ),
+        greaterThan(stepOf('completeBackupImport')),
         reason: '成功路径的自动重启是刻意保留的，别一起删掉',
       );
     });
 
     test('失败原因必须 await 落盘，否则重启后「错误日志 (0)」', () {
-      expect(
-        importPage,
-        contains('await ErrorLogService.instance.flush()'),
-        reason: 'log() 只是把 append 挂进 fire-and-forget 链，不 await 就会随进程消失',
-      );
       // 两条失败路径各一次。
-      final int occurrences = 'await ErrorLogService.instance.flush()'
-          .allMatches(importPage)
-          .length;
-      expect(
-        occurrences,
-        greaterThanOrEqualTo(2),
-        reason: 'verifyCounts 与 catch 两条失败路径都要等落盘',
-      );
+      for (final (String path, AstNode branch) in <(String, AstNode)>[
+        ('verifyCounts', countsBranch),
+        ('catch', catchBranch),
+      ]) {
+        expect(
+          countExpressions(branch, 'await ErrorLogService.instance.flush()'),
+          greaterThanOrEqualTo(1),
+          reason:
+              '$path 失败路径要等落盘：log() 只是把 append 挂进 fire-and-forget 链，'
+              '不 await 就会随进程消失',
+        );
+      }
     });
   });
 

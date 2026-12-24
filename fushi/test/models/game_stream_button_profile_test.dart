@@ -11,6 +11,8 @@ import 'package:fushi/src/sync/game_stream_virtual_button.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('every physical button has a default action', () {
     for (final GameStreamPhysicalButton button
@@ -58,11 +60,9 @@ void main() {
     final String source = File(
       'windows/runner/game_stream_input.cpp',
     ).readAsStringSync();
-    final int start = source.indexOf('GameStreamInput::ResolveVirtualKey');
-    expect(start, isNonNegative);
-    final String body = source.substring(
-      start,
-      source.indexOf('return 0;', start),
+    final String body = methodBody(
+      source,
+      'UINT GameStreamInput::ResolveVirtualKey(',
     );
     final Set<String> named = <String>{
       for (final RegExpMatch match in RegExp(
