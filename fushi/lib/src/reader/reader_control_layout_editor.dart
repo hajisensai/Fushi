@@ -9,20 +9,17 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/controls/control_layout.dart';
 import 'package:fushi/src/controls/control_layout_editor.dart';
-import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
+import 'package:fushi/src/controls/control_layout_zone_editor_kit.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart'
     show FushiRoleColors;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -225,57 +222,27 @@ class ReaderControlLayoutEditor extends StatelessWidget {
     final ReaderControlSlot current = _slotOf(item);
     final List<ReaderControlItem> siblings = _itemsIn(current);
     final int at = siblings.indexOf(item);
-    final String? choice = await showFushiMenu<String>(
-      context: chipContext,
-      positionBuilder: fushiMenuAnchorPosition(chipContext),
-      items: <PopupMenuEntry<String>>[
-        if (current != ReaderControlSlot.hidden && at > 0)
-          PopupMenuItem<String>(
-            value: 'earlier',
-            child: _MenuRow(
-              icon: FushiIcons.arrowUp,
-              label: t.reader_control_move_earlier,
-            ),
-          ),
-        if (current != ReaderControlSlot.hidden &&
-            at >= 0 &&
-            at < siblings.length - 1)
-          PopupMenuItem<String>(
-            value: 'later',
-            child: _MenuRow(
-              icon: FushiIcons.arrowDown,
-              label: t.reader_control_move_later,
-            ),
-          ),
-        const PopupMenuDivider(),
-        for (final ReaderControlSlot slot in <ReaderControlSlot>[
-          ReaderControlSlot.topLeft,
-          ReaderControlSlot.topRight,
-          ..._bottomSlots,
-          ReaderControlSlot.overflow,
-          ReaderControlSlot.hidden,
-        ])
-          if (slot != current)
-            PopupMenuItem<String>(
-              value: slot.storageValue,
-              enabled: item.canMoveToSlot(slot),
-              child: _MenuRow(
-                icon: _zoneIcon(slot),
-                label: '${t.reader_control_move_to} · ${_zoneLabel(slot)}',
-              ),
-            ),
+    await showControlLayoutMoveMenu<ReaderControlSlot>(
+      chipContext: chipContext,
+      current: current,
+      hiddenSlot: ReaderControlSlot.hidden,
+      itemIndex: at,
+      siblingCount: siblings.length,
+      editableSlots: <ReaderControlSlot>[
+        ReaderControlSlot.topLeft,
+        ReaderControlSlot.topRight,
+        ..._bottomSlots,
+        ReaderControlSlot.overflow,
+        ReaderControlSlot.hidden,
       ],
+      allSlots: ReaderControlSlot.values,
+      canMoveToSlot: item.canMoveToSlot,
+      slotStorageValue: (ReaderControlSlot s) => s.storageValue,
+      zoneIcon: _zoneIcon,
+      zoneLabel: _zoneLabel,
+      onMove: (ReaderControlSlot target, {int? index}) =>
+          _move(chipContext, item, target, index: index),
     );
-    if (choice == null || !chipContext.mounted) return;
-    if (choice == 'earlier') {
-      _move(chipContext, item, current, index: at - 1);
-    } else if (choice == 'later') {
-      _move(chipContext, item, current, index: at + 1);
-    } else {
-      for (final ReaderControlSlot s in ReaderControlSlot.values) {
-        if (s.storageValue == choice) _move(chipContext, item, s);
-      }
-    }
   }
 
   static String _zoneLabel(ReaderControlSlot slot) => switch (slot) {
@@ -296,17 +263,25 @@ class ReaderControlLayoutEditor extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool showsTitle = layout.showsTitle;
-    Widget zone(ReaderControlSlot slot, {String? label}) => _ZoneRow(
-      key: ValueKey<String>('reader-control-edit-slot-${slot.name}'),
-      slot: slot,
-      label: label ?? _zoneLabel(slot),
-      icon: _zoneIcon(slot),
-      items: _itemsIn(slot),
-      touch: isTouchControls,
-      onDrop: (ReaderControlItem item, int? index) =>
-          _move(context, item, slot, index: index),
-      onChipActivate: _showMoveMenu,
-    );
+    Widget zone(ReaderControlSlot slot, {String? label}) =>
+        ControlLayoutZoneRow<ReaderControlSlot, ReaderControlItem>(
+          key: ValueKey<String>('reader-control-edit-slot-${slot.name}'),
+          slot: slot,
+          label: label ?? _zoneLabel(slot),
+          icon: _zoneIcon(slot),
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          items: _itemsIn(slot),
+          touch: isTouchControls,
+          chipKeyPrefix: 'reader-control-chip-',
+          canMoveToSlot: (ReaderControlItem item, ReaderControlSlot s) =>
+              item.canMoveToSlot(s),
+          itemStorageValue: (ReaderControlItem item) => item.storageValue,
+          itemIcon: readerControlItemIcon,
+          itemLabel: readerControlItemLabel,
+          onDrop: (ReaderControlItem item, int? index) =>
+              _move(context, item, slot, index: index),
+          onChipActivate: _showMoveMenu,
+        );
     final List<Widget> sections = <Widget>[
       _ReaderToolbarPreview(
         key: const ValueKey<String>('reader-control-editor-preview'),
@@ -318,7 +293,7 @@ class ReaderControlLayoutEditor extends StatelessWidget {
         t.reader_control_editor_drag_hint,
         style: controlLayoutEditorHintStyle(context),
       ),
-      _ZoneCard(
+      ControlLayoutZoneCard(
         title: t.reader_control_zone_pinned,
         hint: t.reader_control_zone_pinned_hint,
         tone: ReaderPanelCardTone.emphasis,
@@ -343,13 +318,13 @@ class ReaderControlLayoutEditor extends StatelessWidget {
           for (final ReaderControlSlot slot in _bottomSlots) zone(slot),
         ],
       ),
-      _ZoneCard(
+      ControlLayoutZoneCard(
         title: t.reader_control_slot_overflow,
         hint: t.reader_control_zone_overflow_hint,
         tone: ReaderPanelCardTone.neutral,
         children: <Widget>[zone(ReaderControlSlot.overflow, label: '')],
       ),
-      _ZoneCard(
+      ControlLayoutZoneCard(
         title: t.reader_control_zone_hidden,
         hint: t.reader_control_zone_hidden_hint,
         tone: ReaderPanelCardTone.neutral,
@@ -366,23 +341,7 @@ class ReaderControlLayoutEditor extends StatelessWidget {
           ),
         ),
     ];
-    // Wn1SZdlyhl：拖拽时外层设置列表收不到滚动手势，拖到视口边缘自动滚。
-    return DragAutoScrollRegion(
-      child: DefaultTextStyle.merge(
-        style: TextStyle(color: FushiRoleColors.of(context).label),
-        child: FushiEntranceScope(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              for (int i = 0; i < sections.length; i++) ...<Widget>[
-                if (i > 0) const SizedBox(height: 12),
-                readerPanelStagger(i, sections[i]),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
+    return ControlLayoutZoneEditorScaffold(sections: sections);
   }
 }
 
@@ -400,68 +359,6 @@ String? readerControlRejectionMessage(
   }
   if (!item.canMoveToSlot(target)) return t.video_control_reject_unavailable;
   return null;
-}
-
-class _MenuRow extends StatelessWidget {
-  const _MenuRow({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: <Widget>[
-      FushiIcon(icon, size: 20),
-      const SizedBox(width: 12),
-      Flexible(child: Text(label)),
-    ],
-  );
-}
-
-/// 一个区（标题 + 说明 + 若干行）。M3E 常驻区是 primaryContainer 饱和色块。
-class _ZoneCard extends StatelessWidget {
-  const _ZoneCard({
-    required this.title,
-    required this.hint,
-    required this.tone,
-    required this.children,
-  });
-
-  final String title;
-  final String hint;
-  final ReaderPanelCardTone tone;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    return ReaderPanelCard(
-      tone: tone,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            title,
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          Text(
-            hint,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: fg.withValues(alpha: 0.72),
-            ),
-          ),
-          const SizedBox(height: 8),
-          ...children,
-        ],
-      ),
-    );
-  }
 }
 
 /// 书名开关（顶栏中间只放书名，书名只能开 / 关）。
@@ -483,303 +380,6 @@ class _TitleSwitchRow extends StatelessWidget {
           FushiSwitch(value: value, onChanged: onChanged),
         ],
       ),
-    );
-  }
-}
-
-/// 一个槽位的放置区：标签 + 胶囊 chip 流。落在 chip 上 = 插到它前面；落在空白 =
-/// 追加到末尾。拖动悬停时区底高亮（动画）。
-class _ZoneRow extends StatelessWidget {
-  const _ZoneRow({
-    super.key,
-    required this.slot,
-    required this.label,
-    required this.icon,
-    required this.items,
-    required this.touch,
-    required this.onDrop,
-    required this.onChipActivate,
-  });
-
-  final ReaderControlSlot slot;
-  final String label;
-  final IconData icon;
-  final List<ReaderControlItem> items;
-  final bool touch;
-  final void Function(ReaderControlItem item, int? index) onDrop;
-  final Future<void> Function(BuildContext chipContext, ReaderControlItem item)
-  onChipActivate;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Color accent = FushiRoleColors.of(context).accent;
-    return DragTarget<ReaderControlItem>(
-      onWillAcceptWithDetails: (DragTargetDetails<ReaderControlItem> d) =>
-          d.data.canMoveToSlot(slot),
-      onAcceptWithDetails: (DragTargetDetails<ReaderControlItem> d) =>
-          onDrop(d.data, null),
-      builder:
-          (
-            BuildContext context,
-            List<ReaderControlItem?> candidates,
-            List<dynamic> rejected,
-          ) {
-            final bool hovering = candidates.isNotEmpty;
-            return AnimatedContainer(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              curve: FushiMotion.standard,
-              margin: const EdgeInsets.symmetric(vertical: 3),
-              padding: const EdgeInsets.all(6),
-              decoration: ShapeDecoration(
-                color: hovering
-                    ? accent.withValues(alpha: 0.14)
-                    : accent.withValues(alpha: 0),
-                shape: RoundedRectangleBorder(
-                  borderRadius: const BorderRadius.all(Radius.circular(16)),
-                  side: BorderSide(
-                    color: rejected.isNotEmpty
-                        ? theme.colorScheme.error
-                        : hovering
-                        ? accent
-                        : accent.withValues(alpha: 0),
-                    width: 1.5,
-                  ),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (label.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 2, bottom: 4),
-                      child: Row(
-                        children: <Widget>[
-                          FushiIcon(icon, size: 16),
-                          const SizedBox(width: 6),
-                          Text(
-                            label,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  AnimatedSize(
-                    duration: fushiMotionDuration(context, FushiMotion.short),
-                    curve: FushiMotion.standard,
-                    alignment: Alignment.topLeft,
-                    child: items.isEmpty
-                        ? SizedBox(
-                            height: 40,
-                            child: Center(
-                              child: FushiIcon(
-                                FushiIcons.add,
-                                color: accent.withValues(alpha: 0.5),
-                              ),
-                            ),
-                          )
-                        : Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: <Widget>[
-                              for (int i = 0; i < items.length; i++)
-                                DragTarget<ReaderControlItem>(
-                                  onWillAcceptWithDetails:
-                                      (
-                                        DragTargetDetails<ReaderControlItem> d,
-                                      ) =>
-                                          d.data != items[i] &&
-                                          d.data.canMoveToSlot(slot),
-                                  onAcceptWithDetails:
-                                      (
-                                        DragTargetDetails<ReaderControlItem> d,
-                                      ) => onDrop(d.data, i),
-                                  builder:
-                                      (
-                                        BuildContext context,
-                                        List<ReaderControlItem?> c,
-                                        List<dynamic> r,
-                                      ) => _DraggableChip(
-                                        key: ValueKey<String>(
-                                          'reader-control-chip-${items[i].storageValue}',
-                                        ),
-                                        item: items[i],
-                                        touch: touch,
-                                        insertMarker: c.isNotEmpty,
-                                        onActivate: onChipActivate,
-                                      ),
-                                ),
-                            ],
-                          ),
-                  ),
-                ],
-              ),
-            );
-          },
-    );
-  }
-}
-
-/// 一颗可拖动、可聚焦（Enter 弹菜单）的按钮胶囊。
-class _DraggableChip extends StatelessWidget {
-  const _DraggableChip({
-    super.key,
-    required this.item,
-    required this.touch,
-    required this.insertMarker,
-    required this.onActivate,
-  });
-
-  final ReaderControlItem item;
-  final bool touch;
-  final bool insertMarker;
-  final Future<void> Function(BuildContext chipContext, ReaderControlItem item)
-  onActivate;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) =>
-          _buildChip(context, constraints.maxWidth),
-    );
-  }
-
-  Widget _buildChip(BuildContext context, double maxWidth) {
-    final Widget chip = _ChipFace(item: item, insertMarker: insertMarker);
-    // 拖动反馈画在 Overlay 里，拿到的是无界宽度；胶囊内的文字可收缩（Flexible），
-    // 无界时会断言——给反馈层套上源胶囊同样的最大宽度。
-    final Widget feedback = Material(
-      type: MaterialType.transparency,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: maxWidth.isFinite ? maxWidth : 320,
-        ),
-        child: Transform.scale(
-          scale: 1.06,
-          child: _ChipFace(item: item, lifted: true),
-        ),
-      ),
-    );
-    final Widget ghost = Opacity(opacity: 0.35, child: chip);
-    final DragAutoScrollRegionState? autoScroll = DragAutoScrollRegion.maybeOf(
-      context,
-    );
-    final Widget draggable = touch
-        ? LongPressDraggable<ReaderControlItem>(
-            data: item,
-            feedback: feedback,
-            childWhenDragging: ghost,
-            onDragUpdate: (DragUpdateDetails d) =>
-                autoScroll?.updateDrag(d.globalPosition),
-            onDragEnd: (DraggableDetails _) => autoScroll?.endDrag(),
-            onDraggableCanceled: (Velocity _, Offset __) =>
-                autoScroll?.endDrag(),
-            child: chip,
-          )
-        : Draggable<ReaderControlItem>(
-            data: item,
-            feedback: feedback,
-            childWhenDragging: ghost,
-            onDragUpdate: (DragUpdateDetails d) =>
-                autoScroll?.updateDrag(d.globalPosition),
-            onDragEnd: (DraggableDetails _) => autoScroll?.endDrag(),
-            onDraggableCanceled: (Velocity _, Offset __) =>
-                autoScroll?.endDrag(),
-            child: chip,
-          );
-    return Builder(
-      builder: (BuildContext chipContext) => FushiPressScale(
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: () => unawaited(onActivate(chipContext, item)),
-            child: Semantics(
-              button: true,
-              label: readerControlItemLabel(item),
-              child: draggable,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ChipFace extends StatelessWidget {
-  const _ChipFace({
-    required this.item,
-    this.insertMarker = false,
-    this.lifted = false,
-  });
-
-  final ReaderControlItem item;
-  final bool insertMarker;
-  final bool lifted;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FushiRoleColors roles = FushiRoleColors.of(context);
-    final Color bg = roles.chipSurface;
-    final Color fg = roles.onChipSurface;
-    final Color marker = roles.accent;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        AnimatedContainer(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          width: insertMarker ? 3 : 0,
-          height: 28,
-          margin: EdgeInsets.only(right: insertMarker ? 4 : 0),
-          decoration: ShapeDecoration(
-            color: marker,
-            shape: const StadiumBorder(),
-          ),
-        ),
-        // 长文案（窄槽 / 长译文）在槽宽内收缩、单行省略，而不是撑破 Row。
-        Flexible(
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 36),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: ShapeDecoration(
-              color: bg,
-              shape: StadiumBorder(
-                side: item.pinnedRequired
-                    ? BorderSide(color: marker.withValues(alpha: 0.6))
-                    : BorderSide.none,
-              ),
-              shadows: lifted
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: theme.colorScheme.shadow.withValues(alpha: 0.25),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ]
-                  : const <BoxShadow>[],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                FushiIcon(readerControlItemIcon(item), size: 18, color: fg),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    readerControlItemLabel(item),
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(color: fg),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -969,7 +569,7 @@ class _DockedPreviewBar extends StatelessWidget {
 
 /// 设置页里的完整编辑器：顶部「手机 / 平板与桌面」目标切换（默认按当前窗口），
 /// 分别读写两份布局；下面是 [ReaderControlLayoutEditor]。
-class ReaderControlLayoutTargetEditor extends StatefulWidget {
+class ReaderControlLayoutTargetEditor extends StatelessWidget {
   const ReaderControlLayoutTargetEditor({
     super.key,
     required this.read,
@@ -987,61 +587,25 @@ class ReaderControlLayoutTargetEditor extends StatefulWidget {
   final bool isTouchControls;
 
   @override
-  State<ReaderControlLayoutTargetEditor> createState() =>
-      _ReaderControlLayoutTargetEditorState();
-}
-
-class _ReaderControlLayoutTargetEditorState
-    extends State<ReaderControlLayoutTargetEditor> {
-  bool? _compact;
-
-  @override
   Widget build(BuildContext context) {
-    final bool compact = _compact ??=
-        MediaQuery.sizeOf(context).width < kReaderControlCompactWidth;
-    final ReaderControlLayout layout = widget.read(compact);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        ReaderPanelTabs<bool>(
-          padding: const EdgeInsets.only(bottom: 12),
-          tabs: <ReaderPanelTab<bool>>[
-            ReaderPanelTab<bool>(
-              value: true,
-              label: t.reader_control_layout_target_compact,
-              icon: FushiIcons.phone,
-              key: const ValueKey<String>('reader-control-target-compact'),
-            ),
-            ReaderPanelTab<bool>(
-              value: false,
-              label: t.reader_control_layout_target_wide,
-              icon: FushiIcons.laptop,
-              key: const ValueKey<String>('reader-control-target-wide'),
-            ),
-          ],
-          selected: compact,
-          onChanged: (bool v) => setState(() => _compact = v),
-        ),
-        AnimatedSwitcher(
-          duration: fushiMotionDuration(context, FushiMotion.medium),
-          switchInCurve: FushiMotion.enter,
-          switchOutCurve: FushiMotion.exit,
-          child: ReaderControlLayoutEditor(
+    return ControlLayoutTargetSwitcher(
+      initialCompact: (Size size) => size.width < kReaderControlCompactWidth,
+      keyPrefix: 'reader-control-target',
+      builder: (BuildContext context, bool compact, VoidCallback refresh) =>
+          ReaderControlLayoutEditor(
             key: ValueKey<bool>(compact),
-            layout: layout,
+            layout: read(compact),
             compact: compact,
-            floating: widget.floating,
-            isTouchControls: widget.isTouchControls,
+            floating: floating,
+            isTouchControls: isTouchControls,
             defaults: compact
                 ? ReaderControlLayout.compactDefaults
                 : ReaderControlLayout.defaults,
             onLayoutChanged: (ReaderControlLayout next) async {
-              await widget.write(compact, next);
-              if (mounted) setState(() {});
+              await write(compact, next);
+              refresh();
             },
           ),
-        ),
-      ],
     );
   }
 }
