@@ -27,7 +27,7 @@ import 'package:fushi_engine/media/video/jimaku_client.dart'
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
     show detectSubtitleTextLanguage, resolveSubtitleEvidenceLanguage;
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
-    show normalizeSubtitleLanguageCode;
+    show isSubtitleFilenameModifierToken, normalizeSubtitleLanguageCode;
 import 'package:path/path.dart' as p;
 
 /// 调用方手上关于一本待生成的书的语言证据（文字判定由生成器拿正文做）。
@@ -108,6 +108,24 @@ String? fileNameLanguageTag(String fileName) {
       final String? base = normalizeSubtitleLanguageCode(segment);
       // 只认语言名表里有的语言：文件名里的两三个字母段（`cd`、`ep`、`abc`）多半不是语言。
       if (_kKnownLanguageTags.contains(base)) {
+        // `Show.en.hi.srt` / `Show.fr.hi.srt` / `Show.en.forced.hi.srt` 里的 `.hi` 是
+        // Hearing Impaired（听障）修饰而非印地语：若前面（跳过修饰段）已有已知语言段，
+        // 以前面的语言为准。
+        if (segment.toLowerCase() == 'hi') {
+          for (int idx = parts.length - 3; idx >= 0; idx--) {
+            final String prev = parts[idx];
+            if (isSubtitleFilenameModifierToken(prev)) continue;
+            if (_fileNameLanguageSegment.hasMatch(prev)) {
+              final String? prevBase = normalizeSubtitleLanguageCode(prev);
+              if (prevBase != null &&
+                  prevBase != 'hi' &&
+                  _kKnownLanguageTags.contains(prevBase)) {
+                return declaredLanguageTag(prev);
+              }
+            }
+            break;
+          }
+        }
         return declaredLanguageTag(segment);
       }
     }
@@ -218,4 +236,8 @@ const List<(String, String)> _kLanguageNames = <(String, String)>[
   ('serbian', 'sr'),
   ('فارسی', 'fa'),
   ('persian', 'fa'),
+  ('हिन्दी', 'hi'),
+  ('हिंदी', 'hi'),
+  ('hindi', 'hi'),
+  ('印地语', 'hi'),
 ];

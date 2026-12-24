@@ -723,5 +723,45 @@ void main() {
       expect(cues[0].text, 'あいう」');
       expect(cues[1].text, '「……えお」');
     });
+
+    test('天城文句末 danda (।) 处拆开合并句', () {
+      const String hiBook = 'नमस्ते दुनिया। यह दूसरा वाक्य है॥';
+      final List<EpubSection> hiSections = <EpubSection>[
+        const EpubSection(index: 0, href: 'ch0.xhtml', text: hiBook),
+      ];
+      final String firstNorm = AudioTextNormalizer.normalize('नमस्ते दुनिया');
+      final String secondNorm = AudioTextNormalizer.normalize(
+        'यह दूसरा वाक्य है',
+      );
+      final List<String> tokens = <String>[
+        ...firstNorm.split(''),
+        ...secondNorm.split(''),
+      ];
+      final List<int> times = <int>[
+        for (int i = 0; i < firstNorm.length; i++) 100 + i * 80,
+        for (int i = 0; i < secondNorm.length; i++) 2000 + i * 80,
+      ];
+      final List<AudioCue> cues = <AudioCue>[
+        _cue(
+          0,
+          '$firstNorm$secondNorm',
+          start: 1000,
+          end: 4500,
+          tokens: tokens,
+          times: times,
+        ),
+      ];
+      final CueResegmentResult out = _r.resegment(
+        sections: hiSections,
+        cues: cues,
+        result: _result(<CueMatch>[
+          _hit(0, 0, firstNorm.length + secondNorm.length),
+        ]),
+      );
+      expect(out.stats.boundariesAdded, 1);
+      expect(out.cues, hasLength(2));
+      expect(out.cues[0].text, firstNorm);
+      expect(out.cues[1].text, secondNorm);
+    });
   });
 }

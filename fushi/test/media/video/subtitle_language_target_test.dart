@@ -50,6 +50,28 @@ void main() {
         SubtitleLanguageTarget.parse('ko'),
         const SubtitleLanguageTarget('ko'),
       );
+      expect(
+        SubtitleLanguageTarget.parse('hin'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(
+        SubtitleLanguageTarget.parse('hi-IN'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(
+        matchSubtitleTarget(
+          const SubtitleLanguageTarget('hi'),
+          label: 'Track 2 (हिन्दी)',
+        ),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(
+          const SubtitleLanguageTarget('hi'),
+          label: 'हिंदी Subtitles',
+        ),
+        SubtitleTargetMatch.exact,
+      );
       expect(SubtitleLanguageTarget.parse(''), isNull);
       expect(SubtitleLanguageTarget.parse('und'), isNull);
       expect(SubtitleLanguageTarget.parse(null), isNull);

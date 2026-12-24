@@ -29,6 +29,8 @@ void main() {
       expect(normalizeSubtitleLanguageCode('yue'), 'zh');
       expect(normalizeSubtitleLanguageCode('eng'), 'en');
       expect(normalizeSubtitleLanguageCode('ger'), 'de');
+      expect(normalizeSubtitleLanguageCode('hin'), 'hi');
+      expect(normalizeSubtitleLanguageCode('hi-IN'), 'hi');
     });
 
     test('空/空白 → null；不在别名表里的三字母原样返回（比错映射安全）', () {
@@ -224,6 +226,7 @@ void main() {
     test('主码 / 三字母码 → 母语名', () {
       expect(subtitleLanguageNativeName('ja'), '日本語');
       expect(subtitleLanguageNativeName('jpn'), '日本語');
+      expect(subtitleLanguageNativeName('hin'), 'हिन्दी');
       expect(subtitleLanguageNativeName('fr'), 'Français');
     });
 
@@ -335,6 +338,37 @@ void main() {
       expect(trackPreferenceLanguageCode('forced'), isNull);
       expect(trackPreferenceLanguageCode('eng'), 'en');
       expect(trackPreferenceLanguageCode('日本語'), 'ja');
+      expect(trackPreferenceLanguageCode('hin'), 'hi');
+      expect(trackPreferenceLanguageCode('hi'), 'hi');
+      expect(trackPreferenceLanguageCode('hindi'), 'hi');
+      expect(trackPreferenceLanguageCode('हिन्दी'), 'hi');
+      expect(trackPreferenceLanguageCode('हिंदी'), 'hi');
+      expect(
+        pickSubtitleSourceByPreference(
+          <SubtitleSource>[
+            emb(0, 'eng', 'ass', title: 'English'),
+            emb(1, null, 'subrip', title: 'Track 2 (हिन्दी)'),
+            emb(2, null, 'subrip', title: 'हिंदी Subtitles'),
+          ],
+          parseSubtitleLanguagePreferences('hin'),
+          accept: isTextEmbeddedSubtitleSource,
+        )?.streamIndex,
+        1,
+        reason: '天城文组合记号不截断词，偏好 hin 命中标题含 हिन्दी 的轨',
+      );
+      expect(
+        pickSubtitleSourceByPreference(<SubtitleSource>[
+          const SubtitleSource.external(
+            externalPath: '/v/ep1.en.srt',
+            label: 'ep1.en.srt',
+          ),
+          const SubtitleSource.external(
+            externalPath: '/v/ep1.hin.srt',
+            label: 'ep1.hin.srt',
+          ),
+        ], parseSubtitleLanguagePreferences('हिंदी'))?.externalPath,
+        '/v/ep1.hin.srt',
+      );
       expect(
         pickSubtitleSourceByPreference(tracks, <String>['xx']),
         isNull,

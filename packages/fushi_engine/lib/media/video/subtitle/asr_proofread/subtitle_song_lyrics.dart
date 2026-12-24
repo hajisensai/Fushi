@@ -427,9 +427,8 @@ String normalizeLyricsForMatch(String text) {
   final StringBuffer out = StringBuffer();
   for (final int rune in text.runes) {
     final int r = fullwidthAsciiToHalfwidth(katakanaToHiragana(rune));
-    final String ch = String.fromCharCode(r);
-    if (RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(ch)) {
-      out.write(ch.toLowerCase());
+    if (isSubtitleSpellingRune(r)) {
+      out.write(String.fromCharCode(r).toLowerCase());
     }
   }
   return out.toString();

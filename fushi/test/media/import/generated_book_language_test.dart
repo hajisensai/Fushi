@@ -15,6 +15,8 @@ import '../../helpers/source_mask.dart';
 
 const String _ja = '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。';
 const String _zh = '我们今天去图书馆看书，然后一起吃晚饭。这本书很有意思。';
+const String _hi =
+    'आज हम पुस्तकालय जाकर किताब पढ़ेंगे और फिर साथ में खाना खाएंगे।';
 const String _en = 'Once upon a time there was a fox who wanted the grapes.';
 
 String? _resolve(BookLanguageEvidence evidence, [String text = '']) =>
@@ -60,10 +62,28 @@ void main() {
       );
     });
 
-    test('text detection: kana → ja, Han only → zh (never a ja default)', () {
+    test('text detection: kana → ja, Han only → zh, Devanagari → hi', () {
       expect(_resolve(BookLanguageEvidence.none, _ja), 'ja');
       expect(_resolve(BookLanguageEvidence.none, _zh), 'zh');
+      expect(_resolve(BookLanguageEvidence.none, _hi), 'hi');
     });
+
+    test(
+      'Devanagari text beats a wrong file-name tag and preserves hi-Deva',
+      () {
+        expect(
+          _resolve(const BookLanguageEvidence(sourceFileName: 'x.en.srt'), _hi),
+          'hi',
+        );
+        expect(
+          _resolve(
+            const BookLanguageEvidence(sourceFileName: 'x.hi-Deva.srt'),
+            _hi,
+          ),
+          'hi-Deva',
+        );
+      },
+    );
 
     test('CJK text beats a wrong file-name tag (fansub tags lie)', () {
       expect(
@@ -85,6 +105,13 @@ void main() {
     test('Latin text: the tag names the language; untagged → unknown', () {
       expect(
         _resolve(const BookLanguageEvidence(sourceFileName: 'x.fr.txt'), _en),
+        'fr',
+      );
+      expect(
+        _resolve(
+          const BookLanguageEvidence(sourceFileName: 'Show.S01E01.fr.hi.srt'),
+          'Bonjour tout le monde, comment allez-vous aujourd hui ?',
+        ),
         'fr',
       );
       expect(
@@ -123,6 +150,12 @@ void main() {
       expect(declaredLanguageTag('Japanese'), 'ja');
       expect(declaredLanguageTag('中文, 汉语'), 'zh');
       expect(declaredLanguageTag('Français'), 'fr');
+      expect(declaredLanguageTag('Hindi'), 'hi');
+      expect(declaredLanguageTag('हिन्दी'), 'hi');
+      expect(declaredLanguageTag('हिंदी'), 'hi');
+      expect(declaredLanguageTag('印地语'), 'hi');
+      expect(declaredLanguageTag('hin'), 'hi');
+      expect(declaredLanguageTag('hi-IN'), 'hi-IN');
     });
 
     test('empty / und / unknown → null', () {
@@ -138,6 +171,14 @@ void main() {
       expect(fileNameLanguageTag('/a/b/book.zh-Hans.srt'), 'zh-Hans');
       expect(fileNameLanguageTag('ep01.jpn.ass'), 'ja');
       expect(fileNameLanguageTag('Show [CHS].srt'), 'zh');
+      expect(fileNameLanguageTag('book.hi.srt'), 'hi');
+      expect(fileNameLanguageTag('book.hin.ass'), 'hi');
+      expect(fileNameLanguageTag('book.hi-IN.txt'), 'hi-IN');
+      expect(fileNameLanguageTag('Show [Hindi].srt'), 'hi');
+      expect(fileNameLanguageTag('Hi Score Girl.srt'), isNull);
+      expect(fileNameLanguageTag('Show.S01E01.en.hi.srt'), 'en');
+      expect(fileNameLanguageTag('Show.S01E01.fr.hi.srt'), 'fr');
+      expect(fileNameLanguageTag('Show.S01E01.en.forced.hi.srt'), 'en');
     });
 
     test('short non-language segments are not tags', () {

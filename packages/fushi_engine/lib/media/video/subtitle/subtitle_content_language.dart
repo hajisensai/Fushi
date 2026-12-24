@@ -22,12 +22,12 @@ enum SubtitleContentLanguage {
   /// 中日双语（同屏两行，学日语用户的高价值版本，单列一类不并入 zh）。
   bilingualJaZh,
   english,
+  hindi,
   unknown,
 }
 
-/// 投影到既有 `ja/zh/en/ko` 粗码（`kJimakuLanguageCodes` 同一值域）；
-/// unknown → null。双语归 zh（含中文即可被「中文」筛选命中；细分标签由
-/// [subtitleContentLanguageNativeLabel] 展示）。
+/// 投影到既有 `ja/zh/en/ko/hi` 粗码；unknown → null。双语归 zh（含中文即可被「中文」筛选
+/// 命中；细分标签由 [subtitleContentLanguageNativeLabel] 展示）。
 String? coarseLanguageCode(SubtitleContentLanguage language) =>
     switch (language) {
       SubtitleContentLanguage.japanese => 'ja',
@@ -35,6 +35,7 @@ String? coarseLanguageCode(SubtitleContentLanguage language) =>
       SubtitleContentLanguage.traditionalChinese ||
       SubtitleContentLanguage.bilingualJaZh => 'zh',
       SubtitleContentLanguage.english => 'en',
+      SubtitleContentLanguage.hindi => 'hi',
       SubtitleContentLanguage.unknown => null,
     };
 
@@ -46,6 +47,7 @@ String? subtitleContentLanguageNativeLabel(SubtitleContentLanguage language) =>
       SubtitleContentLanguage.traditionalChinese => '繁體中文',
       SubtitleContentLanguage.bilingualJaZh => '中日双语',
       SubtitleContentLanguage.english => 'English',
+      SubtitleContentLanguage.hindi => 'हिन्दी',
       SubtitleContentLanguage.unknown => null,
     };
 
@@ -86,6 +88,8 @@ bool isSubtitleHanRune(int rune) => _isHan(rune);
 bool _isLatinLetter(int rune) =>
     (rune >= 0x41 && rune <= 0x5A) || (rune >= 0x61 && rune <= 0x7A);
 
+bool _isDevanagari(int rune) => rune >= 0x0900 && rune <= 0x097F;
+
 /// 从字幕全文提取「对白行」列表（纯函数，便于单测）。
 ///
 /// - ASS/SSA：只取 `Dialogue:` 行的第 10 个逗号字段起（Text 字段本身可含逗号），
@@ -125,6 +129,7 @@ SubtitleContentLanguage detectSubtitleContentLanguage(String text) {
   final List<String> lines = extractSubtitleDialogueLines(text);
   int totalKana = 0;
   int totalHan = 0;
+  int totalDevanagari = 0;
   int totalLatin = 0;
   int hanOnlyLines = 0;
   int hanOnlyHan = 0;
@@ -142,6 +147,8 @@ SubtitleContentLanguage detectSubtitleContentLanguage(String text) {
         lineHan++;
         if (_simplifiedOnly.contains(rune)) simplifiedHits++;
         if (_traditionalOnly.contains(rune)) traditionalHits++;
+      } else if (_isDevanagari(rune)) {
+        totalDevanagari++;
       } else if (_isLatinLetter(rune)) {
         totalLatin++;
       }
@@ -154,6 +161,12 @@ SubtitleContentLanguage detectSubtitleContentLanguage(String text) {
       hanOnlyLines++;
       hanOnlyHan += lineHan;
     }
+  }
+  if (totalDevanagari >= 8 &&
+      totalDevanagari > totalKana &&
+      totalDevanagari > totalHan &&
+      totalDevanagari > totalLatin ~/ 3) {
+    return SubtitleContentLanguage.hindi;
   }
   if (totalKana >= 8) {
     // 双语的判据必须**对称**：两条轨都要占到实质的对白行比例。
@@ -215,6 +228,13 @@ bool subtitleContentContradictsLanguage(
     'ja',
     'zh',
     'ko',
+    'hi',
+  }.contains(wanted),
+  SubtitleContentLanguage.hindi => !const <String>{
+    'hi',
+    'mr',
+    'ne',
+    'sa',
   }.contains(wanted),
   SubtitleContentLanguage.unknown => false,
 };

@@ -148,6 +148,16 @@ void main() {
       expect(lyricsBigramDice('全然違う', 'まったく別物'), 0);
     });
 
+    test('天城文保留组合元音与鼻音记号，不同元音词不折叠成同形', () {
+      expect(normalizeLyricsForMatch('किताबें।'), 'किताबें');
+      expect(
+        normalizeLyricsForMatch('किताब'),
+        isNot(normalizeLyricsForMatch('कुतुब')),
+      );
+      expect(lyricsBigramDice('किताबें', 'किताबें'), 1.0);
+      expect(lyricsBigramDice('किताब', 'कुतुब'), lessThan(1.0));
+    });
+
     test('LRC 时间戳 / 元信息行去掉', () {
       expect(lyricsTextLines('[ar:x]\n[00:01.00]君の声\n\n[00:05.00]空へ'), <String>[
         '君の声',

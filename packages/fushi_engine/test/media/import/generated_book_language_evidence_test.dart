@@ -12,6 +12,8 @@ import 'package:test/test.dart';
 
 const String _ja = '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。';
 const String _zh = '我们今天去图书馆看书，然后一起吃晚饭。这本书很有意思。';
+const String _hi =
+    'आज हम पुस्तकालय जाकर किताब पढ़ेंगे और फिर साथ में खाना खाएंगे।';
 const String _uk =
     'Одного разу лисиця побачила виноград і захотіла його скуштувати.';
 const String _fa = 'روزی روباهی انگورها را دید و خواست آنها را بخورد.';
@@ -50,6 +52,7 @@ void main() {
     for (final (String text, String tag) in <(String, String)>[
       (_ja, 'ja'),
       (_zh, 'zh'),
+      (_hi, 'hi'),
     ]) {
       test('$tag page with a large head (well-formed)', () {
         expect(
@@ -111,11 +114,15 @@ void main() {
       expect(_fromFile('book.fa.txt', _fa), 'fa');
       expect(_fromFile('book.fr.txt', _en), 'fr');
       expect(_fromFile('book.zh-Hant.txt', _zh), 'zh-Hant');
+      expect(_fromFile('book.hi-Deva.txt', _hi), 'hi-Deva');
+      expect(_fromFile('book.hin.srt', _hi), 'hi');
     });
 
     test('a tag in another writing system loses to the text', () {
       expect(_fromFile('book.uk.txt', _ja), 'ja');
       expect(_fromFile('book.ja.txt', _zh), 'zh');
+      expect(_fromFile('book.en.txt', _hi), 'hi');
+      expect(_fromFile('book.hi.txt', _ja), 'ja');
       expect(_fromFile('book.fa.txt', _uk), 'ru');
       expect(_fromFile('book.sr-Latn.txt', _uk), 'ru');
     });
@@ -125,6 +132,11 @@ void main() {
           resolveSubtitleEvidenceLanguage(tagged: tagged, detected: detected);
       expect(resolve('uk', 'ru'), 'uk');
       expect(resolve('fa', 'ar'), 'fa');
+      expect(resolve('mr', 'hi'), 'mr');
+      expect(resolve('ne', 'hi'), 'ne');
+      expect(resolve('hi-Deva', 'hi'), 'hi-Deva');
+      expect(resolve('hi-Latn', 'en'), 'hi-Latn');
+      expect(resolve('en', 'hi'), 'hi');
       expect(resolve('sr', 'en'), 'sr');
       expect(resolve('sr', 'ru'), 'sr');
       expect(resolve('ja-JP', 'en'), 'en');
