@@ -6,8 +6,6 @@ import 'package:fushi/src/lookup/gal_lookup_calibration_draft.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_preview.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_engine/media/image_kernels.dart';
-import 'package:image/image.dart' as img;
 import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// Geometry measurement of a frozen sample, not text recognition. The Hook
@@ -313,14 +311,21 @@ List<_SampleInk?> _measureAllModes(
     null,
     null,
   ];
-  final img.Image? decoded = decodePngNative(sample.capture.pngBytes);
+  final ({Uint8List pixels, int width, int height, int channels})? decoded =
+      FushiComputeImage.instance.decodePng(sample.capture.pngBytes);
   if (decoded == null ||
       decoded.width != sample.capture.referenceClient.widthPx ||
       decoded.height != sample.capture.referenceClient.heightPx) {
     return none;
   }
   final ({Uint8List pixels, int stride, int channels, int width, int height})
-  px = uint8Pixels(decoded);
+  px = (
+    pixels: decoded.pixels,
+    stride: decoded.width * decoded.channels,
+    channels: decoded.channels,
+    width: decoded.width,
+    height: decoded.height,
+  );
   final List<FfcGalInk?> measured = FushiComputeGal.instance.measureInk(
     px,
     left: rect.left,
