@@ -21,7 +21,7 @@ String _between(String src, String startMarker, String endMarker) {
   final int end = src.indexOf(endMarker, start + startMarker.length);
   expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
   expect(end, greaterThan(start), reason: '找不到 $endMarker（在 $startMarker 之后）');
-  return src.substring(start, end);
+  return src.split(startMarker)[1].split(endMarker).first;
 }
 
 void main() {
@@ -134,10 +134,7 @@ void main() {
         '_wireHandle: function',
         'moveSelectionHandle: function',
       );
-      final String start = wire.substring(
-        0,
-        wire.indexOf("el.addEventListener('touchmove'"),
-      );
+      final String start = wire.split("el.addEventListener('touchmove'").first;
       expect(start, contains('self.notifySelectionDragStarted();'));
       expect(start, contains('self.selectionHandles[which] !== el'));
       expect(start, isNot(contains('clearSelection()')));

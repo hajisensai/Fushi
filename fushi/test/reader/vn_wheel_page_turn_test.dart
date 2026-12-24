@@ -18,25 +18,17 @@ void main() {
 
   setUpAll(() {
     final String source = readReaderPageSource();
-    final int setupStart = source.indexOf('function _fushiSwipeTurnsPage() {');
-    final int setupEnd = source.indexOf(
-      'window.fushiProgressDetails = function()',
-      setupStart,
-    );
-    expect(setupStart, isNonNegative, reason: 'reader setup start missing');
-    expect(
-      setupEnd,
-      greaterThan(setupStart),
-      reason: 'reader setup end missing',
-    );
-    final String wheelMethod = methodBody(
-      source.substring(setupStart, setupEnd),
-      "'wheel', function",
+    final int wheelStart = bodyEngineWheelListenerStart(source);
+    expect(wheelStart, isNonNegative, reason: 'body wheel listener missing');
+    final String wheelMethod = balancedBlockFrom(
+      source,
+      wheelStart,
       lexicon: SourceLexicon.js,
+      what: '正文 wheel 监听',
     );
-    final int bodyStart = wheelMethod.indexOf('{');
-    expect(bodyStart, isNonNegative, reason: 'wheel callback body missing');
-    wheelBody = wheelMethod.substring(bodyStart + 1, wheelMethod.length - 1);
+    wheelBody = wheelMethod
+        .replaceFirst(RegExp(r'^[^{]*\{'), '')
+        .replaceFirst(RegExp(r'\}\s*$'), '');
   });
 
   test('VN paginator shape reproduces the former capability mismatch', () {

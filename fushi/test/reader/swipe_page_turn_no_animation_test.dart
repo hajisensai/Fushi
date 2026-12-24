@@ -123,13 +123,12 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: 'wheel listener must exist in the reader setup script',
     );
-    final int wheelEnd = src.indexOf('{passive: false});', wheelStart);
-    expect(
-      wheelEnd,
-      greaterThan(wheelStart),
-      reason: 'wheel listener must be a passive:false block',
+    final String wheelBlock = balancedBlockFrom(
+      src,
+      wheelStart,
+      lexicon: SourceLexicon.js,
+      what: '正文 wheel 监听',
     );
-    final String wheelBlock = src.substring(wheelStart, wheelEnd);
 
     // 连续模式分支必须存在，且先于分页翻页通道（轴向冲突的根因门控）。
     // TODO-737：分页滚轮已从 onSwipe 改为新 handler onWheelPaginate（方向脱钩
@@ -169,7 +168,10 @@ void main() {
     // 再读实际位移 moved 判到没到边界（横排误翻 / 竖排滚不动的根治）。注意：真试滚是逐
     // 事件 scrollBy，TODO-629 ② 的 rAF 缓动平滑在此让位给正确性（竖排回到逐 notch 步进；
     // 手感若需要，后续可在「能滚」分支再叠 rAF，不影响边界判定）。
-    final String continuousBranch = wheelBlock.substring(guardIdx, swipeIdx);
+    final String continuousBranch = wheelBlock
+        .split('if (r && r.viewportScrollsNatively()) {')[1]
+        .split('_handlePagedWheelTick(e)')
+        .first;
     expect(
       continuousBranch,
       contains(

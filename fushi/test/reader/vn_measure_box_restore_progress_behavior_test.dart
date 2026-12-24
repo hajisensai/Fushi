@@ -5,6 +5,7 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-2575 / BUG-2576：VN 量尺盒尺寸优先级 + restore 进度落屏的**行为级**覆盖。
 ///
@@ -54,13 +55,10 @@ void main() {
     final String shell = readerEngineModeJs(ReaderViewMode.vn);
     // restoreProgress 与 renderInitialScreen 是宿主恢复口径的两条入口，都必须吃
     // 0.99 = 章末 的约定；calculateProgress 往返（refit / 样式重锚）保持进度锚查找。
-    final int restoreAt = shell.indexOf(
+    final String restoreBody = methodBody(
+      shell,
       'restoreProgress: async function(progress) {',
-    );
-    expect(restoreAt, greaterThan(-1));
-    final String restoreBody = shell.substring(
-      restoreAt,
-      shell.indexOf('\n  },', restoreAt),
+      lexicon: SourceLexicon.js,
     );
     expect(
       restoreBody,
@@ -70,11 +68,10 @@ void main() {
       restoreBody,
       isNot(contains('this.screenIndexForProgress(progress)')),
     );
-    final int initialAt = shell.indexOf('renderInitialScreen: function() {');
-    expect(initialAt, greaterThan(-1));
-    final String initialBody = shell.substring(
-      initialAt,
-      shell.indexOf('\n  },', initialAt),
+    final String initialBody = methodBody(
+      shell,
+      'renderInitialScreen: function() {',
+      lexicon: SourceLexicon.js,
     );
     expect(
       initialBody,
