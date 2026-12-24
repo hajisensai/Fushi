@@ -9609,6 +9609,7 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
             scrollOwnSurfacesToTop(target);
         } else if (target.scrollIntoView) {
             target.scrollIntoView({ block: 'start', inline: 'nearest' });
+            __fushiAnchorJumpTarget(target);
         }
     }
 
@@ -12103,14 +12104,31 @@ function __fushiCaptureReadingAnchor() {
     if (!root || !scroller || !(scroller.scrollTop > 1) || !rootNode || typeof rootNode.elementFromPoint !== 'function') return;
     const line = __fushiStickyLine();
     const box = root.getBoundingClientRect();
-    // 避开粘在顶端的词典标题：往下找第一处正文。
+    // 避开粘在顶端的词典标题：往下找第一处正文；附近全是收起的词典时退到卡片 / 词条本身。
+    let fallback = null;
     for (const dy of [4, 40, 80, 120, 200]) {
         const el = rootNode.elementFromPoint(box.left + Math.min(60, box.width / 4), line + dy);
-        if (!el || !root.contains(el) || el === root || el.closest('summary') || !el.closest('.glossary-content, .entry-header')) continue;
-        const top = el.getBoundingClientRect().top - __fushiScrollerTop(scroller);
-        __fushiSetReadingAnchor({ el, top, scroller, at: scroller.scrollTop });
-        return;
+        if (!el || !root.contains(el) || el === root) continue;
+        if (!el.closest('summary') && el.closest('.glossary-content, .entry-header')) {
+            __fushiAnchorReadingAt(el);
+            return;
+        }
+        fallback = fallback || el.closest('.glossary-group, .entry');
     }
+    if (fallback) __fushiAnchorReadingAt(fallback);
+}
+// 以 [el] 现在的位置为阅读位置。
+function __fushiAnchorReadingAt(el) {
+    const scroller = __fushiPopupScroller();
+    if (!el || !scroller || typeof el.getClientRects !== 'function' || el.getClientRects().length === 0) return;
+    __fushiCancelReadingAnchorCapture();
+    const top = el.getBoundingClientRect().top - __fushiScrollerTop(scroller);
+    __fushiSetReadingAnchor({ el, top, scroller, at: scroller.scrollTop });
+}
+// 瞬时跳到 [el] 之后调用：守位期间落点周围还是占位高度，马上就要换成真实高度，等停稳再记就
+// 已经被顶走了，所以跳转目标直接当新的阅读位置。
+function __fushiAnchorJumpTarget(el) {
+    if (__fushiRelazySettling) __fushiAnchorReadingAt(el);
 }
 function __fushiCancelReadingAnchorCapture() {
     clearTimeout(__fushiReadingAnchorTimer);
@@ -13952,6 +13970,7 @@ function scrollPopupToElementOffset(element, offsetY) {
         ? 0 : scroller.getBoundingClientRect().top;
     __fushiYieldReadingAnchor();
     scroller.scrollTop += element.getBoundingClientRect().top + offsetY - viewportTop;
+    __fushiAnchorJumpTarget(element);
 }
 
 // MDX 的页内跳转：`#id`，以及 MDict 约定的 `entry://#id`（= 当前词条内的锚点）。返回解码后
@@ -14521,6 +14540,7 @@ window.__fushiArticleScrollTo = function (id) {
         if (!__fushiArticleRevealElement(local) && typeof local.scrollIntoView === 'function') {
             __fushiYieldReadingAnchor();
             local.scrollIntoView({ block: 'start', inline: 'start' });
+            __fushiAnchorJumpTarget(local);
         }
         return true;
     }
@@ -16136,12 +16156,16 @@ function __fushiTocScrollTo(target, offset, opts) {
     delta /= __fushiTocScrollUnit(scroller);
     if (Math.abs(delta) < 1) return;
     __fushiYieldReadingAnchor();
-    const behavior = __fushiPopupReducedMotion() || (opts && opts.instant) ? 'auto' : 'smooth';
+    // 改宽后的守位期里，途中的内容一滚到就从占位换成真实高度，平滑滚动走完的是旧距离、停不到
+    // 目标上：这时瞬时跳到，再以目标为阅读位置守住。
+    const instant = __fushiRelazySettling || __fushiPopupReducedMotion() || !!(opts && opts.instant);
     const host = __fushiIsDocScroller(scroller) ? window : scroller;
-    if (typeof host.scrollBy === 'function') {
-        try { host.scrollBy({ top: delta, behavior }); return; } catch (_) { /* 退回直接改 scrollTop */ }
+    try {
+        host.scrollBy({ top: delta, behavior: instant ? 'instant' : 'smooth' });
+    } catch (_) {
+        scroller.scrollTop += delta;
     }
-    scroller.scrollTop += delta;
+    if (instant) __fushiAnchorJumpTarget((opts && opts.anchorEl) || target);
 }
 
 function __fushiTocFlash(target) {
@@ -17437,7 +17461,7 @@ function __fushiFindReveal(hit) {
         const top = view.top + __fushiTocStickyOffset(hit.block) + 8;
         if (rect.top >= top && rect.bottom <= view.bottom - 8) return;
         const fake = { getBoundingClientRect: () => rect };
-        __fushiTocScrollTo(fake, __fushiTocStickyOffset(hit.block), { align: 'center' });
+        __fushiTocScrollTo(fake, __fushiTocStickyOffset(hit.block), { align: 'center', anchorEl: host });
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(go);
     else go();
