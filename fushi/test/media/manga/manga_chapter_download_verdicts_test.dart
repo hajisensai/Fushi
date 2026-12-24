@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:fushi/src/media/manga/library/manga_chapter_download_verdicts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';

@@ -21,8 +21,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart'
-    show HorizontalDragScrollable;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 // ── 词典标识 ────────────────────────────────────────────────────────────
