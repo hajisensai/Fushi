@@ -58,17 +58,23 @@ void main() {
     }
   }
 
-  String section(String start, String end) => document.substring(
-    document.indexOf(start),
-    document.indexOf(end, document.indexOf(start)),
-  );
+  String section(String start, String end) {
+    final RegExpMatch? m = RegExp(
+      '${RegExp.escape(start)}([\\s\\S]*?)${RegExp.escape(end)}',
+    ).firstMatch(document);
+    expect(m, isNotNull, reason: 'missing section: $start .. $end');
+    return '$start${m!.group(1)!}';
+  }
 
   /// `_layoutSource` 末尾调 `_refitPage`（按显示尺寸取图，BUG-4658）：抽生成文档里
   /// 真实的取图段（`FIT_IMAGES` … `_scheduleRefit`）一起跑。
-  String fitSection(String doc) => doc.substring(
-    doc.indexOf('  var FIT_IMAGES = '),
-    doc.indexOf('  function _layoutSource(page){'),
-  );
+  String fitSection(String doc) {
+    final RegExpMatch? m = RegExp(
+      r'  var FIT_IMAGES = ([\s\S]*?)  function _layoutSource\(page\)\{',
+    ).firstMatch(doc);
+    expect(m, isNotNull, reason: 'missing FIT_IMAGES section');
+    return '  var FIT_IMAGES = ${m!.group(1)!}';
+  }
 
   test('generated gesture script parses as executable JavaScript', () async {
     final String script = section('(function(){', '</script>');
@@ -173,11 +179,7 @@ assert.equal(source.style.width,'1000px');
         inlineSelectionJs: '',
         readerPreferences: const MangaReaderPreferences(),
       );
-      final int start = webtoon.indexOf('  function _layoutSource(page){');
-      final String layout = webtoon.substring(
-        start,
-        webtoon.indexOf('  function _inspectSource(page){', start),
-      );
+      final String layout = _jsFunctions(webtoon, ['_layoutSource']);
       await runJs('''
 const assert=require('node:assert/strict');
 function mk(prev, gap){
@@ -232,11 +234,7 @@ assert.ok(Math.abs(sy*3001-parseFloat(first.style.height))<1e-6);
           readerPreferences: const MangaReaderPreferences(),
           spreadGutterPx: gutter,
         );
-        final int start = doc.indexOf('  function _layoutSource(page){');
-        return doc.substring(
-          start,
-          doc.indexOf('  function _inspectSource(page){', start),
-        );
+        return _jsFunctions(doc, ['_layoutSource']);
       }
 
       String gutterFlag(double gutter) {
@@ -327,8 +325,11 @@ assert.equal(g.outer.style.marginInlineStart,'');
           showPageGaps: showPageGaps,
         ),
       );
-      final int start = doc.indexOf('.manga-page{width:');
-      return doc.substring(start, doc.indexOf('}', start));
+      final RegExpMatch? m = RegExp(
+        r'\.manga-page\{width:([^}]*)\}',
+      ).firstMatch(doc);
+      expect(m, isNotNull, reason: 'missing .manga-page rule');
+      return '.manga-page{width:${m!.group(1)!}';
     }
 
     // 「条漫」：showPageGaps 默认开也不能留缝（BUG-3749 的满屏黑线）。
@@ -358,13 +359,7 @@ assert.equal(g.outer.style.marginInlineStart,'');
         spreadDirection: 'ltr',
         inlineSelectionJs: '',
       );
-      final int start = webtoon.indexOf(
-        '  function _releaseVelocity(drag, upT){',
-      );
-      final String velocity = webtoon.substring(
-        start,
-        webtoon.indexOf('  function _startFlick(vy){', start),
-      );
+      final String velocity = _jsFunctions(webtoon, ['_releaseVelocity']);
       await runJs('''
 const assert=require('node:assert/strict');
 $velocity
