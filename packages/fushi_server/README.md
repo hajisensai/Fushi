@@ -259,10 +259,10 @@ srs:                          # Fushi 复习（见下文「Fushi 复习」）；
   profile_names: {}           # uid → 服务端发布的配置文件名；缺省 = 用设备报的名字
 ankiconnect:                  # AnkiConnect 兼容接口（Yomitan 等往复习库加卡），默认关
   enabled: false
-  bind: "127.0.0.1"           # 非本机地址必须设 api_key 或 profile_keys，否则拒绝启动
+  bind: "127.0.0.1"           # 非本机地址必须设 api_key 或提供中那几份的 profile_keys，否则拒绝启动
   port: 8765
-  api_key: ""                 # 共用 key：落到默认那份
-  profile_keys: {}            # uid → 那份专用的 key（Yomitan 里一门语言一个 key）
+  api_key: ""                 # 共用 key：落到默认那份；与 profile_keys 设了任意一个后，本机请求也必须带 key
+  profile_keys: {}            # uid → 那份专用的 key（Yomitan 里一门语言一个 key）；停止提供的那份的 key 不生效
   cors_origins: []            # 额外允许的浏览器来源；空 = 内置清单
 libraries:
   - id: "anime"
@@ -748,6 +748,10 @@ Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互
 - **制卡到已配对设备**：`mining_target` 决定转发来的卡进 Anki 落地还是复习库；手机可在「保存到」里另选
   某份配置文件 / 牌组或 Anki 牌组（`POST /api/mine/targets` 列出可选项）。查重按卡要去的那份判。
 - **AnkiConnect**：默认关。打开后 Yomitan 等可以往复习库加卡；只听本机时可以不设 key，监听局域网地址必须设 key。
+  共用 key 和各份专用 key 只要设了一个，所有请求（含本机）都必须带上其中一个，漏填会报 key 错误，不会落到默认那份。
+  停止提供某份配置文件后，它的专用 key 不再算数（重新提供时接着用）：监听局域网地址而没有别的 key 时监听会关掉。
+  把同一个 key 设给另一份或设成共用 key 时，停止提供的那份留下的会被删掉，重新提供后要给它另设。
+  WebUI →「复习」页可以逐个清除 key，包括已停止提供的那些。
   每份配置文件可以有自己的 key，带共用 key 的请求落到默认那份。没有界面类动作（`guiBrowse` 等回「不支持」）。
 - **原生库**：复习库与 FSRS 调度都在随包的 `libfushi_fsrs` 里（正式发布包已带；按 `FUSHI_FSRS_LIB` →
   `bin/../lib/` 定位）。没找到时各份配置文件显示出错，其余功能照常。

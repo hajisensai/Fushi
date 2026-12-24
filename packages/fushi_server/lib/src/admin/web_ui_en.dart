@@ -579,6 +579,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '共用 key（落到默认配置文件）': 'Shared key (goes to the default profile)',
   '{0} 专用 key': 'Key for {0}',
   '清除共用 key': 'Clear shared key',
+  '清除 {0} 专用 key': 'Clear key for {0}',
+  '清除 {0} 专用 key（已停止提供）': 'Clear key for {0} (no longer served)',
   '已清除': 'Cleared',
 
   // ── 设置 ──

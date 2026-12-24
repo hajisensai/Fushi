@@ -140,6 +140,108 @@ void main() {
     expect(body['result'], 6);
   });
 
+  // 真实监听：经回环地址发出去，端点认得是本机来的。
+  Future<Object?> callLocal(
+    String action, {
+    String? key,
+    Map<String, String> headers = const <String, String>{},
+  }) async {
+    final HttpClient client = HttpClient();
+    addTearDown(client.close);
+    final HttpClientRequest req = await client.post('127.0.0.1', ac.port!, '/');
+    headers.forEach(req.headers.set);
+    req.write(
+      jsonEncode(<String, Object?>{
+        'action': action,
+        'version': 6,
+        'key': ?key,
+      }),
+    );
+    final HttpClientResponse res = await req.close();
+    final Map<String, Object?> body =
+        (jsonDecode(await res.transform(utf8.decoder).join()) as Map)
+            .cast<String, Object?>();
+    if (body['error'] != null) return 'error: ${body['error']}';
+    return body['result'];
+  }
+
+  test('只配 profile_keys：本机请求不带 key 被拒，带对 key 进对应 profile（BUG-6483）', () async {
+    acConfig = const ServerAnkiConnectConfig(
+      enabled: true,
+      port: 0,
+      profileKeys: <String, String>{kZh: 'zh-key'},
+    );
+    await ac.apply();
+    expect(await callLocal('deckNames'), startsWith('error: '));
+    expect(await callLocal('deckNames', key: ''), startsWith('error: '));
+    expect(await callLocal('deckNames', key: 'wrong'), startsWith('error: '));
+    expect(await callLocal('getActiveProfile', key: 'zh-key'), kZh);
+    expect(
+      ((await callLocal('requestPermission'))! as Map)['requireApikey'],
+      isTrue,
+    );
+    // 引擎端点也收请求头里的 key：同样按它选 profile。
+    expect(
+      await callLocal(
+        'getActiveProfile',
+        headers: <String, String>{'x-api-key': 'zh-key'},
+      ),
+      kZh,
+    );
+
+    // key 清掉后（配置现读）本机照旧可以不带。
+    acConfig = const ServerAnkiConnectConfig(enabled: true, port: 0);
+    expect(await callLocal('getActiveProfile'), kJa);
+  });
+
+  test('停止提供的那份留下的专用 key 不算「设了 key」；拿它来的请求也不落默认那份（BUG-6483）', () async {
+    srsConfig = const ServerSrsConfig(profiles: <String>[kJa]);
+    await srs.applyConfig();
+    acConfig = const ServerAnkiConnectConfig(
+      enabled: true,
+      port: 0,
+      profileKeys: <String, String>{kZh: 'zh-key'},
+    );
+    await ac.apply();
+    expect(await callLocal('getActiveProfile'), kJa);
+    // 客户端还拿着中文那份的 key：不能悄悄把卡加进日语那份。
+    expect(await call('getActiveProfile', key: 'zh-key'), 503);
+
+    // 残留的 key 也不占位：同一个 key 可以给提供中的那份、或当共用 key。
+    acConfig = const ServerAnkiConnectConfig(
+      enabled: true,
+      port: 0,
+      profileKeys: <String, String>{kZh: 'same', kJa: 'same'},
+    );
+    await ac.apply();
+    expect(ac.lastError, isNull);
+    expect(await callLocal('getActiveProfile', key: 'same'), kJa);
+    acConfig = const ServerAnkiConnectConfig(
+      enabled: true,
+      port: 0,
+      apiKey: 'same',
+      profileKeys: <String, String>{kZh: 'same'},
+    );
+    await ac.apply();
+    expect(ac.lastError, isNull);
+    expect(await callLocal('getActiveProfile', key: 'same'), kJa);
+    expect(await callLocal('getActiveProfile'), startsWith('error: '));
+  });
+
+  test('非回环地址只剩停止提供的那份的 key：拒绝起（BUG-6483）', () async {
+    srsConfig = const ServerSrsConfig(profiles: <String>[kJa]);
+    await srs.applyConfig();
+    acConfig = const ServerAnkiConnectConfig(
+      enabled: true,
+      bind: '0.0.0.0',
+      port: 0,
+      profileKeys: <String, String>{kZh: 'zh-key'},
+    );
+    await ac.apply();
+    expect(ac.listening, isFalse);
+    expect(ac.lastError, contains('api_key'));
+  });
+
   test('profile key 把卡加进那份 profile；共用 key 进默认；不认识的 key 被拒', () async {
     acConfig = const ServerAnkiConnectConfig(
       enabled: true,

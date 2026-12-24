@@ -345,6 +345,134 @@ void main() {
     expect(host.config.ankiConnect.profileKeys[kJa], 'ja-key');
   });
 
+  test('AnkiConnect：停止提供唯一有 key 的那份 → 局域网监听关掉；残留的 key 清得掉（BUG-6483）', () async {
+    final ServerSocket probe = await ServerSocket.bind('127.0.0.1', 0);
+    final int freePort = probe.port;
+    await probe.close();
+    var (int code, Map<String, dynamic> st) = await call(
+      'PUT',
+      'srs',
+      <String, Object?>{
+        'addProfiles': <String>[kJa, kZh],
+        'ankiConnect': <String, Object?>{
+          'enabled': true,
+          'bind': '0.0.0.0',
+          'port': freePort,
+          'profileKeys': <String, String>{kZh: 'zh-key'},
+        },
+      },
+    );
+    expect(code, 200, reason: '$st');
+    expect(host.ankiConnect!.listening, isTrue);
+
+    // 还在用的唯一一个 key：清掉就等于对局域网裸开，拒绝。
+    (code, st) = await call('PUT', 'srs', <String, Object?>{
+      'ankiConnect': <String, Object?>{
+        'profileKeys': <String, String>{kZh: ''},
+      },
+    });
+    expect(code, 409);
+    expect(host.config.ankiConnect.profileKeys[kZh], 'zh-key');
+
+    // 停止提供照常成功，监听跟着关掉并给出原因；残留的 key 仍报得出来。
+    (code, st) = await call('PUT', 'srs', <String, Object?>{
+      'removeProfiles': <String>[kZh],
+    });
+    expect(code, 200, reason: '$st');
+    Map<dynamic, dynamic> ac = st['ankiConnect'] as Map;
+    expect(ac['listening'], isFalse);
+    expect(ac['lastError'], contains('api_key'));
+    expect(ac['profileKeysSet'], <String, bool>{kZh: true});
+
+    // 重新提供：原来的 key 接着用，监听自己恢复。
+    (code, st) = await call('PUT', 'srs', <String, Object?>{
+      'addProfiles': <String>[kZh],
+    });
+    expect((st['ankiConnect'] as Map)['listening'], isTrue);
+    (code, st) = await call('PUT', 'srs', <String, Object?>{
+      'removeProfiles': <String>[kZh],
+    });
+
+    // 已经因为没 key 起不来：不拦着清残留的 key，也不会因此开起来。
+    (code, st) = await call('PUT', 'srs', <String, Object?>{
+      'ankiConnect': <String, Object?>{
+        'profileKeys': <String, String>{kZh: ''},
+      },
+    });
+    expect(code, 200, reason: '$st');
+    ac = st['ankiConnect'] as Map;
+    expect(ac['profileKeysSet'], isEmpty);
+    expect(ac['listening'], isFalse);
+  });
+
+  test('AnkiConnect：新设的 key 与残留的相同 → 删掉残留的，重新提供那份后监听不停（BUG-6483）', () async {
+    final ServerSocket probe = await ServerSocket.bind('127.0.0.1', 0);
+    final int freePort = probe.port;
+    await probe.close();
+    Future<Map<dynamic, dynamic>> put(Map<String, Object?> body) async {
+      final (int code, Map<String, dynamic> st) = await call(
+        'PUT',
+        'srs',
+        body,
+      );
+      expect(code, 200, reason: '$st');
+      return st['ankiConnect'] as Map;
+    }
+
+    // 专用 key 与共用 key 都会和残留的撞上。
+    for (final Map<String, Object?> reuse in <Map<String, Object?>>[
+      <String, Object?>{
+        'profileKeys': <String, String>{kJa: 'k1'},
+      },
+      <String, Object?>{'apiKey': 'k1'},
+    ]) {
+      await put(<String, Object?>{
+        'addProfiles': <String>[kJa, kZh],
+        'ankiConnect': <String, Object?>{
+          'enabled': true,
+          'port': freePort,
+          'apiKey': '',
+          'profileKeys': <String, String>{kJa: '', kZh: 'k1'},
+        },
+      });
+      await put(<String, Object?>{
+        'removeProfiles': <String>[kZh],
+      });
+
+      // 不相同的不动：重新提供时接着用。
+      await put(<String, Object?>{
+        'ankiConnect': <String, Object?>{
+          'profileKeys': <String, String>{kJa: 'other'},
+        },
+      });
+      expect(host.config.ankiConnect.profileKeys[kZh], 'k1');
+
+      await put(<String, Object?>{'ankiConnect': reuse});
+      expect(host.config.ankiConnect.profileKeys, isNot(contains(kZh)));
+
+      final Map<dynamic, dynamic> ac = await put(<String, Object?>{
+        'addProfiles': <String>[kZh],
+      });
+      expect(ac['lastError'], isNull);
+      expect(ac['listening'], isTrue);
+    }
+
+    // 两份都在提供：照旧拒绝，不替用户删。
+    await put(<String, Object?>{
+      'ankiConnect': <String, Object?>{
+        'apiKey': '',
+        'profileKeys': <String, String>{kZh: 'zh-key'},
+      },
+    });
+    final (int code, _) = await call('PUT', 'srs', <String, Object?>{
+      'ankiConnect': <String, Object?>{
+        'profileKeys': <String, String>{kJa: 'zh-key'},
+      },
+    });
+    expect(code, 409);
+    expect(host.config.ankiConnect.profileKeys[kZh], 'zh-key');
+  });
+
   test('牌组建议：没提供的 profile → 404', () async {
     final (int status, Map<String, dynamic> body) = await call(
       'GET',

@@ -1448,13 +1448,15 @@ async function loadSrs(){
   $('#srs-rwkv-model').onchange = guard(async()=>{ try { await put('srs', {rwkvModel: $('#srs-rwkv-model').value}); toast(T('已切换 RWKV 模型')); } finally { srsFormKey=null; loadSrs(); } });
 
   const setNote = (isSet) => isSet ? ` <span class="muted">${esc(T('(已设置，留空不改)'))}</span>` : '';
+  // 停止提供的配置文件没有输入框，留下的 key 只在这里看得到、清得掉。
+  const keyed = Object.keys(ac.profileKeysSet||{}).filter(uid=>ac.profileKeysSet[uid]).map(uid=>list.find(p=>p.uid===uid)||{uid});
   $('#srs-ankiconnect').innerHTML = `<div class="action-row">${swLabel('id="ac-enabled"', ac.enabled, T('开关'))}</div>
     <div class="form-grid">
     <label class="field">${esc(T('监听地址'))}${choiceCtl('ac-bind', BIND_CHOICES(), ac.bind||'127.0.0.1')}</label>
     <label class="field">${esc(T('端口'))}<input type="number" id="ac-port" value="${ac.port||8765}"></label>
     <label class="field">${esc(T('共用 key（落到默认配置文件）'))}${setNote(ac.apiKeySet)}<input type="password" id="ac-key" value=""></label>
     ${servedList.map(p=>`<label class="field">${esc(T('{0} 专用 key', p.name||p.uid))}${setNote((ac.profileKeysSet||{})[p.uid])}<input type="password" data-ac-key="${esc(p.uid)}" value=""></label>`).join('')}</div>
-    <div class="action-row"><button class="primary-button" id="btn-ac-save">${esc(T('保存'))}</button>${ac.apiKeySet?`<button class="plain-button danger-button" id="btn-ac-clear">${esc(T('清除共用 key'))}</button>`:''}</div>`;
+    <div class="action-row"><button class="primary-button" id="btn-ac-save">${esc(T('保存'))}</button>${ac.apiKeySet?`<button class="plain-button danger-button" id="btn-ac-clear">${esc(T('清除共用 key'))}</button>`:''}${keyed.map(p=>`<button class="plain-button danger-button" style="white-space:normal;height:auto;max-width:100%" data-ac-clear="${esc(p.uid)}">${esc(p.served ? T('清除 {0} 专用 key', p.name||p.uid) : T('清除 {0} 专用 key（已停止提供）', p.name||p.uid))}</button>`).join('')}</div>`;
   $('#btn-ac-save').onclick = guard(async()=>{
     const body = {enabled: $('#ac-enabled').checked, bind: choiceValue('ac-bind') ?? '', port: parseInt($('#ac-port').value,10)};
     if ($('#ac-key').value) body.apiKey = $('#ac-key').value;
@@ -1464,6 +1466,7 @@ async function loadSrs(){
   });
   const clear = $('#btn-ac-clear');
   if (clear) clear.onclick = guard(async()=>{ await put('srs', {ankiConnect:{apiKey:''}}); toast(T('已清除')); srsFormKey=null; loadSrs(); });
+  document.querySelectorAll('[data-ac-clear]').forEach(el=>el.onclick = guard(async()=>{ await put('srs', {ankiConnect:{profileKeys:{[el.dataset.acClear]:''}}}); toast(T('已清除')); srsFormKey=null; loadSrs(); }));
 }
 
 // ── 设置 ──
