@@ -48,7 +48,7 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         title: t.discord_presence_detail,
         subtitle: t.discord_presence_detail_hint,
         icon: FushiIcons.title,
-        enabled: _enabled,
+        visible: _enabled,
         options: <SettingsSegmentOption<DiscordPresenceDetail>>[
           SettingsSegmentOption<DiscordPresenceDetail>(
             value: DiscordPresenceDetail.full,
@@ -76,7 +76,7 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         title: t.discord_presence_name,
         subtitle: t.discord_presence_name_hint,
         icon: FushiIcons.person,
-        enabled: _enabled,
+        visible: _enabled,
         options: <SettingsSegmentOption<DiscordPresenceName>>[
           SettingsSegmentOption<DiscordPresenceName>(
             value: DiscordPresenceName.fushi,
@@ -104,7 +104,7 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         title: t.discord_presence_cover,
         subtitle: t.discord_presence_cover_hint,
         icon: FushiIcons.image,
-        enabled: _enabled,
+        visible: _enabled,
         value: (SettingsContext c) => c.prefs.discordPresenceCover,
         onChanged: (SettingsContext c, bool value) async {
           await c.prefs.setDiscordPresenceCover(value);
@@ -117,7 +117,7 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         title: t.discord_presence_elapsed,
         subtitle: t.discord_presence_elapsed_hint,
         icon: FushiIcons.timer,
-        enabled: _enabled,
+        visible: _enabled,
         value: (SettingsContext c) => c.prefs.discordPresenceElapsed,
         onChanged: (SettingsContext c, bool value) async {
           await c.prefs.setDiscordPresenceElapsed(value);
@@ -130,7 +130,7 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         title: t.discord_presence_buttons,
         subtitle: t.discord_presence_buttons_hint,
         icon: FushiIcons.link,
-        enabled: _enabled,
+        visible: _enabled,
         value: (SettingsContext c) => c.prefs.discordPresenceButtons,
         onChanged: (SettingsContext c, bool value) async {
           await c.prefs.setDiscordPresenceButtons(value);
@@ -141,6 +141,7 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
       SettingsStatusItem(
         id: 'general.section.discord_presence_kinds',
         title: t.discord_presence_kinds_section,
+        visible: _enabled,
       ),
       for (final PresenceKind kind in PresenceKind.values) _kindItem(kind),
     ],
@@ -159,7 +160,7 @@ SettingsSwitchItem _kindItem(PresenceKind kind) => SettingsSwitchItem(
     PresenceKind.game => FushiIcons.games,
     PresenceKind.review => FushiIcons.ankiCard,
   },
-  enabled: _enabled,
+  visible: _enabled,
   value: (SettingsContext c) =>
       !c.prefs.discordPresenceKindsOff.contains(kind.name),
   onChanged: (SettingsContext c, bool value) async {

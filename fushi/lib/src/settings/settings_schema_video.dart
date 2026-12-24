@@ -56,6 +56,8 @@ import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -244,141 +246,8 @@ SettingsDestination buildVideoDestination() {
           ),
         ],
       ),
-      SettingsSection(
-        id: 'video.section.immersive',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.video_setting_immersive_mode,
-        items: <SettingsItem>[
-          // 沉浸锁定相关的四行自成一组：锁定后还允许什么、点画面显字幕、侧栏按钮
-          // 布局（编辑器只在播放中出现）与它的重置。
-          // 沉浸/画面缩放都是长标签四态：dropdown 渲染（TODO-209，分段条在窄 pane
-          // 只能横向滚动裁断）。
-          SettingsSegmentedItem<VideoImmersiveMode>(
-            id: 'video.playback.immersive_mode',
-            title: t.video_setting_immersive_mode,
-            subtitle: t.video_setting_immersive_mode_hint,
-            icon: FushiIcons.lock,
-            dropdown: true,
-            video: VideoPlacement(group: VideoGroup.playback, order: 70),
-            options: <SettingsSegmentOption<VideoImmersiveMode>>[
-              for (final VideoImmersiveMode mode in VideoImmersiveMode.values)
-                SettingsSegmentOption<VideoImmersiveMode>(
-                  value: mode,
-                  label: _videoImmersiveModeLabel(mode),
-                ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoImmersiveMode,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoImmersiveMode mode,
-                ) async {
-                  await setVideoImmersiveModeDual(settingsContext, mode);
-                },
-            defaultValue: VideoImmersiveMode.fallback,
-          ),
-          // 沉浸锁定 + 字幕遮蔽中点画面任意处显示当前句（默认开）。判据见
-          // `videoImmersiveTapRevealsSubtitle`；点击时现读偏好，不需要宿主双写。
-          SettingsSwitchItem(
-            id: 'video.playback.immersive_tap_reveal',
-            title: t.video_setting_immersive_tap_reveal,
-            subtitle: t.video_setting_immersive_tap_reveal_hint,
-            icon: FushiIcons.touch,
-            video: VideoPlacement(group: VideoGroup.playback, order: 72),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoImmersiveTapReveal,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setVideoImmersiveTapReveal(value);
-            },
-            defaultValue: true,
-          ),
-          // 沉浸布局（锁定后屏幕左右侧栏的按钮）：编辑器只在播放中出现，重置走
-          // 同一小节。
-          SettingsCustomItem(
-            id: 'video.player.immersive_controls_editor',
-            visible: (SettingsContext settingsContext) =>
-                videoHostVisible(settingsContext) &&
-                videoQuickSettingsHostOf(
-                      settingsContext,
-                    )?.immersiveControlLayout !=
-                    null,
-            video: VideoPlacement(
-              group: VideoGroup.controls,
-              order: 22,
-              section: t.video_control_immersive_layout_title,
-            ),
-            cliValue: videoImmersiveControlLayoutCli,
-            builder: buildVideoImmersiveControlLayoutEditor,
-          ),
-          SettingsActionItem(
-            id: 'video.controls.reset_immersive_layout',
-            title: t.video_control_reset_immersive_layout,
-            icon: FushiIcons.restart,
-            video: VideoPlacement(
-              group: VideoGroup.controls,
-              order: 24,
-              section: t.video_control_immersive_layout_title,
-            ),
-            cli: const SettingsCliAction.tap(),
-            onTap: (SettingsContext settingsContext) async {
-              await resetVideoImmersiveControlLayoutDual(settingsContext);
-            },
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'video.section.disc',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_video_disc_section,
-        items: <SettingsItem>[
-          // 原盘会话三项（2026-10-24 BD/DVD 原盘交互改造）：纯 pref，默认都开。播放页
-          // 面板不单列（无 VideoPlacement）——它们决定的是「怎么进原盘会话」，进了会话
-          // 再改没有意义，下一次进入生效。
-          SettingsSwitchItem(
-            id: 'video.playback.disc_auto_fullscreen',
-            title: t.video_setting_disc_auto_fullscreen,
-            subtitle: t.video_setting_disc_auto_fullscreen_hint,
-            icon: FushiIcons.fullscreen,
-            // 移动端视频页全程横屏沉浸，没有窗口全屏这回事。
-            visible: (_) => isDesktopPlatform,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoDiscAutoFullscreen,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setVideoDiscAutoFullscreen(value);
-            },
-            defaultValue: true,
-          ),
-          SettingsSwitchItem(
-            id: 'video.playback.disc_launch_animation',
-            title: t.video_setting_disc_launch_animation,
-            subtitle: t.settings_video_disc_launch_animation_hint,
-            icon: FushiIcons.animation,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoDiscLaunchAnimation,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setVideoDiscLaunchAnimation(value);
-            },
-            defaultValue: true,
-          ),
-          SettingsSwitchItem(
-            id: 'video.playback.disc_open_menu_by_default',
-            title: t.video_setting_disc_open_menu_by_default,
-            subtitle: t.video_setting_disc_open_menu_by_default_hint,
-            icon: FushiIcons.menuOpen,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoDiscOpenMenuByDefault,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setVideoDiscOpenMenuByDefault(value);
-            },
-            defaultValue: true,
-          ),
-        ],
-      ),
+      _videoImmersiveSection(),
+      _videoDiscSection(),
       SettingsSection(
         id: 'video.section.picture_subtitle',
         presentation: SettingsSectionPresentation.alwaysExpanded,
@@ -400,117 +269,7 @@ SettingsDestination buildVideoDestination() {
           ),
         ],
       ),
-      SettingsSection(
-        id: 'video.section.audio',
-        presentation: SettingsSectionPresentation.collapsed,
-        title: t.video_setting_mpv_group_audio,
-        items: <SettingsItem>[
-          SettingsSegmentedItem<String>(
-            id: 'video.audio.channels',
-            title: t.video_setting_mpv_channels,
-            subtitle: t.settings_video_audio_channels_hint,
-            icon: Icons.surround_sound_outlined,
-            dropdown: true,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 180,
-              section: t.video_setting_mpv_group_audio,
-            ),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'auto-safe',
-                label: t.video_setting_mpv_channels_auto,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'stereo',
-                label: t.video_setting_mpv_channels_stereo,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'mono',
-                label: t.video_setting_mpv_channels_mono,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                currentVideoMpvConfig(settingsContext).audioChannels,
-            onChanged: (SettingsContext settingsContext, String value) async {
-              await commitVideoMpvConfig(
-                settingsContext,
-                (VideoMpvConfig c) => c.copyWith(audioChannels: value),
-              );
-            },
-            defaultValue: VideoMpvConfig.defaults.audioChannels,
-          ),
-          // 音量上限（用户反馈 W-qZRr3lwK：片源响度不够，要 200%）。默认 100 = 不放大，
-          // 与以往一致；调高后音量滑条 / 滚轮 / 音量键 / 竖滑手势都能推过 100%，由
-          // mpv `volume-max` + 软件增益放大。见 [VideoMpvConfig.volumeMax]。
-          SettingsSegmentedItem<int>(
-            id: 'video.audio.volume_max',
-            title: t.video_setting_mpv_volume_max,
-            subtitle: t.video_setting_mpv_volume_max_hint,
-            icon: Icons.volume_up_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 185,
-              section: t.video_setting_mpv_group_audio,
-            ),
-            options: <SettingsSegmentOption<int>>[
-              for (final int max in kVideoVolumeMaxValues)
-                SettingsSegmentOption<int>(value: max, label: '$max%'),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                currentVideoMpvConfig(settingsContext).volumeMax,
-            onChanged: (SettingsContext settingsContext, int value) async {
-              await commitVideoMpvConfig(
-                settingsContext,
-                (VideoMpvConfig c) => c.copyWith(volumeMax: value),
-              );
-            },
-            defaultValue: VideoMpvConfig.defaults.volumeMax,
-          ),
-          _videoMpvSwitchItem(
-            id: 'video.audio.pitch',
-            title: t.video_setting_mpv_pitch,
-            icon: Icons.graphic_eq_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 170,
-              section: t.video_setting_mpv_group_audio,
-            ),
-            read: (VideoMpvConfig c) => c.audioPitchCorrection,
-            write: (VideoMpvConfig c, bool v) =>
-                c.copyWith(audioPitchCorrection: v),
-          ),
-          _videoMpvSwitchItem(
-            id: 'video.audio.normalize_downmix',
-            title: t.video_setting_mpv_normalize,
-            icon: Icons.volume_up_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 190,
-              section: t.video_setting_mpv_group_audio,
-            ),
-            read: (VideoMpvConfig c) => c.normalizeDownmix,
-            write: (VideoMpvConfig c, bool v) =>
-                c.copyWith(normalizeDownmix: v),
-          ),
-          // 杜比 / DTS 直通：默认关，不做「自动」——为什么见
-          // [VideoMpvConfig.audioPassthrough]。
-          _videoMpvSwitchItem(
-            id: 'video.audio.passthrough',
-            title: t.video_setting_mpv_passthrough,
-            subtitle: t.video_setting_mpv_passthrough_hint,
-            icon: FushiIcons.audio,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 195,
-              section: t.video_setting_mpv_group_audio,
-            ),
-            read: (VideoMpvConfig c) => c.audioPassthrough,
-            write: (VideoMpvConfig c, bool v) =>
-                c.copyWith(audioPassthrough: v),
-          ),
-        ],
-      ),
+      _videoAudioSection(),
       SettingsSection(
         id: 'video.section.controls',
         presentation: SettingsSectionPresentation.alwaysExpanded,
@@ -883,6 +642,7 @@ SettingsDestination buildVideoDestination() {
             onChanged: (SettingsContext settingsContext, bool value) async {
               await setVideoDanmakuOnlineEnabledDual(settingsContext, value);
             },
+            defaultValue: true,
           ),
           SettingsStepperItem(
             id: 'video.danmaku.max_active',
@@ -942,584 +702,9 @@ SettingsDestination buildVideoDestination() {
           // （settings_schema_services.dart）；弹幕行为开关留在这里。
         ],
       ),
-      SettingsSection(
-        id: 'video.section.capture',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.section_video_capture,
-        items: <SettingsItem>[
-          // 截图去向（两个截图快捷键共用这一个偏好）：默认「每次询问」＝历史行为，
-          // 老用户升级后按键手感不变。
-          SettingsSegmentedItem<VideoScreenshotDestination>(
-            id: 'video.playback.screenshot_destination',
-            title: t.video_setting_screenshot_destination,
-            subtitle: t.video_setting_screenshot_destination_hint,
-            icon: Icons.photo_camera_outlined,
-            dropdown: true,
-            video: VideoPlacement(group: VideoGroup.playback, order: 110),
-            options: <SettingsSegmentOption<VideoScreenshotDestination>>[
-              for (final VideoScreenshotDestination destination
-                  in VideoScreenshotDestination.values)
-                SettingsSegmentOption<VideoScreenshotDestination>(
-                  value: destination,
-                  label: _videoScreenshotDestinationLabel(destination),
-                ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoScreenshotDestination,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoScreenshotDestination destination,
-                ) async {
-                  await settingsContext.appModel.prefsRepo
-                      .setVideoScreenshotDestination(destination);
-                  settingsContext.refresh();
-                },
-            defaultValue: VideoScreenshotDestination.ask,
-          ),
-          // 目录行常驻可见（不按去向 gate）：用户通常先把目录选好、再把去向切到
-          // 「保存到目录」，gate 掉会逼出「先切去向才能设目录」的鸡生蛋。
-          SettingsActionItem(
-            id: 'video.playback.screenshot_directory',
-            title: t.video_setting_screenshot_directory,
-            subtitleBuilder: (SettingsContext settingsContext) {
-              final String dir = settingsContext
-                  .appModel
-                  .prefsRepo
-                  .videoScreenshotDirectory
-                  .trim();
-              return dir.isEmpty ? t.video_screenshot_directory_not_set : dir;
-            },
-            icon: Icons.folder_open_outlined,
-            // CLI 直接给目录（代替系统目录选择器）；同一个 setter。
-            cli: SettingsCliAction(
-              params: const <SettingsCliParam>[
-                SettingsCliParam(
-                  'value',
-                  help: '截图保存目录（已存在的本机目录绝对路径）',
-                  path: true,
-                ),
-              ],
-              run: (SettingsContext c, Map<String, String> args) async {
-                final String dir = args['value']!;
-                if (!Directory(dir).existsSync()) {
-                  throw ArgumentError('目录不存在：$dir');
-                }
-                await c.appModel.prefsRepo.setVideoScreenshotDirectory(dir);
-                return <String, Object?>{'directory': dir};
-              },
-            ),
-            onTap: (SettingsContext settingsContext) async {
-              // 截图目录长期承载写入，必须是真实文件系统路径（安卓上
-              // getDirectoryPath() 只给 SAF tree URI，dart:io 读不了）——走统一入口。
-              final String? picked = await pickRealDirectoryPath(
-                context: settingsContext.context,
-                appModel: settingsContext.appModel,
-                dialogTitle: t.video_setting_screenshot_directory,
-                initialDirectory:
-                    settingsContext.appModel.prefsRepo.videoScreenshotDirectory
-                        .trim()
-                        .isEmpty
-                    ? null
-                    : settingsContext
-                          .appModel
-                          .prefsRepo
-                          .videoScreenshotDirectory
-                          .trim(),
-              );
-              if (picked == null || picked.isEmpty) return;
-              await settingsContext.appModel.prefsRepo
-                  .setVideoScreenshotDirectory(picked);
-              settingsContext.refresh();
-            },
-          ),
-          // 片段导出的视频码率：0 = 跟随源（默认，能 copy 就 copy、不为改码率而重编
-          // 码），其它值把视频重编码到该码率。给一个自由输入框而不是预设档位：用户的
-          // 诉求是「发到 IM / 上传站点前把体积压到某个上限」，上限各家不同，档位永远
-          // 对不上。放进播放页快捷面板（VideoPlacement）是因为码率通常在按下导出前
-          // 临时调，不该为此退出播放去翻全局设置。
-          SettingsNumberItem(
-            id: 'video.playback.clip_export_video_bitrate',
-            title: t.video_setting_clip_export_video_bitrate,
-            subtitle: t.video_setting_clip_export_video_bitrate_hint,
-            icon: Icons.movie_creation_outlined,
-            integer: true,
-            min: kVideoClipExportVideoBitrateFollowSource,
-            max: kVideoClipExportVideoBitrateMaxKbps,
-            suffixText: t.unit_kbps,
-            video: VideoPlacement(group: VideoGroup.playback, order: 111),
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .videoClipExportVideoBitrateKbps,
-            resetValue: (SettingsContext settingsContext) =>
-                kVideoClipExportVideoBitrateFollowSource,
-            onChanged: (SettingsContext settingsContext, num value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setVideoClipExportVideoBitrateKbps(value.toInt());
-              settingsContext.refresh();
-            },
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'video.section.library',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.section_video_library,
-        items: <SettingsItem>[
-          // AniDB 文件识别凭据 / TMDB key 已迁到「在线服务」分区（第三方凭据一个家，
-          // 见 settings_schema_services.dart）；这里只留刮削行为本身的偏好。
-          //
-          // 库内自动补刮的总闸。这项会联网请求 MAL / TMDB，所以必须有一个
-          // 用户看得见、关得掉的开关：早先它挂
-          // 在 video_auto_scrape 上，而那个键的契约明写「不发元数据网络请求」且已
-          // 从设置页撤下——等于给一项后台联网行为配了个不存在的开关。
-          SettingsSwitchItem(
-            id: 'video.library.scrape_auto_backfill',
-            title: t.video_library_scrape_auto_backfill,
-            subtitle: t.video_library_scrape_auto_backfill_hint,
-            icon: Icons.auto_fix_high_outlined,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .videoLibraryAutoBackfillScrape,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setVideoLibraryAutoBackfillScrape(value);
-            },
-            defaultValue: true,
-          ),
-          // 主资料源由引擎的可选清单生成，默认 AniDB。来源级可在来源
-          // 刮削设置里覆盖。改后经 commitVideoMetadataRuntimePreference 重建
-          // 刮削快照，下一批即用新主源。
-          SettingsSegmentedItem<String>(
-            id: 'video.library.metadata_primary_provider',
-            title: t.video_metadata_primary_provider,
-            subtitle: t.video_metadata_primary_provider_hint,
-            icon: Icons.travel_explore_outlined,
-            dropdown: true,
-            options: <SettingsSegmentOption<String>>[
-              for (final VideoMetadataProviderKind kind
-                  in kSelectableVideoMetadataProviders)
-                SettingsSegmentOption<String>(
-                  value: kind.name,
-                  label: videoMetadataProviderLabel(kind),
-                ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                (parseSelectableVideoMetadataProvider(
-                          settingsContext.appModel.prefsRepo.prefOf<String>(
-                            kVideoMetadataPrimaryProviderPref,
-                            kDefaultVideoMetadataPrimaryProvider.name,
-                          ),
-                        ) ??
-                        kDefaultVideoMetadataPrimaryProvider)
-                    .name,
-            onChanged: (SettingsContext settingsContext, String value) async {
-              await commitVideoMetadataRuntimePreference(
-                settingsContext,
-                kVideoMetadataPrimaryProviderPref,
-                value,
-              );
-            },
-          ),
-          // 资料语言留空 = 每部作品按**它自己的原语言**刮（BUG-4056：日本动画拿日文
-          // 资料，不因界面是中文就变中文）；界面语言只在原语言推不出时兜底。更早
-          // 的 BUG-2454 定的是「留空跟随界面语言」，已被 BUG-4056 覆盖。
-          //
-          // 这里曾经硬编码 'zh-CN'（默认值与 placeholder 各一份），于是每个德语、
-          // 韩语、阿拉伯语用户装上就默认拉中文简介和中文海报。app 出 17 种语言，
-          // 没有哪种配当隐含默认值。
-          //
-          // 输入框显示的是**存的值**：空 = 按作品原语言，占位文案说明这一点。不把
-          // 界面语言的具体串预填进去——预填后用户在没动过的框上按回车就会把
-          // `en-US` 这种具体串写进偏好，「跟随」从此变成「钉死」，而界面上看不出
-          // 区别。resetValue 写空串 = 一键回到跟随。
-          SettingsTextItem(
-            id: 'video.library.metadata_locale',
-            title: t.video_source_scrape_locale,
-            subtitle: t.video_source_scrape_locale_hint,
-            icon: Icons.language_outlined,
-            placeholder: t.video_source_scrape_locale_follow_original,
-            value: (SettingsContext settingsContext) =>
-                (settingsContext.appModel.prefsRepo.prefOf<String>(
-                  kVideoMetadataLocalePref,
-                  '',
-                )).trim(),
-            resetValue: (SettingsContext settingsContext) => '',
-            onChanged: (SettingsContext settingsContext, String value) async {
-              await commitVideoMetadataRuntimePreference(
-                settingsContext,
-                kVideoMetadataLocalePref,
-                value,
-              );
-            },
-          ),
-          // 图片保留张数（Shoko TMDB.MaxAutoPosters / Backdrops / Logos，默认 10，
-          // 0 = 不限）与演职员头像落地（AutoDownloadStaffImages）。改后经
-          // commitVideoMetadataRuntimePreference 同款路径重建刮削快照。
-          for (final (String key, String title, IconData icon) limit
-              in <(String, String, IconData)>[
-                (
-                  kVideoMetadataMaxCoversPref,
-                  t.video_metadata_max_covers,
-                  Icons.image_outlined,
-                ),
-                (
-                  kVideoMetadataMaxBackdropsPref,
-                  t.video_metadata_max_backdrops,
-                  Icons.panorama_outlined,
-                ),
-                (
-                  kVideoMetadataMaxLogosPref,
-                  t.video_metadata_max_logos,
-                  Icons.title_outlined,
-                ),
-              ])
-            SettingsStepperItem(
-              id: 'video.library.${limit.$1}',
-              title: limit.$2,
-              subtitle: t.video_metadata_image_limit_hint,
-              icon: limit.$3,
-              value: (SettingsContext settingsContext) {
-                final Object? raw = settingsContext.appModel.prefsRepo.getPref(
-                  limit.$1,
-                  defaultValue: kVideoMetadataDefaultMaxImages,
-                );
-                return (raw is int
-                        ? raw
-                        : int.tryParse('$raw') ??
-                              kVideoMetadataDefaultMaxImages)
-                    .toDouble();
-              },
-              step: 1,
-              min: 0,
-              max: 30,
-              format: (double v) => '${v.round()}',
-              onChanged: (SettingsContext settingsContext, double v) async {
-                await settingsContext.appModel.prefsRepo.setPref(
-                  limit.$1,
-                  v.round(),
-                );
-                await settingsContext.appModel.downloadCenter
-                    .reloadVideoDownloadPipelineRuntime();
-              },
-            ),
-          SettingsSwitchItem(
-            id: 'video.library.metadata_download_staff_images',
-            title: t.video_metadata_download_staff_images,
-            subtitle: t.video_metadata_download_staff_images_hint,
-            icon: Icons.people_outline,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .prefOf<bool>(kVideoMetadataStaffImagesPref, false),
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setPref(
-                kVideoMetadataStaffImagesPref,
-                value,
-              );
-              await settingsContext.appModel.downloadCenter
-                  .reloadVideoDownloadPipelineRuntime();
-            },
-          ),
-          // 识别词（设计稿 C 二期，对标 MoviePilot WordsMatcher）：用户词表在
-          // 识别前改写标题、屏蔽发布组等噪声块、偏移集号。词表是多行文本，
-          // 单行的 SettingsTextItem 装不下，所以走 action + 编辑对话框。
-          SettingsActionItem(
-            id: 'video.library.metadata_identifier_words',
-            title: t.video_metadata_identifier_words,
-            subtitle: t.video_metadata_identifier_words_hint,
-            subtitleBuilder: videoScrapeIdentifierWordsSubtitle,
-            icon: Icons.rule_outlined,
-            cli: SettingsCliAction(
-              params: const <SettingsCliParam>[
-                SettingsCliParam(
-                  'value',
-                  help: '整份识别词表（多行文本，每行一条；空串 = 清空）',
-                  required: false,
-                ),
-              ],
-              run: commitVideoScrapeIdentifierWords,
-            ),
-            onTap: showVideoScrapeIdentifierWordsDialog,
-          ),
-          SettingsActionItem(
-            id: 'video.library.scrape_records_clear_all',
-            title: t.video_source_scrape_clear_all,
-            subtitle: t.video_source_scrape_clear_all_summary,
-            icon: Icons.delete_sweep_outlined,
-            destructive: true,
-            cli: SettingsCliAction(
-              confirm: true,
-              params: const <SettingsCliParam>[
-                SettingsCliParam(
-                  'files',
-                  help:
-                      'delete（默认）= 同时删除 Fushi 生成且未改动的 NFO 与图片；'
-                      'keep = 只清记录，磁盘文件一个不动',
-                  required: false,
-                ),
-              ],
-              run: (SettingsContext c, Map<String, String> args) async {
-                final String files = args['files'] ?? 'delete';
-                if (files != 'delete' && files != 'keep') {
-                  throw ArgumentError.value(
-                    files,
-                    'files',
-                    'expected delete or keep',
-                  );
-                }
-                try {
-                  final VideoScrapeCleanupResult result =
-                      await clearAllVideoScrapeRecords(
-                        c.appModel.database,
-                        mode: videoScrapeCleanupModeFor(
-                          deleteGeneratedFiles: files == 'delete',
-                        ),
-                      );
-                  return <String, Object?>{
-                    'cleared': true,
-                    'mode': result.mode.name,
-                    'preservedFiles': result.preservedFiles,
-                    'deletedGeneratedFiles': result.deletedGeneratedFiles,
-                    'retainedGeneratedFiles': result.retainedGeneratedFiles,
-                  };
-                } on VideoScrapeCleanupBusyException {
-                  throw StateError(t.video_source_scrape_clear_all_busy);
-                }
-              },
-            ),
-            onTap: (SettingsContext settingsContext) async {
-              await showClearAllVideoScrapeRecordsAction(
-                context: settingsContext.context,
-                database: settingsContext.appModel.database,
-                onCompleted: settingsContext.refresh,
-              );
-            },
-          ),
-        ],
-      ),
-      // mpv Lua 脚本（不 host 门控，全局设置页也可管理）：原先混在下面「播放中专属」
-      // 的无标题分组里，在全局设置页显得来历不明；单独收进折叠的「高级」组。
-      SettingsSection(
-        id: 'video.section.advanced',
-        presentation: SettingsSectionPresentation.collapsed,
-        title: t.video_setting_mpv_group_advanced,
-        items: <SettingsItem>[
-          // mpv Lua 脚本：`<documents>/mpv_scripts` 整目录装载，对齐 mpv `scripts/`
-          // 目录语义——目录里有就装、删文件即禁用，没有单独的启用开关。mpv 无
-          // unload-script，删除一律下次进入视频页生效（见 video_lua_script_manager.dart）。
-          // BUG-2032：随包 libmpv 没编 Lua 的平台（Windows / Android 随包自 BUG-3325
-          // 起均已编入；iOS / macOS 未验证）在副标题如实说明，导入照样可做。
-          SettingsActionItem(
-            id: 'video.player.mpv_lua_scripts_import',
-            title: t.video_setting_mpv_lua_scripts_import,
-            subtitle: t.video_setting_mpv_lua_scripts_import_hint,
-            subtitleBuilder: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoMpvLuaCapability ==
-                    MpvLuaCapability.unavailable
-                ? '${t.video_setting_mpv_lua_scripts_unavailable}\n'
-                      '${t.video_setting_mpv_lua_scripts_import_hint}'
-                : t.video_setting_mpv_lua_scripts_import_hint,
-            icon: Icons.note_add_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 214,
-              section: t.video_setting_mpv_group_advanced,
-            ),
-            // CLI 直接给脚本路径（代替系统文件选择器），同一个导入函数。
-            cli: SettingsCliAction(
-              params: const <SettingsCliParam>[
-                SettingsCliParam(
-                  'value',
-                  help: '要导入的 .lua 文件绝对路径（多个用 | 分隔；同名覆盖）',
-                ),
-              ],
-              run: (SettingsContext c, Map<String, String> args) async {
-                final List<String> paths = <String>[
-                  for (final String raw in args['value']!.split('|'))
-                    if (raw.trim().isNotEmpty) raw.trim(),
-                ];
-                for (final String path in paths) {
-                  if (!p.isAbsolute(path) ||
-                      !path.toLowerCase().endsWith('.lua')) {
-                    throw ArgumentError('不是 .lua 文件的绝对路径：$path');
-                  }
-                  if (!File(path).existsSync()) {
-                    throw ArgumentError('文件不存在：$path');
-                  }
-                }
-                final List<String> imported = <String>[
-                  for (final String path in paths)
-                    await importLuaScriptFile(path),
-                ];
-                await videoQuickSettingsHostOf(c)?.onLuaScriptsChanged?.call();
-                return <String, Object?>{'imported': imported};
-              },
-            ),
-            onTap: (SettingsContext settingsContext) async {
-              final FilePickerResult? result = await pickFilesByExtensions(
-                context: settingsContext.context,
-                allowedExtensions: const <String>['lua'],
-                allowMultiple: true,
-              );
-              if (result == null) return;
-              bool imported = false;
-              for (final PlatformFile f in result.files) {
-                final String? path = f.path;
-                if (path == null) continue;
-                await importLuaScriptFile(path);
-                imported = true;
-              }
-              if (!imported) return;
-              // BUG-2032：导入即生效。host 在场把目录（含刚导入的）即时装进活播放器
-              // （幂等）；不在场时下次进入视频页按目录装载。
-              await videoQuickSettingsHostOf(
-                settingsContext,
-              )?.onLuaScriptsChanged?.call();
-              _showVideoSettingsSnackBar(
-                settingsContext,
-                t.video_setting_mpv_lua_scripts_imported,
-              );
-              settingsContext.refresh();
-            },
-          ),
-          // BUG-2032：脚本清单 + 每脚本运行态（播放中：已装载 / 报错原文；无播放器
-          // 只列文件名）+ 输入边界说明。"貌似用不了"在这里变成"哪个脚本报了什么"。
-          SettingsCustomItem(
-            id: 'video.player.mpv_lua_scripts_list',
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 215,
-              section: t.video_setting_mpv_group_advanced,
-            ),
-            // 目录即真相：列表 = 目录里的 *.lua，增 = 导入（复制进目录），删 = 删掉
-            // 目录里的那个文件（mpv 无 unload-script，下次进入视频页生效）。
-            cliList: SettingsCliList(
-              creationUndo: (
-                add:
-                    (
-                      SettingsContext c,
-                      Map<String, String> fields,
-                      Map<String, Object?> receipt,
-                    ) async {
-                      final String source = fields['path']!;
-                      final String name = p.basename(source);
-                      if (!name.toLowerCase().endsWith(kLuaScriptExtension) ||
-                          !await File(source).exists()) {
-                        throw ArgumentError('不是存在的 .lua 文件：$source');
-                      }
-                      final Directory dir = await mpvLuaScriptDirectory();
-                      final File file = File(p.join(dir.path, name));
-                      final List<int> data = await File(source).readAsBytes();
-                      try {
-                        await file.create(exclusive: true);
-                      } on PathExistsException {
-                        throw ArgumentError('同名脚本已存在，不能覆盖：$name');
-                      }
-                      await file.writeAsBytes(data);
-                      receipt.addAll(<String, Object?>{
-                        'name': name,
-                        'digest': sha256.convert(data).toString(),
-                      });
-                      await videoQuickSettingsHostOf(
-                        c,
-                      )?.onLuaScriptsChanged?.call();
-                      return <String, Object?>{'id': name, 'path': name};
-                    },
-                restore:
-                    (SettingsContext c, Map<String, Object?> receipt) async {
-                      final Object? name = receipt['name'],
-                          digest = receipt['digest'];
-                      if (name is! String ||
-                          digest is! String ||
-                          p.basename(name) != name ||
-                          !name.toLowerCase().endsWith(kLuaScriptExtension)) {
-                        return false;
-                      }
-                      final Directory dir = await mpvLuaScriptDirectory();
-                      final File file = File(p.join(dir.path, name));
-                      if (!p.isWithin(dir.path, file.path) ||
-                          !await removeCreatedFileIfCurrent(file, digest)) {
-                        return false;
-                      }
-                      await videoQuickSettingsHostOf(
-                        c,
-                      )?.onLuaScriptsChanged?.call();
-                      return true;
-                    },
-              ),
-              fields: const <SettingsCliParam>[
-                SettingsCliParam('path', help: '要导入的 .lua 文件绝对路径', path: true),
-              ],
-              list: (SettingsContext c) async {
-                final Map<String, String?> states =
-                    videoQuickSettingsHostOf(c)?.luaScriptStates?.value ??
-                    const <String, String?>{};
-                return <Map<String, Object?>>[
-                  for (final String path in await listLuaScriptPaths())
-                    <String, Object?>{
-                      'id': p.basename(path),
-                      'path': path,
-                      if (states.containsKey(path))
-                        'state': states[path] ?? 'loaded',
-                    },
-                ];
-              },
-              add: (SettingsContext c, Map<String, String> fields) async {
-                final String path = fields['path']!;
-                if (!path.toLowerCase().endsWith('.lua') ||
-                    !File(path).existsSync()) {
-                  throw ArgumentError('不是存在的 .lua 文件：$path');
-                }
-                final String imported = await importLuaScriptFile(path);
-                await videoQuickSettingsHostOf(c)?.onLuaScriptsChanged?.call();
-                return <String, Object?>{
-                  'id': p.basename(imported),
-                  'path': imported,
-                };
-              },
-              remove: (SettingsContext c, String id) async {
-                final Directory dir = await mpvLuaScriptDirectory();
-                final File file = File(p.join(dir.path, id));
-                if (!p.isWithin(dir.path, file.path) || !file.existsSync()) {
-                  throw ArgumentError('脚本目录里没有 $id');
-                }
-                await file.delete();
-              },
-            ),
-            builder: buildVideoLuaScriptList,
-          ),
-          // 复制目录路径（全平台一致，不做平台分支的文件管理器跳转）：用户拿路径
-          // 自行增删/编辑脚本文件。
-          SettingsActionItem(
-            id: 'video.player.mpv_lua_scripts_dir',
-            title: t.video_setting_mpv_lua_scripts_dir_copy,
-            icon: Icons.folder_copy_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 216,
-              section: t.video_setting_mpv_group_advanced,
-            ),
-            // CLI 直接回报目录路径（不经剪贴板）。
-            cli: SettingsCliAction(
-              run: (SettingsContext c, Map<String, String> args) async =>
-                  <String, Object?>{
-                    'path': (await mpvLuaScriptDirectory()).path,
-                  },
-            ),
-            onTap: (SettingsContext settingsContext) async {
-              final String dirPath = (await mpvLuaScriptDirectory()).path;
-              await Clipboard.setData(ClipboardData(text: dirPath));
-              _showVideoSettingsSnackBar(
-                settingsContext,
-                '${t.video_setting_mpv_lua_scripts_dir_copied}\n$dirPath',
-              );
-            },
-          ),
-        ],
-      ),
+      _videoCaptureSection(),
+      _videoLibrarySection(),
+      _videoAdvancedSection(),
       // ── 播放中专属（控制器绑定 / 仅播放页有意义）───────────────────────────
       // 全部 host 门控：全局设置页 `SettingsContext.video == null` 恒隐藏（本 section
       // 渲染为空被丢弃），播放页面板经 VideoPlacement 投影到对应分类。builder 集中在
@@ -2356,177 +1541,8 @@ SettingsDestination buildVideoPictureDestination() {
           ),
         ],
       ),
-      // HDR：第一行是 Windows 的 HDR / 10-bit 直通开关；其余两行控制的是「HDR 片源
-      // 压到 SDR 屏幕上」那一次映射做得好不好（直通关闭或非 Windows 时生效）。
-      SettingsSection(
-        id: 'video.section.hdr',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.video_setting_mpv_group_hdr,
-        items: <SettingsItem>[
-          // Windows HDR 直通 / 10-bit 输出（docs/plans/2026-08-30-video-hdr-passthrough.md）：
-          // auto = 显示器 HDR 开着且片源 HDR 才走宿主窗直通；always = 只要在 Windows
-          // 就走宿主窗（10-bit）；off = 纹理路径（现状）。只有 Windows 有这条链路。
-          SettingsSegmentedItem<VideoHdrOutputMode>(
-            id: 'video.playback.hdr_output',
-            title: t.video_setting_hdr_output,
-            subtitle: t.video_setting_hdr_output_mode_hint,
-            icon: Icons.hdr_on_outlined,
-            dropdown: true,
-            visible: (_) => isWindowsPlatform,
-            video: VideoPlacement(group: VideoGroup.playback, order: 31),
-            options: <SettingsSegmentOption<VideoHdrOutputMode>>[
-              SettingsSegmentOption<VideoHdrOutputMode>(
-                value: VideoHdrOutputMode.auto,
-                label: t.video_setting_hdr_output_auto,
-              ),
-              SettingsSegmentOption<VideoHdrOutputMode>(
-                value: VideoHdrOutputMode.always,
-                label: t.video_setting_hdr_output_always,
-              ),
-              SettingsSegmentOption<VideoHdrOutputMode>(
-                value: VideoHdrOutputMode.off,
-                label: t.video_setting_hdr_output_off,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoHdrOutputMode,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoHdrOutputMode mode,
-                ) async {
-                  await setVideoHdrOutputModeDual(settingsContext, mode);
-                },
-            defaultValue: VideoHdrOutputMode.auto,
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'video.hdr.tone_mapping',
-            title: t.video_setting_hdr_tone_mapping,
-            subtitle: t.video_setting_hdr_tone_mapping_hint,
-            icon: Icons.hdr_auto_outlined,
-            dropdown: true,
-            video: VideoPlacement(
-              // 72/74 而不是 70/71：mpv 组的扁平 order 已被占用（画质小节止于
-              // 70 = video.quality.correct_downscale，几何小节起于 80），而
-              // buildVideoGroupDestination 是把**相邻**同名 section 合并成小节。
-              // 撞号会让播放器快捷面板里出现「画质 → HDR → 画质 → 几何」这种
-              // 标题重复，且撞号两者的相对次序取决于不稳定的 List.sort。
-              // 全量设置页看不出来（那边 HDR 是独立声明的 section）。
-              group: VideoGroup.mpv,
-              order: 72,
-              section: t.video_setting_mpv_group_hdr,
-            ),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'auto',
-                label: t.video_setting_hdr_auto,
-              ),
-              // 曲线名直接用 mpv 的标识符：这些是行业术语（BT.2390 等），翻译反而
-              // 让人对不上 mpv 文档和别处的教程。
-              //
-              // **从白名单派生，不要在这里再抄一份**：另一份清单意味着「UI 多列
-              // 一条、decode 白名单没有」这种分叉随时可能发生，而那条分叉是静默的
-              // （选了就被 decode 打回默认值，用户只看到「选了没保存」）。
-              // `Set` 字面量在 Dart 里是插入序，所以显示顺序仍由白名单那份决定。
-              for (final String curve in kHdrToneMappingValues.where(
-                (String c) => c != 'auto',
-              ))
-                SettingsSegmentOption<String>(value: curve, label: curve),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                currentVideoMpvConfig(settingsContext).hdrToneMapping,
-            onChanged: (SettingsContext settingsContext, String value) async {
-              await commitVideoMpvConfig(
-                settingsContext,
-                (VideoMpvConfig c) => c.copyWith(hdrToneMapping: value),
-              );
-            },
-            defaultValue: VideoMpvConfig.defaults.hdrToneMapping,
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'video.hdr.compute_peak',
-            title: t.video_setting_hdr_compute_peak,
-            subtitle: t.video_setting_hdr_compute_peak_hint,
-            icon: Icons.brightness_7_outlined,
-            dropdown: true,
-            video: VideoPlacement(
-              group: VideoGroup.mpv,
-              order: 74,
-              section: t.video_setting_mpv_group_hdr,
-            ),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'auto',
-                label: t.video_setting_hdr_auto,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'yes',
-                label: t.video_setting_hdr_on,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'no',
-                label: t.video_setting_hdr_off,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                currentVideoMpvConfig(settingsContext).hdrComputePeak,
-            onChanged: (SettingsContext settingsContext, String value) async {
-              await commitVideoMpvConfig(
-                settingsContext,
-                (VideoMpvConfig c) => c.copyWith(hdrComputePeak: value),
-              );
-            },
-            defaultValue: VideoMpvConfig.defaults.hdrComputePeak,
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'video.section.color',
-        presentation: SettingsSectionPresentation.collapsed,
-        title: t.video_setting_mpv_group_color,
-        items: <SettingsItem>[
-          _videoMpvColorSliderItem(
-            id: 'video.color.brightness',
-            title: t.video_setting_mpv_brightness,
-            icon: Icons.brightness_6_outlined,
-            order: 120,
-            read: (VideoMpvConfig c) => c.brightness,
-            write: (VideoMpvConfig c, int v) => c.copyWith(brightness: v),
-          ),
-          _videoMpvColorSliderItem(
-            id: 'video.color.contrast',
-            title: t.video_setting_mpv_contrast,
-            icon: Icons.contrast_outlined,
-            order: 130,
-            read: (VideoMpvConfig c) => c.contrast,
-            write: (VideoMpvConfig c, int v) => c.copyWith(contrast: v),
-          ),
-          _videoMpvColorSliderItem(
-            id: 'video.color.saturation',
-            title: t.video_setting_mpv_saturation,
-            icon: Icons.invert_colors_outlined,
-            order: 140,
-            read: (VideoMpvConfig c) => c.saturation,
-            write: (VideoMpvConfig c, int v) => c.copyWith(saturation: v),
-          ),
-          _videoMpvColorSliderItem(
-            id: 'video.color.gamma',
-            title: t.video_setting_mpv_gamma,
-            icon: Icons.tonality_outlined,
-            order: 150,
-            read: (VideoMpvConfig c) => c.gamma,
-            write: (VideoMpvConfig c, int v) => c.copyWith(gamma: v),
-          ),
-          _videoMpvColorSliderItem(
-            id: 'video.color.hue',
-            title: t.video_setting_mpv_hue,
-            icon: Icons.colorize_outlined,
-            order: 160,
-            read: (VideoMpvConfig c) => c.hue,
-            write: (VideoMpvConfig c, int v) => c.copyWith(hue: v),
-          ),
-        ],
-      ),
+      _videoHdrSection(),
+      _videoColorSection(),
     ],
   );
 }
@@ -3017,432 +2033,1434 @@ SettingsDestination buildVideoSubtitleDestination() {
           ),
         ],
       ),
-      SettingsSection(
-        id: 'video.section.subtitle_listening',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_video_subtitle_listening_section,
-        items: <SettingsItem>[
-          // TODO-840 Part B：遮蔽模式三态选择器——不遮蔽 / 模糊（听力沉浸）/ 隐藏。
-          // 持久化是 preferences 层 lazy 投影（见
-          // [PreferencesRepository.videoSubtitleObscureMode]），无新 Drift schema。
-          SettingsSegmentedItem<VideoSubtitleObscureMode>(
-            id: 'video.subtitle.obscure',
-            title: t.video_setting_subtitle_obscure,
-            subtitle: t.video_setting_subtitle_obscure_hint,
-            icon: Icons.blur_on_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 40,
-              section: t.section_video_subtitle_behavior,
-            ),
-            options: <SettingsSegmentOption<VideoSubtitleObscureMode>>[
-              for (final VideoSubtitleObscureMode mode
-                  in VideoSubtitleObscureMode.values)
-                SettingsSegmentOption<VideoSubtitleObscureMode>(
-                  value: mode,
-                  label: _videoSubtitleObscureModeLabel(mode),
-                ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoSubtitleObscureMode,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoSubtitleObscureMode mode,
-                ) async {
-                  await setVideoSubtitleObscureModeDual(settingsContext, mode);
-                },
-            defaultValue: VideoSubtitleObscureMode.none,
-          ),
-          // 从遮蔽模式里拆出来的独立开关（默认开 = 历史行为）：遮蔽模式管「遮什么」
-          // （模糊 / 隐藏），本开关管「能不能临时看一眼」。关掉后遮蔽在整句期间恒定
-          // 生效，不被路过的鼠标或误触揭开。主 / 副字幕分开配置（用户 2026-10-19：
-          // 常见用法是主字幕暂停时显形、副字幕翻译始终遮住），副字幕那条紧随其后。
-          SettingsSwitchItem(
-            id: 'video.subtitle.obscure_reveal',
-            title: t.video_setting_subtitle_obscure_reveal,
-            subtitle: t.video_setting_subtitle_obscure_reveal_hint,
-            icon: Icons.visibility_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 55,
-              section: t.section_video_subtitle_behavior,
-            ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoSubtitleObscureReveal,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await setVideoSubtitleObscureRevealDual(settingsContext, value);
-              settingsContext.refresh();
-            },
-            defaultValue: true,
-          ),
-          // TODO-1382：副字幕遮蔽三态（镜像主字幕，独立开关）。快捷键 Shift+G 循环、
-          // Shift+H 隐藏。
-          SettingsSegmentedItem<VideoSubtitleObscureMode>(
-            id: 'video.secondary_subtitle.obscure',
-            title: t.video_setting_secondary_subtitle_obscure,
-            subtitle: t.video_setting_secondary_subtitle_obscure_hint,
-            icon: Icons.blur_on_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 50,
-              section: t.section_video_subtitle_behavior,
-            ),
-            options: <SettingsSegmentOption<VideoSubtitleObscureMode>>[
-              for (final VideoSubtitleObscureMode mode
-                  in VideoSubtitleObscureMode.values)
-                SettingsSegmentOption<VideoSubtitleObscureMode>(
-                  value: mode,
-                  label: _videoSubtitleObscureModeLabel(mode),
-                ),
-            ],
-            selected: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .videoSecondarySubtitleObscureMode,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoSubtitleObscureMode mode,
-                ) async {
-                  await setVideoSecondarySubtitleObscureModeDual(
-                    settingsContext,
-                    mode,
-                  );
-                },
-            defaultValue: VideoSubtitleObscureMode.none,
-          ),
-          SettingsSwitchItem(
-            id: 'video.secondary_subtitle.obscure_reveal',
-            title: t.video_setting_secondary_subtitle_obscure_reveal,
-            subtitle: t.video_setting_secondary_subtitle_obscure_reveal_hint,
-            icon: Icons.visibility_outlined,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 56,
-              section: t.section_video_subtitle_behavior,
-            ),
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .videoSecondarySubtitleObscureReveal,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await setVideoSecondarySubtitleObscureRevealDual(
-                settingsContext,
-                value,
-              );
-              settingsContext.refresh();
-            },
-            defaultValue: true,
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'video.section.subtitle_hardsub',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_video_subtitle_hardsub_section,
-        items: <SettingsItem>[
-          // 字幕遮布（用户 2026-11-07）：一块自己摆放的矩形盖住烧进画面的硬字幕（典型是
-          // 内嵌中文字幕），挂在画面之上、Fushi 字幕之下。全局一份；位置在播放器里
-          // 拖动 / 缩放（「调整位置」入口），这里管开关、外观与强度。
-          SettingsSwitchItem(
-            id: 'video.subtitle.mask_enabled',
-            title: t.video_setting_subtitle_mask,
-            subtitle: t.video_setting_subtitle_mask_hint,
-            icon: FushiIcons.subtitleMask,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 151,
-              section: t.video_setting_subtitle_mask,
-            ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              final AppModel m = settingsContext.appModel;
-              await m.prefsRepo.setVideoSubtitleMask(
-                m.prefsRepo.videoSubtitleMask.copyWith(enabled: value),
-              );
-              settingsContext.refresh();
-            },
-            defaultValue: false,
-          ),
-          // 智能遮布（所有者 2026-11-20，设计 docs/specs/2026-11-20-video-desub-design.md
-          // §3）：框变成搜索区域，播放中本机 OCR 找字，只在有字时盖住那几行。
-          SettingsSegmentedItem<VideoSubtitleMaskMode>(
-            id: 'video.subtitle.mask_mode',
-            title: t.video_setting_subtitle_mask_mode,
-            subtitle: t.video_setting_subtitle_mask_mode_hint,
-            icon: FushiIcons.subtitleMask,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 152,
-              section: t.video_setting_subtitle_mask,
-            ),
-            options: <SettingsSegmentOption<VideoSubtitleMaskMode>>[
-              SettingsSegmentOption<VideoSubtitleMaskMode>(
-                value: VideoSubtitleMaskMode.manual,
-                label: t.video_setting_subtitle_mask_mode_manual,
-              ),
-              SettingsSegmentOption<VideoSubtitleMaskMode>(
-                value: VideoSubtitleMaskMode.smart,
-                label: t.video_setting_subtitle_mask_mode_smart,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoSubtitleMask.mode,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoSubtitleMaskMode mode,
-                ) async {
-                  final AppModel m = settingsContext.appModel;
-                  await m.prefsRepo.setVideoSubtitleMask(
-                    m.prefsRepo.videoSubtitleMask.copyWith(mode: mode),
-                  );
-                  settingsContext.refresh();
-                },
-            defaultValue: VideoSubtitleMaskMode.manual,
-          ),
-          SettingsSegmentedItem<VideoSubtitleMaskStyle>(
-            id: 'video.subtitle.mask_style',
-            title: t.video_setting_subtitle_mask_style,
-            icon: FushiIcons.blur,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 153,
-              section: t.video_setting_subtitle_mask,
-            ),
-            options: <SettingsSegmentOption<VideoSubtitleMaskStyle>>[
-              SettingsSegmentOption<VideoSubtitleMaskStyle>(
-                value: VideoSubtitleMaskStyle.blur,
-                label: t.video_setting_subtitle_mask_style_blur,
-              ),
-              SettingsSegmentOption<VideoSubtitleMaskStyle>(
-                value: VideoSubtitleMaskStyle.solid,
-                label: t.video_setting_subtitle_mask_style_solid,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoSubtitleMask.style,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoSubtitleMaskStyle style,
-                ) async {
-                  final AppModel m = settingsContext.appModel;
-                  await m.prefsRepo.setVideoSubtitleMask(
-                    m.prefsRepo.videoSubtitleMask.copyWith(style: style),
-                  );
-                  settingsContext.refresh();
-                },
-            defaultValue: VideoSubtitleMaskStyle.blur,
-          ),
-          SettingsSliderItem(
-            id: 'video.subtitle.mask_strength',
-            title: t.video_setting_subtitle_mask_strength,
-            icon: FushiIcons.opacity,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 154,
-              section: t.video_setting_subtitle_mask,
-            ),
-            min: 0.1,
-            max: 1,
-            divisions: 18,
-            label: (double v) => '${(v * 100).round()}%',
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .videoSubtitleMask
-                .strength
-                .clamp(0.1, 1.0),
-            onChanged: (SettingsContext settingsContext, double v) async {
-              final AppModel m = settingsContext.appModel;
-              await m.prefsRepo.setVideoSubtitleMask(
-                m.prefsRepo.videoSubtitleMask.copyWith(strength: v),
-              );
-            },
-          ),
-          SettingsActionItem(
-            id: 'video.subtitle.mask_adjust',
-            title: t.video_setting_subtitle_mask_adjust,
-            subtitle: t.video_subtitle_mask_edit_hint,
-            icon: FushiIcons.move,
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 155,
-              section: t.video_setting_subtitle_mask,
-            ),
-            visible: (SettingsContext c) =>
-                videoQuickSettingsHostOf(c)?.onEnterSubtitleMaskEdit != null,
-            // 控制通道：直接给画面比例矩形（0..1，越界自动钳回画面内）。
-            cli: SettingsCliAction(
-              offPageRunnable: true,
-              params: const <SettingsCliParam>[
-                SettingsCliParam('left', help: '遮布左缘，画面宽度比例 0…1'),
-                SettingsCliParam('top', help: '遮布上缘，画面高度比例 0…1'),
-                SettingsCliParam('width', help: '遮布宽度，画面宽度比例 0.03…1'),
-                SettingsCliParam('height', help: '遮布高度，画面高度比例 0.03…1'),
-              ],
-              run: (SettingsContext c, Map<String, String> args) async {
-                double arg(String k) {
-                  final double? v = double.tryParse(args[k] ?? '');
-                  if (v == null || !v.isFinite) {
-                    throw FormatException('$k 必须是 0…1 的数');
-                  }
-                  return v;
-                }
-
-                final AppModel m = c.appModel;
-                final VideoSubtitleMaskConfig next = m
-                    .prefsRepo
-                    .videoSubtitleMask
-                    .copyWith(
-                      rect: Rect.fromLTWH(
-                        arg('left'),
-                        arg('top'),
-                        arg('width'),
-                        arg('height'),
-                      ),
-                    );
-                await m.prefsRepo.setVideoSubtitleMask(next);
-                final Rect r = next.rect;
-                return <String, double>{
-                  'left': r.left,
-                  'top': r.top,
-                  'width': r.width,
-                  'height': r.height,
-                };
-              },
-            ),
-            onTap: (SettingsContext settingsContext) async {
-              videoQuickSettingsHostOf(
-                settingsContext,
-              )?.onEnterSubtitleMaskEdit?.call();
-            },
-          ),
-          // 暂停 OCR 点字查词的范围：以前只在图形字幕时识别，2026-10-13 用户要求扩大到
-          // 所有视频（硬字幕 / 画面文字）。每次暂停都跑整帧识别，所以可以收窄或关掉。
-          // BUG-3342（2026-10-14 用户）：默认关闭、由用户手动开启；暂停到图片字幕帧时
-          // 播放页会提示一键开启（只开到「仅图片字幕」）。
-          SettingsSegmentedItem<VideoPauseOcrScope>(
-            id: 'video.subtitle.pause_ocr_scope',
-            title: t.video_setting_pause_ocr_scope,
-            subtitle: t.video_setting_pause_ocr_scope_hint,
-            icon: FushiIcons.ocr,
-            // 接替被它取代的「无字幕轨也暂停 OCR」开关的位置（字幕行为小节、显形开关
-            // 之后的 58）；60 已是外观小节的「遵循 ASS 样式」。
-            video: VideoPlacement(
-              group: VideoGroup.subtitle,
-              order: 58,
-              section: t.section_video_subtitle_behavior,
-            ),
-            options: <SettingsSegmentOption<VideoPauseOcrScope>>[
-              SettingsSegmentOption<VideoPauseOcrScope>(
-                value: VideoPauseOcrScope.all,
-                label: t.video_setting_pause_ocr_scope_all,
-              ),
-              SettingsSegmentOption<VideoPauseOcrScope>(
-                value: VideoPauseOcrScope.graphicSubtitles,
-                label: t.video_setting_pause_ocr_scope_graphic,
-              ),
-              SettingsSegmentOption<VideoPauseOcrScope>(
-                value: VideoPauseOcrScope.off,
-                label: t.video_setting_pause_ocr_scope_off,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoPauseOcrScope,
-            onChanged:
-                (
-                  SettingsContext settingsContext,
-                  VideoPauseOcrScope scope,
-                ) async {
-                  await settingsContext.appModel.prefsRepo
-                      .setVideoPauseOcrScope(scope);
-                  settingsContext.refresh();
-                },
-            defaultValue: VideoPauseOcrScope.defaultScope,
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'video.section.subtitle_behavior',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_video_subtitle_fetch_section,
-        items: <SettingsItem>[
-          // ── 在线字幕来源 → 「在线服务」分区 ─────────────────────────────
-          // Jimaku / OpenSubtitles 曾在这里与下载页各挂一份同一组件（BUG-1712 的
-          // 「一个能力两个家」修法是双挂载——那是把症状固化）。第三方凭据现在只
-          // 有一个家：settings_schema_services.dart；这里留一条跳转，用户在字幕
-          // 分区仍能一步到达，且「刮削后自动补字幕」的依赖（要配 Jimaku key）
-          // 同屏可见。媒体服务器（Jellyfin/Emby）同理迁走。
-          buildOpenServicesItem('video.subtitle.online_sources'),
-          // 搜索字幕用的语言：凭据与来源在「在线服务」，但「搜哪种语言」是看片时的
-          // 字幕偏好，与下面的自动对齐 / 自动补字幕放在一处。
-          buildSubtitleSearchLanguageItem(),
-          // 下载字幕按内嵌字幕轨自动对齐（embedded_reference_subtitle_sync.dart）。
-          // 纯下载期行为，不进播放页面板（无 VideoPlacement）。
-          SettingsSwitchItem(
-            id: 'video.subtitle.reference_sync',
-            title: t.video_setting_subtitle_reference_sync,
-            subtitle: t.video_setting_subtitle_reference_sync_hint,
-            icon: Icons.sync_alt_outlined,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.subtitleReferenceSyncEnabled,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setSubtitleReferenceSyncEnabled(value);
-            },
-            defaultValue: true,
-          ),
-          // ── 自动获取字幕 ─────────────────────────────────────────────────
-          // 这个开关的主要价值是**让用户知道这件事存在**（BUG-1698）。
-          //
-          // 自动配字幕其实一直开着（下载流水线的字幕阶段默认 bestEffort），但它
-          // 从来没有名字、没有位置、失败只落在任务行一句英文 note 里——用户没有
-          // 任何途径发现这个能力，更不知道要去配 Jimaku key 才能用上。给它一个
-          // 有名字的条目放在字幕来源配置**正上方**，设置搜索（settings_search）
-          // 就能命中「字幕」搜到它，配置项也在同屏可见。
-          SettingsSwitchItem(
-            id: 'video.subtitle.backfill_after_scrape',
-            title: t.video_setting_subtitle_backfill,
-            subtitle: t.video_setting_subtitle_backfill_hint,
-            icon: FushiIcons.subtitles,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .videoSubtitleBackfillAfterScrape,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel
-                  .setVideoSubtitleBackfillAfterScrape(value);
-            },
-            defaultValue: true,
-          ),
-          // BUG-2728 的自动上传：远端（互联 host）视频上导入 / 重定时的字幕上传到
-          // host 并设为该集默认——会改掉所有 peer 看到的默认字幕，所以要能关。
-          // 关掉时字幕只在本机生效（见 _uploadRemoteSubtitleToHost 的进场门）。
-          SettingsSwitchItem(
-            id: 'video.subtitle.auto_upload_to_host',
-            title: t.video_setting_subtitle_auto_upload_to_host,
-            subtitle: t.video_setting_subtitle_auto_upload_to_host_hint,
-            icon: Icons.cloud_upload_outlined,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .videoSubtitleAutoUploadToHost,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoSubtitleAutoUploadToHost(
-                value,
-              );
-            },
-            defaultValue: true,
-          ),
-        ],
-      ),
+      _videoSubtitleListeningSection(),
+      _videoSubtitleHardsubSection(),
+      _videoSubtitleBehaviorSection(),
     ],
   );
 }
+
+SettingsSection _videoImmersiveSection() => SettingsSection(
+  id: 'video.section.immersive',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.video_setting_immersive_mode,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoImmersiveSection(), c),
+  items: <SettingsItem>[
+    // 沉浸锁定相关的四行自成一组：锁定后还允许什么、点画面显字幕、侧栏按钮
+    // 布局（编辑器只在播放中出现）与它的重置。
+    // 沉浸/画面缩放都是长标签四态：dropdown 渲染（TODO-209，分段条在窄 pane
+    // 只能横向滚动裁断）。
+    SettingsSegmentedItem<VideoImmersiveMode>(
+      id: 'video.playback.immersive_mode',
+      title: t.video_setting_immersive_mode,
+      subtitle: t.video_setting_immersive_mode_hint,
+      icon: FushiIcons.lock,
+      dropdown: true,
+      video: VideoPlacement(group: VideoGroup.playback, order: 70),
+      options: <SettingsSegmentOption<VideoImmersiveMode>>[
+        for (final VideoImmersiveMode mode in VideoImmersiveMode.values)
+          SettingsSegmentOption<VideoImmersiveMode>(
+            value: mode,
+            label: _videoImmersiveModeLabel(mode),
+          ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoImmersiveMode,
+      onChanged:
+          (SettingsContext settingsContext, VideoImmersiveMode mode) async {
+            await setVideoImmersiveModeDual(settingsContext, mode);
+          },
+      defaultValue: VideoImmersiveMode.fallback,
+    ),
+    // 沉浸锁定 + 字幕遮蔽中点画面任意处显示当前句（默认开）。判据见
+    // `videoImmersiveTapRevealsSubtitle`；点击时现读偏好，不需要宿主双写。
+    SettingsSwitchItem(
+      id: 'video.playback.immersive_tap_reveal',
+      title: t.video_setting_immersive_tap_reveal,
+      subtitle: t.video_setting_immersive_tap_reveal_hint,
+      icon: FushiIcons.touch,
+      video: VideoPlacement(group: VideoGroup.playback, order: 72),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoImmersiveTapReveal,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setVideoImmersiveTapReveal(
+          value,
+        );
+      },
+      defaultValue: true,
+    ),
+    // 沉浸布局（锁定后屏幕左右侧栏的按钮）：编辑器只在播放中出现，重置走
+    // 同一小节。
+    SettingsCustomItem(
+      id: 'video.player.immersive_controls_editor',
+      visible: (SettingsContext settingsContext) =>
+          videoHostVisible(settingsContext) &&
+          videoQuickSettingsHostOf(settingsContext)?.immersiveControlLayout !=
+              null,
+      video: VideoPlacement(
+        group: VideoGroup.controls,
+        order: 22,
+        section: t.video_control_immersive_layout_title,
+      ),
+      cliValue: videoImmersiveControlLayoutCli,
+      builder: buildVideoImmersiveControlLayoutEditor,
+    ),
+    SettingsActionItem(
+      id: 'video.controls.reset_immersive_layout',
+      title: t.video_control_reset_immersive_layout,
+      icon: FushiIcons.restart,
+      video: VideoPlacement(
+        group: VideoGroup.controls,
+        order: 24,
+        section: t.video_control_immersive_layout_title,
+      ),
+      cli: const SettingsCliAction.tap(),
+      onTap: (SettingsContext settingsContext) async {
+        await resetVideoImmersiveControlLayoutDual(settingsContext);
+      },
+    ),
+  ],
+);
+
+SettingsSection _videoDiscSection() => SettingsSection(
+  id: 'video.section.disc',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_video_disc_section,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoDiscSection(), c),
+  items: <SettingsItem>[
+    // 原盘会话三项（2026-10-24 BD/DVD 原盘交互改造）：纯 pref，默认都开。播放页
+    // 面板不单列（无 VideoPlacement）——它们决定的是「怎么进原盘会话」，进了会话
+    // 再改没有意义，下一次进入生效。
+    SettingsSwitchItem(
+      id: 'video.playback.disc_auto_fullscreen',
+      title: t.video_setting_disc_auto_fullscreen,
+      subtitle: t.video_setting_disc_auto_fullscreen_hint,
+      icon: FushiIcons.fullscreen,
+      // 移动端视频页全程横屏沉浸，没有窗口全屏这回事。
+      visible: (_) => isDesktopPlatform,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoDiscAutoFullscreen,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setVideoDiscAutoFullscreen(
+          value,
+        );
+      },
+      defaultValue: true,
+    ),
+    SettingsSwitchItem(
+      id: 'video.playback.disc_launch_animation',
+      title: t.video_setting_disc_launch_animation,
+      subtitle: t.settings_video_disc_launch_animation_hint,
+      icon: FushiIcons.animation,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoDiscLaunchAnimation,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setVideoDiscLaunchAnimation(
+          value,
+        );
+      },
+      defaultValue: true,
+    ),
+    SettingsSwitchItem(
+      id: 'video.playback.disc_open_menu_by_default',
+      title: t.video_setting_disc_open_menu_by_default,
+      subtitle: t.video_setting_disc_open_menu_by_default_hint,
+      icon: FushiIcons.menuOpen,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoDiscOpenMenuByDefault,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setVideoDiscOpenMenuByDefault(
+          value,
+        );
+      },
+      defaultValue: true,
+    ),
+  ],
+);
+
+SettingsSection _videoAudioSection() => SettingsSection(
+  id: 'video.section.audio',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.video_setting_mpv_group_audio,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoAudioSection(), c),
+  items: <SettingsItem>[
+    SettingsSegmentedItem<String>(
+      id: 'video.audio.channels',
+      title: t.video_setting_mpv_channels,
+      subtitle: t.settings_video_audio_channels_hint,
+      icon: Icons.surround_sound_outlined,
+      dropdown: true,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 180,
+        section: t.video_setting_mpv_group_audio,
+      ),
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'auto-safe',
+          label: t.video_setting_mpv_channels_auto,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'stereo',
+          label: t.video_setting_mpv_channels_stereo,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'mono',
+          label: t.video_setting_mpv_channels_mono,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          currentVideoMpvConfig(settingsContext).audioChannels,
+      onChanged: (SettingsContext settingsContext, String value) async {
+        await commitVideoMpvConfig(
+          settingsContext,
+          (VideoMpvConfig c) => c.copyWith(audioChannels: value),
+        );
+      },
+      defaultValue: VideoMpvConfig.defaults.audioChannels,
+    ),
+    // 音量上限（用户反馈 W-qZRr3lwK：片源响度不够，要 200%）。默认 100 = 不放大，
+    // 与以往一致；调高后音量滑条 / 滚轮 / 音量键 / 竖滑手势都能推过 100%，由
+    // mpv `volume-max` + 软件增益放大。见 [VideoMpvConfig.volumeMax]。
+    SettingsSegmentedItem<int>(
+      id: 'video.audio.volume_max',
+      title: t.video_setting_mpv_volume_max,
+      subtitle: t.video_setting_mpv_volume_max_hint,
+      icon: Icons.volume_up_outlined,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 185,
+        section: t.video_setting_mpv_group_audio,
+      ),
+      options: <SettingsSegmentOption<int>>[
+        for (final int max in kVideoVolumeMaxValues)
+          SettingsSegmentOption<int>(value: max, label: '$max%'),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          currentVideoMpvConfig(settingsContext).volumeMax,
+      onChanged: (SettingsContext settingsContext, int value) async {
+        await commitVideoMpvConfig(
+          settingsContext,
+          (VideoMpvConfig c) => c.copyWith(volumeMax: value),
+        );
+      },
+      defaultValue: VideoMpvConfig.defaults.volumeMax,
+    ),
+    _videoMpvSwitchItem(
+      id: 'video.audio.pitch',
+      title: t.video_setting_mpv_pitch,
+      icon: Icons.graphic_eq_outlined,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 170,
+        section: t.video_setting_mpv_group_audio,
+      ),
+      read: (VideoMpvConfig c) => c.audioPitchCorrection,
+      write: (VideoMpvConfig c, bool v) => c.copyWith(audioPitchCorrection: v),
+    ),
+    _videoMpvSwitchItem(
+      id: 'video.audio.normalize_downmix',
+      title: t.video_setting_mpv_normalize,
+      icon: Icons.volume_up_outlined,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 190,
+        section: t.video_setting_mpv_group_audio,
+      ),
+      read: (VideoMpvConfig c) => c.normalizeDownmix,
+      write: (VideoMpvConfig c, bool v) => c.copyWith(normalizeDownmix: v),
+    ),
+    // 杜比 / DTS 直通：默认关，不做「自动」——为什么见
+    // [VideoMpvConfig.audioPassthrough]。
+    _videoMpvSwitchItem(
+      id: 'video.audio.passthrough',
+      title: t.video_setting_mpv_passthrough,
+      subtitle: t.video_setting_mpv_passthrough_hint,
+      icon: FushiIcons.audio,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 195,
+        section: t.video_setting_mpv_group_audio,
+      ),
+      read: (VideoMpvConfig c) => c.audioPassthrough,
+      write: (VideoMpvConfig c, bool v) => c.copyWith(audioPassthrough: v),
+    ),
+  ],
+);
+
+SettingsSection _videoCaptureSection() => SettingsSection(
+  id: 'video.section.capture',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.section_video_capture,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoCaptureSection(), c),
+  items: <SettingsItem>[
+    // 截图去向（两个截图快捷键共用这一个偏好）：默认「每次询问」＝历史行为，
+    // 老用户升级后按键手感不变。
+    SettingsSegmentedItem<VideoScreenshotDestination>(
+      id: 'video.playback.screenshot_destination',
+      title: t.video_setting_screenshot_destination,
+      subtitle: t.video_setting_screenshot_destination_hint,
+      icon: Icons.photo_camera_outlined,
+      dropdown: true,
+      video: VideoPlacement(group: VideoGroup.playback, order: 110),
+      options: <SettingsSegmentOption<VideoScreenshotDestination>>[
+        for (final VideoScreenshotDestination destination
+            in VideoScreenshotDestination.values)
+          SettingsSegmentOption<VideoScreenshotDestination>(
+            value: destination,
+            label: _videoScreenshotDestinationLabel(destination),
+          ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoScreenshotDestination,
+      onChanged:
+          (
+            SettingsContext settingsContext,
+            VideoScreenshotDestination destination,
+          ) async {
+            await settingsContext.appModel.prefsRepo
+                .setVideoScreenshotDestination(destination);
+            settingsContext.refresh();
+          },
+      defaultValue: VideoScreenshotDestination.ask,
+    ),
+    // 目录行常驻可见（不按去向 gate）：用户通常先把目录选好、再把去向切到
+    // 「保存到目录」，gate 掉会逼出「先切去向才能设目录」的鸡生蛋。
+    SettingsActionItem(
+      id: 'video.playback.screenshot_directory',
+      title: t.video_setting_screenshot_directory,
+      subtitleBuilder: (SettingsContext settingsContext) {
+        final String dir = settingsContext
+            .appModel
+            .prefsRepo
+            .videoScreenshotDirectory
+            .trim();
+        return dir.isEmpty ? t.video_screenshot_directory_not_set : dir;
+      },
+      icon: Icons.folder_open_outlined,
+      // CLI 直接给目录（代替系统目录选择器）；同一个 setter。
+      cli: SettingsCliAction(
+        params: const <SettingsCliParam>[
+          SettingsCliParam('value', help: '截图保存目录（已存在的本机目录绝对路径）', path: true),
+        ],
+        run: (SettingsContext c, Map<String, String> args) async {
+          final String dir = args['value']!;
+          if (!Directory(dir).existsSync()) {
+            throw ArgumentError('目录不存在：$dir');
+          }
+          await c.appModel.prefsRepo.setVideoScreenshotDirectory(dir);
+          return <String, Object?>{'directory': dir};
+        },
+      ),
+      onTap: (SettingsContext settingsContext) async {
+        // 截图目录长期承载写入，必须是真实文件系统路径（安卓上
+        // getDirectoryPath() 只给 SAF tree URI，dart:io 读不了）——走统一入口。
+        final String? picked = await pickRealDirectoryPath(
+          context: settingsContext.context,
+          appModel: settingsContext.appModel,
+          dialogTitle: t.video_setting_screenshot_directory,
+          initialDirectory:
+              settingsContext.appModel.prefsRepo.videoScreenshotDirectory
+                  .trim()
+                  .isEmpty
+              ? null
+              : settingsContext.appModel.prefsRepo.videoScreenshotDirectory
+                    .trim(),
+        );
+        if (picked == null || picked.isEmpty) return;
+        await settingsContext.appModel.prefsRepo.setVideoScreenshotDirectory(
+          picked,
+        );
+        settingsContext.refresh();
+      },
+    ),
+    // 片段导出的视频码率：0 = 跟随源（默认，能 copy 就 copy、不为改码率而重编
+    // 码），其它值把视频重编码到该码率。给一个自由输入框而不是预设档位：用户的
+    // 诉求是「发到 IM / 上传站点前把体积压到某个上限」，上限各家不同，档位永远
+    // 对不上。放进播放页快捷面板（VideoPlacement）是因为码率通常在按下导出前
+    // 临时调，不该为此退出播放去翻全局设置。
+    SettingsNumberItem(
+      id: 'video.playback.clip_export_video_bitrate',
+      title: t.video_setting_clip_export_video_bitrate,
+      subtitle: t.video_setting_clip_export_video_bitrate_hint,
+      icon: Icons.movie_creation_outlined,
+      integer: true,
+      min: kVideoClipExportVideoBitrateFollowSource,
+      max: kVideoClipExportVideoBitrateMaxKbps,
+      suffixText: t.unit_kbps,
+      video: VideoPlacement(group: VideoGroup.playback, order: 111),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoClipExportVideoBitrateKbps,
+      resetValue: (SettingsContext settingsContext) =>
+          kVideoClipExportVideoBitrateFollowSource,
+      onChanged: (SettingsContext settingsContext, num value) async {
+        await settingsContext.appModel.prefsRepo
+            .setVideoClipExportVideoBitrateKbps(value.toInt());
+        settingsContext.refresh();
+      },
+    ),
+  ],
+);
+
+SettingsSection _videoLibrarySection() => SettingsSection(
+  id: 'video.section.library',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.section_video_library,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoLibrarySection(), c),
+  items: <SettingsItem>[
+    // AniDB 文件识别凭据 / TMDB key 已迁到「在线服务」分区（第三方凭据一个家，
+    // 见 settings_schema_services.dart）；这里只留刮削行为本身的偏好。
+    //
+    // 库内自动补刮的总闸。这项会联网请求 MAL / TMDB，所以必须有一个
+    // 用户看得见、关得掉的开关：早先它挂
+    // 在 video_auto_scrape 上，而那个键的契约明写「不发元数据网络请求」且已
+    // 从设置页撤下——等于给一项后台联网行为配了个不存在的开关。
+    SettingsSwitchItem(
+      id: 'video.library.scrape_auto_backfill',
+      title: t.video_library_scrape_auto_backfill,
+      subtitle: t.video_library_scrape_auto_backfill_hint,
+      icon: Icons.auto_fix_high_outlined,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoLibraryAutoBackfillScrape,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo
+            .setVideoLibraryAutoBackfillScrape(value);
+      },
+      defaultValue: true,
+    ),
+    // 主资料源由引擎的可选清单生成，默认 AniDB。来源级可在来源
+    // 刮削设置里覆盖。改后经 commitVideoMetadataRuntimePreference 重建
+    // 刮削快照，下一批即用新主源。
+    SettingsSegmentedItem<String>(
+      id: 'video.library.metadata_primary_provider',
+      title: t.video_metadata_primary_provider,
+      subtitle: t.video_metadata_primary_provider_hint,
+      icon: Icons.travel_explore_outlined,
+      dropdown: true,
+      defaultValue: kDefaultVideoMetadataPrimaryProvider.name,
+      options: <SettingsSegmentOption<String>>[
+        for (final VideoMetadataProviderKind kind
+            in kSelectableVideoMetadataProviders)
+          SettingsSegmentOption<String>(
+            value: kind.name,
+            label: videoMetadataProviderLabel(kind),
+          ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          (parseSelectableVideoMetadataProvider(
+                    settingsContext.appModel.prefsRepo.prefOf<String>(
+                      kVideoMetadataPrimaryProviderPref,
+                      kDefaultVideoMetadataPrimaryProvider.name,
+                    ),
+                  ) ??
+                  kDefaultVideoMetadataPrimaryProvider)
+              .name,
+      onChanged: (SettingsContext settingsContext, String value) async {
+        await commitVideoMetadataRuntimePreference(
+          settingsContext,
+          kVideoMetadataPrimaryProviderPref,
+          value,
+        );
+      },
+    ),
+    // 资料语言留空 = 每部作品按**它自己的原语言**刮（BUG-4056：日本动画拿日文
+    // 资料，不因界面是中文就变中文）；界面语言只在原语言推不出时兜底。更早
+    // 的 BUG-2454 定的是「留空跟随界面语言」，已被 BUG-4056 覆盖。
+    //
+    // 这里曾经硬编码 'zh-CN'（默认值与 placeholder 各一份），于是每个德语、
+    // 韩语、阿拉伯语用户装上就默认拉中文简介和中文海报。app 出 17 种语言，
+    // 没有哪种配当隐含默认值。
+    //
+    // 输入框显示的是**存的值**：空 = 按作品原语言，占位文案说明这一点。不把
+    // 界面语言的具体串预填进去——预填后用户在没动过的框上按回车就会把
+    // `en-US` 这种具体串写进偏好，「跟随」从此变成「钉死」，而界面上看不出
+    // 区别。resetValue 写空串 = 一键回到跟随。
+    SettingsTextItem(
+      id: 'video.library.metadata_locale',
+      title: t.video_source_scrape_locale,
+      subtitle: t.video_source_scrape_locale_hint,
+      icon: Icons.language_outlined,
+      placeholder: t.video_source_scrape_locale_follow_original,
+      value: (SettingsContext settingsContext) =>
+          (settingsContext.appModel.prefsRepo.prefOf<String>(
+            kVideoMetadataLocalePref,
+            '',
+          )).trim(),
+      resetValue: (SettingsContext settingsContext) => '',
+      onChanged: (SettingsContext settingsContext, String value) async {
+        await commitVideoMetadataRuntimePreference(
+          settingsContext,
+          kVideoMetadataLocalePref,
+          value,
+        );
+      },
+    ),
+    // 图片保留张数（Shoko TMDB.MaxAutoPosters / Backdrops / Logos，默认 10，
+    // 0 = 不限）与演职员头像落地（AutoDownloadStaffImages）。改后经
+    // commitVideoMetadataRuntimePreference 同款路径重建刮削快照。
+    for (final (String key, String title, IconData icon) limit
+        in <(String, String, IconData)>[
+          (
+            kVideoMetadataMaxCoversPref,
+            t.video_metadata_max_covers,
+            Icons.image_outlined,
+          ),
+          (
+            kVideoMetadataMaxBackdropsPref,
+            t.video_metadata_max_backdrops,
+            Icons.panorama_outlined,
+          ),
+          (
+            kVideoMetadataMaxLogosPref,
+            t.video_metadata_max_logos,
+            Icons.title_outlined,
+          ),
+        ])
+      SettingsStepperItem(
+        id: 'video.library.${limit.$1}',
+        title: limit.$2,
+        subtitle: t.video_metadata_image_limit_hint,
+        icon: limit.$3,
+        defaultValue: kVideoMetadataDefaultMaxImages.toDouble(),
+        value: (SettingsContext settingsContext) {
+          final Object? raw = settingsContext.appModel.prefsRepo.getPref(
+            limit.$1,
+            defaultValue: kVideoMetadataDefaultMaxImages,
+          );
+          return (raw is int
+                  ? raw
+                  : int.tryParse('$raw') ?? kVideoMetadataDefaultMaxImages)
+              .toDouble();
+        },
+        step: 1,
+        min: 0,
+        max: 30,
+        format: (double v) => '${v.round()}',
+        onChanged: (SettingsContext settingsContext, double v) async {
+          await settingsContext.appModel.prefsRepo.setPref(limit.$1, v.round());
+          await settingsContext.appModel.downloadCenter
+              .reloadVideoDownloadPipelineRuntime();
+        },
+      ),
+    SettingsSwitchItem(
+      id: 'video.library.metadata_download_staff_images',
+      title: t.video_metadata_download_staff_images,
+      subtitle: t.video_metadata_download_staff_images_hint,
+      icon: Icons.people_outline,
+      defaultValue: false,
+      value: (SettingsContext settingsContext) => settingsContext
+          .appModel
+          .prefsRepo
+          .prefOf<bool>(kVideoMetadataStaffImagesPref, false),
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setPref(
+          kVideoMetadataStaffImagesPref,
+          value,
+        );
+        await settingsContext.appModel.downloadCenter
+            .reloadVideoDownloadPipelineRuntime();
+      },
+    ),
+    // 识别词（设计稿 C 二期，对标 MoviePilot WordsMatcher）：用户词表在
+    // 识别前改写标题、屏蔽发布组等噪声块、偏移集号。词表是多行文本，
+    // 单行的 SettingsTextItem 装不下，所以走 action + 编辑对话框。
+    SettingsActionItem(
+      id: 'video.library.metadata_identifier_words',
+      title: t.video_metadata_identifier_words,
+      subtitle: t.video_metadata_identifier_words_hint,
+      subtitleBuilder: videoScrapeIdentifierWordsSubtitle,
+      icon: Icons.rule_outlined,
+      cli: SettingsCliAction(
+        params: const <SettingsCliParam>[
+          SettingsCliParam(
+            'value',
+            help: '整份识别词表（多行文本，每行一条；空串 = 清空）',
+            required: false,
+          ),
+        ],
+        run: commitVideoScrapeIdentifierWords,
+      ),
+      onTap: showVideoScrapeIdentifierWordsDialog,
+    ),
+    SettingsActionItem(
+      id: 'video.library.scrape_records_clear_all',
+      title: t.video_source_scrape_clear_all,
+      subtitle: t.video_source_scrape_clear_all_summary,
+      icon: Icons.delete_sweep_outlined,
+      destructive: true,
+      cli: SettingsCliAction(
+        confirm: true,
+        params: const <SettingsCliParam>[
+          SettingsCliParam(
+            'files',
+            help:
+                'delete（默认）= 同时删除 Fushi 生成且未改动的 NFO 与图片；'
+                'keep = 只清记录，磁盘文件一个不动',
+            required: false,
+          ),
+        ],
+        run: (SettingsContext c, Map<String, String> args) async {
+          final String files = args['files'] ?? 'delete';
+          if (files != 'delete' && files != 'keep') {
+            throw ArgumentError.value(
+              files,
+              'files',
+              'expected delete or keep',
+            );
+          }
+          try {
+            final VideoScrapeCleanupResult result =
+                await clearAllVideoScrapeRecords(
+                  c.appModel.database,
+                  mode: videoScrapeCleanupModeFor(
+                    deleteGeneratedFiles: files == 'delete',
+                  ),
+                );
+            return <String, Object?>{
+              'cleared': true,
+              'mode': result.mode.name,
+              'preservedFiles': result.preservedFiles,
+              'deletedGeneratedFiles': result.deletedGeneratedFiles,
+              'retainedGeneratedFiles': result.retainedGeneratedFiles,
+            };
+          } on VideoScrapeCleanupBusyException {
+            throw StateError(t.video_source_scrape_clear_all_busy);
+          }
+        },
+      ),
+      onTap: (SettingsContext settingsContext) async {
+        await showClearAllVideoScrapeRecordsAction(
+          context: settingsContext.context,
+          database: settingsContext.appModel.database,
+          onCompleted: settingsContext.refresh,
+        );
+      },
+    ),
+  ],
+);
+
+// mpv Lua 脚本（不 host 门控，全局设置页也可管理）：原先混在下面「播放中专属」
+// 的无标题分组里，在全局设置页显得来历不明；单独收进折叠的「高级」组。
+SettingsSection _videoAdvancedSection() => SettingsSection(
+  id: 'video.section.advanced',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.video_setting_mpv_group_advanced,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoAdvancedSection(), c),
+  items: <SettingsItem>[
+    // mpv Lua 脚本：`<documents>/mpv_scripts` 整目录装载，对齐 mpv `scripts/`
+    // 目录语义——目录里有就装、删文件即禁用，没有单独的启用开关。mpv 无
+    // unload-script，删除一律下次进入视频页生效（见 video_lua_script_manager.dart）。
+    // BUG-2032：随包 libmpv 没编 Lua 的平台（Windows / Android 随包自 BUG-3325
+    // 起均已编入；iOS / macOS 未验证）在副标题如实说明，导入照样可做。
+    SettingsActionItem(
+      id: 'video.player.mpv_lua_scripts_import',
+      title: t.video_setting_mpv_lua_scripts_import,
+      subtitle: t.video_setting_mpv_lua_scripts_import_hint,
+      subtitleBuilder: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoMpvLuaCapability ==
+              MpvLuaCapability.unavailable
+          ? '${t.video_setting_mpv_lua_scripts_unavailable}\n'
+                '${t.video_setting_mpv_lua_scripts_import_hint}'
+          : t.video_setting_mpv_lua_scripts_import_hint,
+      icon: Icons.note_add_outlined,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 214,
+        section: t.video_setting_mpv_group_advanced,
+      ),
+      // CLI 直接给脚本路径（代替系统文件选择器），同一个导入函数。
+      cli: SettingsCliAction(
+        params: const <SettingsCliParam>[
+          SettingsCliParam('value', help: '要导入的 .lua 文件绝对路径（多个用 | 分隔；同名覆盖）'),
+        ],
+        run: (SettingsContext c, Map<String, String> args) async {
+          final List<String> paths = <String>[
+            for (final String raw in args['value']!.split('|'))
+              if (raw.trim().isNotEmpty) raw.trim(),
+          ];
+          for (final String path in paths) {
+            if (!p.isAbsolute(path) || !path.toLowerCase().endsWith('.lua')) {
+              throw ArgumentError('不是 .lua 文件的绝对路径：$path');
+            }
+            if (!File(path).existsSync()) {
+              throw ArgumentError('文件不存在：$path');
+            }
+          }
+          final List<String> imported = <String>[
+            for (final String path in paths) await importLuaScriptFile(path),
+          ];
+          await videoQuickSettingsHostOf(c)?.onLuaScriptsChanged?.call();
+          return <String, Object?>{'imported': imported};
+        },
+      ),
+      onTap: (SettingsContext settingsContext) async {
+        final FilePickerResult? result = await pickFilesByExtensions(
+          context: settingsContext.context,
+          allowedExtensions: const <String>['lua'],
+          allowMultiple: true,
+        );
+        if (result == null) return;
+        bool imported = false;
+        for (final PlatformFile f in result.files) {
+          final String? path = f.path;
+          if (path == null) continue;
+          await importLuaScriptFile(path);
+          imported = true;
+        }
+        if (!imported) return;
+        // BUG-2032：导入即生效。host 在场把目录（含刚导入的）即时装进活播放器
+        // （幂等）；不在场时下次进入视频页按目录装载。
+        await videoQuickSettingsHostOf(
+          settingsContext,
+        )?.onLuaScriptsChanged?.call();
+        _showVideoSettingsSnackBar(
+          settingsContext,
+          t.video_setting_mpv_lua_scripts_imported,
+        );
+        settingsContext.refresh();
+      },
+    ),
+    // BUG-2032：脚本清单 + 每脚本运行态（播放中：已装载 / 报错原文；无播放器
+    // 只列文件名）+ 输入边界说明。"貌似用不了"在这里变成"哪个脚本报了什么"。
+    SettingsCustomItem(
+      id: 'video.player.mpv_lua_scripts_list',
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 215,
+        section: t.video_setting_mpv_group_advanced,
+      ),
+      // 目录即真相：列表 = 目录里的 *.lua，增 = 导入（复制进目录），删 = 删掉
+      // 目录里的那个文件（mpv 无 unload-script，下次进入视频页生效）。
+      cliList: SettingsCliList(
+        creationUndo: (
+          add:
+              (
+                SettingsContext c,
+                Map<String, String> fields,
+                Map<String, Object?> receipt,
+              ) async {
+                final String source = fields['path']!;
+                final String name = p.basename(source);
+                if (!name.toLowerCase().endsWith(kLuaScriptExtension) ||
+                    !await File(source).exists()) {
+                  throw ArgumentError('不是存在的 .lua 文件：$source');
+                }
+                final Directory dir = await mpvLuaScriptDirectory();
+                final File file = File(p.join(dir.path, name));
+                final List<int> data = await File(source).readAsBytes();
+                try {
+                  await file.create(exclusive: true);
+                } on PathExistsException {
+                  throw ArgumentError('同名脚本已存在，不能覆盖：$name');
+                }
+                await file.writeAsBytes(data);
+                receipt.addAll(<String, Object?>{
+                  'name': name,
+                  'digest': sha256.convert(data).toString(),
+                });
+                await videoQuickSettingsHostOf(c)?.onLuaScriptsChanged?.call();
+                return <String, Object?>{'id': name, 'path': name};
+              },
+          restore: (SettingsContext c, Map<String, Object?> receipt) async {
+            final Object? name = receipt['name'], digest = receipt['digest'];
+            if (name is! String ||
+                digest is! String ||
+                p.basename(name) != name ||
+                !name.toLowerCase().endsWith(kLuaScriptExtension)) {
+              return false;
+            }
+            final Directory dir = await mpvLuaScriptDirectory();
+            final File file = File(p.join(dir.path, name));
+            if (!p.isWithin(dir.path, file.path) ||
+                !await removeCreatedFileIfCurrent(file, digest)) {
+              return false;
+            }
+            await videoQuickSettingsHostOf(c)?.onLuaScriptsChanged?.call();
+            return true;
+          },
+        ),
+        fields: const <SettingsCliParam>[
+          SettingsCliParam('path', help: '要导入的 .lua 文件绝对路径', path: true),
+        ],
+        list: (SettingsContext c) async {
+          final Map<String, String?> states =
+              videoQuickSettingsHostOf(c)?.luaScriptStates?.value ??
+              const <String, String?>{};
+          return <Map<String, Object?>>[
+            for (final String path in await listLuaScriptPaths())
+              <String, Object?>{
+                'id': p.basename(path),
+                'path': path,
+                if (states.containsKey(path)) 'state': states[path] ?? 'loaded',
+              },
+          ];
+        },
+        add: (SettingsContext c, Map<String, String> fields) async {
+          final String path = fields['path']!;
+          if (!path.toLowerCase().endsWith('.lua') ||
+              !File(path).existsSync()) {
+            throw ArgumentError('不是存在的 .lua 文件：$path');
+          }
+          final String imported = await importLuaScriptFile(path);
+          await videoQuickSettingsHostOf(c)?.onLuaScriptsChanged?.call();
+          return <String, Object?>{
+            'id': p.basename(imported),
+            'path': imported,
+          };
+        },
+        remove: (SettingsContext c, String id) async {
+          final Directory dir = await mpvLuaScriptDirectory();
+          final File file = File(p.join(dir.path, id));
+          if (!p.isWithin(dir.path, file.path) || !file.existsSync()) {
+            throw ArgumentError('脚本目录里没有 $id');
+          }
+          await file.delete();
+        },
+      ),
+      builder: buildVideoLuaScriptList,
+    ),
+    // 复制目录路径（全平台一致，不做平台分支的文件管理器跳转）：用户拿路径
+    // 自行增删/编辑脚本文件。
+    SettingsActionItem(
+      id: 'video.player.mpv_lua_scripts_dir',
+      title: t.video_setting_mpv_lua_scripts_dir_copy,
+      icon: Icons.folder_copy_outlined,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 216,
+        section: t.video_setting_mpv_group_advanced,
+      ),
+      // CLI 直接回报目录路径（不经剪贴板）。
+      cli: SettingsCliAction(
+        run: (SettingsContext c, Map<String, String> args) async =>
+            <String, Object?>{'path': (await mpvLuaScriptDirectory()).path},
+      ),
+      onTap: (SettingsContext settingsContext) async {
+        final String dirPath = (await mpvLuaScriptDirectory()).path;
+        await Clipboard.setData(ClipboardData(text: dirPath));
+        _showVideoSettingsSnackBar(
+          settingsContext,
+          '${t.video_setting_mpv_lua_scripts_dir_copied}\n$dirPath',
+        );
+      },
+    ),
+  ],
+);
+
+// HDR：第一行是 Windows 的 HDR / 10-bit 直通开关；其余两行控制的是「HDR 片源
+// 压到 SDR 屏幕上」那一次映射做得好不好（直通关闭或非 Windows 时生效）。
+SettingsSection _videoHdrSection() => SettingsSection(
+  id: 'video.section.hdr',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.video_setting_mpv_group_hdr,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoHdrSection(), c),
+  items: <SettingsItem>[
+    // Windows HDR 直通 / 10-bit 输出（docs/plans/2026-08-30-video-hdr-passthrough.md）：
+    // auto = 显示器 HDR 开着且片源 HDR 才走宿主窗直通；always = 只要在 Windows
+    // 就走宿主窗（10-bit）；off = 纹理路径（现状）。只有 Windows 有这条链路。
+    SettingsSegmentedItem<VideoHdrOutputMode>(
+      id: 'video.playback.hdr_output',
+      title: t.video_setting_hdr_output,
+      subtitle: t.video_setting_hdr_output_mode_hint,
+      icon: Icons.hdr_on_outlined,
+      dropdown: true,
+      visible: (_) => isWindowsPlatform,
+      video: VideoPlacement(group: VideoGroup.playback, order: 31),
+      options: <SettingsSegmentOption<VideoHdrOutputMode>>[
+        SettingsSegmentOption<VideoHdrOutputMode>(
+          value: VideoHdrOutputMode.auto,
+          label: t.video_setting_hdr_output_auto,
+        ),
+        SettingsSegmentOption<VideoHdrOutputMode>(
+          value: VideoHdrOutputMode.always,
+          label: t.video_setting_hdr_output_always,
+        ),
+        SettingsSegmentOption<VideoHdrOutputMode>(
+          value: VideoHdrOutputMode.off,
+          label: t.video_setting_hdr_output_off,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoHdrOutputMode,
+      onChanged:
+          (SettingsContext settingsContext, VideoHdrOutputMode mode) async {
+            await setVideoHdrOutputModeDual(settingsContext, mode);
+          },
+      defaultValue: VideoHdrOutputMode.auto,
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'video.hdr.tone_mapping',
+      title: t.video_setting_hdr_tone_mapping,
+      subtitle: t.video_setting_hdr_tone_mapping_hint,
+      icon: Icons.hdr_auto_outlined,
+      dropdown: true,
+      video: VideoPlacement(
+        // 72/74 而不是 70/71：mpv 组的扁平 order 已被占用（画质小节止于
+        // 70 = video.quality.correct_downscale，几何小节起于 80），而
+        // buildVideoGroupDestination 是把**相邻**同名 section 合并成小节。
+        // 撞号会让播放器快捷面板里出现「画质 → HDR → 画质 → 几何」这种
+        // 标题重复，且撞号两者的相对次序取决于不稳定的 List.sort。
+        // 全量设置页看不出来（那边 HDR 是独立声明的 section）。
+        group: VideoGroup.mpv,
+        order: 72,
+        section: t.video_setting_mpv_group_hdr,
+      ),
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'auto',
+          label: t.video_setting_hdr_auto,
+        ),
+        // 曲线名直接用 mpv 的标识符：这些是行业术语（BT.2390 等），翻译反而
+        // 让人对不上 mpv 文档和别处的教程。
+        //
+        // **从白名单派生，不要在这里再抄一份**：另一份清单意味着「UI 多列
+        // 一条、decode 白名单没有」这种分叉随时可能发生，而那条分叉是静默的
+        // （选了就被 decode 打回默认值，用户只看到「选了没保存」）。
+        // `Set` 字面量在 Dart 里是插入序，所以显示顺序仍由白名单那份决定。
+        for (final String curve in kHdrToneMappingValues.where(
+          (String c) => c != 'auto',
+        ))
+          SettingsSegmentOption<String>(value: curve, label: curve),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          currentVideoMpvConfig(settingsContext).hdrToneMapping,
+      onChanged: (SettingsContext settingsContext, String value) async {
+        await commitVideoMpvConfig(
+          settingsContext,
+          (VideoMpvConfig c) => c.copyWith(hdrToneMapping: value),
+        );
+      },
+      defaultValue: VideoMpvConfig.defaults.hdrToneMapping,
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'video.hdr.compute_peak',
+      title: t.video_setting_hdr_compute_peak,
+      subtitle: t.video_setting_hdr_compute_peak_hint,
+      icon: Icons.brightness_7_outlined,
+      dropdown: true,
+      video: VideoPlacement(
+        group: VideoGroup.mpv,
+        order: 74,
+        section: t.video_setting_mpv_group_hdr,
+      ),
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'auto',
+          label: t.video_setting_hdr_auto,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'yes',
+          label: t.video_setting_hdr_on,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'no',
+          label: t.video_setting_hdr_off,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          currentVideoMpvConfig(settingsContext).hdrComputePeak,
+      onChanged: (SettingsContext settingsContext, String value) async {
+        await commitVideoMpvConfig(
+          settingsContext,
+          (VideoMpvConfig c) => c.copyWith(hdrComputePeak: value),
+        );
+      },
+      defaultValue: VideoMpvConfig.defaults.hdrComputePeak,
+    ),
+  ],
+);
+
+SettingsSection _videoColorSection() => SettingsSection(
+  id: 'video.section.color',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.video_setting_mpv_group_color,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoColorSection(), c),
+  items: <SettingsItem>[
+    _videoMpvColorSliderItem(
+      id: 'video.color.brightness',
+      title: t.video_setting_mpv_brightness,
+      icon: Icons.brightness_6_outlined,
+      order: 120,
+      read: (VideoMpvConfig c) => c.brightness,
+      write: (VideoMpvConfig c, int v) => c.copyWith(brightness: v),
+    ),
+    _videoMpvColorSliderItem(
+      id: 'video.color.contrast',
+      title: t.video_setting_mpv_contrast,
+      icon: Icons.contrast_outlined,
+      order: 130,
+      read: (VideoMpvConfig c) => c.contrast,
+      write: (VideoMpvConfig c, int v) => c.copyWith(contrast: v),
+    ),
+    _videoMpvColorSliderItem(
+      id: 'video.color.saturation',
+      title: t.video_setting_mpv_saturation,
+      icon: Icons.invert_colors_outlined,
+      order: 140,
+      read: (VideoMpvConfig c) => c.saturation,
+      write: (VideoMpvConfig c, int v) => c.copyWith(saturation: v),
+    ),
+    _videoMpvColorSliderItem(
+      id: 'video.color.gamma',
+      title: t.video_setting_mpv_gamma,
+      icon: Icons.tonality_outlined,
+      order: 150,
+      read: (VideoMpvConfig c) => c.gamma,
+      write: (VideoMpvConfig c, int v) => c.copyWith(gamma: v),
+    ),
+    _videoMpvColorSliderItem(
+      id: 'video.color.hue',
+      title: t.video_setting_mpv_hue,
+      icon: Icons.colorize_outlined,
+      order: 160,
+      read: (VideoMpvConfig c) => c.hue,
+      write: (VideoMpvConfig c, int v) => c.copyWith(hue: v),
+    ),
+  ],
+);
+
+SettingsSection _videoSubtitleListeningSection() => SettingsSection(
+  id: 'video.section.subtitle_listening',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_video_subtitle_listening_section,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoSubtitleListeningSection(), c),
+  items: <SettingsItem>[
+    // TODO-840 Part B：遮蔽模式三态选择器——不遮蔽 / 模糊（听力沉浸）/ 隐藏。
+    // 持久化是 preferences 层 lazy 投影（见
+    // [PreferencesRepository.videoSubtitleObscureMode]），无新 Drift schema。
+    SettingsSegmentedItem<VideoSubtitleObscureMode>(
+      id: 'video.subtitle.obscure',
+      title: t.video_setting_subtitle_obscure,
+      subtitle: t.video_setting_subtitle_obscure_hint,
+      icon: Icons.blur_on_outlined,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 40,
+        section: t.section_video_subtitle_behavior,
+      ),
+      options: <SettingsSegmentOption<VideoSubtitleObscureMode>>[
+        for (final VideoSubtitleObscureMode mode
+            in VideoSubtitleObscureMode.values)
+          SettingsSegmentOption<VideoSubtitleObscureMode>(
+            value: mode,
+            label: _videoSubtitleObscureModeLabel(mode),
+          ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleObscureMode,
+      onChanged:
+          (
+            SettingsContext settingsContext,
+            VideoSubtitleObscureMode mode,
+          ) async {
+            await setVideoSubtitleObscureModeDual(settingsContext, mode);
+          },
+      defaultValue: VideoSubtitleObscureMode.none,
+    ),
+    // 从遮蔽模式里拆出来的独立开关（默认开 = 历史行为）：遮蔽模式管「遮什么」
+    // （模糊 / 隐藏），本开关管「能不能临时看一眼」。关掉后遮蔽在整句期间恒定
+    // 生效，不被路过的鼠标或误触揭开。主 / 副字幕分开配置（用户 2026-10-19：
+    // 常见用法是主字幕暂停时显形、副字幕翻译始终遮住），副字幕那条紧随其后。
+    SettingsSwitchItem(
+      id: 'video.subtitle.obscure_reveal',
+      title: t.video_setting_subtitle_obscure_reveal,
+      subtitle: t.video_setting_subtitle_obscure_reveal_hint,
+      icon: Icons.visibility_outlined,
+      visible: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleObscureMode !=
+          VideoSubtitleObscureMode.none,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 55,
+        section: t.section_video_subtitle_behavior,
+      ),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleObscureReveal,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await setVideoSubtitleObscureRevealDual(settingsContext, value);
+        settingsContext.refresh();
+      },
+      defaultValue: true,
+    ),
+    // TODO-1382：副字幕遮蔽三态（镜像主字幕，独立开关）。快捷键 Shift+G 循环、
+    // Shift+H 隐藏。
+    SettingsSegmentedItem<VideoSubtitleObscureMode>(
+      id: 'video.secondary_subtitle.obscure',
+      title: t.video_setting_secondary_subtitle_obscure,
+      subtitle: t.video_setting_secondary_subtitle_obscure_hint,
+      icon: Icons.blur_on_outlined,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 50,
+        section: t.section_video_subtitle_behavior,
+      ),
+      options: <SettingsSegmentOption<VideoSubtitleObscureMode>>[
+        for (final VideoSubtitleObscureMode mode
+            in VideoSubtitleObscureMode.values)
+          SettingsSegmentOption<VideoSubtitleObscureMode>(
+            value: mode,
+            label: _videoSubtitleObscureModeLabel(mode),
+          ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSecondarySubtitleObscureMode,
+      onChanged:
+          (
+            SettingsContext settingsContext,
+            VideoSubtitleObscureMode mode,
+          ) async {
+            await setVideoSecondarySubtitleObscureModeDual(
+              settingsContext,
+              mode,
+            );
+          },
+      defaultValue: VideoSubtitleObscureMode.none,
+    ),
+    SettingsSwitchItem(
+      id: 'video.secondary_subtitle.obscure_reveal',
+      title: t.video_setting_secondary_subtitle_obscure_reveal,
+      subtitle: t.video_setting_secondary_subtitle_obscure_reveal_hint,
+      icon: Icons.visibility_outlined,
+      visible: (SettingsContext settingsContext) =>
+          settingsContext
+              .appModel
+              .prefsRepo
+              .videoSecondarySubtitleObscureMode !=
+          VideoSubtitleObscureMode.none,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 56,
+        section: t.section_video_subtitle_behavior,
+      ),
+      value: (SettingsContext settingsContext) => settingsContext
+          .appModel
+          .prefsRepo
+          .videoSecondarySubtitleObscureReveal,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await setVideoSecondarySubtitleObscureRevealDual(
+          settingsContext,
+          value,
+        );
+        settingsContext.refresh();
+      },
+      defaultValue: true,
+    ),
+  ],
+);
+
+SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
+  id: 'video.section.subtitle_hardsub',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_video_subtitle_hardsub_section,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoSubtitleHardsubSection(), c),
+  items: <SettingsItem>[
+    // 字幕遮布（用户 2026-11-07）：一块自己摆放的矩形盖住烧进画面的硬字幕（典型是
+    // 内嵌中文字幕），挂在画面之上、Fushi 字幕之下。全局一份；位置在播放器里
+    // 拖动 / 缩放（「调整位置」入口），这里管开关、外观与强度。
+    SettingsSwitchItem(
+      id: 'video.subtitle.mask_enabled',
+      title: t.video_setting_subtitle_mask,
+      subtitle: t.video_setting_subtitle_mask_hint,
+      icon: FushiIcons.subtitleMask,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 151,
+        section: t.video_setting_subtitle_mask,
+      ),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        final AppModel m = settingsContext.appModel;
+        await m.prefsRepo.setVideoSubtitleMask(
+          m.prefsRepo.videoSubtitleMask.copyWith(enabled: value),
+        );
+        settingsContext.refresh();
+      },
+      defaultValue: false,
+    ),
+    // 智能遮布（所有者 2026-11-20，设计 docs/specs/2026-11-20-video-desub-design.md
+    // §3）：框变成搜索区域，播放中本机 OCR 找字，只在有字时盖住那几行。
+    SettingsSegmentedItem<VideoSubtitleMaskMode>(
+      id: 'video.subtitle.mask_mode',
+      title: t.video_setting_subtitle_mask_mode,
+      subtitle: t.video_setting_subtitle_mask_mode_hint,
+      icon: FushiIcons.subtitleMask,
+      visible: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 152,
+        section: t.video_setting_subtitle_mask,
+      ),
+      options: <SettingsSegmentOption<VideoSubtitleMaskMode>>[
+        SettingsSegmentOption<VideoSubtitleMaskMode>(
+          value: VideoSubtitleMaskMode.manual,
+          label: t.video_setting_subtitle_mask_mode_manual,
+        ),
+        SettingsSegmentOption<VideoSubtitleMaskMode>(
+          value: VideoSubtitleMaskMode.smart,
+          label: t.video_setting_subtitle_mask_mode_smart,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleMask.mode,
+      onChanged:
+          (SettingsContext settingsContext, VideoSubtitleMaskMode mode) async {
+            final AppModel m = settingsContext.appModel;
+            await m.prefsRepo.setVideoSubtitleMask(
+              m.prefsRepo.videoSubtitleMask.copyWith(mode: mode),
+            );
+            settingsContext.refresh();
+          },
+      defaultValue: VideoSubtitleMaskMode.manual,
+    ),
+    SettingsSegmentedItem<VideoSubtitleMaskStyle>(
+      id: 'video.subtitle.mask_style',
+      title: t.video_setting_subtitle_mask_style,
+      icon: FushiIcons.blur,
+      visible: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 153,
+        section: t.video_setting_subtitle_mask,
+      ),
+      options: <SettingsSegmentOption<VideoSubtitleMaskStyle>>[
+        SettingsSegmentOption<VideoSubtitleMaskStyle>(
+          value: VideoSubtitleMaskStyle.blur,
+          label: t.video_setting_subtitle_mask_style_blur,
+        ),
+        SettingsSegmentOption<VideoSubtitleMaskStyle>(
+          value: VideoSubtitleMaskStyle.solid,
+          label: t.video_setting_subtitle_mask_style_solid,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleMask.style,
+      onChanged:
+          (
+            SettingsContext settingsContext,
+            VideoSubtitleMaskStyle style,
+          ) async {
+            final AppModel m = settingsContext.appModel;
+            await m.prefsRepo.setVideoSubtitleMask(
+              m.prefsRepo.videoSubtitleMask.copyWith(style: style),
+            );
+            settingsContext.refresh();
+          },
+      defaultValue: VideoSubtitleMaskStyle.blur,
+    ),
+    SettingsSliderItem(
+      id: 'video.subtitle.mask_strength',
+      title: t.video_setting_subtitle_mask_strength,
+      icon: FushiIcons.opacity,
+      visible: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 154,
+        section: t.video_setting_subtitle_mask,
+      ),
+      min: 0.1,
+      max: 1,
+      divisions: 18,
+      label: (double v) => '${(v * 100).round()}%',
+      defaultValue: const VideoSubtitleMaskConfig().strength,
+      value: (SettingsContext settingsContext) => settingsContext
+          .appModel
+          .prefsRepo
+          .videoSubtitleMask
+          .strength
+          .clamp(0.1, 1.0),
+      onChanged: (SettingsContext settingsContext, double v) async {
+        final AppModel m = settingsContext.appModel;
+        await m.prefsRepo.setVideoSubtitleMask(
+          m.prefsRepo.videoSubtitleMask.copyWith(strength: v),
+        );
+      },
+    ),
+    SettingsActionItem(
+      id: 'video.subtitle.mask_adjust',
+      title: t.video_setting_subtitle_mask_adjust,
+      subtitle: t.video_subtitle_mask_edit_hint,
+      icon: FushiIcons.move,
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 155,
+        section: t.video_setting_subtitle_mask,
+      ),
+      visible: (SettingsContext c) =>
+          c.appModel.prefsRepo.videoSubtitleMask.enabled &&
+          videoQuickSettingsHostOf(c)?.onEnterSubtitleMaskEdit != null,
+      // 控制通道：直接给画面比例矩形（0..1，越界自动钳回画面内）。
+      cli: SettingsCliAction(
+        offPageRunnable: true,
+        params: const <SettingsCliParam>[
+          SettingsCliParam('left', help: '遮布左缘，画面宽度比例 0…1'),
+          SettingsCliParam('top', help: '遮布上缘，画面高度比例 0…1'),
+          SettingsCliParam('width', help: '遮布宽度，画面宽度比例 0.03…1'),
+          SettingsCliParam('height', help: '遮布高度，画面高度比例 0.03…1'),
+        ],
+        run: (SettingsContext c, Map<String, String> args) async {
+          double arg(String k) {
+            final double? v = double.tryParse(args[k] ?? '');
+            if (v == null || !v.isFinite) {
+              throw FormatException('$k 必须是 0…1 的数');
+            }
+            return v;
+          }
+
+          final AppModel m = c.appModel;
+          final VideoSubtitleMaskConfig next = m.prefsRepo.videoSubtitleMask
+              .copyWith(
+                rect: Rect.fromLTWH(
+                  arg('left'),
+                  arg('top'),
+                  arg('width'),
+                  arg('height'),
+                ),
+              );
+          await m.prefsRepo.setVideoSubtitleMask(next);
+          final Rect r = next.rect;
+          return <String, double>{
+            'left': r.left,
+            'top': r.top,
+            'width': r.width,
+            'height': r.height,
+          };
+        },
+      ),
+      onTap: (SettingsContext settingsContext) async {
+        videoQuickSettingsHostOf(
+          settingsContext,
+        )?.onEnterSubtitleMaskEdit?.call();
+      },
+    ),
+    // 暂停 OCR 点字查词的范围：以前只在图形字幕时识别，2026-10-13 用户要求扩大到
+    // 所有视频（硬字幕 / 画面文字）。每次暂停都跑整帧识别，所以可以收窄或关掉。
+    // BUG-3342（2026-10-14 用户）：默认关闭、由用户手动开启；暂停到图片字幕帧时
+    // 播放页会提示一键开启（只开到「仅图片字幕」）。
+    SettingsSegmentedItem<VideoPauseOcrScope>(
+      id: 'video.subtitle.pause_ocr_scope',
+      title: t.video_setting_pause_ocr_scope,
+      subtitle: t.video_setting_pause_ocr_scope_hint,
+      icon: FushiIcons.ocr,
+      // 接替被它取代的「无字幕轨也暂停 OCR」开关的位置（字幕行为小节、显形开关
+      // 之后的 58）；60 已是外观小节的「遵循 ASS 样式」。
+      video: VideoPlacement(
+        group: VideoGroup.subtitle,
+        order: 58,
+        section: t.section_video_subtitle_behavior,
+      ),
+      options: <SettingsSegmentOption<VideoPauseOcrScope>>[
+        SettingsSegmentOption<VideoPauseOcrScope>(
+          value: VideoPauseOcrScope.all,
+          label: t.video_setting_pause_ocr_scope_all,
+        ),
+        SettingsSegmentOption<VideoPauseOcrScope>(
+          value: VideoPauseOcrScope.graphicSubtitles,
+          label: t.video_setting_pause_ocr_scope_graphic,
+        ),
+        SettingsSegmentOption<VideoPauseOcrScope>(
+          value: VideoPauseOcrScope.off,
+          label: t.video_setting_pause_ocr_scope_off,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoPauseOcrScope,
+      onChanged:
+          (SettingsContext settingsContext, VideoPauseOcrScope scope) async {
+            await settingsContext.appModel.prefsRepo.setVideoPauseOcrScope(
+              scope,
+            );
+            settingsContext.refresh();
+          },
+      defaultValue: VideoPauseOcrScope.defaultScope,
+    ),
+  ],
+);
+
+SettingsSection _videoSubtitleBehaviorSection() => SettingsSection(
+  id: 'video.section.subtitle_behavior',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_video_subtitle_fetch_section,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_videoSubtitleBehaviorSection(), c),
+  items: <SettingsItem>[
+    // ── 在线字幕来源 → 「在线服务」分区 ─────────────────────────────
+    // Jimaku / OpenSubtitles 曾在这里与下载页各挂一份同一组件（BUG-1712 的
+    // 「一个能力两个家」修法是双挂载——那是把症状固化）。第三方凭据现在只
+    // 有一个家：settings_schema_services.dart；这里留一条跳转，用户在字幕
+    // 分区仍能一步到达，且「刮削后自动补字幕」的依赖（要配 Jimaku key）
+    // 同屏可见。媒体服务器（Jellyfin/Emby）同理迁走。
+    buildOpenServicesItem('video.subtitle.online_sources'),
+    // 搜索字幕用的语言：凭据与来源在「在线服务」，但「搜哪种语言」是看片时的
+    // 字幕偏好，与下面的自动对齐 / 自动补字幕放在一处。
+    buildSubtitleSearchLanguageItem(),
+    // 下载字幕按内嵌字幕轨自动对齐（embedded_reference_subtitle_sync.dart）。
+    // 纯下载期行为，不进播放页面板（无 VideoPlacement）。
+    SettingsSwitchItem(
+      id: 'video.subtitle.reference_sync',
+      title: t.video_setting_subtitle_reference_sync,
+      subtitle: t.video_setting_subtitle_reference_sync_hint,
+      icon: Icons.sync_alt_outlined,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.subtitleReferenceSyncEnabled,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo
+            .setSubtitleReferenceSyncEnabled(value);
+      },
+      defaultValue: true,
+    ),
+    // ── 自动获取字幕 ─────────────────────────────────────────────────
+    // 这个开关的主要价值是**让用户知道这件事存在**（BUG-1698）。
+    //
+    // 自动配字幕其实一直开着（下载流水线的字幕阶段默认 bestEffort），但它
+    // 从来没有名字、没有位置、失败只落在任务行一句英文 note 里——用户没有
+    // 任何途径发现这个能力，更不知道要去配 Jimaku key 才能用上。给它一个
+    // 有名字的条目放在字幕来源配置**正上方**，设置搜索（settings_search）
+    // 就能命中「字幕」搜到它，配置项也在同屏可见。
+    SettingsSwitchItem(
+      id: 'video.subtitle.backfill_after_scrape',
+      title: t.video_setting_subtitle_backfill,
+      subtitle: t.video_setting_subtitle_backfill_hint,
+      icon: FushiIcons.subtitles,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleBackfillAfterScrape,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.setVideoSubtitleBackfillAfterScrape(
+          value,
+        );
+      },
+      defaultValue: true,
+    ),
+    // BUG-2728 的自动上传：远端（互联 host）视频上导入 / 重定时的字幕上传到
+    // host 并设为该集默认——会改掉所有 peer 看到的默认字幕，所以要能关。
+    // 关掉时字幕只在本机生效（见 _uploadRemoteSubtitleToHost 的进场门）。
+    SettingsSwitchItem(
+      id: 'video.subtitle.auto_upload_to_host',
+      title: t.video_setting_subtitle_auto_upload_to_host,
+      subtitle: t.video_setting_subtitle_auto_upload_to_host_hint,
+      icon: Icons.cloud_upload_outlined,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.videoSubtitleAutoUploadToHost,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.setVideoSubtitleAutoUploadToHost(value);
+      },
+      defaultValue: true,
+    ),
+  ],
+);
 
 /// 轻量提示条（与 settings_schema_lookup.dart 的 `_showSettingsSnackBar` 同款）。
 void _showVideoSettingsSnackBar(

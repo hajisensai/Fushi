@@ -577,6 +577,8 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           title: t.music_visualizer_subtitle_content,
           subtitle: t.music_visualizer_subtitle_content_hint,
           icon: FushiIcons.subtitles,
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           options: <SettingsSegmentOption<LyricVisualizerSubtitleContent>>[
             SettingsSegmentOption<LyricVisualizerSubtitleContent>(
               value: LyricVisualizerSubtitleContent.translation,
@@ -608,6 +610,8 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           id: 'music.visualizer_subtitle_font_scale',
           title: t.music_visualizer_subtitle_font_scale,
           icon: FushiIcons.textFields,
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           min: 60,
           max: 200,
           divisions: 14,
@@ -626,6 +630,8 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           dropdown: true,
           title: t.music_visualizer_subtitle_font,
           icon: FushiIcons.font,
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           options: <SettingsSegmentOption<LyricVisualizerSubtitleFont>>[
             SettingsSegmentOption<LyricVisualizerSubtitleFont>(
               value: LyricVisualizerSubtitleFont.inherit,
