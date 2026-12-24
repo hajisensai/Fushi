@@ -56,14 +56,13 @@ Future<void> main(List<String> argv) async {
   host.ignore();
 
   final Stopwatch step = Stopwatch()..start();
-  final List<HeavyAnalyzeIssue> found;
-  switch (await inStepProcesses((StepProcesses s) => _analyzer(run, s))) {
-    case (:final List<HeavyAnalyzeIssue> issues, code: _):
-      found = issues;
-    case (issues: null, :final int code):
-      stderr.writeln('analyze: the analyzer came to no verdict (exit $code)');
-      // A code that reads as a verdict is none here.
-      exit(code >= 0 && code <= 3 ? kAnalyzeNoVerdictExit : code);
+  final (:List<HeavyAnalyzeIssue>? issues, :int code) = await inStepProcesses(
+    (StepProcesses steps) => _analyzer(run, steps),
+  );
+  if (issues == null) {
+    stderr.writeln('analyze: the analyzer came to no verdict (exit $code)');
+    // A code that reads as a verdict is none here.
+    exit(code >= 0 && code <= 3 ? kAnalyzeNoVerdictExit : code);
   }
   stderr.writeln('analyze: analyzer ran in ${step.elapsed.inSeconds} s');
 
@@ -107,19 +106,19 @@ Future<void> main(List<String> argv) async {
     '${step.elapsed.inSeconds} s',
   );
 
-  final List<HeavyAnalyzeIssue> issues = <HeavyAnalyzeIssue>[
-    ...found,
+  final List<HeavyAnalyzeIssue> all = <HeavyAnalyzeIssue>[
+    ...issues,
     ...rules.issues,
   ];
   run
       .render(
-        issues,
+        all,
         windows: Platform.isWindows,
         seconds: (total.elapsedMilliseconds / 1000).toStringAsFixed(1),
       )
       .forEach(stdout.writeln);
   await stdout.flush();
-  exit(run.exitCodeOf(issues));
+  exit(run.exitCodeOf(all));
 }
 
 /// [path] from the working directory. heavy.dart analyzes through a junction
