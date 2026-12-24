@@ -480,6 +480,10 @@ add_fushi_test(mdx_streaming_blocks_test mdx_streaming_blocks_test.cpp
 add_fushi_test(mdx_v1_container_test mdx_v1_container_test.cpp
     "${FUSHI_SRC}/mdx"
     "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+# BUG-6453：声明 GBK / Big5 等编码、内容不是 UTF-8 的 .mdx 导入要失败并说明编码，不能
+# 把原始字节当 UTF-8 入库还报成功；内容本来就是合法 UTF-8（纯 ASCII）的照常导入。
+add_fushi_test(mdx_legacy_encoding_test mdx_legacy_encoding_test.cpp
+    "${FUSHI_ROOT}/fushidicts_external/libdeflate")
 # import_breadcrumb_test includes "util/import_breadcrumb.hpp" rooted at
 # fushidicts_src/.
 add_fushi_test(import_breadcrumb_test import_breadcrumb_test.cpp
