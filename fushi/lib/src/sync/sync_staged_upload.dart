@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha1;
+import 'package:flutter/foundation.dart' show debugPrint;
 
 // SFTP / FTP 的「先传临时名、再改名」（BUG-6447）。
 //
@@ -47,7 +48,9 @@ Future<bool> publishStagedUpload({
     // 删就一直占着用户的空间。新文件已经就位，删不掉不算这次上传失败。
     try {
       await remove(aside);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[sync] stale $aside left on the server: $e');
+    }
     return true;
   }
   await remove(aside);
