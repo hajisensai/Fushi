@@ -167,6 +167,31 @@ void main() {
     );
   });
 
+  test('下载 404 重取：可信的包不换成镜像说的包', () async {
+    Future<bool> retries({required bool from, required bool to}) async {
+      UpdateDownloadTarget target(String url, bool trusted) => (
+        version: '9.0.0',
+        asset: UpdateAsset(name: _name, url: url, metadataTrusted: trusted),
+      );
+      try {
+        await UpdateChecker.downloadAssetWithStaleRetry(
+          target: target('old', from),
+          download: (UpdateDownloadTarget t) async => t.asset.url == 'old'
+              ? throw const HttpException('download failed (404): old')
+              : File('new'),
+          reResolveAsset: () async => target('new', to),
+        );
+        return true;
+      } on HttpException {
+        return false;
+      }
+    }
+
+    expect(await retries(from: true, to: false), isFalse);
+    expect(await retries(from: true, to: true), isTrue);
+    expect(await retries(from: false, to: false), isTrue);
+  });
+
   test('没有本机确认的安装入口拒绝镜像说的包', () {
     expect(
       () => HeadlessUpdateFlow.downloadAndApply(

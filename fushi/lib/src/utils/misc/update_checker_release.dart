@@ -1317,7 +1317,6 @@ class UpdateChecker {
         version: version,
         updater: updater,
         customProxy: customProxy,
-        requireTrusted: asset.metadataTrusted,
       ),
     );
 
@@ -1363,9 +1362,12 @@ class UpdateChecker {
         '[Fushi] download asset 404 (stale manifest?); re-resolving manifest',
       );
       final UpdateDownloadTarget? fresh = await reResolveAsset();
-      if (fresh == null || fresh.asset.url == target.asset.url) {
+      if (fresh == null ||
+          fresh.asset.url == target.asset.url ||
+          (target.asset.metadataTrusted && !fresh.asset.metadataTrusted)) {
         // 重取拿不到新 asset，或 URL 未变（asset 真被删且 manifest 尚未更新）——
-        // 无可重试的新目标，冒泡原始 404 走既有失败路径。
+        // 无可重试的新目标，冒泡原始 404 走既有失败路径。原来的包可信、重取只拿到镜像说的也算
+        // 拿不到：这条流可能是自动安装，不能中途换包（BUG-6474）。
         Error.throwWithStackTrace(error, stack);
       }
       debugPrint('[Fushi] retrying download with re-resolved asset url');
@@ -1379,14 +1381,12 @@ class UpdateChecker {
   ///
   /// 通道由 [version] 推断（[channelForUpdateVersion]，下载路径不显式携带 channel）。重取
   /// 用同一个已配代理的 [client]（走 [_fetchReleasesForChannel] 的镜像 manifest 优先 + API
-  /// 回退）。任何失败/无匹配 → 返 null（调用方据此冒泡原始 404）。[requireTrusted]：原来的包信息
-  /// 可信时，重取到镜像给的也算拿不到——这条流可能是自动安装，不能中途换成镜像说的包。
+  /// 回退）。任何失败/无匹配 → 返 null（调用方据此冒泡原始 404）。
   static Future<UpdateDownloadTarget?> _reResolveDownloadAsset({
     required HttpClient client,
     required String version,
     required PlatformUpdater updater,
     required String customProxy,
-    required bool requireTrusted,
   }) async {
     try {
       final UpdateChannel channel = channelForUpdateVersion(version);
@@ -1407,7 +1407,6 @@ class UpdateChecker {
           );
       final UpdateAsset? asset = selection?.asset;
       if (selection == null || asset == null) return null;
-      if (requireTrusted && !asset.metadataTrusted) return null;
       return (version: selection.version, asset: asset);
     } catch (e, stack) {
       ErrorLogService.instance.log('UpdateChecker.reResolveAsset', e, stack);
