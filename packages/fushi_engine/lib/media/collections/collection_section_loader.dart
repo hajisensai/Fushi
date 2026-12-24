@@ -115,7 +115,8 @@ Future<_SectionOverrides> _loadSectionOverrides(
 /// 派生键与刮削结果不是同一季、而路径上的季号又只是线索的文件 → 刮削结果的季号。
 ///
 /// 季号写在文件名上、或目录就是以作品命名的，照派生键（刮削按另一套编号绑定时，分栏仍跟
-/// 用户的文件走）。绑在第 0 季的不改：那是特典匹配，不是对这个季号的结论。
+/// 用户的文件走）。只绑着特典的不改（[FushiDatabase.getScrapedVideoSeasons] 不收它们）：那是
+/// 特典匹配，不是对这个季号的结论。
 Future<Map<String, int>> _scrapedSeasonsOfHinted(
   FushiDatabase db,
   Iterable<MapEntry<String, String>> derivedKeys,
@@ -127,19 +128,27 @@ Future<Map<String, int>> _scrapedSeasonsOfHinted(
   final Set<String> differing = <String>{
     for (final MapEntry<String, String> derived in derivedKeys)
       if (scraped[derived.key] case final int season
-          when season > 0 && season != seasonNumberOfGroupKey(derived.value))
+          when season != seasonNumberOfGroupKey(derived.value))
         derived.key,
   };
   if (differing.isEmpty) return const <String, int>{};
   return <String, int>{
     for (final VideoBookRow row in await db.getVideoBooksByBookUids(differing))
-      if (localEpisodeOfPath(
-            rootRegistry.localPathOrEmpty(row.videoPath),
-          )?.hint !=
-          null)
+      if (seasonFollowsScrape(rootRegistry.localPathOrEmpty(row.videoPath)))
         row.bookUid: scraped[row.bookUid]!,
   };
 }
+
+/// 这个文件的季号只写在目录上、又只是线索：有刮削结果时以刮削结果为准。
+bool seasonFollowsScrape(String path) => localEpisodeOfPath(path)?.hint != null;
+
+/// 本机文件属于第几季，没写按第 1 季。[scrapedSeason] 是刮削绑到的季号
+/// （[FushiDatabase.getScrapedVideoSeasons]），没刮过为 null。与分栏派生键同一判据，不含手动
+/// 分栏。
+int localVideoSeason(String path, {required int? scrapedSeason}) =>
+    scrapedSeason != null && seasonFollowsScrape(path)
+    ? scrapedSeason
+    : parseVideoPath(path).season ?? 1;
 
 CollectionSectionResolution _resolveSection(
   _SectionOverrides overrides,

@@ -14,8 +14,10 @@ import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.
 import 'package:fushi_engine/media/video/metadata/anime_offline_identity_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart'
     show hasIncompleteMalCredits;
+import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart'
+    show TmdbEpisodeMatchRating;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
-    show localEpisodeKeyFor;
+    show kUserVerifiedMatchRating, localEpisodeKeyFor;
 import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart'
     show TmdbCardNumbering;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -457,7 +459,8 @@ class VideoSeasonEvidence {
     required this.localTitle,
     this.resources = const <VideoMetadataWork>[],
     this.indexedTitles = const <String>{},
-    this.storedSeasons = const <String, int>{},
+    this.held = const <String, VideoHeldSeason>{},
+    this.pins = const <String, (int, int)>{},
   });
 
   /// 作品就是凭这个名字认出来的。
@@ -469,8 +472,52 @@ class VideoSeasonEvidence {
   /// 离线标题索引认定同属这部作品的名字（归一化后）。
   final Set<String> indexedTitles;
 
-  /// `bookUid → 库里这个文件现在绑在第几季`（[FushiDatabase.getScrapedVideoSeasons]）。
-  final Map<String, int> storedSeasons;
+  /// `bookUid → 库里这个文件现在绑在第几季`，见 [heldVideoSeasons]。
+  final Map<String, VideoHeldSeason> held;
+
+  /// 用户指定了季集的文件 → 指定的 (季, 集)。
+  final Map<String, (int, int)> pins;
+}
+
+/// 一个文件现在绑在哪一季，以及那次绑定凭的是什么。
+///
+/// 现有数据里只有 [verified] 能和「当时没证据、暂按的」区分开；季号是核对目录名得来还是暂按
+/// 得来，库里没有记。以后记了，就在 [heldVideoSeasons] 里并进 [verified]，判定规则不用动。
+class VideoHeldSeason {
+  const VideoHeldSeason(this.season, {this.verified = false});
+
+  final int season;
+
+  /// 这个文件自己的 AniDB 身份与那一集逐集对上过（集名 / 播出日）。
+  final bool verified;
+}
+
+/// 把库里的绑定（[FushiDatabase.getScrapedVideoBindings]）读成判定要用的季号。
+///
+/// 特典季不算：它说明不了目录是第几季。用户指定过的也不算：指定还在时走
+/// [VideoSeasonEvidence.pins]，已经撤掉的不该再留着。
+Map<String, VideoHeldSeason> heldVideoSeasons(
+  Map<String, List<ScrapedVideoBinding>> bindings,
+) {
+  final Map<String, VideoHeldSeason> held = <String, VideoHeldSeason>{};
+  bindings.forEach((String uid, List<ScrapedVideoBinding> rows) {
+    for (final ScrapedVideoBinding row in rows) {
+      if (row.season <= 0 || row.rating == kUserVerifiedMatchRating) continue;
+      final bool verified = switch (row.rating) {
+        null => false,
+        final String rating =>
+          rating != TmdbEpisodeMatchRating.none.name &&
+              rating != TmdbEpisodeMatchRating.firstAvailable.name,
+      };
+      final VideoHeldSeason? current = held[uid];
+      if (current == null ||
+          (verified && !current.verified) ||
+          (verified == current.verified && row.season < current.season)) {
+        held[uid] = VideoHeldSeason(row.season, verified: verified);
+      }
+    }
+  });
+  return held;
 }
 
 /// [judgeVideoSeasons] 的结果。
@@ -478,9 +525,23 @@ typedef VideoSeasonJudgement = ({
   /// 每个文件的季集键；还没有结论的仍带着线索（[LocalEpisodeKey.undecided]）。
   Map<String, LocalEpisodeKey> keys,
 
-  /// 未定、暂按第 1 季、又没有已有绑定要保的成员：多季映射表认得线索上那一季时按它。
-  Set<String> open,
+  /// 没有结论的目录，一个目录一组：跨站映射表对整组再判一次（[judgeMappedSeason]），它的
+  /// 结论盖过 [keys] 里暂按的季号。用户指定过、或自己核对过分集的文件不在组里。
+  List<Set<String>> open,
 });
+
+/// 映射表对一个目录的线索怎么说。[fits] 是每个文件的集号落不落得进线索上那一季，
+/// [firstHoldsAll] 是缺省的那一季（主源条目）装不装得下整个目录。
+///
+/// 一个目录只有一个结论，不逐文件拆开：
+/// - 一个文件都落不进 → false：目录里写的不是那一季的集号（多半是总集号），按没写季号折算；
+/// - 有落得进的，且那一季装得下全部、或者缺省那一季也装不下 → true：按线索，多出来的文件
+///   留着不绑；
+/// - 只有缺省那一季装得下全部 → null：映射表分不出来。
+bool? judgeMappedSeason(Iterable<bool> fits, {required bool firstHoldsAll}) {
+  if (!fits.contains(true)) return false;
+  return fits.contains(false) && firstHoldsAll ? null : true;
+}
 
 /// 判定目录名上的季号线索说的是不是这部作品的季。
 ///
@@ -492,12 +553,22 @@ typedef VideoSeasonJudgement = ({
 /// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`）。从属于年份的「第 N 季」、
 ///    隔着一层作品目录的数字在解析路径时就已经排除。
 /// 3. **未定**：名字对不上不等于第 1 季，缩写、收藏夹、归档目录看起来一样。线索不丢，搜索
-///    照样带着它；暂按哪一季看旁证，由强到弱：
-///    - 已经绑在线索上那一季（或续作的那一季）→ 保持；
-///    - 暂按第 1 季会和同合集里别的文件抢同一集 → 按线索；
-///    - 已经绑在第 1 季 → 保持；
-///    - 多季映射表里有这一季 → 按线索（由多季扩展落实，见 [VideoSeasonJudgement.open]）；
-///    - 都没有 → 第 1 季。
+///    照样带着它；暂按哪一季由强到弱：
+///
+///    | 依据 | 管多大 | 来自哪里 |
+///    |---|---|---|
+///    | 用户指定的季集 | 只管那个文件 | 用户 |
+///    | 文件自己的 AniDB 身份核对过的绑定 | 只管那个文件 | 文件哈希 |
+///    | 跨站映射表里有 / 没有那一季 | 整个目录 | 映射表 + 各季集数（[judgeMappedSeason]） |
+///    | 库里已有的绑定 | 只管那个文件 | 上一轮 |
+///    | 暂按第 1 季会和同合集别的文件抢同一集 → 按线索 | 目录里还没绑过的文件 | 合集里的文件 |
+///    | 都没有 → 第 1 季 | 目录里还没绑过的文件 | 缺省 |
+///
+/// 上一轮的结果可能只是猜的，所以它只让那个文件待在原处：不替同目录的别的文件作证，也不排在
+/// 任何真实证据前面。目录级的结论每一轮都只由库外的证据重新算出，猜测不会越刮越像真的。
+///
+/// 抢同一集只在第一次安放时有用：已经安放在第 1 季的文件，后来多出来的同集文件更可能是另一个
+/// 版本，不能反过来把它挤走。
 ///
 /// 未定的不管暂按哪一季都要发说明，见 [videoSeasonNotes]。
 VideoSeasonJudgement judgeVideoSeasons(
@@ -507,7 +578,7 @@ VideoSeasonJudgement judgeVideoSeasons(
   final VideoMetadataWork? primary = evidence.resources.firstOrNull;
   if ((primary != null && primary.kind != VideoMetadataMediaKind.tv) ||
       !fileKeys.values.any((LocalEpisodeKey key) => key.hint != null)) {
-    return (keys: fileKeys, open: const <String>{});
+    return (keys: fileKeys, open: const <Set<String>>[]);
   }
   final List<String> raw = <String>[
     for (final VideoMetadataWork work in evidence.resources) ...<String>[
@@ -564,33 +635,50 @@ VideoSeasonJudgement judgeVideoSeasons(
       (undecided[(hint.directory, hint.season)] ??= <String>[]).add(uid);
     }
   });
-  if (undecided.isEmpty) return (keys: keys, open: const <String>{});
+  if (undecided.isEmpty) return (keys: keys, open: const <Set<String>>[]);
 
-  // 暂按第 1 季时各文件要占的位置 → 占它的有几个目录（确定了季号的文件算同一个）。
+  // 暂按第 1 季时各文件要占的位置 → 占它的有几个目录（确定了季号的文件算同一个）。用户指定
+  // 过的文件占的是指定的位置。
   final Map<int, Set<(String, int)?>> claims = <int, Set<(String, int)?>>{};
-  for (final LocalEpisodeKey key in keys.values) {
-    if (key.season == 1) {
-      (claims[key.episode] ??= <(String, int)?>{}).add(null);
-    }
+  void claim(String uid, LocalEpisodeKey key, (String, int)? group) {
+    final ((int, int) at, (String, int)? by) = switch (evidence.pins[uid]) {
+      final (int, int) pin => (pin, null),
+      null => ((1, key.episode), group),
+    };
+    if (at.$1 == 1) (claims[at.$2] ??= <(String, int)?>{}).add(by);
   }
-  undecided.forEach(((String, int) group, List<String> uids) {
-    for (final String uid in uids) {
-      (claims[fileKeys[uid]!.episode] ??= <(String, int)?>{}).add(group);
+
+  keys.forEach((String uid, LocalEpisodeKey key) {
+    if (key.season == 1 || evidence.pins.containsKey(uid)) {
+      claim(uid, key, null);
     }
   });
-  final Set<String> open = <String>{};
   undecided.forEach(((String, int) group, List<String> uids) {
-    final Set<int> stored = <int>{
-      for (final String uid in uids) ?evidence.storedSeasons[uid],
-    };
-    final bool contested = uids.any(
-      (String uid) => claims[fileKeys[uid]!.episode]!.length > 1,
-    );
-    final bool asHinted = stored.any((int season) => season != 1) || contested;
     for (final String uid in uids) {
-      keys[uid] = fileKeys[uid]!.leaveUndecided(asHinted: asHinted);
-      if (!asHinted && stored.isEmpty) open.add(uid);
+      claim(uid, fileKeys[uid]!, group);
     }
+  });
+  final List<Set<String>> open = <Set<String>>[];
+  undecided.forEach(((String, int) group, List<String> uids) {
+    final bool contested = uids.any(
+      (String uid) =>
+          !evidence.pins.containsKey(uid) &&
+          evidence.held[uid]?.season != 1 &&
+          claims[fileKeys[uid]!.episode]!.length > 1,
+    );
+    for (final String uid in uids) {
+      final int? held = evidence.held[uid]?.season;
+      keys[uid] = fileKeys[uid]!.leaveUndecided(
+        asHinted: held == null ? contested : held != 1,
+      );
+    }
+    final Set<String> members = <String>{
+      for (final String uid in uids)
+        if (!evidence.pins.containsKey(uid) &&
+            !(evidence.held[uid]?.verified ?? false))
+          uid,
+    };
+    if (members.isNotEmpty) open.add(members);
   });
   return (keys: keys, open: open);
 }

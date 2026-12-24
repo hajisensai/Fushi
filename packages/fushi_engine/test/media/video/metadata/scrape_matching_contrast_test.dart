@@ -36,8 +36,10 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'scrape_matching_contrast_expected.dart';
+import 'scrape_season_matrix_baseline.dart';
 
 part 'scrape_season_evidence_matrix.part.dart';
+part 'scrape_season_invariants.part.dart';
 
 const VideoMetadataProviderKind _anidb = VideoMetadataProviderKind.anidb;
 const VideoMetadataProviderKind _mal = VideoMetadataProviderKind.mal;
@@ -64,6 +66,8 @@ void main() {
   tearDown(() => h.dispose());
 
   _seasonEvidenceMatrix(() => h);
+  _seasonInvariants(() => h);
+  _seasonRegressions(() => h);
 
   void contrast(String name, Future<void> Function() run) {
     test(name, () async {
@@ -1846,12 +1850,33 @@ void main() {
       expect(h.directorySeasonNoted, isTrue);
     });
 
-    for (final (String name, bool down, int? sequelCount)
-        in <(String, bool, int?)>[
-          ('条目拉取失败', true, 3),
-          ('条目没写集数', false, null),
+    // 条目没写集数、但已经列出分集的，照列出来的折算，资料就是取全的；连分集都没列的，文件已经
+    // 靠 TMDB 落到第 2 季第 1 集，TMDB 又取全了，剩下两行是哪边都没有的旧空集。
+    for (final (String name, bool down, int? sequelCount, List<String> second)
+        in <(String, bool, int?, List<String>)>[
+          (
+            '条目拉取失败，库里的第 2 季保留',
+            true,
+            3,
+            <String>[
+              'S2E1 M2-1 ← book-0',
+              'S2E2 M2-2 ← null',
+              'S2E3 M2-3 ← null',
+            ],
+          ),
+          (
+            '条目没写集数：按已列出的分集',
+            false,
+            null,
+            <String>[
+              'S2E1 N1-1 ← book-0',
+              'S2E2 N1-2 ← null',
+              'S2E3 N1-3 ← null',
+            ],
+          ),
+          ('条目没写集数也没列分集', false, 0, <String>['S2E1 M2-1 ← book-0']),
         ]) {
-      test('S2-keep 续作$name：绝对集号折算不了，库里的第 2 季保留', () async {
+      test('S2-keep 续作$name', () async {
         final SourceLibraryRow source = await one('Show', name: '04');
         await h.storeWith(
           source,
@@ -1877,8 +1902,10 @@ void main() {
                 _work(
                   _mal,
                   '43',
-                  episodeCount: sequelCount,
-                  seasons: plain(1, 'N'),
+                  episodeCount: sequelCount == 0 ? null : sequelCount,
+                  seasons: sequelCount == 0
+                      ? const <VideoMetadataSeason>[]
+                      : plain(1, 'N'),
                 ),
               ],
               worksDown: <String>{if (down) '43'},
@@ -1897,11 +1924,11 @@ void main() {
           ],
         );
         final List<String> rows = await h.bindings();
-        expect(rows.where((String row) => row.startsWith('S2')), <String>[
-          'S2E1 M2-1 ← book-0',
-          'S2E2 M2-2 ← null',
-          'S2E3 M2-3 ← null',
-        ], reason: rows.join('\n'));
+        expect(
+          rows.where((String row) => row.startsWith('S2')),
+          second,
+          reason: rows.join('\n'),
+        );
         expect(await h.boundKeys(), <String>['S2E1 ← book-0']);
         if (down) expect(h.notes, contains(contains('资料拉取失败')));
       });

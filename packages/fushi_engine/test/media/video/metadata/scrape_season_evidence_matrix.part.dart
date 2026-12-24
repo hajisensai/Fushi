@@ -156,75 +156,6 @@ String? _matrixTruth(
   return 'S${layout.season}E${multi && layout.season == 1 ? 3 : 1}';
 }
 
-/// 拆分决策模块那一版（fb652ba67c1，#5757）上跑同一矩阵的结果：`目录写法|资料源` → 八格是否
-/// 正确，位次 = 多季 1 + 重刮 2 + 部分失败 4。基线对的格子一格都不许变差。
-const Map<String, String> _matrixBaselineRight = <String, String>{
-  '作品名+季|anidb': '11111111',
-  '作品名+季|mal': '11111111',
-  '作品名+季|tmdb': '00000000',
-  '作品名+季|bangumi': '01110111',
-  '译名+季|anidb': '11111111',
-  '译名+季|mal': '11111111',
-  '译名+季|tmdb': '00010001',
-  '译名+季|bangumi': '01110111',
-  '缩写+季|anidb': '11111111',
-  '缩写+季|mal': '11111111',
-  '缩写+季|tmdb': '00000000',
-  '缩写+季|bangumi': '01110111',
-  '缩写/季目录|anidb': '11111111',
-  '缩写/季目录|mal': '11111111',
-  '缩写/季目录|tmdb': '00000000',
-  '缩写/季目录|bangumi': '01110111',
-  '收藏夹/季目录|anidb': '11111111',
-  '收藏夹/季目录|mal': '11111111',
-  '收藏夹/季目录|tmdb': '00010001',
-  '收藏夹/季目录|bangumi': '01110111',
-  '归档：播出季度|anidb': '00000011',
-  '归档：播出季度|mal': '00000011',
-  '归档：播出季度|tmdb': '11111111',
-  '归档：播出季度|bangumi': '00000011',
-  '归档：分卷|anidb': '00000011',
-  '归档：分卷|mal': '00000011',
-  '归档：分卷|tmdb': '11111111',
-  '归档：分卷|bangumi': '00000011',
-  '祖父：作品名+季|anidb': '00111111',
-  '祖父：作品名+季|mal': '00111111',
-  '祖父：作品名+季|tmdb': '00000000',
-  '祖父：作品名+季|bangumi': '01110111',
-  '祖父：缩写+季|anidb': '00111111',
-  '祖父：缩写+季|mal': '00111111',
-  '祖父：缩写+季|tmdb': '00000000',
-  '祖父：缩写+季|bangumi': '01110111',
-  '祖父：归档|anidb': '00000000',
-  '祖父：归档|mal': '00000000',
-  '祖父：归档|tmdb': '11111111',
-  '祖父：归档|bangumi': '00000011',
-  '无作品名：季目录|anidb': '11111111',
-  '无作品名：季目录|mal': '11111111',
-  '无作品名：季目录|tmdb': '00010001',
-  '无作品名：季目录|bangumi': '01110111',
-  '无作品名：播出季度|anidb': '00000011',
-  '无作品名：播出季度|mal': '00000011',
-  '无作品名：播出季度|tmdb': '11111111',
-  '无作品名：播出季度|bangumi': '00000011',
-  '无作品名：分卷|anidb': '00000011',
-  '无作品名：分卷|mal': '00000011',
-  '无作品名：分卷|tmdb': '11111111',
-  '无作品名：分卷|bangumi': '00000011',
-  '裸数字：作品名|anidb': '11111111',
-  '裸数字：作品名|mal': '11111111',
-  '裸数字：作品名|tmdb': '00000000',
-  '裸数字：作品名|bangumi': '00000000',
-  '裸数字：缩写|anidb': '11111111',
-  '裸数字：缩写|mal': '11111111',
-  '裸数字：缩写|tmdb': '00000000',
-  '裸数字：缩写|bangumi': '00000000',
-  '裸数字：归档|anidb': '00000011',
-  '裸数字：归档|mal': '00000011',
-  '裸数字：归档|tmdb': '11111111',
-  '裸数字：归档|bangumi': '11111111',
-};
-
 const List<VideoMetadataProviderKind> _matrixPrimaries =
     <VideoMetadataProviderKind>[_anidb, _mal, _tmdb, _bangumi];
 
@@ -238,7 +169,7 @@ String _matrixKey(
     '${layout.name}|${primary.name}|${multi ? '多季' : '单季'}|'
     '${stored ? '重刮' : '首刮'}|${down ? '部分失败' : '取全'}';
 
-/// 每一格：绑到正确的分集；不然就得是基线本来也错、而且发了「没能核对」的说明。
+/// 每一格：绑到正确的分集；不然就得是基线本来也错、发了说明、而且登记在未解决清单里。
 void _seasonEvidenceMatrix(_Harness Function() harness) {
   final String? dump = Platform.environment['SEASON_MATRIX_DUMP'];
   group('matrix：目录季号判定', () {
@@ -274,22 +205,25 @@ void _seasonEvidenceMatrix(_Harness Function() harness) {
                   down: down,
                 ) ??
                 '-';
+            final String right = cell.target == truth ? '1' : '0';
             if (dump != null) {
-              File(dump).writeAsStringSync(
-                '$key|$truth|${cell.target}|${cell.first}|${cell.second}|'
-                '${cell.noted}\n',
-                mode: FileMode.append,
+              _dumpMatrixCell(
+                dump,
+                key,
+                right: right,
+                noted: cell.noted,
+                detail: '$truth ${cell.target} ${cell.first} ${cell.second}',
               );
               return;
             }
-            if (cell.target != truth) {
-              expect(
-                _matrixBaselineRight['${layout.name}|${primary.name}']![bits],
-                '0',
-                reason: '基线绑对的格子变成了 ${cell.target}（应为 $truth）',
-              );
-              expect(cell.noted, isTrue, reason: '绑到 ${cell.target}，没发说明');
-            }
+            _checkMatrixCell(
+              key,
+              right: right,
+              noted: cell.noted,
+              // 译名、缩写认不认得要看资料里有没有；没有那一集可绑的格子不算确定。
+              certain: _certainLayouts.contains(layout.name) && truth != '-',
+              reason: '绑到 ${cell.target}，应为 $truth',
+            );
             if (multi) expect(cell.first, 'S1E1', reason: '首季的文件被挤掉');
             if (stored && truth.startsWith('S2')) {
               expect(cell.second, 3, reason: '第 2 季的旧分集被删');

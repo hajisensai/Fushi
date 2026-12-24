@@ -1,0 +1,693 @@
+part of 'scrape_matching_contrast_test.dart';
+
+/// 判定规则对任何输入都要成立的几条性质，在「目录写法 × 资料源 × 之后发生的事」上逐格跑：
+///
+/// * 同一输入连续重刮，绑定与说明都不变；
+/// * 改动、钉死、增删一个文件，同目录其他文件原本绑对的不变；
+/// * 证据暂缺后恢复，结果等于一开始就有证据；
+/// * 拆分决策模块那一版绑对的文件不变差；
+/// * 说明说的就是实际绑到的季，确定又绑对的不发说明。
+///
+/// 每格都是同一目录三个文件（第 1～3 集）。
+
+/// 名字本身就足以下结论的写法：绑对时不得发说明。
+const Set<String> _certainLayouts = <String>{
+  '作品名+季',
+  '归档：播出季度',
+  '祖父：作品名+季',
+  '祖父：归档',
+  '无作品名：季目录',
+  '无作品名：播出季度',
+  '裸数字：作品名',
+};
+
+/// 比基线差、而且没有新字段就改不了的格子。基线那时从不看已有绑定：名字对不上一律按第 1 季，
+/// 归档目录恰好对，缩写目录（同一资料源的「原本绑对」）每次重刮都被改错。两种目录的输入除了
+/// 名字完全一样，保住后者就会留住前者。
+const Set<String> _traded = <String>{
+  // 库里原来就错绑在第 2 季：没有证据说它错，待在原处并说明。
+  '归档：分卷|tmdb|原本绑错',
+  '无作品名：分卷|tmdb|原本绑错',
+  '裸数字：归档|tmdb|原本绑错',
+  '裸数字：归档|bangumi|原本绑错',
+  // 首刮暂按第 1 季绑上了；基线一个文件都没绑过，条目换成首季后也就碰巧「没绑错」。
+  '译名+季|bangumi|加入首季同集',
+  '缩写+季|bangumi|加入首季同集',
+  '缩写/季目录|bangumi|加入首季同集',
+  '收藏夹/季目录|bangumi|加入首季同集',
+  '祖父：缩写+季|bangumi|加入首季同集',
+};
+
+/// 首刮之后发生的事。
+enum _SeasonEvent {
+  /// 什么都没变。
+  again('重刮'),
+
+  /// 首刮没有指定作品，靠搜索认出来。
+  automatic('自动识别'),
+
+  /// 三个文件原本都绑在正确的季上。
+  storedRight('原本绑对'),
+
+  /// 三个文件原本都绑在另一季上。
+  storedWrong('原本绑错'),
+
+  /// 用户把第三个文件钉到特典。
+  pinSpecial('钉到特典'),
+
+  /// 用户把第三个文件钉到第 3 季。
+  pinThird('钉到第 3 季'),
+
+  /// 用户把第三个文件钉到它正确的位置。
+  pinRight('钉到正确位置'),
+
+  /// 首季目录里多了第 1 集的另一个版本。
+  addDuplicate('加入首季同集'),
+
+  /// 移走第三个文件。
+  remove('移走一个'),
+
+  /// 同一目录多了第 4 集。
+  addNext('加入下一集'),
+
+  /// 首刮时跨站映射表打不开。
+  mappingDown('映射表打不开后恢复'),
+
+  /// 首刮时跨站映射表还没收录续作。
+  mappingShort('映射表收录续作');
+
+  const _SeasonEvent(this.label);
+  final String label;
+}
+
+extension on _Harness {
+  Future<MediaCollectionRow> get _collection async =>
+      (await db.getAllMediaCollections()).first;
+
+  /// 往已有合集里加一个文件，[name] 相对来源根目录。
+  Future<void> addFile(SourceLibraryRow source, String uid, String name) async {
+    final File file = File(
+      p.joinAll(<String>[directory.path, 'Library', ...name.split('/')]),
+    );
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(<int>[0]);
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(p.basename(name)),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
+        sourceId: Value<int?>(source.id),
+      ),
+    );
+    await db.addToCollection((await _collection).id, MediaKind.video, uid);
+  }
+
+  Future<void> removeFile(String uid) async {
+    await db.removeAllFromCollection(
+      (await _collection).id,
+      <CollectionMemberKey>[
+        (mediaType: MediaKind.video.dbValue, entryKey: uid),
+      ],
+      userIntent: false,
+    );
+    await db.customStatement(
+      'DELETE FROM video_books WHERE book_uid = ?',
+      <Object?>[uid],
+    );
+  }
+
+  /// `文件 → S季E集`。
+  Future<Map<String, String>> placed() async => <String, String>{
+    for (final String line in await boundKeys())
+      line.split(' ← ')[1]: line.split(' ← ')[0],
+  };
+
+  /// 本轮的季号说明。
+  List<String> get seasonNotes => <String>[
+    for (final String note in notes)
+      if (note.startsWith('目录「')) note,
+  ];
+}
+
+/// 三季、每季三集，外加两集特典；MAL / AniDB 拆成两个条目，Bangumi 一个条目一季。
+Future<void> Function(SourceLibraryRow, {String? fribb, bool automatic})
+_eventScrape(_Harness h, VideoMetadataProviderKind primary) {
+  List<VideoMetadataSeason> seasons(String prefix, Iterable<int> numbers) =>
+      <VideoMetadataSeason>[
+        for (final int s in numbers)
+          _season(s, <_Ep>[
+            for (int e = 1; e <= 3; e++) (s * 100 + e, '$prefix$s-$e', null),
+          ]),
+      ];
+  final bool perSeason = primary == _mal || primary == _anidb;
+  final String first = primary == _anidb ? '100' : '42';
+  final String second = primary == _anidb ? '101' : '43';
+  return (
+    SourceLibraryRow source, {
+    String? fribb = _fribbCours,
+    bool automatic = false,
+  }) => h.scrape(
+    source,
+    primary: primary,
+    confirmed: automatic ? null : _lookup(primary, first, _tv),
+    fribb: perSeason ? fribb : null,
+    providers: <_Provider>[
+      _Provider(
+        primary,
+        <VideoMetadataWork>[
+          _work(
+            primary,
+            first,
+            episodeCount: perSeason ? 3 : null,
+            originalTitle: primary == _tmdb ? '无职转生' : null,
+            seasons: seasons('T', switch (primary) {
+              _tmdb => const <int>[0, 1, 2, 3],
+              _bangumi => const <int>[1],
+              _ => const <int>[0, 1],
+            }),
+          ),
+          if (perSeason)
+            _work(
+              primary,
+              second,
+              title: 'Show Sequel',
+              episodeCount: 3,
+              seasons: seasons('U', const <int>[1]),
+            ),
+        ],
+        unlisted: <String>{second},
+      ),
+    ],
+  );
+}
+
+String _eventKey(
+  _MatrixLayout layout,
+  VideoMetadataProviderKind primary,
+  _SeasonEvent event,
+) => '${layout.name}|${primary.name}|${event.label}';
+
+void _seasonInvariants(_Harness Function() harness) {
+  group('matrix：季号判定的不变量', () {
+    for (final _MatrixLayout layout in _matrixLayouts) {
+      for (final VideoMetadataProviderKind primary in _matrixPrimaries) {
+        final bool perSeason = primary == _mal || primary == _anidb;
+        for (final _SeasonEvent event in _SeasonEvent.values) {
+          // 只有逐季条目的资料源用跨站映射表。
+          if (!perSeason &&
+              (event == _SeasonEvent.mappingDown ||
+                  event == _SeasonEvent.mappingShort)) {
+            continue;
+          }
+          test(_eventKey(layout, primary, event), () async {
+            await _runSeasonEvent(harness(), layout, primary, event);
+          });
+        }
+      }
+    }
+  });
+}
+
+Future<void> _runSeasonEvent(
+  _Harness h,
+  _MatrixLayout layout,
+  VideoMetadataProviderKind primary,
+  _SeasonEvent event,
+) async {
+  final bool perSeason = primary == _mal || primary == _anidb;
+  final String key = _eventKey(layout, primary, event);
+  String inLayout(int episode) =>
+      '${layout.folder}/${layout.file}0$episode.mkv';
+  final SourceLibraryRow source = await h.library(
+    <_FileSpec>[for (int e = 1; e <= 3; e++) _FileSpec(inLayout(e))],
+    playlist: 'Show',
+    folder: '',
+  );
+  final Future<void> Function(SourceLibraryRow, {String? fribb, bool automatic})
+  scrape = _eventScrape(h, primary);
+  // Bangumi 一个条目只是一季：合集里有了首季的文件，这个条目就归首季，第 2 季的集它没有。
+  final bool absent =
+      primary == _bangumi &&
+      layout.season == 2 &&
+      event == _SeasonEvent.addDuplicate;
+  String? truth(int episode) => absent ? null : 'S${layout.season}E$episode';
+
+  if (event == _SeasonEvent.storedRight || event == _SeasonEvent.storedWrong) {
+    final int season = event == _SeasonEvent.storedRight
+        ? layout.season
+        : 3 - layout.season;
+    await h.storeWith(
+      source,
+      _work(
+        primary,
+        primary == _anidb ? '100' : '42',
+        seasons: <VideoMetadataSeason>[
+          for (int s = 1; s <= 2; s++)
+            _season(s, <_Ep>[
+              for (int e = 1; e <= 3; e++) (s * 100 + e, 'T$s-$e', null),
+            ]),
+        ],
+      ),
+      <String, (int, int)>{
+        for (int e = 1; e <= 3; e++) 'book-${e - 1}': (season, e),
+      },
+    );
+  }
+  await scrape(
+    source,
+    fribb: switch (event) {
+      _SeasonEvent.mappingDown => 'not json',
+      _SeasonEvent.mappingShort => _fribbShow,
+      _ => _fribbCours,
+    },
+    automatic: event == _SeasonEvent.automatic,
+  );
+  final Map<String, String> before = await h.placed();
+
+  final Set<String> touched = <String>{};
+  switch (event) {
+    case _SeasonEvent.pinSpecial:
+    case _SeasonEvent.pinThird:
+    case _SeasonEvent.pinRight:
+      touched.add('book-2');
+      await h.db.setVideoEpisodeBindingOverride(
+        'book-2',
+        seasonNumber: switch (event) {
+          _SeasonEvent.pinSpecial => 0,
+          _SeasonEvent.pinThird => 3,
+          _ => layout.season,
+        },
+        episodeNumber: event == _SeasonEvent.pinRight ? 3 : 1,
+      );
+    case _SeasonEvent.addDuplicate:
+      touched.add('added');
+      await h.addFile(source, 'added', 'Show/[Sub] Show - 01v2.mkv');
+    case _SeasonEvent.addNext:
+      touched.add('added');
+      await h.addFile(source, 'added', inLayout(4));
+    case _SeasonEvent.remove:
+      touched.add('book-2');
+      await h.removeFile('book-2');
+    case _:
+      break;
+  }
+  await scrape(source);
+  final Map<String, String> after = await h.placed();
+  final List<String> notes = h.seasonNotes;
+  final List<int> judged = <int>[
+    for (int e = 1; e <= 3; e++)
+      if (!touched.contains('book-${e - 1}')) e,
+  ];
+  final String right = <String>[
+    for (final int e in judged) after['book-${e - 1}'] == truth(e) ? '1' : '0',
+  ].join();
+  final String? dump = Platform.environment['SEASON_MATRIX_DUMP'];
+  if (dump != null) {
+    _dumpMatrixCell(
+      dump,
+      key,
+      right: right,
+      noted: notes.isNotEmpty,
+      detail: 'before=$before after=$after',
+    );
+    return;
+  }
+
+  final String state = '首刮 $before\n之后 $after\n说明 $notes';
+  await scrape(source);
+  expect(await h.placed(), after, reason: '同一输入再刮一次变了：$state');
+  expect(h.seasonNotes, notes, reason: '同一输入再刮一次说明变了');
+
+  if (touched.isNotEmpty) {
+    for (final int e in judged) {
+      final String uid = 'book-${e - 1}';
+      if (!absent && before[uid] == truth(e)) {
+        expect(after[uid], truth(e), reason: '动了别的文件，$uid 跟着变：$state');
+      }
+    }
+  }
+
+  if (event == _SeasonEvent.mappingDown || event == _SeasonEvent.mappingShort) {
+    final _Harness fresh = await _Harness.create();
+    addTearDown(fresh.dispose);
+    final SourceLibraryRow same = await fresh.library(
+      <_FileSpec>[for (int e = 1; e <= 3; e++) _FileSpec(inLayout(e))],
+      playlist: 'Show',
+      folder: '',
+    );
+    await _eventScrape(fresh, primary)(same);
+    expect(after, await fresh.placed(), reason: '与一开始就有映射表不同：$state');
+    expect(notes, fresh.seasonNotes);
+  }
+
+  // 说明的内容就是实际绑到的季。
+  for (final String note in notes) {
+    expect(note, contains('写着第 2 季'), reason: note);
+    for (final Match season in RegExp('暂按第 (\\d+) 季').allMatches(note)) {
+      expect(
+        after.values.any((String at) => at.startsWith('S${season.group(1)}E')),
+        isTrue,
+        reason: '说明与绑定不符：$state',
+      );
+    }
+  }
+  _checkMatrixCell(
+    key,
+    right: right,
+    noted: notes.isNotEmpty,
+    certain:
+        _certainLayouts.contains(layout.name) ||
+        (layout.name == '译名+季' && primary == _tmdb),
+    reason: state,
+  );
+  if (perSeason && event == _SeasonEvent.again) {
+    // 映射表里有那一季、首季也装得下的目录都绑到同一季，不拆开。
+    expect(
+      <String>{for (final String at in after.values) at.split('E').first},
+      hasLength(1),
+      reason: state,
+    );
+  }
+}
+
+void _dumpMatrixCell(
+  String path,
+  String key, {
+  required String right,
+  required bool noted,
+  required String detail,
+}) => File(path).writeAsStringSync(
+  '$key\t$right\t$noted\t${detail.replaceAll(RegExp(r'\s+'), ' ')}\n',
+  mode: FileMode.append,
+);
+
+/// 一格的三条判据：基线绑对的文件现在也对；没绑对的必须发了说明并且登记在
+/// [seasonMatrixUnresolved]（登记了又绑对的要划掉）；确定又绑对的不发说明。
+void _checkMatrixCell(
+  String key, {
+  required String right,
+  required bool noted,
+  required bool certain,
+  required String reason,
+}) {
+  final String base = seasonMatrixBaseline[key]!;
+  expect(base, hasLength(right.length), reason: '基线表过期：$key');
+  final bool worse = <bool>[
+    for (int i = 0; i < right.length; i++) base[i] == '1' && right[i] == '0',
+  ].contains(true);
+  expect(worse, _traded.contains(key), reason: '基线 $base，现在 $right：$reason');
+  final bool resolved = !right.contains('0');
+  expect(
+    seasonMatrixUnresolved.contains(key),
+    !resolved,
+    reason: resolved ? '已经绑对，从未解决清单里划掉' : '没绑对又不在未解决清单里：$reason',
+  );
+  if (!resolved) {
+    expect(noted, isTrue, reason: '没绑对也没说明：$reason');
+  } else if (certain) {
+    expect(noted, isFalse, reason: '确定又绑对，不该发说明：$reason');
+  }
+}
+
+/// 具体的回归样本；上面的性质一格三个文件、各季等长，够不着的形状放这里。
+void _seasonRegressions(_Harness Function() harness) {
+  List<VideoMetadataSeason> seasons(String prefix, Map<int, int> counts) =>
+      <VideoMetadataSeason>[
+        for (final MapEntry<int, int> season in counts.entries)
+          _season(season.key, <_Ep>[
+            for (int e = 1; e <= season.value; e++)
+              (season.key * 100 + e, '$prefix${season.key}-$e', null),
+          ]),
+      ];
+  Future<SourceLibraryRow> library(List<String> names) => harness().library(
+    <_FileSpec>[for (final String name in names) _FileSpec(name)],
+    playlist: 'Show',
+    folder: '',
+  );
+
+  /// 首季 [firstCount] 集、续作 [sequelCount] 集；[tmdb] 给出时补充源也有这部剧。
+  Future<void> mal(
+    SourceLibraryRow source, {
+    int firstCount = 3,
+    int sequelEpisodes = 3,
+    int? sequelCount = 3,
+    String fribb = _fribbCours,
+    bool sequelDown = false,
+    bool sequelGone = false,
+    Map<int, int>? tmdb,
+  }) => harness().scrape(
+    source,
+    primary: _mal,
+    confirmed: _lookup(_mal, '42', _tv),
+    fribb: fribb,
+    providers: <_Provider>[
+      _Provider(
+        _mal,
+        <VideoMetadataWork>[
+          _work(
+            _mal,
+            '42',
+            episodeCount: firstCount,
+            seasons: seasons('M', <int, int>{1: firstCount}),
+            extraIds: <(String, String)>[if (tmdb != null) ('tmdb', '7')],
+          ),
+          if (!sequelGone)
+            _work(
+              _mal,
+              '43',
+              title: 'Show Sequel',
+              episodeCount: sequelCount,
+              seasons: seasons('N', <int, int>{1: sequelEpisodes}),
+            ),
+        ],
+        worksDown: <String>{if (sequelDown) '43'},
+      ),
+      if (tmdb != null)
+        _Provider(_tmdb, <VideoMetadataWork>[
+          _work(_tmdb, '7', seasons: seasons('T', tmdb)),
+        ]),
+    ],
+  );
+  Future<void> tmdb(SourceLibraryRow source, {int count = 12}) =>
+      harness().scrape(
+        source,
+        primary: _tmdb,
+        confirmed: _lookup(_tmdb, '60', _tv),
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(
+              _tmdb,
+              '60',
+              seasons: seasons('T', <int, int>{
+                0: 2,
+                1: count,
+                2: count,
+                3: count,
+              }),
+            ),
+          ]),
+        ],
+      );
+  const String archive = 'Best Anime S02/[Sub] Show - ';
+  const String short = 'AoT Season 2/[Sub] Show - ';
+
+  group('undecided：猜测不当证据', () {
+    test('review-pin 归档目录里一个文件钉到特典，其余 11 个不动', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 12; e++)
+          '$archive${e.toString().padLeft(2, '0')}.mkv',
+      ]);
+      await tmdb(source);
+      await harness().db.setVideoEpisodeBindingOverride(
+        'book-2',
+        seasonNumber: 0,
+        episodeNumber: 1,
+      );
+      for (int round = 0; round < 2; round++) {
+        await tmdb(source);
+        expect(await harness().placed(), <String, String>{
+          'book-2': 'S0E1',
+          for (int e = 1; e <= 12; e++)
+            if (e != 3) 'book-${e - 1}': 'S1E$e',
+        });
+      }
+    });
+
+    test('review-dup 12 集归档目录之外多一个第 1 集的 v2，加入移走都不动', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 12; e++)
+          '$archive${e.toString().padLeft(2, '0')}.mkv',
+      ]);
+      final Map<String, String> right = <String, String>{
+        for (int e = 1; e <= 12; e++) 'book-${e - 1}': 'S1E$e',
+      };
+      await tmdb(source);
+      expect(await harness().placed(), right);
+      await harness().addFile(source, 'v2', 'Show/[Sub] Show - 01v2.mkv');
+      await tmdb(source);
+      expect(
+        await harness().placed(),
+        allOf(contains('book-1'), hasLength(12)),
+      );
+      expect(
+        (await harness().placed())..removeWhere(
+          (String uid, String _) => uid == 'v2' || uid == 'book-0',
+        ),
+        <String, String>{...right}..remove('book-0'),
+      );
+      await harness().removeFile('v2');
+      await tmdb(source);
+      expect(await harness().placed(), right);
+    });
+
+    test('review-unpin 撤掉指定后重新判定，不停在指定过的那一集', () async {
+      final SourceLibraryRow source = await library(<String>[
+        '${archive}01.mkv',
+      ]);
+      await harness().db.setVideoEpisodeBindingOverride(
+        'book-0',
+        seasonNumber: 3,
+        episodeNumber: 1,
+      );
+      await tmdb(source);
+      expect(await harness().placed(), <String, String>{'book-0': 'S3E1'});
+      await harness().db.clearVideoEpisodeBindingOverride('book-0');
+      await tmdb(source);
+      expect(await harness().placed(), <String, String>{'book-0': 'S1E1'});
+    });
+
+    for (final (String name, String fribb) in <(String, String)>[
+      ('打不开', 'not json'),
+      ('还没收录续作', _fribbShow),
+    ]) {
+      test('review-map 首刮时映射表$name，恢复后按第 2 季', () async {
+        final SourceLibraryRow source = await library(<String>[
+          '${short}01.mkv',
+        ]);
+        await mal(source, fribb: fribb);
+        expect(await harness().placed(), <String, String>{'book-0': 'S1E1'});
+        expect(harness().seasonNotes.single, contains('暂按第 1 季'));
+        for (int round = 0; round < 2; round++) {
+          await mal(source);
+          expect(await harness().placed(), <String, String>{'book-0': 'S2E1'});
+          expect(harness().seasonNotes.single, contains('暂按第 2 季'));
+        }
+      });
+    }
+
+    test('review-verified 按 AniDB 身份核对过的绑定不被映射表改写，也不带动别的文件', () async {
+      final SourceLibraryRow source = await library(<String>[
+        '${archive}01.mkv',
+        '${archive}02.mkv',
+      ]);
+      await harness().storeWith(
+        source,
+        _work(_mal, '42', seasons: seasons('M', const <int, int>{1: 3})),
+        const <String, (int, int)>{'book-0': (1, 1), 'book-1': (1, 2)},
+      );
+      await harness().db.customStatement(
+        "UPDATE video_metadata_episodes SET anidb_match_rating = 'title' "
+        "WHERE book_uid = 'book-0'",
+      );
+      for (int round = 0; round < 2; round++) {
+        await mal(source);
+        expect(await harness().placed(), <String, String>{
+          'book-0': 'S1E1',
+          'book-1': 'S2E2',
+        });
+      }
+    });
+
+    test('review-map-down 映射表这一轮打不开：库里的第 2 季与绑定保留', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+        'Show Season 2/[Sub] Show - 01.mkv',
+      ]);
+      await mal(source);
+      final List<String> rows = await harness().bindings();
+      expect(await harness().placed(), <String, String>{
+        'book-0': 'S1E1',
+        'book-1': 'S2E1',
+      });
+      await mal(source, fribb: 'not json');
+      expect(await harness().bindings(), rows);
+    });
+
+    test('review-dir 续作只有 3 集、目录里有 4 集：整个目录按第 2 季', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 4; e++) '${short}0$e.mkv',
+      ]);
+      await mal(source);
+      expect(await harness().placed(), <String, String>{
+        'book-0': 'S2E1',
+        'book-1': 'S2E2',
+        'book-2': 'S2E3',
+      });
+      expect(harness().seasonNotes.single, contains('4 个文件'));
+    });
+
+    test('review-dir 首季装得下整个目录、续作装不下：按第 1 季', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 5; e++) '${archive}0$e.mkv',
+      ]);
+      await mal(source, firstCount: 6);
+      expect(await harness().placed(), <String, String>{
+        for (int e = 1; e <= 5; e++) 'book-${e - 1}': 'S1E$e',
+      });
+    });
+
+    test('review-dir 目录里写的是总集号：折算到续作', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 4; e <= 6; e++) '${short}0$e.mkv',
+      ]);
+      await mal(source);
+      expect(await harness().placed(), <String, String>{
+        'book-0': 'S2E1',
+        'book-1': 'S2E2',
+        'book-2': 'S2E3',
+      });
+    });
+
+    for (final (String name, int? count, bool gone, bool down, bool clean)
+        in <(String, int?, bool, bool, bool)>[
+          ('没写集数', null, false, false, true),
+          ('条目已下架', 3, true, false, true),
+          ('拉取失败', 3, false, true, false),
+        ]) {
+      test('review-stale 续作$name：旧的重复空集${clean ? '清掉' : '保留'}', () async {
+        final SourceLibraryRow source = await library(<String>[
+          'Show/[Sub] Show - 01.mkv',
+          'Show/[Sub] Show - 04.mkv',
+        ]);
+        await harness().storeWith(
+          source,
+          _work(
+            _mal,
+            '42',
+            seasons: seasons('old', const <int, int>{1: 6, 2: 1}),
+          ),
+          const <String, (int, int)>{'book-0': (1, 1), 'book-1': (2, 1)},
+        );
+        await mal(
+          source,
+          sequelCount: count,
+          sequelGone: gone,
+          sequelDown: down,
+          tmdb: const <int, int>{1: 6},
+        );
+        final List<String> rows = await harness().bindings();
+        expect(
+          rows.where((String row) => row.endsWith('book-1')),
+          hasLength(1),
+          reason: rows.join('\n'),
+        );
+        // 第 4 集只该有一行：要么在首季按 TMDB 编号，要么在第 2 季。
+        expect(
+          rows.length,
+          clean ? 6 : greaterThan(6),
+          reason: rows.join('\n'),
+        );
+      });
+    }
+  });
+}

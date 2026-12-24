@@ -6,13 +6,11 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
     show MediaServerBrowser;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show collectionGroupKeyForFilename, seasonNumberOfGroupKey;
+import 'package:fushi_engine/media/collections/collection_section_loader.dart'
+    show localVideoSeason;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
-    show
-        VideoNameInfo,
-        parseVideoFilename,
-        parseVideoPath,
-        parsedEpisodeNumbersOf;
+    show VideoNameInfo, parseVideoFilename, parsedEpisodeNumbersOf;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
@@ -171,6 +169,12 @@ Future<List<CollectionEpisodeSlot>> loadCollectionEpisodeSlots({
   final Map<String, String> localUidByRemoteId = pairRemoteEpisodesWithLocal(
     local: localMembers,
     remote: remoteMembers,
+    // 只有真要配对时才查。
+    scrapedSeasons: localMembers.isEmpty || remoteMembers.isEmpty
+        ? const <String, int>{}
+        : await repository.scrapedSeasons(<String>[
+            for (final VideoBookRow row in localMembers) row.bookUid,
+          ]),
   );
   final Map<String, RemoteVideoInfo> mirrorByLocalUid =
       <String, RemoteVideoInfo>{
@@ -238,18 +242,23 @@ typedef CollectionEpisodeIdentity = ({int season, int episode});
 /// 共用同一判据，两处的集数口径因此一致。
 ///
 /// 身份 = (季号, 集号)：本地从真实文件路径整批解析（与集卡序号同一个
-/// [parsedEpisodeNumbersOf]，季号走 [parseVideoPath] 的父目录回落），远端从
+/// [parsedEpisodeNumbersOf]，季号走 [localVideoSeason] 的父目录回落），远端从
 /// [RemoteVideoInfo.parseName] 解析（互联 host 下发的文件名；媒体服务器 / 旧 host
 /// 回落标题，媒体服务器标题是 `剧名 S01E02 集名`）。它不是路径，故走
 /// [parseVideoFilename]——`Fate/Zero` 这种带斜杠的剧名不能被当成目录切开。季号只写在
 /// host 目录上时文件名里没有，取 host 按完整路径算好下发的分栏
 /// （[RemoteVideoInfo.sectionKey]），两侧才是同一把键（BUG-6451）。
 ///
+/// host 的分栏跟着它的刮削结果走，本机也得一样：[scrapedSeasons] 是本机刮削后绑到的季号
+/// （[FushiDatabase.getScrapedVideoSeasons]），目录上的季号只是线索时以它为准（BUG-6463）。
+/// 不能换成本机的生效分栏：那里面有用户手动拖过的分栏，说的是摆在哪，不是哪一集。
+///
 /// 只配**两边各自唯一**的身份：同一身份在本地或远端出现多次（多版本、解析撞号）
 /// 时宁可不并，也不把两集错并成一集；解析不出集号的（PV / 特典 / 电影）一律不并。
 Map<String, String> pairRemoteEpisodesWithLocal({
   required List<VideoBookRow> local,
   required List<RemoteVideoInfo> remote,
+  required Map<String, int> scrapedSeasons,
 }) {
   if (local.isEmpty || remote.isEmpty) return const <String, String>{};
   final List<int?> localEpisodes = parsedEpisodeNumbersOf(<String>[
@@ -262,11 +271,10 @@ Map<String, String> pairRemoteEpisodesWithLocal({
     final int? episode = localEpisodes[i];
     if (episode == null) continue;
     final CollectionEpisodeIdentity identity = (
-      season:
-          parseVideoPath(
-            rootRegistry.localPathOrEmpty(local[i].videoPath),
-          ).season ??
-          1,
+      season: localVideoSeason(
+        rootRegistry.localPathOrEmpty(local[i].videoPath),
+        scrapedSeason: scrapedSeasons[local[i].bookUid],
+      ),
       episode: episode,
     );
     // 撞号 → 记 null（该身份作废），不按先来后到挑一个。
@@ -311,6 +319,7 @@ Map<String, String> pairRemoteEpisodesWithLocal({
 Set<String> remoteEpisodesMirroredLocally({
   required List<VideoBookRow> local,
   required List<RemoteVideoInfo> remote,
+  required Map<String, int> scrapedSeasons,
   required int? Function(String entryKey) collectionOfEntry,
 }) {
   if (local.isEmpty || remote.isEmpty) return const <String>{};
@@ -336,7 +345,11 @@ Set<String> remoteEpisodesMirroredLocally({
     final List<VideoBookRow>? locals = localByCollection[cid];
     if (locals == null) return;
     mirrored.addAll(
-      pairRemoteEpisodesWithLocal(local: locals, remote: members).keys,
+      pairRemoteEpisodesWithLocal(
+        local: locals,
+        remote: members,
+        scrapedSeasons: scrapedSeasons,
+      ).keys,
     );
   });
   return mirrored;

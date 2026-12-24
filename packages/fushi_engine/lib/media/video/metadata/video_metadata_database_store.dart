@@ -500,12 +500,27 @@ class VideoMetadataDatabaseStore {
         seasonIds[row.seasonNumber] = row.id;
       }
 
+      // 这一轮动手之前各集绑着谁：抢同一集时原来那个不让位，没换文件的保留 AniDB 身份与
+      // 评级。都要在下面解绑之前读。
+      final Map<(int, int), VideoMetadataEpisodeRow> boundBefore =
+          <(int, int), VideoMetadataEpisodeRow>{
+            for (final VideoMetadataSeasonEpisodes stored
+                in await database.getVideoMetadataSeasonsWithEpisodes(workId))
+              for (final VideoMetadataEpisodeRow row in stored.episodes)
+                if (row.bookUid != null)
+                  (stored.season.seasonNumber, row.episodeNumber): row,
+          };
       final Map<(int, int), VideoBookRow> localEpisodeBooks =
           _localEpisodeBooks(
             localWork.members,
             episodeOverrides,
             additionalEpisodeBindings,
             userVerifiedBooks: userVerifiedBooks,
+            incumbents: <(int, int), String>{
+              for (final MapEntry<(int, int), VideoMetadataEpisodeRow> row
+                  in boundBefore.entries)
+                row.key: row.value.bookUid!,
+            },
           );
       await _clearReassignedEpisodeBooks(
         localEpisodeBooks: localEpisodeBooks,
@@ -549,28 +564,35 @@ class VideoMetadataDatabaseStore {
                           episode.episodeNumber,
                         )] ??
                         anidbEpisodeXrefs[bookUid];
-              final VideoMetadataEpisodeRow? existing =
-                  existingEpisodes[episode.episodeNumber];
-              final bool keepExisting =
-                  xref == null &&
-                  existing != null &&
-                  existing.bookUid != null &&
-                  existing.bookUid == bookUid;
+              final (int, int) slot = (
+                episode.seasonNumber,
+                episode.episodeNumber,
+              );
+              final VideoMetadataEpisodeRow? before = boundBefore[slot];
+              final VideoMetadataEpisodeRow? kept =
+                  xref == null && before != null && before.bookUid == bookUid
+                  ? before
+                  : null;
+              // 用户指定的绑定不论有没有 AniDB 身份都标出来；指定撤掉之后不再留着，那一行
+              // 从此只是照资料绑的。
+              final String? rating =
+                  xref?.matchRating ??
+                  (userVerifiedBooks.contains(bookUid) &&
+                          localEpisodeBooks[slot]?.bookUid == bookUid
+                      ? kUserVerifiedMatchRating
+                      : kept?.anidbMatchRating == kUserVerifiedMatchRating
+                      ? null
+                      : kept?.anidbMatchRating);
               return VideoMetadataEpisodesCompanion.insert(
                 seasonId: seasonId,
                 bookUid: Value<String?>(bookUid),
                 anidbEpisodeId: Value<int?>(
-                  xref?.episodeId ??
-                      (keepExisting ? existing.anidbEpisodeId : null),
+                  xref?.episodeId ?? kept?.anidbEpisodeId,
                 ),
                 anidbEpisodeNumber: Value<String?>(
-                  xref?.episodeNumber ??
-                      (keepExisting ? existing.anidbEpisodeNumber : null),
+                  xref?.episodeNumber ?? kept?.anidbEpisodeNumber,
                 ),
-                anidbMatchRating: Value<String?>(
-                  xref?.matchRating ??
-                      (keepExisting ? existing.anidbMatchRating : null),
-                ),
+                anidbMatchRating: Value<String?>(rating),
                 episodeNumber: episode.episodeNumber,
                 absoluteNumber: Value<int?>(
                   episode.absoluteNumber ??
@@ -1859,29 +1881,43 @@ class VideoMetadataDatabaseStore {
   /// > 显式指定的季集号（[episodeOverrides]，如媒体服务器当前有效分集 / 外部绑定）
   /// > 其余按文件名解析的行（先到先得，一集只能有一本书），再把一文件多集的额外键补进去
   /// （同样先到先得，不抢别的文件的主集）。
+  ///
+  /// 同一级里几个文件抢一集时，[incumbents]（`(季, 集) → 现在绑着它的文件`）优先：合集里多放
+  /// 进一个版本，不该按排列顺序把原来那个挤掉。
   static Map<(int, int), VideoBookRow> _localEpisodeBooks(
     Iterable<VideoBookRow> books,
     Map<String, (int, int)> episodeOverrides,
     AnidbAdditionalEpisodeBindings additionalEpisodeBindings, {
     Set<String> userVerifiedBooks = const <String>{},
+    Map<(int, int), String> incumbents = const <(int, int), String>{},
   }) {
     final Map<(int, int), VideoBookRow> result = <(int, int), VideoBookRow>{};
-    final List<VideoBookRow> ordered = <VideoBookRow>[
-      for (final VideoBookRow book in books)
-        if (userVerifiedBooks.contains(book.bookUid)) book,
-      for (final VideoBookRow book in books)
-        if (!userVerifiedBooks.contains(book.bookUid) &&
-            episodeOverrides.containsKey(book.bookUid))
-          book,
-      for (final VideoBookRow book in books)
-        if (!userVerifiedBooks.contains(book.bookUid) &&
-            !episodeOverrides.containsKey(book.bookUid))
-          book,
+    final List<List<VideoBookRow>> ranks = <List<VideoBookRow>>[
+      <VideoBookRow>[],
+      <VideoBookRow>[],
+      <VideoBookRow>[],
     ];
-    for (final VideoBookRow book in ordered) {
-      final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides)?.key;
-      if (key == null) continue;
-      result.putIfAbsent(key, () => book);
+    for (final VideoBookRow book in books) {
+      ranks[userVerifiedBooks.contains(book.bookUid)
+              ? 0
+              : episodeOverrides.containsKey(book.bookUid)
+              ? 1
+              : 2]
+          .add(book);
+    }
+    for (final List<VideoBookRow> rank in ranks) {
+      final Map<(int, int), VideoBookRow> taken = <(int, int), VideoBookRow>{};
+      for (final VideoBookRow book in rank) {
+        final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides)?.key;
+        if (key == null) continue;
+        if (!taken.containsKey(key) || incumbents[key] == book.bookUid) {
+          taken[key] = book;
+        }
+      }
+      taken.forEach(
+        ((int, int) key, VideoBookRow book) =>
+            result.putIfAbsent(key, () => book),
+      );
     }
     for (final VideoBookRow book in books) {
       final Map<(int, int), AnidbEpisodeXref>? extra =
