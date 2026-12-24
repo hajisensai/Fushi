@@ -44,7 +44,9 @@ jobs:
   # **全量**（unit-tests 9 片 + 包测试 + R8 / JVM）只在下列情况跑：
   #   * 不是 pull_request 事件：`gh workflow run main.yml --ref <分支>` 就是「在这条分支上
   #     跑全量」，结果挂在同一个 head commit 上，PR 页看得到；
-  #   * 目标分支不是 develop（进 main 的 PR）、fork PR（选测工具来自 PR 自己的代码，不可信）；
+  #   * 目标分支不是 develop（进 main 的 PR）；fork PR 不再一律全量（2026-12-24：一位外来作者
+  #     22 个 PR 同时在排，占住了大半个队列）。它的 run 写不了 gate，绿不绿都不放行：能放行它的
+  #     只有本机门，那边对 fork 照旧跑全量（local_gate.dart hostedFullReason）；
   #   * PR 带 `full-ci` 标签（push 时读标签；先打标签再推，或打完后手动 dispatch）；
   #   * 改了选测看不见影响面的东西：原生 / 插件集合 / pubspec / 测试基础设施 /
   #     workflow 自身（下面的 pattern；它加上只编 APK 的 apk_only 必须盖住 R8 门 pattern，
@@ -206,7 +208,6 @@ jobs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
-        IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
         HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
       run: |
         set -euo pipefail
@@ -250,7 +251,6 @@ jobs:
           full "could not match full-suite inputs"
         fi
         [ "$BASE_REF" = "develop" ] || full "base branch is $BASE_REF"
-        [ "$IS_FORK" != "true" ] || full "fork PR"
         [ "$HAS_FULL_LABEL" != "true" ] || full "full-ci label"
         echo "full=false" >> "$GITHUB_OUTPUT"
         # Package tests read these trees (AnkiDroid channel sources, native build
