@@ -1606,7 +1606,7 @@ schema `40021`：`relay_segs`（收段时留下的可转发作者段，不封装
    `digest_heal`（整个重建，冲突中心 / 诊断用），一轮同步里不调。
 5. **收段让路**：`ingest` 带 `maxItems`，`Receiver::with_budget` 数「落进日志 + 新进等待缓冲」的项，用完时停在原生段
    的下一项之前（已落的是日志前缀，下一事务再交同一段时按本机已有跳过，只重算链）。Dart `SrsDbStore.sync2IngestBatch`
-   按 `SrsIngestPace`（256 项起步，按上一片用时调到约 400 毫秒，BUG-6384）循环，每片一次 `_sync2IngestStep`（各进一次写锁），作答在两片之间插进来；各片计数
+   按 `SrsIngestPace`（256 项起步，按上一片用时调到约 400 毫秒，BUG-6416）循环，每片一次 `_sync2IngestStep`（各进一次写锁），作答在两片之间插进来；各片计数
    合成一份回包。实测（`ingest_slices_a_large_batch_into_budgeted_transactions`，桌面 quick profile）：1500 条操作、
    每片 ≤ 200 项、8 个事务，最慢一片约 0.47 s（大半是每片重新解开整段的开销）。收段会话期间 RWKV 刷新推迟到
    `ingest_end`（`an_ingest_session_holds_the_rwkv_key_until_it_ends`）。
@@ -2375,7 +2375,7 @@ SCHEMA 不动（40021）。
    记到 `srs_meta` 的 `gen4_oldrun/<col>/<位置>\n<路径>`（值 = 这一轮清单指纹）下，与落库同事务提交；最后一次不带段、带
    `settle` 与清单的收尾按清单重算待读列表，每一段都在同一指纹名下有结论、围栏也立好了才记指纹并清掉累计
    （`Receiver::finish_oldroot`）。清单中途变了，累计不算，下一轮重来。`oldroot_scan` 回包加 `fp`；`oldroot_ingest`
-   必须带 `fp`，回包加 `rest` / `spent` / `drainMore`；Dart `srsSync4TakeOldRoot` 按 `SrsIngestPace`（256 项起步，BUG-6384）
+   必须带 `fp`，回包加 `rest` / `spent` / `drainMore`；Dart `srsSync4TakeOldRoot` 按 `SrsIngestPace`（256 项起步，BUG-6416）
    切片，一片既没交完段也没新工作就抛 `StateError`。用例：`slices_of_one_round_add_up_to_a_recorded_fingerprint`、
    `old_root_takeover_is_sliced_and_still_records_its_fingerprint`（正序 / 倒序，`maxItems` 3）、Dart
    `srs_sync4_round_test` 的切片与无进展两条。变异：累计查找失效、忽略 `maxItems` → 红。
