@@ -1,11 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart'
-    show
-        FfcDecodedImage,
-        FfcImageFormat,
-        FfcInterpolation,
-        FushiComputeImage;
+    show FfcDecodedImage, FfcImageFormat, FfcInterpolation, FushiComputeImage;
 import 'package:fushi_core/fushi_core.dart'
     show NativeLibraryUnavailableError, runIsolateWithRoots;
 import 'package:fushi_engine/media/image_kernels.dart';
