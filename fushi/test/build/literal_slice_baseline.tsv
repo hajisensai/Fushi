@@ -146,7 +146,6 @@ test/lookup/global_lookup_entries_fetch_test.dart	1
 test/lookup/global_lookup_flaky_popup_guard_test.dart	2
 test/lookup/global_lookup_geometry_epoch_test.dart	1
 test/lookup/global_lookup_hotkey_guard_test.dart	2
-test/lookup/global_lookup_inapp_isolation_guard_test.dart	20
 test/lookup/global_lookup_live_resize_guard_test.dart	1
 test/lookup/global_lookup_no_audio_hint_guard_test.dart	3
 test/lookup/global_lookup_offscreen_repark_guard_test.dart	1
@@ -155,7 +154,6 @@ test/lookup/global_lookup_overlay_hidden_guard_test.dart	2
 test/lookup/global_lookup_overwrite_bridge_guard_test.dart	1
 test/lookup/global_lookup_popup_style_guard_test.dart	2
 test/lookup/global_lookup_shadow_guard_test.dart	6
-test/lookup/global_lookup_shell_region_guard_test.dart	9
 test/lookup/global_lookup_status_bar_guard_test.dart	1
 test/lookup/global_lookup_transient_no_owner_guard_test.dart	1
 test/lookup/global_lookup_wheel_passthrough_guard_test.dart	7
