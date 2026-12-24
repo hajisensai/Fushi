@@ -6,7 +6,7 @@
 ## 0. 前提与合规检查
 
 - **黑名单**（`docs/agent/feature-blacklist.md`）：逐条核对，无冲突。本功能不做自动注音（竖排 / 横排只显示词典自带的 ruby）、不引入形态素分词器（翻阅的「前方一致」等是对键表做字符串匹配，查词模式的变形还原 + 最长匹配不动）、不接 AI。
-- **只按 MDict 通用规范 / 事实标准实现**：不为任何一家资源写特例（moopoint 物書堂转换版的 `data-mk-search-query` 占位壳、`monokakido-search/rows-*.js` 私有分类索引、`MONOKAKIDO:80:*` 内部键都不认）。通用 MDX 能稳定提供的分栏只有「词条」（键表）和「全文」（释义全文检索）；「惯用句 / 汉字 / 例句」分栏列为待决 D1。
+- **只按 MDict 通用规范 / 事实标准实现**：不为任何一家资源写特例（moopoint 物書堂转换版的 `data-mk-search-query` 占位壳、`monokakido-search/rows-*.js` 私有分类索引、`MONOKAKIDO:80:*` 内部键都不认）。通用 MDX 能稳定提供的分栏只有「词条」（键表）和「全文」（释义全文检索）；「惯用句 / 汉字 / 例句」分栏列为待决 D1。 **（2026-12-24 用户重开）**：对物書堂转换版认它自带的检索索引、竖排声明与检索占位，见 §7.5；别家资源仍按通用规范。
 - **前置修复**：同一 headword 多条记录全部保留、`@@@LINK=` 解析到目标 headword 的全部记录。这一条在 `D:\fushi-wt\dict-render-survey` 分支上修（未提交改动：`native/fushidicts/fushidicts_src/mdx/mdx_reader.cpp` 的 `target_index` 改成一对多，配 `tests/mdx_duplicate_key_redirect_test.cpp`、`docs/bugs/BUG-6044-mdx-duplicate-key-records.md`）。本 spec 把它当前提，第 1 批开工前它应已合入 `develop`。
 - **命名**：「浏览」模块（在线源）已占用 `browse`（`docs/agent/online-sources.md`）。为避免同词两义，本功能的代码名一律带词典前缀：Dart / i18n 用 `dictBrowse*` / `dict_browse_*`，原生用 `headwords_*`（按数据命名，不按功能命名）。合入时在 `docs/agent/naming.md` 加一行「词典翻阅 → `dictBrowse`（恒带 dict 前缀）」。英文词的最终选择见待决 D9。
 - **架构**：键表索引和 `key.index` 同属词典磁盘格式，放在已有 C++ 模块 `fushidicts` 里扩展（CLAUDE.md「已有 C++ 模块不改写」）；Dart 只发粗粒度命令、不持镜像状态。书签 / 历史是普通用户数据，走 Drift。
@@ -20,7 +20,7 @@
 4. 手机：没有模式开关，改成偏好；查词结果卡片上的「翻阅 ↗」推入候选页 → 词条页。
 5. 桥：查词结果里的 MDX 卡片头部「在 X 中翻阅 ↗」、卡片底部「本词典还有 N 个候选」。
 
-非目标（本 spec 不做）：Yomitan 词典的翻阅（键表形态不同，见待决 D8）；读取任何资源私有的分类索引（待决 D1）；查词模式的任何行为变化（例外：`entry://` 的解析口径见待决 D6）。
+非目标（本 spec 不做）：读取任何资源私有的分类索引（待决 D1）；查词模式的任何行为变化（例外：`entry://` 的解析口径见待决 D6）。
 
 ## 2. 现状事实（已核对代码）
 
@@ -282,7 +282,7 @@ GoldenDict-ng 对 `entry://` 是否限定在当前词典待确认；上面的顺
 
 ### 6.3 竖排
 
-- 判据：MDict 规范里没有「竖排词典」标志，不做自动探测（styles.css 里出现 `writing-mode: vertical-rl` 不能说明整本竖排：大辞林的 styles.css 里横竖规则都有）。改为**每本词典的用户设置**「按竖排显示」（工具栏「縦」按钮切换并记住），总开关是偏好「竖排词典按竖排显示」（设计稿 ④-②），关掉时一律横排。每本词典的设置存哪见 §7.3 / 待决 D12。
+- 判据：MDict 规范里没有「竖排词典」标志，不做自动探测（styles.css 里出现 `writing-mode: vertical-rl` 不能说明整本竖排：大辞林的 styles.css 里横竖规则都有）。改为**每本词典的用户设置**「按竖排显示」（工具栏「縦」按钮切换并记住），总开关是偏好「竖排词典按竖排显示」（设计稿 ④-②），关掉时一律横排。每本词典的设置存哪见 §7.3 / 待决 D12。 **（2026-12-24 改）**：词典自己声明了方向的（物書堂转换版 `settings.ini` 的 `direction`、Yomitan `index.json` 的 `writingMode`）按声明，用户可逐本改；没有声明的仍不猜。
 - 实现：`article` 呈现给正文根容器 `writing-mode: vertical-rl; height: 100%`，横向滚动；滚轮 / 方向键 / 翻页键按视口宽横向翻页（右 → 左）。竖排下 RTL 横向滚动的 `scrollLeft` 正负号在 Chromium 与 WebKit 上口径不同（待确认），翻页逻辑只用 `scrollBy` + 读 `scrollWidth`，并必须 `ssh mac` 在 WKWebView 真机验证（本机 Playwright WebKit 不算数）。
 - 手机竖排时左右滑与横向滚动冲突：竖排下左右滑只滚动，上一条 / 下一条只走底部按钮。
 
@@ -339,12 +339,22 @@ class DictBrowseHistory extends Table {
 |---|---|---|
 | `dict_browse_open_mode` | 枚举串 `lookup` / `browse`，默认 `lookup` | 手机「打开词典页时」。宽屏不读它（设计稿 ④-②）；宽屏要不要记住上次模式见待决 D15 |
 | `dict_browse_default_dictionary` | 字符串，默认空（= 词典顺序里第一本可翻阅的） | 「默认词典」 |
-| `dict_browse_vertical_enabled` | bool，默认 true | 「竖排词典按竖排显示」总开关 |
-| `dict_browse_match_mode` | 枚举串 `prefix`/`exact`/`suffix`/`contains`，默认 `prefix` | 记住上次匹配方式 |
+| `dict_browse_match_mode` | 枚举串 `prefix`/`exact`/`suffix`/`contains`/`pattern`，默认 `prefix` | 记住上次匹配方式 |
 | `dict_browse_font_scale` | double，默认 1.0 | 阅读区字号 |
 | `dict_browse_merge_aliases` | bool，默认 true | 仅当待决 D4 决定给开关时才加 |
 
 设置项放进 `settings_schema_lookup.dart` 的词典相关目的地（新增分节「翻阅」），用 `SettingsSegmentedItem` / `SettingsSwitchItem`（`settings_destination.dart:742`、`:672`），这样 CLI 设置面自动派生。
+
+### 7.5 物書堂式的顶部与底部（2026-12-24 用户要求）
+
+用户拿物書堂 iPhone 版对照后要求补齐：顶部词典分类、底部匹配方式 + 检索范围、竖排词典默认竖排、检索占位不再出现。
+
+- **分类**（取代「日语 · N 本」词典组，D2）：专门辞书按书名（汉字 / 古语 / 发音 / 语法 / 类语・搭配 / 惯用语），命中不止一类的合订本不算；其余按语言，词典元数据优先、没有才看书名，不分方向（英和・和英同一类）；认不出的进「其他」，另有「全部」。默认是第一本可见词典那一类，会话内记住。窄屏是顶部横向滚动的分段，宽屏在左栏。唯一实现 `DictBrowseGroups.categoryOf`。
+- **检索范围**：词头，或词典自带的一栏（惯用语 / 例句 / 汉字 / 搭配 / 释义 / 分类 / 全文 / 复合词）。只列当前分类里有词典支持的；切到没有这一栏的分类时退回词头。结果行是命中的那一句，副标题是所属词头，点开滚到那一句；同一词条里换句只滚动、不重载。
+  - 数据来自词典自带的索引：物書堂 MDX 媒体库里的 `monokakido-search/`，或词典根目录的 `search_scopes.json`（本应用的中立格式，见 `scope_sources.cpp`）。导入时写成 `search_scopes.index`，存量词典启动期补建。
+- **竖排声明**：存进词典目录，`headwordTraits` 一次给出分栏与方向。
+- **检索占位**：物書堂 MDX 里约九成的键只是一张「打开自带检索网页」的占位。导入时按它自带的索引换成指向词条的别名（あい → 愛 / 藍 / 合い…十一条，按词典的先后），内部列表页与正文开头的 ⌕ 按钮不导入；只指向附录页的内部编号不进词条列表。已导入的词典要重新导入才生效。
+- **结果跳转列**：三本以上有结果时，右侧每本一块小方标，点了跳到那一组。
 
 ## 8. 操作目录（OpSpec）
 
@@ -380,12 +390,24 @@ class DictBrowseHistory extends Table {
 > - **隐藏前缀（D17 已定）**：每本词典一组「隐藏以这些前缀开头的键」，按**原始键的字节前缀、区分大小写**匹配（不按 fold：fold 会删标点、片→平，`MONOKAKIDO:` 这种内部键前缀经 fold 变成 `monokakido`，会误藏正文词条）。只是查询参数（检索每本一组、其余调用一组），不改 `headwords.index`、不触发重建。排除范围：检索结果、窗口（上一条 / 下一条）、分段计数、付録；不影响按键取释义（查词、`entry://`、`dictionary.article.get`）。实现：每个已装载索引按（规范化后的前缀表）缓存最多 4 份隐藏集（隐藏位图 + 每块可见行前缀和）；候选区间用前缀的 fold 截掉末码点后的前方一致区间缩小（fold 回退 / 为空时整表扫），区间内逐行比原始键。规范行被藏而别名没藏时，记录偏移最早的那个别名顶替成规范行（显示为非别名，其余别名指向它）——这一步要解码整张表，只在确有被藏的非别名行时做。`locate` 对本身被藏的键仍给它的 rank（从它开窗口落到其后第一个可见行）。大辞林实测（`--hide MONOKAKIDO:`，本机 Release）：首次建隐藏集 159 ms（m 桶 815,504 → 3,933），之后分段 0.2 ms、前方一致 0.15–0.25 ms、窗口 0.05 ms，与不隐藏同一量级。偏好键 `dict_browse_hidden_key_prefixes`（`{词典名: [前缀]}` JSON，随 Profile，默认空、不内置任何前缀），设置界面在第 4 批。
 > - **`special_keys` 分组**：组名 = 去掉开头 `:` 与结尾 ` (n/m)`（ASCII 数字）后的键；组间按组名字节序，组内按页号再按键。没有页号后缀的键自成一组、页号 0。
 > - **关于**：头部 `Description` 解**一层** XML 实体（`&lt; &gt; &amp; &quot; &apos; &#NN; &#xHH;`，未知实体原样保留）后写 `description.html`；空白、或 MdxBuilder 的占位文本（`Paste the description of this product in HTML source code format here`）当作没有。重新导入先删旧文件。读取 `FushiDicts.headwordDescription(词典)`，无则 null。
-> - **门面多了两个**：`headwordDescription`、`headwordStates`（ready / missing / unsupported，翻阅页据此显示「正在建立索引」）。`ensureHeadwordIndexes` 对非简单词典（Yomitan 等）看第一条记录就返回 `unsupported`，所以维护服务对全部释义词典调用也几乎零成本。
+> - **门面多了两个**：`headwordDescription`、`headwordStates`（ready / missing / unsupported，翻阅页据此显示「正在建立索引」）。`ensureHeadwordIndexes` 对非简单词典（Yomitan 等）看 `index.json` 就返回 `unsupported`，所以维护服务对全部释义词典调用也几乎零成本。
 > - **OpSpec 的 `dictionaries` 参数经 GET**：query 只能是单个字符串，多本词典用换行连成一个值（`DictionaryOps.dictionariesSeparator`；词典名是目录名，不含换行），实现对每一项再按换行切。模型 / 进程内调用照常传数组。`dictionary.headwords.search` 按用户配置的隐藏前缀过滤；`dictionary.article.get` 不受隐藏影响，纯文本经 `webKnowledgeHtmlToText`，`maxChars` 是全部记录合计。
 
 **第 3 批：后方一致 + 部分一致 + 取消**
 - `headwords_suffix.index`、Contains 线性扫描、取消标志、通道取代。
 - 验收：ctest 覆盖后方 / 部分一致正确性与取消（置标志后在一个块内返回）；大辞林实测部分一致耗时（桌面 / Android 真机各一次）记进 spec。
+
+> **第 3 批实施记录（2026-12-24，用户拍板「附录识别、后方 / 部分 / 模式检索」一起做；书签 / 历史、全文检索、手写不做）**。与上文草案不同处以这里为准：
+>
+> - **`headwords.index` 升到格式 2**（旧文件按版本号失效，启动维护自动重建）。
+> - **付録不再只认 `:`**（§4.5）：判据在 `hash/appendix_keys.hpp`，只看通用写法。`:` 开头、「…（付録）」「付録（目次）」只进付録表；「凡例」「索引」这类光秃秃的书名件名，要自己有内容且明显长于一般词条（≥ 全书平均 4 倍）才算，并同时留在词条列表里（它也可能是词头）。同一页的几个别名键只留一个；目录页排最前，其余按词典文件里的先后。付録多于 8 组时界面先折叠，只露目录页。D3 仍是「用键名」。
+> - **补建遇到导入不再整轮放弃**：被正在进行的导入 / 删除推迟的几本，等它结束后接着建。
+> - **整条阅读的底色**：词典给整页铺的、与界面同明暗的中性底色去掉，用界面自己的底；词条里的色块不动。
+> - **D8 定为不做**（先按「做」实现，用户看过试用版后当天改定）：Yomitan 词典不进翻阅。判据是目录里 `index.json` 的 `revision`：Yomitan 词典一定有值，MDX / StarDict / DSL 导入时留空。不可翻阅的不建 `headwords.index`，以前留下的索引也不认，`headwordStates` 回 `unsupported`。
+> - **没有反向表 `headwords_suffix.index`**：后方 / 部分一致与通配都扫折叠键表，多本并行（最多 4 线程）。本机实测 96 本、共 295 MB 键表：后方一致 0.56 s、部分一致 0.52 s、`*ねこ*` 0.86 s；逐块检查取消票据。Android 真机未测。
+> - **后方一致与通配按「一种写法」看**：键里括着几种写法的（「ねこ【猫】」）逐段各自判断，否则「ねこ」结尾找不到它。
+> - **通配**：`*` 任意多个字、`?` 一个字（全角同义）。带 `*` 的查询在哪种方式里都按通配走；`?` 只在选了通配时才算（整句问话会贴进来）。
+> - **补建成本**：96 本一次补建约 57 s、295 MB（词典本体 3.6 GB），后台逐本做，只在升级后第一次启动发生。
 
 **第 4 批：翻阅 UI（宽屏三栏 + 窄屏推入页 + 设置偏好 + 桥）**
 - `dict_browse/` 组件、`HomeDictionaryPage` 模式状态、`DictionaryPopupWebView` 的 `article` 呈现、`entry://` 解析器、竖排、桥（卡片头 / 底）、偏好与设置项、i18n（`dart fushi/tool/i18n_sync.dart --add ...`，前缀 `dict_browse_`）。
@@ -394,12 +416,13 @@ class DictBrowseHistory extends Table {
 > **第 4 批实现偏差**
 >
 > - **D12（每本词典「竖排」存哪）——已定（2026-12-11 用户确认）**：没有加 `DictionaryMetadata` 列，存成偏好名单 `dict_browse_vertical_dictionaries`（真名的 JSON 数组，随 Profile）。理由：本批不动 schema，书签 / 历史那次 schema 升级（第 5 批）若定为新列，届时从这份名单迁过去。草案担心的「删词典残留」已处理：删除词典（单本 `deleteDictionary` / 全部 `deleteDictionaries`）时 `PreferencesRepository.forgetDictBrowseDictionaries` 一并清掉该词典的竖排名单项、隐藏前缀与「默认词典」。
-> - **匹配方式只做两档**：检索栏只有「前方一致 / 完全一致」；后方 / 部分一致属第 3 批（引擎尚未提供），界面不放占位。偏好 `dict_browse_match_mode` 只认 `prefix` / `exact`。
+> - **排向不给切换——2026-12-24 用户改定**：为横排排的版硬转竖排（或反过来）不少词典会整页显示不出来，阅读区只按词典自己声明的排向（`settings.ini` 的 `direction`）呈现；总开关、每本词典的开关、工具栏按钮与三个偏好键都删掉，本节 D12 及 7.3 / 7.4 里的竖排设置作废。
+> - **匹配方式只做两档**：第 3 批起是五档（见上），偏好 `dict_browse_match_mode` 存枚举名。
 > - **书签 / 历史未做**：侧栏不画入口（不放假的「即将推出」），`DictBrowseSidebar.extraEntries` 留位，属第 5 批。
 > - **「翻到这条」**做成查词弹窗卡头的「在 X 中翻阅 ↗」（与查词结果区同一个桥），不另加按钮。
 > - **窄屏左右滑**：WebView 在 Flutter 手势竞技场里声明了水平拖（TODO-896，框选要用），外层手势检测器拿不到。改为页面里认（popup.js `__fushiArticleSwipeDir`：单指、700 ms 内、水平位移 ≥ 64 px 且 ≥ 竖直位移两倍、无选区、起点不在可横向滚动的元素里；沙箱 frame 里同判据经 `swipe` 消息上报），经 `onArticleSwipe` 回到阅读区。竖排时不翻条。沙箱 frame 上报的 `swipe` 不查用户激活（已定，2026-12-11 用户确认）：Chromium 不给成了滑动的触摸授予激活（Android 平板 Chromium 实测，查激活时沙箱里的左右滑全被丢掉），改为 400 ms 节流。Android 实测在浏览器 Chromium 页里跑真 popup.js（宿主文档与沙箱 frame 内左右滑各报 ±1，短滑不报），未在 App 内的 Android System WebView 上测。
 > - **页内监听按需挂载**：整条阅读的 wheel / keydown / touch 监听只在 `__fushiSetArticle` 进入时挂、退出时摘（BUG-1078 约定；扩展 content script 共用同一份 popup.js）。
-> - **词典组（D2）**：只收 MDX 词典；组按查词语言分，页脚「日语 · N 本 ▾」在已装可见词典的语言之间切换（含「全部」）。
+> - **词典组（D2）**：只收 MDX 词典；组按查词语言分，页脚「日语 · N 本 ▾」在已装可见词典的语言之间切换（含「全部」）。 **（2026-12-24 起换成分类条，见 §7.5）**
 > - **审查修复（2026-12-14）**：
 >   - 依赖反转：dict_browse 只认 `DictBrowseReaderHost` / `DictBrowseArticleSurface` 两个窄接口，`DictionaryPopupWebView` 由词典页（`home_dictionary_page.dart` 的 `_DictBrowseArticleSurface`）构造；`DictionaryArticlePresentation` / `DictionaryBrowseBridge` 挪进只依赖 foundation 的 `dict_browse/dict_browse_presentation.dart`。翻阅整簇不再进 import 大环；阅读区焦点归属随词典页（BUG-5695 登记），不另立焦点所有者。
 >   - 状态只读一次：`DictBrowseController.refreshGroup` 带序号（只应用最后一次发起的），一次问齐全部可见词条词典的状态，词典组、可翻阅判定、查词结果里的翻阅桥都读这一份；读失败保留上一次的组与阅读位置，标 `groupFailed` 并给重试（不再当成「都不可翻阅」清空后退栈）。原生库缺导出照常抛错，不折成 `unsupported`。
@@ -436,7 +459,7 @@ class DictBrowseHistory extends Table {
 | D5 | 存量词典的「关于」 | 静默缺失 / 在「关于」位置提示重导 / 主动批量提示 | 在该位置提示，不主动弹 |
 | D6 | 查词弹窗里的 `entry://` 也改用 href 解析 | 改：与翻阅同一解析器，修掉「链接文字 ≠ 目标键」时查错词；不改：查词行为零变化 | 改（同类问题一次修），但这是查词行为变化，需点头 |
 | D7 | 是否做「清浊二级」五十音排序 | 做：顺序与纸质国语辞典一致；代价是前方一致不再是连续区间，要区间 + 过滤 | v1 不做 |
-| D8 | Yomitan 词典是否也可翻阅 | 可：同一套索引（键 = expression / reading）；但结构化内容的整条阅读体验与 MDX 不同 | 本期不做 |
+| D8 | Yomitan 词典是否也可翻阅 | 否：结构化内容的整条阅读体验与 MDX 不同 | 2026-12-24 用户定：不做，见第 3 批实施记录 |
 | D9 | 英文代码名 | `dictBrowse`（与「浏览」模块靠前缀区分）/ 另选 `peruse` 等不撞词的词 | `dictBrowse` + naming.md 登记 |
 | D10 | 全文检索方案 | A 扫描作业 / B 倒排索引 / C Xapian（§4.8） | 先 A |
 | D11 | 瘦客户端 / 互联对端的翻阅 | 只本机 / 加对端路由让手机翻电脑上的词典 | 先只本机 |

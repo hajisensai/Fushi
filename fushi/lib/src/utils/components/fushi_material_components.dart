@@ -582,8 +582,10 @@ class _FushiCardState extends State<FushiCard>
 
 enum FushiListDensity { standard, compact }
 
-/// 选中态高亮形状：fill = 满宽方角（平铺列表），pill = 内缩圆角（导航列表）。
-enum FushiListItemSelectedShape { fill, pill }
+/// 选中态高亮形状：fill = 满宽方角（平铺列表），pill = 内缩圆角（导航列表），
+/// tonalPill = 形状同 pill、底色一律用柔和的 secondaryContainer（紧挨着正文长时间
+/// 停留的列表：强调色实底太抢眼）。
+enum FushiListItemSelectedShape { fill, pill, tonalPill }
 
 /// 行所在的「分段卡」（每行自成一张圆角卡，见 `AdaptiveSettingsSection` 的 MD3
 /// 分段排法）的圆角。[FushiListItem] 在这张卡里时状态层 / 选中底贴满整张卡、
@@ -740,7 +742,7 @@ class _FushiListItemState extends State<FushiListItem> {
     // 对话框面板里的行一律按圆角高亮排（MD3 规范的对话框选择列表），选中
     // 不再是顶到两边的整行色块。
     final bool pill =
-        widget.selectedShape == FushiListItemSelectedShape.pill ||
+        widget.selectedShape != FushiListItemSelectedShape.fill ||
         FushiDialogScope.of(context);
     // 状态层 / 选中底一律是内缩的 12 圆角块（不顶到容器边）：pill（导航 /
     // 对话框）内缩 8，平铺列表内缩 4——平铺行默认内边距同步减 4，文字起点仍在
@@ -910,6 +912,7 @@ class _FushiListItemState extends State<FushiListItem> {
   /// secondaryLabel。选中按列表性质分两种（与设置侧栏 / 菜单同一口径）：
   /// - 导航型（[FushiListItemSelectedShape.pill]，不在对话框里）= 强调色实底 +
   ///   onAccent 图标 / 文字，圆角桌面 8 / 移动 12；
+  ///   [FushiListItemSelectedShape.tonalPill] 同形，底 / 字换成 secondaryContainer 一对；
   /// - 选择型（平铺列表、对话框里的单选）= 不铺底、不加粗，行尾强调色对勾
   ///   （调用点没给 trailing 时自动补 [FushiAppleCheckmark]，给了就把它染成
   ///   强调色）。
@@ -926,7 +929,13 @@ class _FushiListItemState extends State<FushiListItem> {
     final bool navSelected = widget.selected && pill && !inDialog;
     final bool checkSelected = widget.selected && !navSelected;
     // 导航型选中行上的前景一律 onAccent（强调色实底上的反色）。
-    final Color? navForeground = navSelected ? apple.onAccent : null;
+    final bool tonal =
+        widget.selectedShape == FushiListItemSelectedShape.tonalPill;
+    final Color? navForeground = !navSelected
+        ? null
+        : tonal
+        ? Theme.of(context).colorScheme.onSecondaryContainer
+        : apple.onAccent;
     final TextStyle titleStyle = metrics
         .titleStyle(context)
         .copyWith(
@@ -1006,7 +1015,11 @@ class _FushiListItemState extends State<FushiListItem> {
         onTap: widget.onTap,
         selected: widget.selected,
         // 选择型选中不铺底（透明），悬停 / 按下照常反馈；导航型铺强调色实底。
-        selectedBackground: navSelected ? apple.accent : Colors.transparent,
+        selectedBackground: !navSelected
+            ? Colors.transparent
+            : tonal
+            ? tokens.surfaces.selected
+            : apple.accent,
         focusable: FushiFocusRoot.maybeControllerOf(context) == null,
         autofocus: widget.autofocus,
         borderRadius: radius,

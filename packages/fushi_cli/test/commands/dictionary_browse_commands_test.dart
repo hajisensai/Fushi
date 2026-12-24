@@ -98,13 +98,15 @@ void main() {
         },
       ],
       'notReady': <Object?>['Oxford'],
+      'notBrowsable': <Object?>['JMdict'],
     });
     expect(
       out,
       '大辞林（1000+）\n'
       '  きく  ×3  ← 聞く\n'
       '  きくか\n'
-      '（词头表未就绪，未检索：Oxford）',
+      '（词头表未就绪，未检索：Oxford）\n'
+      '（不支持翻阅，未检索：JMdict）',
     );
     expect(
       _spec('headwords').render!(<String, Object?>{

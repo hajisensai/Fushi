@@ -742,18 +742,6 @@ SettingsDestination buildLookupDestination() {
               },
               defaultValue: '',
             ),
-            SettingsSwitchItem(
-              id: 'lookup.dict_browse_vertical_enabled',
-              title: t.dict_browse_vertical_enabled,
-              subtitle: t.dict_browse_vertical_enabled_hint,
-              icon: FushiIcons.textVertical,
-              value: (SettingsContext c) => c.prefs.dictBrowseVerticalEnabled,
-              onChanged: (SettingsContext c, bool value) async {
-                await c.prefs.setDictBrowseVerticalEnabled(value);
-                c.refresh();
-              },
-              defaultValue: true,
-            ),
           ],
         ),
       // 查词页自己的输入与结果行为，与「在正文里怎么触发查词」分开。

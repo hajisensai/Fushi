@@ -24,6 +24,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -46,6 +47,7 @@
 #include "util/fs_utf8.hpp"
 #include "util/import_breadcrumb.hpp"
 #include "util/redirect_glossary.hpp"
+#include "util/scope_sources.hpp"
 #include "util/term_rules_flag.hpp"
 #include "zip/zip.hpp"
 
@@ -1016,12 +1018,12 @@ bool write_index(const std::string& path, std::ofstream& blobs, std::vector<std:
 }
 
 // 「关于」（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.8）：MDX 头部 Description（已解开
-// 一层 XML 实体的 HTML）写成词典目录里的 description.html；没有就删掉旧的（同目录重导）。
-// 源 .mdx 导入后不保留，这是唯一能拿到它的时机。写失败不让导入失败（只是没有「关于」）。
+// 一层 XML 实体的 HTML）写成词典目录里的 description.html。
+// 源文件导入后不保留，这是唯一能拿到它的时机。没有简介也写一个空文件：没有这个文件的只有老版本
+// 导入的词典，界面据此区分「本来就没有」与「重新导入后可见」。写失败不让导入失败。
 void write_description(const std::string& path, const std::string& description) {
   const std::string file = path + "/" + std::string(kDescriptionFile);
   (void)memory::remove_file(file);
-  if (description.empty()) return;
   std::ofstream out(fushi::fs_path(file), std::ios::binary | std::ios::trunc);
   out.write(description.data(), static_cast<std::streamsize>(description.size()));
   if (!out.good()) {
@@ -1029,6 +1031,24 @@ void write_description(const std::string& path, const std::string& description) 
     (void)memory::remove_file(file);
     FUSHI_LOGW("description.html: write failed, skipped");
   }
+}
+
+// 词典自己声明正文按竖排排版的（HeadwordBrowser::traits）。
+void write_vertical_flag(const std::string& path) {
+  std::ofstream(fushi::fs_path(path + "/" + std::string(kVerticalFlagFile)), std::ios::binary) << '1';
+}
+
+// MDX 旁边的 settings.ini 里 `direction = vertical`。
+bool declares_vertical(const std::string& settings_ini) {
+  std::istringstream lines(settings_ini);
+  for (std::string line; std::getline(lines, line);) {
+    std::string bare;
+    for (const char c : line) {
+      if (c != ' ' && c != '\t' && c != '\r') bare.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c);
+    }
+    if (bare == "direction=vertical") return true;
+  }
+  return false;
 }
 
 // 简单词典导入的 headwords.index（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.7）。
@@ -1375,6 +1395,127 @@ class SimpleEntryAccumulator {
     }
     const BlobRef blob = it->second;
 
+    write_record(headword, blob);
+    if (pending_text_.size() >= kBatchTextBytes || pending_.size() >= kBatchBlobs) flush_pending();
+    return true;
+  }
+
+  // Give every stub key the records of the headwords it stands for (shared
+  // blobs, exactly like a resolved @@@LINK=). A key that is itself an entry
+  // keeps its record first; one that so far was only a link takes the whole
+  // list, in the order the dictionary gives. Unknown targets are left out.
+  void add_aliases(const fushi::scope_sources::stub_request& stubs) {
+    using link = fushi::scope_sources::stub_request::link;
+    flush_pending();
+    const auto hash_of = [](const std::string& s) { return XXH3_64bits(s.data(), s.size()); };
+    ankerl::unordered_dense::map<uint64_t, uint32_t> target_of;
+    ankerl::unordered_dense::map<uint64_t, uint32_t> key_of;
+    for (uint32_t i = 0; i < stubs.targets.size(); i++) target_of.try_emplace(hash_of(stubs.targets[i]), i);
+    for (const link& l : stubs.links) key_of.try_emplace(hash_of(stubs.keys[l.key]), l.key);
+
+    struct known {
+      uint32_t id;     // key or target
+      uint32_t index;  // into records_.offsets
+    };
+    std::vector<known> by_key;
+    std::vector<known> by_target;
+    ankerl::unordered_dense::map<uint64_t, uint64_t> earliest;  // blob -> first record that uses it
+    for (uint32_t i = 0; i < records_.offsets.size(); i++) {
+      const auto& [hash, offset] = records_.offsets[i];
+      if (const auto it = target_of.find(hash); it != target_of.end()) by_target.push_back({it->second, i});
+      if (const auto it = key_of.find(hash); it != key_of.end()) by_key.push_back({it->second, i});
+      const auto [it, fresh] = earliest.try_emplace(blob_at(offset).offset, offset);
+      if (!fresh) it->second = std::min(it->second, offset);
+    }
+    const auto by_id = [](const known& a, const known& b) { return a.id != b.id ? a.id < b.id : a.index < b.index; };
+    std::sort(by_key.begin(), by_key.end(), by_id);
+    std::sort(by_target.begin(), by_target.end(), by_id);
+    const auto range = [&](const std::vector<known>& list, uint32_t id) {
+      const auto from = std::lower_bound(list.begin(), list.end(), known{id, 0}, by_id);
+      auto to = from;
+      while (to != list.end() && to->id == id) ++to;
+      return std::span<const known>(from, to);
+    };
+
+    std::vector<uint32_t> replaced;
+    for (size_t at = 0; at < stubs.links.size();) {
+      const uint32_t key = stubs.links[at].key;
+      std::vector<BlobRef> wanted;
+      const auto want = [&](const BlobRef& ref) {
+        if (std::none_of(wanted.begin(), wanted.end(), [&](const BlobRef& r) { return r.offset == ref.offset; })) {
+          wanted.push_back(ref);
+        }
+      };
+      for (; at < stubs.links.size() && stubs.links[at].key == key; at++) {
+        for (const known& k : range(by_target, stubs.links[at].target)) want(blob_at(records_.offsets[k.index].second));
+      }
+      if (stubs.keys[key].size() > std::numeric_limits<uint16_t>::max()) continue;
+      const std::span<const known> have = range(by_key, key);
+      const auto has = [&](const BlobRef& ref) {
+        return std::any_of(have.begin(), have.end(), [&](const known& k) {
+          return blob_at(records_.offsets[k.index].second).offset == ref.offset;
+        });
+      };
+      if (std::all_of(wanted.begin(), wanted.end(), has)) continue;
+      const bool is_entry = std::any_of(have.begin(), have.end(), [&](const known& k) {
+        const uint64_t offset = records_.offsets[k.index].second;
+        return earliest.at(blob_at(offset).offset) == offset;
+      });
+      if (is_entry) {
+        std::erase_if(wanted, has);
+      } else {
+        for (const known& k : have) {
+          want(blob_at(records_.offsets[k.index].second));
+          replaced.push_back(k.index);
+        }
+      }
+      for (const BlobRef& ref : wanted) {
+        if (records_.count >= kMaxTotalEntries || records_.data.size() > kMaxDataBufferBytes) break;
+        write_record(stubs.keys[key], ref);
+      }
+    }
+    // The replaced link records stay in the data as unreferenced bytes.
+    std::sort(replaced.begin(), replaced.end());
+    size_t next = 0;
+    size_t out = 0;
+    for (size_t i = 0; i < records_.offsets.size(); i++) {
+      if (next < replaced.size() && replaced[next] == i) {
+        next++;
+        continue;
+      }
+      records_.offsets[out++] = records_.offsets[i];
+    }
+    records_.offsets.resize(out);
+    records_.count -= replaced.size();
+  }
+
+  SimpleDictRecords finish() {
+    flush_pending();
+    return std::move(records_);
+  }
+
+ private:
+  // Fixed part of a term record (21 B) plus room for a typical headword; only a
+  // sizing hint, the buffer still grows if the estimate is low.
+  static constexpr size_t kEstimatedRecordBytes = 40;
+
+  struct BlobRef {
+    uint64_t offset;
+    uint32_t size;
+  };
+
+  // The blob a record already written points at (final once flushed).
+  BlobRef blob_at(uint64_t offset) const {
+    uint16_t headword_size = 0;
+    std::memcpy(&headword_size, records_.data.data() + offset + 1, sizeof(headword_size));
+    const char* at = records_.data.data() + offset + 1 + 2 + headword_size + 2;
+    BlobRef ref;
+    std::memcpy(&ref.offset, at, sizeof(ref.offset));
+    std::memcpy(&ref.size, at + sizeof(ref.offset), sizeof(ref.size));
+    return ref;
+  }
+
+  void write_record(std::string_view headword, const BlobRef& blob) {
     uint64_t offset = records_.data.size();
 
     write_val<uint8_t>(records_.data, 0);
@@ -1401,24 +1542,8 @@ class SimpleEntryAccumulator {
 
     records_.offsets.emplace_back(XXH3_64bits(headword.data(), headword.size()), offset);
     records_.count++;
-    if (pending_text_.size() >= kBatchTextBytes || pending_.size() >= kBatchBlobs) flush_pending();
-    return true;
   }
 
-  SimpleDictRecords finish() {
-    flush_pending();
-    return std::move(records_);
-  }
-
- private:
-  // Fixed part of a term record (21 B) plus room for a typical headword; only a
-  // sizing hint, the buffer still grows if the estimate is low.
-  static constexpr size_t kEstimatedRecordBytes = 40;
-
-  struct BlobRef {
-    uint64_t offset;
-    uint32_t size;
-  };
   // No compressed glossary reaches this: kMaxGlossarySizeBytes caps the input.
   static constexpr uint32_t kPendingSize = std::numeric_limits<uint32_t>::max();
   // A batch holds this much glossary text (plus at most one entry over it), and
@@ -1838,6 +1963,8 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
   // 之外）要用它做 url() 资源收集（BUG-2147）。流式化之前它是整个函数的局部，
   // 流式化把它挪进了 try 内，两处合并后作用域正好错开。
   std::string styles_css;
+  // 词典自带检索网页的占位（见 scope_sources::stub_request）。
+  fushi::scope_sources::stub_request stubs;
 
   try {
     // The dictionary directory is opened from the header, before any entry is
@@ -1857,6 +1984,11 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
           if (key.empty()) return;
           // Unresolvable @@@LINK= (circular or dangling) — already attempted in mdx_reader
           if (definition.starts_with("@@@LINK=")) return;
+          if (fushi::scope_sources::is_search_stub(definition)) {
+            if (fushi::scope_sources::is_search_query_stub(definition)) stubs.keys.push_back(std::move(key));
+            return;
+          }
+          fushi::scope_sources::strip_search_button(definition);
           admit_sample(css_scan_sample, "<link", key, definition);
           admit_sample(script_scan_sample, "<script", key, definition);
           admit_sample(img_scan_sample, "<img", key, definition);
@@ -1906,6 +2038,73 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
       styles_file += styles_css;
     }
 
+    // Auto-mount the media companions (Foo.mdx -> Foo.mdd + numbered overflow
+    // parts Foo.N.mdd) into the same dict dir, so <img>/<link>/sound:// in the
+    // glossaries resolve via the image:// media scheme.
+    // Media is best-effort: a missing/broken .mdd never fails the dictionary.
+    // The scripts the entries reference with a bare <script src="foo.js"> live
+    // next to the .mdx, not inside the .mdd. Fold them into the same media store
+    // so the popup fetches every dictionary asset — .mdd or loose sibling — by
+    // one name through one channel.
+    //
+    // Mounted before the records are finished: the search index a dictionary
+    // ships lives in its media, and it says which entries a search stub means.
+    {
+      const auto dir = fushi::fs_path(mdx_path).parent_path();
+      std::vector<ExtraMediaFile> extra;
+
+      // Every bare name the dictionary's own content asks for, from all three
+      // places it can ask: <script src> (JS), <img src> (entry images) and the
+      // stylesheet's url() (icon fonts, sprites, backgrounds).
+      //
+      // Only <script src>/<link href> used to be collected, so a dictionary that
+      // keeps its assets loose next to the .mdx instead of inside a .mdd lost
+      // them all: 剑桥在线2023_发音词典 ships sound.png + cdoicons.woff and no
+      // .mdd at all, so its pronunciation button rendered as a broken 0x0 <img>
+      // that could not be clicked — the entry's <audio> was fine, nothing could
+      // reach it (BUG-2147).
+      std::vector<std::string> asset_names = extract_linked_script_names(script_scan_sample, kCssScanEntryLimit);
+      for (auto& name : extract_img_src_names(img_scan_sample, kCssScanEntryLimit)) {
+        if (std::find(asset_names.begin(), asset_names.end(), name) == asset_names.end()) {
+          asset_names.push_back(std::move(name));
+        }
+      }
+      for (auto& name : extract_css_url_names(styles_css)) {
+        if (std::find(asset_names.begin(), asset_names.end(), name) == asset_names.end()) {
+          asset_names.push_back(std::move(name));
+        }
+      }
+      for (const auto& name : asset_names) {
+        std::string bytes = read_file_text(dir / fushi::fs_path(name));
+        if (!bytes.empty()) extra.push_back({name, std::move(bytes)});
+      }
+
+      std::vector<std::string> mdd_paths = collect_sibling_mdd_paths(mdx_path);
+      if (!mdd_paths.empty() || !extra.empty()) {
+        // Media is best-effort (see above), and that has to include a write
+        // failure: a disk that fills up while media.bin is being written threw
+        // straight out of import_mdx -- past the dictionary it had just finished
+        // -- and left a truncated media store behind (BUG-2952). Drop the partial
+        // store; the dictionary itself is complete and stays.
+        const std::string dict_dir = output_dir + "/" + result.title;
+        try {
+          import_mdd_into(mdd_paths, dict_dir, extra);
+        } catch (const std::exception& e) {
+          FUSHI_LOGW("mdd media import failed (%s), keeping the dictionary without media", e.what());
+          std::error_code ec;
+          std::filesystem::remove(fushi::fs_path(dict_dir + "/media.bin"), ec);
+          std::filesystem::remove(fushi::fs_path(dict_dir + "/media.idx"), ec);
+          result.errors.emplace_back(std::string("media skipped: ") + e.what());
+        }
+      }
+      const std::string dict_dir = output_dir + "/" + result.title;
+      if (declares_vertical(read_file_text(dir / "settings.ini"))) write_vertical_flag(dict_dir);
+      std::sort(stubs.keys.begin(), stubs.keys.end());
+      stubs.keys.erase(std::unique(stubs.keys.begin(), stubs.keys.end()), stubs.keys.end());
+      (void)fushi::scope_sources::build(dict_dir, stubs);
+      if (!stubs.links.empty()) accumulator->add_aliases(stubs);
+    }
+
     finish_simple_dict(*sink, accumulator->finish(), styles_file, result);
     result.success = true;
   } catch (const std::exception& e) {
@@ -1915,64 +2114,6 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
 
   if (!result.success && !sanitized.empty()) {
     remove_tree_quietly(output_dir, sanitized);
-  }
-
-  // Auto-mount the media companions (Foo.mdx -> Foo.mdd + numbered overflow
-  // parts Foo.N.mdd) into the same dict dir, so <img>/<link>/sound:// in the
-  // glossaries resolve via the image:// media scheme.
-  // Media is best-effort: a missing/broken .mdd never fails the dictionary.
-  // The scripts the entries reference with a bare <script src="foo.js"> live
-  // next to the .mdx, not inside the .mdd. Fold them into the same media store
-  // so the popup fetches every dictionary asset — .mdd or loose sibling — by
-  // one name through one channel.
-  if (result.success) {
-    const auto dir = fushi::fs_path(mdx_path).parent_path();
-    std::vector<ExtraMediaFile> extra;
-
-    // Every bare name the dictionary's own content asks for, from all three
-    // places it can ask: <script src> (JS), <img src> (entry images) and the
-    // stylesheet's url() (icon fonts, sprites, backgrounds).
-    //
-    // Only <script src>/<link href> used to be collected, so a dictionary that
-    // keeps its assets loose next to the .mdx instead of inside a .mdd lost
-    // them all: 剑桥在线2023_发音词典 ships sound.png + cdoicons.woff and no
-    // .mdd at all, so its pronunciation button rendered as a broken 0x0 <img>
-    // that could not be clicked — the entry's <audio> was fine, nothing could
-    // reach it (BUG-2147).
-    std::vector<std::string> asset_names = extract_linked_script_names(script_scan_sample, kCssScanEntryLimit);
-    for (auto& name : extract_img_src_names(img_scan_sample, kCssScanEntryLimit)) {
-      if (std::find(asset_names.begin(), asset_names.end(), name) == asset_names.end()) {
-        asset_names.push_back(std::move(name));
-      }
-    }
-    for (auto& name : extract_css_url_names(styles_css)) {
-      if (std::find(asset_names.begin(), asset_names.end(), name) == asset_names.end()) {
-        asset_names.push_back(std::move(name));
-      }
-    }
-    for (const auto& name : asset_names) {
-      std::string bytes = read_file_text(dir / fushi::fs_path(name));
-      if (!bytes.empty()) extra.push_back({name, std::move(bytes)});
-    }
-
-    std::vector<std::string> mdd_paths = collect_sibling_mdd_paths(mdx_path);
-    if (!mdd_paths.empty() || !extra.empty()) {
-      // Media is best-effort (see above), and that has to include a write
-      // failure: a disk that fills up while media.bin is being written threw
-      // straight out of import_mdx -- past the dictionary it had just finished
-      // -- and left a truncated media store behind (BUG-2952). Drop the partial
-      // store; the dictionary itself is complete and stays.
-      const std::string dict_dir = output_dir + "/" + result.title;
-      try {
-        import_mdd_into(mdd_paths, dict_dir, extra);
-      } catch (const std::exception& e) {
-        FUSHI_LOGW("mdd media import failed (%s), keeping the dictionary without media", e.what());
-        std::error_code ec;
-        std::filesystem::remove(fushi::fs_path(dict_dir + "/media.bin"), ec);
-        std::filesystem::remove(fushi::fs_path(dict_dir + "/media.idx"), ec);
-        result.errors.emplace_back(std::string("media skipped: ") + e.what());
-      }
-    }
   }
 
   return result;
@@ -2486,6 +2627,7 @@ SimpleDictSink open_simple_dict(const std::string& title, const std::string& out
     }
   }
 
+  write_description(sink.path, {});  // 带简介的格式（MDX）随后写上自己的
   sink.blobs.open(fushi::fs_path(sink.path + "/blobs.bin"), std::ios::binary);
   setup_stream_exceptions(sink.blobs);
   return sink;

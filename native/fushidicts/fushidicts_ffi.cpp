@@ -454,7 +454,7 @@ int32_t fushidicts_ensure_redirect_flag(const char* dir) {
 }
 
 // 已导入词典的 headwords.index 补建（语义见 fushidicts/headword_browser.hpp
-// ensure_headword_index）：1 已建 / 0 已是最新 / 2 不是简单词典（不建）/ -1 读不了或写不了。
+// ensure_headword_index）：1 已建 / 0 已是最新 / 2 没有 term 记录（不建）/ -1 读不了或写不了。
 // 不需要句柄；整本扫描（大词典秒级），宿主应在后台 isolate 调用。
 FUSHI_EXPORT
 int32_t fushidicts_ensure_headword_index(const char* dir) {
@@ -1125,6 +1125,9 @@ struct FfiHeadwordRow {
   uint32_t canonical_rank;  // 0xFFFFFFFF = 非别名
   int32_t record_count;
   int32_t flags;  // bit0 别名，bit1 fold 退回
+  char* text;    // 见出し以外的范围：显示的那句，否则空串
+  char* anchor;  // 同上：它在词条里的锚点
+  char* title;   // 显示的词头，与 key 相同时是空串
 };
 
 struct FfiHeadwordRows {
@@ -1173,6 +1176,7 @@ struct FfiSpecialKeyGroup {
   char* name;
   FfiSpecialKeyPage* pages;
   int32_t count;
+  int32_t contents;  // 1 = 附录的目录页
 };
 
 struct FfiSpecialKeyGroups {
@@ -1198,6 +1202,9 @@ static FfiHeadwordRow* fill_headword_rows(const std::vector<HeadwordRow>& rows, 
     const HeadwordRow& r = rows[static_cast<size_t>(i)];
     out[i].key = dup(r.key);
     out[i].via_alias = dup(r.via_alias);
+    out[i].text = dup(r.text);
+    out[i].anchor = dup(r.anchor);
+    out[i].title = dup(r.title);
     out[i].rank = r.rank;
     out[i].canonical_rank = r.canonical_rank;
     out[i].record_count = r.record_count;
@@ -1210,6 +1217,9 @@ static void free_headword_rows(FfiHeadwordRow* rows, int32_t count) {
   for (int32_t i = 0; i < count; i++) {
     free(rows[i].key);
     free(rows[i].via_alias);
+    free(rows[i].text);
+    free(rows[i].anchor);
+    free(rows[i].title);
   }
   free(rows);
 }
@@ -1227,19 +1237,20 @@ int64_t fushidicts_headword_cancel(int32_t channel) {
       []() -> int64_t { return 0; });
 }
 
-// [match]：0 前方一致 / 1 完全一致（2 后方 / 3 部分一致属第 3 批，现返回 0 组）。
+// [scope]：0 = 见出し；其余是 hash::scope_kind 的数值（慣用句、用例……，此时不看隐藏前缀）。
+// [match]：0 前方一致 / 1 完全一致 / 2 后方一致 / 3 部分一致 / 4 通配（`*` `?`）。
 // [dicts]：词典真名数组（按此顺序分组）。[hidden_prefixes] / [hidden_counts]：各词典的隐藏
 // 前缀（hidden_counts 为 null 表示都不隐藏；否则与 dicts 等长，第 i 本的前缀依次排在
 // hidden_prefixes 里）。[channel] / [ticket]：取消票据（fushidicts_headword_cancel 给的），
 // channel < 0 = 不可取消。
 FUSHI_EXPORT
-FfiHeadwordGroups fushidicts_headword_search(void* handle, const char* query, int32_t match, const char** dicts,
+FfiHeadwordGroups fushidicts_headword_search(void* handle, const char* query, int32_t scope, int32_t match, const char** dicts,
                                              int32_t dict_count, const char** hidden_prefixes,
                                              const int32_t* hidden_counts, int32_t rows_per_dict, int32_t channel,
                                              int64_t ticket) {
   return ffi_guard("fushidicts_headword_search", [&]() -> FfiHeadwordGroups {
     FfiHeadwordGroups r{};
-    if (!handle || !query || match < 0 || match > 3 || dict_count < 0 || (dict_count > 0 && !dicts)) return r;
+    if (!handle || !query || scope < 0 || match < 0 || match > 4 || dict_count < 0 || (dict_count > 0 && !dicts)) return r;
     auto* h = static_cast<FushidictsHandle*>(handle);
     std::vector<std::string> names;
     names.reserve(static_cast<size_t>(dict_count));
@@ -1256,9 +1267,11 @@ FfiHeadwordGroups fushidicts_headword_search(void* handle, const char* query, in
     const HeadwordCancelToken token{channel, static_cast<uint64_t>(std::max<int64_t>(ticket, 0))};
     bool cancelled = false;
     std::shared_lock lock(h->rw);
+    const auto rows = static_cast<uint32_t>(std::max<int32_t>(rows_per_dict, 0));
     const std::vector<HeadwordGroup> groups =
-        h->headwords.search(query, static_cast<HeadwordMatch>(match), names,
-                            static_cast<uint32_t>(std::max<int32_t>(rows_per_dict, 0)), hidden, &token, &cancelled);
+        scope == 0 ? h->headwords.search(query, static_cast<HeadwordMatch>(match), names, rows, hidden, &token, &cancelled)
+                   : h->headwords.search_scope(query, static_cast<HeadwordMatch>(match), static_cast<uint32_t>(scope),
+                                               names, rows, &token, &cancelled);
     r.cancelled = cancelled ? 1 : 0;
     r.count = static_cast<int32_t>(groups.size());
     r.groups = alloc_array<FfiHeadwordGroup>(r.count);
@@ -1271,6 +1284,20 @@ FfiHeadwordGroups fushidicts_headword_search(void* handle, const char* query, in
     }
     return r;
   });
+}
+
+// 这本词典带着哪些检索范围、是否竖排（HeadwordBrowser::traits）。
+FUSHI_EXPORT
+uint32_t fushidicts_headword_traits(void* handle, const char* dict) {
+  return ffi_guard_or(
+      "fushidicts_headword_traits",
+      [&]() -> uint32_t {
+        if (!handle || !dict) return 0;
+        auto* h = static_cast<FushidictsHandle*>(handle);
+        std::shared_lock lock(h->rw);
+        return h->headwords.traits(dict);
+      },
+      []() -> uint32_t { return 0; });
 }
 
 FUSHI_EXPORT
@@ -1315,8 +1342,8 @@ void fushidicts_free_headword_rows(FfiHeadwordRows* r) {
 
 // 原始键 [key] 的 rank（别名给规范行；隐藏语义见 HeadwordBrowser::locate），-1 = 没有 / 不可翻阅。
 FUSHI_EXPORT
-int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key, const char** hidden_prefixes,
-                                   int32_t hidden_count) {
+int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key,
+                                   const char** hidden_prefixes, int32_t hidden_count) {
   return ffi_guard_or(
       "fushidicts_headword_locate",
       [&]() -> int64_t {
@@ -1379,6 +1406,7 @@ FfiSpecialKeyGroups fushidicts_headword_special_keys(void* handle, const char* d
     for (int32_t i = 0; i < r.count; i++) {
       const SpecialKeyGroup& g = groups[static_cast<size_t>(i)];
       r.groups[i].name = dup(g.name);
+      r.groups[i].contents = g.contents ? 1 : 0;
       r.groups[i].count = static_cast<int32_t>(g.pages.size());
       r.groups[i].pages = alloc_array<FfiSpecialKeyPage>(r.groups[i].count);
       for (int32_t j = 0; j < r.groups[i].count; j++) {
@@ -1450,7 +1478,7 @@ void fushidicts_free_headword_records(FfiHeadwordRecords* r) {
   });
 }
 
-// 0 Ready / 1 Missing（是已装载的 term 词典但没有合法索引）/ 2 Unsupported（没有这本 term 词典）。
+// 0 Ready / 1 Missing（是已装载的 term 词典但没有合法索引）/ 2 Unsupported（没有这本 term 词典 / 它没有 term 记录）。
 FUSHI_EXPORT
 int32_t fushidicts_headword_state(void* handle, const char* dict) {
   return ffi_guard_or(

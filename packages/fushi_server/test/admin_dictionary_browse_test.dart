@@ -360,4 +360,49 @@ void main() {
     expect(r.status, 409);
     expect(r.json['reason'], 'headword_index_not_ready');
   });
+
+  test('Yomitan 词典不能翻阅：不算「未就绪」，点名才说明，取词条回 409', () async {
+    final (:AdminApi api, :HeadlessHost host) = await build();
+    await importDsl(api, 'Yomi', <String, String>{'犬': 'dog'});
+    await host.dictionaries!.backfillsDone;
+    await host.stop();
+    // index.json 有 revision 的就是 Yomitan 词典。
+    final File meta = File(
+      p.join(api.ctx.paths.dictionaryResources.path, 'Yomi', 'index.json'),
+    );
+    meta.writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        ...jsonDecode(meta.readAsStringSync()) as Map<String, Object?>,
+        'revision': '1',
+      }),
+    );
+    final (api: AdminApi again, host: HeadlessHost restarted) = await build();
+    addTearDown(restarted.stop);
+    await restarted.dictionaries!.backfillsDone;
+    Future<Map<String, dynamic>> search(Map<String, String> q) async =>
+        (await call(again, 'GET', 'dictionaries/headwords?${query(q)}')).json;
+    final Map<String, dynamic> all = await search(<String, String>{
+      'query': '犬',
+    });
+    for (final String key in <String>[
+      'dictionaries',
+      'notReady',
+      'notBrowsable',
+    ]) {
+      expect(all[key], isEmpty, reason: key);
+    }
+    final Map<String, dynamic> named = await search(<String, String>{
+      'query': '犬',
+      'dictionaries': 'Yomi',
+    });
+    expect(named['notReady'], isEmpty);
+    expect(named['notBrowsable'], <String>['Yomi']);
+    final r = await call(
+      again,
+      'GET',
+      'dictionaries/article?${query(<String, String>{'dictionary': 'Yomi', 'headword': '犬'})}',
+    );
+    expect(r.status, 409);
+    expect(r.json['reason'], 'dictionary_not_browsable');
+  });
 }

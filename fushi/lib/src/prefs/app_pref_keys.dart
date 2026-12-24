@@ -428,12 +428,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
-  PrefKey<bool>(
-    'dict_browse_vertical_enabled',
-    defaultValue: true,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.setting,
-  ),
   PrefKey<String>(
     'dict_browse_match_mode',
     defaultValue: 'prefix',
@@ -443,12 +437,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKey<double>(
     'dict_browse_font_scale',
     defaultValue: 1.0,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.setting,
-  ),
-  PrefKey<String>(
-    'dict_browse_vertical_dictionaries',
-    defaultValue: '',
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),

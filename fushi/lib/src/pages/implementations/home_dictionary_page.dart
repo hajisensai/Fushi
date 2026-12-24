@@ -378,6 +378,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   Widget _buildModeSwitch() {
     return adaptiveSegmentedButton<DictionaryPageMode>(
       context: context,
+      tonal: true,
       segments: <ButtonSegment<DictionaryPageMode>>[
         ButtonSegment<DictionaryPageMode>(
           value: DictionaryPageMode.lookup,
@@ -1188,17 +1189,19 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
-  /// [_WideLayoutWatcher] 在宽 / 窄变化时调（首次挂载也调，[initial] 为 true）。窄屏翻阅中
-  /// 转成宽屏（旋转 / 拉宽窗口）：推入层清零、宽屏接着翻阅——帧后做，不在 build 里通知。
+  /// [_WideLayoutWatcher] 在宽 / 窄变化时调（首次挂载也调，[initial] 为 true）。翻阅中
+  /// 换布局（旋转 / 拖窗口）：换成另一种布局的翻阅形态接着看——帧后做，不在 build 里通知。
   void _onLayoutWideChanged(bool wide, {required bool initial}) {
     _layoutWide = wide;
     _syncResultLookupEvents();
-    if (!wide || initial) return;
+    if (initial || !kDictBrowseFeatureEnabled) return;
     final DictBrowseSession? session = _browseSessionOrNull;
-    if (session == null ||
-        session.compactDepth == DictBrowseCompactDepth.none) {
+    if (session == null) return;
+    if (!wide) {
+      schedulePostFrame((_) => session.adoptCompactLayout());
       return;
     }
+    if (session.compactDepth == DictBrowseCompactDepth.none) return;
     schedulePostFrame((_) => session.adoptWideLayout());
   }
 
@@ -2831,7 +2834,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         ),
       // 搜索期加载占位卡（搜索→就绪才显示，与书内同观感）。
       if (_popup.isSearchingUi && _popup.pendingRect != null)
-        buildPopupLoadingPlaceholder(rect: _popup.pendingRect!, screen: screen),
+        buildPopupLoadingPlaceholder(
+          rect: _popup.pendingRect!,
+          screen: screen,
+          verticalWriting: _popup.pendingVerticalWriting,
+        ),
       for (int i = 0; i < _popup.entries.length; i++)
         _buildNestedPopupLayer(i, screen),
       ...buildParkedRealmLayers(screen: screen, controller: _popup),
@@ -2972,6 +2979,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     bool reuseWarmSlot = false,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     String contextSentence = '',
+    bool verticalWriting = false,
   }) {
     // 共用宿主：栈里若是 texthooker 的会话，先收回热槽、渲染方换成本页（嵌套层本来
     // 就是本页的会话，no-op）。
@@ -2984,6 +2992,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       autoRead: true,
       rubySpans: rubySpans,
       contextSentence: contextSentence,
+      verticalWriting: verticalWriting,
     );
   }
 
@@ -3563,6 +3572,8 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
       reuseWarmSlot: true,
       rubySpans: rubySpans,
       contextSentence: contextSentence,
+      verticalWriting:
+          _webViewKey.currentState?.takeSelectionVertical() ?? false,
     ),
   );
 

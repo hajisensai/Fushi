@@ -4,20 +4,26 @@
 #include <xxh3.h>
 
 #include <algorithm>
-#include <charconv>
+#include <atomic>
 #include <deque>
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
+#include "hash/appendix_keys.hpp"
 #include "hash/dict_index.hpp"
 #include "hash/headword_index.hpp"
+#include "hash/search_scopes.hpp"
+#include "json/yomitan_parser.hpp"
 #include "memory/memory.hpp"
 #include "text_processor/text_processor.hpp"
 #include "util/fs_utf8.hpp"
+#include "util/parallel_batch.hpp"
+#include "util/scope_sources.hpp"
 
 namespace {
 
@@ -151,33 +157,167 @@ std::vector<std::string> normalize_prefixes(std::span<const std::string> prefixe
   return out;
 }
 
-// 特殊键 `:name (n/m)` → (name, n, m)；没有 ` (n/m)` 后缀时 n = m = 0。
-struct special_parts {
-  std::string_view name;
-  uint32_t page = 0;
-  uint32_t page_count = 0;
-};
-special_parts split_special_key(std::string_view key) {
-  std::string_view body = key.starts_with(':') ? key.substr(1) : key;
-  special_parts out{body};
-  if (!body.ends_with(')')) return out;
-  const size_t open = body.rfind(" (");
-  if (open == std::string_view::npos) return out;
-  const std::string_view inner = body.substr(open + 2, body.size() - open - 3);
-  const size_t slash = inner.find('/');
-  if (slash == std::string_view::npos || slash == 0 || slash + 1 >= inner.size()) return out;
-  uint32_t n = 0;
-  uint32_t m = 0;
-  const std::string_view ns = inner.substr(0, slash);
-  const std::string_view ms = inner.substr(slash + 1);
-  auto all_digits = [](std::string_view d) {
-    return std::all_of(d.begin(), d.end(), [](char c) { return c >= '0' && c <= '9'; });
+// 一条检索词对一行的判据。fold 已去掉标点，所以键里括着的几种写法在 fold 里是连着的
+// （「ねこ【猫】」→ ねこ猫）；后方一致与通配要知道一种写法到哪里为止，另看原始键。
+class matcher {
+ public:
+  matcher(std::string_view query, HeadwordMatch match) : match_(match) {
+    // `*` 从来不是词头的一部分，哪种方式里出现都按通配走；`?` 会随整句问话贴进来（「why?」），
+    // 只在选了通配时才算。
+    if (match == HeadwordMatch::Pattern || query.find('*') != std::string_view::npos ||
+        query.find("＊") != std::string_view::npos) {
+      match_ = HeadwordMatch::Pattern;
+      for (const std::string& p : split_wildcards(query)) {
+        if (p == "*" || p == "?") {
+          tokens_.push_back({p[0], {}});
+          continue;
+        }
+        const std::string folded = text_processor::headword_fold(p);
+        if (folded.empty()) continue;
+        if (folded.size() > needle_.size()) needle_ = folded;
+        tokens_.push_back({0, folded});
+      }
+    } else {
+      needle_ = text_processor::headword_fold(query);
+    }
+  }
+
+  // 没有任何可匹配的内容（空串 / 只有 `*`）。
+  bool empty() const {
+    if (match_ != HeadwordMatch::Pattern) return needle_.empty();
+    return std::all_of(tokens_.begin(), tokens_.end(), [](const token& t) { return t.wildcard == '*'; });
+  }
+
+  // 命中集中在一段连续的键里（可以二分定位）：区间里的 fold 都以它开头。空 = 要扫整表。
+  std::string_view range_prefix() const {
+    if (match_ == HeadwordMatch::Prefix || match_ == HeadwordMatch::Exact) return needle_;
+    return {};
+  }
+
+  // 只看 fold 的判断；[needs_key] 置真时还要用 [matches_key] 复核原始键。
+  bool matches_fold(std::string_view fold, bool& needs_key) const {
+    needs_key = false;
+    switch (match_) {
+      case HeadwordMatch::Prefix:
+        return fold.starts_with(needle_);
+      case HeadwordMatch::Exact:
+        return fold == needle_;
+      case HeadwordMatch::Contains:
+        return fold.find(needle_) != std::string_view::npos;
+      case HeadwordMatch::Suffix:
+        if (fold.ends_with(needle_)) return true;
+        needs_key = fold.find(needle_) != std::string_view::npos;
+        return needs_key;
+      case HeadwordMatch::Pattern:
+        if (glob(fold)) return true;
+        needs_key = needle_.empty() || fold.find(needle_) != std::string_view::npos;
+        return needs_key;
+    }
+    return false;
+  }
+
+  bool matches_key(std::string_view key) const {
+    bool found = false;
+    size_t spellings = 0;
+    for_each_spelling(key, [&](std::string_view s) {
+      spellings++;
+      if (found) return;
+      const std::string fold = text_processor::headword_fold(s);
+      found = match_ == HeadwordMatch::Suffix ? fold.ends_with(needle_) : glob(fold);
+    });
+    return found && spellings > 1;
+  }
+
+ private:
+  struct token {
+    char wildcard = 0;  // '*' / '?'；0 = 字面
+    std::string literal;
   };
-  if (!all_digits(ns) || !all_digits(ms)) return out;
-  if (std::from_chars(ns.data(), ns.data() + ns.size(), n).ec != std::errc{}) return out;
-  if (std::from_chars(ms.data(), ms.data() + ms.size(), m).ec != std::errc{}) return out;
-  return {body.substr(0, open), n, m};
-}
+
+  static size_t sequence_length(uint8_t lead) { return lead < 0xC0 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4; }
+
+  static std::vector<std::string> split_wildcards(std::string_view query) {
+    std::vector<std::string> out;
+    std::string literal;
+    const auto flush = [&] {
+      if (!literal.empty()) out.push_back(std::exchange(literal, {}));
+    };
+    for (size_t i = 0; i < query.size();) {
+      const size_t n = std::min(sequence_length(static_cast<uint8_t>(query[i])), query.size() - i);
+      const std::string_view c = query.substr(i, n);
+      i += n;
+      if (c == "*" || c == "＊") {
+        flush();
+        if (out.empty() || out.back() != "*") out.emplace_back("*");
+      } else if (c == "?" || c == "？") {
+        flush();
+        out.emplace_back("?");
+      } else {
+        literal.append(c);
+      }
+    }
+    flush();
+    return out;
+  }
+
+  template <typename Visit>
+  static void for_each_spelling(std::string_view key, const Visit& visit) {
+    size_t from = 0;
+    const auto take = [&](size_t to) {
+      if (to > from) visit(key.substr(from, to - from));
+    };
+    for (size_t i = 0; i < key.size();) {
+      const size_t n = std::min(sequence_length(static_cast<uint8_t>(key[i])), key.size() - i);
+      const std::string_view c = key.substr(i, n);
+      const bool separator = c == "【" || c == "】" || c == "〖" || c == "〗" || c == "［" || c == "］" || c == "[" ||
+                             c == "]" || c == "・" || c == "，" || c == "、" || c == "|" || c == "｜";
+      if (separator) {
+        take(i);
+        from = i + n;
+      }
+      i += n;
+    }
+    take(key.size());
+  }
+
+  // 贪心 + 回到最近一个 `*`：对 token 数与串长的乘积有界，不会指数回溯。
+  bool glob(std::string_view text) const {
+    size_t t = 0;
+    size_t at = 0;
+    size_t star = std::string::npos;
+    size_t star_at = 0;
+    while (true) {
+      if (t < tokens_.size()) {
+        const token& tok = tokens_[t];
+        if (tok.wildcard == '*') {
+          star = ++t;
+          star_at = at;
+          continue;
+        }
+        if (tok.wildcard == '?' && at < text.size()) {
+          at += std::min(sequence_length(static_cast<uint8_t>(text[at])), text.size() - at);
+          t++;
+          continue;
+        }
+        if (tok.wildcard == 0 && text.substr(at).starts_with(tok.literal)) {
+          at += tok.literal.size();
+          t++;
+          continue;
+        }
+      } else if (at == text.size()) {
+        return true;
+      }
+      if (star == std::string::npos || star_at >= text.size()) return false;
+      star_at += std::min(sequence_length(static_cast<uint8_t>(text[star_at])), text.size() - star_at);
+      at = star_at;
+      t = star;
+    }
+  }
+
+  HeadwordMatch match_;
+  std::string needle_;  // Pattern：最长的那段字面，扫表时先筛
+  std::vector<token> tokens_;
+};
 
 // 取消票据：通道 → 已作废的上界（票据 < 上界即作废）。原子量只增不删，地址稳定。
 struct cancel_registry {
@@ -228,6 +368,8 @@ struct HeadwordBrowser::Loaded {
   const ZSTD_DDict_s* zstd_dict = nullptr;
   memory::shared_mapping mapping;
   headword_index table;
+  hash::search_scopes scopes;
+  bool vertical = false;
 
   // 最近用过的几份隐藏集（通常一本词典只有一份配置）。
   static constexpr size_t kHiddenCacheSlots = 4;
@@ -243,6 +385,7 @@ struct HeadwordBrowser::Loaded {
   HeadwordRow make_row(const headword_index::row& r) const {
     HeadwordRow out;
     out.key = key_at(r.first_record);
+    out.title = scopes.title_of(out.key);
     out.rank = r.rank;
     out.canonical_rank = r.alias() ? r.canonical_rank : headword_index::kNoRank;
     out.record_count = static_cast<uint16_t>(std::min<uint32_t>(r.record_count, 0xFFFF));
@@ -306,7 +449,8 @@ std::shared_ptr<const HeadwordBrowser::HiddenSet> HeadwordBrowser::Loaded::build
     const std::string_view trimmed = trim_incomplete_utf8_tail(p);
     const std::string bound =
         trimmed.empty() ? std::string() : drop_last_codepoint(text_processor::headword_fold(trimmed, &fell_back));
-    const bool whole = trimmed.empty() || fell_back || bound.empty();
+    // 带编号写法的键按去掉编号的词头排，前缀界不住它们。
+    const bool whole = trimmed.empty() || fell_back || bound.empty() || hash::index_fold_drops_prefix(p);
     headword_index::cursor c = t.seek(whole ? 0 : t.lower_bound(bound));
     headword_index::row r;
     while (c.next(r)) {
@@ -504,7 +648,7 @@ HeadwordBrowser::~HeadwordBrowser() = default;
 
 std::shared_ptr<const HeadwordBrowser::Loaded> HeadwordBrowser::load(const std::string& dict) const {
   DictionaryQuery::TermDictRef ref;
-  if (!query_.term_dict_ref(dict, ref)) return nullptr;
+  if (!query_.term_dict_ref(dict, ref) || !ref.simple) return nullptr;
   std::lock_guard lock(cache_->mu);
   if (auto it = cache_->loaded.find(ref.index); it != cache_->loaded.end()) return it->second;
   auto loaded = std::make_shared<Loaded>();
@@ -512,16 +656,79 @@ std::shared_ptr<const HeadwordBrowser::Loaded> HeadwordBrowser::load(const std::
   loaded->index = ref.index;
   loaded->zstd_dict = ref.zstd_dict;
   if (!headword_index::open(*ref.path, *ref.index, loaded->mapping, loaded->table)) return nullptr;
+  hash::search_scopes::open(*ref.path, loaded->scopes);
+  std::error_code ec;
+  loaded->vertical = std::filesystem::exists(fushi::fs_path(*ref.path + "/" + std::string(kVerticalFlagFile)), ec);
   cache_->loaded.emplace(ref.index, loaded);
   return loaded;
 }
 
+uint32_t HeadwordBrowser::traits(const std::string& dict) const {
+  const std::shared_ptr<const Loaded> l = load(dict);
+  return l ? l->scopes.kinds() | (l->vertical ? kTraitVertical : 0) : 0;
+}
+
+std::vector<HeadwordGroup> HeadwordBrowser::search_scope(std::string_view query, HeadwordMatch match, uint32_t scope,
+                                                         std::span<const std::string> dicts, uint32_t rows_per_dict,
+                                                         const HeadwordCancelToken* cancel, bool* cancelled) const {
+  using hash::search_scopes;
+  std::vector<HeadwordGroup> groups;
+  if (cancelled) *cancelled = false;
+  if (scope == 0 || scope > hash::kMaxScopeKind) return groups;
+  const auto kind = static_cast<hash::scope_kind>(scope);
+  // 倒排表的检索词是整句里各处起头的片段，通配在这里没有另外的意思：按去掉 `*` `?` 的字面走部分一致。
+  std::string literal(query);
+  search_scopes::match how = search_scopes::match::prefix;
+  const bool wildcard = query.find('*') != std::string_view::npos || query.find("＊") != std::string_view::npos;
+  if (match == HeadwordMatch::Pattern || wildcard) {
+    for (const std::string_view mark : {"*", "?", "＊", "？"}) {
+      for (size_t at = 0; (at = literal.find(mark, at)) != std::string::npos;) literal.replace(at, mark.size(), " ");
+    }
+    how = search_scopes::match::contains;
+  } else if (match != HeadwordMatch::Prefix) {
+    how = match == HeadwordMatch::Exact    ? search_scopes::match::exact
+          : match == HeadwordMatch::Suffix ? search_scopes::match::suffix
+                                           : search_scopes::match::contains;
+  }
+  std::atomic<bool> stopped{false};
+  std::vector<std::optional<HeadwordGroup>> found(dicts.size());
+  fushi::parallel_batch::run(dicts.size(), fushi::parallel_batch::workers(), [&](unsigned, size_t d) {
+    if (cancel && cancel->cancelled()) stopped = true;
+    if (stopped) return;
+    const std::shared_ptr<const Loaded> l = load(dicts[d]);
+    if (!l) return;
+    const std::vector<uint32_t> rows = l->scopes.search(kind, literal, how);
+    if (rows.empty()) return;
+    HeadwordGroup group;
+    group.dict_name = dicts[d];
+    group.total = static_cast<uint32_t>(rows.size());
+    for (size_t i = 0; i < rows.size() && group.rows.size() < rows_per_dict; i++) {
+      hash::scope_source::row source;
+      if (!l->scopes.read(kind, rows[i], source)) continue;
+      HeadwordRow row;
+      row.rank = locate(dicts[d], source.key).value_or(headword_index::kNoRank);
+      row.record_count = 1;
+      row.title = l->scopes.title_of(source.key);
+      row.key = std::move(source.key);
+      row.text = std::move(source.text);
+      row.anchor = std::move(source.anchor);
+      group.rows.push_back(std::move(row));
+    }
+    found[d] = std::move(group);
+  });
+  if (cancelled) *cancelled = stopped;
+  for (std::optional<HeadwordGroup>& group : found) {
+    if (group) groups.push_back(std::move(*group));
+  }
+  return groups;
+}
+
 HeadwordIndexState HeadwordBrowser::state(const std::string& dict) const {
   DictionaryQuery::TermDictRef ref;
-  if (!query_.term_dict_ref(dict, ref)) return HeadwordIndexState::Unsupported;
+  // 翻阅只给 MDX / StarDict / DSL 这类整条排版的词典；Yomitan 词典不出现在翻阅里。
+  if (!query_.term_dict_ref(dict, ref) || !ref.simple) return HeadwordIndexState::Unsupported;
   if (load(dict)) return HeadwordIndexState::Ready;
-  // Yomitan 这类词典永远不会有索引，不能报成「还没建好」。
-  return headword_index::supports(*ref.index) ? HeadwordIndexState::Missing : HeadwordIndexState::Unsupported;
+  return headword_index::has_terms(*ref.index) ? HeadwordIndexState::Missing : HeadwordIndexState::Unsupported;
 }
 
 std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, HeadwordMatch match,
@@ -530,19 +737,23 @@ std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, Headw
                                                    const HeadwordCancelToken* cancel, bool* cancelled) const {
   std::vector<HeadwordGroup> groups;
   if (cancelled) *cancelled = false;
-  auto stop = [&]() {
-    if (!cancel || !cancel->cancelled()) return false;
-    if (cancelled) *cancelled = true;
-    return true;
+  std::atomic<bool> stopped{false};
+  const auto stop = [&]() {
+    if (cancel && cancel->cancelled()) stopped = true;
+    return stopped.load();
   };
-  if (match != HeadwordMatch::Prefix && match != HeadwordMatch::Exact) return groups;  // 第 3 批
-  if (query.empty()) return groups;
-  const std::string folded = text_processor::headword_fold(query);
-  for (size_t d = 0; d < dicts.size(); d++) {
-    if (stop()) break;
+  const matcher m(query, match);
+  if (m.empty()) return groups;
+  const std::string_view range = m.range_prefix();
+  // 各本互不相干，结果按 [dicts] 的次序收。扫整张键表的方式（后方 / 部分 / 通配）几十本一起查
+  // 要一两秒，分给几个线程；有序区间本来就是毫秒级，不值得开线程。
+  std::vector<std::optional<HeadwordGroup>> found(dicts.size());
+  const unsigned workers = range.empty() ? fushi::parallel_batch::workers() : 1;
+  fushi::parallel_batch::run(dicts.size(), workers, [&](unsigned, size_t d) {
+    if (stop()) return;
     const std::string& dict = dicts[d];
     const std::shared_ptr<const Loaded> l = load(dict);
-    if (!l) continue;
+    if (!l) return;
     const View view(*l, d < hidden.size() ? l->hidden_for(normalize_prefixes(hidden[d])) : nullptr);
     const headword_index& t = l->table;
 
@@ -557,7 +768,7 @@ std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, Headw
     bool capped = false;
     bool halted = false;
     {
-      uint32_t rank = t.lower_bound(folded);
+      uint32_t rank = range.empty() ? 0 : t.lower_bound(range);
       bool done = false;
       while (!done && rank < t.main_count()) {
         const uint32_t b = rank / headword_index::kBlockRows;
@@ -566,26 +777,25 @@ std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, Headw
           halted = true;
           break;
         }
-        headword_index::cursor c = t.seek(rank);
-        headword_index::row r;
         if (view.block_all_hidden(b)) {
           // 只看块首行判断区间是否已过（同一块内 fold 单调）。
-          if (!c.next(r)) break;
-          const bool in_range =
-              match == HeadwordMatch::Prefix ? std::string_view(r.fold).starts_with(folded) : r.fold == folded;
-          if (!in_range) break;
+          headword_index::row r;
+          if (!range.empty() && (!t.read(rank, r) || !std::string_view(r.fold).starts_with(range))) break;
           rank = block_end;
           continue;
         }
+        headword_index::cursor c = t.seek(rank);
+        headword_index::row r;
         while (c.rank() < block_end && c.next(r)) {
-          const bool in_range =
-              match == HeadwordMatch::Prefix ? std::string_view(r.fold).starts_with(folded) : r.fold == folded;
-          if (!in_range) {
-            done = true;
+          bool needs_key = false;
+          if (!m.matches_fold(r.fold, needs_key)) {
+            if (range.empty()) continue;
+            done = true;  // 有序区间：第一个不合的就是区间尾
             break;
           }
           const uint32_t target = view.target(r);
           if (target == headword_index::kNoRank) continue;
+          if (needs_key && !m.matches_key(l->key_at(r.first_record))) continue;
           if (hits.size() == kHeadwordCountCap) {
             capped = true;
             done = true;
@@ -596,8 +806,7 @@ std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, Headw
         rank = block_end;
       }
     }
-    if (halted) break;
-    if (hits.empty()) continue;
+    if (halted || hits.empty()) return;
 
     // 落到的可见行本身也在区间里的，别名命中直接丢掉（可见行按自己的位置出现，不带「← 别名」）；
     // 只经别名命中的，可见行出现在第一个命中它的别名的位置，带来源键。同一可见行只出一次。
@@ -632,7 +841,10 @@ std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, Headw
       headword_index::row r;
       if (!t.read(distinct[i].target, r)) continue;
       HeadwordRow row = view.make_row(r);
-      if (distinct[i].via) row.via_alias = l->key_at(distinct[i].via_record);
+      // 按表记命中的（检索「食べ」→ 食べる【たべる】）是同一条目自己的另一行，不算经别名。
+      if (distinct[i].via && distinct[i].via_record != r.first_record) {
+        row.via_alias = l->key_at(distinct[i].via_record);
+      }
       rows.push_back(std::move(row));
     }
     if (match == HeadwordMatch::Exact) {
@@ -642,7 +854,11 @@ std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, Headw
       if (rows.size() > rows_per_dict) rows.resize(rows_per_dict);
     }
     group.rows = std::move(rows);
-    groups.push_back(std::move(group));
+    found[d] = std::move(group);
+  });
+  if (cancelled) *cancelled = stopped;
+  for (std::optional<HeadwordGroup>& group : found) {
+    if (group) groups.push_back(std::move(*group));
   }
   return groups;
 }
@@ -672,7 +888,7 @@ std::optional<uint32_t> HeadwordBrowser::locate(const std::string& dict, std::st
   const std::shared_ptr<const Loaded> l = load(dict);
   if (!l || key.empty()) return std::nullopt;
   const headword_index& t = l->table;
-  const std::string folded = text_processor::headword_fold(key);
+  const std::string folded = hash::index_fold(key);
   headword_index::cursor c = t.seek(t.lower_bound(folded));
   headword_index::row r;
   while (c.next(r) && r.fold == folded) {
@@ -735,22 +951,35 @@ std::vector<SpecialKeyGroup> HeadwordBrowser::special_keys(const std::string& di
   // 特殊键表按原始键字节序；组名是原始键的前缀，但「a (2/2)」与「a-b」这类交错不保证
   // 同组相邻，所以按组名归并。
   std::unordered_map<std::string, size_t> by_name;
+  std::vector<uint64_t> first_of;  // 每组最早的首条记录
   l->table.for_each_special([&](uint64_t first, uint32_t count) {
     const std::string key = l->key_at(first);
     if (key.empty() || has_any_prefix(key, hidden)) return;
-    const special_parts parts = split_special_key(key);
+    const hash::appendix::parts parts = hash::appendix::split(key);
     auto [it, inserted] = by_name.try_emplace(std::string(parts.name), out.size());
-    if (inserted) out.push_back({std::string(parts.name), {}});
+    if (inserted) {
+      out.push_back({std::string(parts.name), {}, hash::appendix::is_contents(parts.name)});
+      first_of.push_back(first);
+    }
+    first_of[it->second] = std::min(first_of[it->second], first);
     out[it->second].pages.push_back(
         {key, parts.page, parts.page_count, static_cast<uint16_t>(std::min<uint32_t>(count, 0xFFFF))});
   });
-  std::sort(out.begin(), out.end(), [](const SpecialKeyGroup& a, const SpecialKeyGroup& b) { return a.name < b.name; });
   for (SpecialKeyGroup& g : out) {
     std::stable_sort(g.pages.begin(), g.pages.end(), [](const SpecialKeyPage& a, const SpecialKeyPage& b) {
       return a.page != b.page ? a.page < b.page : a.key < b.key;
     });
   }
-  return out;
+  // 目录在前；其余按词典文件里的先后——转换工具按原书目录写的就是原书的次序。
+  std::vector<size_t> order(out.size());
+  std::iota(order.begin(), order.end(), size_t{0});
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    return out[a].contents != out[b].contents ? out[a].contents : first_of[a] < first_of[b];
+  });
+  std::vector<SpecialKeyGroup> sorted;
+  sorted.reserve(out.size());
+  for (const size_t i : order) sorted.push_back(std::move(out[i]));
+  return sorted;
 }
 
 std::optional<std::string> HeadwordBrowser::description(const std::string& dict) const {
@@ -787,19 +1016,25 @@ std::vector<std::string> HeadwordBrowser::records(const std::string& dict, std::
 int ensure_headword_index(const std::string& dir) {
   hash::dict_index index;
   if (!index.open(dir)) return -1;
+  // 翻阅只给简单词典（见 HeadwordBrowser::state）。
+  if (!is_simple_dict(dir) || !headword_index::has_terms(index)) return 2;
+  // 同一轮存量维护顺带补记 MDX 键比较规则（StripKey 查词要用 headwords.index，两者同属「简单
+  // 词典」、同一时机补）。sidecar 已有时只读一个小文件就返回。
+  const auto ensure_key_rules = [&] {
+    ensure_mdx_key_rules(dir);
+    (void)fushi::scope_sources::ensure(dir);
+  };
   {
     memory::shared_mapping mapping;
     headword_index existing;
     if (headword_index::open(dir, index, mapping, existing)) {
-      // 同一轮存量维护顺带补记 MDX 键比较规则（StripKey 查词要用 headwords.index，
-      // 两者同属「简单词典」、同一时机补）。sidecar 已有时只读一个小文件就返回。
-      ensure_mdx_key_rules(dir);
+      ensure_key_rules();
       return 0;
     }
   }
   switch (headword_index::build(index, hash::dict_file(dir, hash::kHeadwordIndexFile))) {
     case headword_index::build_result::built:
-      ensure_mdx_key_rules(dir);
+      ensure_key_rules();
       return 1;
     case headword_index::build_result::unsupported:
       return 2;

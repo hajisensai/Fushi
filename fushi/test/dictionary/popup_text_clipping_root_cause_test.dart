@@ -237,8 +237,9 @@ void main() {
               home: Scaffold(
                 body: DictBrowseIndexPane(
                   controller: controller,
-                  onOpenHeadword: (String _, String _) {},
+                  onOpenHeadword: (String _, HeadwordRow _) {},
                   onOpenSpecial: (String _, SpecialKeyPage _) {},
+                  onOpenOutline: (_, _) {},
                   onOpenAbout: (String _) {},
                 ),
               ),
@@ -477,8 +478,9 @@ const domHost = require(path.join(fushiRoot, 'test/pages/_popup_dom_host.js'));
   assert.ok(!docHtml.includes('overflow:hidden;'),
     'sandbox document must not hard-clip horizontal overflow');
   const helper = sb.window.__test.sandboxHelperJs;
-  assert.ok(helper.includes('height > 20000') && helper.includes("overflowY = 'auto'"),
-    'sandbox helper enables overflow-y:auto when exceeding 20000px cap');
+  assert.ok(helper.includes('height > maxFrameHeight') && helper.includes(': 20000;') &&
+    helper.includes("overflowY = 'auto'"),
+    'sandbox helper enables overflow-y:auto when exceeding the frame height cap (20000px in lookups)');
   assert.ok(helper.includes('ro.observe(document.documentElement)') &&
     helper.includes('ro.observe(document.body)'),
     'sandbox ResizeObserver observes both documentElement and body');

@@ -591,9 +591,10 @@ mixin DictionaryPageMixin {
     Rect selectionRect,
     Size screen, {
     double? autoFitHeight,
+    bool verticalWriting = false,
   }) {
     // 与 base_source_page._calculatePopupPosition 共用 [resolvePopupRect]。mixin
-    // 家族（video/首页/texthooker）不预留 reserve、不竖排避让（全用默认），盒子尺寸
+    // 家族（video/首页/texthooker）不预留 reserve，竖排避让按被点的字（条目自带），盒子尺寸
     // 随界面大小放大（同 base 的 popupMaxWidth/Height）。Phase B 拖把手时用预览态
     // [_popupResizePreview] 临时覆盖偏好实时预览（松手落库，见 [_onMixinPopupResizeEnd]）。
     final double preferredMaxHeight =
@@ -625,6 +626,7 @@ mixin DictionaryPageMixin {
           ? lookupHostDockedHeight(screen)
           : effectiveMaxHeight,
       topReserve: forcedDock ? lookupHostDockTopReserve(screen) : 0.0,
+      verticalWriting: verticalWriting,
     );
     // Phase B 拖拽尺寸（2026-07-15）：被拖的那张卡（选区匹配）冻结左上角，从右下生长，
     // 消除「词靠右缘时贴词定位把左缘左移」的 bug（同 base_source_page）。dock 模式不冻结。
@@ -1487,6 +1489,7 @@ mixin DictionaryPageMixin {
       entry.selectionRect,
       screen,
       autoFitHeight: fitHeight,
+      verticalWriting: entry.verticalWriting,
     );
     // 自适应高度只收外壳，WebView 仍按外壳取最大高度时的正文高度布局、超出裁掉
     // （[DictionaryPopupLayer.webViewOverflowHeight]）：内容增减不再改原生表面尺寸，
@@ -1494,7 +1497,11 @@ mixin DictionaryPageMixin {
     final double fullPopupHeight =
         fitHeight == null || _popupBottomDocked || _popupResizePreview != null
         ? pos.height
-        : _calcMixinPopupPosition(entry.selectionRect, screen).height;
+        : _calcMixinPopupPosition(
+            entry.selectionRect,
+            screen,
+            verticalWriting: entry.verticalWriting,
+          ).height;
     final double webViewOverflowHeight = fullPopupHeight > pos.height
         ? fullPopupHeight - pos.height
         : 0.0;
@@ -1523,6 +1530,7 @@ mixin DictionaryPageMixin {
             _calcMixinPopupPosition(
               controller.entries[j].selectionRect,
               screen,
+              verticalWriting: controller.entries[j].verticalWriting,
               autoFitHeight: controller.entries[j].layoutAutoFitHeight(
                 emptyHeight: emptyHeight,
               ),
@@ -1813,8 +1821,13 @@ mixin DictionaryPageMixin {
   Widget buildPopupLoadingPlaceholder({
     required Rect rect,
     required Size screen,
+    bool verticalWriting = false,
   }) {
-    final Rect pos = _calcMixinPopupPosition(rect, screen);
+    final Rect pos = _calcMixinPopupPosition(
+      rect,
+      screen,
+      verticalWriting: verticalWriting,
+    );
     final ColorScheme cs =
         (mixinAppModel.overrideDictionaryTheme ?? mixinTheme).colorScheme;
     final Color fill = mixinAppModel.overrideDictionaryColor ?? cs.surface;
@@ -1862,9 +1875,19 @@ mixin DictionaryPageMixin {
     bool revealWhileSearching = false,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     String contextSentence = '',
+    bool verticalWriting = false,
   }) async {
     final String trimmed = query.trim();
     if (trimmed.isEmpty) return 0;
+    // 从上一层弹窗的正文里点出来的词：排向问那一层（竖排词典的正文是竖排的）。
+    final bool nested =
+        !reuseWarmSlot && !replaceStack && controller.entries.isNotEmpty;
+    final bool vertical =
+        verticalWriting ||
+        (nested &&
+            (controller.entries.last.webViewKey.webViewState
+                    ?.takeSelectionVertical() ??
+                false));
     // [rubySpans] 以 [query] 为坐标系：跟着去掉的句首空白平移。
     final List<FushiRubySpan> trimmedRuby = shiftRubySpans(
       rubySpans,
@@ -1891,6 +1914,7 @@ mixin DictionaryPageMixin {
       rubySpans: trimmedRuby,
       // 反馈 TnKWBi4C-9：点释义正文发起的查词带着被点处那一句，随 entry 同生同灭。
       contextSentence: contextSentence.trim(),
+      verticalWriting: vertical,
       // 搜索期占位用与热槽 seed / DictionaryPopupLayer 兜底**同一个**单例：
       // 不传时 entry.result 为 null → 本帧 WebView 的 widget.result 落到
       // `result ?? kPopupSearchingPlaceholderResult` 兜底，但热槽停驻期的 seed
