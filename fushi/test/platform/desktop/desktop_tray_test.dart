@@ -8,6 +8,9 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/platform/desktop/desktop_tray.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart';
+
 /// 托盘菜单拼装、通道去重与原生侧「只拦用户关闭手势」的契约。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -246,9 +249,9 @@ void main() {
 
     test('只拦 SC_CLOSE，且排在 window_manager 之前；裸 WM_CLOSE 照旧退出', () {
       final String src = read('windows/runner/flutter_window.cpp');
-      final int handler = src.indexOf('FlutterWindow::MessageHandler(');
-      expect(handler, greaterThan(0));
-      final String body = src.substring(handler);
+      final String body = maskComments(
+        methodBody(src, 'FlutterWindow::MessageHandler('),
+      );
       final int intercept = body.indexOf(
         '(wparam & 0xFFF0) == SC_CLOSE &&\n      close_to_tray_ && HideToTray()',
       );
@@ -279,12 +282,14 @@ void main() {
     });
 
     test('藏在托盘的首实例按「运行中」转交，不当退出中白等互斥量', () {
-      final String main = read('windows/runner/main.cpp');
-      final int classify = main.indexOf('ClassifyExistingInstance(');
-      expect(classify, greaterThan(0));
-      final int end = main.indexOf(');', classify);
+      final String main = maskComments(read('windows/runner/main.cpp'));
+      final RegExpMatch? classifyCall = RegExp(
+        r'ClassifyExistingInstance\(([^;]*)\);',
+        dotAll: true,
+      ).firstMatch(main);
+      expect(classifyCall, isNotNull);
       expect(
-        main.substring(classify, end),
+        classifyCall!.group(1),
         contains('::fushi::kTrayHiddenWindowProp'),
         reason: '收进托盘的主窗显示过又不可见，不带托盘标记就会被判成退出中',
       );
@@ -296,7 +301,8 @@ void main() {
     });
 
     test('退出链先摘托盘标记再隐藏主窗', () {
-      final String dartMain = read('lib/main.dart');
+      final DartSource mainAst = DartSource.library('lib/main.dart');
+      final String dartMain = mainAst.code(mainAst.unit);
       final int notify = dartMain.indexOf(
         'DesktopTray.instance.notifyExiting()',
       );
@@ -304,10 +310,11 @@ void main() {
       expect(notify, greaterThan(0));
       expect(notify, lessThan(hide), reason: '隐藏后再摘，二次启动会转交给正在退出的进程');
       final String fw = read('windows/runner/flutter_window.cpp');
-      final int exiting = fw.indexOf('call.method_name() == "exiting"');
-      expect(exiting, greaterThan(0));
+      final String exitingBody = maskComments(
+        methodBody(fw, 'if (call.method_name() == "exiting")'),
+      );
       expect(
-        fw.substring(exiting, exiting + 600),
+        exitingBody,
         contains('RemovePropW(hwnd, ::fushi::kTrayHiddenWindowProp)'),
       );
     });
@@ -316,11 +323,10 @@ void main() {
       // Win32Window 处理 WM_DESTROY 时先清 window_handle_ 再调 OnDestroy，
       // OnDestroy 里 GetHandle() 已是 nullptr，在那里摘属性永远走不到。
       final String fw = read('windows/runner/flutter_window.cpp');
-      final int handler = fw.indexOf('FlutterWindow::MessageHandler(');
-      expect(handler, greaterThan(0));
-      final int destroy = fw.indexOf('if (message == WM_DESTROY) {', handler);
-      expect(destroy, greaterThan(handler));
-      final String block = fw.substring(destroy, fw.indexOf('}', destroy));
+      final String handler = maskComments(
+        methodBody(fw, 'FlutterWindow::MessageHandler('),
+      );
+      final String block = methodBody(handler, 'if (message == WM_DESTROY)');
       expect(
         block,
         contains('RemovePropW(hwnd, ::fushi::kMainWindowShownProp);'),
@@ -329,11 +335,8 @@ void main() {
         block,
         contains('RemovePropW(hwnd, ::fushi::kTrayHiddenWindowProp);'),
       );
-      final int onDestroy = fw.indexOf('void FlutterWindow::OnDestroy()');
-      expect(onDestroy, greaterThan(0));
-      final String onDestroyBody = fw.substring(
-        onDestroy,
-        fw.indexOf('Win32Window::OnDestroy();', onDestroy),
+      final String onDestroyBody = maskComments(
+        methodBody(fw, 'void FlutterWindow::OnDestroy()'),
       );
       expect(onDestroyBody, isNot(contains('RemovePropW')));
     });

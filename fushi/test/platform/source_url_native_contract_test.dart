@@ -1,7 +1,9 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:xml/xml.dart';
+
+import '../helpers/source_guard.dart';
 
 import 'package:fushi/src/anki/ankimobile_repository.dart'
     show fushiAnkiFetchCallback, fushiAnkiSuccessCallback;
@@ -251,13 +253,8 @@ void main() {
       // The redundant marker tag is gone: no tag query, no tag emission.
       expect(handler, isNot(contains('fushi_source_')));
       expect(handler, isNot(contains('findNotesBySourceMarker')));
-      final int start = handler.indexOf(
-        'private List<Long> findNotesBySourceId(',
-      );
-      expect(start, greaterThan(-1));
-      final String body = handler.substring(
-        start,
-        handler.indexOf('private boolean openNote(', start),
+      final String body = maskComments(
+        methodBody(handler, 'private List<Long> findNotesBySourceId('),
       );
       final String uris = File(
         'android/app/src/main/java/app/fushi/reader/AnkiUris.java',
