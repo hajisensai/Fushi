@@ -32,12 +32,11 @@ void main() {
       final String src = File('$root/content.js').readAsStringSync();
 
       test('常驻隐藏清单含 advisories 容器（含哈希类名兜底）', () {
-        final int listStart = src.indexOf(
+        final String list = methodBody(
+          src,
           'function fushiNetflixNextEpisodeSelectors()',
+          lexicon: SourceLexicon.js,
         );
-        expect(listStart, greaterThanOrEqualTo(0));
-        final int listEnd = src.indexOf('];', listStart);
-        final String list = src.substring(listStart, listEnd);
         expect(
           list.contains("'$advisorySelector'"),
           isTrue,
@@ -51,14 +50,11 @@ void main() {
       });
 
       test('录制作用域 hideStyle 无条件藏 advisories 容器', () {
-        final int start = src.indexOf('hideStyle.textContent =');
-        expect(start, greaterThanOrEqualTo(0));
-        final int end = src.indexOf(
-          'document.head.appendChild(hideStyle)',
-          start,
-        );
-        expect(end, greaterThan(start));
-        final String block = src.substring(start, end);
+        final RegExpMatch? match = RegExp(
+          r'hideStyle\.textContent =([\s\S]*?)document\.head\.appendChild\(hideStyle\)',
+        ).firstMatch(maskJsComments(src));
+        expect(match, isNotNull);
+        final String block = match!.group(1)!;
         expect(
           block.contains(advisorySelector),
           isTrue,
@@ -81,33 +77,32 @@ void main() {
     ).readAsStringSync();
 
     test('document-start 常驻隐藏 advisories 容器（display:none，每份文档重新注入）', () {
-      final int start = glue.indexOf('NETFLIX_ADVISORY_SELECTORS =');
+      final String? selectors = initializerExpression(
+        glue,
+        'NETFLIX_ADVISORY_SELECTORS',
+      );
       expect(
-        start,
-        greaterThanOrEqualTo(0),
+        selectors,
+        isNotNull,
         reason: 'glue 必须集中定义 NETFLIX_ADVISORY_SELECTORS',
       );
-      final int end = glue.indexOf(';', start);
-      final String selectors = glue.substring(start, end);
-      expect(selectors.contains(advisorySelector), isTrue);
+      expect(selectors!.contains(advisorySelector), isTrue);
       expect(selectors.contains(advisoryHashSelector), isTrue);
       expect(
         glue.contains('fushi-web-video-hide-advisory'),
         isTrue,
         reason: '常驻隐藏 style 必须有稳定 id（幂等注入）',
       );
-      final int styleAt = glue.indexOf('fushi-web-video-hide-advisory');
       // document-start 时 <head>/<html> 可能还没有，glue 经 appendStyleEarly 挂（等根元素出现）。
-      final int appendAt = glue.indexOf(
-        'appendStyleEarly(advisoryStyle)',
-        styleAt,
-      );
+      final RegExpMatch? styleMatch = RegExp(
+        r'fushi-web-video-hide-advisory([\s\S]*?)appendStyleEarly\(advisoryStyle\)',
+      ).firstMatch(maskJsComments(glue));
       expect(
-        appendAt,
-        greaterThan(styleAt),
+        styleMatch,
+        isNotNull,
         reason: '常驻隐藏 style 必须经 appendStyleEarly 挂上（document-start 无 head 时不丢）',
       );
-      final String block = glue.substring(styleAt, appendAt);
+      final String block = styleMatch!.group(1)!;
       expect(
         block.contains('display:none !important'),
         isTrue,
@@ -116,12 +111,10 @@ void main() {
     });
 
     test('制卡期 chrome 清单复用同一组 advisories 选择器', () {
-      final int start = glue.indexOf('HIDE_CHROME_CSS =');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = glue.indexOf("'{visibility:hidden !important}';", start);
-      expect(end, greaterThan(start));
+      final String? hideCss = initializerExpression(glue, 'HIDE_CHROME_CSS');
+      expect(hideCss, isNotNull);
       expect(
-        glue.substring(start, end).contains('NETFLIX_ADVISORY_SELECTORS'),
+        hideCss!.contains('NETFLIX_ADVISORY_SELECTORS'),
         isTrue,
         reason: 'HIDE_CHROME_CSS 必须拼入 NETFLIX_ADVISORY_SELECTORS，别再各抄一份',
       );
@@ -139,12 +132,13 @@ void main() {
       final String session = maskComments(
         File('lib/src/media/video/web_video_session.dart').readAsStringSync(),
       );
-      final int loadStop = session.indexOf('onLoadStop:');
-      expect(loadStop, greaterThanOrEqualTo(0));
-      final int loadStopEnd = session.indexOf('onRenderProcessGone:', loadStop);
-      expect(loadStopEnd, greaterThan(loadStop));
+      final String onLoadStop = balancedBlockFrom(
+        session,
+        anchorIndex(session, 'onLoadStop:'),
+        what: 'onLoadStop',
+      );
       expect(
-        session.substring(loadStop, loadStopEnd),
+        onLoadStop,
         contains('session._onLoadStop()'),
         reason: '每个文档加载完都要走会话的 _onLoadStop',
       );
@@ -167,15 +161,9 @@ void main() {
     });
 
     test('换集就绪后开录前再挂一次（画面就绪可能早于 onLoadStop）', () {
-      final int start = page.indexOf(
-        'Future<WebMineNavigateOutcome> _navigateForMining(',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = page.indexOf('Future<void> _runMineQueue(', start);
-      expect(end, greaterThan(start));
       expect(
-        page.substring(start, end).contains('_setPlayerChromeHidden(true)'),
-        isTrue,
+        methodBody(page, 'Future<WebMineNavigateOutcome> _navigateForMining('),
+        contains('_setPlayerChromeHidden(true)'),
       );
     });
   });

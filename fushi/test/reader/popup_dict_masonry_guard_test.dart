@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 守卫（按用户「照抄 Niratan 词典方框排列」决策）：查词弹窗里多本词典的方框
 /// (`.glossary-group`) 按 Niratan Features/Popup/popup.js 的 masonry「最短列打包」排列
 /// ——每张卡片放进当前最矮的那一列，紧密堆叠不留空隙（对照 develop 原本的 CSS grid 行对齐：
@@ -63,11 +65,11 @@ void main() {
     // 见 popup.js 的 colFloor）——旧写法把 `width / DICT_COLUMN_MIN_WIDTH` 整个写死，
     // 那类合法改动一改就无辜变红（实发生过）。改成：除数只需是个在本函数
     // 里由 DICT_COLUMN_MIN_WIDTH 推出来的量，挡的仍然是「另起炉灶第二套门槛」。
-    final int edcAt = js.indexOf('function effectiveDictColumns(');
-    expect(edcAt, isNonNegative);
-    final int edcEnd = js.indexOf('\n}', edcAt);
-    expect(edcEnd, greaterThan(edcAt));
-    final String edcBody = js.substring(edcAt, edcEnd);
+    final String edcBody = methodBody(
+      js,
+      'function effectiveDictColumns(',
+      lexicon: SourceLexicon.js,
+    );
     final RegExpMatch? fitMatch = RegExp(
       r'Math\.floor\(\s*width\s*/\s*([A-Za-z_$][\w$]*)\s*\)',
     ).firstMatch(edcBody);
@@ -85,11 +87,11 @@ void main() {
       );
     }
     // dictColumns()（masonry 列数来源）必须委托给 effectiveDictColumns，而非读原始值。
-    final int dcAt = js.indexOf('function dictColumns(');
-    expect(dcAt, isNonNegative);
-    final int dcEnd = js.indexOf('\n}', dcAt);
-    expect(dcEnd, greaterThan(dcAt));
-    final String dcBody = js.substring(dcAt, dcEnd);
+    final String dcBody = methodBody(
+      js,
+      'function dictColumns(',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       dcBody.contains('effectiveDictColumns()'),
       isTrue,
@@ -226,13 +228,9 @@ void main() {
       reason: '暴露 fushiRelayoutDictionaries 供宿主改列数后重排 / 外部触发',
     );
     // _firePopupRendered 是首条 + 其余条两次都会调的收尾钩子。
-    final int fireAt = js.indexOf('function _firePopupRendered(');
-    expect(fireAt, isNonNegative);
-    final int fireEnd = js.indexOf('\n}', fireAt);
-    expect(fireEnd, greaterThan(fireAt));
     expect(
-      js.substring(fireAt, fireEnd).contains('fushiRelayoutDictionaries'),
-      isTrue,
+      methodBody(js, 'function _firePopupRendered(', lexicon: SourceLexicon.js),
+      contains('fushiRelayoutDictionaries'),
       reason: '渲染收尾 _firePopupRendered 必须重排 masonry（覆盖首条 + 其余条）',
     );
   });
@@ -243,11 +241,11 @@ void main() {
     // 之上，直到全部词典块建完 _firePopupRendered 才统一重排（--dict-columns>=2 且词典>=2 时
     // 整个渲染期用户看到多张卡片叠成一团）。修复：masonry 态（dataset.masonryCols 在）下新
     // 卡片先藏成 absolute+hidden，且每追加一块就 scheduleMasonry() 合帧重排。
-    final int fnAt = js.indexOf('function appendNextDeferredGlossaryBlock(');
-    expect(fnAt, isNonNegative);
-    final int fnEnd = js.indexOf('\n}', fnAt);
-    expect(fnEnd, greaterThan(fnAt));
-    final String fnBody = js.substring(fnAt, fnEnd);
+    final String fnBody = methodBody(
+      js,
+      'function appendNextDeferredGlossaryBlock(',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       fnBody.contains('state.body.dataset.masonryCols'),
       isTrue,
@@ -268,20 +266,22 @@ void main() {
       reason: '每追加一块必须合帧重排（masonryRaf 去重），不得等全部建完才排版',
     );
     // layoutMasonry 摆放时必须恢复可见——否则预藏卡片永久不可见。
-    final int lmAt = js.indexOf('function layoutMasonry(');
-    expect(lmAt, isNonNegative);
-    final int lmEnd = js.indexOf('\n}', lmAt);
-    final String lmBody = js.substring(lmAt, lmEnd);
+    final String lmBody = methodBody(
+      js,
+      'function layoutMasonry(',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       lmBody.contains('__fushiSetMasonryItemHidden(item, false)'),
       isTrue,
       reason: 'layoutMasonry 定位每张卡片时必须清预藏（恢复可见）',
     );
     // 回落 CSS 流布局（resetMasonryBody）同样要清预藏，不留死藏卡。
-    final int rmAt = js.indexOf('function resetMasonryBody(');
-    expect(rmAt, isNonNegative);
-    final int rmEnd = js.indexOf('\n}', rmAt);
-    final String rmBody = js.substring(rmAt, rmEnd);
+    final String rmBody = methodBody(
+      js,
+      'function resetMasonryBody(',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       rmBody.contains('__fushiSetMasonryItemHidden(item, false)'),
       isTrue,

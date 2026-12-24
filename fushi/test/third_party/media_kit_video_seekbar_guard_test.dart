@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// BUG-235 source-scan guard: the vendored `media_kit_video` desktop seek bar
@@ -234,12 +235,8 @@ void main() {
       final String themeSrc = File(
         'lib/src/pages/implementations/video_fushi/controls_theme.part.dart',
       ).readAsStringSync();
-      final int desktopStart = themeSrc.indexOf('_desktopControlsTheme(');
-      final int mobileStart = themeSrc.indexOf('_mobileControlsTheme(');
-      expect(desktopStart, isNonNegative);
-      expect(mobileStart, isNonNegative);
-      final String desktopBody = themeSrc.substring(desktopStart, mobileStart);
-      final String mobileBody = themeSrc.substring(mobileStart);
+      final String desktopBody = methodBody(themeSrc, '_desktopControlsTheme(');
+      final String mobileBody = methodBody(themeSrc, '_mobileControlsTheme(');
       expect(
         desktopBody.contains('onHoverPosition: _onSeekBarHover'),
         isTrue,
@@ -330,15 +327,11 @@ void main() {
         final String themeSrc = File(
           'lib/src/pages/implementations/video_fushi/controls_theme.part.dart',
         ).readAsStringSync();
-        final int desktopStart = themeSrc.indexOf('_desktopControlsTheme(');
-        final int mobileStart = themeSrc.indexOf('_mobileControlsTheme(');
-        expect(desktopStart, isNonNegative);
-        expect(mobileStart, isNonNegative);
-        final String desktopBody = themeSrc.substring(
-          desktopStart,
-          mobileStart,
+        final String desktopBody = methodBody(
+          themeSrc,
+          '_desktopControlsTheme(',
         );
-        final String mobileBody = themeSrc.substring(mobileStart);
+        final String mobileBody = methodBody(themeSrc, '_mobileControlsTheme(');
         final RegExp wiring = RegExp(
           r'onSeekEnd:\s*\(Duration target\)\s*=>\s*'
           r'controller\.notifyExternalSeek\(target\.inMilliseconds\)',
@@ -463,12 +456,12 @@ void main() {
       // Everything relative inside the main controls state goes through the
       // helper; the only raw reads left are the helper's own fallback and the
       // seek bars' absolute drag math.
-      final int start = source.indexOf('void onHorizontalDragUpdate(');
-      final int end = source.indexOf('bool _isInSegment(');
-      expect(start, isNonNegative);
-      expect(end, greaterThan(start));
+      final String swipeHandlers = <String>[
+        methodBody(source, 'void onHorizontalDragUpdate('),
+        methodBody(source, 'void onHorizontalDragEnd()'),
+      ].join('\n');
       expect(
-        source.substring(start, end).contains('player.state.position'),
+        swipeHandlers.contains('player.state.position'),
         isFalse,
         reason: 'swipe handlers must not read the lagging raw position',
       );
@@ -476,11 +469,7 @@ void main() {
 
     test('one drag measures from one snapshotted base', () {
       final String source = File(mobileControlsPath).readAsStringSync();
-      final int start = source.indexOf('void onHorizontalDragUpdate(');
-      final String update = source.substring(
-        start,
-        source.indexOf('void onHorizontalDragEnd()', start),
-      );
+      final String update = methodBody(source, 'void onHorizontalDragUpdate(');
       expect(
         RegExp(
           r'if \(_dragInitialDelta == Offset\.zero\) \{\s*'
@@ -491,10 +480,9 @@ void main() {
         reason: 'the base is captured once, when the drag starts',
       );
       expect(update.contains('_relativeSeekBase(context).'), isFalse);
-      final int end = source.indexOf('void onHorizontalDragEnd()');
       expect(
-        source.substring(end, end + 1500).contains('_swipeBase = null;'),
-        isTrue,
+        methodBody(source, 'void onHorizontalDragEnd()'),
+        contains('_swipeBase = null;'),
         reason: 'the snapshot must not leak into the next gesture',
       );
     });
@@ -505,12 +493,12 @@ void main() {
         source.contains('deltaBase: () => _currentSwipeBase(context),'),
         isTrue,
       );
-      final int start = source.indexOf('class MaterialSeekBarState');
-      final int listener = source.indexOf('void listener()', start);
-      final String body = source.substring(
-        listener,
-        source.indexOf('void initState()', listener),
+      final String seekBarClass = balancedBlockFrom(
+        source,
+        anchorIndex(source, 'class MaterialSeekBarState'),
+        what: 'MaterialSeekBarState',
       );
+      final String body = methodBody(seekBarClass, 'void listener()');
       expect(body.contains('widget.deltaBase?.call()'), isTrue);
       expect(body.contains('position = base + delta;'), isTrue);
     });
@@ -589,11 +577,9 @@ void main() {
       final String controller = File(
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync();
-      final int rel = controller.indexOf('Future<void> seekRelative(');
-      expect(rel, isNonNegative);
-      final String relBody = controller.substring(
-        rel,
-        controller.indexOf('static int clampSeekTargetMs(', rel),
+      final String relBody = methodBody(
+        controller,
+        'Future<void> seekRelative(',
       );
       expect(
         relBody.contains('final int? pos = resumePositionMs?.sinkMs;'),

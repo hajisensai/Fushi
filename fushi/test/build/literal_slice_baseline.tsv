@@ -2,7 +2,6 @@
 # 守卫：test/build/literal_slice_ratchet_guard_test.dart（BUG-5876）。格式：<相对 fushi/ 的路径>\t<处数>
 test/android/anki_open_note_deep_link_guard_test.dart	1
 test/android/anki_popup_engine_channel_guard_test.dart	1
-test/android/notification_small_icon_guard_test.dart	6
 test/anki/anki_dict_media_embed_test.dart	1
 test/anki/anki_media_dedup_auto_test.dart	1
 test/anki/anki_native_createmodel_guard_test.dart	1
@@ -154,7 +153,6 @@ test/lookup/global_lookup_overlay_copy_guard_test.dart	1
 test/lookup/global_lookup_overlay_hidden_guard_test.dart	2
 test/lookup/global_lookup_overwrite_bridge_guard_test.dart	1
 test/lookup/global_lookup_popup_style_guard_test.dart	2
-test/lookup/global_lookup_shadow_guard_test.dart	6
 test/lookup/global_lookup_shell_region_guard_test.dart	9
 test/lookup/global_lookup_status_bar_guard_test.dart	1
 test/lookup/global_lookup_transient_no_owner_guard_test.dart	1
@@ -262,7 +260,6 @@ test/media/video/external_video_open_guard_test.dart	1
 test/media/video/hls_seek_demuxer_offset_wiring_guard_test.dart	1
 test/media/video/metadata/video_scrape_title_candidates_test.dart	1
 test/media/video/metadata/video_scrape_ui_isolate_offload_guard_test.dart	1
-test/media/video/player_decoded_subtitle_cues_test.dart	6
 test/media/video/real_path_directory_picker_test.dart	1
 test/media/video/seek_tracker_guard_test.dart	4
 test/media/video/separated_audio_fallback_test.dart	2
@@ -333,7 +330,6 @@ test/mining/magpie_native_guard_test.dart	1
 test/mining/magpie_upscaling_test.dart	3
 test/mining/mining_queue_and_popup_bounds_guard_test.dart	1
 test/mining/netflix_bug2170_intro_overlay_gate_test.dart	1
-test/mining/netflix_bug2260_advisory_overlay_guard_test.dart	6
 test/mining/netflix_card_dedup_guard_test.dart	1
 test/mining/netflix_mine_diagnostics_guard_test.dart	1
 test/mining/netflix_mining_robustness_guard_test.dart	2
@@ -447,7 +443,6 @@ test/pages/popup_topbar_uniform_size_test.dart	1
 test/pages/popup_webview_disable_context_menu_guard_test.dart	1
 test/pages/pr910_mouse_cancel_no_cursor_prefix_guard_test.dart	1
 test/pages/reader_appearance_sheet_no_sync_guard_static_test.dart	1
-test/pages/reader_bottom_bar_statistics_static_test.dart	6
 test/pages/reader_bottom_chrome_gate_static_test.dart	1
 test/pages/reader_caret_key_repeat_static_test.dart	1
 test/pages/reader_content_ready_timeout_unwind_guard_static_test.dart	1
@@ -637,7 +632,6 @@ test/reader/merged_image_toc_visible_test.dart	1
 test/reader/paged_chapter_jump_bounds_test.dart	1
 test/reader/paged_first_visible_scan_fallback_guard_test.dart	1
 test/reader/paged_hint_anchor_not_passed_guard_test.dart	1
-test/reader/popup_dict_masonry_guard_test.dart	6
 test/reader/pr914_merge_redirect_anchor_test.dart	1
 test/reader/progress_reanchor_retry_guard_test.dart	1
 test/reader/reader_audio_coordinate_contract_test.dart	4
@@ -800,7 +794,6 @@ test/sync/webdav_metadata_in_book_folder_guard_test.dart	2
 test/third_party/media_kit_video_angle_interop_guard_test.dart	2
 test/third_party/media_kit_video_controls_tap_arena_guard_test.dart	1
 test/third_party/media_kit_video_restart_hide_timer_guard_test.dart	3
-test/third_party/media_kit_video_seekbar_guard_test.dart	6
 test/third_party/media_kit_video_tap_hit_region_guard_test.dart	2
 test/third_party/media_kit_video_teardown_order_guard_test.dart	1
 test/third_party/media_kit_video_visibility_notifier_guard_test.dart	1

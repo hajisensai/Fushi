@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// 守卫：阅读器「阅读统计」按钮必须是布局模型里的一颗真按钮（任何槽位都能放），
@@ -13,13 +14,8 @@ import 'reader_fushi_page_source_corpus.dart';
 ///
 /// 静态守卫而非 widget 测试：这些方法长在 `_ReaderFushiPageState` 的私有 build 路径
 /// 里，渲染它要整页起 WebView（真 InAppWebView 平台视图），测试环境跑不动。
-String _member(String src, String signature, String nextMarker) {
-  final int start = src.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 `$signature`，请更新守卫。');
-  final int end = src.indexOf(nextMarker, start + signature.length);
-  expect(end, greaterThanOrEqualTo(0), reason: '找不到 `$nextMarker`，请更新守卫。');
-  return src.substring(start, end);
-}
+String _member(String src, String signature, String nextMarker) =>
+    methodBody(src, signature.trim());
 
 void main() {
   group('阅读器统计按钮守卫（布局模型）', () {
@@ -42,11 +38,10 @@ void main() {
     });
 
     test('统计按钮点击开统计侧栏、有稳定 semantics id、沿用既有 i18n key', () {
-      final int at = action.indexOf('case ReaderControlItem.statistics:');
-      expect(at, greaterThanOrEqualTo(0));
-      final String stats = action.substring(
-        at,
-        action.indexOf('case ReaderControlItem.', at + 1),
+      final String stats = switchCaseBody(
+        action,
+        'case ReaderControlItem.statistics:',
+        nextLabels: const <String>['case ReaderControlItem.', 'default:'],
       );
       expect(
         stats,
@@ -71,11 +66,10 @@ void main() {
     });
 
     test('计时开关键（悬浮球 / 顶底栏可放）走同一个停 / 续入口，恒渲染', () {
-      final int at = action.indexOf('case ReaderControlItem.studyTimer:');
-      expect(at, greaterThanOrEqualTo(0));
-      final String timer = action.substring(
-        at,
-        action.indexOf('case ReaderControlItem.', at + 1),
+      final String timer = switchCaseBody(
+        action,
+        'case ReaderControlItem.studyTimer:',
+        nextLabels: const <String>['case ReaderControlItem.', 'default:'],
       );
       expect(
         timer,
@@ -93,9 +87,10 @@ void main() {
       );
       expect(timer, contains('t.reader_stats_clock_pause'));
       expect(timer, contains('t.reader_stats_clock_resume'));
-      final String alwaysGroup = render.substring(
-        render.indexOf('case ReaderControlItem.back:'),
-        render.indexOf('return true;'),
+      final String alwaysGroup = switchCaseBody(
+        render,
+        'case ReaderControlItem.back:',
+        nextLabels: const <String>['return true;'],
       );
       expect(
         alwaysGroup,
@@ -106,15 +101,17 @@ void main() {
 
     test('统计按钮任何模式都渲染；目录 / 插图只在正文模式', () {
       // 与 _readerControlAction 同一张 switch：statistics 归在恒 true 那一组。
-      final String alwaysGroup = render.substring(
-        render.indexOf('case ReaderControlItem.back:'),
-        render.indexOf('return true;'),
+      final String alwaysGroup = switchCaseBody(
+        render,
+        'case ReaderControlItem.back:',
+        nextLabels: const <String>['return true;'],
       );
       expect(alwaysGroup, contains('case ReaderControlItem.statistics:'));
       expect(alwaysGroup, contains('case ReaderControlItem.settings:'));
-      final String navGroup = render.substring(
-        render.indexOf('case ReaderControlItem.navigation:'),
-        render.indexOf('case ReaderControlItem.audiobook:'),
+      final String navGroup = switchCaseBody(
+        render,
+        'case ReaderControlItem.navigation:',
+        nextLabels: const <String>['case ReaderControlItem.audiobook:'],
       );
       expect(
         navGroup,

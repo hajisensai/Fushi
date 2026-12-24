@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/source_corpus.dart';
+import '../helpers/source_guard.dart';
 
 /// 守卫：Android 状态栏 / 通知小图标。
 ///
@@ -91,9 +92,10 @@ void main() {
     final String svc = File(
       '$javaRoot/app/fushi/reader/FloatingBallService.java',
     ).readAsStringSync();
-    final int start = svc.indexOf('protected Notification buildNotification()');
-    expect(start, greaterThan(0));
-    final String body = svc.substring(start);
+    final String body = methodBody(
+      svc,
+      'protected Notification buildNotification()',
+    );
     // 点通知本身 = 打开 Fushi（用户 2026-10-21 拍板回退，BUG-3656）：contentIntent
     // 只能有一处，且是启动 Intent 的 getActivity 直达。
     final int contentIntent = body.indexOf('builder.setContentIntent(');
@@ -103,15 +105,16 @@ void main() {
       -1,
       reason: '通知只该设置一次 contentIntent',
     );
-    final String content = body.substring(
-      contentIntent,
-      body.indexOf(';', contentIntent),
-    );
+    final RegExpMatch? contentMatch = RegExp(
+      r'builder\.setContentIntent\([^;]*;',
+    ).firstMatch(body);
+    expect(contentMatch, isNotNull);
+    final String content = contentMatch!.group(0)!;
     expect(content, contains('PendingIntent.getActivity('));
     expect(content, contains('REQUEST_NOTIFICATION_OPEN_APP, launch'));
     expect(content, isNot(contains('getService')));
     expect(content, isNot(contains('clipboard')));
-    final String beforeContent = body.substring(0, contentIntent);
+    final String beforeContent = body.split('builder.setContentIntent(').first;
     expect(
       beforeContent,
       contains('getLaunchIntentForPackage(getPackageName())'),
@@ -127,12 +130,11 @@ void main() {
       clipboardPart,
       contains('PopupDictFlutterActivity.EXTRA_READ_CLIPBOARD, true'),
     );
-    final int pendingAt = clipboardPart.indexOf('clipboardPending =');
-    expect(pendingAt, greaterThan(0));
-    final String pending = clipboardPart.substring(
-      pendingAt,
-      clipboardPart.indexOf(';', pendingAt),
-    );
+    final RegExpMatch? pendingMatch = RegExp(
+      r'clipboardPending =[^;]*;',
+    ).firstMatch(clipboardPart);
+    expect(pendingMatch, isNotNull);
+    final String pending = pendingMatch!.group(0)!;
     expect(pending, contains('PendingIntent.getActivity('));
     expect(pending, contains('REQUEST_NOTIFICATION_CLIPBOARD, clipboard'));
     expect(pending, isNot(contains('getService')));
@@ -176,8 +178,7 @@ void main() {
         'TAP_ACTIONS = Arrays.asList(ACTION_CLIPBOARD, ACTION_SCREEN_OCR, ACTION_AI)',
       ),
     );
-    final int start = svc.indexOf('protected void setupDragListener()');
-    final String touch = svc.substring(start, svc.indexOf('\n    }\n', start));
+    final String touch = methodBody(svc, 'protected void setupDragListener()');
     // 按下时排长按（系统长按时长），拖动 / 抬手 / 取消都要撤掉，免得拖着拖着弹出按钮。
     expect(
       touch,
@@ -221,19 +222,12 @@ void main() {
       contains('showOpenApp = prefs.getBoolean(PREF_SHOW_OPEN_APP, true)'),
     );
     // 标签胶囊只在开关开着时建（旧实现恒建，Dart 下发的 showLabels 被原生丢掉）。
-    final int labelsStart = svc.indexOf(
+    final String labels = methodBody(
+      svc,
       'private List<TextView> buildMenuLabels(',
     );
-    final String labels = svc.substring(
-      labelsStart,
-      svc.indexOf('\n    }\n', labelsStart),
-    );
     expect(labels, contains('boolean show = showLabels && '));
-    final int idsStart = svc.indexOf('private List<String> menuIds()');
-    final String ids = svc.substring(
-      idsStart,
-      svc.indexOf('\n    }\n', idsStart),
-    );
+    final String ids = methodBody(svc, 'private List<String> menuIds()');
     expect(ids, contains('if (showOpenApp) ids.add(ACTION_OPEN_APP);'));
     expect(ids, isNot(contains('\n        ids.add(ACTION_OPEN_APP);')));
   });
