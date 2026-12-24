@@ -13,7 +13,6 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi_core/fushi_core.dart'
     show ContractError, runIsolateWithRoots;
@@ -144,18 +143,47 @@ MosaicEncodedImage? mosaicEncodedImage(
 }) {
   if (bytes.isEmpty) return null;
   try {
+    final FushiComputeImage ops = FushiComputeImage.instance;
     // 原生解码（已转正，与漫画裁切同一坐标系）。
-    final ({img.Image image, FfcImageFormat format})? decoded =
-        decodeImageWithFormat(bytes);
+    final FfcDecodedImage? decoded = ops.decode(bytes);
     if (decoded == null) return null;
-    final img.Image out = applyMosaicToImage(decoded.image, regions);
+    final int channels;
+    final Uint8List pixels;
+    if (regions.isEmpty) {
+      channels = decoded.channels;
+      pixels = decoded.pixels;
+    } else {
+      channels = 4;
+      pixels = decoded.channels == 4
+          ? decoded.pixels
+          : ops.toRgba8(
+              decoded.pixels,
+              decoded.channels,
+              decoded.width,
+              decoded.height,
+            );
+      applyMosaicRgba(pixels, decoded.width, decoded.height, regions);
+    }
     final bool png = decoded.format == FfcImageFormat.png;
-    return MosaicEncodedImage(
-      bytes: png
-          ? img.encodePng(out)
-          : img.encodeJpg(out, quality: jpegQuality.clamp(1, 100)),
-      isPng: png,
-    );
+    final Uint8List? out = png
+        ? ops.rawToPng(
+            pixels,
+            width: decoded.width,
+            height: decoded.height,
+            channels: channels,
+          )
+        : ops.rgbaFitJpeg(
+            channels == 4
+                ? pixels
+                : ops.toRgba8(pixels, channels, decoded.width, decoded.height),
+            width: decoded.width,
+            height: decoded.height,
+            dstWidth: decoded.width,
+            dstHeight: decoded.height,
+            quality: jpegQuality.clamp(1, 100),
+          );
+    if (out == null) return null;
+    return MosaicEncodedImage(bytes: out, isPng: png);
   } on Exception catch (_) {
     return null;
   }
