@@ -333,7 +333,7 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
   void _syncSweep() {
     final Offset? pointer = _pointer;
     if (pointer == null) return;
-    final SelectionSlot? slot = _slotAt(pointer);
+    final SelectionSlot? slot = _slotUnder(pointer);
     // 滑到空白 / 跨到另一分区时保持上一帧结果，不抖动。
     if (slot == null || slot == _lastSlot) return;
     _lastSlot = slot;
@@ -372,19 +372,21 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
     _pointer = globalPosition;
     final RenderBox? box = _box;
     if (box == null) return;
-    final Offset local = box.globalToLocal(globalPosition);
     _autoScroll.currentState?.updateDrag(
-      box.localToGlobal(
-        Offset(
-          _clampInside(local.dx, box.size.width),
-          _clampInside(local.dy, box.size.height),
-        ),
-      ),
+      box.localToGlobal(_insideOf(box, globalPosition)),
     );
   }
 
-  static double _clampInside(double value, double extent) =>
-      value.clamp(0.0, extent < 1 ? 0.0 : extent - 1).toDouble();
+  /// [globalPosition] 换算到 [box] 里；已拖出去的取最近的边缘内一点。
+  static Offset _insideOf(RenderBox box, Offset globalPosition) {
+    final Offset local = box.globalToLocal(globalPosition);
+    double clamp(double value, double extent) =>
+        value.clamp(0.0, extent < 1 ? 0.0 : extent - 1).toDouble();
+    return Offset(
+      clamp(local.dx, box.size.width),
+      clamp(local.dy, box.size.height),
+    );
+  }
 
   /// 页面（本层里最外面那个竖向滚动区）滚了：等这一帧排好版，再按指针当前位置重算。
   bool _onScroll(ScrollUpdateNotification notification) {
@@ -499,18 +501,31 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
       rects.removeWhere(visible.overlaps);
       return rects.isEmpty;
     });
+    _visitCards(root, (SelectionSlot slot, Rect local) {
+      final Rect bounds = local.translate(0, _scrolled);
+      (_seen[slot] ??= <Rect>[])
+        ..removeWhere(bounds.overlaps)
+        ..add(bounds);
+    });
+  }
+
+  /// 遍历此刻建出来的卡片，[found] 收到身份与它在 [root] 坐标系里的矩形。
+  static void _visitCards(
+    RenderBox root,
+    void Function(SelectionSlot slot, Rect bounds) found,
+  ) {
     void visit(RenderObject node) {
       if (node is RenderOffstage && node.offstage) return;
       if (node is RenderMetaData) {
         final Object? meta = node.metaData;
         if (meta is SelectionSlot && node.hasSize) {
-          final Rect bounds = MatrixUtils.transformRect(
-            node.getTransformTo(root),
-            Offset.zero & node.size,
-          ).translate(0, _scrolled);
-          (_seen[meta] ??= <Rect>[])
-            ..removeWhere(bounds.overlaps)
-            ..add(bounds);
+          found(
+            meta,
+            MatrixUtils.transformRect(
+              node.getTransformTo(root),
+              Offset.zero & node.size,
+            ),
+          );
         }
       }
       node.visitChildren((RenderObject child) {
@@ -523,6 +538,19 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
     }
 
     visit(root);
+  }
+
+  /// 拖动途中指针下的卡，按几何认。不能走命中测试：页面滚动期间 [Scrollable] 会把
+  /// 内容整个设成不接指针，自动滚动时就一张卡都认不出来。
+  SelectionSlot? _slotUnder(Offset globalPosition) {
+    final RenderBox? root = _box;
+    if (root == null) return null;
+    final Offset local = _insideOf(root, globalPosition);
+    SelectionSlot? hit;
+    _visitCards(root, (SelectionSlot slot, Rect bounds) {
+      if (bounds.contains(local)) hit = slot;
+    });
+    return hit;
   }
 
   /// 屏幕坐标 → 该处卡片的 [SelectionSlot]（无卡则 null）。
