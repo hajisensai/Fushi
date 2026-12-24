@@ -5,7 +5,7 @@
 /// 数据见 `docs/specs/2026-11-10-debug-pulse.md`。
 ///
 /// 刻意不放：各平台下载按钮（更新走应用内检查更新）、「我装的版本」选择框（本机
-/// 自己知道 seq）、别的平台的出包状态、正式版 / 预发布网格（「查看更新日志」页有）。
+/// 自己知道 seq）、别的平台的出包状态、正式版 / 预发布网格（直接见 GitHub Releases）。
 library;
 
 import 'dart:async' show unawaited;

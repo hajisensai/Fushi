@@ -231,7 +231,6 @@
   "browse_moved_notice_title": "Entdecken und Online-Quellen sind nach „${browse}“ umgezogen",
   "cancel": "Abbrechen",
   "change_source": "Quelle ändern",
-  "changelog_empty": "Kein Änderungsprotokoll gefunden. Überprüfe deine Netzwerk- oder Proxy-Einstellungen.",
   "changelog_open_releases": "Release-Seite öffnen",
   "changelog_prerelease": "Vorabversion",
   "chapter_progress": "Kapitel $idx / $total$suffix · $pct%",

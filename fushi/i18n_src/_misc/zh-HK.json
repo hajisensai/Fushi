@@ -231,7 +231,6 @@
   "browse_moved_notice_title": "發現與線上來源已移到「${browse}」",
   "cancel": "取消",
   "change_source": "切換來源",
-  "changelog_empty": "未獲取到更新日志，請檢查網路或代理設定。",
   "changelog_open_releases": "打開發布頁",
   "changelog_prerelease": "預發布",
   "chapter_progress": "第 $idx / $total 章$suffix · $pct%",

@@ -17,7 +17,7 @@ abstract final class LegacyDesignImports {
       '把新主题 / 本地化桥给未迁移第三方组件，需要旧 Material 祖先',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/changelog_page.dart',
+      'fushi/lib/src/pages/implementations/whats_new_page.dart',
       material,
       1,
       'flutter_markdown 0.6 的 MarkdownStyleSheet.fromTheme 只收旧 ThemeData',

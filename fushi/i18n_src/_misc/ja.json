@@ -231,7 +231,6 @@
   "browse_moved_notice_title": "発見とオンラインソースは「${browse}」に移動しました",
   "cancel": "キャンセル",
   "change_source": "ソースを変更",
-  "changelog_empty": "変更履歴が見つかりません。ネットワークまたはプロキシ設定を確認してください。",
   "changelog_open_releases": "リリースページを開く",
   "changelog_prerelease": "プレリリース",
   "chapter_progress": "チャプター $idx / $total$suffix · $pct%",

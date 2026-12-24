@@ -231,7 +231,6 @@
   "browse_moved_notice_title": "Поиск контента и онлайн-источники перенесены в «${browse}»",
   "cancel": "Отмена",
   "change_source": "Сменить источник",
-  "changelog_empty": "Список изменений не найден. Проверьте сеть или настройки прокси.",
   "changelog_open_releases": "Открыть страницу релизов",
   "changelog_prerelease": "Предварительный выпуск",
   "chapter_progress": "Глава $idx / $total$suffix · $pct%",

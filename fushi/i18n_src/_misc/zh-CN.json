@@ -231,7 +231,6 @@
   "browse_moved_notice_title": "发现与在线来源已移到「${browse}」",
   "cancel": "取消",
   "change_source": "切换来源",
-  "changelog_empty": "未获取到更新日志，请检查网络或代理设置。",
   "changelog_open_releases": "打开发布页",
   "changelog_prerelease": "预发布",
   "chapter_progress": "第 $idx / $total 章$suffix · $pct%",

@@ -231,7 +231,6 @@
   "browse_moved_notice_title": "Descubrir y las fuentes en línea se han movido a ${browse}",
   "cancel": "Cancelar",
   "change_source": "Cambiar fuente",
-  "changelog_empty": "No se encontró registro de cambios. Verifique su red o ajustes de proxy.",
   "changelog_open_releases": "Abrir página de versiones",
   "changelog_prerelease": "Prelanzamiento",
   "chapter_progress": "Capítulo $idx / $total$suffix · $pct%",

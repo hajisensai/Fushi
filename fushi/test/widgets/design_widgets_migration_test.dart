@@ -13,7 +13,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_side_panel.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
-import 'package:fushi/src/pages/implementations/changelog_page.dart';
+import 'package:fushi/src/pages/implementations/whats_new_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_theme.dart';
@@ -215,13 +215,17 @@ void main() {
     );
   }
 
-  testWidgets('real changelog Markdown selectable text has bridged ancestors', (
+  testWidgets('real whats_new Markdown selectable text has bridged ancestors', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
       _app(
-        const ChangelogPage(
-          initialReleases: <Map<String, dynamic>>[
+        WhatsNewPage(
+          fromVersion: '2.9.0',
+          fromSeq: 0,
+          toVersion: '2.9.1',
+          toSeq: null,
+          fetchReleases: () async => const <Map<String, dynamic>>[
             <String, dynamic>{
               'tag_name': 'v2.9.1',
               'published_at': '2026-10-06T08:00:00Z',

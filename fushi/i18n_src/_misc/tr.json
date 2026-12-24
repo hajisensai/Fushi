@@ -231,7 +231,6 @@
   "browse_moved_notice_title": "Keşfet ve çevrimiçi kaynaklar ${browse} sekmesine taşındı",
   "cancel": "İptal",
   "change_source": "Kaynağı değiştir",
-  "changelog_empty": "Değişiklik günlüğü bulunamadı. Ağ veya proxy ayarlarınızı kontrol edin.",
   "changelog_open_releases": "Sürümler sayfasını aç",
   "changelog_prerelease": "Ön sürüm",
   "chapter_progress": "Bölüm $idx / $total$suffix · $pct%",
