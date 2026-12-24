@@ -2,6 +2,7 @@
 //
 // 本机 AiAgentController 在 entryId 为 null 时直接放行：对卡片 A 晚到的重复点击会
 // 把下一张确认卡 B 同意掉。控制器层与远端会话的测试都绕过了页面，这里守住页面接线。
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -153,5 +154,30 @@ void main() {
       ('a', 'choice-9'),
       (null, 'choice-9'),
     ]);
+  });
+
+  testWidgets('确认卡片把参数写全，不截断（BUG-6457）', (WidgetTester tester) async {
+    final String launchArgs = '-a ${'\n' * 6}--run evil.exe';
+    await _pump(
+      tester,
+      _RecordingController(<AgentEntry>[
+        AgentEntry(
+          id: 'confirm-8',
+          kind: AgentEntryKind.confirm,
+          createdAt: 1,
+          toolName: 'game.edit',
+          arguments: <String, Object?>{'launchArgs': launchArgs},
+          status: AgentEntryStatus.pending,
+          risk: AgentToolRisk.write,
+        ),
+      ]),
+    );
+    final RenderParagraph shown = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text('launchArgs: $launchArgs'),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(shown.didExceedMaxLines, isFalse);
   });
 }

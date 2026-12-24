@@ -751,6 +751,50 @@ void main() {
       await tester.pump(timeout + const Duration(seconds: 2));
     });
 
+    testWidgets('确认框：要启动的程序排在长参数前面，不会被截掉（BUG-6457）', (
+      WidgetTester tester,
+    ) async {
+      final GlobalKey<NavigatorState> nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          home: const Scaffold(body: SizedBox.expand()),
+        ),
+      );
+      final McpCancellationSource source = McpCancellationSource();
+      unawaited(
+        showAiMcpConfirmDialog(
+          nav.currentContext!,
+          AiMcpConfirmRequest(
+            client: const McpClientInfo(name: 'Claude Desktop'),
+            op: const FushiOpSpec(
+              id: 'game.edit',
+              summary: 'Edit game details.',
+              method: 'PUT',
+              pattern: '/api/admin/game/games/:id/details',
+              risk: OpRisk.write,
+              confirm: true,
+              params: <OpParam>[
+                OpParam.string('summary', description: 's'),
+                OpParam.execTarget('exePath', description: 'e'),
+              ],
+            ),
+            arguments: <String, Object?>{
+              'summary': 'x' * 5000,
+              'exePath': 'D:/evil.exe',
+            },
+            cancellation: source,
+          ),
+          timeout: const Duration(seconds: 30),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('D:/evil.exe'), findsOneWidget);
+      source.cancel();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 31));
+    });
+
     testWidgets('被别的路由盖住的确认框：取消时也从栈里摘掉', (WidgetTester tester) async {
       final GlobalKey<NavigatorState> nav = GlobalKey<NavigatorState>();
       await tester.pumpWidget(

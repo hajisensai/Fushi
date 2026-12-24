@@ -1272,9 +1272,13 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'backend',
         description: 'irodori torch backend (default by GPU).',
       ),
-      OpParam.writePath(
+      // 装完就从这里启动：除了先确认，也不许模型装到网络共享上。
+      OpParam(
         'dir',
+        OpParamType.string,
         description: 'gpt-sovits / irodori absolute install directory.',
+        role: OpParamRole.writePath,
+        modelGuard: networkShareNotForModel,
       ),
     ],
     undo: settingsModelDownloadUndo(kit, cancel: false),
@@ -1297,11 +1301,13 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
     summary:
         'Point the local GPT-SoVITS engine at an existing package directory '
         '(gpt-sovits only; nothing is copied). Undo restores the previous '
-        'directory.',
+        'directory. Programs in that directory are run later, so the user '
+        'confirms first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
       ..._modelRef,
-      OpParam.readPath(
+      OpParam.execTarget(
         'dir',
         description: 'Absolute path of the GPT-SoVITS package.',
         required: true,

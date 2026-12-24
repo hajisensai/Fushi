@@ -1615,11 +1615,10 @@ class _AiAgentConversationState extends State<AiAgentConversation>
               Text(entry.toolName ?? '', style: text.labelLarge),
               for (final MapEntry<String, Object?> arg
                   in entry.arguments.entries)
+                // 不截断：用户批准的就是这里写的，路径 / 启动参数藏掉一截等于没看过。
                 Text(
                   '${arg.key}: ${arg.value is String ? arg.value : jsonEncode(arg.value)}',
                   style: text.bodySmall,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
                 ),
               const SizedBox(height: 6),
               Text(
