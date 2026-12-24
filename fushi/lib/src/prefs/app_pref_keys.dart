@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show kLyricsModeBookPrefDbPrefix;
 import 'package:fushi_engine/media/override_title_key.dart';
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kTrackingSeriesMergeDeclinedPrefSuffix;
 import 'package:fushi_engine/profile/profile_document.dart'
@@ -364,6 +365,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsLineSweepPref,
   kMusicPlayOpensPlayerPref,
   kMusicDeviceLibraryHiddenPref,
+  kMusicPlaylistSortPref,
   kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
   kAudiobookRelistenNormalSpeedPref,

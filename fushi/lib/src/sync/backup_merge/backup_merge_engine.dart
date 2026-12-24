@@ -2560,7 +2560,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 较新；重置墓碑 deleted 行同样传播）。此前该表不进 merge（src 静默丢弃）。
   /// 音乐用户数据（v130，「音乐」类别）：
   /// - 歌单：按 `playlist_uid` LWW（`updated_at` 大者胜，含软删）；备份胜出的歌单
-  ///   整组替换条目（条目没有独立身份，顺序就是内容）。
+  ///   整组替换条目（条目没有独立身份，顺序就是内容）。歌单在列表里的手动次序（v192）
+  ///   另按 `sort_order_at` LWW。
   /// - 歌词：按 (track_uid, source) LWW（`updated_at`）。
   /// - MV 绑定：按 (track_uid, kind, ref) LWW（`updated_at`）。
   /// - 播放流：按 (track_uid, started_at) 去重并集。
@@ -2577,18 +2578,42 @@ class BackupMergeEngine extends BackupMergePreviewer {
         'WHERE t.playlist_uid = s.playlist_uid '
         'AND NOT (${_srcStampNewer('s.updated_at', 't.updated_at')}))',
       );
+      // 列表里的手动次序是 v192 加的列；旧备份没有就只并内容，本机次序不动。
+      final bool srcHasOrder = await _srcColumnExists(
+        BackupMergeTable.musicPlaylists.sql,
+        'sort_order_at',
+      );
       await _target.write(
         BackupMergeTable.musicPlaylists,
         'INSERT INTO music_playlists '
-        '(playlist_uid, name, rules_json, created_at, updated_at, deleted_at) '
+        '(playlist_uid, name, rules_json, created_at, updated_at, deleted_at'
+        '${srcHasOrder ? ', sort_order, sort_order_at' : ''}) '
         'SELECT s.playlist_uid, s.name, s.rules_json, s.created_at, '
-        '${_landedStamp('s.updated_at')}, s.deleted_at '
+        '${_landedStamp('s.updated_at')}, s.deleted_at'
+        '${srcHasOrder ? ', s.sort_order, ${_landedStamp('s.sort_order_at')}' : ''} '
         'FROM $_srcAlias.music_playlists AS s '
         'WHERE s.playlist_uid IN (SELECT uid FROM temp.merge_music_pl) '
         'ON CONFLICT (playlist_uid) DO UPDATE SET name = excluded.name, '
         'rules_json = excluded.rules_json, updated_at = excluded.updated_at, '
         'deleted_at = excluded.deleted_at',
       );
+      if (srcHasOrder) {
+        // 列表里的手动次序（v192）有自己的戳，与歌单内容分开比：上面命中已有歌单时不带
+        // 次序，这里再按 sort_order_at 取较新的一方。
+        final String newerOrder =
+            's.playlist_uid = music_playlists.playlist_uid '
+            'AND s.sort_order_at IS NOT NULL '
+            'AND (music_playlists.sort_order_at IS NULL OR '
+            '${_srcStampNewer('s.sort_order_at', 'music_playlists.sort_order_at')})';
+        await _target.write(
+          BackupMergeTable.musicPlaylists,
+          'UPDATE music_playlists SET (sort_order, sort_order_at) = '
+          '(SELECT s.sort_order, ${_landedStamp('s.sort_order_at')} '
+          'FROM $_srcAlias.music_playlists AS s WHERE $newerOrder) '
+          'WHERE EXISTS (SELECT 1 FROM $_srcAlias.music_playlists AS s '
+          'WHERE $newerOrder)',
+        );
+      }
       if (await _srcTableExists('music_playlist_entries')) {
         await _target.write(
           BackupMergeTable.musicPlaylistEntries,
