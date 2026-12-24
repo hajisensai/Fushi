@@ -431,6 +431,7 @@ void main() {
         backend.clearCache();
         await ftp?.close();
         await db.close();
+        // 断线的上传也已经放开源文件：还占着的话 Windows 上这里删不掉。
         temp.deleteSync(recursive: true);
       });
 
