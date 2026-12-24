@@ -584,7 +584,7 @@ class CloudLink {
         'rev-parse',
         '$commit^{tree}',
       ], at: repoRoot)).trim();
-      await box.publishTree(
+      await box.publishSnapshot(
         branch,
         tree,
         at: repoRoot,
