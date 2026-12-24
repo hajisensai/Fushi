@@ -132,7 +132,6 @@ test/lookup/gal_attached_desktop_popup_click_swallow_guard_test.dart	2
 test/lookup/gal_card_static_prewarm_test.dart	3
 test/lookup/gal_hook_overlay_interaction_prefs_test.dart	2
 test/lookup/gal_hook_overlay_window_lifetime_guard_test.dart	1
-test/lookup/gal_ingame_gamepad_route_test.dart	4
 test/lookup/gal_ingame_lookup_click_swallow_guard_test.dart	3
 test/lookup/gal_ingame_lookup_contract_test.dart	1
 test/lookup/gal_ingame_lookup_single_click_guard_test.dart	1
@@ -391,7 +390,6 @@ test/pages/favorited_sentence_stats_bug893_test.dart	1
 test/pages/floating_lyric_lock_icon_static_test.dart	1
 test/pages/fushi_settings_dialog_md3_static_test.dart	1
 test/pages/games_library_pending_download_test.dart	1
-test/pages/header_action_focus_static_test.dart	4
 test/pages/home_continue_compose_test.dart	2
 test/pages/home_dashboard_page_test.dart	1
 test/pages/home_dictionary_pull_preserve_query_test.dart	4
@@ -413,7 +411,6 @@ test/pages/import_network_transports_summary_test.dart	1
 test/pages/import_page_unification_guard_test.dart	1
 test/pages/interconnect_download_tasks_page_test.dart	1
 test/pages/jimaku_two_pane_layout_test.dart	1
-test/pages/lookup_overlay_owner_route_cover_test.dart	4
 test/pages/manga_fushi_page_online_chapter_test.dart	1
 test/pages/manual_download_task_dialog_torrent_drop_test.dart	1
 test/pages/media_collection_detail_escape_test.dart	1
@@ -470,7 +467,6 @@ test/pages/reader_internal_link_guard_static_test.dart	1
 test/pages/reader_lyrics_chapter_nav_and_stats_static_test.dart	5
 test/pages/reader_lyrics_exit_and_follow_override_guard_static_test.dart	1
 test/pages/reader_lyrics_input_bridge_guard_static_test.dart	3
-test/pages/reader_lyrics_key_bridge_test.dart	4
 test/pages/reader_lyrics_mode_load_document_guard_static_test.dart	2
 test/pages/reader_lyrics_mode_reopen_guard_static_test.dart	1
 test/pages/reader_lyrics_mode_window_guard_static_test.dart	1
@@ -768,8 +764,6 @@ test/sync/app_host_assembly_parity_doc_test.dart	2
 test/sync/backup_device_local_leak_guard_test.dart	7
 test/sync/backup_export_file_picker_guard_test.dart	1
 test/sync/backup_import_overlay_test.dart	3
-test/sync/browser_extension_lookup_cache_guard_test.dart	4
-test/sync/desktop_lookup_foreground_guard_static_test.dart	4
 test/sync/fushi_sync_server_asset_gate_test.dart	1
 test/sync/fushi_sync_server_hardening_test.dart	1
 test/sync/interconnect_client_panel_guard_test.dart	1

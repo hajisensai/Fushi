@@ -21,6 +21,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-3685（反馈 5yWS2o6U6q）：视频页查词浮层压在之后推入的整页之上。
 ///
@@ -368,18 +369,14 @@ void main() {
 
     test('浮层跟随的路由：窗口 = 本页路由，全屏 = 全屏路由', () {
       final String src = read(page);
-      final int at = src.indexOf('get lookupOwnerRoute');
-      expect(at, greaterThan(0));
-      final String body = src.substring(at, src.indexOf('}', at));
+      final String body = methodBody(src, 'get lookupOwnerRoute');
       expect(body, contains('_videoFullscreenActive'));
       expect(body, contains('_videoFullscreenRoute'));
       // 本页路由在 didChangeDependencies 缓存（失活帧里不往上找祖先），getter 只读缓存。
       expect(body, contains('_ownerRoute'));
       expect(body, isNot(contains('ModalRoute.of(context)')));
-      final int deps = src.indexOf('void didChangeDependencies()');
-      expect(deps, greaterThan(0));
       expect(
-        src.substring(deps, src.indexOf('\n  }\n', deps)),
+        methodBody(src, 'void didChangeDependencies()'),
         contains('_ownerRoute = ModalRoute.of(context);'),
       );
     });
@@ -418,32 +415,22 @@ void main() {
     ]) {
       test(page, () {
         final String src = File(page).readAsStringSync();
-        final int at = src.indexOf('get lookupOwnerRoute');
-        expect(at, greaterThan(0), reason: '必须覆写 lookupOwnerRoute');
-        // 本页路由在 didChangeDependencies（element 仍 active）里取进 _ownerRoute：浮层在
-        // 自己的 build 里读 lookupOwnerRoute，那时本页可能已失活，不能再从本页 context 往上找。
         expect(
-          src.substring(at, src.indexOf(';', at)),
+          methodBody(src, 'get lookupOwnerRoute'),
           contains('_ownerRoute'),
         );
-        final int deps = src.indexOf('void didChangeDependencies() {');
-        expect(deps, greaterThan(0));
         expect(
-          src.substring(deps, src.indexOf('\n  }', deps)),
+          methodBody(src, 'void didChangeDependencies() {'),
           contains('_ownerRoute = ModalRoute.of(context);'),
           reason: '本页路由必须在 didChangeDependencies 里取',
         );
-        final int build = src.indexOf('Widget build(BuildContext context) {');
-        expect(build, greaterThan(0));
         expect(
-          src.substring(build, src.indexOf('\n  }', build)),
+          methodBody(src, 'Widget build(BuildContext context) {'),
           contains('LookupOwnerRouteProbe('),
           reason: '探针包住整页',
         );
-        final int changed = src.indexOf('void _onLookupOwnerRouteChanged()');
-        expect(changed, greaterThan(0));
         expect(
-          src.substring(changed, src.indexOf('\n  }', changed)),
+          methodBody(src, 'void _onLookupOwnerRouteChanged()'),
           contains('_syncPopupOverlay()'),
         );
       });

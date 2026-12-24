@@ -18,6 +18,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_js_event_source.dart';
+import '../helpers/source_guard.dart';
 
 /// 反馈 NmpRV-amTY / PHs18V7U3K：歌词模式里点了「↺ 跟随音频」后 Space / Esc 失灵；
 /// 点词出查词弹窗后 Esc 关不掉弹窗。
@@ -189,9 +190,16 @@ void main() {
 
     test('HBK-AUDIT-221：非左键按下在行外也回传（行号 -1），不只在行上', () {
       final String doc = html();
-      final int at = doc.indexOf("_lc.addEventListener('mousedown'");
-      expect(at, greaterThanOrEqualTo(0));
-      final String block = doc.substring(at, doc.indexOf('});', at));
+      final String block = balancedBlockFrom(
+        doc,
+        anchorIndex(
+          doc,
+          "_lc.addEventListener('mousedown'",
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: '_lc mousedown 监听',
+      );
       expect(
         block,
         contains("fushiBridge.emit('onLyricsPointerSeek', e.button, idx)"),
@@ -206,9 +214,16 @@ void main() {
 
     test('「跟随音频」胶囊回 Dart（收回焦点），不只做纯 JS 恢复', () {
       final String doc = html();
-      final int pill = doc.indexOf("document.getElementById('ly-follow')");
-      expect(pill, greaterThanOrEqualTo(0));
-      final String block = doc.substring(pill, doc.indexOf('})();', pill));
+      final String block = balancedBlockFrom(
+        doc,
+        anchorIndex(
+          doc,
+          "document.getElementById('ly-follow')",
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: 'ly-follow 胶囊',
+      );
       expect(block, contains("fushiBridge.emit('onLyricsFollowResume')"));
       expect(block, contains('_lyResume()'));
     });
@@ -275,18 +290,17 @@ void main() {
       expect(resolve, lessThan(exec));
       // controller 门控只属于 seek 分支：无有声书控制器时也要能派发关词典等动作。
       expect(
-        body.substring(0, seek),
+        body.split('isSeekToClickedSentenceButton(').first,
         isNot(contains('_audiobook.controller')),
         reason: '入口不得因 controller 为 null 早退',
       );
     });
 
     test('整页焦点判据委托给纯函数（不再在页面里另写一份歌词让位）', () {
-      final int start = src.indexOf(
+      final String body = methodBody(
+        src,
         'bool _canOwnReaderFocus(FocusReclaimCause cause) {',
       );
-      expect(start, greaterThanOrEqualTo(0));
-      final String body = src.substring(start, src.indexOf('\n  }', start));
       expect(body, contains('readerCanOwnFocus('));
       expect(body, contains('lyricsMode: _lyrics.mode'));
       expect(src, isNot(contains('_lyrics.mode ? false : isDictionaryShown')));

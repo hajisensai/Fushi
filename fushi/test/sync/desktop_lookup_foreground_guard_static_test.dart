@@ -95,15 +95,14 @@ void main() {
     'DesktopLookupService uses Windows foreground guard before show/focus',
     () {
       final String service = read('lib/src/sync/desktop_lookup_service.dart');
-      final int bringStart = service.indexOf(
-        'Future<void> bringPendingLookupToFront()',
+      expect(
+        methodBody(service, 'Future<void> bringPendingLookupToFront()'),
+        contains('bringMainWindowToFront()'),
       );
-      final int focusHelperStart = service.indexOf(
-        'Future<bool> _isFushiForeground()',
+      final String bringBody = methodBody(
+        service,
+        'Future<void> bringMainWindowToFront()',
       );
-      expect(bringStart, isNonNegative);
-      expect(focusHelperStart, isNonNegative);
-      final String bringBody = service.substring(bringStart, focusHelperStart);
 
       expect(
         bringBody.contains('DesktopForegroundGuard.isHiddenWindowsRunner'),
@@ -191,11 +190,10 @@ void main() {
   test('floating lyric window stays noactivate/shownoactivate and off the '
       'taskbar', () {
     final String cpp = read('windows/runner/floating_lyric_window.cpp');
-    final int createWindow = cpp.indexOf('CreateWindowExW(');
-    final int showWindow = cpp.indexOf('ShowWindow(hwnd_,', createWindow);
-    expect(createWindow, isNonNegative);
-    expect(showWindow, isNonNegative);
-    final String createBlock = cpp.substring(createWindow, showWindow);
+    final String createBlock = enclosingCall(
+      cpp,
+      anchorIndex(cpp, 'CreateWindowExW(') + 'CreateWindowExW('.length,
+    ).text;
 
     // Foreground-safety invariant (the real point of this guard): the window
     // must never steal activation, whether or not it shows in the taskbar.
@@ -241,15 +239,9 @@ void main() {
         reason: 'clearing the flash must use FLASHW_STOP.',
       );
       // The clear must operate on the main window handle (GetHandle()).
-      final int branch = cpp.indexOf(
-        'void FlutterWindow::WindowClearTaskbarFlash(',
-      );
-      final int flash = cpp.indexOf('FlashWindowEx', branch);
-      expect(branch, isNonNegative);
-      expect(flash, isNonNegative);
       expect(
-        cpp.substring(branch, flash).contains('GetHandle()'),
-        isTrue,
+        methodBody(cpp, 'void FlutterWindow::WindowClearTaskbarFlash('),
+        contains('GetHandle()'),
         reason: 'taskbar flash clear must target the main window handle.',
       );
     },
@@ -295,15 +287,14 @@ void main() {
     'bringPendingLookupToFront clears taskbar flash on the foreground path',
     () {
       final String service = read('lib/src/sync/desktop_lookup_service.dart');
-      final int bringStart = service.indexOf(
-        'Future<void> bringPendingLookupToFront()',
+      expect(
+        methodBody(service, 'Future<void> bringPendingLookupToFront()'),
+        contains('bringMainWindowToFront()'),
       );
-      final int focusHelperStart = service.indexOf(
-        'Future<bool> _isFushiForeground()',
+      final String bringBody = methodBody(
+        service,
+        'Future<void> bringMainWindowToFront()',
       );
-      expect(bringStart, isNonNegative);
-      expect(focusHelperStart, isNonNegative);
-      final String bringBody = service.substring(bringStart, focusHelperStart);
 
       // clearTaskbarFlash must be invoked through WindowCaptionChannel.
       expect(
