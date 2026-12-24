@@ -23,6 +23,7 @@ import 'package:path/path.dart' as p;
 import 'test_flow/analyze_two_step.dart';
 import 'test_flow/heavy_analyze_split.dart' show HeavyAnalyzeIssue;
 import 'test_flow/lints_host_store.dart';
+import 'test_flow/step_processes.dart';
 
 Future<void> main(List<String> argv) async {
   final TwoStepAnalyze? run = argv.isEmpty || argv.first != '--'
@@ -55,7 +56,15 @@ Future<void> main(List<String> argv) async {
   host.ignore();
 
   final Stopwatch step = Stopwatch()..start();
-  final List<HeavyAnalyzeIssue> found = await _analyzer(run);
+  final List<HeavyAnalyzeIssue> found;
+  switch (await inStepProcesses((StepProcesses s) => _analyzer(run, s))) {
+    case (:final List<HeavyAnalyzeIssue> issues, code: _):
+      found = issues;
+    case (issues: null, :final int code):
+      stderr.writeln('analyze: the analyzer came to no verdict (exit $code)');
+      // A code that reads as a verdict is none here.
+      exit(code >= 0 && code <= 3 ? kAnalyzeNoVerdictExit : code);
+  }
   stderr.writeln('analyze: analyzer ran in ${step.elapsed.inSeconds} s');
 
   final LintsHost ready = await host;
@@ -70,12 +79,16 @@ Future<void> main(List<String> argv) async {
   final ({int analyzed, List<HeavyAnalyzeIssue> issues}) rules;
   try {
     final String report = p.join(scratch.path, 'rules.json');
-    final Process r = await Process.start(ready.executable!, <String>[
-      '--sdk=$sdk',
-      '--out=$report',
-      ...run.paths,
-    ], mode: ProcessStartMode.inheritStdio);
-    final int code = await r.exitCode;
+    final int code = await inStepProcesses((StepProcesses steps) async {
+      final Process r = await steps.start(ready.executable!, <String>[
+        '--sdk=$sdk',
+        '--out=$report',
+        ...run.paths,
+      ], mode: ProcessStartMode.inheritStdio);
+      final int code = await r.exitCode;
+      await steps.end(r);
+      return code;
+    });
     if (code != 0) {
       stderr.writeln('analyze: the fushi_lints rules did not finish ($code)');
       exitCode = kAnalyzeNoVerdictExit;
@@ -117,14 +130,17 @@ String _relative(String path) => <String>[
   p.relative(path, from: Directory.current.resolveSymbolicLinksSync()),
 ].reduce((String a, String b) => b.length < a.length ? b : a);
 
-/// Step one. Without a verdict this process ends with what the analyzer
-/// printed and its exit code.
-Future<List<HeavyAnalyzeIssue>> _analyzer(TwoStepAnalyze run) async {
-  final Process a = await Process.start(
+/// Step one: the analyzer's issues and its exit code. Without a verdict the
+/// issues are null and what it printed is on stderr.
+Future<({List<HeavyAnalyzeIssue>? issues, int code})> _analyzer(
+  TwoStepAnalyze run,
+  StepProcesses steps,
+) async {
+  final Process a = await steps.start(
     // cmd reads a `/` in the program's path as a switch.
     Platform.isWindows ? run.launcher.replaceAll('/', r'\') : run.launcher,
     run.analyzerArgs,
-    runInShell: Platform.isWindows,
+    shellOnWindows: true,
   );
   unawaited(a.stdin.close());
   final List<String> lines = <String>[];
@@ -132,14 +148,18 @@ Future<List<HeavyAnalyzeIssue>> _analyzer(TwoStepAnalyze run) async {
       .transform(const Utf8Decoder(allowMalformed: true))
       .transform(const LineSplitter())
       .forEach(lines.add);
-  await Future.wait(<Future<void>>[read(a.stdout), read(a.stderr)]);
+  final Future<void> piped = Future.wait(<Future<void>>[
+    read(a.stdout),
+    read(a.stderr),
+  ]);
   final int code = await a.exitCode;
+  // What it left behind (an analysis server) ends with it, and lets go of
+  // the pipes.
+  await steps.end(a);
+  await piped;
   final List<HeavyAnalyzeIssue>? issues = run.isFlutter
       ? flutterAnalyzeIssues(code, lines)
       : dartAnalyzeIssues(code, lines.join('\n'), relative: _relative);
-  if (issues != null) return issues;
-  lines.forEach(stderr.writeln);
-  stderr.writeln('analyze: the analyzer came to no verdict (exit $code)');
-  // A code that reads as a verdict is none here.
-  exit(code >= 0 && code <= 3 ? kAnalyzeNoVerdictExit : code);
+  if (issues == null) lines.forEach(stderr.writeln);
+  return (issues: issues, code: code);
 }
