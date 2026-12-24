@@ -3,6 +3,7 @@
 library;
 
 export 'src/archive/fushi_compute_archive.dart';
+export 'src/archive/fushi_compute_zip.dart';
 export 'src/crypto/fushi_compute_crypto.dart';
 export 'src/font/fushi_font.dart';
 export 'src/fushi_compute_library.dart';
