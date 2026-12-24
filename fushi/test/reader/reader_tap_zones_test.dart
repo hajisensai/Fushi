@@ -11,6 +11,7 @@ import 'package:fushi/src/reader/reader_settings_ia.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// indZkg2A0I：小说阅读器「点击翻页区域」模板。
 ///
@@ -189,7 +190,7 @@ void main() {
       expect(a, greaterThanOrEqualTo(0), reason: '锚不到 `$start`');
       final int b = src.indexOf(end, a + start.length);
       expect(b, greaterThan(a), reason: '锚不到 `$end`');
-      return src.substring(a, b);
+      return src.split(start)[1].split(end).first;
     }
 
     test('选词脚本判空白时带回坐标与视口尺寸（点到文字走 onTextSelected，不进模板）', () {
@@ -246,11 +247,13 @@ void main() {
         'void _onBodyTap(ReaderTap event) {',
         '_selectTextAt(event.x, event.y);',
       );
-      final int gate = body.indexOf(
-        'if (!event.shiftKey && !ReaderFushiSource.instance.highlightOnTap) {',
+      const String gateHead =
+          'if (!event.shiftKey && !ReaderFushiSource.instance.highlightOnTap) {';
+      final String branch = balancedBlockFrom(
+        body,
+        anchorIndex(body, gateHead),
+        what: 'highlightOnTap 关闭分支',
       );
-      expect(gate, greaterThanOrEqualTo(0));
-      final String branch = body.substring(gate, body.indexOf('return;', gate));
       expect(branch, contains('_handleReaderBlankTap('));
       expect(
         branch,

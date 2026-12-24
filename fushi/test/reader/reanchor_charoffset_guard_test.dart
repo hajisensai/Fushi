@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-109 / TODO-736 回归守卫（源码扫描，沿用 `reader_live_settings_guard_test.dart` 的
 /// `File(...).readAsStringSync()` + `contains` 模式）。
@@ -58,13 +59,11 @@ void main() {
     );
 
     test('beginStyleReanchor 同步换 CSS + 采精确锚 + 置旗，不自驱 rAF', () {
-      const String marker = 'beginStyleReanchor: function';
-      final int start = src.indexOf(marker);
-      expect(start, greaterThanOrEqualTo(0));
-      // 截到下一个属性 `commitStyleReanchor:` 之前。
-      final int end = src.indexOf('commitStyleReanchor: function', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = methodBody(
+        src,
+        'beginStyleReanchor: function',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         body,
         contains('getFirstVisibleCharOffset'),
@@ -108,12 +107,11 @@ void main() {
     });
 
     test('commitStyleReanchor 用 scrollToCharOffset 滚回 + finally 只清自身旗', () {
-      const String marker = 'commitStyleReanchor: function';
-      final int start = src.indexOf(marker);
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\n  }', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = methodBody(
+        src,
+        'commitStyleReanchor: function',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         body,
         contains('_styleReanchorOffset'),

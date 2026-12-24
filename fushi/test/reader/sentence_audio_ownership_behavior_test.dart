@@ -5,6 +5,7 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-2907：有声书当前句高亮不含句末「。」与句首「「」。
 ///
@@ -58,9 +59,10 @@ void main() {
       }
     }
     final String paged = readerEngineModeJs(ReaderViewMode.paginated);
-    final String collect = paged.substring(
-      paged.indexOf('collectSentenceAudioCueRanges: function'),
-      paged.indexOf('applySentenceAudioCues: function'),
+    final String collect = methodBody(
+      paged,
+      'collectSentenceAudioCueRanges: function',
+      lexicon: SourceLexicon.js,
     );
     expect(
       collect,
@@ -69,9 +71,10 @@ void main() {
     final String vnSource = readReaderSources(
       engine: const <String>['mode_vn'],
     );
-    final String vnCollect = vnSource.substring(
-      vnSource.indexOf('collectMatchableCueRanges: function'),
-      vnSource.indexOf('collectMatchableSegments: function'),
+    final String vnCollect = methodBody(
+      vnSource,
+      'collectMatchableCueRanges: function',
+      lexicon: SourceLexicon.js,
     );
     expect(
       vnCollect,

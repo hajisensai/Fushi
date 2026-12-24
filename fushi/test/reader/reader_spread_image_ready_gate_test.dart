@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show buildSpreadPageHtml;
 
+import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-1229（第三次复诉的新症状）守卫：漫画「图片合并章节」(双页 spread) 跳章后
@@ -82,15 +83,7 @@ void main() {
     final String source = readReaderPageSource();
 
     test('_loadSpreadPage 委托到 buildSpreadPageHtml，不内联同步 spreadReady', () {
-      final int loadSpreadIdx = source.indexOf('Future<void> _loadSpreadPage(');
-      expect(loadSpreadIdx, greaterThan(0), reason: '_loadSpreadPage 应存在于合并语料');
-      // _loadSpreadPage 到下一个方法（_resolveSpreadImageUrl）之间的函数体切片。
-      final int nextIdx = source.indexOf(
-        'String _resolveSpreadImageUrl(',
-        loadSpreadIdx,
-      );
-      expect(nextIdx, greaterThan(loadSpreadIdx));
-      final String body = source.substring(loadSpreadIdx, nextIdx);
+      final String body = methodBody(source, 'Future<void> _loadSpreadPage(');
       // 钉的是「委托给 builder」，不是调用点的换行方式——BUG-1426 给 builder 加了
       // 阈值/键桥参数后调用点被 dart format 折成多行，旧的 `buildSpreadPageHtml(leftUrl:`
       // 连写断言当场转红，那是拼写脆弱而不是契约破裂。
@@ -119,11 +112,7 @@ void main() {
       // 突然连翻——正是队列化必须在每个完成点都接线的原因。
       // 回执经位置机判过代际后，落地效果（RestoreSucceeded, surface: spread）在
       // _onSpreadReady 里收尾。
-      final int handlerIdx = source.indexOf('void _onSpreadReady() {');
-      expect(handlerIdx, greaterThan(0));
-      final int handlerEnd = source.indexOf('\n  }\n', handlerIdx);
-      expect(handlerEnd, greaterThan(handlerIdx));
-      final String handlerBody = source.substring(handlerIdx, handlerEnd);
+      final String handlerBody = methodBody(source, 'void _onSpreadReady() {');
       expect(
         handlerBody,
         contains('_replayPendingPageTurn()'),
