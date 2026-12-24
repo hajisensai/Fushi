@@ -56,10 +56,11 @@ void main() {
       for (final String block
           in project.split('isa = XCBuildConfiguration;').skip(1))
         if (!block
-            .substring(0, block.indexOf('name = '))
+            .split('name = ')
+            .first
             .contains('/* FushiWidgets.xcconfig */'))
           for (final RegExpMatch match in targetPattern.allMatches(
-            block.substring(0, block.indexOf('name = ')),
+            block.split('name = ').first,
           ))
             double.parse(match.group(1)!),
     ];

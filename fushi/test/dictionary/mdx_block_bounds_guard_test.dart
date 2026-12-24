@@ -75,7 +75,8 @@ void main() {
       reason: 'key-block raw copy must still exist',
     );
     final int guardIdx = src
-        .substring(0, assignIdx)
+        .split('block_data.assign(data + pos')
+        .first
         .lastIndexOf(RegExp(r'pos\s*\+\s*meta\.decompressed_size\s*>\s*size'));
     expect(
       guardIdx,
@@ -89,18 +90,18 @@ void main() {
     // Streaming record reader: the raw (stored/runt) branch copies straight out
     // of the mapped file, so it needs the decompressed_size bound just as the
     // old all_records concatenation did.
-    final int assignIdx = src.indexOf(
-      RegExp(
-        r'out\.assign\(\s*src\s*,\s*src\s*\+\s*meta\.decompressed_size\s*\)',
-      ),
+    final RegExp assignPattern = RegExp(
+      r'out\.assign\(\s*src\s*,\s*src\s*\+\s*meta\.decompressed_size\s*\)',
     );
+    final int assignIdx = src.indexOf(assignPattern);
     expect(
       assignIdx,
       greaterThanOrEqualTo(0),
       reason: 'record-block raw copy must still exist',
     );
     final int guardIdx = src
-        .substring(0, assignIdx)
+        .split(assignPattern)
+        .first
         .lastIndexOf(
           RegExp(
             r'meta\.file_offset\s*\+\s*meta\.decompressed_size\s*>\s*size',

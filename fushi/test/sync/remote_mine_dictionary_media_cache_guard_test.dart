@@ -11,6 +11,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('远程 mineEntry / mineImmersion 制卡前先落词典媒体缓存（BUG-2190）', () {
     final String src = File(
@@ -20,20 +22,23 @@ void main() {
     expect(cls, greaterThan(0), reason: '远程查词/制卡 service 类应在互联域装配的 part 里');
     final String body = src.substring(cls);
 
-    final int mineEntry = body.indexOf('Future<RemoteMineResult> mineEntry({');
-    final int mineImmersion = body.indexOf(
+    final String entryBody = methodBody(
+      body,
+      'Future<RemoteMineResult> mineEntry({',
+    );
+    final String immersionDispatch = methodBody(
+      body,
       'Future<RemoteMineResult> mineImmersion(',
     );
-    expect(mineEntry, greaterThan(0));
-    expect(mineImmersion, greaterThan(0));
-
-    String methodBody(int start) {
-      final int next = body.indexOf('\n  @override', start + 1);
-      return body.substring(start, next < 0 ? body.length : next);
-    }
-
-    final String entryBody = methodBody(mineEntry);
-    final String immersionBody = methodBody(mineImmersion);
+    expect(
+      immersionDispatch,
+      contains('_mineImmersion(payload)'),
+      reason: 'mineImmersion 必须转调 _mineImmersion',
+    );
+    final String immersionBody = methodBody(
+      body,
+      'Future<RemoteMineResult> _mineImmersion(',
+    );
     expect(
       entryBody,
       contains("writeDictionaryMediaCache(fields['dictionaryMedia']"),
@@ -100,14 +105,24 @@ void main() {
       '../tools/browser-extension/content.js',
     ]) {
       final String src = File(path).readAsStringSync();
-      final int render = src.indexOf('function fushiRenderEntries(');
-      expect(render, greaterThan(0), reason: '$path 应含 fushiRenderEntries');
-      final int renderPopup = src.indexOf('window.renderPopup()', render);
-      expect(renderPopup, greaterThan(render));
-      final String between = src.substring(render, renderPopup);
+      final String renderFn = methodBody(
+        src,
+        'function fushiRenderEntries(',
+        lexicon: SourceLexicon.js,
+      );
+      final int renderPopup = renderFn.indexOf('window.renderPopup()');
+      expect(renderPopup, greaterThanOrEqualTo(0));
+      final int embedMedia = renderFn.indexOf('window.embedMedia = true;');
       expect(
-        between,
-        contains('window.embedMedia = true;'),
+        embedMedia,
+        greaterThanOrEqualTo(0),
+        reason:
+            '$path 必须在 renderPopup 之前把 embedMedia 设真，'
+            '否则 popup.js 把外字导出成 alt 文本（BUG-2190）',
+      );
+      expect(
+        embedMedia,
+        lessThan(renderPopup),
         reason:
             '$path 必须在 renderPopup 之前把 embedMedia 设真，'
             '否则 popup.js 把外字导出成 alt 文本（BUG-2190）',

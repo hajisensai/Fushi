@@ -7,6 +7,7 @@ import 'package:fushi_engine/foundation/host_slot.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart'
     show LibraryHostDependencies;
 
+import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 架构重构 A4：`docs/agent/server-parity-gaps.md` 里 app 那两张钩子表也是从真实装配**生成**的，
@@ -34,7 +35,7 @@ String _blockOf(String document, String block) {
   final int to = document.indexOf(end);
   expect(from, isNonNegative, reason: '文档里缺生成段标记 $begin');
   expect(to, greaterThan(from), reason: '文档里缺生成段标记 $end');
-  return document.substring(from + begin.length, to).trim();
+  return document.split(begin)[1].split(end).first.trim();
 }
 
 /// [source] 里类 [className] 的 `final HostSlot<…> name;` 字段名。
@@ -145,13 +146,9 @@ void main() {
         m.group(1)!,
     };
     expect(declared, isNotEmpty);
-    final int tableFrom = controller.indexOf(
+    final String table = methodBody(
+      controller,
       'List<HostSlotEntry> get hostSlots',
-    );
-    expect(tableFrom, isNonNegative);
-    final String table = controller.substring(
-      tableFrom,
-      controller.indexOf('];', tableFrom),
     );
     for (final String name in declared) {
       expect(table.contains(name), isTrue, reason: '$name 没进 hostSlots');

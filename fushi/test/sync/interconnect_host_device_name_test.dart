@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/pairing/fushi_ping_client.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 
+import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
 import '../support/app_host_test_assembly.dart';
 
@@ -112,20 +113,11 @@ void main() {
 
   test('设置页配对收尾把 ping 的展示名传下去，不再写死 null（手动地址 / LAN 发现两条入口）', () {
     final String source = readSyncSettingsSchemaSource();
-    final int start = source.indexOf('Future<String> _onPairSuccess(');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = source.substring(
-      start,
-      source.indexOf('return t.sync_pair_success;', start),
-    );
+    final String body = methodBody(source, 'Future<String> _onPairSuccess(');
     expect(body, contains('recordInterconnectPairing('));
     expect(body, contains('deviceName: deviceName,'));
     expect(body, isNot(contains('deviceName: null')));
-    final int run = source.indexOf('Future<void> _runPairingV2({');
-    final String runBody = source.substring(
-      run,
-      source.indexOf('Future<bool> _ensurePinnedFingerprintTrusted(', run),
-    );
+    final String runBody = methodBody(source, 'Future<void> _runPairingV2({');
     expect(
       RegExp(
         r'_onPairSuccess\([^;]*deviceName: deviceName,[^;]*\);',

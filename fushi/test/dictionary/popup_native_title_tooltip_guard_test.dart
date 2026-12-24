@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   // flutter test 的 cwd 是 fushi 包根。
   late final String js;
@@ -24,14 +26,10 @@ void main() {
     css = File('assets/popup/popup.css').readAsStringSync();
   });
 
-  // 切出某个顶层 `function name(` 到下一个顶层 `\nfunction ` 之间的本体，避免正则
+  // 切出某个顶层 `function name(` 的完整函数体（花括号配平），避免正则
   // 贪婪跨越到别处的 `.title =`（如 imageContainer.title —— 那是词典内容，不在范围）。
-  String funcBody(String src, String header) {
-    final int start = src.indexOf(header);
-    expect(start, greaterThanOrEqualTo(0), reason: '$header 应存在');
-    final int end = src.indexOf('\nfunction ', start + 1);
-    return src.substring(start, end < 0 ? src.length : end);
-  }
+  String funcBody(String src, String header) =>
+      methodBody(src, header, lexicon: SourceLexicon.js);
 
   group('BUG-842 内联动作按钮不再依赖原生 title 提示', () {
     test('存在 DOM 提示助手 setInlineButtonTip，且会移除 title 并挂 .fushi-btn-tip', () {
@@ -110,10 +108,7 @@ void main() {
     });
 
     test('无音频反馈 showNoAudioHint 不再设原生 title（本就有自绘 .audio-hint）', () {
-      final int start = js.indexOf('function showNoAudioHint(');
-      expect(start, greaterThanOrEqualTo(0), reason: 'showNoAudioHint 应存在');
-      final int end = js.indexOf('\nfunction ', start + 1);
-      final String body = js.substring(start, end < 0 ? js.length : end);
+      final String body = funcBody(js, 'function showNoAudioHint(');
       expect(
         RegExp(r'\bbutton\.title\s*=').hasMatch(body),
         isFalse,
