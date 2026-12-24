@@ -26,7 +26,8 @@ import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcImageFormat, FushiComputeImage;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一帧截图的像素上限（宽 × 高）：8K 以内。
@@ -256,26 +257,23 @@ class _Rgba {
   final int height;
 }
 
-/// null = not an image, truncated, or too large. The image package throws
-/// (RangeError etc.) on malformed data instead of returning null.
+/// null = not an image, truncated, or too large.
 _Rgba? _decodeRgba(Uint8List bytes) {
-  final img.Image? image;
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final ({int width, int height, FfcImageFormat format})? info;
+  final FfcDecodedImage? image;
   try {
-    final img.Decoder? decoder = img.findDecoderForData(bytes);
-    if (decoder == null) return null;
-    final img.DecodeInfo? info = decoder.startDecode(bytes);
+    info = kernel.probe(bytes, orient: false);
     if (info == null || info.width * info.height > kLocalScreenOcrMaxPixels) {
       return null;
     }
-    image = decoder.decode(bytes);
+    image = kernel.decode(bytes, orient: false);
   } on Object {
     return null;
   }
   if (image == null) return null;
-  final img.Image rgba = image.convert(numChannels: 4);
-  return _Rgba(
-    rgba.getBytes(order: img.ChannelOrder.rgba),
-    rgba.width,
-    rgba.height,
-  );
+  final Uint8List rgba = image.channels == 4
+      ? image.pixels
+      : kernel.toRgba8(image.pixels, image.channels, image.width, image.height);
+  return _Rgba(rgba, image.width, image.height);
 }

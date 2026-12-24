@@ -10,9 +10,9 @@ library;
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
-import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcImageFormat, FushiComputeImage;
 import 'package:fushi_engine/media/image_kernels.dart';
-import 'package:image/image.dart' as img;
 
 import 'package:fushi/src/media/manga/manga_json_writeback.dart'
     show estimateMangaBlockFontSize;
@@ -163,9 +163,9 @@ Future<Uint8List> systemOcrDecodableBytes(Uint8List bytes) async {
 /// 缓冲（见 `FushiSystemOcr.swift` 类文档第 3 条），切片必须在同一个坐标系里。
 /// 认不出尺寸就不切——整页识别是恒等的退路，不是错误。
 List<OcrRect> planSystemOcrTiles(Uint8List bytes) {
-  final img.DecodeInfo? info;
+  final ({int width, int height, FfcImageFormat format})? info;
   try {
-    info = img.findDecoderForData(bytes)?.startDecode(bytes);
+    info = FushiComputeImage.instance.probe(bytes, orient: false);
   } on Object {
     return const <OcrRect>[];
   }
