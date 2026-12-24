@@ -23,14 +23,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcImageFormat, FushiComputeImage;
 import 'package:shelf/shelf.dart' as shelf;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 
 /// 互联路径与 capabilities 键（wire 冻结）。
 const String kScreenOcrPath = '/api/ocr/screen';
@@ -240,42 +242,68 @@ _DecodedFrame? _decodeFrame(
   ScreenOcrRegion? region, {
   bool encodeCrop = false,
 }) {
-  final img.Decoder? decoder = img.findDecoderForData(bytes);
-  if (decoder == null) return null;
-  final img.DecodeInfo? info = decoder.startDecode(bytes);
-  if (info == null || info.width * info.height > kScreenOcrMaxPixels) {
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final ({int width, int height, FfcImageFormat format})? info = kernel.probe(
+    bytes,
+    orient: true,
+  );
+  if (info == null ||
+      info.width <= 0 ||
+      info.height <= 0 ||
+      info.width * info.height > kScreenOcrMaxPixels) {
     return null;
   }
-  img.Image? image = decoder.decode(bytes);
-  if (image == null) return null;
-  final int imageWidth = image.width;
-  final int imageHeight = image.height;
+  final FfcDecodedImage? decoded = kernel.decode(bytes, orient: true);
+  if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+    return null;
+  }
+  final int imageWidth = decoded.width;
+  final int imageHeight = decoded.height;
+  Uint8List pixels = decoded.pixels;
+  final int channels = decoded.channels;
+  int width = imageWidth;
+  int height = imageHeight;
   if (region != null) {
-    if (!region.fitsIn(image.width, image.height)) return null;
-    image = img.copyCrop(
-      image,
-      x: region.x,
-      y: region.y,
-      width: region.width,
-      height: region.height,
-    );
+    if (!region.fitsIn(imageWidth, imageHeight)) return null;
+    width = region.width;
+    height = region.height;
+    final int rowBytes = width * channels;
+    final int srcStride = imageWidth * channels;
+    final Uint8List cropped = Uint8List(rowBytes * height);
+    for (int y = 0; y < height; y++) {
+      final int srcStart = (region.y + y) * srcStride + region.x * channels;
+      cropped.setRange(y * rowBytes, (y + 1) * rowBytes, pixels, srcStart);
+    }
+    pixels = cropped;
   }
   if (encodeCrop) {
     // 外部引擎吃编码图、不吃 RGBA：不做无用的像素转换。
+    Uint8List? encodedCrop;
+    if (region != null) {
+      encodedCrop = kernel.rawToPng(
+        pixels,
+        width: width,
+        height: height,
+        channels: channels,
+      );
+      if (encodedCrop == null) return null;
+    }
     return _DecodedFrame(
       Uint8List(0),
-      image.width,
-      image.height,
+      width,
+      height,
       imageWidth: imageWidth,
       imageHeight: imageHeight,
-      encodedCrop: region == null ? null : img.encodePng(image),
+      encodedCrop: encodedCrop,
     );
   }
-  final img.Image rgba = image.convert(numChannels: 4);
+  final Uint8List rgba = channels == 4
+      ? pixels
+      : kernel.toRgba8(pixels, channels, width, height);
   return _DecodedFrame(
-    rgba.getBytes(order: img.ChannelOrder.rgba),
-    rgba.width,
-    rgba.height,
+    rgba,
+    width,
+    height,
     imageWidth: imageWidth,
     imageHeight: imageHeight,
   );
@@ -531,6 +559,8 @@ class ScreenOcrHost {
       );
     } on FormatException catch (e) {
       return shelf.Response(400, body: e.message);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (e) {
       // 外部引擎（网络 / 对方服务）失败：502 让对端说清是引擎失败。本机模型的异常照旧上抛。
       if (engine == null) rethrow;
