@@ -14,6 +14,8 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 逐格读（聚焦模式）+ 文字条 / 台词栏（方案 C）：跑生成文档里**真实的**脚本片段
 /// （聚焦几何、跳气泡 / 跨页、手势归属、滚轮 / Tab、文字条换气泡与命中范围），
 /// DOM 量测与画布函数用桩替换；偏好注入、让位边距、快捷键接线按值断言。
@@ -46,17 +48,19 @@ void main() {
   );
 
   String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
+    final int from = anchorIndex(document, start, lexicon: SourceLexicon.js);
+    final String tail = document.substring(from + start.length);
+    if (!tail.contains(end)) throw StateError('生成文档里找不到 $end');
+    return start + tail.split(end).first;
   }
 
   String gestureScript(String document) {
-    final int open = document.lastIndexOf('<script>');
-    final int close = document.lastIndexOf('</script>');
-    return document.substring(open + '<script>'.length, close);
+    final List<String> parts = document.split('<script>');
+    if (parts.length < 2) throw StateError('生成文档里找不到 <script>');
+    final List<String> endParts = parts.last.split('</script>');
+    if (endParts.length < 2) throw StateError('生成文档里找不到 </script>');
+    endParts.removeLast();
+    return endParts.join('</script>');
   }
 
   Future<void> runJs(String code) async {

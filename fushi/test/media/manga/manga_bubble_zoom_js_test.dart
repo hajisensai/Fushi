@@ -8,6 +8,8 @@ import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 气泡原位放大（方案 A）：跑生成文档里**真实的**脚本片段（阅读顺序 / 浮层几何 /
 /// 手势状态机 / `_onTap` / barrier 入口 / 悬停查词判据），DOM 量测函数用桩替换。
 void main() {
@@ -33,17 +35,19 @@ void main() {
   );
 
   String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
+    final int from = anchorIndex(document, start, lexicon: SourceLexicon.js);
+    final String tail = document.substring(from + start.length);
+    if (!tail.contains(end)) throw StateError('生成文档里找不到 $end');
+    return start + tail.split(end).first;
   }
 
   String gestureScript(String document) {
-    final int open = document.lastIndexOf('<script>');
-    final int close = document.lastIndexOf('</script>');
-    return document.substring(open + '<script>'.length, close);
+    final List<String> parts = document.split('<script>');
+    if (parts.length < 2) throw StateError('生成文档里找不到 <script>');
+    final List<String> endParts = parts.last.split('</script>');
+    if (endParts.length < 2) throw StateError('生成文档里找不到 </script>');
+    endParts.removeLast();
+    return endParts.join('</script>');
   }
 
   Future<void> runJs(String code) async {

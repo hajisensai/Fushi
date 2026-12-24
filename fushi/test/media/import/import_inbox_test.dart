@@ -8,6 +8,8 @@ import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
 
+import '../../helpers/source_guard.dart';
+
 /// 拍板台 nLXhu0d7gV：iOS「文件」App 收件箱——收走本域认的文件 / 目录，留下不认的。
 void main() {
   late Directory sandbox;
@@ -237,13 +239,7 @@ void main() {
       'lib/src/pages/implementations/media_sources_view.dart',
     ).readAsStringSync();
 
-    String bodyOf(String signature) {
-      final int start = view.indexOf(signature);
-      expect(start, isNot(-1), reason: '找不到 $signature');
-      // 方法体到第一个两格缩进的右花括号为止。
-      final int end = view.indexOf('\n  }\n', start);
-      return view.substring(start, end == -1 ? view.length : end);
-    }
+    String bodyOf(String signature) => methodBody(view, signature);
 
     test('视频：批次移走后不因页面卸载半途返回，成功才打标记，先续导遗留批次', () {
       final String body = bodyOf('Future<void> _importInboxIntoDataRoot(');
@@ -272,7 +268,12 @@ void main() {
       expect(check, isNot(-1));
       expect(set, greaterThan(check));
       expect(
-        entry.substring(check, set).contains('await'),
+        entry
+            .split('if (isBusy) return;')
+            .last
+            .split('_inboxImporting = true')
+            .first
+            .contains('await'),
         isFalse,
         reason: '检查与置忙之间有 await 就挡不住连点',
       );
