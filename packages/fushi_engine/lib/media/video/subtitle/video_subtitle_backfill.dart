@@ -15,8 +15,10 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseWorkToken, fushiDebugPrint;
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
 import 'package:path/path.dart' as p;
 
@@ -658,14 +660,15 @@ class VideoSubtitleBackfillService {
     // 把整部视频拉一遍。原样写。原盘成员也原样写：盘上只有图形字幕轨，没有可对的
     // 文本参照轨；版本差异由整库补字幕的「ASR 参照重定时」处理
     // （library_subtitle_fill.dart）。
-    await temp.writeAsBytes(
-      aligner == null ||
-              backfillTarget.isDiscMember ||
-              isNetworkMediaPath(video.path)
-          ? download.bytes
-          : await aligner(download.bytes, video.path),
-      flush: true,
-    );
+    final Uint8List bytes =
+        aligner == null ||
+            backfillTarget.isDiscMember ||
+            isNetworkMediaPath(video.path)
+        ? download.bytes
+        : await aligner(download.bytes, video.path);
+    // 库在关时抽轨子进程已被杀掉，手里是没对齐的原稿：不落盘，下一轮重来。
+    DatabaseWorkToken.current?.throwIfCancelled();
+    await temp.writeAsBytes(bytes, flush: true);
     // 对齐可能要几十秒（整片抽轨）：这期间用户 / 另一条路径可能已经落了同名
     // sidecar，rename 会把它覆盖掉。再查一次，已存在就放弃这份。
     if (await dest.exists()) {
@@ -768,6 +771,10 @@ SubtitleBackfillReorder aiSubtitleBackfillReorder({
     final AiProviderConfig? provider = resolveProvider();
     if (provider == null || candidates.length < 2) return candidates;
     final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+    // 在后台库工作里（自动补字幕）：库开始关就放弃在途的重排请求。
+    final void Function() unlink = DatabaseWorkToken.abortOnCancel(
+      client.close,
+    );
     try {
       final AiRankResult rank = await requestAiSubtitleRank(
         client: client,
@@ -796,6 +803,7 @@ SubtitleBackfillReorder aiSubtitleBackfillReorder({
       );
       return candidates;
     } finally {
+      unlink();
       client.close();
     }
   };

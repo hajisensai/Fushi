@@ -50,6 +50,7 @@ import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/json_stdout_isolation.dart';
 import 'package:fushi_server/src/library_scanner.dart';
+import 'package:fushi_server/src/serve_stop_deadline.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
@@ -213,6 +214,12 @@ String _usageText(ArgParser parser) {
 }
 
 Future<ExitCode> runFushiServerCli(List<String> args) async {
+  if (serveStopDeadlineOverride() case final Duration forced) {
+    stderr.writeln(
+      'warning: $kServeStopDeadlineOverrideEnv=${forced.inMilliseconds} is set '
+      '(test only): serve is killed ${forced.inMilliseconds} ms into shutdown',
+    );
+  }
   // 写备份 / 更新前快照之前的空间检查用 fushi_fsrs 的平台实现（与 app 同一份；第五期）。
   registerVolumeFreeBytes(
     FfiFsrsEngine.volumeFreeBytes,
@@ -291,6 +298,9 @@ Future<ExitCode> _dispatch(
     case 'init':
       return _init(ctx.configFile, command, io);
     case 'serve':
+      // 常驻服务的 stdout 只有启动横幅、配对 PIN 这类提示，写失败同 stderr（见 bin/）一样
+      // 接住。一次性命令的 stdout 是结果，写不出去仍要失败。
+      stdout.done.ignore();
       return ctx.withRuntime(
         (ServerRuntime rt) => _serve(
           rt,
@@ -522,10 +532,13 @@ Future<ExitCode> _serve(
     );
   }
   await backupScheduler.stop();
-  await host.stop();
   // 远程更新装完：专用的非零退出码（不是冲突的 75）让 systemd（Restart=on-failure）/
   // 服务管理器拉起新版。
-  return selfUpdated ? kExitSelfUpdated : kExitOk;
+  final ExitCode exitCode = selfUpdated ? kExitSelfUpdated : kExitOk;
+  // 备份已经写完，剩下的（含返回后的关库）都不许无限等。
+  await armServeStopDeadline(exitCode);
+  await host.stop();
+  return exitCode;
 }
 
 Future<void> _scanInBackground(AdminContext ctx, CommandIo io) async {
