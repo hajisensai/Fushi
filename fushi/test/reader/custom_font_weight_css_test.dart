@@ -369,6 +369,7 @@ Promise.all([
 </body>''');
       List<String> args(String mode) => <String>[
         '--headless',
+        '--disable-features=MacAppCodeSignClone',
         // 管理员（提权）shell 下 Windows Chrome 会降权自重启、原进程立即 exit 0（BUG-5891）。
         '--do-not-de-elevate',
         '--no-sandbox',

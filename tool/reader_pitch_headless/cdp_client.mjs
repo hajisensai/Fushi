@@ -454,6 +454,9 @@ export async function launchChromeDriver({ args = [] } = {}) {
     chromePath,
     [
       '--headless=new',
+      // On macOS Chrome runs from a copy of itself that only a clean exit
+      // removes, and this one is killed (worker_cache.sh chrome_clones).
+      '--disable-features=MacAppCodeSignClone',
       // Windows Chrome launched from an elevated (admin, UAC split-token)
       // process relaunches itself de-elevated through the shell and the
       // process we spawned exits 0 at once with no stderr, so the

@@ -154,16 +154,29 @@ const int kSchedCloudSpareMs = 20000;
 /// With at least this left to run, a job of tests that a cloud machine could
 /// take waits for one that is coming ([SchedNode.coming]) instead of starting
 /// here: one is there about 3 and ready about 5 minutes after it was asked
-/// for (measured 2026-12-24). An analyze of the whole app always does: it took
-/// the owner's machine 24 to 29 minutes, a cloud machine 6.
+/// for (measured 2026-12-24). An analyze of whole directories of the app
+/// ([SchedJob.analyzesTrees]) always does: the app's took the owner's machine
+/// 24 to 29 minutes, its `lib` a cloud machine 6.
 const int kSchedCloudWaitMs = 300000;
 
-/// What an analyze of the whole app is estimated to take on a cloud machine
-/// before that very machine has measured it: 11462 MB at its peak there
-/// (2026-12-24), and some room. They are all alike and each is new, so the
-/// room of the last probe, all of a 16 GB machine, would be asked for every
-/// time, and a few MB less free than at the probe turned it away.
+/// Why no cloud machine takes an analyze of the whole app at once: killed at
+/// 13357 MB there (2026-12-24), 10 to 17 GB elsewhere. Its parts fit
+/// ([kSchedCloudAnalyzeMb]).
+const String kSchedCloudWholeAnalyze =
+    'an analyze of the whole app takes more memory than it has; its parts fit';
+
+/// What an analyze of a part of the app is estimated to take on a cloud
+/// machine before one has measured it: its `lib` peaked at 11462 and
+/// its `test` at 11290 MB there (2026-12-24), and some room. The room of the
+/// last probe, all of a 16 GB machine, would be asked for otherwise, and a
+/// few MB less free than at the probe turned it away.
 const int kSchedCloudAnalyzeMb = 12800;
+
+/// Whose measurements node [name] goes by: its own, but the cloud machines'
+/// together. They are all alike and each is gone within hours, so what one
+/// was killed by, the next would be too.
+String schedMeasuredAs(String name) =>
+    RegExp(r'^cloud-\d+$').hasMatch(name) ? 'cloud' : name;
 
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
@@ -740,6 +753,7 @@ class SchedJob {
     required this.capMb,
     this.memMeasured = false,
     this.memScope,
+    this.analyzesTrees = false,
     this.light = false,
     this.worktreeExclusive,
     this.flutterVersion,
@@ -834,6 +848,10 @@ class SchedJob {
   /// placement fits and a placement books (sched_policy.dart _slotBar,
   /// start).
   int bookMbOn(SchedNode node) => schedRoomBookMb(memMbOn(node), node);
+
+  /// An analyze of directories of the app, and not of the app as a whole nor
+  /// of some files: left to a cloud machine (sched_policy.dart _sparedBar).
+  final bool analyzesTrees;
 
   /// Analyze: may use a light lane.
   final bool light;

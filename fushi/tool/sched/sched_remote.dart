@@ -167,6 +167,11 @@ enum SchedRemoteFailureKind {
   /// succeeds.
   unreachable,
 
+  /// No machine is behind the node right now, which is no failure of one: a
+  /// cloud machine that ended for want of work, or has not come yet. The
+  /// node takes nothing until a probe finds one.
+  gone,
+
   /// The machine refuses what every prepare needs (distMachineFailureLine):
   /// the node is quarantined at once (sched_remote_nodes.dart
   /// SchedRemoteNodeState.noteInfra), until a trial batch comes to a verdict.

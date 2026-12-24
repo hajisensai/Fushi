@@ -1402,6 +1402,33 @@ void main() {
       );
     });
 
+    test('没有机器不算机器坏了：不隔离，也不算那批测试在那里失败过', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..autoFinish = true
+        ..readyScript.addAll(<SchedRemoteFailure>[
+          for (int i = 0; i < 4; i++)
+            const SchedRemoteFailure(
+              SchedRemoteFailureKind.gone,
+              'the cloud machine ended',
+            ),
+        ]);
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        probeEvery: const Duration(milliseconds: 50),
+      );
+      final SchedClient c = await connect();
+      for (int job = 0; job < 2; job++) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+      }
+      expect(r1.readyScript, isEmpty);
+      expect(r1.runCount, 2);
+      expect(d.debugWorld().nodes.last.healthy, isTrue);
+    });
+
     // Review of #4869: every daemon here probed every node on its own and
     // kept its own failure marks; N daemons asked a friend's machine N times
     // a minute and learnt each failure again by sending it work.
@@ -3377,36 +3404,128 @@ void main() {
       },
     );
 
-    test('an analyze of the whole app asks a cloud machine for what one took, '
-        'not for all it had free at the probe', () async {
-      final _FakeCloud r = _FakeCloud('cloud-1')
+    test(
+      'an analyze of a part of the app asks a cloud machine for what one took, '
+      'not for all it had free at the probe',
+      () async {
+        final _FakeCloud r = _FakeCloud('cloud-1')
+          ..memTotalMb = 16087
+          ..memIdleMb = 15177;
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[r],
+        );
+        final SchedClient c = await SchedClient.connect(
+          purpose: 'dist_test$kSchedCloudPurposeSuffix',
+          environment: env(),
+        );
+        clients.add(c);
+        final List<SchedJobEvent> ev = collect(
+          c.submit(
+            jobReq(
+              1,
+              localAllowed: false,
+              kind: SchedJobKind.analyze,
+              work: const SchedAnalyzeWork(
+                options: <String>[],
+                paths: <String>['fushi/lib'],
+              ),
+              bookMb: 19456,
+              capMb: 16384,
+            ),
+          ),
+        );
+        await _until(() => r.running.isNotEmpty);
+        expect(r.memoryAsked.single!.needMb, kSchedCloudAnalyzeMb);
+        expect(d.debugWorld().jobs.single.analyzesTrees, isTrue);
+        r.finish(r.running.keys.single, exitCode: 0);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      },
+    );
+
+    test('一台云端机器内存不够，其余的也不再接同一份 analyze；别的份照接', () async {
+      _FakeCloud cloud(String name) => _FakeCloud(name)
         ..memTotalMb = 16087
+        ..memBudgetShare = (num: 9, den: 10)
+        ..dedicatedMemory = true
         ..memIdleMb = 15177;
-      await startDaemon(place: schedPlace, remotes: <SchedRemote>[r]);
+      final List<_FakeCloud> rs = <_FakeCloud>[
+        cloud('cloud-1'),
+        cloud('cloud-2'),
+      ];
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: rs,
+        stalledFor: const Duration(milliseconds: 300),
+      );
       final SchedClient c = await SchedClient.connect(
         purpose: 'dist_test$kSchedCloudPurposeSuffix',
         environment: env(),
       );
       clients.add(c);
-      final List<SchedJobEvent> ev = collect(
+      const SchedAnalyzeWork whole = SchedAnalyzeWork(
+        options: <String>[],
+        paths: <String>[],
+      );
+      const SchedAnalyzeWork lib = SchedAnalyzeWork(
+        options: <String>[],
+        paths: <String>['fushi/lib'],
+      );
+      const SchedAnalyzeWork test = SchedAnalyzeWork(
+        options: <String>[],
+        paths: <String>['fushi/test'],
+      );
+      List<SchedJobEvent> analyze(SchedAnalyzeWork w) => collect(
         c.submit(
           jobReq(
             1,
             localAllowed: false,
             kind: SchedJobKind.analyze,
-            work: const SchedAnalyzeWork(
-              options: <String>[],
-              paths: <String>[],
-            ),
+            work: w,
             bookMb: 19456,
             capMb: 16384,
           ),
         ),
       );
-      await _until(() => r.running.isNotEmpty);
-      expect(r.memoryAsked.single!.needMb, kSchedCloudAnalyzeMb);
-      r.finish(r.running.keys.single, exitCode: 0);
+      final List<SchedJobEvent> ev = analyze(lib);
+      await _until(() => rs.any((_FakeCloud r) => r.running.isNotEmpty));
+      rs
+          .firstWhere((_FakeCloud r) => r.running.isNotEmpty)
+          .finish(0, exitCode: 247, killedExit: 247, peakMb: 13357);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), hasLength(1));
+      expect(
+        rs.map((_FakeCloud r) => r.runCount),
+        unorderedEquals(<int>[0, 1]),
+      );
+      expect(
+        await c.placeable(
+          const SchedPlaceableRequest(
+            kind: SchedJobKind.analyze,
+            works: <SchedWork>[whole, lib, test],
+            capMb: 16384,
+            flutterVersion: '3.50.0',
+          ),
+        ),
+        <Set<String>>[
+          <String>{},
+          <String>{},
+          <String>{'cloud-1', 'cloud-2'},
+        ],
+      );
+
+      final List<SchedJobEvent> part = analyze(test);
+      await _until(() => rs.any((_FakeCloud r) => r.running.isNotEmpty));
+      final _FakeCloud on = rs.firstWhere(
+        (_FakeCloud r) => r.running.isNotEmpty,
+      );
+      expect(on.memoryAsked.last!.needMb, kSchedCloudAnalyzeMb);
+      on.finish(0, exitCode: 0);
+      await _until(() => part.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        d.debugWorld().nodes.where((SchedNode n) => n.healthy),
+        isNotEmpty,
+      );
     });
 
     test('a job whose measurement there is past the room waits for the node '

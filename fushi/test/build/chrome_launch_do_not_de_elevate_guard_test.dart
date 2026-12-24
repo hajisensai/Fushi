@@ -16,6 +16,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// 都必须带它（非 Windows / 未提权时是 no-op）。这里按类守住：凡提到 Chrome 且写了
 /// headless 启动参数的文件，同一文件里
 /// `--do-not-de-elevate` 参数字面量的个数不少于 headless 参数字面量的个数。
+///
+/// BUG-6402：macOS 上 Chrome 从自己的一份副本运行，正常退出才删；测试都是直接杀掉它，
+/// self-mac 上攒了 1654 份。每处启动同样要带关掉副本的 `--disable-features`（别的平台
+/// 是 no-op）。
 void main() {
   // 拼出来，避免本文件自己被扫到。
   final RegExp headlessArg = RegExp(
@@ -27,6 +31,10 @@ void main() {
     '[\'"]--do-not-'
     r'de-elevate['
     "'\"]",
+  );
+  final RegExp noCloneArg = RegExp(
+    '[\'"]--disable-features=[^\'"]*MacAppCode'
+    r'SignClone',
   );
   final RegExp chromeMention = RegExp('chrom', caseSensitive: false);
   const Set<String> extensions = <String>{'.dart', '.mjs', '.js', '.cjs'};
@@ -44,7 +52,8 @@ void main() {
     }
   }
 
-  test('every real-Chrome launch passes --do-not-de-elevate (BUG-5891)', () {
+  test('every real-Chrome launch passes --do-not-de-elevate (BUG-5891) and '
+      'leaves no copy of itself (BUG-6402)', () {
     final List<String> roots = <String>['test', 'tool', '../tool', '../tools'];
     final List<String> offenders = <String>[];
     int launchFiles = 0;
@@ -69,6 +78,13 @@ void main() {
             '$optOuts --do-not-de-elevate',
           );
         }
+        final int noClones = noCloneArg.allMatches(text).length;
+        if (noClones < launches) {
+          offenders.add(
+            '${f.path}: $launches headless launch arg(s), '
+            '$noClones --disable-features=MacAppCodeSignClone',
+          );
+        }
       }
     }
     // 扫描本身失效（路径错 / 正则错）时不能静默变绿。
@@ -79,7 +95,23 @@ void main() {
       reason:
           'Add \'--do-not-de-elevate\' next to the headless flag; without it '
           'Chrome started from an elevated Windows shell relaunches itself and '
-          'the spawned process exits 0 before DevTools is ready.',
+          'the spawned process exits 0 before DevTools is ready. Without '
+          '--disable-features=MacAppCodeSignClone a killed Chrome leaves a '
+          'copy of itself on macOS.',
     );
+  });
+
+  test('worker_slot.sh 的 Chrome 探测也带这两个参数', () {
+    final String code = File(
+      'tool/dist_test/worker_slot.sh',
+    ).readAsStringSync();
+    final int launches = '--headless=new'.allMatches(code).length;
+    expect(launches, greaterThan(0));
+    for (final String arg in <String>[
+      '--do-not-de-elevate',
+      '--disable-features=MacAppCodeSignClone',
+    ]) {
+      expect(arg.allMatches(code).length, launches, reason: arg);
+    }
   });
 }

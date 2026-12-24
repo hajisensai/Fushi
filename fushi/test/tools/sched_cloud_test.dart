@@ -22,8 +22,9 @@ import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart' show SchedResources;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
-import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
+import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_remote_cloud.dart';
+import '../../tool/sched/sched_work.dart' show SchedSnapshot;
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform, kDistAppPackage;
 import '../helpers/real_until.dart';
@@ -288,6 +289,75 @@ void main() {
       final r = await call(l, 'true');
       expect(r.code, 255);
       expect(r.err, contains('not been heard of'));
+    });
+
+    CloudSchedRemote over(CloudLink l, _Machine m) => CloudSchedRemote(
+      link: l,
+      make: (DistWorkerConfig _) => m,
+      forget: (DistWorkerConfig _) {},
+      wake: () async => null,
+      record: File('${tmp.path}/asked.json'),
+      changed: () => DateTime(2026),
+    );
+    const SchedSnapshot snapshot = SchedSnapshot(
+      repoRoot: '.',
+      commit: 'c',
+      base: 'b',
+      tree: 't',
+    );
+
+    test('刚启动、还没读过信箱：先看一眼再说机器在不在', () async {
+      await say(end('cloud'), machine());
+      final _Machine m = _Machine();
+      await over(link(), m).ready(0, snapshot, log: said.add);
+      expect(m.readied, 1);
+    });
+
+    test('机器收工了，或从没来过：说是没有机器，不说是连不上', () async {
+      final Matcher gone = throwsA(
+        isA<SchedRemoteFailure>().having(
+          (SchedRemoteFailure f) => f.kind,
+          'kind',
+          SchedRemoteFailureKind.gone,
+        ),
+      );
+      final _Machine m = _Machine();
+      await expectLater(
+        over(link(name: 'never'), m).ready(0, snapshot, log: said.add),
+        gone,
+      );
+      await say(
+        end('cloud'),
+        CloudOut(
+          boot: '0123456789abcdef',
+          beat: 1,
+          atMs: DateTime.now().millisecondsSinceEpoch,
+          closed: true,
+        ),
+      );
+      await expectLater(
+        over(link(name: 'ended'), m).ready(0, snapshot, log: said.add),
+        gone,
+      );
+      expect(m.readied, 0);
+    });
+
+    test('git 的报错留下它说的原因，不只是最后一行', () async {
+      final CloudBox box = CloudBox(
+        repo: '${tmp.path}/pc.git',
+        remote: '${tmp.path}/nowhere.git',
+        scratch: tmp,
+      );
+      await expectLater(
+        box.git(<String>['fetch', box.remote]),
+        throwsA(
+          isA<CloudBoxError>().having(
+            (CloudBoxError e) => e.message,
+            'message',
+            contains('does not appear to be a git repository'),
+          ),
+        ),
+      );
     });
 
     test('机器没来先按装好的样子排，来了以它自己报的为准', () async {
@@ -768,8 +838,12 @@ void main() {
         );
       });
 
-      test('全量 analyze 让给云端，只查几个文件的照旧看价钱', () {
-        SchedJob analyze(String scope, {bool cloudOk = true}) => SchedJob(
+      test('按目录拆开的 analyze 让给云端；整仓的装不下，不去也不等；只查几个文件的看价钱', () {
+        SchedJob analyze(
+          String scope, {
+          bool cloudOk = true,
+          bool trees = false,
+        }) => SchedJob(
           id: 's/a',
           session: 's',
           kind: SchedJobKind.analyze,
@@ -782,18 +856,22 @@ void main() {
           memMb: 1000,
           capMb: 1000,
           memScope: scope,
+          analyzesTrees: trees,
           flutterVersion: '1.0.0',
         );
+        const String scope = '$kDistAppPackage:0123abcd';
+        final SchedJob part = analyze(scope, trees: true);
+        expect(at(part), <String>{'cloud-1'});
+        expect(at(part, up: false, coming: true), isEmpty);
+        expect(at(part, up: false), <String>{kSchedLocalNode});
+        expect(at(analyze(scope, trees: true, cloudOk: false)), <String>{
+          kSchedLocalNode,
+        });
         final SchedJob whole = analyze(kDistAppPackage);
-        expect(at(whole), <String>{'cloud-1'});
-        expect(at(whole, up: false, coming: true), isEmpty);
-        expect(at(whole, up: false), <String>{kSchedLocalNode});
-        expect(at(analyze(kDistAppPackage, cloudOk: false)), <String>{
-          kSchedLocalNode,
-        });
-        expect(at(analyze('$kDistAppPackage:0123abcd')), <String>{
-          kSchedLocalNode,
-        });
+        expect(at(whole), <String>{kSchedLocalNode});
+        expect(at(whole, up: false, coming: true), <String>{kSchedLocalNode});
+        expect(schedFeasibleNodes(whole, <SchedNode>[cloudNode()]), isEmpty);
+        expect(at(analyze(scope)), <String>{kSchedLocalNode});
       });
 
       test('很短的活、云端跑不了的活、没说可以上云的活仍在本机', () {
@@ -868,18 +946,13 @@ void main() {
         'dist_test$kSchedCloudPurposeSuffix',
       );
       final String gate = File('tool/local_gate.dart').readAsStringSync();
-      // The tests, the analyze, and the analyze's own parameter. A merge
-      // base's run (it excuses a red) and a second run never say so.
+      // The tests, and the analyze in parts. A merge base's run (it excuses a
+      // red), a second run and the analyze as a whole never say so.
       expect(
         RegExp(
           r'\bcloud: \w+',
         ).allMatches(gate).map((Match m) => m[0]).toList(),
-        <String>[
-          'cloud: onCloud',
-          'cloud: cloud',
-          'cloud: onCloud',
-          'cloud: false',
-        ],
+        <String>['cloud: onCloud', 'cloud: onCloud'],
       );
     });
 
@@ -921,4 +994,19 @@ void main() {
       );
     });
   });
+}
+
+/// The node behind a cloud machine that is there.
+class _Machine implements SchedRemote {
+  int readied = 0;
+
+  @override
+  Future<void> ready(
+    int slot,
+    SchedSnapshot snapshot, {
+    required void Function(String line) log,
+  }) async => readied++;
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

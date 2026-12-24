@@ -733,6 +733,47 @@ void main() {
       expect(judgeDistAnalyze(1, 'No issues found!\n').ok, isFalse);
     });
 
+    test('in parts: green only when every part is clean where it ran', () {
+      ({int exitCode, String output}) run(
+        String node, {
+        int exit = 0,
+        String said = 'No issues found! (ran in 9s)',
+      }) => (
+        exitCode: exit,
+        output: '$said\nDIST ANALYZE: ran on $node in 9s -> exit $exit\n',
+      );
+      final green = judgeAnalyzeParts(<String, ({int exitCode, String output})>{
+        'lib': run('cloud-6'),
+        'test': run('self-linux'),
+      });
+      expect(green.green!.ok, isTrue);
+      expect(green.green!.summary, contains('lib on cloud-6'));
+      expect(green.green!.summary, contains('test on self-linux'));
+
+      for (final ({int exitCode, String output}) bad
+          in <({int exitCode, String output})>[
+            run('cloud-1', exit: 1, said: '2 issues found. (ran in 9s)'),
+            run('self-linux', exit: 1, said: '2 issues found. (ran in 9s)'),
+            // Killed for its memory; no summary although it says 0; never ran.
+            run('cloud-1', exit: 247, said: ''),
+            run('cloud-1', said: ''),
+            (exitCode: 75, output: 'NOT RUN'),
+          ]) {
+        final r = judgeAnalyzeParts(<String, ({int exitCode, String output})>{
+          'lib': run('cloud-6'),
+          'test': bad,
+        });
+        expect(r.green, isNull, reason: bad.output);
+        expect(r.why, startsWith('test: '));
+      }
+      expect(
+        judgeAnalyzeParts(
+          const <String, ({int exitCode, String output})>{},
+        ).green,
+        isNull,
+      );
+    });
+
     test('the node it ran on: the DIST ANALYZE line, else this machine', () {
       expect(
         gateAnalyzeNode(
