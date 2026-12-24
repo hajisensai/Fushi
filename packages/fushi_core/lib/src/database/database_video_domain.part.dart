@@ -1214,21 +1214,10 @@ mixin _FushiDbVideoDomain
     if (pins.isEmpty) return const <String, (int, int)>{};
     final Map<String, List<((int, int), String?)>> bound =
         <String, List<((int, int), String?)>>{};
-    for (final TypedResult row
-        in await (select(videoMetadataEpisodes).join(<Join>[
-          innerJoin(
-            videoMetadataSeasons,
-            videoMetadataSeasons.id.equalsExp(videoMetadataEpisodes.seasonId),
-          ),
-        ])..where(videoMetadataEpisodes.bookUid.isInKeys(pins.keys))).get()) {
-      final VideoMetadataEpisodeRow episode = row.readTable(
-        videoMetadataEpisodes,
-      );
+    for (final (_, int season, VideoMetadataEpisodeRow episode)
+        in await _boundVideoEpisodes(pins.keys)) {
       (bound[episode.bookUid!] ??= <((int, int), String?)>[]).add((
-        (
-          row.readTable(videoMetadataSeasons).seasonNumber,
-          episode.episodeNumber,
-        ),
+        (season, episode.episodeNumber),
         episode.anidbMatchRating,
       ));
     }
@@ -1240,6 +1229,63 @@ mixin _FushiDbVideoDomain
         ), bound[pin.bookUid] ?? const <((int, int), String?)>[]),
     };
   }
+
+  /// 一批文件**刮削后**绑到的季号（一个文件绑多集时取最小的）；没绑、或所在作品从没被资料
+  /// 源认出过（扫描建的占位行）的文件不在表里——那种绑定只是照文件名抄的，不是
+  /// 核对过的结论。
+  Future<Map<String, int>> getScrapedVideoSeasons(
+    Iterable<String> bookUids,
+  ) async {
+    final List<(int, int, VideoMetadataEpisodeRow)> bound =
+        await _boundVideoEpisodes(bookUids);
+    if (bound.isEmpty) return const <String, int>{};
+    final Set<int> scraped = <int>{
+      for (final VideoMetadataProviderIdentityRow identity
+          in await (select(videoMetadataProviderIdentities)..where(
+                ($VideoMetadataProviderIdentitiesTable t) =>
+                    t.workId.isInKeys(<int>{
+                      for (final (int workId, _, _) in bound) workId,
+                    }) &
+                    t.isPrimary.equals(true) &
+                    t.provider.isNotInKeys(const <String>[
+                      'local',
+                      'mediaserver',
+                      'fanart',
+                    ]),
+              ))
+              .get())
+        ?identity.workId,
+    };
+    final Map<String, int> seasons = <String, int>{};
+    for (final (int workId, int season, VideoMetadataEpisodeRow episode)
+        in bound) {
+      if (!scraped.contains(workId)) continue;
+      final int? current = seasons[episode.bookUid!];
+      if (current == null || season < current) {
+        seasons[episode.bookUid!] = season;
+      }
+    }
+    return seasons;
+  }
+
+  /// 绑着 [bookUids] 的分集：(作品, 季号, 分集行)。
+  Future<List<(int workId, int season, VideoMetadataEpisodeRow episode)>>
+  _boundVideoEpisodes(
+    Iterable<String> bookUids,
+  ) async => <(int, int, VideoMetadataEpisodeRow)>[
+    for (final TypedResult row
+        in await (select(videoMetadataEpisodes).join(<Join>[
+          innerJoin(
+            videoMetadataSeasons,
+            videoMetadataSeasons.id.equalsExp(videoMetadataEpisodes.seasonId),
+          ),
+        ])..where(videoMetadataEpisodes.bookUid.isInKeys(bookUids))).get())
+      (
+        row.readTable(videoMetadataSeasons).workId,
+        row.readTable(videoMetadataSeasons).seasonNumber,
+        row.readTable(videoMetadataEpisodes),
+      ),
+  ];
 
   /// 手动指定的绑定优先级最高，所以文件绑在哪一集，指定就落在哪一集。一个文件可以绑
   /// 多集：指定的编号还在其中就是它，否则取评级记着 `userVerified` 的，再否则取唯一一条；

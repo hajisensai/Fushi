@@ -38,6 +38,7 @@ class VideoMetadataResolveRequest {
     required List<String> titleCandidates,
     this.year,
     this.seasonNumber,
+    this.seasonTentative = false,
     this.episodeCount,
     this.confirmedLookup,
     this.fallbackProvider,
@@ -66,6 +67,10 @@ class VideoMetadataResolveRequest {
   final List<String> titleCandidates;
   final int? year;
   final int? seasonNumber;
+
+  /// [seasonNumber] 只是没核对过的线索：先按它筛（同名作品里挑出有这一季的那部），一个都
+  /// 筛不出来时不能说明作品不存在，去掉它再筛一遍。
+  final bool seasonTentative;
   final int? episodeCount;
   final VideoMetadataLookup? confirmedLookup;
   final List<String> identityHints;
@@ -196,6 +201,30 @@ class VideoMetadataResolver {
   final VideoMetadataProviderRegistry registry;
 
   Future<VideoMetadataResolution> resolve(
+    VideoMetadataResolveRequest request,
+  ) async {
+    final VideoMetadataResolution resolution = await _resolve(request);
+    if (!request.seasonTentative ||
+        request.seasonNumber == null ||
+        !resolution.searchedWithoutResult) {
+      return resolution;
+    }
+    return _resolve(
+      VideoMetadataResolveRequest(
+        selectedProvider: request.selectedProvider,
+        fallbackProvider: request.fallbackProvider,
+        mediaKind: request.mediaKind,
+        titleCandidates: request.titleCandidates,
+        year: request.year,
+        episodeCount: request.episodeCount,
+        confirmedLookup: request.confirmedLookup,
+        includeAdult: request.includeAdult,
+        identityHints: request.identityHints,
+      ),
+    );
+  }
+
+  Future<VideoMetadataResolution> _resolve(
     VideoMetadataResolveRequest request,
   ) async {
     // A confirmed or explicit identity locks the source, including the fallback
@@ -660,7 +689,7 @@ class VideoMetadataResolver {
     if (provider.providerKind == VideoMetadataProviderKind.bangumi ||
         provider.providerKind == VideoMetadataProviderKind.anidb ||
         provider.providerKind == VideoMetadataProviderKind.mal) {
-      final int? inferred = _inferredSeasonNumber(work);
+      final int? inferred = inferredVideoWorkSeason(work);
       // AniDB and MAL IDs each represent one independently titled anime entry. Many
       // sequels (for example `K-ON!!`) carry no parseable "Season 2" token,
       // so an absent inferred number is unknown rather than season 1. Reject
@@ -718,7 +747,8 @@ bool _matchesNormalizedTitle(
   );
 }
 
-int? _inferredSeasonNumber(VideoMetadataWork work) {
+/// 条目自己的标题写着第几季（`Show 2nd Season`）；没写返回 null。
+int? inferredVideoWorkSeason(VideoMetadataWork work) {
   for (final String? title in <String?>[
     work.title,
     work.originalTitle,
