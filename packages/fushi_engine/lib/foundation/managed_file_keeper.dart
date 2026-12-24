@@ -54,11 +54,11 @@ enum ManagedSweepKind {
   /// 改名后、递归删完前进程被杀，账本行又随库事务回滚丢了的那种）。
   reclaimTombstones,
 
-  /// 目录的直接子项全由账本认领（有声书区域：每本书的持久目录按书键派生登记，BUG-5825）：
-  /// 既不是账本键、里面也没有账本键的直接子项（文件或目录，含回收墓碑）是孤儿——导入
-  /// 失败没落库的持久目录、被同名覆盖作废（`abandonSuperseded`）后再没人认领的目录。
-  /// 点开头的是导入暂存（`.staging`），不收；目录按整棵树里最新的修改时间判年龄（导入
-  /// 往子目录里慢慢写时不会被当成旧孤儿）。
+  /// 有声书区域（BUG-5825 / BUG-6440）：按名字能证明是 Fushi 建的目录
+  /// （[provenAudiobookUnit]：派生持久目录、书目录里同步安装的版本目录、回收墓碑），既不是
+  /// 账本键、里面也没有账本键的是孤儿——导入失败没落库的、被同名覆盖作废
+  /// （`abandonSuperseded`）后再没人认领的。其余的文件和目录可能是用户自己的，不收。
+  /// 目录按整棵树里最新的修改时间判年龄（往子目录里慢慢写时不会被当成旧孤儿）。
   unregisteredEntries,
 }
 
@@ -88,10 +88,10 @@ final class ManagedSweep {
 /// - 书的解压目录区域只收回收墓碑，**不**把没登记的目录当孤儿：`fushi_books/` 里没人
 ///   引用的书目录是「孤儿书找回」（app `orphan_book_recovery.dart`）列给用户找回的数据，
 ///   自动删掉就毁了这项功能；它的「属主写下又删掉」靠待分类队列入账，不靠扫盘。
-/// - 有声书区域的直接子项全由账本认领（持久目录按书键派生登记、同步来的明文目录在
-///   `audio_root` 上），没登记的就是孤儿（[ManagedSweepKind.unregisteredEntries]，BUG-5825）。
-///   例外：根与用户共享时只收派生持久目录；整库替换前就在的先留着
-///   （[ManagedFileKeeper.replacedLibraryAt]）。
+/// - 有声书区域只收没登记、且按名字能证明是 Fushi 建的目录（[provenAudiobookUnit]：派生持久
+///   目录、同步安装的版本目录、回收墓碑；[ManagedSweepKind.unregisteredEntries]，BUG-5825）。
+///   其余可能是用户自己的（老安装的 documents 根就是用户的「文档」；这个文件夹也能登记成来源），
+///   任何布局都不碰（BUG-6440）。整库替换前就在的先留着（[ManagedFileKeeper.replacedLibraryAt]）。
 /// - 字幕目录不扫：外挂字幕副本池里不是每一份都由路径列引用（见 `VideoStorage` 类文档）。
 /// - 游戏封面目录（app 区域 `game_covers`，宿主没登记就跳过）顶层只放 `galgames.cover_path`
 ///   指着的 `<id>.<ext>`：换封面的写口只落新图、不删旧图（受管文件只由回收器删），落盘后
@@ -127,15 +127,9 @@ const Set<String> _kSweepExtensions = <String>{
   '.avif',
 };
 
-/// 墓碑名的标记（目录回收：先改名、后递归删）。
-const String kManagedReclaimTombstoneMarker = '.fushi-reclaim-';
-
-/// [name] 是不是 Fushi 按书键派生的持久目录名（[audiobookPersistDirName]：8 位十六进制），
-/// 或它的回收墓碑。
-bool _isFushiPersistDir(String name) => _kPersistDirName.hasMatch(name);
-final RegExp _kPersistDirName = RegExp(
-  '^[0-9a-f]{8}(?:${RegExp.escape(kManagedReclaimTombstoneMarker)}.*)?\$',
-);
+/// 游戏封面的文件主名：游戏 id（添加时刻的微秒数，16 位）。根与用户共享时只有它能证明图片
+/// 是 Fushi 落的。
+final RegExp _kGameCoverStem = RegExp(r'^[0-9]{16}$');
 
 /// 一轮回收的结果。
 final class ManagedReclaimReport {
@@ -150,6 +144,9 @@ final class ManagedReclaimReport {
 
   /// 释放后又被写过、作废待删（不删文件）的。
   int superseded = 0;
+
+  /// 证明不了归 Fushi、只删账本行的（不删文件，[ManagedFileLedger.mayReclaim]）。
+  int disowned = 0;
 }
 
 /// 一次对账的结果。
@@ -437,9 +434,19 @@ final class ManagedFileKeeper {
       })) {
         await _db.flushCommitsToDisk();
       }
+      final Set<ManagedFileKey> ours = await _ledger
+          .mayReclaim(<(ManagedFileKey, bool)>[
+            for (final ManagedFileRow row in rows)
+              if (_keyOf(row) case final ManagedFileKey key) (key, row.isDir),
+          ]);
       for (final ManagedFileRow row in rows) {
         final ManagedFileKey? key = _keyOf(row);
         if (key == null || referenced.contains(key)) continue;
+        if (!ours.contains(key)) {
+          await _ledger.abandonSuperseded(key);
+          report.disowned++;
+          continue;
+        }
         await _reclaimOneLocked(row, key, report, tombstones, done);
       }
     });
@@ -456,10 +463,27 @@ final class ManagedFileKeeper {
       }
       await _ledger.forgetReclaimed(t.tomb);
       done.add(t.key);
+      await _removeEmptiedBookDir(t.tomb, t.path);
     }
     for (final ManagedFileKey key in done) {
       _failedThisSession.remove(key);
       report.reclaimed++;
+    }
+  }
+
+  /// 同步安装的版本目录（墓碑 [tomb]，本机 [path]）删掉后，书目录空了就收掉。不递归：里面
+  /// 还有别的（别的版本、用户自己的文件）就删不掉、留着；是链接的不碰。
+  Future<void> _removeEmptiedBookDir(ManagedFileKey tomb, String path) async {
+    final ManagedArea? area = _ledger.areas.areaOf(tomb.root, tomb.rel);
+    if (area == null || !isAudiobookRevisionDir(area, tomb)) return;
+    final String parent = p.dirname(path);
+    try {
+      if (await FileSystemEntity.type(parent, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        await Directory(parent).delete();
+      }
+    } on FileSystemException {
+      // 不空：正常情况。
     }
   }
 
@@ -686,14 +710,20 @@ final class ManagedFileKeeper {
       final Directory dir = Directory(dirPath);
       if (!await dir.exists()) continue;
       // 根有作用域 = 与用户共享的目录（桌面老安装的 documents 根就是用户自己的「文档」）：
-      // 区域目录可能是用户自己的同名文件夹（`Audiobooks`），只有名字能证明是 Fushi 建的
-      // 持久目录才收。
+      // 区域目录可能是用户自己的同名文件夹，图片只收名字能证明是 Fushi 落的。
       final bool shared = rootRegistry.hostRoots.scopeOf(area.root) != null;
       final Set<String> known = await _ledger.knownRels(area.root, '$baseRel/');
-      // 账本键所在的直接子项（键本身是直接子项，或在某个直接子项里面）。
-      final Set<String> claimedChildren = <String>{
-        for (final String rel in known)
-          '$baseRel/${rel.substring(baseRel.length + 1).split('/').first}',
+      // 账本键本身与罩着它的各级目录：里面有在册文件的目录不是孤儿。
+      final Set<String> claimed = <String>{
+        for (final String rel in known) ...<String>[
+          rel,
+          for (
+            int i = rel.indexOf('/', baseRel.length + 1);
+            i >= 0;
+            i = rel.indexOf('/', i + 1)
+          )
+            rel.substring(0, i),
+        ],
       };
       final List<(ManagedFileKey, String)> orphanFiles =
           <(ManagedFileKey, String)>[];
@@ -710,6 +740,10 @@ final class ManagedFileKeeper {
               if (!_kSweepExtensions.contains(p.extension(lower)) ||
                   lower.contains('.tmp.') ||
                   lower.contains('.fushi-scrape-cleanup') ||
+                  (shared &&
+                      !_kGameCoverStem.hasMatch(
+                        p.basenameWithoutExtension(name),
+                      )) ||
                   known.contains(rel)) {
                 continue;
               }
@@ -726,19 +760,19 @@ final class ManagedFileKeeper {
               if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
               orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
             case ManagedSweepKind.unregisteredEntries:
-              if (name.startsWith('.') || claimedChildren.contains(rel)) {
-                continue;
-              }
-              if (shared && (e is! Directory || !_isFushiPersistDir(name))) {
-                continue;
-              }
-              if (e is Directory) {
-                if (keeps(await _newestModifiedMs(e))) continue;
-                orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
-              } else if (e is File) {
-                final FileStat stat = await e.stat();
-                if (keeps(stat.modified.millisecondsSinceEpoch)) continue;
-                orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
+              if (e is! Directory || known.contains(rel)) continue;
+              // 自己能证明的收自己；不能的只往里看一层版本目录。
+              final List<(Directory, String)> candidates =
+                  provenAudiobookUnit(area, ManagedFileKey(area.root, rel)) !=
+                      null
+                  ? <(Directory, String)>[(e, rel)]
+                  : await _revisionDirsIn(area, e, rel);
+              for (final (Directory dir, String dirRel) in candidates) {
+                if (claimed.contains(dirRel) ||
+                    keeps(await _newestModifiedMs(dir))) {
+                  continue;
+                }
+                orphanDirs.add((ManagedFileKey(area.root, dirRel), area.id));
               }
           }
         }
@@ -756,6 +790,28 @@ final class ManagedFileKeeper {
       }
     }
     return adopted;
+  }
+
+  /// 书目录 [bookDir]（区域根下的 [bookRel]）里同步安装的版本目录。列不了的目录（用户自己的、
+  /// 没权限的）当没有，不连累别的目录。
+  static Future<List<(Directory, String)>> _revisionDirsIn(
+    ManagedArea area,
+    Directory bookDir,
+    String bookRel,
+  ) async {
+    final List<(Directory, String)> out = <(Directory, String)>[];
+    try {
+      await for (final FileSystemEntity e in bookDir.list(followLinks: false)) {
+        final String rel = '$bookRel/${p.basename(e.path)}';
+        if (e is Directory &&
+            isAudiobookRevisionDir(area, ManagedFileKey(area.root, rel))) {
+          out.add((e, rel));
+        }
+      }
+    } on FileSystemException catch (e) {
+      engineLog.log('managedFiles.sweep', e);
+    }
+    return out;
   }
 
   /// [dir] 整棵树里最新的修改时间（目录自身与全部子项）。有子项读不到（列目录失败 /
@@ -790,11 +846,16 @@ final class ManagedFileKeeper {
 /// 失败留下的持久目录、用户丢弃的孤儿书目录。受管区域里的删除只有 [ManagedFileKeeper] 一家
 /// （BUG-5825），调用方不直接递归删。按本 isolate 的根注册表换成逻辑路径、按宿主的受管区域
 /// 表判区域；返回 false = [path] 不在账本会登记的区域里（不归账本，调用方自行处置）。
+/// 只按宿主根换算、不看来源：受管区域的文件夹登记成来源后，同一个文件的写法变成
+/// `fushi-src:`，但它仍在受管区域里，不能落到「调用方自行删」。
 Future<bool> discardIntoManagedReclaim(
   FushiDatabase db,
   String path, {
   required bool isDir,
-}) => ManagedFileLedger(
-  db,
-  rootRegistry.hostRoots.managedAreas,
-).discard(rootRegistry.toStored(path), isDir: isDir);
+}) => ManagedFileLedger(db, rootRegistry.hostRoots.managedAreas).discard(
+  buildStoredPathMapper(
+    rootRegistry.hostRoots,
+    DatabaseDefinedRoots.none,
+  ).classify(path),
+  isDir: isDir,
+);

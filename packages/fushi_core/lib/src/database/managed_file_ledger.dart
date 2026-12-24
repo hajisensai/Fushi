@@ -29,6 +29,11 @@
 /// 区域在本列声明的 [ManagedLedgerSpec.areas] 之内。其余（来源里的文件、外部路径、URL、
 /// 根下别处的文件）不登记、永远不由账本删除。
 ///
+/// 有声书区域（[kAudiobookPersistArea]）里「落在区域里」不等于「是 Fushi 放的」：老安装的
+/// documents 根就是用户的「文档」，桌面能「引用原文件」导入，用户还能把这个文件夹登记成来源。
+/// 那里只认能证明是 Fushi 建的（[provenAudiobookUnit]），任何布局都一样；证明不了的不登记、
+/// 不删，宁可漏收（BUG-6440）。
+///
 /// 另一种登记来源是属主按键派生的目录（[ManagedDerivedDir]：有声书 / 字幕书持久目录，
 /// BUG-5825）：属主行在、键非空，它就登记成该属主的目录型受管文件；入队、释放、权威核对
 /// 都按键列判，与路径列同一套流程。
@@ -43,6 +48,7 @@ import '../storage/managed_area.dart';
 import '../storage/root_registry.dart';
 import '../storage/storage_root_id.dart';
 import '../storage/stored_path.dart';
+import '../storage/stored_path_mapper.dart' show foreignPathContext;
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
 import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
@@ -250,6 +256,9 @@ final class _CollectPathElements implements PathElementMapper {
 /// SQLite 一条语句的变量上限之内的分批大小。
 const int _kChunk = 400;
 
+/// 一个文件在库里的一种写法，与它（是目录时）里面的值接在后面的分隔符。
+typedef _Spelling = ({String text, String separator});
+
 /// 一条在册（不是待删）的账本行，[ManagedFileLedger._inRegister] 读出来的形态。
 final class _RegisterRow {
   const _RegisterRow(
@@ -328,6 +337,56 @@ Set<String> managedLedgerAreaIds() => <String>{
   for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
     if (kind.derivedDir case final ManagedDerivedDir derived) derived.areaId,
 };
+
+/// 墓碑名的标记（目录回收：先改名成 `<原名><标记><毫秒>`、后递归删）。
+const String kManagedReclaimTombstoneMarker = '.fushi-reclaim-';
+
+final String _kTombstoneTail =
+    '${RegExp.escape(kManagedReclaimTombstoneMarker)}[0-9]+';
+
+/// 能证明是 Fushi 建的有声书直接子目录：按书键派生的持久目录（[audiobookPersistDirName]，
+/// 8 位十六进制）或任何回收墓碑。纯数字的 8 位名不算：用户按日期命名的目录（`20240315`）长得
+/// 一样。真的派生成纯数字的那约 2.3% 仍由属主键认领（见 [ManagedFileLedger.mayReclaim]），
+/// 只是没登记时不当孤儿收。
+final RegExp _kProvenAudiobookDir = RegExp(
+  '^(?:(?=[0-9]*[a-f])[0-9a-f]{8}|.+$_kTombstoneTail)\$',
+);
+
+/// 书目录里能证明是 Fushi 建的子目录：同步安装的版本目录（引擎 `_StagedAudiobook`，
+/// `rev-<微秒的 36 进制>-<序号的 36 进制>`）或它的墓碑。
+final RegExp _kAudiobookRevisionDir = RegExp(
+  '^rev-[0-9a-z]{10}-[0-9a-z]+(?:$_kTombstoneTail)?\$',
+);
+
+/// 派生持久目录的名字形状（含纯数字的）。只有名字时不足以当证明，见 [_kProvenAudiobookDir]。
+final RegExp _kPersistDirShape = RegExp(r'^[0-9a-f]{8}$');
+
+/// 有声书区域 [area] 里的 [key]，按名字能证明归 Fushi 时该登记的键：在派生持久目录 / 墓碑里
+/// （或就是它）的是 [key] 自己；在同步安装的版本目录里的是那个版本目录（一版一个目录，没登记
+/// 的附带文件跟着目录走）。证明不了为 null：可能是用户自己的文件。
+///
+/// 登记、登记来源时改判根、扫孤儿、回收前复核都用这一个判据。
+ManagedFileKey? provenAudiobookUnit(ManagedArea area, ManagedFileKey key) {
+  if (!area.contains(key.rel)) return null;
+  final List<String> parts = key.rel
+      .substring(area.relativePath.length + 1)
+      .split('/');
+  if (_kProvenAudiobookDir.hasMatch(parts.first)) return key;
+  if (parts.length < 2 || !_kAudiobookRevisionDir.hasMatch(parts[1])) {
+    return null;
+  }
+  return ManagedFileKey(
+    key.root,
+    '${area.relativePath}/${parts.first}/${parts[1]}',
+  );
+}
+
+/// [key] 是不是同步安装的一个版本目录（[provenAudiobookUnit] 给出的第二种）。
+bool isAudiobookRevisionDir(ManagedArea area, ManagedFileKey key) =>
+    area.id == kAudiobookPersistArea &&
+    key.rel.substring(area.relativePath.length + 1).contains('/') &&
+    provenAudiobookUnit(area, key) == key &&
+    _kAudiobookRevisionDir.hasMatch(key.rel.split('/').last);
 
 /// 视频收件箱扫描成功才有这个标记。没有标记的批次仍要续导，不能回收。
 const String kInboxBatchImportedMarker = '.fushi_inbox_imported';
@@ -481,6 +540,7 @@ final class ManagedFileLedger {
         'FROM "${table.actualTableName}" t';
     final Map<String, Map<ManagedFileKey, _Wanted>> out =
         <String, Map<ManagedFileKey, _Wanted>>{};
+    final bool Function(ManagedFileKey) plain = await _plainAudiobookPolicy();
     void take(QueryRow row) {
       final String ownerId = row.read<String>('owner_id');
       final Map<ManagedFileKey, _Wanted> mine = out[ownerId] ??=
@@ -488,7 +548,7 @@ final class ManagedFileLedger {
       for (int i = 0; i < columns.length; i++) {
         final String? value = row.readNullable<String>('c$i');
         if (value == null || value.isEmpty) continue;
-        for (final _Wanted w in _classify(columns[i], value, report)) {
+        for (final _Wanted w in _classify(columns[i], value, report, plain)) {
           mine.putIfAbsent(w.key, () => w);
         }
       }
@@ -530,6 +590,7 @@ final class ManagedFileLedger {
     StoredPathColumn column,
     String value,
     ManagedLedgerSyncReport report,
+    bool Function(ManagedFileKey) plain,
   ) {
     final ManagedLedgerSpec spec = column.ledger!;
     final _CollectPathElements elements = _CollectPathElements();
@@ -565,12 +626,87 @@ final class ManagedFileLedger {
           continue;
         }
         out.add(_Wanted(batch, area.id, true));
+      } else if (area.id == kAudiobookPersistArea) {
+        final ManagedFileKey? unit = provenAudiobookUnit(area, key);
+        if (unit != null) {
+          out.add(_Wanted(unit, area.id, spec.isDir || unit != key));
+        } else if (spec.isDir && plain(key)) {
+          out.add(_Wanted(key, area.id, true));
+        } else {
+          report.outsideArea++;
+        }
       } else {
         out.add(_Wanted(key, area.id, spec.isDir));
       }
     }
     return out;
   }
+
+  /// 本宿主上明文名（证明不了归属）的有声书书目录能不能当 Fushi 的，按键判。
+  ///
+  /// 早期同步安装把文件平铺在 `audiobooks/<书名>/` 里、`audio_root` 记这个目录。桌面 app 上
+  /// 它与旧「目录模式」导入记下的用户文件夹分不开（那时音频与字幕都是原路径），一律不认；手机
+  /// app 的 documents 根是私有目录、无头服务端没有过目录模式，那里只有同步安装会写
+  /// `audio_root`，照认，否则删书后整本音频留在盘上。与某个本地来源重叠的位置哪里都不认。
+  /// 根表没登记时（迁移回填）按不认算，由运行期对账补。
+  Future<bool Function(ManagedFileKey key)> _plainAudiobookPolicy() async {
+    if (!rootRegistry.isRegistered ||
+        !(Platform.isAndroid ||
+            Platform.isIOS ||
+            // hostData 根只有无头服务端登记。
+            rootRegistry.hostRoots.pathOf(StorageRootId.hostData) != null)) {
+      return (ManagedFileKey _) => false;
+    }
+    final List<String> sources = <String>[
+      for (final String path in (await readDatabaseDefinedRoots(
+        _db,
+      )).sources.values)
+        _comparablePath(path),
+    ];
+    return (ManagedFileKey key) {
+      final String? local = rootRegistry.tryResolve(key.stored);
+      if (local == null) return false;
+      final String path = _comparablePath(local);
+      return !sources.any(
+        (String source) =>
+            source == path ||
+            source.startsWith('$path/') ||
+            path.startsWith('$source/'),
+      );
+    };
+  }
+
+  /// 待删的条目里回收器可以动磁盘的（[keys]：键、是不是目录）；其余只删账本行、不碰文件。
+  ///
+  /// 只管有声书区域：能证明是 Fushi 建的（[provenAudiobookUnit]）、派生持久目录本身（纯数字
+  /// 名也算：能进账本的只有按属主键派生的，见 [_dropUnprovenAudiobooks]），以及
+  /// [_plainAudiobookPolicy] 认的明文书目录。
+  Future<Set<ManagedFileKey>> mayReclaim(
+    Iterable<(ManagedFileKey, bool)> keys,
+  ) async {
+    final bool Function(ManagedFileKey) plain = await _plainAudiobookPolicy();
+    return <ManagedFileKey>{
+      for (final (ManagedFileKey key, bool isDir) in keys)
+        if (_mayReclaim(key, isDir, plain)) key,
+    };
+  }
+
+  bool _mayReclaim(
+    ManagedFileKey key,
+    bool isDir,
+    bool Function(ManagedFileKey) plain,
+  ) {
+    final ManagedArea? area = areas.areaOf(key.root, key.rel);
+    if (area == null || area.id != kAudiobookPersistArea) return true;
+    return provenAudiobookUnit(area, key) != null ||
+        (isDir && _isPersistDirShape(area, key)) ||
+        plain(key);
+  }
+
+  static bool _isPersistDirShape(ManagedArea area, ManagedFileKey key) =>
+      _kPersistDirShape.hasMatch(
+        key.rel.substring(area.relativePath.length + 1),
+      );
 
   /// 派生目录声明 [derived] 上键为 [key] 的目录（空键不派生；区域不在宿主表里只计数）。
   _Wanted? _derive(
@@ -650,7 +786,67 @@ final class ManagedFileLedger {
       if (!column.ledger!.releaseOnChange) ...column.ledger!.areas,
   };
 
-  bool _checkedInboxMembers = false;
+  bool _normalizedStock = false;
+
+  /// BUG-6440：旧版把落在有声书区域里的路径一律登记成受管文件，用户按引用导入的原件也在内。
+  /// 第一次回收前把证明不了归属的条目从账本里删掉（引用随外键级联），不碰磁盘；同步安装的
+  /// 版本目录里逐个登记的文件换成目录键，待删状态不变。再按当前属主行重建引用。
+  Future<void> _dropUnprovenAudiobooks() async {
+    final ManagedArea? area = areas.byId[kAudiobookPersistArea];
+    if (area == null) return;
+    final bool Function(ManagedFileKey) plain = await _plainAudiobookPolicy();
+    final String derivedKinds = <String>[
+      for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
+        if (kind.derivedDir != null) "'${kind.sqlValue}'",
+    ].join(', ');
+    final List<QueryRow> rows = await _db
+        .customSelect(
+          'SELECT root_id, rel_path, is_dir, EXISTS (SELECT 1 FROM '
+          'managed_file_refs r WHERE r.root_id = f.root_id AND r.rel_path = '
+          'f.rel_path AND r.owner_kind IN ($derivedKinds)) AS derived '
+          'FROM managed_files f WHERE area_id = ?',
+          variables: <Variable<Object>>[Variable<String>(area.id)],
+        )
+        .get();
+    final List<ManagedFileKey> drop = <ManagedFileKey>[];
+    final Set<ManagedFileKey> units = <ManagedFileKey>{};
+    for (final QueryRow row in rows) {
+      final StorageRootId? root = _rootOf(row.read<String>('root_id'));
+      if (root == null) continue;
+      final ManagedFileKey key = ManagedFileKey(
+        root,
+        row.read<String>('rel_path'),
+      );
+      if (!area.contains(key.rel)) continue;
+      final ManagedFileKey? unit = provenAudiobookUnit(area, key);
+      if (unit == key) continue;
+      final bool isDir = row.read<int>('is_dir') != 0;
+      if (unit == null &&
+          isDir &&
+          (row.read<int>('derived') != 0 || plain(key))) {
+        continue;
+      }
+      drop.add(key);
+      if (unit != null) units.add(unit);
+    }
+    if (drop.isEmpty) return;
+    if (units.isNotEmpty) {
+      await adoptOrphans(
+        units.map((ManagedFileKey key) => (key, area.id)),
+        isDir: true,
+      );
+    }
+    await _db.batch((Batch b) {
+      for (final ManagedFileKey key in drop) {
+        b.customStatement(
+          'DELETE FROM managed_files WHERE root_id = ? AND rel_path = ?',
+          <Object>[key.root.name, key.rel],
+        );
+      }
+    });
+    await _syncOwners(ManagedFileOwnerKind.audiobook, null);
+    await _syncOwners(ManagedFileOwnerKind.srtBook, null);
+  }
 
   /// BUG-5882：旧版只登记了视频文件。在第一次回收前把既有成员（包括已经
   /// 待删的）整体换成目录键，用当前视频行重建引用。只读账本，不从目录猜属主。
@@ -703,9 +899,12 @@ final class ManagedFileLedger {
   ///
   /// 返回处理的队列行数。
   Future<int> drainIntake({int batch = 500}) async {
-    if (!_checkedInboxMembers && areas.byId.containsKey(kInboxImportsArea)) {
-      await _db.transaction(_promoteInboxMembers);
-      _checkedInboxMembers = true;
+    if (!_normalizedStock) {
+      await _db.transaction(() async {
+        await _promoteInboxMembers();
+        await _dropUnprovenAudiobooks();
+      });
+      _normalizedStock = true;
     }
     int total = 0;
     while (true) {
@@ -728,6 +927,7 @@ final class ManagedFileLedger {
     final Map<ManagedFileOwnerKind, Set<String>> owners =
         <ManagedFileOwnerKind, Set<String>>{};
     final Map<ManagedFileKey, _Wanted> named = <ManagedFileKey, _Wanted>{};
+    final bool Function(ManagedFileKey) plain = await _plainAudiobookPolicy();
     for (final QueryRow row in rows) {
       final ManagedFileOwnerKind? kind = ManagedFileOwnerKind.fromSql(
         row.read<String>('owner_kind'),
@@ -748,6 +948,7 @@ final class ManagedFileLedger {
         column,
         row.read<String>('value'),
         report,
+        plain,
       )) {
         named.putIfAbsent(w.key, () => w);
       }
@@ -882,15 +1083,20 @@ final class ManagedFileLedger {
       )).sources.entries)
         e.key: _comparablePath(e.value),
     };
-    final Map<ManagedFileKey, List<String>> spellings =
-        <ManagedFileKey, List<String>>{};
+    final Map<ManagedFileKey, List<_Spelling>> spellings =
+        <ManagedFileKey, List<_Spelling>>{};
     for (final (ManagedFileKey key, bool isDir) in rest) {
       final String? local = rootRegistry.tryResolve(key.stored);
       if (local == null) continue;
       final String path = _comparablePath(local);
-      final List<String> texts = <String>[
-        key.encoded,
-        ExternalPath(local).encode(),
+      final ExternalPath external = ExternalPath(local);
+      final List<_Spelling> texts = <_Spelling>[
+        (text: key.encoded, separator: '/'),
+        // 根外路径存本机规范形：Windows 形的一律反斜杠，目录里面的值也是。
+        (
+          text: external.encode(),
+          separator: foreignPathContext(external.absolute).separator,
+        ),
       ];
       for (final MapEntry<int, String> source in sources.entries) {
         if (path.startsWith('${source.value}/')) {
@@ -898,7 +1104,10 @@ final class ManagedFileLedger {
           final String rel = local
               .replaceAll(r'\', '/')
               .substring(source.value.length + 1);
-          texts.add(SourcePath(source.key, rel).encode());
+          texts.add((
+            text: SourcePath(source.key, rel).encode(),
+            separator: '/',
+          ));
         } else if (isDir &&
             (source.value == path || source.value.startsWith('$path/'))) {
           out.add(key);
@@ -990,7 +1199,7 @@ final class ManagedFileLedger {
     StoredPathColumn column,
     List<(ManagedFileKey, bool)> keys,
     Set<ManagedFileKey> out, {
-    Map<ManagedFileKey, List<String>>? spellings,
+    Map<ManagedFileKey, List<_Spelling>>? spellings,
     bool ignoreCase = false,
   }) async {
     final GeneratedColumn<Object> generated = column.of(_db);
@@ -1003,29 +1212,30 @@ final class ManagedFileLedger {
       _ => false,
     };
     // 每个键的每种写法：整值 / JSON 字符串，与目录键「落在里面」的前缀。
-    final List<({ManagedFileKey key, String whole, String? inside})>
-    wanted = <({ManagedFileKey key, String whole, String? inside})>[
-      for (final (ManagedFileKey key, bool isDir) in keys)
-        if (!out.contains(key))
-          for (final String text in spellings?[key] ?? <String>[key.encoded])
-            if (bare)
-              (
-                key: key,
-                whole: fold(text),
-                inside: isDir ? fold('$text/') : null,
-              )
-            else
-              // JSON / 编码值：按 JSON 字符串出现判（目录按「"<目录>/」出现判）。
-              (
-                key: key,
-                whole: fold(jsonEncode(text)),
-                inside: isDir
-                    ? fold(
-                        '${jsonEncode(text).substring(0, jsonEncode(text).length - 1)}/',
-                      )
-                    : null,
-              ),
-    ];
+    final List<({ManagedFileKey key, String whole, String? inside})> wanted =
+        <({ManagedFileKey key, String whole, String? inside})>[
+          for (final (ManagedFileKey key, bool isDir) in keys)
+            if (!out.contains(key))
+              for (final (:String text, :String separator)
+                  in spellings?[key] ??
+                      <_Spelling>[(text: key.encoded, separator: '/')])
+                if (bare)
+                  (
+                    key: key,
+                    whole: fold(text),
+                    inside: isDir ? fold('$text$separator') : null,
+                  )
+                else
+                  // JSON / 编码值：按 JSON 字符串出现判（目录按「"<目录><分隔符>」出现判，分隔符
+                  // 一起编码：反斜杠在 JSON 里是两个字符）。
+                  (
+                    key: key,
+                    whole: fold(jsonEncode(text)),
+                    inside: isDir
+                        ? fold(_openJsonString('$text$separator'))
+                        : null,
+                  ),
+        ];
     if (wanted.isEmpty) return;
     final List<String> conditions = <String>[];
     final List<Variable<Object>> variables = <Variable<Object>>[];
@@ -1035,7 +1245,8 @@ final class ManagedFileLedger {
       if (inside == null) continue;
       conditions.add(
         bare
-            ? 'substr($compared, 1, ${inside.length}) = ?'
+            // 不用 substr 按长度截：Dart 按 UTF-16 计长、SQLite 按码点，路径里有 emoji 就对不上。
+            ? 'instr($compared, ?) = 1'
             : 'instr($compared, ?) > 0',
       );
       variables.add(Variable<String>(inside));
@@ -1063,11 +1274,28 @@ final class ManagedFileLedger {
     }
   }
 
+  /// [text] 的 JSON 字符串去掉末尾的引号（判「以它开头的 JSON 字符串」用）。
+  static String _openJsonString(String text) {
+    final String quoted = jsonEncode(text);
+    return quoted.substring(0, quoted.length - 1);
+  }
+
   /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由队列排空 / 对账补登记；字节与
   /// 核对时刻清掉，由下一轮测量补（释放之后盘上可能已是别的内容）。
   Future<void> revive(Iterable<ManagedFileKey> keys) async {
     // 存量触发器按列值全等释放。只改封面也可能释放路径列里并未逐字出现的
-    // 批次目录键，目录经权威核对仍被引用时要一起接回属主，避免下次删除漏收。
+    // 批次目录键，目录经权威核对仍被引用时要一起接回属主，避免下次删除漏收。同步安装的
+    // 版本目录也是由里面的文件换成的目录键，同样接回。
+    final ManagedArea? audiobooks = areas.byId[kAudiobookPersistArea];
+    if (audiobooks != null &&
+        keys.any(
+          (ManagedFileKey key) =>
+              audiobooks.contains(key.rel) &&
+              isAudiobookRevisionDir(audiobooks, key),
+        )) {
+      await _syncOwners(ManagedFileOwnerKind.audiobook, null);
+      await _syncOwners(ManagedFileOwnerKind.srtBook, null);
+    }
     final ManagedArea? inbox = areas.byId[kInboxImportsArea];
     if (inbox != null &&
         keys.any(
@@ -1206,7 +1434,7 @@ final class ManagedFileLedger {
     final List<String> conditions = <String>[
       if (ancestors.isNotEmpty) '(is_dir = 1 AND rel_path IN ($sqlKeyRows))',
       if (self) 'rel_path = ?',
-      if (descendants) 'substr(rel_path, 1, ?) = ?',
+      if (descendants) 'instr(rel_path, ?) = 1',
     ];
     if (conditions.isEmpty) return;
     final int n = await _db.customUpdate(
@@ -1218,10 +1446,7 @@ final class ManagedFileLedger {
         Variable<String>(key.root.name),
         if (ancestors.isNotEmpty) sqlKeyParameter(ancestors),
         if (self) Variable<String>(rel),
-        if (descendants) ...<Variable<Object>>[
-          Variable<int>(rel.length + 1),
-          Variable<String>('$rel/'),
-        ],
+        if (descendants) Variable<String>('$rel/'),
       ],
     );
     if (n > 0) _notifyLedgerChanged();
@@ -1365,12 +1590,19 @@ final class ManagedFileLedger {
   /// 区域里的删除只有回收器一家（BUG-5825），别处不直接递归删。已在账本里的键不动（它有
   /// 自己的引用 / 待删状态）。[path] 不在账本会登记的区域里返回 false：不归账本，调用方
   /// 自行处置。
+  ///
+  /// 有声书区域里证明不了归 Fushi 的（[mayReclaim]）留在原处、照样返回 true：它可能是用户的
+  /// 原件，调用方不能因为账本不收就自己动手删。
   Future<bool> discard(StoredPath path, {required bool isDir}) async {
     if (path is! RootedPath) return false;
     final ManagedArea? area = areas.areaOf(path.root, path.rel);
     if (area == null || !managedLedgerAreaIds().contains(area.id)) return false;
+    final ManagedFileKey key = ManagedFileKey(path.root, path.rel);
+    if ((await mayReclaim(<(ManagedFileKey, bool)>[(key, isDir)])).isEmpty) {
+      return true;
+    }
     await adoptOrphans(<(ManagedFileKey, String)>[
-      (ManagedFileKey(path.root, path.rel), area.id),
+      (key, area.id),
     ], isDir: isDir);
     return true;
   }
@@ -1380,10 +1612,9 @@ final class ManagedFileLedger {
     final List<QueryRow> rows = await _db
         .customSelect(
           'SELECT rel_path FROM managed_files WHERE root_id = ? '
-          'AND substr(rel_path, 1, ?) = ?',
+          'AND instr(rel_path, ?) = 1',
           variables: <Variable<Object>>[
             Variable<String>(root.name),
-            Variable<int>(relPrefix.length),
             Variable<String>(relPrefix),
           ],
         )

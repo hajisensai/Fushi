@@ -23,6 +23,8 @@ import '../storage/stored_path_shape.dart';
 import 'database.dart';
 import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
 import 'database_host_context.dart';
+import 'managed_file_ledger.dart' show ManagedFileKey, provenAudiobookUnit;
+import 'migrations/v183/managed_file_triggers.dart' show kAudiobookPersistArea;
 import 'stored_path_inventory.dart';
 import 'stored_path_roots.dart';
 
@@ -414,7 +416,8 @@ Future<int> rehomeStoredPathsOfSource(
 /// 时它名下的值落到 `fushi-ext:`；同一文件夹再登记成来源后，扫描器按新来源写
 /// `fushi-src://<新 id>/…`，不收编旧值就认不回旧行、发新身份（歌单 / 进度 / 绑定全部脱钩）。
 /// 解析不了的值（来源已删、宿主没有该根）与 URI 不动；受管区域里的文件（书目录、复制进库的
-/// 有声书……）是 Fushi 自己的，也不动。返回改了的值个数（诊断）。
+/// 有声书……）是 Fushi 自己的，也不动。有声书区域里只有能证明是 Fushi 放的不动
+/// （[provenAudiobookUnit]），用户自己放在那里的照常归来源。返回改了的值个数（诊断）。
 Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
   final DatabaseDefinedRoots defined = await readDatabaseDefinedRoots(db);
   if (!defined.sources.containsKey(sourceId)) return 0;
@@ -644,16 +647,21 @@ final class _AdoptingElements implements PathElementMapper {
     final StoredPath stored = StoredPath.parse(value);
     if (stored is SourcePath && stored.sourceId == _sourceId) return value;
     // Fushi 自己放进受管区域的文件不归来源：改判会释放账本引用，回收器随即把它删掉。
-    if (stored is RootedPath &&
-        _managedAreas.areaOf(stored.root, stored.rel) != null) {
-      return value;
-    }
+    if (stored is RootedPath && _isFushis(stored)) return value;
     final String? absolute = _without().tryResolve(stored);
     if (absolute == null) return value;
     final StoredPath adopted = _with().classify(absolute);
     return adopted is SourcePath && adopted.sourceId == _sourceId
         ? adopted.encode()
         : value;
+  }
+
+  bool _isFushis(RootedPath stored) {
+    final ManagedArea? area = _managedAreas.areaOf(stored.root, stored.rel);
+    if (area == null) return false;
+    return area.id != kAudiobookPersistArea ||
+        provenAudiobookUnit(area, ManagedFileKey(stored.root, stored.rel)) !=
+            null;
   }
 
   @override
