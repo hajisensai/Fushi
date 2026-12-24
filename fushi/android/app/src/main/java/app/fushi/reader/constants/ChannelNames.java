@@ -242,7 +242,6 @@ public final class ChannelNames {
         private TtsMethods() {}
         public static final String PLAY_URL = "playUrl";
         public static final String SET_LOCAL_AUDIO_DB = "setLocalAudioDb";
-        public static final String LIST_LOCAL_AUDIO_SOURCES = "listLocalAudioSources";
         public static final String QUERY_LOCAL_AUDIO = "queryLocalAudio";
         public static final String EXTRACT_LOCAL_AUDIO = "extractLocalAudio";
         public static final String PLAY_FILE = "playFile";

@@ -640,6 +640,8 @@
   "loading_slow_title": "Der Start dauert länger als üblich",
   "local_audio": "Lokales Audio",
   "local_audio_add_db": "Lokale Audiodatenbank hinzufügen",
+  "local_audio_db_damaged": "Diese Audiodatenbank ist beschädigt oder unvollständig. Importiere oder wähle sie erneut.",
+  "local_audio_db_unreadable": "Diese Audiodatenbank konnte nicht gelesen werden. Versuche es später erneut.",
   "local_audio_edit_sources": "Quellen bearbeiten",
   "local_audio_file_reselect": "Audiodatenbank erneut auswählen",
   "local_audio_file_unavailable": "Audiodatenbank nicht verfügbar. Wähle die ursprüngliche DB-Datei erneut aus.",

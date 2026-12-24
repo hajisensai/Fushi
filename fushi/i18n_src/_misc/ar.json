@@ -640,6 +640,8 @@
   "loading_slow_title": "بدء التشغيل يستغرق وقتًا أطول من المعتاد",
   "local_audio": "صوت محلي",
   "local_audio_add_db": "إضافة قاعدة بيانات صوت محلي",
+  "local_audio_db_damaged": "قاعدة بيانات الصوت هذه تالفة أو غير مكتملة. استوردها أو اخترها مرة أخرى.",
+  "local_audio_db_unreadable": "تعذرت قراءة قاعدة بيانات الصوت هذه. حاول مرة أخرى لاحقًا.",
   "local_audio_edit_sources": "تعديل المصادر",
   "local_audio_file_reselect": "تحديد قاعدة بيانات الصوت مرة أخرى",
   "local_audio_file_unavailable": "قاعدة بيانات الصوت غير متاحة. حدد ملف DB الأصلي مرة أخرى.",
