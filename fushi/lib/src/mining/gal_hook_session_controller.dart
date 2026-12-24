@@ -5694,7 +5694,7 @@ class GalHookSessionController extends ChangeNotifier {
 
   Future<void> close() async {
     ++_operationGeneration;
-    await _accounting.close();
+    // 先摘监听再等记账收尾：收尾期间到的台词不许重建字数时钟、重新登记退出回调。
     _textService.removeListener(_onTextBufferChanged);
     _endpointListenable.removeListener(_onEndpointStatusChanged);
     final ExitFlushCallback? exitFlush = _magpieExitFlush;
@@ -5702,6 +5702,7 @@ class GalHookSessionController extends ChangeNotifier {
       ExitFlushRegistry.instance.unregister(exitFlush);
       _magpieExitFlush = null;
     }
+    await _accounting.close();
     await shutdownMagpieUpscaling();
     await shutdownWindowRecording();
     await _stopSources();

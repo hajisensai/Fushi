@@ -3238,7 +3238,10 @@ void _playTrackerLaunchWiring() {
     List<({String gameId, String gameDirectory})> factoryCalls,
     ChangeNotifier endpoints,
   })
-  buildHarness(FushiDatabase db) {
+  buildHarness(
+    FushiDatabase db, {
+    void Function(TexthookerService service)? onPlaySettling,
+  }) {
     final TexthookerService service = TexthookerService.test();
     final ChangeNotifier endpoints = ChangeNotifier();
     final _FakePlayProbe probe = _FakePlayProbe(
@@ -3287,7 +3290,10 @@ void _playTrackerLaunchWiring() {
             return GalgamePlayTracker(
               gameId: gameId,
               gameDirectory: gameDirectory,
-              onSessionEnded: onSessionEnded,
+              onSessionEnded: (GalgamePlaySessionResult result) async {
+                onPlaySettling?.call(service);
+                await onSessionEnded(result);
+              },
               probe: probe,
               isWindows: true,
               foregroundInterval: const Duration(milliseconds: 1),
@@ -3463,6 +3469,33 @@ void _playTrackerLaunchWiring() {
     expect(tracker.isRunning, isFalse);
     expect(ExitFlushRegistry.instance.callbackCount, flushBaseline);
     expect(await db.getGalgameSessions('galgame-row-42'), hasLength(1));
+    harness.endpoints.dispose();
+  });
+
+  test('close 收尾期间到的外部台词不重建字数时钟、不重新登记退出回调', () async {
+    final FushiDatabase db = await openDbWithGame();
+    bool settled = false;
+    final harness = buildHarness(
+      db,
+      onPlaySettling: (TexthookerService service) {
+        settled = true;
+        service.appendLine(
+          '収尾の最中に届いた一行。',
+          source: TexthookerLineSource.clipboard,
+        );
+      },
+    );
+    final int flushBaseline = ExitFlushRegistry.instance.callbackCount;
+    await harness.controller.launchGame(
+      gameExe,
+      gameId: 'galgame-row-42',
+      gameTitle: '统一后的显示名',
+    );
+    await accrueUntil(harness.controller.playTracker!, kMinSessionSeconds);
+
+    await harness.controller.close();
+    expect(settled, isTrue);
+    expect(ExitFlushRegistry.instance.callbackCount, flushBaseline);
     harness.endpoints.dispose();
   });
 

@@ -94,7 +94,10 @@ void main() {
       final String src = File(
         'lib/src/mining/gal_hook_session_controller.dart',
       ).readAsStringSync();
-      expect(src, contains('String? get activityGameKey => _accounting.activityGameKey;'));
+      expect(
+        src,
+        contains('String? get activityGameKey => _accounting.activityGameKey;'),
+      );
     });
   });
 
