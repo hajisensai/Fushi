@@ -530,7 +530,9 @@ const int kSchedProtocol = 1;
 /// the job are done with it sooner (BUG-6450). A cloud machine is asked for
 /// while the work that waits keeps it busy longer than it takes to come and
 /// get ready (BUG-6451). Wire unchanged.
-const int kSchedGeneration = 67;
+///
+/// 68: Separate Codex mailboxes, CLI wakes and explicit provider admission.
+const int kSchedGeneration = 68;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

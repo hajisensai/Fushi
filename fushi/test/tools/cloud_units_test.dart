@@ -3,7 +3,7 @@
 // tests-for-changes: tool/cloud_worker/*
 // tests-for-changes: .github/actions/host-test-libs/action.yml
 //
-// Full-suite shards on Claude cloud machines (tool/cloud_units.dart): which
+// Full-suite shards on cloud machines (tool/cloud_units.dart): which
 // units each machine runs, whose code it runs, and that it runs what the
 // hosted shard runs.
 
@@ -116,6 +116,62 @@ void main() {
     });
   });
 
+  group('cloud environment paths', () {
+    test('the setup cache uses the current user on non-root images', () {
+      final ProcessResult result = Process.runSync(_bash(), <String>[
+        '-ec',
+        r'''
+unset FUSHI_CLOUD_BASE FUSHI_CLOUD_FLUTTER FUSHI_CLOUD_PACKAGES
+export XDG_CACHE_HOME="$HOME/test cache"
+. ../tool/cloud_units/env.sh
+if (( EUID == 0 )); then
+  base=/opt/fushi-cloud
+else
+  base="$XDG_CACHE_HOME/fushi-cloud"
+fi
+test "$FUSHI_CLOUD_BASE" = "$base"
+test "$FUSHI_CLOUD_FLUTTER" = "$base/flutter"
+test "$FUSHI_CLOUD_PACKAGES" = "$base/seed/.dart_tool/package_config.json"
+''',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+    });
+
+    test('worker starts from a cached SDK without touching system paths', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cloud cache ');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final ProcessResult result = Process.runSync(_bash(), <String>[
+        '-ec',
+        r'''
+unset FUSHI_CLOUD_FLUTTER FUSHI_CLOUD_PACKAGES CHROME_PATH
+export FUSHI_CLOUD_BASE="$(cd "$1" && pwd)"
+cd "$FUSHI_CLOUD_BASE"
+mkdir -p bin flutter/bin seed/.dart_tool
+touch seed/.dart_tool/package_config.json
+for tool in gcc-14 g++-14 cmake ninja google-chrome; do
+  printf '#!/bin/sh\nexit 0\n' > "bin/$tool"
+done
+cat > flutter/bin/dart <<'DART'
+#!/usr/bin/env bash
+set -eu
+test "$1" = "--packages=$FUSHI_CLOUD_BASE/seed/.dart_tool/package_config.json"
+test "${2##*/}" = cloud_worker.dart
+test "$CHROME_PATH" = "$FUSHI_CLOUD_BASE/bin/google-chrome"
+test "$(command -v dart)" = "$FUSHI_CLOUD_BASE/flutter/bin/dart"
+echo cloud-worker-started
+DART
+chmod +x bin/* flutter/bin/dart
+cd - >/dev/null
+bash ../tool/cloud_worker/start.sh work
+''',
+        '-',
+        tmp.path.replaceAll(r'\', '/'),
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect('${result.stdout}'.trim(), 'cloud-worker-started');
+    });
+  });
+
   // BUG-6424: only the full-suite way installed it, so every job the
   // scheduler sent to a cloud machine failed at the dictionary engine.
   group('the C++ toolchain', () {
@@ -171,7 +227,7 @@ void main() {
           _bash(),
           <String>[
             '-c',
-            r'PATH=$(cd "$1" && pwd); export PATH; . "$2"',
+            r'unset FUSHI_CLOUD_BASE; PATH=$(cd "$1" && pwd); export PATH; . "$2"',
             '-',
             tmp.path.replaceAll(r'\', '/'),
             File(script).absolute.path.replaceAll(r'\', '/'),

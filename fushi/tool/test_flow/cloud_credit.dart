@@ -17,10 +17,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../sched/sched_model.dart' show SchedCloudProvider;
 import 'suite_timings.dart' show matchKnownSuite;
-
-/// The name of a cloud node (sched_remote_cloud.dart createCloudRemotes).
-final RegExp kCloudNodeName = RegExp(r'^cloud-[1-9]\d*$');
 
 class CloudCredit {
   const CloudCredit({required this.ran, required this.why});
@@ -61,7 +59,7 @@ CloudCredit cloudCredit(
     final String node = '${entry['node']}';
     // Only a batch that passed says anything about its suites; the others
     // ran again elsewhere.
-    if (!kCloudNodeName.hasMatch(node) ||
+    if (SchedCloudProvider.ofNode(node) == null ||
         entry['outcome'] != 'ok' ||
         entry['purpose'] == 'rerun') {
       continue;
@@ -137,7 +135,7 @@ CloudUnproven cloudUnproven(
     }
     if (entry is! Map<String, Object?>) continue;
     final String node = '${entry['node']}';
-    final bool there = kCloudNodeName.hasMatch(node);
+    final bool there = SchedCloudProvider.ofNode(node) != null;
     used |= there;
     final Object? outcome = entry['outcome'];
     if (!there ||
@@ -170,7 +168,7 @@ CloudUnproven cloudUnproven(
 /// without the analyzer's own summary are all the same: it runs again
 /// elsewhere.
 String? cloudAnalyzeUnproven(String node, int exitCode, String output) {
-  if (!kCloudNodeName.hasMatch(node)) return null;
+  if (SchedCloudProvider.ofNode(node) == null) return null;
   if (exitCode != 0) return 'exit $exitCode';
   return RegExp(r'^No issues found!', multiLine: true).hasMatch(output)
       ? null
