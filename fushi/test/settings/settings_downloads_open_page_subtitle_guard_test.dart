@@ -1,7 +1,8 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource;
 
 /// 「下载」设置分类里那条直达下载页的导航项，副标题此前写的是
 /// `download_settings`（「下载设置」）——与本分类的 summary 同一个词，用户看到的
@@ -11,16 +12,19 @@ void main() {
   test(
     'downloads.open_page subtitle names the page, not "download settings"',
     () {
-      final String src = File(
+      final DartSource ast = DartSource.library(
         'lib/src/settings/settings_schema_downloads.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int itemStart = src.indexOf("id: 'downloads.open_page'");
-      expect(itemStart, isNonNegative);
-      final int itemEnd = src.indexOf('onTap:', itemStart);
-      expect(itemEnd, greaterThan(itemStart));
-      final String item = src.substring(itemStart, itemEnd);
-      expect(item, contains('subtitle: t.settings_downloads_open_page_hint'));
-      expect(item, isNot(contains('t.download_settings')));
+      );
+      final Map<String, Expression> args = ast.namedArgumentsOfCallWith(
+        ast.unit,
+        'id',
+        "'downloads.open_page'",
+      );
+      final Expression? subtitle = args['subtitle'];
+      expect(subtitle, isNotNull, reason: 'downloads.open_page 必须声明 subtitle');
+      final String subtitleCode = ast.code(subtitle!);
+      expect(subtitleCode, contains('t.settings_downloads_open_page_hint'));
+      expect(subtitleCode, isNot(contains('t.download_settings')));
     },
   );
 

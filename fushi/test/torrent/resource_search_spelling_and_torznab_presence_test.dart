@@ -6,9 +6,9 @@
 //    0 条、对后者有 Bizmillah / ToonsHub 两条）。现在补查全部不同的拉丁拼写。
 // ② 零索引器的 TorznabClient 被无条件注册，「成功 0 次、失败 0 次」被读成
 //    「无法搜索这个查询词」。现在没有启用的索引器就不注册。
-import 'dart:io';
-
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show AstNode, CompilationUnit, Expression, IfElement, IfStatement;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -21,7 +21,30 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, callsNamed;
 import 'nyaa_html_fixture.dart';
+
+bool _isGatedByTorznabCheck(AstNode call) {
+  for (
+    AstNode? current = call.parent;
+    current != null;
+    current = current.parent
+  ) {
+    if (current is IfStatement &&
+        callsNamed(current.expression, 'torznabHasEnabledIndexer').isNotEmpty &&
+        call.offset >= current.thenStatement.offset &&
+        call.end <= current.thenStatement.end) {
+      return true;
+    }
+    if (current is IfElement &&
+        callsNamed(current.expression, 'torznabHasEnabledIndexer').isNotEmpty &&
+        call.offset >= current.thenElement.offset &&
+        call.end <= current.thenElement.end) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// 资源页补齐别名后的 TMDB 卡片：罗马字（TMDB JP 别名）→ 英文名，原名是日文。
 VideoMediaReference _kurumi() => VideoMediaReference(
@@ -197,25 +220,25 @@ void main() {
     });
 
     test('app 与服务端装配 registry 都先过 torznabHasEnabledIndexer', () {
-      final Directory repoRoot = Directory.current.parent;
       for (final String path in <String>[
         // app 侧下载源装配随 F7 第二轮拆进 DownloadCenterHost（#4915）。
-        'fushi/lib/src/models/download_center_host.dart',
-        'packages/fushi_server/lib/src/download_host.dart',
+        'lib/src/models/download_center_host.dart',
+        '../packages/fushi_server/lib/src/download_host.dart',
       ]) {
-        final String source = File('${repoRoot.path}/$path').readAsStringSync();
-        final int construct = source.indexOf('TorznabClient(');
-        expect(construct, isNonNegative, reason: path);
-        final int gate = source.lastIndexOf(
-          'if (torznabHasEnabledIndexer(',
-          construct,
-        );
-        expect(gate, isNonNegative, reason: '$path 无条件注册了 TorznabClient');
-        expect(
-          source.substring(gate, construct).contains(';'),
-          isFalse,
-          reason: '$path 的门与构造之间隔了别的语句',
-        );
+        final DartSource ast = DartSource.library(path);
+        final List<Expression> constructs = <Expression>[
+          for (final CompilationUnit unit in ast.units)
+            ...callsNamed(unit, 'TorznabClient'),
+        ];
+        expect(constructs, isNotEmpty, reason: path);
+        for (final Expression construct in constructs) {
+          expect(
+            _isGatedByTorznabCheck(construct),
+            isTrue,
+            reason:
+                '$path 无条件注册了 TorznabClient（未受 torznabHasEnabledIndexer 门控）',
+          );
+        }
       }
     });
   });

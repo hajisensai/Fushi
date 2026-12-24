@@ -4,6 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:path/path.dart' as p;
+import 'package:xml/xml.dart';
+
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
+
+/// 顶层 `<dict>`（或 [dict]）里 [key] 对应的值节点；没有这个键返回 null。注释不是
+/// 元素节点，注释里提到的键名不算。
+XmlElement? _plistValue(XmlElement dict, String key) {
+  for (final XmlElement k in dict.findElements('key')) {
+    if (k.innerText == key) return k.nextElementSibling;
+  }
+  return null;
+}
 
 /// iOS「文件」App 里的 Fushi 文件夹 = 导入收件箱（拍板台 nLXhu0d7gV，2026-11-16）。
 ///
@@ -19,50 +32,39 @@ import 'package:path/path.dart' as p;
 /// 本守卫钉住这些前提：哪一条被改回 Documents，都等于把用户数据重新暴露给「文件」App。
 void main() {
   // Tests run with CWD = `fushi/`.
-  final String plist = File('ios/Runner/Info.plist').readAsStringSync();
-
-  // 只看真正生效的 <key>，注释里提到键名不算。
-  final String plistNoComments = plist.replaceAll(
-    RegExp(r'<!--.*?-->', dotAll: true),
-    '',
-  );
-  bool keyIsTrue(String key) =>
-      RegExp('<key>$key</key>\\s*<true/>').hasMatch(plistNoComments);
+  final XmlElement plist = XmlDocument.parse(
+    File('ios/Runner/Info.plist').readAsStringSync(),
+  ).rootElement.getElement('dict')!;
+  // 按 XML 结构取，注释里提到键名不算。
+  bool keyIsTrue(String key) => _plistValue(plist, key)?.name.local == 'true';
 
   test('Info.plist 开「文件」App 共享（收件箱可见）', () {
     expect(keyIsTrue('UIFileSharingEnabled'), isTrue);
     expect(keyIsTrue('LSSupportsOpeningDocumentsInPlace'), isTrue);
-    // 自检：去注释后确实还剩别的键（防止正则吃光整份文件）。
-    expect(
-      plistNoComments,
-      contains('<key>ITSAppUsesNonExemptEncryption</key>'),
-    );
+    // 自检：确实解析到了整份字典，不是空壳。
+    expect(_plistValue(plist, 'ITSAppUsesNonExemptEncryption'), isNotNull);
   });
 
   final String paths = File(
     'lib/src/storage/app_paths.dart',
   ).readAsStringSync();
 
-  String bodyOf(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNot(-1), reason: '找不到 $signature');
-    final int end = source.indexOf('\n  }\n', start);
-    return source.substring(start, end);
-  }
+  final DartSource pathsAst = DartSource.file('lib/src/storage/app_paths.dart');
+  String bodyOf(String name) => pathsAst.bodyCode(name, owner: 'AppPaths');
 
   test('iOS 默认书库根不在 Documents：走 iosDocumentsRoot（Library 下）', () {
-    for (final String sig in <String>[
-      'static Future<Directory> _resolveDefaultDocumentsRoot()',
-      'static Future<Directory> defaultLocationDocumentsRoot()',
+    for (final String name in <String>[
+      '_resolveDefaultDocumentsRoot',
+      'defaultLocationDocumentsRoot',
     ]) {
       expect(
-        bodyOf(paths, sig),
+        bodyOf(name),
         contains('if (Platform.isIOS) return iosDocumentsRoot();'),
-        reason: '$sig 在 iOS 上必须解析到 Library 下的书库根',
+        reason: '$name 在 iOS 上必须解析到 Library 下的书库根',
       );
     }
     expect(
-      paths,
+      bodyOf('iosDocumentsRoot'),
       contains('iosDocumentsRootUnder(await getLibraryDirectory())'),
     );
     // 派生结果与 Documents 互不包含（同一容器内的兄弟目录）。
@@ -79,7 +81,7 @@ void main() {
   });
 
   test('启动期先把 iOS 存量书库搬出 Documents，再解析根', () {
-    final String resolve = bodyOf(paths, 'static Future<AppPaths> resolve()');
+    final String resolve = bodyOf('resolve');
     final int vacate = resolve.indexOf(
       'await _ensureIosSharedDocumentsVacated();',
     );
@@ -89,10 +91,7 @@ void main() {
   });
 
   test('iOS 诊断目录不在 Documents：与桌面同为 <ApplicationSupport>/logs', () {
-    final String diag = bodyOf(
-      paths,
-      'static Future<Directory> _resolveDiagnosticsDirectory()',
-    );
+    final String diag = bodyOf('_resolveDiagnosticsDirectory');
     expect(diag, contains('if (!isDesktopPlatform && !Platform.isIOS) {'));
     // 目录从登记表取：平台 Application Support 根下的诊断区域，名字是 `logs`
     // （Swift 侧 MetricKit 落盘按同一个名字拼，见下一条）。
@@ -115,11 +114,10 @@ void main() {
     final String swift = File(
       'ios/Runner/AppDelegate.swift',
     ).readAsStringSync();
-    final int start = swift.indexOf(
+    final String body = methodBody(
+      swift,
       'func didReceive(_ payloads: [MXDiagnosticPayload])',
     );
-    expect(start, isNot(-1));
-    final String body = swift.substring(start, start + 900);
     expect(body, contains('.applicationSupportDirectory'));
     expect(body, contains('appendingPathComponent("logs"'));
     expect(body, contains('appendingPathComponent("metrickit"'));

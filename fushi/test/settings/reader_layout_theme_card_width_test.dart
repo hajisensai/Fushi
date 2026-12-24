@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// Guards BUG-546 (TODO-1135) under the TODO-1321 unified-width model.
 ///
@@ -16,20 +16,12 @@ import 'package:test/test.dart';
 /// (BUG-546) preserved, now at the wider, pane-flush width that also matches the
 /// bespoke 导航 / 有声书 sub-pages.
 void main() {
-  test('theme selector section is bare (no self horizontal inset)', () {
-    final String sheet = File(
-      'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-    ).readAsStringSync();
+  final DartSource ast = DartSource.library(
+    'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
+  );
 
-    final int start = sheet.indexOf('Widget _buildThemeSelectorSection(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'theme selector section builder must exist',
-    );
-    final int end = sheet.indexOf('\n  }', start);
-    expect(end, greaterThan(start));
-    final String body = sheet.substring(start, end);
+  test('theme selector section is bare (no self horizontal inset)', () {
+    final String body = ast.bodyCode('_buildThemeSelectorSection');
 
     // The card must render as a plain AdaptiveSettingsSection with NO Padding /
     // detailHorizontalInsets wrapper — otherwise it would inset differently from
@@ -52,9 +44,7 @@ void main() {
   });
 
   test('layout schema projection drops the renderer inset (equal width)', () {
-    final String sheet = File(
-      'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-    ).readAsStringSync();
+    final String sheet = ast.code(ast.unit);
     // Config rows come from buildDetailContent; projecting them with
     // insetHorizontally:false makes them span the same pane width as the theme
     // card above (equal width, BUG-546) — and the bespoke sub-pages (TODO-1321).

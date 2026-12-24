@@ -1,6 +1,10 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show SwitchCase, SwitchMember, SwitchPatternCase;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-898：手动「立即检查更新」按钮源码守卫。
 ///
@@ -17,14 +21,9 @@ void main() {
   test(
     'system settings expose a manual check-update action in update section',
     () {
-      final String src = File(
+      final String systemDest = DartSource.library(
         'lib/src/settings/settings_schema_system.dart',
-      ).readAsStringSync();
-      final String systemDest = _functionSource(
-        src,
-        'SettingsDestination buildSystemDestination() {',
-        'Future<void> _exportStudyDiagLog(',
-      );
+      ).bodyCode('buildSystemDestination');
       final int updateSectionIdx = systemDest.indexOf(
         'title: t.settings_system_section_app_update,',
       );
@@ -52,14 +51,11 @@ void main() {
   test(
     'manual orchestration uses manual semantics (no silent auto-install)',
     () {
-      final String src = File(
+      final DartSource ast = DartSource.library(
         'lib/src/updates/app_update_check.dart',
-      ).readAsStringSync();
-      final String orchestration = _functionSource(
-        src,
-        'Future<void> checkAppUpdateNow(',
-        'UpdateChannel appUpdateChannelOf(',
       );
+      final String src = ast.code(ast.unit);
+      final String orchestration = ast.bodyCode('checkAppUpdateNow');
       // 设置页按钮必须委托到这条共用编排，不再各自复制一份。
       final String settings = File(
         'lib/src/settings/settings_schema_system.dart',
@@ -96,14 +92,26 @@ void main() {
   test(
     'updates center lands app release on in-app update, not the browser',
     () {
-      final String src = File(
+      final DartSource ast = DartSource.library(
         'lib/src/pages/implementations/updates_center_open.dart',
-      ).readAsStringSync();
-      final String appRelease = _functionSource(
-        src,
-        'case UpdateFeedKind.appRelease:',
-        'case UpdateFeedKind.videoEpisode:',
       );
+      final String src = ast.code(ast.unit);
+      final List<SwitchMember> appReleaseCases = <SwitchMember>[
+        for (final SwitchMember m in nodesOf<SwitchMember>(ast.unit))
+          if ((m is SwitchPatternCase &&
+                  sameCode(
+                    m.guardedPattern.pattern.toSource(),
+                    'UpdateFeedKind.appRelease',
+                  )) ||
+              (m is SwitchCase &&
+                  sameCode(
+                    m.expression.toSource(),
+                    'UpdateFeedKind.appRelease',
+                  )))
+            m,
+      ];
+      expect(appReleaseCases, hasLength(1));
+      final String appRelease = ast.code(appReleaseCases.single);
       expect(
         appRelease,
         contains('checkAppUpdateNow('),
@@ -120,27 +128,21 @@ void main() {
   test('update dialog / download are one per-version exclusive flow', () {
     // BUG-2487 审查：启动期自动检查弹对话框的同时更新中心 toast 已发出，点 toast
     // 触发第二轮检查——不按版本互斥就是两个「发现新版本」叠在一起。
-    final String src = File(
+    final DartSource ast = DartSource.library(
       'lib/src/utils/misc/update_checker_release.dart',
-    ).readAsStringSync();
-    final String check = _functionSource(
-      src,
-      'static Future<void> _check(',
-      'static Future<bool> _shouldBackOffAutoInstall(',
     );
+    final String check = ast.bodyCode('_check');
     expect(
       '_notifyIfUpdateFlowActive(context, version)'.allMatches(check),
       hasLength(2),
       reason: '有包 / 无包两条弹框路径都要先问该版本的流是否已活跃',
     );
     for (final String fn in <String>[
-      'static Future<void> _showUpdateDialog(',
-      'static Future<void> _showFallbackDialog(',
-      'static Future<void> _downloadAndInstall(',
+      '_showUpdateDialog',
+      '_showFallbackDialog',
+      '_downloadAndInstall',
     ]) {
-      final int at = src.indexOf(fn);
-      expect(at, isNonNegative, reason: fn);
-      final String body = src.substring(at, at + 1200);
+      final String body = ast.bodyCode(fn);
       expect(body, contains('_runExclusiveUpdateFlow('), reason: '$fn 必须走互斥流');
       expect(
         body,
@@ -173,12 +175,4 @@ void main() {
       ),
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

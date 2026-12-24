@@ -21,6 +21,7 @@ import 'package:fushi_engine/profile/combo/settings_tree.dart'
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/fake_anki_repository.dart';
 
 /// 内存里的 live Anki 设置存储（代替本 isolate 装配的 Drift 存储）。
@@ -551,9 +552,10 @@ void main() {
 
   // 源码守卫。Tests run with CWD = `fushi/`.
   test('接线：制卡链读作品会话、主进程发布、弹窗进程镜像、视频页会话就绪重取字幕样式', () {
-    final String anki = File(
+    final DartSource ankiAst = DartSource.library(
       'lib/src/anki/anki_view_model.dart',
-    ).readAsStringSync();
+    );
+    final String anki = ankiAst.code(ankiAst.unit);
     expect(
       anki.contains(
         'createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore())',
@@ -561,13 +563,9 @@ void main() {
       isTrue,
       reason: '本机制卡链的 Anki 设置要叠作品会话',
     );
-    final int hostChain = anki.indexOf(
-      'final hostMiningAnkiRepositoryProvider',
-    );
-    expect(hostChain, greaterThan(0));
     expect(
-      anki
-          .substring(hostChain, hostChain + 600)
+      ankiAst
+          .declarationCode('hostMiningAnkiRepositoryProvider')
           .contains('followWorkSession: false'),
       isTrue,
       reason: '替对端制卡链的复习侧不叠本机作品会话',
@@ -590,13 +588,8 @@ void main() {
       isTrue,
       reason: '视频遥控制卡读装饰链拼好的遥控仓库',
     );
-    final int remoteChain = anki.indexOf(
-      'remoteControlAnkiRepositoryProvider =',
-    );
-    expect(remoteChain, greaterThan(0));
-    final String remoteChainSrc = anki.substring(
-      remoteChain,
-      anki.indexOf('});', remoteChain),
+    final String remoteChainSrc = ankiAst.declarationCode(
+      'remoteControlAnkiRepositoryProvider',
     );
     expect(
       remoteChainSrc.contains('WorkScopedAnkiSettingsStore()') &&
@@ -636,17 +629,13 @@ void main() {
     // 主题不再有「作品会话变了」的专用入口：它是偏好缓存上的视图，叠加层进出由 PrefsCore
     // 发「偏好快照替换」，主题自己登记的镜像重放。
     expect(app.contains('onWorkProfileScopeChanged'), isFalse);
-    final String video = File(
+    final String resolveBody = DartSource.library(
       'lib/src/pages/implementations/video_fushi_page.dart',
-    ).readAsStringSync();
-    final int resolve = video.indexOf(
-      'Future<void> _resolveAndApplyVideoProfile()',
-    );
-    expect(resolve, greaterThan(0));
+    ).bodyCode('_resolveAndApplyVideoProfile');
     expect(
       RegExp(
         r'VideoSubtitleStyle\.decode\(\s*appModel\.prefsRepo\.videoSubtitleStyle,?\s*\)',
-      ).hasMatch(video.substring(resolve, resolve + 2500)),
+      ).hasMatch(resolveBody),
       isTrue,
     );
   });

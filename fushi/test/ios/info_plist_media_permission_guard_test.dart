@@ -3,8 +3,19 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:xml/xml.dart';
+
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
+
+/// 顶层 `<dict>`（或 [dict]）里 [key] 对应的值节点；没有这个键返回 null。注释不是
+/// 元素节点，注释里提到的键名不算。
+XmlElement? _plistValue(XmlElement dict, String key) {
+  for (final XmlElement k in dict.findElements('key')) {
+    if (k.innerText == key) return k.nextElementSibling;
+  }
+  return null;
+}
 
 /// BUG-531 / TODO-1020 source-scan guard: iOS hard-crashes (SIGABRT) the first
 /// time it touches the camera or photo library unless Info.plist declares the
@@ -29,6 +40,14 @@ void main() {
   // Tests run with CWD = `fushi/`.
   final Directory libDir = Directory('lib');
   final File plistFile = File('ios/Runner/Info.plist');
+
+  /// Info.plist 顶层字典里 [key] 的值节点；没声明返回 null。
+  XmlElement? plistValue(String key) => _plistValue(
+    XmlDocument.parse(
+      plistFile.readAsStringSync(),
+    ).rootElement.getElement('dict')!,
+    key,
+  );
 
   // libUses 命中即短路返回，数不出扫描规模，所以枚举面单独抽出来——它是这条守卫
   // 唯一的输入，塌成空集时 `libUses` 恒 false，两条 test 都会静默全绿。
@@ -64,14 +83,13 @@ void main() {
       reason: 'BUG-531/TODO-1020 fix lives in this Info.plist',
     );
 
-    final String plist = plistFile.readAsStringSync();
     final bool usesCamera = libUses('ImageSource.camera');
     final bool usesGallery = libUses('ImageSource.gallery');
 
     if (usesCamera) {
       expect(
-        plist.contains('<key>NSCameraUsageDescription</key>'),
-        isTrue,
+        plistValue('NSCameraUsageDescription'),
+        isNotNull,
         reason:
             'BUG-531/TODO-1020: lib/ opens ImageSource.camera but '
             'ios/Runner/Info.plist is missing NSCameraUsageDescription; iOS '
@@ -81,8 +99,8 @@ void main() {
 
     if (usesGallery) {
       expect(
-        plist.contains('<key>NSPhotoLibraryUsageDescription</key>'),
-        isTrue,
+        plistValue('NSPhotoLibraryUsageDescription'),
+        isNotNull,
         reason:
             'BUG-531/TODO-1020: lib/ opens ImageSource.gallery but '
             'ios/Runner/Info.plist is missing NSPhotoLibraryUsageDescription; '
@@ -110,14 +128,13 @@ void main() {
       reason: 'BUG-2558 fix lives in this Info.plist',
     );
 
-    final String plist = plistFile.readAsStringSync();
     final bool wiresAudioService = libUses('AudioService.init');
 
     if (wiresAudioService) {
-      final int modesIdx = plist.indexOf('<key>UIBackgroundModes</key>');
+      final XmlElement? modes = plistValue('UIBackgroundModes');
       expect(
-        modesIdx,
-        isNonNegative,
+        modes,
+        isNotNull,
         reason:
             'BUG-2558: lib/ wires audio_service (AudioService.init) but '
             'ios/Runner/Info.plist is missing UIBackgroundModes; iOS suspends '
@@ -125,11 +142,14 @@ void main() {
             'moment the app leaves the foreground',
       );
       // 只断言「声明了 audio」，不锁整个数组——将来加别的后台模式不该让这条红。
-      final int arrayEnd = plist.indexOf('</array>', modesIdx);
-      expect(arrayEnd, isNonNegative, reason: 'UIBackgroundModes 必须是 <array>');
       expect(
-        plist.substring(modesIdx, arrayEnd).contains('<string>audio</string>'),
-        isTrue,
+        modes!.name.local,
+        'array',
+        reason: 'UIBackgroundModes 必须是 <array>',
+      );
+      expect(
+        modes.findElements('string').map((XmlElement e) => e.innerText),
+        contains('audio'),
         reason: 'BUG-2558: UIBackgroundModes 必须含 audio 一项',
       );
     }
@@ -149,13 +169,12 @@ void main() {
         reason: 'BUG-641 fix lives in this Info.plist',
       );
 
-      final String plist = plistFile.readAsStringSync();
       final bool usesAudioPicker = libUses('FileType.audio');
 
       if (usesAudioPicker) {
         expect(
-          plist.contains('<key>NSAppleMusicUsageDescription</key>'),
-          isTrue,
+          plistValue('NSAppleMusicUsageDescription'),
+          isNotNull,
           reason:
               'BUG-641: lib/ opens FilePicker with FileType.audio but '
               'ios/Runner/Info.plist is missing NSAppleMusicUsageDescription; '

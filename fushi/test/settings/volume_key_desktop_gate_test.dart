@@ -4,13 +4,14 @@
 // 即同时隐藏主页设置页与阅读器快捷面板投影。
 //
 // 守卫：① 两项都带 visible 门控（非「总是显示」）；② 门控恰为 Platform.isAndroid（源码扫描）。
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_listening.dart';
 import 'package:fushi/src/settings/settings_schema_manga.dart';
 import 'package:fushi/src/settings/settings_schema_reading.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   SettingsItem itemById(SettingsDestination dest, String id) {
@@ -53,21 +54,18 @@ void main() {
   });
 
   group('源码守卫：门控恰为 hostPlatform.isAndroid', () {
-    File readSource(String rel) {
-      final File f = File(rel);
-      expect(f.existsSync(), isTrue, reason: 'missing source: $rel');
-      return f;
-    }
-
-    void expectAndroidGate(String src, String id) {
-      final int idIdx = src.indexOf("id: '$id'");
-      expect(idIdx, greaterThan(0), reason: '$id 必须存在');
-      // 在该 item 定义块内（下一个 SettingsXItem 之前）出现 Android 门控。
-      final int nextItem = src.indexOf('Item(', idIdx + 10);
-      final String block = src.substring(
-        idIdx,
-        nextItem > 0 ? nextItem : src.length,
-      );
+    void expectAndroidGate(DartSource ast, String id) {
+      final List<Expression> matches =
+          callsNamed(ast.unit, 'SettingsSwitchItem')
+              .where(
+                (Expression e) => sameCode(
+                  namedArgumentsOf(e)['id']?.toSource() ?? '',
+                  "'$id'",
+                ),
+              )
+              .toList();
+      expect(matches, hasLength(1), reason: '$id 必须存在');
+      final String block = ast.code(matches.single);
       expect(
         block.contains('visible: (_) => hostPlatform.isAndroid'),
         isTrue,
@@ -79,36 +77,40 @@ void main() {
     test(
       'reading schema：翻页开关门控为 hostPlatform.isAndroid + 有 host_platform import',
       () {
-        final String src = readSource(
+        final DartSource ast = DartSource.library(
           'lib/src/settings/settings_schema_reading.dart',
-        ).readAsStringSync();
+        );
         expect(
-          src.contains(
-            "import 'package:fushi/src/platform/host_platform.dart'",
-          ),
+          ast
+              .code(ast.unit)
+              .contains(
+                "import 'package:fushi/src/platform/host_platform.dart'",
+              ),
           isTrue,
           reason: 'reading schema 需 import host_platform 用 hostPlatform',
         );
-        expectAndroidGate(src, 'reading_controls.volume_page_turning');
+        expectAndroidGate(ast, 'reading_controls.volume_page_turning');
       },
     );
 
     test('listening schema：句子导航门控为 hostPlatform.isAndroid', () {
-      final String src = readSource(
+      final DartSource ast = DartSource.library(
         'lib/src/settings/settings_schema_listening.dart',
-      ).readAsStringSync();
-      expectAndroidGate(src, 'listening.volume_key_sentence_nav');
+      );
+      expectAndroidGate(ast, 'listening.volume_key_sentence_nav');
     });
 
     test('manga schema：翻页开关门控为 hostPlatform.isAndroid', () {
-      final String src = readSource(
+      final DartSource ast = DartSource.library(
         'lib/src/settings/settings_schema_manga.dart',
-      ).readAsStringSync();
+      );
       expect(
-        src.contains("import 'package:fushi/src/platform/host_platform.dart'"),
+        ast
+            .code(ast.unit)
+            .contains("import 'package:fushi/src/platform/host_platform.dart'"),
         isTrue,
       );
-      expectAndroidGate(src, 'manga.volume_key_paging');
+      expectAndroidGate(ast, 'manga.volume_key_paging');
     });
   });
 }

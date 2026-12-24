@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kDoubleTapMinTime, kDoubleTapTimeout;
@@ -10,7 +8,7 @@ import 'package:fushi/src/pages/base_source_page.dart'
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-4475：有声书歌词模式（及其它隐形拖动条页）里查词弹窗打开时，点窗口最顶部
 /// 关不掉弹窗。
@@ -132,14 +130,13 @@ void main() {
   });
 
   test('查词页订阅标题行单击，弹窗可见且是当前路由时走 dismiss barrier 钩子', () {
-    final String src = maskComments(
-      File('lib/src/pages/base_source_page.dart').readAsStringSync(),
+    final DartSource baseAst = DartSource.library(
+      'lib/src/pages/base_source_page.dart',
     );
+    final String src = baseAst.code(baseAst.unit);
     expect(src, contains('FushiDesktopTitleBar.addCaptionTapListener('));
     expect(src, contains('FushiDesktopTitleBar.removeCaptionTapListener('));
-    final int start = src.indexOf('void _onCaptionTap(Offset globalPosition)');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = src.substring(start, src.indexOf('\n  }', start));
+    final String body = baseAst.bodyCode('_onCaptionTap');
     expect(body, contains('isDictionaryShown'));
     expect(body, contains('isCurrent'));
     expect(body, contains('onDismissBarrierTap(globalPosition)'));
@@ -167,16 +164,10 @@ void main() {
   });
 
   test('BUG-4967 阅读器把标题行空白单击当正文点空白（悬浮控制栏开 / 关）', () {
-    final String src = maskComments(
-      File(
-        'lib/src/pages/implementations/reader_fushi_page.dart',
-      ).readAsStringSync(),
+    final DartSource readerAst = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
     );
-    final int start = src.indexOf(
-      'void onCaptionBlankTap(Offset globalPosition)',
-    );
-    expect(start, greaterThanOrEqualTo(0), reason: '阅读器必须覆写顶部空白单击');
-    final String body = src.substring(start, src.indexOf('\n  }', start));
+    final String body = readerAst.bodyCode('onCaptionBlankTap');
     // 与 onTapEmpty 同一入口（悬浮态 → _handleFloatingChromeReveal 纯开关）。
     expect(body, contains('_handleReaderBlankTap('));
     // 歌词覆盖层自带手势，不经这里。

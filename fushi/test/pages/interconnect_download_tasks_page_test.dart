@@ -8,12 +8,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Argument, ArgumentList, CompilationUnit, Expression, NamedArgument;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_page.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,16 +87,31 @@ void main() {
     expect(code.contains('StoreRestrictedCapability'), isFalse);
     expect(code.contains('ModuleId.browse'), isFalse);
 
-    final String schema = File(
+    final DartSource schemaAst = DartSource.library(
       'lib/src/sync/sync_settings_schema.dart',
-    ).readAsStringSync();
-    final int at = schema.indexOf("id: 'interconnect.download_tasks'");
-    expect(at, greaterThan(0), reason: '设置 › 互联里必须有互联下载入口');
-    // 入口所在条目（到下一个条目的 id 为止）里不能出现任何合规 / 模块判据。
-    final int next = schema.indexOf("id: '", at + 1);
-    final String item = schema.substring(at, next < 0 ? schema.length : next);
-    expect(item.contains('StoreRestrictedCapability'), isFalse);
-    expect(item.contains('ModuleId'), isFalse);
-    expect(item.contains('visible:'), isFalse);
+    );
+    final List<ArgumentList> matchingCalls = <ArgumentList>[
+      for (final CompilationUnit unit in schemaAst.units)
+        for (final ArgumentList list in nodesOf<ArgumentList>(unit))
+          if (list.arguments.any(
+            (Argument arg) =>
+                arg is NamedArgument &&
+                arg.name.lexeme == 'id' &&
+                sameCode(
+                  arg.argumentExpression.toSource(),
+                  "'interconnect.download_tasks'",
+                ),
+          ))
+            list,
+    ];
+    expect(matchingCalls, hasLength(1), reason: '设置 › 互联里必须恰有一处互联下载入口');
+    final Map<String, Expression> args = <String, Expression>{
+      for (final Argument arg in matchingCalls.single.arguments)
+        if (arg is NamedArgument) arg.name.lexeme: arg.argumentExpression,
+    };
+    expect(args.containsKey('visible'), isFalse);
+    final String itemArgsCode = args.values.map(schemaAst.code).join('\n');
+    expect(itemArgsCode.contains('StoreRestrictedCapability'), isFalse);
+    expect(itemArgsCode.contains('ModuleId'), isFalse);
   });
 }

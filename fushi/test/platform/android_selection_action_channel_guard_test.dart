@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xml/xml.dart';
 
 void main() {
   final String native = File(
@@ -72,22 +73,40 @@ void main() {
   test('manifest declares the VIEW-https query the browser probe needs', () {
     // Android 11+ package visibility: without this, resolveActivity() sees no
     // browser and every search silently degrades to the bare intent.
-    final String manifest = File(
-      'android/app/src/main/AndroidManifest.xml',
-    ).readAsStringSync();
-    final int queries = manifest.indexOf('<queries>');
-    final int queriesEnd = manifest.indexOf('</queries>');
-    expect(queries, greaterThan(-1));
-    final String block = manifest.substring(queries, queriesEnd);
-    expect(
-      block,
-      contains('<action android:name="android.intent.action.VIEW" />'),
+    final XmlDocument manifest = XmlDocument.parse(
+      File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
     );
+    final Iterable<XmlElement> queries = manifest.findAllElements('queries');
+    expect(queries, isNotEmpty);
+    final bool hasHttpsViewQuery = queries
+        .expand((XmlElement q) => q.findElements('intent'))
+        .any((XmlElement intent) {
+          final bool hasView = intent
+              .findElements('action')
+              .any(
+                (XmlElement a) =>
+                    a.getAttribute('android:name') ==
+                    'android.intent.action.VIEW',
+              );
+          final bool hasBrowsable = intent
+              .findElements('category')
+              .any(
+                (XmlElement c) =>
+                    c.getAttribute('android:name') ==
+                    'android.intent.category.BROWSABLE',
+              );
+          final bool hasHttps = intent
+              .findElements('data')
+              .any(
+                (XmlElement d) => d.getAttribute('android:scheme') == 'https',
+              );
+          return hasView && hasBrowsable && hasHttps;
+        });
     expect(
-      block,
-      contains('<category android:name="android.intent.category.BROWSABLE" />'),
+      hasHttpsViewQuery,
+      isTrue,
+      reason: '<queries> 必须声明 VIEW + BROWSABLE + https 的 <intent>',
     );
-    expect(block, contains('<data android:scheme="https" />'));
   });
 
   test('web search has no URL or vendor fallback', () {

@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 
-import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   group('normalizeHref', () {
@@ -193,20 +193,12 @@ void main() {
         test(
           'interceptor classifies by media-type and still serves text/html',
           () {
-            final String reader = readReaderPageSource();
-            final int payloadIdx = reader.indexOf(
-              'Future<_ReaderResourceResponse> _readerResourcePayload(',
+            final DartSource reader = DartSource.library(
+              'lib/src/pages/implementations/reader_fushi_page.dart',
             );
-            expect(
-              payloadIdx,
-              greaterThan(0),
-              reason: '_readerResourcePayload 被改名/搬走——本组守卫已失去锚点',
+            final String payloadBody = reader.bodyCode(
+              '_readerResourcePayload',
             );
-            final int endIdx = reader.indexOf(
-              'Future<WebResourceResponse?> _interceptRequest(',
-            );
-            expect(endIdx, greaterThan(payloadIdx));
-            final String payloadBody = reader.substring(payloadIdx, endIdx);
 
             expect(
               payloadBody.contains('_session.book?.mediaType('),

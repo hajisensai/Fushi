@@ -18,6 +18,8 @@ import 'package:fushi/src/storage/data_root_migration_view.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator;
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   group('DataRootMigrationView (TODO-959 机制A：搬移中遮罩)', () {
     testWidgets('渲染「请勿关闭」文案 + 不确定进度条；背景非纯黑（无 splash 时回退 surface）', (
@@ -230,15 +232,8 @@ void main() {
     test('main.dart：重启后的新进程走统一显窗点 show()/focus() 抢前台（机制B）', () {
       // 隐藏建窗后，含迁移自动重启在内的每个进程都由 _revealStartupWindow
       // 在首帧光栅化后 show + focus；不再有重启标志专用分支。
-      final String src = readSource('lib/app_main.dart').readAsStringSync();
-      final int at = src.indexOf('Future<void> _revealStartupWindow()');
-      expect(at, greaterThan(-1), reason: '必须有唯一显窗点 _revealStartupWindow');
-      final int end = src.indexOf(
-        'Future<void> _revealStartupWindowFallback',
-        at,
-      );
-      expect(end, greaterThan(at));
-      final String body = src.substring(at, end);
+      final DartSource mainAst = DartSource.library('lib/app_main.dart');
+      final String body = mainAst.bodyCode('_revealStartupWindow');
       expect(body.contains('windowManager.show()'), isTrue);
       expect(body.contains('windowManager.focus()'), isTrue);
     });

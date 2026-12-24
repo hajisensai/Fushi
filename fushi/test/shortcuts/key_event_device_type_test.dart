@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/key_event_device_type.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 // android.view.InputDevice.SOURCE_* / KeyEvent.KEYCODE_* values.
 const int _sourceKeyboardDpad = 0x00000301;
 const int _sourceGamepad = 0x00000401;
@@ -142,10 +144,10 @@ void main() {
       markTestSkipped('FLUTTER_ROOT / sky_engine source not available');
       return;
     }
-    final String text = source.readAsStringSync();
-    final int start = text.indexOf('static KeyData _unpackKeyData(');
-    expect(start, isNonNegative);
-    final int end = text.indexOf('return keyData;', start);
-    expect(text.substring(start, end), isNot(contains('deviceType')));
+    final DartSource dispatcherAst = DartSource.file(source.path);
+    expect(
+      dispatcherAst.bodyCode('_unpackKeyData'),
+      isNot(contains('deviceType')),
+    );
   });
 }
