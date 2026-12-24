@@ -222,7 +222,13 @@ Future<String?> readMediaPackageText(
     return null;
   }
   try {
-    final Archive archive = ZipDecoder().decodeBuffer(input);
+    final Archive archive;
+    try {
+      archive = ZipDecoder().decodeBuffer(input);
+    } on Object {
+      // 不是 zip：archive 对坏目录抛的不只是 Exception（越界是 RangeError）。
+      return null;
+    }
     for (final ArchiveFile f in archive.files) {
       if (f.isFile && f.name == name) {
         final OutputStream out = OutputStream();
@@ -238,7 +244,8 @@ Future<String?> readMediaPackageText(
       }
     }
     return null;
-  } on Object {
+  } on Exception {
+    // 条目损坏 / 过大 / 不是 UTF-8。原生库加载失败是 Error，原样抛出，不当成坏包。
     return null;
   } finally {
     input.closeSync();

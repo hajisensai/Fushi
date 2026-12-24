@@ -940,7 +940,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         _series,
       );
       if (mounted) setState(() => _volumes = volumes);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.volumes', e, stack);
     }
   }

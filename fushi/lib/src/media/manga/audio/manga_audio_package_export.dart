@@ -20,7 +20,6 @@ import 'package:fushi_engine/media/manga/manga_importer.dart'
     show MangaImporter;
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/utils/archive/media_package.dart';

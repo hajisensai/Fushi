@@ -72,50 +72,6 @@ Uint8List _toneWav(int ms, {int rate = 24000}) {
   return bytes;
 }
 
-/// 解码出的 mov（pcm_s16le 单声道）里的样本。
-Int16List _movPcmSamples(Uint8List bytes) {
-  final ByteData d = ByteData.sublistView(bytes);
-  int offset = 0;
-  while (offset + 8 <= bytes.length) {
-    int size = d.getUint32(offset);
-    final String type = String.fromCharCodes(
-      bytes.sublist(offset + 4, offset + 8),
-    );
-    int header = 8;
-    if (size == 1) {
-      size = d.getUint64(offset + 8);
-      header = 16;
-    }
-    if (type == 'mdat') {
-      final int count = (size - header) ~/ 2;
-      final Int16List out = Int16List(count);
-      for (int i = 0; i < count; i++) {
-        out[i] = d.getInt16(offset + header + i * 2, Endian.little);
-      }
-      return out;
-    }
-    offset += size;
-  }
-  throw StateError('no mdat');
-}
-
-/// 5 ms 窗 RMS 从静到响的时刻（毫秒）。
-List<int> _toneOnsetsMs(Int16List samples, int rate) {
-  final int window = rate * 5 ~/ 1000;
-  final List<int> onsets = <int>[];
-  bool loud = false;
-  for (int start = 0; start + window <= samples.length; start += window) {
-    double sum = 0;
-    for (int i = start; i < start + window; i++) {
-      sum += samples[i] * samples[i];
-    }
-    final bool nowLoud = sum / window > 500 * 500;
-    if (nowLoud && !loud) onsets.add(start * 1000 ~/ rate);
-    loud = nowLoud;
-  }
-  return onsets;
-}
-
 /// 指定可执行文件的 ffmpeg 后端（测完整版 ffmpeg 的能力用）。
 class _ExeBackend implements FfmpegBackend {
   const _ExeBackend(this.exe);

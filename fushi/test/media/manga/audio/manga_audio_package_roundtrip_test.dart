@@ -28,7 +28,6 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256Bytes;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
-import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart'
     show MangaAnnotateRunSummary;

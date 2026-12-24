@@ -32,6 +32,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 键以 [keyPrefix] 起头：分组 `<prefix>`、导出行 `<prefix>-run`、进度 `<prefix>-progress`、
 /// 取消行 `<prefix>-cancel`。
@@ -55,7 +56,10 @@ class AudiobookPackageExportSection extends StatefulWidget {
 }
 
 class _AudiobookPackageExportSectionState
-    extends State<AudiobookPackageExportSection> {
+    extends State<AudiobookPackageExportSection>
+    with StateResourceScope<AudiobookPackageExportSection> {
+  static const String _taskSlot = 'task';
+
   final MangaAudioPackageTasks _tasks = MangaAudioPackageTasks.instance;
   MangaAudioPackageTask? _task;
   bool _starting = false;
@@ -66,13 +70,12 @@ class _AudiobookPackageExportSectionState
   void initState() {
     super.initState();
     // 上次打开时起的导出还在跑：接上它的进度。
-    _task = _tasks.exportingVolume(widget.bookKey)?..addListener(_onTask);
+    _watch(_tasks.exportingVolume(widget.bookKey));
   }
 
-  @override
-  void dispose() {
-    _task?.removeListener(_onTask);
-    super.dispose();
+  void _watch(MangaAudioPackageTask? task) {
+    _task = task;
+    listenTo(task, _onTask, slot: _taskSlot);
   }
 
   void _onTask() {
@@ -103,7 +106,7 @@ class _AudiobookPackageExportSectionState
       if (mounted) setState(() => _starting = false);
     }
     if (task == null) return;
-    if (mounted) setState(() => _task = task!..addListener(_onTask));
+    if (mounted) setState(() => _watch(task));
     await task.whenDone;
     if (task.status == MangaAudioPackageTaskStatus.failed) {
       _failed(task.errorCode);

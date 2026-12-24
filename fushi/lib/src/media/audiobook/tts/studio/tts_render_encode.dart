@@ -12,7 +12,6 @@ import 'package:fushi_engine/tts/render/tts_cast_timing.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';

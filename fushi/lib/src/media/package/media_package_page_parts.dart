@@ -13,7 +13,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';

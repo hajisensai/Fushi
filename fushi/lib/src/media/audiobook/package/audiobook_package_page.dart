@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 失败原因码 → 本地化文案。
 String audiobookPackageErrorText(String? code) => switch (code) {
@@ -98,8 +99,10 @@ class AudiobookPackageImportPage extends StatefulWidget {
       _AudiobookPackageImportPageState();
 }
 
-class _AudiobookPackageImportPageState
-    extends State<AudiobookPackageImportPage> {
+class _AudiobookPackageImportPageState extends State<AudiobookPackageImportPage>
+    with StateResourceScope<AudiobookPackageImportPage> {
+  static const String _taskSlot = 'task';
+
   final MangaAudioPackageTasks _tasks = MangaAudioPackageTasks.instance;
   AudiobookPackageImportPlan? _plan;
   String? _planError;
@@ -132,12 +135,6 @@ class _AudiobookPackageImportPageState
   void initState() {
     super.initState();
     unawaited(_loadPlan());
-  }
-
-  @override
-  void dispose() {
-    _task?.removeListener(_onTask);
-    super.dispose();
   }
 
   void _onTask() {
@@ -207,8 +204,8 @@ class _AudiobookPackageImportPageState
       _error(e.code);
       return;
     }
-    _task?.removeListener(_onTask);
-    setState(() => _task = task..addListener(_onTask));
+    listenTo(task, _onTask, slot: _taskSlot);
+    setState(() => _task = task);
     await task.whenDone;
     if (task.status == MangaAudioPackageTaskStatus.done) {
       refreshShelfAfterAudiobookPackage(container);
@@ -244,12 +241,13 @@ class _AudiobookPackageImportPageState
       };
       refreshShelfAfterAudiobookPackage(container);
       if (mounted && result.status != 'failed') _undone = message;
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookPackage.undo', e, stack);
       message = t.manga_audio_package_error_generic(code: 'internal');
+    } finally {
+      if (mounted) setState(() => _undoing = false);
     }
     FushiToast.show(msg: message, severity: ToastSeverity.info);
-    if (mounted) setState(() => _undoing = false);
   }
 
   String _planLine(AudiobookPackageImportPlan plan) => <String>[

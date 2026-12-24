@@ -57,6 +57,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 有声书导入/移除对话框。
 ///
@@ -102,7 +103,9 @@ class AudiobookImportDialog extends StatefulWidget {
 }
 
 class _AudiobookImportDialogState extends State<AudiobookImportDialog>
-    with ImportFlowMixin<AudiobookImportDialog> {
+    with
+        ImportFlowMixin<AudiobookImportDialog>,
+        StateResourceScope<AudiobookImportDialog> {
   // ── 音频来源 ── 两者互斥，最后选的那个生效 ─────────────────────────────────
   String? _audioDir; // folder 模式
   List<String>? _audioPaths; // files 模式
@@ -201,14 +204,8 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     _referenceOriginal =
         isDesktopPlatform &&
         (widget.prefs?.audiobookImportReferenceOriginal ?? false);
-    _packages.addListener(_onPackages);
+    listenTo(_packages, _onPackages);
     _initExisting();
-  }
-
-  @override
-  void dispose() {
-    _packages.removeListener(_onPackages);
-    super.dispose();
   }
 
   // 进度 ValueNotifier 由 ImportFlowMixin.dispose() 释放（无本地 dispose
