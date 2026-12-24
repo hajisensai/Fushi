@@ -5,6 +5,8 @@
 /// 收件人不可用（[srsDonationContentRecipientProvider] 为 null，只有测试会这样覆盖）时整项显示「暂不可用」。
 /// 关掉这一项时立即删服务端上的内容文件（[deleteSrsDonationContent]），删成了才记成「不包含」；删失败开关保持开、
 /// 页上出失败说明与重试——偏好始终与服务端上有没有这份数据一致。
+/// 排除名单（牌组 / 逐卡）一变也删（[SrsDonationExclusions]）：没删成的记着自动补删，页上留一行说明；下次「更新捐赠」
+/// 按新名单重传。
 ///
 /// 首页横幅「了解并捐赠」「更新捐赠」与复习页「⋯」里的「复习历史捐赠」都进这一页；
 /// 状态（GET）、更新捐赠与撤回（DELETE）也都在这里（设计 `docs/specs/2026-11-26-srs-review-donation.md`）。
@@ -12,6 +14,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -24,6 +27,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_content_recipient.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
+import 'package:fushi/src/srs/donation/srs_donation_exclusions.dart';
 import 'package:fushi/src/srs/donation/srs_donation_flow.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
@@ -227,7 +231,13 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
 
   Future<void> _pickExcludedDecks() async {
     final SrsDeckTree? tree = _decks;
-    if (tree == null) return;
+    final SrsDbStore? store = _store;
+    if (tree == null || store == null) return;
+    final Set<String> before = <String>{
+      for (final String id
+          in ref.read(srsDonationPrefsProvider).contentExcludedDecks)
+        if (tree[id] != null) id,
+    };
     final List<SrsDeckView> decks = tree.decks.toList()
       ..sort(
         (SrsDeckView a, SrsDeckView b) =>
@@ -236,22 +246,46 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     final Set<String>? picked = await showFushiMultiChoiceDialog<String>(
       context: context,
       title: t.srs_donation_content_excluded_decks,
-      message: t.srs_donation_content_excluded_decks_hint,
+      message:
+          '${t.srs_donation_content_excluded_decks_hint}\n\n'
+          '${t.srs_donation_content_excluded_effect}',
       options: <FushiChoiceOption<String>>[
         for (final SrsDeckView d in decks)
           FushiChoiceOption<String>(value: d.id, label: tree.fullName(d.id)),
       ],
-      initial: <String>{
-        for (final String id
-            in ref.read(srsDonationPrefsProvider).contentExcludedDecks)
-          if (tree[id] != null) id,
-      },
+      initial: before,
     );
-    if (picked == null || !mounted) return;
-    await updateSrsDonationPrefs(
-      ref,
-      (SrsDonationPrefs p) => p.setContentExcludedDecks(picked),
+    if (picked == null || !mounted || setEquals(picked, before)) return;
+    await ref
+        .read(srsDonationExclusionsProvider)
+        .changeDecks(
+          store.profileUid,
+          () => updateSrsDonationPrefs(
+            ref,
+            (SrsDonationPrefs p) => p.setContentExcludedDecks(picked),
+          ),
+        );
+    await _purgeOldContent();
+  }
+
+  /// 名单变了：等服务端旧内容删掉并说明结果。没删成时 [_purgePendingRow] 留在页上，之后自动补删。
+  Future<void> _purgeOldContent() async {
+    if (!mounted || _busy != _Busy.none) return;
+    final bool had =
+        ref.read(srsDonationStatusProvider).valueOrNull?.hasContent ?? false;
+    final SrsDonationExclusions exclusions = ref.read(
+      srsDonationExclusionsProvider,
     );
+    setState(() => _busy = _Busy.deletingContent);
+    final bool done = await exclusions.flush();
+    if (!mounted) return;
+    setState(() => _busy = _Busy.none);
+    if (done && had) {
+      FushiToast.show(
+        msg: t.srs_donation_content_purged,
+        severity: ToastSeverity.success,
+      );
+    }
   }
 
   /// 预览：库内容没变（同 profile、同 [SrsDbStore.contentFingerprint]）就用上次的结果，否则放后台 isolate 重算。
@@ -557,6 +591,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
           _reviewOnlyRow(context),
           _contentRow(context),
           ?_contentDeleteRow(context),
+          ?_purgePendingRow(),
           if (_recipient != null &&
               _contentOn(ref.watch(srsDonationPrefsProvider)))
             _excludedDecksRow(context),
@@ -678,10 +713,15 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     final SrsDonationPrefsState prefs = ref.watch(srsDonationPrefsProvider);
     final bool available = _recipient != null;
     final bool on = _contentOn(prefs);
+    final SrsDonationStatus? remote = ref
+        .watch(srsDonationStatusProvider)
+        .valueOrNull;
     final String subtitle = !available
         ? t.srs_donation_content_unavailable
         : _busy == _Busy.deletingContent
         ? t.srs_donation_content_deleting
+        : on && remote != null && remote.needsContent
+        ? t.srs_donation_content_reupload
         : on
         ? t.srs_donation_content_toggle_on
         : t.srs_donation_content_toggle_off;
@@ -741,6 +781,32 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     );
   }
 
+  /// 排除名单改过、服务端的旧内容还没删掉（离线 / 服务端出错）：说明会自动补删，也能立即重试。没有时 null。
+  Widget? _purgePendingRow() {
+    if (_busy == _Busy.deletingContent ||
+        !(ref.watch(srsDonationPurgePendingProvider).valueOrNull ?? false)) {
+      return null;
+    }
+    return FushiListItem(
+      key: const ValueKey<String>('srs-donation-purge-row'),
+      leading: const FushiListLeadingIcon(FushiIcons.delete),
+      title: Text(t.srs_donation_content_purge_pending),
+      titleMaxLines: 3,
+      trailing: FushiPressScale(
+        child: FushiTextButton(
+          key: const ValueKey<String>('srs-donation-purge-retry'),
+          onPressed: _busy == _Busy.none
+              ? () => srsRunLogged(
+                  'SrsDonationPage.purgeOldContent',
+                  _purgeOldContent,
+                )
+              : null,
+          child: Text(t.retry),
+        ),
+      ),
+    );
+  }
+
   /// 逐卡排除随复习库同步，本机未开启内容上传时也能管理。
   Widget _excludedCardsRow() {
     final AsyncValue<Set<String>> result = ref.watch(_donationCardExclusions);
@@ -782,7 +848,9 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     final bool ok = await showFushiConfirmDialog(
       context: context,
       title: t.srs_donation_content_clear_cards,
-      message: t.srs_donation_content_clear_cards_confirm,
+      message:
+          '${t.srs_donation_content_clear_cards_confirm}\n\n'
+          '${t.srs_donation_content_excluded_effect}',
       icon: FushiIcons.delete,
       confirmLabel: t.srs_donation_content_clear_cards,
       cancelLabel: t.cancel,
@@ -796,11 +864,12 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     }
     setState(() => _busy = _Busy.clearingExclusions);
     try {
-      await store.clearDonationExclusions(ids);
+      await ref.read(srsDonationExclusionsProvider).clearCards(store, ids);
       if (mounted) ref.invalidate(_donationCardExclusions);
     } finally {
       if (mounted) setState(() => _busy = _Busy.none);
     }
+    await _purgeOldContent();
   }
 
   /// 排除的牌组：这些牌组（含子牌组）里的卡在内容文件里只留 id。

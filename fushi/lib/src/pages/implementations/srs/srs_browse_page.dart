@@ -53,6 +53,9 @@ import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_reposition_dialog.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
+import 'package:fushi/src/srs/donation/srs_donation_exclusions.dart';
+import 'package:fushi/src/srs/donation/srs_donation_providers.dart'
+    show srsDonationExclusionsProvider;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -1506,7 +1509,11 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
         final bool bury = !targets.allBuried;
         run = () => srsBatchSetBuried(store, cardIds, buried: bury);
       case SrsBrowseBatchAction.excludeDonation:
-        run = () => srsBatchExcludeFromDonation(store, cardIds);
+        final SrsDonationExclusions exclusions = ref.read(
+          srsDonationExclusionsProvider,
+        );
+        run = () => exclusions.excludeCards(store, cardIds);
+        doneMessage = t.srs_browse_exclude_donation_done;
       case SrsBrowseBatchAction.flag:
         final Set<int> flags = targets.flags;
         final int? flag = await _focusOwnership.guardOverlay(

@@ -16,6 +16,7 @@ import 'package:fushi/src/srs/donation/srs_donation_banner.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_content_recipient.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
+import 'package:fushi/src/srs/donation/srs_donation_exclusions.dart';
 import 'package:fushi/src/srs/donation/srs_donation_flow.dart';
 import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
@@ -529,6 +530,86 @@ void main() {
         find.byKey(const ValueKey<String>('srs-donation-content-delete-row')),
         findsNothing,
       );
+    });
+
+    testWidgets('[$ds] BUG-6489 捐赠页：名单改了而旧内容还没删掉 → 出说明与重试，删成后说明更新时重传', (
+      WidgetTester tester,
+    ) async {
+      final Directory pending = Directory.systemTemp.createTempSync(
+        'fushi_donation_purge_',
+      );
+      addTearDown(() => pending.deleteSync(recursive: true));
+      final ({String donorId, String donorKey}) id = srsDonationIdentity('p1');
+      bool online = false;
+      final List<http.Request> seen = <http.Request>[];
+      final SrsDonationClient client = SrsDonationClient(
+        clientFactory: () => MockClient((http.Request r) async {
+          seen.add(r);
+          return online
+              ? http.Response(
+                  '{"donated":true,"reviews":1200,"cards":100,'
+                  '"updatedAt":1000,"format":"revlog"}',
+                  200,
+                )
+              : http.Response('down', 503);
+        }),
+      );
+      await tester.runAsync(() async {
+        final SrsDonationExclusions offline = SrsDonationExclusions(
+          client: () => client,
+          pendingRoot: () =>
+              () async => pending,
+        );
+        await offline.changeDecks('p1', () async {});
+        expect(await offline.flush(), isFalse);
+      });
+      await pumpPage(
+        tester,
+        recipient: 'age1test',
+        status: SrsDonationStatus.donated(
+          (
+            reviews: 1200,
+            cards: 100,
+            updatedAt: DateTime(2026),
+            legacyFormat: false,
+          ),
+          revlogFormat: true,
+          hasContent: true,
+        ),
+        extra: <Override>[
+          srsDonationPrefsProvider.overrideWithValue(
+            const SrsDonationPrefsState(
+              contentChoice: SrsDonationContentChoice.include,
+              contentPrompted: true,
+            ),
+          ),
+          srsDonationIdentityProvider.overrideWith((Ref ref) async => id),
+          srsDonationClientProvider.overrideWithValue(client),
+          srsDonationPendingRootProvider.overrideWithValue(() async => pending),
+        ],
+      );
+      final Finder row = find.byKey(
+        const ValueKey<String>('srs-donation-purge-row'),
+      );
+      expect(row, findsOneWidget);
+      expect(find.text(t.srs_donation_content_purge_pending), findsOneWidget);
+      online = true;
+      seen.clear();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('srs-donation-purge-retry')),
+      );
+      await pumpRealUntil(
+        tester,
+        () =>
+            row.evaluate().isEmpty &&
+            find.text(t.srs_donation_content_reupload).evaluate().isNotEmpty,
+        what: '补删成功后提示行消失、开关说明改成更新时重传',
+      );
+      expect(seen.single.method, 'DELETE');
+      expect(switchOn(tester), isTrue, reason: '仍同意提供，只是要按新名单重传');
+      // 结果 toast 的定时器走完。
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('[$ds] 捐赠页：服务端上是旧格式时状态行说明可更新替换', (WidgetTester tester) async {
