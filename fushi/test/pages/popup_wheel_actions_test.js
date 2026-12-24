@@ -118,7 +118,7 @@ const userTable = {
 {
   const sandbox = loadPopup();
   const ids = vm.runInContext('FUSHI_POPUP_ACTIONS', sandbox);
-  assert.deepStrictEqual(Array.from(ids).sort(), 
+  assert.deepStrictEqual(Array.from(ids).sort(),
     ['audio', 'bottom', 'dictnext', 'dictprev', 'find', 'mine', 'next', 'prev', 'toc', 'top']);
 }
 
