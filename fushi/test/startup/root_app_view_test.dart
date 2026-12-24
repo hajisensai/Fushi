@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -8,6 +7,7 @@ import 'package:fushi/src/storage/app_paths.dart'
     show DataRootUnavailableException;
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 根组件的壳层副作用（排队的链接落地、托盘 / 长按菜单、小组件快照）只在根组件画着正常
@@ -123,19 +123,28 @@ void main() {
 
   test('根 build 的提前返回与 rootShowsAppShell 逐条对应', () {
     // Tests run with CWD = `fushi/`.
-    final String main = File('lib/app_main.dart').readAsStringSync();
-    final int start = main.indexOf('ref.watch(rootAppViewProvider);');
-    final int end = main.indexOf('if (!_startupFeedbackChecked)', start);
-    expect(start, greaterThan(0));
-    expect(end, greaterThan(start));
-    final String head = main.substring(start, end);
+    final DartSource mainAst = DartSource.library('lib/app_main.dart');
+    final FunctionBody buildBody = mainAst.body('build');
+    expect(buildBody, isA<BlockFunctionBody>());
+    final List<Statement> stmts =
+        (buildBody as BlockFunctionBody).block.statements;
+    final int startIdx = stmts.indexWhere(
+      (Statement s) =>
+          sameCode(s.toSource(), 'ref.watch(rootAppViewProvider);'),
+    );
+    final int endIdx = stmts.indexWhere(
+      (Statement s) =>
+          s is IfStatement &&
+          sameCode(s.expression.toSource(), '!_startupFeedbackChecked'),
+    );
+    expect(startIdx, greaterThanOrEqualTo(0));
+    expect(endIdx, greaterThan(startIdx));
     // 根 build 走到正常界面之前的每一个提前返回分支的判据。
     final List<String> branches = <String>[
-      for (final RegExpMatch m in RegExp(
-        r'^    if \(([^\n]+)\) \{\n(?:(?!^    \}).*\n)*?^      return ',
-        multiLine: true,
-      ).allMatches(head))
-        m.group(1)!,
+      for (final Statement stmt in stmts.sublist(startIdx + 1, endIdx))
+        if (stmt is IfStatement &&
+            nodesOf<ReturnStatement>(stmt.thenStatement).isNotEmpty)
+          stmt.expression.toSource(),
     ];
     expect(branches, <String>[
       'downgrade != null || legacySchema != null',

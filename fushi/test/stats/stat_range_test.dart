@@ -8,6 +8,8 @@ import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_range_bar.dart';
 import 'package:fushi/src/stats/stat_range.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
   weekStartDay: DateTime.monday,
@@ -413,9 +415,8 @@ void main() {
     });
 
     test('源码守卫：stat_range.dart 不给本地时刻加减 Duration 做日期算术', () {
-      final String src = File(
-        'lib/src/stats/stat_range.dart',
-      ).readAsStringSync();
+      const String rangePath = 'lib/src/stats/stat_range.dart';
+      final String src = File(rangePath).readAsStringSync();
       expect(
         RegExp(r'Duration\(\s*days').hasMatch(src),
         isFalse,
@@ -423,12 +424,8 @@ void main() {
       );
       // `.inDays` 只允许出现在 UTC 日历差 helper 里。
       expect(RegExp(r'\.inDays').allMatches(src).length, 1);
-      final int helper = src.indexOf('int statDateKeyDaysBetween(');
-      expect(helper, isNonNegative);
-      final String helperBody = src.substring(
-        helper,
-        src.indexOf('\n}', helper),
-      );
+      final DartSource rangeAst = DartSource.library(rangePath);
+      final String helperBody = rangeAst.bodyCode('statDateKeyDaysBetween');
       expect(helperBody, contains('DateTime.utc('));
       expect(helperBody, contains('.inDays'));
     });
