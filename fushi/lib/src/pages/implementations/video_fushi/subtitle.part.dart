@@ -311,6 +311,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 抽取 / 本地文件，见 [_buildSecondarySubtitleRows] 远端分支）。
       // TODO-1350：副字幕源改内联可展开区（ExpansionTile），在「字幕」分类里就地切换，
       // 不再点一下跳到另一个浮层窗口（用户报「副字幕打开会去到另一个窗口」）。
+      ?_bilingualSplitRow(controller),
       VideoSubtitleTrackSection(
         key: const ValueKey<String>('video-secondary-subtitles'),
         icon: const FushiIcon(Icons.subtitles_outlined),
@@ -339,11 +340,53 @@ extension _VideoSubtitle on _VideoFushiPageState {
       (_driver.subtitleRoute.unsetPrimaryMeansOff &&
           _currentSubtitleSource == null);
 
+  /// 副字幕「关闭」高亮：显式关闭哨兵或没选（null），且没有在显示双语主字幕拆出来的
+  /// 另一行。
+  bool _secondarySubtitleOff(VideoPlayerController controller) =>
+      (_currentSecondarySubtitleSource == null ||
+          SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
+              is SubtitleTrackOff) &&
+      !controller.secondaryIsSplitFromPrimary;
+
+  /// 「双语字幕拆成主副」行：只在当前主字幕认出是每句两行、两种文字时有。
+  Widget? _bilingualSplitRow(VideoPlayerController controller) {
+    final BilingualLineLayout? layout = controller.bilingualLayout;
+    if (layout == null) return null;
+    return VideoBilingualSplitRow(
+      key: const ValueKey<String>('video-bilingual-split'),
+      layout: layout,
+      mode: controller.bilingualSplit,
+      onChanged: (VideoBilingualSplitMode mode) =>
+          unawaited(_selectBilingualSplit(controller, mode)),
+    );
+  }
+
+  /// 选双语拆法：当场换画面上的主副，记成偏好（之后开的双语字幕照此拆）。之前把副字幕
+  /// 显式关掉过的，选「拆」就是要看另一行，把那条「关闭」一并撤掉，下次打开也还在。
+  Future<void> _selectBilingualSplit(
+    VideoPlayerController controller,
+    VideoBilingualSplitMode mode,
+  ) async {
+    controller.setBilingualSplit(mode);
+    final bool wasOff =
+        mode != VideoBilingualSplitMode.none &&
+        SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
+            is SubtitleTrackOff;
+    _rebuild(() {
+      if (wasOff) _currentSecondarySubtitleSource = null;
+    });
+    await appModel.prefsRepo.set(kVideoBilingualSplitPref, mode.name);
+    if (wasOff) await _saveSecondarySubtitle(_currentProgressKey, null);
+  }
+
   /// 折叠行的副行：正在用的轨名，关着写「关闭字幕」；轨表还没枚举出来 → null。
   String? _subtitleTrackSectionLabel(
     VideoPlayerController controller, {
     required bool secondary,
   }) {
+    if (secondary && controller.secondaryIsSplitFromPrimary) {
+      return t.video_subtitle_split_other_line;
+    }
     final String? current = secondary
         ? _currentSecondarySubtitleSource
         : _currentSubtitleSource;
@@ -539,10 +582,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       FushiListTileControl(
         leading: const FushiIcon(Icons.subtitles_off),
         title: Text(t.video_subtitle_off),
-        selected:
-            _currentSecondarySubtitleSource == null ||
-            SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
-                is SubtitleTrackOff,
+        selected: _secondarySubtitleOff(controller),
         selectedColor: selectedFg,
         enabled: !_subtitleLoadingShown,
         onTap: _subtitleLoadingShown
@@ -638,11 +678,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       FushiListTileControl(
         leading: const FushiIcon(Icons.subtitles_off),
         title: Text(t.video_subtitle_off),
-        // 「关闭」高亮：显式关闭哨兵或无副字幕（null）。
-        selected:
-            SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
-                is SubtitleTrackOff ||
-            _currentSecondarySubtitleSource == null,
+        selected: _secondarySubtitleOff(controller),
         selectedColor: selectedFg,
         enabled: !_subtitleLoadingShown,
         onTap: _subtitleLoadingShown
@@ -943,7 +979,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       enumerated = await _subtitleSourcesForMenu(
         videoPath: videoPath,
         currentSubtitleSource: _currentSubtitleSource,
-        currentCues: controller.cues,
+        currentCues: controller.wholePrimaryCues,
         currentSecondarySubtitleSource: _currentSecondarySubtitleSource,
         currentSecondaryCues: controller.secondaryCues,
       );
@@ -1417,7 +1453,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (controller.isBlurayNavigationSession) return;
     final String? persisted = _currentSecondarySubtitleSource;
     final SubtitleTrackRef? ref = SubtitleTrackRef.parse(persisted);
-    if (persisted == null || ref == null || ref is SubtitleTrackOff) return;
+    if (ref is SubtitleTrackOff) {
+      // 这一集关过副字幕：双语主字幕拆出来的另一行也不显示。
+      controller.clearSecondaryCues();
+      return;
+    }
+    if (persisted == null || ref == null) return;
     // 来源按路线解析：远端无本地视频文件，`embedded:<n>` 向 host 重新抽取（TODO-2837）；
     // 本机按枚举结果 / 外挂路径读。
     await _driver.subtitleRoute.restoreSecondary(
@@ -3810,7 +3851,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     try {
       await saveSubtitleSrt(
         context: context,
-        srt: subtitleTimelineToSrt(controller.cues, shiftMs: delayMs),
+        srt: subtitleTimelineToSrt(controller.wholePrimaryCues, shiftMs: delayMs),
         fileName: delayMs == 0 ? '$name.srt' : '$name.synced.srt',
         initialDirectory: local == null ? null : p.dirname(local),
         refuseTarget: (String path) =>
@@ -3840,12 +3881,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 工作台在这一程上打开：await 之后的入口判据都按它（换集后不按新一集判）。
     final VideoEpisodeSession session = _episodeSlot.current;
     // 主字幕语言随工具换轨变化（拆分 / 对轴另存的新档会被选中）：按 cue 列表身份缓存。
-    List<AudioCue> languageCues = controller.cues;
+    // 按整份主字幕判（双语拆开显示时也算双语）。
+    List<AudioCue> languageCues = controller.wholePrimaryCues;
     SubtitleContentLanguage detect(List<AudioCue> cues) =>
         detectSubtitleContentLanguage(
           <String>[
             for (final AudioCue c in cues)
-              if (!c.isRenderOnly) c.text,
+              if (!c.isRenderOnly) subtitleCueTextWithLineBreaks(c),
           ].join('\n'),
         );
     SubtitleContentLanguage language = detect(languageCues);
@@ -3901,7 +3943,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         secondaryPositionMs: () =>
             studioPositionMs(controller.effectiveSecondaryDelayMs),
         primaryLanguage: () {
-          final List<AudioCue> now = controller.cues;
+          final List<AudioCue> now = controller.wholePrimaryCues;
           if (!identical(now, languageCues)) {
             languageCues = now;
             language = detect(now);
@@ -3970,9 +4012,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
   ) async {
     final List<SubtitleTextCue> input = <SubtitleTextCue>[
-      for (final AudioCue c in controller.cues)
+      for (final AudioCue c in controller.wholePrimaryCues)
         if (!c.isRenderOnly && c.text.trim().isNotEmpty)
-          SubtitleTextCue(startMs: c.startMs, endMs: c.endMs, text: c.text),
+          SubtitleTextCue(
+            startMs: c.startMs,
+            endMs: c.endMs,
+            text: subtitleCueTextWithLineBreaks(c),
+          ),
     ];
     if (input.isEmpty) {
       _showOsd(
@@ -4985,7 +5031,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller, {
     _VideoSpeechTranscriber? transcribe,
   }) async {
-    final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
+    final List<AudioCue> cues = List<AudioCue>.of(
+      controller.wholePrimaryCues,
+    );
     if (cues.isEmpty) {
       _showOsd(
         t.video_subtitle_retime_no_track,

@@ -344,7 +344,7 @@ extension _VideoQuality on _VideoFushiPageState {
     final VideoPlayerController? controller = _controller;
     final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
     final List<AudioCue> cues = controller != null
-        ? List<AudioCue>.of(controller.cues)
+        ? List<AudioCue>.of(controller.wholePrimaryCues)
         : const <AudioCue>[];
     _hideVideoSidePanel();
     // 乐观更新选中档（-1 保留为「自动」显示）。
@@ -412,7 +412,7 @@ extension _VideoQuality on _VideoFushiPageState {
       },
       reloadWithFallback: (String fallback) {
         final int posMs = controller.resumePositionMs?.sinkMs ?? 0;
-        final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
+        final List<AudioCue> cues = List<AudioCue>.of(controller.wholePrimaryCues);
         _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
           // 同一集内换一条流：仍是发现失败时的那一程。
@@ -704,7 +704,7 @@ extension _VideoQuality on _VideoFushiPageState {
     final VideoPlayerController? controller = _controller;
     final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
     final List<AudioCue> cues = controller != null
-        ? List<AudioCue>.of(controller.cues)
+        ? List<AudioCue>.of(controller.wholePrimaryCues)
         : const <AudioCue>[];
     _hideVideoSidePanel();
     // 乐观更新选中档（菜单高亮即时反映）。
