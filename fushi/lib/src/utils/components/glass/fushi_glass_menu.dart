@@ -915,7 +915,15 @@ typedef WidgetBuilderList = List<Widget> Function(BuildContext context);
 class FushiGlassMenuState extends State<FushiGlassMenu>
     with TickerProviderStateMixin, StateResourceScope<FushiGlassMenu> {
   final GlassMenuController _menu = GlassMenuController();
-  final FocusScopeNode _scope = FocusScopeNode(debugLabel: 'FushiGlassMenu');
+
+  /// 只在菜单开着时可聚焦。锚点菜单（[FushiGlassMenuAnchor]）合着时也一直挂在按钮
+  /// 上，而空的焦点作用域自己就是一个 Tab 停靠点、进去后又没有下一项：键盘焦点会
+  /// 困在里面，页面剩下的控件和主导航都走不到。
+  late final FocusScopeNode _scope = FocusScopeNode(
+    debugLabel: 'FushiGlassMenu',
+    canRequestFocus: false,
+    onKeyEvent: _onKey,
+  );
   late final FushiMenuTriggerMorph _trigger = FushiMenuTriggerMorph(
     vsync: this,
   );
@@ -979,6 +987,7 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
       slot: _pointerSlot,
     );
     _returnFocus = FocusManager.instance.primaryFocus;
+    _scope.canRequestFocus = true;
     _host?.release();
     final RenderObject? box = context.findRenderObject();
     setState(() {
@@ -1230,9 +1239,12 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     if (_fromTrigger) _trigger.close();
     final FocusNode? back = _returnFocus;
     _returnFocus = null;
+    final bool hadFocus = _scope.hasFocus;
+    // 先关作用域（焦点回到外层），再指定还给谁：反过来会把下面的请求顶掉。
+    _scope.canRequestFocus = false;
     // 菜单路由取消时由 showFushiMenu 还焦点，选中一项时不抢。
     if (widget.route == null &&
-        _scope.hasFocus &&
+        hadFocus &&
         back != null &&
         back.canRequestFocus &&
         (back.context?.mounted ?? false)) {
@@ -1351,9 +1363,10 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
               _onGamepad(intent.button) ? true : null,
         ),
       },
-      child: FocusScope(
-        node: _scope,
-        onKeyEvent: _onKey,
+      // 节点的属性由这里的状态自己管：普通构造会在挂载 / 重建时把「合着 = 子孙也
+      // 不可聚焦」的派生值写回节点，之后打开了菜单行也拿不到焦点。
+      child: FocusScope.withExternalFocusNode(
+        focusScopeNode: _scope,
         child: FocusTraversalGroup(
           child: GlassMenu(
             controller: _menu,

@@ -794,6 +794,8 @@ final AppModelScope _homeDashboardScope = AppModelScope.select((
     ).signature,
     storageReadonly: model.storageReadonly.isReadonly,
     whatsNew: model.whatsNew,
+    // 页头胶囊、顶栏入口、卡片都从它现算；控制器自己不变，要比的是它这一刻的状态。
+    whatsNewStatus: model.whatsNew?.status,
   );
 });
 
