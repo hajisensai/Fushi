@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart' as sg;
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：视频**真 overlay 侧栏**（设置 / 音轨 / 倍速 / 收藏句 / 字幕源，经
@@ -24,14 +26,8 @@ void main() {
     src = readVideoFushiSource();
   });
 
-  /// 截取从 [signature] 起到下一个顶层方法 / 闭合为止的方法体（粗粒度，足够锚定门控）。
-  String methodBody(String signature, String endMarker) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: '需有 $signature');
-    final int end = src.indexOf(endMarker, start + signature.length);
-    expect(end, greaterThan(start), reason: '需有 $endMarker 作为 $signature 的段终点');
-    return src.substring(start, end);
-  }
+  String methodBody(String signature, String endMarker) =>
+      sg.methodBody(src, signature);
 
   test('_pokeControlsVisible 在面板打开时早返回', () {
     final String body = methodBody(
@@ -149,7 +145,10 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: '需有 media_kit controls 的 IgnorePointer ListenableBuilder',
     );
-    final String block = src.substring(start, end);
+    final String block = src
+        .substring(start)
+        .split('child: AdaptiveVideoControls(state),')
+        .first;
     for (final String token in <String>[
       '_immersiveLocked',
       '_videoSidePanel',

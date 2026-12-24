@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart' as sg;
 import 'video_fushi_page_source_corpus.dart';
 
 /// Source guard for mpv/asbplayer-style volume and brightness feedback.
@@ -21,13 +22,7 @@ void main() {
     overlaySrc = overlays.readAsStringSync();
   });
 
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
+  String region(String startSig, String endSig) => sg.methodBody(src, startSig);
 
   test('volume and brightness share the page-level level HUD channel', () {
     expect(src.contains('enum _VideoLevelHudKind'), isTrue);
@@ -353,17 +348,8 @@ void main() {
   /// 修复前 `_setDelayMs` 只改 controller + 持久化 + setState，无任何 OSD/toast，
   /// 表现为「调了没反馈」。media_kit OSD 时序跑不了 headless，故锁源码不变量。
   group('BUG-373 字幕延迟 OSD 反馈', () {
-    String methodBody(String signature, String endMarker) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: '需有 $signature');
-      final int end = src.indexOf(endMarker, start + signature.length);
-      expect(
-        end,
-        greaterThan(start),
-        reason: '需有 $endMarker 作为 $signature 的段终点',
-      );
-      return src.substring(start, end);
-    }
+    String methodBody(String signature, String endMarker) =>
+        sg.methodBody(src, signature);
 
     test('_setDelayMs 调延迟后经 _showOsd 给即时 OSD 反馈', () {
       final String body = methodBody(
