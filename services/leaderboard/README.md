@@ -124,7 +124,7 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
   迁移之前先跑前置门 `scripts/deploy_preflight.mjs`：要部署的版本必须含线上正在跑的提交和线上已应用的全部迁移，
   否则拒绝（BUG-6430：从旧部署分支发一行 CORS，把线上更新的改动全退掉了）。热修也从 `develop` 发，或从线上提交切分支。
   本机部署先跑同一个脚本（设 `GITHUB_REPOSITORY`），且部署消息必须以 `deploy <提交 SHA>` 开头，下次才认得出线上是什么。
- 没有迁移开关：每次部署都先执行
+  没有迁移开关：每次部署都先执行
   `d1 migrations apply fushi-leaderboard --remote`（幂等，无待执行迁移时为空操作；迁移失败则不部署）。
   原先的 `apply_migrations` 开关默认关，漏勾就是「先部署、后迁移」，心跳等接口 500（#2433），已移除。
 - 步骤：checkout `ref` → `npm ci` → `npm test`（**测试不过不部署**）→ 校验 Cloudflare token（只打状态，不用会泄露账户邮箱的 `wrangler whoami`）并打印将要部署的
