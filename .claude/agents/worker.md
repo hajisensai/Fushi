@@ -137,6 +137,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 | 发布通道、版本号、默认分支、崩溃符号、BUG / 反馈回填 | [release.md](docs/agent/release.md) |
 | 原生库登记表、各 Rust 内核、Rust 本地循环 | [native-libs.md](docs/agent/native-libs.md) |
 | Apple 签名与证书 | [apple-signing.md](docs/agent/apple-signing.md) |
+| UI 性能全自动检测、优化前后对比 | [ui-perf.md](docs/agent/ui-perf.md) |
 | 模拟器集成测试 / 焦点驱动 / AnkiDroid / 测试素材 | [integration-testing.md](docs/agent/integration-testing.md) |
 | 持续审查与报告格式 | [review-process.md](docs/agent/review-process.md) |
 | 快捷键 / 鼠标事件丢失、焦点所有权 | [focus-ownership.md](docs/agent/focus-ownership.md) |
