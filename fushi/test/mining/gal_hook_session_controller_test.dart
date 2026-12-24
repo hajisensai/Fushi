@@ -3561,17 +3561,24 @@ void _playTrackerWiringGuard() {
   test('P4 B1 守卫：launch 路径必须接线游玩计时器并落 galgame_sessions', () {
     final File src = File('lib/src/mining/gal_hook_session_controller.dart');
     expect(src.existsSync(), isTrue);
+    final File accountingSrc = File(
+      'lib/src/mining/gal_hook_session_accounting.dart',
+    );
+    expect(accountingSrc.existsSync(), isTrue);
     // 注释里出现的同名字面量不算接线：先过共享词法掩码（行注释 + 块注释一起掩，
     // 字符串字面量原样保留）再匹配。掩码等长，下面 indexOf/substring 的下标仍与
     // 原文对齐。
     final String body = maskComments(src.readAsStringSync());
+    final String accountingBody = maskComments(
+      accountingSrc.readAsStringSync(),
+    );
     expect(
-      body.contains('GalgamePlayTracker('),
+      accountingBody.contains('GalgamePlayTracker('),
       isTrue,
       reason: '生产构造点（默认工厂）不得移除；接线挪家请同步更新本守卫',
     );
     expect(
-      body.contains('.insertGalgameSession('),
+      accountingBody.contains('.insertGalgameSession('),
       isTrue,
       reason: 'galgame_sessions 事实表必须由会话结算 sink 落库（B1）',
     );
