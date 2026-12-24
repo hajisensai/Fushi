@@ -467,6 +467,11 @@
     "POST /api/admin/tts/studio/books/:key/render",
     "POST /api/admin/tts/studio/books/:key/render/cancel",
     "POST /api/admin/tts/studio/books/:key/render/retry",
+    "POST /api/admin/audiobook-packages/export",
+    "GET /api/admin/audiobook-packages/plan",
+    "POST /api/admin/audiobook-packages/import",
+    "GET /api/admin/audiobook-packages/tasks/:id",
+    "POST /api/admin/audiobook-packages/tasks/:id/cancel",
     "GET /api/admin/book/scrape",
     "GET /api/admin/book/scrape/:source/:id",
     "GET /api/admin/book/scrape/:source/:id/volumes",
@@ -1013,6 +1018,235 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "audiobook.package.cancel": {
+      "describe": {
+        "id": "audiobook.package.cancel",
+        "summary": "Cancel an audiobook package export (the partial file is deleted) or an import that has not started writing to the library yet.",
+        "method": "POST",
+        "path": "/api/admin/audiobook-packages/tasks/:id/cancel",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.package.export": {
+      "describe": {
+        "id": "audiobook.package.export",
+        "summary": "Export an EPUB book with its audiobook as one package (.fushi-audiobook: book, audio, timings, cast, character avatars, voice assignments, series cast, unvoiced lines and the reading rules it uses; no voice models) that another Fushi device imports, plays and keeps editing line by line. Writes one file (overwrites it when it exists); nothing else changes. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/audiobook-packages/export",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the package file to write (.fushi-audiobook is appended when missing).",
+            "required": true
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the package file to write (.fushi-audiobook is appended when missing)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.package.import": {
+      "describe": {
+        "id": "audiobook.package.import",
+        "summary": "Import an audiobook package: the audiobook, cast and avatars go to the same local book (title and text match) or to a newly added book, and the series cast is merged (local voice assignments win). Undo deletes the book it added or restores what it replaced. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/audiobook-packages/import",
+        "risk": "write",
+        "longRunning": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "file",
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file.",
+            "required": true
+          },
+          {
+            "name": "asNew",
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          },
+          {
+            "name": "replace",
+            "type": "boolean",
+            "description": "Allow replacing the audiobook / cast the matched local book already has (needsConfirm in audiobook.package.plan)."
+          },
+          {
+            "name": "addRules",
+            "type": "boolean",
+            "description": "Also add the package's reading rules this device does not have. They apply to every book (default off)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file."
+          },
+          "asNew": {
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Allow replacing the audiobook / cast the matched local book already has (needsConfirm in audiobook.package.plan)."
+          },
+          "addRules": {
+            "type": "boolean",
+            "description": "Also add the package's reading rules this device does not have. They apply to every book (default off)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "audiobook.package.plan": {
+      "describe": {
+        "id": "audiobook.package.plan",
+        "summary": "Read an audiobook package without importing it: which local book it matches (create / useExisting / conflict), whether importing replaces an audiobook or cast, voices missing here, and reading rules this device does not have.",
+        "method": "GET",
+        "path": "/api/admin/audiobook-packages/plan",
+        "risk": "read",
+        "params": [
+          {
+            "name": "file",
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file.",
+            "required": true
+          },
+          {
+            "name": "asNew",
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file."
+          },
+          "asNew": {
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "audiobook.package.task": {
+      "describe": {
+        "id": "audiobook.package.task",
+        "summary": "One audiobook package export / import task.",
+        "method": "GET",
+        "path": "/api/admin/audiobook-packages/tasks/:id",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
     },
     "backup.auto.run": {
       "describe": {

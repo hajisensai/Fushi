@@ -398,6 +398,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 有声书包（`.fushi-audiobook`）导出 / 导入的暂存与撤销导入用的旧内容
+  /// `<support>/audiobook_package`（`_undo/<任务>/` 只留最近几次）。
+  audiobookPackage(
+    id: 'audiobook_package',
+    root: StorageRootId.support,
+    relativePath: 'audiobook_package',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// Linux 卡面回环服务上次用的端口 `<support>/srs_card_loopback_port`（单个状态文件，
   /// `SrsCardLoopbackServer`，BUG-5964）：下次启动先试同一个端口，卡片模板按源（含端口）存的
   /// `localStorage` 才留得住；丢了只是换个端口。
@@ -1559,6 +1569,15 @@ enum AppStorageArea implements StorageArea {
     id: 'manga_audio_share_temp',
     root: StorageRootId.scratch,
     relativePath: 'fushi_manga_audio_share',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 有声书包导出交给系统分享面板的暂存（每次导出一个子目录） `<专属临时根>/fushi_audiobook_share`。
+  audiobookPackageShareTemp(
+    id: 'audiobook_package_share_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_audiobook_share',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),

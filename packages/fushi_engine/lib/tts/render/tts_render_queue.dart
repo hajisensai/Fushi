@@ -184,7 +184,7 @@ class TtsRenderJob {
   /// 停顿预设名（`TtsPausePreset.name`）。
   final String pausePreset;
 
-  /// 编码时做响度归一化（ffmpeg 有 loudnorm 时；没有就如实记 [loudnessSkipped]）。
+  /// 编码时做响度归一化（ffmpeg 量得了响度时；量不了就如实记 [loudnessSkipped]）。
   final bool normalizeLoudness;
   final bool opus;
 

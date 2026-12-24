@@ -684,10 +684,13 @@ assert_nonempty "$WORK/clip-subbed.srt"
 
 echo "[ffmpeg-min-smoke] verifying audiobook studio loudness + M4B export"
 # Audiobook studio (fushi/lib/src/media/audiobook/tts/studio/). Mirrors the app:
-#   1. per-chapter encode (buildTtsChapterEncodeArgs): ffconcat list of TTS
-#      segments + Dart-written silence WAVs -> aresample async + loudnorm (EBU
-#      R128) + aresample 44.1k -> AAC, `-f mp4` into a chapter .m4a;
-#   2. book export (buildAudiobookExportArgs): concat the chapter files with
+#   1. per-sentence encode (buildTtsSegmentEncodeArgs): one sentence ->
+#      aresample + mono + fixed per-voice gain + one codec frame of silence on
+#      each side (asetpts + aresample async, apad) -> AAC, `-f mp4`. Dart packs
+#      the frames of all sentences into the chapter .m4a, without ffmpeg;
+#   2. joining files (book export, re-encoded sources): ffconcat list through
+#      aresample async;
+#   3. book export (buildAudiobookExportArgs): concat the chapter files with
 #      `-c copy`, chapters/metadata from an ;FFMETADATA1 side input
 #      (`-f ffmetadata`), jpg/png cover as attached_pic, `-f ipod` -> .m4b.
 # Plus the measurement / trim / limiter / silence filters the studio may use
@@ -704,6 +707,10 @@ run "$FFMPEG_MIN" -hide_banner -loglevel error -y \
   -filter_complex "anullsrc=r=44100:cl=mono:d=0.5[gap];[gap]volume=-1.0dB,alimiter=limit=0.84,apad=pad_dur=0.3[out]" \
   -map "[out]" -c:a aac -f mp4 "$WORK/gap.m4a"
 assert_nonempty "$WORK/gap.m4a"
+run "$FFMPEG_MIN" -hide_banner -loglevel error -y -i "$WORK/tone.wav" -vn \
+  -af "aresample=44100,aformat=channel_layouts=mono,volume=-1.50dB,asetpts=(N+1024)/SR/TB,aresample=async=1:first_pts=0,apad=pad_len=1024" \
+  -c:a aac -b:a 96k -map_metadata -1 -f mp4 "$WORK/sentence.m4a"
+assert_nonempty "$WORK/sentence.m4a"
 mkdir -p "$WORK/book"
 # Entries are relative to the list file: on Windows the MSYS2 /tmp path in an
 # absolute entry is not a path the native ffmpeg.exe can open.

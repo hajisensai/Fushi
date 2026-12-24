@@ -7,8 +7,7 @@
 ///   与制作台同一口径。
 /// - 多声优配音：每句的声音按选角表（`ttsCastStoreFor`）取，没分配的用任务默认
 ///   声音；缓存键按各句自己的声音算，所以章清单里的键序已含声音——给某个角色换
-///   声音只让含它台词的章失效。一章混了不同引擎的音频时先转成统一 PCM 再拼
-///   （`tts_render_mix.dart`）。
+///   声音只让含它台词的章失效，章里没变的句子直接取现有的帧（`tts_chapter_build.dart`）。
 /// - 逐句音频在 TTS 缓存里，缓存上限 512 MB，整本书可能超过：只在一章合成到编码
 ///   完成之间 pin 住这一章的键，绝不 pin 整本书。
 /// - 已编码的章落在任务工作目录（`<tts_render>/<job.id>/tts_sNNNN.m4a`，按 spine
@@ -76,11 +75,12 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_build.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_chapter_sort.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_keying.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_verify.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
@@ -272,11 +272,10 @@ class AppTtsRenderRunner implements TtsRenderRunner {
 
     final TtsCancelToken ttsCancel = TtsCancelToken();
     cancel.onCancel(ttsCancel.cancel);
-    // 响度归一化：本机 ffmpeg 没有 loudnorm（桌面捆绑的精简版可能没编进去）时
-    // 如实记下跳过，不算失败。
+    // 响度归一化：本机 ffmpeg 量不了响度时如实记下跳过，不算失败。
     final bool loudnorm =
         job.normalizeLoudness &&
-        await ttsFfmpegHasLoudnorm(resolveFfmpegBackend());
+        await ttsFfmpegCanMeasureLoudness(resolveFfmpegBackend());
     job.loudnessSkipped = job.normalizeLoudness && !loudnorm;
 
     final ({List<TtsRenderedChapter> chapters, List<TtsUnvoicedLine> unvoiced})
@@ -289,6 +288,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       textOf: textOf,
       directionOf: keying.directionOf,
       presetIdOf: (int planIndex) => presetOf[planIndex]!,
+      voiceKeyOf: keying.voiceKeyOf,
       unavailableOf: (int planIndex) => keying.unavailable[presetOf[planIndex]],
       persistDir: persistDir,
       voiceOf: (int planIndex) {
@@ -419,6 +419,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     required String Function(int planIndex) textOf,
     required TtsDirection Function(int planIndex) directionOf,
     required String Function(int planIndex) presetIdOf,
+    required String Function(int planIndex) voiceKeyOf,
     required TtsRenderFailure? Function(int planIndex) unavailableOf,
     required _SentenceVoice? Function(int planIndex) voiceOf,
     required Directory persistDir,
@@ -431,7 +432,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
   }) async {
     final TtsRenderGate gate = TtsRenderGate(kTtsRenderMaxParallel);
     final TtsPausePreset pause = TtsPausePreset.parse(job.pausePreset);
-    final Directory silenceDir = Directory(p.join(workDir.path, 'silence'));
     int totalSentences = 0;
     for (final TtsRenderChapter c in chapters) {
       totalSentences += c.planIndices.length;
@@ -456,6 +456,16 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         persistDir: persistDir,
       ),
     );
+    final TtsChapterBuilder builder =
+        TtsChapterBuilder(
+          backend: resolveFfmpegBackend(),
+          workDir: workDir,
+          normalize: loudnorm,
+          cancel: cancel,
+        )..learnGains(<TtsChapterManifest>[
+          for (final TtsStoredChapter c in workSet.values) c.manifest,
+          for (final TtsStoredChapter c in persistedSet.values) c.manifest,
+        ]);
     for (final TtsRenderChapter chapter in chapters) {
       cancel.throwIfCancelled();
       final TtsChapterExpectation expected = ttsChapterExpectation(
@@ -484,13 +494,13 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         regenerate: chapter.planIndices.any(regenerate.contains),
       );
       if (reuse != null) await adoptTtsStoredChapter(reuse, workDir);
-      final List<int> durations;
       final TtsChapterManifest manifest;
       // 这章各句的逐字时间，取自合成缓存里引擎给的边界。
       List<CueTokenTiming?> timingsOf(
         TtsCachedAudio? Function(String key) audioOf,
-        List<int> durations,
-      ) => <CueTokenTiming?>[
+        List<int> durations, {
+        Map<String, CueTokenTiming> kept = const <String, CueTokenTiming>{},
+      }) => <CueTokenTiming?>[
         for (int k = 0; k < keys.length; k++)
           if (audioOf(keys[k]) case final TtsCachedAudio audio)
             ttsCueTokenTiming(
@@ -500,7 +510,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
               durationMs: durations[k],
             )
           else
-            null,
+            kept[keys[k]],
       ];
       if (reuse != null) {
         if (reuse.manifest.timings != null) {
@@ -516,16 +526,58 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             timingsOf((String key) => cached[key], reuse.manifest.durationsMs),
           );
         }
-        durations = manifest.durationsMs;
         done += keys.length;
         onProgress(TtsRenderJobPhase.synthesizing, done, totalSentences);
       } else {
+        void logFailure(String summary) => ErrorLogService.instance.log(
+          'TtsRender.encode(${job.bookKey}#${chapter.section})',
+          summary,
+          StackTrace.current,
+        );
+        final List<String> texts = <String>[
+          for (final int i in chapter.planIndices) textOf(i),
+        ];
+        // 键 → 本章第一次出现在第几句。
+        final Map<String, int> firstOf = <String, int>{};
+        for (int k = 0; k < keys.length; k++) {
+          if (!ttsTextIsSilent(texts[k])) firstOf.putIfAbsent(keys[k], () => k);
+        }
+        // 没变的句子从现有成品里取帧，只有剩下的才合成。
+        final TtsChapterBuild build = await builder.open(
+          section: chapter.section,
+          keys: firstOf.keys.toSet(),
+          work: workSet[chapter.section],
+          persisted: persistedSet[chapter.section],
+          regenerate: <String>{
+            for (int k = 0; k < keys.length; k++)
+              if (regenerate.contains(chapter.planIndices[k])) keys[k],
+          },
+          opus: job.opus,
+          onFailure: logFailure,
+        );
+        // 旧章没有句段：缓存里还有原音频的照常走合成（直接命中），没有的从旧章里切。
+        final Set<String> cut = <String>{
+          for (final String key in build.legacyKeys)
+            if (await cache.lookup(key) == null) key,
+        };
+        bool kept(String key) => build.has(key) || cut.contains(key);
+        final List<int> pending = <int>[
+          for (int k = 0; k < keys.length; k++)
+            if (!kept(keys[k])) k,
+        ];
+        final List<String> pinned = <String>[
+          for (final int k in pending) keys[k],
+        ];
         // 先 pin 再合成：obtain 发布新文件时会顺手淘汰，未 pin 的同章旧句可能被挤掉。
-        for (final String key in keys) {
+        for (final String key in pinned) {
           cache.pin(key);
         }
         try {
+          final int reused = keys.length - pending.length;
+          done += reused;
+          voicedLines += reused;
           onProgress(TtsRenderJobPhase.synthesizing, done, totalSentences);
+          await build.cutLegacy(cut);
           final ({
             Map<String, TtsCachedAudio> audio,
             Map<String, Object> failures,
@@ -533,8 +585,10 @@ class AppTtsRenderRunner implements TtsRenderRunner {
           })
           synth = await _synthesizeChapter(
             job: job,
-            chapter: chapter,
-            keys: keys,
+            planIndices: <int>[
+              for (final int k in pending) chapter.planIndices[k],
+            ],
+            keys: pinned,
             textOf: textOf,
             directionOf: directionOf,
             cache: cache,
@@ -556,9 +610,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             failures: synth.failures.keys.toSet(),
             silent: synth.silent,
           );
-          final List<String> texts = <String>[
-            for (final int i in chapter.planIndices) textOf(i),
-          ];
           voicedLines += synth.audio.length;
           for (int k = 0; k < keys.length; k++) {
             if (!synth.failures.containsKey(keys[k])) continue;
@@ -580,100 +631,56 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             chapter.fileIndex,
             chapters.length,
           );
-          void logFailure(String summary) => ErrorLogService.instance.log(
-            'TtsRender.encode(${job.bookKey}#${chapter.section})',
-            summary,
-            StackTrace.current,
+          await build.encodeVoiced(
+            <String, ({String path, int durationMs})>{
+              for (final MapEntry<String, TtsCachedAudio> e
+                  in synth.audio.entries)
+                e.key: (path: e.value.path, durationMs: e.value.durationMs),
+            },
+            voiceOf: (String key) =>
+                voiceKeyOf(chapter.planIndices[firstOf[key]!]),
           );
-          final ({
-            List<({String path, int durationMs})> entries,
-            TtsAudioStreamInfo target,
-          })
-          prepared = await prepareTtsUniformEntries(
-            backend: resolveFfmpegBackend(),
-            // 占位静音也是 16-bit PCM，整章得统一到 PCM 才拼得上。
-            requirePcm16:
-                gaps.any((int g) => g > 0) || placeholder.contains(true),
-            sentences: <({String key, String path, int durationMs})>[
-              for (int k = 0; k < keys.length; k++)
-                if (!placeholder[k])
-                  (
-                    key: keys[k],
-                    path: synth.audio[keys[k]]!.path,
-                    durationMs: synth.audio[keys[k]]!.durationMs,
-                  ),
-            ],
-            mixDir: Directory(p.join(workDir.path, 'mix')),
-            cancel: cancel,
-            onFailure: logFailure,
-          );
-          // cue 时长 = 实际拼进去的那份文件的时长（转码过的句取中间文件实测值；
-          // 占位句取估计的静音长度）。
-          durations = ttsChapterDurationsWithPlaceholders(
-            placeholder: placeholder,
-            voicedDurationsMs: <int>[
-              for (final ({String path, int durationMs}) e in prepared.entries)
-                e.durationMs,
-            ],
-            texts: texts,
-          );
-          // 停顿 / 占位 = 与本章拼接流同参数的 PCM 静音；清单里每段都带
-          // `duration`，时间轴严格按毫秒累加。
-          final TtsAudioStreamInfo target = prepared.target;
-          final List<({String path, int durationMs})> sentenceEntries =
-              <({String path, int durationMs})>[];
-          int voiced = 0;
-          for (int k = 0; k < keys.length; k++) {
-            sentenceEntries.add(
-              placeholder[k]
-                  ? (
-                      path: ttsSilenceFile(
-                        silenceDir,
-                        ms: durations[k],
-                        sampleRate: target.sampleRate,
-                        channels: target.channels,
-                      ),
-                      durationMs: durations[k],
-                    )
-                  : prepared.entries[voiced++],
-            );
-          }
-          await encodeTtsChapterAudio(
-            backend: resolveFfmpegBackend(),
-            entries: interleaveTtsPauses(
-              sentences: sentenceEntries,
-              gapsMs: gaps,
-              silenceFor: (int ms) => ttsSilenceFile(
-                silenceDir,
-                ms: ms,
-                sampleRate: target.sampleRate,
-                channels: target.channels,
-              ),
-            ),
-            outputPath: outputPath,
-            cancel: cancel,
-            onFailure: logFailure,
-            opus: job.opus,
-            loudnorm: loudnorm,
-          );
-          manifest = TtsChapterManifest(
-            opus: job.opus,
-            section: chapter.section,
-            keys: ttsChapterManifestKeys(
-              keys: keys,
-              failures: synth.failures.keys.toSet(),
-            ),
-            durationsMs: durations,
-            pausePreset: pause.name,
-            loudnorm: loudnorm,
-            gapsMs: gaps,
-            presetId: job.presetId,
-          ).withTimings(timingsOf((String key) => synth.audio[key], durations));
+          final ({List<int> durationsMs, TtsChapterSegments layout}) built =
+              await build.assemble(
+                outputPath: outputPath,
+                lines: <({String key, int? silenceMs})>[
+                  for (int k = 0; k < keys.length; k++)
+                    (
+                      key: keys[k],
+                      silenceMs: placeholder[k]
+                          ? estimatePlaceholderMs(texts[k])
+                          : null,
+                    ),
+                ],
+                gapsMs: gaps,
+              );
+          manifest =
+              TtsChapterManifest(
+                opus: build.codec == TtsChapterCodec.opus,
+                section: chapter.section,
+                keys: ttsChapterManifestKeys(
+                  keys: keys,
+                  failures: synth.failures.keys.toSet(),
+                ),
+                durationsMs: built.durationsMs,
+                pausePreset: pause.name,
+                loudnorm: loudnorm,
+                gapsMs: gaps,
+                presetId: job.presetId,
+                segments: built.layout,
+              ).withTimings(
+                timingsOf(
+                  (String key) => synth.audio[key],
+                  built.durationsMs,
+                  kept: build.timings,
+                ),
+              );
           await File(
             p.join(workDir.path, '${chapter.stem}$kTtsWorkManifestSuffix'),
           ).writeAsString(manifest.encode(), flush: true);
+          await build.discardSegments();
         } finally {
-          for (final String key in keys) {
+          for (final String key in pinned) {
             cache.unpin(key);
           }
         }
@@ -692,11 +699,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             bookKey: job.bookKey,
             sentences: plan.sentences,
             chapter: chapter,
-            durationsMs: durations,
+            durationsMs: manifest.durationsMs,
             gapsMs: gaps,
+            segments: manifest.segments,
             timings: manifest.timings,
           ),
-          fileDurationMs: ttsChapterFileDurationMs(durations, gaps),
+          fileDurationMs:
+              manifest.segments?.fileDurationMs ??
+              ttsChapterFileDurationMs(manifest.durationsMs, gaps),
         ),
       );
     }
@@ -711,7 +721,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     return (chapters: rendered, unvoiced: unvoiced);
   }
 
-  /// 合成一章（同键只合成一次）。每种声音各自一个工作池、不超过它引擎的并发上限，
+  /// 合成一章里还没有声音的句子（[keys] 与 [planIndices] 一一对应，同键只合成一次）。每种声音各自一个工作池、不超过它引擎的并发上限，
   /// 所有声音共用一道总闸 [gate]。
   ///
   /// 一句在重试用尽后仍失败（[ttsFailureIsPerLine]）或声音解析不到：记进返回的
@@ -729,7 +739,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
   >
   _synthesizeChapter({
     required TtsRenderJob job,
-    required TtsRenderChapter chapter,
+    required List<int> planIndices,
     required List<String> keys,
     required String Function(int planIndex) textOf,
     required TtsDirection Function(int planIndex) directionOf,
@@ -744,7 +754,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
   }) async {
     final TtsChapterSorting<_SentenceVoice> sorted = sortTtsChapterSentences(
       keys: keys,
-      planIndices: chapter.planIndices,
+      planIndices: planIndices,
       textOf: textOf,
       directionOf: directionOf,
       voiceOf: voiceOf,

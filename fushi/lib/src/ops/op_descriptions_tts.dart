@@ -4,8 +4,10 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show audiobookRegistrationRevision, restoreAudiobookRegistration;
+import 'package:fushi/src/media/package/media_package_io.dart'
+    show MediaPackageUndoResult;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart'
-    show MangaPackageUndoResult, revertMangaAudioPackageImport;
+    show revertMangaAudioPackageImport;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/ops/ctl_tts_batch.dart' show revertMangaLineBatch;
 import 'package:fushi/src/ops/ctl_tts_package_routes.dart'
@@ -845,7 +847,7 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
           if (task != null && !task.isTerminal) {
             return const OpUndoOutcome.failed('导入还在进行，结束后再撤销');
           }
-          final MangaPackageUndoResult result =
+          final MediaPackageUndoResult result =
               await revertMangaAudioPackageImport(
                 deps.appModel,
                 '$runId',

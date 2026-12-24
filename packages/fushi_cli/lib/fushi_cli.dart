@@ -39,6 +39,7 @@ export 'src/ops/op_routes.dart';
 export 'src/ops/op_spec.dart';
 export 'src/ops/op_task_watch.dart';
 export 'src/ops/declared_op_specs.dart';
+export 'src/ops/specs/audiobook_package_ops.dart';
 export 'src/ops/specs/dictionary_ops.dart';
 export 'src/ops/specs/download_job_ops.dart';
 export 'src/ops/specs/download_ops.dart';

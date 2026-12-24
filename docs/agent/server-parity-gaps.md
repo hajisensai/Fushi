@@ -333,6 +333,11 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.studio.render` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cancel` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.retry` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `audiobook.package.export` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.plan` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.import` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.task` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.cancel` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `url.probe` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
 | `url.import` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
 | `video.discovery.search` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
@@ -542,4 +547,5 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   no voice presets and no render queue, so the server catalog has no `server.tts.*`
   counterpart and `fushi_server ctl` has no `tts-studio` group. Serving them would first need
   a server TTS host (providers, preset store, `TtsRenderQueue` with a durable job dir, ffmpeg
-  encode) — not a wiring change.
+  encode) — not a wiring change. The `audiobook.package.*` ops (`.fushi-audiobook` export / import) are
+  app-only too: cast, series profiles and character avatars are stored and merged by the app.

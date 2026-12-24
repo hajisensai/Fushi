@@ -26,6 +26,7 @@ import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_prompt.dart';
@@ -72,6 +73,35 @@ Future<TtsCast> annotateTtsCast({
   required void Function(int done, int total) onProgress,
   required Future<void> cancelled,
   void Function(String phase, int done, int total)? onPhase,
+}) async {
+  try {
+    return await runTtsCastAiEdit(
+      bookKey,
+      () => _annotateTtsCast(
+        appModel: appModel,
+        bookKey: bookKey,
+        plan: plan,
+        sections: sections,
+        skipAnnotated: skipAnnotated,
+        onProgress: onProgress,
+        cancelled: cancelled,
+        onPhase: onPhase,
+      ),
+    );
+  } on TtsCastPackageBusy {
+    throw const TtsCastAnnotateFailure('package_busy');
+  }
+}
+
+Future<TtsCast> _annotateTtsCast({
+  required AudioProductionHost appModel,
+  required String bookKey,
+  required TtsBookPlan plan,
+  required Set<int> sections,
+  required bool skipAnnotated,
+  required void Function(int done, int total) onProgress,
+  required Future<void> cancelled,
+  required void Function(String phase, int done, int total)? onPhase,
 }) async {
   final AiProviderConfig? provider = resolveTtsCastProvider(appModel);
   if (provider == null) throw const TtsCastAnnotateFailure('no_ai_provider');
