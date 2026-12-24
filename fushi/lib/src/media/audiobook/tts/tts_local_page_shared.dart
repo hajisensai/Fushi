@@ -9,9 +9,8 @@
 library;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_preset_defaults.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
-    show newTtsPresetId, ttsDefaultParams;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';

@@ -33,12 +33,11 @@ import 'package:fushi/src/media/audiobook/asr_models_settings_section.dart'
     show asrModelDownloads, listedAsrModelPacks;
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart'
     show AudiobookSpeedSlider;
+import 'package:fushi/src/media/audiobook/tts/tts_preset_defaults.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart'
     show localInstallRemoveFailureText, ttsProviderLabel;
 import 'package:fushi/src/media/audiobook/tts/tts_voice_removal.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
-    show newTtsPresetId, ttsDefaultParams;
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_local_model_labels.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
