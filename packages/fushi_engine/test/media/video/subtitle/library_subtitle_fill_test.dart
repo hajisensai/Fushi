@@ -525,10 +525,45 @@ void main() {
       );
       expect(
         File(
-          p.join(root.path, 'video_subtitles', 'disc-ep2.ja.srt'),
+          p.join(
+            root.path,
+            'video_subtitles',
+            '${managedDiscSubtitleStem('ep2')}.ja.srt',
+          ),
         ).existsSync(),
         isFalse,
       );
+    });
+
+    test('旧版本文件名（没有哈希）的托管字幕已登记：仍算已有字幕，不重补（BUG-6471）', () async {
+      final SubtitleFillItem item = await scrapedDisc();
+      final File legacy = File(
+        p.join(root.path, 'video_subtitles', 'disc-ep2.ja.srt'),
+      );
+      await legacy.parent.create(recursive: true);
+      await legacy.writeAsString(_srt('こんにちは'));
+      await db.updateVideoBookSubtitleSource(
+        'ep2',
+        storedSubtitleSourceOf(legacy.path),
+      );
+      final _RecordingProvider provider = _RecordingProvider();
+      final _FakeHost host = _FakeHost(root);
+      final List<SubtitleFillOutcome> out =
+          await LibrarySubtitleFill(
+            database: db,
+            host: host,
+            backfill: VideoSubtitleBackfillService(
+              registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
+                provider,
+              ]),
+            ),
+            probe: (String _) async => VideoProbeFacts.empty,
+          ).run(<SubtitleFillItem>[
+            item,
+          ], const LibrarySubtitleFillOptions(language: 'ja'));
+      expect(out.single.action, SubtitleFillAction.alreadyCovered);
+      expect(provider.lastRequest, isNull);
+      expect(host.calls, isEmpty);
     });
 
     test('命中率低：判不是这个版本，改用 ASR 稿', () async {
@@ -605,7 +640,7 @@ void main() {
       final String downloaded = p.join(
         root.path,
         'video_subtitles',
-        'disc-ep2.ja.srt',
+        '${managedDiscSubtitleStem('ep2')}.ja.srt',
       );
       expect(o.path, downloaded);
       expect(File(downloaded).existsSync(), isTrue);
