@@ -140,6 +140,8 @@ void main() {
           'c':
               '<h2>解説</h2><p>これは本文であって目録ではない。</p>'
               '${list('', <String, String>{'x': '甲'})}',
+          for (final String key in <String>['a1', 'a2', 'b1'])
+            key: '<p>$key</p>',
         },
         <SpecialKeyGroup>[_group(':about')],
       );

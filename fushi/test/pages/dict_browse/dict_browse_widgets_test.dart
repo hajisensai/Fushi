@@ -1191,6 +1191,8 @@ void main() {
           ':about':
               '<ul><li>凡例<ul><li><a href="entry://HR1">編者のことば</a></li></ul></li>'
               '<li>索引<ul><li><a href="entry://NAN">難読語索引</a></li></ul></li></ul>',
+          'HR1': '<p>x</p>',
+          'NAN': '<p>x</p>',
         },
       ),
       groupOf: (_) => _group,
