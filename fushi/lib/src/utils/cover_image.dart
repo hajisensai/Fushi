@@ -62,7 +62,11 @@ ImageProvider? presentCoverImage(
 /// 把一张来路不明的封面换成按 [width] 解码：封面多半已包过一层 [ResizeImage]，而它
 /// 不能嵌套（内层断言 `getTargetSize == null`，图直接加载失败），所以先剥掉再包；
 /// [AvifFileImage] 自带宽度上限，换掉上限即可。
+///
+/// 与 [resizedFileImage] 一样把 [width] 记进 [_resizedFileImageWidths]：同路径覆盖写
+/// 后这个宽度的旧解码也要清掉。
 ImageProvider redecodedImage(ImageProvider source, {required int width}) {
+  _resizedFileImageWidths.add(width);
   ImageProvider base = source;
   while (base is ResizeImage) {
     base = base.imageProvider;
@@ -71,6 +75,34 @@ ImageProvider redecodedImage(ImageProvider source, {required int width}) {
       ? AvifFileImage(base.file, maxWidth: width)
       : ResizeImage(base, width: width, allowUpscaling: false);
 }
+
+/// [source] 套着比 [width] 小的解码上限时换成按 [width] 解码；没有上限、或上限已够
+/// 大的原样返回（多包一层就是多一次解码，远端图还会多一次下载）。
+ImageProvider decodedAtLeast(ImageProvider source, {required int width}) {
+  final int? cap = switch (source) {
+    final ResizeImage image => image.width,
+    final AvifFileImage image => image.maxWidth,
+    _ => null,
+  };
+  return cap == null || cap >= width
+      ? source
+      : redecodedImage(source, width: width);
+}
+
+/// 整宽横幅的解码宽度档位（物理像素）。最高一档封顶内存：2560×1440 约 14 MB。
+const List<int> _kBannerDecodeSteps = <int>[
+  kLocalCoverDecodePixelWidth,
+  1280,
+  1920,
+  2560,
+];
+
+/// 横幅画成 [physicalWidth] 物理像素宽时该用的解码宽度：取不小于它的最近一档。分档
+/// 而不是逐像素跟随——宽度是 [ImageCache] 键的一部分，拖动窗口时每一帧都会是新键。
+int bannerDecodeWidth(double physicalWidth) => _kBannerDecodeSteps.firstWhere(
+  (int step) => step >= physicalWidth,
+  orElse: () => _kBannerDecodeSteps.last,
+);
 
 /// 本进程里 [resizedFileImage] 出现过的全部解码宽度（含默认 720）。
 ///

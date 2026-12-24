@@ -467,6 +467,14 @@ class _OrderableSectionTabsState<T extends Object>
   @override
   Widget build(BuildContext context) {
     final SectionTabOrderStore? store = resolveSectionTabOrderStore(context);
+    return SectionTabOrderBuilder(
+      store: store,
+      orderKeys: <String>{widget.orderKey},
+      builder: (BuildContext context) => _buildTabs(context, store),
+    );
+  }
+
+  Widget _buildTabs(BuildContext context, SectionTabOrderStore? store) {
     final List<LibrarySectionTab<T>> shown = orderSectionTabs(
       widget.owner.tabs,
       _storedIds(store),
