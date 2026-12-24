@@ -685,9 +685,9 @@ void main() {
       expect(SmoothWheelScrollScope.isRewinding, isFalse);
     });
 
-    testWidgets('复现对照：TickerMode 静音时滚轮与 animateTo 均无法推进，而 jumpTo 仍可用且诊断环立即标记 tickerMuted', (
-      WidgetTester tester,
-    ) async {
+    testWidgets(
+      '复现对照：TickerMode 静音时滚轮与 animateTo 均无法推进，而 jumpTo 仍可用且诊断环立即标记 tickerMuted',
+      (WidgetTester tester) async {
       final ScrollController controller = ScrollController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(
