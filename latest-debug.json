@@ -15,13 +15,13 @@
       "version": "1.3.3-debug.9114"
     },
     {
-      "name": "fushi-3.4.2-debug.39671-macos-arm64.zip",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39671-macos-arm64.zip",
-      "releaseSequence": 39671,
-      "tag": "v3.4.2-debug.39671+f9e5b31",
-      "version": "3.4.2-debug.39671",
-      "size": 295698644,
-      "sha256": "f54fc6eed25e2aff0f41754c5a6891535c688caed25ba7890a99c3a198aec6c0",
+      "name": "fushi-3.4.2-debug.39764-macos-arm64.zip",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39764-macos-arm64.zip",
+      "releaseSequence": 39764,
+      "tag": "v3.4.2-debug.39764+6bf9c96",
+      "version": "3.4.2-debug.39764",
+      "size": 295762413,
+      "sha256": "af937643aa2afef2421c7bcf60ff103a2574421211a8afa0864a45dac40af209",
       "dbSchemaVersion": 191
     },
     {
