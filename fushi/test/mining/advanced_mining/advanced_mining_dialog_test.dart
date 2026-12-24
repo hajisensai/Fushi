@@ -12,7 +12,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout_editor.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_manga_panels.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_sections.dart'
-    show formatAdvancedMiningStepSize;
+    show AdvancedMiningPreviewButton, formatAdvancedMiningStepSize;
 import 'package:fushi/src/mining/advanced_mining/manga_crop_selector.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';

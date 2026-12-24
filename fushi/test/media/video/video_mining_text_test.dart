@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
@@ -122,7 +123,9 @@ void main() {
     });
 
     test('入队：聊天文本 + 未留白、已计入字幕延迟的窗', () async {
-      final FushiDatabase db = FushiDatabase(NativeDatabase.memory());
+      final FushiDatabase db = FushiDatabase.forTesting(
+        DatabaseConnection(NativeDatabase.memory()),
+      );
       addTearDown(db.close);
       final WebMineQueueStore store = WebMineQueueStore(db);
       final WebVideoMineSnapshot s = snapshot('https://www.netflix.com/w/1');

@@ -4,7 +4,7 @@ import 'package:test/test.dart';
 import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show AnkiNoteHandle, SubtitleTrackTexts;
+    show AnkiNoteHandle, SubtitleCueTiming, SubtitleTrackTexts;
 import 'package:fushi_core/fushi_core.dart';
 
 /// 记下每条 SELECT 的 SQL：窄查询的测试断言它们不碰 `fields_json`。

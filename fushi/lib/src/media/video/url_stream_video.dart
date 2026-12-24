@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show
         isYoutubeUrl,
+        pickYoutubeStillVideoUrl,
         resolveYoutubeAudioStream,
         youtubeVideoIdOrNull,
         YoutubeAudioStream,
