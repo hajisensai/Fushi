@@ -6,7 +6,6 @@ import 'package:sqlite3/common.dart' show CommonDatabase;
 
 import 'package:fushi_engine/media/video/download/video_library_presence.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_engine/media/video/video_filename_parser.dart';
 
 const int _nowAt = 1000;
 const String _provider = 'anilist';
@@ -609,9 +608,6 @@ void main() {
   );
 
   group('VideoEpisodeNumbering', () {
-    LocalEpisodeKey unstated(int episode) =>
-        LocalEpisodeKey(1, episode, VideoSeasonSource.unspecified);
-
     test('no anchors keeps release numbering', () {
       expect(VideoEpisodeNumbering.identity.canonicalOf(2, 7), (2, 7));
       expect(VideoEpisodeNumbering.identity.canonicalKeyOf(1, 0), isNull);
@@ -619,12 +615,11 @@ void main() {
 
     test('extends the nearest anchor offset within the release season', () {
       final VideoEpisodeNumbering numbering = VideoEpisodeNumbering.fromAnchors(
-        <({LocalEpisodeKey release, (int, int) canonical})>[
+        <({(int, int) release, (int, int) canonical})>[
           // 绝对集号：发布 13..14 是第 2 季 1..2。
-          for (int e = 1; e <= 12; e++)
-            (release: unstated(e), canonical: (1, e)),
-          (release: unstated(13), canonical: (2, 1)),
-          (release: unstated(14), canonical: (2, 2)),
+          for (int e = 1; e <= 12; e++) (release: (1, e), canonical: (1, e)),
+          (release: (1, 13), canonical: (2, 1)),
+          (release: (1, 14), canonical: (2, 2)),
         ],
       );
       expect(numbering.canonicalOf(1, 5), (1, 5));
@@ -637,9 +632,9 @@ void main() {
 
     test('falls back to the nearest anchor above when none is below', () {
       final VideoEpisodeNumbering numbering = VideoEpisodeNumbering.fromAnchors(
-        <({LocalEpisodeKey release, (int, int) canonical})>[
-          (release: unstated(3), canonical: (1, 4)),
-          (release: unstated(4), canonical: (1, 5)),
+        <({(int, int) release, (int, int) canonical})>[
+          (release: (1, 3), canonical: (1, 4)),
+          (release: (1, 4), canonical: (1, 5)),
         ],
       );
       expect(numbering.canonicalOf(1, 0), (1, 1));

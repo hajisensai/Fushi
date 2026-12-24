@@ -40,82 +40,52 @@ final RegExp _episodeKeyEpisodePattern = RegExp(r'E(\d+)$');
 /// 对齐、识别词偏移、多季绝对集号重定向、AniDB 逐集链接）只经这份绑定落库，这里读的
 /// 就是它们的结果，不另写任何一条编号规则。
 ///
-/// 编号分两种：**写着季号的**（`S02E04`、`Season 2/` 下的文件）只在那一季的锚点里找；
-/// **没写季号的**（`[Sub] Show - 04`）优先在同样没写季号的文件名里找——目录是用户自己
-/// 建的，`Show Season 2/[Sub] Show - 01.mkv` 说明这个发布组的 `- 01` 就是第 2 季第 1 集。
-/// 但这类文件名分属几个季目录时，光凭 `- 04` 分不清是哪一季，退回按缺省季找。
-///
 /// 正好落在锚点上的编号取锚点的规范季集；没有锚点的编号（订阅里新发布的下一集、尚未
-/// 入库的任务文件）沿用同一组里最近锚点的偏移——先找比它小的最近锚点，没有再找比它
-/// 大的；这一组一个锚点都没有时原样返回。
+/// 入库的任务文件）沿用同一季里最近锚点的偏移——先找比它小的最近锚点，没有再找比它
+/// 大的；这一季一个锚点都没有时原样返回。
 ///
 /// 已知局限：锚点的「发布编号」取自库内文件名。文件被整理成规范编号重命名后，锚点
 /// 退化为恒等，换算也随之恒等。
 class VideoEpisodeNumbering {
-  const VideoEpisodeNumbering._(this._anchorsBySeason, this._unstatedAnchors);
+  const VideoEpisodeNumbering._(this._anchorsBySeason);
 
-  /// 由「库内文件的编号 → 规范编号」锚点建换算；同一编号有多个锚点时取规范编号最小的。
+  /// 由「发布编号 → 规范编号」锚点建换算；同一发布编号有多个锚点时取规范编号最小的。
   factory VideoEpisodeNumbering.fromAnchors(
-    Iterable<({LocalEpisodeKey release, (int, int) canonical})> anchors,
+    Iterable<({(int, int) release, (int, int) canonical})> anchors,
   ) {
-    final Map<int, Map<int, (int, int)>> stated = <int, Map<int, (int, int)>>{};
-    final Map<int, (int, int)> unstated = <int, (int, int)>{};
-    final Set<int?> unstatedContexts = <int?>{};
-    void add(Map<int, (int, int)> into, int episode, (int, int) canonical) {
-      final (int, int)? current = into[episode];
-      if (current == null || _compareKeys(canonical, current) < 0) {
-        into[episode] = canonical;
+    final Map<(int, int), (int, int)> byRelease = <(int, int), (int, int)>{};
+    for (final ({(int, int) release, (int, int) canonical}) anchor in anchors) {
+      final (int, int)? current = byRelease[anchor.release];
+      if (current == null || _compareKeys(anchor.canonical, current) < 0) {
+        byRelease[anchor.release] = anchor.canonical;
       }
     }
-
-    for (final ({LocalEpisodeKey release, (int, int) canonical}) anchor
-        in anchors) {
-      final LocalEpisodeKey release = anchor.release;
-      add(
-        stated[release.season] ??= <int, (int, int)>{},
-        release.episode,
-        anchor.canonical,
+    final Map<int, List<_NumberingAnchor>> bySeason =
+        <int, List<_NumberingAnchor>>{};
+    byRelease.forEach(((int, int) release, (int, int) canonical) {
+      (bySeason[release.$1] ??= <_NumberingAnchor>[]).add(
+        _NumberingAnchor(release.$2, canonical),
       );
-      if (release.source == VideoSeasonSource.fileName) continue;
-      add(unstated, release.episode, anchor.canonical);
-      unstatedContexts.add(release.statedSeason);
-    }
-    return VideoEpisodeNumbering._(
-      <int, List<_NumberingAnchor>>{
-        for (final MapEntry<int, Map<int, (int, int)>> entry in stated.entries)
-          entry.key: _sorted(entry.value),
-      },
-      unstatedContexts.length == 1
-          ? _sorted(unstated)
-          : const <_NumberingAnchor>[],
-    );
-  }
-
-  static List<_NumberingAnchor> _sorted(Map<int, (int, int)> anchors) =>
-      <_NumberingAnchor>[
-        for (final MapEntry<int, (int, int)> entry in anchors.entries)
-          _NumberingAnchor(entry.key, entry.value),
-      ]..sort(
+    });
+    for (final List<_NumberingAnchor> anchors in bySeason.values) {
+      anchors.sort(
         (_NumberingAnchor a, _NumberingAnchor b) =>
             a.releaseEpisode.compareTo(b.releaseEpisode),
       );
+    }
+    return VideoEpisodeNumbering._(bySeason);
+  }
 
   /// 没有任何绑定：发布编号就是规范编号。
   static const VideoEpisodeNumbering identity = VideoEpisodeNumbering._(
     <int, List<_NumberingAnchor>>{},
-    <_NumberingAnchor>[],
   );
 
   final Map<int, List<_NumberingAnchor>> _anchorsBySeason;
-  final List<_NumberingAnchor> _unstatedAnchors;
 
-  /// 发布编号 `(season, episode)` 对应的规范 `(季, 集)`。[seasonStated] = 季号是写明的；
-  /// 没写明时 [season] 只是缺省值（见类注释）。
-  (int, int) canonicalOf(int season, int episode, {bool seasonStated = true}) {
-    final List<_NumberingAnchor>? anchors =
-        !seasonStated && _unstatedAnchors.isNotEmpty
-        ? _unstatedAnchors
-        : _anchorsBySeason[season];
+  /// 发布编号 `(season, episode)` 对应的规范 `(季, 集)`。
+  (int, int) canonicalOf(int season, int episode) {
+    final List<_NumberingAnchor>? anchors = _anchorsBySeason[season];
     if (anchors == null || anchors.isEmpty) return (season, episode);
     _NumberingAnchor? below;
     _NumberingAnchor? above;
@@ -135,11 +105,10 @@ class VideoEpisodeNumbering {
   }
 
   /// 发布编号换成规范编号后的 [videoEpisodeKey]；换出来不是正片集（集号 ≤ 0）返回 null。
-  String? canonicalKeyOf(int season, int episode, {bool seasonStated = true}) {
+  String? canonicalKeyOf(int season, int episode) {
     final (int canonicalSeason, int canonicalEpisode) = canonicalOf(
       season,
       episode,
-      seasonStated: seasonStated,
     );
     if (canonicalSeason < 0 || canonicalEpisode <= 0) return null;
     return videoEpisodeKey(canonicalSeason, canonicalEpisode);
@@ -282,8 +251,8 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
         }
       }
     }
-    final List<({LocalEpisodeKey release, (int, int) canonical})> anchors =
-        <({LocalEpisodeKey release, (int, int) canonical})>[];
+    final List<({(int, int) release, (int, int) canonical})> anchors =
+        <({(int, int) release, (int, int) canonical})>[];
     final List<LocalEpisodeKey> unboundReleaseKeys = <LocalEpisodeKey>[];
     final Set<(String, int)> provenHints = <(String, int)>{};
     for (final VideoBookRow book in await database.getCollectionVideoBooks(
@@ -308,7 +277,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
           final bool proven = hint != null && hint.season == canonical.$1;
           if (proven) provenHints.add((hint.title, hint.season));
           anchors.add((
-            release: proven ? releaseKey.confirmHint() : releaseKey,
+            release: (proven ? releaseKey.confirmHint() : releaseKey).key,
             canonical: canonical,
           ));
         }
@@ -327,7 +296,6 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       final String? key = numbering.canonicalKeyOf(
         release.season,
         release.episode,
-        seasonStated: release.statedSeason != null,
       );
       if (key != null) result.add(key);
     }
@@ -367,15 +335,8 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
           file.status == VideoDownloadJobFileStatus.skipped) {
         continue;
       }
-      // 任务文件的集号是发布组编号（整理器从种子里的文件名解析）；季号可能只是整理器
-      // 填的缺省季，是不是写明的看原文件名。
-      final String? key = numbering.canonicalKeyOf(
-        season,
-        episode,
-        seasonStated:
-            season != 1 ||
-            localEpisodeOfPath(file.originalRelativePath)?.statedSeason != null,
-      );
+      // 任务文件的集号是发布组编号（整理器从种子里的文件名解析）。
+      final String? key = numbering.canonicalKeyOf(season, episode);
       if (key != null) result.add(key);
     }
   }

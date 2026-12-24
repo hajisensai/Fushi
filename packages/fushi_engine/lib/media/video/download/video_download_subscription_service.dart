@@ -1506,12 +1506,7 @@ _SubscriptionLogicalItem? _logicalItem(
         : episode <= subscription.startAfterEpisode!;
     if (beforeWindow) return null;
   }
-  return _canonicalEpisodeItem(
-    season,
-    episode,
-    numbering,
-    seasonStated: parsed.season != null || subscription.season != null,
-  );
+  return _canonicalEpisodeItem(season, episode, numbering);
 }
 
 /// 逐集发布标题的发布编号 `(季, 集)`：季取标题里的、其次订阅的、缺省 1；集号解析
@@ -1531,13 +1526,11 @@ _SubscriptionLogicalItem? _logicalItem(
 _SubscriptionLogicalItem? _canonicalEpisodeItem(
   int season,
   int episode,
-  VideoEpisodeNumbering numbering, {
-  required bool seasonStated,
-}) {
+  VideoEpisodeNumbering numbering,
+) {
   final (int canonicalSeason, int canonicalEpisode) = numbering.canonicalOf(
     season,
     episode,
-    seasonStated: seasonStated,
   );
   if (canonicalSeason <= 0 || canonicalEpisode <= 0) return null;
   return _SubscriptionLogicalItem(
@@ -1558,15 +1551,12 @@ _SubscriptionLogicalItem? _episodeItemOfTitle(
     return null;
   }
   if (subscriptionReleaseIsBatch(title)) return null;
-  final VideoNameInfo parsed = parseVideoFilename(title);
-  final (int, int)? release = _releaseEpisodeNumber(subscription, parsed);
-  if (release == null) return null;
-  return _canonicalEpisodeItem(
-    release.$1,
-    release.$2,
-    numbering,
-    seasonStated: parsed.season != null || subscription.season != null,
+  final (int, int)? release = _releaseEpisodeNumber(
+    subscription,
+    parseVideoFilename(title),
   );
+  if (release == null) return null;
+  return _canonicalEpisodeItem(release.$1, release.$2, numbering);
 }
 
 /// 换算后撞到同一集的条目谁留下：派过任务的优先，其次已有终态的，再其次先发现的。
