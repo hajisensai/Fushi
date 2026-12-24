@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// BUG-134/147 follow-up source guard（随 TODO-274 + BUG-248B + BUG-257 刷新）。
@@ -17,11 +18,22 @@ void main() {
   final String src = readVideoFushiSource();
 
   String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
+    final List<String> fromStart = src.split(startSig);
+    expect(
+      fromStart.length,
+      greaterThanOrEqualTo(2),
+      reason: 'missing $startSig',
+    );
+    final List<String> beforeEnd = fromStart
+        .sublist(1)
+        .join(startSig)
+        .split(endSig);
+    expect(
+      beforeEnd.length,
+      greaterThanOrEqualTo(2),
+      reason: 'missing $endSig after $startSig',
+    );
+    return startSig + beforeEnd.first;
   }
 
   test('mobile top bar exposes actions directly without a more menu', () {
@@ -354,21 +366,10 @@ void main() {
       // 截取 _mobileControlsTheme 方法体，断言入口都在其中，避免误把桌面主题命中算进来。
       // 搬出后它是 controls_theme.part 的末方法，原下界 _slotChipItems 在主壳、排到了它
       // 之前（合并语料 part 整体追加在主壳后），故改用 part 顶格 extension 闭合 `\n}` 作下界。
-      final int start = src.indexOf(
+      final String body = methodBody(
+        src,
         'MaterialVideoControlsThemeData _mobileControlsTheme(',
       );
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '应能定位 _mobileControlsTheme 方法',
-      );
-      final int end = src.indexOf('\n}', start);
-      expect(
-        end,
-        greaterThan(start),
-        reason: '应能界定 _mobileControlsTheme 方法体范围',
-      );
-      final String body = src.substring(start, end);
       // 顶栏按钮行出自 chrome 契约：移动主题传 desktop: false，M3E 的按钮行
       // （[_m3eTopButtonBar]）把它原样传给 slot renderer。
       expect(
@@ -459,10 +460,21 @@ void main() {
   });
 }
 
-String topButtonBarRegion(String methodBody) {
-  final int top = methodBody.indexOf('topButtonBar:');
-  final int bottom = methodBody.indexOf('bottomButtonBar:');
-  expect(top, greaterThanOrEqualTo(0), reason: 'missing topButtonBar');
-  expect(bottom, greaterThan(top), reason: 'missing bottomButtonBar');
-  return methodBody.substring(top, bottom);
+String topButtonBarRegion(String body) {
+  final List<String> fromTop = body.split('topButtonBar:');
+  expect(
+    fromTop.length,
+    greaterThanOrEqualTo(2),
+    reason: 'missing topButtonBar',
+  );
+  final List<String> beforeBottom = fromTop
+      .sublist(1)
+      .join('topButtonBar:')
+      .split('bottomButtonBar:');
+  expect(
+    beforeBottom.length,
+    greaterThanOrEqualTo(2),
+    reason: 'missing bottomButtonBar',
+  );
+  return 'topButtonBar:${beforeBottom.first}';
 }

@@ -53,19 +53,7 @@ void main() {
       '\r\n',
       '\n',
     );
-    final int start = episodeSrc.indexOf('Future<void> _switchEpisode(');
-    expect(start, isNonNegative, reason: '找不到 _switchEpisode 方法');
-    // 方法体终点锚：下一个 `\n  /// ` 文档注释（_showEpisodeList 前）。
-    final int end = episodeSrc.indexOf('\n  /// ', start);
-    expect(end, greaterThan(start), reason: '找不到 _switchEpisode 方法体终点');
-    // 掩掉注释，避免注释里提到的符号被 contains / indexOf 先命中。
-    // [maskComments] 等长（行注释 + 块注释一起换成空白、字符串字面量原样保留），
-    // 所以下面所有顺序判据的下标仍与原文对齐——旧的「整行以 // 开头就丢掉」既放行
-    // 块注释与行尾注释，又会让 indexOf 的下标与原文错位。
-    //
-    // 窗口本身只能在**原文**上切：`_switchEpisode` 方法体的终点锚是下一条文档
-    // 注释 `\n  /// `，掩码之后它变成空白就找不着了。
-    switchBody = maskComments(episodeSrc.substring(start, end));
+    switchBody = methodBody(episodeSrc, 'Future<void> _switchEpisode(');
 
     fullscreenSrc = maskComments(
       fullscreenPart.readAsStringSync().replaceAll('\r\n', '\n'),
@@ -357,13 +345,9 @@ void main() {
     );
     // 调用点（_scheduleInitialFullscreenIfNeeded）只在「栈上已有全屏路由」时放手，
     // 其余一律交给 push 内部——把翻假搬回调用点即转红。
-    final int scheduleIdx = fullscreenSrc.indexOf(
-      'void _scheduleInitialFullscreenIfNeeded()',
-    );
-    expect(scheduleIdx, isNonNegative);
-    final String scheduleBody = fullscreenSrc.substring(
-      scheduleIdx,
-      pushDefIdx,
+    final String scheduleBody = methodBody(
+      fullscreenSrc,
+      'VideoInitialFullscreenStep _attemptInitialFullscreen()',
     );
     expect(
       'unawaited(_pushNeutralizedVideoFullscreen(ctx))'
@@ -389,13 +373,9 @@ void main() {
       reason: '已全屏分支应 return，push 只在门外发生',
     );
     // 释放方法幂等且真的退原生全屏。
-    final int releaseDefIdx = fullscreenSrc.indexOf(
+    final String releaseBody = methodBody(
+      fullscreenSrc,
       'void _releaseHandedOverNativeFullscreen()',
-    );
-    expect(releaseDefIdx, isNonNegative);
-    final String releaseBody = fullscreenSrc.substring(
-      releaseDefIdx,
-      fullscreenSrc.indexOf('\n  }', releaseDefIdx),
     );
     expect(
       releaseBody.contains('if (!_ownsHandedOverNativeFullscreen) return;'),

@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_long_press_speed_badge.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   group('VideoLongPressSpeedBadge（徽章跟随指针）', () {
     Widget wrap(Offset position, double speed) {
@@ -78,16 +80,12 @@ void main() {
       final String src = readSource(
         'lib/src/pages/implementations/video_fushi/speed.part.dart',
       ).readAsStringSync();
-      final int startIdx = src.indexOf('_handleVideoLongPressStart(');
-      final int moveIdx = src.indexOf('_handleVideoLongPressMoveUpdate(');
-      final int endIdx = src.indexOf('_handleVideoLongPressEnd(');
-      final int adjustIdx = src.indexOf('Future<void> _adjustSpeed(');
-      expect(startIdx, greaterThan(0));
-      expect(moveIdx, greaterThan(startIdx));
-      expect(endIdx, greaterThan(moveIdx));
-      final String startBody = src.substring(startIdx, moveIdx);
-      final String moveBody = src.substring(moveIdx, endIdx);
-      final String endBody = src.substring(endIdx, adjustIdx);
+      final String startBody = methodBody(src, '_handleVideoLongPressStart(');
+      final String moveBody = methodBody(
+        src,
+        '_handleVideoLongPressMoveUpdate(',
+      );
+      final String endBody = methodBody(src, '_handleVideoLongPressEnd(');
       // start/move 用指针 localPosition 驱动徽章跟随（非固定 topLeft OSD）。
       expect(
         startBody.contains('_longPressSpeedBadge.value =') &&

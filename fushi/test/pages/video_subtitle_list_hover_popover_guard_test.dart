@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：**hover 触发**的音量/倍速轻浮层不得关闭 push-aside 字幕列表（BUG-792）。
@@ -24,13 +25,8 @@ void main() {
 
   /// 切 `_showControlPopover` 的**方法定义体**（signature 到下一个方法 `_hideControlPopover`）。
   /// 用 `void _showControlPopover(` 精确锚定定义，避开调用点 `_showControlPopover(kind`。
-  String showControlPopoverBody() {
-    final int start = src.indexOf('void _showControlPopover(');
-    expect(start, greaterThan(-1), reason: '应有 _showControlPopover 方法定义');
-    final int end = src.indexOf('void _hideControlPopover()', start);
-    expect(end, greaterThan(start), reason: '需有 _hideControlPopover 作为方法体终点');
-    return src.substring(start, end);
-  }
+  String showControlPopoverBody() =>
+      methodBody(src, 'void _showControlPopover(');
 
   test(
     'BUG-792：_showControlPopover 不得关闭 push-aside 字幕列表（hover 触发的轻浮层与字幕列表共存）',
@@ -47,14 +43,7 @@ void main() {
   );
 
   test('对照锚定：点击触发的 overlay 面板 _showVideoSidePanel 仍互斥关闭字幕列表（遮挡右栏合理）', () {
-    final int showStart = src.indexOf('void _showVideoSidePanel(');
-    expect(showStart, greaterThan(-1), reason: '应有 _showVideoSidePanel 方法');
-    final int showEnd = src.indexOf(
-      '\n  void _hideVideoSidePanel()',
-      showStart,
-    );
-    expect(showEnd, greaterThan(showStart));
-    final String showBody = src.substring(showStart, showEnd);
+    final String showBody = methodBody(src, 'void _showVideoSidePanel(');
     expect(
       showBody.contains('_subtitleListVisible.value = false'),
       isTrue,
@@ -67,17 +56,10 @@ void main() {
   test(
     '回归锚定：轻浮层由 _controlPopoverAnchor 的 MouseRegion.onEnter（hover）触发 _showControlPopover',
     () {
-      final int anchorStart = src.indexOf('Widget _controlPopoverAnchor({');
-      expect(
-        anchorStart,
-        greaterThan(-1),
-        reason: '应有 _controlPopoverAnchor helper',
+      final String anchorBody = methodBody(
+        src,
+        'Widget _controlPopoverAnchor({',
       );
-      final int anchorEnd = src.indexOf(
-        '\n  ',
-        src.indexOf('child: anchored,', anchorStart),
-      );
-      final String anchorBody = src.substring(anchorStart, anchorEnd);
       expect(
         anchorBody.contains('MouseRegion('),
         isTrue,

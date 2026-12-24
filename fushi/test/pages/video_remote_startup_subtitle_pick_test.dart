@@ -218,11 +218,11 @@ void main() {
           'lib/src/sync/jellyfin_video_client.dart',
         ).readAsStringSync().replaceAll('\r\n', '\n'),
       );
-      final int at = src.indexOf('RemoteVideoEmbeddedSubtitleTrack(');
-      expect(at, greaterThan(-1));
-      final int end = src.indexOf('\n        ),', at);
-      expect(end, greaterThan(at));
-      expect(src.substring(at, end).contains('isDefault: s.isDefault'), isTrue);
+      const String marker = 'RemoteVideoEmbeddedSubtitleTrack(';
+      expect(
+        enclosingCall(src, anchorIndex(src, marker) + marker.length).text,
+        contains('isDefault: s.isDefault'),
+      );
     });
   });
 
@@ -230,10 +230,7 @@ void main() {
     late String load;
     setUpAll(() {
       final String src = maskComments(readVideoFushiSource());
-      final int start = src.indexOf('Future<void> _loadRemoteStream(');
-      expect(start, greaterThan(-1));
-      final int end = src.indexOf('\n  }\n', start);
-      load = src.substring(start, end);
+      load = methodBody(src, 'Future<void> _loadRemoteStream(');
     });
 
     test('没有持久化选择时才自动挑轨，偏好取主字幕语言偏好', () {
@@ -269,19 +266,17 @@ void main() {
       expect(load.contains('setRemoteSubtitleSource('), isFalse);
       // 服务器抽不出、起播后交 libmpv 回落时，_showRemoteEmbeddedTrackViaPlayer 默认会
       // 记住选择：起播这一处必须只在重放持久化选择时才记，自动挑中的轨不得被固化。
-      final int fallbackAt = load.indexOf(
+      final List<String> fromFallback = load.split(
         '? _showRemoteEmbeddedTrackViaPlayer(',
       );
-      expect(fallbackAt, greaterThan(-1));
-      final int graphicAt = load.indexOf(
-        ': _showRemoteGraphicTrackViaPlayer(',
-        fallbackAt,
-      );
-      expect(graphicAt, greaterThan(fallbackAt));
+      expect(fromFallback.length, greaterThanOrEqualTo(2));
+      final List<String> beforeGraphic = fromFallback
+          .sublist(1)
+          .join('? _showRemoteEmbeddedTrackViaPlayer(')
+          .split(': _showRemoteGraphicTrackViaPlayer(');
+      expect(beforeGraphic.length, greaterThanOrEqualTo(2));
       expect(
-        load
-            .substring(fallbackAt, graphicAt)
-            .contains('remember: persistedSub != null'),
+        beforeGraphic.first.contains('remember: persistedSub != null'),
         isTrue,
       );
     });

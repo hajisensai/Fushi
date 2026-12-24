@@ -42,11 +42,7 @@ void main() {
   });
 
   test('判据的四个输入都从真实来源取，没有写死', () {
-    final int start = src.indexOf('Widget _buildVideoSlimProgressBar(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('Widget _miniWindowIconButton(', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = methodBody(src, 'Widget _buildVideoSlimProgressBar(');
 
     expect(
       body.contains('preferenceEnabled: enabled'),
@@ -73,9 +69,7 @@ void main() {
   });
 
   test('用播放器 chrome 的主题色口径，不是裸 colorScheme.primary', () {
-    final int start = src.indexOf('Widget _buildVideoSlimProgressBar(');
-    final int end = src.indexOf('Widget _miniWindowIconButton(', start);
-    final String body = src.substring(start, end);
+    final String body = methodBody(src, 'Widget _buildVideoSlimProgressBar(');
     // 两条都剥注释再判（[containsCodeLine]）：要求型断言下「实现删光、字面量留在
     // 注释里」是合法的骗绿写法；反过来负向断言不剥注释会被本文件自己的说明性注释
     // 命中（本守卫第一版就栽在这上面）。
@@ -97,9 +91,7 @@ void main() {
 
   group('点击跳转', () {
     test('细线接上跳转回调，且被四个遮挡门控管着', () {
-      final int start = src.indexOf('Widget _buildVideoSlimProgressBar(');
-      final int end = src.indexOf('Widget _miniWindowIconButton(', start);
-      final String body = src.substring(start, end);
+      final String body = methodBody(src, 'Widget _buildVideoSlimProgressBar(');
       expect(
         containsCodeLine(body, 'onSeekFraction:'),
         isTrue,
