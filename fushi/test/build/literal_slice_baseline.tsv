@@ -106,7 +106,6 @@ test/epub/epub_book_utils_test.dart	1
 test/epub/import_residue_startup_sweep_test.dart	1
 test/feedback/feedback_push_wiring_guard_test.dart	1
 test/feedback/feedback_reply_background_test.dart	2
-test/floating_ball/desktop_system_ball_native_guard_test.dart	5
 test/floating_ball/screen_ocr_card_frame_test.dart	1
 test/floating_ball/screen_ocr_launch_latch_guard_test.dart	1
 test/floating_ball/screen_ocr_session_and_card_image_guard_test.dart	2
@@ -236,7 +235,6 @@ test/media/manga/manga_page_turn_zoom_reset_js_test.dart	1
 test/media/manga/manga_pan_ownership_test.dart	2
 test/media/manga/manga_panel_detection_offload_guard_test.dart	2
 test/media/manga/manga_reader_mode_split_wiring_guard_test.dart	2
-test/media/manga/manga_reader_transforms_js_test.dart	5
 test/media/manga/manga_stats_dwell_guard_test.dart	1
 test/media/manga/manga_swipe_follow_js_test.dart	1
 test/media/manga/manga_swipe_sensitivity_test.dart	1
@@ -832,7 +830,6 @@ test/utils/background_keyed_derivation_test.dart	1
 test/utils/collection_exporter_platform_guard_test.dart	1
 test/utils/misc/ios_update_landing_test.dart	1
 test/utils/misc/local_audio_query_offload_test.dart	1
-test/utils/misc/lookup_word_audio_native_route_test.dart	5
 test/utils/misc/platform_updater_test.dart	1
 test/utils/misc/sentence_audio_ffmpeg_routing_guard_test.dart	1
 test/utils/misc/tts_channel_native_attach_test.dart	1
