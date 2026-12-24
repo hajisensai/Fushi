@@ -100,7 +100,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 ## 验证
 
 - 文档改动：`git diff --cached --check` 即可。
-- 本机重活一律经 heavy.dart：在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`flutter test` / `analyze` / `build` / `gradlew` / `run_windows_itest.ps1`），由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
+- 本机重活自动进调度器：原命令照常敲（`flutter test` / `analyze` / `build` / `gradlew` / `cargo` / `ctest` 等），hook 改写成经 heavy.dart 跑，仓库脚本自己进；hook 不在的地方手写 `dart tool/heavy.dart -- <原命令>`。由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
 - 开 PR 不跑全量，合并时跑一次：开发分支 push / 开 PR 前本机不跑全量 `flutter analyze`，`dart format` + 定向测试做完就推，定向 `dart analyze <改动文件>` 也不跑（单个 app 文件就要约 10 GB 内存），PR 上的 analyze 由 CI 快门跑。全量 analyze 只由合并任务的本机门 `local_gate.dart` 在集成 PR 头提交上跑一次（批量合并只在集成结果上跑一次）。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
 - 等待不烧缓存（实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由合并任务在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
 - PR CI 默认只跑快门（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。不为全量空等：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[ci.md](docs/agent/ci.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
