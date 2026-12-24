@@ -45,13 +45,10 @@ void main() {
   ).readAsStringSync();
 
   // 钩子回调本体（HookProc 到它的收尾大括号）——所有「吞 / 放行」判定都必须在这里。
-  final int procStart = hookSrc.indexOf('LRESULT CALLBACK HookProc(');
-  final int procEnd = hookSrc.indexOf('void HookThreadMain()');
-  final String hookProc = hookSrc.substring(procStart, procEnd);
+  final String hookProc = methodBody(hookSrc, 'LRESULT CALLBACK HookProc(');
 
   test('① 滚轮落在查词卡内必须被吞掉（BUG-1166）', () {
-    expect(procStart, greaterThan(0));
-    expect(procEnd, greaterThan(procStart));
+    expect(hookProc, isNotEmpty);
     expect(
       hookProc.contains('wparam == WM_MOUSEWHEEL') &&
           hookProc.contains('wparam == WM_MOUSEHWHEEL'),
@@ -74,26 +71,25 @@ void main() {
 
   test('② 卡片外 / 无目标的滚轮必须放行，不做全局滚轮黑洞', () {
     // 滚轮分支（点击分支在它之前，两条路的命中判定不共用）。
-    final int wheelStart = hookProc.indexOf('// BUG-1166 — 滚轮落在查词卡上');
-    expect(wheelStart, greaterThan(0));
-    final int swallow = hookProc.indexOf('return 1;', wheelStart);
-    expect(swallow, greaterThan(wheelStart));
-    final String beforeSwallow = hookProc.substring(wheelStart, swallow);
+    final String hookCode = maskComments(hookProc);
+    final RegExpMatch? wheelMatch = RegExp(
+      r'const HWND hit = WindowFromPoint\(info->pt\);[\s\S]*?return 1;',
+    ).firstMatch(hookCode);
     expect(
-      beforeSwallow.contains('WindowFromPoint(info->pt)') &&
-          beforeSwallow.contains('IsChild(target, hit)'),
+      wheelMatch,
+      isNotNull,
+      reason: '找不到滚轮分支的 WindowFromPoint .. return 1',
+    );
+    final String wheelCode = wheelMatch!.group(0)!;
+    expect(
+      wheelCode.contains('WindowFromPoint(info->pt)') &&
+          wheelCode.contains('IsChild(target, hit)'),
       isTrue,
       reason:
           '命中必须按**窗口区域**判：级联查词窗是整叠卡片的包围盒，TODO-1345 的'
           '保留地板窗横跨大半个工作区，真正可见的只有 SetWindowRgn 裁出的卡片'
           '（BUG-749）。用 GetWindowRect 判等于卡片一开就吞掉半屏滚轮',
     );
-    // 只看代码：注释里解释「为什么不能用 GetWindowRect」不算违规。
-    // 旧写法丢掉整行 `//` 开头的行，只堵住行注释一种形态——`/* GetWindowRect */`
-    // 这样的块注释、以及 `IsChild(...); // 不是 GetWindowRect` 这样的行尾注释都会
-    // 被当成真实违规（假红）。maskComments 是词法扫描，三种形态一并换成等长空白，
-    // 且对 C++ 同样适用（字符串字面量原样保留）。
-    final String wheelCode = maskComments(beforeSwallow);
     expect(
       wheelCode.contains('GetWindowRect'),
       isFalse,
@@ -245,13 +241,9 @@ void main() {
     });
 
     test('分流分支存在，且排在任何「合成消息」之前', () {
-      final int i = winSrc.indexOf(
+      final String handler = methodBody(
+        winSrc,
         'void GlobalLookupWindow::HandleGlobalWheel(',
-      );
-      expect(i, greaterThan(0));
-      final String handler = winSrc.substring(
-        i,
-        winSrc.indexOf('void GlobalLookupWindow::ForwardGlobalWheelToHost(', i),
       );
       final int branch = handler.indexOf('wheel.ctrl || wheel.alt');
       expect(
@@ -286,13 +278,9 @@ void main() {
     });
 
     test('C++ 把三个修饰键显式作为实参交给 host JS', () {
-      final int i = winSrc.indexOf(
+      final String fn = methodBody(
+        winSrc,
         'void GlobalLookupWindow::ForwardGlobalWheelToHost(',
-      );
-      expect(i, greaterThan(0), reason: '必须有这条显式携带修饰键的落地点');
-      final String fn = winSrc.substring(
-        i,
-        winSrc.indexOf('GlobalLookupWindow::GlobalLookupWindow()', i),
       );
       expect(fn.contains('handleGlobalWheel('), isTrue);
       expect(
@@ -313,11 +301,10 @@ void main() {
     });
 
     test('host JS 用参数（而非环境键状态）填 flag，且只投给命中的那一帧', () {
-      final int i = hostJs.indexOf('function handleGlobalWheel(');
-      expect(i, greaterThan(0), reason: 'host 必须有这个入口');
-      final String fn = hostJs.substring(
-        i,
-        hostJs.indexOf('function topPopupId()', i),
+      final String fn = methodBody(
+        hostJs,
+        'function handleGlobalWheel(',
+        lexicon: SourceLexicon.js,
       );
       expect(
         fn.contains('ctrlKey: !!ctrlKey'),
@@ -344,12 +331,9 @@ void main() {
     });
 
     test('方向端到端不翻：Win32 上滚 → DOM 负 deltaY → +1 档 → 字号真的变大', () {
-      final int i = winSrc.indexOf(
+      final String fn = methodBody(
+        winSrc,
         'void GlobalLookupWindow::ForwardGlobalWheelToHost(',
-      );
-      final String fn = winSrc.substring(
-        i,
-        winSrc.indexOf('GlobalLookupWindow::GlobalLookupWindow()', i),
       );
       expect(
         fn.contains(
@@ -397,11 +381,9 @@ void main() {
   });
 
   test('⑥ 窗口侧还原成真滚轮消息，走 WebView2 既有输入路', () {
-    final int i = winSrc.indexOf('void GlobalLookupWindow::HandleGlobalWheel(');
-    expect(i, greaterThan(0), reason: '窗口线程必须有滚轮落地点');
-    final String handler = winSrc.substring(
-      i,
-      winSrc.indexOf('GlobalLookupWindow::~', i),
+    final String handler = methodBody(
+      winSrc,
+      'void GlobalLookupWindow::HandleGlobalWheel(',
     );
     expect(
       handler.contains('MAKEWPARAM(static_cast<WORD>(wheel.keys)'),

@@ -334,10 +334,13 @@ void main() {
     ]..sort();
     expect(members, isNotEmpty);
     final String cargo = read('native/fushi_ios_umbrella/Cargo.toml');
-    final String deps = cargo.substring(
-      cargo.indexOf('[dependencies]'),
-      cargo.indexOf('\n[', cargo.indexOf('[dependencies]') + 1),
-    );
+    final RegExpMatch? depsMatch = RegExp(
+      r'^\[dependencies\]\n(.*?)(?=\n\[|\z)',
+      multiLine: true,
+      dotAll: true,
+    ).firstMatch(cargo);
+    expect(depsMatch, isNotNull, reason: 'Cargo.toml missing [dependencies]');
+    final String deps = depsMatch!.group(1)!;
     final List<String> declared = <String>[
       for (final RegExpMatch m in RegExp(
         r'^(fushi_[a-z0-9_]+) = \{ path = "\.\./\1"',
@@ -498,13 +501,13 @@ void main() {
       }
     });
     test('缺库检查按 required 分档：always 每个变体都查（Debug 也查），release 那档 Debug 不查', () {
-      final int register = gradle.indexOf(
-        'def registerFushiNativeCheck = { String taskName, String required ->',
-      );
-      expect(register, greaterThanOrEqualTo(0));
-      final String body = gradle.substring(
-        register,
-        gradle.indexOf('\n}\n', register),
+      final String body = balancedBlockFrom(
+        gradle,
+        anchorIndex(
+          gradle,
+          'def registerFushiNativeCheck = { String taskName, String required ->',
+        ),
+        what: 'registerFushiNativeCheck',
       );
       expect(
         body,
@@ -578,13 +581,13 @@ void main() {
           reason: 'build.gradle 的 externalNativeBuild 没指向 $owner',
         );
       }
-      final int verify = gradle.indexOf(
-        'def verifyFushiSourceBuiltNativeLibs = { Task mergeTask ->',
-      );
-      expect(verify, greaterThanOrEqualTo(0));
-      final String body = gradle.substring(
-        verify,
-        gradle.indexOf('\n}\n', verify),
+      final String body = balancedBlockFrom(
+        gradle,
+        anchorIndex(
+          gradle,
+          'def verifyFushiSourceBuiltNativeLibs = { Task mergeTask ->',
+        ),
+        what: 'verifyFushiSourceBuiltNativeLibs',
       );
       expect(
         body,
@@ -693,20 +696,16 @@ void main() {
       final String boot = maskHashComments(read('tool/bootstrap.sh'));
       // 出发布包只编进包的 prebuilt（--host-build），不编只当测试库用的那份（fushidicts 进包的
       // 由 app 的 CMake / Xcode 阶段从源码编）：bootstrap.sh 只分支，两份清单都在 native_libs.sh 里。
-      final int release = boot.indexOf(
-        r'elif [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then',
-      );
-      expect(release, greaterThanOrEqualTo(0), reason: '发布模式要单独一支');
-      final int devBranch = boot.indexOf('\nelse\n', release);
-      expect(devBranch, greaterThan(release));
+      final RegExpMatch? branches = RegExp(
+        r'elif \[ "\$\{FUSHI_RELEASE_NATIVE:-\}" = 1 \]; then\n(.*?)\nelse\n(.*?)\nfi',
+        dotAll: true,
+      ).firstMatch(boot);
+      expect(branches, isNotNull, reason: '发布模式分支缺失');
       expect(
-        boot.substring(release, devBranch),
+        branches!.group(1)!,
         contains('bash tool/native_libs.sh --release'),
       );
-      expect(
-        boot.substring(devBranch, boot.indexOf('\nfi\n', devBranch)),
-        contains('bash tool/native_libs.sh'),
-      );
+      expect(branches.group(2)!, contains('bash tool/native_libs.sh'));
       expect(boot, isNot(contains('build-env')), reason: '编库只在 native_libs.sh');
 
       final String sh = maskHashComments(read('tool/native_libs.sh'));
@@ -718,10 +717,13 @@ void main() {
         contains(r'exec "$py" tool/native_crates.py host-stale "$platform"'),
         reason: '--check 只调 host-stale（戳记判定的唯一实现）',
       );
-      final int cargo = sh.indexOf('! command -v cargo >/dev/null 2>&1; then');
-      expect(cargo, greaterThanOrEqualTo(0));
+      final RegExpMatch? cargoBlock = RegExp(
+        r'! command -v cargo >/dev/null 2>&1; then\n(.*?)\n  fi',
+        dotAll: true,
+      ).firstMatch(sh);
+      expect(cargoBlock, isNotNull, reason: '缺 cargo 检查分支缺失');
       expect(
-        sh.substring(cargo, sh.indexOf('\n  fi', cargo)),
+        cargoBlock!.group(1)!,
         contains('return 1'),
         reason: '缺 cargo 必须失败',
       );
@@ -1225,12 +1227,13 @@ void main() {
           r'for lib in $registry_libs libapp.so libflutter_linux_gtk.so; do',
         ),
       );
-      final int verify = sh.indexOf(
-        'step "verify required native libs are in the bundle"',
-      );
-      expect(verify, greaterThanOrEqualTo(0));
+      final RegExpMatch? verifyMatch = RegExp(
+        r'step "verify required native libs are in the bundle"\n(.*?)(?=\nstep "unresolved)',
+        dotAll: true,
+      ).firstMatch(sh);
+      expect(verifyMatch, isNotNull, reason: '缺出包核对步骤');
       expect(
-        sh.substring(verify, sh.indexOf('step "unresolved', verify)),
+        verifyMatch!.group(1)!,
         isNot(contains('libfushi')),
         reason: '出包核对不手写原生库的产物名',
       );
