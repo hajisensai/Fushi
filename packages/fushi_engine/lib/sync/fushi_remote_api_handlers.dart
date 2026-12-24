@@ -1,12 +1,15 @@
 import 'dart:convert';
+import 'dart:io' show HttpException;
 
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
+import 'package:fushi_engine/sync/public_word_audio_fetch.dart';
 import 'package:fushi_engine/sync/remote_source_note.dart';
 
 /// TODO-1000（BUG-530）：浏览器扩展 / 外部工具的两个远端 API（查词 `/api/lookup/dictionary`
@@ -253,11 +256,10 @@ Future<Map<String, dynamic>> buildRemoteDictionaryLookupResponse(
 /// **自包含**引用：token 仍活 → 直接取字节；已过期 → 按 `expression + reading` 重走
 /// 同一条 `lookupAudio`；两者都编成 `data:<mime>;base64,…`——与 app 内本地音频库制卡
 /// 用的引用同形（`audioRefToWebViewUrl` / `AnkiAudioRef.dataUri`，BUG-1050），AnkiConnect
-/// 与 AnkiDroid 两个 repo 都认。取不到（音频库没这个词）返 null，调用方保留原引用，
-/// 让既有 404 → `audioWarning` 诊断照常浮出，不做静默吞。
+/// 与 AnkiDroid 两个 repo 都认。取不到（音频库没这个词）返 null，由 [landPeerWordAudio]
+/// 置空并写进回包的警告，不做静默吞。
 ///
-/// 只处理本机 token 端点的引用（[remoteAudioTokenIdFromRef] 非 null）；其余（外部 http、
-/// data:、本地路径）不是短命的，原样透传。
+/// 空的 token id = 不是本机 token 的引用，直接按词条查。
 ///
 /// 重走 `lookupAudio` 时的请求由 `fields` 经 [WordAudioRequest.fromJson] 解析（词头 /
 /// 读音 / 命中原文都在制卡字段里），与查词 ♪ 同一个解析点。
@@ -301,29 +303,102 @@ WordAudioRequest mineWordAudioRequest(
 String remoteAudioLookupToDataUri(RemoteAudioLookup lookup) =>
     'data:${lookup.contentType};base64,${base64Encode(lookup.bytes)}';
 
-/// [buildRemoteMineResponse] 的前置步骤：把 `body.fields.audio` 里的本机短命 token 引用
-/// 换成 [wordAudio] 解析出的自包含引用。返回新的 body（不改入参）；无需改写时原样返回。
-/// 纯逻辑、可单测。
-Future<Map<String, dynamic>> resolveRemoteMineWordAudio(
+/// 下载对端给的公网音频地址（生产用 [fetchPublicWordAudio]，测试注入）。
+typedef PeerWordAudioFetcher = Future<RemoteAudioLookup> Function(Uri url);
+
+/// 对端制卡请求里的单词音频引用 [ref] → 本机可以放心落卡的引用（BUG-6446）。
+///
+/// 落卡侧（`AnkiAudioRef.classify`）把 `data:` 以外的值当成本机文件路径或要下载的地址，所以
+/// 对端给的值必须在这里换成自包含的 `data:` URI，本机路径与任意地址都不往下传：
+/// - `data:`：对端自带的字节，原样；
+/// - 本机签发的 token：换成字节，过期按词条重查（BUG-2189，[wordAudio]）；
+/// - http(s)：只从公网下载（[fetch]）；
+/// - 其余（对端自己的文件路径、下载不了的地址）：按词条查本机自己的音频源（[wordAudio]）。
+///
+/// 都拿不到时 `ref` 为空、`dropped` 说明原因。
+Future<({String ref, String? dropped})> landPeerWordAudio(
+  String ref,
+  Map<Object?, Object?> fields, {
+  required RemoteMineWordAudioResolver? wordAudio,
+  PeerWordAudioFetcher fetch = fetchPublicWordAudio,
+}) async {
+  if (ref.isEmpty || ref.startsWith('data:')) return (ref: ref, dropped: null);
+  final String? tokenId = remoteAudioTokenIdFromRef(ref);
+  final Uri? url = Uri.tryParse(ref);
+  String reason;
+  if (tokenId != null) {
+    reason = 'the link has expired';
+  } else if (url != null && (url.isScheme('http') || url.isScheme('https'))) {
+    try {
+      return (ref: remoteAudioLookupToDataUri(await fetch(url)), dropped: null);
+    } on HttpException catch (e) {
+      reason = '${e.message} for $ref';
+    } on Exception catch (e, st) {
+      // 细节（解析出的内网地址之类）只进本机日志，不回给对端。
+      engineLog.log('RemoteMine.fetchAudio', e, st);
+      reason = 'this device could not download $ref';
+    }
+  } else {
+    reason = 'the audio file was not sent with the card';
+  }
+  try {
+    final String? own = await wordAudio?.call(
+      tokenId ?? '',
+      tokenId == null
+          ? WordAudioRequest.fromJson(fields)
+          : mineWordAudioRequest(fields, ref),
+    );
+    if (own != null && own.isNotEmpty) return (ref: own, dropped: null);
+  } on Exception catch (e, st) {
+    engineLog.log('RemoteMine.wordAudio', e, st);
+  }
+  return (ref: '', dropped: 'Word audio unavailable: $reason');
+}
+
+/// 转发载荷（[ForwardedMinePayload] 的 wire 形状）过一遍 [landPeerWordAudio]。随附了单词音频
+/// 字节的不用处理：还原时 `audio` 会改写成随附字节的临时文件。
+Future<({ForwardedMinePayload payload, String? dropped})> _landForwarded(
   Map<String, dynamic> body, {
   required RemoteMineWordAudioResolver? wordAudio,
+  required PeerWordAudioFetcher fetch,
 }) async {
-  if (wordAudio == null) return body;
-  final Object? rawFields = body['fields'];
-  if (rawFields is! Map) return body;
-  final String audio = rawFields['audio']?.toString() ?? '';
-  final String? tokenId = remoteAudioTokenIdFromRef(audio);
-  if (tokenId == null) return body;
-  final String? durable = await wordAudio(
-    tokenId,
-    mineWordAudioRequest(rawFields, audio),
+  final ForwardedMinePayload sent = ForwardedMinePayload.fromJson(body);
+  if (sent.wordAudioBytes != null) return (payload: sent, dropped: null);
+  final Object? fields;
+  try {
+    fields = jsonDecode(sent.rawPayloadJson);
+  } on FormatException {
+    // 落卡侧同样解析不了，不会去读音频。
+    return (payload: sent, dropped: null);
+  }
+  final Object? audio = fields is Map ? fields['audio'] : null;
+  if (fields is! Map || audio is! String) return (payload: sent, dropped: null);
+  final ({String ref, String? dropped}) landed = await landPeerWordAudio(
+    audio,
+    fields,
+    wordAudio: wordAudio,
+    fetch: fetch,
   );
-  if (durable == null || durable.isEmpty) return body;
-  return <String, dynamic>{
-    ...body,
-    'fields': <String, dynamic>{...rawFields, 'audio': durable},
-  };
+  if (landed.ref == audio) return (payload: sent, dropped: null);
+  return (
+    payload: ForwardedMinePayload.fromJson(<String, dynamic>{
+      ...body,
+      'rawPayloadJson': jsonEncode(<Object?, Object?>{
+        ...fields,
+        'audio': landed.ref,
+      }),
+    }),
+    dropped: landed.dropped,
+  );
 }
+
+/// 制卡回包：卡建好了、但单词音频在入口就没拿到时，用同一个 `message` 警告位说出来。
+Map<String, dynamic> _mineResultJson(RemoteMineResult r, String? dropped) =>
+    <String, dynamic>{
+      ...r.toJson(),
+      if (r.result == MineResult.success.name && r.message == null)
+        'message': ?dropped,
+    };
 
 /// 主机按请求配置解析后的按钮。查重和制卡必须使用同一份本机覆盖项。
 class RemoteMiningButton {
@@ -341,16 +416,28 @@ class RemoteMiningButton {
 /// 回落（向后兼容浏览器扩展纯文本挖词 + 移动端）。
 /// fields 缺失/类型错时 [ImmersionMinePayload.fromJson] 抛 [FormatException]，由调用方转 400。
 /// [wordAudio]（BUG-2189）：单词音频短命 token → 自包含引用的解析器，见
-/// [resolveRemoteMineWordAudio]；null（未注入）时 fields 原样透传（旧行为）。
+/// [landPeerWordAudio]；null（未注入）时没有本机音频源可退。
 Future<Map<String, dynamic>> buildRemoteMineResponse(
   Map<String, dynamic> body, {
   required FushiRemoteMiningService mining,
   RemoteMineWordAudioResolver? wordAudio,
   RemoteMiningButton? button,
+  PeerWordAudioFetcher fetchAudio = fetchPublicWordAudio,
 }) async {
-  final ImmersionMinePayload payload = ImmersionMinePayload.fromJson(
-    await resolveRemoteMineWordAudio(body, wordAudio: wordAudio),
-  );
+  final ImmersionMinePayload payload = ImmersionMinePayload.fromJson(body);
+  // 在解析之后判：解析会还原 %xx，判过的值不能再变成别的东西。
+  String? audioDropped;
+  if (payload.fields.containsKey('audio')) {
+    final ({String ref, String? dropped}) landed = await landPeerWordAudio(
+      // JSON null 会被解析成字符串 'null'，那是「没有音频」。
+      (body['fields'] as Map)['audio'] == null ? '' : payload.fields['audio']!,
+      payload.fields,
+      wordAudio: wordAudio,
+      fetch: fetchAudio,
+    );
+    payload.fields['audio'] = landed.ref;
+    audioDropped = landed.dropped;
+  }
   // 本机模板不是表单文本，在字段解码后才写入，保留模板里的 +、%xx 等原文。
   if (button != null) {
     payload.fields[MiningRequestOverrides.wireKey] = jsonEncode(
@@ -387,7 +474,7 @@ Future<Map<String, dynamic>> buildRemoteMineResponse(
   return <String, dynamic>{
     if (landed != null) 'landed': landed.toJson(),
     if (targetUnavailable) 'targetUnavailable': true,
-    ...r.toJson(),
+    ..._mineResultJson(r, audioDropped),
   };
 }
 
@@ -399,6 +486,8 @@ Future<Map<String, dynamic>> buildSourceNoteResponse(
   String path,
   Map<String, dynamic> body, {
   required FushiRemoteSourceNoteService mining,
+  RemoteMineWordAudioResolver? wordAudio,
+  PeerWordAudioFetcher fetchAudio = fetchPublicWordAudio,
 }) async {
   switch (path) {
     case '/api/anki/source/read':
@@ -411,7 +500,11 @@ Future<Map<String, dynamic>> buildSourceNoteResponse(
         'note': note == null ? null : encodeRemoteSourceNote(note),
       };
     case '/api/anki/source/prepare':
-      final ForwardedMinePayload payload = ForwardedMinePayload.fromJson(body);
+      final ForwardedMinePayload payload = (await _landForwarded(
+        body,
+        wordAudio: wordAudio,
+        fetch: fetchAudio,
+      )).payload;
       if (payload.sourceLink == null) {
         throw const FormatException('Missing source link');
       }
@@ -443,8 +536,11 @@ Future<Map<String, dynamic>> buildSourceNoteResponse(
 Future<Map<String, dynamic>> buildForwardedMineResponse(
   Map<String, dynamic> body, {
   required FushiRemoteMiningService mining,
+  RemoteMineWordAudioResolver? wordAudio,
+  PeerWordAudioFetcher fetchAudio = fetchPublicWordAudio,
 }) async {
-  final ForwardedMinePayload payload = ForwardedMinePayload.fromJson(body);
+  final (payload: ForwardedMinePayload payload, dropped: String? audioDropped) =
+      await _landForwarded(body, wordAudio: wordAudio, fetch: fetchAudio);
   RemoteMiningTarget? landed;
   bool targetUnavailable = false;
   final RemoteMineResult r;
@@ -462,7 +558,7 @@ Future<Map<String, dynamic>> buildForwardedMineResponse(
   return <String, dynamic>{
     if (landed != null) 'landed': landed.toJson(),
     if (targetUnavailable) 'targetUnavailable': true,
-    ...r.toJson(),
+    ..._mineResultJson(r, audioDropped),
   };
 }
 

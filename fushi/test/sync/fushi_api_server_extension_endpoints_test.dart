@@ -773,7 +773,7 @@ void main() {
         expect(lookup.lastAudio, isNull);
       });
 
-      test('token 过期且音频库无此词 → 原引用保留（让 404 诊断照常浮出）', () async {
+      test('token 过期且音频库无此词 → 不往下传引用，回包说明缺音频（BUG-6446）', () async {
         await startServer(apiKey: 'k123');
         lookup.audioResult = null;
         const String stale = 'http://127.0.0.1:1/api/lookup/audio/file?id=gone';
@@ -787,19 +787,25 @@ void main() {
           auth: _basic('k123'),
         );
         expect(resp.statusCode, 200);
-        expect(mining.plainFields!['audio'], stale);
+        expect(mining.plainFields!['audio'], '');
+        expect(
+          (await _json(resp))['message'],
+          startsWith('Word audio unavailable'),
+        );
       });
 
-      test('非本机 token 的引用（外部 http / data:）原样透传', () async {
+      test('data: 原样透传；主机文件路径 / 内网地址换成本机音频源的字节（BUG-6446）', () async {
         await startServer(apiKey: 'k123');
         lookup.audioResult = RemoteAudioLookup(
           bytes: Uint8List.fromList(<int>[1]),
           contentType: 'audio/mpeg',
         );
-        for (final String ref in <String>[
-          'https://example.com/forvo/鼠.mp3',
-          'data:audio/mpeg;base64,AQ==',
+        for (final (String ref, bool own) in <(String, bool)>[
+          ('data:audio/mpeg;base64,Ag==', false),
+          ('/etc/passwd', true),
+          ('http://127.0.0.1:${server.port}/api/status', true),
         ]) {
+          lookup.lastAudio = null;
           final HttpClientResponse resp = await _post(
             server.port,
             '/api/mine',
@@ -810,8 +816,11 @@ void main() {
             auth: _basic('k123'),
           );
           expect(resp.statusCode, 200);
-          expect(mining.plainFields!['audio'], ref);
-          expect(lookup.lastAudio, isNull);
+          expect(
+            mining.plainFields!['audio'],
+            own ? 'data:audio/mpeg;base64,AQ==' : ref,
+          );
+          expect(lookup.lastAudio?.expression, own ? '鼠' : isNull);
         }
       });
 

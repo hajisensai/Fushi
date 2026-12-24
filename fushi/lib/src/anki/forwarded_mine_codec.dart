@@ -30,21 +30,28 @@ typedef DictMediaByteLoader =
 /// 读取本地文件字节（封面/音频临时文件）。默认走 `dart:io File`；文件缺失返回 null。
 typedef LocalFileByteLoader = Future<Uint8List?> Function(String path);
 
+/// 下载远程单词音频，返回本机文件路径；下不到返回 null。
+typedef RemoteAudioDownloader = Future<String?> Function(String url);
+
 /// 把一次制卡请求打包成 [ForwardedMinePayload]，媒体全部读成字节。
 ///
 /// 媒体的四个来源：封面 ← `context.coverPath`；句子音频 ←
-/// `context.sentenceAudioPath`；单词音频 ← `fields['audio']`（仅本地文件与
-/// `data:` URI 搬字节，`http` URL 原样留在 rawPayloadJson）；词典外字 ←
-/// `FushiDicts.mediaFiles`。任何一样读不到只当缺失，不影响其余。
+/// `context.sentenceAudioPath`；单词音频 ← `fields['audio']`（本地文件与
+/// `data:` URI 搬字节；`http` URL 在给了 [remoteAudioDownloader] 时下载后搬字节，
+/// 否则原样留在 rawPayloadJson）；词典外字 ← `FushiDicts.mediaFiles`。任何一样读不到
+/// 只当缺失，不影响其余。
 class ForwardedMinePayloadBuilder {
   ForwardedMinePayloadBuilder({
     DictMediaByteLoader? dictMediaLoader,
     LocalFileByteLoader? fileByteLoader,
+    RemoteAudioDownloader? remoteAudioDownloader,
   }) : _dictMediaLoader = dictMediaLoader ?? _defaultDictMediaLoader,
-       _fileByteLoader = fileByteLoader ?? _defaultFileByteLoader;
+       _fileByteLoader = fileByteLoader ?? _defaultFileByteLoader,
+       _remoteAudioDownloader = remoteAudioDownloader;
 
   final DictMediaByteLoader _dictMediaLoader;
   final LocalFileByteLoader _fileByteLoader;
+  final RemoteAudioDownloader? _remoteAudioDownloader;
 
   static Future<List<Uint8List?>> _defaultDictMediaLoader(
     List<({String dictionary, String path})> requests,
@@ -79,8 +86,14 @@ class ForwardedMinePayloadBuilder {
         jsonDecode(rawPayloadJson) as Map<String, dynamic>,
       );
       final AnkiAudioRefKind audioKind = AnkiAudioRef.classify(parsed.audio);
-      if (audioKind == AnkiAudioRefKind.localFile) {
-        final String localPath = AnkiAudioRef.localPath(parsed.audio);
+      final String? localPath = switch (audioKind) {
+        AnkiAudioRefKind.localFile => AnkiAudioRef.localPath(parsed.audio),
+        AnkiAudioRefKind.remoteUrl => await _remoteAudioDownloader?.call(
+          parsed.audio,
+        ),
+        _ => null,
+      };
+      if (localPath != null) {
         wordAudioBytes = await _readPath(localPath);
         wordAudioExt = fileExtensionOf(localPath);
       } else if (audioKind == AnkiAudioRefKind.dataUri) {
