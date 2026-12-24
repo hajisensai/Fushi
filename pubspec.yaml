@@ -199,6 +199,8 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/flutter_webrtc
   fluttertoast:
     path: .dart_tool/fushi_patched/fluttertoast
+  ftpconnect:
+    path: .dart_tool/fushi_patched/ftpconnect
   gamepads_darwin:
     path: .dart_tool/fushi_patched/gamepads_darwin
   gamepads_linux:

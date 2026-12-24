@@ -31,8 +31,6 @@ import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
 
-import '../helpers/real_until.dart';
-
 /// 两种协议共用的远端：绝对路径 → 内容，外加故障开关。
 class _Remote {
   final Map<String, List<int>> files = <String, List<int>>{};
@@ -433,15 +431,8 @@ void main() {
         backend.clearCache();
         await ftp?.close();
         await db.close();
-        // 断线那次上传的读流由 ftpconnect 异步关闭；还开着时 Windows 不让删。
-        await untilReal(() {
-          try {
-            temp.deleteSync(recursive: true);
-          } on FileSystemException {
-            return false;
-          }
-          return true;
-        }, what: '断线的上传放开源文件');
+        // 断线的上传也已经放开源文件：还占着的话 Windows 上这里删不掉。
+        temp.deleteSync(recursive: true);
       });
 
       // SFTP 的 id 相对登录目录，FTP 的是绝对路径。
