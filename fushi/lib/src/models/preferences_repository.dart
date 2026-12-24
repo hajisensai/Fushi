@@ -47,6 +47,7 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
         kMiningAudioFormatPrefKey,
         miningAudioFormatChoiceOf,
         miningAudioFormatOf;
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -7181,6 +7182,15 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setMusicPlayOpensPlayer(bool value) async {
     await set(kMusicPlayOpensPlayerPref, value);
+    notifyListeners();
+  }
+
+  /// 本地歌单列表的排序（默认按名称）；手动次序本身在 `music_playlists.sort_order`。
+  MusicPlaylistSort get musicPlaylistSort =>
+      MusicPlaylistSort.fromWire(get(kMusicPlaylistSortPref));
+
+  Future<void> setMusicPlaylistSort(MusicPlaylistSort value) async {
+    await set(kMusicPlaylistSortPref, value.wire);
     notifyListeners();
   }
 

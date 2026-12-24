@@ -9,6 +9,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 只记下一首的后端替身（面板测的是界面 → 引擎命令，后端同步由引擎测试覆盖）。
@@ -247,6 +248,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(_uids(engine), 'adbc');
     expect(backend.next?.trackUid, 'd');
+  });
+
+  testWidgets('循环键：顺序播放与列表循环是两个图标（BUG-6487）', (WidgetTester tester) async {
+    await engine.playQueue(<MusicPlayItem>[_item('a'), _item('b')]);
+    await pumpPanel(tester);
+    IconData glyph() => tester
+        .widget<FushiIcon>(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('music_queue_repeat')),
+            matching: find.byType(FushiIcon),
+          ),
+        )
+        .icon!;
+    await engine.setRepeatMode(MusicRepeatMode.off);
+    await tester.pumpAndSettle();
+    final IconData off = glyph();
+    await engine.setRepeatMode(MusicRepeatMode.all);
+    await tester.pumpAndSettle();
+    expect(glyph(), isNot(off));
   });
 
   testWidgets('清空：只留当前曲', (WidgetTester tester) async {

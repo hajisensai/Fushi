@@ -71,6 +71,7 @@ import 'package:fushi/src/media/music/music_remote_media.dart'
 import 'package:fushi/src/models/app_model.dart'
     show AppModel, dictionaryLookupProvider, musicHostProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/music/music_play_mode_face.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart';

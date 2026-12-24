@@ -32,6 +32,10 @@ import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart
     show openMusicPlayerIfPreferred;
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
     show musicBrowsePagePadding, musicBrowseScaffold;
+import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart'
+    show
+        musicSubtitleGenerationAvailableForEntries,
+        openMusicEntriesSubtitleGenerateSheet;
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_detail_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart';
@@ -555,6 +559,20 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
                       context,
                       app.database,
                       picked,
+                    ),
+              ),
+            )
+          : null,
+      onGenerateSubtitles:
+          db && musicSubtitleGenerationAvailableForEntries(entries)
+          ? () => unawaited(
+              _runBatch(
+                (List<MusicLibraryEntry> picked) =>
+                    openMusicEntriesSubtitleGenerateSheet(
+                      context: context,
+                      appModel: app,
+                      entries: picked,
+                      title: t.music_selection_count(n: picked.length),
                     ),
               ),
             )

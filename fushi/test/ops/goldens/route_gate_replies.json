@@ -791,6 +791,11 @@
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
   },
+  "POST /api/admin/music/playlists/sort": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
   "POST /api/admin/music/plugins/inspect": {
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"

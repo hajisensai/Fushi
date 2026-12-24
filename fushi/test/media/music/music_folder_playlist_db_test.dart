@@ -145,4 +145,48 @@ void main() {
     ]);
     expect(await sources(), hasLength(1));
   });
+
+  test('a folder is appended to an existing playlist in folder order, '
+      'skipping tracks it already has', () async {
+    await add(music);
+    final Map<String, String> uidOf = <String, String>{
+      for (final MusicTrackRow r in await db.listMusicTracks())
+        p
+                .relative(rootRegistry.resolve(r.path), from: music)
+                .replaceAll(r'\', '/'):
+            r.trackUid,
+    };
+    final MusicPlaylistRow list = await db.createMusicPlaylist(
+      'Mine',
+      at: 1,
+      trackUids: <String>[uidOf['B/1.flac']!, uidOf['A/2.mp3']!],
+    );
+    Future<List<String>> uids() async => <String>[
+      for (final MusicPlaylistEntryRow e in await db.listMusicPlaylistEntries(
+        list.playlistUid,
+      ))
+        e.trackUid,
+    ];
+    final int added = await appendMusicFolderToPlaylist(
+      db,
+      root: music,
+      playlistUid: list.playlistUid,
+    );
+    expect(added, 2);
+    expect(await uids(), <String?>[
+      uidOf['B/1.flac'],
+      uidOf['A/2.mp3'],
+      uidOf['A/1.flac'],
+      uidOf['AB/other.flac'],
+    ]);
+    expect(
+      await appendMusicFolderToPlaylist(
+        db,
+        root: music,
+        playlistUid: list.playlistUid,
+      ),
+      0,
+      reason: '再导一次不重复加',
+    );
+  });
 }

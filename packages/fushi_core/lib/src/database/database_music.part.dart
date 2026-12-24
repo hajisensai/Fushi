@@ -37,6 +37,21 @@ typedef _MusicGroupingRow = ({
   String? artist,
 });
 
+/// 歌单列表的手动次序：没排过的（新建的歌单）在前、新建的在先，排过的按位置；同位置（两台
+/// 设备各排过、备份合并后撞号）按名字、再按 uid 定死，结果不抖。
+int compareMusicPlaylistsManually(MusicPlaylistRow a, MusicPlaylistRow b) {
+  final int? pa = a.sortOrder;
+  final int? pb = b.sortOrder;
+  int c = switch ((pa, pb)) {
+    (null, null) => b.createdAt.compareTo(a.createdAt),
+    (null, _) => -1,
+    (_, null) => 1,
+    (final int x, final int y) => x.compareTo(y),
+  };
+  if (c == 0) c = a.name.compareTo(b.name);
+  return c == 0 ? a.playlistUid.compareTo(b.playlistUid) : c;
+}
+
 extension LockedMusicSourceRow on MediaSourceRow {
   bool get isMusicLocked =>
       mediaKind == SourceLibraryKind.music.dbValue &&
@@ -1042,6 +1057,37 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
               ($MusicPlaylistsTable t) => OrderingTerm(expression: t.name),
             ]))
           .get();
+
+  /// 手动排歌单列表：按 [orderedUids] 把位置重写成 0..n-1。没列出的歌单保持原相对次序排在
+  /// 后面（[compareMusicPlaylistsManually]）；不认识 / 已删的 uid 忽略。只动 `sort_order` /
+  /// `sort_order_at`，不推进 `updated_at`。
+  Future<void> reorderMusicPlaylists(
+    List<String> orderedUids, {
+    required int at,
+  }) => transaction(() async {
+    final List<MusicPlaylistRow> rows = await listMusicPlaylists()
+      ..sort(compareMusicPlaylistsManually);
+    final List<String> current = <String>[
+      for (final MusicPlaylistRow r in rows) r.playlistUid,
+    ];
+    final Set<String> known = current.toSet();
+    // Set 字面量保住插入次序：列出来的在前，其余按原次序接上。
+    final Set<String> order = <String>{
+      ...orderedUids.where(known.contains),
+      ...current,
+    };
+    int position = 0;
+    for (final String uid in order) {
+      await (update(
+        musicPlaylists,
+      )..where(($MusicPlaylistsTable t) => t.playlistUid.equals(uid))).write(
+        MusicPlaylistsCompanion(
+          sortOrder: Value<int?>(position++),
+          sortOrderAt: Value<int?>(at),
+        ),
+      );
+    }
+  });
 
   // ── 播放列表文件导入与重排（`.m3u` / `.m3u8`，music_local_playlists.dart）─────
   //

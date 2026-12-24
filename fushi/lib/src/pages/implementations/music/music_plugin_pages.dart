@@ -2886,7 +2886,7 @@ class _RecommendHero extends ConsumerWidget {
               FushiIconButtonControl.filledTonal(
                 tooltip: t.music_shuffle_play,
                 onPressed: () => onPlay!(shuffle: true),
-                icon: const FushiIcon(FushiIcons.repeat),
+                icon: const FushiIcon(FushiIcons.shuffle),
               ),
             ],
           );

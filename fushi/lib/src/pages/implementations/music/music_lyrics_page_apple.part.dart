@@ -624,15 +624,9 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
         ),
         FushiAppleGlyphButton(
           key: const ValueKey<String>('music_lyrics_repeat'),
-          icon: repeat == MusicRepeatMode.one
-              ? FushiIcons.repeatOne
-              : FushiIcons.repeat,
+          icon: musicRepeatModeFace(repeat).icon,
           selected: repeat != MusicRepeatMode.off,
-          tooltip: switch (repeat) {
-            MusicRepeatMode.off => t.music_play_mode_sequential,
-            MusicRepeatMode.all => t.music_play_mode_repeat_all,
-            MusicRepeatMode.one => t.music_play_mode_repeat_one,
-          },
+          tooltip: musicRepeatModeFace(repeat).label,
           glyphSize: 20 * k,
           extent: 44,
           onPressed: modes

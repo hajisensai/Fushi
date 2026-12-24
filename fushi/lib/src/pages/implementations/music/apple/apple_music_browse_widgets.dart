@@ -400,8 +400,11 @@ class AppleMusicEntityRow extends StatelessWidget {
     this.extra,
     this.badges = const <Widget>[],
     this.separator = true,
+    this.trailing,
   });
 
+  /// 行尾控件（「⋯」/ 拖拽把手）；null = 一枚「进入」箭头。
+  final Widget? trailing;
   final String title;
   final String subtitle;
   final String? cover;
@@ -425,6 +428,7 @@ class AppleMusicEntityRow extends StatelessWidget {
         title: title,
         circular: circular,
       ),
+      trailing: trailing,
       child: Row(
         children: <Widget>[
           Expanded(
@@ -435,12 +439,14 @@ class AppleMusicEntityRow extends StatelessWidget {
               extra: extra,
             ),
           ),
-          FushiIcon(
-            FushiIcons.chevronRight,
-            size: 16 * k,
-            color: c.tertiaryLabel,
-          ),
-          SizedBox(width: 6 * k),
+          if (trailing == null) ...<Widget>[
+            FushiIcon(
+              FushiIcons.chevronRight,
+              size: 16 * k,
+              color: c.tertiaryLabel,
+            ),
+            SizedBox(width: 6 * k),
+          ],
         ],
       ),
     );

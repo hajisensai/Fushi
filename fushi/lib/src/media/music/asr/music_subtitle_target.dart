@@ -189,6 +189,51 @@ class MusicSubtitleTargets {
     );
   }
 
+  /// 任意一批曲目（多选 / 歌单），按 [trackUids] 的次序；已有生成字幕的跳过。不在曲库表里的
+  /// 已软删曲目不排。[remote] 是同一批里已取到本机的服务器曲目，[unavailable] 是这批里没法
+  /// 批量转写的远程曲目，[skipped] 是调用方取音频前就滤掉的已生成曲目数。
+  ///
+  /// 作品上下文（专名表）：整批同属一张专辑时用那张专辑的，否则按 [key] 单独一份。
+  Future<AppVideoSubtitleTarget> forTracks({
+    required List<String> trackUids,
+    required String title,
+    required String key,
+    List<MusicRemoteAsrTrack> remote = const <MusicRemoteAsrTrack>[],
+    List<AppVideoSubtitleUnavailable> unavailable =
+        const <AppVideoSubtitleUnavailable>[],
+    int skipped = 0,
+  }) async {
+    final Map<String, MusicTrackRow> byUid = await database
+        .listMusicTracksByUid(trackUids.toSet());
+    final List<MusicTrackRow> rows = <MusicTrackRow>[
+      for (final String uid in <String>{...trackUids})
+        if (byUid[uid] case final MusicTrackRow row when row.deletedAt == null)
+          row,
+    ];
+    final Set<String?> albums = <String?>{
+      for (final MusicTrackRow r in rows) r.albumUid,
+      for (final MusicRemoteAsrTrack r in remote) r.item.albumUid,
+    };
+    final String? onlyAlbum = albums.length == 1 ? albums.single : null;
+    final MusicAlbumRow? album = await _album(onlyAlbum);
+    return _build(
+      rows: rows,
+      title: title,
+      key: key,
+      batch: true,
+      work: album == null
+          ? SubtitleWorkContext(workKey: key, title: title)
+          : _work(album, fallbackTitle: title, fallbackKey: key),
+      settingScopes: <String>[
+        key,
+        if (onlyAlbum != null) 'music:album:$onlyAlbum',
+      ],
+      remote: remote,
+      remoteUnavailable: unavailable,
+      remoteSkipped: skipped,
+    );
+  }
+
   /// 整个音乐来源（来源页「为此来源生成字幕」）。
   Future<AppVideoSubtitleTarget> forSource(int sourceId, String title) async {
     final List<MusicTrackRow> rows =
@@ -240,6 +285,10 @@ class MusicSubtitleTargets {
     required bool batch,
     required SubtitleWorkContext work,
     List<String>? settingScopes,
+    List<MusicRemoteAsrTrack> remote = const <MusicRemoteAsrTrack>[],
+    List<AppVideoSubtitleUnavailable> remoteUnavailable =
+        const <AppVideoSubtitleUnavailable>[],
+    int remoteSkipped = 0,
   }) async {
     final Set<String> done = batch
         ? await lyrics.tracksWithGenerated(<String>[
@@ -323,6 +372,15 @@ class MusicSubtitleTargets {
           ),
       ];
     }
+    for (final MusicRemoteAsrTrack r in remote) {
+      episodes.add(
+        AppVideoSubtitleEpisode(videoPath: r.audio.path, title: r.item.title),
+      );
+      slots[r.audio.path] = <MusicAsrTrackSlot>[
+        MusicAsrTrackSlot(trackUid: r.item.trackUid),
+      ];
+    }
+    unavailable.addAll(remoteUnavailable);
     return AppVideoSubtitleTarget(
       title: title,
       work: work,
@@ -332,15 +390,21 @@ class MusicSubtitleTargets {
         pending: <MusicAsrTrackSlot>[
           for (final List<MusicAsrTrackSlot> s in slots.values) ...s,
         ].length,
-        skipped: <MusicTrackRow>[
-          for (final MusicTrackRow r in rows)
-            if (done.contains(r.trackUid)) r,
-        ].length,
+        skipped:
+            remoteSkipped +
+            <MusicTrackRow>[
+              for (final MusicTrackRow r in rows)
+                if (done.contains(r.trackUid)) r,
+            ].length,
       ),
       sink: MusicAsrSubtitleSink(
         outRoot: await _outRoot(),
         lyrics: lyrics,
         slotsByPath: slots,
+        stagedAudio: <String>{
+          for (final MusicRemoteAsrTrack r in remote)
+            if (r.staged) r.audio.path,
+        },
       ),
       wholeSeason: batch,
       key: key,

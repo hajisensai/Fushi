@@ -1,6 +1,7 @@
 /// 本地歌单页（v148，反馈 0tRY-D2JgG）：歌单里的本地曲目与远程曲目（YouTube / 在线插件）
-/// 排在同一条队列里，可播放 / 随机播放 / 改名 / 导出 `.m3u8` / 删除，每行可「从这个歌单
-/// 移除」、可从行尾把手拖拽重排。
+/// 排在同一条队列里，可播放 / 随机播放 / 批量生成字幕 / 导入文件夹 / 改名 / 导出 `.m3u8` /
+/// 删除，每行可「从这个歌单移除」、可从行尾把手拖拽重排。手机宽度下只平铺播放与随机，其余
+/// 收进「⋯」（[musicDetailActions]）。
 ///
 /// 条目解析见 `loadMusicPlaylistItems`（解析不到的条目跳过、不删）；曲库行读缓存
 /// （`MusicLibraryProjection`，与曲库页共用）报变了就重读。
@@ -14,7 +15,14 @@ import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/music/music_audio_intake.dart'
+    show MusicAudioIntake, MusicFolderImport;
+import 'package:fushi/src/media/music/music_disc_art.dart'
+    show MusicDiscArtIndex;
+import 'package:fushi/src/media/music/music_folder_playlist.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_local_playlists.dart'
     show MusicPlaylistExportItem;
@@ -22,6 +30,8 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
+import 'package:fushi/src/pages/implementations/music/music_detail_actions.dart';
+import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_playlist_actions.dart'
     show musicExportPlaylistM3u8, musicPlaylistErrorText;
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
@@ -236,35 +246,14 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
                   ),
               },
           ].nonNulls.firstOrNull;
-          final List<Widget> actions = <Widget>[
-            for (final MusicMenuAction action in _playlistCommands(
-              _app,
-              p,
-              d,
-              closeDetail: true,
-            ))
-              FushiPressScale(
-                child: action.id == 'play'
-                    ? FushiFilledButton.icon(
-                        size: FushiButtonSize.m,
-                        key: ValueKey<String>(
-                          'music_local_playlist_${action.id}',
-                        ),
-                        onPressed: () => unawaited(action.run(context)),
-                        icon: FushiIcon(action.icon),
-                        label: Text(action.label),
-                      )
-                    : FushiFilledButton.tonalIcon(
-                        size: FushiButtonSize.m,
-                        key: ValueKey<String>(
-                          'music_local_playlist_${action.id}',
-                        ),
-                        onPressed: () => unawaited(action.run(context)),
-                        icon: FushiIcon(action.icon),
-                        label: Text(action.label),
-                      ),
-              ),
-          ];
+          final List<Widget> actions = musicDetailActions(
+            context,
+            keyOf: (MusicMenuAction a) =>
+                ValueKey<String>('music_local_playlist_${a.id}'),
+            moreKey: const ValueKey<String>('music_local_playlist_more'),
+            actions: _playlistCommands(_app, p, d, closeDetail: true),
+            errorText: musicPlaylistErrorText,
+          );
           final String meta = <String>[
             t.music_playlists_local,
             t.music_tracks_count(count: items.length),
@@ -434,6 +423,55 @@ void _export(MusicPlaylistRow p, _PlaylistData d) {
   );
 }
 
+/// 选一个文件夹导入音乐库，并把里面的歌按目录 / 文件名次序追加到这个歌单末尾（已在歌单里的
+/// 跳过）。文件夹已被现有来源盖住时重扫那个来源，不另加来源。
+Future<void> _importFolder(
+  BuildContext context,
+  AppModel app,
+  MusicPlaylistRow p,
+) async {
+  final String? path = await pickRealDirectoryPath(
+    context: context,
+    appModel: app,
+    dialogTitle: t.music_playlist_import_folder,
+  );
+  if (path == null || !context.mounted) return;
+  final bool? locked = await chooseMusicFolderLock(context, app.database);
+  if (locked == null || !context.mounted) return;
+  final FushiProgressDialogHandle dialog = showFushiProgressDialog(
+    context: context,
+    title: t.music_playlist_folder_importing,
+  );
+  try {
+    final MusicFolderImport result = await MusicAudioIntake(
+      app.database,
+    ).importMusicFolder(path, locked: locked, reuseCovering: true);
+    final int added = await appendMusicFolderToPlaylist(
+      app.database,
+      root: result.rootPath,
+      playlistUid: p.playlistUid,
+    );
+    MusicDiscArtIndex.instance.invalidate();
+    if (added > 0) {
+      FushiToast.show(
+        msg: t.music_playlist_folder_added(n: added, name: p.name),
+        severity: ToastSeverity.success,
+      );
+    } else if (result.error == null) {
+      FushiToast.show(msg: t.music_playlist_folder_nothing_new);
+    }
+    // 有文件没读到时可能没加全，加进去了也要说。
+    if (result.error case final String error) {
+      FushiToast.show(
+        msg: t.music_scan_failed(error: error),
+        severity: ToastSeverity.warning,
+      );
+    }
+  } finally {
+    dialog.close();
+  }
+}
+
 Future<void> _rename(
   BuildContext context,
   AppModel app,
@@ -502,6 +540,29 @@ List<MusicMenuAction> _playlistCommands(
           _playAll(context, app, p, data, shuffle: true),
     ),
   ],
+  if (musicSubtitleGenerationAvailableForEntries(<MusicLibraryEntry>[
+    for (final MusicPlaylistItem i in data.items) i.entry,
+  ]))
+    MusicMenuAction(
+      id: 'subtitles',
+      label: t.music_subtitle_generate_playlist,
+      icon: FushiIcons.subtitles,
+      run: (BuildContext context) => openMusicEntriesSubtitleGenerateSheet(
+        context: context,
+        appModel: app,
+        entries: <MusicLibraryEntry>[
+          for (final MusicPlaylistItem i in data.items) i.entry,
+        ],
+        title: p.name,
+        playlistUid: p.playlistUid,
+      ),
+    ),
+  MusicMenuAction(
+    id: 'importFolder',
+    label: t.music_playlist_import_folder,
+    icon: FushiIcons.folder,
+    run: (BuildContext context) => _importFolder(context, app, p),
+  ),
   MusicMenuAction(
     id: 'rename',
     label: t.music_action_rename_playlist,

@@ -76,13 +76,15 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_lay
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_playlist_actions.dart'
-    show musicImportPlaylistFile;
+    show musicImportPlaylistFile, musicPlaylistErrorText;
+import 'package:fushi/src/pages/implementations/music/music_playlist_sort_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_device_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
     show MusicBarReserve, MusicFloatingBarHost, openMusicPlayerPage;
 import 'package:fushi_engine/media/media_extensions.dart'
     show kAudioExtensions, kVideoExtensions;
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerBrowser;
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
@@ -121,6 +123,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
     show fushiNotificationDrivesPageChrome;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -721,6 +724,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       );
       // 解锁 / 重新隐藏上锁的作品。
       listenTo(MediaLockSession.instance.unlocked, _onLockSessionChanged);
+      _shownPlaylistSort = _app.prefsRepo.musicPlaylistSort;
+      listenTo(_app.prefsRepo, _onPrefsChanged);
     }
     // 首载起跑就撤不回来（只认 mounted），放在同步装配全部完成之后（BUG-5604）。
     if (_libraryRows == null) unawaited(_reload());
@@ -838,6 +843,70 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       load.visibility,
       _recentTracksOf(load.rows, load.visibility),
     );
+  }
+
+  /// 换歌单列表的排序；重读由 [_onPrefsChanged] 触发。
+  Future<void> _setPlaylistSort(MusicPlaylistSort sort) async {
+    if (!_app.isDatabaseReady) return;
+    try {
+      await switchMusicPlaylistSort(
+        _app.database,
+        current: _app.prefsRepo.musicPlaylistSort,
+        next: sort,
+        at: DateTime.now().millisecondsSinceEpoch,
+        write: _app.prefsRepo.setMusicPlaylistSort,
+      );
+    } on Object catch (e) {
+      FushiToast.show(
+        msg: musicPlaylistErrorText(e),
+        severity: ToastSeverity.error,
+      );
+    }
+  }
+
+  /// 上次按哪种排序列的歌单；偏好变了（本页 / 操作 / 换 Profile）就重读一遍。
+  MusicPlaylistSort? _shownPlaylistSort;
+
+  void _onPrefsChanged() {
+    final MusicPlaylistSort sort = _app.prefsRepo.musicPlaylistSort;
+    if (sort == _shownPlaylistSort) return;
+    setState(() => _shownPlaylistSort = sort);
+    unawaited(_reload());
+  }
+
+  /// 手动排序时歌单行带拖拽把手；其它排序（及没有数据库时）没有。
+  FushiReorderCallback? get _playlistReorder =>
+      widget.snapshotLoader == null &&
+          _app.isDatabaseReady &&
+          _app.prefsRepo.musicPlaylistSort == MusicPlaylistSort.manual
+      ? (int from, int to) => unawaited(_reorderPlaylists(from, to))
+      : null;
+
+  /// 拖完先在页面上挪好（不等重读，免得松手后跳回原位），再写库。
+  Future<void> _reorderPlaylists(int from, int to) async {
+    final MusicLibrarySnapshot? local = _localSnapshot;
+    if (local == null || from == to) return;
+    final List<MusicPlaylistRow> next = List<MusicPlaylistRow>.of(
+      local.playlists,
+    );
+    next.insert(to, next.removeAt(from));
+    final MusicLibrarySnapshot moved = local.withPlaylists(next);
+    setState(() {
+      _localSnapshot = moved;
+      _snapshot = _mergeDevices(moved);
+    });
+    _publishSearchInputs();
+    try {
+      await _app.database.reorderMusicPlaylists(<String>[
+        for (final MusicPlaylistRow p in next) p.playlistUid,
+      ], at: DateTime.now().millisecondsSinceEpoch);
+    } on Object catch (e) {
+      FushiToast.show(
+        msg: musicPlaylistErrorText(e),
+        severity: ToastSeverity.error,
+      );
+      if (mounted) await _reload();
+    }
   }
 
   void _showLibrary(
@@ -1237,6 +1306,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             tooltip: t.music_library_search_hint,
             onTap: () => unawaited(_openSearchPage()),
           ),
+          if (!_importOpen &&
+              _section == MusicLibrarySection.playlists &&
+              widget.snapshotLoader == null &&
+              _app.isDatabaseReady)
+            musicPlaylistSortButton(
+              current: _app.prefsRepo.musicPlaylistSort,
+              onChanged: _setPlaylistSort,
+            ),
           if (view != null)
             musicViewStyleToggleButton(
               view.$1,
@@ -1982,6 +2059,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           counts: snap.playlistTrackCounts,
           style: _libraryStyle(context, MusicLibrarySection.playlists),
           leading: leading,
+          onReorder: _playlistReorder,
         );
       },
       material: buildMaterial,
@@ -2100,6 +2178,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 counts: snap.playlistTrackCounts,
                 style: _libraryStyle(context, MusicLibrarySection.playlists),
                 leading: leading,
+                onReorder: _playlistReorder,
               ),
     };
   }
@@ -2204,6 +2283,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           counts: localCounts,
           shrinkWrap: true,
           style: _libraryStyle(context, MusicLibrarySection.playlists),
+          onReorder: _playlistReorder,
         ),
     ];
     return FushiEntranceScope(
@@ -2820,9 +2900,14 @@ class _PlaylistList extends StatelessWidget {
     required this.style,
     this.shrinkWrap = false,
     this.leading,
+    this.onReorder,
   });
 
   final List<MusicPlaylistRow> playlists;
+
+  /// 非 null = 手动排序：列表样式每行行尾有拖拽把手（「第 from 个挪到最终下标 to」）；
+  /// 封面色块不能拖，要排序切回列表（与歌单里的曲目同一约定）。
+  final FushiReorderCallback? onReorder;
 
   /// 列表最前随内容一起滚的一块（曲库的「继续收听」）；[shrinkWrap] 时不画。
   final Widget? leading;
@@ -2858,7 +2943,77 @@ class _PlaylistList extends StatelessWidget {
       alignment: AlignmentDirectional.centerStart,
       child: _LocalPlaylistActions(),
     );
-    if (musicViewStyleSwitchable(context)) {
+    final bool styled = musicViewStyleSwitchable(context);
+    // 一行歌单：墨水屏是原有的分组列表，其余是单列行。[handle] = 手动排序的拖拽把手。
+    Widget rowOf(BuildContext context, int i, {bool handle = false}) {
+      final MusicPlaylistRow p = playlists[i];
+      final MusicItemMenu menu = localPlaylistMenu(context, p);
+      final List<Widget> trailing = <Widget>[
+        menu.button(),
+        if (handle) const MusicPlaylistDragHandle(),
+      ];
+      void open() => openMusicLocalPlaylist(context, p);
+      return menu.contextMenu(
+        child: styled
+            ? MusicCollectionRow(
+                trailing: trailing,
+                key: keyOf(p),
+                title: p.name,
+                subtitle: countOf(p),
+                onTap: open,
+              )
+            : FushiPressScale(
+                child: FushiGroupedListItem(
+                  key: keyOf(p),
+                  index: i,
+                  count: playlists.length,
+                  onTap: open,
+                  child: FushiListItem(
+                    leading: const FushiListLeadingIcon(FushiIcons.playlist),
+                    title: Text(p.name),
+                    subtitle: Text(countOf(p)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: trailing,
+                    ),
+                  ),
+                ),
+              ),
+      );
+    }
+
+    final FushiReorderCallback? onReorder =
+        musicCoverBlocksActive(context, style) ? null : this.onReorder;
+    if (onReorder != null) {
+      final List<Widget> children = <Widget>[
+        ?leading,
+        Padding(
+          padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+          child: actions,
+        ),
+        FushiReorderableColumn(
+          itemCount: playlists.length,
+          useDragHandles: true,
+          keyForIndex: (int i) => ValueKey<String>(
+            'music-playlist-order-${playlists[i].playlistUid}',
+          ),
+          onReorder: onReorder,
+          itemBuilder: (BuildContext context, int i) => FushiStaggeredEntrance(
+            index: i + 1,
+            child: rowOf(context, i, handle: true),
+          ),
+        ),
+      ];
+      return FushiEntranceScope(
+        child: shrinkWrap
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              )
+            : ListView(padding: padding, children: children),
+      );
+    }
+    if (styled) {
       return MusicStyledCollection(
         style: style,
         itemCount: playlists.length,
@@ -2882,19 +3037,7 @@ class _PlaylistList extends StatelessWidget {
             ),
           );
         },
-        rowBuilder: (BuildContext context, int i) {
-          final MusicPlaylistRow p = playlists[i];
-          final MusicItemMenu menu = localPlaylistMenu(context, p);
-          return menu.contextMenu(
-            child: MusicCollectionRow(
-              trailing: <Widget>[menu.button()],
-              key: keyOf(p),
-              title: p.name,
-              subtitle: countOf(p),
-              onTap: () => openMusicLocalPlaylist(context, p),
-            ),
-          );
-        },
+        rowBuilder: rowOf,
       );
     }
     // 墨水屏：原有的分组列表。
@@ -2915,24 +3058,7 @@ class _PlaylistList extends StatelessWidget {
               child: actions,
             );
           }
-          final MusicPlaylistRow p = playlists[i - 1];
-          final MusicItemMenu menu = localPlaylistMenu(context, p);
-          return menu.contextMenu(
-            child: FushiPressScale(
-              child: FushiGroupedListItem(
-                key: keyOf(p),
-                index: i - 1,
-                count: playlists.length,
-                onTap: () => openMusicLocalPlaylist(context, p),
-                child: FushiListItem(
-                  leading: const FushiListLeadingIcon(FushiIcons.playlist),
-                  title: Text(p.name),
-                  subtitle: Text(countOf(p)),
-                  trailing: menu.button(),
-                ),
-              ),
-            ),
-          );
+          return rowOf(context, i - 1);
         }),
       ),
     );
@@ -2953,10 +3079,14 @@ class _ApplePlaylists extends ConsumerWidget {
     required this.counts,
     required this.style,
     this.leading,
+    this.onReorder,
   });
 
   /// 列表最前随内容一起滚的一块（曲库的「继续收听」）。
   final Widget? leading;
+
+  /// 非 null = 手动排序：列表行尾有拖拽把手（同 [_PlaylistList.onReorder]）。
+  final FushiReorderCallback? onReorder;
 
   /// 声明 `library` 能力的插件（各列一段「我的歌单」）。
   final List<MusicPluginManifest> accounts;
@@ -3006,19 +3136,61 @@ class _ApplePlaylists extends ConsumerWidget {
             itemBuilder:
                 (BuildContext context, int i, FushiCoverBlockSize size) {
                   final MusicPlaylistRow p = playlists[i];
-                  return MusicCollectionBlock(
-                    key: ValueKey<String>('music-playlist-${p.playlistUid}'),
-                    size: size,
-                    title: p.name,
-                    subtitle: countOf(p),
-                    leadingIcon: FushiIcons.playlist,
-                    onTap: () => openMusicLocalPlaylist(context, p),
+                  final MusicItemMenu menu = localPlaylistMenu(context, p);
+                  return menu.contextMenu(
+                    child: MusicCollectionBlock(
+                      key: ValueKey<String>('music-playlist-${p.playlistUid}'),
+                      size: size,
+                      title: p.name,
+                      subtitle: countOf(p),
+                      leadingIcon: FushiIcons.playlist,
+                      trailing: menu.button(),
+                      onTap: () => openMusicLocalPlaylist(context, p),
+                    ),
                   );
                 },
           ),
         ),
     ];
-    final int rowCount = blocks ? 0 : playlists.length;
+    // 行尾是「⋯」（与右键同一份菜单：改名 / 导入文件夹 / 生成字幕 / 删除……），手动排序时
+    // 再加拖拽把手。
+    Widget rowOf(BuildContext context, int index, {bool handle = false}) {
+      final MusicPlaylistRow p = playlists[index];
+      final MusicItemMenu menu = localPlaylistMenu(context, p);
+      return menu.contextMenu(
+        child: AppleMusicEntityRow(
+          key: ValueKey<String>('music-playlist-${p.playlistUid}'),
+          title: p.name,
+          subtitle: countOf(p),
+          separator: index < playlists.length - 1,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              menu.button(),
+              if (handle) const MusicPlaylistDragHandle(),
+            ],
+          ),
+          onTap: () => openMusicLocalPlaylist(context, p),
+        ),
+      );
+    }
+
+    final FushiReorderCallback? onReorder = blocks ? null : this.onReorder;
+    if (onReorder != null && playlists.isNotEmpty) {
+      head.add(
+        FushiReorderableColumn(
+          itemCount: playlists.length,
+          useDragHandles: true,
+          keyForIndex: (int i) => ValueKey<String>(
+            'music-playlist-order-${playlists[i].playlistUid}',
+          ),
+          onReorder: onReorder,
+          itemBuilder: (BuildContext context, int i) =>
+              rowOf(context, i, handle: true),
+        ),
+      );
+    }
+    final int rowCount = blocks || onReorder != null ? 0 : playlists.length;
     return FushiEntranceScope(
       child: ListView.builder(
         key: const ValueKey<String>('music-library-playlists-apple'),
@@ -3026,15 +3198,7 @@ class _ApplePlaylists extends ConsumerWidget {
         itemCount: head.length + rowCount,
         itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
           if (i < head.length) return head[i];
-          final int index = i - head.length;
-          final MusicPlaylistRow p = playlists[index];
-          return AppleMusicEntityRow(
-            key: ValueKey<String>('music-playlist-${p.playlistUid}'),
-            title: p.name,
-            subtitle: countOf(p),
-            separator: index < playlists.length - 1,
-            onTap: () => openMusicLocalPlaylist(context, p),
-          );
+          return rowOf(context, i - head.length);
         }),
       ),
     );

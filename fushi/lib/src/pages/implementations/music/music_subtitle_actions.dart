@@ -15,8 +15,11 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha1;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerBrowser, MusicServerTrack;
@@ -27,6 +30,8 @@ import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/music/asr/music_plugin_asr_audio.dart';
 import 'package:fushi/src/media/music/asr/music_server_asr_audio.dart';
 import 'package:fushi/src/media/music/asr/music_subtitle_target.dart';
+import 'package:fushi/src/media/music/music_library_data.dart'
+    show MusicLibraryEntry, MusicLocalEntry, MusicRemoteEntry;
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
@@ -144,8 +149,7 @@ Future<void> openMusicPluginSubtitleGenerateSheet({
     context: context,
     appModel: appModel,
     items: <MusicPlayItem>[item],
-    title: item.title,
-    key: 'music:track:${item.trackUid}',
+    resolve: _remoteTarget(item.title, 'music:track:${item.trackUid}'),
     stage:
         (
           MusicPlayItem it,
@@ -198,23 +202,138 @@ Future<void> openMusicServerSubtitleGenerateSheet({
     context: context,
     appModel: appModel,
     items: pending,
-    title: title,
-    key: key,
-    skipped: done.length,
-    stage:
-        (
-          MusicPlayItem it,
-          void Function(double?) onProgress,
-          Future<void> cancel,
-        ) async => musicAsrAudioFileOf(
-          await musicServerAsrAudioInput(it.serverTrack!, servers: loader),
-          item: it,
-          stager: s,
-          onProgress: onProgress,
-          cancel: cancel,
-        ),
+    resolve: _remoteTarget(title, key, skipped: done.length),
+    stage: _serverStage(loader, s),
   );
 }
+
+/// 这一批条目（多选 / 歌单）里有没有能批量生成字幕的：本机文件，或媒体服务器曲目。
+bool musicSubtitleGenerationAvailableForEntries(
+  Iterable<MusicLibraryEntry> entries,
+) =>
+    musicSubtitleAsrSupported() &&
+    entries.any(
+      (MusicLibraryEntry e) => switch (e) {
+        MusicLocalEntry(:final MusicTrackRow track) =>
+          isMusicTrackLocallyTranscribable(
+            rootRegistry.localPathOrEmpty(track.path),
+          ),
+        final MusicRemoteEntry r => _serverSubtitleItemOf(r) != null,
+      },
+    );
+
+MusicPlayItem? _serverSubtitleItemOf(MusicRemoteEntry entry) {
+  final MusicPlayItem? item = entry.playItem(const <String, MusicAlbumRow>{});
+  return item != null && musicItemIsTranscribableServerTrack(item)
+      ? item
+      : null;
+}
+
+/// 为任意一批条目（多选 / 歌单）生成字幕：本地曲目直接排，媒体服务器曲目先取音频到本机再
+/// 排进同一个任务；已有生成字幕的都跳过。在线插件等其余远程曲目不能批量取，列进面板的
+/// 「不可处理」。[playlistUid] 给了就按歌单记住选项，否则按这批曲目本身。
+Future<void> openMusicEntriesSubtitleGenerateSheet({
+  required BuildContext context,
+  required AppModel appModel,
+  required List<MusicLibraryEntry> entries,
+  required String title,
+  String? playlistUid,
+  MusicServerBindingLoader? servers,
+  MusicPluginAsrAudioStager? stager,
+}) async {
+  final List<String> local = <String>[];
+  final Map<String, MusicPlayItem> server = <String, MusicPlayItem>{};
+  final Map<String, AppVideoSubtitleUnavailable> unavailable =
+      <String, AppVideoSubtitleUnavailable>{};
+  final MusicServerBindingLoader? loader = servers ?? musicServerBindingLoader;
+  for (final MusicLibraryEntry e in entries) {
+    switch (e) {
+      case MusicLocalEntry():
+        local.add(e.trackUid);
+      case final MusicRemoteEntry r:
+        final MusicPlayItem? item = loader == null
+            ? null
+            : _serverSubtitleItemOf(r);
+        if (item != null) {
+          server[item.trackUid] = item;
+        } else {
+          unavailable[e.trackUid] = AppVideoSubtitleUnavailable(
+            title: e.title,
+            reason: AppVideoSubtitleUnavailableReason.remote,
+          );
+        }
+    }
+  }
+  final Set<String> done = await appModel.musicHost.musicLyrics
+      .tracksWithGenerated(server.keys.toList());
+  final List<MusicPlayItem> pending = <MusicPlayItem>[
+    for (final MusicPlayItem i in server.values)
+      if (!done.contains(i.trackUid)) i,
+  ];
+  final String key = playlistUid != null
+      ? 'music:playlist:$playlistUid'
+      : 'music:tracks:${musicTrackSetKey(<String>[for (final MusicLibraryEntry e in entries) e.trackUid])}';
+  if (!context.mounted) return;
+  Future<AppVideoSubtitleTarget> resolve(
+    MusicSubtitleTargets targets,
+    List<MusicRemoteAsrTrack> staged,
+  ) => targets.forTracks(
+    trackUids: local,
+    title: title,
+    key: key,
+    remote: staged,
+    unavailable: unavailable.values.toList(),
+    skipped: done.length,
+  );
+  if (pending.isEmpty) {
+    await openMusicSubtitleGenerateSheet(
+      context: context,
+      appModel: appModel,
+      resolve: (MusicSubtitleTargets targets) =>
+          resolve(targets, const <MusicRemoteAsrTrack>[]),
+    );
+    return;
+  }
+  final MusicPluginAsrAudioStager s = stager ?? await _defaultAsrStager();
+  if (!context.mounted) return;
+  await _stageAndOpenRemote(
+    context: context,
+    appModel: appModel,
+    items: pending,
+    stage: _serverStage(loader!, s),
+    resolve: resolve,
+  );
+}
+
+/// 一批曲目的稳定短键（与次序无关）：面板按它认「同一批」，记住的选项也挂在它上面。
+@visibleForTesting
+String musicTrackSetKey(List<String> trackUids) => sha1
+    .convert(utf8.encode((trackUids.toSet().toList()..sort()).join('\n')))
+    .toString();
+
+typedef _AsrStage =
+    Future<({File audio, bool staged})> Function(
+      MusicPlayItem item,
+      void Function(double? fraction) onProgress,
+      Future<void> cancel,
+    );
+
+/// 从媒体服务器（或离线副本）取一首的音频。
+_AsrStage _serverStage(
+  MusicServerBindingLoader loader,
+  MusicPluginAsrAudioStager stager,
+) =>
+    (
+      MusicPlayItem it,
+      void Function(double?) onProgress,
+      Future<void> cancel,
+    ) async => musicAsrAudioFileOf(
+      await musicServerAsrAudioInput(it.serverTrack!, servers: loader),
+      item: it,
+      stager: stager,
+      onProgress: onProgress,
+      cancel: cancel,
+    );
 
 /// 服务器页曲目菜单里的「生成日语字幕」（Jellyfin / Subsonic，本机有转录能力时才有）。
 List<MusicMenuAction> musicServerSubtitleMenuActions(
@@ -255,6 +374,22 @@ Future<MusicPluginAsrAudioStager> _defaultAsrStager() async =>
       root: musicPluginAsrAudioRootUnder(await AppPaths.supportRootDirectory()),
     );
 
+typedef _StagedTarget =
+    Future<AppVideoSubtitleTarget> Function(
+      MusicSubtitleTargets targets,
+      List<MusicRemoteAsrTrack> staged,
+    );
+
+/// 只有取到本机的这几首（没有曲库曲目）的目标。
+_StagedTarget _remoteTarget(String title, String key, {int skipped = 0}) =>
+    (MusicSubtitleTargets targets, List<MusicRemoteAsrTrack> staged) =>
+        targets.forRemoteTracks(
+          tracks: staged,
+          title: title,
+          key: key,
+          skipped: skipped,
+        );
+
 /// 不在曲库表里的曲目（插件 / 服务器）共用的取音频 → 开面板：一个可取消的进度对话框里
 /// 逐首 [stage]（多首时进度按总量折算、消息写第几首），任何一首取不到就提示原因并停下
 /// （已取到的副本留着，下次直接用、不重下）。
@@ -262,15 +397,8 @@ Future<void> _stageAndOpenRemote({
   required BuildContext context,
   required AppModel appModel,
   required List<MusicPlayItem> items,
-  required String title,
-  required String key,
-  required Future<({File audio, bool staged})> Function(
-    MusicPlayItem item,
-    void Function(double? fraction) onProgress,
-    Future<void> cancel,
-  )
-  stage,
-  int skipped = 0,
+  required _AsrStage stage,
+  required _StagedTarget resolve,
 }) async {
   final int n = items.length;
   final Completer<void> cancel = Completer<void>();
@@ -321,12 +449,7 @@ Future<void> _stageAndOpenRemote({
   await openMusicSubtitleGenerateSheet(
     context: context,
     appModel: appModel,
-    resolve: (MusicSubtitleTargets targets) => targets.forRemoteTracks(
-      tracks: staged,
-      title: title,
-      key: key,
-      skipped: skipped,
-    ),
+    resolve: (MusicSubtitleTargets targets) => resolve(targets, staged),
   );
 }
 

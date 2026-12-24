@@ -169,6 +169,7 @@
     "GET /api/admin/works/:book/combo",
     "POST /api/admin/works/:book/combo/split",
     "POST /api/admin/works/:book/combo/restore",
+    "POST /api/admin/music/playlists/sort",
     "POST /api/admin/appearance/page-backdrop/image",
     "GET /api/admin/backups",
     "GET /api/admin/backups/info",
@@ -11695,7 +11696,7 @@
     "music.playlist.list": {
       "describe": {
         "id": "music.playlist.list",
-        "summary": "List playlists (read-only; the app has no playlist editing).",
+        "summary": "List the local playlists in the order the app shows them, with the sort in use (change it with music.playlist.sort).",
         "method": "GET",
         "path": "/api/admin/music/playlists",
         "risk": "read",
@@ -11704,6 +11705,58 @@
       "modelSchema": {
         "type": "object",
         "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.sort": {
+      "describe": {
+        "id": "music.playlist.sort",
+        "summary": "Choose how the local playlist list is sorted, or set its manual order. Only the order playlists are listed in changes; the tracks inside them do not.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/sort",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "sort",
+            "type": "string",
+            "description": "How the playlist list is sorted: name, created (newest first), updated (last modified first) or manual (the order the user dragged them into). Defaults to manual when `order` is given.",
+            "enum": [
+              "name",
+              "created",
+              "updated",
+              "manual"
+            ]
+          },
+          {
+            "name": "order",
+            "type": "stringList",
+            "description": "Playlist uids (see `music playlists`) in the wanted manual order. Playlists left out keep their relative order after these."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "sort": {
+            "type": "string",
+            "description": "How the playlist list is sorted: name, created (newest first), updated (last modified first) or manual (the order the user dragged them into). Defaults to manual when `order` is given.",
+            "enum": [
+              "name",
+              "created",
+              "updated",
+              "manual"
+            ]
+          },
+          "order": {
+            "type": "array",
+            "description": "Playlist uids (see `music playlists`) in the wanted manual order. Playlists left out keep their relative order after these.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
         "required": []
       },
       "needsConfirmation": false

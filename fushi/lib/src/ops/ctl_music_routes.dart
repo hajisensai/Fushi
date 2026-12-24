@@ -6,11 +6,14 @@ import 'package:crypto/crypto.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/music_plugin_identity.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart'
     show DlsiteException;
 
 import 'package:fushi/src/models/music_host.dart' show MusicHost;
+import 'package:fushi/src/ops/ctl_music_playlist_routes.dart'
+    show musicPlaylistsJson;
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/music/metadata/music_dlsite_scraper.dart';
@@ -42,8 +45,8 @@ import 'package:fushi/src/pages/implementations/music/music_track_scrape_section
 /// - 播放遥控：迷你播放条 / 歌词页按钮背后的 [MusicPlayerEngine] 方法（`togglePlayPause`
 ///   拆成 play / pause 两条好撤销）；点专辑「全部播放」/ 点曲目 = `playQueue`。
 ///
-/// 歌单：曲库页的歌单分区只读列出（UI 没有建 / 改 / 删歌单，仓储也没有写方法），这里同样
-/// 只给列表——不另写一套 UI 没有的歌单逻辑。
+/// 歌单：这里只给列表；列表的排序 / 手动次序是 `music.playlist.sort`
+/// （`ctl_music_playlist_routes.dart`）。
 ///
 /// CLI 侧是 `fushi_cli music …`（`packages/fushi_cli/lib/src/commands/music_commands.dart`）。
 List<CtlRoute> buildMusicCtlRoutes(OpContext context) {
@@ -450,14 +453,8 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     CtlRoute.get('$kMusicCtlRoot/playlists', (CtlCall call) async {
       final MusicLibrarySnapshot snap = await snapshot();
       return <String, Object?>{
-        'playlists': <Object?>[
-          for (final MusicPlaylistRow p in snap.playlists)
-            <String, Object?>{
-              'uid': p.playlistUid,
-              'name': p.name,
-              'smart': p.rulesJson != null,
-            },
-        ],
+        'sort': (await readMusicPlaylistSort(database())).wire,
+        'playlists': musicPlaylistsJson(snap.playlists),
       };
     }, availability: music),
 

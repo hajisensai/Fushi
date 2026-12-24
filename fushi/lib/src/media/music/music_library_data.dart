@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerAlbum, MusicServerArtist;
@@ -152,6 +153,19 @@ class MusicLibrarySnapshot {
         e.key: sortAlbumTracks(e.value),
     };
   }();
+
+  /// 只换歌单的次序（刚拖完、还没等到重读）；其余原样。没并过设备的本机快照用。
+  MusicLibrarySnapshot withPlaylists(List<MusicPlaylistRow> ordered) =>
+      MusicLibrarySnapshot(
+        albums: albums,
+        tracks: tracks,
+        artists: artists,
+        playlists: ordered,
+        discs: discByUid.values.toList(),
+        playlistTrackCounts: playlistTrackCounts,
+        playlistEntryTrackUids: playlistEntryTrackUids,
+        remoteTracks: remoteTracks,
+      );
 
   /// 去掉 [hiddenAlbum] 判为藏起来的专辑与它们的曲目（上锁且未解锁的专辑，
   /// 拍板台 qiqSbvdxrk；判据由调用方经 `MediaVisibility.hidesMusicAlbum` 给）。没有
@@ -465,7 +479,10 @@ Future<MusicLibraryLoad> loadMusicLibrary(
             for (final MusicArtistRow a in rows.artists)
               if (visibleArtists.contains(a.artistUid)) a,
           ],
-    playlists: rows.playlists,
+    playlists: sortMusicPlaylists(
+      rows.playlists,
+      await readMusicPlaylistSort(db),
+    ),
     discs: rows.discs,
     playlistTrackCounts: <String, int>{
       for (final MapEntry<String, List<String>> entry in entries.entries)
