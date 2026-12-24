@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "On",
   "settings_profiles_summary": "Keep several sets of settings for different languages or purposes",
   "settings_reading_blur_images_hint": "Blur illustrations by default and reveal them on tap.",
-  "settings_reading_floating_chrome_hint": "Tap an empty area of the text to show or hide the control bar.",
+  "settings_reading_floating_chrome_hint": "Floats over the text instead of taking up space. Tap an empty area of the text to show or hide the control bar.",
   "settings_reading_furigana_mode_hint": "Only affects the furigana that comes with the book: show as usual, show on tap, hide or dim.",
   "settings_reading_prioritize_book_styles_hint": "The book's own font, size and line spacing win over the typography settings above.",
   "settings_reading_reverse_bottom_bar_hint": "Swap the order of the bottom bar buttons left to right.",

@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "Activé",
   "settings_profiles_summary": "Conservez plusieurs jeux de réglages pour différentes langues ou usages",
   "settings_reading_blur_images_hint": "Flouter les illustrations par défaut et les révéler d'un appui.",
-  "settings_reading_floating_chrome_hint": "Appuyez sur une zone vide du texte pour afficher ou masquer la barre de contrôle.",
+  "settings_reading_floating_chrome_hint": "Flotte au-dessus du texte au lieu d’occuper de la place. Appuyez sur une zone vide du texte pour afficher ou masquer la barre de contrôle.",
   "settings_reading_furigana_mode_hint": "Ne concerne que les furigana fournis avec le livre : affichage normal, affichage à l'appui, masqués ou atténués.",
   "settings_reading_prioritize_book_styles_hint": "La police, la taille et l'interligne propres au livre l'emportent sur les réglages typographiques ci-dessus.",
   "settings_reading_reverse_bottom_bar_hint": "Inverser l'ordre des boutons de la barre inférieure de gauche à droite.",

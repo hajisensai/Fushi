@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "Açık",
   "settings_profiles_summary": "Farklı diller veya amaçlar için birkaç ayar takımı tutun",
   "settings_reading_blur_images_hint": "Resimleri varsayılan olarak bulanıklaştır ve dokununca göster.",
-  "settings_reading_floating_chrome_hint": "Kontrol çubuğunu göstermek veya gizlemek için metnin boş bir alanına dokunun.",
+  "settings_reading_floating_chrome_hint": "Yer kaplamak yerine metnin üzerinde yüzer. Kontrol çubuğunu göstermek veya gizlemek için metnin boş bir alanına dokunun.",
   "settings_reading_furigana_mode_hint": "Yalnızca kitapla gelen furiganayı etkiler: her zamanki gibi göster, dokununca göster, gizle veya soluklaştır.",
   "settings_reading_prioritize_book_styles_hint": "Kitabın kendi yazı tipi, boyutu ve satır aralığı yukarıdaki tipografi ayarlarına göre önceliklidir.",
   "settings_reading_reverse_bottom_bar_hint": "Alt çubuk düğmelerinin soldan sağa sırasını ters çevir.",

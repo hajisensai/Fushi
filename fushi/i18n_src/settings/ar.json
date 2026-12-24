@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "تشغيل",
   "settings_profiles_summary": "الاحتفاظ بعدة مجموعات من الإعدادات للغات أو أغراض مختلفة",
   "settings_reading_blur_images_hint": "تمويه الرسوم التوضيحية افتراضيًا وإظهارها عند النقر.",
-  "settings_reading_floating_chrome_hint": "انقر على منطقة فارغة من النص لإظهار شريط التحكم أو إخفائه.",
+  "settings_reading_floating_chrome_hint": "يطفو فوق النص بدلاً من شغل مساحة منه. انقر على منطقة فارغة من النص لإظهار شريط التحكم أو إخفائه.",
   "settings_reading_furigana_mode_hint": "يؤثر فقط في الفوريغانا المرفقة بالكتاب: إظهار كالمعتاد، أو إظهار عند النقر، أو إخفاء، أو تعتيم.",
   "settings_reading_prioritize_book_styles_hint": "تتقدم خطوط الكتاب وحجمه وتباعد أسطره الخاصة على إعدادات الطباعة أعلاه.",
   "settings_reading_reverse_bottom_bar_hint": "عكس ترتيب أزرار الشريط السفلي من اليسار إلى اليمين.",

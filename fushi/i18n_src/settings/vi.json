@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "Bật",
   "settings_profiles_summary": "Lưu nhiều bộ cài đặt cho các ngôn ngữ hoặc mục đích khác nhau",
   "settings_reading_blur_images_hint": "Làm mờ hình minh họa theo mặc định và hiện khi nhấn.",
-  "settings_reading_floating_chrome_hint": "Nhấn vào vùng trống của văn bản để hiện hoặc ẩn thanh điều khiển.",
+  "settings_reading_floating_chrome_hint": "Nổi trên văn bản thay vì chiếm chỗ. Nhấn vào vùng trống của văn bản để hiện hoặc ẩn thanh điều khiển.",
   "settings_reading_furigana_mode_hint": "Chỉ ảnh hưởng furigana có sẵn trong sách: hiện bình thường, hiện khi nhấn, ẩn hoặc làm mờ.",
   "settings_reading_prioritize_book_styles_hint": "Phông chữ, cỡ chữ và giãn dòng của chính cuốn sách được ưu tiên hơn cài đặt kiểu chữ ở trên.",
   "settings_reading_reverse_bottom_bar_hint": "Đảo thứ tự các nút trên thanh dưới từ trái sang phải.",
