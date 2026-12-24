@@ -614,7 +614,10 @@ void main() {
       expect(n.arriving, isNull);
       n.wanted(const Duration(minutes: 1), log: (String _) {});
       expect(n.arriving, kSchedCloudStart, reason: '同一轮里不能再多叫一台');
-      await untilReal(() => fired > 0, what: '定时器触发');
+      final DateTime end = DateTime.now().add(const Duration(seconds: 5));
+      while (fired == 0 && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
       expect(fired, 1);
       now = now.add(const Duration(minutes: 1));
       expect(
