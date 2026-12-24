@@ -78,7 +78,7 @@
   `native/fushi_rwkv` 推理端不动、不下发任何新权重。**清理 / 开工条件**：捐赠里带内容文件的 Fushi 用户达到能按用户留出测试集的规模
   （所有者按「捐赠者到 30 人提醒」的 kaguya bot 通知判断）时，按第 3、4 步开工；在那之前不把训练结果接进 app。
 - **上线顺序（必须照做）**：app 在 `develop` 每次 push 都出 debug / TestFlight 包，而内容上传随收件人常量默认可用。所以合入 `develop` 之前，
-  先在线上 leaderboard 依次：① `wrangler d1 migrations apply`（0036 内容列、0037 侧文件对象名与撤回代号）；② 部署新 Worker
+  先在线上 leaderboard 依次：① `wrangler d1 migrations apply`（0035 内容列、0036 侧文件对象名与撤回代号）；② 部署新 Worker
   （`PUT/DELETE …/content`、管理端内容清单）。顺序反了，客户端的内容上传会 404 / 400 进入待补传，旧 Worker 也不认撤回代号。
 - **还没有端到端验证**：真实设备查词 → 落库 → 捐赠导出 → age 加密 → 上传 → `srs_content_pull` 拉取 → 训练端解密，至今没有跑过一次真实捐赠上传；
   上线前要在部署好的 Worker 上走一遍并留证据。
@@ -148,7 +148,7 @@
   不留 X25519 兼容）。经典 X25519 / tag / ssh / 插件收件人内核一律拒收，没有降级路径。在 Rust 内核里加密；公钥是 app 内常量（训练账户生成，见 D）。
 - 上传 `PUT /v1/srs-donations/:donorId/content`（Bearer donorKey，body = age 密文，≤ 64 MiB，魔数 `age-encryption.org/v1`，头 `x-donation-revlog-updated-at` 对齐，
   头 `x-donation-content-gen` = 这次上传依据的状态里的内容撤回代号 `contentGen`），存 R2 `srs-donations/<donorId>.<obj>.content.age`（每次上传一个新对象，
-  迁移 0037），占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。提交行时同时比对对齐的 `.revlog`、当前对象与撤回代号，期间被撤回 / 取代的上传
+  迁移 0036），占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。提交行时同时比对对齐的 `.revlog`、当前对象与撤回代号，期间被撤回 / 取代的上传
   回 409（`content_revoked` / `revlog_changed` / `side_changed`）并只删它自己写的对象——在途上传不可能在用户关掉之后把内容写回去。
 - 单独删除 `DELETE /v1/srs-donations/:donorId/content`（Bearer donorKey，幂等）：撤回代号 +1、删对象、字节还给捐赠池、清 `content_*` 列，`.revlog` 与附加文件不动，
   回状态（同 GET，不再带 `contentBytes` / `contentUpdatedAt`）；管理端内容清单随即不再列它。用户在捐赠页关掉这一项时 app 立即调（见下「客户端实现」）。
