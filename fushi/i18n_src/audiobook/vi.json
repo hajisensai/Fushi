@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "Chuẩn hóa độ lớn âm thanh",
   "audiobook_studio_loudness_hint": "Cân bằng âm lượng giữa các giọng và chương (theo chuẩn độ lớn sách nói)",
-  "audiobook_studio_loudness_skipped": "Chưa chuẩn hóa độ lớn âm thanh: bản ffmpeg này thiếu bộ lọc loudnorm",
+  "audiobook_studio_loudness_skipped": "Chưa chuẩn hóa độ lớn âm thanh: bản ffmpeg này thiếu bộ lọc ebur128",
   "audiobook_studio_no_voice": "Hãy thêm giọng đọc to trước",
   "audiobook_studio_online_warning": "Dịch vụ trực tuyến có thể giới hạn tần suất khi tổng hợp cả cuốn sách",
   "audiobook_studio_opus": "Use Opus for new chapters",

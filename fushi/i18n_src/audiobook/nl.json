@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "Luidheid normaliseren",
   "audiobook_studio_loudness_hint": "Volume gelijktrekken tussen stemmen en hoofdstukken (luidheidsnormen voor luisterboeken)",
-  "audiobook_studio_loudness_skipped": "Luidheid is niet genormaliseerd: deze ffmpeg-build mist het loudnorm-filter",
+  "audiobook_studio_loudness_skipped": "Luidheid is niet genormaliseerd: deze ffmpeg-build mist het ebur128-filter",
   "audiobook_studio_no_voice": "Voeg eerst een voorleesstem toe",
   "audiobook_studio_online_warning": "Onlinediensten kunnen synthese van een heel boek beperken",
   "audiobook_studio_opus": "Use Opus for new chapters",

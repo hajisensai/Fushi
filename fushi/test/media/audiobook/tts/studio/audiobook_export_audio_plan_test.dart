@@ -5,7 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
+import 'package:fushi_engine/media/audio/mp4_presentation_duration.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';

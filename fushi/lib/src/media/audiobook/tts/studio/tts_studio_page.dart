@@ -149,7 +149,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       const <int, TtsChapterAudioState>{};
   int _audioStatesGeneration = 0;
 
-  /// 本机 ffmpeg 有没有 loudnorm（打开制作台时查一次）。
+  /// 本机 ffmpeg 能不能量响度（打开制作台时查一次）。
   late final Future<bool> _loudnormAvailable = ttsStudioLoudnormAvailable()
       .catchError((Object _) => false);
 

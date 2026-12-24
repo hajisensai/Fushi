@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}：${status}",
   "audiobook_studio_loudness": "响度归一化",
   "audiobook_studio_loudness_hint": "统一不同声音、不同章节的音量（按有声书响度规范）",
-  "audiobook_studio_loudness_skipped": "未做响度归一化：当前 ffmpeg 不含 loudnorm 滤镜",
+  "audiobook_studio_loudness_skipped": "未做响度归一化：当前 ffmpeg 不含 ebur128 滤镜",
   "audiobook_studio_no_voice": "请先添加朗读声音",
   "audiobook_studio_online_warning": "在线服务合成整本书可能被限流",
   "audiobook_studio_opus": "新章节使用 Opus",

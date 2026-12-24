@@ -37,7 +37,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/audiobook_duration_probe.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
+import 'package:fushi_engine/media/audio/mp4_presentation_duration.dart'
     show readMp4PresentationDurationMs;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';

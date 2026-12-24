@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "음량 정규화",
   "audiobook_studio_loudness_hint": "목소리와 챕터 간 음량을 고르게 맞춥니다(오디오북 음량 기준)",
-  "audiobook_studio_loudness_skipped": "음량을 정규화하지 않았습니다: 이 ffmpeg 빌드에 loudnorm 필터가 없습니다",
+  "audiobook_studio_loudness_skipped": "음량을 정규화하지 않았습니다: 이 ffmpeg 빌드에 ebur128 필터가 없습니다",
   "audiobook_studio_no_voice": "먼저 읽어 주기 목소리를 추가하세요",
   "audiobook_studio_online_warning": "온라인 서비스는 책 전체 합성에 속도 제한을 걸 수 있습니다",
   "audiobook_studio_opus": "Use Opus for new chapters",

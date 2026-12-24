@@ -135,26 +135,6 @@ CastVoicingLedger reconcileTtsVoicingLedger({
   return ledger;
 }
 
-/// 一章里每句拼进成品的时长：有音频的取实际时长，占位句取 [estimatePlaceholderMs]。
-/// [voicedDurationsMs] 按顺序对应 [placeholder] 里为 false 的句子。
-List<int> ttsChapterDurationsWithPlaceholders({
-  required List<bool> placeholder,
-  required List<int> voicedDurationsMs,
-  required List<String> texts,
-}) {
-  final List<int> out = <int>[];
-  int v = 0;
-  for (int k = 0; k < placeholder.length; k++) {
-    out.add(
-      placeholder[k] ? estimatePlaceholderMs(texts[k]) : voicedDurationsMs[v++],
-    );
-  }
-  if (v != voicedDurationsMs.length) {
-    throw ArgumentError('voiced durations do not match placeholder mask');
-  }
-  return out;
-}
-
 /// 一章里哪些句在成品里放静音：没配上的（[failures]）与纯标点句（[silent]，见
 /// `ttsTextIsSilent`）。
 List<bool> ttsChapterPlaceholderMask({

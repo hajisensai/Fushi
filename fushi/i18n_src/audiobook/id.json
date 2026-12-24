@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "Normalisasi kenyaringan",
   "audiobook_studio_loudness_hint": "Ratakan volume antarsuara dan antarbab (target kenyaringan buku audio)",
-  "audiobook_studio_loudness_skipped": "Kenyaringan tidak dinormalisasi: build ffmpeg ini tidak memiliki filter loudnorm",
+  "audiobook_studio_loudness_skipped": "Kenyaringan tidak dinormalisasi: build ffmpeg ini tidak memiliki filter ebur128",
   "audiobook_studio_no_voice": "Tambahkan suara pembaca terlebih dahulu",
   "audiobook_studio_online_warning": "Layanan online mungkin membatasi laju sintesis seluruh buku",
   "audiobook_studio_opus": "Use Opus for new chapters",

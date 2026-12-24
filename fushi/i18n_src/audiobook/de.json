@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "Lautheit normalisieren",
   "audiobook_studio_loudness_hint": "Lautstärke über Stimmen und Kapitel hinweg angleichen (Lautheitsziele für Hörbücher)",
-  "audiobook_studio_loudness_skipped": "Lautheit wurde nicht normalisiert: Diesem ffmpeg-Build fehlt der loudnorm-Filter",
+  "audiobook_studio_loudness_skipped": "Lautheit wurde nicht normalisiert: Diesem ffmpeg-Build fehlt der ebur128-Filter",
   "audiobook_studio_no_voice": "Füge zuerst eine Vorlesestimme hinzu",
   "audiobook_studio_online_warning": "Online-Dienste können die Synthese ganzer Bücher drosseln",
   "audiobook_studio_opus": "Use Opus for new chapters",

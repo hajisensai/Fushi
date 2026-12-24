@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "Нормализовать громкость",
   "audiobook_studio_loudness_hint": "Выровнять громкость между голосами и главами (по стандартам громкости аудиокниг)",
-  "audiobook_studio_loudness_skipped": "Громкость не нормализована: в этой сборке ffmpeg нет фильтра loudnorm",
+  "audiobook_studio_loudness_skipped": "Громкость не нормализована: в этой сборке ffmpeg нет фильтра ebur128",
   "audiobook_studio_no_voice": "Сначала добавьте голос для чтения вслух",
   "audiobook_studio_online_warning": "Онлайн-сервисы могут ограничивать частоту запросов при синтезе целой книги",
   "audiobook_studio_opus": "Use Opus for new chapters",

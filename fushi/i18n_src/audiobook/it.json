@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "Normalizza il volume",
   "audiobook_studio_loudness_hint": "Uniforma il volume tra voci e capitoli (livelli di loudness per audiolibri)",
-  "audiobook_studio_loudness_skipped": "Il volume non è stato normalizzato: questa build di ffmpeg non ha il filtro loudnorm",
+  "audiobook_studio_loudness_skipped": "Il volume non è stato normalizzato: questa build di ffmpeg non ha il filtro ebur128",
   "audiobook_studio_no_voice": "Aggiungi prima una voce di lettura",
   "audiobook_studio_online_warning": "I servizi online potrebbero limitare la sintesi di un intero libro",
   "audiobook_studio_opus": "Use Opus for new chapters",

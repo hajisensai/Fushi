@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "ปรับความดังให้สม่ำเสมอ",
   "audiobook_studio_loudness_hint": "ปรับระดับเสียงให้เท่ากันทั้งระหว่างเสียงและระหว่างบท (ตามเป้าหมายความดังของหนังสือเสียง)",
-  "audiobook_studio_loudness_skipped": "ไม่ได้ปรับความดัง: ffmpeg บิลด์นี้ไม่มีตัวกรอง loudnorm",
+  "audiobook_studio_loudness_skipped": "ไม่ได้ปรับความดัง: ffmpeg บิลด์นี้ไม่มีตัวกรอง ebur128",
   "audiobook_studio_no_voice": "เพิ่มเสียงอ่านออกเสียงก่อน",
   "audiobook_studio_online_warning": "บริการออนไลน์อาจจำกัดอัตราการสังเคราะห์ทั้งเล่ม",
   "audiobook_studio_opus": "Use Opus for new chapters",

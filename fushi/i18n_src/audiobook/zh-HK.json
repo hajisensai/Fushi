@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}：${status}",
   "audiobook_studio_loudness": "響度標準化",
   "audiobook_studio_loudness_hint": "統一不同聲音、不同章節的音量（按有聲書響度規範）",
-  "audiobook_studio_loudness_skipped": "未做響度標準化：目前的 ffmpeg 不含 loudnorm 濾鏡",
+  "audiobook_studio_loudness_skipped": "未做響度標準化：目前的 ffmpeg 不含 ebur128 濾鏡",
   "audiobook_studio_no_voice": "請先新增朗讀聲音",
   "audiobook_studio_online_warning": "線上服務合成整本書可能被限流",
   "audiobook_studio_opus": "Use Opus for new chapters",

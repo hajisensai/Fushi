@@ -7,7 +7,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
+import 'package:fushi_engine/media/audio/mp4_presentation_duration.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -135,122 +135,6 @@ class _ExeBackend implements FfmpegBackend {
 }
 
 /// 一章「三句 + standard 停顿」的冒烟：编码、解码、比对句首时刻与总时长。
-Future<void> _pauseSmoke(
-  FfmpegBackend backend, {
-  required bool loudnorm,
-}) async {
-  final Directory tmp = await Directory.systemTemp.createTemp('tts_pause');
-  addTearDown(() => tmp.delete(recursive: true));
-  final List<({String key, String path, int durationMs})> sentences =
-      <({String key, String path, int durationMs})>[];
-  for (final (String key, int ms) in <(String, int)>[
-    ('a', 600),
-    ('b', 400),
-    ('c', 300),
-  ]) {
-    final File f = File(p.join(tmp.path, 'cache', '$key.audio'));
-    await f.parent.create(recursive: true);
-    await f.writeAsBytes(_toneWav(ms));
-    sentences.add((key: key, path: f.path, durationMs: ms));
-  }
-  final List<TtsPlanSentence> plan = <TtsPlanSentence>[
-    _s('a', paragraph: true),
-    _s('b', paragraph: true, scene: true),
-    _s('c', paragraph: true),
-  ];
-  final TtsRenderChapter chapter = groupTtsRenderChapters(plan).single;
-  final List<int> gaps = ttsChapterGapsMs(
-    sentences: plan,
-    chapter: chapter,
-    preset: TtsPausePreset.standard,
-  );
-  expect(gaps, <int>[800, 600, 1500, 2000]);
-  final Directory work = Directory(p.join(tmp.path, 'work'));
-  final List<String> failures = <String>[];
-  final ({
-    List<({String path, int durationMs})> entries,
-    TtsAudioStreamInfo target,
-  })
-  prepared = await prepareTtsUniformEntries(
-    backend: backend,
-    sentences: sentences,
-    mixDir: Directory(p.join(work.path, 'mix')),
-    cancel: TtsRenderCancelToken(),
-    onFailure: failures.add,
-    requirePcm16: true,
-  );
-  // 全章 24 kHz PCM WAV：不必转码，静音按同参数生成。
-  expect(prepared.target.sampleRate, 24000);
-  expect(
-    prepared.entries.map((({String path, int durationMs}) e) => e.path),
-    sentences.map((({String key, String path, int durationMs}) s) => s.path),
-  );
-  final String out = p.join(work.path, 'tts_000.m4a');
-  await encodeTtsChapterAudio(
-    backend: backend,
-    entries: interleaveTtsPauses(
-      sentences: prepared.entries,
-      gapsMs: gaps,
-      silenceFor: (int ms) => ttsSilenceFile(
-        Directory(p.join(work.path, 'silence')),
-        ms: ms,
-        sampleRate: prepared.target.sampleRate,
-        channels: prepared.target.channels,
-      ),
-    ),
-    outputPath: out,
-    cancel: TtsRenderCancelToken(),
-    onFailure: failures.add,
-    loudnorm: loudnorm,
-  );
-  expect(failures, isEmpty);
-
-  final List<AudioCue> cues = buildTtsChapterCues(
-    bookKey: 'b',
-    sentences: plan,
-    chapter: chapter,
-    durationsMs: <int>[600, 400, 300],
-    gapsMs: gaps,
-  );
-  final String decoded = p.join(tmp.path, 'decoded.mov');
-  final FfmpegRunResult result = await backend.run(<String>[
-    '-y',
-    '-i',
-    out,
-    '-ac',
-    '1',
-    '-ar',
-    '48000',
-    '-c:a',
-    'pcm_s16le',
-    '-f',
-    'mov',
-    decoded,
-  ], const Duration(seconds: 60));
-  expect(result.isSuccess, isTrue, reason: result.failureSummary);
-  final List<int> onsets = _toneOnsetsMs(
-    _movPcmSamples(await File(decoded).readAsBytes()),
-    48000,
-  );
-  final List<int> expected = <int>[for (final AudioCue c in cues) c.startMs];
-  expect(expected, <int>[800, 2000, 3900]);
-  expect(onsets, hasLength(3), reason: 'onsets=$onsets');
-  for (int i = 0; i < 3; i++) {
-    expect(
-      (onsets[i] - expected[i]).abs(),
-      lessThanOrEqualTo(25),
-      reason: 'onsets=$onsets expected=$expected',
-    );
-  }
-  final int? total = await readMp4PresentationDurationMs(out);
-  expect(total, isNotNull);
-  expect(
-    (total! - ttsChapterFileDurationMs(<int>[600, 400, 300], gaps)).abs(),
-    lessThan(60),
-    reason: 'total=$total',
-  );
-}
-
 void main() {
   group('段落 / 场景边界', () {
     test('块末尾 = 段落结束；◇ 分隔块 / 空段落 / <hr> = 场景分隔；插图段不算', () {
@@ -446,23 +330,6 @@ void main() {
       expect(single[4].startMs, 7550 + 800);
     });
 
-    test('静音插在句前后；0 毫秒的位置不插', () {
-      final List<({String path, int durationMs})> out = interleaveTtsPauses(
-        sentences: const <({String path, int durationMs})>[
-          (path: 'a', durationMs: 10),
-          (path: 'b', durationMs: 20),
-        ],
-        gapsMs: const <int>[5, 0, 7],
-        silenceFor: (int ms) => 'sil$ms',
-      );
-      expect(out, const <({String path, int durationMs})>[
-        (path: 'sil5', durationMs: 5),
-        (path: 'a', durationMs: 10),
-        (path: 'b', durationMs: 20),
-        (path: 'sil7', durationMs: 7),
-      ]);
-    });
-
     test('静音 WAV：样本数与流参数', () {
       final Uint8List wav = buildTtsSilenceWav(
         ms: 150,
@@ -470,31 +337,11 @@ void main() {
         channels: 2,
       );
       expect(wav.length, 44 + 3308 * 2 * 2);
-      expect(
-        parseTtsAudioStreamInfo(wav),
-        const TtsAudioStreamInfo(
-          codec: 'pcm_s16le',
-          sampleRate: 22050,
-          channels: 2,
-        ),
-      );
       expect(wav.sublist(44).every((int b) => b == 0), isTrue);
     });
   });
 
   group('响度', () {
-    test('滤镜链：时间轴对齐在前、loudnorm 可选、最后统一 44.1 kHz', () {
-      expect(
-        buildTtsChapterFilter(loudnorm: false),
-        'aresample=async=1:min_hard_comp=0.010:first_pts=0,aresample=44100',
-      );
-      expect(
-        buildTtsChapterFilter(loudnorm: true),
-        'aresample=async=1:min_hard_comp=0.010:first_pts=0,'
-        'loudnorm=I=-19:TP=-3:LRA=11,aresample=44100',
-      );
-    });
-
     test('-filters 列表解析', () {
       const String filters =
           'Filters:\n'
@@ -852,32 +699,7 @@ void main() {
 
   // 真 ffmpeg 冒烟。FUSHI_FFMPEG：捆绑的统一 FFmpeg（或旧最小构建）；FUSHI_FFMPEG_FULL：完整版
   // ffmpeg（有 loudnorm / ffmetadata / ipod）。都不设就跳过。
-  final String? minFfmpeg = Platform.environment['FUSHI_FFMPEG'];
   final String? fullFfmpeg = Platform.environment['FUSHI_FFMPEG_FULL'];
-
-  test(
-    'ffmpeg 冒烟（FUSHI_FFMPEG）：停顿后的句首时刻与 cue 一致',
-    () => _pauseSmoke(const CliFfmpegBackend(), loudnorm: false),
-    skip: minFfmpeg == null || minFfmpeg.isEmpty
-        ? 'FUSHI_FFMPEG not set'
-        : false,
-  );
-
-  test(
-    'ffmpeg 冒烟（FUSHI_FFMPEG_FULL）：loudnorm 不改时间轴',
-    () async {
-      final _ExeBackend backend = _ExeBackend(fullFfmpeg!);
-      final FfmpegRunResult filters = await backend.runQuery(const <String>[
-        '-hide_banner',
-        '-filters',
-      ], const Duration(seconds: 20));
-      expect(ffmpegFiltersListHas(filters.output, 'loudnorm'), isTrue);
-      await _pauseSmoke(backend, loudnorm: true);
-    },
-    skip: fullFfmpeg == null || fullFfmpeg.isEmpty
-        ? 'FUSHI_FFMPEG_FULL not set'
-        : false,
-  );
 
   test(
     'ffmpeg 冒烟（FUSHI_FFMPEG_FULL）：两章 m4a → M4B，章节与封面写进去',
@@ -907,19 +729,19 @@ void main() {
         final File wav = File(p.join(tmp.path, 'src$ms.wav'));
         await wav.writeAsBytes(_toneWav(ms));
         final String out = p.join(tmp.path, 'tts_$ms.m4a');
-        await encodeTtsChapterAudio(
+        await encodeTtsSegment(
           backend: backend,
-          entries: <({String path, int durationMs})>[
-            (path: wav.path, durationMs: ms),
-          ],
+          inputPath: wav.path,
           outputPath: out,
+          codec: TtsChapterCodec.aac,
           cancel: TtsRenderCancelToken(),
           onFailure: (String s) => fail(s),
         );
         chapters.add(out);
         durations.add((await readMp4PresentationDurationMs(out))!);
       }
-      expect(durations, <int>[1500, 700]);
+      // 句段前后各垫一帧静音。
+      expect(durations, <int>[1546, 746]);
       final File cover = File(p.join(tmp.path, 'cover.png'));
       final FfmpegRunResult png = await backend.run(<String>[
         '-y',

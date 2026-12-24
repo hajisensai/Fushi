@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}：${status}",
   "audiobook_studio_loudness": "音量を正規化",
   "audiobook_studio_loudness_hint": "声や章ごとの音量差をならします（オーディオブックのラウドネス基準）",
-  "audiobook_studio_loudness_skipped": "音量は正規化されませんでした：この ffmpeg ビルドには loudnorm フィルターがありません",
+  "audiobook_studio_loudness_skipped": "音量は正規化されませんでした：この ffmpeg ビルドには ebur128 フィルターがありません",
   "audiobook_studio_no_voice": "先に読み上げ音声を追加してください",
   "audiobook_studio_online_warning": "オンラインサービスでは本全体の合成がレート制限される場合があります",
   "audiobook_studio_opus": "Use Opus for new chapters",

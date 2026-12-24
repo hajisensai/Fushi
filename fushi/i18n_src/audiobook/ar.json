@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "توحيد مستوى الصوت",
   "audiobook_studio_loudness_hint": "موازنة مستوى الصوت بين الأصوات والفصول (معايير مستوى صوت الكتب الصوتية)",
-  "audiobook_studio_loudness_skipped": "لم يُوحَّد مستوى الصوت: إصدار ffmpeg هذا يفتقر إلى مرشح loudnorm",
+  "audiobook_studio_loudness_skipped": "لم يُوحَّد مستوى الصوت: إصدار ffmpeg هذا يفتقر إلى مرشح ebur128",
   "audiobook_studio_no_voice": "أضف صوت قراءة أولًا",
   "audiobook_studio_online_warning": "قد تقيّد الخدمات عبر الإنترنت معدل توليد الكتاب كاملًا",
   "audiobook_studio_opus": "Use Opus for new chapters",

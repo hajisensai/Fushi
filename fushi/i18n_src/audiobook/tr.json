@@ -211,7 +211,7 @@
   "audiobook_studio_job_notice": "${title}: ${status}",
   "audiobook_studio_loudness": "Ses yüksekliğini normalleştir",
   "audiobook_studio_loudness_hint": "Sesler ve bölümler arasında ses seviyesini eşitle (sesli kitap ses yüksekliği hedefleri)",
-  "audiobook_studio_loudness_skipped": "Ses yüksekliği normalleştirilmedi: bu ffmpeg derlemesinde loudnorm filtresi yok",
+  "audiobook_studio_loudness_skipped": "Ses yüksekliği normalleştirilmedi: bu ffmpeg derlemesinde ebur128 filtresi yok",
   "audiobook_studio_no_voice": "Önce bir sesli okuma sesi ekleyin",
   "audiobook_studio_online_warning": "Çevrimiçi hizmetler tüm kitap sentezini hız sınırına takabilir",
   "audiobook_studio_opus": "Use Opus for new chapters",
