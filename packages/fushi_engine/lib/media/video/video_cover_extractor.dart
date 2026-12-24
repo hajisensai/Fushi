@@ -29,10 +29,11 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcInterpolation, FushiComputeImage;
 import 'package:fushi_core/fushi_core.dart'
     show StoredPath, UriPath, storedPathNamingText, runIsolateWithRoots;
 import 'package:fushi_engine/media/cover_file_writer.dart';
-import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath, kPlaylistManifestExtensions;
 import 'package:fushi_engine/media/video/scraper/sidecar_scanner.dart';
@@ -51,7 +52,6 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:http/http.dart' as http;
-import 'package:image/image.dart' as img;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -499,46 +499,49 @@ const double kNearlyBlackLumaStdDev = 10;
 /// 解码后先缩到 64px 宽（均值插值）再统计，1080p 帧也只算几千个像素。解码不出的
 /// 字节返回 false：这里只回答「是不是黑」，坏图由发布时的完整性校验拦。
 bool isNearlyBlackFrame(Uint8List bytes) {
-  // `decodeImage` 对残缺字节不是返回 null 而是抛（实测 GIF 探测越界 RangeError）；
-  // 「解码不出」在这里的语义就是「不判黑」，完整性由 [publishStagedCoverFile] 判。
-  // 原生解码，按 EXIF 方向转正（旧的 package:image JPEG 解码器同样在解码时转正）。
-  final img.Image? decoded = decodeImageNative(bytes);
+  if (bytes.isEmpty) return false;
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  // 原生解码，按 EXIF 方向转正；解不出返回 null，完整性由 [publishStagedCoverFile] 判。
+  final FfcDecodedImage? decoded = kernel.decode(bytes);
   if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
     return false;
   }
-  final img.Image sample;
+  final Uint8List pixels;
+  final int sampleWidth;
+  final int sampleHeight;
   if (decoded.width > 64) {
-    // 同 copyResize(width: 64)：高按转正后的宽高比四舍五入；缩成 0 行就没有可统计的像素。
-    final img.Image oriented =
-        decoded.exif.imageIfd.hasOrientation &&
-            decoded.exif.imageIfd.orientation != 1
-        ? img.bakeOrientation(decoded)
-        : decoded;
-    final int height = (64 * (oriented.height / oriented.width)).round();
+    // 高按转正后的宽高比四舍五入；缩成 0 行就没有可统计的像素。
+    final int height = (64 * (decoded.height / decoded.width)).round();
     if (height <= 0) return false;
-    sample = resizeImageExact(
-      oriented,
-      width: 64,
-      height: height,
-      interpolation: img.Interpolation.average,
+    sampleWidth = 64;
+    sampleHeight = height;
+    pixels = kernel.resize(
+      decoded.pixels,
+      stride: decoded.width * decoded.channels,
+      channels: decoded.channels,
+      cropWidth: decoded.width,
+      cropHeight: decoded.height,
+      dstWidth: 64,
+      dstHeight: height,
+      interpolation: FfcInterpolation.average,
     );
   } else {
-    sample = decoded;
+    sampleWidth = decoded.width;
+    sampleHeight = decoded.height;
+    pixels = decoded.pixels;
   }
+  final int channels = decoded.channels;
+  final int count = sampleWidth * sampleHeight;
+  if (count == 0) return false;
   double sum = 0;
   double sumSquares = 0;
-  int count = 0;
-  for (final img.Pixel pixel in sample) {
+  final int totalBytes = count * channels;
+  for (int i = 0; i < totalBytes; i += channels) {
     final double luma =
-        255 *
-        (0.299 * pixel.rNormalized +
-            0.587 * pixel.gNormalized +
-            0.114 * pixel.bNormalized);
+        0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
     sum += luma;
     sumSquares += luma * luma;
-    count++;
   }
-  if (count == 0) return false;
   final double mean = sum / count;
   final double variance = sumSquares / count - mean * mean;
   final double stdDev = variance <= 0 ? 0 : math.sqrt(variance);
