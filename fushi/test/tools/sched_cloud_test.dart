@@ -26,6 +26,7 @@ import '../../tool/sched/sched_remote.dart' show SchedRemote;
 import '../../tool/sched/sched_remote_cloud.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory tmp;
@@ -220,13 +221,8 @@ void main() {
         kCloudNativeBranch,
       ], at: mailbox()).split('\n').toSet();
 
-      Future<void> until(String what, bool Function() ok) async {
-        for (int i = 0; i < 300; i++) {
-          if (ok()) return;
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        fail('$what:\n${said.join('\n')}');
-      }
+      Future<void> until(String what, bool Function() ok) =>
+          untilReal(ok, what: what);
 
       final CloudLink one = link();
       await one.offer();
@@ -253,7 +249,13 @@ void main() {
       final File reached = File(
         '${a.home}/fushi-native/.git/fushi-dist/native/dict/k2/lib.so',
       );
-      await until('第二台编的没传到第一台', reached.existsSync);
+      await until(
+        '第二台编的没传到第一台',
+        () =>
+            there().length == 2 &&
+            reached.existsSync() &&
+            reached.readAsStringSync().isNotEmpty,
+      );
       expect(there(), <String>{'dict/k1/lib.so', 'dict/k2/lib.so'});
       expect(reached.readAsStringSync(), 'dict/k2');
     }, timeout: const Timeout(Duration(minutes: 2)));
