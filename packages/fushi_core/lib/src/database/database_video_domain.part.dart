@@ -2593,9 +2593,13 @@ mixin _FushiDbVideoDomain
   /// 原子领取下一条到期任务。lifecycle 保持 active；worker 是否正在处理完全由 lease
   /// 字段表达。lease 已过期即允许新进程接管，更新带完整 CAS 条件，两个 worker 不能
   /// 同时拿到同一任务。
+  ///
+  /// [dueAt] 是判到期（含租约过期）的截止时刻，缺省 [nowAt]：一轮领到空的调用方传本轮
+  /// 起点（`due_work_round.dart`），本轮里处理过又排到之后的就不会再领。
   Future<VideoDownloadJobRow?> claimNextVideoDownloadJob({
     required String workerId,
     required int nowAt,
+    int? dueAt,
     required int leaseDurationMs,
   }) async {
     if (workerId.isEmpty) throw ArgumentError.value(workerId, 'workerId');
@@ -2603,6 +2607,7 @@ mixin _FushiDbVideoDomain
       throw ArgumentError.value(leaseDurationMs, 'leaseDurationMs');
     }
     final int claimExpiresAt = nowAt + leaseDurationMs;
+    final int cutoff = dueAt ?? nowAt;
     return transaction(() async {
       for (int attempt = 0; attempt < 4; attempt++) {
         final VideoDownloadJobRow? candidate =
@@ -2611,11 +2616,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.lifecycle.equals(VideoDownloadJobLifecycle.active) &
                         (t.nextAttemptAt.isNull() |
-                            t.nextAttemptAt.isSmallerOrEqualValue(nowAt));
+                            t.nextAttemptAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return due & (unclaimed | abandoned);
                   })
                   ..orderBy(<OrderingTerm Function($VideoDownloadJobsTable)>[
@@ -2636,11 +2641,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.lifecycle.equals(VideoDownloadJobLifecycle.active) &
                         (t.nextAttemptAt.isNull() |
-                            t.nextAttemptAt.isSmallerOrEqualValue(nowAt));
+                            t.nextAttemptAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return t.jobId.equals(candidate.jobId) &
                         due &
                         (unclaimed | abandoned);
@@ -2806,7 +2811,7 @@ mixin _FushiDbVideoDomain
                 attemptCount: resetAttempts
                     ? const Value<int>(0)
                     : const Value<int>.absent(),
-                nextAttemptAt: Value<int?>(nowAt),
+                nextAttemptAt: const Value<int?>(null),
                 claimedBy: const Value<String?>(null),
                 claimExpiresAt: const Value<int?>(null),
                 lastError: const Value<String?>(null),
@@ -2876,7 +2881,7 @@ mixin _FushiDbVideoDomain
                     ? const Value<String?>(null)
                     : const Value<String?>.absent(),
                 attemptCount: const Value<int>(0),
-                nextAttemptAt: Value<int?>(nowAt),
+                nextAttemptAt: const Value<int?>(null),
                 claimedBy: const Value<String?>(null),
                 claimExpiresAt: const Value<int?>(null),
                 lastError: const Value<String?>(null),
@@ -2944,7 +2949,7 @@ mixin _FushiDbVideoDomain
                     VideoDownloadJobLifecycle.active,
                   ),
                   attemptCount: Value<int>(row.maxAttempts + borrowed + 1),
-                  nextAttemptAt: Value<int?>(nowAt),
+                  nextAttemptAt: const Value<int?>(null),
                   claimedBy: const Value<String?>(null),
                   claimExpiresAt: const Value<int?>(null),
                   completedAt: const Value<int?>(null),
@@ -3052,7 +3057,7 @@ mixin _FushiDbVideoDomain
                     ? const Value<String?>(null)
                     : const Value<String?>.absent(),
                 attemptCount: const Value<int>(0),
-                nextAttemptAt: Value<int?>(nowAt),
+                nextAttemptAt: const Value<int?>(null),
                 claimedBy: const Value<String?>(null),
                 claimExpiresAt: const Value<int?>(null),
                 lastError: const Value<String?>(null),
@@ -3832,9 +3837,11 @@ mixin _FushiDbVideoDomain
 
   /// 原子领取一个到期订阅检查。订阅没有 job lifecycle/stage；enabled、nextCheckAt
   /// 与 lease 正交表达「是否调度 / 何时调度 / 谁正在调度」。
+  /// [dueAt] 同 [claimNextVideoDownloadJob]。
   Future<VideoDownloadSubscriptionRow?> claimNextVideoDownloadSubscription({
     required String workerId,
     required int nowAt,
+    int? dueAt,
     required int leaseDurationMs,
   }) async {
     if (workerId.isEmpty) throw ArgumentError.value(workerId, 'workerId');
@@ -3842,6 +3849,7 @@ mixin _FushiDbVideoDomain
       throw ArgumentError.value(leaseDurationMs, 'leaseDurationMs');
     }
     final int claimExpiresAt = nowAt + leaseDurationMs;
+    final int cutoff = dueAt ?? nowAt;
     return transaction(() async {
       for (int attempt = 0; attempt < 4; attempt++) {
         final VideoDownloadSubscriptionRow? candidate =
@@ -3850,11 +3858,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.enabled.equals(true) &
                         (t.nextCheckAt.isNull() |
-                            t.nextCheckAt.isSmallerOrEqualValue(nowAt));
+                            t.nextCheckAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return due & (unclaimed | abandoned);
                   })
                   ..orderBy(
@@ -3877,11 +3885,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.enabled.equals(true) &
                         (t.nextCheckAt.isNull() |
-                            t.nextCheckAt.isSmallerOrEqualValue(nowAt));
+                            t.nextCheckAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return t.subscriptionId.equals(candidate.subscriptionId) &
                         due &
                         (unclaimed | abandoned);

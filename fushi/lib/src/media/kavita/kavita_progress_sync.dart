@@ -9,7 +9,9 @@
 /// - 读到最后一页：进度推成功后再 `mark-multiple-read`，读完标记失败也会重试；
 /// - **不覆盖**：本实例没拉过服务器进度（[serverVerified] 为 false）时，首次推之前
 ///   先读一次服务器进度，若服务器自上次同步后被别处推进过且页号不同，拒绝推送并
-///   通过 [onServerNewer] 交给 UI（用户裁决后调 [markServerVerified] 再推）。
+///   通过 [onServerNewer] 交给 UI（用户裁决后调 [markServerVerified] 再推）；
+/// - 同一章只有最近打开的会话能写，写入逐个发（[RemoteProgressOwnership]）：关书放手后
+///   还挂着的旧推送不会把重开后的新页盖回去。
 library;
 
 import 'dart:async';
@@ -19,6 +21,7 @@ import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
 
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 
 class KavitaProgressTarget {
   const KavitaProgressTarget({
@@ -61,13 +64,21 @@ class KavitaProgressSync {
     this.onPushed,
     this.onServerNewer,
     this.onPushFailed,
+    RemoteProgressOwnership? ownership,
   }) : _api = api,
+       _ownership = ownership ?? takeOwnership(api, target.chapterId),
        _lastPushedPage = lastPushedPage,
        _lastSyncAt = lastSyncAt,
        _serverVerified = serverVerified,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
+  /// 接手 [chapterId] 的进度写入：同一章旧会话还没推出去的页从此作废。拉取与决策在
+  /// 建实例之前的调用方先接手、再把它传进构造，决策期间旧会话就插不进来。
+  static RemoteProgressOwnership takeOwnership(KavitaApi api, int chapterId) =>
+      RemoteProgressOwnership.take(api, chapterId);
+
   final KavitaApi _api;
+  final RemoteProgressOwnership _ownership;
   final KavitaProgressTarget target;
   final Duration debounce;
   final List<Duration> retryBackoff;
@@ -93,7 +104,7 @@ class KavitaProgressSync {
 
   /// 推送的执行器：在途时来的 [flush]（关书 / 关章）在本次之后把期间翻到的页也推掉。
   late final CoalescedAsyncRunner<bool> _pushes = CoalescedAsyncRunner<bool>(
-    _flushOnce,
+    () => _ownership.serialized(_flushOnce),
   );
   bool _disposed = false;
 
@@ -146,6 +157,11 @@ class KavitaProgressSync {
   Future<bool> _flushOnce() async {
     _timer?.cancel();
     _timer = null;
+    if (!_ownership.isCurrent) {
+      // 同一章已由新会话接手：它按本地位置重新对账，这里剩下的页是旧的。
+      _pendingPage = null;
+      _pendingScrollId = null;
+    }
     final int? page = _pendingPage;
     if (page == null && !_needsMarkRead) return true;
     final String? scrollId = _pendingScrollId;

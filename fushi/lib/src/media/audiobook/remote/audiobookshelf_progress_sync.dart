@@ -27,6 +27,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart'
     show BestKnownPositionMs, CoalescedAsyncRunner;
@@ -102,6 +103,11 @@ class AudiobookshelfProgressSync {
   /// 开书前最后一次对齐的本机时刻（本机时钟）；null = 从没对齐过。
   final int? _progressSyncedAtOnOpen;
 
+  /// 这本书的进度写入权，[attach] 时接手。重开后由新会话接手，本会话迟到的位置就不再
+  /// 写上去（[_superseded]）。
+  RemoteProgressOwnership? _ownership;
+  bool get _superseded => !(_ownership?.isCurrent ?? true);
+
   /// 续播判定（读服务器进度 + 开会话 + 决定跳不跳）还没做完。期间不往服务器推任何
   /// 位置：推上去的是开书时的旧位置，会盖掉别的设备刚写的新进度，随后读回来的
   /// 又是自己刚推的那条，续播就永远跳不过去了。
@@ -151,6 +157,10 @@ class AudiobookshelfProgressSync {
   Future<void> attach(RemotePlaybackHost host) async {
     if (_closed) return;
     _host = host;
+    _ownership = RemoteProgressOwnership.take(api, (
+      binding.itemId,
+      binding.episodeId,
+    ));
     _lastAccountAt = _now();
     _attachedAt = _now();
     _wasPlaying = host.isPlaying();
@@ -372,7 +382,7 @@ class AudiobookshelfProgressSync {
   }
 
   Future<void> _flushOnce() async {
-    if (_closing || _closed) return;
+    if (_closing || _closed || _superseded) return;
     _accrue();
     final int sampledAt = _now().millisecondsSinceEpoch;
     final double position = _absoluteSeconds();
@@ -421,6 +431,8 @@ class AudiobookshelfProgressSync {
           session != null) {
         // 会话被服务器清掉了：改用直接写进度，下一轮起都走这条。
         _session = null;
+        // 关书时已带着最后的位置收尾，404 正是那次收尾关掉了会话：这里是旧位置。
+        if (_closed || _superseded) return;
         try {
           await _patch(position);
           _markSent(position, listened);
@@ -500,6 +512,8 @@ class AudiobookshelfProgressSync {
     // 不推。attach 等到会话后会用 [_finalPosition] 收尾（见 [_closeQuietly]）；会话
     // 开不出来（离线）时本机写入时间已经落库，下次开书照样以本机为准。
     if (position == null || (_resolving && session == null)) return;
+    // 等在途同步的功夫同一本又被打开了：位置归新会话写，旧的不再盖上去。
+    if (_superseded) return;
     try {
       if (session != null) {
         await api
@@ -523,6 +537,9 @@ class AudiobookshelfProgressSync {
   }
 
   Future<void> _closeQuietly(AudiobookshelfPlaySession session) async {
+    // 收尾必须带位置；同一本已由新会话接手时本会话的位置是旧的，不发，闲置的会话由
+    // 服务器自己清。
+    if (_superseded) return;
     try {
       final double? finalPosition = _finalPosition;
       await api.closeSession(

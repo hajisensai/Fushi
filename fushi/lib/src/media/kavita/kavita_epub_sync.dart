@@ -34,6 +34,7 @@ import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_reachability.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 两侧都动过时询问用户：返回 [KavitaSyncAction.adoptServer] /
@@ -89,6 +90,10 @@ class KavitaEpubSyncSession {
     final int Function() now =
         nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
     final KavitaApi api = apiFor(server);
+    final RemoteProgressOwnership ownership = KavitaProgressSync.takeOwnership(
+      api,
+      binding.chapterId,
+    );
     final KavitaBookBindingStore store = KavitaBookBindingStore(
       db: db,
       nowMs: now,
@@ -219,6 +224,7 @@ class KavitaEpubSyncSession {
       lastSyncAt: _maxOrNull(fresh.lastPushedAt, fresh.lastPulledAt),
       // 拉取成功并决策过 = 已确认服务器状态，推送前不必再校验。
       serverVerified: remote != null,
+      ownership: ownership,
       nowMs: now,
       onPushed: (int page, String? scrollId, int at) {
         unawaited(

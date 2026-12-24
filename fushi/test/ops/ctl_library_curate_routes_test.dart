@@ -2,6 +2,8 @@
 // run / estimate / status / runs / undo / pending 的形状与门；④ 步宿主操作的撤销回执
 // 往返（AI 生效的连接退回写入前、建议删掉）；自动路径默认开、没指派 AI 不调度；
 // AI 助手技能 skill.curate_library 已登记。
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/op_gates.dart';
@@ -13,8 +15,12 @@ import 'package:fushi/src/ops/ctl_library_curate_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/library_curate/library_curator.dart';
 import 'package:fushi_engine/media/links/media_link_inference.dart';
+import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart'
+    show CollectionRelationBackfillResult;
 
 /// 一个操作都没有的工具箱：编排器的每个写阶段都报 unavailable（这里只验路由）。
 class _EmptyToolbox implements AgentToolbox {
@@ -35,6 +41,32 @@ class _EmptyToolbox implements AgentToolbox {
   @override
   Future<AgentUndoResult> undo(String actionId) async =>
       const AgentUndoResult(AgentUndoStatus.notUndoable);
+}
+
+/// 变化戳可控的事实源：[onStamp] 在本趟读完戳、还没往下走时插入动作。
+class _HookedFacts extends DatabaseLibraryCurateFacts {
+  _HookedFacts(super.db);
+
+  int stampCalls = 0;
+  int revision = 0;
+  Future<void> Function(int call)? onStamp;
+
+  @override
+  Future<String> changeStamp() async {
+    final String stamp = 'r$revision';
+    await onStamp?.call(++stampCalls);
+    return stamp;
+  }
+}
+
+class _GatedReviewer implements LibraryAgentAutoReviewer {
+  int reviews = 0;
+
+  @override
+  bool get enabled => true;
+
+  @override
+  Future<void> review() async => reviews++;
 }
 
 void main() {
@@ -270,6 +302,93 @@ void main() {
     expect(libraryCurateAutoOwnsTriggers(), isTrue);
     scheduleAutomaticLibraryCurate();
     expect(debugLibraryCurateAutoScheduled, isFalse);
+  });
+
+  group('自动路径撞上正在跑的一趟', () {
+    late _HookedFacts facts;
+    late _GatedReviewer reviewer;
+
+    setUp(() async {
+      facts = _HookedFacts(db);
+      reviewer = _GatedReviewer();
+      registerLibraryAgentAutoReviewer(() => reviewer);
+      addTearDown(() => registerLibraryAgentAutoReviewer(null));
+      await prefs.setLibraryCurateAuto(true);
+      await prefs.setAiProviders(<AiProviderConfig>[
+        AiProviderConfig(
+          id: 'p1',
+          presetId: 'openai',
+          name: 'p',
+          baseUrl: Uri.parse('https://example.invalid/v1'),
+          model: 'm',
+          apiKey: 'k',
+        ),
+      ]);
+      await prefs.setAiFeatureAssignments(
+        const AiFeatureAssignments().withAssignment(
+          AiFeature.libraryOrganize,
+          'p1',
+        ),
+      );
+    });
+
+    LibraryCurator build({
+      Future<CollectionRelationBackfillResult> Function()? backfill,
+    }) {
+      final LibraryCurator built = LibraryCurator(
+        db: db,
+        toolbox: _EmptyToolbox(),
+        store: MemoryLibraryCurateStore(),
+        facts: facts,
+        ai: () => kLibraryCurateNoAi,
+        seriesRelationBackfill: backfill,
+      );
+      installLibraryCurateAutomatic(
+        LibraryCurateAutoHost(
+          settings: prefs,
+          autoOn: () => prefs.libraryCurateAuto,
+          aiModuleEnabled: () => true,
+          curator: () => built,
+        ),
+      );
+      return built;
+    }
+
+    test('手动整理正在跑：等它结束后补跑一趟，再复查', () async {
+      final Completer<void> entered = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      final LibraryCurator curator = build(
+        backfill: () async {
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+          return (works: 0, worksWithRelations: 0, rows: 0, bound: 0);
+        },
+      );
+      final Future<LibraryCurateRun> manual = curator.run(
+        trigger: LibraryCurateTrigger.manual,
+      );
+      await entered.future;
+      final Future<LibraryCurateRun?> auto = runAutomaticLibraryCurate();
+      await pumpEventQueue();
+      expect(facts.stampCalls, 0, reason: '手动那趟没完，不并行跑');
+      release.complete();
+      await manual;
+      expect((await auto)?.trigger, LibraryCurateTrigger.auto);
+      expect(reviewer.reviews, 1);
+    });
+
+    test('自动那趟正在跑时又到点：跑完补一趟，看得到期间入库的', () async {
+      build();
+      Future<LibraryCurateRun?>? second;
+      facts.onStamp = (int call) async {
+        if (call != 1) return;
+        facts.revision++;
+        second = runAutomaticLibraryCurate();
+      };
+      await runAutomaticLibraryCurate();
+      await second;
+      expect(facts.stampCalls, 2);
+    });
   });
 
   test('AI 助手技能 skill.curate_library 已登记，依赖库管家两条操作', () {

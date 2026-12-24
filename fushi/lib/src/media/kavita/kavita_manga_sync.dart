@@ -38,6 +38,7 @@ import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_reachability.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -432,6 +433,10 @@ class KavitaMangaSyncSession {
         nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
     final KavitaApi api = apiFor(server);
     final String chapterKey = chapter.key;
+    final RemoteProgressOwnership ownership = KavitaProgressSync.takeOwnership(
+      api,
+      chapterId,
+    );
 
     // 推送目标优先取描述符里刷新时存下的 id（不多一次往返）；缺字段才问 chapter-info。
     int? volumeId = _asInt(chapter.raw['volumeId']);
@@ -547,6 +552,7 @@ class KavitaMangaSyncSession {
       lastSyncAt: lastSync,
       // 拉取成功并决策过 = 已确认服务器状态，推送前不必再校验。
       serverVerified: remote != null,
+      ownership: ownership,
       nowMs: now,
       onPushed: (int page, String? scrollId, int at) {
         unawaited(stamps.record(bookUid, chapterKey, at, page: page));

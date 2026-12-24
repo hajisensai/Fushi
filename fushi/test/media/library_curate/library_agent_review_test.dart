@@ -670,6 +670,33 @@ void main() {
       expect(prompts, isEmpty);
     });
 
+    test('复查正在跑时又触发：跑完补一次，把期间入库的也复查到', () async {
+      await addBook('旧书', now - day);
+      Future<void>? second;
+      late final LibraryAgentReviewer r;
+      r = LibraryAgentReviewer(
+        database: db,
+        prefs: prefs,
+        aiModuleEnabled: () => true,
+        agentAssigned: () => true,
+        providerKey: () => provider,
+        runSession: (String prompt) async {
+          prompts.add(prompt);
+          if (second == null) {
+            await addBook('新书', now + 1);
+            now += day;
+            second = r.review();
+          }
+          return const LibraryAgentReviewSessionResult();
+        },
+        clock: () => DateTime.fromMillisecondsSinceEpoch(now),
+      );
+      await r.review();
+      await second;
+      expect(prompts, hasLength(2));
+      expect(state().itemsSinceFull, 1);
+    });
+
     test('自动路径：流水线关着也接着复查', () async {
       reviewer = realTotals();
       await addBook('书', now - day);

@@ -455,6 +455,38 @@ void main() {
       });
     });
 
+    test('旧会话推送挂住、放手后又重开同一章：旧会话的待推页作废，新页最后落到服务器', () {
+      fakeAsync((FakeAsync async) {
+        final Completer<void> firstSave = Completer<void>();
+        final h = harness(firstSave: firstSave.future);
+        KavitaProgressSync open() => KavitaProgressSync(
+          api: h.api,
+          target: target,
+          serverVerified: true,
+        );
+        final KavitaProgressSync old = open();
+        old.reportPage(3);
+        unawaited(old.flush());
+        async.flushMicrotasks();
+        old.reportPage(9);
+        unawaited(old.flush());
+        old.dispose(); // 关书限时到点放手。
+
+        final KavitaProgressSync fresh = open();
+        fresh.reportPage(11);
+        bool? ok;
+        fresh.flush().then((bool v) => ok = v);
+        async.flushMicrotasks();
+        expect(pushedPages(h.log), <int>[3], reason: '挂住的那次还可能落到服务器，新页要排在它后面发');
+        firstSave.complete();
+        async.flushMicrotasks();
+        // 11 是最后一页；9 若在它之后发出去就把进度退回去了。
+        expect(pushedPages(h.log), <int>[3, 11]);
+        expect(ok, isTrue);
+        fresh.dispose();
+      });
+    });
+
     test('refuses to overwrite a newer server position until verified', () {
       fakeAsync((FakeAsync async) {
         final h = harness(

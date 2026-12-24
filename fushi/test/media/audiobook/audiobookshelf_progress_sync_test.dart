@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
@@ -111,6 +112,12 @@ class _FakeServer {
   Completer<void>? progressGate;
   Completer<void>? syncGate;
 
+  /// 非空 = 开会话要等它放行。
+  Completer<void>? playGate;
+
+  /// 关掉的会话之后再同步回 404（真服务器的行为）。
+  bool closedSessionsGone = false;
+
   List<_Call> to(String suffix) =>
       calls.where((c) => c.path.endsWith(suffix)).toList();
 
@@ -133,6 +140,7 @@ class _FakeServer {
     }
     calls.add(_Call(request.method, request.url.path, body));
     if (request.url.path.contains('/play')) {
+      await playGate?.future;
       if (startPlayFails) return http.Response('down', 503);
       return http.Response(
         jsonEncode(<String, Object?>{
@@ -150,7 +158,12 @@ class _FakeServer {
       );
     }
     if (request.url.path.contains('/session/')) {
-      if (request.url.path.endsWith('/sync')) await syncGate?.future;
+      if (request.url.path.endsWith('/sync')) {
+        await syncGate?.future;
+        if (closedSessionsGone && to('/close').isNotEmpty) {
+          return http.Response('gone', 404);
+        }
+      }
       if (syncStatus == 200) _record(body);
       return http.Response(syncStatus == 200 ? 'OK' : 'x', syncStatus);
     }
@@ -181,8 +194,9 @@ void main() {
   AudiobookshelfProgressSync build({
     String? episodeId,
     RemoteAudioBinding? binding,
+    AudiobookshelfApi? api,
   }) => AudiobookshelfProgressSync(
-    api: _api(server),
+    api: api ?? _api(server),
     binding: binding ?? _binding(episodeId: episodeId),
     deviceId: () async => 'dev-1',
     now: () => clock,
@@ -229,6 +243,54 @@ void main() {
     expect(server.to('/sync'), hasLength(2));
     expect(server.to('/sync').last.body['currentTime'], 40);
     expect(server.to('/sync').last.body['timeListened'], 10);
+  });
+
+  test('关书后才失败的旧同步（会话已被关掉 → 404）不再直接写旧位置', () {
+    fakeAsync((FakeAsync async) {
+      server.closedSessionsGone = true;
+      unawaited(sync.attach(player.host));
+      async.flushMicrotasks();
+      player.playing = true;
+      player.notify();
+      advance(30);
+      player.positionMs = 30000;
+      final Completer<void> hung = server.syncGate = Completer<void>();
+      tick!();
+      async.flushMicrotasks();
+
+      player.positionMs = 60000;
+      unawaited(sync.close());
+      async.elapse(const Duration(seconds: 9));
+      expect(server.to('/close').single.body['currentTime'], 60);
+
+      hung.complete();
+      async.flushMicrotasks();
+      expect(
+        server.calls.where((_Call c) => c.path.contains('/me/progress/')),
+        isEmpty,
+        reason: '30 秒是旧位置，会盖掉关书时写的 60 秒',
+      );
+    });
+  });
+
+  test('开会话挂住就关书、又重开听了下去：旧会话迟到的收尾不写旧位置', () async {
+    final AudiobookshelfApi api = _api(server);
+    final Completer<void> hung = server.playGate = Completer<void>();
+    player.positionMs = 20000;
+    final AudiobookshelfProgressSync old = build(api: api);
+    final Future<void> oldAttach = old.attach(player.host);
+    await pumpEventQueue();
+    await old.close();
+
+    server.playGate = null;
+    final AudiobookshelfProgressSync fresh = build(api: api);
+    addTearDown(fresh.close);
+    await fresh.attach(player.host);
+
+    hung.complete();
+    await oldAttach;
+    await pumpEventQueue();
+    expect(server.to('/close'), isEmpty);
   });
 
   group('续播', () {

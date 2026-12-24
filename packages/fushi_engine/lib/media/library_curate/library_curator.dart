@@ -344,10 +344,8 @@ class LibraryCurator {
         stage != LibraryCurateStage.scrapeGames) {
       throw ArgumentError.value(stage, 'stage', 'not a book / game scrape');
     }
-    if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
-    _busy = true;
-    try {
-      return await _runLocked(
+    return _exclusive(() async {
+      return _runLocked(
         trigger: LibraryCurateTrigger.manual,
         full: false,
         isCancelled: null,
@@ -356,9 +354,7 @@ class LibraryCurator {
         stages: <LibraryCurateStage>[stage],
         target: ref,
       );
-    } finally {
-      _busy = false;
-    }
+    });
   }
 
   // ─────────────────────────────────────────────────────────────────────
@@ -373,23 +369,44 @@ class LibraryCurator {
     LibraryCurateProgress? onProgress,
     void Function(LibraryCurateRun run)? onStarted,
   }) async {
-    // 同步占位：两个调用方同一帧进来时第二个立刻得到 busy（下面第一个 await 之前）。
-    if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
-    _busy = true;
-    try {
-      return await _runLocked(
+    return _exclusive(() async {
+      return _runLocked(
         trigger: trigger,
         full: full,
         isCancelled: isCancelled,
         onProgress: onProgress,
         onStarted: onStarted,
       );
-    } finally {
-      _busy = false;
+    });
+  }
+
+  /// 正在跑的那一趟结束的信号；null = 空闲。
+  Completer<void>? _running;
+  bool get _busy => _running != null;
+
+  /// 等到没有一趟在跑（空闲时立刻返回）。
+  Future<void> whenIdle() async {
+    for (
+      Completer<void>? running = _running;
+      running != null;
+      running = _running
+    ) {
+      await running.future;
     }
   }
 
-  bool _busy = false;
+  /// 占住「同一时刻只跑一趟」跑 [body]；已有一趟在跑抛 [LibraryCurateBusy]。占位在第一个
+  /// await 之前：两个调用方同一帧进来时第二个立刻得到 busy。
+  Future<T> _exclusive<T>(Future<T> Function() body) async {
+    if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
+    final Completer<void> running = _running = Completer<void>();
+    try {
+      return await body();
+    } finally {
+      _running = null;
+      running.complete();
+    }
+  }
 
   /// 状态是整份读、整份写的，所以每一次「读 → 改 → 写」都排这条队（BUG-6320）。
   Future<void> _stateQueue = Future<void>.value();
@@ -431,9 +448,7 @@ class LibraryCurator {
   /// 每次重载都会来一次信号（阅读进度、合集变化都会重载书架），这一道门让那些信号
   /// 几乎零成本。有一趟在跑抛 [LibraryCurateBusy]。
   Future<LibraryCurateRun?> runAuto({bool Function()? isCancelled}) async {
-    if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
-    _busy = true;
-    try {
+    return _exclusive(() async {
       final LibraryCurateState state = await store.load();
       final LibraryCurateAiAvailability a = ai();
       final String stamp =
@@ -446,7 +461,7 @@ class LibraryCurator {
           return null;
         }
       }
-      return await _runLocked(
+      return _runLocked(
         trigger: LibraryCurateTrigger.auto,
         full: false,
         isCancelled: isCancelled,
@@ -454,9 +469,7 @@ class LibraryCurator {
         onStarted: null,
         autoStamp: stamp,
       );
-    } finally {
-      _busy = false;
-    }
+    });
   }
 
   /// 有没有退避在「上一趟自动跑开始之后、此刻之前」到期（失败单元 / 失败阶段等着重试）。

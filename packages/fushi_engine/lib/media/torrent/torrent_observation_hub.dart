@@ -5,8 +5,8 @@
 ///
 /// - [TorrentObservationHub.read]：一次性读取。比 `notBefore` 新、且在该绑定
 ///   最近一次变更**之后**才开始的结果直接复用；同一绑定同一变更代里正在拉时并入
-///   那一次。管线每轮 drain 用本轮起点当 `notBefore`，于是一轮里同一后端只列一次，
-///   结果分给本轮各任务。
+///   那一次。管线每轮 drain 用本轮起点（一轮久过轮询间隔时用一个间隔之前）当
+///   `notBefore`，于是同一后端一次列表分给本轮各任务。
 /// - [TorrentObservationHub.watch]：订阅。有订阅者时每个绑定一个轮询循环，最后
 ///   一个订阅者取消即停；没有订阅者不轮询。
 /// - [TorrentObservationHub.invalidate]：「后端变了」的唯一口子（投递 / 删除 /

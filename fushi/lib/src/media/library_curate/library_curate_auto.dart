@@ -6,7 +6,7 @@
 /// 「库可能变了」——书架连阅读进度、合集变化都会重载。真正的「有没有新内容」由
 /// 编排器的 [LibraryCurator.runAuto] 按库变化戳判断，没有就什么都不做（BUG-5546）。
 ///
-/// **这是 import 叶子**：只依赖引擎，不 import `package:fushi` 的任何文件——
+/// **这是 import 叶子**：只依赖引擎与 fushi_core，不 import `package:fushi` 的任何文件——
 /// `AppModel` 与库整理 runner（都在 app 的 import 大环里）要 import 它，它再往回
 /// 依赖就会把自己拖进大环（`test/build/import_cycle_guard_test.dart`）。编排器本身
 /// （要用操作目录、AI 工具箱）由 `library_curate_host.dart` 组装，经
@@ -16,6 +16,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi_core/fushi_core.dart' show CoalescedAsyncRunner;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
@@ -132,8 +133,16 @@ Timer? _debounce;
 /// 去抖：连续导入 / 扫描合成一趟（与旧的自动整理同一形态）。
 const Duration kLibraryCurateAutoDebounce = Duration(seconds: 30);
 
+/// 自动路径的执行器：同一时刻一趟，在跑时到点的补一趟。
+CoalescedAsyncRunner<LibraryCurateRun?> _autoRuns = _newAutoRuns();
+
+CoalescedAsyncRunner<LibraryCurateRun?> _newAutoRuns() =>
+    CoalescedAsyncRunner<LibraryCurateRun?>(_automaticRound);
+
 void installLibraryCurateAutomatic(LibraryCurateAutoHost? host) {
   _autoHost = host;
+  // 旧宿主还在等的那一趟发现宿主换了会自己收场，不占新宿主的位置。
+  _autoRuns = _newAutoRuns();
   _debounce?.cancel();
   _debounce = null;
 }
@@ -190,25 +199,31 @@ void scheduleAutomaticLibraryCurate() {
 }
 
 /// 跑一趟自动路径（去抖到点后调；测试直接调）：先跑库管家流水线（便宜、证据硬的
-/// 部分），再交 AI 助手复查（全局判断）。手动整理正在跑时这一次整体跳过，下一次
-/// 触发再来（复查要看到流水线的结果）。流水线没跑、没有新内容（[LibraryCurator.
-/// runAuto] 返回 null）或没跑成时返回 null。失败只记日志（自动路径没人看着）。
+/// 部分），再交 AI 助手复查（全局判断，要看到流水线的结果）。
+///
+/// 触发不丢：自动那趟正在跑时到点的，跑完再补一趟；被手动整理挡住时等它结束再跑——
+/// 去抖定时器只到点一次，这次放过，期间入库的就要等下一次触发。没有新内容时补的一趟
+/// 几乎零成本（[LibraryCurator.runAuto] 按库变化戳判断，返回 null）。
+///
+/// 返回最后一趟的结果；流水线没跑、没有新内容或没跑成时为 null。失败只记日志（自动
+/// 路径没人看着）。
 @visibleForTesting
-Future<LibraryCurateRun?> runAutomaticLibraryCurate() async {
+Future<LibraryCurateRun?> runAutomaticLibraryCurate() {
   _debounce = null;
+  return _autoRuns.trigger();
+}
+
+Future<LibraryCurateRun?> _automaticRound() async {
   final LibraryCurateAutoHost? host = _autoHost;
   LibraryCurateRun? run;
   if (_autoEnabled(host)) {
-    final LibraryCurator? curator = host!.curator();
-    if (curator == null) return null;
-    if (curator.isRunning) return null;
     try {
-      run = await curator.runAuto();
-    } on LibraryCurateBusy {
-      return null;
+      run = await _runAutoWhenIdle(host!);
     } on Object catch (error, stack) {
       engineLog.log('libraryCurate.automatic', error, stack);
     }
+    // 等待期间换了宿主：剩下的归新宿主的触发。
+    if (!identical(host, _autoHost)) return run;
   }
   final LibraryAgentAutoReviewer? reviewer = _reviewer();
   if (reviewer != null) {
@@ -219,6 +234,20 @@ Future<LibraryCurateRun?> runAutomaticLibraryCurate() async {
     }
   }
   return run;
+}
+
+/// 等编排器空下来跑一趟自动整理。等待期间开关可能关掉、编排器可能重建，每次重新核对。
+Future<LibraryCurateRun?> _runAutoWhenIdle(LibraryCurateAutoHost host) async {
+  while (identical(host, _autoHost) && _autoEnabled(host)) {
+    final LibraryCurator? curator = host.curator();
+    if (curator == null) return null;
+    try {
+      return await curator.runAuto();
+    } on LibraryCurateBusy {
+      await curator.whenIdle();
+    }
+  }
+  return null;
 }
 
 @visibleForTesting
