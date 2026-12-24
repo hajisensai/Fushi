@@ -48,6 +48,18 @@ def module_references(path):
         pe.close()
 
 
+def imported_symbols(path):
+    """Every function name `path` imports, normally or delay-loaded."""
+    pe = pefile.PE(str(path), fast_load=True)
+    try:
+        pe.parse_data_directories(directories=[1, 13])
+        return {symbol.name.decode("ascii")
+                for attr in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT")
+                for item in getattr(pe, attr, []) for symbol in item.imports if symbol.name}
+    finally:
+        pe.close()
+
+
 def rewrite_names(data, mapping):
     # Also cover GetModuleHandle/LoadLibrary and export forwarders without the
     # extension. Only complete module tokens are replaced, never function names.

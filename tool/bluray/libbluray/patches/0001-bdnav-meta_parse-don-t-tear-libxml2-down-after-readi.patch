@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fushi <fushi@localhost>
+Date: Fri, 25 Dec 2026 02:29:31 +0800
+Subject: [PATCH] bdnav/meta_parse: don't tear libxml2 down after reading disc
+ metadata
+
+xmlCleanupParser() is a process-wide teardown that may only run when no
+thread uses libxml2 any more. meta_parse() called it after every disc,
+while the FFmpeg DASH demuxer (Windows: the same libxml2 DLL) or a second
+disc could be parsing on another thread (Fushi BUG-6483, same defect as
+the FFmpeg patch 0005 in tool/ffmpeg-unified/patches/ffmpeg).
+---
+ src/libbluray/bdnav/meta_parse.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/src/libbluray/bdnav/meta_parse.c b/src/libbluray/bdnav/meta_parse.c
+index 95c18c2..6f9c287 100644
+--- a/src/libbluray/bdnav/meta_parse.c
++++ b/src/libbluray/bdnav/meta_parse.c
+@@ -273,7 +273,6 @@ META_ROOT *meta_parse(BD_DISC *disc)
+         }
+     }
+ 
+-    xmlCleanupParser();
+     return root;
+ #else
+     (void)disc;
+-- 
+2.55.0.windows.3
+

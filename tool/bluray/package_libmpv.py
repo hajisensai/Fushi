@@ -14,7 +14,7 @@ from pathlib import Path
 import shutil
 import sys
 import subprocess
-from namespace_runtime import module_references, namespace_runtime
+from namespace_runtime import imported_symbols, module_references, namespace_runtime
 
 # The unified FFmpeg's programs, shipped next to fushi.exe on the shared DLLs.
 FFMPEG_PROGRAMS = ("ffmpeg.exe", "ffprobe.exe")
@@ -43,6 +43,21 @@ def collect(roots, prefixes, system):
             elif not (system / name).is_file() and not name.lower().startswith(("api-ms-", "ext-ms-")):
                 raise RuntimeError(f"Unresolved {name}, imported by {path.name}")
     return sorted(found.values(), key=lambda p: p.name.lower())
+
+
+# libxml2 functions that destroy its process-wide state (locks, dictionary,
+# thread-local storage). Only the last user in the process may call them, and
+# no library can know that it is the last one.
+PROCESS_TEARDOWN = {"xmlCleanupParser", "xmlCleanupThreads", "xmlCleanupGlobals", "xmlCleanupMemory"}
+
+
+def reject_process_teardown(closure):
+    """BUG-6483: libavformat and libbluray share one libxml2 DLL with every
+    other thread of the app; neither may tear it down."""
+    offenders = {path.name: sorted(calls) for path in closure
+                 if (calls := imported_symbols(path) & PROCESS_TEARDOWN)}
+    if offenders:
+        raise RuntimeError(f"Libraries that tear libxml2 down for the whole process: {offenders}")
 
 
 def patch_subject(patch):
@@ -128,6 +143,39 @@ def dvd_provenance(closure, ffmpeg_prefix, output):
     }
 
 
+def libbluray_provenance(closure, ffmpeg_prefix, output):
+    """Record the patched libbluray (tool/bluray/libbluray) and ship its license.
+
+    MSYS2's own libbluray-4.dll is the unpatched one (reject_process_teardown),
+    so the closure must resolve it from the unified FFmpeg prefix.
+    """
+    recipe_dir = Path(__file__).resolve().parent / "libbluray"
+    recipe = dict(line.split("=", 1) for line in (recipe_dir / "recipe.env").read_text().splitlines()
+                  if line and not line.startswith("#") and "=" in line)
+    matches = [p for p in closure if p.name.lower().startswith("libbluray-")]
+    if len(matches) != 1 or matches[0].parent != ffmpeg_prefix / "bin":
+        raise RuntimeError("libbluray-*.dll must resolve exactly once from the unified FFmpeg prefix "
+                           f"(tool/bluray/libbluray/build_libbluray_msys2.sh), got {matches}")
+    patches = {p.name: sha256(p) for p in sorted((recipe_dir / "patches").glob("*.patch"))}
+    license_dir = output / "licenses" / "fushi-libbluray"
+    license_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ffmpeg_prefix / "share/licenses/fushi-libbluray/COPYING", license_dir / "COPYING")
+    # LGPL corresponding source: the upstream tarball plus Fushi's patches.
+    (license_dir / "SOURCE.txt").write_bytes((
+        f"libbluray {recipe['LIBBLURAY_VERSION']}: {recipe['LIBBLURAY_URL']} "
+        f"(sha256 {recipe['LIBBLURAY_SHA256']})\n").encode("utf-8"))
+    for name in patches:
+        shutil.copy2(recipe_dir / "patches" / name, license_dir / name)
+    return {
+        "name": "fushi-libbluray",
+        "license": "LGPL-2.1-or-later",
+        "version": recipe["LIBBLURAY_VERSION"],
+        "tarball_sha256": recipe["LIBBLURAY_SHA256"],
+        "patches": patches,
+        "files": [matches[0].name],
+    }
+
+
 # tool/cdda: libmpv's cdda:// stream (-Dcdda=enabled); paranoia -> cdda -> cdio.
 CDDA_LIBRARIES = ("libcdio_paranoia-", "libcdio_cdda-", "libcdio-")
 
@@ -198,7 +246,7 @@ def package_sources(closure, prefix, output, private=()):
                 shutil.copy2(source, target)
     if missing := wanted.keys() - owned:
         raise RuntimeError(f"DLLs without package provenance: {sorted(missing)}")
-    # Builds outside pacman: the unified FFmpeg, the tool/dvd and tool/cdda libraries.
+    # Builds outside pacman: the unified FFmpeg, libbluray, the tool/dvd and tool/cdda libraries.
     packages.extend(private)
     (output / "msys2-packages.json").write_text(json.dumps(sorted(packages, key=lambda p: p["name"]), indent=2) + "\n")
 
@@ -227,6 +275,7 @@ def main():
                                                   "avdevice-", "swscale-", "swresample-")))
     if stray:
         raise RuntimeError(f"FFmpeg DLLs resolved from MSYS2 instead of the unified prefix: {stray}")
+    reject_process_teardown(closure)
     args.output.mkdir(parents=True)
     for source in closure:
         target = args.output / source.name
@@ -244,6 +293,7 @@ def main():
     package_sources(closure, args.prefix, args.output, [
         unified_ffmpeg_provenance(closure, args.ffmpeg_prefix, args.ffmpeg_source, args.output),
         dvd_provenance(closure, args.ffmpeg_prefix, args.output),
+        libbluray_provenance(closure, args.ffmpeg_prefix, args.output),
         cdda_provenance(closure, args.cdio_prefix, args.output),
     ])
     shutil.copy2(args.source / "LICENSE.GPL", args.output / "licenses/MPV-GPL.txt")

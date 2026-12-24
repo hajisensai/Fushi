@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fushi <fushi@localhost>
+Date: Fri, 25 Dec 2026 02:22:35 +0800
+Subject: [PATCH] avformat/dashdec: don't tear libxml2 down after every
+ manifest
+
+xmlCleanupParser() is a process-wide teardown: it destroys libxml2's
+global locks, dictionary and thread-local state, and may only be called
+once, when no thread uses libxml2 any more (xmlparser.h). parse_manifest()
+called it after every MPD, live refreshes included, so two DASH inputs
+opened at the same time in one process (the player and ffprobe share this
+library on Android / iOS) pulled the locks from under each other. bionic
+aborts the app: "pthread_mutex_lock called on a destroyed mutex".
+Everything the parser allocated for this document is released by
+xmlFreeDoc() / xmlFreeNode().
+---
+ libavformat/dashdec.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/libavformat/dashdec.c b/libavformat/dashdec.c
+index 3d5519b..af95d27 100644
+--- a/libavformat/dashdec.c
++++ b/libavformat/dashdec.c
+@@ -1431,7 +1431,6 @@ static int parse_manifest(AVFormatContext *s, const char *url, AVIOContext *in)
+ cleanup:
+         /*free the document */
+         xmlFreeDoc(doc);
+-        xmlCleanupParser();
+         xmlFreeNode(mpd_baseurl_node);
+     }
+ 
+-- 
+2.55.0.windows.3
+
