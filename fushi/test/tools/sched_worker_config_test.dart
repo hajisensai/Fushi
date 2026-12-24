@@ -838,22 +838,37 @@ void main() {
       peakMb: 9876,
       peakNone: null,
       memShort: null,
+      roomMb: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
       peakMb: null,
       peakNone: null,
       memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
+      roomMb: null,
+    ));
+    // The room its work was admitted in (BUG-6441).
+    expect(distWorkerMemoryLine('$kDistMemRoomMarker 11200'), (
+      peakMb: null,
+      peakNone: null,
+      memShort: null,
+      roomMb: 11200,
     ));
     // Not sampled is said as such, never as a peak: no measurement.
     expect(
       distWorkerMemoryLine('$kDistPeakNoneMarker ended before a second look'),
-      (peakMb: null, peakNone: 'ended before a second look', memShort: null),
+      (
+        peakMb: null,
+        peakNone: 'ended before a second look',
+        memShort: null,
+        roomMb: null,
+      ),
     );
     // A 0 (an older sampler, anything) measured nothing: not a sample.
     expect(distWorkerMemoryLine('$kDistPeakMarker 0'), (
       peakMb: null,
       peakNone: 'reported 0 MB',
       memShort: null,
+      roomMb: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
     expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
@@ -871,6 +886,7 @@ void main() {
     expect(proc, contains("WP_PEAK='$kDistPeakMarker'"));
     expect(proc, contains("WP_PEAK_NONE='$kDistPeakNoneMarker'"));
     expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
+    expect(proc, contains("WP_MEM_ROOM='$kDistMemRoomMarker'"));
     expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
     expect(proc, contains("WP_EXIT='$kDistExitMarker'"));
     for (final String gone in <String>[

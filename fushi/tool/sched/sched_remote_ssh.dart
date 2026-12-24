@@ -1641,6 +1641,7 @@ class SshSchedRemote implements SchedRemote {
     int? peakMb;
     String? peakNone;
     DistMemShort? memShort;
+    int? memRoomMb;
     // Whether a test batch's stdout carried any event of `flutter test
     // --reporter json` (each one a JSON object on its own line), and what
     // else it printed (bounded): a batch with none ran no test (BUG-6029).
@@ -1698,6 +1699,7 @@ class SshSchedRemote implements SchedRemote {
             peakMb = said.peakMb ?? peakMb;
             peakNone = said.peakNone ?? peakNone;
             memShort = said.memShort ?? memShort;
+            memRoomMb = said.roomMb ?? memRoomMb;
             log(line);
             return;
           }
@@ -1806,6 +1808,7 @@ class SshSchedRemote implements SchedRemote {
             peakMb: peakMb,
             peakNone: peakNone,
             memShort: memShort,
+            memRoomMb: memRoomMb,
             s: s,
           );
     // Turned down before it started (busy, short of memory, the lock gone
@@ -1840,6 +1843,7 @@ class SshSchedRemote implements SchedRemote {
       peakNone: judged.peakNone,
       overCap: judged.overCap,
       memShort: judged.memShort,
+      memRoomMb: judged.memRoomMb,
       oomKills: judged.oomKills,
       killedExit: judged.killedExit,
       infraKind: judged.infraKind,
@@ -1868,6 +1872,7 @@ class SshSchedRemote implements SchedRemote {
     required int? peakMb,
     required String? peakNone,
     required DistMemShort? memShort,
+    required int? memRoomMb,
     required _Slot s,
   }) {
     SchedRemoteResult infra(String why, [SchedRemoteFailureKind? kind]) =>
@@ -1878,6 +1883,7 @@ class SshSchedRemote implements SchedRemote {
       peakMb: peakMb,
       peakNone: peakMb == null ? peakNone : null,
       overCap: status.overCap,
+      memRoomMb: memRoomMb,
       oomKills: status.oomKills,
       killedExit: status.killedExit,
     );
