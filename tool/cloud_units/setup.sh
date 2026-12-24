@@ -69,6 +69,9 @@ if [ -x "$base/chrome-$chrome/chrome-linux64/chrome" ]; then
   step "$(google-chrome --version)"
 fi
 
+bash "$base/seed/tool/cloud_units/toolchain.sh"
+step "C++ toolchain"
+
 # Fills the pub cache, the patched-package and SDK stores and the vendored
 # binary cache; a later commit only fetches what differs.
 bash "$base/seed/tool/cloud_units/prepare.sh" deps "$base/seed"
