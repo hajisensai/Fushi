@@ -3852,6 +3852,265 @@ void main() {
     );
   });
 
+  group('BUG-6441 删除任务只删本任务落位的文件', () {
+    const String jobId = 'second-release-job';
+    const String e01 = 'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
+    const String e02 = 'Show (2026)/Season 01/Show (2026) - S01E02.mkv';
+    late _OnDiskTorrentBackend backend;
+    late _PipelineEnvironment environment;
+
+    String inLibrary(String relative) =>
+        p.joinAll(<String>[environment.root.path, ...relative.split('/')]);
+
+    /// 库里原有的一份（文件 + 条目）。
+    Future<File> seedLibraryEpisode(String relative, String content) async {
+      final File file = File(inLibrary(relative));
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content);
+      await environment.database.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value<String>('video/$relative'),
+          title: Value<String>(p.basename(relative)),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
+        ),
+      );
+      return file;
+    }
+
+    /// 下完、停在整理阶段的一条任务：[payload] 是种子里的文件（名字 → 内容）。
+    Future<void> seedDownloadedJob(Map<String, String> payload) async {
+      final Directory downloads = Directory(
+        p.join(environment.root.path, 'incoming'),
+      );
+      await downloads.create(recursive: true);
+      backend.savePath = downloads.path;
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.organize,
+        observedSavePath: downloads.path,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      for (final (int index, MapEntry<String, String> file)
+          in payload.entries.indexed) {
+        await File(
+          p.join(downloads.path, file.key),
+        ).writeAsString(file.value, flush: true);
+        backend.names[index] = file.key;
+        backend.sizes[index] = file.value.length;
+        await environment.database.upsertVideoDownloadJobFile(
+          VideoDownloadJobFilesCompanion.insert(
+            jobId: jobId,
+            backendFileIndex: Value<int?>(index),
+            originalRelativePath: file.key,
+            currentRelativePath: file.key,
+            sizeBytes: Value<int?>(file.value.length),
+            status: const Value<String>(VideoDownloadJobFileStatus.downloaded),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+    }
+
+    Future<VideoDownloadJobRow> runUntilSettled() {
+      environment.service.wake();
+      return _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle != VideoDownloadJobLifecycle.active,
+      );
+    }
+
+    Future<void> expectInLibrary(String relative, String content) async {
+      expect(await File(inLibrary(relative)).readAsString(), content);
+      expect(
+        await environment.database.getVideoBookByBookUid('video/$relative'),
+        isNotNull,
+      );
+    }
+
+    setUp(() async {
+      backend = _OnDiskTorrentBackend();
+      environment = await _PipelineEnvironment.create(backend: backend);
+      addTearDown(environment.close);
+    });
+
+    test('整季包撞上库里已有的集：删失败任务只删自己下的，原有文件和条目都留着', () async {
+      await seedLibraryEpisode(e02, 'original');
+      await seedDownloadedJob(<String, String>{
+        'Show.S01E01.mkv': 'pack one',
+        'Show.S01E02.mkv': 'pack two!',
+      });
+
+      final VideoDownloadJobRow failed = await runUntilSettled();
+      expect(failed.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+      expect(failed.lastError, contains('target already exists'));
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      await expectInLibrary(e02, 'original');
+      for (final String name in backend.names.values) {
+        expect(
+          File(p.join(environment.root.path, 'incoming', name)).existsSync(),
+          isFalse,
+          reason: '本任务下的文件照删：$name',
+        );
+      }
+      expect(await environment.database.getVideoDownloadJob(jobId), isNull);
+    });
+
+    test('库里原有的一份大小恰好相同：重试不把它认成自己的', () async {
+      await seedLibraryEpisode(e01, 'AAAA');
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'BBBB'});
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.needsAttention,
+      );
+
+      await environment.service.retryJob(jobId);
+      final VideoDownloadJobRow retried = await runUntilSettled();
+      expect(retried.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+      expect(retried.lastError, contains('target already exists'));
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      await expectInLibrary(e01, 'AAAA');
+    });
+
+    test('改名成功、挪动时才撞名：那个位置不算本任务的文件', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      backend.beforeMoveStorage = () async {
+        await seedLibraryEpisode(e01, 'original');
+      };
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.needsAttention,
+      );
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      await expectInLibrary(e01, 'original');
+    });
+
+    test('旧版本留下的失败任务（行上已写着别人的路径）同样不删原有文件', () async {
+      await seedLibraryEpisode(e01, 'original');
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      final VideoDownloadJobFileRow row =
+          (await environment.database.getVideoDownloadJobFiles(jobId)).single;
+      await environment.database.updateVideoDownloadJobFile(
+        row.id,
+        VideoDownloadJobFilesCompanion(
+          targetRelativePath: const Value<String?>(e01),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStored(inLibrary(e01)),
+          ),
+          kind: const Value<String>('video'),
+        ),
+      );
+      await environment.database.updateVideoDownloadJob(
+        jobId,
+        const VideoDownloadJobsCompanion(
+          lifecycle: Value<String>(VideoDownloadJobLifecycle.needsAttention),
+        ),
+      );
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      await expectInLibrary(e01, 'original');
+    });
+
+    test('挪动成功、还没记落位路径就崩溃：重放认领自己的文件，不报撞名', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      final VideoDownloadJobFileRow row =
+          (await environment.database.getVideoDownloadJobFiles(jobId)).single;
+      await environment.database.updateVideoDownloadJobFile(
+        row.id,
+        const VideoDownloadJobFilesCompanion(
+          targetRelativePath: Value<String?>(e01),
+          kind: Value<String>('video'),
+        ),
+      );
+      await environment.database.updateVideoDownloadJob(
+        jobId,
+        VideoDownloadJobsCompanion(
+          releasePayload: Value<String?>(const LooseReleasePayload().stored),
+        ),
+      );
+      await backend.renameFile(_torrentHash, 0, e01);
+      await backend.moveStorage(_torrentHash, environment.root.path);
+      final int renames = backend.renameFileCalls;
+
+      final VideoDownloadJobRow done = await runUntilSettled();
+      expect(
+        done.lifecycle,
+        VideoDownloadJobLifecycle.completed,
+        reason: '${done.lastError}',
+      );
+      expect(backend.renameFileCalls, renames);
+      final VideoDownloadJobFileRow placed =
+          (await environment.database.getVideoDownloadJobFiles(jobId)).single;
+      expect(
+        rootRegistry.resolveNullable(placed.finalAbsolutePath),
+        inLibrary(e01),
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await environment.database.allVideoBooks(), isEmpty);
+    });
+
+    test('整季包里删掉的一集已由别的任务重新下好：删整季包不带走它', () async {
+      await seedDownloadedJob(<String, String>{
+        'Show.S01E01.mkv': 'pack one',
+        'Show.S01E02.mkv': 'pack two',
+      });
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      // 库里删掉 E02（行标 skipped，路径还留着），另一条任务把它下回原位。
+      final VideoDownloadJobFileRow packRow =
+          (await environment.database.getVideoDownloadJobFiles(
+            jobId,
+          )).singleWhere((VideoDownloadJobFileRow row) => row.episode == 2);
+      await environment.database.updateVideoDownloadJobFile(
+        packRow.id,
+        const VideoDownloadJobFilesCompanion(
+          status: Value<String>(VideoDownloadJobFileStatus.skipped),
+        ),
+      );
+      for (final VideoBookRow book
+          in await environment.database.allVideoBooks()) {
+        await environment.database.deleteVideoBook(book.bookUid);
+      }
+      await seedLibraryEpisode(e02, 'redownloaded');
+      await environment.insertJob(
+        jobId: 'redownload-job',
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        torrentHash: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      );
+      await environment.database.upsertVideoDownloadJobFile(
+        VideoDownloadJobFilesCompanion.insert(
+          jobId: 'redownload-job',
+          backendFileIndex: const Value<int?>(0),
+          originalRelativePath: 'Show.S01E02.v2.mkv',
+          currentRelativePath: e02,
+          targetRelativePath: const Value<String?>(e02),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStored(inLibrary(e02)),
+          ),
+          kind: const Value<String>('video'),
+          status: const Value<String>(VideoDownloadJobFileStatus.imported),
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      await expectInLibrary(e02, 'redownloaded');
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+    });
+  });
+
   // BUG-2949：一个任务的多集入库行走一次批量删除，全部消失、库外的行不受牵连。
   test(
     'deleting a multi-episode job removes every imported library row',
@@ -8484,6 +8743,100 @@ class _MaterializingTorrentBackend extends _FakeTorrentBackend {
   ) async {
     await onMoveStorage?.call();
     return super.moveStorage(torrentId, newSavePath);
+  }
+}
+
+/// 在磁盘上真改名、真挪动、真删除的 fake，对应内置引擎的行为：挪动时目标已存在就
+/// 失败，删除按种子当前的文件名和保存位置删（BUG-6441）。
+class _OnDiskTorrentBackend extends _FakeTorrentBackend {
+  late String savePath;
+  final Map<int, String> names = <int, String>{};
+  final Map<int, int> sizes = <int, int>{};
+  Future<void> Function()? beforeMoveStorage;
+
+  File _file(String root, String name) =>
+      File(p.joinAll(<String>[root, ...name.split('/')]));
+
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.removal,
+      });
+
+  @override
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
+      <TorrentFileEntry>[
+        for (final MapEntry<int, String> file in names.entries)
+          TorrentFileEntry(
+            name: file.value,
+            size: sizes[file.key]!,
+            progress: 1,
+            index: file.key,
+          ),
+      ];
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => <TorrentSnapshot>[
+    TorrentSnapshot(
+      hash: _torrentHash,
+      name: 'Show',
+      progress: 1,
+      phase: TorrentPhase.seeding,
+      savePath: savePath,
+      contentPath: savePath,
+      amountLeft: 0,
+    ),
+  ];
+
+  @override
+  Future<TorrentStorageResult> renameFile(
+    String torrentId,
+    int fileIndex,
+    String newPath,
+  ) async {
+    final File target = _file(savePath, newPath);
+    await target.parent.create(recursive: true);
+    await _file(savePath, names[fileIndex]!).rename(target.path);
+    names[fileIndex] = newPath;
+    return super.renameFile(torrentId, fileIndex, newPath);
+  }
+
+  @override
+  Future<TorrentStorageResult> moveStorage(
+    String torrentId,
+    String newSavePath,
+  ) async {
+    await beforeMoveStorage?.call();
+    for (final String name in names.values) {
+      if (await _file(newSavePath, name).exists()) {
+        return const TorrentStorageResult(ok: false, error: 'file exists');
+      }
+    }
+    for (final String name in names.values) {
+      final File target = _file(newSavePath, name);
+      await target.parent.create(recursive: true);
+      await _file(savePath, name).rename(target.path);
+    }
+    savePath = newSavePath;
+    return super.moveStorage(torrentId, newSavePath);
+  }
+
+  @override
+  Future<bool> removeTorrent(
+    String torrentId, {
+    bool deleteFiles = false,
+  }) async {
+    if (deleteFiles) {
+      for (final String name in names.values) {
+        final File file = _file(savePath, name);
+        if (await file.exists()) await file.delete();
+      }
+    }
+    return true;
   }
 }
 
