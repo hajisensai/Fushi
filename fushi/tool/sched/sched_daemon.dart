@@ -90,8 +90,9 @@ import 'sched_remote_cloud.dart'
     show
         SchedWakeable,
         createCloudRemotes,
-        schedCloudConfigPath,
-        schedCloudCounts;
+        schedAssistRuns,
+        schedCloudAssistMachines,
+        schedCloudConfigPath;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
@@ -1069,11 +1070,13 @@ class SchedDaemon {
     if (gate == null || path == null) return;
     AutoGateConfig config;
     try {
-      final bool cloud = schedCloudCounts(path);
+      final int machines = schedCloudAssistMachines(path);
+      final bool cloud = machines > 0;
       config = AutoGateConfig.read(
         jsonDecode(File(path).readAsStringSync()),
         configPath: path,
         cloudCounts: cloud,
+        assistRuns: cloud ? schedAssistRuns(machines) : kAutoGateMaxRunning,
       );
       _cloudAssist = cloud && config.assistOnly;
     } on Object catch (e) {

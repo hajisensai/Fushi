@@ -151,7 +151,8 @@ import 'sched/sched_model.dart'
         SchedPriority,
         kSchedPriorityEnv,
         localGatePriority;
-import 'sched/sched_remote_cloud.dart' show schedCloudCounts;
+import 'sched/sched_remote_cloud.dart'
+    show schedAssistUnits, schedCloudAssistMachines, schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/cloud_credit.dart';
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
@@ -831,11 +832,6 @@ List<String> changedPackages(
 /// idling through that tail.
 const int kLocalGateUnitConcurrency = 2;
 
-/// The same of a run that stands in for GitHub's queued shards. Its machines
-/// are the cloud ones: what a unit still has to run on this machine (a few
-/// suites they cannot) must not leave them idle meanwhile.
-const int kAssistUnitConcurrency = 3;
-
 /// The regular expression main.yml's plan matches changed files against to
 /// decide a full run (`pattern='^(...)'` of its "Decide fast gate vs full
 /// suite" step), or null when the step or the line is missing. Read from the
@@ -1197,6 +1193,7 @@ class LocalUnitQueue {
     required this.readStatuses,
     required this.readPlacement,
     this.queuedOnly = false,
+    this.width = kLocalGateUnitConcurrency,
   }) : _remaining = <int>{for (int i = 0; i < total; i++) i};
 
   final int total;
@@ -1204,6 +1201,10 @@ class LocalUnitQueue {
   final Future<List<CommitStatus>?> Function() readStatuses;
   final Future<HostedPlacement> Function() readPlacement;
   final bool queuedOnly;
+
+  /// How many units run at once. What a unit still has to run on this machine
+  /// (a few suites a cloud machine cannot) must not leave those idle.
+  final int width;
   final Set<int> _remaining;
   final List<int> greenElsewhere = <int>[];
   Future<HostedPlacement>? _pending;
@@ -1229,9 +1230,6 @@ class LocalUnitQueue {
 
   /// Units overlap, so that the tail of one does not hold the next up.
   Future<void> runWorkers(Future<void> Function() worker) async {
-    final width = queuedOnly
-        ? kAssistUnitConcurrency
-        : kLocalGateUnitConcurrency;
     await Future.wait(<Future<void>>[for (int w = 0; w < width; w++) worker()]);
   }
 
@@ -3068,6 +3066,13 @@ Future<GateVerdict> _runUnits({
       }
     },
     queuedOnly: o.assistHosted,
+    width: o.assistHosted
+        ? schedAssistUnits(
+            schedCloudAssistMachines(
+              heavyOffloadConfig(Platform.environment, _toolApp),
+            ),
+          )
+        : kLocalGateUnitConcurrency,
     readPlacement: () async {
       final List<Map<String, dynamic>>? rows = await hostedChecks(o.repo, sha);
       if (rows == null && o.assistHosted) {

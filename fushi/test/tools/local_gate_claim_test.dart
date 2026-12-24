@@ -463,15 +463,14 @@ void main() {
     'units overlap, a helper takes more at once and rechecks the queue for each',
     () async {
       for (final assist in [true, false]) {
-        final width = assist
-            ? kAssistUnitConcurrency
-            : kLocalGateUnitConcurrency;
+        final width = assist ? 3 : kLocalGateUnitConcurrency;
         final total = width + 2;
         final queued = <int>{for (int i = 0; i < total; i++) i};
         final queue = LocalUnitQueue(
           total: total,
           digest: digest,
           queuedOnly: assist,
+          width: width,
           readStatuses: () async => <CommitStatus>[],
           readPlacement: () async => (running: <int>{}, queued: {...queued}),
         );

@@ -198,19 +198,25 @@ class AutoGateConfig {
   ///
   /// [cloudCounts]: cloud machines stand in for hosted shards
   /// (sched_remote_cloud.dart schedCloudCounts), which with neither key is
-  /// `"autoAssist": {"enabled": true}`.
+  /// `"autoAssist": {"enabled": true}`. [assistRuns]: how many runs of
+  /// assistance at once unless the config says.
   static AutoGateConfig read(
     Object? decoded, {
     required String configPath,
     bool cloudCounts = false,
+    int assistRuns = kAutoGateMaxRunning,
   }) {
     if (cloudCounts &&
         decoded is Map &&
         !decoded.containsKey(kAutoAssistConfigKey) &&
         !decoded.containsKey(kAutoGateConfigKey)) {
-      return read(<String, Object?>{
-        kAutoAssistConfigKey: <String, Object?>{'enabled': true},
-      }, configPath: configPath);
+      return read(
+        <String, Object?>{
+          kAutoAssistConfigKey: <String, Object?>{'enabled': true},
+        },
+        configPath: configPath,
+        assistRuns: assistRuns,
+      );
     }
     final bool assist =
         decoded is Map && decoded.containsKey(kAutoAssistConfigKey);
@@ -283,7 +289,11 @@ class AutoGateConfig {
       repo: repo,
       base: base,
       pollEvery: every < kAutoGatePollMin ? kAutoGatePollMin : every,
-      maxRunning: max == null ? kAutoGateMaxRunning : (max as int).clamp(1, 4),
+      maxRunning: max != null
+          ? (max as int).clamp(1, 4)
+          : assist
+          ? assistRuns
+          : kAutoGateMaxRunning,
     );
   }
 

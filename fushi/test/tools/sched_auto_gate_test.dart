@@ -268,10 +268,22 @@ void main() {
             json,
             configPath: '${repo.path}/fushi/tool/dist_test/workers.local.json',
             cloudCounts: cloud,
+            assistRuns: 3,
           );
       final AutoGateConfig on = read(<String, Object?>{});
       expect(on.enabled, isTrue, reason: on.why);
       expect(on.assistOnly, isTrue);
+      expect(on.maxRunning, 3, reason: 'as many as the machines are for');
+      expect(
+        read(<String, Object?>{
+          'autoAssist': <String, Object?>{'enabled': true, 'maxRunning': 1},
+        }).maxRunning,
+        1,
+      );
+      expect(
+        read(<String, Object?>{'autoGate': <String, Object?>{}}).maxRunning,
+        kAutoGateMaxRunning,
+      );
       expect(read(<String, Object?>{}, cloud: false).enabled, isFalse);
       expect(
         read(<String, Object?>{

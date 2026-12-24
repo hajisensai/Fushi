@@ -86,6 +86,8 @@ void main() {
       idleFor: idle,
       tick: const Duration(milliseconds: 100),
       beat: const Duration(milliseconds: 300),
+      idleTick: const Duration(milliseconds: 100),
+      idleBeat: const Duration(milliseconds: 300),
       log: said.add,
     );
   }
@@ -348,6 +350,35 @@ void main() {
       );
       expect(fired, 1);
     });
+  });
+
+  test('多少台就同时领几片、跑几个 PR：跟着配的台数走，有上下限', () {
+    expect(<int>[1, 4, 8, 16].map(schedAssistUnits), <int>[2, 2, 3, 5]);
+    expect(<int>[1, 4, 8, 16].map(schedAssistRuns), <int>[1, 2, 3, 4]);
+    expect(schedAssistUnits(0), 2, reason: '没有云端机器：别的节点照旧接着跑');
+  });
+
+  test('所有机器合着问一次信箱：几秒内同一个回答，问不到就下次再问', () async {
+    int asked = 0;
+    bool reachable = true;
+    final SchedCloudTips tips = SchedCloudTips(() async {
+      asked++;
+      if (!reachable) throw CloudBoxError('offline');
+      return <String, String>{'n': '$asked'};
+    }, keep: const Duration(milliseconds: 200));
+    final List<Map<String, String>> first = await Future.wait(
+      <Future<Map<String, String>>>[for (int i = 0; i < 16; i++) tips()],
+    );
+    expect(first.map((Map<String, String> m) => m['n']).toSet(), <String>{'1'});
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    reachable = false;
+    await expectLater(tips(), throwsA(isA<CloudBoxError>()));
+    reachable = true;
+    expect((await tips())['n'], '3');
+  });
+
+  test('没活的机器少报到，也还在「没消息就当它走了」的时限以内', () {
+    expect(kCloudIdleBeat * 2 + kCloudIdleTick * 4, lessThan(kCloudGone));
   });
 
   test('配置：令牌只发给 Anthropic，不合规的一律拒绝', () {
