@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
-import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_core/entity_write_gate.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
