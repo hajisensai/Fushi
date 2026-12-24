@@ -29,6 +29,30 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
   /// via [GlassMenuController.setFollowOffset] / [setFollowOffset].
   Offset _followOffset = Offset.zero;
 
+  /// Fushi: where [overlayPosition] (in [overlayBox]'s coordinates) lies in the
+  /// space [MediaQuery] describes. Under an app-wide UI scale the overlay is
+  /// painted scaled, so window coordinates ([RenderBox.localToGlobal]) differ
+  /// from it by that factor and must not be compared with [MediaQuery.sizeOf].
+  static Offset _viewportPosition(
+      RenderBox overlayBox, Offset overlayPosition) {
+    final toWindow = overlayBox.getTransformTo(null);
+    final origin = MatrixUtils.transformPoint(toWindow, Offset.zero);
+    final scaleX = toWindow.entry(0, 0);
+    final scaleY = toWindow.entry(1, 1);
+    return overlayPosition +
+        Offset(
+          scaleX > 0 ? origin.dx / scaleX : origin.dx,
+          scaleY > 0 ? origin.dy / scaleY : origin.dy,
+        );
+  }
+
+  RenderBox? _overlayBox() {
+    final box = Overlay.maybeOf(context, rootOverlay: widget.useRootOverlay)
+        ?.context
+        .findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
   /// Screen size for clamping and layout. When [GlassMenu.useRootOverlay] is
   /// enabled, reads [MediaQuery] from the root [Overlay] non-dependently via
   /// [BuildContext.getInheritedWidgetOfExactType] so a nested pane overriding
@@ -855,14 +879,13 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
 
     _triggerSize = renderBox.size;
     _triggerBorderRadius = _triggerSize!.shortestSide / 2;
-    _triggerGlobalPosition =
-        renderBox.localToGlobal(Offset.zero); // store for screen bounds
-    final overlay =
-        Overlay.maybeOf(context, rootOverlay: widget.useRootOverlay);
-    final overlayBox = overlay?.context.findRenderObject() as RenderBox?;
-    _triggerOverlayPosition = overlayBox != null
-        ? renderBox.localToGlobal(Offset.zero, ancestor: overlayBox)
-        : _triggerGlobalPosition;
+    final overlayBox = _overlayBox();
+    _triggerOverlayPosition =
+        renderBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+    // Fushi: stored for screen bounds, so in the MediaQuery's space.
+    _triggerGlobalPosition = overlayBox != null
+        ? _viewportPosition(overlayBox, _triggerOverlayPosition)
+        : _triggerOverlayPosition;
     // A fresh open must never inherit a previous open's live anchor nudge.
     _followOffset = Offset.zero;
     // ...nor a previous open's submenu level.
@@ -1625,8 +1648,8 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     }
     _glideOverParent = false;
     if (_submenuStack.isNotEmpty) {
-      final origin = _triggerGlobalPosition - _triggerOverlayPosition;
-      final point = globalPosition - origin;
+      final point =
+          _overlayBox()?.globalToLocal(globalPosition) ?? globalPosition;
       if (!_cardRect(_submenuStack.length - 1).contains(point)) {
         _clearGlide();
         _glideOverParent = _restingBodyOverlayRect().contains(point) ||
@@ -1692,10 +1715,10 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
   /// including the screen clamping and the live follow offset. This is the
   /// region a glide counts as "over the menu".
   Rect _restingMenuGlobalRect() {
-    // Overlay coords → global coords: the trigger's position is known in both
-    // (captured by _openMenu), so their difference is the overlay's origin.
-    final origin = _triggerGlobalPosition - _triggerOverlayPosition;
-    Rect toGlobal(Rect r) => r.shift(origin);
+    // Fushi: overlay coords → window coords, including any UI scale.
+    final toWindow = _overlayBox()?.getTransformTo(null);
+    Rect toGlobal(Rect r) =>
+        toWindow == null ? r : MatrixUtils.transformRect(toWindow, r);
     var rect = toGlobal(_restingBodyOverlayRect());
     for (var i = 0; i < _submenuStack.length; i++) {
       rect = rect.expandToInclude(toGlobal(_cardRect(i)));
