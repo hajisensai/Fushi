@@ -155,12 +155,6 @@ abstract final class SeekLandingGuess {
         _refCount,
       ),
       Allowance(
-        'fushi/lib/src/media/video/video_apple_chrome_bar.dart',
-        intDistance,
-        2,
-        '进度条重建的节流：播放位置 / 缓冲差不到一格就不重画（不判落地）',
-      ),
-      Allowance(
         'fushi/lib/src/media/video/video_background_media_session.dart',
         intDistance,
         1,

@@ -48,7 +48,8 @@ pub(crate) const WIN_LOGS_SQL: &str = "SELECT k, card, id FROM log_ix WHERE col 
 impl Index<'_, '_> {
     /// 要扫整个集合之前把真改了名的别名行一次读齐。在 [Index::in_read_pass] 里调。
     pub(super) fn warm_aliases(&mut self) -> Result<(), String> {
-        self.pass_memo = Some(RefCell::new(self.alias_memo(1 << 40)?));
+        // 不设实际上限；取 i32::MAX 而不是更大的数：32 位安卓的 usize 装不下。
+        self.pass_memo = Some(RefCell::new(self.alias_memo(i32::MAX as usize)?));
         Ok(())
     }
 

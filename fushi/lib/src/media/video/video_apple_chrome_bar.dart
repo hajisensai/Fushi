@@ -207,8 +207,8 @@ class _VideoAppleSeekBarState extends State<VideoAppleSeekBar>
   void _listen() {
     ownSubscription(
       widget.player.stream.position.listen((Duration p) {
-        // 一秒 5 次足够顺滑，不为每个位置事件重建。
-        if ((p - _position).abs() < const Duration(milliseconds: 200)) return;
+        // 按 200 ms 一格画：一秒 5 次足够顺滑，还在同一格里就不重建。
+        if (_sameStep(p, _position, 200)) return;
         if (_drag == null) setState(() => _position = p);
       }),
       slot: #position,
@@ -221,12 +221,16 @@ class _VideoAppleSeekBarState extends State<VideoAppleSeekBar>
     );
     ownSubscription(
       widget.player.stream.buffer.listen((Duration b) {
-        if ((b - _buffer).abs() < const Duration(milliseconds: 500)) return;
+        if (_sameStep(b, _buffer, 500)) return;
         setState(() => _buffer = b);
       }),
       slot: #buffer,
     );
   }
+
+  /// 两个时刻是否落在进度条的同一格（一格 [stepMs] 毫秒）里。
+  static bool _sameStep(Duration a, Duration b, int stepMs) =>
+      a.inMilliseconds ~/ stepMs == b.inMilliseconds ~/ stepMs;
 
   double _fraction(Duration d) => _duration > Duration.zero
       ? (d.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
