@@ -393,13 +393,9 @@ void main() {
         methodBody(corpus, 'void _switchOnlineChapterCharCounts('),
         contains('_readLedger.reset();'),
       );
-      final int review = masked.indexOf(
+      final String body = methodBody(
+        masked,
         'void _onSourceReviewChanged(bool ended) {',
-      );
-      expect(review, isNonNegative);
-      final String body = masked.substring(
-        review,
-        masked.indexOf('\n  }\n', review),
       );
       expect(body, contains('_readLedger.reset();'));
     });
@@ -560,11 +556,10 @@ void main() {
 
   group('搜索跳转不对账本做动作（只滚动、不 notifyRestoreComplete，落点首个 arrive 结算旧页）', () {
     test('onSearchJump（_jumpToSearchResult）无账本动作', () {
-      final int start = masked.indexOf('Future<void> _jumpToSearchResult(');
-      expect(start, isNonNegative);
-      final int end = masked.indexOf('switch (action) {', start);
-      expect(end, greaterThan(start));
-      final String body = masked.substring(start, end);
+      final String body = methodBody(
+        masked,
+        'Future<void> _jumpToSearchResult(',
+      );
       expect(containsIdentifier(body, '_readLedger'), isFalse);
       expect(containsIdentifier(body, '_sessionMaxAbsoluteChars'), isFalse);
     });

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// 重锚落定的帧调度必须能在隐藏页面里落定（`_reanchorFrame`：可见走 rAF，
 /// `document.hidden` 走 setTimeout(0)）。2026-09-12 Mac 隐藏 runner 探针实测
@@ -16,9 +17,11 @@ void main() {
   );
 
   test('_reanchorFrame：hidden → setTimeout(0)，否则 requestAnimationFrame', () {
-    final int s = src.indexOf('  _reanchorFrame: function(fn) {');
-    expect(s, greaterThanOrEqualTo(0));
-    final String body = src.substring(s, src.indexOf('\n  },\n', s));
+    final String body = methodBody(
+      src,
+      '  _reanchorFrame: function(fn) {',
+      lexicon: SourceLexicon.js,
+    );
     expect(body, contains('document.hidden === true'));
     expect(body, contains('setTimeout(fn, 0)'));
     expect(body, contains('requestAnimationFrame(fn)'));
@@ -30,13 +33,10 @@ void main() {
       greaterThanOrEqualTo(3),
       reason: '分页 inset/尺寸共用一个队列；连续仍有两条独立路径',
     );
-    final int queueStart = src.indexOf(
+    final String queue = methodBody(
+      src,
       '  _queueGeometryReanchor: function(anchor) {',
-    );
-    expect(queueStart, greaterThanOrEqualTo(0));
-    final String queue = src.substring(
-      queueStart,
-      src.indexOf('\n  },\n', queueStart),
+      lexicon: SourceLexicon.js,
     );
     expect(queue, contains('this._reanchorFrame(function() {'));
     expect(

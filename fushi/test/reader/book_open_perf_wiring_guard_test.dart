@@ -240,10 +240,16 @@ void main() {
       greaterThan(addIdx),
       reason: '新增收藏后必须 rebuild 星标态',
     );
-    final String addBody = toggleBody.substring(addIdx, rebuildAfterAddIdx);
+    final String addBody = toggleBody
+        .split('await repo.add(fav);')[1]
+        .split('_rebuild(() => _mining.currentSentenceFavorited = true)')
+        .first;
     final int matchIdx = toggleBody.indexOf('await repo.matchedFavoriteId(');
     expect(matchIdx, lessThan(removeIdx));
-    final String matchBody = toggleBody.substring(matchIdx, removeIdx);
+    final String matchBody = toggleBody
+        .split('await repo.matchedFavoriteId(')[1]
+        .split('await repo.removeById(matchedId);')
+        .first;
     expect(matchBody, contains('text: sentence,'));
     expect(matchBody, contains('sectionIndex: section,'));
     expect(matchBody, contains('if (matchedId != null)'));
