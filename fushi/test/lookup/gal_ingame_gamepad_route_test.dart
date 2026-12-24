@@ -147,23 +147,10 @@ void main() {
       ).readAsStringSync();
       // 只查符号存在不够（改名/删执行都可能漏）：切出 DispatchGamepadAction 函数
       // 体，白名单数组与「未命中即 return」的执行判据必须都在其中。
-      final int fnIdx = glw.indexOf(
+      final String fnSlice = methodBody(
+        glw,
         'void GlobalLookupWindow::DispatchGamepadAction',
       );
-      expect(
-        fnIdx,
-        greaterThanOrEqualTo(0),
-        reason: 'DispatchGamepadAction 实现缺席',
-      );
-      // 终点锚用真实调用 `webview_->ExecuteScript`（裸 'ExecuteScript' 会被
-      // 函数体注释里的同词提前截断）。
-      final int endIdx = glw.indexOf('webview_->ExecuteScript', fnIdx);
-      expect(
-        endIdx,
-        greaterThan(fnIdx),
-        reason: 'DispatchGamepadAction 里没有真实的 ExecuteScript 调用',
-      );
-      final String fnSlice = glw.substring(fnIdx, endIdx);
       expect(
         fnSlice.contains('kAllowedActions'),
         isTrue,
@@ -194,11 +181,11 @@ void main() {
       // GalIngameLookupGamepadRoute.current 的可见性过滤兜住，而按字面去守
       // `set(null);` 会匹配到 @visibleForTesting 的 stopForTesting —— 守卫看着绿，
       // 一天都没守住东西。
-      final int hookIdx = code.indexOf('GalIngameLookupGamepadRoute.set(');
-      final String predicate = code.substring(
-        hookIdx,
-        code.indexOf('));', hookIdx),
-      );
+      final int hookIdx = anchorIndex(code, 'GalIngameLookupGamepadRoute.set(');
+      final String predicate = enclosingCall(
+        code,
+        hookIdx + 'GalIngameLookupGamepadRoute.set('.length,
+      ).text;
       expect(
         predicate.contains(
           'DesktopForegroundGuard.isForegroundOwnedByCurrentProcess()',
@@ -210,14 +197,9 @@ void main() {
       // hide() 是尽力而为的视觉收尾（WebView2 崩溃 / 窗口已销毁会抛）；作废 route 是
       // 账本，必须无条件发生。写在 await 之后就会被跳过，_activeRoute 残留非空 ⇒
       // 本会话剩余时间手柄被全吞。
-      final int hideIdx = code.indexOf(
+      final String hideBodyText = methodBody(
+        code,
         'Future<void> _hideThenInvalidateRoute(',
-      );
-      expect(hideIdx, greaterThan(0));
-      final String lineBreakBrace = '${String.fromCharCode(10)}  }';
-      final String hideBodyText = code.substring(
-        hideIdx,
-        code.indexOf(lineBreakBrace, hideIdx),
       );
       expect(
         hideBodyText.contains('} finally {'),
@@ -230,11 +212,10 @@ void main() {
       final String js = maskJsComments(
         File('assets/popup/global_lookup_host.js').readAsStringSync(),
       );
-      final int idx = js.indexOf('function gamepadAction(');
-      expect(idx, greaterThan(0));
-      final String jsBody = js.substring(
-        idx,
-        js.indexOf('${String.fromCharCode(10)}  }', idx),
+      final String jsBody = methodBody(
+        js,
+        'function gamepadAction(',
+        lexicon: SourceLexicon.js,
       );
       // 卡片 blit 进游戏 Layer，requestGalFrameDirty 是唯一重采触发；滚动不是 DOM
       // mutation，observeGalFrameDirty 的 MutationObserver 看不见它。缺这一句 =
