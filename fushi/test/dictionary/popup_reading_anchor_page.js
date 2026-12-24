@@ -1,4 +1,4 @@
-// 改宽后守阅读位置（BUG-6396 / BUG-6410）的真浏览器断言页：由 popup_reading_anchor_chrome_test.dart
+// 改宽后守阅读位置（BUG-6433 / BUG-6410）的真浏览器断言页：由 popup_reading_anchor_chrome_test.dart
 // 拼进外层页。弹窗本体跑在同源 iframe 里，改 iframe 的宽就是改弹窗的宽（innerWidth 与 resize 都是
 // 真的）。window.__popupHtml = 弹窗文档；window.__case = { extension }。
 //
