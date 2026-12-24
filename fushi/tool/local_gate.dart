@@ -162,6 +162,7 @@ import 'sched/sched_remote_cloud.dart'
     show schedAssistUnits, schedCloudAssistMachines, schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/cloud_credit.dart';
+import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
@@ -724,14 +725,18 @@ GateVerdict judgeDistTest(int exitCode, String output) {
 /// cloud machines: with any there, whatever [unproven] says is not proven
 /// green, and whatever got no fair run (on one of its platforms), which they
 /// may be the reason of. Empty when no cloud machine was given any of it, all
-/// of [files] when the journal cannot be read whole.
+/// of [files] when the journal cannot be read whole or the run was not
+/// [finished] ([gateRunFinished]): what was never handed out has no line
+/// anywhere, and a suite that has its fair run may still lack the one of its
+/// other platform (BUG-6438).
 Set<String> gateSuitesAgain(
   GateDistRun head,
   CloudUnproven unproven,
-  List<String> files,
-) => !unproven.used
+  List<String> files, {
+  required bool finished,
+}) => !unproven.used
     ? const <String>{}
-    : unproven.unreadable
+    : unproven.unreadable || !finished
     ? files.toSet()
     : <String>{
         ...unproven.why.keys,
@@ -740,6 +745,29 @@ Set<String> gateSuitesAgain(
         ...head.unretried,
         ...head.unaccounted(files),
       };
+
+/// Whether the dist_test run that left [dir] went to its end, red or green:
+/// only then does it write its summary (sched_dist_job.dart `_finish`). One cut
+/// off (timed out, taken over, the scheduler gone) leaves none.
+bool gateRunFinished(Directory dir) =>
+    File('${dir.path}/summary.md').existsSync();
+
+/// [files] without the suites every test of which `--exclude-tags golden`
+/// leaves out: dist_test does not plan them, so they would be waited for, or
+/// asked for again, in vain (BUG-6438). All of [files] when nothing else is
+/// left: a run of nothing stays no result.
+List<String> gateRunnableSuites(String appDir, List<String> files) {
+  bool runs(String f) {
+    final File source = File('$appDir/$f');
+    return !source.existsSync() ||
+        !distSuiteExcludedWhole(source.readAsStringSync(), const <String>{
+          'golden',
+        });
+  }
+
+  final List<String> kept = files.where(runs).toList();
+  return kept.isEmpty ? files : kept;
+}
 
 /// The verdict of a run of [files] whose suites [again] ran a second time:
 /// [head] is both runs together (GateDistRun.replaced), [later] what
@@ -2392,7 +2420,12 @@ Future<int> _gate(LocalGateOptions o) async {
                       : null,
                 )
               : const CloudUnproven.none();
-          final Set<String> again = gateSuitesAgain(head, unproven, files);
+          final Set<String> again = gateSuitesAgain(
+            head,
+            unproven,
+            files,
+            finished: gateRunFinished(Directory(out)),
+          );
           if (again.isNotEmpty) {
             log.writeAsStringSync(
               '${again.length} suite(s) not proven green on a cloud machine; '
@@ -2785,7 +2818,7 @@ Future<int> _gate(LocalGateOptions o) async {
             return runSuites(
               item: 'tests',
               package: null,
-              files: run,
+              files: gateRunnableSuites(app, run),
               reused: reused,
               reusedReds: reusedReds,
               reusedNote: note,

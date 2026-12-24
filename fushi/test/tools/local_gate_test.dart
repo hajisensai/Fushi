@@ -551,9 +551,17 @@ void main() {
     );
 
     test('重跑哪些：证不了的，加上没有一次算数的；没用过云端就一个不多跑', () {
-      expect(gateSuitesAgain(first, unproven, files), <String>{'b', 'c'});
+      expect(gateSuitesAgain(first, unproven, files, finished: true), <String>{
+        'b',
+        'c',
+      });
       expect(
-        gateSuitesAgain(first, const CloudUnproven.none(), files),
+        gateSuitesAgain(
+          first,
+          const CloudUnproven.none(),
+          files,
+          finished: false,
+        ),
         isEmpty,
       );
       expect(
@@ -566,9 +574,49 @@ void main() {
             unreadable: true,
           ),
           files,
+          finished: true,
         ),
         files.toSet(),
       );
+    });
+
+    test('首轮没跑到底：双平台套件可能只跑了一个平台，全部重跑（BUG-6438）', () {
+      final Directory dir = Directory.systemTemp.createTempSync('gate_cut');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // a 在一个平台上绿了，另一个平台的那份还没派出去：流水里没有它的任何一行。
+      File('${dir.path}/batches.jsonl').writeAsStringSync(
+        '{"batch":1,"node":"cloud-1","purpose":"first","outcome":"ok",'
+        '"exitCode":0,"ms":1,"paths":["a"]}\n',
+      );
+      final GateDistRun cut = readGateDistRun(dir, filtered: false);
+      expect(cut.unaccounted(<String>['a']), isEmpty);
+      const CloudUnproven green = CloudUnproven(
+        used: true,
+        ran: true,
+        why: <String, List<String>>{},
+      );
+      Set<String> again() => gateSuitesAgain(cut, green, <String>[
+        'a',
+      ], finished: gateRunFinished(dir));
+      expect(again(), <String>{'a'});
+      File('${dir.path}/summary.md').writeAsStringSync('done');
+      expect(again(), isEmpty);
+    });
+
+    test('整份只有 golden 的套件不进清单：它不会跑，等它就必红（BUG-6438）', () {
+      final Directory dir = Directory.systemTemp.createTempSync('gate_golden');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      File('${dir.path}/g_test.dart').writeAsStringSync(
+        "@Tags(<String>['golden'])\nlibrary;\nvoid main() {}\n",
+      );
+      File('${dir.path}/a_test.dart').writeAsStringSync('void main() {}\n');
+      List<String> kept(List<String> files) =>
+          gateRunnableSuites(dir.path, files);
+      expect(kept(<String>['a_test.dart', 'g_test.dart']), <String>[
+        'a_test.dart',
+      ]);
+      expect(kept(<String>['a_test.dart', 'gone_test.dart']), hasLength(2));
+      expect(kept(<String>['g_test.dart']), <String>['g_test.dart']);
     });
 
     test('重跑全绿才绿；红的、没跑成的都不放过', () {
