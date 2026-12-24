@@ -1,4 +1,4 @@
-// 仓库里的 analysis_server_plugin 补丁副本的行为守卫（BUG-6453）：一次性分析里
+// 仓库里的 analysis_server_plugin 补丁副本的行为守卫（BUG-6470）：一次性分析里
 // 每个库只解析一遍、不记细粒度依赖，同时每个编译单元（含 part）都照样过规则。
 // 升级上游时补丁被冲掉，这里会红；怎么重打见 third_party/analysis_server_plugin/
 // PATCHES.md。

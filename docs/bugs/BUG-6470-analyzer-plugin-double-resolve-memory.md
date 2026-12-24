@@ -1,4 +1,4 @@
-## BUG-6453 · fushi_lints 插件让 flutter analyze 的内存与时间翻倍
+## BUG-6470 · fushi_lints 插件让 flutter analyze 的内存与时间翻倍
 - **报告**：2026-12-24（用户：`flutter analyze` 为什么要吃 10～17 GB，要从根上降下来）
 - **真实性**：✅ 真 bug。`fushi_lints` 在分析服务器进程里另开一份完整的分析（自己的驱动、自己的元素模型），所以峰值是两份之和；上游 `analysis_server_plugin` 0.3.26 的 `lib/src/plugin_server.dart` 又让插件那一份比主分析更大、更慢：① `_handleResolvedUnit`（1117–1136 行）收到一个库的解析结果后只留定义单元，再调 `getResolvedLibrary` 把整个库重新解析一遍；② `_createContextCollection`（674 行）写死 `withFineDependencies: true`，而 `flutter analyze` 给主分析传的是 `--no-with-fine-dependencies`。GC 日志：`lib` 一份里主分析存活堆 3.9 GB，插件 6.1 GB。
 - **[x] ① 已修复** — `third_party/analysis_server_plugin/lib/src/plugin_server.dart`：把驱动连续报出的同库各单元收齐后直接过规则，不再解析第二遍；细粒度依赖关掉。写法、代价和清理条件见同目录 `PATCHES.md`。

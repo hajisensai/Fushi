@@ -16,7 +16,7 @@ three named files) and a targeted analyze cost as much as a full one. The
 patch rebuilds from `_computeEffectiveIncludedPaths()`, the same scope the
 `setContextRoots` and `setAnalysisRoots` handlers use.
 
-## Resolve each library once (BUG-6453)
+## Resolve each library once (BUG-6470)
 
 `lib/src/plugin_server.dart`, `_collectResolvedUnit`, `_finishResolvedLibrary`
 and `_handleResolvedLibrary` (upstream: `_handleResolvedUnit`): adding a file
@@ -28,7 +28,7 @@ on them; the next event of any other kind, or a unit of another library, ends
 the library. It does not count units, so a missing or repeated part cannot
 leave a library waiting.
 
-## No fine-grained dependencies (BUG-6453)
+## No fine-grained dependencies (BUG-6470)
 
 `lib/src/plugin_server.dart`, `_createContextCollection`: upstream passes
 `withFineDependencies: true`. It records, per library, which elements of other
@@ -62,6 +62,6 @@ version here differs from the one in `packages/fushi_lints/pubspec.lock`:
 copy the new upstream `lib/` and reapply the patches that are still needed.
 The same file guards the scope patch;
 `packages/fushi_lints/test/plugin_server_resolves_once_test.dart` runs this
-copy and fails when either BUG-6453 patch is lost.
+copy and fails when either BUG-6470 patch is lost.
 Remove this directory, the overrides and the gate check once an upstream
 release does all three by itself.

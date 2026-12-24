@@ -674,7 +674,7 @@ class PluginServer {
           ({required analysisOptionsBuilder}) => analysisOptionsBuilder
             ..warning = false
             ..lint = false,
-      // Fushi patch (PATCHES.md, BUG-6453): upstream passes `true`. The
+      // Fushi patch (PATCHES.md, BUG-6470): upstream passes `true`. The
       // per-library requirement manifests it records are used to skip work
       // after an edit; a one-shot analysis never reads them, and they cost
       // more than a gigabyte on this repository.
@@ -1127,7 +1127,7 @@ class PluginServer {
   /// The units of the library the driver is reporting.
   final List<ResolvedUnitResultImpl> _resolvedUnits = [];
 
-  /// Fushi patch (PATCHES.md, BUG-6453): the driver resolves a library as a
+  /// Fushi patch (PATCHES.md, BUG-6470): the driver resolves a library as a
   /// whole and reports its units one after another, with no other event in
   /// between. Upstream keeps only the defining unit and asks the driver for the
   /// library, which resolves every library a second time.
