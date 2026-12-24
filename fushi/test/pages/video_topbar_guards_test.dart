@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -34,8 +35,10 @@ void main() {
     // TODO-590 batch11：两套 controls 主题已搬到 controls_theme.part.dart，改读合并语料
     // （主壳在前 + 全部 part 追加，端点保序）；顶栏 slot/title 的调用现落在 part 末段。
     late String src;
+    late DartSource ast;
     setUpAll(() {
       src = readVideoFushiSource();
+      ast = DartSource.files(videoFushiPageFiles());
     });
 
     test('Scaffold 不再配 AppBar（删掉外层顶栏）', () {
@@ -98,26 +101,9 @@ void main() {
       // 照样霸占 1/3（用户现象：「名称删空了、中间是空的，按钮还是被挡」）。
       // 现在整条顶栏交给 VideoTopBarSlots 按优先级分宽（左按钮 → 右按钮 → 标题吃剩余），
       // 布局行为本身由 test/pages/video_top_bar_slots_test.dart 用真实尺寸断言。
-      final int titleStart = src.indexOf('Widget _topBarTitle()');
-      expect(
-        titleStart,
-        greaterThanOrEqualTo(0),
-        reason: '应存在 _topBarTitle() helper',
-      );
-      final int titleEnd = src.indexOf(
-        'Widget _appleTopBarTitleText(',
-        titleStart,
-      );
-      expect(
-        titleEnd,
-        greaterThan(titleStart),
-        reason: '_topBarTitle() 方法体应正常闭合在 _appleTopBarTitleText 之前',
-      );
-      // 只看代码：方法体注释里必然复述 `Flexible(` / `Spacer()` 这些被禁写法的历史，
-      // 带着注释扫会把「解释为什么禁用」误判成「还在用」。掩码走共享原语（块注释/行尾
-      // 注释都能盖住，且不移动下标）。
-      final String titleBody = maskComments(
-        src.substring(titleStart, titleEnd),
+      final String titleBody = ast.bodyCode(
+        '_topBarTitle',
+        owner: '_VideoFushiPageState',
       );
       expect(
         titleBody.contains('return const SizedBox.shrink();'),
@@ -179,14 +165,10 @@ void main() {
         reason: '标题所在槽应驱动它在顶栏里的位置',
       );
       // 标题截断兜底仍在（窄窗让位后靠 ellipsis 优雅收尾）。
-      final int textStart = src.indexOf('Widget _appleTopBarTitleText(');
-      expect(textStart, greaterThanOrEqualTo(0));
-      final int textEnd = src.indexOf(
-        'Widget _buildBottomSlotButton(',
-        textStart,
+      final String textBody = ast.bodyCode(
+        '_appleTopBarTitleText',
+        owner: '_VideoFushiPageState',
       );
-      expect(textEnd, greaterThan(textStart));
-      final String textBody = src.substring(textStart, textEnd);
       expect(textBody.contains('maxLines: 1'), isTrue, reason: '标题单行');
       expect(
         textBody.contains('overflow: TextOverflow.ellipsis'),
@@ -207,14 +189,10 @@ void main() {
         reason: '桌面与移动顶栏都应使用同一标题 helper',
       );
 
-      final int groupStart = src.indexOf('Widget _topBarSlotGroup(');
-      expect(groupStart, greaterThanOrEqualTo(0));
-      final int groupEnd = src.indexOf(
-        'String get _clipExportTooltip',
-        groupStart,
+      final String group = ast.bodyCode(
+        '_topBarSlotGroup',
+        owner: '_VideoFushiPageState',
       );
-      expect(groupEnd, greaterThan(groupStart));
-      final String group = src.substring(groupStart, groupEnd);
       // 原盘会话的「主菜单 / 弹出菜单」条目（BUG-3229）也算组内内容。
       expect(
         RegExp(
@@ -232,14 +210,12 @@ void main() {
     String read(String rel) => File(rel).readAsStringSync();
 
     test('数据模型把 topLeft / topRight 纳入 editableSlots', () {
-      final String model = read(
+      final DartSource modelAst = DartSource.file(
         'lib/src/media/video/video_control_customization.dart',
       );
-      final int start = model.indexOf('editableSlots = <VideoControlSlot>[');
-      expect(start, greaterThan(0));
-      final int end = model.indexOf('];', start);
-      expect(end, greaterThan(start));
-      final String block = model.substring(start, end);
+      final String block = modelAst.code(
+        modelAst.initializer('editableSlots', owner: 'VideoControlSlot'),
+      );
       expect(
         block.contains('VideoControlSlot.topLeft'),
         isTrue,
@@ -349,16 +325,11 @@ void main() {
     });
 
     test('顶栏右侧按钮来自 topRight slot 的同一横排，不再硬编码第二套', () {
-      final String page = readVideoFushiSource();
-      final int desktopStart = page.indexOf(
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme',
+      final DartSource ast = DartSource.files(videoFushiPageFiles());
+      final String desktopTheme = ast.bodyCode(
+        '_desktopControlsTheme',
+        owner: '_VideoControlsTheme',
       );
-      final int desktopEnd = page.indexOf(
-        'MaterialVideoControlsThemeData _mobileControlsTheme',
-      );
-      expect(desktopStart, greaterThanOrEqualTo(0));
-      expect(desktopEnd, greaterThan(desktopStart));
-      final String desktopTheme = page.substring(desktopStart, desktopEnd);
 
       expect(
         RegExp(
@@ -385,16 +356,11 @@ void main() {
     });
 
     test('topRight 作为整体右侧按钮组对齐，不让按钮逐个参与顶栏 flex 分配', () {
-      final String page = readVideoFushiSource();
-      final int desktopStart = page.indexOf(
-        'MaterialDesktopVideoControlsThemeData _desktopControlsTheme',
+      final DartSource ast = DartSource.files(videoFushiPageFiles());
+      final String desktopTheme = ast.bodyCode(
+        '_desktopControlsTheme',
+        owner: '_VideoControlsTheme',
       );
-      final int desktopEnd = page.indexOf(
-        'MaterialVideoControlsThemeData _mobileControlsTheme',
-      );
-      expect(desktopStart, greaterThanOrEqualTo(0));
-      expect(desktopEnd, greaterThan(desktopStart));
-      final String desktopTheme = page.substring(desktopStart, desktopEnd);
 
       expect(
         RegExp(
@@ -409,14 +375,10 @@ void main() {
         reason: '不能再把 topRight 的每个按钮摊成顶栏 Row 的独立 flex child',
       );
 
-      final int groupStart = page.indexOf('Widget _topBarSlotGroup(');
-      expect(groupStart, greaterThanOrEqualTo(0));
-      final int groupEnd = page.indexOf(
-        'String get _clipExportTooltip',
-        groupStart,
+      final String groupHelper = ast.bodyCode(
+        '_topBarSlotGroup',
+        owner: '_VideoFushiPageState',
       );
-      expect(groupEnd, greaterThan(groupStart));
-      final String groupHelper = page.substring(groupStart, groupEnd);
 
       // BUG-2832：组按实际显示的内容宽收缩（fill: false），右对齐交给 VideoTopBarSlots
       // 把右段贴右边缘；放不下时收进「⋯」，不再横滚裁切（旧 ListView(reverse) 把右组
