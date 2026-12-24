@@ -233,8 +233,9 @@ enum GpuFallbackReason {
   /// 系统没有可用的硬件显卡（仅有软件渲染器 WARP）。
   noHardwareAdapter,
 
-  /// 低显存核显（例如 Intel UHD 128 MiB）：实测 DirectML 比 CPU 更慢，有意改用 CPU。
-  lowVramIntegratedGpu,
+  /// 装了 DirectML，但这项功能有意不用它（漫画分镜：DirectML 建一次会话要两秒，而会话是在
+  /// UI isolate 上同步建的）。
+  directMlNotUsed,
 
   /// GPU 运行时注册 / 选 core / 建会话失败，自动退回 CPU（详情见 detail）。
   runtimeError,
@@ -575,27 +576,50 @@ class GpuRuntimeAsset extends ModelAsset {
   }
 }
 
-/// 老用户补齐：已经下过语音模型的人不会再经过「下模型阶段」，而他们以前靠随包
-/// 的 DirectML 跑 GPU——不补就会悄悄掉到 CPU。[hasDownloadedModel] 答真、偏好
-/// 没关、有硬件显卡、且本机还没有任何能用的 GPU 环境时，后台补下 DirectML
-/// （15 MB，等于把以前随包的那份还回去，不打扰用户）。显式选了 CUDA 的不补：
-/// 约 0.9 GB 的下载要用户在转录弹层 / 设置里自己点。
+/// 纯函数：老用户该不该后台补下 DirectML（15 MB，不打扰用户）。
+///
+/// 语音模型：以前靠随包的 DirectML 跑 GPU，不补就会悄悄掉到 CPU，所以只要有硬件显卡
+/// 就补。[hasOtherGpuModel]（漫画超分）没有这段历史，而低显存核显上 DirectML 比 CPU
+/// 还慢（[kDiscreteGpuMinDedicatedBytes] 的实测）：只有它、又是这种核显时不补。
+///
+/// 显式选了 CUDA 的不补：约 0.9 GB 的下载要用户在转录弹层 / 设置里自己点。
+bool shouldBackfillDirectMl({
+  required GpuRuntimePreference preference,
+  required GpuDetection detection,
+  required bool hasSpeechModel,
+  required bool hasOtherGpuModel,
+}) {
+  if (preference == GpuRuntimePreference.off ||
+      preference == GpuRuntimePreference.cuda) {
+    return false;
+  }
+  if (!detection.hasHardwareAdapter) return false;
+  if (hasSpeechModel) return true;
+  return hasOtherGpuModel && !detection.isLowVramIntegratedDirectMlAdapter;
+}
+
+/// 老用户补齐：已经下过模型的人不会再经过「下模型阶段」。本机还没有任何能用的 GPU
+/// 环境、且 [shouldBackfillDirectMl] 答真时，后台补下 DirectML。
 ///
 /// 下完时本进程若还没碰过 ORT 就当场换 core；否则下次启动生效。失败只记日志
 /// （设置页可重试）。
 Future<void> backfillGpuRuntimeForExistingModels({
-  required Future<bool> Function() hasDownloadedModel,
+  required Future<bool> Function() hasSpeechModel,
+  required Future<bool> Function() hasOtherGpuModel,
 }) async {
   if (!isGpuRuntimeSupported) return;
   try {
-    if (!await hasDownloadedModel()) return;
-    final GpuRuntimePreference preference = await readGpuRuntimePreference();
-    if (preference == GpuRuntimePreference.off ||
-        preference == GpuRuntimePreference.cuda) {
+    final bool speech = await hasSpeechModel();
+    final bool other = await hasOtherGpuModel();
+    if (!speech && !other) return;
+    if (!shouldBackfillDirectMl(
+      preference: await readGpuRuntimePreference(),
+      detection: await detectGpu(),
+      hasSpeechModel: speech,
+      hasOtherGpuModel: other,
+    )) {
       return;
     }
-    final GpuDetection detection = await detectGpu();
-    if (!detection.hasHardwareAdapter) return;
     if (await _effective() != null) return;
     final GpuRuntimeStore store = await gpuRuntimeStore(
       GpuRuntimeKind.directml,
@@ -654,18 +678,55 @@ Future<CudaRegistration?>? _activation;
 /// 才失败，那道兜底在引擎装载的健康检查里（`AsrEngineLoader.load`）。
 Future<CudaRegistration?> activateGpuRuntime() => _activation ??= _activate();
 
-/// 确保 CUDA 插件 EP 此刻已装载进进程共享的 `OrtEnv`（供原生 `fushi_compute` 等不经
-/// `CudaPluginEp.appendToSessionOptions` 的消费方使用）。
+/// 原生引擎（`fushi_compute`）对 CUDA 插件的占位，进程级、拿到就持有到进程结束。
 ///
-/// `CudaPluginEp` 空闲 60 秒后会卸载插件库（`cudaLoaded = false`）以归还显存，但
-/// [_activation] 仍缓存着第一次的 `ok=true`；这里若发现已卸载就重新 `register` 把插件
-/// 装回 `OrtEnv`，否则 Rust 的 `env.devices()` 看不到 `CUDAExecutionProvider` 而静默退回 CPU。
-Future<CudaRegistration?> ensureCudaRuntimeLoaded() async {
-  if (!isGpuRuntimeSupported) return null;
-  if (CudaPluginEp.isRegistered && !CudaPluginEp.debugState().cudaLoaded) {
-    _activation = null;
+/// `CudaPluginEp` 在最后一个**记过账**的 CUDA 会话关闭 60 秒后卸掉插件库并重置显卡主
+/// 上下文。Rust 的会话直接挂共享 `OrtEnv` 里的设备、不进那本账，且超分引擎跨书留着会话：
+/// 不占位的话，别处（转录、分镜）的会话一关，插件就会在它脚下被卸掉。Rust 何时丢会话
+/// Dart 看不见，所以不归还——代价是用过一次之后本进程不再空闲回收显存。
+class NativeCudaLease {
+  /// [acquire] 占一个位：true = 占到；false = 没注册过；抛错 = 插件装不回来。
+  NativeCudaLease(this._acquire);
+
+  final bool Function() _acquire;
+  bool _held = false;
+
+  /// 占位（已占着就什么也不做）。返回 null = 占着；否则是拿不到的原因。
+  String? ensureHeld() {
+    if (_held) return null;
+    try {
+      _held = _acquire();
+      return _held ? null : 'CUDA execution provider is not registered';
+    } on Exception catch (error) {
+      return '$error';
+    }
   }
-  return activateGpuRuntime();
+}
+
+final NativeCudaLease _nativeCudaLease = NativeCudaLease(
+  () => CudaPluginEp.acquireLease() != null,
+);
+
+/// 把 [runtime] 真正交给原生引擎之前调：后端是 CUDA 就先占住插件（被空闲回收卸掉了会
+/// 重装），占不到改成走 CPU 并带上原因。其余后端原样返回。
+///
+/// **只在要跑模型时调**，查状态（[resolveComputeOnnxRuntime]）不调：占位会把插件和显存
+/// 留到进程结束。非 Windows 的 CUDA 是 ORT 内建 EP，没有插件、也不会被回收。
+ComputeOnnxRuntime claimForNativeEngine(
+  ComputeOnnxRuntime runtime, {
+  NativeCudaLease? lease,
+}) {
+  if (runtime.gpuBackend != FfcUpscaleBackend.cuda) return runtime;
+  if (lease == null && !isGpuRuntimeSupported) return runtime;
+  final String? refused = (lease ?? _nativeCudaLease).ensureHeld();
+  if (refused == null) return runtime;
+  debugPrint('[Fushi] CUDA lease for native engine refused: $refused');
+  return ComputeOnnxRuntime(
+    ortPath: runtime.ortPath,
+    gpuBackend: null,
+    cpuReason: GpuFallbackReason.runtimeError,
+    detail: refused,
+  );
 }
 
 /// 纯函数：根据 Windows GPU 状态算出退回 CPU 的精确原因（供超分 / 音频分析 / 分镜 / 设置页共用）。
@@ -768,15 +829,16 @@ String resolveLinuxOrtLibraryPath({
 
 /// 统一解析本平台的 ORT 动态库与原生计算库（漫画超分、音乐分析）的首选加速后端。
 ///
-/// - **Windows**：先按需注册/重载 CUDA 插件 EP；若启动时选中了 DirectML core 走 DirectML，
-///   若 CUDA 插件已生效走 CUDA，否则走 CPU 并附精确原因（未下载 / 需重启 / 驱动太旧 / 无独显等）。
+/// 只查不占：要拿结果去跑模型的调用方再过一道 [claimForNativeEngine]。
+///
+/// - **Windows**：若启动时选中了 DirectML core 走 DirectML，若 CUDA 插件注册过走 CUDA（此刻
+///   可能已被空闲回收，占位时重装），否则走 CPU 并附精确原因（未下载 / 需重启 / 驱动太旧 / 无独显等）。
 /// - **Linux**：按 `resolveLinuxOrtLibraryPath` 找 `<exe>/lib/libonnxruntime.so.1`（或
 ///   `ASR_ONNXRUNTIME_LIB`）；若该 ORT 内建了 CUDA EP 则用 CUDA，否则标注随包仅 CPU。
 /// - **macOS / iOS**：`ortPath = null`（本进程静态链接符号）+ CoreML。
 /// - **Android**：`libonnxruntime.so` + CPU（XNNPACK/NNAPI 未真机验证，标注 platformCpuOnly）。
 Future<ComputeOnnxRuntime?> resolveComputeOnnxRuntime() async {
   if (Platform.isWindows) {
-    await ensureCudaRuntimeLoaded();
     final GpuAccelerationStatus status = await gpuAccelerationStatus();
     final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
     final String bundledPath = p.join(
@@ -908,7 +970,8 @@ class GpuAccelerationStatus {
       effective != null && active != effective && error == null;
 }
 
-/// 设置页用：问一遍状态（会顺手触发 CUDA 注册）。
+/// 设置页用：问一遍状态（会顺手触发 CUDA 的第一次注册；之后被空闲回收卸掉的插件不为
+/// 查状态重装）。
 Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
   final GpuRuntimePreference preference = await readGpuRuntimePreference();
   if (!isGpuRuntimeSupported) {
@@ -920,7 +983,7 @@ Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
   final GpuDetection detection = await detectGpu();
   final GpuRuntimeKind? target = resolveGpuRuntime(preference, detection);
   final Set<GpuRuntimeKind> installed = await installedGpuRuntimes();
-  final CudaRegistration? registration = await ensureCudaRuntimeLoaded();
+  final CudaRegistration? registration = await activateGpuRuntime();
   final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
   final GpuRuntimeKind? active = info.selectedPath.isNotEmpty
       ? GpuRuntimeKind.directml
@@ -962,7 +1025,7 @@ class GpuAwareOnnxSessionFactory implements asr.OnnxSessionFactory {
 
   @override
   Future<Set<asr.OnnxExecutionProvider>> availableAcceleratedProviders() async {
-    await ensureCudaRuntimeLoaded();
+    await activateGpuRuntime();
     return _inner.availableAcceleratedProviders();
   }
 
@@ -975,7 +1038,7 @@ class GpuAwareOnnxSessionFactory implements asr.OnnxSessionFactory {
     Map<String, int>? freeDimensionOverrides,
   }) async {
     if (providers.contains(asr.OnnxExecutionProvider.cuda)) {
-      await ensureCudaRuntimeLoaded();
+      await activateGpuRuntime();
     }
     return _inner.createSession(
       modelPath,

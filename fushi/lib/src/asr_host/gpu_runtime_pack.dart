@@ -1,6 +1,6 @@
 /// Windows GPU 推理环境：**按需下载、不随包**，由语音转录（ASR）、漫画超分、
-/// 音乐分析（Beat This! / htdemucs）与漫画分格检测（YOLO26n）共用，老用户后台补下
-/// 判据（`backfillGpuRuntimeForExistingModels`）同步覆盖这四类模型。
+/// 音乐分析（Beat This! / htdemucs）与漫画分格检测（YOLO26n，只用 CUDA）共用。老用户
+/// 后台补下（`backfillGpuRuntimeForExistingModels`）只看语音模型与漫画超分模型。
 ///
 /// 漫画 OCR（整卷 / 直读）与 Galgame 校准 OCR 在 Windows 上仍有意只走 CPU
 /// （`acceleratedProviderPreference` 对 Windows 返回空表，BUG-2050 实测拍板：int8

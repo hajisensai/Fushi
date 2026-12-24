@@ -366,10 +366,13 @@ double _rowCenter(List<PanelTextBox> row) =>
         .reduce((double a, double b) => a + b) /
     row.length;
 
+/// 分镜模型的图像输入名。
+const String kPanelModelInputName = 'images';
+
 class OnnxPanelDetector implements PanelDetector {
   OnnxPanelDetector(
     this._session, {
-    this.inputName = 'images',
+    this.inputName = kPanelModelInputName,
     this.outputName,
     this.scoreThreshold = kPanelConfidenceThreshold,
     this.modelRevision = 'unknown',

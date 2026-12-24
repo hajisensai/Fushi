@@ -3,6 +3,7 @@ import 'package:fushi/src/asr_host/gpu_acceleration.dart';
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
     show CudaDevice, CudaProbe;
+import 'package:fushi_compute/fushi_compute.dart' show FfcUpscaleBackend;
 
 CudaProbe _probe({int? driver, int major = 8, int minor = 9}) => CudaProbe(
   driverVersion: driver,
@@ -380,6 +381,111 @@ void main() {
       expect(discrete.isLowVramIntegratedDirectMlAdapter, isFalse);
 
       expect(_otherGpu.isLowVramIntegratedDirectMlAdapter, isFalse);
+    });
+  });
+
+  group('shouldBackfillDirectMl', () {
+    final GpuDetection igpu = GpuDetection(
+      cuda: _probe(),
+      hasHardwareAdapter: true,
+      adapterName: 'Intel(R) UHD Graphics',
+      adapterDedicatedBytes: 128 * 1024 * 1024,
+    );
+    final GpuDetection discrete = GpuDetection(
+      cuda: _probe(),
+      hasHardwareAdapter: true,
+      adapterDedicatedBytes: 8 * 1024 * 1024 * 1024,
+    );
+
+    bool backfill(
+      GpuDetection detection, {
+      GpuRuntimePreference preference = GpuRuntimePreference.auto,
+      bool speech = false,
+      bool other = false,
+    }) => shouldBackfillDirectMl(
+      preference: preference,
+      detection: detection,
+      hasSpeechModel: speech,
+      hasOtherGpuModel: other,
+    );
+
+    test('低显存核显只下过漫画超分模型：不自动补（DirectML 在那上面比 CPU 慢）', () {
+      expect(backfill(igpu, other: true), isFalse);
+      expect(backfill(discrete, other: true), isTrue);
+    });
+
+    test('下过语音模型的保持原样：有硬件显卡就补', () {
+      expect(backfill(igpu, speech: true), isTrue);
+      expect(backfill(igpu, speech: true, other: true), isTrue);
+      expect(backfill(_noGpu, speech: true, other: true), isFalse);
+    });
+
+    test('什么模型都没有、关了 GPU、显式选了 CUDA：不补', () {
+      expect(backfill(discrete), isFalse);
+      for (final GpuRuntimePreference p in <GpuRuntimePreference>[
+        GpuRuntimePreference.off,
+        GpuRuntimePreference.cuda,
+      ]) {
+        expect(backfill(discrete, preference: p, speech: true), isFalse);
+      }
+    });
+  });
+
+  group('claimForNativeEngine', () {
+    const ComputeOnnxRuntime cuda = ComputeOnnxRuntime(
+      ortPath: 'ort.dll',
+      gpuBackend: FfcUpscaleBackend.cuda,
+    );
+
+    test('CUDA 占位只取一次，拿到后一直持有', () {
+      int acquired = 0;
+      final NativeCudaLease lease = NativeCudaLease(() {
+        acquired++;
+        return true;
+      });
+      expect(claimForNativeEngine(cuda, lease: lease), same(cuda));
+      expect(claimForNativeEngine(cuda, lease: lease), same(cuda));
+      expect(acquired, 1);
+    });
+
+    test('DirectML / CPU 不占 CUDA', () {
+      final NativeCudaLease lease = NativeCudaLease(
+        () => fail('must not acquire a CUDA lease'),
+      );
+      for (final FfcUpscaleBackend? backend in <FfcUpscaleBackend?>[
+        null,
+        FfcUpscaleBackend.directMl,
+      ]) {
+        final ComputeOnnxRuntime runtime = ComputeOnnxRuntime(
+          ortPath: 'ort.dll',
+          gpuBackend: backend,
+        );
+        expect(claimForNativeEngine(runtime, lease: lease), same(runtime));
+      }
+    });
+
+    test('占不到（没注册 / 重装失败）改走 CPU 并带原因；下次会再试', () {
+      expect(
+        claimForNativeEngine(
+          cuda,
+          lease: NativeCudaLease(() => false),
+        ).cpuReason,
+        GpuFallbackReason.runtimeError,
+      );
+      bool broken = true;
+      final NativeCudaLease lease = NativeCudaLease(
+        () => broken ? throw Exception('plugin reload failed') : true,
+      );
+      final ComputeOnnxRuntime refused = claimForNativeEngine(
+        cuda,
+        lease: lease,
+      );
+      expect(refused.gpuBackend, isNull);
+      expect(refused.ortPath, 'ort.dll');
+      expect(refused.cpuReason, GpuFallbackReason.runtimeError);
+      expect(refused.detail, contains('plugin reload failed'));
+      broken = false;
+      expect(claimForNativeEngine(cuda, lease: lease), same(cuda));
     });
   });
 }
