@@ -820,6 +820,7 @@ class SyncManager {
         book: book,
         folderId: folderId,
         remoteFileNames: remoteFileNames,
+        remoteFileSizes: syncFiles.fileSizes,
         observations: observations,
       );
     }
@@ -1533,10 +1534,14 @@ class SyncManager {
   /// `<title>.manga.zip`，命名见 `cloud_book_content_names.dart`）与 sidecar：读取方
   /// （`importRemoteBookFolder` / 对比弹窗）只认这两种内容名与 `.fushiaudio`，有声书
   /// 音频由 `.fushiaudio` 包负责，原始音频文件不往这里传。
+  ///
+  /// [remoteFileSizes] 是同一次列举里知道大小的文件：旧版本往 SFTP / FTP 传到一半断线
+  /// 留下的残缺书文件也会「在」，明显小于本地内容时照缺失处理、原名重传（BUG-6447）。
   Future<void> _exportContentIfMissing({
     required EpubBookRow book,
     required String folderId,
     required Set<String>? remoteFileNames,
+    Map<String, int> remoteFileSizes = const <String, int>{},
     BookFolderListingObservations? observations,
   }) async {
     Set<String>? names = remoteFileNames;
@@ -1594,7 +1599,14 @@ class SyncManager {
           presentName = name;
         }
       }
-      final bool present = presentName != null;
+      final int? presentSize = remoteFileSizes[presentName];
+      final bool present =
+          presentName != null &&
+          !(presentSize != null &&
+              await isTruncatedBookPackage(
+                extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
+                packageBytes: presentSize,
+              ));
       // 远端只有旧名 `<title>.epub` 的漫画包：本机知道它是漫画，补写格式标记，让各端
       // 远端清单把它归到漫画书架（ecNgkRQcTk）。不改名、不删旧包、不重传——还没升级
       // 的客户端只按 `<title>.epub` 找内容，重传一份整包又白占一倍云盘空间。
@@ -1614,6 +1626,8 @@ class SyncManager {
       if (!present) {
         final Directory tmpDir = createScratchTempSync('fushi_epub_export');
         final File epubTmp = File(p.join(tmpDir.path, fileName));
+        // 残缺的旧名漫画包原名换掉：还没升级的客户端只认旧名。
+        final String uploadName = presentName ?? fileName;
         try {
           // 漫画 → 书目录整树 zip（manga.json 标记 + 页图）；EPUB → 既有重打包。
           // 此前恒走 repackageExtractedEpub：漫画目录无 EPUB 根 → 恒 false →
@@ -1630,11 +1644,11 @@ class SyncManager {
           if (built) {
             await _backend.uploadContentFile(
               folderId: folderId,
-              fileName: fileName,
+              fileName: uploadName,
               file: epubTmp,
               onProgress: onContentProgress,
             );
-            observations?.noteUploaded(folderId, fileName);
+            observations?.noteUploaded(folderId, uploadName);
           }
         } finally {
           try {

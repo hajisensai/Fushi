@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
+import 'package:fushi/src/sync/sync_staged_upload.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -111,6 +112,9 @@ class FtpSyncBackend extends SyncBackend
   bool _useTls = false;
   bool _connected = false;
 
+  /// 上传临时名里的设备标识（[stagedUploadName]）。
+  String _deviceId = '';
+
   // Collision-proof temp-file naming (HBK-AUDIT-087). A millisecond timestamp
   // is not unique: two ops in the same ms — or a second isolate/app instance
   // sharing systemTemp — produce identical paths and clobber each other's
@@ -173,6 +177,7 @@ class FtpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _useTls = tls;
+    _deviceId = await repo.getOrCreateDeviceId();
 
     await _connect();
     await _disconnect();
@@ -207,6 +212,7 @@ class FtpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _useTls = await repo.isFtpTlsEnabled();
+    _deviceId = await repo.getOrCreateDeviceId();
     return true;
   }
 
@@ -322,7 +328,7 @@ class FtpSyncBackend extends SyncBackend
           if (!coverExists) {
             final tmpFile = await _writeTempFile(coverData, 'cover');
             try {
-              await _client!.uploadFile(tmpFile, sRemoteName: coverName);
+              await _storeStaged(tmpFile, coverName);
             } finally {
               await _deleteTempFile(tmpFile);
             }
@@ -354,8 +360,18 @@ class FtpSyncBackend extends SyncBackend
           await _client!.changeDirectory(folderId);
           final entries = await _client!.listDirectoryContent();
           final files = entries
-              .where((e) => e.type == FTPEntryType.file)
-              .map((e) => SyncFileRef(id: '$folderId/${e.name}', name: e.name))
+              .where(
+                (e) =>
+                    e.type == FTPEntryType.file && !isStagedUploadName(e.name),
+              )
+              .map(
+                (e) => SyncFileRef(
+                  id: '$folderId/${e.name}',
+                  name: e.name,
+                  // ftpconnect 把「服务器没给大小」也报成 0，只能当作不知道。
+                  sizeBytes: e.size == 0 ? null : e.size,
+                ),
+              )
               .toList();
 
           return syncFileTrioFromFiles(files);
@@ -436,14 +452,7 @@ class FtpSyncBackend extends SyncBackend
     await _ensureConnected();
     try {
       await _client!.changeDirectory(folderId);
-      await _client!.uploadFile(
-        file,
-        sRemoteName: fileName,
-        onProgress: onProgress != null
-            ? (percent, received, total) =>
-                  onProgress(percent / 100.0, received)
-            : null,
-      );
+      await _storeStaged(file, fileName, onProgress: onProgress);
     } catch (e) {
       if (e is SyncBackendError || e is SyncAuthError) rethrow;
       _resetConnection();
@@ -555,7 +564,9 @@ class FtpSyncBackend extends SyncBackend
         await _ensureConnected();
         try {
           await _client!.changeDirectory(namespaceId);
-          final entries = await _client!.listDirectoryContent();
+          final List<FTPEntry> entries = (await _client!.listDirectoryContent())
+              .where((FTPEntry e) => !isStagedUploadName(e.name))
+              .toList();
           // 修改时间不用 LIST / MLSD 的日期：LIST 对新文件只精确到分钟、时区不定，ftpconnect
           // 对 MLSD 的 modify 也按本机时区解析。改为逐个 MDTM（RFC 3659：秒级、UTC）。
           // 每个文件一次控制连接往返，目录大时跳过（调用方需要单个文件的时间时走
@@ -790,6 +801,8 @@ class FtpSyncBackend extends SyncBackend
         throw SyncAuthError('FTP authentication failed');
       }
       _connected = true;
+      // 协议默认是 ASCII 模式：服务器会改写换行（传坏二进制），SIZE 也不是真实字节数。
+      await _client!.setTransferType(TransferType.binary);
       // Anchor all paths under the login directory rather than the raw server
       // root. Best-effort: if PWD fails, fall back to '/' (legacy behavior).
       try {
@@ -902,16 +915,53 @@ class FtpSyncBackend extends SyncBackend
     final tmpFile = await _writeTempFile(bytes, 'ftp_ul');
     try {
       await _client!.changeDirectory(folderId);
-      final ok = await _client!.uploadFile(tmpFile, sRemoteName: fileName);
-      if (!ok) {
-        throw SyncBackendError('Failed to upload: $folderId/$fileName');
-      }
+      await _storeStaged(tmpFile, fileName);
     } catch (e) {
       if (e is SyncBackendError || e is SyncAuthError) rethrow;
       _resetConnection();
       throw SyncBackendError('Failed to upload: $e', isRetryable: true);
     } finally {
       await _deleteTempFile(tmpFile);
+    }
+  }
+
+  /// 所有写入的唯一出口：把 [file] 传成当前目录下的 [fileName]——先传临时名、核对大小，
+  /// 再改名（见 sync_staged_upload.dart）。调用方须持 [_opLock]、已连接并已切到目录。
+  Future<void> _storeStaged(
+    File file,
+    String fileName, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    final FTPConnect client = _client!;
+    final String staged = stagedUploadName(_deviceId, fileName);
+    final int length = await file.length();
+    if (!await client.uploadFile(
+      file,
+      sRemoteName: staged,
+      onProgress: onProgress != null
+          ? (percent, received, total) => onProgress(percent / 100.0, received)
+          : null,
+    )) {
+      throw SyncBackendError('Failed to upload: $fileName', isRetryable: true);
+    }
+    // -1 = 服务器不支持 SIZE，只能信它的传输完成应答。
+    final int written = await client.sizeFile(staged);
+    if (written != -1 && written != length) {
+      await client.deleteFile(staged);
+      throw SyncBackendError(
+        'FTP upload incomplete: $fileName ($written / $length bytes)',
+        isRetryable: true,
+      );
+    }
+    final bool published = await publishStagedUpload(
+      staged: staged,
+      target: fileName,
+      rename: client.rename,
+      remove: client.deleteFile,
+    );
+    if (!published) {
+      await client.deleteFile(staged);
+      throw SyncBackendError('FTP rename failed: $fileName', isRetryable: true);
     }
   }
 

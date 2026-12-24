@@ -6,6 +6,7 @@ library;
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -43,6 +44,32 @@ bool _repackageExtractedEpubSync(String extractDir, String outputPath) {
   }
   return true;
 }
+
+/// [packageBytes] 字节的包是不是不可能装得下 [extractDir] 里这本书（EPUB / 漫画）——
+/// 传到一半的残缺包。
+///
+/// 真实包大小要重新打包才知道，每轮都打代价太大；图片等已压缩文件是原样存进包里的，
+/// 它们的总和就是下限。留一成余量：早期版本打包时会把图片再压一遍，包略小于这个和。
+/// 所以几乎没有图片的书、只缺最后一小截的包认不出来（宁可漏判，不无谓重传）。
+Future<bool> isTruncatedBookPackage({
+  required String extractDir,
+  required int packageBytes,
+}) => runIsolateWithRoots(() {
+  final Directory dir =
+      resolveExtractedEpubRoot(extractDir) ?? Directory(extractDir);
+  int stored = 0;
+  for (final StorageFileEntry file in treeFilesSync(dir.path)) {
+    if (kAlreadyCompressedExtensions.contains(
+      p.extension(file.path).toLowerCase(),
+    )) {
+      stored += file.bytes;
+    }
+  }
+  return packageBytes < _minZipBytes + stored * 9 ~/ 10;
+}, debugName: 'check-book-package');
+
+/// 空 zip 也有 22 字节的目录结尾。
+const int _minZipBytes = 22;
 
 /// Returns the directory whose root is a valid extracted EPUB layout.
 ///
