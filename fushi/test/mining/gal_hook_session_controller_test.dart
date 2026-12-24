@@ -3481,7 +3481,7 @@ void _playTrackerLaunchWiring() {
         settled = true;
         service.appendLine(
           '収尾の最中に届いた一行。',
-          source: TexthookerLineSource.clipboard,
+          source: TexthookerLineSource.websocket,
         );
       },
     );
