@@ -169,6 +169,40 @@ class BlurayDisc {
   /// 与章节子集（[selectBlurayExtras]）。它们入库但不进盘合集，挂在正片作品下。
   final List<BlurayTitle> extras;
 
+  /// [playlist] 是不是某条标题的重复：它自己没被选成标题 / 特典，片段是那条标题里连续
+  /// 的一段，且只比标题少 [kBlurayMinimumTitleDuration] 以内的零头（尾部黑场、厂标）。
+  /// 是的话返回那条标题与 [playlist] 的开头在标题时间轴上的位置（45 kHz tick）。
+  ///
+  /// 章节子集（少掉的是正经内容）不算重复。
+  ({BlurayTitle title, int offsetTicks})? duplicatedTitle(
+    BlurayPlaylist playlist,
+  ) {
+    if (playlist.clips.isEmpty) return null;
+    for (final BlurayTitle title in <BlurayTitle>[...titles, ...extras]) {
+      if (title.playlist.id == playlist.id ||
+          title.sourcePlaylistId == playlist.id) {
+        return null;
+      }
+    }
+    for (final BlurayTitle title in titles) {
+      if (!_differsByCrumbs(title.playlist, playlist)) continue;
+      final List<BlurayClipRef> clips = title.playlist.clips;
+      int offset = 0;
+      for (int i = 0; i + playlist.clips.length <= clips.length; i++) {
+        bool matches = true;
+        for (int j = 0; j < playlist.clips.length; j++) {
+          if (clips[i + j].clipId != playlist.clips[j].clipId) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) return (title: title, offsetTicks: offset);
+        offset += clips[i].durationTicks;
+      }
+    }
+    return null;
+  }
+
   /// 最长标题在 [titles] 里的下标；[titles] 为空时为 null。
   int? get mainTitleIndex {
     for (int i = 0; i < titles.length; i++) {
@@ -560,6 +594,19 @@ List<BlurayTitle> selectBlurayTitles(
       .toList(growable: false);
   if (unique.isEmpty) return const <BlurayTitle>[];
 
+  // 5b：只差零头的重复。同一集有两条播放列表、其中一条尾部多一小段黑场
+  // （`00001` = 正片 + 6 秒、`00002` = 正片）时片段集合与总时长都不同，第 4 步合并不
+  // 掉，同一集会进库两次（BUG-6422）。留内容完整的那条。
+  unique = unique
+      .where(
+        (BlurayPlaylist playlist) => !unique.any(
+          (BlurayPlaylist other) =>
+              other.clipIds.toSet().length > playlist.clipIds.toSet().length &&
+              _differsByCrumbs(other, playlist),
+        ),
+      )
+      .toList(growable: false);
+
   // 6：相对时长下限。锚点（最长者）**排除 play-all 形状**——片段集合包住另外 ≥2 条
   // 的那种：⑤ 只丢「恰好等于并集」的 play-all，剧集盘的 play-all 多含一段各集里没有
   // 的 NCOP / 预告 / 过场就漏网存活；若再拿它当锚，7 集以上的盘 0.15 × 总长就超过
@@ -585,10 +632,9 @@ List<BlurayTitle> selectBlurayTitles(
   final Map<String, List<BlurayPlaylist>> episodesBySource =
       <String, List<BlurayPlaylist>>{};
   for (final BlurayPlaylist playlist in kept) {
-    // 各集正片段另被别的播放列表引用（盘上另有逐集播放列表、或是同片段的诱饵）的
-    // 不切；菜单循环引用什么都不算数。
+    // 每一集都另有逐集播放列表、或是同片段的诱饵的不切；菜单循环引用什么都不算数。
     final List<BlurayPlaylist> episodes =
-        splitEpisodes && !blurayPlaylistSharesAnchorClips(playlist, candidates)
+        splitEpisodes && !blurayPlaylistSplitBlocked(playlist, candidates)
         ? blurayEpisodePlaylists(playlist)
         : const <BlurayPlaylist>[];
     if (episodes.isNotEmpty) episodesBySource[playlist.id] = episodes;
@@ -661,6 +707,18 @@ bool _prefersOver(BlurayPlaylist candidate, BlurayPlaylist incumbent) =>
       incumbentChapters: incumbent.chapters.length,
       incumbentId: incumbent.id,
     );
+
+/// [part] 的片段全在 [whole] 里，且两条只差 [kBlurayMinimumTitleDuration] 以内的零头
+/// （不足以自成一条内容）：播的是同一段东西。
+bool _differsByCrumbs(BlurayPlaylist whole, BlurayPlaylist part) {
+  final int extra = whole.durationTicks - part.durationTicks;
+  return extra >= 0 &&
+      extra <
+          kBlurayMinimumTitleDuration.inMilliseconds *
+              kBlurayTimeScale ~/
+              1000 &&
+      whole.clipIds.toSet().containsAll(part.clipIds);
+}
 
 List<String> _clipIdsOf(BlurayPlaylist playlist) => playlist.clipIds;
 

@@ -212,11 +212,30 @@ class DiscLibraryImporter {
     final String? sourceRoot = sourceId == null
         ? null
         : (await _db.getMediaSourceById(sourceId))?.rootPath;
+    final List<BlurayDisc> mains = <BlurayDisc>[];
+    final Set<String> joinedVolumes = <String>{};
+    for (final BlurayDisc disc in read) {
+      if (parents.containsKey(disc.rootPath)) continue;
+      if (isSingleEpisodeVolume(disc)) {
+        if (await _joinedReleaseSet(disc)) {
+          joinedVolumes.add(disc.rootPath);
+        } else if (!restoreDissolvedGroups &&
+            await _discCollectionTombstoned(disc) &&
+            await collectionHoldingOrganizeKey(
+                  _db,
+                  discOrganizeKey(disc.rootPath),
+                ) ==
+                null) {
+          // 用户删过这一卷自己的合集：不借着并组把它带回来。
+          continue;
+        }
+      }
+      mains.add(disc);
+    }
     for (final BlurayReleaseSet set in planBlurayReleaseSets(
-      read
-          .where((BlurayDisc disc) => !parents.containsKey(disc.rootPath))
-          .toList(),
+      mains,
       discFolderNamesByRelease: siblingFolders,
+      joinedVolumes: joinedVolumes,
     )) {
       final List<_PendingRemoval> removals = <_PendingRemoval>[];
       // 剧集组先把存量的整卷行就地改成第 1 集，合集对齐时按路径认回这一行。
@@ -224,6 +243,11 @@ class DiscLibraryImporter {
         if (set.episodic)
           for (final BlurayDisc disc in set.discs)
             ...await _adoptWholeTitleRows(disc),
+      ];
+      // 与某条标题播同一段东西的播放列表若已有库行，也并到那条标题上。
+      final List<_DuplicateTitleCarry> duplicates = <_DuplicateTitleCarry>[
+        for (final BlurayDisc disc in set.discs)
+          ...await _adoptDuplicateTitleRows(disc),
       ];
       // 反向：上一轮切成集、这一轮整条选成标题的播放列表，把第 1 集的行就地改回整卷。
       final List<_RevertedEpisodes> reverted = <_RevertedEpisodes>[
@@ -269,6 +293,9 @@ class DiscLibraryImporter {
             );
       for (final _WholeTitleCarry carry in carries) {
         await _foldWholeTitleProgress(carry);
+      }
+      for (final _DuplicateTitleCarry carry in duplicates) {
+        await _foldDuplicateTitleProgress(carry);
       }
       await _unbindRevertedEpisodes(
         reverted,
@@ -361,6 +388,17 @@ class DiscLibraryImporter {
   /// 入过库（下载入库 / 恢复分组），不再拿旧墓碑挡它。
   Future<bool> _legacyDiscCollectionDeleted(BlurayDisc disc) async {
     if (!disc.titles.any((BlurayTitle title) => title.isEpisode)) return false;
+    if (!await _discCollectionTombstoned(disc)) return false;
+    for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath)) {
+      if (isBlurayEpisodePath(rootRegistry.localPathOrEmpty(row.videoPath))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 用户删过 [disc] 自己的单盘合集（墓碑挂在旧盘名 / 它的消歧名下）。
+  Future<bool> _discCollectionTombstoned(BlurayDisc disc) async {
     final String stem = blurayReleaseStem(disc);
     // 只认盘名与「盘名 (上级目录)」两个候选：再往后的 `(2)`、`(3)` 不带这张盘的
     // 任何特征，可能是别的同名盘的合集。
@@ -372,20 +410,12 @@ class DiscLibraryImporter {
       disc.name,
       if (second != '${disc.name} (2)') second,
     ].where((String name) => name != stem).toList();
-    bool deleted = false;
     for (final String name in legacyNames) {
       if (await _db.hasCollectionDeletionTombstone(name, 'playlist')) {
-        deleted = true;
-        break;
+        return true;
       }
     }
-    if (!deleted) return false;
-    for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath)) {
-      if (isBlurayEpisodePath(rootRegistry.localPathOrEmpty(row.videoPath))) {
-        return false;
-      }
-    }
-    return true;
+    return false;
   }
 
   /// 盘根 [discRootPath] 在库里有行、且全都已归档。
@@ -433,6 +463,100 @@ class DiscLibraryImporter {
       if (expected == null || expected == row.title) continue;
       if (!_isAutoDiscTitle(row.title, disc.name)) continue;
       await _videoRepo.updateTitle(row.bookUid, expected);
+    }
+  }
+
+  /// 单集卷 [disc]（[isSingleEpisodeVolume]）是不是已经在它那个发布组的合集里：本轮
+  /// 没读到别的卷（没插上、还在拷）时靠它认，不会又给这一卷另建一个单盘合集。
+  Future<bool> _joinedReleaseSet(BlurayDisc disc) async {
+    final MediaCollectionRow? collection = await collectionHoldingOrganizeKey(
+      _db,
+      blurayReleaseSetOrganizeKey(
+        BlurayReleaseSet(
+          name: blurayReleaseStem(disc),
+          parentPath: discReleaseDirectory(disc.rootPath),
+          discs: <BlurayDisc>[disc],
+          episodic: true,
+        ),
+      ),
+    );
+    if (collection == null) return false;
+    final Set<String> uids = <String>{
+      for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath))
+        row.bookUid,
+    };
+    return (await _db.getCollectionItemsOfVideos(uids)).any(
+      (MediaCollectionItemRow item) =>
+          item.collectionId == collection.id && uids.contains(item.entryKey),
+    );
+  }
+
+  /// 存量迁移：[disc] 上与某条标题播同一段东西的播放列表（[BlurayDisc.duplicatedTitle]：
+  /// 修前没切集时单独成了一条「- 02」的单集播放列表、或从原盘菜单点进去建的行）若有
+  /// 库行，而那条标题还没有自己的行，就把这一行**就地改成**那条标题，`bookUid`、封面、
+  /// 统计、进度都留在上面。标题已有其行时记成重复：进度由 [_foldDuplicateTitleProgress]
+  /// 折过去，行由 [_reclaimStaleDiscRows] 回收。在 [_adoptWholeTitleRows] 之后跑。
+  Future<List<_DuplicateTitleCarry>> _adoptDuplicateTitleRows(
+    BlurayDisc disc,
+  ) async {
+    final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
+      for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath))
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
+    };
+    final List<_DuplicateTitleCarry> carries = <_DuplicateTitleCarry>[];
+    for (final BlurayPlaylist playlist in disc.playlists) {
+      final VideoBookRow? row =
+          byPath[normalizeVideoPath(
+            p.join(disc.rootPath, 'BDMV', 'PLAYLIST', playlist.fileName),
+          )];
+      if (row == null) continue;
+      final ({BlurayTitle title, int offsetTicks})? duplicated = disc
+          .duplicatedTitle(playlist);
+      if (duplicated == null) continue;
+      final String target = duplicated.title.playlistPath;
+      final int offsetMs = duplicated.offsetTicks * 1000 ~/ kBlurayTimeScale;
+      if (byPath.containsKey(normalizeVideoPath(target))) {
+        carries.add(
+          _DuplicateTitleCarry(row: row, titlePath: target, offsetMs: offsetMs),
+        );
+        continue;
+      }
+      await _videoRepo.updateLocalMediaPaths(
+        row.bookUid,
+        videoPath: rootRegistry.toStored(target),
+      );
+      byPath[normalizeVideoPath(target)] = row;
+      if (offsetMs > 0 && row.lastPositionMs > 0) {
+        await VideoProgressStore.of(_db).putPosition(
+          VideoProgressKey(row.bookUid),
+          positionMs: row.lastPositionMs + offsetMs,
+          at: row.lastPlayedAt ?? 0,
+        );
+      }
+    }
+    return carries;
+  }
+
+  /// 重复行的观看状态并到标题自己的行上：看完标记只补空，断点按最后观看时刻新者胜
+  /// （与 [_foldWholeTitleProgress] 同一口径）。
+  Future<void> _foldDuplicateTitleProgress(_DuplicateTitleCarry carry) async {
+    final VideoBookRow from = carry.row;
+    final VideoBookRow? to = (await _db.videoBooksAtStoredPaths(<StoredPath>{
+      rootRegistry.toStored(carry.titlePath),
+    })).firstOrNull;
+    if (to == null) return;
+    final VideoProgressStore progress = VideoProgressStore.of(_db);
+    if (from.completedAt case final DateTime at when to.completedAt == null) {
+      await progress.markCompleted(to.bookUid, at: at.millisecondsSinceEpoch);
+    }
+    final int playedAt = from.lastPlayedAt ?? 0;
+    if (from.lastPositionMs > 0 &&
+        (to.lastPositionMs <= 0 || playedAt > (to.lastPlayedAt ?? 0))) {
+      await progress.putPosition(
+        VideoProgressKey(to.bookUid),
+        positionMs: from.lastPositionMs + carry.offsetMs,
+        at: playedAt,
+      );
     }
   }
 
@@ -817,7 +941,9 @@ class DiscLibraryImporter {
   /// - 菜单背景循环（[isBlurayMenuLoop]）：修前它按总时长被选成标题进了库；
   /// - 本轮确实被切成集、且各集都已有行的那条整卷播放列表（进度已由
   ///   [_foldWholeTitleProgress] 折过去）。合集被墓碑挡下、各集没建出来时不回收，
-  ///   整卷行和它的进度原样留着。
+  ///   整卷行和它的进度原样留着；
+  /// - 与某条标题播同一段东西的重复（[BlurayDisc.duplicatedTitle]），且那条标题已有
+  ///   行（进度已由 [_foldDuplicateTitleProgress] 折过去）。
   ///
   /// 分集行一律不物理删除：它对不上本轮切集结果只说明启发式这一轮给了别的答案（或
   /// 盘被换过），行上的进度、看完标记、封面、统计不能跟着丢。整卷重新被选成标题的
@@ -851,6 +977,12 @@ class DiscLibraryImporter {
       for (final MapEntry<String, List<String>> entry
           in episodesBySource.entries)
         if (entry.value.every(present.contains)) entry.key,
+      for (final BlurayPlaylist playlist in disc.playlists)
+        if (disc.duplicatedTitle(playlist) case (
+          :final BlurayTitle title,
+          offsetTicks: _,
+        ) when present.contains(normalizeVideoPath(title.playlistPath)))
+          playlist.id,
     };
     final List<String> stale = <String>[
       for (final VideoBookRow row in rows)
@@ -1689,8 +1821,8 @@ String blurayReleaseSetOrganizeKey(BlurayReleaseSet set) =>
 /// 镜像是文件名）。与 [blurayReleaseSetOrganizeKey] 一样不含本机路径前缀。
 String discOrganizeKey(String discRootPath) =>
     'd:video:disc:'
-    '${_foldKeyPart(p.basename(discReleaseDirectory(discRootPath)))}/'
-    '${_foldKeyPart(p.basename(discFolderPath(discRootPath)))}';
+    '${_foldKeyPart(discOrganizeKeyNames(discRootPath).release)}/'
+    '${_foldKeyPart(discOrganizeKeyNames(discRootPath).folder)}';
 
 /// 键里的一段：与标题键同一折叠口径（全半角、大小写、假名统一）；折叠后为空（全是
 /// 标点）时用原文。
@@ -1732,6 +1864,24 @@ class _WholeTitleCarry {
 
   /// 各集的成员路径，按集序。
   final List<String> episodePaths;
+}
+
+/// 与某条标题播同一段东西、而那条标题另有其行的重复行。
+class _DuplicateTitleCarry {
+  const _DuplicateTitleCarry({
+    required this.row,
+    required this.titlePath,
+    required this.offsetMs,
+  });
+
+  /// 折算前的行快照。
+  final VideoBookRow row;
+
+  /// 它重复的那条标题的成员路径。
+  final String titlePath;
+
+  /// 重复行的开头在标题时间轴上的位置。
+  final int offsetMs;
 }
 
 /// 一组被反向迁移（整卷重新成了标题）的分集行。

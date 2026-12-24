@@ -9,17 +9,21 @@
 //
 // 盘根外面可能还包着一层只写介质的目录（`ぼっち・ざ・ろっく！ vol.1/BD/BDMV`）：
 // 这层不是「哪张盘」，卷号与作品名都在它的上一层，发布目录要再往上一层
-// （[discFolderPath] / [discReleaseDirectory]，BUG-5251）。
+// （[discFolderPath] / [discReleaseDirectory]，BUG-5251）。反过来，卷号目录里面也可能
+// 还有一层原样拷出的盘卷标目录（`Vol.1/UMXX_1082/BDMV`）：说明「哪张盘」的是外面的
+// 卷号目录，出厂编号不是（BUG-6422）。
 //
-// 只并「有被切成集的播放列表」的盘（`BlurayTitle.isEpisode`）：那是本功能新引入的
-// 形态，没有存量合集可破坏。自带逐集播放列表的多卷盘维持一卷一个合集（见
-// `docs/specs/2026-11-15-bluray-playitem-episodes.md` §7-D3）。
+// 只并「有被切成集的播放列表」的盘（`BlurayTitle.isEpisode`），外加同一发布里只装了
+// 一集、因而切不出集的那一卷（[isSingleEpisodeVolume]）。自带逐集播放列表的多卷盘维持
+// 一卷一个合集（见 `docs/specs/2026-11-15-bluray-playitem-episodes.md` §7-D3）。
 
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_episode.dart'
+    show blurayPlaylistIsOneEpisode;
 
 // ── 盘序号：唯一实现 ──────────────────────────────────────────────────────────
 //
@@ -143,18 +147,61 @@ bool isDiscMediumWrapperName(String name) =>
 // [discReleaseDirectory]）与刮削检索词（[discPathTitleNames]）都按这一个判据走。
 
 /// 盘根各段 [rootSegments]（最后一段是盘根）里盘目录的下标：从盘根往上跳过介质包装
-/// 目录；全是包装时取第 0 段。
+/// 目录；全是包装时取第 0 段。跳完停在一个不带卷号的盘卷标（`UMXX_1082`）、而它的
+/// 上一层（同样跳过介质包装）只写着第几卷（`Vol.1`）时，盘目录是写着卷号的那一层。
 int discFolderSegmentIndex(List<String> rootSegments) {
-  int index = rootSegments.length - 1;
-  while (index > 0 && isDiscMediumWrapperName(rootSegments[index])) {
+  final int index = _skipMediumWrappers(rootSegments, rootSegments.length - 1);
+  if (index == 0 ||
+      !isDiscVolumeLabel(rootSegments[index]) ||
+      discVolumeNumber(rootSegments[index]) != null) {
+    return index;
+  }
+  final int above = _skipMediumWrappers(rootSegments, index - 1);
+  return isGenericDiscDirectoryName(rootSegments[above]) &&
+          discVolumeNumber(rootSegments[above]) != null
+      ? above
+      : index;
+}
+
+int _skipMediumWrappers(List<String> segments, int from) {
+  int index = from;
+  while (index > 0 && isDiscMediumWrapperName(segments[index])) {
     index--;
   }
   return index;
 }
 
+/// 单盘合集分组键用的两段目录名：（发布目录名，盘目录名）。键已经落库、还跨设备比对，
+/// 所以判据冻结在「只跳介质包装」，不跟着 [discFolderSegmentIndex] 走；`Vol.1` 里并排
+/// 放着两张盘时也靠盘卷标这一段区分。
+({String release, String folder}) discOrganizeKeyNames(String discRootPath) {
+  String folder = p.normalize(discRootPath);
+  final List<String> segments = p.split(folder);
+  final int index = _skipMediumWrappers(segments, segments.length - 1);
+  for (int i = segments.length - 1; i > index; i--) {
+    folder = p.dirname(folder);
+  }
+  return (release: p.basename(p.dirname(folder)), folder: p.basename(folder));
+}
+
+/// 盘根路径说的「哪个发布的第几卷」：发布目录（小写、`/` 分隔，只用来比较）与盘目录名
+/// 上的显式卷号（没有为 null）。纯文本切分，两种分隔符都认，不看本机平台。
+({String release, int? volume}) discVolumePosition(String discRootPath) {
+  final List<String> segments = discRootPath
+      .split(RegExp(r'[\\/]+'))
+      .where((String s) => s.isNotEmpty && s != '.')
+      .toList(growable: false);
+  if (segments.isEmpty) return (release: '', volume: null);
+  final int index = discFolderSegmentIndex(segments);
+  return (
+    release: segments.take(index).join('/').toLowerCase(),
+    volume: discVolumeNumber(segments[index]),
+  );
+}
+
 /// 一张盘的盘目录：从盘根（含 `BDMV` 的那层）往上跳过 `BD` 这类介质包装目录后的
 /// 那一层。`…/ぼっち・ざ・ろっく！ vol.1/BD` → `…/ぼっち・ざ・ろっく！ vol.1`；
-/// `…/Show/Disc 1` 原样返回。
+/// `…/Show/Disc 1` 原样返回；`…/Show/Vol.1/UMXX_1082` → `…/Show/Vol.1`。
 String discFolderPath(String discRootPath) {
   String folder = p.normalize(discRootPath);
   final List<String> segments = p.split(folder);
@@ -173,7 +220,8 @@ String discReleaseDirectory(String discRootPath) =>
 /// 盘根路径上能当片名的两层目录名（纯文本切分，两种分隔符都认，不经平台相关的
 /// `package:path`——刮削候选会拿 Windows 路径在 Linux CI 上跑）：
 /// - `folder`：盘目录名（镜像去掉 `.iso`）；它只是卷标 / 介质名（`Disc 1`）时为 null；
-/// - `release`：发布目录名；盘符、卷标 / 介质名、取不到时为 null。
+/// - `release`：发布目录名；`BD` 这类卷标 / 介质目录往上再找（`棘アリ CD+BD/BD/UMXX_1081`
+///   → `棘アリ CD+BD`），盘符、取不到时为 null。
 ({String? folder, String? release}) discPathTitleNames(String discRootPath) {
   final List<String> segments = discRootPath
       .split(RegExp(r'[\\/]+'))
@@ -195,7 +243,12 @@ String discReleaseDirectory(String discRootPath) =>
     return name;
   }
 
-  return (folder: usable(folderIndex), release: usable(folderIndex - 1));
+  int releaseIndex = folderIndex - 1;
+  while (releaseIndex > 0 &&
+      isGenericDiscDirectoryName(segments[releaseIndex])) {
+    releaseIndex--;
+  }
+  return (folder: usable(folderIndex), release: usable(releaseIndex));
 }
 
 /// 去掉 META 盘名尾部的卷标。显式卷标直接剥；裸序号只在与盘目录名上的显式卷号
@@ -353,6 +406,27 @@ String releaseSetStem(String stem, Iterable<String> siblingNames) {
   return numbers.length >= 2 && numbers.contains(1) ? own.stem : stem;
 }
 
+/// [disc] 是不是「只装了一集的一卷」：唯一的标题恰好是一集
+/// （[blurayPlaylistIsOneEpisode]），且盘目录写着第几卷。它切不出集，单看自己与一部短片
+/// 没有区别；同一发布里有同名的、切出了集的盘时才是剧集的一卷（TV 动画 BD 的第 1 卷
+/// 常只有第 1 集，不并进来后面各卷的集号就全差一，BUG-6422）。
+bool isSingleEpisodeVolume(BlurayDisc disc) =>
+    disc.titles.length == 1 &&
+    !disc.titles.single.isEpisode &&
+    discVolumePosition(disc.rootPath).volume != null &&
+    blurayPlaylistIsOneEpisode(disc.titles.single.playlist);
+
+/// 单集卷 [disc] 的时长与剧集盘 [episodic] 的某一集相近（差不到两成）。
+bool _matchesEpisodeLength(BlurayDisc disc, List<BlurayDisc> episodic) {
+  final int own = disc.titles.single.playlist.durationTicks;
+  return episodic.any(
+    (BlurayDisc other) => other.titles.any((BlurayTitle title) {
+      final int length = title.playlist.durationTicks;
+      return title.isEpisode && own <= length * 1.2 && length <= own * 1.2;
+    }),
+  );
+}
+
 /// 把一批读好的盘分组。剧集盘（有按集展开的标题）按「发布目录 + 作品名」并组，
 /// 其余一张一组；组的先后按各组第一张盘在 [discs] 里的位置。
 ///
@@ -361,10 +435,14 @@ String releaseSetStem(String stem, Iterable<String> siblingNames) {
 /// 由入库器从磁盘列出）——本轮只读到一张盘（其余还在拷、读不出）时分组键照样稳定，
 /// 不会在 `K_ON2_1` 与 `K_ON2` 之间来回跳。组内盘序：显式卷号，再按路径自然序
 /// （裸序号的盘目录名只差尾部数字，自然序就是盘序）。
+///
+/// 单集卷（[isSingleEpisodeVolume]）跟着同名的剧集组走；[joinedVolumes] 是调用方已经
+/// 确知属于剧集组的单集卷盘根（上一轮就并进去了），本轮没读到别的卷也照样归剧集组。
 List<BlurayReleaseSet> planBlurayReleaseSets(
   List<BlurayDisc> discs, {
   Map<String, List<String>> discFolderNamesByRelease =
       const <String, List<String>>{},
+  Set<String> joinedVolumes = const <String>{},
 }) {
   final Map<String, List<String>> evidence = <String, List<String>>{};
   final Map<BlurayDisc, String> stems = <BlurayDisc, String>{};
@@ -377,6 +455,23 @@ List<BlurayReleaseSet> planBlurayReleaseSets(
       ...?discFolderNamesByRelease[parent],
     ]).add(stem);
   }
+  String keyOf(String parent, String stem) =>
+      '$parent\n${releaseSetStem(stem, evidence[parent] ?? const <String>[])}';
+  final Map<String, List<BlurayDisc>> split = <String, List<BlurayDisc>>{};
+  for (final MapEntry<BlurayDisc, String> entry in stems.entries) {
+    final String parent = discReleaseDirectory(entry.key.rootPath);
+    (split[keyOf(parent, entry.value)] ??= <BlurayDisc>[]).add(entry.key);
+  }
+  for (final BlurayDisc disc in discs) {
+    if (stems.containsKey(disc) || !isSingleEpisodeVolume(disc)) continue;
+    final String stem = blurayReleaseStem(disc);
+    final List<BlurayDisc>? siblings =
+        split[keyOf(discReleaseDirectory(disc.rootPath), stem)];
+    if (joinedVolumes.contains(disc.rootPath) ||
+        (siblings != null && _matchesEpisodeLength(disc, siblings))) {
+      stems[disc] = stem;
+    }
+  }
   final Map<String, List<BlurayDisc>> episodic = <String, List<BlurayDisc>>{};
   final Map<String, String> names = <String, String>{};
   final List<Object> order = <Object>[];
@@ -387,7 +482,10 @@ List<BlurayReleaseSet> planBlurayReleaseSets(
       continue;
     }
     final String parent = discReleaseDirectory(disc.rootPath);
-    final String name = releaseSetStem(stem, evidence[parent]!);
+    final String name = releaseSetStem(
+      stem,
+      evidence[parent] ?? const <String>[],
+    );
     final String key = '$parent\n$name';
     final List<BlurayDisc>? group = episodic[key];
     if (group == null) {
