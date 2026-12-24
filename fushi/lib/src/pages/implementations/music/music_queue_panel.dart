@@ -18,6 +18,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/pages/implementations/music/music_play_mode_face.dart';
 import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/utils/components/fushi_apple_toast_hud.dart'
     show FushiAppleNotice;
@@ -368,14 +369,7 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
   Widget _modeRow(BuildContext context, bool editable, int count) {
     final MusicRepeatMode repeat = _engine.repeatMode;
     final bool modes = _engine.canShuffleOrRepeat;
-    final (IconData glyph, String label) = switch (repeat) {
-      MusicRepeatMode.off => (FushiIcons.repeat, t.music_play_mode_sequential),
-      MusicRepeatMode.all => (FushiIcons.repeat, t.music_play_mode_repeat_all),
-      MusicRepeatMode.one => (
-        FushiIcons.repeatOne,
-        t.music_play_mode_repeat_one,
-      ),
-    };
+    final (icon: IconData glyph, :String label) = musicRepeatModeFace(repeat);
     final MusicRepeatMode nextRepeat = switch (repeat) {
       MusicRepeatMode.off => MusicRepeatMode.all,
       MusicRepeatMode.all => MusicRepeatMode.one,

@@ -15,6 +15,7 @@ import 'package:fushi/src/models/preferences_repository.dart'
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/pages/implementations/music/music_play_mode_face.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -466,25 +467,10 @@ Widget musicPlayModeButton(
 }) {
   final MusicRepeatMode repeat = engine.repeatMode;
   final bool shuffled = engine.shuffled;
-  final (IconData glyph, String tip, bool on) = shuffled
-      ? (FushiIcons.shuffle, t.music_play_mode_shuffle, true)
-      : switch (repeat) {
-          MusicRepeatMode.off => (
-            FushiIcons.repeat,
-            t.music_play_mode_sequential,
-            false,
-          ),
-          MusicRepeatMode.all => (
-            FushiIcons.repeat,
-            t.music_play_mode_repeat_all,
-            true,
-          ),
-          MusicRepeatMode.one => (
-            FushiIcons.repeatOne,
-            t.music_play_mode_repeat_one,
-            true,
-          ),
-        };
+  final (icon: IconData glyph, label: String tip) = shuffled
+      ? musicShuffleFace()
+      : musicRepeatModeFace(repeat);
+  final bool on = shuffled || repeat != MusicRepeatMode.off;
   Future<void> cycle() async {
     if (shuffled) {
       await engine.setShuffle(false);
