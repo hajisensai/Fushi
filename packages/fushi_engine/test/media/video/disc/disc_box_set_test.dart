@@ -605,6 +605,42 @@ void main() {
       expect(await loadLibraryOrganizeProposals(db), hasLength(2));
     });
 
+    test('连播多带几秒零头仍是连播：不进标题，没看过的存量行回收', () async {
+      final String mv = p.join(temp.path, 'MV', 'ABCD_1090');
+      writeFixturePlaylist(mv, '00001', <(String, int)>[
+        ('00002', 90),
+        ('00004', 95),
+        ('00006', 200),
+        ('00017', 6),
+      ]);
+      writeFixturePlaylist(mv, '00002', <(String, int)>[('00002', 90)]);
+      writeFixturePlaylist(mv, '00003', <(String, int)>[('00004', 95)]);
+      writeFixturePlaylist(mv, '00004', <(String, int)>[('00006', 200)]);
+      final BlurayDisc disc = (await readBlurayDisc(mv))!;
+      expect(disc.titles.map((BlurayTitle t) => t.playlist.id), <String>[
+        '00002',
+        '00003',
+        '00004',
+      ]);
+      expect(disc.extras, isEmpty);
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/playall'),
+          title: const Value<String>('ABCD_1090 - 01'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(p.join(mv, 'BDMV', 'PLAYLIST', '00001.mpls')),
+          ),
+        ),
+      );
+      await importer.importBlurayDiscs(
+        <String>[mv],
+        sourceId: null,
+        restoreDissolvedGroups: false,
+      );
+      expect(await db.getVideoBookByBookUid('video/playall'), isNull);
+      expect(await db.allVideoBooks(), hasLength(3));
+    });
+
     test('用户删过第 1 卷的合集：并组不把它带回来', () async {
       final int id = (await import(<int>[1])).discs.single.collectionId;
       await db.deleteMediaCollection(id);

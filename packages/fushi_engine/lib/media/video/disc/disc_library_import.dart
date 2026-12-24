@@ -943,7 +943,9 @@ class DiscLibraryImporter {
   ///   [_foldWholeTitleProgress] 折过去）。合集被墓碑挡下、各集没建出来时不回收，
   ///   整卷行和它的进度原样留着；
   /// - 与某条标题播同一段东西的重复（[BlurayDisc.duplicatedTitle]），且那条标题已有
-  ///   行（进度已由 [_foldDuplicateTitleProgress] 折过去）。
+  ///   行（进度已由 [_foldDuplicateTitleProgress] 折过去）；
+  /// - 只把各标题串起来的「全部播放」（[BlurayDisc.isPlayAllOfTitles]），各标题都已有
+  ///   行、且这一行没有任何观看进度。有进度的原样留着。
   ///
   /// 分集行一律不物理删除：它对不上本轮切集结果只说明启发式这一轮给了别的答案（或
   /// 盘被换过），行上的进度、看完标记、封面、统计不能跟着丢。整卷重新被选成标题的
@@ -984,6 +986,14 @@ class DiscLibraryImporter {
         ) when present.contains(normalizeVideoPath(title.playlistPath)))
           playlist.id,
     };
+    final Set<String> playAll = <String>{
+      if (disc.titles.every(
+        (BlurayTitle title) =>
+            present.contains(normalizeVideoPath(title.playlistPath)),
+      ))
+        for (final BlurayPlaylist playlist in disc.playlists)
+          if (disc.isPlayAllOfTitles(playlist)) playlist.id,
+    };
     final List<String> stale = <String>[
       for (final VideoBookRow row in rows)
         if (isBlurayPlaylistPath(
@@ -995,9 +1005,18 @@ class DiscLibraryImporter {
             !keep.contains(
               normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
             ) &&
-            retired.contains(
-              p.basenameWithoutExtension(storedPathNamingText(row.videoPath)),
-            ))
+            (retired.contains(
+                  p.basenameWithoutExtension(
+                    storedPathNamingText(row.videoPath),
+                  ),
+                ) ||
+                (row.completedAt == null &&
+                    row.lastPositionMs <= 0 &&
+                    playAll.contains(
+                      p.basenameWithoutExtension(
+                        storedPathNamingText(row.videoPath),
+                      ),
+                    ))))
           row.bookUid,
     ];
     if (stale.isEmpty) return;

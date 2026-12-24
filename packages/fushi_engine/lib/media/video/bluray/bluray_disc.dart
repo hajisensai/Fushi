@@ -203,6 +203,17 @@ class BlurayDisc {
     return null;
   }
 
+  /// [playlist] 是不是只把这张盘的标题串起来的「全部播放」（自己没被选成标题）。
+  bool isPlayAllOfTitles(BlurayPlaylist playlist) =>
+      titles.every(
+        (BlurayTitle title) =>
+            title.playlist.id != playlist.id &&
+            title.sourcePlaylistId != playlist.id,
+      ) &&
+      _isPlayAllOf(playlist, <BlurayPlaylist>[
+        for (final BlurayTitle title in titles) title.playlist,
+      ]);
+
   /// 最长标题在 [titles] 里的下标；[titles] 为空时为 null。
   int? get mainTitleIndex {
     for (int i = 0; i < titles.length; i++) {
@@ -463,7 +474,15 @@ List<BlurayTitle> selectBlurayExtras(
   ];
   final List<BlurayPlaylist> kept =
       unique
-          .where((BlurayPlaylist playlist) => !_isPlayAllOf(playlist, pool))
+          .where(
+            // 特典之间按「恰好等于并集」判：连播里夹着的两支 15 秒短片别处没有，
+            // 不能当零头藏掉。标题的连播才忽略零头。
+            (BlurayPlaylist playlist) =>
+                !discIsPlayAllOf<BlurayPlaylist>(playlist, pool, _clipIdsOf) &&
+                !_isPlayAllOf(playlist, <BlurayPlaylist>[
+                  for (final BlurayTitle title in titles) title.playlist,
+                ]),
+          )
           .toList()
         ..sort((BlurayPlaylist a, BlurayPlaylist b) => a.id.compareTo(b.id));
   return <BlurayTitle>[
@@ -723,5 +742,30 @@ bool _differsByCrumbs(BlurayPlaylist whole, BlurayPlaylist part) {
 List<String> _clipIdsOf(BlurayPlaylist playlist) => playlist.clipIds;
 
 /// [playlist] 是否只是把 [pool] 里另外两条及以上播放列表串起来的「全部播放」。
-bool _isPlayAllOf(BlurayPlaylist playlist, List<BlurayPlaylist> pool) =>
-    discIsPlayAllOf<BlurayPlaylist>(playlist, pool, _clipIdsOf);
+///
+/// 各条都没有的那部分不到 [kBlurayMinimumTitleDuration] 时照样算（尾部黑场、厂标，
+/// 与 [_differsByCrumbs] 同一口径）：11 支 MV 的连播多带一段 6 秒的片段，它仍是连播，
+/// 不是第 12 支（BUG-6422）。
+bool _isPlayAllOf(BlurayPlaylist playlist, List<BlurayPlaylist> pool) {
+  if (discIsPlayAllOf<BlurayPlaylist>(playlist, pool, _clipIdsOf)) return true;
+  final Set<String> own = playlist.clipIds.toSet();
+  if (own.length != playlist.clips.length) return false;
+  final Set<String> covered = <String>{};
+  int parts = 0;
+  for (final BlurayPlaylist other in pool) {
+    if (identical(other, playlist) || _differsByCrumbs(playlist, other)) {
+      continue;
+    }
+    final Set<String> ids = other.clipIds.toSet();
+    if (ids.isEmpty || !own.containsAll(ids)) continue;
+    covered.addAll(ids);
+    parts++;
+  }
+  if (parts < 2) return false;
+  int uncovered = 0;
+  for (final BlurayClipRef clip in playlist.clips) {
+    if (!covered.contains(clip.clipId)) uncovered += clip.durationTicks;
+  }
+  return uncovered <
+      kBlurayMinimumTitleDuration.inMilliseconds * kBlurayTimeScale ~/ 1000;
+}
