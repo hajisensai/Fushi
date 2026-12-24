@@ -164,6 +164,36 @@ DictionaryEntry? _jmdictEntryFor(
 String _foldKana(String s) =>
     String.fromCharCodes(s.trim().runes.map(katakanaToHiragana));
 
+/// 一条原句最多多少 UTF-16 码元：更长的不是「一句话」（整段粘贴、没断句的网页），不记。
+const int kLookupEventMaxSentence = 1000;
+
+/// 宿主此刻知道的查词语境：查的是哪一句、这段文字出现了多久。
+typedef LookupSentence = ({String sentence, int? shownMs});
+
+/// 把宿主给的语境 [from] 配到这次查词 [query]（交给引擎的那串，从点中处起、可能一直取到句尾之后）上。宿主的「当前句」
+/// 可能与这次查词无关（在搜索框里另输的词）：[query] 在句里对不上就不记。
+SrsLookupContext? lookupEventContextFor(LookupSentence? from, String query) {
+  final String sentence = from?.sentence.trim() ?? '';
+  final String term = query.trim();
+  if (sentence.isEmpty ||
+      term.isEmpty ||
+      sentence.length > kLookupEventMaxSentence) {
+    return null;
+  }
+  final List<int> hits = <int>[];
+  for (int at = 0; at < sentence.length && hits.length < 2; at++) {
+    final String rest = sentence.substring(at);
+    if (rest.startsWith(term) || term.startsWith(rest)) hits.add(at);
+  }
+  if (hits.isEmpty) return null;
+  final int? shownMs = from!.shownMs;
+  return SrsLookupContext(
+    sentence: sentence,
+    offset: hits.length == 1 ? hits.single : null,
+    shownMs: shownMs == null || shownMs < 0 ? null : shownMs,
+  );
+}
+
 /// 弹窗里收下的一张卡：制卡回包的整数句柄（同步落卡），或后台写入落地后才有的句柄。
 final class LookupMinedCard {
   const LookupMinedCard({
@@ -217,6 +247,7 @@ final class LookupEventRecorder {
   LookupEventSession? begin({
     required SrsLookupSource source,
     required DictionarySearchResult result,
+    LookupSentence? Function()? sentence,
   }) {
     if (lookupEventKeyFor(result) == null) return null;
     final int at = _clock.wallMs();
@@ -227,6 +258,7 @@ final class LookupEventRecorder {
       atMs: at < 0 ? 0 : at,
       openedMono: _clock.monotonicMs(),
       result: result,
+      context: lookupEventContextFor(sentence?.call(), result.searchTerm),
     );
   }
 
@@ -260,6 +292,7 @@ final class LookupEventSession {
     required this.atMs,
     required int openedMono,
     required DictionarySearchResult result,
+    required this.context,
   }) : _recorder = recorder,
        _openedMono = openedMono,
        _result = result;
@@ -273,6 +306,9 @@ final class LookupEventSession {
   /// 打开时刻（墙钟毫秒）。
   final int atMs;
   final int _openedMono;
+
+  /// 打开那一刻的原句（之后宿主换句不影响它）。
+  final SrsLookupContext? context;
   DictionarySearchResult _result;
   LookupMinedCard? _mined;
   Future<void>? _ended;
@@ -337,6 +373,7 @@ final class LookupEventSession {
         source: source,
         dwellMs: dwellMs,
         candidates: key.candidates,
+        context: context,
       ),
       handle,
     );
@@ -349,6 +386,9 @@ typedef LookupEventSurface<K> = ({
   K key,
   SrsLookupSource source,
   DictionarySearchResult result,
+
+  /// 查的词出自的那一句，开始查词时问一次；从释义正文里点出来的词、没有句子的表面给 null。
+  LookupSentence? Function()? sentence,
 });
 
 /// 一个表面的全部在屏查词（弹窗栈各层、覆盖窗各卡）。表面在每次状态变化后把「此刻在屏的页」交给 [sync]：
@@ -393,6 +433,7 @@ final class LookupEventSessionSet<K extends Object> {
       final LookupEventSession? started = _recorder.begin(
         source: s.source,
         result: s.result,
+        sentence: s.sentence,
       );
       if (started == null) {
         _skipped[s.key] = s.result;

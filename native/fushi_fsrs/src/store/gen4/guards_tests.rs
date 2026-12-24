@@ -67,6 +67,10 @@ const FROZEN: &[(i64, &str)] = &[
         40_032,
         "a4eda2a3e47308a27591fb52db8b20287b5fd3679f7220af13314ebf329f702a",
     ),
+    (
+        40_033,
+        "baa8244c59fadc5a0c689bee9bb19730a21bd6c48711ab22f64e793f29e25d92",
+    ),
 ];
 
 /// 从 [schema::ADDITIVE_FROM] 的旧号升到当前号新增的对象（`sqlite_schema` 的 (type, name)）：旧号形状 = 新建库去掉它们。
@@ -90,6 +94,8 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "purge_erased_u"),
             ("table", "carried"),
             ("index", "carried_ask"),
+            ("table", "lookup_ctx"),
+            ("trigger", "lookup_ctx_erased"),
         ],
     ),
     (
@@ -108,6 +114,8 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "purge_erased_u"),
             ("table", "carried"),
             ("index", "carried_ask"),
+            ("table", "lookup_ctx"),
+            ("trigger", "lookup_ctx_erased"),
         ],
     ),
     (
@@ -123,6 +131,8 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "purge_erased_u"),
             ("table", "carried"),
             ("index", "carried_ask"),
+            ("table", "lookup_ctx"),
+            ("trigger", "lookup_ctx_erased"),
         ],
     ),
     (
@@ -135,6 +145,8 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "purge_erased_u"),
             ("table", "carried"),
             ("index", "carried_ask"),
+            ("table", "lookup_ctx"),
+            ("trigger", "lookup_ctx_erased"),
         ],
     ),
     (
@@ -146,7 +158,13 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "purge_erased_u"),
             ("table", "carried"),
             ("index", "carried_ask"),
+            ("table", "lookup_ctx"),
+            ("trigger", "lookup_ctx_erased"),
         ],
+    ),
+    (
+        40_032,
+        &[("table", "lookup_ctx"), ("trigger", "lookup_ctx_erased")],
     ),
 ];
 

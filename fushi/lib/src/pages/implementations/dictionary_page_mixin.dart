@@ -1286,6 +1286,20 @@ mixin DictionaryPageMixin {
   @protected
   void attachLookupCounter(DictionaryPopupController controller) {
     controller.onLookupStarted = recordLookup;
+    controller.lookupSentence = lookupSentenceForEvent;
+  }
+
+  /// 这次查词出自的那一段文字已经显示了多久（毫秒）；不知道何时出现的宿主为 null。
+  @protected
+  int? get lookupTextShownMs => null;
+
+  /// 记进查词事件的语境（只留在本机，[SrsLookupContext]）。
+  @protected
+  LookupSentence? lookupSentenceForEvent() {
+    final String? sentence = popupBaseSentence;
+    return sentence == null
+        ? null
+        : (sentence: sentence, shownMs: lookupTextShownMs);
   }
 
   /// 制卡历史行的出处身份（`mined_sentences.book_key` + 标题快照）。首页 / 独立

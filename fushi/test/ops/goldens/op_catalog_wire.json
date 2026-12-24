@@ -427,6 +427,7 @@
     "POST /api/admin/srs/notes/batch/set-field",
     "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/pending/resolve",
+    "GET /api/admin/srs/lookup/exposures",
     "GET /api/admin/srs/deck-order",
     "POST /api/admin/srs/deck-order",
     "GET /api/admin/srs/model/templates",
@@ -17242,6 +17243,33 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "srs.lookup.exposures": {
+      "describe": {
+        "id": "srs.lookup.exposures",
+        "summary": "Known words the user read past without looking them up, inferred from sentences where another word was looked up, plus how often the automatic word splitting agrees with the words actually looked up. Never returns the sentences.",
+        "method": "GET",
+        "path": "/api/admin/srs/lookup/exposures",
+        "risk": "read",
+        "params": [
+          {
+            "name": "days",
+            "type": "integer",
+            "description": "How many days back to read. Default 30."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "How many days back to read. Default 30."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
     },
     "srs.model.styling": {
       "describe": {

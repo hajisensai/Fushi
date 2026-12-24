@@ -30,7 +30,11 @@ import 'package:fushi_core/fushi_core.dart'
     show SrsCardCacheRow, SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_ctl_ops.dart'
-    show srsDeckOrderOps, srsPendingResolveOp, srsModelOps;
+    show
+        srsDeckOrderOps,
+        srsLookupExposuresOp,
+        srsModelOps,
+        srsPendingResolveOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_rebuild_ctl.dart';
 import 'package:fushi_engine/srs/srs_rebuild_service.dart';
@@ -123,6 +127,12 @@ List<CtlRoute> srsCtlRoutes(
 }) => srsCtlMapClosedStore(<CtlRoute>[
   ..._srsCtlRouteTable(host),
   srsPendingResolveOp(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ).route,
+  srsLookupExposuresOp(
     host,
     idPrefix: idPrefix,
     scopeParams: scopeParams,

@@ -244,6 +244,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   @override
   void initState() {
     super.initState();
+    _popup.lookupSentence = lookupSentenceForEvent;
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     _clock = ownTimer(

@@ -87,6 +87,24 @@
 
 各块并行实现，接口以此为准；实现中发现必须改的，改这里并在回报里写明。
 
+### 查没查当复习信号：两个难点怎么处理（2026-12-24）
+
+「查了 / 没查」是带噪声的观测，不是评分：复习评分仍是主标签，查词只作特征与辅助目标（看到时会不会查）。
+
+- **一词多义**：不硬分义项（各词典义项对不上，还会切碎数据）。记忆单位仍是词头 + 读音，记下查词出自的**原句**，以后用原句与卡片例句的
+  相似度作软权重（相似度本身还没做，等第 3 步）。
+- **原句只在本机**：存附表 `lookup_ctx`，不是操作——不同步、不进备份（备份导出的是操作流）、不进捐赠；`lookup_read` 要显式
+  `context: true` 才给，捐赠导出不要它。清除查词（本机或别的设备发起）时由 `erased` 上的触发器一起删，删 profile 一起删，
+  安全重建切换 / 退回时跟着查词搬。
+- **等了多久**：`shownMs` = 文字出现到查词的毫秒数。视频 = 这条字幕上屏起（含暂停）；texthooker = 这一行收到起；小说 = 停在当前位置起
+  （一页多句，含读到这句之前的时间）；其余表面不知道，留空。它与停留 `dwellMs`（弹窗开着多久）是两回事。
+- **拆词出错**：查了的词是用户自己点的；没查的词才靠自动切词。所以「看到没查」由原句读时推导、不落库
+  （`packages/fushi_engine/lib/srs/srs_lookup_exposures.dart`，规则见类注释），并用用户实际点的位置量切词的一致率。
+  `fushi srs lookup-exposures [天数]` 看结果（不回原句）。不引入形态素分词器，用现有词典最长匹配。
+- **没查的词不随捐赠上传**：它是正文的词序列，超出现有捐赠同意的范围；要用它训练得先另行拍板。
+- **词键**：没装 JMdict 系词典的用户记的全是 `local`。规范化放在训练端（`fushi_rwkv_train/jmdict.py`，表由 `build_jmdict_table.py` 从
+  JMdict 生成，作业配置 `jmdict_table`）：词头 + 读音只对应一个词条时归到该词条，同音词分不清就不归。app 不用多带词典，已记的历史也适用。
+
 ### A. 查词事件存储（Rust `native/fushi_fsrs`）
 
 > 2026-12-11 实现时按代码现状改写（原文写的「sync2 操作体 / `srs_lookup_events` / UUIDTEXT」是协议 3 的说法，现行同步是协议 4 新代存储）。
@@ -99,10 +117,11 @@
   将来的新值写成 255 + 文本（老版本读成原文，Dart 读成 `other` / `local`）。默认值（停留 0、无卡、无候选）不写；候选最多 256 个。
 - **投影**：派生表 `lookup_ix`（按集合 `col`，主键 `(col, at, id, k)`，索引 `lookup_id (col, id)`、`lookup_word (col, hw, rd, at, id)`、`lookup_card (col, card)`），
   schema `40029` 建 `lookup_ix` 与前两个索引；`lookup_card`（查词彻底清除按卡找关联）在 `40030` 加（从 40027 / 40028 / 40029 都只加对象、就地升级）。
+- **本机附表**：`40033` 加 `lookup_ctx (col, id, sentence, off, shown)`（见上一节）；`event.context = {sentence, offset?, shownMs?}` 与查词同一事务写入，原句最多 8192 字节。
 - **命令**（`store/gen4/cmd/lookups.rs`，经 `ffsrs_store_sync2` 分派，登记在 `op_catalog.rs`）：
   - `lookup_record {event}`：改投影的本机写（进写锁、回包带本机状态行、同步发出去）；同一个事件 ID 在集合里只记一次（回 `recorded: false`）；
     卡 ID 落库时归一。只读副本（查词弹窗辅助进程）上被拒，记录要交给主进程。
-  - `lookup_read {from?, to?, headword?, reading?, after?, limit?}`：读快照、不进写锁；按 `(at, 事件 ID)` 升序（各设备同序），
+  - `lookup_read {from?, to?, headword?, reading?, after?, limit?, context?}`：读快照、不进写锁；按 `(at, 事件 ID)` 升序（各设备同序），
     `limit` 默认 1000、上限 10000，回包 `{events, next}`，`next` 是不透明游标，原样放进下一页的 `after`，null = 读完。卡 ID 按读的这一刻归一。
 - **清除**（拍板 `design-lookup-purge`）沿用 `purge` 本机写命令。`kind=lookup` 要显式选择范围，`scope=word` 按词头精确匹配，候选命中也清整条；
   `scope=window` 按毫秒半开区间 [from, to) 清，UI 按本地自然日含首尾两天；`scope=all` 清当前复习库全部。入口在「同步与历史」。

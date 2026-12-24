@@ -143,6 +143,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/srs/rebuild/start': _Change.newRoute,
   'POST /api/admin/srs/rebuild/cancel': _Change.newRoute,
   'POST /api/admin/srs/rebuild/discard': _Change.newRoute,
+  // 看到没查的词（`SrsLookupOps`）：同一道复习模块门。
+  'GET /api/admin/srs/lookup/exposures': _Change.newRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
