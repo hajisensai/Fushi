@@ -449,25 +449,40 @@ final class _CollectionsManifestRound
     await _db.prepareCollectionsForManifest();
     final CollectionManifest local = await loadLocalCollectionManifest(_db);
     // 时钟回拨钳制：持久化基线晚于 now 时钳到 now，免得基线永远大于一切墓碑时戳。
-    int baseline = await SyncRepository(
-      _db,
-    ).getCollectionsSyncBaselineMs(_scope);
+    final SyncRepository repo = SyncRepository(_db);
+    int baseline = await repo.getCollectionsSyncBaselineMs(_scope);
     if (baseline > _nextBaseline) baseline = _nextBaseline;
+    // 文件箱：各设备的文件（含本端上轮那份、旧单文件）按文件级 lastWrittenAt 折叠成
+    // 远端并集；空并集 = 首轮 / 无对端，退化为「只上传本机」。
+    final CollectionManifest union = switch (remote) {
+      _HostUnion<CollectionManifest>(:final CollectionManifest host) => host,
+      final _DeviceCopies<CollectionManifest> copies =>
+        CollectionSyncEngine.combinePeers(copies.all.toList()),
+    };
+    final Set<CollectionTombstoneId> settled = await repo
+        .getSettledCollectionTombstones(_scope);
     final CollectionSyncOutcome outcome = CollectionSyncEngine.merge(
       local: local,
-      // 文件箱：各设备的文件（含本端上轮那份、旧单文件）按文件级 lastWrittenAt 折叠成
-      // 远端并集；空并集 = 首轮 / 无对端，退化为「只上传本机」。
-      remote: switch (remote) {
-        _HostUnion<CollectionManifest>(:final CollectionManifest host) => host,
-        final _DeviceCopies<CollectionManifest> copies =>
-          CollectionSyncEngine.combinePeers(copies.all.toList()),
-      },
+      remote: union,
       lastSyncedAtMs: baseline,
       nowMs: _nextBaseline,
+      settled: settled,
       // BUG-3657：书系列合集按卷号定序，与书架归组自愈同一判据。
       ruleOrder: await loadBookSeriesRuleOrder(_db),
     );
     _count(await applyCollectionLocalChanges(_db, outcome.changes));
+    // BUG-6443：落库即已裁决，不等推送——推送成功而回包丢了时基线不推进，用户加回后
+    // 下一轮照样会撞上自己那条墓碑。
+    final Set<CollectionTombstoneId> next =
+        CollectionSyncEngine.settledAfterMerge(
+          merged: outcome.merged,
+          remote: union,
+          lastSyncedAtMs: baseline,
+          settled: settled,
+        );
+    if (!setEquals(next, settled)) {
+      await repo.setSettledCollectionTombstones(_scope, next);
+    }
     return outcome.merged;
   }
 

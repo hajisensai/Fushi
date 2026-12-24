@@ -69,6 +69,7 @@ import 'package:fushi_engine/sync/ai_relay_routes.dart'
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
+import 'package:fushi_engine/sync/collection_settled_tombstones.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart'
     show kAggregateHostLedgerPrefPrefix;
@@ -752,6 +753,25 @@ class SyncRepository implements InterconnectPairingSource {
 
   Future<void> setCollectionsSyncBaselineMs(SyncChannelScope scope, int ms) =>
       writeCollectionsSyncBaselineMs(_db, scope, ms);
+
+  /// 基线判不准新旧、但本机已裁决过的合集墓碑（BUG-6443，
+  /// `collection_settled_tombstones.dart`）。设备本地、按通道分槽。
+  Future<Set<CollectionTombstoneId>> getSettledCollectionTombstones(
+    SyncChannelScope scope,
+  ) async => decodeSettledTombstones(
+    await _db.getPrefTyped<String>(
+      collectionSettledTombstonesPrefKey(scope),
+      '',
+    ),
+  );
+
+  Future<void> setSettledCollectionTombstones(
+    SyncChannelScope scope,
+    Set<CollectionTombstoneId> settled,
+  ) => _db.setPrefTyped<String>(
+    collectionSettledTombstonesPrefKey(scope),
+    encodeSettledTombstones(settled),
+  );
 
   /// 7c 视频刮削元数据增量拉取基线：上次从该通道见过的最大 host `updatedAt`
   /// （毫秒）。0 = 从未拉过（全量）。设备本地、按通道分槽。
@@ -3539,6 +3559,14 @@ class SyncRepository implements InterconnectPairingSource {
     // 刮削元数据每部作品落到了本机哪个目标上，与 [_keyVideoMetadataSyncSinceMs] 成对写。
     const PrefKeyFamily<String>(
       prefix: kVideoMetadataPullLedgerPrefPrefix,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    // 本机已裁决过的合集墓碑，与合集基线同理设备本地：带到新设备会把它没见过的移出 /
+    // 删除当旧闻，成员复活。
+    const PrefKeyFamily<String>(
+      prefix: kCollectionSettledTombstonesPrefPrefix,
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.state,
