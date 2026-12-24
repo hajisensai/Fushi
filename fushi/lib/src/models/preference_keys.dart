@@ -1033,7 +1033,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'video_download_subscription_auto_disable_days',
   // String（VideoEntryOrientation.storageValue，拍板台 P9AS-fvjJh）：手机 / 平板
-  // 进入视频时的方向——`landscape` 横屏（默认）/ `video_aspect` 按视频比例 /
+  // 进入视频时的方向——`video_aspect` 按视频比例（默认）/ `landscape` 横屏 /
   // `sensor` 跟随手机旋转。桌面不读。
   'video_entry_orientation',
   'video_fit_mode',
@@ -1101,8 +1101,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 true，拍板台 P9AS-fvjJh）：手机竖屏看横版视频时用「视频在上、当前句 +
   // 字幕列表在下」的学习版式；关掉 = 竖屏也是画面铺满、字幕压在画面上。
   'video_portrait_subtitle_list',
-  // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
+  // bool（默认 true，拍板台 P9AS-fvjJh）：手机 / 平板记住每部作品上次手动转到的方向。
   'video_remember_orientation',
+  // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
   'video_remote_control_layout',
   // 旧「内置视频资源索引器」停用清单（逗号分隔）。内置 BT 站已整体移除（用户
   // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再写；只有一次性升级迁移

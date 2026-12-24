@@ -1223,7 +1223,7 @@ SettingsDestination buildVideoPictureDestination() {
                 value,
               );
             },
-            defaultValue: VideoEntryOrientation.landscape.storageValue,
+            defaultValue: VideoEntryOrientation.defaultOrientation.storageValue,
           ),
           SettingsSwitchItem(
             id: 'video.playback.portrait_subtitle_list',
@@ -1271,7 +1271,7 @@ SettingsDestination buildVideoPictureDestination() {
               await settingsContext.appModel.prefsRepo
                   .setVideoRememberOrientation(value);
             },
-            defaultValue: false,
+            defaultValue: PreferencesRepository.videoRememberOrientationDefault,
           ),
           SettingsSegmentedItem<String>(
             id: 'video.geometry.aspect',
