@@ -25,7 +25,8 @@ import 'test_helpers.dart';
 /// 打开一条看有没有滚到位 → 正文里的 `entry://` 链接 → 附录第一页 → 关于；测完删掉这本
 /// 再导下一本（不占盘）。结果写 `survey.jsonl`，每步抓图。
 ///
-/// `FUSHI_DICT_SURVEY`：`目录|检索词`，多本用 `;` 分开。
+/// `FUSHI_DICT_SURVEY`：`目录|检索词`，多本用 `;` 分开；`目录|检索词|keep` 测完留着，
+/// 后面的词典就与它并排（检索结果分组、跳转列）。
 const String _survey = String.fromEnvironment('FUSHI_DICT_SURVEY');
 
 void main() {
@@ -360,6 +361,7 @@ JSON.stringify((function () {
               find.byKey(const ValueKey<String>('dict_browse_match_button')),
             ),
           });
+          if (parts.length > 2 && parts[2] == 'keep') continue;
           await appModel.dictionaryMaintenance.deleteDictionary(added.first);
           await settle(20);
         }

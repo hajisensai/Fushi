@@ -196,7 +196,13 @@ Future<Object?> _headwordsSearch(
     ],
     'notReady': <String>[
       for (final DictionaryBrowseTarget d in targets)
-        if (states[d.name] != HeadwordIndexState.ready) d.name,
+        if (states[d.name] == HeadwordIndexState.missing) d.name,
+    ],
+    // 点名要查、却不支持翻阅的（Yomitan 词典）；没点名时跳过它们是常态，不列。
+    'notBrowsable': <String>[
+      if (asked.isNotEmpty)
+        for (final DictionaryBrowseTarget d in targets)
+          if (states[d.name] == HeadwordIndexState.unsupported) d.name,
     ],
   };
 }
@@ -220,6 +226,13 @@ Future<Object?> _articleGet(
   final bool withHtml = args.boolean(DictionaryOps.articleHtml) ?? false;
   final Map<String, HeadwordIndexState> states =
       await FushiDicts.headwordStates(<String>[dictionary.name]);
+  if (states[dictionary.name] == HeadwordIndexState.unsupported) {
+    throw CtlFailure(
+      409,
+      'dictionary_not_browsable',
+      '「${dictionary.displayName}」不支持翻阅（只有 MDX / StarDict / DSL 词典可以）',
+    );
+  }
   if (states[dictionary.name] != HeadwordIndexState.ready) {
     throw CtlFailure(
       409,

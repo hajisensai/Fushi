@@ -344,6 +344,10 @@ String _renderDictHeadwords(Object? data) {
   if (notReady.isNotEmpty) {
     out.writeln('（词头表未就绪，未检索：${notReady.join('、')}）');
   }
+  if (data['notBrowsable'] case final List<Object?> names
+      when names.isNotEmpty) {
+    out.writeln('（不支持翻阅，未检索：${names.join('、')}）');
+  }
   return out.toString().trimRight();
 }
 

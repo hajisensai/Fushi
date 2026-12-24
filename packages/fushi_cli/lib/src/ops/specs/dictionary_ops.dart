@@ -93,7 +93,9 @@ abstract final class DictionaryOps {
         'Search the headword lists of imported dictionaries (like the '
         'dictionary browse view): per dictionary, the matching headwords '
         'in dictionary order with a total count. Only dictionaries whose '
-        'headword index is ready are searched; "notReady" lists the rest. '
+        'headword index is ready are searched; "notReady" lists those still '
+        'being indexed. Yomitan dictionaries cannot be browsed (listed in '
+        '"notBrowsable" when asked for by name). '
         'Read the full entry with dictionary.article.get.',
     params: searchParams,
   );
@@ -169,7 +171,9 @@ abstract final class ServerDictionaryOps {
         'Search the headword lists of the dictionaries on this server: per '
         'dictionary, the matching headwords in dictionary order with a total '
         'count. Only dictionaries whose headword index is ready are '
-        'searched; "notReady" lists the rest. Read the full entry with '
+        'searched; "notReady" lists those still being indexed. Yomitan '
+        'dictionaries cannot be browsed (listed in "notBrowsable" when asked '
+        'for by name). Read the full entry with '
         'server.dictionary.article.get.',
     params: DictionaryOps.searchParams,
   );
