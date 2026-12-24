@@ -11,8 +11,8 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:fushi_engine/media/image_kernels.dart';
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcInterpolation, FushiComputeImage;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 缩小采样后的长边像素：足够小到认不出画面，又留得住主色块。
@@ -25,7 +25,8 @@ const int kNsfwBlurOutputEdge = 320;
 /// 调用方此时**不得**退回原图（宁可卡上没有图，也不把没模糊的 NSFW 图送进卡）。
 Uint8List? blurImageForNsfw(Uint8List bytes, {int quality = 85}) {
   if (bytes.isEmpty) return null;
-  final img.Image? source = decodeImageNative(bytes);
+  final FushiComputeImage ops = FushiComputeImage.instance;
+  final FfcDecodedImage? source = ops.decode(bytes);
   if (source == null || source.width <= 0 || source.height <= 0) return null;
   ({int width, int height}) fit(int longEdge) {
     final double scale = longEdge / math.max(source.width, source.height);
@@ -36,21 +37,36 @@ Uint8List? blurImageForNsfw(Uint8List bytes, {int quality = 85}) {
   }
 
   final ({int width, int height}) small = fit(kNsfwBlurSampleEdge);
-  final img.Image sampled = resizeImageExact(
-    source,
-    width: small.width,
-    height: small.height,
-    interpolation: img.Interpolation.average,
+  final Uint8List sampled = ops.resize(
+    source.pixels,
+    stride: source.width * source.channels,
+    channels: source.channels,
+    cropWidth: source.width,
+    cropHeight: source.height,
+    dstWidth: small.width,
+    dstHeight: small.height,
+    interpolation: FfcInterpolation.average,
   );
   final ({int width, int height}) out = fit(kNsfwBlurOutputEdge);
-  final img.Image blurred = resizeImageExact(
+  final Uint8List blurred = ops.resize(
     sampled,
+    stride: small.width * source.channels,
+    channels: source.channels,
+    cropWidth: small.width,
+    cropHeight: small.height,
+    dstWidth: out.width,
+    dstHeight: out.height,
+    interpolation: FfcInterpolation.linear,
+  );
+  final Uint8List rgba = source.channels == 4
+      ? blurred
+      : ops.toRgba8(blurred, source.channels, out.width, out.height);
+  return ops.rgbaFitJpeg(
+    rgba,
     width: out.width,
     height: out.height,
-    interpolation: img.Interpolation.linear,
-  );
-  return img.encodeJpg(
-    blurred.numChannels == 4 ? blurred.convert(numChannels: 3) : blurred,
+    dstWidth: out.width,
+    dstHeight: out.height,
     quality: quality.clamp(1, 100),
   );
 }
