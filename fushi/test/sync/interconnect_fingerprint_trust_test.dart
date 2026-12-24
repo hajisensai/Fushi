@@ -171,12 +171,10 @@ void main() {
     // 落地的行为测试；用源码切片钉住调用顺序——顺序正是本 bug 的全部内容。
     //
     String pairingFlowSource() {
-      final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf('  Future<void> _runPairingV2({');
-      expect(start, greaterThanOrEqualTo(0), reason: '_runPairingV2 丢失');
-      final int end = source.indexOf('Future<String> _onPairSuccess(', start);
-      expect(end, greaterThan(start));
-      return source.substring(start, end);
+      return methodBody(
+        readSyncSettingsSchemaSource(),
+        '  Future<void> _runPairingV2({',
+      );
     }
 
     test('_ensurePinnedFingerprintTrusted 在身份确认与 pair/v2 之前', () {
@@ -196,17 +194,10 @@ void main() {
     });
 
     test('不符时中止并给出「清除已存指纹重新信任」的出口', () {
-      final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf(
+      final String gate = methodBody(
+        readSyncSettingsSchemaSource(),
         '  Future<bool> _ensurePinnedFingerprintTrusted(',
       );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf(
-        'Future<bool> _confirmFingerprintRetrust(',
-        start,
-      );
-      expect(end, greaterThan(start));
-      final String gate = source.substring(start, end);
       expect(
         gate.contains('fingerprintEquals('),
         isTrue,
@@ -225,14 +216,10 @@ void main() {
     });
 
     test('编辑地址换端点时清掉该行指纹', () {
-      final String source = maskComments(readSyncSettingsSchemaSource());
-      final int start = source.indexOf(
+      final String edit = methodBody(
+        readSyncSettingsSchemaSource(),
         '  Future<void> _addOrEditUrl({int? index}) async {',
       );
-      expect(start, greaterThanOrEqualTo(0), reason: '_addOrEditUrl 丢失');
-      final int end = source.indexOf('Future<void> _attemptManualPair(', start);
-      expect(end, greaterThan(start));
-      final String edit = source.substring(start, end);
       // 变换已搬进与 CLI 共用的 editInterconnectClientUrl（行为见
       // interconnect_settings_cli_test「editInterconnectClientUrl」）：widget 必须经它
       // 写，不能自己再 copyWith 一份。

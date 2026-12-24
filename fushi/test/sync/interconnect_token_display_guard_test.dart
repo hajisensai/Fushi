@@ -27,21 +27,19 @@ void main() {
   bool has(String compacted, String needle) =>
       compacted.contains(needle.replaceAll(RegExp(r'\s+'), ''));
 
-  String clientWidgetSlice(String corpus) {
-    final int start = corpus.indexOf('class _FushiServerConfigWidgetState');
-    expect(start, greaterThanOrEqualTo(0), reason: '客户端配置 widget 丢失');
-    final int end = corpus.indexOf('class _ServerModeWidget', start);
-    expect(end, greaterThan(start));
-    return compactCode(corpus.substring(start, end));
-  }
+  String clientWidgetSlice(String corpus) => compactCode(
+    balancedBlockFrom(
+      corpus,
+      anchorIndex(corpus, 'class _FushiServerConfigWidgetState'),
+    ),
+  );
 
-  String serverWidgetSlice(String corpus) {
-    final int start = corpus.indexOf('class _ServerModeWidgetState');
-    expect(start, greaterThanOrEqualTo(0), reason: '服务器模式 widget 丢失');
-    final int end = corpus.indexOf('class _LanDiscoveryWidget', start);
-    expect(end, greaterThan(start));
-    return compactCode(corpus.substring(start, end));
-  }
+  String serverWidgetSlice(String corpus) => compactCode(
+    balancedBlockFrom(
+      corpus,
+      anchorIndex(corpus, 'class _ServerModeWidgetState'),
+    ),
+  );
 
   test('client 令牌收进「手动填写」折叠 + 已连接只显示状态，不再带 per-peer 说明文案', () {
     final String corpus = readSyncSettingsSchemaSource();
@@ -131,13 +129,12 @@ void main() {
     // B3 拆分后认凭据 / _credentialSnapshot 在 auth.part.dart；读合并语料（已归一成 LF）。A2 起认凭据
     // 同时回「这枚凭据归谁」（共享口令 / 某一台设备），函数叫 _identifyCredential。
     final String s = readFushiSyncServerSource();
-    final int start = s.indexOf(
-      'Future<_CredentialOwner?> _identifyCredential(String password) async {',
+    final String body = compactCode(
+      methodBody(
+        s,
+        'Future<_CredentialOwner?> _identifyCredential(String password) async {',
+      ),
     );
-    expect(start, greaterThanOrEqualTo(0), reason: '_identifyCredential 丢失');
-    final int end = s.indexOf('Future<String?> _pairedPeerIdentity(', start);
-    expect(end, greaterThan(start));
-    final String body = compactCode(s.substring(start, end));
     expect(
       has(body, 'utf8.encode(_token)'),
       isTrue,

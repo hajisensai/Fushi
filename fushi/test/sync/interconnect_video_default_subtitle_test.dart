@@ -37,6 +37,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+import '../helpers/source_guard.dart';
 import '../helpers/stored_playlist_fixture.dart';
 
 const String _srtOriginal =
@@ -1038,12 +1039,8 @@ void main() {
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
 
-    String body(String source, String signature) {
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: '找不到 $signature');
-      final int end = source.indexOf('\n  }\n', start);
-      return source.substring(start, end);
-    }
+    String body(String source, String signature) =>
+        methodBody(source, signature);
 
     test('远端导入字幕在应用成功后上传 host', () {
       // 按路径导入抽成了 _importRemoteSubtitleFile（文件选择器与桌面 CLI
@@ -1069,18 +1066,20 @@ void main() {
       expect(upload, contains('putRemoteVideoSubtitleAsDefault('));
       expect(upload, isNot(contains('putRemoteVideoSubtitle(')));
       // 「已设为默认」只在 host 确认新语义生效时提示；不支持时如实说只留本机。
-      final int applied = upload.indexOf('RemoteSubtitleDefaultUpload.applied');
-      final int unsupported = upload.indexOf(
-        'RemoteSubtitleDefaultUpload.hostUnsupported',
+      final List<String> fromApplied = upload.split(
+        'RemoteSubtitleDefaultUpload.applied',
       );
-      expect(applied, isNonNegative);
-      expect(unsupported, greaterThan(applied));
+      expect(fromApplied.length, greaterThanOrEqualTo(2));
+      final List<String> byUnsupported = fromApplied
+          .sublist(1)
+          .join('RemoteSubtitleDefaultUpload.applied')
+          .split('RemoteSubtitleDefaultUpload.hostUnsupported');
+      expect(byUnsupported.length, greaterThanOrEqualTo(2));
+      expect(byUnsupported.first, contains('video_subtitle_host_upload_done'));
       expect(
-        upload.substring(applied, unsupported),
-        contains('video_subtitle_host_upload_done'),
-      );
-      expect(
-        upload.substring(unsupported),
+        byUnsupported
+            .sublist(1)
+            .join('RemoteSubtitleDefaultUpload.hostUnsupported'),
         contains('video_subtitle_host_upload_unsupported'),
       );
     });
@@ -1100,7 +1099,9 @@ void main() {
         lessThan(upload.indexOf('putRemoteVideoSubtitleAsDefault(')),
       );
       // 门之前不许有任何提示：关掉时既不上传也不提示「已设为默认」。
-      expect(upload.substring(0, gateAt), isNot(contains('_showOsd(')));
+      final List<String> gateParts = upload.split(gate);
+      expect(gateParts.length, greaterThanOrEqualTo(2));
+      expect(gateParts.first, isNot(contains('_showOsd(')));
       // 页面里只有这一处调上传入口，导入与重定时两条路径都经过同一道门。
       final String pageSources = Directory('lib/src/pages/implementations')
           .listSync(recursive: true)
