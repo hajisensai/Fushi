@@ -249,6 +249,7 @@ class _Rig {
       toggleMiniChrome: _noop,
       toggleSubtitleList: _noop,
       searchSubtitleList: _noop,
+      openSubtitleBrowser: _noop,
       toggleImmersiveLock: _noop,
       toggleSubtitleBlur: _noop,
       cycleSubtitleObscure: _noop,

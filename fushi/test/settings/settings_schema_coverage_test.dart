@@ -1516,6 +1516,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/video_fit_mode_test.dart + test/pages/video_window_aspect_lock_static_test.dart',
   'video/Double-tap seek':
       'test/pages/video_double_tap_seek_guard_test.dart + test/pages/video_immersive_mode_levels_guard_test.dart',
+  'video/Double-tap zone width':
+      'test/media/video/video_double_tap_zone_test.dart',
+  // 只在手机上出现；分区与开关往返由手势测试覆盖。
+  'video/Swipe up in the middle for subtitles':
+      'test/media/video/video_subtitle_browser_gesture_test.dart',
   'video/Lock window to video aspect':
       'test/pages/video_window_aspect_lock_static_test.dart',
   // 截图去向（对话框 / 剪贴板 / 目录）：写 prefsRepo（changed=true），生效点在

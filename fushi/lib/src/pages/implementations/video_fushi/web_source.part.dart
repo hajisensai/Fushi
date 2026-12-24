@@ -129,7 +129,25 @@ class VideoWebSubtitleTrackRows extends StatelessWidget {
     required this.onSelectSecondary,
     required this.onSelectSecondarySite,
     this.onOpenStudio,
+    this.primaryExpanded = false,
+    this.secondaryExpanded = false,
+    this.bilingualSplit,
+    this.secondaryIsSplitLine = false,
+    required this.onPrimaryExpansionChanged,
+    required this.onSecondaryExpansionChanged,
   });
+
+  /// 主 / 副字幕折叠行上次是展开还是收起；没有主字幕时主字幕行总是展开。
+  final bool primaryExpanded;
+  final bool secondaryExpanded;
+  final ValueChanged<bool> onPrimaryExpansionChanged;
+  final ValueChanged<bool> onSecondaryExpansionChanged;
+
+  /// 「双语字幕拆成主副」行；null = 当前主字幕不是双语。
+  final Widget? bilingualSplit;
+
+  /// 副字幕此刻是双语主字幕拆出来的另一行。
+  final bool secondaryIsSplitLine;
 
   /// 当前视频已有 cue 的轨（主 / 副字幕区同一份）。
   final List<VideoWebSubtitleTrackRow> tracks;
@@ -168,6 +186,19 @@ class VideoWebSubtitleTrackRows extends StatelessWidget {
   /// 字幕工作台入口；null = 不显示（这一集用不了工作台）。
   final VoidCallback? onOpenStudio;
 
+  /// 折叠行的副行：正在用的轨名，关着写「关闭字幕」；选中的轨已不在列表里 → null。
+  String? _sectionLabel(String? key, List<VideoWebSiteSubtitleRow> site) {
+    if (key != null) {
+      for (final VideoWebSubtitleTrackRow track in tracks) {
+        if (track.key == key) return track.label;
+      }
+    }
+    for (final VideoWebSiteSubtitleRow track in site) {
+      if (track.selected) return track.label;
+    }
+    return key == null ? t.video_subtitle_off : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final Color? selectedFg = videoPanelSelectedForeground(context);
@@ -194,55 +225,70 @@ class VideoWebSubtitleTrackRows extends StatelessWidget {
           enabled: importEnabled,
           onTap: importEnabled ? () => onImport(false) : null,
         ),
-        FushiListTileControl(
-          key: const ValueKey<String>('video-web-subtitle-off'),
-          leading: const FushiIcon(FushiIcons.subtitlesOff),
-          title: Text(t.video_subtitle_off),
-          selected: activeKey == null,
-          selectedColor: selectedFg,
-          onTap: () => onSelect(null),
+        const FushiDividerControl(height: 1),
+        // 主字幕与副字幕同一种折叠行，与本机 / 远端字幕面板一致。
+        VideoSubtitleTrackSection(
+          key: const ValueKey<String>('video-web-primary-subtitles'),
+          icon: const FushiIcon(FushiIcons.subtitles),
+          title: t.video_primary_subtitle_sources,
+          current: _sectionLabel(activeKey, siteTracks),
+          initiallyExpanded: activeKey == null || primaryExpanded,
+          onExpansionChanged: onPrimaryExpansionChanged,
+          children: <Widget>[
+            FushiListTileControl(
+              key: const ValueKey<String>('video-web-subtitle-off'),
+              leading: const FushiIcon(FushiIcons.subtitlesOff),
+              title: Text(t.video_subtitle_off),
+              selected: activeKey == null,
+              selectedColor: selectedFg,
+              onTap: () => onSelect(null),
+            ),
+            if (tracks.isEmpty && siteTracks.isEmpty)
+              FushiListTileControl(
+                dense: true,
+                leading: const FushiIcon(FushiIcons.subtitles),
+                title: Text(t.web_video_no_tracks),
+                enabled: false,
+              ),
+            for (final VideoWebSubtitleTrackRow track in tracks)
+              FushiListTileControl(
+                key: ValueKey<String>('video-web-subtitle-${track.key}'),
+                leading: const FushiIcon(FushiIcons.subtitles),
+                title: Text(track.label),
+                selected: track.key == activeKey,
+                selectedColor: selectedFg,
+                onTap: () => onSelect(track.key),
+              ),
+            for (final VideoWebSiteSubtitleRow track in siteTracks)
+              FushiListTileControl(
+                key: ValueKey<String>('video-web-site-subtitle-${track.id}'),
+                leading: const FushiIcon(FushiIcons.subtitles),
+                title: Text(track.label),
+                subtitle: Text(track.status),
+                selected: track.selected,
+                selectedColor: selectedFg,
+                onTap: () => onSelectSite(track.id),
+              ),
+          ],
         ),
-        if (tracks.isEmpty && siteTracks.isEmpty)
-          FushiListTileControl(
-            dense: true,
-            leading: const FushiIcon(FushiIcons.subtitles),
-            title: Text(t.web_video_no_tracks),
-            enabled: false,
-          ),
-        for (final VideoWebSubtitleTrackRow track in tracks)
-          FushiListTileControl(
-            key: ValueKey<String>('video-web-subtitle-${track.key}'),
-            leading: const FushiIcon(FushiIcons.subtitles),
-            title: Text(track.label),
-            selected: track.key == activeKey,
-            selectedColor: selectedFg,
-            onTap: () => onSelect(track.key),
-          ),
-        for (final VideoWebSiteSubtitleRow track in siteTracks)
-          FushiListTileControl(
-            key: ValueKey<String>('video-web-site-subtitle-${track.id}'),
-            leading: const FushiIcon(FushiIcons.subtitles),
-            title: Text(track.label),
-            subtitle: Text(track.status),
-            selected: track.selected,
-            selectedColor: selectedFg,
-            onTap: () => onSelectSite(track.id),
-          ),
         // 副字幕（对照层，同样可逐字符查词）：与本机 / 远端字幕面板同款内联可展开区。
         const FushiDividerControl(height: 1),
-        FushiExpansionTile(
+        ?bilingualSplit,
+        VideoSubtitleTrackSection(
           key: const ValueKey<String>('video-web-secondary-subtitles'),
-          leading: const FushiIcon(FushiIcons.subtitles),
-          title: Text(t.video_secondary_subtitle_sources),
-          childrenPadding: EdgeInsets.zero,
-          shape: const Border(),
-          collapsedShape: const Border(),
+          icon: const FushiIcon(FushiIcons.subtitles),
+          title: t.video_secondary_subtitle_sources,
+          current: secondaryIsSplitLine
+              ? t.video_subtitle_split_other_line
+              : _sectionLabel(secondaryKey, secondarySiteTracks),
+          initiallyExpanded: secondaryExpanded,
+          onExpansionChanged: onSecondaryExpansionChanged,
           children: <Widget>[
             FushiListTileControl(
               key: const ValueKey<String>('video-web-secondary-subtitle-off'),
               leading: const FushiIcon(FushiIcons.captionsOff),
               title: Text(t.video_subtitle_off),
-              selected: secondaryKey == null,
+              selected: secondaryKey == null && !secondaryIsSplitLine,
               selectedColor: selectedFg,
               onTap: () => onSelectSecondary(null),
             ),
@@ -601,7 +647,8 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
           )
           ..qualityTargetHeight =
               _state.appModel.prefsRepo.youtubeQualityTargetHeight;
-    final VideoPlayerController controller = VideoPlayerController();
+    final VideoPlayerController controller = VideoPlayerController()
+      ..setBilingualSplit(_state._preferredBilingualSplit);
     final WebVideoPlatformPlayer platform = WebVideoPlatformPlayer(
       evaluate: session.evaluate,
       surfaceCapture: captureFirst
@@ -1542,6 +1589,28 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         final WebVideoSiteTrack? track = _webSiteTrackById(id);
         if (track != null) _requestWebSecondarySiteTrack(track);
       },
+      primaryExpanded: _state.appModel.prefsRepo.get(
+        kVideoPrimarySubtitleSectionExpandedPref,
+      ),
+      secondaryExpanded: _state.appModel.prefsRepo.get(
+        kVideoSecondarySubtitleSectionExpandedPref,
+      ),
+      onPrimaryExpansionChanged: (bool expanded) => unawaited(
+        _state.appModel.prefsRepo.set(
+          kVideoPrimarySubtitleSectionExpandedPref,
+          expanded,
+        ),
+      ),
+      onSecondaryExpansionChanged: (bool expanded) => unawaited(
+        _state.appModel.prefsRepo.set(
+          kVideoSecondarySubtitleSectionExpandedPref,
+          expanded,
+        ),
+      ),
+      bilingualSplit: controller == null
+          ? null
+          : _state._bilingualSplitRow(controller),
+      secondaryIsSplitLine: controller?.secondaryIsSplitFromPrimary ?? false,
       onOpenStudio:
           controller != null && _state._subtitleStudioAvailable(controller)
           ? () => unawaited(_state._openSubtitleStudio(controller))
@@ -1559,6 +1628,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 选副字幕轨（null = 关）：与主轨同一次重选灌进副层（[_reselectWebTrack]）。
   void _selectWebSecondaryTrack(String? key) {
     _webTrackSel.chooseSecondary(key);
+    if (key == null) _state._controller?.clearSecondaryCues();
     _reselectWebTrack();
     _state._rebuild(() {});
   }

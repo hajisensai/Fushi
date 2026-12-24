@@ -192,7 +192,7 @@ void main() {
       // 缩进较深时会换行），用 \s+ 匹配而非写死单空格。
       expect(
         RegExp(
-          r'initialAutoScroll:\s*appModel\.prefsRepo\.videoSubtitleListAutoScroll,',
+          r'initialAutoScroll:\s*(?:browser != null \|\| )?appModel\.prefsRepo\.videoSubtitleListAutoScroll,',
         ).hasMatch(src),
         isTrue,
         reason:

@@ -125,10 +125,7 @@ void main() {
         reason: '必须 8px 节流，避免每像素抖动都查',
       );
       // 全局坐标反查复用字幕命中句柄。
-      expect(
-        hover.contains('_subtitleHitTester.hitTest(event.position)'),
-        isTrue,
-      );
+      expect(hover.contains('_pictureSubtitleHitAt(event.position)'), isTrue);
       // 非嵌套 + 命中门控复用纯函数。
       expect(
         hover.contains('VideoFushiPage.shouldSwitchWordOnBarrierTap('),

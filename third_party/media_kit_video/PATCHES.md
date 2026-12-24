@@ -1107,3 +1107,20 @@ Fork: both themes gain `surfaceTapSignal`. The mobile controls answer it with
 touch tap takes (the action switch moved into `_runTapAction`). Null = unchanged.
 
 Guard: `fushi/test/pages/video_subtitle_lookup_trigger_test.dart`.
+
+## Middle-third vertical swipe: `centerVerticalSwipe`
+
+`material.dart` (mobile controls).
+
+Fushi opens a full-screen subtitle browser by swiping up in the middle of the
+picture. The fork owns the vertical drag recognizer and split the surface into
+two halves (brightness / volume), re-reading the finger position on every move.
+
+Fork: the theme gains `centerVerticalSwipe` (`MaterialCenterVerticalSwipe`). When
+it is set and `enabled()` says so at pointer down, the surface splits into thirds
+and the middle one is handed to the host (start / delta / release velocity).
+The zone is now resolved once at pointer down
+(`resolveMaterialVerticalSwipeZone`) for all three, so a swipe that drifts
+sideways keeps adjusting what it started with. Null = halves.
+
+Guard: `fushi/test/media/video/video_subtitle_browser_gesture_test.dart`.

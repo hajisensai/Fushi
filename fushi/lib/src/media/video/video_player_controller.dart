@@ -48,7 +48,10 @@ import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dar
     show BitmapSubtitleCue;
 import 'package:fushi_engine/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart'
     show extractGraphicSubtitleTrack, readGraphicSubtitleTrackInBackground;
+import 'package:fushi/src/media/video/bilingual_cue_split.dart';
 import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
+import 'package:fushi_engine/media/video/subtitle/bilingual_line_layout.dart'
+    show BilingualLineLayout;
 import 'package:fushi/src/media/video/subtitle_text_override.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_playback_source.dart';
@@ -286,6 +289,25 @@ class VideoPlayerController extends ChangeNotifier
   /// 因此也可逐字符查词。空列表 = 无副字幕。按 startMs 升序（[setSecondaryCues] 保证）。
   List<AudioCue> _secondaryCues = <AudioCue>[];
 
+  /// 字幕源给的主字幕对白原样（没套手改、没按上下行拆），[_cues] 由它派生
+  /// （[_installPrimaryCues]）。双语拆分开关换档、边播边解码补句都从它重算。
+  List<AudioCue> _primarySourceCues = <AudioCue>[];
+
+  /// 双语字幕怎么拆成主副（[setBilingualSplit]），以及这份主字幕实际按哪个版式拆着
+  /// （null = 没拆：选了不拆，或不是双语）、拆分前（已套手改）的那份。
+  VideoBilingualSplitMode _bilingualSplit = VideoBilingualSplitMode.none;
+  BilingualLineLayout? _activeBilingualLayout;
+  List<AudioCue> _bilingualInputCues = const <AudioCue>[];
+
+  /// 从主字幕拆出来的另一行。没有另选副字幕时它就是副字幕（[_refreshSecondaryCues]）。
+  List<AudioCue> _splitSecondaryCues = const <AudioCue>[];
+
+  /// 用户另选的副字幕（文件 / 内封轨 / 站点轨）；非空时压过 [_splitSecondaryCues]。
+  List<AudioCue> _chosenSecondaryCues = const <AudioCue>[];
+
+  /// 用户把副字幕关了：拆出来的另一行也不显示。换片与重新选拆法时复位。
+  bool _splitSecondaryHidden = false;
+
   /// 副字幕当前活动集（下标进 [_secondaryCues]，升序）。[setSecondaryCues] /
   /// [clearSecondaryCues] 换列表时复位。
   List<int> _activeSecondaryCueIndices = const <int>[];
@@ -479,6 +501,9 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 上一句 mpv 没给 `sub-end`、用了暂定时长的 cue，等下一次字幕变化按真实位置收尾。
   AudioCue? _playerDecodedProvisionalCue;
+
+  /// 双语拆分开着时，与 [_playerDecodedProvisionalCue] 同一句的另外几份（整句、另一行）。
+  List<AudioCue> _playerDecodedProvisionalPeers = const <AudioCue>[];
 
   /// 副字幕版的 [_playerDecodedTextSub]（[selectEmbeddedSecondaryTextTrackViaPlayer]，
   /// libmpv `secondary-sid` 只解码不画、`secondary-sub-text` 回流成副 cue）。
@@ -1036,6 +1061,47 @@ class VideoPlayerController extends ChangeNotifier
     for (final int i in _activeCueIndices)
       if (i >= 0 && i < _cues.length) _cues[i],
   ];
+
+  /// 整份主字幕（已套手改、双语也不拆开）。要另存 / 重灌字幕、或按整份内容判语言时读
+  /// 它；显示 / 查词 / 制卡读 [cues]。没拆时两者是同一份。
+  List<AudioCue> get wholePrimaryCues =>
+      _activeBilingualLayout == null ? _cues : _bilingualInputCues;
+
+  /// 当前主字幕的双语版式（每句两行、两种文字）；不是双语 → null。与开没开拆分无关。
+  BilingualLineLayout? get bilingualLayout {
+    if (!identical(_layoutProbedFor, _primarySourceCues)) {
+      _layoutProbedFor = _primarySourceCues;
+      _probedLayout = detectBilingualCueLayout(_primarySourceCues);
+    }
+    return _probedLayout;
+  }
+
+  List<AudioCue>? _layoutProbedFor;
+  BilingualLineLayout? _probedLayout;
+
+  VideoBilingualSplitMode get bilingualSplit => _bilingualSplit;
+
+  /// 副字幕此刻是不是从主字幕拆出来的那一行（不是用户另选的轨）。
+  bool get secondaryIsSplitFromPrimary =>
+      _splitSecondaryCues.isNotEmpty &&
+      identical(_secondaryCues, _splitSecondaryCues);
+
+  /// 换双语字幕的拆法。只重算 cue，不碰字幕源、不停播放器解码；当前句按位置立刻找回。
+  void setBilingualSplit(VideoBilingualSplitMode mode) {
+    if (mode == _bilingualSplit) return;
+    _bilingualSplit = mode;
+    _splitSecondaryHidden = false;
+    if (_primarySourceCues.isEmpty) return;
+    _reinstallPrimaryCues();
+    notifyListeners();
+  }
+
+  /// 同一份字幕源重算 [_cues] / 拆出的副字幕，并按当前位置找回当前句。
+  void _reinstallPrimaryCues() {
+    _installPrimaryCues(_primarySourceCues);
+    final int? pos = _graphicSubtitleActive ? null : positionMs;
+    if (pos != null) _syncCueForPosition(pos, persistPosition: false);
+  }
 
   /// TODO-1312：副字幕全量 cue（诊断 / 测试用）；空 = 无副字幕。
   List<AudioCue> get secondaryCues => _secondaryCues;
@@ -2504,8 +2570,11 @@ class VideoPlayerController extends ChangeNotifier
     }
     // 副字幕只有活动集一种下标状态，由 [_syncCueForPosition] 按位置整份重算，
     // 不需要主字幕那套插入平移。
-    _secondaryCues = mergePlayerDecodedCue(_secondaryCues, cue).cues;
-    _activeSecondaryCueIndices = const <int>[];
+    _chosenSecondaryCues = mergePlayerDecodedCue(
+      _chosenSecondaryCues,
+      cue,
+    ).cues;
+    _refreshSecondaryCues();
     _syncCueForPosition(
       player.state.position.inMilliseconds,
       persistPosition: false,
@@ -2607,6 +2676,11 @@ class VideoPlayerController extends ChangeNotifier
       _playerDecodedProvisionalCue = null;
       // 列表里这条可能是手改副本：收尾落在字幕源那条上。
       closeProvisionalCueEnd(provisional, positionAtEvent);
+      // 双语拆开时同一句另有整句与另一行两份，终点一起收。
+      for (final AudioCue peer in _playerDecodedProvisionalPeers) {
+        closePlayerDecodedCue(peer, positionAtEvent);
+      }
+      _playerDecodedProvisionalPeers = const <AudioCue>[];
     }
     if (text.trim().isEmpty) return;
     final int? startMs = parseMpvSecondsToMs(
@@ -2630,12 +2704,33 @@ class VideoPlayerController extends ChangeNotifier
       positionMs: positionAtEvent,
     );
     if (decoded == null) return;
-    // 用户手改过的句子回流时同样换成改后副本（暂定时长的收尾见 [closeProvisionalCueEnd]）。
-    final AudioCue cue = applySubtitleCueOverride(decoded, _cueOverrides);
-    _cueLayer.adopt(<AudioCue>[cue]);
-    if (endMs == null || endMs <= decoded.startMs) {
-      _playerDecodedProvisionalCue = cue;
+    _primarySourceCues = mergePlayerDecodedCue(
+      _primarySourceCues,
+      decoded,
+    ).cues;
+    final bool provisionalEnd = endMs == null || endMs <= decoded.startMs;
+    if (_bilingualSplit != VideoBilingualSplitMode.none &&
+        _activeBilingualLayout == null &&
+        bilingualLayout != null) {
+      // 边播边累积到认得出是双语了：从这一句起整份按上下行拆开。
+      _reinstallPrimaryCues();
+      if (provisionalEnd) {
+        _playerDecodedProvisionalCue = decoded;
+        _playerDecodedProvisionalPeers = <AudioCue>[
+          for (final AudioCue c in _cues.followedBy(_splitSecondaryCues))
+            if (c.startMs == decoded.startMs && !identical(c, decoded)) c,
+        ];
+      }
+      notifyListeners();
+      return;
     }
+    // 用户手改过的句子回流时同样换成改后副本（暂定时长的收尾见 [closeProvisionalCueEnd]）。
+    final AudioCue cue = applySubtitleCueOverride(
+      _splitDecodedCue(decoded, provisionalEnd: provisionalEnd),
+      _cueOverrides,
+    );
+    _cueLayer.adopt(<AudioCue>[cue]);
+    if (provisionalEnd) _playerDecodedProvisionalCue = cue;
     final ({List<AudioCue> cues, int index, bool inserted}) merged =
         mergePlayerDecodedCue(_cues, cue);
     _cues = merged.cues;
@@ -2662,6 +2757,39 @@ class VideoPlayerController extends ChangeNotifier
       persistPosition: false,
     );
     notifyListeners();
+  }
+
+  /// 双语拆分开着时，回流的这一句 [decoded] 也按上下行分开：另一行并进拆出的副字幕，
+  /// 返回归主字幕的那一行（没拆 / 只有一行时就是 [decoded]）。
+  AudioCue _splitDecodedCue(AudioCue decoded, {required bool provisionalEnd}) {
+    final BilingualLineLayout? layout = _activeBilingualLayout;
+    if (layout == null) return decoded;
+    _bilingualInputCues = applySubtitleCueOverrides(
+      _primarySourceCues,
+      _cueOverrides,
+    );
+    final ({List<AudioCue> primary, List<AudioCue> secondary}) split =
+        splitBilingualCues(
+          <AudioCue>[applySubtitleCueOverride(decoded, _cueOverrides)],
+          layout: layout,
+          mode: _bilingualSplit,
+        );
+    for (final AudioCue other in split.secondary) {
+      _splitSecondaryCues = mergePlayerDecodedCue(
+        _splitSecondaryCues,
+        other,
+      ).cues;
+    }
+    if (split.secondary.isNotEmpty) _refreshSecondaryCues();
+    if (split.primary.isEmpty) return decoded;
+    final AudioCue primary = split.primary.first;
+    if (provisionalEnd) {
+      _playerDecodedProvisionalPeers = <AudioCue>[
+        if (!identical(primary, decoded)) decoded,
+        ...split.secondary,
+      ];
+    }
+    return primary;
   }
 
   /// 真实字幕轨（去掉 libmpv 的 `auto`/`no` 伪轨）条数。按 ffmpeg `0:s:N` 的
@@ -2973,14 +3101,12 @@ class VideoPlayerController extends ChangeNotifier
     // 否则迟到的 sub-text 会把旧轨的句子插进新 cue 列表。
     _stopPlayerDecodedText();
     // `\p` 绘图事件分流到渲染专用流（[_drawingCues]），对白流只留可读字幕。
-    _cues = applySubtitleCueOverrides(
+    _installPrimaryCues(
       _sortedByStart(<AudioCue>[
         for (final AudioCue c in cues)
           if (!c.isRenderOnly) c,
       ]),
-      _cueOverrides,
     );
-    _cueLayer.adopt(_cues);
     _drawingCues = _sortedByStart(<AudioCue>[
       for (final AudioCue c in cues)
         if (c.isRenderOnly) c,
@@ -2993,6 +3119,36 @@ class VideoPlayerController extends ChangeNotifier
       _graphicSubtitleActive = false;
       _leaveGraphicTimingSource();
     }
+    if (_cues.isNotEmpty) onCuesReplaced?.call(_cues);
+  }
+
+  /// 由字幕源给的对白 [source]（按起点升序）派生 [_cues]：套手改；选了双语拆分且认出
+  /// 版式时按上下行分成主副两条流。所有下标类状态一并复位（旧下标对新列表已失效）。
+  void _installPrimaryCues(List<AudioCue> source) {
+    _primarySourceCues = source;
+    _playerDecodedProvisionalPeers = const <AudioCue>[];
+    final List<AudioCue> whole = applySubtitleCueOverrides(
+      source,
+      _cueOverrides,
+    );
+    final BilingualLineLayout? layout =
+        _bilingualSplit == VideoBilingualSplitMode.none
+        ? null
+        : bilingualLayout;
+    _activeBilingualLayout = layout;
+    if (layout == null) {
+      _bilingualInputCues = const <AudioCue>[];
+      _splitSecondaryCues = const <AudioCue>[];
+      _cues = whole;
+    } else {
+      final ({List<AudioCue> primary, List<AudioCue> secondary}) split =
+          splitBilingualCues(whole, layout: layout, mode: _bilingualSplit);
+      _bilingualInputCues = whole;
+      _splitSecondaryCues = split.secondary;
+      _cues = applySubtitleCueOverrides(split.primary, _cueOverrides);
+    }
+    _refreshSecondaryCues();
+    _cueLayer.adopt(_cues);
     _currentCue = null;
     _currentCueIndex = -1;
     // TODO-1312：换主 cue 列表复位活动集（旧下标对新 [_cues] 已失效、会越界）。
@@ -3009,7 +3165,27 @@ class VideoPlayerController extends ChangeNotifier
     _loopArmedCueIndex = null;
     // 主字幕换了：给 Lua 脚本的镜像轨跟着重挂（没装脚本时零开销）。
     _scheduleLuaSubtitleMirrorSync();
-    if (_cues.isNotEmpty) onCuesReplaced?.call(_cues);
+  }
+
+  /// 副字幕显示哪一份：另选的轨优先，没有就是从主字幕拆出来的那一行。
+  void _refreshSecondaryCues() {
+    final List<AudioCue> next = _chosenSecondaryCues.isNotEmpty
+        ? _chosenSecondaryCues
+        : _splitSecondaryHidden
+        ? const <AudioCue>[]
+        : _splitSecondaryCues;
+    if (identical(next, _secondaryCues)) return;
+    _secondaryCues = next;
+    _activeSecondaryCueIndices = const <int>[];
+  }
+
+  /// 换片：另选的副字幕与它的绘图一并清掉（新一集由页面 _restoreSecondarySubtitle 重挂）。
+  void _resetSecondaryForNewLoad() {
+    _chosenSecondaryCues = const <AudioCue>[];
+    _splitSecondaryHidden = false;
+    _refreshSecondaryCues();
+    _secondaryDrawingCues = <AudioCue>[];
+    _activeSecondaryDrawingIndices = const <int>[];
   }
 
   /// 换一份主字幕手改覆盖（用户改过的单条字幕文本 / 起止，见
@@ -3019,6 +3195,16 @@ class VideoPlayerController extends ChangeNotifier
   /// tick）。之后 [setCues] 装进来的新列表与 libmpv 回流的句子也都按它套。
   void setCueOverrides(SubtitleCueOverrides overrides) {
     _cueOverrides = overrides;
+    if (_activeBilingualLayout != null &&
+        !_sameCueContents(
+          applySubtitleCueOverrides(_primarySourceCues, overrides),
+          _bilingualInputCues,
+        )) {
+      // 拆开之前手改的是整句：两条流都要按新内容重拆。
+      _reinstallPrimaryCues();
+      notifyListeners();
+      return;
+    }
     final List<AudioCue> next = applySubtitleCueOverrides(_cues, overrides);
     if (identical(next, _cues)) return;
     // 改起点会重排：下标类状态按字幕源那条的身份搬到新位置，仍指向同一句。
@@ -3054,6 +3240,19 @@ class VideoPlayerController extends ChangeNotifier
     notifyListeners();
   }
 
+  static bool _sameCueContents(List<AudioCue> a, List<AudioCue> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (identical(a[i], b[i])) continue;
+      if (a[i].text != b[i].text ||
+          a[i].startMs != b[i].startMs ||
+          a[i].endMs != b[i].endMs) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// 当前生效的主字幕手改覆盖。
   SubtitleCueOverrides get cueOverrides => _cueOverrides;
 
@@ -3068,10 +3267,11 @@ class VideoPlayerController extends ChangeNotifier
     // 外部换副字幕源一律结束 libmpv 副轨回流（同 [setCues] 对主字幕的纪律），
     // 否则迟到的 secondary-sub-text 会把旧轨的句子插进新副 cue 列表。
     _stopSecondaryPlayerDecodedText();
-    _secondaryCues = _sortedByStart(<AudioCue>[
+    _chosenSecondaryCues = _sortedByStart(<AudioCue>[
       for (final AudioCue c in cues)
         if (!c.isRenderOnly) c,
     ]);
+    _refreshSecondaryCues();
     _secondaryDrawingCues = _sortedByStart(<AudioCue>[
       for (final AudioCue c in cues)
         if (c.isRenderOnly) c,
@@ -3082,14 +3282,18 @@ class VideoPlayerController extends ChangeNotifier
   }
 
   /// TODO-1312：关闭副字幕（清空副字幕 cue 流 + 活动集）。幂等：本就无副字幕时不通知。
+  ///
+  /// 这是用户明确关掉：双语字幕拆出来的另一行也跟着不显示（[_splitSecondaryHidden]）。
   void clearSecondaryCues() {
     _stopSecondaryPlayerDecodedText();
+    _splitSecondaryHidden = true;
     if (_secondaryCues.isEmpty &&
         _activeSecondaryCueIndices.isEmpty &&
         _secondaryDrawingCues.isEmpty) {
       return;
     }
-    _secondaryCues = <AudioCue>[];
+    _chosenSecondaryCues = const <AudioCue>[];
+    _refreshSecondaryCues();
     _activeSecondaryCueIndices = const <int>[];
     _secondaryDrawingCues = <AudioCue>[];
     _activeSecondaryDrawingIndices = const <int>[];
@@ -3898,10 +4102,7 @@ class VideoPlayerController extends ChangeNotifier
     // _restoreSecondarySubtitle 重挂）。在 setCues 之前复位，让 setCues 的单次
     // notify 已反映清空后的副字幕状态。
     _stopSecondaryPlayerDecodedText();
-    _secondaryCues = <AudioCue>[];
-    _activeSecondaryCueIndices = const <int>[];
-    _secondaryDrawingCues = <AudioCue>[];
-    _activeSecondaryDrawingIndices = const <int>[];
+    _resetSecondaryForNewLoad();
     setCues(openBlurayMenu ? const <AudioCue>[] : cues);
     _clearChaptersForNewLoad();
     // 换片（复用 player）复位图形字幕标志：新片默认非图形轨，仅当下面

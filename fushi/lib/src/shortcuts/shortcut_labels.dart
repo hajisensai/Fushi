@@ -202,6 +202,8 @@ extension ShortcutActionLabel on ShortcutAction {
         return t.shortcut_action_video_toggle_subtitle_list;
       case ShortcutAction.videoSearchSubtitleList:
         return t.shortcut_action_video_search_subtitle_list;
+      case ShortcutAction.videoOpenSubtitleBrowser:
+        return t.shortcut_action_video_open_subtitle_browser;
       case ShortcutAction.videoToggleImmersiveLock:
         return t.shortcut_action_video_toggle_immersive_lock;
       case ShortcutAction.videoToggleSubtitleBlur:
@@ -629,6 +631,8 @@ extension ShortcutActionIcon on ShortcutAction {
         return FushiIcons.listView;
       case ShortcutAction.videoSearchSubtitleList:
         return FushiIcons.search;
+      case ShortcutAction.videoOpenSubtitleBrowser:
+        return FushiIcons.subtitles;
       case ShortcutAction.videoToggleSubtitleBlur:
         return FushiIcons.blur;
       case ShortcutAction.videoCycleSubtitleObscure:

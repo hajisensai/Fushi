@@ -630,6 +630,15 @@ extension _VideoLayout on _VideoFushiPageState {
                             events: _doubleTapRipple,
                           ),
                         ),
+                        // 改「双击区域宽度」时把左右两块闪一下。
+                        Positioned.fill(
+                          child: VideoDoubleTapZoneFlash(
+                            percent: _asbConfig.doubleTapZonePercent,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.primary.withValues(alpha: 0.32),
+                          ),
+                        ),
                         // mini 档自绘 chrome：顶部拖动带 + 退出钮、居中大三键。
                         // 非 mini 档两者都返回 SizedBox.shrink()，零开销。
                         _buildMiniWindowTopChrome(),
@@ -745,7 +754,10 @@ extension _VideoLayout on _VideoFushiPageState {
                                       // BUG-2235：查词浮层还开着就算「用户在看」，遮蔽让位到
                                       // 关栈为止——否则浮层顶栏「重播本句」一起播，刚让位的
                                       // 字幕在重播那几秒又被遮回去（用户正对着浮层核对原句）。
-                                      lookupPopupVisible: _hasVisiblePopup,
+                                      // 选词光标会话同理：主字幕得先显形，光标才能落上去
+                                      // （[_openSubtitleCaretSession]）。
+                                      lookupPopupVisible:
+                                          _hasVisiblePopup || _videoCaretActive,
                                       // aJqIVUPxnd：移动端点开控制条（进度条）= 想看一眼这句，
                                       // 遮蔽让位；桌面鼠标一动控制条就出来，不计入（另有悬停显形）。
                                       revealWhileControlsVisible:
@@ -846,7 +858,8 @@ extension _VideoLayout on _VideoFushiPageState {
                             },
                             revealOnInteraction:
                                 appModel.prefsRepo.videoSubtitleObscureReveal,
-                            lookupPopupVisible: _hasVisiblePopup,
+                            lookupPopupVisible:
+                                _hasVisiblePopup || _videoCaretActive,
                             // aJqIVUPxnd：与文本字幕同一条门（仅移动端控制条）。
                             touchControlsVisible: _isDesktopVideoControls
                                 ? null
@@ -1353,7 +1366,7 @@ extension _VideoLayout on _VideoFushiPageState {
         );
       },
     );
-    return ValueListenableBuilder<VideoMiniSurface>(
+    final Widget page = ValueListenableBuilder<VideoMiniSurface>(
       valueListenable: _miniSurface,
       builder: (BuildContext context, VideoMiniSurface surface, __) {
         // 拍板台 P9AS-fvjJh：手机 / 平板竖屏看横版视频 → 竖屏学习版式（视频贴顶、
@@ -1376,6 +1389,11 @@ extension _VideoLayout on _VideoFushiPageState {
           bottomBuilder: (BuildContext _) => _videoTabletopPanel(controller),
         );
       },
+    );
+    return _withSubtitleBrowser(
+      controller,
+      page,
+      windowHost: surfaceKey != null,
     );
   }
 

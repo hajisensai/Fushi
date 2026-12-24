@@ -675,7 +675,7 @@ void main() {
       // halo 不误判成切词重查。查词/悬停仍用宽容差（不在本方法体）。
       final String fb = _flat(b);
       final int hitAt = fb.indexOf(
-        _flat('_subtitleHitTester.hitTest(globalPos, exactOnly: true)'),
+        _flat('_pictureSubtitleHitAt(globalPos, exactOnly: true)'),
       );
       final int handlerAt = fb.indexOf(_flat('_handleSubtitleLookupTap('));
       final int popAt = fb.indexOf(_flat('_popNestedPopupAt(0)'));

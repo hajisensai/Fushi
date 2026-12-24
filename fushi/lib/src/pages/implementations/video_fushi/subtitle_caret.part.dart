@@ -40,34 +40,72 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
       unawaited(_runVideoCaretAction(CaretAction.activate));
       return;
     }
-    _enterSubtitleCaret(controller);
+    unawaited(_enterSubtitleCaret(controller));
   }
 
-  /// 进入字幕选词光标：暂停（若在播）→ 锚定到主字幕层首个可见字符 → 画光标环。
-  /// 无可选字符（无字幕在屏 / 模糊未显形）提示后不进入。
-  void _enterSubtitleCaret(VideoPlayerController controller) {
-    if (!_immersiveAllowsLookup) return;
-    final int anchor = _subtitleHitTester.caretAnchorEntry();
-    if (anchor < 0) {
-      _showOsd(t.no_sentence_selected, severity: ToastSeverity.error);
-      return;
-    }
+  /// 进入字幕选词光标：暂停（若在播）并开会话 → 等字幕层按「用户在看」显形、重建
+  /// 登记表 → 锚定到主字幕层首个可见字符、画光标环。返回是否进入成功；没有可选字符
+  /// 时收掉会话（放手暂停）并提示。正在进入时再调返回同一次的结果。
+  Future<bool> _enterSubtitleCaret(VideoPlayerController controller) {
+    if (!_immersiveAllowsLookup) return Future<bool>.value(false);
+    final Future<bool>? entering = _subtitleCaretEntering;
+    if (entering != null) return entering;
+    final Future<bool> started = _openSubtitleCaretSession(controller);
+    _subtitleCaretEntering = started;
+    return started.whenComplete(() {
+      if (identical(_subtitleCaretEntering, started)) {
+        _subtitleCaretEntering = null;
+      }
+    });
+  }
+
+  /// 会话先于锚点：播放中的主字幕可能被遮着（模糊 / 隐藏），此刻的登记表里只有副字幕
+  /// 可选，先取锚点就会把光标钉在副字幕上，随后主字幕显形也不换过去。会话一开遮蔽
+  /// 就让位（layout 把 [_videoCaretActive] 传给字幕层），下一帧的登记表才是用户看到的
+  /// 那份，会话期间也不再变。
+  Future<bool> _openSubtitleCaretSession(
+    VideoPlayerController controller,
+  ) async {
     // 与查词同一份记账：仅在播时欠一次续播，fire-and-forget 暂停。不看「查词时
     // 暂停」：字幕随播放换掉，光标就失锚（见本扩展的暂停契约）。
     _playbackHolds.acquire(PlaybackHoldReason.caret, pause: true);
     // 迁移追踪的初值来自**进入时的播放态**（见 [SubtitleCaretPauseTracker]）：
     // 本来就暂停时进光标不会调 pause、播放态不翻转、播放器也不再通知，恒 false 的
     // 初值会让「外部恢复播放自动退光标」永久失效。
-    _caretPauseTracker = SubtitleCaretPauseTracker(
+    final SubtitleCaretPauseTracker session = SubtitleCaretPauseTracker(
       playingAtEntry: controller.isPlaying,
     );
+    _caretPauseTracker = session;
     _caretCueSignature = _caretCurrentCueSignature(controller);
     controller.addListener(_onCaretControllerTick);
     setState(() {
       _videoCaret.surface = CaretSurface.video;
-      _subtitleCaretEntry = anchor;
+      _subtitleCaretEntry = null;
     });
+    // 窗口不可见时引擎不出帧，等不到新登记表，用最后一帧的那份。
+    if (WidgetsBinding.instance.framesEnabled) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    // 等帧期间会话已被收掉（退出 / 外部恢复播放）。
+    if (!mounted || !identical(_caretPauseTracker, session)) return false;
+    if (!_anchorSubtitleCaret()) {
+      _finishSubtitleCaretSession(resume: true);
+      _showOsd(t.no_sentence_selected, severity: ToastSeverity.error);
+      return false;
+    }
     _pokeControlsVisible();
+    return true;
+  }
+
+  /// 把光标放到当前登记表的锚点字符（主字幕优先）；没有可选字符时光标无锚。返回是否
+  /// 有锚。进入、换句重锚、字幕空档后重锚共用这一处。
+  bool _anchorSubtitleCaret() {
+    final int anchor = _subtitleHitTester.caretAnchorEntry();
+    final int? entry = anchor >= 0 ? anchor : null;
+    if (entry != _subtitleCaretEntry) {
+      setState(() => _subtitleCaretEntry = entry);
+    }
+    return entry != null;
   }
 
   /// 退出选词光标（B/Esc、或外部恢复播放的自动退出）。[resume] 为 true 且暂停确因
@@ -85,6 +123,7 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
   void _finishSubtitleCaretSession({required bool resume}) {
     _controller?.removeListener(_onCaretControllerTick);
     _caretPauseTracker = null;
+    _subtitleCaretEntering = null;
     setState(() {
       _videoCaret.surface = CaretSurface.none;
       _videoCaret.popupState = null;
@@ -116,8 +155,7 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
     // cue 已换（暂停下 seek/跳句）：等 overlay 按新活动集重建登记表后重锚。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_caretOnSubtitleSurface) return;
-      final int anchor = _subtitleHitTester.caretAnchorEntry();
-      setState(() => _subtitleCaretEntry = anchor >= 0 ? anchor : null);
+      _anchorSubtitleCaret();
     });
   }
 
@@ -254,8 +292,7 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
       case CaretAction.moveRight:
         if (current == null) {
           // 字幕 gap 期光标无锚（环隐藏）：方向键尝试重锚到当前字幕。
-          final int anchor = _subtitleHitTester.caretAnchorEntry();
-          if (anchor >= 0) setState(() => _subtitleCaretEntry = anchor);
+          _anchorSubtitleCaret();
           return;
         }
         final List<Rect> rects = _subtitleHitTester.caretEntryRects();

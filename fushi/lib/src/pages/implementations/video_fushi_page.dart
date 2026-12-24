@@ -91,6 +91,12 @@ import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
+import 'package:fushi/src/media/video/video_subtitle_browser_host.dart';
+import 'package:fushi/src/media/video/video_subtitle_browser_model.dart';
+import 'package:fushi/src/media/video/video_subtitle_browser_view.dart';
+import 'package:fushi/src/media/video/video_subtitle_mining_card.dart';
+import 'package:fushi/src/pages/implementations/video_subtitle_mine_preview.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_engine/media/tracking/remote_anime_link.dart'
     show RemoteAnimeEpisode;
@@ -394,6 +400,11 @@ import 'package:fushi/src/media/video/video_resource_check.dart';
 import 'package:fushi/src/media/video/video_long_press_speed_badge.dart';
 import 'package:fushi/src/media/video/video_long_press_session_detector.dart';
 import 'package:fushi/src/media/video/video_double_tap_center_action.dart';
+import 'package:fushi/src/media/video/video_double_tap_zone.dart';
+import 'package:fushi/src/media/video/bilingual_cue_split.dart';
+import 'package:fushi/src/media/video/video_bilingual_split_row.dart';
+import 'package:fushi_engine/media/video/subtitle/bilingual_line_layout.dart'
+    show BilingualLineLayout;
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 import 'package:fushi/src/media/video/video_seek_indicator_label.dart';
 import 'package:fushi_engine/media/video/series_playback_prefs.dart';
@@ -528,6 +539,12 @@ import 'package:fushi/src/media/video/video_portrait_layout.dart';
 import 'package:fushi/src/media/video/video_fullscreen_back_scope.dart';
 import 'package:fushi/src/media/video/video_side_panel.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
+import 'package:fushi/src/media/video/video_subtitle_track_section.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show
+        kVideoBilingualSplitPref,
+        kVideoPrimarySubtitleSectionExpandedPref,
+        kVideoSecondarySubtitleSectionExpandedPref;
 import 'package:fushi/src/media/video/video_thumbnail_preview_controller.dart';
 import 'package:fushi/src/media/video/video_thumbnail_preview_overlay.dart';
 import 'package:fushi/src/media/video/video_episode_axis_source.dart';
@@ -735,6 +752,7 @@ part 'video_fushi/portrait.part.dart';
 part 'video_fushi/live_channel.part.dart';
 part 'video_fushi/live_chat.part.dart';
 part 'video_fushi/untimed_audio.part.dart';
+part 'video_fushi/subtitle_browser.part.dart';
 
 /// 一次「当前主字幕是不是对齐产物」检查：起跑时的代次 + 结果（见
 /// `_startPrimarySubtitleAlignmentCheck`）。
@@ -2734,6 +2752,24 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 让窗口与全屏两种场景都随 L 键 / 入口按钮翻转可见。
   final ValueNotifier<bool> _subtitleListVisible = ValueNotifier<bool>(false);
 
+  /// 全屏字幕浏览器的开合（见 subtitle_browser.part.dart）。
+  late final VideoSubtitleBrowserController _subtitleBrowser =
+      VideoSubtitleBrowserController(
+        onEnter: _onSubtitleBrowserEnter,
+        onExit: _onSubtitleBrowserExit,
+      );
+
+  /// 浏览器里正在编辑的那张卡的例句范围；null = 没在制卡。
+  final ValueNotifier<SubtitleBrowserMineRange?> _subtitleBrowserMine =
+      ValueNotifier<SubtitleBrowserMineRange?>(null);
+
+  /// 每次长按一个新对象：制卡卡片按它换 key（改范围不换）。
+  Object _subtitleBrowserMineSession = Object();
+
+  /// 制卡卡片里的词条预览（取卡片字段）。
+  final GlobalKey<VideoSubtitleMinePreviewState> _subtitleBrowserPreview =
+      GlobalKey<VideoSubtitleMinePreviewState>();
+
   /// BUG-1907：请求字幕列表面板展开搜索框的计数器（每 +1 一次请求）。
   /// 见 `_requestSubtitleListSearch`——整表快捷键够不到面板，只能这样递话。
   final ValueNotifier<int> _subtitleSearchRequests = ValueNotifier<int>(0);
@@ -3632,6 +3668,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   final VideoSubtitleListHitTester _subtitleListHitTester =
       VideoSubtitleListHitTester();
 
+  /// 全屏字幕浏览器那份列表的命中句柄：它开着时侧栏列表仍挂在下面，两处各绑各的。
+  final VideoSubtitleListHitTester _subtitleBrowserHitTester =
+      VideoSubtitleListHitTester();
+
+  /// 画面字幕上 [globalPos] 处的字；全屏字幕浏览器盖着画面时没有。
+  SubtitleCharHit? _pictureSubtitleHitAt(
+    Offset globalPos, {
+    bool exactOnly = false,
+  }) => _subtitleBrowser.isShown
+      ? null
+      : _subtitleHitTester.hitTest(globalPos, exactOnly: exactOnly);
+
   /// BUG-880：最后一次已知的全局指针位置。桌面查词只在鼠标**移动**派发的 `PointerHoverEvent`
   /// 上触发（画面字幕 overlay 的 `_handleShiftHover`、字幕列表行的 hover、barrier 的
   /// [_onDismissBarrierHover] 都如此），故光标停在词上不动、按 Shift 却因「没有 hover 移动
@@ -3646,9 +3694,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// hover：移动端或刚进页面）不触发。
   void _triggerShiftLookupAtLastPointer() {
     if (_lastGlobalPointerPos == Offset.zero) return;
-    final SubtitleCharHit? hit = _subtitleHitTester.hitTest(
-      _lastGlobalPointerPos,
-    );
+    final SubtitleCharHit? hit = _pictureSubtitleHitAt(_lastGlobalPointerPos);
     if (hit != null) {
       if (VideoFushiPage.shouldSwitchWordOnBarrierTap(
         topVisibleIndex: _topVisiblePopupIndex,
@@ -3820,6 +3866,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [SubtitleCaretPauseTracker]（初值必须来自进入时的播放态，否则本就暂停的视频
   /// 进光标后自动退出永久失效）。
   SubtitleCaretPauseTracker? _caretPauseTracker;
+
+  /// 正在进入中的光标会话（会话已开、锚点等下一帧）；null = 没有。
+  Future<bool>? _subtitleCaretEntering;
 
   /// 光标会话内当前活动 cue 集合签名（跳句/seek 后重锚判据）。
   String _caretCueSignature = '';
@@ -7793,6 +7842,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     controller.onPlaybackError = _handlePlaybackError;
     // 反馈 s3sOy3sD1J：分离音轨被拒（YouTube 403）→ 回退到自带音轨的流或明确提示无声。
     controller.onExternalAudioTrackFailed = _handleExternalAudioTrackFailed;
+    controller.setBilingualSplit(_preferredBilingualSplit);
     controller.onCuesReplaced = (List<AudioCue> cues) {
       // 换上了一份新字幕（换集 / 重载 / 换源）：按此刻的「视频 + 字幕源」重读手改
       // 覆盖。字幕源指针常在 setCues 之后才写，那次写入会再触发一次，序号只认最后一次。
@@ -8101,6 +8151,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
+  /// 双语字幕的拆法偏好（字幕面板「双语字幕拆成主副」）。
+  VideoBilingualSplitMode get _preferredBilingualSplit =>
+      VideoBilingualSplitMode.fromName(
+        appModel.prefsRepo.get(kVideoBilingualSplitPref),
+      );
+
   /// 副字幕默认语言（反馈 Fz9HXThdSW，参考 PotPlayer「次字幕语言」）：这集没记住过副字幕
   /// （null，不含「显式关闭」）且用户填了偏好时，从本地可选源里按偏好挑第一条命中、
   /// 能转文本、且不是主字幕那条的源挂成副字幕。只是本次默认，**不持久化**——改了偏好
@@ -8128,7 +8184,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         session.isCurrent &&
         bookUid == _activeBookUid &&
         identical(_controller, controller) &&
-        _currentSecondarySubtitleSource == null;
+        _currentSecondarySubtitleSource == null &&
+        // 双语主字幕已经拆出另一行：它就是副字幕，不再另挑一条顶掉。
+        !controller.secondaryIsSplitFromPrimary;
     final List<SubtitleSource> all =
         sources ??
         await listAllSubtitleSources(videoPath, langCode: _subtitleLanguageTag);
@@ -9044,6 +9102,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _lookupOverlayActive.dispose();
     _subtitleListVisible.dispose();
     _subtitleSearchRequests.dispose();
+    _subtitleBrowser.dispose();
+    _subtitleBrowserMine.dispose();
     _episodeListVisible.dispose();
     _liveChatVisible.dispose();
     _episodeSlot.cancelTask(VideoEpisodeTaskKind.liveChatProbe);
@@ -9225,8 +9285,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （[resolveVideoKeyboardShortcut]）、手柄让位（[_handleVideoGamepadButton]）与
   /// 页面拒抢焦（[_canOwnVideoFocus]）三条门的共同真相源，这里少一项三条门一起放开；
   /// 若把字幕列表加回来而不同时包 PanelFocusScope，就是「dpad 既进不了列表也不调音量」。
+  ///
+  /// 全屏字幕浏览器盖住整个画面、自己领焦点，在集内。
   bool get _videoNavigablePanelOpen =>
-      _episodeListVisible.value || _videoSidePanel.value != null;
+      _episodeListVisible.value ||
+      _videoSidePanel.value != null ||
+      _subtitleBrowser.isShown;
 
   // BUG-371：字幕跳转列表是 **push-aside** 侧栏（[_videoWithSubtitlePanel] 的
   // `Row[Expanded(video), 面板列]`，TODO-314），把画面挤窄到左侧、**不遮挡**叠在画面上
@@ -9477,7 +9541,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _barrierHoverLastPos = event.position;
     // 命中反查复用与 barrier 点击换词（[_onDismissBarrierTap]）同一命中句柄，全局坐标契约
     // 一致（[PointerHoverEvent.position] 已是全局坐标）。
-    final SubtitleCharHit? hit = _subtitleHitTester.hitTest(event.position);
+    final SubtitleCharHit? hit = _pictureSubtitleHitAt(event.position);
     // 非嵌套（仅顶层可见）且命中画面字幕字符才换词——与点 barrier 换词的
     // [shouldSwitchWordOnBarrierTap] 同门控（嵌套态换词会误把整栈 replaceStack 替换掉）。
     if (hit != null &&
@@ -9581,7 +9645,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _hoverLeaveLastPos = globalPos;
     // 命中用**宽**容差（不传 exactOnly）：与悬停换词同一口径。字幕行周围半字宽的裙边仍
     // 算「在字幕上」，避免指针在字与字之间的缝里划过时反复起表 / 撤表。
-    if (_subtitleHitTester.hitTest(globalPos) != null ||
+    if (_pictureSubtitleHitAt(globalPos) != null ||
         _sideListHitAt(globalPos) != null) {
       _cancelHoverLeaveResume();
       return;
@@ -9669,7 +9733,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 到期这一刻按最后已知指针位置复核：起表后指针可能已挪回字幕上，而中途的
       // hover 事件若都落在节流阈值内不会撤表。
       overSubtitle:
-          _subtitleHitTester.hitTest(_lastGlobalPointerPos) != null ||
+          _pictureSubtitleHitAt(_lastGlobalPointerPos) != null ||
           _sideListHitAt(_lastGlobalPointerPos) != null,
       caretHoldsPause: _videoCaretActive,
       hiddenByDialog: lookupPopupHiddenByDialog,
@@ -9727,7 +9791,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 空白想关闭继续看」当成「切词重查」，暂停冻结字幕下反复重查同一句（用户报「点空白一直
     // 重复查一个词」）。exactOnly 让空白 halo 落回 dismiss+续播（恢复 BUG-410 备注承诺的「落
     // 纯空白正常」），点在字上仍切词。悬停换词 / Shift 查词是查词意图，仍用宽容差（不改）。
-    final SubtitleCharHit? hit = _subtitleHitTester.hitTest(
+    final SubtitleCharHit? hit = _pictureSubtitleHitAt(
       globalPos,
       exactOnly: true,
     );
@@ -9774,7 +9838,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 浮层打开时，触摸长按 / 双击字幕上的另一个字 = 换词（与 [_onDismissBarrierTap] 的
   /// 单击换词同一条命中口径与嵌套门控）。不可换词时返回 null，手势退回普通的点击关窗。
   VoidCallback? _barrierTouchLookupAt(Offset globalPos) {
-    final SubtitleCharHit? hit = _subtitleHitTester.hitTest(
+    final SubtitleCharHit? hit = _pictureSubtitleHitAt(
       globalPos,
       exactOnly: true,
     );
@@ -10557,6 +10621,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   bool _dismissTopForegroundLayer() {
     final VideoForegroundLayer? layer = topVideoForegroundLayer(
       hasVisibleDictionaryPopup: _hasVisiblePopup,
+      subtitleBrowserOpen: _subtitleBrowser.isShown,
       controlEditActive: _videoControlEditMode.value,
       controlPopoverOpen: _videoControlPopover.value != null,
       subtitleListVisible: _subtitleListVisible.value,
@@ -10569,6 +10634,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return false;
       case VideoForegroundLayer.dictionaryPopup:
         _popNestedPopupAt(_topVisiblePopupIndex);
+      case VideoForegroundLayer.subtitleBrowser:
+        // 制卡卡片先收，再收整页。
+        if (_subtitleBrowserMine.value != null) {
+          _subtitleBrowserMine.value = null;
+        } else {
+          _subtitleBrowser.close();
+        }
       case VideoForegroundLayer.controlEdit:
         _hideVideoControlEditOverlay(revealControls: false);
       case VideoForegroundLayer.controlPopover:
@@ -10807,6 +10879,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // BUG-1907：Ctrl+F = 开字幕列表并聚焦搜索框。
       searchSubtitleList: () =>
           _runWhenImmersiveAllowsShortcuts(_requestSubtitleListSearch),
+      openSubtitleBrowser: () =>
+          _runWhenImmersiveAllowsShortcuts(_toggleSubtitleBrowser),
       // Shift+L = 切换锁定 / 沉浸模式（TODO-101）。
       toggleImmersiveLock: _toggleImmersiveLock,
       // 'B' = 翻转字幕模糊（TODO-134：从内层独立 CallbackShortcuts 并入注册表）。
@@ -15233,7 +15307,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       return;
     }
     // TODO-173/BUG-231: 双击左/右区先尝试快进/快退（或跳上/下一句）。落在左 / 右
-    // 区（且双击行为已开启）则在此早返回。未锁定或 full 模式下，中带（中间 1/3）
+    // 区（且双击行为已开启）则在此早返回。未锁定或 full 模式下，中带
     // 落空继续走下方平台分流，保留 BUG-221 的双击暂停（移动）/ 全屏（桌面）。
     final bool doubleTapHandled = _handleDoubleTapSeek(
       controlsContext,
@@ -15273,7 +15347,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [videoImmersiveTapRevealsSubtitle]）。点在**已显形的字幕字符**上不算——那一下是
   /// 查词（字幕 overlay 的字符命中），再顺手把这句遮回去就成了「点字查词字幕消失」。
   void _maybeToggleImmersiveSubtitleReveal(Offset globalPosition) {
-    if (_subtitleHitTester.hitTest(globalPosition, exactOnly: true) != null) {
+    if (_pictureSubtitleHitAt(globalPosition, exactOnly: true) != null) {
       return;
     }
     _toggleImmersiveSubtitleReveal();
@@ -15321,12 +15395,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 双击左 / 右区快退 / 快进（TODO-173/BUG-231）。返回 true=已处理（左 / 右区），
-  /// 调用方应早返回、不再走平台默认的暂停 / 全屏；false=落在中带（中间 1/3）或功能
+  /// 调用方应早返回、不再走平台默认的暂停 / 全屏；false=落在中带或功能
   /// 关闭，调用方继续走 BUG-221 的暂停 / 全屏分流。
   ///
   /// 用 [_videoControlsContext] 的 [RenderBox] 把双击点 [globalPosition] 换成本地坐标
   /// 拿 dx 与可视区宽度（`globalToLocal`），按
-  /// 三等分判定：左 1/3 → 后退、右 1/3 → 前进、中间 1/3 → 中带（保留暂停 / 全屏）。
+  /// 每侧宽度（[VideoAsbplayerConfig.doubleTapZonePercent]，默认三等分）判定：左侧 →
+  /// 后退、右侧 → 前进、中间 → 中带（保留暂停 / 全屏）。
   /// [VideoAsbplayerConfig.doubleTapSeekSeconds]：0=关（整体跳过分区）、3/5/10=相对
   /// seek 该秒数、[VideoAsbplayerConfig.kDoubleTapSubtitle]=跳上 / 下一句。
   bool _handleDoubleTapSeek(
@@ -15340,10 +15415,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final double width = renderObject.size.width;
     if (width <= 0) return false;
     final double localDx = renderObject.globalToLocal(globalPosition).dx;
-    final bool left = localDx < width / 3;
-    final bool right = localDx > width * 2 / 3;
-    if (!left && !right) return false; // 中带：落空，交回平台分流。
-    final bool forward = right;
+    final VideoDoubleTapZone zone = resolveVideoDoubleTapZone(
+      dx: localDx,
+      width: width,
+      percent: _asbConfig.doubleTapZonePercent,
+    );
+    // 中带：落空，交回平台分流。
+    if (zone == VideoDoubleTapZone.center) return false;
+    final bool forward = zone == VideoDoubleTapZone.forward;
     // MD3 Expressive：提示改成被点那一侧的涟漪（[VideoM3eDoubleTapRipple]），
     // 取代 OSD 文字条；Apple 保持 OSD（[_VideoChromeSkin.doubleTapFeedback]）。
     void feedback(String label) => _chromeSkin.doubleTapFeedback(

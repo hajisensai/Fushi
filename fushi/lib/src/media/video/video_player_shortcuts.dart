@@ -79,6 +79,7 @@ class VideoPlayerShortcutActions {
     required this.toggleMiniChrome,
     required this.toggleSubtitleList,
     required this.searchSubtitleList,
+    required this.openSubtitleBrowser,
     required this.toggleImmersiveLock,
     required this.toggleSubtitleBlur,
     required this.cycleSubtitleObscure,
@@ -160,6 +161,9 @@ class VideoPlayerShortcutActions {
 
   /// BUG-1907：打开字幕列表并聚焦搜索框（默认 Ctrl+F）。列表已开则只聚焦。
   final VoidCallback searchSubtitleList;
+
+  /// 打开 / 收起全屏字幕浏览器（默认不绑键）。
+  final VoidCallback openSubtitleBrowser;
 
   /// 翻转锁定 / 沉浸模式（TODO-101，默认 Shift+L）。锁定后控制条按钮不再随鼠标/触摸弹出，
   /// 视频纯画面播放，但查词与快捷键仍可用；再按一次（或点常驻解锁按钮）退出。
@@ -285,6 +289,7 @@ const List<ShortcutAction> kVideoAssignableActions = <ShortcutAction>[
   // 字幕显示 / 遮蔽
   ShortcutAction.videoToggleSubtitleList,
   ShortcutAction.videoSearchSubtitleList,
+  ShortcutAction.videoOpenSubtitleBrowser,
   ShortcutAction.videoToggleSubtitleBlur,
   ShortcutAction.videoCycleSubtitleObscure,
   ShortcutAction.videoToggleSubtitleHide,
@@ -353,6 +358,7 @@ Map<ShortcutAction, VoidCallback> videoActionCallbacks(
     ShortcutAction.videoToggleMiniChrome: actions.toggleMiniChrome,
     ShortcutAction.videoToggleSubtitleList: actions.toggleSubtitleList,
     ShortcutAction.videoSearchSubtitleList: actions.searchSubtitleList,
+    ShortcutAction.videoOpenSubtitleBrowser: actions.openSubtitleBrowser,
     ShortcutAction.videoToggleImmersiveLock: actions.toggleImmersiveLock,
     ShortcutAction.videoToggleSubtitleBlur: actions.toggleSubtitleBlur,
     ShortcutAction.videoCycleSubtitleObscure: actions.cycleSubtitleObscure,

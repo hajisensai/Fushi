@@ -2622,6 +2622,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         if (!_listVisible) _toggleList();
         _searchRequests.value++;
       },
+      // 全屏字幕浏览器只在内置播放器页；这里给最接近的字幕列表。
+      openSubtitleBrowser: _toggleList,
       toggleImmersiveLock: noop,
       toggleSubtitleBlur: noop,
       cycleSubtitleObscure: noop,

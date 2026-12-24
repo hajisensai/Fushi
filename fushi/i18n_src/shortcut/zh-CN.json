@@ -127,6 +127,7 @@
   "shortcut_action_video_ocr_frame": "识别当前画面文字（OCR）",
   "shortcut_action_video_open_statistics": "打开观看统计",
   "shortcut_action_video_open_subtitle_align": "打开字幕波形对轴",
+  "shortcut_action_video_open_subtitle_browser": "打开全屏字幕浏览器",
   "shortcut_action_video_pause": "暂停",
   "shortcut_action_video_play": "播放",
   "shortcut_action_video_previous_chapter": "上一章",

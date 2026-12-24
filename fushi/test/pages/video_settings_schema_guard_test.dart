@@ -68,6 +68,7 @@ void main() {
       'video.playback.immersive_mode',
       'video.playback.picture_fit',
       'video.playback.double_tap',
+      'video.playback.double_tap_zone',
       'video.playback.lock_window_aspect',
       'video.playback.long_press_speed',
       'video.playback.seek_seconds',
