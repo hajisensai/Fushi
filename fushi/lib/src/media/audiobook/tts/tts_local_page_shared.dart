@@ -8,10 +8,10 @@
 /// `settings_single_declaration_ratchet_test.dart` 的手搭分组清单。
 library;
 
+import 'dart:math';
+
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
-    show newTtsPresetId, ttsDefaultParams;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -149,6 +149,21 @@ Widget buildTtsLocalRemoveButton({
     label: Text(label),
   ),
 );
+
+/// 新建 / 换引擎时的初始参数：引擎声明的非凭据默认值。
+Map<String, String> ttsDefaultParams(TtsProviderDescriptor descriptor) =>
+    <String, String>{
+      for (final TtsParamSpec spec in descriptor.params)
+        if (spec.kind != TtsParamKind.secret && spec.defaultValue != null)
+          spec.key: spec.defaultValue!,
+    };
+
+/// 新声音预设的 id（随机、不可猜，跨设备不撞）。
+String newTtsPresetId() {
+  final Random random = Random.secure();
+  return 'tts_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
+      '${random.nextInt(1 << 32).toRadixString(36)}';
+}
 
 /// 新建并保存一条指向本机 TTS 服务的声音预设，若当前无默认预设则同时设为回退预设。
 Future<String> createAndSaveTtsLocalVoicePreset({

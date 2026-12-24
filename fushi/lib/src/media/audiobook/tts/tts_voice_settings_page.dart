@@ -10,7 +10,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:math';
 
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart';
@@ -37,6 +36,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/tts/system_tts_provider.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_local_page_shared.dart'
+    show newTtsPresetId, ttsDefaultParams;
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
@@ -65,6 +66,9 @@ import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_local_page.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
+
+export 'package:fushi/src/media/audiobook/tts/tts_local_page_shared.dart'
+    show newTtsPresetId, ttsDefaultParams;
 
 const Duration _kSaveDebounce = Duration(milliseconds: 600);
 
@@ -173,21 +177,6 @@ String? ttsPromptTextFromFileName(String path) {
 /// 「选择文件」复制进来的参考音频所在目录名（app 数据目录下）。
 final String kTtsReferenceAudioDirName =
     AppStorageArea.ttsReferenceAudio.relativePath;
-
-/// 新建 / 换引擎时的初始参数：引擎声明的非凭据默认值。
-Map<String, String> ttsDefaultParams(TtsProviderDescriptor descriptor) =>
-    <String, String>{
-      for (final TtsParamSpec spec in descriptor.params)
-        if (spec.kind != TtsParamKind.secret && spec.defaultValue != null)
-          spec.key: spec.defaultValue!,
-    };
-
-/// 新声音预设的 id（随机、不可猜，跨设备不撞）。
-String newTtsPresetId() {
-  final Random random = Random.secure();
-  return 'tts_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
-      '${random.nextInt(1 << 32).toRadixString(36)}';
-}
 
 /// [openPresetId]：打开后直接定位并编辑这份声音（刚在「本机 GPT-SoVITS」页新建的）。
 Future<void> openTtsVoiceSettingsPage(
