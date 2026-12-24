@@ -25,7 +25,6 @@ void main() {
     'lib/src/pages/implementations/reader_fushi_history_page.dart',
   );
 
-  late String mergeSrc;
   late String importSrc;
   late String homeSrc;
   late String historySrc;
@@ -41,7 +40,6 @@ void main() {
     ]) {
       expect(f.existsSync(), isTrue, reason: '缺失 ${f.path}');
     }
-    mergeSrc = mergeEngine.readAsStringSync();
     importSrc = importDialog.readAsStringSync();
     homeSrc = homeVideo.readAsStringSync();
     historySrc = historyPage.readAsStringSync();
