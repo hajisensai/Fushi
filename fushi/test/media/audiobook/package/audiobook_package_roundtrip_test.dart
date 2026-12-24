@@ -70,7 +70,7 @@ class _Device implements AudioProductionHost {
   final Directory root;
 
   @override
-  final FushiDatabase database = FushiDatabase.forTesting(
+  late final FushiDatabase database = FushiDatabase.forTesting(
     NativeDatabase.memory(
       setup: (raw) => raw.createFunction(
         functionName: 'on_book_insert',
