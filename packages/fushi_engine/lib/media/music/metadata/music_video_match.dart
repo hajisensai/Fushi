@@ -9,7 +9,7 @@
 library;
 
 import 'package:fushi_engine/media/music/metadata/music_metadata_text.dart';
-import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
+import 'package:fushi_engine/media/video/youtube_search.dart'
     show YoutubeSearchHit;
 
 /// `music_videos.kind` 值域（v130 表注释同一组，冻结）。

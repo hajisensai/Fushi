@@ -20,6 +20,7 @@ library;
 
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/youtube_music_identity.dart';
+import 'package:fushi_engine/media/video/youtube_search.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
 /// 标题里描述「视频形态」的括注（`(Official Video)`、`【MV】`、`[Lyrics]` …）：去掉后歌词来源
