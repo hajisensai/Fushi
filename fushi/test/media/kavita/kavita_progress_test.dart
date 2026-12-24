@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
@@ -273,6 +274,7 @@ void main() {
     ({KavitaApi api, List<http.Request> log}) harness({
       int failFirst = 0,
       Map<String, Object?>? serverGet,
+      Future<void>? firstSave,
     }) {
       final List<http.Request> log = <http.Request>[];
       int failed = 0;
@@ -290,6 +292,7 @@ void main() {
               200,
             );
           }
+          if (firstSave != null && log.length == 1) await firstSave;
           if (r.method == 'POST' && failed < failFirst) {
             failed++;
             return http.Response('', 503);
@@ -421,6 +424,34 @@ void main() {
           'p/a',
         );
         sync.dispose();
+      });
+    });
+
+    test('上一次推送在途时关书：关书前翻到的最后一页也推完才算结束', () {
+      fakeAsync((FakeAsync async) {
+        final Completer<void> firstSave = Completer<void>();
+        final h = harness(firstSave: firstSave.future);
+        final KavitaProgressSync sync = KavitaProgressSync(
+          api: h.api,
+          target: target,
+          serverVerified: true,
+        );
+        sync.reportPage(3);
+        unawaited(sync.flush());
+        async.flushMicrotasks();
+        expect(pushedPages(h.log), <int>[3]);
+
+        // 与两个会话的 close() 同序：翻页 → flush → dispose。
+        sync.reportPage(9);
+        bool? ok;
+        sync.flush().then((bool v) {
+          ok = v;
+          sync.dispose();
+        });
+        firstSave.complete();
+        async.flushMicrotasks();
+        expect(pushedPages(h.log), <int>[3, 9]);
+        expect(ok, isTrue);
       });
     });
 
