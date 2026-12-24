@@ -2663,10 +2663,16 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
 
     // 尊重 .ass 时描边与填充分成**整行两遍**：描边遍（含 \shad 阴影 / \blur 辉光）整行
     // 垫底，填充遍整行压顶——libass 先合成整行描边位图再叠整行填充位图。只有确有描边可画
-    // 的 cue 才两遍（`\bord0` 全行 / 无描边基线仍单遍，与历史零差异）。
+    // 的 cue 才两遍（`\bord0` 全行 / 无描边基线仍单遍，与历史零差异）。静态没有描边、由
+    // `\t(\bord)` 动画出描边的行看**当前帧**解析结果：[resolveGlyph] 已按时间把阴影挪到
+    // 描边样式上，这里不跟着开两遍，描边和阴影就都画不出来。
     // 统一外观（非尊重 .ass）开了用户描边时同样两遍。
     final bool twoPass = respect
-        ? _cueHasVisibleOutline(chars.length, markup)
+        ? _cueHasVisibleOutline(chars.length, markup) ||
+              resolvedRows.any(
+                (List<_ResolvedSubtitleGlyph> row) =>
+                    row.any((_ResolvedSubtitleGlyph g) => g.hasStroke),
+              )
         : widget.outlineThickness > 0;
 
     final SubtitleLookupHighlight? highlight = widget.lookupHighlight;
@@ -2691,6 +2697,11 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
           _GlyphPass.fillOnly => g.fillTopStyle,
           _GlyphPass.composite => g.fillTopStyle,
         };
+
+    /// 分段与快路径判定用的模糊键：**与绘制遍无关**，描边遍与填充遍才会切出同一组
+    /// `WidgetSpan`、在同一处断行。[effectiveBlurFor] 只决定某一遍真正施加的模糊值。
+    (double, bool) blurKeyOf(_ResolvedSubtitleGlyph g) =>
+        (g.blurSigma, g.blurSigma > 0 && g.hasStroke);
 
     double effectiveBlurFor(_ResolvedSubtitleGlyph g, _GlyphPass pass) {
       if (g.blurSigma <= 0) return 0;
@@ -2728,6 +2739,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       List<_ResolvedSubtitleGlyph> runGlyphs,
       _GlyphPass pass, {
       required TextDirection textDirection,
+      required TextScaler scaler,
       required StrutStyle? strut,
       required bool attachHits,
       required bool allowHighlight,
@@ -2800,6 +2812,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
               strutStyle: strut,
               textAlign: TextAlign.center,
               textDirection: textDirection,
+              textScaler: scaler,
               textWidthBasis: TextWidthBasis.longestLine,
             )
           : Text.rich(
@@ -2807,6 +2820,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
               strutStyle: strut,
               textAlign: TextAlign.center,
               textDirection: textDirection,
+              textScaler: scaler,
               textWidthBasis: TextWidthBasis.longestLine,
             );
 
@@ -2845,7 +2859,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
           measureSpan,
           strut: strut,
           textDirection: textDirection,
-          textScaler: textScaler,
+          textScaler: scaler,
           maxWidth: measureLimit,
         );
         textWidget = _wrapSpanScale(textWidget, unscaled, scaleX, scaleY);
@@ -2887,45 +2901,40 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       return textWidget;
     }
 
-    Widget buildRow(List<_ResolvedSubtitleGlyph> rowGlyphs, _GlyphPass pass) {
-      if (rowGlyphs.isEmpty) return const SizedBox.shrink();
-      final String rowText = rowGlyphs
+    Widget buildRow(List<_ResolvedSubtitleGlyph> glyphs, _GlyphPass pass) {
+      if (glyphs.isEmpty) return const SizedBox.shrink();
+      final String rowText = glyphs
           .map((_ResolvedSubtitleGlyph g) => g.char)
           .join();
       final TextDirection rowDirection = contentTextDirection(rowText);
-      final StrutStyle? rowStrut = rowStrutOf(rowGlyphs);
       final bool attachHits = registerHits && pass != _GlyphPass.strokeOnly;
       final bool allowHighlight = pass != _GlyphPass.fillOnly;
       final bool allowCaret = pass != _GlyphPass.strokeOnly;
 
-      final bool anyVertical = rowGlyphs.any(
-        (_ResolvedSubtitleGlyph g) => g.isVertical,
-      );
-      final double firstSx = rowGlyphs.first.scaleX;
-      final double firstSy = rowGlyphs.first.scaleY;
-      final bool uniformScale = rowGlyphs.every(
+      final _ResolvedSubtitleGlyph first = glyphs.first;
+      final bool uniformRow = glyphs.every(
         (_ResolvedSubtitleGlyph g) =>
-            g.scaleX == firstSx && g.scaleY == firstSy,
-      );
-      final double firstBlur = effectiveBlurFor(rowGlyphs.first, pass);
-      final bool uniformBlur = rowGlyphs.every(
-        (_ResolvedSubtitleGlyph g) => effectiveBlurFor(g, pass) == firstBlur,
+            !g.isVertical &&
+            g.scaleX == first.scaleX &&
+            g.scaleY == first.scaleY &&
+            blurKeyOf(g) == blurKeyOf(first),
       );
 
       // 快路径（涵盖全部 SRT / VTT / 纯字幕与 99%+ ASS 对白）：整行单一 `Text.rich`，
       // 完整连写塑形、连字、字距、成对标点镜像与 UAX#9 换行重排。
-      if (!anyVertical && uniformScale && uniformBlur) {
+      if (uniformRow) {
         return buildPlainShapedRun(
-          rowGlyphs,
+          glyphs,
           pass,
           textDirection: rowDirection,
-          strut: rowStrut,
+          scaler: textScaler,
+          strut: rowStrutOf(glyphs),
           attachHits: attachHits,
           allowHighlight: allowHighlight,
           allowCaret: allowCaret,
-          blurSigma: firstBlur,
-          scaleX: firstSx,
-          scaleY: firstSy,
+          blurSigma: effectiveBlurFor(first, pass),
+          scaleX: first.scaleX,
+          scaleY: first.scaleY,
           runMaxWidth: maxTextWidth,
         );
       }
@@ -2933,6 +2942,14 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       // 混合特殊 ASS 行（`@` 竖排预旋转字形、行内部分 `\fscx`/`\fscy` 缩放段、
       // 或行内混用不同 `\blur` 值）：普通段仍合并成连续 `TextSpan` 保持塑形，
       // 特殊字形 / 特殊段通过 `WidgetSpan` 嵌入同一段落，保证基线与换行同源。
+      //
+      // 系统字体缩放在这里先折进字号，段落与子段一律 [TextScaler.noScaling]：`RichText` 会
+      // 按 textScaler 把 `WidgetSpan` 的子组件整体再放大一次，子段里的 `Text` 自己又缩放
+      // 一次，特殊段就比正文大一截（描边 / 阴影 / 折行宽也会跟着被放大）。
+      final List<_ResolvedSubtitleGlyph> rowGlyphs = <_ResolvedSubtitleGlyph>[
+        for (final _ResolvedSubtitleGlyph g in glyphs) g.textScaled(textScaler),
+      ];
+      final StrutStyle? rowStrut = rowStrutOf(rowGlyphs);
       final List<InlineSpan> spans = <InlineSpan>[];
       final List<({_SubtitleCharEntry entry, int start, int end})> hitBindings =
           <({_SubtitleCharEntry entry, int start, int end})>[];
@@ -2949,6 +2966,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       int k = 0;
       while (k < rowGlyphs.length) {
         final _ResolvedSubtitleGlyph g = rowGlyphs[k];
+        // 同一段内模糊键一致，段首的有效模糊即整段的有效模糊。
         final double blur = effectiveBlurFor(g, pass);
 
         if (g.isVertical) {
@@ -2960,6 +2978,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             style: glyphStyle,
             strutStyle: g.strut,
             textDirection: TextDirection.ltr,
+            textScaler: TextScaler.noScaling,
           );
           if (blur > 0) {
             glyphWidget = ImageFiltered(
@@ -2968,7 +2987,12 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             );
           }
           if (g.scaleX != 1.0 || g.scaleY != 1.0) {
-            final Size cs = _charSize(g.char, g.fillStyle, g.strut, textScaler);
+            final Size cs = _charSize(
+              g.char,
+              g.fillStyle,
+              g.strut,
+              TextScaler.noScaling,
+            );
             glyphWidget = _wrapSpanScale(glyphWidget, cs, g.scaleX, g.scaleY);
           }
           glyphWidget = _applyVerticalGlyphRotation(
@@ -3022,14 +3046,14 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
           continue;
         }
 
-        if (g.scaleX != 1.0 || g.scaleY != 1.0 || blur > 0) {
-          // 连续同 (scaleX, scaleY, blur) 且非竖排的特殊段合为一段塑形子 `Text.rich`。
+        if (g.scaleX != 1.0 || g.scaleY != 1.0 || g.blurSigma > 0) {
+          // 连续同 (scaleX, scaleY, 模糊键) 且非竖排的特殊段合为一段塑形子 `Text.rich`。
           final int startK = k;
           while (k < rowGlyphs.length &&
               !rowGlyphs[k].isVertical &&
               rowGlyphs[k].scaleX == g.scaleX &&
               rowGlyphs[k].scaleY == g.scaleY &&
-              effectiveBlurFor(rowGlyphs[k], pass) == blur) {
+              blurKeyOf(rowGlyphs[k]) == blurKeyOf(g)) {
             k++;
           }
           final List<_ResolvedSubtitleGlyph> subGlyphs = rowGlyphs.sublist(
@@ -3040,6 +3064,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             subGlyphs,
             pass,
             textDirection: rowDirection,
+            scaler: TextScaler.noScaling,
             strut: rowStrutOf(subGlyphs),
             attachHits: attachHits,
             allowHighlight: allowHighlight,
@@ -3067,7 +3092,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             !rowGlyphs[k].isVertical &&
             rowGlyphs[k].scaleX == 1.0 &&
             rowGlyphs[k].scaleY == 1.0 &&
-            effectiveBlurFor(rowGlyphs[k], pass) == 0 &&
+            rowGlyphs[k].blurSigma == 0 &&
             _samePassStyle(styleForPass(rowGlyphs[k], pass), spanStyle)) {
           final _ResolvedSubtitleGlyph cur = rowGlyphs[k];
           final int uStart = outerUtf16;
@@ -3111,6 +3136,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         strutStyle: rowStrut,
         textAlign: TextAlign.center,
         textDirection: rowDirection,
+        textScaler: TextScaler.noScaling,
         textWidthBasis: TextWidthBasis.longestLine,
       );
 
@@ -3224,7 +3250,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     }
     // 缓存屏障（BUG-797 掉帧型闪烁）：\fad/\t/\move 动画期 [_fadeTicker] 每帧 setState、
     // 播放位置更新也随 controller 通知整树重绘——没有屏障时，上方 Opacity/Transform 每
-    // tick 都把盒内**每字一个**的 ImageFiltered 高斯 saveLayer（双语长句 ~35 个/帧）
+    // tick 都把盒内**每段一个**的 ImageFiltered 高斯 saveLayer（双语长句 ~35 个/帧）
     // 重录重栅格化一遍，掉帧表现为字幕闪/卡。RepaintBoundary 让盒内容成为独立缓存层：
     // 动画只重合成缓存纹理。放在动画包装层之下、盒（含背景/收藏角标）之上；不改布局/
     // 命中几何（[_charEntries] 是 build 期登记，与 paint 无关）。
@@ -3263,7 +3289,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       final double from = rot ?? 0;
       rot = from + (tr.frzToDeg! - from) * tr.progressAt(elapsed, durMs);
     }
-    // 行内静态 \fscx/\fscy 已按 **span 级**语义在 [_buildSubtitleChar] 逐段缩放
+    // 行内静态 \fscx/\fscy 已按 **span 级**语义在 [_buildCueBox] 逐段缩放
     // （行级「最后值生效」会把 `…{\fscx50}。` 整行压扁）；行级只保留 `\t` 缩放动画
     // （TODO-1374 招牌弹入，动画拥有整行）。
     final SubtitleScale? sc = (markup.scale?.isAnimated ?? false)
@@ -3326,8 +3352,8 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
   }
 
-  /// 本 cue 是否有任一 grapheme 会画出描边（静态判定，不看 `\t`/`\ko` 时序）：决定
-  /// [_buildCueBox] 是否走整行两遍绘制。
+  /// 本 cue 是否有任一 grapheme 静态就带描边（不看 `\t`/`\ko` 时序）：[_buildCueBox] 据此
+  /// 让 `\ko` 点亮前后都走整行两遍；`\t(\bord)` 动画出的描边由调用方按当前帧另判。
   bool _cueHasVisibleOutline(int graphemeCount, SubtitleMarkup markup) {
     for (int i = 0; i < graphemeCount; i++) {
       if (_resolveStroke(i, markup).$2 > 0) return true;
@@ -3538,7 +3564,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     return assBlurValueToSigma(blur, _assFontScale(markup));
   }
 
-  /// 解析第 [i] 个 grapheme 的**描边色 + 描边宽**（[_buildSubtitleChar] 的 ASS 尊重分支用）。
+  /// 解析第 [i] 个 grapheme 的**描边色 + 描边宽**（[_buildCueBox] 的 ASS 尊重分支用）。
   ///
   /// respectAssStyle 关：恒返回用户统一 (shadowColor, shadowThickness)——与历史像素级一致。
   /// respectAssStyle 开：描边色取 span.\3c ?? cueStyle.OutlineColour ?? 统一色；描边宽取
@@ -3615,7 +3641,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   }
 
   /// 合并外观默认与覆盖第 [i] 个 grapheme 的 span 样式（**填充层**）。默认统一外观下柔和
-  /// 投影由 [_buildSubtitleChar] 挂到本样式上；尊重 .ass 时描边由其底层 stroke [Text] 单独
+  /// 投影由 [_buildCueBox] 挂到本样式上；尊重 .ass 时描边由其底层 stroke [Text] 单独
   /// 承载、.ass \shad 硬投影由本方法的 `shadows` 提供（BUG-323 / TODO-569 / TODO-1105）。
   ///
   /// respectAssStyle 关 = **纯字幕模式**（BUG-915/1264）：**颜色语义整体归零**——行内 `\c`
@@ -3761,7 +3787,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         resolvedSpan?.family ?? (respect ? span.fontName : null);
     // \1a/\alpha 主填充透明度（respect 时）：施于最终生效的填充色（行内 \c 优先，否则
     // 基线色）。多层卡拉 OK 光晕层 `\1a&HFF&` 抹透明填充、只留模糊描边成辉光；描边层
-    // 由 [_buildSubtitleChar] 单独构建，不受本透明度影响（ASS \1a 仅主填充语义）。
+    // 由 [_buildCueBox] 单独构建，不受本透明度影响（ASS \1a 仅主填充语义）。
     final double? fillOp = respect ? span.fillOpacity : null;
     // 行内 `\c`/`\1c` 主色**必须与 respect 同源门控**（BUG-1285）：纯字幕模式下这是最后一条
     // 穿透的颜色通道——兄弟属性（\3c 描边色、\1a 填充透明度、cueStyle 主色、\t 颜色动画、
@@ -4976,7 +5002,7 @@ List<AudioCue> orderPlainCuesByAuthoredPosition(
 /// ASS `\p` 矢量绘图画笔：路径坐标（归一化分数）减去包围盒左上角后乘 [scaleX]/[scaleY]
 /// 落到本盒局部像素。绘制顺序与文字字形一致：阴影（路径平移拷贝）< 描边（居中
 /// stroke，宽已含 ×2）< 填充；`\bord>0` 时辉光只糊描边 / 阴影层、填充锐利，`\bord==0`
-/// 才糊填充（libass `ass_bitmap.c` 语义，见 [_VideoSubtitleOverlayState._buildSubtitleChar]）。
+/// 才糊填充（libass `ass_bitmap.c` 语义，见 [_VideoSubtitleOverlayState._buildCueBox]）。
 /// 每个 `m` 起一个子路径并隐式闭合；非零环绕（libass 光栅化规则）。
 @visibleForTesting
 class AssDrawingPainter extends CustomPainter {
@@ -5176,6 +5202,41 @@ final class _ResolvedSubtitleGlyph {
   final bool isVertical;
   final double bleedX;
   final double bleedY;
+
+  /// 把系统字体缩放 [scaler] 折进字号与行盒字号（其余几何不变，与 `Text` 自己按
+  /// textScaler 排版等价），供混合特殊段落在 [TextScaler.noScaling] 下排版。
+  _ResolvedSubtitleGlyph textScaled(TextScaler scaler) {
+    if (scaler == TextScaler.noScaling) return this;
+    TextStyle scaled(TextStyle style) => style.fontSize == null
+        ? style
+        : style.copyWith(fontSize: scaler.scale(style.fontSize!));
+    final TextStyle? stroke = strokeStyle;
+    return _ResolvedSubtitleGlyph(
+      graphemeIndex: graphemeIndex,
+      char: char,
+      fillStyle: scaled(fillStyle),
+      strokeStyle: stroke == null ? null : scaled(stroke),
+      fillTopStyle: scaled(fillTopStyle),
+      hasStroke: hasStroke,
+      strut: StrutStyle(
+        fontFamily: strut.fontFamily,
+        fontFamilyFallback: strut.fontFamilyFallback,
+        fontSize: strut.fontSize == null ? null : scaler.scale(strut.fontSize!),
+        height: strut.height,
+        leadingDistribution: strut.leadingDistribution,
+        leading: strut.leading,
+        fontWeight: strut.fontWeight,
+        fontStyle: strut.fontStyle,
+        forceStrutHeight: strut.forceStrutHeight,
+      ),
+      blurSigma: blurSigma,
+      scaleX: scaleX,
+      scaleY: scaleY,
+      isVertical: isVertical,
+      bleedX: bleedX,
+      bleedY: bleedY,
+    );
+  }
 }
 
 /// TODO-1312 / BUG-6391：一个已渲染字幕字符的登记项（[_VideoSubtitleOverlayState._charEntries]

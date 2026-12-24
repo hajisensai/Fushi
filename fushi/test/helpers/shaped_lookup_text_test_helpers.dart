@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 
-import 'package:characters/characters.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/shaped_lookup_text.dart';
@@ -75,6 +74,24 @@ Offset shapedGraphemeCenter(
   within: within,
   occurrence: occurrence,
 ).center;
+
+/// [within] 下第一个折了行的段落里，末行最后一个字右侧、仍在文字框内的空白点。
+Offset shapedRowTrailingBlank(WidgetTester tester, {required Finder within}) {
+  for (final RenderParagraph rp in findRenderParagraphs(
+    tester,
+    within: within,
+  )) {
+    final String plain = rp.text.toPlainText(includeSemanticsLabels: false);
+    if (plain.isEmpty) continue;
+    final GraphemeUtf16Range last = graphemeUtf16Ranges(plain).last;
+    final Rect r = paragraphRangeLocalRect(rp, last.start, last.end);
+    if (r.top < 1 || rp.size.width - r.right < r.width * 2) continue;
+    return rp.localToGlobal(
+      Offset((r.right + r.width + rp.size.width) / 2, r.center.dy),
+    );
+  }
+  fail('No wrapped paragraph with trailing blank space');
+}
 
 /// 在 [within] 下的 [RenderParagraph] 里按视觉位置重建可视行（按 dy 分行、行内按 dx 排）。
 List<String> shapedVisualLines(WidgetTester tester, {Finder? within}) {

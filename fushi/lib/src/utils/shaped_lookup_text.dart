@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:characters/characters.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -73,6 +72,9 @@ Rect paragraphUnionBoxes(List<ui.TextBox> boxes) {
   return union ?? Rect.zero;
 }
 
+/// 单个 HarfBuzz 塑形簇回退扩展的上限（UTF-16 码元）。
+const int _kMaxClusterUnits = 12;
+
 /// 在 [paragraph] 中读取 `[utf16Start, utf16End)` 的选区盒；当 Dart 的
 /// `characters` 把高棉 / 缅甸 / 印度系合字（Unicode 15.1 GB9c `InCB=Linker`
 /// 辅音连缀，如高棉 `ស្តី`、缅甸 `င်္ဂ`）拆成多个子字素簇，导致 SkParagraph 对
@@ -107,21 +109,20 @@ List<ui.TextBox> _selectionBoxesWithClusterFallback(
   for (int i = utf16Start; i < utf16End; i++) {
     if (isClusterBarrier(plain.codeUnitAt(i))) return direct;
   }
-  const int maxClusterUnits = 12;
   int minStart = utf16Start;
   while (minStart > 0 &&
-      utf16End - minStart < maxClusterUnits &&
+      utf16End - minStart < _kMaxClusterUnits &&
       !isClusterBarrier(plain.codeUnitAt(minStart - 1))) {
     minStart--;
   }
   int maxEnd = utf16End;
   while (maxEnd < plain.length &&
-      maxEnd - utf16Start < maxClusterUnits &&
+      maxEnd - utf16Start < _kMaxClusterUnits &&
       !isClusterBarrier(plain.codeUnitAt(maxEnd))) {
     maxEnd++;
   }
   // 按扩幅从小到大寻找最小非空塑形簇。
-  final int maxSpan = math.min(maxClusterUnits, maxEnd - minStart);
+  final int maxSpan = math.min(_kMaxClusterUnits, maxEnd - minStart);
   for (int span = (utf16End - utf16Start) + 1; span <= maxSpan; span++) {
     final int sMin = math.max(minStart, utf16End - span);
     final int sMax = math.min(utf16Start, maxEnd - span);
@@ -194,21 +195,6 @@ Rect paragraphRangeGlobalRect(
   return MatrixUtils.transformRect(paragraph.getTransformTo(null), local);
 }
 
-/// 批量求 [paragraph] 里每个字素簇的局部包围盒（顺序与 [ranges] 一一对应）。
-List<Rect> paragraphGraphemeLocalRects(
-  RenderParagraph paragraph,
-  List<GraphemeUtf16Range> ranges, {
-  ui.BoxHeightStyle boxHeightStyle = ui.BoxHeightStyle.max,
-}) => <Rect>[
-  for (final GraphemeUtf16Range range in ranges)
-    paragraphRangeLocalRect(
-      paragraph,
-      range.start,
-      range.end,
-      boxHeightStyle: boxHeightStyle,
-    ),
-];
-
 /// 按局部坐标在一组字素簇矩形里反查命中的下标：先精确包含，miss 时在半字宽 /
 /// [minTolerance] 欧氏容差内取最近字；空矩形跳过，无命中返回 -1。
 int resolveGraphemeRectHit(
@@ -226,9 +212,7 @@ int resolveGraphemeRectHit(
   for (int i = 0; i < graphemeRects.length; i++) {
     final Rect r = graphemeRects[i];
     if (r.isEmpty) continue;
-    final double dx = point.dx.clamp(r.left, r.right) - point.dx;
-    final double dy = point.dy.clamp(r.top, r.bottom) - point.dy;
-    final double distance = dx * dx + dy * dy;
+    final double distance = _squaredDistanceToRect(r, point);
     if (distance >= bestDistance) continue;
     final double tolerance = (r.width / 2).clamp(minTolerance, double.infinity);
     if (distance <= tolerance * tolerance) {
@@ -237,6 +221,101 @@ int resolveGraphemeRectHit(
     }
   }
   return bestIndex;
+}
+
+/// 在已布局的 [paragraph] 里按局部坐标 [point] 反查命中的字素簇：结果与「对全部
+/// [ranges] 求 [paragraphRangeLocalRect] 再交 [resolveGraphemeRectHit]」一致，但只算指针
+/// 附近的字位。鼠标每移动一次都要反查，长台词 / 源文逐字量全文会卡。
+///
+/// 沿逻辑序二分：先问一段文字的行带离指针多远，够不着就整段跳过，剩下
+/// [_kGraphemeHitLeaf] 个以内才逐字量。判据是真实选区盒，不经
+/// `getPositionForOffset`——那一层在双向混排的方向边界上会落到视觉不相邻的字。
+({int index, Rect rect})? hitParagraphGrapheme(
+  RenderParagraph paragraph,
+  List<GraphemeUtf16Range> ranges,
+  Offset point, {
+  double minTolerance = 4.0,
+}) {
+  if (ranges.isEmpty || !paragraph.attached || !paragraph.hasSize) return null;
+
+  // 第 [from, to) 个字位所在的行带。前后各放宽一个塑形簇，跨段边界的合字也算在内。
+  List<Rect> bandsOf(int from, int to) => mergeParagraphBoxesByLine(
+    paragraph.getBoxesForSelection(
+      TextSelection(
+        baseOffset: math.max(0, ranges[from].start - _kMaxClusterUnits),
+        extentOffset: math.min(
+          ranges.last.end,
+          ranges[to - 1].end + _kMaxClusterUnits,
+        ),
+      ),
+      boxHeightStyle: ui.BoxHeightStyle.max,
+    ),
+  );
+
+  final Map<int, Rect> measured = <int, Rect>{};
+  Rect rectAt(int i) => measured.putIfAbsent(
+    i,
+    () => paragraphRangeLocalRect(paragraph, ranges[i].start, ranges[i].end),
+  );
+
+  // 只留行带满足 [reachable] 的叶段，按逻辑序返回其字位下标。
+  Iterable<int> near(bool Function(Rect band) reachable) sync* {
+    final List<({int from, int to})> stack = <({int from, int to})>[
+      (from: 0, to: ranges.length),
+    ];
+    while (stack.isNotEmpty) {
+      final ({int from, int to}) part = stack.removeLast();
+      if (!bandsOf(part.from, part.to).any(reachable)) continue;
+      if (part.to - part.from <= _kGraphemeHitLeaf) {
+        for (int i = part.from; i < part.to; i++) {
+          yield i;
+        }
+        continue;
+      }
+      final int mid = (part.from + part.to) >> 1;
+      stack
+        ..add((from: mid, to: part.to))
+        ..add((from: part.from, to: mid));
+    }
+  }
+
+  for (final int i in near((Rect band) => band.contains(point))) {
+    final Rect r = rectAt(i);
+    if (!r.isEmpty && r.contains(point)) return (index: i, rect: r);
+  }
+
+  // 字缝 / 行尾：容差是半字宽，行带宽的一半是它的上界。
+  double tolerance2(Rect r) {
+    final double t = math.max(r.width / 2, minTolerance);
+    return t * t;
+  }
+
+  ({int index, Rect rect})? best;
+  double bestDistance = double.infinity;
+  bool reachable(Rect band) {
+    final double d = _squaredDistanceToRect(band, point);
+    return d < bestDistance && d <= tolerance2(band);
+  }
+
+  for (final int i in near(reachable)) {
+    final Rect r = rectAt(i);
+    if (r.isEmpty) continue;
+    final double d = _squaredDistanceToRect(r, point);
+    if (d < bestDistance && d <= tolerance2(r)) {
+      bestDistance = d;
+      best = (index: i, rect: r);
+    }
+  }
+  return best;
+}
+
+/// [hitParagraphGrapheme] 逐字量的叶段大小。
+const int _kGraphemeHitLeaf = 8;
+
+double _squaredDistanceToRect(Rect r, Offset point) {
+  final double dx = point.dx.clamp(r.left, r.right) - point.dx;
+  final double dy = point.dy.clamp(r.top, r.bottom) - point.dy;
+  return dx * dx + dy * dy;
 }
 
 /// 把选区盒按视觉行合并成连续矩形带（按 y 从上到下排列）。

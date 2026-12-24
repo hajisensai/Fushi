@@ -478,7 +478,7 @@ class VideoSubtitleStyle {
   /// 默认阴影/投影**半径**（模糊强度），抄 Niratan（mac 原生日语沉浸 app）字幕默认的
   /// `shadowRadius = 3`（其设置滑杆范围 0..10）。BUG-323 时代这里是 5px「硬描边粗细」；
   /// 现按用户要求改回 Niratan 的柔和投影观感——渲染改为单层高斯 drop shadow（见
-  /// [buildSubtitleSoftShadow] 与 [VideoSubtitleOverlay._buildSubtitleChar]），3 就是那层
+  /// [buildSubtitleSoftShadow] 与 [VideoSubtitleOverlay._buildCueBox]），3 就是那层
   /// 软阴影的模糊半径。仍跟随 UI scale（[resolveShadowThickness]）。
   static const double defaultShadowThickness = 3;
 
@@ -757,7 +757,7 @@ class VideoSubtitleStyle {
 
 /// 字幕正文的**柔和投影**：把 [thickness]（阴影半径）渲染成**单层**高斯 drop shadow，
 /// 挂在正文 fill [Text] 的 `style.shadows` 上（见
-/// [VideoSubtitleOverlay._buildSubtitleChar]）。[thickness] <= 0 返回空列表（无投影）。
+/// [VideoSubtitleOverlay._buildCueBox]）。[thickness] <= 0 返回空列表（无投影）。
 ///
 /// **偏移恒为零（BUG-1603）**：投影环绕字形四周，观感是「字后面一团柔和黑影」。
 ///
@@ -786,7 +786,7 @@ List<Shadow> buildSubtitleSoftShadow(Color color, double thickness) {
 
 /// 字幕**真描边**画笔（BUG-323 / TODO-569）：把宽度 [thickness] 渲染成沿字形轮廓的单层
 /// 描边，由底层 stroke [Text] 用本画笔描出、上层 fill [Text] 填正文（见
-/// [VideoSubtitleOverlay._buildSubtitleChar] 的 ASS 尊重分支）。[thickness] <= 0 返回 null。
+/// [VideoSubtitleOverlay._buildCueBox] 的 ASS 尊重分支）。[thickness] <= 0 返回 null。
 ///
 /// 适用范围（TODO-1105 后收窄）：现仅供**「尊重 .ass 自带样式」路径**画 .ass 的 `\bord`/
 /// `Outline` 硬描边——那是 .ass 文件明示的描边语义，必须用沿轮廓的真描边忠实还原。**默认

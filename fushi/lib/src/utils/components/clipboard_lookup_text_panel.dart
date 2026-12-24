@@ -540,14 +540,13 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     if (paragraph == null || !paragraph.attached || !paragraph.hasSize) {
       return null;
     }
-    final Offset localPoint = paragraph.globalToLocal(globalPosition);
-    final List<Rect> rects = paragraphGraphemeLocalRects(
+    final ({int index, Rect rect})? hit = hitParagraphGrapheme(
       paragraph,
       _lastRanges,
+      paragraph.globalToLocal(globalPosition),
     );
-    final int hit = resolveGraphemeRectHit(rects, localPoint);
-    if (hit < 0) return null;
-    return (index: hit, paragraph: paragraph, localRect: rects[hit]);
+    if (hit == null) return null;
+    return (index: hit.index, paragraph: paragraph, localRect: hit.rect);
   }
 
   void _handleTapAt(Offset globalPosition, BuildContext panelContext) {

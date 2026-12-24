@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart'
     show FushiDividerControl;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -20,6 +21,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-3225 同一 PR 的顶部区域 M3E 化（app 外查词窗 popup_dictionary_page）：
@@ -275,22 +277,22 @@ void main() {
         ),
       ),
     );
-    final DecoratedBox box = tester.widget<DecoratedBox>(
-      // 最近的一层；再往外是页面转场层自己的。
-      find
-          .ancestor(of: find.text('こ'), matching: find.byType(DecoratedBox))
-          .first,
+    final RenderShapedParagraphDecoration decoration = tester
+        .renderObject<RenderShapedParagraphDecoration>(
+          find.byType(ShapedParagraphDecoration),
+        );
+    expect(decoration.highlight?.color, theme.colorScheme.primaryContainer);
+    expect(
+      (decoration.highlight?.utf16Start, decoration.highlight?.utf16End),
+      (0, 2),
+      reason: '底色只垫命中的「こも」',
     );
     expect(
-      (box.decoration as BoxDecoration).color,
-      theme.colorScheme.primaryContainer,
-    );
-    expect(
-      tester.widget<Text>(find.text('こ')).style?.color,
+      shapedGraphemeStyle(tester, 'こ').color,
       theme.colorScheme.onPrimaryContainer,
     );
     expect(
-      tester.widget<Text>(find.text('る')).style?.color,
+      shapedGraphemeStyle(tester, 'る').color,
       theme.colorScheme.onSurface,
       reason: '命中段外的字保持正文色',
     );

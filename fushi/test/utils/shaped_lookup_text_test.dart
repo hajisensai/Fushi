@@ -21,6 +21,35 @@ AudioCue _cue(String text, {int startMs = 0, int endMs = 5000}) => AudioCue()
   ..endMs = endMs
   ..audioFileIndex = 0;
 
+/// 数一次命中反查问了多少次选区盒。
+class _CountingRichText extends RichText {
+  _CountingRichText({required super.text, required super.textDirection});
+
+  @override
+  _CountingParagraph createRenderObject(BuildContext context) =>
+      _CountingParagraph(text, textDirection: textDirection!);
+}
+
+class _CountingParagraph extends RenderParagraph {
+  _CountingParagraph(super.text, {required super.textDirection});
+
+  int queries = 0;
+
+  @override
+  List<TextBox> getBoxesForSelection(
+    TextSelection selection, {
+    BoxHeightStyle boxHeightStyle = BoxHeightStyle.tight,
+    BoxWidthStyle boxWidthStyle = BoxWidthStyle.tight,
+  }) {
+    queries++;
+    return super.getBoxesForSelection(
+      selection,
+      boxHeightStyle: boxHeightStyle,
+      boxWidthStyle: boxWidthStyle,
+    );
+  }
+}
+
 void main() {
   // 反馈 m7ADreEfaA（GitHub #5522）截图里的真实波斯语台词。
   const String persianLine = 'و تو رو مسئول همه کارا قرار داد';
@@ -86,9 +115,9 @@ void main() {
           ranges[graphemeIndex].end,
         ).center.dx;
 
-        final int idxFirstVav = 0; // و
+        const int idxFirstVav = 0; // و
         final int idxMasulStart = persianLine.indexOf('مسئول');
-        final int idxDadEnd = persianLine.length - 1;
+        const int idxDadEnd = persianLine.length - 1;
         expect(centerX(idxFirstVav), greaterThan(centerX(idxMasulStart)));
         expect(centerX(idxMasulStart), greaterThan(centerX(idxDadEnd)));
         // 词「مسئول」内部字母严格从右往左。
@@ -360,6 +389,91 @@ void main() {
       expect(shapes[1].outsets, const EdgeInsets.fromLTRB(3, 2, 0, 2));
       expect(shapes[1].radius.topLeft, const Radius.circular(4));
       expect(shapes[1].radius.topRight, Radius.zero);
+    });
+  });
+
+  group('hitParagraphGrapheme 只量指针附近的字位', () {
+    Future<_CountingParagraph> pump(
+      WidgetTester tester,
+      String text, {
+      required double width,
+      TextDirection direction = TextDirection.ltr,
+    }) async {
+      await tester.pumpWidget(
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            child: _CountingRichText(
+              text: TextSpan(text: text, style: const TextStyle(fontSize: 16)),
+              textDirection: direction,
+            ),
+          ),
+        ),
+      );
+      return tester.renderObject<_CountingParagraph>(
+        find.byType(_CountingRichText),
+      );
+    }
+
+    ({int index, Rect rect})? fullScan(
+      RenderParagraph rp,
+      List<GraphemeUtf16Range> ranges,
+      Offset point,
+    ) {
+      final List<Rect> rects = <Rect>[
+        for (final GraphemeUtf16Range r in ranges)
+          paragraphRangeLocalRect(rp, r.start, r.end),
+      ];
+      final int hit = resolveGraphemeRectHit(rects, point);
+      return hit < 0 ? null : (index: hit, rect: rects[hit]);
+    }
+
+    for (final (String name, String text, TextDirection direction)
+        in <(String, String, TextDirection)>[
+          ('CJK 折行', '今日は晴れ、明日は雨。' * 6, TextDirection.ltr),
+          (
+            '双向混排',
+            'سلام Hello World $persianLine (abc 123) ' * 3,
+            TextDirection.rtl,
+          ),
+          ('高棉合字', 'សួស្តីនេះ សួស្តី ' * 5, TextDirection.ltr),
+          ('显式换行 + emoji', '短い\n\nあ👨‍👩‍👧‍👦い\nうえおかきくけこ', TextDirection.ltr),
+        ]) {
+      testWidgets('$name：与逐字全量结果一致', (WidgetTester tester) async {
+        final _CountingParagraph rp = await pump(
+          tester,
+          text,
+          width: 230,
+          direction: direction,
+        );
+        final List<GraphemeUtf16Range> ranges = graphemeUtf16Ranges(text);
+        for (double y = -7; y < rp.size.height + 8; y += 5) {
+          for (double x = -9; x < rp.size.width + 10; x += 7) {
+            final Offset point = Offset(x, y);
+            expect(
+              hitParagraphGrapheme(rp, ranges, point),
+              fullScan(rp, ranges, point),
+              reason: '$point',
+            );
+          }
+        }
+      });
+    }
+
+    testWidgets('2000 字：命中与行尾空白都只问几十次选区盒', (WidgetTester tester) async {
+      final String text = '${'永' * 1995}\n短い文末';
+      final _CountingParagraph rp = await pump(tester, text, width: 500);
+      final List<GraphemeUtf16Range> ranges = graphemeUtf16Ranges(text);
+      final Rect middle = paragraphRangeLocalRect(rp, 1000, 1001);
+      for (final (Offset point, int? index) in <(Offset, int?)>[
+        (middle.center, 1000),
+        (Offset(rp.size.width - 2, rp.size.height - 2), null),
+      ]) {
+        rp.queries = 0;
+        expect(hitParagraphGrapheme(rp, ranges, point)?.index, index);
+        expect(rp.queries, lessThan(150));
+      }
     });
   });
 }

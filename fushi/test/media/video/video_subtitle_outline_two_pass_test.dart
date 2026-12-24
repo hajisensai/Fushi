@@ -1,9 +1,11 @@
 // BUG-2541 / BUG-6391：尊重 .ass 时描边与填充分成整行两遍——底层整行塑形描边，
 // 上层整行塑形填充（描边不啃相邻字填充，且阿拉伯 / 波斯连写轮廓保持连续）。
 // 另：缩放后描边宽不再被 0.5 下限截断。
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,6 +31,7 @@ List<AudioCue> _parse(String dialogue) =>
 Future<void> _pump(
   WidgetTester tester,
   List<AudioCue> cues, {
+  double width = 1920,
   double height = 1080,
 }) async {
   tester.view.physicalSize = const Size(1920, 1080);
@@ -45,7 +48,7 @@ Future<void> _pump(
     MaterialApp(
       home: Scaffold(
         body: SizedBox(
-          width: 1920,
+          width: width,
           height: height,
           child: VideoSubtitleOverlay(controller: c, respectAssStyle: true),
         ),
@@ -54,6 +57,15 @@ Future<void> _pump(
   );
   await tester.pump();
 }
+
+/// [ch] 在每一遍里的全局矩形（按绘制序）。混合 blur 行的描边遍里，没有描边的段用透明
+/// 画笔占位、模糊段又各自成段，按遍数而不是按样式取。
+List<Rect> _passRects(WidgetTester tester, String ch, Finder within) => <Rect>[
+  for (final RenderParagraph rp in findRenderParagraphs(tester, within: within))
+    if (rp.text.toPlainText(includeSemanticsLabels: false).indexOf(ch)
+        case final int at when at >= 0)
+      paragraphRangeGlobalRect(rp, at, at + ch.length),
+];
 
 void main() {
   testWidgets('带描边的行：整行描边层先于整行填充层（两遍几何同构，描边不压相邻字填充）', (
@@ -109,4 +121,55 @@ void main() {
       reason: '旧 clamp(0.5, 24) 会把它抬成 1.0，相对字身粗一个量级',
     );
   });
+
+  testWidgets('静态无描边、\\t(\\bord) 动画出描边：动画中途描边与阴影都画得出来', (
+    WidgetTester tester,
+  ) async {
+    await _pump(
+      tester,
+      _parse(
+        r'Dialogue: 0,0:00:00.00,0:00:02.00,Bord2,,0,0,0,,'
+        r'{\bord0\shad4\t(0,1000,\bord4)}あ',
+      ),
+    );
+    final TextStyle? stroke = maybeShapedGraphemeStyle(
+      tester,
+      'あ',
+      within: find.byType(VideoSubtitleOverlay),
+      strokePass: true,
+    );
+    expect(stroke, isNotNull, reason: '动画中途已有描边宽，必须有描边遍');
+    expect(stroke!.foreground!.strokeWidth, closeTo(2 * 2, 0.01));
+    expect(stroke.shadows, isNotEmpty, reason: '阴影随描边遍垫底');
+    expect(
+      shapedGraphemeStyle(
+        tester,
+        'あ',
+        within: find.byType(VideoSubtitleOverlay),
+      ).shadows,
+      anyOf(isNull, isEmpty),
+    );
+  });
+
+  // 混用不同 `\blur`、或同一 `\blur` 下只有部分字带描边：描边遍与填充遍要在同一处断行。
+  for (final (String name, String line) in <(String, String)>[
+    ('行内混用 blur', r'{\blur3}あいうえおかきくけこさし{\blur0}なにぬねのはひふへほまみ'),
+    ('同一 blur 部分字有描边', r'{\blur3}あいうえおかきくけこさし{\bord0}なにぬねのはひふへほまみ'),
+  ]) {
+    testWidgets('$name 且需折行：描边遍与填充遍逐字矩形重合', (WidgetTester tester) async {
+      await _pump(
+        tester,
+        _parse('Dialogue: 0,0:00:00.00,0:00:02.00,Bord2,,0,0,0,,$line'),
+        width: 900,
+        height: 1080,
+      );
+      final Finder overlay = find.byType(VideoSubtitleOverlay);
+      expect(shapedVisualLines(tester, within: overlay).length, greaterThan(1));
+      for (final String ch in 'あいうえおかきくけこさしなにぬねのはひふへほまみ'.characters) {
+        final List<Rect> rects = _passRects(tester, ch, overlay);
+        expect(rects, hasLength(2), reason: '$ch 描边遍 + 填充遍各一');
+        expect(rects[0], rects[1], reason: '$ch 两遍错位');
+      }
+    });
+  }
 }

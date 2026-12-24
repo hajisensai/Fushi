@@ -135,6 +135,8 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph, RenderProxyBox;
 import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:fushi/src/utils/shaped_lookup_text.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart'
+    show SubtitleGlyphHitArea;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
@@ -5512,9 +5514,7 @@ class _TexthookerLine extends ConsumerWidget {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final String source =
         line.sourceLabel ?? texthookerLineSourceLabel(line.source);
-    // 台词字体在**行级**解析一次再传给每个 [_WordSpan]：一行有几十个词，若每个词
-    // 各自 watch(appProvider)，AppModel 每次 notifyListeners 都会把整行逐词重建。
-    // 样式与命中度量必须同源——字宽变了命中矩形要跟着变，否则点击位置和看到的字错开。
+    // 台词字体在**行级**解析一次再传给正文（[_TexthookerLineText] 按换行拆出的每一排共用）。
     final TextStyle? wordStyle = ref.watch(gameTextFontProvider)(
       Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
     );
@@ -5987,11 +5987,13 @@ class _TexthookerShapedRowState extends State<_TexthookerShapedRow> {
     if (paragraph == null || !paragraph.attached || !paragraph.hasSize) {
       return null;
     }
-    final Offset local = paragraph.globalToLocal(globalPosition);
-    final List<Rect> rects = paragraphGraphemeLocalRects(paragraph, _ranges);
-    final int hit = resolveGraphemeRectHit(rects, local);
-    if (hit < 0) return null;
-    return (index: hit, paragraph: paragraph, localRect: rects[hit]);
+    final ({int index, Rect rect})? hit = hitParagraphGrapheme(
+      paragraph,
+      _ranges,
+      paragraph.globalToLocal(globalPosition),
+    );
+    if (hit == null) return null;
+    return (index: hit.index, paragraph: paragraph, localRect: hit.rect);
   }
 
   @override
@@ -6061,20 +6063,26 @@ class _TexthookerShapedRowState extends State<_TexthookerShapedRow> {
             setState(() => _hoveredGrapheme = null);
           }
         },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: (TapUpDetails details) {
-            final ({int index, RenderParagraph paragraph, Rect localRect})?
-            hit = _hitAt(details.globalPosition);
-            if (hit == null) return;
-            final GraphemeUtf16Range range = _ranges[hit.index];
-            final Rect globalRect = MatrixUtils.transformRect(
-              hit.paragraph.getTransformTo(null),
-              hit.localRect,
-            );
-            widget.onTapChar(widget.sourceOffset + range.start, globalRect);
-          },
-          child: content,
+        // 文字框里没有字的地方（折行行尾、短排右侧）不收指针，单击落到外层台词卡片
+        // 上选行 / 开行；收了再在回调里忽略，会赢下竞技场把卡片的点击吞掉。
+        child: SubtitleGlyphHitArea(
+          hitTestChar: (Offset globalPosition) =>
+              _hitAt(globalPosition) != null,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (TapUpDetails details) {
+              final ({int index, RenderParagraph paragraph, Rect localRect})?
+              hit = _hitAt(details.globalPosition);
+              if (hit == null) return;
+              final GraphemeUtf16Range range = _ranges[hit.index];
+              final Rect globalRect = MatrixUtils.transformRect(
+                hit.paragraph.getTransformTo(null),
+                hit.localRect,
+              );
+              widget.onTapChar(widget.sourceOffset + range.start, globalRect);
+            },
+            child: content,
+          ),
         ),
       ),
     );
