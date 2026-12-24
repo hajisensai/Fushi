@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, BoxParentData, RenderShiftedBox;
+import 'package:fushi/src/utils/components/fushi_icon_button.dart'
+    show FushiTouchTargetBand;
 import 'package:material_ui/material_ui.dart';
 
 /// 触控平台（[ThemeData.materialTapTargetSize] 为 padded，即 Android / iOS）上把
