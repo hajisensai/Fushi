@@ -111,7 +111,7 @@ class _FakeEngine implements ScreenOcrExternalEngine {
 
   final MokuroImage page;
   String? blocked;
-  Exception? error;
+  Object? error;
   final List<Uint8List> images = <Uint8List>[];
 
   @override
@@ -123,6 +123,7 @@ class _FakeEngine implements ScreenOcrExternalEngine {
   @override
   Future<MokuroImage> recognize(Uint8List image) async {
     images.add(image);
+    // ignore: only_throw_errors
     if (error != null) throw error!;
     return page;
   }
