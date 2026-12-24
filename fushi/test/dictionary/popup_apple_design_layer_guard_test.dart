@@ -133,11 +133,8 @@ void main() {
 
   final String js = File('assets/popup/popup.js').readAsStringSync();
 
-  String jsFunction(String signature) {
-    final int at = js.indexOf(signature);
-    expect(at, isNonNegative, reason: '缺少 $signature');
-    return js.substring(at, js.indexOf('\n}\n', at));
-  }
+  String jsFunction(String signature) =>
+      methodBody(js, signature, lexicon: SourceLexicon.js);
 
   test('multi-column geometry keys off the effective column count', () {
     final String body = jsFunction('function updateEffectiveDictColumns()');
@@ -153,12 +150,16 @@ void main() {
   });
 
   test('Apple design system renders SF glyphs, Material keeps its paths', () {
-    final String table = js.substring(
-      js.indexOf('const APPLE_ICON_PATHS = {'),
-      js.indexOf('\n};\n', js.indexOf('const APPLE_ICON_PATHS = {')),
+    final String table = balancedBlockFrom(
+      js,
+      anchorIndex(js, 'const APPLE_ICON_PATHS = {', lexicon: SourceLexicon.js),
+      lexicon: SourceLexicon.js,
     );
-    final int iconsAt = js.indexOf('const ICON_PATHS = {');
-    final String material = js.substring(iconsAt, js.indexOf('\n};', iconsAt));
+    final String material = balancedBlockFrom(
+      js,
+      anchorIndex(js, 'const ICON_PATHS = {', lexicon: SourceLexicon.js),
+      lexicon: SourceLexicon.js,
+    );
     for (final RegExpMatch m in RegExp(
       r'^    (\w+):',
       multiLine: true,

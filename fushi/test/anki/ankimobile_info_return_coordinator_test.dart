@@ -16,6 +16,8 @@ import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
+import '../helpers/source_guard.dart';
+
 // BUG-2493：iOS 上 AnkiMobile `infoForAdding` 往返回到 Fushi 后牌组/笔记类型不刷新。
 // 此前整条回传链只有一个入口——`fushi://ankiFetch` 回调——它没送达（或到得比预期
 // 晚）时没有任何兜底，设置页永远挂着「已打开 AnkiMobile，请去同意」；而开了
@@ -426,12 +428,7 @@ void main() {
         for (final RegExpMatch m in classRe.allMatches(src)) {
           final String name = m.group(1)!;
           if (name == 'AnkiMobileRepository') continue;
-          final int bodyStart = m.end;
-          final int bodyEnd = src.indexOf(RegExp(r'\nclass\s'), bodyStart);
-          final String body = src.substring(
-            bodyStart,
-            bodyEnd < 0 ? src.length : bodyEnd,
-          );
+          final String body = balancedBlockFrom(src, m.start);
           if (innerFieldRe.hasMatch(body)) wrappers.add(name);
         }
       }
@@ -448,13 +445,9 @@ void main() {
       final String resolver = File(
         'lib/src/anki/ankimobile_repository.dart',
       ).readAsStringSync();
-      final int fnStart = resolver.indexOf(
+      final String fnBody = methodBody(
+        resolver,
         'AnkiMobileRepository? resolveAnkiMobileRepository(',
-      );
-      expect(fnStart, greaterThan(-1));
-      final String fnBody = resolver.substring(
-        fnStart,
-        resolver.indexOf('\n}\n', fnStart),
       );
       for (final String wrapper in wrappers) {
         expect(
@@ -488,13 +481,10 @@ void main() {
     });
 
     test('iOS 回到前台走 appResumed 兜底', () {
-      const String anchor =
-          'void didChangeAppLifecycleState(AppLifecycleState state)';
-      final int start = src.indexOf(anchor);
-      expect(start, greaterThan(-1), reason: '锚点漂移，守卫失效');
-      final int end = src.indexOf('\n  }\n', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = methodBody(
+        src,
+        'void didChangeAppLifecycleState(AppLifecycleState state)',
+      );
       expect(body, contains('AppLifecycleState.resumed'));
       expect(body, contains('AnkiMobileInfoReturnTrigger.appResumed'));
     });

@@ -162,13 +162,10 @@ void main() {
 
     // 取整个 SimpleEntryAccumulator 类体。不要用「锚点 + 固定字符数」的窗口：
     // 注释一增删窗口就够不到目标，本守卫就这么误红过一次。
-    String accumulatorBody() {
-      final int at = importer.indexOf('class SimpleEntryAccumulator');
-      expect(at, greaterThan(0), reason: '累加器不在了，守卫需更新');
-      final int end = importer.indexOf('\n};', at);
-      expect(end, greaterThan(at), reason: '找不到累加器类体结尾，守卫需更新');
-      return importer.substring(at, end);
-    }
+    String accumulatorBody() => balancedBlockFrom(
+      importer,
+      anchorIndex(importer, 'class SimpleEntryAccumulator'),
+    );
 
     test('simple entries（MDX/DSL 整本词典流）用 kMaxTotalEntries 而非 per-bank', () {
       // 上限住在 SimpleEntryAccumulator::add()。MDX 导入改成流式之后，整词典流
@@ -194,16 +191,10 @@ void main() {
     });
 
     test('整表入口与流式入口共用同一条 per-entry 逻辑', () {
-      final int at = importer.indexOf(
+      final String body = methodBody(
+        importer,
         'ImportResult dictionary_importer::write_simple_dict(',
       );
-      expect(at, greaterThan(0), reason: 'write_simple_dict 不在了，守卫需更新');
-      // 取到函数体结束，不用「锚点 + 固定字符数」——上面 accumulatorBody() 的注释
-      // 已经记过这个教训，这条当时漏改：余量只有 243 字符，给 write_simple_dict
-      // 补一段注释就够不到目标了（实测在 CI 的真单测门上红了一次）。
-      final int end = importer.indexOf('\n}', at);
-      expect(end, greaterThan(at), reason: '找不到 write_simple_dict 结尾，守卫需更新');
-      final String body = importer.substring(at, end);
       expect(
         body.contains('SimpleEntryAccumulator accumulator(sink.blobs)'),
         isTrue,
@@ -235,9 +226,7 @@ void main() {
       // lastIndexOf：文件里先有一条前向声明（import_mdx 要用），定义在后面。
       final int fa = importer.lastIndexOf('void finish_simple_dict(');
       expect(fa, greaterThan(0), reason: 'finish_simple_dict 不在了，守卫需更新');
-      final int fe = importer.indexOf('\n}', fa);
-      expect(fe, greaterThan(fa), reason: '找不到 finish_simple_dict 结尾');
-      final String finishBody = importer.substring(fa, fe);
+      final String finishBody = balancedBlockFrom(importer, fa);
       expect(
         finishBody.contains('glossary_buf'),
         isFalse,
