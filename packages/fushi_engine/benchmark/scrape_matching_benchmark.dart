@@ -284,7 +284,11 @@ void _identity(_Staged s) {
   final VideoNameInfo parsed = parseVideoFilename(
     p.basename(storedPathNamingText(work.members.first.videoPath)),
   );
-  videoScrapeParsedSeason(work, parsed);
+  videoScrapeParsedSeason(
+    work,
+    parsed,
+    videoScrapeFileKeys(work, const <String, int>{}),
+  );
   videoScrapeParsedYear(work);
   final CanonicalScrapeIdentityDecision canonical =
       evaluateCanonicalScrapeIdentity(
