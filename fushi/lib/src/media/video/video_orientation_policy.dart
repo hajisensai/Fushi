@@ -15,10 +15,10 @@ import 'package:flutter/services.dart' show DeviceOrientation;
 
 /// 进入视频时用什么方向（设置项，键 `video_entry_orientation`）。
 enum VideoEntryOrientation {
-  /// 始终横屏。
+  /// 横屏（默认，老用户习惯不变）。
   landscape('landscape'),
 
-  /// 按视频比例（默认）：竖版视频（宽 < 高）竖屏，其余（含比例未知）横屏。
+  /// 按视频比例：竖版视频（宽 < 高）竖屏，其余横屏。比例没出来之前先横屏。
   videoAspect('video_aspect'),
 
   /// 跟随手机旋转（竖屏 + 两个横屏，不含倒置）。
@@ -26,20 +26,15 @@ enum VideoEntryOrientation {
 
   const VideoEntryOrientation(this.storageValue);
 
-  /// 未设置 / 未知值时的出厂默认（单点真相源，读取端与设置页 `defaultValue` 共用）：
-  /// 横屏片源行为与 `landscape` 一致，竖屏视频（Shorts / 竖版切片）自动竖屏。
-  static const VideoEntryOrientation defaultOrientation =
-      VideoEntryOrientation.videoAspect;
-
   /// 落库值（冻结，不随枚举名改）。
   final String storageValue;
 
-  /// 解析落库值；未知 / 空值回落默认 [defaultOrientation]。
+  /// 解析落库值；未知 / 空值回落默认 [landscape]。
   static VideoEntryOrientation fromStorage(String? value) {
     for (final VideoEntryOrientation v in VideoEntryOrientation.values) {
       if (v.storageValue == value) return v;
     }
-    return defaultOrientation;
+    return VideoEntryOrientation.landscape;
   }
 }
 

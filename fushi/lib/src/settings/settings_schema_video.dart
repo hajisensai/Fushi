@@ -1223,7 +1223,7 @@ SettingsDestination buildVideoPictureDestination() {
                 value,
               );
             },
-            defaultValue: VideoEntryOrientation.defaultOrientation.storageValue,
+            defaultValue: VideoEntryOrientation.landscape.storageValue,
           ),
           SettingsSwitchItem(
             id: 'video.playback.portrait_subtitle_list',

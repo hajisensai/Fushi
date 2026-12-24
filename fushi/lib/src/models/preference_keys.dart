@@ -1033,7 +1033,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'video_download_subscription_auto_disable_days',
   // String（VideoEntryOrientation.storageValue，拍板台 P9AS-fvjJh）：手机 / 平板
-  // 进入视频时的方向——`video_aspect` 按视频比例（默认）/ `landscape` 横屏 /
+  // 进入视频时的方向——`landscape` 横屏（默认）/ `video_aspect` 按视频比例 /
   // `sensor` 跟随手机旋转。桌面不读。
   'video_entry_orientation',
   'video_fit_mode',

@@ -45,7 +45,7 @@ class _TestAnkiRepo extends BaseAnkiRepository {
 }
 
 /// PR 2「默认即好用」（A 档）回归守卫：
-/// - A1: 移动端进入视频默认按视频比例（`video_aspect`），兼容显式旧值；
+/// - A1: 移动端进入视频默认仍是横屏（`landscape`，拍板台 P9AS-fvjJh「默认方向不改」）；
 /// - A2: 移动端默认记住每部作品的横竖屏方向（`true`），兼容显式关；
 /// - A3: 制卡「作品名标签挂在分类标签下」新装默认开、老用户升级保留关，
 ///       遵循 `PrefPolicy.installScopedLocal`、Profile 快照与备份清理契约。
@@ -69,14 +69,14 @@ void main() {
       await db.close();
     });
 
-    test('全新库：进入方向默认 video_aspect、记住每部作品方向默认 true', () {
+    test('全新库：进入方向默认 landscape、记住每部作品方向默认 true', () {
       expect(
         prefs.videoEntryOrientation,
-        VideoEntryOrientation.videoAspect.storageValue,
+        VideoEntryOrientation.landscape.storageValue,
       );
       expect(
         VideoEntryOrientation.fromStorage(prefs.videoEntryOrientation),
-        VideoEntryOrientation.videoAspect,
+        VideoEntryOrientation.landscape,
       );
       expect(prefs.videoRememberOrientation, isTrue);
     });
@@ -96,13 +96,13 @@ void main() {
 
     test('显式保存过的偏好值原样保留（老用户手动选择不被覆盖）', () async {
       await prefs.setVideoEntryOrientation(
-        VideoEntryOrientation.landscape.storageValue,
+        VideoEntryOrientation.videoAspect.storageValue,
       );
       await prefs.setVideoRememberOrientation(false);
 
       expect(
         prefs.videoEntryOrientation,
-        VideoEntryOrientation.landscape.storageValue,
+        VideoEntryOrientation.videoAspect.storageValue,
       );
       expect(prefs.videoRememberOrientation, isFalse);
     });

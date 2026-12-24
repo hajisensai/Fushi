@@ -14,18 +14,18 @@ void main() {
       expect(VideoEntryOrientation.videoAspect.storageValue, 'video_aspect');
     });
 
-    test('unknown / empty falls back to defaultOrientation (videoAspect)', () {
+    test('unknown / empty falls back to landscape (old users unchanged)', () {
       expect(
         VideoEntryOrientation.fromStorage(null),
-        VideoEntryOrientation.videoAspect,
+        VideoEntryOrientation.landscape,
       );
       expect(
         VideoEntryOrientation.fromStorage(''),
-        VideoEntryOrientation.videoAspect,
+        VideoEntryOrientation.landscape,
       );
       expect(
         VideoEntryOrientation.fromStorage('bogus'),
-        VideoEntryOrientation.videoAspect,
+        VideoEntryOrientation.landscape,
       );
     });
 
@@ -44,18 +44,15 @@ void main() {
   });
 
   group('resolveVideoOrientationLock', () {
-    test(
-      'explicit landscape entry stays landscape regardless of the video',
-      () {
-        expect(
-          resolveVideoOrientationLock(
-            entry: VideoEntryOrientation.landscape,
-            videoAspectRatio: 9 / 16,
-          ),
-          VideoOrientationLock.landscape,
-        );
-      },
-    );
+    test('default entry is landscape regardless of the video', () {
+      expect(
+        resolveVideoOrientationLock(
+          entry: VideoEntryOrientation.landscape,
+          videoAspectRatio: 9 / 16,
+        ),
+        VideoOrientationLock.landscape,
+      );
+    });
 
     test('match-video picks portrait only for vertical videos', () {
       expect(

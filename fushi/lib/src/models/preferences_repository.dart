@@ -177,8 +177,6 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart'
     show VideoHdrOutputMode, kVideoHdrOutputPref;
-import 'package:fushi/src/media/video/video_orientation_policy.dart'
-    show VideoEntryOrientation;
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/reader/reader_control_layout.dart';
@@ -3632,12 +3630,9 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 手机 / 平板进入视频时的方向（拍板台 P9AS-fvjJh）：`VideoEntryOrientation`
-  /// 的落库值，默认 [VideoEntryOrientation.defaultOrientation]（按视频比例：横屏视频横放、
-  /// 竖屏视频竖放）。
-  String get videoEntryOrientation => prefOf<String>(
-    'video_entry_orientation',
-    VideoEntryOrientation.defaultOrientation.storageValue,
-  );
+  /// 的落库值，默认 `landscape`（老用户习惯不变）。
+  String get videoEntryOrientation =>
+      prefOf<String>('video_entry_orientation', 'landscape');
 
   Future<void> setVideoEntryOrientation(String value) async {
     await setPref('video_entry_orientation', value);
