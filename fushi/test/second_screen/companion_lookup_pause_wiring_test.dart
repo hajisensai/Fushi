@@ -104,7 +104,7 @@ void main() {
       // under it would lose its anchor (BUG-5934 keeps it out of the setting).
       final String caret = methodBody(
         src,
-        'void _enterSubtitleCaret(VideoPlayerController controller) {',
+        'Future<bool> _openSubtitleCaretSession(',
       );
       expect(
         caret,

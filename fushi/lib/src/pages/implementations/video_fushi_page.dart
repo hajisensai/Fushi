@@ -3814,6 +3814,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 进光标后自动退出永久失效）。
   SubtitleCaretPauseTracker? _caretPauseTracker;
 
+  /// 正在进入中的光标会话（会话已开、锚点等下一帧）；null = 没有。
+  Future<bool>? _subtitleCaretEntering;
+
   /// 光标会话内当前活动 cue 集合签名（跳句/seek 后重锚判据）。
   String _caretCueSignature = '';
 
