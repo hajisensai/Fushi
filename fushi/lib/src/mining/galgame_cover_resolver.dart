@@ -1,15 +1,16 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcImageFormat, FushiComputeImage;
+import 'package:fushi_core/fushi_core.dart'
+    show GalgameCoverOrigin, NativeLibraryUnavailableError, runIsolateWithRoots;
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show copyCoverFileAtomically, writeCoverBytesAtomically;
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi/src/mining/galgame_exe_icon.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
-import 'package:fushi_core/fushi_core.dart'
-    show GalgameCoverOrigin, runIsolateWithRoots;
 
 /// 游戏库「自动获取封面」的解析器：给一条 [GalgameEntry] 的 exe / 工作目录，
 /// 按**离线级联**挑一张封面并落盘到 `<documents>/game_covers/<id>.<ext>`。
@@ -159,11 +160,12 @@ Future<(int width, int height)?> probeImageSize(String path) async {
     // 128KB 足够覆盖 PNG/BMP/ICO 的头，以及绝大多数 JPEG 的 SOF 段。
     final int readLength = length < 131072 ? length : 131072;
     final Uint8List head = await handle.read(readLength);
-    final img.Decoder? decoder = img.findDecoderForData(head);
-    if (decoder == null) return null;
-    final img.DecodeInfo? info = decoder.startDecode(head);
+    final ({int width, int height, FfcImageFormat format})? info =
+        FushiComputeImage.instance.probe(head, orient: false);
     if (info == null || info.width <= 0 || info.height <= 0) return null;
     return (info.width, info.height);
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (_) {
     return null;
   } finally {
