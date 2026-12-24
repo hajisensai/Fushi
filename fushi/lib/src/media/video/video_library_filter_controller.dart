@@ -16,7 +16,7 @@ import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
-    show VideoProbeFacts, VideoStreamFacts;
+    show VideoStreamFacts;
 
 /// 「全部视频」分区的布局：封面网格 / 紧凑列表。
 enum VideoAllVideosLayout { grid, list }
@@ -33,14 +33,15 @@ class VideoLibraryFilterController extends ChangeNotifier {
     required VideoSeriesFilter Function() readSeriesFilter,
     required void Function(VideoSeriesFilter value) writeSeriesFilter,
     required DiscFormatResolver Function() discFormats,
-    required VideoSpecsService Function() specs,
+    required VoidCallback Function(void Function(VideoSpecsService service))
+    followSpecs,
   }) : _section = section,
        _searchQuery = searchQuery,
        _sourcesById = sourcesById,
        _readSeriesFilter = readSeriesFilter,
        _writeSeriesFilter = writeSeriesFilter,
        _discFormats = discFormats,
-       _specs = specs;
+       _followSpecs = followSpecs;
 
   final VideoLibrarySection Function() _section;
   final String Function() _searchQuery;
@@ -48,9 +49,11 @@ class VideoLibraryFilterController extends ChangeNotifier {
   final VideoSeriesFilter Function() _readSeriesFilter;
   final void Function(VideoSeriesFilter value) _writeSeriesFilter;
 
-  /// 每次用时现取：换库后 provider 会交出新的服务实例，不能记住旧的。
   final DiscFormatResolver Function() _discFormats;
-  final VideoSpecsService Function() _specs;
+
+  /// 跟随当前的规格服务：立即交出现在的实例，换库后再交出新的；返回停止跟随。
+  final VoidCallback Function(void Function(VideoSpecsService service))
+  _followSpecs;
 
   VideoAllVideosLayout _allVideosLayout = VideoAllVideosLayout.grid;
   VideoYearFilter _yearFilter = const VideoYearFilter.all();
@@ -61,14 +64,16 @@ class VideoLibraryFilterController extends ChangeNotifier {
   int? _sourceFilter;
   Set<VideoSpecFilter> _specFilters = const <VideoSpecFilter>{};
 
-  /// 规格筛选含 4K / HDR 时订阅着的规格服务（探测结果陆续回来要重筛）。
-  VideoSpecsService? _specsListened;
+  /// 规格筛选含 4K / HDR 时跟着的规格服务，与在它那里开的需求。三者同生同灭：
+  /// 判定、交批、收结论用的都是同一个实例。
+  VoidCallback? _stopFollowingSpecs;
+  VideoSpecsService? _specs;
+  VideoSpecsDemand? _specsDemand;
 
   /// 规格筛选判过、但规格还没有结论的路径：攒成一批在帧后交给解析器 / 规格服务，
-  /// 不在 build 里逐条发 IO。[_specPrimed] 记已经交过的，避免同一路径反复排队。
+  /// 不在 build 里逐条发 IO。交过没有、要不要再探由需求（[_specsDemand]）记。
   final Set<String> _pendingDiscResolve = <String>{};
   final Set<String> _pendingSpecPrime = <String>{};
-  final Set<String> _specPrimed = <String>{};
 
   bool _disposed = false;
 
@@ -146,11 +151,13 @@ class VideoLibraryFilterController extends ChangeNotifier {
   /// 4K / HDR。
   Set<VideoSpecFilter> get specFilters => _specFilters;
 
-  /// 改「规格」筛选：含 4K / HDR 时订阅规格服务（探测陆续回来要重筛），不含时退订。
+  /// 改「规格」筛选：含 4K / HDR 时跟随规格服务（探测陆续回来要重筛），不含时退订并
+  /// 撤掉没探到的。用户动这一档就是明示要结果，之前没探成的再试一次。
   void setSpecFilters(Set<VideoSpecFilter> next) {
     _specFilters = next;
-    notifyListeners();
     _syncSpecsSubscription();
+    _specsDemand?.retry();
+    notifyListeners();
   }
 
   // ── 当前分区的生效口径 ──────────────────────────────────────────────
@@ -302,15 +309,14 @@ class VideoLibraryFilterController extends ChangeNotifier {
         !resolver.isResolved(path)) {
       _queueDiscResolve(path);
     }
-    final bool wantsQuality = _wantsQuality;
-    final VideoSpecsService specs = _specs();
-    if (wantsQuality &&
+    // 只有含 4K / HDR 时才有。
+    final VideoSpecsService? specs = _specs;
+    if (specs != null &&
         !specs.isResolved(path) &&
-        !_specPrimed.contains(path)) {
+        !_specsDemand!.contains(path)) {
       _queueSpecPrime(path);
     }
-    final VideoProbeFacts? facts = wantsQuality ? specs.specsFor(path) : null;
-    final VideoStreamFacts? video = facts?.video;
+    final VideoStreamFacts? video = specs?.specsFor(path)?.video;
     return matchesVideoSpecFilter(
       selected: _specFilters,
       discFormat: resolver.peek(path),
@@ -348,24 +354,36 @@ class VideoLibraryFilterController extends ChangeNotifier {
       final List<String> batch = _pendingSpecPrime.toList();
       _pendingSpecPrime.clear();
       if (_disposed || batch.isEmpty) return;
-      _specPrimed.addAll(batch);
-      unawaited(_specs().prime(batch));
+      final VideoSpecsDemand? demand = _specsDemand;
+      if (demand != null) unawaited(demand.want(batch));
     });
   }
 
   void _syncSpecsSubscription() {
-    final VideoSpecsService? listened = _specsListened;
     if (_wantsQuality) {
-      final VideoSpecsService service = _specs();
-      if (!identical(listened, service)) {
-        listened?.removeListener(_onSpecsResolved);
-        service.addListener(_onSpecsResolved);
-        _specsListened = service;
-      }
-    } else if (listened != null) {
-      listened.removeListener(_onSpecsResolved);
-      _specsListened = null;
+      _stopFollowingSpecs ??= _followSpecs(_bindSpecs);
+    } else {
+      _unfollowSpecs();
     }
+  }
+
+  void _unfollowSpecs() {
+    _stopFollowingSpecs?.call();
+    _stopFollowingSpecs = null;
+    _bindSpecs(null);
+  }
+
+  /// 换到 [service]（null = 不要了）：旧实例上的订阅与需求一起撤掉。换成另一个实例时
+  /// 通知重筛——旧库的规格不作数了，条目要在新服务上重新判、重新交。
+  void _bindSpecs(VideoSpecsService? service) {
+    final VideoSpecsService? previous = _specs;
+    if (identical(previous, service)) return;
+    previous?.removeListener(_onSpecsResolved);
+    _specsDemand?.close();
+    _specs = service;
+    _specsDemand = service?.openDemand();
+    service?.addListener(_onSpecsResolved);
+    if (previous != null && service != null) _onSpecsResolved();
   }
 
   /// 原盘规格 / 文件规格有新结论：重筛。解析在途时页面可能已经销毁。
@@ -376,8 +394,7 @@ class VideoLibraryFilterController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _specsListened?.removeListener(_onSpecsResolved);
-    _specsListened = null;
+    _unfollowSpecs();
     super.dispose();
   }
 }

@@ -89,6 +89,8 @@ import 'package:fushi/src/media/video/cover_ui/video_scrape_actions.dart';
 import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
 import 'package:fushi/src/media/video/video_specs_providers.dart';
+import 'package:fushi/src/media/video/video_specs_service.dart'
+    show VideoSpecsService;
 import 'package:fushi/src/media/video/remote_series_catalog.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
@@ -1030,7 +1032,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               .setVideoAllSeriesFilterName(value.name),
         ),
         discFormats: () => ref.read(discFormatResolverProvider),
-        specs: () => ref.read(videoSpecsProvider),
+        followSpecs: (void Function(VideoSpecsService) onService) => ref
+            .listenManual<VideoSpecsService>(
+              videoSpecsProvider,
+              (_, VideoSpecsService next) => onService(next),
+              fireImmediately: true,
+            )
+            .close,
       );
 
   void _onFiltersChanged() {
@@ -12944,9 +12952,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (specsPath != null && specsPath.isNotEmpty)
         Flexible(
           child: IgnorePointer(
-            child: VideoSpecsBadgeStrip(
-              service: ref.read(videoSpecsProvider),
-              filePath: specsPath,
+            child: Consumer(
+              builder: (BuildContext context, WidgetRef ref, Widget? _) =>
+                  VideoSpecsBadgeStrip(
+                    service: ref.watch(videoSpecsProvider),
+                    filePath: specsPath,
+                  ),
             ),
           ),
         ),

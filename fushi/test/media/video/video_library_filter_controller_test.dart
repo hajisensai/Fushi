@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:drift/native.dart' show NativeDatabase;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
@@ -12,11 +14,41 @@ import 'package:fushi_engine/media/video/dvd/dvd_disc.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/pump_real_until.dart';
+
+/// 规格需求替身：记下交进来的批次；交过的就算「已交」，直到用例从 [wanted] 里拿掉。
+class _FakeDemand implements VideoSpecsDemand {
+  _FakeDemand(this.specs);
+
+  final _FakeSpecs specs;
+  final Set<String> wanted = <String>{};
+  int retries = 0;
+
+  @override
+  bool contains(String path) => wanted.contains(path);
+
+  @override
+  Future<void> want(Iterable<String> paths) async {
+    specs.primed.add(paths.toList());
+    wanted.addAll(paths);
+  }
+
+  @override
+  void retry() => retries++;
+
+  @override
+  void close() => specs.openDemands.remove(this);
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// 规格服务替身：只记录交进来的批次与订阅数，结论由用例手动放出。
 class _FakeSpecs extends ChangeNotifier implements VideoSpecsService {
   final Map<String, VideoProbeFacts?> resolved = <String, VideoProbeFacts?>{};
   final List<List<String>> primed = <List<String>>[];
   final List<String> isResolvedReads = <String>[];
+  final List<_FakeDemand> openDemands = <_FakeDemand>[];
   int listenerCount = 0;
 
   @override
@@ -43,8 +75,10 @@ class _FakeSpecs extends ChangeNotifier implements VideoSpecsService {
   VideoProbeFacts? specsFor(String? filePath) => resolved[filePath];
 
   @override
-  Future<void> prime(Iterable<String> filePaths) async {
-    primed.add(filePaths.toList());
+  VideoSpecsDemand openDemand() {
+    final _FakeDemand demand = _FakeDemand(this);
+    openDemands.add(demand);
+    return demand;
   }
 
   @override
@@ -111,6 +145,7 @@ void main() {
   late Future<DiscFormat?> Function(String root) readDisc;
   late DiscFormatResolver discs;
   late _FakeSpecs specs;
+  late void Function(VideoSpecsService service)? followed;
   late VideoLibraryFilterController filters;
   late int notified;
 
@@ -131,6 +166,7 @@ void main() {
       },
     );
     specs = _FakeSpecs();
+    followed = null;
     notified = 0;
     filters = VideoLibraryFilterController(
       section: () => section,
@@ -142,9 +178,21 @@ void main() {
         storedSeries = value;
       },
       discFormats: () => discs,
-      specs: () => specs,
+      followSpecs: (void Function(VideoSpecsService) onService) {
+        followed = onService;
+        onService(specs);
+        return () => followed = null;
+      },
     )..addListener(() => notified++);
   });
+
+  /// 换库：provider 交出新的服务实例（没人跟着就只换当前值）。
+  _FakeSpecs swapSpecs() {
+    final _FakeSpecs old = specs;
+    specs = _FakeSpecs();
+    followed?.call(specs);
+    return old;
+  }
 
   bool local(
     VideoBookRow book, {
@@ -412,6 +460,8 @@ void main() {
     expect(filters.seriesFilter, kDefaultVideoSeriesFilter);
     expect(filters.hasActivePanelFilter, isFalse);
     expect(specs.listenerCount, 0);
+    expect(specs.openDemands, isEmpty, reason: '没探到的随之撤掉');
+    expect(followed, isNull);
     expect(filters.allVideosLayout, VideoAllVideosLayout.list);
   });
 
@@ -523,24 +573,76 @@ void main() {
         VideoSpecFilter.hdr,
       });
       expect(specs.listenerCount, 1);
+      expect(specs.openDemands, hasLength(1));
+      expect(
+        specs.openDemands.single.retries,
+        2,
+        reason: '用户动这一档 = 明示要结果，没探成的再试',
+      );
       int before = notified;
       specs.emit();
       expect(notified, before + 1, reason: '探测结论回来要重筛');
 
       filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.dvd});
       expect(specs.listenerCount, 0);
+      expect(specs.openDemands, isEmpty);
       before = notified;
       specs.emit();
       expect(notified, before);
     });
 
-    test('服务实例换掉后，下一次改规格筛选改订新的', () {
-      filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.hdr});
-      final _FakeSpecs old = specs;
-      specs = _FakeSpecs();
+    testWidgets('BUG-6477 筛选开着时换库：当场改跟新服务，条目在新服务上重新判、重新交', (
+      WidgetTester tester,
+    ) async {
       filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
+      final VideoBookRow book = _book(path: _path('a.mkv'));
+      local(book);
+      await endFrame(tester);
+      specs.resolved[_path('a.mkv')] = _uhdHdr;
+      expect(local(book), isTrue);
+
+      int before = notified;
+      final _FakeSpecs old = swapSpecs();
       expect(old.listenerCount, 0);
+      expect(old.openDemands, isEmpty);
       expect(specs.listenerCount, 1);
+      expect(notified, before + 1, reason: '旧库的结论不作数了，要重筛');
+
+      expect(local(book), isFalse);
+      await endFrame(tester);
+      expect(specs.primed, <List<String>>[
+        <String>[_path('a.mkv')],
+      ], reason: '在旧服务上交过不算数');
+
+      before = notified;
+      old.emit();
+      expect(notified, before);
+      specs.emit();
+      expect(notified, before + 1);
+    });
+
+    testWidgets('攒好的批在帧后交给那一刻的服务；期间关掉筛选就不交', (WidgetTester tester) async {
+      filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
+      local(_book(path: _path('a.mkv')));
+      final _FakeSpecs old = swapSpecs();
+      await endFrame(tester);
+      expect(old.primed, isEmpty);
+      expect(specs.primed, hasLength(1));
+
+      local(_book(path: _path('b.mkv')));
+      filters.setSpecFilters(const <VideoSpecFilter>{});
+      await endFrame(tester);
+      expect(specs.primed, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    test('没开 4K / HDR 时换库：不碰任何一个服务', () {
+      filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.dvd});
+      final int before = notified;
+      final _FakeSpecs old = swapSpecs();
+      expect(old.listenerCount, 0);
+      expect(specs.listenerCount, 0);
+      expect(notified, before);
     });
 
     test('销毁即退订，迟到的规格通知到不了', () {
@@ -548,8 +650,99 @@ void main() {
       final int before = notified;
       filters.dispose();
       expect(specs.listenerCount, 0);
+      expect(specs.openDemands, isEmpty);
+      expect(followed, isNull);
       specs.emit();
       expect(notified, before);
+    });
+  });
+
+  // 真服务（探测入口换掉、文件与库是真的）：筛选与服务之间的记账对不对，替身看不出来。
+  group('BUG-6476 每个文件都要等到结论', () {
+    late Directory dir;
+    late FushiDatabase db;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('fushi_spec_filter');
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+    });
+
+    VideoLibraryFilterController wire(VideoSpecsService service) {
+      final VideoLibraryFilterController real = VideoLibraryFilterController(
+        section: () => section,
+        searchQuery: () => searchQuery,
+        sourcesById: () => sources,
+        readSeriesFilter: () => VideoSeriesFilter.all,
+        writeSeriesFilter: (_) {},
+        discFormats: () => discs,
+        followSpecs: (void Function(VideoSpecsService) onService) {
+          onService(service);
+          return () {};
+        },
+      );
+      addTearDown(() async {
+        real.dispose();
+        service.dispose();
+        await db.close();
+        dir.deleteSync(recursive: true);
+      });
+      return real;
+    }
+
+    List<VideoBookRow> files(int count) => <VideoBookRow>[
+      for (int i = 0; i < count; i++)
+        _book(
+          path: (File(
+            p.join(dir.path, 'v$i.mkv'),
+          )..writeAsStringSync('x')).path,
+        ),
+    ];
+
+    testWidgets('条目比视口队列的容量还多：一条不漏', (WidgetTester tester) async {
+      final VideoSpecsService service = VideoSpecsService(
+        db,
+        probe: (String _) async => _uhdHdr,
+      );
+      filters = wire(service)
+        ..setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
+      final List<VideoBookRow> books = files(kVideoSpecsQueueCapacity + 44);
+      await pumpRealUntil(tester, () {
+        tester.binding.scheduleFrame();
+        return books.where(local).length == books.length;
+      }, what: '全部条目命中 4K');
+    });
+
+    testWidgets('没探成的文件被替换后：筛选还开着就会补探', (WidgetTester tester) async {
+      int probes = 0;
+      final VideoSpecsService service = VideoSpecsService(
+        db,
+        probe: (String _) async =>
+            probes++ == 0 ? VideoProbeFacts.unavailable : _uhdHdr,
+      );
+      filters = wire(service)
+        ..setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
+      final VideoBookRow book = files(1).single;
+      await pumpRealUntil(
+        tester,
+        () {
+          tester.binding.scheduleFrame();
+          local(book);
+          return probes == 1;
+        },
+        what: '第一次探测',
+        minRounds: 20,
+      );
+      expect(local(book), isFalse);
+      expect(probes, 1, reason: '重筛不等于重探');
+
+      unawaited(
+        service.invalidate(rootRegistry.localPathOrEmpty(book.videoPath)),
+      );
+      await pumpRealUntil(tester, () {
+        tester.binding.scheduleFrame();
+        return local(book);
+      }, what: '补探出 4K');
+      expect(probes, 2);
     });
   });
 }

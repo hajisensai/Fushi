@@ -68,13 +68,20 @@ VideoSpecsProbe videoSpecsDefaultProbe = probeVideoFacts;
 
 /// 规格服务。挂在 [AppModel] 之下，库页与详情页共用一份缓存。
 class VideoSpecsService extends ChangeNotifier {
-  VideoSpecsService(this._db, {VideoSpecsProbe? probe})
-    : probe = probe ?? videoSpecsDefaultProbe;
+  VideoSpecsService(
+    this._db, {
+    VideoSpecsProbe? probe,
+    DateTime Function() now = DateTime.now,
+  }) : probe = probe ?? videoSpecsDefaultProbe,
+       _now = now;
 
   final FushiDatabase _db;
 
   /// 探测入口，可注入以便单测不真起 ffprobe。
   final VideoSpecsProbe probe;
+
+  /// 冷却用的时钟，可注入以便单测不真等。
+  final DateTime Function() _now;
 
   /// 已知规格。**value 可为 null**：null = 已经查过、这个文件**确实**给不出规格
   /// （无视频流的容器 / 坏文件 / 流 URL），用来防止对同一个文件反复重探。
@@ -104,6 +111,10 @@ class VideoSpecsService extends ChangeNotifier {
   /// 将来还要再探。冷却只用来防止「立刻重排 → 立刻再超时」的空转风暴。
   final Map<String, DateTime> _retryAfter = <String, DateTime>{};
 
+  /// 还开着的成批需求（[openDemand]）。它们的路径不进 [_queue]：那是给视口用的栈，
+  /// 满了从栈底丢，而「全库筛一遍」的路径一条都不能丢。
+  final Set<VideoSpecsDemand> _demands = <VideoSpecsDemand>{};
+
   /// 真正在跑 ffprobe 的个数（**不含**还在栈里等的）。
   int _running = 0;
   bool _disposed = false;
@@ -129,7 +140,7 @@ class VideoSpecsService extends ChangeNotifier {
   bool _inRetryCooldown(String path) {
     final DateTime? until = _retryAfter[path];
     if (until == null) return false;
-    if (DateTime.now().isBefore(until)) return true;
+    if (_now().isBefore(until)) return true;
     _retryAfter.remove(path);
     return false;
   }
@@ -148,7 +159,22 @@ class VideoSpecsService extends ChangeNotifier {
           path,
     ];
     if (unknown.isEmpty) return;
+    // 库里没有、或已过期 → 压进探测栈。
+    for (final String path in await _loadStored(unknown)) {
+      unawaited(_schedule(path));
+    }
+  }
 
+  /// 开一份成批需求：调用方要一大批（可以是全库）路径的规格，而不只是眼前这一屏。
+  /// 用完必须 [VideoSpecsDemand.close]，没探到的随之撤掉。
+  VideoSpecsDemand openDemand() {
+    final VideoSpecsDemand demand = VideoSpecsDemand._(this);
+    if (!_disposed) _demands.add(demand);
+    return demand;
+  }
+
+  /// 用库里仍新鲜的行填缓存，返回还没有结论的那些（要真探的）。
+  Future<List<String>> _loadStored(List<String> unknown) async {
     // 先批量读库：绝大多数情况下这一步就够了，一条 IN 查询换掉几十次 ffprobe。
     //
     // 整段裹 try：本方法是从 widget 的 initState 里 fire-and-forget 调用的，抛出去
@@ -161,9 +187,10 @@ class VideoSpecsService extends ChangeNotifier {
     } catch (e) {
       debugPrint('[VideoSpecsService] prime read failed: $e');
     }
-    if (_disposed) return;
+    if (_disposed) return const <String>[];
 
     bool changed = false;
+    final List<String> missing = <String>[];
     for (final String path in unknown) {
       final VideoFileSpecRow? row = rows[path];
       if (row != null && await _rowIsFresh(row)) {
@@ -171,10 +198,11 @@ class VideoSpecsService extends ChangeNotifier {
         changed = true;
         continue;
       }
-      // 库里没有、或已过期 → 压进探测栈。
-      unawaited(_schedule(path));
+      missing.add(path);
     }
+    if (_disposed) return const <String>[];
     if (changed) notifyListeners();
+    return missing;
   }
 
   /// 立刻探一个文件并等结果（详情页用：只有一个文件，值得等）。
@@ -285,6 +313,8 @@ class VideoSpecsService extends ChangeNotifier {
   }
 
   /// 把栈跑到并发上限。每完成一个就再拉一个，不用定时器轮询。
+  ///
+  /// 视口的栈优先，栈空了才轮到成批需求：全库补探不能挡住用户正在看的那一屏。
   void _pump() {
     while (!_disposed &&
         _running < kVideoSpecsProbeConcurrency &&
@@ -303,23 +333,45 @@ class VideoSpecsService extends ChangeNotifier {
         continue;
       }
 
-      _running++;
-      unawaited(() async {
-        VideoProbeFacts? result;
-        try {
-          result = await _probeAndStore(path);
-        } catch (e) {
-          // _probeAndStore 自己已经分层兜住了探测与落库的异常；这里是最后一道，
-          // 保证无论如何都不会有未捕获异步错误，也不会把槽位漏掉。
-          debugPrint('[VideoSpecsService] probe task failed for "$path": $e');
-        } finally {
-          _running--;
-          _inFlight.remove(path);
-          if (!completer.isCompleted) completer.complete(result);
-          _pump();
-        }
-      }());
+      _start(path, completer);
     }
+    while (!_disposed && _running < kVideoSpecsProbeConcurrency) {
+      final String? path = _nextDemanded();
+      if (path == null) return;
+      final Completer<VideoProbeFacts?> completer =
+          Completer<VideoProbeFacts?>();
+      _inFlight[path] = completer.future;
+      _start(path, completer);
+    }
+  }
+
+  /// 成批需求里下一条该探的路径。
+  String? _nextDemanded() {
+    for (final VideoSpecsDemand demand in _demands) {
+      final String? path = demand._next();
+      if (path != null) return path;
+    }
+    return null;
+  }
+
+  /// 占一个槽真探 [path]。调用方已把它登记进 [_inFlight]。
+  void _start(String path, Completer<VideoProbeFacts?> completer) {
+    _running++;
+    unawaited(() async {
+      VideoProbeFacts? result;
+      try {
+        result = await _probeAndStore(path);
+      } catch (e) {
+        // _probeAndStore 自己已经分层兜住了探测与落库的异常；这里是最后一道，
+        // 保证无论如何都不会有未捕获异步错误，也不会把槽位漏掉。
+        debugPrint('[VideoSpecsService] probe task failed for "$path": $e');
+      } finally {
+        _running--;
+        _inFlight.remove(path);
+        if (!completer.isCompleted) completer.complete(result);
+        _pump();
+      }
+    }());
   }
 
   /// 等队列与在途探测全部落地。
@@ -353,7 +405,12 @@ class VideoSpecsService extends ChangeNotifier {
       // 库里那行过期就过期，失效判据（大小+修改时刻+字段集版本）下次会兜住。
       debugPrint('[VideoSpecsService] invalidate failed for "$filePath": $e');
     }
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    for (final VideoSpecsDemand demand in _demands) {
+      demand._requeue(filePath);
+    }
+    _pump();
+    notifyListeners();
   }
 
   /// 真探一次并落库。
@@ -388,10 +445,17 @@ class VideoSpecsService extends ChangeNotifier {
       // BUG-2571：**这次**没探成（超时 / 后端不回包 / 没有 ffprobe），不是这个文件
       // 没有规格。绝不能写进 _cache——那是终局结论，写进去就等于把整库在最忙的那
       // 几分钟里一次性判死，本次会话再也不重试，角标永远空着。只记冷却，过后重探。
-      _retryAfter[path] = DateTime.now().add(kVideoSpecsProbeRetryCooldown);
+      _retryAfter[path] = _now().add(kVideoSpecsProbeRetryCooldown);
+      for (final VideoSpecsDemand demand in _demands) {
+        demand._defer(path);
+      }
       return null;
     }
     _retryAfter.remove(path);
+    // 有文件探出了结论 = 后端这会儿是通的：之前没探成、冷却也过了的那些值得再试。
+    for (final VideoSpecsDemand demand in _demands) {
+      demand._requeueDeferred();
+    }
     if (facts.isEmpty) {
       // 探完了，这文件确实给不出事实（无视频流的容器 / 坏文件）。这是终局结论，
       // 记 null 防止反复重探；不落库——写一个空壳行会让失效判据也跟着失灵。
@@ -441,7 +505,116 @@ class VideoSpecsService extends ChangeNotifier {
     _pending.clear();
     _inFlight.clear();
     _holds.clear();
+    _demands.clear();
     super.dispose();
+  }
+}
+
+/// 一份成批的规格需求（[VideoSpecsService.openDemand]），给「按 4K / HDR 筛全库」这类
+/// 要一大批路径都有结论的调用方。
+///
+/// 「交过了」与「有结论了」是两件事：[contains] 说前者，[VideoSpecsService.isResolved] 说
+/// 后者。交进来的路径在得出结论前一直留在这里，不会被视口的栈挤掉；探了但没探成
+/// （[VideoProbeFacts.isUnavailable]）的先搁下，重新排队只由事件触发，没有定时器：
+///  * 别的文件探出了结论（说明后端又通了），且这条的冷却已过；
+///  * 调用方明示再试（[retry]），且冷却已过；
+///  * 文件被替换（[VideoSpecsService.invalidate]）。
+/// 于是后端一直不可用时每条只探一轮就停；有终局结论（含「确实没有规格」）的不再探。
+class VideoSpecsDemand {
+  VideoSpecsDemand._(this._service);
+
+  final VideoSpecsService _service;
+
+  /// 交进来了，还在查库。
+  final Set<String> _reading = <String>{};
+
+  /// 等着探（按交进来的次序）。
+  final Set<String> _ready = <String>{};
+
+  /// 探过但没得出结论，等上面三种事件。
+  final Set<String> _deferred = <String>{};
+
+  bool _closed = false;
+
+  bool get _dead => _closed || _service._disposed;
+
+  /// [path] 已经交进来、还没得出结论。
+  bool contains(String path) =>
+      _reading.contains(path) ||
+      _ready.contains(path) ||
+      _deferred.contains(path);
+
+  /// 交一批路径：先一条查询批量读库，仍缺的排队探。已交过、已有结论的跳过。
+  Future<void> want(Iterable<String> paths) async {
+    if (_dead) return;
+    final List<String> added = <String>[
+      for (final String path in paths.toSet())
+        if (path.isNotEmpty && !_service.isResolved(path) && !contains(path))
+          path,
+    ];
+    if (added.isEmpty) return;
+    _reading.addAll(added);
+    final List<String> missing = await _service._loadStored(added);
+    _reading.removeAll(added);
+    if (_dead) return;
+    _ready.addAll(missing);
+    _service._pump();
+  }
+
+  /// 用户又明示要一次结果：没探成的里冷却已过的重新排队。
+  void retry() {
+    if (_dead) return;
+    _requeueDeferred();
+    _service._pump();
+  }
+
+  /// 不再需要：还没轮到的全部撤掉（在跑的不打断，结果照样落库）。
+  void close() {
+    _closed = true;
+    _service._demands.remove(this);
+    _reading.clear();
+    _ready.clear();
+    _deferred.clear();
+  }
+
+  /// 下一条该探的。已有结论的顺手清掉；视口那边已在排队 / 在跑的留着——它若没探成
+  /// 或被栈挤掉，这里还得补。
+  String? _next() {
+    final List<String> settled = <String>[];
+    String? next;
+    for (final String path in _ready) {
+      if (_service.isResolved(path)) {
+        settled.add(path);
+      } else if (_service._inFlight.containsKey(path)) {
+        continue;
+      } else if (_service._inRetryCooldown(path)) {
+        settled.add(path);
+        _deferred.add(path);
+      } else {
+        next = path;
+        break;
+      }
+    }
+    _ready.removeAll(settled);
+    return next;
+  }
+
+  void _defer(String path) {
+    if (_ready.remove(path)) _deferred.add(path);
+  }
+
+  void _requeue(String path) {
+    if (_deferred.remove(path)) _ready.add(path);
+  }
+
+  void _requeueDeferred() {
+    for (final String path in _deferred.toList()) {
+      if (_service.isResolved(path)) {
+        _deferred.remove(path);
+      } else if (!_service._inRetryCooldown(path)) {
+        _requeue(path);
+      }
+    }
   }
 }
 

@@ -611,4 +611,183 @@ void main() {
       expect(service.specsFor(path), isNotNull);
     });
   });
+
+  group('BUG-6476 成批需求（openDemand）', () {
+    late DateTime clock;
+    late List<String> probed;
+    late Map<String, VideoProbeFacts> answers;
+    late VideoSpecsService service;
+
+    setUp(() {
+      clock = DateTime(2026, 12, 25);
+      probed = <String>[];
+      answers = <String, VideoProbeFacts>{};
+      service = VideoSpecsService(
+        db,
+        probe: (String path) async {
+          probed.add(path);
+          return answers[path] ?? facts();
+        },
+        now: () => clock,
+      );
+    });
+
+    tearDown(() => service.dispose());
+
+    void passCooldown() => clock = clock.add(
+      kVideoSpecsProbeRetryCooldown + const Duration(seconds: 1),
+    );
+
+    test('不受视口队列容量限制；重复交不重复探', () async {
+      final List<String> paths = <String>[
+        for (int i = 0; i < kVideoSpecsQueueCapacity + 20; i++)
+          writeFile('v$i.mkv', size: 1),
+      ];
+      final VideoSpecsDemand demand = service.openDemand();
+      final Future<void> first = demand.want(paths);
+      expect(paths.every(demand.contains), isTrue, reason: '查库期间也算交过');
+      await demand.want(paths);
+      await first;
+      await service.drain();
+
+      expect(probed, hasLength(paths.length));
+      expect(probed.toSet(), paths.toSet());
+      expect(paths.every(service.isResolved), isTrue);
+      expect(paths.any(demand.contains), isFalse, reason: '有结论就不再占着');
+    });
+
+    test('库里已有的不探', () async {
+      final String path = writeFile('stored.mkv');
+      await service.resolve(path);
+      final VideoSpecsService next = VideoSpecsService(
+        db,
+        probe: (String _) async => fail('命中库行就不该探'),
+      );
+      addTearDown(next.dispose);
+      await next.openDemand().want(<String>[path]);
+      expect(next.isResolved(path), isTrue);
+    });
+
+    test('视口优先：后来的 prime 先于还没轮到的成批需求', () async {
+      final List<String> bulk = <String>[
+        for (int i = 0; i < 6; i++) writeFile('bulk$i.mkv'),
+      ];
+      final String visible = writeFile('visible.mkv');
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(bulk);
+      await service.prime(<String>[visible]);
+      await service.drain();
+      expect(probed.indexOf(visible), lessThan(probed.indexOf(bulk.last)));
+      expect(probed, hasLength(7));
+    });
+
+    test('视口的同一路径被撤下队列：成批需求照样补上', () async {
+      final List<String> blockers = <String>[
+        writeFile('b0.mkv'),
+        writeFile('b1.mkv'),
+      ];
+      final String path = writeFile('shared.mkv');
+      service.retain(path);
+      await service.prime(blockers);
+      await service.prime(<String>[path]);
+      final VideoSpecsDemand demand = service.openDemand();
+      final Future<void> want = demand.want(<String>[path]);
+      service.release(path);
+      await want;
+      await service.drain();
+      expect(service.isResolved(path), isTrue);
+      expect(probed.where((String p) => p == path), hasLength(1));
+    });
+
+    test('后端一直不可用：每条只探一轮就停，过了冷却也不自己再起', () async {
+      final List<String> paths = <String>[
+        for (int i = 0; i < 5; i++) writeFile('u$i.mkv'),
+      ];
+      for (final String path in paths) {
+        answers[path] = VideoProbeFacts.unavailable;
+      }
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(paths);
+      await service.drain();
+      expect(probed, hasLength(5));
+
+      demand.retry();
+      await service.drain();
+      expect(probed, hasLength(5), reason: '冷却没过，明示再试也不立刻重跑');
+
+      passCooldown();
+      await demand.want(paths);
+      await service.drain();
+      expect(probed, hasLength(5), reason: '没有新事件，重复交不算');
+      expect(paths.every(demand.contains), isTrue, reason: '仍欠着结论');
+    });
+
+    test('没探成的：冷却过后别的文件探出结论，自动补探', () async {
+      final String path = writeFile('late.mkv');
+      answers[path] = VideoProbeFacts.unavailable;
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(<String>[path]);
+      await service.drain();
+      answers.remove(path);
+
+      await service.resolve(writeFile('other1.mkv'));
+      await service.drain();
+      expect(service.isResolved(path), isFalse, reason: '冷却没过不补');
+
+      passCooldown();
+      await service.resolve(writeFile('other2.mkv'));
+      await service.drain();
+      expect(service.isResolved(path), isTrue);
+      expect(probed.where((String p) => p == path), hasLength(2));
+    });
+
+    test('没探成的：冷却过后用户明示再试就补探', () async {
+      final String path = writeFile('again.mkv');
+      answers[path] = VideoProbeFacts.unavailable;
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(<String>[path]);
+      await service.drain();
+      answers.remove(path);
+
+      passCooldown();
+      demand.retry();
+      await service.drain();
+      expect(service.isResolved(path), isTrue);
+    });
+
+    test('确实没有规格的（含文件不存在）是终局结论：怎么催都不再探', () async {
+      final String empty = writeFile('empty.mkv');
+      final String gone = '${tempDir.path}${Platform.pathSeparator}gone.mkv';
+      answers[empty] = VideoProbeFacts.empty;
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(<String>[empty, gone]);
+      await service.drain();
+      expect(probed, <String>[empty]);
+
+      passCooldown();
+      demand.retry();
+      await demand.want(<String>[empty, gone]);
+      await service.resolve(writeFile('other.mkv'));
+      await service.drain();
+      expect(probed.where((String p) => p == empty), hasLength(1));
+      expect(service.isResolved(gone), isTrue);
+    });
+
+    test('关掉需求：还没轮到的撤掉，关后的调用都是空操作', () async {
+      final List<String> paths = <String>[
+        for (int i = 0; i < 10; i++) writeFile('c$i.mkv'),
+      ];
+      final VideoSpecsDemand demand = service.openDemand();
+      await demand.want(paths);
+      demand.close();
+      await service.drain();
+      expect(probed.length, lessThanOrEqualTo(kVideoSpecsProbeConcurrency));
+
+      final int before = probed.length;
+      await demand.want(paths);
+      demand.retry();
+      await service.drain();
+      expect(probed, hasLength(before));
+    });
+  });
 }
