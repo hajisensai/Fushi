@@ -12292,7 +12292,6 @@ function __fushiWarmLazyContent(generation) {
             if (!chunk) {
                 // 最后一批段的高度在下一帧才报上来，那次重铺仍要保住阅读位置。
                 setTimeout(() => { if (warmId === __fushiWarmId) __fushiSetRelazySettling(false); }, LAZY_WARM_SCROLL_QUIET_MS);
-                if (__fushiIsTocFeatureEnabled()) __fushiTocRefreshMinimap();
                 return;
             }
             // 字数已含里面嵌着的段，一次放开；逐层放开等于同一段内容重排好几遍。
@@ -12878,7 +12877,7 @@ window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
     __fushiDismissCrossAppPanel();
-    // 目录菜单 / 搜索条 / 小地图属于上一轮结果。
+    // 目录菜单 / 搜索条属于上一轮结果。
     __fushiTocReset();
     __fushiTocSyncEnabledClass();
     // 有结果要替换已露出的加载指示器：先补足最短停留时间，再真正渲染（宿主等的
@@ -14728,7 +14727,6 @@ summary.dict-label .fushi-browse-open-short { display: none; }
 //   · 总目录（词条头 ☰ / 宿主顶栏按钮 / 键 T）列出全部词条 × 词典，展开看子目录；
 //   · 内容内搜索（Ctrl+F / 目录里的入口）：n / m 计数、上一处 / 下一处、「全部 / 只看命中」、
 //     三档范围（整个弹窗 / 某词条 / 某词条某词典）；
-//   · 滚动条旁的小地图标出目录节点、与原句有关的节点、搜索命中。
 //
 // 目录从哪来（按顺序，前者没结果才用后者，菜单里标出来源）：
 //   ① 结构化词条（Yomitan）的 definitionTags 词性；
@@ -15871,7 +15869,6 @@ function __fushiTocLoadSentence(generation) {
             if (!toc) continue;
             __fushiTocApplyContext(toc, __fushiTocContextOf(block));
         }
-        __fushiTocRefreshMinimap();
     };
     if (typeof window.__fushiLookupSentence === 'string' && window.__fushiLookupSentence) {
         apply(window.__fushiLookupSentence);
@@ -15971,21 +15968,17 @@ function __fushiTocSchedule() {
         __fushiTocMenuFill(fresh);
         state.pending = false;
         state.blocks = __fushiTocBlocks();
-        __fushiTocRefreshMinimap();
         __fushiTocUpdateCrumbs();
     };
     next();
 }
 
-// 换词（renderPopup）：菜单、搜索条、小地图属于上一轮结果，一律收掉。
+// 换词（renderPopup）：菜单、搜索条属于上一轮结果，一律收掉。
 function __fushiTocReset() {
     __fushiLemma = null;
     __fushiTocCloseMenu();
-    __fushiFindClose({ keepPosition: false, silent: true });
+    __fushiFindClose({ keepPosition: false });
     __fushiTocState = null;
-    const map = __fushiTocMinimapEl;
-    if (map && map.parentNode) map.parentNode.removeChild(map);
-    __fushiTocMinimapEl = null;
 }
 
 // ---------- 标题行位置条 ----------
@@ -16108,7 +16101,6 @@ function __fushiTocOnScroll(e) {
     __fushiTocScrollRaf = requestAnimationFrame(() => {
         __fushiTocScrollRaf = 0;
         __fushiTocUpdateCrumbs();
-        __fushiTocMinimapViewport();
     });
 }
 
@@ -16116,14 +16108,11 @@ function __fushiTocWatchScroll() {
     if (typeof window.addEventListener === 'function' && !window.__fushiTocScrollWatched) {
         window.__fushiTocScrollWatched = true;
         window.addEventListener('scroll', __fushiTocOnScroll, { capture: true, passive: true });
-        window.addEventListener('resize', () => {
-            __fushiTocCloseMenu();
-            __fushiTocRefreshMinimap();
-        });
+        window.addEventListener('resize', () => __fushiTocCloseMenu());
         if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
             window.visualViewport.addEventListener('resize', __fushiFindKeepCurrentVisible);
         }
-        // 展开 / 收起一本词典：位置条与小地图跟着重算（toggle 不冒泡，捕获阶段收）。
+        // 展开 / 收起一本词典：位置条跟着重算（toggle 不冒泡，捕获阶段收）。
         if (typeof document.addEventListener === 'function') {
             document.addEventListener('toggle', __fushiTocOnToggle, true);
         }
@@ -16140,7 +16129,6 @@ function __fushiTocWatchScroll() {
 function __fushiTocOnToggle(e) {
     const t = e && e.target;
     if (!t || !t.classList || !t.classList.contains('glossary-group')) return;
-    __fushiTocRefreshMinimap();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(__fushiTocUpdateCrumbs);
 }
 
@@ -16651,137 +16639,6 @@ function buildTocButton() {
     return button;
 }
 
-// ---------- 小地图 ----------
-var __fushiTocMinimapEl = null;
-var __fushiTocMinimapRaf = 0;
-
-function __fushiTocRefreshMinimap() {
-    if (__fushiTocMinimapRaf || typeof requestAnimationFrame !== 'function') return;
-    __fushiTocMinimapRaf = requestAnimationFrame(() => {
-        __fushiTocMinimapRaf = 0;
-        __fushiTocPaintMinimap();
-    });
-}
-
-// [node] 若在还没渲染的按需段（fushi-lazy-chunk / fushi-lazy-entry）里，回最外层那一段：
-// 直接量里面的元素会逼浏览器当场把整段排版，几百个刻度一起量就是一次卡一秒。段自己的
-// 占位框不用排里面就有，作刻度位置足够；预热完（__fushiWarmLazyContent）再按真实位置重画。
-function __fushiSkippedHostOf(node) {
-    let host = null;
-    let at = node && node.nodeType === 1 ? node : (node && node.parentElement);
-    while (at && typeof at.closest === 'function') {
-        const lazy = at.closest('.fushi-lazy-chunk, .fushi-lazy-entry');
-        if (!lazy) break;
-        if (lazy.__fushiRenderSkipped === true) host = lazy;
-        at = lazy.parentElement;
-    }
-    return host;
-}
-
-function __fushiTocPaintMinimap() {
-    const scroller = __fushiPopupScroller();
-    const docScroller = __fushiIsDocScroller(scroller);
-    const scrollHeight = scroller.scrollHeight || 0;
-    const view = __fushiTocViewport(scroller);
-    const unit = __fushiTocScrollUnit(scroller);
-    const viewH = view.bottom - view.top;
-    const marks = [];
-    const blocks = __fushiTocBlocks();
-    const contentTop = (rect) => (rect.top - view.top) / unit + (scroller.scrollTop || 0);
-    for (const block of blocks) {
-        const toc = block.groupEl.__fushiToc;
-        if (!toc || !block.groupEl.open) continue;
-        for (const n of toc.flat) {
-            if (n.parent && !n.ctx) continue;
-            const r = __fushiClientRect(__fushiSkippedHostOf(n.el) || n.el);
-            if (!r || (r.top === 0 && r.height === 0 && r.width === 0)) continue;
-            marks.push({ y: contentTop(r), kind: n.ctx ? 'ctx' : 'sec', block, node: n });
-        }
-    }
-    const find = __fushiFind;
-    if (find && find.hits && find.hits.length) {
-        const total = find.hits.length;
-        const stride = Math.max(1, Math.floor(total / 300));
-        for (let i = 0; i < total; i += stride) {
-            const hit = find.hits[i];
-            if (!__fushiFindInScope(hit.block)) continue;
-            const host = hit.pieces && hit.pieces.length ? __fushiSkippedHostOf(hit.pieces[0].node) : null;
-            const r = host ? __fushiClientRect(host) : __fushiFindHitRect(hit);
-            if (r) marks.push({ y: contentTop(r), kind: i === find.index ? 'cur' : 'hit', hit: i });
-        }
-        if (find.index >= 0 && find.index % stride !== 0) {
-            const r = __fushiFindHitRect(find.hits[find.index]);
-            if (r) marks.push({ y: contentTop(r), kind: 'cur', hit: find.index });
-        }
-    }
-    let map = __fushiTocMinimapEl;
-    if (!marks.length || !(scrollHeight > viewH / unit * 1.15)) {
-        if (map) map.classList.remove('visible');
-        return;
-    }
-    if (!map || !map.isConnected) {
-        map = el('div', { className: 'fushi-minimap', 'aria-hidden': 'true' });
-        __fushiTocSkinOf(map);
-        map.addEventListener('click', __fushiTocMinimapClick);
-        map.addEventListener('mousedown', (e) => { if (e && e.button === 0) e.preventDefault(); });
-        (docScroller ? document.body : (__fushiThemedOverlayParent() || document.body)).appendChild(map);
-        __fushiTocMinimapEl = map;
-    }
-    const box = __fushiProbeFixedOverlay(map);
-    if (docScroller) {
-        map.style.top = ((view.top + 4 - box.origin.top) / box.sy) + 'px';
-        map.style.height = Math.max(0, (viewH - 8) / box.sy) + 'px';
-        map.style.left = '';
-        map.style.right = '';
-    } else {
-        const r = scroller.getBoundingClientRect();
-        map.style.top = ((r.top + 4 - box.origin.top) / box.sy) + 'px';
-        map.style.height = Math.max(0, (r.height - 8) / box.sy) + 'px';
-        map.style.left = ((r.right - 12 - box.origin.left) / box.sx) + 'px';
-        map.style.right = 'auto';
-    }
-    const frag = document.createDocumentFragment();
-    marks.sort((a, b) => (a.kind === 'cur') - (b.kind === 'cur'));
-    for (const m of marks) {
-        const tick = el('i', { className: 't-' + m.kind });
-        tick.style.top = Math.max(0, Math.min(100, (m.y / scrollHeight) * 100)) + '%';
-        tick.__fushiMark = m;
-        frag.appendChild(tick);
-    }
-    const thumb = el('b', { className: 't-thumb' });
-    frag.appendChild(thumb);
-    map.replaceChildren(frag);
-    map.classList.add('visible');
-    __fushiTocMinimapViewport();
-}
-
-function __fushiTocMinimapViewport() {
-    const map = __fushiTocMinimapEl;
-    if (!map || !map.isConnected) return;
-    const thumb = map.querySelector('.t-thumb');
-    if (!thumb) return;
-    const scroller = __fushiPopupScroller();
-    const h = scroller.scrollHeight || 1;
-    const view = __fushiTocViewport(scroller);
-    const unit = __fushiTocScrollUnit(scroller);
-    // 每个滚动帧都来：用 transform 挪，改 top 会让下一次读几何重新排版。
-    thumb.style.transform = 'translateY(' + ((scroller.scrollTop || 0) / h * (map.clientHeight || 0)) + 'px)';
-    thumb.style.height = Math.max(2, (view.bottom - view.top) / unit / h * 100) + '%';
-}
-
-function __fushiTocMinimapClick(e) {
-    const tick = e && e.target && e.target.closest ? e.target.closest('i') : null;
-    const mark = tick && tick.__fushiMark;
-    if (!mark) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (mark.hit !== undefined && __fushiFind) {
-        __fushiFindGo(mark.hit);
-    } else if (mark.block) {
-        __fushiTocJump(mark.block, mark.node);
-    }
-}
-
 // ---------- 内容内搜索 ----------
 var __fushiFind = null;
 const FUSHI_FIND_HL = 'fushi-find';
@@ -17289,7 +17146,6 @@ function __fushiFindUnfold(record) {
     record.open = true;
     for (const k of record.els) k.classList.remove('fushi-find-folded');
     if (record.placeholder.parentNode) record.placeholder.parentNode.removeChild(record.placeholder);
-    __fushiTocRefreshMinimap();
 }
 
 function __fushiFindUnfoldEl(node) {
@@ -17457,7 +17313,6 @@ function __fushiFindRun(opts) {
     __fushiFindDecorateCounts();
     __fushiFindUpdateBar();
     if (find.index >= 0) __fushiFindReveal(find.hits[find.index]);
-    __fushiTocRefreshMinimap();
 }
 
 function __fushiFindReveal(hit) {
@@ -17485,7 +17340,6 @@ function __fushiFindGo(index) {
     __fushiFindPaint();
     __fushiFindUpdateBar();
     __fushiFindReveal(find.hits[index]);
-    __fushiTocRefreshMinimap();
     return true;
 }
 
@@ -17582,7 +17436,6 @@ function __fushiFindBuildBar() {
                 __fushiFindApplyFolds();
                 __fushiFindUpdateBar();
                 if (__fushiFind.index >= 0) __fushiFindReveal(__fushiFind.hits[__fushiFind.index]);
-                __fushiTocRefreshMinimap();
             });
             seg.appendChild(b);
             return b;
@@ -17694,7 +17547,6 @@ function __fushiFindClose(opts) {
         const block = find.blocks.find((b) => b === anchorHit.block);
         __fushiTocScrollTo(anchorEl, block ? __fushiTocStickyOffset(block) : 0, { align: 'center', instant: true });
     }
-    if (!(opts && opts.silent)) __fushiTocRefreshMinimap();
 }
 
 window.fushiPopupOpenFind = function () {

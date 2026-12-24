@@ -4913,8 +4913,8 @@
 /* =====================================================================
  * 查词弹窗目录 + 内容内搜索（popup.js 文件末「查词弹窗目录 + 内容内搜索」）。
  * 词典正文的排版不动，只在外面加导航：标题行粘顶 + 位置条、目录菜单、搜索条、命中高亮、
- * 「只看命中」的折叠行、滚动条旁的小地图。基础层是墨水屏 / 无设计系统的兜底；M3E 与
- * Apple 两套各自一段（菜单、搜索条、小地图挂在弹窗外的浮层里时祖先链上没有 html 的
+ * 「只看命中」的折叠行。基础层是墨水屏 / 无设计系统的兜底；M3E 与
+ * Apple 两套各自一段（菜单、搜索条挂在弹窗外的浮层里时祖先链上没有 html 的
  * 设计系统类，所以那几样用 JS 镜像过来的 is-m3e / is-apple / is-eink 自身类分流）。
  * 不写 @media / @supports：generate-content-css.mjs 不处理嵌套 at-rule。
  * ===================================================================== */
@@ -4940,14 +4940,18 @@
     display: none;
 }
 
-/* ── 位置条（标题行右侧：这本词典现在滚到哪，点开本词典目录）── */
+/* ── 位置条（标题行右侧：这本词典现在滚到哪，点开本词典目录）──
+   位置条的文字随滚动变，标题行的高度绝不能跟着变：标题一变高，粘顶线下的当前小节就换一个，
+   文字跟着变、标题又变回去，不滚动也会来回抽搐。所以它的基准宽是 0（只占 min-width），
+   只吃词典名和按钮排完剩下的空间，长到文字全宽为止；基准宽取文字宽（flex-basis:auto）时
+   收缩权重给得再大，词典名也会被挤掉零点几像素而折行。三种外观共用这一份伸缩规则。 */
 .fushi-toc-crumb {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    float: right;
-    max-width: 60%;
-    min-width: 0;
+    flex: 1 1 0;
+    min-width: 3em;
+    max-width: max-content;
     margin-left: 8px;
     padding: 1px 8px 1px 10px;
     border: 1px solid var(--outline-variant);
@@ -4992,9 +4996,14 @@
     transition: none;
 }
 
-/* 标题行带了位置条 / 命中数：位置条先让（收缩权重 100，自己省略号），让到最小宽还放
-   不下（窄的多列卡）词典名才跟着收缩换行（用户 10-09 拍板换行、不省略），不把右侧的
-   命中数 / 位置条 / 折叠箭头顶出卡片右缘。 */
+/* 标题行带了位置条 / 命中数：位置条只占剩余空间（自己省略号），连它的最小宽都放不下
+   （窄的多列卡）词典名才收缩换行（用户 10-09 拍板换行、不省略），不把右侧的命中数 /
+   位置条 / 折叠箭头顶出卡片右缘。 */
+.glossary-group > .dict-label.fushi-toc-labelled {
+    display: flex;
+    align-items: center;
+}
+
 .glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
 :where(#entries-container).fushi-m3e .glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
 :where(#entries-container).fushi-apple:not(.eink) .glossary-group > .dict-label.fushi-toc-labelled > .dict-name {
@@ -5489,75 +5498,6 @@
     transition: none;
 }
 
-/* ── 小地图：滚动条旁的细刻度（目录节点起点 / 与原句有关 / 搜索命中），点刻度跳转 ── */
-.fushi-minimap {
-    position: fixed;
-    right: 9px;
-    width: 4px;
-    z-index: 5;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.2s ease;
-}
-
-.fushi-minimap.visible {
-    opacity: 1;
-}
-
-.fushi-minimap > i {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 3px;
-    margin-top: -1.5px;
-    border-radius: 2px;
-    pointer-events: auto;
-    cursor: pointer;
-}
-
-.fushi-minimap > i::after {
-    content: "";
-    position: absolute;
-    left: -5px;
-    right: -5px;
-    top: -4px;
-    bottom: -4px;
-}
-
-.fushi-minimap > .t-sec {
-    background-color: var(--md-primary, var(--primary-color));
-    opacity: 0.5;
-}
-
-.fushi-minimap > .t-ctx {
-    left: -1px;
-    right: -1px;
-    height: 5px;
-    margin-top: -2.5px;
-    background-color: #f5b400;
-}
-
-.fushi-minimap > .t-hit {
-    background-color: #ffc21a;
-}
-
-.fushi-minimap > .t-cur {
-    left: -1px;
-    right: -1px;
-    height: 4px;
-    margin-top: -2px;
-    background-color: #ff7a00;
-}
-
-.fushi-minimap > .t-thumb {
-    position: absolute;
-    left: -1px;
-    right: -1px;
-    border-radius: 3px;
-    background-color: color-mix(in srgb, var(--text-color) 12%, transparent);
-    pointer-events: none;
-}
-
 /* ── M3 Expressive ── */
 :where(#entries-container).fushi-m3e .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
     background-color: var(--md-sys-color-surface-container);
@@ -5574,11 +5514,7 @@
     background-color: var(--md-sys-color-surface-container);
 }
 
-/* 位置条比词典名先让：词典名放不下才换行（用户 10-09 拍板不省略），位置条自己省略号。 */
 :where(#entries-container).fushi-m3e .fushi-toc-crumb {
-    float: none;
-    flex: 0 100 auto;
-    min-width: 3em;
     height: 24px;
     margin-left: 0;
     padding: 0 10px 0 12px;
@@ -5746,15 +5682,6 @@
     margin: 8px 0;
 }
 
-.fushi-minimap.is-m3e > .t-ctx,
-.fushi-minimap.is-m3e > .t-hit {
-    background-color: var(--md-tertiary, #f5b400);
-}
-
-.fushi-minimap.is-m3e > .t-cur {
-    background-color: var(--md-error, #ff7a00);
-}
-
 /* ── Apple（Cupertino / 液态玻璃，背后采不到真模糊时 is-solid 实底）── */
 :where(#entries-container).fushi-apple:not(.eink) .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
     background-color: color-mix(in srgb, var(--background-color) 80%, transparent);
@@ -5770,9 +5697,6 @@
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .fushi-toc-crumb {
-    float: none;
-    flex: 0 100 auto;
-    min-width: 3em;
     margin-left: 0;
     padding: 2px 9px 2px 10px;
     border: 0;
@@ -5967,19 +5891,6 @@
     font-size: 13px;
 }
 
-.fushi-minimap.is-apple > .t-sec {
-    background-color: var(--md-primary, #007aff);
-}
-
-.fushi-minimap.is-apple > .t-ctx,
-.fushi-minimap.is-apple > .t-hit {
-    background-color: #ffcc00;
-}
-
-.fushi-minimap.is-apple > .t-cur {
-    background-color: #ff9500;
-}
-
 /* ── 墨水屏：纯黑白、实线、无阴影无模糊无动画 ── */
 .fushi-toc-menu.is-eink,
 .fushi-find-bar.is-eink {
@@ -6006,10 +5917,6 @@
 .fushi-toc-menu.is-eink .fushi-toc-row.is-current {
     background: var(--text-color);
     color: var(--background-color);
-}
-
-.fushi-minimap.is-eink {
-    display: none;
 }
 
 /* ── theme.css tokens, re-rooted to the in-page hosts (generated; edit theme.css) ── */
