@@ -54,7 +54,7 @@ void main() {
   });
 
   test('main.dart 的三个深链入口都认 fushi://pair，且统一走确认后配对', () {
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     final String links = File(
       'lib/src/platform/incoming_fushi_link.dart',
     ).readAsStringSync();

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -94,7 +95,7 @@ void main() {
     expect(find.text(t.download_location_domain_torrent), findsOneWidget);
     expect(find.textContaining('cat-a'), findsOneWidget);
 
-    await appModel.downloadCenter.setQbConnectionConfig(
+    await appModel.downloadCenter.full.setQbConnectionConfig(
       const QbConnectionConfig(
         backend: QbConnectionConfig.backendEmbedded,
         category: 'cat-b',
@@ -103,7 +104,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('cat-b'), findsOneWidget);
 
-    await appModel.downloadCenter.setQbConnectionConfig(
+    await appModel.downloadCenter.full.setQbConnectionConfig(
       const QbConnectionConfig(
         backend: QbConnectionConfig.backendQbittorrent,
         category: 'cat-b',

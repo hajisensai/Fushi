@@ -18,7 +18,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/music_online_sources.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart'
     show isMusicPluginRelayClient;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';

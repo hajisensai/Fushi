@@ -8,7 +8,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
@@ -80,7 +80,7 @@ void main() {
       expect(session, isNotNull);
       final EmbeddedTorrentBackend backend = EmbeddedTorrentBackend(
         session: session!,
-        saveRoots: TorrentSaveRoots(active: p.join(tempDir.path, 'downloads')),
+        saveRoots: DownloadSaveRoots(active: p.join(tempDir.path, 'downloads')),
       );
       addTearDown(backend.close);
 

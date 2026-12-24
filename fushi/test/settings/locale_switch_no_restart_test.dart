@@ -160,7 +160,7 @@ void main() {
     });
 
     test('main.dart remounts the app subtree on a locale change', () {
-      final String src = readSource('lib/main.dart');
+      final String src = readSource('lib/app_main.dart');
       // A locale-keyed Key on the root TranslationProvider forces a full
       // remount when the display language changes, so global Method A `t`
       // readers re-resolve their strings (they do not rebuild on a bare

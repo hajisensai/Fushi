@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
-import 'package:fushi/src/media/downloads/download_task_share.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_share.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/media/privacy/media_visibility.dart';

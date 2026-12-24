@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show Directory;
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
@@ -56,7 +57,6 @@ import 'package:fushi_engine/sync/remote_mining_target.dart'
     show RemoteMiningTarget;
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryPref;
-import 'package:fushi_engine/media/video/acquisition/video_acquisition_prefs.dart';
 import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
     show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -143,7 +143,7 @@ import 'package:fushi/src/sync/host_keyed_state.dart'
         kHiddenRemoteBooksPrefKey,
         kSrsDisabledLocationsPrefKey,
         kSrsLocationKeysPrefKey;
-import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
+import 'package:fushi/src/media/manga/manga_online_defaults.dart'
     show
         kMangaCoverCacheDefaultMaxAgeDays,
         kMangaCoverCacheMaxDays,
@@ -156,10 +156,6 @@ import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
 import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart'
     show appleMusicStorefrontForCountry, normalizeAppleMusicStorefront;
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart';
-import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
-import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/sync/ai_relay_routes.dart'
     show kInterconnectAiRelayEnabledPref, readInterconnectAiRelayEnabled;
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
@@ -174,8 +170,7 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
     show MediaServerVersionMemory, mediaServerVersionMemory;
 import 'package:fushi_engine/ai/ai_key_rotation.dart'
     show AiKeyHealth, AiKeyHealthStore, AiKeyHealthUpdate, aiKeyHealthStore;
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
-import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference, VideoSubtitleSegmenterMode;
@@ -255,6 +250,7 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/ocr/screen_ocr_language.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/video/video_download_preferences.dart';
 // 类型化读（prefOf / prefOrNull）跟着仓库走：拿到 PreferencesRepository 的地方就能类型化读。
 export 'package:fushi_engine/foundation/pref_store.dart' show TypedPrefRead;
 import 'package:fushi/src/platform/host_platform.dart';
@@ -728,6 +724,9 @@ class PreferencesRepository extends ChangeNotifier
         e.key: PrefCodec.encode(e.value),
     });
   }
+
+  /// 写完偏好后通知监听者：给写成扩展、不在本类里的读写口用（`bt_site_preferences.dart`）。
+  void notifyPreferenceListeners() => notifyListeners();
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
@@ -3054,42 +3053,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// qBittorrent WebUI 连接配置（地址/账密/分类，JSON；见 [QbConnectionConfig]）。
-  /// 番剧下载走外部 qb 实例，本配置为空视为功能未启用。
-  QbConnectionConfig? get qbConnectionConfig =>
-      decodeQbConnectionConfig(prefOf<String>(kQbConnectionConfigPrefKey, ''));
-
-  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
-    await setPref(
-      kQbConnectionConfigPrefKey,
-      config == null ? '' : encodeQbConnectionConfig(config),
-    );
-    notifyListeners();
-  }
-
-  /// 多个 Torznab indexer 的设备本地配置。API key 与 endpoint 分栏保存，读取旧
-  /// Jackett/Prowlarr `?apikey=` URL 时由 codec 拆开，避免含密钥 URL 流出本机。
-  List<TorznabIndexerConfig> get videoResourceTorznabConfigs =>
-      readTorznabIndexerConfigs(
-        this,
-        onDecodeError: (Object error, StackTrace stack) =>
-            ErrorLogService.instance.log(
-              'PreferencesRepository.videoResourceTorznabConfigs.decode',
-              error,
-              stack,
-            ),
-      );
-
-  Future<void> setVideoResourceTorznabConfigs(
-    Iterable<TorznabIndexerConfig> configs,
-  ) async {
-    await setPref(
-      kVideoResourceTorznabConfigPref,
-      jsonEncode(encodeTorznabIndexerConfigs(configs)),
-    );
-    notifyListeners();
-  }
-
   /// 用户自配的 OPDS 书目服务器清单（设备本地；含 base64 密码）。
   ///
   /// 逐条容错在 [decodeOpdsServerConfigs] 里：一条记录坏掉只丢那一条，不让
@@ -3544,19 +3507,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 内置下载器的本机安装身份。第一次读取时生成并持久化，之后只读复用；旧任务据此
-  /// 判断是否仍由同一个内置实例管理，不能被另一台机器的引擎隐式接管。
-  Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
-    final String existing = prefOf<String>(
-      kVideoDownloadEmbeddedInstallationIdPrefKey,
-      '',
-    );
-    if (existing.trim().isNotEmpty) return existing.trim();
-    final String created = generateVideoDownloadInstallationId();
-    await setPref(kVideoDownloadEmbeddedInstallationIdPrefKey, created);
-    return created;
-  }
-
   /// 安装统计（`updates/usage_heartbeat.dart`）：是否每天发一次心跳。关掉后反馈也不再
   /// 附带安装 id。设备本地（[SyncRepository.deviceLocalPrefKeys]）：同意只对这台设备成立。
   bool get usageStatsEnabled => prefOf<bool>('usage_stats_enabled', true);
@@ -3574,7 +3524,7 @@ class PreferencesRepository extends ChangeNotifier
   Future<String> ensureUsageStatsInstallId() async {
     final String existing = prefOf<String>('usage_stats_install_id', '');
     if (existing.trim().isNotEmpty) return existing.trim();
-    final String created = generateVideoDownloadInstallationId();
+    final String created = generateInstallationUuid();
     await setPref('usage_stats_install_id', created);
     return created;
   }
@@ -8801,10 +8751,10 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 漫画「在线目录」站点根 URL（O1：mokuro.moe 目录源；`MokuroMoeClient` 消费，
-  /// 空串/尾斜杠由 client 侧 `normalizeMokuroMoeBaseUrl` 归一回默认站点）。
+  /// 漫画「在线目录」站点根 URL（`MokuroMoeClient` 消费）。空串 = 默认站点，由 client 侧
+  /// `normalizeMokuroMoeBaseUrl` 归一；默认地址不写在公共代码里（iOS 不带目录源）。
   String get mangaOnlineCatalogBaseUrl =>
-      prefOf<String>('manga_online_catalog_base_url', 'https://mokuro.moe');
+      prefOf<String>('manga_online_catalog_base_url', '');
 
   Future<void> setMangaOnlineCatalogBaseUrl(String value) async {
     await setPref('manga_online_catalog_base_url', value);
@@ -9063,20 +9013,6 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setDiscoveryNyaaQualityFilter(int value) async {
     await setPref('discovery_nyaa_quality_filter', value);
-    notifyListeners();
-  }
-
-  /// 用户自己添加的 BT 站（资源搜索 / 订阅 / 发现页的 torrent 来源；设备本地，
-  /// 地址可能带站点 passkey 故按凭据处理）。编码在引擎 `bt_site_config.dart`，
-  /// 与无头服务端同一份。坏 JSON 记错误日志、按空表处理。
-  List<BtSiteConfig> get btSites => readBtSiteConfigs(
-    this,
-    onDecodeError: (Object error, StackTrace stack) => ErrorLogService.instance
-        .log('PreferencesRepository.btSites.decode', error, stack),
-  );
-
-  Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
-    await writeBtSiteConfigs(this, sites);
     notifyListeners();
   }
 

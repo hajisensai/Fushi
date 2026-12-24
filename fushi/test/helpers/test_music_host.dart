@@ -2,7 +2,7 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_study_tracker.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi/src/models/music_host.dart';
 
 /// 音乐页测试用的 [MusicHost]：给了哪个工厂就用测试自建的那一份（会话 / 插件管理器 /

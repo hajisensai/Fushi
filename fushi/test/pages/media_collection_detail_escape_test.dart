@@ -388,7 +388,7 @@ void main() {
     // 变异实测：把 main.dart 换回旧接线（_wrapFocusNavigation 包在
     // wrapWithGlobalNavigation 外）后本用例必红（child: _wrapFocusNavigation(
     // 形态消失）。
-    final String mainSrc = File('lib/main.dart').readAsStringSync();
+    final String mainSrc = File('lib/app_main.dart').readAsStringSync();
     // 判别性锚：从 wrapWithGlobalNavigation 调用起、到其后 FushiAppUiScale 包装
     // 之前的这段实参文本里必须出现 _wrapFocusNavigation ——旧接线里它在
     // FushiAppUiScale 的 child（**之后**），裸 contains 会两种接线都绿（假防护）。

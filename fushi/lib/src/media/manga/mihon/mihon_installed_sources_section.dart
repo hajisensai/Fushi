@@ -7,7 +7,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_uninstall.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_preferences_dialog.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:fushi/src/media/online/host/online_installed_sources_section.dart';
 import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
@@ -17,6 +16,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 /// 同一扩展、同名的一组源——一般是同一站点的多个语言版本（E-Hentai 一个扩展
 /// 出几十个语言源）。列表里合成一行显示（1PKqUbCed7，用户 2026-10-23 拍板）；

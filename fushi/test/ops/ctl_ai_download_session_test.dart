@@ -8,7 +8,7 @@ import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_download_session.dart';

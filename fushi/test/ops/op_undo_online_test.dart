@@ -6,7 +6,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/ops/ctl_online_routes.dart'
+import 'package:fushi/src/ops/ctl_playback_routes.dart'
     show ctlAudiobookPlaybackJson;
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';

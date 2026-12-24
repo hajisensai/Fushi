@@ -15,8 +15,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart'
     show NyaaCategoryOption;
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 
 /// 用户 BT 站清单（JSON 数组，见 [BtSiteConfig.toJson]）。设备本地 + 按凭据处理

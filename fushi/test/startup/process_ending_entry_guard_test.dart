@@ -21,10 +21,10 @@ import '../helpers/source_corpus_ast.dart';
 
 /// 不问的入口：`文件名#函数` → 理由。
 const Map<String, String> _exempt = <String, String>{
-  'main.dart#_flushAndExitForWindowClose':
+  'app_main.dart#_flushAndExitForWindowClose':
       '退出链本体；两个入口都在闸门后面（user_exit_gate_test 钉住）',
-  'main.dart#_onPresentStall': '画面已经卡死、自动自救重启，框弹不出来',
-  'main.dart#_startCtlServer': '命令行 `quit` 是对着本进程下的明确命令，脚本等着它退出',
+  'app_main.dart#_onPresentStall': '画面已经卡死、自动自救重启，框弹不出来',
+  'app_main.dart#_startCtlServer': '命令行 `quit` 是对着本进程下的明确命令，脚本等着它退出',
   'data_root.part.dart#_restartOrPromptManualImpl':
       '数据迁移自己的收尾：库已关、数据已搬走，不重启 app 没法用',
   'update_checker_release.dart#_applyWithInstallRetry':
@@ -149,8 +149,8 @@ void main() {
     expect(
       asked,
       containsAll(<String>[
-        'main.dart#_exitForWindowClose',
-        'main.dart#_handleExitRequested',
+        'app_main.dart#_exitForWindowClose',
+        'app_main.dart#_handleExitRequested',
         'app_model.dart#setAppLocale',
         'app_model.dart#closeMedia',
         'home_page.dart#build',

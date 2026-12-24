@@ -2,9 +2,9 @@
 import 'dart:io';
 
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
-import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart';
+import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:test/test.dart';
 
 final String _localRoot = Platform.isWindows

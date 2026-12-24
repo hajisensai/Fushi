@@ -23,17 +23,16 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/restricted/music_plugin_ui_feature.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart'
-    show MusicPluginDropTarget, MusicPluginSettingsBody;
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart'
     show openMusicPluginManagement;
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
@@ -552,7 +551,10 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
       ),
     );
     if (!isMusicPluginSourcesAvailable) return body;
-    return MusicPluginDropTarget(manager: _plugins, child: body);
+    return musicPluginUiFeature.required.dropTarget(
+      manager: _plugins,
+      child: body,
+    );
   }
 }
 
@@ -571,11 +573,11 @@ class MusicPluginsView extends ConsumerWidget {
       child: FushiEntranceScope(
         child: FushiStaggeredEntrance(
           index: 0,
-          child: MusicPluginSettingsBody(appModel: app),
+          child: musicPluginUiFeature.required.managementBody(appModel: app),
         ),
       ),
     );
-    return MusicPluginDropTarget(
+    return musicPluginUiFeature.required.dropTarget(
       manager: ref.read(musicHostProvider).musicPluginManager,
       child: FushiSkinSwitch(
         // Apple：排在大字页头下面，页头已给顶部间距，列表不再叠一份（与歌单 / 来源

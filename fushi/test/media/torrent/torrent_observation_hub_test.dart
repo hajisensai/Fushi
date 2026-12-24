@@ -368,7 +368,7 @@ void main() {
       'packages/fushi_engine/lib/media/torrent/torrent_observation_hub.dart': 2,
       // 一次性全量扫描（整理前向全部持有者核对所有种子的落盘根，
       // listTorrentsByBackend），不是轮询。
-      'packages/fushi_engine/lib/media/video/organize/video_filename_organize_service.dart':
+      'packages/fushi_engine/lib/media/torrent/video_filename_torrent_port.dart':
           1,
     };
 

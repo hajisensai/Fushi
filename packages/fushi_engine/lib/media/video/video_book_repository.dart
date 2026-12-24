@@ -8,7 +8,7 @@ import 'package:drift/drift.dart'
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
-import 'package:fushi_engine/media/video/download/downloaded_collection_order.dart';
+import 'package:fushi_engine/media/video/library/downloaded_collection_order.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
     show VideoContentFullHashUpgrader;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';

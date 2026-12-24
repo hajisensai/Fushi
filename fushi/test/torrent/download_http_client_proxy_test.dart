@@ -11,7 +11,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi_engine/media/torrent/download_timeouts.dart';
+import 'package:fushi_engine/utils/net/download_timeouts.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';

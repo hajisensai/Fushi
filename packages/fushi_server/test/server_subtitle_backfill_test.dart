@@ -13,7 +13,7 @@ import 'package:fushi_engine/ai/ai_video_search_assistant.dart'
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/jimaku_subtitle_provider.dart'
     show JimakuVideoSubtitleProvider;
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
     show VideoScrapedWorkNotice;

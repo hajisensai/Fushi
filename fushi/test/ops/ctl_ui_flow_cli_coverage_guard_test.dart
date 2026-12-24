@@ -92,8 +92,16 @@ const Map<String, String> _notRouted = <String, String>{
   // ── 不是用户动作 ──────────────────────────────────────────────────────
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#exportPackage':
       'internal: 追踪插件经互联共享时打包（interconnect_source_share_*）',
-  'lib/src/sync/interconnect_source_share_kinds.dart#exportPackage':
+  'lib/src/sync/shared_plugin_store.dart#exportPackage':
       'internal: 互联共享源 / 插件时的打包端口',
+  'lib/src/restricted/music_plugin_ui_feature.dart#pickAndInstall':
+      'covered: 登记槽的接口声明，实现是 pickAndInstallMusicPlugin，fushi_cli music plugin-install',
+  'lib/src/restricted/full/music_plugin_install.dart#pickAndInstall':
+      'covered: 登记槽的实现，转调 pickAndInstallMusicPlugin，fushi_cli music plugin-install',
+  'lib/src/media/music/plugin/music_shared_plugin_store.dart#exportPackage':
+      'internal: 上面这个端口的音乐插件实现',
+  'lib/src/media/tracking/plugin/tracking_shared_plugin_store.dart#exportPackage':
+      'internal: 上面这个端口的追踪插件实现',
   'exportPresetIconToFile': 'internal: 应用图标换肤的平台管线（main.dart / app_icon_apply）',
   'importLogin': 'internal: Bangumi 旧 token 迁移到插件追踪器',
   'lib/src/models/app_model.dart#importSyncedLocalAudioDb':
@@ -110,8 +118,8 @@ const Map<String, String> _notRouted = <String, String>{
       'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import <pdf> 与 library.source.add（登记来源即扫描）',
   'importManga':
       'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import --kind manga <pdf> 与 library.source.add（登记来源即扫描）',
-  'importLegacy':
-      'internal: v183 宿主步骤 m2/lnreader_import 把旧 LNReader 状态文件一次性导入专用表（LnreaderStateStore），是迁移内部一步，不是用户动作',
+  'importLnReaderLegacySnapshot':
+      'internal: v183 宿主步骤 m2/lnreader_import 把旧 LNReader 状态文件一次性导入专用表（LnReaderLegacyImportStep），是迁移内部一步，不是用户动作',
   'importLegacyMainDatabase':
       'internal: 复习库换代迁移的前置一步（SrsGen4MigrationController 在换代迁移之前调，把主库里协议 1 的 srs_* 表导成协议 3 库），是迁移内部一步，不是单独的用户动作',
   'importModels':

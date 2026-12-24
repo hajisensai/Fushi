@@ -76,7 +76,7 @@ void main() {
     final String header = File(
       'windows/runner/hang_watchdog.h',
     ).readAsStringSync();
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
 
     expect(dart, contains('invoke<void>(FushiWindowMethods.dartHeartbeat)'));
     expect(

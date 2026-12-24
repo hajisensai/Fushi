@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -73,10 +74,10 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  Future<(MusicPluginManager, MusicPluginSource)> install({
+  Future<(LocalMusicPluginManager, MusicPluginSource)> install({
     List<String> perms = const <String>['network', 'credentials', 'webAuth'],
   }) async {
-    final MusicPluginManager m = MusicPluginManager(
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -104,7 +105,7 @@ void main() {
   }
 
   test('扫码：begin → poll（已扫码）→ poll（完成）→ 账号；凭据加密落盘', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     expect((await src.account()).loggedIn, isFalse);
     final List<MusicPluginLoginMethod> methods = await src.loginMethods(
       'windows',
@@ -156,7 +157,7 @@ void main() {
   });
 
   test('表单：字段 / 按钮解析，submit 成功与失败', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginLoginChallenge c = await src.loginBegin(
       'cookie',
       'windows',
@@ -189,13 +190,14 @@ void main() {
     // 卸载清掉凭据：重装后是未登录。
     await m.uninstall('moe.test.fake');
     await m.dispose();
-    final (MusicPluginManager m2, MusicPluginSource src2) = await install();
+    final (LocalMusicPluginManager m2, MusicPluginSource src2) =
+        await install();
     expect((await src2.account()).loggedIn, isFalse);
     await m2.dispose();
   });
 
   test('web 需要 webAuth 且地址在授权内；越权 appUrl 丢弃', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginLoginChallenge web = await src.loginBegin(
       'web',
       'windows',
@@ -212,7 +214,7 @@ void main() {
 
     root.deleteSync(recursive: true);
     root.createSync();
-    final (MusicPluginManager m2, MusicPluginSource src2) = await install(
+    final (LocalMusicPluginManager m2, MusicPluginSource src2) = await install(
       perms: const <String>['network', 'credentials'],
     );
     expect(

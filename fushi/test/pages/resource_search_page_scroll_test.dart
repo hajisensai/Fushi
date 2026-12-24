@@ -31,6 +31,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 /// 用户机型（vivo V2339FA）的逻辑尺寸 384×853。
 const Size _phone = Size(384, 853);
@@ -474,26 +475,32 @@ class _FakeAppModel extends AppModel {
 }
 
 /// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _FakeAppModelPrefs extends PreferencesRepository {
+class _FakeAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _FakeAppModelPrefs(super.base) : super.sharing();
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
   @override
-  List<BtSiteConfig> get btSites => <BtSiteConfig>[
-    BtSiteConfig(
-      id: 'test-anime-site',
-      baseUrl: Uri.parse('https://nyaa.si'),
-      format: BtSiteFormat.nyaa,
-      domains: const <BtSiteDomain>{BtSiteDomain.anime},
-      nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
-    ),
-  ];
+  dynamic getPref(String key, {dynamic defaultValue}) =>
+      key == kResourceBtSitesPref
+      ? encodeBtSiteConfigs(<BtSiteConfig>[
+          BtSiteConfig(
+            id: 'test-anime-site',
+            baseUrl: Uri.parse('https://nyaa.si'),
+            format: BtSiteFormat.nyaa,
+            domains: const <BtSiteDomain>{BtSiteDomain.anime},
+            nyaaCategories: const <BtSiteDomain, String>{
+              BtSiteDomain.anime: '1_0',
+            },
+          ),
+        ])
+      : super.getPref(key, defaultValue: defaultValue);
 
   @override
   String get jimakuApiKey => 'key';
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => const QbConnectionConfig(
+  QbConnectionConfig? get fakeQbConnectionConfig => const QbConnectionConfig(
     backend: QbConnectionConfig.backendQbittorrent,
     baseUrl: 'http://127.0.0.1:1',
   );

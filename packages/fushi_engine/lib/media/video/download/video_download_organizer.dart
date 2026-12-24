@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:fushi_engine/media/media_extensions.dart' show kAudioExtensions;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
-import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
-import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
+import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart';
+import 'package:fushi_engine/media/video/library/release_file_roles.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
     show ParsedMediaName;
@@ -358,7 +358,7 @@ class VideoDownloadOrganizer {
         !hasDiscs &&
         videoFiles.every(
           (TorrentFileEntry file) =>
-              _isExplicitExtra(file.name, sharedRoot: sharedRoot),
+              isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot),
         )) {
       pass = _planFiles(
         request,
@@ -506,7 +506,7 @@ class VideoDownloadOrganizer {
     final bool legacy = request.legacyUnderscoreNames;
     for (final TorrentFileEntry file in discFiles) {
       final DownloadDiscRoot root = discOf[file.index]!;
-      final List<String> segments = _segments(file.name);
+      final List<String> segments = releasePathSegments(file.name);
       // 剥共享发布根（[sharedRoot] 只在所有文件都至少两段时非空）。
       final List<String> rootSegments =
           sharedRoot != null &&
@@ -611,7 +611,7 @@ class VideoDownloadOrganizer {
         ? _packSeasonLayout(<TorrentFileEntry>[
             for (final TorrentFileEntry file in videoFiles)
               if (!(classifyExtras &&
-                  _isExplicitExtra(file.name, sharedRoot: sharedRoot)))
+                  isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot)))
                 file,
           ], sharedRoot: sharedRoot)
         : _PackSeasonLayout.empty;
@@ -633,9 +633,9 @@ class VideoDownloadOrganizer {
       if (kind == VideoOrganizationKind.episodic &&
           !siblingWork &&
           !(classifyExtras &&
-              _isExplicitExtra(file.name, sharedRoot: sharedRoot))) {
+              isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot))) {
         final VideoNameInfo parsed = parseVideoFilename(
-          _segments(file.name).last,
+          releasePathSegments(file.name).last,
         );
         episodeNumber = parsed.episode;
         if (episodeNumber != null) {
@@ -882,7 +882,7 @@ class VideoDownloadOrganizer {
     final Map<String, List<TorrentFileEntry>> groups =
         <String, List<TorrentFileEntry>>{};
     for (final TorrentFileEntry file in candidates) {
-      final List<String> segments = _segments(file.name);
+      final List<String> segments = releasePathSegments(file.name);
       if (segments.isEmpty) continue;
       if (parseVideoFilename(segments.last).episode == null) continue;
       final String key = segments
@@ -897,7 +897,7 @@ class VideoDownloadOrganizer {
     final Map<String, List<TorrentFileEntry>> undetermined =
         <String, List<TorrentFileEntry>>{};
     groups.forEach((String key, List<TorrentFileEntry> files) {
-      final List<String> segments = _segments(files.first.name);
+      final List<String> segments = releasePathSegments(files.first.name);
       final String? parent = segments.length >= 2
           ? segments[segments.length - 2]
           : null;
@@ -915,7 +915,8 @@ class VideoDownloadOrganizer {
       }
       final bool anyFilenameSeason = files.any(
         (TorrentFileEntry file) =>
-            parseVideoFilename(_segments(file.name).last).season != null,
+            parseVideoFilename(releasePathSegments(file.name).last).season !=
+            null,
       );
       if (!anyFilenameSeason) undetermined[key] = files;
     });
@@ -965,7 +966,7 @@ class VideoDownloadOrganizer {
     for (final List<TorrentFileEntry> files in groups) {
       final Set<int> episodes = <int>{
         for (final TorrentFileEntry file in files)
-          if (parseVideoFilename(_segments(file.name).last).episode
+          if (parseVideoFilename(releasePathSegments(file.name).last).episode
               case final int episode)
             episode,
       };
@@ -977,7 +978,7 @@ class VideoDownloadOrganizer {
 
   /// 归一的系列名：文件名解析出的标题，转小写、压空白。
   static String _seriesKey(String name) => parseVideoFilename(
-    _segments(name).last,
+    releasePathSegments(name).last,
   ).series.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 
   /// [base] 是否是 [other] 的**真**词前缀（`a b` 之于 `a b c`；相等不算）。
@@ -1013,19 +1014,12 @@ class VideoDownloadOrganizer {
   static String _normalizeRelative(String value) =>
       value.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
 
-  /// 种子内相对路径切段（`/` 与 `\` 都认：qBittorrent 返回 `/`，内置引擎在
-  /// Windows 上返回 `\`）。
-  static List<String> _segments(String name) => name
-      .split(RegExp(r'[\\/]+'))
-      .where((String s) => s.trim().isNotEmpty)
-      .toList(growable: false);
-
   /// 单根种子的发布目录名（所有 [names] 共享的第一段）；平铺种子返回 null。
   /// Extras 镜像时剥掉它，免得多出一层 `[Group] Title [1080p]` 噪音目录。
   static String? _sharedRootOfNames(List<String> names) {
     String? root;
     for (final String name in names) {
-      final List<String> segments = _segments(name);
+      final List<String> segments = releasePathSegments(name);
       if (segments.length < 2) return null;
       if (root == null) {
         root = segments.first;
@@ -1035,55 +1029,6 @@ class VideoDownloadOrganizer {
     }
     return root;
   }
-
-  /// 发布组显式划为「非正片」的目录名（归一化后比较，见 [_normalizedSegment]）。
-  ///
-  /// 只用来判**目录段**，绝不拿这张宽词表去扫文件名：正片文件名天然带 `S3` `BD Rip`
-  /// `FLACx3` 这类词，同一张表扫文件名迟早误伤真番剧标题（`Extra Olympia
-  /// Kyklos`、`Special A`）。目录是发布组自己划的边界，语义确定得多；表里没有
-  /// 的目录名只会退回旧口径（按集号判），不会把正片错判成特典。
-  static const Set<String> _extraDirectoryNames = <String>{
-    'bdscan',
-    'bdscans',
-    'bonus',
-    'cd',
-    'cds',
-    'cm',
-    'extra',
-    'extras',
-    'interview',
-    'interviews',
-    'making',
-    'menu',
-    'menus',
-    'misc',
-    'nc',
-    'nced',
-    'ncop',
-    'other',
-    'others',
-    'preview',
-    'previews',
-    'pv',
-    'scan',
-    'scans',
-    'sp',
-    'special',
-    'specials',
-    'sps',
-    'trailer',
-    'trailers',
-    'webpreview',
-    'webpreviews',
-    // 中日文命名的特典目录（归一化保留汉字/假名后才谈得上命中，见
-    // [_normalizedSegment]）。日语/华语发布组用这几个词比用 `EXTRA` 更常见。
-    '映像特典',
-    '特典',
-    '特典映像',
-    'メニュー',
-    '予告',
-    '菜单',
-  };
 
   /// 剧集请求两趟都认不出集号时，种子里那**唯一一部**正片（9Fpg5zXriP）。
   ///
@@ -1098,7 +1043,7 @@ class VideoDownloadOrganizer {
     final List<TorrentFileEntry> features = videoFiles
         .where(
           (TorrentFileEntry file) =>
-              !_isExplicitExtra(file.name, sharedRoot: sharedRoot),
+              !isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot),
         )
         .toList(growable: false);
     if (features.length != 1) return null;
@@ -1123,51 +1068,14 @@ class VideoDownloadOrganizer {
     required TorrentFileEntry largestVideo,
     required String? sharedRoot,
   }) {
-    if (_isExplicitExtra(file.name, sharedRoot: sharedRoot)) return false;
+    if (isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot)) {
+      return false;
+    }
     if (file.size * 4 < largestVideo.size) return false;
     // 带电影提示的文件解析层就不给集号（[VideoNameInfo.isMovieHint]）。
-    return parseVideoFilename(_segments(file.name).last).episode == null;
+    return parseVideoFilename(releasePathSegments(file.name).last).episode ==
+        null;
   }
-
-  /// 该文件是否躺在发布组标记的特典目录里（共享根与文件名段都不参与判定）。
-  static bool _isInExtraDirectory(String name, {String? sharedRoot}) {
-    final List<String> segments = _segments(name);
-    final List<String> inner = sharedRoot != null && segments.length > 1
-        ? segments.sublist(1)
-        : segments;
-    for (final String segment in inner.take(inner.length - 1)) {
-      if (_extraDirectoryNames.contains(_normalizedSegment(segment))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// 是否为发布组明确标出的非正片附件。
-  ///
-  /// 目录继续走整理器的宽词表；文件名只复用元数据链路的严格附件分类器，它按
-  /// token 边界识别 `NCOP` / `NCED` / `creditless` / `PV` / `CM` / `Menu` /
-  /// `Trailer` 等（词表见 `videoExtraMarkerKind`），不会把普通标题里的
-  /// `Extra` / `Special` 等宽泛词直接当附件（BUG-1969）。
-  static bool _isExplicitExtra(String name, {String? sharedRoot}) {
-    if (_isInExtraDirectory(name, sharedRoot: sharedRoot)) return true;
-    final List<String> segments = _segments(name);
-    return segments.isNotEmpty &&
-        classifyLocalVideoExtra(segments.last) != null;
-  }
-
-  /// 目录名归一化：转小写并去掉分隔符与标点，`SPs` → `sps`、`[SP]` → `sp`、
-  /// `Web Previews` → `webpreviews`、`BD Scans` → `bdscans`、`【特典映像】` →
-  /// `特典映像`。
-  ///
-  /// 去的是**标点**，不是「非 ASCII」：旧口径写成 `[^a-z0-9]`，等于把中日文目录
-  /// 名整段删成空串，`特典` / `映像特典` / `メニュー` 在词表里永远不可能命中——
-  /// 而这恰恰是本仓最常见的发布组命名。`\p{L}` 收字母（含汉字、假名，`ー` 是
-  /// `Lm` 也在内），`\p{N}` 收数字，其余（空格 / `[]` / `【】` / `・` / `-`）全去。
-  static final RegExp _segmentNoise = RegExp(r'[^\p{L}\p{N}]', unicode: true);
-
-  static String _normalizedSegment(String value) =>
-      value.toLowerCase().replaceAll(_segmentNoise, '');
 
   /// Extras 目标段：镜像种子内目录结构（剥共享根），路径天然唯一，不同子目录
   /// 里的同名特典不会互相顶掉。每段过 [_safeSegment]，末段扩展名统一小写。
@@ -1176,7 +1084,7 @@ class VideoDownloadOrganizer {
     required bool legacy,
     String? sharedRoot,
   }) {
-    final List<String> segments = _segments(name);
+    final List<String> segments = releasePathSegments(name);
     final List<String> inner = sharedRoot != null && segments.length > 1
         ? segments.sublist(1)
         : segments;
@@ -1192,112 +1100,6 @@ class VideoDownloadOrganizer {
     ];
   }
 }
-
-/// 单部正片按文件本身取的作品名（9Fpg5zXriP，见
-/// [VideoOrganizationPlan.standaloneFeatureTitle]）。
-///
-/// 只剥发布组的方括号标签（`[FFF-Kantai]` `[BD][1080p-FLAC]` `【...】`），不走
-/// 文件名解析器：`parseVideoFilename` / `FilenameParser` 都把 ` - ` 之后当集标题
-/// 丢掉，「Hibike! Euphonium - Chikai no Finale」会被归约成 TV 版的名字。剥完为空
-/// （整个名字都在括号里）时退回原文件名。
-String standaloneFeatureTitleOf(String relativePath) {
-  final String stem = p.basenameWithoutExtension(
-    VideoDownloadOrganizer._segments(relativePath).last,
-  );
-  final String stripped = stem
-      .replaceAll(RegExp(r'\[[^\]]*\]|【[^】]*】'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .replaceAll(RegExp(r'^[\s\-_.]+|[\s\-_.]+$'), '');
-  return stripped.isEmpty ? stem : stripped;
-}
-
-/// movie 形态任务里，**任务身份对应的那部正片**在 [featurePaths]（种子内相对
-/// 路径，与 [sizes] 一一对应）里的下标；列表为空时返回 null。
-///
-/// 整理器（改名成任务标题）与下游（字幕、入库标题、身份绑定）必须调用同一个
-/// 函数，否则各阶段会认出不同的「主片」。
-///
-/// 多部电影一个种子时，体量最大的不一定是任务那部：`BOCCHI THE ROCK! Re：` 与
-/// `Re：Re：` 同包，任务是「Re:Re:」，但 Re： 文件更大，旧口径「取最大」把它改名
-/// 成 Re:Re:，库里出现两部 Re:Re:。所以先按任务标题在并列正片里找**唯一**匹配
-/// （[_titleMatchedFeature]），找不出才退回最大文件（平手取先出现的）。
-int? mainMovieFeatureIndex({
-  required String title,
-  required List<String> featurePaths,
-  required List<int> sizes,
-}) {
-  if (featurePaths.isEmpty) return null;
-  final int? matched = _titleMatchedFeature(title, featurePaths);
-  if (matched != null) return matched;
-  var largest = 0;
-  for (var i = 1; i < sizes.length; i++) {
-    if (sizes[i] > sizes[largest]) largest = i;
-  }
-  return largest;
-}
-
-/// 按标题**尾部词元**对齐，在 ≥2 部并列正片里找与 [title] 唯一匹配的一部。
-///
-/// 同包续作 / 分部的差异几乎总在标题尾部（`Re：` / `Re：Re：`、`Movie 1` /
-/// `Movie 2`），任务标题与文件名常是不同语言的前半段（「ぼっち・ざ・ろっく！」
-/// vs `BOCCHI THE ROCK!`），所以只比尾部：
-/// * 各文件名先剥发布组括号标签（[standaloneFeatureTitleOf]）与 `(2024)` 年份，
-///   按非字母数字切词、转小写；
-/// * 所有文件共有的词元前缀之后的部分是该文件的「区分段」；
-/// * 一部文件算匹配，要求标题与它的尾部连续相同的词元数 **严格大于** 区分段长度
-///   ——即对齐必须越过区分段、锚进共有部分。仅「尾部恰好相同」不够：任务是
-///   「Re:」时 `Re：Re：` 末尾的 `re` 也能对上，但它的区分段 `re` 前面那个 `re`
-///   对不上标题的「ろっく」，不算；
-/// * 多部匹配取对齐最长的，最长者不唯一就返回 null（宁可退回旧口径，也不猜）。
-int? _titleMatchedFeature(String title, List<String> featurePaths) {
-  if (featurePaths.length < 2) return null;
-  final List<String> titleTokens = _featureTitleTokens(title);
-  if (titleTokens.isEmpty) return null;
-  final List<List<String>> features = <List<String>>[
-    for (final String path in featurePaths)
-      _featureTitleTokens(standaloneFeatureTitleOf(path)),
-  ];
-  var common = features.first.length;
-  for (final List<String> tokens in features.skip(1)) {
-    var i = 0;
-    while (i < common && i < tokens.length && tokens[i] == features.first[i]) {
-      i += 1;
-    }
-    common = i;
-  }
-  int? best;
-  var bestRun = 0;
-  var tied = false;
-  for (var index = 0; index < features.length; index++) {
-    final List<String> tokens = features[index];
-    var run = 0;
-    while (run < tokens.length &&
-        run < titleTokens.length &&
-        tokens[tokens.length - 1 - run] ==
-            titleTokens[titleTokens.length - 1 - run]) {
-      run += 1;
-    }
-    if (run <= tokens.length - common) continue;
-    if (run > bestRun) {
-      best = index;
-      bestRun = run;
-      tied = false;
-    } else if (run == bestRun) {
-      tied = true;
-    }
-  }
-  return tied ? null : best;
-}
-
-final RegExp _featureYearPattern = RegExp(r'[(（]\s*(?:19|20)\d{2}\s*[)）]');
-final RegExp _featureTokenSplit = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
-
-List<String> _featureTitleTokens(String value) => value
-    .replaceAll(_featureYearPattern, ' ')
-    .toLowerCase()
-    .split(_featureTokenSplit)
-    .where((String token) => token.isNotEmpty)
-    .toList(growable: false);
 
 /// 整理器眼里的「视频文件」（扩展名判据与 [VideoDownloadOrganizer.plan] 同一份）。
 bool isVideoDownloadVideoFile(String relativePath) =>
@@ -1344,10 +1146,7 @@ Set<int> videoDownloadSkippableExtraIndexes(List<TorrentFileEntry> files) {
       extra = _downloadDiscIsExtra(disc, sharedRoot: sharedRoot);
       if (!extra) keepsMain = true;
     } else {
-      extra = VideoDownloadOrganizer._isExplicitExtra(
-        file.name,
-        sharedRoot: sharedRoot,
-      );
+      extra = isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot);
       if (!extra && VideoDownloadOrganizer._isVideo(file.name)) {
         keepsMain = true;
       }
@@ -1360,33 +1159,15 @@ Set<int> videoDownloadSkippableExtraIndexes(List<TorrentFileEntry> files) {
 /// 整张盘是不是特典：盘根所在的目录链里有发布组的特典目录（镜像另看文件名本身）。
 bool _downloadDiscIsExtra(DownloadDiscRoot disc, {String? sharedRoot}) {
   if (disc.format == DownloadDiscFormat.image) {
-    return VideoDownloadOrganizer._isExplicitExtra(
-      disc.path,
-      sharedRoot: sharedRoot,
-    );
+    return isVideoDownloadExtraFile(disc.path, sharedRoot: sharedRoot);
   }
   if (disc.segments.isEmpty) return false;
-  // 末段补一个占位文件名：[VideoDownloadOrganizer._isInExtraDirectory] 只看目录段。
-  return VideoDownloadOrganizer._isInExtraDirectory(
+  // 末段补一个占位文件名：[isInReleaseExtraDirectory] 只看目录段。
+  return isInReleaseExtraDirectory(
     <String>[...disc.segments, 'BDMV'].join('/'),
     sharedRoot: sharedRoot,
   );
 }
-
-/// 种子内某个文件是不是整理器会当「特典」处理的附件：躺在发布组划的特典目录
-/// （`SPs/` `PV/` `Menu/` `特典/` …）里，或文件名本身是 NCOP / NCED / PV /
-/// Trailer 等严格附件名。判据就是整理器的 `_isExplicitExtra`，不另写词表。
-///
-/// [sharedRoot] 应传 [videoDownloadSharedRoot] 对**同一种子全部文件**的结果：
-/// 单根种子的第一段是发布目录名，不参与特典目录判定；不传（null）时第一段也
-/// 当普通目录判，只在调用方确实拿不到完整文件列表时才这样用。
-///
-/// 对非视频文件同样适用（特典目录里的扫图 / CD 音轨也是特典）。
-bool isVideoDownloadExtraFile(String relativePath, {String? sharedRoot}) =>
-    VideoDownloadOrganizer._isExplicitExtra(
-      relativePath,
-      sharedRoot: sharedRoot,
-    );
 
 /// [VideoDownloadOrganizer._packSeasonLayout] 的结果：按目录给出的季号证据 +
 /// 判成并列作品的文件（都按后端文件 index 记）。
@@ -1453,11 +1234,11 @@ VideoPackEpisodeEvidence videoPackEpisodeEvidence(List<String> fileNames) {
   int unnumbered = 0;
   int movieHinted = 0;
   for (final String name in videos) {
-    if (VideoDownloadOrganizer._isExplicitExtra(name, sharedRoot: sharedRoot)) {
+    if (isVideoDownloadExtraFile(name, sharedRoot: sharedRoot)) {
       continue;
     }
     final VideoNameInfo info = parseVideoFilename(
-      VideoDownloadOrganizer._segments(name).last,
+      releasePathSegments(name).last,
     );
     if (info.isMovieHint) {
       movieHinted++;
@@ -1629,9 +1410,7 @@ List<VideoCompanionMove> planVideoReleaseCompanions({
   final Map<String, List<(VideoCompanionAnchor, String)>> videosByDir =
       <String, List<(VideoCompanionAnchor, String)>>{};
   for (final VideoCompanionAnchor video in videos) {
-    final List<String> segments = VideoDownloadOrganizer._segments(
-      video.sourceRelativePath,
-    );
+    final List<String> segments = releasePathSegments(video.sourceRelativePath);
     if (segments.isEmpty) continue;
     final String stem = p.basenameWithoutExtension(segments.last).toLowerCase();
     if (stem.isEmpty) continue;
@@ -1656,9 +1435,7 @@ List<VideoCompanionMove> planVideoReleaseCompanions({
       candidate.relativePath,
     );
     if (kind == null) continue;
-    final List<String> segments = VideoDownloadOrganizer._segments(
-      candidate.relativePath,
-    );
+    final List<String> segments = releasePathSegments(candidate.relativePath);
     if (segments.isEmpty) continue;
     final String name = segments.last;
     final String nameLower = name.toLowerCase();

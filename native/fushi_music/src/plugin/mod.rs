@@ -1,5 +1,6 @@
 //! 在线音源插件运行时（`plugin` 特性；iOS 伞形库不开）。设计见
-//! `docs/specs/2026-10-28-music-plugins.md`；Dart 侧见 `packages/fushi_music/lib/src/plugin/`。
+//! `docs/specs/2026-10-28-music-plugins.md`；Dart 侧见 `packages/fushi_music/lib/src/plugin/`
+//! （运行时，商店受限）与 `plugin_client/`（使用面）。
 //!
 //! C ABI（粗粒度，结果是 UTF-8 JSON，经 [crate::ffm_free_bytes] 释放；step 例外，见下）：
 //! - `ffm_plugin_inspect(zip)`：校验插件包，不写盘 → `{manifest, digest, signer, files}`；

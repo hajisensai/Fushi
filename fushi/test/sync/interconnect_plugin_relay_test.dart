@@ -1,16 +1,17 @@
 // 互联「插件中继」（拍板台 wOMR4_Er7s 方案 b）：真 TLS FushiSyncServer + host 替身，client
-// 走 InterconnectMusicPluginRelay + MusicPluginManager，媒体经 AppMusicPluginRelayHost 的真实
+// 走 InterconnectMusicPluginRelay + LocalMusicPluginManager，媒体经 AppMusicPluginRelayHost 的真实
 // 转发（上游是本机回环上的假 CDN，私网判据注入成放行）。
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_relay_client.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_relay_client.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import '../support/app_host_test_assembly.dart';
 
 const String _peer = 'peer-token';
@@ -255,7 +256,7 @@ void main() {
   late _ServerTransport transport;
   late bool clientEnabled;
   late InterconnectMusicPluginRelay relay;
-  late MusicPluginManager manager;
+  late LocalMusicPluginManager manager;
 
   // 插件中继在装配时定死：「未装配」= 另一份装配的 host。
   Future<void> startServer({bool withRelay = true}) async {
@@ -291,7 +292,7 @@ void main() {
       transport: transport,
       enabled: () async => clientEnabled,
     );
-    manager = MusicPluginManager(
+    manager = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: Directory('${root.path}/music_plugins'),
       httpClientFactory: HttpClient.new,
@@ -428,7 +429,7 @@ void main() {
     );
     addTearDown(broken.dispose);
     expect(await broken.list(), isEmpty);
-    final MusicPluginManager m = MusicPluginManager(
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: Directory('${root.path}/broken_plugins'),
       httpClientFactory: HttpClient.new,

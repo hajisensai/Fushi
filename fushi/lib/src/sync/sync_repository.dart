@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:fushi_engine/foundation/device_local_pref_keys.dart';
 import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
@@ -31,8 +32,6 @@ import 'package:fushi/src/models/preferences_repository.dart'
         kGameStreamRemoteLaunchPrefKey,
         kGameStreamSecondScreenPrefKey,
         PreferencesRepository;
-import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart'
-    show kBtSitesLegacyMigrationPref;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_binding.dart'
     show kSubtitleGlossaryBindingsPref;
 import 'package:fushi_engine/media/identity/pending_identity.dart'

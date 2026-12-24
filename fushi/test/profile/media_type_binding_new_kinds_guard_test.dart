@@ -131,7 +131,7 @@ void main() {
           'profile (biLEesNqWb)',
     );
 
-    final String main = read('lib/main.dart');
+    final String main = read('lib/app_main.dart');
     expect(
       // 按空白归一后比：断行随格式化变，不是注入变了。
       main

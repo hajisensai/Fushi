@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_core/fushi_core.dart' show MangaOnlineSourceRow;
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 /// 「浏览」模块里漫画域的在线来源面：扩展仓库 / 扩展目录 / 在线源三节之一
 /// （由 [section] 选）。
@@ -65,7 +66,8 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
     if (!OnlineSourceKind.manga.isAvailable) return;
     final MihonManager manager = ref
         .read(onlineSourcesHostProvider)
-        .mihonManager;
+        .mihonManager
+        .manager;
     if (identical(manager, _manager)) return;
     _manager = manager;
     listenTo(manager, _changed, slot: #manager);

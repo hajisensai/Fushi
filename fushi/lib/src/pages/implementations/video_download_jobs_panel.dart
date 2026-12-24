@@ -5,13 +5,13 @@ import 'dart:async';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
-import 'package:fushi/src/media/downloads/download_batch.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart';
-import 'package:fushi/src/media/downloads/download_task_browser.dart';
+import 'package:fushi/src/media/download_tasks/download_batch.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_card.dart';
+import 'package:fushi/src/media/download_tasks/download_task_browser.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/downloads/download_task_delete_confirm.dart';
+import 'package:fushi/src/media/download_tasks/download_task_delete_confirm.dart';
 import 'package:fushi/src/media/downloads/video_download_job_display.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -60,7 +60,7 @@ import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 // 确认框已迁到 media/downloads 共享层（browser 也要用它做批量删除，
 // 而 panel 自己 import 了 browser——留在这里会构成循环 import）。
 // 窄 show 的 re-export 让三个既有 import 点不必改动。
-export 'package:fushi/src/media/downloads/download_task_delete_confirm.dart'
+export 'package:fushi/src/media/download_tasks/download_task_delete_confirm.dart'
     show showDownloadTaskDeleteConfirm;
 
 typedef VideoDownloadJobAction = Future<void> Function(VideoDownloadJobRow job);

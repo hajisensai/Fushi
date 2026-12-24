@@ -307,7 +307,7 @@ void main() {
   test(
     'main() installs it after the other picker decorators (source guard)',
     () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       final int owned = main.indexOf('installWindowsOwnedFilePicker();');
       final int copy = main.indexOf('installFilePickerCopyNotice();');
       final int failure = main.indexOf('installFilePickerFailureNotice();');

@@ -1003,7 +1003,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (_backend.capability<MediaServerBrowser>() != null) {
       return RemoteDefaultSubtitleOrigin.mediaServer;
     }
-    if (_backend.capability<AnimeSourceVideoClient>() != null) {
+    if (_backend.capability<RemoteVideoOnlineSourceOrigin>() != null) {
       return RemoteDefaultSubtitleOrigin.onlineSource;
     }
     return RemoteDefaultSubtitleOrigin.stream;

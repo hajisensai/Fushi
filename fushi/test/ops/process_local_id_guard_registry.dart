@@ -326,7 +326,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'image request id paired with the sidecar of this run',
   'lib/src/media/manga/mihon/mihon_cover_cache.dart#MihonCoverCache._inFlight':
       'cover url / source key',
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
+  'lib/src/media/manga/reader/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
       'page index of the chapter',
   'lib/src/media/manga/ocr/google_lens_protocol.dart#_ProtobufMessage._fields':
       'protobuf field number',
@@ -481,15 +481,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent track key',
   'lib/src/media/music/music_routing_backend.dart#MusicRoutingBackend._children':
       'static output backend ids',
-  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._playlists':
+  'lib/src/media/music/plugin_client/music_plugin_favorites.dart#MusicPluginFavorites._playlists':
       'music plugin id',
-  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._plugins':
+  'lib/src/media/music/plugin_client/music_plugin_favorites.dart#MusicPluginFavorites._plugins':
       'music plugin id',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelay._catalog':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelay._catalog':
       'plugin id from the paired host',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._channels':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._channels':
       'paired host key',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._refs':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._refs':
       'paired host key',
   'lib/src/media/music/server/interconnect_music_client.dart#InterconnectMusicHosts._browsers':
       'paired host key',
@@ -499,7 +499,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'LNReader plugin id',
   'lib/src/media/novel/online/lnreader_runtime.dart#LnReaderPluginLedger._loaded':
       'LNReader plugin id',
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart#SerialOnlineNovelChapterLoader._jobs':
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart#SerialOnlineNovelChapterLoader._jobs':
       'chapter index of the open book',
   'lib/src/media/panorama/panorama_stage.dart#_PanoramaPainter._pagePaints':
       'page index of the open book',
@@ -657,7 +657,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'source primary key (database)',
   'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_browseSchemaCache':
       'music plugin id + page key',
-  'lib/src/pages/implementations/music/music_plugin_login.dart#_MusicPluginLoginPageState._fields':
+  'lib/src/media/music/plugin/music_plugin_login.dart#_MusicPluginLoginPageState._fields':
       'form field ids from the plugin manifest',
   'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchOverviewState._best':
       'music plugin id',
@@ -1294,7 +1294,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_active(interpolated)':
       'diagnostic gauge (in-flight page requests), printed in a memory timeline line',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
-  'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
+  'lib/src/media/manga/mihon/mihon_library_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',
   // hook 事件流的序号：界面按它去重 / 排序，操作层回包不带它。
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._record:_eventId(id)':
@@ -1330,7 +1330,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'persisted render job id is <milliseconds>-<seq>: time-based',
   '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#MusicPluginInstance._storageWrite:_storageWrites(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#MusicPluginManager._writeEnabled:_stateWrites(interpolated)':
+  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#LocalMusicPluginManager._writeEnabled:_stateWrites(interpolated)':
       'temporary file name suffix',
   '../packages/fushi_music/lib/src/scan_wire.dart#_Reader._need:_pos(interpolated)':
       'byte offset of a parser, printed in an error message',
@@ -1391,11 +1391,11 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'image request id paired with the Mihon runtime, in process',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime.fetchImage:_imageRequestSequence(interpolated)':
       'image request id paired with the Mihon sidecar of this run',
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence(interpolated)':
+  'lib/src/media/manga/reader/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence(interpolated)':
       'temporary chapter cache directory name suffix',
   'lib/src/media/manga/web/web_comic_scanner.dart#WebComicScanDriver.scan:_counter(interpolated)':
       'scan request id paired with the page script in one webview',
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq(interpolated)':
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq(interpolated)':
       'temporary file name suffix',
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._writeState:_stateWrites(interpolated)':
       'temporary file name suffix',
@@ -1525,6 +1525,6 @@ const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
       'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
-  'lib/src/media/novel/online/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':
+  'lib/src/media/novel/online_book/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':
       'OPF image manifest ordinal scoped to the assembled EPUB file',
 };

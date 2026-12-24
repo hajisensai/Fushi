@@ -147,7 +147,7 @@ void main() {
     // Dart 端：复用现有 _openExternalVideo 打开链路，不另造第二套。
     // 折叠空白、掩掉注释后匹配：main.dart 走 `dart format`，构造参数可能被拆行并带
     // 尾逗号（`MethodChannel('app.fushi/external_video',)`），守卫只钉通道名。
-    final String main = compactCode(read('lib/main.dart'));
+    final String main = compactCode(read('lib/app_main.dart'));
     expect(
       main.contains('FushiChannels.externalVideo'),
       isTrue,

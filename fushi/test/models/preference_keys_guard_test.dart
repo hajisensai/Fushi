@@ -1138,7 +1138,7 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   '../packages/fushi_server/lib/src/server_subtitle_providers.dart|prefString|key':
       1,
-  'lib/main.dart|main|[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
+  'lib/app_main.dart|runFushiApp|[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
       1,
   'lib/src/lookup/gal_hook_text_overlay_controller.dart|GalHookTextOverlayController._readPreference|key':
       1,
@@ -1156,7 +1156,7 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/media/video/video_settings_actions.dart|commitVideoMetadataRuntimePreference|key':
       1,
-  'lib/src/models/discovery_host.dart|DiscoveryHost.settleLegacyBuiltinBtSites.stored|key':
+  'lib/src/restricted/full/discovery_install.dart|_DiscoveryFeature.settleLegacyBuiltinBtSites.stored|key':
       1,
   'lib/src/models/module_id.dart|ModuleVisibility.resolve|id': 1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository._galHookColor|key':

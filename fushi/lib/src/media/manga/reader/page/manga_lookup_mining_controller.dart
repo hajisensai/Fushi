@@ -22,7 +22,7 @@ import 'package:fushi/src/media/manga/manga_panel_model_service.dart'
     show downloadMangaPanelModel;
 import 'package:fushi/src/media/manga/manga_reading_mode.dart'
     show isMangaStripPage;
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart'
     show MangaLookupSentence;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart'

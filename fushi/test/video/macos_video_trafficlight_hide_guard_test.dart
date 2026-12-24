@@ -52,7 +52,9 @@ void main() {
   });
 
   test('交通灯按平台保留，视频页不再自己开关它（BUG-973）', () {
-    final String main = maskComments(File('lib/main.dart').readAsStringSync());
+    final String main = maskComments(
+      File('lib/app_main.dart').readAsStringSync(),
+    );
     expect(
       main.contains('windowButtonVisibility: Platform.isMacOS'),
       isTrue,

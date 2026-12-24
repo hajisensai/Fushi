@@ -436,14 +436,14 @@ void main() {
     'Dart startup folds WGC log into ErrorLogService upload chain (Windows only)',
     () {
       final String mainDart = _read(<String>[
-        'fushi/lib/main.dart',
-        'lib/main.dart',
-      ], 'main.dart');
+        'fushi/lib/app_main.dart',
+        'lib/app_main.dart',
+      ], 'app_main.dart');
       expect(
         mainDart.contains('foldNativeEvidence()'),
         isTrue,
         reason:
-            'main.dart must fold native evidence (incl. WGC log) at startup '
+            'app_main.dart must fold native evidence (incl. WGC log) at startup '
             '(into existing upload chain)',
       );
       final String channels = _read(<String>[

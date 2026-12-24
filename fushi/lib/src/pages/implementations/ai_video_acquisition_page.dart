@@ -30,8 +30,6 @@ import 'package:fushi_engine/media/video/acquisition/video_acquisition_view.dart
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi/src/pages/implementations/ai_provider_settings_section.dart'
     show aiFailureText;
-import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dialogs.dart'
-    show VideoDownloadBackendSetupPrompt;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/acquisition/remote_video_acquisition_session.dart'
     show
@@ -73,7 +71,7 @@ class AiVideoAcquisitionPage extends StatefulWidget {
   final String? initialQuery;
 
   /// 「去配置下载后端」端口；宿主没接线时失败态只报事实、不渲染按不动的按钮。
-  final VideoDownloadBackendSetupPrompt? onConfigureBackend;
+  final Future<bool> Function(BuildContext context)? onConfigureBackend;
 
   /// 会话交给了哪台设备执行（远端代办时非空）；null = 本机。
   final String? executorLabel;
@@ -169,7 +167,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
   }
 
   SnackBarAction? _backendSetupAction() {
-    final VideoDownloadBackendSetupPrompt? configure =
+    final Future<bool> Function(BuildContext context)? configure =
         widget.onConfigureBackend;
     if (configure == null) return null;
     return SnackBarAction(
@@ -181,7 +179,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
   /// 配完后**自动重试提交**（与资源搜索页同一姿态）：用户点这个按钮的意图是「把这次
   /// 下载办成」；返回 false（没配完）或页面已卸载时不重试。
   Future<void> _configureBackendAndRetry(
-    VideoDownloadBackendSetupPrompt configure,
+    Future<bool> Function(BuildContext context) configure,
   ) async {
     final bool configured = await configure(context);
     if (!configured || !mounted) return;

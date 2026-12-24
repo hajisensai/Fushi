@@ -3,8 +3,8 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi/src/media/discovery/discovery_download_inline_status.dart';
@@ -14,7 +14,6 @@ import 'package:fushi/src/media/discovery/discovery_search_relevance.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi_engine/media/external_provider.dart';
-import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -49,7 +48,6 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiFloatingChromeInsetSpacer, FushiFloatingChromeOverlay;
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
-import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi/src/media/import/apple/apple_import_rows.dart'
     show AppleImportSectionAction;
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
@@ -251,9 +249,6 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
 
   bool get _hideSuspectedManga => _prefs.discoveryHideSuspectedManga;
 
-  NyaaQualityFilter get _nyaaQualityFilter =>
-      NyaaQualityFilter.fromIndex(_prefs.discoveryNyaaQualityFilter);
-
   /// 当前结果里有没有种子类条目（带做种数）。做种相关的 chip / 灰显只对它们
   /// 有意义，OPDS / 直链源不该凭空多一排控件。
   bool get _hasSeederEntries => _entries.any(
@@ -267,17 +262,28 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
         e.contentHint != DiscoveryContentHint.none,
   );
 
-  /// 当前会打到 Nyaa 的来源集合里有没有 Nyaa 源：过滤三态是 nyaa 的服务端参数
-  /// （`f`），只在它真会生效时露出。
-  bool get _nyaaFilterAvailable {
+  /// 当前会打到的来源里第一个支持服务端质量过滤的源给的各档（没有即空）：过滤是请求参数，
+  /// 只在它真会生效时露出。
+  List<DiscoveryQualityFilter> get _qualityFilters {
     final MediaDiscoveryService service =
         _appModel.discoveryHost.mediaDiscoveryService;
     if (_sourceId != kDiscoveryAllSourcesId) {
-      return service.sourceById(_sourceId) is NyaaDiscoverySource;
+      return service.sourceById(_sourceId)?.qualityFilters ??
+          const <DiscoveryQualityFilter>[];
     }
-    return service
-        .sourcesFor(_kind)
-        .any((MediaDiscoverySource s) => s is NyaaDiscoverySource);
+    for (final MediaDiscoverySource source in service.sourcesFor(_kind)) {
+      final List<DiscoveryQualityFilter> filters = source.qualityFilters;
+      if (filters.isNotEmpty) return filters;
+    }
+    return const <DiscoveryQualityFilter>[];
+  }
+
+  /// [filters] 里选中的一档；偏好值不在其中时是默认档（第一档）。
+  int _selectedQualityFilter(List<DiscoveryQualityFilter> filters) {
+    final int stored = _prefs.discoveryNyaaQualityFilter;
+    return filters.any((DiscoveryQualityFilter f) => f.index == stored)
+        ? stored
+        : filters.first.index;
   }
 
   static int _seedersOf(DiscoveryEntry e) =>
@@ -402,9 +408,9 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
   }
 
   /// 过滤三态是服务端参数：写穿偏好后必须重新请求（源在每次请求时读偏好）。
-  void _setNyaaQualityFilter(NyaaQualityFilter value) {
-    if (value == _nyaaQualityFilter) return;
-    unawaited(_prefs.setDiscoveryNyaaQualityFilter(value.index));
+  void _setQualityFilter(int value) {
+    if (value == _selectedQualityFilter(_qualityFilters)) return;
+    unawaited(_prefs.setDiscoveryNyaaQualityFilter(value));
     setState(() {});
     unawaited(_load());
   }
@@ -754,6 +760,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     final bool mangaItem =
         _kind == DiscoveryMediaKind.novel && _hasContentHints;
     final VoidCallback? manage = widget.onManageSources;
+    final List<DiscoveryQualityFilter> qualityFilters = _qualityFilters;
     return FushiOverflowMenu<VoidCallback>(
       key: const ValueKey<String>('discovery_more_menu'),
       tooltip: t.common_more_actions,
@@ -791,20 +798,13 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
             selected: _hideSuspectedManga,
             value: () => _setHideSuspectedManga(!_hideSuspectedManga),
           ),
-        if (_nyaaFilterAvailable)
-          for (final NyaaQualityFilter f in NyaaQualityFilter.values)
-            FushiPopupMenuItem<VoidCallback>(
-              key: ValueKey<String>('discovery_nyaa_filter_${f.index}'),
-              label: switch (f) {
-                NyaaQualityFilter.all => t.discovery_nyaa_filter_all,
-                NyaaQualityFilter.noRemakes =>
-                  t.discovery_nyaa_filter_no_remakes,
-                NyaaQualityFilter.trustedOnly =>
-                  t.discovery_nyaa_filter_trusted_only,
-              },
-              selected: _nyaaQualityFilter == f,
-              value: () => _setNyaaQualityFilter(f),
-            ),
+        for (final DiscoveryQualityFilter f in qualityFilters)
+          FushiPopupMenuItem<VoidCallback>(
+            key: ValueKey<String>('discovery_nyaa_filter_${f.index}'),
+            label: f.label,
+            selected: _selectedQualityFilter(qualityFilters) == f.index,
+            value: () => _setQualityFilter(f.index),
+          ),
       ],
     );
   }

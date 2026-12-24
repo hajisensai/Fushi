@@ -6,26 +6,15 @@
 library;
 
 import 'package:flutter/widgets.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
-import 'package:fushi/src/media/video/online/anime_source_detail_page.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_aggregate_search_view.dart'
     show MediaServerSearchOutcome, searchMediaServerSession;
 import 'package:fushi/src/pages/implementations/media_server/media_server_routes.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart';
-import 'package:fushi/src/storage/storage_usage_service.dart'
-    show formatStorageBytes;
 import 'package:fushi/src/utils/misc/bounded_concurrency.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_core/fushi_core.dart' show MangaOnlineSourceRow;
-import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 
 /// 按名称搜的渠道（在线源 / 媒体服务器）最多试几个查询词（标题 → 原名 → 别名）。
 const int kVideoAcquisitionMaxSearchTitles = 2;
@@ -56,88 +45,6 @@ class LibraryAcquisitionBackend implements VideoAcquisitionChannelBackend {
   }) async {
     final VideoAcquisitionHit? hit = await find(reference);
     return VideoAcquisitionLookup.hits(<VideoAcquisitionHit>[?hit]);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// BT 搜索
-// ---------------------------------------------------------------------------
-
-/// [registry] 里有没有会参与 [category] 这类作品查询的来源。与
-/// [VideoResourceRegistry.search] 的选源口径相同（注册了 = 已启用的用户站点 /
-/// Torznab，再按域归属 [videoResourceProviderApplies] 取交集）：没有适用这类作品
-/// 的来源时，BT 渠道报「未配置」而不是「无结果」。
-bool hasApplicableVideoResourceProvider(
-  VideoResourceRegistry registry,
-  VideoDiscoveryCategory? category,
-) => registry.providers.any(
-  (VideoResourceProvider provider) =>
-      videoResourceProviderApplies(provider, category),
-);
-
-/// BT 渠道：只走 [VideoResourceRegistry] 的公共接口。面板预览前几条资源与总数，
-/// 真正的挑选 / 落地 / 提交仍在现有资源搜索页（[openSearch]）里完成。
-class TorrentAcquisitionBackend implements VideoAcquisitionChannelBackend {
-  const TorrentAcquisitionBackend({
-    required this.registry,
-    required this.openSearch,
-    required this.configure,
-    this.previewLimit = 3,
-  });
-
-  final VideoResourceRegistry? Function() registry;
-  final VideoAcquisitionOpen openSearch;
-  final VideoAcquisitionOpen configure;
-  final int previewLimit;
-
-  @override
-  VideoAcquisitionChannel get channel => VideoAcquisitionChannel.torrent;
-
-  @override
-  Future<VideoAcquisitionLookup> lookup(
-    VideoMediaReference reference, {
-    VideoAcquisitionProgress? onProgress,
-  }) async {
-    final VideoResourceRegistry? registry = this.registry();
-    if (registry == null ||
-        !hasApplicableVideoResourceProvider(
-          registry,
-          reference.discoveryCategory,
-        )) {
-      return VideoAcquisitionLookup.unconfigured(configure: configure);
-    }
-    final VideoResourceSearchResult result = await registry.search(
-      VideoResourceSearchRequest(media: reference),
-    );
-    if (result.items.isEmpty &&
-        result.successfulProviderCount == 0 &&
-        result.failures.isNotEmpty) {
-      throw result.failures.first;
-    }
-    return VideoAcquisitionLookup.hits(
-      <VideoAcquisitionHit>[
-        for (final VideoResourceCandidate candidate in result.items.take(
-          previewLimit,
-        ))
-          VideoAcquisitionHit(
-            id:
-                '${persistedVideoResourceProviderId(candidate)}:'
-                '${candidate.remoteId}',
-            title: candidate.title,
-            meta: <String>[
-              if (candidate.sizeBytes case final int size when size > 0)
-                formatStorageBytes(size),
-              if (candidate.resolution case final String resolution) resolution,
-              if (candidate.seeders > 0) '↑${candidate.seeders}',
-            ],
-          ),
-      ],
-      totalCount: result.items.length,
-      failedSourceCount: result.sources
-          .where((VideoResourceSourceReport report) => report.failed)
-          .length,
-      entry: openSearch,
-    );
   }
 }
 
@@ -252,70 +159,6 @@ class OnlineSourceAcquisitionBackend implements VideoAcquisitionChannelBackend {
       onProgress: onProgress,
     );
   }
-}
-
-/// 生产：视频 Mihon 运行时上已启用的 Aniyomi 源（与浏览页同一份「已启用」口径
-/// [enabledMangaOnlineSources]），命中点进 [AnimeSourceDetailPage]。
-Future<List<VideoAcquisitionSearchTarget>> mihonAnimeAcquisitionTargets(
-  MihonManager manager,
-) async {
-  // 只等本地就绪段（建目录 + 读库，不发网络）：这里只要已装扩展里启用的来源，
-  // 与在线漫画开章同一口径（MihonLibraryAdapter._context）。等完整 initialise()
-  // 会陪着刷新扩展仓库目录——仓库多 / 连不上时以分钟计，找片就一直转圈。
-  // 本地段后半（回收预览 / 暂存 APK）失败时来源可能已读出——有来源就照常搜；一个
-  // 来源都没读出来又抛了，才如实当「整个渠道失败」报，而不是伪装成「没装扩展」。
-  Object? initError;
-  try {
-    await manager.ensureLocalReady();
-  } on Object catch (error) {
-    initError = error;
-  }
-  final List<MangaOnlineSourceRow> rows = enabledMangaOnlineSources(manager);
-  if (rows.isEmpty && initError != null) {
-    throw VideoAcquisitionChannelFailure(initError);
-  }
-  return <VideoAcquisitionSearchTarget>[
-    for (final MangaOnlineSourceRow row in rows)
-      VideoAcquisitionSearchTarget(
-        id: 'mihon:${row.extensionPackage}:${row.sourceId}',
-        name: row.name,
-        search: (String query) async {
-          // 与源浏览页、AI 操作目录同一个取数会话：先取源的默认筛选再搜。
-          final MihonSourceSession session = MihonSourceSession.forRow(
-            manager,
-            row,
-          );
-          await session.prepare();
-          final MihonSourceContext context = session.context;
-          final OnlineBrowsePageResult<MihonCatalogueEntry> page = await session
-              .fetch(OnlineBrowseQuery.search(query), 1);
-          return <VideoAcquisitionHit>[
-            for (final MihonAnime anime
-                in page.items.whereType<MihonAnime>().take(
-                  kVideoAcquisitionPerSourceLimit,
-                ))
-              VideoAcquisitionHit(
-                id: 'mihon:${row.extensionPackage}:${row.sourceId}:${anime.url}',
-                title: anime.title,
-                subtitle: row.name,
-                meta: <String>[if (row.language.isNotEmpty) row.language],
-                open: (BuildContext buildContext) =>
-                    Navigator.of(buildContext).push<void>(
-                      adaptivePageRoute<void>(
-                        context: buildContext,
-                        zoomFromCard: true,
-                        builder: (_) => AnimeSourceDetailPage(
-                          manager: manager,
-                          sourceContext: context,
-                          anime: anime,
-                        ),
-                      ),
-                    ),
-              ),
-          ];
-        },
-      ),
-  ];
 }
 
 // ---------------------------------------------------------------------------

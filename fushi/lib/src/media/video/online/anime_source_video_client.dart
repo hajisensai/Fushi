@@ -11,23 +11,18 @@ import 'package:fushi_engine/media/video/jimaku_client.dart'
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/video/online/anime_episode_downloader.dart';
-import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
+import 'package:fushi/src/media/video/anime_episode_downloader.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/media/video/online/anime_source_mpv_args.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/deadline_get.dart';
-
-/// `RemoteVideoInfo.id` 的前缀：视频源扩展的一集。
-///
-/// 播放页把 id 当 `bookUid` 用（断点 / 字幕记忆 / 调轴都按它落 prefs），所以 id
-/// 必须跨扩展不撞、跨刷新稳定：扩展包名 + 源 id + **源内集 URL**（Aniyomi 的
-/// `SEpisode.url` 就是源内稳定身份，与漫画 `manga_chapter_states.chapterKey` 同一
-/// 口径）。刻意不用列表下标——源刷新后新集插在前面，下标全体错位。
-const String kAnimeSourceVideoIdPrefix = 'anime-source:';
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
 
 /// 把一部在线作品（[MihonAnime] + 它的集列表）装成播放页能吃的 [RemoteVideoClient]。
 ///
@@ -48,7 +43,9 @@ class AnimeSourceVideoClient
         RemoteVideoEpisodeNumber,
         RemoteVideoCollectionIsWork,
         RemoteVideoSubtitleAudioRefresh,
-        RemoteVideoReopenSpec {
+        RemoteVideoReopenSpec,
+        RemoteVideoOnlineSourceOrigin,
+        RemoteVideoClientConnections {
   AnimeSourceVideoClient({
     required this.manager,
     required this.context,
@@ -831,32 +828,13 @@ class AnimeSourceVideoClient
   void dispose() {
     _httpClient.close();
   }
+
+  @override
+  void close() => dispose();
 }
 
 /// 候选的可播地址是磁力链接（种子），不是可串流的 URL。
 bool isTorrentAnimeVideo(MihonVideo video) => isMagnetUri(video.resolvedUrl);
-
-/// 视频源扩展给这一集的候选是种子（磁力链接）：本宿主不做种子流播，取流 / 整片下载
-/// 都不能拿它当 URL 用。播放页据 [magnetUri] / [title] 打开下载中心的「添加任务」
-/// 预填（种子 / 下载管线），而不是把磁链当本地文件名交给 libmpv（反馈 xAeextyOV1）。
-class AnimeSourceTorrentVideoException implements Exception {
-  const AnimeSourceTorrentVideoException({
-    required this.magnetUri,
-    required this.title,
-  });
-
-  /// 扩展给的原始磁链（Aniyomi 约定可能带 `index=` 文件下标，原样保留）。
-  final String magnetUri;
-
-  /// 下载任务的默认标题（作品名 + 集名）。
-  final String title;
-
-  @override
-  String toString() =>
-      'AnimeSourceTorrentVideoException: the source returned a torrent '
-      '(magnet link) for "$title", which cannot be streamed or downloaded '
-      'over HTTP; add it to the torrent download pipeline instead';
-}
 
 /// 用户钉住的线路：菜单上的标签 + 当时的下标。见 [AnimeSourceVideoClient._matchPinned]。
 class _PinnedVariant {

@@ -8,8 +8,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 
 /// 一台 Subsonic 服务器。
 class SubsonicServerConfig {

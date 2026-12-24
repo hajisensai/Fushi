@@ -1,10 +1,8 @@
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show
-        VideoDownloadJobDeleteIncomplete,
-        VideoDownloadRetainedBackendTorrent,
-        buildPersistedVideoDownloadJobDetails;
+    show buildPersistedVideoDownloadJobDetails;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 
 /// 内存里的代下载 host：任务按 `j1`、`j2`… 发号，状态转移与管线同口径（暂停 =

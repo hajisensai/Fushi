@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 
 /// 歌曲收藏 = 平台账号的「喜欢」：缓存懒加载、同步读、toggle 调插件后才改缓存、未登录 /
 /// 本地曲目 / 插件不支持各自的失败形态、在途旧拉取不覆盖刚做的 toggle。

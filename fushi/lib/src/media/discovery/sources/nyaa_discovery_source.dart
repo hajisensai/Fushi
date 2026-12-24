@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi/src/media/discovery/nyaa_literature_classifier.dart';
+import 'package:fushi/i18n/strings.g.dart';
 
 /// 请求时取当前 Nyaa 过滤三态的回调（偏好可随时变，源实例常驻，所以按次读）。
 typedef NyaaQualityFilterProvider = NyaaQualityFilter Function();
@@ -64,6 +65,19 @@ class NyaaDiscoverySource extends MediaDiscoverySource {
   final Map<DiscoveryMediaKind, String> _categoryByKind;
   final NyaaClient _client;
   final NyaaQualityFilterProvider _qualityFilter;
+
+  @override
+  List<DiscoveryQualityFilter> get qualityFilters => <DiscoveryQualityFilter>[
+    for (final NyaaQualityFilter filter in NyaaQualityFilter.values)
+      DiscoveryQualityFilter(
+        index: filter.index,
+        label: switch (filter) {
+          NyaaQualityFilter.all => t.discovery_nyaa_filter_all,
+          NyaaQualityFilter.noRemakes => t.discovery_nyaa_filter_no_remakes,
+          NyaaQualityFilter.trustedOnly => t.discovery_nyaa_filter_trusted_only,
+        },
+      ),
+  ];
 
   @override
   DiscoveryCapabilities get capabilities =>

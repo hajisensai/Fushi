@@ -33,7 +33,7 @@ void main() {
   final File coreDatabase = File(
     '../packages/fushi_core/lib/src/database/database.dart',
   );
-  final File mainDart = File('lib/main.dart');
+  final File mainDart = File('lib/app_main.dart');
 
   /// Runner.rc 的 VERSIONINFO 字段（形如 VALUE "Key", "Value" 后跟 NUL 串）。
   String? versionInfoValue(String rc, String key) => RegExp(

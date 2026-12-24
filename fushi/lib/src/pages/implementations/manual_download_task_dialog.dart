@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_execution_target.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -19,7 +22,6 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi/src/media/torrent/torrent_file_selection.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
@@ -62,12 +64,13 @@ class _ManualDownloadBackend {
 
 Future<_ManualDownloadBackend> _resolveBackend(AppModel appModel) async {
   final VideoDownloadPipelineService? pipeline =
-      appModel.downloadCenter.videoDownloadPipelineService;
+      appModel.downloadCenter.full.videoDownloadPipelineService;
   if (pipeline == null) return const _ManualDownloadBackend();
   try {
     return _ManualDownloadBackend(
       pipeline: pipeline,
-      target: await appModel.downloadCenter.currentVideoDownloadBackendTarget(),
+      target: await appModel.downloadCenter.full
+          .currentVideoDownloadBackendTarget(),
     );
   } on Exception catch (error) {
     return _ManualDownloadBackend(pipeline: pipeline, error: error);

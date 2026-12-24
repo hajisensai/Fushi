@@ -10,7 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart'
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart'
     show VideoSubtitleRegistry;
 import 'package:fushi/src/media/manga/cookie/browser_cookie_import.dart';
 import 'package:fushi/src/media/favorites/web_video_favorite.dart'

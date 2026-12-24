@@ -32,6 +32,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/sync/host_keyed_scope.dart';

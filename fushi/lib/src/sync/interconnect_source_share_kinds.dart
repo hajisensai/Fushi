@@ -14,19 +14,16 @@
 library;
 
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
-import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
-import 'package:fushi/src/media/tracking/plugin/tracking_plugin_models.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/media_server/media_server_registry.dart';
+import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
-import 'package:fushi_music/fushi_music.dart';
 
 /// 一条服务器配置规范化后的样子：typed 解码再 `toJson()`，两端对同一份配置得到逐字节相同
 /// 的 JSON（摘要据此比较）。
@@ -215,164 +212,6 @@ final List<SharedServerListKind> kSharedServerListKinds =
 
 /// 经偏好缓存写一个 [PrefCodec] 偏好（值是未编码的字符串）。
 typedef SourceSharePrefWriter = Future<void> Function(String key, String value);
-
-/// 一个已安装插件包在本机的样子。
-final class SharedPluginPackage {
-  const SharedPluginPackage({
-    required this.id,
-    required this.label,
-    required this.digest,
-    required this.signer,
-    this.bundled = false,
-  }) : available = true;
-
-  /// 目录在、但此刻校验不过（文件正被更新 / 被杀软锁住 / 被改过）：列不出摘要与签名者。
-  /// 来源共享对它一律不动——host 侧发 unavailable 条目、client 侧不更新也不删，
-  /// 「列不出」不等于「卸载了」。
-  const SharedPluginPackage.unavailable({required this.id, required this.label})
-    : digest = '',
-      signer = null,
-      bundled = false,
-      available = false;
-
-  final String id;
-  final String label;
-
-  /// 包摘要（`files.json` 的 sha256）。
-  final String digest;
-
-  /// 签名公钥；未签名 null。
-  final String? signer;
-
-  /// 随 app 自带的包（内置 / 预装）：每台设备各有一份，不共享、也不被共享覆盖或卸载。
-  final bool bundled;
-
-  final bool available;
-}
-
-/// 一类插件在本机的读写面（音乐 / 追踪各一个实现）。
-abstract interface class SharedPluginStore {
-  /// wire 上的种类名（冻结）。
-  String get kind;
-
-  /// 已安装的插件（含 [SharedPluginPackage.bundled] 的；校验不过的以
-  /// [SharedPluginPackage.unavailable] 列出，不能漏掉——漏掉会被对端当成卸载）。
-  Future<List<SharedPluginPackage>> installed();
-
-  Future<Uint8List?> exportPackage(String id);
-
-  /// 校验待装包（不写盘）；坏包抛。
-  Future<SharedPluginPackage> inspect(Uint8List zip);
-
-  Future<void> install(Uint8List zip, String digest);
-
-  Future<void> uninstall(String id);
-}
-
-/// 音乐 / 歌词插件（`MusicPluginManager`，`<数据库目录>/music_plugins/`）。
-final class MusicSharedPluginStore implements SharedPluginStore {
-  const MusicSharedPluginStore(this._manager);
-
-  final MusicPluginManager _manager;
-
-  @override
-  String get kind => 'musicPlugin';
-
-  @override
-  Future<List<SharedPluginPackage>> installed() async => <SharedPluginPackage>[
-    // 只共享本机真装着的包：经互联中继用的插件不在本机，没有包可给。
-    for (final InstalledMusicPlugin p in (await _manager.listInstalled()).where(
-      (InstalledMusicPlugin p) => !_manager.isLocked(p.id),
-    ))
-      if (p.info case final MusicPluginPackageInfo info)
-        SharedPluginPackage(
-          id: p.id,
-          label: info.manifest.name,
-          digest: info.digest,
-          signer: info.signer,
-        )
-      else
-        SharedPluginPackage.unavailable(id: p.id, label: p.id),
-  ];
-
-  @override
-  Future<Uint8List?> exportPackage(String id) => _manager.exportPackage(id);
-
-  @override
-  Future<SharedPluginPackage> inspect(Uint8List zip) async {
-    final MusicPluginPackageInfo info = await _manager.inspect(zip);
-    return SharedPluginPackage(
-      id: info.manifest.id,
-      label: info.manifest.name,
-      digest: info.digest,
-      signer: info.signer,
-    );
-  }
-
-  @override
-  Future<void> install(Uint8List zip, String digest) async {
-    await _manager.install(zip, digest);
-  }
-
-  @override
-  Future<void> uninstall(String id) => _manager.uninstall(id);
-}
-
-/// 追踪插件（`TrackingPluginManager`，`<数据库目录>/tracking_plugins/`）。随 app 自带的
-/// Bangumi（内置）与 AniList / MangaBaka（预装）标为 bundled。
-final class TrackingSharedPluginStore implements SharedPluginStore {
-  const TrackingSharedPluginStore(this._manager);
-
-  final TrackingPluginManager _manager;
-
-  @override
-  String get kind => 'trackingPlugin';
-
-  @override
-  Future<List<SharedPluginPackage>> installed() async => <SharedPluginPackage>[
-    for (final InstalledTrackingPlugin p in await _manager.list())
-      if (p.info case final TrackingPluginInfo info)
-        SharedPluginPackage(
-          id: p.id,
-          label: info.name,
-          digest: info.digest,
-          signer: info.signer,
-          bundled:
-              p.builtIn ||
-              p.included ||
-              _manager.isBundled(p.id) ||
-              _manager.isIncluded(p.id),
-        )
-      else if (!p.builtIn &&
-          !p.included &&
-          !_manager.isBundled(p.id) &&
-          !_manager.isIncluded(p.id))
-        SharedPluginPackage.unavailable(id: p.id, label: p.id),
-  ];
-
-  @override
-  Future<Uint8List?> exportPackage(String id) => _manager.exportPackage(id);
-
-  @override
-  Future<SharedPluginPackage> inspect(Uint8List zip) async {
-    final TrackingPluginInfo info = await _manager.inspect(zip);
-    return SharedPluginPackage(
-      id: info.id,
-      label: info.name,
-      digest: info.digest,
-      signer: info.signer,
-      bundled: _manager.isBundled(info.id) || _manager.isIncluded(info.id),
-    );
-  }
-
-  @override
-  Future<void> install(Uint8List zip, String digest) async {
-    await _manager.install(zip, digest);
-  }
-
-  @override
-  Future<void> uninstall(String id) => _manager.uninstall(id);
-}
 
 /// 全局装配点：本机此刻可用的插件体系（AppModel 在插件管理器建好后装上；iOS / 原生库不带
 /// 插件运行时时对应体系不在列表里——那边经互联中继用对端的插件，不装包）。null = 没有。

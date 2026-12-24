@@ -206,7 +206,7 @@ void main() {
 
   test('错误前缀分类剥掉的 JS 错误类型名与 Dart 宿主一致', () {
     final Match? dart = RegExp(r"RegExp\(r'\^\(([A-Za-z|]+)\): '\)").firstMatch(
-      read('../packages/fushi_music/lib/src/plugin/plugin_instance.dart'),
+      read('../packages/fushi_music/lib/src/plugin_client/plugin_runtime.dart'),
     );
     expect(dart, isNotNull, reason: 'musicPluginErrorSummary 的正则形状变了');
     expect(jsList('STRIPPED_ERROR_NAMES'), dart!.group(1)!.split('|'));

@@ -19,6 +19,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_uninstall.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/online/host/online_extensions_section.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
@@ -112,7 +113,8 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final MihonManager manager =
-        widget.manager ?? ref.read(onlineSourcesHostProvider).mihonManager;
+        widget.manager ??
+        ref.read(onlineSourcesHostProvider).mihonManager.manager;
     if (identical(_manager, manager)) return;
     _manager = manager;
     listenTo(manager, _onChanged, slot: #manager);
@@ -469,7 +471,7 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
     final MihonManager manager =
         _manager ??
         widget.manager ??
-        ref.read(onlineSourcesHostProvider).mihonManager;
+        ref.read(onlineSourcesHostProvider).mihonManager.manager;
     if (widget.embedded) {
       return _section(
         manager,

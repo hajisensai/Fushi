@@ -423,7 +423,7 @@ void main() {
         final int next = src.indexOf('case DropIntent.', at + 1);
         final String body = src.substring(at, next > at ? next : src.length);
         expect(
-          body.contains('showManualDownloadTaskDialog('),
+          body.contains('showManualTaskDialog('),
           isTrue,
           reason: '$name must open the manual download dialog for torrents',
         );

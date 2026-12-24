@@ -9,6 +9,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 /// BUG-2510：Mihon 适配器的「源语言范围」——只列同扩展、不同语言、已启用的源；
 /// 语言为空 / `all` 的源不按语言取章，不给范围。

@@ -60,7 +60,7 @@ void main() {
     });
 
     test('main() 在 initialise() 之前装上重绑回调', () {
-      final String src = read('lib/main.dart');
+      final String src = read('lib/app_main.dart');
       final int hook = src.indexOf('TtsChannel.onNativeHandlerAttached(');
       expect(
         src.substring(hook, hook + 120),

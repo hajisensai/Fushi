@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -47,8 +48,8 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  Future<(MusicPluginManager, MusicPluginSource)> install() async {
-    final MusicPluginManager m = MusicPluginManager(
+  Future<(LocalMusicPluginManager, MusicPluginSource)> install() async {
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -71,7 +72,7 @@ void main() {
   }
 
   test('like：未登录 list 为 null、set 抛错；登录后读写喜欢集合', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     expect(await src.likes(), isNull);
     await expectLater(
       src.setLiked('3', liked: true),
@@ -95,7 +96,7 @@ void main() {
   });
 
   test('like 能力必须随登录能力声明，否则拒装', () async {
-    final MusicPluginManager m = MusicPluginManager(
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,

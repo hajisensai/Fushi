@@ -6,6 +6,9 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/pages/implementations/music/music_plugin_login_entry.dart';
+import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
+import 'package:fushi/src/restricted/music_plugin_ui_feature.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_page_guard.dart';
 
 import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent;
@@ -34,11 +37,11 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_queue_feed.dart';
 import 'package:fushi/src/media/music/music_session.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_download.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_intro_text.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_stale_load.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_download.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_intro_text.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_stale_load.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceScanSummary;
@@ -48,8 +51,6 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart'
 import 'package:fushi/src/pages/implementations/music/music_album_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_mv_page.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_login.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_page.dart'
@@ -112,7 +113,7 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiConfirmDialog;
 import 'package:fushi/src/utils/components/fushi_sliver_width_builder.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart'
     show isMusicPluginRelayClient, isMusicPluginSourcesAvailable;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
@@ -170,11 +171,11 @@ class _MusicPluginManagementPage extends StatelessWidget {
     context,
     title: t.music_plugins_title,
     // 整个页面体是 .fushiplug 的拖放落点（BUG-4712），与「安装」按钮同一条流程。
-    body: (BuildContext context) => MusicPluginDropTarget(
+    body: (BuildContext context) => musicPluginUiFeature.required.dropTarget(
       manager: appModel.musicHost.musicPluginManager,
       child: SingleChildScrollView(
         padding: musicBrowsePagePadding(context),
-        child: MusicPluginSettingsBody(appModel: appModel),
+        child: musicPluginUiFeature.required.managementBody(appModel: appModel),
       ),
     ),
   );

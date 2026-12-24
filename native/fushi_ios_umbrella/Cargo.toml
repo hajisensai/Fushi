@@ -26,7 +26,8 @@ crate-type = ["staticlib"]
 [dependencies]
 fushi_p2p = { path = "../fushi_p2p" }
 fushi_fsrs = { path = "../fushi_fsrs" }
-fushi_compute = { path = "../fushi_compute" }
+# default-features = false：不带 aacs（蓝光解密）与 torrent（种子元数据解析）特性，iOS 不上这两项能力。
+fushi_compute = { path = "../fushi_compute", default-features = false }
 fushi_web_core = { path = "../fushi_web_core" }
 # AGPL-3.0-or-later：见上面 license 处的说明。
 fushi_rwkv = { path = "../fushi_rwkv" }

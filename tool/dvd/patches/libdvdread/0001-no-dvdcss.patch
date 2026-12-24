@@ -1,0 +1,59 @@
+libdvdread: build without any CSS support when FUSHI_NO_DVDCSS is set
+
+Without libdvdcss at build time upstream falls back to dlopen("libdvdcss..."),
+so the loader and its symbol names stay in the binary. The iOS app ships no
+CSS decryption (App Store; owner decision 2026-12-22), so that build compiles
+neither path and always uses the builtin reader: unencrypted and already
+decrypted images only. Only tool/dvd/platforms/build_cross.sh ios-* defines
+the macro; every other platform compiles the upstream code unchanged.
+
+--- a/src/dvd_input.c
++++ b/src/dvd_input.c
+@@ -57,7 +57,10 @@
+ int         (*dvdinput_read)  (dvd_input_t, void *, int, int);
+ int         (*dvdinput_init)  (dvd_input_t, uint8_t* mkb) = NULL;
+ 
+-#ifdef HAVE_DVDCSS_DVDCSS_H
++#if defined( FUSHI_NO_DVDCSS )
++/* Fushi: no CSS support at all, neither linked nor dlopened. */
++typedef struct dvdcss_s *dvdcss_t;
++#elif defined( HAVE_DVDCSS_DVDCSS_H )
+ /* linking to libdvdcss */
+ # include <dvdcss/dvdcss.h>
+ # define DVDcss_open_stream(a, b) \
+@@ -144,6 +147,7 @@
+   return dev;
+ }
+ 
++#ifndef FUSHI_NO_DVDCSS
+ /**
+  * initialize and open a DVD (device or file or stream_cb)
+  */
+@@ -242,6 +246,7 @@
+   return DVDcpxm_init(dev->dvdcss, p_mkb);
+ }
+ #endif /* CPXM */
++#endif /* FUSHI_NO_DVDCSS */
+ 
+ /**
+  * initialize and open a DVD device or file.
+@@ -425,6 +430,11 @@
+  */
+ int dvdinput_setup(void *priv, dvd_logger_cb *logcb, dvd_type_t dvda_flag)
+ {
++#ifdef FUSHI_NO_DVDCSS
++  (void)dvda_flag;
++  dvdinput_setup_builtin(priv, logcb);
++  return 0;
++#else
+   void *dvdcss_library = NULL;
+ 
+ #ifdef HAVE_DVDCSS_DVDCPXM_H
+@@ -563,6 +573,7 @@
+     dvdinput_setup_builtin(priv, logcb);
+     return 0;
+   }
++#endif /* FUSHI_NO_DVDCSS */
+ }
+ 
+ /**

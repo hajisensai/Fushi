@@ -5,11 +5,14 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_content_decoder.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_media_session.dart';
+import 'package:fushi_engine/media/video/bluray/aacs_stream_decryption.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_stream_relay.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import '../../helpers/real_until.dart';
@@ -25,6 +28,7 @@ void main() {
   final expected = <int>[for (var i = 0; i < 4; i++) ..._plainUnit(i)];
 
   setUp(() async {
+    blurayStreamDecryptionFactory = createAacsStreamDecryption;
     directory = await Directory.systemTemp.createTemp('aacs-relay-test-');
     file = File('${directory.path}/fixture.m2ts');
     await file.writeAsBytes([
@@ -38,6 +42,7 @@ void main() {
     client = HttpClient();
   });
   tearDown(() async {
+    blurayStreamDecryptionFactory = null;
     client.close(force: true);
     await relay.close().timeout(const Duration(seconds: 5));
     await cleanupTempDir(directory);
@@ -205,16 +210,16 @@ void main() {
       );
       final oldOverride = aacsKeyDbPathOverride;
       final oldFactory = aacsHttpClientFactory;
-      final oldAvailable = aacsDecryptionAvailable;
+      final oldDecryption = blurayStreamDecryptionFactory;
       // 配置文件是可用的：门要是漏了，下面就会解出 loopback URL 而不是抛异常。
       aacsKeyDbPathOverride = config.path;
       aacsHttpClientFactory = () async => throw StateError('must not fetch');
-      aacsDecryptionAvailable = false;
+      blurayStreamDecryptionFactory = null;
       final session = AacsMediaSession();
       addTearDown(() async {
         aacsKeyDbPathOverride = oldOverride;
         aacsHttpClientFactory = oldFactory;
-        aacsDecryptionAvailable = oldAvailable;
+        blurayStreamDecryptionFactory = oldDecryption;
         await session.close();
       });
 

@@ -119,7 +119,7 @@ void main() {
   // 注释里写同样的字面量不算命中。
   group('main.dart 预热接线守卫', () {
     test('warmup 的 HeadlessInAppWebView 接齐四条终点并装了兜底表', () {
-      final String source = File('lib/main.dart').readAsStringSync();
+      final String source = File('lib/app_main.dart').readAsStringSync();
       final String code = maskComments(source);
       final EnclosingCall warmup = enclosingCallOf(
         source,
