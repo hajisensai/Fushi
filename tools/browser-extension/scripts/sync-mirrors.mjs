@@ -4,7 +4,7 @@
 // 现在改动扩展后跑一次本脚本即可，守卫只做最后防线。
 //
 //   node scripts/sync-mirrors.mjs               # 同步（新增/更新/删除多余文件）
-//   node scripts/sync-mirrors.mjs --sync-popup  # 先把 fushi/assets/popup/ 四件套同步到 vendor/，再同步镜像
+//   node scripts/sync-mirrors.mjs --sync-popup  # 先从 tools/popup/src 拼出 popup.js，把 fushi/assets/popup/ 四件套同步到 vendor/，再同步镜像
 //   node scripts/sync-mirrors.mjs --check       # 只校验不写盘；有漂移 exit 1（可挂 CI/pre-commit）
 //
 // 排除项（不进 app bundle）：*.test.js、scripts/、README.md。
@@ -12,10 +12,12 @@
 // fushi/assets/popup/ 是否字节一致——它们的真源在 app 侧，方向是 assets/popup → 两处 vendor/，
 // 默认**绝不**反向覆盖，只报告漂移；显式传 --sync-popup 时才按单向真源方向从 assets/popup/
 // 同步到 tools/browser-extension/vendor/，随后一并更新 fushi/assets/browser_extension/vendor/。
+// 其中 popup.js 自己又是 tools/popup/src/ 拼出来的（tools/popup/README.md），--check 一并校验。
 // vendor/dict-media.js 允许有扩展侧分叉（image:// → http 重写），不在校验列表。
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
+import { buildPopup, checkPopupBundle } from '../../popup/build-popup.mjs';
 import { syncPopupBridges } from './popup-bridge.mjs';
 import { syncPopupDisplaySettings } from './popup-display-settings.mjs';
 
@@ -58,6 +60,11 @@ const actions = [];
 
 // 可选：显式传 --sync-popup 且非 --check 时，先按真源方向将 assets/popup/ 四件套同步到 vendor/。
 if (syncPopup && !checkOnly) {
+  // popup.js 里有还没搬回 src 的改动时抛错，不盖掉。
+  if (buildPopup()) {
+    drift++;
+    actions.push('已从 tools/popup/src 拼装: fushi/assets/popup/popup.js');
+  }
   for (const name of VENDOR_FROM_POPUP) {
     const upstream = path.join(POPUP_UPSTREAM, name);
     const vendor = path.join(SRC, 'vendor', name);
@@ -106,6 +113,10 @@ for (const rel of destFiles) {
 
 // ── vendor 四件套 ↔ assets/popup 上游校验（只报告，不写盘）──
 let vendorDrift = 0;
+if (!checkPopupBundle().ok) {
+  vendorDrift++;
+  actions.push('popup.js 漂移: fushi/assets/popup/popup.js ≠ tools/popup/src 拼装结果（见 tools/popup/README.md）');
+}
 for (const name of VENDOR_FROM_POPUP) {
   const upstream = path.join(POPUP_UPSTREAM, name);
   const vendor = path.join(SRC, 'vendor', name);
@@ -184,7 +195,7 @@ if (checkOnly) {
 } else {
   console.log(drift === 0 ? '镜像本已一致 ✓' : `已同步 ${drift} 个文件 → fushi/assets/browser_extension`);
   if (vendorDrift > 0) {
-    console.error(`注意：${vendorDrift} 个 vendor 文件与 assets/popup 上游不一致（见上，需手动处理）`);
+    console.error(`注意：${vendorDrift} 处 popup 产物与上游不一致（见上，需手动处理）`);
     process.exit(1);
   }
 }

@@ -202,7 +202,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 ## 资产文件 (`assets/`)
 
 - `assets/meta/` -- 启动图标、splash 图。
-- `assets/popup/` -- 弹窗词典 HTML/JS/CSS。
+- `assets/popup/` -- 弹窗词典 HTML/JS/CSS。其中 `popup.js` 是产物：只改仓库根 `tools/popup/src/`，再跑 `node tools/browser-extension/scripts/sync-mirrors.mjs --sync-popup`（拼装 + 同步扩展镜像）；拆分前开出的分支怎么搬见 [tools/popup/README.md](../../tools/popup/README.md)。
 - `assets/transforms/` -- 语言变换表 JSON（ja/en/ko/zh 等 20 种语言）。
 - `assets/licenses/` -- 开源许可。
 

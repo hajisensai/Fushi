@@ -410,6 +410,7 @@ jobs:
           /.gitignore
           /test/js/
           /tools/browser-extension/
+          /tools/popup/
           /tool/reader_pitch_headless/
           /fushi/.gitignore
           /fushi/assets/
@@ -426,7 +427,7 @@ jobs:
         persist-credentials: false
 
     # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节
-    # 一致（vendor/ 四件套与上游 fushi/assets/popup 也比）。Dart 侧字节守卫按文件读、不在
+    # 一致（vendor/ 四件套与上游 fushi/assets/popup、popup.js 与真源 tools/popup/src 也比）。Dart 侧字节守卫按文件读、不在
     # import 图里，PR 快门的「直接受影响的测试」选不中它们。改扩展只改真源，再跑
     # `node tools/browser-extension/scripts/sync-mirrors.mjs` 同步，镜像不手改。
     - name: Check browser-extension asset mirror is in sync
@@ -440,6 +441,11 @@ jobs:
       if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       working-directory: tools/browser-extension
       run: node --test *.test.js
+
+    # popup.js 的拆分 / 拼装（tools/popup/README.md）：模块边界、搬回 src、不盖掉改动。
+    - name: Run popup source-split tests
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      run: node --test tools/popup/build-popup.test.mjs
 
     # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
     # source-scan guards can't execute compareDocumentPosition semantics; this runs

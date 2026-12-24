@@ -84,7 +84,7 @@ enum LocalGate {
   /// test/js (jsdom).
   jsBehaviorTests,
 
-  /// tools/browser-extension `node --test`.
+  /// tools/browser-extension and tools/popup `node --test`.
   extensionJsTests,
 
   /// `flutter analyze` in fushi/.
@@ -304,6 +304,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.extensionMirror,
     ),
     'Run browser-extension JS behavior tests': GateCoverage.local(
+      LocalGate.extensionJsTests,
+    ),
+    'Run popup source-split tests': GateCoverage.local(
       LocalGate.extensionJsTests,
     ),
   },

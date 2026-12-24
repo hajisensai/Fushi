@@ -10,17 +10,16 @@
  *   node tools/popup/bench-popup.mjs [iterations=30]
  */
 import fs from 'node:fs';
-import path from 'node:path';
 import vm from 'node:vm';
 import { performance } from 'node:perf_hooks';
-import { OUTPUT_FILE, POPUP_MODULES, SRC_DIR } from './build-popup.mjs';
+import { OUTPUT_FILE, readPopupModules } from './build-popup.mjs';
 
 const iterations = Math.max(5, Number(process.argv[2]) || 30);
 
 const bundleSource = fs.readFileSync(OUTPUT_FILE, 'utf8');
-const moduleSources = POPUP_MODULES.map((name) => ({
+const moduleSources = readPopupModules().map(({ name, source }) => ({
   name,
-  source: fs.readFileSync(path.join(SRC_DIR, name), 'utf8'),
+  source: source.toString('utf8'),
 }));
 
 function measureCompile(fn) {
@@ -50,7 +49,7 @@ const multi = measureCompile((i) => {
 });
 
 const fmt = (n) => `${n.toFixed(2)}ms`;
-console.log(`Popup JS V8 compile benchmark (iterations=${iterations}, modules=${POPUP_MODULES.length}, total=${Buffer.byteLength(bundleSource, 'utf8')} bytes):`);
+console.log(`Popup JS V8 compile benchmark (iterations=${iterations}, modules=${moduleSources.length}, total=${Buffer.byteLength(bundleSource, 'utf8')} bytes):`);
 console.log(`  assembled single-file : p50=${fmt(single.p50)} p90=${fmt(single.p90)} mean=${fmt(single.mean)}`);
 console.log(`  multi-file sequential : p50=${fmt(multi.p50)} p90=${fmt(multi.p90)} mean=${fmt(multi.mean)}`);
 console.log(`  delta (single - multi): p50=${fmt(single.p50 - multi.p50)} mean=${fmt(single.mean - multi.mean)}`);

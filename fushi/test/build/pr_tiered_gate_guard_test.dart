@@ -401,6 +401,7 @@ void main() {
         '/fushi/.gitignore',
         '/test/js/',
         '/tools/browser-extension/',
+        '/tools/popup/',
         '/tool/reader_pitch_headless/',
         for (final String dir in [
           'assets',

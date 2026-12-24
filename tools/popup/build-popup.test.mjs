@@ -1,38 +1,83 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import vm from 'node:vm';
 import {
-  OUTPUT_FILE,
-  POPUP_MODULES,
-  SRC_DIR,
   assemblePopupSource,
+  buildBlocker,
   checkPopupBundle,
+  orderPopupModules,
+  readPopupModules,
+  splitBlocker,
+  splitPopupSource,
 } from './build-popup.mjs';
 
-test('tools/popup/src modules assemble byte-identically to fushi/assets/popup/popup.js', () => {
+const modules = readPopupModules().map(({ name, source }) => ({ name, source: source.toString('utf8') }));
+const assembled = assemblePopupSource().toString('utf8');
+const sourceOf = (name) => modules.find((mod) => mod.name === name).source;
+
+test('src 按字节拼装出 fushi/assets/popup/popup.js', () => {
   const result = checkPopupBundle();
   assert.equal(result.ok, true, `popup.js drifted: ${JSON.stringify(result)}`);
-  assert.equal(result.actualBytes, result.expectedBytes);
 });
 
-test('90-toc-search.js owns the TOC and in-content search subsystem cleanly', () => {
-  const core = fs.readFileSync(path.join(SRC_DIR, '00-core.js'), 'utf8');
-  const toc = fs.readFileSync(path.join(SRC_DIR, '90-toc-search.js'), 'utf8');
+test('目录 + 内容内搜索、底部跳转按钮排各归各的模块', () => {
+  const core = sourceOf('00-core.js');
+  const toc = sourceOf('90-toc-search.js');
+  const jump = sourceOf('95-jump-bar.js');
 
-  assert.ok(toc.startsWith('// 查词弹窗目录 + 内容内搜索'), '90-toc-search.js must start at the TOC section header');
-  assert.ok(toc.includes('function __fushiFindOpen('), '90-toc-search.js must contain in-content search');
-  assert.ok(toc.includes('window.fushiPopupOpenFind'), '90-toc-search.js must expose fushiPopupOpenFind');
-  assert.ok(toc.includes('window.__fushiTocDebug'), '90-toc-search.js must expose __fushiTocDebug');
-  assert.ok(!core.includes('function __fushiFindOpen('), '00-core.js must not duplicate in-content search');
-});
-
-test('every listed module exists and contains no bare Unicode non-characters', () => {
-  const nonChar = /[\uFDD0-\uFDEF\uFFFE\uFFFF]/;
-  for (const name of POPUP_MODULES) {
-    const content = fs.readFileSync(path.join(SRC_DIR, name), 'utf8');
-    assert.ok(content.length > 0, `${name} should not be empty`);
-    assert.equal(nonChar.test(content), false, `${name} must not contain raw Unicode non-characters`);
+  assert.match(toc, /^\/\/ =+\n\/\/ 查词弹窗目录 \+ 内容内搜索/);
+  for (const marker of ['function __fushiFindOpen(', 'function __fushiTocCloseMenu(', 'window.fushiPopupOpenFind = function']) {
+    assert.ok(toc.includes(marker), `90-toc-search.js must contain ${marker}`);
+    assert.ok(!core.includes(marker) && !jump.includes(marker), `${marker} belongs to 90-toc-search.js only`);
   }
-  assert.equal(assemblePopupSource(), fs.readFileSync(OUTPUT_FILE, 'utf8'));
+  assert.ok(jump.startsWith('// ===== 底部跳转按钮排'));
+  assert.ok(jump.includes('window.fushiPopupJump = function'));
+  assert.ok(!core.includes('window.fushiPopupJump = function') && !toc.includes('window.fushiPopupJump = function'));
+});
+
+test('每个模块自己就能解析、以换行收尾，且不含裸的 Unicode 非字符', () => {
+  for (const { name, source } of modules) {
+    // 切点落在函数 / 模板字符串中间时这里就是语法错误。
+    assert.doesNotThrow(() => new vm.Script(source, { filename: name }), `${name} must parse on its own`);
+    assert.ok(source.endsWith('\n'), `${name} must end with a newline`);
+    assert.doesNotMatch(source, /[\uFDD0-\uFDEF\uFFFE\uFFFF]/, `${name} must not contain raw non-characters`);
+  }
+});
+
+test('模块清单就是目录：按数字前缀排序，不合命名规则的文件报错', () => {
+  assert.deepEqual(orderPopupModules(['90-b.js', '00-a.js']), ['00-a.js', '90-b.js']);
+  assert.throws(() => orderPopupModules(['00-a.js', 'helper.js']), /helper\.js/);
+  assert.throws(() => orderPopupModules([]));
+});
+
+test('--split 把直接改在 popup.js 里的改动搬回所在模块，其余模块不动', () => {
+  assert.deepEqual(splitPopupSource(assembled, modules), modules);
+
+  // 每个模块末尾各加一行：拆回去仍在自己的模块里，拼起来等于改后的 popup.js。
+  const edited = modules.map(({ name, source }) => ({ name, source: `${source}// edited ${name}\n` }));
+  const popup = edited.map((mod) => mod.source).join('');
+  assert.deepEqual(splitPopupSource(popup, modules), edited);
+});
+
+test('--split 认不出边界或还有冲突标记时报错，不猜', () => {
+  const jumpHead = sourceOf('95-jump-bar.js').split('\n', 1)[0];
+  assert.throws(() => splitPopupSource(assembled.replace(jumpHead, '// gone'), modules), /95-jump-bar\.js/);
+  assert.throws(() => splitPopupSource(assembled + sourceOf('95-jump-bar.js'), modules), /95-jump-bar\.js/);
+  assert.throws(() => splitPopupSource(`<<<<<<< HEAD\n${assembled}`, modules), /冲突标记/);
+});
+
+test('写盘前拦住会丢改动的方向', () => {
+  const clean = { headConsistent: true, bundleDirty: false, srcDirty: false, srcUnstaged: false };
+  // 正常循环：改 src → 拼装 → 再改 src → 再拼装。
+  assert.equal(buildBlocker({ ...clean, srcDirty: true, srcUnstaged: true }), null);
+  assert.equal(buildBlocker({ ...clean, srcDirty: true, bundleDirty: true }), null);
+  // 照旧习惯直接改 popup.js；拆分前开出的分支合进来之后。
+  assert.ok(buildBlocker({ ...clean, bundleDirty: true }));
+  assert.ok(buildBlocker({ ...clean, headConsistent: false }));
+
+  assert.equal(splitBlocker({ ...clean, bundleDirty: true }), null);
+  assert.equal(splitBlocker({ ...clean, headConsistent: false }), null);
+  assert.equal(splitBlocker({ ...clean, headConsistent: false, bundleDirty: true, srcDirty: true }), null);
+  assert.ok(splitBlocker({ ...clean, bundleDirty: true, srcDirty: true, srcUnstaged: true }));
+  assert.ok(splitBlocker({ ...clean, srcDirty: true }));
 });
