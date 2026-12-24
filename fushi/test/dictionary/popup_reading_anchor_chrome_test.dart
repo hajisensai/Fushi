@@ -26,13 +26,15 @@ void main() {
         final Map<String, dynamic> report = await runPopupPageInChrome(
           chrome!,
           _document(extension: extension),
+          // 八段真滚动共约 35 s，机器忙时再慢几倍。
+          timeout: const Duration(seconds: 150),
         );
         printOnFailure('${report['log']}');
         expect(report['failures'], isEmpty);
         expect(report['passed'] as int, 46);
       },
       skip: chrome == null ? 'Chromium required; set CHROME_EXECUTABLE' : false,
-      timeout: const Timeout(Duration(seconds: 90)),
+      timeout: const Timeout(Duration(seconds: 180)),
     );
   }
 }

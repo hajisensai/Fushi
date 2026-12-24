@@ -26,8 +26,9 @@ String inlineScript(String source) =>
 /// 本机 HTTP 发页面，浏览器跑完把断言结果 POST 回来，再关浏览器。
 Future<Map<String, dynamic>> runPopupPageInChrome(
   String executable,
-  String document,
-) async {
+  String document, {
+  Duration timeout = const Duration(seconds: 60),
+}) async {
   final Directory temp = Directory.systemTemp.createTempSync(
     'popup-page-chrome-',
   );
@@ -66,8 +67,9 @@ Future<Map<String, dynamic>> runPopupPageInChrome(
   unawaited(process.stderr.transform(utf8.decoder).forEach(err.write));
   try {
     final String body = await report.future.timeout(
-      const Duration(seconds: 60),
-      onTimeout: () => fail('headless Chrome 60 s 内没有回报结果。\n$err'),
+      timeout,
+      onTimeout: () =>
+          fail('headless Chrome ${timeout.inSeconds} s 内没有回报结果。\n$err'),
     );
     return jsonDecode(body) as Map<String, dynamic>;
   } finally {

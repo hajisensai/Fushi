@@ -9,7 +9,33 @@
   let passed = 0;
   const { extension } = window.__case;
   let stepMs = 0;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 量位置只在「弹窗自己的 rAF 都跑完、马上要画」的那一刻量：在定时器里量，会碰上内容刚换高度、
+  // 补偿还没轮到的中间态，用户看不见。painted() 的续体是微任务，中间插不进别的定时器。
+  const late = [];
+  const painted = () => new Promise((r) => { late.push(r); w.requestAnimationFrame(() => {}); });
+  const sleep = async (ms) => {
+    await new Promise((r) => setTimeout(r, ms));
+    await painted();
+  };
+  function orderFrames() {
+    const real = w.requestAnimationFrame.bind(w);
+    let queue = new Map();
+    let nextId = 1;
+    w.requestAnimationFrame = (fn) => {
+      if (queue.size === 0) {
+        real((ts) => {
+          const batch = queue;
+          queue = new Map();
+          batch.forEach((cb, id) => { if (!cancelled.delete(id)) cb(ts); });
+          late.splice(0).forEach((r) => r());
+        });
+      }
+      queue.set(nextId, fn);
+      return nextId++;
+    };
+    const cancelled = new Set();
+    w.cancelAnimationFrame = (id) => { cancelled.add(id); };
+  }
   let frame;
   let w;
   let host;
@@ -17,10 +43,7 @@
   const check = (ok, what, detail) => {
     if (ok) passed++; else failures.push(`${label}: ${what} ${JSON.stringify(detail === undefined ? null : detail)}`);
   };
-  const raf = (n = 1) => new Promise((r) => {
-    const step = () => (n-- > 0 ? w.requestAnimationFrame(step) : r());
-    step();
-  });
+  const raf = async (n = 1) => { for (let i = 0; i < n; i++) await painted(); };
   const root = () => (host ? host.shadowRoot : w.document);
   const scroller = () => host || w.document.scrollingElement;
   const y = () => scroller().scrollTop;
@@ -40,6 +63,8 @@
     document.body.appendChild(frame);
     await loaded;
     w = frame.contentWindow;
+    late.length = 0;
+    orderFrames();
     const d = w.document;
     d.documentElement.style.setProperty('--dict-columns', '2');
     w.requestIdleCallback = (fn) => w.setTimeout(fn, stepMs);
@@ -89,13 +114,6 @@
     check(settling() === true, '改宽后进入守位期');
     return { el, top };
   }
-
-  // 一帧画完之后（弹窗自己的 rAF 都跑过了）再量，量到的才是用户看见的位置。
-  const painted = () => new Promise((r) => w.requestAnimationFrame(() => {
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => { port1.close(); r(); };
-    port2.postMessage(0);
-  }));
 
   // 接下来 ms 毫秒里 el 每一帧偏离 top 的最大值，与滚动位置走过的量（>0 说明上方内容真的在变）。
   async function drift(el, top, ms) {
