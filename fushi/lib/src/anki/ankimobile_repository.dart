@@ -11,6 +11,7 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi_core/fushi_core.dart'
     show createScratchTemp, scratchSessionDirectory;
+import 'package:fushi_engine/anki_sync/anki_sync_miner.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -959,12 +960,10 @@ class AnkiMobileInfoForAdding {
     final decksRaw = (json['decks'] as List? ?? const <Object?>[]);
     final noteTypesRaw = (json['notetypes'] as List? ?? const <Object?>[]);
     final decks = <AnkiDeck>[
-      for (var i = 0; i < decksRaw.length; i++)
-        AnkiDeck(id: i, name: _nameFromJsonItem(decksRaw[i])),
+      for (final Object? raw in decksRaw) _deckFromJsonItem(raw),
     ].where((deck) => deck.name.isNotEmpty).toList(growable: false);
     final noteTypes = <AnkiNoteType>[
-      for (var i = 0; i < noteTypesRaw.length; i++)
-        _noteTypeFromJsonItem(i, noteTypesRaw[i]),
+      for (final Object? raw in noteTypesRaw) _noteTypeFromJsonItem(raw),
     ].where((noteType) => noteType.name.isNotEmpty).toList(growable: false);
     return AnkiMobileInfoForAdding(decks: decks, noteTypes: noteTypes);
   }
@@ -972,18 +971,22 @@ class AnkiMobileInfoForAdding {
   final List<AnkiDeck> decks;
   final List<AnkiNoteType> noteTypes;
 
-  static AnkiNoteType _noteTypeFromJsonItem(int id, Object? raw) {
+  // AnkiMobile 只给名字，id 由名字派生：列表下标会随牌组增删整体错位（BUG-6451）。
+  static AnkiDeck _deckFromJsonItem(Object? raw) {
+    final String name = _nameFromJsonItem(raw);
+    return AnkiDeck(id: AnkiSyncMiner.stableIdFor(name), name: name);
+  }
+
+  static AnkiNoteType _noteTypeFromJsonItem(Object? raw) {
+    final String name = _nameFromJsonItem(raw);
+    final int id = AnkiSyncMiner.stableIdFor(name);
     if (raw is! Map) {
-      return AnkiNoteType(
-        id: id,
-        name: raw?.toString() ?? '',
-        fields: const [],
-      );
+      return AnkiNoteType(id: id, name: name, fields: const []);
     }
     final fieldsRaw = raw['fields'] as List? ?? const <Object?>[];
     return AnkiNoteType(
       id: id,
-      name: raw['name']?.toString() ?? '',
+      name: name,
       fields: fieldsRaw
           .map(_nameFromJsonItem)
           .where((field) => field.isNotEmpty)

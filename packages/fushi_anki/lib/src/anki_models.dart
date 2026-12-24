@@ -45,6 +45,37 @@ class AnkiNoteType {
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'fields': fields};
 }
 
+/// BUG-6451：旧版 AnkiConnect / AnkiMobile 把列表下标当 id 存。真实 id 是毫秒时间戳，
+/// 小于这个数的只有内置牌组（1），名字派生的 id 落进来的概率可忽略。
+const int _kListIndexIdLimit = 100000;
+
+/// [id] 是不是旧版存下的列表下标：不能拿去和 Anki 的真实 id 比，只能按名字对回。
+/// [savedIds] 是与它一起存下的清单；下标清单从 0 起，真实 id 不会是 0，所以清单里
+/// 没有 0 且含 [id] 时它是真的（内置牌组改过名也还是 1）。
+bool isAnkiListIndexId(int? id, Iterable<int> savedIds) =>
+    id != null &&
+    id < _kListIndexIdLimit &&
+    (savedIds.contains(0) || !savedIds.contains(id));
+
+/// 载入时把选中 [id] 与 [name] 对齐到同一份清单 [saved]。清单全局一份、选中项随
+/// Profile 走：一个 Profile 刷新成真实 id 后，别的 Profile 快照里还是旧下标，直接按
+/// id 比会命中另一个牌组。名字也对不上时返回 null（未选中），不拿下标碰运气。
+int? _reconcileSelectedId(
+  int? id,
+  String? name,
+  List<({int id, String name})> saved,
+) {
+  if (name == null) return id;
+  final ({int id, String name})? hit = saved.firstWhereOrNull(
+    (e) => e.id == id,
+  );
+  if (hit != null && (hit.name == name || hit.id >= _kListIndexIdLimit)) {
+    return id;
+  }
+  final int? byName = saved.firstWhereOrNull((e) => e.name == name)?.id;
+  return byName ?? (hit == null ? id : null);
+}
+
 /// TODO-614：「给已制卡片开启覆写」的范围。
 ///
 /// 用户痛点：弹窗里点绿色 ✓↩ 只能覆写**本会话刚制的最近一张**卡（`lastMinedNoteId`
@@ -300,90 +331,100 @@ class AnkiSettings {
   factory AnkiSettings.fromJson(Map<String, dynamic> json) =>
       AnkiSettings._fromJson(json).withDefaultMappingsIfUncovered();
 
-  factory AnkiSettings._fromJson(Map<String, dynamic> json) => AnkiSettings(
-    selectedDeckId: json['selectedDeckId'] as int?,
-    selectedDeckName: json['selectedDeckName'] as String?,
-    selectedNoteTypeId: json['selectedNoteTypeId'] as int?,
-    selectedNoteTypeName: json['selectedNoteTypeName'] as String?,
-    availableDecks:
-        (json['availableDecks'] as List?)
-            ?.map((e) => AnkiDeck.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        [],
-    availableNoteTypes:
-        (json['availableNoteTypes'] as List?)
-            ?.map((e) => AnkiNoteType.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        [],
-    fieldMappings: Map<String, String>.from(
-      json['fieldMappings'] as Map? ?? {},
-    ),
-    tags: json['tags'] as String? ?? '',
-    globalTags: json['globalTags'] as String? ?? '',
-    tagIncludeHibiki: json['tagIncludeHibiki'] as bool? ?? true,
-    tagIncludeCategory: json['tagIncludeCategory'] as bool? ?? true,
-    tagNestTitleUnderCategory:
-        json['tagNestTitleUnderCategory'] as bool? ?? false,
-    includeWorkTags: json['includeWorkTags'] as bool? ?? false,
-    allowDupes: json['allowDupes'] as bool? ?? false,
-    compactGlossaries: json['compactGlossaries'] as bool? ?? false,
-    cardType: CardType.tryParse(json['cardType'] as String?),
-    embedMedia: json['embedMedia'] as bool? ?? true,
-    overwriteScope: ankiOverwriteScopeFromName(
-      json['overwriteScope'] as String?,
-    ),
-    overwriteFieldsByNoteType: overwriteFieldsByNoteTypeFromJson(
-      json['overwriteFieldsByNoteType'],
-    ),
-    appendContextNoteTypes: appendContextNoteTypesFromJson(
-      json['appendContextNoteTypes'],
-    ),
-    duplicateScope: ankiDuplicateScopeFromName(
-      json['duplicateScope'] as String?,
-    ),
-    ankiConnectHost: json['ankiConnectHost'] as String? ?? 'localhost',
-    ankiConnectPort: json['ankiConnectPort'] as int? ?? 8765,
-    ankiConnectApiKey: json['ankiConnectApiKey'] as String? ?? '',
-    ankiConnectUseHttps: json['ankiConnectUseHttps'] as bool? ?? false,
-    // 持久化键名冻结成 `useAnkiConnectOnAndroid`（存量偏好键不追改）。这个
-    // 选项现在对 Android 与 iOS 同义，Dart 侧已改名 useAnkiConnectOnMobile；
-    // 改键名会让所有老装置的选择在升级后静默丢失。
-    useAnkiConnectOnMobile: json['useAnkiConnectOnAndroid'] as bool? ?? false,
-    lapisFontScalePercent: json['lapisFontScalePercent'] as int? ?? 100,
-    lapisCustomCss: json['lapisCustomCss'] as String? ?? '',
-    lapisAppliedCssSha: json['lapisAppliedCssSha'] as String?,
-    lapisMigratedBaselineSha: json['lapisMigratedBaselineSha'] as String?,
-    lapisCustomBlocks: lapisBlocksFromJson(json['lapisCustomBlocks']),
-    lapisAppliedTemplateSha: json['lapisAppliedTemplateSha'] as String?,
-    lastMediaDedupAtMs: json['lastMediaDedupAtMs'] as int?,
-    lastMediaDedupScanAtMs: json['lastMediaDedupScanAtMs'] as int?,
-    // 缺键 = 老装置升级上来：两个自动开关都默认关，升级不会凭空获得
-    // 一条会动 Anki 媒体文件的自动路径。
-    mediaDedupAutoEnabled: json['mediaDedupAutoEnabled'] as bool? ?? false,
-    mediaDedupAutoDelete: json['mediaDedupAutoDelete'] as bool? ?? false,
-    repositionSource: AnkiRepositionSource.fromName(
-      json['repositionSource'] as String?,
-    ),
-    repositionDictionaries:
-        (json['repositionDictionaries'] as List?)
-            ?.map((Object? e) => e.toString())
-            .toList() ??
-        const <String>[],
-    repositionAggregate: json['repositionAggregate'] as String? ?? 'harmonic',
-    repositionRareFirst: json['repositionRareFirst'] as bool? ?? false,
-    // 缺键 = 老装置升级上来：自动重排默认关，升级不会凭空获得
-    // 一条会动 Anki 新卡队列位置的自动路径。
-    autoRepositionEnabled: json['autoRepositionEnabled'] as bool? ?? false,
-    // 缺键 = 老装置：制卡照旧直接送 Anki。
-    batchMiningEnabled: json['batchMiningEnabled'] as bool? ?? false,
-    // 缺键 = 一律关：连不上 Anki 时照旧报失败，不再静默攒进待发队列。
-    queueUndeliveredMinesEnabled:
-        json['queueUndeliveredMinesEnabled'] as bool? ?? false,
-    useAnkiSyncClient: json['useAnkiSyncClient'] as bool? ?? false,
-    // 缺键 = 老装置：启动 Fushi 不会凭空多拉起一个程序。
-    autoLaunchAnkiDesktop: json['autoLaunchAnkiDesktop'] as bool? ?? false,
-    ankiDesktopExecutable: json['ankiDesktopExecutable'] as String? ?? '',
-  );
+  factory AnkiSettings._fromJson(Map<String, dynamic> json) {
+    final List<AnkiDeck> decks = <AnkiDeck>[
+      for (final Object? e in json['availableDecks'] as List? ?? const [])
+        AnkiDeck.fromJson(e! as Map<String, dynamic>),
+    ];
+    final List<AnkiNoteType> noteTypes = <AnkiNoteType>[
+      for (final Object? e in json['availableNoteTypes'] as List? ?? const [])
+        AnkiNoteType.fromJson(e! as Map<String, dynamic>),
+    ];
+    return AnkiSettings(
+      selectedDeckId: _reconcileSelectedId(
+        json['selectedDeckId'] as int?,
+        json['selectedDeckName'] as String?,
+        [for (final AnkiDeck d in decks) (id: d.id, name: d.name)],
+      ),
+      selectedDeckName: json['selectedDeckName'] as String?,
+      selectedNoteTypeId: _reconcileSelectedId(
+        json['selectedNoteTypeId'] as int?,
+        json['selectedNoteTypeName'] as String?,
+        [for (final AnkiNoteType t in noteTypes) (id: t.id, name: t.name)],
+      ),
+      selectedNoteTypeName: json['selectedNoteTypeName'] as String?,
+      availableDecks: decks,
+      availableNoteTypes: noteTypes,
+      fieldMappings: Map<String, String>.from(
+        json['fieldMappings'] as Map? ?? {},
+      ),
+      tags: json['tags'] as String? ?? '',
+      globalTags: json['globalTags'] as String? ?? '',
+      tagIncludeHibiki: json['tagIncludeHibiki'] as bool? ?? true,
+      tagIncludeCategory: json['tagIncludeCategory'] as bool? ?? true,
+      tagNestTitleUnderCategory:
+          json['tagNestTitleUnderCategory'] as bool? ?? false,
+      includeWorkTags: json['includeWorkTags'] as bool? ?? false,
+      allowDupes: json['allowDupes'] as bool? ?? false,
+      compactGlossaries: json['compactGlossaries'] as bool? ?? false,
+      cardType: CardType.tryParse(json['cardType'] as String?),
+      embedMedia: json['embedMedia'] as bool? ?? true,
+      overwriteScope: ankiOverwriteScopeFromName(
+        json['overwriteScope'] as String?,
+      ),
+      overwriteFieldsByNoteType: overwriteFieldsByNoteTypeFromJson(
+        json['overwriteFieldsByNoteType'],
+      ),
+      appendContextNoteTypes: appendContextNoteTypesFromJson(
+        json['appendContextNoteTypes'],
+      ),
+      duplicateScope: ankiDuplicateScopeFromName(
+        json['duplicateScope'] as String?,
+      ),
+      ankiConnectHost: json['ankiConnectHost'] as String? ?? 'localhost',
+      ankiConnectPort: json['ankiConnectPort'] as int? ?? 8765,
+      ankiConnectApiKey: json['ankiConnectApiKey'] as String? ?? '',
+      ankiConnectUseHttps: json['ankiConnectUseHttps'] as bool? ?? false,
+      // 持久化键名冻结成 `useAnkiConnectOnAndroid`（存量偏好键不追改）。这个
+      // 选项现在对 Android 与 iOS 同义，Dart 侧已改名 useAnkiConnectOnMobile；
+      // 改键名会让所有老装置的选择在升级后静默丢失。
+      useAnkiConnectOnMobile: json['useAnkiConnectOnAndroid'] as bool? ?? false,
+      lapisFontScalePercent: json['lapisFontScalePercent'] as int? ?? 100,
+      lapisCustomCss: json['lapisCustomCss'] as String? ?? '',
+      lapisAppliedCssSha: json['lapisAppliedCssSha'] as String?,
+      lapisMigratedBaselineSha: json['lapisMigratedBaselineSha'] as String?,
+      lapisCustomBlocks: lapisBlocksFromJson(json['lapisCustomBlocks']),
+      lapisAppliedTemplateSha: json['lapisAppliedTemplateSha'] as String?,
+      lastMediaDedupAtMs: json['lastMediaDedupAtMs'] as int?,
+      lastMediaDedupScanAtMs: json['lastMediaDedupScanAtMs'] as int?,
+      // 缺键 = 老装置升级上来：两个自动开关都默认关，升级不会凭空获得
+      // 一条会动 Anki 媒体文件的自动路径。
+      mediaDedupAutoEnabled: json['mediaDedupAutoEnabled'] as bool? ?? false,
+      mediaDedupAutoDelete: json['mediaDedupAutoDelete'] as bool? ?? false,
+      repositionSource: AnkiRepositionSource.fromName(
+        json['repositionSource'] as String?,
+      ),
+      repositionDictionaries:
+          (json['repositionDictionaries'] as List?)
+              ?.map((Object? e) => e.toString())
+              .toList() ??
+          const <String>[],
+      repositionAggregate: json['repositionAggregate'] as String? ?? 'harmonic',
+      repositionRareFirst: json['repositionRareFirst'] as bool? ?? false,
+      // 缺键 = 老装置升级上来：自动重排默认关，升级不会凭空获得
+      // 一条会动 Anki 新卡队列位置的自动路径。
+      autoRepositionEnabled: json['autoRepositionEnabled'] as bool? ?? false,
+      // 缺键 = 老装置：制卡照旧直接送 Anki。
+      batchMiningEnabled: json['batchMiningEnabled'] as bool? ?? false,
+      // 缺键 = 一律关：连不上 Anki 时照旧报失败，不再静默攒进待发队列。
+      queueUndeliveredMinesEnabled:
+          json['queueUndeliveredMinesEnabled'] as bool? ?? false,
+      useAnkiSyncClient: json['useAnkiSyncClient'] as bool? ?? false,
+      // 缺键 = 老装置：启动 Fushi 不会凭空多拉起一个程序。
+      autoLaunchAnkiDesktop: json['autoLaunchAnkiDesktop'] as bool? ?? false,
+      ankiDesktopExecutable: json['ankiDesktopExecutable'] as String? ?? '',
+    );
+  }
   final int? selectedDeckId;
   final String? selectedDeckName;
   final int? selectedNoteTypeId;
