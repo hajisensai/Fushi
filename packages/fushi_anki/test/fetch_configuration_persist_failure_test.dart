@@ -6,6 +6,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/per_item_multi.dart';
 
@@ -29,6 +30,7 @@ class _FailingWriteDroidRepo extends AnkiRepository {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
 
   test('AnkiConnect：写设置失败回 AnkiFetchError', () async {
     final http.Client client = MockClient((http.Request request) async {
