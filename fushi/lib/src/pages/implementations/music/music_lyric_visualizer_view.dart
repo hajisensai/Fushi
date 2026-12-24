@@ -1,6 +1,7 @@
 /// 歌词页的「全屏歌词动画」宿主（folia `VisualizerRenderer` + `VisualizerShell`）：在歌词页
-/// 背景之上画选中的样式、共享字幕和悬停工具条；点一下 / Esc 退出回原布局（纯观赏，不查词，
-/// 用户 2026-11-22 拍板）。另含样式选择面板与通用参数面板。
+/// 背景之上画选中的样式、共享字幕和悬停工具条；Esc 退出回原布局。群唱里点字查词、点头像
+/// 看大图，点别处唤出工具条。另含动画设置面板（music_visualizer_panel.dart）用的「样式」
+/// 「调整」两页与通用参数面板。
 library;
 
 import 'dart:async';
@@ -16,12 +17,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
-import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_sheet.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_subtitle.dart';
+import 'package:fushi/src/reader/illustration_zoom_viewer.dart';
 import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
@@ -45,6 +46,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart'
     show FushiChoiceChip;
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleRow, FushiExpansionTile;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -70,7 +73,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     required this.tunings,
     required this.fontScale,
     required this.onExit,
-    required this.onPickStyle,
+    required this.onOpenSettings,
     this.cover,
     this.title,
     this.artist,
@@ -84,13 +87,13 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.audio,
     this.aiTheme,
     this.lyricsResolved = true,
-    this.onOpenSettings,
     this.interactive = true,
     this.leadAgents,
     this.illustrations = const <LyricVisualizerIllustration>[],
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
     this.onOpenIllustration,
+    this.onLookup,
   });
 
   final LyricVisualizerMode mode;
@@ -105,8 +108,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
   final double fontScale;
   final VoidCallback onExit;
 
-  /// 悬停条上的「样式」按钮。
-  final VoidCallback onPickStyle;
+  /// 悬停条上的设置按钮（显示当前样式名）：打开动画设置面板——样式、样式参数、AI 主题、
+  /// 动画与字幕都在那一个面板里。
+  final VoidCallback onOpenSettings;
 
   /// 本首封面的来源（[MusicPlayItem.coverSource]）。
   final MusicCoverSource? cover;
@@ -134,15 +138,11 @@ class MusicLyricVisualizerView extends StatefulWidget {
   /// 本首的音频分析；null = 样式回落歌词包络。
   final LyricVisualizerAudio? audio;
 
-  /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不提供 AI 主题入口。
+  /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不套 AI 主题。
   final LyricVisualizerAiThemeController? aiTheme;
 
   /// 当前曲目的歌词解析是否已落定（透传给 [LyricVisualizerAiThemeTrack.lyricsResolved]）。
   final bool lyricsResolved;
-
-  /// 悬停条上的「动画设置」（全屏动画快捷面板，设置 › 音乐 › 歌词「全屏动画」页签的
-  /// 投影）；null = 不显示。
-  final VoidCallback? onOpenSettings;
 
   /// false = 只画画面（设置页实时预览的动画小窗）：不抢焦点、不接键盘 / 指针、没有悬停条。
   final bool interactive;
@@ -157,6 +157,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
   /// 有声书说话人的头像（见 [LyricVisualizerContext.agentImages]）；歌曲没有。
   final Map<int, ImageProvider> agentImages;
   final ValueChanged<int>? onOpenIllustration;
+
+  /// 点字查词（见 [LyricVisualizerContext.onLookup]）；null = 不查词。
+  final ValueChanged<LyricVisualizerTextHit>? onLookup;
 
   @override
   State<MusicLyricVisualizerView> createState() =>
@@ -242,6 +245,11 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
     }
     return _runtime!;
   }
+
+  void _openPicture(Widget picture) =>
+      unawaited(showImageZoomViewer(context, picture));
+
+  void _lookup(LyricVisualizerTextHit hit) => widget.onLookup?.call(hit);
 
   void _pokeHover() {
     _hoverHide?.cancel();
@@ -382,6 +390,8 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         lockedIllustrations: widget.lockedIllustrations,
         agentImages: widget.agentImages,
         onOpenIllustration: widget.onOpenIllustration,
+        onOpenPicture: widget.interactive ? _openPicture : null,
+        onLookup: widget.onLookup == null ? null : _lookup,
       );
       final LyricVisualizerContext c = fresh == _lastContext
           ? _lastContext!
@@ -439,15 +449,6 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
     if (!widget.interactive) return IgnorePointer(child: body);
     final Widget bar = _HoverBar(
       label: entry.label(),
-      onPickStyle: widget.onPickStyle,
-      onAiTheme: widget.aiTheme?.available ?? false
-          ? () => unawaited(
-              showLyricVisualizerAiThemeSheet(
-                context: context,
-                controller: widget.aiTheme!,
-              ),
-            )
-          : null,
       onOpenSettings: widget.onOpenSettings,
       onExit: widget.onExit,
     );
@@ -509,68 +510,33 @@ class _PlaybackClockAdapter implements LyricVisualizerClock {
   Duration get duration => _source().duration;
 }
 
+/// 右上角的悬停条：一个设置入口（当前样式名 + 设置字形）+ 退出。
 class _HoverBar extends StatelessWidget {
   const _HoverBar({
     required this.label,
-    required this.onPickStyle,
+    required this.onOpenSettings,
     required this.onExit,
-    this.onAiTheme,
-    this.onOpenSettings,
   });
 
+  /// 画面上正在用的样式名。
   final String label;
-  final VoidCallback onPickStyle;
-
-  /// 「动画设置」快捷面板；null = 不显示。
-  final VoidCallback? onOpenSettings;
-
-  /// 「AI 主题」；null = 不显示（AI 模块关着 / 宿主没给控制器）。
-  final VoidCallback? onAiTheme;
+  final VoidCallback onOpenSettings;
   final VoidCallback onExit;
 
   @override
-  Widget build(BuildContext context) =>
-      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
-
-  /// Apple：与其余悬浮工具栏同一枚胶囊面，里面是无底字形按钮。
-  Widget _buildApple(BuildContext context) => FushiFloatingToolbarSurface(
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        FushiPressScale(
-          child: FushiTextButton.icon(
-            key: const ValueKey<String>('music_visualizer_pick_style'),
-            onPressed: onPickStyle,
-            icon: const FushiSkinGlyph(FushiIcons.animation),
-            label: Text(label),
-          ),
-        ),
-        if (onAiTheme != null)
-          FushiIconButton(
-            key: const ValueKey<String>('music_visualizer_ai_theme'),
-            tooltip: t.music_visualizer_ai_theme,
-            onTap: onAiTheme,
-            icon: FushiIcons.aiAssistant,
-          ),
-        if (onOpenSettings != null)
-          FushiIconButton(
-            key: const ValueKey<String>('music_visualizer_settings'),
-            tooltip: t.music_visualizer_settings,
-            onTap: onOpenSettings,
-            icon: FushiIcons.settings,
-          ),
-        FushiIconButton(
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Apple：与其余悬浮工具栏同一枚胶囊面，里面是无底字形按钮。
+    apple: (BuildContext context) => FushiFloatingToolbarSurface(
+      child: _row(
+        exit: FushiIconButton(
           key: const ValueKey<String>('music_visualizer_exit'),
           tooltip: t.music_visualizer_exit,
           onTap: onExit,
           icon: FushiIcons.fullscreenExit,
         ),
-      ],
+      ),
     ),
-  );
-
-  Widget _buildMaterial(BuildContext context) {
-    return Material(
+    material: (BuildContext context) => Material(
       // 浮在画面上的控件条：浮层面板色阶，再压一层透明度透出底下的动画。
       color: FushiDesignTokens.of(
         context,
@@ -578,42 +544,35 @@ class _HoverBar extends StatelessWidget {
       shape: const StadiumBorder(),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiPressScale(
-              child: FushiTextButton.icon(
-                key: const ValueKey<String>('music_visualizer_pick_style'),
-                onPressed: onPickStyle,
-                icon: const Icon(FushiIcons.animation),
-                label: Text(label),
-              ),
-            ),
-            if (onAiTheme != null)
-              FushiIconButtonControl(
-                key: const ValueKey<String>('music_visualizer_ai_theme'),
-                tooltip: t.music_visualizer_ai_theme,
-                onPressed: onAiTheme,
-                icon: const Icon(FushiIcons.aiAssistant),
-              ),
-            if (onOpenSettings != null)
-              FushiIconButtonControl(
-                key: const ValueKey<String>('music_visualizer_settings'),
-                tooltip: t.music_visualizer_settings,
-                onPressed: onOpenSettings,
-                icon: const Icon(FushiIcons.settings),
-              ),
-            FushiIconButtonControl(
-              key: const ValueKey<String>('music_visualizer_exit'),
-              tooltip: t.music_visualizer_exit,
-              onPressed: onExit,
-              icon: const Icon(FushiIcons.fullscreenExit),
-            ),
-          ],
+        child: _row(
+          exit: FushiIconButtonControl(
+            key: const ValueKey<String>('music_visualizer_exit'),
+            tooltip: t.music_visualizer_exit,
+            onPressed: onExit,
+            icon: const Icon(FushiIcons.fullscreenExit),
+          ),
         ),
       ),
-    );
-  }
+    ),
+  );
+
+  Widget _row({required Widget exit}) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      FushiPressScale(
+        child: FushiTooltip(
+          message: t.music_visualizer_settings,
+          child: FushiTextButton.icon(
+            key: const ValueKey<String>('music_visualizer_settings'),
+            onPressed: onOpenSettings,
+            icon: const FushiSkinGlyph(FushiIcons.settings),
+            label: Text(label),
+          ),
+        ),
+      ),
+      exit,
+    ],
+  );
 }
 
 class _NoSyncedLyrics extends StatelessWidget {
@@ -665,232 +624,117 @@ class _NoSyncedLyrics extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// 选择面板
+// 「样式」页
 // ---------------------------------------------------------------------------
 
-/// 选择面板的结果。
-@immutable
-class LyricVisualizerPick {
-  const LyricVisualizerPick({required this.mode, required this.random});
-
-  final LyricVisualizerMode mode;
-  final bool random;
-}
-
-/// 打开样式选择面板。选了样式返回它（并立即进入全屏）；关掉返回 null。
-/// [onTuningsChanged] 在面板里改参数时落库。
-/// [backgroundId] 是用户选的共享背景：它有参数时面板里多一个「背景设置」入口，改动经
-/// [onTuningsChanged] 落在 `lyricVisualizerBackgroundTuningKey(id)` 下。
-Future<LyricVisualizerPick?> showLyricVisualizerPicker({
-  required BuildContext context,
-  required LyricVisualizerMode current,
-  required bool random,
-  required Map<String, Map<String, Object?>> tunings,
-  required Future<void> Function(String mode, Map<String, Object?> values)
-  onTuningsChanged,
-  String? backgroundId,
-  LyricVisualizerTuningPreviewBuilder? tuningPreview,
-}) {
-  return adaptiveModalSheet<LyricVisualizerPick>(
-    context: context,
-    builder: (BuildContext context) => _LyricVisualizerPicker(
-      current: current,
-      random: random,
-      tunings: tunings,
-      onTuningsChanged: onTuningsChanged,
-      backgroundId: backgroundId,
-      tuningPreview: tuningPreview,
-    ),
-  );
-}
-
-class _LyricVisualizerPicker extends StatefulWidget {
-  const _LyricVisualizerPicker({
+/// 动画设置面板的「样式」页：每首随机开关 + 样式网格。点一张立即换上，面板不关。
+class LyricVisualizerStylePage extends StatefulWidget {
+  const LyricVisualizerStylePage({
+    super.key,
     required this.current,
     required this.random,
-    required this.tunings,
-    required this.onTuningsChanged,
-    this.backgroundId,
-    this.tuningPreview,
+    required this.onPick,
+    required this.onRandomChanged,
+    this.onTune,
   });
 
+  /// 画面上正在用的样式（开了随机时是本首抽中的那个）。
   final LyricVisualizerMode current;
   final bool random;
-  final Map<String, Map<String, Object?>> tunings;
-  final Future<void> Function(String mode, Map<String, Object?> values)
-  onTuningsChanged;
-  final String? backgroundId;
+  final ValueChanged<LyricVisualizerMode> onPick;
+  final ValueChanged<bool> onRandomChanged;
 
-  /// 参数面板顶部的实时预览；null = 面板不带预览。
-  final LyricVisualizerTuningPreviewBuilder? tuningPreview;
+  /// 当前样式卡上的「样式参数」：翻到「调整」页；null = 没有可调的。
+  final VoidCallback? onTune;
 
   @override
-  State<_LyricVisualizerPicker> createState() => _LyricVisualizerPickerState();
+  State<LyricVisualizerStylePage> createState() =>
+      _LyricVisualizerStylePageState();
 }
 
-class _LyricVisualizerPickerState extends State<_LyricVisualizerPicker> {
-  late bool _random = widget.random;
-  late final Map<String, Map<String, Object?>> _tunings =
-      <String, Map<String, Object?>>{...widget.tunings};
+class _LyricVisualizerStylePageState extends State<LyricVisualizerStylePage> {
+  ScrollController? _scroll;
 
-  /// 参数面板的预览：画 [mode] 这个样式，[tuningKey] 下的参数换成面板里正在改的值，
-  /// 其余沿用已落库的。
-  LyricVisualizerTuningPanelPreview? _previewFor(
-    LyricVisualizerMode mode,
-    String tuningKey,
-  ) {
-    final LyricVisualizerTuningPreviewBuilder? build = widget.tuningPreview;
-    if (build == null) return null;
-    return (BuildContext context, Map<String, Object?> values) => build(
-      context,
-      mode,
-      <String, Map<String, Object?>>{..._tunings, tuningKey: values},
-    );
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
   }
 
-  Future<void> _openTuning(LyricVisualizerEntry entry) async {
-    final Map<String, Object?>? next = await showLyricVisualizerTuningSheet(
-      context: context,
-      entry: entry,
-      stored: _tunings[entry.mode.prefValue] ?? const <String, Object?>{},
-      preview: _previewFor(entry.mode, entry.mode.prefValue),
+  /// 打开时就滚到正在用的那张：样式有二十来个，选中的常在首屏之外。
+  ScrollController _scrollFor(double extent, BoxConstraints constraints) {
+    final ScrollController? existing = _scroll;
+    if (existing != null) return existing;
+    final int columns = lyricVisualizerStyleColumns(constraints.maxWidth);
+    final int count = LyricVisualizerMode.values.length;
+    final int rows = (count / columns).ceil();
+    final double stride = extent + _kStyleGridSpacing;
+    final double max =
+        _kStyleGridPadding.vertical +
+        rows * stride -
+        _kStyleGridSpacing -
+        constraints.maxHeight;
+    final double target = (widget.current.index ~/ columns) * stride;
+    return _scroll = ScrollController(
+      initialScrollOffset: math.min(target, math.max(0, max)),
     );
-    if (next == null || !mounted) return;
-    setState(() {
-      if (next.isEmpty) {
-        _tunings.remove(entry.mode.prefValue);
-      } else {
-        _tunings[entry.mode.prefValue] = next;
-      }
-    });
-    await widget.onTuningsChanged(entry.mode.prefValue, next);
-  }
-
-  Future<void> _openBackgroundTuning(
-    LyricVisualizerBackgroundEntry background,
-  ) async {
-    final String key = lyricVisualizerBackgroundTuningKey(background.id);
-    final Map<String, Object?>? next =
-        await showLyricVisualizerBackgroundTuningSheet(
-          context: context,
-          background: background,
-          stored: _tunings[key] ?? const <String, Object?>{},
-          preview: _previewFor(widget.current, key),
-        );
-    if (next == null || !mounted) return;
-    setState(() {
-      if (next.isEmpty) {
-        _tunings.remove(key);
-      } else {
-        _tunings[key] = next;
-      }
-    });
-    await widget.onTuningsChanged(key, next);
   }
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    // 「背景设置」对的是当前样式实际画的背景：样式请求了专属背景（如莫奈）时调那个，
-    // 否则调用户选的共享背景；样式要透明底时没有背景可调。
-    final LyricVisualizerEntry currentEntry = lyricVisualizerEntryOf(
-      widget.current,
-    );
-    final LyricVisualizerBackgroundEntry? background =
-        resolveLyricVisualizerBackground(
-          currentEntry.backgroundFor(
-            LyricVisualizerTuning(
-              currentEntry.tunings,
-              _tunings[widget.current.prefValue] ?? const <String, Object?>{},
-            ),
-          ),
-          widget.backgroundId,
-        );
     final List<LyricVisualizerEntry> entries = <LyricVisualizerEntry>[
       for (final LyricVisualizerMode m in LyricVisualizerMode.values)
         lyricVisualizerEntryOf(m),
     ];
-    return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-            child: Text(
-              t.music_visualizer_title,
-              style: theme.textTheme.titleLarge,
-            ),
-          ),
-          FushiSwitchListTile(
-            key: const ValueKey<String>('music_visualizer_random'),
-            value: _random,
-            onChanged: (bool v) => setState(() => _random = v),
-            title: Text(t.music_visualizer_random),
-            subtitle: Text(t.music_visualizer_random_hint),
-          ),
-          if (background != null && background.tunings.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FushiPressScale(
-                  child: FushiTextButton.icon(
-                    key: const ValueKey<String>(
-                      'music_visualizer_background_tuning',
-                    ),
-                    onPressed: () =>
-                        unawaited(_openBackgroundTuning(background)),
-                    icon: FushiSkinGlyph(background.icon),
-                    label: Text(
-                      '${t.music_visualizer_background_tuning} · '
-                      '${background.label()}',
-                    ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        FushiSwitchListTile(
+          key: const ValueKey<String>('music_visualizer_random'),
+          value: widget.random,
+          onChanged: widget.onRandomChanged,
+          title: Text(t.music_visualizer_random),
+          subtitle: Text(t.music_visualizer_random_hint),
+        ),
+        Expanded(
+          child: FushiEntranceScope(
+            // 卡片高度要按网格实际列宽排版说明才量得准，所以在 LayoutBuilder 里拿宽度。
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) {
+                final double extent = lyricVisualizerStyleTileExtent(
+                  context,
+                  entries: entries,
+                  gridWidth: constraints.maxWidth,
+                );
+                return GridView.builder(
+                  controller: _scrollFor(extent, constraints),
+                  padding: _kStyleGridPadding,
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: _kStyleGridMaxTileWidth,
+                    mainAxisExtent: extent,
+                    crossAxisSpacing: _kStyleGridSpacing,
+                    mainAxisSpacing: _kStyleGridSpacing,
                   ),
-                ),
-              ),
-            ),
-          Flexible(
-            child: FushiEntranceScope(
-              // 卡片高度要按网格实际列宽排版说明才量得准，所以在 LayoutBuilder 里拿宽度。
-              child: LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) =>
-                    GridView.builder(
-                      shrinkWrap: true,
-                      padding: _kStyleGridPadding,
-                      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: _kStyleGridMaxTileWidth,
-                        mainAxisExtent: lyricVisualizerStyleTileExtent(
-                          context,
-                          entries: entries,
-                          gridWidth: constraints.maxWidth,
-                        ),
-                        crossAxisSpacing: _kStyleGridSpacing,
-                        mainAxisSpacing: _kStyleGridSpacing,
-                      ),
-                      itemCount: entries.length,
-                      itemBuilder: fushiStaggeredItemBuilder((
-                        BuildContext context,
-                        int i,
-                      ) {
-                        final LyricVisualizerEntry e = entries[i];
-                        return _StyleTile(
-                          entry: e,
-                          selected: !_random && e.mode == widget.current,
-                          onTap: () => Navigator.of(context).pop(
-                            LyricVisualizerPick(mode: e.mode, random: _random),
-                          ),
-                          onTune: e.tunings.isEmpty
-                              ? null
-                              : () => unawaited(_openTuning(e)),
-                        );
-                      }),
-                    ),
-              ),
+                  itemCount: entries.length,
+                  itemBuilder: fushiStaggeredItemBuilder((
+                    BuildContext context,
+                    int i,
+                  ) {
+                    final LyricVisualizerEntry e = entries[i];
+                    final bool selected = e.mode == widget.current;
+                    return _StyleTile(
+                      entry: e,
+                      selected: selected,
+                      onTap: () => widget.onPick(e.mode),
+                      onTune: selected ? widget.onTune : null,
+                    );
+                  }),
+                );
+              },
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -945,15 +789,18 @@ double lyricVisualizerStyleTileExtent(
 /// 与网格自己的分列算法一致。
 double lyricVisualizerStyleTileWidth(double gridWidth) {
   final double usable = math.max(0, gridWidth - _kStyleGridPadding.horizontal);
-  final int columns = math.max(
-    1,
-    (usable / (_kStyleGridMaxTileWidth + _kStyleGridSpacing)).ceil(),
-  );
+  final int columns = lyricVisualizerStyleColumns(gridWidth);
   return math.max(0, usable - _kStyleGridSpacing * (columns - 1)) / columns;
 }
 
-/// 参数面板顶部预览的高度上限。
-const double _kTuningPreviewHeight = 180;
+/// 样式网格在 [gridWidth] 下分几列（同上，与网格自己的算法一致）。
+int lyricVisualizerStyleColumns(double gridWidth) {
+  final double usable = math.max(0, gridWidth - _kStyleGridPadding.horizontal);
+  return math.max(
+    1,
+    (usable / (_kStyleGridMaxTileWidth + _kStyleGridSpacing)).ceil(),
+  );
+}
 
 const EdgeInsets _kStyleGridPadding = EdgeInsets.fromLTRB(16, 8, 16, 16);
 const double _kStyleGridMaxTileWidth = 220;
@@ -1051,61 +898,122 @@ class _StyleTile extends StatelessWidget {
 // 参数面板（通用：按样式 / 背景声明的 spec 画）
 // ---------------------------------------------------------------------------
 
-/// 打开某样式的参数面板。返回改动后要落库的值（空表 = 恢复默认），关掉不改返回 null。
-Future<Map<String, Object?>?> showLyricVisualizerTuningSheet({
-  required BuildContext context,
-  required LyricVisualizerEntry entry,
-  required Map<String, Object?> stored,
-  LyricVisualizerTuningPanelPreview? preview,
+/// 「调整」页能调的两样东西：当前样式自己的参数、它此刻实际画的那个背景的参数。
+({LyricVisualizerEntry? style, LyricVisualizerBackgroundEntry? background})
+lyricVisualizerTuningTargets({
+  required LyricVisualizerMode mode,
+  required Map<String, Map<String, Object?>> tunings,
+  required String? backgroundId,
 }) {
-  return adaptiveModalSheet<Map<String, Object?>>(
-    context: context,
-    builder: (BuildContext context) => LyricVisualizerTuningPanel(
-      entry: entry,
-      stored: stored,
-      preview: preview,
-    ),
+  final LyricVisualizerEntry entry = lyricVisualizerEntryOf(mode);
+  // 背景对的是当前样式实际画的那个：样式请求了专属背景（如莫奈）时调那个，否则调用户选的
+  // 共享背景；样式要透明底时没有背景可调。
+  final LyricVisualizerBackgroundEntry? background =
+      resolveLyricVisualizerBackground(
+        entry.backgroundFor(
+          LyricVisualizerTuning(
+            entry.tunings,
+            tunings[mode.prefValue] ?? const <String, Object?>{},
+          ),
+        ),
+        backgroundId,
+      );
+  return (
+    style: entry.tunings.isEmpty ? null : entry,
+    background: background == null || background.tunings.isEmpty
+        ? null
+        : background,
   );
 }
 
-/// 打开某个背景的参数面板（返回值同 [showLyricVisualizerTuningSheet]；落库键是
-/// `lyricVisualizerBackgroundTuningKey(background.id)`）。
-Future<Map<String, Object?>?> showLyricVisualizerBackgroundTuningSheet({
-  required BuildContext context,
-  required LyricVisualizerBackgroundEntry background,
-  required Map<String, Object?> stored,
-  LyricVisualizerTuningPanelPreview? preview,
-}) {
-  return adaptiveModalSheet<Map<String, Object?>>(
-    context: context,
-    builder: (BuildContext context) => LyricVisualizerTuningPanel.specs(
-      title: background.label,
-      specs: background.tunings,
-      stored: stored,
-      preview: preview,
-    ),
-  );
-}
+/// 动画设置面板的「调整」页：当前样式的参数 + 它的背景的参数，改了立即作用在画面上。
+class LyricVisualizerTuningPage extends StatelessWidget {
+  const LyricVisualizerTuningPage({
+    super.key,
+    required this.mode,
+    required this.tunings,
+    required this.backgroundId,
+    required this.onChanged,
+  });
 
-/// 参数面板顶部的实时预览：[values] 是面板里此刻的工作值（还没确定、没落库）。
-typedef LyricVisualizerTuningPanelPreview =
-    Widget Function(BuildContext context, Map<String, Object?> values);
+  final LyricVisualizerMode mode;
 
-/// 宿主给的预览工厂：画 [mode] 这个样式，[tunings] 是已把面板工作值并进去的全部参数。
-typedef LyricVisualizerTuningPreviewBuilder =
-    Widget Function(
-      BuildContext context,
-      LyricVisualizerMode mode,
-      Map<String, Map<String, Object?>> tunings,
+  /// 全部样式 / 背景的落库参数。
+  final Map<String, Map<String, Object?>> tunings;
+  final String? backgroundId;
+
+  /// 落库：键是样式 prefValue 或 [lyricVisualizerBackgroundTuningKey]，值只含与默认不同的项。
+  final void Function(String key, Map<String, Object?> values) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final (
+      :LyricVisualizerEntry? style,
+      :LyricVisualizerBackgroundEntry? background,
+    ) = lyricVisualizerTuningTargets(
+      mode: mode,
+      tunings: tunings,
+      backgroundId: backgroundId,
     );
+    final String? backgroundKey = background == null
+        ? null
+        : lyricVisualizerBackgroundTuningKey(background.id);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: FushiEntranceScope(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (style != null)
+              FushiStaggeredEntrance(
+                index: 0,
+                child: LyricVisualizerTuningPanel(
+                  key: ValueKey<String>(
+                    'music_visualizer_style_tuning_${mode.name}',
+                  ),
+                  entry: style,
+                  stored: tunings[mode.prefValue] ?? const <String, Object?>{},
+                  onChanged: (Map<String, Object?> values) =>
+                      onChanged(mode.prefValue, values),
+                ),
+              ),
+            if (style != null && background != null) const SizedBox(height: 12),
+            if (background != null && backgroundKey != null)
+              FushiStaggeredEntrance(
+                index: 1,
+                child: KeyedSubtree(
+                  key: const ValueKey<String>(
+                    'music_visualizer_background_tuning',
+                  ),
+                  child: LyricVisualizerTuningPanel.specs(
+                    key: ValueKey<String>(backgroundKey),
+                    title: () =>
+                        '${t.music_visualizer_background_tuning} · '
+                        '${background.label()}',
+                    specs: background.tunings,
+                    stored: tunings[backgroundKey] ?? const <String, Object?>{},
+                    onChanged: (Map<String, Object?> values) =>
+                        onChanged(backgroundKey, values),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
-/// 参数面板本体（可单测）：滑杆 / 开关 / 单选 / 颜色 / 文本 / 素材包，条件显隐、分组折叠、预设。
+/// 连续输入（拖滑杆、打字）合并落库的间隔：画面几乎跟手，又不必每一帧写一次库。
+const Duration _kTuningCommitInterval = Duration(milliseconds: 120);
+
+/// 一组参数（一张卡，可单测），改动经 [onChanged] 交出去即时生效，没有「确定」：滑杆 / 开关 / 单选 / 颜色 / 文本 / 素材包，条件显隐、分组折叠、预设。
 class LyricVisualizerTuningPanel extends StatefulWidget {
   LyricVisualizerTuningPanel({
     super.key,
     required LyricVisualizerEntry entry,
     required this.stored,
-    this.preview,
+    required this.onChanged,
     this.assetStore = LyricVisualizerAssetStore.open,
     this.pickAssetFiles = pickLyricVisualizerAssetFiles,
   }) : title = entry.label,
@@ -1117,7 +1025,7 @@ class LyricVisualizerTuningPanel extends StatefulWidget {
     required this.title,
     required this.specs,
     required this.stored,
-    this.preview,
+    required this.onChanged,
     this.presets = const <LyricVisualizerTuningPreset>[],
     this.assetStore = LyricVisualizerAssetStore.open,
     this.pickAssetFiles = pickLyricVisualizerAssetFiles,
@@ -1128,8 +1036,8 @@ class LyricVisualizerTuningPanel extends StatefulWidget {
   final List<LyricVisualizerTuningPreset> presets;
   final Map<String, Object?> stored;
 
-  /// 顶部实时预览（任何一项参数一动就按工作值重画）；null = 不带预览。
-  final LyricVisualizerTuningPanelPreview? preview;
+  /// 改动后要落库的值：只含与默认不同的项（空表 = 全是默认）。
+  final ValueChanged<Map<String, Object?>> onChanged;
 
   /// 素材库（测试注入临时目录）。
   final Future<LyricVisualizerAssetStore> Function() assetStore;
@@ -1158,7 +1066,43 @@ class _LyricVisualizerTuningPanelState
   LyricVisualizerTuning get _current =>
       LyricVisualizerTuning(widget.specs, _values);
 
-  void _set(String key, Object value) => setState(() => _values[key] = value);
+  Timer? _commitTimer;
+
+  /// 立即交出去（开关 / 单选 / 预设 / 恢复默认，以及连续输入的收尾）。
+  void _commit() {
+    _commitTimer?.cancel();
+    _commitTimer = null;
+    widget.onChanged(_diff());
+  }
+
+  void _set(String key, Object value) {
+    setState(() => _values[key] = value);
+    _commit();
+  }
+
+  /// 连续输入：每 [_kTuningCommitInterval] 最多交一次，最后一个值一定交到。
+  void _setContinuous(String key, Object value) {
+    setState(() => _values[key] = value);
+    _commitTimer ??= Timer(_kTuningCommitInterval, _commit);
+  }
+
+  void _replaceAll(Map<String, Object> values) {
+    setState(() => _values = Map<String, Object>.of(values));
+    _commit();
+  }
+
+  @override
+  void dispose() {
+    // 最后一次改动还没交出去面板就关了 / 翻页了：补交。卸载途中不能通知监听者重建，
+    // 放到本轮之后。
+    if (_commitTimer != null) {
+      _commitTimer!.cancel();
+      final Map<String, Object?> last = _diff();
+      final ValueChanged<Map<String, Object?>> onChanged = widget.onChanged;
+      scheduleMicrotask(() => onChanged(last));
+    }
+    super.dispose();
+  }
 
   bool _visible(LyricVisualizerTuningSpec s, LyricVisualizerTuning current) =>
       s.visibleWhen?.call(current) ?? true;
@@ -1203,7 +1147,7 @@ class _LyricVisualizerTuningPanelState
               min: spec.min,
               max: spec.max,
               divisions: spec.divisions,
-              onChanged: (double v) => _set(spec.key, v),
+              onChanged: (double v) => _setContinuous(spec.key, v),
             ),
           ],
         ),
@@ -1242,7 +1186,7 @@ class _LyricVisualizerTuningPanelState
           labelText: spec.label(),
           hintText: spec.hint?.call(),
           maxLength: spec.maxLength,
-          onChanged: (String v) => _set(spec.key, spec.normalize(v)),
+          onChanged: (String v) => _setContinuous(spec.key, spec.normalize(v)),
         ),
       ),
       LyricVisualizerAssetPackSpec() => _AssetPackTuningRow(
@@ -1319,19 +1263,15 @@ class _LyricVisualizerTuningPanelState
             key: const ValueKey<String>('music_visualizer_preset_default'),
             label: Text(t.music_visualizer_tuning_preset_default),
             selected: same(defaults),
-            onSelected: (_) =>
-                setState(() => _values = Map<String, Object>.of(defaults)),
+            onSelected: (_) => _replaceAll(defaults),
           ),
           for (final LyricVisualizerTuningPreset p in widget.presets)
             FushiChoiceChip(
               key: ValueKey<String>('music_visualizer_preset_${p.id}'),
               label: Text(p.label()),
               selected: same(p.apply(widget.specs, current: _values)),
-              onSelected: (_) => setState(
-                () => _values = Map<String, Object>.of(
-                  p.apply(widget.specs, current: _values),
-                ),
-              ),
+              onSelected: (_) =>
+                  _replaceAll(p.apply(widget.specs, current: _values)),
             ),
         ],
       ),
@@ -1340,62 +1280,37 @@ class _LyricVisualizerTuningPanelState
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final LyricVisualizerTuning current = _current;
-    return SafeArea(
+    return FushiCard(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
-            child: Text(widget.title(), style: theme.textTheme.titleLarge),
-          ),
-          if (widget.preview
-              case final LyricVisualizerTuningPanelPreview preview)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: SizedBox(
-                key: const ValueKey<String>('music_visualizer_tuning_preview'),
-                height: math.min(
-                  _kTuningPreviewHeight,
-                  MediaQuery.sizeOf(context).height * 0.25,
-                ),
-                child: ClipRRect(
-                  borderRadius: FushiM3eShape.smallRadius,
-                  child: preview(context, _diff()),
-                ),
-              ),
-            ),
-          if (widget.presets.isNotEmpty) _presets(),
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: _items(widget.specs, 0, current),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(24, 0, 12, 4),
             child: Row(
               children: <Widget>[
+                Expanded(
+                  child: Text(
+                    widget.title(),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
                 FushiTextButton(
                   key: const ValueKey<String>('music_visualizer_tuning_reset'),
-                  onPressed: () => setState(
-                    () => _values = Map<String, Object>.of(
-                      LyricVisualizerTuning.defaults(widget.specs).toMap(),
-                    ),
-                  ),
+                  // 已经全是默认时没有可恢复的。
+                  onPressed: _diff().isEmpty
+                      ? null
+                      : () => _replaceAll(
+                          LyricVisualizerTuning.defaults(widget.specs).toMap(),
+                        ),
                   child: Text(t.music_visualizer_tuning_reset),
-                ),
-                const Spacer(),
-                FushiFilledButton(
-                  key: const ValueKey<String>('music_visualizer_tuning_done'),
-                  onPressed: () => Navigator.of(context).pop(_diff()),
-                  child: Text(MaterialLocalizations.of(context).okButtonLabel),
                 ),
               ],
             ),
           ),
+          if (widget.presets.isNotEmpty) _presets(),
+          ..._items(widget.specs, 0, _current),
         ],
       ),
     );

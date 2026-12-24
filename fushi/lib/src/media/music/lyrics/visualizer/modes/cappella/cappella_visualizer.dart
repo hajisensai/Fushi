@@ -7,6 +7,8 @@
 /// 交给宿主的共享字幕。
 library;
 
+import 'dart:ui' as ui;
+
 import 'package:fushi_music/fushi_music.dart' show LyricAgent;
 import 'package:material_ui/material_ui.dart';
 
@@ -139,7 +141,7 @@ bool cappellaUsesCustomEmoji(LyricVisualizerTuning tuning, int customCount) =>
         kCappellaEmojiCustom &&
     customCount > 0;
 
-/// 群唱样式本体：只有书中插画接点按（看大图），其余手势由宿主处理。
+/// 群唱样式本体：点插画 / 头像看大图、点字查词，其余手势由宿主处理。
 class CappellaVisualizer extends StatefulWidget {
   const CappellaVisualizer({
     super.key,
@@ -284,9 +286,59 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     if (mounted) setState(() => _revision++);
   }
 
-  void _openIllustration(TapUpDetails details) {
-    final int? id = _scene.illustrationAt(details.localPosition);
-    if (id != null) widget.context.onOpenIllustration?.call(id);
+  bool _interactiveAt(Offset at) {
+    final LyricVisualizerContext c = widget.context;
+    return (c.onOpenIllustration != null &&
+            _scene.illustrationAt(at) != null) ||
+        (c.onOpenPicture != null && _scene.avatarAt(at) != null) ||
+        (c.onLookup != null && _scene.textAt(at) != null);
+  }
+
+  void _onTapUp(TapUpDetails details) {
+    final LyricVisualizerContext c = widget.context;
+    final Offset at = details.localPosition;
+    if (_scene.illustrationAt(at) case final int id) {
+      c.onOpenIllustration?.call(id);
+    } else if (_scene.avatarAt(at) case final CappellaSender sender) {
+      c.onOpenPicture?.call(_avatarPicture(sender));
+    } else if (_scene.textAt(at) case final CappellaTextHit hit) {
+      final RenderObject? box = context.findRenderObject();
+      if (box == null) return;
+      c.onLookup?.call(
+        LyricVisualizerTextHit(
+          timelineIndex: hit.line.timelineIndex,
+          text: hit.text,
+          charIndex: hit.charIndex,
+          globalRect: MatrixUtils.transformRect(
+            box.getTransformTo(null),
+            hit.rect,
+          ),
+        ),
+      );
+    }
+  }
+
+  /// [sender] 头像的大图：用户设的图 / 素材包里的图 / 整张封面给原图，程序画的头像按大尺寸重画。
+  Widget _avatarPicture(CappellaSender sender) {
+    final CappellaSceneConfig config = _scene.config;
+    final int? agent = cappellaAgentOf(sender);
+    if (widget.context.agentImages[agent] case final ImageProvider own) {
+      return CappellaPicture(child: Image(image: own));
+    }
+    final ui.Image? image = switch (config.avatarSource) {
+      CappellaAvatarSource.custom => _avatarPack.imageAt(
+        cappellaStablePoolIndex(_avatarPack.length, sender, config.seed),
+      ),
+      CappellaAvatarSource.cover => _cover.image,
+      _ => null,
+    };
+    if (image != null) return CappellaPicture.image(image.clone());
+    return CappellaPicture(
+      child: CustomPaint(
+        size: const Size.square(512),
+        painter: _AvatarPainter(config, sender),
+      ),
+    );
   }
 
   /// 素材包的图数变了（列完目录）要重排消息（表情池大小变了）；单张解完只需重画。
@@ -389,21 +441,75 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
   Widget build(BuildContext context) => LyricVisualizerFrame(
     context: widget.context,
     builder: (BuildContext bc, LyricVisualizerTicks ticks) => RepaintBoundary(
-      child: GestureDetector(
-        onTapUp: widget.context.onOpenIllustration == null
-            ? null
-            : _openIllustration,
-        child: CustomPaint(
-          size: Size.infinite,
-          painter: CappellaPainter(
-            scene: _scene,
-            ticks: ticks,
-            revision: _revision,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        hitTestBehavior: HitTestBehavior.deferToChild,
+        child: GestureDetector(
+          onTapUp: _onTapUp,
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: CappellaPainter(
+              scene: _scene,
+              ticks: ticks,
+              revision: _revision,
+              interactiveAt: _interactiveAt,
+            ),
           ),
         ),
       ),
     ),
   );
+}
+
+/// 头像大图的内容：占满窗口短边的八成，保持比例。纯内容，与设计系统无关。
+class CappellaPicture extends StatefulWidget {
+  const CappellaPicture({super.key, required Widget this.child}) : image = null;
+
+  /// [image] 归本组件所有，移除时释放。
+  const CappellaPicture.image(ui.Image this.image, {super.key}) : child = null;
+
+  final Widget? child;
+  final ui.Image? image;
+
+  @override
+  State<CappellaPicture> createState() => _CappellaPictureState();
+}
+
+class _CappellaPictureState extends State<CappellaPicture> {
+  @override
+  void dispose() {
+    widget.image?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: MediaQuery.sizeOf(context).shortestSide * 0.8,
+    child: FittedBox(child: widget.child ?? RawImage(image: widget.image)),
+  );
+}
+
+class _AvatarPainter extends CustomPainter {
+  const _AvatarPainter(this.config, this.sender);
+
+  final CappellaSceneConfig config;
+  final CappellaSender sender;
+
+  @override
+  void paint(Canvas canvas, Size size) => paintCappellaAvatar(
+    canvas,
+    Offset.zero & size,
+    source: config.avatarSource,
+    sender: sender,
+    seed: config.seed,
+    palette: config.palette,
+    opacity: 1,
+    initial: config.initials[sender],
+  );
+
+  @override
+  bool shouldRepaint(_AvatarPainter old) =>
+      old.config != config || old.sender != sender;
 }
 
 /// 标题消息的文字（folia：歌名，没有时「无曲目」；这里退到专辑 / 艺人 / ♪）。

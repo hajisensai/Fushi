@@ -25,12 +25,19 @@ class CappellaViewport {
     required this.groupMaxWidth,
     required this.maxTextWidth,
     required this.baseFontSize,
+    this.avatarSize = kCappellaAvatarSize,
+    this.speakerHeight = kCappellaSpeakerHeight,
+    this.speakerFontSize = kCappellaSpeakerFontSize,
+    this.timestampFontSize = kCappellaTimestampFontSize,
     this.fontWeight = kCappellaBubbleFontWeight,
     this.fontFamily,
   });
 
   /// folia：`px-4 sm:px-8 lg:px-14`、`pt-12 sm:pt-16 lg:pt-20`、面板 `max-w-4xl`、
   /// 气泡组宽 78%（窄屏）/ 68%，文字宽 = 面板 × 比例 − 56。
+  ///
+  /// 头像、说话人名字、时间戳随 [fontScale] 一起缩放（头像不超过面板宽的 16%，放大的部分从
+  /// 文字宽里让出来）；folia 把基准字号夹在 15–26，这里不夹，滑条拖多少就是多少。
   factory CappellaViewport.of(
     Size size,
     double fontScale, {
@@ -49,6 +56,10 @@ class CappellaViewport {
       math.max(w - 32, 1),
       kCappellaPanelMaxWidth,
     );
+    final double avatar = math.min(
+      kCappellaAvatarSize * fontScale,
+      math.max(kCappellaAvatarSize, panelWidth * 0.16),
+    );
     return CappellaViewport(
       size: size,
       padX: padX,
@@ -56,8 +67,16 @@ class CappellaViewport {
       panelLeft: (w - panelWidth) / 2,
       panelWidth: panelWidth,
       groupMaxWidth: panelWidth * ratio,
-      maxTextWidth: math.max(96, (maxPanel * ratio - 56).floorToDouble()),
-      baseFontSize: (18 * fontScale).clamp(15, 26).toDouble(),
+      maxTextWidth: math.max(
+        96,
+        (maxPanel * ratio - 56 - math.max(0, avatar - kCappellaAvatarSize))
+            .floorToDouble(),
+      ),
+      baseFontSize: 18 * fontScale,
+      avatarSize: avatar,
+      speakerHeight: kCappellaSpeakerHeight * fontScale,
+      speakerFontSize: kCappellaSpeakerFontSize * fontScale,
+      timestampFontSize: kCappellaTimestampFontSize * fontScale,
       fontWeight: fontWeight,
       fontFamily: fontFamily,
     );
@@ -71,6 +90,12 @@ class CappellaViewport {
   final double groupMaxWidth;
   final double maxTextWidth;
   final double baseFontSize;
+  final double avatarSize;
+
+  /// 说话人名字那一行占的高度与它的字号、时间戳字号。
+  final double speakerHeight;
+  final double speakerFontSize;
+  final double timestampFontSize;
 
   /// 气泡字重 / 字体（主题：folia `resolveThemeFontWeight(theme, 400)` / `resolveThemeFontStack`）。
   final FontWeight fontWeight;
@@ -340,8 +365,8 @@ double cappellaEstimatedHeight({
   final double over = active && motion.activeScale > 1
       ? (h * (motion.activeScale - 1)).ceilToDouble()
       : 0;
-  final double label = message.speaker == null ? 0 : kCappellaSpeakerHeight;
-  return h + over + label + kCappellaGap;
+  final double label = message.speaker == null ? 0 : viewport.speakerHeight;
+  return math.max(viewport.avatarSize, h + label) + over + kCappellaGap;
 }
 
 /// 气泡配色。

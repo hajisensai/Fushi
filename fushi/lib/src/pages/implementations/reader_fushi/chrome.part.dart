@@ -2663,6 +2663,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       await _presentSideSheet(
         side: ReaderSideSheetSide.right,
         movableSettings: true,
+        // 动画面板要看得见背后正在变的画面。
+        startsHalf: kind == _kReaderPanelVisualizer,
         switcher: _readerPanelSwitcher(notifier),
         studyClockTransparentWhen: statisticsShown,
         builder: (_) => ValueListenableBuilder<String>(
@@ -2720,7 +2722,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     }
   }
 
-  /// 侧板旁的面板切换工具栏（宽 / 平板档）：导航 /（有声书）/ 阅读设置 / 统计。
+  /// 侧板旁的面板切换工具栏（宽 / 平板档）：导航 /（有声书）/（歌词动画）/ 阅读设置 / 统计。
   ReaderPanelSwitcher _readerPanelSwitcher(ValueNotifier<String> notifier) {
     final bool audiobook =
         _audiobook.controller != null &&
@@ -2739,6 +2741,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
             id: _kReaderPanelAudiobook,
             icon: FushiIcons.audiobook,
             label: t.section_audiobook,
+          ),
+        if (_lyrics.visualizerShown)
+          (
+            id: _kReaderPanelVisualizer,
+            icon: FushiIcons.animation,
+            label: t.music_visualizer_open,
           ),
         (
           id: _kReaderPanelSettings,
@@ -2769,6 +2777,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
     switch (kind) {
       case _kReaderPanelStatistics:
         return _buildStatisticsSheet();
+      case _kReaderPanelVisualizer:
+        return _buildLyricsVisualizerPanel();
       case _kReaderPanelNavigation:
         return _buildQuickSettingsSheet(
           favorites: favorites,
@@ -2806,6 +2816,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     required ReaderSideSheetSide side,
     required WidgetBuilder builder,
     bool movableSettings = false,
+    bool startsHalf = false,
     ReaderPanelSwitcher? switcher,
     ValueListenable<bool>? studyClockTransparentWhen,
   }) async {
@@ -2825,6 +2836,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             context: context,
             preferences: appModel.prefsRepo,
             bottomSheetWhenCompact: true,
+            bottomSheetStartsHalf: startsHalf,
             switcher: switcher,
             studyClockTransparentWhen: studyClockTransparentWhen,
             builder: builder,
@@ -2835,6 +2847,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           context: context,
           side: side,
           bottomSheetWhenCompact: true,
+          bottomSheetStartsHalf: startsHalf,
           switcher: switcher,
           studyClockTransparentWhen: studyClockTransparentWhen,
           builder: builder,
@@ -5323,6 +5336,9 @@ const String _kReaderPanelNavigation = 'navigation';
 const String _kReaderPanelAudiobook = 'audiobook';
 const String _kReaderPanelSettings = 'settings';
 const String _kReaderPanelStatistics = 'statistics';
+
+/// 全屏歌词动画的设置，只在动画开着时有。
+const String _kReaderPanelVisualizer = 'visualizer';
 
 /// [_showAppearanceSheet] 的 initialSubPage：打开导航面板并直达「收藏」页的书签段
 /// （工具栏「书签」按钮，[ReaderControlItem.bookmarks]）。

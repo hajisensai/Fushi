@@ -32,11 +32,9 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
-import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
-import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
-import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
+import 'package:fushi/src/pages/implementations/music/music_playback_panels.dart';
 import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:fushi/src/utils/components/fushi_now_playing_bar.dart';
@@ -203,7 +201,7 @@ Widget _musicBar(
       onPressed: () => unawaited(engine.skipNext()),
     ),
     actions: <Widget>[
-      musicQueueButton(context, engine),
+      musicQueueButton(context, appModel),
       musicPlayModeButton(
         context,
         engine,
@@ -296,17 +294,37 @@ Future<void> _musicBarMoreMenu(
   if (choice == null || !context.mounted) return;
   switch (choice) {
     case _MusicBarMore.quality:
-      unawaited(showMusicQualitySheet(context, appModel.musicHost));
+      _openSound(context, appModel, MusicSoundTab.quality);
     case _MusicBarMore.queue:
-      unawaited(showMusicQueue(context, session.engine));
+      _openQueue(context, appModel);
     case _MusicBarMore.signalPath:
-      unawaited(showMusicSignalPathPanel(context, appModel));
+      _openSound(context, appModel, MusicSoundTab.signal);
     case _MusicBarMore.effects:
-      unawaited(showMusicAudioEffectsPanel(context, appModel.musicHost));
+      _openSound(context, appModel, MusicSoundTab.effects);
     case _MusicBarMore.stop:
       unawaited(session.stop());
   }
 }
+
+void _openQueue(BuildContext context, AppModel appModel) => unawaited(
+  showMusicPlaybackPanel(
+    context,
+    host: appModel.musicHost,
+    prefs: appModel.prefsRepo,
+    initial: kMusicPanelQueue,
+  ),
+);
+
+void _openSound(BuildContext context, AppModel appModel, MusicSoundTab tab) =>
+    unawaited(
+      showMusicPlaybackPanel(
+        context,
+        host: appModel.musicHost,
+        prefs: appModel.prefsRepo,
+        initial: kMusicPanelSound,
+        soundTab: tab,
+      ),
+    );
 
 /// 播放引擎的位置读口（波浪进度条用；播放条与歌词页共用）。
 class MusicEngineClock implements FushiPlaybackClock {
@@ -533,9 +551,9 @@ Widget musicPlayModeButton(
   );
 }
 
-/// 播放队列按钮（迷你条 / 停靠条，纯图标）：窄屏弹底部弹层、宽屏从右侧滑出侧栏
-/// （[showMusicQueue]）。Apple 下是 label 色裸字形（Apple Music 迷你播放器）。
-Widget musicQueueButton(BuildContext context, MusicPlayerEngine engine) =>
+/// 播放队列按钮（迷你条 / 停靠条，纯图标）：打开播放界面侧边栏的队列
+/// （[showMusicPlaybackPanel]）。Apple 下是 label 色裸字形（Apple Music 迷你播放器）。
+Widget musicQueueButton(BuildContext context, AppModel appModel) =>
     FushiSkinSwitch(
       apple: (BuildContext context) => FushiAppleGlyphButton(
         key: const ValueKey<String>('music_bar_queue'),
@@ -543,13 +561,13 @@ Widget musicQueueButton(BuildContext context, MusicPlayerEngine engine) =>
         tooltip: t.music_queue_title,
         secondary: false,
         extent: kFushiNowPlayingAppleGlyphExtent,
-        onPressed: () => unawaited(showMusicQueue(context, engine)),
+        onPressed: () => _openQueue(context, appModel),
       ),
       material: (BuildContext context) => FushiPressScale(
         child: FushiIconButtonControl(
           key: const ValueKey<String>('music_bar_queue'),
           tooltip: t.music_queue_title,
-          onPressed: () => unawaited(showMusicQueue(context, engine)),
+          onPressed: () => _openQueue(context, appModel),
           icon: const FushiIcon(FushiIcons.playlist),
         ),
       ),

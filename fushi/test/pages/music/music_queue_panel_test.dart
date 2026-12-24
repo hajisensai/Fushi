@@ -92,17 +92,14 @@ void main() {
 
   tearDown(() => engine.dispose());
 
-  Future<void> pumpPanel(WidgetTester tester, {bool sidebar = false}) async {
+  Future<void> pumpPanel(WidgetTester tester) async {
     tester.view.physicalSize = const Size(900, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: SizedBox(
-            width: 420,
-            child: MusicQueuePanel(engine: engine, sidebar: sidebar),
-          ),
+          body: SizedBox(width: 420, child: MusicQueuePanel(engine: engine)),
         ),
       ),
     );
@@ -185,7 +182,7 @@ void main() {
 
   testWidgets('桌面：单击选中、Delete 移出；双击跳播；悬停出现移出按钮', (WidgetTester tester) async {
     await start('abcde');
-    await pumpPanel(tester, sidebar: true);
+    await pumpPanel(tester);
 
     // 悬停出现行内移出按钮。
     final TestGesture mouse = await tester.createGesture(
