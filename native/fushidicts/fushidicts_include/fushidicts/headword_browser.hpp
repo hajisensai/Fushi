@@ -23,12 +23,11 @@ enum class HeadwordMatch : int32_t { Prefix = 0, Exact = 1, Suffix = 2, Contains
 enum class HeadwordIndexState : int32_t {
   Ready = 0,        // 有合法的 headwords.index
   Missing = 1,      // 是已装载的 term 词典，但没有合法索引（ensure_headword_index 后可用）
-  Unsupported = 2,  // 没有这本已装载的 term 词典，或它没有 term 记录（不建索引）
+  Unsupported = 2,  // 没有这本已装载的 term 词典，或不是简单词典（MDX / StarDict / DSL）
 };
 
 struct HeadwordRow {
-  std::string key;  // 显示键 = 原始键（带读音的词典 = 表记）
-  std::string reading;  // 带读音的词典里与表记不同的读音，否则空
+  std::string key;  // 显示键 = 原始键
   uint32_t rank = 0;
   uint32_t canonical_rank = 0xFFFFFFFFu;  // 别名行指向的规范行；0xFFFFFFFF = 非别名
   uint16_t record_count = 0;
@@ -132,10 +131,8 @@ class HeadwordBrowser {
 
   // 原始键 [key] 的 rank；别名返回规范行（规范行被隐藏时返回代表别名）。[key] 自己被隐藏
   // 时仍返回它所在的 rank（精确定位不受隐藏影响；从它开窗口落到其后第一个可见行）。
-  // [reading] 非空时只认这个读音的条目（「生」的「なま」与「き」是两行）。
   // nullopt = 没有（含付録键）/ 不可翻阅。
-  std::optional<uint32_t> locate(const std::string& dict, std::string_view key, HeadwordHiddenPrefixes hidden = {},
-                                 std::string_view reading = {}) const;
+  std::optional<uint32_t> locate(const std::string& dict, std::string_view key, HeadwordHiddenPrefixes hidden = {}) const;
 
   // 按 fold 首码点分桶，只返回有可见行的桶，按 rank 升序；count 只数可见行。
   std::vector<HeadwordSection> sections(const std::string& dict, HeadwordHiddenPrefixes hidden = {}) const;
@@ -149,9 +146,8 @@ class HeadwordBrowser {
   std::optional<std::string> description(const std::string& dict) const;
 
   // [key] 的全部记录的 glossary（解压后），按记录偏移序。经 key.index 精确定位，别名键
-  // 返回的就是目标内容（共享 blob）。带读音的词典只取表记等于 [key] 的记录（[reading] 非空时
-  // 读音也要相等），内容是 structured-content 的 JSON；只写着「去查另一个词头」的条目给目标的内容。
-  std::vector<std::string> records(const std::string& dict, std::string_view key, std::string_view reading = {}) const;
+  // 返回的就是目标内容（共享 blob）。
+  std::vector<std::string> records(const std::string& dict, std::string_view key) const;
 
   HeadwordIndexState state(const std::string& dict) const;
 

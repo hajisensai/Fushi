@@ -10,7 +10,7 @@ import 'package:fushi/src/utils/components/content_language_picker.dart';
 ///
 /// 词典是否可翻阅由引擎的 `headwordStates` 判：不能按 `formatKey` 认 MDX——本机导入
 /// （MDX / DSL / Yomitan 一律走 native 导入器）都以 `formatKey: 'yomichan'` 落库。引擎对
-/// 没有词条记录的词典回 `unsupported`，[resolve] 把这些名字排除。
+/// Yomitan 词典、没有词条记录的词典回 `unsupported`，[resolve] 把这些名字排除。
 class DictBrowseGroups {
   DictBrowseGroups({required this.dictionaries, required this.selection});
 

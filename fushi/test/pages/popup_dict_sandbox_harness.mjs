@@ -1307,6 +1307,45 @@ try {
     passed++;
   }
 
+  step('29');
+  // 29. 词典给整条正文铺的整页底色不透出来（弹窗 / 阅读区自己有背景）：与宿主同明暗的中性底才清，
+  //     切主题跟着变；彩色底、与宿主明暗相反的底、正文里的标签和例句块都原样。
+  {
+    const report = '<script>const say = (k) => parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: k + ":" +' +
+      '["page", "inner", "box"].map((id) => getComputedStyle(document.getElementById(id)).backgroundColor.replace(/ /g, "")).join("|") }, "*");' +
+      'setTimeout(() => say("a"), 500); new MutationObserver(() => setTimeout(() => say("b"), 100))' +
+      '.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });</script>';
+    const content = (css) => `<style>${css}</style><div id="page" class="page"><div id="inner"><p>本文</p>` +
+      `<p id="box" style="background:#1e1e1e">例</p></div></div>${report}`;
+    const cases = {
+      own: content('.page{background-color:#1e1e1e!important;color:#eee}#inner{background:#222}' +
+        '@media (prefers-color-scheme: light){.page{background-color:#fff!important}#inner{background:#fafafa}}'),
+      other: content('.page{background:#fff;color:#000}#inner{background:#633}'),
+    };
+    const clear = 'rgba(0,0,0,0)';
+    const box = 'rgb(30,30,30)';
+    for (const [name, want] of Object.entries({
+      own: [`a:${clear}|${clear}|${box}`, `b:${clear}|${clear}|${box}`],
+      other: [`a:rgb(255,255,255)|rgb(102,51,51)|${box}`, `b:${clear}|rgb(102,51,51)|${box}`],
+    })) {
+      const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+        const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.body.replaceChildren(createGlossarySection('D', [{ content: ${JSON.stringify(cases[name])},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        const seen = () => window.__calls.filter((c) => c.name === 'reportJsError')
+          .map((c) => (/[ab]:rgb.*?(?=")/.exec(JSON.stringify(c.args)) || [''])[0]).filter(Boolean);
+        for (let i = 0; i < 200 && seen().length < 1; i++) await wait(20);
+        document.documentElement.setAttribute('data-theme', 'light');
+        for (let i = 0; i < 200 && seen().length < 2; i++) await wait(20);
+        document.documentElement.removeAttribute('data-theme');
+        return seen();
+      })()`);
+      assert.deepEqual(r.map((v) => v.replace(/\\+$/, '')), want, `page background: ${name} (${JSON.stringify(r)})`);
+    }
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);

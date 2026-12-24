@@ -2565,11 +2565,6 @@
             "required": true
           },
           {
-            "name": "reading",
-            "type": "string",
-            "description": "Reading returned with the headword, to pick one of several entries spelled the same. Omit for all of them."
-          },
-          {
             "name": "maxChars",
             "type": "integer",
             "description": "Cap on returned text, all records together (default 4000, max 50000)."
@@ -2577,7 +2572,7 @@
           {
             "name": "html",
             "type": "boolean",
-            "description": "Also return each record's raw content, HTML or structured-content JSON (not truncated)."
+            "description": "Also return each record's raw HTML (not truncated)."
           }
         ]
       },
@@ -2592,17 +2587,13 @@
             "type": "string",
             "description": "Exact headword key as returned by dictionary.headwords.search."
           },
-          "reading": {
-            "type": "string",
-            "description": "Reading returned with the headword, to pick one of several entries spelled the same. Omit for all of them."
-          },
           "maxChars": {
             "type": "integer",
             "description": "Cap on returned text, all records together (default 4000, max 50000)."
           },
           "html": {
             "type": "boolean",
-            "description": "Also return each record's raw content, HTML or structured-content JSON (not truncated)."
+            "description": "Also return each record's raw HTML (not truncated)."
           }
         },
         "required": [

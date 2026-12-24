@@ -52,7 +52,7 @@ enum DictBrowseArticleKind {
   about,
 }
 
-/// 阅读区的一个位置：书签 / 历史 / `entry://` 只认「词典名 + 键（+ 读音）」，不存 rank（索引重建
+/// 阅读区的一个位置：书签 / 历史 / `entry://` 只认「词典名 + 键」，不存 rank（索引重建
 /// 后会变，打开时现取）。
 @immutable
 class DictBrowseLocation {
@@ -60,15 +60,12 @@ class DictBrowseLocation {
     required this.dictionary,
     required this.key,
     required this.kind,
-    this.reading,
     this.anchor,
   });
 
   final String dictionary;
   final String key;
 
-  /// 带读音的词典（Yomitan）里词条的读音；null = 不限（该表记的全部读音）。
-  final String? reading;
   final DictBrowseArticleKind kind;
   final String? anchor;
 
@@ -77,12 +74,11 @@ class DictBrowseLocation {
       other is DictBrowseLocation &&
       other.dictionary == dictionary &&
       other.key == key &&
-      other.reading == reading &&
       other.kind == kind &&
       other.anchor == anchor;
 
   @override
-  int get hashCode => Object.hash(dictionary, key, reading, kind, anchor);
+  int get hashCode => Object.hash(dictionary, key, kind, anchor);
 
   @override
   String toString() => 'DictBrowseLocation($dictionary, $key, $kind)';
@@ -820,7 +816,6 @@ class DictBrowseController extends ChangeNotifier {
           await engine.locate(
             article.dictionary,
             article.location.key,
-            reading: article.location.reading,
             hiddenKeyPrefixes: hidden,
           ),
         );
@@ -981,20 +976,18 @@ class DictBrowseController extends ChangeNotifier {
     return anchor;
   }
 
-  /// 打开 [dictionary] 里的键 [key]（[reading]：带读音的词典里限定读音）。它其实是付録的
+  /// 打开 [dictionary] 里的键 [key]。它其实是付録的
   /// 一页时（正文里的链接、存下来的位置）落定后按付録处理。[pushHistory]：当前位置压入后退栈（上一条 /
   /// 下一条、后退本身不压）。
   Future<void> openHeadword(
     String dictionary,
     String key, {
-    String? reading,
     String? anchor,
     bool pushHistory = true,
   }) => _open(
     DictBrowseLocation(
       dictionary: dictionary,
       key: key,
-      reading: reading,
       kind: DictBrowseArticleKind.headword,
       anchor: anchor,
     ),
@@ -1002,12 +995,8 @@ class DictBrowseController extends ChangeNotifier {
   );
 
   /// 打开列表 / 检索结果里的一行。
-  Future<void> openRow(String dictionary, HeadwordRow row) => openHeadword(
-    dictionary,
-    row.key,
-    reading: row.reading,
-    anchor: row.anchor,
-  );
+  Future<void> openRow(String dictionary, HeadwordRow row) =>
+      openHeadword(dictionary, row.key, anchor: row.anchor);
 
   /// 打开付録的一页。
   Future<void> openSpecial(String dictionary, SpecialKeyPage page) => _open(
@@ -1094,17 +1083,12 @@ class DictBrowseController extends ChangeNotifier {
               when html.isNotEmpty)
             html,
         ],
-        _ => await engine.records(
-          dictionary,
-          location.key,
-          reading: location.reading,
-        ),
+        _ => await engine.records(dictionary, location.key),
       };
       rank = location.kind == DictBrowseArticleKind.headword
           ? await engine.locate(
               dictionary,
               location.key,
-              reading: location.reading,
               hiddenKeyPrefixes: hidden,
             )
           : null;
@@ -1191,10 +1175,7 @@ class DictBrowseController extends ChangeNotifier {
   String _titleOf(DictBrowseLocation location) => switch (location.kind) {
     DictBrowseArticleKind.about => '',
     DictBrowseArticleKind.special => _specialTitle(location.key),
-    DictBrowseArticleKind.headword => headwordLabel(
-      location.key,
-      location.reading,
-    ),
+    DictBrowseArticleKind.headword => location.key,
   };
 
   /// [dictionary] 的付録：索引栏正看着这本就用它那份，否则现取。
@@ -1298,7 +1279,6 @@ class DictBrowseController extends ChangeNotifier {
                 location: DictBrowseLocation(
                   dictionary: dictionary,
                   key: row.key,
-                  reading: row.reading,
                   kind: DictBrowseArticleKind.headword,
                 ),
                 label: row.label,
@@ -1384,12 +1364,7 @@ class DictBrowseController extends ChangeNotifier {
             ? hits.first
             : null;
         if (only != null) {
-          await openHeadword(
-            only.$1,
-            only.$2.key,
-            reading: only.$2.reading,
-            anchor: anchor,
-          );
+          await openHeadword(only.$1, only.$2.key, anchor: anchor);
           return const DictBrowseLinkOpened();
         }
         _panel = DictBrowsePanel.search;
@@ -1430,10 +1405,5 @@ enum _History { push, back, none }
 extension on DictBrowseLocation {
   DictBrowseLocation get copyWithoutAnchor => anchor == null
       ? this
-      : DictBrowseLocation(
-          dictionary: dictionary,
-          key: key,
-          reading: reading,
-          kind: kind,
-        );
+      : DictBrowseLocation(dictionary: dictionary, key: key, kind: kind);
 }

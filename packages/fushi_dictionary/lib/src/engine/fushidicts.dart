@@ -566,13 +566,30 @@ abstract final class FushiDicts {
   /// 作用域里到达的查询拿到空结果。
   static Future<T> withMappingsReleased<T>(Future<T> Function() body) async {
     _replaySpec = null;
-    await _EngineClient.instance.request<void>(const _CmdHold());
+    _releaseScopes++;
     try {
-      return await body();
+      await _EngineClient.instance.request<void>(const _CmdHold());
+      try {
+        return await body();
+      } finally {
+        await _EngineClient.instance.request<void>(const _CmdUnhold());
+      }
     } finally {
-      await _EngineClient.instance.request<void>(const _CmdUnhold());
+      if (--_releaseScopes == 0) {
+        _releaseScopesIdle?.complete();
+        _releaseScopesIdle = null;
+      }
     }
   }
+
+  static int _releaseScopes = 0;
+  static Completer<void>? _releaseScopesIdle;
+
+  /// 没有任何 [withMappingsReleased] 作用域时完成（现在就没有则立即完成）。被作用域推迟的
+  /// 维护（各报告的 `deferred`）等它之后接着做。
+  static Future<void> whenMappingsUsable() => _releaseScopes == 0
+      ? Future<void>.value()
+      : (_releaseScopesIdle ??= Completer<void>()).future;
 
   /// 让引擎丢掉原始结果缓存。正常情况下缓存已按引擎实例代次失效，这里给「查词
   /// 结果缓存整体失效」的调用点（词典元数据变更）一个对称的入口。
@@ -812,19 +829,13 @@ abstract final class FushiDicts {
 
   /// 原始键 [key] 在 [dictionary] 键表里的 rank（别名给规范行；规范行被隐藏时给顶替它的
   /// 代表别名；[key] 自己被隐藏时仍给它的 rank，从它开窗口落到其后第一个可见行）。
-  /// 给了 [reading] 就只认那个读音的条目。null = 没有这个键（含付録键）/ 不可翻阅。桥、书签、历史、`entry://` 用它定位。
+  /// null = 没有这个键（含付録键）/ 不可翻阅。桥、书签、历史、`entry://` 用它定位。
   static Future<int?> headwordLocate(
     String dictionary,
     String key, {
-    String? reading,
     List<String> hiddenKeyPrefixes = const <String>[],
   }) => _content<int?>(
-    _CmdHeadwordLocate(
-      dictionary,
-      key,
-      reading,
-      List<String>.of(hiddenKeyPrefixes),
-    ),
+    _CmdHeadwordLocate(dictionary, key, List<String>.of(hiddenKeyPrefixes)),
   );
 
   /// 按首字分段（只含有可见行的桶，计数只数可见行）。
@@ -843,17 +854,13 @@ abstract final class FushiDicts {
     _CmdHeadwordSpecialKeys(dictionary, List<String>.of(hiddenKeyPrefixes)),
   );
 
-  /// [key]（给了 [reading] 时只取那个读音）的全部记录的释义，按记录偏移序；别名键给目标
-  /// 内容。简单词典是 HTML，带读音的词典是 structured-content JSON（与查词的释义同形）。经
+  /// [key] 的全部记录的释义（HTML），按记录偏移序；别名键给目标内容。经
   /// `key.index` 精确定位，不需要 `headwords.index`、不受隐藏前缀影响——但词典要在
   /// 引擎里、索引就绪（[headwordStates] 为 ready）。
-  static Future<List<String>> headwordRecords(
-    String dictionary,
-    String key, {
-    String? reading,
-  }) => _content<List<String>>(_CmdHeadwordRecords(dictionary, key, reading));
+  static Future<List<String>> headwordRecords(String dictionary, String key) =>
+      _content<List<String>>(_CmdHeadwordRecords(dictionary, key));
 
-  /// 「关于」：导入时从 MDX 头部 Description / Yomitan `index.json` 写出的
+  /// 「关于」：导入时从 MDX 头部 Description 写出的
   /// `description.html`（HTML）。空串 = 词典本来就没有简介；null = 不认识这本，或它是
   /// 开始保留简介之前导入的（spec §3.8：重新导入才有）。
   static Future<String?> headwordDescription(String dictionary) =>

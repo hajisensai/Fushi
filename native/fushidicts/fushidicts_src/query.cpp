@@ -306,6 +306,7 @@ struct DictionaryQuery::DictionaryData {
   uint64_t media_size = 0;
   int version = 1;                   // 磁盘格式版本（marker 文件名解析，见 dict_format_version）
   ZSTD_DDict* zstd_dict = nullptr;   // v2 + dict.zstd 存在时非空
+  bool simple = false;               // MDX / StarDict / DSL 导入的（is_simple_dict）
   // 本词典没有任何 term 带词性（term_rules.flag = 0）：读侧把空 rules 当通配 "*"，
   // 否则 filter_by_pos 会把这种词典的每一个变形还原命中全部丢掉。
   bool rules_wildcard = false;
@@ -449,6 +450,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
   }
 
   Dictionary dict;
+  bool simple = false;
   {
     std::ifstream index_in(fushi::fs_path(path + "/index.json"), std::ios::binary);
     if (!index_in) {
@@ -469,6 +471,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
     dict.name = index.title.empty()
                     ? fushi::fs_to_utf8(fushi::fs_path(path).stem())
                     : std::string(index.title);
+    simple = index.revision.empty();  // 同 is_simple_dict
   }
   if (std::filesystem::exists(fushi::fs_path(path + "/styles.css"))) {
     std::ifstream f(fushi::fs_path(path + "/styles.css"));
@@ -477,6 +480,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
 
   dict.data = std::make_unique<DictionaryData>();
   dict.data->version = version;
+  dict.data->simple = simple;
   dict.data->path = path;
 
   // 索引 + 记录文件（hash/dict_index.hpp）：key.index 合法就用它，否则旧式
@@ -1199,7 +1203,7 @@ std::vector<std::string> DictionaryQuery::get_freq_dict_order() const {
 bool DictionaryQuery::term_dict_ref(std::string_view name, TermDictRef& out) const {
   for (const Dictionary& d : term_dicts_) {
     if (d.name == name && d.data) {
-      out = {.path = &d.data->path, .index = &d.data->index, .zstd_dict = d.data->zstd_dict};
+      out = {.path = &d.data->path, .index = &d.data->index, .zstd_dict = d.data->zstd_dict, .simple = d.data->simple};
       return true;
     }
   }

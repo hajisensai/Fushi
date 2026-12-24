@@ -5718,6 +5718,55 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     post({ type: 'select', text: data.slice(start, end),
            rect: { x: event.clientX, y: event.clientY, width: 0, height: 0 } });
   });
+  // 词典给整条正文铺的「纸面」底色（物書堂转换版深色下是 #1e1e1e，也有写白底的）：弹窗 / 阅读区
+  // 自己有背景，同明暗的中性底色叠上去就是一块突兀的方框，竖排时是一根柱子。只清掉包住全部正文的
+  // 那几层；里面的标签、例句块是版式的一部分，不动。明暗与宿主相反的底（只有浅色的词典配黑字）
+  // 必须留着，清了字就看不见。
+  var pageBackgrounds = [];
+  function rgbaOf(value) {
+    var m = /^rgba?\\(\\s*([\\d.]+)[, ]+([\\d.]+)[, ]+([\\d.]+)(?:\\s*[,\\/]\\s*([\\d.]+))?/.exec(value || '');
+    return m ? { max: Math.max(+m[1], +m[2], +m[3]), min: Math.min(+m[1], +m[2], +m[3]),
+                 a: m[4] === undefined ? 1 : +m[4] } : null;
+  }
+  function clearPageBackground() {
+    pageBackgrounds.forEach(function (item) {
+      if (item.value) item.el.style.setProperty('background-color', item.value, item.priority);
+      else item.el.style.removeProperty('background-color');
+    });
+    pageBackgrounds = [];
+    var theme = document.documentElement.getAttribute('data-theme');
+    if (!document.body || (theme !== 'dark' && theme !== 'light')) return;
+    var visit = function (el, depth) {
+      var style = getComputedStyle(el);
+      if (style.display === 'none') return;
+      var bg = rgbaOf(style.backgroundColor);
+      if (bg && bg.a > 0 && bg.max - bg.min <= 24 && (style.backgroundImage || 'none') === 'none' &&
+          (theme === 'dark' ? bg.max <= 72 : bg.min >= 232)) {
+        pageBackgrounds.push({ el: el, value: el.style.getPropertyValue('background-color'),
+                               priority: el.style.getPropertyPriority('background-color') });
+        el.style.setProperty('background-color', 'transparent', 'important');
+      }
+      if (depth >= 6) return;
+      // 只沿「唯一的内容子元素」往里走：分岔之后就是正文里的块了。
+      var only = null;
+      for (var node = el.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === 3 && /\\S/.test(node.data)) return;
+        if (node.nodeType !== 1 || /^(style|script|link|meta|br|template)$/i.test(node.localName)) continue;
+        if (only) return;
+        only = node;
+      }
+      if (only) visit(only, depth + 1);
+    };
+    for (var c = document.body.firstElementChild; c; c = c.nextElementSibling) {
+      if (!/^(style|script|link|meta|template)$/i.test(c.localName)) visit(c, 0);
+    }
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    clearPageBackground();
+    new MutationObserver(clearPageBackground)
+      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  });
+  window.addEventListener('load', clearPageBackground);
   // 词典翻阅的整条阅读（宿主在 <html data-fushi-article> 上标了呈现）：竖排时 frame 的高度
   // 由父页面钉成整屏，这里报内容宽度让 frame 横向撑开、滚轮交给父页面横向翻页；锚点跳转
   // 由父页面请求、这里回报目标在 frame 里的位置（父页面看不见沙箱内部）。查词弹窗不走这段。
@@ -14455,6 +14504,8 @@ html.fushi-article #entries-container .entry-header,
 html.fushi-article #entries-container summary.dict-label { display: none !important; }
 html.fushi-article #fushi-article-empty { padding: 24px 16px; opacity: 0.7; text-align: center; }
 html.fushi-article #entries-container { zoom: var(--fushi-article-scale, 1); }
+/* 竖排从右沿起笔：留出书页的天头地脚与订口，不贴着边。 */
+html.fushi-article-vertical #entries-container { padding-inline: 12px; padding-block-start: clamp(12px, 4vw, 56px); }
 html.fushi-article-vertical, html.fushi-article-vertical body { height: 100%; overflow: hidden; }
 html.fushi-article-vertical #entries-container {
     writing-mode: vertical-rl;

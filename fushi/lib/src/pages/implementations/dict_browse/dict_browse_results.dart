@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
@@ -315,14 +316,13 @@ class _DictBrowseResultsState extends State<DictBrowseResults> {
           current != null &&
           current.dictionary == g.dictionaryName &&
           current.key == row.key &&
-          (current.reading == null || current.reading == row.reading) &&
           (text == null || current.anchor == row.anchor);
       items.add(
         (BuildContext context) => DictBrowseRowTile(
           // 一个词条里可以有几条命中（几个例句），按词头取的 key 会重。
           key: ValueKey<String>(
             text == null
-                ? 'dict_browse_row:${g.dictionaryName}:${headwordLabel(row.key, row.reading)}'
+                ? 'dict_browse_row:${g.dictionaryName}:${row.key}'
                 : 'dict_browse_row:${g.dictionaryName}:${row.key}:$i',
           ),
           label: text ?? row.label,
@@ -357,7 +357,7 @@ class _DictBrowseResultsState extends State<DictBrowseResults> {
   }
 }
 
-/// 结果右侧的词典跳转列：每本有结果的词典一块小方标。
+/// 结果右侧的词典跳转列：每本有结果的词典一块小方标，悬停看全名。
 class _JumpColumn extends StatelessWidget {
   const _JumpColumn({
     required this.groups,
@@ -381,24 +381,27 @@ class _JumpColumn extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               for (final (int i, HeadwordGroup g) in groups.indexed)
-                Semantics(
-                  button: true,
-                  label: displayNameOf(g.dictionaryName),
-                  excludeSemantics: true,
-                  child: FushiCard(
-                    key: ValueKey<String>(
-                      'dict_browse_jump:${g.dictionaryName}',
-                    ),
-                    color: Colors.transparent,
-                    onTap: () => onJump(i),
-                    child: Padding(
+                FushiTooltip(
+                  message: displayNameOf(g.dictionaryName),
+                  child: Semantics(
+                    button: true,
+                    label: displayNameOf(g.dictionaryName),
+                    excludeSemantics: true,
+                    child: FushiCard(
+                      key: ValueKey<String>(
+                        'dict_browse_jump:${g.dictionaryName}',
+                      ),
+                      color: Colors.transparent,
+                      // 卡片默认内边距比这一列还宽，会把方标挤没。
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
+                        horizontal: 8,
                         vertical: 5,
                       ),
+                      onTap: () => onJump(i),
                       child: DictBrowseBadge(
                         dictionaryName: g.dictionaryName,
                         displayName: displayNameOf(g.dictionaryName),
+                        size: 24,
                       ),
                     ),
                   ),

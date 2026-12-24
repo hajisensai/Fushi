@@ -1331,6 +1331,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // 方标要整块画出来：卡片的默认内边距比这一列还宽，会把它挤成半个字。
+    final Finder jump = find.byKey(const ValueKey<String>('dict_browse_jump'));
+    for (final DictBrowseDictionary d in group) {
+      final Finder badge = find.descendant(
+        of: find.byKey(ValueKey<String>('dict_browse_jump:${d.name}')),
+        matching: find.byType(DictBrowseBadge),
+      );
+      expect(tester.getSize(badge), const Size(24, 24), reason: d.name);
+      expect(
+        tester.getRect(jump).contains(tester.getTopLeft(badge)) &&
+            tester.getRect(jump).contains(tester.getBottomRight(badge)),
+        isTrue,
+        reason: d.name,
+      );
+    }
     for (final String target in <String>['D4', 'D1']) {
       await tester.tap(
         find.byKey(ValueKey<String>('dict_browse_jump:$target')),

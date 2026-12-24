@@ -10,13 +10,9 @@
 namespace hash {
 
 // 有序词头表 headwords.index：一本释义词典按折叠键（text_processor::headword_fold）排好序
-// 的键表 + 付録（特殊键）表。两类词典同一种文件：
+// 的键表 + 付録（特殊键）表。只给「简单词典」（MDX / StarDict / DSL，记录形态见 importer.cpp
+// SimpleEntryAccumulator，不带读音）建：每个不同的键一行，按键排。
 //   折叠键是 index_fold（search_scopes.hpp）：带编号的键按去掉编号后的词头排。
-//   · 「简单词典」（MDX / StarDict / DSL，记录形态见 importer.cpp SimpleEntryAccumulator，
-//     不带读音）：每个不同的键一行，按键排；
-//   · 带读音的词典（Yomitan）：每个（表记, 读音）一行，按读音排；表记与读音折叠后不同时，
-//     另有一行按表记排的别名行指向它，用汉字也检索得到。只写着「去查另一个词头」的条目
-//     （变形表、异表记）是目标行的别名。
 // 翻阅模式的前方 / 完全一致、相邻词条、首字分段都只读
 // 它；记录本身、同名多记录、glossary 仍由 key.index + blobs.bin 负责，这里不复制。
 // 设计见 docs/specs/2026-12-10-mdx-browse-mode.md §3。
@@ -36,8 +32,7 @@ namespace hash {
 //   [特殊键表]  每项 { varint first_record_offset, varint record_count }，按原始键字节序。
 //     哪些键是付録见 hash/appendix_keys.hpp；同一页内容的几个别名键只留一个。
 //
-// 主表按 (fold 的 UTF-8 字节序, 首条记录偏移) 排序；行号即 rank。显示键 = 原始键（带读音的
-// 词典另有读音），不存：从首条记录头 `[u8 0][u16 len][key][u16 len][reading]` 读。
+// 主表按 (fold 的 UTF-8 字节序, 首条记录偏移) 排序；行号即 rank。显示键 = 原始键，不存：从首条记录头 `[u8 0][u16 len][key][u16 len][reading]` 读。
 //
 // 别名：一个键的**全部**记录的 glossary blob 都已被另一个键更早（按记录偏移）引用过，
 // 它就是别名，canonical_rank = 它首条记录的 blob 的最早引用者的 rank。最早引用者恒不是
@@ -71,14 +66,8 @@ class headword_index {
   // 逐字节一致。结果只取决于记录内容与记录偏移，与索引的槽位顺序无关。
   static build_result build(const dict_index& index, const std::string& path);
 
-  // 这本词典按哪种方式建，只看开头几条记录（不建的那些不该每次启动都扫整表）。build 的
-  // 入口判断与「没有索引」是在等补建还是本来就没有（HeadwordBrowser::state）共用。
-  enum class layout {
-    none,      // 没有 term 记录：不建
-    keys,      // 简单词典
-    readings,  // 带读音的词典
-  };
-  static layout layout_of(const dict_index& index);
+  // 有没有 term 记录，只看开头几条（不建的那些不该每次启动都扫整表）。
+  static bool has_terms(const dict_index& index);
 
   // [dir]/headwords.index 对 [index]（它的记录文件大小与种类）是否有效；有效时映射
   // 留在 [out]（经 map_rd_shared）并装载。
@@ -143,9 +132,6 @@ class headword_index {
   static bool read_varint(const uint8_t*& p, const uint8_t* end, uint64_t& out);
 
  private:
-  static build_result build_keys(const dict_index& index, const std::string& path);
-  static build_result build_readings(const dict_index& index, const std::string& path);
-
   struct block_entry {
     uint64_t offset;
     uint32_t first_len;

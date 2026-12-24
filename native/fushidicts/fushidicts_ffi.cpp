@@ -1120,7 +1120,6 @@ void fushidicts_free_styles(FfiDictStyles* r) {
 
 struct FfiHeadwordRow {
   char* key;
-  char* reading;    // 与 key 不同的读音，否则空串
   char* via_alias;  // 经别名命中时的别名键，否则空串
   uint32_t rank;
   uint32_t canonical_rank;  // 0xFFFFFFFF = 非别名
@@ -1202,7 +1201,6 @@ static FfiHeadwordRow* fill_headword_rows(const std::vector<HeadwordRow>& rows, 
   for (int32_t i = 0; i < count; i++) {
     const HeadwordRow& r = rows[static_cast<size_t>(i)];
     out[i].key = dup(r.key);
-    out[i].reading = dup(r.reading);
     out[i].via_alias = dup(r.via_alias);
     out[i].text = dup(r.text);
     out[i].anchor = dup(r.anchor);
@@ -1218,7 +1216,6 @@ static FfiHeadwordRow* fill_headword_rows(const std::vector<HeadwordRow>& rows, 
 static void free_headword_rows(FfiHeadwordRow* rows, int32_t count) {
   for (int32_t i = 0; i < count; i++) {
     free(rows[i].key);
-    free(rows[i].reading);
     free(rows[i].via_alias);
     free(rows[i].text);
     free(rows[i].anchor);
@@ -1343,9 +1340,9 @@ void fushidicts_free_headword_rows(FfiHeadwordRows* r) {
   });
 }
 
-// 原始键 [key]（[reading] 非空时限定读音，null = 不限）的 rank（别名给规范行；隐藏语义见 HeadwordBrowser::locate），-1 = 没有 / 不可翻阅。
+// 原始键 [key] 的 rank（别名给规范行；隐藏语义见 HeadwordBrowser::locate），-1 = 没有 / 不可翻阅。
 FUSHI_EXPORT
-int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key, const char* reading,
+int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key,
                                    const char** hidden_prefixes, int32_t hidden_count) {
   return ffi_guard_or(
       "fushidicts_headword_locate",
@@ -1354,7 +1351,7 @@ int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* k
         auto* h = static_cast<FushidictsHandle*>(handle);
         std::shared_lock lock(h->rw);
         const std::vector<std::string> hidden = hidden_prefixes_of(hidden_prefixes, hidden_count);
-        const std::optional<uint32_t> rank = h->headwords.locate(dict, key, hidden, reading ? reading : "");
+        const std::optional<uint32_t> rank = h->headwords.locate(dict, key, hidden);
         return rank ? static_cast<int64_t>(*rank) : -1;
       },
       []() -> int64_t { return -1; });
@@ -1454,17 +1451,15 @@ char* fushidicts_headword_description(void* handle, const char* dict) {
       []() -> char* { return nullptr; });
 }
 
-// [key]（[reading] 非空时限定读音，null = 不限）的全部记录的 glossary（解压后；简单词典是 HTML，
-// 带读音的词典是 structured-content JSON），按记录偏移序。
+// [key] 的全部记录的 glossary（解压后的 HTML），按记录偏移序。
 FUSHI_EXPORT
-FfiHeadwordRecords fushidicts_headword_records(void* handle, const char* dict, const char* key,
-                                               const char* reading) {
+FfiHeadwordRecords fushidicts_headword_records(void* handle, const char* dict, const char* key) {
   return ffi_guard("fushidicts_headword_records", [&]() -> FfiHeadwordRecords {
     FfiHeadwordRecords r{};
     if (!handle || !dict || !key) return r;
     auto* h = static_cast<FushidictsHandle*>(handle);
     std::shared_lock lock(h->rw);
-    const std::vector<std::string> records = h->headwords.records(dict, key, reading ? reading : "");
+    const std::vector<std::string> records = h->headwords.records(dict, key);
     r.count = static_cast<int32_t>(records.size());
     r.glossaries = alloc_array<char*>(r.count);
     for (int32_t i = 0; i < r.count; i++) r.glossaries[i] = dup(records[static_cast<size_t>(i)]);

@@ -205,7 +205,6 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   Future<int?> locate(
     String dictionary,
     String key, {
-    String? reading,
     required List<String> hiddenKeyPrefixes,
   }) async {
     await _enter('locate:$dictionary:$key');
@@ -242,11 +241,7 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   }
 
   @override
-  Future<List<String>> records(
-    String dictionary,
-    String key, {
-    String? reading,
-  }) async {
+  Future<List<String>> records(String dictionary, String key) async {
     log.add('records:$dictionary:$key');
     final Completer<void>? gate = _holds['records:$dictionary:$key'];
     if (gate != null) await gate.future;

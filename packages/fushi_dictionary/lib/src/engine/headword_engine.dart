@@ -27,13 +27,11 @@ int _clampU32(int v) => v < 0 ? 0 : (v > 0xFFFFFFFF ? 0xFFFFFFFF : v);
 
 HeadwordRow _headwordRowOf(FfiHeadwordRow r) {
   final String via = _utf8OrEmpty(r.viaAlias);
-  final String reading = _utf8OrEmpty(r.reading);
   final String text = _utf8OrEmpty(r.text);
   final String anchor = _utf8OrEmpty(r.anchor);
   final String title = _utf8OrEmpty(r.title);
   return HeadwordRow(
     key: _utf8OrEmpty(r.key),
-    reading: reading.isEmpty ? null : reading,
     rank: r.rank,
     canonicalRank: r.canonicalRank == _kHeadwordNoRank ? null : r.canonicalRank,
     recordCount: r.recordCount,
@@ -129,7 +127,6 @@ extension _HeadwordEngine on FushiDictsEngine {
         _handle!,
         c.dictionary.toNativeUtf8(allocator: arena),
         c.key.toNativeUtf8(allocator: arena),
-        c.reading?.toNativeUtf8(allocator: arena) ?? nullptr,
         _utf8Array(c.hidden, arena),
         c.hidden.length,
       );
@@ -207,7 +204,6 @@ extension _HeadwordEngine on FushiDictsEngine {
         _handle!,
         c.dictionary.toNativeUtf8(allocator: arena),
         c.key.toNativeUtf8(allocator: arena),
-        c.reading?.toNativeUtf8(allocator: arena) ?? nullptr,
       );
       final Pointer<FfiHeadwordRecords> p = arena<FfiHeadwordRecords>()
         ..ref = r;

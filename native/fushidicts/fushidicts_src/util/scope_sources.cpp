@@ -684,7 +684,7 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
   for (auto& [key, title] : titles) {
     if (title.text == key) continue;
     display.postings.push_back({key, static_cast<uint32_t>(display.rows.size()), false});
-    display.rows.push_back({key, {}, {}, std::move(title.text)});
+    display.rows.push_back({key, {}, std::move(title.text)});
   }
   out.push_back(std::move(display));
   if (stubs) {
@@ -717,70 +717,6 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
   return true;
 }
 
-// {"scopes":[{"kind":"idiom","split":true,"rows":[[表记,读音,锚点,显示文字],…],"terms":[["检索词",行号,…],…]}]}
-bool parse_neutral(std::string_view json, std::vector<scope_source>& out) {
-  static constexpr std::pair<std::string_view, scope_kind> kKinds[] = {
-      {"idiom", scope_kind::idiom},     {"example", scope_kind::example},   {"kanji", scope_kind::kanji},
-      {"collocation", scope_kind::collocation}, {"meaning", scope_kind::meaning}, {"category", scope_kind::category},
-      {"fulltext", scope_kind::fulltext}, {"compound", scope_kind::compound},
-  };
-  json_reader r(json);
-  r.object([&](const std::string& top) {
-    if (top != "scopes") {
-      r.skip();
-      return;
-    }
-    r.array([&] {
-      scope_source source;
-      bool known = false;
-      r.object([&](const std::string& name) {
-        if (name == "kind") {
-          const std::string kind = r.string();
-          for (const auto& [text, value] : kKinds) {
-            if (text == kind) {
-              source.kind = value;
-              known = true;
-            }
-          }
-        } else if (name == "split") {
-          source.split = r.peek() == 't';
-          r.skip();
-        } else if (name == "rows") {
-          r.array([&] {
-            scope_source::row row;
-            std::string* fields[] = {&row.key, &row.reading, &row.anchor, &row.text};
-            size_t at = 0;
-            r.array([&] {
-              if (at < 4) {
-                *fields[at++] = r.string();
-              } else {
-                r.skip();
-              }
-            });
-            source.rows.push_back(std::move(row));
-          });
-        } else if (name == "terms") {
-          r.array([&] {
-            std::string term;
-            size_t at = 0;
-            r.array([&] {
-              if (at++ == 0) {
-                term = r.string();
-              } else {
-                source.postings.push_back({term, static_cast<uint32_t>(r.number()), false});
-              }
-            });
-          });
-        } else {
-          r.skip();
-        }
-      });
-      if (known) out.push_back(std::move(source));
-    });
-  });
-  return r.ok();
-}
-
 }  // namespace
 
 bool is_search_query_stub(std::string_view definition) {
@@ -808,19 +744,15 @@ void strip_search_button(std::string& definition) {
 
 namespace {
 
-int build_from(const std::string& dir, std::string_view neutral_json, stub_lookup* stubs) {
+int build_from(const std::string& dir, stub_lookup* stubs) {
   try {
     std::vector<scope_source> sources;
-    if (!neutral_json.empty()) {
-      if (!parse_neutral(neutral_json, sources)) return -1;
-    } else {
-      const media_store media(dir);
-      const std::string manifest = media.read(std::string(kMonokakido) + "manifest.js");
-      if (manifest.empty()) return 0;
-      if (!read_monokakido(media, manifest, sources, stubs)) {
-        FUSHI_LOGW("search scopes: unreadable index in %s", dir.c_str());
-        return -1;
-      }
+    const media_store media(dir);
+    const std::string manifest = media.read(std::string(kMonokakido) + "manifest.js");
+    if (manifest.empty()) return 0;
+    if (!read_monokakido(media, manifest, sources, stubs)) {
+      FUSHI_LOGW("search scopes: unreadable index in %s", dir.c_str());
+      return -1;
     }
     if (sources.empty()) return 0;
     return hash::search_scopes::build(std::move(sources), dir + "/" + std::string(hash::kSearchScopesFile)) ? 1 : -1;
@@ -832,15 +764,15 @@ int build_from(const std::string& dir, std::string_view neutral_json, stub_looku
 
 }  // namespace
 
-int ensure(const std::string& dir, std::string_view neutral_json) {
+int ensure(const std::string& dir) {
   hash::search_scopes existing;
   if (hash::search_scopes::open(dir, existing)) return 0;
-  return build_from(dir, neutral_json, nullptr);
+  return build_from(dir, nullptr);
 }
 
 int build(const std::string& dir, stub_request& stubs) {
   stub_lookup lookup(stubs);
-  const int built = build_from(dir, {}, &lookup);
+  const int built = build_from(dir, &lookup);
   if (built < 0) stubs.links.clear();
   return built;
 }

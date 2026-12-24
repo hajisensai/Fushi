@@ -201,13 +201,7 @@ class _CmdHeadwordWindow extends _ContentCmd {
 }
 
 class _CmdHeadwordLocate extends _ContentCmd {
-  const _CmdHeadwordLocate(
-    this.dictionary,
-    this.key,
-    this.reading,
-    this.hidden,
-  );
-  final String? reading;
+  const _CmdHeadwordLocate(this.dictionary, this.key, this.hidden);
   final String dictionary;
   final String key;
   final List<String> hidden;
@@ -226,8 +220,7 @@ class _CmdHeadwordSpecialKeys extends _ContentCmd {
 }
 
 class _CmdHeadwordRecords extends _ContentCmd {
-  const _CmdHeadwordRecords(this.dictionary, this.key, this.reading);
-  final String? reading;
+  const _CmdHeadwordRecords(this.dictionary, this.key);
   final String dictionary;
   final String key;
 }

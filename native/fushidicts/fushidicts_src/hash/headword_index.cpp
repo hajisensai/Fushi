@@ -21,7 +21,6 @@
 #include "../text_processor/text_processor.hpp"
 #include "../util/fs_utf8.hpp"
 #include "../util/parallel_batch.hpp"
-#include "../util/redirect_glossary.hpp"
 #include "appendix_keys.hpp"
 #include "search_scopes.hpp"
 
@@ -227,38 +226,25 @@ bool headword_index::read_varint(const uint8_t*& p, const uint8_t* end, uint64_t
 
 // ── 构建 ──────────────────────────────────────────────────────────────
 
-headword_index::layout headword_index::layout_of(const dict_index& index) {
-  // 同一本里可以混着非 term 记录（自带频率的释义词典）：看头几条，第一条 term 说了算。
+bool headword_index::has_terms(const dict_index& index) {
+  // 同一本里可以混着非 term 记录（自带频率的释义词典）：看头几条。
   constexpr int kProbe = 64;
   const memory::blob_file& blobs = index.blobs();
-  layout out = layout::none;
+  bool found = false;
   int seen = 0;
   index.for_each_location([&](location loc) -> bool {
     for_each_record_offset(blobs, loc, [&](uint64_t record) -> bool {
       term_head head;
-      if (read_term_head(blobs, record, head) && head.type == 0) {
-        out = head.reading_len == 0 ? layout::keys : layout::readings;
-      }
-      return out == layout::none && ++seen < kProbe;
+      found = read_term_head(blobs, record, head) && head.type == 0;
+      return !found && ++seen < kProbe;
     });
-    return out == layout::none && seen < kProbe;
+    return !found && seen < kProbe;
   });
-  return out;
+  return found;
 }
 
 headword_index::build_result headword_index::build(const dict_index& index, const std::string& path) {
-  switch (layout_of(index)) {
-    case layout::keys:
-      return build_keys(index, path);
-    case layout::readings:
-      return build_readings(index, path);
-    case layout::none:
-      break;
-  }
-  return build_result::unsupported;
-}
-
-headword_index::build_result headword_index::build_keys(const dict_index& index, const std::string& path) {
+  if (!has_terms(index)) return build_result::unsupported;
   const memory::blob_file& blobs = index.blobs();
 
   // 第一遍：每个位置（= 每个不同的键）的首条记录偏移与记录数，外加每条记录引用的 blob。
@@ -492,122 +478,6 @@ headword_index::build_result headword_index::build_keys(const dict_index& index,
     const uint32_t k = order[r];
     row_ref row{fold_of(k), first[k], count[k], static_cast<uint8_t>(flags[k] & (kFlagAlias | kFlagFoldFallback))};
     if (row.flags & kFlagAlias) row.canonical = rank_of[origin[k]];
-    return row;
-  };
-  return write_index(index, path, static_cast<uint32_t>(order.size()), row_at, special_refs) ? build_result::built
-                                                                                              : build_result::failed;
-}
-
-headword_index::build_result headword_index::build_readings(const dict_index& index, const std::string& path) {
-  const memory::blob_file& blobs = index.blobs();
-  // 一条记录挂在表记与读音两个位置下：收齐全部记录偏移、去重，按文件顺序读。
-  std::vector<uint64_t> records;
-  index.for_each_location([&](location loc) -> bool {
-    for_each_record_offset(blobs, loc, [&](uint64_t record) -> bool {
-      records.push_back(record);
-      return true;
-    });
-    return true;
-  });
-  std::sort(records.begin(), records.end());
-  records.erase(std::unique(records.begin(), records.end()), records.end());
-
-  struct entry {
-    uint64_t first = 0;
-    uint32_t count = 0;
-    uint32_t target = kNoRank;  // 全部记录都是纯重定向时：第一个目标条目
-    bool redirect = true;
-    bool special = false;
-  };
-  const auto hash_of = [](std::string_view a, std::string_view b) {
-    return XXH3_64bits_withSeed(b.data(), b.size(), XXH3_64bits(a.data(), a.size()));
-  };
-  std::vector<entry> entries;
-  std::unordered_map<uint64_t, uint32_t> by_pair;        // (表记, 读音) → 条目
-  std::unordered_map<uint64_t, uint32_t> by_expression;  // 表记 → 第一个有自己释义的条目
-  std::vector<std::pair<uint32_t, uint64_t>> pending;    // (重定向条目, 目标表记的哈希)
-  std::vector<std::pair<std::string, uint32_t>> specials;
-  // [path] 是 <词典目录>/headwords.index；词典目录里还有解压要用的 dict.zstd。
-  const size_t slash = path.find_last_of("/\\");
-  fushi::redirect_glossary::blob_reader redirects(slash == std::string::npos ? std::string(".") : path.substr(0, slash));
-  for (const uint64_t record : records) {
-    term_head head;
-    if (!read_term_head(blobs, record, head) || head.type != 0) continue;
-    if (entries.size() >= kNoRank / 2) return build_result::failed;
-    const auto [it, inserted] = by_pair.try_emplace(hash_of(head.key, head.reading), static_cast<uint32_t>(entries.size()));
-    if (inserted) {
-      entries.push_back({.first = record});
-      if (appendix::classify(head.key, false) == appendix::kind::marked) {
-        entries.back().special = true;
-        specials.emplace_back(std::string(head.key), it->second);
-      }
-    }
-    entry& e = entries[it->second];
-    e.count++;
-    if (!e.redirect) continue;
-    const auto to = redirects.read(blobs, head.glossary_offset, head.glossary_size);
-    if (to && !to->empty()) {
-      if (e.count == 1) {
-        const std::string& target = to->front().form_of;
-        pending.emplace_back(it->second, XXH3_64bits(target.data(), target.size()));
-      }
-      continue;
-    }
-    e.redirect = false;
-    by_expression.try_emplace(XXH3_64bits(head.key.data(), head.key.size()), it->second);
-  }
-  std::vector<uint64_t>().swap(records);
-  std::unordered_map<uint64_t, uint32_t>().swap(by_pair);
-  // 目标不在本词典里的重定向照普通条目列出：那是它在这本里仅有的一行。
-  for (const auto& [id, target] : pending) {
-    if (!entries[id].redirect) continue;
-    if (const auto hit = by_expression.find(target); hit != by_expression.end()) entries[id].target = hit->second;
-  }
-
-  // 行：每个条目一行按读音（id = 条目号 × 2），表记折叠后与读音不同的再加一行按表记（+1）。
-  std::vector<char> arena;
-  std::vector<uint32_t> fold_at(entries.size() * 2 + 1, 0);
-  std::vector<uint8_t> fell_back(entries.size() * 2, 0);
-  std::vector<uint32_t> order;
-  order.reserve(entries.size() * 2);
-  for (uint32_t i = 0; i < entries.size(); i++) {
-    std::string folds[2];
-    if (term_head head; !entries[i].special && read_term_head(blobs, entries[i].first, head)) {
-      bool fallback[2] = {false, false};
-      folds[0] = index_fold(head.reading, &fallback[0]);
-      if (head.reading != head.key) folds[1] = index_fold(head.key, &fallback[1]);
-      if (folds[1] == folds[0]) folds[1].clear();
-      for (uint32_t side = 0; side < 2; side++) {
-        fell_back[i * 2 + side] = fallback[side] ? 1 : 0;
-        if (!folds[side].empty()) order.push_back(i * 2 + side);
-      }
-    }
-    for (uint32_t side = 0; side < 2; side++) {
-      if (arena.size() + folds[side].size() > std::numeric_limits<uint32_t>::max()) return build_result::failed;
-      arena.insert(arena.end(), folds[side].begin(), folds[side].end());
-      fold_at[i * 2 + side + 1] = static_cast<uint32_t>(arena.size());
-    }
-  }
-  const auto fold_of = [&](uint32_t row) {
-    return std::string_view(arena.data() + fold_at[row], fold_at[row + 1] - fold_at[row]);
-  };
-  sort_natural_runs(order, [&](uint32_t a, uint32_t b) { return fold_of(a) < fold_of(b); });
-  std::vector<uint32_t> rank_of(entries.size() * 2, kNoRank);
-  for (uint32_t r = 0; r < order.size(); r++) rank_of[order[r]] = r;
-
-  std::sort(specials.begin(), specials.end());
-  std::vector<special_ref> special_refs;
-  for (const auto& [raw, id] : specials) special_refs.push_back({entries[id].first, entries[id].count});
-  const auto row_at = [&](uint32_t r) {
-    const uint32_t id = order[r];
-    const entry& e = entries[id / 2];
-    row_ref row{fold_of(id), e.first, e.count, fell_back[id] ? kFlagFoldFallback : uint8_t{0}};
-    const uint32_t owner = e.target == kNoRank ? id / 2 : e.target;
-    const uint32_t canonical = rank_of[owner * 2];
-    if (canonical != r && canonical != kNoRank) {
-      row.flags |= kFlagAlias;
-      row.canonical = canonical;
-    }
     return row;
   };
   return write_index(index, path, static_cast<uint32_t>(order.size()), row_at, special_refs) ? build_result::built

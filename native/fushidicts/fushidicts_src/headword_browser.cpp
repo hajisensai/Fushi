@@ -18,11 +18,11 @@
 #include "hash/dict_index.hpp"
 #include "hash/headword_index.hpp"
 #include "hash/search_scopes.hpp"
+#include "json/yomitan_parser.hpp"
 #include "memory/memory.hpp"
 #include "text_processor/text_processor.hpp"
 #include "util/fs_utf8.hpp"
 #include "util/parallel_batch.hpp"
-#include "util/redirect_glossary.hpp"
 #include "util/scope_sources.hpp"
 
 namespace {
@@ -376,14 +376,6 @@ struct HeadwordBrowser::Loaded {
   mutable std::mutex hidden_mu;
   mutable std::deque<std::pair<std::string, std::shared_ptr<const HiddenSet>>> hidden_cache;
 
-  // 记录头里的表记，以及与它不同的读音（简单词典恒空）。
-  void head_at(uint64_t record, std::string& key, std::string& reading) const {
-    hash::term_head head;
-    if (!hash::read_term_head(index->blobs(), record, head)) return;
-    key = head.key;
-    if (head.reading != head.key) reading = head.reading;
-  }
-
   std::string key_at(uint64_t record) const {
     hash::term_head head;
     if (!hash::read_term_head(index->blobs(), record, head)) return {};
@@ -392,7 +384,7 @@ struct HeadwordBrowser::Loaded {
 
   HeadwordRow make_row(const headword_index::row& r) const {
     HeadwordRow out;
-    head_at(r.first_record, out.key, out.reading);
+    out.key = key_at(r.first_record);
     out.title = scopes.title_of(out.key);
     out.rank = r.rank;
     out.canonical_rank = r.alias() ? r.canonical_rank : headword_index::kNoRank;
@@ -656,7 +648,7 @@ HeadwordBrowser::~HeadwordBrowser() = default;
 
 std::shared_ptr<const HeadwordBrowser::Loaded> HeadwordBrowser::load(const std::string& dict) const {
   DictionaryQuery::TermDictRef ref;
-  if (!query_.term_dict_ref(dict, ref)) return nullptr;
+  if (!query_.term_dict_ref(dict, ref) || !ref.simple) return nullptr;
   std::lock_guard lock(cache_->mu);
   if (auto it = cache_->loaded.find(ref.index); it != cache_->loaded.end()) return it->second;
   auto loaded = std::make_shared<Loaded>();
@@ -714,11 +706,10 @@ std::vector<HeadwordGroup> HeadwordBrowser::search_scope(std::string_view query,
       hash::scope_source::row source;
       if (!l->scopes.read(kind, rows[i], source)) continue;
       HeadwordRow row;
-      row.rank = locate(dicts[d], source.key, {}, source.reading).value_or(headword_index::kNoRank);
+      row.rank = locate(dicts[d], source.key).value_or(headword_index::kNoRank);
       row.record_count = 1;
       row.title = l->scopes.title_of(source.key);
       row.key = std::move(source.key);
-      row.reading = std::move(source.reading);
       row.text = std::move(source.text);
       row.anchor = std::move(source.anchor);
       group.rows.push_back(std::move(row));
@@ -734,11 +725,10 @@ std::vector<HeadwordGroup> HeadwordBrowser::search_scope(std::string_view query,
 
 HeadwordIndexState HeadwordBrowser::state(const std::string& dict) const {
   DictionaryQuery::TermDictRef ref;
-  if (!query_.term_dict_ref(dict, ref)) return HeadwordIndexState::Unsupported;
+  // 翻阅只给 MDX / StarDict / DSL 这类整条排版的词典；Yomitan 词典不出现在翻阅里。
+  if (!query_.term_dict_ref(dict, ref) || !ref.simple) return HeadwordIndexState::Unsupported;
   if (load(dict)) return HeadwordIndexState::Ready;
-  // 频率 / 音调这类没有词条的词典永远不会有索引，不能报成「还没建好」。
-  return headword_index::layout_of(*ref.index) == headword_index::layout::none ? HeadwordIndexState::Unsupported
-                                                                               : HeadwordIndexState::Missing;
+  return headword_index::has_terms(*ref.index) ? HeadwordIndexState::Missing : HeadwordIndexState::Unsupported;
 }
 
 std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, HeadwordMatch match,
@@ -894,18 +884,15 @@ std::vector<HeadwordRow> HeadwordBrowser::window(const std::string& dict, uint32
 }
 
 std::optional<uint32_t> HeadwordBrowser::locate(const std::string& dict, std::string_view key,
-                                                HeadwordHiddenPrefixes hidden, std::string_view reading) const {
+                                                HeadwordHiddenPrefixes hidden) const {
   const std::shared_ptr<const Loaded> l = load(dict);
   if (!l || key.empty()) return std::nullopt;
   const headword_index& t = l->table;
-  const std::string folded = hash::index_fold(reading.empty() ? key : reading);
+  const std::string folded = hash::index_fold(key);
   headword_index::cursor c = t.seek(t.lower_bound(folded));
   headword_index::row r;
   while (c.next(r) && r.fold == folded) {
-    std::string row_key;
-    std::string row_reading;
-    l->head_at(r.first_record, row_key, row_reading);
-    if (row_key != key || (!reading.empty() && row_reading != reading)) continue;
+    if (l->key_at(r.first_record) != key) continue;
     const View view(*l, l->hidden_for(normalize_prefixes(hidden)));
     const uint32_t target = view.target(r);
     return target == headword_index::kNoRank ? r.rank : target;
@@ -1003,55 +990,37 @@ std::optional<std::string> HeadwordBrowser::description(const std::string& dict)
   return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
-std::vector<std::string> HeadwordBrowser::records(const std::string& dict, std::string_view key,
-                                                  std::string_view reading) const {
+std::vector<std::string> HeadwordBrowser::records(const std::string& dict, std::string_view key) const {
+  std::vector<std::string> out;
   const std::shared_ptr<const Loaded> l = load(dict);
-  if (!l || key.empty()) return {};
+  if (!l || key.empty()) return out;
   const hash::dict_index& index = *l->index;
-  const auto read = [&](std::string_view k, std::string_view want_reading) {
-    std::vector<std::string> out;
-    const std::optional<hash::location> loc = index.locate(XXH3_64bits(k.data(), k.size()), k);
-    if (!loc) return out;
-    std::vector<uint64_t> offsets;
-    hash::for_each_record_offset(index.blobs(), *loc, [&](uint64_t record) -> bool {
-      offsets.push_back(record);
-      return true;
-    });
-    std::sort(offsets.begin(), offsets.end());
-    for (uint64_t record : offsets) {
-      hash::term_head head;
-      if (!hash::read_term_head(index.blobs(), record, head) || head.type != 0) continue;
-      // 带读音的词典按读音也索引了一份：「せいぶつ」的位置下是 生物 的记录，那不是这个键的条目。
-      if (head.reading_len > 0 && (head.key != k || (!want_reading.empty() && head.reading != want_reading))) continue;
-      const memory::blob_span glossary = index.blobs().view(head.glossary_offset, head.glossary_size);
-      if (glossary.size < head.glossary_size) continue;
-      out.push_back(DictionaryQuery::decompress_glossary(glossary.data, glossary.size, l->zstd_dict));
-    }
-    return out;
-  };
-  std::vector<std::string> out = read(key, reading);
-  // 整个条目只是「去查另一个词头」：给目标的内容（与列表里它是目标的别名一致）。只跟一步。
-  std::string target;
-  for (const std::string& glossary : out) {
-    if (glossary.size() > fushi::redirect_glossary::kMaxRawBytes) return out;
-    const auto to = fushi::redirect_glossary::parse(glossary);
-    if (!to || to->empty()) return out;
-    if (target.empty()) target = to->front().form_of;
+  const std::optional<hash::location> loc = index.locate(XXH3_64bits(key.data(), key.size()), key);
+  if (!loc) return out;
+  std::vector<uint64_t> offsets;
+  hash::for_each_record_offset(index.blobs(), *loc, [&](uint64_t record) -> bool {
+    offsets.push_back(record);
+    return true;
+  });
+  std::sort(offsets.begin(), offsets.end());
+  for (uint64_t record : offsets) {
+    hash::term_head head;
+    if (!hash::read_term_head(index.blobs(), record, head) || head.type != 0) continue;
+    const memory::blob_span glossary = index.blobs().view(head.glossary_offset, head.glossary_size);
+    if (glossary.size < head.glossary_size) continue;
+    out.push_back(DictionaryQuery::decompress_glossary(glossary.data, glossary.size, l->zstd_dict));
   }
-  if (target.empty() || target == key) return out;
-  std::vector<std::string> resolved = read(target, {});
-  return resolved.empty() ? out : resolved;
+  return out;
 }
 
 int ensure_headword_index(const std::string& dir) {
   hash::dict_index index;
   if (!index.open(dir)) return -1;
-  const headword_index::layout layout = headword_index::layout_of(index);
-  if (layout == headword_index::layout::none) return 2;
+  // 翻阅只给简单词典（见 HeadwordBrowser::state）。
+  if (!is_simple_dict(dir) || !headword_index::has_terms(index)) return 2;
   // 同一轮存量维护顺带补记 MDX 键比较规则（StripKey 查词要用 headwords.index，两者同属「简单
   // 词典」、同一时机补）。sidecar 已有时只读一个小文件就返回。
   const auto ensure_key_rules = [&] {
-    if (layout != headword_index::layout::keys) return;
     ensure_mdx_key_rules(dir);
     (void)fushi::scope_sources::ensure(dir);
   };

@@ -102,7 +102,6 @@ enum HeadwordIndexState {
 class HeadwordRow {
   const HeadwordRow({
     required this.key,
-    this.reading,
     required this.rank,
     required this.canonicalRank,
     required this.recordCount,
@@ -114,11 +113,9 @@ class HeadwordRow {
     this.title,
   });
 
-  /// 原始键（带读音的词典 = 表记）。取内容用 `headwordRecords(词典, key, reading: reading)`。
+  /// 原始键。取内容用 `headwordRecords(词典, key)`。
   final String key;
 
-  /// 带读音的词典（Yomitan）里与 [key] 不同的读音，否则 null。同一表记的几个读音是几行。
-  final String? reading;
   final int rank;
 
   /// 别名行指向的规范行；null = 本行不是别名。
@@ -143,19 +140,13 @@ class HeadwordRow {
   /// 词典自己给的显示词头；null = 就是 [key]。[key] 带着区分用的编号时才不同（`go (22688)`）。
   final String? title;
 
-  /// 列表里显示的字。键表按读音排，所以读音在前：`なま【生】`，与 MDX 辞书的键同形。
-  String get label => title ?? headwordLabel(key, reading);
+  /// 列表里显示的字。
+  String get label => title ?? key;
 
   @override
   String toString() =>
       'HeadwordRow($key#$rank${viaAlias == null ? '' : ' <- $viaAlias'})';
 }
-
-/// 表记 + 读音的显示形（见 [HeadwordRow.label]）。
-String headwordLabel(String key, String? reading) =>
-    reading == null || reading.isEmpty || reading == key
-    ? key
-    : '$reading【$key】';
 
 /// 检索结果里一本词典的那一组。
 class HeadwordGroup {

@@ -36,7 +36,6 @@ abstract interface class DictBrowseEngine {
   Future<int?> locate(
     String dictionary,
     String key, {
-    String? reading,
     required List<String> hiddenKeyPrefixes,
   });
 
@@ -50,13 +49,9 @@ abstract interface class DictBrowseEngine {
     required List<String> hiddenKeyPrefixes,
   });
 
-  /// [key]（给了 [reading] 时只取那个读音）的全部记录，按记录偏移序；不受隐藏前缀影响。
+  /// [key]的全部记录，按记录偏移序；不受隐藏前缀影响。
   /// 空 = 没有这个键。
-  Future<List<String>> records(
-    String dictionary,
-    String key, {
-    String? reading,
-  });
+  Future<List<String>> records(String dictionary, String key);
 
   /// 「关于」HTML；存量词典为 null（重新导入后可见）。
   Future<String?> description(String dictionary);
@@ -119,12 +114,10 @@ class FushiDictsBrowseEngine implements DictBrowseEngine {
   Future<int?> locate(
     String dictionary,
     String key, {
-    String? reading,
     required List<String> hiddenKeyPrefixes,
   }) => FushiDicts.headwordLocate(
     dictionary,
     key,
-    reading: reading,
     hiddenKeyPrefixes: hiddenKeyPrefixes,
   );
 
@@ -147,11 +140,8 @@ class FushiDictsBrowseEngine implements DictBrowseEngine {
   );
 
   @override
-  Future<List<String>> records(
-    String dictionary,
-    String key, {
-    String? reading,
-  }) => FushiDicts.headwordRecords(dictionary, key, reading: reading);
+  Future<List<String>> records(String dictionary, String key) =>
+      FushiDicts.headwordRecords(dictionary, key);
 
   @override
   Future<String?> description(String dictionary) =>

@@ -108,7 +108,6 @@ bool search_scopes::build(std::vector<scope_source> sources, const std::string& 
     };
     const uint64_t rows = section(s.rows.size(), [&](size_t i) {
       put_string(out, s.rows[i].key);
-      put_string(out, s.rows[i].reading);
       put_string(out, s.rows[i].anchor);
       put_string(out, s.rows[i].text);
     });
@@ -385,11 +384,11 @@ bool search_scopes::read(scope_kind kind, uint32_t row, scope_source::row& out) 
   const uint8_t* p = nullptr;
   const uint8_t* end = nullptr;
   if (!t || !slot(t->rows, t->row_count, t->end, row, p, end)) return false;
-  std::string_view f[4];
+  std::string_view f[3];
   for (std::string_view& s : f) {
     if (!get_string(p, end, s)) return false;
   }
-  out = {std::string(f[0]), std::string(f[1]), std::string(f[2]), std::string(f[3])};
+  out = {std::string(f[0]), std::string(f[1]), std::string(f[2])};
   return true;
 }
 

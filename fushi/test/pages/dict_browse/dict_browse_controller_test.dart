@@ -52,17 +52,6 @@ void main() {
         );
       }
     });
-    test('Yomitan 站内链接 ?query=：取查询词', () {
-      expect(
-        DictBrowseLink.parse('?query=%E3%81%8D%E3%81%8F&wildcards=off'),
-        const DictBrowseEntryLink('きく'),
-      );
-      expect(
-        DictBrowseLink.parse('?wildcards=off&query=give+up'),
-        const DictBrowseEntryLink('give up'),
-      );
-      expect(DictBrowseLink.parse('?wildcards=off'), isNull);
-    });
     test('只有锚点 = 页内跳', () {
       expect(
         DictBrowseLink.parse('entry://#a1'),
@@ -731,7 +720,7 @@ void main() {
       await c.refreshGroup();
       await c.openHeadword('DAIJIRIN', 'きく');
       expect(
-        await c.followLink('?query=${Uri.encodeComponent('凡例（付録）')}'),
+        await c.followLink('entry://${Uri.encodeComponent('凡例（付録）')}'),
         isA<DictBrowseLinkOpened>(),
       );
       expect(c.article!.location.kind, DictBrowseArticleKind.special);
@@ -740,30 +729,6 @@ void main() {
       await c.back();
       expect(c.article!.location.key, 'きく');
       expect(c.canGoBack, isFalse);
-    });
-
-    test('一行带读音：标题与位置都带上它，同表记的另一读音是另一个位置', () async {
-      final DictBrowseController c = _controller(engine());
-      addTearDown(c.dispose);
-      await c.refreshGroup();
-      HeadwordRow row(String reading) => HeadwordRow(
-        key: 'きく',
-        reading: reading,
-        rank: 1,
-        canonicalRank: null,
-        recordCount: 1,
-        isAlias: false,
-        foldFallback: false,
-        viaAlias: null,
-      );
-      expect(row('なま').label, 'なま【きく】');
-      final Future<void> opening = c.openRow('DAIJIRIN', row('なま'));
-      await opening;
-      expect(c.article!.location.reading, 'なま');
-      await c.openRow('DAIJIRIN', row('き'));
-      expect(c.canGoBack, isTrue);
-      await c.back();
-      expect(c.article!.location.reading, 'なま');
     });
   });
 }

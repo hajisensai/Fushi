@@ -205,7 +205,7 @@ class DictBrowseBuildingNotice extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     return Padding(
       key: const ValueKey<String>('dict_browse_building_notice'),
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Text(
         t.dict_browse_index_building,
         maxLines: 1,
@@ -668,16 +668,12 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
                   }
                   final HeadwordRow row = rows[i];
                   return DictBrowseRowTile(
-                    key: ValueKey<String>(
-                      'dict_browse_section_row:${headwordLabel(row.key, row.reading)}',
-                    ),
+                    key: ValueKey<String>('dict_browse_section_row:${row.key}'),
                     label: row.label,
                     selected:
                         current != null &&
                         current.dictionary == dict &&
-                        current.key == row.key &&
-                        (current.reading == null ||
-                            current.reading == row.reading),
+                        current.key == row.key,
                     onTap: () => widget.onOpenHeadword(dict, row),
                   );
                 }),

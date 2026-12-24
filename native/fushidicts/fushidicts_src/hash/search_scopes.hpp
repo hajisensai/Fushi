@@ -46,7 +46,6 @@ inline constexpr auto kTitleKind = static_cast<scope_kind>(32);
 struct scope_source {
   struct row {
     std::string key;
-    std::string reading;
     std::string anchor;
     std::string text;
   };
@@ -63,7 +62,7 @@ struct scope_source {
 
 class search_scopes {
  public:
-  static constexpr uint32_t kFormatVersion = 2;
+  static constexpr uint32_t kFormatVersion = 3;
 
   // 同目录临时文件写完再改名。没有任何行的范围不写；一个都不剩时不建文件、返回 true。
   static bool build(std::vector<scope_source> sources, const std::string& path);

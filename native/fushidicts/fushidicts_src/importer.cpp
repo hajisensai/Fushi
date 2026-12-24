@@ -136,7 +136,7 @@ Files get_files(const Zip& zip) {
       files.meta_banks.push_back(i);
     } else if (name.starts_with("tag_bank_")) {
       files.tag_banks.push_back(i);
-    } else if (!(name == "styles.css" || name == "index.json" || name == fushi::scope_sources::kNeutralFile)) {
+    } else if (!(name == "styles.css" || name == "index.json")) {
       files.media_files.push_back(i);
     }
   }
@@ -1018,7 +1018,7 @@ bool write_index(const std::string& path, std::ofstream& blobs, std::vector<std:
 }
 
 // 「关于」（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.8）：MDX 头部 Description（已解开
-// 一层 XML 实体的 HTML）、Yomitan index.json 里的简介写成词典目录里的 description.html。
+// 一层 XML 实体的 HTML）写成词典目录里的 description.html。
 // 源文件导入后不保留，这是唯一能拿到它的时机。没有简介也写一个空文件：没有这个文件的只有老版本
 // 导入的词典，界面据此区分「本来就没有」与「重新导入后可见」。写失败不让导入失败。
 void write_description(const std::string& path, const std::string& description) {
@@ -1049,36 +1049,6 @@ bool declares_vertical(const std::string& settings_ini) {
     if (bare == "direction=vertical") return true;
   }
   return false;
-}
-
-// 纯文本 → HTML：简介与署名里的换行是排版，保留。
-std::string about_html(const std::string& index_json) {
-  IndexAbout about;
-  constexpr glz::opts opts{.error_on_unknown_keys = false, .error_on_missing_keys = false};
-  if (glz::read<opts>(about, index_json)) return {};
-  std::string out;
-  const auto line = [&](std::string_view prefix, std::string_view text) {
-    if (text.empty()) return;
-    out += "<p>";
-    out += prefix;
-    for (const char c : text) {
-      switch (c) {
-        case '&': out += "&amp;"; break;
-        case '<': out += "&lt;"; break;
-        case '>': out += "&gt;"; break;
-        case '\n': out += "<br>"; break;
-        case '\r': break;
-        default: out += c;
-      }
-    }
-    out += "</p>";
-  };
-  line("", about.description);
-  line("", about.author);
-  if (about.attribution != about.author) line("", about.attribution);
-  line("", about.url);
-  if (!out.empty()) line("", about.revision);
-  return out;
 }
 
 // 简单词典导入的 headwords.index（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.7）。
@@ -2568,20 +2538,6 @@ ImportResult import_yomitan(Zip& zip, const std::string& output_dir, bool low_ra
     // 不可见，不毁数据、重导可救）；v1 存量照读不变。
     write_import_marker(path, key_index, 2);
     result.success = true;
-    // headwords.index（翻阅）：认跳转条目要按记录版本挂 dict.zstd，所以放在 marker 之后。可选
-    // sidecar：写不成不让导入失败，缺文件由补建（ensure_headword_index）兜底。先关掉写句柄：
-    // Windows 上还开着写的文件不能映射。
-    blobs.close();
-    write_headword_index(path);
-    write_description(path, about_html(index_content));
-    if (IndexAbout about;
-        !glz::read<glz::opts{.error_on_unknown_keys = false, .error_on_missing_keys = false}>(about, index_content) &&
-        about.writingMode.starts_with("vertical")) {
-      write_vertical_flag(path);
-    }
-    if (const int at = zip.find(std::string(fushi::scope_sources::kNeutralFile)); at >= 0) {
-      (void)fushi::scope_sources::ensure(path, zip.read(at));
-    }
   } catch (const std::exception& e) {
     result.success = false;
     result.errors.emplace_back(e.what());

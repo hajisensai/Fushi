@@ -45,14 +45,14 @@ Uint8List buildMdx(
   String title,
   List<(String, String)> entries, {
   String extraHeaderAttrs = '',
+  bool media = false, // .mdd：键是文件路径，记录不带结束符
 }) {
   final BytesBuilder records = BytesBuilder();
   final List<int> offsets = <int>[];
   for (final (String _, String html) in entries) {
     offsets.add(records.length);
-    records
-      ..add(utf8.encode(html))
-      ..addByte(0);
+    records.add(utf8.encode(html));
+    if (!media) records.addByte(0);
   }
   final Uint8List recordBytes = records.takeBytes();
 
@@ -408,47 +408,30 @@ void main() {
     });
 
     test('词典自带的检索分栏与竖排声明：行带命中文字、所属词头与锚点', () async {
-      final Archive zip = Archive();
-      for (final MapEntry<String, Object?> f in <String, Object?>{
-        'index.json': <String, Object?>{
-          'title': 'Scoped',
-          'format': 3,
-          'revision': '1',
-          'writingMode': 'vertical-rl',
-        },
-        'search_scopes.json': <String, Object?>{
-          'scopes': <Object?>[
-            <String, Object?>{
-              'kind': 'example',
-              'split': true,
-              'rows': <Object?>[
-                <Object?>['食べる', 'たべる', 'ex1', 'ご飯を食べる'],
-              ],
-              'terms': <Object?>[
-                <Object?>['ご飯を食べる', 0],
-                <Object?>['食べる', 0],
-              ],
-            },
-          ],
-        },
-        'term_bank_1.json': <Object?>[
-          <Object?>[
-            '食べる',
-            'たべる',
-            '',
-            'v1',
-            0,
-            <String>['to eat'],
-            3,
-            '',
-          ],
-        ],
-      }.entries) {
-        final List<int> bytes = utf8.encode(jsonEncode(f.value));
-        zip.addFile(ArchiveFile(f.key, bytes.length, bytes));
-      }
-      final File file = File('${root.path}/scoped.zip')
-        ..writeAsBytesSync(ZipEncoder().encode(zip)!);
+      const Map<String, String> assets = <String, String>{
+        'manifest':
+            '{"version":1,"rowSize":2,"tabs":[["Example",["starts"],'
+            '[["a","ん","terms-0-0"]],false]]}',
+        'terms-0-0': '[["ご飯",[0]]]',
+        'rows-0': '[["きく","ex1","ご飯を食べる","",""]]',
+      };
+      final Directory src = Directory('${root.path}/scoped')..createSync();
+      File('${src.path}/Scoped.mdd').writeAsBytesSync(
+        buildMdx('Scoped', <(String, String)>[
+          for (final MapEntry<String, String> f in assets.entries)
+            (
+              '\\monokakido-search\\${f.key}.js',
+              'monokakidoSearch.put(${f.value});',
+            ),
+        ], media: true),
+      );
+      File(
+        '${src.path}/settings.ini',
+      ).writeAsStringSync('[Writing]\ndirection = vertical\n');
+      final File file = File('${src.path}/Scoped.mdx')
+        ..writeAsBytesSync(
+          buildMdx('Scoped', <(String, String)>[('きく', '<b>kiku</b>')]),
+        );
       final FushiImportResult imported = await FushiDicts.importDictionary(
         file.path,
         '${root.path}/out',
@@ -473,19 +456,90 @@ void main() {
         ),
       });
       final HeadwordSearchResult hits = await FushiDicts.headwordSearch(
-        '食べ',
+        'ご飯',
         dictionaries: both,
         scope: HeadwordScope.example,
       );
       final HeadwordRow row = hits.groups.single.rows.single;
       expect(hits.groups.single.dictionaryName, 'Scoped');
-      expect((row.key, row.reading), ('食べる', 'たべる'));
+      expect(row.key, 'きく');
       expect((row.text, row.anchor), ('ご飯を食べる', 'ex1'));
       final HeadwordSearchResult words = await FushiDicts.headwordSearch(
-        '食べ',
-        dictionaries: both,
+        'きく',
+        dictionaries: <String>['Scoped'],
       );
       expect(words.groups.single.rows.single.text, isNull);
+    });
+
+    test('Yomitan 词典不能翻阅：不建键表、报 unsupported、检索不出组', () async {
+      final Archive zip = Archive();
+      for (final MapEntry<String, Object?> f in <String, Object?>{
+        'index.json': <String, Object?>{
+          'title': 'YomiEn',
+          'format': 3,
+          'revision': '1',
+        },
+        'term_bank_1.json': <Object?>[
+          <Object?>[
+            'apple',
+            '',
+            '',
+            'n',
+            0,
+            <String>['a fruit'],
+            1,
+            '',
+          ],
+        ],
+      }.entries) {
+        final List<int> bytes = utf8.encode(jsonEncode(f.value));
+        zip.addFile(ArchiveFile(f.key, bytes.length, bytes));
+      }
+      final File file = File('${root.path}/yomi.zip')
+        ..writeAsBytesSync(ZipEncoder().encode(zip)!);
+      final FushiImportResult imported = await FushiDicts.importDictionary(
+        file.path,
+        '${root.path}/out',
+      );
+      expect(imported.success, isTrue, reason: imported.error);
+      final String dir = '${root.path}/out/YomiEn';
+      expect(
+        (await FushiDicts.ensureHeadwordIndexes(<String>[dir])).results[dir],
+        HeadwordIndexOutcome.unsupported,
+      );
+      unawaited(
+        FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir, dir])),
+      );
+      expect(
+        await FushiDicts.headwordStates(<String>[_title, 'YomiEn']),
+        <String, HeadwordIndexState>{
+          _title: HeadwordIndexState.ready,
+          'YomiEn': HeadwordIndexState.unsupported,
+        },
+      );
+      final HeadwordSearchResult hits = await FushiDicts.headwordSearch(
+        'apple',
+        dictionaries: <String>[_title, 'YomiEn'],
+      );
+      expect(hits.groups.single.dictionaryName, _title);
+    });
+
+    test('有词典在导入 / 删除时，维护报 deferred，结束后 whenMappingsUsable 完成', () async {
+      bool usable = false;
+      late Future<void> waiting;
+      await FushiDicts.withMappingsReleased(() async {
+        waiting = FushiDicts.whenMappingsUsable().then((_) => usable = true);
+        expect(
+          (await FushiDicts.ensureHeadwordIndexes(<String>[dictDir])).deferred,
+          <String>[dictDir],
+        );
+        expect(usable, isFalse);
+      });
+      await waiting;
+      expect(
+        (await FushiDicts.ensureHeadwordIndexes(<String>[dictDir])).deferred,
+        isEmpty,
+      );
     });
   });
 }

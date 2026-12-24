@@ -42,7 +42,6 @@
 extern "C" {
 struct FfiHeadwordRow {
   char* key;
-  char* reading;
   char* via_alias;
   uint32_t rank;
   uint32_t canonical_rank;
@@ -110,7 +109,7 @@ void fushidicts_free_headword_groups(FfiHeadwordGroups* r);
 FfiHeadwordRows fushidicts_headword_window(void* handle, const char* dict, uint32_t rank, uint32_t before,
                                            uint32_t after, const char** hidden_prefixes, int32_t hidden_count);
 void fushidicts_free_headword_rows(FfiHeadwordRows* r);
-int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key, const char* reading,
+int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key,
                                    const char** hidden_prefixes, int32_t hidden_count);
 FfiHeadwordSections fushidicts_headword_sections(void* handle, const char* dict, const char** hidden_prefixes,
                                                  int32_t hidden_count);
@@ -120,8 +119,7 @@ void fushidicts_free_special_key_groups(FfiSpecialKeyGroups* r);
 char* fushidicts_headword_description(void* handle, const char* dict);
 void fushidicts_free_string(char* s);
 void fushidicts_free_headword_sections(FfiHeadwordSections* r);
-FfiHeadwordRecords fushidicts_headword_records(void* handle, const char* dict, const char* key,
-                                               const char* reading);
+FfiHeadwordRecords fushidicts_headword_records(void* handle, const char* dict, const char* key);
 void fushidicts_free_headword_records(FfiHeadwordRecords* r);
 int32_t fushidicts_headword_state(void* handle, const char* dict);
 uint32_t fushidicts_headword_traits(void* handle, const char* dict);
@@ -506,62 +504,26 @@ void test_yomitan(const std::string& out_dir) {
        ])J"}},
       out_dir);
   if (dir.empty()) return;
-  const std::string imported = read_all(index_path(dir));
-  expect(imported.size() > 64, "yomitan import writes headwords.index");
-  expect(read_all(dir + "/description.html") == "<p>one<br>two &lt;x&gt;</p><p>A &amp; B</p><p>1</p>",
-         "yomitan description.html from index.json: [" + read_all(dir + "/description.html") + "]");
-  fs::remove(fs::u8path(index_path(dir)));
-  {
-    DictionaryQuery q;
-    q.add_term_dict(dir);
-    expect(HeadwordBrowser(q).state("Yomi") == HeadwordIndexState::Missing, "yomitan without index -> Missing");
-  }
-  expect(ensure_headword_index(dir) == 1 && read_all(index_path(dir)) == imported,
-         "yomitan: ensure rebuilds the byte-identical index");
-
+  // Yomitan 词典不进翻阅：导入不建索引、补建不适用、状态是「不能翻阅」，检索也不出组。
+  expect(!fs::exists(fs::u8path(index_path(dir))), "a yomitan dict gets no headwords.index");
+  expect(ensure_headword_index(dir) == 2, "ensure on a yomitan dict: not applicable");
+  expect(!fs::exists(fs::u8path(index_path(dir))), "ensure wrote nothing for it");
+  // 没有读音的（英文词典）也一样。
+  const std::string english = import_yomitan("headword_yomi_en",
+                                             {{"index.json", R"({"title":"YomiEn","format":3,"revision":"1"})"},
+                                              {"term_bank_1.json", R"J([["take","","","v",0,["to get"],1,""]])J"}},
+                                             out_dir);
+  if (english.empty()) return;
+  expect(ensure_headword_index(english) == 2, "ensure on a yomitan dict without readings: not applicable");
   DictionaryQuery q;
   q.add_term_dict(dir);
-  HeadwordBrowser b(q);
-  const std::vector<std::string> one = {"Yomi"};
-  auto find = [&](const std::string& query, HeadwordMatch match) {
-    const auto groups = b.search(query, match, one, 50);
-    std::string out;
-    if (groups.empty()) return out;
-    for (const HeadwordRow& row : groups.front().rows) {
-      out += (out.empty() ? "" : " | ") + row.key + (row.reading.empty() ? "" : "/" + row.reading) +
-             (row.via_alias.empty() ? "" : " <- " + row.via_alias);
-    }
-    return out;
-  };
-  std::string all;
-  for (const HeadwordRow& row : b.window("Yomi", 0, 0, 100)) {
-    all += row.key + (row.reading.empty() ? "" : "/" + row.reading) + " ";
+  q.add_term_dict(english);
+  const HeadwordBrowser b(q);
+  for (const char* name : {"Yomi", "YomiEn"}) {
+    expect(b.state(name) == HeadwordIndexState::Unsupported, std::string(name) + ": not browsable");
   }
-  // 按读音排；跳转条目（食べた）不单独成行，目标不在本书里的（迷子）照列；附录不在词条列表里。
-  expect(all == ":3 生/き 食べる/たべる 生/なま ねこ 凡例/はんれい 迷子/まいご ", "yomitan rows by reading: got " + all);
-  expect(find("たべ", HeadwordMatch::Prefix) == "食べる/たべる", "by reading: " + find("たべ", HeadwordMatch::Prefix));
-  expect(find("食べる", HeadwordMatch::Exact) == "食べる/たべる", "by spelling: " + find("食べる", HeadwordMatch::Exact));
-  expect(find("食べた", HeadwordMatch::Exact) == "食べる/たべる <- 食べた",
-         "a redirect lands on its target: " + find("食べた", HeadwordMatch::Exact));
-  expect(find("生", HeadwordMatch::Prefix) == "生/なま | 生/き", "two readings, two rows: " + find("生", HeadwordMatch::Prefix));
-
-  const auto nama = b.locate("Yomi", "生", {}, "なま");
-  const auto ki = b.locate("Yomi", "生", {}, "き");
-  expect(nama && ki && *nama > *ki, "locate tells the readings apart");
-  expect(b.locate("Yomi", "生").has_value(), "locate without a reading takes one of them");
-  expect(!b.locate("Yomi", "凡例（付録）").has_value(), "an appendix page has no rank");
-  expect(b.records("Yomi", "生", "き") == std::vector<std::string>{R"(["pure"])"}, "records of one reading");
-  expect(b.records("Yomi", "生").size() == 2, "records of every reading");
-  expect(b.records("Yomi", "食べる").size() == 2, "same headword and reading: both records");
-  expect(b.records("Yomi", "たべる").empty(), "a reading alone is not a key");
-  expect(b.records("Yomi", "食べた") == b.records("Yomi", "食べる"), "a redirect reads as its target");
-  expect(b.records("Yomi", "迷子").size() == 1, "a dangling redirect keeps its own record");
-
-  std::string groups;
-  for (const SpecialKeyGroup& g : b.special_keys("Yomi")) {
-    groups += g.name + (g.contents ? "*" : "") + "x" + std::to_string(g.pages.size()) + " ";
-  }
-  expect(groups == "付録（目次）*x1 凡例（付録）x1 活用表（付録）x2 ", "yomitan appendix, contents first: got " + groups);
+  expect(b.search("take", HeadwordMatch::Prefix, std::vector<std::string>{"Yomi", "YomiEn"}, 50).empty(),
+         "yomitan dictionaries give no groups");
 }
 
 // 附录的识别（hash/appendix_keys.hpp）与检索方式：MDX。
@@ -658,9 +620,9 @@ void test_ffi(const std::string& dir) {
   expect(none.count == 0, "ffi search with a bad match mode");
   fushidicts_free_headword_groups(&none);
 
-  const int64_t rank = fushidicts_headword_locate(h, "Browse", "がか【画家】", nullptr, nullptr, 0);
+  const int64_t rank = fushidicts_headword_locate(h, "Browse", "がか【画家】", nullptr, 0);
   expect(rank >= 0, "ffi locate");
-  expect(fushidicts_headword_locate(h, "Browse", "nope", nullptr, nullptr, 0) == -1, "ffi locate miss");
+  expect(fushidicts_headword_locate(h, "Browse", "nope", nullptr, 0) == -1, "ffi locate miss");
   FfiHeadwordRows w = fushidicts_headword_window(h, "Browse", static_cast<uint32_t>(rank), 1, 1, nullptr, 0);
   expect(w.count == 3 && std::string(w.rows[1].key) == "がか【画家】", "ffi window");
   fushidicts_free_headword_rows(&w);
@@ -669,7 +631,7 @@ void test_ffi(const std::string& dir) {
   expect(s.count == 6, "ffi sections");
   fushidicts_free_headword_sections(&s);
 
-  FfiHeadwordRecords rec = fushidicts_headword_records(h, "Browse", "dup", nullptr);
+  FfiHeadwordRecords rec = fushidicts_headword_records(h, "Browse", "dup");
   expect(rec.count == 2 && std::string(rec.glossaries[1]) == "second record of dup", "ffi records");
   fushidicts_free_headword_records(&rec);
   fushidicts_destroy(h);
@@ -891,7 +853,7 @@ void test_ffi_batch2(const std::string& hide_dir) {
   FfiHeadwordSections s = fushidicts_headword_sections(h, "Hide", hide, 2);
   expect(s.count == 3 && s.items[0].count == 3, "ffi hidden sections");
   fushidicts_free_headword_sections(&s);
-  expect(fushidicts_headword_locate(h, "Hide", "MONO:2", nullptr, hide, 2) >= 0, "ffi locate a hidden key");
+  expect(fushidicts_headword_locate(h, "Hide", "MONO:2", hide, 2) >= 0, "ffi locate a hidden key");
 
   FfiSpecialKeyGroups sk = fushidicts_headword_special_keys(h, "Hide", hide, 2);
   expect(sk.count == 3 && std::string(sk.groups[1].name) == "app-a" && sk.groups[1].count == 2 &&
@@ -1004,15 +966,14 @@ std::string scope_rows(const std::vector<HeadwordGroup>& groups) {
   for (const HeadwordGroup& g : groups) {
     out += g.dict_name + "(" + std::to_string(g.total) + ")";
     for (const HeadwordRow& r : g.rows) {
-      out += " " + r.text + "<" + r.key + (r.reading.empty() ? "" : "/" + r.reading) + "#" + r.anchor + ">";
+      out += " " + r.text + "<" + r.key + "#" + r.anchor + ">";
       if (r.rank == 0xFFFFFFFFu) out += "!";
     }
   }
   return out;
 }
 
-// 见出し以外的检索范围：MDX 媒体库里的 monokakido-search/ 与 Yomitan zip 里的 search_scopes.json
-// 归成同一份 search_scopes.index；竖排声明。
+// 见出し以外的检索范围：MDX 媒体库里的 monokakido-search/ 写成 search_scopes.index；竖排声明。
 std::string stub(const std::string& what) {
   return "<div data-mk-search-" + what + "><script src=\"monokakido-search.js\"></script></div>";
 }
@@ -1096,7 +1057,7 @@ void test_search_scopes(const std::string& out_dir) {
     DictionaryQuery query;
     query.add_term_dict(dir);
     HeadwordBrowser browser(query);
-    const auto records = [&](const char* key) { return browser.records(r.title, key, {}); };
+    const auto records = [&](const char* key) { return browser.records(r.title, key); };
     expect(records("ぬすびと") == std::vector<std::string>({"<b>thief</b>", "<b>other</b>"}),
            "a search stub becomes every entry it exactly names, in dictionary order");
     expect(records("盗人") == std::vector<std::string>({"<b>thief</b>"}), "a stub next to a link adds nothing");
@@ -1115,11 +1076,11 @@ void test_search_scopes(const std::string& out_dir) {
     expect(special.size() == 1 && special[0].name == "appendix-A", "the search page is not an appendix");
     size_t rows = 0;
     for (const auto& section : browser.sections(r.title)) rows += section.count;
-    const auto chart = browser.locate(r.title, "chart", {}, {});
+    const auto chart = browser.locate(r.title, "chart");
     expect(records("chart") == std::vector<std::string>({"<b>contents</b>"}) && chart.has_value(),
            "a word that leads to an internal page still opens");
     for (const char* key : {"／2／水／", "<H>quay</H> (1103)"}) {
-      expect(browser.locate(r.title, key, {}, {}).has_value(), "a numbered key is located by its raw form");
+      expect(browser.locate(r.title, key).has_value(), "a numbered key is located by its raw form");
     }
     const std::vector<std::string> numbered = {"／2／"};
     uint32_t visible = 0;
@@ -1131,20 +1092,10 @@ void test_search_scopes(const std::string& out_dir) {
     expect(rows == 8, "only the entries are listed: not aliases, not an appendix page's internal id");
   }
 
-  const std::string yomi = import_yomitan(
-      "headword_scoped_yomi",
-      {{"index.json", R"({"title":"YScoped","format":3,"revision":"1","writingMode":"vertical-rl"})"},
-       {"search_scopes.json",
-        R"J({"scopes":[{"kind":"example","split":true,"rows":[["食べる","たべる","","ご飯を食べる"]],"terms":[["ご飯を食べる",0],["食べる",0]]}]})J"},
-       {"term_bank_1.json", R"J([["食べる","たべる","","v1",0,["to eat"],3,""]])J"}},
-      out_dir);
-  if (yomi.empty()) return;
-
   DictionaryQuery q;
   q.add_term_dict(dir);
-  q.add_term_dict(yomi);
   const HeadwordBrowser b(q);
-  const std::vector<std::string> both = {"Scoped", "YScoped"};
+  const std::vector<std::string> both = {"Scoped"};
   const auto idiom = [&](const std::string& query, HeadwordMatch match) {
     return scope_rows(b.search_scope(query, match, 1, both, 10));
   };
@@ -1161,8 +1112,6 @@ void test_search_scopes(const std::string& out_dir) {
   same(idiom("gone", HeadwordMatch::Prefix), "", "scope: pattern-only postings are not indexed");
   same(idiom("*goal*", HeadwordMatch::Prefix), "Scoped(1) a goal<go[verb]#a3>", "scope: wildcard");
   same(idiom("ヌスビト", HeadwordMatch::Prefix), "Scoped(1) 盗人にも三分の理<ぬすびと【盗人】#b1>", "scope: folded kana");
-  same(scope_rows(b.search_scope("食べ", HeadwordMatch::Prefix, 2, both, 10)), "YScoped(1) ご飯を食べる<食べる/たべる#>",
-       "scope from search_scopes.json");
   same(scope_rows(b.search_scope("go", HeadwordMatch::Prefix, 3, std::vector<std::string>{"Scoped"}, 10)), "",
        "a scope the dictionary lacks gives no group");
   // 出版社没给索引的栏：只有「词 → 行号」。
@@ -1172,12 +1121,11 @@ void test_search_scopes(const std::string& out_dir) {
   same(example("go"), "Scoped(2) go & come<go[verb]#a1> a goal<go[verb]#a3>", "plain shards");
   same(example("go goal"), "Scoped(1) a goal<go[verb]#a3>", "plain shards: every word has to be in the row");
   expect(b.traits("Scoped") == (HeadwordBrowser::kTraitVertical | 1u << 1 | 1u << 2), "traits: idiom + example + vertical");
-  expect(b.traits("YScoped") == (HeadwordBrowser::kTraitVertical | 1u << 2), "yomitan traits: example + vertical");
   expect(b.traits("none") == 0, "traits of an unknown dictionary");
 
   // 键带着区分用的标注时，列表显示词典自己给的词头；指不到这个键的写法（偸人）不算。
   const auto title = [&](const char* key) {
-    const auto at = b.locate("Scoped", key, {}, {});
+    const auto at = b.locate("Scoped", key);
     const auto rows = at ? b.window("Scoped", *at, 0, 0) : std::vector<HeadwordRow>();
     return rows.empty() ? std::string("?") : rows[0].key + "=" + rows[0].title;
   };

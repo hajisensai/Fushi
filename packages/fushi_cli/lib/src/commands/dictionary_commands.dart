@@ -334,12 +334,11 @@ String _renderDictHeadwords(Object? data) {
       final Object? records = h['records'];
       final String via = h['via'] is String ? '  ← ${h['via']}' : '';
       final String multi = records is int && records > 1 ? '  ×$records' : '';
-      final String reading = h['reading'] is String ? '  ${h['reading']}' : '';
       // 按例句 / 惯用语等分栏检索时，命中的是那一句，词头只是它的出处。
       final String text = h['text'] is String ? '${h['text']}  — ' : '';
       // 显示词头与键不同时两个都给：`dict article` 要的是键。
       final String title = h['title'] is String ? '${h['title']}  = ' : '';
-      out.writeln('  $text$title${h['headword']}$reading$multi$via');
+      out.writeln('  $text$title${h['headword']}$multi$via');
     }
   }
   if (notReady.isNotEmpty) {
@@ -355,7 +354,6 @@ void _configureDictArticle(ArgParser parser) {
       help:
           '纯文本最多多少字（全部记录合计；缺省 ${DictionaryOps.defaultMaxChars}，最多 ${DictionaryOps.maxMaxChars}）',
     )
-    ..addOption('reading', help: '同一表记有几个读音时只取这个读音的词条')
     ..addFlag('html', negatable: false, help: '同时给出每条记录的原始内容（不截断）');
 }
 
@@ -366,8 +364,6 @@ CtlOpCall _callDictArticle(CtlCommandContext c) {
     args: <String, Object?>{
       DictionaryOps.articleDictionary.name: dictionary,
       DictionaryOps.articleHeadword.name: headword,
-      if (c.option('reading') case final String reading)
-        DictionaryOps.articleReading.name: reading,
       DictionaryOps.articleMaxChars.name: c.intOptionFor(
         'max-chars',
         DictionaryOps.articleMaxChars,

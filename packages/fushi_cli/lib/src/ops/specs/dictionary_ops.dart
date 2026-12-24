@@ -111,13 +111,6 @@ abstract final class DictionaryOps {
     required: true,
   );
 
-  static const OpParam articleReading = OpParam.string(
-    'reading',
-    description:
-        'Reading returned with the headword, to pick one of several entries '
-        'spelled the same. Omit for all of them.',
-  );
-
   static const OpParam articleMaxChars = OpParam.integer(
     'maxChars',
     description:
@@ -128,9 +121,7 @@ abstract final class DictionaryOps {
 
   static const OpParam articleHtml = OpParam.boolean(
     'html',
-    description:
-        'Also return each record\'s raw content, HTML or structured-content '
-        'JSON (not truncated).',
+    description: 'Also return each record\'s raw HTML (not truncated).',
   );
 
   static const OpSpec articleGet = OpSpec(
@@ -161,7 +152,6 @@ abstract final class DictionaryOps {
   static const List<OpParam> articleParams = <OpParam>[
     articleDictionary,
     articleHeadword,
-    articleReading,
     articleMaxChars,
     articleHtml,
   ];

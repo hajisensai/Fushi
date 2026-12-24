@@ -18,17 +18,6 @@ sealed class DictBrowseLink {
     if (raw.isEmpty) return null;
     final RegExpMatch? scheme = _schemePattern.firstMatch(raw);
     String rest;
-    // Yomitan 词典的站内链接：`?query=<词头>&wildcards=off`。
-    if (raw.startsWith('?')) {
-      for (final String pair in raw.substring(1).split('#').first.split('&')) {
-        if (!pair.startsWith('query=')) continue;
-        final String key = _decode(
-          pair.substring('query='.length).replaceAll('+', ' '),
-        ).trim();
-        return key.isEmpty ? null : DictBrowseEntryLink(key);
-      }
-      return null;
-    }
     if (scheme != null) {
       final String name = scheme.group(1)!.toLowerCase();
       if (name != 'entry' && name != 'bword') return null;

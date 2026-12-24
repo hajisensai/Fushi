@@ -772,7 +772,6 @@ lookupLemmaCandidates() {
 
 final class FfiHeadwordRow extends Struct {
   external Pointer<Utf8> key;
-  external Pointer<Utf8> reading;
   external Pointer<Utf8> viaAlias;
   @Uint32()
   external int rank;
@@ -910,7 +909,6 @@ typedef _HeadwordLocateNative =
       Pointer<Void> handle,
       Pointer<Utf8> dict,
       Pointer<Utf8> key,
-      Pointer<Utf8> reading,
       Pointer<Pointer<Utf8>> hiddenPrefixes,
       Int32 hiddenCount,
     );
@@ -919,7 +917,6 @@ typedef HeadwordLocateDart =
       Pointer<Void> handle,
       Pointer<Utf8> dict,
       Pointer<Utf8> key,
-      Pointer<Utf8> reading,
       Pointer<Pointer<Utf8>> hiddenPrefixes,
       int hiddenCount,
     );
@@ -942,14 +939,12 @@ typedef _HeadwordRecordsNative =
       Pointer<Void> handle,
       Pointer<Utf8> dict,
       Pointer<Utf8> key,
-      Pointer<Utf8> reading,
     );
 typedef HeadwordRecordsDart =
     FfiHeadwordRecords Function(
       Pointer<Void> handle,
       Pointer<Utf8> dict,
       Pointer<Utf8> key,
-      Pointer<Utf8> reading,
     );
 typedef _HeadwordStateNative =
     Int32 Function(Pointer<Void> handle, Pointer<Utf8> dict);
