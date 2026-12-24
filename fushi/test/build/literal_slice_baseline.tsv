@@ -28,7 +28,6 @@ test/build/browser_extension_dict_media_mirror_guard_test.dart	1
 test/build/floating_lyric_context_effect_order_guard_test.dart	1
 test/build/floating_top_scrim_guard_test.dart	1
 test/build/floating_window_offscreen_clamp_guard_test.dart	7
-test/build/gal_overlay_scroll_guard_test.dart	8
 test/build/game_stream_wgc_lock_order_guard_test.dart	3
 test/build/inappwebview_android_context_menu_close_guard_test.dart	1
 test/build/inappwebview_android_page_finished_no_cookie_flush_guard_test.dart	2
@@ -674,7 +673,6 @@ test/reader/reader_mouse_paging_boundary_guard_static_test.dart	1
 test/reader/reader_page_crease_css_test.dart	1
 test/reader/reader_paginate_js_guard_static_test.dart	1
 test/reader/reader_pagination_scripts_test.dart	4
-test/reader/reader_pagination_viewport_selection_guard_test.dart	7
 test/reader/reader_panels_redesign_test.dart	1
 test/reader/reader_pointer_seek_focus_reclaim_test.dart	1
 test/reader/reader_popup_caret_static_test.dart	1
@@ -765,7 +763,6 @@ test/stats/study_diag_log_test.dart	2
 test/storage/app_paths_data_root_timeout_test.dart	1
 test/storage/data_root_migration_view_test.dart	1
 test/sync/app_host_assembly_parity_doc_test.dart	2
-test/sync/backup_device_local_leak_guard_test.dart	7
 test/sync/backup_export_file_picker_guard_test.dart	1
 test/sync/backup_import_overlay_test.dart	3
 test/sync/browser_extension_lookup_cache_guard_test.dart	4
@@ -824,7 +821,6 @@ test/tools/statistics_write_convergence_guard_test.dart	3
 test/tools/suite_load_stall_test.dart	2
 test/tools/test_source_path_exists_guard_test.dart	1
 test/tools/url_input_keyboard_guard_test.dart	1
-test/tools/voice_hook_ipc_contract_test.dart	7
 test/tools/voice_hook_reader_write_access_guard_test.dart	1
 test/torrent/download_http_client_proxy_test.dart	4
 test/torrent/resource_search_spelling_and_torznab_presence_test.dart	1

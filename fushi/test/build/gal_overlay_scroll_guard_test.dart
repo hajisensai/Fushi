@@ -121,11 +121,10 @@ void main() {
   });
 
   test('④ 新台词回到顶部', () {
-    final int i = src.indexOf('void FloatingLyricWindow::UpdateText(');
-    expect(i, greaterThan(0));
-    final int end = src.indexOf('void FloatingLyricWindow::Highlight(', i);
-    expect(end, greaterThan(i));
-    final String updateText = src.substring(i, end);
+    final String updateText = _functionSource(
+      src,
+      'void FloatingLyricWindow::UpdateText(',
+    );
     expect(
       updateText.contains('scroll_offset_px_ = 0.0f;'),
       isTrue,
@@ -170,15 +169,17 @@ void main() {
       reason: '偏移没变就不能返回 true，否则窗口会变成吃掉滚轮的黑洞',
     );
     final int w = src.indexOf('case WM_MOUSEWHEEL:');
-    final String wheelCase = src.substring(w, src.indexOf('case WM_SIZE:', w));
+    final int sizeCase = src.indexOf('case WM_SIZE:', w);
+    final int defProc = src.indexOf(
+      'return DefWindowProc(hwnd, message, wparam, lparam);',
+      w,
+    );
     // 实参是 WndProc 透传进 HandleMessage 的**消息自带** hwnd（不是成员 hwnd_，
     // BUG-1981：旧窗口的晚到消息会拿成员冒充自己的宿主）。这里钉的是「不接管就
     // 落回 DefWindowProc」这条行为，不是那个符号叫什么。
     expect(
-      wheelCase.contains(
-        'return DefWindowProc(hwnd, message, wparam, lparam);',
-      ),
-      isTrue,
+      defProc,
+      allOf(greaterThan(w), lessThan(sizeCase)),
       reason: '不接管的滚轮必须落回 DefWindowProc',
     );
   });
@@ -224,11 +225,15 @@ void main() {
     final int sb = render.indexOf(
       'const ScrollBarGeometry sb = ComputeScrollBar();',
     );
-    final String bar = render.substring(
-      sb,
-      render.indexOf('if (text_only_) {', sb),
+    expect(sb, greaterThanOrEqualTo(0));
+    final int barVisible = render.indexOf('if (sb.visible) {', sb);
+    expect(barVisible, greaterThan(sb));
+    final String bar = balancedBlockFrom(
+      render,
+      barVisible,
+      lexicon: SourceLexicon.dart,
+      what: 'scrollbar render block',
     );
-    expect(bar.contains('if (sb.visible) {'), isTrue);
     expect(
       bar.contains('kResizeGripDip'),
       isFalse,
@@ -260,18 +265,21 @@ void main() {
       _functionSource(src, 'bool FloatingLyricWindow::SetScrollOffset('),
     );
     expect(setOffset.contains('pass_through_'), isFalse);
-    final int w = src.indexOf('case WM_MOUSEWHEEL:');
-    final String wheelCase = maskComments(
-      src.substring(w, src.indexOf('case WM_SIZE:', w)),
-    );
+    final String maskedSrc = maskComments(src);
+    final int w = maskedSrc.indexOf('case WM_MOUSEWHEEL:');
+    final int sizeCase = maskedSrc.indexOf('case WM_SIZE:', w);
+    expect(w, greaterThanOrEqualTo(0));
+    expect(sizeCase, greaterThan(w));
+    final int scrollByCall = maskedSrc.indexOf('if (ScrollBy(step)) {', w);
     expect(
-      wheelCase.contains('if (ScrollBy(step)) {'),
-      isTrue,
+      scrollByCall,
+      allOf(greaterThan(w), lessThan(sizeCase)),
       reason: '滚轮唯一的接管判定是 ScrollBy 的返回值',
     );
+    final int passThroughAt = maskedSrc.indexOf('pass_through_', w);
     expect(
-      wheelCase.contains('pass_through_'),
-      isFalse,
+      passThroughAt < 0 || passThroughAt > sizeCase,
+      isTrue,
       reason: 'WM_MOUSEWHEEL 也不准自己加穿透态分支',
     );
   });
@@ -299,9 +307,13 @@ void main() {
     // WM_LBUTTONDOWN：滚动条命中要在「正文按压」之前判，且不依赖 locked_
     //（锁的是位置，不是滚动）。
     final int down = src.indexOf('case WM_LBUTTONDOWN: {');
-    final int capture = src.indexOf('case WM_CAPTURECHANGED:', down);
     expect(down, greaterThan(0));
-    final String downCase = src.substring(down, capture);
+    final String downCase = balancedBlockFrom(
+      src,
+      down,
+      lexicon: SourceLexicon.dart,
+      what: 'WM_LBUTTONDOWN',
+    );
     final int scrollHit = downCase.indexOf(
       'if (ScrollBarContains(x, y) && BeginScrollThumbDrag(y)) {',
     );
@@ -314,18 +326,22 @@ void main() {
           '滚动条判定必须在正文按压（pressed_ = true）之前，否则松手前'
           '移动几个像素就被提升成拖窗',
     );
+    final int lockedAt = downCase.indexOf('locked_');
     expect(
-      downCase.substring(0, scrollHit).contains('locked_'),
-      isFalse,
+      lockedAt < 0 || lockedAt > scrollHit,
+      isTrue,
       reason: '锁定只锁位置，锁定态滚动条照样能拖',
     );
 
     // WM_MOUSEMOVE：拖 thumb 分支在拖窗分支之前，按轨道↔行程等比换算，且 return
     // 掉不让 Shift-悬停查词在滚动条上乱出词。
     final int move = src.indexOf('case WM_MOUSEMOVE: {');
-    final String moveCase = src.substring(
+    expect(move, greaterThan(0));
+    final String moveCase = balancedBlockFrom(
+      src,
       move,
-      src.indexOf('case WM_TIMER:', move),
+      lexicon: SourceLexicon.dart,
+      what: 'WM_MOUSEMOVE',
     );
     final int thumb = moveCase.indexOf('if (scroll_thumb_dragging_) {');
     final int windowDrag = moveCase.indexOf('if (dragging_) {');
@@ -367,9 +383,13 @@ void main() {
     final int sb = render.indexOf(
       'const ScrollBarGeometry sb = ComputeScrollBar();',
     );
-    final String bar = render.substring(
-      sb,
-      render.indexOf('if (text_only_) {', sb),
+    final int barVisible = render.indexOf('if (sb.visible) {', sb);
+    expect(barVisible, greaterThan(sb));
+    final String bar = balancedBlockFrom(
+      render,
+      barVisible,
+      lexicon: SourceLexicon.dart,
+      what: 'scrollbar catch fill block',
     );
     expect(bar.contains('if (pass_through_) {'), isTrue);
     expect(
@@ -407,13 +427,14 @@ void main() {
   });
 }
 
-/// 截出 C++ 函数源码：从 [signature] 起到第一个顶格 `}` 行止（本文件里的成员
-/// 函数都是顶格闭合，内部作用域缩进两格）。
+/// 截出 C++ 函数源码（按配对花括号定边界）。
 String _functionSource(String src, String signature) {
   final int start = src.indexOf(signature);
   expect(start, greaterThanOrEqualTo(0), reason: '找不到函数签名：$signature');
-  final Match? close = RegExp(r'\r?\n}\r?\n').firstMatch(src.substring(start));
-  return close == null
-      ? src.substring(start)
-      : src.substring(start, start + close.end);
+  return balancedBlockFrom(
+    src,
+    start,
+    lexicon: SourceLexicon.dart,
+    what: signature,
+  );
 }

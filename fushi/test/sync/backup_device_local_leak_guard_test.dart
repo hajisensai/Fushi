@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-816 regression guard (source scan): the LAN pairing `token` and sync
 /// baselines live in their OWN tables (`fushi_paired_peers` / `sync_baselines`),
 /// which the `preferences`-key credential sweeps cannot reach. A future refactor
@@ -11,26 +13,19 @@ import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 /// source: `_deviceLocalTables` must list both tables plus the Mihon runtime and
 /// v78 durable-download state tables, and `_stripCredentials` must delete every
 /// device-local table in FK-safe child-first order.
-/// `_stripCredentials` 的声明头。
-const String _stripCredentialsDecl = 'static Future<void> _stripCredentials(';
-
 void main() {
   test('_stripCredentials wipes the device-local pairing/baseline tables', () {
     final File f = File('lib/src/sync/backup_service.dart');
     expect(f.existsSync(), isTrue, reason: 'run from the fushi/ package root');
-    final String s = f.readAsStringSync();
+    final DartSource serviceAst = DartSource.file(
+      'lib/src/sync/backup_service.dart',
+    );
 
     // The device-local table registry names both tables. B1 分家后它是导出侧与
     // 恢复侧共用的库级顶层常量（不再是 BackupService 的 static 成员）。
-    final int listStart = s.indexOf('const List<String> _deviceLocalTables =');
-    expect(
-      listStart,
-      greaterThan(-1),
-      reason: '_deviceLocalTables constant must exist',
+    final String listBody = serviceAst.code(
+      serviceAst.initializer('_deviceLocalTables'),
     );
-    final int listEnd = s.indexOf('];', listStart);
-    expect(listEnd, greaterThan(listStart));
-    final String listBody = s.substring(listStart, listEnd);
     expect(
       listBody.contains("'fushi_paired_peers'"),
       isTrue,
@@ -72,12 +67,9 @@ void main() {
       previousOffset = offset;
     }
 
-    final int parentListStart = s.indexOf(
-      'const List<String> _deviceLocalTablesParentFirst =',
+    final String parentListBody = serviceAst.code(
+      serviceAst.initializer('_deviceLocalTablesParentFirst'),
     );
-    expect(parentListStart, greaterThan(-1));
-    final int parentListEnd = s.indexOf('];', parentListStart);
-    final String parentListBody = s.substring(parentListStart, parentListEnd);
     const List<String> videoTablesParentFirst = <String>[
       'video_download_jobs',
       'video_download_subscriptions',
@@ -98,17 +90,9 @@ void main() {
 
     // _stripCredentials must iterate the device-local tables and DELETE them,
     // so the export copy carries neither the token nor the baselines.
-    // 锚在声明头上（不带形参表：签名加参数不该让守卫失明）。
-    final int stripStart = s.indexOf(_stripCredentialsDecl);
-    expect(stripStart, greaterThan(-1), reason: '_stripCredentials must exist');
-    // 命名统一后备份内部子步骤 restore* → reapply*/strip*：锚到下一个 static
-    // 方法声明即可，不与具体后继方法名耦合。
-    final int stripEnd = s.indexOf(
-      'static Future<void> _strip',
-      stripStart + 1,
+    final String stripBody = serviceAst.code(
+      serviceAst.body('_stripCredentials'),
     );
-    expect(stripEnd, greaterThan(stripStart));
-    final String stripBody = s.substring(stripStart, stripEnd);
     expect(
       stripBody.contains('_deviceLocalTables') &&
           stripBody.contains('DELETE FROM \$table'),
@@ -135,16 +119,11 @@ void main() {
 
   test('SRS device-local tables are stripped on export and discarded on '
       'restore', () {
-    final String tables = File(
+    final DartSource tablesAst = DartSource.file(
       'lib/src/sync/backup_srs_tables.dart',
-    ).readAsStringSync();
-    final int listStart = tables.indexOf(
-      'const List<String> kSrsDeviceLocalTableNames =',
     );
-    expect(listStart, greaterThan(-1));
-    final String listBody = tables.substring(
-      listStart,
-      tables.indexOf('];', listStart),
+    final String listBody = tablesAst.code(
+      tablesAst.initializer('kSrsDeviceLocalTableNames'),
     );
     for (final String table in srsLocal) {
       expect(listBody, contains("'$table'"));
@@ -160,10 +139,14 @@ void main() {
     final String s = File(
       'lib/src/sync/backup_service.dart',
     ).readAsStringSync();
+    final DartSource serviceAst = DartSource.file(
+      'lib/src/sync/backup_service.dart',
+    );
     // 数据本体与本机状态都不得进「从 bak 回灌」的设备本地表（那会把恢复的数据
     // 换回本机旧的 / 让旧本机状态套在新数据上）。
-    final int devStart = s.indexOf('const List<String> _deviceLocalTables =');
-    final String devBody = s.substring(devStart, s.indexOf('];', devStart));
+    final String devBody = serviceAst.code(
+      serviceAst.initializer('_deviceLocalTables'),
+    );
     for (final String table in <String>[...srsLocal, ...srsData]) {
       expect(
         devBody,
@@ -172,11 +155,8 @@ void main() {
       );
     }
 
-    final int stripStart = s.indexOf(_stripCredentialsDecl);
-    expect(stripStart, greaterThan(-1), reason: '_stripCredentials must exist');
-    final String stripBody = s.substring(
-      stripStart,
-      s.indexOf('static Future<void> _strip', stripStart + 1),
+    final String stripBody = serviceAst.code(
+      serviceAst.body('_stripCredentials'),
     );
     expect(
       stripBody,
@@ -192,16 +172,11 @@ void main() {
       reason: '整包备份不再带复习库整库快照（那会带上本机身份与私钥）',
     );
 
-    final String restore = File(
+    final DartSource restoreAst = DartSource.file(
       'lib/src/sync/backup_service/restore.part.dart',
-    ).readAsStringSync();
-    final int reapplyStart = restore.indexOf(
-      'static Future<bool> _reapplyDeviceLocalTablesFromBak(',
     );
-    expect(reapplyStart, greaterThan(-1));
-    final String reapplyBody = restore.substring(
-      reapplyStart,
-      restore.indexOf('static Future<bool> _hasSqliteHeader'),
+    final String reapplyBody = restoreAst.code(
+      restoreAst.body('_reapplyDeviceLocalTablesFromBak'),
     );
     expect(
       reapplyBody,
