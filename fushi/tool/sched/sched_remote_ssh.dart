@@ -106,6 +106,7 @@ import 'sched_worker_config.dart'
         kDistTakeGrace,
         kDistWorkerStalledExit,
         parseDistHello,
+        distWorkerSpecs,
         readDistWorkers,
         shellQuote,
         shimCheckoutName,
@@ -295,7 +296,7 @@ const String kSchedNotEndedMarker = 'what is left there was not ended';
 ///
 /// [batchLogs] keeps each batch's ssh log and streams when it does not end
 /// clean (sched_batch_logs.dart).
-List<SchedRemote> createSchedRemotes(
+List<SchedRemoteEntry> createSchedRemotes(
   String configPath, {
   required String slotScript,
   required SchedWorkerFilesFn workerFiles,
@@ -312,24 +313,31 @@ List<SchedRemote> createSchedRemotes(
     throw FormatException('no workers config at $configPath');
   }
   final List<DistWorkerConfig> configs;
+  final Map<String, String> specs;
   try {
-    configs = readDistWorkers(file.readAsStringSync());
+    final String text = file.readAsStringSync();
+    configs = readDistWorkers(text);
+    specs = distWorkerSpecs(text);
   } on DistConfigError catch (e) {
     throw FormatException('$configPath: ${e.message}');
   } on FormatException catch (e) {
     throw FormatException('$configPath: ${e.message}');
   }
-  return <SchedRemote>[
+  return <SchedRemoteEntry>[
     for (final DistWorkerConfig c in configs)
       if (c.kind != DistWorkerKind.local)
-        SshSchedRemote(
-          c,
-          slotScript: slotScript,
-          workerFiles: workerFiles,
-          claims: claims,
-          batchLogs: batchLogs,
-          start: start,
-          killTree: killTree,
+        SchedRemoteEntry(
+          name: c.name,
+          spec: specs[c.name]!,
+          make: () => SshSchedRemote(
+            c,
+            slotScript: slotScript,
+            workerFiles: workerFiles,
+            claims: claims,
+            batchLogs: batchLogs,
+            start: start,
+            killTree: killTree,
+          ),
         ),
   ];
 }

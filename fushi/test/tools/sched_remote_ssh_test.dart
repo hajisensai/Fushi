@@ -2523,12 +2523,27 @@ void main() {
           ],
         }),
       );
-    final List<SchedRemote> nodes = createSchedRemotes(
+    List<SchedRemoteEntry> entries() => createSchedRemotes(
       config.absolute.path,
       slotScript: _slotScript,
       workerFiles: _haveFiles,
       claims: claims,
     );
+    final List<SchedRemoteEntry> asked = entries();
+    final List<SchedRemote> nodes = <SchedRemote>[
+      for (final SchedRemoteEntry e in asked) e.make(),
+    ];
+    expect(
+      nodes.map((SchedRemote n) => n.name),
+      asked.map((SchedRemoteEntry e) => e.name),
+    );
+    // The entry whose text changed is the only one whose spec does.
+    config.writeAsStringSync(
+      config.readAsStringSync().replaceFirst('u@friend', 'u@other'),
+    );
+    final List<SchedRemoteEntry> edited = entries();
+    expect(edited.first.spec, asked.first.spec);
+    expect(edited.last.spec, isNot(asked.last.spec));
     expect(nodes.map((SchedRemote n) => '${n.name}:${n.slots}'), <String>[
       'mac:3',
       'friend:1',
@@ -2625,7 +2640,7 @@ void main() {
     t.reply = (_Call c) => !c.isGit && c.step.contains('bash -s -- take')
         ? _ok('locked\n')
         : _ok();
-    final SchedRemote linux = createSchedRemotes(
+    final SchedRemoteEntry entry = createSchedRemotes(
       config.path,
       slotScript: loaded.slotScript,
       workerFiles: _haveFiles,
@@ -2633,6 +2648,7 @@ void main() {
       start: t.start,
       killTree: (Process p) async => p.kill(),
     ).single;
+    final SchedRemote linux = entry.make();
     await linux.ready(1, _snapA, log: log);
     final _Call take = t.calls.firstWhere(
       (_Call c) => !c.isGit && c.step.contains('bash -s -- take'),

@@ -23,7 +23,7 @@ import '../../tool/sched/sched_launch.dart'
     show SchedScope, kSchedScopeEnv, schedDartExecutable, schedScope;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
-import '../../tool/sched/sched_remote.dart' show SchedRemote;
+import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
 import '../../tool/test_flow/local_gate_lock.dart';
 import '../../tool/test_flow/local_gate_conclusion.dart';
 
@@ -1293,7 +1293,7 @@ void main() {
               'FUSHI_HEAVY_DIR': tmp.path,
               'FUSHI_DIST_CONFIG': ?config,
             },
-        remotes: (String _) => const <SchedRemote>[],
+        remotes: (String _) => const <SchedRemoteEntry>[],
         localExecutables: () async => const <String>{},
         localSlots: 1,
         budgetUnlimited: true,
