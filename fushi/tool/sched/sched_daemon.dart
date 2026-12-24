@@ -4058,7 +4058,7 @@ class SchedDaemon {
   /// ([_RemoteNode.leaving]); then the one that takes its place is made.
   ///
   /// Until generation 59 any change waited for a moment with no remote task
-  /// at all, which new placements kept from ever coming (BUG-6413).
+  /// at all, which new placements kept from ever coming (BUG-6427).
   void _settleRemotes() {
     final Set<String> working = <String>{
       for (final _Task t in _tasks.values)

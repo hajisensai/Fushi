@@ -427,7 +427,7 @@ void main() {
 
     cloud.writeAsStringSync(jsonEncode(good));
     expect(names(), <String>['mac', CloudSchedRemote.nodeName(1)]);
-    // Which changes leave the nodes there are alone (BUG-6413).
+    // Which changes leave the nodes there are alone (BUG-6427).
     List<String> specs() => <String>[
       for (final SchedRemoteEntry r in daemon.remotes(workers.absolute.path))
         r.spec,

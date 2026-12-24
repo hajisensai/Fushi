@@ -492,7 +492,7 @@ const int kSchedProtocol = 1;
 /// alone. Wire unchanged.
 ///
 /// 59: a changed workers config takes effect node by node instead of once no
-/// remote task runs (BUG-6413). Wire unchanged.
+/// remote task runs (BUG-6427). Wire unchanged.
 const int kSchedGeneration = 59;
 
 /// The delegate wire's version: the part of the protocol
