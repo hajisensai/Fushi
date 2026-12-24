@@ -233,6 +233,7 @@ extension _AppleSrsHome on _SrsDeckListPageState {
                     key: const ValueKey<String>('srs-masthead-start-pick'),
                     icon: FushiIcons.expandMore,
                     tooltip: t.srs_home_start_pick,
+                    opensMenu: true,
                     onTap: () => unawaited(_pickStartDeck(anchor)),
                   ),
                 ),

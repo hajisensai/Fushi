@@ -74,6 +74,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
         FushiTextButton,
         fushiClearGlassSettings,
         fushiGlassButtonRestSettings;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -3061,13 +3062,16 @@ class _NavMoreCellState extends State<_NavMoreCell> {
   @override
   Widget build(BuildContext context) {
     final bool selected = widget.overflow.contains(widget.currentIndex);
-    return _NavFocusCell(
-      id: _NavMoreCell.focusId,
-      item: _navMoreItem(widget.items, widget.overflow),
-      selected: selected,
-      horizontal: true,
-      cellWidth: widget.cellWidth,
-      onSelect: () => unawaited(_open()),
+    return FushiMenuPressHold(
+      onOpen: () => unawaited(_open()),
+      child: _NavFocusCell(
+        id: _NavMoreCell.focusId,
+        item: _navMoreItem(widget.items, widget.overflow),
+        selected: selected,
+        horizontal: true,
+        cellWidth: widget.cellWidth,
+        onSelect: () => unawaited(_open()),
+      ),
     );
   }
 }

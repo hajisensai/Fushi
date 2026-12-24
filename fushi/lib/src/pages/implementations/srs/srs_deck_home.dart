@@ -1519,23 +1519,29 @@ class _SrsDeckDetail extends StatelessWidget {
           ),
         ),
         Builder(
-          builder: (BuildContext anchor) => FushiPressScale(
-            child: FushiFilledButton.tonalIcon(
-              key: const ValueKey<String>('srs-home-detail-options'),
-              onPressed: () => unawaited(
-                _showDeckMenu(
-                  anchor,
-                  deck: deck,
-                  isDefault: isDefault,
-                  canMoveUp: canMoveUp,
-                  canMoveDown: canMoveDown,
-                  onAction: onAction,
+          builder: (BuildContext anchor) {
+            void open() => unawaited(
+              _showDeckMenu(
+                anchor,
+                deck: deck,
+                isDefault: isDefault,
+                canMoveUp: canMoveUp,
+                canMoveDown: canMoveDown,
+                onAction: onAction,
+              ),
+            );
+            return FushiMenuPressHold(
+              onOpen: open,
+              child: FushiPressScale(
+                child: FushiFilledButton.tonalIcon(
+                  key: const ValueKey<String>('srs-home-detail-options'),
+                  onPressed: open,
+                  icon: const FushiIcon(FushiIcons.settings),
+                  label: Text(t.srs_home_deck_options),
                 ),
               ),
-              icon: const FushiIcon(FushiIcons.settings),
-              label: Text(t.srs_home_deck_options),
-            ),
-          ),
+            );
+          },
         ),
       ],
     );
@@ -1877,24 +1883,30 @@ class _SrsDeckPoster extends StatelessWidget {
           ),
         ),
         Builder(
-          builder: (BuildContext anchor) => FushiPressScale(
-            child: FushiFilledButton.tonalIcon(
-              key: const ValueKey<String>('srs-home-detail-options'),
-              style: fushiPosterButtonStyle(colors, tonal: true),
-              onPressed: () => unawaited(
-                _showDeckMenu(
-                  anchor,
-                  deck: deck,
-                  isDefault: isDefault,
-                  canMoveUp: canMoveUp,
-                  canMoveDown: canMoveDown,
-                  onAction: onAction,
+          builder: (BuildContext anchor) {
+            void open() => unawaited(
+              _showDeckMenu(
+                anchor,
+                deck: deck,
+                isDefault: isDefault,
+                canMoveUp: canMoveUp,
+                canMoveDown: canMoveDown,
+                onAction: onAction,
+              ),
+            );
+            return FushiMenuPressHold(
+              onOpen: open,
+              child: FushiPressScale(
+                child: FushiFilledButton.tonalIcon(
+                  key: const ValueKey<String>('srs-home-detail-options'),
+                  style: fushiPosterButtonStyle(colors, tonal: true),
+                  onPressed: open,
+                  icon: const FushiIcon(FushiIcons.settings),
+                  label: Text(t.srs_home_deck_options),
                 ),
               ),
-              icon: const FushiIcon(FushiIcons.settings),
-              label: Text(t.srs_home_deck_options),
-            ),
-          ),
+            );
+          },
         ),
       ],
     );

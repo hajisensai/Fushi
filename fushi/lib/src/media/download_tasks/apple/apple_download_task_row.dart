@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, fushiMenuPointerPosition, showFushiMenu;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiPopupMenuItem;
@@ -348,11 +349,14 @@ class _AppleDownloadTaskRowState extends State<AppleDownloadTaskRow> {
         ignoring: !showMore,
         child: ExcludeFocus(
           child: Builder(
-            builder: (BuildContext buttonContext) => AppleDownloadRoundButton(
-              key: ValueKey<String>('download-task-menu-${widget.taskId}'),
-              icon: FushiIcons.more,
-              tooltip: t.common_more_actions,
-              onPressed: () => unawaited(_openMenu()),
+            builder: (BuildContext buttonContext) => FushiMenuPressHold(
+              onOpen: () => unawaited(_openMenu()),
+              child: AppleDownloadRoundButton(
+                key: ValueKey<String>('download-task-menu-${widget.taskId}'),
+                icon: FushiIcons.more,
+                tooltip: t.common_more_actions,
+                onPressed: () => unawaited(_openMenu()),
+              ),
             ),
           ),
         ),

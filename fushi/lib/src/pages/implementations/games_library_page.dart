@@ -1089,6 +1089,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
                 : FushiIcons.filter,
             badge: filtered,
             overflowPriority: 30,
+            opensMenu: true,
             onTap: () => unawaited(_showFilterSheet()),
           ),
         ],

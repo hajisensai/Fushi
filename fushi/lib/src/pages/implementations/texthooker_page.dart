@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -3106,12 +3107,15 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     return Builder(
       builder: (BuildContext buttonContext) => FushiTooltip(
         message: t.game_workbench_hook_code,
-        child: FushiActionChip(
-          key: const ValueKey<String>('game-hook-code-menu'),
-          label: t.game_workbench_hook_code,
-          icon: Icons.data_object,
-          focusId: const FushiFocusId('game-hook-code-menu'),
-          onPressed: () => unawaited(_showHookCodeMenu(buttonContext)),
+        child: FushiMenuPressHold(
+          onOpen: () => unawaited(_showHookCodeMenu(buttonContext)),
+          child: FushiActionChip(
+            key: const ValueKey<String>('game-hook-code-menu'),
+            label: t.game_workbench_hook_code,
+            icon: Icons.data_object,
+            focusId: const FushiFocusId('game-hook-code-menu'),
+            onPressed: () => unawaited(_showHookCodeMenu(buttonContext)),
+          ),
         ),
       ),
     );

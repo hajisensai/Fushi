@@ -5287,6 +5287,7 @@ Widget _headerOverflowMenuButton(List<FushiIconButton> collapsed) {
       badge:
           isGlassDesign(anchorContext) &&
           collapsed.any((FushiIconButton action) => action.badge),
+      opensMenu: true,
       onTap: () => _showHeaderOverflowMenu(anchorContext, collapsed),
     ),
   );

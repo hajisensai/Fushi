@@ -14,6 +14,8 @@
 // 让引擎失步的帧记进错误日志（引擎自己的报错只进 stderr）。只诊断、不改下发内容。
 // 卡顿黑匣子的深度归因（[SlowTaskTracer]，默认关）也挂在这里：帧的动画 / 构建 / 帧后回调分段、
 // 根 PipelineOwner 的布局 / 绘制分段、指针分发计时。关着时每个覆写只多一次布尔判断。
+//
+// [FushiHeldFingerBinding]：按住按钮打开的菜单要接着用那根手指滑选，push 期间不取消它。
 // 一个进程只能有一个 binding，所以要帧归因、语义哨兵与深度归因都收在这一个类里。
 
 import 'dart:ui' as ui;
@@ -24,6 +26,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/diagnostics/slow_task_tracer.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/misc/semantics_ax_tree_contract.dart';
 import 'package:fushi/src/utils/scheduling/ambient_ticker.dart';
 import 'package:fushi/src/utils/scheduling/frame_paced_task_scheduler.dart';
@@ -31,7 +34,7 @@ import 'package:fushi/src/utils/scheduling/frame_paced_task_scheduler.dart';
 /// [WidgetsFlutterBinding] + 要帧归因 + AXTree 失步哨兵。仍是 [WidgetsFlutterBinding] 子类（`is WidgetsFlutterBinding`
 /// 的判断不变）。
 class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
-    with FramePacedTaskScheduler {
+    with FramePacedTaskScheduler, FushiHeldFingerBinding {
   /// 还没有 binding 时建一个本类；已有（integration_test / flutter_test 先建了自己的 binding 再调
   /// `main()`）时原样返回已有的，不另建。
   ///
@@ -179,14 +182,14 @@ class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
 }
 
 /// 副引擎入口（弹窗 `popupMain`、副屏 `secondScreenMain`）
-/// 用的 binding：只带调度修复（[FramePacedTaskScheduler] + [ambientAwareSchedulingStrategy]），
-/// 不带主引擎的要帧归因与 AXTree 哨兵。
+/// 用的 binding：只带调度修复（[FramePacedTaskScheduler] + [ambientAwareSchedulingStrategy]）
+/// 与菜单滑选（[FushiHeldFingerBinding]），不带主引擎的要帧归因与 AXTree 哨兵。
 ///
 /// 副引擎各有自己的 isolate 与 binding；用裸 [WidgetsFlutterBinding] 的话，框架或三方包在
 /// 那里排的低优先级任务碰上常驻动画照样零延迟空转（BUG-4725 / BUG-4893）。`lib` 下不许再调
 /// `WidgetsFlutterBinding.ensureInitialized()`（守卫 `test/build/ui_idle_wait_guard_test.dart`）。
 class FushiSecondaryWidgetsFlutterBinding extends WidgetsFlutterBinding
-    with FramePacedTaskScheduler {
+    with FramePacedTaskScheduler, FushiHeldFingerBinding {
   /// 同 [FushiWidgetsFlutterBinding.ensureInitialized]：没有 binding 时建一个本类，
   /// 已有时原样返回；都装上 [ambientAwareSchedulingStrategy]。
   static WidgetsBinding ensureInitialized() =>

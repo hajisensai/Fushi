@@ -191,6 +191,12 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
   bool _bodyPointerUpHandled = false;
   bool _glideOverParent = false;
 
+  /// Where the finger of an external glide is, null when none is running.
+  Offset? _glidePosition;
+
+  /// The scroll extent a glide resting at the list's edge is heading for.
+  double? _glideScrollTarget;
+
   /// The list of the TOP level: the root items, or the items of the newest
   /// submenu card (the only interactive list while a card is open).
   List<Widget> get _items =>
@@ -295,7 +301,7 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
         }
       }
     });
-    _scrollController = ScrollController();
+    _scrollController = ScrollController()..addListener(_onGlideScroll);
     _hoveredIndexNotifier = ValueNotifier(null);
     _isDraggingNotifier = ValueNotifier(false);
     _contentMorph = AnimationController(
@@ -1639,8 +1645,57 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
       _isDragging = true;
       _isDraggingNotifier.value = true;
     }
+    _glidePosition = globalPosition;
     _updateHoverFromGlobalPosition(globalPosition);
     return _restingMenuGlobalRect().contains(globalPosition);
+  }
+
+  /// A finger gliding over a scrollable list cannot scroll it by dragging, so
+  /// resting near the top or bottom edge scrolls it that way instead.
+  void _updateGlideScroll(Offset localPosition) {
+    if (!_isScrollable || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final edge = math.min(_kGlideScrollEdge, _activeHeight / 4);
+    final dy = localPosition.dy;
+    final overList = localPosition.dx > -20 &&
+        localPosition.dx < widget.menuWidth + 20 &&
+        dy > -edge &&
+        dy < _activeHeight + edge;
+    final double? target = !overList
+        ? null
+        : dy < edge
+            ? position.minScrollExtent
+            : dy > _activeHeight - edge
+                ? position.maxScrollExtent
+                : null;
+    if (target == _glideScrollTarget) return;
+    _stopGlideScroll();
+    if (target == null || target == position.pixels) return;
+    _glideScrollTarget = target;
+    position.animateTo(
+      target,
+      duration: Duration(
+        milliseconds: math.max(
+          1,
+          ((target - position.pixels).abs() / _kGlideScrollSpeed).round(),
+        ),
+      ),
+      curve: Curves.linear,
+    );
+  }
+
+  void _stopGlideScroll() {
+    if (_glideScrollTarget == null) return;
+    _glideScrollTarget = null;
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(_scrollController.offset);
+    }
+  }
+
+  /// The list moved under a resting finger: highlight what is there now.
+  void _onGlideScroll() {
+    final finger = _glidePosition;
+    if (finger != null) _updateHoverFromGlobalPosition(finger);
   }
 
   bool _endGlide() {
@@ -1674,6 +1729,8 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
   }
 
   void _clearGlide() {
+    _glidePosition = null;
+    _stopGlideScroll();
     _glideOverParent = false;
     _glideRegistry.clearGlide();
     if (widget.enableInteractionGlow) {
@@ -1731,6 +1788,8 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
       _hoveredIndex = null;
       _isDragging = false;
     });
+    _glidePosition = null;
+    _stopGlideScroll();
     _hoveredIndexNotifier.value = null;
     _isDraggingNotifier.value = false;
     _swipePointerId = null;
@@ -2878,10 +2937,12 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
           clipBehavior: Clip.none,
           children: [
             // Sliding selection pill (background)
-            ValueListenableBuilder<int?>(
-              valueListenable: _hoveredIndexNotifier,
-              builder: (context, hoveredIndex, _) {
-                if (hoveredIndex == null) {
+            ListenableBuilder(
+              listenable:
+                  Listenable.merge([_hoveredIndexNotifier, _scrollController]),
+              builder: (context, _) {
+                final hoveredIndex = _hoveredIndexNotifier.value;
+                if (hoveredIndex == null || hoveredIndex >= items.length) {
                   return const SizedBox.shrink();
                 }
                 final isDark =
@@ -2895,7 +2956,9 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
                             ? widget.selectionColor
                             : const Color(0x14000000);
                 return AnimatedPositioned(
-                  duration: const Duration(milliseconds: 150),
+                  duration: _glideScrollTarget != null
+                      ? Duration.zero
+                      : const Duration(milliseconds: 150),
                   curve: Curves.easeOutCubic,
                   left: 12,
                   right: 12,
@@ -3338,9 +3401,13 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     int? detectedIndex;
 
     // Only calculate hover selection for non-scrollable menus (slide-to-select).
-    if (!_isScrollable) {
+    // An external glide never doubles as a scroll drag, so it selects in a
+    // scrollable list too.
+    final gliding = _glidePosition != null;
+    if (!_isScrollable || gliding) {
       detectedIndex = _calculateIndexFromPosition(localPosition, context);
     }
+    if (gliding) _updateGlideScroll(localPosition);
 
     _hoveredIndex = detectedIndex;
     _hoveredIndexNotifier.value = detectedIndex;
@@ -3383,6 +3450,12 @@ const Duration _kSubmenuMorphDuration = Duration(milliseconds: 320);
 const Curve _kSubmenuMorphCurve = Curves.easeOutCubic;
 const double _kBodyVerticalPadding = 12.0;
 const double _kRowGap = 2.0;
+
+/// How close (px) to the top or bottom edge a glide starts scrolling the list.
+const double _kGlideScrollEdge = 44.0;
+
+/// How fast (px per ms) it scrolls then: about eight rows a second.
+const double _kGlideScrollSpeed = 0.36;
 
 /// How late (seconds) the drawn trigger capsule trails the close width spring.
 const double _kCloseCapsuleDelay = 0.05;

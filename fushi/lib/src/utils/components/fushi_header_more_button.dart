@@ -91,6 +91,7 @@ class FushiHeaderMoreButton extends StatelessWidget {
       icon: FushiIcons.more,
       tooltip: t.common_more_actions,
       alwaysVisible: true,
+      opensMenu: true,
       onTap: () => _open(FushiActionOrigin.current ?? anchorContext),
     ),
   );
