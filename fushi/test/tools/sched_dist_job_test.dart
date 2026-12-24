@@ -1114,6 +1114,97 @@ void main() {
       ]);
     });
 
+    group('a batch the scheduler took back (BUG-6446)', () {
+      void lose(FakeHandle h, String task, String node, List<int> units) {
+        h
+          ..emit(
+            SchedRemoteStarted(task: task, node: node, slot: 0, units: units),
+          )
+          ..emit(
+            SchedRemoteLost(task: task, node: node, why: 'busy: held by a run'),
+          );
+      }
+
+      test('and then green elsewhere is owed nothing, however often', () async {
+        makeRepo();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          final List<int> ids = h.unitIds;
+          lose(h, 't1', 'self-mac', ids);
+          lose(h, 't2', 'self-linux', ids.sublist(0, 2));
+          h
+            ..remoteBatch('t3', 'cloud-1', ids.sublist(0, 3))
+            ..remoteBatch('t4', 'cloud-2', ids.sublist(3))
+            ..emit(const SchedJobDone());
+        });
+        expect(await runTest(client, spec()), 0);
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        expect(gate.suites, hasLength(4));
+        expect(gate.unretried, isEmpty);
+        expect(gate.noFairRun, isEmpty);
+      });
+
+      test('stays owed where it never came back, or came back red', () async {
+        makeRepo();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          final List<int> ids = h.unitIds;
+          lose(h, 't1', 'self-mac', ids);
+          h.remoteBatch(
+            't2',
+            'cloud-1',
+            ids.sublist(0, 2),
+            red: <String>{h.pathOf(ids[1])},
+          );
+          h.emit(SchedUnplaceable(units: ids.sublist(2), why: 'nobody left'));
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) => h.emit(
+            SchedUnplaceable(
+              units: <int>[for (final SchedUnit u in units) u.id],
+              why: 'nobody',
+            ),
+          );
+        });
+        expect(await runTest(client, spec()), isNot(0));
+        final List<String> paths = <String>[
+          for (final SchedUnit u in client.handles.single.request.units) u.path,
+        ];
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        expect(gate.unretried, paths.sublist(1).toSet());
+        expect(gate.noFairRun, paths.sublist(2).toSet());
+      });
+
+      test(
+        'then come to nothing here and green on its retry is settled',
+        () async {
+          makeRepo();
+          final FakeClient client = FakeClient((FakeHandle h) {
+            lose(h, 't1', 'self-mac', h.unitIds);
+            h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+              final List<int> again = <int>[
+                for (final SchedUnit u in units) u.id,
+              ];
+              lose(h, 't3', 'self-linux', again);
+              h
+                ..remoteBatch('t4', 'cloud-1', again)
+                ..emit(const SchedJobDone());
+            };
+            h.emit(
+              SchedRunLocal(
+                task: 't2',
+                units: h.unitIds,
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          });
+          expect(
+            await runTest(client, spec(), local: FakeLocal(infra: 'timed out')),
+            0,
+          );
+          final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+          expect(gate.unretried, isEmpty);
+        },
+      );
+    });
+
     for (final bool coverage in <bool>[false, true]) {
       test(
         'loader stall retries only unfinished suites unless collecting coverage ($coverage)',

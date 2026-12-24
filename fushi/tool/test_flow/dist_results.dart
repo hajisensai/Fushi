@@ -12,6 +12,12 @@ import 'dist_plan.dart';
 import 'flutter_test_failure_filter.dart';
 import 'suite_timings.dart';
 
+/// Purpose and outcome of a row of batches.jsonl that ran nothing itself: the
+/// earlier lost runs of its suites are made up for by the batch it names, whose
+/// own row comes before it (sched_dist_job.dart; read by
+/// local_gate_baseline.dart readGateDistRun).
+const String kDistSettled = 'settled';
+
 /// What came back from running one batch to the end on one worker.
 class DistBatchResult {
   DistBatchResult({

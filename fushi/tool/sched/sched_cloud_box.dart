@@ -67,8 +67,12 @@ String cloudBranch(int machine, CloudLeg leg) =>
       CloudLeg.outbox => 'out',
     }}';
 
-/// The compiled native libraries a machine leaves for the next one.
-const String kCloudNativeBranch = 'claude/cloud-native';
+/// The compiled native libraries a machine leaves for the others, as
+/// `<crate>/<key>/...`. The key (tool/native_crates.py) covers the sources, the
+/// features and the Rust toolchain; what else goes into one is the machine's
+/// ([toolchain], cloud_worker.dart), so machines that differ there never see
+/// each other's.
+String cloudNativeBranch(String toolchain) => 'claude/cloud-native-$toolchain';
 
 const String kCloudStateFile = 'state.json';
 

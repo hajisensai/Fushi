@@ -64,7 +64,11 @@
 //  - Batch size (test / itest): distChunkBudgetMs over the job's pending
 //    weight eligible for that node, the node's speed, and the summed speed
 //    of the nodes the job runs on (including this one); units cut like
-//    DistSuiteQueue.take (pinned first, heaviest first, at least one). A
+//    DistSuiteQueue.take (pinned first, heaviest first, at least one). At
+//    least so long that the node's own overhead (SchedNode.overheadMs) is
+//    no more than [kSchedOverheadShare] of it, but never past the time all
+//    pending work can be done in ([_Round.drainMs]): the last batches must
+//    not outlast the rest (BUG-6447). A
 //    node on trial after a quarantine (SchedNode.trialOnly) gets one unit.
 //    A quarantined node is unhealthy (the daemon folds the quarantine into
 //    its unhealthyWhy), so it takes no batch at all.
@@ -96,6 +100,7 @@ import '../test_flow/dist_plan.dart'
         distChunkBudgetMs,
         kDistAppPackage,
         kDistMaxBatchWall,
+        kDistMinBatchWall,
         kDistProbeWall;
 import '../test_flow/heavy_budget.dart' show kLightSlotBase;
 import 'sched_model.dart';
@@ -140,6 +145,28 @@ const int kSchedSpeculateGainMs = 60 * 1000;
 /// Added to a batch's estimate on a slot not warm with the job's snapshot
 /// (checkout + worker_prepare with unchanged dependencies).
 const int kSchedColdPrepareMs = 20 * 1000;
+
+/// The most of a test batch's time a node's own overhead may take
+/// ([SchedNode.overheadMs]), as long as [kSchedFloorMost] allows.
+const double kSchedOverheadShare = 0.25;
+
+/// The longest a batch is made for that alone, whatever was measured.
+const Duration kSchedFloorMost = Duration(minutes: 2);
+
+/// The shortest a batch on [node] should be when all pending work can be done
+/// in [drainMs]: never under [kDistMinBatchWall], which is all of it for a
+/// node whose overhead is small or not known.
+Duration schedBatchFloor(SchedNode node, double drainMs) {
+  final int? overhead = node.overheadMs;
+  final int least = kDistMinBatchWall.inMilliseconds;
+  if (overhead == null) return kDistMinBatchWall;
+  double ms = overhead / kSchedOverheadShare;
+  if (ms > kSchedFloorMost.inMilliseconds) {
+    ms = kSchedFloorMost.inMilliseconds.toDouble();
+  }
+  if (ms > drainMs) ms = drainMs;
+  return Duration(milliseconds: ms < least ? least : ms.round());
+}
 
 /// A running task past this many times its estimate is a straggler: its
 /// remaining time is then taken to be as long as it has run so far.
@@ -885,6 +912,30 @@ int _estMs(int weightMs, SchedNode node, int slot, String? commit) {
   return (weightMs * node.speed).round() + cold;
 }
 
+/// When [workMs] of weight is done by [slots], each working from its `fromMs`
+/// on at its speed; infinite without any.
+double _drainMs(double workMs, List<({double fromMs, double speed})> slots) {
+  final List<({double fromMs, double speed})> order =
+      List<({double fromMs, double speed})>.of(slots)..sort(
+        (
+          ({double fromMs, double speed}) a,
+          ({double fromMs, double speed}) b,
+        ) => a.fromMs.compareTo(b.fromMs),
+      );
+  double left = workMs;
+  double rate = 0;
+  for (int i = 0; i < order.length; i++) {
+    rate += 1 / order[i].speed;
+    final double next = i + 1 < order.length
+        ? order[i + 1].fromMs
+        : double.infinity;
+    final double span = next - order[i].fromMs;
+    if (left <= span * rate) return order[i].fromMs + left / rate;
+    left -= span * rate;
+  }
+  return double.infinity;
+}
+
 int _weightOf(List<SchedUnit> units) =>
     units.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
 
@@ -902,6 +953,7 @@ List<SchedUnit> _cut(
   SchedNode node,
   double otherSpeedSum,
   List<SchedNode> nodes,
+  double drainMs,
 ) {
   if (!_splits(job.kind)) return <SchedUnit>[eligible.first];
   // A node on trial after a quarantine gets one unit, the units only some
@@ -937,14 +989,19 @@ List<SchedUnit> _cut(
             _nodeBar(job, other, now: false) == null &&
             pool.any((SchedUnit u) => _unitBar(job, u, other) == null),
       );
+  // A foreground request arriving mid-batch must wait for it to finish. Keep
+  // assisted work at probe size even on warm nodes.
+  final Duration maxWall = job.assistHosted
+      ? kDistProbeWall
+      : kDistMaxBatchWall;
+  final Duration floor = schedBatchFloor(node, drainMs);
   final int budget = exclusive
       ? remaining
       : distChunkBudgetMs(
           remainingEligibleMs: remaining,
           speed: _speedOf(node.speed),
-          // A foreground request arriving mid-batch must wait for it to
-          // finish. Keep assisted work at probe size even on warm nodes.
-          maxWall: job.assistHosted ? kDistProbeWall : kDistMaxBatchWall,
+          minWall: floor < maxWall ? floor : maxWall,
+          maxWall: maxWall,
           liveSpeedSum: otherSpeedSum + 1 / node.speed,
         );
   final Map<DistUnit, SchedUnit> back = Map<DistUnit, SchedUnit>.identity();
@@ -1144,6 +1201,47 @@ class _Round {
         u,
   ];
 
+  /// How long all pending work takes from now on when the slots that may run
+  /// [s] share it, each from the end of what it runs now: a batch on [here]
+  /// longer than that would be what the rest waits for. Another job's work
+  /// counts when it may run on [here]: its nodes then have something to do
+  /// after [s]'s own tail.
+  double drainMs(_JobState s, SchedNode here) {
+    final String? commit = extras.jobCommit[s.job.id];
+    final List<({double fromMs, double speed})> slots =
+        <({double fromMs, double speed})>[];
+    for (final SchedNode n in world.nodes) {
+      if (_nodeBar(s.job, n, now: true) != null) continue;
+      if (!s.pending.any(
+        (SchedUnit u) =>
+            _unitBar(s.job, u, n) == null &&
+            _sparedBar(s.job, u, n, world.nodes) == null,
+      )) {
+        continue;
+      }
+      for (int i = 0; i < n.slots; i++) {
+        if (n.busySlots.contains(i)) continue;
+        double from = _estMs(0, n, i, commit).toDouble();
+        for (final _Run r in runs) {
+          if (r.node == n.name && !r.light && r.slot == i) {
+            from = r.endUs <= world.nowUs
+                ? 0
+                : (r.endUs - world.nowUs) / 1000.0;
+          }
+        }
+        slots.add((fromMs: from + (n.overheadMs ?? 0), speed: n.speed));
+      }
+    }
+    double left = 0;
+    for (final _JobState o in states) {
+      if (o.pending.isEmpty) continue;
+      if (identical(o, s) || _nodeBar(o.job, here, now: true) == null) {
+        left += o.pendingMs;
+      }
+    }
+    return _drainMs(left, slots);
+  }
+
   /// The best slot for [s]'s next batch right now, or null.
   _Choice? best(_JobState s) {
     final String? commit = extras.jobCommit[s.job.id];
@@ -1160,6 +1258,7 @@ class _Round {
         n,
         s.speedSum,
         world.nodes,
+        n.overheadMs == null ? 0 : drainMs(s, n),
       );
       final int weight = _weightOf(units);
       final int est = _estMs(weight, n, slot.slot, commit);

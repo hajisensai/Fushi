@@ -76,6 +76,7 @@ void main() {
   CloudWorker worker(
     String name, {
     Duration idle = const Duration(seconds: 5),
+    Map<String, String> environment = const <String, String>{},
   }) {
     final String home = '${tmp.path}/home-$name';
     Directory(home).createSync();
@@ -90,6 +91,7 @@ void main() {
       beat: const Duration(milliseconds: 300),
       idleTick: const Duration(milliseconds: 100),
       idleBeat: const Duration(milliseconds: 300),
+      environment: environment,
       log: said.add,
     );
   }
@@ -217,11 +219,12 @@ void main() {
           ..writeAsStringSync(set);
       }
 
+      late final CloudWorker a;
       Set<String> there() => git(<String>[
         'ls-tree',
         '-r',
         '--name-only',
-        kCloudNativeBranch,
+        a.nativeBranch,
       ], at: mailbox()).split('\n').toSet();
 
       Future<void> until(String what, bool Function() ok) =>
@@ -229,7 +232,7 @@ void main() {
 
       final CloudLink one = link();
       await one.offer();
-      final CloudWorker a = worker('a', idle: const Duration(minutes: 1));
+      a = worker('a', idle: const Duration(minutes: 1));
       unawaited(a.serve());
       await up(one);
       lib(a, 'dict/k1');
@@ -262,6 +265,74 @@ void main() {
       expect(there(), <String>{'dict/k1/lib.so', 'dict/k2/lib.so'});
       expect(reached.readAsStringSync(), 'dict/k2');
     }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('还在干活就把编好的库交上去，也在干活的另一台马上拿到；'
+        '没拷完的不交，工具链不同的看不到（BUG-6448）', () async {
+      Future<(CloudWorker, CloudLink)> start(
+        int k, {
+        Map<String, String> environment = const <String, String>{},
+      }) async {
+        final CloudLink l = CloudLink(
+          machine: k,
+          box: end('pc$k'),
+          poll: const Duration(milliseconds: 100),
+        );
+        addTearDown(l.close);
+        await l.offer();
+        final CloudWorker w = worker(
+          'm$k',
+          idle: const Duration(minutes: 1),
+          environment: environment,
+        );
+        unawaited(w.serve());
+        await up(l);
+        return (w, l);
+      }
+
+      File at(CloudWorker w, String set) =>
+          File('${w.home}/fushi-native/.git/fushi-dist/native/$set/lib.so');
+      final Directory tools = Directory('${tmp.path}/tools')..createSync();
+      final File cmake = File('${tools.path}/cmake')
+        ..writeAsStringSync('#!/bin/sh\necho cmake version 0\n');
+      expect(Process.runSync('chmod', <String>['+x', cmake.path]).exitCode, 0);
+      final (CloudWorker a, CloudLink la) = await start(1);
+      final (CloudWorker b, CloudLink lb) = await start(2);
+      final (CloudWorker other, CloudLink _) = await start(
+        3,
+        environment: <String, String>{
+          'PATH': '${tools.path}:${Platform.environment['PATH']}',
+        },
+      );
+      expect(b.nativeBranch, a.nativeBranch);
+      expect(other.nativeBranch, isNot(a.nativeBranch));
+
+      // The prepare that builds, and one still at an earlier crate.
+      final String disk = la.up!.boot;
+      final String native = 'fushi-dist/$disk/.git/fushi-dist/native/dict';
+      final Future<Object?> building = call(
+        la,
+        'mkdir -p $native/k1 $native/.tmp-k2 && echo one > $native/k1/lib.so '
+        '&& echo half > $native/.tmp-k2/lib.so && sleep 100',
+      );
+      final String peer = at(b, 'dict/k1').path;
+      final got = await call(
+        lb,
+        'for i in \$(seq 60); do [ ! -s $peer ] || { cat $peer; exit 0; }; '
+        'sleep 1; done; exit 1',
+      );
+      expect((got.code, got.out), (0, 'one\n'), reason: said.join('\n'));
+      expect(
+        git(<String>[
+          'ls-tree',
+          '-r',
+          '--name-only',
+          a.nativeBranch,
+        ], at: mailbox()),
+        'dict/k1/lib.so',
+      );
+      expect(at(other, 'dict/k1').existsSync(), isFalse);
+      unawaited(building.then((_) {}, onError: (Object _) {}));
+    }, timeout: const Timeout(Duration(minutes: 3)));
   }, testOn: 'linux');
 
   group('本机这一端', () {

@@ -109,6 +109,7 @@ class SchedTaskRecord {
     String? memKey,
     this.overCapMb,
     this.units,
+    this.overheadMs,
   }) : memKey = memKey ?? kind;
 
   final String node;
@@ -128,6 +129,10 @@ class SchedTaskRecord {
   /// How many units (suites, for a test) the batch ran (journal `units`);
   /// null on lines that do not say.
   final int? units;
+
+  /// A remote test batch: how much of its run was not its tests (journal
+  /// `overheadMs`); null when its runner did not say how long those took.
+  final int? overheadMs;
 
   /// The batch's peak memory: this machine's Job peak, or what a remote
   /// worker's sampler saw its process group take (worker_proc.sh
@@ -199,6 +204,9 @@ class SchedTaskRecord {
       units: j['units'] is int && (j['units']! as int) > 0
           ? j['units']! as int
           : null,
+      overheadMs: j['overheadMs'] is int && (j['overheadMs']! as int) >= 0
+          ? j['overheadMs']! as int
+          : null,
     );
   }
 
@@ -226,6 +234,41 @@ class SchedTaskRecord {
 /// by them ([schedMeasuredBookMb]); fewer book the key's prior. The same
 /// number as this machine's (heavy_history kHeavyMeasuredMinSamples).
 const int kSchedMeasuredMinSamples = kHeavyMeasuredMinSamples;
+
+/// How many batches' overheads a node goes by ([schedOverheadMs]).
+const int kSchedOverheadSamples = 9;
+
+/// How much of a test batch that ran for [ran] was not its tests: the way
+/// there and back, starting and ending the process. [lastEvent] is the last
+/// line of `--reporter json` it sent, whose `done` says how long the runner
+/// had been at work; null for anything else.
+int? schedBatchOverheadMs(Duration ran, String? lastEvent) {
+  if (lastEvent == null) return null;
+  final Object? event;
+  try {
+    event = jsonDecode(lastEvent);
+  } on FormatException {
+    return null;
+  }
+  if (event case {'type': 'done', 'time': final int time}) {
+    final int ms = ran.inMilliseconds - time;
+    return time > 0 && ms >= 0 ? ms : null;
+  }
+  return null;
+}
+
+/// What a test batch of a node takes besides its tests, by its last
+/// [samples] (oldest first): their median, so that one slow connection does
+/// not make all its batches long. Null without any.
+int? schedOverheadMs(List<int> samples) {
+  if (samples.isEmpty) return null;
+  final List<int> last = samples.sublist(
+    samples.length > kSchedOverheadSamples
+        ? samples.length - kSchedOverheadSamples
+        : 0,
+  )..sort();
+  return last[last.length ~/ 2];
+}
 
 /// The most recent peaks per node and key that count.
 const int kSchedMeasuredMaxSamples = kHeavyMeasuredMaxSamples;
