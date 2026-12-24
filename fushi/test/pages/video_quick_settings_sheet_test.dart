@@ -31,6 +31,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import '../helpers/video_quick_settings_harness.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/pump_real_until.dart';
+import '../helpers/source_guard.dart';
 
 // 阶段 B：VideoQuickSettingsSheet 改消费 settings schema 投影（唯一真相源
 // settings_schema_video.dart + VideoQuickSettingsHost 能力槽），旧 ~60 个构造参数
@@ -2642,24 +2643,14 @@ void main() {
       final String generic = File(
         'lib/src/controls/control_layout_editor.dart',
       ).readAsStringSync();
-      final int paletteStart = generic.indexOf('Widget _buildPalette(');
-      expect(paletteStart, greaterThanOrEqualTo(0));
-      final int paletteEnd = generic.indexOf(
-        'Widget _buildSlotRegion(',
-        paletteStart,
-      );
-      expect(paletteEnd, greaterThan(paletteStart));
-      final String paletteBody = generic.substring(paletteStart, paletteEnd);
+      final String paletteBody = methodBody(generic, 'Widget _buildPalette(');
       expect(
         paletteBody,
         contains('Wrap('),
         reason:
             'palette chips should wrap instead of hiding in a horizontal tail',
       );
-      final int start = paletteEnd;
-      final int end = generic.indexOf('Widget _buildPlacedChip', start);
-      expect(end, greaterThan(start));
-      final String body = generic.substring(start, end);
+      final String body = methodBody(generic, 'Widget _buildSlotRegion(');
       expect(
         body,
         contains('SingleChildScrollView('),

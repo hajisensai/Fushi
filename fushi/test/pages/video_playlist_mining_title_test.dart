@@ -133,16 +133,10 @@ void main() {
     test('_mineVideoCard 的 documentTitle 经 helper 而非裸 _title（喂进沉浸引擎请求）', () {
       // TODO-1000: AnkiMiningContext 组装搬进 ImmersionMiningEngine。排队制卡
       // 必须在点击时先冻结 helper 结果，再把该快照喂进请求，不能到出队时重读页面状态。
-      final int mineIdx = src.indexOf(
+      final String mine = methodBody(
+        src,
         'Future<MinePopupResult> _mineVideoCard({',
       );
-      final int mineEnd = src.indexOf(
-        'Future<void> _recordMinedSentenceForVideo(',
-        mineIdx,
-      );
-      expect(mineIdx, greaterThanOrEqualTo(0));
-      expect(mineEnd, greaterThan(mineIdx));
-      final String mine = src.substring(mineIdx, mineEnd);
       expect(
         mine,
         contains('final String? documentTitle = _videoMiningDocumentTitle();'),
@@ -152,7 +146,11 @@ void main() {
       expect(reqIdx, greaterThanOrEqualTo(0));
       final int reqEnd = mine.indexOf('source: AnkiMiningSource.video', reqIdx);
       expect(reqEnd, greaterThan(reqIdx));
-      final String req = mine.substring(reqIdx, reqEnd);
+      final String req = mine
+          .split('ImmersionMiningRequest(')
+          .last
+          .split('source: AnkiMiningSource.video')
+          .first;
       expect(
         req.contains('documentTitle: documentTitle,'),
         isTrue,

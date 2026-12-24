@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// BUG-930：视频字幕列表左边缘的宽度拖拽把手（[_subtitleListResizeHandle]，BUG-877）在桌面
@@ -38,13 +39,10 @@ void main() {
     });
 
     test('_forceRevealOsCursorForPanel 悬在把手上时提前返回（不原生强设 basic）', () {
-      final int start = src.indexOf(
+      final String body = methodBody(
+        src,
         'void _forceRevealOsCursorForPanel(int device) {',
       );
-      expect(start, greaterThanOrEqualTo(0), reason: '应有直发 OS 光标通道的 helper');
-      final int end = src.indexOf('\n  }', start) + 4;
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
 
       final int guardIdx = body.indexOf(
         'if (_pointerOverSubtitleResizeHandle) return;',
@@ -65,10 +63,7 @@ void main() {
     });
 
     test('_subtitleListResizeHandle 保留 resize 光标且 enter/exit 翻标志', () {
-      final int start = src.indexOf('Widget _subtitleListResizeHandle({');
-      expect(start, greaterThanOrEqualTo(0), reason: '应有字幕列表宽度拖拽把手');
-      final int end = src.indexOf('\n  Widget ', start + 1);
-      final String body = src.substring(start, end > start ? end : src.length);
+      final String body = methodBody(src, 'Widget _subtitleListResizeHandle({');
 
       expect(
         body.contains('cursor: SystemMouseCursors.resizeLeftRight'),

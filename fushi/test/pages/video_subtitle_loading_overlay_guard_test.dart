@@ -86,10 +86,11 @@ void main() {
       reason: '内封抽取期间不得锁菜单：加载状态只属于其后的外挂分支',
     );
 
-    final String embedded = method.substring(
-      method.lastIndexOf('try {', embeddedLoadAt),
-      showAt,
-    );
+    final String embedded = method
+        .split('_showSubtitleLoadingOverlay(origin: origin);')
+        .first
+        .split('try {')
+        .last;
     final int rowShownAt = embedded.indexOf(
       '_primaryEmbeddedFullLoad = _EmbeddedTextFullLoad(',
     );
@@ -147,7 +148,11 @@ void main() {
     expect(finallyAt, greaterThan(rowShownAt));
     expect(showAt, greaterThan(finallyAt), reason: '内封抽取期间不得锁菜单');
     expect(
-      method.substring(finallyAt, showAt),
+      method
+          .split('_showSubtitleLoadingOverlay(')
+          .first
+          .split('} finally {')
+          .last,
       contains('_secondaryEmbeddedFullLoad = null'),
       reason: 'finally 必须撤下读取行',
     );

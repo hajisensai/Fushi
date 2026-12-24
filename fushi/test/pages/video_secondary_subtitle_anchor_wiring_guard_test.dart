@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-1592 接线守卫：字幕命中项带出的 cue **必须**一路走到查词/制卡锚点。
 ///
 /// widget 测试（`test/media/video/video_secondary_subtitle_mining_anchor_test.dart`）能证明
@@ -20,13 +22,10 @@ void main() {
     final String page = read(
       'lib/src/pages/implementations/video_fushi_page.dart',
     );
-    final int start = page.indexOf('Future<int> _handleSubtitleLookupTap(');
-    expect(start, greaterThanOrEqualTo(0));
-    // 用 `\n  }\n` 而不是 `\n  }`：后者会提前命中签名收尾的 `  }) {`（方法带可选
-    // 命名参数块时），body 只剩签名、下面的断言全部落空 = 守卫静默失效。
-    final int end = page.indexOf('\n  }\n', start);
-    expect(end, greaterThan(start));
-    final String body = page.substring(start, end);
+    final String body = methodBody(
+      page,
+      'Future<int> _handleSubtitleLookupTap(',
+    );
 
     expect(
       body.contains('AudioCue? cue'),
@@ -44,10 +43,7 @@ void main() {
     final String page = read(
       'lib/src/pages/implementations/video_fushi_page.dart',
     );
-    final int start = page.indexOf('void _handleSubtitleHoverLookup(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = page.indexOf('\n  }\n', start);
-    final String body = page.substring(start, end);
+    final String body = methodBody(page, 'void _handleSubtitleHoverLookup(');
 
     expect(body.contains('AudioCue? cue'), isTrue);
     // 咬「这次调用把 cue 传下去了」这条语义，而不是「调用正好以 `cue)` 收尾」这个形状：

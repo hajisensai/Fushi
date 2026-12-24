@@ -13,6 +13,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
 
+import '../helpers/source_guard.dart';
+
 SubtitleSource _local(String path) =>
     SubtitleSource.external(externalPath: path, label: path.split('/').last);
 
@@ -268,23 +270,21 @@ void main() {
     ).readAsStringSync();
 
     String loadRemoteEpisodeBody() {
-      final int start = page.indexOf('Future<void> _loadRemoteStream(');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = page.indexOf('_separatedAudio.runLoad', start);
-      expect(end, greaterThan(start));
-      return page.substring(start, end);
+      final int start = anchorIndex(page, 'Future<void> _loadRemoteStream(');
+      final String tail = page.substring(start);
+      expect(tail, contains('_separatedAudio.runLoad'));
+      return tail.split('_separatedAudio.runLoad').first;
     }
 
     test('换集 / 重进从持久化重建本机档列表，不再清空了事；后端默认槽先清空', () {
       final String body = loadRemoteEpisodeBody();
       // 后端默认槽随新一程的本集状态（VideoEpisodeState）从空起，不再手写清空：换集
       // 由 [_openRemoteEpisode] 开新一程再交给 [_loadRemoteStream]。
-      final int openAt = page.indexOf('Future<void> _openRemoteEpisode(');
-      expect(openAt, greaterThanOrEqualTo(0));
-      final int openEnd = page.indexOf('await _loadRemoteStream(', openAt);
-      expect(openEnd, greaterThan(openAt));
+      final int openAt = anchorIndex(page, 'Future<void> _openRemoteEpisode(');
+      final String openTail = page.substring(openAt);
+      expect(openTail, contains('await _loadRemoteStream('));
       expect(
-        page.substring(openAt, openEnd),
+        openTail.split('await _loadRemoteStream(').first,
         contains('_episodeSlot.open(identity, exit: exit);'),
       );
       expect(body.contains('remoteSubtitlePath = null;'), isFalse);

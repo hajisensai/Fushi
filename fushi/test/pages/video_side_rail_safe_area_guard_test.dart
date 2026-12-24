@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫（TODO-658/BUG-383）：视频左 / 右浮动侧栏在圆角 / 刘海手机上**不得**把系统
@@ -24,20 +25,7 @@ void main() {
     // 两锚点顺序在合并语料里不变，方法体切片范围与原单文件等价。
     src = readVideoFushiSource();
 
-    // 截取 _buildVideoSideRailFor 方法体（以紧随其后的 _mergeRailSafeAreaPadding 为下界）。
-    final int start = src.indexOf('Widget _buildVideoSideRailFor(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '应能定位 _buildVideoSideRailFor 方法',
-    );
-    final int end = src.indexOf('EdgeInsets _mergeRailSafeAreaPadding(', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: '应能界定 _buildVideoSideRailFor 方法体范围',
-    );
-    railBody = src.substring(start, end);
+    railBody = methodBody(src, 'Widget _buildVideoSideRailFor(');
   });
 
   test('浮动侧栏不再用 SafeArea 外套控件 margin（避免双重内缩）', () {
@@ -57,14 +45,10 @@ void main() {
   });
 
   test('_mergeRailSafeAreaPadding 逐边对系统安全区取 max', () {
-    final int hs = src.indexOf('EdgeInsets _mergeRailSafeAreaPadding(');
-    expect(
-      hs,
-      greaterThanOrEqualTo(0),
-      reason: '应有 _mergeRailSafeAreaPadding helper',
+    final String helperBody = methodBody(
+      src,
+      'EdgeInsets _mergeRailSafeAreaPadding(',
     );
-    final int he = src.indexOf('\n  }', hs);
-    final String helperBody = src.substring(hs, he);
     expect(
       helperBody,
       contains('viewPadding'),

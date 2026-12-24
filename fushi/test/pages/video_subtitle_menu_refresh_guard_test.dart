@@ -29,18 +29,23 @@ void main() {
   /// 注释（`/// 选中某副字幕源`），在掩码串里它已经变成空白、`indexOf` 会返回 -1。
   /// 两串等长同构是这里能这么干的前提——掩码只把字符换成空白，绝不增删，所以同一
   /// 组下标在两串上指向同一个位置。
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return code.substring(start, end);
-  }
+  String region(String startSig, String endSig) => methodBody(code, startSig);
 
   test('BUG-1329: Jimaku 下载完把新档就地并入字幕轨列表', () {
-    final String body = region(
+    final String workbench = methodBody(
+      code,
       'Future<void> _openSubtitleWorkbench(VideoPlayerController controller) async {',
-      'Future<void> _pickAndImportSubtitle(',
+    );
+    expect(workbench, contains('_applyDownloadedSubtitles('));
+    final String dispatch = methodBody(
+      code,
+      'Future<void> _applyDownloadedSubtitles(',
+    );
+    expect(dispatch, contains('_driver.subtitleRoute.applyDownloaded('));
+    expect(code, contains('_state._applyDownloadedLibrarySubtitle('));
+    final String body = methodBody(
+      code,
+      'Future<void> _applyDownloadedLibrarySubtitle(',
     );
     expect(
       body.contains('_registerImportedSubtitleSource(downloaded)'),
@@ -54,11 +59,11 @@ void main() {
     // 「下载完什么都没多出来」，而上面那条 contains 断言照样绿——所以这里另钉一次。
     final int applied = body.indexOf('final bool applied =');
     expect(applied, greaterThanOrEqualTo(0), reason: 'missing applied result');
-    final int register = body.indexOf(
-      '_registerImportedSubtitleSource(downloaded)',
-      applied,
-    );
-    final String between = body.substring(applied, register);
+    final String between = body
+        .split('final bool applied =')
+        .last
+        .split('_registerImportedSubtitleSource(downloaded)')
+        .first;
     expect(
       between.contains('if ('),
       isFalse,

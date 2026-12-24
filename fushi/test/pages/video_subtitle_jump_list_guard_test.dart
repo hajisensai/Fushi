@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
+
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 void main() {
@@ -14,12 +16,7 @@ void main() {
   ).readAsStringSync();
 
   test('字幕列表走 push-aside（把画面挤左），不再 overlay 浮层遮挡也不回旧阻塞弹窗（TODO-314）', () {
-    final int toggleIdx = src.indexOf('void _toggleSubtitleJumpList()');
-    final int nextHandlerIdx = src.indexOf(
-      'void _handleSubtitleJumpTap',
-      toggleIdx,
-    );
-    final String toggleBody = src.substring(toggleIdx, nextHandlerIdx);
+    final String toggleBody = methodBody(src, 'void _toggleSubtitleJumpList()');
 
     // push-aside 由 _subtitleListVisible / _videoWithSubtitlePanel 承载（Row 真挤窄画面）。
     expect(src, contains('final ValueNotifier<bool> _subtitleListVisible'));
@@ -73,15 +70,10 @@ void main() {
       isTrue,
       reason: 'videoToggleSubtitleList action 未接到 toggleSubtitleList 回调',
     );
-    final int actionIdx = src.indexOf('toggleSubtitleList:');
-    expect(
-      actionIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'page 缺 toggleSubtitleList action',
-    );
-    final int nextActionIdx = src.indexOf('toggleImmersiveLock:', actionIdx);
-    expect(nextActionIdx, greaterThan(actionIdx));
-    final String callback = src.substring(actionIdx, nextActionIdx);
+    final int actionIdx = anchorIndex(src, 'toggleSubtitleList:');
+    final String actionTail = src.substring(actionIdx);
+    expect(actionTail, contains('toggleImmersiveLock:'));
+    final String callback = actionTail.split('toggleImmersiveLock:').first;
     final int gate = callback.indexOf('_runWhenImmersiveAllowsShortcuts');
     final int toggle = callback.indexOf('_toggleSubtitleJumpList');
     expect(gate, greaterThanOrEqualTo(0));
