@@ -327,7 +327,7 @@ flutter_tester 有 94 个差 1 ULP，旧实现自己在两个宿主上也不一�
 | 符号 | 作用 |
 |---|---|
 | `ffc_mana_start(post, port)` | 启动工作线程（幂等）；`post` = `NativeApi.postCObject`、`port` = `SendPort.nativePort`。换端口 = 旧 isolate 没了：它排队的任务丢掉、在跑的取消，事件只发提交者的端口 |
-| `ffc_mana_configure(ort, beat_this, htdemucs, threads, backend)` | 配置可选模型；有模型时经 `upscale::runtime` 接上本进程那份 ORT；`backend` 与超分同码（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK），失败退 CPU 并发一次 `EVENT_BACKEND_FALLBACK` |
+| `ffc_mana_configure(ort, beat_this, htdemucs, threads, backend)` | 配置可选模型；有模型时经 `upscale::runtime` 接上本进程那份 ORT；`backend` 与超分同码（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK / 4 CUDA），失败退 CPU 并发一次 `EVENT_BACKEND_FALLBACK` |
 | `ffc_mana_submit(token, pcm, out, flags)` / `ffc_mana_cancel(token)` | 排队一首（44.1 kHz 立体声 s16le raw）/ 取消 |
 | `ffc_mana_analyze_file(pcm, out, flags)` | 同步分析（无头 / 测试） |
 | `ffc_mana_format_version()` / `ffc_mana_pipeline_version()` / `ffc_mana_last_error` | 版本与错误 |

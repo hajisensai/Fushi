@@ -9,6 +9,8 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 
 /// 字幕列表行的**固定几何**（BUG-1034）。行高由 `itemExtentBuilder` 事先给出，若与真实
 /// 渲染几何有一丝偏差，`SliverVariedExtentList` 就按给定 extent 裁掉超出的文本（用户报的
@@ -81,29 +83,7 @@ int resolveSubtitleListGraphemeHit(
   List<Rect> graphemeRects,
   Offset point, {
   double minTolerance = 4.0,
-}) {
-  for (int i = 0; i < graphemeRects.length; i++) {
-    final Rect r = graphemeRects[i];
-    if (r.isEmpty) continue;
-    if (r.contains(point)) return i;
-  }
-  int bestIndex = -1;
-  double bestDistance = double.infinity;
-  for (int i = 0; i < graphemeRects.length; i++) {
-    final Rect r = graphemeRects[i];
-    if (r.isEmpty) continue;
-    final double dx = point.dx.clamp(r.left, r.right) - point.dx;
-    final double dy = point.dy.clamp(r.top, r.bottom) - point.dy;
-    final double distance = dx * dx + dy * dy;
-    if (distance >= bestDistance) continue;
-    final double tolerance = (r.width / 2).clamp(minTolerance, double.infinity);
-    if (distance <= tolerance * tolerance) {
-      bestDistance = distance;
-      bestIndex = i;
-    }
-  }
-  return bestIndex;
-}
+}) => resolveGraphemeRectHit(graphemeRects, point, minTolerance: minTolerance);
 
 /// 字幕列表行内点击命中的字符：被点 grapheme 下标 + 该字符的全局屏幕矩形 +
 /// 查词浮层锚点矩形。供 [VideoSubtitleJumpPanel.onLookupCue] 精确查词（TODO-340）。
@@ -259,11 +239,11 @@ TextStyle subtitleTranscriptTextStyle({
 /// [subtitleTranscriptLookupSpan] 的起点、`lookupHighlightGraphemeCount` 的长度同口径）。
 typedef SubtitleTranscriptHighlightRange = ({int start, int count});
 
-/// 被查词高亮底色的不透明度：与视频底部字幕的 `SubtitleLookupHighlightBox`
-/// （`video_subtitle_overlay.dart`，主题 primary × 0.45）同一视觉。
+/// 被查词高亮底色的不透明度：与视频底部字幕的 [ShapedParagraphDecoration]
+/// （`shaped_lookup_text.dart`，主题 primary × 0.45）同一视觉。
 const double kSubtitleTranscriptHighlightAlpha = 0.45;
 
-/// 被查词高亮带两端的圆角（同 `SubtitleLookupHighlightBox`）。
+/// 被查词高亮带两端的圆角（同 [ShapedParagraphDecoration]）。
 const double kSubtitleTranscriptHighlightRadius = 4;
 
 /// One wrapped paragraph with the video subtitle sidebar's character hit test.
@@ -377,32 +357,32 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool showCaret = widget.caret != null || _focused;
-        final List<String> graphemes = showCaret
-            ? widget.text.characters.toList()
-            : const <String>[];
-        final int caret = graphemes.isEmpty
+        final List<GraphemeUtf16Range> caretRanges = showCaret
+            ? graphemeUtf16Ranges(widget.text)
+            : const <GraphemeUtf16Range>[];
+        final int caret = caretRanges.isEmpty
             ? 0
-            : (widget.caret ?? _caret).clamp(0, graphemes.length - 1);
-        final TextSpan textSpan = showCaret && graphemes.isNotEmpty
-            ? TextSpan(
-                style: effectiveStyle,
-                children: <TextSpan>[
-                  TextSpan(text: graphemes.take(caret).join()),
-                  TextSpan(
-                    text: graphemes[caret],
-                    style: TextStyle(
-                      backgroundColor: Theme.of(
-                        context,
-                      ).colorScheme.primary.withValues(alpha: 0.25),
-                    ),
-                  ),
-                  TextSpan(text: graphemes.skip(caret + 1).join()),
-                ],
-              )
-            : _plainOrRichSpan(effectiveStyle);
-        final TextDirection textDirection = Directionality.of(context);
+            : (widget.caret ?? _caret).clamp(0, caretRanges.length - 1);
+        // 键盘光标改由 [ShapedParagraphDecoration] 在字形之下画底块，不再把整句劈成
+        // 三段 `TextSpan`——阿拉伯 / 波斯文光标落在词中时连写塑形不断开（BUG-6391）。
+        final TextSpan textSpan = _plainOrRichSpan(effectiveStyle);
+        // 段落方向取自内容（[contentTextDirection]），不继承界面方向（BUG-6391）：
+        // 英文 / 中文界面下的波斯语 / 阿拉伯语字幕列表行右对齐且句末标点落在左侧。
+        final TextDirection textDirection = contentTextDirection(widget.text);
         final TextScaler textScaler = MediaQuery.textScalerOf(context);
         final double maxWidth = constraints.maxWidth;
+        final ShapedParagraphCaretSpec? caretSpec =
+            showCaret && caretRanges.isNotEmpty
+            ? ShapedParagraphCaretSpec(
+                utf16Start: caretRanges[caret].start,
+                utf16End: caretRanges[caret].end,
+                color: Theme.of(
+                  context,
+                ).colorScheme.primary.withValues(alpha: 0.25),
+                cornerRadius: 2,
+                filled: true,
+              )
+            : null;
 
         SubtitleListCharHit? hitAt({
           required Offset localPosition,
@@ -487,10 +467,8 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
           },
           child: _withLookupHighlight(
             context,
-            textSpan: textSpan,
             textDirection: textDirection,
-            textScaler: textScaler,
-            maxWidth: maxWidth,
+            caretSpec: caretSpec,
             child: RichText(
               // BUG-872：稳定 key 让 [_hitTestRows] 能按 builder 下标取到本行 RenderParagraph
               // 反查字符命中（供查词浮层 dismiss barrier 切换查词 + 列表 Shift-悬停 / keydown）。
@@ -521,14 +499,13 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
     return TextSpan(style: effectiveStyle, children: <InlineSpan>[rich]);
   }
 
-  /// 没有高亮时原样返回 [child]（调用方的组件树零变化）；有高亮时在字形之下
-  /// 垫一层画底色带的 [CustomPaint]。
+  /// 没有高亮与光标时原样返回 [child]（调用方的组件树零变化）；有高亮或键盘光标时
+  /// 由 [ShapedParagraphDecoration] 直接读 [RenderParagraph] 画底色带（方向感知圆角，
+  /// 不另建 `TextPainter`，不打断连写塑形）。
   Widget _withLookupHighlight(
     BuildContext context, {
-    required InlineSpan textSpan,
     required TextDirection textDirection,
-    required TextScaler textScaler,
-    required double maxWidth,
+    required ShapedParagraphCaretSpec? caretSpec,
     required Widget child,
   }) {
     final SubtitleTranscriptHighlightRange? range =
@@ -536,20 +513,24 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
           widget.text,
           widget.lookupHighlight,
         );
-    if (range == null) return child;
-    return CustomPaint(
-      key: const ValueKey<String>('subtitle-transcript-lookup-highlight'),
-      painter: _SubtitleTranscriptHighlightPainter(
-        textSpan: textSpan,
-        textDirection: textDirection,
-        textScaler: textScaler,
-        maxWidth: maxWidth,
-        start: range.start,
-        end: range.start + range.count,
-        color: Theme.of(context).colorScheme.primary.withValues(
-          alpha: kSubtitleTranscriptHighlightAlpha,
-        ),
-      ),
+    final ShapedParagraphHighlightSpec? highlightSpec = range == null
+        ? null
+        : ShapedParagraphHighlightSpec(
+            utf16Start: range.start,
+            utf16End: range.start + range.count,
+            color: Theme.of(context).colorScheme.primary.withValues(
+              alpha: kSubtitleTranscriptHighlightAlpha,
+            ),
+            textDirection: textDirection,
+            cornerRadius: kSubtitleTranscriptHighlightRadius,
+          );
+    if (highlightSpec == null && caretSpec == null) return child;
+    return ShapedParagraphDecoration(
+      key: highlightSpec != null
+          ? const ValueKey<String>('subtitle-transcript-lookup-highlight')
+          : null,
+      highlight: highlightSpec,
+      caret: caretSpec,
       child: child,
     );
   }
@@ -574,81 +555,6 @@ SubtitleTranscriptHighlightRange? subtitleTranscriptHighlightUtf16Range(
   );
   final int start = starts[highlight.start];
   return (start: start, count: ends[last] - start);
-}
-
-/// 在段落字形之下画被查词的底色带：同一视觉行的字形盒合成一段，整词首段收左
-/// 圆角、末段收右圆角（跨行时中间断开处方角），与视频底部字幕的高亮同形。
-class _SubtitleTranscriptHighlightPainter extends CustomPainter {
-  _SubtitleTranscriptHighlightPainter({
-    required this.textSpan,
-    required this.textDirection,
-    required this.textScaler,
-    required this.maxWidth,
-    required this.start,
-    required this.end,
-    required this.color,
-  });
-
-  final InlineSpan textSpan;
-  final TextDirection textDirection;
-  final TextScaler textScaler;
-  final double maxWidth;
-  final int start;
-  final int end;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final TextPainter painter = TextPainter(
-      text: textSpan,
-      textAlign: TextAlign.start,
-      textDirection: textDirection,
-      textScaler: textScaler,
-    );
-    try {
-      // 与 RichText 同一组约束排版，换行位置一致。
-      painter.layout(maxWidth: maxWidth);
-      final List<Rect> runs = <Rect>[];
-      for (final TextBox box in painter.getBoxesForSelection(
-        TextSelection(baseOffset: start, extentOffset: end),
-      )) {
-        final Rect rect = box.toRect();
-        if (runs.isNotEmpty &&
-            (runs.last.center.dy - rect.center.dy).abs() < rect.height / 2) {
-          runs.last = runs.last.expandToInclude(rect);
-        } else {
-          runs.add(rect);
-        }
-      }
-      final Paint paint = Paint()..color = color;
-      const Radius radius = Radius.circular(kSubtitleTranscriptHighlightRadius);
-      for (int i = 0; i < runs.length; i++) {
-        final bool first = i == 0, last = i == runs.length - 1;
-        canvas.drawRRect(
-          RRect.fromRectAndCorners(
-            runs[i],
-            topLeft: first ? radius : Radius.zero,
-            bottomLeft: first ? radius : Radius.zero,
-            topRight: last ? radius : Radius.zero,
-            bottomRight: last ? radius : Radius.zero,
-          ),
-          paint,
-        );
-      }
-    } finally {
-      painter.dispose();
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SubtitleTranscriptHighlightPainter oldDelegate) =>
-      oldDelegate.start != start ||
-      oldDelegate.end != end ||
-      oldDelegate.color != color ||
-      oldDelegate.maxWidth != maxWidth ||
-      oldDelegate.textDirection != textDirection ||
-      oldDelegate.textScaler != textScaler ||
-      oldDelegate.textSpan != textSpan;
 }
 
 /// Shared sidebar row spacing, current-line color and optional action columns.

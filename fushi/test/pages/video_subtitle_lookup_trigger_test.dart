@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -345,7 +346,7 @@ void main() {
           WidgetTester tester,
         ) async {
           final _Harness h = await _pump(tester, trigger);
-          await _perform(tester, gesture, tester.getCenter(find.text('幕')));
+          await _perform(tester, gesture, shapedGraphemeCenter(tester, '幕'));
           expect(h.result, onSubtitle[trigger]![gesture]);
           if (h.lookups.isNotEmpty) expect(h.lookups.toSet(), <int>{1});
           await _unmount(tester);
@@ -367,9 +368,9 @@ void main() {
         tester,
         VideoSubtitleLookupTrigger.longPress,
       );
-      await _perform(tester, _Gesture.tap, tester.getCenter(find.text('幕')));
+      await _perform(tester, _Gesture.tap, shapedGraphemeCenter(tester, '幕'));
       expect(h.controlsVisible.value, isTrue);
-      await _perform(tester, _Gesture.tap, tester.getCenter(find.text('幕')));
+      await _perform(tester, _Gesture.tap, shapedGraphemeCenter(tester, '幕'));
       expect(h.controlsVisible.value, isFalse);
       expect(h.lookups, isEmpty);
       await _unmount(tester);
@@ -382,7 +383,7 @@ void main() {
         tester,
         VideoSubtitleLookupTrigger.doubleTap,
       );
-      final Rect glyph = tester.getRect(find.text('幕'));
+      final Rect glyph = shapedGraphemeRect(tester, '幕');
       await tester.tapAt(glyph.topCenter - const Offset(0, 30));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tapAt(glyph.topCenter + const Offset(0, 6));
@@ -406,7 +407,7 @@ void main() {
       await _perform(
         tester,
         _Gesture.tap,
-        tester.getCenter(find.text('幕')),
+        shapedGraphemeCenter(tester, '幕'),
         kind: PointerDeviceKind.mouse,
       );
       expect(h.lookups, <int>[1]);
@@ -422,7 +423,7 @@ void main() {
       VideoSubtitleLookupTrigger.longPress,
       platform: TargetPlatform.windows,
     );
-    final Offset at = tester.getCenter(find.text('幕'));
+    final Offset at = shapedGraphemeCenter(tester, '幕');
     await _perform(tester, _Gesture.tap, at);
     expect(h.controlsVisible.value, isTrue);
     await _perform(tester, _Gesture.tap, at);
@@ -453,7 +454,7 @@ void main() {
           VideoSubtitleLookupTrigger.longPress,
         );
         final TestGesture press = await tester.startGesture(
-          tester.getCenter(find.text('幕')),
+          shapedGraphemeCenter(tester, '幕'),
         );
         await tester.pump(const Duration(milliseconds: 200));
         await apply(tester, h);
@@ -469,7 +470,7 @@ void main() {
       testWidgets('默认单击按下到抬起之间${change.key}', (WidgetTester tester) async {
         final _Harness h = await _pump(tester, VideoSubtitleLookupTrigger.tap);
         final TestGesture press = await tester.startGesture(
-          tester.getCenter(find.text('幕')),
+          shapedGraphemeCenter(tester, '幕'),
         );
         await apply(tester, h);
         await press.up();
@@ -485,7 +486,7 @@ void main() {
         tester,
         VideoSubtitleLookupTrigger.doubleTap,
       );
-      final Offset at = tester.getCenter(find.text('幕'));
+      final Offset at = shapedGraphemeCenter(tester, '幕');
       final TestGesture first = await tester.startGesture(at);
       h.subtitles.debugUpdateCueForPosition(9000);
       await tester.pump(const Duration(milliseconds: 20));
@@ -502,7 +503,7 @@ void main() {
 
   testWidgets('默认单击抬手即查，不等双击窗口', (WidgetTester tester) async {
     final _Harness h = await _pump(tester, VideoSubtitleLookupTrigger.tap);
-    await tester.tapAt(tester.getCenter(find.text('幕')));
+    await tester.tapAt(shapedGraphemeCenter(tester, '幕'));
     // 没有 pump：抬手的同一次派发里就已查词。
     expect(h.lookups, <int>[1]);
     expect(h.lookupPointers, isEmpty);
@@ -523,10 +524,10 @@ void main() {
           WidgetTester tester,
         ) async {
           final _Harness h = await _pump(tester, trigger);
-          final Offset at = tester.getCenter(find.text('幕'));
+          final Offset at = shapedGraphemeCenter(tester, '幕');
           h.subtitles.debugUpdateCueForPosition(9000);
           await tester.pump();
-          expect(find.text('幕'), findsNothing);
+          expect(shapedGraphemePassCount(tester, '幕'), 0);
           await _perform(tester, gesture, at);
           expect(h.result, expected);
           expect(h.tapPointers, isEmpty);
@@ -543,7 +544,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final _Harness h = await _pump(tester, trigger);
-      await _perform(tester, _Gesture.tap, tester.getCenter(find.text('幕')));
+      await _perform(tester, _Gesture.tap, shapedGraphemeCenter(tester, '幕'));
       expect(
         h.tapPointers,
         hasLength(trigger == VideoSubtitleLookupTrigger.tap ? 0 : 1),

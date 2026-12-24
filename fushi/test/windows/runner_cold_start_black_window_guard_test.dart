@@ -2,12 +2,25 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// Guards the native backdrop and first-frame startup presentation contract.
 void main() {
   late String cpp;
   late String mainDart;
+  late DartSource mainAst;
+
+  String cppBlock(String src, String signature) {
+    final int at = src.indexOf(signature);
+    expect(at, isNonNegative, reason: 'missing $signature');
+    return balancedBlockFrom(
+      src,
+      at,
+      lexicon: SourceLexicon.dart,
+      what: signature,
+    );
+  }
 
   setUpAll(() {
     // Comments masked (blanked in place, offsets preserved): the runner's own
@@ -18,6 +31,7 @@ void main() {
       File('windows/runner/win32_window.cpp').readAsStringSync(),
     );
     mainDart = maskComments(File('lib/app_main.dart').readAsStringSync());
+    mainAst = DartSource.file('lib/app_main.dart');
   });
 
   group('TODO-959 direction 1: non-black splash fill before the first frame', () {
@@ -68,15 +82,16 @@ void main() {
       );
       final int nextCaseAt = cpp.indexOf('case WM_ACTIVATE:', eraseAt);
       expect(nextCaseAt, greaterThan(eraseAt));
-      final String eraseBody = cpp.substring(eraseAt, nextCaseAt);
+      final int paintAt = cpp.indexOf('PaintBackdrop(', eraseAt);
       expect(
-        eraseBody.contains('PaintBackdrop('),
-        isTrue,
+        paintAt,
+        allOf(greaterThan(eraseAt), lessThan(nextCaseAt)),
         reason: 'WM_ERASEBKGND must paint the splash/backdrop brush.',
       );
+      final int breakAt = cpp.indexOf('break;', eraseAt);
       expect(
-        eraseBody.contains('break;'),
-        isFalse,
+        breakAt < 0 || breakAt > nextCaseAt,
+        isTrue,
         reason:
             'falling through to DefWindowProc with no class brush '
             'leaves the cold-start window unpainted (TODO-959).',
@@ -85,30 +100,28 @@ void main() {
   });
 
   group('startup window stays hidden until a usable frame is rasterized', () {
-    test('normal launches omit WS_VISIBLE while test windows keep rendering', () {
-      final int decide = cpp.indexOf('const DWORD window_style =');
-      final int created = cpp.indexOf('CreateWindowEx(', decide);
-      expect(decide, isNonNegative);
-      expect(created, greaterThan(decide));
-      final String style = cpp.substring(decide, created);
-      expect(
-        style,
-        contains(
+    test(
+      'normal launches omit WS_VISIBLE while test windows keep rendering',
+      () {
+        final int decide = cpp.indexOf('const DWORD window_style =');
+        final int created = cpp.indexOf('CreateWindowEx(', decide);
+        expect(decide, isNonNegative);
+        expect(created, greaterThan(decide));
+        final int exprAt = cpp.indexOf(
           '(hidden ? (WS_OVERLAPPEDWINDOW | WS_VISIBLE) : WS_OVERLAPPEDWINDOW)',
-        ),
-      );
-      expect(cpp.indexOf('window_style', created), greaterThan(created));
-    });
+          decide,
+        );
+        expect(exprAt, allOf(greaterThan(decide), lessThan(created)));
+        expect(cpp.indexOf('window_style', created), greaterThan(created));
+      },
+    );
 
     test('Dart reveals and focuses only after the first usable frame', () {
-      final int start = mainDart.indexOf('void _scheduleStartupFrameRelease()');
-      final int end = mainDart.indexOf(
-        'void _scheduleInitialThemeAnimationRestore()',
-        start,
-      );
-      expect(start, isNonNegative);
-      expect(end, greaterThan(start));
-      final String body = mainDart.substring(start, end);
+      final String body = <String>[
+        mainAst.code(mainAst.body('_scheduleStartupFrameRelease')),
+        mainAst.code(mainAst.body('_releaseStartupFrame')),
+        mainAst.code(mainAst.body('_revealStartupWindow')),
+      ].join('\n');
       final int allow = body.indexOf('binding.allowFirstFrame()');
       final int raster = body.indexOf(
         'await binding.waitUntilFirstFrameRasterized',
@@ -132,16 +145,7 @@ void main() {
     test(
       'a failed release still allows the frame once and shows the window',
       () {
-        final int start = mainDart.indexOf(
-          'Future<void> _releaseStartupFrame()',
-        );
-        final int end = mainDart.indexOf(
-          'Future<void> _revealStartupWindow()',
-          start,
-        );
-        expect(start, isNonNegative);
-        expect(end, greaterThan(start));
-        final String body = mainDart.substring(start, end);
+        final String body = mainAst.code(mainAst.body('_releaseStartupFrame'));
         final int catchAt = body.indexOf('} catch (e) {');
         expect(catchAt, isNonNegative);
         final String catchBody = body.substring(catchAt);
@@ -172,14 +176,10 @@ void main() {
         cpp,
         contains('child_content_ == nullptr || startup_window_preparation_'),
       );
-      final int start = cpp.indexOf(
+      final String body = cppBlock(
+        cpp,
         'void Win32Window::EndStartupWindowPreparation()',
       );
-      final int end = cpp.indexOf(
-        'void Win32Window::ArmStuckDeferralWatchdog()',
-        start,
-      );
-      final String body = cpp.substring(start, end);
       expect(
         body.indexOf('startup_window_preparation_ = false'),
         lessThan(body.indexOf('SyncChildToClientArea()')),
@@ -220,9 +220,7 @@ void main() {
 
     test('the runner cloaks the hidden-launch window right after creating '
         'it', () {
-      final int start = cpp.indexOf('bool Win32Window::CreateAndShow(');
-      expect(start, isNonNegative);
-      final String body = cpp.substring(start, cpp.indexOf('\n}\n', start));
+      final String body = cppBlock(cpp, 'bool Win32Window::CreateAndShow(');
       final int create = body.indexOf('CreateWindowEx(');
       final int cloak = body.indexOf('ShouldCloakAtCreation(hidden)');
       expect(create, isNonNegative);
@@ -233,20 +231,17 @@ void main() {
     });
 
     test('the reveal lifts the cloak and the watchdog can force it', () {
-      final int start = cpp.indexOf('void Win32Window::RevealStartupWindow()');
-      expect(start, isNonNegative);
-      final String body = cpp.substring(start, cpp.indexOf('\n}\n', start));
+      final String body = cppBlock(
+        cpp,
+        'void Win32Window::RevealStartupWindow()',
+      );
       expect(body, contains('startup_cloaked_ = false;'));
       expect(body, contains('DWMWA_CLOAK'));
       expect(body, contains('ShowWindow(window_handle_, SW_SHOW)'));
       expect(cpp, contains('message == ::fushi::ForceStartupRevealMessage()'));
-      final int channel = flutterWindowCpp.indexOf(
+      final String handler = cppBlock(
+        flutterWindowCpp,
         'void FlutterWindow::WindowShowStartupWindow(',
-      );
-      expect(channel, isNonNegative);
-      final String handler = flutterWindowCpp.substring(
-        channel,
-        flutterWindowCpp.indexOf('result->Success();', channel),
       );
       expect(handler, contains('RevealStartupWindow();'));
       expect(handler, contains('SetForegroundWindow('));
@@ -263,11 +258,7 @@ void main() {
         channelDart,
         contains('FushiWindowMethods.showStartupWindow.isSupported'),
       );
-      final int start = mainDart.indexOf('Future<void> _revealStartupWindow()');
-      final int end = mainDart.indexOf(
-        'Future<void> _revealStartupWindowFallback()',
-      );
-      final String body = mainDart.substring(start, end);
+      final String body = mainAst.code(mainAst.body('_revealStartupWindow'));
       final int reveal = body.indexOf(
         'await WindowCaptionChannel.showStartupWindow()',
       );

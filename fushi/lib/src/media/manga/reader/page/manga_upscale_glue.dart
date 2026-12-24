@@ -240,6 +240,9 @@ class MangaUpscaleGlue {
         FushiToast.show(msg: t.manga_reader_ai_upscale_downloading);
       case MangaUpscaleNotice.lightOnly:
         FushiToast.show(msg: t.manga_reader_ai_upscale_light_only);
+      case MangaUpscaleNotice.cpuFallback:
+        // 详细退回原因 toast 文案随后续 UI 透明化 PR 补齐，此处保持 switch 完备。
+        break;
       case MangaUpscaleNotice.unavailable:
         FushiToast.show(
           msg: t.manga_reader_ai_upscale_unavailable,

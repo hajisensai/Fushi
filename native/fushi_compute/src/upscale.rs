@@ -38,6 +38,8 @@ pub const EVENT_CANCELLED: i32 = 4;
 /// 事件：模型加载失败，token = 失败的那一代配置（[ffc_upscale_configure] 交出的代际）。调用方只在它等于
 /// 自己启用时拿到的代际才按「不可用」处理：换档后旧代迟到的失败不能关掉新档。
 pub const EVENT_MODELS_FAILED: i32 = 5;
+/// 事件：轻量档在请求的 GPU 后端上加载失败，已自动退回 CPU（token = 当前代际，原因在 [ffc_upscale_last_error]）。
+pub const EVENT_BACKEND_FALLBACK: i32 = 6;
 
 /// [ffc_upscale_submit] 的返回值：缓存里已经有了，不入队（也不发事件）。
 pub const UPSCALE_ALREADY_CACHED: i32 = 1;
@@ -73,15 +75,15 @@ const ARTCNN_ALIGN: usize = 1;
 /// 事件发往的 Dart 端口：每条消息是 `[kind, token]`（见 [crate::dart_port]，BUG-5413）。
 type Callback = DartPort;
 
-/// 这一档在这个后端上能不能跑（设计文档 §4.2 实测）：
+/// 这一档在这个后端上能不能跑（设计文档 §4.2 + #5547 真机实测）：
 /// - 轻量档（ArtCNN）各后端都行；
-/// - 高质量档（swin_unet）只在 DirectML 上：CPU 一页 50～90 秒不可用；CoreML（ORT 1.23，MLProgram）建
-///   swin 会话报「Failed to build the model execution plan … error code: -14」（各 compute units 都一样），
-///   NeuralNetwork 格式则段错误；XNNPACK / 安卓未实测。
+/// - 高质量档（swin_unet）支持 DirectML 与 CUDA（RTX 4060 CUDA 单块 406 ms，比 DirectML 540 ms 更快，
+///   与 CPU 均值差 1.6e-4）；CPU 一页 50～90 秒不可用；CoreML（ORT 1.23，MLProgram）建 swin 会话报
+///   error code -14，NeuralNetwork 格式段错误；XNNPACK / 安卓未实测。
 fn tier_supported(tier: Tier, backend: Backend) -> bool {
     match tier {
         Tier::Light => true,
-        Tier::High => backend == Backend::DirectMl,
+        Tier::High => matches!(backend, Backend::DirectMl | Backend::Cuda),
     }
 }
 
@@ -206,14 +208,14 @@ fn cpu_threads() -> usize {
         .unwrap_or(2)
 }
 
-fn load_nets(config: &Config) -> Result<Nets, String> {
+fn load_nets_with_backend(config: &Config, backend: Backend) -> Result<Nets, String> {
     let threads = cpu_threads();
     let load = |path: &Path,
                 align: usize,
                 spec: TileSpec|
      -> Result<(Box<dyn SrNet + Send>, TileSpec), String> {
         let calib = spec.tile + 2 * spec.ctx + 64;
-        let net = OnnxSr::load(path, config.backend, align, calib, threads)?;
+        let net = OnnxSr::load(path, backend, align, calib, threads)?;
         Ok((Box::new(net), spec))
     };
     match config.tier {
@@ -236,6 +238,32 @@ fn load_nets(config: &Config) -> Result<Nets, String> {
     }
 }
 
+/// 加载这一代配置的模型；返回 `(模型, 若退回 CPU 时的原因)`。
+///
+/// 轻量档（ArtCNN）在 GPU 上加载失败时自动退回 CPU 并把 GPU 失败原因报上去（不静默、也不让整个超分
+/// 不可用）；高质量档（swin_unet）在 CPU 上单页 50~90 秒不可用，不退 CPU，直接报失败。
+fn load_nets(config: &Config) -> Result<(Nets, Option<String>), String> {
+    match load_nets_with_backend(config, config.backend) {
+        Ok(nets) => Ok((nets, None)),
+        Err(gpu_err) if config.tier == Tier::Light && config.backend != Backend::Cpu => {
+            let nets = load_nets_with_backend(config, Backend::Cpu).map_err(|cpu_err| {
+                format!(
+                    "{:?} failed ({gpu_err}); CPU fallback failed ({cpu_err})",
+                    config.backend
+                )
+            })?;
+            Ok((
+                nets,
+                Some(format!(
+                    "upscale Light on {:?} failed, using CPU: {gpu_err}",
+                    config.backend
+                )),
+            ))
+        }
+        Err(e) => Err(format!("{:?} ({:?}): {e}", config.tier, config.backend)),
+    }
+}
+
 fn worker_loop(engine: &Engine) {
     run_worker(engine, |config: &Config| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load_nets(config)))
@@ -243,9 +271,29 @@ fn worker_loop(engine: &Engine) {
     });
 }
 
+/// 退回 CPU：记原因、通知当前登记的端口（token = 代际）。
+fn report_fallback(engine: &Engine, generation: u64, reason: &str) {
+    log_error(reason);
+    let current = engine
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .callback;
+    emit(current, EVENT_BACKEND_FALLBACK, generation);
+}
+
+/// 算一页。一页出 panic 不能带走工作线程（之后所有页都不会再做）：按这页失败处理、记下原因。
+fn process_job(job: &Job, nets: &mut Nets) -> Result<Outcome, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pipeline::process(&job.data, &job.boxes, nets)
+    }))
+    .unwrap_or_else(|p| Err(format!("panic: {}", panic_message(p.as_ref()))))
+}
+
 /// 工作线程本体（`load` 可注入：测试里用它卡住 / 失败模型加载，复现代际交错）。
-fn run_worker(engine: &Engine, load: impl Fn(&Config) -> Result<Nets, String>) {
-    let mut nets: Option<(u64, Nets)> = None;
+fn run_worker(engine: &Engine, load: impl Fn(&Config) -> Result<(Nets, Option<String>), String>) {
+    // `(代际, 模型, 是否跑在加速后端上)`。
+    let mut nets: Option<(u64, Nets, bool)> = None;
     loop {
         let (job, config, generation, callback) = {
             let mut state = engine.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -267,7 +315,13 @@ fn run_worker(engine: &Engine, load: impl Fn(&Config) -> Result<Nets, String>) {
         if nets.as_ref().map(|n| n.0) != Some(generation) {
             nets = None;
             match load(&config) {
-                Ok(loaded) => nets = Some((generation, loaded)),
+                Ok((loaded, fallback)) => {
+                    let accelerated = config.backend != Backend::Cpu && fallback.is_none();
+                    if let Some(reason) = fallback {
+                        report_fallback(engine, generation, &reason);
+                    }
+                    nets = Some((generation, loaded, accelerated));
+                }
                 Err(e) => {
                     log_error(&format!("load models: {e}"));
                     // 失败归属发起加载的那一代配置：只有它仍是当前代时才记「这代不可用」、清队列（队列里
@@ -293,12 +347,31 @@ fn run_worker(engine: &Engine, load: impl Fn(&Config) -> Result<Nets, String>) {
                 }
             }
         }
-        let (_, loaded) = nets.as_mut().expect("nets loaded");
-        // 一页出 panic 不能带走工作线程（之后所有页都不会再做）：按这页失败处理、记下原因。
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            pipeline::process(&job.data, &job.boxes, loaded)
-        }))
-        .unwrap_or_else(|p| Err(format!("panic: {}", panic_message(p.as_ref()))));
+        let (_, loaded, accelerated) = nets.as_mut().expect("nets loaded");
+        let mut outcome = process_job(&job, loaded);
+        // 轻量档建好会话之后才在 GPU 上跑失败（显存被占满、驱动重置）：换 CPU 重算这页。CPU 算成了说明
+        // 坏的是 GPU，这一代之后都用 CPU；CPU 也不成是这页本身的问题，GPU 会话留着。高质量档 CPU 上
+        // 不可用（[tier_supported]），照这页失败报。
+        if let (Err(gpu_err), true, Tier::Light) = (&outcome, *accelerated, config.tier) {
+            let cpu = Config {
+                backend: Backend::Cpu,
+                ..config.clone()
+            };
+            match load(&cpu) {
+                Ok((mut on_cpu, _)) => {
+                    if let Ok(done) = process_job(&job, &mut on_cpu) {
+                        let reason = format!(
+                            "upscale Light on {:?} failed, using CPU: {gpu_err}",
+                            config.backend
+                        );
+                        report_fallback(engine, generation, &reason);
+                        nets = Some((generation, on_cpu, false));
+                        outcome = Ok(done);
+                    }
+                }
+                Err(e) => log_error(&format!("load CPU models: {e}")),
+            }
+        }
         let kind = match outcome {
             Ok(Outcome::Done(jpeg)) => {
                 match store_result(engine, &job.key, &jpeg, |pending, bytes| {
@@ -520,7 +593,7 @@ pub unsafe extern "C" fn ffc_upscale_start(
     })
 }
 
-/// 本进程的 ORT 能不能用这个后端（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK）。1 = 能，0 = 不能
+/// 本进程的 ORT 能不能用这个后端（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK / 4 CUDA）。1 = 能，0 = 不能
 /// （含 ORT 还没接上）。
 #[no_mangle]
 pub extern "C" fn ffc_upscale_backend_available(backend: u32) -> i32 {
@@ -530,7 +603,7 @@ pub extern "C" fn ffc_upscale_backend_available(backend: u32) -> i32 {
     })
 }
 
-/// 这一档（1 轻量 / 2 高质量）在这个后端（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK）上能不能跑：1 能，0 不能
+/// 这一档（1 轻量 / 2 高质量）在这个后端（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK / 4 CUDA）上能不能跑：1 能，0 不能
 /// （[tier_supported]）。调用方据此在下载模型之前就决定降档。
 #[no_mangle]
 pub extern "C" fn ffc_upscale_tier_supported(tier: u32, backend: u32) -> i32 {
@@ -883,13 +956,14 @@ mod tests {
         }
     }
 
-    /// `FUSHI_UPSCALE_BACKEND` = cpu / dml / coreml / xnnpack。
+    /// `FUSHI_UPSCALE_BACKEND` = cpu / dml / coreml / xnnpack / cuda。
     fn env_backend() -> Option<Backend> {
         match std::env::var("FUSHI_UPSCALE_BACKEND").ok()?.as_str() {
             "cpu" => Some(Backend::Cpu),
             "dml" => Some(Backend::DirectMl),
             "coreml" => Some(Backend::CoreMl),
             "xnnpack" => Some(Backend::Xnnpack),
+            "cuda" => Some(Backend::Cuda),
             _ => None,
         }
     }
@@ -943,7 +1017,8 @@ mod tests {
                 }),
             };
             let t0 = Instant::now();
-            let mut nets = load_nets(&config).unwrap();
+            let (mut nets, fallback) = load_nets(&config).unwrap();
+            assert!(fallback.is_none(), "unexpected fallback: {fallback:?}");
             let load = t0.elapsed().as_secs_f64();
             let t1 = Instant::now();
             let out = pipeline::upscale_pixels(
@@ -1028,7 +1103,9 @@ mod tests {
             status::NULL_ARGUMENT
         );
         assert_eq!(ffc_upscale_tier_supported(1, 2), 1);
+        assert_eq!(ffc_upscale_tier_supported(1, 4), 1);
         assert_eq!(ffc_upscale_tier_supported(2, 1), 1);
+        assert_eq!(ffc_upscale_tier_supported(2, 4), 1);
         assert_eq!(ffc_upscale_tier_supported(2, 0), 0);
         assert_eq!(ffc_upscale_tier_supported(2, 2), 0);
         assert_eq!(ffc_upscale_tier_supported(9, 0), 0);
@@ -1274,6 +1351,185 @@ mod tests {
             ]
         );
         drop(release_tx);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn light_tier_gpu_fallback_emits_event_and_still_processes_pages() {
+        use crate::dart_port::testing::{port, received};
+        use std::time::Duration;
+        const FALLBACK_PORT: i64 = 8201;
+        struct Identity2x;
+        impl SrNet for Identity2x {
+            fn channels(&self) -> usize {
+                1
+            }
+            fn scale(&self) -> usize {
+                2
+            }
+            fn offset(&self) -> usize {
+                0
+            }
+            fn align(&self) -> usize {
+                1
+            }
+            fn infer(
+                &mut self,
+                _input: &[f32],
+                h: usize,
+                w: usize,
+            ) -> Result<(Vec<f32>, usize, usize), String> {
+                Ok((vec![0.5; 4 * h * w], 2 * h, 2 * w))
+            }
+        }
+        let (engine, dir) = test_engine("fallback", Some(port(FALLBACK_PORT)));
+        let g = engine.configure(Config {
+            tier: Tier::Light,
+            backend: Backend::Cuda,
+            inside: None,
+            outside: PathBuf::from("artcnn.onnx"),
+        });
+        // Minimal 4x4 PNG with one text box so Light tier doesn't skip it.
+        let mut png = Vec::new();
+        image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(4, 4, image::Luma([128])))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            engine.submit(Job {
+                token: 77,
+                key: "l|fb".into(),
+                page: 0,
+                data: png,
+                boxes: vec![[0.0, 0.0, 0.5, 0.5]],
+            }),
+            status::OK
+        );
+        let worker = Arc::clone(&engine);
+        thread::spawn(move || {
+            run_worker(&worker, move |_: &Config| {
+                Ok((
+                    Nets {
+                        tier: Tier::Light,
+                        inside: None,
+                        outside: (Box::new(Identity2x), ARTCNN_SPEC),
+                    },
+                    Some("upscale Light on Cuda failed, using CPU: injected".into()),
+                ))
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !received(FALLBACK_PORT).contains(&vec![EVENT_DONE as i64, 77]) {
+            assert!(Instant::now() < deadline, "fallback page never completed");
+            thread::yield_now();
+        }
+        let seen = received(FALLBACK_PORT);
+        assert!(
+            seen.contains(&vec![EVENT_BACKEND_FALLBACK as i64, g as i64]),
+            "{seen:?}"
+        );
+        assert!(seen.contains(&vec![EVENT_DONE as i64, 77]), "{seen:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 会话建好之后 GPU 才跑失败（显存不够 / 驱动重置）：这页换 CPU 重算、之后都用 CPU、只报一次。
+    /// 页本身坏（CPU 也不成）不算 GPU 的错：照页失败报，不换后端。
+    #[test]
+    fn light_tier_gpu_run_failure_redoes_the_page_on_cpu() {
+        use crate::dart_port::testing::{port, received};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+        const RUN_PORT: i64 = 8202;
+        struct Net {
+            fails: bool,
+        }
+        impl SrNet for Net {
+            fn channels(&self) -> usize {
+                1
+            }
+            fn scale(&self) -> usize {
+                2
+            }
+            fn offset(&self) -> usize {
+                0
+            }
+            fn align(&self) -> usize {
+                1
+            }
+            fn infer(
+                &mut self,
+                _input: &[f32],
+                h: usize,
+                w: usize,
+            ) -> Result<(Vec<f32>, usize, usize), String> {
+                if self.fails {
+                    return Err("out of memory".into());
+                }
+                Ok((vec![0.5; 4 * h * w], 2 * h, 2 * w))
+            }
+        }
+        let (engine, dir) = test_engine("run_fallback", Some(port(RUN_PORT)));
+        let g = engine.configure(Config {
+            tier: Tier::Light,
+            backend: Backend::Cuda,
+            inside: None,
+            outside: PathBuf::from("artcnn.onnx"),
+        });
+        let mut png = Vec::new();
+        image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(4, 4, image::Luma([128])))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let page = |token: u64, data: Vec<u8>| Job {
+            token,
+            key: format!("l|{token}"),
+            page: 0,
+            data,
+            boxes: vec![[0.0, 0.0, 0.5, 0.5]],
+        };
+        let gpu_loads = Arc::new(AtomicUsize::new(0));
+        let loads = Arc::clone(&gpu_loads);
+        let worker = Arc::clone(&engine);
+        thread::spawn(move || {
+            run_worker(&worker, move |c: &Config| {
+                let gpu = c.backend != Backend::Cpu;
+                loads.fetch_add(gpu as usize, Ordering::SeqCst);
+                Ok((
+                    Nets {
+                        tier: Tier::Light,
+                        inside: None,
+                        outside: (Box::new(Net { fails: gpu }), ARTCNN_SPEC),
+                    },
+                    None,
+                ))
+            })
+        });
+        let settle = |token: u64, kind: i32| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !received(RUN_PORT).contains(&vec![kind as i64, token as i64]) {
+                assert!(
+                    Instant::now() < deadline,
+                    "page {token}: {:?}",
+                    received(RUN_PORT)
+                );
+                thread::yield_now();
+            }
+        };
+        let fallbacks = || {
+            received(RUN_PORT)
+                .into_iter()
+                .filter(|m| m == &vec![EVENT_BACKEND_FALLBACK as i64, g as i64])
+                .count()
+        };
+        // 坏页：CPU 也解不开，不怪 GPU。
+        assert_eq!(engine.submit(page(1, vec![1])), status::OK);
+        settle(1, EVENT_FAILED);
+        assert_eq!(fallbacks(), 0);
+        // 好页：GPU 跑失败，CPU 重算出来；下一页直接在 CPU 上，不再试 GPU、不重复报。
+        assert_eq!(engine.submit(page(2, png.clone())), status::OK);
+        settle(2, EVENT_DONE);
+        assert_eq!(engine.submit(page(3, png)), status::OK);
+        settle(3, EVENT_DONE);
+        assert_eq!(fallbacks(), 1);
+        assert_eq!(gpu_loads.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -100,13 +100,13 @@ void main() {
     expect(bounds.width, closeTo(200, 1e-6));
     expect(bounds.height, closeTo(100, 1e-6));
     // 对白照常渲染。
-    expect(find.text('T'), findsWidgets);
+    expect(find.text('That is why.'), findsWidgets);
   });
 
   testWidgets('respect OFF（纯字幕模式）：不画图形', (WidgetTester tester) async {
     await _pump(tester, respect: false);
     expect(_painterFinder(), findsNothing);
-    expect(find.text('T'), findsWidgets);
+    expect(find.text('That is why.'), findsWidgets);
   });
 
   // 反馈 ZjYzWc8Wfz（BanG Dream S2E08 To-Do 招牌白底错位成白条）：字幕组遮罩是

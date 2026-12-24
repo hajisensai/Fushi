@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show GpuFallbackReason;
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
+import 'package:fushi_engine/ocr/ocr_inference.dart';
 
 import '../../helpers/engine_storage_sandbox.dart';
 import '../../helpers/real_until.dart';
@@ -29,6 +33,75 @@ class _LoopbackClient implements HttpClient {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 只认会话的假工厂：[failGpuRunAt] = GPU 会话第几次 run（从 1 数）起开始失败。
+class _FakeSessions implements OcrSessionFactory {
+  _FakeSessions({
+    this.failGpuCreate = false,
+    this.failGpuRunAt,
+    this.failCpu = false,
+  });
+
+  final bool failGpuCreate;
+  final int? failGpuRunAt;
+  final bool failCpu;
+  final List<_FakeSession> sessions = <_FakeSession>[];
+
+  /// 建 CPU 后备会话之前等它（测「建的过程中关掉」）。
+  Future<void> Function()? beforeCpu;
+
+  @override
+  Future<OcrSession> createSession(
+    String modelPath, {
+    required List<OcrExecutionProvider> providers,
+    void Function(OcrProviderResolution resolution)? onProviderResolved,
+    int? intraOpNumThreads,
+    Map<String, int>? freeDimensionOverrides,
+  }) => createOcrSessionWithProviderFallback<OcrSession>(
+    providers: providers,
+    onResolved: onProviderResolved,
+    create: (List<OcrExecutionProvider> effective) async {
+      final OcrExecutionProvider first = effective.first;
+      if (first == OcrExecutionProvider.cpu) {
+        await beforeCpu?.call();
+      } else if (failGpuCreate) {
+        throw Exception('no cuda device');
+      }
+      final _FakeSession session = _FakeSession(
+        first,
+        failFrom: first == OcrExecutionProvider.cpu
+            ? (failCpu ? 1 : null)
+            : failGpuRunAt,
+      );
+      sessions.add(session);
+      return session;
+    },
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeSession implements OcrSession {
+  _FakeSession(this.provider, {this.failFrom});
+
+  final OcrExecutionProvider provider;
+  final int? failFrom;
+  final List<List<int>> shapes = <List<int>>[];
+  int closes = 0;
+
+  @override
+  Future<Map<String, OcrTensor>> run(Map<String, OcrTensor> inputs) async {
+    shapes.add(inputs['images']!.shape);
+    if (failFrom != null && shapes.length >= failFrom!) {
+      throw Exception('${provider.name} run failed');
+    }
+    return <String, OcrTensor>{};
+  }
+
+  @override
+  Future<void> close() async => closes++;
 }
 
 void main() {
@@ -273,6 +346,158 @@ void main() {
       );
       expect((await partFile()).existsSync(), isFalse);
       expect((await mangaPanelModelFile()).existsSync(), isFalse);
+    });
+  });
+
+  group('selectMangaPanelProviders', () {
+    test('Windows CUDA 可用时优先 CUDA + CPU 兜底', () {
+      final picked = selectMangaPanelProviders(
+        isWindows: true,
+        isLinux: false,
+        available: const <OcrExecutionProvider>{
+          OcrExecutionProvider.cuda,
+          OcrExecutionProvider.directml,
+        },
+      );
+      expect(picked.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cuda,
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(picked.cpuReason, isNull);
+    });
+
+    test('Windows 只有 DirectML：有意留 CPU 并标明原因（建会话会卡住 UI isolate）', () {
+      final picked = selectMangaPanelProviders(
+        isWindows: true,
+        isLinux: false,
+        available: const <OcrExecutionProvider>{OcrExecutionProvider.directml},
+      );
+      expect(picked.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(picked.cpuReason, GpuFallbackReason.directMlNotUsed);
+    });
+
+    test('Linux 有 CUDA 走 CUDA；无 CUDA 与其他平台走 CPU 并标注 platformCpuOnly', () {
+      final linuxCuda = selectMangaPanelProviders(
+        isWindows: false,
+        isLinux: true,
+        available: const <OcrExecutionProvider>{OcrExecutionProvider.cuda},
+      );
+      expect(linuxCuda.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cuda,
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(linuxCuda.cpuReason, isNull);
+
+      final linuxCpu = selectMangaPanelProviders(
+        isWindows: false,
+        isLinux: true,
+        available: const <OcrExecutionProvider>{},
+      );
+      expect(linuxCpu.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(linuxCpu.cpuReason, GpuFallbackReason.platformCpuOnly);
+
+      final macos = selectMangaPanelProviders(
+        isWindows: false,
+        isLinux: false,
+        available: const <OcrExecutionProvider>{OcrExecutionProvider.coreml},
+      );
+      expect(macos.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(macos.cpuReason, GpuFallbackReason.platformCpuOnly);
+    });
+  });
+
+  group('openMangaPanelSession', () {
+    const List<OcrExecutionProvider> cuda = <OcrExecutionProvider>[
+      OcrExecutionProvider.cuda,
+      OcrExecutionProvider.cpu,
+    ];
+    final Map<String, OcrTensor> page = <String, OcrTensor>{
+      'images': OcrTensor.float32(Float32List(3), const <int>[1, 3, 1, 1]),
+    };
+
+    void expectCpu(String detail) {
+      final MangaPanelBackendStatus status = mangaPanelBackendStatus.value!;
+      expect(status.effective, OcrExecutionProvider.cpu);
+      expect(status.fallbackReason, GpuFallbackReason.runtimeError);
+      expect(status.detail, contains(detail));
+    }
+
+    test('CUDA 正常：空白页预跑一次，之后都在 GPU 上', () async {
+      final _FakeSessions f = _FakeSessions();
+      final OcrSession s = await openMangaPanelSession(f, 'm', providers: cuda);
+      await s.run(page);
+      expect(f.sessions.single.provider, OcrExecutionProvider.cuda);
+      expect(f.sessions.single.shapes, <List<int>>[
+        <int>[1, 3, 640, 640],
+        <int>[1, 3, 1, 1],
+      ]);
+      expect(
+        mangaPanelBackendStatus.value!.effective,
+        OcrExecutionProvider.cuda,
+      );
+      await s.close();
+      expect(f.sessions.single.closes, 1);
+    });
+
+    test('建会话就失败 / 预跑失败：换 CPU、关掉 GPU 会话、记原因', () async {
+      final _FakeSessions create = _FakeSessions(failGpuCreate: true);
+      await openMangaPanelSession(create, 'm', providers: cuda);
+      expect(create.sessions.single.provider, OcrExecutionProvider.cpu);
+      expect(create.sessions.single.shapes, isEmpty, reason: 'CPU 不预跑');
+      expectCpu('no cuda device');
+
+      final _FakeSessions warm = _FakeSessions(failGpuRunAt: 1);
+      final OcrSession s = await openMangaPanelSession(
+        warm,
+        'm',
+        providers: cuda,
+      );
+      expect(warm.sessions.map((_FakeSession s) => s.provider), cuda);
+      expect(warm.sessions.first.closes, 1);
+      expectCpu('cuda run failed');
+      await s.run(page);
+      expect(warm.sessions.first.shapes, hasLength(1), reason: '不再碰 GPU');
+      await s.close();
+      expect(warm.sessions.last.closes, 1);
+    });
+
+    test('翻到一半 GPU 才失败：那一页在 CPU 上重跑，之后都用 CPU', () async {
+      final _FakeSessions f = _FakeSessions(failGpuRunAt: 3);
+      final OcrSession s = await openMangaPanelSession(f, 'm', providers: cuda);
+      await s.run(page);
+      expect(f.sessions, hasLength(1));
+      await s.run(page);
+      await s.run(page);
+      expect(f.sessions, hasLength(2));
+      expect(f.sessions.first.closes, 1);
+      expect(f.sessions.last.shapes, <List<int>>[
+        <int>[1, 3, 1, 1],
+        <int>[1, 3, 1, 1],
+      ]);
+      expectCpu('cuda run failed');
+    });
+
+    test('CPU 也跑不了：失败照抛，会话都关掉', () async {
+      final _FakeSessions f = _FakeSessions(failGpuRunAt: 1, failCpu: true);
+      await expectLater(
+        openMangaPanelSession(f, 'm', providers: cuda),
+        throwsA(isA<Exception>()),
+      );
+      expect(f.sessions.map((_FakeSession s) => s.closes), <int>[1, 1]);
+    });
+
+    test('换 CPU 的过程中关掉：新建的会话当场关，不泄漏', () async {
+      final _FakeSessions f = _FakeSessions(failGpuRunAt: 2);
+      final OcrSession s = await openMangaPanelSession(f, 'm', providers: cuda);
+      f.beforeCpu = s.close;
+      await expectLater(s.run(page), throwsA(isA<Exception>()));
+      expect(f.sessions.map((_FakeSession s) => s.closes), <int>[1, 1]);
     });
   });
 }

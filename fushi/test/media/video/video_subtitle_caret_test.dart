@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../pages/video_fushi_page_source_corpus.dart';
@@ -121,10 +122,7 @@ void main() {
     }
 
     Finder caretRing() => find.byWidgetPredicate(
-      (Widget w) =>
-          w is Container &&
-          w.foregroundDecoration is BoxDecoration &&
-          (w.foregroundDecoration as BoxDecoration?)?.border != null,
+      (Widget w) => w is ShapedParagraphDecoration && w.caret != null,
     );
 
     testWidgets('caretEntryIndex 命中字符画光标环；null 不画', (tester) async {

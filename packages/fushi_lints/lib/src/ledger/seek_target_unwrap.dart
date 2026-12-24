@@ -98,8 +98,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/media/video/video_subtitle_overlay.dart',
         bestKnownSink,
-        7,
-        '字幕 overlay：选择器去重键里的字幕时钟（显示），ASS 动画按 cue 取轴（ad / \move / 	 / \k 时间，6 处）',
+        6,
+        '字幕 overlay：选择器去重键里的字幕时钟（显示），ASS 动画按 cue 取轴（ad / \move / 	 / \k 时间，5 处）',
       ),
       Allowance(
         'fushi/lib/src/ops/ctl_playback_routes.dart',

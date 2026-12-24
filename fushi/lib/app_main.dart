@@ -17,6 +17,8 @@ import 'package:fushi/src/media/video/subtitle/opensubtitles_app_key.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
+import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart'
+    show hasDownloadedMangaUpscaleModel;
 import 'package:fushi/src/focus/main_window_focus_gate.dart';
 import 'package:macos_window_utils/macos_window_utils.dart'
     show WindowManipulator;
@@ -519,11 +521,13 @@ void runFushiApp([List<String> args = const <String>[]]) {
       // 不 await 的话第一次转录会按内置表规划，用户的选择要等下一次才生效。
       await loadAsrModelCatalog();
       StartupTimeline.mark('asr-catalog');
-      // 老用户：语音模型早已下好、不会再经过「下模型阶段」，以前靠随包的 DirectML
-      // 跑 GPU。后台补下 15 MB 的 DirectML 环境，不补就会悄悄掉到 CPU。
+      // 老用户：已下过语音识别 / 漫画超分模型的，不会再经过「下模型阶段」；后台补下 15 MB 的
+      // DirectML 环境，避免悄悄掉到 CPU。漫画分镜不用 DirectML，不算；音乐分析也不算：DirectML
+      // 会把整个进程换成 ORT 1.24.4 core，它能不能加载 htdemucs 还没核实过。
       unawaited(
         backfillGpuRuntimeForExistingModels(
-          hasDownloadedModel: hasDownloadedAsrModel,
+          hasSpeechModel: hasDownloadedAsrModel,
+          hasOtherGpuModel: hasDownloadedMangaUpscaleModel,
         ),
       );
       AppIconSelection startupAppIcon = currentAppIconSelection.value;

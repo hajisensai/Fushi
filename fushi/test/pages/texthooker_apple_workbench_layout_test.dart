@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 import '../helpers/shortcut_scope.dart';
 
 ThemeData _theme({required bool glass}) => buildFushiThemeData(
@@ -241,6 +242,32 @@ void main() {
     ]) {
       expect(_iconButtonWithFocus(focus), findsOneWidget, reason: focus);
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点折行行尾空白：macOS 档选中该句', (WidgetTester tester) async {
+    TexthookerService.instance.appendLine('${'永' * 90}末');
+    final String id = TexthookerService.instance.entries.first.id;
+    final Finder card = _key('game-line-$id');
+
+    await _pump(tester, size: const Size(1400, 900));
+    expect(_key('game-line-detail-pane'), findsNothing);
+    await tester.tapAt(shapedRowTrailingBlank(tester, within: card));
+    await tester.pumpAndSettle();
+    expect(_key('game-line-detail-pane'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点折行行尾空白：iOS 档打开该句', (WidgetTester tester) async {
+    TexthookerService.instance.appendLine('${'永' * 90}末');
+    final String id = TexthookerService.instance.entries.first.id;
+    await _pump(tester, size: const Size(900, 800));
+    expect(_key('game-apple-line-actions'), findsNothing);
+    await tester.tapAt(
+      shapedRowTrailingBlank(tester, within: _key('game-line-$id')),
+    );
+    await tester.pumpAndSettle();
+    expect(_key('game-apple-line-actions'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

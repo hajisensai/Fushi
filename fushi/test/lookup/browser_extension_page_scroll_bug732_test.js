@@ -27,12 +27,7 @@
 //  `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const source = fs.readFileSync(popupPath, 'utf8');
+const { loadPopup } = require('../pages/_popup_dom_host.js');
 
 // Build a sandbox, load popup.js, and return the captured wheel handler plus
 // recorders for the behaviours we assert on.
@@ -50,50 +45,41 @@ function loadWheelHandler(opts) {
     scrollBy(arg) { calls.hostScrollBy.push(arg); },
   };
 
-  const documentObj = {
-    documentElement: { style: {} },
-    body: { tagName: 'BODY' },
-    addEventListener(type, handler, options) {
-      if (type === 'wheel') documentWheelRegs.push({ handler, options });
-    },
-  };
-
-  const windowObj = {
+  const windowOverrides = {
     innerHeight: 800,
-    addEventListener() {},
     scrollBy(arg) { calls.windowScrollBy.push(arg); },
-    getSelection() { return { toString() { return ''; } }; },
     getComputedStyle() { return {}; },
+    // __fushiRoot.host is the shadow host; only present when a popup is open.
+    // A real ShadowRoot is an EventTarget — popup.js binds the shared body
+    // mousedown/click/mousemove delegation onto it in the extension context
+    // (BUG-2244), so the fake must answer addEventListener too.
+    __fushiRoot: opts.popupOpen
+      ? { host: hostEl, addEventListener() {}, removeEventListener() {} }
+      : undefined,
+    flutter_inappwebview: opts.flutter
+      ? { callHandler() { return Promise.resolve(false); } }
+      : undefined,
   };
-  // __fushiRoot.host is the shadow host; only present when a popup is open.
-  // A real ShadowRoot is an EventTarget — popup.js binds the shared body
-  // mousedown/click/mousemove delegation onto it in the extension context
-  // (BUG-2244), so the fake must answer addEventListener too.
-  windowObj.__fushiRoot = opts.popupOpen
-    ? { host: hostEl, addEventListener() {}, removeEventListener() {} }
-    : undefined;
-  if (opts.flutter) {
-    windowObj.flutter_inappwebview = { callHandler() { return Promise.resolve(false); } };
-  }
-
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, Number, Boolean,
-    String, console,
+  const globals = {
+    Boolean,
     performance: { now() { return 1000; } },
-    setTimeout, clearTimeout,
-    DOMParser: class { parseFromString() { return { body: {}, querySelectorAll() { return []; } }; } },
-    document: documentObj,
-    window: windowObj,
     getComputedStyle() { return {}; },
   };
   if (opts.extension) {
-    sandbox.chrome = { runtime: { id: 'fushi-extension-id' } };
+    globals.chrome = { runtime: { id: 'fushi-extension-id' } };
   }
-  sandbox.globalThis = sandbox;
-
-  vm.createContext(sandbox);
-  vm.runInContext(source, sandbox, { filename: 'popup.js' });
+  const sandbox = loadPopup({
+    window: windowOverrides,
+    globals,
+    beforeRun(sb) {
+      const origAdd = sb.document.addEventListener.bind(sb.document);
+      sb.document.addEventListener = function(type, handler, options) {
+        if (type === 'wheel') documentWheelRegs.push({ handler, options });
+        return origAdd(type, handler, options);
+      };
+    },
+  });
+  const windowObj = sandbox.window;
 
   let wheelHandler = null;
   if (opts.extension) {

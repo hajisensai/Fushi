@@ -7,7 +7,12 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassSwipeAction, GlassSwipeActions;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
-    show HardwareKeyboard, KeyDownEvent, KeyEvent, KeyRepeatEvent;
+    show
+        HardwareKeyboard,
+        KeyDownEvent,
+        KeyEvent,
+        KeyRepeatEvent,
+        PointerHoverEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -127,7 +132,11 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph, RenderProxyBox;
 import 'package:fushi/src/utils/content_text_direction.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart'
+    show SubtitleGlyphHitArea;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
@@ -1823,7 +1832,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     if (anchor is! RenderBox || !anchor.attached || !anchor.hasSize) return;
     final TexthookerLineEntry? line = _session.entryById(target.lineId);
     if (line == null) return;
-    final Rect rect = anchor.localToGlobal(Offset.zero) & anchor.size;
+    final Rect rect = anchor is _RenderTexthookerAutoLookupAnchor
+        ? anchor.resolveGlobalRect()
+        : (anchor.localToGlobal(Offset.zero) & anchor.size);
+    if (rect.isEmpty) return;
     // 不自动发音：新句到达时游戏自己正在放这句的语音，再念一遍首词只会盖住它。
     _lookupFromChar(line, target.charIndex, rect, autoRead: false);
   }
@@ -5502,9 +5514,7 @@ class _TexthookerLine extends ConsumerWidget {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final String source =
         line.sourceLabel ?? texthookerLineSourceLabel(line.source);
-    // 台词字体在**行级**解析一次再传给每个 [_WordSpan]：一行有几十个词，若每个词
-    // 各自 watch(appProvider)，AppModel 每次 notifyListeners 都会把整行逐词重建。
-    // 样式与命中度量必须同源——字宽变了命中矩形要跟着变，否则点击位置和看到的字错开。
+    // 台词字体在**行级**解析一次再传给正文（[_TexthookerLineText] 按换行拆出的每一排共用）。
     final TextStyle? wordStyle = ref.watch(gameTextFontProvider)(
       Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
     );
@@ -5726,33 +5736,28 @@ class _TexthookerLineTextState extends State<_TexthookerLineText> {
   @override
   Widget build(BuildContext context) {
     if (widget.presentation == TexthookerLinePresentation.interactive) {
-      // A Hook line may contain explicit breaks (including normalized <br>).
-      // Wrap does not force a new row for a newline inside a word, so split
-      // into rows while preserving each glyph's UTF-16 index in the full line.
-      final List<List<(int, String)>> rows = _indexedWordRows(widget.words);
-      // 每行的排布方向取自这一行的内容，不继承界面方向（BUG-6191）：阿拉伯语界面
-      // 下的日文 / 英文台词照样从左往右。
-      Widget buildRow(List<(int, String)> row) => ContentDirectionWrap(
-        texts: <String>[for (final (int _, String word) in row) word],
-        children: <Widget>[
-          for (final (int start, String word) in row)
-            _WordSpan(
-              word: word,
-              startIndex: start + widget.sourceOffset,
-              style: widget.style,
-              anchorCharIndex: widget.autoLookupCharIndex,
-              anchorKey: widget.autoLookupAnchorKey,
-              onTapChar: (int charIndex, Rect rect) =>
-                  widget.onCharTap(widget.line, charIndex, rect),
-            ),
-        ],
+      // 按显式换行切分后，每行交单一 `Text.rich` 整段塑形（BUG-6191 / BUG-6391）：
+      // 方向取自该行内容（不继承界面方向），阿拉伯 / 波斯文保持完整连写与 UAX#9 双向排布，
+      // 逐字点击与悬停经 `RenderParagraph.getBoxesForSelection` 精确反查 UTF-16 偏移。
+      final List<({int startOffset, String text})> rows = _indexedLineRows(
+        widget.words,
       );
+      Widget buildRow(({int startOffset, String text}) row) =>
+          _TexthookerShapedRow(
+            text: row.text,
+            sourceOffset: row.startOffset + widget.sourceOffset,
+            style: widget.style,
+            anchorCharIndex: widget.autoLookupCharIndex,
+            anchorKey: widget.autoLookupAnchorKey,
+            onTapChar: (int charIndex, Rect rect) =>
+                widget.onCharTap(widget.line, charIndex, rect),
+          );
       if (rows.length == 1) return buildRow(rows.single);
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          for (final List<(int, String)> row in rows)
-            row.isEmpty
+          for (final ({int startOffset, String text}) row in rows)
+            row.text.isEmpty
                 ? SizedBox(height: widget.style?.fontSize ?? 16)
                 : buildRow(row),
         ],
@@ -5916,127 +5921,219 @@ class _LineAudioChip extends StatelessWidget {
       FushiTag(text: label, tone: tone, dense: true);
 }
 
-/// 给分词结果补上每个词首字在整行里的 UTF-16 偏移。
+/// 把分词片段按显式 `\n` 合并回整行，保留每行首字在整句里的 UTF-16 偏移。
 ///
-/// 依赖一条既有不变式：[TokenizationService.words] 是**切分**不是改写，
-/// 各片段按序拼回即原文（还没分好时的整行一段同样满足）。所以偏移就是前缀长度和，
-/// 不需要在原文里搜索——搜索会在重复词上给出错误位置。
-List<List<(int, String)>> _indexedWordRows(List<String> words) {
-  final List<List<(int, String)>> rows = <List<(int, String)>>[
-    <(int, String)>[],
-  ];
+/// 依赖不变式：[TokenizationService.words] 是切分不是改写，按序拼回即原文。
+List<({int startOffset, String text})> _indexedLineRows(List<String> words) {
+  final String full = words.join();
+  final List<({int startOffset, String text})> rows =
+      <({int startOffset, String text})>[];
   int offset = 0;
-  for (final String word in words) {
-    final List<String> parts = word.split('\n');
-    for (int i = 0; i < parts.length; i++) {
-      final String part = parts[i];
-      if (part.isNotEmpty) rows.last.add((offset, part));
-      offset += part.length;
-      if (i < parts.length - 1) {
-        offset++;
-        rows.add(<(int, String)>[]);
-      }
-    }
+  final List<String> parts = full.split('\n');
+  for (int i = 0; i < parts.length; i++) {
+    rows.add((startOffset: offset, text: parts[i]));
+    offset += parts[i].length + 1;
   }
   return rows;
 }
 
-/// 一个分词单元的渲染 + **逐字**命中（BUG-1478）。
+/// 单行整段塑形的可查词 Hook 台词行（BUG-1478 / BUG-6191 / BUG-6391）。
 ///
-/// 分词只决定**看起来**怎么断，不决定**点得到**什么粒度。以前整词是一个
-/// [InkWell]，于是「永遠」只能整体查——想查「遠」无从下手，用户报的正是这个。
-///
-/// 命中改成按**字素簇**（不是 UTF-16 code unit：绝不劈开代理对/浊点/组合字），
-/// 查询串则由调用方取「从该字到行尾」的一段，交给引擎做最长匹配并回报
-/// `bestLength`——这与浮窗/歌词/阅读器一致，也是引擎本来就为之设计的用法。
-/// 词与词之间不插任何间距，视觉上仍是原来那一串分好词的正文。
-class _WordSpan extends StatelessWidget {
-  const _WordSpan({
-    required this.word,
-    required this.startIndex,
+/// 整行放进单一 `Text.rich`，方向取自内容（[contentTextDirection]），连写脚本与
+/// UAX#9 双向混排交由 HarfBuzz / SkParagraph 完整塑形；点击与鼠标悬停经
+/// [RenderParagraph.getBoxesForSelection] 反查字素簇并回报精确 UTF-16 偏移与矩形。
+class _TexthookerShapedRow extends StatefulWidget {
+  const _TexthookerShapedRow({
+    required this.text,
+    required this.sourceOffset,
     required this.style,
     required this.anchorCharIndex,
     required this.anchorKey,
     required this.onTapChar,
   });
 
-  final String word;
-
-  /// 「新句自动查词」起查字的整行下标（不在本词内或无目标时不命中）：该字的命中区
-  /// 挂 [anchorKey]，宿主据此取矩形定位浮层。
+  final String text;
+  final int sourceOffset;
+  final TextStyle? style;
   final int? anchorCharIndex;
   final GlobalKey anchorKey;
-
-  /// 台词文本样式，由行级的 [_TexthookerLine] 解析一次后传下来（含
-  /// [FontTarget.gameLookup] 字体链）。不在这里自己 watch：一行几十个词，逐词订阅
-  /// 会让 AppModel 每次 notify 都把整行重建。
-  final TextStyle? style;
-
-  /// 本词首字在整行文本里的 UTF-16 偏移。
-  final int startIndex;
-
-  /// 命中某个字：回调带该字在整行里的 UTF-16 偏移与它的全局矩形（浮层定位用）。
   final void Function(int charIndex, Rect rect) onTapChar;
 
   @override
+  State<_TexthookerShapedRow> createState() => _TexthookerShapedRowState();
+}
+
+class _TexthookerShapedRowState extends State<_TexthookerShapedRow> {
+  final GlobalKey _paragraphKey = GlobalKey();
+  int? _hoveredGrapheme;
+  String _cachedText = '';
+  List<GraphemeUtf16Range> _ranges = const <GraphemeUtf16Range>[];
+
+  void _ensureRanges() {
+    if (_cachedText == widget.text) return;
+    _cachedText = widget.text;
+    _ranges = graphemeUtf16Ranges(widget.text);
+  }
+
+  ({int index, RenderParagraph paragraph, Rect localRect})? _hitAt(
+    Offset globalPosition,
+  ) {
+    _ensureRanges();
+    final BuildContext? ctx = _paragraphKey.currentContext;
+    if (ctx == null || _ranges.isEmpty) return null;
+    final RenderParagraph? paragraph = findDescendantRenderParagraph(
+      ctx.findRenderObject(),
+    );
+    if (paragraph == null || !paragraph.attached || !paragraph.hasSize) {
+      return null;
+    }
+    final ({int index, Rect rect})? hit = hitParagraphGrapheme(
+      paragraph,
+      _ranges,
+      paragraph.globalToLocal(globalPosition),
+    );
+    if (hit == null) return null;
+    return (index: hit.index, paragraph: paragraph, localRect: hit.rect);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final Color hover = Theme.of(
+    _ensureRanges();
+    final TextDirection direction = contentTextDirection(widget.text);
+    final Color hoverColor = Theme.of(
       context,
     ).colorScheme.primary.withValues(alpha: 0.1);
-    int offset = startIndex;
-    final List<Widget> glyphs = <Widget>[];
-    for (final String grapheme in word.characters) {
-      final int charIndex = offset;
-      offset += grapheme.length;
-      glyphs.add(
-        // 巡检 G2（鼠标部分）：手型光标 + hover 底色让「可点查词」在桌面可发现。
-        // InkWell 不抢焦点（canRequestFocus:false）——行内逐字键盘导航不在本轮
-        // 范围，行级焦点站点仍由外层 FushiCard 提供。
-        _CharSpan(
-          key: charIndex == anchorCharIndex ? anchorKey : null,
-          grapheme: grapheme,
-          style: style,
-          hoverColor: hover,
-          onTap: (Rect rect) => onTapChar(charIndex, rect),
-        ),
+    final int? hoverIndex = _hoveredGrapheme;
+    final ShapedParagraphHighlightSpec? hoverSpec =
+        hoverIndex != null && hoverIndex >= 0 && hoverIndex < _ranges.length
+        ? ShapedParagraphHighlightSpec(
+            utf16Start: _ranges[hoverIndex].start,
+            utf16End: _ranges[hoverIndex].end,
+            color: hoverColor,
+            textDirection: direction,
+            cornerRadius: 4,
+          )
+        : null;
+
+    Widget content = Text(
+      widget.text,
+      key: _paragraphKey,
+      style: widget.style,
+      textDirection: direction,
+      textAlign: TextAlign.start,
+    );
+    if (hoverSpec != null) {
+      content = ShapedParagraphDecoration(hover: hoverSpec, child: content);
+    }
+
+    // 「新句自动查词」锚点落在这一行时，把 [anchorKey] 挂在代理渲染层上，帧后按
+    // 目标字素簇的真实段落矩形定位弹卡。
+    final int? anchorIndex = widget.anchorCharIndex;
+    if (anchorIndex != null &&
+        anchorIndex >= widget.sourceOffset &&
+        anchorIndex < widget.sourceOffset + widget.text.length) {
+      final int localOffset = anchorIndex - widget.sourceOffset;
+      int anchorEnd = localOffset + 1;
+      for (final GraphemeUtf16Range r in _ranges) {
+        if (localOffset >= r.start && localOffset < r.end) {
+          anchorEnd = r.end;
+          break;
+        }
+      }
+      content = _TexthookerAutoLookupAnchor(
+        key: widget.anchorKey,
+        utf16Start: localOffset,
+        utf16End: anchorEnd,
+        child: content,
       );
     }
-    // 词内字序取自这个词自己的内容（RTL 行里嵌的英文词仍从左往右；还没分好词时
-    // 整行是一个「词」，里面的反向段由 ContentDirectionRow 各自成组）。
-    return ContentDirectionRow(
-      texts: word.characters.toList(growable: false),
-      children: glyphs,
+
+    return ContentDirectionality(
+      text: widget.text,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onHover: (PointerHoverEvent event) {
+          final int? hit = _hitAt(event.position)?.index;
+          if (hit != _hoveredGrapheme) {
+            setState(() => _hoveredGrapheme = hit);
+          }
+        },
+        onExit: (_) {
+          if (_hoveredGrapheme != null) {
+            setState(() => _hoveredGrapheme = null);
+          }
+        },
+        // 文字框里没有字的地方（折行行尾、短排右侧）不收指针，单击落到外层台词卡片
+        // 上选行 / 开行；收了再在回调里忽略，会赢下竞技场把卡片的点击吞掉。
+        child: SubtitleGlyphHitArea(
+          hitTestChar: (Offset globalPosition) =>
+              _hitAt(globalPosition) != null,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (TapUpDetails details) {
+              final ({int index, RenderParagraph paragraph, Rect localRect})?
+              hit = _hitAt(details.globalPosition);
+              if (hit == null) return;
+              final GraphemeUtf16Range range = _ranges[hit.index];
+              final Rect globalRect = MatrixUtils.transformRect(
+                hit.paragraph.getTransformTo(null),
+                hit.localRect,
+              );
+              widget.onTapChar(widget.sourceOffset + range.start, globalRect);
+            },
+            child: content,
+          ),
+        ),
+      ),
     );
   }
 }
 
-/// 单个字素簇的命中区。
-class _CharSpan extends StatelessWidget {
-  const _CharSpan({
-    required this.grapheme,
+/// 承载 `_autoLookupAnchorKey` 的纯布局代理，向 `_runAutoLookup` 暴露目标字素簇的
+/// 真实全局矩形（与设计系统无关）。
+class _TexthookerAutoLookupAnchor extends SingleChildRenderObjectWidget {
+  const _TexthookerAutoLookupAnchor({
+    required this.utf16Start,
+    required this.utf16End,
+    required super.child,
     super.key,
-    required this.style,
-    required this.hoverColor,
-    required this.onTap,
   });
 
-  final String grapheme;
-  final TextStyle? style;
-  final Color hoverColor;
-  final void Function(Rect rect) onTap;
+  final int utf16Start;
+  final int utf16End;
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      canRequestFocus: false,
-      hoverColor: hoverColor,
-      onTap: () {
-        final RenderBox box = context.findRenderObject()! as RenderBox;
-        final Offset topLeft = box.localToGlobal(Offset.zero);
-        onTap(topLeft & box.size);
-      },
-      child: Text(grapheme, style: style),
-    );
+  _RenderTexthookerAutoLookupAnchor createRenderObject(BuildContext context) =>
+      _RenderTexthookerAutoLookupAnchor(
+        utf16Start: utf16Start,
+        utf16End: utf16End,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderTexthookerAutoLookupAnchor renderObject,
+  ) {
+    renderObject
+      ..utf16Start = utf16Start
+      ..utf16End = utf16End;
+  }
+}
+
+class _RenderTexthookerAutoLookupAnchor extends RenderProxyBox {
+  _RenderTexthookerAutoLookupAnchor({
+    required this.utf16Start,
+    required this.utf16End,
+  });
+
+  int utf16Start;
+  int utf16End;
+
+  Rect resolveGlobalRect() {
+    final RenderParagraph? rp = findDescendantRenderParagraph(child);
+    if (rp == null) return localToGlobal(Offset.zero) & size;
+    final Rect r = paragraphRangeGlobalRect(rp, utf16Start, utf16End);
+    return r.isEmpty ? (localToGlobal(Offset.zero) & size) : r;
   }
 }
 

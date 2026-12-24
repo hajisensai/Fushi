@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show FlexParentData, RenderFlex;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
@@ -893,7 +894,7 @@ class _MediaCollectionGridDetailPageState
               onTap: _scrapeArt,
             ),
             FushiIconButton(
-              icon: FushiIcons.deleteSweep,
+              icon: FushiIcons.imageClear,
               tooltip: t.collection_art_scrape_clear,
               onTap: _clearArt,
             ),
@@ -1141,7 +1142,7 @@ class _MediaCollectionGridDetailPageState
         FushiIconButton(
           key: const ValueKey<String>('collection_detail_art_clear'),
           tooltip: t.collection_art_scrape_clear,
-          icon: FushiIcons.deleteSweep,
+          icon: FushiIcons.imageClear,
           onTap: _clearArt,
         ),
       ],
@@ -2542,8 +2543,9 @@ class _CollectionFlatHeader extends StatelessWidget {
                     ],
                   );
                   // 一行排不下（窗口刚过宽屏线）时搜索与动作落到下一行。
+                  // 标签折成好几行时搜索与动作跟第一行，不悬在半腰。
                   final bool oneRow = c.maxWidth >= 960;
-                  final Widget tools = Row(
+                  final Widget tools = _TopToolsRow(
                     spacing: tokens.spacing.card,
                     children: <Widget>[
                       if (oneRow) Expanded(child: facts),
@@ -2611,6 +2613,57 @@ class _CollectionFlatHeader extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 首个子件（资料）折成多行时，其余子件（搜索与动作）整组贴行顶的 [Row]，彼此仍
+/// 按中线对齐；资料只有一行时与普通居中行一致。一行资料也可能比工具略高（「编辑
+/// 标签」按钮的点按区），所以高出工具半行以上才算折行。
+class _TopToolsRow extends Row {
+  const _TopToolsRow({required super.children, super.spacing});
+
+  @override
+  RenderFlex createRenderObject(BuildContext context) => _RenderTopToolsRow(
+    direction: direction,
+    mainAxisAlignment: mainAxisAlignment,
+    mainAxisSize: mainAxisSize,
+    crossAxisAlignment: crossAxisAlignment,
+    textDirection: getEffectiveTextDirection(context),
+    verticalDirection: verticalDirection,
+    textBaseline: textBaseline,
+    clipBehavior: clipBehavior,
+    spacing: spacing,
+  );
+}
+
+class _RenderTopToolsRow extends RenderFlex {
+  _RenderTopToolsRow({
+    super.direction,
+    super.mainAxisAlignment,
+    super.mainAxisSize,
+    super.crossAxisAlignment,
+    super.textDirection,
+    super.verticalDirection,
+    super.textBaseline,
+    super.clipBehavior,
+    super.spacing,
+  });
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final RenderBox? facts = firstChild;
+    if (facts == null) return;
+    double tools = 0;
+    for (RenderBox? c = childAfter(facts); c != null; c = childAfter(c)) {
+      tools = math.max(tools, c.size.height);
+    }
+    if (facts.size.height < tools * 1.5) return;
+    final double lift = (size.height - tools) / 2;
+    for (RenderBox? c = childAfter(facts); c != null; c = childAfter(c)) {
+      final FlexParentData data = c.parentData! as FlexParentData;
+      data.offset = data.offset.translate(0, -lift);
+    }
   }
 }
 

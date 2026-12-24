@@ -177,6 +177,25 @@ void main() {
       expect(bd.getUint32(16), 640);
       expect(bd.getUint32(20), 360);
     });
+
+    testWidgets('renders Persian RTL subtitle PNG without throwing', (
+      WidgetTester tester,
+    ) async {
+      Uint8List? png;
+      await tester.runAsync(() async {
+        png = await renderClipSubtitlePng(
+          text: 'و تو رو مسئول همه کارا قرار داد',
+          frame: const ClipFrameSize(640, 360),
+          style: VideoSubtitleStyle.defaults,
+          viewportHeight: 360,
+        );
+      });
+
+      expect(png, isNotNull);
+      final ByteData bd = ByteData.sublistView(png!);
+      expect(bd.getUint32(16), 640);
+      expect(bd.getUint32(20), 360);
+    });
   });
 
   // BUG-3291：片段导出烧字幕要保留原字幕（ASS 样式表 / 行内标签）的颜色与粗体。

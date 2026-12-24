@@ -302,8 +302,10 @@ pub extern "C" fn ffc_mana_start(post: Option<PostCObjectFn>, port: i64) -> i32 
 /// 配置模型（之后出队的任务生效）。两个模型都为空时不碰 ORT；否则先接上 ORT（`ort_path` 为空 = 从本进程
 /// 符号找，Apple 静态链接），接不上返回 [status::MANA_RUNTIME_UNAVAILABLE] 并清空模型（只剩 DSP）。
 ///
-/// `backend` 与超分同一套代码（`ffc_upscale_backend_available`：0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK）：
-/// 这份 ORT 里没有就静默用 CPU；有但建会话或跑模型失败就退回 CPU，发一次 [EVENT_BACKEND_FALLBACK]。
+/// `backend` 与超分同一套代码（`ffc_upscale_backend_available`：0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK /
+/// 4 CUDA）：这份 ORT 里此刻没有就这一首用 CPU（下一首再看）；有但建会话或跑模型失败就退回 CPU、本进程不再试。
+/// 两种都发 [EVENT_BACKEND_FALLBACK]（各一次）。CUDA 是运行时注册的插件 EP：调用方要先保证它已装载、且会话
+/// 活着期间不被卸掉（Dart 侧 `leaseCudaForNativeEngine`）。
 ///
 /// # Safety
 /// 字符串参数为空或指向 NUL 结尾的 UTF-8。

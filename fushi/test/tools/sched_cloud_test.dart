@@ -22,7 +22,7 @@ import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart' show SchedResources;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
-import '../../tool/sched/sched_remote.dart' show SchedRemote;
+import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
 import '../../tool/sched/sched_remote_cloud.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
@@ -421,11 +421,39 @@ void main() {
       localSlots: 1,
     );
     List<String> names() => <String>[
-      for (final SchedRemote r in daemon.remotes(workers.absolute.path)) r.name,
+      for (final SchedRemoteEntry r in daemon.remotes(workers.absolute.path))
+        r.name,
     ];
 
     cloud.writeAsStringSync(jsonEncode(good));
     expect(names(), <String>['mac', CloudSchedRemote.nodeName(1)]);
+    // Which changes leave the nodes there are alone (BUG-6413).
+    List<String> specs() => <String>[
+      for (final SchedRemoteEntry r in daemon.remotes(workers.absolute.path))
+        r.spec,
+    ];
+    final List<String> before = specs();
+    cloud.writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        ...good,
+        'machines': 2,
+        'countForCi': false,
+      }),
+    );
+    expect(specs(), <String>[...before, before.last]);
+    for (final MapEntry<String, String> other in <String, String>{
+      'box': 'https://example.invalid/other.git',
+      'fireUrl':
+          'https://api.anthropic.com/v1/claude_code/routines/trig_2/fire',
+      'tokenFile': File('${tmp.path}/token2').absolute.path,
+    }.entries) {
+      cloud.writeAsStringSync(
+        jsonEncode(<String, Object?>{...good, other.key: other.value}),
+      );
+      expect(specs().first, before.first, reason: other.key);
+      expect(specs().last, isNot(before.last), reason: other.key);
+    }
+    cloud.writeAsStringSync(jsonEncode(good));
     for (final List<int> bad in <List<int>>[
       utf8.encode('{"machines": 1,'),
       utf8.encode('[]'),

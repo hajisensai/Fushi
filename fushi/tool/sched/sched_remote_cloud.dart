@@ -956,7 +956,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 /// why). [stateDir] is the machine's (heavy directory):
 /// the mailbox's objects and when machines were asked for. The rest as for
 /// [createSchedRemotes].
-List<SchedRemote> createCloudRemotes(
+List<SchedRemoteEntry> createCloudRemotes(
   String configPath, {
   required Directory stateDir,
   required String slotScript,
@@ -970,7 +970,7 @@ List<SchedRemote> createCloudRemotes(
     configPath,
     bad: (String why) => log('$why (no cloud nodes)'),
   );
-  if (config == null) return const <SchedRemote>[];
+  if (config == null) return const <SchedRemoteEntry>[];
   final Directory dir = Directory('${stateDir.path}/cloud');
   CloudSchedRemote node(int k) {
     final CloudLink link = CloudLink(
@@ -1009,5 +1009,20 @@ List<SchedRemote> createCloudRemotes(
     );
   }
 
-  return <SchedRemote>[for (int k = 1; k <= config.machines; k++) node(k)];
+  // What [node] goes by. How many there are, and what else they are used for
+  // (`countForCi`), is nothing to the ones already there.
+  final String spec = jsonEncode(<String>[
+    schedCloudConfigPath(configPath),
+    config.box,
+    '${config.fireUrl}',
+    config.tokenFile,
+  ]);
+  return <SchedRemoteEntry>[
+    for (int k = 1; k <= config.machines; k++)
+      SchedRemoteEntry(
+        name: CloudSchedRemote.nodeName(k),
+        spec: spec,
+        make: () => node(k),
+      ),
+  ];
 }

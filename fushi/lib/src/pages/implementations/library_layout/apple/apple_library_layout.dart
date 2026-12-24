@@ -129,7 +129,16 @@ class _AppleLibraryLayoutState<T extends Object>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SectionTabOrderBuilder(
+    store: resolveSectionTabOrderStore(context),
+    orderKeys: <String>{
+      for (final LibraryChromeGroup<T> group in widget.spec.groups)
+        ?group.orderKey,
+    },
+    builder: _buildLayout,
+  );
+
+  Widget _buildLayout(BuildContext context) {
     final LibraryChromeSpec<T> spec = widget.spec;
     final AppleSidebarLibraryHost? host = AppleSidebarLibraryScope.maybeOf(
       context,

@@ -14,6 +14,7 @@ import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart' show isMobilePlatform;
 
 /// 预览里的日文示例台词。字幕查词 / 制卡的内容语言是日文，示例用日文才能看出
@@ -324,8 +325,14 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
   /// 预览正文：有描边时「描边层（带投影）+ 填充层」叠放，与播放页统一外观同一 z 序
   /// （阴影 < 描边 < 填充）；无描边时单层，与历史预览像素一致。
   static Widget _outlinedText(String text, TextStyle style, Paint? outline) {
+    final TextDirection direction = contentTextDirection(text);
     if (outline == null) {
-      return Text(text, textAlign: TextAlign.center, style: style);
+      return Text(
+        text,
+        textAlign: TextAlign.center,
+        textDirection: direction,
+        style: style,
+      );
     }
     return Stack(
       alignment: Alignment.center,
@@ -333,11 +340,13 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
         Text(
           text,
           textAlign: TextAlign.center,
+          textDirection: direction,
           style: style.copyWith(color: null, foreground: outline),
         ),
         Text(
           text,
           textAlign: TextAlign.center,
+          textDirection: direction,
           style: style.copyWith(shadows: const <Shadow>[]),
         ),
       ],
