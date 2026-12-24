@@ -121,6 +121,8 @@ void main() {
   group('四个 tab 统一', () {
     const String overviewPage =
         'lib/src/pages/implementations/statistics_center_page.dart';
+    const String mixinPath =
+        'lib/src/pages/implementations/stat_domain_page_mixin.dart';
     const List<String> tabPages = <String>[
       overviewPage,
       'lib/src/pages/implementations/reading_statistics_page.dart',
@@ -200,8 +202,6 @@ void main() {
           );
         }
       }
-      const String mixinPath =
-          'lib/src/pages/implementations/stat_domain_page_mixin.dart';
       final String mixin = File(mixinPath).readAsStringSync();
       final int start = mixin.indexOf('Future<void> openStatRangeDetail(');
       expect(start, greaterThanOrEqualTo(0));
@@ -243,6 +243,18 @@ void main() {
         final String src = File(path).readAsStringSync();
         expect(src, contains('onEdit:'), reason: '$path 会话区块漏传编辑回调');
         expect(src, contains('onClearAll:'), reason: '$path 会话区块漏传清除回调');
+        expect(
+          src,
+          isNot(contains('database.updateStudySession(')),
+          reason: '$path 不许绕过 applyStudySessionEdit 直接调 DB 层',
+        );
+        if (path == overviewPage) continue;
+        // 三个域页的会话编辑 / 清除都接 StatDomainPageMixin 那一份。
+        expect(src, contains('onEdit: editStatSession,'), reason: path);
+        expect(src, contains('onClearAll: clearStatSessions,'), reason: path);
+      }
+      for (final String path in <String>[overviewPage, mixinPath]) {
+        final String src = File(path).readAsStringSync();
         expect(
           src,
           contains('applyStudySessionEdit('),
