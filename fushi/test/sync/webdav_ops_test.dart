@@ -114,4 +114,31 @@ void main() {
       }
     });
   });
+
+  test('movePath：地址含中日文目录时 Destination 头按 URI 编码', () async {
+    final HttpServer server = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() => server.close(force: true));
+    final List<String> seen = <String>[];
+    server.listen((HttpRequest request) {
+      seen
+        ..add('${request.uri}')
+        ..add(request.headers.value('destination')!);
+      request.response
+        ..statusCode = HttpStatus.created
+        ..close();
+    });
+    final String base = 'http://127.0.0.1:${server.port}/同期';
+    await WebDavOps(
+      baseUrl: base,
+      username: 'u',
+      password: 'p',
+    ).movePath('$base/hibiki-data/', '$base/fushi%20data/');
+    expect(seen, <String>[
+      '/%E5%90%8C%E6%9C%9F/hibiki-data/',
+      'http://127.0.0.1:${server.port}/%E5%90%8C%E6%9C%9F/fushi%20data/',
+    ]);
+  });
 }

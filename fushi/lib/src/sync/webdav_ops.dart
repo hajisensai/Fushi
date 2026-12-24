@@ -434,7 +434,9 @@ class WebDavOps implements DavPathOps {
   /// 成功为 201（Created）/ 204（No Content）；其余状态抛 [SyncBackendError]。
   Future<void> movePath(String fromPath, String toPath) async {
     final request = await buildRequest('MOVE', fromPath);
-    request.headers.set('Destination', toPath);
+    // 头里只能放 ASCII：按 URI 编码（请求行由 buildRequest 的 Uri.parse 编码），
+    // 地址含中日文目录时原样写入会被 dart:io 拒绝。
+    request.headers.set('Destination', Uri.parse(toPath).toString());
     request.headers.set('Overwrite', 'F');
     final response = await closeRequest(request);
     await _drain(response);
