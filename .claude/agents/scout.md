@@ -129,6 +129,7 @@ tools: Read, Grep, Glob, Bash, PowerShell
 | 快捷键 / 鼠标事件丢失、焦点所有权 | [focus-ownership.md](docs/agent/focus-ownership.md) |
 | reader_fushi 构成与调试 | [reader-debugging.md](docs/agent/reader-debugging.md) |
 | Computer Use 巡检与真实像素证据 | [computer-use-testing.md](docs/agent/computer-use-testing.md) |
+| 版本更新视频、录屏装置、各平台发布包 | [release-video.md](docs/agent/release-video.md) |
 | Windows app 外打开视频 | [external-video-open.md](docs/agent/external-video-open.md) |
 | 快捷键 / 手柄 / 鼠标绑定盘点 | [shortcuts-inventory.md](docs/agent/shortcuts-inventory.md) |
 | 第二块屏（双屏伴屏、游戏串流副屏、手柄查词模式） | [second-screen.md](docs/agent/second-screen.md) |

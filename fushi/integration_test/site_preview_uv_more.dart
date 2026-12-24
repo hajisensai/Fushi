@@ -110,7 +110,7 @@ Future<void> _sceneUvSubtitle(_Ctx c) async {
         (asr || hooks().debugCueCount > 0),
     what: '视频页就绪',
   );
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await hooks().debugPause();
   await hooks().debugSeekMs(0);
   await _hold(tester, const Duration(milliseconds: 1500));
@@ -121,7 +121,7 @@ Future<void> _sceneUvSubtitle(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-subtitle',
-    rect,
+    window,
     const Offset(1180, 640),
   );
   cursor.hide();
@@ -712,7 +712,7 @@ Future<void> _sceneUvSrs(_Ctx c) async {
   final FocusDriver driver = FocusDriver(tester);
   final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
   final (SrsDbStore store, int reviews) = await _uvSeedSrsHistory(container);
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   unawaited(
     c.nav.push(
       adaptivePageRoute<void>(
@@ -744,7 +744,7 @@ Future<void> _sceneUvSrs(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-srs',
-    rect,
+    window,
     const Offset(1250, 560),
   );
   await _hold(tester, const Duration(milliseconds: 1800));

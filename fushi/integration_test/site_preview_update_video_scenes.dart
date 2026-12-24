@@ -115,7 +115,7 @@ Future<void> _sceneUvHome(_Ctx c) async {
   final FocusDriver driver = FocusDriver(tester);
   await _uvSeedLibrary(c);
   HomePage.debugSelectTab!(HomeTab.home);
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 2500));
   final (
     SitePreviewRecording rec,
@@ -123,7 +123,7 @@ Future<void> _sceneUvHome(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-home',
-    rect,
+    window,
     const Offset(1100, 640),
   );
   await _hold(tester, const Duration(milliseconds: 1500));
@@ -214,7 +214,7 @@ Future<void> _sceneUvApple(_Ctx c) async {
   final WidgetTester tester = c.tester;
   await _uvSeedLibrary(c);
   HomePage.debugSelectTab!(HomeTab.home);
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 3000));
   final ThemeNotifier theme = c.appModel.themeNotifier;
   final (
@@ -223,7 +223,7 @@ Future<void> _sceneUvApple(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-apple',
-    rect,
+    window,
     const Offset(1500, 900),
   );
   cursor.hide();
@@ -300,7 +300,7 @@ Future<void> _sceneUvManga(_Ctx c) async {
           .isNotEmpty,
       what: '漫画阅读页就绪',
     );
-    final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+    final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
     await _hold(tester, const Duration(milliseconds: 2500));
     final dynamic reader = tester.state(find.byType(MangaFushiPage));
     final Finder webView = find.descendant(
@@ -345,7 +345,7 @@ Future<void> _sceneUvManga(_Ctx c) async {
       SitePreviewCursor cursor,
     ) = await c.begin(
       'uv-manga',
-      rect,
+      window,
       const Offset(700, 700),
     );
     await _hold(tester, const Duration(milliseconds: 1200));
@@ -402,7 +402,7 @@ Future<void> _sceneUvPaste(_Ctx c) async {
       (e! as Map<String, Object?>)['text']! as String,
   ].join();
   HomePage.debugSelectTab!(HomeTab.books);
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 2000));
   final (
     SitePreviewRecording rec,
@@ -410,7 +410,7 @@ Future<void> _sceneUvPaste(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-paste',
-    rect,
+    window,
     const Offset(1100, 600),
   );
   await _hold(tester, const Duration(milliseconds: 1000));
@@ -509,7 +509,7 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
 
   final String userMode = c.appModel.prefsRepo.musicVisualizerMode;
   final bool userRandom = c.appModel.prefsRepo.musicVisualizerRandom;
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   try {
     await c.appModel.prefsRepo.setMusicVisualizerRandom(false);
     await engine.playQueue(<MusicPlayItem>[item]);
@@ -549,7 +549,7 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
       SitePreviewCursor cursor,
     ) = await c.begin(
       'uv-lyrics',
-      rect,
+      window,
       const Offset(1300, 700),
     );
     cursor.hide();
@@ -692,7 +692,7 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
   final int cards = (cfg['cards'] as int?) ?? 2;
   final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
   final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   // 录屏只有画面：复习页翻面自动播放的卡片音频（句子原声 / 片段）经这层照常播放，同时记下
   // 开播时刻和文件，成片按原时刻把同一份音频混回去（compose.py 的 audioCues）。
   final List<(DateTime, String)> played = <(DateTime, String)>[];
@@ -732,7 +732,7 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-srs-card',
-    rect,
+    window,
     Offset(_kUvSceneSize.width - 220, _kUvSceneSize.height - 160),
   );
   cursor.hide();

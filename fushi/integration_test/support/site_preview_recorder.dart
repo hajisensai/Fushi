@@ -1,14 +1,16 @@
-// 官网（fushi.moe）预览录屏的录制件：找到本测试自己的 Flutter 主窗口客户区（物理像素）、
-// 用 ffmpeg 的 ddagrab（桌面复制）录那块区域、在 app 根 Overlay 上画一枚假指针。
+// 官网（fushi.moe）预览 / 更新视频的录制件：找到本测试自己的 Flutter 主窗口，用 ffmpeg 的
+// gfxcapture（Windows Graphics Capture，按窗口句柄）录它的客户区，在 app 根 Overlay 上画一枚假指针。
 //
-// 为什么录桌面而不是 captureFlutterFrame：查词弹窗是 WebView2 纹理，
-// OffsetLayer.toImage 抓不到（见 helpers/observe_capture.dart）。桌面复制拿的是
-// DWM 合成后的真像素，弹窗 / 对话框 / 视频纹理都在里面。前提是窗口在屏上且不被
-// 遮挡——由 runner 的 FUSHI_TEST_TOPMOST="x,y,w,h" 置顶停靠保证（不抢焦点）。
+// 为什么录窗口而不是 captureFlutterFrame：查词弹窗是 WebView2 纹理，
+// OffsetLayer.toImage 抓不到（见 helpers/observe_capture.dart）。WGC 拿的是
+// DWM 合成后的真像素，弹窗 / 对话框 / 视频纹理都在里面。
 //
-// 为什么指针是画出来的：用户拍板录制时不动真鼠标（2026-10-27），ddagrab 用
-// draw_mouse=0 录，指针由 [SitePreviewCursor] 画在 app 自己的根 Overlay 最上层，
-// 与画面天然同步，不用后期对时间轴。
+// 为什么不录桌面（ddagrab）：那要把窗口置顶停在屏上、不能被挡，录制期间用户没法用电脑，
+// 窗口不在预期位置时还会把用户桌面录进去。按句柄录只会有这个窗口；窗口经
+// FUSHI_TEST_CLOAKED 在屏内隐形（停屏外会被 DWM 裁成黑帧，实测），全程不占桌面。
+//
+// 为什么指针是画出来的：用户拍板录制时不动真鼠标（2026-10-27），capture_cursor=0，
+// 指针由 [SitePreviewCursor] 画在 app 自己的根 Overlay 最上层，与画面天然同步。
 import 'dart:math' as math;
 import 'dart:async';
 import 'dart:convert';
@@ -19,21 +21,17 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 屏幕上的一块物理像素矩形（桌面坐标，主显示器左上为原点）。
+/// 被录的窗口：句柄 + 客户区物理像素尺寸。
 @immutable
-class PhysicalRect {
-  const PhysicalRect(this.x, this.y, this.width, this.height);
+class RecordingWindow {
+  const RecordingWindow(this.hwnd, this.width, this.height);
 
-  final int x;
-  final int y;
+  final int hwnd;
   final int width;
   final int height;
 
-  /// 偶数化：libx264 + yuv420p 要求宽高为偶数。
-  PhysicalRect even() => PhysicalRect(x, y, width & ~1, height & ~1);
-
   @override
-  String toString() => '$x,$y ${width}x$height';
+  String toString() => 'hwnd=$hwnd ${width}x$height';
 }
 
 typedef _FindWindowExNative =
@@ -57,11 +55,11 @@ typedef _RectDart = int Function(int hwnd, Pointer<Int32> rect);
 typedef _IsVisibleNative = Int32 Function(IntPtr hwnd);
 typedef _IsVisibleDart = int Function(int hwnd);
 
-/// 本进程可见的 `FLUTTER_RUNNER_WIN32_WINDOW` 主窗口的客户区（物理像素）。
+/// 本进程可见的 `FLUTTER_RUNNER_WIN32_WINDOW` 主窗口。
 ///
 /// 只认类名为 FLUTTER_RUNNER_WIN32_WINDOW 且属于本进程的可见窗口——同类名的还有
 /// 用户自己开着的安装版 / 热重载实例，按进程号筛掉。找不到返回 null。
-PhysicalRect? findOwnMainWindowClientRect() {
+RecordingWindow? findOwnMainWindow() {
   if (!Platform.isWindows) return null;
   final DynamicLibrary user32 = DynamicLibrary.open('user32.dll');
   final _FindWindowExDart findWindowEx = user32
@@ -72,15 +70,12 @@ PhysicalRect? findOwnMainWindowClientRect() {
   final _RectDart getClientRect = user32.lookupFunction<_RectNative, _RectDart>(
     'GetClientRect',
   );
-  final _RectDart clientToScreen = user32
-      .lookupFunction<_RectNative, _RectDart>('ClientToScreen');
   final _IsVisibleDart isVisible = user32
       .lookupFunction<_IsVisibleNative, _IsVisibleDart>('IsWindowVisible');
 
   final Pointer<Utf16> cls = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
   final Pointer<Uint32> pidOut = calloc<Uint32>();
   final Pointer<Int32> rect = calloc<Int32>(4);
-  final Pointer<Int32> origin = calloc<Int32>(2);
   try {
     int hwnd = 0;
     while (true) {
@@ -89,25 +84,30 @@ PhysicalRect? findOwnMainWindowClientRect() {
       getPid(hwnd, pidOut);
       if (pidOut.value != pid || isVisible(hwnd) == 0) continue;
       if (getClientRect(hwnd, rect) == 0) continue;
-      origin[0] = 0;
-      origin[1] = 0;
-      if (clientToScreen(hwnd, origin) == 0) continue;
-      return PhysicalRect(
-        origin[0],
-        origin[1],
-        rect[2] - rect[0],
-        rect[3] - rect[1],
-      );
+      return RecordingWindow(hwnd, rect[2] - rect[0], rect[3] - rect[1]);
     }
   } finally {
     calloc.free(cls);
     calloc.free(pidOut);
     calloc.free(rect);
-    calloc.free(origin);
   }
 }
 
-/// 一段 ffmpeg ddagrab 录屏。[stop] 经 stdin 发 `q` 让 ffmpeg 正常收尾（写完 moov）。
+/// 录制用的 ffmpeg（要带 gfxcapture，即 8.1 以上）与编码器，由
+/// tool/site_previews/record_site_previews.ps1 核对过再传进来。
+const String _kFfmpeg = String.fromEnvironment(
+  'SITE_PREVIEW_FFMPEG',
+  defaultValue: 'ffmpeg',
+);
+const String _kEncoder = String.fromEnvironment(
+  'SITE_PREVIEW_ENCODER',
+  defaultValue: 'nvenc',
+);
+
+/// 一段窗口录屏。[stop] 经 stdin 发 `q` 让 ffmpeg 正常收尾（写完 moov）。
+///
+/// 产物是**变帧率**的：WGC 只在窗口出新画面时给一帧，时间戳是真实时刻。后期按
+/// [durationMs] 补齐末尾静止段并重采样成定帧率（tool/site_previews/postprocess.dart）。
 class SitePreviewRecording {
   SitePreviewRecording._(this._process, this.output, this._log);
 
@@ -117,43 +117,45 @@ class SitePreviewRecording {
 
   /// 录屏第一帧对应的墙钟时刻；场景时间线（剪辑点、音轨对齐）以它为零点。
   ///
-  /// 不能取「发出 ffmpeg 命令」那一刻：ddagrab 起来要几百毫秒，零点早了，后期的剪辑点
-  /// 与混音就整体错位这么一段（实测剪辑剪到了等待之后、空白卡留在了成片里）。所以用
-  /// ffmpeg 自报的进度反推：第一次读到 `frame=N` 时，第一帧在 N/fps 秒之前。
+  /// 由滤镜图在第一帧经过时打印墙钟（`print(time(0))`），不靠「发命令的时刻」或
+  /// 编码进度反推：那两种都会差出启动 / 编码延迟，剪辑点整体错位。
   late final DateTime startedAt;
 
-  /// 在 [rect] 上开录，[fps] 帧率，输出无损级 H.264（后期再缩放 / 压缩）。
+  /// 停录那一刻相对第一帧的毫秒数。画面静止时文件会短于它。
+  int durationMs = 0;
+
+  /// 开录 [window]。编码近无损（后期再缩放 / 压缩）。
   static Future<SitePreviewRecording> start({
-    required PhysicalRect rect,
+    required RecordingWindow window,
     required File output,
-    int fps = 30,
   }) async {
-    final PhysicalRect r = rect.even();
     await output.parent.create(recursive: true);
     final StringBuffer log = StringBuffer();
-    final Process process = await Process.start('ffmpeg', <String>[
+    final Process process = await Process.start(_kFfmpeg, <String>[
       '-hide_banner',
       '-y',
-      '-stats_period',
-      '0.05',
       '-f',
       'lavfi',
       '-i',
-      'ddagrab=output_idx=0:framerate=$fps:draw_mouse=0'
-          ':offset_x=${r.x}:offset_y=${r.y}:video_size=${r.width}x${r.height}'
-          ',hwdownload,format=bgra',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      // 关掉编码预读：进度里的 frame= 才等于已采集帧数，零点反推才准（带预读时
-      // 报数落后几十帧，零点偏晚、剪辑点整体偏早，成片里还剩空白卡）。
-      '-tune',
-      'zerolatency',
-      '-crf',
-      '12',
-      '-pix_fmt',
-      'yuv420p',
+      // max_framerate 是两帧最小间隔的节流，设成 60 会和 vsync 错拍、实得 40 帧上下；
+      // 放开上限，由后期重采样。宽高向下取偶（yuv420p 要求）。
+      'gfxcapture=hwnd=${window.hwnd}:capture_cursor=0:capture_border=0'
+          ':display_border=0:max_framerate=240:width=-2:height=-2'
+          ",setpts='if(eq(N,0),0*print(time(0)),0)+PTS-STARTPTS'"
+          '${_kEncoder == 'nvenc' ? '' : ',hwdownload,format=bgra'}',
+      ...switch (_kEncoder) {
+        'nvenc' => const <String>[
+          '-c:v', 'h264_nvenc', '-preset', 'p4', //
+          '-rc', 'constqp', '-qp', '14', '-bf', '0',
+        ],
+        'x264' => const <String>[
+          '-c:v', 'libx264', '-preset', 'ultrafast', //
+          '-crf', '12', '-pix_fmt', 'yuv420p',
+        ],
+        _ => throw ArgumentError.value(_kEncoder, 'SITE_PREVIEW_ENCODER'),
+      },
+      '-fps_mode',
+      'passthrough',
       output.path,
     ]);
     final SitePreviewRecording rec = SitePreviewRecording._(
@@ -161,35 +163,35 @@ class SitePreviewRecording {
       output,
       log,
     );
-    final RegExp progress = RegExp(r'frame=\s*(\d+)');
-    bool anchored = false;
-    process.stderr.transform(utf8.decoder).listen((String s) {
+    final RegExp firstFrame = RegExp(r'\[Eval @ [^\]]*\]\s*(\d{9,}\.\d+)\s');
+    final Completer<DateTime> anchor = Completer<DateTime>();
+    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((
+      String s,
+    ) {
       log.write(s);
-      if (anchored) return;
-      final RegExpMatch? m = progress.firstMatch(s);
-      final int frames = m == null ? 0 : int.parse(m.group(1)!);
-      if (frames < 1) return;
-      anchored = true;
-      rec.startedAt = DateTime.now().subtract(
-        Duration(microseconds: frames * 1000000 ~/ fps),
+      if (anchor.isCompleted) return;
+      final RegExpMatch? m = firstFrame.firstMatch(log.toString());
+      if (m == null) return;
+      anchor.complete(
+        DateTime.fromMicrosecondsSinceEpoch(
+          (double.parse(m.group(1)!) * 1000000).round(),
+        ),
       );
-    }, onError: (_) {});
+    });
     process.stdout.drain<void>().ignore();
-    // 等 ffmpeg 真开始出帧再返回：零点定下来之前的场景动作没有时间可记。
-    final Stopwatch sw = Stopwatch()..start();
-    while (!anchored && sw.elapsed.inSeconds < 10) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    if (!anchored) {
+    try {
+      rec.startedAt = await anchor.future.timeout(const Duration(seconds: 10));
+    } on TimeoutException {
       process.kill();
-      throw StateError('ffmpeg ddagrab 10 秒内没有出帧：$log');
+      throw StateError('gfxcapture 10 秒内没有出帧（$window）：$log');
     }
-    debugPrint('[site-preview] recording ${output.path} rect=$r');
+    debugPrint('[site-preview] recording ${output.path} $window');
     return rec;
   }
 
   /// 停录并等 ffmpeg 退出；返回退出码（0 = 文件完整）。
   Future<int> stop() async {
+    durationMs = DateTime.now().difference(startedAt).inMilliseconds;
     _process.stdin.write('q');
     await _process.stdin.flush();
     await _process.stdin.close();
@@ -459,6 +461,7 @@ class SitePreviewTimeline {
   Future<void> write(File file) => file.writeAsString(
     const JsonEncoder.withIndent('  ').convert(<String, Object>{
       'video': recording.output.path,
+      'durationMs': recording.durationMs,
       'audio': audio,
       ...extra,
     }),
