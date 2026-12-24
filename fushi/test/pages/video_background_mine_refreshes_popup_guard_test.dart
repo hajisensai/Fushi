@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-3492：在线视频后台制卡时弹窗当场只拿到「已加入」（`MinePopupResult.queued`），
 /// 卡真正进 Anki 是在后台任务落地那一刻。落地后必须经 [MinedStateSignal] 通知正在
@@ -17,14 +18,12 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
-    final int background = source.indexOf('_trackBackgroundMine(');
-    expect(background, greaterThan(0), reason: '后台落卡分支不见了');
-    final int queuedReturn = source.indexOf(
-      'return MinePopupResult.queuedLanding(landedMine);',
-      background,
-    );
-    expect(queuedReturn, greaterThan(background));
-    final String branch = source.substring(background, queuedReturn);
+    final String branch = source
+        .split('_trackBackgroundMine(')
+        .sublist(1)
+        .join('_trackBackgroundMine(')
+        .split('return MinePopupResult.queuedLanding(landedMine);')
+        .first;
     expect(
       branch,
       contains("MinedStateSignal.instance.notifyWord(fields['expression']"),
@@ -44,14 +43,12 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
-    final int background = source.indexOf(
-      'final Future<MinePopupResult> landedMine = job.then',
-    );
-    final int queuedReturn = source.indexOf(
-      'return MinePopupResult.queuedLanding(landedMine);',
-      background,
-    );
-    final String branch = source.substring(background, queuedReturn);
+    final String branch = source
+        .split('final Future<MinePopupResult> landedMine = job.then')
+        .sublist(1)
+        .join('final Future<MinePopupResult> landedMine = job.then')
+        .split('return MinePopupResult.queuedLanding(landedMine);')
+        .first;
     expect(
       RegExp(
         r'try \{\s*landed = land\(res\);\s*\} on Object catch \(error\) \{\s*'
@@ -113,13 +110,9 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
-    final int start = source.indexOf(
+    final String body = methodBody(
+      source,
       'Future<QueuedOverwriteReply> _onQueueOverwriteImpl(',
-    );
-    expect(start, greaterThan(0));
-    final String body = source.substring(
-      start,
-      source.indexOf('final MiningRequestOverrides? overrides', start),
     );
     expect(body, contains('_pendingOverwrites.lastLanded(key)'));
     expect(body, contains('QueuedOverwriteSettled.landed'));

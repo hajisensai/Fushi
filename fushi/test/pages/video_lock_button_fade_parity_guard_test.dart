@@ -1,12 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 String _section(String src, String startToken, String endToken) {
-  final int start = src.indexOf(startToken);
-  expect(start, greaterThanOrEqualTo(0), reason: '缺少 $startToken');
-  final int end = src.indexOf(endToken, start);
-  expect(end, greaterThan(start), reason: '$startToken 后缺少 $endToken');
-  return src.substring(start, end);
+  final List<String> fromStart = src.split(startToken);
+  expect(fromStart.length, greaterThanOrEqualTo(2), reason: '缺少 $startToken');
+  final List<String> beforeEnd = fromStart
+      .sublist(1)
+      .join(startToken)
+      .split(endToken);
+  expect(
+    beforeEnd.length,
+    greaterThanOrEqualTo(2),
+    reason: '$startToken 后缺少 $endToken',
+  );
+  return startToken + beforeEnd.first;
 }
 
 /// 源码守卫（TODO-435）：沉浸 / 锁按钮的显隐淡入淡出速度与 media_kit 视频控制条一致。
@@ -107,16 +115,10 @@ void main() {
   test(
     '桌面控制主题显式设 controlsTransitionDuration: _videoControlsTransitionDuration',
     () {
-      final int start = src.indexOf(
+      final String body = methodBody(
+        src,
         'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
       );
-      expect(start, greaterThan(0), reason: '应有 _desktopControlsTheme 构造器');
-      final int end = src.indexOf(
-        'MaterialVideoControlsThemeData _mobileControlsTheme(',
-        start,
-      );
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
       expect(
         body.contains(
           'controlsTransitionDuration: _videoControlsTransitionDuration',
@@ -151,15 +153,11 @@ void main() {
       'Widget _buildVideoSideActionRail(',
       'Widget _buildVideoSideRailFor(',
     );
-    final int mergeStart = railBody.indexOf('Listenable.merge(<Listenable>[');
-    expect(
-      mergeStart,
-      greaterThanOrEqualTo(0),
-      reason: 'rail 必须用 Listenable.merge 汇总显隐来源',
-    );
-    final int mergeEnd = railBody.indexOf(']),', mergeStart);
-    expect(mergeEnd, greaterThan(mergeStart));
-    final String mergeBody = railBody.substring(mergeStart, mergeEnd);
+    final String mergeBody = enclosingCall(
+      railBody,
+      anchorIndex(railBody, 'Listenable.merge(<Listenable>[') +
+          'Listenable.merge(<Listenable>['.length,
+    ).text;
 
     for (final String listenable in <String>[
       '_videoControlsVisible',
