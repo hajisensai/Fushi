@@ -172,10 +172,9 @@ void main() {
     final String job = _jobs(mirror)['official-manifest']!;
     expect(job, contains('\n    needs: mirror\n'));
     expect(job, contains("needs.mirror.outputs.upload == 'success'"));
-    expect(
-      job,
-      contains('uses: ./.github/workflows/publish-official-manifest.yml'),
-    );
+    expect(job, contains('gh workflow run publish-official-manifest.yml'));
+    expect(job, contains('actions: write'));
+    expect(job, contains('-f channel=stable'));
     expect(mirror, contains(r'upload: ${{ steps.upload.outcome }}'));
     expect(
       _step(mirror, 'Upload assets and commit ledger'),

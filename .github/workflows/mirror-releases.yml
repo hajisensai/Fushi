@@ -428,7 +428,15 @@ jobs:
   official-manifest:
     needs: mirror
     if: ${{ needs.mirror.result == 'success' && needs.mirror.outputs.upload == 'success' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
-    uses: ./.github/workflows/publish-official-manifest.yml
-    with:
-      channel: stable
-    secrets: inherit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the official manifest publisher
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: notify
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref_name }}
+        run: gh workflow run publish-official-manifest.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f channel=stable

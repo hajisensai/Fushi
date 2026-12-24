@@ -6,16 +6,11 @@ name: Publish update manifest to fushi.moe
 # tool/publish_official_manifest.mjs。
 #
 # 谁触发：
-#   stable       mirror-releases.yml 把包镜像完之后，作为它的最后一个 job 调用；
+#   stable       mirror-releases.yml 把包镜像完之后，由它的最后一个 job dispatch；
 #   beta / debug tool/publish_update_manifest.sh 推完清单后 dispatch（这两个通道的包不镜像）。
 # 撤回坏版本后要让官网也退回去：手动运行并勾 allow_rollback。
 
 on:
-  workflow_call:
-    inputs:
-      channel:
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       channel:
