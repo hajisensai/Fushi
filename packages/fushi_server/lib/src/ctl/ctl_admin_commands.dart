@@ -750,11 +750,11 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'rm',
-        summary: '删一份；只给设备键删这台设备的全部（都不可撤销）',
+        summary: '删一份；--all 删这台设备的全部（都不可撤销）',
         summaryEn:
-            "Remove one copy; a device key alone removes all of that device's copies (cannot be undone)",
-        usage: '<设备键> [<id>] --yes',
-        usageEn: '<device key> [<id>] --yes',
+            "Remove one copy, or all of that device's copies with --all (cannot be undone)",
+        usage: '<设备键> <id>|--all --yes',
+        usageEn: '<device key> <id>|--all --yes',
         op: AdminEndpoints.deviceBackupDelete,
         call: _deviceBackupRemove,
         write: _renderDeviceBackupDeleted,
@@ -847,7 +847,7 @@ CtlOpCall _libraryRemove(CtlCommandContext ctx) => ctx.flag('purge')
       )
     : _byId(ctx);
 CtlOpCall _libraryContents(CtlCommandContext ctx) {
-  if (ctx.rest.isNotEmpty && ctx.rest.first != 'ls') {
+  if ((ctx.optionalPositional(0) ?? 'ls') != 'ls') {
     throw CtlUsageError(tr('请指定 ls 或 rm', 'Expected ls or rm'));
   }
   return const CtlOpCall();
@@ -889,7 +889,7 @@ Map<String, Object?> _body(CtlCommandContext ctx) =>
 CtlOpCall _subscriptionAdd(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 
 /// 不给 id 时检查全部（改调 [ServerSubscriptionOps.checkAll]）。
-CtlOpCall _subscriptionCheck(CtlCommandContext ctx) => ctx.rest.isEmpty
+CtlOpCall _subscriptionCheck(CtlCommandContext ctx) => ctx.positionalCount == 0
     ? const CtlOpCall(op: ServerSubscriptionOps.checkAll)
     : _byId(ctx);
 CtlOpCall _subscriptionEnable(CtlCommandContext ctx) =>
@@ -917,8 +917,8 @@ String _subtitleProvider(CtlCommandContext ctx) {
 
 CtlOpCall _subtitleKey(CtlCommandContext ctx) {
   final String id = _subtitleProvider(ctx);
-  if (ctx.rest.length > 1) {
-    if (ctx.rest[1] != 'clear') {
+  if (ctx.positionalCount > 1) {
+    if (ctx.positional(1, 'clear') != 'clear') {
       throw CtlUsageError(
         tr(
           '密钥请从 stdin 或环境变量传入',
@@ -1020,7 +1020,7 @@ CtlOpCall _srsDeviceTrust(CtlCommandContext ctx, bool trust) => CtlOpCall(
   },
 );
 CtlOpCall _srsMigration(CtlCommandContext ctx) {
-  if (ctx.rest.isNotEmpty && ctx.rest.first != 'status') {
+  if ((ctx.optionalPositional(0) ?? 'status') != 'status') {
     throw CtlUsageError(
       tr('请指定 status、start 或 cancel', 'Expected status, start or cancel'),
     );
@@ -1045,23 +1045,16 @@ CtlOpCall _backupRemove(CtlCommandContext ctx) =>
 /// 不带参数看计划与状态；带 JSON 改计划（改调 [AdminEndpoints.backupScheduleSet]，
 /// 与 `backup schedule set` 同一条）。
 CtlOpCall _backupSchedule(CtlCommandContext ctx) =>
-    ctx.rest.isEmpty ? const CtlOpCall() : _backupScheduleSet(ctx);
+    ctx.positionalCount == 0 ? const CtlOpCall() : _backupScheduleSet(ctx);
 CtlOpCall _backupScheduleSet(CtlCommandContext ctx) =>
     CtlOpCall(op: AdminEndpoints.backupScheduleSet, args: _body(ctx));
 
-/// `<设备键> <id>` 删一份；只给 `<设备键>` 删整台设备复制来的全部。端点按
+/// `<设备键> <id>` 删一份；`<设备键> --all` 删整台设备复制来的全部。端点按
 /// [CtlPathStyle.spanRaw] 收整段原文、逐段解码，所以这里逐段编码后用 `/` 拼起来。
 CtlOpCall _deviceBackupRemove(CtlCommandContext ctx) {
   final String device = ctx.positional(0, ctx.text('设备键', 'device key'));
-  if (ctx.rest.length > 2) {
-    throw CtlUsageError(
-      ctx.text(
-        '多余的参数：${ctx.rest.skip(2).join(' ')}',
-        'Unexpected arguments: ${ctx.rest.skip(2).join(' ')}',
-      ),
-    );
-  }
-  final String? id = ctx.optionalPositional(1);
+  final bool all = ctx.flag('all');
+  final String? id = all ? null : ctx.positional(1, 'id');
   return CtlOpCall(
     pathArgs: <String, String>{
       'path': id == null

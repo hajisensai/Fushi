@@ -658,7 +658,9 @@ CtlRequestSpec _rawRequest(CtlCommandContext ctx, {required bool host}) {
   return CtlRequestSpec(
     method,
     host ? '$kHostProxy/${parsed.path}' : parsed.path,
-    body: ctx.rest.length < 3 ? null : _jsonObject(ctx.rest[2]),
+    body: ctx.positionalCount < 3
+        ? null
+        : _jsonObject(ctx.positional(2, 'json')),
     query: parsed.queryParameters.isEmpty ? null : parsed.queryParameters,
   );
 }

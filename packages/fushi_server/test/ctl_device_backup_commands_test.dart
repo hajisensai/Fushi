@@ -57,7 +57,7 @@ void main() {
     expect(await ctl(<String>[]), 0, reason: '$err');
     expect(await ctl(<String>['ls']), 0, reason: '$err');
     expect(await ctl(<String>['rm', key, id, '--yes']), 0, reason: '$err');
-    expect(await ctl(<String>['rm', key, '--yes']), 0, reason: '$err');
+    expect(await ctl(<String>['rm', key, '--all', '--yes']), 0, reason: '$err');
     expect(await ctl(<String>['rm', 'a/b', id, '--yes']), 0, reason: '$err');
     expect(seen, <String>[
       'GET /api/admin/device-backups',
@@ -69,12 +69,18 @@ void main() {
   });
 
   test('没给 --yes（整台 / 一份）、参数不对：用法错误 64，不发请求', () async {
-    expect(await ctl(<String>['rm', key]), 64);
+    expect(await ctl(<String>['rm', key, '--all']), 64);
     expect(await ctl(<String>['rm', key, id]), 64);
     expect(err.toString(), contains('--yes'));
     expect(await ctl(<String>['rm']), 64);
     expect(await ctl(<String>['rm', key, id, 'extra']), 64);
     expect(await ctl(<String>['get']), 64);
+    // 整台删要点名 --all：没给 id、id 是空的（脚本变量没取到值）都不算（BUG-6481）。
+    expect(await ctl(<String>['rm', key, '--yes']), 64);
+    expect(await ctl(<String>['rm', key, '', '--yes']), 64);
+    expect(await ctl(<String>['rm', key, ' ', '--all', '--yes']), 64);
+    expect(await ctl(<String>['rm', key, id, '--all', '--yes']), 64);
+    expect(await ctl(<String>['rm', '', '--all', '--yes']), 64);
     expect(seen, isEmpty);
   });
 

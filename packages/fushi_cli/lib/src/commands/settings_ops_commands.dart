@@ -622,8 +622,10 @@ CtlRequestSpec _buildShaderDiscover(CtlCommandContext context) {
 
 CtlRequestSpec _buildMpvDir(CtlCommandContext context) {
   const String key = 'video.player.mpv_shader_dir';
-  if (context.rest.isEmpty) return CtlRequestSpec.get(_settingPath(key));
-  final String raw = context.rest.first;
+  if (context.positionalCount == 0) {
+    return CtlRequestSpec.get(_settingPath(key));
+  }
+  final String raw = context.positional(0, 'dir', allowBlank: true);
   return CtlRequestSpec.put(
     _settingPath(key),
     body: <String, Object?>{

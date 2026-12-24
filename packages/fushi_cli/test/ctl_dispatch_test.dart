@@ -154,6 +154,55 @@ void main() {
     expect(jsonDecode('$out'), containsPair('exitCode', 64));
   });
 
+  test('多给的位置参数在连接前失败：普通请求、固定请求、多请求动作都一样（BUG-6481）', () async {
+    final CtlCommandSpec action = CtlCommandSpec(
+      name: 'get',
+      summary: '',
+      run: (CtlCommandContext c, CtlConnect connect, CommandIo io) async {
+        final String id = c.positional(0, 'id');
+        await (await connect()).call('GET', '/$id');
+        return kExitOk;
+      },
+    );
+    final CtlCommandSpec variadic = CtlCommandSpec(
+      name: 'put',
+      summary: '',
+      build: (CtlCommandContext c) =>
+          CtlRequestSpec.post('/${c.rest.join('+')}'),
+    );
+    for (final bool server in <bool>[true, false]) {
+      expect(
+        await execute(_group.find('ls')!, server: server, args: <String>['x']),
+        kExitUsage,
+      );
+      expect(
+        await execute(action, server: server, args: <String>['a', 'b']),
+        kExitUsage,
+      );
+    }
+    expect(err.toString(), contains('多余的参数：b'));
+    expect(transport.calls, isEmpty);
+    expect(await execute(action, args: <String>['a']), kExitOk);
+    expect(await execute(variadic, args: <String>['a', 'b']), kExitOk);
+    expect(transport.calls, <String>['GET /a', 'POST /a+b']);
+  });
+
+  test('桌面端 backup received-delete：id 是空的不当成「删整台」', () {
+    final CtlCommandSpec spec = findCtlGroup(
+      kCtlCommandGroups,
+      'backup',
+    )!.find('received-delete')!;
+    final ArgParser parser = ArgParser();
+    spec.configure!(parser);
+    CtlRequestSpec build(List<String> args) =>
+        spec.request(CtlCommandContext(parser.parse(args)));
+    expect(
+      () => build(<String>['phone', '', '--yes']),
+      throwsA(isA<CtlUsageError>()),
+    );
+    expect(build(<String>['phone', 'b1', '--yes']), isNotNull);
+  });
+
   test('两端只按短码映射，HTTP 状态只作诊断，服务端保留 response', () async {
     const Map<String, int> expected = <String, int>{
       'usage': 64,

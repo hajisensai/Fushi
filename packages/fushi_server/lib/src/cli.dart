@@ -5,7 +5,7 @@
 /// fushi_server serve  [--config …] [--no-scan] [--verbose]
 /// fushi_server scan   [--config …]
 /// fushi_server status [--config …]
-/// fushi_server pair   ls | revoke <peerId>            [--config …]
+/// fushi_server pair   ls | revoke <peerId> --yes      [--config …]
 /// fushi_server admin  reset-token                     [--config …]
 /// fushi_server admin  reset-tls                       [--config …]
 /// fushi_server models pull|status --language ja        [--config …]
@@ -43,6 +43,7 @@ import 'package:fushi_server/src/backup/server_backup.dart'
 import 'package:fushi_server/src/backup/server_backup_scheduler.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
+import 'package:fushi_server/src/commands/cli_positionals.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
@@ -132,7 +133,14 @@ ArgParser buildFushiServerCliParser() {
       negatable: true,
     );
   parser.addCommand('status');
-  parser.addCommand('pair');
+  parser
+      .addCommand('pair')
+      .addFlag(
+        'yes',
+        abbr: 'y',
+        negatable: false,
+        help: tr('pair revoke：确认吊销', 'pair revoke: confirm the revocation'),
+      );
   parser.addCommand('admin');
   parser.addCommand('models')
     ..addOption(
@@ -200,7 +208,7 @@ String _usageText(ArgParser parser) {
   final StringBuffer b = StringBuffer()
     ..writeln('fushi_server <command> [options]\n')
     ..writeln(
-      'commands: init | serve | scan | status | pair ls|revoke <peerId> | '
+      'commands: init | serve | scan | status | pair ls|revoke <peerId> --yes | '
       'admin reset-token|reset-tls | models pull|status -l <lang> [--profile mixedAudio] | models pull moss [--moss-backend …] | transcribe <audio> -l <lang> [--profile …] | '
       'ctl <action>\n',
     )
@@ -287,6 +295,10 @@ Future<ExitCode> _dispatch(
   CliContext ctx,
 ) async {
   final CommandIo io = ctx.io;
+  if (command.name != 'ctl') {
+    final ExitCode? refused = refuseCliPositionals(parser, command, io);
+    if (refused != null) return refused;
+  }
   switch (command.name) {
     case 'init':
       return _init(ctx.configFile, command, io);
@@ -681,7 +693,10 @@ Future<ExitCode> _pair(
       if (rest.length < 2) {
         return io.fail(
           kExitUsage,
-          tr('用法: pair revoke <peerId>', 'Usage: pair revoke <peerId>'),
+          tr(
+            '用法: pair revoke <peerId> --yes',
+            'Usage: pair revoke <peerId> --yes',
+          ),
         );
       }
       // host 没在这个进程里跑：直接改库（在跑的那个进程下次读凭据时生效）。
@@ -695,8 +710,8 @@ Future<ExitCode> _pair(
       return io.fail(
         kExitUsage,
         tr(
-          '用法: pair ls | pair revoke <peerId>',
-          'Usage: pair ls | pair revoke <peerId>',
+          '用法: pair ls | pair revoke <peerId> --yes',
+          'Usage: pair ls | pair revoke <peerId> --yes',
         ),
       );
   }
