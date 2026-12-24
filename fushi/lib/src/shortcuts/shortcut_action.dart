@@ -993,6 +993,13 @@ enum ShortcutAction {
   popupToggleToc(ShortcutScope.dictionaryPopup, 'popup_toggle_toc'),
   popupOpenFind(ShortcutScope.dictionaryPopup, 'popup_open_find'),
 
+  // 上 / 下一个词典、到结果顶 / 底（反馈 MDu3nqGVHc），执行体 popup.js `fushiPopupJump`，
+  // 与底部跳转按钮排共用；出厂不绑键。
+  popupPrevDictionary(ShortcutScope.dictionaryPopup, 'popup_prev_dictionary'),
+  popupNextDictionary(ShortcutScope.dictionaryPopup, 'popup_next_dictionary'),
+  popupScrollTop(ShortcutScope.dictionaryPopup, 'popup_scroll_top'),
+  popupScrollBottom(ShortcutScope.dictionaryPopup, 'popup_scroll_bottom'),
+
   // 手柄查词模式（ShortcutScope.controllerLookup）。执行体是
   // `ControllerLookupMode._runAction`：模式激活时按本 scope 解析手柄键。
   // 默认键位：十字键挪光标 / 换行、L3 切按词 / 按字、右摇杆 ←/→ 调选区右端、

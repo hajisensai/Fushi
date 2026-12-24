@@ -1274,6 +1274,9 @@ class _PushDedupAppModelPrefs extends PreferencesRepository {
   bool get showExpressionTags => false;
 
   @override
+  bool get popupNavButtons => true;
+
+  @override
   bool get collapseDictionaries => _app.collapseDictionariesValue;
 
   @override

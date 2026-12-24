@@ -891,6 +891,7 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
     super.key,
     this.hasChildPopup = false,
     this.visibleViewportHeight,
+    this.bottomCoverInset = 0,
     this.transparentDocumentBackground = false,
     this.mineShortcutAction,
     this.preMineSentenceEdit = false,
@@ -953,6 +954,10 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   /// 内容尺寸复报（`popupContentResized` → [PopupLayoutBridge.onContentMetrics]）。null = 不裁剪，JS 用
   /// `innerHeight`。
   final double? visibleViewportHeight;
+
+  /// 宿主的悬浮控件（手机查词页下面的底部导航胶囊）盖住本 WebView 底部多高（逻辑像素）。
+  /// 注入 `__fushiSetBottomCover`：结果末尾垫出这一截，底部跳转按钮排与浮层也让开它。
+  final double bottomCoverInset;
 
   /// TODO-1065：本弹窗宿主是「app 外 / 悬浮字幕」独立查词窗（popup_main 宿主）时置 true。
   /// 该路径的圆角卡由 Flutter [FushiPopupSurface] 画，弹窗 WebView 跑在透明浮动窗里；
@@ -1370,6 +1375,9 @@ class DictionaryPopupWebViewState
     }
     _setHasChildPopupJs(widget.hasChildPopup);
     _setVisibleViewportHeightJs(widget.visibleViewportHeight);
+    if (widget.bottomCoverInset > 0) {
+      _setBottomCoverJs(widget.bottomCoverInset);
+    }
   }
 
   /// [_completePopupLoad] 的 caret 引擎注入（不 await，见那里）。
@@ -2717,6 +2725,9 @@ JSON.stringify((function(){
             widget.host.supports(PopupBridge.popupContentResized))) {
       _setVisibleViewportHeightJs(widget.visibleViewportHeight);
     }
+    if (oldWidget.bottomCoverInset != widget.bottomCoverInset) {
+      _setBottomCoverJs(widget.bottomCoverInset);
+    }
     // 整条阅读：竖排变了，沙箱文档按它生成，整条重渲染；只改字号就只改 CSS 变量。
     final DictionaryArticlePresentation? article = widget.article;
     if (article != null &&
@@ -2779,6 +2790,15 @@ JSON.stringify((function(){
       source:
           'window.__fushiSetVisibleViewportHeight && '
           'window.__fushiSetVisibleViewportHeight($value);',
+    );
+  }
+
+  void _setBottomCoverJs(double height) {
+    if (_controller == null || !_ready) return;
+    _controller!.evaluateJavascript(
+      source:
+          'window.__fushiSetBottomCover && '
+          'window.__fushiSetBottomCover($height);',
     );
   }
 

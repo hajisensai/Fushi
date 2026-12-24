@@ -829,6 +829,10 @@ const Map<ShortcutAction, String> popupScopeJsActionIds =
       ShortcutAction.popupPlayAudio: 'audio',
       ShortcutAction.popupToggleToc: 'toc',
       ShortcutAction.popupOpenFind: 'find',
+      ShortcutAction.popupPrevDictionary: 'dictprev',
+      ShortcutAction.popupNextDictionary: 'dictnext',
+      ShortcutAction.popupScrollTop: 'top',
+      ShortcutAction.popupScrollBottom: 'bottom',
     };
 
 /// 按 [popupScopeJsActionIds] 把 dictionaryPopup scope 全部动作编码成 popup.js 的绑定表。
@@ -1417,6 +1421,14 @@ String popupTocI18nJs() {
     'OutOfScope': t.popup_find_out_of_scope,
     'NoMatches': t.popup_find_no_matches,
     'FoldedCount': t.popup_find_folded,
+    'NavButtons': t.popup_nav_buttons,
+    'NavPrevDictionary': t.popup_nav_prev_dictionary,
+    'NavNextDictionary': t.popup_nav_next_dictionary,
+    'NavPrevEntry': t.popup_nav_prev_entry,
+    'NavNextEntry': t.popup_nav_next_entry,
+    'NavTop': t.popup_nav_top,
+    'NavBottom': t.popup_nav_bottom,
+    'NavMore': t.popup_nav_more,
   };
   final StringBuffer sb = StringBuffer();
   strings.forEach((String name, String value) {

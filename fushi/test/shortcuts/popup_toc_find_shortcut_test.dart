@@ -316,6 +316,37 @@ void main() {
       );
     });
 
+    test('上 / 下一个词典、到顶 / 到底：动作 id 与 popup.js 登记源一致；没接的表面不认领', () {
+      final List<String> calls = <String>[];
+      DictionaryPopupGamepadHooks hooksWith(
+        Future<void> Function(DictionaryPopupJump target)? jump,
+      ) => DictionaryPopupGamepadHooks(
+        hasVisiblePopup: () => true,
+        entryMove: (bool forward) async {},
+        mineFirstEntry: () async {},
+        playFirstAudio: () async {},
+        scrollBy: (double dy) async {},
+        jump: jump,
+      );
+      final DictionaryPopupGamepadHooks hooks = hooksWith(
+        (DictionaryPopupJump target) async => calls.add(target.actionId),
+      );
+      const List<ShortcutAction> actions = <ShortcutAction>[
+        ShortcutAction.popupPrevDictionary,
+        ShortcutAction.popupNextDictionary,
+        ShortcutAction.popupScrollTop,
+        ShortcutAction.popupScrollBottom,
+      ];
+      for (final ShortcutAction action in actions) {
+        expect(runDictionaryPopupAction(hooks, action), isTrue);
+        expect(runDictionaryPopupAction(hooksWith(null), action), isFalse);
+      }
+      expect(calls, <String?>[
+        for (final ShortcutAction action in actions)
+          popupScopeJsActionIds[action],
+      ]);
+    });
+
     test('键盘 T 经共享入口：弹窗可见时在弹窗上执行，不再交给阅读器菜单', () {
       final List<String> calls = <String>[];
       DictionaryPopupGamepadRegistry.push(

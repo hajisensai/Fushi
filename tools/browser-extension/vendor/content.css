@@ -6004,6 +6004,201 @@
     color: var(--background-color);
 }
 
+/* ===== 底部跳转按钮排（MDu3nqGVHc）=====
+   上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底。结构与尺寸由 popup.js 的 __fushiNavLayout 写
+   （--fushi-nav-btn / --fushi-nav-row / --fushi-nav-bottom），这里分三套外观：Material = 实底一行 +
+   实色胶囊，正文到它上边为止；Apple = 悬浮的玻璃胶囊，正文从下面滚过；墨水屏 = 黑白实线、无动画。 */
+.fushi-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--fushi-nav-bottom, 0px);
+    z-index: 5;
+    box-sizing: border-box;
+    height: var(--fushi-nav-row, 42px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    direction: ltr;
+    writing-mode: horizontal-tb;
+    background-color: var(--background-color);
+    animation: fushi-nav-in 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes fushi-nav-in {
+    from { opacity: 0; transform: translateY(12px); }
+}
+
+.fushi-nav.is-sticky {
+    position: sticky;
+    bottom: 0;
+    margin: 0 -10px -10px;
+}
+
+.fushi-nav-pill {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 0 4px;
+    border-radius: 999px;
+    color: var(--text-color);
+    background-color: var(--surface-container-high);
+}
+
+.fushi-nav-btn {
+    flex: 0 1 var(--fushi-nav-btn, 36px);
+    min-width: 0;
+    width: var(--fushi-nav-btn, 36px);
+    height: var(--fushi-nav-btn, 36px);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1), background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.fushi-nav-btn > svg {
+    width: 20px;
+    height: 20px;
+    pointer-events: none;
+}
+
+.fushi-nav-btn:hover,
+.fushi-nav-btn:focus-visible {
+    background-color: color-mix(in srgb, currentColor 10%, transparent);
+    outline: none;
+}
+
+.fushi-nav-btn:focus-visible {
+    box-shadow: inset 0 0 0 2px currentColor;
+}
+
+.fushi-nav-btn:active {
+    transform: scale(0.88);
+}
+
+.fushi-nav-btn[aria-disabled="true"] {
+    opacity: 0.34;
+    cursor: default;
+    background: transparent;
+    transform: none;
+}
+
+.fushi-nav-sep {
+    flex: 0 0 1px;
+    height: 22px;
+    margin: 0 4px;
+    background-color: currentColor;
+    opacity: 0.22;
+}
+
+/* 放得下六颗时没有「⋯」；放不下把到顶 / 到底收进去，分隔线一起让位。 */
+.fushi-nav-btn[data-nav="more"],
+.fushi-nav-btn[data-nav="expand"],
+.fushi-nav.is-narrow .fushi-nav-sep,
+.fushi-nav.is-narrow .fushi-nav-btn[data-nav="top"],
+.fushi-nav.is-narrow .fushi-nav-btn[data-nav="bottom"],
+.fushi-nav.is-folded .fushi-nav-sep,
+.fushi-nav.is-folded .fushi-nav-btn {
+    display: none;
+}
+
+.fushi-nav.is-narrow .fushi-nav-btn[data-nav="more"],
+.fushi-nav.is-folded .fushi-nav-btn[data-nav="expand"] {
+    display: flex;
+}
+
+/* 矮视口：只留右下角一颗，正文照常从旁边滚过。 */
+.fushi-nav.is-folded {
+    justify-content: flex-end;
+    padding-right: 6px;
+    background-color: transparent;
+    pointer-events: none;
+}
+
+.fushi-nav.is-folded .fushi-nav-pill {
+    padding: 0;
+    pointer-events: auto;
+}
+
+.fushi-nav.is-m3e {
+    background-color: var(--md-sys-color-surface, var(--background-color));
+}
+
+.fushi-nav.is-m3e .fushi-nav-pill {
+    color: var(--md-sys-color-on-secondary-container, var(--text-color));
+    background-color: var(--md-sys-color-secondary-container, var(--surface-container-high));
+}
+
+.fushi-nav.is-m3e.is-folded,
+.fushi-nav.is-apple {
+    background-color: transparent;
+    pointer-events: none;
+}
+
+.fushi-nav.is-apple .fushi-nav-pill {
+    pointer-events: auto;
+    color: var(--fa-accent, var(--text-color));
+    background-color: color-mix(in srgb, var(--background-color) 62%, transparent);
+    -webkit-backdrop-filter: blur(24px) saturate(1.8);
+    backdrop-filter: blur(24px) saturate(1.8);
+    box-shadow: inset 0 0 0 0.5px var(--fa-separator, rgba(60, 60, 67, 0.2)), 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+
+:where(#entries-container).fushi-solid-backdrop .fushi-nav.is-apple .fushi-nav-pill {
+    background-color: var(--background-color);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+.fushi-nav.no-motion,
+.fushi-nav.no-motion .fushi-nav-btn {
+    animation: none;
+    transition: none;
+}
+
+.fushi-nav.no-motion .fushi-nav-btn:active {
+    transform: none;
+}
+
+.fushi-nav.is-eink {
+    animation: none;
+    background: var(--background-color);
+    border-top: 1px solid var(--text-color);
+}
+
+.fushi-nav.is-eink.is-folded {
+    background: transparent;
+    border-top: 0;
+}
+
+.fushi-nav.is-eink .fushi-nav-pill {
+    color: var(--text-color);
+    background: var(--background-color);
+}
+
+.fushi-nav.is-eink.is-folded .fushi-nav-pill {
+    border: 1px solid var(--text-color);
+}
+
+.fushi-nav.is-eink .fushi-nav-btn {
+    transition: none;
+}
+
+.fushi-nav.is-eink .fushi-nav-btn:where(:not([aria-disabled="true"])):active {
+    transform: none;
+    color: var(--background-color);
+    background: var(--text-color);
+}
+
 /* ── theme.css tokens, re-rooted to the in-page hosts (generated; edit theme.css) ── */
 /* ── ① 调色板 ── */
 :where(#fushi-drawer, #fushi-subtitle-overlay, #fushi-subtitle-mask, #fushi-subtitle-drop-hint, #fushi-queue-chip, #fushi-toast, #fushi-player-btn, #fushi-player-controls, #fushi-ctx-modal-host) {

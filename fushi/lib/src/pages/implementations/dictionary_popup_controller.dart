@@ -289,6 +289,8 @@ DictionaryPopupGamepadHooks dictionaryPopupRealmHooks({
   scrollBy: (double dy) async => target()?.scrollContentBy(dy),
   toggleToc: () async => target()?.toggleTableOfContents(),
   openFind: () async => target()?.openFind(),
+  jump: (DictionaryPopupJump jump) async =>
+      target()?.runPopupAction(jump.actionId),
   visibilityChanges: visibilityChanges,
 );
 

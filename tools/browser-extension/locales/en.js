@@ -615,5 +615,13 @@
   popup_find_out_of_scope: "Not in scope",
   popup_find_no_matches: "No matches",
   popup_find_folded: "{count} sections without matches",
+  popup_nav_buttons: "Show jump buttons",
+  popup_nav_prev_dictionary: "Previous dictionary",
+  popup_nav_next_dictionary: "Next dictionary",
+  popup_nav_prev_entry: "Previous entry",
+  popup_nav_next_entry: "Next entry",
+  popup_nav_top: "Go to top",
+  popup_nav_bottom: "Go to bottom",
+  popup_nav_more: "More jump buttons",
   // END app-popup-toc
 };

@@ -42,7 +42,10 @@ function __fushiThemedOverlayParent(){
 function __fushiVisibleViewportHeight(){
     var h = window.innerHeight || document.documentElement.clientHeight || 0;
     var v = Number(window.__fushiVisibleViewportHeightPx);
-    return (isFinite(v) && v > 0 && (h <= 0 || v < h)) ? v : h;
+    var visible = (isFinite(v) && v > 0 && (h <= 0 || v < h)) ? v : h;
+    // 宿主自己的悬浮控件压住的底部一截（手机查词页的悬浮底栏，__fushiSetBottomCover）也不可见。
+    var cover = Number(window.__fushiBottomCoverPx);
+    return (isFinite(cover) && cover > 0) ? Math.max(0, visible - cover) : visible;
 }
 /* 词典改名（v95）：把**真名**翻成用户起的显示名，只用于渲染给人看的文本。
    宿主在 popup_settings_injection 注入 window.dictionaryDisplayNames = {真名: 显示名}，
@@ -1162,6 +1165,16 @@ const ICON_PATHS = {
     // expand_less / expand_more（搜索条的上一处 / 下一处）
     chevronUp: 'M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z',
     chevronDown: 'M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z',
+    // keyboard_double_arrow_up / keyboard_double_arrow_down（上 / 下一个词条）
+    navEntryPrev: 'M6 17.59L7.41 19 12 14.42 16.59 19 18 17.59l-6-6zM6 11l1.41 1.41L12 7.83l4.59 4.58L18 11l-6-6z',
+    navEntryNext: 'M18 6.41L16.59 5 12 9.58 7.41 5 6 6.41l6 6zM18 13l-1.41-1.41L12 16.17l-4.59-4.58L6 13l6 6z',
+    // vertical_align_top / vertical_align_bottom（到顶 / 到底）
+    navTop: 'M8 11h3v10h2V11h3l-4-4-4 4zM4 3v2h16V3H4z',
+    navBottom: 'M16 13h-3V3h-2v10H8l4 4 4-4zM4 19v2h16v-2H4z',
+    // more_horiz（放不下时收进菜单）
+    navMore: 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+    // unfold_more（矮视口里展开整排）
+    navExpand: 'M12 5.83L15.17 9l1.41-1.41L12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15l-1.41 1.41L12 21l4.59-4.59L15.17 15 12 18.17z',
     // search_off（查完为空的 M3E 空态色块图标；取代旧的彩色 emoji 放大镜）
     searchOff: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3 6.08 3 3.28 5.64 3.03 9h2.02C5.3 6.75 7.18 5 9.5 5 11.99 5 14 7.01 14 9.5S11.99 14 9.5 14c-.17 0-.33-.03-.5-.05v2.02c.17.02.33.03.5.03 1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM6.47 10.82L4 13.29 1.53 10.82l-.71.71L3.29 14 .82 16.47l.71.71L4 14.71l2.47 2.47.71-.71L4.71 14l2.47-2.47z',
 };
@@ -1205,6 +1218,13 @@ const APPLE_ICON_PATHS = {
     chevronUp: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z' },
     // chevron.down（搜索条的下一处）
     chevronDown: { viewBox: '-98 -22 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' },
+    // 跳转按钮排：chevron.up / chevron.down 叠两层 = 上 / 下一个词条，加杆与横线 = 到顶 / 到底。
+    navEntryPrev: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', transform: 'translate(0 -95)', badge: { transform: 'translate(0 95)', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z' } },
+    navEntryNext: { viewBox: '-98 -22 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z', transform: 'translate(0 -95)', badge: { transform: 'translate(0 95)', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' } },
+    navTop: { viewBox: '-98 -4 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', badge: { transform: 'translate(0 0)', d: 'M37 88H335Q352 88 352 105Q352 122 335 122H37Q20 122 20 105Q20 88 37 88ZM169 200H203V455Q203 472 186 472Q169 472 169 455Z' } },
+    navBottom: { viewBox: '-98 -40 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z', badge: { transform: 'translate(0 0)', d: 'M37 402H335Q352 402 352 419Q352 436 335 436H37Q20 436 20 419Q20 402 37 402ZM169 324V69Q169 52 186 52Q203 52 203 69V324Z' } },
+    navMore: { viewBox: '-98 -22 568 568', d: 'M18 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM152 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM286 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0z' },
+    navExpand: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', transform: 'translate(0 -110)', badge: { transform: 'translate(0 110)', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' } },
     // search
     searchOff: { viewBox: '-82 -22 568 568', d: 'M165 388Q97 388 48.5 339.5Q0 291 0.0 223.0Q0 155 48.5 106.5Q97 58 165.0 58.0Q233 58 281.5 106.5Q330 155 330 223Q330 278 296 323L397 424Q404 431 404 441Q404 452 397.0 459.0Q390 466 380 466Q369 466 362 459L261 357Q217 388 165 388ZM74.0 314.0Q112 352 165.0 352.0Q218 352 256.0 314.0Q294 276 294.0 223.0Q294 170 256.0 132.0Q218 94 165.0 94.0Q112 94 74.0 132.0Q36 170 36.0 223.0Q36 276 74.0 314.0Z' },
     // checkmark
@@ -1267,6 +1287,8 @@ window.__fushiRefreshIcons = function () {
             button.innerHTML = iconSvg(button.dataset.icon);
         }
     });
+    // app 内的底部跳转按钮排挂在词条容器之外，单独重盖。
+    if (typeof window.__fushiNavRefreshIcons === 'function') window.__fushiNavRefreshIcons();
     // 远端词典角标（__fushiRemoteDictGlyph）没有 data-icon，同样按当前设计系统重建。
     root.querySelectorAll('.dict-remote-glyph').forEach(glyph => {
         glyph.replaceWith(__fushiRemoteDictGlyph());
@@ -10156,7 +10178,8 @@ window.fushiPopupPlayFirstAudio = function() {
 // 查词弹窗 scope 的动作 id（Dart 侧唯一登记源是 popup_settings_injection.dart 的
 // popupScopeJsActionIds；注入表 __fushiPopupKeyBindings / __fushiPopupWheelBindings 的
 // 键就是它们）。数组序 = 同一输入命中多条时的判定优先序。
-const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find'];
+const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find',
+    'dictprev', 'dictnext', 'top', 'bottom'];
 
 // 执行一个弹窗动作，同步返回是否真的执行了。键盘 / 滚轮监听与 app 外宿主的手柄转发
 // （global_lookup_host.js gamepadAction）共用这一个执行体，不各写一份分派：
@@ -10165,7 +10188,9 @@ const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find'];
 //   · mine / audio：点当前词条的既有按钮（三态 / 单飞门 / 查重全在按钮 onclick 里，
 //     绝不另起第二条桥）；没有可点的按钮返回 false；
 //   · toc / find：开关总目录 / 打开内容内搜索（没有词条时返回 false）。app 内由 Dart 经
-//     DictionaryPopupWebViewState 调同两个入口，搜索还要把键盘焦点交进 WebView。
+//     DictionaryPopupWebViewState 调同两个入口，搜索还要把键盘焦点交进 WebView；
+//   · dictprev / dictnext / top / bottom：上 / 下一个词典、到顶 / 到底，与底部跳转按钮排同一个
+//     执行体（fushiPopupJump），按钮排关着也能用；到头返回 false。
 window.fushiPopupRunAction = function(action) {
     // 目录菜单 / 搜索条开着时由它们先接（见 window.__fushiTocRouteAction）：执行体只认这一个
     // 挂钩，不直接引用目录模块的状态——键盘监听被单独切出来执行时也不会因未定义而失效。
@@ -10179,6 +10204,10 @@ window.fushiPopupRunAction = function(action) {
     if ((action === 'next' || action === 'prev') &&
         typeof window.fushiFocusDictionaryEntryMove === 'function') {
         return window.fushiFocusDictionaryEntryMove(action) === 'moved';
+    }
+    if ((action === 'dictprev' || action === 'dictnext' || action === 'top' || action === 'bottom') &&
+        typeof window.fushiPopupJump === 'function') {
+        return window.fushiPopupJump(action) === true;
     }
     return false;
 };
@@ -10243,6 +10272,10 @@ const FUSHI_POPUP_KEY_DEFAULT_BINDINGS = {
     // 目录 / 内容内搜索：Dart 出厂表是 T / Ctrl+F（macOS ⌘F）；扩展不知道平台，两个修饰键都认。
     toc: [{ key: 't', mods: [] }],
     find: [{ key: 'f', mods: ['ctrl'] }, { key: 'f', mods: ['meta'] }],
+    dictprev: [],
+    dictnext: [],
+    top: [],
+    bottom: [],
 };
 // 本次 keydown 命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。判据与滚轮那套同构：
 // 键名归一后相等，且修饰键集合全等（fushiPopupMatchAction）。
@@ -10469,6 +10502,14 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
         }
     }
 
+    // 只切「当前词条」标记，不动滚动位置。
+    function markCurrent(entries, index) {
+        for (let i = 0; i < entries.length; i++) {
+            if (i === index) entries[i].classList.add(CURRENT_CLASS);
+            else entries[i].classList.remove(CURRENT_CLASS);
+        }
+    }
+
     // 把焦点落到下标 index 的词条：切 .entry-current 并把词条开头对齐到视口顶部。
     // 反馈 3LdKiAjwWa：旧实现 scrollIntoView({block:'nearest'})——比视口高的词条只滚最小
     // 距离，停在上一条释义中间；回到第 0 条也只把它滚进视口，到不了结果区最顶（词条之前
@@ -10476,12 +10517,10 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
     // .entry 的 scroll-margin-top 给），第 0 条直接回到整个结果区最顶。index 越界即无
     // 操作交由调用方（这里只在合法下标调用）。
     function applyCurrent(entries, index) {
-        for (let i = 0; i < entries.length; i++) {
-            if (i === index) entries[i].classList.add(CURRENT_CLASS);
-            else entries[i].classList.remove(CURRENT_CLASS);
-        }
+        markCurrent(entries, index);
         const target = entries[index];
         if (!target) return;
+        if (typeof window.__fushiNavNoteEntry === 'function') window.__fushiNavNoteEntry(index);
         __fushiBeginReadingJump();
         if (index === 0) {
             scrollOwnSurfacesToTop(target);
@@ -10533,6 +10572,8 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
     window.fushiFocusDictionaryEntry = focusEntry;
     window.fushiFocusDictionaryEntryMove = moveEntry;
     window.fushiFocusDictionaryEntryReset = resetEntry;
+    // 跳到某本词典时，标记跟到它所在的词条上（滚动由词典跳转自己做）。
+    window.__fushiMarkDictionaryEntry = (index) => markCurrent(indexEntries(), index);
 })();
 
 // 「自动展开」的单位是「行」，不是「本」：展开数 = window.autoExpandRows × 该词条有效列数。
@@ -12478,6 +12519,15 @@ window.__fushiSetVisibleViewportHeight = function(height){
     var v = Number(height);
     window.__fushiVisibleViewportHeightPx = (height != null && isFinite(v) && v > 0) ? v : null;
     if (window.__fushiVisibleViewportHeightPx != null) __fushiObserveContentResize();
+    // 可见底边动了：跳转按钮排跟着贴过去。
+    if (typeof window.__fushiNavUpdate === 'function') window.__fushiNavUpdate();
+};
+// 宿主的悬浮控件（手机底部导航胶囊）压在 WebView 底部多高（视觉 px，0 = 没有）。与上面的可见
+// 高度不同：那一截没被裁掉、内容照样从下面滚过，只是末尾要垫出来才读得到。
+window.__fushiSetBottomCover = function(height){
+    var v = Number(height);
+    window.__fushiBottomCoverPx = (isFinite(v) && v > 0) ? v : 0;
+    __fushiNavUpdate();
 };
 function __fushiScheduleContentResizeReport(){
     if (!fushiHasBridge('popupContentResized')) return;
@@ -12536,6 +12586,8 @@ window.__fushiResetPopupScroll = function() {
     // renderPopup，灯箱（挂在词条容器之外）否则一直盖在新会话上（反馈 GmLVWNpQKc）。
     closeImageLightbox();
     window.__fushiPendingScrollTop = 0;
+    __fushiNavCursor = null;
+    __fushiNavFollowBottom = false;
     __fushiYieldReadingAnchor();
     window.scrollTo(0, 0);
     const el = document.scrollingElement || document.documentElement;
@@ -12570,6 +12622,8 @@ function _firePopupRendered(stillRendering) {
         // callback reveal the new card early.
         if (generation !== window._renderGeneration) return;
         __fushiApplyPendingScrollTop(!stillRendering);
+        // 底部跳转按钮排占高度，先挂好再报内容高度。
+        if (typeof __fushiNavUpdate === 'function') __fushiNavUpdate();
         _reportPopupHeight();
         // 词典方框排列：渲染完成后（含首条 + 其余条两次调用）铺 masonry。masonry 在下一帧
         // RAF 里跑，跑完会自行 _reportPopupHeight() 复报修正后的高度。
@@ -13893,6 +13947,7 @@ window.renderPopup = function() {
     __fushiDismissCrossAppPanel();
     // 目录菜单 / 搜索条属于上一轮结果。
     __fushiTocReset();
+    __fushiNavReset();
     __fushiTocSyncEnabledClass();
     // 有结果要替换已露出的加载指示器：先补足最短停留时间，再真正渲染（宿主等的
     // popupRendered 随之后移，渲染令牌不变）。仍是搜索期占位时不必等。
@@ -14351,6 +14406,7 @@ window.updatePopupIncremental = function() {
 
     // 增量追加了新的词典方框，重排 masonry 并观察新卡片。
     window.fushiRelayoutDictionaries();
+    if (typeof __fushiNavUpdate === 'function') __fushiNavUpdate();
 
     __fushiPopupBridge.callHandler('popupRendered',
         __fushiReportedContentHeight(),
@@ -18678,6 +18734,492 @@ function __fushiTocEventInPopup(e) {
 
 window.__fushiTocAcceptsKey = function (e) {
     return !__fushiTocMenu && __fushiTocEventInPopup(e);
+};
+
+// ===== 底部跳转按钮排（反馈 MDu3nqGVHc，方案 A）=====
+// 上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底，开关是设置「显示跳转按钮」
+// （window.popupNavButtons，扩展经 theme 的 --fushi-popup-nav）。app 内弹窗、查词页、app 外
+// 查词窗与浏览器扩展共用这一份；四个新动作（dictprev / dictnext / top / bottom）也是快捷键的
+// 执行体，不依赖按钮排开着。
+//   · 文档自己滚的宿主：按钮排 position:fixed 贴可见底边（app 内 WebView 比外壳高，见
+//     __fushiVisibleViewportHeight），容器后面垫一块等高的占位，正文不会被它盖住；
+//   · 元素在滚的宿主（扩展）：按钮排是词条容器的最后一个孩子，position:sticky 贴底，自己就占位。
+const NAV_GLYPHS = {
+    dictprev: 'chevronUp',
+    dictnext: 'chevronDown',
+    prev: 'navEntryPrev',
+    next: 'navEntryNext',
+    top: 'navTop',
+    bottom: 'navBottom',
+};
+// 视口矮于这个数（视觉 px）且内容放不下时，整排收成右下角一颗按钮。
+const NAV_COMPACT_HEIGHT = 320;
+var __fushiNavBar = null;
+var __fushiNavSpacer = null;
+var __fushiNavExpanded = false;
+// 跳转后的显式落点 {entry, block}：末尾的词条 / 词典滚不到顶边，按滚动位置反推会一直停在
+// 前一个，连点就走不动。用户自己滚动 / 点别处后作废，改按滚动位置推。
+var __fushiNavCursor = null;
+var __fushiNavFollowBottom = false;
+var __fushiNavRaf = 0;
+var __fushiNavObserver = null;
+var __fushiNavObserved = null;
+
+function __fushiNavLabel(action) {
+    switch (action) {
+        case 'dictprev': return __fushiTocText('NavPrevDictionary', 'Previous dictionary');
+        case 'dictnext': return __fushiTocText('NavNextDictionary', 'Next dictionary');
+        case 'prev': return __fushiTocText('NavPrevEntry', 'Previous entry');
+        case 'next': return __fushiTocText('NavNextEntry', 'Next entry');
+        case 'top': return __fushiTocText('NavTop', 'To top');
+        case 'bottom': return __fushiTocText('NavBottom', 'To bottom');
+        default: return __fushiTocText('NavMore', 'More jump buttons');
+    }
+}
+
+function __fushiNavEntries() {
+    const container = __fushiContainer();
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    return Array.from(container.querySelectorAll(':scope > .entry'));
+}
+
+function __fushiNavBlocksOf(entry) {
+    return entry ? Array.from(entry.querySelectorAll(
+        '.glossary-section > .category-body > .glossary-group')) : [];
+}
+
+// 滚动几何，单位是滚动容器自己的滚动单位。
+function __fushiNavMetrics(scroller) {
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    return { top: scroller.scrollTop, max };
+}
+
+// 不算按钮排，正文放不放得下。app 内外壳会长到 innerHeight 为止，所以文档宿主拿 innerHeight 比。
+function __fushiNavOverflows(scroller) {
+    if (__fushiIsDocScroller(scroller)) {
+        const spacer = __fushiNavSpacer && __fushiNavSpacer.isConnected ? __fushiNavSpacer.offsetHeight || 0 : 0;
+        return (__fushiScrollHeight() - spacer) * __fushiPopupContentZoom()
+            > (window.innerHeight || 0) - (window.__fushiBottomCoverPx || 0) + 8;
+    }
+    const bar = __fushiNavBar && __fushiNavBar.isConnected ? __fushiNavBar.offsetHeight || 0 : 0;
+    return scroller.scrollHeight - bar > scroller.clientHeight + 8;
+}
+
+function __fushiNavWanted(scroller) {
+    if (window.popupNavButtons !== true || __fushiArticleState()) return false;
+    const rendered = __fushiNavEntries().length;
+    if (!rendered) return false;
+    // 尾批词条还在建时按查询结果的条数判，免得首帧没有、建完又冒出来。
+    const total = window._renderInProgress && Array.isArray(window.lookupEntries)
+        ? Math.max(rendered, window.lookupEntries.length) : rendered;
+    return total > 1 || __fushiNavOverflows(scroller);
+}
+
+// ---------- 当前位置 ----------
+// 可见区顶边压着的词条 / 词典。词条在一列里纵坐标单调，二分；多列时同一词条的词典并排，
+// 取文档序里第一个还没滚过去的。
+function __fushiNavPosition() {
+    const entries = __fushiNavEntries();
+    if (!entries.length) return { entries, entry: -1, blocks: [], block: -1, reached: false };
+    if (__fushiNavCursor && __fushiNavCursor.entry < entries.length) {
+        const blocks = __fushiNavBlocksOf(entries[__fushiNavCursor.entry]);
+        return {
+            entries, entry: __fushiNavCursor.entry, blocks,
+            block: Math.min(__fushiNavCursor.block, blocks.length - 1), reached: true,
+        };
+    }
+    const line = __fushiStickyLine() + 12;
+    let lo = 0;
+    let hi = entries.length - 1;
+    let entry = 0;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (__fushiClientRect(entries[mid]).top <= line) { entry = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    const blocks = __fushiNavBlocksOf(entries[entry]);
+    let block = blocks.length - 1;
+    let reached = true;
+    for (let i = 0; i < blocks.length; i++) {
+        const rect = __fushiClientRect(blocks[i]);
+        if (rect.bottom <= line) continue;
+        block = i;
+        // 标题还在下半屏：算没读到这一本，「下一个词典」先停在它这里。
+        reached = rect.top - line < __fushiVisibleViewportHeight() / 2;
+        break;
+    }
+    return { entries, entry, blocks, block, reached };
+}
+
+// 下一步落到哪本词典：{entry, block}，到头返回 null。没有词典块的词条（只有释义列表）跳过。
+function __fushiNavDictTarget(step) {
+    const at = __fushiNavPosition();
+    if (at.entry < 0) return null;
+    const inEntry = at.block + (step > 0 && !at.reached ? 0 : step);
+    if (inEntry >= 0 && inEntry < at.blocks.length) return { entry: at.entry, block: inEntry };
+    for (let i = at.entry + step; i >= 0 && i < at.entries.length; i += step) {
+        const count = __fushiNavBlocksOf(at.entries[i]).length;
+        if (count) return { entry: i, block: step > 0 ? 0 : count - 1 };
+    }
+    return null;
+}
+
+function __fushiNavAtTop(scroller) {
+    return __fushiNavMetrics(scroller).top <= 1;
+}
+
+// 每个方向还走不走得动（到头的按钮变淡、不可点）。上一个词典 / 词条在第一个上时，只要没在
+// 最顶，仍可回到结果开头。
+function __fushiNavAvailability(scroller) {
+    const at = __fushiNavPosition();
+    const m = __fushiNavMetrics(scroller);
+    const scrolled = m.top > 1;
+    return {
+        dictprev: scrolled || !!__fushiNavDictTarget(-1),
+        dictnext: !!__fushiNavDictTarget(1),
+        prev: scrolled || at.entry > 0,
+        next: at.entry >= 0 && at.entry < at.entries.length - 1,
+        top: scrolled,
+        bottom: m.top < m.max - 1,
+    };
+}
+
+// ---------- 动作 ----------
+function __fushiNavScrollTo(scroller, top, instant) {
+    __fushiBeginReadingJump();
+    const host = __fushiIsDocScroller(scroller) ? window : scroller;
+    try {
+        host.scrollTo({ top, behavior: instant || __fushiPopupReducedMotion() ? 'instant' : 'smooth' });
+    } catch (_) {
+        scroller.scrollTop = top;
+    }
+}
+
+function __fushiNavGoDictionary(step) {
+    const target = __fushiNavDictTarget(step);
+    if (!target) {
+        // 已在第一本：没停在最顶就回到结果开头。
+        return step < 0 && __fushiNavGoTop();
+    }
+    const entry = __fushiNavEntries()[target.entry];
+    const block = __fushiNavBlocksOf(entry)[target.block];
+    if (!block) return false;
+    __fushiNavFollowBottom = false;
+    __fushiNavCursor = target;
+    // 蓝三角跟着走，制卡 / 发音快捷键才落在看着的词条上。
+    if (typeof window.__fushiMarkDictionaryEntry === 'function') window.__fushiMarkDictionaryEntry(target.entry);
+    // 只把按需渲染的占位转回真实高度；折起的词典保持折起（与目录跳转不同）。
+    if (entry.classList.contains('fushi-lazy-entry')) __fushiUnlazyEntry(entry);
+    const go = () => {
+        if (!block.isConnected) return;
+        const find = __fushiFind && __fushiFind.bar;
+        __fushiTocScrollTo(block, find ? find.offsetHeight || 0 : 0);
+        __fushiTocFlash(block);
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(go));
+    else go();
+    __fushiNavScheduleState();
+    return true;
+}
+
+// 上 / 下一个词条。按钮从看着的词条起步；与快捷键共用同一个落点（fushiFocusDictionaryEntry）。
+function __fushiNavGoEntry(step) {
+    const at = __fushiNavPosition();
+    if (at.entry < 0) return false;
+    const target = at.entry + step;
+    if (target >= at.entries.length) return false;
+    if (target < 0) return __fushiNavGoTop();
+    return window.fushiFocusDictionaryEntry(target) === 'moved';
+}
+
+function __fushiNavGoTop() {
+    const scroller = __fushiPopupScroller();
+    if (!__fushiNavEntries().length || __fushiNavAtTop(scroller)) return false;
+    __fushiNavFollowBottom = false;
+    __fushiNavCursor = { entry: 0, block: 0 };
+    __fushiNavScrollTo(scroller, 0, false);
+    __fushiNavScheduleState();
+    return true;
+}
+
+// 到底 = 到「全部结果」的底：尾批词条、按需渲染的占位、触底才加载的后续结果都还可能把底边往下
+// 推，所以先贴住底边，每次内容变高再跟过去，直到用户自己滚动 / 点别处 / 按别的跳转。
+function __fushiNavGoBottom() {
+    const entries = __fushiNavEntries();
+    if (!entries.length) return false;
+    const scroller = __fushiPopupScroller();
+    const m = __fushiNavMetrics(scroller);
+    if (m.top >= m.max - 1 && !window._renderInProgress) return false;
+    const lazy = entries.filter((e) => e.classList.contains('fushi-lazy-entry'));
+    for (const e of lazy) __fushiUnlazyEntry(e);
+    __fushiNavFollowBottom = true;
+    __fushiNavStickBottom(lazy.length > 0 || !!window._renderInProgress);
+    __fushiNavScheduleState();
+    return true;
+}
+
+function __fushiNavStickBottom(instant) {
+    if (!__fushiNavFollowBottom) return;
+    const scroller = __fushiPopupScroller();
+    const entries = __fushiNavEntries();
+    if (!entries.length) return;
+    const last = entries.length - 1;
+    __fushiNavCursor = { entry: last, block: Math.max(0, __fushiNavBlocksOf(entries[last]).length - 1) };
+    const m = __fushiNavMetrics(scroller);
+    if (m.top < m.max - 1) __fushiNavScrollTo(scroller, m.max, instant);
+}
+
+// 弹窗动作执行体（fushiPopupRunAction）按 id 分派到这里；到头返回 false，这一下交还给页面。
+window.fushiPopupJump = function (action) {
+    if (__fushiArticleState()) return false;
+    __fushiNavWatch();
+    switch (action) {
+        case 'dictprev': return __fushiNavGoDictionary(-1);
+        case 'dictnext': return __fushiNavGoDictionary(1);
+        case 'prev': return __fushiNavGoEntry(-1);
+        case 'next': return __fushiNavGoEntry(1);
+        case 'top': return __fushiNavGoTop();
+        case 'bottom': return __fushiNavGoBottom();
+        default: return false;
+    }
+};
+
+// ---------- 按钮排 ----------
+function __fushiNavButton(action) {
+    const button = el('button', { className: 'fushi-nav-btn', type: 'button' });
+    button.dataset.nav = action;
+    setButtonIcon(button, NAV_GLYPHS[action] || (action === 'more' ? 'navMore' : 'navExpand'));
+    // 不抢走正文 / 宿主的焦点与选区；点击不冒泡到「点空白处关弹窗」。
+    button.addEventListener('mousedown', (e) => e.preventDefault());
+    button.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        if (action === 'more') __fushiNavOpenMore(button);
+        else if (action === 'expand') { __fushiNavExpanded = true; __fushiNavUpdate(); }
+        else window.fushiPopupJump(action);
+    });
+    return button;
+}
+
+function __fushiNavOpenMore(anchor) {
+    const can = __fushiNavAvailability(__fushiPopupScroller());
+    __fushiTocOpenMenu(anchor, {
+        kind: 'nav',
+        ariaLabel: __fushiNavLabel('more'),
+        rows: ['top', 'bottom'].map((action) => ({
+            kind: 'item',
+            label: __fushiNavLabel(action),
+            icon: NAV_GLYPHS[action],
+            dim: !can[action],
+            onActivate: () => { __fushiTocCloseMenu(); window.fushiPopupJump(action); },
+        })),
+    });
+}
+
+function __fushiNavBuild() {
+    const bar = el('div', { className: 'fushi-nav' });
+    bar.setAttribute('role', 'toolbar');
+    const pill = el('div', { className: 'fushi-nav-pill' });
+    bar.appendChild(pill);
+    const add = (action) => pill.appendChild(__fushiNavButton(action));
+    const sep = () => pill.appendChild(el('span', { className: 'fushi-nav-sep', 'aria-hidden': 'true' }));
+    add('dictprev');
+    add('dictnext');
+    sep();
+    add('prev');
+    add('next');
+    sep();
+    add('top');
+    add('bottom');
+    add('more');
+    add('expand');
+    bar.addEventListener('click', (e) => e.stopPropagation());
+    return bar;
+}
+
+// 尺寸按视觉 px 定：弹窗整体缩小（zoom < 1）时反向放大，触屏命中区始终 ≥48。
+function __fushiNavLayout(bar, scroller) {
+    const zoom = __fushiPopupContentZoom();
+    const unit = zoom < 1 ? 1 / zoom : 1;
+    const html = document.documentElement;
+    const touch = html.classList.contains('fushi-touch') || isCoarsePointerType();
+    const button = (touch ? 48 : 36) * unit;
+    const doc = __fushiIsDocScroller(scroller);
+    const viewHeight = (doc ? __fushiVisibleViewportHeight() : scroller.clientHeight * zoom);
+    const width = doc ? (window.innerWidth || 0) / zoom : scroller.clientWidth;
+    const compact = viewHeight < NAV_COMPACT_HEIGHT && __fushiNavOverflows(scroller);
+    if (!compact) __fushiNavExpanded = false;
+    const folded = compact && !__fushiNavExpanded;
+    // 六颗 + 两条分隔（各 9）+ 内边距 8；放不下就把到顶 / 到底收进「⋯」。
+    const narrow = !folded && width < button * 6 + 26 * unit;
+    bar.className = 'fushi-nav' + (doc ? '' : ' is-sticky') + (folded ? ' is-folded' : '')
+        + (narrow ? ' is-narrow' : '');
+    __fushiTocSkinOf(bar);
+    bar.classList.toggle('is-touch', touch);
+    bar.style.setProperty('--fushi-nav-btn', button + 'px');
+    bar.style.setProperty('--fushi-nav-row', (touch ? 56 : 42) * unit + 'px');
+    if (doc) {
+        const hidden = Math.max(0, (window.innerHeight || 0) - __fushiVisibleViewportHeight());
+        bar.style.setProperty('--fushi-nav-bottom', hidden / zoom + 'px');
+    }
+}
+
+function __fushiNavMount(bar, scroller) {
+    const container = __fushiContainer();
+    if (__fushiIsDocScroller(scroller)) {
+        if (bar.parentNode !== container.parentNode) container.parentNode.appendChild(bar);
+    } else if (container.lastChild !== bar) {
+        // 增量渲染会把新词条接在它后面：每次都搬回末尾。
+        container.appendChild(bar);
+    }
+}
+
+// 文档宿主：容器后面垫出按钮排与宿主悬浮控件占的高度，正文末尾才滚得到它们上边。
+function __fushiNavSyncSpacer(scroller, row) {
+    const container = __fushiContainer();
+    const cover = (window.__fushiBottomCoverPx || 0) / __fushiPopupContentZoom();
+    const height = row + (__fushiNavEntries().length ? cover : 0);
+    if (!(height > 0) || !container.parentNode || !__fushiIsDocScroller(scroller)) {
+        if (__fushiNavSpacer && __fushiNavSpacer.parentNode) __fushiNavSpacer.parentNode.removeChild(__fushiNavSpacer);
+        return;
+    }
+    if (!__fushiNavSpacer) __fushiNavSpacer = el('div', { className: 'fushi-nav-spacer', 'aria-hidden': 'true' });
+    __fushiNavSpacer.style.height = height + 'px';
+    if (container.nextSibling !== __fushiNavSpacer) {
+        container.parentNode.insertBefore(__fushiNavSpacer, container.nextSibling);
+    }
+}
+
+function __fushiNavUnmount() {
+    if (__fushiNavBar && __fushiNavBar.parentNode) __fushiNavBar.parentNode.removeChild(__fushiNavBar);
+    if (__fushiTocMenu && __fushiTocMenu.kind === 'nav') __fushiTocCloseMenu();
+}
+
+// 该有就挂上、不该有就摘掉，并重算尺寸与可点状态。幂等：渲染、增量追加、改宽、内容变高都调它。
+function __fushiNavUpdate() {
+    const container = __fushiContainer();
+    if (!container || typeof container.querySelectorAll !== 'function') return;
+    if (window.popupNavButtons !== true) {
+        __fushiNavUnmount();
+        if (__fushiNavSpacer || window.__fushiBottomCoverPx) __fushiNavSyncSpacer(__fushiPopupScroller(), 0);
+        if (__fushiNavFollowBottom) __fushiNavStickBottom(true);
+        return;
+    }
+    const scroller = __fushiPopupScroller();
+    if (!scroller || !__fushiNavWanted(scroller)) {
+        __fushiNavUnmount();
+        if (scroller) __fushiNavSyncSpacer(scroller, 0);
+    } else {
+        if (!__fushiNavBar) __fushiNavBar = __fushiNavBuild();
+        const bar = __fushiNavBar;
+        bar.setAttribute('aria-label', __fushiTocText('NavButtons', 'Jump buttons'));
+        bar.querySelectorAll('.fushi-nav-btn').forEach((b) =>
+            setInlineButtonTip(b, b.dataset.nav === 'expand'
+                ? __fushiTocText('NavButtons', 'Jump buttons') : __fushiNavLabel(b.dataset.nav)));
+        __fushiNavLayout(bar, scroller);
+        __fushiNavMount(bar, scroller);
+        __fushiNavSyncSpacer(scroller, parseFloat(bar.style.getPropertyValue('--fushi-nav-row')));
+        __fushiNavRefreshState();
+    }
+    __fushiNavObserve(container);
+    __fushiNavStickBottom(true);
+}
+window.__fushiNavUpdate = __fushiNavUpdate;
+
+window.__fushiNavRefreshIcons = function () {
+    if (!__fushiNavBar) return;
+    __fushiNavBar.querySelectorAll('[data-icon]').forEach((button) => {
+        button.innerHTML = iconSvg(button.dataset.icon);
+    });
+    __fushiNavUpdate();
+};
+
+function __fushiNavRefreshState() {
+    const bar = __fushiNavBar;
+    if (!bar || !bar.isConnected) return;
+    const can = __fushiNavAvailability(__fushiPopupScroller());
+    bar.querySelectorAll('.fushi-nav-btn').forEach((button) => {
+        const state = can[button.dataset.nav];
+        // aria-disabled 而不是 disabled：键盘焦点停在按钮上时不会因为到头而丢失。
+        if (state === undefined) return;
+        const value = state ? 'false' : 'true';
+        if (button.getAttribute('aria-disabled') !== value) button.setAttribute('aria-disabled', value);
+    });
+}
+
+function __fushiNavScheduleState() {
+    if (__fushiNavRaf || typeof requestAnimationFrame !== 'function') return;
+    __fushiNavRaf = requestAnimationFrame(() => {
+        __fushiNavRaf = 0;
+        __fushiNavRefreshState();
+    });
+}
+
+var __fushiNavUpdateRaf = 0;
+function __fushiNavScheduleUpdate() {
+    if (__fushiNavUpdateRaf || typeof requestAnimationFrame !== 'function') return;
+    __fushiNavUpdateRaf = requestAnimationFrame(() => {
+        __fushiNavUpdateRaf = 0;
+        __fushiNavUpdate();
+    });
+}
+
+// 新一轮查词：落点、贴底、展开态都属于上一轮。
+function __fushiNavReset() {
+    __fushiNavCursor = null;
+    __fushiNavFollowBottom = false;
+    __fushiNavExpanded = false;
+    __fushiNavUnmount();
+}
+
+// 用户自己动了滚动位置：落点作废、不再贴底。点按钮排（或它的菜单）里面不算。
+function __fushiNavReleaseCursor(e) {
+    if (!__fushiNavCursor && !__fushiNavFollowBottom && !__fushiNavExpanded) return;
+    const path = e && typeof e.composedPath === 'function' ? e.composedPath() : [];
+    if (__fushiNavBar && path.includes(__fushiNavBar)) {
+        if (!e || e.type === 'pointerdown' || e.type === 'keydown') return;
+    }
+    if (__fushiTocMenu && __fushiTocMenu.kind === 'nav' && path.includes(__fushiTocMenu.menu)) return;
+    __fushiNavCursor = null;
+    __fushiNavFollowBottom = false;
+    if (__fushiNavExpanded) {
+        __fushiNavExpanded = false;
+        __fushiNavScheduleUpdate();
+    }
+    __fushiNavScheduleState();
+}
+
+const NAV_SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '];
+
+// 正文高度变了（展开词典、图片载入、尾批词条转回真实高度）就重算。
+function __fushiNavObserve(container) {
+    __fushiNavWatch();
+    if (typeof ResizeObserver !== 'function' || __fushiNavObserved === container) return;
+    if (__fushiNavObserver) __fushiNavObserver.disconnect();
+    __fushiNavObserver = new ResizeObserver(__fushiNavScheduleUpdate);
+    __fushiNavObserver.observe(container);
+    __fushiNavObserved = container;
+}
+
+function __fushiNavWatch() {
+    if (window.__fushiNavWatched || typeof window.addEventListener !== 'function') return;
+    window.__fushiNavWatched = true;
+    const opts = { capture: true, passive: true };
+    window.addEventListener('scroll', __fushiNavScheduleState, opts);
+    window.addEventListener('resize', () => { if (window.popupNavButtons === true) __fushiNavScheduleUpdate(); });
+    for (const type of ['wheel', 'touchmove', 'pointerdown']) window.addEventListener(type, __fushiNavReleaseCursor, opts);
+    window.addEventListener('keydown', (e) => {
+        if (NAV_SCROLL_KEYS.includes(e.key)) __fushiNavReleaseCursor(e);
+    }, opts);
+}
+
+// 词条焦点的唯一落点（fushiFocusDictionaryEntry / …Move 的 applyCurrent）每次移动都报到这里：
+// 用快捷键切词条之后，按钮从同一个词条接着走。
+window.__fushiNavNoteEntry = function (index) {
+    __fushiNavWatch();
+    __fushiNavFollowBottom = false;
+    __fushiNavCursor = { entry: index, block: 0 };
+    __fushiNavScheduleState();
 };
 
 // 测试钩子（node 单测经 window.__test 取不到闭包里的 let，这里挂只读入口）。

@@ -2204,6 +2204,14 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 查词弹窗 / 查词页底部的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
+  bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
+
+  Future<void> setPopupNavButtons(bool value) async {
+    await setPref('popup_nav_buttons', value);
+    notifyListeners();
+  }
+
   // 瞬时滚动步长：一次跳被滚表面视口高度的多大比例。BUG-2284 / BUG-2415 里写死在
   // popup.js 的 POPUP_EINK_WHEEL_VIEWPORT_FRACTION(0.5) / POPUP_EINK_TOUCH_VIEWPORT_
   // FRACTION(0.25) 现在只是默认值；墨水屏尺寸与刷新特性差异大，用户按自己的屏调。

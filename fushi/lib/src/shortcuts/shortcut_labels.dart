@@ -404,6 +404,14 @@ extension ShortcutActionLabel on ShortcutAction {
         return t.shortcut_action_popup_toggle_toc;
       case ShortcutAction.popupOpenFind:
         return t.shortcut_action_popup_open_find;
+      case ShortcutAction.popupPrevDictionary:
+        return t.shortcut_action_popup_prev_dictionary;
+      case ShortcutAction.popupNextDictionary:
+        return t.shortcut_action_popup_next_dictionary;
+      case ShortcutAction.popupScrollTop:
+        return t.shortcut_action_popup_scroll_top;
+      case ShortcutAction.popupScrollBottom:
+        return t.shortcut_action_popup_scroll_bottom;
       case ShortcutAction.controllerLookupCursorLeft:
         return t.shortcut_action_controller_lookup_cursor_left;
       case ShortcutAction.controllerLookupCursorRight:

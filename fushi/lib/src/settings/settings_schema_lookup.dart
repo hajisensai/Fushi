@@ -408,6 +408,23 @@ SettingsDestination _buildLookupPopupDestination() {
             },
             defaultValue: 1.0,
           ),
+          // 底部跳转按钮排：上 / 下一个词典、词条，到顶 / 到底（反馈 MDu3nqGVHc 方案 A）。
+          // 默认开；只有一个词条且内容放得下时本来就不出现。
+          SettingsSwitchItem(
+            id: 'lookup.popup_nav_buttons',
+            title: t.popup_nav_buttons,
+            subtitle: t.popup_nav_buttons_hint,
+            icon: Icons.unfold_more_outlined,
+            value: (SettingsContext settingsContext) =>
+                settingsContext.appModel.prefsRepo.popupNavButtons,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await settingsContext.appModel.prefsRepo.setPopupNavButtons(
+                value,
+              );
+              settingsContext.refresh();
+            },
+            defaultValue: true,
+          ),
           // 墨水屏「瞬时滚动」+ 两个步长旋钮。同时经 ReaderPlacement 出现在阅读器快捷
           // 设置的查词段（墨水屏用户是在书里查词时才发现步长不合手，不该为此退出阅读器
           // 去翻全局设置）。步长只在开关开启时展示；滚轮 / 触摸各一个（默认值本就不同，

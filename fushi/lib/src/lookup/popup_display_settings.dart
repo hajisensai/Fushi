@@ -36,6 +36,11 @@ const List<PopupSetting<Object>> kPopupDisplaySettings = <PopupSetting<Object>>[
     read: _showExpressionTags,
   ),
   PopupSetting<bool>(
+    jsGlobal: 'popupNavButtons',
+    themeKey: '--fushi-popup-nav',
+    read: _popupNavButtons,
+  ),
+  PopupSetting<bool>(
     jsGlobal: 'collapseDictionaries',
     themeKey: '--fushi-collapse-dicts',
     read: _collapseDictionaries,
@@ -78,6 +83,8 @@ bool _harmonicFrequency(PreferencesRepository p, List<Dictionary> _) =>
     p.harmonicFrequency;
 bool _showExpressionTags(PreferencesRepository p, List<Dictionary> _) =>
     p.showExpressionTags;
+bool _popupNavButtons(PreferencesRepository p, List<Dictionary> _) =>
+    p.popupNavButtons;
 bool _collapseDictionaries(PreferencesRepository p, List<Dictionary> _) =>
     p.collapseDictionaries;
 bool _compactGlossaries(PreferencesRepository p, List<Dictionary> _) =>

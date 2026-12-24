@@ -516,6 +516,7 @@ const fushiPopupDisplaySettings = [
     ["deduplicatePitchAccents","--fushi-dedup-pitch","bool"],
     ["harmonicFrequency","--fushi-harmonic-frequency","bool"],
     ["showExpressionTags","--fushi-expression-tags","bool"],
+    ["popupNavButtons","--fushi-popup-nav","bool"],
     ["collapseDictionaries","--fushi-collapse-dicts","bool"],
     ["compactGlossaries","--fushi-compact-glossaries","bool"],
     ["autoExpandRows","--fushi-auto-expand-rows","int"],
