@@ -4,6 +4,7 @@ import 'package:fushi_engine/srs/srs_backup_bundle.dart'
     show SrsBackupTooNewException;
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart'
     show InterconnectProfileDenial, InterconnectProfileRejected;
+import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -56,6 +57,9 @@ String? _friendlyClause(Object error) {
   // 'No reachable Fushi server address' 直接上屏）。
   if (error is SyncPeerUnreachableError) {
     return t.sync_err_peer_unreachable;
+  }
+  if (error is SshHostKeyChangedException) {
+    return t.sync_err_host_key_changed;
   }
   final String msg = error is SyncBackendError
       ? error.message
@@ -173,6 +177,8 @@ String friendlySyncAuthFailure(SyncAuthFailureKind kind, String? serverReason) {
       final String? title = serverReason;
       if (title == null || title.isEmpty) return t.sync_err_html_page;
       return t.sync_err_html_page_detail(title: title);
+    case SyncAuthFailureKind.hostKeyChanged:
+      return t.sync_err_host_key_changed;
   }
 }
 

@@ -257,6 +257,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 有声书与各 host 的对齐记录：键是 `book:<bookKey>` / `srt:<uid>`，整张表存在偏好里。
   'lib/src/sync/remote_audiobook_revision.dart#RemoteAudiobookRevisionTable._byKey':
       'library audiobook key (book:<bookKey> / srt:<uid>), persisted in a preference',
+  // 本次运行里被拒的 SSH 主机密钥，键是用户配置的服务器地址。
+  'lib/src/sync/ssh_connection.dart#_refused':
+      'SSH server host:port from user configuration',
   'lib/src/sync/sync_auto_trigger.dart#_exitChannelReruns': 'sync channel name',
   // 等待令牌是调用方手里的对象身份（Object），只在进程内比较，不出进程。
   'lib/src/sync/sync_task_board.dart#SyncTaskHandle._waits':

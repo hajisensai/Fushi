@@ -26,7 +26,8 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:ftpconnect/ftpconnect.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTempSync;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, createScratchTempSync;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -39,6 +40,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/media/alist/alist_api_client.dart';
 import 'package:fushi/src/media/alist/alist_source_url.dart';
 import 'package:fushi/src/sync/sftp_range_read.dart';
+import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 
@@ -103,9 +105,16 @@ class NetworkSourceConfig {
 /// [close]。SFTP/FTP 远端路径统一用正斜杠拼接（[_joinRemote]），WebDAV 直接以完整
 /// URL（PROPFIND 返回的 href）作路径，二者都与本地平台分隔符无关。
 class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
-  NetworkSourceFileSystem(this.config, {this.onDirectoryListed});
+  NetworkSourceFileSystem(
+    this.config, {
+    required this.db,
+    this.onDirectoryListed,
+  });
 
   final NetworkSourceConfig config;
+
+  /// SFTP 主机密钥的信任记录所在的库。
+  final FushiDatabase db;
 
   /// 同 [LocalSourceFileSystem.onDirectoryListed]：每开始列一个远端目录回调一次。
   final SourceListingProgressCallback? onDirectoryListed;
@@ -178,10 +187,12 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
     _ssh = null;
     final String? key = config.privateKey;
     final String? pass = config.password;
-    _ssh = SSHClient(
-      await SSHSocket.connect(config.host, config.port),
+    _ssh = await connectSsh(
+      db: db,
+      host: config.host,
+      port: config.port,
       username: config.username,
-      onPasswordRequest: (pass != null && pass.isNotEmpty) ? () => pass : null,
+      password: (pass != null && pass.isNotEmpty) ? pass : null,
       identities: (key != null && key.isNotEmpty)
           ? SSHKeyPair.fromPem(key)
           : null,

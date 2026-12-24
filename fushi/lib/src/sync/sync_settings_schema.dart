@@ -126,6 +126,8 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/pairing/fushi_ping_client.dart';
 import 'package:fushi_engine/sync/pairing/discovered_pairing_probe.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
+import 'package:fushi/src/sync/ssh_connection.dart';
+import 'package:fushi/src/sync/ssh_host_key_prompt.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart'
     show fingerprintEquals;
 import 'package:fushi_engine/sync/tls/fushi_tofu_probe.dart';
