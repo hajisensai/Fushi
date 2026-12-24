@@ -252,21 +252,13 @@ void main() {
     expect(page, isNot(contains('_VideoSidePanelKind.audioTracks')));
 
     final DartSource ast = DartSource.files(videoFushiPageFiles());
-    final String subtitleMenu = ast.bodyCode(
-      '_showSubtitleSourceMenu',
-      owner: '_VideoSubtitle',
-    );
-    final String audioMenu = ast.bodyCode(
-      '_showAudioTrackMenu',
-      owner: '_VideoAudioTrack',
-    );
     final String subtitleLoading = ast.bodyCode(
       '_showSubtitleLoadingOverlay',
       owner: '_VideoSubtitle',
     );
 
-    expect(subtitleMenu, isNot(contains('showModalBottomSheet')));
-    expect(audioMenu, isNot(contains('showModalBottomSheet')));
+    // 播放页任何一处都不许再弹底部模态菜单（注释里会提到这个名字，掩掉再查）。
+    expect(maskComments(page), isNot(contains('showModalBottomSheet')));
     expect(subtitleLoading, isNot(contains('showDialog')));
     expect(subtitleLoading, isNot(contains('Navigator.of')));
   });
@@ -500,10 +492,15 @@ void main() {
 
   test('TODO-266 playback preview and auto-read do not gate Anki sentence audio', () {
     final DartSource ast = DartSource.files(videoFushiPageFiles());
-    final String mineBody = ast.bodyCode(
-      '_mineVideoCard',
-      owner: '_VideoLookupMining',
-    );
+    // 制卡从发起、落卡到记统计的三个方法都不许看预览 / 自动朗读状态。
+    final String mineBody = <String>[
+      for (final String method in <String>[
+        '_mineVideoCard',
+        '_landVideoMine',
+        '_recordVideoMineStat',
+      ])
+        ast.bodyCode(method, owner: '_VideoLookupMining'),
+    ].join('\n');
 
     // TODO-1000: the media-degradation ladder / audio extraction / no-audio abort
     // / AnkiMiningContext assembly moved out of _mineVideoCard into the shared

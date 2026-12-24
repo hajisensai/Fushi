@@ -30,6 +30,19 @@ import 'video_fushi_page_source_corpus.dart';
 /// TODO-421 phase 1：顶部两槽不再渲染成「固定顶栏下方的浮动竖条」（用户嫌名不副实），改为
 /// 把这两槽的按钮**注入固定顶栏行本身**（`topButtonBar`，经 `_topBarSlotGroup`），与
 /// 返回 / 标题 / 字幕轨同处那条最顶部控制条。本守卫钉住「注入进顶栏行、且旧浮动竖条已删」。
+/// 桌面控制条的代码：主题装配与真正画 M3E 顶栏 / 底栏的两个方法一起看。
+///
+/// `_topBarSlotGroup(topRight)` 在 `_m3eTopButtonBar` 里，`_desktopControlsTheme` 只经皮肤
+/// 转一手；只取后者会让正向断言落空、反向断言看不到真正画按钮的地方。
+String desktopChromeCode(DartSource ast) => <String>[
+  for (final String method in <String>[
+    '_desktopControlsTheme',
+    '_m3eTopButtonBar',
+    '_m3eBottomButtonBar',
+  ])
+    ast.bodyCode(method, owner: '_VideoControlsTheme'),
+].join('\n');
+
 void main() {
   group('单顶栏（BUG-102）', () {
     // TODO-590 batch11：两套 controls 主题已搬到 controls_theme.part.dart，改读合并语料
@@ -326,10 +339,7 @@ void main() {
 
     test('顶栏右侧按钮来自 topRight slot 的同一横排，不再硬编码第二套', () {
       final DartSource ast = DartSource.files(videoFushiPageFiles());
-      final String desktopTheme = ast.bodyCode(
-        '_desktopControlsTheme',
-        owner: '_VideoControlsTheme',
-      );
+      final String desktopTheme = desktopChromeCode(ast);
 
       expect(
         RegExp(
@@ -357,10 +367,7 @@ void main() {
 
     test('topRight 作为整体右侧按钮组对齐，不让按钮逐个参与顶栏 flex 分配', () {
       final DartSource ast = DartSource.files(videoFushiPageFiles());
-      final String desktopTheme = ast.bodyCode(
-        '_desktopControlsTheme',
-        owner: '_VideoControlsTheme',
-      );
+      final String desktopTheme = desktopChromeCode(ast);
 
       expect(
         RegExp(
