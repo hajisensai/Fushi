@@ -760,13 +760,20 @@ Future<int> recoverAudiobookPackageImports(
   if (!await root.exists()) return 0;
   bool running(String runId) => tasks.byId(runId)?.isTerminal == false;
   int recovered = 0;
-  await for (final FileSystemEntity e in root.list()) {
+  for (final FileSystemEntity e in await root.list().toList()) {
     final String name = p.basename(e.path);
     for (final String prefix in const <String>['.import-', '.export-']) {
-      if (e is Directory &&
-          name.startsWith(prefix) &&
-          !running(name.substring(prefix.length))) {
-        await e.delete(recursive: true);
+      if (e is! Directory ||
+          !name.startsWith(prefix) ||
+          running(name.substring(prefix.length))) {
+        continue;
+      }
+      final Directory staging = e;
+      try {
+        await staging.delete(recursive: true);
+      } on FileSystemException catch (e, stack) {
+        // 清不掉只是占地方，不能挡住后面的放回。
+        ErrorLogService.instance.log('AudiobookPackage.sweep', e, stack);
       }
     }
   }

@@ -744,6 +744,15 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'substring(0, dot)',
     ], _truncate),
   },
+  'lib/src/media/audiobook/package/audiobook_package_import.dart':
+      <String, _Use>{
+        '_matchLocal': _Use(<String>[
+          r'row.title.trim().startsWith',
+        ], '书名按前缀粗筛（重名导入时带后缀），不是路径'),
+        'recoverAudiobookPackageImports': _Use(<String>[
+          r'startsWith(prefix)',
+        ], '包区域里自己列出来的目录名是不是暂存前缀，不判归属'),
+      },
   'lib/src/media/audiobook/reader_quick_settings_sheet.dart': <String, _Use>{
     '_ReaderQuickSettingsSheetState._ensureNavTabController': _Use(<String>[
       r'indexOf(_ReaderNavTab.favorites)',
@@ -767,13 +776,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'indexOf(a.bookKey)',
       r'indexOf(b.bookKey)',
     ], _listIndex),
-  },
-  'lib/src/media/manga/audio/manga_audio_package_import.dart': <String, _Use>{
-    'revertMangaAudioPackageImport': _Use(<String>[
-      r"contains('$k')",
-      r"contains('${add['bookKey']}')",
-      r"contains('$k')",
-    ], _setMember),
   },
   'lib/src/media/manga/audio/manga_audiobook_source.dart': <String, _Use>{
     'MangaAudiobookSourceService.seriesVolumes': _Use(<String>[

@@ -937,6 +937,10 @@ void main() {
       await ttsCastStoreFor(target).update(book, (TtsCast cast) {
         cast.voices['メロス'] = 'edited';
       });
+      expect(
+        op(AudiobookPackageOps.importPackage).id,
+        'audiobook.package.import',
+      );
       expect((await undo!()).status, OpUndoStatus.superseded);
       expect(
         (await ttsCastStoreFor(target).load(book)).voices['メロス'],

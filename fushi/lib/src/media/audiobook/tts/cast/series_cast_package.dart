@@ -194,21 +194,22 @@ Future<List<String>> revertPackageSeries(
   ].any((Object? k) => keptBooks.contains('$k'));
   final Object? before = entry['before'];
   final Object? after = entry['after'];
-  if (seriesKey != null && after is Map) {
+  final SeriesCastProfile? previous = SeriesCastProfile.fromJson(before);
+  // 档案还没存成、或上一次已经放回过（撤销中途被杀后重来）：内容就是导入之前那份，不用动。
+  final bool restored =
+      seriesKey != null &&
+      previous != null &&
+      jsonEncode(_withoutUpdated((await store.load(seriesKey)).toJson())) ==
+          jsonEncode(_withoutUpdated(previous.toJson()));
+  if (seriesKey != null && after is Map && !restored) {
     await store.update(seriesKey, (SeriesCastProfile profile) {
       final bool untouched =
           jsonEncode(_withoutUpdated(profile.toJson())) ==
           jsonEncode(_withoutUpdated(Map<String, Object?>.from(after)));
-      final SeriesCastProfile? previous = SeriesCastProfile.fromJson(before);
-      // 还没并进去、或已经放回过（撤销中途被杀后重来）：内容就是导入之前那份。
-      final bool restored =
-          previous != null &&
-          jsonEncode(_withoutUpdated(profile.toJson())) ==
-              jsonEncode(_withoutUpdated(previous.toJson()));
       if (untouched && !keepsMember && previous != null) {
         profile.assignFrom(previous);
       } else {
-        if (!untouched && !restored) kept.add(seriesKey);
+        if (!untouched) kept.add(seriesKey);
         profile.members.removeWhere(deletedBooks.contains);
       }
     });
