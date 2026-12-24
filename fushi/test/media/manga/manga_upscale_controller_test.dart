@@ -1,7 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show
+        ComputeOnnxRuntime,
+        GpuFallbackReason,
+        NativeCudaLease,
+        claimForNativeEngine;
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
 import 'package:fushi_asr_core/asr_core.dart'
@@ -10,6 +17,45 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
+
+/// 只有启用要用的那几个调用的假引擎；同配置不换代，与 native 一致。
+class _FakeUpscaleEngine implements FushiComputeUpscale {
+  final StreamController<FfcUpscaleEvent> controller =
+      StreamController<FfcUpscaleEvent>.broadcast(sync: true);
+  final List<FfcUpscaleBackend> configured = <FfcUpscaleBackend>[];
+  int generation = 0;
+
+  @override
+  Stream<FfcUpscaleEvent> get events => controller.stream;
+  @override
+  NativeCallException? start({
+    required String? ortPath,
+    required String cacheDir,
+    required int cacheBytes,
+  }) => null;
+  @override
+  bool backendAvailable(FfcUpscaleBackend backend) => true;
+  @override
+  bool tierSupported(FfcUpscaleTier tier, FfcUpscaleBackend backend) =>
+      tier == FfcUpscaleTier.light || backend != FfcUpscaleBackend.cpu;
+  @override
+  ({NativeCallException? failure, int generation}) configure({
+    required FfcUpscaleTier tier,
+    required FfcUpscaleBackend backend,
+    required String? insideModel,
+    required String outsideModel,
+  }) {
+    if (configured.isEmpty || configured.last != backend) generation++;
+    configured.add(backend);
+    return (failure: null, generation: generation);
+  }
+
+  @override
+  String? takeLastError() => 'cuda: out of memory';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// 低清页 AI 超分的 Dart 侧纯逻辑：偏好、值不值得做的阈值、缓存键 / 标签、模型清单、页图 URL。
 void main() {
@@ -247,4 +293,133 @@ void main() {
       expect(notices, 2);
     },
   );
+
+  test(
+    'backendFallback updates active/service status to CPU and emits cpuFallback notice for current generation only',
+    () {
+      final List<MangaUpscaleNotice> notices = <MangaUpscaleNotice>[];
+      final MangaUpscaleService service = MangaUpscaleService.forTesting(
+        download: (Directory _, List<MangaUpscaleModelFile> _) =>
+            const Stream<ModelDownloadEvent>.empty(),
+      );
+      const MangaUpscaleActivation initial = MangaUpscaleActivation(
+        tier: FfcUpscaleTier.light,
+        backend: FfcUpscaleBackend.cuda,
+        downgraded: false,
+        generation: 9,
+      );
+      service.status.value = initial;
+      final MangaUpscaleController controller = MangaUpscaleController(
+        requested: FfcUpscaleTier.light,
+        onReady: (int _) {},
+        onNotice: notices.add,
+        service: service,
+      );
+      controller.debugActivate(initial);
+
+      // 旧代际的退回事件必须被忽略。
+      controller.handleEvent(
+        const FfcUpscaleEvent(FfcUpscaleEventKind.backendFallback, 8),
+      );
+      expect(controller.active!.backend, FfcUpscaleBackend.cuda);
+      expect(service.status.value!.backend, FfcUpscaleBackend.cuda);
+      expect(notices, isEmpty);
+
+      // 本代际退回事件：active 与 service.status 同步转为 CPU，并通知用户。
+      controller.handleEvent(
+        const FfcUpscaleEvent(FfcUpscaleEventKind.backendFallback, 9),
+      );
+      expect(controller.tier, FfcUpscaleTier.light);
+      expect(controller.active!.backend, FfcUpscaleBackend.cpu);
+      expect(controller.active!.fallbackReason, GpuFallbackReason.runtimeError);
+      expect(service.status.value!.backend, FfcUpscaleBackend.cpu);
+      expect(
+        service.status.value!.fallbackReason,
+        GpuFallbackReason.runtimeError,
+      );
+      expect(notices, <MangaUpscaleNotice>[MangaUpscaleNotice.cpuFallback]);
+      controller.dispose();
+    },
+  );
+
+  group('MangaUpscaleService.activate with CUDA', () {
+    late Directory root;
+    late _FakeUpscaleEngine engine;
+
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('manga_upscale_cuda_');
+      engine = _FakeUpscaleEngine();
+      File(
+        p.join(root.path, kMangaUpscaleArtCnn.fileName),
+      ).writeAsBytesSync(Uint8List(kMangaUpscaleArtCnn.expectedBytes));
+    });
+    tearDown(() => root.deleteSync(recursive: true));
+
+    MangaUpscaleService service(bool Function() acquire) {
+      final NativeCudaLease lease = NativeCudaLease(acquire);
+      return MangaUpscaleService.forTesting(
+        download: (Directory _, List<MangaUpscaleModelFile> _) =>
+            const Stream<ModelDownloadEvent>.empty(),
+        modelsDir: () async => root,
+        cacheDir: () async => root,
+        resolveRuntime: () async => const ComputeOnnxRuntime(
+          ortPath: 'ort.dll',
+          gpuBackend: FfcUpscaleBackend.cuda,
+        ),
+        claim: (ComputeOnnxRuntime r) => claimForNativeEngine(r, lease: lease),
+        engine: engine,
+      );
+    }
+
+    test('takes one lease and keeps it across activations', () async {
+      int acquired = 0;
+      final MangaUpscaleService s = service(() {
+        acquired++;
+        return true;
+      });
+      expect(acquired, 0);
+      for (int i = 0; i < 2; i++) {
+        final MangaUpscaleActivation? a = await s.activate(
+          FfcUpscaleTier.light,
+        );
+        expect(a!.backend, FfcUpscaleBackend.cuda);
+      }
+      expect(acquired, 1);
+    });
+
+    test(
+      'configures the CPU with a reason when the lease is refused',
+      () async {
+        final MangaUpscaleService s = service(
+          () => throw Exception('plugin reload failed'),
+        );
+        final MangaUpscaleActivation? a = await s.activate(FfcUpscaleTier.high);
+        expect(engine.configured, <FfcUpscaleBackend>[FfcUpscaleBackend.cpu]);
+        expect(a!.backend, FfcUpscaleBackend.cpu);
+        expect(a.downgraded, isTrue);
+        expect(a.fallbackReason, GpuFallbackReason.runtimeError);
+        expect(a.fallbackDetail, contains('plugin reload failed'));
+      },
+    );
+
+    test('keeps reporting the CPU after the engine fell back, even with no '
+        'reader open', () async {
+      final MangaUpscaleService s = service(() => true);
+      final MangaUpscaleActivation? first = await s.activate(
+        FfcUpscaleTier.light,
+      );
+      engine.controller.add(
+        FfcUpscaleEvent(FfcUpscaleEventKind.backendFallback, first!.generation),
+      );
+      expect(s.status.value!.backend, FfcUpscaleBackend.cpu);
+      final MangaUpscaleActivation? again = await s.activate(
+        FfcUpscaleTier.light,
+      );
+      expect(again!.generation, first.generation);
+      expect(again.backend, FfcUpscaleBackend.cpu);
+      expect(again.fallbackReason, GpuFallbackReason.runtimeError);
+      expect(again.fallbackDetail, 'cuda: out of memory');
+      expect(s.status.value!.backend, FfcUpscaleBackend.cpu);
+    });
+  });
 }

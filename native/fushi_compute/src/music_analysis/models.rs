@@ -10,7 +10,8 @@
 //! ORT 不另带：用 [crate::upscale::runtime] 接上的本进程那一份；执行器与超分同一套选择
 //! （[runtime::session_builder]：Windows DirectML / Apple CoreML MLProgram / Android XNNPACK，调用方传哪个用哪个）。
 //! 加速执行器建会话失败（或跑模型失败，见 [super::pipeline]）就退回 CPU，并记进 [disable_backend]：
-//! 同一进程同一模型不再试那个执行器，失败原因只报一次。
+//! 同一进程同一模型不再试那个执行器，失败原因只报一次。执行器「此刻不在」（插件还没装载）只是这一次用
+//! CPU（[unavailable_backend]），不记失效：装载之后的下一首照常用它。
 
 use std::path::Path;
 
@@ -32,16 +33,34 @@ pub(crate) enum ModelKind {
     Htdemucs,
 }
 
-static DISABLED: Mutex<Vec<(ModelKind, Backend)>> = Mutex::new(Vec::new());
+type BackendTable = Mutex<Vec<(ModelKind, Backend)>>;
 
-/// 这个模型在这个执行器上失败过：本进程之后直接走 CPU。返回 true = 第一次记（调用方据此只报一次）。
-pub(crate) fn disable_backend(kind: ModelKind, backend: Backend) -> bool {
-    let mut list = DISABLED.lock().unwrap_or_else(|e| e.into_inner());
+/// 失败过、本进程不再试的（模型，执行器）。
+static DISABLED: BackendTable = Mutex::new(Vec::new());
+
+/// 「此刻不在」已经报过的（模型，执行器）：只管报错去重，不影响下次还试不试。
+static UNAVAILABLE_REPORTED: BackendTable = Mutex::new(Vec::new());
+
+/// 记进 `table`；true = 第一次记。
+fn record_once(table: &BackendTable, kind: ModelKind, backend: Backend) -> bool {
+    let mut list = table.lock().unwrap_or_else(|e| e.into_inner());
     if list.contains(&(kind, backend)) {
         return false;
     }
     list.push((kind, backend));
     true
+}
+
+/// 这个模型在这个执行器上失败过：本进程之后直接走 CPU。返回 true = 第一次记（调用方据此只报一次）。
+pub(crate) fn disable_backend(kind: ModelKind, backend: Backend) -> bool {
+    record_once(&DISABLED, kind, backend)
+}
+
+/// 执行器此刻不在已接上的 ORT 里：这次用 CPU。返回第一次要报的原因。
+fn unavailable_backend(kind: ModelKind, backend: Backend) -> Option<String> {
+    record_once(&UNAVAILABLE_REPORTED, kind, backend).then(|| {
+        format!("{kind:?} requested {backend:?} is unavailable in current ONNX Runtime, using CPU")
+    })
 }
 
 fn backend_disabled(kind: ModelKind, backend: Backend) -> bool {
@@ -58,7 +77,8 @@ pub(crate) struct Opened {
     pub(crate) fallback: Option<String>,
 }
 
-/// 按请求的执行器建会话；它不可用（ORT 里没有）就静默用 CPU，可用但建会话失败就退回 CPU 并记失效。
+/// 按请求的执行器建会话；它此刻不可用（ORT 里没有）就这次用 CPU，建会话失败则退回 CPU 并记失效
+/// （都非静默，每进程每模型每执行器只报一次原因）。
 pub(crate) fn open_session(
     kind: ModelKind,
     path: &Path,
@@ -71,21 +91,22 @@ pub(crate) fn open_session(
             .map_err(|e| format!("{}: {e}", path.display()))
     };
     let mut fallback = None;
-    if wanted != Backend::Cpu
-        && !backend_disabled(kind, wanted)
-        && runtime::backend_available(wanted)
-    {
-        match commit(wanted) {
-            Ok(session) => {
-                return Ok(Opened {
-                    session,
-                    backend: wanted,
-                    fallback: None,
-                });
-            }
-            Err(e) => {
-                if disable_backend(kind, wanted) {
-                    fallback = Some(format!("{kind:?} on {wanted:?} failed, using CPU: {e}"));
+    if wanted != Backend::Cpu && !backend_disabled(kind, wanted) {
+        if !runtime::backend_available(wanted) {
+            fallback = unavailable_backend(kind, wanted);
+        } else {
+            match commit(wanted) {
+                Ok(session) => {
+                    return Ok(Opened {
+                        session,
+                        backend: wanted,
+                        fallback: None,
+                    });
+                }
+                Err(e) => {
+                    if disable_backend(kind, wanted) {
+                        fallback = Some(format!("{kind:?} on {wanted:?} failed, using CPU: {e}"));
+                    }
                 }
             }
         }
@@ -302,5 +323,18 @@ mod tests {
         assert_eq!(w[8], 1.0);
         assert_eq!(w[15], 0.0);
         assert!((w[1] - 1.0 / 3.0).abs() < 1e-6);
+    }
+
+    /// 插件 EP 还没装载时开始分析：原因报一次，但不能让这个模型在本进程里永远走 CPU。
+    #[test]
+    fn an_absent_backend_is_reported_once_but_not_disabled() {
+        // 键只在这个测试里用（XNNPACK × htdemucs），不和别的测试抢进程级的表。
+        let (kind, backend) = (ModelKind::Htdemucs, Backend::Xnnpack);
+        let reason = unavailable_backend(kind, backend).expect("first report");
+        assert!(reason.contains("Xnnpack"), "{reason}");
+        assert_eq!(unavailable_backend(kind, backend), None);
+        assert!(!backend_disabled(kind, backend));
+        assert!(disable_backend(kind, backend));
+        assert!(backend_disabled(kind, backend));
     }
 }

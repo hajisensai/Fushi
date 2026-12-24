@@ -3,6 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show
+        ComputeOnnxRuntime,
+        GpuFallbackReason,
+        NativeCudaLease,
+        claimForNativeEngine;
 import 'package:fushi/src/media/music/analysis/music_audio_analysis.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_models.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart';
@@ -11,6 +17,7 @@ import 'package:fushi_compute/fushi_compute.dart'
         FfcManaEvent,
         FfcManaEventKind,
         FfcManaSubmitFlags,
+        FfcUpscaleBackend,
         FfiStatus,
         NativeCallException;
 import 'package:path/path.dart' as p;
@@ -578,4 +585,155 @@ void main() {
       await s.dispose();
     },
   );
+
+  test(
+    'backendFallback and modelFailed events record fallback reason and modelWarning on models state',
+    () async {
+      final MusicAudioAnalysisService s = service();
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        track('fallback'),
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      final _Submit sub = engine.submits.single;
+
+      engine.emit(
+        FfcManaEventKind.backendFallback,
+        sub.token,
+        FfcUpscaleBackend.cuda.code,
+      );
+      expect(s.models.value.backend, FfcUpscaleBackend.cpu);
+      expect(
+        s.models.value.backendFallbackReason,
+        GpuFallbackReason.runtimeError,
+      );
+      expect(s.models.value.backendDetail, 'boom');
+
+      engine.emit(FfcManaEventKind.modelFailed, sub.token);
+      expect(s.models.value.modelWarning, 'boom');
+
+      await engine.finish(sub, _withFlags(0));
+      await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+      await s.dispose();
+    },
+  );
+
+  group('CUDA 占位', () {
+    /// 装好 beat_this（按字节数判就绪）。
+    void installModel() {
+      final File f = File(
+        p.join(root.path, 'models', kMusicBeatThisModel.fileName),
+      )..createSync(recursive: true);
+      f.openSync(mode: FileMode.write)
+        ..truncateSync(kMusicBeatThisModel.expectedBytes)
+        ..closeSync();
+    }
+
+    MusicAudioAnalysisService cudaService(bool Function() acquire) {
+      final NativeCudaLease lease = NativeCudaLease(acquire);
+      return MusicAudioAnalysisService(
+        cacheDir: () async => Directory(p.join(root.path, 'cache')),
+        modelsDir: () async => Directory(p.join(root.path, 'models')),
+        tempDir: () async => Directory(p.join(root.path, 'tmp')),
+        engine: () => engine,
+        decoder: decoder,
+        ortPath: () async => 'ort.dll',
+        backend: () async => FfcUpscaleBackend.cuda.code,
+        claim: (ComputeOnnxRuntime r) => claimForNativeEngine(r, lease: lease),
+        desktop: false,
+        threads: 2,
+      );
+    }
+
+    test('打开模型弹窗 / 装完模型不占，提交要跑模型的歌才占，且只占一次', () async {
+      int acquired = 0;
+      final MusicAudioAnalysisService s = cudaService(() {
+        acquired++;
+        return true;
+      });
+      await s.refreshModels();
+      // 引擎已启动、但没模型：只跑 DSP，不占。
+      final ValueListenable<MusicAudioAnalysisSnapshot> dsp = s.analyze(
+        track('dsp'),
+      );
+      await _until(dsp, (_) => engine.submits.length == 1);
+      await engine.finish(engine.submits.last, _withFlags(0));
+      await _until(dsp, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+      installModel();
+      await s.refreshModels();
+      expect(engine.backends.last, FfcUpscaleBackend.cuda.code);
+      expect(s.models.value.backend, FfcUpscaleBackend.cuda);
+      expect(acquired, 0);
+
+      for (final String name in <String>['x', 'y']) {
+        final int before = engine.submits.length;
+        final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+          track(name),
+        );
+        await _until(l, (_) => engine.submits.length == before + 1);
+        expect(acquired, 1);
+        expect(engine.backends.last, FfcUpscaleBackend.cuda.code);
+        await engine.finish(
+          engine.submits.last,
+          _withFlags(MusicAudioAnalysisFlags.beatsModel),
+        );
+        await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
+      }
+      await s.dispose();
+    });
+
+    test('引擎里已经有一首时换上 CUDA 配置：当场占（它可能用上这份配置）', () async {
+      int acquired = 0;
+      final MusicAudioAnalysisService s = cudaService(() {
+        acquired++;
+        return true;
+      });
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        track('running'),
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      expect(acquired, 0);
+      installModel();
+      await s.refreshModels();
+      expect(acquired, 1);
+      await s.dispose();
+    });
+
+    test('占不到：这首按 CPU 配置照样分析，状态带原因', () async {
+      installModel();
+      final MusicAudioAnalysisService s = cudaService(
+        () => throw Exception('plugin reload failed'),
+      );
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        track('refused'),
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      expect(engine.backends.last, FfcUpscaleBackend.cpu.code);
+      expect(engine.configs.last.$2, endsWith(kMusicBeatThisModel.fileName));
+      expect(s.models.value.backend, FfcUpscaleBackend.cpu);
+      expect(
+        s.models.value.backendFallbackReason,
+        GpuFallbackReason.runtimeError,
+      );
+      expect(s.models.value.backendDetail, contains('plugin reload failed'));
+      await s.dispose();
+    });
+
+    test('引擎运行期退回 CPU 后再刷新模型状态：不会又写回 CUDA', () async {
+      installModel();
+      final MusicAudioAnalysisService s = cudaService(() => true);
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        track('fell'),
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      engine.emit(
+        FfcManaEventKind.backendFallback,
+        engine.submits.last.token,
+        FfcUpscaleBackend.cuda.code,
+      );
+      await s.refreshModels();
+      expect(s.models.value.backend, FfcUpscaleBackend.cpu);
+      expect(s.models.value.backendDetail, 'boom');
+      await s.dispose();
+    });
+  });
 }
