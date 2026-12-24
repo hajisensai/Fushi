@@ -367,6 +367,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     VideoBilingualSplitMode mode,
   ) async {
+    // 写偏好的工夫可能换集：「关闭」记在哪一集名下，撤的就是哪一集的。
+    final EpisodeProgressKey subKey = _currentProgressKey;
     controller.setBilingualSplit(mode);
     final bool wasOff =
         mode != VideoBilingualSplitMode.none &&
@@ -376,7 +378,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (wasOff) _currentSecondarySubtitleSource = null;
     });
     await appModel.prefsRepo.set(kVideoBilingualSplitPref, mode.name);
-    if (wasOff) await _saveSecondarySubtitle(_currentProgressKey, null);
+    if (wasOff) await _saveSecondarySubtitle(subKey, null);
   }
 
   /// 折叠行的副行：正在用的轨名，关着写「关闭字幕」；轨表还没枚举出来 → null。
