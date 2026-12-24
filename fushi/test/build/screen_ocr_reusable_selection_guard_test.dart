@@ -29,7 +29,7 @@ void main() {
     expect(from, isNonNegative, reason: '找不到 $start');
     final int to = src.indexOf(end, from + start.length);
     expect(to, greaterThan(from), reason: '找不到 $end');
-    return src.substring(from, to);
+    return src.split(start)[1].split(end).first;
   }
 
   test(
@@ -275,7 +275,18 @@ void main() {
     final int hit = tap.indexOf('ScreenOcrLayout.hitLine(');
     expect(close, isNonNegative, reason: '点顶部 ✕ 条要收尾');
     expect(hit, greaterThan(close), reason: '关闭条优先于压在它下面的文字行');
-    expect(tap.substring(close, hit), contains('finishFlow()'));
+    expect(
+      tap.split('BackgroundActivityLauncher.start').first,
+      contains('finishFlow()'),
+      reason: '关闭条逻辑仍需在拉起查词窗之前',
+    );
+    expect(
+      tap
+          .split('selectionView.hitsCloseChip(rawX, rawY)')[1]
+          .split('ScreenOcrLayout.hitLine(')
+          .first,
+      contains('finishFlow()'),
+    );
     final String chip = body(
       service,
       'private void drawCloseChip',

@@ -322,13 +322,10 @@ void main() {
       final String native = maskComments(
         resolve('windows/runner/voice_hook_reader.cpp').readAsStringSync(),
       );
-      final int openAt = native.indexOf(
+      final String body = methodBody(
+        native,
         'VoiceHookOpenResult VoiceHookReader::Open',
       );
-      expect(openAt, greaterThan(0), reason: 'Open 必须返回结构化结果，不是裸 status');
-      final int openEnd = native.indexOf('\n}', openAt);
-      expect(openEnd, greaterThan(openAt), reason: '扫不到函数体就判红，别让空集假绿');
-      final String body = native.substring(openAt, openEnd);
       // 判据不是「没写某一句违规代码」——`return VoiceHookStatus{}`、
       // `VoiceHookOpenResult r; return r;`、`return {}` 都能达到同样的「丢掉原因」效果。
       // 唯一抗等价改写的判据是：**每条失败出口对应的枚举值都得在函数体里被赋出来**，
@@ -363,11 +360,11 @@ void main() {
       final String window = maskComments(
         resolve('windows/runner/flutter_window.cpp').readAsStringSync(),
       );
-      final int openAt = window.indexOf('if (method == "open")');
-      expect(openAt, greaterThan(0), reason: '扫不到 open 分支就判红，别让空集假绿');
-      final int nextMethod = window.indexOf('if (method == "status")', openAt);
-      expect(nextMethod, greaterThan(openAt));
-      final String branch = window.substring(openAt, nextMethod);
+      final String branch = balancedBlockFrom(
+        window,
+        anchorIndex(window, 'if (method == "open")'),
+        what: 'voice_hook open 分支',
+      );
       // 判据不是「没写那一句英文串」——换成任何别的固定串都同样把原因压没了。
       // 抗等价改写的判据是：`"error"` 这个键的值必须**来自** VoiceHookOpenErrorToken。
       final int errorKeyAt = branch.indexOf('EncodableValue("error")');

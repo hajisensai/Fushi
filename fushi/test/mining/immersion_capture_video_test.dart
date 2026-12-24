@@ -30,8 +30,14 @@ void main() {
       expect(youtubeStart, greaterThanOrEqualTo(0));
       expect(bilibiliStart, greaterThan(youtubeStart));
       expect(captureStart, greaterThan(bilibiliStart));
-      final String youtube = source.substring(youtubeStart, bilibiliStart);
-      final String bilibili = source.substring(bilibiliStart, captureStart);
+      final String youtube = source
+          .split('if (payload.youtubeVideoId != null')[1]
+          .split("payload.clipSourceKind == 'bilibili'")
+          .first;
+      final String bilibili = source
+          .split("payload.clipSourceKind == 'bilibili'")[1]
+          .split('ImmersionCaptureResult cap =')
+          .first;
       // 偏好经覆盖项解析口（resolveVideoMiningMediaChoice）落成 media，YouTube 下发它。
       expect(source, contains('preferred: settings.imageMode'));
       expect(youtube, contains('imageMode: media.imageMode'));

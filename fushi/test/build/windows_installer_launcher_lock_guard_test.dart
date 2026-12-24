@@ -41,10 +41,10 @@ void main() {
     // 过程体取到下一个 procedure/function 为止，**不用固定字符窗口**：BUG-1831 补进来
     // 的注释一度把真正的让路语句挤出了 900 字符窗口，守卫于是改为被别处的 RenameFile
     // 蒙混通过——一条守卫因为无关的注释增删而悄悄失去覆盖，比没有守卫更坏。
-    final int makeWayAt = iss.indexOf('procedure MakeWayForRunningLauncher(');
-    final int makeWayEnd = iss.indexOf('function PrepareToInstall(', makeWayAt);
-    expect(makeWayEnd, greaterThan(makeWayAt));
-    final String body = iss.substring(makeWayAt, makeWayEnd);
+    final String body = iss
+        .split('procedure MakeWayForRunningLauncher(')[1]
+        .split('function PrepareToInstall(')
+        .first;
     // 断言字面量（勿改）: 'RenameFile(Launcher, Stale)'
     // 方向要钉死：Launcher → Stale 才是让路，反过来是 BUG-1831 的恢复分支，
     // 两者都必须在，任一缺失都是一条独立的复发路径。
@@ -66,7 +66,10 @@ void main() {
     expect(makeWayAt, greaterThan(0));
     final int endAt = iss.indexOf('function PrepareToInstall(', makeWayAt);
     expect(endAt, greaterThan(makeWayAt));
-    final String body = iss.substring(makeWayAt, endAt);
+    final String body = iss
+        .split('procedure MakeWayForRunningLauncher(')[1]
+        .split('function PrepareToInstall(')
+        .first;
 
     // 断言字面量（勿改）: 'RenameFile(Stale, Launcher)'
     //

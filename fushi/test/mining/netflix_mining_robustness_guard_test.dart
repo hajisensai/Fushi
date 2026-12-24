@@ -131,7 +131,10 @@ void main() {
           expect(resetIdx, greaterThan(finallyIdx));
           expect(
             src
-                .substring(finallyIdx, resetIdx)
+                .split('} finally {')
+                .last
+                .split('fushiNfBatchRunning = false;')
+                .first
                 .contains(
                   "chrome.runtime.sendMessage({ type: 'nfStopCapture' })",
                 ),
@@ -167,7 +170,11 @@ void main() {
         );
         final int catchIdx = src.lastIndexOf('} catch (_) {', stopFailedIdx);
         expect(catchIdx, greaterThanOrEqualTo(0));
-        final String catchBlock = src.substring(catchIdx, stopFailedIdx);
+        final String catchBlock = src
+            .split("error: 'stop failed'")
+            .first
+            .split('} catch (_) {')
+            .last;
         expect(
           catchBlock.contains('recorder = null;'),
           isTrue,

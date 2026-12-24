@@ -90,7 +90,10 @@ void main() {
           greaterThan(at),
           reason: '$job 第 $seen 个 build_only 分支没有闭合的 fi',
         );
-        final String block = script.substring(at, end);
+        final String block = script
+            .substring(at)
+            .split(RegExp(r'\n\s*fi\n'))
+            .first;
 
         expect(
           block,
@@ -140,10 +143,10 @@ void main() {
     final String signingRun = _signing()['run'] as String;
     final int at = signingRun.indexOf(r'SIGNED="$TESTFLIGHT"');
     expect(at, greaterThan(-1), reason: 'signing 步骤没有单独的签名门');
-    final String block = signingRun.substring(
-      at,
-      signingRun.indexOf('fi\n', at),
-    );
+    final String block = signingRun
+        .split(r'SIGNED="$TESTFLIGHT"')[1]
+        .split('fi\n')
+        .first;
     expect(block, contains(r'[ "$CREDS" = true ]'));
     expect(block, contains(r'[ "$GITHUB_EVENT_NAME" = workflow_dispatch ]'));
     expect(block, contains(r'[ "${INPUT_BUILD_ONLY:-}" = true ]'));

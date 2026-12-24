@@ -135,7 +135,7 @@ void main() {
 
       final int exitAt = body.indexOf('} else {');
       expect(exitAt, isNonNegative);
-      final String enter = body.substring(0, exitAt);
+      final String enter = body.split('} else {').first;
       expect(
         enter.contains('ShowWindow('),
         isFalse,
@@ -426,12 +426,12 @@ void main() {
           'lib/src/utils/components/fushi_desktop_title_bar.dart',
         ).readAsStringSync(),
       );
-      final int claimAt = titleBar.indexOf('OpaqueWindowContentClaim(');
-      expect(claimAt, isNonNegative, reason: 'the root frame declares');
-      final String claimCall = titleBar.substring(
-        claimAt,
-        titleBar.indexOf(');', claimAt),
-      );
+      const String claimHead = 'OpaqueWindowContentClaim(';
+      final int claimAt = anchorIndex(titleBar, claimHead);
+      final String claimCall = enclosingCall(
+        titleBar,
+        claimAt + claimHead.length,
+      ).text;
       expect(
         claimCall.contains('enabled: underlay || frameColor.a >= 1.0'),
         isTrue,

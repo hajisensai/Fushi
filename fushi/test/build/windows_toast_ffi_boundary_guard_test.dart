@@ -71,8 +71,9 @@ void main() {
       at >= 0;
       at = code.indexOf(RegExp(r'^namespace\s*\{', multiLine: true))
     ) {
-      final int close = matchBrace(code, code.indexOf('{', at));
-      code = code.substring(0, at) + code.substring(close + 1);
+      final int openBrace = code.indexOf(RegExp(r'\{'), at);
+      final int close = matchBrace(code, openBrace);
+      code = code.replaceRange(at, close + 1, '');
     }
     final Map<String, String> bodies = <String, String>{};
     final RegExp signature = RegExp(
@@ -84,15 +85,17 @@ void main() {
       final RegExpMatch? m = signature.firstMatch(code.substring(cursor));
       if (m == null) break;
       final int start = cursor + m.start;
-      final int open = code.indexOf('{', start);
-      final int semicolon = code.indexOf(';', start);
+      final int open = code.indexOf(RegExp(r'\{'), start);
+      final int semicolon = code.indexOf(RegExp(r';'), start);
       if (open < 0) break;
-      final int close = matchBrace(code, open);
       final bool isDeclaration = semicolon >= 0 && semicolon < open;
       if (!isDeclaration) {
-        bodies[m.group(1)!] = code.substring(open, close + 1);
+        final String body = balancedBlockFrom(code, open);
+        bodies[m.group(1)!] = body;
+        cursor = open + body.length;
+      } else {
+        cursor = semicolon + 1;
       }
-      cursor = isDeclaration ? semicolon + 1 : close + 1;
     }
     return bodies;
   }

@@ -126,11 +126,16 @@ void main() {
     );
     expect(init, greaterThan(0));
     expect(prepare, greaterThan(0));
-    final String initBody = iss.substring(init, iss.indexOf('\nend;', init));
-    final String prepareBody = iss.substring(
-      prepare,
-      iss.indexOf('\nend;', prepare),
-    );
+    final String initBody = iss
+        .split('function InitializeSetup(): Boolean;')[1]
+        .split('\nend;')
+        .first;
+    final String prepareBody = iss
+        .split(
+          'function PrepareToInstall(var NeedsRestart: Boolean): String;',
+        )[1]
+        .split('\nend;')
+        .first;
     expect(initBody, contains('FushiCloseAppWindows();'));
     expect(initBody, contains('FushiTerminateAppProcessTree();'));
     expect(
