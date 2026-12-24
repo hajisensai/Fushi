@@ -577,18 +577,9 @@ String? _declName(String line) {
   if (type != null) return type[1];
   final RegExpMatch? getter = RegExp(r'\b(?:get|set)\s+(\w+)').firstMatch(line);
   if (getter != null) return getter[1];
-  final int paren = line.indexOf('(');
-  final int assign = line.indexOf(' =');
-  final int semi = line.indexOf(';');
-  final List<int> cuts = <int>[
-    paren,
-    assign,
-    semi,
-  ].where((int i) => i > 0).toList()..sort();
-  if (cuts.isEmpty) return null;
   final RegExpMatch? name = RegExp(
-    r'(\w+)\s*(?:<[^>]*>)?\s*$',
-  ).firstMatch(line.substring(0, cuts.first));
+    r'(\w+)\s*(?:<[^>]*>)?\s*(?:\(| =|;)',
+  ).firstMatch(line);
   return name?[1];
 }
 

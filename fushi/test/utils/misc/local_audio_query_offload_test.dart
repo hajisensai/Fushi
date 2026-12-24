@@ -7,6 +7,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 查词发音性能/并发根因修复的守卫（BUG：慢库无上限阻塞 UI isolate +
 /// readWrite 抢锁 fail-open 成「暂无发音」）：
 ///
@@ -18,15 +20,6 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 ///    `.timeout(500ms)` 是死代码：async 函数体在首个 await 前同步跑完。
 /// 3. `TtsChannel.speak` 已删（全仓零调用者的死代码），不得复活。
 String _read(String path) => File(path).readAsStringSync();
-
-/// 取 [source] 中从 [startMarker] 到 [endMarker]（不含）之间的方法体切片。
-String _slice(String source, String startMarker, String endMarker) {
-  final int start = source.indexOf(startMarker);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-  final int end = source.indexOf(endMarker, start);
-  expect(end, greaterThan(start), reason: '找不到 $endMarker');
-  return source.substring(start, end);
-}
 
 void main() {
   group('source guards: read-only query path + runIsolateWithRoots offload', () {
@@ -68,29 +61,30 @@ void main() {
       }
       // 仍然恰好两条索引（entries + android），别悄悄多塞。
       expect(
-        'name:'.allMatches(_slice(dbSrc, '_indexSpecs = <(', ';')).length,
+        'name:'
+            .allMatches(initializerExpression(dbSrc, '_indexSpecs') ?? '')
+            .length,
         2,
         reason: '恰好两条索引 spec（entries + android）',
       );
     });
 
     test('queryMeta opens readOnly and has no DDL / no readWrite', () {
-      final String body = _slice(
+      final String queryMeta = methodBody(
         dbSrc,
         'static ({String file, String source})? queryMeta(',
-        'static String? extractBlob({',
       );
+      expect(queryMeta, contains('_queryMetas('));
+      final String body =
+          '$queryMeta\n'
+          '${methodBody(dbSrc, 'static List<({String file, String source})> _queryMetas(')}';
       expect(body, contains('OpenMode.readOnly'));
       expect(body.contains('OpenMode.readWrite'), isFalse);
       expect(body.contains('CREATE INDEX'), isFalse);
     });
 
     test('extractBlob opens readOnly and has no DDL / no readWrite', () {
-      final String body = _slice(
-        dbSrc,
-        'static String? extractBlob({',
-        'static String? queryAndExtract({',
-      );
+      final String body = methodBody(dbSrc, 'static String? extractBlob({');
       expect(body, contains('OpenMode.readOnly'));
       expect(body.contains('OpenMode.readWrite'), isFalse);
       expect(body.contains('CREATE INDEX'), isFalse);
@@ -108,10 +102,9 @@ void main() {
     });
 
     test('desktop setLocalAudioDbs kicks ensureIndexes per db (unawaited)', () {
-      final String body = _slice(
+      final String body = methodBody(
         ttsSrc,
         'Future<bool> setLocalAudioDbs(List<LocalAudioDbConfig> dbs) async {',
-        'Future<bool> setLocalAudioDb(String path)',
       );
       expect(
         body,
@@ -123,10 +116,9 @@ void main() {
     test(
       'desktop queryLocalAudio runs its SQLite body in runIsolateWithRoots',
       () {
-        final String body = _slice(
+        final String body = methodBody(
           ttsSrc,
           'Future<Map<String, dynamic>?> queryLocalAudio(',
-          'Future<String?> extractLocalAudio(',
         );
         expect(
           body,
@@ -140,10 +132,9 @@ void main() {
     test(
       'desktop extractLocalAudio runs its SQLite body in runIsolateWithRoots',
       () {
-        final String body = _slice(
+        final String body = methodBody(
           ttsSrc,
           'Future<String?> extractLocalAudio(',
-          'Future<bool> playFile(',
         );
         expect(body, contains('runIsolateWithRoots('));
         expect(body, contains('LocalAudioDb.extractBlob('));
@@ -153,10 +144,9 @@ void main() {
     test('listSources scans the whole table in runIsolateWithRoots only', () {
       // 整表 DISTINCT 扫描：唯一入口自己下放，桌面分支与导入命名都直接用它。
       expect(
-        _slice(
+        methodBody(
           dbSrc,
           'static Future<List<String>> listSources(String dbPath) async {',
-          '_indexSpecs',
         ),
         contains('runIsolateWithRoots<List<String>>('),
       );
@@ -164,10 +154,9 @@ void main() {
     });
 
     test('desktop queryLocalAudio waits out the binding-time index build', () {
-      final String body = _slice(
+      final String body = methodBody(
         ttsSrc,
         'Future<Map<String, dynamic>?> queryLocalAudio(',
-        'Future<String?> extractLocalAudio(',
       );
       expect(
         body,
@@ -186,10 +175,9 @@ void main() {
     test(
       'desktop extractLocalAudio waits out the binding-time index build',
       () {
-        final String body = _slice(
+        final String body = methodBody(
           ttsSrc,
           'Future<String?> extractLocalAudio(',
-          'Future<bool> playFile(',
         );
         expect(
           body,

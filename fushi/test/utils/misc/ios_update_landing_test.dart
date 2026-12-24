@@ -159,11 +159,11 @@ void main() {
     test('Info.plist 登记了 itms-beta / itms-apps，否则按钮点了没反应', () {
       expect(infoPlist.existsSync(), isTrue);
       final String plist = infoPlist.readAsStringSync();
-      final int schemesIndex = plist.indexOf('LSApplicationQueriesSchemes');
-      expect(schemesIndex, greaterThanOrEqualTo(0));
-      final int arrayEnd = plist.indexOf('</array>', schemesIndex);
-      expect(arrayEnd, greaterThan(schemesIndex));
-      final String schemes = plist.substring(schemesIndex, arrayEnd);
+      final RegExpMatch? schemesMatch = RegExp(
+        r'<key>LSApplicationQueriesSchemes</key>\s*<array>([\s\S]*?)</array>',
+      ).firstMatch(plist);
+      expect(schemesMatch, isNotNull);
+      final String schemes = schemesMatch!.group(1)!;
       expect(schemes, contains('<string>itms-beta</string>'));
       expect(schemes, contains('<string>itms-apps</string>'));
     });

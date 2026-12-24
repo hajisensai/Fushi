@@ -331,22 +331,18 @@ void main() {
         // 负向断言：喂给 `scheduleCheck` 的**位置参数**里不得出现裸的
         // `packageInfo.version`（那是 exe 版本资源，半更新态下它谎报新版本）。
         // 正向断言只证明文件里还有这个函数名，证明不了它的结果真流进了更新检查。
-        const String callToken = 'UpdateChecker.scheduleCheck(';
-        int at = code.indexOf(callToken);
-        expect(at, isNot(-1), reason: '$path 里扫不到 $callToken，守卫扫空了（调用被改名/删除？）');
-        while (at >= 0) {
-          final int argsStart = at + callToken.length;
-          // 位置参数止于第一个命名参数。`currentBuildNumber:` 两个调用点都传，
-          // 它要是没了，下面的 isNot(-1) 会把守卫变红而不是悄悄放行。
-          final int argsEnd = code.indexOf('currentBuildNumber:', argsStart);
-          expect(
-            argsEnd,
-            isNot(-1),
-            reason:
-                '$path 的 scheduleCheck 不再传 currentBuildNumber，'
-                '位置参数边界没法定位了',
-          );
-          final String positionalArgs = code.substring(argsStart, argsEnd);
+        final List<RegExpMatch> calls = RegExp(
+          r'UpdateChecker\.scheduleCheck\(([\s\S]*?)currentBuildNumber:',
+        ).allMatches(code).toList(growable: false);
+        expect(
+          calls,
+          isNotEmpty,
+          reason:
+              '$path 里扫不到带 currentBuildNumber: 的 UpdateChecker.scheduleCheck('
+              '，守卫扫空了（调用被改名/删除？）',
+        );
+        for (final RegExpMatch call in calls) {
+          final String positionalArgs = call.group(1)!;
           if (positionalArgs.contains('packageInfo.version')) {
             expect(
               positionalArgs.contains('resolveCurrentAppVersion('),
@@ -357,7 +353,6 @@ void main() {
                   '客户端会据它永判「已是最新」',
             );
           }
-          at = code.indexOf(callToken, argsStart);
         }
       }
     });
