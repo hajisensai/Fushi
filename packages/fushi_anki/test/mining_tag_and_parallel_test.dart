@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,17 +15,20 @@ import 'support/per_item_multi.dart';
 //      identically.
 //  (2) The 6s slowness root cause was several independent media uploads chained
 //      with serial await. After switching to Future.wait, total time drops to
-//      the slowest single path. The parallel test injects a per-store delay and
-//      proves concurrency from timing (a serial impl blows past the bound).
+//      the slowest single path. The parallel test holds every upload until all four
+//      routes are in flight (a serial impl never gets there and times out).
 
 class _RecordingAnkiConnectService extends AnkiConnectService
     with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';
-  _RecordingAnkiConnectService({this.storeDelay = Duration.zero});
+  _RecordingAnkiConnectService({this.storesInFlightTogether = 0});
 
-  final Duration storeDelay;
+  /// 非 0：每次上传都等到有这么多个上传同时在途才放行。逐个上传的实现永远凑不齐。
+  final int storesInFlightTogether;
+  final Completer<void> _allInFlight = Completer<void>();
+  int _inFlight = 0;
   final List<String> storedFilenames = <String>[];
   final List<List<String>> addedTags = <List<String>>[];
 
@@ -37,7 +41,10 @@ class _RecordingAnkiConnectService extends AnkiConnectService
     String? data,
     String? path,
   }) async {
-    if (storeDelay > Duration.zero) await Future<void>.delayed(storeDelay);
+    if (storesInFlightTogether > 0) {
+      if (++_inFlight == storesInFlightTogether) _allInFlight.complete();
+      await _allInFlight.future;
+    }
     storedFilenames.add(filename);
   }
 
@@ -803,7 +810,7 @@ void main() {
     },
   );
 
-  group('media uploads run in parallel (timing proof for the 6s fix)', () {
+  group('media uploads run in parallel (6s fix)', () {
     late Directory dir;
 
     setUp(() {
@@ -813,87 +820,76 @@ void main() {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
 
-    test(
-      'AnkiConnect: 5 independent media stores finish in ~1 delay, not 5x',
-      () async {
-        const Duration perStore = Duration(milliseconds: 200);
-        final service = _RecordingAnkiConnectService(storeDelay: perStore);
+    test('AnkiConnect: the four media routes are in flight at once', () async {
+      // 封面、句子音频、单词音频、词典图片四路并发（词典图片在自己那一路里逐张传）。
+      // 不量耗时：机器忙时耗时断言会假红。
+      final service = _RecordingAnkiConnectService(storesInFlightTogether: 4);
 
-        final cover = File('${dir.path}/cover.jpg')
-          ..writeAsBytesSync(<int>[1, 2]);
-        final sentenceAudio = File('${dir.path}/say.mp3')
-          ..writeAsBytesSync(<int>[3, 4]);
-        final wordAudio = File('${dir.path}/word.mp3')
-          ..writeAsBytesSync(<int>[5, 6]);
+      final cover = File('${dir.path}/cover.jpg')
+        ..writeAsBytesSync(<int>[1, 2]);
+      final sentenceAudio = File('${dir.path}/say.mp3')
+        ..writeAsBytesSync(<int>[3, 4]);
+      final wordAudio = File('${dir.path}/word.mp3')
+        ..writeAsBytesSync(<int>[5, 6]);
 
-        final cacheDir = Directory(ankiDictionaryMediaCacheDirPath())
-          ..createSync(recursive: true);
-        final dictPathA = '${dir.path}/gaiji_a.svg';
-        final dictPathB = '${dir.path}/gaiji_b.svg';
-        final dictFileA = File(
-          '${cacheDir.path}/${ankiDictionaryMediaCacheFilename('d', dictPathA)}',
-        )..writeAsBytesSync(<int>[7]);
-        final dictFileB = File(
-          '${cacheDir.path}/${ankiDictionaryMediaCacheFilename('d', dictPathB)}',
-        )..writeAsBytesSync(<int>[8]);
-        addTearDown(() {
-          if (dictFileA.existsSync()) dictFileA.deleteSync();
-          if (dictFileB.existsSync()) dictFileB.deleteSync();
-        });
+      final cacheDir = Directory(ankiDictionaryMediaCacheDirPath())
+        ..createSync(recursive: true);
+      final dictPathA = '${dir.path}/gaiji_a.svg';
+      final dictPathB = '${dir.path}/gaiji_b.svg';
+      final dictFileA = File(
+        '${cacheDir.path}/${ankiDictionaryMediaCacheFilename('d', dictPathA)}',
+      )..writeAsBytesSync(<int>[7]);
+      final dictFileB = File(
+        '${cacheDir.path}/${ankiDictionaryMediaCacheFilename('d', dictPathB)}',
+      )..writeAsBytesSync(<int>[8]);
+      addTearDown(() {
+        if (dictFileA.existsSync()) dictFileA.deleteSync();
+        if (dictFileB.existsSync()) dictFileB.deleteSync();
+      });
 
-        final settings = AnkiSettings(
-          selectedDeckId: 1,
-          selectedNoteTypeId: 2,
-          availableDecks: const <AnkiDeck>[AnkiDeck(id: 1, name: 'Mining')],
-          availableNoteTypes: const <AnkiNoteType>[
-            AnkiNoteType(id: 2, name: 'Fushi', fields: <String>['Expression']),
-          ],
-          fieldMappings: const <String, String>{'Expression': '{expression}'},
-          allowDupes: true,
-        );
-        final repo = _ConfiguredAnkiConnectRepository(
-          service: service,
-          settings: settings,
-        );
+      final settings = AnkiSettings(
+        selectedDeckId: 1,
+        selectedNoteTypeId: 2,
+        availableDecks: const <AnkiDeck>[AnkiDeck(id: 1, name: 'Mining')],
+        availableNoteTypes: const <AnkiNoteType>[
+          AnkiNoteType(id: 2, name: 'Fushi', fields: <String>['Expression']),
+        ],
+        fieldMappings: const <String, String>{'Expression': '{expression}'},
+        allowDupes: true,
+      );
+      final repo = _ConfiguredAnkiConnectRepository(
+        service: service,
+        settings: settings,
+      );
 
-        final payload = jsonEncode(<String, dynamic>{
-          'expression': '勉強',
-          'audio': wordAudio.path,
-          'dictionaryMedia': <Map<String, String>>[
-            {
-              'dictionary': 'd',
-              'path': dictPathA,
-              'filename': 'fushi_dict_0.svg',
-            },
-            {
-              'dictionary': 'd',
-              'path': dictPathB,
-              'filename': 'fushi_dict_1.svg',
-            },
-          ],
-        });
+      final payload = jsonEncode(<String, dynamic>{
+        'expression': '勉強',
+        'audio': wordAudio.path,
+        'dictionaryMedia': <Map<String, String>>[
+          {
+            'dictionary': 'd',
+            'path': dictPathA,
+            'filename': 'fushi_dict_0.svg',
+          },
+          {
+            'dictionary': 'd',
+            'path': dictPathB,
+            'filename': 'fushi_dict_1.svg',
+          },
+        ],
+      });
 
-        final sw = Stopwatch()..start();
-        final outcome = await repo.mineEntry(
-          rawPayloadJson: payload,
-          context: AnkiMiningContext(
-            sentence: 's',
-            coverPath: cover.path,
-            sentenceAudioPath: sentenceAudio.path,
-          ),
-        );
-        sw.stop();
+      final outcome = await repo.mineEntry(
+        rawPayloadJson: payload,
+        context: AnkiMiningContext(
+          sentence: 's',
+          coverPath: cover.path,
+          sentenceAudioPath: sentenceAudio.path,
+        ),
+      );
 
-        expect(outcome.result, MineResult.success);
-        expect(service.storedFilenames, hasLength(5));
-        expect(
-          sw.elapsed,
-          lessThan(const Duration(milliseconds: 800)),
-          reason:
-              'media stores must run in parallel, not serially '
-              '(elapsed ${sw.elapsedMilliseconds}ms)',
-        );
-      },
-    );
+      expect(outcome.result, MineResult.success);
+      expect(service.storedFilenames, hasLength(5));
+    });
   });
 }
