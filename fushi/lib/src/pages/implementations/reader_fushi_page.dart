@@ -139,8 +139,8 @@ import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_vie
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart'
     show
         MusicVisualizerStyleBinding,
-        kMusicOnlyVisualizerItemIds,
-        showMusicVisualizerPanel;
+        MusicVisualizerPanel,
+        kMusicOnlyVisualizerItemIds;
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kAudiobookVisualizerModePref, kAudiobookVisualizerRandomPref;
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';

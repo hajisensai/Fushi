@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n분",
   "music_sleep_off": "끔",
   "music_sleep_title": "취침 타이머",
+  "music_sound_title": "Sound",
   "music_sources_add": "소스 추가",
   "music_sources_add_plugin": "음악 소스 플러그인",
   "music_sources_add_server": "Jellyfin / Emby / OpenSubsonic 서버",

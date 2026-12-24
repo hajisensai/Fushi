@@ -3,6 +3,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/pages/implementations/music/music_side_panel.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -61,10 +63,20 @@ Future<PreferencesRepository> _open(
           body: Builder(
             builder: (BuildContext context) => TextButton(
               key: const ValueKey<String>('open'),
-              onPressed: () => showMusicVisualizerPanel(
-                context,
-                style: _audiobookBinding(prefs),
-                omit: kMusicOnlyVisualizerItemIds,
+              onPressed: () => showMusicSidePanel(
+                context: context,
+                initial: 'visualizer',
+                panels: <MusicSidePanel>[
+                  MusicSidePanel(
+                    id: 'visualizer',
+                    icon: FushiIcons.animation,
+                    label: t.music_visualizer_open,
+                    builder: (BuildContext _) => MusicVisualizerPanel(
+                      style: _audiobookBinding(prefs),
+                      omit: kMusicOnlyVisualizerItemIds,
+                    ),
+                  ),
+                ],
               ),
               child: const Text('open'),
             ),

@@ -767,7 +767,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onLookup: (LyricVisualizerTextHit hit) => unawaited(
         _lookupInVisualizer(hit, cues[built.cueIndices[hit.timelineIndex]]),
       ),
-      onOpenSettings: () => unawaited(_openLyricsVisualizerSettings()),
+      onOpenSettings: () =>
+          unawaited(_openReaderPanel(_kReaderPanelVisualizer)),
       onSeek: (int ms) => unawaited(ctrl.seekGlobalMs(ms)),
     );
     // 群唱把插画发进聊天流；其余样式画面里没有放图的地方，走过插画时照歌词页弹插图卡。
@@ -894,23 +895,22 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     _focusOwnership.reclaim(FocusReclaimCause.gesture);
   }
 
-  /// 动画设置面板。样式参数与音乐共用一份，选中的样式和随机开关单独记；只对音乐起作用的
-  /// 几行不列。面板压着期间停表（BUG-2208 同一口径）。
-  Future<void> _openLyricsVisualizerSettings() {
+  /// 阅读器侧边栏里的「歌词动画」（[_kReaderPanelVisualizer]，只在动画开着时有）。样式参数
+  /// 与音乐共用一份，选中的样式和随机开关单独记；只对音乐起作用的几行不列。
+  Widget _buildLyricsVisualizerPanel() {
     final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
-    return _studyClock.whilePaused(
-      () => showMusicVisualizerPanel(
-        context,
-        omit: kMusicOnlyVisualizerItemIds,
-        style: MusicVisualizerStyleBinding(
-          changes: _lyricsVisualizerStyleChanges(prefs),
-          mode: () => _lyricsVisualizerMode(prefs),
-          random: () => prefs.get(kAudiobookVisualizerRandomPref),
-          setMode: (LyricVisualizerMode mode) =>
-              prefs.set(kAudiobookVisualizerModePref, mode.prefValue),
-          setRandom: (bool random) =>
-              prefs.set(kAudiobookVisualizerRandomPref, random),
-        ),
+    return MusicVisualizerPanel(
+      omit: kMusicOnlyVisualizerItemIds,
+      subtitle: _session.book?.title,
+      headerActions: const <Widget>[ReaderSettingsSideButton()],
+      style: MusicVisualizerStyleBinding(
+        changes: _lyricsVisualizerStyleChanges(prefs),
+        mode: () => _lyricsVisualizerMode(prefs),
+        random: () => prefs.get(kAudiobookVisualizerRandomPref),
+        setMode: (LyricVisualizerMode mode) =>
+            prefs.set(kAudiobookVisualizerModePref, mode.prefValue),
+        setRandom: (bool random) =>
+            prefs.set(kAudiobookVisualizerRandomPref, random),
       ),
     );
   }

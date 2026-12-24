@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n 分",
   "music_sleep_off": "オフ",
   "music_sleep_title": "スリープタイマー",
+  "music_sound_title": "Sound",
   "music_sources_add": "ソースを追加",
   "music_sources_add_plugin": "音楽ソースプラグイン",
   "music_sources_add_server": "Jellyfin / Emby / OpenSubsonic サーバー",

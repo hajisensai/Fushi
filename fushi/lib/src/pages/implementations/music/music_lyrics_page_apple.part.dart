@@ -521,7 +521,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
           FushiIcons.highQuality,
           t.music_quality_title,
           () => unawaited(
-            showMusicQualitySheet(_themedContext, appModelNoUpdate.musicHost),
+            _openPanel(kMusicPanelSound, soundTab: MusicSoundTab.quality),
           ),
           trailing: quality,
         ),
@@ -530,7 +530,9 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
           'music_lyrics_effects',
           t.music_effects_title,
           effectsOn,
-          () => unawaited(_openEffects()),
+          () => unawaited(
+            _openPanel(kMusicPanelSound, soundTab: MusicSoundTab.effects),
+          ),
           trailing: effects,
         ),
       if (FloatingLyricChannel.supported)
@@ -544,7 +546,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
         'music_lyrics_queue',
         FushiIcons.playlist,
         t.music_queue_title,
-        () => unawaited(showMusicQueue(_themedContext, _engine)),
+        () => unawaited(_openPanel(kMusicPanelQueue)),
         trailing: '${_engine.queue.length}',
       ),
     ];

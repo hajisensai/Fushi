@@ -645,7 +645,9 @@ void main() {
     expect(switchOf('music.lyrics_show_translation').value, isFalse);
     expect(view().appearance.showTranslation, isFalse, reason: '单语');
 
-    await tester.tap(find.byKey(const ValueKey<String>('music_panel_close')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
+    );
     await tester.pumpAndSettle();
     await tester.runAsync(
       () => app.prefsRepo.setMusicLyricsShowTranslation(true),
@@ -723,7 +725,9 @@ void main() {
     expect(switchOf('music.lyrics_show_translation').onChanged, isNull);
     expect(find.text(t.music_lyrics_show_translation_missing), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey<String>('music_panel_close')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
+    );
     await tester.pumpAndSettle();
     await unmountPage(tester);
   });
@@ -994,42 +998,78 @@ void main() {
     await unmountPage(tester);
   });
 
-  testWidgets('宽屏：「队列」图标打开右下角浮层卡片（不挤压播放页），点外面收起', (WidgetTester tester) async {
+  // 群反馈 2026-12-24：「有些是侧边栏有的是下拉框有的是 panel，统一」。播放页的面板都是
+  // 同一条侧边栏，从一块切到另一块不关再开。
+  const List<(String, String)> panels = <(String, String)>[
+    ('music_lyrics_more', 'lyrics'),
+    ('music_lyrics_search', 'search'),
+    ('music_lyrics_queue', 'queue'),
+    ('music_lyrics_settings', 'settings'),
+  ];
+  Finder k(String key) => find.byKey(ValueKey<String>(key));
+
+  testWidgets('宽屏：每个面板入口都开同一条贴右侧边栏，点外面收起', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1424, 951);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await pumpPage(tester);
-    expect(find.byType(MusicQueuePanel), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_queue')));
-    await settle(tester, rounds: 30);
-    final Finder card = find.byKey(
-      const ValueKey<String>('music_queue_floating'),
-    );
-    expect(card, findsOneWidget);
-    expect(tester.getSize(card).width, kMusicQueuePanelWidth);
-    // 停在右下角：卡片右边缘贴近窗口右侧，且在下半屏。
-    final Rect r = tester.getRect(card);
-    expect(r.right, greaterThan(1424 - 80));
-    expect(r.bottom, greaterThan(951 / 2));
-
-    await tester.tapAt(const Offset(40, 40));
-    await settle(tester, rounds: 30);
-    expect(find.byType(MusicQueuePanel), findsNothing);
+    for (final (String button, String id) in panels) {
+      await tester.tap(k(button));
+      await tester.pumpAndSettle();
+      expect(k('music_panel_page_$id'), findsOneWidget, reason: id);
+      final Rect sheet = tester.getRect(k('fushi_reader_side_sheet'));
+      expect(sheet.right, 1424, reason: id);
+      expect(sheet.height, 951, reason: id);
+      await tester.tapAt(const Offset(40, 400));
+      await tester.pumpAndSettle();
+      expect(k('fushi_reader_side_sheet'), findsNothing, reason: id);
+    }
     await unmountPage(tester);
   });
 
-  testWidgets('窄屏：「队列」图标弹出底部弹层', (WidgetTester tester) async {
+  testWidgets('侧边栏旁的图标原地切换面板，路由不关；切到歌词动画就进全屏动画', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1424, 951);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await pumpPage(tester);
+    await tester.tap(k('music_lyrics_settings'));
+    await tester.pumpAndSettle();
+    final Element sheet = tester.element(k('fushi_reader_side_sheet'));
+    for (final (String _, String id) in panels) {
+      await tester.tap(k('music_panel_switch_$id'));
+      await tester.pumpAndSettle();
+      expect(k('music_panel_page_$id'), findsOneWidget, reason: id);
+      expect(
+        tester.element(k('fushi_reader_side_sheet')),
+        same(sheet),
+        reason: id,
+      );
+    }
+    expect(find.byType(MusicLyricVisualizerView), findsNothing);
+    await tester.tap(k('music_panel_switch_visualizer'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(k('music_visualizer_panel'), findsOneWidget);
+    expect(find.byType(MusicLyricVisualizerView), findsOneWidget);
+    await unmountPage(tester);
+  });
+
+  testWidgets('窄屏：底部弹层，切换图标横在弹层底部', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(400, 860);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await pumpPage(tester);
-    await tester.ensureVisible(
-      find.byKey(const ValueKey<String>('music_lyrics_queue')),
-    );
-    await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_queue')));
-    await settle(tester, rounds: 30);
+    await tester.ensureVisible(k('music_lyrics_queue'));
+    await tester.tap(k('music_lyrics_queue'));
+    await tester.pumpAndSettle();
     expect(find.byType(MusicQueuePanel), findsOneWidget);
+    final Rect sheet = tester.getRect(k('fushi_reader_side_sheet'));
+    expect(sheet.bottom, 860);
+    expect(sheet.top, greaterThan(40));
+    await tester.tap(k('music_panel_switch_settings'));
+    await tester.pumpAndSettle();
+    expect(k('music_player_settings_panel'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await unmountPage(tester);
   });
 
@@ -1105,7 +1145,9 @@ void main() {
       find.byKey(const ValueKey<String>('music_lyrics_visualizer')),
     );
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.byKey(const ValueKey<String>('music_panel_close')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
+    );
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
 

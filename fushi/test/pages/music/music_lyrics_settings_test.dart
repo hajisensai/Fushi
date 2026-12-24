@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/pages/implementations/music/music_side_panel.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart'
     show kMusicLyricsFontScaleMax;
@@ -617,15 +619,25 @@ void main() {
               body: Consumer(
                 builder: (BuildContext context, WidgetRef ref, _) => TextButton(
                   key: const ValueKey<String>('open'),
-                  onPressed: () => showMusicPlayerSettingsPanel(
-                    context,
-                    ref: ref,
-                    hasLyrics: true,
-                    extras: extras,
-                    offset: MusicLyricsOffsetControl(
-                      offsetMs: offset,
-                      nudge: (int d) => offset.value += d,
-                    ),
+                  onPressed: () => showMusicSidePanel(
+                    context: context,
+                    initial: 'settings',
+                    panels: <MusicSidePanel>[
+                      MusicSidePanel(
+                        id: 'settings',
+                        icon: FushiIcons.settings,
+                        label: t.settings,
+                        builder: (BuildContext _) => MusicPlayerSettingsPanel(
+                          settingsRef: ref,
+                          hasLyrics: true,
+                          extras: extras,
+                          offset: MusicLyricsOffsetControl(
+                            offsetMs: offset,
+                            nudge: (int d) => offset.value += d,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   child: const Text('open'),
                 ),

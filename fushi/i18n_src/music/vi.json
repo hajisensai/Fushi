@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n phút",
   "music_sleep_off": "Tắt",
   "music_sleep_title": "Hẹn giờ ngủ",
+  "music_sound_title": "Sound",
   "music_sources_add": "Thêm nguồn",
   "music_sources_add_plugin": "Plugin nguồn nhạc",
   "music_sources_add_server": "Máy chủ Jellyfin / Emby / OpenSubsonic",

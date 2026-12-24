@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n dk",
   "music_sleep_off": "Kapalı",
   "music_sleep_title": "Uyku zamanlayıcısı",
+  "music_sound_title": "Sound",
   "music_sources_add": "Kaynak ekle",
   "music_sources_add_plugin": "Müzik kaynağı eklentisi",
   "music_sources_add_server": "Jellyfin / Emby / OpenSubsonic sunucusu",

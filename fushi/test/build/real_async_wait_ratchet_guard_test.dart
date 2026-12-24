@@ -166,7 +166,7 @@ const Map<String, int> _ledger = <String, int>{
   'test/pages/music/music_sources_pages_test.dart': 16,
   'test/pages/music_audio_effects_page_test.dart': 10,
   'test/pages/music_library_page_test.dart': 2,
-  'test/pages/music_lyrics_page_test.dart': 8,
+  'test/pages/music_lyrics_page_test.dart': 6,
   'test/pages/reader_remote_audiobook_update_test.dart': 1,
   'test/pages/reader_remote_download_followups_test.dart': 5,
   'test/pages/reader_remote_sources_coexist_test.dart': 1,

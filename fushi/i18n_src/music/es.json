@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n min",
   "music_sleep_off": "Desactivado",
   "music_sleep_title": "Temporizador de apagado",
+  "music_sound_title": "Sound",
   "music_sources_add": "Añadir fuente",
   "music_sources_add_plugin": "Complemento de fuente de música",
   "music_sources_add_server": "Servidor Jellyfin / Emby / OpenSubsonic",

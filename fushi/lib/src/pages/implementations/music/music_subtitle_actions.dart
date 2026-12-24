@@ -51,11 +51,9 @@ import 'package:fushi/src/reader/lyrics_cue_search.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
     show ReaderQuoteCard;
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiProgressDialogHandle, showFushiProgressDialog;
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -330,29 +328,14 @@ Future<void> _stageAndOpenRemote({
   );
 }
 
-/// 曲内搜索面板：搜 [timeline] 的行文本，点结果回调 [onJump]（行起点，毫秒）。
-Future<void> showMusicLyricsSearchSheet({
-  required BuildContext context,
-  required LyricTimeline timeline,
-  required Future<void> Function(int startMs) onJump,
-  Future<LyricsCueTextSearch> Function(List<String> texts, String query)?
-  search,
-}) => adaptiveModalSheet<void>(
-  context: context,
-  showDragHandle: true,
-  builder: (BuildContext ctx) => MusicLyricsSearchSheet(
-    timeline: timeline,
-    onJump: onJump,
-    search: search ?? searchLyricsCueTextsOffUi,
-  ),
-);
-
+/// 曲内搜索：搜 [timeline] 的行文本，点结果收起侧边栏并回调 [onJump]（行起点，毫秒）。播放
+/// 界面侧边栏的一块，标题与关闭键由外壳画。
 class MusicLyricsSearchSheet extends StatefulWidget {
   const MusicLyricsSearchSheet({
     super.key,
     required this.timeline,
     required this.onJump,
-    required this.search,
+    this.search = searchLyricsCueTextsOffUi,
   });
 
   final LyricTimeline timeline;
@@ -399,12 +382,14 @@ class _MusicLyricsSearchSheetState extends State<MusicLyricsSearchSheet> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return FushiModalSheetFrame(
-      title: t.music_lyrics_search_in_track,
-      leadingIcon: FushiIcons.search,
-      bodyPadding: EdgeInsets.symmetric(horizontal: tokens.spacing.card),
-      body: Column(
-        mainAxisSize: MainAxisSize.min,
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        tokens.spacing.card,
+        4,
+        tokens.spacing.card,
+        0,
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           FushiSearchBar(
@@ -424,11 +409,11 @@ class _MusicLyricsSearchSheetState extends State<MusicLyricsSearchSheet> {
                 textAlign: TextAlign.center,
               ),
             ),
-          Flexible(
+          Expanded(
             child: FushiEntranceScope(
               child: ListView.separated(
                 key: const ValueKey<String>('music_lyrics_search_results'),
-                shrinkWrap: true,
+                padding: EdgeInsets.only(bottom: tokens.spacing.card),
                 itemCount: _found.hits.length,
                 separatorBuilder: (_, _) =>
                     SizedBox(height: tokens.spacing.gap),
@@ -460,7 +445,6 @@ class _MusicLyricsSearchSheetState extends State<MusicLyricsSearchSheet> {
               ),
             ),
           ),
-          SizedBox(height: tokens.spacing.gap),
         ],
       ),
     );

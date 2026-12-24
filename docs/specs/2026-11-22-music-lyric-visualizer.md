@@ -21,7 +21,7 @@
 | `.../modes/<样式>/` | 各样式实现（测试在 `fushi/test/media/music/visualizer/modes/`）；镜台另有 flutter_gpu 管线与 `shaders/diorama.shaderbundle.json` |
 | `fushi/lib/src/media/music/analysis/` + `native/fushi_compute/src/music_analysis/` | 整首离线音频分析（Rust，`ffc_mana_*`）：DSP 退路 + Beat This! 节拍 / htdemucs 鼓与人声（ONNX，模型按需下载，GPU 执行器同漫画超分），结果 `.fma`（v3）缓存 |
 | `fushi/lib/src/pages/implementations/music/music_lyric_visualizer_view.dart` | 宿主：背景 → 样式 → 共享字幕，悬停条（样式名 + 设置 / 退出）、动画设置面板的「样式」「调整」两页 |
-| 歌词页 `music_lyrics_page.dart` | 工具栏「歌词动画」→ 页内全屏层 + 动画设置面板；进入时请求本首分析并预取下一首，退出即取消 |
+| 歌词页 `music_lyrics_page.dart` | 工具栏「歌词动画」→ 页内全屏层 + 侧边栏的「歌词动画」面板（播放页所有面板共用一条可切换的侧边栏，`music_side_panel.dart`；有声书并在阅读器侧边栏里）；进入时请求本首分析并预取下一首，退出即取消 |
 | 设置 › 音乐 | 样式、每首随机、强度、背景、字号、字幕、自动 AI 主题、分析模型下载 / 删除 |
 
 偏好键：`music_visualizer_mode` / `_random` / `_font_scale` / `_intensity` / `_background` / `_tunings`（JSON，

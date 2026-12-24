@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n min",
   "music_sleep_off": "Off",
   "music_sleep_title": "Sleep timer",
+  "music_sound_title": "Sound",
   "music_sources_add": "Add source",
   "music_sources_add_plugin": "Music source plugin",
   "music_sources_add_server": "Jellyfin / Emby / OpenSubsonic server",

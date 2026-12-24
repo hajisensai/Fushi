@@ -20,7 +20,6 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/music_plugin_quality_host.dart';
-import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_labels.dart'
     show musicSourceLabel;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -29,7 +28,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -56,16 +54,7 @@ bool musicItemQualitySelectable(MusicPlayItem? item) =>
     musicPluginPlaybackHost != null &&
     parseMusicPluginTrackPath(item.path) != null;
 
-/// 打开音质快切。
-Future<void> showMusicQualitySheet(
-  BuildContext context,
-  MusicPluginQualityHost host,
-) => showMusicFloatingPanel(
-  context: context,
-  maxWidth: 640,
-  builder: (BuildContext _) => MusicQualitySheet(host: host),
-);
-
+/// 音质正文：侧边栏「声音」面板的一页（music_playback_panels.dart），标题与关闭键由外壳画。
 class MusicQualitySheet extends StatefulWidget {
   const MusicQualitySheet({required this.host, super.key});
 
@@ -125,24 +114,6 @@ class _MusicQualitySheetState extends State<MusicQualitySheet>
         ? t.music_quality_fetching
         : (s == null ? '—' : musicSourceLabel(s));
     final List<Widget> blocks = <Widget>[
-      Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              t.music_quality_title,
-              style: context.fushiType.titleLarge.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          FushiIconButtonControl(
-            key: const ValueKey<String>('music_quality_close'),
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            icon: const FushiIcon(FushiIcons.close),
-            onPressed: () => unawaited(Navigator.of(context).maybePop()),
-          ),
-        ],
-      ),
       // 四档并排的选择卡：档名 + 一行规格，选中的填色。
       LayoutBuilder(
         builder: (BuildContext context, BoxConstraints c) {
@@ -235,18 +206,15 @@ class _MusicQualitySheetState extends State<MusicQualitySheet>
         ),
       ),
     ];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 16, 20),
-      child: FushiEntranceScope(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: <Widget>[
-            for (int i = 0; i < blocks.length; i++)
-              FushiStaggeredEntrance(index: i, child: blocks[i]),
-          ],
-        ),
+    return FushiEntranceScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: <Widget>[
+          for (int i = 0; i < blocks.length; i++)
+            FushiStaggeredEntrance(index: i, child: blocks[i]),
+        ],
       ),
     );
   }

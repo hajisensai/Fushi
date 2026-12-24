@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n мин",
   "music_sleep_off": "Выкл.",
   "music_sleep_title": "Таймер сна",
+  "music_sound_title": "Sound",
   "music_sources_add": "Добавить источник",
   "music_sources_add_plugin": "Плагин источника музыки",
   "music_sources_add_server": "Сервер Jellyfin / Emby / OpenSubsonic",

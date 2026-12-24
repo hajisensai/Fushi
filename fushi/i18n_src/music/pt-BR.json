@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n min",
   "music_sleep_off": "Desligado",
   "music_sleep_title": "Timer de desligamento",
+  "music_sound_title": "Sound",
   "music_sources_add": "Adicionar fonte",
   "music_sources_add_plugin": "Plugin de fonte de música",
   "music_sources_add_server": "Servidor Jellyfin / Emby / OpenSubsonic",

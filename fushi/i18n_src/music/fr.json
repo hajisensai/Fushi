@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n min",
   "music_sleep_off": "Désactivé",
   "music_sleep_title": "Minuterie de veille",
+  "music_sound_title": "Sound",
   "music_sources_add": "Ajouter une source",
   "music_sources_add_plugin": "Plugin de source musicale",
   "music_sources_add_server": "Serveur Jellyfin / Emby / OpenSubsonic",

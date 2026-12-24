@@ -24,7 +24,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_audio_effects_host.dart';
-import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -974,20 +973,11 @@ class MusicEqCurvePainter extends CustomPainter {
 }
 
 // -----------------------------------------------------------------------------
-// 播放页里的音效浮层面板（用户 2026-11-08「音效不做二级界面做个 panel」）
+// 播放页里的音效面板：侧边栏「声音」面板的一页（music_playback_panels.dart）
 // -----------------------------------------------------------------------------
 
-/// 打开音效浮层面板：标题 + 总开关 + 关闭；一行预设 + 复位；均衡器推子卡；音色与声场卡。
+/// 状态 + 总开关；一行预设 + 复位；均衡器推子卡；音色与声场卡。标题与关闭键由外壳画。
 /// 与音效页（设置里那一页）共用 [_EffectsEditing]，改动即时写回、即时下发。
-Future<void> showMusicAudioEffectsPanel(
-  BuildContext context,
-  MusicAudioEffectsHost host,
-) => showMusicFloatingPanel(
-  context: context,
-  maxWidth: 920,
-  builder: (BuildContext _) => MusicAudioEffectsPanel(host: host),
-);
-
 class MusicAudioEffectsPanel extends StatefulWidget {
   const MusicAudioEffectsPanel({required this.host, super.key});
 
@@ -1014,19 +1004,16 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
       _sectionLabel(context, t.music_effects_panel_chain),
       _chainCard(context),
     ];
-    return Padding(
+    return FushiEntranceScope(
       key: const ValueKey<String>('music-effects-panel'),
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-      child: FushiEntranceScope(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: <Widget>[
-            for (int i = 0; i < blocks.length; i++)
-              FushiStaggeredEntrance(index: i, child: blocks[i]),
-          ],
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: <Widget>[
+          for (int i = 0; i < blocks.length; i++)
+            FushiStaggeredEntrance(index: i, child: blocks[i]),
+        ],
       ),
     );
   }
@@ -1041,7 +1028,6 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
               ? t.music_effects_panel_active
               : t.music_effects_panel_bitperfect);
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Expanded(
           child: Column(
@@ -1049,8 +1035,8 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
             spacing: 2,
             children: <Widget>[
               Text(
-                t.music_effects_title,
-                style: context.fushiType.titleLarge.copyWith(
+                t.music_effects_enabled_title,
+                style: context.fushiType.titleSmall.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -1066,19 +1052,7 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
             ],
           ),
         ),
-        // 窄屏（底部弹层）放不下文字：只留开关，文字进读屏标签。
-        if (musicFloatingPanelFloats(context)) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Text(
-              t.music_effects_enabled_title,
-              style: context.fushiType.labelMedium.copyWith(
-                color: cs.onSurfaceVariant,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
+        const SizedBox(width: 8),
         Semantics(
           label: t.music_effects_enabled_title,
           child: KeyedSubtree(
@@ -1089,13 +1063,6 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
               onChanged: (bool v) => _edit(fx.copyWith(enabled: v)),
             ),
           ),
-        ),
-        const SizedBox(width: 4),
-        FushiIconButtonControl(
-          key: const ValueKey<String>('music-effects-panel-close'),
-          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-          icon: const FushiIcon(FushiIcons.close),
-          onPressed: () => unawaited(Navigator.of(context).maybePop()),
         ),
       ],
     );
@@ -1182,7 +1149,7 @@ class _MusicAudioEffectsPanelState extends State<MusicAudioEffectsPanel>
     final TextStyle axis = context.fushiType.labelSmall.copyWith(
       color: cs.onSurfaceVariant,
     );
-    final double height = musicFloatingPanelFloats(context) ? 200 : 150;
+    const double height = 160;
     final String max = '+${kMusicEqualizerMaxGainDb.round()}';
     final String min = '−${kMusicEqualizerMaxGainDb.round()}';
     return _card(

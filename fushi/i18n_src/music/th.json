@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n นาที",
   "music_sleep_off": "ปิด",
   "music_sleep_title": "ตั้งเวลาปิด",
+  "music_sound_title": "Sound",
   "music_sources_add": "เพิ่มแหล่ง",
   "music_sources_add_plugin": "ปลั๊กอินแหล่งเพลง",
   "music_sources_add_server": "เซิร์ฟเวอร์ Jellyfin / Emby / OpenSubsonic",

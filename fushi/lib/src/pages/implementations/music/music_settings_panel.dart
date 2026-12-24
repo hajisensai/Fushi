@@ -6,7 +6,7 @@
 /// 任何一行，这里自动同步出现。音乐设置全是全局偏好（无需播放器能力槽），改动经
 /// 偏好仓库落盘、即时生效。
 ///
-/// 这里只有正文；外壳与页签在歌词页的播放设置面板（[showMusicPlayerSettingsPanel]，
+/// 这里只有正文；外壳与页签在歌词页的播放设置面板（[MusicPlayerSettingsPanel]，
 /// music_lyrics_display_sheet.dart），与「歌词」页并排。设计系统分支在渲染器里。
 library;
 

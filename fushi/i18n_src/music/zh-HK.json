@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n 分鐘",
   "music_sleep_off": "關閉",
   "music_sleep_title": "睡眠定時",
+  "music_sound_title": "声音",
   "music_sources_add": "加入來源",
   "music_sources_add_plugin": "音源插件",
   "music_sources_add_server": "Jellyfin / Emby / OpenSubsonic 伺服器",

@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n د",
   "music_sleep_off": "إيقاف",
   "music_sleep_title": "مؤقّت النوم",
+  "music_sound_title": "Sound",
   "music_sources_add": "إضافة مصدر",
   "music_sources_add_plugin": "إضافة مصدر موسيقى",
   "music_sources_add_server": "خادم Jellyfin / Emby / OpenSubsonic",

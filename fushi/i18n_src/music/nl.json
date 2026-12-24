@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n min",
   "music_sleep_off": "Uit",
   "music_sleep_title": "Slaaptimer",
+  "music_sound_title": "Sound",
   "music_sources_add": "Bron toevoegen",
   "music_sources_add_plugin": "Plug-in voor muziekbron",
   "music_sources_add_server": "Jellyfin- / Emby- / OpenSubsonic-server",

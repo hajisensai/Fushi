@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n min",
   "music_sleep_off": "Disattivato",
   "music_sleep_title": "Timer di spegnimento",
+  "music_sound_title": "Sound",
   "music_sources_add": "Aggiungi fonte",
   "music_sources_add_plugin": "Plugin fonte musicale",
   "music_sources_add_server": "Server Jellyfin / Emby / OpenSubsonic",

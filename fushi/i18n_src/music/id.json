@@ -731,6 +731,7 @@
   "music_sleep_minutes": "$n mnt",
   "music_sleep_off": "Mati",
   "music_sleep_title": "Timer tidur",
+  "music_sound_title": "Sound",
   "music_sources_add": "Tambah sumber",
   "music_sources_add_plugin": "Plugin sumber musik",
   "music_sources_add_server": "Server Jellyfin / Emby / OpenSubsonic",
