@@ -39,13 +39,17 @@ function measureCompile(fn) {
   return { mean, p50, p90 };
 }
 
+let compiledCount = 0;
+
 const single = measureCompile((i) => {
-  new vm.Script(bundleSource, { filename: `popup.bundle.${i}.js` });
+  const script = new vm.Script(bundleSource, { filename: `popup.bundle.${i}.js` });
+  if (script) compiledCount += 1;
 });
 
 const multi = measureCompile((i) => {
   for (const mod of moduleSources) {
-    new vm.Script(mod.source, { filename: `${mod.name}.${i}.js` });
+    const script = new vm.Script(mod.source, { filename: `${mod.name}.${i}.js` });
+    if (script) compiledCount += 1;
   }
 });
 
@@ -53,4 +57,4 @@ const fmt = (n) => `${n.toFixed(2)}ms`;
 console.log(`Popup JS V8 compile benchmark (iterations=${iterations}, modules=${POPUP_MODULES.length}, total=${Buffer.byteLength(bundleSource, 'utf8')} bytes):`);
 console.log(`  assembled single-file : p50=${fmt(single.p50)} p90=${fmt(single.p90)} mean=${fmt(single.mean)}`);
 console.log(`  multi-file sequential : p50=${fmt(multi.p50)} p90=${fmt(multi.p90)} mean=${fmt(multi.mean)}`);
-console.log(`  delta (single - multi): p50=${fmt(single.p50 - multi.p50)} mean=${fmt(single.mean - multi.mean)}`);
+console.log(`  delta (single - multi): p50=${fmt(single.p50 - multi.p50)} mean=${fmt(single.mean - multi.mean)} (compiled=${compiledCount})`);

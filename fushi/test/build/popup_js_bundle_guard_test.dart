@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -21,7 +22,11 @@ void main() {
     final BytesBuilder assembled = BytesBuilder(copy: false);
     for (final String rel in modules) {
       final File file = File(rel);
-      expect(file.existsSync(), isTrue, reason: 'Missing popup source module: $rel');
+      expect(
+        file.existsSync(),
+        isTrue,
+        reason: 'Missing popup source module: $rel',
+      );
       assembled.add(file.readAsBytesSync());
     }
     final List<int> actual = File('assets/popup/popup.js').readAsBytesSync();
