@@ -8153,9 +8153,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 双语字幕的拆法偏好（字幕面板「双语字幕拆成主副」）。
   VideoBilingualSplitMode get _preferredBilingualSplit =>
-      VideoBilingualSplitMode.fromName(
-        appModel.prefsRepo.get(kVideoBilingualSplitPref),
-      );
+      VideoBilingualSplitMode.fromName(_prefs.get(kVideoBilingualSplitPref));
 
   /// 副字幕默认语言（反馈 Fz9HXThdSW，参考 PotPlayer「次字幕语言」）：这集没记住过副字幕
   /// （null，不含「显式关闭」）且用户填了偏好时，从本地可选源里按偏好挑第一条命中、

@@ -278,12 +278,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
         initiallyExpanded:
             _currentSubtitleSource == null ||
             _primarySubtitleOff ||
-            appModel.prefsRepo.get(kVideoPrimarySubtitleSectionExpandedPref),
+            _prefs.get(kVideoPrimarySubtitleSectionExpandedPref),
         onExpansionChanged: (bool expanded) => unawaited(
-          appModel.prefsRepo.set(
-            kVideoPrimarySubtitleSectionExpandedPref,
-            expanded,
-          ),
+          _prefs.set(kVideoPrimarySubtitleSectionExpandedPref, expanded),
         ),
         children: <Widget>[
           FushiListTileControl(
@@ -320,12 +317,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
         // 竖屏工具栏「⋯ → 副字幕」开面板时直接展开（拍板台 jJt0PSb1LO）。
         initiallyExpanded:
             _expandSecondarySubtitlesOnOpen ||
-            appModel.prefsRepo.get(kVideoSecondarySubtitleSectionExpandedPref),
+            _prefs.get(kVideoSecondarySubtitleSectionExpandedPref),
         onExpansionChanged: (bool expanded) => unawaited(
-          appModel.prefsRepo.set(
-            kVideoSecondarySubtitleSectionExpandedPref,
-            expanded,
-          ),
+          _prefs.set(kVideoSecondarySubtitleSectionExpandedPref, expanded),
         ),
         children: _buildSecondarySubtitleRows(context, controller),
       ),
@@ -377,7 +371,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     _rebuild(() {
       if (wasOff) _currentSecondarySubtitleSource = null;
     });
-    await appModel.prefsRepo.set(kVideoBilingualSplitPref, mode.name);
+    await _prefs.set(kVideoBilingualSplitPref, mode.name);
     if (wasOff) await _saveSecondarySubtitle(subKey, null);
   }
 

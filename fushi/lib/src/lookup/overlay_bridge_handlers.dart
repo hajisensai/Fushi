@@ -61,6 +61,10 @@ typedef OverlayMiningHandler =
       AnkiNoteHandle? updateNote,
     });
 
+/// 覆盖窗桥读写偏好的唯一口：桥只拿得到宿主传来的 [AppModel]（原生回调里没有 `ref`），
+/// 各处不各自经它取偏好仓库（`app_model_domain_access_ratchet_test`）。
+PreferencesRepository _prefsOf(AppModel model) => model.prefsRepo;
+
 /// 每张浮窗卡片的能力。Windows、macOS、Linux 的原生路由负责区分即时回执
 /// 和等 Dart 回包的请求，后者由 [maybeHandleOverlayDeferredBridge] 实现。
 /// 与 JS 的按钮偏好（例如关闭制卡模块）分开：这里回答宿主有没有这条调用路径。
@@ -290,7 +294,7 @@ bool maybeHandleOverlayDeferredBridge({
           () async => model == null
               ? null
               : await popupMiningSchemeDecksBridgeReply(
-                  config: model.prefsRepo.popupHeaderButtons,
+                  config: _prefsOf(model).popupHeaderButtons,
                   repository: model.miningAnkiRepository,
                   pairedHost: model.miningDestination is PairedHostDestination,
                 ),
@@ -476,7 +480,7 @@ bool maybeHandleOverlayZoomFontStep({
   if (steps == 0) {
     return true;
   }
-  final PreferencesRepository prefs = model.prefsRepo;
+  final PreferencesRepository prefs = _prefsOf(model);
   final double current = prefs.dictionaryFontSize;
   final double next = zoomFontSizeAfterSteps(current, steps);
   if (next == current) {
@@ -693,7 +697,9 @@ Future<bool> _toggleOrCheckFavorite(
 SentenceAudioFormat? _hostMiningAudioFormat(
   AppModel? model,
   OverlayMiningHandler? miningHandler,
-) => miningHandler == null ? model?.prefsRepo.miningAudioFormat : null;
+) => miningHandler == null && model != null
+    ? _prefsOf(model).miningAudioFormat
+    : null;
 
 /// TODO-1188 follow-up — resolves a DEFERRED mineEntry bridge call and pushes
 /// the {ankiConnect, noteId} result back so popup.js flips the ➕ button
@@ -1027,7 +1033,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
     required Map<String, String> fields,
     AnkiNoteHandle? updateNote,
   }) async {
-    final PreferencesRepository prefs = model.prefsRepo;
+    final PreferencesRepository prefs = _prefsOf(model);
     final bool cardImageEnabled = prefs.screenOcrCardImage;
     ScreenOcrFramePick? frame;
     if (updateNote == null &&

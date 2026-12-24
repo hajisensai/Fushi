@@ -20,6 +20,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerBrowser, MusicServerTrack;
@@ -30,6 +31,8 @@ import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/music/asr/music_plugin_asr_audio.dart';
 import 'package:fushi/src/media/music/asr/music_server_asr_audio.dart';
 import 'package:fushi/src/media/music/asr/music_subtitle_target.dart';
+import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart'
+    show MusicLyricsService;
 import 'package:fushi/src/media/music/music_library_data.dart'
     show MusicLibraryEntry, MusicLocalEntry, MusicRemoteEntry;
 import 'package:fushi/src/media/music/music_output_backend.dart'
@@ -94,6 +97,11 @@ bool musicSubtitleGenerationAvailableForItem(MusicPlayItem item) =>
 bool musicSubtitleGenerationAvailableForAny(Iterable<String> trackPaths) =>
     musicSubtitleAsrSupported() &&
     trackPaths.any(isMusicTrackLocallyTranscribable);
+
+MusicLyricsService _lyricsOf(BuildContext context) => ProviderScope.containerOf(
+  context,
+  listen: false,
+).read(musicHostProvider).musicLyrics;
 
 /// 解析目标并打开生成面板。批量目标里全部曲目都已有生成字幕时只提示一句。
 Future<void> openMusicSubtitleGenerateSheet({
@@ -182,7 +190,7 @@ Future<void> openMusicServerSubtitleGenerateSheet({
   ];
   if (loader == null || candidates.isEmpty) return;
   final Set<String> done = candidates.length > 1
-      ? await appModel.musicHost.musicLyrics.tracksWithGenerated(<String>[
+      ? await _lyricsOf(context).tracksWithGenerated(<String>[
           for (final MusicPlayItem i in candidates) i.trackUid,
         ])
       : const <String>{};
@@ -262,8 +270,9 @@ Future<void> openMusicEntriesSubtitleGenerateSheet({
         }
     }
   }
-  final Set<String> done = await appModel.musicHost.musicLyrics
-      .tracksWithGenerated(server.keys.toList());
+  final Set<String> done = await _lyricsOf(
+    context,
+  ).tracksWithGenerated(server.keys.toList());
   final List<MusicPlayItem> pending = <MusicPlayItem>[
     for (final MusicPlayItem i in server.values)
       if (!done.contains(i.trackUid)) i,

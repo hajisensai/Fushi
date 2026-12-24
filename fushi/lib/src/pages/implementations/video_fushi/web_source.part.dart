@@ -1589,23 +1589,17 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         final WebVideoSiteTrack? track = _webSiteTrackById(id);
         if (track != null) _requestWebSecondarySiteTrack(track);
       },
-      primaryExpanded: _state.appModel.prefsRepo.get(
+      primaryExpanded: _state._prefs.get(
         kVideoPrimarySubtitleSectionExpandedPref,
       ),
-      secondaryExpanded: _state.appModel.prefsRepo.get(
+      secondaryExpanded: _state._prefs.get(
         kVideoSecondarySubtitleSectionExpandedPref,
       ),
       onPrimaryExpansionChanged: (bool expanded) => unawaited(
-        _state.appModel.prefsRepo.set(
-          kVideoPrimarySubtitleSectionExpandedPref,
-          expanded,
-        ),
+        _state._prefs.set(kVideoPrimarySubtitleSectionExpandedPref, expanded),
       ),
       onSecondaryExpansionChanged: (bool expanded) => unawaited(
-        _state.appModel.prefsRepo.set(
-          kVideoSecondarySubtitleSectionExpandedPref,
-          expanded,
-        ),
+        _state._prefs.set(kVideoSecondarySubtitleSectionExpandedPref, expanded),
       ),
       bilingualSplit: controller == null
           ? null

@@ -169,8 +169,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     if ((_lastLookupCue ?? controller.currentCue) == null) {
       return AdvancedMiningSections(sentence: sentence);
     }
-    final VideoMiningImageMode preferred =
-        appModel.prefsRepo.videoMiningImageMode;
+    final VideoMiningImageMode preferred = _prefs.videoMiningImageMode;
     final bool? templateRendersClip = await probeSynchronizedClipSupport(
       ref.read(ankiRepositoryProvider),
     ).timeout(_kAdvancedMiningTemplateProbeTimeout, onTimeout: () => null);

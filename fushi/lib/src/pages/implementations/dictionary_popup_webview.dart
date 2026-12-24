@@ -4520,7 +4520,7 @@ JSON.stringify((function(){
       try {
         final AppModel app = ref.read(appProvider);
         return await popupMiningSchemeDecksBridgeReply(
-          config: app.prefsRepo.popupHeaderButtons,
+          config: ref.read(preferencesRepositoryProvider).popupHeaderButtons,
           repository: ref.read(ankiRepositoryProvider),
           pairedHost: app.miningDestination is PairedHostDestination,
         );
