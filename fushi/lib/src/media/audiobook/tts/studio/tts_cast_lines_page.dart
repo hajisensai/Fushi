@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -142,6 +143,46 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
     }
   }
 
+  /// 有名字的角色：标到台词的在前（按台词数），再是角色表里还没分到台词的人。
+  List<String> get _namedSpeakers => <String>{
+    for (final ({String speaker, int count}) s in _cast.speakers())
+      if (s.speaker != kTtsUnknown) s.speaker,
+    ..._cast.roster.keys,
+  }.toList();
+
+  /// 指定本章主角（可多位）；全部取消 = 恢复自动。
+  Future<void> _pickLeads() async {
+    final int section = _section;
+    final Set<String> current = _cast.leadsOf(section).toSet();
+    final Set<String>? picked = await showFushiMultiChoiceDialog<String>(
+      context: context,
+      title: t.audiobook_studio_cast_leads,
+      message: t.audiobook_studio_cast_leads_hint,
+      initial: current,
+      options: <FushiChoiceOption<String>>[
+        for (final String name in _namedSpeakers)
+          FushiChoiceOption<String>(value: name, label: name),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    // 没改就点确定：自动的仍是自动，不钉死成指定。
+    if (setEquals(picked, current)) return;
+    setState(() => _cast.setLeads(section, picked));
+    final TtsCast? fresh = await widget.onUpdate(
+      (TtsCast cast) => cast.setLeads(section, picked),
+    );
+    if (fresh != null && mounted) setState(() => _cast = fresh);
+  }
+
+  /// 「太郎、花子」；没指定时标明是自动定的。
+  String _leadsLabel() {
+    final String names = _cast.leadsOf(_section).join(' · ');
+    if (names.isEmpty) return t.audiobook_studio_cast_leads_none;
+    return _cast.leads.containsKey(_section)
+        ? names
+        : t.audiobook_studio_cast_leads_auto(names: names);
+  }
+
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -189,6 +230,17 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
                           : t.audiobook_studio_cast_lines(n: _lines.length),
                       onTap: () => unawaited(_pickChapter()),
                     ),
+                    if (_namedSpeakers.isNotEmpty)
+                      AdaptiveSettingsRow(
+                        key: const ValueKey<String>(
+                          'tts-studio-cast-lines-leads',
+                        ),
+                        icon: FushiIcons.forum,
+                        showIcon: true,
+                        title: t.audiobook_studio_cast_leads,
+                        subtitle: _leadsLabel(),
+                        onTap: () => unawaited(_pickLeads()),
+                      ),
                     AdaptiveSettingsSwitchRow(
                       key: const ValueKey<String>(
                         'tts-studio-cast-lines-review-only',

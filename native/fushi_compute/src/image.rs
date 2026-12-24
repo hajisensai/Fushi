@@ -1790,6 +1790,60 @@ pub unsafe extern "C" fn ffc_image_to_png(
     })
 }
 
+/// 原始 uint8 像素（`channels` = 1 灰度 / 2 灰度+A / 3 RGB / 4 RGBA，紧排无行填充）无损编码成
+/// PNG；字节经 `out_ptr` / `out_len` 交出（[crate::ffc_free_bytes] 释放）。
+fn encode_raw_png(pixels: &[u8], w: u32, h: u32, channels: u32) -> Result<Vec<u8>, i32> {
+    use image::ImageEncoder;
+    let color = match channels {
+        1 => image::ExtendedColorType::L8,
+        2 => image::ExtendedColorType::La8,
+        3 => image::ExtendedColorType::Rgb8,
+        4 => image::ExtendedColorType::Rgba8,
+        _ => return Err(status::INVALID_ARGUMENT),
+    };
+    let expected = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(channels as usize))
+        .ok_or(status::INVALID_ARGUMENT)?;
+    if w == 0 || h == 0 || pixels.len() != expected {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(pixels, w, h, color)
+        .map_err(|_| status::BAD_INPUT)?;
+    Ok(out)
+}
+
+/// [encode_raw_png] 的 C ABI（惰性绑定，供位图字幕渲染与图标同步直接编码原始像素，避免
+/// 经 `package:image`）。
+///
+/// # Safety
+/// `pixels` 按 `len` 字节可读；`out_ptr` / `out_len` 须可写。
+#[no_mangle]
+pub unsafe extern "C" fn ffc_image_raw_to_png(
+    pixels: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    channels: u32,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    guard(|| {
+        if pixels.is_null() || out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        match encode_raw_png(slice(pixels, len), width, height, channels) {
+            Ok(png) => {
+                crate::hand_over_bytes(png, out_ptr, out_len);
+                status::OK
+            }
+            Err(code) => code,
+        }
+    })
+}
+
 /// 漫画页图按显示尺寸降采样：解码（转正 EXIF 方向 / HEIF 显示变换）→ 面积平均
 /// （[INTERP_AVERAGE]）缩到 `dst_w × dst_h` → JPEG（`quality` 1..=100，4:4:4）。灰度源编单通道
 /// JPEG（漫画扫描多是灰度，体积与解码成本都只有 RGB 的约 1/3）。
@@ -3552,6 +3606,31 @@ mod tests {
             )
         };
         assert_eq!(too_many, status::INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn raw_to_png_roundtrips_and_rejects_bad_args() {
+        for channels in 1..=4u32 {
+            let w = 4u32;
+            let h = 3u32;
+            let pixels: Vec<u8> = (0..(w * h * channels)).map(|i| (i * 17) as u8).collect();
+            let png = encode_raw_png(&pixels, w, h, channels).expect("encode ok");
+            assert_eq!(&png[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+            let decoded = image::load_from_memory(&png).expect("decode ok");
+            assert_eq!((decoded.width(), decoded.height()), (w, h));
+        }
+        assert_eq!(
+            encode_raw_png(&[0; 12], 0, 3, 4),
+            Err(status::INVALID_ARGUMENT)
+        );
+        assert_eq!(
+            encode_raw_png(&[0; 12], 2, 2, 5),
+            Err(status::INVALID_ARGUMENT)
+        );
+        assert_eq!(
+            encode_raw_png(&[0; 11], 2, 2, 3),
+            Err(status::INVALID_ARGUMENT)
+        );
     }
 
     #[test]

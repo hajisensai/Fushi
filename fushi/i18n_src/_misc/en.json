@@ -300,7 +300,7 @@
   "db_restore_point_confirm_body": "Changes made on this device since then are lost unless they were synced elsewhere. Your current data is kept as a separate restore point. Fushi restarts afterwards.",
   "db_restore_point_confirm_srs": "Review data from the same update is restored too.",
   "db_restore_point_confirm_title": "Restore the data saved $date?",
-  "db_restore_point_item_subtitle": "Schema v$from → v$to · $size",
+  "db_restore_point_item_subtitle": "Database v$from → v$to · $size",
   "db_restore_point_item_title": "Saved $date",
   "db_restore_point_rollback_failed": "Could not restore the data: $error",
   "db_restore_point_rollback_hint": "Fushi saved a copy of your data before an update. Restoring it lets this version open your library again.",

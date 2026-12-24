@@ -50,6 +50,27 @@ void main() {
     expect(mid.g.toInt(), closeTo(500 % 256, 8));
   });
 
+  final img.Image rgbaPage = img.Image(
+    width: 1000,
+    height: 2000,
+    numChannels: 4,
+  );
+  img.fill(rgbaPage, color: img.ColorRgba8(120, 60, 200, 128));
+  for (final MapEntry<String, Uint8List> e in <String, Uint8List>{
+    'RGBA PNG': img.encodePng(rgbaPage),
+    'GIF': img.encodeGif(img.Image(width: 1000, height: 2000)),
+  }.entries) {
+    test('${e.key} 整页照样转成 JPEG 送检', () {
+      final GoogleLensPreparedImage prepared = GoogleLensProtocol.prepareImage(
+        e.value,
+      );
+      expect((prepared.width, prepared.height), (750, 1500));
+      expect((prepared.originalWidth, prepared.originalHeight), (1000, 2000));
+      final img.Image decoded = img.decodeJpg(prepared.data)!;
+      expect((decoded.width, decoded.height), (750, 1500));
+    });
+  }
+
   test('内存像素不超限时不缩放', () {
     final GoogleLensPreparedImage prepared = GoogleLensProtocol.prepareRgba(
       OcrRgbaImage(rgba: Uint8List(64 * 36 * 4), width: 64, height: 36),

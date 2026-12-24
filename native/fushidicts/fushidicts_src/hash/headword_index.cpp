@@ -8,6 +8,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -15,6 +16,7 @@
 
 #include "../text_processor/text_processor.hpp"
 #include "../util/fs_utf8.hpp"
+#include "../util/parallel_batch.hpp"
 
 namespace hash {
 namespace {
@@ -101,6 +103,48 @@ bool commit_file(const std::string& path, const std::vector<uint8_t>& bytes) {
     return false;
   }
   return true;
+}
+
+// [items] 按 less 稳定排序：找出已有的升序段，两两归并。键按文件顺序进来，而词典文件本身
+// 就按（近似的）折叠序写成，段又少又长，归并是几条顺序流；std::sort 在几百万个带长公共前缀
+// 的键上则是满内存随机跳（400 万条的新和英：4.5 秒 → 不到 1 秒）。完全乱序时段先补到
+// kMinRun 长，退化成普通归并排序。
+template <typename Less>
+void sort_natural_runs(std::vector<uint32_t>& items, const Less& less) {
+  constexpr size_t kMinRun = 32;
+  const size_t n = items.size();
+  std::vector<size_t> bounds{0};
+  for (size_t at = 0; at < n;) {
+    size_t end = at + 1;
+    while (end < n && !less(items[end], items[end - 1])) end++;
+    if (end - at < kMinRun && end < n) {
+      end = std::min(n, at + kMinRun);
+      std::stable_sort(items.begin() + static_cast<std::ptrdiff_t>(at),
+                       items.begin() + static_cast<std::ptrdiff_t>(end), less);
+    }
+    bounds.push_back(end);
+    at = end;
+  }
+  if (bounds.size() <= 2) return;
+  std::vector<uint32_t> merged(n);
+  while (bounds.size() > 2) {
+    std::vector<size_t> next{0};
+    for (size_t r = 0; r + 1 < bounds.size(); r += 2) {
+      const auto begin = items.begin() + static_cast<std::ptrdiff_t>(bounds[r]);
+      const auto mid = items.begin() + static_cast<std::ptrdiff_t>(bounds[r + 1]);
+      const size_t stop = r + 2 < bounds.size() ? bounds[r + 2] : bounds[r + 1];
+      const auto end = items.begin() + static_cast<std::ptrdiff_t>(stop);
+      const auto out = merged.begin() + static_cast<std::ptrdiff_t>(bounds[r]);
+      if (mid == end || !less(*mid, *(mid - 1))) {
+        std::copy(begin, end, out);
+      } else {
+        std::merge(begin, mid, mid, end, out, less);
+      }
+      next.push_back(stop);
+    }
+    items.swap(merged);
+    bounds.swap(next);
+  }
 }
 
 }  // namespace
@@ -205,6 +249,23 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
   if (first.size() >= kNoRank) return build_result::failed;
   const auto keys = static_cast<uint32_t>(first.size());
 
+  // 键号改按首条记录的偏移（= 文件顺序）编：索引按哈希槽枚举，照那个顺序往下走，读键、折叠、
+  // 排序、写出全是满文件 / 满内存的随机访问。重编之后都近似顺序，下面的排序也用得上原文件
+  // 的有序性；键号大小就是首条记录的先后，同 fold 的并列直接由稳定排序保住。
+  {
+    std::vector<uint32_t> by_record(keys);
+    std::iota(by_record.begin(), by_record.end(), 0u);
+    std::sort(by_record.begin(), by_record.end(), [&](uint32_t a, uint32_t b) { return first[a] < first[b]; });
+    std::vector<uint32_t> renumbered(keys);
+    for (uint32_t k = 0; k < keys; k++) renumbered[by_record[k]] = k;
+    for (rec_ref& r : refs) r.w[4] = renumbered[r.key()];
+    for (uint32_t k = 0; k < keys; k++) renumbered[k] = count[by_record[k]];
+    count.swap(renumbered);
+    std::vector<uint32_t>().swap(renumbered);
+    std::vector<uint32_t>().swap(by_record);
+    std::sort(first.begin(), first.end());
+  }
+
   // 别名判据：blob 的「最早引用者」= 引用它的记录里偏移最小的那条所属的键。
   //   owns[k]   = k 是它某条记录的 blob 的最早引用者；
   //   origin[k] = k 首条记录的 blob 的最早引用者。
@@ -237,33 +298,72 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
   std::vector<std::pair<std::string, uint32_t>> specials;
   std::vector<uint32_t> order;
   order.reserve(keys);
-  for (uint32_t k = 0; k < keys; k++) {
-    fold_at[k] = static_cast<uint32_t>(arena.size());
-    fold_at[k + 1] = fold_at[k];
-    term_head head;
-    if (!read_term_head(blobs, first[k], head)) return build_result::failed;
-    if (!head.key.empty() && head.key.front() == ':') {
-      flags[k] |= kSpecial;
-      specials.emplace_back(std::string(head.key), k);
-      continue;
+  // 折叠是纯计算（utf8proc 约 1 µs / 键），按批并行：键在本线程读出、拷进批缓冲（32 位进程的
+  // 窗口映射不能让一整批视图都占着），折好按键号顺序拼回 arena，产物与线程数无关。
+  constexpr uint32_t kFoldBatch = 1u << 15;
+  constexpr uint32_t kFoldChunk = 512;
+  struct fold_chunk {
+    std::string folds;
+    std::vector<uint32_t> ends;  // 本段内每个键的 fold 在 folds 里的末尾
+    std::vector<uint8_t> fell_back;
+  };
+  const unsigned workers = fushi::parallel_batch::workers();
+  std::vector<fold_chunk> chunks(kFoldBatch / kFoldChunk);
+  std::string batch_keys;
+  std::vector<uint32_t> batch_ends;
+  for (uint32_t base = 0; base < keys;) {
+    const uint32_t n = std::min(kFoldBatch, keys - base);
+    batch_keys.clear();
+    batch_ends.clear();
+    for (uint32_t i = 0; i < n; i++) {
+      const uint32_t k = base + i;
+      term_head head;
+      if (!read_term_head(blobs, first[k], head)) return build_result::failed;
+      if (!head.key.empty() && head.key.front() == ':') {
+        flags[k] |= kSpecial;
+        specials.emplace_back(std::string(head.key), k);
+      } else {
+        batch_keys.append(head.key);
+      }
+      batch_ends.push_back(static_cast<uint32_t>(batch_keys.size()));
     }
-    bool fell_back = false;
-    const std::string fold = text_processor::headword_fold(head.key, &fell_back);
-    if (arena.size() + fold.size() > std::numeric_limits<uint32_t>::max()) return build_result::failed;
-    arena.insert(arena.end(), fold.begin(), fold.end());
-    fold_at[k + 1] = static_cast<uint32_t>(arena.size());
-    if (fell_back) flags[k] |= kFlagFoldFallback;
-    order.push_back(k);
+    fushi::parallel_batch::run((n + kFoldChunk - 1) / kFoldChunk, workers, [&](unsigned, size_t c) {
+      fold_chunk& out = chunks[c];
+      out.folds.clear();
+      out.ends.clear();
+      out.fell_back.clear();
+      const uint32_t end = std::min<uint32_t>(n, static_cast<uint32_t>(c + 1) * kFoldChunk);
+      for (uint32_t i = static_cast<uint32_t>(c) * kFoldChunk; i < end; i++) {
+        bool fell_back = false;
+        if (!(flags[base + i] & kSpecial)) {
+          const uint32_t from = i == 0 ? 0 : batch_ends[i - 1];
+          out.folds += text_processor::headword_fold(std::string_view(batch_keys).substr(from, batch_ends[i] - from),
+                                                     &fell_back);
+        }
+        out.ends.push_back(static_cast<uint32_t>(out.folds.size()));
+        out.fell_back.push_back(fell_back ? 1 : 0);
+      }
+    });
+    for (uint32_t i = 0; i < n; i += kFoldChunk) {
+      const fold_chunk& c = chunks[i / kFoldChunk];
+      const size_t at = arena.size();
+      if (at + c.folds.size() > std::numeric_limits<uint32_t>::max()) return build_result::failed;
+      arena.insert(arena.end(), c.folds.begin(), c.folds.end());
+      for (uint32_t j = 0; j < c.ends.size(); j++) {
+        const uint32_t k = base + i + j;
+        fold_at[k + 1] = static_cast<uint32_t>(at + c.ends[j]);
+        if (flags[k] & kSpecial) continue;
+        if (c.fell_back[j]) flags[k] |= kFlagFoldFallback;
+        order.push_back(k);
+      }
+    }
+    base += n;
   }
   const auto fold_of = [&](uint32_t k) {
     return std::string_view(arena.data() + fold_at[k], fold_at[k + 1] - fold_at[k]);
   };
-  std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-    const std::string_view fa = fold_of(a);
-    const std::string_view fb = fold_of(b);
-    if (fa != fb) return fa < fb;
-    return first[a] < first[b];
-  });
+  // order 此刻按键号（首条记录的先后）升序，稳定排序保住同 fold 的先后。
+  sort_natural_runs(order, [&](uint32_t a, uint32_t b) { return fold_of(a) < fold_of(b); });
   std::sort(specials.begin(), specials.end(), [&](const auto& a, const auto& b) {
     if (a.first != b.first) return a.first < b.first;
     return first[a.second] < first[b.second];

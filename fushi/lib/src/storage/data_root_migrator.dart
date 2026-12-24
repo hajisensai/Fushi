@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
     show DatabaseSwapLease, databaseOpenLockPath, kDatabaseOpenLockFileName;
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
@@ -11,7 +13,6 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
@@ -184,7 +185,13 @@ class DataRootMigrationRequest {
     this.onPlatformFixedLeft,
     this.platformSupportRoot,
     this.provenance,
+    this.journalFile,
   });
+
+  /// 持久化搬移账本（BUG-6371）：平台固定位置（与 `shared_preferences.json` 同目录，不随
+  /// 数据根搬走）。非 null 时每搬一项前先记录并刷盘、改写 fast-resume 前记录原字节、
+  /// 提交前写 `committing`、提交后写 `committed`。null（旧纯单测）= 只用内存账本。
+  final File? journalFile;
 
   /// 迁移**成功提交并删完旧根之后**回报一行取证摘要（每个根怎么搬的、复制了多少文件 /
   /// 字节、耗时）。调用方写进诊断日志：用户报「迁移后书库空了」时，没有这一行就分不清
@@ -356,6 +363,7 @@ class DataRootMigratorTestHooks {
     this.targetFoldsCase,
     this.onStep,
     this.rollbackPasses = 1,
+    this.crashAfterJournalWrite,
   });
 
   /// 跳过同盘 rename、强制走「跨盘 copy + 延迟删源」，单卷临时目录里也能验证它。
@@ -370,7 +378,107 @@ class DataRootMigratorTestHooks {
 
   /// 回滚跑几遍，用来验证重复回滚不丢数据。
   final int rollbackPasses;
+
+  /// BUG-6371 测试注入：每次账本事件落盘刷盘后调用（参数是事件类型名，如 `unit` / `copied` /
+  /// `resume` / `phase:committing` / `phase:committed`）；`copied_done` 例外，它在文件复制完、
+  /// 完成记录还没落盘时调用。返回 true 模拟进程在该刻突然消失
+  /// ——直接中止且**不跑**进程内回滚、**不删**账本，把磁盘冻结在崩溃那一刻。
+  final bool Function(String event)? crashAfterJournalWrite;
 }
+
+/// 账本里记录的迁移目标快照，供启动恢复核对 `shared_preferences` 是否已提交。
+class DataRootMoveTargetSnapshot {
+  const DataRootMoveTargetSnapshot({
+    required this.dataRootPrefValue,
+    required this.androidDocumentsLocation,
+    required this.isDefaultLocation,
+  });
+
+  factory DataRootMoveTargetSnapshot.fromTarget(
+    DataRootMigrationTarget target,
+  ) => DataRootMoveTargetSnapshot(
+    dataRootPrefValue: target.dataRootPrefValue,
+    androidDocumentsLocation: target.androidDocumentsLocation,
+    isDefaultLocation: target.isDefaultLocation,
+  );
+
+  final String? dataRootPrefValue;
+  final String? androidDocumentsLocation;
+  final bool isDefaultLocation;
+}
+
+/// 启动期恢复中断迁移的结果分类。
+enum DataRootMoveRecoveryOutcome { rolledBack, completed }
+
+/// 启动期从账本恢复中断迁移的回报。
+class DataRootMoveRecoveryReport {
+  const DataRootMoveRecoveryReport({
+    required this.outcome,
+    required this.oldDocumentsRoot,
+    required this.oldSupportRoot,
+    required this.newDocumentsRoot,
+    required this.newSupportRoot,
+    this.leftoverPaths = const <String>[],
+  });
+
+  final DataRootMoveRecoveryOutcome outcome;
+  final String oldDocumentsRoot;
+  final String oldSupportRoot;
+  final String newDocumentsRoot;
+  final String newSupportRoot;
+  final List<String> leftoverPaths;
+}
+
+/// 启动期发现未完成的搬移账本、但无法自动恢复时抛出（BUG-6371）。
+/// 调用方必须停在失败页并展示数据所在位置，**绝不**继续走 `AppPaths.resolve()` 新建空库。
+class DataRootMigrationRecoveryException implements Exception {
+  const DataRootMigrationRecoveryException(
+    this.message, {
+    required this.journalPath,
+    this.oldDocumentsRoot,
+    this.oldSupportRoot,
+    this.newDocumentsRoot,
+    this.newSupportRoot,
+    this.retained = const <DataRootRetainedMove>[],
+    this.leftoverPaths = const <String>[],
+    this.cause,
+  });
+
+  final String message;
+  final String journalPath;
+  final String? oldDocumentsRoot;
+  final String? oldSupportRoot;
+  final String? newDocumentsRoot;
+  final String? newSupportRoot;
+  final List<DataRootRetainedMove> retained;
+  final List<String> leftoverPaths;
+  final Object? cause;
+
+  @override
+  String toString() => <String>[
+    message,
+    if (oldDocumentsRoot != null) '旧书库目录：$oldDocumentsRoot',
+    if (newDocumentsRoot != null) '新书库目录：$newDocumentsRoot',
+    if (oldSupportRoot != null) '旧数据库目录：$oldSupportRoot',
+    if (newSupportRoot != null) '新数据库目录：$newSupportRoot',
+    '搬移账本：$journalPath',
+    for (final DataRootRetainedMove r in retained)
+      '唯一一份留在 ${r.from}（原位置 ${r.to}）',
+    for (final String path in leftoverPaths) '多余副本留在 $path',
+    if (cause != null) '原因：$cause',
+  ].join('\n');
+}
+
+/// 测试专用：模拟进程在账本刷盘后突然消失，跳过进程内回滚。
+class _SimulatedPowerLoss implements Exception {
+  const _SimulatedPowerLoss(this.event);
+  final String event;
+}
+
+/// 仅供单测导出：判断异常是否是模拟断电（[_SimulatedPowerLoss]）。
+@visibleForTesting
+bool isSimulatedPowerLossForTesting(Object error) =>
+    error is _SimulatedPowerLoss;
 
 class DataRootMigrator {
   const DataRootMigrator({
@@ -447,9 +555,34 @@ class DataRootMigrator {
     // 从**完整未删的旧根**恢复。
     //
     // 跨盘复制的进度也在会话里：累积已复制文件数 + 两子树总文件数（同盘 rename 不计）。
+    // 持久化账本（BUG-6371）：动任何文件之前先把初始头原子落盘并刷盘。
+    final _MoveJournalWriter? journal = req.journalFile == null
+        ? null
+        : _MoveJournalWriter(
+            req.journalFile!,
+            crashHook: testHooks.crashAfterJournalWrite,
+          );
+    try {
+      await journal?.writeHeader(
+        oldDocumentsRoot: req.oldDocumentsRoot.path,
+        oldSupportRoot: req.oldSupportRoot.path,
+        newDocumentsRoot: newDocs.path,
+        newSupportRoot: newSupport.path,
+        supportUnchanged: supportUnchanged,
+        target: DataRootMoveTargetSnapshot.fromTarget(req.target),
+        plans: moves,
+      );
+    } on _SimulatedPowerLoss {
+      await journal?.close();
+      rethrow;
+    } on FileSystemException catch (e) {
+      await journal?.close();
+      throw DataRootMigrationException('写入搬移进度记录失败，未改动任何文件', cause: e);
+    }
     final _CopySession session = _CopySession(
       moves,
       _CopyProgress(req.onProgress),
+      journal: journal,
     );
     try {
       for (final _MovePlan m in moves) {
@@ -457,6 +590,9 @@ class DataRootMigrator {
       }
       await _collectMovedLinks(session);
       await _createPendingLinks(session);
+    } on _SimulatedPowerLoss {
+      await journal?.close();
+      rethrow;
     } catch (e, st) {
       await _rollbackAndThrow(
         moves,
@@ -467,13 +603,15 @@ class DataRootMigrator {
             : '搬动数据目录失败',
         e,
         st,
+        journal: journal,
       );
     }
 
-    // ③ 新根里内置引擎 fast-resume 文件的绝对 save_path 改写到新根（BUG-3541；改写失败时
-    //    已写的文件逐个写回原字节）。库不改写：库里的路径是逻辑路径，重启后按新根解析。
+    // ③ 新根里内置引擎 fast-resume 文件的绝对 save_path 改写到新根（BUG-3541；改写前把
+    //    原字节先写进持久化账本并刷盘，BUG-6371；改写失败时已写的文件逐个写回原字节）。
     final FastResumeRebase resumeRebase;
     try {
+      await journal?.recordPhase(_MoveJournalPhase.rebasing);
       resumeRebase = await rebaseEmbeddedTorrentFastResume(
         documentsRoot: newDocs.path,
         docs: DocumentsPathRebaser(
@@ -481,9 +619,16 @@ class DataRootMigrator {
           newRoot: newDocs.path,
           scopeTopLevelNames: req.documentsTopLevelIncludeNames,
         ),
+        beforeWrite: journal == null
+            ? null
+            : (File file, Uint8List original) =>
+                  journal.recordResumeOriginal(file.path, original),
       );
+    } on _SimulatedPowerLoss {
+      await journal?.close();
+      rethrow;
     } catch (e, st) {
-      await _rollbackAndThrow(moves, '改写下载续传文件里的路径失败', e, st);
+      await _rollbackAndThrow(moves, '改写下载续传文件里的路径失败', e, st, journal: journal);
     }
 
     // ④ 全成功：先提交新位置（自定义根写 data_root / 默认位置清它并锚 nested 布局）；只有
@@ -511,7 +656,11 @@ class DataRootMigrator {
       if (platform != null && !p.equals(newSupport.path, platform.path)) {
         await provenance?.adopt(newSupport.path);
       }
+      await journal?.recordPhase(_MoveJournalPhase.committing);
       await req.commitLocation(req.target);
+    } on _SimulatedPowerLoss {
+      await journal?.close();
+      rethrow;
     } catch (e, st) {
       // 按做的倒序撤：先按第 ③ 步的记录把改写过的 resume 文件写回原字节（它们此刻还在新根
       // 里），再把文件搬回旧根（BUG-3269）。不再对搬回去的文件跑一遍「新根 → 旧根」的反向
@@ -519,7 +668,18 @@ class DataRootMigrator {
       // 指在新根位置的值也会被反向规则误改。跨盘复制时旧根从未改写，写回的是随后被清掉的
       // 新根副本，同样无害。
       await resumeRebase.revert();
-      await _rollbackAndThrow(moves, '写入新数据根设置失败', e, st);
+      await _rollbackAndThrow(moves, '写入新数据根设置失败', e, st, journal: journal);
+    }
+
+    // pref 已成功写入（提交完成）。先落盘提交标记再放锁、删旧根（BUG-6371）。
+    try {
+      await journal?.recordPhase(_MoveJournalPhase.committed);
+    } on _SimulatedPowerLoss {
+      await journal?.close();
+      rethrow;
+    } catch (e) {
+      // 提交已成功；账本写失败只记日志，下次启动按 `committing` + prefs 核对仍会补完清理。
+      debugPrint('DataRootMigrator: 写入 committed 标记失败: $e');
     }
 
     // pref 已成功写入（提交完成）。此刻才删除跨盘复制阶段刻意保留的源——遵守本类的
@@ -577,6 +737,7 @@ class DataRootMigrator {
       await _discardLinkAsides(m);
       kept.addAll(await _clearOldLocation(m));
     }
+    await journal?.delete();
     if (kept.isNotEmpty) await req.onKeptInOldLocation?.call(kept);
     if (fixedLeft.isNotEmpty) await req.onPlatformFixedLeft?.call(fixedLeft);
     if (session.brokenLinks.isNotEmpty) {
@@ -686,6 +847,130 @@ class DataRootMigrator {
     }
   }
 
+  /// 启动期恢复中断的数据根搬移（BUG-6371）。必须在 `AppPaths.resolve()` 与开库之前调用。
+  ///
+  /// 账本不存在返回 null。账本损坏、读不了、或未提交且回滚后仍有唯一一份滞留新位置时抛
+  /// [DataRootMigrationRecoveryException]（保留账本，绝不新建空库）。
+  /// 复用进程内的同一份 [_rollbackMoves] / [_clearOldLocation] / [_discardLinkAsides] 代码。
+  ///
+  /// 同一份账本同一时刻只恢复一次：已有一次在跑时，后来的调用等它的结果（两个恢复同时搬
+  /// 同一批文件，会把对方搬到一半的当成冲突）。跑完就不再共享，下次调用重新读账本。
+  static Future<DataRootMoveRecoveryReport?> recoverFromJournal({
+    required File journalFile,
+    required Future<bool> Function(DataRootMoveTargetSnapshot target)
+    isTargetCommitted,
+    DataRootMigrator migrator = const DataRootMigrator(),
+  }) {
+    final String key = p.canonicalize(journalFile.path);
+    return _recoveriesInFlight[key] ??=
+        _recoverFromJournal(
+          journalFile: journalFile,
+          isTargetCommitted: isTargetCommitted,
+          migrator: migrator,
+        ).whenComplete(() {
+          _recoveriesInFlight.remove(key);
+        });
+  }
+
+  static final Map<String, Future<DataRootMoveRecoveryReport?>>
+  _recoveriesInFlight = <String, Future<DataRootMoveRecoveryReport?>>{};
+
+  static Future<DataRootMoveRecoveryReport?> _recoverFromJournal({
+    required File journalFile,
+    required Future<bool> Function(DataRootMoveTargetSnapshot target)
+    isTargetCommitted,
+    required DataRootMigrator migrator,
+  }) async {
+    if (!await journalFile.exists()) return null;
+    final _ParsedMoveJournal journal;
+    try {
+      journal = await _readMoveJournal(journalFile);
+    } on FormatException catch (e) {
+      throw DataRootMigrationRecoveryException(
+        '数据位置搬移记录损坏，无法自动恢复，已停止启动以免新建空库',
+        journalPath: journalFile.path,
+        cause: e,
+      );
+    } on FileSystemException catch (e) {
+      throw DataRootMigrationRecoveryException(
+        '读取数据位置搬移记录失败，无法自动恢复，已停止启动以免新建空库',
+        journalPath: journalFile.path,
+        cause: e,
+      );
+    }
+
+    final bool committed = switch (journal.phase) {
+      _MoveJournalPhase.committed => true,
+      _MoveJournalPhase.committing => await isTargetCommitted(journal.target),
+      _MoveJournalPhase.moving || _MoveJournalPhase.rebasing => false,
+    };
+
+    if (committed) {
+      if (!journal.supportUnchanged) {
+        await _deleteQuietly(
+          File(databaseOpenLockPath(journal.oldSupportRoot)),
+        );
+      }
+      final List<String> leftovers = <String>[];
+      for (final _MovePlan plan in journal.moves) {
+        await migrator._discardLinkAsides(plan);
+        leftovers.addAll(await migrator._clearOldLocation(plan));
+      }
+      await _deleteQuietly(journalFile);
+      return DataRootMoveRecoveryReport(
+        outcome: DataRootMoveRecoveryOutcome.completed,
+        oldDocumentsRoot: journal.oldDocumentsRoot,
+        oldSupportRoot: journal.oldSupportRoot,
+        newDocumentsRoot: journal.newDocumentsRoot,
+        newSupportRoot: journal.newSupportRoot,
+        leftoverPaths: leftovers,
+      );
+    }
+
+    // 未提交：按与进程内回滚相同的倒序撤销——先还原改写过的 fast-resume 原字节，再把搬走
+    // 的文件搬回旧根、删掉本次复制出来的副本。
+    final List<DataRootRetainedMove> resumeErrors = <DataRootRetainedMove>[];
+    for (final _SavedResumeFile resume in journal.resumes.reversed) {
+      final File target = File(resume.path);
+      if (!await target.exists()) continue;
+      final File temp = File('${target.path}.rebase-tmp');
+      try {
+        await temp.writeAsBytes(resume.originalBytes, flush: true);
+        await temp.rename(target.path);
+      } on FileSystemException catch (e) {
+        debugPrint('DataRootMigrator: 启动恢复还原 resume 失败 ${target.path}: $e');
+        await _deleteQuietly(temp);
+        resumeErrors.add((from: target.path, to: target.path));
+      }
+    }
+    final _RollbackReport report = await migrator._rollbackMoves(journal.moves);
+    final List<DataRootRetainedMove> retained = <DataRootRetainedMove>[
+      ...resumeErrors,
+      ...report.retained,
+    ];
+    if (retained.isNotEmpty) {
+      throw DataRootMigrationRecoveryException(
+        '上次数据位置搬移中途中断，自动恢复未能搬回全部数据，已停止启动以免新建空库',
+        journalPath: journalFile.path,
+        oldDocumentsRoot: journal.oldDocumentsRoot,
+        oldSupportRoot: journal.oldSupportRoot,
+        newDocumentsRoot: journal.newDocumentsRoot,
+        newSupportRoot: journal.newSupportRoot,
+        retained: List<DataRootRetainedMove>.unmodifiable(retained),
+        leftoverPaths: List<String>.unmodifiable(report.leftovers),
+      );
+    }
+    await _deleteQuietly(journalFile);
+    return DataRootMoveRecoveryReport(
+      outcome: DataRootMoveRecoveryOutcome.rolledBack,
+      oldDocumentsRoot: journal.oldDocumentsRoot,
+      oldSupportRoot: journal.oldSupportRoot,
+      newDocumentsRoot: journal.newDocumentsRoot,
+      newSupportRoot: journal.newSupportRoot,
+      leftoverPaths: List<String>.unmodifiable(report.leftovers),
+    );
+  }
+
   /// 同卷直接 `rename`（原子、瞬时）；跨卷（rename 抛 errno 18 / EXDEV / Windows 17）
   /// 或沙箱/权限层拒绝 rename 但允许逐文件写入时，退回逐文件 copy + 字节数校验，校验
   /// 通过才删源。源不存在 → 视为空内容，建空目标根。
@@ -698,7 +983,7 @@ class DataRootMigrator {
     final Directory dst = plan.dst;
     if (!await src.exists()) {
       // 旧根某子树不存在（如全新装从未产出有声书目录）：建空目标，无内容可搬。
-      await plan.ensureDestination();
+      await plan.ensureDestination(journal: session.journal);
       return;
     }
     if (plan.isSelective) {
@@ -722,10 +1007,19 @@ class DataRootMigrator {
     _CopySession session,
   ) async {
     final _MoveUnit unit = _MoveUnit(entity.path, target);
+    final int unitIndex = plan.units.length;
     plan.units.add(unit);
-    await _claimTarget(plan, target);
+    await _claimTarget(plan, target, journal: session.journal);
     if (!testHooks.forceCopyFallback) {
       try {
+        // 先落盘意图再改名（BUG-6371）：中断后恢复据此知道要去 target 找回来。
+        await session.journal?.recordUnit(
+          plan.journalIndex,
+          unitIndex,
+          unit.src,
+          unit.dst,
+          _MoveUnitState.moved,
+        );
         // Windows 上刚关闭的 DB/音频/FFI 句柄可能滞后释放，或 Defender/索引器短暂锁住
         // 树里某个文件 → rename 返回锁码 5/32/33；有界退避重试把瞬态锁转成成功。
         // 同盘原子 rename：源随之移走（单条 syscall、near-instant），无需延迟删源。
@@ -735,6 +1029,8 @@ class DataRootMigrator {
         });
         unit.state = _MoveUnitState.moved;
         return;
+      } on _SimulatedPowerLoss {
+        rethrow;
       } on FileSystemException catch (e) {
         // 改名报错不等于没改成（File Provider 超时、重试时第一次其实已生效）：以磁盘为准，
         // 源已经不在、目标在，就是搬过去了——不认这笔账，回滚就会漏掉它。
@@ -744,16 +1040,36 @@ class DataRootMigrator {
         }
         if (!_shouldCopyAfterRenameFailure(e)) rethrow;
       }
-      await _claimTarget(plan, target);
+      await _claimTarget(plan, target, journal: session.journal);
     }
     await _requireLinksReproducible(session);
-    // 先记账再复制：复制到一半抛错，回滚也知道 target 是本次写出来的半成品。
+    // 先记账并刷盘再复制：复制到一半抛错或断电，回滚与恢复都知道 target 是本次写出来的半成品。
     unit.state = _MoveUnitState.copied;
+    await session.journal?.recordUnit(
+      plan.journalIndex,
+      unitIndex,
+      unit.src,
+      unit.dst,
+      _MoveUnitState.copied,
+    );
     if (entity is Directory) {
-      await _copyTreeVerified(entity, Directory(target), session, unit.copied);
+      await _copyTreeVerified(
+        entity,
+        Directory(target),
+        session,
+        unit.copied,
+        planIndex: plan.journalIndex,
+        unitIndex: unitIndex,
+      );
     } else if (entity is Link) {
       session.pendingLinks.add(
-        _PendingLink.copy(entity.path, target, ledger: unit.copied),
+        _PendingLink.copy(
+          entity.path,
+          target,
+          ledger: unit.copied,
+          planIndex: plan.journalIndex,
+          unitIndex: unitIndex,
+        ),
       );
     } else if (entity is File) {
       // BUG-1869：顶层单文件也是一个进度单元——先计入分母再复制，否则分子会越过分母
@@ -765,6 +1081,9 @@ class DataRootMigrator {
           File(target),
           p.basename(target),
           ledger: unit.copied,
+          journal: session.journal,
+          planIndex: plan.journalIndex,
+          unitIndex: unitIndex,
         ),
       );
     }
@@ -832,7 +1151,7 @@ class DataRootMigrator {
       session.brokenLinks.add(path);
     }
 
-    Future<void> collect(_MoveUnit unit, Link link) async {
+    Future<void> collect(_MovePlan plan, _MoveUnit unit, Link link) async {
       final String rel = p.relative(link.path, from: unit.dst);
       final String source = rel == '.' ? unit.src : p.join(unit.src, rel);
       final String target;
@@ -844,7 +1163,14 @@ class DataRootMigrator {
       if (session.relocateLink(target, source: source, path: link.path) !=
           target) {
         session.pendingLinks.add(
-          _PendingLink.rewrite(source, link.path, target: target, unit: unit),
+          _PendingLink.rewrite(
+            source,
+            link.path,
+            target: target,
+            unit: unit,
+            planIndex: plan.journalIndex,
+            unitIndex: plan.units.indexOf(unit),
+          ),
         );
       }
     }
@@ -857,7 +1183,7 @@ class DataRootMigrator {
           followLinks: false,
         );
         if (type == FileSystemEntityType.link) {
-          await collect(unit, Link(unit.dst));
+          await collect(plan, unit, Link(unit.dst));
         } else if (type == FileSystemEntityType.directory) {
           // 一个子目录读不了只报它，遍历接着往下走。
           await for (final FileSystemEntity e in listTree(unit.dst).handleError(
@@ -866,7 +1192,7 @@ class DataRootMigrator {
               e,
             ),
           )) {
-            if (e is Link) await collect(unit, e);
+            if (e is Link) await collect(plan, unit, e);
           }
         }
       }
@@ -905,6 +1231,8 @@ class DataRootMigrator {
             link.path,
             sourceTarget,
             target,
+            planIndex: link.planIndex,
+            unitIndex: link.unitIndex,
           );
           continue;
         }
@@ -915,6 +1243,7 @@ class DataRootMigrator {
           );
         }
         testHooks.onStep?.call(DataRootMigrationStep.createLink, link.source);
+        final int entryIndex = link.ledger!.length;
         link.ledger!.add(
           _CopiedEntry.link(
             link.source,
@@ -922,6 +1251,15 @@ class DataRootMigrator {
             sourceTarget: sourceTarget,
             target: target,
           ),
+        );
+        await session.journal?.recordCopiedLink(
+          link.planIndex,
+          link.unitIndex,
+          entryIndex,
+          source: link.source,
+          dst: link.path,
+          sourceTarget: sourceTarget,
+          target: target,
         );
         await Link(link.path).create(target);
       }
@@ -939,8 +1277,10 @@ class DataRootMigrator {
     _MoveUnit unit,
     String path,
     String sourceTarget,
-    String target,
-  ) async {
+    String target, {
+    required int planIndex,
+    required int unitIndex,
+  }) async {
     final Link fresh = Link('$path.fushi-link-new');
     final String aside = _linkAside(path);
     final String rel = p.relative(path, from: unit.dst);
@@ -950,10 +1290,19 @@ class DataRootMigrator {
         throw FileSystemException('temporary link name is taken', path);
       }
       await fresh.create(target);
-      // 先记账再动原来那条。
-      unit.rewrittenLinks.add((rel: rel == '.' ? '' : rel, target: target));
+      // 先记账并刷盘再动原来那条（BUG-6371）。
+      final String storedRel = rel == '.' ? '' : rel;
+      unit.rewrittenLinks.add((rel: storedRel, target: target));
+      await session.journal?.recordRewrittenLink(
+        planIndex,
+        unitIndex,
+        storedRel,
+        target,
+      );
       await Link(path).rename(aside);
       await fresh.rename(path);
+    } on _SimulatedPowerLoss {
+      rethrow;
     } on FileSystemException catch (e) {
       debugPrint('DataRootMigrator: 链接改不了 $path → $target: $e');
       if (!await _exists(path) && await _exists(aside)) {
@@ -1023,7 +1372,11 @@ class DataRootMigrator {
   /// 就拒绝：`File.rename` 会直接覆盖同名文件，回滚按名字清理还会把别人的内容删掉。只有
   /// 目录、没有任何文件的空壳可以让位，删掉的空目录记进 [_MovePlan.removedEmptyDirectories]，
   /// 回滚时建回来。
-  Future<void> _claimTarget(_MovePlan plan, String target) async {
+  Future<void> _claimTarget(
+    _MovePlan plan,
+    String target, {
+    _MoveJournalWriter? journal,
+  }) async {
     final FileSystemEntityType type = await FileSystemEntity.type(
       target,
       followLinks: false,
@@ -1053,7 +1406,10 @@ class DataRootMigrator {
     for (final String dir in empties) {
       try {
         testHooks.onStep?.call(DataRootMigrationStep.clearEmptyDirectory, dir);
+        await journal?.recordRemovedEmptyDir(plan.journalIndex, dir);
         await Directory(dir).delete();
+      } on _SimulatedPowerLoss {
+        rethrow;
       } on FileSystemException catch (e) {
         // Windows 对只读目录与被占用的目录报同一个「拒绝访问」。空目录里没有文件可占用，
         // 按「文件被占用」报会让用户去关程序，怎么关都没用。
@@ -1073,7 +1429,7 @@ class DataRootMigrator {
   Future<void> _moveTreeSelective(_MovePlan plan, _CopySession session) async {
     final Directory src = plan.src;
     final Directory dst = plan.dst;
-    await plan.ensureDestination();
+    await plan.ensureDestination(journal: session.journal);
     // 顶层项列举（非递归）：仅一层、成本低，保持同步无碍主 isolate。递归大树的开销在
     // _copyTreeVerified 的 _preflightCopySource（已异步化）里，不在此。
     for (final FileSystemEntity entity in src.listSync(
@@ -1138,11 +1494,21 @@ class DataRootMigrator {
     Directory src,
     Directory dst,
     _CopySession session,
-    List<_CopiedEntry> ledger,
-  ) async {
+    List<_CopiedEntry> ledger, {
+    int planIndex = 0,
+    int unitIndex = 0,
+  }) async {
     await dst.parent.create(recursive: true);
     if (!await dst.exists()) {
+      final int entryIndex = ledger.length;
       ledger.add(_CopiedEntry.directory(src.path, dst.path));
+      await session.journal?.recordCopiedDirectory(
+        planIndex,
+        unitIndex,
+        entryIndex,
+        src.path,
+        dst.path,
+      );
       await dst.create();
     }
     // 复制前先把源过一遍（一次异步遍历）：数文件给进度分母，同时在一个字节都没复制之前
@@ -1150,7 +1516,14 @@ class DataRootMigrator {
     // TODO-1324：用**异步** list——搬大库时同步 listSync(recursive) 会把主 isolate 卡到
     // OS 层遍历完（黑屏/转圈冻结、进度条不动、被误判死机）。
     final bool targetFoldsCase =
-        testHooks.targetFoldsCase ?? await _directoryFoldsCase(dst, ledger);
+        testHooks.targetFoldsCase ??
+        await _directoryFoldsCase(
+          dst,
+          ledger,
+          journal: session.journal,
+          planIndex: planIndex,
+          unitIndex: unitIndex,
+        );
     final int fileCount = await _preflightCopySource(
       src,
       targetFoldsCase: targetFoldsCase,
@@ -1173,11 +1546,25 @@ class DataRootMigrator {
             collidesWith: _existingNameAt(target, dst.path) ?? rel,
           );
         }
+        final int entryIndex = ledger.length;
         ledger.add(_CopiedEntry.directory(entity.path, target));
+        await session.journal?.recordCopiedDirectory(
+          planIndex,
+          unitIndex,
+          entryIndex,
+          entity.path,
+          target,
+        );
         await Directory(target).create();
       } else if (entity is Link) {
         session.pendingLinks.add(
-          _PendingLink.copy(entity.path, target, ledger: ledger),
+          _PendingLink.copy(
+            entity.path,
+            target,
+            ledger: ledger,
+            planIndex: planIndex,
+            unitIndex: unitIndex,
+          ),
         );
       } else if (entity is File) {
         final int bytes = await _copyFileVerified(
@@ -1185,6 +1572,9 @@ class DataRootMigrator {
           File(target),
           rel,
           ledger: ledger,
+          journal: session.journal,
+          planIndex: planIndex,
+          unitIndex: unitIndex,
         );
         session.progress.fileCopied(bytes);
       }
@@ -1197,11 +1587,23 @@ class DataRootMigrator {
   /// 区分」处理——宁可预检多拦，复制循环里的逐项兜底仍然保证不覆盖。
   static Future<bool> _directoryFoldsCase(
     Directory dir,
-    List<_CopiedEntry> ledger,
-  ) async {
+    List<_CopiedEntry> ledger, {
+    _MoveJournalWriter? journal,
+    int planIndex = 0,
+    int unitIndex = 0,
+  }) async {
     final String stamp = DateTime.now().microsecondsSinceEpoch.toString();
     final File probe = File(p.join(dir.path, '.Fushi-Case-Probe-$stamp'));
+    final int entryIndex = ledger.length;
     ledger.add(_CopiedEntry.file(null, probe.path));
+    await journal?.recordCopiedFileStart(
+      planIndex,
+      unitIndex,
+      entryIndex,
+      null,
+      probe.path,
+      null,
+    );
     try {
       await probe.writeAsBytes(const <int>[], flush: true);
       return await File(p.join(dir.path, '.fushi-case-probe-$stamp')).exists();
@@ -1283,6 +1685,9 @@ class DataRootMigrator {
     String label, {
     DataRootMigrationStep step = DataRootMigrationStep.moveCopy,
     List<_CopiedEntry>? ledger,
+    _MoveJournalWriter? journal,
+    int planIndex = 0,
+    int unitIndex = 0,
   }) async {
     await dst.parent.create(recursive: true);
     if (await FileSystemEntity.type(dst.path, followLinks: false) !=
@@ -1292,9 +1697,20 @@ class DataRootMigrator {
         collidesWith: _existingNameAt(dst.path, dst.parent.path) ?? label,
       );
     }
+    final int entryIndex = ledger?.length ?? -1;
     final _CopiedEntry entry = _CopiedEntry.file(src.path, dst.path);
     ledger?.add(entry);
     entry.sourceStamp = await _stampOf(src.path);
+    if (ledger != null) {
+      await journal?.recordCopiedFileStart(
+        planIndex,
+        unitIndex,
+        entryIndex,
+        src.path,
+        dst.path,
+        entry.sourceStamp,
+      );
+    }
     await src.copy(dst.path);
     testHooks.onStep?.call(step, src.path);
     final int srcLen = await src.length();
@@ -1304,7 +1720,15 @@ class DataRootMigrator {
         '跨盘复制校验失败：$label 字节数不一致（$srcLen != $dstLen）',
       );
     }
-    if (ledger != null) entry.stamp = await _stampOf(dst.path);
+    if (ledger != null) {
+      entry.stamp = await _stampOf(dst.path);
+      journal?.recordCopiedFileDone(
+        planIndex,
+        unitIndex,
+        entryIndex,
+        entry.stamp,
+      );
+    }
     return srcLen;
   }
 
@@ -1315,11 +1739,18 @@ class DataRootMigrator {
     List<_MovePlan> moves,
     String reason,
     Object cause,
-    StackTrace stackTrace,
-  ) async {
+    StackTrace stackTrace, {
+    _MoveJournalWriter? journal,
+  }) async {
     _RollbackReport report = _RollbackReport();
     for (int pass = 0; pass < testHooks.rollbackPasses; pass++) {
       report = await _rollbackMoves(moves);
+    }
+    // 只有没有唯一一份滞留新位置时才删账本；否则留着给下次启动继续恢复并阻止开空库（BUG-6371）。
+    if (report.retained.isEmpty) {
+      await journal?.delete();
+    } else {
+      await journal?.close();
     }
     if (report.retained.isNotEmpty || report.leftovers.isNotEmpty) {
       Error.throwWithStackTrace(
@@ -1850,9 +2281,11 @@ class DataRootMigrator {
   static Future<FastResumeRebase> rebaseEmbeddedTorrentFastResume({
     required String documentsRoot,
     required DocumentsPathRebaser docs,
+    Future<void> Function(File file, Uint8List originalBytes)? beforeWrite,
   }) => rebaseFastResumeDirectory(
     embeddedTorrentFastResumeDirectory(documentsRoot),
     docs.rebase,
+    beforeWrite: beforeWrite,
   );
 }
 
@@ -1925,18 +2358,27 @@ class _CopiedEntry {
 /// 等文件都就位再处理的一条链接：跨盘复制要在 [path] 新建的，或随目录改名搬到了 [path]、
 /// 要改指的（[unit] 非 null）。[source] 是它在旧位置的路径。
 class _PendingLink {
-  _PendingLink.copy(this.source, this.path, {required this.ledger})
-    : sourceTarget = null,
-      unit = null;
+  _PendingLink.copy(
+    this.source,
+    this.path, {
+    required this.ledger,
+    required this.planIndex,
+    required this.unitIndex,
+  }) : sourceTarget = null,
+       unit = null;
   _PendingLink.rewrite(
     this.source,
     this.path, {
     required String target,
     required this.unit,
+    required this.planIndex,
+    required this.unitIndex,
   }) : sourceTarget = target,
        ledger = null;
   final String source;
   final String path;
+  final int planIndex;
+  final int unitIndex;
 
   /// 原来的目标；复制的从源上现读。
   final String? sourceTarget;
@@ -1946,9 +2388,10 @@ class _PendingLink {
 
 /// 一次迁移里所有复制共用的状态。
 class _CopySession {
-  _CopySession(this.plans, this.progress);
+  _CopySession(this.plans, this.progress, {this.journal});
   final List<_MovePlan> plans;
   final _CopyProgress progress;
+  final _MoveJournalWriter? journal;
   final List<_PendingLink> pendingLinks = <_PendingLink>[];
   bool linksChecked = false;
 
@@ -2016,8 +2459,12 @@ class _MovePlan {
   /// [dst] 是不是本次建出来的；只有是，回滚才会在它空了之后删掉。
   bool createdDestination = false;
 
-  Future<void> ensureDestination() async {
+  /// 该 plan 在持久化账本里的下标。
+  int journalIndex = 0;
+
+  Future<void> ensureDestination({_MoveJournalWriter? journal}) async {
     if (await dst.exists()) return;
+    await journal?.recordPlanCreatedDestination(journalIndex);
     await dst.create(recursive: true);
     createdDestination = true;
   }
@@ -2131,4 +2578,446 @@ class DocumentsPathRebaser {
   /// 作用域内 → rebase 到新根；作用域外（用户外部路径 / 已改写过的路径）→ 原样返回。
   String rebase(String path) =>
       isInScope(path) ? rebasePath(path, oldRoot, newRoot) : path;
+}
+
+// ── 持久化搬移账本（BUG-6371）：单文件 JSONL，头行原子写、后续事件 O(1) 追加并刷盘 ──
+
+enum _MoveJournalPhase { moving, rebasing, committing, committed }
+
+class _SavedResumeFile {
+  const _SavedResumeFile(this.path, this.originalBytes);
+  final String path;
+  final Uint8List originalBytes;
+}
+
+class _ParsedMoveJournal {
+  _ParsedMoveJournal({
+    required this.oldDocumentsRoot,
+    required this.oldSupportRoot,
+    required this.newDocumentsRoot,
+    required this.newSupportRoot,
+    required this.supportUnchanged,
+    required this.target,
+    required this.moves,
+    required this.phase,
+    required this.resumes,
+  });
+
+  final String oldDocumentsRoot;
+  final String oldSupportRoot;
+  final String newDocumentsRoot;
+  final String newSupportRoot;
+  final bool supportUnchanged;
+  final DataRootMoveTargetSnapshot target;
+  final List<_MovePlan> moves;
+  final _MoveJournalPhase phase;
+  final List<_SavedResumeFile> resumes;
+}
+
+class _MoveJournalWriter {
+  _MoveJournalWriter(this.file, {this.crashHook});
+
+  final File file;
+  final bool Function(String event)? crashHook;
+  RandomAccessFile? _handle;
+
+  /// 已校验完、还没落盘的「这个文件复制完了」。不单独写一行、单独刷一次盘，而是并进下一条
+  /// 记录的同一行（跨盘复制几万个小文件时少一半刷盘）。
+  ///
+  /// 崩溃时丢掉它是安全的：没有完成记录的副本按「没写完、必是本次写的」删掉，源仍在旧根；
+  /// 进入 `committing` 之前必有一条刷盘的记录把它带下去。之所以并进同一行而不是先写后不刷：
+  /// 没刷盘的尾巴因此始终只有一行，断电时损坏的也只会是末行（[_readMoveJournal] 只容忍它）。
+  final List<Map<String, Object?>> _pendingDone = <Map<String, Object?>>[];
+
+  Future<void> writeHeader({
+    required String oldDocumentsRoot,
+    required String oldSupportRoot,
+    required String newDocumentsRoot,
+    required String newSupportRoot,
+    required bool supportUnchanged,
+    required DataRootMoveTargetSnapshot target,
+    required List<_MovePlan> plans,
+  }) async {
+    await file.parent.create(recursive: true);
+    final List<Map<String, Object?>> serializedPlans = <Map<String, Object?>>[];
+    for (int i = 0; i < plans.length; i++) {
+      final _MovePlan plan = plans[i];
+      plan.journalIndex = i;
+      serializedPlans.add(<String, Object?>{
+        'src': plan.src.path,
+        'dst': plan.dst.path,
+        'include': plan.includeTopLevelNames?.toList(growable: false),
+        'hasStaysBehind': plan.staysBehind != null,
+        'merge': plan.mergeIntoDestination,
+      });
+    }
+    final Map<String, Object?> header = <String, Object?>{
+      't': 'init',
+      'v': 1,
+      'oldDocs': oldDocumentsRoot,
+      'oldSupport': oldSupportRoot,
+      'newDocs': newDocumentsRoot,
+      'newSupport': newSupportRoot,
+      'supportUnchanged': supportUnchanged,
+      'target': <String, Object?>{
+        'dataRoot': target.dataRootPrefValue,
+        'androidLocation': target.androidDocumentsLocation,
+        'isDefault': target.isDefaultLocation,
+      },
+      'plans': serializedPlans,
+    };
+    final File temp = File('${file.path}.tmp');
+    try {
+      await temp.writeAsString('${jsonEncode(header)}\n', flush: true);
+      await temp.rename(file.path);
+    } catch (_) {
+      if (await temp.exists()) await temp.delete();
+      rethrow;
+    }
+    _handle = await file.open(mode: FileMode.append);
+    _checkCrash('init');
+  }
+
+  Future<void> _append(String event, Map<String, Object?> payload) async {
+    final RandomAccessFile handle = _handle ??= await file.open(
+      mode: FileMode.append,
+    );
+    final Uint8List bytes = utf8.encode(
+      '${jsonEncode(<String, Object?>{
+        ...payload, //
+        if (_pendingDone.isNotEmpty) 'done': _pendingDone,
+      })}\n',
+    );
+    await handle.writeFrom(bytes);
+    await handle.flush();
+    _pendingDone.clear();
+    _checkCrash(event);
+  }
+
+  void _checkCrash(String event) {
+    if (crashHook?.call(event) ?? false) {
+      _pendingDone.clear(); // 断电时内存里的东西就没了，[close] 不能替它补写。
+      throw _SimulatedPowerLoss(event);
+    }
+  }
+
+  Future<void> recordPlanCreatedDestination(int planIndex) => _append(
+    'plan_created_dst',
+    <String, Object?>{'t': 'plan_created_dst', 'p': planIndex},
+  );
+
+  Future<void> recordRemovedEmptyDir(int planIndex, String path) => _append(
+    'empty_dir',
+    <String, Object?>{'t': 'empty_dir', 'p': planIndex, 'path': path},
+  );
+
+  Future<void> recordUnit(
+    int planIndex,
+    int unitIndex,
+    String src,
+    String dst,
+    _MoveUnitState state,
+  ) => _append('unit', <String, Object?>{
+    't': 'unit',
+    'p': planIndex,
+    'u': unitIndex,
+    'src': src,
+    'dst': dst,
+    'state': state.name,
+  });
+
+  Future<void> recordCopiedDirectory(
+    int planIndex,
+    int unitIndex,
+    int entryIndex,
+    String? src,
+    String dst,
+  ) => _append('copied', <String, Object?>{
+    't': 'copied',
+    'p': planIndex,
+    'u': unitIndex,
+    'e': entryIndex,
+    'kind': 'dir',
+    'src': src,
+    'dst': dst,
+  });
+
+  Future<void> recordCopiedFileStart(
+    int planIndex,
+    int unitIndex,
+    int entryIndex,
+    String? src,
+    String dst,
+    _Stamp? sourceStamp,
+  ) => _append('copied', <String, Object?>{
+    't': 'copied',
+    'p': planIndex,
+    'u': unitIndex,
+    'e': entryIndex,
+    'kind': 'file',
+    'src': src,
+    'dst': dst,
+    if (sourceStamp != null) 'srcSize': sourceStamp.size,
+    if (sourceStamp != null)
+      'srcMtimeUs': sourceStamp.modified.microsecondsSinceEpoch,
+  });
+
+  /// 记下一个文件复制并校验完；何时落盘见 [_pendingDone]。
+  void recordCopiedFileDone(
+    int planIndex,
+    int unitIndex,
+    int entryIndex,
+    _Stamp? stamp,
+  ) {
+    if (stamp == null) return;
+    _pendingDone.add(<String, Object?>{
+      'p': planIndex,
+      'u': unitIndex,
+      'e': entryIndex,
+      'size': stamp.size,
+      'mtimeUs': stamp.modified.microsecondsSinceEpoch,
+    });
+    _checkCrash('copied_done');
+  }
+
+  Future<void> recordCopiedLink(
+    int planIndex,
+    int unitIndex,
+    int entryIndex, {
+    required String source,
+    required String dst,
+    required String sourceTarget,
+    required String target,
+  }) => _append('copied', <String, Object?>{
+    't': 'copied',
+    'p': planIndex,
+    'u': unitIndex,
+    'e': entryIndex,
+    'kind': 'link',
+    'src': source,
+    'dst': dst,
+    'srcTarget': sourceTarget,
+    'target': target,
+  });
+
+  Future<void> recordRewrittenLink(
+    int planIndex,
+    int unitIndex,
+    String rel,
+    String target,
+  ) => _append('link_rw', <String, Object?>{
+    't': 'link_rw',
+    'p': planIndex,
+    'u': unitIndex,
+    'rel': rel,
+    'target': target,
+  });
+
+  Future<void> recordResumeOriginal(String path, Uint8List originalBytes) =>
+      _append('resume', <String, Object?>{
+        't': 'resume',
+        'path': path,
+        'origB64': base64Encode(originalBytes),
+      });
+
+  Future<void> recordPhase(_MoveJournalPhase phase) => _append(
+    'phase:${phase.name}',
+    <String, Object?>{'t': 'phase', 'phase': phase.name},
+  );
+
+  /// 关掉账本文件并留着它给下次启动恢复用；还没落盘的完成记录先写下去。
+  Future<void> close() async {
+    if (_pendingDone.isNotEmpty) {
+      try {
+        await _append('copied_done', <String, Object?>{'t': 'copied_done'});
+      } on FileSystemException catch (e) {
+        debugPrint('DataRootMigrator: 补写复制完成记录失败: $e');
+      }
+    }
+    await _closeHandle();
+  }
+
+  Future<void> _closeHandle() async {
+    final RandomAccessFile? handle = _handle;
+    _handle = null;
+    await handle?.close();
+  }
+
+  Future<void> delete() async {
+    _pendingDone.clear();
+    await _closeHandle();
+    await DataRootMigrator._deleteQuietly(file);
+  }
+}
+
+/// 按换行字节切出账本的非空行，不解码。整个文件一次解码会让末行那半个被断电截断的多字节
+/// 字符（中日文路径）把前面完好的记录一起变成「读不了」；UTF-8 多字节序列里不会出现
+/// `0x0A`，按字节切行是安全的。
+List<Uint8List> _splitJournalLines(Uint8List bytes) {
+  final List<Uint8List> lines = <Uint8List>[];
+  int start = 0;
+  while (start < bytes.length) {
+    final int newline = bytes.indexOf(0x0A, start);
+    final int end = newline < 0 ? bytes.length : newline;
+    if (end > start) lines.add(Uint8List.sublistView(bytes, start, end));
+    start = end + 1;
+  }
+  return lines;
+}
+
+Future<_ParsedMoveJournal> _readMoveJournal(File file) async {
+  final List<Uint8List> lines = _splitJournalLines(await file.readAsBytes());
+  if (lines.isEmpty) {
+    throw const FormatException('empty data root move journal');
+  }
+  final Object? rawHeader = jsonDecode(utf8.decode(lines.first));
+  if (rawHeader is! Map<String, Object?> ||
+      rawHeader['t'] != 'init' ||
+      rawHeader['v'] != 1) {
+    throw const FormatException('invalid data root move journal header');
+  }
+  final String oldDocs = rawHeader['oldDocs']! as String;
+  final String oldSupport = rawHeader['oldSupport']! as String;
+  final String newDocs = rawHeader['newDocs']! as String;
+  final String newSupport = rawHeader['newSupport']! as String;
+  final bool supportUnchanged = rawHeader['supportUnchanged']! as bool;
+  final Map<String, Object?> rawTarget =
+      rawHeader['target']! as Map<String, Object?>;
+  final DataRootMoveTargetSnapshot target = DataRootMoveTargetSnapshot(
+    dataRootPrefValue: rawTarget['dataRoot'] as String?,
+    androidDocumentsLocation: rawTarget['androidLocation'] as String?,
+    isDefaultLocation: rawTarget['isDefault']! as bool,
+  );
+  final List<Object?> rawPlans = rawHeader['plans']! as List<Object?>;
+  final List<_MovePlan> moves = <_MovePlan>[];
+  for (int i = 0; i < rawPlans.length; i++) {
+    final Map<String, Object?> rp = rawPlans[i]! as Map<String, Object?>;
+    final List<Object?>? inc = rp['include'] as List<Object?>?;
+    final _MovePlan plan = _MovePlan(
+      Directory(rp['src']! as String),
+      Directory(rp['dst']! as String),
+      includeTopLevelNames: inc == null
+          ? null
+          : <String>{for (final Object? x in inc) x! as String},
+      staysBehind: (rp['hasStaysBehind'] as bool? ?? false)
+          ? DataRootMigrator.staysInSupportRoot
+          : null,
+      mergeIntoDestination: rp['merge'] as bool? ?? false,
+    )..journalIndex = i;
+    moves.add(plan);
+  }
+
+  _MoveJournalPhase phase = _MoveJournalPhase.moving;
+  final List<_SavedResumeFile> resumes = <_SavedResumeFile>[];
+
+  for (int i = 1; i < lines.length; i++) {
+    final Map<String, Object?> rec;
+    try {
+      final Object? decoded = jsonDecode(utf8.decode(lines[i]));
+      if (decoded is! Map<String, Object?>) {
+        throw const FormatException('journal line is not an object');
+      }
+      rec = decoded;
+    } on FormatException {
+      // 仅容忍末尾被断电截断的那一行（对应操作尚未开始执行），截在多字节字符中间也算；
+      // 中间行损坏视为账本损坏。
+      if (i == lines.length - 1) break;
+      rethrow;
+    }
+    for (final Object? raw
+        in rec['done'] as List<Object?>? ?? const <Object?>[]) {
+      final Map<String, Object?> done = raw! as Map<String, Object?>;
+      moves[done['p']! as int]
+          .units[done['u']! as int]
+          .copied[done['e']! as int]
+          .stamp = (
+        size: done['size']! as int,
+        modified: DateTime.fromMicrosecondsSinceEpoch(done['mtimeUs']! as int),
+      );
+    }
+    switch (rec['t']) {
+      case 'copied_done':
+        break; // 内容全在上面的 done 里。
+      case 'plan_created_dst':
+        moves[rec['p']! as int].createdDestination = true;
+      case 'empty_dir':
+        moves[rec['p']! as int].removedEmptyDirectories.add(
+          rec['path']! as String,
+        );
+      case 'unit':
+        final _MovePlan plan = moves[rec['p']! as int];
+        final int uIdx = rec['u']! as int;
+        final String src = rec['src']! as String;
+        final String dst = rec['dst']! as String;
+        final _MoveUnitState state = _MoveUnitState.values.byName(
+          rec['state']! as String,
+        );
+        while (plan.units.length <= uIdx) {
+          plan.units.add(_MoveUnit(src, dst));
+        }
+        plan.units[uIdx].state = state;
+      case 'copied':
+        final _MovePlan plan = moves[rec['p']! as int];
+        final _MoveUnit unit = plan.units[rec['u']! as int];
+        final int eIdx = rec['e']! as int;
+        final String kind = rec['kind']! as String;
+        final String? src = rec['src'] as String?;
+        final String dst = rec['dst']! as String;
+        final _CopiedEntry entry = switch (kind) {
+          'dir' => _CopiedEntry.directory(src, dst),
+          'link' => _CopiedEntry.link(
+            src,
+            dst,
+            sourceTarget: rec['srcTarget']! as String,
+            target: rec['target']! as String,
+          ),
+          _ => _CopiedEntry.file(src, dst),
+        };
+        if (rec['srcSize'] is int && rec['srcMtimeUs'] is int) {
+          entry.sourceStamp = (
+            size: rec['srcSize']! as int,
+            modified: DateTime.fromMicrosecondsSinceEpoch(
+              rec['srcMtimeUs']! as int,
+            ),
+          );
+        }
+        if (eIdx == unit.copied.length) {
+          unit.copied.add(entry);
+        } else if (eIdx >= 0 && eIdx < unit.copied.length) {
+          unit.copied[eIdx] = entry;
+        } else {
+          unit.copied.add(entry);
+        }
+      case 'link_rw':
+        final _MovePlan plan = moves[rec['p']! as int];
+        final _MoveUnit unit = plan.units[rec['u']! as int];
+        unit.rewrittenLinks.add((
+          rel: rec['rel']! as String,
+          target: rec['target']! as String,
+        ));
+      case 'resume':
+        resumes.add(
+          _SavedResumeFile(
+            rec['path']! as String,
+            base64Decode(rec['origB64']! as String),
+          ),
+        );
+      case 'phase':
+        phase = _MoveJournalPhase.values.byName(rec['phase']! as String);
+      default:
+        throw FormatException('unknown journal record type: ${rec['t']}');
+    }
+  }
+
+  return _ParsedMoveJournal(
+    oldDocumentsRoot: oldDocs,
+    oldSupportRoot: oldSupport,
+    newDocumentsRoot: newDocs,
+    newSupportRoot: newSupport,
+    supportUnchanged: supportUnchanged,
+    target: target,
+    moves: moves,
+    phase: phase,
+    resumes: resumes,
+  );
 }

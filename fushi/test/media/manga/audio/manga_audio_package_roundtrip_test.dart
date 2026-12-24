@@ -258,7 +258,7 @@ void main() {
     );
     await expectLater(
       run(MangaAudioAction.cleanUnlinkedFiles),
-      throwsStateError,
+      throwsA(isA<MangaAudioStillRegisteredException>()),
     );
     for (final MangaAudioAction action in MangaAudioAction.values) {
       for (final MangaVolumeBusy busy in MangaVolumeBusy.values) {

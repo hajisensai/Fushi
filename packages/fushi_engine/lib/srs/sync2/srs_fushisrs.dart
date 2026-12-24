@@ -37,9 +37,10 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi_compute/fushi_compute.dart' show FfcSha256Hasher;
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
-import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart'
     show createScratchTemp, runIsolateWithRoots;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -678,8 +679,7 @@ String _streamLegacyEvents(ZipFile f, void Function(String line) onLine) {
       !(stored || f.compressionMethod == ZipFile.zipCompressionDeflate)) {
     throw _corruptLegacy('events entry');
   }
-  final _DigestCapture captured = _DigestCapture();
-  final ByteConversionSink hash = sha256.startChunkedConversion(captured);
+  final FfcSha256Hasher hash = FfcSha256Hasher.create();
   final ByteConversionSink text = const Utf8Decoder().startChunkedConversion(
     const LineSplitter().startChunkedConversion(_LineSink(onLine)),
   );
@@ -695,19 +695,21 @@ String _streamLegacyEvents(ZipFile f, void Function(String line) onLine) {
       input.add(raw.readBytes(take).toUint8List());
     }
     input.close();
+    return hash.finishHex();
   } on FormatException {
     rethrow;
   } on Object {
     throw _corruptLegacy('events');
+  } finally {
+    hash.close();
   }
-  return captured.value!.toString();
 }
 
 /// 解压后的正文：计数（上限）、送进摘要与按行解码。
 final class _EventBytesSink implements Sink<List<int>> {
   _EventBytesSink(this._hash, this._text);
 
-  final ByteConversionSink _hash;
+  final FfcSha256Hasher _hash;
   final ByteConversionSink _text;
   int _total = 0;
 
@@ -723,7 +725,6 @@ final class _EventBytesSink implements Sink<List<int>> {
 
   @override
   void close() {
-    _hash.close();
     _text.close();
   }
 }
@@ -736,17 +737,6 @@ final class _LineSink implements Sink<String> {
 
   @override
   void add(String line) => _onLine(line);
-
-  @override
-  void close() {}
-}
-
-/// 接 [sha256] 分块计算的结果。
-final class _DigestCapture implements Sink<Digest> {
-  Digest? value;
-
-  @override
-  void add(Digest d) => value = d;
 
   @override
   void close() {}

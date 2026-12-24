@@ -8,7 +8,7 @@
   "study_goal_label_short_monthly": "$metric/月",
   "study_goal_label_short_weekly": "$metric/周",
   "study_goal_label_weekly": "本周$metric",
-  "study_goal_language_script_only_hint": "只算这种字体",
+  "study_goal_language_script_only_hint": "只算这种文字",
   "study_goal_metric_short_chars": "字数",
   "study_goal_metric_short_mined": "制卡",
   "study_goal_metric_short_total": "学习",

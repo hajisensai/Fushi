@@ -77,7 +77,7 @@ void main() {
     expect(old.isUsable, isFalse, reason: '旧 uid 的副本作废');
     await expectLater(
       old.createDeck('并入之后才到的写入'),
-      throwsA(isA<SrsStoreRetiredError>()),
+      throwsA(isA<SrsStoreRetiredException>()),
     );
     final List<SrsNoteView> notes = await allNotesOf(out.store);
     expect(

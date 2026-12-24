@@ -40,9 +40,13 @@ const int kCappellaGeneratedAvatarCount = 9;
 /// 表情贴纸款式数。
 const int kCappellaStickerCount = 8;
 
+/// 歌曲里右侧那位的固定头像；有声书按说话人发头像（下标更大），右侧也各用各的。
+bool _fixedRight(CappellaSender sender) =>
+    sender.right && sender.avatarIndex <= kCappellaRightAvatarIndex;
+
 /// 封面切格：右侧固定右下格，左侧按 [kCappellaLeftAvatarIndices] 轮流（folia
 /// `CappellaAvatar` 的 grid crop）。返回 0–8。
-int cappellaCoverCell(CappellaSender sender) => sender.right
+int cappellaCoverCell(CappellaSender sender) => _fixedRight(sender)
     ? kCappellaRightAvatarIndex
     : kCappellaLeftAvatarIndices[sender.avatarIndex %
           kCappellaLeftAvatarIndices.length];
@@ -52,7 +56,7 @@ int cappellaCoverCell(CappellaSender sender) => sender.right
 int cappellaStablePoolIndex(int n, CappellaSender sender, int seed) {
   if (n <= 1) return 0;
   final int rightIndex = lyricVisualizerSeedOf('$seed|right|$n') % n;
-  if (sender.right) return rightIndex;
+  if (_fixedRight(sender)) return rightIndex;
   final int leftOffset = lyricVisualizerSeedOf('$seed|left|${n - 1}') % (n - 1);
   final int k = (sender.avatarIndex + leftOffset).abs() % (n - 1);
   return k >= rightIndex ? k + 1 : k;
@@ -79,7 +83,7 @@ String? cappellaAvatarInitial(String? name) {
   return n.characters.first.toUpperCase();
 }
 
-/// 画一个圆形头像到 [rect]。[cover] 为解码好的封面（没有 / 未加载完时 cover 来源回落生成头像）。
+/// 画一个圆形头像到 [rect]。[own] 是用户给这位说话人设的头像，有就只画它。[cover] 为解码好的封面（没有 / 未加载完时 cover 来源回落生成头像）。
 void paintCappellaAvatar(
   Canvas canvas,
   Rect rect, {
@@ -91,6 +95,7 @@ void paintCappellaAvatar(
   ui.Image? cover,
   String? initial,
   CappellaImagePool? customPool,
+  ui.Image? own,
 }) {
   if (opacity <= 0) return;
   final double r = rect.width / 2;
@@ -110,13 +115,14 @@ void paintCappellaAvatar(
     Paint()..color = palette.secondary.withValues(alpha: opacity),
   );
   final ui.Image? custom =
-      source == CappellaAvatarSource.custom &&
-          customPool != null &&
-          customPool.length > 0
-      ? customPool.imageAt(
-          cappellaStablePoolIndex(customPool.length, sender, seed),
-        )
-      : null;
+      own ??
+      (source == CappellaAvatarSource.custom &&
+              customPool != null &&
+              customPool.length > 0
+          ? customPool.imageAt(
+              cappellaStablePoolIndex(customPool.length, sender, seed),
+            )
+          : null);
   if (custom != null) {
     // 自定义头像：整张图 cover 进圆里。
     paintCappellaPoolImage(canvas, rect, custom, opacity, cover: true);

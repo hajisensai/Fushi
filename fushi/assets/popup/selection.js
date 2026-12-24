@@ -228,7 +228,10 @@ window.fushiSelection = {
     // 判据是渲染盒边界而不是「两侧都是字母就断」：`<b>ac</b>rid` 这种行内标记拆开的
     // 单词必须继续粘（inline 盒，无断点），`<li>acrid</li><li>pungent</li>` 这种
     // 相邻释义必须断开（list-item 盒 / compact 模式下的 ::after 分隔符）。
-    crossesRenderBoundary(from, to) {
+    //
+    // [boxesOnly]：只看盒边界、不看生成内容。取句用它——链接后面 `::after` 的外链图标
+    // 能断词，但不断句。
+    crossesRenderBoundary(from, to, boxesOnly) {
         const fromElement = from?.parentElement;
         const toElement = to?.parentElement;
         if (!fromElement || !toElement || fromElement === toElement) return false;
@@ -242,11 +245,11 @@ window.fushiSelection = {
 
         // 离开 from 一侧：出边界的元素自身是块盒，或它在文字后面吐了生成内容。
         for (let el = fromElement; el && el !== common; el = el.parentElement) {
-            if (!this.isInlineBox(el) || this.hasGeneratedContent(el, '::after')) return true;
+            if (!this.isInlineBox(el) || (!boxesOnly && this.hasGeneratedContent(el, '::after'))) return true;
         }
         // 进入 to 一侧：同理，看的是 ::before。
         for (let el = toElement; el && el !== common; el = el.parentElement) {
-            if (!this.isInlineBox(el) || this.hasGeneratedContent(el, '::before')) return true;
+            if (!this.isInlineBox(el) || (!boxesOnly && this.hasGeneratedContent(el, '::before'))) return true;
         }
         return false;
     },
@@ -724,9 +727,42 @@ window.fushiSelection = {
         return null;
     },
 
+    // BUG-6393：取句时从 [startNode] 出发向前 / 向后走到下一个文本节点的步进器，走到句子不可能
+    // 越过的地方返回 null。
+    //
+    // 只有 <p> 自身就是句子的边界（里面只有行内内容）。其余情况——标题 <h1>、<div>、<li>、
+    // 自定义元素里的词（容器退到整个 body），以及一条释义里的多个列表项——边界是渲染上的块盒：
+    // 不停在那里，没有句末标点的标题就会一路拼上全页文字。
+    //
+    // 不显示的（display:none）与脱离文档流的（absolute / fixed，如只给读屏的说明、浮出提示）
+    // 文字不在这一行里，跳过而不算断点；起点自己所在的那些祖先不受此限。
+    sentenceStepper(walker, startNode, paragraph) {
+        if (paragraph && /^p$/i.test(paragraph.tagName)) {
+            return (_from, forward) => forward ? walker.nextNode() : walker.previousNode();
+        }
+        const startAncestors = new Set();
+        for (let el = startNode.parentElement; el; el = el.parentElement) startAncestors.add(el);
+        const outsideLine = (node) => {
+            for (let el = node.parentElement; el && !startAncestors.has(el); el = el.parentElement) {
+                const style = window.getComputedStyle?.(el);
+                if (style && (style.display === 'none' ||
+                    style.position === 'absolute' || style.position === 'fixed')) return true;
+            }
+            return false;
+        };
+        return (from, forward) => {
+            let node;
+            do {
+                node = forward ? walker.nextNode() : walker.previousNode();
+            } while (node && outsideLine(node));
+            return node && !this.crossesRenderBoundary(from, node, true) ? node : null;
+        };
+    },
+
     getSentence(startNode, startOffset) {
-        const container = this.findParagraph(startNode) || document.body;
-        const walker = this.createWalker(container);
+        const paragraph = this.findParagraph(startNode);
+        const walker = this.createWalker(paragraph || document.body);
+        const step = this.sentenceStepper(walker, startNode, paragraph);
 
         walker.currentNode = startNode;
         const partsBefore = [];
@@ -745,7 +781,7 @@ window.fushiSelection = {
             }
             if (foundStart) break;
             partsBefore.push(text.slice(0, limit));
-            node = walker.previousNode();
+            node = step(node, false);
             if (node) limit = node.textContent.length;
         }
 
@@ -771,7 +807,7 @@ window.fushiSelection = {
             }
             if (foundEnd) break;
             partsAfter.push(text.slice(start));
-            node = walker.nextNode();
+            node = step(node, true);
             start = 0;
         }
 
@@ -936,9 +972,8 @@ window.fushiSelection = {
         // textSelected 第 4 参交给宿主——没有书 / 视频「当前句」的宿主（查词页 / 独立
         // 查词窗）拿它当嵌套层制卡的例句，与 Yomitan 在弹窗释义里扫词同口径。
         // 句子只在段落级块（findParagraph：弹窗释义恒落在 .glossary-content 里）内有
-        // 定义；没有段落祖先时不猜，给空串——那时 getSentence 会退到整个 body 遍历，
-        // 而浏览器扩展的页面 Shift 悬停每换一个词就走一次这里（content.js
-        // fushiPageSentence 的惰性契约正是为了躲开它）。
+        // 定义；没有段落祖先时这里不算，给空串——浏览器扩展的页面 Shift 悬停每换一个词
+        // 就走一次这里，而它制卡时自己惰性取句（content.js fushiPageSentence）。
         const sentence = paragraph ? this.getSentence(startNode, startOffset) : '';
         this.selection = {
             startNode,

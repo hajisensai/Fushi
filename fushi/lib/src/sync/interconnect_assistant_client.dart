@@ -149,54 +149,29 @@ class InterconnectAssistantClient {
     Duration probeTimeout = const Duration(seconds: 4),
     Duration requestTimeout = const Duration(seconds: 30),
   }) : _repo = repo,
-       _borrowedPlain = httpClient,
-       _pinnedClientFactory = pinnedClientFactory,
+       _channels = InterconnectHostChannelPool(
+         repo: repo,
+         borrowedPlainClient: httpClient,
+         pinnedClientFactory: pinnedClientFactory,
+       ),
        _probeTimeout = probeTimeout,
        _requestTimeout = requestTimeout;
 
   final SyncRepository _repo;
-
-  /// 测试缝：换掉通道的明文 client（本 client 不关它）。null（生产）→ 通道租用进程级
-  /// 共享的明文 client，本 client 不自带。
-  final http.Client? _borrowedPlain;
-  final http.Client Function(String expectedFingerprint)? _pinnedClientFactory;
+  final InterconnectHostChannelPool _channels;
   final Duration _probeTimeout;
   final Duration _requestTimeout;
-  final Map<String, InterconnectHostChannel> _channels =
-      <String, InterconnectHostChannel>{};
-  bool _closed = false;
 
   /// 长轮询一次等多久（host 侧另有 25 秒上限）。
   static const Duration longPollWait = Duration(seconds: 20);
 
-  InterconnectHostChannel _channel(InterconnectHostRef host) {
-    if (_closed) {
-      throw const InterconnectChannelException(
-        InterconnectChannelFailure.cancelled,
-      );
-    }
-    return _channels.putIfAbsent(
-      host.key,
-      () => InterconnectHostChannel(
-        repo: _repo,
-        host: host,
-        plainClientFactory: interconnectTestPlainClientFactory(_borrowedPlain),
-        pinnedClientFactory: _pinnedClientFactory,
-      ),
-    );
-  }
+  InterconnectHostChannel _channel(InterconnectHostRef host) =>
+      _channels.channelFor(host);
 
   /// 关掉全部通道与自建的明文 client；在途与之后的请求抛
   /// `HostAssistantException('cancelled')`。（叫 dispose 而不是 close：[close]
   /// 早就是「关 host 上的会话」那条请求。）
-  void dispose() {
-    if (_closed) return;
-    _closed = true;
-    for (final InterconnectHostChannel c in _channels.values) {
-      c.close();
-    }
-    _channels.clear();
-  }
+  void dispose() => _channels.close();
 
   /// 只探这一台（「下载执行设备」点名的那台）。不在配对清单里 / 连不上 → null；
   /// 连得上但老 host 没有助手能力位 → reason = [kHostAssistantReasonUnsupported]。
@@ -236,18 +211,10 @@ class InterconnectAssistantClient {
   ) async {
     final HostIdentityBook<FushiClientUrl> book = await _repo
         .getHostIdentityBook();
-    final List<FushiClientUrl> rows = book.rows;
-    String? pin;
-    String? rawName;
-    for (final FushiClientUrl u in rows) {
-      if (!host.matches(u, book)) continue;
-      final String? fp = u.fingerprintSha256;
-      if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
-      final String? name = u.deviceName;
-      if (rawName == null && name != null && name.isNotEmpty) rawName = name;
-    }
-    final String? groupPin = pin;
-    final String? groupName = rawName;
+    final ({String? fingerprintSha256, String? deviceName}) meta =
+        interconnectHostGroupMeta(book, host);
+    final String? groupPin = meta.fingerprintSha256;
+    final String? groupName = meta.deviceName;
     return probeInterconnectCapability<HostAssistantTarget>(
       _channel(host),
       label: interconnectHostLabel(book, host),

@@ -11,10 +11,11 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcImageFormat, FushiComputeImage;
 import 'package:fushi_engine/media/metadata/book_art/book_art_matcher.dart';
 import 'package:fushi_engine/media/metadata/mangabaka/mangabaka_models.dart';
 import 'package:fushi_engine/models/content_language.dart';
-import 'package:image/image.dart' as img;
 
 /// 刮来的图要比本地大这么多倍（面积）才替换。
 const double kBookArtSharperFactor = 1.2;
@@ -305,11 +306,11 @@ const List<int> _pngSignature = <int>[
     final Uint8List data = bytes is Uint8List
         ? bytes
         : Uint8List.fromList(bytes);
-    final img.Decoder? decoder = img.findDecoderForData(data);
-    final img.DecodeInfo? info = decoder?.startDecode(data);
+    final ({int width, int height, FfcImageFormat format})? info =
+        FushiComputeImage.instance.probe(data, orient: false);
     if (info == null || info.width <= 0 || info.height <= 0) return null;
     return (width: info.width, height: info.height);
-  } catch (_) {
+  } on Exception {
     // 截断的文件头 / 非图片：量不出就是 null，调用方按「尺寸未知」处理。
     return null;
   }

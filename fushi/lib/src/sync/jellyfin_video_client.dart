@@ -61,7 +61,9 @@ import 'package:fushi_engine/media/video/media_server/media_server_resumable_dow
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
+import 'package:fushi_engine/utils/net/url_input_normalizer.dart'
+    as url_norm
+    show normalizeServerUrl;
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
 
@@ -1033,25 +1035,8 @@ class JellyfinApi {
   /// 全角必须在这里折：这个函数不走 `Uri`，纯字符串拼接，全角标点会**原样**进到
   /// 请求里（`http://192．168．1．10:8096`），失败时报成一个与真实原因无关的网络错误。
   /// 而 Jellyfin 地址是典型的局域网 IP，冒号加三个点，中文输入法下全中（BUG-1807）。
-  static String normalizeServerUrl(String raw) {
-    String url = normalizeUrlInput(raw);
-    if (url.isEmpty) return url;
-    // scheme 不分大小写（手机输入法 / 粘贴常给 `HTTP://`）：此前大小写敏感，
-    // `HTTP://nas:8096` 会被再套一层成 `http://HTTP://nas:8096`，连接必失败。
-    final RegExpMatch? scheme = RegExp(
-      r'^(https?)://',
-      caseSensitive: false,
-    ).firstMatch(url);
-    if (scheme == null) {
-      url = 'http://$url';
-    } else if (scheme.group(1) != scheme.group(1)!.toLowerCase()) {
-      url = '${scheme.group(1)!.toLowerCase()}://${url.substring(scheme.end)}';
-    }
-    while (url.endsWith('/')) {
-      url = url.substring(0, url.length - 1);
-    }
-    return url;
-  }
+  static String normalizeServerUrl(String raw) =>
+      url_norm.normalizeServerUrl(raw);
 
   /// 连接探测（GET /System/Info/Public，无需认证）。登录前先走它：把「服务器根本
   /// 连不上 / 地址不对」与「账号密码错」分开——此前唯一的探测就是登录 POST 本身，

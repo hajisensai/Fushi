@@ -205,6 +205,7 @@ LyricsIllustrationSelection selectLyricsIllustrations({
         position: LyricsBookPosition(ref.chapterIndex, ref.charOffset),
         image: FileImage(file),
         file: file,
+        aspect: probe!.width / probe.height,
       ),
     );
   }
@@ -253,6 +254,7 @@ class LyricsIllustration {
     required this.position,
     required this.image,
     this.file,
+    this.aspect,
   });
 
   /// 稳定身份（`EpubImageRef.revealKey`）。
@@ -266,6 +268,9 @@ class LyricsIllustration {
 
   /// 磁盘文件（看大图 / 分享用）；测试里可为 null。
   final File? file;
+
+  /// 宽 / 高（探测文件头得到）；测试里可为 null。
+  final double? aspect;
 }
 
 /// [items]（按书中顺序）里最后一张位置不晚于 [position] 的插图下标；一张都没

@@ -205,7 +205,7 @@ void main() {
     // 作废的扩展副本不能再写（不会在过期的序号 / 时钟上继续写）。
     await expectLater(
       foreignB.runExclusive(() async {}),
-      throwsA(isA<StateError>()),
+      throwsA(isA<SrsStoreRetiredException>()),
     );
     // A 变成非激活后，扩展选 A 就开 A 的副本（不是旧的激活副本）。
     final SrsDbStore foreignA = await foreignStoreOf(_uidA);
@@ -285,7 +285,10 @@ void main() {
     expect(identical(foreignA, storeA), isFalse);
     expect(await hasTerm(foreignA, '鳥', 'とり'), isTrue);
     // 旧副本再写明确失败：不会在过期的 HLC / 序号上和新副本各写各的。
-    await expectLater(storeA.createDeck('过期'), throwsA(isA<StateError>()));
+    await expectLater(
+      storeA.createDeck('过期'),
+      throwsA(isA<SrsStoreRetiredException>()),
+    );
     await foreignA.createDeck('之后');
 
     final List<int> seqs = <int>[

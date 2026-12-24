@@ -1271,6 +1271,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nMineRetryUnavailable = ${jsonEncode(t.popup_mine_retry_unavailable)};
     // 「＋」按钮的制卡快捷键提示；空串 = 本表面没有键盘制卡派发，不提示。
     window.i18nMineShortcutHint = ${jsonEncode(mineShortcutHint)};
+    window.__fushiTocFeatureEnabled = $kPopupTocSearchFeatureEnabled;
 $tocKeyHintsJs
     // BUG-1064：点已制卡 ✓ 的「卡片已在 Anki 中」操作面板归属。
     // true  = 宿主自己接了 `minedCardAction` JS handler，会弹 Flutter 居中对话框

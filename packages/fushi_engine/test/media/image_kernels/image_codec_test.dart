@@ -200,6 +200,84 @@ void main() {
 
   // AVIF：原生侧 image/avif.rs（rav1d）。参考像素是 libavif 解码 / 按 HEIF 规范拼裁的 PNG，
   // 生成脚本见 fixtures/avif/gen_avif_fixtures.py；逐像素容差的实测依据见 avif.rs 的单元测试。
+  group('fitImageLongEdgeAsJpeg', () {
+    test('带 alpha 的源忽略 alpha 编成 JPEG，颜色与不透明的同图一致', () {
+      final img.Image rgba = img.Image(width: 400, height: 200, numChannels: 4);
+      img.fill(rgba, color: img.ColorRgba8(120, 60, 200, 128));
+      final FittedJpeg fit = fitImageLongEdgeAsJpeg(
+        img.encodePng(rgba),
+        maxLongEdge: 100,
+        qualities: const <int>[95],
+      )!;
+      expect((fit.width, fit.height), (100, 50));
+      expect((fit.sourceWidth, fit.sourceHeight), (400, 200));
+      final img.Image out = img.decodeJpg(fit.bytes)!;
+      expect((out.width, out.height), (100, 50));
+      final img.Pixel px = out.getPixel(50, 25);
+      expect(px.r, closeTo(120, 3));
+      expect(px.g, closeTo(60, 3));
+      expect(px.b, closeTo(200, 3));
+    });
+
+    for (final String name in <String>['gif', 'webp lossless', 'png 4ch']) {
+      test('$name 不缩时也能编成同尺寸 JPEG', () {
+        final Uint8List source = lossless[name]!;
+        final img.Image ref = decodeImageNative(source)!;
+        final FittedJpeg fit = fitImageLongEdgeAsJpeg(
+          source,
+          maxLongEdge: 5000,
+          qualities: const <int>[90],
+        )!;
+        final img.Image out = img.decodeJpg(fit.bytes)!;
+        expect((out.width, out.height), (ref.width, ref.height));
+      });
+    }
+
+    test('EXIF 方向转正，JPEG 源单档与多档同尺寸', () {
+      final img.Image source = synthImage(120, 80, 3, 7);
+      source.exif.imageIfd.orientation = 6;
+      final Uint8List jpg = img.encodeJpg(source);
+      for (final int? maxBytes in <int?>[null, 1 << 20]) {
+        final FittedJpeg fit = fitImageLongEdgeAsJpeg(
+          jpg,
+          maxLongEdge: 60,
+          qualities: const <int>[85, 70],
+          maxBytes: maxBytes,
+        )!;
+        expect((fit.width, fit.height), (40, 60));
+        expect((fit.sourceWidth, fit.sourceHeight), (80, 120));
+      }
+    });
+
+    test('maxBytes：取第一个放得下的质量档，都放不下取最后一档', () {
+      final Uint8List png = img.encodePng(synthImage(300, 200, 4, 3));
+      Uint8List at(List<int> qualities, {int? maxBytes}) =>
+          fitImageLongEdgeAsJpeg(
+            png,
+            maxLongEdge: 300,
+            qualities: qualities,
+            maxBytes: maxBytes,
+          )!.bytes;
+      final Uint8List q70 = at(const <int>[70]);
+      final Uint8List q40 = at(const <int>[40]);
+      expect(q40.length, lessThan(q70.length));
+      const List<int> all = <int>[85, 70, 40];
+      expect(at(all, maxBytes: q70.length), q70);
+      expect(at(all, maxBytes: 1), q40);
+    });
+
+    test('认不出的字节返回 null', () {
+      expect(
+        fitImageLongEdgeAsJpeg(
+          Uint8List.fromList(<int>[0, 1, 2, 3]),
+          maxLongEdge: 100,
+          qualities: const <int>[80],
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('AVIF', () {
     const Map<String, (int, int, int)> cases = <String, (int, int, int)>{
       // 名字: (宽, 高, 通道数)——orient6 / clap_rot 带 irot，宽高已按显示方向互换。

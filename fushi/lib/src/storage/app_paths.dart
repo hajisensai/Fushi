@@ -1890,6 +1890,31 @@ class AppPaths {
   /// 不进旧备份的 30 天清理，见 `srs_profile_cleanup.dart`）。
   static Future<Directory> srsProfileBackupsDirectory() =>
       areaDirectory(AppStorageArea.srsProfileBackups);
+
+  /// BUG-6371：核对持久化搬移账本里的目标是否已经真正提交（用于崩在 `committing` 窗口）。
+  static Future<bool> isDataRootMoveTargetCommitted({
+    required String? dataRootPrefValue,
+    required String? androidDocumentsLocation,
+    required bool isDefaultLocation,
+  }) async {
+    if (androidDocumentsLocation != null) {
+      final Directory support = await _resolveSupportRoot();
+      final AndroidLibraryAnchor? anchor = await readAndroidLibraryAnchor(
+        support,
+      );
+      return anchor?.location == androidDocumentsLocation;
+    }
+    final SharedPreferences? sp = await _prefsOrNull();
+    if (sp == null) return false;
+    if (isDefaultLocation) {
+      final String? configured = sp.getString(dataRootPrefKey);
+      return (configured == null || configured.trim().isEmpty) &&
+          sp.getString(documentsLayoutPrefKey) == documentsLayoutNested;
+    }
+    if (dataRootPrefValue == null) return false;
+    final String? configured = sp.getString(dataRootPrefKey);
+    return configured != null && p.equals(configured, dataRootPrefValue);
+  }
 }
 
 /// Android 书库位置锚点（[AppPaths.androidLibraryAnchorFileName] 的内容）。

@@ -124,7 +124,7 @@ function drainFrames(sb) {
       assert.ok(/^[0-2]$/.test(card.dataset.masonryCol), 'card has a sticky column');
       assert.ok(/px$/.test(card.style.left) && /px$/.test(card.style.top), 'card is placed via left / top');
       assert.strictEqual(card.style.position, 'absolute');
-      assert.strictEqual(card.style.visibility, '', 'pre-hidden cards are revealed');
+      assert.ok(!card.style.clipPath, 'pre-hidden cards are revealed');
     });
     assert.ok(/px$/.test(body.style.height), 'body height is pinned to the tallest column');
   });
@@ -405,6 +405,61 @@ function drainFrames(sb) {
   assert.strictEqual(body.style.height, '', 'single-column disclosure remains natural CSS flow');
   assert.deepStrictEqual(body.children, initialNodes);
   assert.strictEqual(container.scrollTop, 72);
+}
+
+// ---------- ⑨ 尾批卡片一次到位：不继承的预藏 + 预写最终列宽 + 先写布局后读宽 ----------
+{
+  const sb = loadPopup({ dictColumns: 3 });
+  const container = setupContainer(sb);
+  const gloss = (d) => ({ dictionary: 'Dict' + d, content: '"def"', definitionTags: '', termTags: '' });
+  sb.window.lookupEntries = [{
+    expression: '語', reading: 'ご', frequencies: [], pitches: [], glossaries: [0, 1, 2, 3].map(gloss),
+  }];
+  sb.window.renderPopup();
+  const body = container.querySelector('.glossary-section > .category-body');
+  const expected = (600 - 2 * 6) / 3 + 'px';
+  assert.strictEqual(body.dataset.masonryCols, '3', '首帧就按最终本数进 masonry');
+  assert.strictEqual(body.children[0].style.width, expected, '首卡直接落在最终列宽，不先占满整行');
+
+  while (sb.__timers.length && body.children.length < 2) sb.__timers.shift()();
+  const card = body.children[1];
+  assert.strictEqual(card.style.clipPath, 'inset(100%)', '新卡片摆位前不可见');
+  assert.ok(!card.style.visibility, 'visibility 会继承：显隐各让整张卡片全部后代重算样式');
+  assert.strictEqual(card.style.width, expected, '插入时就有最终列宽，不按内容自适应先量一遍');
+
+  while (sb.__timers.length) sb.__timers.shift()();
+  drainFrames(sb);
+  body.children.forEach(c => assert.ok(!c.style.clipPath, '全部摆位后可见'));
+
+  // 还没进 masonry 的 body：读宽度时最终布局必须已经写好。
+  const fresh = makeBody(sb, container, 2);
+  let positionsAtRead = null;
+  Object.defineProperty(fresh, 'clientWidth', { configurable: true, get() {
+    positionsAtRead = positionsAtRead || fresh.children.map(c => c.style.position);
+    return 600;
+  } });
+  sb.window.__test.layoutMasonry([fresh]);
+  assert.deepStrictEqual(positionsAtRead, ['absolute', 'absolute'],
+    '先读宽度会让新内容按 grid 完整算一遍再推倒重来');
+}
+
+// ---------- ⑩ 词典样式作用域带专属类名：浏览器才能整本跳过别的词典的规则 ----------
+{
+  const sb = loadPopup({});
+  setupContainer(sb);
+  sb.window.dictionaryStyles = { 甲: '.a { color: red }', 乙: '.b { color: blue }' };
+  const scopes = ['甲', '乙'].map((name, i) => {
+    const group = sb.window.__test.createGlossarySection(
+      name, [{ content: '"x"', definitionTags: '', termTags: '' }], i, 0, 2);
+    const wrapper = group.querySelector('[data-dictionary]');
+    const scope = [...wrapper.classList].find(c => c.startsWith('fushi-dict-scope-'));
+    assert.ok(scope, '词典容器挂专属类名');
+    const style = sb.document.head.children.find(n => n.getAttribute && n.getAttribute('data-dictionary') === name);
+    assert.ok(style.textContent.includes(`[data-dictionary="${name}"]:where(.${scope}) .`),
+      '规则前缀带同一个类名，且用 :where 不改特异度');
+    return scope;
+  });
+  assert.notStrictEqual(scopes[0], scopes[1], '每本词典各一个');
 }
 
 console.log('all assertions passed');

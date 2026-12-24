@@ -759,13 +759,16 @@ let fushiPendingCueWindow = null;
 // 扩句、跳振假名/ruby-reserve、括号配平），扩展装了它却从来没有人调用过一次。
 //
 // 契约：查词命中的 (文本节点, 字符偏移) 在这里存成锚点，**不当场算句**——Shift 悬停是每几
-// 像素一次的高频路径，而 getSentence 在没有段落祖先时会退到 body 遍历。真正要句子的只有
+// 像素一次的高频路径，而 getSentence 要逐节点查计算样式找块边界。真正要句子的只有
 // 「点制卡」那一下，所以下面 fushiPageSentence() 惰性算一次并缓存到下次查词。
 let fushiPendingLookupAnchor = null; // { node, offset }；null = 本次查词没有页面锚点（侧栏路径）
 let fushiPendingPageSentence = null; // 惰性缓存：null = 还没算过；字符串 = 已算（含空串）
-// 无句末标点的长块（整段没有 。！？. ! ? 的页面）会让 getSentence 一路拼到块尾/body 尾。
-// 与其把几千字塞进 Anki 例句字段，不如判定「这里没有可用的句子」退回旧行为。
+// 无句末标点的长块会让 getSentence 一路拼到块尾。与其把整块塞进 Anki 例句字段，不如判定
+// 「这里没有可用的句子」退回旧行为。以句末标点收尾的是真句子：英文长句超过 200 字符很常见，
+// 不能按同一条线丢掉（BUG-6393），只留一条防失控的上限。
 const FUSHI_PAGE_SENTENCE_MAX = 200;
+const FUSHI_PAGE_SENTENCE_PUNCTUATED_MAX = 1000;
+const FUSHI_PAGE_SENTENCE_END = /[。！？.!?][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›]*$/;
 function fushiPageSentence() {
   if (typeof fushiPendingPageSentence === 'string') return fushiPendingPageSentence;
   fushiPendingPageSentence = '';
@@ -776,7 +779,9 @@ function fushiPageSentence() {
   }
   try {
     const sentence = String(sel.getSentence(anchor.node, anchor.offset) || '').trim();
-    if (sentence && sentence.length <= FUSHI_PAGE_SENTENCE_MAX) {
+    const max = FUSHI_PAGE_SENTENCE_END.test(sentence)
+      ? FUSHI_PAGE_SENTENCE_PUNCTUATED_MAX : FUSHI_PAGE_SENTENCE_MAX;
+    if (sentence && sentence.length <= max) {
       fushiPendingPageSentence = sentence;
     }
   } catch (_) { /* 节点已从 DOM 摘除 / 跨 shadow：无句子，退旧行为 */ }

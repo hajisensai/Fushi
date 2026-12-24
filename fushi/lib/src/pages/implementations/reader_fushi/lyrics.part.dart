@@ -684,6 +684,18 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 data: _lyricsPlayerData(ctrl),
                 callbacks: _lyricsPlayerCallbacks(ctrl),
                 onHtmlThemeChanged: _applyLyricsHtmlTheme,
+                visualizer: _lyrics.visualizerShown
+                    // 动画设置（面板里改）、音画同步偏移、插画揭开当场生效。
+                    ? ListenableBuilder(
+                        listenable: Listenable.merge(<Listenable?>[
+                          ref.read(preferencesRepositoryProvider),
+                          ctrl.delayMs,
+                          _lyrics.illustrations,
+                        ]),
+                        builder: (BuildContext context, Widget? _) =>
+                            _buildLyricsVisualizer(ctrl),
+                      )
+                    : null,
               );
             },
           ),
@@ -691,6 +703,197 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       ),
     );
   }
+
+  /// 全屏歌词动画：与音乐歌词页同一个宿主、同一套样式，默认群唱（聊天气泡）。时间轴是当前
+  /// 章的句子，说话人来自这本书的选角表（见 [buildAudiobookLyricTimeline]）。
+  Widget _buildLyricsVisualizer(AudiobookPlayerController ctrl) {
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+    final List<AudioCue> all = ctrl.allBookCuesSnapshot;
+    final List<AudioCue> cues = all.isNotEmpty ? all : ctrl.chapterCuesSnapshot;
+    int current = all.isEmpty ? ctrl.currentCueIdx : ctrl.lyricsCueAllBookIdx;
+    if (current < 0 && all.isNotEmpty) current = ctrl.allBookCueIdxAtPosition;
+    final EpubBook? book = _session.book;
+    final AudiobookLyricTimeline built = _lyrics.visualizerTimelineFor(
+      cues: cues,
+      current: current < 0 ? 0 : current,
+      chapterOf: _lyricsVisualizerChapterOf,
+      textOf: book == null
+          ? (AudioCue cue) => cue.text
+          : _lyrics.cueTextResolverFor(book).textForCue,
+      globalMsOf: ctrl.globalMsOfCue,
+      positionOf: _lyricsBookPositionOfCue,
+    );
+    final LyricsIllustrationController? illustrations = _lyrics.illustrations;
+    final LyricVisualizerMode mode = prefs.get(kAudiobookVisualizerRandomPref)
+        ? lyricVisualizerRandomModeFor(widget.bookKey)
+        : LyricVisualizerMode.fromPref(prefs.get(kAudiobookVisualizerModePref));
+    final Widget view = MusicLyricVisualizerView(
+      key: const ValueKey<String>('audiobook_visualizer'),
+      mode: mode,
+      timeline: built.timeline,
+      leadAgents: built.leadAgents,
+      illustrations: built.illustrations,
+      lockedIllustrations: <int>{
+        for (final LyricVisualizerIllustration item in built.illustrations)
+          if (illustrations?.isLocked(item.id) ?? true) item.id,
+      },
+      onOpenIllustration: _openVisualizerIllustration,
+      agentImages: _lyrics.visualizerAvatars,
+      clock: _ReaderLyricsClock(this),
+      offsetMs: built.offsetMs(ctrl.delayMs.value),
+      playing: ctrl.isPlaying,
+      trackUid: widget.bookKey,
+      tunings: prefs.musicVisualizerTunings,
+      fontScale: prefs.musicVisualizerFontScale,
+      intensity: LyricVisualizerIntensity.fromPref(
+        prefs.musicVisualizerIntensity,
+      ),
+      backgroundId: prefs.musicVisualizerBackground,
+      subtitle: LyricVisualizerSubtitleSettings(
+        content: LyricVisualizerSubtitleContent.fromPref(
+          prefs.musicVisualizerSubtitleContent,
+        ),
+        hideTranslation: prefs.musicVisualizerSubtitleHide,
+        fontScale: prefs.musicVisualizerSubtitleFontScale,
+        font: LyricVisualizerSubtitleFont.fromPref(
+          prefs.musicVisualizerSubtitleFont,
+        ),
+      ),
+      cover: musicCoverSourceOrNull(coverPath: _session.coverFilePath),
+      title: book?.title,
+      onExit: _closeLyricsVisualizer,
+      onPickStyle: () => unawaited(_pickLyricsVisualizer()),
+      onOpenSettings: () => unawaited(_openLyricsVisualizerSettings()),
+      onSeek: (int ms) => unawaited(ctrl.seekGlobalMs(ms)),
+    );
+    // 群唱把插画发进聊天流；其余样式画面里没有放图的地方，走过插画时照歌词页弹插图卡。
+    if (mode == LyricVisualizerMode.cappella) return view;
+    final EdgeInsets safe = MediaQuery.paddingOf(context);
+    final Size screen = MediaQuery.sizeOf(context);
+    final double cardHeight = math.min(420, screen.height * 0.5);
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        view,
+        Positioned(
+          left: 24 + safe.left,
+          bottom: 24 + safe.bottom,
+          child: LyricsIllustrationPopupCard(
+            controller: illustrations,
+            width: math.min(420, screen.width - 48),
+            height: cardHeight,
+            borderRadius: FushiM3eShape.cardRadius,
+            onOpen: _openVisualizerIllustration,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 动画里点插画看大图（未揭开的在大图页里点开遮罩）。
+  void _openVisualizerIllustration(int index) =>
+      unawaited(_openLyricsIllustrationViewer(index, returnToCover: false));
+
+  /// 这句 cue 属于哪一章（动画按章开新的一段）；认不出为 null。
+  int? _lyricsVisualizerChapterOf(AudioCue cue) {
+    final SubtitleRematchFragment? at = SubtitleRematchCodec.tryDecode(
+      cue.textFragmentId,
+    );
+    if (at != null) return at.sectionIndex;
+    final int? srt = _audioCues.srtChapterOf(cue.sentenceIndex);
+    if (srt != null) return srt;
+    final int chapter = _chapterIndexForCue(cue);
+    return chapter < 0 ? null : chapter;
+  }
+
+  /// 进全屏歌词动画。选角表读不出时照常打开，只是不标名字。
+  Future<void> _openLyricsVisualizer() async {
+    if (!_lyrics.mode || _lyrics.visualizerShown) return;
+    AudiobookSpeakerIndex? speakers;
+    AudiobookAvatarsOf? avatarsOf;
+    try {
+      final TtsCastBundle bundle = await loadTtsCastBundle(
+        appModel,
+        widget.bookKey,
+      );
+      if (bundle.cast.lines.isNotEmpty) {
+        speakers = AudiobookSpeakerIndex.of(bundle.cast);
+      }
+      final List<String> volumes = <String>[
+        for (final TtsCastVolume v in await loadTtsCastVolumes(
+          appModel,
+          widget.bookKey,
+          bundle.series,
+        ))
+          v.bookKey,
+      ];
+      final Directory dir = ttsCastAvatarDirFor(appModel);
+      final Map<String, int> agents = audiobookAgentIndex(
+        speakers?.speakers ?? const <String>[],
+      );
+      avatarsOf = (int section) => ttsCastAvatarImages(
+        bundle.cast,
+        dir,
+        agents,
+        book: widget.bookKey,
+        section: section,
+        volumes: volumes,
+      );
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
+    }
+    if (!mounted || !_lyrics.mode) return;
+    _exitCaret();
+    if (isDictionaryShown) clearDictionaryResult();
+    _rebuild(() => _lyrics.showVisualizer(speakers, avatarsOf));
+  }
+
+  void _closeLyricsVisualizer() {
+    if (!_lyrics.visualizerShown) return;
+    _rebuild(_lyrics.hideVisualizer);
+    _focusOwnership.reclaim(FocusReclaimCause.gesture);
+  }
+
+  /// 换样式。样式参数与音乐共用一份，选中的样式和随机开关单独记。面板压着期间停表
+  /// （BUG-2208 同一口径）。
+  Future<void> _pickLyricsVisualizer() async {
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+    LyricVisualizerPick? pick;
+    await _studyClock.whilePaused(() async {
+      pick = await showLyricVisualizerPicker(
+        context: context,
+        current: LyricVisualizerMode.fromPref(
+          prefs.get(kAudiobookVisualizerModePref),
+        ),
+        random: prefs.get(kAudiobookVisualizerRandomPref),
+        tunings: prefs.musicVisualizerTunings,
+        backgroundId: prefs.musicVisualizerBackground,
+        tuningPreview:
+            (
+              BuildContext context,
+              LyricVisualizerMode mode,
+              Map<String, Map<String, Object?>> tunings,
+            ) => MusicVisualizerTuningPreview(
+              prefs: prefs,
+              mode: mode,
+              tunings: tunings,
+            ),
+        onTuningsChanged: prefs.setMusicVisualizerTuning,
+      );
+    });
+    final LyricVisualizerPick? chosen = pick;
+    if (chosen == null) return;
+    await prefs.set(kAudiobookVisualizerModePref, chosen.mode.prefValue);
+    await prefs.set(kAudiobookVisualizerRandomPref, chosen.random);
+  }
+
+  /// 动画设置面板（只对音乐起作用的几行不列）。
+  Future<void> _openLyricsVisualizerSettings() => _studyClock.whilePaused(
+    () => showMusicVisualizerQuickPanel(
+      context,
+      omit: kMusicOnlyVisualizerItemIds,
+    ),
+  );
 
   LyricsPlayerData _lyricsPlayerData(AudiobookPlayerController ctrl) {
     final String? coverPath = _session.coverFilePath;
@@ -782,6 +985,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onExportSubtitle: _canExportLyricsSubtitle
           ? () => unawaited(_exportLyricsSubtitle(ctrl))
           : null,
+      // 全屏歌词动画（聊天气泡等，与音乐同一套样式）。
+      onOpenVisualizer: () => unawaited(_openLyricsVisualizer()),
       onTapBackground: () {
         if (isDictionaryShown) clearDictionaryResult();
         _focusOwnership.reclaim(FocusReclaimCause.gesture);
@@ -977,6 +1182,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           icon: icon,
           label: label,
           onPressed: () => unawaited(_exportLyricsSubtitle(ctrl)),
+        );
+      case LyricsControlItem.visualizer:
+        return ReaderHeaderAction(
+          icon: icon,
+          label: label,
+          onPressed: () => unawaited(_openLyricsVisualizer()),
         );
     }
   }

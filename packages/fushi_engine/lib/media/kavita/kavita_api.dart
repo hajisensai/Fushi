@@ -25,7 +25,7 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
+import 'package:fushi_engine/utils/net/url_input_normalizer.dart' as url_norm;
 
 /// Kavita 返回非 2xx。[path] 只含路径（不含查询串，避免带出 apiKey）。
 class KavitaApiException implements Exception {
@@ -150,23 +150,8 @@ class KavitaApi {
   }
 
   /// 归一化用户输入的服务器地址：折全角、补 scheme（缺省 http）、去尾斜杠。
-  static String normalizeServerUrl(String raw) {
-    String url = normalizeUrlInput(raw);
-    if (url.isEmpty) return url;
-    final RegExpMatch? scheme = RegExp(
-      r'^(https?)://',
-      caseSensitive: false,
-    ).firstMatch(url);
-    if (scheme == null) {
-      url = 'http://$url';
-    } else if (scheme.group(1) != scheme.group(1)!.toLowerCase()) {
-      url = '${scheme.group(1)!.toLowerCase()}://${url.substring(scheme.end)}';
-    }
-    while (url.endsWith('/')) {
-      url = url.substring(0, url.length - 1);
-    }
-    return url;
-  }
+  static String normalizeServerUrl(String raw) =>
+      url_norm.normalizeServerUrl(raw);
 
   void close() => _client.close();
 

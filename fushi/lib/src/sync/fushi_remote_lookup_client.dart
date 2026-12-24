@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show InterconnectRowFilter;
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
@@ -566,8 +567,8 @@ Future<String?> _materializePinnedAudio(
 
 Future<bool> _fileMatchesDigest(File file, String expectedDigest) async {
   try {
-    final Digest actual = await sha256.bind(file.openRead()).first;
-    return actual.toString() == expectedDigest;
+    final String actual = await ffcSha256File(file.path);
+    return actual == expectedDigest;
   } on FileSystemException {
     return false;
   }

@@ -52,6 +52,9 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 归档前批量解析真实路径的结果：键是调用方给的磁盘路径归一后的文本（platformPathKey）。
+  '../packages/fushi_engine/lib/storage/real_path_resolver.dart#RealPathResolver._identities':
+      'normalized absolute file path (platformPathKey)',
   // 漫画识别时的页清单快照：键是页图在书内的相对路径。
   '../packages/fushi_engine/lib/ocr/manga_ocr_page_snapshot.dart#MangaPageSnapshot._pages':
       'page image path relative to the book directory',
@@ -230,7 +233,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static keyboard key codes',
   'lib/src/srs/srs_providers.dart#SrsDeckDeleteController._deleting':
       'persistent deck id (SRS store)',
-  'lib/src/sync/interconnect_download_client.dart#InterconnectDownloadClient._channels':
+  'lib/src/sync/interconnect_host_channel.dart#InterconnectHostChannelPool._channels':
       'paired host id',
   // 互联下载：键是「主机 + 条目」拼出来的内容键，记录落盘、跨进程稳定。
   'lib/src/sync/interconnect_download_manager.dart#InterconnectDownloadManager._tasks':
@@ -341,6 +344,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'track path',
   'lib/src/media/music/lyrics/visualizer/lyric_visualizer_theme_icons.dart#LyricVisualizerThemeIcon._byName':
       'static icon names',
+  // 群唱图片池：键是插画表下标 / 时间轴 agents 下标，由打开的那本书的数据定。
+  'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart#CappellaLazyImagePool._loaders':
+      'illustration table index / timeline agent index of the open book',
   'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart#CappellaMeasureCache._metrics':
       'text layout cache key',
   'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart#CappellaMeasureCache._sizes':
@@ -755,10 +761,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'pointer id from the input event',
   'lib/src/sync/game_stream_touch.dart#GameStreamTouchInterpreter._touches':
       'pointer id from the input event',
-  'lib/src/sync/interconnect_assistant_client.dart#InterconnectAssistantClient._channels':
-      'paired host key',
-  'lib/src/sync/interconnect_subscription_client.dart#InterconnectSubscriptionClient._channels':
-      'paired host key',
   'lib/src/sync/interconnect_sync_backend/manifests.part.dart#_ManifestEndpoints._manifestSlots':
       'manifest route name',
   'lib/src/sync/interconnect_sync_backend/videos.part.dart#_VideoEndpoints._playbackSessions':

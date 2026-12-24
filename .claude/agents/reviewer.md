@@ -156,6 +156,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 | 动画刮削 | [anime-scraping.md](docs/agent/anime-scraping.md) |
 | 各模块语言与职责 | [module-index.md](docs/agent/module-index.md) |
 | 有声书 / ASR 装配 | [asr-assembly.md](docs/agent/asr-assembly.md) |
+| 角色声音 LoRA 训练（从素材到声音包，app 外进行） | [voice-lora-training.md](docs/agent/voice-lora-training.md) |
 | 无头引擎 / 服务端 / 媒体服务器 / 互联 / galgame 制卡 | [subsystem-map.md](docs/agent/subsystem-map.md) |
 | `fushi_server` 相对 app 当 host 的能力缺口（未接的 host 钩子、音乐库刻意延后等） | [server-parity-gaps.md](docs/agent/server-parity-gaps.md) |
 | material_ui 升级 | [material-ui-upgrade.md](docs/agent/material-ui-upgrade.md) |

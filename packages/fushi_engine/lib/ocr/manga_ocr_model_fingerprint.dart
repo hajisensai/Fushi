@@ -23,6 +23,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
@@ -52,11 +53,8 @@ Future<Directory> defaultMangaOcrModelsDir() async {
   );
 }
 
-/// 单个文件的 sha256（流式，不把大模型整份读进内存）。
-Future<String> _fileSha256(File file) async {
-  final Digest digest = await sha256.bind(file.openRead()).first;
-  return digest.toString();
-}
+/// 单个文件的 sha256（流式，走原生计算内核，不把大模型整份读进内存）。
+Future<String> _fileSha256(File file) => ffcSha256File(file.path);
 
 /// [modelsDir] 里已安装模型集合的内容指纹。
 ///

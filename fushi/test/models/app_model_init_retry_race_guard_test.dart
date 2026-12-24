@@ -128,4 +128,51 @@ void main() {
       reason: '在飞 init 短路必须位于 flush 之前，不得先操作正在初始化的仓库。',
     );
   });
+
+  test('中断搬移的恢复单独成一步：先于数据根解析，不套 12 秒启动超时 (BUG-6371)', () {
+    final String steps = appModelInitSteps(src, AppModelInitEntry.main);
+    final int recover = steps.indexOf(
+      'await _recoverInterruptedDataRootMove()',
+    );
+    final int resolve = steps.indexOf('_prepareRuntimeDirectories()');
+    expect(recover, greaterThanOrEqualTo(0));
+    expect(resolve, greaterThan(recover));
+
+    // 超时只套在「找账本在哪」上；恢复本身不许被超时抛下（抛下后它仍在后台搬文件，
+    // 「重试」会和它同时动同一批）。
+    final String body = maskCommentsAndStrings(
+      methodBody(src, 'Future<void> _recoverInterruptedDataRootMove()'),
+    );
+    expect('_guardInitIo('.allMatches(body), hasLength(1));
+    expect(
+      body.indexOf('_pendingDataRootMoveJournal()'),
+      lessThan(body.indexOf('DataRootMigrator.recoverFromJournal(')),
+    );
+    expect(
+      RegExp(
+        r'_guardInitIo\([^;]*_pendingDataRootMoveJournal\(\),?\s*\);',
+      ).hasMatch(body),
+      isTrue,
+    );
+    expect(body, contains('await DataRootMigrator.recoverFromJournal('));
+  });
+
+  test('辅助进程有未恢复的搬移时拒绝初始化，不自己恢复也不开库 (BUG-6371)', () {
+    for (final AppModelInitEntry entry in <AppModelInitEntry>[
+      AppModelInitEntry.dictionaryPopup,
+      AppModelInitEntry.srsWriteHost,
+    ]) {
+      final String steps = appModelInitSteps(src, entry);
+      final int refuse = steps.indexOf(
+        'await _refuseWhileDataRootMoveUnfinished()',
+      );
+      expect(refuse, greaterThanOrEqualTo(0), reason: entry.name);
+      expect(
+        steps.indexOf('_prepareRuntimeDirectories()'),
+        greaterThan(refuse),
+        reason: entry.name,
+      );
+      expect(steps, isNot(contains('_recoverInterruptedDataRootMove')));
+    }
+  });
 }

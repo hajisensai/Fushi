@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:image/image.dart' as img;
 
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
 
@@ -167,15 +166,20 @@ class PgsCue implements BitmapSubtitleCue {
   /// 黑底合成、四周留 [padding] 像素的 PNG。Alpha 按本调色板最大不透明度归一化，
   /// 淡入帧也按满不透明渲染（OCR 只关心字形）。
   @override
-  Uint8List renderPng({int padding = 16}) =>
-      img.encodePng(_renderCanvas(padding));
+  Uint8List renderPng({int padding = 16}) {
+    final BitmapSubtitleImage image = _render(padding);
+    return FushiComputeImage.instance.rawToPng(
+      image.rgba,
+      width: image.width,
+      height: image.height,
+      channels: 4,
+    )!;
+  }
 
   /// 与 [renderPng] 同一张图的原始 RGBA 像素（不编码 PNG）：整轨识别直接把像素交给
   /// 识别会话，省掉「编码 PNG → 落盘 → 后台再解码」的往返。
   @override
   BitmapSubtitleImage renderRgba({int padding = 16}) => _render(padding);
-
-  img.Image _renderCanvas(int padding) => _render(padding).toImage();
 
   BitmapSubtitleImage _render(int padding) => composeBitmapSubtitleRgba(
     bounds: bounds,

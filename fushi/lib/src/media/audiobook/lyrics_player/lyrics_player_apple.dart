@@ -1318,6 +1318,18 @@ List<Widget> _appleControlButtons(
           tooltip: t.lyrics_control_item_export_subtitle,
           onPressed: onExport,
         );
+      case LyricsControlItem.visualizer:
+        final VoidCallback? onVisualizer = callbacks.onOpenVisualizer;
+        if (onVisualizer == null) return null;
+        return _LyricsIconButton(
+          key: const ValueKey<String>('lyrics_visualizer_button'),
+          icon: CupertinoIcons.chat_bubble_2,
+          diameter: diameter,
+          iconSize: iconSize,
+          color: color,
+          tooltip: t.music_visualizer_open,
+          onPressed: onVisualizer,
+        );
     }
   }
 

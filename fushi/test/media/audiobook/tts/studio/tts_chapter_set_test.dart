@@ -523,6 +523,11 @@ void main() {
     test('verification of this run is written per chapter', () {
       final Directory work = Directory(p.join(tmp.path, 'work'));
       final TtsRenderedChapter two = _rendered(work, 2);
+      // 校对时从识别结果补上的逐字时间也进清单。
+      two.cues.first.tokenTiming = CueTokenTiming(
+        tokens: <String>['x'],
+        offsetsMs: <int>[7],
+      );
       final List<TtsRenderedChapter> out = ttsRenderedWithVerification(
         <TtsRenderedChapter>[two],
         verified: true,
@@ -535,6 +540,8 @@ void main() {
         ],
       );
       expect(out.single.manifest.verification?.checked, 2);
+      expect(out.single.manifest.timings?.first?.offsetsMs, <int>[7]);
+      expect(out.single.manifest.timings?.last, isNull);
       expect(out.single.manifest.verification?.flagged, 2);
       expect(
         ttsRenderedWithVerification(

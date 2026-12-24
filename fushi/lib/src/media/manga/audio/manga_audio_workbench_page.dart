@@ -460,7 +460,7 @@ class _MangaAudioWorkbenchPageState
     if (!confirmed || !mounted) return;
     try {
       await manageMangaAudio(widget.appModel, widget.bookKey, action);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaAudioWorkbench.manage', error, stack);
       FushiToast.show(
         msg: t.manga_audio_manage_failed,

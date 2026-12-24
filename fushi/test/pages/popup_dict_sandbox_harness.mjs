@@ -714,6 +714,7 @@ try {
           definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
         const sample = document.createElement('div');
         sample.dataset.dictionary = 'D';
+        sample.classList.add(__fushiDictScopeClass('D'));
         sample.innerHTML = '<span class="a static"></span><span class="c static"></span>';
         sample.appendChild(dictHtmlFragment('<style media="(prefers-color-scheme: dark)">.probe{color:red}</style>' +
           '<picture><source media="(prefers-color-scheme: dark)"></picture>', 'D'));

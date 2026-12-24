@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
-import 'package:image/image.dart' as img;
 import 'package:fushi_core/fushi_core.dart'
     show NativeLibraryUnavailableError, runIsolateWithRoots;
+import 'package:fushi_engine/media/image_kernels.dart';
+import 'package:image/image.dart' as img;
 
 /// TODO-646 近无损压缩：制卡截图降采样。
 ///
@@ -75,30 +75,48 @@ Uint8List downsampleCardScreenshot(
 }) {
   if (bytes.isEmpty) return bytes;
   try {
-    // 原生解码对损坏字节返回 null，原生调用 / 编码失败抛 [Exception]：都视作「不是可处理
-    // 的截图」，保守原样返回，绝不让降采样把一张有效封面变成空/异常而破坏制卡。原生库
-    // 加载失败（硬依赖，是 [Error]）原样上抛（BUG-5813）。
-    // 原生解码（已转正）。
-    final img.Image? decoded = decodeImageNative(bytes);
-    if (decoded == null) return bytes;
+    // 原生只读头（已按 EXIF 转正）：认不出 / 损坏字节返回 null，保守原样返回，
+    // 绝不让降采样把一张有效封面变成空/异常而破坏制卡。原生库加载失败（硬依赖，
+    // 是 [Error]）原样上抛（BUG-5813）。
+    final ({int width, int height, FfcImageFormat format})? info =
+        probeImageNative(bytes);
+    if (info == null) return bytes;
     final ({int width, int height})? target = computeDownsampledSize(
-      width: decoded.width,
-      height: decoded.height,
+      width: info.width,
+      height: info.height,
       maxLongEdge: maxLongEdge,
     );
+    final CardScreenshotEncoding? actual = switch (info.format) {
+      FfcImageFormat.jpeg => CardScreenshotEncoding.jpeg,
+      FfcImageFormat.png => CardScreenshotEncoding.png,
+      _ => null,
+    };
     // 已 <= 长边上限**且**字节本就是目标格式 → 一点不动（不解码重编码，避免对小图反复
     // 有损转码，jpeg 路径逐字节等价于改动前）。
-    if (target == null && cardScreenshotEncodingOf(bytes) == encoding) {
+    if (target == null && actual == encoding) {
       return bytes;
     }
-    final img.Image out = target == null
-        ? decoded
-        // 最近邻（= 旧的 img.copyResize 缺省插值），原生内核实现。
-        : resizeImageExact(decoded, width: target.width, height: target.height);
-    return switch (encoding) {
-      CardScreenshotEncoding.jpeg => img.encodeJpg(out, quality: quality),
-      CardScreenshotEncoding.png => img.encodePng(out),
-    };
+    if (encoding == CardScreenshotEncoding.jpeg) {
+      return fitImageLongEdgeAsJpeg(
+            bytes,
+            maxLongEdge: maxLongEdge,
+            qualities: <int>[quality],
+          )?.bytes ??
+          bytes;
+    }
+    if (target == null) {
+      return encodeImageAsPng(bytes) ?? bytes;
+    }
+    // PNG 缩放暂留 Dart encodePng（Rust 现有 ffc_image_to_png 只收已编码图，未有
+    // raw-RGBA → PNG 编码导出）。
+    final img.Image? decoded = decodeImageNative(bytes);
+    if (decoded == null) return bytes;
+    final img.Image out = resizeImageExact(
+      decoded,
+      width: target.width,
+      height: target.height,
+    );
+    return img.encodePng(out);
   } on NativeLibraryUnavailableError {
     rethrow;
   } catch (_) {
@@ -146,11 +164,10 @@ Uint8List transcodeCardScreenshot(
   final CardScreenshotEncoding? actual = cardScreenshotEncodingOf(bytes);
   if (actual == null || actual == encoding) return bytes;
   try {
-    final img.Image? decoded = decodeImageNative(bytes);
-    if (decoded == null) return bytes;
     return switch (encoding) {
-      CardScreenshotEncoding.jpeg => img.encodeJpg(decoded, quality: quality),
-      CardScreenshotEncoding.png => img.encodePng(decoded),
+      CardScreenshotEncoding.jpeg =>
+        encodeImageAsJpeg(bytes, quality: quality) ?? bytes,
+      CardScreenshotEncoding.png => encodeImageAsPng(bytes) ?? bytes,
     };
   } on Exception {
     return bytes;

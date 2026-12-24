@@ -83,7 +83,11 @@ enum LyricsControlItem implements ControlItemSpec<LyricsControlSlot> {
   /// 导出当前字幕：把播放器正在用的整本 cue 写成单时间轴 SRT（反馈 iUtGmIlZiD：
   /// 转录完直接去听，播放页上找不到导出字幕的入口）。出厂窄屏在播放卡工具条末尾
   /// （补上手机播放卡右下角的空位）、宽屏在「更多」。
-  exportSubtitle('exportSubtitle');
+  exportSubtitle('exportSubtitle'),
+
+  /// 全屏歌词动画（聊天气泡等样式，与音乐歌词页同一套）。出厂宽屏在播放卡工具条、窄屏
+  /// 两处都没有空位，排在「更多」最前。
+  visualizer('visualizer');
 
   const LyricsControlItem(this.storageValue);
 
@@ -130,7 +134,7 @@ class LyricsControlLayout {
   ) => LyricsControlLayout._(core);
 
   /// 宽屏出厂布局 = 布局化之前 MD3 宽屏的摆法（睡眠定时换成统计计时键）：播放卡
-  /// 工具条 倍速 / 同步 / 计时 / 重播 / 遮罩 / Aa / 统计，右上角 书籍模式 / 左右互换，
+  /// 工具条 倍速 / 同步 / 计时 / 重播 / 遮罩 / Aa / 歌词动画 / 统计，右上角 书籍模式 / 左右互换，
   /// 「更多」里 进度跳转 / 跳转记录 / 导出当前字幕（存量布局 JSON 缺这几颗时按此
   /// 回填）。
   static final LyricsControlLayout defaults = LyricsControlLayout._(
@@ -144,6 +148,7 @@ class LyricsControlLayout {
           LyricsControlItem.replayCue,
           LyricsControlItem.mask,
           LyricsControlItem.typography,
+          LyricsControlItem.visualizer,
           LyricsControlItem.statistics,
         ],
         LyricsControlSlot.top: <LyricsControlItem>[
@@ -178,6 +183,7 @@ class LyricsControlLayout {
           LyricsControlItem.exportSubtitle,
         ],
         LyricsControlSlot.overflow: <LyricsControlItem>[
+          LyricsControlItem.visualizer,
           LyricsControlItem.positionJump,
           LyricsControlItem.jumpHistory,
           // 音画同步：窄屏顶栏胶囊与播放卡头行都没有空位，出厂收在「更多」。

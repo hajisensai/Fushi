@@ -224,6 +224,16 @@ test('无句末标点的超长块不入卡：宁可没有例句，也不塞一�
     '整段无标点时应判定「这里没有可用的句子」');
 });
 
+test('BUG-6393：以句末标点收尾的长句（英文常超 200 字符）照样入卡', () => {
+  const long = 'word '.repeat(60) + 'end.';
+  const w = loadWorld({ sentence: long });
+  w.hover();
+  assert.strictEqual(w.windowObj.fushiMineContext().pageSentence, long);
+  const runaway = loadWorld({ sentence: 'あ'.repeat(1200) + '。' });
+  runaway.hover();
+  assert.strictEqual(runaway.windowObj.fushiMineContext().pageSentence, '');
+});
+
 test('优先级不夺权：有当前字幕行时例句仍来自字幕轨', async () => {
   const w = loadWorld();
   w.hover();
