@@ -20,30 +20,32 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/tts/cast/cast_avatar_package.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
+import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_origins.dart';
+import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_package.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart'
     show MangaPackageBusyCheck;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
+import 'package:fushi/src/media/package/media_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
     show mangaPackageBookClaim, mangaPackageContentClaim;
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
-import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 撤销日志只留最近这么多次导入。
 const int kMangaPackageUndoKeep = 5;
@@ -162,7 +164,7 @@ class MangaPackageImportPlan {
 
 /// 读包清单（不解包）并逐卷定导入计划。[asNew] = 冲突卷一律作为新卷导入（否则跳过）。
 /// [availableVoices] = 本机可选的声音 id（缺声音检查）。包不对抛
-/// [MangaAudioPackageException]（`package_invalid` / `package_too_new`）。
+/// [MediaPackageException]（`package_invalid` / `package_too_new`）。
 Future<MangaPackageImportPlan> planMangaAudioPackageImport(
   AudioProductionHost host,
   String packagePath, {
@@ -171,13 +173,13 @@ Future<MangaPackageImportPlan> planMangaAudioPackageImport(
   MangaPackageBusyCheck? busy,
 }) async {
   if (!await File(packagePath).exists()) {
-    throw MangaAudioPackageException('not_found', '包文件不存在：$packagePath');
+    throw MediaPackageException('not_found', '包文件不存在：$packagePath');
   }
   final MangaAudioPackageManifest manifest;
   try {
     manifest = await readMangaAudioPackageManifest(packagePath);
   } on MangaAudioPackageFormatException catch (e) {
-    throw MangaAudioPackageException(
+    throw MediaPackageException(
       e.code == 'too_new' ? 'package_too_new' : 'package_invalid',
       e.code == 'too_new'
           ? '这个包是更新版本的 Fushi 导出的，先升级再导入'
@@ -345,7 +347,7 @@ Directory mangaPackageUndoDir(AudioProductionHost host, String runId) =>
 /// 按 [plan] 导入。[onCommit] 在进入落库阶段时调一次（任务据此拒绝之后的取消）。
 /// [onCreated] 在新建出一卷后立刻调（任务据此补占这一卷的书键）。[busy] 落库时逐卷
 /// 复查本机卷忙不忙——调用方要排除这次导入任务自己（它本身就占着这些卷）。
-/// 解包阶段取消抛 [MangaAudioPackageCancelled]（暂存已删）。返回逐卷结果与 `runId`
+/// 解包阶段取消抛 [MediaPackageCancelled]（暂存已删）。返回逐卷结果与 `runId`
 /// （撤销用）。
 Future<Map<String, Object?>> runMangaAudioPackageImport(
   AudioProductionHost host,
@@ -355,18 +357,16 @@ Future<Map<String, Object?>> runMangaAudioPackageImport(
   void Function(String phase, double? progress)? onProgress,
   void Function()? onCommit,
   void Function(String bookKey)? onCreated,
-  MangaPackageCancelToken? cancel,
+  MediaPackageCancelToken? cancel,
 }) async {
   final Directory staging = Directory(
     p.join(mangaAudioRoot(host).path, '.pkg-$runId'),
   );
   try {
     onProgress?.call('extracting', 0);
-    final int total = await mangaAudioPackageUncompressedBytes(
-      plan.packagePath,
-    );
+    final int total = await mediaPackageUncompressedBytes(plan.packagePath);
     int extracted = 0;
-    await extractMangaAudioPackageZip(
+    await extractMediaPackageZip(
       zipPath: plan.packagePath,
       outputDir: staging.path,
       cancel: cancel,
@@ -390,12 +390,15 @@ Future<Map<String, Object?>> runMangaAudioPackageImport(
         continue;
       }
       cancel?.throwIfCancelled();
-      final String? problem = await _verifyVolumeFiles(staging, o.plan.volume);
-      if (problem != null) {
+      if (!await mediaPackageGroupMatches(
+        stagingDir: staging.path,
+        groupDir: o.plan.volume.dir,
+        files: o.plan.volume.files,
+      )) {
         o
           ..status = 'failed'
           ..code = 'package_corrupt'
-          ..reason = problem;
+          ..reason = '这一卷的文件与包清单对不上（包损坏或被改过）';
       }
     }
     cancel?.throwIfCancelled();
@@ -472,34 +475,6 @@ Future<Map<String, Object?>> runMangaAudioPackageImport(
   }
 }
 
-/// 核对一卷解出来的文件：数量、字节与整体摘要都要与包清单一致。不一致返回说明。
-Future<String?> _verifyVolumeFiles(
-  Directory staging,
-  MangaAudioPackageVolume volume,
-) async {
-  final Directory dir = Directory(p.join(staging.path, 'volumes', volume.id));
-  if (!await dir.exists()) return '包里没有这一卷的文件';
-  final Map<String, String> digests = <String, String>{};
-  int bytes = 0;
-  await for (final FileSystemEntity e in listTree(
-    dir.path,
-    followLinks: true,
-  )) {
-    if (e is! File) continue;
-    final String rel = p.posix.joinAll(
-      p.split(p.relative(e.path, from: staging.path)),
-    );
-    digests[rel] = await ffcSha256File(e.path);
-    bytes += await e.length();
-  }
-  if (digests.length != volume.files.count ||
-      bytes != volume.files.bytes ||
-      mangaAudioPackageFilesDigest(digests) != volume.files.sha256) {
-    return '这一卷的文件与包清单对不上（包损坏或被改过）';
-  }
-  return null;
-}
-
 String _sha1Of(String text) => sha1.convert(utf8.encode(text)).toString();
 
 /// 导入一卷；失败时只回滚这一卷已做的步骤，结局记进 [o]。
@@ -534,7 +509,7 @@ Future<void> _importVolume(
       bookKey = o.plan.bookKey!;
       final String? busyReason = busy?.call(bookKey);
       if (busyReason != null) {
-        throw MangaAudioPackageException('busy', busyReason);
+        throw MediaPackageException('busy', busyReason);
       }
     } else {
       // 计划是读包时定的：之后（本机别处导入 / 另一次导入刚结束）本机可能已经有了这
@@ -546,7 +521,7 @@ Future<void> _importVolume(
       if (now.kind == MangaPackageMatchKind.existing ||
           (now.kind == MangaPackageMatchKind.conflict &&
               o.plan.match.kind == MangaPackageMatchKind.create)) {
-        throw const MangaAudioPackageException(
+        throw const MediaPackageException(
           'plan_stale',
           '读包之后本机已经有了这一卷（别处刚导入过），重新读包再导入',
         );
@@ -575,7 +550,7 @@ Future<void> _importVolume(
       if (payload == null ||
           payload.images.length != volume.pageCount ||
           mangaPayloadContentSignature(payload) != volume.content) {
-        throw const MangaAudioPackageException(
+        throw const MediaPackageException(
           'content_mismatch',
           '导入后的页数 / OCR 与包清单不一致',
         );
@@ -584,7 +559,7 @@ Future<void> _importVolume(
     await mangaAudioWriteGate.run(bookKey, () async {
       try {
         if ((o.created ? null : busy?.call(bookKey)) case final String reason) {
-          throw MangaAudioPackageException('busy', reason);
+          throw MediaPackageException('busy', reason);
         }
         o.bookKey = bookKey;
         journal
@@ -661,7 +636,7 @@ Future<void> _importVolume(
             manifestFile: manifestFile,
           );
           if (!check.ok) {
-            throw MangaAudioPackageException(
+            throw MediaPackageException(
               'audio_invalid',
               '成品清单校验没过（${check.failure!.name}）',
               details: check.missingFiles,
@@ -697,8 +672,8 @@ Future<void> _importVolume(
       ..created = false
       ..scriptWritten = false
       ..audioWritten = false
-      ..code = e is MangaAudioPackageException ? e.code : 'internal'
-      ..reason = e is MangaAudioPackageException ? e.message : '$e';
+      ..code = e is MediaPackageException ? e.code : 'internal'
+      ..reason = e is MediaPackageException ? e.message : '$e';
   } on Error {
     // 原生库加载失败（硬依赖）与程序错误不记成「这一卷导入失败」：已落下的改动照样回滚，
     // 错误原样上抛（BUG-5813）。
@@ -728,7 +703,7 @@ Future<void> _restoreDir(Directory target, String? backup) async {
 /// 系列在本机重建：成员卷里已在本机某系列里的，用那个系列；否则以系列名建（或复用
 /// 同名）合集，身份 `collection:<id>`。还不属于任何系列的成员卷进合集（显式关联的
 /// 系列写 `series-links.json`），档案按 [mergeImportedSeriesProfile] 合并、成员按包里
-/// 顺序并入。返回撤销日志条目；没有导入成功的成员卷返回 null。
+/// 顺序并入；头像图片落进本机头像目录。返回撤销日志条目；没有导入成功的成员卷返回 null。
 Future<Map<String, Object?>?> _importSeries(
   AudioProductionHost host,
   Directory staging,
@@ -810,15 +785,67 @@ Future<Map<String, Object?>?> _importSeries(
         },
     ]);
   }
-  final SeriesCastProfile after = await store.update(seriesKey, (
-    SeriesCastProfile profile,
-  ) {
-    entry['before'] = jsonDecode(jsonEncode(profile.toJson()));
-    if (incoming != null) mergeImportedSeriesProfile(profile, incoming);
-    mergeSeriesMemberOrder(profile.members, <String>[
-      for (final _VolumeOutcome o in members) o.bookKey!,
-    ]);
-  });
+  final CastAvatarImport avatars = await CastAvatarImport.open(
+    host,
+    stagingDir: staging,
+    layers: <CastAvatars>[?incoming?.voices.avatars],
+    volumes: <String, CastAvatarPackageVolume>{
+      for (final _VolumeOutcome o in outcomes)
+        o.plan.volume.id: (
+          bookKey: o.status == 'imported' ? o.bookKey : null,
+          origin: CastAvatarOrigin(
+            title: o.plan.volume.title,
+            content: mangaCastOriginContent(
+              blocks: o.plan.volume.blocks,
+              signature: o.plan.volume.content,
+            ),
+          ),
+        ),
+    },
+  );
+  if (incoming != null) {
+    final CastAvatars localized = avatars.unpack(incoming.voices.avatars);
+    incoming.voices.avatars
+      ..clear()
+      ..addAll(localized);
+  }
+  final List<String> seriesBooks = await seriesMemberBooks(host, seriesKey);
+  List<String> installed = const <String>[];
+  Set<String> replaced = const <String>{};
+  final SeriesCastProfile after;
+  try {
+    after = await store.update(seriesKey, (SeriesCastProfile profile) async {
+      entry['before'] = jsonDecode(jsonEncode(profile.toJson()));
+      final Set<String> previous = castAvatarFiles(<CastAvatars>[
+        profile.voices.avatars,
+      ]);
+      if (incoming != null) mergeImportedSeriesProfile(profile, incoming);
+      mergeSeriesMemberOrder(profile.members, <String>[
+        for (final _VolumeOutcome o in members) o.bookKey!,
+      ]);
+      // 等着的头像（这个包带来的、以前导入留下的）：那一卷已经在系列里的对上。
+      resolvePendingCastAvatars(
+        profile.voices.avatars,
+        await castAvatarOriginCandidates(
+          host,
+          seriesBooks,
+          pendingCastAvatarOrigins(profile.voices.avatars),
+        ),
+      );
+      final List<CastAvatars> merged = <CastAvatars>[profile.voices.avatars];
+      replaced = previous.difference(castAvatarFiles(merged));
+      installed = avatars.usedBy(merged);
+      // 图片先落盘、档案后存：先登记，中途抛出撤销也删得掉。
+      entry['avatarFiles'] = installed;
+      await avatars.install(installed);
+    });
+  } catch (_) {
+    await avatars.discard(installed);
+    rethrow;
+  }
+  await deleteUnusedCastAvatars(host, replaced, <CastAvatars>[
+    after.voices.avatars,
+  ]);
   entry['after'] = after.toJson();
   return entry;
 }
@@ -990,12 +1017,19 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
               before,
             );
             if (untouched && !keepsMember && previous != null) {
-              _replaceProfile(profile, previous);
+              profile.assignFrom(previous);
             } else {
               if (!untouched) kept.add(seriesKey);
               profile.members.removeWhere(deletedVolumes.contains);
             }
           });
+        }
+        if (seriesKey != null && s['avatarFiles'] is List) {
+          await deleteUnusedCastAvatars(
+            host,
+            (s['avatarFiles']! as List<Object?>).whereType<String>(),
+            <CastAvatars>[(await store.load(seriesKey)).voices.avatars],
+          );
         }
         final Map<int, List<CollectionMemberKey>> leaving =
             <int, List<CollectionMemberKey>>{};
@@ -1041,31 +1075,4 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
       );
     },
   );
-}
-
-void _replaceProfile(SeriesCastProfile target, SeriesCastProfile source) {
-  target.roster
-    ..clear()
-    ..addAll(source.roster);
-  target.voices
-    ..defaultVoice = source.voices.defaultVoice
-    ..narrationVoice = source.voices.narrationVoice;
-  target.voices.byCharacter
-    ..clear()
-    ..addAll(source.voices.byCharacter);
-  target.voices.byCharacterKind
-    ..clear()
-    ..addAll(source.voices.byCharacterKind);
-  target.voices.retryVoices
-    ..clear()
-    ..addAll(source.voices.retryVoices);
-  target.members
-    ..clear()
-    ..addAll(source.members);
-  target.substitutions
-    ..clear()
-    ..addAll(source.substitutions);
-  target
-    ..defaultSeed = source.defaultSeed
-    ..title = source.title;
 }

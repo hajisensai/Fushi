@@ -52,6 +52,13 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
+      'bookKey of a volume not exported together',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._sources':
+      'image file name in the avatar directory',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._volumes':
+      'volume label written in the package manifest',
   // 归档前批量解析真实路径的结果：键是调用方给的磁盘路径归一后的文本（platformPathKey）。
   '../packages/fushi_engine/lib/storage/real_path_resolver.dart#RealPathResolver._identities':
       'normalized absolute file path (platformPathKey)',

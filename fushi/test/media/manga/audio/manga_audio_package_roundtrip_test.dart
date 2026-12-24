@@ -11,12 +11,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show registerMangaAudio;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
+import 'package:fushi/src/media/package/media_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart';
@@ -26,10 +28,12 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256Bytes;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart'
     show MangaAnnotateRunSummary;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
+import 'package:fushi_engine/utils/archive/media_package.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
@@ -37,6 +41,7 @@ import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart'
     show kNativeZipInMemoryDeflateBytes;
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 class _Session implements AudiobookSession {
@@ -221,6 +226,81 @@ Future<void> _seedSource(_Host host, Directory root) async {
       profile.voices.byCharacter['太郎'] = 'voice-taro';
     },
   );
+}
+
+/// 只有一页的另一卷漫画（同一系列里没跟着导出的那一卷）。返回 bookKey。
+Future<String> _seedOtherVolume(_Host host, Directory root) async {
+  final Directory dir = Directory(p.join(root.path, 'vol2'))
+    ..createSync(recursive: true);
+  File(p.join(dir.path, 'manga.json')).writeAsStringSync(
+    jsonEncode(<String, Object?>{
+      'pages': <Object?>[
+        <String, Object?>{
+          'url': 'p0.jpg',
+          'width': 100,
+          'height': 100,
+          'blocks': <Object?>[_block('二巻目')],
+        },
+      ],
+    }),
+  );
+  const String bookKey = 'vol-2';
+  await host.database.insertEpubBook(
+    EpubBooksCompanion.insert(
+      bookKey: bookKey,
+      title: '第2巻',
+      epubPath: 'manga.json',
+      extractDir: rootRegistry.toStored(dir.path),
+      chapterCount: 1,
+      chaptersJson: '[]',
+      importedAt: 1000,
+      format: const Value<String>('manga'),
+    ),
+  );
+  return bookKey;
+}
+
+Uint8List _png(int side) => img.encodePng(img.Image(width: side, height: side));
+
+/// 源设备的系列档案里：太郎从导出的这一卷起一张、从没导出的第 2 卷起一张，花子一张图片
+/// 已经丢了的。
+Future<void> _seedAvatars(_Host host, Directory root) async {
+  final String other = await _seedOtherVolume(host, root);
+  final String seriesKey = (await resolveSeriesKey(host, _bookKey))!;
+  await host.database.addToCollection(
+    seriesCollectionId(seriesKey)!,
+    MediaKind.epub,
+    (await host.database.resolveEpubBookUid(other))!,
+  );
+  final Directory dir = ttsCastAvatarDirFor(host)..createSync(recursive: true);
+  File(p.join(dir.path, '111.png')).writeAsBytesSync(_png(8));
+  File(p.join(dir.path, '222.png')).writeAsBytesSync(_png(16));
+  await seriesCastStoreFor(host).update(seriesKey, (SeriesCastProfile profile) {
+    final CastAvatars avatars = profile.voices.avatars;
+    addCastAvatar(
+      avatars,
+      '太郎',
+      const CastAvatar(file: '111.png', book: _bookKey, section: 1),
+    );
+    addCastAvatar(
+      avatars,
+      '太郎',
+      CastAvatar(file: '222.png', book: other, section: 0),
+    );
+    addCastAvatar(
+      avatars,
+      '花子',
+      const CastAvatar(file: 'gone.png', book: _bookKey, section: 0),
+    );
+  });
+}
+
+List<String> _avatarFiles(_Host host) {
+  final Directory dir = ttsCastAvatarDirFor(host);
+  return <String>[
+    if (dir.existsSync())
+      for (final FileSystemEntity e in dir.listSync()) p.basename(e.path),
+  ]..sort();
 }
 
 void main() {
@@ -479,7 +559,7 @@ void main() {
     final File kept = await retireOne(source);
     final String path = await exportPackage();
     final Directory unpacked = Directory(p.join(tmp.path, 'unpacked'));
-    await extractMangaAudioPackageZip(zipPath: path, outputDir: unpacked.path);
+    await extractMediaPackageZip(zipPath: path, outputDir: unpacked.path);
     for (final FileSystemEntity e in unpacked.listSync(recursive: true)) {
       expect(e.path, isNot(contains('old.m4a')));
       if (e is File && e.path.endsWith('.json')) {
@@ -577,7 +657,213 @@ void main() {
     );
   });
 
+  group('角色头像', () {
+    Future<SeriesCastProfile> importInto(
+      _Host host,
+      String path,
+      String runId,
+    ) async {
+      final Map<String, Object?> result = await runMangaAudioPackageImport(
+        host,
+        await planMangaAudioPackageImport(host, path),
+        runId: runId,
+      );
+      expect(result['imported'], 1, reason: '$result');
+      return seriesCastStoreFor(host).load(
+        ((result['series']! as List<Object?>).single!
+                as Map<String, Object?>)['seriesKey']!
+            as String,
+      );
+    }
+
+    /// 解开 [path]、让 [edit] 改系列档案与暂存目录，再打成一个新包。
+    Future<String> rewrite(
+      String path,
+      void Function(Map<String, Object?> voices, Directory dir) edit,
+    ) async {
+      final Directory dir = Directory(p.join(tmp.path, 'rewrite'));
+      await extractMediaPackageZip(zipPath: path, outputDir: dir.path);
+      final File series = File(
+        p.join(dir.path, 'series', 's1.series-cast.json'),
+      );
+      final Map<String, Object?> json =
+          jsonDecode(series.readAsStringSync()) as Map<String, Object?>;
+      edit(json['voices']! as Map<String, Object?>, dir);
+      series.writeAsStringSync(jsonEncode(json));
+      final String out = p.join(tmp.path, 'new$kMangaAudioPackageExtension');
+      await writeMediaPackageZip(
+        outputPath: out,
+        entries: <MediaPackageZipEntry>[
+          for (final FileSystemEntity e in dir.listSync(recursive: true))
+            if (e is File)
+              MediaPackageZipEntry.file(
+                p.split(p.relative(e.path, from: dir.path)).join('/'),
+                e.path,
+              ),
+        ],
+      );
+      return out;
+    }
+
+    test('图片随包走、起用卷章对得上；没导出的卷先等着，那一卷进了系列再对上；撤销清干净', () async {
+      await _seedAvatars(source, Directory(p.join(tmp.path, 'a')));
+      final String path = await exportPackage();
+      final String series = (await readMediaPackageText(
+        path,
+        'series/s1.series-cast.json',
+      ))!;
+      for (final String leaked in <String>[_bookKey, 'vol-2', '111.png']) {
+        expect(series, isNot(contains(leaked)), reason: '不带源设备的身份');
+      }
+      expect(series, isNot(contains('花子')), reason: '图片没了的不带');
+
+      final SeriesCastProfile profile = await importInto(target, path, 'av');
+      final String newKey = (await targetDb.getAllEpubBooks()).single.bookKey;
+      expect(profile.voices.avatars.keys, <String>['太郎']);
+      final List<CastAvatar> taro = profile.voices.avatars['太郎']!;
+      final Directory dir = ttsCastAvatarDirFor(target);
+      expect(taro, hasLength(2));
+      expect(taro.first.book, newKey);
+      expect(taro.first.section, 1);
+      expect(
+        ttsCastAvatarFile(dir, taro.first.file)!.readAsBytesSync(),
+        _png(8),
+      );
+      expect(taro.last.origin?.title, '第2巻');
+      expect(
+        ttsCastAvatarFile(dir, taro.last.file)!.readAsBytesSync(),
+        _png(16),
+      );
+      expect(_avatarFiles(target), hasLength(2));
+      expect(
+        castAvatarAt(taro, book: newKey, section: 0, volumes: <String>[newKey]),
+        taro.first,
+      );
+
+      expect(
+        (await revertMangaAudioPackageImport(target, 'av')).status,
+        'done',
+      );
+      expect(_avatarFiles(target), isEmpty);
+      expect(
+        (await seriesCastStoreFor(
+          target,
+        ).load(profile.seriesKey)).voices.avatars,
+        isEmpty,
+      );
+
+      // 再导一次，这回第 2 卷随后也进了书库。
+      final SeriesCastProfile again = await importInto(target, path, 'av2');
+      final String key = (await targetDb.getAllEpubBooks()).single.bookKey;
+      final String other = await _seedOtherVolume(
+        target,
+        Directory(p.join(tmp.path, 'b')),
+      );
+      await loadTtsCastVolumes(target, key, again);
+      expect(
+        again.voices.avatars['太郎']!.last.isPending,
+        isTrue,
+        reason: '还不在这个系列里，排不了先后',
+      );
+      await targetDb.addToCollection(
+        seriesCollectionId(again.seriesKey)!,
+        MediaKind.epub,
+        (await targetDb.resolveEpubBookUid(other))!,
+      );
+      await loadTtsCastVolumes(target, key, again);
+      for (final SeriesCastProfile s in <SeriesCastProfile>[
+        again,
+        await seriesCastStoreFor(target).load(again.seriesKey),
+      ]) {
+        final CastAvatar resolved = s.voices.avatars['太郎']!.last;
+        expect(resolved.isPending, isFalse);
+        expect(resolved.book, other);
+      }
+    });
+
+    test('本机同一起点已有的优先，用不上的图片不落盘；撤销放回原来的头像', () async {
+      await _seedAvatars(source, Directory(p.join(tmp.path, 'a')));
+      final String path = await exportPackage();
+      final String seriesKey = (await resolveSeriesKey(source, _bookKey))!;
+      Future<Map<String, Object?>> voices() async =>
+          (await seriesCastStoreFor(source).load(seriesKey)).voices.toJson();
+      final Map<String, Object?> before = await voices();
+      final List<String> files = _avatarFiles(source);
+      await importInto(source, path, 'same');
+      expect(await voices(), before);
+      expect(_avatarFiles(source), files);
+
+      // 本机少了一张：导入只补这一张；撤销把档案和文件都放回导入前。
+      await seriesCastStoreFor(source).update(
+        seriesKey,
+        (SeriesCastProfile s) => s.voices.avatars['太郎']!.removeAt(0),
+      );
+      final Map<String, Object?> partial = await voices();
+      final SeriesCastProfile filled = await importInto(source, path, 'fill');
+      expect(filled.voices.avatars['太郎'], hasLength(2));
+      expect(_avatarFiles(source), hasLength(files.length + 1));
+      expect(
+        (await revertMangaAudioPackageImport(source, 'fill')).status,
+        'done',
+      );
+      expect(await voices(), partial);
+      expect(_avatarFiles(source), files);
+    });
+
+    test('旧包（有记录没图片）照常导入，记录不写进本机', () async {
+      await _seedAvatars(source, Directory(p.join(tmp.path, 'a')));
+      final String old = await rewrite(await exportPackage(), (
+        Map<String, Object?> voices,
+        Directory dir,
+      ) {
+        Directory(p.join(dir.path, 'cast')).deleteSync(recursive: true);
+        voices['avatars'] = <String, Object?>{
+          '太郎': <Object?>[
+            <String, Object?>{'file': '111.png', 'book': 'v1', 'section': 1},
+          ],
+        };
+      });
+      final SeriesCastProfile profile = await importInto(target, old, 'old');
+      expect(profile.voices.byCharacter['太郎'], 'voice-taro');
+      expect(profile.voices.avatars, isEmpty);
+      expect(_avatarFiles(target), isEmpty);
+    });
+
+    test('恶意包：越界名字、不认识的卷、不是图片的文件都不进本机', () async {
+      await _seedAvatars(source, Directory(p.join(tmp.path, 'a')));
+      final String evil = await rewrite(await exportPackage(), (
+        Map<String, Object?> voices,
+        Directory dir,
+      ) {
+        final String avatars = p.join(dir.path, 'cast', 'avatars');
+        File(p.join(avatars, 'a3.png')).writeAsStringSync('not an image');
+        File(p.join(avatars, 'other.png')).writeAsBytesSync(_png(8));
+        voices['avatars'] = <String, Object?>{
+          '太郎': <Object?>[
+            for (final (int i, String file) in <String>[
+              '../../volumes/v1/pages/p0.jpg',
+              r'..\..\package.json',
+              '/etc/passwd',
+              'other.png',
+              'A1.PNG',
+              'a3.png',
+              'a99.png',
+            ].indexed)
+              <String, Object?>{'file': file, 'book': 'v1', 'section': i},
+            <String, Object?>{'file': 'a1.png', 'book': 'v9', 'section': 0},
+            <String, Object?>{'file': 'a2.png', 'book': 'v1', 'section': 9},
+          ],
+        };
+      });
+      final SeriesCastProfile profile = await importInto(target, evil, 'evil');
+      final CastAvatar only = profile.voices.avatars['太郎']!.single;
+      expect(only.section, 9);
+      expect(_avatarFiles(target), <String>[only.file]);
+    });
+  });
+
   test('落库中途出错：已落库的部分照样写进撤销日志、能撤干净', () async {
+    await _seedAvatars(source, Directory(p.join(tmp.path, 'a')));
     final String path = await exportPackage();
     expect(await targetDb.getAllMediaCollections(), isEmpty);
     // 新建的合集在空库里 id = 1：把它的系列档案位置占成目录，系列这一步写档案必然失败。
@@ -599,6 +885,7 @@ void main() {
     );
     final List<EpubBookRow> books = await targetDb.getAllEpubBooks();
     expect(books, hasLength(1), reason: '卷已经落库');
+    expect(_avatarFiles(target), isEmpty, reason: '档案没存成，不留孤儿图片');
     expect(await targetDb.getAllMediaCollections(), hasLength(1));
 
     final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
@@ -640,10 +927,10 @@ void main() {
     );
     // 把一个音频条目换掉内容，清单不动。
     final String tampered = p.join(tmp.path, 'tampered.zip');
-    await writeMangaAudioPackageZip(
+    await writeMediaPackageZip(
       outputPath: tampered,
-      entries: <MangaPackageZipEntry>[
-        MangaPackageZipEntry.bytes(
+      entries: <MediaPackageZipEntry>[
+        MediaPackageZipEntry.bytes(
           kMangaAudioPackageManifestName,
           utf8.encode(plan.manifest.encode()),
         ),
@@ -686,8 +973,8 @@ void main() {
         run: (MangaAudioPackageTask task) async => <String, Object?>{},
       ),
       throwsA(
-        isA<MangaAudioPackageException>().having(
-          (MangaAudioPackageException e) => e.code,
+        isA<MediaPackageException>().having(
+          (MediaPackageException e) => e.code,
           'code',
           'export_running',
         ),
@@ -754,8 +1041,8 @@ void main() {
       },
     );
     Matcher importRunning() => throwsA(
-      isA<MangaAudioPackageException>().having(
-        (MangaAudioPackageException e) => e.code,
+      isA<MediaPackageException>().having(
+        (MediaPackageException e) => e.code,
         'code',
         'import_running',
       ),
@@ -894,8 +1181,8 @@ void main() {
     await expectLater(
       planMangaAudioPackageImport(target, junk.path),
       throwsA(
-        isA<MangaAudioPackageException>().having(
-          (MangaAudioPackageException e) => e.code,
+        isA<MediaPackageException>().having(
+          (MediaPackageException e) => e.code,
           'code',
           'package_invalid',
         ),
@@ -1013,37 +1300,35 @@ void main() {
     }
     final String out = p.join(tmp.path, 'big.zip');
     int reported = 0;
-    await writeMangaAudioPackageZip(
+    await writeMediaPackageZip(
       outputPath: out,
-      entries: <MangaPackageZipEntry>[
+      entries: <MediaPackageZipEntry>[
         for (final String name in names)
-          MangaPackageZipEntry.file(
-            name,
-            p.join(tmp.path, name),
-            volumeId: 'v1',
-          ),
+          MediaPackageZipEntry.file(name, p.join(tmp.path, name), group: 'v1'),
       ],
-      manifestTemplate: const MangaAudioPackageManifest(
-        createdAt: 1,
-        app: 'test',
-        series: <MangaAudioPackageSeries>[],
-        volumes: <MangaAudioPackageVolume>[
-          MangaAudioPackageVolume(
-            id: 'v1',
-            title: 't',
-            pageCount: 1,
-            blocks: 0,
-            ocr: '',
-            content: '',
-            voices: <String>[],
-            files: MangaAudioPackageFiles(count: 0, bytes: 0, sha256: ''),
-          ),
-        ],
+      manifest: const MangaAudioPackageManifestWriter(
+        MangaAudioPackageManifest(
+          createdAt: 1,
+          app: 'test',
+          series: <MangaAudioPackageSeries>[],
+          volumes: <MangaAudioPackageVolume>[
+            MangaAudioPackageVolume(
+              id: 'v1',
+              title: 't',
+              pageCount: 1,
+              blocks: 0,
+              ocr: '',
+              content: '',
+              voices: <String>[],
+              files: MediaPackageFiles(count: 0, bytes: 0, sha256: ''),
+            ),
+          ],
+        ),
       ),
       onBytes: (int n) => reported += n,
     );
     expect(reported, size * 2);
-    final MangaAudioPackageFiles files = (await readMangaAudioPackageManifest(
+    final MediaPackageFiles files = (await readMangaAudioPackageManifest(
       out,
     )).volumes.single.files;
     expect(files.count, 2);
@@ -1051,13 +1336,13 @@ void main() {
     final String digest = ffcSha256Bytes(data);
     expect(
       files.sha256,
-      mangaAudioPackageFilesDigest(<String, String>{
+      mediaPackageFilesDigest(<String, String>{
         for (final String name in names) name: digest,
       }),
     );
     // 解包逐条核对 CRC。
     final String unpacked = p.join(tmp.path, 'unpacked');
-    await extractMangaAudioPackageZip(zipPath: out, outputDir: unpacked);
+    await extractMediaPackageZip(zipPath: out, outputDir: unpacked);
     for (final String name in names) {
       expect(
         ffcSha256Bytes(File(p.join(unpacked, name)).readAsBytesSync()),
@@ -1150,8 +1435,8 @@ void main() {
         run: (MangaAudioPackageTask task) async => <String, Object?>{},
       ),
       throwsA(
-        isA<MangaAudioPackageException>().having(
-          (MangaAudioPackageException e) => e.code,
+        isA<MediaPackageException>().having(
+          (MediaPackageException e) => e.code,
           'code',
           'export_running',
         ),
@@ -1165,8 +1450,8 @@ void main() {
         run: (MangaAudioPackageTask task) async => <String, Object?>{},
       ),
       throwsA(
-        isA<MangaAudioPackageException>().having(
-          (MangaAudioPackageException e) => e.code,
+        isA<MediaPackageException>().having(
+          (MediaPackageException e) => e.code,
           'code',
           'export_running',
         ),

@@ -922,6 +922,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
 
   /// 「某卷 · 某章」：本书写到章名，别的卷只写书名（章名要打开那本书才知道）。
   String _avatarStartLabel(CastAvatar avatar) {
+    if (avatar.origin case final CastAvatarOrigin origin) {
+      return t.audiobook_studio_cast_avatar_missing_volume(title: origin.title);
+    }
     if (avatar.book != widget.bookKey) {
       final String? title = _volumes
           .where((TtsCastVolume v) => v.bookKey == avatar.book)

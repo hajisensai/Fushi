@@ -41,7 +41,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show MangaAudioRegistration, kMangaAudioExternalOwed, loadMangaAudio;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart';
-import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
+import 'package:fushi/src/media/package/media_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
@@ -337,7 +337,7 @@ class _MangaAudioPackageExportPageState
         ],
         busy: mangaAudioPackageBusyCheck(widget.appModel, packages: _tasks),
       );
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       if (mounted) setState(() => _starting = false);
       FushiToast.show(
         msg: mangaAudioPackageErrorText(e.code),
@@ -360,7 +360,7 @@ class _MangaAudioPackageExportPageState
           cancel: task.cancelToken,
         ),
       );
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       if (mounted) setState(() => _starting = false);
       FushiToast.show(
         msg: mangaAudioPackageErrorText(e.code),
@@ -556,7 +556,7 @@ class _MangaAudioPackageImportPageState
         busy: mangaAudioPackageBusyCheck(widget.appModel, packages: _tasks),
       );
       if (mounted) setState(() => _plan = plan);
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       if (mounted) {
         setState(() => _planError = mangaAudioPackageErrorText(e.code));
       }
@@ -622,7 +622,7 @@ class _MangaAudioPackageImportPageState
           cancel: task.cancelToken,
         ),
       );
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       if (mounted) setState(() => _starting = false);
       FushiToast.show(
         msg: mangaAudioPackageErrorText(e.code),
