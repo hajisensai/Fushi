@@ -185,6 +185,13 @@ enum SchedRemoteFailureKind {
   /// (BUG-6029).
   noEvents,
 
+  /// A test batch ran and every error of it is the system refusing what the
+  /// tests need (sched_exes.dart SchedNodeFaultScan: a junction it may not
+  /// follow, no DPAPI key, a program the shell did not find): the node lacks
+  /// that, so its units go elsewhere, once, and it takes no unit that asks
+  /// for it for a while (BUG-6497). It works otherwise: nothing against it.
+  lacks,
+
   /// worker_prepare failed for this snapshot's dependencies (pub get could
   /// not fetch, Flutter mismatch, native build): jobs with the same
   /// prepareKey avoid this node for a while.

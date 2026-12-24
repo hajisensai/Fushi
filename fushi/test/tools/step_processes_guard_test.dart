@@ -85,6 +85,16 @@ const List<_Allowed> _allowed = <_Allowed>[
   ),
   (
     call: _start,
+    file: 'tool/sched/sched_exes.dart',
+    anchor: "'-NonInteractive'",
+    why: _Why.probe,
+    reason:
+        'the DPAPI / WMI ability probes: one PowerShell statement that '
+        'starts nothing, its exit awaited under a bounded timeout that '
+        'kills it',
+  ),
+  (
+    call: _start,
     file: 'tool/sched/sched_dist_job.dart',
     anchor: "'hash-object'",
     why: _Why.probe,
