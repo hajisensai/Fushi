@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_corpus.dart';
+import '../helpers/source_guard.dart';
 
 // 「静态能力位 + 当场探测」成对覆盖守卫（BUG-4122）。
 //
@@ -55,10 +56,10 @@ Map<String, String> _delegatingClassBodies(String source) {
     multiLine: true,
   );
   for (final RegExpMatch m in decl.allMatches(source)) {
-    final int end = source.indexOf('\n}', m.start);
-    bodies[m.group(1)!] = source.substring(
+    bodies[m.group(1)!] = balancedBlockFrom(
+      source,
       m.start,
-      end < 0 ? source.length : end,
+      what: 'class ${m.group(1)} extends DelegatingAnkiRepository',
     );
   }
   return bodies;

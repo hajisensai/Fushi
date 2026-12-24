@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final java = File(
     'android/app/src/main/java/app/fushi/reader/AnkiChannelHandler.java',
@@ -129,10 +131,10 @@ void main() {
     final vm = File('lib/src/anki/anki_view_model.dart').readAsStringSync();
 
     test('不再用 orElse 退到清单第一个', () {
-      final int start = vm.indexOf('Future<LapisSetupResult> createLapisSetup');
-      expect(start, greaterThan(-1));
-      final int end = vm.indexOf('_lapisSetupFailure(Object e)', start);
-      final String body = vm.substring(start, end > start ? end : vm.length);
+      final String body = methodBody(
+        vm,
+        'Future<LapisSetupResult> createLapisSetup(',
+      );
       // 钉的是「取清单第一个」（`.first` / `.firstOrNull`），不是子串：
       // `(?!Where)` 只放过合法的按条件查找 `firstWhere*(...)`（其 orElse 里再写
       // `.first` 仍会被抓到），`\s*` 容忍 dart format 在 `.` 前后换行（format 前
