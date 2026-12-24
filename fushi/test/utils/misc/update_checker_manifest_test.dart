@@ -1,6 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/updates/release_model.dart';
+import 'package:fushi_engine/utils/misc/resumable_downloader.dart'
+    show ResumableDownloadIntegrityException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
@@ -270,6 +274,91 @@ void main() {
       )!;
       expect(release['tag_name'], 'v0.10.1-debug.162+abc1234');
       expect(releaseMatchesUpdateChannel(release, UpdateChannel.debug), isTrue);
+    });
+
+    // BUG-6455：清单的 sha256 / size 丢在重建这一步，走清单的更新包就没有哈希可比。
+    group('清单里的 sha256 / size 一路传到下载校验', () {
+      const String name = 'fushi-0.10.2-windows-setup.exe';
+      final List<int> published = <int>[0x4D, 0x5A, 1, 2, 3, 4, 5, 6];
+      final String digest = sha256.convert(published).toString();
+
+      Future<UpdateAsset> selectFromManifest() async {
+        final UpdateReleaseSelection?
+        selection = await selectUpdateReleaseForCurrentPlatform(
+          <Map<String, dynamic>>[
+            buildReleaseFromManifest(
+              _manifestJson(
+                tag: 'v0.10.2',
+                version: '0.10.2',
+                channel: 'formal',
+                prerelease: false,
+                assets: <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'name': name,
+                    'browser_download_url':
+                        'https://github.com/hajisensai/fushi/releases/download/v0.10.2/$name',
+                    'size': published.length,
+                    'sha256': digest,
+                  },
+                ],
+              ),
+            )!,
+          ],
+          currentVersion: '0.10.1',
+          channel: UpdateChannel.stable,
+          updater: WindowsUpdater(),
+        );
+        return selection!.asset!;
+      }
+
+      Future<File> download(List<int> served) async {
+        final UpdateAsset asset = await selectFromManifest();
+        final Directory dir = await Directory.systemTemp.createTemp(
+          'fushi_manifest_digest_',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        return downloadUpdateAsset(
+          asset: asset,
+          version: '0.10.2',
+          updatesDir: dir,
+          candidateUrls: <String>[asset.url],
+          openUrl: (_, __) async => UpdateDownloadResponse.bytes(
+            statusCode: HttpStatus.ok,
+            body: served,
+            headers: <String, String>{
+              HttpHeaders.contentLengthHeader: '${served.length}',
+            },
+          ),
+        );
+      }
+
+      test('选出的资产带哈希与大小', () async {
+        final UpdateAsset asset = await selectFromManifest();
+        expect(asset.sha256Digest, digest);
+        expect(asset.sizeBytes, published.length);
+      });
+
+      test('内容相符的包登记为已验证（Windows 提权安装只认它）', () async {
+        final File file = await download(published);
+        expect(UpdateDownloadTrust.verifiedSha256For(file), digest);
+      });
+
+      test('大小相同、内容被换的包拒收', () async {
+        await expectLater(
+          download(<int>[...published.take(7), 0xFF]),
+          throwsA(isA<ResumableDownloadIntegrityException>()),
+        );
+      });
+
+      test('清单没有这两个字段时照旧没有哈希', () {
+        final Map<String, dynamic> asset =
+            (buildReleaseFromManifest(_manifestJson())!['assets']
+                    as List<dynamic>)
+                .cast<Map<String, dynamic>>()
+                .first;
+        expect(asset.containsKey('sha256'), isFalse);
+        expect(asset.containsKey('size'), isFalse);
+      });
     });
 
     test('unrecognized schemaVersion (future) safely returns null', () {

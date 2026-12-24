@@ -47,8 +47,9 @@ and is persisted PER ASSET so a later merge can compare platforms sitting at
 different sequences. Legacy manifests without the field degrade safely: the
 sequence is recovered from the tag (...-debug.5633+sha -> 5633), then from
 the top-level releaseSequence, and finally treated as unknown/oldest so a
-fresh publish supersedes it. The extra per-asset keys are ignored by the
-client (buildReleaseFromManifest reads only name + browser_download_url).
+fresh publish supersedes it. The client (buildReleaseFromManifest) reads the
+per-asset version stamp, dbSchemaVersion, size and sha256; the last two are what
+its downloader verifies the installer against.
 
 Reading/writing a file (not a git tree) keeps this offline-testable:
 fushi/test/tools/update_manifest_publish_race_test.dart drives this script
