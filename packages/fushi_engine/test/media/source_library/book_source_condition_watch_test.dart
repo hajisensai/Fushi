@@ -166,6 +166,28 @@ void main() {
     await until(() => emitted.last.containsKey('a'));
   });
 
+  test('重算做到一半时取消订阅：停在当前这本，不再探下一本', () async {
+    for (final String key in <String>['a', 'b', 'c']) {
+      await addBook(key);
+    }
+    late final StreamSubscription<Object?> sub;
+    final Completer<void> cancelled = Completer<void>();
+    // 探到第一本的那一刻取消：重算此时必然在途，不靠时间撞。
+    sub = watchBookSourceConditions(
+      db,
+      onProbe: (String key) {
+        probes.add(key);
+        if (!cancelled.isCompleted) cancelled.complete(sub.cancel());
+      },
+    ).listen(emitted.add);
+    await cancelled.future;
+    expect(probes, hasLength(1));
+    // 不取消的话，剩下两本在这段时间里早就探完了。
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(probes, hasLength(1));
+    expect(emitted, isEmpty);
+  });
+
   test('取消订阅：待触发的补算一并取消，之后的写入不再探盘', () async {
     await addBook('a');
     final StreamSubscription<Object?> sub = watch(
