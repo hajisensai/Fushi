@@ -17,7 +17,7 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
-/// 查词「目录 + 内容内搜索」真 app 实测（BUG-6378）：导入若干本 MDX → 查词 → 等目录空闲
+/// 查词「目录 + 内容内搜索」真 app 实测（BUG-6414）：导入若干本 MDX → 查词 → 等目录空闲
 /// 建完 → 目录菜单 → 搜索 → 下一处 → 关闭。耗时只打印（机器差异大），断言只看功能。
 ///
 /// 要先把 `kPopupTocSearchFeatureEnabled` 打开再编；关着时直接失败，不假装通过。跑法：

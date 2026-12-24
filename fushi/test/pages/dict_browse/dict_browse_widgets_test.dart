@@ -305,7 +305,7 @@ void main() {
     expect(s.readerExpanded, isTrue);
   });
 
-  testWidgets('宽屏翻阅层不认领 tab 主滚动控制器（查词左栏的滚动视图同时挂着，BUG-6379）', (
+  testWidgets('宽屏翻阅层不认领 tab 主滚动控制器（查词左栏的滚动视图同时挂着，BUG-6415）', (
     WidgetTester tester,
   ) async {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);

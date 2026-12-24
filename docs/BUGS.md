@@ -46,27 +46,54 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5632 条。点号进各自文件。
+> 共 5665 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6417](bugs/BUG-6417-collection-apply-deletes-standalone-member-work.md) | ✅ | ✅ | 合集建档 / 刮削落库会删掉自成一部作品的成员已刮好的资料 |
+| [BUG-6416](bugs/BUG-6416-srs-sync-ingest-per-slice-reopen.md) | ✅ | ✅ | 同步收段每 256 项重开整段、逐条进索引，收一次 4000 条笔记的导入要 37 秒以上 |
+| [BUG-6415](bugs/BUG-6415-dict-browse-shared-scroll-controller.md) | ✅ | ✅ | 宽屏词典翻阅与查词左栏共用一个滚动控制器，滚动条反复报错 |
+| [BUG-6414](bugs/BUG-6414-popup-toc-search-mdx-index-jank.md) | ✅ | ✅ | 查词目录 / 内容内搜索卡顿且「词性标签」目录来源失效，MDX 导入与建键表过慢 |
+| [BUG-6413](bugs/BUG-6413-apple-glass-lens-black-in-edge-fade.md) | ✅ | ✅ | Apple 外观分类栏切换时选中玻璃变成黑块 |
+| [BUG-6412](bugs/BUG-6412-closed-glass-menu-traps-tab.md) | ✅ | ✅ | 合着的锚点菜单把 Tab 键盘焦点困住，走不到主导航 |
+| [BUG-6411](bugs/BUG-6411-lyrics-selection-clip-first-sentence-only.md) | ✅ | ✅ | lyrics-selection-clip-first-sentence-only |
+| [BUG-6409](bugs/BUG-6409-local-screen-ocr-idle-close-during-decode.md) | ✅ | ✅ | 本机屏幕识别：连续识别时，截图还在解码，会话就可能被空闲计时器关掉、又重新加载模型 |
+| [BUG-6408](bugs/BUG-6408-macos-added-trust-roots-ignored.md) | 🚧 | 🚧 | macOS 上用 SecurityContext 追加的信任根不生效，证书链仍被判不受信 |
+| [BUG-6407](bugs/BUG-6407-windows-posix-rename-access-denied-under-contention.md) | 🚧 | 🚧 | Windows 并发读写同一个文件时，原子写的改名偶发「拒绝访问」 |
+| [BUG-6406](bugs/BUG-6406-raw-animated-size-zero-duration-relayout.md) | 🚧 | 🚧 | 墨水屏或减弱动态效果下，直接用 AnimatedSize 的地方会报「mutated in its own performLayout」 |
+| [BUG-6404](bugs/BUG-6404-data-root-copy-not-flushed-before-source-delete.md) | 🚧 | 🚧 | 跨盘搬数据目录：复制出的文件内容没有强制落盘就删源，紧接着断电可能丢数据 |
+| [BUG-6403](bugs/BUG-6403-delete-local-file-compares-path-text.md) | 🚧 | 🚧 | 删除条目并勾选「同时删除本地文件」时只比路径文本，会误删经另一条路径入库、还在用的文件 |
+| [BUG-6401](bugs/BUG-6401-host-collection-manifest-stale-on-external-write.md) | 🚧 | 🚧 | host-collection-manifest-stale-on-external-write |
+| [BUG-6400](bugs/BUG-6400-audiobook-panel-full-rebuild-per-second.md) | 🚧 | 🚧 | audiobook-panel-full-rebuild-per-second |
+| [BUG-6399](bugs/BUG-6399-player-profile-switch-stale-style.md) | 🚧 | 🚧 | player-profile-switch-stale-style |
+| [BUG-6398](bugs/BUG-6398-server-smoke-no-log-on-timeout.md) | 🚧 | 🚧 | server-smoke-no-log-on-timeout |
+| [BUG-6397](bugs/BUG-6397-anidb-sequel-duplicate-season-one.md) | 🚧 | 🚧 | anidb-sequel-duplicate-season-one |
+| [BUG-6396](bugs/BUG-6396-windows-engine-abort-while-commit-exhausted.md) | 🚧 | 🚧 | Windows 后台无操作时引擎 abort（系统提交内存几乎耗尽） |
+| [BUG-6395](bugs/BUG-6395-lookup-crash-false-report-on-clean-exit.md) | ✅ | ✅ | 弹窗开着时正常退出，下次启动被误报成查词闪退 |
+| [BUG-6394](bugs/BUG-6394-lyrics-selection-favorite-without-position.md) | 🚧 | 🚧 | lyrics-selection-favorite-without-position |
+| [BUG-6393](bugs/BUG-6393-ext-page-sentence-non-p-block.md) | ✅ | ✅ | 浏览器扩展：词不在 `<p>` 里（YouTube 标题等）时制卡没有句子 |
+| [BUG-6392](bugs/BUG-6392-popup-tail-render-repeated-style.md) | ✅ | ✅ | 查词弹窗补齐大词条时重复计算样式与排版 |
+| [BUG-6391](bugs/BUG-6391-dict-browse-duplicate-section-keys.md) | ✅ | ✅ | 词典翻阅索引页同名分段共用一个 key，报 Duplicate keys |
 | [BUG-6390](bugs/BUG-6390-cloudflare-verify-overwrites-login-session.md) | ✅ | ✅ | 过一次 Cloudflare 站点验证，已登录的漫画 / 小说源会掉登录 |
 | [BUG-6389](bugs/BUG-6389-extension-card-busy-overflow.md) | ✅ | ✅ | 扩展目录多列时安装进度条把卡片撑溢出 18px |
 | [BUG-6388](bugs/BUG-6388-sidecar-android-graphics-gaps.md) | ✅ | ✅ | 桌面端 Mihon 漫画源：解密 / 拼图页图打不开（AndroidCompat 缺 android.graphics 成员） |
 | [BUG-6387](bugs/BUG-6387-linux-webview-http-error-not-reported.md) | ✅ | ✅ | Linux 内嵌网页不上报 HTTP 错误（4xx / 5xx） |
 | [BUG-6386](bugs/BUG-6386-cloudflare-clearance-browser-user-agent.md) | ✅ | ✅ | Linux 上「站点验证」过了仍然被 Cloudflare 拦（WebView 冒充 Chrome 解题） |
 | [BUG-6385](bugs/BUG-6385-linux-webview-hover-key-lookup-dead.md) | ✅ | ✅ | Linux：小说 / 漫画按住 Shift 悬停查词无效（只能点击查词，视频字幕正常） |
-| [BUG-6384](bugs/BUG-6384-same-disc-via-two-paths-archive.md) | 🚧 | 🚧 | 同一张盘经两条路径入库时，归档其中一套会连带删掉另一套还在用的码流，事先不提示 |
+| [BUG-6384](bugs/BUG-6384-same-disc-via-two-paths-archive.md) | ✅ | ✅ | 同一张盘经两条路径入库时，归档其中一套会连带删掉另一套还在用的码流，事先不提示 |
 | [BUG-6383](bugs/BUG-6383-cross-domain-clearance-not-sent.md) | 🚧 | 🚧 | 漫画源的接口在另一个域名上被 Cloudflare 拦时，验证通过了仍一直要求验证 |
+| [BUG-6382](bugs/BUG-6382-srs-apkg-import-per-op-cost.md) | ✅ | ✅ | 导入 .apkg 按操作逐条写库、逐条触发，4000 条笔记要半分钟 |
+| [BUG-6381](bugs/BUG-6381-locked-work-blanks-stats.md) | ✅ | ✅ | 有作品上锁时统计中心的合计、阅读速度与会话流变空 |
 | [BUG-6380](bugs/BUG-6380-consistency-rerun-drops-pinned-evidence.md) | ✅ | ✅ | 改完专名表「只重跑写法统一」，会把付过费的 AI 校对整个作废重来 |
 | [BUG-6379](bugs/BUG-6379-fast-gate-selection-misses-dir-const-guards.md) | ✅ | ✅ | 快门选测漏选：守卫只写目录常量、文件名另外拼时，改被读文件选不中它 |
 | [BUG-6378](bugs/BUG-6378-srs-web-face-frozen-builtin-css.md) | 🚧 | 🚧 | 复习网页卡面沿用冻住的旧版内置样式，内置样式的修复到不了改过模板的用户 |
+| [BUG-6377](bugs/BUG-6377-yt-visitor-identity-window-limited.md) | ✅ | ✅ | yt-visitor-identity-window-limited |
 | [BUG-6376](bugs/BUG-6376-step-pipe-read-cancelled-on-thread-exit.md) | ✅ | ✅ | step-pipe-read-cancelled-on-thread-exit |
 | [BUG-6375](bugs/BUG-6375-managed-file-release-time-truncated-1ms-early.md) | 🚧 | 🚧 | managed-file-release-time-truncated-1ms-early |
 | [BUG-6374](bugs/BUG-6374-audiobook-update-never-resynced.md) | ✅ | ✅ | Changed audiobook (added chapters, new subtitles) never reaches the interconnect peer |
 | [BUG-6373](bugs/BUG-6373-data-root-move-back-to-default-refused.md) | ✅ | ✅ | 数据根搬到自定义位置后再也迁不回默认位置 |
 | [BUG-6372](bugs/BUG-6372-data-root-move-drags-platform-fixed.md) | ✅ | ✅ | 数据根搬走后浏览器扩展、扩展签名私钥、快捷方式图标等平台固定内容失效 |
-| [BUG-6371](bugs/BUG-6371-data-root-move-no-durable-journal.md) | 🚧 | 🚧 | 数据根同盘搬移到一半被强杀或断电：下次启动按旧根开出空库，看起来像全新安装，数据分散在两处 |
+| [BUG-6371](bugs/BUG-6371-data-root-move-no-durable-journal.md) | ✅ | ✅ | 数据根同盘搬移到一半被强杀或断电：下次启动按旧根开出空库，看起来像全新安装，数据分散在两处 |
 | [BUG-6370](bugs/BUG-6370-video-lookup-user-takeover-resume.md) | ✅ | ✅ | 查词中途用户自己播放又暂停，收起查词仍被续播 |
 | [BUG-6369](bugs/BUG-6369-settings-jump-bar-lazy-loop.md) | ✅ | ✅ | 设置页分组跳转条与懒加载列表互相推，停着也无休止重排 |
 | [BUG-6368](bugs/BUG-6368-manga-audio-uncovered-ocr-blocks-unreported.md) | ✅ | ✅ | manga-audio-uncovered-ocr-blocks-unreported |
@@ -88,11 +115,17 @@
 | [BUG-6352](bugs/BUG-6352-reader-content-language-not-effective.md) | ✅ | ✅ | reader-content-language-not-effective |
 | [BUG-6351](bugs/BUG-6351-cover-block-watermark-missing-long-title.md) | ✅ | ✅ | 封面色块标题背后的大字水印：长标题不画、短标题与前景标题叠字 |
 | [BUG-6350](bugs/BUG-6350-music-home-scroll-reset-on-plugin-change.md) | ✅ | ✅ | 音乐首页往下滚会弹回顶部：插件变更事件把整页换成加载态 |
+| [BUG-6349](bugs/BUG-6349-apple-row-dead-focus-node.md) | ✅ | ✅ | 焦点归外层管的列表行仍留一个取不到焦点的节点 |
+| [BUG-6348](bugs/BUG-6348-animated-size-freezes-after-reparent.md) | ✅ | ✅ | 尺寸动画途中换父节点后停在半截 |
+| [BUG-6347](bugs/BUG-6347-apple-video-chrome-low-contrast-custom-buttons.md) | ✅ | ✅ | Apple 外观播放器控制条在亮画面上看不清、按钮不是玻璃组件 |
+| [BUG-6346](bugs/BUG-6346-side-sheet-caption-halo-page-color.md) | ✅ | ✅ | 右侧面板盖住标题行时窗口按钮仍按底下页面取色 |
+| [BUG-6345](bugs/BUG-6345-apple-manga-settings-tabs-cut-off.md) | ✅ | ✅ | Apple 外观的漫画设置分类栏被折碎、最右一项截断 |
+| [BUG-6344](bugs/BUG-6344-apple-system-accent-not-followed.md) | ✅ | ✅ | Apple 外观选「跟随系统」却是黑白，纯黑系统色还会看不清 |
 | [BUG-6343](bugs/BUG-6343-home-collage-continue-block-in-widget-cell.md) | ✅ | ✅ | 首页「继续」在拼贴布局下错位、留白、条目重复 |
 | [BUG-6342](bugs/BUG-6342-srs-folded-hint-collapsed-width.md) | ✅ | ✅ | srs-folded-hint-collapsed-width |
 | [BUG-6341](bugs/BUG-6341-remote-dictionary-empty-unreachable.md) | ✅ | ✅ | 查词服务器全部断连且本机无结果时误报未找到词条 |
 | [BUG-6340](bugs/BUG-6340-windows-long-path-recursive-listing.md) | ✅ | ✅ | windows-long-path-recursive-listing |
-| [BUG-6339](bugs/BUG-6339-manga-audio-pages-shift-on-volume-update.md) | 🚧 | 🚧 | 漫画卷就地更新后有声漫画的演出稿与成品仍按旧页号对页 |
+| [BUG-6339](bugs/BUG-6339-manga-audio-pages-shift-on-volume-update.md) | ✅ | ✅ | 漫画卷就地更新后有声漫画的演出稿与成品仍按旧页号对页 |
 | [BUG-6338](bugs/BUG-6338-video-archive-unattributed-root-android.md) | ✅ | ✅ | 没有来源归属的视频在安卓上原件已删也不采用同步来的归档标记 |
 | [BUG-6337](bugs/BUG-6337-video-archive-settle-sync-probe-under-lock.md) | ✅ | ✅ | 视频归档标记落地时在主 isolate、同步状态锁内同步探测原件，网络盘卡住就连界面和互联 host 一起冻结 |
 | [BUG-6336](bugs/BUG-6336-overwrite-card-drops-game-origin.md) | ✅ | ✅ | 覆写卡片漏带游戏出处 |

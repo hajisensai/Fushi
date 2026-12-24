@@ -7,7 +7,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// BUG-6352：渐隐遮罩把子树画进离屏图层，里面的玻璃透镜取不到背景、折射出黑块。
+/// BUG-6413：渐隐遮罩把子树画进离屏图层，里面的玻璃透镜取不到背景、折射出黑块。
 void main() {
   final GlobalKey inside = GlobalKey();
 

@@ -1,4 +1,4 @@
-## BUG-6385 · 合集建档 / 刮削落库会删掉自成一部作品的成员已刮好的资料
+## BUG-6417 · 合集建档 / 刮削落库会删掉自成一部作品的成员已刮好的资料
 - **报告**：2026-12-23（视频首扫性能改造的复核发现）
 - **真实性**：✅ 真 bug。计划器（`packages/fushi_engine/lib/media/video/metadata/video_source_work_planner.dart:214`）把合集里解不出集号、又不是原盘标题的成员（放在剧集合集里的剧场版）另成一部作品，资料挂在它自己名下；而作品库落合集作品时按**合集全体视频成员**收口：`video_metadata_database_store.dart` 的 `_removeBookOwnedWorksForCollection`（修前约 982 行）删掉它们的作品行、一并删系列关系，`_promoteSoleMemberWork`（修前约 948 行）在恰好只有它挂着作品行时把那一行改成整个合集的，占位建档 `applyPlaceholders` 同样按全体成员。结果是每次给合集建档 / 刮削 / 收到互联端的合集资料，剧场版刮好的标题、简介、图就没了，只在同一轮首扫里碰巧又补回一条占位资料。互联落库的目标解析（`packages/fushi_engine/lib/sync/video_metadata_work_target.dart`）也把全体成员当成这部剧的。
 - **[x] ① 已修复** — 提交 `5bbe58e38bc`。「合集成员属不属于合集那部作品」收成一处判据 `videoBookBelongsToCollectionWork`（计划器所在文件），计划器、作品库的升格 / 清理 / 占位建档（`_absorbedMembers`）、互联落库目标、媒体服务器资料目标都用它；自成一部的成员谁也不动。索引器里为了「合集先删、单条后补」而设的分块次序随之删掉。

@@ -100,7 +100,7 @@ bool fushiGlassNeedsOwnLayer(BuildContext context) =>
         false);
 
 /// 子树正被画进离屏图层（遮罩 / 渐隐）时设 [active]：离屏图层里没有背后的画面，
-/// 取背景的玻璃（分段 / 开关的选中透镜等）会折射出一块黑（BUG-6352）。打开后库的
+/// 取背景的玻璃（分段 / 开关的选中透镜等）会折射出一块黑（BUG-6413）。打开后库的
 /// 玻璃件走它自己的嵌套形态——半透明填充 + 高光，不取背景。关着时原样透传祖先层。
 class FushiGlassNoBackdropScope extends StatelessWidget {
   const FushiGlassNoBackdropScope({
