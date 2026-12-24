@@ -1,8 +1,25 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        CompilationUnit,
+        Expression,
+        FormalParameter,
+        MethodDeclaration,
+        MethodInvocation,
+        SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, DeclKind, namedArgumentOf, nodesOf;
+
+List<MethodInvocation> _dictionaryDownloadCalls(DartSource ast) =>
+    <MethodInvocation>[
+      for (final CompilationUnit unit in ast.units)
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+          if (call.methodName.name == 'download' &&
+              call.target is SimpleIdentifier &&
+              (call.target! as SimpleIdentifier).name == 'DictionaryDownloader')
+            call,
+    ];
 
 /// BUG-1499 / BUG-1500 回归守卫。
 ///
@@ -17,46 +34,6 @@ import '../helpers/source_guard.dart';
 ///    「导新到 temp → 删旧 → publish」，塞进任何中途取消检查点都可能停在「删旧
 ///    之后」，把用户已有的词典毁掉。
 void main() {
-  /// 从 [code] 中 [anchor] 处起，按括号配平取出**整个调用/参数表**的源文本。
-  List<String> callArgumentLists(String code, String anchor) {
-    final List<String> found = <String>[];
-    int from = 0;
-    while (true) {
-      final int start = code.indexOf(anchor, from);
-      if (start < 0) break;
-      int i = start + anchor.length - 1; // 停在 anchor 末尾的 '('
-      int depth = 0;
-      final int begin = i;
-      for (; i < code.length; i++) {
-        final String ch = code[i];
-        if (ch == '(') depth++;
-        if (ch == ')') {
-          depth--;
-          if (depth == 0) break;
-        }
-      }
-      found.add(code.substring(begin, i < code.length ? i + 1 : code.length));
-      from = i + 1;
-    }
-    return found;
-  }
-
-  /// 从 `signature` 起截到 `end`（不含）的一段源码。
-  String sectionSource(String code, String signature, String end) {
-    final int start = code.indexOf(signature);
-    expect(start, isNot(-1), reason: '守卫锚点消失：$signature');
-    final int stop = code.indexOf(end, start + signature.length);
-    expect(stop, isNot(-1), reason: '守卫锚点消失：$end');
-    return code.substring(start, stop);
-  }
-
-  /// 掩掉注释**与字符串字面量**再扫：本文件与被扫文件的注释里都反复写着这些根因的
-  /// 名字（含 `Navigator.pop(context)`、`cancelToken` 字样），不掩就是一条稳定的假
-  /// 阳性；掩掉串则让下面的括号配平不会被串里的括号带偏。共享词法器保证掩码等长，
-  /// 下标可直接回原串（`test/tools/source_guard_adoption_test.dart` 禁手写剥离器）。
-  String read(String relativePath) =>
-      maskCommentsAndStrings(File(relativePath).readAsStringSync());
-
   const String dialogPagePath =
       'lib/src/pages/implementations/dictionary_dialog_page.dart';
   const String appModelPath =
@@ -66,30 +43,28 @@ void main() {
 
   test('每个词典下载调用点都真的传了 cancelToken', () {
     for (final String path in <String>[dialogPagePath, appModelPath]) {
-      final String code = read(path);
-      final List<String> calls = callArgumentLists(
-        code,
-        'DictionaryDownloader.download(',
-      );
+      final DartSource ast = DartSource.library(path);
+      final List<MethodInvocation> calls = _dictionaryDownloadCalls(ast);
       expect(calls, isNotEmpty, reason: '$path 里找不到下载调用点，守卫锚点过期');
-      for (final String call in calls) {
+      for (final MethodInvocation call in calls) {
+        final Expression? cancelToken = namedArgumentOf(call, 'cancelToken');
         expect(
-          call.contains('cancelToken:'),
-          isTrue,
+          cancelToken,
+          isNotNull,
           reason:
               '$path 的某个 DictionaryDownloader.download 没传 cancelToken：'
-              '这正是 BUG-1499 的根因形态（形参在、没人传，取消按钮按了没用）\n$call',
+              '这正是 BUG-1499 的根因形态（形参在、没人传，取消按钮按了没用）\n'
+              '${call.toSource()}',
         );
       }
     }
   });
 
   test('进度框的收尾不再由发起方 Navigator.pop（否则收起后会弹掉词典页）', () {
-    final String code = read(dialogPagePath);
-    final String runner = sectionSource(
-      code,
-      'Future<void> _runWithDownloadProgressDialog({',
-      'void _showDownloadProgressDialog()',
+    final DartSource dialogAst = DartSource.library(dialogPagePath);
+    final String runner = dialogAst.bodyCode(
+      '_runWithDownloadProgressDialog',
+      owner: '_DictionaryDialogPageState',
     );
     expect(
       runner.contains('Navigator.pop('),
@@ -99,18 +74,17 @@ void main() {
           '收尾那一 pop 会弹掉词典页本身。关闭必须由对话框自己（AutoCloser）负责。',
     );
     expect(
-      code.contains('class DictionaryDownloadProgressAutoCloser'),
-      isTrue,
+      dialogAst.typeCode('DictionaryDownloadProgressAutoCloser'),
+      contains('class DictionaryDownloadProgressAutoCloser'),
       reason: '进度框的自动关闭必须由活在 dialog route 内的 AutoCloser 负责',
     );
   });
 
   test('静默自动更新与手动下载共用同一把锁', () {
-    final String code = read(appModelPath);
-    final String auto = sectionSource(
-      code,
-      'Future<void> maybeAutoUpdateDictionaries() async {',
-      'Future<void> redownloadAndReimportDictionary(',
+    final DartSource appModelAst = DartSource.library(appModelPath);
+    final String auto = appModelAst.bodyCode(
+      'maybeAutoUpdateDictionaries',
+      owner: 'DictionaryMaintenanceService',
     );
     expect(
       auto.contains('dictionaryDownloadController.run('),
@@ -129,25 +103,36 @@ void main() {
   });
 
   test('词典导入链路不接受取消令牌（导入中途取消会毁掉已有词典）', () {
-    final String code = read(importManagerPath);
-    for (final String signature in <String>[
-      'Future<void> importFromDirectory(',
-      'Future<void> importFromFile(',
+    final DartSource importAst = DartSource.library(importManagerPath);
+    for (final String methodName in <String>[
+      'importFromDirectory',
+      'importFromFile',
     ]) {
-      final List<String> params = callArgumentLists(code, signature);
-      expect(params, isNotEmpty, reason: '守卫锚点过期：$signature');
+      final MethodDeclaration decl =
+          importAst.declaration(
+                methodName,
+                owner: 'DictionaryImportManager',
+                kind: DeclKind.method,
+              )
+              as MethodDeclaration;
+      final List<FormalParameter> params =
+          decl.parameters?.parameters ?? const <FormalParameter>[];
+      final bool hasCancelParam = params.any(
+        (FormalParameter param) =>
+            (param.name?.lexeme ?? '').toLowerCase().contains('cancel'),
+      );
       expect(
-        params.first.toLowerCase().contains('cancel'),
+        hasCancelParam,
         isFalse,
         reason:
-            '$signature 出现取消参数：native 导入是一次不可分割的 FFI 调用，'
+            '$methodName 出现取消参数：native 导入是一次不可分割的 FFI 调用，'
             '而 Dart 侧「删旧 → publish」之间的任何中断都会让用户旧词典已删、'
             '新词典没落地。要支持真取消必须先让 C++ 侧有安全检查点（BUG-1499）。',
       );
     }
   });
 
-  test('掩码器与取参器本身有效（守卫的自校验）', () {
+  test('AST 调用匹配器本身有效（守卫的自校验）', () {
     const String sample = '''
 // DictionaryDownloader.download(url: x, cancelToken: t);
 /* DictionaryDownloader.download(url: y, cancelToken: t); */
@@ -155,14 +140,13 @@ void f() {
   DictionaryDownloader.download(url: a, tempDir: b);
 }
 ''';
-    final List<String> calls = callArgumentLists(
-      maskCommentsAndStrings(sample),
-      'DictionaryDownloader.download(',
+    final List<MethodInvocation> calls = _dictionaryDownloadCalls(
+      DartSource(sample),
     );
     expect(calls, hasLength(1), reason: '注释里的调用不该被算成命中');
     expect(
-      calls.single.contains('cancelToken:'),
-      isFalse,
+      namedArgumentOf(calls.single, 'cancelToken'),
+      isNull,
       reason: '注释里的 cancelToken 不该把守卫骗绿',
     );
   });

@@ -311,12 +311,9 @@ void main() {
     test('C ABI 桥：libtorrent 代理设置只住在 apply_proxy_impl 里，开 session 不带代理', () {
       final File bridge = File('../native/fushi_torrent/fushi_torrent_ffi.cpp');
       expect(bridge.existsSync(), isTrue);
-      final String code = maskComments(bridge.readAsStringSync());
-      final int start = code.indexOf('static int apply_proxy_impl(');
-      expect(start, greaterThan(0), reason: '桥必须有 apply_proxy_impl 单点');
-      final int end = code.indexOf('HT_EXPORT', start + 1);
-      expect(end, greaterThan(start));
-      final String body = code.substring(start, end);
+      final String raw = bridge.readAsStringSync();
+      final String code = maskComments(raw);
+      final String body = methodBody(raw, 'static int apply_proxy_impl(');
       // 三条链路必须在同一处裁决（散落多处会让某条从真实出口漏出去）。
       for (final String key in <String>[
         'proxy_peer_connections',
@@ -344,7 +341,8 @@ void main() {
         contains('HT_EXPORT int ht_apply_proxy_mode('),
         reason: '混合档依赖新导出',
       );
-      final String outside = code.substring(0, start) + code.substring(end);
+      expect(code, contains(body));
+      final String outside = code.replaceFirst(body, '');
       expect(
         outside,
         isNot(contains('settings_pack::proxy_')),
@@ -455,17 +453,13 @@ void main() {
     });
 
     test('节点获取默认开满：逐 tracker announce 双开 + DHT 多引导点，且设在建号处', () {
-      final String code = maskComments(
-        File(
-          '../native/fushi_torrent/fushi_torrent_ffi.cpp',
-        ).readAsStringSync(),
-      );
+      final String raw = File(
+        '../native/fushi_torrent/fushi_torrent_ffi.cpp',
+      ).readAsStringSync();
+      final String code = maskComments(raw);
       // 必须设在 ht_session_create（建号一次长效）；ht_apply_session_settings
       // 的 pack 不含这些键，出现在别处说明有人把语义挪散了。
-      final int start = code.indexOf('HT_EXPORT void* ht_session_create(');
-      expect(start, greaterThan(0));
-      final int end = code.indexOf('HT_EXPORT', start + 1);
-      final String body = code.substring(start, end);
+      final String body = methodBody(raw, 'HT_EXPORT void* ht_session_create(');
       expect(
         body,
         contains('announce_to_all_trackers, true'),
@@ -487,7 +481,8 @@ void main() {
       ]) {
         expect(body, contains(node), reason: 'DHT 引导点清单缺 $node');
       }
-      final String outside = code.substring(0, start) + code.substring(end);
+      expect(code, contains(body));
+      final String outside = code.replaceFirst(body, '');
       expect(
         outside,
         isNot(contains('announce_to_all')),
