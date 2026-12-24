@@ -6,5 +6,5 @@
   - 同一时段普通功能分支（几个提交）都绿。
 - 不是泄密：本机提交钩子的 `secret guard (staged)` 每次提交都过；CI 侧是没扫完就到点。
 - 不挡合并：develop 规则集必过检查只有 `gate`；`no-tracked-secrets` 不在 `ci-required` 的 needs 里。
-- **[ ] ① 未修复** — 方向：一次 `git cat-file --batch` / 一次 `git log -p` 批量取改动 blob（不要逐提交逐文件触发 lazy fetch），或对 `ci` 模式先预取 `BASE..HEAD` 涉及的 blob；必要时按范围大小放宽上限。
-- **[ ] ② 未加自动化测试** — 修好后加一个范围含数百提交的 fixture 测耗时上界（或至少断言 blob 只取一次）。
+- **[x] ① 已修复**（已核实合入 `develop @ d0668e7b`：`tool/git_hooks/secret_guard.py:140-228` 已改为单次 `git cat-file --batch` + `prefetch()` 单轮预取缺失 blob）— 方向：一次 `git cat-file --batch` / 一次 `git log -p` 批量取改动 blob（不要逐提交逐文件触发 lazy fetch），或对 `ci` 模式先预取 `BASE..HEAD` 涉及的 blob；必要时按范围大小放宽上限。
+- **[x] ② 已加自动化测试**（已核实合入 `develop @ d0668e7b`：`fushi/test/build/baked_secret_files_untracked_guard_test.dart:700-728` 通过 `GIT_TRACE2_EVENT` 断言 `secret_guard.sh ci` 仅执行 `expect(fetches, 1)`）— 修好后加一个范围含数百提交的 fixture 测耗时上界（或至少断言 blob 只取一次）。
