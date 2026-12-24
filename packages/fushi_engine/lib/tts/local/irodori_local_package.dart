@@ -33,6 +33,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart'
     show FfcZipEntry, FfcZipReader;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/model_assets/model_write_revision.dart';
@@ -1213,39 +1214,14 @@ class IrodoriInstaller extends EngineChangeNotifier {
   ) async {
     try {
       final String wanted = _windowsPaths ? 'uv.exe' : 'uv';
-      if (asset.isZip) {
-        final FfcZipReader reader = FfcZipReader.openFile(archive.path);
-        try {
-          final FfcZipEntry? entry = reader.entries
-              .where(
-                (FfcZipEntry f) =>
-                    f.isFile && p.posix.basename(f.name) == wanted,
-              )
-              .firstOrNull;
-          if (entry == null) {
-            return _fail(
-              IrodoriInstallFailure.corrupt,
-              'no $wanted in archive',
-            );
-          }
-          await Directory(layout.uvDir).create(recursive: true);
-          reader.extractEntry(entry.index, layout.uvExecutable);
-        } finally {
-          reader.close();
-        }
-      } else {
-        final Uint8List tarBytes = Uint8List.fromList(
-          gzip.decode(await archive.readAsBytes()),
-        );
-        final Uint8List? entryBytes = extractIrodoriTarEntryByBasename(
-          tarBytes,
-          wanted,
-        );
-        if (entryBytes == null) {
-          return _fail(IrodoriInstallFailure.corrupt, 'no $wanted in archive');
-        }
-        await Directory(layout.uvDir).create(recursive: true);
-        await File(layout.uvExecutable).writeAsBytes(entryBytes, flush: true);
+      final bool found = await _extractUvInIsolate(
+        archivePath: archive.path,
+        isZip: asset.isZip,
+        wanted: wanted,
+        destPath: layout.uvExecutable,
+      );
+      if (!found) {
+        return _fail(IrodoriInstallFailure.corrupt, 'no $wanted in archive');
       }
       if (!_windowsPaths) {
         final ProcessResult r = await Process.run('chmod', <String>[
@@ -1278,27 +1254,12 @@ class IrodoriInstaller extends EngineChangeNotifier {
       final Directory dir = Directory(target);
       if (await dir.exists()) await dir.delete(recursive: true);
       await dir.create(recursive: true);
-      final FfcZipReader reader = FfcZipReader.openFile(zip.path);
-      try {
-        for (final FfcZipEntry f in reader.entries) {
-          final List<String> parts = f.name
-              .split('/')
-              .where((String s) => s.isNotEmpty)
-              .toList();
-          if (parts.length < 2) continue;
-          final String relative = parts.skip(1).join('/');
-          final String out = p.normalize(p.join(target, relative));
-          if (!p.isWithin(target, out)) {
-            return _fail(IrodoriInstallFailure.corrupt, 'bad entry ${f.name}');
-          }
-          if (f.isFile) {
-            reader.extractEntry(f.index, out);
-          } else if (f.isDirectory) {
-            await Directory(out).create(recursive: true);
-          }
-        }
-      } finally {
-        reader.close();
+      final String? badEntry = await _extractSourceInIsolate(
+        zipPath: zip.path,
+        target: target,
+      );
+      if (badEntry != null) {
+        return _fail(IrodoriInstallFailure.corrupt, 'bad entry $badEntry');
       }
       await File(_sourceMarker(target)).writeAsString(archive.commit);
       await zip.delete();
@@ -1631,3 +1592,66 @@ String? _parsePaxPath(String pax) {
   }
   return null;
 }
+
+/// 后台 isolate：从 uv 发行包 [archivePath] 里取出名为 [wanted] 的可执行文件写到 [destPath]；包里
+/// 没有返回 false。解压是同步原生调用 / 整包 gzip，不能占住安装器所在的（界面）isolate。
+Future<bool> _extractUvInIsolate({
+  required String archivePath,
+  required bool isZip,
+  required String wanted,
+  required String destPath,
+}) => runIsolateWithRoots(() {
+  if (!isZip) {
+    final Uint8List? bytes = extractIrodoriTarEntryByBasename(
+      Uint8List.fromList(gzip.decode(File(archivePath).readAsBytesSync())),
+      wanted,
+    );
+    if (bytes == null) return false;
+    File(destPath)
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(bytes, flush: true);
+    return true;
+  }
+  final FfcZipReader reader = FfcZipReader.openFile(archivePath);
+  try {
+    final FfcZipEntry? entry = reader.entries
+        .where(
+          (FfcZipEntry f) => f.isFile && p.posix.basename(f.name) == wanted,
+        )
+        .firstOrNull;
+    if (entry == null) return false;
+    Directory(p.dirname(destPath)).createSync(recursive: true);
+    reader.extractEntry(entry.index, destPath);
+    return true;
+  } finally {
+    reader.close();
+  }
+}, debugName: 'irodori-uv-extract');
+
+/// 后台 isolate：把 GitHub 源码包 [zipPath] 解到 [target]（去掉顶层那一层目录）。遇到会越出 [target]
+/// 的条目就停下并返回它的名字；全部解完返回 null。
+Future<String?> _extractSourceInIsolate({
+  required String zipPath,
+  required String target,
+}) => runIsolateWithRoots(() {
+  final FfcZipReader reader = FfcZipReader.openFile(zipPath);
+  try {
+    for (final FfcZipEntry f in reader.entries) {
+      final List<String> parts = f.name
+          .split('/')
+          .where((String s) => s.isNotEmpty)
+          .toList();
+      if (parts.length < 2) continue;
+      final String out = p.normalize(p.join(target, parts.skip(1).join('/')));
+      if (!p.isWithin(target, out)) return f.name;
+      if (f.isFile) {
+        reader.extractEntry(f.index, out);
+      } else if (f.isDirectory) {
+        Directory(out).createSync(recursive: true);
+      }
+    }
+    return null;
+  } finally {
+    reader.close();
+  }
+}, debugName: 'irodori-source-extract');
