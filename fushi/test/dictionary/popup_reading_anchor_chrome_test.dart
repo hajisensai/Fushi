@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/popup_chrome_page.dart';
 
-/// BUG-6410：弹窗改宽后、预热补齐前要守住阅读位置（BUG-6396），但只能抵消内容换高度造成的
+/// BUG-6410：弹窗改宽后、预热补齐前要守住阅读位置（BUG-6433），但只能抵消内容换高度造成的
 /// 位移——手柄、目录跳转、惯性、词条聚焦这些真滚动必须走完，停下后在新位置继续守。
 ///
 /// 按需渲染、滚动锚定、平滑滚动都是浏览器引擎的行为，假 DOM 验不了，所以在真 Chromium 里跑

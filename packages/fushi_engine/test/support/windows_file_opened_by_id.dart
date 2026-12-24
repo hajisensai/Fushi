@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 typedef _CreateFileNative =
     IntPtr Function(
@@ -64,7 +65,7 @@ final class FileOpenedById {
       'ReadFile',
     )(_handle, buffer, capacity, read, nullptr);
     if (ok == 0) throw const FileSystemException('ReadFile failed');
-    return utf8.decode(buffer.asTypedList(read.value));
+    return utf8.decode(buffer.asTypedListOutOfLine(read.value));
   });
 
   void close() => _closeHandle(_handle);

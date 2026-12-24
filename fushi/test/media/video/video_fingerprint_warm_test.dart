@@ -189,7 +189,8 @@ void main() {
       final File f = await video('a.mkv', 1);
       final FileStat stat = await f.stat();
       final VideoFingerprintStore store = VideoFingerprintStore(storeFile);
-      for (int i = 0; i < 1000; i++) {
+      // 每次写都落盘（fsync）：够越过压实门槛（4 * 2 + 256 行）就行，慢盘上 1000 次会超时。
+      for (int i = 0; i < 400; i++) {
         await store.put(
           '${dir.path}/k${i % 4}.mkv',
           stat,
@@ -202,7 +203,7 @@ void main() {
       );
       final VideoFingerprintStore reopened = VideoFingerprintStore(storeFile);
       for (int k = 0; k < 4; k++) {
-        final int last = 996 + k;
+        final int last = 396 + k;
         expect(
           await reopened.lookup('${dir.path}/k$k.mkv', stat),
           (last % 16).toRadixString(16) * 64,
