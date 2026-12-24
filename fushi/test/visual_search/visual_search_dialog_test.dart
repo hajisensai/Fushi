@@ -223,7 +223,11 @@ void main() {
       () =>
           find.byType(CropImageDialogPage).evaluate().isNotEmpty &&
           find.text(t.floating_ball_ocr_empty).evaluate().isEmpty &&
-          find.byType(CircularProgressIndicator).evaluate().isEmpty,
+          tester
+                  .widget<CropImage>(find.byType(CropImage))
+                  .controller!
+                  .getImage() !=
+              null,
       what: '裁切框打开且源图就绪',
       pumpStep: const Duration(milliseconds: 20),
     );

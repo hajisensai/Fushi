@@ -5,8 +5,9 @@
 // a push from each side and a poll on the other can.
 //
 // Three branches per machine <k>, each written by one side only and always
-// replaced whole by a commit without a parent, so nobody merges anything and
-// a lost or repeated push does no harm:
+// replaced whole, so nobody merges anything and a lost or repeated push does
+// no harm. The commits have no parent, but for the snapshot's
+// ([CloudBox.publishSnapshot]):
 //
 //   claude/cloud-<k>-in     the scheduler's: `state.json` = what it wants to
 //                           run right now ([CloudIn]), `<call>/cmd` and
@@ -251,13 +252,19 @@ class CloudBox {
     String? index,
     String? at,
     Duration? within,
+    bool offline = false,
   }) async {
     if (at == null) await _ensure();
     final Process p = await _steps.start(
       'git',
       args,
       workingDirectory: at ?? repo,
-      environment: <String, String>{..._env, 'GIT_INDEX_FILE': ?index},
+      environment: <String, String>{
+        ..._env,
+        'GIT_INDEX_FILE': ?index,
+        // A partial clone must not download what is only being looked for.
+        if (offline) 'GIT_NO_LAZY_FETCH': '1',
+      },
     );
     try {
       if (input != null) p.stdin.add(utf8.encode(input));
@@ -369,17 +376,78 @@ class CloudBox {
     }
   }
 
-  /// Makes [branch] a parentless commit of [tree], an object of the
-  /// repository at [at] ([repo]).
+  /// Makes [branch] a commit of [tree], the whole of a checkout, an object of
+  /// the repository at [at].
+  ///
+  /// git leaves out of a push only what the parents of the pushed commits
+  /// have: without one, every snapshot sent the whole tree again (197 MB,
+  /// 2026-12-24; 4 MB with one), from eight machines at a time, and the
+  /// connection broke. So it goes on top of a full snapshot the mailbox
+  /// has ([_snapshotBase]).
+  Future<void> publishSnapshot(
+    String branch,
+    String tree, {
+    required String at,
+    required Duration within,
+  }) async => publishTree(
+    branch,
+    tree,
+    parent: await _snapshotBase(branch, at: at),
+    at: at,
+    within: within,
+  );
+
+  /// The first commit of a snapshot branch, [branch]'s own if possible, that
+  /// the repository at [at] has whole; null: none, the next push carries
+  /// everything. Always the first, never the tip: a branch stays two commits
+  /// long, and a new machine downloads no history. Nothing here refers to
+  /// it, so git drops it in time, and the next push starts from a new one.
+  Future<String?> _snapshotBase(String branch, {required String at}) async {
+    final Map<String, String> all = await tips();
+    final List<String> candidates = <String>[
+      ?all[branch],
+      for (final MapEntry<String, String> e in all.entries)
+        if (e.key != branch && _snapshotBranch.hasMatch(e.key)) e.value,
+    ];
+    for (final String tip in candidates) {
+      try {
+        final String base = (await git(
+          <String>['rev-list', '--max-parents=0', tip, '--'],
+          at: at,
+          offline: true,
+        )).trim();
+        // Every tree of it is here.
+        await git(
+          <String>['ls-tree', '-r', '--name-only', base],
+          at: at,
+          offline: true,
+        );
+        return base;
+      } on CloudBoxError {
+        // Pushed from another repository, or dropped here since.
+      }
+    }
+    return null;
+  }
+
+  static final RegExp _snapshotBranch = RegExp(r'^claude/cloud-\d+-code$');
+
+  /// Makes [branch] a commit of [tree], an object of the repository at [at]
+  /// ([repo]), on top of [parent] (none).
   Future<void> publishTree(
     String branch,
     String tree, {
+    String? parent,
     String? expect,
     String? at,
     Duration? within,
   }) async {
     final String commit = (await git(
-      <String>['commit-tree', tree],
+      <String>[
+        'commit-tree',
+        tree,
+        if (parent != null) ...<String>['-p', parent],
+      ],
       at: at,
       input: '$branch\n',
     )).trim();

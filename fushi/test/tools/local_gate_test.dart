@@ -607,7 +607,8 @@ void main() {
       final Directory dir = Directory.systemTemp.createTempSync('gate_golden');
       addTearDown(() => dir.deleteSync(recursive: true));
       File('${dir.path}/g_test.dart').writeAsStringSync(
-        "@Tags(<String>['golden'])\nlibrary;\nvoid main() {}\n",
+        "@Tags(<String>['gold"
+        "en'])\nlibrary;\nvoid main() {}\n",
       );
       File('${dir.path}/a_test.dart').writeAsStringSync('void main() {}\n');
       List<String> kept(List<String> files) =>
