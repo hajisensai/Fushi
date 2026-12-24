@@ -54,15 +54,20 @@ const Set<String> kSchedCloudExpects = <String>{
 
 /// A node that has to be asked for before it is there.
 abstract interface class SchedWakeable {
-  /// Work of [waiting] (at this machine's speed) that this node may take has
-  /// no node yet. Called often; asks for the machine when that is worth it
-  /// and it was not asked for just now.
+  /// Work of [waiting] (at this machine's speed) that this node may take is
+  /// worth it (sched_policy.dart schedWorthAsking). Called often; asks for the
+  /// machine unless it was asked for just now.
   void wanted(Duration waiting, {required void Function(String line) log});
 
   /// It is not there yet, but has just been asked for (or is, as soon as
   /// anything waits): worth waiting for. False again once it is late, so that
   /// nothing waits for a machine that will not come.
   bool get coming;
+
+  /// How long until it should be there once it has been asked for; null when
+  /// it was not, and once it is late or refused: another may be asked for in
+  /// its stead.
+  Duration? get arriving;
 }
 
 class SchedCloudConfig {
@@ -238,9 +243,9 @@ const Duration kSchedCloudWakePatience = Duration(minutes: 15);
 const int kSchedCloudWakeTries = 3;
 const Duration kSchedCloudWakeRest = Duration(hours: 6);
 
-/// One machine more for each of these waiting: below it, another machine's
-/// own start takes longer than it saves.
-const Duration kSchedCloudWorkPerMachine = Duration(minutes: 8);
+/// From asking for a machine to its first word (2026-12-24: 3 min 14 s and
+/// 3 min 38 s).
+const Duration kSchedCloudStart = Duration(seconds: 210);
 
 /// How long long work waits for a machine that was asked for before it starts
 /// elsewhere ([SchedWakeable.coming]). Measured 2026-12-24: 3 min 14 s and
@@ -986,6 +991,28 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     return link.machine == 1 && (_wantedMs == null || within(_wantedMs!));
   }
 
+  @override
+  Duration? get arriving {
+    if (_closing != null) return null;
+    final int now = _clock().millisecondsSinceEpoch;
+    if (link.up != null) {
+      final int? seen = _seenMs;
+      return seen != null && now - seen < kSchedCloudArrival.inMilliseconds
+          ? Duration.zero
+          : null;
+    }
+    if (_waking) return kSchedCloudStart;
+    final ({int askedMs, int tries, String? why}) last = _read();
+    final int since = now - last.askedMs;
+    if (last.tries == 0 ||
+        last.why != null ||
+        since >= kSchedCloudArrival.inMilliseconds) {
+      return null;
+    }
+    final int left = kSchedCloudStart.inMilliseconds - since;
+    return Duration(milliseconds: left < 0 ? 0 : left);
+  }
+
   void _answered(CloudOut up) {
     _wantedMs = null;
     _seenMs ??= _clock().millisecondsSinceEpoch;
@@ -995,7 +1022,6 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   @override
   void wanted(Duration waiting, {required void Function(String line) log}) {
     if (_waking || _closing != null || link.up != null) return;
-    if (waiting <= kSchedCloudWorkPerMachine * (link.machine - 1)) return;
     _seenMs = null;
     _wantedMs ??= _clock().millisecondsSinceEpoch;
     final ({int askedMs, int tries, String? why}) last = _read();

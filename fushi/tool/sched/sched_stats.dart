@@ -110,6 +110,8 @@ class SchedTaskRecord {
     this.overCapMb,
     this.units,
     this.overheadMs,
+    this.prepareMs,
+    this.fresh = false,
   }) : memKey = memKey ?? kind;
 
   final String node;
@@ -133,6 +135,12 @@ class SchedTaskRecord {
   /// A remote test batch: how much of its run was not its tests (journal
   /// `overheadMs`); null when its runner did not say how long those took.
   final int? overheadMs;
+
+  /// Remote: how long the slot took to get ready for the batch's commit
+  /// (journal `prepareMs`), and whether it had none ready before (`fresh`);
+  /// null when it was ready already.
+  final int? prepareMs;
+  final bool fresh;
 
   /// The batch's peak memory: this machine's Job peak, or what a remote
   /// worker's sampler saw its process group take (worker_proc.sh
@@ -207,6 +215,10 @@ class SchedTaskRecord {
       overheadMs: j['overheadMs'] is int && (j['overheadMs']! as int) >= 0
           ? j['overheadMs']! as int
           : null,
+      prepareMs: j['prepareMs'] is int && (j['prepareMs']! as int) >= 0
+          ? j['prepareMs']! as int
+          : null,
+      fresh: j['fresh'] == true,
     );
   }
 
@@ -235,7 +247,8 @@ class SchedTaskRecord {
 /// number as this machine's (heavy_history kHeavyMeasuredMinSamples).
 const int kSchedMeasuredMinSamples = kHeavyMeasuredMinSamples;
 
-/// How many batches' overheads a node goes by ([schedOverheadMs]).
+/// How many batches' overheads, and how many prepares, a node goes by
+/// ([schedOverheadMs]).
 const int kSchedOverheadSamples = 9;
 
 /// How much of a test batch that ran for [ran] was not its tests: the way
@@ -257,8 +270,8 @@ int? schedBatchOverheadMs(Duration ran, String? lastEvent) {
   return null;
 }
 
-/// What a test batch of a node takes besides its tests, by its last
-/// [samples] (oldest first): their median, so that one slow connection does
+/// What a test batch of a node takes besides its tests, or a prepare there,
+/// by its last [samples] (oldest first): their median, so that one slow connection does
 /// not make all its batches long. Null without any.
 int? schedOverheadMs(List<int> samples) {
   if (samples.isEmpty) return null;
