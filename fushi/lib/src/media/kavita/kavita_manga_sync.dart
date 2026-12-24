@@ -576,6 +576,12 @@ class KavitaMangaSyncSession {
     if (pushLocalNow && local != null) {
       sync.reportPage(local.lastPage);
       unawaited(sync.flush());
+    } else if (remote == null &&
+        local != null &&
+        local.lastPage != (stamp?.page ?? 0)) {
+      // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推（探针随后对上账的，
+      // 以对账结论为准）。
+      sync.offerLocalPage(local.lastPage);
     }
     if (probe != null) {
       // 服务器其实已经回来了：探针在拉取预算内（= 不跳过等待时本来就会用上的

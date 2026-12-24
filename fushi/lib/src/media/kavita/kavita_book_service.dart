@@ -588,7 +588,10 @@ class KavitaBookService {
     return _serialized(() async {
       final _Entry? fresh = await _entryFor(victim.row.bookKey);
       if (fresh == null) return _GuardedRemoval.gone;
-      if (!await stillRemovable(fresh)) return _GuardedRemoval.changed;
+      if (KavitaOpenBooks.isOpen(fresh.row.bookKey) ||
+          !await stillRemovable(fresh)) {
+        return _GuardedRemoval.changed;
+      }
       final KavitaBookDeleter? delete = _deleteBook;
       if (delete == null) {
         throw StateError('KavitaBookService 构造时没给 appModel / deleteBook，不能删书');
@@ -820,10 +823,14 @@ class KavitaBookService {
   /// 书首）。本地停在基线上 = 没有要推的。动过就推一次：成功 = 已同步；服务器自上次
   /// 同步后被别处推进过（[KavitaProgressSync] 拒推）= 服务器那边更新，本地这份已过时，
   /// 删掉不丢东西；其余（离线 / 超时 / 无服务器配置）= 没保住，返回 false。
+  ///
+  /// 阅读器正开着这本书时跳过（返回 false）：位置归阅读会话推。这里的推送也不接手写入，
+  /// 推的途中书被打开，剩下的归那个会话。
   Future<bool> _settleProgress(
     EpubBookRow row,
     KavitaBookBinding binding,
   ) async {
+    if (KavitaOpenBooks.isOpen(row.bookKey)) return false;
     final ReaderPositionRow? local = row.uid.isEmpty
         ? null
         : await _db.getReaderPosition(row.uid);
@@ -831,6 +838,9 @@ class KavitaBookService {
     if (local.sectionIndex == (binding.lastPushedPage ?? 0)) return true;
     final KavitaApi? api = _apiFor?.call(binding.serverConfigId);
     if (api == null) return false;
+    // 上面读位置的功夫可能刚被打开：读到的位置随时过时，不推。这里到建推送器之间没有
+    // 异步间隙，之后才打开的书会接手写入，让这次推送作废。
+    if (KavitaOpenBooks.isOpen(row.bookKey)) return false;
     final int? pushedAt = binding.lastPushedAt;
     final int? pulledAt = binding.lastPulledAt;
     final int? lastSyncAt = pushedAt == null

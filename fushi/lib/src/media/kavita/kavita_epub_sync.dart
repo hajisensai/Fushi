@@ -249,6 +249,12 @@ class KavitaEpubSyncSession {
     if (pushLocalNow && localPageToPush != null) {
       sync.reportPage(localPageToPush);
       unawaited(sync.flush());
+    } else if (remote == null) {
+      // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推。
+      final ReaderPositionRow? local = await db.getReaderPosition(row.uid);
+      if (local != null && local.sectionIndex != (fresh.lastPushedPage ?? 0)) {
+        sync.offerLocalPage(local.sectionIndex);
+      }
     }
     return session;
   }

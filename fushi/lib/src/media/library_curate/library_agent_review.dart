@@ -200,7 +200,8 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
   final LibraryAgentReviewViewTotal? _viewTotal;
   final DateTime Function() _clock;
 
-  /// 正在复查时又来的 [review] 在本次之后补一次：本次只看开始时已入库的条目。
+  /// 正在复查时又来的 [review] 在本次之后补一次：本次只看开始时已入库的条目。补的那次
+  /// 只看新条目：全库分段用满一份额度就停，剩下的段留给下一次触发。
   late final CoalescedAsyncRunner<void> _reviews = CoalescedAsyncRunner<void>(
     _review,
   );
@@ -253,10 +254,16 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
   }
 
   @override
-  Future<void> review() => _reviews.trigger();
+  Future<void> review({bool newItemsOnly = false}) {
+    if (!_reviews.isRunning) _newItemsOnly = newItemsOnly;
+    return _reviews.trigger();
+  }
+
+  bool _newItemsOnly = false;
 
   Future<void> _review() async {
     if (!enabled) return;
+    final bool newItemsOnly = _newItemsOnly || _reviews.isFollowUp;
     try {
       final int startedAt = _now();
       final String providerKey = _providerKey();
@@ -301,6 +308,7 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
                 : _load().failed(nowMs: _now(), providerKey: providerKey),
           );
         case LibraryAgentReviewKind.full:
+          if (newItemsOnly) return;
           await _reviewFull(state, startedAt, providerKey);
       }
     } on Exception catch (error, stack) {

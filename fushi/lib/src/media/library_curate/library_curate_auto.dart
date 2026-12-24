@@ -133,16 +133,13 @@ Timer? _debounce;
 /// 去抖：连续导入 / 扫描合成一趟（与旧的自动整理同一形态）。
 const Duration kLibraryCurateAutoDebounce = Duration(seconds: 30);
 
-/// 自动路径的执行器：同一时刻一趟，在跑时到点的补一趟。
-CoalescedAsyncRunner<LibraryCurateRun?> _autoRuns = _newAutoRuns();
-
-CoalescedAsyncRunner<LibraryCurateRun?> _newAutoRuns() =>
-    CoalescedAsyncRunner<LibraryCurateRun?>(_automaticRound);
+/// 当前宿主的自动路径。
+_AutomaticCurate _auto = _AutomaticCurate(null);
 
 void installLibraryCurateAutomatic(LibraryCurateAutoHost? host) {
   _autoHost = host;
-  // 旧宿主还在等的那一趟发现宿主换了会自己收场，不占新宿主的位置。
-  _autoRuns = _newAutoRuns();
+  // 旧宿主还在等的那一趟（与待补的）发现宿主换了会自己收场，不占新宿主的位置。
+  _auto = _AutomaticCurate(host);
   _debounce?.cancel();
   _debounce = null;
 }
@@ -172,7 +169,10 @@ abstract interface class LibraryAgentAutoReviewer {
   bool get enabled;
 
   /// 复查一次（内部判断增量 / 全库 / 不必跑；失败自己记日志，不抛）。
-  Future<void> review();
+  ///
+  /// [newItemsOnly]：上一次刚复查完的补跑，只看期间新入库的条目，不接着推没走完的
+  /// 全库分段——每次触发只花一份额度。
+  Future<void> review({bool newItemsOnly = false});
 }
 
 LibraryAgentAutoReviewer? Function()? _reviewerProvider;
@@ -201,53 +201,81 @@ void scheduleAutomaticLibraryCurate() {
 /// 跑一趟自动路径（去抖到点后调；测试直接调）：先跑库管家流水线（便宜、证据硬的
 /// 部分），再交 AI 助手复查（全局判断，要看到流水线的结果）。
 ///
-/// 触发不丢：自动那趟正在跑时到点的，跑完再补一趟；被手动整理挡住时等它结束再跑——
-/// 去抖定时器只到点一次，这次放过，期间入库的就要等下一次触发。没有新内容时补的一趟
-/// 几乎零成本（[LibraryCurator.runAuto] 按库变化戳判断，返回 null）。
+/// 触发不丢：自动那趟正在跑时到点的，跑完再补一趟（只看期间的新内容，没做完的活留给
+/// 下一次触发）；被手动整理挡住时等它结束再跑——去抖定时器只到点一次，这次放过，期间
+/// 入库的就要等下一次触发。手动那趟是被用户取消的则不跑：取消表示现在不想跑，留给下一次
+/// 触发。
 ///
 /// 返回最后一趟的结果；流水线没跑、没有新内容或没跑成时为 null。失败只记日志（自动
 /// 路径没人看着）。
 @visibleForTesting
 Future<LibraryCurateRun?> runAutomaticLibraryCurate() {
   _debounce = null;
-  return _autoRuns.trigger();
+  return _auto.trigger();
 }
 
-Future<LibraryCurateRun?> _automaticRound() async {
-  final LibraryCurateAutoHost? host = _autoHost;
-  LibraryCurateRun? run;
-  if (_autoEnabled(host)) {
-    try {
-      run = await _runAutoWhenIdle(host!);
-    } on Object catch (error, stack) {
-      engineLog.log('libraryCurate.automatic', error, stack);
-    }
-    // 等待期间换了宿主：剩下的归新宿主的触发。
-    if (!identical(host, _autoHost)) return run;
-  }
-  final LibraryAgentAutoReviewer? reviewer = _reviewer();
-  if (reviewer != null) {
-    try {
-      await reviewer.review();
-    } on Object catch (error, stack) {
-      engineLog.log('libraryAgentReview.automatic', error, stack);
-    }
-  }
-  return run;
-}
+/// 一个宿主的自动路径：同一时刻一趟，在跑时到点的补一趟。
+class _AutomaticCurate {
+  _AutomaticCurate(this._host);
 
-/// 等编排器空下来跑一趟自动整理。等待期间开关可能关掉、编排器可能重建，每次重新核对。
-Future<LibraryCurateRun?> _runAutoWhenIdle(LibraryCurateAutoHost host) async {
-  while (identical(host, _autoHost) && _autoEnabled(host)) {
-    final LibraryCurator? curator = host.curator();
-    if (curator == null) return null;
-    try {
-      return await curator.runAuto();
-    } on LibraryCurateBusy {
-      await curator.whenIdle();
-    }
+  final LibraryCurateAutoHost? _host;
+  late final CoalescedAsyncRunner<LibraryCurateRun?> _runs =
+      CoalescedAsyncRunner<LibraryCurateRun?>(_round);
+
+  /// 到点的次数，与其中随用户取消一起放弃的（含已登记待补的）。
+  int _triggers = 0;
+  int _declined = 0;
+
+  /// 宿主还是装着的那个（没换、没拆）。
+  bool get _installed => identical(_auto, this);
+
+  Future<LibraryCurateRun?> trigger() {
+    _triggers++;
+    return _runs.trigger();
   }
-  return null;
+
+  Future<LibraryCurateRun?> _round() async {
+    if (!_installed || _triggers == _declined) return null;
+    final bool followUp = _runs.isFollowUp;
+    LibraryCurateRun? run;
+    if (_autoEnabled(_host)) {
+      try {
+        run = await _runWhenIdle(_host!, newContentOnly: followUp);
+      } on Object catch (error, stack) {
+        engineLog.log('libraryCurate.automatic', error, stack);
+      }
+      if (!_installed || _triggers == _declined) return run;
+    }
+    final LibraryAgentAutoReviewer? reviewer = _reviewer();
+    if (reviewer != null) {
+      try {
+        await reviewer.review(newItemsOnly: followUp);
+      } on Object catch (error, stack) {
+        engineLog.log('libraryAgentReview.automatic', error, stack);
+      }
+    }
+    return run;
+  }
+
+  /// 等编排器空下来跑一趟。等待期间开关可能关掉、编排器可能重建，每次重新核对。
+  Future<LibraryCurateRun?> _runWhenIdle(
+    LibraryCurateAutoHost host, {
+    required bool newContentOnly,
+  }) async {
+    while (_installed && _autoEnabled(host)) {
+      final LibraryCurator? curator = host.curator();
+      if (curator == null) return null;
+      try {
+        return await curator.runAuto(newContentOnly: newContentOnly);
+      } on LibraryCurateBusy {
+        if (await curator.whenIdle()) {
+          _declined = _triggers;
+          return null;
+        }
+      }
+    }
+    return null;
+  }
 }
 
 @visibleForTesting

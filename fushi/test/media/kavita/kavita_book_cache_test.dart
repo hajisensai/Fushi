@@ -12,6 +12,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
+import 'package:fushi/src/media/kavita/kavita_open_books.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
@@ -51,7 +53,11 @@ class _Server {
   Completer<void>? gate;
   final Completer<void> pushStarted = Completer<void>();
 
-  KavitaApi api() => KavitaApi(
+  /// 同一台服务器始终是同一个协议层实例（生产里由 `KavitaApiRegistry` 保证）。
+  KavitaApi api() => _api ??= _newApi();
+  KavitaApi? _api;
+
+  KavitaApi _newApi() => KavitaApi(
     serverUrl: 'https://kavita.example.com',
     apiKey: 'K',
     client: MockClient((http.Request r) async {
@@ -130,13 +136,19 @@ void main() {
     _Server? server,
     int cacheLimit = kKavitaCachedBookLimit,
     Duration pushTimeout = const Duration(seconds: 2),
+    void Function()? onApi,
   }) => KavitaBookService(
     db: db,
     tempRoot: tmp,
     deleteBook: deleteBook,
     hasCustomization: (String _) => false,
     compactDatabase: () async => compactions++,
-    apiFor: server == null ? null : (String _) => server.api(),
+    apiFor: server == null
+        ? null
+        : (String _) {
+            onApi?.call();
+            return server.api();
+          },
     cacheLimit: cacheLimit,
     pushTimeout: pushTimeout,
     nowMs: () => _now,
@@ -317,6 +329,74 @@ void main() {
       expect(await db.getEpubBook('Victim'), isNotNull, reason: '已下载的书不能被删');
       expect((await svc.bindings.bindingFor('Victim'))!.cachedOnly, isFalse);
       expect(result.removed, 0);
+      expect(deleted, isEmpty);
+    });
+
+    test('正开着的书不推也不删', () async {
+      final _Server server = _Server();
+      await insertBook(
+        'Victim',
+        _binding(1, lastPushedPage: 2),
+        localSection: 7,
+      );
+      // 停在基线上、没有要推的书，开着时同样不能删。
+      await insertBook('Idle', _binding(2));
+      for (final String key in <String>['Victim', 'Idle']) {
+        KavitaOpenBooks.opened(key);
+        addTearDown(() => KavitaOpenBooks.closed(key));
+      }
+      final KavitaCacheCleanup result = await service(
+        server: server,
+      ).clearCache();
+      expect(server.pushedPages, isEmpty);
+      expect(deleted, isEmpty);
+      expect(result.keptUnsynced, 2);
+    });
+
+    test('推进度途中才打开的书不删', () async {
+      final _Server server = await blockedVictim();
+      final Future<KavitaCacheCleanup> trimming = slowService(
+        server,
+      ).trimCache();
+      await server.pushStarted.future;
+      KavitaOpenBooks.opened('Victim');
+      addTearDown(() => KavitaOpenBooks.closed('Victim'));
+      server.gate!.complete();
+      await trimming;
+      expect(deleted, isNot(contains('Victim')));
+    });
+
+    test('清理刚查完就打开的书：清理不抢写入，阅读中的翻页照常上传', () async {
+      final _Server server = _Server();
+      await insertBook(
+        'Victim',
+        _binding(1, lastPushedPage: 2),
+        localSection: 7,
+      );
+      late final KavitaProgressSync reading;
+      await service(
+        server: server,
+        onApi: () {
+          KavitaOpenBooks.opened('Victim');
+          addTearDown(() => KavitaOpenBooks.closed('Victim'));
+          reading = KavitaProgressSync(
+            api: server.api(),
+            target: const KavitaProgressTarget(
+              seriesId: 477,
+              volumeId: 4146,
+              chapterId: 1,
+              libraryId: 5,
+              totalPages: 12,
+            ),
+            serverVerified: true,
+            ownership: KavitaProgressSync.takeOwnership(server.api(), 1),
+          );
+        },
+      ).clearCache();
+      addTearDown(reading.dispose);
+      reading.reportPage(9);
+      expect(await reading.flush(), isTrue);
+      expect(server.pushedPages, <int>[9]);
       expect(deleted, isEmpty);
     });
 

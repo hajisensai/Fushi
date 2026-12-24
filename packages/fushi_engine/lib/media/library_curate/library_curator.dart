@@ -377,34 +377,41 @@ class LibraryCurator {
         onProgress: onProgress,
         onStarted: onStarted,
       );
-    });
+    }, isCancelled: isCancelled);
   }
 
-  /// 正在跑的那一趟结束的信号；null = 空闲。
-  Completer<void>? _running;
+  /// 正在跑的那一趟结束的信号（值 = 是否被用户取消）；null = 空闲。
+  Completer<bool>? _running;
   bool get _busy => _running != null;
 
-  /// 等到没有一趟在跑（空闲时立刻返回）。
-  Future<void> whenIdle() async {
+  /// 等到没有一趟在跑（空闲时立刻返回）。返回等到的最后一趟是不是被用户取消的。
+  Future<bool> whenIdle() async {
+    bool cancelled = false;
     for (
-      Completer<void>? running = _running;
+      Completer<bool>? running = _running;
       running != null;
       running = _running
     ) {
-      await running.future;
+      cancelled = await running.future;
     }
+    return cancelled;
   }
 
   /// 占住「同一时刻只跑一趟」跑 [body]；已有一趟在跑抛 [LibraryCurateBusy]。占位在第一个
   /// await 之前：两个调用方同一帧进来时第二个立刻得到 busy。
-  Future<T> _exclusive<T>(Future<T> Function() body) async {
+  ///
+  /// 被取消看 [isCancelled] 而不是那一趟的状态：最后一个阶段里才取消的那趟照样算做完。
+  Future<T> _exclusive<T>(
+    Future<T> Function() body, {
+    bool Function()? isCancelled,
+  }) async {
     if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
-    final Completer<void> running = _running = Completer<void>();
+    final Completer<bool> running = _running = Completer<bool>();
     try {
       return await body();
     } finally {
       _running = null;
-      running.complete();
+      running.complete(isCancelled?.call() ?? false);
     }
   }
 
@@ -447,7 +454,13 @@ class LibraryCurator {
   /// 新内容，什么都不做、返回 null——不记运行、不联网、不问 AI、不补填关系。库页
   /// 每次重载都会来一次信号（阅读进度、合集变化都会重载书架），这一道门让那些信号
   /// 几乎零成本。有一趟在跑抛 [LibraryCurateBusy]。
-  Future<LibraryCurateRun?> runAuto({bool Function()? isCancelled}) async {
+  ///
+  /// [newContentOnly]：上一趟刚跑完的补跑。只看戳变没变；上一趟没做完的活（单趟上限
+  /// 没轮到的、退避到期的）不接着做，免得一次触发连着花两份额度，留给下一次触发。
+  Future<LibraryCurateRun?> runAuto({
+    bool Function()? isCancelled,
+    bool newContentOnly = false,
+  }) async {
     return _exclusive(() async {
       final LibraryCurateState state = await store.load();
       final LibraryCurateAiAvailability a = ai();
@@ -455,6 +468,7 @@ class LibraryCurator {
           '${await facts.changeStamp()}'
           '|ai:${a.organize ? 1 : 0}${a.videoIdentify ? 1 : 0}'
           '${a.mediaLinks ? 1 : 0}';
+      if (newContentOnly && state.autoStamp == stamp) return null;
       if (!state.autoResume && state.autoStamp == stamp) {
         final int nowMs = _clock().millisecondsSinceEpoch;
         if (!_deferralDue(state, nowMs) && !_aiProbeDue(state, a, nowMs)) {

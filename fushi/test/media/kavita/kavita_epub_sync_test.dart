@@ -56,6 +56,11 @@ class _Server {
   Completer<void>? hang;
   int progressCalls = 0;
 
+  /// 非空时推进度挂到它完成，然后服务器才记下那一页（[saveModifiedAt] 为修改时刻）。
+  Completer<void>? saveGate;
+  int? saveModifiedAt;
+  final Completer<void> saveStarted = Completer<void>();
+
   /// `Reader/chapter-info` 报的页数；null = 该接口不可用（旧行为：放行）。
   int? infoPages;
   final List<http.Request> writes = <http.Request>[];
@@ -94,6 +99,13 @@ class _Server {
           jsonEncode(<String, Object?>{'pages': infoPages}),
           200,
         );
+      }
+      if (r.url.path == '/api/Reader/progress' && saveGate != null) {
+        if (!saveStarted.isCompleted) saveStarted.complete();
+        await saveGate!.future;
+        pageNum =
+            (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
+        modifiedAt = saveModifiedAt;
       }
       writes.add(r);
       return http.Response('', 200);
@@ -389,6 +401,62 @@ void main() {
     },
   );
 
+  test('旧推送挂住时重开、拉取又超时：没翻页也把本地页推上去', () async {
+    final EpubBookRow row = await insertBook(meta: _binding().encode());
+    final _Server server = _Server();
+    final KavitaEpubSyncSession old = (await attach(row, server))!;
+    server
+      ..saveGate = Completer<void>()
+      ..saveModifiedAt = _base + 600 * _min;
+    old.onPositionSaved(5);
+    await server.saveStarted.future;
+    old.onPositionSaved(8);
+    await db.upsertReaderPosition(
+      ReaderPositionsCompanion(
+        bookUid: Value(row.uid),
+        sectionIndex: const Value(8),
+        normCharOffset: const Value(0),
+        updatedAt: Value(_base),
+      ),
+    );
+    final Future<void> closing = old.close();
+
+    server.hang = Completer<void>();
+    final KavitaEpubSyncSession fresh = (await attach(
+      (await db.getEpubBook('Book'))!,
+      server,
+      pullTimeout: const Duration(milliseconds: 50),
+    ))!;
+    server.hang!.complete();
+    server.hang = null;
+    server.saveGate!.complete();
+    await closing;
+    await fresh.close();
+    expect(server.pushedPages, <int>[5, 8]);
+  });
+
+  test('拉取失败、服务器其实被别的设备推进过：本地页校验后不推', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 2).encode(),
+      localSection: 5,
+      localAt: _base + _min,
+    );
+    final _Server server = _Server(
+      pageNum: 9,
+      modifiedAt: _base + 60 * _min,
+      hang: Completer<void>(),
+    );
+    final KavitaEpubSyncSession session = (await attach(
+      row,
+      server,
+      pullTimeout: const Duration(milliseconds: 50),
+    ))!;
+    server.hang!.complete();
+    server.hang = null;
+    await session.close();
+    expect(server.pushedPages, isEmpty);
+  });
+
   // 路线图 #3722 c12 遗留：漫画开章已记住不可达服务器（manga-d11），EPUB 开书原来
   // 每次仍把拉取超时等满（开书恢复位置前 await，离线时每本书都卡 4 秒）。
   group('unreachable server is remembered for EPUB too', () {
@@ -396,7 +464,7 @@ void main() {
 
     test('second open does not wait for the pull again', () async {
       final EpubBookRow row = await insertBook(
-        meta: _binding().encode(),
+        meta: _binding(page: 5).encode(),
         localSection: 5,
       );
       final Completer<void> hang = Completer<void>();

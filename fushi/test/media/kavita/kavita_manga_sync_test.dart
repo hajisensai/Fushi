@@ -76,6 +76,12 @@ class _Server {
   /// get-progress 的 HTTP 状态（非 200 = 服务器在、但出错）。
   int progressStatus;
   int progressCalls = 0;
+
+  /// 非空时推进度挂到它完成，然后服务器才记下那一页（[saveModifiedAt] 为修改时刻）。
+  Completer<void>? saveGate;
+  int? saveModifiedAt;
+  final Completer<void> saveStarted = Completer<void>();
+
   int chapterInfoCalls = 0;
 
   /// 写请求（推进度 / 标已读）的 HTTP 状态（非 200 = 服务器在、但拒绝）。
@@ -126,6 +132,13 @@ class _Server {
         );
       }
       if (writeStatus != 200) return http.Response('', writeStatus);
+      if (r.url.path == '/api/Reader/progress' && saveGate != null) {
+        if (!saveStarted.isCompleted) saveStarted.complete();
+        await saveGate!.future;
+        pageNum =
+            (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
+        modifiedAt = saveModifiedAt;
+      }
       writes.add(r);
       return http.Response('', 200);
     }),
@@ -563,6 +576,46 @@ void main() {
     session.onPageSaved(_chapterKey, 6);
     await session.close();
     expect(server.pushedPages, <int>[6]);
+  });
+
+  test('旧推送挂住时重开、拉取又超时：没翻页也把本地页推上去', () async {
+    final _Server server = _Server();
+    final KavitaMangaSyncSession old = (await attach(server))!;
+    server
+      ..saveGate = Completer<void>()
+      ..saveModifiedAt = DateTime.now().millisecondsSinceEpoch + 600000;
+    old.onPageSaved(_chapterKey, 3);
+    await server.saveStarted.future;
+    old.onPageSaved(_chapterKey, 5);
+    await setLocal(5);
+    final Future<void> closing = old.close();
+
+    server.hang = Completer<void>();
+    final KavitaMangaSyncSession fresh = (await attach(
+      server,
+      pullTimeout: const Duration(milliseconds: 50),
+    ))!;
+    server.hang!.complete();
+    server.hang = null;
+    server.saveGate!.complete();
+    await closing;
+    await fresh.close();
+    expect(server.pushedPages, <int>[3, 5]);
+  });
+
+  test('按离线放行、探针没来得及对账就关章：本地页照样推', () async {
+    final _Server server = _Server(offline: true);
+    await (await attach(server))!.close();
+    await setLocal(5);
+    server
+      ..offline = false
+      ..hang = Completer<void>();
+    final KavitaMangaSyncSession session = (await attach(server))!;
+    final Future<void> closing = session.close();
+    server.hang!.complete();
+    server.hang = null;
+    await closing;
+    expect(server.pushedPages, <int>[5]);
   });
 
   group('unreachable server is remembered (manga-d11)', () {

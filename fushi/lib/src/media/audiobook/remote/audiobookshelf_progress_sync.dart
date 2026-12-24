@@ -191,6 +191,7 @@ class AudiobookshelfProgressSync {
       );
     } catch (e) {
       _report('startPlay', e);
+      if (_closed && _superseded) unawaited(_handOver(null));
     } finally {
       _resolving = false;
     }
@@ -398,7 +399,25 @@ class AudiobookshelfProgressSync {
     if (_movedLocally(position, _seconds(listened))) {
       _stampLocalWrite(sampledAt);
     }
-    await _send(position, listened, sampledAt);
+    // 旧会话留下的时长搭这次同步报上去；不为它单独发——暂停着就不去写位置。
+    if (_session != null) _pendingListened += _takeUnreported();
+    await _send(position, _pendingListened, sampledAt);
+  }
+
+  Duration _takeUnreported() => _ownership?.takeUnreported() ?? Duration.zero;
+
+  /// 同一本已由新会话接手：没报上去的时长留给它，自己开的会话只关不写位置。在途的同步
+  /// 先落定，它成功了就不再算它发出去的那段。
+  Future<void> _handOver(AudiobookshelfPlaySession? session) async {
+    await _flushes.running;
+    _ownership?.leaveUnreported(_pendingListened);
+    _pendingListened = Duration.zero;
+    if (session == null) return;
+    try {
+      await api.discardSession(session.id);
+    } catch (e) {
+      _report('close', e);
+    }
   }
 
   static double _seconds(Duration d) => d.inMilliseconds / 1000;
@@ -513,9 +532,13 @@ class AudiobookshelfProgressSync {
     // 开不出来（离线）时本机写入时间已经落库，下次开书照样以本机为准。
     if (position == null || (_resolving && session == null)) return;
     // 等在途同步的功夫同一本又被打开了：位置归新会话写，旧的不再盖上去。
-    if (_superseded) return;
+    if (_superseded) {
+      unawaited(_handOver(session));
+      return;
+    }
     try {
       if (session != null) {
+        listened += _takeUnreported();
         await api
             .closeSession(
               session.id,
@@ -537,15 +560,13 @@ class AudiobookshelfProgressSync {
   }
 
   Future<void> _closeQuietly(AudiobookshelfPlaySession session) async {
-    // 收尾必须带位置；同一本已由新会话接手时本会话的位置是旧的，不发，闲置的会话由
-    // 服务器自己清。
-    if (_superseded) return;
+    if (_superseded) return _handOver(session);
     try {
       final double? finalPosition = _finalPosition;
       await api.closeSession(
         session.id,
         currentTimeSeconds: finalPosition ?? session.currentTimeSeconds,
-        timeListenedSeconds: _seconds(_finalListened),
+        timeListenedSeconds: _seconds(_finalListened + _takeUnreported()),
         durationSeconds: session.durationSeconds,
       );
       // 只有关书时确有本机位置才算「推上去并对齐」；否则推的是会话里服务器自己的位置。

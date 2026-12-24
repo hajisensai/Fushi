@@ -9,13 +9,23 @@
 library;
 
 class RemoteProgressOwnership {
-  RemoteProgressOwnership._(this._lane) : _generation = ++_lane.generation;
+  RemoteProgressOwnership._(this._lane) : _generation = _lane.generation;
 
-  /// 接手 [server]（共享的协议层实例）上 [key] 那份进度的写入。
-  factory RemoteProgressOwnership.take(Object server, Object key) =>
-      RemoteProgressOwnership._(
-        (_lanes[server] ??= <Object, _ProgressLane>{})[key] ??= _ProgressLane(),
-      );
+  /// 接手 [server]（共享的协议层实例）上 [key] 那份进度的写入：此前的持有者全部作废。
+  /// 只有阅读 / 播放会话打开时调用。
+  factory RemoteProgressOwnership.take(Object server, Object key) {
+    final _ProgressLane lane = _laneOf(server, key);
+    lane.generation++;
+    return RemoteProgressOwnership._(lane);
+  }
+
+  /// 不接手，只跟着现有的写入排队：正在读的会话不受影响，之后有会话打开时本句柄作废。
+  /// 给会话之外的一次性推送（删本地副本前保住进度）用。
+  factory RemoteProgressOwnership.join(Object server, Object key) =>
+      RemoteProgressOwnership._(_laneOf(server, key));
+
+  static _ProgressLane _laneOf(Object server, Object key) =>
+      (_lanes[server] ??= <Object, _ProgressLane>{})[key] ??= _ProgressLane();
 
   static final Expando<Map<Object, _ProgressLane>> _lanes =
       Expando<Map<Object, _ProgressLane>>('remote progress lanes');
@@ -32,9 +42,27 @@ class RemoteProgressOwnership {
     _lane.tail = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
+
+  /// 本机最近一次写出去的页（含还不知道成没成的）。服务器正停在这一页 = 那条记录是本机
+  /// 自己写的，不是别的设备推进的。
+  int? get lastWrittenPage => _lane.lastWrittenPage;
+  set lastWrittenPage(int? page) => _lane.lastWrittenPage = page;
+
+  /// 被接手的会话把没报上去的收听时长留给接手的会话：时长是增量，和位置不同，迟到也
+  /// 不会盖掉谁。
+  void leaveUnreported(Duration listened) => _lane.unreported += listened;
+
+  /// 取走留下的时长（取走即清零，只会报一次）。
+  Duration takeUnreported() {
+    final Duration left = _lane.unreported;
+    _lane.unreported = Duration.zero;
+    return left;
+  }
 }
 
 class _ProgressLane {
   int generation = 0;
+  int? lastWrittenPage;
+  Duration unreported = Duration.zero;
   Future<void> tail = Future<void>.value();
 }

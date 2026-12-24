@@ -272,6 +272,7 @@ void main() {
     crowded(
       int count, {
       Duration step = const Duration(seconds: 1),
+      Duration listing = Duration.zero,
       Future<void> Function(int call)? onClaim,
     }) async {
       final _ClaimHookDatabase database = _ClaimHookDatabase();
@@ -281,6 +282,7 @@ void main() {
         ],
       );
       DateTime clock = DateTime.now().add(const Duration(minutes: 1));
+      backend.whileListing = () => clock = clock.add(listing);
       final _PipelineEnvironment environment =
           await _PipelineEnvironment.create(
             backend: backend,
@@ -407,6 +409,18 @@ void main() {
       await slow.roundEnded.future;
       // 每条 1 秒、间隔 5 秒：第 1、7 条各列一次。
       expect(slow.backend.listTorrentsCalls, 2);
+    });
+
+    test('列一次比轮询间隔还久：结果照样分给本轮各任务，不逐条重列', () async {
+      final env = await crowded(
+        20,
+        step: Duration.zero,
+        listing: const Duration(seconds: 6),
+      );
+      env.environment.service.wake();
+      await env.roundEnded.future;
+      expect(env.database.claimed, hasLength(20));
+      expect(env.backend.listTorrentsCalls, 1);
     });
   });
 
@@ -8839,6 +8853,9 @@ class _FakeTorrentBackend
   int addCalls = 0;
   final List<String?> addSavePaths = <String?>[];
   int listTorrentsCalls = 0;
+
+  /// 列举途中（拉取已开始、还没返回）做的事。
+  void Function()? whileListing;
   int listFilesCalls = 0;
   int pauseCalls = 0;
   int resumeCalls = 0;
@@ -8908,6 +8925,7 @@ class _FakeTorrentBackend
     Set<String>? hashes,
   }) async {
     listTorrentsCalls += 1;
+    whileListing?.call();
     return snapshots;
   }
 

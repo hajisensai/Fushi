@@ -463,6 +463,7 @@ void main() {
           api: h.api,
           target: target,
           serverVerified: true,
+          ownership: KavitaProgressSync.takeOwnership(h.api, target.chapterId),
         );
         final KavitaProgressSync old = open();
         old.reportPage(3);
@@ -473,6 +474,8 @@ void main() {
         old.dispose(); // 关书限时到点放手。
 
         final KavitaProgressSync fresh = open();
+        bool? oldOk;
+        old.flush().then((bool v) => oldOk = v);
         fresh.reportPage(11);
         bool? ok;
         fresh.flush().then((bool v) => ok = v);
@@ -483,7 +486,26 @@ void main() {
         // 11 是最后一页；9 若在它之后发出去就把进度退回去了。
         expect(pushedPages(h.log), <int>[3, 11]);
         expect(ok, isTrue);
+        expect(oldOk, isFalse, reason: '第 9 页没推出去，不能报成功');
         fresh.dispose();
+      });
+    });
+
+    test('只建推送器不接手：正在读的会话照常推', () {
+      fakeAsync((FakeAsync async) {
+        final h = harness();
+        final KavitaProgressSync reading = KavitaProgressSync(
+          api: h.api,
+          target: target,
+          serverVerified: true,
+          ownership: KavitaProgressSync.takeOwnership(h.api, target.chapterId),
+        );
+        KavitaProgressSync(api: h.api, target: target).dispose();
+        reading.reportPage(4);
+        unawaited(reading.flush());
+        async.flushMicrotasks();
+        expect(pushedPages(h.log), <int>[4]);
+        reading.dispose();
       });
     });
 

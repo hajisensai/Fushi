@@ -54,7 +54,8 @@ class _HookedFacts extends DatabaseLibraryCurateFacts {
   @override
   Future<String> changeStamp() async {
     final String stamp = 'r$revision';
-    await onStamp?.call(++stampCalls);
+    final int call = ++stampCalls;
+    await onStamp?.call(call);
     return stamp;
   }
 }
@@ -65,8 +66,16 @@ class _GatedReviewer implements LibraryAgentAutoReviewer {
   @override
   bool get enabled => true;
 
+  /// 只看新条目的复查次数（补跑）。
+  int newItemsOnlyReviews = 0;
+  Future<void> Function()? onReview;
+
   @override
-  Future<void> review() async => reviews++;
+  Future<void> review({bool newItemsOnly = false}) async {
+    reviews++;
+    if (newItemsOnly) newItemsOnlyReviews++;
+    await onReview?.call();
+  }
 }
 
 void main() {
@@ -334,11 +343,12 @@ void main() {
 
     LibraryCurator build({
       Future<CollectionRelationBackfillResult> Function()? backfill,
+      MemoryLibraryCurateStore? store,
     }) {
       final LibraryCurator built = LibraryCurator(
         db: db,
         toolbox: _EmptyToolbox(),
-        store: MemoryLibraryCurateStore(),
+        store: store ?? MemoryLibraryCurateStore(),
         facts: facts,
         ai: () => kLibraryCurateNoAi,
         seriesRelationBackfill: backfill,
@@ -388,6 +398,108 @@ void main() {
       await runAutomaticLibraryCurate();
       await second;
       expect(facts.stampCalls, 2);
+      expect(reviewer.reviews, 2);
+      expect(reviewer.newItemsOnlyReviews, 1, reason: '补的那趟不再花一份复查额度');
+    });
+
+    test('自动那趟没做完、期间没有新内容：补的一趟不接着做，留给下一次触发', () async {
+      final MemoryLibraryCurateStore store = MemoryLibraryCurateStore();
+      final LibraryCurator curator = build(store: store);
+      await runAutomaticLibraryCurate();
+      final int before = (await curator.runs()).length;
+      Future<void> leaveWork() async {
+        final LibraryCurateState state = await store.load();
+        state.autoResume = true;
+        await store.save(state);
+      }
+
+      await leaveWork();
+      Future<LibraryCurateRun?>? second;
+      reviewer.onReview = () async {
+        if (second != null) return;
+        await leaveWork();
+        second = runAutomaticLibraryCurate();
+      };
+      await runAutomaticLibraryCurate();
+      await second;
+      expect((await curator.runs()).length, before + 1);
+    });
+
+    /// 手动整理卡在补填关系那一步；放行后以「取消 / 正常」结束。
+    ({
+      LibraryCurator curator,
+      Completer<void> entered,
+      Completer<void> release,
+      Future<LibraryCurateRun> Function({bool cancelled}) manual,
+    })
+    blockedManual() {
+      final Completer<void> entered = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      final LibraryCurator curator = build(
+        backfill: () async {
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+          return (works: 0, worksWithRelations: 0, rows: 0, bound: 0);
+        },
+      );
+      return (
+        curator: curator,
+        entered: entered,
+        release: release,
+        manual: ({bool cancelled = false}) => curator.run(
+          trigger: LibraryCurateTrigger.manual,
+          isCancelled: () => cancelled && entered.isCompleted,
+        ),
+      );
+    }
+
+    test('用户取消手动整理：等着的自动那趟不接着跑，下一次触发照常', () async {
+      final env = blockedManual();
+      final Future<LibraryCurateRun> manual = env.manual(cancelled: true);
+      await env.entered.future;
+      final Future<LibraryCurateRun?> waiting = runAutomaticLibraryCurate();
+      final Future<LibraryCurateRun?> again = runAutomaticLibraryCurate();
+      env.release.complete();
+      await manual;
+      expect(await waiting, isNull);
+      expect(await again, isNull);
+      expect(facts.stampCalls, 0);
+      expect(reviewer.reviews, 0);
+
+      expect(
+        (await runAutomaticLibraryCurate())?.trigger,
+        LibraryCurateTrigger.auto,
+      );
+      expect(reviewer.reviews, 1);
+    });
+
+    test('等待期间关掉自动开关：不跑整理', () async {
+      final env = blockedManual();
+      final Future<LibraryCurateRun> manual = env.manual();
+      await env.entered.future;
+      final Future<LibraryCurateRun?> waiting = runAutomaticLibraryCurate();
+      await prefs.setLibraryCurateAuto(false);
+      env.release.complete();
+      await manual;
+      expect(await waiting, isNull);
+      expect(facts.stampCalls, 0);
+    });
+
+    test('等待期间换了宿主：旧宿主等着的（含待补的）都不跑，新宿主照常', () async {
+      final env = blockedManual();
+      final Future<LibraryCurateRun> manual = env.manual();
+      await env.entered.future;
+      final Future<LibraryCurateRun?> waiting = runAutomaticLibraryCurate();
+      final Future<LibraryCurateRun?> again = runAutomaticLibraryCurate();
+      build();
+      env.release.complete();
+      await manual;
+      expect(await waiting, isNull);
+      expect(await again, isNull);
+      expect(facts.stampCalls, 0);
+      expect(reviewer.reviews, 0);
+      expect(await runAutomaticLibraryCurate(), isNotNull);
+      expect(facts.stampCalls, 1);
     });
   });
 

@@ -697,6 +697,31 @@ void main() {
       expect(state().itemsSinceFull, 1);
     });
 
+    test('用满一份额度期间又触发：补跑不接着花下一份，没走完的段留给下次触发', () async {
+      totals = <LibraryMapView, int>{
+        LibraryMapView.books: 0,
+        LibraryMapView.manga: 0,
+        LibraryMapView.video: 1308,
+        LibraryMapView.games: 0,
+        LibraryMapView.links: 0,
+      };
+      const int perSession = kLibraryAgentReviewSessionTokens;
+      const int perRun =
+          (kLibraryAgentReviewRunTokens + perSession - 1) ~/ perSession;
+      Future<void>? second;
+      result = () {
+        second ??= reviewer.review();
+        return const LibraryAgentReviewSessionResult(totalTokens: perSession);
+      };
+      await reviewer.review();
+      await second;
+      expect(prompts, hasLength(perRun));
+
+      now += hour;
+      await reviewer.review();
+      expect(prompts, hasLength(2 * perRun), reason: '新的触发照常往前推一份');
+    });
+
     test('自动路径：流水线关着也接着复查', () async {
       reviewer = realTotals();
       await addBook('书', now - day);
