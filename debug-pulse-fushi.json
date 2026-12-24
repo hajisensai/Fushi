@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T10:53:32Z",
+ "generatedAt": "2026-12-24T11:07:24Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
@@ -14,24 +14,14 @@
    "unknown": false,
    "publishedAt": "2026-12-24T09:05:50Z",
    "testflight": true,
-   "baseSeq": 39544,
+   "baseSeq": 39550,
    "prs": [
-    5626,
-    5628,
-    5633
+    5626
    ],
    "direct": [
     {
      "sha": "d495754c522e294350c28ca56d3f7ec18ee38d3a",
      "subject": "chore(bugs): settle BUG numbers and rebuild index on 13461163b [skip ci]"
-    },
-    {
-     "sha": "083320be65a1b280c145644e1f120be90d63f72c",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "3391aefda1d93e3d554ff736da837ff6a4b8dc9e",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 636907b69 [skip ci]"
     }
    ],
    "truncated": false,
@@ -48,6 +38,44 @@
     },
     "ios": {
      "state": "ok"
+    }
+   }
+  },
+  {
+   "seq": 39550,
+   "version": "3.4.2",
+   "sha": "13461163bf841e4a00352fc013c5010d7df0e533",
+   "unknown": false,
+   "publishedAt": "2026-12-24T11:07:11Z",
+   "testflight": false,
+   "baseSeq": 39544,
+   "prs": [
+    5628,
+    5633
+   ],
+   "direct": [
+    {
+     "sha": "083320be65a1b280c145644e1f120be90d63f72c",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "3391aefda1d93e3d554ff736da837ff6a4b8dc9e",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on 636907b69 [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "none"
+    },
+    "macos": {
+     "state": "none"
+    },
+    "ios": {
+     "state": "none"
     }
    }
   },
@@ -111,37 +139,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 39143,
-   "version": "3.4.2",
-   "sha": "29b8feae916500b97c2b384219d3ec75535455c1",
-   "unknown": false,
-   "publishedAt": "2026-12-23T23:28:54Z",
-   "testflight": false,
-   "baseSeq": 39135,
-   "prs": [
-    5528
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
-    }
-   }
   }
  ],
  "pending": {
@@ -167,25 +164,16 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
    }
   }
  },
  "prs": {
-  "5528": {
-   "number": 5528,
-   "title": "sched: 测试优先交给 Claude 云端机器，并替 GitHub 跑单测分片",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-23T22:04:17Z",
-   "additions": 4288,
-   "deletions": 36,
-   "labels": []
-  },
   "5616": {
    "number": 5616,
    "title": "集成：外部与常规 PR 一批，含审查修正（2026-12-24）",
