@@ -15,6 +15,7 @@ library;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/syntactic_entity.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -56,8 +57,13 @@ final class _Finder extends RecursiveAstVisitor<void> {
       super.visitMethodInvocation(node);
       return;
     }
-    node.target?.accept(this);
-    _inside(() => node.argumentList.accept(this));
+    for (final SyntacticEntity child in node.childEntities) {
+      if (child is ArgumentList) {
+        _inside(() => child.accept(this));
+      } else if (child is AstNode) {
+        child.accept(this);
+      }
+    }
   }
 
   @override

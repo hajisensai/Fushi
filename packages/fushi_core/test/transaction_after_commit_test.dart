@@ -91,7 +91,7 @@ void main() {
     await db.transaction(() async {
       expect(
         () => db.runOutsideTransaction(() => db.getPref('probe')),
-        throwsStateError,
+        throwsA(isA<DatabaseTransactionOpenException>()),
       );
     });
   });

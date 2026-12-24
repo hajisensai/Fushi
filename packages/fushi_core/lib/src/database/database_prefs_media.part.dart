@@ -42,6 +42,16 @@ final class _PreferenceWriteConflict implements Exception {
   const _PreferenceWriteConflict();
 }
 
+/// 只能在事务外做的事被放进了还开着的事务里（[FushiDatabase.runOutsideTransaction]）。
+final class DatabaseTransactionOpenException implements Exception {
+  const DatabaseTransactionOpenException();
+
+  @override
+  String toString() =>
+      'DatabaseTransactionOpenException: runOutsideTransaction called inside '
+      'an open transaction; use afterCommit instead';
+}
+
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
@@ -158,22 +168,25 @@ mixin _FushiDbPrefsMedia
       frame.afterCommit.add(action);
       return;
     }
-    runOutsideTransaction(action);
+    _runInOuterZone(action);
   }
 
   /// 在事务外的 Zone 里执行 [body]：给「排进队列、稍后才跑」的写用，排队那一刻所在的事务
   /// 到执行时多半已经结束，继承它的 Zone 就会把查询发进已结束的事务。
   ///
-  /// 当前事务还开着时抛 [StateError]：事务外的写要等这个事务放锁，在事务里等它就是死锁；
+  /// 当前事务还开着时抛 [DatabaseTransactionOpenException]：事务外的写要等这个事务放锁，在事务里等它就是死锁；
   /// 要在提交后做的事用 [afterCommit]。
   @nonVirtual
   R runOutsideTransaction<R>(R Function() body) {
     if (_liveTxFrame() != null) {
-      throw StateError(
-        'runOutsideTransaction called inside an open transaction; '
-        'use afterCommit instead',
-      );
+      throw const DatabaseTransactionOpenException();
     }
+    return _runInOuterZone(body);
+  }
+
+  /// 切到当前 Zone 所属事务之外执行 [body]（不在任何事务的 Zone 里就原地执行）。调用方已确认
+  /// 那个事务结束了。
+  R _runInOuterZone<R>(R Function() body) {
     final Object? ended = Zone.current[_prefTxZoneKey];
     return ended is _PrefTxFrame ? ended.outerZone.run(body) : body();
   }

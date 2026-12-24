@@ -1028,7 +1028,10 @@ void main() {
 
     test('在还开着的事务里排写当场失败，不死锁，队列照常可用', () async {
       await db.transaction(() async {
-        await expectLater(repo.reloadRemoteDictionaries(), throwsStateError);
+        await expectLater(
+          repo.reloadRemoteDictionaries(),
+          throwsA(isA<DatabaseTransactionOpenException>()),
+        );
       });
       await repo.reloadRemoteDictionaries().timeout(const Duration(seconds: 5));
     });

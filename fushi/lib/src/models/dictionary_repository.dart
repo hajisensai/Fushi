@@ -982,7 +982,7 @@ class DictionaryRepository {
 
   /// 队列里的写一律在事务外执行（BUG-6429）：发起方可能是事务里触发的监听回调，轮到它时
   /// 那个事务已经结束，继承其 Zone 的查询永远不返回，整条队列随之停死。在还开着的事务里
-  /// 排队则当场以 [StateError] 失败（[FushiDatabase.runOutsideTransaction]）：等队列就是
+  /// 排队则当场以 [DatabaseTransactionOpenException] 失败（[FushiDatabase.runOutsideTransaction]）：等队列就是
   /// 等自己放锁。
   Future<T> _enqueueMetadata<T>(Future<T> Function() write) {
     final Future<T> Function() isolated;
@@ -990,7 +990,7 @@ class DictionaryRepository {
       isolated = _db.runOutsideTransaction(
         () => Zone.current.bindCallback(write),
       );
-    } on StateError catch (e, stack) {
+    } on DatabaseTransactionOpenException catch (e, stack) {
       return Future<T>.error(e, stack);
     }
     final Future<T> result = _metadataWrites.then((_) => isolated());
