@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcInterpolation, FushiComputeImage;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_isbn_backfill.dart';
 import 'package:fushi_engine/leaderboard/cover_hash.dart';
@@ -14,7 +17,6 @@ import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:fushi_engine/leaderboard/local_shelf.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
-import 'package:image/image.dart' as img;
 
 import 'package:fushi/src/leaderboard/leaderboard_endpoint.dart';
 import 'package:fushi/src/leaderboard/leaderboard_store.dart';
@@ -900,22 +902,45 @@ Future<Uint8List> encodeLeaderboardAvatar(String path) async {
 
 /// [encodeLeaderboardAvatar] 的同步内核（纯函数，可单测）。
 Uint8List encodeLeaderboardAvatarBytes(Uint8List bytes) {
-  img.Image? decoded;
-  try {
-    decoded = img.decodeImage(bytes);
-  } on Object {
-    // 嗅探解码器时对损坏 / 过短字节会抛 RangeError 等（不是返回 null），统一归为
-    // 「不是可解码图片」。
-    decoded = null;
+  if (bytes.isEmpty) throw const FormatException('not a decodable image');
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final FfcDecodedImage? decoded = kernel.decode(bytes);
+  if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+    throw const FormatException('not a decodable image');
   }
-  if (decoded == null) throw const FormatException('not a decodable image');
+  final int side = math.min(decoded.width, decoded.height);
+  final int cropX = (decoded.width - side) ~/ 2;
+  final int cropY = (decoded.height - side) ~/ 2;
   // 先保边长、逐级降质量；仍超 [kLeaderboardAvatarMaxBytes]（极高噪点图）再缩边长。
   // 最后一档 128px / 质量 60 远低于上限，循环必有结果。
   Uint8List? out;
   for (final int size in <int>[kLeaderboardAvatarSize, 256, 128]) {
-    final img.Image square = img.copyResizeCropSquare(decoded, size: size);
+    final Uint8List square = kernel.resize(
+      decoded.pixels,
+      stride: decoded.width * decoded.channels,
+      channels: decoded.channels,
+      cropX: cropX,
+      cropY: cropY,
+      cropWidth: side,
+      cropHeight: side,
+      dstWidth: size,
+      dstHeight: size,
+      interpolation: side >= size
+          ? FfcInterpolation.average
+          : FfcInterpolation.linear,
+    );
+    final Uint8List rgba = decoded.channels == 4
+        ? square
+        : kernel.toRgba8(square, decoded.channels, size, size);
     for (final int quality in <int>[85, 75, 60]) {
-      out = img.encodeJpg(square, quality: quality);
+      out = kernel.rgbaFitJpeg(
+        rgba,
+        width: size,
+        height: size,
+        dstWidth: size,
+        dstHeight: size,
+        quality: quality,
+      );
       if (out.length <= kLeaderboardAvatarMaxBytes) return out;
     }
   }

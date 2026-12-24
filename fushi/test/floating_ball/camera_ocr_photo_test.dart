@@ -59,7 +59,54 @@ void main() {
     expect(decoded.height, kCameraOcrMaxSide ~/ 2);
   });
 
-  test('解不出来的字节返回 null', () {
+  test('EXIF 180°（orientation=3，宽高不变）也会烘焙进像素并去掉方向', () {
+    final Uint8List? out = normalizeCameraOcrPhoto(
+      _photo(400, 200, orientation: 3),
+    );
+    expect(out, isNotNull);
+    final img.Image decoded = img.decodeJpg(out!)!;
+    expect((decoded.width, decoded.height), (400, 200));
+    final int? orientation = decoded.exif.imageIfd.hasOrientation
+        ? decoded.exif.imageIfd.orientation
+        : null;
+    expect(orientation == null || orientation == 1, isTrue);
+    // 180° 旋转：原左上角红块到了右下角。
+    final img.Pixel bottomRight = decoded.getPixel(390, 190);
+    expect(bottomRight.r, greaterThan(200));
+    expect(bottomRight.g, lessThan(80));
+    final img.Pixel topLeft = decoded.getPixel(10, 10);
+    expect(topLeft.g, greaterThan(200));
+  });
+
+  test('同时旋转且超尺寸时转正并等比压到上限', () {
+    final Uint8List? out = normalizeCameraOcrPhoto(
+      _photo(kCameraOcrMaxSide * 2, kCameraOcrMaxSide, orientation: 6),
+    );
+    expect(out, isNotNull);
+    final img.Image decoded = img.decodeJpg(out!)!;
+    expect(
+      (decoded.width, decoded.height),
+      (kCameraOcrMaxSide ~/ 2, kCameraOcrMaxSide),
+    );
+  });
+
+  test('超尺寸带 alpha PNG 照样缩到上限并转成 JPEG', () {
+    final img.Image rgba = img.Image(
+      width: kCameraOcrMaxSide + 400,
+      height: 1000,
+      numChannels: 4,
+    );
+    img.fill(rgba, color: img.ColorRgba8(40, 180, 90, 128));
+    final Uint8List? out = normalizeCameraOcrPhoto(
+      Uint8List.fromList(img.encodePng(rgba)),
+    );
+    expect(out, isNotNull);
+    final img.Image decoded = img.decodeJpg(out!)!;
+    expect(decoded.width, kCameraOcrMaxSide);
+  });
+
+  test('空字节或解不出来的字节返回 null', () {
+    expect(normalizeCameraOcrPhoto(Uint8List(0)), isNull);
     expect(normalizeCameraOcrPhoto(Uint8List.fromList(<int>[1, 2, 3])), isNull);
   });
 }
