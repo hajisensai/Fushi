@@ -50,12 +50,18 @@ echo "==> MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET${FUSHI_FSRS_FEATURE
 # 审计（verify_id_audit.sh）与原始通道（verify_raw_sql.sh：两份口径相同，都跟 FUSHI_FSRS_FEATURES 走）。两份
 # （普通 / 带审计）各用各的 target 目录：共用一个时 cdylib 同名产物轮流覆盖，cargo 每次都把本 crate 重编、重做
 # fat LTO 链接（2026-11-30 在 Windows 上实测：什么都没改，换另一份之后再编仍要 201 秒）。
+cargo_one() {
+  local target_dir="$1"
+  shift
+  cargo rustc --release --lib --target "$target" --target-dir "$target_dir" --crate-type cdylib "$@" -- \
+    -C strip=none -C "link-arg=-Wl,-install_name,@rpath/libfushi_fsrs.dylib"
+}
+
 build_one() {
   local out="$1" audit="$2" target_dir="$3"
   shift 3
   echo "==> cargo rustc --release --lib --target $target --target-dir $target_dir --crate-type cdylib $* -> $out"
-  cargo rustc --release --lib --target "$target" --target-dir "$target_dir" --crate-type cdylib "$@" -- \
-    -C strip=none -C "link-arg=-Wl,-install_name,@rpath/libfushi_fsrs.dylib"
+  cargo_one "$target_dir" "$@"
   local built="$target_dir/$target/release/libfushi_fsrs.dylib"
   [[ -f "$built" ]] || { echo "missing $built" >&2; exit 1; }
 
@@ -78,7 +84,17 @@ build_one() {
 }
 
 tmp=""
-trap 'rm -f "${tmp:-}"' EXIT
+# The audited library is compiled at the same time, in its own target directory: nearly all of either build is one
+# thread of fat LTO, so one after the other takes twice as long. The same command below then finds it done.
+audit_features="id_audit${FUSHI_FSRS_FEATURES:+,$FUSHI_FSRS_FEATURES}"
+audit_pid=""
+audit_log="$SCRIPT_DIR/target/id_audit.$$.log"
+trap 'rm -f "${tmp:-}" "$audit_log"; [ -z "$audit_pid" ] || kill "$audit_pid" 2> /dev/null || true' EXIT
+if [[ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" = 1 ]]; then
+  mkdir -p target
+  cargo_one target/id_audit --features "$audit_features" > "$audit_log" 2>&1 &
+  audit_pid=$!
+fi
 # 普通库按 FUSHI_FSRS_FEATURES 编；它里头显式带了 id_audit 时审计应在，否则不该在。原始通道同理。
 want_raw=absent
 case ",${FUSHI_FSRS_FEATURES:-}," in *,raw_sql,*) want_raw=present ;; esac
@@ -90,5 +106,10 @@ if [[ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" != 1 ]]; then
   rm -f "$OUT_DIR/id_audit/libfushi_fsrs.dylib"
 else
   echo "==> id_audit variant (debug builds / test hosts only, never bundled)"
-  build_one "$OUT_DIR/id_audit/libfushi_fsrs.dylib" present target/id_audit --features "id_audit${FUSHI_FSRS_FEATURES:+,$FUSHI_FSRS_FEATURES}"
+  rc=0
+  wait "$audit_pid" || rc=$?
+  audit_pid=""
+  cat "$audit_log"
+  [ "$rc" -eq 0 ] || exit "$rc"
+  build_one "$OUT_DIR/id_audit/libfushi_fsrs.dylib" present target/id_audit --features "$audit_features"
 fi

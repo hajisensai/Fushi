@@ -1016,6 +1016,7 @@ wp_reap "\$pid"
         'worker_run.sh',
         'worker_analyze.sh',
         'worker_build.sh',
+        'worker_native.sh',
       ]) {
         final String text = File('$distWorkerScriptsDir/$f').readAsStringSync();
         expect(text, contains('wp_work_begin "\$state"'), reason: f);
@@ -1030,6 +1031,7 @@ wp_reap "\$pid"
         'worker_run.sh',
         'worker_analyze.sh',
         'worker_build.sh',
+        'worker_native.sh',
         'worker_watch.sh',
       ]) {
         final String text = File('$distWorkerScriptsDir/$f').readAsStringSync();

@@ -522,7 +522,7 @@ const Set<String> _nonHostBuildTargets = <String>{
 /// target, `pub` / `format`. Judging the other way round (matching what looks
 /// like a test) missed every wrapper script that starts Flutter itself.
 bool heavyCommandSkipsHostNativeLibs(List<String> command, HeavyKind kind) {
-  if (kind == HeavyKind.analyze) return true;
+  if (kind == HeavyKind.analyze || kind == HeavyKind.native) return true;
   if (command.isEmpty) return true;
   String name = _launcherName(command.first);
   List<String> rest = command.skip(1).toList();

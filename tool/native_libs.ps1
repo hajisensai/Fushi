@@ -10,9 +10,12 @@
   每个 crate 按顺序：
     1) 本地 prebuilt/<平台>/ 旁的戳记（<产物>.source：native/<crate> 的源码内容键 + 产物大小 + mtime）
        与 HEAD 一致 → 跳过；
-    2) 兄弟 worktree（含主 checkout）里有戳记一致的产物 → 拷过来（秒级，免编译）；
-    3) 否则跑 native/<crate>/ 下登记表 build.<平台> 写的脚本编译，编完写戳记（此时才需要工具链：Rust crate 要
-       cargo，C++ 库要 cmake + 本平台的 C++ 编译器）。
+    2) 本机仓 <LOCALAPPDATA>/fushi-native-cache（FUSHI_NATIVE_CACHE 可改）里有这个源码键编出的产物 → 拷过来；
+    3) 兄弟 worktree（含主 checkout）里有戳记一致的产物 → 拷过来，顺手存进本机仓；
+    4) 否则跑 native/<crate>/ 下登记表 build.<平台> 写的脚本编译，编完写戳记并存进本机仓（此时才需要工具链：
+       Rust crate 要 cargo，C++ 库要 cmake + 本平台的 C++ 编译器）。
+  所以一个源码键在一台机器上只编一次，编它的 worktree 删掉以后也还在。几个 worktree 同时缺同一个键时也只编一次：
+  先到的编，后到的等它编好再拷（键不同的互不相干）。要编的 crate 不止一个时同时编，一个一个子进程。
   native/<crate> 有未提交改动时不复用也不写戳记，按工作区源码编。
   产物落在 native/<crate>/prebuilt/<平台>/，测试宿主下的加载器会向上找到它，不必设 FUSHI_*_LIB。
 
@@ -33,12 +36,9 @@
   Android 包，五个 crate × 三个 ABI 的 release 交叉编译要几十分钟）；需要时由 gradle 的
   ensureFushiAndroidNative 任务自动调用本模式，也可手动跑：
     powershell -ExecutionPolicy Bypass -File tool/native_libs.ps1 -Android [-Abis arm64-v8a,armeabi-v7a,x86_64]
-  顺序同上，多一级本机缓存（worktree 每天被清理，兄弟里常常没有）：
-    1) 本地戳记一致 → 跳过；
-    2) 本机缓存 <LOCALAPPDATA>/fushi-native-cache（FUSHI_NATIVE_CACHE 可改）里有这棵源码树编出的产物 → 拷过来；
-    3) 兄弟 worktree 里有戳记一致的产物 → 拷过来；
-    4) 否则跑 native/<crate>/build_android_so.ps1 编（要 cargo-ndk 与 NDK），编完写戳记并存进本机缓存。
-  所以同一份 native/<crate> 源码在一台机器上只编一次。
+  顺序与上面相同，编译跑的是 native/<crate>/build_android_so.ps1（要 cargo-ndk 与 NDK）。
+
+  编译自己进本机调度器（tool/heavy_enter.ps1）：直接跑本脚本、bootstrap、gradle 调它都一样；不用编就不进。
 
 .PARAMETER GitBash
   Linux / macOS 跑 build_*.sh 用的 bash（Windows 走 .ps1，用不到）。
@@ -52,6 +52,9 @@
   `<状态>\t<crate>\t<库>`（调用方设的 `<CRATE>_LIB` 不核对，一律列成 `override`）；打出了状态就退出 0。本机加载这些库跑测试的入口先跑它
   （fushi/tool/test_flow/host_native_libs.dart），对不上再不带参数跑本脚本，备不了就不跑测试。
 
+.PARAMETER Crates
+  只备这几个 crate（逗号分隔）。本脚本同时编几个 crate 时用它起子进程。
+
 .PARAMETER PrintKeys
   只打印主机平台要备的各 crate 的源码键（不带 feature 后缀）后退出，不备库。
 
@@ -64,6 +67,7 @@ param(
     [switch]$Android,
     [switch]$PrintKeys,
     [switch]$Check,
+    [string[]]$Crates = @(),
     [string[]]$Abis = @('arm64-v8a', 'armeabi-v7a', 'x86_64')
 )
 
@@ -73,6 +77,7 @@ try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 $root = Split-Path -Parent $PSScriptRoot
 
 . (Join-Path $PSScriptRoot 'python3.ps1')
+. (Join-Path $PSScriptRoot 'heavy_enter.ps1')
 # 登记表读取与源码键的唯一实现（tool/native_crates.py）；缺 Python 时 Resolve-Python3 直接抛错，不静默降级。
 $NativePython = Resolve-Python3
 $NativeCratesPy = Join-Path $PSScriptRoot 'native_crates.py'
@@ -298,6 +303,34 @@ function Copy-NativeFromSibling {
     return $null
 }
 
+# sccache 的服务整台机器共用一个，谁第一个用就由谁带起来——从调度器的作业里带起来的，作业一结束就跟着没了，别的
+# worktree 正在用它的编译当场失败（几个 crate 同时编、几个 worktree 同时编时更容易撞上）。所以没有在听的就经 WMI
+# 起：那样的进程不在任何作业里。
+function Start-NativeSccache {
+    [OutputType([void])]
+    param()
+
+    $sccache = Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $sccache -or [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    $port = if ($env:SCCACHE_SERVER_PORT) { [int]$env:SCCACHE_SERVER_PORT } else { 4226 }
+    $listens = {
+        $tcp = New-Object Net.Sockets.TcpClient
+        try { $tcp.Connect('127.0.0.1', $port); return $true } catch { return $false } finally { $tcp.Dispose() }
+    }
+    if (& $listens) { return }
+    try {
+        $hidden = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
+        $null = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -ErrorAction Stop -Arguments @{
+            CommandLine = "`"$($sccache.Source)`" --start-server"; ProcessStartupInformation = $hidden
+        }
+        foreach ($i in 1..50) { if (& $listens) { return }; Start-Sleep -Milliseconds 100 }
+    }
+    catch {
+        # 起不来就由第一个客户端自己带，和以前一样。
+        Write-Host "  sccache 的服务没能单独起来：$($_.Exception.Message)" -ForegroundColor DarkYellow
+    }
+}
+
 function Invoke-NativeCrateBuild {
     [OutputType([void])]
     param([string]$RepoRoot, [string]$GitBash, [string]$Crate, [string]$ScriptName, [bool]$IdAudit)
@@ -337,7 +370,7 @@ function Invoke-NativeCrateBuild {
         # 起好并确认它应答，起不来就不挂；挂了之后构建失败，再不挂缓存编一次（见下面的 try）。
         $sccacheUp = $false
         if ($sccache) {
-            $null = & cmd /c "`"$($sccache.Source)`" --start-server >nul 2>&1"
+            Start-NativeSccache
             $null = & cmd /c "`"$($sccache.Source)`" --show-stats >nul 2>&1"
             $sccacheUp = ($LASTEXITCODE -eq 0)
         }
@@ -402,9 +435,10 @@ function Invoke-NativeCrateBuild {
     }
 }
 
+# 备一个 crate：先走不用编的几条路，都不行且给了 -Compile 才编。返回 $true = 备好了，$false = 要编（没给 -Compile）。
 function Install-NativeTestCrate {
-    [OutputType([void])]
-    param([string]$RepoRoot, [string]$GitBash, [string]$Crate)
+    [OutputType([bool])]
+    param([string]$RepoRoot, [string]$GitBash, [string]$Crate, [switch]$Compile)
 
     $layout = Get-NativeHostLayout
     $scriptName = Get-NativeCrateRequiredField -Crate $Crate -Field "build.$($layout.Platform)"
@@ -423,38 +457,146 @@ function Install-NativeTestCrate {
     $missing = @($relLibs | Where-Object { $stamped -notcontains (Join-Path $RepoRoot $_) })
     if ($missing.Count -eq 0) {
         Write-Host "OK native/$Crate 已是 HEAD 源码编出的产物，跳过。" -ForegroundColor DarkGray
-        return
+        # 存进本机仓以前编出的（或别的入口编的）：这个 worktree 删掉以后别人还用得上。
+        Save-NativeAllToCache -RepoRoot $RepoRoot -RelLibs $relLibs -Tree $tree
+        return $true
     }
-    if ($tree) {
-        $from = $null
-        $stillMissing = @()
-        foreach ($rel in $missing) {
+    if (Restore-NativeLibs -RepoRoot $RepoRoot -Crate $Crate -RelLibs $missing -Tree $tree) { return $true }
+    if (-not $Compile) { return $false }
+    if (-not $tree) { Write-Host "native/$Crate 有未提交改动，按当前工作区源码编译（不进本机仓）。" -ForegroundColor Yellow }
+    $lock = Enter-NativeKey -RelLib $relLibs[0] -Tree $tree
+    try {
+        # 等的那一会儿里别人编好了。
+        if ($lock.Waited -and (Restore-NativeLibs -RepoRoot $RepoRoot -Crate $Crate -RelLibs $missing -Tree $tree)) { return $true }
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        # 只要它的副作用：构建脚本往输出流里写的东西不能混进返回值。
+        Invoke-NativeCrateBuild -RepoRoot $RepoRoot -GitBash $GitBash -Crate $Crate -ScriptName $scriptName -IdAudit $idAudit |
+            ForEach-Object { Write-Host $_ }
+        foreach ($rel in $relLibs) {
             $lib = Join-Path $RepoRoot $rel
-            $src = Copy-NativeFromSibling -RepoRoot $RepoRoot -Crate $Crate -RelLib $rel -Lib $lib -Tree $tree
-            if ($src) {
-                Write-NativeStamp -Lib $lib -Tree $tree
-                $from = $src
-            }
-            else {
-                $stillMissing += $rel
-            }
+            if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }
+            Write-NativeStamp -Lib $lib -Tree $tree
         }
-        if ($stillMissing.Count -eq 0) {
-            Write-Host "OK native/$Crate 复用 $from 的同源码产物（树 $($tree.Substring(0, 10))），未编译。" -ForegroundColor Green
-            return
-        }
+        Save-NativeAllToCache -RepoRoot $RepoRoot -RelLibs $relLibs -Tree $tree
     }
-    else {
-        Write-Host "native/$Crate 有未提交改动，按当前工作区源码编译。" -ForegroundColor Yellow
-    }
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    Invoke-NativeCrateBuild -RepoRoot $RepoRoot -GitBash $GitBash -Crate $Crate -ScriptName $scriptName -IdAudit $idAudit
-    foreach ($rel in $relLibs) {
-        $lib = Join-Path $RepoRoot $rel
-        if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }
-        Write-NativeStamp -Lib $lib -Tree $tree
+    finally {
+        Exit-NativeKey -Lock $lock
     }
     Write-Host ("OK native/$Crate 编译完成（{0:N0} 秒）。" -f $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+    return $true
+}
+
+# 不编译就把 $RelLibs 备齐：本机仓，其次兄弟 worktree（拷到的顺手存进本机仓）。
+function Restore-NativeLibs {
+    [OutputType([bool])]
+    param([string]$RepoRoot, [string]$Crate, [string[]]$RelLibs, [string]$Tree)
+
+    if (-not $Tree) { return $false }
+    $from = @()
+    foreach ($rel in $RelLibs) {
+        $lib = Join-Path $RepoRoot $rel
+        if (Copy-NativeFromCache -RelLib $rel -Lib $lib -Tree $Tree) {
+            $from += '本机仓'
+        }
+        else {
+            $src = Copy-NativeFromSibling -RepoRoot $RepoRoot -Crate $Crate -RelLib $rel -Lib $lib -Tree $Tree
+            if (-not $src) { return $false }
+            Save-NativeToCache -RelLib $rel -Lib $lib -Tree $Tree
+            $from += $src
+        }
+        Write-NativeStamp -Lib $lib -Tree $Tree
+    }
+    $where = (@($from | Select-Object -Unique)) -join '、'
+    Write-Host "OK native/$Crate 复用 $where 的同源码产物（$($Tree.Substring(0, 10))），未编译。" -ForegroundColor Green
+    return $true
+}
+
+function Save-NativeAllToCache {
+    [OutputType([void])]
+    param([string]$RepoRoot, [string[]]$RelLibs, [string]$Tree)
+
+    if (-not $Tree) { return }
+    foreach ($rel in $RelLibs) {
+        if (Test-Path -LiteralPath (Get-NativeCachePath -RelLib $rel -Tree $Tree)) { continue }
+        Save-NativeToCache -RelLib $rel -Lib (Join-Path $RepoRoot $rel) -Tree $Tree
+    }
+}
+
+# 一个源码键同一时刻只有一个进程在编：后到的等先到的编完，再去本机仓里拿。只挡重复的活，键不同的互不相等。
+# 锁是一个独占打开的文件：编它的进程没了，系统就放开了。没有键（有未提交改动）的不等也不挡。
+function Enter-NativeKey {
+    [OutputType([hashtable])]
+    param([string]$RelLib, [string]$Tree)
+
+    if (-not $Tree) { return @{ Stream = $null; Waited = $false } }
+    $dir = Join-Path (Get-NativeCacheRoot) 'building'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $file = Join-Path $dir "$((Split-Path -Parent $RelLib) -replace '[\\/]', '-')-$Tree.lock"
+    $waited = $false
+    while ($true) {
+        try {
+            $stream = New-Object IO.FileStream($file, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+            return @{ Stream = $stream; Waited = $waited }
+        }
+        catch {
+            # 只有「别人占着」才等：共享冲突 / 区域锁（ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION），或对方正在
+            # 关闭、删除它（拒绝访问）。
+            $e = $_.Exception.GetBaseException()
+            if ($e -isnot [UnauthorizedAccessException] -and @(-2147024864, -2147024863) -notcontains $e.HResult) { throw }
+            if (-not $waited) { Write-Host "同一份源码正由另一个 worktree 在编，等它编好直接用（$file）。" -ForegroundColor DarkYellow }
+            $waited = $true
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
+function Exit-NativeKey {
+    [OutputType([void])]
+    param([hashtable]$Lock)
+
+    if ($Lock.Stream) { $Lock.Stream.Dispose() }
+}
+
+# 同时编 $Crates（不止一个时）：每个 crate 一个子进程跑本脚本，各写各的日志，结束一个打一个。它们之间没有依赖，
+# 每个 crate 的 target 目录也各是各的。
+function Invoke-NativeCratesTogether {
+    [OutputType([void])]
+    param([string[]]$Crates, [string[]]$Arguments)
+
+    $ps = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    $logs = New-NativeTempPath -Directory ([IO.Path]::GetTempPath()) -Name 'fushi-native-build'
+    New-Item -ItemType Directory -Force -Path $logs | Out-Null
+    $running = @()
+    $failed = @()
+    try {
+        foreach ($crate in $Crates) {
+            $out = Join-Path $logs "$crate.out"
+            $err = Join-Path $logs "$crate.err"
+            $line = (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") +
+                $Arguments + @('-Crates', $crate)) -join ' '
+            $p = Start-Process -FilePath $ps -ArgumentList $line -WorkingDirectory $root -NoNewWindow -PassThru `
+                -RedirectStandardOutput $out -RedirectStandardError $err
+            $null = $p.Handle
+            $running += @{ Crate = $crate; Process = $p; Logs = @($out, $err) }
+        }
+        Write-Host "同时编 $($Crates.Count) 个：$($Crates -join '、')（日志 $logs）" -ForegroundColor Cyan
+        while ($running.Count -gt 0) {
+            $done = @($running | Where-Object { $_.Process.HasExited })
+            foreach ($one in $done) {
+                $one.Process.WaitForExit()
+                Write-Host "---- native/$($one.Crate)：退出码 $($one.Process.ExitCode)"
+                foreach ($log in $one.Logs) { Get-Content -LiteralPath $log -Encoding UTF8 | ForEach-Object { Write-Host $_ } }
+                if ($one.Process.ExitCode -ne 0) { $failed += $one.Crate }
+            }
+            $running = @($running | Where-Object { $done -notcontains $_ })
+            if ($running.Count -gt 0) { Start-Sleep -Milliseconds 300 }
+        }
+    }
+    finally {
+        foreach ($one in $running) { & taskkill /T /F /PID $one.Process.Id 2>$null | Out-Null }
+        Remove-Item -LiteralPath $logs -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($failed.Count -gt 0) { throw "编译失败：$(@($failed | ForEach-Object { "native/$_" }) -join '、')（原因见上面各自的输出）。" }
 }
 
 # --- Android 出包硬依赖的 .so（-Android） ------------------------------------------------------
@@ -519,45 +661,19 @@ function Save-NativeToCache {
 }
 
 function Install-NativeAndroidCrate {
-    [OutputType([void])]
-    param([string]$RepoRoot, [string]$Crate, [string[]]$Abis)
+    [OutputType([bool])]
+    param([string]$RepoRoot, [string]$Crate, [string[]]$Abis, [switch]$Compile)
 
     $relLibs = @($Abis | ForEach-Object { "native/$Crate/prebuilt/android/$_/lib$Crate.so" })
     $tree = Get-NativeSourceTree -Crate $Crate
     $missing = @($relLibs | Where-Object { -not (Test-NativeStamp -Lib (Join-Path $RepoRoot $_) -Tree $tree) })
     if ($missing.Count -eq 0) {
         Write-Host "OK native/$Crate (android) 已是 HEAD 源码编出的产物，跳过。" -ForegroundColor DarkGray
-        return
+        return $true
     }
-    if ($tree) {
-        $from = @()
-        $stillMissing = @()
-        foreach ($rel in $missing) {
-            $lib = Join-Path $RepoRoot $rel
-            if (Copy-NativeFromCache -RelLib $rel -Lib $lib -Tree $tree) {
-                Write-NativeStamp -Lib $lib -Tree $tree
-                $from += '本机缓存'
-                continue
-            }
-            $src = Copy-NativeFromSibling -RepoRoot $RepoRoot -Crate $Crate -RelLib $rel -Lib $lib -Tree $tree
-            if ($src) {
-                Write-NativeStamp -Lib $lib -Tree $tree
-                Save-NativeToCache -RelLib $rel -Lib $lib -Tree $tree
-                $from += $src
-            }
-            else {
-                $stillMissing += $rel
-            }
-        }
-        if ($stillMissing.Count -eq 0) {
-            $where = (@($from | Select-Object -Unique)) -join '、'
-            Write-Host "OK native/$Crate (android) 复用 $where 的同源码产物（树 $($tree.Substring(0, 10))），未编译。" -ForegroundColor Green
-            return
-        }
-    }
-    else {
-        Write-Host "native/$Crate 有未提交改动，按当前工作区源码编译（不进缓存）。" -ForegroundColor Yellow
-    }
+    if (Restore-NativeLibs -RepoRoot $RepoRoot -Crate $Crate -RelLibs $missing -Tree $tree) { return $true }
+    if (-not $Compile) { return $false }
+    if (-not $tree) { Write-Host "native/$Crate 有未提交改动，按当前工作区源码编译（不进本机仓）。" -ForegroundColor Yellow }
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
         throw "native/$Crate 的 Android .so 没有现成产物；非 Windows 主机请直接跑 bash native/$Crate/build_android_so.sh <ndk-root> $($Abis -join ' ')。"
     }
@@ -565,17 +681,65 @@ function Install-NativeAndroidCrate {
     if (-not $cargo) {
         throw "找不到 cargo：native/$Crate 的 Android .so 在本机缓存与兄弟 worktree 里都没有同源码的现成产物，必须编（Rust + cargo-ndk + NDK，见 docs/agent/build.md）。"
     }
-    Write-Host "Building native/$Crate for Android ($($Abis -join ', '))..." -ForegroundColor Cyan
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    # 一次调用编齐全部 ABI：依赖只解析一遍，产物齐不齐由下面逐个核对。
-    & (Join-Path (Join-Path $RepoRoot "native/$Crate") 'build_android_so.ps1') -Abis $Abis
-    foreach ($rel in $relLibs) {
-        $lib = Join-Path $RepoRoot $rel
-        if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }
-        Write-NativeStamp -Lib $lib -Tree $tree
-        if ($tree) { Save-NativeToCache -RelLib $rel -Lib $lib -Tree $tree }
+    $lock = Enter-NativeKey -RelLib "native/$Crate/prebuilt/android/lib" -Tree $tree
+    try {
+        if ($lock.Waited -and (Restore-NativeLibs -RepoRoot $RepoRoot -Crate $Crate -RelLibs $missing -Tree $tree)) { return $true }
+        Write-Host "Building native/$Crate for Android ($($Abis -join ', '))..." -ForegroundColor Cyan
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        # 一次调用编齐全部 ABI：依赖只解析一遍，产物齐不齐由下面逐个核对。
+        & (Join-Path (Join-Path $RepoRoot "native/$Crate") 'build_android_so.ps1') -Abis $Abis | ForEach-Object { Write-Host $_ }
+        foreach ($rel in $relLibs) {
+            $lib = Join-Path $RepoRoot $rel
+            if (-not (Test-Path -LiteralPath $lib)) { throw "native/$Crate 构建后缺少产物 $lib" }
+            Write-NativeStamp -Lib $lib -Tree $tree
+        }
+        Save-NativeAllToCache -RepoRoot $RepoRoot -RelLibs $relLibs -Tree $tree
+    }
+    finally {
+        Exit-NativeKey -Lock $lock
     }
     Write-Host ("OK native/$Crate (android) 编译完成（{0:N0} 秒）。" -f $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+    return $true
+}
+
+# 备齐 $Crates：先把不用编的备好；剩下的进调度器（tool/heavy_enter.ps1）编，不止一个就同时编。
+function Install-NativeCrates {
+    [OutputType([void])]
+    param([string[]]$Crates, [switch]$Android)
+
+    $install = {
+        param([string]$Crate, [bool]$Compile)
+        if ($Android) { return (Install-NativeAndroidCrate -RepoRoot $root -Crate $Crate -Abis $Abis -Compile:$Compile) }
+        return (Install-NativeTestCrate -RepoRoot $root -GitBash $GitBash -Crate $Crate -Compile:$Compile)
+    }
+    $todo = @($Crates | Where-Object { -not (& $install $_ $false) })
+    if ($todo.Count -eq 0) { return }
+    $arguments = if ($Android) { @('-Android', '-Abis', ($Abis -join ',')) } else { @('-GitBash', "`"$GitBash`"") }
+    # 在调度器的作业外面起：作业结束时里面的进程一个不留，而它是整台机器共用的。
+    Start-NativeSccache
+    $code = Invoke-ThroughHeavy -Script $PSCommandPath -Arguments ($arguments + @('-Crates', ($todo -join ',')))
+    if ($null -ne $code) {
+        if ($code -ne 0) { throw "备原生库失败：$(@($todo | ForEach-Object { "native/$_" }) -join '、')（退出码 $code，原因见上面的输出）。" }
+        return
+    }
+    if ($todo.Count -eq 1) {
+        $null = & $install $todo[0] $true
+        return
+    }
+    Invoke-NativeCratesTogether -Crates $todo -Arguments $arguments
+}
+
+# `powershell -File ... -Abis a,b` 把整串当成一个元素传进来，这里统一拆开。
+$Crates = @($Crates | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+# 登记表列出的 crate 里 -Crates 点名的那些（没点名就是全部）。
+function Select-NativeCrates {
+    [OutputType([string[]])]
+    param([string[]]$Filter)
+
+    foreach ($crate in (Get-NativeCrateList -Filter $Filter)) {
+        if ($Crates.Count -eq 0 -or $Crates -contains $crate) { Write-Output $crate }
+    }
 }
 
 if ($Android) {
@@ -583,9 +747,7 @@ if ($Android) {
     $Abis = @($Abis | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     # fushi/android/app/build.gradle 的 checkFushiNativeLibs 查的那一组（与 fushi/tool/dist_test/worker_build.sh 远端备的
     # 同一组）：登记表里 Android 上 required: always 的 Rust crate（list --android-local）。
-    foreach ($crate in (Get-NativeCrateList -Filter @('--android-local'))) {
-        Install-NativeAndroidCrate -RepoRoot $root -Crate $crate -Abis $Abis
-    }
+    Install-NativeCrates -Android -Crates (Select-NativeCrates -Filter @('--android-local'))
     return
 }
 
@@ -608,6 +770,4 @@ if ($PrintKeys) {
     return
 }
 
-foreach ($crate in (Get-NativeCrateList -Filter $NativeHostLocal)) {
-    Install-NativeTestCrate -RepoRoot $root -GitBash $GitBash -Crate $crate
-}
+Install-NativeCrates -Crates (Select-NativeCrates -Filter $NativeHostLocal)

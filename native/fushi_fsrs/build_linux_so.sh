@@ -39,13 +39,23 @@ verify_built() {
 }
 
 cd "$SCRIPT_DIR"
-echo "==> cargo build --release --target $TARGET ${FEATURES[*]:-}"
-cargo build --release --target "$TARGET" "${FEATURES[@]}"
-mkdir -p "$OUT_DIR"
+# The audited library is compiled at the same time, in its own target directory (see below): nearly all of either
+# build is one thread of fat LTO, so one after the other takes twice as long. It is placed below, once this is done.
+audit_features="id_audit${FUSHI_FSRS_FEATURES:+,$FUSHI_FSRS_FEATURES}"
+audit_pid=""
+audit_log="$SCRIPT_DIR/target/id_audit.$$.log"
+if [ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" = 1 ]; then
+  mkdir -p target
+  cargo build --release --target "$TARGET" --target-dir target/id_audit --features "$audit_features" > "$audit_log" 2>&1 &
+  audit_pid=$!
+fi
 out="$OUT_DIR/libfushi_fsrs.so"
 tmp="$out.$$.tmp"
 audit_tmp=""
-trap 'rm -f "${tmp:-}" "${audit_tmp:-}"' EXIT
+trap 'rm -f "${tmp:-}" "${audit_tmp:-}" "$audit_log"; [ -z "$audit_pid" ] || kill "$audit_pid" 2> /dev/null || true' EXIT
+echo "==> cargo build --release --target $TARGET ${FEATURES[*]:-}"
+cargo build --release --target "$TARGET" "${FEATURES[@]}"
+mkdir -p "$OUT_DIR"
 cp -f "target/$TARGET/release/libfushi_fsrs.so" "$tmp"
 verify_built "$tmp" "$want_audit"
 mv -f "$tmp" "$out"
@@ -56,12 +66,15 @@ if [ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" != 1 ]; then
   rm -f "$OUT_DIR/id_audit/libfushi_fsrs.so"
 else
   # 两份各用各的 target 目录（见下）；这一份编完核对它确实带审计（与原始通道）。
-  audit_features="id_audit${FUSHI_FSRS_FEATURES:+,$FUSHI_FSRS_FEATURES}"
   echo "==> cargo build --release --target $TARGET --features $audit_features (id_audit variant: debug builds / test hosts only, never bundled)"
   # Its own target directory: sharing one with the plain library relinks both every time (the cdylib
   # name carries no feature hash; measured 2026-11-30 on Windows: an unchanged rebuild after the other
   # variant still took 201 s).
-  cargo build --release --target "$TARGET" --target-dir target/id_audit --features "$audit_features"
+  rc=0
+  wait "$audit_pid" || rc=$?
+  audit_pid=""
+  cat "$audit_log"
+  [ "$rc" -eq 0 ] || exit "$rc"
   mkdir -p "$OUT_DIR/id_audit"
   audit_out="$OUT_DIR/id_audit/libfushi_fsrs.so"
   audit_tmp="$audit_out.$$.tmp"

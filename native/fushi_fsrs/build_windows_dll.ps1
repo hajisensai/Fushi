@@ -51,16 +51,44 @@ function Test-DllMarker {
 $features = "$env:FUSHI_FSRS_FEATURES".Trim()
 $wantRaw = ($features -split ',' | ForEach-Object { $_.Trim() }) -contains 'raw_sql'
 
+function Get-FsrsCargoArgs {
+    [OutputType([string[]])]
+    param([string[]]$CargoArgs, [bool]$Audited)
+
+    $allArgs = @('build', '--release', '--target', $Target, '--target-dir', $targetDirs[$Audited]) + @($CargoArgs)
+    if ($features) { $allArgs += @('--features', $features) }
+    return $allArgs
+}
+
+# 审计那份的 cargo 在普通那份编的同时先在后台编：两份各用各的 target，互不相等；时间几乎全在单线程的 fat LTO 上，
+# 一前一后编等于多等一遍（实测 258 秒 + 263 秒）。输出进日志文件，等它结束时一起打出来。
+function Start-FsrsAuditBuild {
+    [OutputType([hashtable])]
+    param([string[]]$CargoArgs)
+
+    New-Item -ItemType Directory -Force -Path $targetDirs[$true] | Out-Null
+    $out = Join-Path $targetDirs[$true] "build.$PID.out.log"
+    $err = Join-Path $targetDirs[$true] "build.$PID.err.log"
+    # Start-Process 把参数用空格拼成一行：带空格的要自己加引号。
+    $line = @(Get-FsrsCargoArgs -CargoArgs $CargoArgs -Audited $true |
+            ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    Write-Host "==> (同时) cargo $line"
+    $p = Start-Process -FilePath 'cargo' -ArgumentList $line -WorkingDirectory $scriptDir -NoNewWindow -PassThru `
+        -RedirectStandardOutput $out -RedirectStandardError $err
+    # 先取一次句柄：不取的话进程一结束 ExitCode 就读不到了（PS 5.1）。
+    $null = $p.Handle
+    return @{ Process = $p; Logs = @($out, $err) }
+}
+
 function Invoke-FsrsBuild {
     [OutputType([void])]
     param([string[]]$CargoArgs, [string]$Destination, [bool]$Audited)
 
-    $allArgs = @($CargoArgs)
-    if ($features) { $allArgs += @('--features', $features) }
+    $allArgs = Get-FsrsCargoArgs -CargoArgs $CargoArgs -Audited $Audited
     $targetDir = $targetDirs[$Audited]
     $dll = Join-Path $targetDir "$Target\release\fushi_fsrs.dll"
-    Write-Host "==> cargo build --release --target $Target --target-dir $targetDir $allArgs"
-    & cargo build --release --target $Target --target-dir $targetDir @allArgs
+    Write-Host "==> cargo $allArgs"
+    & cargo @allArgs
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     if (-not (Test-Path $dll)) { throw "缺少构建产物 $dll" }
     if ((Test-DllMarker -Path $dll -Marker 'id audit: ') -ne $Audited) {
@@ -75,15 +103,24 @@ function Invoke-FsrsBuild {
 }
 
 Push-Location $scriptDir
+$audit = $null
 try {
+    if ($IdAudit) { $audit = Start-FsrsAuditBuild -CargoArgs @('--features', 'id_audit') }
     Invoke-FsrsBuild -CargoArgs @() -Destination (Join-Path $outDir "fushi_fsrs.dll") -Audited $false
     $auditDll = Join-Path $auditDir "fushi_fsrs.dll"
     if ($IdAudit) {
+        $audit.Process.WaitForExit()
+        foreach ($log in $audit.Logs) { Get-Content -LiteralPath $log -Encoding UTF8 | ForEach-Object { Write-Host $_ } }
+        # 已经编好：这一次只核对、落位。后台那次失败的话，错误在这里原样再出现一次。
         Invoke-FsrsBuild -CargoArgs @('--features', 'id_audit') -Destination $auditDll -Audited $true
     } elseif (Test-Path -LiteralPath $auditDll) {
         # 只删这一个过期文件，不动目录：目录里别的东西（别人正在加载的库）不归本脚本管。
         Remove-Item -LiteralPath $auditDll -Force
     }
 } finally {
+    if ($audit) {
+        if (-not $audit.Process.HasExited) { & taskkill /T /F /PID $audit.Process.Id | Out-Null }
+        foreach ($log in $audit.Logs) { try { [IO.File]::Delete($log) } catch { } }
+    }
     Pop-Location
 }

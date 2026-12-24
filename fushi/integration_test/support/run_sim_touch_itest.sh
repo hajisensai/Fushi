@@ -13,6 +13,9 @@
 # 绑定默认让 iOS 平台视图收不到任何真实触摸）。每次触摸后抓一张真屏到 $SHOTS。
 set -u
 export LANG=en_US.UTF-8
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../tool/heavy_enter.sh"
+heavy_enter "${BASH_SOURCE[0]}" "$@"
+
 UDID=${1:-$(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sed -n 1p)}
 if [ -z "$UDID" ]; then
   echo "没有指定模拟器 UDID，也没有已启动的模拟器：传 udid 参数，或先 xcrun simctl boot <udid>" >&2

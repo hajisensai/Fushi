@@ -9,6 +9,9 @@
 # UIScrollView 的 contentSize 与各次拖动的 contentOffset 范围。
 set -u
 export PATH=/opt/homebrew/bin:$PATH
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../tool/heavy_enter.sh"
+heavy_enter "${BASH_SOURCE[0]}" "$@"
+
 UDID=${1:?udid}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ls /tmp/fushi-xaxis/variants/*.html >/dev/null 2>&1 || { echo "no variants in /tmp/fushi-xaxis/variants"; exit 2; }

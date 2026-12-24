@@ -93,6 +93,22 @@ class CloudWorker {
   bool _dirty = false;
   final Stopwatch _sincePush = Stopwatch()..start();
   final Stopwatch _idle = Stopwatch()..start();
+
+  /// What the scheduler last wrote, and its word that work is on its way
+  /// ([CloudIn.stay]), counted from when it was read.
+  CloudIn _want = const CloudIn();
+  final Stopwatch _sinceStay = Stopwatch();
+
+  /// How long until this machine leaves with nothing new; null while it
+  /// works.
+  Duration? get _leavesIn {
+    if (_busy) return null;
+    final Duration idle = idleFor - _idle.elapsed;
+    final Duration stay = _want.stay - _sinceStay.elapsed;
+    final Duration left = idle > stay ? idle : stay;
+    return left > Duration.zero ? left : Duration.zero;
+  }
+
   Map<String, String> _fixed = const <String, String>{};
 
   bool get _busy => _calls.values.any((_Call c) => !c.over);
@@ -129,6 +145,7 @@ class CloudWorker {
     String? inTip;
     String? nativeTip = _nativeTip;
     int failures = 0;
+    bool left = false;
     while (true) {
       try {
         final Map<String, String> tips = await box.tips();
@@ -154,9 +171,21 @@ class CloudWorker {
       }
       if (_busy) {
         _idle.reset();
-      } else if (_idle.elapsed >= idleFor) {
-        log('nothing for ${idleFor.inMinutes} min');
-        break;
+      } else if (_leavesIn == Duration.zero) {
+        // Not until the mailbox has agreed that nothing came meanwhile.
+        try {
+          if (await _leave(inTip)) {
+            log('nothing for ${idleFor.inMinutes} min');
+            left = true;
+            break;
+          }
+          log('work came while leaving: staying');
+          continue;
+        } on Object catch (e) {
+          failures++;
+          log('leaving: $e');
+          if (failures > 60) break;
+        }
       }
       _shareNative(nativeTip);
       await Future<void>.delayed(_busy ? tick : idleTick);
@@ -164,10 +193,12 @@ class CloudWorker {
     for (final _Call c in _calls.values) {
       if (!c.over) await _steps.end(c.process!);
     }
-    try {
-      await _push(closed: true);
-    } on Object catch (e) {
-      log('mailbox: $e');
+    if (!left) {
+      try {
+        await _push(closed: true);
+      } on Object catch (e) {
+        log('mailbox: $e');
+      }
     }
     await _sharing;
     await _steps.close();
@@ -229,6 +260,7 @@ class CloudWorker {
     atMs: DateTime.now().millisecondsSinceEpoch,
     wake: _wake,
     closed: closed,
+    leavesIn: closed ? null : _leavesIn,
     hello: _fixed,
     exits: <String, int?>{
       for (final _Call c in _calls.values) c.id: c.over ? c.exit : null,
@@ -243,6 +275,15 @@ class CloudWorker {
         ? null
         : CloudIn.decode(await box.read(state));
     if (want == null) return;
+    _want = want;
+    _sinceStay
+      ..reset()
+      ..start();
+    // Asked for anew while still here (it was thought gone): this is it.
+    if (want.wake != null && want.wake != _wake) {
+      _wake = want.wake;
+      _dirty = true;
+    }
     for (final _Call c in _calls.values.toList()) {
       if (want.calls.contains(c.id)) continue;
       _calls.remove(c.id);
@@ -299,6 +340,19 @@ class CloudWorker {
     }());
   }
 
+  /// The last push ([CloudBox.leave]); false: there is work after all.
+  Future<bool> _leave(String? inTip) async {
+    _beats++;
+    return box.leave(
+      machine,
+      inTip: inTip,
+      read: _want,
+      said: <String, String>{
+        kCloudStateFile: await box.store(_say(closed: true).encode()),
+      },
+    );
+  }
+
   Future<void> _push({bool closed = false}) async {
     final Map<String, String> files = <String, String>{};
     final List<_Call> ended = <_Call>[
@@ -337,6 +391,7 @@ class CloudWorker {
       atMs: DateTime.now().millisecondsSinceEpoch,
       wake: _wake,
       closed: closed,
+      leavesIn: closed ? null : _leavesIn,
       hello: _fixed,
       exits: <String, int?>{
         for (final _Call c in _calls.values)

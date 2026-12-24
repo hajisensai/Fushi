@@ -411,10 +411,14 @@ abstract class SchedRemote {
   /// Pushes [snapshot] to every slot that lacks it, without preparing
   /// (called on submission so a placement finds the commit there); a slot
   /// another scheduler here uses is skipped, and each slot's claim is let
-  /// go again after its push. Failures are logged, not thrown.
+  /// go again after its push. Failures are logged, not thrown. A [ready] on
+  /// the slot goes ahead of it (a push of another snapshot that is going on
+  /// ends and is made up for later), and it is dropped once [wanted] says
+  /// that nobody is waiting for the snapshot any more.
   Future<void> prefetch(
     SchedSnapshot snapshot, {
     required void Function(String line) log,
+    bool Function()? wanted,
   });
 
   /// Runs one batch on [slot] (already ready() for the job's snapshot):
@@ -433,7 +437,8 @@ abstract class SchedRemote {
     SchedRemoteMemory? memory,
   });
 
-  /// Kills whatever runs on [slot] now (run() then returns infra 'killed'),
+  /// Ends whatever is done for the batch on [slot] now: its [ready], which
+  /// then throws (BUG-6496), or its [run] (which returns infra 'killed'),
   /// a run() whose process has not started yet included: it then does not
   /// start it, or kills it as soon as it has.
   Future<void> kill(int slot);

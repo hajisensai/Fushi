@@ -12,6 +12,9 @@
 # FUSHI_PREVIEW_CJK_FONT=<字体路径>。
 set -euo pipefail
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../tool/heavy_enter.sh"
+heavy_enter "${BASH_SOURCE[0]}" "$@"
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_DIR="$(cd "$APP_DIR/.." && pwd)"

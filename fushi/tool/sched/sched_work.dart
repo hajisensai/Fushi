@@ -9,7 +9,8 @@ import '../test_flow/dist_plan.dart'
         DistBuild,
         DistToolchain,
         distAnalyzeScope,
-        kDistAppPackage;
+        kDistAppPackage,
+        kDistCargo;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -58,6 +59,11 @@ sealed class SchedWork {
       memScope: j['memScope'] as String?,
     ),
     'analyze' => SchedAnalyzeWork.fromJson(j),
+    'native' => SchedNativeWork(
+      crate: j['crate']! as String,
+      suite: NativeSuite.values.byName(j['suite']! as String),
+      options: (j['options']! as List<Object?>).cast<String>(),
+    ),
     'build' => SchedBuildWork(
       tool: j['tool']! as String,
       args: (j['args']! as List<Object?>).cast<String>(),
@@ -193,3 +199,66 @@ class SchedBuildWork extends SchedWork {
     'toolchain': toolchain.name,
   };
 }
+
+/// How a whole native suite is run (worker_native.sh).
+enum NativeSuite {
+  /// `bash tool/rust_test.sh <crate>`: one process per share of the tests.
+  shards,
+
+  /// `cargo test` in the crate's directory.
+  cargo,
+
+  /// `bash native/fushidicts/tests/run_all.sh`: cmake and ctest.
+  ctest,
+}
+
+/// What the options of a [SchedNativeWork] may be; worker_native.sh holds
+/// them to the same. A test by name is not among them: that is an edit loop,
+/// it stays where it is typed.
+final RegExp kNativeWorkOption = RegExp(
+  r'^(--release|--locked|--lib|--tests|--profile=(quick|release)'
+  r'|--features=[a-z0-9_,]+)$',
+);
+
+/// A whole native test suite of this source, run on a Linux machine: only the
+/// log and the exit code come back. Windows-only code (`cfg(windows)`, MSVC)
+/// is not in its verdict; the native-*-gate.yml jobs build it.
+class SchedNativeWork extends SchedWork {
+  const SchedNativeWork({
+    required this.crate,
+    required this.suite,
+    this.options = const <String>[],
+  });
+
+  /// A directory of native/.
+  final String crate;
+  final NativeSuite suite;
+  final List<String> options;
+
+  /// The arguments of worker_native.sh. Throws for what it would refuse.
+  List<String> get request {
+    if (!RegExp(r'^[a-z0-9_]+$').hasMatch(crate) ||
+        !options.every(kNativeWorkOption.hasMatch)) {
+      throw FormatException('no native suite: $crate ${options.join(' ')}');
+    }
+    return <String>[suite.name, crate, ...options];
+  }
+
+  String get label => switch (suite) {
+    NativeSuite.shards => 'rust_test $crate ${options.join(' ')}'.trim(),
+    NativeSuite.cargo => 'cargo test ${options.join(' ')} (native/$crate)',
+    NativeSuite.ctest => 'ctest (native/$crate)',
+  };
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'native',
+    'crate': crate,
+    'suite': suite.name,
+    'options': options,
+  };
+}
+
+/// The capabilities a node needs for [work] (dist_plan.dart).
+Set<String> schedWorkNeeds(SchedWork? work) =>
+    work is SchedNativeWork ? const <String>{kDistCargo} : const <String>{};

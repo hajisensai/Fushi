@@ -87,6 +87,7 @@ bool schedJobWritesWorktree(SchedJobKind kind) => heavyNeedFor(switch (kind) {
   SchedJobKind.test || SchedJobKind.itest => HeavyKind.test,
   SchedJobKind.analyze => HeavyKind.analyze,
   SchedJobKind.build => HeavyKind.build,
+  SchedJobKind.native => HeavyKind.native,
   SchedJobKind.other => HeavyKind.other,
 }).worktreeExclusive;
 
@@ -202,7 +203,8 @@ class SchedSingleJobSpec {
     this.priority = SchedPriority.normal,
   });
 
-  /// [SchedJobKind.analyze], [SchedJobKind.build] or [SchedJobKind.other].
+  /// [SchedJobKind.analyze], [SchedJobKind.build], [SchedJobKind.native] or
+  /// [SchedJobKind.other].
   final SchedJobKind kind;
   final String repoRoot;
   final String cwd;
@@ -1857,6 +1859,7 @@ Map<String, Object?>? _decodeEvent(String line) {
 String _tagOf(SchedSingleJobSpec spec) => switch (spec.kind) {
   SchedJobKind.analyze => 'ANALYZE',
   SchedJobKind.build => 'BUILD',
+  SchedJobKind.native => 'NATIVE',
   _ => 'RUN',
 };
 
@@ -2015,7 +2018,10 @@ Future<_SingleOutcome> _singleRound(
           id: 0,
           path: spec.label,
           weightMs: spec.weightMs,
-          platforms: build == null || DistPlatform.values.every(build.runsOn)
+          capabilities: schedWorkNeeds(work),
+          platforms: work is SchedNativeWork
+              ? <DistPlatform>{DistPlatform.linux, distHostPlatform()}
+              : build == null || DistPlatform.values.every(build.runsOn)
               ? null
               : <DistPlatform>{
                   for (final DistPlatform p in DistPlatform.values)

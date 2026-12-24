@@ -20,7 +20,7 @@ import '../../tool/test_flow/dist_plan.dart'
         kDistMemHeavySuiteMb,
         kDistTestBatchBaseMb;
 import '../../tool/test_flow/heavy_budget.dart'
-    show defaultHeavyBudgetMb, kLightSlotBase;
+    show defaultHeavyBudgetMb, kLightSlotBase, kNativeSlotBase;
 
 const String _flutter = '3.50.0';
 const int _now = 1000000000000;
@@ -229,6 +229,75 @@ Set<String> _nodesOf(List<SchedPlacement> ps) => <String>{
 };
 
 void main() {
+  group('native work', () {
+    SchedJob native({bool cloudOk = true}) => _job(
+      'N',
+      kind: SchedJobKind.native,
+      pending: <SchedUnit>[
+        _u(1, 60000, capabilities: const <String>{'cargo'}),
+      ],
+      remoteAllowed: true,
+      cloudOk: cloudOk,
+      light: true,
+      memMb: 4096,
+    );
+    const Set<String> cargo = <String>{'cargo'};
+    SchedNode cloud({
+      Set<int> busySlots = const <int>{},
+      Set<String> capabilities = cargo,
+    }) => _remote(
+      'cloud-1',
+      slots: 1,
+      cloud: true,
+      capabilities: capabilities,
+      busySlots: busySlots,
+      // Slower than this machine in every way: that is not what decides.
+      speed: 3,
+      overheadMs: 120000,
+      freshPrepareMs: 300000,
+    );
+
+    test('starts here at once: no slot, no memory, no lock to wait for', () {
+      // Every slot taken, nothing left of the budget -- by a test run of the
+      // same worktree, whose own preparation may be what compiles.
+      final SchedNode full = _local(
+        slots: 1,
+        lightSlots: 0,
+        memBudgetMb: 3000,
+        foreignSlots: 1,
+        foreignBookedMb: 3000,
+        capabilities: cargo,
+      );
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[full],
+          <SchedJob>[_job('T', pending: _units(1, 1000)), native()],
+        ),
+      );
+      expect(ps.map((SchedPlacement p) => p.job), <String>['N']);
+      expect(ps.single.slot, greaterThanOrEqualTo(kNativeSlotBase));
+    });
+
+    test('goes to a cloud machine that is free, never waits for one', () {
+      String? where(List<SchedNode> remotes, {bool cloudOk = true}) =>
+          schedPlace(
+            _world(
+              <SchedNode>[_local(capabilities: cargo), ...remotes],
+              <SchedJob>[native(cloudOk: cloudOk)],
+            ),
+          ).single.node;
+      expect(where(<SchedNode>[cloud()]), 'cloud-1');
+      expect(
+        where(<SchedNode>[
+          cloud(busySlots: const <int>{0}),
+        ]),
+        'local',
+      );
+      expect(where(<SchedNode>[cloud(capabilities: const {})]), 'local');
+      expect(where(<SchedNode>[cloud()], cloudOk: false), 'local');
+    });
+  });
+
   group('idle hosted assistance', () {
     test('foreground gets the free slot even after assist reserved memory', () {
       final ps = schedPlace(
@@ -906,6 +975,8 @@ void main() {
         'workers as "remote slots busy")', () {
       final int linuxBudget = defaultHeavyBudgetMb(16384);
       for (final SchedJobKind kind in SchedJobKind.values) {
+        // Starts here at once, whatever it books ('native work').
+        if (kind == SchedJobKind.native) continue;
         final SchedJob big = _job(
           'B',
           kind: kind,

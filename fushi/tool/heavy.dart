@@ -273,7 +273,7 @@ Future<void> main(List<String> args) async {
   final String? part = Platform.environment[kHeavyAnalyzePartEnv];
   final String label = classified.kind == HeavyKind.analyze
       ? heavyAnalyzeLabel(command, part: part)
-      : command.take(3).join(' ');
+      : heavyRunLabel(command);
   final ({String key, String tree})? cache = await _resultCacheKey(
     kind: classified.kind,
     argv: sdk.command,
@@ -445,6 +445,7 @@ class _Heavy {
         final HeavyOffloadTest t => await _offloadTest(entry, t),
         final HeavyOffloadAnalyze a => await _single(entry, a),
         final HeavyOffloadBuild b => await _single(entry, b),
+        final HeavyOffloadNative n => await _single(entry, n),
         null => await _local(entry),
       };
     } finally {
@@ -845,9 +846,27 @@ class _Heavy {
   }
 
   Future<int> _single(SchedEntry entry, HeavyOffload o) async {
+    // Native work goes out only to a machine that is free now: none is
+    // waited for, not even with the snapshot it would need.
+    if (o is HeavyOffloadNative) {
+      bool free = false;
+      try {
+        free = (await entry.client.placeable(
+          SchedPlaceableRequest(
+            kind: SchedJobKind.native,
+            works: <SchedWork>[o.work],
+            capMb: need.capMb,
+            flutterVersion: readFvmrcFlutterVersion(_repoRoot),
+          ),
+        )).single.isNotEmpty;
+      } on SchedFailed catch (e) {
+        stderr.writeln('heavy: cannot ask for a cloud machine ($e)');
+      }
+      if (!free) return _local(entry);
+    }
     stderr.writeln(
       'heavy: submitting this ${o.kind.name} to the scheduler; another '
-      'machine may run it (dist_test.dart ${o.distArgs.join(' ')}); --here '
+      'machine may run it (${o is HeavyOffloadNative ? o.work.label : 'dist_test.dart ${o.distArgs.join(' ')}'}); --here '
       'or FUSHI_HEAVY_OFFLOAD=off keeps it on this machine',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
@@ -860,15 +879,19 @@ class _Heavy {
       (SchedClient client) => runSchedSingleJob(
         client,
         SchedSingleJobSpec(
-          kind: o.kind == HeavyOffloadKind.build
-              ? SchedJobKind.build
-              : SchedJobKind.analyze,
+          kind: switch (o.kind) {
+            HeavyOffloadKind.build => SchedJobKind.build,
+            HeavyOffloadKind.native => SchedJobKind.native,
+            HeavyOffloadKind.analyze ||
+            HeavyOffloadKind.test => SchedJobKind.analyze,
+          },
           repoRoot: _repoRoot,
           cwd: _cwd,
           label: label,
           work: switch (o) {
             final HeavyOffloadAnalyze a => a.work,
             final HeavyOffloadBuild b => b.work,
+            final HeavyOffloadNative n => n.work,
             HeavyOffloadTest() => null,
           },
           remoteAllowed: true,
@@ -1011,7 +1034,9 @@ class _Heavy {
   /// exit with.
   Future<int> _prepareHere() async {
     final String? root = checkout;
-    if (root == null) return 0;
+    // Native work builds what the rest here checks: preparing it would run it
+    // (native_libs.* comes back here), and it reads no Dart.
+    if (root == null || classified.kind == HeavyKind.native) return 0;
     final int gen = await _localTreeReady();
     if (gen != 0) return gen;
 

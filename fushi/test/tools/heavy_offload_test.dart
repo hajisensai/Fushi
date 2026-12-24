@@ -538,6 +538,54 @@ void main() {
     );
   });
 
+  group('a whole native suite', () {
+    List<String>? request(String where, List<String> command) =>
+        switch (planIn(where, command)) {
+          HeavyOffloadNative(:final SchedNativeWork work) => work.request,
+          _ => null,
+        };
+
+    test('goes out as the script or cargo command it is', () {
+      expect(
+        request('.', <String>['bash', 'tool/rust_test.sh', 'fushi_fsrs']),
+        <String>['shards', 'fushi_fsrs'],
+      );
+      // As tool/heavy_enter.sh hands it over.
+      expect(
+        request('.', <String>[
+          'C:/Program Files/Git/usr/bin/bash.exe',
+          'D:/r/tool/rust_test.sh',
+          'fushi_fsrs',
+          '--features',
+          'id_audit',
+        ]),
+        <String>['shards', 'fushi_fsrs', '--features=id_audit'],
+      );
+      expect(request('.', <String>['bash', 'tool/cpp_test.sh']), <String>[
+        'ctest',
+        'fushidicts',
+      ]);
+      expect(
+        request('native/fushi_rwkv', <String>['cargo', 'test', '--release']),
+        <String>['cargo', 'fushi_rwkv', '--release'],
+      );
+    });
+
+    test('a few tests, an unknown option and a build stay here', () {
+      for (final (String, List<String>) c in <(String, List<String>)>[
+        ('.', <String>['bash', 'tool/rust_test.sh', 'fushi_fsrs', 'sync2']),
+        ('native/fushi_fsrs', <String>['cargo', 'test', 'sync2']),
+        ('native/fushi_fsrs', <String>['cargo', 'test', '--offline']),
+        ('native/fushi_fsrs', <String>['cargo', 'build', '--release']),
+        ('.', <String>['cargo', 'test']),
+        ('.', <String>['bash', 'tool/native_libs.sh']),
+        ('.', <String>['ctest', '--test-dir', 'build']),
+      ]) {
+        expect(request(c.$1, c.$2), isNull, reason: '$c');
+      }
+    });
+  });
+
   test('FUSHI_HEAVY_OFFLOAD=off', () {
     expect(
       heavyOffloadDisabled(<String, String>{'FUSHI_HEAVY_OFFLOAD': 'OFF'}),

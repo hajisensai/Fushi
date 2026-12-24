@@ -31,15 +31,17 @@ List<String> schedExeProbeSpecs() => <String>[
 ];
 
 /// The value of an `exes=` probe line, or null when the node did not send
-/// one (it could not say: none of them counts).
-Set<String>? schedExesOf(String? line) {
+/// one (it could not say: none of them counts). A [shim] knows no verb for
+/// what [kDistCargo] is asked for (sched_work.dart SchedNativeWork).
+Set<String>? schedExesOf(String? line, {bool shim = false}) {
   if (line == null) return null;
   final Set<String> known = <String>{
     for (final DistHostExecutable e in kDistHostExecutables) e.capability,
   };
   return <String>{
     for (final String c in line.split(','))
-      if (known.contains(c.trim())) c.trim(),
+      if (known.contains(c.trim()) && !(shim && c.trim() == kDistCargo))
+        c.trim(),
   };
 }
 

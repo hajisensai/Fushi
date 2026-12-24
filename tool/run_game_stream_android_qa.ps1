@@ -7,6 +7,11 @@ param(
     [switch]$SkipAnalysis
 )
 $ErrorActionPreference = 'Stop'
+if ($Action -eq 'Build') {
+    . (Join-Path $PSScriptRoot 'heavy_enter.ps1')
+    $code = Invoke-ThroughHeavy -Script $PSCommandPath -Arguments (ConvertTo-HeavyArguments $PSBoundParameters)
+    if ($null -ne $code) { exit $code }
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'fushi'
 $android = Join-Path $app 'android'
