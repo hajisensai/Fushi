@@ -5,6 +5,7 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/pages/implementations/series_shelf_card.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 
 /// TODO-616 A2 / TODO-947 SeriesShelfCard guard:
@@ -283,7 +284,7 @@ void main() {
       ),
     );
     await tester.pump();
-    final Finder check = find.byIcon(Icons.check);
+    final Finder check = find.byIcon(FushiIcons.check);
     expect(check, findsOneWidget);
     expect(tester.getSize(check).width, greaterThan(0));
     // 多选态副行照常可见。

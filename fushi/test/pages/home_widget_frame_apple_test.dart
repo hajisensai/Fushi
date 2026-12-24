@@ -73,11 +73,14 @@ void main() {
     final FushiAppleColors a = appleColorsOf(ctx);
     final ShapeDecoration deco =
         tester
+                // 第一个是外框自己，后面的是周柱。
                 .widget<AnimatedContainer>(
-                  find.descendant(
-                    of: find.byType(HomeAppleWidgetCard),
-                    matching: find.byType(AnimatedContainer),
-                  ),
+                  find
+                      .descendant(
+                        of: find.byType(HomeAppleWidgetCard),
+                        matching: find.byType(AnimatedContainer),
+                      )
+                      .first,
                 )
                 .decoration!
             as ShapeDecoration;

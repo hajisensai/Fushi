@@ -91,7 +91,12 @@ void main() {
         reason: 'tap→编辑保持不变（向后兼容）',
       );
       // swipe 删除与 gamepad X 删除的既有入口不得被本次改动移除。
-      expect(src.contains('confirmDismiss:'), isTrue, reason: 'swipe 删除入口保留');
+      expect(
+        src.contains('FushiSwipeActionRow(') &&
+            src.contains('onAction: () => _deleteTag(tag)'),
+        isTrue,
+        reason: 'swipe 删除入口保留',
+      );
       expect(
         src.contains('GamepadButton.x'),
         isTrue,

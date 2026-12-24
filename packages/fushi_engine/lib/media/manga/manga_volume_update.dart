@@ -12,10 +12,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show Int32List;
 
-import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:drift/drift.dart';
 import 'package:fushi_audio/fushi_audio_core.dart'
     show FavoriteSentenceRepository, kFavoriteSentenceSourceManga;
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256FileSync;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -618,22 +618,7 @@ final class _PageFile {
 
   MangaPageImage? get identity {
     if (size < 0) return null;
-    Digest? digest;
-    final ByteConversionSink hash = sha256.startChunkedConversion(
-      ChunkedConversionSink<Digest>.withCallback(
-        (List<Digest> done) => digest = done.single,
-      ),
-    );
-    final RandomAccessFile input = file.openSync();
-    try {
-      for (int read = 0; read < size; read += _chunk) {
-        hash.add(input.readSync(_chunk));
-      }
-    } finally {
-      input.closeSync();
-    }
-    hash.close();
-    return (size: size, sha256: '$digest');
+    return (size: size, sha256: ffcSha256FileSync(file.path));
   }
 
   bool same(_PageFile other) {

@@ -49,10 +49,10 @@ void main() {
 
       await tester.pumpWidget(buildApp(VideoImportDialog(repo: repo)));
 
-      // 第一个 TextField 是流 URL 输入框；可播 URL 使确认按钮可用并短路到
+      // 第一个输入框是流 URL（按 EditableText 找：Material 与 Apple 外观用的控件不同）；可播 URL 使确认按钮可用并短路到
       // _importStreamUrl。
       await tester.enterText(
-        find.byType(TextField).first,
+        find.byType(EditableText).first,
         'https://example.com/v.mp4',
       );
       await tester.pump();
