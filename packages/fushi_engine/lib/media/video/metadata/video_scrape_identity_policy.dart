@@ -1,0 +1,767 @@
+/// 视频刮削的身份判定规则：规范身份仲裁、NFO 冲突 / 退役源、文件哈希与已有身份的
+/// 优先级、形态与年份 / 季号、识别词集号偏移、历史身份保留、AI 候选与挂起原因。
+///
+/// 全是纯计算：不读库、不联网、不碰文件；取数、落库与编排在
+/// `video_source_scrape_coordinator.dart`。
+library;
+
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
+import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart'
+    show AniDbVideoMetadataProvider;
+import 'package:fushi_engine/media/video/metadata/anime_offline_identity_resolver.dart';
+import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart'
+    show hasIncompleteMalCredits;
+import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
+    show kSelectableVideoMetadataProviders, videoMetadataFallbackProvider;
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
+import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:path/path.dart' as p;
+
+/// 单元内全部成员经 AniDB 文件哈希汇总后的作品级与文件级证据。
+class VideoScrapeHashEvidence {
+  const VideoScrapeHashEvidence({
+    this.animeId,
+    this.malId,
+    this.mappedMalIds = const <int>{},
+    this.titles = const <String>[],
+    this.conflicting = false,
+    this.identities = const <String, AnidbFileIdentity>{},
+  });
+
+  /// 成员 `bookUid` → 该文件的 AniDB 身份（集号 + 三语集标题），供 Shoko 式
+  /// 「集标题 → TMDB 集」核对用。
+  final Map<String, AnidbFileIdentity> identities;
+
+  /// 全部成员一致指向的 AniDB 作品；成员分属不同作品时为 null 且 [conflicting]。
+  final int? animeId;
+
+  /// anime-lists 唯一映射到的 MAL id；映射缺失或一对多时为 null。
+  final int? malId;
+
+  /// anime-lists 给出的全部 MAL 候选（一对多时 >1，供候选确认）。
+  final Set<int> mappedMalIds;
+  final List<String> titles;
+  final bool conflicting;
+}
+
+/// 单元形态从哪来；决定离线标题命中能不能改形态。
+enum VideoScrapeMediaKindSource {
+  /// 多文件剧集单元。
+  episodicWork,
+
+  /// 已确认身份 / 下载任务记下的形态。
+  identityEvidence,
+
+  /// 看过播放列表结构的蓝光盘。
+  discStructure,
+
+  /// 文件名带剧场版 / Movie 等电影关键词。
+  movieKeyword,
+
+  /// 单文件、文件名没有集号，默认按电影。
+  noEpisodeDefault,
+
+  /// 单文件、只凭文件名里的集号猜成剧集。
+  fileNameEpisode,
+}
+
+/// [evaluateCanonicalScrapeIdentity] 的结论。
+class CanonicalScrapeIdentityDecision {
+  const CanonicalScrapeIdentityDecision({
+    required this.canonicalLookup,
+    required this.reusableLookups,
+    required this.effectiveNfo,
+    required this.changedIdentity,
+    required this.conflictingNfo,
+    required this.warningMessage,
+  });
+
+  /// 作品已经成立的规范身份；null = 要靠哈希 / 标题识别。
+  final VideoMetadataLookup? canonicalLookup;
+
+  /// 库内已落、仍可沿用的身份；换了身份或旧主源已退役时为空。
+  final List<VideoMetadataLookup> reusableLookups;
+
+  /// 仍可用的 NFO；与确认身份冲突、或主身份来自退役源时为 null。
+  final VideoMetadataWork? effectiveNfo;
+
+  /// 本次确认的身份与库内已落的不同。
+  final bool changedIdentity;
+
+  /// NFO 与本次确认的身份冲突。
+  final bool conflictingNfo;
+
+  /// NFO 被弃用时给用户的说明。
+  final String? warningMessage;
+}
+
+/// [evaluateHashAgainstCanonical] 的结论。
+class HashScrapeIdentityDecision {
+  const HashScrapeIdentityDecision({
+    required this.hashDecidesIdentity,
+    required this.effectiveKind,
+    required this.canMapHash,
+    required this.hashMappingAmbiguous,
+    required this.hashContradictsCanonical,
+    required this.hashLookup,
+    required this.warningMessage,
+  });
+
+  /// 没有已确认 / 已落库 / NFO / 路径显式身份，作品是谁由哈希决定。
+  final bool hashDecidesIdentity;
+
+  /// 按 AniDB 动画类型修正后的形态。
+  final VideoMetadataMediaKind effectiveKind;
+
+  /// 所选主源能不能由 AniDB 身份映射过去。
+  final bool canMapHash;
+
+  /// 一个 AniDB 作品映到多个 MAL 条目，要 AI / 人工选。
+  final bool hashMappingAmbiguous;
+
+  /// 哈希指向的作品与已确认身份不是同一部。
+  final bool hashContradictsCanonical;
+
+  /// 哈希直接给出的身份。
+  final VideoMetadataLookup? hashLookup;
+
+  /// [hashContradictsCanonical] 时给用户的说明。
+  final String? warningMessage;
+}
+
+/// 某来源的询问链：主源 + 兜底源（MAL ↔ TMDB 互为兜底；AniDB 等单源无兜底）。
+List<VideoMetadataProviderKind> videoScrapeProviderChain(
+  VideoMetadataProviderKind selected,
+) => <VideoMetadataProviderKind>[
+  selected,
+  if (videoMetadataFallbackProvider(selected)
+      case final VideoMetadataProviderKind fallback)
+    fallback,
+];
+
+/// 是否为双源策略（有兜底源）。旧代码到处写 `selected == mal` 表达的其实就是
+/// 这个意思；换成 TMDB 主源后语义一样成立。
+bool videoScrapeIsTwoSourcePolicy(VideoMetadataProviderKind selected) =>
+    videoMetadataFallbackProvider(selected) != null;
+
+/// 进哈希 / 在线识别之前，对「本次确认 > 已落库主身份 > 本地 NFO」三份身份仲裁：
+/// 谁是规范身份、NFO 还能不能用、旧的跨源关联还沿不沿用。
+CanonicalScrapeIdentityDecision evaluateCanonicalScrapeIdentity({
+  required VideoMetadataProviderKind selectedProvider,
+  required VideoMetadataMediaKind kind,
+  required VideoMetadataLookup? confirmedLookup,
+  required VideoMetadataLookup? storedPrimary,
+  required List<VideoMetadataLookup> storedLookups,
+  required VideoMetadataWork? nfo,
+}) {
+  final List<VideoMetadataProviderKind> chain = videoScrapeProviderChain(
+    selectedProvider,
+  );
+  final bool twoSourcePolicy = videoScrapeIsTwoSourcePolicy(selectedProvider);
+  // 已确认 / 已落库 / NFO 默认身份只要来自**仍可选的生产主源**（AniDB / MAL /
+  // TMDB）就是有效的规范绑定，不因用户切换默认主源而被静默换源重识别（对齐
+  // 2026-09-20 默认从 MAL 切到 AniDB：存量 MAL 作品保持身份，由仍注册的 MAL
+  // provider 续刮）。只有退役 provider（douban / anilist …）才算旧身份。
+  bool acceptsCanonical(VideoMetadataLookup lookup) =>
+      chain.contains(lookup.provider) ||
+      kSelectableVideoMetadataProviders.contains(lookup.provider);
+  final VideoMetadataLookup? confirmedCanonical =
+      confirmedLookup != null && acceptsCanonical(confirmedLookup)
+      ? confirmedLookup
+      : null;
+  // Only an identity flagged primary counts as "the" primary. A retired
+  // primary's TMDB cross-reference must not silently become a new canonical
+  // binding; a work that never had a primary (NFO-indexed cross references
+  // only) has nothing retired and keeps its hints.
+  final bool retiredStoredIdentity =
+      twoSourcePolicy &&
+      storedPrimary != null &&
+      !acceptsCanonical(storedPrimary);
+  final VideoMetadataLookup? storedCanonical = twoSourcePolicy
+      ? (storedPrimary != null && acceptsCanonical(storedPrimary)
+            ? storedPrimary
+            : null)
+      : storedLookups.where(acceptsCanonical).firstOrNull;
+  final List<VideoMetadataLookup> nfoLookups = videoScrapeLookupsForNfo(nfo);
+  final Set<String> defaultNfoSources = <String>{
+    for (final VideoMetadataId id in nfo?.ids ?? <VideoMetadataId>[])
+      if (id.isDefault) id.type,
+  };
+  final VideoMetadataLookup? nfoPrimary = nfoLookups
+      .where(
+        (VideoMetadataLookup lookup) =>
+            defaultNfoSources.contains(lookup.provider.name),
+      )
+      .firstOrNull;
+  final VideoMetadataLookup? nfoIdentityOwner =
+      nfoPrimary ?? nfoLookups.firstOrNull;
+  final bool retiredNfoIdentity =
+      twoSourcePolicy &&
+      nfoIdentityOwner != null &&
+      !acceptsCanonical(nfoIdentityOwner);
+  // TMDB 的 /movie 与 /tv 是两个 id 空间：`<movie>` NFO 里的 TMDB id 不能成为
+  // 剧集单元的规范身份（反之亦然），否则一份放错的 NFO 会把整个合集刮成电影。
+  // MAL / AniDB 同一 id 空间不分形态，不受此限（与协调器 `_tmdbSupplement` 的
+  // incompatibleHint、`mergeNfoAuthority` 的 TMDB 形态门同一判据）。
+  bool sameTmdbNamespace(VideoMetadataLookup lookup) =>
+      lookup.provider != VideoMetadataProviderKind.tmdb ||
+      lookup.mediaKind == kind;
+  final VideoMetadataLookup? nfoCanonical = twoSourcePolicy
+      ? (nfoPrimary != null &&
+                acceptsCanonical(nfoPrimary) &&
+                sameTmdbNamespace(nfoPrimary)
+            ? nfoPrimary
+            : null)
+      : nfoLookups.where(acceptsCanonical).where(sameTmdbNamespace).firstOrNull;
+  final VideoMetadataLookup? storedSameSource = confirmedCanonical == null
+      ? null
+      : videoScrapeLookupForProvider(
+          storedLookups,
+          confirmedCanonical.provider,
+        );
+  final bool changedIdentity =
+      confirmedCanonical != null &&
+      storedLookups.isNotEmpty &&
+      (storedSameSource == null ||
+          !videoScrapeSameLookup(confirmedCanonical, storedSameSource));
+  final VideoMetadataLookup? nfoSameSource = confirmedCanonical == null
+      ? null
+      : videoScrapeLookupForProvider(nfoLookups, confirmedCanonical.provider);
+  final bool conflictingNfo =
+      nfo != null &&
+      confirmedCanonical != null &&
+      (nfoSameSource != null
+          ? !videoScrapeSameLookup(confirmedCanonical, nfoSameSource)
+          : changedIdentity ||
+                nfoLookups.any(
+                  (VideoMetadataLookup lookup) =>
+                      kSelectableVideoMetadataProviders.contains(
+                        lookup.provider,
+                      ),
+                ));
+
+  VideoMetadataWork? effectiveNfo = nfo;
+  String? warningMessage;
+  if (conflictingNfo) {
+    warningMessage =
+        '本地 NFO 与本次确认的 ${confirmedCanonical.provider.name.toUpperCase()} 作品身份不一致，未应用其中的资料；原文件仍按已有写入保护策略保留。';
+    effectiveNfo = null;
+  }
+  if (retiredNfoIdentity && effectiveNfo != null) {
+    warningMessage =
+        '本地 NFO 的主身份来自旧资料源，需按当前主源重新识别；未沿用旧跨源关联或展示资料，原文件仍按已有写入保护策略保留。';
+    effectiveNfo = null;
+  }
+
+  final List<VideoMetadataLookup> reusableLookups =
+      changedIdentity || retiredStoredIdentity
+      ? const <VideoMetadataLookup>[]
+      : storedLookups;
+  final VideoMetadataLookup? canonicalLookup =
+      confirmedCanonical ??
+      storedCanonical ??
+      (conflictingNfo || retiredNfoIdentity ? null : nfoCanonical);
+
+  return CanonicalScrapeIdentityDecision(
+    canonicalLookup: canonicalLookup,
+    reusableLookups: reusableLookups,
+    effectiveNfo: effectiveNfo,
+    changedIdentity: changedIdentity,
+    conflictingNfo: conflictingNfo,
+    warningMessage: warningMessage,
+  );
+}
+
+/// 文件哈希证据与已有身份谁说了算：已确认 / 已落库 / NFO / 路径显式 id 在前，哈希
+/// 只在它们都没有时决定作品是谁、是什么形态；与已有身份打架时保留已有的、只报出来。
+/// 成员分属多部作品且由哈希决定身份时（要拆分）由调用方先处理，不看这里的结论。
+HashScrapeIdentityDecision evaluateHashAgainstCanonical({
+  required VideoSourceScrapeWork work,
+  required VideoMetadataProviderKind selectedProvider,
+  required VideoMetadataMediaKind kind,
+  required VideoMetadataLookup? canonicalLookup,
+  required bool hasExplicitId,
+  required VideoScrapeHashEvidence evidence,
+}) {
+  final bool hashDecidesIdentity = canonicalLookup == null && !hasExplicitId;
+  // Shoko 的作品形态由 AniDB 动画类型决定：单文件单元、哈希决定身份时，`Movie`
+  // 就是电影、其它就是剧集——文件名有没有序号不再作数。
+  VideoMetadataMediaKind effectiveKind = kind;
+  if (hashDecidesIdentity && !work.isEpisodic) {
+    final AnidbFileIdentity? identity =
+        evidence.identities[work.members.single.bookUid];
+    if (identity != null && identity.animeType.isNotEmpty) {
+      effectiveKind = identity.isMovieType
+          ? VideoMetadataMediaKind.movie
+          : VideoMetadataMediaKind.tv;
+    }
+  }
+  // 主源是 AniDB（Shoko 形态）时哈希给出的 aid 直接就是作品身份，不经 Fribb；
+  // 主源是 MAL 时才有「AniDB → MAL 一对多」这层。
+  final bool anidbPrimary = selectedProvider == VideoMetadataProviderKind.anidb;
+  // 跨站映射一对多（Fribb 把一个 AniDB 作品映到多个 MAL 条目）：AniDB 身份本身
+  // 已经成立，只是 MAL 那边要选——把各候选拉出来交 AI / 人工，不再让作品悬空。
+  // Bangumi 无可核实的 AniDB → subject 唯一映射。仍保存哈希证据，但不得由
+  // MAL ID 或离线标题映射跳过用户选定的 Bangumi 主源。
+  final bool canMapHash = selectedProvider != VideoMetadataProviderKind.bangumi;
+  final bool hashMappingAmbiguous =
+      canMapHash &&
+      !anidbPrimary &&
+      hashDecidesIdentity &&
+      evidence.animeId != null &&
+      evidence.mappedMalIds.length > 1;
+  final int? canonicalMalId =
+      canonicalLookup?.provider == VideoMetadataProviderKind.mal
+      ? int.tryParse(canonicalLookup!.externalId)
+      : null;
+  final int? canonicalAnidbId =
+      canonicalLookup?.provider == VideoMetadataProviderKind.anidb
+      ? int.tryParse(canonicalLookup!.externalId)
+      : null;
+  // 哈希与已确认身份打架：文件确定属于 AniDB X，而当前已确认的是别的 AniDB
+  // 作品 / X 映到的 MAL 里没有当前这个 MAL id。保留已确认身份（手动指定不得
+  // 静默换源），只报出来。
+  final bool hashContradictsCanonical =
+      !hashDecidesIdentity &&
+      (evidence.conflicting ||
+          (evidence.animeId != null &&
+              ((canonicalAnidbId != null &&
+                      canonicalAnidbId != evidence.animeId) ||
+                  (canonicalMalId != null &&
+                      evidence.mappedMalIds.isNotEmpty &&
+                      !evidence.mappedMalIds.contains(canonicalMalId)))));
+  String? warningMessage;
+  if (hashContradictsCanonical) {
+    final String current = canonicalAnidbId != null
+        ? 'AniDB $canonicalAnidbId'
+        : canonicalMalId != null
+        ? 'MAL $canonicalMalId'
+        : canonicalLookup != null
+        ? '${canonicalLookup.provider.name} ${canonicalLookup.externalId}'
+        : '路径显式 id';
+    warningMessage = evidence.conflicting
+        ? '文件哈希分属多部 AniDB 作品（${evidence.identities.values.map((AnidbFileIdentity i) => i.animeId).toSet().map((int aid) => 'aid $aid').join('、')}），'
+              '而作品已有身份 $current；已保留该身份、未拆分，本轮不按文件哈希做集级链接。'
+        : '文件哈希指向 AniDB ${evidence.animeId}（anime-lists 映射 MAL ${evidence.mappedMalIds.join('/')}），'
+              '与当前已确认身份 $current 不一致；已保留当前身份，未改写。';
+  }
+  final VideoMetadataLookup? hashLookup = !canMapHash || !hashDecidesIdentity
+      ? null
+      : anidbPrimary && evidence.animeId != null
+      ? VideoMetadataLookup(
+          provider: VideoMetadataProviderKind.anidb,
+          externalId: '${evidence.animeId}',
+          mediaKind: effectiveKind,
+        )
+      : evidence.malId == null
+      ? null
+      : VideoMetadataLookup(
+          provider: VideoMetadataProviderKind.mal,
+          externalId: '${evidence.malId}',
+          mediaKind: effectiveKind,
+        );
+  return HashScrapeIdentityDecision(
+    hashDecidesIdentity: hashDecidesIdentity,
+    effectiveKind: effectiveKind,
+    canMapHash: canMapHash,
+    hashMappingAmbiguous: hashMappingAmbiguous,
+    hashContradictsCanonical: hashContradictsCanonical,
+    hashLookup: hashLookup,
+    warningMessage: warningMessage,
+  );
+}
+
+/// 没有身份证据时的形态判据：多集作品是剧；单文件作品解出集号也是剧。带电影
+/// 关键词的文件（`Doraemon Movie 01 (1980)`）解析层就不给集号（`01` 是剧场版序号，
+/// 见 [VideoNameInfo.isMovieHint]），按剧搜会让「Doraemon」唯一命中 TMDB 的 TV
+/// 本体并自动绑上。
+bool videoScrapeLooksEpisodic(
+  VideoSourceScrapeWork work,
+  VideoNameInfo parsed,
+) => work.isEpisodic || parsed.episode != null;
+
+/// 单元形态的来源（蓝光盘结构由调用方看过播放列表后另行覆盖）。只有
+/// [VideoScrapeMediaKindSource.fileNameEpisode] 是可被离线标题命中推翻的弱证据。
+VideoScrapeMediaKindSource videoScrapeMediaKindSource(
+  VideoSourceScrapeWork work,
+  VideoNameInfo parsed, {
+  required bool hasIdentityEvidence,
+}) {
+  if (work.isEpisodic) return VideoScrapeMediaKindSource.episodicWork;
+  if (hasIdentityEvidence) return VideoScrapeMediaKindSource.identityEvidence;
+  if (parsed.isMovieHint) return VideoScrapeMediaKindSource.movieKeyword;
+  if (parsed.episode != null) {
+    return VideoScrapeMediaKindSource.fileNameEpisode;
+  }
+  return VideoScrapeMediaKindSource.noEpisodeDefault;
+}
+
+/// 识别词给每个成员算出的集号偏移（0 不入表）。词表空时恒为空表。
+Map<String, int> videoScrapeIdentifierEpisodeOffsets(
+  VideoSourceScrapeWork work,
+  ScrapeIdentifierWords words,
+) {
+  if (words.isEmpty) return const <String, int>{};
+  final Map<String, int> offsets = <String, int>{};
+  for (final VideoBookRow member in work.members) {
+    final int offset = words
+        .apply(p.basename(storedPathNamingText(member.videoPath)))
+        .episodeOffset;
+    if (offset != 0) offsets[member.bookUid] = offset;
+  }
+  return offsets;
+}
+
+/// 把识别词偏移折成 `bookUid → (季, 集)` 覆盖，语义与 `localEpisodeKeyFor`
+/// 的文件名解析对齐（季缺省 1）。解不出集号或偏移越界的成员不写覆盖。
+Map<String, (int, int)> videoScrapeIdentifierEpisodeOverrides(
+  VideoSourceScrapeWork work,
+  Map<String, int> offsets,
+) {
+  if (offsets.isEmpty) return const <String, (int, int)>{};
+  final Map<String, (int, int)> overrides = <String, (int, int)>{};
+  for (final VideoBookRow member in work.members) {
+    final int offset = offsets[member.bookUid] ?? 0;
+    if (offset == 0) continue;
+    final VideoNameInfo parsed = parseVideoFilename(
+      p.basename(storedPathNamingText(member.videoPath)),
+    );
+    final ({int? season, int? episode}) shifted = videoScrapeShiftedEpisodeKey(
+      parsed,
+      offset,
+    );
+    final int? episode = shifted.episode;
+    if (episode == null || episode == parsed.episode) continue;
+    overrides[member.bookUid] = (shifted.season ?? 1, episode);
+  }
+  return overrides;
+}
+
+/// 对解析结果套用集号偏移；越界（≤ 0 或 > 9999）时保留原编号。
+({int? season, int? episode}) videoScrapeShiftedEpisodeKey(
+  VideoNameInfo parsed,
+  int offset,
+) {
+  final int? episode = parsed.episode;
+  if (episode == null || offset == 0) {
+    return (season: parsed.season, episode: episode);
+  }
+  final int shifted = episode + offset;
+  return (
+    season: parsed.season,
+    episode: shifted > 0 && shifted <= 9999 ? shifted : episode,
+  );
+}
+
+int? videoScrapeParsedSeason(
+  VideoSourceScrapeWork work,
+  VideoNameInfo filename,
+) {
+  if (filename.season != null) return filename.season;
+  final String path = rootRegistry.localPathOrEmpty(
+    work.members.first.videoPath,
+  );
+  for (final String directory in <String>[
+    p.basename(p.dirname(path)),
+    p.basename(p.dirname(p.dirname(path))),
+  ]) {
+    final int? season = FilenameParser.parse(directory).season;
+    if (season != null) return season;
+  }
+  return null;
+}
+
+int? videoScrapeParsedYear(VideoSourceScrapeWork work) {
+  final List<String> candidates = <String>[
+    work.title,
+    for (final VideoBookRow row in work.members) ...<String>[
+      p.basenameWithoutExtension(storedPathNamingText(row.videoPath)),
+      p.basename(p.dirname(rootRegistry.localPathOrEmpty(row.videoPath))),
+      p.basename(
+        p.dirname(p.dirname(rootRegistry.localPathOrEmpty(row.videoPath))),
+      ),
+    ],
+  ];
+  // 年份必须经过仓内唯一的 anitomy 式解析器。直接在整段路径上找 4 位数字会
+  // 把 `[1920x1080]` 的 1920 当成年份，随后严格匹配会把真正的 2015 候选拒掉。
+  // 逐候选解析还保留了文件名 > 父目录 > 祖父目录的确定优先级。
+  for (final String candidate in candidates) {
+    final int? year = FilenameParser.parse(candidate).year;
+    if (year != null) return year;
+  }
+  return null;
+}
+
+/// 主源分级是否成人向：MAL / Jikan `Rx - Hentai`，AniDB `restricted` 映射的
+/// `R18+`，以及 TMDB 自己的 `adult` 折成的 `R18+`。`R+ - Mild Nudity` 不算。
+bool videoScrapeIsAdultContentRating(String? contentRating) {
+  final String rating = (contentRating ?? '').trim().toUpperCase();
+  return rating.startsWith('RX') || rating.startsWith('R18');
+}
+
+bool videoScrapeNeedsTmdbSupplement(
+  VideoMetadataWork work,
+  bool episodesComplete,
+) =>
+    (work.plot?.trim().isEmpty ?? true) ||
+    work.credits.isEmpty ||
+    hasIncompleteMalCredits(work) ||
+    !work.images.any(
+      (VideoMetadataImage image) => image.kind == VideoMetadataImageKind.cover,
+    ) ||
+    !work.images.any(
+      (VideoMetadataImage image) =>
+          image.kind == VideoMetadataImageKind.backdrop,
+    ) ||
+    (work.kind == VideoMetadataMediaKind.tv &&
+        (!episodesComplete || work.seasons.isEmpty));
+
+bool videoScrapeIsUsableResolution(VideoMetadataResolution resolution) =>
+    resolution.status == VideoMetadataResolutionStatus.matched ||
+    resolution.status == VideoMetadataResolutionStatus.ambiguous;
+
+List<VideoMetadataLookup> videoScrapeLookupsForNfo(VideoMetadataWork? nfo) {
+  if (nfo == null) return const <VideoMetadataLookup>[];
+  final List<VideoMetadataId> ids = <VideoMetadataId>[
+    ...nfo.ids.where((VideoMetadataId id) => id.isDefault),
+    ...nfo.ids.where((VideoMetadataId id) => !id.isDefault),
+  ];
+  return <VideoMetadataLookup>[
+    for (final VideoMetadataId id in ids)
+      if (VideoMetadataProviderKind.values.asNameMap()[id.type]
+          case final VideoMetadataProviderKind provider)
+        VideoMetadataLookup(
+          provider: provider,
+          externalId: id.value,
+          mediaKind: nfo.kind,
+          episodeGroupId: nfo.episodeGroupId,
+        ),
+  ];
+}
+
+VideoMetadataLookup? videoScrapeLookupForProvider(
+  Iterable<VideoMetadataLookup> lookups,
+  VideoMetadataProviderKind provider,
+) {
+  for (final VideoMetadataLookup lookup in lookups) {
+    if (lookup.provider == provider) return lookup;
+  }
+  return null;
+}
+
+VideoMetadataLookup? videoScrapeLookupForCandidate(
+  VideoMetadataWork work,
+  VideoMetadataProviderKind provider,
+) {
+  final VideoMetadataId? id = work.ids
+      .where(
+        (VideoMetadataId value) =>
+            value.type.toLowerCase() == provider.name &&
+            value.value.trim().isNotEmpty,
+      )
+      .firstOrNull;
+  return id == null
+      ? null
+      : VideoMetadataLookup(
+          provider: provider,
+          externalId: id.value,
+          mediaKind: work.kind,
+          episodeGroupId: work.episodeGroupId,
+        );
+}
+
+bool videoScrapeSameLookup(
+  VideoMetadataLookup first,
+  VideoMetadataLookup second,
+) =>
+    first.provider == second.provider &&
+    first.externalId == second.externalId &&
+    first.mediaKind == second.mediaKind;
+
+VideoMetadataWork videoScrapeWithAnidbId(VideoMetadataWork work, int anidbId) =>
+    work.copyWith(
+      ids: <VideoMetadataId>[
+        ...work.ids.where((VideoMetadataId id) => id.type != 'anidb'),
+        VideoMetadataId(type: 'anidb', value: '$anidbId'),
+      ],
+    );
+
+VideoMetadataWork videoScrapePreserveTmdbIdentity(
+  VideoMetadataWork primary,
+  VideoMetadataLookup? persisted,
+) {
+  if (persisted == null ||
+      persisted.provider != VideoMetadataProviderKind.tmdb ||
+      persisted.mediaKind != primary.kind) {
+    return primary;
+  }
+  final VideoMetadataId? current = primary.ids
+      .where((VideoMetadataId id) => id.type.trim().toLowerCase() == 'tmdb')
+      .firstOrNull;
+  if (current != null && current.value.trim() != persisted.externalId) {
+    // A fresh AniDB cross-reference explicitly changed. Do not attach the
+    // episode group belonging to the old TMDB identity.
+    return primary;
+  }
+  return primary.copyWith(
+    ids: current == null
+        ? <VideoMetadataId>[
+            ...primary.ids,
+            VideoMetadataId(type: 'tmdb', value: persisted.externalId),
+          ]
+        : primary.ids,
+    episodeGroupId: primary.episodeGroupId ?? persisted.episodeGroupId,
+  );
+}
+
+VideoMetadataWork videoScrapePreserveHistoricalIdentities(
+  VideoMetadataWork primary,
+  Iterable<VideoMetadataLookup> persisted,
+) {
+  final List<VideoMetadataId> ids = <VideoMetadataId>[...primary.ids];
+  // 是否可选为主源与是否保留旧交叉引用是两件事。当前作品返回的同源
+  // 身份优先，尤其不能把旧主键也写成 primary。TMDB 的 movie/tv 命名
+  // 空间及 episode group 已由 videoScrapePreserveTmdbIdentity 单独判定。
+  final Set<String> authoritative = <String>{
+    primary.provider.name,
+    for (final VideoMetadataId id in ids) id.type.trim().toLowerCase(),
+  };
+  final Set<(VideoMetadataProviderKind, String)> seen =
+      <(VideoMetadataProviderKind, String)>{};
+  for (final VideoMetadataLookup lookup in persisted) {
+    if (lookup.provider == VideoMetadataProviderKind.local ||
+        lookup.provider == VideoMetadataProviderKind.mediaserver ||
+        lookup.provider == VideoMetadataProviderKind.tmdb ||
+        authoritative.contains(lookup.provider.name)) {
+      continue;
+    }
+    final String value = lookup.externalId.trim();
+    if (value.isEmpty || !seen.add((lookup.provider, value))) continue;
+    ids.add(VideoMetadataId(type: lookup.provider.name, value: value));
+  }
+  return ids.length == primary.ids.length
+      ? primary
+      : primary.copyWith(ids: ids);
+}
+
+/// 最终资料是否就是离线索引指到的那部作品（MAL id、TMDB id 或 AniDB id 对得上）。
+bool videoScrapeResolvedFromOffline(
+  VideoMetadataWork work,
+  AnimeOfflineIdentity offline,
+) {
+  final String? malId = videoScrapeLookupForCandidate(
+    work,
+    VideoMetadataProviderKind.mal,
+  )?.externalId;
+  final String? tmdbId = videoScrapeLookupForCandidate(
+    work,
+    VideoMetadataProviderKind.tmdb,
+  )?.externalId;
+  final String? anidbId = videoScrapeLookupForCandidate(
+    work,
+    VideoMetadataProviderKind.anidb,
+  )?.externalId;
+  return (offline.malId != null && malId == '${offline.malId}') ||
+      (tmdbId != null &&
+          tmdbId ==
+              offline
+                  .lookupFor(VideoMetadataProviderKind.tmdb, work.kind)
+                  ?.externalId) ||
+      anidbId == '${offline.anidbId}';
+}
+
+/// 候选给 AI 的稳定键，与 resolver 合并候选时的去重键同形（provider:externalId）。
+String videoScrapeAiCandidateKey(
+  VideoSourceScrapeConfirmationCandidate candidate,
+) => '${candidate.lookup.provider.name}:${candidate.lookup.externalId}';
+
+/// 交给 AI 的候选类型：资料源**自己说了**的类型，说不出就 null（BUG-5282）。
+///
+/// AniDB 的 [VideoMetadataWork.kind] 不是候选的真实类型：标题目录命中只有标题
+/// 与 id，kind 是本地这次的搜索类型；完整资料里 OVA / Web / TV Special 也按本地
+/// 形态回填（`_mediaKindForAnime`）。把它当候选类型给模型，单文件（按电影搜）
+/// 搜到的 TV 系列会被标成「movie」，模型看到「类型不符」就压低置信度、不采用。
+/// AniDB 只认原始 `type` 里的 Movie / TV Series；MAL / TMDB 的 kind 来自资料源本身。
+VideoMetadataMediaKind? videoScrapeAiCandidateKind(VideoMetadataWork work) {
+  if (work.provider != VideoMetadataProviderKind.anidb) return work.kind;
+  final Map<String, Object?>? payload = work.rawPayload;
+  if (payload == null ||
+      payload[AniDbVideoMetadataProvider.catalogOnlyPayloadKey] == true) {
+    return null;
+  }
+  return switch ('${payload['type'] ?? ''}'.trim().toLowerCase()) {
+    'movie' => VideoMetadataMediaKind.movie,
+    'tv series' => VideoMetadataMediaKind.tv,
+    _ => null,
+  };
+}
+
+/// 候选的各语言标题：主标题 + 原名 + 别名（去空去重由 `AiVideoIdentityCandidate` 做）。
+List<String> videoScrapeAiCandidateTitles(VideoMetadataWork work) => <String>[
+  work.title,
+  if (work.originalTitle != null) work.originalTitle!,
+  ...work.aliases,
+];
+
+/// 每条让作品停在「没有身份」的运行记录都走这里，待确认清单才不会对刮过的
+/// 作品说「没有记录」。来源级结账（整批没有资料源 / 封禁后跳过）一条带多个键。
+String videoScrapeIssueNote(
+  Iterable<VideoSourceScrapeWork> works,
+  VideoScrapePendingCause cause,
+  String message, {
+  VideoScrapeAiOutcome aiOutcome = VideoScrapeAiOutcome.notAsked,
+  int candidateCount = 0,
+}) => encodeVideoScrapePendingNote(
+  VideoScrapePendingNote(
+    cause: cause,
+    aiOutcome: aiOutcome,
+    candidateCount: candidateCount,
+    workKeys: <String>[
+      for (final VideoSourceScrapeWork work in works) work.stableKey,
+    ],
+    reason: message,
+  ),
+);
+
+/// 分支没显式给原因时按 resolver 状态推；推不出（状态缺失 / matched 却没
+/// 资料）就是出错，不冒充「查无」。
+VideoScrapePendingCause videoScrapeCauseOfStatus({
+  required VideoMetadataResolutionStatus? status,
+  required bool transient,
+}) {
+  if (transient) return VideoScrapePendingCause.providerUnavailable;
+  return switch (status) {
+    VideoMetadataResolutionStatus.providerUnavailable =>
+      VideoScrapePendingCause.providerUnavailable,
+    VideoMetadataResolutionStatus.notFound => VideoScrapePendingCause.notFound,
+    VideoMetadataResolutionStatus.ambiguous =>
+      VideoScrapePendingCause.awaitingConfirmation,
+    VideoMetadataResolutionStatus.matched ||
+    null => VideoScrapePendingCause.error,
+  };
+}
+
+/// 把 resolver 的结构化失败状态翻成用户能看懂、能照着做的中文说明。
+///
+/// [fallback] 是 resolver 的英文诊断串，只在状态缺失时兜底。
+String describeVideoScrapeFailure(
+  VideoMetadataResolutionStatus? status,
+  String? fallback,
+) => switch (status) {
+  VideoMetadataResolutionStatus.providerUnavailable =>
+    '视频资料源不可用：请检查 MAL/Jikan 网络及 TMDB API 配置。${fallback == null ? '' : ' $fallback'}',
+  VideoMetadataResolutionStatus.notFound =>
+    '没有匹配到作品：标题、类型、年份或季号都没通过严格校验。'
+        '可以改文件名/目录名，或在文件名里写明 mal=/tmdb:tv=/tmdb:movie= 等明确身份。',
+  VideoMetadataResolutionStatus.ambiguous =>
+    '匹配结果存在歧义，需要人工确认${fallback == null ? '' : '：$fallback'}',
+  VideoMetadataResolutionStatus.matched || null => fallback ?? '没有找到严格匹配的作品',
+};
