@@ -20,6 +20,7 @@ test('bare heavy flutter / gradle runs are caught', () => {
     '.\\gradlew.bat :app:assembleRelease',
     'cd android; ./gradlew assembleDebug',
     'dart analyze lib/src/storage test/storage',
+    'dart fushi/tool/analyze.dart -- flutter analyze lib',
     '/d/flutter_sdk/flutter_3.50.0/bin/dart analyze test/sync lib/src/sync',
     '& D:\\flutter\\bin\\dart.bat analyze --fatal-infos',
     'cd fushi && dart --suppress-analytics analyze lib/main.dart',

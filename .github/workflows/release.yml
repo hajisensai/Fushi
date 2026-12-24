@@ -831,7 +831,8 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
       working-directory: fushi
-      run: flutter analyze
+      # 分两步：分析器自己，再单独跑 fushi_lints 规则（fushi/tool/analyze.dart，内存减半）。
+      run: dart tool/analyze.dart -- flutter analyze
 
     # PR 上的 fushi_lints 门（main.yml / server-gate.yml）只看得见经 PR 进来的改动。
     # 合并后的结果、不经 PR 直推的提交在这里再过一次：插件真的加载、没有用 ignore

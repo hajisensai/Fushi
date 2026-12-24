@@ -49,6 +49,21 @@
     },
     {
       "exe": [
+        "dart"
+      ],
+      "kind": "analyze",
+      "verbs": [
+        "tool/analyze.dart"
+      ],
+      "firstArg": null,
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
         "dart",
         "flutter"
       ],

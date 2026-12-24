@@ -54,13 +54,18 @@ plugins:
 ```
 
 `packages/fushi_lints/tool/gate.dart` rejects a mount without it.
+`packages/fushi_lints/lib/src/host/plugin_host.dart` drives the same copy
+without an analysis server (`fushi/tool/analyze.dart`, the second step of
+every analyze that heavy.dart, the workers and CI run).
 
 ## Upgrading and removal
 
-`packages/fushi_lints/test/plugin_server_override_test.dart` fails when the
-version here differs from the one in `packages/fushi_lints/pubspec.lock`:
-copy the new upstream `lib/` and reapply the patches that are still needed.
-The same file guards the scope patch;
+This copy pins `analyzer` exactly and `packages/fushi_lints/pubspec.yaml`
+overrides `analysis_server_plugin` with it, so raising `analyzer` there does
+not resolve until this copy is raised too: copy the new upstream `lib/` and
+reapply the patches that are still needed.
+`packages/fushi_lints/test/plugin_server_override_test.dart` checks that
+override and guards the scope patch;
 `packages/fushi_lints/test/plugin_server_resolves_once_test.dart` runs this
 copy and fails when either BUG-6470 patch is lost.
 Remove this directory, the overrides and the gate check once an upstream

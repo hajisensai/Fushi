@@ -52,6 +52,13 @@ function isTargeted(entry, verb, args) {
   return false;
 }
 
+/** Whether [verb] is one of the entry's; one with a `/` is a script, by the end of its path (HeavyCommand.runs). */
+function runsVerb(entry, verb) {
+  if (entry.verbs.length === 0 || entry.verbs.includes(verb)) return true;
+  const path = `/${(verb ?? '').replace(/\\/g, '/')}`;
+  return entry.verbs.some((v) => v.includes('/') && path.endsWith(`/${v}`));
+}
+
 /** The heavy_commands.json entry the words run, or null. */
 function heavyEntry(words) {
   const exe = exeName(words[0]);
@@ -63,7 +70,7 @@ function heavyEntry(words) {
   for (const entry of LIST.commands) {
     if (!entry.exe.includes(exe)) continue;
     if (entry.firstArg !== null && own[0] !== entry.firstArg) continue;
-    if (entry.verbs.length > 0 && !entry.verbs.includes(verb)) continue;
+    if (!runsVerb(entry, verb)) continue;
     return isTargeted(entry, verb, own) ? null : entry;
   }
   // A script: itself, or what a shell is given.

@@ -112,6 +112,7 @@ import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
 import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
 import 'test_flow/bounded_log.dart';
+import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
 import 'test_flow/heavy_analyze_label.dart';
 import 'test_flow/heavy_analyze_path.dart';
@@ -1281,6 +1282,23 @@ class _LocalRun {
     // An analyze here runs from its slot's fixed junction to this checkout,
     // where the analysis server's path-keyed cache is warm
     // (test_flow/heavy_analyze_path.dart); the scheduler keeps the slot ours.
+    // It runs in two steps, the plugin after the analyzer
+    // (test_flow/analyze_two_step.dart); one that cannot runs as typed.
+    final List<String>? twoStep =
+        h.classified.kind == HeavyKind.analyze && checkout != null
+        ? twoStepAnalyzeCommand(
+            <String>[h.executable, ...command.skip(1)],
+            checkout: checkout,
+            dart: heavyI18nDart(
+              command,
+              checkout: checkout,
+              fallback: Platform.resolvedExecutable,
+              isWindows: Platform.isWindows,
+            ),
+          )
+        : null;
+    final List<String> argv =
+        twoStep ?? <String>[h.executable, ...command.skip(1)];
     final HeavyAnalyzeVia? via = openHeavyAnalyzeVia(
       planHeavyAnalyzeVia(
         kind: h.classified.kind,
@@ -1290,7 +1308,11 @@ class _LocalRun {
         cwd: Directory.current.absolute.path,
         stateDir: heavyStateDir().path,
         environment: Platform.environment,
-        pluginKey: h.classified.kind == HeavyKind.analyze && checkout != null
+        // Only the analysis server compiles a plugin by the path it is at.
+        pluginKey:
+            twoStep == null &&
+                h.classified.kind == HeavyKind.analyze &&
+                checkout != null
             ? heavyAnalyzePluginKey(checkout)
             : null,
       ),
@@ -1368,9 +1390,9 @@ class _LocalRun {
         final Process p;
         try {
           p = _p = await _steps.start(
-            h.executable,
+            argv.first,
             <String>[
-              ...command.skip(1),
+              ...argv.skip(1),
               if (report != null) ...<String>[
                 '--file-reporter',
                 'json:${report.path}',

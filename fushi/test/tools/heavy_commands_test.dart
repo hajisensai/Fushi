@@ -190,6 +190,10 @@ void main() {
   test('heavy.dart books them as the list says', () {
     HeavyKind? kind(List<String> argv) => classifyHeavyCommand(argv).kind;
     expect(kind(<String>['flutter', 'test']), HeavyKind.test);
+    expect(
+      kind(<String>['dart', r'fushi\tool\analyze.dart', '--', 'flutter']),
+      HeavyKind.analyze,
+    );
     expect(kind(<String>['cargo', 'test']), HeavyKind.native);
     expect(kind(<String>['cmake', '--build', 'x']), HeavyKind.native);
     expect(kind(<String>['bash', 'tool/rust_test.sh', 'x']), HeavyKind.native);

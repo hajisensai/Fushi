@@ -8,7 +8,8 @@
 - 分析服务器会把本包当路径依赖装进 `~/.dartServer/.plugin_manager/<hash>/`（Windows 在 `%LOCALAPPDATA%\.dartServer`）：为启用的插件生成一个合成包、自己跑 pub 求解、编成 AOT（官方说明：`analysis_server_plugin` 的 `doc/using_plugins.md`）。这次求解跟任何 lock 都无关，**需要能访问 pub.dev 或本机 pub 缓存里已有对应版本**。
 - 每个挂载点还带 `plugins: dependency_overrides: analysis_server_plugin: path: …/third_party/analysis_server_plugin`：上游插件服务端收到配置后会把 `dart analyze <文件>` 的范围放大成整个工作区（BUG-6161），而且每个库解析两遍、多记一份细粒度依赖（BUG-6470，`flutter analyze` 的内存大头），这里换成只改这三处的副本。门拒绝不带这一段的挂载点；升级 `analysis_server_plugin` 时按 `third_party/analysis_server_plugin/PATCHES.md` 同步副本（`test/plugin_server_override_test.dart` 会先红；补丁丢了 `test/plugin_server_resolves_once_test.dart` 红）。
 - **本包不是根 pub workspace 的成员**（2026-11-29）：没有 `resolution: workspace`，有自己入库的 `pubspec.lock`。插件的依赖本来就由分析服务器单独求解；留在 workspace 里只会把它要的 `analyzer` 大版本和应用侧代码生成器（`fushi_core` 钉的 `drift_dev` 等）绑进同一次求解，互相卡死。本包自己的解析只给门（`tool/gate.dart`）与包测试用，入口是仓库根的 `tool/pub_get_standalone.sh`——`tool/bootstrap.ps1` / `tool/bootstrap.sh` / melos 的 post 钩子 / dist worker 的 prepare / `tool/ci_gate.sh` 都调它，清单只在那一个脚本里；对齐守卫 `fushi/test/build/standalone_packages_guard_test.dart`（packages/ 下的包要么是 workspace 成员、要么登记在那里，登记了的 lock 必须入库，每个入口都得调它）。改了本包的依赖：在本目录 `dart pub get`，把 `pubspec.lock` 一起提交（CI 用 `--enforce-lockfile`，对不上就红）。
-- **装不上时分析器不报错、只是没有插件诊断，`analyze` 照样 `No issues found`**。所以「analyze 绿」本身不能证明规则在跑，由下面的门证明。
+- **heavy.dart、dist worker 与 CI 的 analyze 不在分析服务器里跑这些规则**：`fushi/tool/analyze.dart` 先跑不带插件的分析器（`--no-plugins`），它退出后再由 `tool/run_rules.dart` 在自己的进程里跑全部规则（`lib/src/host/plugin_host.dart` 直接驱动同一份插件服务端副本，本包 pubspec 的 `dependency_overrides` 指向它），两份诊断合成一份输出。插件在分析服务器里另有一份完整的分析，同时在内存里时峰值是两份之和。每个挂了插件的被分析文件都要收到规则的回报，少一个或规则崩了就没有结论（退 70），不会显示成「没有问题」。`run_rules.dart` 编成可执行文件按插件内容在本机缓存（`fushi/tool/test_flow/lints_host_store.dart`），所有 checkout 共用。IDE 与直接敲的 `flutter analyze` / `dart analyze` 照旧走分析服务器。
+- **分析服务器装不上插件时分析器不报错、只是没有插件诊断，`analyze` 照样 `No issues found`**。所以「analyze 绿」本身不能证明规则在跑，由下面的门证明。
 - 规则的开关只有插件注册表这一处，放行只有账本这一处；别的途径（ignore 注释、`analysis_options.yaml`、exclude）门都会拒。
 - 改了规则后 IDE 要重启 Dart Analysis Server 才会加载新代码。
 - `analysis_server_plugin` 的版本由当前 SDK 的分析服务器决定（Dart 3.14 生成的入口写的是 `^0.3.21-dev`）；它和 `analyzer_testing` 都把 `analyzer` 钉成精确版本，升级 Flutter 时三者一起挪（与 workspace 里 build_runner 一族用哪个 `analyzer` 无关）。
@@ -43,7 +44,7 @@ dart run packages/fushi_lints/tool/gate.dart --base=<提交> [--only=<包目录>
    - 作用域前缀不许收窄（目录已不存在的除外）；
    - 基线里已经存在的文件 / 目录不许新划成不计数（新建的包装文件、改名后的目录不受影响）。
    新规则、或规则新纳入的 kind 带着盘点出来的存量进来不算放宽。规则整条删除只在它管的目录也没了时放行。确实要放宽规则是拍板事项，门没有留开关。
-5. **哨兵（插件真的加载了、规则真的在跑）**：对每个挂载点的探针文件带环境变量 `FUSHI_LINTS_SENTINEL=1` 起一次 `dart analyze`（一个进程）。这个变量下，`fushi_lints_loaded`（`lib/src/sentinel.dart`）在每个编译单元头上报插件算出的仓库相对路径与注册表，每条规则自己在作用域内的文件上报 `<规则名>_active`。门断言：哨兵出现、路径换算对、注册表与当前源码一致、该生效的规则恰好都报了「在跑」——没加载、路径换算失效、跑的是旧编译产物、规则被任何配置关掉，都会红。每个（挂载点 × 在那里有文件可管的规则）都有探针。平时不设这个变量，什么都不报。
+5. **哨兵（插件真的加载了、规则真的在跑）**：对每个挂载点的探针文件带环境变量 `FUSHI_LINTS_SENTINEL=1` 跑一次 `tool/run_rules.dart`（一个进程，CI 的规则诊断就是它给的），再对其中一个探针起一次 `dart analyze`（确认分析服务器也装得上这份插件；它给每个点名的路径各编译一份插件，所以不全跑）。这个变量下，`fushi_lints_loaded`（`lib/src/sentinel.dart`）在每个编译单元头上报插件算出的仓库相对路径与注册表，每条规则自己在作用域内的文件上报 `<规则名>_active`。门断言：哨兵出现、路径换算对、注册表与当前源码一致、该生效的规则恰好都报了「在跑」——没加载、路径换算失效、跑的是旧编译产物、规则被任何配置关掉，都会红。每个（挂载点 × 在那里有文件可管的规则）都有探针。平时不设这个变量，什么都不报。
 
 本机跑哨兵要用仓库钉的 SDK（Flutter 3.50 自带的 `dart`）；改了规则只想查静态项用 `--no-sentinel --base=origin/develop`。
 

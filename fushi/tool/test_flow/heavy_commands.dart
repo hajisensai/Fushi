@@ -54,6 +54,14 @@ class HeavyCommand {
   /// With any of these it is such a step, or no run at all.
   final Set<String> targetedOptions;
 
+  /// Whether [verb], the first word that is no option, is one of [verbs]; one
+  /// of those with a `/` is a script, by the end of its path.
+  bool runs(String? verb) {
+    if (verbs.isEmpty || verbs.contains(verb)) return true;
+    final String path = '/${(verb ?? '').replaceAll(r'\', '/')}';
+    return verbs.any((String v) => v.contains('/') && path.endsWith('/$v'));
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
     'exe': _sorted(exe),
     'kind': kind.name,
@@ -86,6 +94,12 @@ const List<HeavyCommand> kHeavyCommands = <HeavyCommand>[
   HeavyCommand(
     exe: <String>{'flutter', 'dart'},
     verbs: <String>{'analyze'},
+    kind: HeavyKind.analyze,
+  ),
+  // The two-step form of the same run; heavy.dart uses it by itself.
+  HeavyCommand(
+    exe: <String>{'dart'},
+    verbs: <String>{'tool/analyze.dart'},
     kind: HeavyKind.analyze,
   ),
   HeavyCommand(

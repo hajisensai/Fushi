@@ -260,7 +260,7 @@ HeavyNeed classifyHeavyCommand(List<String> argv) {
   }
   for (final HeavyCommand c in kHeavyCommands) {
     if (!c.exe.contains(exe)) continue;
-    if (c.verbs.isNotEmpty && !c.verbs.contains(verb)) continue;
+    if (!c.runs(verb)) continue;
     if (c.firstArg != null && rest.firstOrNull != c.firstArg) continue;
     return heavyNeedFor(c.kind);
   }
