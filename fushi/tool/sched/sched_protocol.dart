@@ -513,13 +513,18 @@ const int kSchedProtocol = 1;
 /// takes an analyze of the whole app at once; its directories go there as it
 /// did. Wire unchanged.
 ///
-/// 64: taken by a change made at the same time (BUG-6441).
+/// 64: never released; its change is 66.
 ///
 /// 65: a test batch is at least so long that its node's own overhead, now
 /// measured, is no more than a quarter of it, unless all pending work is done
 /// sooner (BUG-6447); a cloud machine leaves a native library for the others
 /// as soon as it is built, by its toolchain (BUG-6448). Wire unchanged.
-const int kSchedGeneration = 65;
+///
+/// 66: how many units a job's batches take on a node whose worker refused
+/// one for memory follows the room the worker measures at every admission
+/// (BUG-6441), not only the end of this scheduler's own work there. Wire
+/// unchanged.
+const int kSchedGeneration = 66;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

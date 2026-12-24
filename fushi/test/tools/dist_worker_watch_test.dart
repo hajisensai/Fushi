@@ -858,6 +858,15 @@ ls "\$DIST_MEM_DIR" | grep -c '^res' || true
           '${r.stderr}',
           contains('$kDistMemShortMarker 5000 8000 3000 1000'),
         );
+        // Each admission says what it could have granted, itself not
+        // counted (BUG-6441): 7000 before the first, 4000 beside it.
+        expect(
+          '${r.stderr}'
+              .split('\n')
+              .where((String l) => l.startsWith(kDistMemRoomMarker))
+              .map((String l) => l.trim()),
+          <String>['$kDistMemRoomMarker 7000', '$kDistMemRoomMarker 4000'],
+        );
       }, timeout: const Timeout(Duration(minutes: 2)));
 
       test('a work the machine cannot give its estimate exits before it '

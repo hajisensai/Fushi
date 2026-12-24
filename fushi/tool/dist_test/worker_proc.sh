@@ -52,6 +52,10 @@ WP_PEAK_NONE='::fushi-dist peak-none::'
 # WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
 WP_MEM_SHORT='::fushi-dist mem-short::'
 WP_MEM_SHORT_EXIT=77
+# The machine admitted the work (kDistMemRoomMarker): `<marker> <MB>`, what
+# it could have granted at that moment (available - held - floor), this
+# work not counted.
+WP_MEM_ROOM='::fushi-dist mem-room::'
 # Another work is still at work on the checkout (wp_claim): turned away
 # before anything started, `busy: ` on stderr -- the scheduler's
 # kDistShimBusy, a "for now", never a verdict on the work.
@@ -409,7 +413,10 @@ wp_mem_renew() {
 
 # Admits this work by DIST_MEM_NEED_MB (none given, or the machine's memory
 # unreadable: admitted, the scheduler's own booking stands), or says on
-# stderr why not and returns 1.
+# stderr why not and returns 1. An admission says how much it could have
+# granted: whoever held the memory at an earlier refusal -- another
+# scheduler, another machine's, the owner's programs -- this is how the
+# scheduler learns that it came back (BUG-6441).
 wp_mem_admit() {
   local need=${DIST_MEM_NEED_MB:-0} floor=${DIST_MEM_FLOOR_MB:-1024} d avail held
   case "$need" in ''|*[!0-9]*) need=0 ;; esac
@@ -435,6 +442,7 @@ wp_mem_admit() {
   wp_mem_need=$need
   wp_mem_renew 0
   rmdir "$d/lock" 2>/dev/null
+  echo "$WP_MEM_ROOM $((avail - held - floor))" >&2
   return 0
 }
 

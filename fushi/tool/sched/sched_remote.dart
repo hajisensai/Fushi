@@ -211,6 +211,7 @@ class SchedRemoteResult {
     this.peakNone,
     this.overCap,
     this.memShort,
+    this.memRoomMb,
     this.oomKills,
     this.killedExit,
     this.infraKind,
@@ -255,6 +256,11 @@ class SchedRemoteResult {
   /// Non-null: the machine could not admit the batch; nothing ran ([infra]
   /// says so too).
   final DistMemShort? memShort;
+
+  /// The most memory the machine could have granted when it admitted the
+  /// batch, the batch itself not counted (kDistMemRoomMarker); null when its
+  /// worker did not say.
+  final int? memRoomMb;
 
   /// Non-null: processes on the machine were ended by the kernel's OOM
   /// killer while the batch ran (how many, its exit line's `oom-kill=`,

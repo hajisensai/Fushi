@@ -323,6 +323,13 @@ class _PlaceableAsk {
 /// It goes when what held the memory then ends: a task of this scheduler on
 /// that node that was running when the worker refused (sched_daemon.dart
 /// _finishTask), the memory it took back in the machine's room.
+///
+/// What held it may be nothing this scheduler ever sees end: another
+/// scheduler's batch (the one it was retired for, another machine's), the
+/// owner's programs. So the most units also follows the room the worker
+/// says it had at each later admission there (SchedDaemon._roomSeen,
+/// BUG-6441): before, a retired daemon cut a job into 65 batches of one or
+/// two suites, 15 s of start-up each, long after the memory was free.
 class _MemShort {
   String why = '';
 
@@ -342,6 +349,17 @@ class _MemShort {
 
   /// When the worker last refused (microseconds).
   int atUs = 0;
+
+  /// What the last refused batch asked for and how many units it had: only
+  /// a room of at least [refusedNeedMb] takes that many again. Null need: a
+  /// batch the machine's memory ended while it ran, which no room measured
+  /// before a start answers for.
+  int? refusedNeedMb;
+  int refusedUnits = 0;
+
+  /// The refused batch held a heavy suite (SchedUnit.memHeavy) whose floor
+  /// alone was past the room.
+  bool heavyBlocked = false;
 }
 
 class _Job {
@@ -2562,6 +2580,39 @@ class SchedDaemon {
     return null;
   }
 
+  /// The worker of [n] had [roomMb] to grant when it admitted [t]: every
+  /// job held to a most units there by an earlier refusal is held to what
+  /// fits in that instead, more or fewer (_MemShort, BUG-6441). As many as
+  /// were refused go again only once the room covers what they asked for.
+  void _roomSeen(_RemoteNode n, _Task t, int roomMb) {
+    for (final _Job j in _jobs.values) {
+      final _MemShort? m = j.memShort[n.name];
+      final int? needMb = m?.refusedNeedMb;
+      // Admitted before that refusal: older news than the refusal's own.
+      if (m == null || needMb == null || t.startedUs <= m.atUs) continue;
+      final bool heavyBlocked =
+          m.heavyBlocked && roomMb < schedMemHeavyNeedMb(1);
+      final int? fits = _unitsThatFit(
+        j,
+        n,
+        below: heavyBlocked || roomMb >= needMb
+            ? j.pending.length + 1
+            : m.refusedUnits,
+        roomMb: roomMb,
+      );
+      if (fits == null) continue;
+      if (heavyBlocked) {
+        m.ordinaryUnits = fits;
+        continue;
+      }
+      m
+        ..heavyBlocked = false
+        ..ordinaryUnits = null
+        ..units = roomMb >= needMb && fits >= j.pending.length ? 0 : fits;
+      if (m.units <= 0 && _nowUs >= m.untilUs) j.memShort.remove(n.name);
+    }
+  }
+
   /// What a batch of [units] under the first of [keys] measured on [node]
   /// needs there by the batches of its size class (schedBatchMeasuredMb);
   /// null for a key of a fixed shape (an analyze, a build: one size) or
@@ -3652,6 +3703,7 @@ class SchedDaemon {
           ..streak = 0;
         if (fitted.units <= 0) j.memShort.remove(n.name);
       }
+      if (r.memRoomMb case final int roomMb) _roomSeen(n, t, roomMb);
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
         return;
@@ -3888,6 +3940,9 @@ class SchedDaemon {
                   _tasks.values.any(
                     (_Task o) => o.node == n.name && o.id != t.id,
                   ))
+          ..refusedNeedMb = memShort?.needMb
+          ..refusedUnits = t.units.length
+          ..heavyBlocked = heavyBlocked
           ..units =
               fits ?? (memShort != null ? 1 : schedHalfBatch(t.units.length));
         if (fits == null) {
