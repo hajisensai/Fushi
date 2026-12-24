@@ -31,22 +31,18 @@ void main() {
     final String src = _stripLineComments(rawSrc);
 
     // 1) 上报处理器赋值必须存在,且使用 agile 委托工厂。
-    final int assignIdx = src.indexOf('shared->deliver_handler =');
+    final RegExpMatch? factoryMatch = RegExp(
+      r'shared->deliver_handler\s*=\s*([\s\S]*?)\[pump_state,\s*post_pending\]',
+    ).firstMatch(src);
     expect(
-      assignIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'deliver_handler assignment must exist',
-    );
-
-    final int factoryEnd = src.indexOf('[pump_state, post_pending]', assignIdx);
-    expect(
-      factoryEnd,
-      greaterThan(assignIdx),
+      factoryMatch,
+      isNotNull,
       reason:
-          'delivery handler must capture only the invalidation gate and its '
-          'per-generation coalescing flag, never the bridge itself',
+          'deliver_handler assignment must exist and capture only the '
+          'invalidation gate and its per-generation coalescing flag, '
+          'never the bridge itself',
     );
-    final String factoryHead = src.substring(assignIdx, factoryEnd);
+    final String factoryHead = factoryMatch!.group(1)!;
 
     final bool usesFtmBase =
         factoryHead.contains('FtmBase') &&

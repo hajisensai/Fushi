@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   group('WebViewScrollNotificationBridge drives the shell bottom bar', () {
     late FushiAppleScrollChrome chrome;
@@ -179,13 +181,9 @@ void main() {
     ).readAsStringSync();
 
     test('home lookup result WebView forwards its scroll to the shell', () {
-      final int webviewAt = page.indexOf('key: _resultWebViewKey,');
-      expect(webviewAt, greaterThan(0));
-      final int end = page.indexOf('nudgeSurfaceOnRender', webviewAt);
-      expect(
-        page.substring(webviewAt, end),
-        contains('forwardScrollToHost: true'),
-      );
+      final String body = methodBody(page, 'Widget _buildSearchResultBody(');
+      expect(body, contains('key: _resultWebViewKey,'));
+      expect(body, contains('forwardScrollToHost: true'));
     });
 
     test(

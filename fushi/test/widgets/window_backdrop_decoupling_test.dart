@@ -16,6 +16,8 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/source_guard.dart';
+
 final ColorScheme _scheme = ColorScheme.fromSeed(seedColor: Colors.teal);
 
 /// 在给定主题 / 增强对比度下取一次 [windowBackdropRequestedOf]。
@@ -121,10 +123,8 @@ void main() {
     final String src = File(
       'lib/src/utils/adaptive/adaptive_platform.dart',
     ).readAsStringSync();
-    final int call = src.indexOf('WindowCaptionChannel.setSystemBackdrop(');
-    expect(call, isNot(-1), reason: 'syncWindowSystemBackdrop 必须下发系统窗口材质');
-    final int end = src.indexOf(');', call);
-    final String args = src.substring(call, end);
+    final String args = methodBody(src, 'void syncWindowSystemBackdrop(');
+    expect(args, contains('WindowCaptionChannel.setSystemBackdrop('));
     expect(args, contains('mica: windowBackdropRequestedOf(context)'));
     expect(
       args,

@@ -11,6 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   Widget buildSubject(Widget child) {
     return MaterialApp(
@@ -91,13 +93,6 @@ void main() {
   // 2026-11 导入对话框第二版：每个文件选择是共享拼贴色块（ImportPickBlock /
   // ImportPickTile），整块可点——方法体里必须给色块 onTap。
   group('import dialog pick blocks pass onTap (source guard)', () {
-    String methodBody(String source, String methodName) {
-      final int start = source.indexOf('Widget $methodName()');
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $methodName');
-      final int end = source.indexOf('\n  }\n', start);
-      return source.substring(start, end);
-    }
-
     void expectTappableBlock(String body) {
       expect(body, matches(RegExp(r'ImportPick(Block|Tile)\(')));
       expect(body, contains('onTap:'));
@@ -113,7 +108,7 @@ void main() {
         '_audioRow',
         '_coverRow',
       ]) {
-        expectTappableBlock(methodBody(source, row));
+        expectTappableBlock(methodBody(source, 'Widget $row('));
       }
     });
 
@@ -121,8 +116,8 @@ void main() {
       final String source = File(
         'lib/src/media/audiobook/audiobook_import_dialog.dart',
       ).readAsStringSync();
-      expectTappableBlock(methodBody(source, '_audioSourceRow'));
-      expectTappableBlock(methodBody(source, '_alignmentRow'));
+      expectTappableBlock(methodBody(source, 'Widget _audioSourceRow('));
+      expectTappableBlock(methodBody(source, 'Widget _alignmentRow('));
     });
   });
 }

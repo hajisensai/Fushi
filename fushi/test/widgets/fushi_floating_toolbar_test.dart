@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
+import '../helpers/source_guard.dart';
+
 Widget _host(Widget child, {bool reduceMotion = false}) => MaterialApp(
   home: MediaQuery(
     data: MediaQueryData(disableAnimations: reduceMotion),
@@ -294,18 +296,11 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     ).readAsStringSync();
-    final int start = source.indexOf('Widget _buildFloatingBottomChrome()');
-    expect(start, isNonNegative);
-    final int dock = source.indexOf(
-      "ValueKey<String>('fushi_reader_floating_dock')",
-      start,
+    final String call = methodBody(
+      source,
+      'Widget _buildFloatingBottomChrome(',
     );
-    expect(dock, isNonNegative);
-    // FushiFloatingToolbar(...) 调用体：到 `colors: colors,` 为止。
-    final String call = source.substring(
-      dock,
-      source.indexOf('colors: colors,', dock),
-    );
+    expect(call, contains("ValueKey<String>('fushi_reader_floating_dock')"));
     expect(call, isNot(contains('showLabels')), reason: '底栏不画文字');
     // 全部按钮并成一组：组间不插竖分隔线。
     expect(call, contains('for (final List<FushiToolbarItem> g in dock) ...g'));
