@@ -585,7 +585,7 @@ void main() {
     expect(s.groupRevision, revision + 1, reason: '同一轮的多次通知只重读一次');
   });
 
-  testWidgets('M3：横排词条页把左右滑交给页面里认，回调翻条；竖排不翻条', (WidgetTester tester) async {
+  testWidgets('M3：词条页把左右滑交给页面里认，回调翻条；竖排词典照样接着', (WidgetTester tester) async {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     final FakeDictBrowseEngine engine = _engine()
       ..traitsBy['KOUJIEN'] = const HeadwordTraits(vertical: true);
@@ -622,7 +622,7 @@ void main() {
     await tester.runAsync(() => c.openHeadword('KOUJIEN', 'きく'));
     await tester.pumpAndSettle();
     expect(host.lastArticle!.vertical, isTrue);
-    expect(host.lastOnSwipe, isNull, reason: '竖排时左右滑只滚动');
+    expect(host.lastOnSwipe, isNotNull, reason: '竖排词典也有横排的附录，由页面自己认');
   });
 
   testWidgets('换词条不重播入场：上一条还留在 WebView 里，正文一帧都不变淡、不挪位', (

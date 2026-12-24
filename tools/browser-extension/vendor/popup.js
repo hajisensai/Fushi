@@ -5851,6 +5851,31 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 由父页面钉成整屏，这里报内容宽度让 frame 横向撑开、滚轮交给父页面横向翻页；锚点跳转
   // 由父页面请求、这里回报目标在 frame 里的位置（父页面看不见沙箱内部）。查词弹窗不走这段。
   var articleMode = document.documentElement.getAttribute('data-fushi-article') || '';
+  // 词典声明了竖排，这一页不一定是：物書堂的附录、索引、扫描页自己写着横排（或什么都没写），塞进
+  // 竖排版面只剩右边一窄条。正文自己排成竖排的才按竖排呈现，否则这一页按横排，并告诉父页面。
+  var settleOrientation = function () {
+    if (articleMode !== 'vertical' || !document.body) return;
+    var vertical = isVertical();
+    // 正文还没有字（等脚本填）：看最外几层有没有写竖排。
+    if (!vertical && !hasVisibleText(document.body)) {
+      for (var el = document.body, i = 0; el && i < 6 && !vertical; el = el.firstElementChild, i++) {
+        vertical = /^(?:vertical|sideways)/.test(getComputedStyle(el).writingMode || '');
+      }
+    }
+    if (vertical) {
+      var sheet = document.querySelector('style[data-fushi-vertical]');
+      if (sheet) sheet.media = 'all';
+      window.addEventListener('wheel', function (event) {
+        if (event.ctrlKey) return;
+        event.preventDefault();
+        post({ type: 'wheel', dx: event.deltaX, dy: event.deltaY, mode: event.deltaMode });
+      }, { passive: false });
+    } else {
+      articleMode = 'horizontal';
+      document.documentElement.setAttribute('data-fushi-article', articleMode);
+    }
+    post({ type: 'orientation', vertical: vertical });
+  };
   if (articleMode) {
     var lastWidth = -1;
     var reportWidth = function () {
@@ -5923,6 +5948,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     });
     beforeReveal = reportWidth;
     document.addEventListener('DOMContentLoaded', function () {
+      settleOrientation();
       fillHeight();
       reportWidth();
       var reflowed = function () { reportWidth(); reportAnchor(); };
@@ -5942,13 +5968,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       onSettled = function () { post({ type: 'articleReady' }, channel ? [channel.port2] : []); };
       if (fontsSettled) onSettled();
     });
-    if (articleMode === 'vertical') {
-      window.addEventListener('wheel', function (event) {
-        if (event.ctrlKey) return;
-        event.preventDefault();
-        post({ type: 'wheel', dx: event.deltaX, dy: event.deltaY, mode: event.deltaMode });
-      }, { passive: false });
-    } else {
+    {
       // 横排整条阅读的左右滑 = 上一条 / 下一条：WebView 在 Flutter 手势竞技场里吃掉了水平
       // 拖（TODO-896），只能在页面里认。判据与宿主文档同一套（__fushiArticleSwipeDir）。
       var swipeStart = null;
@@ -5961,7 +5981,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         var start = swipeStart;
         swipeStart = null;
         var touch = event.changedTouches && event.changedTouches[0];
-        if (!start || !touch) return;
+        if (!start || !touch || articleMode === 'vertical') return;
         var dx = touch.clientX - start.x;
         var dy = touch.clientY - start.y;
         if (Date.now() - start.at > 700 || Math.abs(dx) < 64 || Math.abs(dx) < 2 * Math.abs(dy)) return;
@@ -6432,7 +6452,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         return;
     }
     if (data.type === 'width' || data.type === 'wheel' || data.type === 'anchor' ||
-        data.type === 'anchorRelease' || data.type === 'articleReady') {
+        data.type === 'anchorRelease' || data.type === 'articleReady' || data.type === 'orientation') {
         __fushiArticleFrameMessage(frame, data, ports);
         return;
     }
@@ -6621,6 +6641,35 @@ function __fushiArticleState() {
     return state && typeof state === 'object' ? state : null;
 }
 
+// 正在显示的这一页按竖排还是横排呈现（state.vertical）。词典声明的排向（state.declaredVertical）
+// 只是起点：每个正文容器看过自己的排向后报上来，全是横排的，这一页就按横排。class 挂在正文容器上，
+// 切换时留在原位的上一条（__fushiArticleHold）不受新一条影响。
+function __fushiArticleApplyLayout() {
+    const state = __fushiArticleState();
+    const vertical = !!(state && state.vertical);
+    document.documentElement.classList.toggle('fushi-article-vertical', vertical);
+    const container = document.getElementById('entries-container');
+    if (container && container.classList) container.classList.toggle('fushi-article-vertical', vertical);
+    if (typeof __fushiArticleSyncListeners === 'function') __fushiArticleSyncListeners();
+}
+
+const __fushiArticleOrientations = new WeakMap(); // 正文容器 -> 自己是不是竖排
+
+function __fushiArticleNoteOrientation(wrapper, vertical) {
+    __fushiArticleOrientations.set(wrapper, vertical);
+    const state = __fushiArticleState();
+    const container = document.getElementById('entries-container');
+    if (!state || !state.vertical || !container || !container.contains(wrapper)) return;
+    if (typeof __fushiArticleBodies !== 'undefined') {
+        for (const body of __fushiArticleBodies) {
+            if (container.contains(body) && __fushiArticleOrientations.get(body) !== false) return;
+        }
+    }
+    if (vertical) return;
+    state.vertical = false;
+    __fushiArticleApplyLayout();
+}
+
 // 各沙箱 frame 随 articleReady 交来的锚点请求 port（见 DICT_SANDBOX_HELPER_JS）。父页面往
 // 不透明源的 frame 只能经它投递，不对 '*' 广播；frame 摘掉后随 WeakMap 一起回收。
 const __fushiArticleFramePorts = new WeakMap();
@@ -6651,6 +6700,10 @@ function __fushiArticleFrameMessage(frame, data, ports) {
         if (state.vertical && Number.isFinite(width)) {
             frame.style.width = `${Math.max(0, Math.min(width, 200000))}px`;
         }
+        return;
+    }
+    if (data.type === 'orientation') {
+        if (frame.parentElement) __fushiArticleNoteOrientation(frame.parentElement, data.vertical === true);
         return;
     }
     if (data.type === 'wheel') {
@@ -7021,12 +7074,12 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
         font = `${computed.fontSize} ${computed.fontFamily}`;
     } catch (_) { /* 宿主未挂载时用浏览器默认 */ }
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
-    // 词典翻阅的整条阅读：标出呈现（辅助脚本据此报宽度 / 转发滚轮 / 回报锚点），竖排时
-    // 文档根整体 vertical-rl、高度跟 frame（frame 由父页面钉成整屏高）。
+    // 词典翻阅的整条阅读：标出呈现（辅助脚本据此报宽度 / 转发滚轮 / 回报锚点）。竖排的样式先不
+    // 生效，辅助脚本看过正文自己确是竖排才打开（settleOrientation）：文档根整体 vertical-rl、高度跟 frame（frame 由父页面钉成整屏高）。
     const article = __fushiArticleState();
     const articleMode = article ? (article.vertical ? 'vertical' : 'horizontal') : '';
     const articleCss = articleMode === 'vertical'
-        ? '<style>html{writing-mode:vertical-rl;height:100%;overflow-x:auto;overflow-y:hidden;}body{height:100%;}</style>'
+        ? '<style data-fushi-vertical media="not all">html{writing-mode:vertical-rl;height:100%;overflow-x:auto;overflow-y:hidden;}body{height:100%;}</style>'
         : '';
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
         (articleMode ? ` data-fushi-article="${articleMode}"` : '') +
@@ -10498,6 +10551,9 @@ function __fushiArticleTrackBody(wrapper) {
         }
         __dictClearPageBackground(
             wrapper, document.documentElement.getAttribute('data-theme'), __fushiArticleClearedBackgrounds);
+        if (window.__fushiArticle?.vertical) {
+            __fushiArticleNoteOrientation(wrapper, __fushiArticleStaticVertical(wrapper));
+        }
         void wrapper.offsetHeight; // 排版才知道要用哪些字体
         if (!document.fonts || document.fonts.status !== 'loading') {
             __fushiArticleShowBody(wrapper);
@@ -10509,6 +10565,26 @@ function __fushiArticleTrackBody(wrapper) {
     queueMicrotask(prepare);
 }
 
+// 不进沙箱的正文自己是不是竖排：去掉阅读区给的竖排再看，竖排元素装着一半以上的文字才算。
+function __fushiArticleStaticVertical(wrapper) {
+    const container = wrapper.closest('#entries-container');
+    const had = container?.classList.contains('fushi-article-vertical');
+    if (had) container.classList.remove('fushi-article-vertical');
+    const total = wrapper.textContent.length;
+    const queue = [wrapper];
+    let vertical = false;
+    for (let seen = 0; queue.length && seen < 400 && !vertical; seen++) {
+        const el = queue.shift();
+        if (/^(?:vertical|sideways)/.test(getComputedStyle(el).writingMode || '')) {
+            vertical = el.textContent.length * 2 >= total;
+        } else {
+            queue.push(...el.children);
+        }
+    }
+    if (had) container.classList.add('fushi-article-vertical');
+    return vertical;
+}
+
 // 换词条：宿主在重渲染之前调。正显示着的那个正文容器原地留下（位置、滚动不变，脱离排版流），
 // 前面插一个空的新容器给新的一条；新的亮出来再撤旧的（__fushiArticleReleaseHeld）——不然每次切换
 // 都先空白半秒。旧容器一步都不挪：frame 一换父节点就会重新加载。
@@ -10517,8 +10593,10 @@ window.__fushiArticleHold = function () {
     const state = window.__fushiArticle;
     const container = state && __fushiContainer();
     if (!container) return;
-    const sameLayout = __fushiArticleRenderedVertical === state.vertical;
-    __fushiArticleRenderedVertical = state.vertical;
+    const sameLayout = __fushiArticleRenderedVertical === state.declaredVertical;
+    __fushiArticleRenderedVertical = state.declaredVertical;
+    // 新的一条：重新从词典声明的排向起步（上一条可能是横排的附录）。
+    state.vertical = state.declaredVertical;
     const settle = () => {
         // 这次没有要等的正文（空结果、出错）：不能把上一条一直盖在上面。
         const waiting = [...__fushiArticleBodies].some(
@@ -10529,11 +10607,15 @@ window.__fushiArticleHold = function () {
         // 连着切换、上一次还没好：留在上面的仍是最后一条看得见的。
         clearTimeout(__fushiArticleHeld.timer);
         __fushiArticleHeld.timer = setTimeout(__fushiArticleReleaseHeld, 3500);
+        __fushiArticleApplyLayout();
         queueMicrotask(settle);
         return;
     }
     const body = container.querySelector('.glossary-content');
-    if (!sameLayout || !body) return;
+    if (!sameLayout || !body) {
+        __fushiArticleApplyLayout();
+        return;
+    }
     const at = body.getBoundingClientRect();
     const left = container.scrollLeft, top = container.scrollTop;
     const width = container.offsetWidth, height = container.offsetHeight;
@@ -10554,6 +10636,7 @@ window.__fushiArticleHold = function () {
     const ratio = width > 0 ? container.getBoundingClientRect().width / width || 1 : 1;
     container.style.left = `${(at.left - now.left) / ratio}px`;
     container.style.top = `${(at.top - now.top) / ratio}px`;
+    __fushiArticleApplyLayout();
     // 盯着容器的观察器跟到新容器上。
     if (__fushiContentResizeObserver) {
         __fushiContentResizeObserver.unobserve(container);
@@ -14955,9 +15038,9 @@ html.fushi-article #entries-container .glossary-group {
 html.fushi-article #fushi-article-empty { padding: 24px 16px; opacity: 0.7; text-align: center; }
 html.fushi-article #entries-container { zoom: var(--fushi-article-scale, 1); }
 /* 竖排从右沿起笔：留出书页的天头地脚与订口，不贴着边。 */
-html.fushi-article-vertical #entries-container { padding-inline: 12px; padding-block-start: clamp(12px, 4vw, 56px); }
+html.fushi-article #entries-container.fushi-article-vertical { padding-inline: 12px; padding-block-start: clamp(12px, 4vw, 56px); }
 html.fushi-article-vertical, html.fushi-article-vertical body { height: 100%; overflow: hidden; }
-html.fushi-article-vertical #entries-container {
+html.fushi-article #entries-container.fushi-article-vertical {
     writing-mode: vertical-rl;
     /* 正交流：竖排块在横排父级里的宽度默认随内容撑开（整条几千 px 宽、不滚动），
        必须钉成视口宽，横向溢出才落在它自己的滚动条上。zoom 之前的尺寸要除回倍数。 */
@@ -14968,8 +15051,19 @@ html.fushi-article-vertical #entries-container {
     overflow-y: hidden;
     box-sizing: border-box;
 }
-html.fushi-article-vertical #entries-container iframe.dict-script-sandbox {
-    height: calc(100vh / var(--fushi-article-page-zoom, 1) / var(--fushi-article-scale, 1) - 24px) !important;
+html.fushi-article #entries-container.fushi-article-vertical iframe.dict-script-sandbox {
+    height: calc(100vh / var(--fushi-article-page-zoom, 1) / var(--fushi-article-scale, 1) - 38px) !important;
+}
+/* 竖排要横着拖着读：滚动条一直看得见，也够粗。 */
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar { height: 14px; }
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar-thumb {
+    min-width: 64px;
+    border-width: 3px;
+    background-color: var(--popup-scrollbar-thumb, rgba(128, 128, 128, 0.42));
+}
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar-thumb:hover,
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar-thumb:active {
+    background-color: var(--popup-scrollbar-thumb-active, rgba(128, 128, 128, 0.64));
 }
 `;
 
@@ -15018,16 +15112,23 @@ window.__fushiSetArticle = function (options) {
         __fushiArticleThemeObserver = null;
         __dictRestorePageBackground(__fushiArticleClearedBackgrounds);
         __fushiArticleBodies.clear();
-        root.classList.remove('fushi-article', 'fushi-article-vertical');
+        root.classList.remove('fushi-article');
+        __fushiArticleApplyLayout();
         __fushiArticleSyncWidth();
         __fushiArticleSyncListeners();
         __fushiArticleSyncEmpty();
         return;
     }
     const scale = Number(opts.scale);
+    const before = __fushiArticleState();
+    const declaredVertical = opts.vertical === true;
+    // 只是改字号 / 重发设置：这一页已经认定的排向留着（换词条由 __fushiArticleHold 重新起步）。
+    const samePage = before && before.dictionary === `${opts.dictionary || ''}` &&
+        before.declaredVertical === declaredVertical;
     window.__fushiArticle = {
         dictionary: `${opts.dictionary || ''}`,
-        vertical: opts.vertical === true,
+        declaredVertical,
+        vertical: samePage ? before.vertical : declaredVertical,
         scale: Number.isFinite(scale) && scale > 0 ? Math.min(Math.max(scale, 0.5), 3) : 1,
         emptyLabel: `${opts.emptyLabel || ''}`.slice(0, 200),
     };
@@ -15045,7 +15146,7 @@ window.__fushiSetArticle = function (options) {
         __fushiArticleThemeObserver = new MutationObserver(__fushiArticleSyncBackgrounds);
         __fushiArticleThemeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
     }
-    root.classList.toggle('fushi-article-vertical', window.__fushiArticle.vertical);
+    __fushiArticleApplyLayout();
     root.style.setProperty('--fushi-article-scale', String(window.__fushiArticle.scale));
     __fushiArticleSyncPageZoom();
     __fushiArticleSyncWidth();

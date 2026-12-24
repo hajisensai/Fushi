@@ -1543,7 +1543,8 @@ try {
         window.__fushiArticleHold();
         box().innerHTML = '';
         if (!word) return;
-        box().appendChild(createGlossarySection('D', [{ content: '<div id="' + word + '">' +
+        box().appendChild(createGlossarySection('D', [{ content: '<div id="' + word + '"' +
+          (vertical ? ' style="writing-mode:vertical-rl"' : '') + '>' +
           '<p>本文本文本文</p>'.repeat(120) + '</div>' + (script ? '<script>void 0</script>' : ''),
           definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
       };
@@ -1585,6 +1586,58 @@ try {
     // 没有脚本、字体已就绪的词典当场就亮出来，用不着留。
     assert.deepEqual([r.plain.counts, r.plain.left, r.plain.empty], [[1], false, false], JSON.stringify(r));
     assert.equal(r.plain.moved, 0, JSON.stringify(r));
+    passed++;
+  }
+
+  step('35');
+  // 35. 竖排词典里的横排页（附录、索引、扫描页）：正文自己是横排或什么都没写，就占满宽度按横排呈现、
+  //     上下滚；换回竖排的词条又是竖排；只改字号不把横排页变回竖排。有脚本、没脚本两条路都一样。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+      const make = document.createElement('div');
+      make.id = 'entries-container';
+      document.body.replaceChildren(make);
+      const box = () => document.getElementById('entries-container');
+      const look = () => {
+        const shown = box().querySelector('iframe') || box().querySelector('.glossary-content');
+        return { v: __fushiArticle.vertical, cls: box().classList.contains('fushi-article-vertical'),
+          root: document.documentElement.classList.contains('fushi-article-vertical'),
+          wide: shown.getBoundingClientRect().width > innerWidth * 0.8,
+          tall: document.documentElement.scrollHeight > innerHeight * 1.5, held: !!document.querySelector('.fushi-article-held') };
+      };
+      const out = {};
+      for (const script of [true, false]) {
+        const rows = [];
+        for (const style of ['writing-mode:vertical-rl', 'writing-mode:horizontal-tb', '', 'writing-mode:vertical-rl']) {
+          window.__fushiSetArticle({ dictionary: 'D', vertical: true, scale: 1 });
+          window.__fushiArticleHold();
+          box().innerHTML = '';
+          box().appendChild(createGlossarySection('D', [{ content: '<div style="' + style + '">' +
+            '<p>本文本文本文</p>'.repeat(200) + '</div>' + (script ? '<script>void 0</script>' : ''),
+            definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+          for (let i = 0; i < 100 && (i < 5 || document.querySelector('.fushi-article-held') ||
+            [...box().querySelectorAll('.glossary-content')].some((n) => n.style.visibility === 'hidden')); i++) await wait(20);
+          await wait(50);
+          rows.push(look());
+          window.__fushiSetArticle({ dictionary: 'D', vertical: true, scale: 1.5 });
+          rows.push(look().v);
+        }
+        out[script ? 'script' : 'plain'] = rows;
+        window.__fushiSetArticle(null);
+        box().innerHTML = '';
+      }
+      return out;
+    })()`);
+    for (const name of ['script', 'plain']) {
+      const rows = r[name];
+      [true, false, false, true].forEach((vertical, i) => {
+        const at = rows[i * 2];
+        assert.deepEqual([at.v, at.cls, at.root, at.held], [vertical, vertical, vertical, false], `${name} ${i} ${JSON.stringify(r)}`);
+        if (!vertical) assert.ok(at.wide && at.tall, `${name} ${i} ${JSON.stringify(r)}`);
+        assert.equal(rows[i * 2 + 1], vertical, `${name} ${i}: 只改字号不改排向 ${JSON.stringify(r)}`);
+      });
+    }
     passed++;
   }
 

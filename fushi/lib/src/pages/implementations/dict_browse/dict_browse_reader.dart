@@ -461,7 +461,8 @@ class DictBrowseReaderState extends State<DictBrowseReader>
                 onEntryLink: (String href, String text, Rect rect) =>
                     unawaited(_onEntryLink(href, text, rect)),
                 onRendered: _onRendered,
-                onSwipe: widget.swipeNavigation && !presentation.vertical
+                // 竖排页左右滑只滚动，由页面自己认：竖排词典里也有横排的附录。
+                onSwipe: widget.swipeNavigation
                     ? (int dir) => _onSwipe(dir > 0)
                     : null,
               ),
