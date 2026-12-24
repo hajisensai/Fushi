@@ -1671,6 +1671,86 @@ void main() {
     });
   });
 
+  group('远程的 admin_token 走环境变量（BUG-6492）', () {
+    Future<int> run(
+      List<String> args,
+      Map<String, String> environment, {
+      File? config,
+    }) {
+      final ArgResults command = buildCtlParser().parse(<String>[
+        'status',
+        ...args,
+      ]);
+      return runCtl(
+        config ?? File('${Directory.systemTemp.path}/nope/fushi_server.yaml'),
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
+        environment: environment,
+      );
+    }
+
+    test('--url + FUSHI_ADMIN_TOKEN：不要本机配置，也不写 --token', () async {
+      expect(
+        await run(
+          <String>['--url', admin.uri.toString()],
+          <String, String>{kAdminTokenEnv: ' env-tok '},
+        ),
+        0,
+        reason: err.toString(),
+      );
+      expect(admin.seen.single.auth, 'Bearer env-tok');
+    });
+
+    test('--token 压过环境变量；都没给又没配置 = 66，提示里先说环境变量', () async {
+      expect(
+        await run(
+          <String>['--url', admin.uri.toString(), '--token', 'flag-tok'],
+          <String, String>{kAdminTokenEnv: 'env-tok'},
+        ),
+        0,
+      );
+      expect(admin.seen.single.auth, 'Bearer flag-tok');
+      expect(
+        await run(<String>[
+          '--url',
+          admin.uri.toString(),
+        ], const <String, String>{}),
+        66,
+      );
+      expect(admin.seen, hasLength(1));
+      expect(err.toString(), contains(kAdminTokenEnv));
+    });
+
+    test('本机有配置：--url 用环境变量的令牌；不带 --url 仍用配置里的', () async {
+      final CommandHarness h = await CommandHarness.create();
+      addTearDown(h.dispose);
+      await ServerConfig.defaults(dataDir: h.dataDir)
+          .copyWith(
+            adminToken: 'local-tok',
+            tls: false,
+            adminBind: '127.0.0.1',
+            adminPort: admin.port,
+          )
+          .save(h.configFile);
+      const Map<String, String> env = <String, String>{
+        kAdminTokenEnv: 'remote-tok',
+      };
+      expect(
+        await run(
+          <String>['--url', admin.uri.toString()],
+          env,
+          config: h.configFile,
+        ),
+        0,
+      );
+      expect(await run(<String>[], env, config: h.configFile), 0);
+      expect(admin.seen.map((_Seen s) => s.auth), <String>[
+        'Bearer remote-tok',
+        'Bearer local-tok',
+      ]);
+    });
+  });
+
   group('downloads add（.torrent / 文件选择 / 年份 / 作品身份）', () {
     late Directory dir;
     late File torrent;

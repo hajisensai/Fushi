@@ -36,6 +36,7 @@ import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/owner_only_file.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -140,33 +141,13 @@ class SyncPeerCredentialStore {
     return null;
   }
 
-  Future<void> save(List<SyncPeerCredential> peers) async {
-    await file.parent.create(recursive: true);
-    final File tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-        'peers': <Object?>[
-          for (final SyncPeerCredential c in peers) c.toJson(),
-        ],
-      }),
-      flush: true,
-    );
-    if (!Platform.isWindows) {
-      // token 等同密码：只给属主读写。chmod 失败就不落盘（宁可报错也不留可读的凭据）。
-      final ProcessResult r = await Process.run('chmod', <String>[
-        '600',
-        tmp.path,
-      ]);
-      if (r.exitCode != 0) {
-        await tmp.delete();
-        throw FileSystemException(
-          tr('chmod 600 失败: ${r.stderr}', 'chmod 600 failed: ${r.stderr}'),
-          tmp.path,
-        );
-      }
-    }
-    await tmp.rename(file.path);
-  }
+  /// token 等同密码：只给属主读写，收紧失败就不落盘。
+  Future<void> save(List<SyncPeerCredential> peers) => writeOwnerOnlyFile(
+    file,
+    const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+      'peers': <Object?>[for (final SyncPeerCredential c in peers) c.toJson()],
+    }),
+  );
 
   Future<void> upsert(SyncPeerCredential credential) async {
     final List<SyncPeerCredential> peers =

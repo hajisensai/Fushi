@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_ops.dart';
+import 'package:fushi_server/src/admin/web_ui.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -221,6 +224,290 @@ void main() {
     );
   });
 
+  test('AI 助手移除停用的扫描根再撤销：仍是停用；升级前记下的凭据照样能撤销（BUG-6492）', () async {
+    final (:AdminApi api, :AdminContext ctx) = await build();
+    final LibraryRootConfig root = LibraryRootConfig(
+      id: 'old',
+      path: p.join(tmp.path, 'media'),
+      kind: SourceLibraryKind.book,
+      enabled: false,
+    );
+    await ctx.updateConfig(
+      ctx.config.copyWith(libraries: <LibraryRootConfig>[root]),
+    );
+    final OpInvoker ops = OpInvoker(
+      OpCatalog(buildServerAdminOps(() => api.invoke)),
+    );
+    final OpUndo undo = ops.catalog['server.library.remove']!.undo!;
+
+    final OpInvocation removed = await ops.invoke(
+      'server.library.remove',
+      <String, Object?>{'id': 'old'},
+      captureUndo: true,
+    );
+    expect(ctx.config.libraries, isEmpty);
+    final Map<String, Object?> payload = Map<String, Object?>.from(
+      jsonDecode(jsonEncode(removed.undo!.storagePayload)) as Map,
+    );
+    expect((await undo.revert(payload)).status, OpUndoStatus.done);
+    expect(ctx.config.libraries.single.toYamlMap(), root.toYamlMap());
+    expect(
+      (await ServerConfig.load(configFile)).libraries.single.enabled,
+      isFalse,
+    );
+
+    // 旧记录：没有 enabled，字段范围也只冻结了三项。
+    await ctx.updateConfig(
+      ctx.config.copyWith(libraries: const <LibraryRootConfig>[]),
+    );
+    final Map<String, Object?> legacy = <String, Object?>{
+      for (final MapEntry<String, Object?> e in payload.entries)
+        if (e.key != 'enabled')
+          e.key: e.value is List
+              ? <Object?>[
+                  for (final Object? f in e.value! as List)
+                    if (f != 'libraries.enabled') f,
+                ]
+              : e.value,
+    };
+    expect((await undo.revert(legacy)).status, OpUndoStatus.done);
+    expect(ctx.config.libraries.single.id, 'old');
+  });
+
+  group('换了要发去的主机就不沿用旧 key（BUG-6492）', () {
+    const Map<String, Object?> custom = <String, Object?>{
+      'preset': 'custom',
+      'baseUrl': 'https://llm.example.com/v1',
+      'model': 'm',
+      'apiKey': 'sk-old',
+    };
+
+    /// 先存 [first]，再以 [change] 保存；回保存后的 key。
+    Future<String?> keyAfter(
+      Map<String, Object?> first,
+      Map<String, Object?> change,
+    ) async {
+      final (:AdminApi api, :AdminContext ctx) = await build();
+      final ({int status, String text}) a = await call(
+        api,
+        'PUT',
+        <String, Object?>{'ai': first},
+      );
+      expect(a.status, 200, reason: a.text);
+      expect(ctx.config.ai!.apiKey, 'sk-old');
+      final ({int status, String text}) b = await call(
+        api,
+        'PUT',
+        <String, Object?>{'ai': change},
+      );
+      expect(b.status, 200, reason: b.text);
+      final ServerConfig saved = await ServerConfig.load(configFile);
+      expect(saved.ai!.apiKey, ctx.config.ai!.apiKey, reason: '文件与内存一致');
+      return ctx.config.ai!.apiKey;
+    }
+
+    test('只换预设：清掉，状态报没配全、不再可用', () async {
+      final (:AdminApi api, :AdminContext ctx) = await build();
+      await call(api, 'PUT', <String, Object?>{
+        'ai': <String, Object?>{'preset': 'openai', 'apiKey': 'sk-old'},
+      });
+      // WebUI 保存整张表单：没重填的 key 是 null。
+      final ({int status, String text}) r = await call(
+        api,
+        'PUT',
+        <String, Object?>{
+          'ai': <String, Object?>{
+            'preset': 'deepseek',
+            'apiKey': null,
+            'baseUrl': null,
+            'model': null,
+          },
+        },
+      );
+      expect(r.status, 200, reason: r.text);
+      expect(aiOf(r.text)!['apiKeySet'], isFalse);
+      expect(aiOf(r.text)!['status'], 'incomplete');
+      expect(ctx.config.ai!.provider(), isNull);
+      expect(await configFile.readAsString(), isNot(contains('sk-old')));
+    });
+
+    test('地址换了主机 / 端口：清掉', () async {
+      expect(
+        await keyAfter(custom, <String, Object?>{
+          'baseUrl': 'https://other.example.net/v1',
+        }),
+        isNull,
+      );
+      expect(
+        await keyAfter(custom, <String, Object?>{
+          'baseUrl': 'https://llm.example.com:8443/v1',
+        }),
+        isNull,
+      );
+    });
+
+    test('同一主机只改路径、只改模型、预设换成写着同一地址的自定义：保留', () async {
+      expect(
+        await keyAfter(custom, <String, Object?>{
+          'baseUrl': 'https://LLM.example.com/openai/v1',
+        }),
+        'sk-old',
+      );
+      expect(
+        await keyAfter(custom, <String, Object?>{'model': 'm2'}),
+        'sk-old',
+      );
+      expect(
+        await keyAfter(
+          <String, Object?>{'preset': 'openai', 'apiKey': 'sk-old'},
+          <String, Object?>{
+            'preset': 'custom',
+            'baseUrl': 'https://api.openai.com/v1',
+            'model': 'm',
+          },
+        ),
+        'sk-old',
+      );
+    });
+
+    test('换主机的同时给了新 key：用新的', () async {
+      expect(
+        await keyAfter(custom, <String, Object?>{
+          'preset': 'deepseek',
+          'baseUrl': null,
+          'apiKey': 'sk-new',
+        }),
+        'sk-new',
+      );
+    });
+  });
+
+  test('qBittorrent 换了主机 / 端口 / 协议又没给新密码：清掉旧密码；同一处照留（BUG-6492）', () async {
+    final (:AdminApi api, :AdminContext ctx) = await build();
+    Future<String> passwordAfter(Map<String, Object?> change) async {
+      for (final Map<String, Object?> qb in <Map<String, Object?>>[
+        <String, Object?>{
+          'url': 'http://nas:8080',
+          'username': 'u',
+          'password': 'old',
+        },
+        change,
+      ]) {
+        final ({int status, String text}) r = await call(
+          api,
+          'PUT',
+          <String, Object?>{'qbittorrent': qb},
+        );
+        expect(r.status, 200, reason: r.text);
+      }
+      final String now = ctx.config.qbittorrentPassword ?? '';
+      expect(
+        (await ServerConfig.load(configFile)).qbittorrentPassword ?? '',
+        now,
+      );
+      return now;
+    }
+
+    for (final String url in <String>[
+      'http://evil:8080',
+      'http://nas:9090',
+      'https://nas:8080',
+      'nas:8080',
+    ]) {
+      expect(
+        await passwordAfter(<String, Object?>{'url': url, 'password': ''}),
+        isEmpty,
+        reason: url,
+      );
+    }
+    expect(
+      await passwordAfter(<String, Object?>{'url': 'http://NAS:8080/qb/'}),
+      'old',
+    );
+    expect(await passwordAfter(<String, Object?>{'username': 'v'}), 'old');
+    expect(
+      await passwordAfter(<String, Object?>{
+        'url': 'http://evil:8080',
+        'password': 'new',
+      }),
+      'new',
+    );
+  });
+
+  // 执行 WebUI 页面里真正的提示函数（node）：提示说「留空不改」时服务端必须真的不改。
+  test('WebUI：key / 密码旁的提示跟着表单里的地址变，与服务端留不留一致（BUG-6492）', () async {
+    if (!_hasNode()) {
+      markTestSkipped('node not found on PATH');
+      return;
+    }
+    final (:AdminApi api, :AdminContext ctx) = await build();
+    const String kept = '(已设置，留空不改)';
+    const String cleared = '(地址变了，留空会清掉旧的)';
+    const Map<String, Object?> saved = <String, Object?>{
+      'preset': 'openai',
+      'apiKey': 'sk',
+      'model': 'm',
+      'baseUrl': null,
+    };
+    for (final (String preset, String baseUrl, String qbUrl)
+        in <(String, String, String)>[
+          ('openai', '', 'http://nas:8080'),
+          ('openai', 'https://other.example.net/v1', 'http://nas:8080/qb'),
+          ('openai', 'https://api.openai.com/v2', 'http://nas:9090'),
+          ('custom', 'https://api.openai.com/v1', ''),
+          ('deepseek', '', 'https://nas:8080'),
+          ('deepseek', 'https://api.openai.com/v1', 'nas:8080'),
+        ]) {
+      await call(api, 'PUT', <String, Object?>{'ai': null});
+      final ({int status, String text}) before = await call(
+        api,
+        'PUT',
+        <String, Object?>{
+          'ai': saved,
+          'qbittorrent': <String, Object?>{
+            'url': 'http://nas:8080',
+            'username': 'u',
+            'password': 'pw',
+          },
+        },
+      );
+      expect(before.status, 200, reason: before.text);
+      final Map<String, String> notes = await _secretNotes(
+        before.text,
+        <String, String>{
+          'f-ai-preset': preset,
+          'f-ai-baseUrl': baseUrl,
+          'f-qbittorrent-url': qbUrl,
+        },
+      );
+      String? orNull(String v) => v.isEmpty ? null : v;
+      final ({int status, String text}) after = await call(
+        api,
+        'PUT',
+        <String, Object?>{
+          'ai': <String, Object?>{
+            'preset': preset,
+            'baseUrl': orNull(baseUrl),
+            'model': 'm',
+          },
+          'qbittorrent': <String, Object?>{'url': orNull(qbUrl)},
+        },
+      );
+      expect(after.status, 200, reason: after.text);
+      final String where = '$preset / $baseUrl / $qbUrl';
+      expect(
+        notes['ai'],
+        ctx.config.ai!.apiKey == null ? cleared : kept,
+        reason: where,
+      );
+      expect(
+        notes['qb'],
+        (ctx.config.qbittorrentPassword ?? '').isEmpty ? cleared : kept,
+        reason: where,
+      );
+    }
+  });
+
   test('设置里带 WebUI 下拉用的选项：预设显示名 + 起点模型、字幕 / 资料语言母语名', () async {
     final (:AdminApi api, ctx: _) = await build();
     final ({int status, String text}) r = await call(api, 'GET');
@@ -252,4 +539,51 @@ void main() {
       reason: '默认值必须能在下拉里直接选中',
     );
   });
+}
+
+bool _hasNode() {
+  try {
+    return Process.runSync('node', <String>['--version']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}
+
+/// 取出页面脚本里的提示逻辑，在「存着 [settingsJson]、表单里填着 [fields]」时执行一次；
+/// 回 AI key（`ai`）与 qBittorrent 密码（`qb`）旁的提示文字。
+Future<Map<String, String>> _secretNotes(
+  String settingsJson,
+  Map<String, String> fields,
+) async {
+  final String page = renderAdminWebUi(ServerConfig.languageChinese);
+  final String script = <String>[
+    for (final String pattern in <String>[
+      r'^const credHost = .*$',
+      r'^const credMoved = .*$',
+      r'^const secretNote = .*$',
+      r'^const AI_PRESET_URLS = .*$',
+      r'^function syncSecretNotes\(\)\{.*?^\}$',
+    ])
+      RegExp(
+        pattern,
+        multiLine: true,
+        dotAll: pattern.startsWith('^function'),
+      ).firstMatch(page)![0]!,
+  ].join('\n');
+  final ProcessResult r = await Process.run('node', <String>[
+    '-e',
+    '''
+const fields = ${jsonEncode(fields)};
+const notes = {ai: {}, qb: {}};
+const \$ = (q) => q === '#note-ai-apiKey' ? notes.ai : q === '#note-qbittorrent-password' ? notes.qb
+  : q.slice(1) in fields ? {value: fields[q.slice(1)]} : null;
+const T = (s) => s, tag = (tone, text) => text;
+const settingsCache = $settingsJson;
+$script
+syncSecretNotes();
+console.log(JSON.stringify({ai: notes.ai.innerHTML, qb: notes.qb.innerHTML}));
+''',
+  ]);
+  expect(r.exitCode, 0, reason: '${r.stderr}');
+  return Map<String, String>.from(jsonDecode('${r.stdout}') as Map);
 }

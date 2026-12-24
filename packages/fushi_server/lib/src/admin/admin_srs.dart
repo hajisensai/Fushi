@@ -6,7 +6,8 @@
 ///                                   档位，写的是整台设备的 `<support>/srs_rwkv/model_size`，当场生效）、
 ///                                   `miningTarget`、`miningDecks`（整份替换）/ `miningDecksPatch`（只改给了的
 ///                                   那几份，空串 = 删掉那一项）、`profileNames`（整份替换，空串 = 不起名、用设备报的；
-///                                   服务端发布的 profile 说明文件与选择列表用它）、`ankiConnect: {enabled, bind, port, apiKey,
+///                                   服务端发布的 profile 说明文件与选择列表用它）/ `profileNamesPatch`（只改
+///                                   给了的那几份，空串 = 删掉那一项）、`ankiConnect: {enabled, bind, port, apiKey,
 ///                                   profileKeys, corsOrigins}`；
 /// - `GET  /api/admin/srs/profiles`  同步目录里能选的 profile（名字、设备、笔记数、是否已提供）；
 /// - `POST /api/admin/srs/sync`      立即同步（正文 `{"profile": uid}` 只同步那份）；
@@ -320,7 +321,17 @@ class AdminSrs {
       body['profileNames'],
       'profileNames',
     );
-    for (final String name in names?.values ?? const <String>[]) {
+    final Map<String, String>? namePatch = _uidMap(
+      body['profileNamesPatch'],
+      'profileNamesPatch',
+    );
+    final Map<String, String>? nextNames = names == null && namePatch == null
+        ? null
+        : <String, String>{...(names ?? cur.profileNames), ...?namePatch};
+    for (final String name in <String>[
+      ...?names?.values,
+      ...?namePatch?.values,
+    ]) {
       // 发布到同步位置给别的设备看：限长，不收控制字符。
       if (!serverSrsProfileNameOk(name)) {
         throw const FormatException(
@@ -345,10 +356,10 @@ class AdminSrs {
               for (final MapEntry<String, String> e in nextDecks.entries)
                 if (e.value.isNotEmpty) e.key: e.value,
             },
-      profileNames: names == null
+      profileNames: nextNames == null
           ? null
           : <String, String>{
-              for (final MapEntry<String, String> e in names.entries)
+              for (final MapEntry<String, String> e in nextNames.entries)
                 if (e.value.isNotEmpty) e.key: e.value,
             },
     );

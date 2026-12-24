@@ -17,6 +17,8 @@ import 'dart:io';
 
 import 'package:fushi_engine/updates/release_model.dart';
 import 'package:fushi_core/sha256_digest.dart';
+import 'package:fushi_server/src/self_update/server_bundle_swap.dart'
+    show kServerUpdateJournalFile;
 import 'package:path/path.dart' as p;
 
 /// 独立发布仓（服务端 Release 落在这里，不在 app 仓）。
@@ -138,14 +140,19 @@ Directory? currentBundleRoot({String? executablePath}) {
   return Directory(p.dirname(binDir));
 }
 
-/// 正在运行的是**发布包**时返回它的根目录：`bin/` 的上一级、且有 `release.json`。
+/// 正在运行的是**发布包**时返回它的根目录：`bin/` 的上一级、且有 `release.json` 或换包日志
+/// （换包恰好断在 `release.json` 两次改名之间时它不在，日志是同一次换包留在安装目录里的证据；
+/// 不认它，启动收尾就不还原，安装目录一直停在新旧混合）。
 /// `dart run` / `dart test`（可执行文件是 SDK 的 `bin/dart`，上一级是 SDK 根）、自己
 /// `dart build cli` 出的 bundle → null。换包 / 启动清理只认这个，免得把 SDK 根当安装
 /// 目录去删东西。
 Directory? currentReleaseBundleRoot({String? executablePath}) {
   final Directory? root = currentBundleRoot(executablePath: executablePath);
   if (root == null) return null;
-  return File(p.join(root.path, kServerReleaseInfoFile)).existsSync()
+  return const <String>[
+        kServerReleaseInfoFile,
+        kServerUpdateJournalFile,
+      ].any((String name) => File(p.join(root.path, name)).existsSync())
       ? root
       : null;
 }

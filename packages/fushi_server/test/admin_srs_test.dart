@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/web_ui.dart' show adminWebUiHtml;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -273,6 +274,86 @@ void main() {
     },
   );
 
+  test('profileNamesPatch 只改给了的那几份，空串删掉那一项；名字规则与整份相同', () async {
+    await call('PUT', 'srs', <String, Object?>{
+      'addProfiles': <String>[kJa, kZh],
+      'profileNames': <String, String>{kJa: 'JA', kZh: 'ZH'},
+    });
+    var (int code, Map<String, dynamic> st) = await call(
+      'PUT',
+      'srs',
+      <String, Object?>{
+        'profileNamesPatch': <String, String>{kJa: ' JA2 '},
+      },
+    );
+    expect(code, 200, reason: '$st');
+    expect((st['config'] as Map)['profileNames'], <String, String>{
+      kJa: 'JA2',
+      kZh: 'ZH',
+    });
+    (code, st) = await call('PUT', 'srs', <String, Object?>{
+      'profileNamesPatch': <String, String>{kZh: ''},
+    });
+    expect((st['config'] as Map)['profileNames'], <String, String>{kJa: 'JA2'});
+    for (final Object? bad in <Object?>[
+      <String, String>{kJa: 'x' * 101},
+      <String, String>{kJa: 'a\nb'},
+      <String, String>{'not-a-uid': 'X'},
+    ]) {
+      expect(
+        (await call('PUT', 'srs', <String, Object?>{
+          'profileNamesPatch': bad,
+        })).$1,
+        400,
+        reason: '$bad',
+      );
+    }
+    expect(
+      (await ServerConfig.load(configFile)).srs.profileNames,
+      <String, String>{kJa: 'JA2'},
+    );
+  });
+
+  // 执行 WebUI 页面里真正的保存处理器（node），拿它发出的请求体打真 API。
+  test('WebUI 复习页保存制卡落点 / 名字：已停止提供的配置文件的牌组与名字不丢（BUG-6492）', () async {
+    if (!_hasNode()) {
+      markTestSkipped('node not found on PATH');
+      return;
+    }
+    await call('PUT', 'srs', <String, Object?>{
+      'addProfiles': <String>[kJa, kZh],
+      'miningDecks': <String, String>{kJa: 'JA', kZh: 'ZH'},
+      'profileNames': <String, String>{kJa: 'Ja name', kZh: 'Zh name'},
+    });
+    // 暂时停掉中文那份：页面上只剩日文那份的输入框。
+    await call('PUT', 'srs', <String, Object?>{
+      'removeProfiles': <String>[kZh],
+    });
+    for (final (String button, String attr, String value)
+        in <(String, String, String)>[
+          ('btn-srs-save', 'srsDeck', 'JA::New'),
+          ('btn-srs-names', 'srsName', ''),
+        ]) {
+      final Map<String, Object?> sent = await _clickSave(
+        button,
+        attr,
+        <String, String>{kJa: value},
+      );
+      final (int code, Map<String, dynamic> st) = await call(
+        'PUT',
+        'srs',
+        sent,
+      );
+      expect(code, 200, reason: '$sent → $st');
+    }
+    final ServerConfig saved = await ServerConfig.load(configFile);
+    expect(saved.srs.miningDecks, <String, String>{kJa: 'JA::New', kZh: 'ZH'});
+    expect(saved.srs.profileNames, <String, String>{
+      kZh: 'Zh name',
+    }, reason: '显示着的那份清空 = 去掉名字');
+    expect(saved.srs.rolloverHour, 5);
+  });
+
   test('参数不对：400；默认那份不在列表里：400', () async {
     expect(
       (await call('PUT', 'srs', <String, Object?>{
@@ -353,4 +434,49 @@ void main() {
     expect(status, 404);
     expect(body['error'], 'profile_not_served');
   });
+}
+
+bool _hasNode() {
+  try {
+    return Process.runSync('node', <String>['--version']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}
+
+/// 从页面脚本里取出 [button] 的点击处理器执行一次，页面上只有 [fields]（uid → 输入框里的值，
+/// 属性名 [attr]）；回它 PUT 出去的请求体。
+Future<Map<String, Object?>> _clickSave(
+  String button,
+  String attr,
+  Map<String, String> fields,
+) async {
+  final String handler = RegExp(
+    "\\\$\\('#$button'\\)\\.onclick = guard\\((async\\(\\)=>\\{.*?\\n\\s*\\})\\);",
+    dotAll: true,
+  ).firstMatch(adminWebUiHtml)!.group(1)!;
+  final String helper =
+      RegExp(
+        r'^const srsFieldPatch = .*$',
+        multiLine: true,
+      ).firstMatch(adminWebUiHtml)?.group(0) ??
+      '';
+  final String selector =
+      '[data-${attr.replaceAllMapped(RegExp('[A-Z]'), (Match m) => '-${m[0]!.toLowerCase()}')}]';
+  final ProcessResult r = await Process.run('node', <String>[
+    '-e',
+    '''
+const fields = ${jsonEncode(fields)};
+const document = {querySelectorAll: (q) => q === ${jsonEncode(selector)}
+  ? Object.entries(fields).map(([k, value]) => ({dataset: {${jsonEncode(attr)}: k}, value})) : []};
+const \$ = (q) => ({value: q === '#srs-rollover' ? '5' : 'auto'});
+let sent = null, srsFormKey = '';
+const put = async (path, body) => { sent = body; };
+const toast = () => {}, T = (s) => s, loadSrs = () => {};
+$helper
+(async () => { await ($handler)(); console.log(JSON.stringify(sent)); })();
+''',
+  ]);
+  expect(r.exitCode, 0, reason: '${r.stderr}');
+  return Map<String, Object?>.from(jsonDecode(r.stdout as String) as Map);
 }

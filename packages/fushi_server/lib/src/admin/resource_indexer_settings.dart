@@ -7,7 +7,7 @@
 ///
 /// 规则：
 /// - API key 永不回显（只报 `apiKeySet`）；提交时留空 = 沿用同 id 旧值，
-///   `clearApiKey: true` 才清空；endpoint 里带 `?apikey=` 会被拆进 key 栏（与 app 同一 codec）。
+///   `clearApiKey: true` 或 endpoint 换了主机 / 端口 / 协议才清空；endpoint 里带 `?apikey=` 会被拆进 key 栏（与 app 同一 codec）。
 /// - BT 站只回显主机名与用户起的名字：地址可能带站点 passkey，整串永不出境；站点接口格式
 ///   是探测得来的内部字段，也不出境。
 /// - 整个请求先全部校验、构造成功再落库：任何一条非法 → [FormatException]（admin API 回 400），
@@ -18,6 +18,7 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
+import 'package:fushi_server/src/config/credential_host.dart';
 
 /// GET 的 JSON 形状（不含运行态栏 `providers` / `applied` / BT 站的 `active`，
 /// 那些由调用方按运行中的 registry 补）。
@@ -207,10 +208,18 @@ TorznabIndexerConfig _parseIndexer(
   } on FormatException catch (e) {
     throw FormatException('${where('endpoint')}: ${e.message}');
   }
-  // 留空 = 沿用同 id 的旧 key（表单不回显）；显式 clearApiKey 才清空。
+  // 留空 = 沿用同 id 的旧 key（表单不回显）；显式 clearApiKey、或地址换了主机才清空。
+  final TorznabIndexerConfig? old = existing[id];
+  final bool keepsOldKey =
+      old != null &&
+      !clearApiKey &&
+      !credentialHostChanged(
+        from: old.endpoint.toString(),
+        to: parts.endpoint.toString(),
+      );
   final String apiKey = parts.apiKey.isNotEmpty
       ? parts.apiKey
-      : (clearApiKey ? '' : existing[id]?.apiKey ?? '');
+      : (keepsOldKey ? old.apiKey : '');
   try {
     return TorznabIndexerConfig(
       id: id,

@@ -57,6 +57,7 @@ import 'package:fushi_server/src/admin/subtitle_provider_settings.dart';
 import 'package:fushi_server/src/anki_landing.dart';
 import 'package:fushi_server/src/admin/fs_browse.dart';
 import 'package:fushi_server/src/admin/upload_store.dart';
+import 'package:fushi_server/src/config/credential_host.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/commands/dict_commands.dart'
     show DictArchiveImporter;
@@ -83,6 +84,9 @@ CtlReply _err(int status, String message) =>
     _json(<String, Object?>{'error': message}, status: status);
 
 const CtlReply _ok = CtlReply(200, <String, Object?>{'ok': true});
+
+const String _kCookieDropped =
+    '. The address now points at a different site, so the saved cookie was not sent; enter a cookie for the new site if it needs one';
 
 class AdminApi {
   AdminApi(
@@ -813,6 +817,7 @@ class AdminApi {
     if (ctx.config.libraries.any((LibraryRootConfig l) => l.id == id)) {
       throw FormatException('library id "$id" already exists');
     }
+    final bool enabled = _optionalBool(body, 'enabled') ?? true;
     await Directory(path).create(recursive: true);
     await ctx.updateConfig(
       ctx.config.copyWith(
@@ -822,6 +827,7 @@ class AdminApi {
             id: id,
             path: p.normalize(p.absolute(path)),
             kind: kind,
+            enabled: enabled,
           ),
         ],
       ),
@@ -972,7 +978,11 @@ class AdminApi {
   }
 
   /// 探测失败 → 422（站点问题，不是请求格式问题）。文案中性：不列举支持哪些站点 / 格式。
-  CtlReply _probeFailed(BtSiteProbeError error) => _json(<String, Object?>{
+  /// [cookieDropped]：换了站点、存着的 Cookie 没发过去——解析规则认不出多半就是因为这个。
+  CtlReply _probeFailed(
+    BtSiteProbeError error, {
+    bool cookieDropped = false,
+  }) => _json(<String, Object?>{
     'error': switch (error) {
       BtSiteProbeError.invalidUrl => 'Invalid site address',
       BtSiteProbeError.insecureHttp =>
@@ -982,9 +992,11 @@ class AdminApi {
       BtSiteProbeError.timedOut => 'The site did not respond in time',
       BtSiteProbeError.ruleRequestFailed =>
         "The parser rule could not load the site's search page "
-            '(check the address or the login cookie)',
+            '(check the address or the login cookie)'
+            '${cookieDropped ? _kCookieDropped : ''}',
       BtSiteProbeError.ruleMatchedNothing =>
-        "The parser rule found no results on the site's search page",
+        "The parser rule found no results on the site's search page"
+            '${cookieDropped ? _kCookieDropped : ''}',
     },
     'reason': error.name,
   }, status: 422);
@@ -1085,13 +1097,22 @@ class AdminApi {
     throw _BtSiteNotFound(id);
   }
 
-  Future<void> _replaceBtSite(BtSiteConfig next) => _serialBtSites(() async {
-    final List<BtSiteConfig> sites = readBtSiteConfigs(ctx.host.prefs);
-    if (!sites.any((BtSiteConfig s) => s.id == next.id)) {
-      throw _BtSiteNotFound(next.id);
-    }
+  /// 决定探测结果的三项都没变。
+  static bool _sameProbeInput(BtSiteConfig a, BtSiteConfig b) =>
+      a.baseUrl == b.baseUrl &&
+      a.cookie == b.cookie &&
+      jsonEncode(a.parser?.toJson()) == jsonEncode(b.parser?.toJson());
+
+  /// 在串行段里按**此刻**存着的那条算出新值再写回：探测可能跑十几秒，用探测前读到的整条
+  /// 写回会盖掉期间的修改。
+  Future<void> _mutateBtSite(
+    String id,
+    BtSiteConfig Function(BtSiteConfig now) change,
+  ) => _serialBtSites(() async {
+    final BtSiteConfig next = change(_findBtSite(id));
     await writeBtSiteConfigs(ctx.host.prefs, <BtSiteConfig>[
-      for (final BtSiteConfig s in sites) s.id == next.id ? next : s,
+      for (final BtSiteConfig s in readBtSiteConfigs(ctx.host.prefs))
+        s.id == id ? next : s,
     ]);
   });
 
@@ -1113,9 +1134,26 @@ class AdminApi {
       final BtSiteParserRule? parser = parserChanged
           ? _optionalParser(body)
           : current.parser;
-      final String cookie =
-          _optionalString(body, 'cookie')?.trim() ?? current.cookie;
-      final BtSiteConfig next;
+      final String? newCookie = _optionalString(body, 'cookie')?.trim();
+      // 赶在检测之前判：检测请求就会带上 Cookie，不能把旧站的登录态发给新地址。
+      final bool cookieDropped;
+      try {
+        cookieDropped =
+            newCookie == null &&
+            current.cookie.isNotEmpty &&
+            url.isNotEmpty &&
+            credentialHostChanged(
+              from: current.baseUrl.toString(),
+              to: normalizeBtSiteUrl(
+                url,
+                allowInsecureHttp: allowInsecureHttp,
+              ).toString(),
+            );
+      } on BtSiteProbeException catch (e) {
+        return _probeFailed(e.error);
+      }
+      final String cookie = newCookie ?? (cookieDropped ? '' : current.cookie);
+      final BtSiteConfig Function(BtSiteConfig now) change;
       if (url.isNotEmpty || parserChanged || cookie != current.cookie) {
         final BtSiteProbeResult probe;
         try {
@@ -1126,30 +1164,39 @@ class AdminApi {
             cookie: cookie,
           );
         } on BtSiteProbeException catch (e) {
-          return _probeFailed(e.error);
+          return _probeFailed(e.error, cookieDropped: cookieDropped);
         }
-        next = probe.applyTo(
-          id: current.id,
-          name: name ?? current.name,
-          domains: domains ?? current.domains,
-          enabled: enabled ?? current.enabled,
-          allowInsecureHttp: allowInsecureHttp,
-          cookie: cookie,
-        );
+        change = (BtSiteConfig now) {
+          // 验证用的是探测前的地址 / 规则 / Cookie 加上这次改的；没点名改的那些期间变了，
+          // 这次的结果就对不上现在的站点。
+          if (!_sameProbeInput(now, current)) throw const _BtSiteChanged();
+          return probe.applyTo(
+            id: id,
+            name: name ?? now.name,
+            domains: domains ?? now.domains,
+            enabled: enabled ?? now.enabled,
+            allowInsecureHttp:
+                _optionalBool(body, 'allowInsecureHttp') ??
+                now.allowInsecureHttp,
+            cookie: cookie,
+          );
+        };
       } else {
         // 关掉明文放行而地址仍是明文 → 构造期 ArgumentError → 400，不落库。
-        next = current.copyWith(
+        change = (BtSiteConfig now) => now.copyWith(
           name: name,
           domains: domains,
           enabled: enabled,
-          allowInsecureHttp: allowInsecureHttp,
+          allowInsecureHttp: _optionalBool(body, 'allowInsecureHttp'),
         );
       }
-      await _replaceBtSite(next);
+      await _mutateBtSite(id, change);
       await _btSitesChanged();
       return _resourceIndexers(site: id);
     } on _BtSiteNotFound {
       return _err(404, 'unknown BT site');
+    } on _BtSiteChanged {
+      return _err(409, 'the site was changed meanwhile; try again');
     }
   }
 
@@ -1168,15 +1215,19 @@ class AdminApi {
       } on BtSiteProbeException catch (e) {
         return _probeFailed(e.error);
       }
-      await _replaceBtSite(
-        probe.applyTo(
-          id: current.id,
-          name: current.name,
-          domains: current.domains,
-          enabled: current.enabled,
-          allowInsecureHttp: current.allowInsecureHttp,
-          cookie: current.cookie,
-        ),
+      await _mutateBtSite(
+        id,
+        // 期间换了地址 / 规则 / Cookie：那次保存自己已经检测过，这次的结果是旧站点的，不用。
+        (BtSiteConfig now) => !_sameProbeInput(now, current)
+            ? now
+            : probe.applyTo(
+                id: id,
+                name: now.name,
+                domains: now.domains,
+                enabled: now.enabled,
+                allowInsecureHttp: now.allowInsecureHttp,
+                cookie: now.cookie,
+              ),
       );
       await _btSitesChanged();
       return _resourceIndexers(site: id);
@@ -1613,8 +1664,18 @@ class AdminApi {
           : null,
       qbittorrentUrl: qb?['url']?.toString(),
       qbittorrentUsername: qb?['username']?.toString(),
+      // 空串 = 不改，但地址换了主机就清掉旧密码。
       qbittorrentPassword: (qb?['password'] ?? '').toString().isEmpty
-          ? null
+          ? ((ctx.config.qbittorrentPassword ?? '').isNotEmpty &&
+                    credentialHostChanged(
+                      from: ctx.config.qbittorrentUrl ?? '',
+                      to:
+                          qb?['url']?.toString() ??
+                          ctx.config.qbittorrentUrl ??
+                          '',
+                    )
+                ? ''
+                : null)
           : qb!['password'].toString(),
       torrentEngine: engine,
       torrentLibraryPath: torrent?['library']?.toString(),
@@ -1650,8 +1711,8 @@ class AdminApi {
 
   /// `ai`：缺省 = 不改。`preset` 为空 / null = 关掉（删掉 `ai:` 段）；缺 `preset` 键 =
   /// 沿用当前预设。`protocol` / `baseUrl` / `model` 空 = 跟随预设；`apiKey` 空 = 不改
-  /// （与 qBittorrent 密码同口径：表单不回显旧值）。配出来不能用（未知预设、地址
-  /// 非法、非 HTTPS 又没放行明文…）整个请求 400，不落半截；只缺 key / 模型的「没配全」
+  /// （与 qBittorrent 密码同口径：表单不回显旧值），但请求要发去的主机变了就清掉旧 key。
+  /// 配出来不能用（未知预设、地址非法、非 HTTPS 又没放行明文…）整个请求 400，不落半截；只缺 key / 模型的「没配全」
   /// 照存（能力位报 no_provider），用户可以分两次填。
   static ({ServerAiConfig? ai, bool clear})? _aiFromBody(
     Object? raw,
@@ -1707,7 +1768,7 @@ class AdminApi {
       );
     }
     final ServerAiConfig base = current ?? ServerAiConfig(preset: preset);
-    final ServerAiConfig next = base.copyWith(
+    ServerAiConfig next = base.copyWith(
       preset: preset,
       protocol: protocol,
       clearProtocol: protocol == null && m.containsKey('protocol'),
@@ -1725,6 +1786,13 @@ class AdminApi {
       libraryOrganize: flag('libraryOrganize'),
       agentForPeers: flag('agentForPeers'),
     );
+    if (text('apiKey') == null &&
+        credentialHostChanged(
+          from: base.effectiveBaseUrl,
+          to: next.effectiveBaseUrl,
+        )) {
+      next = next.copyWith(clearApiKey: true);
+    }
     // 只缺 key / 模型算「没配全」，照存；地址 / 预设层面的错误直接拒。
     final String? invalid = next.invalidReason();
     if (invalid != null) throw FormatException('ai: $invalid');
@@ -1976,6 +2044,11 @@ class _BtSiteNotFound implements Exception {
   const _BtSiteNotFound(this.id);
 
   final String id;
+}
+
+/// 改站点的探测期间，另一次保存换了它的地址 / 规则 / Cookie。
+class _BtSiteChanged implements Exception {
+  const _BtSiteChanged();
 }
 
 /// 订阅来源的显示名（WebUI 下拉 + 列表「源」栏）。`labelOf` 返回 null = 当前没有能接手的来源。

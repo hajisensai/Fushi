@@ -65,6 +65,7 @@ export 'process_directory_lock.dart'
         ensureProcessDirectoryWork,
         kProcessDirectoryClaimSuffix,
         kProcessDirectoryWorkName,
+        tryLockPosixDirectory,
         tryLockProcessDirectory;
 
 const String _dartDefineTestRoot = String.fromEnvironment('FUSHI_TEST_ROOT');

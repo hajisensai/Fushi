@@ -122,9 +122,10 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       const CtlCommandSpec(
         name: 'contents rm',
-        summary: '删除设备推送的条目，配对设备下次同步时也会删除',
+        summary:
+            '删除设备推送的、或已移除的库根留下的条目（原文件不删），配对设备下次同步时也会删除；同一本书若还在现有库根里（例如换了目录），下次扫描会重新入库，阅读进度从头开始',
         summaryEn:
-            'Delete a device upload, also removed on paired devices at next sync',
+            'Delete a device upload or an item left by a removed root (files stay), also removed on paired devices at next sync; if the same book is still in a current root (e.g. after moving the folder), the next scan adds it again with reading progress starting over',
         usage: 'book|video <id> --yes',
         op: AdminEndpoints.libraryContentBookDelete,
         call: _libraryDelete,
@@ -1104,13 +1105,6 @@ String _deviceBackupTime(Object? ms) => ms is int
       ).toLocal().toIso8601String().substring(0, 19).replaceFirst('T', ' ')
     : '—';
 
-/// 设备报上来的文本（设备名、应用版本、id）进终端前去掉控制字符：一台设备不能借名字里的
-/// ESC 序列改写管理员的终端（清屏、伪造行、改标题）。换行 / 制表也换成空格，一台设备只占一行。
-String _deviceBackupPlain(Object? v) => '${v ?? ''}'.replaceAll(
-  RegExp('[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]'),
-  ' ',
-);
-
 void _renderDeviceBackups(Object? response, StringSink out) {
   final Object? devices = response is Map ? response['devices'] : null;
   if (devices is! List || devices.isEmpty) {
@@ -1122,7 +1116,7 @@ void _renderDeviceBackups(Object? response, StringSink out) {
     final Object? name = d['name'];
     final int incomplete = d['incomplete'] is int ? d['incomplete'] as int : 0;
     out.writeln(
-      '${_deviceBackupPlain(name ?? d['device'])}  [${_deviceBackupPlain(d['device'])}]  '
+      '${terminalCell(name ?? d['device'])}  [${terminalCell(d['device'])}]  '
       '${tr('${d['count']} 份', d['count'] == 1 ? '1 copy' : '${d['count']} copies')}  ${_deviceBackupBytes(d['bytes'])}'
       '${incomplete > 0 ? tr('  另有 $incomplete 份没传完或已损坏', '  $incomplete more unfinished or damaged') : ''}',
     );
@@ -1132,8 +1126,8 @@ void _renderDeviceBackups(Object? response, StringSink out) {
       if (c is! Map) continue;
       final Object? version = c['appVersion'];
       out.writeln(
-        '  ${_deviceBackupPlain(c['id'])}  ${_deviceBackupTime(c['createdAtMs'])}  ${_deviceBackupBytes(c['bytes'])}'
-        '${version == null ? '' : '  Fushi ${_deviceBackupPlain(version)}'}',
+        '  ${terminalCell(c['id'])}  ${_deviceBackupTime(c['createdAtMs'])}  ${_deviceBackupBytes(c['bytes'])}'
+        '${version == null ? '' : '  Fushi ${terminalCell(version)}'}',
       );
     }
   }

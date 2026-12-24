@@ -20,6 +20,7 @@ library;
 
 import 'package:fushi_server/src/config/server_config.dart'
     show parseBindSetting;
+import 'package:fushi_server/src/config/yaml_scalars.dart';
 import 'package:fushi_cli/cli_output.dart';
 
 /// 互联制卡默认落到哪：[auto] = 选了复习库且没配 Anki 落地时进复习，否则进 Anki（老的 Anki 落地用户不变）。
@@ -149,9 +150,8 @@ class ServerAnkiConnectConfig {
         tr('ankiconnect.port 不合法：$port', 'Invalid ankiconnect.port: $port'),
       );
     }
-    final Object? enabled = raw['enabled'];
     return ServerAnkiConnectConfig(
-      enabled: enabled == true || '$enabled'.toLowerCase() == 'true',
+      enabled: yamlBool(raw['enabled'], 'ankiconnect.enabled') ?? false,
       bind: _text(raw['bind']).isEmpty ? '127.0.0.1' : _text(raw['bind']),
       port: port,
       apiKey: _text(raw['api_key']),

@@ -341,6 +341,11 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
         'libraries.id',
         'libraries.path',
         'libraries.kind',
+        'libraries.enabled',
+      },
+      // 加 enabled 之前记下的凭据只有前三个字段，照样能撤销。
+      affectedFields: (Map<String, Object?> payload) => <String>{
+        for (final String key in payload.keys) 'libraries.$key',
       },
       aroundRun: _captureConfig,
       capture: (OpArgs call) async {
@@ -355,6 +360,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           'id': lib['id'],
           'path': lib['path'],
           'kind': lib['kind'],
+          'enabled': lib['enabled'],
         };
       },
       record: (OpArgs call, Map<String, Object?> before, Object? result) =>

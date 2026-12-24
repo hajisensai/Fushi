@@ -671,7 +671,7 @@ Future<ExitCode> _pair(
         final bool owner =
             owners.contains(peer.peerId) && deviceKeys.containsKey(peer.peerId);
         io.out.writeln(
-          '${peer.peerId}  ${peer.deviceName ?? '-'}  '
+          '${terminalCell(peer.peerId)}  ${terminalCell(peer.deviceName ?? '-')}  '
           '${peer.lastSeenIp ?? '-'}  paired $at'
           '${owner ? tr('  [我的设备]', '  [my device]') : ''}',
         );

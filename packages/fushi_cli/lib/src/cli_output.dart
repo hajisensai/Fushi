@@ -127,6 +127,50 @@ String formatJson(Object? value) =>
 /// 单行紧凑 JSON：流式事件（一事件一行，NDJSON），以及人读表格 / 提示里内嵌的一个值。
 String jsonLine(Object? value) => jsonEncode(value);
 
+// ── 终端控制字符 ────────────────────────────────────────────────────────
+
+/// 会被终端当指令执行的字符：C0（除换行、制表）/ DEL / C1，以及不跟换行的回车。
+final RegExp _terminalControls = RegExp(
+  r'[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\r(?!\n)',
+);
+
+/// 同上，但留着回车：stderr 的进度行靠它原地刷新。
+final RegExp _progressControls = RegExp(
+  r'[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]',
+);
+
+final RegExp _cellControls = RegExp(
+  r'[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]',
+);
+
+/// 对端报上来的文本（设备名、应用版本、标题……）放进人读列表的一格：控制字符、双向控制符连同
+/// 换行 / 制表都换成空格，一条不能改写终端、也不能冒充成几行。null 是空串。
+String terminalCell(Object? value) =>
+    '${value ?? ''}'.replaceAll(_cellControls, ' ');
+
+/// 人读输出端：写出去之前剥掉终端控制字符。打印的内容里有对端自报的名字、下载站的标题，
+/// 不逐处过滤，统一在这里拦。
+final class _TerminalSafeSink implements StringSink {
+  const _TerminalSafeSink(this._inner, this._strip);
+
+  final StringSink _inner;
+  final RegExp _strip;
+
+  @override
+  void write(Object? object) => _inner.write('$object'.replaceAll(_strip, ''));
+
+  @override
+  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
+      write(objects.join(separator));
+
+  @override
+  void writeCharCode(int charCode) => write(String.fromCharCode(charCode));
+
+  @override
+  void writeln([Object? object = '']) =>
+      _inner.writeln('$object'.replaceAll(_strip, ''));
+}
+
 // ── 输出端 ─────────────────────────────────────────────────────────────
 
 /// 一个命令的输出端：全部 CLI 命令共用这一份。
@@ -165,11 +209,14 @@ class CommandIo {
   final bool json;
 
   /// 结果（人读文本或 `--json` 的 JSON）。缺省取进程的 stdout，取用时才解析，
-  /// 以便 CLI 入口的 stdout 隔离先接管。
-  StringSink get out => _out ?? stdout;
+  /// 以便 CLI 入口的 stdout 隔离先接管。人读文本剥掉终端控制字符；JSON 是
+  /// 给程序读的，原样（ESC 这类 C0 在 JSON 字符串里本来就转义了）。
+  StringSink get out => json
+      ? _out ?? stdout
+      : _TerminalSafeSink(_out ?? stdout, _terminalControls);
 
   /// 进度与诊断。
-  StringSink get err => _err ?? stderr;
+  StringSink get err => _TerminalSafeSink(_err ?? stderr, _progressControls);
 
   /// `--json` 结果。
   void writeJson(Object? value) => out.writeln(formatJson(value));

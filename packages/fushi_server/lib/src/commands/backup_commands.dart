@@ -324,6 +324,8 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
           '${x.describe()}\nStop serve before restoring.',
         ),
       );
+    } on ServerDataLockUnavailableException catch (x) {
+      return io.fail(kExitUnavailable, x.describe());
     }
     try {
       final ServerRestoreResult r = await restoreServerBackup(
@@ -580,6 +582,8 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
             '${x.describe()}\nWhile serve is running, use the WebUI Backups page or fushi_server ctl backup schedule.',
           ),
         );
+      } on ServerDataLockUnavailableException catch (x) {
+        return io.fail(kExitUnavailable, x.describe());
       }
       try {
         // 拿到锁之后重读一次，别盖掉期间别人写进去的改动。
