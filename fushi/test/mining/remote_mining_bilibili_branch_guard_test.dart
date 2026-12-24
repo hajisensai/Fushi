@@ -172,9 +172,13 @@ void main() {
     test('页面带来的音轨走一次性中继：引擎不管成败都要收掉它（BUG-6446）', () {
       final String segment = bilibiliSegment();
       final int engine = segment.indexOf('ImmersionMiningEngine().mine(');
-      final int release = segment.indexOf('await bi.release();', engine);
-      expect(release, greaterThan(engine));
-      expect(segment.substring(engine, release), contains('} finally {'));
+      expect(engine, greaterThanOrEqualTo(0));
+      final int cleanup = segment.indexOf('} finally {', engine);
+      expect(cleanup, greaterThan(engine));
+      expect(
+        segment.indexOf('await bi.release();', cleanup),
+        greaterThan(cleanup),
+      );
     });
 
     test('稿件带了页面内 playurl 就用它（反馈 Atbl_kOuZK：服务端匿名请求被 412）', () {
