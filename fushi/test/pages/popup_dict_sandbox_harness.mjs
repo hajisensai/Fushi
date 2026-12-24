@@ -1501,20 +1501,22 @@ try {
         asked.push(String(url).match(/fonts%2F(\\w+)/)[1]);
         return real('image://?dictionary=D&path=css%2Ffonts%2Fx.woff');
       };
-      const show = async (content, ms) => {
+      // 等到该要的字体都要了再看（机器忙时要几秒），多留一会儿好让不该要的也露出来。
+      const show = async (content, want) => {
         const host = document.createElement('div');
         host.appendChild(createGlossarySection('D', [{ content, definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
         document.body.replaceChildren(host);
         asked.length = 0;
-        await new Promise((f) => setTimeout(f, ms));
+        for (let i = 0; i < 400 && !want.every((w) => asked.includes(w)); i++) await new Promise((f) => setTimeout(f, 20));
+        await new Promise((f) => setTimeout(f, 300));
         const doc = (host.querySelector('iframe') || {}).srcdoc || '';
         const given = (doc.match(/<style data-fushi-faces="([^"]*)" data-fushi-eager="([^"]*)">/) || []).slice(1);
         return { given, asked: [...new Set(asked)].sort() };
       };
       const out = [];
-      out.push(await show('<p class="s">&#x4e00;</p><script>void 0</' + 'script>', 500));
+      out.push(await show('<p class="s">&#x4e00;</p><script>void 0</' + 'script>', ['a']));
       out.push(await show('<p class="s">&#x4e01;</p><script>setTimeout(function () {' +
-        "document.querySelector('.s').textContent += String.fromCharCode(0x5f13);}, 100)</" + 'script>', 900));
+        "document.querySelector('.s').textContent += String.fromCharCode(0x5f13);}, 100)</" + 'script>', ['b']));
       window.fetchDictMediaInline = real;
       return out;
     })()`);
