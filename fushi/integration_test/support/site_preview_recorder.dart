@@ -185,12 +185,19 @@ class SitePreviewRecording {
       process.kill();
       throw StateError('gfxcapture 10 秒内没有出帧（$window）：$log');
     }
+    // 场景半路失败也要写完 moov：失败现场的录像是最直接的证据。
+    addTearDown(rec.stop);
     debugPrint('[site-preview] recording ${output.path} $window');
     return rec;
   }
 
   /// 停录并等 ffmpeg 退出；返回退出码（0 = 文件完整）。
-  Future<int> stop() async {
+  /// 可重复调用（正常收尾之后 tearDown 再调一次是空操作）。
+  Future<int> stop() => _stopped ??= _stop();
+
+  Future<int>? _stopped;
+
+  Future<int> _stop() async {
     durationMs = DateTime.now().difference(startedAt).inMilliseconds;
     _process.stdin.write('q');
     await _process.stdin.flush();

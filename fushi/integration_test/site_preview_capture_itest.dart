@@ -325,10 +325,13 @@ Future<void> _waitFor(
   bool Function() done, {
   Duration timeout = const Duration(seconds: 30),
   String what = '',
+  String Function()? diagnose,
 }) async {
   final Stopwatch sw = Stopwatch()..start();
   while (!done()) {
-    if (sw.elapsed > timeout) fail('等待超时：$what');
+    if (sw.elapsed > timeout) {
+      fail('等待超时：$what${diagnose == null ? '' : '\n${diagnose()}'}');
+    }
     await tester.pump(const Duration(milliseconds: 200));
   }
 }
@@ -531,6 +534,10 @@ Future<void> _mineFromPopup(
         : anki.notes.length > before,
     timeout: const Duration(seconds: 40),
     what: toSrs ? '卡片写进 Fushi 复习库' : '假 AnkiConnect 收到 addNote',
+    diagnose: () =>
+        '假 AnkiConnect 收到的请求：'
+        '${anki.requests.map((Map<String, Object?> r) => r['action']).join(', ')}\n'
+        '媒体：${anki.mediaFileNames.join(', ')}',
   );
 }
 

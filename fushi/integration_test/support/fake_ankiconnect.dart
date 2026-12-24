@@ -35,7 +35,10 @@
 //   * `multi {actions:[{action, version, params}]}` 逐条分发，子项带 version 就回
 //     `{result, error}` 信封、不带就回裸值——与插件 `format_success_reply` 同口径
 //
-// 未知 action 回 `{"result": null, "error": "unsupported: <action>"}`。
+//   * `getActiveProfile` → 固定的 profile 名；`deleteNotes {notes}` → `null`
+//
+// 未知 action 回 `{"result": null, "error": "unsupported action"}`，与真插件一字不差：
+// app 靠这句话认出「插件太老没有这个动作」并走兼容分支（`isAnkiConnectUnsupportedAction`）。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -439,6 +442,16 @@ class FakeAnkiConnect {
           for (final Object? id in _requireList(params, 'cards'))
             _cardInfo(_asInt(id)),
         ];
+      case 'getActiveProfile':
+        return 'User 1';
+      case 'deleteNotes':
+        final Set<int?> ids = <int?>{
+          for (final Object? id in _requireList(params, 'notes')) _asInt(id),
+        };
+        notes.removeWhere(
+          (Map<String, Object?> n) => ids.contains(_asInt(n['noteId'])),
+        );
+        return null;
       case 'updateNoteFields':
         _updateNoteFields(params);
         return null;
@@ -471,7 +484,7 @@ class FakeAnkiConnect {
       case 'sync':
         return null;
       default:
-        throw _AnkiError('unsupported: $action');
+        throw _AnkiError('unsupported action');
     }
   }
 

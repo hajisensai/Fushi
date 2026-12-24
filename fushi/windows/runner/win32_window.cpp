@@ -838,9 +838,11 @@ void Win32Window::UpdateFrameChrome() {
   // The three ways this window presents edge to edge. Windows drops the
   // border and the rounding for a maximized window on its own; a
   // custom-frame window has to ask, and the runner-owned fullscreen and a
-  // screen-sized normal window need exactly the same treatment.
+  // screen-sized normal window need exactly the same treatment. The cloaked
+  // recording window is captured by handle, border included, so it drops both.
   const bool suppress =
-      fullscreen_ || IsZoomed(hwnd) != 0 || ClientCoversMonitor(hwnd);
+      fullscreen_ || IsZoomed(hwnd) != 0 || ClientCoversMonitor(hwnd) ||
+      ::fushi::IsTestCloakedMode();
   if (suppress == frame_chrome_suppressed_) {
     return;
   }
