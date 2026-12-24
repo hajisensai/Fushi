@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JPEG, call, coverJpeg, entry, makeEnv, registerUser } from './harness.js';
+import { JPEG, call, coverJpeg, entry, jpegHeader, makeEnv, pngHeader, registerUser } from './harness.js';
 
 const NOW = Date.UTC(2026, 8, 30, 12);
 const done = { finishedAt: NOW - 1000, finishedDate: '2026-09-30' };
@@ -26,6 +26,20 @@ describe('头像与封面', () => {
     expect(img.res.headers.get('Cache-Control')).toContain('immutable');
     // 官网年度总结把头像画进 canvas：必须允许跨源读。
     expect(img.res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+  });
+
+  it('头像：按文件头里的宽高拒收超大图与读不出宽高的图，不写 R2、不换现有头像（BUG-6459）', async () => {
+    const env = makeEnv();
+    const u = await registerUser(env, 'tom', { now: NOW });
+    const put = (bytes) => call(env, 'PUT', '/v1/me/avatar', { key: u.key, account: u.id, body: bytes, now: NOW });
+    const kept = await put(jpegHeader(512, 512));
+    expect(kept.status).toBe(200);
+    for (const bytes of [pngHeader(20000, 20000), pngHeader(513, 10), pngHeader(10, 513), jpegHeader(16000, 16000), jpegHeader(0, 10), JPEG.slice(0, 12)]) {
+      const r = await put(bytes);
+      expect([r.status, r.data.error]).toEqual([415, 'bad_image_dimensions']);
+    }
+    expect([...env.MEDIA.store.keys()]).toEqual([kept.data.avatar.slice(5)]);
+    expect((await put(pngHeader(384, 384))).status).toBe(200);
   });
 
   it('封面：只有在架的人能传，先到先得', async () => {

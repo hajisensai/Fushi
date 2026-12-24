@@ -137,10 +137,10 @@ export function imageDimensions(b, ext) {
   return null;
 }
 
-/** 宽高是否在可接受范围（0 宽高同样拒收）。 */
-export function acceptableDimensions(d) {
+/** 宽高是否在可接受范围（0 宽高同样拒收）。maxSide = 单边上限，缺省按反馈截图。 */
+export function acceptableDimensions(d, maxSide = IMAGE_MAX_SIDE) {
   return Boolean(d) && d.width > 0 && d.height > 0 &&
-    d.width <= IMAGE_MAX_SIDE && d.height <= IMAGE_MAX_SIDE &&
+    d.width <= maxSide && d.height <= maxSide &&
     d.width * d.height <= IMAGE_MAX_PIXELS;
 }
 
