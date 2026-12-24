@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../sync/sync_settings_schema_source_corpus.dart';
 
@@ -615,9 +616,10 @@ void main() {
       isTrue,
       reason: '宽屏左栏必须走 MD3 导航抽屉式列表（带选中胶囊）',
     );
-    final int rowStart = source.indexOf('class _Md3SettingsNavRowState');
-    expect(rowStart, isNonNegative, reason: 'MD3 导航行状态类必须存在');
-    final String rowSource = source.substring(rowStart);
+    final DartSource materialAst = DartSource.file(
+      'lib/src/settings/material_settings_renderer.dart',
+    );
+    final String rowSource = materialAst.typeCode('_Md3SettingsNavRowState');
     expect(
       rowSource,
       contains('selected ? scheme.secondaryContainer'),
@@ -712,11 +714,10 @@ void main() {
       isTrue,
       reason: 'narrow push list keeps the group card',
     );
-    final int navStart = material.indexOf('class Md3SettingsNavList');
-    final int navEnd = material.indexOf('class Md3SettingsNavRow');
-    expect(navStart, isNonNegative);
-    expect(navEnd, greaterThan(navStart));
-    final String navList = material.substring(navStart, navEnd);
+    final DartSource materialAst = DartSource.file(
+      'lib/src/settings/material_settings_renderer.dart',
+    );
+    final String navList = materialAst.typeCode('Md3SettingsNavList');
     expect(
       containsIdentifierCall(navList, 'AdaptiveSettingsSection') ||
           containsIdentifierCall(navList, 'FushiCard'),

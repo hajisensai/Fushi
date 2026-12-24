@@ -1,7 +1,8 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// Guards BUG-042: the reader quick-settings 「布局与显示」 sub-page (and any other
 /// embedded `buildDetailContent(shrinkWrap: true)` caller) could not be scrolled
@@ -156,32 +157,20 @@ void main() {
   });
 
   group('BUG-042 source-scan: renderers disable embedded inner scroll', () {
-    String shrinkWrapBranch(String relativePath, String endMarker) {
-      final File file = File(relativePath);
-      expect(file.existsSync(), isTrue, reason: 'missing $relativePath');
-      final String src = file.readAsStringSync();
-      final int start = src.indexOf('if (shrinkWrap) {');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'no shrinkWrap branch in $relativePath',
-      );
-      final int end = src.indexOf(endMarker, start);
-      expect(
-        end,
-        greaterThan(start),
-        reason: 'no end marker "$endMarker" after shrinkWrap branch',
-      );
-      return src.substring(start, end);
-    }
-
     test(
       'material renderer: NeverScrollableScrollPhysics gated on no controller',
       () {
-        final String branch = shrinkWrapBranch(
+        final DartSource ast = DartSource.library(
           'lib/src/settings/material_settings_renderer.dart',
-          'Own-scrolling detail page',
         );
+        final List<IfStatement> branches = <IfStatement>[
+          for (final IfStatement s in nodesOf<IfStatement>(
+            ast.body('_detailBody', owner: 'MaterialSettingsRenderer'),
+          ))
+            if (sameCode(s.expression.toSource(), 'shrinkWrap')) s,
+        ];
+        expect(branches, hasLength(1));
+        final String branch = ast.code(branches.single.thenStatement);
         expect(
           branch.contains('NeverScrollableScrollPhysics'),
           isTrue,

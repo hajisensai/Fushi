@@ -1,7 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/workflow_yaml.dart';
 
 /// BUG-013 演进（全平台自动更新 Phase 1）：更新分区不再仅 Android。
@@ -10,14 +11,9 @@ import '../helpers/workflow_yaml.dart';
 /// 不再硬门控 Android，而是按 updater.supportsUpdateCheck。
 void main() {
   test('update section gated by capability helper, not Platform.isAndroid', () {
-    final String src = File(
+    final String systemDest = DartSource.library(
       'lib/src/settings/settings_schema_system.dart',
-    ).readAsStringSync();
-    final String systemDest = _functionSource(
-      src,
-      'SettingsDestination buildSystemDestination() {',
-      'String _selectedUpdateChannel(',
-    );
+    ).bodyCode('buildSystemDestination');
     expect(
       systemDest,
       contains('visible: (_) => platformSupportsUpdateCheck()'),
@@ -197,12 +193,4 @@ void main() {
     expect(docs, contains('single GitHub Release'));
     expect(docs, isNot(contains(r'debug-<short-sha>')));
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
