@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "Vorgabe \"$preset\" brachte $alg-Parameter mit; ihre Stapel verwenden jetzt Fushis Standard, RWKV, der Wiederholungen danach einreiht, wie gut du dich gerade an jede Karte erinnerst. Die $alg-Parameter bleiben erhalten: Um bei $alg zu bleiben, wähle unten „FSRS beibehalten“ oder stelle es in Stapeleinstellungen › Algorithmus zurück",
   "srs_import_report_fushi_restored": "SRS-Wiederholungsverlauf wiederhergestellt: $n Einträge",
   "srs_import_report_future": "$n Karten haben Zeiten in der Zukunft und wurden ohne ihren Zeitplan importiert",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Vorgabe \"$preset\": Ihre Parameter waren ungültig und wurden nicht importiert",
   "srs_import_report_keep_fsrs": "FSRS beibehalten",
   "srs_import_report_lapis_decks_renamed": "In Fushi Card umbenannt: $n Stapel",

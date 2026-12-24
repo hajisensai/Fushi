@@ -90,6 +90,28 @@ Object? _withEmptySteps(Object? view, Map<String, Object?> vector) {
   };
 }
 
+/// 向量生成之后改了的语义（BUG-6458）：牌组设置里类型不符的值 = 没写过。旧实现在这里抛类型错误，一个坏值就让
+/// 整棵牌组树打不开。返回把这些值换成 null（没写过）的同一份输入，两份的物化结果必须相同。
+Map<String, Object?> _withMistypedDeckValuesUnset(Map<String, Object?> v) {
+  bool mistyped(Object? key, Object? value) => switch (key) {
+    SrsFieldKeys.name => value is! String,
+    SrsFieldKeys.deckRetention => value is! num,
+    SrsFieldKeys.deckMaxInterval => value is! int,
+    _ => false,
+  };
+  return <String, Object?>{
+    ...v,
+    'edits': <Object?>[
+      for (final Object? j in v['edits']! as List<Object?>)
+        if (_map(jsonDecode(j! as String)) case final Map<String, Object?> e)
+          jsonEncode(<String, Object?>{
+            ...e,
+            if (mistyped(e['f'], e['v'])) 'v': null,
+          }),
+    ],
+  };
+}
+
 /// 向量里寄存器 [key] 的生效值：`expect.regs` 里胜出的记录 id 在 `edits` 里的值。同一 id 的重复修改（向量里
 /// 故意造的 dup，值可以不同）按内核规则「同 ID 留最后一条」（registers.rs 文件头）取 `edits` 里最后一条。
 /// 没有这个键或没有胜出者时返回 `null`。
@@ -498,6 +520,7 @@ void main() {
     int unsetAdjusted = 0;
     int deletedPendingAdjusted = 0;
     int noopAdjusted = 0;
+    int mistypedDecks = 0;
     for (final Map<String, Object?> v in ofKind(<String>{
       'note',
       'notetype',
@@ -506,6 +529,15 @@ void main() {
       'edits',
     })) {
       final Map<String, Object?> e = _map(v['expect']);
+      if (_isError(e) && v['kind'] == 'deck') {
+        final Map<String, Object?> got = _runEntity(v);
+        final Map<String, Object?> want = _runEntity(
+          _withMistypedDeckValuesUnset(v),
+        );
+        expect(jsonEncode(got), jsonEncode(want), reason: jsonEncode(v));
+        mistypedDecks++;
+        continue;
+      }
       if (_isError(e)) {
         expect(
           () => _runEntity(v),
@@ -534,6 +566,8 @@ void main() {
       checked++;
     }
     expect(checked, greaterThan(1200));
+    // BUG-6458 语义偏离的向量条数（旧实现抛类型错误的牌组，全部在内）。
+    expect(mistypedDecks, 7);
     // BUG-3987 语义偏离实际改动的向量条数（全部来自 null 的 f/ fieldDef/ tmplDef/ fieldDesc/）。
     expect(unsetAdjusted, 33);
     // BUG-5881 语义偏离实际改动的向量条数（已删、有字段冲突、没有与删除并发的修改的笔记）。

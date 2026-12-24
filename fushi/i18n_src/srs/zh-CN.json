@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "预设「$preset」带着 $alg 参数导入，对应牌组已改用 Fushi 默认的 RWKV（按此刻每张卡的回忆率排队）。$alg 参数已保留：想继续用 $alg，点下面的「继续用 FSRS」，或在牌组设置 › 算法里切回",
   "srs_import_report_fushi_restored": "恢复 SRS 复习记录：$n 条",
   "srs_import_report_future": "有 $n 张卡的排程时间在未来，导入时没带排程",
+  "srs_import_report_invalid_deck_settings": "牌组「$deck」的部分设置无效，未导入",
   "srs_import_report_invalid_params": "预设「$preset」的参数无效，未导入",
   "srs_import_report_keep_fsrs": "继续用 FSRS",
   "srs_import_report_lapis_decks_renamed": "已改名为 Fushi Card：$n 个牌组",

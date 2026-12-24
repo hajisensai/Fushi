@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "Cấu hình \"$preset\" có kèm tham số $alg; các bộ thẻ của nó giờ dùng mặc định của Fushi là RWKV, sắp xếp lượt ôn theo mức bạn nhớ từng thẻ ngay lúc này. Tham số $alg được giữ lại: để tiếp tục dùng $alg, chọn Giữ FSRS bên dưới hoặc chuyển lại trong cài đặt bộ thẻ › Thuật toán",
   "srs_import_report_fushi_restored": "Đã khôi phục lịch sử ôn tập SRS: $n mục",
   "srs_import_report_future": "$n thẻ có thời gian ở tương lai và được nhập mà không kèm lịch ôn",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Cấu hình \"$preset\": tham số không hợp lệ và không được nhập",
   "srs_import_report_keep_fsrs": "Giữ FSRS",
   "srs_import_report_lapis_decks_renamed": "Đã đổi tên thành Fushi Card: $n bộ thẻ",

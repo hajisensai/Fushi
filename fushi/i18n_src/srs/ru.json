@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "Пресет «$preset» пришёл с параметрами $alg; теперь его колоды используют планировщик Fushi по умолчанию — RWKV, который ставит повторения в очередь по тому, насколько хорошо вы помните каждую карточку прямо сейчас. Параметры $alg сохранены: чтобы остаться на $alg, выберите ниже «Оставить FSRS» или переключите обратно в настройках колоды › Алгоритм",
   "srs_import_report_fushi_restored": "Восстановлено записей истории повторений SRS: $n",
   "srs_import_report_future": "Карточек со временем в будущем, импортированных без расписания: $n",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Пресет «$preset»: параметры недопустимы и не импортированы",
   "srs_import_report_keep_fsrs": "Оставить FSRS",
   "srs_import_report_lapis_decks_renamed": "Переименовано в Fushi Card колод: $n",
