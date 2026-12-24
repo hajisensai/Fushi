@@ -39,6 +39,7 @@ class ForwardedMinePayload {
     this.charPositionText,
     this.clipStartMs,
     this.clipEndMs,
+    this.nsfwCover = false,
     this.coverBytes,
     this.coverExt,
     this.sentenceAudioBytes,
@@ -94,6 +95,9 @@ class ForwardedMinePayload {
   final int? clipStartMs;
   final int? clipEndMs;
 
+  /// [AnkiMiningContext.nsfwCover]：封面要遮住。只在 true 时上 wire。
+  final bool nsfwCover;
+
   final Uint8List? coverBytes;
 
   /// 封面原文件扩展名（不含点，如 `jpg`/`gif`/`png`），供服务端命名临时文件、保留容器类型。
@@ -132,6 +136,7 @@ class ForwardedMinePayload {
     if (charPositionText != null) 'charPositionText': charPositionText,
     if (clipStartMs != null) 'clipStartMs': clipStartMs,
     if (clipEndMs != null) 'clipEndMs': clipEndMs,
+    if (nsfwCover) 'nsfwCover': true,
     if (coverBytes != null) 'coverBase64': base64Encode(coverBytes!),
     if (coverExt != null) 'coverExt': coverExt,
     if (synchronizedVideo) 'synchronizedVideo': true,
@@ -187,6 +192,7 @@ class ForwardedMinePayload {
       charPositionText: json['charPositionText'] as String?,
       clipStartMs: (json['clipStartMs'] as num?)?.toInt(),
       clipEndMs: (json['clipEndMs'] as num?)?.toInt(),
+      nsfwCover: json['nsfwCover'] == true,
       coverBytes: tryDecodeBase64(json['coverBase64']),
       coverExt: sanitizeExt(json['coverExt']),
       sentenceAudioBytes: tryDecodeBase64(json['sentenceAudioBase64']),

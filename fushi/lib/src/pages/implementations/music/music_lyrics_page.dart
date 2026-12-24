@@ -1529,20 +1529,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       if (cardCover?.embeddedFromPath != null) {
         tempDir ??= await createScratchTemp('fushi_music_mine_audio_');
       }
-      final String? rawCover = cardCover == null
+      final String? cover = cardCover == null
           ? null
           : await musicCoverLocalFile(cardCover, workDir: tempDir?.path);
-      // NSFW 专辑 + 「制卡图片也模糊」：卡上用模糊副本（失败不带图，见
-      // resolveNsfwCardImagePath 的 fail-closed）。
-      final String? cover = rawCover != null
-          ? await resolveNsfwCardImagePath(
-              db: appModel.database,
-              path: rawCover,
-              blurCardImages: appModel.prefsRepo.blurNsfwCardImages,
-              kind: TagHostKind.musicAlbum,
-              entryKey: item?.albumUid,
-            )
-          : null;
+      // NSFW 专辑 + 「制卡图片也模糊」：存原图、打 NSFW 标签让卡面遮住。
+      final bool nsfwCover = await shouldMaskNsfwCardImage(
+        db: appModel.database,
+        path: cover,
+        maskCardImages: appModel.prefsRepo.blurNsfwCardImages,
+        kind: TagHostKind.musicAlbum,
+        entryKey: item?.albumUid,
+      );
       final AnkiMiningContext miningContext = AnkiMiningContext(
         sentence: sentence,
         cueSentence: audioPath != null && sentence.isNotEmpty ? sentence : null,
@@ -1550,6 +1547,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         sentenceReading: ruby.reading,
         documentTitle: item?.title,
         coverPath: cover,
+        nsfwCover: nsfwCover,
         sentenceAudioPath: audioPath,
         // 音乐卡单独打 `music` 分类标签（所有者 2026-10-24），与收藏夹批量制卡
         // 的 ankiMiningSourceOf 同口径。

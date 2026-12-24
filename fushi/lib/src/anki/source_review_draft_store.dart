@@ -415,6 +415,7 @@ class SourceReviewDraftStore {
           'subtitleTracks': tracks.toJson(),
         'documentTitle': context.documentTitle,
         'coverPath': context.coverPath,
+        if (context.nsfwCover) 'nsfwCover': true,
         'sentenceAudioPath': context.sentenceAudioPath,
         if (context.originalSentenceAudioMissed)
           'originalSentenceAudioMissed': true,
@@ -448,6 +449,7 @@ class SourceReviewDraftStore {
       subtitleTracks: SubtitleTrackTexts.fromJson(json['subtitleTracks']),
       documentTitle: json['documentTitle'] as String?,
       coverPath: json['coverPath'] as String?,
+      nsfwCover: json['nsfwCover'] == true,
       sentenceAudioPath: json['sentenceAudioPath'] as String?,
       originalSentenceAudioMissed: json['originalSentenceAudioMissed'] == true,
       synchronizedVideo: json['synchronizedVideo'] == true,

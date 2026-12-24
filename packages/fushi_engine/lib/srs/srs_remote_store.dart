@@ -722,6 +722,7 @@ abstract final class SrsRemoteWire {
       'nfb': <String, Object?>{'code': f.code.name, 'detail': f.detail},
     // 运行时媒体别名（BUG-5950）：只在有时发；客户端在本地把别名换成本机名再按本机名取媒体。
     if (r.mediaAliases.isNotEmpty) 'ma': r.mediaAliases.toWire(),
+    if (r.nsfw) 'nsfw': true,
   };
 
   static SrsRenderedCard? renderedFrom(Object? json, [String at = 'result']) {
@@ -747,6 +748,7 @@ abstract final class SrsRemoteWire {
       mediaAliases: m['ma'] == null
           ? SrsMediaAliases.empty
           : _J.guard('$at.ma', () => SrsMediaAliases.fromWire(m['ma'])),
+      nsfw: m['nsfw'] == true,
     );
   }
 

@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "这台设备无法验证",
   "media_lock_verify_failed": "无法验证：${reason}",
   "media_nsfw_cleared_toast": "已取消 NSFW",
-  "media_nsfw_hint": "「模糊 NSFW 封面」开着时（设置 › 通用 › 作品隐私），NSFW 作品的封面在库页和「继续」卡上会被模糊；「制卡图片也模糊」开着时，从它制的卡用模糊后的图片。",
+  "media_nsfw_hint": "「模糊 NSFW 封面」开着时（设置 › 通用 › 作品隐私），NSFW 作品的封面在库页和「继续」卡上会被模糊；「制卡图片也模糊」开着时，从它制的卡图片默认模糊，点一下看原图。",
   "media_nsfw_inherited_note": "它在 NSFW 合集「${collections}」里，所以是 NSFW。要取消，请到该合集里关掉 NSFW。",
   "media_nsfw_marked_toast": "已标为 NSFW",
   "media_nsfw_save_failed": "无法修改 NSFW：${reason}",

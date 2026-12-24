@@ -189,7 +189,7 @@
   "settings_navigation_summary": "モジュール、下部バー、起動ページ、ジャンプ履歴",
   "settings_navigation_title": "ナビゲーションとホーム",
   "settings_nsfw_blur_card_images": "カード画像もぼかす",
-  "settings_nsfw_blur_card_images_hint": "NSFW の本やマンガから作ったカードの表紙・ページ画像をぼかした画像にします。カードにはぼかした画像が保存されるため、後で NSFW を解除しても作成済みのカードは元に戻りません。",
+  "settings_nsfw_blur_card_images_hint": "NSFW の本・マンガ・音楽から作ったカードの画像をぼかして表示します。タップすると元の画像が開き、閉じるとまたぼかされます。カードには元の画像が保存され、ぼかしは Lapis と Fushi のカードテンプレートでのみ働きます。",
   "settings_nsfw_blur_covers": "NSFW の表紙をぼかす",
   "settings_nsfw_blur_covers_hint": "NSFW に設定した作品（長押しメニュー › NSFW、ゲームは編集画面の「成人向けタイトル」）と NSFW コレクション内のすべての作品の表紙を、ライブラリと「続き」カードでぼかします。",
   "settings_number_input_edit": "数値を入力",

@@ -389,6 +389,7 @@ class AnkiRepository extends BaseAnkiRepository {
       titleTag: context.bookTitleTag,
       // 合集/系列名标签（同上开关）：视频=播放列表系列名、书籍=所属合集名；不属合集时 null。
       collectionTag: context.collectionTag,
+      nsfwCover: context.nsfwCover,
     );
 
     try {
@@ -672,6 +673,7 @@ class AnkiRepository extends BaseAnkiRepository {
         nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
         titleTag: context.bookTitleTag,
         collectionTag: context.collectionTag,
+        nsfwCover: context.nsfwCover,
       );
 
       try {

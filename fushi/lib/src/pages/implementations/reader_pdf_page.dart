@@ -1397,12 +1397,11 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         await file.writeAsBytes(pagePng, flush: true);
         coverPath = file.path;
       }
-      // NSFW 书 +「制卡图片也模糊」：页图与漫画页图同口径换成模糊副本（失败则
-      // 不带图，绝不退回原页面）。
-      coverPath = await resolveNsfwCardImagePath(
+      // NSFW 书 +「制卡图片也模糊」：与漫画页图同口径，存原图、打 NSFW 标签让卡面遮住。
+      final bool nsfwCover = await shouldMaskNsfwCardImage(
         db: appModel.database,
         path: coverPath,
-        blurCardImages: appModel.prefsRepo.blurNsfwCardImages,
+        maskCardImages: appModel.prefsRepo.blurNsfwCardImages,
         kind: TagHostKind.epub,
         entryKey: widget.bookKey,
       );
@@ -1411,6 +1410,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         sentence: sentence,
         documentTitle: _bookRow?.title,
         coverPath: coverPath,
+        nsfwCover: nsfwCover,
         sentenceOffset: _lastSentenceOffset,
         source: AnkiMiningSource.book,
         bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags

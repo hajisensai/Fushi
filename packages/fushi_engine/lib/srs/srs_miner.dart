@@ -637,6 +637,7 @@ class SrsMiner with AnkiNoteComposer {
         nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
         titleTag: context.bookTitleTag,
         collectionTag: context.collectionTag,
+        nsfwCover: context.nsfwCover,
       );
 
   static MineOutcome? _parse(

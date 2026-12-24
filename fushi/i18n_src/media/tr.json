@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "Bu cihazda doğrulanamıyor",
   "media_lock_verify_failed": "Doğrulanamadı: ${reason}",
   "media_nsfw_cleared_toast": "Artık NSFW değil",
-  "media_nsfw_hint": "“NSFW kapakları bulanıklaştır” açıkken (Ayarlar › Görünüm), NSFW kapaklar kütüphanede ve “Devam et” kartlarında bulanıklaştırılır. “Kart görsellerini de bulanıklaştır” açıkken, bundan oluşturulan kartlar bulanık bir görsel kullanır.",
+  "media_nsfw_hint": "“NSFW kapakları bulanıklaştır” açıkken (Ayarlar › Görünüm), NSFW kapaklar kütüphanede ve “Devam et” kartlarında bulanıklaştırılır. “Kart görsellerini de bulanıklaştır” açıkken, bundan oluşturulan kartlardaki görseller siz dokunana kadar bulanık kalır.",
   "media_nsfw_inherited_note": "“${collections}” NSFW koleksiyonunda olduğu için NSFW. Değiştirmek için o koleksiyonda NSFW’yi kapatın.",
   "media_nsfw_marked_toast": "NSFW olarak işaretlendi",
   "media_nsfw_save_failed": "NSFW değiştirilemedi: ${reason}",

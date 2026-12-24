@@ -189,7 +189,7 @@
   "settings_navigation_summary": "Módulos, barra inferior, página inicial e histórico de navegação",
   "settings_navigation_title": "Navegação e início",
   "settings_nsfw_blur_card_images": "Desfocar também as imagens dos cards",
-  "settings_nsfw_blur_card_images_hint": "Os cards criados a partir de um livro ou mangá NSFW recebem uma capa ou imagem de página desfocada. É a imagem desfocada que fica salva no card, então desativar NSFW depois não restaura os cards já criados.",
+  "settings_nsfw_blur_card_images_hint": "As imagens dos cards criados a partir de livros, mangás e músicas NSFW ficam desfocadas. Toque em uma para ver o original; ao fechar, ela volta a ficar desfocada. O card guarda a imagem original, e só os modelos de card Lapis e Fushi a desfocam.",
   "settings_nsfw_blur_covers": "Desfocar capas NSFW",
   "settings_nsfw_blur_covers_hint": "As capas dos títulos marcados como NSFW (menu de toque longo › NSFW; jogos: Título adulto) e de tudo o que está numa coleção NSFW ficam desfocadas na biblioteca e nos cartões “Continuar”.",
   "settings_number_input_edit": "Digitar um valor",

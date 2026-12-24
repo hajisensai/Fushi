@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "Can't verify on this device",
   "media_lock_verify_failed": "Could not verify: ${reason}",
   "media_nsfw_cleared_toast": "No longer NSFW",
-  "media_nsfw_hint": "When “Blur NSFW covers” is on (Settings › General › Title privacy), NSFW covers are blurred in the library and on Continue cards. When “Blur card images too” is on, cards made from it use a blurred image.",
+  "media_nsfw_hint": "When “Blur NSFW covers” is on (Settings › General › Title privacy), NSFW covers are blurred in the library and on Continue cards. When “Blur card images too” is on, images on cards made from it stay blurred until you tap them.",
   "media_nsfw_inherited_note": "NSFW because it is in the NSFW collection “${collections}”. To change this, turn off NSFW on that collection.",
   "media_nsfw_marked_toast": "Marked as NSFW",
   "media_nsfw_save_failed": "Could not change NSFW: ${reason}",

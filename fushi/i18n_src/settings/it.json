@@ -189,7 +189,7 @@
   "settings_navigation_summary": "Moduli, barra inferiore, pagina iniziale e cronologia dei salti",
   "settings_navigation_title": "Navigazione e Home",
   "settings_nsfw_blur_card_images": "Sfoca anche le immagini delle carte",
-  "settings_nsfw_blur_card_images_hint": "Le carte create da un libro o manga NSFW ricevono una copertina o immagine di pagina sfocata. Nella carta viene salvata l’immagine sfocata, quindi disattivare NSFW in seguito non ripristina le carte già create.",
+  "settings_nsfw_blur_card_images_hint": "Le immagini delle carte create da libri, manga e musica NSFW restano sfocate. Toccane una per vedere l’originale; quando la chiudi torna sfocata. La carta conserva l’immagine originale e solo i modelli di carta Lapis e Fushi la sfocano.",
   "settings_nsfw_blur_covers": "Sfoca le copertine NSFW",
   "settings_nsfw_blur_covers_hint": "Le copertine dei titoli segnati come NSFW (menu a pressione prolungata › NSFW; giochi: Titolo per adulti) e di tutto ciò che è in una raccolta NSFW vengono sfocate nella libreria e nelle schede «Continua».",
   "settings_number_input_edit": "Inserisci un valore",

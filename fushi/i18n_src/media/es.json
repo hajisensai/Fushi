@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "No se puede verificar en este dispositivo",
   "media_lock_verify_failed": "No se pudo verificar: ${reason}",
   "media_nsfw_cleared_toast": "Ya no es NSFW",
-  "media_nsfw_hint": "Con «Difuminar portadas NSFW» activado (Ajustes › Apariencia), las portadas NSFW se difuminan en la biblioteca y en las tarjetas de «Continuar». Con «Difuminar también las imágenes de tarjetas» activado, las tarjetas creadas a partir de él usan una imagen difuminada.",
+  "media_nsfw_hint": "Con «Difuminar portadas NSFW» activado (Ajustes › Apariencia), las portadas NSFW se difuminan en la biblioteca y en las tarjetas de «Continuar». Con «Difuminar también las imágenes de tarjetas» activado, las imágenes de las tarjetas creadas a partir de él se ven difuminadas hasta que las tocas.",
   "media_nsfw_inherited_note": "Es NSFW porque está en la colección NSFW «${collections}». Para cambiarlo, desactiva NSFW en esa colección.",
   "media_nsfw_marked_toast": "Marcado como NSFW",
   "media_nsfw_save_failed": "No se pudo cambiar NSFW: ${reason}",

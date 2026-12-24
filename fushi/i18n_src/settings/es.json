@@ -189,7 +189,7 @@
   "settings_navigation_summary": "Módulos, barra inferior, página de inicio e historial de saltos",
   "settings_navigation_title": "Navegación e inicio",
   "settings_nsfw_blur_card_images": "Difuminar también las imágenes de tarjetas",
-  "settings_nsfw_blur_card_images_hint": "Las tarjetas creadas desde un libro o manga NSFW reciben una portada o imagen de página difuminada. Lo que se guarda en la tarjeta es la imagen difuminada, así que desactivar NSFW después no restaura las tarjetas ya creadas.",
+  "settings_nsfw_blur_card_images_hint": "Las imágenes de las tarjetas creadas desde libros, manga y música NSFW se muestran difuminadas. Toca una para ver el original; al cerrarla vuelve a difuminarse. La tarjeta guarda la imagen original, y solo las plantillas Lapis y Fushi la difuminan.",
   "settings_nsfw_blur_covers": "Difuminar portadas NSFW",
   "settings_nsfw_blur_covers_hint": "Las portadas de los títulos marcados como NSFW (menú de pulsación larga › NSFW; en juegos: Título para adultos) y de todo lo que esté en una colección NSFW se difuminan en la biblioteca y en las tarjetas de «Continuar».",
   "settings_number_input_edit": "Introducir un valor",

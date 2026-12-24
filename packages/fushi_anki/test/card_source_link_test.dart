@@ -84,8 +84,12 @@ class _SourceRepository extends BaseAnkiRepository {
     }
   }
 
-  List<String> tags(String userTags) =>
-      buildNoteTags(userTags, includeHibiki: false, includeCategory: false);
+  List<String> tags(String userTags) => buildNoteTags(
+    userTags,
+    nsfwCover: false,
+    includeHibiki: false,
+    includeCategory: false,
+  );
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

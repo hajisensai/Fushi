@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "この端末では認証できません",
   "media_lock_verify_failed": "認証できませんでした：${reason}",
   "media_nsfw_cleared_toast": "NSFW を解除しました",
-  "media_nsfw_hint": "「NSFW の表紙をぼかす」がオン（設定 › 外観）のとき、NSFW 作品の表紙はライブラリと「続き」カードでぼかされます。「カード画像もぼかす」がオンのとき、この作品から作ったカードにはぼかした画像が使われます。",
+  "media_nsfw_hint": "「NSFW の表紙をぼかす」がオン（設定 › 外観）のとき、NSFW 作品の表紙はライブラリと「続き」カードでぼかされます。「カード画像もぼかす」がオンのとき、この作品から作ったカードの画像はぼかして表示され、タップすると元の画像が開きます。",
   "media_nsfw_inherited_note": "NSFW コレクション「${collections}」に入っているため NSFW です。変更するにはそのコレクションの NSFW をオフにしてください。",
   "media_nsfw_marked_toast": "NSFW に設定しました",
   "media_nsfw_save_failed": "NSFW を変更できませんでした：${reason}",

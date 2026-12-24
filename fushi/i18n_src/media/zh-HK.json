@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "這部裝置無法驗證",
   "media_lock_verify_failed": "無法驗證：${reason}",
   "media_nsfw_cleared_toast": "已取消 NSFW",
-  "media_nsfw_hint": "「模糊 NSFW 封面」開著時（設定 › 外觀），NSFW 作品的封面在庫頁和「繼續」卡上會被模糊；「製卡圖片也模糊」開著時，從它製的卡用模糊後的圖片。",
+  "media_nsfw_hint": "「模糊 NSFW 封面」開著時（設定 › 外觀），NSFW 作品的封面在庫頁和「繼續」卡上會被模糊；「製卡圖片也模糊」開著時，從它製的卡圖片預設模糊，點一下看原圖。",
   "media_nsfw_inherited_note": "它在 NSFW 合集「${collections}」裡，所以是 NSFW。要取消，請到該合集裡關掉 NSFW。",
   "media_nsfw_marked_toast": "已標為 NSFW",
   "media_nsfw_save_failed": "無法修改 NSFW：${reason}",

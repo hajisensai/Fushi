@@ -115,6 +115,7 @@ class ForwardedMinePayloadBuilder {
       charPositionText: context.charPositionText,
       clipStartMs: context.clipStartMs,
       clipEndMs: context.clipEndMs,
+      nsfwCover: context.nsfwCover,
       coverBytes: coverBytes,
       coverExt: fileExtensionOf(context.coverPath),
       sentenceAudioBytes: sentenceAudioBytes,

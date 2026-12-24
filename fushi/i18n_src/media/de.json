@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "Verifizierung auf diesem Gerät nicht möglich",
   "media_lock_verify_failed": "Verifizierung fehlgeschlagen: ${reason}",
   "media_nsfw_cleared_toast": "Nicht mehr NSFW",
-  "media_nsfw_hint": "Wenn „NSFW-Cover weichzeichnen“ aktiv ist (Einstellungen › Darstellung), werden NSFW-Cover in der Bibliothek und auf „Weiter“-Karten weichgezeichnet. Wenn „Kartenbilder ebenfalls weichzeichnen“ aktiv ist, verwenden daraus erstellte Karten ein weichgezeichnetes Bild.",
+  "media_nsfw_hint": "Wenn „NSFW-Cover weichzeichnen“ aktiv ist (Einstellungen › Darstellung), werden NSFW-Cover in der Bibliothek und auf „Weiter“-Karten weichgezeichnet. Wenn „Kartenbilder ebenfalls weichzeichnen“ aktiv ist, bleiben Bilder auf daraus erstellten Karten weichgezeichnet, bis du darauf tippst.",
   "media_nsfw_inherited_note": "NSFW, weil es in der NSFW-Sammlung „${collections}“ liegt. Um das zu ändern, schalte NSFW bei dieser Sammlung aus.",
   "media_nsfw_marked_toast": "Als NSFW markiert",
   "media_nsfw_save_failed": "NSFW konnte nicht geändert werden: ${reason}",

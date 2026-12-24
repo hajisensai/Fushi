@@ -1617,15 +1617,6 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 制卡用的打码图片副本（按内容寻址） `<专属临时根>/fushi_nsfw_card_images`。
-  nsfwCardImagesTemp(
-    id: 'nsfw_card_images_temp',
-    root: StorageRootId.scratch,
-    relativePath: 'fushi_nsfw_card_images',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
   /// 远端视频字幕生成任务的工作目录 `<专属临时根>/fushi_remote_subtitle_jobs`。
   remoteSubtitleJobsTemp(
     id: 'remote_subtitle_jobs_temp',

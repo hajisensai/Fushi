@@ -189,7 +189,7 @@
   "settings_navigation_summary": "Modules, bottom bar, start page and jump history",
   "settings_navigation_title": "Navigation and home",
   "settings_nsfw_blur_card_images": "Blur card images too",
-  "settings_nsfw_blur_card_images_hint": "Cards mined from an NSFW book or manga get a blurred cover or page image. The blurred image is what gets saved in the card, so turning NSFW off later does not restore cards already made.",
+  "settings_nsfw_blur_card_images_hint": "Images on cards made from NSFW books, manga and music stay blurred. Tap one to view the original; close it to blur it again. The card stores the original image, and only the Lapis and Fushi card templates blur it.",
   "settings_nsfw_blur_covers": "Blur NSFW covers",
   "settings_nsfw_blur_covers_hint": "Covers of titles marked NSFW (title menu › Privacy; games also follow Adult title), and of everything in an NSFW collection, are blurred in the library and on Continue cards.",
   "settings_number_input_edit": "Type a value",

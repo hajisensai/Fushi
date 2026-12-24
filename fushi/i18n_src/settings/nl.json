@@ -189,7 +189,7 @@
   "settings_navigation_summary": "Modules, onderbalk, startpagina en spronggeschiedenis",
   "settings_navigation_title": "Navigatie en start",
   "settings_nsfw_blur_card_images": "Kaartafbeeldingen ook vervagen",
-  "settings_nsfw_blur_card_images_hint": "Kaarten die uit een NSFW-boek of -manga worden gemaakt, krijgen een vervaagde cover- of pagina-afbeelding. De vervaagde afbeelding wordt in de kaart opgeslagen, dus NSFW later uitzetten herstelt bestaande kaarten niet.",
+  "settings_nsfw_blur_card_images_hint": "Afbeeldingen op kaarten uit NSFW-boeken, -manga en -muziek blijven vervaagd. Tik erop om het origineel te zien; na het sluiten is de afbeelding weer vervaagd. De kaart bewaart de originele afbeelding, en alleen de kaartsjablonen Lapis en Fushi vervagen die.",
   "settings_nsfw_blur_covers": "NSFW-covers vervagen",
   "settings_nsfw_blur_covers_hint": "Covers van titels die als NSFW zijn gemarkeerd (lang-drukmenu › NSFW; games: Volwassen titel) en van alles in een NSFW-collectie worden in de bibliotheek en op „Verder”-kaarten vervaagd.",
   "settings_number_input_edit": "Waarde invoeren",

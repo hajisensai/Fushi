@@ -219,7 +219,7 @@
   "media_lock_verify_blocked_title": "Não é possível verificar neste dispositivo",
   "media_lock_verify_failed": "Não foi possível verificar: ${reason}",
   "media_nsfw_cleared_toast": "Não é mais NSFW",
-  "media_nsfw_hint": "Com “Desfocar capas NSFW” ativado (Configurações › Aparência), as capas NSFW ficam desfocadas na biblioteca e nos cartões “Continuar”. Com “Desfocar também as imagens dos cards” ativado, os cards criados a partir dele usam uma imagem desfocada.",
+  "media_nsfw_hint": "Com “Desfocar capas NSFW” ativado (Configurações › Aparência), as capas NSFW ficam desfocadas na biblioteca e nos cartões “Continuar”. Com “Desfocar também as imagens dos cards” ativado, as imagens dos cards criados a partir dele ficam desfocadas até você tocar nelas.",
   "media_nsfw_inherited_note": "É NSFW porque está na coleção NSFW “${collections}”. Para mudar isso, desative NSFW nessa coleção.",
   "media_nsfw_marked_toast": "Marcado como NSFW",
   "media_nsfw_save_failed": "Não foi possível alterar NSFW: ${reason}",

@@ -189,7 +189,7 @@
   "settings_navigation_summary": "Mô-đun, thanh dưới, trang khởi động và lịch sử chuyển trang",
   "settings_navigation_title": "Điều hướng và trang chủ",
   "settings_nsfw_blur_card_images": "Làm mờ cả ảnh thẻ",
-  "settings_nsfw_blur_card_images_hint": "Thẻ tạo từ sách hoặc manga NSFW dùng ảnh bìa hoặc ảnh trang đã làm mờ. Ảnh mờ là thứ được lưu trong thẻ, nên tắt NSFW sau này không khôi phục các thẻ đã tạo.",
+  "settings_nsfw_blur_card_images_hint": "Ảnh trên thẻ tạo từ sách, manga và nhạc NSFW luôn được làm mờ. Chạm vào ảnh để xem ảnh gốc; đóng lại thì ảnh mờ trở lại. Thẻ lưu ảnh gốc, và chỉ mẫu thẻ Lapis và Fushi làm mờ ảnh.",
   "settings_nsfw_blur_covers": "Làm mờ bìa NSFW",
   "settings_nsfw_blur_covers_hint": "Bìa của các tựa được đánh dấu NSFW (menu nhấn giữ › NSFW; trò chơi: Nội dung người lớn) và mọi thứ trong bộ sưu tập NSFW được làm mờ trong thư viện và trên thẻ “Tiếp tục”.",
   "settings_number_input_edit": "Nhập giá trị",

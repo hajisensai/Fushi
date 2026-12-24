@@ -189,7 +189,7 @@
   "settings_navigation_summary": "Modüller, alt çubuk, başlangıç sayfası ve atlama geçmişi",
   "settings_navigation_title": "Gezinme ve ana sayfa",
   "settings_nsfw_blur_card_images": "Kart görsellerini de bulanıklaştır",
-  "settings_nsfw_blur_card_images_hint": "NSFW bir kitap veya mangadan oluşturulan kartlar bulanık bir kapak ya da sayfa görseli alır. Karta kaydedilen bulanık görseldir; bu yüzden NSFW’yi sonradan kapatmak oluşturulmuş kartları geri getirmez.",
+  "settings_nsfw_blur_card_images_hint": "NSFW kitap, manga ve müzikten oluşturulan kartlardaki görseller bulanık kalır. Orijinali görmek için görsele dokunun; kapatınca yeniden bulanıklaşır. Kart orijinal görseli saklar ve yalnızca Lapis ile Fushi kart şablonları onu bulanıklaştırır.",
   "settings_nsfw_blur_covers": "NSFW kapakları bulanıklaştır",
   "settings_nsfw_blur_covers_hint": "NSFW olarak işaretlenen başlıkların (uzun basma menüsü › NSFW; oyunlarda: Yetişkin başlık) ve NSFW koleksiyonundaki her şeyin kapakları kütüphanede ve “Devam et” kartlarında bulanıklaştırılır.",
   "settings_number_input_edit": "Değer gir",
