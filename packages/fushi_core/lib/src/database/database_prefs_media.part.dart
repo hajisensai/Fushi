@@ -131,6 +131,53 @@ mixin _FushiDbPrefsMedia
     return frame is _PrefTxFrame && !frame.closed ? frame : null;
   }
 
+  /// 当前 zone 所在事务里还没结束的最内一层；不在事务里、或所在事务已整个结束时为 null。
+  _PrefTxFrame? _liveTxFrame() {
+    Object? frame = Zone.current[_prefTxZoneKey];
+    while (frame is _PrefTxFrame && frame.closed) {
+      frame = frame.parent;
+    }
+    return frame is _PrefTxFrame ? frame : null;
+  }
+
+  /// 最外层事务提交之后执行 [action]：进程内的「已变更」广播一律经它发（BUG-6429）。
+  ///
+  /// 事务体里直接广播有两个错：外层可能还没提交（监听者读到旧值，之后也不再有第二次
+  /// 广播），而且监听者继承这个事务的 Zone——它异步发起的查询会落进一个很快就结束的
+  /// 事务，永远等不到结果。写库方未必知道自己外面还套着一层，所以由这里统一判：
+  ///
+  /// * 在事务里：记到这一层的帧上，随帧并给外层；最外层提交后在**事务外**的 Zone 里按
+  ///   登记顺序执行。所在的任何一层回滚，就不执行。
+  /// * 不在事务里（或所在事务已结束）：立刻在事务外执行。
+  ///
+  /// [action] 抛出不影响已经提交的事务，交给事务外的 Zone 当未处理异常报告。
+  @nonVirtual
+  void afterCommit(void Function() action) {
+    final _PrefTxFrame? frame = _liveTxFrame();
+    if (frame != null) {
+      frame.afterCommit.add(action);
+      return;
+    }
+    runOutsideTransaction(action);
+  }
+
+  /// 在事务外的 Zone 里执行 [body]：给「排进队列、稍后才跑」的写用，排队那一刻所在的事务
+  /// 到执行时多半已经结束，继承它的 Zone 就会把查询发进已结束的事务。
+  ///
+  /// 当前事务还开着时抛 [StateError]：事务外的写要等这个事务放锁，在事务里等它就是死锁；
+  /// 要在提交后做的事用 [afterCommit]。
+  @nonVirtual
+  R runOutsideTransaction<R>(R Function() body) {
+    if (_liveTxFrame() != null) {
+      throw StateError(
+        'runOutsideTransaction called inside an open transaction; '
+        'use afterCommit instead',
+      );
+    }
+    final Object? ended = Zone.current[_prefTxZoneKey];
+    return ended is _PrefTxFrame ? ended.outerZone.run(body) : body();
+  }
+
   // 行的 LWW 戳精度只有毫秒。补记当前连接的事务序号，同一毫秒的连续写和
   // 删后重建也能识别。换连接后序号不可比，回到库内行戳和内容判据。
   static const String _receiptConnection = '\u0000connection';
@@ -286,6 +333,9 @@ mixin _FushiDbPrefsMedia
   /// 还作不作数的读取方（系列归组、视频系列索引、互联清单缓存）写完紧接着读，不会拿到
   /// 作废前的内容。
   ///
+  /// [afterCommit] 登记的动作同样跟着帧走：内层成功并给外层，最外层提交、广播送达之后
+  /// 执行，抛出则丢弃。
+  ///
   /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
   /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
   ///
@@ -299,7 +349,10 @@ mixin _FushiDbPrefsMedia
     bool requireNew = false,
   }) {
     final _PrefTxFrame? parent = _openPrefTxFrame();
-    final _PrefTxFrame frame = _PrefTxFrame();
+    final _PrefTxFrame frame = _PrefTxFrame(
+      parent: parent,
+      outerZone: parent?.outerZone ?? Zone.current,
+    );
     return runZoned<Future<T>>(() async {
       final T result;
       try {
@@ -339,8 +392,22 @@ mixin _FushiDbPrefsMedia
         }
       }
       await delivered;
+      _settleAfterCommit(frame);
       return result;
     }, zoneValues: <Object?, Object?>{_prefTxZoneKey: frame});
+  }
+
+  /// 成功结束的一层：[afterCommit] 登记的动作并给还开着的外层；没有外层就是已提交，执行。
+  void _settleAfterCommit(_PrefTxFrame frame) {
+    if (frame.afterCommit.isEmpty) return;
+    final _PrefTxFrame? live = _liveTxFrame();
+    if (live != null) {
+      live.afterCommit.addAll(frame.afterCommit);
+      return;
+    }
+    for (final void Function() action in frame.afterCommit) {
+      frame.outerZone.runGuarded(action);
+    }
   }
 
   /// drift 建一层事务时从这里取「事务结束后把表更新交给谁」：交出这一层帧自己的缓冲，提交
@@ -1721,6 +1788,17 @@ mixin _FushiDbPrefsMedia
 /// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
 /// 一层事务里按执行顺序记下的偏好行写入（见 [_FushiDbPrefsMedia.transaction]）。
 final class _PrefTxFrame {
+  _PrefTxFrame({required this.parent, required this.outerZone});
+
+  /// 外面那一层（没有 = 最外层）。
+  final _PrefTxFrame? parent;
+
+  /// 最外层事务被调用时所在的 Zone，即事务之外。
+  final Zone outerZone;
+
+  /// 最外层提交后要执行的动作（[_FushiDbPrefsMedia.afterCommit]）。
+  final List<void Function()> afterCommit = <void Function()>[];
+
   /// 最外层帧的提交序号（事务体里取）；内层帧不用。
   int order = 0;
 

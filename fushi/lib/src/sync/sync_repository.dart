@@ -2011,8 +2011,8 @@ class SyncRepository implements InterconnectPairingSource {
       },
     );
     if (!changed) return after;
-    // 主库已经提交，配对列表的观察者要看见新值。
-    fushiClientUrlsRevision.value++;
+    // 配对列表的观察者要看见新值：调用方外面还套着事务时，等它提交再发。
+    _db.afterCommit(() => fushiClientUrlsRevision.value++);
     await _runAfterCommit('SyncRepository._updatePairing');
     return after;
   }
