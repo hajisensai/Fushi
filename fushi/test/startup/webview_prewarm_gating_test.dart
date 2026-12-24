@@ -129,7 +129,7 @@ void main() {
   group('main.dart 预热时机守卫', () {
     test('HeadlessInAppWebView 只在 runWebViewPrewarmWhenIdle 之内构造', () {
       final String code = maskComments(
-        File('lib/main.dart').readAsStringSync(),
+        File('lib/app_main.dart').readAsStringSync(),
       );
       final int gate = code.indexOf('runWebViewPrewarmWhenIdle(');
       final int ctor = code.indexOf('HeadlessInAppWebView(');

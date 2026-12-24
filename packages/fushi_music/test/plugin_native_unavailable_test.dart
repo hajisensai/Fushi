@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'

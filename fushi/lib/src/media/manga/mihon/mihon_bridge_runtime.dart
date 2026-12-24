@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 
 abstract class MihonBridgeRuntime

@@ -22,7 +22,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 import 'package:path/path.dart' as p;
 
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver;
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
     show backfillLibraryVideoSubtitle, subtitleSourceBlocksBackfill;

@@ -21,20 +21,15 @@ import 'dart:convert' show jsonEncode;
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/anime_source_video_path.dart';
-import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
 
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/media_server/media_server_library.dart';
-import 'package:fushi/src/media/video/online/anime_source_library.dart';
-import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 
 /// 后台补集偏好（bool，默认 true）。
 const String kVideoLibraryAutoUpdatePref = 'video_library_auto_update';
@@ -44,82 +39,18 @@ Future<int> runVideoLibraryUpdateProbe({
   required FushiDatabase database,
   required UpdateFeedPublisher feed,
   required Future<List<MediaServerConfig>> Function() loadMediaServers,
-  MihonManager? animeManager,
+  MihonExtensionHost? animeManager,
 }) async {
   int total = 0;
   if (animeManager != null) {
-    total += await _refreshAnimeSourceWorks(database, feed, animeManager);
+    total += await mihonFeature.required.refreshAnimeLibraryWorks(
+      host: animeManager,
+      database: database,
+      onAdded: (String workTitle, List<RemoteVideoInfo> added) =>
+          _publish(database, feed, workTitle, added),
+    );
   }
   total += await _refreshMediaServerWorks(database, feed, loadMediaServers);
-  return total;
-}
-
-Future<int> _refreshAnimeSourceWorks(
-  FushiDatabase database,
-  UpdateFeedPublisher feed,
-  MihonManager manager,
-) async {
-  // 一部作品取一份规格（同扩展、同源、同作品 URL 即同一部）。
-  final List<AnimeSourceBookSpec> works = <AnimeSourceBookSpec>[];
-  for (final VideoBookRow row in await VideoLibraryProjection.of(
-    database,
-  ).rows()) {
-    if (!isAnimeSourceVideoPath(
-      rootRegistry.tryResolveNullable(row.videoPath),
-    )) {
-      continue;
-    }
-    final AnimeSourceBookSpec? spec = AnimeSourceBookSpec.tryParse(
-      row.streamSpecJson,
-    );
-    if (spec == null || works.any(spec.sameWorkAs)) continue;
-    works.add(spec);
-  }
-  if (works.isEmpty) return 0;
-  // 只读库（不联网刷新仓库索引），与重开入库集同口径。
-  await manager.reload();
-  final AnimeSourceLibrary library = AnimeSourceLibrary(database: database);
-  int total = 0;
-  for (final AnimeSourceBookSpec spec in works) {
-    AnimeSourceVideoClient? client;
-    try {
-      final MangaOnlineSourceRow? sourceRow = findEnabledMihonSource(
-        manager,
-        extensionPackage: spec.extensionPackage,
-        sourceId: spec.sourceId,
-      );
-      // 扩展卸载 / 停用：这一部查不了，跳过（重开时播放页会给明确提示）。
-      if (sourceRow == null) continue;
-      final MihonSourceContext context = await manager.contextForSource(
-        sourceRow,
-      );
-      final List<MihonEpisode> episodes = await manager.animeRuntime
-          .getEpisodes(
-            context.extension,
-            context.source,
-            spec.anime,
-            preferences: context.preferences,
-          );
-      // 源返回空清单多半是源挂了 / 被拦：不当成「没有新集」以外的任何信号。
-      if (episodes.isEmpty) continue;
-      client = AnimeSourceVideoClient(
-        manager: manager,
-        context: context,
-        anime: spec.anime,
-        episodes: sortEpisodesForPlayback(episodes),
-      );
-      final List<RemoteVideoInfo> added = await library.addMissing(client);
-      total += added.length;
-      await _publish(database, feed, spec.anime.title, added);
-    } on DatabaseWorkCancelledException {
-      // 换库 / 关库（BUG-5387 审查遗留）：整轮停下，不当成这一部失败接着查下一部。
-      rethrow;
-    } on Object catch (error) {
-      debugPrint('[video-library-update] ${spec.anime.title} failed: $error');
-    } finally {
-      client?.dispose();
-    }
-  }
   return total;
 }
 

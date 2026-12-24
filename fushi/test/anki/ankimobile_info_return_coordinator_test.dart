@@ -480,7 +480,7 @@ void main() {
   // main.dart 进不了单元测试的 widget 树（页面 build 需要整套 ProviderScope），
   // 源码守卫是这层唯一可落地的自动化：回传入口必须解包、必须挂到 resumed。
   group('main.dart 回传入口（源码守卫）', () {
-    final String src = File('lib/main.dart').readAsStringSync();
+    final String src = File('lib/app_main.dart').readAsStringSync();
 
     test('不再用 is! AnkiMobileRepository 判型丢弃回调', () {
       expect(src, isNot(contains('is! AnkiMobileRepository')));

@@ -3,11 +3,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
-import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
-import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
-    show lnReaderOnlineChapterFile, readLnReaderLoadedChapter;
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_epub_assembler.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
 import 'package:path/path.dart' as p;
 
 /// HBK-AUDIT-002：缺图占位里的文件名来自章节文件（第三方 EPUB / 站点正文），

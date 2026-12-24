@@ -20,7 +20,9 @@ import '../helpers/source_guard.dart';
 void main() {
   // 一律扫**掩掉注释后**的源码：注释本身会写到这些调用名，不掩会把说明文字当成
   // 实现命中。
-  final String main = maskComments(File('lib/main.dart').readAsStringSync());
+  final String main = maskComments(
+    File('lib/app_main.dart').readAsStringSync(),
+  );
   final String titleBar = maskComments(
     File(
       'lib/src/utils/components/fushi_desktop_title_bar.dart',

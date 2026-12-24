@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 /// 现场打一个插件包：manifest + 源码 + files.json（sha256）。
@@ -110,7 +111,7 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  MusicPluginManager makeManager() => MusicPluginManager(
+  LocalMusicPluginManager makeManager() => LocalMusicPluginManager(
     ensureWritable: (String _) {},
     rootDir: root,
     vaultKey: testVaultKey,
@@ -148,12 +149,12 @@ void main() {
   );
 
   test('runtime is available on this platform', () {
-    expect(MusicPluginManager.isSupported, isTrue);
+    expect(LocalMusicPluginManager.isSupported, isTrue);
     expect(MusicPluginNative.apiVersion, 1);
   });
 
   test('inspect → install → list → typed calls → uninstall', () async {
-    final MusicPluginManager m = makeManager();
+    final LocalMusicPluginManager m = makeManager();
     final Uint8List zip = buildPlugin(manifest(), <String, String>{
       'main.js': fakeJs,
     });
@@ -254,7 +255,7 @@ void main() {
   });
 
   test('tampered install is reported by list and refused by open', () async {
-    final MusicPluginManager m = makeManager();
+    final LocalMusicPluginManager m = makeManager();
     final Uint8List zip = buildPlugin(manifest(), <String, String>{
       'main.js': fakeJs,
     });
@@ -273,7 +274,7 @@ void main() {
   });
 
   test('runaway plugin is killed and rebuilt on next use', () async {
-    final MusicPluginManager m = MusicPluginManager(
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,

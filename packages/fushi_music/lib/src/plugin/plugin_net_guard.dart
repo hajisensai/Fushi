@@ -2,15 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// 插件 HTTP 请求失败（网络 / 超时 / 授权 / 超限）；[message] 原样交给插件。
-final class MusicPluginHttpException implements Exception {
-  const MusicPluginHttpException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => message;
-}
+import '../plugin_client/plugin_runtime.dart' show MusicPluginHttpException;
 
 /// 主机名解析（测试注入假解析；缺省走系统 DNS）。
 typedef MusicPluginResolver =

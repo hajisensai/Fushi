@@ -13,9 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
-  final String mainSrc = maskComments(File('lib/main.dart').readAsStringSync());
+  final String mainSrc = maskComments(
+    File('lib/app_main.dart').readAsStringSync(),
+  );
   final int mainStart = mainSrc.indexOf(
-    'void main([List<String> args = const <String>[]])',
+    'void runFushiApp([List<String> args = const <String>[]])',
   );
   final int mainEnd = mainSrc.indexOf('class FushiReaderApp ', mainStart);
   final String mainBody = mainSrc.substring(mainStart, mainEnd);

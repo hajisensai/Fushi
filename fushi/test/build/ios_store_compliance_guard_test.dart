@@ -243,7 +243,7 @@ void main() {
         contains(
           'builder:(BuildContextcontext,Widgetnavigation)=>'
           'builtInDiscover?Consumer(builder:(BuildContextcontext,WidgetRefref,Widget?_)=>'
-          'MangaDiscoveryPage(',
+          'mihonPagesFeature.required.mangaDiscovery(',
         ),
         reason: '漫画「发现」（AniList 榜单 / 来源热门 / mokuro.moe）只在合规门开时构建。',
       );
@@ -435,21 +435,25 @@ void main() {
           'userConfiguredServersAvailable;'
           'returnMediaDiscoveryService('
           'sources:<MediaDiscoverySource>['
-          'if(builtInSources)..._builtInDiscoverySources(),'
+          'if(builtInSources)...discoveryFeature.required.builtInSources('
+          'prefs:_prefs,'
+          'httpClientFactory:_context.createDownloadHttpClient,),'
           'if(userServerSources)..._userServerDiscoverySources(),],);',
         ),
         reason: '两类源分别过各自判据，且只在这一处组装。',
       );
-      String body(String name) {
-        final int start = appModel.indexOf(
-          'List<MediaDiscoverySource>$name()=>',
-        );
+      // 内置那半边的实现不进 iOS 二进制（ios_import_graph_guard_test），单独一个文件。
+      final String install = compactCode(
+        read('lib/src/restricted/full/discovery_install.dart'),
+      );
+      String body(String source, String name) {
+        final int start = source.indexOf('List<MediaDiscoverySource>$name(');
         expect(start, greaterThanOrEqualTo(0), reason: '找不到 $name');
-        return appModel.substring(start, appModel.indexOf('];', start));
+        return source.substring(start, source.indexOf('];', start));
       }
 
-      final String builtIn = body('_builtInDiscoverySources');
-      final String userServers = body('_userServerDiscoverySources');
+      final String builtIn = body(install, 'builtInSources');
+      final String userServers = body(appModel, '_userServerDiscoverySources');
       // 内置 / 预置源（含唯一的预置地址 erogame.space）与 BT 站只在内置那半边。
       for (final String needle in <String>[
         'CoreAudioDiscoverySource(',
@@ -584,7 +588,9 @@ void main() {
       // 设置分类：section 级 visible（合规两道门）+ 浏览模块归属，正文 / 主从详情 / 搜索
       // 索引三条路径共用。
       expect(
-        compactCode(read('lib/src/settings/settings_schema_ai.dart')),
+        compactCode(
+          read('lib/src/settings/settings_schema_ai_video_download.dart'),
+        ),
         contains(
           "id:'ai.video_download',title:t.ai_video_download_section,"
           'requiresModules:const<ModuleId>[ModuleId.browse],'
@@ -883,7 +889,7 @@ void main() {
           ),
           contains(
             'OnlineSourceKind.manga||'
-            'OnlineSourceKind.anime=>MihonRuntimeFactory.isSupported,',
+            'OnlineSourceKind.anime=>mihonFeature.orNull?.hostSupported??false,',
           ),
         ),
       );
@@ -900,7 +906,7 @@ void main() {
       expect(
         sources,
         contains(
-          'MihonManager?get_animeManager=>'
+          'MihonExtensionHost?get_animeManager=>'
           'OnlineSourceKind.anime.isAvailable?_appModel.onlineSourcesHost.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
@@ -914,7 +920,7 @@ void main() {
       );
       expect(
         sources,
-        contains('finalMihonManagermanager=>_videoSlivers(manager),'),
+        contains('finalMihonExtensionHostmanager=>_videoSlivers(manager),'),
         reason: '三段的 sliver 只在拿到 manager 时才进树，门失效时整段不出现。',
       );
       expect(
@@ -935,8 +941,7 @@ void main() {
       const String gate =
           'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
-      const String use =
-          'manager:appModel.onlineSourcesHost.animeMihonManager,';
+      const String use = 'host:appModel.onlineSourcesHost.animeMihonManager,';
       expect(page, contains(gate));
       expect(page, contains(use));
       expect(
@@ -950,7 +955,7 @@ void main() {
       expect(
         page.substring(gateAt, useAt),
         allOf(
-          contains('launch=awaitbuildAnimeSourceLaunch('),
+          contains('launch=awaitmihonFeature.required.reopenAnimeBook('),
           isNot(contains('}catch(')),
         ),
         reason: '门与取用在同一个 try 里紧挨着：门不过就不会走到取用。',
@@ -1022,8 +1027,8 @@ void main() {
         compactCode(
           read('lib/src/pages/implementations/book_import_page.dart'),
         ),
-        isNot(contains('lnReaderManager')),
-        reason: '书导入页只剩本地来源，不得再取 lnReaderManager。',
+        isNot(contains('novelSourceHost')),
+        reason: '书导入页只剩本地来源，不得再取 novelSourceHost。',
       );
       final String sources = compactCode(
         read('lib/src/pages/implementations/browse_online_sources_view.dart'),
@@ -1031,18 +1036,28 @@ void main() {
       expect(
         sources,
         contains(
-          'LnReaderManager?get_novelManager=>'
-          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.lnReaderManager:null;',
+          'OnlineNovelHost?get_novelHost=>'
+          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.novelSourceHost:null;',
         ),
-        reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
+        reason: '浏览页取 novelSourceHost（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
       expect(
         sources,
-        contains('finalLnReaderManagermanager=>_novelSlivers(manager),'),
+        contains('finalOnlineNovelHosthost=>_novelSlivers(host),'),
         reason: '三段的 sliver 只在拿到 manager 时才进树，门失效时整段不出现。',
       );
       // 在线小说书的描述符会随备份恢复到 iOS：阅读器开书建取章加载器（它会拉起
-      // lnReaderManager、联网刷仓库、跑插件）也必须挂在同一个门后。
+      // 小说宿主、联网刷仓库、跑插件）也必须挂在同一个门后。
+      expect(
+        compactCode(
+          read('lib/src/pages/implementations/reader_fushi_page.dart'),
+        ),
+        contains(
+          'finalOnlineNovelFeature?onlineNovel=OnlineSourceKind.novel.isAvailable'
+          '?onlineNovelFeature.orNull:null;',
+        ),
+        reason: '阅读器只在在线小说门后取实现。',
+      );
       final String onlineBook = compactCode(
         read('lib/src/media/novel/online/lnreader_online_book.dart'),
       );
@@ -1052,7 +1067,7 @@ void main() {
           'if(!(onlineSourcesAvailable??OnlineSourceKind.novel.isAvailable))'
           '{returnnull;}',
         ),
-        reason: '阅读器开在线书时取 lnReaderManager 必须先过在线小说门。',
+        reason: '阅读器开在线书时取小说宿主必须先过在线小说门。',
       );
     });
   });
@@ -1082,7 +1097,7 @@ void main() {
         compactCode(read('lib/src/media/music/server/music_servers.dart')),
         contains(
           'if(isYoutubeMusicSourceAvailable&&app.prefsRepo.musicYoutubeEnabled)'
-          '{out.add(YoutubeMusicClient(',
+          '{out.add(youtubeMusicFeature.required.createBrowser());',
         ),
         reason: '在线来源清单里的 YouTube 浏览器只在门后建。',
       );
@@ -1223,14 +1238,14 @@ void main() {
   group('音乐在线音源插件（onlineMusicSource）', () {
     test('门只写在 music_plugin_gate.dart，消费端都只问它', () {
       final String gate = compactCode(
-        read('lib/src/media/music/plugin/music_plugin_gate.dart'),
+        read('lib/src/media/music/plugin_client/music_plugin_gate.dart'),
       );
       expect(
         gate,
         contains(
           'boolgetisMusicPluginSourcesAvailable=>'
           'StoreRestrictedCapability.onlineMusicSource.isAvailable&&'
-          'MusicPluginManager.isSupported;',
+          '(musicPluginFeature.orNull?.runtimeSupported??false);',
         ),
       );
       expect(gate, isNot(contains('Platform.isIOS')));
@@ -1268,13 +1283,13 @@ void main() {
       // iOS 也要能启停 / 排序；安装（拖放落点 + 安装按钮）仍只在本机能跑插件时出现。
       expect(
         compactCode(read('lib/src/settings/settings_schema_music.dart')),
-        isNot(contains('MusicPluginSettingsBody')),
+        isNot(contains('managementBody')),
       );
       // 歌词来源行住在 设置 › 音乐 › 歌词 子页（settings_schema_music_lyrics.dart）。
       final String musicSettings = compactCode(
         read('lib/src/settings/settings_schema_music_lyrics.dart'),
       );
-      expect(musicSettings, isNot(contains('MusicPluginSettingsBody')));
+      expect(musicSettings, isNot(contains('managementBody')));
       expect(
         musicSettings,
         contains(
@@ -1287,7 +1302,7 @@ void main() {
         musicSettings,
         contains(
           'body:(SettingsContextc)=>isMusicPluginSourcesAvailable'
-          '?MusicPluginDropTarget(',
+          '?musicPluginUiFeature.required.dropTarget(',
         ),
       );
       expect(
@@ -1351,7 +1366,9 @@ void main() {
         ),
       );
       expect(
-        compactCode(read('lib/src/media/music/plugin/music_plugins.dart')),
+        compactCode(
+          read('lib/src/media/music/plugin_client/music_plugins.dart'),
+        ),
         contains(
           'if(ref==null||host==null){throwconstMusicPluginStreamUnavailable(',
         ),
@@ -1382,14 +1399,14 @@ void main() {
     test('the gate is only in tracking_plugin_gate.dart and the app model '
         'creates the manager behind it', () {
       final String gate = compactCode(
-        read('lib/src/media/tracking/plugin/tracking_plugin_gate.dart'),
+        read('lib/src/media/tracking/tracking_plugin_gate.dart'),
       );
       expect(
         gate,
         contains(
           'boolgetisTrackingPluginsAvailable=>'
           'StoreRestrictedCapability.trackingPlugins.isAvailable&&'
-          'SharedTrackingPluginEngine.supported;',
+          '(trackingPluginFeature.orNull?.runtimeSupported??false);',
         ),
       );
       expect(gate, isNot(contains('Platform.isIOS')));
@@ -1402,7 +1419,7 @@ void main() {
     test('which implementation serves Bangumi is decided once, next to the '
         'gate (bundled plugin where plugins run, built-in Dart elsewhere)', () {
       final String gate = compactCode(
-        read('lib/src/media/tracking/plugin/tracking_plugin_gate.dart'),
+        read('lib/src/media/tracking/tracking_plugin_gate.dart'),
       );
       expect(
         gate,
@@ -1418,7 +1435,7 @@ void main() {
       final List<String> askers = <String>[
         for (final SourceFile entity in dartSourcesUnder('lib'))
           if (!entity.path.endsWith(
-                'media/tracking/plugin/tracking_plugin_gate.dart',
+                'media/tracking/tracking_plugin_gate.dart',
               ) &&
               RegExp(
                 r'^(?!\s*///).*\bisBangumiServedByPlugin\b',
@@ -1642,31 +1659,31 @@ void main() {
   });
 
   group('蓝光 AACS 解密由 aacsDecryption 门控', () {
-    test('app 用合规判据给引擎装配点赋值，引擎默认值按同一判据 fail-closed', () {
+    test('app 按合规判据交出解密实现，没装过装配的 isolate 一律不解密', () {
       expect(
         compactCode(read('lib/src/engine_bindings.dart')),
         contains(
-          'aacsDecryptionAvailable:'
-          'StoreRestrictedCapability.aacsDecryption.isAvailable,',
+          'StoreRestrictedCapability.aacsDecryption.isAvailable'
+          '?discDecryptionFeature.orNull?.createStreamDecryption():null;',
         ),
       );
-      // 门是引擎装配（EngineHostBindings）里的必填项；没装过装配的 isolate 读到的默认装配按同一判据
-      // fail-closed，转发给后台 isolate 的那份（forwardingWorker）一律不解密。
       final String bindings = compactCode(
         read(
           '../packages/fushi_engine/lib/foundation/engine_host_bindings.dart',
         ),
       );
-      expect(bindings, contains('requiredthis.aacsDecryptionAvailable,'));
+      expect(bindings, contains('requiredthis.blurayStreamDecryption,'));
       expect(
         bindings,
-        contains('aacsDecryptionAvailable:!Platform.isIOS,'),
-        reason: '没装过装配的 isolate：iOS 也必须默认不解密、不下载 KEYDB。',
+        contains(
+          'blurayStreamDecryption:constHostNotApplicable(_kUninstalled),',
+        ),
+        reason: '没装过装配的 isolate：不解密、不下载 KEYDB。',
       );
       expect(
         bindings,
-        contains('aacsDecryptionAvailable=false,'),
-        reason: '转发给后台 isolate 的装配不带解密许可',
+        contains('blurayStreamDecryption=constHostNotApplicable('),
+        reason: '转发给后台 isolate 的装配不带解密实现',
       );
       final String session = compactCode(
         read(
@@ -1677,15 +1694,12 @@ void main() {
       expect(
         session,
         contains(
-          'if(!aacsDecryptionAvailable)'
-          'throwBlurayEncryptedStreamException(path);',
+          'if(decryption==null)throwBlurayEncryptedStreamException(path);',
         ),
-        reason: '门要挡在读取 / 下载播放配置之前。',
+        reason: '没有实现时如实报加密。',
       );
-      final int gate = session.indexOf('if(!aacsDecryptionAvailable)');
-      final int load = session.indexOf('loadAacsConfiguration(');
-      expect(gate, greaterThanOrEqualTo(0));
-      expect(load, greaterThan(gate));
+      // 密钥查找 / 下载只在受限实现里，会话自己碰不到。
+      expect(session, isNot(contains('aacs_configuration.dart')));
     });
   });
 }

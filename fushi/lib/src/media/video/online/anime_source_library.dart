@@ -14,8 +14,6 @@
 /// 从此是普通本地视频，进度与合集归属不变。
 library;
 
-export 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -41,8 +39,8 @@ import 'package:crypto/crypto.dart' show sha1;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/video/online/anime_source_launch.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
@@ -51,8 +49,7 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteDownloadCancelled;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-
-export 'package:fushi/src/media/video/online/anime_source_launch.dart';
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
 
 /// 一集的可读标签（`videoPath` 末段 / 下载文件名）：作品名 - E03。
 String animeSourceEpisodeLabel(MihonAnime anime, MihonEpisode episode) {

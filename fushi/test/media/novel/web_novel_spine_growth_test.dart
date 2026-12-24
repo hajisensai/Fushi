@@ -10,7 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_epub_assembler.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:path/path.dart' as p;

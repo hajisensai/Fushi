@@ -17,7 +17,8 @@ import 'package:fushi/src/pages/implementations/music/music_unified_search.dart'
     show kMusicSearchDebounce, kMusicSearchLocalSource;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/music_plugin_host.dart'
+    show LocalMusicPluginManager;
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/memory_prefs.dart';
@@ -89,7 +90,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..musicHost.wireMusicPluginManagerForTesting(
-        MusicPluginManager(
+        LocalMusicPluginManager(
           ensureWritable: (String _) {},
           rootDir: Directory(
             '${Directory.systemTemp.path}/fushi-music-devices-no-plugins',

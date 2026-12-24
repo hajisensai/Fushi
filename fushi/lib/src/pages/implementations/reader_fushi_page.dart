@@ -52,12 +52,13 @@ import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
-import 'package:fushi/src/media/novel/online/lnreader_downloaded_book_images.dart';
-import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
-import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images_notice.dart';
-import 'package:fushi/src/media/novel/online/reader_missing_images_wiring.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images_notice.dart';
+import 'package:fushi/src/media/novel/online_book/reader_missing_images_wiring.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
+import 'package:fushi/src/restricted/online_novel_feature.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/media/novel/web/web_novel_library.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
@@ -2975,13 +2976,18 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       uid: bookRow?.uid,
       format: bookRow == null ? null : BookFormat.parseOrEpub(bookRow.format),
     );
+    // 描述符会随备份恢复到不带在线小说源的平台（iOS / 无 headless WebView）：那里不取章、
+    // 不补图，书退化成普通书（没取过的章停在占位页）。
+    final OnlineNovelFeature? onlineNovel = OnlineSourceKind.novel.isAvailable
+        ? onlineNovelFeature.orNull
+        : null;
     _session.adoptOnline(
       chapterLoader:
-          lnReaderOnlineChapterLoaderFor(
+          onlineNovel?.chapterLoaderFor(
             row: bookRow,
             extractDir: extractDir,
             database: db,
-            manager: () => appModelNoUpdate.onlineSourcesHost.lnReaderManager,
+            host: () => appModelNoUpdate.onlineSourcesHost.novelSourceHost,
           ) ??
           webNovelChapterLoaderFor(
             row: bookRow,
@@ -2994,12 +3000,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         final OnlineNovelMissingImagesRetrier? retrier =
             readerMissingImagesRetrierFor(
               chapterLoader: chapterLoader,
-              downloadedBookImages: () => lnReaderDownloadedBookImagesFor(
+              downloadedBookImages: () => onlineNovel?.downloadedBookImagesFor(
                 row: bookRow,
                 extractDir: extractDir,
                 database: db,
-                manager: () =>
-                    appModelNoUpdate.onlineSourcesHost.lnReaderManager,
+                host: () => appModelNoUpdate.onlineSourcesHost.novelSourceHost,
               ),
             );
         return retrier == null ? null : _createOnlineMissingImages(retrier);

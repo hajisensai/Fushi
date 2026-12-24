@@ -7,6 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
@@ -34,22 +35,6 @@ List<String>? aacsStandardConfigurationsForTesting;
 /// Its fv_download.php?reduced endpoint redirects to this same-host archive.
 const String aacsConfigurationDownloadUrl =
     'https://fvonline-db.bplaced.net/export/keydb_red.zip';
-
-enum AacsConfigurationError {
-  missingConfiguration,
-  networkFailure,
-  unsupportedDisc,
-  discNotMatched,
-  invalidConfiguration,
-}
-
-class AacsConfigurationException implements Exception {
-  const AacsConfigurationException(this.code);
-  final AacsConfigurationError code;
-
-  @override
-  String toString() => 'AacsConfigurationException(${code.name})';
-}
 
 /// 只约束**下载来**的压缩包解出的大小（不可信网络输入防解压炸弹）；
 /// 本地 KEYDB 走流式扫描，不设大小上限。

@@ -24,8 +24,6 @@ export 'package:fushi_core/fushi_core.dart' show StorageRootId;
 import 'package:fushi_anki/fushi_anki_core.dart' show kAnkiMediaStagingDirName;
 import 'package:fushi_core/fushi_core.dart'
     show ManagedArea, ManagedAreaTable, StorageRootId, kManagedFileRoots;
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show kEmbeddedTorrentFastResumeDirName;
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
     show kInterconnectSyncDataDirName, kInterconnectVideoFingerprintsFileName;
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart'
@@ -35,6 +33,15 @@ import 'package:path/path.dart' as p;
 /// 书库正文目录 `fushi_books` 的存量旧名（W2-7：启动就地改名，改名失败时仍可能留在
 /// 磁盘上；数据根搬迁、存储页、证据探测都必须继续认它）。
 const String kLegacyBooksDirectoryName = 'hoshi_books';
+
+/// resume 目录名（`<documents>/anime_downloads/<这个>`），app 侧派生内置引擎
+/// resume 目录与数据根迁移改写 resume 时共用。
+const String kEmbeddedTorrentFastResumeDirName = 'resume';
+
+/// 数据目录搬走后，对一批「记着绝对路径的控制文件」做的一次改写；后续步骤失败时整批写回原字节。
+abstract interface class DataRootPathRebase {
+  Future<void> revert();
+}
 
 /// 协议 3 复习库的文件名（与主库 `fushi.db` 同目录；冻结名）。新代迁移后它原位封存、不删。
 const String kSrsDatabaseFileName = 'srs.db';

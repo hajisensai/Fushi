@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';

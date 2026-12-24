@@ -23,24 +23,21 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
-import 'package:fushi_engine/media/video/acquisition/video_acquisition_prefs.dart'
-    show readVideoDownloadSkipExtras;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry_source.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry_source.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart'
     show AutomaticSubtitleAligner;
+import 'package:fushi_engine/media/video/video_download_preferences.dart';
 
 export 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show
         DownloadEmbeddedCheckpoint,
         DownloadOnlyCompletedHandler,
-        DownloadReleaseAudioHandOff,
-        DownloadReleaseCompanionsRelocated,
         VideoDownloadPipelineHooks;
 
 /// 内置引擎保留登记里 downloadJobs 这一类持有者的全量变了（[watchEmbeddedTorrentResumeIds]：

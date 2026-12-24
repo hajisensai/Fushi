@@ -114,7 +114,7 @@ void main() {
 
   test('系统窗口材质下发接的是窗口材质判据，不是组件材质档', () {
     expect(
-      File('lib/main.dart').readAsStringSync(),
+      File('lib/app_main.dart').readAsStringSync(),
       contains('syncWindowSystemBackdrop('),
       reason: 'main.dart 必须经设计系统层下发系统窗口材质',
     );

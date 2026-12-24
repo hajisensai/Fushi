@@ -93,7 +93,7 @@ void main() {
     });
 
     test('startup path opens NO audio stream (BUG-1690)', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       // 启动路径不得出现任何查词播放器预热/播放调用：启动开音频输出流会打断
       // 其他 app 正在播的音乐（iOS 会话激活 / 蓝牙多点抢输出）。
       for (final String banned in <String>[

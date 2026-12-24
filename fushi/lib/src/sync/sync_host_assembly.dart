@@ -4,13 +4,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/restricted/downloads_feature.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/restricted/music_plugin_feature.dart';
+import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
-import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
@@ -63,7 +66,7 @@ import 'package:fushi_engine/sync/online_library_sync.dart'
 import 'package:fushi_engine/sync/online_manga_host_reader.dart'
     show OnlineMangaHostReader;
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver;
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -97,7 +100,6 @@ import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
-import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart'
     show AppInterconnectSourceShareHost;
 import 'package:fushi/src/sync/game_stream_library_host.dart';
@@ -112,8 +114,7 @@ import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/sync/video_remote_library_port.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart'
     show AppMusicHostVideoMatcher, MusicVideoService;
@@ -336,7 +337,20 @@ class SyncHostAssembly extends ChangeNotifier
   DictionaryRepository get _dictRepo => _context.dictRepo;
   DictionaryLookupService get _dictionaryLookup => _context.dictionaryLookup;
   MediaHistoryRepository get _mediaHistory => _context.mediaHistoryRepo;
-  DownloadCenterHost get _downloadCenter => _context.downloadCenter;
+  DownloadCenter get _downloadCenter => _context.downloadCenter;
+
+  /// 代下载 / 订阅 / 出借引擎的模块工厂；本构建不带下载中心（iOS）时这几项不适用。
+  HostSlot<T Function()> _downloadHostModule<T extends Object>(
+    T Function() Function(DownloadHostModules modules) pick,
+  ) {
+    final DownloadsFeature? feature = downloadsFeature.orNull;
+    return feature == null
+        ? HostNotApplicable<T Function()>('本构建不带下载中心（App Store 合规）')
+        : HostProvided<T Function()>(
+            pick(feature.hostModules(_downloadCenter)),
+          );
+  }
+
   OnlineSourcesHost get _onlineSources => _context.onlineSourcesHost;
   MusicHost get _musicHost => _context.musicHost;
   AudiobookSessionHost get _audiobookHost => _context.audiobookHost;
@@ -469,15 +483,15 @@ class SyncHostAssembly extends ChangeNotifier
           return jobs;
         },
       ),
-      downloadsFactory: HostProvided<HostDownloadHost Function()>(
-        () => _downloadCenter.appDownloadHost,
+      downloadsFactory: _downloadHostModule(
+        (DownloadHostModules modules) => modules.downloads,
       ),
-      subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>(
-        () => _downloadCenter.appDownloadHost.subscriptions,
+      subscriptionsFactory: _downloadHostModule(
+        (DownloadHostModules modules) => modules.subscriptions,
       ),
       // 把本机 BT 引擎借给已配对设备（对端「下载后端 = 互联设备」）。
-      torrentEngineFactory: HostProvided<HostTorrentEngine Function()>(
-        () => _downloadCenter.appPeerTorrentEngine,
+      torrentEngineFactory: _downloadHostModule(
+        (DownloadHostModules modules) => modules.torrentEngine,
       ),
       // AI 助手会话：手机经互联把「下载 xxx」交给本机，用本机的 AI 指派 / 资源
       // 搜索 / 下载管线办（装配与首页对话页入口同一份）；另有整场 AI 助手会话
@@ -600,7 +614,7 @@ class SyncHostAssembly extends ChangeNotifier
       // （合规门 / 原生库）时不接线；开关与「我的设备」判据同来源共享，按请求现读。
       pluginRelayHost: HostProvided<InterconnectPluginRelayHost? Function()>(
         () => isMusicPluginSourcesAvailable
-            ? AppMusicPluginRelayHost(
+            ? musicPluginFeature.required.createRelayHost(
                 manager: () => _musicHost.musicPluginManager,
                 enabled: () => SyncRepository(
                   _context.database,
@@ -608,7 +622,6 @@ class SyncHostAssembly extends ChangeNotifier
                 isOwnerDevicePeer: (String token) => SyncRepository(
                   _context.database,
                 ).isOwnerDevicePeerToken(token),
-                httpClientFactory: createAppHttpClient,
                 sharedItems: () => SyncRepository(
                   _context.database,
                 ).getInterconnectSourceShareHostItems(),

@@ -14,7 +14,7 @@ void main() {
   final String nav = File(
     'lib/src/shortcuts/global_navigation.dart',
   ).readAsStringSync();
-  final String main = File('lib/main.dart').readAsStringSync();
+  final String main = File('lib/app_main.dart').readAsStringSync();
   final String home = File(
     'lib/src/pages/implementations/home_page.dart',
   ).readAsStringSync();

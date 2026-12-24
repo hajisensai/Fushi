@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
@@ -182,22 +181,9 @@ String normalizeQbBackendAddress(String raw) {
   return '$scheme://$authority$path';
 }
 
-/// 内置下载器本机安装身份的偏好键（[generateVideoDownloadInstallationId] 生成的值；
+/// 内置下载器本机安装身份的偏好键（[generateInstallationUuid] 生成的值；
 /// 第一次需要时生成并持久化，之后只读复用）。键名冻结。
 const String kVideoDownloadEmbeddedInstallationIdPrefKey =
     'video_download_embedded_installation_id';
-
-String generateVideoDownloadInstallationId({Random? random}) {
-  final Random source = random ?? Random.secure();
-  final List<int> bytes = List<int>.generate(16, (_) => source.nextInt(256));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  final String hex = bytes
-      .map((int value) => value.toRadixString(16).padLeft(2, '0'))
-      .join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
-      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
-      '${hex.substring(20)}';
-}
 
 String _sha256(String value) => sha256.convert(utf8.encode(value)).toString();

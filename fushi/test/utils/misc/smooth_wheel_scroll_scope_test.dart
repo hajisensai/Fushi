@@ -541,7 +541,7 @@ void main() {
 
   test('主 app 与弹窗词典的根部都挂了本层', () {
     for (final String path in <String>[
-      'lib/main.dart',
+      'lib/app_main.dart',
       'lib/popup_main.dart',
     ]) {
       expect(

@@ -16,7 +16,7 @@ import 'package:test/test.dart';
 /// wiring at the source level so a future refactor can't silently drop one of
 /// the three fixes.
 void main() {
-  String readMain() => File('lib/main.dart').readAsStringSync();
+  String readMain() => File('lib/app_main.dart').readAsStringSync();
 
   String openExternalVideoBody() {
     final String src = readMain();
@@ -25,7 +25,7 @@ void main() {
     expect(
       start,
       isNonNegative,
-      reason: '_openExternalVideo must exist in lib/main.dart',
+      reason: '_openExternalVideo must exist in lib/app_main.dart',
     );
     // Grab a generous window covering the whole method body.
     final int end = src.indexOf(

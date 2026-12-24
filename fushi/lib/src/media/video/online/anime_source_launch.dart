@@ -10,9 +10,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
 
 /// 没入库的在线集按重开规格 [spec] 起播（收藏时记下的 `FavoriteSentence.originLocator`，
 /// 收藏夹 / 手机遥控跳回源条目用）：只有这一集，不联网拉剧集列表；[bookUid] 是收藏
@@ -105,14 +106,4 @@ launchAnimeSourceMembers({
     members: infos,
     startIndex: startIndex < 0 ? 0 : startIndex,
   );
-}
-
-/// 在线行重开不了：扩展被卸载 / 停用，或行上的规格坏了。
-class AnimeSourceLaunchUnavailable implements Exception {
-  const AnimeSourceLaunchUnavailable(this.message);
-
-  final String message;
-
-  @override
-  String toString() => 'AnimeSourceLaunchUnavailable: $message';
 }

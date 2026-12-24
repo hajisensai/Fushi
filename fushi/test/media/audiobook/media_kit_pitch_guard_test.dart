@@ -17,7 +17,7 @@ import 'package:test/test.dart';
 /// 源码扫描守卫钉住这条启动配置不被回归删除 / 改回 true（与 BUG-031/034 同范式）。
 void main() {
   test('main.dart disables JustAudioMediaKit pitch before init (BUG-070)', () {
-    final String src = File('lib/main.dart').readAsStringSync();
+    final String src = File('lib/app_main.dart').readAsStringSync();
 
     // 必须显式把 pitch 设为 false（默认 true 会走崩溃的 af 滤镜重配路径）。
     expect(

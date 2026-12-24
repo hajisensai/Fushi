@@ -7,8 +7,8 @@ import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_challenge.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_gate.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cookie_jar.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 /// BUG-2522：漫画源登录页 / Cloudflare 挑战页在「界面整体缩放」≠ 1 时整页发糊。
 ///

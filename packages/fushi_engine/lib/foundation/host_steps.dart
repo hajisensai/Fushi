@@ -63,6 +63,16 @@ enum HostStepFailurePolicy {
   retryByConsumer,
 }
 
+/// 已实现、但实现随某个功能走而**本构建不带那个功能**的步骤（iOS 不带下载中心，见
+/// `docs/agent/ios-store-split.md`）：执行器跳过、不记账本，要搬的旧文件原样留在盘上。
+final class AbsentHostStep extends HostStep {
+  /// 见字段。
+  const AbsentHostStep(super.id, this.reason);
+
+  /// 为什么本构建没有它。
+  final String reason;
+}
+
 /// 已实现的步骤（崩溃纪律见库文档）。
 abstract base class FileHostStep extends HostStep {
   /// 见字段。
@@ -114,6 +124,7 @@ final class HostStepReport {
     required this.applied,
     required this.alreadyDone,
     required this.pending,
+    this.absent = const <V183HostStepId>[],
     required this.failed,
   });
 
@@ -125,6 +136,9 @@ final class HostStepReport {
 
   /// 还没实现、被跳过的步骤。
   final List<V183HostStepId> pending;
+
+  /// 本构建不带对应功能、被跳过的步骤（[AbsentHostStep]）。
+  final List<V183HostStepId> absent;
 
   /// 本次失败、按 [HostStepFailurePolicy.retryByConsumer] 隔离下来的步骤（其余步骤照常
   /// 跑完）。宿主负责上报，消费端负责重试。
@@ -222,11 +236,14 @@ final class HostStepRunner {
     final List<V183HostStepId> applied = <V183HostStepId>[];
     final List<V183HostStepId> alreadyDone = <V183HostStepId>[];
     final List<V183HostStepId> pending = <V183HostStepId>[];
+    final List<V183HostStepId> absent = <V183HostStepId>[];
     final List<HostStepFailure> failed = <HostStepFailure>[];
     for (final HostStep step in steps) {
       switch (step) {
         case PendingHostStep():
           pending.add(step.id);
+        case AbsentHostStep():
+          absent.add(step.id);
         case FileHostStep():
           try {
             switch (await _runShared(step)) {
@@ -247,6 +264,7 @@ final class HostStepRunner {
       applied: applied,
       alreadyDone: alreadyDone,
       pending: pending,
+      absent: absent,
       failed: failed,
     );
   }
@@ -260,6 +278,9 @@ final class HostStepRunner {
       return switch (step) {
         PendingHostStep() => Future<HostStepOutcome>.error(
           StateError('host step ${id.id} is not implemented (${id.owner})'),
+        ),
+        AbsentHostStep(:final String reason) => Future<HostStepOutcome>.error(
+          StateError('host step ${id.id} is not in this build ($reason)'),
         ),
         FileHostStep() => _runShared(step),
       };

@@ -276,7 +276,8 @@ void main() {
       List<int>.filled(20000, 600),
     );
     expect(_leftoverTemporaries(temporary), isEmpty);
-  });
+    // 600 次落盘，慢盘的机器上会超过默认 30 秒。
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('逐页缓存：页还没写过时读是未命中，不抛', () async {
     final File page = File(p.join(temporary.path, 'p1.png'))

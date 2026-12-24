@@ -1,4 +1,4 @@
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart'
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart'
     show VideoSubtitleRegistry;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';

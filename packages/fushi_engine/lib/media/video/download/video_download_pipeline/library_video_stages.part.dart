@@ -21,7 +21,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
   /// 「下载时跳过特典」：下载途中把特典文件的优先级设成 skip，并把整份文件
   /// 选择落成文件行（特典 `selected: false` + `kind: 'extra'`）。完成判定、
   /// [VideoDownloadPipelineService._recordBackendFileRows]、整理排除都按「有被跳过的行」处理它；重新
-  /// 投递与删除则仍当整颗 torrent（见 [_hasUserFileSelection]）。
+  /// 投递与删除则仍当整颗 torrent（见 [hasUserVideoDownloadFileSelection]）。
   ///
   /// 只决定一次：任务一旦有文件行（手动选择、或上一轮已决定）就不再重判，
   /// 用户中途关掉开关也不会把已跳过的特典再拉回来——已决定跳过的，后端任务
@@ -90,7 +90,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
             originalRelativePath: Value<String>(file.name),
             currentRelativePath: Value<String>(file.name),
             // 'extra' 把「自动跳过的特典」与用户亲手取消选择的文件区分开，
-            // 见 [_isAutoSkippedExtraRow]。
+            // 见 [isAutoSkippedVideoDownloadExtraRow]。
             kind: Value<String>(
               !extras.contains(file.index) ? 'other' : 'extra',
             ),
@@ -120,7 +120,8 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
   ) async {
     final List<int> skipped = <int>[
       for (final VideoDownloadJobFileRow row in rows)
-        if (_isAutoSkippedExtraRow(row) && row.backendFileIndex != null)
+        if (isAutoSkippedVideoDownloadExtraRow(row) &&
+            row.backendFileIndex != null)
           row.backendFileIndex!,
     ]..sort();
     if (skipped.isEmpty) {

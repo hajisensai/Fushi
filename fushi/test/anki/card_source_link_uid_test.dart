@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/online/anime_source_video_client.dart'
+import 'package:fushi/src/media/video/anime_source_book_spec.dart'
     show kAnimeSourceVideoIdPrefix;
 import 'package:fushi_anki/fushi_anki.dart';
 

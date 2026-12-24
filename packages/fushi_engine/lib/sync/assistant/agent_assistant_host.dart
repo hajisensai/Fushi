@@ -56,8 +56,6 @@ import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
-import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart'
-    show kHostAssistantReasonDisabled;
 
 /// 能力位里 AI 助手工具集的键：`{source, count}`。`source` = 谁描述的操作
 /// （`app` / `server`），`count` = 当前可用的操作数（不含元工具）。

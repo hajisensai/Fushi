@@ -46,7 +46,7 @@ _Surface _web(String why, {bool createsLoginWindows = false}) =>
 
 /// 登记表：`fushi/` 下的相对路径 → 内容来源。
 final Map<String, _Surface> _surfaces = <String, _Surface>{
-  'lib/main.dart': _host('启动预热 about:blank'),
+  'lib/app_main.dart': _host('启动预热 about:blank'),
   'lib/src/anki/anki_field_value_view.dart': _untrusted('导入牌组的字段 HTML'),
   'lib/src/anki/anki_video_template_page.dart': _host('自家视频卡模板预览，JS 关闭'),
   'lib/src/anki/lapis_style_editor_page.dart': _host('自家 Lapis 样式预览'),
@@ -59,7 +59,7 @@ final Map<String, _Surface> _surfaces = <String, _Surface>{
   'lib/src/media/manga/cookie/cloudflare_challenge_page.dart': _web(
     'Cloudflare 验证页',
   ),
-  'lib/src/media/manga/mihon/mihon_web_login_page.dart': _web('Mihon 源登录页'),
+  'lib/src/media/manga/cookie/source_web_login_page.dart': _web('Mihon 源登录页'),
   'lib/src/media/manga/reader/manga_fushi_page.dart': _host(
     '漫画阅读器外壳（自家 HTML + 图片）',
   ),
@@ -84,9 +84,7 @@ final Map<String, _Surface> _surfaces = <String, _Surface>{
   'lib/src/pages/implementations/dictionary_popup_webview.dart': _untrusted(
     '导入词典的条目 HTML',
   ),
-  'lib/src/pages/implementations/music/music_plugin_login.dart': _web(
-    '音乐插件登录页',
-  ),
+  'lib/src/media/music/plugin/music_plugin_login.dart': _web('音乐插件登录页'),
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': _host(
     '歌词覆盖层（自家 HTML）',
   ),

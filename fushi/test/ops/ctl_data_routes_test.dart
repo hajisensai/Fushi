@@ -1,3 +1,4 @@
+import 'package:fushi/src/ops/ctl_download_wire.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';

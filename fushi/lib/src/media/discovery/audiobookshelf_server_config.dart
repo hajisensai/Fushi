@@ -13,8 +13,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 
 /// 一台 ABS 服务器。
 class AudiobookshelfServerConfig {

@@ -54,7 +54,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_engine/media/video/metadata/absolute_episode_alignment.dart'
     show resolveAbsoluteEpisodeOverrides;
 import 'package:fushi_engine/media/video/metadata/zero_based_episode_alignment.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart';
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show hasCanonicalVideoMetadataIdentity;
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';

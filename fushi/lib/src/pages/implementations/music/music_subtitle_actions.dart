@@ -36,7 +36,7 @@ import 'package:fushi/src/media/music/music_remote_tracks.dart'
         musicServerKindStorable;
 import 'package:fushi/src/media/music/server/music_server_play_item.dart'
     show musicServerPlayItem;
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show isMusicPluginPath, musicPluginPlaybackHost;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'

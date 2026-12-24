@@ -1,10 +1,12 @@
 import 'dart:convert';
 
+import 'package:fushi/src/restricted/downloads_ops_feature.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show AiAgentActionsCompanion, FushiDatabase;
 
+import 'package:fushi/src/restricted/music_plugin_ops_feature.dart';
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
 
@@ -22,8 +24,6 @@ import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
-import 'package:fushi/src/ops/ctl_download_job_routes.dart';
-import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
 import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
@@ -32,16 +32,18 @@ import 'package:fushi/src/ops/ctl_game_routes.dart';
 import 'package:fushi/src/ops/ctl_game_hook_code_routes.dart';
 import 'package:fushi/src/ops/ctl_library_archive_routes.dart';
 import 'package:fushi/src/ops/ctl_library_routes.dart';
-import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
 import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
-import 'package:fushi/src/ops/ctl_video_discovery_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
+import 'package:fushi/src/ops/ctl_playback_routes.dart';
+import 'package:fushi/src/restricted/online_ops_feature.dart';
+import 'package:fushi/src/restricted/video_discovery_ops_feature.dart';
 
 /// 全部按域注册的路由，外加操作目录的通用面（`/api/admin/ops*`，`fushi_cli op`）。
 ///
@@ -119,17 +121,20 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildProfileComboOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
-    ..._routesOf(buildDownloadJobOps(context)),
-    ..._routesOf(buildDownloadSubscriptionOps(context)),
+    ..._routesOf(downloadsOpsFeature.orNull?.ops(context) ?? const <FushiOp>[]),
     ..._routesOf(buildRestorePointOps(context)),
-    ...buildOnlineCtlRoutes(context),
+    ...?onlineOpsFeature.orNull?.routes(context),
+    ...buildPlaybackCtlRoutes(context),
+    ...buildAiDownloadCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
-    ..._routesOf(buildVideoDiscoveryOps(kit)),
+    ..._routesOf(videoDiscoveryOps.orNull?.call(kit) ?? const <FushiOp>[]),
     ...buildGameCtlRoutes(context),
     ..._routesOf(buildGameOcrOps(context)),
     ...buildGameHookCodeCtlRoutes(context),
     ...buildMusicCtlRoutes(context),
     ...buildMusicImportCtlRoutes(context),
+    // 本机插件管理：实现不在包里的构建（iOS）就没有这几条路由。
+    ...?musicPluginOpsFeature.orNull?.routes(context),
     ...buildSrsCtlRoutes(context),
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),

@@ -11,6 +11,7 @@ import 'package:fushi/src/models/app_model.dart'
 import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi_platform/fushi_channels.dart'
     show debugNoNativeChannelHost;
@@ -95,6 +96,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
   installEngineHostBindings();
   SettingMap.debugOverride = SettingMap.empty;
+  installRestrictedFeatures();
   installFakeInAppWebViewPlatform();
   installInMemorySharedPreferences();
   installToleranceGoldenComparator();

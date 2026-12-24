@@ -8,8 +8,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 
 /// 一个 AList / OpenList 站点。
 class AListSiteConfig {

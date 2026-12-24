@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -102,10 +103,10 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  Future<(MusicPluginManager, MusicPluginSource)> install({
+  Future<(LocalMusicPluginManager, MusicPluginSource)> install({
     bool browse = true,
   }) async {
-    final MusicPluginManager m = MusicPluginManager(
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -132,7 +133,7 @@ void main() {
   }
 
   test('schema：坏项 / 重复 id / 空单选丢弃', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginBrowseSchema schema = await src.browseSchema();
     expect(schema.facets.map((MusicPluginBrowseOption f) => f.id), <String>[
       'tag',
@@ -150,7 +151,7 @@ void main() {
   });
 
   test('list：条件原样传给插件、坏条目丢弃、hasMore 续页、越权封面清空', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     const MusicPluginTag whisper = MusicPluginTag(
       facet: 'tag',
       id: '12',
@@ -189,7 +190,7 @@ void main() {
   });
 
   test('HBK-AUDIT-026：空页（坏条目丢光）不改插件的 hasMore，下一页照常取得到', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     const MusicPluginBrowseQuery q = MusicPluginBrowseQuery(sort: 'gap');
     final MusicPluginBrowseResult p0 = await src.browseList(q, pageSize: 2);
     expect(p0.items, isEmpty);
@@ -288,7 +289,7 @@ void main() {
   });
 
   test('catalog：facet 按请求记、按 id 去重、负计数当缺失、query 透传', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginPage<MusicPluginCatalogEntry> page = await src
         .browseCatalog('tag', query: ' 耳 ');
     expect(page.items.map((MusicPluginCatalogEntry e) => e.tag.id), <String>[
@@ -304,7 +305,7 @@ void main() {
   });
 
   test('album：可点标签去重、结构化信息、关联作品不递归、曲目分组', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final ({MusicPluginAlbum album, List<MusicPluginTrack> tracks}) r =
         await src.album('RJ1');
     final MusicPluginAlbum a = r.album;
@@ -332,7 +333,7 @@ void main() {
   });
 
   test('home：声明 browse 时段带「查看全部」条件，坏条件丢弃', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final List<MusicPluginHomeSection> secs = await src.home();
     final MusicPluginBrowseQuery? more = secs.first.more;
     expect(more, isNotNull);
@@ -344,7 +345,7 @@ void main() {
   });
 
   test('home：没声明 browse 的插件不认「查看全部」条件', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install(
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install(
       browse: false,
     );
     final List<MusicPluginHomeSection> secs = await src.home();

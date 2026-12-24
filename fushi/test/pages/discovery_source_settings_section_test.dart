@@ -12,6 +12,7 @@ import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/bt_site_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/discovery_source_settings_section.dart';
 

@@ -1,7 +1,6 @@
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadSubtitlePolicy;
 import 'package:fushi_engine/media/video/download/video_download_subscription_filter.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
     show kVideoSubscriptionTitleExcludeKey, kVideoSubscriptionTitleIncludeKey;

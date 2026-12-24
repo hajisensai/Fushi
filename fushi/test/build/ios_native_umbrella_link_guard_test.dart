@@ -106,7 +106,17 @@ void main() {
         );
         expect(
           workflow,
-          contains(check.replaceFirst('fushi_p2p/', 'fushi_compute/')),
+          // iOS 产物那几条带 `--ios`（不编 aacs / torrent 特性）。
+          contains(
+            RegExp(
+              RegExp.escape(
+                check.replaceFirst('fushi_p2p/', 'fushi_compute/'),
+              ).replaceFirstMapped(
+                RegExp(r'verify_abi\\\.sh"?'),
+                (Match m) => '${m[0]}(?: --ios)?',
+              ),
+            ),
+          ),
           reason: '$path：「$check」只核对了 fp2p_*，缺 ffc_*',
         );
       }

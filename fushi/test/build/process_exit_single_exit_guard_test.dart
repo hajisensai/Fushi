@@ -76,7 +76,9 @@ void main() {
   });
 
   test('关窗退出链第一条语句（任何 await 之前）就写退出意图', () {
-    final String main = maskComments(File('lib/main.dart').readAsStringSync());
+    final String main = maskComments(
+      File('lib/app_main.dart').readAsStringSync(),
+    );
     final String body = methodBody(
       main,
       'Future<void> _flushAndExitForWindowClose() async',

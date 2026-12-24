@@ -8,6 +8,9 @@
 /// 曲目行、播放项构造、「来源」页的排序与显示开关都复用服务器来源那一套。YouTube 没有专辑 /
 /// 艺人 / 歌单树，这些接口恒回空；推荐 / 浏览页不列它（app 侧 `musicServerHasBrowse`）。
 ///
+/// 商店受限实现，iOS 二进制不带它（`docs/agent/ios-store-split.md`）；播放路径 / 视频 id 的解析是
+/// 中性的（旧收藏与历史在 iOS 上照样要读），在 `../youtube_music_identity.dart`。
+///
 /// 播放项路径是 `fushi-music-youtube://video/<videoId>`——与插件曲目同一思路的**只认身份的占位**：
 /// googlevideo 直链几小时就过期，真正的地址在 mpv 后端打开这一首时才经
 /// [resolveYoutubeAudioStream] 取，每次重开自然刷新。
@@ -16,37 +19,8 @@
 library;
 
 import 'package:fushi_engine/media/music/server/music_server.dart';
+import 'package:fushi_engine/media/music/youtube_music_identity.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
-
-/// YouTube 音源曲目播放路径的 scheme。
-const String kYoutubeMusicScheme = 'fushi-music-youtube';
-
-/// 浏览器的 [MusicServerBrowser.serverId]（来源排序 / 启停偏好里的 key 由 app 侧派生）。
-const String kYoutubeMusicServerId = 'youtube';
-
-final RegExp _videoIdPattern = RegExp(r'^[A-Za-z0-9_-]{11}$');
-
-/// YouTube 视频 id → 音乐播放路径（host 固定为 `video`：URI host 会被规范成小写，而 videoId
-/// 区分大小写，所以 id 放在路径段里）。
-String youtubeMusicTrackPath(String videoId) => Uri(
-  scheme: kYoutubeMusicScheme,
-  host: 'video',
-  pathSegments: <String>[videoId],
-).toString();
-
-/// 音乐播放路径 → YouTube 视频 id；不是 YouTube 音源曲目返回 null。
-String? youtubeMusicVideoIdFromPath(String path) {
-  if (!path.startsWith('$kYoutubeMusicScheme://')) return null;
-  final Uri? uri = Uri.tryParse(path);
-  if (uri == null || uri.host != 'video' || uri.pathSegments.length != 1) {
-    return null;
-  }
-  final String id = uri.pathSegments.single;
-  return _videoIdPattern.hasMatch(id) ? id : null;
-}
-
-bool isYoutubeMusicTrackPath(String path) =>
-    youtubeMusicVideoIdFromPath(path) != null;
 
 /// 标题里描述「视频形态」的括注（`(Official Video)`、`【MV】`、`[Lyrics]` …）：去掉后歌词来源
 /// 按「歌名 + 艺人」才查得到。只认带这些词的括注，`(feat. X)`、`(Remix)` 这类属于歌名本身的保留。
@@ -158,7 +132,7 @@ class YoutubeMusicClient implements MusicServerBrowser {
   /// 按 [youtubeThumbnailFallbackUrl] 退到恒存在的 `mqdefault`（图片磁盘缓存、下载封面都接了）。
   @override
   Uri? coverUri(String? coverRef, {int size = kMusicServerCoverSize}) =>
-      coverRef == null || !_videoIdPattern.hasMatch(coverRef)
+      coverRef == null || !isYoutubeMusicVideoId(coverRef)
       ? null
       : Uri.parse(youtubeHdThumbnailUrl(coverRef));
 

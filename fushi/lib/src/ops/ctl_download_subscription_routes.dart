@@ -7,6 +7,7 @@
 /// （[AppSubscriptionHost]，订阅页按钮背后的同一个对象）与下载中心的模块门。
 library;
 
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
 
@@ -18,7 +19,7 @@ List<FushiOp> buildDownloadSubscriptionOps(OpContext context) =>
       SubscriptionOpMount.app,
       SubscriptionOpHost(
         host: () =>
-            context.appModel.downloadCenter.appDownloadHost.subscriptions,
+            context.appModel.downloadCenter.full.appDownloadHost.subscriptions,
         availability: context.gates.downloadCenter,
       ),
     );

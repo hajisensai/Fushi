@@ -282,12 +282,12 @@ extension VideoDiscMenuController on VideoPlayerController {
     // an encrypted disc without a key fails here with the KEYDB guidance.
     _setDiscLoadStage('disc-aacs');
     final BlurayMenuAacsState aacs = remote != null
-        ? await prepareRemoteBlurayMenuAacs(
+        ? await discDecryptionFeature.required.prepareRemoteMenu(
             sharedAacs: remote.manifest.aacs,
             readUnitKeyFile: () =>
                 remote.readFile('AACS/Unit_Key_RO.inf', 1024 * 1024),
           )
-        : await prepareBlurayMenuAacs(_discRootPath!);
+        : await discDecryptionFeature.required.prepareMenu(_discRootPath!);
     if (!_isCurrentLoad(player, loadToken)) return;
     _discAacsState = aacs;
     // An empty per-player override lets libbluray use its documented system

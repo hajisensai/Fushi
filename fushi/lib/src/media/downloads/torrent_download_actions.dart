@@ -1,0 +1,361 @@
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_execution_target.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
+import 'package:fushi_engine/media/torrent/discovery_selected_torrent_payload.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/media/torrent/anime_download_config.dart';
+import 'package:fushi_engine/media/torrent/magnet_utils.dart';
+import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
+import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+import 'package:fushi/src/media/discovery/media_discovery_source.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/pages/implementations/download_notice.dart';
+import 'package:fushi/src/pages/implementations/torrent_upload_consent_dialog.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/misc/toast_severity.dart';
+
+/// 通用磁力推送的结果（调用方据此弹提示）。
+enum GenericPushOutcome {
+  ok,
+  invalidMagnet,
+
+  /// 本机下载管线没在跑（浏览模块关着 / 下载中心还没起）。
+  pipelineUnavailable,
+  notReady,
+  pushFailed,
+
+  /// 已交给「下载执行设备」偏好指向的互联 host（设计 §3.3）。
+  remoteQueued,
+
+  /// 偏好指向的 host 连不上；**没有**退回本机下载。
+  remoteUnreachable,
+
+  /// host 不收这个内容域（无头 fushi_server 只收视频）。
+  remoteKindUnsupported,
+
+  /// host 只收磁链，`.torrent` 文件 / 单文件选择走不了远端。
+  remoteMagnetOnly,
+
+  /// 选中的文件已经在同一颗 torrent 的未完成任务里（例如同一卷点了两次）。
+  alreadyQueued;
+
+  bool get isSuccess => this == ok || this == remoteQueued;
+}
+
+/// 下载后端是否就绪：内置引擎宿主就绪（桌面 + DLL）且未显式选外接 qb → 就绪；
+/// 否则走外接 qb，需填了**能解析出身份**的地址。下载对话框与下载页共用同一判断。
+///
+/// 「地址非空」不够：`buildVideoDownloadBackendIdentity` 用
+/// [normalizeQbBackendAddress] 解析身份，它要求 http/https scheme + 非空 host，
+/// 而 qb 用户最常见的手输形式恰恰是 `127.0.0.1:8080`（实测被判非法）。两套判据
+/// 一松一严时，「非空」这套会放行 → 落库 → 身份解析抛 ArgumentError → 调用方把
+/// 它当「未配置」再弹一次配置引导，字段原样、无错误提示，用户出不去。所以两处
+/// 必须是同一个函数，而不是各判各的。
+bool torrentBackendReady(AppModel appModel) =>
+    appModel.downloadCenter.full.readyVideoDownloadBackend != null;
+
+/// 首次下载弹「上传/做种」一次性提示（默认关上传、询问开启、可配限速/时长/
+/// 分享率）；确认后落偏好（即时应用到内置引擎）并置首用 flag。仅内置引擎相关。
+Future<void> maybeShowTorrentUploadConsent(
+  BuildContext context,
+  AppModel appModel,
+) async {
+  final QbConnectionConfig config = effectiveTorrentConfig(
+    appModel.prefsRepo.qbConnectionConfig,
+  );
+  if (appModel.prefsRepo.torrentUploadIntroShown ||
+      !appModel.downloadCenter.full.isEmbeddedTorrentReady ||
+      config.backend == QbConnectionConfig.backendQbittorrent ||
+      // 借互联设备的引擎：上传 / 做种由那台设备自己的设置管，本机这份不下发。
+      config.backend == QbConnectionConfig.backendFushiHost) {
+    return;
+  }
+  await showAppDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (BuildContext ctx) => TorrentUploadConsentDialog(
+      initialConfig: config,
+      onApply: (QbConnectionConfig next) async {
+        await appModel.downloadCenter.full.setQbConnectionConfig(next);
+        await appModel.prefsRepo.setTorrentUploadIntroShown();
+      },
+    ),
+  );
+}
+
+/// 发现资源的整颗磁链下载：「下载执行设备」指到互联 host 时整条交给它；否则首用
+/// 同意 → 交给本机下载管线的手动任务（[VideoDownloadManualEnqueueRequest]），
+/// 下完按 [discoveryKind] 整包交给发现导入执行器入库。返回 [GenericPushOutcome]
+/// 供调用方弹提示。
+Future<GenericPushOutcome> pushGenericMagnet({
+  required BuildContext context,
+  required AppModel appModel,
+  required String magnet,
+  required DiscoveryMediaKind discoveryKind,
+  String? title,
+  String? coverUrl,
+  String? metadataProvider,
+  String? externalId,
+  void Function(DownloadExecutionUnreachable unreachable)? onRemoteUnreachable,
+}) async {
+  final String trimmed = magnet.trim();
+  final DownloadExecutionResolution execution = await resolveDownloadExecution(
+    appModel,
+  );
+  switch (execution) {
+    case DownloadExecutionRemote(target: final target, client: final client):
+      try {
+        final String kindName = discoveryKind.name;
+        if (!target.supportsKind(kindName)) {
+          return GenericPushOutcome.remoteKindUnsupported;
+        }
+        if (parseMagnetInfoHash(trimmed) == null) {
+          return GenericPushOutcome.invalidMagnet;
+        }
+        try {
+          await client.addMagnet(
+            target,
+            magnetUri: trimmed,
+            title: parseMagnetDisplayName(trimmed) ?? trimmed,
+            discoveryKind: kindName,
+          );
+          return GenericPushOutcome.remoteQueued;
+        } on Object catch (error, stack) {
+          ErrorLogService.instance.log('GenericMagnet.remote', error, stack);
+          return GenericPushOutcome.pushFailed;
+        }
+      } finally {
+        execution.release();
+      }
+    case final DownloadExecutionUnreachable unreachable:
+      // 结果枚举带不了原因：经回调交给调用方，提示时说出具体原因（凭据 / 证书 /
+      // 版本），见 [genericPushMessage]。
+      onRemoteUnreachable?.call(unreachable);
+      return GenericPushOutcome.remoteUnreachable;
+    case DownloadExecutionLocal():
+      break;
+  }
+  // 上面的解析可能真的等过网络（偏好指到 host 时探一次），回来时发起页面可能
+  // 已经关了：同意弹窗要 context，没有宿主就别推。
+  if (!context.mounted) return GenericPushOutcome.pushFailed;
+  if (!torrentBackendReady(appModel)) return GenericPushOutcome.notReady;
+  if (parseMagnetInfoHash(trimmed) == null) {
+    return GenericPushOutcome.invalidMagnet;
+  }
+  final VideoDownloadPipelineService? pipeline =
+      appModel.downloadCenter.full.videoDownloadPipelineService;
+  if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
+
+  await maybeShowTorrentUploadConsent(context, appModel);
+
+  final String displayName = parseMagnetDisplayName(trimmed) ?? trimmed;
+  try {
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter.full
+        .currentVideoDownloadBackendTarget();
+    await pipeline.enqueueManual(
+      VideoDownloadManualEnqueueRequest(
+        title: (title?.trim().isNotEmpty ?? false)
+            ? title!.trim()
+            : displayName,
+        resourceTitle: displayName,
+        backendTarget: target,
+        magnetUri: trimmed,
+        discoveryKind: discoveryKind,
+        coverUrl: coverUrl,
+        metadataProvider: metadataProvider,
+        externalId: externalId,
+      ),
+    );
+    return GenericPushOutcome.ok;
+  } on VideoDownloadAlreadyQueued {
+    return GenericPushOutcome.alreadyQueued;
+  } on Exception catch (error, stack) {
+    ErrorLogService.instance.log('GenericMagnet.enqueue', error, stack);
+    return GenericPushOutcome.pushFailed;
+  }
+}
+
+/// 把已经解析出单文件选择的 `.torrent` 放进下载管线（选择清单随任务落库，
+/// 「只下载这一卷」的意图在崩溃恢复后仍在）。
+Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
+  required BuildContext context,
+  required AppModel appModel,
+  required String title,
+  required String resourceTitle,
+  required InspectedTorrentMetainfo metainfo,
+  required Set<int> selectedFileIndexes,
+  required DiscoveryMediaKind kind,
+  required bool importAfterDownload,
+  String? coverUrl,
+  String? metadataProvider,
+  String? externalId,
+}) async {
+  if (!torrentBackendReady(appModel)) {
+    // 远端只收磁链：单文件选择的种子走不了 host，本机又没后端——说清原因，
+    // 而不是把用户引去配一个他刻意没配的本机后端。
+    return appModel.prefsRepo.downloadExecutionHostUrl.isNotEmpty
+        ? GenericPushOutcome.remoteMagnetOnly
+        : GenericPushOutcome.notReady;
+  }
+  final VideoDownloadPipelineService? pipeline =
+      appModel.downloadCenter.full.videoDownloadPipelineService;
+  if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
+  await maybeShowTorrentUploadConsent(context, appModel);
+  try {
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter.full
+        .currentVideoDownloadBackendTarget();
+    await pipeline.enqueueManual(
+      VideoDownloadManualEnqueueRequest(
+        title: title,
+        resourceTitle: resourceTitle,
+        backendTarget: target,
+        metainfo: metainfo,
+        selectedFileIndexes: selectedFileIndexes,
+        discoveryKind: kind,
+        importAfterDownload: importAfterDownload,
+        coverUrl: coverUrl,
+        metadataProvider: metadataProvider,
+        externalId: externalId,
+      ),
+    );
+    return GenericPushOutcome.ok;
+  } on VideoDownloadAlreadyQueued {
+    return GenericPushOutcome.alreadyQueued;
+  } on Exception catch (error, stack) {
+    ErrorLogService.instance.log('DiscoveryTorrent.enqueue', error, stack);
+    return GenericPushOutcome.pushFailed;
+  }
+}
+
+/// 把 [GenericPushOutcome] 映射成用户可读提示文案（i18n）。[unreachable] 是
+/// [pushGenericMagnet] 经 `onRemoteUnreachable` 交回的解析结果，带失败原因。
+String genericPushMessage(
+  GenericPushOutcome outcome, {
+  DownloadExecutionUnreachable? unreachable,
+}) {
+  switch (outcome) {
+    case GenericPushOutcome.ok:
+      return t.discovery_download_queued;
+    case GenericPushOutcome.invalidMagnet:
+      return t.anime_download_magnet_invalid;
+    case GenericPushOutcome.pipelineUnavailable:
+      return t.download_backend_embedded_service_unavailable;
+    case GenericPushOutcome.notReady:
+      return t.download_backend_not_configured;
+    case GenericPushOutcome.pushFailed:
+      return t.download_request_failed;
+    case GenericPushOutcome.remoteQueued:
+      return t.download_execution_remote_queued;
+    case GenericPushOutcome.remoteUnreachable:
+      return unreachable == null
+          ? t.download_execution_host_unreachable
+          : downloadExecutionUnreachableMessage(unreachable);
+    case GenericPushOutcome.remoteKindUnsupported:
+      return t.download_execution_remote_kind_unsupported;
+    case GenericPushOutcome.remoteMagnetOnly:
+      return t.download_execution_remote_magnet_only;
+    case GenericPushOutcome.alreadyQueued:
+      return t.download_selection_already_queued;
+  }
+}
+
+/// 解析尚未触及下载后端；按数据边界提示恢复动作，避免误导用户修改 qB 设置。
+String discoveryTorrentResolveFailureMessage(Object error) {
+  if (error is DiscoveryTorrentSelectionException) {
+    return t.download_torrent_selection_failed;
+  }
+  if (error is FormatException) return t.download_torrent_invalid;
+  return t.download_resource_resolve_failed;
+}
+
+/// 发现资源里 torrent 那一支：先经来源解析 payload，再交给 [pushGenericMagnet] /
+/// [enqueueSelectedDiscoveryTorrent]。契约同 `startDiscoveryItemDownload`。
+Future<DownloadStartResult> startTorrentItemDownload({
+  required BuildContext context,
+  required AppModel appModel,
+  required DiscoveryResourceItem item,
+}) async {
+  // BT / 磁力是 P2P：先说明（勾过「不再提示」就跳过），取消 = 这次不下。
+  if (!await confirmP2pDownloadNotice(context) || !context.mounted) {
+    return const DownloadStartResult.declined('未确认 P2P 下载说明（app 内已取消）');
+  }
+  bool resolving = true;
+  try {
+    final MediaDiscoverySource? source = appModel
+        .discoveryHost
+        .mediaDiscoveryService
+        .sourceById(item.sourceId);
+    if (source == null) {
+      return DownloadStartResult.declined('发现源 ${item.sourceId} 已不可用');
+    }
+    final DiscoveryPayload payload =
+        item.payload ?? await source.resolvePayload(item);
+    resolving = false;
+    if (!context.mounted) {
+      return const DownloadStartResult.declined('页面已关闭');
+    }
+    final GenericPushOutcome outcome;
+    DownloadExecutionUnreachable? unreachable;
+    if (payload is DiscoveryTorrentPayload) {
+      outcome = await pushGenericMagnet(
+        context: context,
+        appModel: appModel,
+        magnet: payload.magnetUri,
+        discoveryKind: item.kind,
+        title: item.title,
+        coverUrl: item.coverUrl,
+        metadataProvider: item.sourceId,
+        externalId: item.id,
+        onRemoteUnreachable: (DownloadExecutionUnreachable u) =>
+            unreachable = u,
+      );
+    } else if (payload is DiscoverySelectedTorrentPayload) {
+      outcome = await enqueueSelectedDiscoveryTorrent(
+        context: context,
+        appModel: appModel,
+        title: item.title,
+        resourceTitle: payload.resourceTitle,
+        metainfo: payload.metainfo,
+        selectedFileIndexes: payload.selectedFileIndexes,
+        kind: item.kind,
+        importAfterDownload: payload.importAfterDownload,
+        coverUrl: item.coverUrl,
+        metadataProvider: item.sourceId,
+        externalId: item.id,
+      );
+    } else {
+      return DownloadStartResult.declined('不支持的种子载荷：${payload.runtimeType}');
+    }
+    return DownloadStartResult(
+      started: outcome.isSuccess,
+      notices: <DownloadStartNotice>[
+        DownloadStartNotice(
+          genericPushMessage(outcome, unreachable: unreachable),
+          outcome.isSuccess
+              ? ToastSeverity.success
+              : outcome == GenericPushOutcome.alreadyQueued
+              ? ToastSeverity.info
+              : ToastSeverity.error,
+        ),
+      ],
+    );
+  } on Exception catch (error, stack) {
+    ErrorLogService.instance.log(
+      'DiscoveryTorrent.${resolving ? 'resolve' : 'enqueue'}.${item.sourceId}',
+      error,
+      stack,
+    );
+    return DownloadStartResult.failed(<DownloadStartNotice>[
+      DownloadStartNotice.error(
+        resolving
+            ? discoveryTorrentResolveFailureMessage(error)
+            : genericPushMessage(GenericPushOutcome.pushFailed),
+      ),
+    ]);
+  }
+}

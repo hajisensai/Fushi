@@ -9,7 +9,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_compute/torrent_metainfo.dart';
 import 'package:test/test.dart';
 
 Uint8List _bytes(String latin1) =>

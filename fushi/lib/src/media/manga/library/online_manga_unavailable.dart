@@ -7,7 +7,7 @@
 /// `mihon_cloudflare_action.dart` 转一道。这里只依赖运行时模型与错误文案归一。
 library;
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 
 /// 一条在线漫画书架条目**不可用**的原因。

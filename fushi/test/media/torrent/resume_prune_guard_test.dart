@@ -258,10 +258,13 @@ void main() {
       // 下载中心、不受「浏览」模块门控制），完成写账本；下载中心不再自己导入。
       final String hostSteps = _read('lib/src/storage/app_host_steps.dart');
       expect(
-        hostSteps.contains('VideoDownloadLegacyImportStep('),
+        _read(
+          'lib/src/restricted/full/downloads_install.dart',
+        ).contains('VideoDownloadLegacyImportStep('),
         isTrue,
         reason: 'n1/legacy_plans_final 必须登记成真实的 FileHostStep',
       );
+      expect(hostSteps.contains('legacyDownloadImport ??'), isTrue);
       expect(
         hostSteps.contains('PendingHostStep(V183HostStepId.n1LegacyPlansFinal'),
         isFalse,

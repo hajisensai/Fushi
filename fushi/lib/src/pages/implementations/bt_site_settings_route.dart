@@ -1,21 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/pages/implementations/bt_site_settings_section.dart';
-import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/restricted/bt_site_settings_feature.dart';
 
-/// 「设置 › 在线服务 › BT 站」页的目的地：正文就是 [BtSiteSettingsSection]。
+/// 「设置 › 在线服务 › BT 站」页的目的地：正文由 [btSiteSettingsFeature] 给。
 /// 设置树（`services.bt_sites`）与下面的跳转入口共用这一份。
 SettingsDestination buildBtSiteSettingsDestination() => SettingsDestination(
   id: SettingsDestinationId.services,
   title: t.bt_site_section_title,
   icon: FushiIcons.cloud,
   sections: const <SettingsSection>[],
-  body: (SettingsContext c) => const BtSiteSettingsSection(),
+  body: btSiteSettingsFeature.required.body,
 );
 
 /// 推一页独立的 BT 站设置，返回即回到原入口（同 `pushAiSettingsPage`）。

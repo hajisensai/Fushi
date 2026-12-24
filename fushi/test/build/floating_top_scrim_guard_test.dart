@@ -262,7 +262,7 @@ void main() {
           // Mokuro 目录（同上）。
           'lib/src/media/manga/manga_online_sources_view.dart': 1,
           // Mihon 登录：整页 WebView。
-          'lib/src/media/manga/mihon/mihon_web_login_page.dart': 1,
+          'lib/src/media/manga/cookie/source_web_login_page.dart': 1,
           // app 内浏览器：整页 WebView（同 Mihon 登录页，内容在 WebView 里滚）。
           'lib/src/pages/implementations/fushi_web_browser_page.dart': 1,
           // 视频字幕工作台（全屏）：定高双栏 / 上下分栏，参考区（表格）与工具栏各自滚动。

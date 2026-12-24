@@ -154,7 +154,9 @@ void main() {
 
   test('the disc menu registers keys before libbluray opens the disc', () {
     final String part = _read('lib/src/media/video/video_disc_menu.part.dart');
-    final int prepare = part.indexOf('await prepareBlurayMenuAacs(');
+    final int prepare = part.indexOf(
+      'await discDecryptionFeature.required.prepareMenu(',
+    );
     final int device = part.indexOf("'bluray-device',");
     expect(prepare, greaterThanOrEqualTo(0));
     expect(prepare, lessThan(device));

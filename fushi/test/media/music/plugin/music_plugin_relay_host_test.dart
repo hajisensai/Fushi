@@ -1,4 +1,4 @@
-// 互联「插件中继」host 实现（AppMusicPluginRelayHost）在真实 MusicPluginManager 上的判据：
+// 互联「插件中继」host 实现（AppMusicPluginRelayHost）在真实 LocalMusicPluginManager 上的判据：
 // 目录只出已装、启用、是音乐插件、主人勾选共享的，且去掉 login；调用把「不可用」映射成
 // plugin_not_available、插件自己报错映射成 plugin_error、没声明 / 不经中继的能力拒绝。
 // 对端假 host 测不到这些映射（见 test/sync/interconnect_plugin_relay_test.dart）。
@@ -12,6 +12,7 @@ import 'package:test/test.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 
 const String _js = r'''
 module.exports = {
@@ -73,13 +74,13 @@ Matcher _relayError(String code) => throwsA(
 
 void main() {
   late Directory root;
-  late MusicPluginManager manager;
+  late LocalMusicPluginManager manager;
   late Set<String> shared;
   late AppMusicPluginRelayHost host;
 
   setUp(() async {
     root = Directory.systemTemp.createTempSync('relay-host-');
-    manager = MusicPluginManager(
+    manager = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: Platform.isWindows

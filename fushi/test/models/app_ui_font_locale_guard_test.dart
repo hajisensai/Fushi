@@ -37,7 +37,7 @@ void main() {
       appModel.declarationCode('_isIdeographicLocale', owner: 'AppModel'),
     ].join('\n');
 
-    final DartSource main = DartSource.library('lib/main.dart');
+    final DartSource main = DartSource.library('lib/app_main.dart');
     appLocaleGetterSource = main.declarationCode(
       'locale',
       owner: '_FushiReaderAppState',
