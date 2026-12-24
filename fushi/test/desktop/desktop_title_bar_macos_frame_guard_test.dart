@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// macOS / Windows 顶栏的源码守卫。
@@ -79,9 +81,13 @@ void main() {
   test('窗口按钮按平台：macOS 留位不画自绘按钮，非 macOS 画 MD3 三键', () {
     // 标题行拆成两段：_buildCaptionRow（底色 / 柔光 / 背景）与
     // _buildCaptionControls（拖动区 + 窗口按钮组），按平台分流在两段里。
+    final DartSource titleBarAst = DartSource.library(
+      'lib/src/utils/components/fushi_desktop_title_bar.dart',
+    );
+    final FunctionBody rowBody = titleBarAst.body('_buildCaptionRow');
+    final FunctionBody controlsBody = titleBarAst.body('_buildCaptionControls');
     final String body =
-        methodBody(titleBar, 'Widget _buildCaptionRow(') +
-        methodBody(titleBar, 'Widget _buildCaptionControls(');
+        titleBarAst.code(rowBody) + titleBarAst.code(controlsBody);
 
     expect(
       body.contains(
@@ -101,10 +107,9 @@ void main() {
       reason: '宿主平台缝的默认值必须是真实宿主。',
     );
     expect(
-      methodBody(
-        titleBar,
-        'static TargetPlatform _realHostPlatform() {',
-      ).contains('if (Platform.isMacOS) return TargetPlatform.macOS;'),
+      titleBarAst
+          .bodyCode('_realHostPlatform')
+          .contains('if (Platform.isMacOS) return TargetPlatform.macOS;'),
       isTrue,
       reason: '真实宿主取自 dart:io 的 Platform，不读 ThemeData.platform。',
     );
@@ -123,18 +128,26 @@ void main() {
       isTrue,
     );
 
-    final int gate = body.indexOf('if (!trafficLights) ...<Widget>[');
+    final List<IfElement> nonMacBlocks = <IfElement>[
+      for (final IfElement el in nodesOf<IfElement>(controlsBody))
+        if (sameCode(el.expression.toSource(), '!trafficLights')) el,
+    ];
     expect(
-      gate,
-      greaterThanOrEqualTo(0),
+      nonMacBlocks,
+      hasLength(1),
       reason: 'MD3 三键必须只在非 macOS 上画（macOS 用系统红绿灯）。',
     );
-    final String gated = body.substring(gate);
+    final IfElement nonMacBlock = nonMacBlocks.single;
+    final List<Expression> gatedButtons = callsNamed(
+      nonMacBlock,
+      '_FushiCaptionButton',
+    );
     expect(
-      '_FushiCaptionButton('.allMatches(gated).length,
-      3,
+      gatedButtons,
+      hasLength(3),
       reason: '非 macOS 是 M3E 窗口按钮组的三键：最小化 / 最大化-还原 / 关闭。',
     );
+    final String gated = titleBarAst.code(nonMacBlock);
     for (final String handler in <String>[
       '_minimize',
       '_toggleMaximize',
@@ -142,9 +155,12 @@ void main() {
     ]) {
       expect(gated.contains('onPressed: $handler'), isTrue, reason: handler);
     }
+    final int totalButtons =
+        callsNamed(rowBody, '_FushiCaptionButton').length +
+        callsNamed(controlsBody, '_FushiCaptionButton').length;
     expect(
-      '_FushiCaptionButton('.allMatches(body.substring(0, gate)).length,
-      0,
+      totalButtons,
+      gatedButtons.length,
       reason: '门控之外不得再画自绘窗口按钮（macOS 上会与系统红绿灯重复）。',
     );
     expect(
