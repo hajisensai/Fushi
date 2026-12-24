@@ -31,6 +31,16 @@ void main() {
           'final FushiDensityTokens density',
           'static FushiDesignTokens of',
         ],
+        'lib/src/utils/components/fushi_chips_and_badge.dart': <String>[
+          'class FushiSelectableChip',
+          'class FushiActionChip',
+          'class FushiTagChip',
+          'class FushiBadge',
+        ],
+        'lib/src/utils/components/fushi_color_swatches.dart': <String>[
+          'class FushiColorSwatch',
+          'class FushiPreviewSwitch',
+        ],
         'lib/src/utils/components/fushi_material_components.dart': <String>[
           'class FushiCard',
           'class FushiListItem',
@@ -38,12 +48,6 @@ void main() {
           'FushiListDensity.compact',
           'class FushiSearchField',
           'class FushiTextField',
-          'class FushiSelectableChip',
-          'class FushiActionChip',
-          'class FushiTagChip',
-          'class FushiBadge',
-          'class FushiColorSwatch',
-          'class FushiPreviewSwitch',
           'class FushiPageHeader',
           'class FushiPageScaffold',
           'class FushiToolScaffold',
@@ -811,6 +815,10 @@ class AnotherPopupPart {
           'resolves both design systems.',
       'lib/src/utils/components/fushi_design_tokens.dart':
           'Token source owns app radii and semantic surface roles.',
+      'lib/src/utils/components/fushi_chips_and_badge.dart':
+          kSharedComponentImplementation,
+      'lib/src/utils/components/fushi_color_swatches.dart':
+          kSharedComponentImplementation,
       'lib/src/utils/components/fushi_material_components.dart':
           'Shared MD3 component implementation may map tokens to framework widgets.',
       'lib/src/utils/components/settings_shared.dart':
@@ -1865,8 +1873,14 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_design_tokens.dart': <String>{
         'fontSize:',
       },
-      'lib/src/utils/components/fushi_material_components.dart': <String>{
+      'lib/src/utils/components/fushi_chips_and_badge.dart': <String>{
         'VisualDensity.compact',
+        'fontSize:',
+      },
+      'lib/src/utils/components/fushi_color_swatches.dart': <String>{
+        'fontSize:',
+      },
+      'lib/src/utils/components/fushi_material_components.dart': <String>{
         'fontSize:',
       },
       'lib/src/utils/components/settings_shared.dart': <String>{
@@ -3446,13 +3460,24 @@ class AnotherPopupPart {
     final String components = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
-    for (final (String start, String end) in <(String, String)>[
-      ('class FushiCard', 'enum FushiListDensity'),
-      ('class FushiListItem', 'class FushiSearchField'),
-      ('class FushiTagChip', 'class FushiBadge'),
-      ('class FushiColorSwatch', 'Color _swatchForegroundFor'),
-    ]) {
-      final String section = _sectionSource(components, start, end);
+    final String chipsAndBadge = File(
+      'lib/src/utils/components/fushi_chips_and_badge.dart',
+    ).readAsStringSync();
+    final String colorSwatches = File(
+      'lib/src/utils/components/fushi_color_swatches.dart',
+    ).readAsStringSync();
+    for (final (String source, String start, String end)
+        in <(String, String, String)>[
+          (components, 'class FushiCard', 'enum FushiListDensity'),
+          (components, 'class FushiListItem', 'class FushiSearchField'),
+          (chipsAndBadge, 'class FushiTagChip', 'class FushiBadge'),
+          (
+            colorSwatches,
+            'class FushiColorSwatch',
+            'Color _swatchForegroundFor',
+          ),
+        ]) {
+      final String section = _sectionSource(source, start, end);
       expect(section, contains('AnimatedContainer('));
       // 状态动画时长 / 曲线必须来自共享动效 token：MD3 时代的
       // fushiMd3StateDuration / fushiMd3StateCurve，或 M3E 弹簧推导的
