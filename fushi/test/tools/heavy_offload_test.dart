@@ -7,7 +7,6 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/heavy_offload.dart';
-import '../../tool/worktree_seed/test_kernel_seed.dart' show kTestSeedEntryRel;
 
 const String _flutter = r'D:\flutter_sdk\flutter_3.47.6\bin\flutter.bat';
 const String _dart = r'D:\flutter_sdk\flutter_3.47.6\bin\dart.bat';
