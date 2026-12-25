@@ -361,16 +361,31 @@ Future<void> schedMakeCheckout(String repoRoot, String root) async {
     '--get-regexp',
     r'^(remote\.origin\.(url|promisor|partialclonefilter)|core\.(longpaths|symlinks|autocrlf))$',
   ], stdoutEncoding: utf8);
-  for (final String line in const LineSplitter().convert(
-    '${settings.stdout}',
-  )) {
-    final int at = line.indexOf(' ');
-    if (at <= 0) continue;
-    await _git(root, <String>[
-      'config',
-      line.substring(0, at),
-      line.substring(at + 1),
-    ]);
+  final Map<String, String> has = <String, String>{
+    for (final String line in const LineSplitter().convert(
+      '${settings.stdout}',
+    ))
+      if (line.indexOf(' ') case final int at when at > 0)
+        line.substring(0, at).toLowerCase(): line.substring(at + 1),
+  };
+  // Every key spelled out: git_entry_env_test.dart reads which ones are set.
+  if (has['remote.origin.url'] case final String v) {
+    await _git(root, <String>['config', 'remote.origin.url', v]);
+  }
+  if (has['remote.origin.promisor'] case final String v) {
+    await _git(root, <String>['config', 'remote.origin.promisor', v]);
+  }
+  if (has['remote.origin.partialclonefilter'] case final String v) {
+    await _git(root, <String>['config', 'remote.origin.partialclonefilter', v]);
+  }
+  if (has['core.longpaths'] case final String v) {
+    await _git(root, <String>['config', 'core.longpaths', v]);
+  }
+  if (has['core.symlinks'] case final String v) {
+    await _git(root, <String>['config', 'core.symlinks', v]);
+  }
+  if (has['core.autocrlf'] case final String v) {
+    await _git(root, <String>['config', 'core.autocrlf', v]);
   }
 }
 
