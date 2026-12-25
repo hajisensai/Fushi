@@ -572,7 +572,11 @@ const int kSchedProtocol = 1;
 /// often a cloud provider that is out is tried is counted per provider
 /// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
 /// config helps. Message fields unchanged.
-const int kSchedGeneration = 71;
+///
+/// 72: the small jobs of somebody writing code go before the merge gate's,
+/// within a share of the slots' time (sched_quick.dart). The scheduler tells
+/// them by their estimates; message fields unchanged.
+const int kSchedGeneration = 72;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

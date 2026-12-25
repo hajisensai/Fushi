@@ -139,7 +139,9 @@ SchedJob _job(
   bool assistHosted = false,
   bool cloudOk = false,
   Set<SchedCloudProvider>? cloudProviders,
+  bool quick = false,
 }) => SchedJob(
+  quick: quick,
   cloudOk: cloudOk,
   cloudProviders: cloudProviders,
   id: id,
@@ -1501,6 +1503,243 @@ void main() {
       expect(ps[0].job, 'small', reason: 'less pending weight');
       expect(ps[1].job, 'big');
       expect(ps.where((SchedPlacement p) => p.job == 'small').length, 2);
+    });
+  });
+
+  group('small jobs of somebody writing code before the gate:', () {
+    const SchedPriority gate = SchedPriority.gate;
+    SchedJob build(
+      String id, {
+      required int from,
+      int units = 3,
+      SchedPriority priority = SchedPriority.normal,
+      bool quick = false,
+      int memMb = 2000,
+      int? blockedSinceUs,
+    }) => _job(
+      id,
+      kind: SchedJobKind.build,
+      submittedUs: from,
+      pending: _units(units, 60000, from: from),
+      priority: priority,
+      quick: quick,
+      memMb: memMb,
+      blockedSinceUs: blockedSinceUs,
+    );
+    List<SchedPlacement> place(
+      List<SchedJob> jobs, {
+      required int leftMs,
+      SchedNode? node,
+      List<SchedRunning> running = const <SchedRunning>[],
+    }) => schedPlace(
+      _world(<SchedNode>[node ?? _local(slots: 2)], jobs, running: running),
+      extras: SchedWorldExtras(quickLeftHereMs: leftMs),
+    );
+    List<(String, bool)> order(List<SchedPlacement> ps) => <(String, bool)>[
+      for (final SchedPlacement p in ps) (p.job, p.ahead),
+    ];
+    final SchedJob n = build('N', from: 100);
+    final SchedJob g = build('G', from: 200, priority: gate);
+    final SchedJob q = build('Q', from: 300, quick: true);
+
+    test(
+      'first while their share lasts, then between the gate and the rest',
+      () {
+        expect(
+          order(place(<SchedJob>[n, g, q], leftMs: 600000)),
+          <(String, bool)>[('Q', true), ('Q', true)],
+        );
+        expect(
+          order(place(<SchedJob>[n, g, q], leftMs: 1000)),
+          <(String, bool)>[('Q', true), ('G', false)],
+        );
+        expect(order(place(<SchedJob>[n, g, q], leftMs: 0)), <(String, bool)>[
+          ('G', false),
+          ('G', false),
+        ]);
+        expect(
+          order(
+            place(<SchedJob>[
+              n,
+              build('G', from: 200, units: 1, priority: gate),
+              q,
+            ], leftMs: 0),
+          ),
+          <(String, bool)>[('G', false), ('Q', false)],
+        );
+      },
+    );
+
+    test('with no gate job waiting for the node nothing is counted', () {
+      expect(order(place(<SchedJob>[n, q], leftMs: 0)), <(String, bool)>[
+        ('Q', false),
+        ('Q', false),
+      ]);
+    });
+
+    test('the memory a waiting gate job is owed they take only within their '
+        'share, and keep free for themselves only then', () {
+      final SchedNode node = _local(slots: 3, memBudgetMb: 10000);
+      final List<SchedRunning> running = <SchedRunning>[
+        _run('n0', 'N0', kSchedLocalNode, 0, memMb: 5000, estMs: 60000),
+      ];
+      final SchedJob big = build('G', from: 200, priority: gate, memMb: 9000);
+      final SchedJob small = build('Q', from: 300, units: 1, quick: true);
+      expect(
+        order(
+          place(
+            <SchedJob>[big, small],
+            leftMs: 60000,
+            node: node,
+            running: running,
+          ),
+        ),
+        <(String, bool)>[('Q', true)],
+      );
+      expect(
+        place(<SchedJob>[big, small], leftMs: 0, node: node, running: running),
+        isEmpty,
+      );
+      List<(String, bool)> both(int leftMs) => order(
+        place(
+          <SchedJob>[
+            build('G', from: 200, units: 1, priority: gate, memMb: 4000),
+            build(
+              'Q',
+              from: 300,
+              quick: true,
+              memMb: 9000,
+              blockedSinceUs: _now - 3600 * _sec,
+            ),
+          ],
+          leftMs: leftMs,
+          node: node,
+          running: running,
+        ),
+      );
+      expect(both(0), <(String, bool)>[('G', false)]);
+      expect(both(600000), isEmpty);
+    });
+
+    test('an analyze that needs all of a remote machine: nobody behind it '
+        'gets the slot beside the last batch there', () {
+      List<String> on({
+        SchedPriority priority = SchedPriority.normal,
+        bool quick = false,
+        int leftMs = 0,
+        int submittedUs = _now - _sec,
+      }) => <String>[
+        for (final SchedPlacement p in schedPlace(
+          _world(
+            <SchedNode>[
+              _remote('mac', slots: 2, memBudgetMb: 15000, prepareMs: 1000),
+            ],
+            <SchedJob>[
+              _job(
+                'A',
+                kind: SchedJobKind.analyze,
+                pending: _units(1, 60000),
+                memMb: 13000,
+                capMb: 13000,
+                memMeasured: true,
+                localAllowed: false,
+                remoteAllowed: true,
+                submittedUs: submittedUs,
+                priority: priority,
+                quick: quick,
+              ),
+              _job(
+                'T',
+                pending: _units(9, 60000, from: 100),
+                memMb: 6000,
+                capMb: 6000,
+                memMeasured: true,
+                localAllowed: false,
+                remoteAllowed: true,
+                submittedUs: _now - 2 * _sec,
+              ),
+            ],
+            running: <SchedRunning>[
+              _run('t0', 'X', 'mac', 0, memMb: 6000, estMs: 60000),
+            ],
+          ),
+          extras: SchedWorldExtras(quickLeftElsewhereMs: leftMs),
+        ))
+          p.job,
+      ];
+      expect(on(quick: true, leftMs: 60000), isEmpty);
+      expect(on(priority: gate), isEmpty);
+      expect(on(), <String>['T'], reason: 'an ordinary one not at once');
+      expect(on(submittedUs: _now - 3600 * _sec), isEmpty);
+    });
+
+    test('a slot elsewhere is waited for only if it would be its own', () {
+      List<String> nodes({required bool gateWaits}) => <String>[
+        for (final SchedPlacement p in schedPlace(
+          _world(
+            <SchedNode>[
+              _local(slots: 1, speed: 2),
+              _remote('mac', slots: 1, prepareMs: 1000),
+            ],
+            <SchedJob>[
+              _job(
+                'A',
+                kind: SchedJobKind.analyze,
+                pending: _units(1, 60000),
+                remoteAllowed: true,
+              ),
+              if (gateWaits)
+                _job(
+                  'G',
+                  pending: _units(9, 60000, from: 100),
+                  localAllowed: false,
+                  remoteAllowed: true,
+                  priority: gate,
+                ),
+            ],
+            running: <SchedRunning>[_run('t0', 'X', 'mac', 0, estMs: 1000)],
+          ),
+        ))
+          '${p.job} ${p.node}',
+      ];
+      expect(nodes(gateWaits: false), isEmpty);
+      expect(nodes(gateWaits: true), <String>['A $kSchedLocalNode']);
+    });
+
+    test('a slot that is ready soon rather than one to get ready first', () {
+      List<SchedPlacement> tests({required bool quick, int leftMs = 600000}) =>
+          schedPlace(
+            _world(
+              <SchedNode>[
+                _remote('cold', slots: 1, freshPrepareMs: 240000),
+                _remote(
+                  'warm',
+                  slots: 1,
+                  warm: const <int, String>{0: 'other'},
+                  prepareMs: 6000,
+                ),
+              ],
+              <SchedJob>[
+                _job(
+                  'Q',
+                  pending: _units(3, 10000),
+                  localAllowed: false,
+                  remoteAllowed: true,
+                  quick: quick,
+                ),
+              ],
+              running: <SchedRunning>[_run('t', 'X', 'warm', 0, estMs: 60000)],
+            ),
+            extras: SchedWorldExtras(
+              jobCommit: const <String, String>{'Q': 'c'},
+              quickLeftElsewhereMs: leftMs,
+            ),
+          );
+      expect(tests(quick: true), isEmpty);
+      expect(_nodesOf(tests(quick: false)), <String>{'cold'});
+      expect(_nodesOf(tests(quick: true, leftMs: 0)), <String>{
+        'cold',
+      }, reason: 'the next slot need not be its own');
     });
   });
 
