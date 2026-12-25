@@ -1,12 +1,52 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T10:00:02Z",
+ "generatedAt": "2026-12-25T10:58:29Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "5e4455595edef6fff6d4a61cd86ed715b8ad15fa",
-  "seq": 40344
+  "sha": "83e8a54855cc495b50e76af49d69b8da892c9037",
+  "seq": 40357
  },
  "builds": [
+  {
+   "seq": 40343,
+   "version": "3.4.2",
+   "sha": "62af7895566eb5b1bcd0e668a3d5f8032bd85e47",
+   "unknown": false,
+   "publishedAt": "2026-12-25T10:58:14Z",
+   "testflight": false,
+   "baseSeq": 40303,
+   "prs": [
+    5854,
+    5853,
+    5836,
+    5847
+   ],
+   "direct": [
+    {
+     "sha": "ddff98117a3e6330544962ee53179daabc3c782b",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on 04c4430a1 [skip ci]"
+    },
+    {
+     "sha": "046a4d05296871042b4cbf0b38a6cf059a151516",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on a60197d56 [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "none"
+    },
+    "macos": {
+     "state": "none"
+    },
+    "ios": {
+     "state": "none"
+    }
+   }
+  },
   {
    "seq": 40303,
    "version": "3.4.2",
@@ -129,84 +169,42 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
     }
    }
-  },
-  {
-   "seq": 40234,
-   "version": "3.4.2",
-   "sha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
-   "unknown": false,
-   "publishedAt": "2026-12-25T05:21:17Z",
-   "testflight": false,
-   "baseSeq": 40183,
-   "prs": [
-    5834
-   ],
-   "direct": [
-    {
-     "sha": "fb76f6b8adaca75799a3121f66d3083f916fbd37",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
-    }
-   }
   }
  ],
  "pending": {
-  "headSha": "5e4455595edef6fff6d4a61cd86ed715b8ad15fa",
-  "headSeq": 40344,
+  "headSha": "83e8a54855cc495b50e76af49d69b8da892c9037",
+  "headSeq": 40357,
   "prs": [
-   5854,
-   5853,
-   5836,
-   5847
+   5857,
+   5855
   ],
   "direct": [
    {
+    "sha": "83e8a54855cc495b50e76af49d69b8da892c9037",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 89718da1c [skip ci]"
+   },
+   {
     "sha": "5e4455595edef6fff6d4a61cd86ed715b8ad15fa",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 62af78955 [skip ci]"
-   },
-   {
-    "sha": "ddff98117a3e6330544962ee53179daabc3c782b",
-    "subject": "chore(bugs): settle BUG numbers and rebuild index on 04c4430a1 [skip ci]"
-   },
-   {
-    "sha": "046a4d05296871042b4cbf0b38a6cf059a151516",
-    "subject": "chore(bugs): settle BUG numbers and rebuild index on a60197d56 [skip ci]"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "built",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51762755390"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944597"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958148"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944626"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958148"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944626"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958148"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944626"
    }
   }
  },
@@ -218,15 +216,6 @@
    "mergedAt": "2026-12-25T04:43:01Z",
    "additions": 445,
    "deletions": 105,
-   "labels": []
-  },
-  "5834": {
-   "number": 5834,
-   "title": "集成第三批：界面与服务端 18 个 PR",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-25T03:53:44Z",
-   "additions": 25159,
-   "deletions": 2227,
    "labels": []
   },
   "5835": {
@@ -299,6 +288,24 @@
    "mergedAt": "2026-12-25T09:26:04Z",
    "additions": 837,
    "deletions": 87,
+   "labels": []
+  },
+  "5855": {
+   "number": 5855,
+   "title": "只在一台机器上红的测试自动复跑再判定，不再拖垮整轮合并门（BUG-6861）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T10:08:24Z",
+   "additions": 2012,
+   "deletions": 118,
+   "labels": []
+  },
+  "5857": {
+   "number": 5857,
+   "title": "本机能同时跑同一份代码的多批测试（BUG-6863）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T10:15:26Z",
+   "additions": 1885,
+   "deletions": 64,
    "labels": []
   }
  }
