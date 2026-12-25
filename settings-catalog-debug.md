@@ -295,7 +295,7 @@ How to read this:
 | `reading_controls.invert_swipe_direction` | Invert swipe page turn direction | 反转滑动翻页方向 | Page turning & gestures | bool |  | `true` |  |
 | `reading_controls.reverse_arrow_page_turn` | Reverse keyboard left/right page-turn direction | 反转键盘左右键翻页方向 | Page turning & gestures | bool |  | `false` |  |
 | `reading_controls.toolbar_style` | Toolbar style | 工具栏样式 | Toolbar | choice | `floating`, `docked` | `floating` | Floating toolbars hover over the page and hide with a tap; docked bars span the full width. |
-| `reading_controls.tap_empty_hide_chrome` | Floating control bar | 悬浮控制栏 | Toolbar | bool |  | `true` | Tap an empty area of the text to show or hide the control bar. |
+| `reading_controls.tap_empty_hide_chrome` | Floating control bar | 悬浮控制栏 | Toolbar | bool |  | `true` | Floats over the text instead of taking up space. Tap an empty area of the text to show or hide the control bar. |
 | `reading_controls.auto_hide_chrome_duration` | Auto-hide floating controls after | 悬浮控件自动隐藏延时 | Toolbar | number | 1.0 – 10.0 | `3.0` |  |
 | `reading_controls.status_footer_persistent` | Keep readouts when controls hide | 收起控制栏时保留进度与计时 | Toolbar | bool |  | `true` | Off: only a thin progress line stays at the bottom |
 | `reading_controls.hide_toolbars` | Hide top and bottom bars | 隐藏顶栏和底栏 | Toolbar | bool |  | `false` |  |
