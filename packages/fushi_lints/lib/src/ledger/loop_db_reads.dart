@@ -25,6 +25,7 @@ abstract final class LoopDbReads {
     'getVideoMetadataEpisodesByBook': 'getVideoMetadataEpisodesOfBooks',
     'getVideoMetadataProviderIdentities':
         'getVideoMetadataIdentitiesOfWorks / getVideoMetadataIdentitiesOfSeasons / '
+        'getVideoMetadataIdentitiesOfEpisodes / '
         'getVideoMetadataCastRows',
     'getVideoMetadataImages':
         'getVideoMetadataImagesOfWorks / getVideoMetadataImagesOfEpisodes',

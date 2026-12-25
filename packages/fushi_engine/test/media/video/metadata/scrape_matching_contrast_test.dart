@@ -5,6 +5,7 @@
 // 说明文案与挂起原因编码整份快照下来，和 `scrape_matching_contrast_expected.dart` 逐行比。
 // 那份期望值取自拆分前的协调器，之后只在改规则时逐条改（见该文件头），不是新模块的输出：改匹配规则时按规则改期望，
 // 不要拿当前输出整份覆盖。
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -70,6 +71,7 @@ void main() {
   _seasonInvariants(() => h);
   _lockedInvariants(() => h);
   _unseenSeasonInvariants(() => h);
+  _renumberedInvariants(() => h);
   _seasonRegressions(() => h);
 
   void contrast(String name, Future<void> Function() run) {

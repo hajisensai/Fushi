@@ -704,6 +704,266 @@ void _unseenSeasonInvariants(_Harness Function() harness) {
   });
 }
 
+/// 条目序号和 TMDB 季号对不上的映射表：首季拆成 0 / 1 两个条目，第 2 季没有收录，2 是第 3 季。
+/// 排出来是 0、2、1（第 2 季的条目 3 收录后是 0、3、2、1）。
+String _fribbSplit([Set<int> listed = const <int>{0, 1, 2}]) =>
+    jsonEncode(<Object?>[
+      for (final (int index, int season, int offset) in <(int, int, int)>[
+        (0, 1, 0),
+        (1, 1, 12),
+        (2, 3, 0),
+        (3, 2, 0),
+      ])
+        if (listed.contains(index))
+          <String, Object?>{
+            'anidb_id': 100 + index,
+            'mal_id': 42 + index,
+            'themoviedb_id': <String, int>{'tv': 7},
+            'season': <String, int>{'tvdb': season, 'tmdb': season},
+            'episode_offset': <String, int>{'tvdb': offset, 'tmdb': offset},
+            'type': 'TV',
+          },
+    ]);
+
+/// 绑定跟着内容走，不跟着号码走：卡片按 TMDB 编号还是按条目序号编，随这一轮展没展开变，绑着的
+/// 那一集始终是同一集。
+void _renumberedInvariants(_Harness Function() harness) {
+  group('renumbered：卡片换编号，绑定还是那一集', () {
+    List<_Ep> episodes(int season, int from, int to, int idBase) => <_Ep>[
+      for (int e = from; e <= to; e++)
+        (idBase + season * 100 + e, 'T$season-$e', null),
+    ];
+
+    Future<void> scrape(
+      _Harness h,
+      SourceLibraryRow source,
+      VideoMetadataProviderKind primary, {
+      required bool hashing,
+      Set<int> listed = const <int>{0, 1, 2},
+      bool tmdbDown = false,
+      Set<int> entriesDown = const <int>{},
+    }) {
+      final int first = primary == _anidb ? 100 : 42;
+      VideoMetadataWork entry(int index, List<_Ep> own) => _work(
+        primary,
+        '${first + index}',
+        title: index == 0 ? 'Show' : 'Show Part $index',
+        episodeCount: own.length,
+        extraIds: const <(String, String)>[('tmdb', '7')],
+        seasons: <VideoMetadataSeason>[
+          _season(1, own).copyWith(
+            ids: <VideoMetadataId>[
+              VideoMetadataId(type: primary.name, value: '${first + index}'),
+            ],
+          ),
+        ],
+      );
+      return h.scrape(
+        source,
+        primary: primary,
+        confirmed: _lookup(primary, '$first', _tv),
+        fribb: primary == _bangumi ? null : _fribbSplit(listed),
+        malIds: const <int>{42},
+        hashing: hashing,
+        providers: <_Provider>[
+          _Provider(
+            _tmdb,
+            <VideoMetadataWork>[
+              _work(
+                _tmdb,
+                '7',
+                seasons: <VideoMetadataSeason>[
+                  _season(1, episodes(1, 1, 24, 7000)),
+                  _season(2, episodes(2, 1, 3, 7000)),
+                  _season(3, episodes(3, 1, 3, 7000)),
+                ],
+              ),
+            ],
+            worksDown: <String>{if (tmdbDown) '7'},
+          ),
+          _Provider(
+            primary,
+            <VideoMetadataWork>[
+              entry(0, episodes(1, 1, 12, 0)),
+              entry(1, episodes(1, 13, 24, 0)),
+              entry(2, episodes(3, 1, 3, 0)),
+              entry(3, episodes(2, 1, 3, 0)),
+            ],
+            unlisted: <String>{for (int i = 1; i <= 3; i++) '${first + i}'},
+            worksDown: <String>{
+              for (final int index in entriesDown) '${first + index}',
+            },
+          ),
+        ],
+      );
+    }
+
+    for (final (VideoMetadataProviderKind primary, bool pinned, bool hashing)
+        in <(VideoMetadataProviderKind, bool, bool)>[
+          for (final VideoMetadataProviderKind primary
+              in <VideoMetadataProviderKind>[_mal, _anidb, _bangumi])
+            for (final (bool pinned, bool hashing) in <(bool, bool)>[
+              (true, false),
+              (true, true),
+              (false, false),
+            ])
+              (primary, pinned, hashing),
+        ]) {
+      final String label =
+          '${primary.name}|${pinned ? '指定' : '核对过'}|'
+          '${hashing ? '有哈希' : '没哈希'}';
+
+      /// 首轮照文件名刮好（只有第 1 季，不展开），再像季集对话框那样把 book-0 绑到第 [season] 季
+      /// 第 1 集。
+      Future<SourceLibraryRow> prepare(_Harness h, int season) async {
+        final SourceLibraryRow source = await h.library(
+          const <_FileSpec>[
+            _FileSpec('Show/Show - 01.mkv'),
+            _FileSpec('Show/Show - 02.mkv'),
+          ],
+          playlist: 'Show',
+          folder: '',
+        );
+        await scrape(h, source, primary, hashing: false);
+        expect(await h.bindings(), contains('S${season}E1 T$season-1 ← null'));
+        if (pinned) {
+          await h.db.setVideoEpisodeBindingOverride(
+            'book-0',
+            seasonNumber: season,
+            episodeNumber: 1,
+          );
+        }
+        await h.db.rebindVideoEpisodeToBook(
+          workId: (await h.db.getAllVideoMetadataWorks()).single.id,
+          bookUid: 'book-0',
+          seasonNumber: season,
+          episodeNumber: 1,
+        );
+        if (!pinned) await h.markVerified(<String>['book-0']);
+        if (hashing) {
+          await h.setIdentity('book-0', _id(1, '13', 'T$season-1'));
+        }
+        return source;
+      }
+
+      Future<void> expectBound(_Harness h, String slot, String title) async {
+        final List<String> rows = await h.bindings();
+        final String reason = '$rows\n${h.notes}';
+        expect(rows.where((String row) => row.endsWith('← book-0')), <String>[
+          '$slot $title ← book-0',
+        ], reason: reason);
+        // 没有别的集顶着它的名字。
+        expect(
+          rows.where((String row) => row.contains(' $title ')),
+          hasLength(1),
+          reason: reason,
+        );
+        expect(
+          (await h.ratings())['book-0'],
+          pinned ? kUserVerifiedMatchRating : anyOf('title', 'dateAndTitle'),
+          reason: reason,
+        );
+      }
+
+      test('$label：TMDB 的季号不当成条目序号', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        for (int round = 0; round < 2; round++) {
+          await scrape(h, source, primary, hashing: hashing);
+          await expectBound(h, 'S3E1', 'T3-1');
+          expect(await h.bindings(), contains('S1E2 T1-2 ← book-1'));
+        }
+      });
+      if (primary == _bangumi) continue;
+
+      /// 另外两个文件写明季号，卡片展开成条目编号：第 3 季在卡片第 2 季，首季后半在卡片第 3 季。
+      Future<void> addOthers(_Harness h, SourceLibraryRow source) async {
+        await h.addFile(source, 'book-2', 'Show/Show S03E02.mkv');
+        await h.addFile(source, 'book-3', 'Show/Show S01E13.mkv');
+      }
+
+      test('$label：别的文件让卡片展开，绑定换到新编号', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        await addOthers(h, source);
+        for (final bool tmdbDown in <bool>[false, false, true, false]) {
+          await scrape(
+            h,
+            source,
+            primary,
+            hashing: hashing,
+            tmdbDown: tmdbDown,
+          );
+          await expectBound(h, 'S2E1', 'T3-1');
+          expect(
+            await h.bindings(),
+            containsAll(<String>['S2E2 T3-2 ← book-2', 'S3E1 T1-13 ← book-3']),
+          );
+        }
+      });
+
+      test('$label：展开的一轮 TMDB 取不到，别的集不盖上来', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        await h.addFile(source, 'book-3', 'Show/Show S01E13.mkv');
+        await h.addFile(source, 'book-2', 'Show/Show S03E02.mkv');
+        for (int round = 0; round < 2; round++) {
+          await scrape(h, source, primary, hashing: hashing, tmdbDown: true);
+          final List<String> rows = await h.bindings();
+          expect(rows, contains('S3E1 T3-1 ← book-0'), reason: '$rows');
+        }
+        await scrape(h, source, primary, hashing: hashing);
+        await expectBound(h, 'S2E1', 'T3-1');
+        expect(await h.bindings(), contains('S3E1 T1-13 ← book-3'));
+      });
+
+      test('$label：展开的一轮有条目取不到，旧集名不贴到别的集上', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        await addOthers(h, source);
+        await scrape(
+          h,
+          source,
+          primary,
+          hashing: hashing,
+          entriesDown: const <int>{1},
+        );
+        await expectBound(h, 'S2E1', 'T3-1');
+        expect(await h.bindings(), contains('S3E1 T1-13 ← book-3'));
+      });
+
+      test('$label：只有 TMDB 有的季在展开的卡片里没有位置，绑定留在原处', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 2);
+        await addOthers(h, source);
+        for (int round = 0; round < 2; round++) {
+          await scrape(h, source, primary, hashing: hashing);
+          await expectBound(h, 'S2E1', 'T2-1');
+        }
+      });
+
+      test('$label：映射表里多出一个条目，已绑的条目往后挪', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        await h.addFile(source, 'book-2', 'Show/Show S03E02.mkv');
+        await scrape(h, source, primary, hashing: hashing);
+        await expectBound(h, 'S2E1', 'T3-1');
+        await h.removeFile('book-2');
+        for (int round = 0; round < 2; round++) {
+          await scrape(
+            h,
+            source,
+            primary,
+            hashing: hashing,
+            listed: const <int>{0, 1, 2, 3},
+          );
+          await expectBound(h, 'S3E1', 'T3-1');
+        }
+      });
+    }
+  });
+}
+
 Future<void> _runSeasonEvent(
   _Harness h,
   _MatrixLayout layout,

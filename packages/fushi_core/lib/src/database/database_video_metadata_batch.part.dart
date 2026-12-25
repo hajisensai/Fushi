@@ -195,6 +195,15 @@ mixin _FushiDbVideoMetadataBatch
         (VideoMetadataProviderIdentityRow row) => row.seasonId,
       );
 
+  /// [episodeIds] 各自的 provider 身份，组内排序同 [getVideoMetadataIdentitiesOfWorks]。
+  Future<Map<int, List<VideoMetadataProviderIdentityRow>>>
+  getVideoMetadataIdentitiesOfEpisodes(Iterable<int> episodeIds) =>
+      _identitiesByOwner<int>(
+        episodeIds,
+        videoMetadataProviderIdentities.episodeId.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.episodeId,
+      );
+
   /// [workIds] 各自的作品图，组内按 kind → position → id
   /// （同 `getVideoMetadataImages`）。
   Future<Map<int, List<VideoMetadataImageRow>>> getVideoMetadataImagesOfWorks(

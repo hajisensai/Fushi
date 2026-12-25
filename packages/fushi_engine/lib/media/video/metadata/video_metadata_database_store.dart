@@ -14,6 +14,7 @@ import 'package:drift/drift.dart'
         Variable;
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart'
     show hasIncompleteMalCredits;
+import 'package:fushi_engine/media/video/metadata/stored_video_card.dart';
 import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart'
     show isVerifiedVideoMatchRating;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -84,9 +85,6 @@ class PersistedVideoMetadata {
 
 /// 一条绑定：哪个文件绑在哪一集。
 typedef VideoBindingSlot = ({String bookUid, int season, int episode});
-
-/// 库里的一个正片季：资料源那边的条目 id、集数（0 = 不知道）。
-typedef StoredSeasonEntry = ({String? id, int episodes});
 
 /// 作品行上现有的资料与这次要落的是什么关系。
 enum _IdentityChange {
@@ -226,42 +224,64 @@ class VideoMetadataDatabaseStore {
         : _IdentityChange.unknown;
   }
 
-  /// 库里每个正片季在 [provider] 那里是哪个条目（没记的为 null）、有几集。逐季条目的资料源（MAL /
-  /// AniDB）多季展开时，追加的每一季都记着自己的条目 id。
-  Future<Map<int, StoredSeasonEntry>> storedSeasonEntries(
-    VideoSourceScrapeWork localWork,
-    VideoMetadataProviderKind provider,
-  ) async {
+  /// 库里现存的卡片，供这一轮认旧绑定（[StoredVideoCard.locate]）。[entryProvider] = 逐季一个条目
+  /// 的资料源（MAL / AniDB）：多季展开时，追加的每一季都记着自己的条目 id。
+  Future<StoredVideoCard> storedCard(
+    VideoSourceScrapeWork localWork, {
+    VideoMetadataProviderKind? entryProvider,
+  }) async {
     final VideoMetadataWorkRow? row = await _workRow(localWork);
-    if (row == null) return const <int, StoredSeasonEntry>{};
-    final List<VideoMetadataSeasonEpisodes> regular =
-        <VideoMetadataSeasonEpisodes>[
-          for (final VideoMetadataSeasonEpisodes stored
-              in await database.getVideoMetadataSeasonsWithEpisodes(row.id))
-            if (stored.season.seasonNumber > 0) stored,
-        ];
-    final Map<int, List<VideoMetadataProviderIdentityRow>> identities =
-        await database.getVideoMetadataIdentitiesOfSeasons(<int>[
-          for (final VideoMetadataSeasonEpisodes stored in regular)
-            stored.season.id,
+    if (row == null) return const StoredVideoCard();
+    final List<VideoMetadataSeasonEpisodes> seasons = await database
+        .getVideoMetadataSeasonsWithEpisodes(row.id);
+    final Map<int, List<VideoMetadataProviderIdentityRow>> seasonIds =
+        entryProvider == null
+        ? const <int, List<VideoMetadataProviderIdentityRow>>{}
+        : await database.getVideoMetadataIdentitiesOfSeasons(<int>[
+            for (final VideoMetadataSeasonEpisodes stored in seasons)
+              if (stored.season.seasonNumber > 0) stored.season.id,
+          ]);
+    final Map<int, List<VideoMetadataProviderIdentityRow>> episodeIds =
+        await database.getVideoMetadataIdentitiesOfEpisodes(<int>[
+          for (final VideoMetadataSeasonEpisodes stored in seasons)
+            for (final VideoMetadataEpisodeRow episode in stored.episodes)
+              episode.id,
         ]);
-    return <int, StoredSeasonEntry>{
-      for (final VideoMetadataSeasonEpisodes(
-            :VideoMetadataSeasonRow season,
-            :List<VideoMetadataEpisodeRow> episodes,
-          )
-          in regular)
-        season.seasonNumber: (
-          id: identities[season.id]
-              ?.where(
-                (VideoMetadataProviderIdentityRow value) =>
-                    value.provider == provider.name,
+    return StoredVideoCard(
+      entryProvider: entryProvider,
+      entries: <int, StoredSeasonEntry>{
+        if (entryProvider != null)
+          for (final VideoMetadataSeasonEpisodes(
+                :VideoMetadataSeasonRow season,
+                :List<VideoMetadataEpisodeRow> episodes,
               )
-              .firstOrNull
-              ?.externalId,
-          episodes: season.episodeCount ?? episodes.length,
-        ),
-    };
+              in seasons)
+            if (season.seasonNumber > 0)
+              season.seasonNumber: (
+                id: seasonIds[season.id]
+                    ?.where(
+                      (VideoMetadataProviderIdentityRow value) =>
+                          value.provider == entryProvider.name,
+                    )
+                    .firstOrNull
+                    ?.externalId,
+                episodes: season.episodeCount ?? episodes.length,
+              ),
+      },
+      episodeIds: <(int, int), Set<(String, String)>>{
+        for (final VideoMetadataSeasonEpisodes stored in seasons)
+          for (final VideoMetadataEpisodeRow episode in stored.episodes)
+            if (episodeIds[episode.id]
+                case final List<VideoMetadataProviderIdentityRow> ids)
+              (
+                stored.season.seasonNumber,
+                episode.episodeNumber,
+              ): <(String, String)>{
+                for (final VideoMetadataProviderIdentityRow id in ids)
+                  (id.provider, id.externalId),
+              },
+      },
+    );
   }
 
   /// [row] 这部已落库作品的全部可联网身份（主身份在前；[primaryOnly] 只要主身份）。

@@ -21,6 +21,7 @@ typedef _BoundVideoEpisode = ({
   String? rating,
   int? anidbEpisodeId,
   String? anidbEpisodeNumber,
+  int updatedAt,
 });
 
 /// 全量清理与仍在写入的来源刮削不能并行。
@@ -1346,6 +1347,7 @@ mixin _FushiDbVideoDomain
                 videoMetadataEpisodes.anidbMatchRating,
                 videoMetadataEpisodes.anidbEpisodeId,
                 videoMetadataEpisodes.anidbEpisodeNumber,
+                videoMetadataEpisodes.updatedAt,
               ])
               ..where(
                 bookUids == null
@@ -1361,8 +1363,40 @@ mixin _FushiDbVideoDomain
         rating: row.read(videoMetadataEpisodes.anidbMatchRating),
         anidbEpisodeId: row.read(videoMetadataEpisodes.anidbEpisodeId),
         anidbEpisodeNumber: row.read(videoMetadataEpisodes.anidbEpisodeNumber),
+        updatedAt: row.read(videoMetadataEpisodes.updatedAt)!,
       ),
   ];
+
+  /// [pins] 里已经被刮削换过编号的指定 → 文件现在绑的那一集：指定的原位置上不是它，而写着
+  /// `userVerified` 的那一行是按**这条**指定写的（不早于它）。指定之后还没落过的不在表里——旧
+  /// 指定留下的行说明不了新指定。
+  Future<Map<String, (int season, int episode)>> getMovedVideoEpisodePins(
+    Map<String, VideoEpisodeBindingOverrideRow> pins,
+  ) async {
+    if (pins.isEmpty) return const <String, (int, int)>{};
+    final Map<String, List<_BoundVideoEpisode>> bound =
+        <String, List<_BoundVideoEpisode>>{};
+    for (final _BoundVideoEpisode row in await _boundVideoEpisodes(pins.keys)) {
+      (bound[row.bookUid] ??= <_BoundVideoEpisode>[]).add(row);
+    }
+    final Map<String, (int, int)> moved = <String, (int, int)>{};
+    bound.forEach((String uid, List<_BoundVideoEpisode> rows) {
+      final VideoEpisodeBindingOverrideRow pin = pins[uid]!;
+      if (rows.any(
+        (_BoundVideoEpisode row) =>
+            row.season == pin.seasonNumber && row.episode == pin.episodeNumber,
+      )) {
+        return;
+      }
+      for (final _BoundVideoEpisode row in rows) {
+        if (row.rating == 'userVerified' && row.updatedAt >= pin.updatedAt) {
+          moved[uid] = (row.season, row.episode);
+          return;
+        }
+      }
+    });
+    return moved;
+  }
 
   /// 手动指定的绑定优先级最高，所以文件绑在哪一集，指定就落在哪一集。一个文件可以绑
   /// 多集：指定的编号还在其中就是它，否则取评级记着 `userVerified` 的，再否则取唯一一条；

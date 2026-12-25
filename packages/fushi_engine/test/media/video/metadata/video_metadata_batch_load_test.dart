@@ -483,6 +483,20 @@ void main() {
         await db.getVideoMetadataProviderIdentities(seasonId: id),
       );
     }
+    final List<int> episodeIds = <int>[
+      for (final VideoMetadataSeasonEpisodes s in seasons)
+        for (final VideoMetadataEpisodeRow e in s.episodes) e.id,
+    ];
+    counter.reset();
+    final Map<int, List<VideoMetadataProviderIdentityRow>> episodeIdentities =
+        await db.getVideoMetadataIdentitiesOfEpisodes(episodeIds);
+    expect(counter.selects, hasLength(1));
+    for (final int id in episodeIds) {
+      expect(
+        episodeIdentities[id] ?? const <VideoMetadataProviderIdentityRow>[],
+        await db.getVideoMetadataProviderIdentities(episodeId: id),
+      );
+    }
     expect(
       seasons.map((VideoMetadataSeasonEpisodes s) => s.season),
       await db.getVideoMetadataSeasons(workId),
