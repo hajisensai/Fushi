@@ -12,7 +12,9 @@
 // Installed together with subagent_wait_slice.mjs, which refuses the polling this replaces:
 //   node tool/claude_hooks/subagent_wait_slice.mjs --install
 
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -24,11 +26,49 @@ import { pathToFileURL } from 'node:url';
 export const HOLD_MS = 270 * 1000;
 const POLL_MS = 1000;
 
-/** The agent's own background commands, started there or moved there by a timeout: id -> output file. */
-export function launched(transcript) {
+/** Where Claude Code keeps its task outputs: `<temp>/claude[-uid]/<project>/<session>/tasks/`. */
+function tempDirs() {
+  return [process.env.CLAUDE_CODE_TMPDIR, os.tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp', '/private/tmp'])]
+    .filter((dir) => typeof dir === 'string' && dir.length > 0);
+}
+
+/**
+ * [file] when it is the output file Claude Code gives task [id] on this machine, else null. Decided from the text alone,
+ * before anything touches the disk: opening a network path would already hand this user's credentials to its server.
+ * @param {string} id
+ * @param {string} file
+ * @returns {string | null}
+ */
+export function taskOutput(id, file) {
+  if (!/^\w{1,32}$/.test(id) || /^[\\/]{2}/.test(file) || !path.isAbsolute(file) || /[\0-\x1f]/.test(file)) return null;
+  const full = path.resolve(file);
+  if (/^[\\/]{2}/.test(full)) return null;
+  for (const dir of tempDirs()) {
+    const inside = path.relative(path.resolve(dir), full).split(path.sep);
+    if (inside.length === 5 && /^claude(-\w+)?$/.test(inside[0]) && /^[\w-]+$/.test(inside[1]) &&
+      /^[0-9a-f-]{36}$/i.test(inside[2]) && inside[3] === 'tasks' && inside[4] === `${id}.output`) return full;
+  }
+  return null;
+}
+
+const LAUNCH = String.raw`Command (?:running in background with ID: (\w+)|[^\n]*?moved to the background \(ID: (\w+)\)[^\n]*?)\. Output is being written to: ([^\n]+?\.output)\.`;
+
+/**
+ * The agent's own background commands, started there or moved there by a timeout: id -> output file.
+ *
+ * Read from the notice Claude Code puts into the result of the Bash / PowerShell call. A result also carries whatever the
+ * command printed, so a notice counts only where that output cannot stand: alone at the start of the result. The one
+ * that follows partial output of a command moved to the background counts when Claude Code itself lists its id
+ * ([running], from the hook input). Every path is checked by [taskOutput].
+ * @param {string} transcript
+ * @param {Set<string>} [running] Ids of the running tasks.
+ */
+export function launched(transcript, running = new Set()) {
   const out = new Map();
+  /** @type {Map<string, any>} */
+  const shells = new Map();
   for (const line of transcript.split('\n')) {
-    if (!line.includes('Output is being written to: ')) continue;
+    if (!line.includes('Output is being written to: ') && !line.includes('"tool_use"')) continue;
     let row;
     try {
       row = JSON.parse(line);
@@ -36,14 +76,23 @@ export function launched(transcript) {
       continue; // the last line may be half written
     }
     const content = row?.message?.content;
-    if (row?.type !== 'user' || !Array.isArray(content)) continue;
+    if (!Array.isArray(content)) continue;
     for (const block of content) {
-      if (block?.type !== 'tool_result') continue;
+      if (row.type === 'assistant' && block?.type === 'tool_use' && ['Bash', 'PowerShell'].includes(block.name)) {
+        shells.set(block.id, block.input);
+      }
+      if (row.type !== 'user' || block?.type !== 'tool_result' || !shells.has(block.tool_use_id)) continue;
       const text = typeof block.content === 'string'
         ? block.content
         : (block.content ?? []).map((part) => part?.text ?? '').join('\n');
-      const found = /^Command .*\bID: (\w+)\b.*?\. Output is being written to: (.+?\.output)\./m.exec(text);
-      if (found) out.set(found[1], found[2]);
+      const first = new RegExp(`^${LAUNCH}`).exec(text);
+      // "running in background" is only ever said to a call that asked for it.
+      const asked = first !== null && (first[1] === undefined || shells.get(block.tool_use_id)?.run_in_background === true);
+      const found = asked ? first : [...text.matchAll(new RegExp(`^${LAUNCH}`, 'gm'))].filter((m) => running.has(m[1] ?? m[2])).at(-1);
+      if (!found) continue;
+      const id = found[1] ?? found[2];
+      const file = taskOutput(id, found[3]);
+      if (file !== null) out.set(id, file);
     }
   }
   return out;
@@ -53,6 +102,7 @@ export function launched(transcript) {
 export function ending(file) {
   let fd;
   try {
+    if (!lstatSync(file).isFile()) return null; // a link could lead anywhere
     fd = openSync(file, 'r');
   } catch {
     return null;
@@ -106,7 +156,7 @@ export async function hold(payload, { holdMs = HOLD_MS, pollMs = POLL_MS } = {})
   if (!existsSync(payload.agent_transcript_path ?? '')) return null;
   const transcript = readFileSync(payload.agent_transcript_path, 'utf8');
   if (handedIn(transcript)) return null;
-  const files = launched(transcript);
+  const files = launched(transcript, new Set(running.map((t) => t.id)));
   const told = (/** @type {string[]} */ ids) => {
     const list = ids.map((id) => `${id}（${ending(files.get(id))}，输出在 ${files.get(id)}）`).join('；');
     return `你的后台命令已结束：${list}。读需要的输出，接着把任务做完；全部做完或确实受阻时才写最终回报。` +
