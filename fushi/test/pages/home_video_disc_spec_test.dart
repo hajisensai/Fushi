@@ -11,7 +11,11 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
+import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
+import 'package:fushi/src/media/video/video_specs_providers.dart';
+import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
+import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
@@ -83,8 +87,12 @@ void main() {
     if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
   });
 
-  Widget buildApp(VideoLibrarySection section) => ProviderScope(
+  Widget buildApp(
+    VideoLibrarySection section, {
+    List<Override> overrides = const <Override>[],
+  }) => ProviderScope(
     overrides: <Override>[
+      ...overrides,
       platformServicesProvider.overrideWithValue(platformServices),
       ankiRepositoryProvider.overrideWithValue(ankiRepository),
       appProvider.overrideWith((ref) => appModel),
@@ -107,13 +115,14 @@ void main() {
 
   Future<void> pumpSection(
     WidgetTester tester,
-    VideoLibrarySection section,
-  ) async {
+    VideoLibrarySection section, {
+    List<Override> overrides = const <Override>[],
+  }) async {
     tester.view.physicalSize = const Size(1280, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(buildApp(section));
+    await tester.pumpWidget(buildApp(section, overrides: overrides));
     await tester.pumpAndSettle();
   }
 
@@ -185,28 +194,27 @@ void main() {
     );
   });
 
+  /// 开筛选面板，点一下「规格」组里的 [label]，再关掉。
+  Future<void> togglePanel(WidgetTester tester, String label) async {
+    await tester.tap(
+      find.byKey(const ValueKey<String>('video-library-filter-button')),
+    );
+    await tester.pumpAndSettle();
+    final Finder section = find.byKey(
+      const ValueKey<String>('video_filter_panel_spec'),
+    );
+    expect(section, findsOneWidget, reason: '「规格」组在看完状态之后');
+    await tester.tap(find.descendant(of: section, matching: find.text(label)));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('筛选面板「规格」：多选命中、清除后复原', (WidgetTester tester) async {
     await seedLoose();
     await pumpSection(tester, VideoLibrarySection.allVideos);
 
-    Future<void> togglePanel(String label) async {
-      await tester.tap(
-        find.byKey(const ValueKey<String>('video-library-filter-button')),
-      );
-      await tester.pumpAndSettle();
-      final Finder section = find.byKey(
-        const ValueKey<String>('video_filter_panel_spec'),
-      );
-      expect(section, findsOneWidget, reason: '「规格」组在看完状态之后');
-      await tester.tap(
-        find.descendant(of: section, matching: find.text(label)),
-      );
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-    }
-
-    await togglePanel(t.video_filter_spec_dvd);
+    await togglePanel(tester, t.video_filter_spec_dvd);
     expect(cardOf('video/dvd'), findsOneWidget);
     expect(cardOf('video/uhd'), findsNothing);
     expect(cardOf('video/plain'), findsNothing);
@@ -215,18 +223,18 @@ void main() {
       findsOneWidget,
     );
 
-    await togglePanel(t.video_filter_spec_uhd_bluray);
+    await togglePanel(tester, t.video_filter_spec_uhd_bluray);
     expect(cardOf('video/dvd'), findsOneWidget);
     expect(cardOf('video/uhd'), findsOneWidget);
     expect(cardOf('video/plain'), findsNothing);
 
-    await togglePanel(t.video_filter_spec_bluray);
-    await togglePanel(t.video_filter_spec_dvd);
-    await togglePanel(t.video_filter_spec_uhd_bluray);
+    await togglePanel(tester, t.video_filter_spec_bluray);
+    await togglePanel(tester, t.video_filter_spec_dvd);
+    await togglePanel(tester, t.video_filter_spec_uhd_bluray);
     expect(cardOf('video/uhd'), findsNothing, reason: 'UHD 盘不算「BD 原盘」档');
     expect(cardOf('video/dvd'), findsNothing);
 
-    await togglePanel(t.video_filter_spec_plain_file);
+    await togglePanel(tester, t.video_filter_spec_plain_file);
     expect(cardOf('video/plain'), findsOneWidget);
 
     // 生效 chip 的 ✕ 一键复位。
@@ -241,4 +249,119 @@ void main() {
     expect(cardOf('video/uhd'), findsOneWidget);
     expect(cardOf('video/plain'), findsOneWidget);
   });
+
+  testWidgets('BUG-6477 开着 4K 筛选时换库：列表与角标当场改跟新的规格服务', (
+    WidgetTester tester,
+  ) async {
+    final _KnownSpecs oldSpecs = _KnownSpecs(db)..is4k = true;
+    final _KnownSpecs newSpecs = _KnownSpecs(db);
+    addTearDown(oldSpecs.dispose);
+    addTearDown(newSpecs.dispose);
+    final StateProvider<VideoSpecsService> current =
+        StateProvider<VideoSpecsService>((_) => oldSpecs);
+    await seedVideo('video/plain', '普通', p.join(p.separator, 'lib', 'a.mkv'));
+    await pumpSection(
+      tester,
+      VideoLibrarySection.allVideos,
+      overrides: <Override>[
+        videoSpecsProvider.overrideWith((Ref ref) => ref.watch(current)),
+      ],
+    );
+    VideoSpecsService stripService() => tester
+        .widget<VideoSpecsBadgeStrip>(
+          find.descendant(
+            of: cardOf('video/plain'),
+            matching: find.byType(VideoSpecsBadgeStrip),
+          ),
+        )
+        .service!;
+
+    await togglePanel(tester, t.video_filter_spec_4k);
+    expect(cardOf('video/plain'), findsOneWidget);
+    expect(stripService(), same(oldSpecs));
+
+    final ProviderContainer container = ProviderScope.containerOf(
+      tester.element(find.byType(HomeVideoPage)),
+    );
+    container.read(current.notifier).state = newSpecs;
+    await tester.pumpAndSettle();
+    expect(cardOf('video/plain'), findsNothing, reason: '新库里它不是 4K');
+
+    newSpecs.is4k = true;
+    await tester.pumpAndSettle();
+    expect(cardOf('video/plain'), findsOneWidget, reason: '新服务出结论要重筛');
+    expect(stripService(), same(newSpecs));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('BUG-6477 没开筛选时换库：卡片角标也改跟新的规格服务', (WidgetTester tester) async {
+    final _KnownSpecs oldSpecs = _KnownSpecs(db);
+    final _KnownSpecs newSpecs = _KnownSpecs(db)..is4k = true;
+    addTearDown(oldSpecs.dispose);
+    addTearDown(newSpecs.dispose);
+    final StateProvider<VideoSpecsService> current =
+        StateProvider<VideoSpecsService>((_) => oldSpecs);
+    await seedVideo('video/plain', '普通', p.join(p.separator, 'lib', 'a.mkv'));
+    await pumpSection(
+      tester,
+      VideoLibrarySection.allVideos,
+      overrides: <Override>[
+        videoSpecsProvider.overrideWith((Ref ref) => ref.watch(current)),
+      ],
+    );
+    final Finder badge = find.descendant(
+      of: cardOf('video/plain'),
+      matching: find.text('4K'),
+    );
+    expect(badge, findsNothing);
+
+    ProviderScope.containerOf(
+      tester.element(find.byType(HomeVideoPage)),
+    ).read(current.notifier).state = newSpecs;
+    await tester.pumpAndSettle();
+    expect(badge, findsOneWidget);
+  });
+}
+
+/// 对每个文件都已有结论的规格服务：是不是 4K 由用例说了算，不读库也不探。
+class _KnownSpecs extends VideoSpecsService {
+  _KnownSpecs(super.db);
+
+  bool _is4k = false;
+
+  void Function(Map<String, VideoProbeFacts?> settled)? _onSettled;
+
+  /// 换一个结论，并像真服务那样告诉开着的需求（筛选）与听通知的（角标）。
+  set is4k(bool value) {
+    _is4k = value;
+    _onSettled?.call(<String, VideoProbeFacts?>{'any': specsFor('any')});
+    notifyListeners();
+  }
+
+  @override
+  VideoSpecsDemand openDemand({
+    void Function(Map<String, VideoProbeFacts?> settled)? onSettled,
+    void Function(String path)? onDeferred,
+    VoidCallback? onInvalidated,
+  }) {
+    _onSettled = onSettled;
+    return super.openDemand(
+      onSettled: onSettled,
+      onDeferred: onDeferred,
+      onInvalidated: onInvalidated,
+    );
+  }
+
+  @override
+  bool isResolved(String? filePath) => true;
+
+  @override
+  VideoProbeFacts? specsFor(String? filePath) => VideoProbeFacts(
+    video: _is4k
+        ? const VideoStreamFacts(width: 3840, height: 2160)
+        : const VideoStreamFacts(width: 1920, height: 1080),
+  );
+
+  @override
+  Future<void> prime(Iterable<String> filePaths) async {}
 }

@@ -34,6 +34,7 @@ import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_sheet.dart'
     show showLibrarySubtitleFillSheet;
 import 'package:fushi/src/media/video/cover_ui/video_series_meta.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/models/home_tab.dart' show homeShellTabNotifier;
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:flutter/foundation.dart';
@@ -89,6 +90,8 @@ import 'package:fushi/src/media/video/cover_ui/video_scrape_actions.dart';
 import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
 import 'package:fushi/src/media/video/video_specs_providers.dart';
+import 'package:fushi/src/media/video/video_specs_service.dart'
+    show VideoSpecsService;
 import 'package:fushi/src/media/video/remote_series_catalog.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
@@ -1030,11 +1033,37 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               .setVideoAllSeriesFilterName(value.name),
         ),
         discFormats: () => ref.read(discFormatResolverProvider),
-        specs: () => ref.read(videoSpecsProvider),
+        followSpecs: (void Function(VideoSpecsService) onService) => ref
+            .listenManual<VideoSpecsService>(
+              videoSpecsProvider,
+              (_, VideoSpecsService next) => onService(next),
+              fireImmediately: true,
+            )
+            .close,
       );
 
   void _onFiltersChanged() {
     if (mounted) setState(() {});
+  }
+
+  /// app 退到后台 / 窗口最小化。
+  bool _appHidden = false;
+
+  void _setAppHidden(bool hidden) {
+    _appHidden = hidden;
+    _syncFiltersActive();
+  }
+
+  /// 规格筛选的全库探测与重筛只在本页真在用户眼前时跑（BUG-4895 的约定，BUG-6483）。
+  void _syncFiltersActive() {
+    if (mounted) _filters.setActive(!_appHidden && isShownToUser);
+  }
+
+  @override
+  void onScreenVisibilityChanged({required bool visible}) {
+    super.onScreenVisibilityChanged(visible: visible);
+    // 露出来走 [onShownToUserAgain]：这里可能在祖先构建期内，不能重筛。
+    if (!visible) _syncFiltersActive();
   }
 
   /// 分组 / 折叠 / 筛选依赖的映射（合集字典、折叠归属、刮削资料、海报…）是否
@@ -1066,6 +1095,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // （didUpdateWidget 里换挂）同槽位重挂，撤销落在挂上时的那个对象上。
     _bindImportDropPort();
     listenTo(_filters, _onFiltersChanged);
+    listenTo(homeShellTabNotifier, _syncFiltersActive);
+    final AppLifecycleListener filterLifecycle = AppLifecycleListener(
+      onHide: () => _setAppHidden(true),
+      onShow: () => _setAppHidden(false),
+    );
+    onTeardown(filterLifecycle.dispose);
+    _syncFiltersActive();
     // BUG-4303：本机视频进度变化监听（[VideoProgressStore.changes]，按 uid）。本机远端断点
     // （sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 → 远端卡的「看到 X」跟着重算。
     // 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
@@ -1251,6 +1287,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 期间到达的书库行快照与远端断点。
   @override
   void onShownToUserAgain() {
+    _syncFiltersActive();
     _applyPendingLibrary();
     _reloadStaleRemotePositions();
     _reloadStaleScrapePresentation();
@@ -6390,9 +6427,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             .watch(filteredCollectionIdsProvider)
             .valueOrNull;
         // 2026-11-22：整条本地派生（标签过滤 → 搜索 → 下拉筛选）只在输入换掉时
-        // 重算（[_orderedMemo]）。「规格」筛选的判定读解析器 / 规格服务的异步
-        // 结论（结论回来时 setState 重筛，且判定本身要攒批补解析），档位非空时
-        // 不缓存、每帧照旧现算。
+        // 重算（[_orderedMemo]）。「规格」筛选的判定还读解析器 / 规格服务的异步
+        // 结论，它们变了由 [VideoLibraryFilterController.specResultsRevision] 说。
         List<VideoBookRow> deriveOrdered() {
           _syncPathFacts(all);
           final List<VideoBookRow> books = filter == null
@@ -6439,26 +6475,26 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           ];
         }
 
-        final List<VideoBookRow> ordered = _filters.specFilters.isNotEmpty
-            ? deriveOrdered()
-            : _orderedMemo.of(<Object?>[
-                all,
-                firstPaintPending,
-                filter,
-                collectionFilter,
-                _searchQuery,
-                widget.section,
-                _filters.yearFilter,
-                _filters.effectiveSeriesFilter,
-                _filters.watchStatusFilter,
-                _filters.archiveFilter,
-                _filters.effectiveMediaTypeFilter,
-                _filters.effectiveExtrasFilter,
-                _filters.effectiveSourceFilter,
-                _primaryCollectionByEntry,
-                _collectionsById,
-                _scrapeMaps,
-              ], deriveOrdered);
+        final List<VideoBookRow> ordered = _orderedMemo.of(<Object?>[
+          all,
+          firstPaintPending,
+          filter,
+          collectionFilter,
+          _searchQuery,
+          widget.section,
+          _filters.yearFilter,
+          _filters.effectiveSeriesFilter,
+          _filters.watchStatusFilter,
+          _filters.archiveFilter,
+          _filters.effectiveMediaTypeFilter,
+          _filters.effectiveExtrasFilter,
+          _filters.effectiveSourceFilter,
+          _filters.specFilters,
+          _filters.specResultsRevision,
+          _primaryCollectionByEntry,
+          _collectionsById,
+          _scrapeMaps,
+        ], deriveOrdered);
         // 记录当前可见（已过滤）的本地视频，供批量「全选 / 反选」用（骨架期为空，
         // 批量动作不会作用于看不见的条目）。
         _visibleVideos = ordered;
@@ -12943,9 +12979,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (specsPath != null && specsPath.isNotEmpty)
         Flexible(
           child: IgnorePointer(
-            child: VideoSpecsBadgeStrip(
-              service: ref.read(videoSpecsProvider),
-              filePath: specsPath,
+            child: Consumer(
+              builder: (BuildContext context, WidgetRef ref, Widget? _) =>
+                  VideoSpecsBadgeStrip(
+                    service: ref.watch(videoSpecsProvider),
+                    filePath: specsPath,
+                  ),
             ),
           ),
         ),

@@ -44,7 +44,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_engine/media/video/intake/video_storage_presence.dart'
-    show videoStorageVolumeRoot;
+    show videoStorageVolumeRoot, windowsPathWithoutExtendedPrefix;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -150,7 +150,8 @@ void debugOverrideMediaPathExists(MediaPathExistsQuery? query) {
 
 /// [path] 所在「卷」的键：同一个键上的路径共享同一个挂载，卡住时一起卡住。
 ///
-/// Windows：盘符根（`Z:\`）或 UNC 共享根（`\\server\share\`），大小写不敏感。
+/// Windows：盘符根（`Z:\`）或 UNC 共享根（`\\server\share\`），大小写不敏感，
+/// 扩展长度写法（`\\?\Z:\`）与普通写法同一个键。
 /// POSIX：可插拔存储容器下的路径（`/Volumes/<卷>`、`/mnt/<卷>`、安卓
 /// `/storage/<卷号>`、`/media/<用户>/<卷>`……）与「存储在不在线」用同一个卷根
 /// （[videoStorageVolumeRoot]，粒度只在那里写一次）；不在这些容器下的路径那边的卷根是
@@ -159,7 +160,9 @@ void debugOverrideMediaPathExists(MediaPathExistsQuery? query) {
 String mediaVolumeKeyOf(String path) {
   if (_looksLikeWindowsPath(path)) {
     // rootPrefix 给 `Z:\` / `z:/` / `\\server\share\`：统一分隔符、去尾分隔符、转小写。
-    String root = p.windows.rootPrefix(path).replaceAll('/', r'\');
+    String root = p.windows
+        .rootPrefix(windowsPathWithoutExtendedPrefix(path))
+        .replaceAll('/', r'\');
     while (root.endsWith(r'\') && root.length > 2) {
       root = root.substring(0, root.length - 1);
     }
