@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/kavita_progress_dto.dart';
+
 void main() {
   group('resolveKavitaProgress', () {
     // 服务器页（null = 没有这章的记录）、本地页（null = 从没读过）、上次一致的页。
@@ -70,7 +72,8 @@ void main() {
       bool saving = false;
       // 有状态：推送前每次都读一遍，写进去的页要读得回来。
       Map<String, Object?> progress =
-          serverGet ?? <String, Object?>{'pageNum': 0};
+          serverGet ??
+          kavitaProgressDto(chapterId: 1, pageNum: 0, modifiedAt: null);
       final KavitaApi api = KavitaApi(
         serverUrl: 'http://kavita.test',
         apiKey: 'K',

@@ -83,6 +83,23 @@ void main() {
       expect(parseKavitaUtc(null), isNull);
     });
 
+    test('.NET 默认时刻 = 没有值：没有进度记录、从没读过', () {
+      for (final String unset in <String>[
+        '0001-01-01T00:00:00',
+        '0001-01-01T00:00:00Z',
+      ]) {
+        expect(parseKavitaUtc(unset), isNull, reason: unset);
+      }
+      expect(
+        KavitaProgress.fromJson(const <String, Object?>{
+          'chapterId': 2,
+          'pageNum': 0,
+          'lastModifiedUtc': '0001-01-01T00:00:00',
+        }).recordedPage,
+        isNull,
+      );
+    });
+
     test('progress request body omits lastModifiedUtc, includes scroll id', () {
       final KavitaProgress p = KavitaProgress(
         volumeId: 1,

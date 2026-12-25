@@ -41,6 +41,7 @@
   "kavita_name_hint": "可選，預設使用主機名稱",
   "kavita_name_label": "名稱",
   "kavita_progress_conflict_body": "本機在第 ${local} 章，Kavita 伺服器在第 ${server} 章。保留哪一個？",
+  "kavita_progress_conflict_paused": "這次不再同步進度到 Kavita，下次開啟時再問你",
   "kavita_progress_conflict_title": "閱讀進度不一致",
   "kavita_progress_conflict_use_local": "保留本機",
   "kavita_progress_conflict_use_server": "使用 Kavita",

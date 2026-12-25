@@ -61,6 +61,28 @@ void main() {
     );
   });
 
+  test('手动标已读 / 未读只经 markKavitaChapters，排在在途的推送后面', () {
+    expect(
+      hits(
+        r'\.markChapters(?:Read|Unread)\(\s*seriesId',
+        where: (SourceFile f) => f.path.startsWith('lib/'),
+      ),
+      <String, int>{
+        '${_kavita}kavita_manual_mark.dart': 2,
+        // 阅读会话读完末页自己标的，本来就在同一个队列里。
+        '${_kavita}kavita_progress_sync.dart': 1,
+      },
+    );
+    expect(
+      hits(r'\bmarkKavitaChapters\(').keys,
+      unorderedEquals(<String>[
+        '${_kavita}kavita_manual_mark.dart',
+        'lib/src/media/manga/library/manga_series_page.dart',
+        'lib/src/pages/implementations/kavita/kavita_book_series_page.dart',
+      ]),
+    );
+  });
+
   test('EPUB：Kavita 侧写阅读位置、记一致的页都只在 KavitaBookBindingStore', () {
     expect(
       hits(

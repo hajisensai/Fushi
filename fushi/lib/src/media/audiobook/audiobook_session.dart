@@ -589,6 +589,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       // BUG-1107：显式跳句（skipToCue 漏斗）→ reader 抬阅读统计字数水位到目标
       // cue（音频跳过的段落不算已读）。
       controller.onExplicitCueJump = reader.onExplicitCueJump;
+      controller.onUserAudioSeek = reader.onUserAudioSeek;
       // 大跨度音频跳转（拖进度 / 点句 / 章节定位）→ reader 记「跳转回退」出发点。
       controller.onBeforeAudioJump = reader.onBeforeAudioJump;
     }
@@ -613,6 +614,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       controller.onCrossChapter = null;
       controller.onBoundarySkip = null;
       controller.onExplicitCueJump = null;
+      controller.onUserAudioSeek = null;
       controller.onBeforeAudioJump = null;
       // 分页「读到页边就翻」的句内观察回调指向这个 reader 的 WebView，一并撤掉。
       controller.clearCueEdgeWatch();
@@ -1373,6 +1375,9 @@ abstract class ReaderAudiobookView {
   /// 底栏按钮 / 媒体通知）已定位目标 cue。reader 把阅读统计字数水位抬到目标
   /// 位置——音频跳过的段落不算已读（BUG-1107）。
   void onExplicitCueJump(AudioCue cue);
+
+  /// 用户即将把收听位置挪到 [target] 那一句（[AudiobookPlayerController.onUserAudioSeek]）。
+  void onUserAudioSeek(AudioCue? target);
 
   /// 大跨度音频跳转即将发生（[AudiobookPlayerController.onBeforeAudioJump]），
   /// [fromGlobalMs] 是出发点的全书毫秒、[source] 是来源动作：reader 压进「跳转
