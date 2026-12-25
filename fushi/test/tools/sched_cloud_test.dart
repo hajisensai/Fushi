@@ -391,8 +391,8 @@ void main() {
       await pc.offer();
       await session.offer();
       final List<Future<bool>> served = <Future<bool>>[
-        worker('a').serve(),
-        worker('b').serve(),
+        worker('a', idle: const Duration(minutes: 1)).serve(),
+        worker('b', idle: const Duration(minutes: 1)).serve(),
       ];
       await Future.wait(<Future<void>>[up(pc), up(session)]);
       expect(pc.up!.boot, isNot(session.up!.boot));
@@ -406,8 +406,9 @@ void main() {
         (3, 'pc\n'),
         (4, 'session\n'),
       ]);
-      expect(await Future.wait(served), <bool>[true, true]);
-    }, timeout: const Timeout(Duration(minutes: 3)));
+      // Given work, a machine stays for more ([kCloudStay]).
+      served.forEach(unawaited);
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('等得最久的先有机器', () async {
       final DateTime now = DateTime.now();
