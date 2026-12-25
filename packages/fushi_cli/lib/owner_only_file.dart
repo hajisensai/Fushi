@@ -11,10 +11,15 @@ import 'package:fushi_cli/cli_output.dart';
 ///
 /// 临时文件名是 [target] + [temporarySuffix]：会并发写同一个 [target] 的调用方要自己排队，
 /// 或给出互不相同的后缀。
+///
+/// [restrict] 在写内容之前收紧空的临时文件（默认 0600）；[install] 把写好的临时文件换到 [target]
+/// （默认改名覆盖）。要保住目标原有属主等属性的调用方换掉这两步，其余顺序与清理不变。
 Future<File> replaceOwnerOnlyFile(
   File target,
   String contents, {
   String temporarySuffix = '.tmp',
+  Future<void> Function(File tmp) restrict = _restrictToOwner,
+  Future<void> Function(File tmp)? install,
 }) async {
   await target.parent.create(recursive: true);
   final File tmp = File('${target.path}$temporarySuffix');
@@ -25,20 +30,11 @@ Future<File> replaceOwnerOnlyFile(
       await tmp.delete();
     }
     await tmp.create(exclusive: true);
-    if (!Platform.isWindows) {
-      final ProcessResult r = await Process.run('chmod', <String>[
-        '600',
-        tmp.path,
-      ]);
-      if (r.exitCode != 0) {
-        throw FileSystemException(
-          tr('chmod 600 失败: ${r.stderr}', 'chmod 600 failed: ${r.stderr}'),
-          tmp.path,
-        );
-      }
-    }
+    await restrict(tmp);
     await tmp.writeAsString(contents, flush: true);
-    return await tmp.rename(target.path);
+    if (install == null) return await tmp.rename(target.path);
+    await install(tmp);
+    return target;
   } catch (_) {
     try {
       await tmp.delete();
@@ -46,5 +42,19 @@ Future<File> replaceOwnerOnlyFile(
       // 还没建出来，或已经改名到位。
     }
     rethrow;
+  }
+}
+
+Future<void> _restrictToOwner(File file) async {
+  if (Platform.isWindows) return;
+  final ProcessResult r = await Process.run('chmod', <String>[
+    '600',
+    file.path,
+  ]);
+  if (r.exitCode != 0) {
+    throw FileSystemException(
+      tr('chmod 600 失败: ${r.stderr}', 'chmod 600 failed: ${r.stderr}'),
+      file.path,
+    );
   }
 }

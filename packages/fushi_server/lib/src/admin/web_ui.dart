@@ -591,7 +591,7 @@ const TONE = {ok:'success', err:'error', warn:'warn', info:'info'};
 // 旧凭据。与服务端 `credentialHostChanged` 同一判据。
 const credHost = (u)=>{ try { const x = new URL(u); return x.host ? x.protocol+'//'+x.host : u; } catch(_) { return u; } };
 const credMoved = (from, to)=>{ const a = String(from||'').trim(), b = String(to||'').trim(); return !!a && a!==b && credHost(a)!==credHost(b); };
-const secretNote = (moved)=> moved ? T('(地址变了，留空会清掉旧的)') : T('(已设置，留空不改)');
+const secretNote = (moved)=> moved==='off' ? T('(不用 AI：保存会清掉已设置的 key)') : moved ? T('(地址变了，留空会清掉旧的)') : T('(已设置，留空不改)');
 const tag = (cls, text) => `<span class="status-chip${String(text).length>24?' is-wrap':''}"${TONE[cls]?` data-tone="${TONE[cls]}"`:''}>${esc(text)}</span>`;
 const empty = (text, ic) => `<div class="empty-state">${icon(ic||'empty')}<span>${esc(text)}</span></div>`;
 const kvHtml = (kv) => kv.map(([k,v,html])=>`<div class="kv"><b>${esc(k)}</b><span>${html?v:esc(v)}</span></div>`).join('');
@@ -1588,14 +1588,16 @@ function syncAiModelHint(){
 let settingsCache=null, settingsBaseline=null, settingsStale=true;
 // 设置表单里 AI key 与 qBittorrent 密码旁的提示：按「现在点保存，请求会发去哪」算。保存只交改过的
 // 项，没改的取服务端此刻的值（表单里显示的可能已被别处改掉）；地址清空 = 真的清掉，也算变了。
+// 提供商选成「不用 AI」时服务端删掉整段 AI 设置，与地址变没变无关。
 const AI_PRESET_URLS = __FUSHI_AI_PRESET_URLS__;
 function syncSecretNotes(){
   const s=settingsCache, ai=s.ai, qb=(s.qbittorrent||{}).url, edits=Object.fromEntries(changedSettings().map(([k,,v])=>[k,v]));
   const next=(k, saved)=>(k in edits ? edits[k] : saved)||'';
   const aiUrl=(preset, url)=>url || AI_PRESET_URLS[preset] || '';
-  const set=(id, from, to)=>{ const n=$('#note-'+id); if(n){ const moved=credMoved(from, to); n.innerHTML=tag(moved?'warn':'ok', secretNote(moved)); } };
-  if(ai) set('ai-apiKey', aiUrl(ai.preset, ai.baseUrl), aiUrl(next('ai.preset', ai.preset), next('ai.baseUrl', ai.baseUrl)));
-  set('qbittorrent-password', qb, next('qbittorrent.url', qb));
+  const set=(id, moved)=>{ const n=$('#note-'+id); if(n){ n.innerHTML=tag(moved?'warn':'ok', secretNote(moved)); } };
+  const preset=ai && next('ai.preset', ai.preset);
+  if(ai) set('ai-apiKey', preset ? credMoved(aiUrl(ai.preset, ai.baseUrl), aiUrl(preset, next('ai.baseUrl', ai.baseUrl))) : 'off');
+  set('qbittorrent-password', credMoved(qb, next('qbittorrent.url', qb)));
 }
 // auto：进页自动重拉。主表单有未保存的更改（含请求在途时刚改的）就不重画它。
 async function loadSettings(auto){

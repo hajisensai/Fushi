@@ -250,6 +250,13 @@ void main() {
         File(r['previousConfig']! as String).readAsStringSync(),
         contains('changed'),
       );
+      if (!Platform.isWindows) {
+        expect(
+          File(r['previousConfig']! as String).statSync().mode & 0x1ff,
+          0x180,
+          reason: '旧配置里也有 admin_token / 密码，只给属主读',
+        );
+      }
       // 备份目录不在包里：留在原处（第 4B 期），还原之后自动 / 手动 / 更新前备份照样都在。
       expect(
         File(

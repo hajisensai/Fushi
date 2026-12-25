@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart'
     show FushiAddressRangeSet;
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_backup_config.dart';
+import 'package:fushi_server/src/config/server_config_file.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/config/server_torrent_session_config.dart';
 import 'package:fushi_server/src/config/yaml_scalars.dart';
@@ -742,10 +743,9 @@ class ServerConfig {
     return b.toString();
   }
 
-  Future<void> save(File file) async {
-    await file.parent.create(recursive: true);
-    await file.writeAsString(toYaml(), flush: true);
-  }
+  /// 写回配置文件：原子替换并收紧权限，见 [writeServerConfigFile]。
+  Future<void> save(File file) =>
+      writeServerConfigFile(file, toYaml(), dataDir: dataDir);
 
   static int? _int(Object? v) => v is int ? v : int.tryParse('${v ?? ''}');
 

@@ -8,6 +8,7 @@ import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/admin/web_ui.dart';
+import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -443,20 +444,38 @@ void main() {
     final (:AdminApi api, :AdminContext ctx) = await build();
     const String kept = '(已设置，留空不改)';
     const String cleared = '(地址变了，留空会清掉旧的)';
-    const Map<String, Object?> saved = <String, Object?>{
-      'preset': 'openai',
-      'apiKey': 'sk',
-      'model': 'm',
-      'baseUrl': null,
-    };
-    for (final (String preset, String baseUrl, String qbUrl)
-        in <(String, String, String)>[
-          ('openai', '', 'http://nas:8080'),
-          ('openai', 'https://other.example.net/v1', 'http://nas:8080/qb'),
-          ('openai', 'https://api.openai.com/v2', 'http://nas:9090'),
-          ('custom', 'https://api.openai.com/v1', ''),
-          ('deepseek', '', 'https://nas:8080'),
-          ('deepseek', 'https://api.openai.com/v1', 'nas:8080'),
+    const String off = '(不用 AI：保存会清掉已设置的 key)';
+    Map<String, Object?> savedAi(String preset, String? baseUrl) =>
+        <String, Object?>{
+          'preset': preset,
+          'apiKey': 'sk',
+          'model': 'm',
+          'baseUrl': baseUrl,
+        };
+    final Map<String, Object?> openai = savedAi('openai', null);
+    final Map<String, Object?> custom = savedAi('custom', 'https://x.test/v1');
+    for (final (
+          Map<String, Object?> saved,
+          String preset,
+          String baseUrl,
+          String qbUrl,
+        )
+        in <(Map<String, Object?>, String, String, String)>[
+          // 不用 AI：整段设置（含 key）被删，存着自定义地址而地址没动时也一样。
+          (openai, '', '', 'http://nas:8080'),
+          (custom, '', 'https://x.test/v1', 'http://nas:8080'),
+          (custom, 'custom', 'https://x.test/v2', 'http://nas:8080'),
+          (openai, 'openai', '', 'http://nas:8080'),
+          (
+            openai,
+            'openai',
+            'https://other.example.net/v1',
+            'http://nas:8080/qb',
+          ),
+          (openai, 'openai', 'https://api.openai.com/v2', 'http://nas:9090'),
+          (openai, 'custom', 'https://api.openai.com/v1', ''),
+          (openai, 'deepseek', '', 'https://nas:8080'),
+          (openai, 'deepseek', 'https://api.openai.com/v1', 'nas:8080'),
         ]) {
       await call(api, 'PUT', <String, Object?>{'ai': null});
       final ({int status, String text}) before = await call(
@@ -486,7 +505,7 @@ void main() {
         'PUT',
         <String, Object?>{
           'ai': <String, Object?>{
-            'preset': preset,
+            'preset': orNull(preset),
             'baseUrl': orNull(baseUrl),
             'model': 'm',
           },
@@ -496,11 +515,10 @@ void main() {
       );
       expect(after.status, 200, reason: after.text);
       final String where = '$preset / $baseUrl / $qbUrl';
-      expect(
-        notes['ai'],
-        ctx.config.ai!.apiKey == null ? cleared : kept,
-        reason: where,
-      );
+      expect(notes['ai'], switch (ctx.config.ai) {
+        null => off,
+        final ServerAiConfig ai => ai.apiKey == null ? cleared : kept,
+      }, reason: where);
       expect(
         notes['qb'],
         (ctx.config.qbittorrentPassword ?? '').isEmpty ? cleared : kept,

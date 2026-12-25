@@ -78,6 +78,7 @@ import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_server/src/backup/redownloadable_models.dart';
 import 'package:fushi_server/src/backup/server_restore_swap.dart';
 import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/config/server_config_file.dart';
 import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
@@ -1141,6 +1142,8 @@ Future<ServerRestoreResult> restoreServerBackup({
         previousConfig = await configFile.copy(
           '${configFile.path}.pre-restore-$stamp',
         );
+        // 只留给人手动找回用，没有别的程序要读；新数据已经换上，收紧不了也不算还原失败。
+        await tryRestrictToOwner(previousConfig.path);
       }
       await restored.save(configFile);
     }

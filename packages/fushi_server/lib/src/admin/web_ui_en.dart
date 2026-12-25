@@ -98,6 +98,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '已存在': 'Already there',
   '(已设置，留空不改)': '(set; leave empty to keep)',
   '(地址变了，留空会清掉旧的)': '(address changed; leaving this empty clears the old one)',
+  '(不用 AI：保存会清掉已设置的 key)': '(AI off: saving removes the stored key)',
 
   // ── 状态 ──
   '运行状态': 'Server status',
