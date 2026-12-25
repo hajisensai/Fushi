@@ -1,0 +1,6 @@
+## BUG-6480 · 服务端 transcribe 和 video clip 不提示就覆盖、甚至删掉已有文件
+- **报告**：2026-12-24（https://github.com/hajisensai/Fushi/issues/5742）
+- **真实性**：✅ 真 bug。写输出文件没有统一的一条路，每个命令各写各的：`cli.dart` 的 `_transcribe` 把识别稿直接 `copy` 到视频旁的同名 `.srt` / `.tokens.jsonl`；`video_commands.dart` 把用户的输出路径直接交给 `ffmpeg -y`，失败时连原文件一起删，「输出就是输入」只比路径字符串，大小写不敏感卷与链接漏掉。同类：`subs sync -o`、`subs restore -o`、`ctl jobs submit|result -o` 也不检查；`export` / `backup create` 用固定名 `<输出>.partial`，会盖掉并删除旁边别人的同名文件。
+- **[x] ① 已修复** — 新增 `commands/cli_output_file.dart` 作唯一写法，上面的命令全部改走它：动手之前检查（已存在要 `--force`；与输入同一个文件、目录、设备一律拒绝），写同目录独占新建的草稿，成功才原子换上去；没给 `--force` 时换之前先独占占名，生成期间冒出来的文件也不会被盖。产物做好却换不上去（冒出同名文件、名字建不出来）时草稿留着并报出路径；名字太长、目录只读之类在动手之前就试建一次来发现，`transcribe` 的 `.tokens.jsonl` 写不进不耽误 `.srt`。草稿名由引擎 `system_junk_entries.dart` 起并识别，扩展名不超过 16 字节才带上（`Vol.<长标题>` 整段都算扩展名，带上会超过文件名上限，识别完才报错），扫描跳过强行中断留下的草稿。
+- **[x] ② 已加自动化测试** — `packages/fushi_server/test/cli_output_file_test.dart`（含并发写者随机交错、真 ffmpeg 源损坏）、`subs_commands_test.dart`、`ctl_commands_test.dart`；扫描跳过草稿在 `packages/fushi_engine/test/media/library_scan/scan_cross_host_equivalence_test.dart`。
+- **备注**：`subs sync` 的 `--force` 仍只管「待确认」档的证据，覆盖 `-o` 的已有文件用单独的 `--overwrite`；输出检查在判定之前做，先看到的是「已存在」。不带 `-o` 的 `subs sync` / `restore` 仍按设计原地改写（原稿另有登记）。`subgen` 本来就不覆盖别人的字幕，未改。

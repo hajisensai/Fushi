@@ -16,6 +16,7 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_server/src/cli.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_server/src/commands/subs_commands.dart';
 import 'package:fushi_cli/cli_output.dart'
     show
@@ -786,6 +787,61 @@ void main() {
     });
   });
 
+  test(
+    'subs sync / restore 的 -o：已存在要 --overwrite / --force，指向字幕本身算原地，指向视频拒绝',
+    () async {
+      final File video = File(p.join(temp.path, 'o.mkv'))
+        ..writeAsStringSync('x');
+      final File sub = File(p.join(temp.path, 'o.srt'))
+        ..writeAsStringSync('aligned');
+      final File mine = File(p.join(temp.path, 'mine.srt'))
+        ..writeAsStringSync('mine');
+      final StringBuffer err = StringBuffer();
+      final CommandIo io = CommandIo(out: StringBuffer(), err: err);
+      await withRt((ServerRuntime rt) async {
+        Future<int> sync(List<String> args) => subsSync(
+          _parse(<String>['sync', video.path, sub.path, ...args]),
+          io: io,
+          deps: SubsDeps(
+            ffmpegProblem: ({required bool probe}) async => 'none',
+          ),
+        );
+        expect(await sync(<String>['-o', mine.path]), kExitFailure);
+        expect('$err', contains('--overwrite'));
+        // --force 只管「待确认」档，不管覆盖。
+        expect(await sync(<String>['-o', mine.path, '--force']), kExitFailure);
+        expect(
+          await sync(<String>['-o', video.path, '--force', '--overwrite']),
+          kExitUsage,
+        );
+        // 走到了 ffmpeg 那一步 = 没被输出检查拦下。
+        expect(
+          await sync(<String>['-o', mine.path, '--overwrite']),
+          kExitUnavailable,
+        );
+        expect(
+          await sync(<String>['-o', mine.path, '--dry-run']),
+          kExitUnavailable,
+        );
+        expect(await sync(<String>['-o', sub.path]), kExitUnavailable);
+
+        await saveSubtitleAlignmentOriginal(
+          original: utf8.encode('original'),
+          aligned: utf8.encode('aligned'),
+        );
+        Future<int> restore(List<String> args) =>
+            subsRestore(_parse(<String>['restore', sub.path, ...args]), io: io);
+        expect(await restore(<String>['-o', mine.path]), kExitFailure);
+        expect(mine.readAsStringSync(), 'mine');
+        expect(await restore(<String>['-o', mine.path, '--force']), kExitOk);
+        expect(mine.readAsStringSync(), 'original');
+        expect(await restore(<String>['-o', sub.path]), kExitOk);
+        expect(sub.readAsStringSync(), 'original');
+        return 0;
+      });
+    },
+  );
+
   group('真 ffmpeg：对齐 → 还原', () {
     final bool hasFfmpeg = _which('ffmpeg') && _which('ffprobe');
     test(
@@ -858,6 +914,40 @@ void main() {
             ),
             kExitOk,
           );
+
+          // 只有一部分台词对得上 → 「待确认」档：--overwrite 只管覆盖，档位照样要 --force。
+          final File weak = File(p.join(temp.path, 'weak.srt'))
+            ..writeAsStringSync(
+              _srt(<double>[
+                for (final (int i, double s) in starts.indexed)
+                  i % 5 == 4 ? s + 4 : s + (i.isEven ? 5 : 3),
+              ]),
+            );
+          final File mine = File(p.join(temp.path, 'weak-out.srt'))
+            ..writeAsStringSync('mine');
+          Future<(int, String)> syncWeak(List<String> flags) async {
+            final StringBuffer err = StringBuffer();
+            final int code = await subsSync(
+              _parse(<String>[
+                'sync', video.path, weak.path, '-o', mine.path, ...flags, //
+              ]),
+              io: CommandIo(out: StringBuffer(), err: err),
+              deps: const SubsDeps(),
+            );
+            return (code, '$err');
+          }
+
+          final (int refused, String why) = await syncWeak(<String>[
+            '--overwrite',
+          ]);
+          expect(refused, kExitFailure);
+          expect(why, contains('--force'), reason: '拦下它的是证据档位');
+          expect(mine.readAsStringSync(), 'mine');
+          final (int applied, String err) = await syncWeak(<String>[
+            '--overwrite', '--force', //
+          ]);
+          expect(applied, kExitOk, reason: err);
+          expect(mine.readAsStringSync(), isNot('mine'));
           return 0;
         });
       },

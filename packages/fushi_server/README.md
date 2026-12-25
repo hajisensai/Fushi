@@ -315,8 +315,8 @@ fushi_server pair ls | revoke <peerId> 已配对设备（ls 里标 `[我的设�
 fushi_server admin reset-token         重生成 admin_token
 fushi_server admin reset-tls           重签 TLS 证书（须先停服；旧版证书 Chrome 报 ERR_CERT_INVALID 时用，已配对设备需重新配对）
 fushi_server models status | pull <lang|ocr>   模型状态 / 拉取
-fushi_server transcribe <media> --lang ja [--cpu]   本地跑一次 ASR（调试）
-fushi_server backup create -o <file> [--no-documents]   整机备份（服务停着时；在跑时用 ctl backup create）
+fushi_server transcribe <media> --language ja [-o x.srt] [--force] [--cpu]   本地跑一次 ASR（调试）；缺省写在媒体旁边的同名 .srt
+fushi_server backup create -o <file> [--force] [--no-documents]   整机备份（服务停着时；在跑时用 ctl backup create）
 fushi_server backup restore <file> --yes [--no-config] [--source-data-dir <dir>]  从备份还原（须先停服）
 fushi_server backup status                              自动备份计划、上次结果、<data>/backups/ 里的备份
 fushi_server backup run [--if-due]                      立即写一份自动备份并修剪（--if-due：没到期 / 没变化就不写，给 cron 用）
@@ -324,6 +324,14 @@ fushi_server backup settings [--interval …] [--time HH:MM] [--[no-]auto-docume
 ```
 
 所有子命令接受 `--config <path>`（默认当前目录 `fushi_server.yaml`）和 `--verbose`。
+
+**写出的文件不会悄悄盖掉已有的**：`transcribe`、`video clip`、`export`、`backup create`、`subs download` / `sync -o` / `restore -o`、
+`ctl jobs submit` / `result -o` 的输出（`transcribe` 还有同名 `.tokens.jsonl`）已存在时退 1，确认要换加 `--force`
+（`subs sync` 是 `--overwrite`：它的 `--force` 只表示「待确认」档的对齐也应用）；检查在识别 / 导出 / 提交之前做，名字太长、目录只读
+之类写不进去的也在这时退 1（`.tokens.jsonl` 写不进只提醒，`.srt` 照写）。
+输出与输入是同一个文件（只差大小写、经链接指过去都算）或不是普通文件时退 64，加 `--force` 也一样。内容先写同目录的
+`.fushi-*.partial*`，做成了才换上去，失败不动原来的文件；做成了却换不上去时草稿留着并报出路径。
+中途强行结束会留下这个草稿，扫描不会把它入库，可以直接删。
 
 ### 备份与还原
 
@@ -437,7 +445,7 @@ fushi_server ctl videos subtitle clear <id> [--which primary|secondary|all] [--a
 fushi_server ctl videos subtitle backfill <id> [--lang ja]   立即补字幕（见下文「在线字幕来源」）
 fushi_server ctl scrape pending | sweep | ai-identify <id> | search <bookUid> -q 词
                   | identify <bookUid> --provider anidb|mal|tmdb --external-id <id>
-fushi_server ctl jobs submit asr <音频> -l ja -o out.srt   在运行中的服务上转录
+fushi_server ctl jobs submit asr <音频> -l ja -o out.srt [--force]   在运行中的服务上转录
 fushi_server ctl assistant start --feature f | show <id> --wait | act <id> '<json>'
 fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互联接口（DELETE 要加 --yes）
 ```
