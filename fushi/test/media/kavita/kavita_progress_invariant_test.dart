@@ -907,11 +907,11 @@ Future<void> _run(
       await idle();
       oracle.marking = false;
       oracle.local = await device.local();
-      oracle.behind = oracle.local == device.audioAt ? null : oracle.local;
-      oracle.led = false;
       if (server.net == _Net.online) {
         // 服务器加过页时标已读的两侧末页不同，都是这次标记的结果。
         oracle.agreed = <int>{server.index, ?oracle.local};
+        oracle.behind = oracle.local == device.audioAt ? null : oracle.local;
+        oracle.led = false;
         oracle.foreign = null;
       }
     } else if (op < 89) {

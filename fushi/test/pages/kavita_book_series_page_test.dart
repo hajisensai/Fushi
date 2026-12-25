@@ -233,7 +233,12 @@ void main() {
 
     final int before = fake.detailCalls;
     reply.complete();
-    await settleUntil(tester, () => fake.detailCalls > before);
+    await pumpRealUntil(
+      tester,
+      () => fake.detailCalls > before,
+      what: 'the list was reloaded after the mark',
+    );
+    await tester.pumpAndSettle();
     expect(fake.marks, <String>['unread:3']);
   });
 
