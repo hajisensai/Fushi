@@ -8,6 +8,8 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/bundled_libmpv.dart';
+
 /// BUG-5027（路线图 #3722 video-4）：制卡截帧不能把「制卡后立刻续播」挡在 JPEG 编码
 /// 后面。
 ///
@@ -18,20 +20,14 @@ import 'package:test/test.dart';
 /// 判据：截帧请求之后立刻排一个走同一把锁的 `pause()`，它必须先于截帧完成——修前它
 /// 排在编码后面，必然后完成。
 ///
-/// 需要真实 libmpv 与 ffmpeg（生成样片）：`FUSHI_TEST_LIBMPV`（libmpv-2.dll）与
-/// `FUSHI_TEST_FFMPEG`，缺一个就跳过。
-String? _existing(String? path) =>
-    path != null && File(path).existsSync() ? File(path).absolute.path : null;
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 void main() {
-  final String? libmpv = _existing(Platform.environment['FUSHI_TEST_LIBMPV']);
-  final String? ffmpeg = _existing(Platform.environment['FUSHI_TEST_FFMPEG']);
-  final String? skip = libmpv == null || ffmpeg == null
-      ? 'Set FUSHI_TEST_LIBMPV (libmpv-2.dll) and FUSHI_TEST_FFMPEG'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   setUpAll(() {
-    if (libmpv != null) MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip == null) ensureBundledLibmpv();
   });
 
   test(
@@ -42,20 +38,21 @@ void main() {
       );
       addTearDown(() => temp.delete(recursive: true));
       final String fixture = p.join(temp.path, 'v.mkv');
-      final ProcessResult made = await Process.run(ffmpeg!, <String>[
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=1920x1080:rate=24:duration=5',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        fixture,
-      ]);
+      final ProcessResult made =
+          await Process.run(bundledFfmpegPath(), <String>[
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'testsrc2=size=1920x1080:rate=24:duration=5',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            fixture,
+          ]);
       expect(made.exitCode, 0, reason: '${made.stderr}');
 
       final Player player = Player();
@@ -115,20 +112,21 @@ void main() {
       );
       addTearDown(() => temp.delete(recursive: true));
       final String fixture = p.join(temp.path, 'v.mkv');
-      final ProcessResult made = await Process.run(ffmpeg!, <String>[
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=640x360:rate=24:duration=2',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        fixture,
-      ]);
+      final ProcessResult made =
+          await Process.run(bundledFfmpegPath(), <String>[
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'testsrc2=size=640x360:rate=24:duration=2',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            fixture,
+          ]);
       expect(made.exitCode, 0, reason: '${made.stderr}');
 
       final Player player = Player();
@@ -205,20 +203,21 @@ void main() {
       );
       addTearDown(() => temp.delete(recursive: true));
       final String fixture = p.join(temp.path, 'v.mkv');
-      final ProcessResult made = await Process.run(ffmpeg!, <String>[
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=320x180:rate=24:duration=2',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        fixture,
-      ]);
+      final ProcessResult made =
+          await Process.run(bundledFfmpegPath(), <String>[
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'testsrc2=size=320x180:rate=24:duration=2',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            fixture,
+          ]);
       expect(made.exitCode, 0, reason: '${made.stderr}');
       await player.open(Media(fixture), play: false);
       await native.setProperty('vid', '1');

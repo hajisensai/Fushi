@@ -12,6 +12,7 @@ import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_peaks.dart' show kSchedPeaksFile;
+import '../../tool/sched/sched_node_wary.dart';
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
@@ -28,6 +29,7 @@ import '../../tool/sched/sched_remote_nodes.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
+import '../../tool/test_flow/dist_fault_ledger.dart';
 import '../../tool/test_flow/dist_plan.dart'
     show
         DistPlatform,
@@ -773,6 +775,169 @@ void main() {
       await _until(() => mac.running.isNotEmpty);
       await Future<void>.delayed(const Duration(milliseconds: 500));
       expect(d.debugWorld().nodes.last.speed, 1);
+    });
+
+    test('batches of a job with checkouts of its own run here at once, one '
+        'in the worktree; an exclusive one waits for that', () async {
+      final SchedDaemon d = await startDaemon(slots: 3, place: schedPlace);
+      SchedJobRequest req({required bool exclusive}) => SchedJobRequest(
+        kind: exclusive ? SchedJobKind.itest : SchedJobKind.test,
+        label: 'job',
+        cwd: tmp.path,
+        worktreeRoot: tmp.path,
+        units: <SchedUnit>[
+          for (int i = 0; i < (exclusive ? 1 : 40); i++)
+            SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: 60000),
+        ],
+        work: SchedTestWork(package: 'fushi', itest: exclusive),
+        localBookMb: 1000,
+        localCapMb: 1000,
+        worktreeExclusive: true,
+        localCopies: !exclusive,
+        snapshot: exclusive
+            ? null
+            : SchedSnapshot(
+                repoRoot: tmp.path,
+                commit: 'c',
+                base: 'b',
+                tree: 't',
+              ),
+      );
+      final SchedClient c = await connect();
+      final List<SchedJobEvent> tests = collect(
+        c.submit(req(exclusive: false)),
+      );
+      await _until(() => tests.whereType<SchedRunLocal>().length > 1);
+      final List<SchedRunning> running = d.debugWorld().running;
+      expect(
+        running.where((SchedRunning r) => r.worktreeExclusive != null),
+        hasLength(1),
+      );
+      final List<SchedJobEvent> build = collect(c.submit(req(exclusive: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(build.whereType<SchedRunLocal>(), isEmpty);
+    });
+
+    test('a node is passed over for what the ledger says only it gets wrong, '
+        'not when nobody else may take it (BUG-6864)', () async {
+      final DateTime now = DateTime.now();
+      File('${tmp.path}/sched/tasks.jsonl')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          '${jsonEncode(<String, Object?>{'node': 'mac', 'kind': 'test', 'units': 40, 'spawnUnits': 30, 'queuedUs': now.microsecondsSinceEpoch, 'startedUs': now.microsecondsSinceEpoch, 'endedUs': now.microsecondsSinceEpoch, 'outcome': 'ok'})}\n',
+        );
+      appendNodeFaults(
+        File('${tmp.path}/$kDistNodeFaultsFile'),
+        <DistNodeFault>[
+          for (int i = 0; i < 3; i++)
+            DistNodeFault(
+              atUs: now.microsecondsSinceEpoch,
+              commit: 'c$i',
+              suite: 'test/u${i}_test.dart',
+              node: 'mac',
+              kind: 'timeout',
+              error: 'x',
+              greenOn: const <String>['mini'],
+              spawns: true,
+            ),
+        ],
+      );
+      final _FakeRemote mac = _FakeRemote('mac');
+      final _FakeRemote mini = _FakeRemote('mini');
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[mac, mini],
+      );
+      d.debugProbeAll();
+      await _until(
+        () => d.debugWorld().nodes.skip(1).every((SchedNode n) => n.healthy),
+      );
+      collect(
+        (await connect()).submit(
+          jobReq(
+            0,
+            localAllowed: false,
+            unitList: const <SchedUnit>[
+              SchedUnit(
+                id: 7,
+                path: 'test/new_test.dart',
+                weightMs: 900000,
+                spawns: true,
+              ),
+              SchedUnit(id: 8, path: 'test/u1_test.dart', weightMs: 900000),
+              SchedUnit(id: 9, path: 'test/plain_test.dart', weightMs: 900000),
+            ],
+          ),
+        ),
+      );
+      await _until(() => mini.running.isNotEmpty && mac.running.isNotEmpty);
+      final SchedWorld w = d.debugWorld();
+      expect(
+        w.running.firstWhere((SchedRunning r) => r.node == 'mac').units,
+        <int>[9],
+      );
+      expect(
+        (await (await connect()).status()).lines.join('\n'),
+        contains('no suites that start processes (3 of 30 wrong on its own'),
+      );
+    });
+
+    test('a suite kept off a node goes there when the other one is off, or was '
+        'full for too long: it always runs (BUG-6864)', () async {
+      final DateTime start = DateTime.now();
+      Duration later = Duration.zero;
+      appendNodeFaults(
+        File('${tmp.path}/$kDistNodeFaultsFile'),
+        <DistNodeFault>[
+          DistNodeFault(
+            atUs: start.microsecondsSinceEpoch,
+            commit: 'c',
+            suite: 'test/u1_test.dart',
+            node: 'mac',
+            kind: 'timeout',
+            error: 'x',
+            greenOn: const <String>['mini'],
+            spawns: true,
+          ),
+        ],
+      );
+      final _FakeRemote mac = _FakeRemote('mac');
+      final _FakeRemote mini = _FakeRemote('mini');
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[mac, mini],
+        clock: () => DateTime.now().add(later),
+      );
+      Future<List<SchedJobEvent>> ask(String path) async => collect(
+        (await connect()).submit(
+          jobReq(
+            0,
+            localAllowed: false,
+            unitList: <SchedUnit>[
+              SchedUnit(id: 0, path: path, weightMs: 900000),
+            ],
+          ),
+        ),
+      );
+      mini.probeGate = Completer<void>();
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes[1].healthy);
+      final List<SchedJobEvent> first = await ask('test/u1_test.dart');
+      await _until(() => mac.running.isNotEmpty);
+      mac.finish(0, exitCode: 0);
+      await _until(() => first.whereType<SchedJobDone>().isNotEmpty);
+
+      mini.probeGate!.complete();
+      mini.probeGate = null;
+      await _until(() => d.debugWorld().nodes[2].healthy);
+      await ask('test/u1_test.dart');
+      await _until(() => mini.running.isNotEmpty);
+      await ask('test/u1_test.dart');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(mac.running, isEmpty, reason: 'it waits for the other');
+      later = kSchedWaryWait;
+      d.debugProbeAll();
+      await _until(() => mac.running.isNotEmpty);
     });
 
     test('nor does a batch on this machine', () async {

@@ -116,6 +116,7 @@ class SchedTaskRecord {
     this.overheadMs,
     this.prepareMs,
     this.fresh = false,
+    this.spawnUnits,
   }) : memKey = memKey ?? kind;
 
   final String node;
@@ -135,6 +136,10 @@ class SchedTaskRecord {
   /// How many units (suites, for a test) the batch ran (journal `units`);
   /// null on lines that do not say.
   final int? units;
+
+  /// How many of them start processes (SchedUnit.spawns; journal
+  /// `spawnUnits`): a test batch that came to a verdict, else null.
+  final int? spawnUnits;
 
   /// A remote test batch: how much of its run was not its tests (journal
   /// `overheadMs`); null when its runner did not say how long those took.
@@ -223,6 +228,7 @@ class SchedTaskRecord {
           ? j['prepareMs']! as int
           : null,
       fresh: j['fresh'] == true,
+      spawnUnits: j['spawnUnits'] is int ? j['spawnUnits']! as int : null,
     );
   }
 

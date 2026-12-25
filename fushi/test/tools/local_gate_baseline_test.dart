@@ -574,7 +574,7 @@ void main() {
       expect(gateNeedsBaseRun(h, h.red.single), isFalse);
     });
 
-    group('only its machine\'s fault (BUG-6861)', () {
+    group('only its machine\'s fault (BUG-6868)', () {
       const Map<String, String?> red = <String, String?>{'a1': 'x'};
       const Map<String, String?> green = <String, String?>{'a1': null};
       GateDistRun runs(

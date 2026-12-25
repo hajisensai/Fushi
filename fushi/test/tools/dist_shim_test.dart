@@ -12,6 +12,7 @@ import '../../tool/sched/sched_worker_config.dart'
     show kDistExitMarker, kDistSweptMarker, kDistTmpGoneMarker;
 import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/dist_worker_scripts.dart';
+import '../helpers/touch_ago.dart';
 
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
@@ -284,11 +285,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     // A checkout past the grace: no heartbeat for ten minutes.
-    Process.runSync(bash, <String>[
+    final ProcessResult aged = Process.runSync(bash, <String>[
       '-c',
-      'touch -d "@\$(( \$(date +%s) - 600 ))" '
-          '"${workerHome()}/work/.git/fushi-dist/lock"',
+      touchAgo('"${workerHome()}/work/.git/fushi-dist/lock"', 600),
     ], environment: workerScriptEnv());
+    expect(aged.exitCode, 0, reason: '${aged.stderr}');
     final ProcessResult b = shim(
       'lock 1 $_runB 0 handover',
       environment: <String, String>{'DIST_HOLDER_GRACE': '1'},

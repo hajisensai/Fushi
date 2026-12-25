@@ -4684,6 +4684,9 @@ final RegExp _inertKey = RegExp(
   r'|protocol\.(?!ext\.)[\w+-]+\.allow|fetch\.negotiationalgorithm'
   r'|uploadpack\.(?:allowreachablesha1inwant|allowanysha1inwant|allowfilter)'
   r'|merge\.\S+\.name'
+  // 远端的地址与部分克隆的开关 / 过滤规则：git 只拿它们去连、去筛对象，理由同下面的
+  // URL 改写。同节的 uploadpack / receivepack / vcs 会起程序，不在这里。
+  r'|remote\.origin\.(?:url|promisor|partialclonefilter)'
   // URL 改写：值是另一个 URL，git 只拿它去连。能执行命令的 `ext::` 传输要另开
   // `protocol.ext.allow`（不在这里，照样当命令判）。
   r'|url\.\S+\.(?:insteadof|pushinsteadof))$',
@@ -7064,6 +7067,13 @@ const Map<String, Map<String, String>> _reviewedGitDirLines =
         r"final String hook = '${mailbox()}/hooks"
                 r"/pre-receive';":
             '临时裸仓库的夹具钩子',
+      },
+      // 种子脚本 worktree_seed.dart 的子命令名（把 Dart 构建钩子要下载的东西先拷好），
+      // 不是 git 的钩子目录。
+      'fushi/tool/sched/sched_local_checkouts.dart': <String, String>{
+        "'hook"
+                "s',":
+            '种子脚本的子命令名',
       },
     };
 

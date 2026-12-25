@@ -72,6 +72,7 @@ import '../test_flow/dist_plan.dart'
         kDistCoverageProcessCost,
         kDistRestartManager;
 import '../test_flow/bounded_log.dart';
+import '../test_flow/dist_fault_ledger.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
@@ -81,11 +82,13 @@ import '../test_flow/heavy_job.dart'
 import 'sched_cloud_standing.dart';
 import 'sched_exes.dart';
 import 'sched_peaks.dart';
+import 'sched_checkout_records.dart' show schedCheckoutPrepareMs;
 import 'sched_launch.dart';
 import 'sched_auto_gate.dart';
 import 'sched_model.dart';
-import 'sched_quick.dart';
+import 'sched_node_wary.dart';
 import 'sched_policy.dart';
+import 'sched_quick.dart';
 import 'sched_protocol.dart';
 import 'sched_batch_logs.dart' show SchedBatchLogs, kSchedBatchLogsDir;
 import 'sched_remote.dart';
@@ -409,6 +412,8 @@ class _Job {
     required this.maxRun,
     required this.submittedUs,
     required this.via,
+    this.localCopies,
+    this.copiesTree,
     required this.source,
     this.priority = SchedPriority.normal,
   }) : requestedUs = submittedUs,
@@ -450,6 +455,12 @@ class _Job {
   final Set<String>? nodes;
   final bool light;
   final SchedWorktree? worktreeExclusive;
+
+  /// SchedJob.localCopies.
+  final SchedWorktree? localCopies;
+
+  /// The tree those checkouts are of.
+  final String? copiesTree;
   final String? runKey;
   final Duration? waitMax;
   final Duration? maxRun;
@@ -568,6 +579,7 @@ class _Task {
     required this.label,
     required this.kind,
     required this.memKey,
+    this.copyPrepareMs,
     this.slotLock,
   });
 
@@ -588,6 +600,10 @@ class _Task {
 
   /// Its job's SchedJob.memKey: what its peak is a sample of.
   final String memKey;
+
+  /// Set: it runs in a checkout of its own (SchedJob.localCopies), which
+  /// first takes this long to get ready.
+  final int? copyPrepareMs;
 
   /// Remote test batch that came to a verdict: what of its run was not its
   /// tests (sched_stats.dart schedBatchOverheadMs).
@@ -1637,6 +1653,13 @@ class SchedDaemon {
           (r.endedUs - r.startedUs) ~/ 1000,
         );
       }
+      if ((r.units, r.spawnUnits) case (final int all, final int spawning)) {
+        _noteClassRuns(r.node, (
+          atUs: r.endedUs,
+          spawning: spawning,
+          plain: all - spawning,
+        ));
+      }
     }
   }
 
@@ -1717,6 +1740,25 @@ class SchedDaemon {
     bool busy = false,
   }) {
     final _Job? j = _jobs[t.job];
+    final SchedTaskOutcome outcome = SchedTaskOutcome.of(
+      stopped: t.stoppedAs,
+      busy: busy,
+      infra: infra,
+      exitCode: exitCode,
+    );
+    final int? spawning =
+        j != null &&
+            t.kind == SchedJobKind.test &&
+            (outcome == SchedTaskOutcome.ok || outcome == SchedTaskOutcome.red)
+        ? t.units.where((int id) => j.units[id]?.spawns ?? false).length
+        : null;
+    if (spawning != null) {
+      _noteClassRuns(t.node, (
+        atUs: _nowUs,
+        spawning: spawning,
+        plain: t.units.length - spawning,
+      ));
+    }
     final Map<String, Object?> line = <String, Object?>{
       'job': t.job,
       'label': t.label,
@@ -1726,17 +1768,13 @@ class SchedDaemon {
       'node': t.node,
       'slot': t.slot,
       'units': t.units.length,
+      'spawnUnits': spawning,
       'queuedUs': t.queuedUs,
       'startedUs': t.startedUs,
       'endedUs': _nowUs,
       'nodeSlots': t.local ? slots : _remotes[t.node]?.remote.slots,
       'memMb': t.memMb,
-      'outcome': SchedTaskOutcome.of(
-        stopped: t.stoppedAs,
-        busy: busy,
-        infra: infra,
-        exitCode: exitCode,
-      ).wire,
+      'outcome': outcome.wire,
       'exit': exitCode,
       'infra': infra,
       'killed': t.killed ? true : null,
@@ -2226,6 +2264,13 @@ class SchedDaemon {
       nodes: r.nodes,
       light: r.light,
       worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
+      // A test job writes its checkout wherever it runs: one that does not
+      // ask for the worktree to itself has checkouts of its own
+      // (kSchedLocalCopiesGeneration).
+      localCopies: !r.worktreeExclusive && r.kind == SchedJobKind.test
+          ? r.worktree
+          : null,
+      copiesTree: r.snapshot?.tree,
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: r.maxRun,
@@ -2968,7 +3013,10 @@ class SchedDaemon {
               (
                 // Not the time its slot took to get ready.
                 ranMs: t.local
-                    ? (now - t.startedUs) ~/ 1000
+                    ? math.max(
+                        0,
+                        (now - t.startedUs) ~/ 1000 - (t.copyPrepareMs ?? 0),
+                      )
                     : t.ranUs == 0
                     ? 0
                     : (now - t.ranUs) ~/ 1000,
@@ -3216,6 +3264,18 @@ class SchedDaemon {
     }
   }
 
+  /// SchedJob.copyPrepareMs of [j]: what the pool has, less what the batches
+  /// running now have of it.
+  int _copyPrepareMs(_Job j) {
+    final String? tree = j.copiesTree;
+    if (j.localCopies == null || tree == null) return 0;
+    return schedCheckoutPrepareMs(
+      heavyDir,
+      tree: tree,
+      inUse: _tasks.values.where((_Task t) => t.copyPrepareMs != null).length,
+    );
+  }
+
   /// What a batch of [units] under the first of [keys] measured on [node]
   /// needs there by the batches of its size class (schedBatchMeasuredMb);
   /// null for a key of a fixed shape (an analyze, a build: one size) or
@@ -3233,7 +3293,87 @@ class SchedDaemon {
     return null;
   }
 
-  SchedJob _jobView(_Job j) {
+  /// What each node gets wrong on its own (sched_node_wary.dart): the ledger
+  /// as last read, what the nodes ran, and what comes of them.
+  File get _faultLedger => File('${heavyDir.path}/$kDistNodeFaultsFile');
+  (DateTime, int)? _faultStamp;
+  List<DistNodeFault> _faults = const <DistNodeFault>[];
+  final Map<String, List<SchedClassRuns>> _classRuns =
+      <String, List<SchedClassRuns>>{};
+  Map<String, SchedNodeWary> _wary = const <String, SchedNodeWary>{};
+  int _waryUs = 0;
+
+  void _noteClassRuns(String node, SchedClassRuns runs) {
+    final List<SchedClassRuns> of = _classRuns[node] ??= <SchedClassRuns>[];
+    of
+      ..add(runs)
+      ..removeWhere(
+        (SchedClassRuns r) =>
+            r.atUs < runs.atUs - kSchedWaryWindow.inMicroseconds,
+      );
+  }
+
+  /// Node -> what it is kept off, the ones with anything only. Read again when
+  /// the ledger changed (looked at every few seconds) and as time goes by.
+  Map<String, SchedNodeWary> _waryNow(int now) {
+    if (now - _waryUs < kSchedWaryEvery.inMicroseconds) return _wary;
+    _waryUs = now;
+    final FileStat stat = _faultLedger.statSync();
+    final (DateTime, int) stamp = (stat.modified, stat.size);
+    if (stat.type == FileSystemEntityType.notFound) {
+      return _wary = const <String, SchedNodeWary>{};
+    }
+    if (stamp != _faultStamp) {
+      _faultStamp = stamp;
+      _faults = readNodeFaults(
+        _faultLedger,
+        sinceUs: now - kSchedWaryLedger.inMicroseconds,
+      );
+    }
+    final Map<String, SchedNodeWary> next = <String, SchedNodeWary>{};
+    for (final String node in <String>{
+      for (final DistNodeFault f in _faults) f.node,
+    }) {
+      final SchedNodeWary w = schedNodeWary(
+        faults: _faults.where((DistNodeFault f) => f.node == node),
+        runs: _classRuns[node] ?? const <SchedClassRuns>[],
+        nowUs: now,
+      );
+      if (!w.idle) next[node] = w;
+      if (w.text.isNotEmpty != (_wary[node] != null)) {
+        _log('$node: ${w.idle ? 'gets everything again' : w.text}');
+      }
+    }
+    return _wary = next;
+  }
+
+  /// [spare]: the nodes, when some is to be passed over for what it gets wrong
+  /// ([_waryNow]). For placing only: what a unit may never run on is judged
+  /// without.
+  SchedJob _jobView(
+    _Job j, {
+    List<SchedNode>? spare,
+    Map<String, Set<int>>? avoid,
+  }) {
+    if (spare != null && j.work is SchedTestWork) {
+      final String package = (j.work! as SchedTestWork).package;
+      final int now = _nowUs;
+      final Map<String, Set<int>> avoid = schedAvoidWary(
+        _jobView(j),
+        spare,
+        (SchedNode n, SchedUnit u) =>
+            now - (j.pendingSinceUs[u.id] ?? now) <
+                kSchedWaryWait.inMicroseconds &&
+            (_wary[n.name]?.of(distFaultSuite(package, u.path), u) ?? false),
+        booked: <({String node, SchedUnit unit})>[
+          for (final String id in j.tasks)
+            if (_tasks[id] case final _Task t when t.preparing)
+              for (final SchedUnit u in _unitsOf(j, t.units))
+                (node: t.node, unit: u),
+        ],
+      );
+      return _jobView(j, avoid: avoid);
+    }
     final ({Map<String, String> why, Map<String, int> units}) room = _roomOf(j);
     int speculative = 0;
     int gone = 0;
@@ -3253,10 +3393,12 @@ class SchedDaemon {
       remoteAllowed: j.remoteAllowed,
       remoteWhy: drivesRemotes ? null : kSchedPrivateRemoteWhy,
       nodes: j.nodes,
-      avoid: <String, Set<int>>{
-        for (final MapEntry<String, Set<int>> e in j.avoid.entries)
-          e.key: Set<int>.of(e.value),
-      },
+      avoid:
+          avoid ??
+          <String, Set<int>>{
+            for (final MapEntry<String, Set<int>> e in j.avoid.entries)
+              e.key: Set<int>.of(e.value),
+          },
       memMb: j.memMb,
       capMb: j.localCapMb,
       memMeasured: j.memMeasured,
@@ -3270,6 +3412,8 @@ class SchedDaemon {
       },
       light: j.light,
       worktreeExclusive: j.worktreeExclusive,
+      localCopies: j.localCopies,
+      copyPrepareMs: _copyPrepareMs(j),
       flutterVersion: j.flutterVersion,
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
@@ -3366,15 +3510,17 @@ class SchedDaemon {
               : null,
         ),
     ];
+    final List<SchedNode> nodes = _nodes(now);
+    final Map<String, SchedNodeWary> wary = _waryNow(now);
     return SchedWorld(
       nowUs: now,
-      nodes: _nodes(now),
+      nodes: nodes,
       jobs: <SchedJob>[
         for (final _Job j in _jobs.values)
           if (!j.ended &&
               !j.doneSent &&
               (j.pending.isNotEmpty || j.tasks.isNotEmpty))
-            _jobView(j),
+            _jobView(j, spare: wary.isEmpty ? null : nodes),
       ],
       running: running,
     );
@@ -3617,6 +3763,13 @@ class SchedDaemon {
         if (h.units.isEmpty) _stopTask(h, SchedTaskOutcome.reclaimed);
       }
     }
+    final SchedWorktree? holds = local
+        ? schedWorktreeHeld(
+            j.worktreeExclusive,
+            j.localCopies,
+            _tasks.values.map((_Task t) => t.worktreeExclusive),
+          )
+        : null;
     final _Task t =
         _Task(
             id: 't${++_taskSeq}',
@@ -3628,7 +3781,10 @@ class SchedDaemon {
             startedUs: now,
             estMs: p.estMs,
             light: p.light,
-            worktreeExclusive: local ? j.worktreeExclusive : null,
+            worktreeExclusive: holds,
+            copyPrepareMs: local && j.localCopies != null && holds == null
+                ? _copyPrepareMs(j)
+                : null,
             duplicateOf: dup,
             queuedUs: j.queuedSinceUs(units),
             label: j.label,
@@ -5583,6 +5739,7 @@ class SchedDaemon {
         "${n.remote.dedicatedMemory ? ', dedicated memory, reserve ${schedRemoteReserveMb(n.memTotalMb, dedicatedMemory: true)} MB, idle room ${n.memRoomMbAt(now) ?? '-'} MB' : ''}"
         '${_memShortText(n.name, now)}'
         '${n.healthy && n.quarantine != null ? ', ${n.quarantine!.why}' : ''}'
+        '${_wary[n.name] == null ? '' : ', ${_wary[n.name]!.text}'}'
         '${scripts.isEmpty ? '' : ', $scripts'}',
       );
     }

@@ -501,6 +501,7 @@ class SchedUnit {
     this.capabilities = const <String>{},
     this.memHeavy = false,
     this.guessed = false,
+    this.spawns = false,
   });
 
   /// Unique within its job.
@@ -524,6 +525,10 @@ class SchedUnit {
   /// DistUnit.guessed): good enough to plan with, not to time a node by
   /// (sched_work.dart schedSpeedWeightMs).
   final bool guessed;
+
+  /// Its tests start processes (sched_dist_job.dart distSuiteSpawns): the
+  /// class a node can be bad at on its own (sched_node_wary.dart).
+  final bool spawns;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;
@@ -868,6 +873,8 @@ class SchedJob {
     this.analyzesTrees = false,
     this.light = false,
     this.worktreeExclusive,
+    this.localCopies,
+    this.copyPrepareMs = 0,
     this.flutterVersion,
     this.prepareKey,
     this.blockedSinceUs,
@@ -977,6 +984,15 @@ class SchedJob {
   /// Worktree root when its local runs write build/ (HeavyNeed
   /// .worktreeExclusive): no two such local tasks of one worktree overlap.
   final SchedWorktree? worktreeExclusive;
+
+  /// The worktree of a job whose local batches need not run in it: one runs
+  /// there while nothing else does, any more at the same time each in a
+  /// checkout of its own at the job's snapshot (sched_local_checkouts.dart).
+  /// Null: [worktreeExclusive] says it all.
+  final SchedWorktree? localCopies;
+
+  /// How long the next such checkout takes to get ready.
+  final int copyPrepareMs;
 
   /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
   final String? flutterVersion;

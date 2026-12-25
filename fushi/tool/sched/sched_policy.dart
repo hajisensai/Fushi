@@ -31,7 +31,9 @@
 //    kSchedStalledFor -- memory nobody here booked there (a slot someone
 //    else holds) is the worker's to judge by what the machine has available
 //    (worker_proc.sh wp_mem_admit); worktreeExclusive local tasks of the
-//    same worktree never overlap. [schedWaits] says which of these keeps a
+//    same worktree never overlap; a job that can run in checkouts of its own
+//    (SchedJob.localCopies) goes on beside them, with what no other machine
+//    can take ([_copyBar]). [schedWaits] says which of these keeps a
 //    job off each node, for its queued line.
 //  - Priority: jobs of a higher class (SchedJob.priority, SchedPriority:
 //    the merge gate's `gate` above everyone's `normal`) are served before
@@ -400,7 +402,11 @@ Duration? schedEta(
           estMs: p.estMs,
           light: p.light,
           worktreeExclusive: p.node == kSchedLocalNode
-              ? jobs[p.job]!.worktreeExclusive
+              ? schedWorktreeHeld(
+                  jobs[p.job]!.worktreeExclusive,
+                  jobs[p.job]!.localCopies,
+                  running.map((SchedRunning r) => r.worktreeExclusive),
+                )
               : null,
           duplicateOf: p.duplicateOf,
         ),
@@ -619,6 +625,58 @@ Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
       n.name,
 };
 
+/// [job]'s [SchedJob.avoid] with the pending units each node is [wary] of
+/// (sched_node_wary.dart) added, where another node may take them now: a
+/// machine that gets a suite wrong on its own is passed over for it, never
+/// the reason it does not run. What a slot that is still getting ready has
+/// [booked] such a machine does not take from it either
+/// ([_Round.placeReclaimed]).
+Map<String, Set<int>> schedAvoidWary(
+  SchedJob job,
+  List<SchedNode> nodes,
+  bool Function(SchedNode node, SchedUnit unit) wary, {
+  List<({String node, SchedUnit unit})> booked =
+      const <({String node, SchedUnit unit})>[],
+}) {
+  final Map<String, Set<int>> avoid = <String, Set<int>>{
+    for (final MapEntry<String, Set<int>> e in job.avoid.entries)
+      e.key: Set<int>.of(e.value),
+  };
+  final List<SchedNode> open = <SchedNode>[
+    for (final SchedNode n in nodes)
+      if (_nodeBar(job, n, now: true) == null) n,
+  ];
+  for (final SchedUnit u in job.pending) {
+    final List<SchedNode> off = <SchedNode>[
+      for (final SchedNode n in nodes)
+        if (wary(n, u)) n,
+    ];
+    if (off.isEmpty ||
+        !open.any(
+          (SchedNode n) => !off.contains(n) && _unitBar(job, u, n) == null,
+        )) {
+      continue;
+    }
+    for (final SchedNode n in off) {
+      (avoid[n.name] ??= <int>{}).add(u.id);
+    }
+  }
+  for (final (:String node, :SchedUnit unit) in booked) {
+    for (final SchedNode n in nodes) {
+      if (n.name != node && wary(n, unit)) {
+        (avoid[n.name] ??= <int>{}).add(unit.id);
+      }
+    }
+  }
+  // A second copy of what runs already is never needed there.
+  for (final SchedUnit u in job.runningUnits) {
+    for (final SchedNode n in nodes) {
+      if (wary(n, u)) (avoid[n.name] ??= <int>{}).add(u.id);
+    }
+  }
+  return avoid;
+}
+
 /// The other machines among [nodes] that could run some pending unit of
 /// [job] at all: healthy, their Flutter known and the job's, no reserve that
 /// is not needed, and nothing
@@ -718,7 +776,20 @@ List<SchedNodeWait> schedWaits(SchedWorld world, String jobId) {
       round.runs,
       round.reservedOn(n, state),
     );
-    if (slot != null) out.add(SchedNodeWait(n.name, slot.kind, slot.why));
+    if (slot != null) {
+      out.add(SchedNodeWait(n.name, slot.kind, slot.why));
+    } else if (_inCopy(job, n, round.runs) &&
+        job.pending.isNotEmpty &&
+        round.eligibleOn(state, n).isEmpty) {
+      out.add(
+        SchedNodeWait(
+          n.name,
+          SchedWaitKind.worktree,
+          _copyBar(job, job.pending.first, round.runs, world.nodes) ??
+              'this worktree already has a run going, done with it sooner',
+        ),
+      );
+    }
   }
   return out;
 }
@@ -988,7 +1059,8 @@ _Run _runOf(SchedRunning r, int nowUs) => _Run(
 /// somebody outside the scheduler holds is not theirs, and on this machine a
 /// worktree runs one job at a time ([_slotBar]): jobs of one worktree have one
 /// slot between them, however many are free, and it from when what that
-/// worktree runs now is over. Nor is a slot more than the node's memory can
+/// worktree runs now is over -- unless one has tests for its platform, which
+/// go on in checkouts of their own ([_copyBar]). Nor is a slot more than the node's memory can
 /// take beside the others, by what the job with the most to do books there:
 /// 2026-12-25 neither of the owner's machines with two slots ever ran two
 /// batches of the app at once, and both slots were counted.
@@ -1052,7 +1124,11 @@ List<({double fromMs, double speed})> _slotsFrom(
   ]..sort()).take(math.max(1, fit(0))).toList();
   final Set<SchedWorktree?> worktrees = <SchedWorktree?>{
     for (final SchedJob j in jobs)
-      if (_nodeBar(j, node, now: true) == null) j.worktreeExclusive,
+      if (_nodeBar(j, node, now: true) == null)
+        j.worktreeExclusive ??
+            (j.pending.any((SchedUnit u) => u.platforms != null)
+                ? null
+                : j.localCopies),
   };
   if (!node.local || worktrees.contains(null)) {
     return <({double fromMs, double speed})>[
@@ -1195,6 +1271,48 @@ String? _sparedBar(
             null &&
         _unitBar(job, unit, n) == null) {
       return 'left to ${n.name}, a cloud machine';
+    }
+  }
+  return null;
+}
+
+/// The worktree a local task holds while it runs: [exclusive], its job's
+/// SchedJob.worktreeExclusive; for a job with [copies] (SchedJob.localCopies)
+/// that worktree while no other task holds it ([held]: what the local tasks
+/// running now hold), else none -- it runs in a checkout of its own.
+SchedWorktree? schedWorktreeHeld(
+  SchedWorktree? exclusive,
+  SchedWorktree? copies,
+  Iterable<SchedWorktree?> held,
+) => exclusive ?? (copies != null && !held.contains(copies) ? copies : null);
+
+/// Whether a batch of [job] on [node] now would run in a checkout of its own.
+bool _inCopy(SchedJob job, SchedNode node, List<_Run> runs) {
+  final SchedWorktree? w = job.localCopies;
+  return w != null &&
+      node.local &&
+      runs.any((_Run r) => r.node == node.name && r.worktreeExclusive == w);
+}
+
+/// Why a batch in a checkout of its own ([_inCopy]) leaves [unit] of [job]
+/// to another machine: such batches are for what waits for this machine
+/// alone, not to have it do more of what the others can. A unit of some
+/// platforms only (few machines have it) is left to one with a free slot; any
+/// other to every one that may take it, busy or not. Null when none could.
+String? _copyBar(
+  SchedJob job,
+  SchedUnit unit,
+  List<_Run> runs,
+  List<SchedNode> nodes,
+) {
+  for (final SchedNode n in nodes) {
+    if (n.local ||
+        _nodeBar(job, n, now: true) != null ||
+        _unitBar(job, unit, n) != null) {
+      continue;
+    }
+    if (unit.platforms == null || _slotBar(job, n, runs, 0) == null) {
+      return 'this worktree already has a run going; left to ${n.name}';
     }
   }
   return null;
@@ -1768,12 +1886,52 @@ class _Round {
     return c != 0 ? c < 0 : a.id.compareTo(b.id) < 0;
   }
 
-  List<SchedUnit> eligibleOn(_JobState s, SchedNode node) => <SchedUnit>[
-    for (final SchedUnit u in s.pending)
-      if (_unitBar(s.job, u, node) == null &&
-          _sparedBar(s.job, u, node, world.nodes) == null)
-        u,
-  ];
+  List<SchedUnit> eligibleOn(_JobState s, SchedNode node) {
+    final bool copy = _inCopy(s.job, node, runs);
+    final List<SchedUnit> units = <SchedUnit>[
+      for (final SchedUnit u in s.pending)
+        if (_unitBar(s.job, u, node) == null &&
+            _sparedBar(s.job, u, node, world.nodes) == null &&
+            (!copy || _copyBar(s.job, u, runs, world.nodes) == null))
+          u,
+    ];
+    return copy && doneBefore(s, node, units) ? const <SchedUnit>[] : units;
+  }
+
+  /// Whether what already runs of [s]'s worktree on [node] is through with
+  /// all there is for it here ([units] and the other jobs' of that worktree)
+  /// before the checkout for [units] is ready and has run them: 2026-12-25 45
+  /// suites took 122 s so, and 90 s one batch after the other.
+  bool doneBefore(_JobState s, SchedNode node, List<SchedUnit> units) {
+    final List<_JobState> sharing = <_JobState>[
+      for (final _JobState o in states)
+        if (o.job.localCopies == s.job.localCopies) o,
+    ];
+    final Set<String> jobs = <String>{
+      for (final _JobState o in sharing) o.job.id,
+    };
+    int work = 0;
+    for (final _JobState o in sharing) {
+      for (final SchedUnit u in o.pending) {
+        if (_unitBar(o.job, u, node) == null &&
+            _copyBar(o.job, u, runs, world.nodes) == null) {
+          work += u.weightMs;
+        }
+      }
+    }
+    return _drainMs(work.toDouble(), <({double fromMs, double speed})>[
+          for (final _Run r in runs)
+            if (r.node == node.name &&
+                !r.light &&
+                (jobs.contains(r.job) ||
+                    r.worktreeExclusive == s.job.localCopies))
+              (
+                fromMs: math.max(0, r.endUs - world.nowUs) / 1000,
+                speed: node.speed,
+              ),
+        ]) <=
+        s.job.copyPrepareMs + kSchedColdPrepareMs;
+  }
 
   /// How long all pending work takes from now on when the slots that may run
   /// [s] share it, each from the end of what it runs now: a batch on [here]
@@ -1983,6 +2141,7 @@ class _Round {
       if (_nodeBar(s.job, m, now: true) != null) continue;
       if (_unitBar(s.job, unit, m) != null) continue;
       if (_sparedBar(s.job, unit, m, world.nodes) != null) continue;
+      if (_inCopy(s.job, m, runs)) continue;
       if (!firstOn(s, m)) continue;
       final ({int freeUs, _Slot slot})? free = freeOn(s, m);
       if (free == null) continue;
@@ -2083,7 +2242,13 @@ class _Round {
         light: c.slot.light,
         memMb: mem,
         endUs: world.nowUs + c.estMs * 1000,
-        worktreeExclusive: c.node.local ? s.job.worktreeExclusive : null,
+        worktreeExclusive: c.node.local
+            ? schedWorktreeHeld(
+                s.job.worktreeExclusive,
+                s.job.localCopies,
+                runs.map((_Run r) => r.worktreeExclusive),
+              )
+            : null,
       ),
     );
     return SchedPlacement(
@@ -2340,6 +2505,8 @@ SchedJob _jobWith(
   memScope: j.memScope,
   light: j.light,
   worktreeExclusive: j.worktreeExclusive,
+  localCopies: j.localCopies,
+  copyPrepareMs: j.copyPrepareMs,
   flutterVersion: j.flutterVersion,
   prepareKey: j.prepareKey,
   blockedSinceUs: j.blockedSinceUs,

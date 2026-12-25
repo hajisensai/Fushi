@@ -78,7 +78,7 @@ Future<Set<String>> schedProbeLocalExecutables({
   for (final DistHostExecutable e in kDistHostExecutables) {
     final bool has = switch (e.probe) {
       DistExeProbe.onPath => e.programs.any(
-        (String p) => _runnable(schedOnPath(p, env)),
+        (String p) => _runnable(p, schedOnPath(p, env)),
       ),
       DistExeProbe.headlessChrome => await _headlessChrome(env, chromeTimeout),
       DistExeProbe.dirLink => Platform.isWindows && _followsDirLink(),
@@ -91,12 +91,17 @@ Future<Set<String>> schedProbeLocalExecutables({
 }
 
 /// [path] is there and starts. Windows puts stand-ins that only open the
-/// Store under WindowsApps, beside programs that do come from there.
-bool _runnable(String? path) {
+/// Store under WindowsApps, beside programs that do come from there; every
+/// Mac has a /usr/bin/javac that only says there is no Java (BUG-6871).
+bool _runnable(String program, String? path) {
   if (path == null) return false;
-  if (!_isStoreAlias(path)) return true;
+  final bool javac = program == 'javac';
+  if (!javac && !_isStoreAlias(path)) return true;
   try {
-    return Process.runSync(path, const <String>['--version']).exitCode == 0;
+    return Process.runSync(path, <String>[
+          javac ? '-version' : '--version',
+        ]).exitCode ==
+        0;
   } on ProcessException {
     return false;
   }

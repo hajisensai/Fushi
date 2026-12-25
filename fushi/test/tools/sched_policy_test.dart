@@ -129,6 +129,8 @@ SchedJob _job(
   String? memScope,
   bool light = false,
   String? worktreeExclusive,
+  String? localCopies,
+  int copyPrepareMs = 90000,
   String? prepareKey,
   int? blockedSinceUs,
   List<SchedUnit> runningUnits = const <SchedUnit>[],
@@ -163,6 +165,8 @@ SchedJob _job(
   worktreeExclusive: worktreeExclusive == null
       ? null
       : SchedWorktree.of(worktreeExclusive),
+  localCopies: localCopies == null ? null : SchedWorktree.of(localCopies),
+  copyPrepareMs: copyPrepareMs,
   flutterVersion: _flutter,
   prepareKey: prepareKey,
   blockedSinceUs: blockedSinceUs,
@@ -1339,6 +1343,188 @@ void main() {
         'r',
         reason: 'remote runs do not touch this worktree',
       );
+    });
+
+    group('a job with checkouts of its own (localCopies):', () {
+      SchedRunning held(String worktree, {int estMs = 600000}) => _run(
+        'x',
+        'X',
+        kSchedLocalNode,
+        0,
+        estMs: estMs,
+        worktreeExclusive: worktree,
+      );
+      final List<SchedUnit> onlyHere = <SchedUnit>[
+        for (int i = 0; i < 40; i++)
+          _u(i, 60000, platforms: const <DistPlatform>{DistPlatform.windows}),
+      ];
+      SchedJob job(
+        String id,
+        List<SchedUnit> units, {
+        bool remote = true,
+        SchedPriority priority = SchedPriority.normal,
+      }) => _job(
+        id,
+        pending: units,
+        localCopies: 'A',
+        remoteAllowed: remote,
+        priority: priority,
+      );
+      Iterable<SchedPlacement> here(SchedWorld w) =>
+          schedPlace(w).where((SchedPlacement p) => p.node == kSchedLocalNode);
+
+      test('what only this machine can run goes on in every free slot, as '
+          'the memory allows (2026-12-25: 117 jobs of over 200 files, never '
+          'two batches of one here at once)', () {
+        final SchedWorld busy = _world(
+          <SchedNode>[_local(), _remote('r')],
+          <SchedJob>[job('a', onlyHere), job('b', onlyHere)],
+          running: <SchedRunning>[held('A')],
+        );
+        expect(here(busy), hasLength(2));
+        // One of them in the worktree itself when nothing holds it.
+        expect(
+          here(_world(busy.nodes, <SchedJob>[job('a', onlyHere)])),
+          hasLength(greaterThan(1)),
+        );
+        // The memory budget is as before: 2000 MB each.
+        expect(
+          here(
+            _world(
+              <SchedNode>[_local(memBudgetMb: 4000), _remote('r')],
+              busy.jobs,
+              running: busy.running,
+            ),
+          ),
+          hasLength(1),
+        );
+      });
+
+      test('what another machine may run is left to it, busy or not', () {
+        final List<SchedUnit> anywhere = <SchedUnit>[
+          for (int i = 0; i < 40; i++) _u(i, 60000),
+        ];
+        final List<SchedRunning> running = <SchedRunning>[
+          held('A'),
+          _run('y', 'Y', 'r', 0, estMs: 60000),
+          _run('z', 'Z', 'r', 1, estMs: 60000),
+        ];
+        SchedWorld w(SchedNode r) => _world(
+          <SchedNode>[_local(), r],
+          <SchedJob>[job('a', anywhere)],
+          running: running,
+        );
+        expect(here(w(_remote('r'))), isEmpty);
+        expect(
+          schedWaits(
+            w(_remote('r')),
+            'a',
+          ).singleWhere((SchedNodeWait x) => x.node == kSchedLocalNode).why,
+          contains('left to r'),
+        );
+        expect(
+          here(w(_remote('r', healthy: false))),
+          hasLength(2),
+          reason: 'nobody else can',
+        );
+      });
+
+      test("a platform's own is left to another machine of it only while "
+          'that has a free slot', () {
+        SchedWorld w(List<SchedRunning> there) => _world(
+          <SchedNode>[
+            _local(),
+            _remote('win', platform: DistPlatform.windows, slots: 1),
+          ],
+          <SchedJob>[job('a', onlyHere)],
+          running: <SchedRunning>[held('A'), ...there],
+        );
+        expect(
+          here(w(<SchedRunning>[_run('y', 'Y', 'win', 0, estMs: 600000)])),
+          hasLength(2),
+        );
+        expect(
+          schedPlace(
+            w(const <SchedRunning>[]),
+          ).map((SchedPlacement p) => p.node),
+          contains('win'),
+        );
+      });
+
+      test('nothing starts apart that the batch running here is through '
+          'with before a checkout is ready', () {
+        final List<SchedUnit> few = <SchedUnit>[
+          _u(1, 2000, platforms: const <DistPlatform>{DistPlatform.windows}),
+        ];
+        SchedWorld w(int leftMs) => _world(
+          <SchedNode>[_local()],
+          <SchedJob>[job('a', few, remote: false)],
+          running: <SchedRunning>[
+            _run(
+              'x',
+              'a',
+              kSchedLocalNode,
+              0,
+              estMs: leftMs,
+              worktreeExclusive: 'A',
+            ),
+          ],
+        );
+        expect(here(w(5000)), isEmpty);
+        expect(here(w(300000)), hasLength(1));
+      });
+
+      test('the jobs of one worktree count together: each alone would be '
+          'done sooner one after the other (the groups of a merge gate)', () {
+        SchedJob group(int g) => _job(
+          'g$g',
+          pending: <SchedUnit>[
+            for (int i = 0; i < 3; i++)
+              _u(
+                i,
+                60000,
+                platforms: const <DistPlatform>{DistPlatform.windows},
+              ),
+          ],
+          localCopies: 'A',
+          copyPrepareMs: 380000,
+        );
+        Iterable<SchedPlacement> of(int groups) => here(
+          _world(
+            <SchedNode>[_local()],
+            <SchedJob>[for (int g = 0; g < groups; g++) group(g)],
+            running: <SchedRunning>[held('A', estMs: 60000)],
+          ),
+        );
+        expect(of(1), isEmpty);
+        expect(of(9), hasLength(2));
+      });
+
+      test('the batch in the worktree holds it, against a job that has to '
+          'run there too', () {
+        final SchedJob build = _job(
+          'c',
+          kind: SchedJobKind.build,
+          pending: <SchedUnit>[_u(1, 1000)],
+          worktreeExclusive: 'A',
+        );
+        expect(
+          here(
+            _world(
+              <SchedNode>[_local()],
+              <SchedJob>[
+                job('a', onlyHere, remote: false, priority: SchedPriority.gate),
+                build,
+              ],
+            ),
+          ).map((SchedPlacement p) => p.job),
+          isNot(contains('c')),
+        );
+        final SchedWorktree a = SchedWorktree.of('A');
+        expect(schedWorktreeHeld(null, a, const <SchedWorktree?>[null]), a);
+        expect(schedWorktreeHeld(null, a, <SchedWorktree?>[a]), isNull);
+        expect(schedWorktreeHeld(a, null, <SchedWorktree?>[a]), a);
+      });
     });
 
     test('one checkout spelled two ways is one worktree (2026-11-30: a '
