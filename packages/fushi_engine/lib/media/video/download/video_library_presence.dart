@@ -17,7 +17,6 @@ import 'package:fushi_engine/media/video/external_video.dart'
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_identity_policy.dart'
     show videoEntrySeasonOf;
-import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
@@ -336,7 +335,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   );
   final _WorkNumbering facts = _WorkNumbering.of(
     names: names,
-    fileSeasons: _fileSeasons(names, books, seasons),
+    ownFileSeasons: _ownFileSeasons(names, books, seasons),
     workIdentities: workIdentities,
     seasons: <VideoMetadataSeasonRow>[
       for (final VideoMetadataSeasonEpisodes season in seasons) season.season,
@@ -444,10 +443,9 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
 String _releaseNameOf(VideoDownloadJobFileRow file) =>
     p.posix.basename(file.originalRelativePath.replaceAll(r'\', '/'));
 
-/// 写着作品名的文件绑在哪几季。`holding`：名字就是作品自己、没写季号的（`Babylon 5 - 04`）。
-/// `written`：还写着它绑的那一季的（`Show S02E01`、`Show/Season 02/01`），可能就是照那个季号绑上的，
-/// 说明不了作品自己是第几季。
-({Set<int> holding, Set<int> written}) _fileSeasons(
+/// 名字写的就是作品自己的文件（`Babylon 5 - 04`）绑在哪几季。路径上写着它绑的那一季的不算：可能
+/// 就是照那个季号绑上的，说明不了作品自己是第几季。
+Set<int> _ownFileSeasons(
   WorkNames names,
   List<VideoBookRow> books,
   List<VideoMetadataSeasonEpisodes> seasons,
@@ -462,32 +460,20 @@ String _releaseNameOf(VideoDownloadJobFileRow file) =>
     }
   }
   final VideoReleaseSeasons releases = VideoReleaseSeasons(names: names);
-  final Set<int> holding = <int>{};
-  final Set<int> written = <int>{};
+  final Set<int> own = <int>{};
   for (final VideoBookRow book in books) {
     final Set<int>? at = bound[book.bookUid];
     if (at == null) continue;
     final String path = normalizeVideoPath(
       storedPathNamingText(book.videoPath),
     );
-    final String file = p.posix.basename(path);
-    final VideoNameInfo info = parseVideoFilename(file);
+    if (!releases.namesWork(parseVideoFilename(p.posix.basename(path)))) {
+      continue;
+    }
     final int? stated = localEpisodeOfPath(path)?.statedSeason;
-    if (releases.namesWork(info)) {
-      holding.addAll(at.where((int season) => season != stated));
-    }
-    // 文件名只有集号的，作品名在目录上。
-    final String title = FilenameParser.parse(file).title.trim().isEmpty
-        ? FilenameParser.parse(
-            p.posix.basename(videoWorkRootDirectory(path)),
-          ).title
-        : info.series;
-    final int? season = stated ?? info.trailingSeason;
-    if (season != null && at.contains(season) && names.isTitle(title)) {
-      written.add(season);
-    }
+    own.addAll(at.where((int season) => season != stated));
   }
-  return (holding: holding, written: written);
+  return own;
 }
 
 /// 资料说得出的季号事实，用来核对文件路径上写着的季号。
@@ -501,7 +487,7 @@ class _WorkNumbering {
 
   factory _WorkNumbering.of({
     required WorkNames names,
-    required ({Set<int> holding, Set<int> written}) fileSeasons,
+    required Set<int> ownFileSeasons,
     required List<VideoMetadataProviderIdentityRow> workIdentities,
     required List<VideoMetadataSeasonRow> seasons,
     required Map<int, List<VideoMetadataProviderIdentityRow>> seasonIdentities,
@@ -552,8 +538,7 @@ class _WorkNumbering {
             },
             entry.externalId,
             names,
-            holding: fileSeasons.holding,
-            written: fileSeasons.written,
+            holding: ownFileSeasons,
           );
     return _WorkNumbering._(
       ownSeason: own ?? 1,

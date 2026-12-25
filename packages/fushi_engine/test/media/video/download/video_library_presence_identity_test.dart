@@ -138,11 +138,18 @@ void main() {
           <String, int>{'Second Arc - 03': 2, 'Show - 03': 1, 'Show S02E03': 2},
         ),
         (
-          '卡片上只有它，名字对不上的仍是第 1 季',
+          '卡片上只有它：季号是照文件名编的，说明不了什么',
           'anilist',
           'Second Arc',
           <(int, String?)>[(2, '11')],
-          <String, int>{'Second Arc - 03': 2, 'Show - 03': 1},
+          <String, int>{'Second Arc - 03': 1, 'Show - 03': 1},
+        ),
+        (
+          '卡片上只有它，作品名带着这个季号',
+          'anilist',
+          'Show 2nd Season',
+          <(int, String?)>[(2, '11')],
+          <String, int>{'Show 2nd Season - 03': 2, 'Show - 03': 1},
         ),
         (
           '卡片上只有一季，季行没记条目，作品名也没说',
