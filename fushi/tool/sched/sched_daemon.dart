@@ -81,6 +81,7 @@ import '../test_flow/heavy_job.dart'
 import 'sched_cloud_standing.dart';
 import 'sched_exes.dart';
 import 'sched_peaks.dart';
+import 'sched_local_checkouts.dart' show schedCheckoutPrepareMs;
 import 'sched_launch.dart';
 import 'sched_auto_gate.dart';
 import 'sched_model.dart';
@@ -397,6 +398,8 @@ class _Job {
     required this.maxRun,
     required this.submittedUs,
     required this.via,
+    this.localCopies,
+    this.copiesTree,
     this.priority = SchedPriority.normal,
   }) : requestedUs = submittedUs,
        pending = units.values.toList(),
@@ -437,6 +440,12 @@ class _Job {
   final Set<String>? nodes;
   final bool light;
   final SchedWorktree? worktreeExclusive;
+
+  /// SchedJob.localCopies.
+  final SchedWorktree? localCopies;
+
+  /// The tree those checkouts are of.
+  final String? copiesTree;
   final String? runKey;
   final Duration? waitMax;
   final Duration? maxRun;
@@ -544,6 +553,7 @@ class _Task {
     required this.label,
     required this.kind,
     required this.memKey,
+    this.copyPrepareMs,
     this.slotLock,
   });
 
@@ -564,6 +574,10 @@ class _Task {
 
   /// Its job's SchedJob.memKey: what its peak is a sample of.
   final String memKey;
+
+  /// Set: it runs in a checkout of its own (SchedJob.localCopies), which
+  /// first takes this long to get ready.
+  final int? copyPrepareMs;
 
   /// Remote test batch that came to a verdict: what of its run was not its
   /// tests (sched_stats.dart schedBatchOverheadMs).
@@ -2165,6 +2179,13 @@ class SchedDaemon {
       nodes: r.nodes,
       light: r.light,
       worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
+      // A test job writes its checkout wherever it runs: one that does not
+      // ask for the worktree to itself has checkouts of its own
+      // (kSchedLocalCopiesGeneration).
+      localCopies: !r.worktreeExclusive && r.kind == SchedJobKind.test
+          ? r.worktree
+          : null,
+      copiesTree: r.snapshot?.tree,
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: r.maxRun,
@@ -2820,7 +2841,10 @@ class SchedDaemon {
               (
                 // Not the time its slot took to get ready.
                 ranMs: t.local
-                    ? (now - t.startedUs) ~/ 1000
+                    ? math.max(
+                        0,
+                        (now - t.startedUs) ~/ 1000 - (t.copyPrepareMs ?? 0),
+                      )
                     : t.ranUs == 0
                     ? 0
                     : (now - t.ranUs) ~/ 1000,
@@ -3053,6 +3077,18 @@ class SchedDaemon {
     }
   }
 
+  /// SchedJob.copyPrepareMs of [j]: what the pool has, less what the batches
+  /// running now have of it.
+  int _copyPrepareMs(_Job j) {
+    final String? tree = j.copiesTree;
+    if (j.localCopies == null || tree == null) return 0;
+    return schedCheckoutPrepareMs(
+      heavyDir,
+      tree: tree,
+      inUse: _tasks.values.where((_Task t) => t.copyPrepareMs != null).length,
+    );
+  }
+
   /// What a batch of [units] under the first of [keys] measured on [node]
   /// needs there by the batches of its size class (schedBatchMeasuredMb);
   /// null for a key of a fixed shape (an analyze, a build: one size) or
@@ -3105,6 +3141,8 @@ class SchedDaemon {
       },
       light: j.light,
       worktreeExclusive: j.worktreeExclusive,
+      localCopies: j.localCopies,
+      copyPrepareMs: _copyPrepareMs(j),
       flutterVersion: j.flutterVersion,
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
@@ -3421,6 +3459,13 @@ class SchedDaemon {
     if (dup == null) {
       j.pending.removeWhere((SchedUnit u) => units.contains(u.id));
     }
+    final SchedWorktree? holds = local
+        ? schedWorktreeHeld(
+            j.worktreeExclusive,
+            j.localCopies,
+            _tasks.values.map((_Task t) => t.worktreeExclusive),
+          )
+        : null;
     final _Task t = _Task(
       id: 't${++_taskSeq}',
       job: j.key,
@@ -3431,7 +3476,10 @@ class SchedDaemon {
       startedUs: now,
       estMs: p.estMs,
       light: p.light,
-      worktreeExclusive: local ? j.worktreeExclusive : null,
+      worktreeExclusive: holds,
+      copyPrepareMs: local && j.localCopies != null && holds == null
+          ? _copyPrepareMs(j)
+          : null,
       duplicateOf: dup,
       queuedUs: j.queuedSinceUs(units),
       label: j.label,

@@ -857,6 +857,8 @@ class SchedJob {
     this.analyzesTrees = false,
     this.light = false,
     this.worktreeExclusive,
+    this.localCopies,
+    this.copyPrepareMs = 0,
     this.flutterVersion,
     this.prepareKey,
     this.blockedSinceUs,
@@ -965,6 +967,15 @@ class SchedJob {
   /// Worktree root when its local runs write build/ (HeavyNeed
   /// .worktreeExclusive): no two such local tasks of one worktree overlap.
   final SchedWorktree? worktreeExclusive;
+
+  /// The worktree of a job whose local batches need not run in it: one runs
+  /// there while nothing else does, any more at the same time each in a
+  /// checkout of its own at the job's snapshot (sched_local_checkouts.dart).
+  /// Null: [worktreeExclusive] says it all.
+  final SchedWorktree? localCopies;
+
+  /// How long the next such checkout takes to get ready.
+  final int copyPrepareMs;
 
   /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
   final String? flutterVersion;

@@ -28,7 +28,15 @@ import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
 import '../test_flow/heavy_job.dart'
-    show heavyLocalJobCapMb, withHeavyWorktreeForRun;
+    show
+        HeavyWaitTimeout,
+        heavyLocalJobCapMb,
+        heavySlotCount,
+        heavyStateDir,
+        heavyWorktreeLockSkipReason,
+        readMemorySnapshot,
+        withHeavyWorktreeForRun;
+import '../test_flow/flutter_sdk_executables.dart';
 import '../test_flow/flutter_test_failure_filter.dart'
     show FlutterTestErrorEvent, renderFlutterTestFailureSummary;
 import '../test_flow/hosted_queue.dart'
@@ -42,7 +50,9 @@ import '../test_flow/hosted_queue.dart'
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
+import 'sched_local_checkouts.dart';
 import 'sched_local_runner.dart';
+import 'sched_policy.dart' show kSchedColdPrepareMs;
 import 'sched_local_task.dart';
 import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
@@ -84,6 +94,8 @@ const int kSchedUnavailableExit = kHeavyUnavailableExit;
 /// (withHeavyWorktreeForRun): two local batches of one job, two jobs of one
 /// checkout, and a job batch next to heavy.dart's own run of a test / build
 /// no longer write one build/ at once (2026-11-30: job batches did neither).
+/// A test batch may also run in a checkout of its own
+/// (sched_local_checkouts.dart): then it holds that, and not the worktree.
 bool schedJobWritesWorktree(SchedJobKind kind) => heavyNeedFor(switch (kind) {
   SchedJobKind.test || SchedJobKind.itest => HeavyKind.test,
   SchedJobKind.analyze => HeavyKind.analyze,
@@ -117,6 +129,7 @@ class SchedTestJobSpec {
     this.maxRun,
     this.outputDir,
     this.memScope,
+    this.worktreeOnly = false,
     this.priority = SchedPriority.normal,
   });
 
@@ -155,8 +168,14 @@ class SchedTestJobSpec {
   /// This machine runs none of it.
   final bool noLocal;
 
-  /// Other machines may run it (a snapshot is made and shipped).
+  /// Other machines may run it (a snapshot is made and shipped). Its local
+  /// batches may then run in checkouts of their own, too.
   final bool remoteAllowed;
+
+  /// What it runs here has to run in the worktree itself: it writes files
+  /// there that are wanted (`--update-goldens`), or goes by variables of this
+  /// machine (heavy_offload.dart heavyEnvReadHere).
+  final bool worktreeOnly;
   final int localBookMb;
 
   /// [localBookMb] is the client's authoritative booking for this machine
@@ -760,7 +779,9 @@ const SchedFailed kSchedJobStreamClosed = SchedFailed(
 /// [kSchedSupersededExit], [kSchedTimedOutExit]). The last line printed is
 /// `DIST TEST VERDICT: PASSED|FAILED|NOT RUN - ...`.
 ///
-/// [local] runs this machine's batches (default [SchedLocalRunner]);
+/// [local] runs this machine's batches (default [SchedLocalRunner]), and
+/// [copies] has the checkouts for the ones that find the worktree taken
+/// (default, without a [local]: [_localCopies]);
 /// [source] makes the snapshot remote batches run (default
 /// [schedJobSource]).
 Future<int> runSchedTestJob(
@@ -769,6 +790,7 @@ Future<int> runSchedTestJob(
   void Function(String line)? out,
   void Function(String line)? err,
   SchedLocalExecutor? local,
+  SchedLocalCopies? copies,
   SchedSourceMaker source = schedJobSource,
 }) async {
   final String runId = schedRunId();
@@ -826,25 +848,94 @@ Future<int> runSchedTestJob(
                 TestRunner.dart,
           ),
     );
+    SchedLocalRunner runner(String root, {bool nativeLibs = true}) =>
+        SchedLocalRunner(
+          repoRoot: root,
+          work: work,
+          // This machine's Job ceiling, not the kind's: the kind's goes
+          // to the scheduler for the other machines (BUG-5862).
+          capMb: heavyLocalJobCapMb(spec.localCapMb),
+          nativeLibs: nativeLibs,
+        );
+    // An integration test's app is built into the worktree, once a job. And
+    // a run under a parent that holds the worktree (or where no lock is
+    // taken) could not tell whether another batch is in it.
+    final bool apart =
+        src != null &&
+        !spec.itest &&
+        !spec.noLocal &&
+        !spec.worktreeOnly &&
+        client.off == null &&
+        heavyWorktreeLockSkipReason(Platform.environment, spec.repoRoot) ==
+            null;
     return await _TestJob(
       client: client,
       spec: spec,
       plan: plan,
       work: work,
       source: src,
-      local:
-          local ??
-          SchedLocalRunner(
-            repoRoot: spec.repoRoot,
-            work: work,
-            // This machine's Job ceiling, not the kind's: the kind's goes
-            // to the scheduler for the other machines (BUG-5862).
-            capMb: heavyLocalJobCapMb(spec.localCapMb),
-          ),
+      local: local ?? runner(spec.repoRoot),
+      copies: !apart
+          ? null
+          : local != null
+          ? copies
+          : await _localCopies(
+              spec.repoRoot,
+              src.snapshot,
+              // worker_prepare.sh has just got the libraries ready.
+              (String root) => runner(root, nativeLibs: false),
+              log,
+            ),
       log: log,
     ).run();
   } finally {
     log.close();
+  }
+}
+
+/// The checkouts of [repoRoot]'s repository on this machine for local batches
+/// of [snapshot], or null (said on [log]) when there can be none.
+Future<SchedLocalCopies?> _localCopies(
+  String repoRoot,
+  SchedSnapshot snapshot,
+  SchedLocalExecutor Function(String root) executor,
+  _RunLog log,
+) async {
+  try {
+    final SchedLocalCheckouts pool = SchedLocalCheckouts(
+      pool: await schedCheckoutPool(heavyStateDir(), repoRoot),
+      commit: snapshot.commit,
+      tree: snapshot.tree,
+      most: heavySlotCount(readMemorySnapshot()),
+      executor: executor,
+      make: (String root) => schedMakeCheckout(repoRoot, root),
+      prepare:
+          (
+            String root, {
+            required String commit,
+            required Map<String, String> environment,
+            required void Function(Future<void> Function() stop) running,
+            required void Function(String line) log,
+          }) => schedPrepareCheckout(
+            root,
+            commit: commit,
+            environment: environment,
+            running: running,
+            log: log,
+            toolDir: '$repoRoot/fushi/tool',
+            sdkBin: File(
+              FlutterSdkExecutables.current(checkout: repoRoot).flutter(),
+            ).parent.path,
+          ),
+      clean: schedCheckoutClean,
+      freeGb: schedDiskFreeGb,
+    );
+    // Beside the job: nothing waits for it.
+    unawaited(pool.sweep(log.say));
+    return pool;
+  } on SchedCheckoutError catch (e) {
+    log.say('one local batch at a time ($e)');
+    return null;
   }
 }
 
@@ -924,6 +1015,7 @@ class _TestJob {
     required this.work,
     required this.source,
     required this.local,
+    required this.copies,
     required this.log,
   }) : filtered = distTestFilterActive(spec.flutterArgs);
 
@@ -933,6 +1025,9 @@ class _TestJob {
   final SchedTestWork work;
   final SchedJobSource? source;
   final SchedLocalExecutor local;
+
+  /// Where a local batch goes that finds the worktree taken; null: it waits.
+  SchedLocalCopies? copies;
   final _RunLog log;
   final bool filtered;
 
@@ -1001,6 +1096,7 @@ class _TestJob {
         localCapMb: spec.localCapMb,
         localAllowed: !spec.noLocal,
         worktreeExclusive: schedJobWritesWorktree(_kind),
+        localCopies: copies != null,
         snapshot: source?.snapshot,
         flutterVersion: source?.flutterVersion,
         prepareKey: source?.prepareKey,
@@ -1239,37 +1335,106 @@ class _TestJob {
       );
       return;
     }
-    log.say('[local] batch $batch: ${files.length} suite(s)');
     final IOSink stderrLog = File(
       '${log.dir.path}/${_isRerun(ids) ? 'rerun' : 'batch'}-$batch.$kSchedLocalNode.stderr.log',
     ).openWrite();
+    // What the batch itself took: neither the wait for the worktree nor what
+    // a checkout took to get ready says anything of this machine's speed.
+    final Stopwatch ran = Stopwatch();
+    SchedLocalBatchRequest request(Map<String, String> held) {
+      if (task.cancelled) throw SchedLocalCancelled(task.phase);
+      ran.start();
+      return SchedLocalBatchRequest(
+        task: g.task,
+        files: files,
+        environment: <String, String>{...g.childEnvironment, ...held},
+        timeout: _timeout(files, weight),
+        stderrLog: stderrLog,
+      );
+    }
+
+    Future<SchedLocalRun> done(SchedLocalBatch running) {
+      task.running(running.cancel);
+      return running.done;
+    }
+
+    Future<SchedLocalRun> inWorktree({Duration? waitMax}) =>
+        withHeavyWorktreeForRun(
+          schedJobWritesWorktree(_kind),
+          spec.repoRoot,
+          spec.label,
+          (Map<String, String> lockEnvironment) {
+            final SchedLocalBatchRequest r = request(lockEnvironment);
+            log.say('[local] batch $batch: ${files.length} suite(s)');
+            return done(local.start(r));
+          },
+          waitMax: waitMax,
+          // The lock wait ends as soon as the task is stopped.
+          callerGone: () => task.cancelled,
+          log: waitMax == null ? log.say : (_) {},
+        );
+
+    /// The batch in a checkout of its own; null when there is none.
+    Future<SchedLocalRun?> inCheckout(
+      SchedLocalCopies from, {
+      required bool onlyReady,
+    }) async {
+      final ({SchedLocalCheckout checkout, SchedLocalExecutor executor})? at;
+      try {
+        at = await from.take(
+          environment: g.childEnvironment,
+          running: task.running,
+          log: log.say,
+          onlyReady: onlyReady,
+        );
+      } on SchedCheckoutError catch (e) {
+        if (task.cancelled) rethrow;
+        // Not asked again: this job's next batches would fail like this one.
+        copies = null;
+        log.say('[local] one batch at a time from now on: $e');
+        return null;
+      }
+      if (at == null) return null;
+      try {
+        final SchedLocalBatchRequest r = request(const <String, String>{});
+        final String? bad = await at.executor.prepare(log.say);
+        if (bad != null) throw SchedCheckoutError(bad);
+        log.say(
+          '[local] batch $batch: ${files.length} suite(s), in '
+          '${at.checkout.root}',
+        );
+        return await done(at.executor.start(r));
+      } finally {
+        at.checkout.release();
+      }
+    }
+
     SchedLocalRun run;
     try {
-      run = await withHeavyWorktreeForRun(
-        schedJobWritesWorktree(_kind),
-        spec.repoRoot,
-        spec.label,
-        (Map<String, String> lockEnvironment) async {
-          if (task.cancelled) throw SchedLocalCancelled(task.phase);
-          final SchedLocalBatch running = local.start(
-            SchedLocalBatchRequest(
-              task: g.task,
-              files: files,
-              environment: <String, String>{
-                ...g.childEnvironment,
-                ...lockEnvironment,
-              },
-              timeout: _timeout(files, weight),
-              stderrLog: stderrLog,
-            ),
-          );
-          task.running(running.cancel);
-          return running.done;
-        },
-        // The lock wait ends as soon as the task is stopped.
-        callerGone: () => task.cancelled,
-        log: log.say,
-      );
+      final SchedLocalCopies? apart = copies;
+      if (apart == null) {
+        run = await inWorktree();
+      } else {
+        // A checkout that has to be got ready first takes longer than a
+        // short hold of the worktree (a native library check) does.
+        Future<SchedLocalRun?> tryWorktree(Duration waitMax) async {
+          try {
+            return await inWorktree(waitMax: waitMax);
+          } on HeavyWaitTimeout catch (e) {
+            if (waitMax > Duration.zero) log.say('$e');
+            return null;
+          }
+        }
+
+        run =
+            await tryWorktree(Duration.zero) ??
+            await inCheckout(apart, onlyReady: true) ??
+            await tryWorktree(
+              const Duration(milliseconds: kSchedColdPrepareMs),
+            ) ??
+            await inCheckout(apart, onlyReady: false) ??
+            await inWorktree();
+      }
     } on Object catch (e) {
       run = task.cancelled
           ? const SchedLocalRun(
@@ -1281,16 +1446,16 @@ class _TestJob {
           : SchedLocalRun(
               exitCode: -1,
               lines: const <String>[],
-              infraError: 'could not hold the worktree: $e',
+              infraError: 'could not run here: $e',
             );
     }
     retire();
     await stderrLog.close();
-    sw.stop();
+    ran.stop();
     _handle.localDone(
       g.task,
       exitCode: run.cancelled ? null : run.exitCode,
-      ran: sw.elapsed,
+      ran: ran.elapsed,
       peakMb: run.peakMb,
       infra: run.cancelled ? null : run.infraError,
     );
@@ -1306,7 +1471,7 @@ class _TestJob {
       exitCode: run.exitCode,
       lines: run.lines,
       coverage: run.coverage,
-      elapsed: sw.elapsed,
+      elapsed: ran.elapsed,
       start: start,
       infraError: run.infraError,
       peakMb: run.peakMb,

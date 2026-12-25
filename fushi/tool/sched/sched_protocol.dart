@@ -572,7 +572,17 @@ const int kSchedProtocol = 1;
 /// often a cloud provider that is out is tried is counted per provider
 /// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
 /// config helps. Message fields unchanged.
-const int kSchedGeneration = 71;
+///
+/// 73: a test job may run several batches of one worktree here at once: one
+/// in the worktree, the others each in a checkout of its own
+/// (sched_local_checkouts.dart), for what no other machine can take now
+/// (SchedJob.localCopies). Such a job asks for no `worktreeExclusive`; it
+/// does ask an older scheduler, which would spread to this machine what the
+/// others can do ([kSchedLocalCopiesGeneration]). Message fields unchanged.
+const int kSchedGeneration = 73;
+
+/// The first scheduler that knows of local batches in checkouts of their own.
+const int kSchedLocalCopiesGeneration = 73;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

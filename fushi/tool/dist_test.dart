@@ -27,7 +27,9 @@ import 'test_flow/heavy_offload.dart'
         DistTestArgs,
         DistTestArgsParse,
         DistTestArgsRejected,
+        heavyEnvReadHere,
         heavyOffloadConfig,
+        heavySourcesRead,
         parseDistTestArgs;
 import 'test_flow/path_list_file.dart';
 import 'test_flow/step_processes.dart';
@@ -170,6 +172,12 @@ Future<void> main(List<String> args) async {
           nodes: nodes,
           noLocal: o.noLocal,
           remoteAllowed: remote,
+          worktreeOnly:
+              remote &&
+              heavyEnvReadHere(
+                Platform.environment,
+                (String name) => heavySourcesRead(repoRoot, name),
+              ).isNotEmpty,
           localBookMb: need.bookedMb,
           localCapMb: need.capMb,
           label: 'dist_test ${o.itest ? 'itest' : o.package}',

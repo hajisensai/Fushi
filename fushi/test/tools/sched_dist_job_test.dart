@@ -12,6 +12,7 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_dist_job.dart';
+import '../../tool/sched/sched_local_checkouts.dart';
 import '../../tool/sched/sched_local_runner.dart';
 import '../../tool/sched/sched_local_task.dart';
 import '../../tool/sched/sched_model.dart';
@@ -276,6 +277,53 @@ class FakeLocal implements SchedLocalExecutor {
   }
 }
 
+/// One checkout for local batches that find the worktree taken, or none.
+class FakeCopies implements SchedLocalCopies {
+  FakeCopies(this.executor, {this.error, this.hang = false, this.ready = true});
+
+  /// Free as it is, without getting one ready first.
+  final bool ready;
+
+  final FakeLocal? executor;
+  final String? error;
+
+  /// Getting it ready takes until it is stopped.
+  final bool hang;
+  void Function()? onNone;
+  bool asked = false;
+  bool stopped = false;
+  int released = 0;
+
+  @override
+  Future<({SchedLocalCheckout checkout, SchedLocalExecutor executor})?> take({
+    required Map<String, String> environment,
+    required void Function(Future<void> Function() stop) running,
+    required void Function(String line) log,
+    bool onlyReady = false,
+  }) async {
+    if (onlyReady && !ready) return null;
+    asked = true;
+    if (hang) {
+      final Completer<void> end = Completer<void>();
+      running(() async {
+        stopped = true;
+        end.complete();
+      });
+      await end.future;
+      throw const SchedCheckoutError('ended');
+    }
+    if (executor == null) {
+      onNone?.call();
+      if (error != null) throw SchedCheckoutError(error!);
+      return null;
+    }
+    return (
+      checkout: SchedLocalCheckout(0, '/own/0', () => released++),
+      executor: executor!,
+    );
+  }
+}
+
 // ------------------------------------------------------------ helpers
 
 /// Events of [files] where the process of [gone] died before it loaded.
@@ -441,8 +489,10 @@ SchedTestJobSpec spec({
   bool remote = true,
   bool coverage = false,
   bool noLocal = false,
+  bool worktreeOnly = false,
   Set<String>? nodes,
 }) => SchedTestJobSpec(
+  worktreeOnly: worktreeOnly,
   assistHosted: assistHosted,
   watchGreen: watchGreen,
   repoRoot: repo,
@@ -634,6 +684,143 @@ void main() {
       expect(env['FUSHI_HEAVY_LEASE'], '1');
       expect(env[kHeavyWorktreeLockEnv], lockHolderFor(repo));
       if (lockHolderFor(repo) != null) expect(lockedDuring, <bool>[true]);
+    });
+
+    group('a local batch that finds the worktree taken', () {
+      late FakeLocal here;
+      late FakeCopies copies;
+      late FakeHandle handle;
+
+      /// Ends the other run.
+      late void Function() free;
+
+      /// One local batch with the worktree held by another run.
+      Future<int> run(
+        FakeCopies from, {
+        bool held = true,
+        SchedTestJobSpec? s,
+        void Function(FakeHandle h)? then,
+      }) async {
+        makeRepo();
+        here = FakeLocal();
+        copies = from;
+        if (held) {
+          final HeavyWorktreeLock lock = await takeHeavyWorktreeLock(
+            repo,
+            'another run',
+          );
+          addTearDown(lock.release);
+          // Only one that waits for it sees this.
+          free = lock.release;
+          from.onNone = free;
+        }
+        return runSchedTestJob(
+          FakeClient((FakeHandle h) {
+            handle = h;
+            h.onLocalDone = (String task, int? code) =>
+                h.emit(const SchedJobDone());
+            h.emit(
+              SchedRunLocal(
+                task: 't1',
+                units: h.unitIds,
+                slot: 0,
+                childEnvironment: const <String, String>{'G': '1'},
+              ),
+            );
+            then?.call(h);
+          }),
+          s ?? spec(),
+          out: printed.add,
+          err: printed.add,
+          local: here,
+          copies: from,
+          source: fakeSource,
+        ).timeout(const Duration(seconds: 20));
+      }
+
+      bool locks() {
+        if (lockHolderFor(repo) != null) return true;
+        markTestSkipped('no worktree lock here (CI / FUSHI_HEAVY=off)');
+        return false;
+      }
+
+      test('runs in a checkout of its own', () async {
+        if (!locks()) return;
+        final FakeLocal apart = FakeLocal();
+        expect(await run(FakeCopies(apart)), 0);
+        expect(handle.request.localCopies, isTrue);
+        expect(here.started, isEmpty);
+        expect(apart.started.single.environment, <String, String>{'G': '1'});
+        expect(copies.released, 1);
+        expect(runLog(), contains('in /own/0'));
+      });
+
+      test('and one that does not runs in it', () async {
+        if (!locks()) return;
+        final FakeLocal apart = FakeLocal();
+        expect(await run(FakeCopies(apart), held: false), 0);
+        expect(here.started, hasLength(1));
+        expect(apart.started, isEmpty);
+      });
+
+      test('which it soon is no longer, runs in it when a checkout would '
+          'have to be got ready first', () async {
+        if (!locks()) return;
+        final FakeCopies cold = FakeCopies(FakeLocal(), ready: false);
+        expect(
+          await run(
+            cold,
+            then: (_) => Timer(const Duration(seconds: 2), () => free()),
+          ),
+          0,
+        );
+        expect(cold.asked, isFalse);
+        expect(here.started, hasLength(1));
+      });
+
+      test('waits for the worktree when there is none, or none can be got '
+          'ready', () async {
+        if (!locks()) return;
+        expect(await run(FakeCopies(null)), 0);
+        expect(here.started, hasLength(1));
+        printed.clear();
+        expect(await run(FakeCopies(null, error: 'no pub get')), 0);
+        expect(here.started, hasLength(1));
+        expect(printed.join('\n'), contains('no pub get'));
+      });
+
+      test('a stop ends the preparation of its checkout', () async {
+        if (!locks()) return;
+        final FakeCopies preparing = FakeCopies(FakeLocal(), hang: true);
+        final Future<int> code = run(
+          preparing,
+          then: (FakeHandle h) {
+            h.onLocalDone = (String task, int? code) =>
+                h.emit(const SchedJobEnded(SchedJobTimedOut(Duration.zero)));
+            unawaited(() async {
+              while (!preparing.asked) {
+                await Future<void>.delayed(const Duration(milliseconds: 10));
+              }
+              h.emit(const SchedCancelLocal('t1'));
+            }());
+          },
+        );
+        expect(await code, 124);
+        expect(preparing.stopped, isTrue);
+        expect(here.started, isEmpty);
+        expect(handle.localDones.single.exitCode, isNull);
+      });
+
+      test('is not asked of a job that has to run in it', () async {
+        if (!locks()) return;
+        for (final SchedTestJobSpec s in <SchedTestJobSpec>[
+          spec(remote: false),
+          spec(worktreeOnly: true),
+        ]) {
+          expect(await run(FakeCopies(FakeLocal()), held: false, s: s), 0);
+          expect(handle.request.localCopies, isFalse);
+        }
+      });
     });
 
     test('the job judges build/ writers by the one HeavyNeed table', () {
@@ -1780,8 +1967,8 @@ void main() {
         final Future<int> code = runTest(client, spec(), local: local);
         // Waiting for the lock another run holds.
         await untilReal(
-          () => runLog().contains('[local] batch'),
-          what: "runLog().contains('[local] batch')",
+          () => runLog().contains('waiting for it'),
+          what: "runLog().contains('waiting for it')",
         );
         await Future<void>.delayed(const Duration(milliseconds: 300));
         handle.emit(const SchedCancelLocal('t1'));
