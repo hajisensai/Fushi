@@ -14,9 +14,7 @@ import 'package:path/path.dart' as p;
 /// Linux CI 上它不是绝对路径，`p.absolute` 会给它前置 CWD 变成
 /// `/…/cwd/C:\Media\Downloads`，拼出来的结果与期望值必然不等——「本机 Windows 绿、
 /// CI 必红」。本机路径按平台原生给才是这个类的真实用法，所以修的是用例的平台假设。
-final String _localRoot = Platform.isWindows
-    ? r'C:\Media\Downloads'
-    : '/Media/Downloads';
+final String _localRoot = p.join(p.rootPrefix(p.current), 'Media', 'Downloads');
 
 void main() {
   group('非法字符替身：新任务全角，旧任务沿用 _（ZDYNkAP3Ln）', () {

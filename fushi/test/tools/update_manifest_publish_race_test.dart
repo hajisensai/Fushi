@@ -580,10 +580,7 @@ class _Fixture {
       'fushi-0.11.1-debug.5633-windows-setup.exe',
     );
 
-    final String originUrl = Uri.file(
-      origin.path,
-      windows: Platform.isWindows,
-    ).toString();
+    final String originUrl = Uri.file(origin.path).toString();
     return _Fixture._(root, script, originUrl);
   }
 

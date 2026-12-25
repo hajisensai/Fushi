@@ -84,6 +84,7 @@ import 'sched_peaks.dart';
 import 'sched_launch.dart';
 import 'sched_auto_gate.dart';
 import 'sched_model.dart';
+import 'sched_quick.dart';
 import 'sched_policy.dart';
 import 'sched_protocol.dart';
 import 'sched_batch_logs.dart' show SchedBatchLogs, kSchedBatchLogsDir;
@@ -397,6 +398,7 @@ class _Job {
     required this.maxRun,
     required this.submittedUs,
     required this.via,
+    required this.source,
     this.priority = SchedPriority.normal,
   }) : requestedUs = submittedUs,
        pending = units.values.toList(),
@@ -448,7 +450,18 @@ class _Job {
   bool get assistHosted =>
       !isLease && kind == SchedJobKind.test && schedAssists(session.purpose);
   bool get cloudOk => session.cloudOk;
-  int get serviceRank => schedServiceRank(priority, assistHosted);
+  int get serviceRank =>
+      schedServiceRank(priority, assistHosted, quick: quick != null);
+
+  /// The checkout it is from (else where it runs): whose quick work it counts
+  /// as.
+  final String source;
+
+  /// Set: a small job of somebody writing code (sched_quick.dart).
+  SchedQuickClaim? quick;
+
+  /// What its batches took so far.
+  int tookMs = 0;
 
   /// Place in line (inherited from a superseded run of the same key).
   int submittedUs;
@@ -568,6 +581,9 @@ class _Task {
   /// Remote test batch that came to a verdict: what of its run was not its
   /// tests (sched_stats.dart schedBatchOverheadMs).
   int? overheadMs;
+
+  /// When it was over; null while it runs.
+  int? endedUs;
 
   /// Remote: when its slot was ready and its run began; 0 before.
   int ranUs = 0;
@@ -1577,6 +1593,13 @@ class SchedDaemon {
       if (r.prepareMs case final int ms) {
         _noteMs(r.fresh ? _freshPrepares : _prepares, r.node, ms);
       }
+      if (r.kind == SchedJobKind.analyze.name &&
+          (r.outcome == SchedTaskOutcome.ok ||
+              r.outcome == SchedTaskOutcome.red)) {
+        (_analyzeRuns[r.memKey] ??= <int>[]).add(
+          (r.endedUs - r.startedUs) ~/ 1000,
+        );
+      }
     }
   }
 
@@ -2055,7 +2078,7 @@ class SchedDaemon {
           _stopTask(t, SchedTaskOutcome.cancelled);
         }
       }
-      if (j.tasks.isEmpty) _jobs.remove(key);
+      if (j.tasks.isEmpty) _dropJob(key);
     }
     _kick();
   }
@@ -2118,6 +2141,7 @@ class SchedDaemon {
       maxRun: null,
       submittedUs: _nowUs,
       via: r.via,
+      source: r.worktree?.key ?? r.cwd,
     );
     _admit(s, j);
   }
@@ -2170,6 +2194,7 @@ class SchedDaemon {
       maxRun: r.maxRun,
       submittedUs: _nowUs,
       via: null,
+      source: r.worktree?.key ?? r.cwd,
       priority: r.priority,
     );
     _admit(s, j);
@@ -2390,6 +2415,15 @@ class SchedDaemon {
         _end(other, kSchedEndSuperseded);
       }
     }
+    if (j.priority == SchedPriority.normal &&
+        !j.assistHosted &&
+        schedKindQuick(j.kind)) {
+      j.quick = _quickSources.take(
+        j.source,
+        _quickEstimateMs(j),
+        nowUs: _nowUs,
+      );
+    }
     _jobs[j.key] = j;
     _workCame = true;
     s.jobs.add(j.key);
@@ -2398,10 +2432,64 @@ class SchedDaemon {
     _log(
       '${j.key} ${j.isLease ? 'lease' : 'job'} ${j.kind.name} "${j.label}" '
       '${j.units.length} unit(s), ${j.memMb} MB'
-      '${j.priority == SchedPriority.normal ? '' : ', ${j.priority.name} priority'}'
+      '${_classOf(j)}'
       '${j.remoteAllowed ? ', remote ok' : ''}',
     );
     _kick();
+  }
+
+  /// [key]'s job is over: of a quick one counts what it took.
+  void _dropJob(String key) {
+    final _Job? j = _jobs.remove(key);
+    j?.quick?.ms = j.tookMs;
+  }
+
+  String _classOf(_Job j) => j.quick != null
+      ? ', small job, first'
+      : j.priority == SchedPriority.normal
+      ? ''
+      : ', ${j.priority.name} priority';
+
+  final SchedQuickSources _quickSources = SchedQuickSources();
+
+  /// What all of [j] is estimated to take: its tests' weights; for an analyze,
+  /// whose weight is that of any, what the last ones of the same trees took.
+  int _quickEstimateMs(_Job j) =>
+      (j.kind == SchedJobKind.analyze
+          ? schedOverheadMs(_analyzeRuns[j.memKey] ?? const <int>[])
+          : null) ??
+      _weight(j, j.units.keys.toList());
+
+  /// The analyzes' run times of late, by [SchedTaskRecord.memKey].
+  final Map<String, List<int>> _analyzeRuns = <String, List<int>>{};
+
+  /// The batches of quick jobs that went ahead of a waiting gate job.
+  final List<_Task> _wentAhead = <_Task>[];
+
+  int _quickLeftMs(int now, {required bool here}) {
+    _wentAhead.removeWhere(
+      (_Task t) =>
+          t.endedUs != null &&
+          now - t.endedUs! >= kSchedQuickWindow.inMicroseconds,
+    );
+    return schedQuickLeftMs(
+      <({int startUs, int endUs})>[
+        for (final _Task t in _wentAhead)
+          if (t.local == here)
+            (
+              startUs: t.startedUs,
+              endUs: t.endedUs ?? math.max(now, t.startedUs + t.estMs * 1000),
+            ),
+      ],
+      slots: here
+          ? slots
+          : _remotes.values.fold<int>(
+              0,
+              (int sum, _RemoteNode n) =>
+                  sum + (n.healthy ? n.remote.slots : 0),
+            ),
+      nowUs: now,
+    );
   }
 
   void _onRelease(_Session s, Map<String, Object?> m) {
@@ -2416,7 +2504,7 @@ class SchedDaemon {
       final _Task? t = _tasks[id];
       if (t != null) _finishTask(t, exitCode: exitCode, peakMb: peakMb);
     }
-    _jobs.remove(j.key);
+    _dropJob(j.key);
     s.jobs.remove(j.key);
     _kick();
   }
@@ -2498,6 +2586,13 @@ class SchedDaemon {
       j.infraNodes.remove(u.id);
       j.movedForLack.remove(u.id);
     }
+    if (j.quick case final SchedQuickClaim claim) {
+      claim.ms = math.max(
+        claim.ms,
+        j.tookMs + _weight(j, <int>[...j.unresolved]),
+      );
+      if (claim.ms > kSchedQuickMost.inMilliseconds) j.quick = null;
+    }
     final Object? avoid = m['avoid'];
     if (avoid is Map) {
       for (final MapEntry<Object?, Object?> e in avoid.entries) {
@@ -2551,7 +2646,7 @@ class SchedDaemon {
       });
     }
     if (j.tasks.isEmpty) {
-      _jobs.remove(j.key);
+      _dropJob(j.key);
       j.session.jobs.remove(j.key);
     }
     _kick();
@@ -2591,6 +2686,12 @@ class SchedDaemon {
     bool busy = false,
   }) {
     if (_tasks.remove(t.id) == null) return;
+    t.endedUs = _nowUs;
+    final int tookMs = (_nowUs - t.startedUs) ~/ 1000;
+    _jobs[t.job]?.tookMs += tookMs;
+    if (t.kind == SchedJobKind.analyze && infra == null && !busy && !t.killed) {
+      (_analyzeRuns[t.memKey] ??= <int>[]).add(tookMs);
+    }
     if (t.local && peakMb != null && infra == null && !busy) {
       // This machine's measurement, like a remote batch's (_runRemote): what
       // batches of the key book here from now on (_localNode, BUG-5976).
@@ -2660,7 +2761,7 @@ class SchedDaemon {
     if (j != null) {
       j.tasks.remove(t.id);
       if (j.ended && j.tasks.isEmpty) {
-        _jobs.remove(j.key);
+        _dropJob(j.key);
         j.session.jobs.remove(j.key);
       }
     }
@@ -2801,6 +2902,8 @@ class SchedDaemon {
       for (final _Job j in _jobs.values)
         if (j.snapshot != null) j.key: j.snapshot!.commit,
     },
+    quickLeftHereMs: _quickLeftMs(_nowUs, here: true),
+    quickLeftElsewhereMs: _quickLeftMs(_nowUs, here: false),
   );
 
   /// [node]'s test speed for placement: the measured average corrected by
@@ -3110,6 +3213,7 @@ class SchedDaemon {
       blockedSinceUs: j.blockedSinceUs,
       priority: j.priority,
       assistHosted: j.assistHosted,
+      quick: j.quick != null,
       cloudProviders: j.session.cloudProviders,
       memShortWhy: <String, String>{
         ...room.why,
@@ -3440,6 +3544,7 @@ class SchedDaemon {
       slotLock: lock,
     )..trial = trial;
     _tasks[t.id] = t;
+    if (p.ahead) _wentAhead.add(t);
     j.tasks.add(t.id);
     j.blockedSinceUs = null;
     if (!j.started) {
@@ -5335,7 +5440,7 @@ class SchedDaemon {
       }
       out.add(
         'queued #${i + 1}: ${j.label} (${j.kind.name}'
-        '${j.priority == SchedPriority.normal ? '' : ', ${j.priority.name} priority'}'
+        '${_classOf(j)}'
         ', ${j.pending.length} '
         'unit(s) pending, ${j.session.purpose}${j.via == null ? '' : ', ${j.via}'}) '
         'waiting ${mins(now - j.requestedUs)} -- ${_whyWaiting(j, world).$1}'

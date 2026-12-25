@@ -1,6 +1,5 @@
 // BUG-5035：发布组 BDRip 的 `SP` / `SPs` 特典目录要判成本地特典，不能当独立剧集进
 // 刮削计划（否则按解析出的标题「SP」误绑到无关剧，反馈 gtpgyff3l7）。
-import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -14,7 +13,7 @@ import 'package:test/test.dart';
 
 /// 当前平台分隔符的绝对路径（分类器按 `p.split` 切目录段）。
 String _nativePath(List<String> segments) =>
-    p.joinAll(<String>[if (Platform.isWindows) r'D:\' else '/', ...segments]);
+    p.joinAll(<String>[p.rootPrefix(p.current), ...segments]);
 
 const String _movieDir =
     '[DBD-Raws][摄影机不要停！][正片+特典映像][1080P][BDRip][HEVC-10bit][FLAC]';

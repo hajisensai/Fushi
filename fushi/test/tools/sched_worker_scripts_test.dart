@@ -19,16 +19,10 @@ import '../../tool/sched/sched_remote_ssh.dart'
         schedTrustedInstallScript,
         schedTrustedPinCommand;
 import '../../tool/sched/sched_worker_scripts.dart';
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/git_https_server.dart';
 
 const String _dist = 'tool/dist_test';
-
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  return '${File(exec).parent.parent.parent.path}/bin/bash.exe';
-}
 
 String _slash(String p) => p.replaceAll(r'\', '/');
 
@@ -89,7 +83,7 @@ void main() {
     }
     File('$home/files.txt').writeAsStringSync(manifest);
     final ProcessResult r = await Process.run(
-      _bash(),
+      resolveBash(),
       <String>['$home/shim'],
       environment: <String, String>{
         'FUSHI_WORKER_HOME': home,
@@ -157,7 +151,7 @@ void main() {
       'GIT_* variables and config files cannot point it elsewhere', () async {
     final GitHttpsServer server = await GitHttpsServer.start(
       _slash('${tmp.path}/srv'),
-      bash: _bash(),
+      bash: resolveBash(),
     );
     addTearDown(server.close);
     String publish(String name, String slotExtra) {
@@ -198,7 +192,7 @@ void main() {
 
     final String dir = publish('official', '# develop\n');
     publish('evil', '# EVIL\n');
-    final String bash = _bash();
+    final String bash = resolveBash();
     final String fakeGit = _slash('${tmp.path}/fakebin/git');
     Future<SchedWorkerFiles> fetchFiles(Map<String, String> extra) =>
         schedFetchOfficialScripts(
@@ -352,7 +346,7 @@ void main() {
     File(
       '${tmp.path}/install.sh',
     ).writeAsStringSync(schedTrustedInstallScript(files));
-    ProcessResult run() => Process.runSync(_bash(), <String>[
+    ProcessResult run() => Process.runSync(resolveBash(), <String>[
       '-c',
       'HOME="\$1" bash "\$2"',
       'x',
@@ -379,7 +373,7 @@ void main() {
     final List<ProcessResult> together = await Future.wait(
       <Future<ProcessResult>>[
         for (int i = 0; i < 4; i++)
-          Process.run(_bash(), <String>[
+          Process.run(resolveBash(), <String>[
             '-c',
             'HOME="\$1" bash "\$2"',
             'x',
@@ -408,7 +402,7 @@ void main() {
       <String>[files.version],
       reason: 'no temp directory left behind',
     );
-    final ProcessResult missing = Process.runSync(_bash(), <String>[
+    final ProcessResult missing = Process.runSync(resolveBash(), <String>[
       '$dir/worker_prepare.sh',
       '--missing',
     ]);
@@ -428,7 +422,7 @@ void main() {
     // Seven older versions, 1 the oldest; a checkout under a workdir of its
     // own (another daemon's naming) whose lock pins 1, one whose lock pins
     // 2 is gone again (its listing stays: harmless).
-    final ProcessResult setup = Process.runSync(_bash(), <String>[
+    final ProcessResult setup = Process.runSync(resolveBash(), <String>[
       '-c',
       r'set -e; H=$1; shift; i=1; for v in "$@"; do '
           r'mkdir -p "$H/.fushi-dist/scripts/$v"; '
@@ -441,7 +435,7 @@ void main() {
     ]);
     expect(setup.exitCode, 0, reason: '${setup.stderr}');
     ProcessResult inCheckout(String dir, String command) =>
-        Process.runSync(_bash(), <String>[
+        Process.runSync(resolveBash(), <String>[
           '-c',
           r'cd "$2" && HOME="$1" bash -c "$3"',
           'x',
@@ -483,7 +477,7 @@ void main() {
       '${tmp.path}/install.sh',
     ).writeAsStringSync(schedTrustedInstallScript(files));
     Set<String> install() {
-      final ProcessResult r = Process.runSync(_bash(), <String>[
+      final ProcessResult r = Process.runSync(resolveBash(), <String>[
         '-c',
         'HOME="\$1" bash "\$2"',
         'x',

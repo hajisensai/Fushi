@@ -280,6 +280,8 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
+  'fushi/test/tools/heavy_entry_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,

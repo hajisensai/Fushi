@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/workflow_yaml.dart';
 
 /// BUG-3427 守卫：iOS Runner 必须链伞形 Rust 静态库 `native/fushi_ios_umbrella`
@@ -190,14 +191,6 @@ void main() {
     late Directory root;
     late List<String> abiSymbols;
 
-    String bash() {
-      if (!Platform.isWindows) return 'bash';
-      final String exec =
-          '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-      // <Git>/mingw64/libexec/git-core -> <Git>/bin/bash.exe
-      return '${File(exec).parent.parent.parent.path}/bin/bash.exe';
-    }
-
     String posix(String path) => path.replaceAll(r'\', '/');
 
     setUp(() {
@@ -216,7 +209,7 @@ void main() {
         'libfushi_ios_umbrella.a',
       )..createSync(recursive: true);
       expect(archive.existsSync(), isTrue);
-      final ProcessResult checks = Process.runSync(bash(), <String>[
+      final ProcessResult checks = Process.runSync(resolveBash(), <String>[
         '-c',
         r'python3 "$1" ios-checks',
         '-',
@@ -245,7 +238,7 @@ void main() {
           'print "0000000000000000 T _filler_symbol_" i }\'\n',
         );
       expect(
-        Process.runSync(bash(), <String>[
+        Process.runSync(resolveBash(), <String>[
           '-c',
           r'chmod +x "$1" && [ -x "$1" ]',
           '-',
@@ -254,7 +247,7 @@ void main() {
         0,
       );
       return Process.runSync(
-        bash(),
+        resolveBash(),
         <String>[
           '-c',
           // Git Bash 的 PATH 用 ':' 分隔，`C:/...` 要先换成 `/c/...`。

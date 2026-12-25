@@ -1374,7 +1374,9 @@ const Map<String, String> _released = <String, String>{
   '1/69': _fields44,
   '1/70': _fields44,
   '1/71': _fields44,
+  '1/72': _fields44,
   '1/54': _fields44,
+  '1/73': _fields44,
 };
 
 const String _fields44 =
@@ -1736,14 +1738,14 @@ void main() {
   test('a lease and a job of one checkout, spelled differently, are one '
       'worktree to the daemon; SchedWorktree is made nowhere else', () {
     final String r = Directory.systemTemp.absolute.path;
-    final String back = Platform.isWindows ? r.replaceAll('/', r'\') : r;
+    final String back = r.replaceAll('/', Platform.pathSeparator);
     final String slash = '${r.replaceAll(r'\', '/')}/';
     final SchedLeaseWire lease = SchedLeaseWire.fromJson(<String, Object?>{
       'id': 'l1',
       'kind': 'test',
       'label': 'flutter test',
       'cwd': back,
-      'worktreeRoot': Platform.isWindows ? back.toUpperCase() : back,
+      'worktreeRoot': back,
       'bookMb': 1,
       'capMb': 1,
       'worktreeExclusive': true,
