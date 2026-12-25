@@ -1088,6 +1088,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'metadata work cache key',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
       'video file path',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._replacedCache':
+      'metadata work cache key',
   '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._states':
       'store file path',
   '../packages/fushi_engine/lib/media/video/video_fingerprint_store.dart#VideoFingerprintStore._entries':

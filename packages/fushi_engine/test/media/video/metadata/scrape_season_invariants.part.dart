@@ -1390,7 +1390,7 @@ void _seasonRegressions(_Harness Function() harness) {
         expect(
           await harness().db
               .customSelect(
-                "SELECT external_id FROM video_metadata_provider_identities "
+                'SELECT external_id FROM video_metadata_provider_identities '
                 "WHERE external_id IN ('42', '43')",
               )
               .get(),
@@ -1451,7 +1451,7 @@ void _seasonRegressions(_Harness Function() harness) {
       expect(
         await harness().db
             .customSelect(
-              "SELECT 1 FROM video_metadata_provider_identities "
+              'SELECT 1 FROM video_metadata_provider_identities '
               "WHERE external_id = '6002'",
             )
             .get(),
