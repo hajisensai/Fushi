@@ -68,7 +68,7 @@ void main() {
 
   tearDown(() => db.close());
 
-  group('牌组 id 换代（BUG-6451）', () {
+  group('牌组 id 换代（BUG-6819）', () {
     const String anki0 = ProfileKeys.categoryAnki;
     AnkiSettings settings(int deckId, int typeId, List<AnkiDeck> decks) =>
         AnkiSettings(

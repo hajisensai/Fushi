@@ -1,7 +1,7 @@
 // tests-for-changes: fushi/lib/**
 // tests-for-changes: packages/*/lib/**
 // 把 Kavita 服务器的页写进本地却不记成「一致的页」，之后别的设备的进度就会被认错
-// （BUG-6489）。写入与记账各只有一个入口（漫画 KavitaMangaLedger、EPUB
+// （BUG-6856）。写入与记账各只有一个入口（漫画 KavitaMangaLedger、EPUB
 // KavitaBookBindingStore），这里守着没有别处绕过它们。
 import 'package:flutter_test/flutter_test.dart';
 

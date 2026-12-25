@@ -91,7 +91,7 @@ void main() {
     }
   });
 
-  test('--audio 的路径里有逗号：不拆开；多个文件重复写 --audio（BUG-6486）', () async {
+  test('--audio 的路径里有逗号：不拆开；多个文件重复写 --audio（BUG-6850）', () async {
     final String bookKey = await importBook();
     final Directory dir = audioDir(const <String, String>{});
     final Directory smith = Directory(p.join(dir.path, 'Smith, John'))

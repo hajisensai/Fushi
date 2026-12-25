@@ -1,4 +1,4 @@
-// BUG-6450：PROPFIND 回包按 XML 解析，不靠正则认标签。rclone / Apache 两份是本机跑真
+// BUG-6817：PROPFIND 回包按 XML 解析，不靠正则认标签。rclone / Apache 两份是本机跑真
 // 服务端（rclone v1.75.0 `serve webdav`、Apache/2.4.67 mod_dav_fs）抓下来的原文，请求体就是
 // `WebDavOps.propfindBody`，只删掉了无关条目；Nextcloud 那份按 sabre/dav 的输出形状手写。
 import 'dart:convert';

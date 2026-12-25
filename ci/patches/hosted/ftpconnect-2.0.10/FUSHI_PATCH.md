@@ -1,6 +1,6 @@
 # ftpconnect 2.0.10
 
-`lib/src/commands/file.dart`：传输中途断线时放开本地文件（BUG-6447）。
+`lib/src/commands/file.dart`：传输中途断线时放开本地文件（BUG-6811）。
 
 - 上传：原版把 `File.openRead()` 交给 `Socket.addStream`，连接断开后这条读流没人关，
   句柄一直占着；Windows 上那份文件在应用退出前删不掉、改不了名。改为自己按块读，

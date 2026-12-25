@@ -46,16 +46,164 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5676 条。点号进各自文件。
+> 共 5826 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6860](bugs/BUG-6860-scrape-verified-binding-lost-when-season-unfetched.md) | ✅ | ✅ | 核对过的绑定所在的季这一轮没取到时，文件被解绑、整季被删 |
+| [BUG-6859](bugs/BUG-6859-server-admin-config-odds.md) | ✅ | ✅ | fushi_server：管理端、配置与凭据的零散问题 |
+| [BUG-6858](bugs/BUG-6858-server-backup-restore-gaps.md) | ✅ | ✅ | 服务端整机备份在几种常见部署下漏内容或还原不了 |
+| [BUG-6857](bugs/BUG-6857-server-background-task-failures.md) | ✅ | ✅ | 服务端日志、补字幕、局域网广播出错会拖垮或卡死服务 |
+| [BUG-6856](bugs/BUG-6856-kavita-foreign-progress-treated-as-own.md) | ✅ | ✅ | 别的设备在 Kavita 上的进度被认成本机写的，不问就盖掉 |
+| [BUG-6855](bugs/BUG-6855-admin-cookie-same-host-csrf.md) | ✅ | ✅ | 管理端写请求只靠 SameSite=Strict，挡不住同主机其他端口和同域子域的页面 |
+| [BUG-6854](bugs/BUG-6854-kavita-landing-page-marks-finished-chapter-unread.md) | ✅ | ✅ | 联网打开 Kavita 上读完的漫画，不翻页就关，已读被清成未读 |
+| [BUG-6853](bugs/BUG-6853-upload-same-target-concurrency.md) | ✅ | ✅ | 两路同时上传同一个文件时，已经传完的文件会被删掉 |
+| [BUG-6852](bugs/BUG-6852-scrape-map-outage-overwrites-sequel-titles.md) | ✅ | ✅ | 映射表坏一轮时，第 2 季的集名被首季的盖掉 |
+| [BUG-6851](bugs/BUG-6851-webui-settings-save-mismatch.md) | ✅ | ✅ | WebUI 设置页保存后，实际生效的值和页面显示的不一致 |
+| [BUG-6850](bugs/BUG-6850-server-import-and-path-arguments.md) | ✅ | ✅ | 导入和路径类命令处理不好相对路径、逗号和坏文件 |
+| [BUG-6849](bugs/BUG-6849-kavita-last-agreed-page-stale-or-missing.md) | ✅ | ✅ | Kavita 同步会话拿到的「上次一致的页」不对，该推的不推 |
+| [BUG-6848](bugs/BUG-6848-server-docker-bundle-update-stays-old.md) | ✅ | 🚧 | 发布包方式的 Docker 部署照文档更新后仍是旧版 |
+| [BUG-6847](bugs/BUG-6847-video-specs-offline-file-marked-specless.md) | ✅ | ✅ | 网盘 / 移动硬盘离线时，全库被记成「没有规格」，恢复后要重启才好 |
+| [BUG-6846](bugs/BUG-6846-server-mining-while-review-opening.md) | ✅ | ✅ | 复习库还在打开时收到的制卡落进别的库 |
+| [BUG-6845](bugs/BUG-6845-video-spec-filter-works-while-hidden.md) | ✅ | ✅ | 开着 4K / HDR 筛选离开视频页，全库探测与整页重筛不停 |
+| [BUG-6844](bugs/BUG-6844-server-ankiconnect-profile-keys-only-open-local.md) | ✅ | ✅ | AnkiConnect 只配 profile_keys 时本机不带 key 仍放行 |
+| [BUG-6843](bugs/BUG-6843-kavita-lost-push-response-false-conflict.md) | ✅ | ✅ | Kavita 推送已被服务器收下但答复丢了，下次打开误弹冲突 |
+| [BUG-6842](bugs/BUG-6842-server-cli-json-and-exit-codes.md) | ✅ | ✅ | 服务端命令行的 JSON 输出、退出码和报错不一致 |
+| [BUG-6841](bugs/BUG-6841-kavita-section-mismatch-pushes-wrong-chapter.md) | ✅ | ✅ | Kavita 书两侧章数对不上时仍会推错位的章号，缓存还清不掉 |
+| [BUG-6840](bugs/BUG-6840-server-cli-extra-or-empty-args.md) | ✅ | ✅ | 服务端命令行多给或给空的参数被忽略：删多了、漏删了还报成功 |
+| [BUG-6839](bugs/BUG-6839-kavita-mark-read-page-count-false-conflict.md) | ✅ | ✅ | Kavita 读完一章后重读，被当成别的设备推进、弹假冲突 |
+| [BUG-6838](bugs/BUG-6838-server-cli-silent-output-overwrite.md) | ✅ | ✅ | 服务端 transcribe 和 video clip 不提示就覆盖、甚至删掉已有文件 |
+| [BUG-6837](bugs/BUG-6837-persisted-remote-list-test-runasync-deadlock.md) | ✅ | ✅ | home_video_persisted_remote_list_test 等落盘时与 fake zone 互等，写盘稍慢就挂满 10 分钟 |
+| [BUG-6836](bugs/BUG-6836-video-spec-filter-stale-service.md) | ✅ | ✅ | 开着 4K / HDR 筛选时换库，仍订阅旧的规格服务 |
+| [BUG-6835](bugs/BUG-6835-video-spec-filter-drops-unprobed.md) | ✅ | ✅ | 4K / HDR 筛选不再重试没得出结论的文件，大库只探到一部分 |
+| [BUG-6834](bugs/BUG-6834-kavita-undecided-conflict-overwrites-server.md) | ✅ | ✅ | Kavita 冲突弹窗没选就关掉，关书仍把服务器进度盖掉 |
+| [BUG-6833](bugs/BUG-6833-golden-renders-host-temp-path.md) | ✅ | ✅ | 界面截图测试把宿主机临时目录画进基准图，TEMP 路径长短不同的机器必红 |
+| [BUG-6832](bugs/BUG-6832-srs-trust-card-hides-held-history.md) | ✅ | ✅ | 待确认设备卡片没说旧历史与媒体也被扣着，看起来像同步失败 |
+| [BUG-6831](bugs/BUG-6831-tts-cache-audio-extension-avplayer.md) | ✅ | ✅ | iOS 与 macOS 上语音试听和按文件播放的合成音频全部打不开 |
+| [BUG-6830](bugs/BUG-6830-reader-blank-tap-ignored-when-bar-docked.md) | ✅ | ✅ | 阅读器控制栏占位时点正文空白不收栏，只有底部能点 |
+| [BUG-6829](bugs/BUG-6829-library-auto-organize-dropped-while-running.md) | ✅ | ✅ | 自动 AI 整理正在跑时又入库的书，要等下次触发才整理 |
+| [BUG-6828](bugs/BUG-6828-audiobookshelf-pause-sync-dropped-while-flushing.md) | ✅ | ✅ | Audiobookshelf 定时同步在途时暂停，暂停位置没有立即同步 |
+| [BUG-6827](bugs/BUG-6827-video-auto-scrape-snapshot-dropped-while-sweeping.md) | ✅ | ✅ | 自动刮封面正在跑时入库的本地视频被漏掉 |
+| [BUG-6826](bugs/BUG-6826-subscription-check-now-dropped-while-checking.md) | ✅ | ✅ | 订阅检查正在跑时新建 / 手动检查的订阅被漏查 |
+| [BUG-6825](bugs/BUG-6825-popup-dict-header-crumb-jitter.md) | ✅ | ✅ | 查词标题行随位置条文字在一行与两行之间来回抽搐 |
+| [BUG-6824](bugs/BUG-6824-download-pipeline-wake-dropped-while-draining.md) | ✅ | ✅ | 下载管线运行期间的唤醒被丢掉，任务要等下一次轮询才开始 |
+| [BUG-6823](bugs/BUG-6823-youtube-search-streamed-date.md) | ✅ | ✅ | YouTube 搜索结果里有直播回放时整次搜索失败 |
+| [BUG-6822](bugs/BUG-6822-filename-trailing-title-number-as-season.md) | 🚧 | 🚧 | 文件名里作品名末尾的数字被当成季号 |
+| [BUG-6821](bugs/BUG-6821-dsl-multiple-headwords-lost.md) | ✅ | ✅ | DSL 词典一张卡片有多个词头时，只有最后一个能查到 |
+| [BUG-6820](bugs/BUG-6820-remote-local-episode-season-mismatch.md) | ✅ | ✅ | 季号只写在目录上时，本机与远端的同一集出两张卡 |
+| [BUG-6819](bugs/BUG-6819-anki-deck-id-list-index.md) | ✅ | ✅ | AnkiConnect / AnkiMobile 刷新后选中的牌组变成另一个 |
+| [BUG-6818](bugs/BUG-6818-library-presence-directory-season.md) | ✅ | ✅ | 本地季目录里的集让新一季的发布被误判为已有 |
+| [BUG-6817](bugs/BUG-6817-webdav-propfind-parsing.md) | ✅ | ✅ | WebDAV 把 rclone 的子目录当成文件，名字带 & 的目录请求到错误地址 |
+| [BUG-6816](bugs/BUG-6816-tts-voice-picker-unlazy-unfilterable.md) | ✅ | ✅ | 选声音的列表划动卡、没法筛选 |
+| [BUG-6815](bugs/BUG-6815-lyrics-illustration-popup-blocked-by-blur.md) | ✅ | ✅ | 开着「图片模糊」时，歌词模式播放走过插图从不弹出 |
+| [BUG-6814](bugs/BUG-6814-glass-menu-overflow-ui-scale.md) | ✅ | ✅ | 界面缩放下 Apple 右键菜单伸出窗口 |
+| [BUG-6813](bugs/BUG-6813-sftp-host-key-not-verified.md) | ✅ | ✅ | SFTP 不校验服务器主机密钥 |
+| [BUG-6812](bugs/BUG-6812-settings-jumpbar-flash-on-switch.md) | ✅ | ✅ | 设置页切换详情时跳转条弹出又收起 |
+| [BUG-6811](bugs/BUG-6811-sftp-ftp-partial-upload-counted-as-uploaded.md) | ✅ | ✅ | SFTP / FTP 传书中途断线，残缺文件一直被当成已上传 |
+| [BUG-6810](bugs/BUG-6810-scrape-sequel-duplicate-episodes.md) | ✅ | ✅ | 续作条目经 TMDB 补充后同一集出现两遍 |
+| [BUG-6809](bugs/BUG-6809-remote-mine-audio-trust-boundary.md) | ✅ | ✅ | 已配对设备能借制卡请求读主机文件、让主机请求内网地址 |
+| [BUG-6808](bugs/BUG-6808-scrape-directory-season-unbound.md) | ✅ | ✅ | 季号只写在目录名上时，刮出来的分集绑不到文件 |
+| [BUG-6807](bugs/BUG-6807-repair-after-revoke-without-device-key.md) | ✅ | ✅ | 主机移除一台没有设备钥匙的已配对设备后，它再也配不回来 |
+| [BUG-6806](bugs/BUG-6806-update-video-scenes-recorded-offscreen.md) | ✅ | ✅ | 更新视频场景被当成离屏跑 |
+| [BUG-6805](bugs/BUG-6805-uploaded-video-dir-collision.md) | ✅ | ✅ | 上传到主机的两部日文视频共用一个目录，删一部把另一部也删了 |
+| [BUG-6804](bugs/BUG-6804-visualizer-monet-crops-book-cover.md) | ✅ | ✅ | 歌词动画「莫奈」把竖版书封裁成正方形 |
+| [BUG-6803](bugs/BUG-6803-collection-readd-undone-by-own-tombstone.md) | ✅ | ✅ | 互联：移出合集同步后再加回，下一轮又被移出 |
+| [BUG-6802](bugs/BUG-6802-audiobook-visualizer-style-stale-when-paused.md) | ✅ | ✅ | 有声书歌词动画暂停时换样式，画面不刷新 |
+| [BUG-6801](bugs/BUG-6801-backup-retention-calendar-buckets.md) | ✅ | ✅ | 每天自动备份时「每周 / 每月」保留档不生效，最老只有 7 天前 |
+| [BUG-6800](bugs/BUG-6800-music-visualizer-font-scale-clamped.md) | ✅ | ✅ | 歌词动画「群唱」字号拖到约 144% 就不再变大 |
+| [BUG-6799](bugs/BUG-6799-download-delete-keeps-foreign-file.md) | ✅ | ✅ | 删除撞名失败的下载任务会删掉库里原有的视频 |
+| [BUG-6798](bugs/BUG-6798-dict-frame-webkit-zoom-runaway-width.md) | ✅ | 🚧 | Mac / iPhone 上放大正文后，带脚本的词典页排得过宽、竖排开头几列看不见 |
+| [BUG-6797](bugs/BUG-6797-dict-sandbox-tap-rect-ignores-zoom.md) | ✅ | ✅ | 放大正文后点词，查词弹窗不贴着被点的字 |
+| [BUG-6796](bugs/BUG-6796-dict-browse-horizontal-page-in-vertical-dictionary.md) | ✅ | ✅ | 竖排词典里的横排附录 / 索引页挤成右边一窄条，也不好滚 |
+| [BUG-6795](bugs/BUG-6795-lookup-popup-covers-vertical-dictionary-column.md) | ✅ | ✅ | 从竖排词典正文里点词，弹窗压住正在读的那一列 |
+| [BUG-6794](bugs/BUG-6794-browse-article-width-ignores-font-scale.md) | ✅ | ✅ | 翻阅正文字号不是百分之百时整页被撑宽、右边切掉 |
+| [BUG-6793](bugs/BUG-6793-dict-browse-switch-slow.md) | ✅ | ✅ | 翻阅切换词条要等 0.5～1.4 秒 |
+| [BUG-6792](bugs/BUG-6792-dict-media-percent-encoded-path.md) | ✅ | ✅ | dict-media-percent-encoded-path |
+| [BUG-6791](bugs/BUG-6791-audiobook-relisten-drops-speed.md) | ✅ | ✅ | 有声书往回跳后倍速突然变成 1×，暂停续播也不恢复 |
+| [BUG-6790](bugs/BUG-6790-dict-browse-internal-id-headwords.md) | ✅ | ✅ | dict-browse-internal-id-headwords |
+| [BUG-6789](bugs/BUG-6789-dict-browse-appendix-flattened.md) | ✅ | ✅ | dict-browse-appendix-flattened |
+| [BUG-6788](bugs/BUG-6788-dict-browse-article-switch-flicker.md) | ✅ | ✅ | 词典翻阅切换词条会闪：先露出一根底色柱子、字体突然切换、中间空白约半秒 |
+| [BUG-6787](bugs/BUG-6787-dict-index-backfill-dropped-during-import.md) | ✅ | ✅ | 启动补建翻阅索引时碰上导入词典，剩下的词典整轮放弃，「正在建立索引…」一直不消失 |
+| [BUG-6786](bugs/BUG-6786-android-mihon-injekt-context.md) | ✅ | ✅ | Android：带设置项的 Mihon 漫画源全部 InjektionException（宿主没注册 Context） |
+| [BUG-6504](bugs/BUG-6504-rtl-subtitle-shaping.md) | ✅ | ✅ | 波斯语 / 阿拉伯语等连写文字幕与查词表面逐字拆分导致断字与反排 |
+| [BUG-6503](bugs/BUG-6503-linux-vertical-glyphs-missing.md) | ✅ | ✅ | Linux 竖排的标点、长音符、破折号画成横排形 |
+| [BUG-6499](bugs/BUG-6499-local-machine-takes-offloadable-work.md) | ✅ | ✅ | 能外派的测试压在本机：改了调度器的分支整轮上不了云，`--here` 不用理由就能钉住 |
+| [BUG-6498](bugs/BUG-6498-local-gate-skips-jsdom-tests.md) | 🚧 | 🚧 | 本机合并门的 browser-extension 项不跑 test/js（jsdom），绿了也可能盖过托管的红 |
+| [BUG-6497](bugs/BUG-6497-wight-win-links-and-python3.md) | ✅ | ✅ | wight-win 上打不开目录链接、没有 python3，两类测试只在这台机器上红 |
+| [BUG-6496](bugs/BUG-6496-cloud-slot-held-by-cancelled-prepare.md) | ✅ | ✅ | 作业取消后云端名额几十分钟不放，一直显示 stopping |
+| [BUG-6494](bugs/BUG-6494-studio-bilingual-line-breaks-flattened.md) | ✅ | ✅ | 字幕工作台认不出每句两行的双语字幕、拆日语会把中文一起留下 |
+| [BUG-6493](bugs/BUG-6493-heavy-commands-bypass-scheduler.md) | ✅ | ✅ | 重活要靠人记得加前缀才进调度器，原生编译全部绕过 |
+| [BUG-6492](bugs/BUG-6492-native-host-libs-not-in-machine-store.md) | ✅ | ✅ | 主机原生库不进本机仓，同一份源码反复重编 |
+| [BUG-6491](bugs/BUG-6491-cloud-machine-leaves-with-work-coming.md) | ✅ | ✅ | 有活要派时云端机器照样因闲置退出 |
+| [BUG-6490](bugs/BUG-6490-chat-lookup-mines-subtitle-sentence.md) | ✅ | ✅ | 聊天回放里查词制卡，句子写成了当时的字幕 |
+| [BUG-6489](bugs/BUG-6489-srs-donation-exclusion-keeps-old-content.md) | ✅ | ✅ | 捐赠排除名单改了，服务器上的旧词与查词数据仍含被排除的牌组 / 卡 |
+| [BUG-6488](bugs/BUG-6488-ai-theme-auto-sends-locked-music.md) | ✅ | ✅ | 上锁 / 临时授权的歌自动发给 AI 生成歌词动画主题，并在本机留缓存与学习统计 |
+| [BUG-6487](bugs/BUG-6487-music-sequential-icon-same-as-repeat.md) | ✅ | ✅ | 音乐「顺序播放」与「列表循环」是同一个图标，插件页「随机播放」也画成循环 |
+| [BUG-6486](bugs/BUG-6486-lazy-list-jump-to-estimated-end.md) | ✅ | ✅ | lazy-list-jump-to-estimated-end |
+| [BUG-6485](bugs/BUG-6485-box-select-loses-on-scroll.md) | ✅ | ✅ | box-select-loses-on-scroll |
+| [BUG-6484](bugs/BUG-6484-android-hybrid-composition-resize-deadlock.md) | ✅ | ✅ | Android 阅读页改窗口尺寸时引擎主线程与 raster 线程互相等待（ANR） |
+| [BUG-6483](bugs/BUG-6483-dash-xmlcleanupparser-abort.md) | 🚧 | ✅ | 两路 DASH 同时打开时进程中止（FFmpeg 每次解析清单都拆掉 libxml2 全局锁） |
+| [BUG-6482](bugs/BUG-6482-youtube-mined-still-uses-360p-stream.md) | ✅ | ✅ | YouTube 制卡的静态截图固定取 360p |
+| [BUG-6481](bugs/BUG-6481-local-audio-restore-not-atomic.md) | ✅ | ✅ | 发音库恢复留下半截文件且以后永远跳过；读库失败显示成没有来源 |
+| [BUG-6480](bugs/BUG-6480-video-caret-secondary-first.md) | ✅ | ✅ | 播放中进选词光标先落在副字幕 |
+| [BUG-6479](bugs/BUG-6479-ext-youtube-live-chat-lookup.md) | ✅ | ✅ | 浏览器扩展：YouTube 直播聊天 / 聊天回放里查不了词；弹出式聊天被当成视频页 |
+| [BUG-6478](bugs/BUG-6478-voice-exec-param-needs-user.md) | ✅ | ✅ | AI 助手能悄悄换掉朗读引擎合成时启动的程序 |
+| [BUG-6477](bugs/BUG-6477-ftp-truncated-dictionary-package-not-detected.md) | 🚧 | 🚧 | FTP 上旧版本留下的残缺词典包认不出来，一直不重传 |
+| [BUG-6476](bugs/BUG-6476-webdav-move-non-ascii-destination.md) | ✅ | ✅ | WebDAV 地址含中日文目录时，旧文件夹改名迁移每次都失败 |
+| [BUG-6475](bugs/BUG-6475-stats-file-deleted-after-reupload.md) | ✅ | ✅ | 导出阅读进度时，按文件名寻址的云端会把刚传的统计文件删掉 |
+| [BUG-6474](bugs/BUG-6474-update-relay-metadata-trusted.md) | ✅ | ✅ | 第三方镜像给的更新信息能让 App 自动安装、并提供提权哈希 |
+| [BUG-6473](bugs/BUG-6473-srs-mistyped-register-values-break-whole-batch.md) | ✅ | ✅ | 别的设备同步来一条类型不对的笔记类型 / 卡片标志，复习库读不出来或再也写不进去 |
+| [BUG-6472](bugs/BUG-6472-dsl-ansi-code-page-silent-garbage.md) | ✅ | ✅ | 老 Lingvo 的 ANSI 编码 .dsl 词典导入成功，但全是乱码、查不到词 |
+| [BUG-6471](bugs/BUG-6471-disc-managed-subtitle-name-collision.md) | ✅ | ✅ | 两张日文原盘的托管字幕撞名，第二张补不上字幕 |
+| [BUG-6470](bugs/BUG-6470-analyzer-plugin-double-resolve-memory.md) | ✅ | ✅ | fushi_lints 插件让 flutter analyze 的内存与时间翻倍 |
+| [BUG-6469](bugs/BUG-6469-ios-glass-menu-gray-over-webview.md) | ✅ | ✅ | iOS 阅读器上打开的玻璃菜单变成灰块，或原样透出正文 |
+| [BUG-6468](bugs/BUG-6468-pipeline-tests-spawn-real-ffmpeg.md) | ✅ | ✅ | 下载管线测试在忙机器上超时 |
+| [BUG-6467](bugs/BUG-6467-remote-progress-old-session-overwrites-new.md) | ✅ | ✅ | 重开同一本后，旧会话迟到的推送把远端进度退回旧位置 |
+| [BUG-6466](bugs/BUG-6466-early-import-request-hangs-after-stop.md) | ✅ | ✅ | 边下边播请求撞上管线停止时永远不返回 |
+| [BUG-6465](bugs/BUG-6465-library-curate-auto-dropped-while-busy.md) | ✅ | ✅ | 库管家自动整理撞上正在跑的一趟时被丢掉 |
+| [BUG-6464](bugs/BUG-6464-download-drain-starves-late-jobs.md) | ✅ | ✅ | 同时下载的任务多时，排在后面的任务一直轮不到 |
+| [BUG-6463](bugs/BUG-6463-collection-section-ignores-scraped-season.md) | ✅ | ✅ | 合集分栏照没核对过的目录季号，与刮削绑定不是同一季 |
+| [BUG-6462](bugs/BUG-6462-episode-binding-dialog-preselects-first-episode.md) | ✅ | ✅ | 手动指定季集对话框替没绑上的文件选了第一集，直接保存会钉错 |
+| [BUG-6461](bugs/BUG-6461-feedback-push-and-reply-check-dropped-while-running.md) | ✅ | ✅ | 反馈推送登记与回复检查正在跑时，新的变化被漏掉 |
+| [BUG-6460](bugs/BUG-6460-kavita-close-flush-merges-into-stale-push.md) | ✅ | ✅ | Kavita 推送在途时关书，最后翻到的页没推上去 |
+| [BUG-6459](bugs/BUG-6459-leaderboard-avatar-dimensions.md) | ✅ | ✅ | 排行榜头像能传几十 KB 却声明上万像素见方的图 |
+| [BUG-6458](bugs/BUG-6458-deck-settings-type-tolerance.md) | ✅ | ✅ | 牌组设置里一个类型不对的值让整个复习库打不开 |
+| [BUG-6457](bugs/BUG-6457-ai-exec-target-needs-confirm.md) | ✅ | ✅ | AI 助手能不经确认换掉 App 之后要启动的程序 |
+| [BUG-6456](bugs/BUG-6456-update-manifest-unsigned.md) | ✅ | ✅ | 更新清单可以来自第三方镜像，没有签名 |
+| [BUG-6455](bugs/BUG-6455-manifest-digest-dropped.md) | ✅ | ✅ | 更新清单里的 sha256 和 size 被客户端丢掉 |
+| [BUG-6454](bugs/BUG-6454-yomitan-json-escapes-not-decoded.md) | ✅ | ✅ | 用 \uXXXX 转义的 Yomitan 词典导入成功，却一个词都查不到 |
+| [BUG-6453](bugs/BUG-6453-mdx-legacy-encoding-silent-garbage.md) | ✅ | ✅ | GBK / Big5 编码的 MDX 词典导入报成功，但查不到词、释义乱码 |
+| [BUG-6452](bugs/BUG-6452-sched-connect-at-null-hides-why.md) | 🚧 | 🚧 | 调度器测试偶发连不上本机回环的守护进程，`schedConnectAt` 只返回 null、不说原因 |
+| [BUG-6451](bugs/BUG-6451-sched-cloud-machines-asked-by-fixed-steps.md) | ✅ | ✅ | 叫云端机器按固定档位，第几台要多少活写死，与它值不值得来无关 |
+| [BUG-6450](bugs/BUG-6450-sched-cold-prepare-estimate-fixed.md) | ✅ | ✅ | 冷机器的准备时间固定按 20 秒估，实际要几分钟 |
+| [BUG-6449](bugs/BUG-6449-dropbox-conflict-and-unicode-paths.md) | ✅ | ✅ | Dropbox 同步第二轮起报 Not found，中日文书名的书全部失败 |
+| [BUG-6448](bugs/BUG-6448-cloud-native-libs-shared-only-when-idle.md) | ✅ | ✅ | 云端机器编好的原生库要等它闲下来才交给别的机器 |
+| [BUG-6447](bugs/BUG-6447-sched-batch-floor-ignores-node-overhead.md) | ✅ | ✅ | 批次下限不看节点的固定开销，云端片尾一批只有几个文件 |
+| [BUG-6446](bugs/BUG-6446-sched-lost-batch-counted-unrun.md) | ✅ | ✅ | 被节点退回、后来跑绿的批次仍被合并门当成没跑，整批白重跑 |
+| [BUG-6445](bugs/BUG-6445-cloud-analyze-whole-oom.md) | ✅ | ✅ | 合并门的整仓代码分析派到云端会因内存不够被杀 |
+| [BUG-6444](bugs/BUG-6444-cloud-whole-analyze-oom-not-learned.md) | ✅ | ✅ | cloud-whole-analyze-oom-not-learned |
+| [BUG-6443](bugs/BUG-6443-cloud-machine-not-seen-yet-quarantined.md) | ✅ | ✅ | cloud-machine-not-seen-yet-quarantined |
+| [BUG-6442](bugs/BUG-6442-cloud-wake-test-five-second-budget.md) | 🚧 | 🚧 | cloud-wake-test-five-second-budget |
+| [BUG-6441](bugs/BUG-6441-sched-mem-limit-outlives-other-schedulers-work.md) | ✅ | ✅ | 调度器：内存拒收后缩小的批，占内存的若不是本调度器的任务就永远不恢复，作业被切成 1～2 个文件一批 |
+| [BUG-6440](bugs/BUG-6440-managed-sweep-deletes-user-files.md) | ✅ | ✅ | 对账扫描把用户自己的有声书、恢复前的有声书、登记成来源的书库目录当孤儿删掉 |
+| [BUG-6439](bugs/BUG-6439-cloud-snapshot-full-push.md) | ✅ | ✅ | 推给云端的快照每次都整份重传，8 台同时推就断线 |
+| [BUG-6438](bugs/BUG-6438-cloud-gate-review-leftovers.md) | 🚧 | 🚧 | 合并门用上云端机器后的五处收尾：golden 误红、双平台漏跑、信箱来回覆盖 |
+| [BUG-6437](bugs/BUG-6437-m4b-export-subtitle-chapter-drift.md) | ✅ | ✅ | m4b-export-subtitle-chapter-drift |
+| [BUG-6436](bugs/BUG-6436-manga-audio-package-avatars.md) | ✅ | ✅ | 有声漫画包带了角色头像的记录却不带图片 |
+| [BUG-6435](bugs/BUG-6435-video-collection-detail-open-build-regression.md) | 🚧 | 🚧 | 打开视频合集详情页时 UI 线程总耗时比上一批合入前多约 26% |
 | [BUG-6434](bugs/BUG-6434-popup-toc-outline-misses-levels-and-labels.md) | ✅ | ✅ | 词典目录缺层级、标签不是释义 |
 | [BUG-6433](bugs/BUG-6433-popup-stale-width-after-window-resize.md) | ✅ | ✅ | 改窗口宽度后词典内容停在旧宽度 |
 | [BUG-6432](bugs/BUG-6432-dict-search-field-too-narrow-on-phone-width.md) | ✅ | ✅ | 窄屏查词页搜索框太窄，看不到自己输入了什么 |
 | [BUG-6431](bugs/BUG-6431-dict-browse-building-notice-lists-unsupported-dicts.md) | ✅ | ✅ | 翻阅页「正在建立索引」列出几十本词典名、占满屏幕且永远不结束 |
+| [BUG-6430](bugs/BUG-6430-leaderboard-stale-deploy-d1-reads.md) | ✅ | ✅ | 排行榜 Worker 从旧分支部署，退掉线上优化，D1 日读额度告警 |
+| [BUG-6429](bugs/BUG-6429-catalog-broadcast-inside-tx-blocks-dict-writes.md) | ✅ | ✅ | 开着服务器查词时，导入词典停在 0%，词典排序 / 开关也一直不返回 |
+| [BUG-6428](bugs/BUG-6428-source-condition-watch-cancel-in-flight-probe.md) | ✅ | ✅ | 书架状况表取消订阅后，做到一半的重算还会把剩下的书探完 |
 | [BUG-6427](bugs/BUG-6427-sched-config-reload-waits-for-idle.md) | ✅ | ✅ | 调度器忙时改 workers / cloud 配置迟迟不生效 |
+| [BUG-6426](bugs/BUG-6426-disc-reclaimed-row-member-returns.md) | 🚧 | 🚧 | 原盘回收重复行后，成员记录又回到旧合集，留下 0 条目空壳 |
+| [BUG-6425](bugs/BUG-6425-playlist-scan-imports-missing-files.md) | 🚧 | 🚧 | 扫描播放列表清单时，文件已不存在的集和 CD 音轨也照样入库 |
 | [BUG-6424](bugs/BUG-6424-cloud-worker-no-gcc14.md) | ✅ | ✅ | 自动接活的云端机器没装 g++-14，派去的活全部准备失败 |
+| [BUG-6423](bugs/BUG-6423-fushi-server-install-engine-cascade.md) | 🚧 | 🚧 | fushi_server 测试在托管 CI 偶发大片「installEngine 已经在这个 isolate 里调用过」连锁失败 |
+| [BUG-6422](bugs/BUG-6422-disc-box-partial-episode-playlists.md) | ✅ | ✅ | disc-box-partial-episode-playlists |
 | [BUG-6421](bugs/BUG-6421-collection-header-duplicate-apple-icons.md) | ✅ | ✅ | Apple 合集页头横幅与获取封面、清除封面与删除合集图标相同 |
 | [BUG-6420](bugs/BUG-6420-shelf-meta-tags-overflow.md) | ✅ | ✅ | 书架合集卡标签多时副行溢出 5～9 像素 |
 | [BUG-6419](bugs/BUG-6419-section-tab-order-unsubscribed.md) | ✅ | ✅ | Apple 库页读「页签顺序」却没订阅，改了顺序画面停在旧值 |
@@ -70,15 +218,17 @@
 | [BUG-6410](bugs/BUG-6410-popup-reading-anchor-eats-scroll.md) | ✅ | ✅ | 弹窗改宽后守阅读位置把手柄、目录跳转、惯性滚动拉回原处 |
 | [BUG-6409](bugs/BUG-6409-local-screen-ocr-idle-close-during-decode.md) | ✅ | ✅ | 本机屏幕识别：连续识别时，截图还在解码，会话就可能被空闲计时器关掉、又重新加载模型 |
 | [BUG-6408](bugs/BUG-6408-macos-added-trust-roots-ignored.md) | 🚧 | 🚧 | macOS 上用 SecurityContext 追加的信任根不生效，证书链仍被判不受信 |
-| [BUG-6407](bugs/BUG-6407-windows-posix-rename-access-denied-under-contention.md) | 🚧 | 🚧 | Windows 并发读写同一个文件时，原子写的改名偶发「拒绝访问」 |
+| [BUG-6407](bugs/BUG-6407-windows-posix-rename-access-denied-under-contention.md) | ✅ | ✅ | Windows 并发读写同一个文件时，原子写的改名偶发「拒绝访问」 |
 | [BUG-6406](bugs/BUG-6406-raw-animated-size-zero-duration-relayout.md) | 🚧 | 🚧 | 墨水屏或减弱动态效果下，直接用 AnimatedSize 的地方会报「mutated in its own performLayout」 |
+| [BUG-6405](bugs/BUG-6405-sched-daemon-shared-probe-health-flake.md) | 🚧 | 🚧 | sched-daemon-shared-probe-health-flake |
 | [BUG-6404](bugs/BUG-6404-data-root-copy-not-flushed-before-source-delete.md) | 🚧 | 🚧 | 跨盘搬数据目录：复制出的文件内容没有强制落盘就删源，紧接着断电可能丢数据 |
 | [BUG-6403](bugs/BUG-6403-delete-local-file-compares-path-text.md) | 🚧 | 🚧 | 删除条目并勾选「同时删除本地文件」时只比路径文本，会误删经另一条路径入库、还在用的文件 |
+| [BUG-6402](bugs/BUG-6402-dist-worker-unused-caches-chrome-clones.md) | ✅ | ✅ | dist-worker-unused-caches-chrome-clones |
 | [BUG-6401](bugs/BUG-6401-host-collection-manifest-stale-on-external-write.md) | 🚧 | 🚧 | host-collection-manifest-stale-on-external-write |
 | [BUG-6400](bugs/BUG-6400-audiobook-panel-full-rebuild-per-second.md) | 🚧 | 🚧 | audiobook-panel-full-rebuild-per-second |
 | [BUG-6399](bugs/BUG-6399-player-profile-switch-stale-style.md) | 🚧 | 🚧 | player-profile-switch-stale-style |
 | [BUG-6398](bugs/BUG-6398-server-smoke-no-log-on-timeout.md) | 🚧 | 🚧 | server-smoke-no-log-on-timeout |
-| [BUG-6397](bugs/BUG-6397-anidb-sequel-duplicate-season-one.md) | 🚧 | 🚧 | anidb-sequel-duplicate-season-one |
+| [BUG-6397](bugs/BUG-6397-anidb-sequel-duplicate-season-one.md) | ✅ | ✅ | anidb-sequel-duplicate-season-one |
 | [BUG-6396](bugs/BUG-6396-windows-engine-abort-while-commit-exhausted.md) | 🚧 | 🚧 | Windows 后台无操作时引擎 abort（系统提交内存几乎耗尽） |
 | [BUG-6395](bugs/BUG-6395-lookup-crash-false-report-on-clean-exit.md) | ✅ | ✅ | 弹窗开着时正常退出，下次启动被误报成查词闪退 |
 | [BUG-6394](bugs/BUG-6394-lyrics-selection-favorite-without-position.md) | 🚧 | 🚧 | lyrics-selection-favorite-without-position |
@@ -424,7 +574,7 @@
 | [BUG-6031](bugs/BUG-6031-sched-remote-booking-past-room-waits-forever.md) | ✅ | ✅ | 调度器按 key 的实测预约远端批次，超过节点 room 时空节点也放不下，作业按「等内存」无限排队 |
 | [BUG-6030](bugs/BUG-6030-dist-batch-aborted-run-unstarted-suites-red.md) | ✅ | ✅ | dist 批次里某个 flutter test 进程中途退出（255、无 done），没开跑的 suite 被门记成 never started 新红 |
 | [BUG-6029](bugs/BUG-6029-dist-worker-locked-native-asset-never-started.md) | ✅ | ✅ | dist worker 构建目录里的 native asset 被占用时每批 0 条就判 FAILED，门把整批记成新红 |
-| [BUG-6028](bugs/BUG-6028-ci-secret-guard-times-out-on-large-range.md) | 🚧 | 🚧 | History guard 的 no-tracked-secrets 在大范围（集成分支）上撞 10 分钟上限 |
+| [BUG-6028](bugs/BUG-6028-ci-secret-guard-times-out-on-large-range.md) | ✅ | ✅ | History guard 的 no-tracked-secrets 在大范围（集成分支）上撞 10 分钟上限 |
 | [BUG-6027](bugs/BUG-6027-windows-ci-appsmoke-exit-255.md) | 🚧 | ✅ | Windows CI appSmoke 恒以 255 退出（develop 既有） |
 | [BUG-6026](bugs/BUG-6026-screen-ocr-frame-recycle-race.md) | — | — | 截屏识字定格帧跨线程回收，选取层 onDraw 画到已回收位图 SIGABRT |
 | [BUG-6025](bugs/BUG-6025-desktop-fullscreen-exit-not-owned.md) | ✅ | ✅ | 视频页退出时把用户自己开的窗口全屏也退掉（Windows / Linux / 网页视频同类） |
@@ -626,10 +776,10 @@
 | [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | ✅ | ✅ | audiobook-persist-dir-second-deleter |
 | [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
-| [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
+| [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | ✅ | ✅ | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |
 | [BUG-5821](bugs/BUG-5821-b3-remote-graphic-subtitle-temp-name-guard.md) | 🚧 | 🚧 | integration/batch3 守卫红：video_fushi/subtitle.part.dart 的远端图形字幕临时文件名在 tempDirectory 下手拼 |
-| [BUG-5820](bugs/BUG-5820-b3-server-host-context-scratch-root-unregistered.md) | 🚧 | 🚧 | integration/batch3 守卫红：fushi_server 的 server_database_host_context.dart 直接取 scratchRootDirectory 未登记 |
+| [BUG-5820](bugs/BUG-5820-b3-server-host-context-scratch-root-unregistered.md) | ✅ | ✅ | integration/batch3 守卫红：fushi_server 的 server_database_host_context.dart 直接取 scratchRootDirectory 未登记 |
 | [BUG-5819](bugs/BUG-5819-b3-integration-stale-guards.md) | 🚧 | 🚧 | b3-integration-stale-guards |
 | [BUG-5818](bugs/BUG-5818-storage-usage-ledger-bytes.md) | ✅ | ✅ | storage-usage-ledger-bytes |
 | [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | ✅ | ✅ | channel-unsupported-error-escapes-boundary |
@@ -649,7 +799,7 @@
 | [BUG-5803](bugs/BUG-5803-dist-macos-only-batch-admission-livelock.md) | 🚧 | 🚧 | dist-macos-only-batch-admission-livelock |
 | [BUG-5802](bugs/BUG-5802-git-wrapper-scan-lexer-limits.md) | 🚧 | 🚧 | git 登记面守卫的包装扫描是语言无关的近似词法，几处边界会放过包装名的出现 |
 | [BUG-5801](bugs/BUG-5801-v183-s01-partial-schema-migration-tests.md) | ✅ | ✅ | v85 迁移测试按局部 v84 形状建库，走到 v183 S01 时 ALTER media_sources 报 no such table |
-| [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |
+| [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | ✅ | ✅ | app-icon-custom-support-notify-during-build |
 | [BUG-5799](bugs/BUG-5799-nativefn-lookup-closure-unsendable.md) | 🚧 | 🚧 | nativefn-lookup-closure-unsendable |
 | [BUG-5798](bugs/BUG-5798-wait-constant-predicate.md) | ✅ | ✅ | 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜 |
 | [BUG-5797](bugs/BUG-5797-mac-worker-peak-underreported.md) | ✅ | ✅ | 远端 worker 的内存峰值在 macOS 上缺报 / 严重少报，短作业报出几 MB 的假峰值 |
@@ -677,7 +827,7 @@
 | [BUG-5775](bugs/BUG-5775-home-video-uid-refresh-tests-red.md) | 🚧 | 🚧 | home-video-uid-refresh-tests-red |
 | [BUG-5774](bugs/BUG-5774-ffi-label-not-exported-native-jobs-red.md) | ✅ | ✅ | FFI 报错标签与期望符号集脱节，develop 上全线原生作业变红 |
 | [BUG-5773](bugs/BUG-5773-rule4-catch-via-helper.md) | ✅ | ✅ | native_always 守卫规则 4 看不见经本仓库函数转一手罩住加载入口的兜底 catch |
-| [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
+| [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | ✅ | ✅ | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
 | [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
 | [BUG-5770](bugs/BUG-5770-dist-worker-flutter-cache-growth.md) | ✅ | ✅ | dist worker 上 Flutter 的按配置构建缓存只增不减，吃掉十几 GB |
 | [BUG-5769](bugs/BUG-5769-wight-mac-worker-low-disk.md) | 🚧 | 🚧 | wight-mac dist worker 空闲磁盘不足，节点长期不健康 |
@@ -692,10 +842,10 @@
 | [BUG-5760](bugs/BUG-5760-non-dart-regex-body-guards.md) | 🚧 | 🚧 | 非 Dart 语料（C++/TS/JS/Rust/Java/pbxproj/CSS）的源码守卫仍用正则从原文抓块体 / 常量初值 |
 | [BUG-5759](bugs/BUG-5759-test-fixed-round-real-drains.md) | 🚧 | 🚧 | test/ 下约 100 处按固定轮数排空真实异步再断言（无条件封顶的 drain） |
 | [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | ✅ | ✅ | host-repair-legacy-rows-revoked |
-| [BUG-5757](bugs/BUG-5757-ffi-verify-abi-error-label-literals.md) | 🚧 | 🚧 | fushi_compute verify_abi.sh 把 NativeCalls 错误标签字面量当成要导出的符号，host-test-libs / server 恒红 |
+| [BUG-5757](bugs/BUG-5757-ffi-verify-abi-error-label-literals.md) | ✅ | ✅ | fushi_compute verify_abi.sh 把 NativeCalls 错误标签字面量当成要导出的符号，host-test-libs / server 恒红 |
 | [BUG-5756](bugs/BUG-5756-pdf-companion-lookup-no-pause.md) | 🚧 | 🚧 | PDF 阅读器有声书伴读不接「查词时暂停」 |
 | [BUG-5755](bugs/BUG-5755-remote-disc-playback-prefs.md) | ✅ | ✅ | 远端光盘起播不读按条目记的音量 / 倍速；各起播入口各抄一段页面偏好读取、各漏一块 |
-| [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notifies-during-build |
+| [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | ✅ | ✅ | app-icon-custom-support-notifies-during-build |
 | [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
 | [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | ✅ | ✅ | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |
 | [BUG-5751](bugs/BUG-5751-heavy-analyze-junction-stale-lint-plugin.md) | 🚧 | 🚧 | 本机 analyze 用的 lint 插件 AOT 不随 `packages/fushi_lints` 源码内容重编（经槽位 junction 时还会用到别的 checkout 编的） |
@@ -773,7 +923,7 @@
 | [BUG-5679](bugs/BUG-5679-online-source-session-detail-chapters.md) | 🚧 | 🚧 | OnlineSourceSession 未收编详情 / 章节取数与错误归一（ops getWork/addWork/downloadWork 仍按 kind switch，错误仍由各调用方各自归一） |
 | [BUG-5678](bugs/BUG-5678-web-browser-page-shell-split.md) | 🚧 | 🚧 | fushi_web_browser_page.dart 3000 行外壳未拆分，actionsChanged / 地址栏焦点仍整壳重建 |
 | [BUG-5677](bugs/BUG-5677-mihon-sidecar-per-extension-unload.md) | 🚧 | 🚧 | Mihon 侧车卸载单个扩展仍要整体重启侧车（架构 M3 sidecar-session-state 第②步未做） |
-| [BUG-5676](bugs/BUG-5676-legacy-plan-progress-own-poll.md) | 🚧 | 🚧 | legacy-plan-progress-own-poll |
+| [BUG-5676](bugs/BUG-5676-legacy-plan-progress-own-poll.md) | ✅ | ✅ | legacy-plan-progress-own-poll |
 | [BUG-5675](bugs/BUG-5675-torrent-detail-dialog-own-poll.md) | 🚧 | 🚧 | torrent-detail-dialog-own-poll |
 | [BUG-5674](bugs/BUG-5674-sha256-hex-validators-scattered.md) | ✅ | ✅ | sha256-hex-validators-scattered |
 | [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
@@ -1508,7 +1658,7 @@
 | [BUG-4893](bugs/BUG-4893-mascot-glow-starves-windows-input.md) | ✅ | ✅ | 吉祥物光晕开着冷启动：启动期 idle 任务让调度器空转，Windows 鼠标键盘全失灵 |
 | [BUG-4892](bugs/BUG-4892-book-series-volume-not-last-ungrouped.md) | ✅ | ✅ | 卷号后面跟副标题、卷号前夹标签、『』特典册的分卷不归组，整套散在书架上 |
 | [BUG-4891](bugs/BUG-4891-manga-ctc-body-column-dropped-as-ruby.md) | ✅ | ✅ | 本机 Manga CTC 把正文短列当注音删掉、把疏排竖排读成横排（漫画 OCR 丢列与串列乱码） |
-| [BUG-4862](bugs/BUG-4862-cli-ignores-test-root-ctl-dir.md) | 🚧 | 🚧 | CLI 不认 FUSHI_TEST_ROOT，ctl 命令打到用户安装版 |
+| [BUG-4862](bugs/BUG-4862-cli-ignores-test-root-ctl-dir.md) | ✅ | ✅ | CLI 不认 FUSHI_TEST_ROOT，ctl 命令打到用户安装版 |
 | [BUG-4861](bugs/BUG-4861-home-recent-cell-shadow-clipped.md) | ✅ | ✅ | home-recent-cell-shadow-clipped |
 | [BUG-4860](bugs/BUG-4860-collage-remote-cover-shadow-mismatch.md) | ✅ | ✅ | collage-remote-cover-shadow-mismatch |
 | [BUG-4859](bugs/BUG-4859-book-manga-import-view-no-drop-target.md) | 🚧 | 🚧 | 书 / 漫画导入视图画拖放虚线与悬停态，祖先链却没有落点，拖进来什么都不发生（IM2） |
@@ -1808,7 +1958,7 @@
 | [BUG-4377](bugs/BUG-4377-remote-cover-cache-dir-deleted-at-runtime.md) | ✅ | ✅ | 远端封面磁盘缓存：运行中缓存目录被删（存储页清缓存 / iOS 系统清理）后写入静默失败到重启 |
 | [BUG-4376](bugs/BUG-4376-ai-agent-landscape-sheet-too-short.md) | ✅ | ✅ | 横屏打开 AI 助手只剩标题和输入框 |
 | [BUG-4375](bugs/BUG-4375-manga-image-epub-folder-import.md) | ✅ | ✅ | 漫画导入框选纯图 EPUB 文件夹识别不到；批量导入不归合集 |
-| [BUG-4374](bugs/BUG-4374-srs-conflicts-bulk-dropped.md) | 🚧 | 🚧 | 同步冲突页批量处理被删成只剩逐条 |
+| [BUG-4374](bugs/BUG-4374-srs-conflicts-bulk-dropped.md) | ✅ | ✅ | 同步冲突页批量处理被删成只剩逐条 |
 | [BUG-4373](bugs/BUG-4373-manga-command-keys-dead-under-webview-focus.md) | ✅ | ✅ | 漫画：WebView2 持键盘焦点时切换界面 / 统计 / 计时（及新书签）快捷键收不到，改键也不生效 |
 | [BUG-4372](bugs/BUG-4372-android-asr-memory-gate.md) | ✅ | ✅ | Android 低内存机跑 ASR 被系统杀（无内存门槛） |
 | [BUG-4371](bugs/BUG-4371-video-mine-popup-blocks-playback.md) | ✅ | ✅ | 视频查词弹窗点制卡后弹窗不关、视频停着等制卡完成 |
@@ -1999,7 +2149,7 @@
 | [BUG-4130](bugs/BUG-4130-video-jump-back-double-button.md) | ✅ | ✅ | 视频顶栏「返回」跳转按钮在圆胶囊里叠出方块，像两颗按钮 |
 | [BUG-4129](bugs/BUG-4129-side-panel-drag-autoscroll-shrinkwrap-ancestor.md) | ✅ | ✅ | side-panel-drag-autoscroll-shrinkwrap-ancestor |
 | [BUG-4128](bugs/BUG-4128-asr-video-model-variant-flips-on-gpu-budget.md) | 🚧 | 🚧 | asr-video-model-variant-flips-on-gpu-budget |
-| [BUG-4127](bugs/BUG-4127-webview-windows-unknown-display-null-check.md) | 🚧 | 🚧 | Windows WebView build 读 FlutterView.display 空断言（视图 displayId 不在引擎显示器表里） |
+| [BUG-4127](bugs/BUG-4127-webview-windows-unknown-display-null-check.md) | ✅ | ✅ | Windows WebView build 读 FlutterView.display 空断言（视图 displayId 不在引擎显示器表里） |
 | [BUG-4126](bugs/BUG-4126-android-lyrics-mode-heat.md) | ✅ | ✅ | Android 有声书歌词模式发热：被歌词覆盖层盖住的阅读器层仍按 vsync 请帧，每帧拖着 Hybrid Composition 全屏 overlay 合成 |
 | [BUG-4125](bugs/BUG-4125-video-home-continue-adaptive-cover.md) | ✅ | ✅ | 视频首页「继续观看」竖图被垫模糊塞进 16:9，大卡旁窄卡标题被挤没 |
 | [BUG-4124](bugs/BUG-4124-ios-island-clipped-and-large-widget-overflow.md) | ✅ | ✅ | ios-island-clipped-and-large-widget-overflow |
@@ -3816,7 +3966,7 @@
 | [BUG-2038](bugs/BUG-2038-grammar-description-not-localized.md) | ✅ | ✅ | 词形变化语法说明只有英文，未随界面语言本地化 |
 | [BUG-2037](bugs/BUG-2037-grammar-tooltip-transparent.md) | ✅ | ✅ | 查词弹窗语法说明浮层背景半透明，透出下方词典正文 |
 | [BUG-2036](bugs/BUG-2036-epub-guard-follows-plugin-symlink-loop.md) | ✅ | ✅ | 目录枚举守卫跟随 .plugin_symlinks 自指链，worktree 全量测试必崩两条 |
-| [BUG-2035](bugs/BUG-2035-video-download-lease-tests-wallclock-flaky.md) | 🚧 | 🚧 | 下载租约续期测试对宿主调度抖动零容差，本机并发下必红 |
+| [BUG-2035](bugs/BUG-2035-video-download-lease-tests-wallclock-flaky.md) | ✅ | ✅ | 下载租约续期测试对宿主调度抖动零容差，本机并发下必红 |
 | [BUG-2034](bugs/BUG-2034-ocr-directml-fallback-utf8.md) | ✅ | ✅ | 本地漫画 OCR 因 DirectML 初始化失败 + native 错误串非 UTF-8 而整卷失败 |
 | [BUG-2033](bugs/BUG-2033-header-leading-align.md) | ✅ | ✅ | 页头返回箭头与标题垂直未对齐 |
 | [BUG-2032](bugs/BUG-2032-lua-scripts-unusable.md) | ✅ | ✅ | mpv Lua 脚本导入后不生效：Android libmpv 未编 Lua、导入不启用、脚本报错零诊断、osd-level=0 吞掉 osd_message |
@@ -4109,7 +4259,7 @@
 | [BUG-1738](bugs/BUG-1738-download-proxy-kills-pipeline.md) | ✅ | ✅ | 自定义下载代理未填时切换发现网络永久杀死下载管线 |
 | [BUG-1737](bugs/BUG-1737-popup-dict-masonry-dead-branch.md) | ✅ | ✅ | 查词弹窗词典方框在支持原生masonry的WebKit上塌成行对齐grid |
 | [BUG-1736](bugs/BUG-1736-audiobook-stop-deadlock-darwin.md) | ✅ | ✅ | 播放中退出有声书音频永不停止且无法手动关闭 |
-| [BUG-1735](bugs/BUG-1735-artifact-thread-indistinguishable-in-picker.md) | 🚧 | 🚧 | 伪影文本线程在选择器里与健康线程无法区分，预览还被折叠成干净句子 |
+| [BUG-1735](bugs/BUG-1735-artifact-thread-indistinguishable-in-picker.md) | ✅ | ✅ | 伪影文本线程在选择器里与健康线程无法区分，预览还被折叠成干净句子 |
 | [BUG-1734](bugs/BUG-1734-ingame-mining-silent-failure.md) | ✅ | ✅ | 游戏内卡片制卡拿不到台词行时静默失败，无任何提示 |
 | [BUG-1733](bugs/BUG-1733-kirikiriz-thread-lines-never-ingested.md) | 🚧 | 🚧 | 选中 KiriKiriZ 文本线程后实时台词恒 0，且没有任何东西告诉用户这条线程不可能产出台词 |
 | [BUG-1732](bugs/BUG-1732-manga-ocr-engine-picker-and-model-accounting.md) | ✅ | ✅ | manga-ocr-engine-picker-and-model-accounting |
@@ -4310,12 +4460,12 @@
 | [BUG-1513](bugs/BUG-1513-subscription-first-episode-skipped.md) | ✅ | ✅ | 发现订阅跳过所选首集 |
 | [BUG-1512](bugs/BUG-1512-download-task-empty-overlay-metrics.md) | ✅ | ✅ | 下载任务空态遮挡且缺少实时指标 |
 | [BUG-1511](bugs/BUG-1511-subscription-embedded-backend-missing.md) | ✅ | ✅ | 订阅创建后因内置下载引擎缺失而全部卡在需处理 |
-| [BUG-1510](bugs/BUG-1510-migration-import-completion-pref-on-closed-db.md) | 🚧 | 🚧 | 导入完成标志写已关闭的 drift 连接：合并其实成功却谎报『校验未通过已保留待重传』，而批次文件已被删 |
+| [BUG-1510](bugs/BUG-1510-migration-import-completion-pref-on-closed-db.md) | ✅ | ✅ | 导入完成标志写已关闭的 drift 连接：合并其实成功却谎报『校验未通过已保留待重传』，而批次文件已被删 |
 | [BUG-1509](bugs/BUG-1509-jimaku-dialog-size-search-jank.md) | ✅ | ✅ | Jimaku 字幕框偏小且搜索首帧卡顿 |
 | [BUG-1508](bugs/BUG-1508-migration-v79-legacy-video-tag-column.md) | ✅ | ✅ | v79 标签迁移不兼容旧 video_book_uid 列导致启动失败 |
 | [BUG-1507](bugs/BUG-1507-video-shader-nested-cards.md) | ✅ | ✅ | 视频画质增强嵌入设置重复嵌套卡片 |
 | [BUG-1506](bugs/BUG-1506-video-drag-seek-guard-stale-anchor.md) | ✅ | ✅ | 视频横滑 seek 守卫锚点在 BUG-1485 后失效 |
-| [BUG-1505](bugs/BUG-1505-migration-import-failure-force-restart.md) | 🚧 | 🚧 | 迁移导入失败被强制重启带走：页面与失败原因一起消失，错误日志 0 条 |
+| [BUG-1505](bugs/BUG-1505-migration-import-failure-force-restart.md) | ✅ | ✅ | 迁移导入失败被强制重启带走：页面与失败原因一起消失，错误日志 0 条 |
 | [BUG-1504](bugs/BUG-1504-subtitle-drop-attach-silent-failure.md) | ✅ | ✅ | 拖放字幕到视频卡失败无任何提示 |
 | [BUG-1503](bugs/BUG-1503-sync-push-book-no-display-title.md) | ✅ | ✅ | 本端把书 push 给 host 时不带显示名（裸 epub 上传无元数据） |
 | [BUG-1502](bugs/BUG-1502-sync-override-title-lww.md) | ✅ | ✅ | 书改名跨端合并无时刻列做不了 LWW（第二次改名传不到子设备） |
@@ -4393,7 +4543,7 @@
 | [BUG-1430](bugs/BUG-1430-subtitle-obscure-switch-lag.md) | ✅ | ✅ | 切换字幕遮罩模式卡顿：两次事务落盘 + UI 等落盘 + 全局广播重建全 app |
 | [BUG-1429](bugs/BUG-1429-bug-tool-number-pool-misses-uncommitted-worktrees.md) | ✅ | ✅ | bug.dart 取号扫不到并发工作区未提交的 bug 文件，一天连撞六次 |
 | [BUG-1428](bugs/BUG-1428-zero-context-patch-drift-silent.md) | ✅ | ✅ | 零上下文补丁漂移无声：git apply --unidiff-zero 对上游漂移 exit 0 后盲插 |
-| [BUG-1427](bugs/BUG-1427-mobile-mining-ffmpeg-stuck-6-0.md) | 🚧 | 🚧 | 移动端制卡链 FFmpeg 停在 6.0，上游已迁到 ffmpeg-kit-next (FFmpeg 8.1.2) |
+| [BUG-1427](bugs/BUG-1427-mobile-mining-ffmpeg-stuck-6-0.md) | ✅ | 🚧 | 移动端制卡链 FFmpeg 停在 6.0，上游已迁到 ffmpeg-kit-next (FFmpeg 8.1.2) |
 | [BUG-1426](bugs/BUG-1426-spread-input-bridges.md) | ✅ | ✅ | 双页 spread 页滚轮与左右翻页失效 |
 | [BUG-1425](bugs/BUG-1425-md3-guard-allowlist-drift.md) | ✅ | ✅ | MD3 守卫豁免与实际命中脱节：四处裸 Material chrome 静默放行 + fontSizeFactor 绕过判据 + 过期豁免 |
 | [BUG-1424](bugs/BUG-1424-manga-escape-dead-key.md) | ✅ | ✅ | 漫画阅读器里 Esc 是死键：无词典弹窗时退不出漫画 |
@@ -4464,7 +4614,7 @@
 | [BUG-1311](bugs/BUG-1311-interconnect-service-config-403-on-plaintext.md) | ✅ | ✅ | 互联同步每轮都报「认证失败」：明文 host 上无条件请求 service-config |
 | [BUG-1310](bugs/BUG-1310-collection-scrape-metadata.md) | ✅ | ✅ | 合集刮削只落封面：作品资料无宿主、合集名不回写 |
 | [BUG-1309](bugs/BUG-1309-anime-download-confirm-subs-squeezed.md) | ✅ | ✅ | 下载弹窗确认阶段：Jimaku 选择器挤掉字幕列表，RenderFlex 溢出 10px 且只剩不到一条可见 |
-| [BUG-1308](bugs/BUG-1308-popup-dict-style-node-per-section.md) | 🚧 | 🚧 | 查词弹窗每条目×每词典新建一个 style 节点，触发 10 次全文档样式重算 |
+| [BUG-1308](bugs/BUG-1308-popup-dict-style-node-per-section.md) | ✅ | ✅ | 查词弹窗每条目×每词典新建一个 style 节点，触发 10 次全文档样式重算 |
 | [BUG-1307](bugs/BUG-1307-dict-engine-max-results-overshoot.md) | ✅ | ✅ | 查词冷路径白解压 20 倍：引擎结果上限硬编码 200 而 Dart 侧只用 maximumTerms |
 | [BUG-1305](bugs/BUG-1305-delete-confirm-disclosure.md) | ✅ | ✅ | 删除确认文案与真实删除范围对不上（书架递归删解压目录+有声书；合集正文说反话） |
 | [BUG-1304](bugs/BUG-1304-engine-freq-pitch-enrich-before-truncate.md) | ✅ | ✅ | 词典引擎 freq/pitch 在截断前富化：中间结果被重复富化约 3 倍（实测微优化，非秒级根因） |
@@ -4753,7 +4903,7 @@
 | [BUG-1009](bugs/BUG-1009-collection-detail-focus-id-clash.md) | ✅ | ✅ | 合集详情页返回后书架同名卡手柄焦点不可达 |
 | [BUG-1008](bugs/BUG-1008-shelf-tag-filter-contradictory-empty.md) | ✅ | ✅ | 标签筛选下 SRT 命中仍显示无匹配空态且丢失下拉刷新 |
 | [BUG-1007](bugs/BUG-1007-texthooker-anki-health-hardcoded.md) | ✅ | ✅ | 游戏工作台健康卡 Anki 行恒显未配置 |
-| [BUG-1006](bugs/BUG-1006-anime-download-embedded-pop.md) | 🚧 | 🚧 | 下载页内嵌推送成功后误 pop 宿主路由 |
+| [BUG-1006](bugs/BUG-1006-anime-download-embedded-pop.md) | ✅ | 🚧 | 下载页内嵌推送成功后误 pop 宿主路由 |
 | [BUG-1005](bugs/BUG-1005-mining-word-audio-remote-source.md) | ✅ | ✅ | 制卡缺单词音频·扩展needsAudio门+制卡器忽略远程发音源 |
 | [BUG-1004](bugs/BUG-1004-interconnect-mining-audio-host-clip.md) | ✅ | ✅ | 互联视频制卡句子音频改 host 端裁绕开 client ffmpeg 抓远端流 |
 | [BUG-1003](bugs/BUG-1003-download-kb-inset.md) | ✅ | ✅ | 下载页输入apikey时软键盘顶掉贴底下载任务区 |
@@ -5311,7 +5461,7 @@
 | [BUG-432](bugs/BUG-432-disabled-dict-still-in-mining.md) | ✅ | ✅ | 禁用词典制卡时仍附带该词典释义 |
 | [BUG-431](bugs/BUG-431-subtitle-track-uaf.md) | ✅ | ✅ | selectSubtitleTrack libmpv UAF (回退/关字幕闪退) |
 | [BUG-430](bugs/BUG-430-win-ime-shortcut-fallback.md) | ✅ | ✅ | Windows IME 激活时全表面快捷键失效 |
-| [BUG-429](bugs/BUG-429-video-dismiss-guard-stale.md) | 🚧 | 🚧 | video _onDismissBarrierTap 守卫期望 _topVisiblePopupIndex 但 TODO-834 已改回 _popNestedPopupAt(0) |
+| [BUG-429](bugs/BUG-429-video-dismiss-guard-stale.md) | ✅ | ✅ | video _onDismissBarrierTap 守卫期望 _topVisiblePopupIndex 但 TODO-834 已改回 _popNestedPopupAt(0) |
 | [BUG-428](bugs/BUG-428-shortcut-key-capture-focus.md) | ✅ | ✅ | 快捷键录制单键经常没反应 (TODO-838) |
 | [BUG-427](bugs/BUG-427-install-permission-retry.md) | ✅ | ✅ | Android install permission granted then cannot resume/retry install |
 | [BUG-426](bugs/BUG-426-empty-entry-shell.md) | ✅ | ✅ | 隐藏词典致空正文壳卡（TODO-833） |

@@ -357,7 +357,7 @@ void main() {
     );
   });
 
-  test('status --json 连不上服务端：stdout 只有一份 JSON，带本机状态（BUG-6482）', () async {
+  test('status --json 连不上服务端：stdout 只有一份 JSON，带本机状态（BUG-6842）', () async {
     final int profileId = await importAccount();
     await server.close();
     expect(await lb(<String>['status', '--json']), kExitUnavailable);

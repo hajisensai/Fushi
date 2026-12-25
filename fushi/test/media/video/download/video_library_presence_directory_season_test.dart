@@ -7,7 +7,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:test/test.dart';
 
-/// BUG-6450：季号只写在目录上的本地文件，不能被当成第 1 季的集去比对新发布。
+/// BUG-6818：季号只写在目录上的本地文件，不能被当成第 1 季的集去比对新发布。
 void main() {
   late FushiDatabase database;
 

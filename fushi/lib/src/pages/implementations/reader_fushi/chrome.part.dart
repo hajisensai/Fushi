@@ -1193,7 +1193,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   ///    的持久开关，翻它什么也不会发生，所以进 [_handleFloatingChromeReveal]；
   ///  * 占位：没有临时可见态，由 [_toggleChrome] 收放，正文随预留重排。
   ///
-  /// 「悬浮控制栏」开关只定栏浮在正文上还是占位置，不决定点击有没有反应（BUG-6471）。
+  /// 「悬浮控制栏」开关只定栏浮在正文上还是占位置，不决定点击有没有反应（BUG-6830）。
   void _toggleControlBar() {
     // 顶栏和底栏被关掉：它们不存在，唤不出来（开回来走悬浮球或设置）。
     if (_toolbarsHidden) return;

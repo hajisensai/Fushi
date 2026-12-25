@@ -75,7 +75,7 @@ void main() {
     expect(await ctl(<String>['rm']), 64);
     expect(await ctl(<String>['rm', key, id, 'extra']), 64);
     expect(await ctl(<String>['get']), 64);
-    // 整台删要点名 --all：没给 id、id 是空的（脚本变量没取到值）都不算（BUG-6481）。
+    // 整台删要点名 --all：没给 id、id 是空的（脚本变量没取到值）都不算（BUG-6840）。
     expect(await ctl(<String>['rm', key, '--yes']), 64);
     expect(await ctl(<String>['rm', key, '', '--yes']), 64);
     expect(await ctl(<String>['rm', key, ' ', '--all', '--yes']), 64);

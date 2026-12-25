@@ -176,7 +176,7 @@ void main() {
       expect(result.availableDecks, hasLength(1));
     });
 
-    test('BUG-6451：快照里是旧下标、清单已换成真实 id，按名字对回', () {
+    test('BUG-6819：快照里是旧下标、清单已换成真实 id，按名字对回', () {
       const current = AnkiSettings(
         availableDecks: [
           AnkiDeck(id: 1, name: 'Default'),

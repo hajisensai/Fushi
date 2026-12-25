@@ -154,7 +154,7 @@ void main() {
     expect(jsonDecode('$out'), containsPair('exitCode', 64));
   });
 
-  test('多给的位置参数在连接前失败：普通请求、固定请求、多请求动作都一样（BUG-6481）', () async {
+  test('多给的位置参数在连接前失败：普通请求、固定请求、多请求动作都一样（BUG-6840）', () async {
     final CtlCommandSpec action = CtlCommandSpec(
       name: 'get',
       summary: '',

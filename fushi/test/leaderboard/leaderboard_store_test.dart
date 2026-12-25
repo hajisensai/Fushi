@@ -37,7 +37,7 @@ void main() {
     isbnBackfilledAt: 42,
   );
 
-  test('私钥写下去的那一刻文件已经是 0600（BUG-6492）', () async {
+  test('私钥写下去的那一刻文件已经是 0600（BUG-6859）', () async {
     final PreWriteModeSpy spy = PreWriteModeSpy(root);
     final LeaderboardStore store = LeaderboardStore(
       supportRoot: root,

@@ -1,4 +1,4 @@
-// 反馈单文件与排行榜私钥同一口径：先收紧到 0600 再写内容（BUG-6492）。
+// 反馈单文件与排行榜私钥同一口径：先收紧到 0600 再写内容（BUG-6859）。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

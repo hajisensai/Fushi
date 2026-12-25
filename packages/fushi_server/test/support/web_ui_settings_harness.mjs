@@ -1,4 +1,4 @@
-// 在真 Chrome 里操作真 WebUI 的设置页（BUG-6487）：页面由 Dart 测试起的 AdminServer 提供。
+// 在真 Chrome 里操作真 WebUI 的设置页（BUG-6851）：页面由 Dart 测试起的 AdminServer 提供。
 // 「别处改设置」= 直接打同一个 admin API（等同 ctl / AI 助手）。结果打成一行 JSON 交回 Dart 断言。
 import fs from 'node:fs';
 import { launchChromeDriver } from '../../../../tool/reader_pitch_headless/cdp_client.mjs';

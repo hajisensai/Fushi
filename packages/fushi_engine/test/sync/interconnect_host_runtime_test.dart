@@ -204,7 +204,7 @@ void main() {
       });
     });
 
-    test('BUG-6445 旧版本为没有设备钥匙的设备留下的空退役记录不再挡重配，有钥匙的照挡', () async {
+    test('BUG-6807 旧版本为没有设备钥匙的设备留下的空退役记录不再挡重配，有钥匙的照挡', () async {
       await db.setPref(
         kRetiredInterconnectPeerKeysPref,
         '{"keyless":"","keyed":"original-key"}',

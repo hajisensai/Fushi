@@ -486,7 +486,7 @@ class WebDavOps implements DavPathOps {
   /// 解析 PROPFIND 的 207 multistatus。
   ///
   /// 元素只按 local name 匹配：命名空间前缀是任意的（`D:` / `d:` / `lp1:` / 无前缀），
-  /// 属性也可以随便带（rclone 的目录是 `<D:collection xmlns:D="DAV:"/>`，BUG-6450）。
+  /// 属性也可以随便带（rclone 的目录是 `<D:collection xmlns:D="DAV:"/>`，BUG-6817）。
   /// 回包不是合法 XML 时抛 [SyncBackendError]，不当成空目录。
   static List<DavEntry> parsePropfindResponse(String xml, String basePath) {
     final XmlDocument document;

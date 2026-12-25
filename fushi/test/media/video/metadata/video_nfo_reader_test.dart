@@ -46,7 +46,7 @@ void main() {
     },
   );
 
-  test('分集 NFO 没写季号时取目录名上的季号（BUG-6445）', () async {
+  test('分集 NFO 没写季号时取目录名上的季号（BUG-6808）', () async {
     final Directory root = Directory.systemTemp.createTempSync('nfo_dir_');
     addTearDown(() => root.deleteSync(recursive: true));
     final Directory season = Directory(p.join(root.path, 'Show Season 2'))

@@ -347,7 +347,7 @@ test('popup.js（扩展上下文）：挂外层 dict-frame.html，经 port 投�
   port.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語', rect: { x: 1, y: 2, vertical: true } } });
   // 排向随矩形带给宿主：竖排里点的字，弹窗放在这一列的左右侧。
   eq(w.calls.at(-1), ['textSelected', '語', { x: 11, y: 22, width: 0, height: 0, vertical: true }]);
-  // frame 被界面缩放 / 阅读字号放大过：它报的 px 乘回倍数才是视口坐标（BUG-6439）。
+  // frame 被界面缩放 / 阅读字号放大过：它报的 px 乘回倍数才是视口坐标（BUG-6797）。
   await new Promise((r) => setTimeout(r, 310)); // 点词节流
   frame.offsetWidth = 200;
   frame.getBoundingClientRect = () => ({ left: -600, top: 20, width: 350 });

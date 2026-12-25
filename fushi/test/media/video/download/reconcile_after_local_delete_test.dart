@@ -281,7 +281,7 @@ void main() {
       expect(await db.getVideoDownloadJob('job'), isNotNull);
     });
 
-    test('撞名失败的旧任务行记着别人的路径：那份文件被删，任务和它下好的文件都留着（BUG-6441）', () async {
+    test('撞名失败的旧任务行记着别人的路径：那份文件被删，任务和它下好的文件都留着（BUG-6799）', () async {
       final File v1 = touch('e1.mkv');
       final File downloaded = File(p.join(tmp.path, 'incoming', 'e1.v2.mkv'))
         ..createSync(recursive: true)

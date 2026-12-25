@@ -700,7 +700,7 @@ class SftpSyncBackend extends SyncBackend
   }
 
   /// 新文件 [by] 传好之后删掉被它取代的 [fileId]——先删后传的话，上传失败会让远端一份
-  /// 不剩（BUG-6447）。同名时刚传的就是它，不能删。
+  /// 不剩（BUG-6811）。同名时刚传的就是它，不能删。
   Future<void> _deleteReplaced(
     SftpClient sftp,
     String? fileId, {

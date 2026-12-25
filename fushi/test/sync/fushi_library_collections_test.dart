@@ -1127,7 +1127,7 @@ void main() {
       expect(hostDead.deletedPublishedAt!, greaterThan(hostDead.deletedAt!));
     });
 
-    // ── BUG-6443：client 自己发布的墓碑由 host 盖戳，必晚于 client 基线 ──
+    // ── BUG-6803：client 自己发布的墓碑由 host 盖戳，必晚于 client 基线 ──
     Future<int> idOf(FushiDatabase db, String name) async =>
         (await db.getMediaCollectionByNaturalKey(name, 'playlist'))!.id;
 
@@ -1142,7 +1142,7 @@ void main() {
       await tick();
     }
 
-    test('BUG-6443 移出 → 同步 → 加回 → 同步：加回的成员留下', () async {
+    test('BUG-6803 移出 → 同步 → 加回 → 同步：加回的成员留下', () async {
       await seedHost('S', <String>['v1', 'v2']);
       final FushiDatabase aDb = memDb();
       final Future<void> Function({bool pushFails}) syncA = await client(aDb);
@@ -1184,7 +1184,7 @@ void main() {
       );
     });
 
-    test('BUG-6443 删合集 → 同步 → 同名重建 → 同步：重建的合集与成员留下', () async {
+    test('BUG-6803 删合集 → 同步 → 同名重建 → 同步：重建的合集与成员留下', () async {
       await seedHost('D', <String>['d1']);
       final FushiDatabase aDb = memDb();
       final Future<void> Function({bool pushFails}) syncA = await client(aDb);
@@ -1208,7 +1208,7 @@ void main() {
       expect(await membersOf(hostDb, 'D'), <String>['d9']);
     });
 
-    test('BUG-6443 移出已推到 host 但回包丢了：加回后仍留下', () async {
+    test('BUG-6803 移出已推到 host 但回包丢了：加回后仍留下', () async {
       await seedHost('S', <String>['v1', 'v2']);
       final FushiDatabase aDb = memDb();
       final Future<void> Function({bool pushFails}) syncA = await client(aDb);
@@ -1233,7 +1233,7 @@ void main() {
       expect(await membersOf(hostDb, 'S'), <String>['v1', 'v2']);
     });
 
-    test('BUG-6443 加回的推送失败一次：下一轮仍不被旧墓碑移出', () async {
+    test('BUG-6803 加回的推送失败一次：下一轮仍不被旧墓碑移出', () async {
       await seedHost('S', <String>['v1', 'v2']);
       final FushiDatabase aDb = memDb();
       final Future<void> Function({bool pushFails}) syncA = await client(aDb);
@@ -1262,7 +1262,7 @@ void main() {
     // 单台 client 随机交错「加 / 移 / 删 / 重建 / 同步 / 推送失败 / 回包丢失」：没有别人
     // 动过这个合集，每轮之后本机必须恰好是用户最后的意思，成功的一轮之后 host 也是。
     for (int seed = 0; seed < 4; seed++) {
-      test('BUG-6443 随机交错的本机操作不被自己的旧墓碑撤销（seed $seed）', () async {
+      test('BUG-6803 随机交错的本机操作不被自己的旧墓碑撤销（seed $seed）', () async {
         final math.Random random = math.Random(seed);
         await seedHost('S', <String>['v1', 'v2']);
         final FushiDatabase aDb = memDb();
@@ -1341,7 +1341,7 @@ void main() {
       });
     }
 
-    test('BUG-6443 第三台设备赶在 A 收到回包前送进的墓碑，对 A 仍是新闻', () async {
+    test('BUG-6803 第三台设备赶在 A 收到回包前送进的墓碑，对 A 仍是新闻', () async {
       await seedHost('S', <String>['v1', 'v2', 'v3']);
       await seedHost('D', <String>['d1']);
       final FushiDatabase aDb = memDb();

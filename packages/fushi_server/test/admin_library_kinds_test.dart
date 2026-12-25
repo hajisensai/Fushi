@@ -163,7 +163,7 @@ void main() {
     return p.basename(dir.path);
   }
 
-  // BUG-6486：相对路径会在服务端工作目录下建出空目录、登记成扫描根。
+  // BUG-6850：相对路径会在服务端工作目录下建出空目录、登记成扫描根。
   test('admin 新增相对路径的库根：400，不建目录、不登记；yaml 里已登记的相对根照旧可用', () async {
     final String relative = p.join(workDirChild(), 'old');
     Directory(relative).createSync();

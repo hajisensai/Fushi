@@ -32,7 +32,7 @@ R _onDisk<R>(bool Function() full, R Function() body) => IOOverrides.runZoned(
   ),
 );
 
-/// 管理端的登录会话与请求来源（BUG-6489）：真起 [AdminServer]，按浏览器 / 反代会发的头打。
+/// 管理端的登录会话与请求来源（BUG-6855）：真起 [AdminServer]，按浏览器 / 反代会发的头打。
 void main() {
   // 与 `FushiSyncServer.generateToken` 同形（含 `=`）。
   const String kToken = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';

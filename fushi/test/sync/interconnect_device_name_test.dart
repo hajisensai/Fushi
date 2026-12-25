@@ -50,7 +50,7 @@ void main() {
     });
   });
 
-  group('sanitizePeerDeviceName（BUG-6492）', () {
+  group('sanitizePeerDeviceName（BUG-6859）', () {
     test('剥掉控制字符 / 行分隔符 / 双向控制符，正常名字一字不动', () {
       expect(
         sanitizePeerDeviceName('Fushi · 書斎の Mac 📱'),
@@ -207,7 +207,7 @@ void main() {
       expect(registrations.single.deviceName, isNull);
     });
 
-    test('v1 / v2 两条配对入口落库的名字都剥掉控制字符（BUG-6492）', () async {
+    test('v1 / v2 两条配对入口落库的名字都剥掉控制字符（BUG-6859）', () async {
       await startServer();
       const String evil = '\u001b[2JPhone\n\u0007';
       await confirm(

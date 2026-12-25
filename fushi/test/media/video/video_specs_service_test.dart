@@ -174,7 +174,7 @@ void main() {
       expect(probeCalls, 1, reason: '字段集扩了，旧行的新字段是空的，必须重探');
     });
 
-    test('文件不存在 → 不探，也不下「没有规格」的结论（BUG-6484）', () async {
+    test('文件不存在 → 不探，也不下「没有规格」的结论（BUG-6847）', () async {
       final String missing = '${tempDir.path}${Platform.pathSeparator}nope.mkv';
       int probeCalls = 0;
       final VideoSpecsService service = VideoSpecsService(
@@ -620,7 +620,7 @@ void main() {
     });
   });
 
-  group('BUG-6476 成批需求（openDemand）', () {
+  group('BUG-6835 成批需求（openDemand）', () {
     late DateTime clock;
     late List<String> probed;
     late Map<String, VideoProbeFacts> answers;
@@ -798,7 +798,7 @@ void main() {
     });
   });
 
-  group('BUG-6476 复审：没有死角', () {
+  group('BUG-6835 复审：没有死角', () {
     late List<String> probed;
     late Map<String, VideoProbeFacts> answers;
     late VideoSpecsService service;
@@ -856,7 +856,7 @@ void main() {
       expect(service.isResolved(path), isTrue);
     });
 
-    test('BUG-6484 读不到的文件不是「没有规格」：回来后再试就有', () async {
+    test('BUG-6847 读不到的文件不是「没有规格」：回来后再试就有', () async {
       final String path = writeFile('away.mkv');
       File(path).renameSync('$path.away');
       final VideoSpecsDemand demand = service.openDemand();
@@ -871,7 +871,7 @@ void main() {
       expect(service.specsFor(path)?.video?.resolutionLabel, '4K');
     });
 
-    test('BUG-6484 库里已有规格的文件，离开又回来：用库里的，不重探', () async {
+    test('BUG-6847 库里已有规格的文件，离开又回来：用库里的，不重探', () async {
       final String path = writeFile('known.mkv');
       await service.resolve(path);
       File(path).renameSync('$path.away');
@@ -894,7 +894,7 @@ void main() {
       expect(again, isEmpty);
     });
 
-    group('BUG-6484 整块存储离线', () {
+    group('BUG-6847 整块存储离线', () {
       late bool online;
       late int asked;
       late DateTime clock;

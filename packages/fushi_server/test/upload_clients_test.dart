@@ -21,7 +21,7 @@ import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
 import 'support/web_ui_browser.dart';
 
-/// 上传的几种客户端对着真 AdminServer 走完整条 HTTP（BUG-6488）：库根里留着收满却没改名的
+/// 上传的几种客户端对着真 AdminServer 走完整条 HTTP（BUG-6853）：库根里留着收满却没改名的
 /// `.part` 时，谁都不能把它当成「已经传完」。
 void main() {
   late Directory tmp;

@@ -250,7 +250,7 @@ void main() {
     expect(cardOf('video/plain'), findsOneWidget);
   });
 
-  testWidgets('BUG-6477 开着 4K 筛选时换库：列表与角标当场改跟新的规格服务', (
+  testWidgets('BUG-6836 开着 4K 筛选时换库：列表与角标当场改跟新的规格服务', (
     WidgetTester tester,
   ) async {
     final _KnownSpecs oldSpecs = _KnownSpecs(db)..is4k = true;
@@ -294,7 +294,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('BUG-6477 没开筛选时换库：卡片角标也改跟新的规格服务', (WidgetTester tester) async {
+  testWidgets('BUG-6836 没开筛选时换库：卡片角标也改跟新的规格服务', (WidgetTester tester) async {
     final _KnownSpecs oldSpecs = _KnownSpecs(db);
     final _KnownSpecs newSpecs = _KnownSpecs(db)..is4k = true;
     addTearDown(oldSpecs.dispose);

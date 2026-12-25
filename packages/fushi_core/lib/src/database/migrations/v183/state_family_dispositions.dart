@@ -118,6 +118,6 @@ kV183StatePrefFamilyDispositions = <String, StatePrefFamilyDisposition>{
   ),
   'ssh_known_host|': StatePrefFamilyDisposition(
     StatePrefFamilyFate.keptInPreferences,
-    '已信任的 SSH 主机密钥指纹（BUG-6448）：一台服务器一个键、设备本地，不随内容实体增长。',
+    '已信任的 SSH 主机密钥指纹（BUG-6813）：一台服务器一个键、设备本地，不随内容实体增长。',
   ),
 };

@@ -62,7 +62,7 @@ const entryTargetSrc = extract("dictEntryLinkTarget");
 // onEntryLink（原始 href）还是 onLinkClick，页内跳转在竖排时横向定位——同为 handler 的真实依赖。
 const articleStateSrc = extract("__fushiArticleState");
 const articleRevealSrc = extract("__fushiArticleRevealElement");
-// 交给宿主的链接框（排向 / zoom 换算，BUG-6439）：同为 handler 的真实依赖。
+// 交给宿主的链接框（排向 / zoom 换算，BUG-6797）：同为 handler 的真实依赖。
 const linkRectSrc = `${extract("__fushiClientRect")}\n${extract("__fushiLinkRect")}`;
 
 /**

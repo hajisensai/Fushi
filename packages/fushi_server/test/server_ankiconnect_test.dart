@@ -165,7 +165,7 @@ void main() {
     return body['result'];
   }
 
-  test('只配 profile_keys：本机请求不带 key 被拒，带对 key 进对应 profile（BUG-6483）', () async {
+  test('只配 profile_keys：本机请求不带 key 被拒，带对 key 进对应 profile（BUG-6844）', () async {
     acConfig = const ServerAnkiConnectConfig(
       enabled: true,
       port: 0,
@@ -194,7 +194,7 @@ void main() {
     expect(await callLocal('getActiveProfile'), kJa);
   });
 
-  test('停止提供的那份留下的专用 key 不算「设了 key」；拿它来的请求也不落默认那份（BUG-6483）', () async {
+  test('停止提供的那份留下的专用 key 不算「设了 key」；拿它来的请求也不落默认那份（BUG-6844）', () async {
     srsConfig = const ServerSrsConfig(profiles: <String>[kJa]);
     await srs.applyConfig();
     acConfig = const ServerAnkiConnectConfig(
@@ -228,7 +228,7 @@ void main() {
     expect(await callLocal('getActiveProfile'), startsWith('error: '));
   });
 
-  test('非回环地址只剩停止提供的那份的 key：拒绝起（BUG-6483）', () async {
+  test('非回环地址只剩停止提供的那份的 key：拒绝起（BUG-6844）', () async {
     srsConfig = const ServerSrsConfig(profiles: <String>[kJa]);
     await srs.applyConfig();
     acConfig = const ServerAnkiConnectConfig(
@@ -264,7 +264,7 @@ void main() {
     expect(await call('deckNames'), 403);
   });
 
-  test('默认那份还在打开：回「正在打开」，不把卡交给另一门语言的库（BUG-6484）', () async {
+  test('默认那份还在打开：回「正在打开」，不把卡交给另一门语言的库（BUG-6846）', () async {
     acConfig = const ServerAnkiConnectConfig(enabled: true, apiKey: 'shared');
     srsConfig = const ServerSrsConfig(profiles: <String>[kZh]);
     await srs.applyConfig();

@@ -1,5 +1,5 @@
 // 真 Chrome：先在 WebUI 登录，再打开同一台主机另一个端口上的页面，让它用表单和 no-cors fetch 替管理员
-// 写设置（BUG-6489）；最后在 WebUI 里正常操作一遍。结果打成一行 JSON 交回 Dart 断言。
+// 写设置（BUG-6855）；最后在 WebUI 里正常操作一遍。结果打成一行 JSON 交回 Dart 断言。
 import fs from 'node:fs';
 import http from 'node:http';
 import { launchChromeDriver } from '../../../../tool/reader_pitch_headless/cdp_client.mjs';

@@ -52,7 +52,7 @@ void main() {
     );
     expect(a, d, reason: 'desktop=$d android=$a');
     // Injekt 按精确类型键取：值注册不写类型实参时，键由变量的静态类型决定，
-    // 看不出漏了哪个（只注册 Application、没有 Context 就是 BUG-6392）。
+    // 看不出漏了哪个（只注册 Application、没有 Context 就是 BUG-6786）。
     for (final String source in <String>[desktop, android]) {
       final Iterable<String> untyped = _registration
           .allMatches(source)

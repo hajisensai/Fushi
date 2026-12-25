@@ -45,7 +45,7 @@ class AnkiNoteType {
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'fields': fields};
 }
 
-/// BUG-6451：旧版 AnkiConnect / AnkiMobile 把列表下标当 id 存。真实 id 是毫秒时间戳，
+/// BUG-6819：旧版 AnkiConnect / AnkiMobile 把列表下标当 id 存。真实 id 是毫秒时间戳，
 /// 小于这个数的只有内置牌组（1），名字派生的 id 落进来的概率可忽略。
 const int _kListIndexIdLimit = 100000;
 

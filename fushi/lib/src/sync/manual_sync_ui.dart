@@ -152,7 +152,7 @@ bool shouldSignOutOnAuthError(SyncAuthError error) => switch (error.kind) {
   SyncAuthFailureKind.pairingNotConfigured => false,
   // BUG-2631：服务端回的是网页，凭据根本没被评估过；要改的是地址，不是会话。
   SyncAuthFailureKind.htmlPage => false,
-  // BUG-6448：对方身份可疑，凭据没送出去；登出会把服务器地址和凭据一起清掉。
+  // BUG-6813：对方身份可疑，凭据没送出去；登出会把服务器地址和凭据一起清掉。
   SyncAuthFailureKind.hostKeyChanged => false,
 };
 

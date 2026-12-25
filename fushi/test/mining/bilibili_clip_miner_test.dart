@@ -15,7 +15,7 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 ///   1. 音轨是 audio-only DASH 分片（`.m4s`），ffmpeg 可直接 `-ss/-t` 裁，产出真 AAC；
 ///   2. 未登录也拿得到最高档音轨（视频轨才受清晰度限制）——所以这条路只解析音轨。
 void main() {
-  // 页面带来的音轨经一次性本机中继交给 ffmpeg（BUG-6446）：记下中继的上游地址与请求头。
+  // 页面带来的音轨经一次性本机中继交给 ffmpeg（BUG-6809）：记下中继的上游地址与请求头。
   final List<(Uri, Map<String, String>)> relayed =
       <(Uri, Map<String, String>)>[];
   setUp(relayed.clear);
@@ -259,7 +259,7 @@ void main() {
       expect(req.documentTitle, isNull);
     });
 
-    test('音轨地址指到本机文件 / 内网：不开中继、不交给 ffmpeg（BUG-6446）', () async {
+    test('音轨地址指到本机文件 / 内网：不开中继、不交给 ffmpeg（BUG-6809）', () async {
       for (final String url in <String>[
         r'C:\Users\me\private.m4a',
         '/home/me/private.m4a',
