@@ -1,0 +1,106 @@
+// Writes what derives from the list of heavy commands
+// (test_flow/heavy_commands.dart):
+//
+//   dart tool/gen_heavy_commands.dart           (from fushi/)
+//   dart tool/gen_heavy_commands.dart --check   exits 1 when one is stale
+//
+//   * tool/claude_hooks/heavy_commands.json, read by the Claude Code hook
+//     require_heavy_lease.mjs and its runner heavy_exec.mjs;
+//   * the table between the `heavy-commands` marks of
+//     docs/agent/heavy-lease.md.
+import 'dart:convert';
+import 'dart:io';
+
+import 'test_flow/heavy_commands.dart';
+
+const String kHeavyCommandsJson = 'tool/claude_hooks/heavy_commands.json';
+const String kHeavyCommandsDoc = 'docs/agent/heavy-lease.md';
+const String _begin =
+    '<!-- heavy-commands:begin（由 fushi/tool/gen_heavy_commands.dart 生成，勿手改） -->';
+const String _end = '<!-- heavy-commands:end -->';
+
+/// The hook's file: the commands it reroutes, and the scripts it does (one
+/// that enters by itself needs no hook).
+String heavyCommandsJson() {
+  const JsonEncoder encoder = JsonEncoder.withIndent('  ');
+  return '${encoder.convert(<String, Object?>{
+    'generated': 'by fushi/tool/gen_heavy_commands.dart from fushi/tool/test_flow/heavy_commands.dart',
+    'commands': <Object?>[for (final HeavyCommand c in kHeavyCommands)
+      if (c.hook) c.toJson()],
+    'scripts': <Object?>[for (final HeavyScript s in kHeavyScripts)
+      if (s.entry == HeavyScriptEntry.inner && s.kind != null) s.toJson()],
+  })}\n';
+}
+
+String heavyCommandsTable() {
+  final StringBuffer out = StringBuffer()
+    ..writeln('| 命令 | 记账类别 | 直接敲原命令时 |')
+    ..writeln('|---|---|---|');
+  for (final HeavyCommand c in kHeavyCommands) {
+    final String verbs = c.verbs.isEmpty
+        ? (c.firstArg ?? '')
+        : c.verbs.join(' / ');
+    final List<String> alone = <String>[
+      if (c.devVerbs.isNotEmpty)
+        '${c.devVerbs.join(' / ')} 不带 ${c.releaseOptions.join(' / ')}',
+      if (c.targetedVerbs.isNotEmpty)
+        '${c.targetedVerbs.join(' / ')} 带名字过滤且不带 ${c.releaseOptions.first}',
+      if (c.targetedOptions.isNotEmpty) '带 ${c.targetedOptions.first} 等定向参数',
+    ];
+    out.writeln(
+      '| `${c.exe.join(' / ')}${verbs.isEmpty ? '' : ' $verbs'}` | ${c.kind.name} | '
+      '${!c.hook
+          ? '不改写'
+          : alone.isEmpty
+          ? '改写进调度器'
+          : '改写进调度器；${alone.join('、')}的不动'} |',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln('| 脚本 | 怎么进调度器 | 说明 |')
+    ..writeln('|---|---|---|');
+  const Map<HeavyScriptEntry, String> how = <HeavyScriptEntry, String>{
+    HeavyScriptEntry.self: '自己进',
+    HeavyScriptEntry.inner: '由外层带进；单独敲时 hook 改写',
+    HeavyScriptEntry.elsewhere: '只在没有调度器的地方跑',
+  };
+  for (final HeavyScript s in kHeavyScripts) {
+    if (how[s.entry] case final String h) {
+      out.writeln('| `${s.path}` | $h | ${s.why} |');
+    }
+  }
+  return out.toString();
+}
+
+/// [doc] with the table between its marks current.
+String heavyCommandsDoc(String doc) {
+  final int from = doc.indexOf(_begin);
+  final int to = doc.indexOf(_end);
+  if (from < 0 || to < from) {
+    throw StateError('$kHeavyCommandsDoc has no $_begin ... $_end');
+  }
+  return '${doc.substring(0, from + _begin.length)}\n\n'
+      '${heavyCommandsTable()}\n${doc.substring(to)}';
+}
+
+void main(List<String> args) {
+  final String repo = File.fromUri(Platform.script).parent.parent.parent.path;
+  final File doc = File('$repo/$kHeavyCommandsDoc');
+  final Map<File, String> want = <File, String>{
+    File('$repo/$kHeavyCommandsJson'): heavyCommandsJson(),
+    doc: heavyCommandsDoc(doc.readAsStringSync()),
+  };
+  bool stale = false;
+  want.forEach((File f, String text) {
+    if (f.existsSync() && f.readAsStringSync() == text) return;
+    stale = true;
+    if (args.contains('--check')) {
+      stderr.writeln('stale: ${f.path}');
+    } else {
+      f.writeAsStringSync(text);
+      stdout.writeln('wrote ${f.path}');
+    }
+  });
+  if (stale && args.contains('--check')) exitCode = 1;
+}

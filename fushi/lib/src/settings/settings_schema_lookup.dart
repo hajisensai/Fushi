@@ -38,6 +38,8 @@ import 'package:fushi/src/settings/content_language_cli.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryType, FushiDicts;
 import 'package:fushi_engine/sync/deletion_propagation.dart';
@@ -317,6 +319,7 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 250,
             max: 2000,
             divisions: 175,
+            visibleParentId: 'lookup.extension_popup_independent_size',
             visible: (SettingsContext settingsContext) => settingsContext
                 .appModel
                 .prefsRepo
@@ -340,6 +343,7 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 200,
             max: 1600,
             divisions: 140,
+            visibleParentId: 'lookup.extension_popup_independent_size',
             visible: (SettingsContext settingsContext) => settingsContext
                 .appModel
                 .prefsRepo
@@ -408,6 +412,21 @@ SettingsDestination _buildLookupPopupDestination() {
             },
             defaultValue: 1.0,
           ),
+          // 底部跳转按钮排：上 / 下一个词典、词条，到顶 / 到底（反馈 MDu3nqGVHc 方案 A）。
+          // 默认开；只有一个词条且内容放得下时本来就不出现。
+          SettingsSwitchItem(
+            id: 'lookup.popup_nav_buttons',
+            title: t.popup_nav_buttons,
+            subtitle: t.popup_nav_buttons_hint,
+            icon: FushiIcons.swapVert,
+            value: (SettingsContext settingsContext) =>
+                settingsContext.prefs.popupNavButtons,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await settingsContext.prefs.setPopupNavButtons(value);
+              settingsContext.refresh();
+            },
+            defaultValue: true,
+          ),
           // 墨水屏「瞬时滚动」+ 两个步长旋钮。同时经 ReaderPlacement 出现在阅读器快捷
           // 设置的查词段（墨水屏用户是在书里查词时才发现步长不合手，不该为此退出阅读器
           // 去翻全局设置）。步长只在开关开启时展示；滚轮 / 触摸各一个（默认值本就不同，
@@ -441,6 +460,7 @@ SettingsDestination _buildLookupPopupDestination() {
             // 阅读设置面板（Android 上压着正文平台视图拖动掉帧）。
             commitOnRelease: true,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 18),
+            visibleParentId: 'lookup.popup_instant_scroll',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.popupInstantScroll,
             value: (SettingsContext settingsContext) =>
@@ -468,6 +488,7 @@ SettingsDestination _buildLookupPopupDestination() {
             // 阅读设置面板（Android 上压着正文平台视图拖动掉帧）。
             commitOnRelease: true,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 19),
+            visibleParentId: 'lookup.popup_instant_scroll',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.popupInstantScroll,
             value: (SettingsContext settingsContext) =>
@@ -518,6 +539,13 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 0.1,
             max: 1,
             divisions: 9,
+            // 与弹窗启用滑动同一判据：鼠标半边与触摸半边任一开着就在用这个灵敏度。
+            // 桌面未设过时鼠标半边默认关、触摸半边默认开（BUG-2770），只看前者会让
+            // Windows 触屏机能横滑关弹窗、却找不到灵敏度。
+            visibleParentId: 'reading_controls.enable_swipe_to_close',
+            visible: (SettingsContext settingsContext) =>
+                settingsContext.readerSource.enableSwipeToClose ||
+                settingsContext.readerSource.enableTouchSwipeToClose,
             // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
             // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
             commitOnRelease: true,
@@ -676,370 +704,11 @@ SettingsDestination buildLookupDestination() {
           buildRemoteDictionaryLookupItem(),
         ],
       ),
-      // 词典翻阅（spec 2026-12-10-mdx-browse-mode §7.4，设计稿 ④-②）。
-      if (kDictBrowseFeatureEnabled)
-        SettingsSection(
-          id: 'lookup.section.dict_browse',
-          presentation: SettingsSectionPresentation.alwaysExpanded,
-          title: t.dict_browse_settings_section,
-          items: <SettingsItem>[
-            SettingsSegmentedItem<DictionaryPageMode>(
-              id: 'lookup.dict_browse_open_mode',
-              title: t.dict_browse_open_mode_title,
-              subtitle: t.dict_browse_open_mode_hint,
-              icon: FushiIcons.books,
-              options: <SettingsSegmentOption<DictionaryPageMode>>[
-                SettingsSegmentOption<DictionaryPageMode>(
-                  value: DictionaryPageMode.lookup,
-                  label: t.dict_browse_mode_lookup,
-                ),
-                SettingsSegmentOption<DictionaryPageMode>(
-                  value: DictionaryPageMode.browse,
-                  label: t.dict_browse_mode_browse,
-                ),
-              ],
-              selected: (SettingsContext c) => c.prefs.dictBrowseOpenMode,
-              onChanged: (SettingsContext c, DictionaryPageMode value) async {
-                await c.prefs.setDictBrowseOpenMode(value);
-                c.refresh();
-              },
-              defaultValue: DictionaryPageMode.lookup,
-            ),
-            SettingsSegmentedItem<String>(
-              id: 'lookup.dict_browse_default_dictionary',
-              dropdown: true,
-              title: t.dict_browse_default_dictionary,
-              icon: FushiIcons.dictionary,
-              options: <SettingsSegmentOption<String>>[
-                SettingsSegmentOption<String>(
-                  value: '',
-                  label: t.dict_browse_default_dictionary_auto,
-                ),
-              ],
-              optionsBuilder: (SettingsContext c) =>
-                  <SettingsSegmentOption<String>>[
-                    SettingsSegmentOption<String>(
-                      value: '',
-                      label: t.dict_browse_default_dictionary_auto,
-                    ),
-                    for (final Dictionary d
-                        in c.ref
-                            .read(dictionaryRepositoryProvider)
-                            .dictionaries)
-                      // 本机导入都以 formatKey 'yomichan' 落库，认不出 MDX；列出全部
-                      // 词条词典，选了不能翻阅的就退回「按词典顺序的第一本」。
-                      if (d.type == DictionaryType.term)
-                        SettingsSegmentOption<String>(
-                          value: d.name,
-                          label: d.effectiveDisplayName,
-                        ),
-                  ],
-              selected: (SettingsContext c) =>
-                  c.prefs.dictBrowseDefaultDictionary,
-              onChanged: (SettingsContext c, String value) async {
-                await c.prefs.setDictBrowseDefaultDictionary(value);
-                c.refresh();
-              },
-              defaultValue: '',
-            ),
-            SettingsSwitchItem(
-              id: 'lookup.dict_browse_vertical_enabled',
-              title: t.dict_browse_vertical_enabled,
-              subtitle: t.dict_browse_vertical_enabled_hint,
-              icon: FushiIcons.textVertical,
-              value: (SettingsContext c) => c.prefs.dictBrowseVerticalEnabled,
-              onChanged: (SettingsContext c, bool value) async {
-                await c.prefs.setDictBrowseVerticalEnabled(value);
-                c.refresh();
-              },
-              defaultValue: true,
-            ),
-          ],
-        ),
-      // 查词页自己的输入与结果行为，与「在正文里怎么触发查词」分开。
-      SettingsSection(
-        id: 'lookup.section.lookup_page',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_lookup_section_lookup_page,
-        items: <SettingsItem>[
-          SettingsSwitchItem(
-            id: 'lookup.auto_search',
-            title: t.auto_search,
-            subtitle: t.settings_lookup_auto_search_hint,
-            icon: Icons.manage_search_outlined,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.autoSearchEnabled,
-            onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleAutoSearchEnabled();
-              settingsContext.refresh();
-            },
-            defaultValue: true,
-          ),
-          // 一等数字项：负值经 min:0 夹取（旧散装字段把负值回退成默认值——语义
-          // 收敛为「非负」，正常正值写穿完全一致）。解析失败不写（新数字项契约）。
-          SettingsNumberItem(
-            id: 'lookup.auto_search_debounce_delay',
-            title: t.auto_search_debounce_delay,
-            subtitle: t.settings_lookup_debounce_hint,
-            icon: Icons.timer_outlined,
-            integer: true,
-            min: 0,
-            suffixText: t.unit_milliseconds,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.searchDebounceDelay,
-            resetValue: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.defaultSearchDebounceDelay,
-            onChanged: (SettingsContext settingsContext, num value) {
-              settingsContext.appModel.prefsRepo.setSearchDebounceDelay(
-                value.toInt(),
-              );
-              settingsContext.refresh();
-            },
-          ),
-          // 反馈 cczhbM7ZOI：进入查词页 / 清空查询时自动弹键盘（BUG-2687 的有意行为）。
-          // 默认开（原行为）；关掉后只有点搜索框才聚焦 / 弹键盘。桌面上同一判据管
-          // 「自动聚焦」，所以不按平台隐藏。
-          SettingsSwitchItem(
-            id: 'lookup.page_auto_show_keyboard',
-            title: t.lookup_page_auto_show_keyboard,
-            subtitle: t.lookup_page_auto_show_keyboard_hint,
-            icon: FushiIcons.keyboard,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.lookupPageAutoShowKeyboard,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setLookupPageAutoShowKeyboard(value);
-              settingsContext.refresh();
-            },
-            defaultValue: true,
-          ),
-          // 反馈 3D-JH966Kr：查词页结果顶部下拉 = 清空查询回到历史。默认开（原行为），
-          // 往上翻结果顶到头被甩回历史的用户可以关掉。
-          SettingsSwitchItem(
-            id: 'lookup.page_pull_to_clear',
-            title: t.lookup_page_pull_to_clear,
-            subtitle: t.lookup_page_pull_to_clear_hint,
-            icon: FushiIcons.arrowDown,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.lookupPagePullToClear,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setLookupPagePullToClear(
-                value,
-              );
-              settingsContext.refresh();
-            },
-            defaultValue: true,
-          ),
-          SettingsNumberItem(
-            id: 'lookup.maximum_terms',
-            title: t.maximum_terms,
-            subtitle: t.settings_lookup_maximum_terms_hint,
-            icon: Icons.format_list_numbered_outlined,
-            integer: true,
-            min: 0,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.maximumTerms,
-            resetValue: (SettingsContext settingsContext) =>
-                settingsContext.appModel.defaultMaximumDictionaryTermsInResult,
-            onChanged: (SettingsContext settingsContext, num value) {
-              // 不清查词缓存：条数上限本来就在缓存键里（buildSearchCacheKey /
-              // buildFfiLookupCacheKey），新值查的是新键，旧键的结果由 LRU 自然淘汰。
-              settingsContext.appModel.prefsRepo.setMaximumTerms(value.toInt());
-              settingsContext.refresh();
-            },
-          ),
-          // 词典扫描窗口（反馈 ezCjUoU2QM）：查词、整词高亮长度、分词共用一个值
-          // （FushiDicts.scanLength 经偏好读取）。改窗口不清任何缓存：查词结果缓存、
-          // 弹窗缓存、引擎 isolate 的原始结果缓存、分词缓存的键全都带窗口
-          // （scanLengthCacheSuffix / TokenizationService 的键），新窗口查的是新键，
-          // 旧窗口的条目由 LRU 自然淘汰。
-          SettingsNumberItem(
-            id: 'lookup.scan_length',
-            title: t.settings_lookup_scan_length_title,
-            subtitle: t.settings_lookup_scan_length_hint,
-            icon: Icons.straighten_outlined,
-            integer: true,
-            min: FushiDicts.minScanLength,
-            max: FushiDicts.maxScanLength,
-            // 显示当前查词语言下的生效值；恢复默认 = 清掉手动设置、回到按语言的
-            // 出厂值（英语 32、其余 16），不写死一个数。
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.lookupScanLengthFor(null),
-            resetValue: (SettingsContext settingsContext) =>
-                FushiDicts.defaultScanLengthFor(
-                  settingsContext.appModel.effectiveLookupLanguage(),
-                ),
-            onReset: (SettingsContext settingsContext) async {
-              await settingsContext.appModel.prefsRepo.clearLookupScanLength();
-            },
-            onChanged: (SettingsContext settingsContext, num value) async {
-              await settingsContext.appModel.prefsRepo.setLookupScanLength(
-                value.toInt(),
-              );
-              settingsContext.refresh();
-            },
-          ),
-          // 查词输入框希望输入法切到哪种语言。默认未设置 = 不碰用户的系统输入法
-          // 状态（桌面端切输入法是改系统全局状态，会漏到别的 app，不该默认开）。
-          //
-          // 这**不是**「查词的目标语言」：查词流水线语言无关，`targetLanguage` 那个
-          // 假抽象已删且有守卫钉着（见 preferences_repository 的 lookupImeLanguage）。
-          //
-          // 语言选项复用内容语言那份（`kContentLanguageOptions`）——用户要认的是
-          // 「哪国语言」，和给书/词典指定语言是同一件事，没必要两套清单。
-          SettingsNavigationItem(
-            id: 'lookup.ime_language',
-            title: t.settings_lookup_ime_language_title,
-            // 当前值只能进 titleBuilder（渲染期求值）——塞进 title 会被设置页缓存
-            // 成陈旧文案，`settings_schema_cache_test.dart` 钉着这条。
-            titleBuilder: (SettingsContext settingsContext) {
-              final String current =
-                  settingsContext.appModel.prefsRepo.lookupImeLanguage;
-              final String label = current.isEmpty
-                  ? t.settings_lookup_ime_language_unset
-                  : contentLanguageLabelOf(current);
-              return '${t.settings_lookup_ime_language_title} · $label';
-            },
-            subtitle: t.settings_lookup_ime_language_hint,
-            icon: Icons.keyboard_alt_outlined,
-            onTap: (SettingsContext settingsContext) async {
-              final String current =
-                  settingsContext.appModel.prefsRepo.lookupImeLanguage;
-              await showContentLanguagePicker(
-                context: settingsContext.context,
-                title: t.settings_lookup_ime_language_title,
-                description: t.settings_lookup_ime_language_description,
-                current: current.isEmpty ? null : current,
-                autoDetected: '',
-                autoLabel: t.settings_lookup_ime_language_unset,
-                onSelected: (String? tag) async {
-                  await _setLookupImeLanguage(settingsContext, tag ?? '');
-                  // 选了系统里没装的输入法时说一声。否则用户设完发现「没反应」，
-                  // 而真正的原因（系统里根本没这个输入法）他无从知道——我们又不该
-                  // 替他往系统里装一个。
-                  if (tag == null) return;
-                  if (await LookupImeChannel.isLanguageAvailable(tag)) return;
-                  if (!settingsContext.context.mounted) return;
-                  _showSettingsSnackBar(
-                    settingsContext,
-                    t.settings_lookup_ime_language_unavailable,
-                  );
-                },
-              );
-            },
-            cliValue: SettingsCliValue.coded(
-              codec: ctlContentLanguageCodec,
-              read: (SettingsContext c) =>
-                  c.ref.read(preferencesRepositoryProvider).lookupImeLanguage,
-              write: _setLookupImeLanguage,
-            ),
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'lookup.section.trigger',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_lookup_section_hover,
-        items: <SettingsItem>[
-          // TODO-861②（移植 Hoshi `07b5c09`）：扫描非日文文本。关闭后选区/查词遇非
-          // 日文码点即停（不吃相邻拉丁词/数字）。默认 true = 现状，向后兼容。开着的
-          // 阅读器经 notifyReaderSettingsChanged → updateLive 热更新
-          // window.scanNonJapaneseText（BUG-2471），不必重进章节。
-          SettingsSwitchItem(
-            id: 'lookup.scan_non_japanese',
-            title: t.scan_non_japanese_text,
-            subtitle: t.scan_non_japanese_text_hint,
-            icon: Icons.language_outlined,
-            // 已经 live 推到开着的阅读器（见上），读小说时遇到夹杂英文的段落就近切。
-            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 21),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.scanNonJapaneseText,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setScanNonJapaneseText(
-                value,
-              );
-              notifyReaderSettingsChanged(settingsContext);
-            },
-            defaultValue: true,
-          ),
-          // TODO-756b：“鼠标悬停即自动查词”。开启后无需按住 Shift，鼠标悬停在字幕/正文
-          // 字符上即查词（与 TODO-756a 的 Shift-悬停同链路）；关闭退回 756a 的 Shift+悬停。
-          // 悬停是桌面鼠标行为、移动端无 OS hover，故仅桌面显示（DesktopLookupService.isDesktop）。
-          SettingsSwitchItem(
-            id: 'lookup.hover_auto_lookup',
-            title: t.hover_auto_lookup,
-            subtitle: t.hover_auto_lookup_hint,
-            icon: Icons.ads_click_outlined,
-            visible: (SettingsContext settingsContext) =>
-                DesktopLookupService.isDesktop,
-            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 15),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.hoverAutoLookup,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.readerSource.setHoverAutoLookup(
-                value: value,
-              );
-              // galgame Hook 台词浮窗是独立 native 窗口，读不到 Dart 侧偏好：不 live
-              // 推一次，用户得关掉浮窗重开才生效（阅读器 / 视频页由
-              // notifyReaderSettingsChanged 覆盖，浮窗不在那条链路上）。
-              await GalHookTextOverlayController.instance
-                  .applyHoverAutoLookupFromPreferences();
-              notifyReaderSettingsChanged(settingsContext);
-            },
-            defaultValue: false,
-          ),
-          // 悬停查词按住哪个键（浏览器扩展 / Yomitan 同款可选）。与上面的「悬停即查词」
-          // 并存：那个开着就不用按键。
-          SettingsSegmentedItem<String>(
-            id: 'lookup.hover_lookup_modifier',
-            dropdown: true,
-            title: t.hover_lookup_modifier,
-            subtitle: t.hover_lookup_modifier_hint,
-            icon: FushiIcons.keyboard,
-            visible: (SettingsContext settingsContext) =>
-                DesktopLookupService.isDesktop,
-            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 26),
-            options: <SettingsSegmentOption<String>>[
-              for (final HoverLookupModifier m in HoverLookupModifier.values)
-                SettingsSegmentOption<String>(
-                  value: m.storageKey,
-                  label: m.label,
-                ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.hoverLookupModifier.storageKey,
-            onChanged: (SettingsContext settingsContext, String value) async {
-              await settingsContext.readerSource.setHoverLookupModifier(
-                HoverLookupModifier.fromStorage(value),
-              );
-              notifyReaderSettingsChanged(settingsContext);
-            },
-            defaultValue: HoverLookupModifier.shift.storageKey,
-          ),
-          // 悬停查词的收尾动作：鼠标离开字幕与查词浮层即自动关浮层 + 恢复播放，免去
-          // 「再点一下空白」。只作用于悬停发起的查词会话（点击查词不受影响），故与上面
-          // 的悬停开关同组、同走桌面门控（移动端无 OS hover，这条永远不会触发）。
-          SettingsSwitchItem(
-            id: 'lookup.resume_on_lookup_leave',
-            title: t.lookup_hover_leave_resume,
-            subtitle: t.lookup_hover_leave_resume_hint,
-            icon: Icons.play_circle_outline,
-            visible: (SettingsContext settingsContext) =>
-                DesktopLookupService.isDesktop,
-            // 不投影进阅读器快捷设置（无 ReaderPlacement）：这条只管视频页悬停查词的
-            // 收尾，阅读器正文没有「继续播放」可言。
-            value: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.resumeOnLookupLeave,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.readerSource.setResumeOnLookupLeave(
-                value: value,
-              );
-              notifyReaderSettingsChanged(settingsContext);
-            },
-            defaultValue: true,
-          ),
-        ],
-      ),
+      // 词典翻阅（spec 2026-12-10-mdx-browse-mode §7.4，设计稿 ④-②）。默认收起。
+      if (kDictBrowseFeatureEnabled) _lookupDictBrowseSection(),
+      // 查词页自己的输入与结果行为，与「在正文里怎么触发查词」分开。默认收起。
+      _lookupPageSection(),
+      _lookupTriggerSection(),
       SettingsSection(
         id: 'lookup.section.content',
         presentation: SettingsSectionPresentation.alwaysExpanded,
@@ -1075,6 +744,7 @@ SettingsDestination buildLookupDestination() {
             title: t.popup_auto_expand_dictionaries,
             subtitle: t.popup_auto_expand_dictionaries_hint,
             icon: Icons.unfold_more_outlined,
+            visibleParentId: 'lookup.collapse_dictionaries',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.collapseDictionaries,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 23),
@@ -1330,6 +1000,7 @@ SettingsDestination buildLookupDestination() {
             title: t.lookup_resume_restart_sentence,
             subtitle: t.lookup_resume_restart_sentence_hint,
             icon: FushiIcons.replay,
+            visibleParentId: 'lookup.pause_on_lookup',
             visible: (SettingsContext settingsContext) =>
                 settingsContext.readerSource.pauseOnLookup,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 16),
@@ -1360,147 +1031,8 @@ SettingsDestination buildLookupDestination() {
         ],
       ),
       // 应用外查词（全局热键 / 悬浮窗）只有桌面端有：抓取上下文、辅助功能授权、
-      // app 外查词窗尺寸与防截屏都只作用于那个独立窗口，集中放一处。
-      SettingsSection(
-        id: 'lookup.section.outside_app',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_lookup_section_outside_app,
-        footer: t.settings_lookup_outside_app_footer,
-        items: <SettingsItem>[
-          // TODO-1030 M0：全局查词（应用外）抓取选中文本周围上下文句。开启后按热键
-          // 查词时，除选中词外还经 UI Automation 读取前台应用选区前后各约 600 字，裁出
-          // 当前句在弹窗展示（Yomitan {sentence} 风格）。隐私敏感——读前台应用文本，
-          // 默认关闭；关闭时只用剪贴板拿到的纯选中串（现状）。三个桌面端都有对应能力
-          // （Windows UIA / macOS AX / Linux AT-SPI），故仅桌面
-          // （DesktopLookupService.isDesktop）显示。
-          SettingsSwitchItem(
-            id: 'lookup.global_context_capture',
-            title: t.global_context_capture,
-            subtitle: t.global_context_capture_hint,
-            icon: Icons.short_text_outlined,
-            visible: (SettingsContext settingsContext) =>
-                DesktopLookupService.isDesktop,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.globalContextCaptureEnabled,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setGlobalContextCaptureEnabled(value);
-              settingsContext.refresh();
-            },
-            defaultValue: false,
-          ),
-          // macOS：读取 / 复制其它应用的选区（AX 读选区、合成 ⌘C）都要「辅助功能」
-          // 授权；未授权时旧行为会退化为只查当前剪贴板文本。设置页和第一次
-          // 明确触发全局查词时会弹系统授权提示，应用启动时不主动打扰用户。
-          SettingsActionItem(
-            id: 'lookup.accessibility_permission',
-            title: t.lookup_accessibility_permission_request,
-            subtitle: t.lookup_accessibility_permission_hint,
-            icon: Icons.accessibility_new_outlined,
-            visible: (SettingsContext settingsContext) =>
-                SelectionCapture.needsAccessibilityTrust,
-            cli: SettingsCliAction(
-              run: (SettingsContext c, Map<String, String> args) async =>
-                  <String, Object?>{
-                    'trusted':
-                        await SelectionCapture.requestAccessibilityTrust(),
-                  },
-            ),
-            onTap: (SettingsContext settingsContext) async {
-              final bool trusted =
-                  await SelectionCapture.requestAccessibilityTrust();
-              _showSettingsSnackBar(
-                settingsContext,
-                trusted
-                    ? t.lookup_accessibility_permission_granted
-                    : t.lookup_accessibility_permission_missing,
-              );
-            },
-          ),
-          // 弹窗尺寸精细化：app 外覆盖查词窗独立尺寸开关 + 仅在开启时展示的宽/高滑杆。
-          // 关闭时跟随上面的 app 内最大宽高（overlayLookupEffectiveSize 解析）。
-          SettingsSwitchItem(
-            id: 'lookup.overlay_lookup_independent_size',
-            title: t.overlay_lookup_independent_size,
-            subtitle: t.overlay_lookup_independent_size_hint,
-            icon: Icons.open_in_new_outlined,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setOverlayLookupIndependentSize(value);
-              settingsContext.refresh();
-            },
-            defaultValue: false,
-          ),
-          SettingsSliderItem(
-            id: 'lookup.overlay_lookup_max_width',
-            titleReadout: true,
-            title: t.overlay_lookup_max_width,
-            icon: Icons.open_in_full_outlined,
-            min: 250,
-            max: 2000,
-            divisions: 175,
-            visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.overlayLookupMaxWidth,
-            label: (double value) => value.round().toString(),
-            onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.prefsRepo.setOverlayLookupMaxWidth(
-                value,
-              );
-              settingsContext.refresh();
-            },
-            defaultValue: kLookupPopupDefaultWidth,
-          ),
-          SettingsSliderItem(
-            id: 'lookup.overlay_lookup_max_height',
-            titleReadout: true,
-            title: t.overlay_lookup_max_height,
-            icon: Icons.height_outlined,
-            min: 200,
-            max: 1600,
-            divisions: 140,
-            visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.overlayLookupMaxHeight,
-            label: (double value) => value.round().toString(),
-            onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.prefsRepo.setOverlayLookupMaxHeight(
-                value,
-              );
-              settingsContext.refresh();
-            },
-            defaultValue: kLookupPopupDefaultHeight,
-          ),
-          // 防截屏（用户诉求）：桌面查词浮窗经 native
-          // SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) 从截图/录屏/串流中
-          // 排除。默认关（用户要求，2026-07）。Windows / macOS 有，X11 没有（canBlockCapture）。
-          // 写穿 pref（存储键沿用历史名 clipboard_panel_block_capture）后经
-          // GlobalLookupController.applyBlockCapture 即时重应用到覆盖窗；native 侧
-          // 记值并在窗口重建后自动重加，不新起并行机制。
-          SettingsSwitchItem(
-            id: 'lookup.block_capture',
-            title: t.lookup_block_capture,
-            subtitle: t.lookup_block_capture_hint,
-            icon: Icons.shield_outlined,
-            visible: (SettingsContext settingsContext) =>
-                GlobalLookupController.canBlockCapture,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.lookupBlockCapture,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setLookupBlockCapture(
-                value,
-              );
-              await GlobalLookupController.instance.applyBlockCapture(value);
-              settingsContext.refresh();
-            },
-            defaultValue: false,
-          ),
-        ],
-      ),
+      // app 外查词窗尺寸与防截屏都只作用于那个独立窗口，集中放一处。默认收起。
+      _lookupOutsideAppSection(),
       // 文本钩子：接收 Textractor / mpv / agent 推来的文本并查词。
       SettingsSection(
         id: 'lookup.section.integrations',
@@ -1512,6 +1044,7 @@ SettingsDestination buildLookupDestination() {
             title: t.texthooker_enabled,
             subtitle: t.texthooker_enabled_hint,
             icon: Icons.sensors_outlined,
+            defaultValue: false,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.texthookerEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -1535,6 +1068,9 @@ SettingsDestination buildLookupDestination() {
             title: t.texthooker_urls,
             subtitle: t.texthooker_urls_hint,
             icon: FushiIcons.link,
+            visibleParentId: 'lookup.texthooker',
+            visible: (SettingsContext settingsContext) =>
+                settingsContext.prefs.texthookerEnabled,
             placeholder: TexthookerWsClient.defaultUrls.join(', '),
             keyboardType: TextInputType.url,
             debounce: const Duration(milliseconds: 800),
@@ -1562,6 +1098,493 @@ SettingsDestination buildLookupDestination() {
     ],
   );
 }
+
+SettingsSection _lookupDictBrowseSection() => SettingsSection(
+  id: 'lookup.section.dict_browse',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.dict_browse_settings_section,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_lookupDictBrowseSection(), c),
+  items: <SettingsItem>[
+    SettingsSegmentedItem<DictionaryPageMode>(
+      id: 'lookup.dict_browse_open_mode',
+      title: t.dict_browse_open_mode_title,
+      subtitle: t.dict_browse_open_mode_hint,
+      icon: FushiIcons.books,
+      options: <SettingsSegmentOption<DictionaryPageMode>>[
+        SettingsSegmentOption<DictionaryPageMode>(
+          value: DictionaryPageMode.lookup,
+          label: t.dict_browse_mode_lookup,
+        ),
+        SettingsSegmentOption<DictionaryPageMode>(
+          value: DictionaryPageMode.browse,
+          label: t.dict_browse_mode_browse,
+        ),
+      ],
+      selected: (SettingsContext c) => c.prefs.dictBrowseOpenMode,
+      onChanged: (SettingsContext c, DictionaryPageMode value) async {
+        await c.prefs.setDictBrowseOpenMode(value);
+        c.refresh();
+      },
+      defaultValue: DictionaryPageMode.lookup,
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'lookup.dict_browse_default_dictionary',
+      dropdown: true,
+      title: t.dict_browse_default_dictionary,
+      icon: FushiIcons.dictionary,
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: '',
+          label: t.dict_browse_default_dictionary_auto,
+        ),
+      ],
+      optionsBuilder: (SettingsContext c) => <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: '',
+          label: t.dict_browse_default_dictionary_auto,
+        ),
+        for (final Dictionary d
+            in c.ref.read(dictionaryRepositoryProvider).dictionaries)
+          // 本机导入都以 formatKey 'yomichan' 落库，认不出 MDX；列出全部
+          // 词条词典，选了不能翻阅的就退回「按词典顺序的第一本」。
+          if (d.type == DictionaryType.term)
+            SettingsSegmentOption<String>(
+              value: d.name,
+              label: d.effectiveDisplayName,
+            ),
+      ],
+      selected: (SettingsContext c) => c.prefs.dictBrowseDefaultDictionary,
+      onChanged: (SettingsContext c, String value) async {
+        await c.prefs.setDictBrowseDefaultDictionary(value);
+        c.refresh();
+      },
+      defaultValue: '',
+    ),
+  ],
+);
+
+SettingsSection _lookupPageSection() => SettingsSection(
+  id: 'lookup.section.lookup_page',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_lookup_section_lookup_page,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_lookupPageSection(), c),
+  items: <SettingsItem>[
+    SettingsSwitchItem(
+      id: 'lookup.auto_search',
+      title: t.auto_search,
+      subtitle: t.settings_lookup_auto_search_hint,
+      icon: Icons.manage_search_outlined,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.autoSearchEnabled,
+      onChanged: (SettingsContext settingsContext, bool value) {
+        settingsContext.appModel.prefsRepo.toggleAutoSearchEnabled();
+        settingsContext.refresh();
+      },
+      defaultValue: true,
+    ),
+    // 一等数字项：负值经 min:0 夹取（旧散装字段把负值回退成默认值——语义
+    // 收敛为「非负」，正常正值写穿完全一致）。解析失败不写（新数字项契约）。
+    SettingsNumberItem(
+      id: 'lookup.auto_search_debounce_delay',
+      title: t.auto_search_debounce_delay,
+      subtitle: t.settings_lookup_debounce_hint,
+      icon: Icons.timer_outlined,
+      visibleParentId: 'lookup.auto_search',
+      visible: (SettingsContext settingsContext) =>
+          settingsContext.prefs.autoSearchEnabled,
+      integer: true,
+      min: 0,
+      suffixText: t.unit_milliseconds,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.searchDebounceDelay,
+      resetValue: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.defaultSearchDebounceDelay,
+      onChanged: (SettingsContext settingsContext, num value) {
+        settingsContext.appModel.prefsRepo.setSearchDebounceDelay(
+          value.toInt(),
+        );
+        settingsContext.refresh();
+      },
+    ),
+    // 反馈 cczhbM7ZOI：进入查词页 / 清空查询时自动弹键盘（BUG-2687 的有意行为）。
+    // 默认开（原行为）；关掉后只有点搜索框才聚焦 / 弹键盘。桌面上同一判据管
+    // 「自动聚焦」，所以不按平台隐藏。
+    SettingsSwitchItem(
+      id: 'lookup.page_auto_show_keyboard',
+      title: t.lookup_page_auto_show_keyboard,
+      subtitle: t.lookup_page_auto_show_keyboard_hint,
+      icon: FushiIcons.keyboard,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.lookupPageAutoShowKeyboard,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setLookupPageAutoShowKeyboard(
+          value,
+        );
+        settingsContext.refresh();
+      },
+      defaultValue: true,
+    ),
+    // 反馈 3D-JH966Kr：查词页结果顶部下拉 = 清空查询回到历史。默认开（原行为），
+    // 往上翻结果顶到头被甩回历史的用户可以关掉。
+    SettingsSwitchItem(
+      id: 'lookup.page_pull_to_clear',
+      title: t.lookup_page_pull_to_clear,
+      subtitle: t.lookup_page_pull_to_clear_hint,
+      icon: FushiIcons.arrowDown,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.lookupPagePullToClear,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setLookupPagePullToClear(
+          value,
+        );
+        settingsContext.refresh();
+      },
+      defaultValue: true,
+    ),
+    SettingsNumberItem(
+      id: 'lookup.maximum_terms',
+      title: t.maximum_terms,
+      subtitle: t.settings_lookup_maximum_terms_hint,
+      icon: Icons.format_list_numbered_outlined,
+      integer: true,
+      min: 0,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.maximumTerms,
+      resetValue: (SettingsContext settingsContext) =>
+          settingsContext.appModel.defaultMaximumDictionaryTermsInResult,
+      onChanged: (SettingsContext settingsContext, num value) {
+        // 不清查词缓存：条数上限本来就在缓存键里（buildSearchCacheKey /
+        // buildFfiLookupCacheKey），新值查的是新键，旧键的结果由 LRU 自然淘汰。
+        settingsContext.appModel.prefsRepo.setMaximumTerms(value.toInt());
+        settingsContext.refresh();
+      },
+    ),
+    // 词典扫描窗口（反馈 ezCjUoU2QM）：查词、整词高亮长度、分词共用一个值
+    // （FushiDicts.scanLength 经偏好读取）。改窗口不清任何缓存：查词结果缓存、
+    // 弹窗缓存、引擎 isolate 的原始结果缓存、分词缓存的键全都带窗口
+    // （scanLengthCacheSuffix / TokenizationService 的键），新窗口查的是新键，
+    // 旧窗口的条目由 LRU 自然淘汰。
+    SettingsNumberItem(
+      id: 'lookup.scan_length',
+      title: t.settings_lookup_scan_length_title,
+      subtitle: t.settings_lookup_scan_length_hint,
+      icon: Icons.straighten_outlined,
+      integer: true,
+      min: FushiDicts.minScanLength,
+      max: FushiDicts.maxScanLength,
+      // 显示当前查词语言下的生效值；恢复默认 = 清掉手动设置、回到按语言的
+      // 出厂值（英语 32、其余 16），不写死一个数。
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.lookupScanLengthFor(null),
+      resetValue: (SettingsContext settingsContext) =>
+          FushiDicts.defaultScanLengthFor(
+            settingsContext.appModel.effectiveLookupLanguage(),
+          ),
+      onReset: (SettingsContext settingsContext) async {
+        await settingsContext.appModel.prefsRepo.clearLookupScanLength();
+      },
+      onChanged: (SettingsContext settingsContext, num value) async {
+        await settingsContext.appModel.prefsRepo.setLookupScanLength(
+          value.toInt(),
+        );
+        settingsContext.refresh();
+      },
+    ),
+    // 查词输入框希望输入法切到哪种语言。默认未设置 = 不碰用户的系统输入法
+    // 状态（桌面端切输入法是改系统全局状态，会漏到别的 app，不该默认开）。
+    //
+    // 这**不是**「查词的目标语言」：查词流水线语言无关，`targetLanguage` 那个
+    // 假抽象已删且有守卫钉着（见 preferences_repository 的 lookupImeLanguage）。
+    //
+    // 语言选项复用内容语言那份（`kContentLanguageOptions`）——用户要认的是
+    // 「哪国语言」，和给书/词典指定语言是同一件事，没必要两套清单。
+    SettingsNavigationItem(
+      id: 'lookup.ime_language',
+      title: t.settings_lookup_ime_language_title,
+      // 当前值只能进 titleBuilder（渲染期求值）——塞进 title 会被设置页缓存
+      // 成陈旧文案，`settings_schema_cache_test.dart` 钉着这条。
+      titleBuilder: (SettingsContext settingsContext) {
+        final String current =
+            settingsContext.appModel.prefsRepo.lookupImeLanguage;
+        final String label = current.isEmpty
+            ? t.settings_lookup_ime_language_unset
+            : contentLanguageLabelOf(current);
+        return '${t.settings_lookup_ime_language_title} · $label';
+      },
+      subtitle: t.settings_lookup_ime_language_hint,
+      icon: Icons.keyboard_alt_outlined,
+      onTap: (SettingsContext settingsContext) async {
+        final String current =
+            settingsContext.appModel.prefsRepo.lookupImeLanguage;
+        await showContentLanguagePicker(
+          context: settingsContext.context,
+          title: t.settings_lookup_ime_language_title,
+          description: t.settings_lookup_ime_language_description,
+          current: current.isEmpty ? null : current,
+          autoDetected: '',
+          autoLabel: t.settings_lookup_ime_language_unset,
+          onSelected: (String? tag) async {
+            await _setLookupImeLanguage(settingsContext, tag ?? '');
+            // 选了系统里没装的输入法时说一声。否则用户设完发现「没反应」，
+            // 而真正的原因（系统里根本没这个输入法）他无从知道——我们又不该
+            // 替他往系统里装一个。
+            if (tag == null) return;
+            if (await LookupImeChannel.isLanguageAvailable(tag)) return;
+            if (!settingsContext.context.mounted) return;
+            _showSettingsSnackBar(
+              settingsContext,
+              t.settings_lookup_ime_language_unavailable,
+            );
+          },
+        );
+      },
+      cliValue: SettingsCliValue.coded(
+        codec: ctlContentLanguageCodec,
+        read: (SettingsContext c) =>
+            c.ref.read(preferencesRepositoryProvider).lookupImeLanguage,
+        write: _setLookupImeLanguage,
+      ),
+    ),
+  ],
+);
+
+SettingsSection _lookupTriggerSection() => SettingsSection(
+  id: 'lookup.section.trigger',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_lookup_section_hover,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_lookupTriggerSection(), c),
+  items: <SettingsItem>[
+    // TODO-861②（移植 Hoshi `07b5c09`）：扫描非日文文本。关闭后选区/查词遇非
+    // 日文码点即停（不吃相邻拉丁词/数字）。默认 true = 现状，向后兼容。开着的
+    // 阅读器经 notifyReaderSettingsChanged → updateLive 热更新
+    // window.scanNonJapaneseText（BUG-2471），不必重进章节。
+    SettingsSwitchItem(
+      id: 'lookup.scan_non_japanese',
+      title: t.scan_non_japanese_text,
+      subtitle: t.scan_non_japanese_text_hint,
+      icon: Icons.language_outlined,
+      // 已经 live 推到开着的阅读器（见上），读小说时遇到夹杂英文的段落就近切。
+      reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 21),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.scanNonJapaneseText,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setScanNonJapaneseText(value);
+        notifyReaderSettingsChanged(settingsContext);
+      },
+      defaultValue: true,
+    ),
+    // TODO-756b：“鼠标悬停即自动查词”。开启后无需按住 Shift，鼠标悬停在字幕/正文
+    // 字符上即查词（与 TODO-756a 的 Shift-悬停同链路）；关闭退回 756a 的 Shift+悬停。
+    // 悬停是桌面鼠标行为、移动端无 OS hover，故仅桌面显示（DesktopLookupService.isDesktop）。
+    SettingsSwitchItem(
+      id: 'lookup.hover_auto_lookup',
+      title: t.hover_auto_lookup,
+      subtitle: t.hover_auto_lookup_hint,
+      icon: Icons.ads_click_outlined,
+      visible: (SettingsContext settingsContext) =>
+          DesktopLookupService.isDesktop,
+      reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 15),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.readerSource.hoverAutoLookup,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.readerSource.setHoverAutoLookup(value: value);
+        // galgame Hook 台词浮窗是独立 native 窗口，读不到 Dart 侧偏好：不 live
+        // 推一次，用户得关掉浮窗重开才生效（阅读器 / 视频页由
+        // notifyReaderSettingsChanged 覆盖，浮窗不在那条链路上）。
+        await GalHookTextOverlayController.instance
+            .applyHoverAutoLookupFromPreferences();
+        notifyReaderSettingsChanged(settingsContext);
+      },
+      defaultValue: false,
+    ),
+    // 悬停查词按住哪个键（浏览器扩展 / Yomitan 同款可选）。与上面的「悬停即查词」
+    // 并存：那个开着就不用按键。
+    SettingsSegmentedItem<String>(
+      id: 'lookup.hover_lookup_modifier',
+      dropdown: true,
+      title: t.hover_lookup_modifier,
+      subtitle: t.hover_lookup_modifier_hint,
+      icon: FushiIcons.keyboard,
+      visible: (SettingsContext settingsContext) =>
+          DesktopLookupService.isDesktop,
+      reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 26),
+      options: <SettingsSegmentOption<String>>[
+        for (final HoverLookupModifier m in HoverLookupModifier.values)
+          SettingsSegmentOption<String>(value: m.storageKey, label: m.label),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.readerSource.hoverLookupModifier.storageKey,
+      onChanged: (SettingsContext settingsContext, String value) async {
+        await settingsContext.readerSource.setHoverLookupModifier(
+          HoverLookupModifier.fromStorage(value),
+        );
+        notifyReaderSettingsChanged(settingsContext);
+      },
+      defaultValue: HoverLookupModifier.shift.storageKey,
+    ),
+    // 悬停查词的收尾动作：鼠标离开字幕与查词浮层即自动关浮层 + 恢复播放，免去
+    // 「再点一下空白」。只作用于悬停发起的查词会话（点击查词不受影响），故与上面
+    // 的悬停开关同组、同走桌面门控（移动端无 OS hover，这条永远不会触发）。
+    SettingsSwitchItem(
+      id: 'lookup.resume_on_lookup_leave',
+      title: t.lookup_hover_leave_resume,
+      subtitle: t.lookup_hover_leave_resume_hint,
+      icon: Icons.play_circle_outline,
+      visible: (SettingsContext settingsContext) =>
+          DesktopLookupService.isDesktop,
+      // 不投影进阅读器快捷设置（无 ReaderPlacement）：这条只管视频页悬停查词的
+      // 收尾，阅读器正文没有「继续播放」可言。
+      value: (SettingsContext settingsContext) =>
+          settingsContext.readerSource.resumeOnLookupLeave,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.readerSource.setResumeOnLookupLeave(value: value);
+        notifyReaderSettingsChanged(settingsContext);
+      },
+      defaultValue: true,
+    ),
+  ],
+);
+
+SettingsSection _lookupOutsideAppSection() => SettingsSection(
+  id: 'lookup.section.outside_app',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_lookup_section_outside_app,
+  footer: t.settings_lookup_outside_app_footer,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_lookupOutsideAppSection(), c),
+  items: <SettingsItem>[
+    // TODO-1030 M0：全局查词（应用外）抓取选中文本周围上下文句。开启后按热键
+    // 查词时，除选中词外还经 UI Automation 读取前台应用选区前后各约 600 字，裁出
+    // 当前句在弹窗展示（Yomitan {sentence} 风格）。隐私敏感——读前台应用文本，
+    // 默认关闭；关闭时只用剪贴板拿到的纯选中串（现状）。三个桌面端都有对应能力
+    // （Windows UIA / macOS AX / Linux AT-SPI），故仅桌面
+    // （DesktopLookupService.isDesktop）显示。
+    SettingsSwitchItem(
+      id: 'lookup.global_context_capture',
+      title: t.global_context_capture,
+      subtitle: t.global_context_capture_hint,
+      icon: Icons.short_text_outlined,
+      visible: (SettingsContext settingsContext) =>
+          DesktopLookupService.isDesktop,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.globalContextCaptureEnabled,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setGlobalContextCaptureEnabled(
+          value,
+        );
+        settingsContext.refresh();
+      },
+      defaultValue: false,
+    ),
+    // macOS：读取 / 复制其它应用的选区（AX 读选区、合成 ⌘C）都要「辅助功能」
+    // 授权；未授权时旧行为会退化为只查当前剪贴板文本。设置页和第一次
+    // 明确触发全局查词时会弹系统授权提示，应用启动时不主动打扰用户。
+    SettingsActionItem(
+      id: 'lookup.accessibility_permission',
+      title: t.lookup_accessibility_permission_request,
+      subtitle: t.lookup_accessibility_permission_hint,
+      icon: Icons.accessibility_new_outlined,
+      visible: (SettingsContext settingsContext) =>
+          SelectionCapture.needsAccessibilityTrust,
+      cli: SettingsCliAction(
+        run: (SettingsContext c, Map<String, String> args) async =>
+            <String, Object?>{
+              'trusted': await SelectionCapture.requestAccessibilityTrust(),
+            },
+      ),
+      onTap: (SettingsContext settingsContext) async {
+        final bool trusted = await SelectionCapture.requestAccessibilityTrust();
+        _showSettingsSnackBar(
+          settingsContext,
+          trusted
+              ? t.lookup_accessibility_permission_granted
+              : t.lookup_accessibility_permission_missing,
+        );
+      },
+    ),
+    // 弹窗尺寸精细化：app 外覆盖查词窗独立尺寸开关 + 仅在开启时展示的宽/高滑杆。
+    // 关闭时跟随上面的 app 内最大宽高（overlayLookupEffectiveSize 解析）。
+    SettingsSwitchItem(
+      id: 'lookup.overlay_lookup_independent_size',
+      title: t.overlay_lookup_independent_size,
+      subtitle: t.overlay_lookup_independent_size_hint,
+      icon: Icons.open_in_new_outlined,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo
+            .setOverlayLookupIndependentSize(value);
+        settingsContext.refresh();
+      },
+      defaultValue: false,
+    ),
+    SettingsSliderItem(
+      id: 'lookup.overlay_lookup_max_width',
+      titleReadout: true,
+      title: t.overlay_lookup_max_width,
+      icon: Icons.open_in_full_outlined,
+      min: 250,
+      max: 2000,
+      divisions: 175,
+      visibleParentId: 'lookup.overlay_lookup_independent_size',
+      visible: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.overlayLookupMaxWidth,
+      label: (double value) => value.round().toString(),
+      onChanged: (SettingsContext settingsContext, double value) {
+        settingsContext.appModel.prefsRepo.setOverlayLookupMaxWidth(value);
+        settingsContext.refresh();
+      },
+      defaultValue: kLookupPopupDefaultWidth,
+    ),
+    SettingsSliderItem(
+      id: 'lookup.overlay_lookup_max_height',
+      titleReadout: true,
+      title: t.overlay_lookup_max_height,
+      icon: Icons.height_outlined,
+      min: 200,
+      max: 1600,
+      divisions: 140,
+      visibleParentId: 'lookup.overlay_lookup_independent_size',
+      visible: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.overlayLookupMaxHeight,
+      label: (double value) => value.round().toString(),
+      onChanged: (SettingsContext settingsContext, double value) {
+        settingsContext.appModel.prefsRepo.setOverlayLookupMaxHeight(value);
+        settingsContext.refresh();
+      },
+      defaultValue: kLookupPopupDefaultHeight,
+    ),
+    // 防截屏（用户诉求）：桌面查词浮窗经 native
+    // SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) 从截图/录屏/串流中
+    // 排除。默认关（用户要求，2026-07）。Windows / macOS 有，X11 没有（canBlockCapture）。
+    // 写穿 pref（存储键沿用历史名 clipboard_panel_block_capture）后经
+    // GlobalLookupController.applyBlockCapture 即时重应用到覆盖窗；native 侧
+    // 记值并在窗口重建后自动重加，不新起并行机制。
+    SettingsSwitchItem(
+      id: 'lookup.block_capture',
+      title: t.lookup_block_capture,
+      subtitle: t.lookup_block_capture_hint,
+      icon: Icons.shield_outlined,
+      visible: (SettingsContext settingsContext) =>
+          GlobalLookupController.canBlockCapture,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.lookupBlockCapture,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setLookupBlockCapture(value);
+        await GlobalLookupController.instance.applyBlockCapture(value);
+        settingsContext.refresh();
+      },
+      defaultValue: false,
+    ),
+  ],
+);
 
 /// 「管理音频来源」配置项。查词分类与 Fushi 互联分类共享同一份定义（单一真相源）：
 /// 音频来源对话框统管远端(含互联 fushiRemote)/本地音频源，逻辑上与互联相关，故两处

@@ -1,4 +1,5 @@
 import 'dart:async' show scheduleMicrotask, unawaited;
+import 'dart:collection' show ListQueue;
 import 'dart:io' show Platform;
 import 'dart:typed_data' show Float64List;
 
@@ -235,6 +236,11 @@ class _WheelEase {
   final WheelGlideSimulation? glide;
 }
 
+/// 诊断读 [TickerMode]，不登记依赖：`TickerMode.valuesOf` 会让被滚动的 Scrollable 依赖
+/// 它，之后切页（TickerMode 翻转）就换掉整个 [ScrollPosition]，正好扰动要诊断的对象。
+bool _readTickerEnabled(BuildContext context) =>
+    TickerMode.getValuesNotifier(context).value.enabled;
+
 class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
   /// 正在裁决的滚轮事件；microtask 里清空。
   PointerScrollEvent? _resolving;
@@ -262,10 +268,32 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     }
     if (event is! PointerScrollEvent) return;
     if (event.kind != PointerDeviceKind.mouse) return;
-    if (!fushiMotionEnabled(context)) return;
-    if (!_classifyCoarse(event)) return;
+    if (!fushiMotionEnabled(context)) {
+      SmoothWheelScrollDiagnostics.instance.recordSignal(
+        event,
+        outcome: 'skip_motion_off',
+        activeEases: _eases.length,
+        tickerEnabled: _readTickerEnabled(context),
+      );
+      return;
+    }
+    if (!_classifyCoarse(event)) {
+      SmoothWheelScrollDiagnostics.instance.recordSignal(
+        event,
+        outcome: 'skip_fine_pointer',
+        activeEases: _eases.length,
+        tickerEnabled: _readTickerEnabled(context),
+      );
+      return;
+    }
     _resolving = event;
     _steps.clear();
+    SmoothWheelScrollDiagnostics.instance.recordSignal(
+      event,
+      outcome: 'resolving',
+      activeEases: _eases.length,
+      tickerEnabled: _readTickerEnabled(context),
+    );
     scheduleMicrotask(() => _flush(event));
   }
 
@@ -290,14 +318,20 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
   void _onInertiaCancel() {
     _gestureIsCoarse = null;
     _lastWheelStamp = null;
+    int cancelled = 0;
     for (final MapEntry<ScrollPosition, _WheelEase> e
         in _eases.entries.toList()) {
       final ScrollPosition p = e.key;
       // 仍在补间的（不在本次取消的命中路径上）不动。
       if (p.isScrollingNotifier.value) continue;
       _eases.remove(p);
+      cancelled++;
       if (p.hasPixels && p.pixels != e.value.target) p.jumpTo(e.value.target);
     }
+    SmoothWheelScrollDiagnostics.instance.recordInertiaCancel(
+      cancelledCount: cancelled,
+      remainingEases: _eases.length,
+    );
   }
 
   bool _onScrollUpdate(ScrollUpdateNotification n) {
@@ -336,6 +370,15 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     final List<MapEntry<ScrollPosition, _WheelStep>> steps = _steps.entries
         .toList();
     _steps.clear();
+    if (steps.isEmpty) {
+      SmoothWheelScrollDiagnostics.instance.recordSignal(
+        event,
+        outcome: 'flush_no_steps',
+        activeEases: _eases.length,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
+      );
+      return;
+    }
     for (final MapEntry<ScrollPosition, _WheelStep> s in steps) {
       _ease(s.key, s.value);
     }
@@ -343,10 +386,26 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
 
   void _ease(ScrollPosition p, _WheelStep step) {
     final double delta = step.to - step.from;
-    if (delta == 0 || !p.hasContentDimensions) return;
+    if (delta == 0 || !p.hasContentDimensions) {
+      SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
+        outcome: delta == 0 ? 'skip_zero_delta' : 'skip_no_dimensions',
+        activeEases: _eases.length,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
+        delta: delta,
+      );
+      return;
+    }
     // 物理已经接管（PageView / 转盘的吸附模拟）：pointerScroll 收尾的
     // goBallistic 没回到空闲，保持原生。
-    if (p.isScrollingNotifier.value) return;
+    if (p.isScrollingNotifier.value) {
+      SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
+        outcome: 'skip_is_scrolling',
+        activeEases: _eases.length,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
+        delta: delta,
+      );
+      return;
+    }
     final bool forward = delta > 0;
     final _WheelEase? running = _eases[p];
     // 连拨同向：从尚未到达的目标继续累加，否则快速连拨会不断吃掉前一段。
@@ -384,6 +443,14 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     }
     if (target == from) {
       _eases.remove(p);
+      SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
+        outcome: 'ease_noop_target_eq_from',
+        activeEases: _eases.length,
+        tickerEnabled: mounted ? _readTickerEnabled(context) : null,
+        delta: delta,
+        from: from,
+        target: target,
+      );
       return;
     }
     // 同向连拨接续上一档当前速度；反拨从静止起步（立即响应）。
@@ -424,9 +491,27 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     }
     final _WheelEase ease = _WheelEase(target, forward, glide);
     _eases[p] = ease;
+    final bool? positionTickerEnabled = p.context.storageContext.mounted
+        ? _readTickerEnabled(p.context.storageContext)
+        : null;
+    SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
+      outcome: 'ease_started',
+      activeEases: _eases.length,
+      tickerEnabled: positionTickerEnabled,
+      delta: delta,
+      from: from,
+      target: target,
+    );
     unawaited(
       done.whenComplete(() {
-        if (identical(_eases[p], ease)) _eases.remove(p);
+        final bool removed = identical(_eases[p], ease);
+        if (removed) _eases.remove(p);
+        SmoothWheelScrollDiagnostics.instance.recordEaseEvent(
+          outcome: removed ? 'ease_done' : 'ease_superseded',
+          activeEases: _eases.length,
+          pixels: p.hasPixels ? p.pixels : null,
+          target: target,
+        );
       }),
     );
   }
@@ -474,6 +559,111 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       child: widget.child,
     ),
   );
+}
+
+/// BUG-6232 零副作用滚轮诊断环：只记录最近 [maxEntries] 条滚轮信号与补间状态，
+/// 不修改任何滚动行为。供 [JankBlackBox]（「刚才卡了」标记 / 反馈日志）附带取证，
+/// 用于现场区分：
+/// - 滚轮事件是否到达 Flutter（无记录 = 平台/路由层丢事件）
+/// - 是否被裁决跳过（`flush_no_steps` / `skip_is_scrolling` / `skip_motion_off`）
+/// - 补间是否发出但未推进（`ease_started` 后无 `ease_done` 且 `tickerMuted=true` 或
+///   `transientCallbacks=0` → `Ticker` / vsync 停摆，同时解释 PageDown 失效而拖滚动条有效）。
+class SmoothWheelScrollDiagnostics {
+  SmoothWheelScrollDiagnostics._();
+
+  static final SmoothWheelScrollDiagnostics instance =
+      SmoothWheelScrollDiagnostics._();
+
+  static const int maxEntries = 32;
+
+  final ListQueue<String> _entries = ListQueue<String>(maxEntries);
+  int _activeEases = 0;
+  bool? _lastTickerEnabled;
+
+  void recordSignal(
+    PointerScrollEvent event, {
+    required String outcome,
+    required int activeEases,
+    bool? tickerEnabled,
+  }) {
+    _activeEases = activeEases;
+    if (tickerEnabled != null) _lastTickerEnabled = tickerEnabled;
+    final Offset d = event.scrollDelta;
+    _push(
+      '$outcome dx=${d.dx.toStringAsFixed(1)} dy=${d.dy.toStringAsFixed(1)} '
+      'eases=$activeEases ticker=${_fmtBool(tickerEnabled)} '
+      '${_schedulerTag()}',
+    );
+  }
+
+  void recordEaseEvent({
+    required String outcome,
+    required int activeEases,
+    bool? tickerEnabled,
+    double? delta,
+    double? from,
+    double? target,
+    double? pixels,
+  }) {
+    _activeEases = activeEases;
+    if (tickerEnabled != null) _lastTickerEnabled = tickerEnabled;
+    final StringBuffer b = StringBuffer(outcome);
+    if (delta != null) b.write(' d=${delta.toStringAsFixed(1)}');
+    if (from != null) b.write(' from=${from.toStringAsFixed(1)}');
+    if (target != null) b.write(' to=${target.toStringAsFixed(1)}');
+    if (pixels != null) b.write(' px=${pixels.toStringAsFixed(1)}');
+    b.write(' eases=$activeEases');
+    if (tickerEnabled != null) b.write(' ticker=${_fmtBool(tickerEnabled)}');
+    b.write(' ${_schedulerTag()}');
+    _push(b.toString());
+  }
+
+  void recordInertiaCancel({
+    required int cancelledCount,
+    required int remainingEases,
+  }) {
+    _activeEases = remainingEases;
+    _push(
+      'inertia_cancel cancelled=$cancelledCount eases=$remainingEases '
+      '${_schedulerTag()}',
+    );
+  }
+
+  /// 当前状态摘要 + 最近事件列表；从未收到滚轮事件时返回空列表（零噪声）。
+  List<String> snapshotLines() {
+    if (_entries.isEmpty) return const <String>[];
+    return <String>[
+      'activeEases=$_activeEases '
+          'tickerMuted=${_lastTickerEnabled == false} '
+          'rewinding=$_rewinding ${_schedulerTag()}',
+      ..._entries,
+    ];
+  }
+
+  @visibleForTesting
+  void resetForTest() {
+    _entries.clear();
+    _activeEases = 0;
+    _lastTickerEnabled = null;
+  }
+
+  void _push(String line) {
+    final DateTime now = DateTime.now();
+    final String ts =
+        '${now.hour.toString().padLeft(2, '0')}:'
+        '${now.minute.toString().padLeft(2, '0')}:'
+        '${now.second.toString().padLeft(2, '0')}.'
+        '${now.millisecond.toString().padLeft(3, '0')}';
+    if (_entries.length >= maxEntries) _entries.removeFirst();
+    _entries.addLast('$ts $line');
+  }
+
+  static String _fmtBool(bool? v) => v == null ? '?' : (v ? 'on' : 'muted');
+
+  static String _schedulerTag() {
+    final SchedulerBinding s = SchedulerBinding.instance;
+    return 'phase=${s.schedulerPhase.name} tcb=${s.transientCallbackCount}';
+  }
 }
 
 /// 固定版面（版面不整体滚动、只有一块主滚动区）的**滚轮转发层**：鼠标停在

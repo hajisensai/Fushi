@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/shortcut_scope.dart';
 
 /// TODO-939 / BUG-452: on Android the Material focus ring lit by a gamepad /
@@ -38,18 +37,17 @@ void main() {
   });
 
   group('TODO-939 source contract — Android keeps highlight tracking', () {
-    final String src = File(
+    final DartSource gamepadAst = DartSource.library(
       'lib/src/shortcuts/gamepad_service.dart',
-    ).readAsStringSync();
+    );
 
     test('start() installs highlight tracking BEFORE the poller gate', () {
-      final int startIdx = src.indexOf('void start() {');
-      expect(startIdx, greaterThanOrEqualTo(0));
-      final int trackIdx = src.indexOf('_installHighlightTracking()', startIdx);
-      final int gateIdx = src.indexOf(
-        'if (!needsGamepadPoller) return',
-        startIdx,
+      final String startBody = gamepadAst.bodyCode(
+        'start',
+        owner: 'GamepadService',
       );
+      final int trackIdx = startBody.indexOf('_installHighlightTracking()');
+      final int gateIdx = startBody.indexOf('if (!needsGamepadPoller) return');
       expect(
         trackIdx,
         greaterThanOrEqualTo(0),
@@ -68,19 +66,18 @@ void main() {
       'the poller — NOT the highlight tracking — is what Android gates out',
       () {
         expect(
-          src,
+          gamepadAst.declarationCode(
+            'needsGamepadPoller',
+            kind: DeclKind.getter,
+          ),
           contains('static bool get needsGamepadPoller'),
           reason: 'poller 平台判据应命名为 needsGamepadPoller（只 gate 轮询）',
         );
         // The pointer route + key handler must live in the platform-independent
         // installer, not behind the poller gate.
-        final int installStart = src.indexOf(
-          'void _installHighlightTracking()',
+        final String installBody = gamepadAst.bodyCode(
+          '_installHighlightTracking',
         );
-        final int installEnd = src.indexOf('void _startGamepadPoller()');
-        expect(installStart, greaterThanOrEqualTo(0));
-        expect(installEnd, greaterThan(installStart));
-        final String installBody = src.substring(installStart, installEnd);
         expect(
           installBody,
           contains('addGlobalRoute(_onPointerGlobal)'),
@@ -100,15 +97,7 @@ void main() {
     );
 
     test('PointerMove (swipe) is a touch-reset trigger', () {
-      final int onPtrStart = src.indexOf('void _onPointerGlobal(');
-      expect(onPtrStart, greaterThanOrEqualTo(0));
-      // Slice to the END of the method (next member declaration) rather than a
-      // fixed char window: TODO-1113 P3 added comments/branches inside
-      // _onPointerGlobal, so a fixed window can fall short of the alwaysTouch
-      // reset even though the PointerMove→touch contract still holds.
-      final int onPtrEnd = src.indexOf('bool _onKey(', onPtrStart);
-      expect(onPtrEnd, greaterThan(onPtrStart));
-      final String onPtrBody = src.substring(onPtrStart, onPtrEnd);
+      final String onPtrBody = gamepadAst.bodyCode('_onPointerGlobal');
       expect(
         onPtrBody,
         contains('PointerMoveEvent'),

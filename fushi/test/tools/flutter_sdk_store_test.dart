@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/flutter_sdk_store.dart';
+import '../../tool/test_flow/sha256_hex.dart';
 
 /// 拍板台 design-flutter-sdk-per-patchset：每个 checkout 用全机 store 里按
 /// 「SDK revision + flutter-sdk 补丁集 + 引擎 overlay」内容寻址的 SDK 条目，
@@ -19,7 +20,8 @@ import '../../tool/flutter_sdk_store.dart';
 ///  * 调用方带 GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE（钩子里跑）不影响；
 ///  * 补丁打不上 / 版本目录不符：报错，不留半成品，不改记录；
 ///  * gc 只收「没有已登记 checkout 记录它、闲置超期」的条目，并从 base prune；
-///  * Windows 引擎 overlay 装进条目，base 与快照保持原版引擎。
+///  * Windows 引擎 overlay 装进条目，base 与快照保持原版引擎；
+///  * Android 补丁引擎按模块取：校验过的 jar 装进本地 Maven 仓库，与条目无关。
 void main() {
   late Directory tmp;
   late String base;
@@ -416,6 +418,138 @@ void main() {
       }),
     );
     await expectLater(ensure(env), throwsA(isA<FlutterSdkStoreException>()));
+  });
+
+  group('Android 补丁引擎（BUG-6484）', () {
+    const String version = '1.0.0-eng1-probe-1';
+    late String artifacts;
+    late String out;
+    late List<String> fetched;
+
+    String shaOf(String text) => sha256Hex(utf8.encode(text));
+
+    void publish({String jarSha = '', String patchVersion = 'probe-1'}) =>
+        write(
+          artifacts,
+          jsonEncode(<String, Object?>{
+            'engineVersion': 'eng1',
+            'patchVersion': patchVersion,
+            'baseUrl': 'https://example.invalid/engine',
+            'modules': <String, Object?>{
+              'arm64_v8a_release': <String, Object?>{
+                'sha256': jarSha.isEmpty
+                    ? shaOf('patched $patchVersion')
+                    : jarSha,
+                'size': 1,
+              },
+            },
+          }),
+        );
+
+    FlutterSdkStoreEnv androidEnv(String served) => FlutterSdkStoreEnv(
+      repoRoot: repo,
+      store: store,
+      environment: hostEnv,
+      log: (_) {},
+      fetchEngine: (Uri url, File to) async {
+        fetched.add('$url');
+        to.writeAsStringSync(served);
+      },
+    );
+
+    String jarOf(String v) =>
+        '$out/io/flutter/arm64_v8a_release/$v/arm64_v8a_release-$v.jar';
+
+    setUp(() {
+      write('$repo/fushi/.fvmrc', '{"flutter": "9.9.9"}');
+      artifacts =
+          '$repo/ci/patches/flutter-engine/9.9.9/android/artifacts.json';
+      out = '$repo/$kAndroidEngineRepo';
+      fetched = <String>[];
+    });
+
+    test('没有 artifacts.json：没有补丁引擎，SDK 条目的键也与它无关', () async {
+      expect(readAndroidEngine(androidEnv('')), isNull);
+      final String before = await ensure();
+      publish();
+      expect(readAndroidEngine(androidEnv('')), isNotNull);
+      expect(await ensure(), before);
+    });
+
+    test('装进本地 Maven 仓库：版本带补丁名、带 POM，每台机器只下一次', () async {
+      publish();
+      final FlutterSdkStoreEnv env = androidEnv('patched probe-1');
+      Future<String> install() =>
+          installAndroidEngineModule(env, 'arm64_v8a_release', out: out);
+      expect(await install(), version);
+      expect(File(jarOf(version)).readAsStringSync(), 'patched probe-1');
+      expect(
+        File('${jarOf(version)}.sha256').readAsStringSync(),
+        shaOf('patched probe-1'),
+      );
+      expect(
+        File(
+          jarOf(version).replaceAll(RegExp(r'jar$'), 'pom'),
+        ).readAsStringSync(),
+        allOf(
+          contains('<artifactId>arm64_v8a_release</artifactId>'),
+          contains('<version>$version</version>'),
+        ),
+      );
+      Directory(out).deleteSync(recursive: true);
+      await install();
+      expect(File(jarOf(version)).existsSync(), isTrue);
+      expect(fetched, <String>[
+        'https://example.invalid/engine/arm64_v8a_release.jar',
+      ]);
+    });
+
+    test('校验和不符 / 没发布的模块：报错，不留可用的 jar', () async {
+      publish();
+      await expectLater(
+        installAndroidEngineModule(
+          androidEnv('tampered'),
+          'arm64_v8a_release',
+          out: out,
+        ),
+        throwsA(
+          isA<FlutterSdkStoreException>().having(
+            (FlutterSdkStoreException e) => e.message,
+            'message',
+            contains('SHA-256 mismatch'),
+          ),
+        ),
+      );
+      expect(File(jarOf(version)).existsSync(), isFalse);
+      await expectLater(
+        installAndroidEngineModule(
+          androidEnv(''),
+          'arm64_v8a_profile',
+          out: out,
+        ),
+        throwsA(isA<FlutterSdkStoreException>()),
+      );
+    });
+
+    test('同一个补丁名换了校验和：重跑换成新 jar', () async {
+      publish();
+      await installAndroidEngineModule(
+        androidEnv('patched probe-1'),
+        'arm64_v8a_release',
+        out: out,
+      );
+      publish(jarSha: shaOf('rebuilt'));
+      await installAndroidEngineModule(
+        androidEnv('rebuilt'),
+        'arm64_v8a_release',
+        out: out,
+      );
+      expect(File(jarOf(version)).readAsStringSync(), 'rebuilt');
+      expect(
+        File('${jarOf(version)}.sha256').readAsStringSync(),
+        shaOf('rebuilt'),
+      );
+    });
   });
 
   group('补丁解析与应用', () {

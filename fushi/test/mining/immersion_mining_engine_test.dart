@@ -220,12 +220,28 @@ void main() {
         clipStartMs: 1000,
         clipEndMs: 3000,
         sentence: '走り出した。',
+        subtitleTracks: SubtitleTrackTexts(
+          primary: '走り出した。',
+          cues: <SubtitleCueTiming>[
+            SubtitleCueTiming(text: '前', startMs: 0, endMs: 900),
+            SubtitleCueTiming(text: '走り出した。', startMs: 1200, endMs: 4000),
+          ],
+        ),
       ),
       compression: MiningMediaCompression.compressed,
       tempDir: tmp.path,
       repo: repo,
     );
     expect(res.aborted, false);
+    // `{subtitle-timings}`：按最终片段区间裁、换成相对秒；context 不再带播放器轴的逐句时间。
+    expect(
+      repo.minedContext!.subtitleTimings,
+      '[{"text":"走り出した。","start":0.2,"end":2.0}]',
+    );
+    expect(
+      repo.minedContext!.subtitleTracks,
+      const SubtitleTrackTexts(primary: '走り出した。'),
+    );
     expect(repo.minedContext!.sentence, '走り出した。');
     expect(repo.minedContext!.coverPath, endsWith('.gif'));
     expect(
@@ -238,6 +254,34 @@ void main() {
     // 时间窗，而直调渲染器 / 直造 context 的测试结构上照不到这根线。
     expect(repo.minedContext!.clipStartMs, 1000);
     expect(repo.minedContext!.clipEndMs, 3000);
+  });
+
+  test('{subtitle-timings}：外部给字节的来源按片段真实区间算，不按字幕窗', () async {
+    final repo = _FakeRepo();
+    await build(gif: okGif, audio: okAudio, frame: okFrame).mine(
+      ImmersionMiningRequest(
+        source: AnkiMiningSource.video,
+        fields: const {'expression': '走る'},
+        clipStartMs: 1000,
+        clipEndMs: 3000,
+        providedClipWindow: (startMs: 600, endMs: 3400),
+        providedAudioBytes: Uint8List.fromList(<int>[1]),
+        providedAudioName: 'a.aac',
+        sentence: '走る',
+        subtitleTracks: const SubtitleTrackTexts(
+          cues: <SubtitleCueTiming>[
+            SubtitleCueTiming(text: '走る', startMs: 1000, endMs: 3000),
+          ],
+        ),
+      ),
+      compression: MiningMediaCompression.compressed,
+      tempDir: tmp.path,
+      repo: repo,
+    );
+    expect(
+      repo.minedContext!.subtitleTimings,
+      '[{"text":"走る","start":0.4,"end":2.4}]',
+    );
   });
 
   test(

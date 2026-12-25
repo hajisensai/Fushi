@@ -1,6 +1,7 @@
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart';
 import 'package:fushi_engine/media/music/youtube_music_identity.dart';
+import 'package:fushi_engine/media/video/youtube_search.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 import 'package:test/test.dart';
 

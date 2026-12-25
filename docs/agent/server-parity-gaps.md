@@ -313,6 +313,7 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `leaderboard.recovery-import` | 未接 | 服务端只有离线 CLI `fushi_server leaderboard status\|import`，没有 admin 端点 / 操作 |
 | `library.video.archive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
 | `library.video.unarchive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
+| `music.playlist.sort` | 未接 | 服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列 |
 | `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
@@ -333,6 +334,11 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.studio.render` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cancel` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.retry` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `audiobook.package.export` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.plan` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.import` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.task` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
+| `audiobook.package.cancel` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `url.probe` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
 | `url.import` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
 | `video.discovery.search` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
@@ -542,4 +548,5 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   no voice presets and no render queue, so the server catalog has no `server.tts.*`
   counterpart and `fushi_server ctl` has no `tts-studio` group. Serving them would first need
   a server TTS host (providers, preset store, `TtsRenderQueue` with a durable job dir, ffmpeg
-  encode) — not a wiring change.
+  encode) — not a wiring change. The `audiobook.package.*` ops (`.fushi-audiobook` export / import) are
+  app-only too: cast, series profiles and character avatars are stored and merged by the app.

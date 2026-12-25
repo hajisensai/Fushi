@@ -12,7 +12,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout_editor.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_manga_panels.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_sections.dart'
-    show formatAdvancedMiningStepSize;
+    show AdvancedMiningPreviewButton, formatAdvancedMiningStepSize;
 import 'package:fushi/src/mining/advanced_mining/manga_crop_selector.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -618,6 +618,40 @@ void main() {
       expect(clip.onSelected, isNull);
       await confirm(tester);
       expect(host.confirms.single.omitAudio, isTrue);
+    });
+
+    testWidgets('网页视频：只有「跟随 / 不要」与图片方式，不画试听、不报无音频', (
+      WidgetTester tester,
+    ) async {
+      await open(
+        tester,
+        host.capabilities(
+          sentence: host.sentence(),
+          audio: const AdvancedMiningAudioSection.keepOrOmit(),
+          video: const AdvancedMiningVideoImageSection.modesOnly(
+            modes: <VideoMiningImageMode>[VideoMiningImageMode.gif],
+            defaultMode: VideoMiningImageMode.gif,
+          ),
+        ),
+      );
+      expect(
+        find.text(t.popup_advanced_mining_audio_unavailable),
+        findsNothing,
+      );
+      expect(find.byType(AdvancedMiningPreviewButton), findsNothing);
+      for (final Finder none in <Finder>[
+        find.text(t.popup_advanced_mining_audio_none).first,
+        find.text(t.popup_advanced_mining_image_none).last,
+      ]) {
+        await tester.ensureVisible(none);
+        await tester.pumpAndSettle();
+        await tester.tap(none);
+        await tester.pumpAndSettle();
+      }
+      // 没有卡组分区：主按钮是「确认制卡」。
+      await confirm(tester, t.popup_ctx_confirm);
+      expect(host.confirms.single.omitAudio, isTrue);
+      expect(host.confirms.single.omitImage, isTrue);
     });
 
     testWidgets('音频终点 +0.25s：重新 describe，偏移进覆盖项', (WidgetTester tester) async {

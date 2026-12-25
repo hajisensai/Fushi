@@ -10,6 +10,7 @@ import 'package:fushi/src/restricted/music_plugin_ops_feature.dart';
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
 
+import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart';
 import 'package:fushi/src/ops/ctl_web_search_routes.dart';
@@ -34,6 +35,7 @@ import 'package:fushi/src/ops/ctl_library_archive_routes.dart';
 import 'package:fushi/src/ops/ctl_library_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
+import 'package:fushi/src/ops/ctl_music_playlist_routes.dart';
 import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
@@ -119,6 +121,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),
     ..._routesOf(buildProfileComboOps(context)),
+    ..._routesOf(buildMusicPlaylistOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
     ..._routesOf(downloadsOpsFeature.orNull?.ops(context) ?? const <FushiOp>[]),
@@ -139,6 +142,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),
     ..._routesOf(buildTtsStudioOps(kit)),
+    ..._routesOf(buildAudiobookPackageOps(kit)),
     ...buildBookMetadataCtlRoutes(context),
     ...buildMediaLinksCtlRoutes(context),
     ...buildDiscCtlRoutes(context),

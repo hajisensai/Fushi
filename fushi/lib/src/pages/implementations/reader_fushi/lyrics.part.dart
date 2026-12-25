@@ -685,10 +685,14 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 callbacks: _lyricsPlayerCallbacks(ctrl),
                 onHtmlThemeChanged: _applyLyricsHtmlTheme,
                 visualizer: _lyrics.visualizerShown
-                    // 动画设置（面板里改）、音画同步偏移、插画揭开当场生效。
+                    // 换样式、动画设置（面板里改）、音画同步偏移、插画揭开当场生效，
+                    // 暂停着也一样。
                     ? ListenableBuilder(
                         listenable: Listenable.merge(<Listenable?>[
                           ref.read(preferencesRepositoryProvider),
+                          _lyricsVisualizerStyleChanges(
+                            ref.read(preferencesRepositoryProvider),
+                          ),
                           ctrl.delayMs,
                           _lyrics.illustrations,
                         ]),
@@ -724,9 +728,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       positionOf: _lyricsBookPositionOfCue,
     );
     final LyricsIllustrationController? illustrations = _lyrics.illustrations;
-    final LyricVisualizerMode mode = prefs.get(kAudiobookVisualizerRandomPref)
-        ? lyricVisualizerRandomModeFor(widget.bookKey)
-        : LyricVisualizerMode.fromPref(prefs.get(kAudiobookVisualizerModePref));
+    final LyricVisualizerMode mode = _lyricsVisualizerMode(prefs);
     final Widget view = MusicLyricVisualizerView(
       key: const ValueKey<String>('audiobook_visualizer'),
       mode: mode,
@@ -761,9 +763,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       ),
       cover: musicCoverSourceOrNull(coverPath: _session.coverFilePath),
       title: book?.title,
-      onExit: _closeLyricsVisualizer,
-      onPickStyle: () => unawaited(_pickLyricsVisualizer()),
-      onOpenSettings: () => unawaited(_openLyricsVisualizerSettings()),
+      onExit: _backOutOfLyricsVisualizer,
+      onLookup: (LyricVisualizerTextHit hit) => unawaited(
+        _lookupInVisualizer(hit, cues[built.cueIndices[hit.timelineIndex]]),
+      ),
+      onOpenSettings: () =>
+          unawaited(_openReaderPanel(_kReaderPanelVisualizer)),
       onSeek: (int ms) => unawaited(ctrl.seekGlobalMs(ms)),
     );
     // 群唱把插画发进聊天流；其余样式画面里没有放图的地方，走过插画时照歌词页弹插图卡。
@@ -848,52 +853,80 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     _rebuild(() => _lyrics.showVisualizer(speakers, avatarsOf));
   }
 
+  /// 动画里点中的字：走歌词点词同一条链路（暂停、副屏、制卡句子与音频都照旧），只是命中的
+  /// 句子和位置由动画给出，不经歌词 WebView。
+  Future<void> _lookupInVisualizer(LyricVisualizerTextHit hit, AudioCue cue) {
+    final RenderObject? stack = _pageStackKey.currentContext
+        ?.findRenderObject();
+    final Rect rect = stack is RenderBox && stack.attached
+        ? MatrixUtils.transformRect(
+            Matrix4.tryInvert(stack.getTransformTo(null)) ?? Matrix4.identity(),
+            hit.globalRect,
+          )
+        : hit.globalRect;
+    final int start =
+        latinWordRangeAt(hit.text, hit.charIndex)?.start ?? hit.charIndex;
+    return _handleTextSelected(
+      ReaderSelectionData(
+        text: hit.text.substring(start),
+        sentence: hit.text,
+        sentenceOffset: start,
+        carriesLyricsCueContext: true,
+        lyricsCueContext: <String, dynamic>{
+          'textFragmentId': cue.textFragmentId,
+        },
+      ),
+      visualizerTap: (cue: cue, pageRect: rect),
+    );
+  }
+
+  /// 动画里按 Esc：查词弹窗先关，再退出动画（与 [resolveReaderBackStep] 同序）。
+  void _backOutOfLyricsVisualizer() {
+    if (isDictionaryShown) {
+      clearDictionaryResult();
+    } else {
+      _closeLyricsVisualizer();
+    }
+  }
+
   void _closeLyricsVisualizer() {
     if (!_lyrics.visualizerShown) return;
     _rebuild(_lyrics.hideVisualizer);
     _focusOwnership.reclaim(FocusReclaimCause.gesture);
   }
 
-  /// 换样式。样式参数与音乐共用一份，选中的样式和随机开关单独记。面板压着期间停表
-  /// （BUG-2208 同一口径）。
-  Future<void> _pickLyricsVisualizer() async {
+  /// 阅读器侧边栏里的「歌词动画」（[_kReaderPanelVisualizer]，只在动画开着时有）。样式参数
+  /// 与音乐共用一份，选中的样式和随机开关单独记；只对音乐起作用的几行不列。
+  Widget _buildLyricsVisualizerPanel() {
     final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
-    LyricVisualizerPick? pick;
-    await _studyClock.whilePaused(() async {
-      pick = await showLyricVisualizerPicker(
-        context: context,
-        current: LyricVisualizerMode.fromPref(
-          prefs.get(kAudiobookVisualizerModePref),
-        ),
-        random: prefs.get(kAudiobookVisualizerRandomPref),
-        tunings: prefs.musicVisualizerTunings,
-        backgroundId: prefs.musicVisualizerBackground,
-        tuningPreview:
-            (
-              BuildContext context,
-              LyricVisualizerMode mode,
-              Map<String, Map<String, Object?>> tunings,
-            ) => MusicVisualizerTuningPreview(
-              prefs: prefs,
-              mode: mode,
-              tunings: tunings,
-            ),
-        onTuningsChanged: prefs.setMusicVisualizerTuning,
-      );
-    });
-    final LyricVisualizerPick? chosen = pick;
-    if (chosen == null) return;
-    await prefs.set(kAudiobookVisualizerModePref, chosen.mode.prefValue);
-    await prefs.set(kAudiobookVisualizerRandomPref, chosen.random);
+    return MusicVisualizerPanel(
+      omit: kMusicOnlyVisualizerItemIds,
+      subtitle: _session.book?.title,
+      headerActions: const <Widget>[ReaderSettingsSideButton()],
+      style: MusicVisualizerStyleBinding(
+        changes: _lyricsVisualizerStyleChanges(prefs),
+        mode: () => _lyricsVisualizerMode(prefs),
+        random: () => prefs.get(kAudiobookVisualizerRandomPref),
+        setMode: (LyricVisualizerMode mode) =>
+            prefs.set(kAudiobookVisualizerModePref, mode.prefValue),
+        setRandom: (bool random) =>
+            prefs.set(kAudiobookVisualizerRandomPref, random),
+      ),
+    );
   }
 
-  /// 动画设置面板（只对音乐起作用的几行不列）。
-  Future<void> _openLyricsVisualizerSettings() => _studyClock.whilePaused(
-    () => showMusicVisualizerQuickPanel(
-      context,
-      omit: kMusicOnlyVisualizerItemIds,
-    ),
-  );
+  /// 有声书这两个偏好走 [PreferencesRepository.set]，只通知单键监听者、不通知整仓。
+  Listenable _lyricsVisualizerStyleChanges(PreferencesRepository prefs) =>
+      Listenable.merge(<Listenable>[
+        prefs.listenable(kAudiobookVisualizerModePref),
+        prefs.listenable(kAudiobookVisualizerRandomPref),
+      ]);
+
+  /// 画面上用的样式：开了随机时按这本书挑。
+  LyricVisualizerMode _lyricsVisualizerMode(PreferencesRepository prefs) =>
+      prefs.get(kAudiobookVisualizerRandomPref)
+      ? lyricVisualizerRandomModeFor(widget.bookKey)
+      : LyricVisualizerMode.fromPref(prefs.get(kAudiobookVisualizerModePref));
 
   LyricsPlayerData _lyricsPlayerData(AudiobookPlayerController ctrl) {
     final String? coverPath = _session.coverFilePath;

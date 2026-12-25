@@ -5,6 +5,7 @@ import 'package:gamepads/gamepads.dart' as gp;
 
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 
+import '../helpers/source_guard.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// 反馈 2F3oApV21V（GitHub #3122）：iOS 上单只 Switch Joy-Con 翻页。
@@ -30,16 +31,8 @@ void main() {
       '../packages/gamepads_ios/ios/Classes/GamepadsIosPlugin.swift';
   final String swift = File(swiftPath).readAsStringSync();
 
-  /// 截取 Swift 里 `func <name>(` 起到下一个 `func` 声明之前的函数体。
-  String funcBody(String name) {
-    final int start = swift.indexOf('func $name(');
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 func $name');
-    final int next = swift.indexOf(
-      RegExp(r'\n  (?:@available[^\n]*\n  )?(?:private |static )*func '),
-      start + 1,
-    );
-    return next < 0 ? swift.substring(start) : swift.substring(start, next);
-  }
+  /// 截取 Swift 里 `func <name>(` 的完整函数体（词法花括号配对，非 Dart 语料）。
+  String funcBody(String name) => methodBody(swift, 'func $name(');
 
   /// `case GCInputXxx: return "key"` 里的全部原始 key。
   List<String> returnedKeys(String body) => RegExp(

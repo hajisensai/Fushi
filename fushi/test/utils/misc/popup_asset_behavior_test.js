@@ -4887,9 +4887,58 @@ async function testAdvancedMiningButtonOpensHostDialog() {
       entryIndex: 1, matched: '事典', expression: '事典', reading: '事典',
       // 对话框单词音频分区的请求：同一个 wordAudioRequestOf 构造（BUG-5946）。
       wordAudio: { expression: '事典', reading: '事典', matched: '事典', dictionary: '' },
+      slot: 'mine',
     });
   assert.equal(calls.some(([name]) => name === 'openSentenceContextModal'), false,
     'the in-app surface has a single entry point');
+}
+
+// 反馈 riEwJuzcZl：「点按先打开高级制卡」的方案按钮。点它只开对话框（带自己的槽位），确认后按槽位
+// 回点才真正制卡、覆盖项是方案的；没有高级制卡宿主（浏览器扩展）时照常直接制卡。
+async function testSchemeButtonOpensAdvancedMiningThenMinesItself() {
+  const overrides = {omitAudio: true};
+  const load = (advanced) => {
+    const context = loadPopup();
+    const calls = [];
+    context.window.__fushiHeaderButtons = {
+      order: [], hidden: [],
+      schemes: {'scheme:quiet': {label: 'Quiet', overrides, openAdvanced: true}},
+    };
+    context.window.flutter_inappwebview.callHandler = (name, payload) => {
+      calls.push([name, payload]);
+      if (name === 'duplicateCheck') return Promise.resolve(false);
+      if (name === 'mineEntry') return Promise.resolve({ankiConnect: true, noteId: 9});
+      return Promise.resolve(null);
+    };
+    if (advanced) context.window.advancedMiningEnabled = true;
+    mountEntriesWith(context, ['辞書', '事典']);
+    return { context, calls };
+  };
+  const named = (calls, name) => calls.filter(([n]) => n === name);
+
+  const { context, calls } = load(true);
+  await flush();
+  const entry = context.window.__fushiRoot.children[0].children[1];
+  await findByClassDeep(entry, 'mine-scheme-button').onclick();
+  await flush();
+  assert.equal(named(calls, 'mineEntry').length, 0, 'the click only opens the dialog');
+  assert.equal(named(calls, 'openAdvancedMining').length, 1);
+  assert.equal(named(calls, 'openAdvancedMining')[0][1].slot, 'scheme:quiet');
+  assert.equal(named(calls, 'openAdvancedMining')[0][1].entryIndex, 1);
+
+  assert.equal(await context.window.fushiPopupMineEntryByIndex(1, null, 'scheme:quiet'), true);
+  await flush();
+  assert.equal(named(calls, 'openAdvancedMining').length, 1, 'the confirm does not reopen it');
+  assert.equal(named(calls, 'mineEntry').length, 1);
+  assert.deepStrictEqual(
+    JSON.parse(named(calls, 'mineEntry')[0][1].miningOverrides), overrides);
+
+  const plain = load(false);
+  await flush();
+  const first = plain.context.window.__fushiRoot.children[0].children[0];
+  await findByClassDeep(first, 'mine-scheme-button').onclick();
+  await flush();
+  assert.equal(named(plain.calls, 'mineEntry').length, 1, 'no dialog host: mines directly');
 }
 
 async function testAdvancedMiningButtonGating() {
@@ -5104,6 +5153,7 @@ Promise.all([
   testAdjustContextButtonSnapshotsSelectionForConfirm(),
   testAdvancedMiningButtonOpensHostDialog(),
   testAdvancedMiningButtonGating(),
+  testSchemeButtonOpensAdvancedMiningThenMinesItself(),
   testEntryDomIndexForHandoff(),
   testShortcutMineUsesLiveSelection(),
   testShortcutMineCapturesLiveSelection(),
@@ -6222,6 +6272,84 @@ async function testMiningSchemeButtonIsItsOwnMineButton() {
   assert.equal(mine.dataset.mined, '1');
 }
 
+// 方案按钮的提示（拍板台 pr5389b）：名字 + 分行写牌组 / 笔记类型 / …；牌组由宿主按当前落点
+// 现答；读屏把各行当补充说明。没有 details（用户关了详情）就只有名字。触屏长按把提示钉住、
+// 不制卡，点别处才收；已制卡（✓）的长按仍是管理菜单。
+async function testMiningSchemeButtonTipShowsWhatItDoes() {
+  const context = loadPopup();
+  context.window.__fushiHeaderButtons = {
+    order: [], hidden: [],
+    schemes: {
+      'scheme:audio': {
+        label: 'Audio video',
+        details: {
+          deckLabel: 'Deck', deck: {value: '', note: 'Same as settings'}, separator: ', ',
+          rows: [{label: 'Card type', value: 'Audio card'}],
+        },
+        overrides: {cardType: 'audio'},
+      },
+      'scheme:plain': {label: 'Plain', overrides: {}},
+    },
+  };
+  let deck = 'A › B';
+  let mined = 0;
+  context.window.flutter_inappwebview.callHandler = (name) => {
+    if (name === 'mineEntry') mined++;
+    return Promise.resolve(name === 'duplicateCheck' ? false
+      : name === 'miningSchemeDecks'
+        ? {'scheme:audio': {value: deck, note: 'Same as settings'}} : null);
+  };
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  const schemes = [];
+  (function walk(node) {
+    for (const child of node.children || []) {
+      if (child.classList && child.classList.contains('mine-scheme-button')) schemes.push(child);
+      walk(child);
+    }
+  })(header);
+  assert.equal(schemes.length, 2);
+  const [audio, plain] = schemes;
+  assert.equal(audio.dataset.fushiTip, 'Audio video');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(audio.__fushiTipDetails())), {
+    title: 'Audio video',
+    rows: [
+      {label: 'Deck', value: 'A › B', note: 'Same as settings', deck: true},
+      {label: 'Card type', value: 'Audio card'},
+    ],
+  }, 'the deck line is always there and comes from the host');
+  assert.equal(audio.getAttribute('aria-label'), 'Audio video', 'the accessible name stays the label');
+  assert.equal(plain.dataset.fushiTip, 'Plain', 'no details: the tip is just the name');
+  assert.ok(!plain.getAttribute('aria-description'));
+  assert.ok(!plain.__fushiTipDetails);
+
+  const fire = (node, type, pointerType) => node.dispatchEvent(pointerEvent(type, {pointerType}));
+  const pinned = () => vm.runInContext('__fushiBtnTipPinned', context);
+  fire(audio, 'pointerdown', 'mouse');
+  assert.equal(pendingLongPressTimers(context).length, 0, 'a held mouse button still just mines');
+  // 触屏长按：钉住提示，补发的 click 不制卡；顶栏切了牌组，提示里跟着改。
+  deck = 'C';
+  fire(audio, 'pointerdown', 'touch');
+  fireLongPressTimer(context);
+  await flush();
+  assert.equal(pinned(), true);
+  assert.equal(audio.__fushiTipDetails().rows[0].value, 'C');
+  fire(audio, 'pointerleave', 'touch');
+  assert.equal(pinned(), true, 'lifting the finger keeps the tip');
+  await audio.onclick();
+  assert.equal(mined, 0, 'the press that opened the tip does not mine');
+  // 再点一下按钮：收起提示并制卡。
+  fire(audio, 'pointerdown', 'touch');
+  assert.equal(pinned(), false);
+  fire(audio, 'pointerup', 'touch');
+  await audio.onclick();
+  await flush();
+  assert.equal(mined, 1);
+  // 没有详情的按钮触屏长按不拦。
+  fire(plain, 'pointerdown', 'touch');
+  assert.equal(pendingLongPressTimers(context).length, 0);
+}
+
 async function testMiningSchemeButtonNotBlockedByQueuedPlainCard() {
   const context = loadPopup();
   const mined = [];
@@ -6446,6 +6574,7 @@ testHeaderButtonsDefaultOrderUnchangedWithoutConfig()
   .then(testBridgeCapsInPageFallback)
   .then(testHeaderButtonsFollowUserOrderAndHidden)
   .then(testMiningSchemeButtonIsItsOwnMineButton)
+  .then(testMiningSchemeButtonTipShowsWhatItDoes)
   .then(testMiningSchemeButtonNotBlockedByQueuedPlainCard)
   .then(testMiningButtonsFoldIntoOverflowAfterThree)
   .then(testMiningSchemeButtonsAbsentWhenMiningModuleOff)

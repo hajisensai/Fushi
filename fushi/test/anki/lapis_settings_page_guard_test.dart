@@ -10,57 +10,25 @@
 //
 // 这两条都是时序/生命周期，widget 测试要真跑整个 Anki 设置页（依赖 AppModel /
 // 平台通道），源码扫描是本仓能落地的最强层。
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, IfStatement, ReturnStatement;
 import 'package:flutter_test/flutter_test.dart';
-import '../helpers/source_guard.dart';
 
-/// 去掉整行 `//` 注释：本守卫按「先后顺序」判定，注释里出现 `await` /
-/// `dispose` 这些词会污染下标比较（守卫自己的说明文字就带这些词）。
-String _stripLineComments(String source) => maskComments(source);
-
-/// 从 [source] 里截取名为 [name] 的方法体（从签名行到与之配对的右花括号）。
-///
-/// **前置条件**：[source] 必须已经过 [_stripLineComments]——否则注释里的花括号
-/// 会把配平算错。剩余约束：方法体内的字符串字面量若含**不配对**的花括号
-/// （如 `'{'`），配平同样会错；当前被扫的两个方法没有这种字面量，真加了就得把
-/// 这里升级成带字符串状态机的扫描。
-String _methodBody(String source, String name) {
-  final RegExp declaration = RegExp(
-    r'(?:Future<void>|void)\s+' + RegExp.escape(name) + r'\s*\(',
-  );
-  final int start = declaration.firstMatch(source)?.start ?? -1;
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到方法 $name');
-  final int braceStart = source.indexOf('{', start);
-  int depth = 0;
-  for (int i = braceStart; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '{') depth++;
-    if (c == '}') {
-      depth--;
-      if (depth == 0) return source.substring(braceStart, i + 1);
-    }
-  }
-  fail('方法 $name 的括号不配对');
-}
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
-  final File file = File(
-    'lib/src/pages/implementations/anki_settings_page.dart',
-  );
-  final File editorFile = File('lib/src/anki/lapis_style_editor_page.dart');
-  late String source;
-  late String editorSource;
+  late final DartSource pageAst;
+  late final DartSource editorAst;
 
   setUpAll(() {
-    expect(file.existsSync(), isTrue, reason: '路径变了就更新本守卫');
-    expect(editorFile.existsSync(), isTrue, reason: '路径变了就更新本守卫');
-    source = _stripLineComments(file.readAsStringSync());
-    editorSource = _stripLineComments(editorFile.readAsStringSync());
+    pageAst = DartSource.library(
+      'lib/src/pages/implementations/anki_settings_page.dart',
+    );
+    editorAst = DartSource.library('lib/src/anki/lapis_style_editor_page.dart');
   });
 
   test('_restoreLapisBackup 在第一个 await 之前就置 _lapisBusy', () {
-    final String body = _methodBody(source, '_restoreLapisBackup');
+    final String body = pageAst.bodyCode('_restoreLapisBackup');
     final int busyAt = body.indexOf('_lapisBusy = true');
     final int awaitAt = body.indexOf('await ');
     expect(busyAt, greaterThanOrEqualTo(0), reason: '在途标记没了？');
@@ -81,7 +49,7 @@ void main() {
     // 回归守卫：把 refreshSettingsFromStore 放进 finally 会让它跑到 catch 之外，
     // 抛出即成为没人接的异步异常——页面继续显示恢复前的值，用户什么也看不到。
     // 那正是本 PR 要修的「谎报」同一类问题，不能在修它的过程中引入。
-    final String body = _methodBody(source, '_runRestoreLapisBackup');
+    final String body = pageAst.bodyCode('_runRestoreLapisBackup');
     expect(
       body.contains('finally'),
       isFalse,
@@ -98,43 +66,55 @@ void main() {
   });
 
   test('字段映射保留为独立子页，首页只展示配置入口', () {
-    final String schema = _stripLineComments(
-      File(
-        'lib/src/settings/settings_schema_card_creation.dart',
-      ).readAsStringSync(),
+    final DartSource schemaAst = DartSource.library(
+      'lib/src/settings/settings_schema_card_creation.dart',
     );
-    final int entryAt = schema.indexOf("id: 'card_creation.fields.open'");
-    expect(entryAt, greaterThanOrEqualTo(0), reason: '非 Lapis 卡型仍需要全量字段映射入口');
-    final int nextEntryAt = schema.indexOf('SettingsNavigationItem(', entryAt);
-    final String entry = schema.substring(entryAt, nextEntryAt);
+    final List<Expression> entryCalls =
+        callsNamed(schemaAst.unit, 'SettingsNavigationItem')
+            .where(
+              (Expression e) => sameCode(
+                namedArgumentsOf(e)['id']?.toSource() ?? '',
+                "'card_creation.fields.open'",
+              ),
+            )
+            .toList();
+    expect(entryCalls, hasLength(1), reason: '非 Lapis 卡型仍需要全量字段映射入口');
+    final String entry = schemaAst.code(entryCalls.single);
     expect(entry, contains('title: t.anki_field_mappings'));
     expect(entry, contains('isConfigured'));
     expect(entry, contains('child:'));
     expect(entry, contains('_buildAnkiPanel('));
     expect(entry, contains('AnkiSettingsPanel.fields'));
 
-    final String panelFactory = methodBody(
-      schema,
-      'SettingsDestination _buildAnkiPanel(',
-    );
+    final String panelFactory = schemaAst.bodyCode('_buildAnkiPanel');
     expect(panelFactory, contains('AnkiSettingsBody(panel: panel)'));
-    final String build = methodBody(
-      source,
-      'Widget build(BuildContext context)',
-    );
-    final int mainBodyAt = build.indexOf('return FushiEntranceScope(');
-    expect(mainBodyAt, greaterThanOrEqualTo(0));
-    final String routing = build.substring(0, mainBodyAt);
+
+    final List<IfStatement> panelGuards = <IfStatement>[
+      for (final IfStatement s in nodesOf<IfStatement>(
+        pageAst.body('build', owner: '_AnkiSettingsBodyState'),
+      ))
+        if (sameCode(s.expression.toSource(), 'widget.panel != null')) s,
+    ];
+    expect(panelGuards, hasLength(1));
+    final String routing = pageAst.code(panelGuards.single);
     expect(routing, contains('if (widget.panel != null)'));
     expect(routing, contains('AnkiSettingsPanel.fields =>'));
     expect(routing, contains('_buildFieldsPanel(uiState, vm)'));
+
+    final List<ReturnStatement> mainReturns = <ReturnStatement>[
+      for (final ReturnStatement r in nodesOf<ReturnStatement>(
+        pageAst.body('build', owner: '_AnkiSettingsBodyState'),
+      ))
+        if (pageAst.code(r).contains('FushiEntranceScope(')) r,
+    ];
+    expect(mainReturns, hasLength(1));
     expect(
-      build.substring(mainBodyAt),
+      pageAst.code(mainReturns.single),
       isNot(contains('_buildFieldMappings(')),
       reason: '首页不应再平铺低频的全量字段映射表单',
     );
 
-    final String fieldsPanel = methodBody(source, 'Widget _buildFieldsPanel(');
+    final String fieldsPanel = pageAst.bodyCode('_buildFieldsPanel');
     expect(fieldsPanel, contains('title: t.anki_field_mappings'));
     expect(fieldsPanel, contains('_buildFieldMappings(settings, vm)'));
     expect(
@@ -145,7 +125,10 @@ void main() {
   });
 
   test('LapisStyleEditorPage 随页面 dispose 高级 CSS controller', () {
-    final String body = _methodBody(editorSource, 'dispose');
+    final String body = editorAst.bodyCode(
+      'dispose',
+      owner: '_LapisStyleEditorPageState',
+    );
     expect(body, contains('_advancedCssController'));
     expect(body, contains('removeListener(_handleAdvancedCssChanged)'));
     expect(

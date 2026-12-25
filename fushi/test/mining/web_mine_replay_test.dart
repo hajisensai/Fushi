@@ -176,7 +176,29 @@ void main() {
     // 音频回取窗 = 播放时长 + 150 ms，起点比 t0 早 lead = 150 ms。
     expect(cap.audioLeadMs, 150);
     expect(cap.clipDurationMs, audio.lastBackMs);
+    // 片段开头 = 开播那一刻的播放位置（seek 到 9700）再往前 150 ms 的音频提前量。
+    expect(cap.clipWindow!.startMs, inInclusiveRange(9550, 9650));
+    expect(cap.clipWindow!.endMs - cap.clipWindow!.startMs, cap.clipDurationMs);
     expect(cap.cover, isNotNull, reason: '中点封面照截，合片段失败时兜底');
+  });
+
+  test('这一句不要图片：capture 关掉采帧，只留中点封面', () async {
+    final _FakeClock clock = _FakeClock();
+    final _FakeHost host = _FakeHost(clock);
+    clock.host = host;
+    final WebMineReplayRunner r = _runner(
+      host,
+      clock,
+      audio: _FakeAudio(),
+      captureFrames: true,
+    );
+    final WebMineReplayCapture cap = await r.capture(
+      cueStartMs: 10000,
+      cueEndMs: 13000,
+      captureFrames: false,
+    );
+    expect(cap.frames, isEmpty);
+    expect(cap.warnings, isEmpty, reason: cap.warnings.join(','));
   });
 
   test('无 loopback（非 Windows / 插件缺失）：只截帧、audio null、warning 说明', () async {

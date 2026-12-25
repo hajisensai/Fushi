@@ -18,7 +18,7 @@ library;
 
 import 'dart:io';
 
-import 'package:archive/archive_io.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcArchiveEntryNamesSync;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
@@ -117,22 +117,14 @@ bool bookArchiveNamesHaveBooks(Iterable<String> entryNames) {
   return texts > 0 && texts >= images;
 }
 
-/// `.zip` 的条目名（只读中央目录与本地头，不解压内容），同步。打不开返回 null。
+/// `.zip` 的条目名（原生只读中央目录，不解压内容），同步。打不开返回 null。
 List<String>? zipEntryNamesSync(String zipPath) {
-  InputFileStream? input;
   try {
-    input = InputFileStream(zipPath);
-    final ZipDirectory directory = ZipDirectory.read(input);
-    return <String>[
-      for (final ZipFileHeader header in directory.fileHeaders)
-        if (!header.filename.endsWith('/')) header.filename,
-    ];
-  } on Object {
+    return ffcArchiveEntryNamesSync(zipPath);
+  } on Exception {
     // 坏包 / 不是 zip / 没权限：在定性这一层只是「看不出是一批书」，回落到按扩展名的
-    // 既有分类（`.zip` → 词典包），不把整次拖放炸掉。
+    // 既有分类（`.zip` → 词典包），不把整次拖放炸掉。原生库加载失败（Error）照原样上抛。
     return null;
-  } finally {
-    input?.closeSync();
   }
 }
 

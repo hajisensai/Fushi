@@ -69,6 +69,7 @@ import 'migrations/v188/runner.dart';
 import 'migrations/v189/runner.dart';
 import 'migrations/v190/runner.dart';
 import 'migrations/v191/runner.dart';
+import 'migrations/v192/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show
@@ -4412,6 +4413,15 @@ base class FushiDatabase extends _$FushiDatabase
         // v191：制卡释义拆表、样式去重，合集成员反查索引换掉重复的字幕索引，MV 匹配记录
         // 改存编号（用户 2026-12-23 拍板）。见 migrations/v191/runner.dart；各段可重跑。
         await runV191Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
+      }
+      if (due(192)) {
+        // v192：歌单列表的手动次序两列（反馈 E6JyQQf6Qy）。v191 已被滚动构建跑过，新列
+        // 另开台阶。见 migrations/v192/runner.dart；各段可重跑。
+        await runV192Upgrade(
           db: this,
           migrator: m,
           columnExists: _columnExists,

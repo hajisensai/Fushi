@@ -178,7 +178,19 @@ class FavoriteBatchMiningRunner {
         sentence: item.sentence,
         cueSentence: item.sentence.isEmpty ? null : item.sentence,
         // 收藏那一刻冻结的主 / 副字幕原文（v187）：与视频页即时制卡同一份载体。
-        subtitleTracks: item.subtitleTracks,
+        // 收藏只冻结了整句的区间，逐句时间就是这一句占满片段。
+        subtitleTracks: SubtitleTrackTexts.ofStored(
+          primary: item.subtitleTracks?.primary,
+          secondary: item.subtitleTracks?.secondary,
+          cues: <SubtitleCueTiming>[
+            if (item.sentence.isNotEmpty)
+              SubtitleCueTiming(
+                text: item.sentence,
+                startMs: plan.startMs,
+                endMs: plan.endMs,
+              ),
+          ],
+        ),
         documentTitle: plan.documentTitle.isEmpty ? null : plan.documentTitle,
         source: AnkiMiningSource.video,
         bookTitleTag: tagTitles
@@ -314,6 +326,7 @@ class FavoriteBatchMiningRunner {
     final String? bookKey = item.bookKey;
     String rawTitle = item.bookTitle ?? '';
     String? coverPath;
+    bool nsfwCover = false;
     if (item.isVideo && bookKey != null && bookKey.isNotEmpty) {
       final VideoBookRow? row = await _videoRow(bookKey);
       if (rawTitle.isEmpty) rawTitle = row?.title ?? '';
@@ -335,11 +348,11 @@ class FavoriteBatchMiningRunner {
           extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
           coverPath: book.coverPath,
         );
-        // NSFW 书 +「制卡图片也模糊」：与阅读器制卡同一出口（失败则不带图）。
-        coverPath = await resolveNsfwCardImagePath(
+        // NSFW 书 +「制卡图片也模糊」：与阅读器制卡同一判定（存原图、卡面遮住）。
+        nsfwCover = await shouldMaskNsfwCardImage(
           db: appModel.database,
           path: coverPath,
-          blurCardImages: _prefs.blurNsfwCardImages,
+          maskCardImages: _prefs.blurNsfwCardImages,
           kind: TagHostKind.epub,
           entryKey: bookKey,
         );
@@ -356,6 +369,7 @@ class FavoriteBatchMiningRunner {
       titleTag: documentTitle,
       tagTitle: _prefs.autoAddBookNameToTags,
       coverPath: coverPath,
+      nsfwCover: nsfwCover,
     );
   }
 
@@ -547,6 +561,7 @@ class _TextContext {
     required this.titleTag,
     required this.tagTitle,
     this.coverPath,
+    this.nsfwCover = false,
     this.sentenceAudioPath,
   });
 
@@ -557,6 +572,9 @@ class _TextContext {
   /// 「自动添加书名到标签」开关（落卡那一刻的值）。
   final bool tagTitle;
   final String? coverPath;
+
+  /// 见 [AnkiMiningContext.nsfwCover]。
+  final bool nsfwCover;
   final String? sentenceAudioPath;
 
   _TextContext withSentenceAudio(String path) => _TextContext(
@@ -565,6 +583,7 @@ class _TextContext {
     titleTag: titleTag,
     tagTitle: tagTitle,
     coverPath: coverPath,
+    nsfwCover: nsfwCover,
     sentenceAudioPath: path,
   );
 
@@ -581,6 +600,7 @@ class _TextContext {
     subtitleTracks: item.subtitleTracks,
     documentTitle: documentTitle.isEmpty ? null : documentTitle,
     coverPath: coverPath,
+    nsfwCover: nsfwCover,
     sentenceAudioPath: sentenceAudioPath,
     originalSentenceAudioMissed: originalAudioMissed,
     source: ankiMiningSourceOf(item),

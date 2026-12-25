@@ -7,14 +7,20 @@
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart'
-    show AstNode, Expression, VariableDeclarationList;
+    show
+        AstNode,
+        ClassDeclaration,
+        CompilationUnit,
+        CompilationUnitMember,
+        Expression,
+        FunctionDeclaration,
+        VariableDeclarationList;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/apple_design_sources.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_history_source_corpus.dart';
-import '../pages/reader_fushi_page_source_corpus.dart';
 import '../sync/sync_settings_schema_source_corpus.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
@@ -31,6 +37,16 @@ void main() {
           'final FushiDensityTokens density',
           'static FushiDesignTokens of',
         ],
+        'lib/src/utils/components/fushi_chips_and_badge.dart': <String>[
+          'class FushiSelectableChip',
+          'class FushiActionChip',
+          'class FushiTagChip',
+          'class FushiBadge',
+        ],
+        'lib/src/utils/components/fushi_color_swatches.dart': <String>[
+          'class FushiColorSwatch',
+          'class FushiPreviewSwitch',
+        ],
         'lib/src/utils/components/fushi_material_components.dart': <String>[
           'class FushiCard',
           'class FushiListItem',
@@ -38,12 +54,6 @@ void main() {
           'FushiListDensity.compact',
           'class FushiSearchField',
           'class FushiTextField',
-          'class FushiSelectableChip',
-          'class FushiActionChip',
-          'class FushiTagChip',
-          'class FushiBadge',
-          'class FushiColorSwatch',
-          'class FushiPreviewSwitch',
           'class FushiPageHeader',
           'class FushiPageScaffold',
           'class FushiToolScaffold',
@@ -638,18 +648,14 @@ void main() {
           : File(entry.key).readAsStringSync();
       final String source = entry.key.endsWith('reader_fushi_history_page.dart')
           ? _withoutTransparentInkHosts(
-              _functionSource(
-                fileSource,
-                'Widget _bookCardShell({',
-                'Widget _bookCardLayout({',
-              ),
+              DartSource.library(
+                'lib/src/pages/implementations/reader_fushi_history_page.dart',
+              ).declarationCode('_bookCardShell'),
             )
           : entry.key.endsWith('dictionary_dialog_page.dart')
-          ? _functionSource(
-              fileSource,
-              'Widget _buildCategoryTile({',
-              'Future<void> _downloadSelectedDictionaries(',
-            )
+          ? DartSource.library(
+              'lib/src/pages/implementations/dictionary_dialog_page.dart',
+            ).declarationCode('_buildCategoryTile')
           : _withoutSharedComponentNames(fileSource);
       for (final String banned in entry.value) {
         // scrolled-under 是专用状态装饰；仅豁免该类唯一一处 BoxDecoration，
@@ -811,6 +817,10 @@ class AnotherPopupPart {
           'resolves both design systems.',
       'lib/src/utils/components/fushi_design_tokens.dart':
           'Token source owns app radii and semantic surface roles.',
+      'lib/src/utils/components/fushi_chips_and_badge.dart':
+          kSharedComponentImplementation,
+      'lib/src/utils/components/fushi_color_swatches.dart':
+          kSharedComponentImplementation,
       'lib/src/utils/components/fushi_material_components.dart':
           'Shared MD3 component implementation may map tokens to framework widgets.',
       'lib/src/utils/components/settings_shared.dart':
@@ -1081,6 +1091,11 @@ class AnotherPopupPart {
           'text + timestamp rows as video-subsystem content; row/timestamp '
           'font size scales with appUiScale, not ordinary page chrome '
           '(same content rationale as the allowlisted subtitle overlay).',
+      'lib/src/media/video/video_subtitle_mining_card.dart':
+          'Mining card of the full-screen subtitle browser (decision '
+          '3g6YdW5W91-rest): fontSize: is the example sentence itself, passed '
+          'to the allowlisted subtitle_transcript_text -- same content '
+          'rationale as video_subtitle_jump_panel.',
       'lib/src/media/video/video_portrait_layout.dart':
           'Portrait study layout (decision P9AS-fvjJh): fontSize: is the '
           'current subtitle cue itself, passed in from the user subtitle '
@@ -1865,8 +1880,14 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_design_tokens.dart': <String>{
         'fontSize:',
       },
-      'lib/src/utils/components/fushi_material_components.dart': <String>{
+      'lib/src/utils/components/fushi_chips_and_badge.dart': <String>{
         'VisualDensity.compact',
+        'fontSize:',
+      },
+      'lib/src/utils/components/fushi_color_swatches.dart': <String>{
+        'fontSize:',
+      },
+      'lib/src/utils/components/fushi_material_components.dart': <String>{
         'fontSize:',
       },
       'lib/src/utils/components/settings_shared.dart': <String>{
@@ -2015,6 +2036,9 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
           <String>{'surfaceContainerLow', 'surfaceContainerHighest'},
       'lib/src/media/video/video_portrait_layout.dart': <String>{'fontSize:'},
+      'lib/src/media/video/video_subtitle_mining_card.dart': <String>{
+        'fontSize:',
+      },
       'lib/src/pages/implementations/video_fushi/portrait.part.dart': <String>{
         'fontSize:',
       },
@@ -2489,14 +2513,10 @@ class AnotherPopupPart {
   test('reader history hover overlays use design tokens', () {
     // BookDragTarget 已从 reader_fushi_history_page.dart 提取为独立文件
     // book_drag_target.dart（history 页只剩调用点），守卫跟随到新文件。
-    final String source = File(
+    final DartSource ast = DartSource.file(
       'lib/src/pages/implementations/book_drag_target.dart',
-    ).readAsStringSync();
-    final String tagDropTarget = _sectionSource(
-      source,
-      'class BookDragTarget extends StatefulWidget',
-      source.length,
     );
+    final String tagDropTarget = _astWidget(ast, 'BookDragTarget');
 
     expect(tagDropTarget, contains('FushiDesignTokens.of(context)'));
     expect(tagDropTarget, isNot(contains('BorderRadius.circular(12)')));
@@ -2515,14 +2535,9 @@ class AnotherPopupPart {
     // 不在标签栏里私拼一枚。
     expect(tagBar, contains('FushiTagActionChip('));
     expect(tagBar, isNot(contains('class _TagBarActionChip')));
-    final String tagChips = File(
+    final String actionChip = DartSource.file(
       'lib/src/media/tags/tag_chips.dart',
-    ).readAsStringSync();
-    final String actionChip = _sectionSource(
-      tagChips,
-      'class FushiTagActionChip',
-      tagChips.length,
-    );
+    ).typeCode('FushiTagActionChip');
     expect(actionChip, contains('FushiDesignTokens.of(context)'));
     expect(actionChip, contains('FushiM3eShape.smallRadius'));
     expect(actionChip, isNot(contains('Radius.circular(')));
@@ -2545,23 +2560,9 @@ class AnotherPopupPart {
   });
 
   test('shared icon button uses M3E design tokens', () {
-    final String source = File(
+    final String buildSource = DartSource.file(
       'lib/src/utils/components/fushi_icon_button.dart',
-    ).readAsStringSync();
-    // 文件末尾新增了 Apple 按压态私有类 _AppleIconPressable（自己的 build），
-    // 「最后一个 build」不再是 FushiIconButton 的 build。先切出
-    // _FushiIconButtonState 整个类（文件里最后一个类，到文件尾为止），再取其中的
-    // build 及其后的 _buildMaterialIcon / _buildAppleIcon 分支。
-    final String stateSource = _sectionSource(
-      source,
-      'class _FushiIconButtonState extends State<FushiIconButton>',
-      source.length,
-    );
-    final String buildSource = _sectionSource(
-      stateSource,
-      '  Widget build(BuildContext context) {',
-      stateSource.length,
-    );
+    ).typeCode('_FushiIconButtonState');
 
     expect(buildSource, contains('FushiDesignTokens.of(context)'));
     expect(buildSource, contains('tokens.spacing'));
@@ -2570,16 +2571,14 @@ class AnotherPopupPart {
   });
 
   test('reader history card layout uses shared M3E spacing tokens', () {
-    final String source = readReaderHistorySource();
-    final String cardLayout = _functionSource(
-      source,
-      'Widget _bookCardLayout({',
-      'Widget _bookCardCoverFrame(',
+    final DartSource historyAst = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_history_page.dart',
     );
-    final String epubCardChrome = _functionSource(
-      source,
-      'Widget buildMediaItemContent(MediaItem item)',
-      'Widget buildMediaItem(MediaItem item)',
+    final String cardLayout =
+        '${historyAst.declarationCode('_bookCardLayout')}\n'
+        '${historyAst.declarationCode('_bookCardGridLayout')}';
+    final String epubCardChrome = historyAst.declarationCode(
+      'buildMediaItemContent',
     );
 
     // 2026-10-25 库页定版：标题 + 副行 + 进度条收进共享 ShelfCardMeta（排版 /
@@ -2606,14 +2605,22 @@ class AnotherPopupPart {
     // 分组分段列表，桌面右键是指针处的菜单。本守卫钉住三种呈现都在、仍走共享
     // 设计系统件，并反向锁定已被否决的结构（封面高斯模糊垫底、TODO-455 的
     // 前景封面铺底 scrim）不回归。
-    final String source = File(
+    final DartSource dialogAst = DartSource.file(
       'lib/src/pages/implementations/media_item_dialog_page.dart',
-    ).readAsStringSync();
-    final String frame = _sectionSource(
-      source,
-      'class MediaItemDialogFrame extends StatelessWidget',
-      source.length,
     );
+    final String source = dialogAst.code(dialogAst.unit);
+    final String frame = _astTypes(dialogAst, <String>[
+      'MediaItemDialogFrame',
+      '_ActionGridSection',
+      '_ActionTile',
+      '_ActionTileState',
+      '_HeroActionTile',
+      '_Md3SegmentRow',
+      '_CoverAspectResolver',
+      '_CoverAspectResolverState',
+      '_ItemCoverStyle',
+      '_ActionGridMaterialSkin',
+    ]);
 
     // 唯一入口与三种承载。
     expect(source, contains('Future<T?> showMediaItemActions<T>('));
@@ -2683,14 +2690,12 @@ class AnotherPopupPart {
 
   test('settings renderer rows use shared M3E row primitives', () {
     // schema 行渲染已从两个渲染器收口到共享 settings_schema_widgets.SettingsSchemaItem。
-    final String source = File(
+    final DartSource ast = DartSource.file(
       'lib/src/settings/settings_schema_widgets.dart',
-    ).readAsStringSync();
-    final String itemSource = _sectionSource(
-      source,
-      'class SettingsSchemaItem',
-      source.length,
     );
+    final String itemSource =
+        '${_astWidget(ast, 'SettingsSchemaItem')}\n'
+        '${_astWidget(ast, '_CommitOnReleaseSlider')}';
 
     expect(itemSource, contains('AdaptiveSettingsRow('));
     expect(itemSource, contains('AdaptiveSettingsSwitchRow('));
@@ -2704,12 +2709,9 @@ class AnotherPopupPart {
   });
 
   test('reader history selection chrome uses shared M3E tokens', () {
-    final String source = readReaderHistorySource();
-    final String cardShell = _functionSource(
-      source,
-      'Widget _bookCardShell({',
-      'Widget _bookCardLayout({',
-    );
+    final String cardShell = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_history_page.dart',
+    ).declarationCode('_bookCardShell');
 
     expect(cardShell, contains('FushiDesignTokens.of(context)'));
     expect(cardShell, contains('tokens.spacing'));
@@ -2746,16 +2748,13 @@ class AnotherPopupPart {
 
   test('reader history batch actions use shared M3E spacing tokens', () {
     final String source = readReaderHistorySource();
-    final String batchActionBar = _functionSource(
-      source,
-      'Widget _buildBatchActionBar()',
-      '  Future<void> _batchDeleteConfirm()',
+    final DartSource historyAst = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_history_page.dart',
     );
-    final String placeholder = _functionSource(
-      source,
-      'Widget buildPlaceholder()',
-      'Widget buildMediaItemContent(MediaItem item)',
+    final String batchActionBar = historyAst.declarationCode(
+      '_buildBatchActionBar',
     );
+    final String placeholder = historyAst.declarationCode('buildPlaceholder');
     // 批量打标签已收敛到共享标签选择器（tag_picker_sheet.dart），间距令牌在那里断言。
     final String batchTagIntentRow = File(
       'lib/src/media/tags/tag_picker_sheet.dart',
@@ -2794,22 +2793,13 @@ class AnotherPopupPart {
     final String source = readReaderHistorySource();
     // 巡检 PR-3：footer 实现提取到共享 ShelfCardFooter（书卡 / SeriesShelfCard
     // 共用），MD3 token 守卫跟随到共享文件。
-    final String sharedShelfCard = File(
+    final String titleFooter = DartSource.file(
       'lib/src/utils/components/shelf_card_widgets.dart',
-    ).readAsStringSync();
-    final String titleFooter = _sectionSource(
-      sharedShelfCard,
-      'class ShelfCardFooter extends StatelessWidget',
-      sharedShelfCard.indexOf('class ShelfSelectionCheck'),
-    );
+    ).typeCode('ShelfCardFooter');
     // BookDragTarget 已提取到独立文件 book_drag_target.dart，守卫跟随。
-    final String dragSource = File(
-      'lib/src/pages/implementations/book_drag_target.dart',
-    ).readAsStringSync();
-    final String dragTarget = _sectionSource(
-      dragSource,
-      'class BookDragTarget extends StatefulWidget',
-      dragSource.length,
+    final String dragTarget = _astWidget(
+      DartSource.file('lib/src/pages/implementations/book_drag_target.dart'),
+      'BookDragTarget',
     );
 
     // 书名 footer 用共享 token，不允许退回封面内暗角覆盖层或硬编码颜色/像素。
@@ -2836,10 +2826,11 @@ class AnotherPopupPart {
 
   test('reader history action dialogs use shared M3E dialog chrome', () {
     final String source = readReaderHistorySource();
-    final String deleteDialog = _sectionSource(
-      source,
-      'class ReaderHistoryDeleteDialog',
-      'class _BookProfileDialog',
+    final String deleteDialog = _astWidget(
+      DartSource.library(
+        'lib/src/pages/implementations/reader_fushi_history_page.dart',
+      ),
+      'ReaderHistoryDeleteDialog',
     );
     // 批量 / 单条打标签统一走共享标签选择器 [TagPickerPanel]：窄屏 sheet、宽屏
     // FushiDialogFrame 弹层，主体是 FushiModalSheetFrame（MD3 chrome 闭环）。
@@ -2858,38 +2849,19 @@ class AnotherPopupPart {
   });
 
   test('reader page prompt dialogs use shared M3E dialog chrome', () {
-    final String source = readReaderPageSource();
-    final String readerAudiobookPart = File(
-      'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-    ).readAsStringSync();
-    final String sentenceActionBar = _functionSource(
-      source,
-      'Widget buildRow(ThemeData theme)',
-      '    if (!hasAudio) {',
+    final DartSource readerAst = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
     );
-    final String lyricsHint = _sectionSource(
-      source,
-      'class ReaderLyricsModeHintDialog',
-      source.length,
-    );
-    final String lyricsFlow = _functionSource(
-      source,
-      'void _showLyricsModeHintIfNeeded()',
-      '  Future<void> _exitLyricsMode() async',
+    final String sentenceActionBar = _astLocalFn(readerAst, 'buildRow');
+    final String lyricsHint = readerAst.typeCode('ReaderLyricsModeHintDialog');
+    final String lyricsFlow = readerAst.declarationCode(
+      '_showLyricsModeHintIfNeeded',
     );
     // 字幕书「重新导入」入口现在弹的是共享的 [SrtBookReimportDialog]（音频 +
     // 字幕两半），不再是本文件里那个只有音频一半的旧 picker（已删）；这里守的是
     // 「入口仍走共享对话框、没有人在流程里手搓 adaptiveAlertDialog」。
-    final String pickerFlow = _functionSource(
-      readerAudiobookPart,
-      'Future<void> _openSrtBookReimport() async',
-      '/// TODO-1115：有声书片段视频',
-    );
-    final String settingsBar = _functionSource(
-      source,
-      'Widget _buildSettingsBar()',
-      '  int _tocHrefToChapterIndex(String? href)',
-    );
+    final String pickerFlow = readerAst.declarationCode('_openSrtBookReimport');
+    final String settingsBar = readerAst.declarationCode('_buildSettingsBar');
 
     expect(lyricsFlow, contains('ReaderLyricsModeHintDialog('));
     expect(pickerFlow, contains('SrtBookReimportDialog('));
@@ -2921,37 +2893,27 @@ class AnotherPopupPart {
   });
 
   test('audiobook import dialogs use shared M3E dialog chrome', () {
-    final String bookImportSource = File(
+    final DartSource bookImportAst = DartSource.file(
       'lib/src/media/audiobook/book_import_dialog.dart',
-    ).readAsStringSync();
-    final String audiobookImportSource = File(
+    );
+    final DartSource audiobookImportAst = DartSource.file(
       'lib/src/media/audiobook/audiobook_import_dialog.dart',
-    ).readAsStringSync();
-    final String bookImportFrame = _sectionSource(
-      bookImportSource,
-      'class BookImportDialogFrame',
-      bookImportSource.length,
     );
-    final String audiobookBuild = _functionSource(
-      audiobookImportSource,
-      'Widget build(BuildContext context)',
-      '  Widget _buildAttachedView(Audiobook ab)',
+    final String bookImportFrame = bookImportAst.typeCode(
+      'BookImportDialogFrame',
     );
+    final String audiobookBuild =
+        '${audiobookImportAst.declarationCode('build', owner: '_AudiobookImportDialogState')}\n'
+        '${audiobookImportAst.declarationCode('_buildContent', owner: '_AudiobookImportDialogState')}';
     // 删除有声书的确认流程是有声工作台与书架卡菜单共用的顶层函数（拍板 pr4880b）。
-    final String removeDialog = _functionSource(
-      audiobookImportSource,
-      'Future<bool> confirmAndRemoveAudiobook({',
-      'class AudiobookImportDialogFrame',
+    final String removeDialog = audiobookImportAst.declarationCode(
+      'confirmAndRemoveAudiobook',
     );
-    final String audiobookFrame = _sectionSource(
-      audiobookImportSource,
-      'class AudiobookImportDialogFrame',
-      'class AudiobookRemoveConfirmationDialog',
+    final String audiobookFrame = audiobookImportAst.typeCode(
+      'AudiobookImportDialogFrame',
     );
-    final String removeFrame = _sectionSource(
-      audiobookImportSource,
-      'class AudiobookRemoveConfirmationDialog',
-      audiobookImportSource.length,
+    final String removeFrame = audiobookImportAst.typeCode(
+      'AudiobookRemoveConfirmationDialog',
     );
 
     expect(audiobookBuild, contains('AudiobookImportDialogFrame('));
@@ -2996,25 +2958,21 @@ class AnotherPopupPart {
   test('audiobook import file rows use shared M3E icon buttons', () {
     final Map<String, List<String>> rowSections = <String, List<String>>{
       'lib/src/media/audiobook/book_import_dialog.dart': <String>[
-        'Widget _epubRow()',
-        'Widget _subtitleRow()',
-        'Widget _audioRow()',
-        'Widget _coverRow()',
+        '_epubRow',
+        '_subtitleRow',
+        '_audioRow',
+        '_coverRow',
       ],
       'lib/src/media/audiobook/audiobook_import_dialog.dart': <String>[
-        'Widget _audioSourceRow()',
-        'Widget _alignmentRow()',
+        '_audioSourceRow',
+        '_alignmentRow',
       ],
     };
 
     for (final MapEntry<String, List<String>> entry in rowSections.entries) {
-      final String source = File(entry.key).readAsStringSync();
-      for (final String startToken in entry.value) {
-        final String section = _functionSource(
-          source,
-          startToken,
-          _nextWidgetAfter(source, startToken),
-        );
+      final DartSource ast = DartSource.file(entry.key);
+      for (final String fnName in entry.value) {
+        final String section = ast.declarationCode(fnName);
 
         // 2026-11 导入对话框第二版：每个文件选择都是共享拼贴色块（主选择
         // ImportPickBlock / 次要选择 ImportPickTile），块内动作钮走
@@ -3038,47 +2996,34 @@ class AnotherPopupPart {
   });
 
   test('import dialog block buttons delegate to shared M3E icon button', () {
-    final String blocks = File(
+    final String button = DartSource.file(
       'lib/src/media/import/import_dialog_blocks.dart',
-    ).readAsStringSync();
-    final String button = _sectionSource(
-      blocks,
-      'class ImportBlockIconButton',
-      '/// glyph 槽',
-    );
+    ).typeCode('ImportBlockIconButton');
     expect(button, contains('FushiIconButton('));
     expect(containsIdentifierCall(button, 'IconButton'), isFalse);
   });
 
   test('audiobook import progress chrome uses shared M3E tokens', () {
-    final String bookImportSource = File(
+    final DartSource bookImportAst = DartSource.file(
       'lib/src/media/audiobook/book_import_dialog.dart',
-    ).readAsStringSync();
-    final String audiobookImportSource = File(
+    );
+    final DartSource audiobookImportAst = DartSource.file(
       'lib/src/media/audiobook/audiobook_import_dialog.dart',
-    ).readAsStringSync();
-    final String bookImportFlow = _functionSource(
-      bookImportSource,
-      'Widget build(BuildContext context)',
-      '  Widget _epubRow()',
     );
-    final String audiobookImportFlow = _functionSource(
-      audiobookImportSource,
-      'Widget build(BuildContext context)',
-      '  Widget _audioSourceRow()',
-    );
+    final String bookImportFlow =
+        '${bookImportAst.declarationCode('build', owner: '_BookImportDialogState')}\n'
+        '${bookImportAst.declarationCode('_buildForm', owner: '_BookImportDialogState')}';
+    final String audiobookImportFlow =
+        '${audiobookImportAst.declarationCode('build', owner: '_AudiobookImportDialogState')}\n'
+        '${audiobookImportAst.declarationCode('_buildContent', owner: '_AudiobookImportDialogState')}\n'
+        '${audiobookImportAst.declarationCode('_buildImportForm', owner: '_AudiobookImportDialogState')}';
 
     // 导入中 spinner 按钮（含 tokens.surfaces.primary 的进度指示）已收敛到
     // import_flow_mixin.buildImportAction：两侧 flow 断言委托，
     // mixin 体内再断言真实 token，保证传递闭环。
-    final String progressMixinSource = File(
+    final String importActionBody = DartSource.file(
       'lib/src/media/import/import_flow_mixin.dart',
-    ).readAsStringSync();
-    final String importActionBody = _functionSource(
-      progressMixinSource,
-      'Widget buildImportAction(',
-      '  List<Widget> buildProgressSection(',
-    );
+    ).declarationCode('buildImportAction');
     expect(importActionBody, contains('FushiDesignTokens.of(context)'));
     expect(importActionBody, contains('tokens.surfaces.primary'));
     expect(
@@ -3113,14 +3058,9 @@ class AnotherPopupPart {
       expect(section, isNot(contains('height: 64')));
     }
 
-    final String progressCardSource = File(
+    final String progressCard = DartSource.file(
       'lib/src/media/import/import_progress_card.dart',
-    ).readAsStringSync();
-    final String progressCard = _sectionSource(
-      progressCardSource,
-      'class ImportProgressCard',
-      progressCardSource.length,
-    );
+    ).typeCode('ImportProgressCard');
     expect(progressCard, contains('FushiCard('));
     expect(progressCard, contains('context.fushiType'));
     expect(progressCard, isNot(contains('Theme.of(context).textTheme')));
@@ -3128,23 +3068,15 @@ class AnotherPopupPart {
   });
 
   test('sentenceAudioHighlight rematch controls use shared M3E tokens', () {
-    final String source = File(
+    final DartSource rematchAst = DartSource.file(
       'lib/src/media/audiobook/subtitle_rematch.dart',
-    ).readAsStringSync();
-    final String rematchSheet = _functionSource(
-      source,
-      'Widget buildSheetBody(BuildContext sheetCtx, StateSetter setSheet)',
-      '  static Future<int?> runAutoProbe({',
     );
-    final String windowSlider = _sectionSource(
-      source,
-      'class SubtitleRematchWindowSlider extends StatelessWidget',
-      'class SubtitleRematchThresholdSlider extends StatelessWidget',
+    final String rematchSheet = _astLocalFn(rematchAst, 'buildSheetBody');
+    final String windowSlider = rematchAst.typeCode(
+      'SubtitleRematchWindowSlider',
     );
-    final String thresholdSlider = _sectionSource(
-      source,
-      'class SubtitleRematchThresholdSlider extends StatelessWidget',
-      source.length,
+    final String thresholdSlider = rematchAst.typeCode(
+      'SubtitleRematchThresholdSlider',
     );
 
     for (final String section in <String>[
@@ -3174,14 +3106,9 @@ class AnotherPopupPart {
   });
 
   test('audiobook play bar uses shared M3E spacing tokens', () {
-    final String source = File(
+    final String playBarBuild = DartSource.file(
       'lib/src/media/audiobook/audiobook_play_bar.dart',
-    ).readAsStringSync();
-    final String playBarBuild = _functionSource(
-      source,
-      'Widget build(BuildContext context) {',
-      '/// Follow audio',
-    );
+    ).declarationCode('build', owner: 'AudiobookPlayBar');
 
     expect(playBarBuild, contains('FushiDesignTokens.of(context)'));
     expect(playBarBuild, contains('tokens.spacing'));
@@ -3193,19 +3120,11 @@ class AnotherPopupPart {
   });
 
   test('anki integration dialogs use shared M3E dialog chrome', () {
-    final String source = File(
+    final DartSource ankiAst = DartSource.file(
       'lib/src/models/anki_integration.dart',
-    ).readAsStringSync();
-    final String apiFlow = _functionSource(
-      source,
-      'Future<void> showApiMessage(BuildContext? ctx) async',
-      '  Future<List<String>> getDecks(BuildContext? ctx) async',
     );
-    final String apiDialog = _sectionSource(
-      source,
-      'class AnkiApiMessageDialog',
-      source.length,
-    );
+    final String apiFlow = ankiAst.declarationCode('showApiMessage');
+    final String apiDialog = ankiAst.typeCode('AnkiApiMessageDialog');
 
     expect(apiFlow, contains('AnkiApiMessageDialog('));
     expect(apiFlow, isNot(contains('adaptiveAlertDialog(')));
@@ -3217,31 +3136,17 @@ class AnotherPopupPart {
   test('update checker dialogs use shared M3E dialog chrome', () {
     // TODO-584 拆分后: _showUpdateDialog/_showFallbackDialog 随 UpdateChecker
     // 门面进 release part; UpdateAvailableDialog/_DownloadOverlay 进 ui part。
-    final String releaseSource = File(
+    final DartSource releaseAst = DartSource.file(
       'lib/src/utils/misc/update_checker_release.dart',
-    ).readAsStringSync();
-    final String uiSource = File(
+    );
+    final DartSource uiAst = DartSource.file(
       'lib/src/utils/misc/update_checker_ui.dart',
-    ).readAsStringSync();
-    final String updateFlow = _functionSource(
-      releaseSource,
-      'static Future<void> _showUpdateDialog(',
-      // 终止锚点用**方法签名**而不是下一个方法的文档注释首行：注释是会被重写的
-      // （iOS 更新落地入口分流那次就把这行英文注释换成了中文），锚点跟着失效，
-      // 守卫拿 -1 当窗口末尾直接红，而被守的 chrome 其实一点没变。签名不会因为
-      // 改注释而漂。
-      '  static Future<void> _showFallbackDialog(',
     );
-    final String fallbackFlow = _functionSource(
-      releaseSource,
-      'static Future<void> _showFallbackDialog(',
-      '  static Future<void> _downloadAndInstall(',
+    final String updateFlow = releaseAst.declarationCode('_showUpdateDialog');
+    final String fallbackFlow = releaseAst.declarationCode(
+      '_showFallbackDialog',
     );
-    final String dialogSource = _sectionSource(
-      uiSource,
-      'class UpdateAvailableDialog',
-      'class _DownloadOverlay',
-    );
+    final String dialogSource = uiAst.typeCode('UpdateAvailableDialog');
 
     expect(updateFlow, contains('UpdateAvailableDialog('));
     expect(fallbackFlow, contains('UpdateAvailableDialog('));
@@ -3272,14 +3177,9 @@ class AnotherPopupPart {
   });
 
   test('settings action dialogs use shared M3E inset tokens', () {
-    final String source = File(
+    final String confirmationDialog = DartSource.file(
       'lib/src/settings/settings_actions.dart',
-    ).readAsStringSync();
-    final String confirmationDialog = _functionSource(
-      source,
-      'Future<bool> showSettingsConfirmationDialog(',
-      'void notifyReaderSettingsChanged(',
-    );
+    ).declarationCode('showSettingsConfirmationDialog');
 
     expect(confirmationDialog, contains('FushiDialogFrame('));
     expect(confirmationDialog, contains('FushiModalSheetFrame('));
@@ -3379,9 +3279,6 @@ class AnotherPopupPart {
     final String dialog = File(
       'lib/src/utils/misc/show_app_dialog.dart',
     ).readAsStringSync();
-    final String sheet = File(
-      'lib/src/utils/adaptive/adaptive_widgets.dart',
-    ).readAsStringSync();
     final String menu = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
@@ -3400,11 +3297,9 @@ class AnotherPopupPart {
     // fushiMd3SheetAnimationStyle），三条 showModalBottomSheet 分支（Apple 液态
     // 玻璃 / 毛玻璃 / 标准 MD3）都只吃这一个值。钉住：sheetMotion 的唯一非零来源
     // 是共享 token，且每条底部弹层分支都用它——任何一条换回本地动效都会红。
-    final String modalSheet = _functionSource(
-      sheet,
-      'Future<T?> adaptiveModalSheet<T>({',
-      '\n}\n',
-    );
+    final String modalSheet = DartSource.file(
+      'lib/src/utils/adaptive/adaptive_widgets.dart',
+    ).declarationCode('adaptiveModalSheet');
     expect(
       modalSheet,
       contains(
@@ -3443,16 +3338,22 @@ class AnotherPopupPart {
     expect(motion, contains('Durations.short4'));
     expect(motion, contains('Easing.standard'));
 
-    final String components = File(
+    final DartSource componentsAst = DartSource.file(
       'lib/src/utils/components/fushi_material_components.dart',
-    ).readAsStringSync();
-    for (final (String start, String end) in <(String, String)>[
-      ('class FushiCard', 'enum FushiListDensity'),
-      ('class FushiListItem', 'class FushiSearchField'),
-      ('class FushiTagChip', 'class FushiBadge'),
-      ('class FushiColorSwatch', 'Color _swatchForegroundFor'),
+    );
+    final DartSource chipsAst = DartSource.file(
+      'lib/src/utils/components/fushi_chips_and_badge.dart',
+    );
+    final DartSource swatchesAst = DartSource.file(
+      'lib/src/utils/components/fushi_color_swatches.dart',
+    );
+    for (final (DartSource source, String widgetName) in <(DartSource, String)>[
+      (componentsAst, 'FushiCard'),
+      (componentsAst, 'FushiListItem'),
+      (chipsAst, 'FushiTagChip'),
+      (swatchesAst, 'FushiColorSwatch'),
     ]) {
-      final String section = _sectionSource(components, start, end);
+      final String section = _astWidget(source, widgetName);
       expect(section, contains('AnimatedContainer('));
       // 状态动画时长 / 曲线必须来自共享动效 token：MD3 时代的
       // fushiMd3StateDuration / fushiMd3StateCurve，或 M3E 弹簧推导的
@@ -3474,7 +3375,7 @@ class AnotherPopupPart {
         ),
         isTrue,
         reason:
-            '$start section must animate with a shared state-motion token '
+            '$widgetName section must animate with a shared state-motion token '
             '(fushiMd3StateDuration or M3E FushiMotion.short, optionally '
             'motion-gated via fushiMotionDuration)',
       );
@@ -3483,7 +3384,7 @@ class AnotherPopupPart {
             section.contains('curve: FushiMotion.standard'),
         isTrue,
         reason:
-            '$start section must use fushiMd3StateCurve or the M3E '
+            '$widgetName section must use fushiMd3StateCurve or the M3E '
             'FushiMotion.standard spring curve',
       );
     }
@@ -3492,13 +3393,11 @@ class AnotherPopupPart {
   test(
     'selected list items use primary foreground without stacking an outline',
     () {
-      final String components = File(
-        'lib/src/utils/components/fushi_material_components.dart',
-      ).readAsStringSync();
-      final String listItem = _sectionSource(
-        components,
-        'class FushiListItem',
-        'class FushiSearchField',
+      final String listItem = _astWidget(
+        DartSource.file(
+          'lib/src/utils/components/fushi_material_components.dart',
+        ),
+        'FushiListItem',
       );
 
       expect(listItem, contains('selectedForeground'));
@@ -3514,31 +3413,31 @@ class AnotherPopupPart {
   );
 
   test('dictionary and popup surfaces use shared M3E primitives', () {
-    final String dictionaryManager = File(
+    final DartSource dictionaryManagerAst = DartSource.file(
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
-    ).readAsStringSync();
-    final String managerEmptyState = _functionSource(
-      dictionaryManager,
-      'Widget _buildEmptyCategoryRow()',
-      'Widget _buildDictionaryTile({',
     );
-    final String managerTile = _functionSource(
-      dictionaryManager,
-      'Widget _buildDictionaryTile({',
-      'Widget _buildDictionaryList(',
+    final String managerEmptyState = dictionaryManagerAst.declarationCode(
+      '_buildEmptyCategoryRow',
     );
+    // 一行词典由这些方法合画（本地行 / 远端行 / 分组卡 / 行尾按钮），禁止型断言
+    // 要覆盖全部，不只是 _buildDictionaryTile 自己。
+    final String managerTile = <String>[
+      '_buildDictionaryTile',
+      '_rowSubtitle',
+      '_buildRemoteDictionaryTile',
+      '_buildRemoteVisibilityButton',
+      '_buildDictionaryGroupCard',
+      '_buildDictionaryVisibilityButton',
+      '_buildDictionaryCollapseButton',
+    ].map(dictionaryManagerAst.declarationCode).join('\n');
     // TODO-422：词典行尾的三点菜单已改为独立删除按钮，词典管理界面剩下的
     // FushiOverflowMenu 在 MD3 动作条的溢出菜单 _buildOverflowMenu 里，
     // 仍守卫它用共享 MD3 原语（FushiOverflowMenu，而非裸 PopupMenuButton）。
-    final String managerMenu = _functionSource(
-      dictionaryManager,
-      'Widget _buildOverflowMenu({required bool compact}) {',
-      'List<FushiPopupMenuItem<VoidCallback>> _buildOverflowItems({',
+    final String managerMenu = dictionaryManagerAst.declarationCode(
+      '_buildOverflowMenu',
     );
-    final String managerPopupItem = _functionSource(
-      dictionaryManager,
-      'FushiPopupMenuItem<VoidCallback> buildPopupItem({',
-      '  // TODO-422：',
+    final String managerPopupItem = dictionaryManagerAst.declarationCode(
+      'buildPopupItem',
     );
 
     // 空分类行与全空状态统一成居中的 FushiPlaceholderMessage（共享 MD3 原语），
@@ -3552,13 +3451,9 @@ class AnotherPopupPart {
     // 落到 FushiCard——不许页面退回自己画卡片底 / 圆角。
     expect(managerTile, contains('FushiGroupedListItem('));
     expect(containsIdentifierCall(managerTile, 'Card'), isFalse);
-    final String groupedListItem = _functionSource(
-      File(
-        'lib/src/utils/components/glass/fushi_glass_lists.dart',
-      ).readAsStringSync(),
-      'class FushiGroupedListItem extends StatelessWidget {',
-      'class FushiGroupedList extends StatelessWidget {',
-    );
+    final String groupedListItem = DartSource.file(
+      'lib/src/utils/components/glass/fushi_glass_lists.dart',
+    ).typeCode('FushiGroupedListItem');
     expect(groupedListItem, contains('FushiCard('));
     expect(managerTile, contains('FushiListItem('));
     expect(managerTile, contains('FushiDesignTokens.of(context)'));
@@ -3584,16 +3479,9 @@ class AnotherPopupPart {
     expect(managerPopupItem, isNot(contains('const SizedBox(width: 8)')));
     expect(managerMenu, isNot(contains('const SizedBox(width: 8)')));
 
-    final String sourcePage = File(
+    final String dictionaryLoading = DartSource.file(
       'lib/src/pages/base_source_page.dart',
-    ).readAsStringSync();
-    final String dictionaryLoading = _functionSource(
-      sourcePage,
-      'Widget buildDictionaryLoading()',
-      // TODO-270-D 把 onMineFromPopup/onUpdateFromPopup 的返回类型由 Future<bool>
-      // 改成 Future<MinePopupResult>，守卫的区段结束锚点跟随新签名。
-      'Future<MinePopupResult> onMineFromPopup',
-    );
+    ).declarationCode('buildDictionaryLoading');
     // 查词在途指示改走共享延迟加载层 FushiDeferredLoading（150ms 后才露出、
     // 至少停 300ms、撤场后是不拦指针的空盒；指示器是共享 FushiLoadingView），
     // 取代原先「透明 FushiCard 里手搭一条 LinearProgressIndicator」。钉住共享
@@ -3614,14 +3502,9 @@ class AnotherPopupPart {
     expect(progressContent, contains('tokens.type.metadata'));
     expect(progressContent, isNot(contains('headerStyle')));
 
-    final String popupNativeSource = File(
+    final String mineButton = DartSource.file(
       'lib/src/pages/implementations/dictionary_popup_native.dart',
-    ).readAsStringSync();
-    final String mineButton = _functionSource(
-      popupNativeSource,
-      'Widget _buildMineButton(',
-      '  Widget _buildDeinflection(',
-    );
+    ).declarationCode('_buildMineButton');
     expect(mineButton, contains('FushiIconButton('));
     expect(mineButton, contains('Icons.add_circle_outline'));
     expect(mineButton, contains('tokens.spacing'));
@@ -3656,20 +3539,15 @@ class AnotherPopupPart {
   });
 
   test('custom theme preview uses shared M3E card shell', () {
-    final String source = File(
-      'lib/src/pages/implementations/custom_theme_page.dart',
-    ).readAsStringSync();
     // 锚点随 2026-10 M3E 自定义主题编辑器重设计更新：预览卡多了 compact 参数
     // （吸顶紧凑预览），后继函数是 _buildAppPreview。
     // 判据随设计更新：预览壳画的是**用户正在编辑的配色**（_scheme 的 surface /
     // outlineVariant，随编辑动画过渡），而 FushiCard 只认 app 当前主题的面色，
     // 套它就预览不出用户选的颜色——所以壳是一个 AnimatedContainer。守的不变式：
     // 不自开裸 Card；形状取共享设置套件的容器圆角 token；间距走 FushiDesignTokens。
-    final String previewCard = _functionSource(
-      source,
-      'Widget _buildPreviewCard({bool compact = false})',
-      'Widget _buildAppPreview(',
-    );
+    final String previewCard = DartSource.file(
+      'lib/src/pages/implementations/custom_theme_page.dart',
+    ).declarationCode('_buildPreviewCard');
     final String normalized = _withoutSharedComponentNames(previewCard);
     // 标识符左边界：函数签名 `_buildPreviewCard({` 自己就含 `Card(`，不是裸 Card。
     expect(_containsForbiddenChrome(normalized, 'Card('), isFalse);
@@ -3700,13 +3578,12 @@ class AnotherPopupPart {
   });
 
   test('theme selector uses shared M3E swatches', () {
-    final String source = File(
+    final DartSource actionsAst = DartSource.file(
       'lib/src/settings/settings_actions.dart',
-    ).readAsStringSync();
-    final String themeSelector = _functionSource(
-      source,
-      'Widget buildThemeSelector(SettingsContext settingsContext)',
-      'Widget buildBrightnessSelector(SettingsContext settingsContext)',
+    );
+    final String source = actionsAst.code(actionsAst.unit);
+    final String themeSelector = actionsAst.declarationCode(
+      'buildThemeSelector',
     );
 
     // 2026-10 M3E：主题是色板网格卡（种子色块 + primary/secondary/tertiary
@@ -3724,22 +3601,18 @@ class AnotherPopupPart {
   });
 
   test('custom theme import dialog uses shared M3E dialog chrome', () {
-    final String source = File(
+    final DartSource customThemeAst = DartSource.file(
       'lib/src/pages/implementations/custom_theme_page.dart',
-    ).readAsStringSync();
+    );
     // 守的不变式：导入弹窗走共享 FushiDialogFrame + FushiModalSheetFrame，不得回退到
     // adaptiveAlertDialog。BUG-4220 起弹窗内容是自持控制器的 `_ThemeImportDialog`
     // （文件末尾的 State），不再内联在 `_importTheme` 里。
     expect(
-      _functionSource(
-        source,
-        'Future<void> _importTheme()',
-        '  Widget build(BuildContext context)',
-      ),
+      customThemeAst.declarationCode('_importTheme'),
       contains('_ThemeImportDialog('),
     );
-    final String importDialog = source.substring(
-      source.indexOf('class _ThemeImportDialogState'),
+    final String importDialog = customThemeAst.typeCode(
+      '_ThemeImportDialogState',
     );
 
     expect(importDialog, contains('FushiDialogFrame('));
@@ -3765,14 +3638,9 @@ class AnotherPopupPart {
   });
 
   test('app icon custom confirmation uses shared M3E dialog chrome', () {
-    final String source = File(
+    final String confirmDialog = DartSource.file(
       'lib/src/pages/implementations/miscellaneous_settings_page.dart',
-    ).readAsStringSync();
-    final String confirmDialog = _functionSource(
-      source,
-      'Future<void> _pickCustomIcon()',
-      '  @override',
-    );
+    ).declarationCode('_pickCustomIcon');
 
     expect(confirmDialog, contains('FushiDialogFrame('));
     expect(confirmDialog, contains('FushiModalSheetFrame('));
@@ -3780,14 +3648,9 @@ class AnotherPopupPart {
   });
 
   test('shortcut reset confirmation uses shared M3E dialog chrome', () {
-    final String source = File(
+    final String confirmDialog = DartSource.library(
       'lib/src/pages/implementations/shortcut_settings_page.dart',
-    ).readAsStringSync();
-    final String confirmDialog = _functionSource(
-      source,
-      'Future<void> _confirmResetScope(ShortcutScope scope)',
-      '  Future<void> _editBinding(',
-    );
+    ).declarationCode('_confirmResetScope');
 
     expect(confirmDialog, contains('FushiDialogFrame('));
     expect(confirmDialog, contains('FushiModalSheetFrame('));
@@ -3795,15 +3658,9 @@ class AnotherPopupPart {
   });
 
   test('shortcut binding editor uses shared M3E dialog chrome', () {
-    final String source = File(
-      'lib/src/pages/implementations/shortcut_settings/'
-      'binding_edit_dialog.part.dart',
-    ).readAsStringSync();
-    final String editDialog = _sectionSource(
-      source,
-      'class _ShortcutBindingEditDialogState',
-      source.length,
-    );
+    final String editDialog = DartSource.library(
+      'lib/src/pages/implementations/shortcut_settings_page.dart',
+    ).typeCode('_ShortcutBindingEditDialogState');
 
     expect(editDialog, contains('FushiDialogFrame('));
     expect(editDialog, contains('FushiModalSheetFrame('));
@@ -3811,15 +3668,20 @@ class AnotherPopupPart {
   });
 
   test('shortcut action rows use shared M3E list and tag chips', () {
-    // _ActionTile + _MouseChip are the whole action_tile part (shortcut
-    // settings refactor), so the section spans from the tile class to EOF.
-    final String source = File(
-      'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart',
-    ).readAsStringSync();
-    final String tileSource = _sectionSource(
-      source,
-      'class _ActionTile',
-      source.length,
+    // These types are the whole action_tile part (shortcut settings refactor);
+    // the chips are drawn by the private widgets below _ActionTile, so the
+    // bans have to cover them too.
+    final String tileSource = _astTypes(
+      DartSource.library(
+        'lib/src/pages/implementations/shortcut_settings_page.dart',
+      ),
+      <String>[
+        '_ActionTile',
+        '_ActionTileState',
+        '_MouseChip',
+        '_BindingRemoveButton',
+        '_InputIconChip',
+      ],
     );
 
     expect(tileSource, contains('FushiListItem('));
@@ -3846,11 +3708,9 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/shortcut_settings/'
       'shortcut_browser.part.dart',
     ).readAsStringSync();
-    final String scopeSections = _sectionSource(
-      browser,
-      'Widget _buildResults(',
-      'Widget _buildRow(',
-    );
+    final String scopeSections = DartSource.library(
+      'lib/src/pages/implementations/shortcut_settings_page.dart',
+    ).declarationCode('_buildResults');
 
     expect(scopeSections, contains('AdaptiveSettingsSection('));
     expect(scopeSections, contains('PinnedHeaderSliver('));
@@ -3869,14 +3729,11 @@ class AnotherPopupPart {
   });
 
   test('shortcut binding editor uses shared M3E tag chips', () {
-    final String source = File(
-      'lib/src/pages/implementations/shortcut_settings/'
-      'binding_edit_dialog.part.dart',
-    ).readAsStringSync();
-    final String editDialog = _sectionSource(
-      source,
-      'class _ShortcutBindingEditDialogState',
-      source.length,
+    final String editDialog = _astTypes(
+      DartSource.library(
+        'lib/src/pages/implementations/shortcut_settings_page.dart',
+      ),
+      <String>['_ShortcutBindingEditDialogState', '_CaptureSkin'],
     );
 
     expect(editDialog, contains('FushiTagChip('));
@@ -3903,18 +3760,14 @@ class AnotherPopupPart {
   });
 
   test('custom font dialogs use shared M3E dialog chrome', () {
-    final String source = File(
+    final DartSource fontsAst = DartSource.file(
       'lib/src/pages/implementations/custom_fonts_page.dart',
-    ).readAsStringSync();
-    final String progressDialog = _sectionSource(
-      source,
-      'class CustomFontDownloadProgressDialog',
-      'class CustomFontUrlImportDialog',
     );
-    final String urlDialog = _sectionSource(
-      source,
-      'class _CustomFontUrlImportDialogState',
-      'class _RecommendedFontsPage',
+    final String progressDialog = fontsAst.typeCode(
+      'CustomFontDownloadProgressDialog',
+    );
+    final String urlDialog = fontsAst.typeCode(
+      '_CustomFontUrlImportDialogState',
     );
 
     for (final String dialogSource in <String>[progressDialog, urlDialog]) {
@@ -3925,14 +3778,11 @@ class AnotherPopupPart {
   });
 
   test('custom font manager disables default reorder handles', () {
-    final String source = File(
+    final DartSource fontsAst = DartSource.file(
       'lib/src/pages/implementations/custom_fonts_page.dart',
-    ).readAsStringSync();
-    final String pageSource = _sectionSource(
-      source,
-      'class _CustomFontsPageState',
-      'class CustomFontDownloadProgressDialog',
     );
+    final String source = fontsAst.code(fontsAst.unit);
+    final String pageSource = fontsAst.typeCode('_CustomFontsPageState');
 
     // 自实现的 FushiReorderableColumn，**不是** SDK ReorderableListView：整棵树
     // 活在 FushiAppUiScale 的 Transform.scale 下，SDK 的 _DragItemProxy 用
@@ -3955,14 +3805,9 @@ class AnotherPopupPart {
 
   test('system font picker search uses shared M3E spacing tokens', () {
     // 系统字体选择页已换成独立文件里的浏览页（每款字体用自己渲染日文样张）。
-    final String source = File(
+    final String pickerSource = DartSource.file(
       'lib/src/pages/implementations/font_preview/system_font_browser_page.dart',
-    ).readAsStringSync();
-    final String pickerSource = _sectionSource(
-      source,
-      'class _SystemFontBrowserPageState',
-      source.length,
-    );
+    ).typeCode('_SystemFontBrowserPageState');
 
     expect(pickerSource, contains('FushiDesignTokens.of(context)'));
     expect(pickerSource, contains('tokens.spacing'));
@@ -3973,14 +3818,9 @@ class AnotherPopupPart {
   });
 
   test('book CSS confirmation dialog uses shared M3E dialog chrome', () {
-    final String source = File(
+    final String dialogSource = DartSource.file(
       'lib/src/pages/implementations/book_css_editor_page.dart',
-    ).readAsStringSync();
-    final String dialogSource = _sectionSource(
-      source,
-      'class BookCssConfirmationDialog<T>',
-      source.length,
-    );
+    ).typeCode('BookCssConfirmationDialog');
 
     expect(dialogSource, contains('FushiDialogFrame('));
     expect(dialogSource, contains('FushiModalSheetFrame('));
@@ -3988,14 +3828,9 @@ class AnotherPopupPart {
   });
 
   test('book CSS editor shell uses shared M3E spacing tokens', () {
-    final String source = File(
+    final String editorBuild = DartSource.file(
       'lib/src/pages/implementations/book_css_editor_page.dart',
-    ).readAsStringSync();
-    final String editorBuild = _functionSource(
-      source,
-      'Widget build(BuildContext context)',
-      '@visibleForTesting',
-    );
+    ).declarationCode('build', owner: '_BookCssEditorPageState');
 
     expect(editorBuild, contains('FushiDesignTokens.of(context)'));
     expect(editorBuild, contains('tokens.spacing'));
@@ -4014,18 +3849,14 @@ class AnotherPopupPart {
   });
 
   test('collection dialogs use shared M3E dialog chrome', () {
-    final String source = File(
+    final DartSource collectionsAst = DartSource.file(
       'lib/src/pages/implementations/collections_page.dart',
-    ).readAsStringSync();
-    final String itemDialog = _sectionSource(
-      source,
-      'class CollectionItemDialogFrame',
-      'class CollectionDeleteDialog',
     );
-    final String deleteDialog = _sectionSource(
-      source,
-      'class CollectionDeleteDialog',
-      source.length,
+    final String itemDialog = collectionsAst.typeCode(
+      'CollectionItemDialogFrame',
+    );
+    final String deleteDialog = collectionsAst.typeCode(
+      'CollectionDeleteDialog',
     );
 
     for (final String dialogSource in <String>[itemDialog, deleteDialog]) {
@@ -4036,14 +3867,9 @@ class AnotherPopupPart {
   });
 
   test('collection list rows use shared M3E primitives', () {
-    final String source = File(
+    final String itemSource = DartSource.file(
       'lib/src/pages/implementations/collections_page.dart',
-    ).readAsStringSync();
-    final String itemSource = _functionSource(
-      source,
-      'Widget _buildItem(_CollectionItem item)',
-      'class CollectionItemDialogFrame',
-    );
+    ).declarationCode('_buildItem');
     expect(itemSource, contains('FushiListItem('));
     expect(itemSource, contains('FushiIconButton('));
     expect(itemSource, contains('tokens.spacing'));
@@ -4061,14 +3887,9 @@ class AnotherPopupPart {
   });
 
   test('media item edit dialog uses shared M3E dialog chrome', () {
-    final String source = File(
+    final String dialogSource = DartSource.file(
       'lib/src/pages/implementations/media_item_edit_dialog_page.dart',
-    ).readAsStringSync();
-    final String dialogSource = _sectionSource(
-      source,
-      'class MediaItemEditDialogFrame',
-      'class MediaItemCoverOverrideField',
-    );
+    ).typeCode('MediaItemEditDialogFrame');
 
     expect(dialogSource, contains('FushiDialogFrame('));
     expect(dialogSource, contains('FushiModalSheetFrame('));
@@ -4078,14 +3899,9 @@ class AnotherPopupPart {
   test(
     'media item cover override uses M3E card chrome instead of fake input',
     () {
-      final String source = File(
+      final String coverField = DartSource.file(
         'lib/src/pages/implementations/media_item_edit_dialog_page.dart',
-      ).readAsStringSync();
-      final String coverField = _sectionSource(
-        source,
-        'class MediaItemCoverOverrideField',
-        source.length,
-      );
+      ).typeCode('MediaItemCoverOverrideField');
 
       expect(coverField, contains('FushiCard('));
       expect(coverField, contains('FushiDesignTokens.of(context)'));
@@ -4109,15 +3925,9 @@ class AnotherPopupPart {
     // [NavRailBrandButton]——它同时是官网入口，需要独立可测（点击/焦点确认真的
     // 打开官网，见 test/widgets/nav_rail_brand_button_test.dart）。MD3 判据跟着
     // 实现搬到该组件的 build 里，home_page 这边只剩「rail 确实挂了品牌位」。
-    final String brandSource = File(
+    final String railLeading = DartSource.file(
       'lib/src/utils/components/nav_rail_brand_button.dart',
-    ).readAsStringSync();
-    final String railLeading = _sectionSource(
-      brandSource,
-      'Widget build(BuildContext context)',
-      // 品牌位的 build 是该文件最后一个成员，没有下一个可锚的符号。
-      brandSource.length,
-    );
+    ).declarationCode('build', owner: 'NavRailBrandButton');
     expect(homeSource, contains('leading: const NavRailBrandButton()'));
     expect(railLeading, contains('FushiDesignTokens.of(context)'));
     expect(railLeading, contains('tokens.spacing'));
@@ -4127,14 +3937,9 @@ class AnotherPopupPart {
     expect(railLeading, isNot(contains('tokens.surfaces.card')));
     expect(railLeading, isNot(contains('Border.all')));
 
-    final String collectionsSource = File(
+    final String collectionItem = DartSource.file(
       'lib/src/pages/implementations/collections_page.dart',
-    ).readAsStringSync();
-    final String collectionItem = _functionSource(
-      collectionsSource,
-      'Widget _buildItem(_CollectionItem item)',
-      '@visibleForTesting',
-    );
+    ).declarationCode('_buildItem');
     expect(collectionItem, contains('FushiDesignTokens.of(context)'));
     expect(collectionItem, contains('tokens.spacing'));
     expect(
@@ -4142,14 +3947,9 @@ class AnotherPopupPart {
       isNot(contains('padding: const EdgeInsets.only(right: 20)')),
     );
 
-    final String tagSource = File(
+    final String tagList = DartSource.file(
       'lib/src/pages/implementations/tag_management_page.dart',
-    ).readAsStringSync();
-    final String tagList = _functionSource(
-      tagSource,
-      'Widget build(BuildContext context)',
-      'class TagDeleteConfirmationDialog',
-    );
+    ).declarationCode('build', owner: '_TagManagementPageState');
     expect(tagList, contains('FushiDesignTokens.of(context)'));
     expect(tagList, contains('tokens.spacing'));
     expect(
@@ -4157,14 +3957,10 @@ class AnotherPopupPart {
       isNot(contains('padding: const EdgeInsets.only(right: 16)')),
     );
 
-    final String historySource = File(
+    final DartSource historyAst = DartSource.file(
       'lib/src/pages/implementations/history_reader_page.dart',
-    ).readAsStringSync();
-    final String historyGrid = _functionSource(
-      historySource,
-      'Widget buildHistory(List<MediaItem> items)',
-      '/// Build the widget visually',
     );
+    final String historyGrid = historyAst.declarationCode('buildHistory');
     expect(historyGrid, contains('FushiDesignTokens.of(context)'));
     expect(historyGrid, contains('tokens.spacing'));
     expect(
@@ -4173,10 +3969,8 @@ class AnotherPopupPart {
     );
     expect(historyGrid, isNot(contains('mainAxisSpacing: 12')));
     expect(historyGrid, isNot(contains('crossAxisSpacing: 12')));
-    final String historyTile = _sectionSource(
-      historySource,
-      'Widget buildMediaItemContent(MediaItem item)',
-      historySource.length,
+    final String historyTile = historyAst.declarationCode(
+      'buildMediaItemContent',
     );
     expect(historyTile, contains('FushiDesignTokens.of(context)'));
     expect(historyTile, contains('tokens.spacing'));
@@ -4185,14 +3979,9 @@ class AnotherPopupPart {
       isNot(contains('const EdgeInsets.fromLTRB(2, 2, 2, 4)')),
     );
 
-    final String illustrationsSource = File(
+    final String illustrationsBody = DartSource.file(
       'lib/src/pages/implementations/illustrations_viewer_page.dart',
-    ).readAsStringSync();
-    final String illustrationsBody = _sectionSource(
-      illustrationsSource,
-      'Widget _buildPending(BuildContext context)',
-      illustrationsSource.length,
-    );
+    ).declarationCode('_buildPending');
     // 装载 / 出错态改由共享 FushiLoadingView / FushiPlaceholderMessage 承担
     // 间距（它们内部取 tokens.spacing），页面不再自排。
     expect(illustrationsBody, contains('FushiLoadingView'));
@@ -4202,16 +3991,11 @@ class AnotherPopupPart {
       isNot(contains('padding: const EdgeInsets.all(32)')),
     );
 
-    final String profileSource = File(
-      'lib/src/pages/implementations/profile_management_page.dart',
-    ).readAsStringSync();
     // Profile 管理正文已抽到 ProfileManagementBody（无脚手架，可平铺进「配置方案」
     // 设置页）；tokens.spacing 等设计令牌的用法随之移到该 body state。
-    final String profileState = _sectionSource(
-      profileSource,
-      'class _ProfileManagementBodyState',
-      'class _ProfileActionButton',
-    );
+    final String profileState = DartSource.file(
+      'lib/src/pages/implementations/profile_management_page.dart',
+    ).typeCode('_ProfileManagementBodyState');
     expect(profileState, contains('FushiDesignTokens.of(context)'));
     expect(profileState, contains('tokens.spacing'));
     expect(
@@ -4233,18 +4017,14 @@ class AnotherPopupPart {
   });
 
   test('home dictionary clear dialog uses shared M3E dialog chrome', () {
-    final String source = File(
+    final DartSource homeDictAst = DartSource.file(
       'lib/src/pages/implementations/home_dictionary_page.dart',
-    ).readAsStringSync();
-    final String flow = _functionSource(
-      source,
-      'void _showDeleteDictionaryHistoryPrompt() async',
-      'class HomeDictionaryClearHistoryDialog',
     );
-    final String dialogSource = _sectionSource(
-      source,
-      'class HomeDictionaryClearHistoryDialog',
-      source.length,
+    final String flow = homeDictAst.declarationCode(
+      '_showDeleteDictionaryHistoryPrompt',
+    );
+    final String dialogSource = homeDictAst.typeCode(
+      'HomeDictionaryClearHistoryDialog',
     );
 
     expect(flow, contains('HomeDictionaryClearHistoryDialog('));
@@ -4255,19 +4035,19 @@ class AnotherPopupPart {
   });
 
   test('home dictionary list chrome uses shared M3E spacing tokens', () {
-    final String source = File(
+    final DartSource homeDictAst = DartSource.file(
       'lib/src/pages/implementations/home_dictionary_page.dart',
-    ).readAsStringSync();
-    final String searchHeader = _functionSource(
-      source,
-      'Widget _buildSearchHeader(',
-      'Widget _buildBody()',
     );
-    final String historyList = _functionSource(
-      source,
-      'Widget _buildDictionaryHistory()',
-      'void _onQueryChanged(String query)',
+    final String searchHeader = homeDictAst.declarationCode(
+      '_buildSearchHeader',
     );
+    // 历史行真正由 _buildMaterialHistoryRow 画，行外边距 / 间距的禁止型断言
+    // 必须连它一起扫。
+    final String historyList = <String>[
+      '_buildDictionaryHistory',
+      '_buildMaterialHistoryRow',
+      '_historyRowData',
+    ].map(homeDictAst.declarationCode).join('\n');
 
     for (final String section in <String>[searchHeader, historyList]) {
       expect(section, contains('FushiDesignTokens.of(context)'));
@@ -4293,35 +4073,25 @@ class AnotherPopupPart {
   });
 
   test('dictionary confirmation dialogs use shared M3E dialog chrome', () {
-    final String source = File(
+    final DartSource dictAst = DartSource.file(
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
-    ).readAsStringSync();
-    final String clearDialog = _functionSource(
-      source,
-      'Future<void> showDictionaryClearDialog()',
-      '  Future<void> showDictionaryDeleteDialog(Dictionary dictionary)',
     );
-    final String deleteDialog = _functionSource(
-      source,
-      'Future<void> showDictionaryDeleteDialog(Dictionary dictionary)',
-      '  /// 「清空全部词典 / 删除单本词典」共用的确认对话框流程',
+    final String clearDialog = dictAst.declarationCode(
+      'showDictionaryClearDialog',
+    );
+    final String deleteDialog = dictAst.declarationCode(
+      'showDictionaryDeleteDialog',
     );
     // 清空/删除两个确认流程已收敛到共用 helper（原为两份逐字复制的构造样板），
     // MD3 对话框铬件断言随之锚到 helper 本体；两个入口只需保证仍委托给它。
-    final String confirmHelper = _functionSource(
-      source,
-      'Future<void> _showDictionaryActionConfirmDialog({',
-      '  Future<void> _importDictionaryFiles()',
+    final String confirmHelper = dictAst.declarationCode(
+      '_showDictionaryActionConfirmDialog',
     );
-    final String confirmationFrame = _sectionSource(
-      source,
-      'class DictionaryConfirmationDialog',
-      'class DictionaryLowMemoryDialog',
+    final String confirmationFrame = dictAst.typeCode(
+      'DictionaryConfirmationDialog',
     );
-    final String lowMemoryDialog = _sectionSource(
-      source,
-      'class DictionaryLowMemoryDialog',
-      source.length,
+    final String lowMemoryDialog = dictAst.typeCode(
+      'DictionaryLowMemoryDialog',
     );
 
     for (final String dialogSource in <String>[clearDialog, deleteDialog]) {
@@ -4342,28 +4112,20 @@ class AnotherPopupPart {
   });
 
   test('dictionary download dialogs use shared M3E dialog chrome', () {
-    final String source = File(
+    final DartSource dictAst = DartSource.file(
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
-    ).readAsStringSync();
-    final String selectionFlow = _functionSource(
-      source,
-      'Future<void> _showDownloadSelectionDialog()',
-      '  Widget _buildLanguageSelector({',
     );
-    final String progressFlow = _functionSource(
-      source,
-      'Future<void> _downloadSelectedDictionaries(',
-      '  static const _safChannel = FushiChannels.saf;',
+    final String selectionFlow = dictAst.declarationCode(
+      '_showDownloadSelectionDialog',
     );
-    final String selectionFrame = _sectionSource(
-      source,
-      'class DictionaryDownloadSelectionDialogFrame',
-      'class DictionaryDownloadProgressDialog',
+    final String progressFlow =
+        '${dictAst.declarationCode('_downloadSelectedDictionaries')}\n'
+        '${dictAst.declarationCode('_showDownloadProgressDialog')}';
+    final String selectionFrame = dictAst.typeCode(
+      'DictionaryDownloadSelectionDialogFrame',
     );
-    final String progressFrame = _sectionSource(
-      source,
-      'class DictionaryDownloadProgressDialog',
-      source.length,
+    final String progressFrame = dictAst.typeCode(
+      'DictionaryDownloadProgressDialog',
     );
 
     expect(selectionFlow, contains('DictionaryDownloadSelectionDialogFrame('));
@@ -4379,14 +4141,9 @@ class AnotherPopupPart {
   });
 
   test('reader popup audio controls use shared M3E micro spacing tokens', () {
-    final String source = File(
+    final String popupAudio = DartSource.library(
       'lib/src/pages/implementations/reader_fushi_page.dart',
-    ).readAsStringSync();
-    final String popupAudio = _functionSource(
-      source,
-      'Widget? buildPopupAudioControls()',
-      '  // ── Helpers ',
-    );
+    ).declarationCode('buildPopupAudioControls');
 
     // 2026-10-09（#2019）：按钮尺寸与间距取顶栏共享来源（命中盒
     // [dictionaryPopupTopActionConstraints] + [DictionaryPopupToolGroup]），
@@ -4544,44 +4301,34 @@ const Set<String> _wholeIdentifierTokens = <String>{
   'surfaceContainerHighest',
 };
 
-String _functionSource(String source, String startToken, String endToken) {
-  final int start = source.indexOf(startToken);
-  final int end = source.indexOf(endToken, start + startToken.length);
-  expect(start, isNonNegative, reason: 'missing $startToken');
-  expect(
-    end,
-    greaterThan(start),
-    reason: 'missing $endToken after $startToken',
+/// 取 [widgetName] 类型声明，若同文件还有配对的 `_${widgetName}State`（或
+/// `${widgetName}State`，当 [widgetName] 已以下划线开头时）也一并拼入。
+String _astWidget(DartSource ast, String widgetName) {
+  final String stateName = widgetName.startsWith('_')
+      ? '${widgetName}State'
+      : '_${widgetName}State';
+  final List<String> parts = <String>[ast.typeCode(widgetName)];
+  final bool hasState = ast.units.any(
+    (CompilationUnit unit) => unit.declarations.any(
+      (CompilationUnitMember m) =>
+          m is ClassDeclaration && m.namePart.typeName.lexeme == stateName,
+    ),
   );
-  return source.substring(start, end);
+  if (hasState) parts.add(ast.typeCode(stateName));
+  return parts.join('\n');
 }
 
-String _sectionSource(String source, String startToken, Object endToken) {
-  final int start = source.lastIndexOf(startToken);
-  expect(start, isNonNegative, reason: 'missing final $startToken');
-  final int end = switch (endToken) {
-    final int endIndex => endIndex,
-    final String token => source.indexOf(token, start + startToken.length),
-    _ => throw ArgumentError.value(endToken, 'endToken'),
-  };
-  expect(
-    end,
-    greaterThan(start),
-    reason: 'missing $endToken after $startToken',
-  );
-  return source.substring(start, end);
-}
+/// 按类型名列表从 [ast] 取出多个类型声明并拼接（不依赖文件内相邻声明顺序）。
+String _astTypes(DartSource ast, List<String> names) =>
+    <String>[for (final String name in names) ast.typeCode(name)].join('\n');
 
-String _nextWidgetAfter(String source, String startToken) {
-  final int start = source.indexOf(startToken);
-  expect(start, isNonNegative, reason: 'missing $startToken');
-  final RegExp widgetFunction = RegExp(r'\n  Widget [_A-Za-z0-9]+\(');
-  final RegExpMatch? match = widgetFunction.firstMatch(
-    source.substring(start + startToken.length),
-  );
-  expect(match, isNotNull, reason: 'missing next Widget after $startToken');
-  return source.substring(
-    start + startToken.length + match!.start + 1,
-    start + startToken.length + match.start + match.group(0)!.length,
-  );
+/// 从 [ast] 全部编译单元内找唯一名为 [name] 的局部或顶层 [FunctionDeclaration]。
+String _astLocalFn(DartSource ast, String name) {
+  final List<FunctionDeclaration> found = <FunctionDeclaration>[
+    for (final CompilationUnit unit in ast.units)
+      for (final FunctionDeclaration fn in nodesOf<FunctionDeclaration>(unit))
+        if (fn.name.lexeme == name) fn,
+  ];
+  expect(found, hasLength(1), reason: 'expected exactly one function $name');
+  return ast.code(found.single);
 }

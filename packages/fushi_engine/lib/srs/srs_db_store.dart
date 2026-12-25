@@ -432,6 +432,7 @@ class SrsRenderedCard {
     this.fushiCardBack = const <FushiCardItem>[],
     this.nativeFallback,
     this.mediaAliases = SrsMediaAliases.empty,
+    this.nsfw = false,
   });
 
   final String question;
@@ -462,6 +463,9 @@ class SrsRenderedCard {
   /// 这张卡的笔记类型的运行时媒体别名（[SrsNoteTypeView.mediaAliases]）：卡面脚本运行时拼出的下划线
   /// 原名 → 本机媒体库里的文件名。卡面请求的名字不是本机文件时按它换成本机文件（BUG-5950）。
   final SrsMediaAliases mediaAliases;
+
+  /// 笔记带 `NSFW` 标签：原生卡面遮住图片（WebView 卡面由模板样式按标签遮）。
+  final bool nsfw;
 }
 
 /// [SrsDbStore.writeEdits] 的一项：给某实体的某个字段键写一个值。
@@ -3160,13 +3164,21 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 这个 profile 的全部查词，一页一页流式读（捐赠导出用）：每页 [pageSize]（1..10000）条，各页是各自的读快照，按
   /// (时刻, 事件 ID) 接着读，不重不漏（读的中途新记的、时刻在游标之后的也会读到）。
-  Stream<SrsLookupEvent> lookupEventsAll({int pageSize = 2000}) async* {
+  ///
+  /// [withContext]：带上只在本机的原句（[SrsLookupEvent.context]）。会离开这台设备的读法（捐赠导出）不许要它。
+  Stream<SrsLookupEvent> lookupEventsAll({
+    int pageSize = 2000,
+    int? fromMs,
+    bool withContext = false,
+  }) async* {
     Object? after;
     do {
       final ({List<SrsLookupEvent> events, Object? next}) page =
           await _lookupPage(<String, Object?>{
             'after': after,
             'limit': pageSize,
+            'from': ?fromMs,
+            if (withContext) 'context': true,
           });
       yield* Stream<SrsLookupEvent>.fromIterable(page.events);
       after = page.next;
@@ -7089,6 +7101,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       fushiCardBack: native?.back ?? const <FushiCardItem>[],
       nativeFallback: probe.fallback,
       mediaAliases: d.noteType.mediaAliases,
+      nsfw: ankiTagsMarkNsfw(d.note.tags),
     );
   }
 

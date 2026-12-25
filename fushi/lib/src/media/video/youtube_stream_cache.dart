@@ -104,6 +104,7 @@ Map<String, Object?> youtubeVariantSetToJson(YoutubeVariantSet set) =>
         for (final YoutubeVideoVariant v in set.variants)
           <String, Object?>{
             'height': v.height,
+            if (v.width != null) 'width': v.width,
             'label': v.label,
             'videoUrl': v.videoUrl,
             'codec': v.codec,
@@ -129,6 +130,7 @@ YoutubeVariantSet? youtubeVariantSetFromJson(Object? json) {
   for (final Object? item in list) {
     if (item is! Map) return null;
     final Object? height = item['height'];
+    final Object? width = item['width'];
     final Object? label = item['label'];
     final Object? videoUrl = item['videoUrl'];
     final Object? codec = item['codec'];
@@ -142,6 +144,7 @@ YoutubeVariantSet? youtubeVariantSetFromJson(Object? json) {
     variants.add(
       YoutubeVideoVariant(
         height: height,
+        width: width is int ? width : null,
         label: label,
         videoUrl: videoUrl,
         codec: codec,

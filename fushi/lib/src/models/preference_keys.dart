@@ -256,7 +256,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'auto_update_dictionaries',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'backup_merge_import_settings',
-  // bool（默认 false）：从 NSFW 作品制卡时卡上的封面 / 页图用模糊副本。见
+  // bool（默认 false）：从 NSFW 作品制的卡打 NSFW 标签，卡面遮住封面 / 页图。见
   // media/nsfw/nsfw_card_image.dart。
   'blur_nsfw_card_images',
   // bool（默认 true）：NSFW 作品的封面在库页 / 继续卡等处打模糊。见
@@ -767,6 +767,10 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'popup_instant_scroll_wheel_step',
   'popup_max_height',
   'popup_max_width',
+  // bool：额外制卡按钮的提示写出牌组等详情（拍板台 pr5389b）。默认 true。
+  'popup_mining_scheme_details',
+  // bool：查词弹窗 / 查词页底部的跳转按钮排（反馈 MDu3nqGVHc）。默认 true。
+  'popup_nav_buttons',
   // double（默认 1.0，0.5–2.0）：查词弹窗独立缩放，乘在 app_ui_scale 之上（反馈
   // 2jGkpD-iD6，见 lookup/popup_ui_scale.dart）。阅读偏好，随 Profile 快照走。
   'popup_ui_scale',
@@ -1100,8 +1104,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 true，拍板台 P9AS-fvjJh）：手机竖屏看横版视频时用「视频在上、当前句 +
   // 字幕列表在下」的学习版式；关掉 = 竖屏也是画面铺满、字幕压在画面上。
   'video_portrait_subtitle_list',
-  // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
+  // bool（默认 true，拍板台 P9AS-fvjJh）：手机 / 平板记住每部作品上次手动转到的方向。
   'video_remember_orientation',
+  // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
   'video_remote_control_layout',
   // 旧「内置视频资源索引器」停用清单（逗号分隔）。内置 BT 站已整体移除（用户
   // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再写；只有一次性升级迁移

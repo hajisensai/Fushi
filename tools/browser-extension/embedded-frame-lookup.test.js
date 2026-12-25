@@ -39,7 +39,7 @@ function loadGate(opts) {
   if (opts.alreadyInjected) win.__fushiExtension = true;
   const sandbox = {
     window: win,
-    location: { protocol: opts.protocol },
+    location: opts.url ? new URL(opts.url) : { protocol: opts.protocol },
     document: {
       addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
       removeEventListener(type, fn) { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); },
@@ -106,6 +106,67 @@ test('frame-gate 跟随设置里的触发键（scanModifier）；none 仍要 Shi
     h.fire('mousemove', { [prop]: true, buttons: 0 });
     assert.strictEqual(h.sent.length, 1, JSON.stringify(stored) + ' 触发键悬停唤起');
   }
+});
+
+// ── YouTube 直播聊天 / 聊天回放（反馈 Hy6kYN81-V，BUG-6479）──
+// 聊天栏是同源 iframe（/live_chat、/live_chat_replay），主脚本只进顶层页，闸门此前又只认 about:，
+// 聊天里悬停查词没有任何反应。下表同时喂给 frame-gate.js 与 subtitle-providers.js 的两份判据。
+const CHAT_URLS = [
+  ['https://www.youtube.com/live_chat?continuation=abc', true],
+  ['https://www.youtube.com/live_chat_replay?continuation=abc', true],
+  ['https://www.youtube.com/live_chat?is_popout=1&v=abc123', true],
+  ['https://studio.youtube.com/live_chat?v=abc123', true],
+  ['https://www.youtube.com/embed/abc123', false],
+  ['https://www.youtube.com/watch?v=abc123', false],
+  ['https://www.youtube.com/live_chat_extra', false],
+  ['https://notyoutube.com/live_chat', false],
+  ['https://ads.example.com/live_chat', false],
+];
+
+test('frame-gate：YouTube 聊天 iframe 放行，其他 https 子 frame 不放行；顶层页（弹出式聊天）不归闸门管', () => {
+  for (const [url, chat] of CHAT_URLS) {
+    const h = loadGate({ top: false, url });
+    h.fire('mousemove', { shiftKey: false, buttons: 0 });
+    assert.strictEqual(h.sent.length, 0, url + ' 没有查词手势不注入');
+    h.fire('mousemove', { shiftKey: true, buttons: 0 });
+    assert.strictEqual(h.sent.length, chat ? 1 : 0, url);
+    assert.strictEqual(loadGate({ top: true, url }).count('mousemove'), 0, url + ' 顶层页');
+  }
+});
+
+test('subtitle-providers：同一组网址，聊天页不是视频页（不认站点、不认 v 参数、没有剪辑来源）', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'subtitle-adapters.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(__dirname, 'subtitle-providers.js'), 'utf8');
+  for (const [url, chat] of CHAT_URLS) {
+    const window = { addEventListener() {} };
+    const sandbox = {
+      window, location: new URL(url), URL, setInterval: () => 0, clearInterval() {}, setTimeout: () => 0,
+      document: { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
+    };
+    vm.runInNewContext(src, sandbox, { filename: 'subtitle-providers.js' });
+    assert.strictEqual(vm.runInContext('fushiIsYoutubeLiveChat()', sandbox), chat, url);
+    if (!chat) continue;
+    assert.strictEqual(vm.runInContext('fushiSite()', sandbox), 'other', url);
+    assert.strictEqual(vm.runInContext('fushiYoutubeId()', sandbox), null, url);
+    assert.strictEqual(vm.runInContext('fushiClipSource()', sandbox), null, url);
+    assert.ok(!vm.runInContext('fushiVideoKey()', sandbox).startsWith('yt-'), url);
+  }
+});
+
+test('frame-gate：聊天栏里触发键设为「无需按键」时悬停即唤起；第一次触摸也唤起，about: 对话框两者都不', () => {
+  const chat = CHAT_URLS[0][0];
+  const none = loadGate({ top: false, url: chat, stored: { scanModifier: 'none' } });
+  none.fire('mousemove', { buttons: 1 });
+  assert.strictEqual(none.sent.length, 0, '按着鼠标拖动是扩选');
+  none.fire('mousemove', { buttons: 0 });
+  assert.strictEqual(none.sent.length, 1);
+  const touch = loadGate({ top: false, url: chat });
+  touch.fire('pointerdown', { pointerType: 'mouse' });
+  assert.strictEqual(touch.sent.length, 0);
+  touch.fire('pointerdown', { pointerType: 'touch' });
+  assert.strictEqual(touch.sent.length, 1);
+  assert.strictEqual(touch.count('pointerdown') + touch.count('mousemove'), 0, '唤起后摘掉监听');
+  assert.strictEqual(loadGate({ top: false, protocol: 'about:' }).count('pointerdown'), 0);
 });
 
 function loadBackground(probeResult) {

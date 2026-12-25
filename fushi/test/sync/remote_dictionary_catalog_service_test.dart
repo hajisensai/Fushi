@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
@@ -349,6 +350,7 @@ void main() {
     Future<RemoteDictionaryCatalogService> service(
       List<FushiClientUrl> urls, {
       RemoteDictionaryReachability? reachability,
+      DictionaryRepository? dictionaries,
     }) async {
       final SyncRepository repo = SyncRepository(db);
       await repo.setFushiClientUrls(urls);
@@ -371,6 +373,7 @@ void main() {
           }),
         ),
         reachability: reachability,
+        dictionaries: dictionaries,
         now: () => DateTime.fromMillisecondsSinceEpoch(1000),
       );
     }
@@ -447,6 +450,35 @@ void main() {
       await catalog.refreshHost('host-3');
       expect(requested.where((Uri u) => u.host == 'h3'), hasLength(2));
       expect((await rows()).keys, <String>['host-3/Meikyo']);
+    });
+
+    test('BUG-6429：目录刷新不会堵死词典仓库的元数据写队列', () async {
+      responses['h1'] = () => http.Response(
+        jsonEncode(<Object?>[
+          <String, Object?>{'name': 'Daijirin', 'type': 'term'},
+        ]),
+        200,
+      );
+      final DictionaryRepository dictionaries = DictionaryRepository(db);
+      addTearDown(dictionaries.dispose);
+      await dictionaries.loadFromDb();
+      final RemoteDictionaryCatalogService catalog = await service(
+        const <FushiClientUrl>[
+          FushiClientUrl(url: 'http://h1:8765', hostId: 'host-1'),
+        ],
+        dictionaries: dictionaries,
+      );
+      catalog.start();
+      addTearDown(catalog.dispose);
+      await catalog.refresh();
+      // 广播触发的重读排在队列里：它若继承了已结束的事务，队列就永远停在这里。
+      await dictionaries.flushPendingWritesNow().timeout(
+        const Duration(seconds: 5),
+      );
+      expect(
+        dictionaries.remoteDictionaries.map((RemoteDictionary d) => d.name),
+        <String>['Daijirin'],
+      );
     });
 
     // ── BUG-4692：目录服务与查词共用一份可达性 ─────────────────────────────

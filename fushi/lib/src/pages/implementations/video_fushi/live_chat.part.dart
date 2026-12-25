@@ -166,6 +166,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
         graphemeIndex,
         charRect,
         overrideCue: anchor,
+        origin: VideoLookupTextOrigin.chat,
       ).then((int count) {
         if (!mounted) return;
         final ({String messageId, int start, int count})? next =
@@ -194,7 +195,11 @@ extension _VideoLiveChat on _VideoFushiPageState {
 
   /// 推挤式侧栏命中（字幕列表优先，再聊天栏）。两种侧栏互斥，同一时刻至多一个挂着。
   _SideListHit? _sideListHitAt(Offset globalPos, {bool exactOnly = false}) {
-    final SubtitleListHit? listHit = _subtitleListHitTester.hitTest(
+    final bool browser = _subtitleBrowser.isShown;
+    final VideoSubtitleListHitTester listTester = browser
+        ? _subtitleBrowserHitTester
+        : _subtitleListHitTester;
+    final SubtitleListHit? listHit = listTester.hitTest(
       globalPos,
       exactOnly: exactOnly,
     );
@@ -210,6 +215,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
         ),
       );
     }
+    if (browser) return null;
     final LiveChatHit? chatHit = _liveChatHitTester.hitTest(
       globalPos,
       exactOnly: exactOnly,

@@ -23,6 +23,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/real_until.dart';
@@ -609,12 +610,9 @@ void main() {
       // _HomeAvatarPill 是私有组件，且 load 的真实文件 IO 在 widget 测试的
       // fakeAsync 里不推进；这里钉它的判据：旧写法 `self != null` 遇到缓存就永远
       // 不刷新，昵称 / 头像会一直停在上次。
-      final String src = File(
+      final String body = DartSource.library(
         'lib/src/pages/implementations/home_dashboard_page.dart',
-      ).readAsStringSync();
-      final int start = src.indexOf('void _maybeRefreshSelf(');
-      expect(start, greaterThan(0));
-      final String body = src.substring(start, src.indexOf('\n  }', start));
+      ).bodyCode('_maybeRefreshSelf');
       expect(body, contains('service.selfFresh'));
       expect(body, isNot(contains('service.self != null')));
       expect(body, contains('LeaderboardStatus.active'));

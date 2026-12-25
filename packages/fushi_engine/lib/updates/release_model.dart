@@ -325,7 +325,7 @@ bool assetMatchesChannel(String assetName, UpdateChannel channel) {
   return channel == UpdateChannel.debug ? debugBuild : !debugBuild;
 }
 
-/// 资产 JSON 里的来源印记：值为 true = 名称 / 地址 / 版本 / 哈希来自直连 GitHub 的 TLS 响应（或验签
+/// 资产 JSON 里的来源印记：值为 true = 名称 / 地址 / 版本 / 哈希来自可信来源的 TLS 响应（或验签
 /// 通过的清单）。它不是上游字段——拉取方对每份响应都要覆写它，响应自带的同名键不算数。
 const String kAssetMetadataTrustedKey = 'metadataTrusted';
 

@@ -8,6 +8,8 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 // TODO-1066 / BUG-511 guards for the app-external global lookup hotkey.
 void main() {
   group('globalExternalLookup exists in its own scope', () {
@@ -160,9 +162,10 @@ void main() {
   });
 
   group('controller hotkey source guard', () {
-    final String controllerSrc = File(
-      'lib/src/lookup/global_lookup_controller.dart',
-    ).readAsStringSync();
+    const String controllerPath =
+        'lib/src/lookup/global_lookup_controller.dart';
+    final String controllerSrc = File(controllerPath).readAsStringSync();
+    final DartSource controllerAst = DartSource.library(controllerPath);
 
     test('controller reads binding from registry (not hard-coded)', () {
       expect(
@@ -185,15 +188,7 @@ void main() {
     // 照样渲染出可改键行、用户照样能录键保存，按下去什么都不发生——这是本仓
     // 反复出现的那类病，故按 scope 枚举正向核对，不逐个写死动作名。
     test('每个 globalExternal 动作都在控制器的执行体表里登记', () {
-      final int tableStart = controllerSrc.indexOf('_osHotKeyActions =>');
-      expect(
-        tableStart,
-        greaterThan(0),
-        reason: 'OS 热键执行体表必须收口在 _osHotKeyActions 这一个地方',
-      );
-      final int tableEnd = controllerSrc.indexOf('\n      };', tableStart);
-      expect(tableEnd, greaterThan(tableStart));
-      final String table = controllerSrc.substring(tableStart, tableEnd);
+      final String table = controllerAst.bodyCode('_osHotKeyActions');
 
       final List<ShortcutAction> scoped = ShortcutAction.values
           .where((ShortcutAction a) => a.scope == ShortcutScope.globalExternal)

@@ -158,6 +158,17 @@ List<VideoMiningImageMode> advancedMiningVideoImageModes({
   ];
 }
 
+/// 网页视频（YouTube 直裁 / 重放录制）可选的图片方式。两种静态方式在这两条路上出的是同一帧，
+/// 只列一个：设置里是哪个就列哪个。
+List<VideoMiningImageMode> webVideoAdvancedMiningImageModes({
+  required VideoMiningImageMode preferred,
+  required bool? templateRendersClip,
+}) => <VideoMiningImageMode>[
+  VideoMiningImageMode.gif,
+  if (templateRendersClip != false) VideoMiningImageMode.videoClip,
+  preferred.isStill ? preferred : VideoMiningImageMode.subtitleStart,
+];
+
 /// 对话框的默认图片方式：设置值在可选项里就用它；不在（片段不可用 / 没有时间窗）时
 /// 换成引擎在同样情况下实际会出的那种，让「恢复默认」显示的就是一键「+」的结果。
 VideoMiningImageMode advancedMiningDefaultVideoImageMode(

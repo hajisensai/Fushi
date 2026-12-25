@@ -117,6 +117,30 @@ img.Image resizeImageExact(
   return first!;
 }
 
+/// 从行紧排的 uint8 像素 [src]（每行 [srcWidth] × [channels] 字节）裁出 [width] × [height]，结果
+/// 同样行紧排。整行宽的裁切返回 [src] 的视图、不拷贝；调用方保证矩形落在图内。
+Uint8List cropTightPixels(
+  Uint8List src, {
+  required int srcWidth,
+  required int channels,
+  required int x,
+  required int y,
+  required int width,
+  required int height,
+}) {
+  final int srcStride = srcWidth * channels;
+  final int dstStride = width * channels;
+  if (x == 0 && width == srcWidth) {
+    return Uint8List.sublistView(src, y * srcStride, (y + height) * srcStride);
+  }
+  final Uint8List out = Uint8List(height * dstStride);
+  for (int row = 0; row < height; row++) {
+    final int srcOff = (y + row) * srcStride + x * channels;
+    out.setRange(row * dstStride, (row + 1) * dstStride, src, srcOff);
+  }
+  return out;
+}
+
 /// 把 [src]（可选先裁 [crop]）缩放到 [width] × [height] 后转成 CHW float32：
 /// `out[c][y][x] = (v / 255 - mean[c]) / std[c]`，[bgr] 时输出通道 0 = B。
 ///

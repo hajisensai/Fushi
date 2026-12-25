@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-973 的**当前形态**守卫：macOS 上交通灯（红黄绿三个圆点）压住视频页返回按钮 /
@@ -80,25 +81,9 @@ void main() {
 
   test('exiting native fullscreen re-asserts traffic lights via the title bar '
       'truth (BUG-973)', () {
-    final String source = maskComments(
-      File(
-        'lib/src/pages/implementations/video_fushi/fullscreen.part.dart',
-      ).readAsStringSync(),
-    );
-
-    // 锚定**定义**而非裸符号：BUG-2043 后同文件里更早处有一个调用点
-    // （_releaseHandedOverNativeFullscreen），裸 indexOf 会先命中它、扫错方法体。
-    final int exitFs = source.indexOf(
-      'Future<void> _exitVideoNativeFullscreen()',
-    );
-    expect(exitFs, greaterThanOrEqualTo(0));
-    // Scan the method body: from its declaration to the next method.
-    final int nextMethod = source.indexOf('\n  Future<', exitFs + 1);
-    final int nextAny = source.indexOf('\n  Widget ', exitFs + 1);
-    int end = source.length;
-    if (nextMethod > exitFs) end = nextMethod;
-    if (nextAny > exitFs && nextAny < end) end = nextAny;
-    final String body = source.substring(exitFs, end);
+    final String body = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    ).bodyCode('_exitVideoNativeFullscreen');
 
     // AppKit's toggleFullScreen (and the borderless styleMask restore) can
     // reset standardWindowButton.isHidden when it rebuilds the titlebar; the

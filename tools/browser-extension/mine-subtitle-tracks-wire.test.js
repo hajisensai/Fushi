@@ -97,6 +97,18 @@ test('YouTube 批量 fushiMineYoutubeItem：队列项的主字幕原文上 wire'
   assert.strictEqual(mine[0].body.subtitleTracks.primary, '彼は走る');
 });
 
+test('逐句字幕时间：三条发送路都放进 subtitleTracks.cues，空表不发', async () => {
+  const cues = [{ text: '彼は走る', startMs: 1000, endMs: 2000 }];
+  const bg = loadBackground();
+  await bg.sandbox.fushiMineYoutubeItem({ ...base, youtubeId: 'abc', startV: 1, endV: 2, subtitleCues: cues });
+  for (const body of [await mineBody({ ...base, type: 'mine', subtitleCues: cues }),
+      await mineBody({ ...base, type: 'mineClip', clipBase64: 'AAA', clipDurationMs: 4000, subtitleCues: cues }),
+      bg.posts.find(p => p.url.endsWith('/api/mine')).body]) {
+    assert.strictEqual(JSON.stringify(body.subtitleTracks), JSON.stringify({ cues }));
+  }
+  assert.ok(!('subtitleTracks' in await mineBody({ ...base, type: 'mine', subtitleCues: [] })));
+});
+
 test('content.js：Netflix 回放把队列项的 primarySubtitle 带进 mineClip 消息', () => {
   const src = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
   assert.match(src, /primarySubtitle:\s*q\.primarySubtitle\s*\|\|\s*''/);

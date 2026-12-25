@@ -114,7 +114,7 @@ void main() {
       );
       final String body = match!.group(0)!;
       expect(
-        body.contains('_subtitleHitTester.hitTest'),
+        body.contains('_pictureSubtitleHitAt('),
         isTrue,
         reason: 'Shift 按下要能反查画面字幕字符',
       );
@@ -132,7 +132,7 @@ void main() {
       final Match? match = method.firstMatch(src);
       expect(match, isNotNull, reason: '必须存在 _sideListHitAt 统一反查');
       final String body = match!.group(0)!;
-      expect(body.contains('_subtitleListHitTester.hitTest'), isTrue);
+      expect(body.contains('listTester.hitTest'), isTrue);
       expect(body.contains('_liveChatHitTester.hitTest'), isTrue);
     });
   });

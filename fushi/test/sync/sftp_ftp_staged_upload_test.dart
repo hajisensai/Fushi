@@ -31,6 +31,8 @@ import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
 
+import 'local_audio_db_fixture.dart';
+
 /// 两种协议共用的远端：绝对路径 → 内容，外加故障开关。
 class _Remote {
   final Map<String, List<int>> files = <String, List<int>>{};
@@ -594,8 +596,10 @@ void main() {
             collapsedLanguagesJson: const Value<String>('[]'),
           ),
         );
-        final File audioDb = File(p.join(temp.path, 'lib.db'))
-          ..writeAsBytesSync(List<int>.generate(9000, (int i) => i * 17 % 251));
+        final File audioDb = writeLocalAudioDbFixture(
+          p.join(temp.path, 'lib.db'),
+          mark: 'lib',
+        );
         final Directory scratch = Directory(p.join(temp.path, 'scratch'))
           ..createSync();
         final SyncOrchestrator orchestrator = SyncOrchestrator(

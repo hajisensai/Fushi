@@ -432,6 +432,100 @@ void main() {
       expect(at(next, 'cloud-3').prepareMs, greaterThanOrEqualTo(80));
     });
 
+    test('a native suite is told at once of a cloud machine that is free now, '
+        'and of no other', () async {
+      final _FakeCloud one = _FakeCloud('cloud-1')
+        ..exes = <String>{'cargo'}
+        ..away = true;
+      final _FakeRemote other = _FakeRemote('r1')..exes = <String>{'cargo'};
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[one, other],
+      );
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'heavy$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      Future<Set<String>> free() async {
+        final Stopwatch sw = Stopwatch()..start();
+        final List<Set<String>> where = await c.placeable(
+          const SchedPlaceableRequest(
+            kind: SchedJobKind.native,
+            works: <SchedWork>[
+              SchedNativeWork(crate: 'fushi_a', suite: NativeSuite.shards),
+            ],
+            capMb: 16384,
+            flutterVersion: '3.50.0',
+          ),
+        );
+        expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
+        return where.single;
+      }
+
+      // Not there: nothing to wait for.
+      expect(await free(), isEmpty);
+      one.away = false;
+      d.debugProbeAll();
+      await _until(
+        () => d
+            .debugWorld()
+            .nodes
+            .where((SchedNode n) => n.capabilities.contains('cargo'))
+            .isNotEmpty,
+      );
+      await _until(
+        () => d
+            .debugWorld()
+            .nodes
+            .firstWhere((SchedNode n) => n.cloud)
+            .capabilities
+            .contains('cargo'),
+      );
+      expect(await free(), <String>{'cloud-1'});
+      for (int i = 0; i < 4; i++) {
+        collect(c.submit(jobReq(1, localAllowed: false)));
+      }
+      await _until(() => one.running.isNotEmpty);
+      expect(await free(), isEmpty);
+    });
+
+    test('a cloud machine is told of work for it that waits or runs there, '
+        'and of none (BUG-6491)', () async {
+      final _FakeCloud one = _FakeCloud('cloud-1');
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[one],
+      );
+      d.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(one.expected, 0);
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'dist_test$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      // Two jobs, one place there: one runs, one waits.
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      await _until(() => one.running.isNotEmpty);
+      expect(one.expected, greaterThan(0));
+      final int before = one.expected;
+      d.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(one.expected, greaterThan(before));
+      one.finish(0, exitCode: 0);
+      await _until(() => one.running.isNotEmpty);
+      one.finish(0, exitCode: 0);
+      await _until(
+        () => d.debugWorld().running.isEmpty && d.debugWorld().jobs.isEmpty,
+      );
+      final int idle = one.expected;
+      d.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(one.expected, idle);
+    });
+
     test('cloud machines are asked for one by one, each counting for the next '
         '(BUG-6451)', () async {
       Future<int> asked(int minutes) async {
@@ -1742,6 +1836,170 @@ void main() {
         );
       });
     }
+
+    // BUG-6497: the merge gate went red round after round on suites that
+    // only wight-win failed: its session may not follow a junction, has no
+    // DPAPI key, no python3.
+    group('a red batch that says only what the node lacks (BUG-6497)', () {
+      String error(String text) => jsonEncode(<String, Object?>{
+        'testID': 3,
+        'error': text,
+        'stackTrace': '',
+        'isFailure': false,
+        'type': 'error',
+        'time': 1,
+      });
+      final String refused = error(
+        "Exists failed, path = 'C:\\\\t\\\\a' (OS Error: x, errno = 448)",
+      );
+      SchedUnit unit(int id, {Set<String> needs = const <String>{}}) =>
+          SchedUnit(
+            id: id,
+            path: 'test/u${id}_test.dart',
+            weightMs: 1000,
+            capabilities: needs,
+          );
+
+      late _FakeRemote bad;
+      late _FakeRemote good;
+      late SchedDaemon d;
+      Future<SchedClient> two() async {
+        bad = _FakeRemote('bad', platform: DistPlatform.windows)
+          ..memTotalMb = 65536
+          // Only it has node: a unit that needs it can only go there.
+          ..exes = <String>{'dir-links', 'node'};
+        good = _FakeRemote('good', platform: DistPlatform.windows)
+          ..memTotalMb = 65536
+          ..exes = <String>{'dir-links'}
+          ..probeGate = Completer<void>();
+        d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[bad, good],
+        );
+        final SchedClient c = await connect();
+        await _until(
+          () => d
+              .debugWorld()
+              .nodes
+              .singleWhere((SchedNode x) => x.name == 'bad')
+              .healthy,
+        );
+        return c;
+      }
+
+      test('it is no verdict: run elsewhere; the node takes no suite that '
+          'needs it any more, and all others', () async {
+        final SchedClient c = await two();
+        bad.says.add(refused);
+        final List<SchedJobEvent> ev = collect(
+          c.submit(
+            jobReq(0, localAllowed: false, unitList: <SchedUnit>[unit(0)]),
+          ),
+        );
+        await _until(() => bad.running.isNotEmpty);
+        bad.finish(0, exitCode: 1);
+        await _until(() => ev.whereType<SchedRemoteLost>().isNotEmpty);
+        expect(
+          ev.whereType<SchedRemoteLost>().single.why,
+          allOf(contains('lacks dir-links'), contains('errno = 448')),
+        );
+        good.probeGate!.complete();
+        await _until(() => good.running.isNotEmpty);
+        good.finish(0, exitCode: 0);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(
+          ev.whereType<SchedRemoteDone>().map(
+            (SchedRemoteDone e) => (e.node, e.exitCode),
+          ),
+          <(String, int)>[('good', 0)],
+        );
+        final SchedNode after = d.debugWorld().nodes.singleWhere(
+          (SchedNode x) => x.name == 'bad',
+        );
+        expect(after.healthy, isTrue);
+        expect(after.capabilities, <String>{
+          'node',
+        }, reason: 'its probe said it had dir-links');
+        expect(d.statusLines().join('\n'), contains('lacks dir-links'));
+
+        bad.says.clear();
+        final List<SchedJobEvent> next = collect(
+          c.submit(
+            jobReq(
+              0,
+              localAllowed: false,
+              unitList: <SchedUnit>[
+                unit(0, needs: const <String>{'dir-links'}),
+                unit(1, needs: const <String>{'dir-links'}),
+              ],
+            ),
+          ),
+        );
+        good.autoFinish = true;
+        await _until(() => next.whereType<SchedJobDone>().isNotEmpty);
+        expect(bad.runCount, 1);
+        final List<SchedJobEvent> plain = collect(
+          c.submit(
+            jobReq(
+              0,
+              localAllowed: false,
+              unitList: <SchedUnit>[
+                unit(0, needs: const <String>{'node'}),
+              ],
+            ),
+          ),
+        );
+        await _until(() => bad.runCount == 2);
+        bad.finish(0, exitCode: 0);
+        await _until(() => plain.whereType<SchedJobDone>().isNotEmpty);
+      });
+
+      test('red again elsewhere is red, whatever it says', () async {
+        final SchedClient c = await two();
+        bad.says.add(refused);
+        good.says.add(refused);
+        good.probeGate!.complete();
+        final List<SchedJobEvent> ev = collect(
+          c.submit(
+            jobReq(0, localAllowed: false, unitList: <SchedUnit>[unit(0)]),
+          ),
+        );
+        _FakeRemote at() => bad.running.isNotEmpty ? bad : good;
+        await _until(() => at().running.isNotEmpty);
+        final _FakeRemote first = at();
+        first.finish(0, exitCode: 1);
+        await _until(() => ev.whereType<SchedRemoteLost>().isNotEmpty);
+        final _FakeRemote second = first == bad ? good : bad;
+        await _until(() => second.running.isNotEmpty);
+        second.finish(0, exitCode: 1);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(
+          ev.whereType<SchedRemoteDone>().map(
+            (SchedRemoteDone e) => (e.node, e.exitCode),
+          ),
+          <(String, int)>[(second.name, 1)],
+        );
+      });
+
+      test(
+        'one error of a test\'s own beside it: the verdict stands',
+        () async {
+          final SchedClient c = await two();
+          bad.says.addAll(<String>[refused, error('Expected: true')]);
+          final List<SchedJobEvent> ev = collect(
+            c.submit(
+              jobReq(0, localAllowed: false, unitList: <SchedUnit>[unit(0)]),
+            ),
+          );
+          await _until(() => bad.running.isNotEmpty);
+          bad.finish(0, exitCode: 1);
+          await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+          expect(ev.whereType<SchedRemoteLost>(), isEmpty);
+          expect(ev.whereType<SchedRemoteDone>().single.exitCode, 1);
+          good.probeGate!.complete();
+        },
+      );
+    });
 
     // BUG-6029: wight-win ended every batch in 40 s with no test event --
     // its sqlite3.dll held by a process outside the batch -- and each went
@@ -4058,6 +4316,26 @@ void main() {
       await _until(() => here.whereType<SchedRunLocal>().isNotEmpty);
       expect(p.statusLines().join('\n'), contains(': job on '));
       expect(here.whereType<SchedRunLocal>().single.units, <int>[0]);
+      // Native work starts here at once: the shared daemon may not know it.
+      const SchedNativeWork suite = SchedNativeWork(
+        crate: 'fushi_a',
+        suite: NativeSuite.shards,
+      );
+      expect(
+        await c.placeable(
+          const SchedPlaceableRequest(
+            kind: SchedJobKind.native,
+            works: <SchedWork>[suite],
+            capMb: 1000,
+            flutterVersion: '3.50.0',
+          ),
+        ),
+        <Set<String>>[<String>{}],
+      );
+      final List<SchedJobEvent> native = collect(
+        c.submit(jobReq(1, kind: SchedJobKind.native, work: suite)),
+      );
+      await _until(() => native.whereType<SchedRunLocal>().isNotEmpty);
     });
 
     test('no shared daemon: the released one is started first; one that '
@@ -4586,6 +4864,12 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   @override
   bool get coming => false;
 
+  /// Times it was told that work for it is there.
+  int expected = 0;
+
+  @override
+  void expect() => expected++;
+
   /// Not there until it is asked for, and then on its way.
   bool away = false;
   int asked = 0;
@@ -4788,6 +5072,7 @@ class _FakeRemote implements SchedRemote {
   Future<void> prefetch(
     SchedSnapshot snapshot, {
     required void Function(String line) log,
+    bool Function()? wanted,
   }) async {
     prefetched.add(snapshot.commit);
     held.add(0);

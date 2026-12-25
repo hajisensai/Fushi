@@ -351,10 +351,11 @@ void main() {
       await pumpEventQueue();
       expect(c.groups.first.rows.first.key, 'あ');
       engine.hold('search:きこ');
-      final Future<(String, String)?> first = c.submitQuery('きこ');
+      final Future<(String, HeadwordRow)?> first = c.submitQuery('きこ');
       await pumpEventQueue();
       engine.release('search:きこ');
-      expect(await first, ('KOUJIEN', 'きこう'));
+      final (String, HeadwordRow)? hit = await first;
+      expect((hit?.$1, hit?.$2.key), ('KOUJIEN', 'きこう'));
     });
 
     test('销毁期间才返回的检索 / 词条不再通知、不抛错', () async {
@@ -687,6 +688,47 @@ void main() {
         'DAIJIRIN',
       ]);
       expect(c.stateOf('KOUJIEN'), HeadwordIndexState.unsupported);
+    });
+  });
+
+  group('付録与带读音的词典', () {
+    FakeDictBrowseEngine engine() => FakeDictBrowseEngine(
+      <String, List<String>>{
+        'DAIJIRIN': <String>['きか', 'きく'],
+      },
+      specials: <String, List<SpecialKeyGroup>>{
+        'DAIJIRIN': <SpecialKeyGroup>[
+          for (final String name in <String>['凡例', '活用表'])
+            SpecialKeyGroup(
+              name: name,
+              pages: <SpecialKeyPage>[
+                SpecialKeyPage(
+                  key: '$name（付録）',
+                  page: 0,
+                  pageCount: 0,
+                  recordCount: 1,
+                ),
+              ],
+            ),
+        ],
+      },
+    );
+
+    test('正文链接指到付録页（键名没有特殊开头）：按付録打开，能翻到下一页', () async {
+      final DictBrowseController c = _controller(engine());
+      addTearDown(c.dispose);
+      await c.refreshGroup();
+      await c.openHeadword('DAIJIRIN', 'きく');
+      expect(
+        await c.followLink('entry://${Uri.encodeComponent('凡例（付録）')}'),
+        isA<DictBrowseLinkOpened>(),
+      );
+      expect(c.article!.location.kind, DictBrowseArticleKind.special);
+      expect(c.article!.title, '凡例');
+      expect(c.article!.next!.label, '活用表');
+      await c.back();
+      expect(c.article!.location.key, 'きく');
+      expect(c.canGoBack, isFalse);
     });
   });
 }

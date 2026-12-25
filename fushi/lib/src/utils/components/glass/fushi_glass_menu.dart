@@ -989,13 +989,11 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     _returnFocus = FocusManager.instance.primaryFocus;
     _scope.canRequestFocus = true;
     _host?.release();
-    final RenderObject? box = context.findRenderObject();
+    final Rect? rect = _rectInOverlay();
     setState(() {
       _host = widget.host();
       _fromTrigger = _host != null;
-      _pointX = box is RenderBox && box.hasSize && box.size.longestSide <= 2
-          ? box.localToGlobal(Offset.zero).dx
-          : null;
+      _pointX = rect != null && rect.longestSide <= 2 ? rect.left : null;
     });
     // 等这一帧把 morphFromZero 与最新菜单项交给库再开。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1211,6 +1209,17 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     }
   }
 
+  /// 触发器在菜单所在 Overlay 里的矩形，与 [MediaQuery] 同一坐标系。窗口坐标在界面
+  /// 缩放（FushiAppUiScale）下差一个倍数，不能拿来和 `MediaQuery.sizeOf` 比。
+  Rect? _rectInOverlay() {
+    final RenderObject? box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return MatrixUtils.transformRect(
+      box.getTransformTo(Overlay.maybeOf(context)?.context.findRenderObject()),
+      Offset.zero & box.size,
+    );
+  }
+
   static Rect? _rectOf(BuildContext? context) {
     final RenderObject? box = context?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
@@ -1286,12 +1295,8 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
   /// 按钮的反冲方向取决于菜单在它上面还是下面。
   void _morphTrigger(double height) {
     final FushiMenuTriggerRef? host = _host;
-    final RenderObject? box = context.findRenderObject();
-    if (host == null || box is! RenderBox) return;
-    final Rect rect = MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Offset.zero & box.size,
-    );
+    final Rect? rect = _rectInOverlay();
+    if (host == null || rect == null) return;
     final double below = MediaQuery.sizeOf(context).height - rect.bottom;
     final bool above = below < height && rect.top > height;
     host.drive(_trigger);

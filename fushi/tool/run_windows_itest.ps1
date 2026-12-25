@@ -69,6 +69,27 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# An integration test is heavy work: the whole script runs in the machine's
+# scheduler (its isolated user directories, set further down, would hide it).
+# `powershell -File` takes no array, so the defines travel in the environment.
+if (-not $DryRun) {
+  . (Join-Path $PSScriptRoot "..\..\tool\heavy_enter.ps1")
+  if (-not (Get-HeavySkipReason)) {
+    $bound = @{} + $PSBoundParameters
+    $bound.Remove("DartDefine")
+    $env:FUSHI_ITEST_DART_DEFINES = $DartDefine -join "`n"
+    try {
+      $code = Invoke-ThroughHeavy -Script $PSCommandPath -Arguments (ConvertTo-HeavyArguments $bound)
+    } finally {
+      Remove-Item Env:FUSHI_ITEST_DART_DEFINES -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $code) { exit $code }
+  } elseif ($env:FUSHI_ITEST_DART_DEFINES) {
+    $DartDefine = $env:FUSHI_ITEST_DART_DEFINES -split "`n"
+    Remove-Item Env:FUSHI_ITEST_DART_DEFINES
+  }
+}
+
 # Resolve the real pub cache location BEFORE we redirect LOCALAPPDATA below.
 # `flutter test -d windows` runs native-assets build hooks (sqlite3 / fushidicts
 # FFI) that must resolve packages from the populated pub cache. Dart resolves the
@@ -725,7 +746,9 @@ if ($DryRun) {
             Add-Content -LiteralPath $commandLog `
               -Value "[itest] screenshot saved: $shotPath"
           }
-          if ($Visible) {
+          # A cloaked window (FUSHI_TEST_CLOAKED) is not on screen: a screen grab
+          # would only photograph the user's desktop.
+          if ($Visible -and [string]::IsNullOrEmpty($env:FUSHI_TEST_CLOAKED)) {
             $screenPath = Join-Path $Paths.screenshotDir `
               ("shot-{0:D2}-screen.png" -f $shotCount)
             [void](Save-WindowShot -Handle $shotHandle -Path $screenPath -ScreenGrab)

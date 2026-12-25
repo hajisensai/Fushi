@@ -112,6 +112,7 @@ import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
 import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
 import 'test_flow/bounded_log.dart';
+import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
 import 'test_flow/heavy_analyze_label.dart';
 import 'test_flow/heavy_analyze_path.dart';
@@ -273,7 +274,7 @@ Future<void> main(List<String> args) async {
   final String? part = Platform.environment[kHeavyAnalyzePartEnv];
   final String label = classified.kind == HeavyKind.analyze
       ? heavyAnalyzeLabel(command, part: part)
-      : command.take(3).join(' ');
+      : heavyRunLabel(command);
   final ({String key, String tree})? cache = await _resultCacheKey(
     kind: classified.kind,
     argv: sdk.command,
@@ -445,6 +446,7 @@ class _Heavy {
         final HeavyOffloadTest t => await _offloadTest(entry, t),
         final HeavyOffloadAnalyze a => await _single(entry, a),
         final HeavyOffloadBuild b => await _single(entry, b),
+        final HeavyOffloadNative n => await _single(entry, n),
         null => await _local(entry),
       };
     } finally {
@@ -845,9 +847,27 @@ class _Heavy {
   }
 
   Future<int> _single(SchedEntry entry, HeavyOffload o) async {
+    // Native work goes out only to a machine that is free now: none is
+    // waited for, not even with the snapshot it would need.
+    if (o is HeavyOffloadNative) {
+      bool free = false;
+      try {
+        free = (await entry.client.placeable(
+          SchedPlaceableRequest(
+            kind: SchedJobKind.native,
+            works: <SchedWork>[o.work],
+            capMb: need.capMb,
+            flutterVersion: readFvmrcFlutterVersion(_repoRoot),
+          ),
+        )).single.isNotEmpty;
+      } on SchedFailed catch (e) {
+        stderr.writeln('heavy: cannot ask for a cloud machine ($e)');
+      }
+      if (!free) return _local(entry);
+    }
     stderr.writeln(
       'heavy: submitting this ${o.kind.name} to the scheduler; another '
-      'machine may run it (dist_test.dart ${o.distArgs.join(' ')}); --here '
+      'machine may run it (${o is HeavyOffloadNative ? o.work.label : 'dist_test.dart ${o.distArgs.join(' ')}'}); --here '
       'or FUSHI_HEAVY_OFFLOAD=off keeps it on this machine',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
@@ -860,15 +880,19 @@ class _Heavy {
       (SchedClient client) => runSchedSingleJob(
         client,
         SchedSingleJobSpec(
-          kind: o.kind == HeavyOffloadKind.build
-              ? SchedJobKind.build
-              : SchedJobKind.analyze,
+          kind: switch (o.kind) {
+            HeavyOffloadKind.build => SchedJobKind.build,
+            HeavyOffloadKind.native => SchedJobKind.native,
+            HeavyOffloadKind.analyze ||
+            HeavyOffloadKind.test => SchedJobKind.analyze,
+          },
           repoRoot: _repoRoot,
           cwd: _cwd,
           label: label,
           work: switch (o) {
             final HeavyOffloadAnalyze a => a.work,
             final HeavyOffloadBuild b => b.work,
+            final HeavyOffloadNative n => n.work,
             HeavyOffloadTest() => null,
           },
           remoteAllowed: true,
@@ -1011,7 +1035,9 @@ class _Heavy {
   /// exit with.
   Future<int> _prepareHere() async {
     final String? root = checkout;
-    if (root == null) return 0;
+    // Native work builds what the rest here checks: preparing it would run it
+    // (native_libs.* comes back here), and it reads no Dart.
+    if (root == null || classified.kind == HeavyKind.native) return 0;
     final int gen = await _localTreeReady();
     if (gen != 0) return gen;
 
@@ -1256,6 +1282,23 @@ class _LocalRun {
     // An analyze here runs from its slot's fixed junction to this checkout,
     // where the analysis server's path-keyed cache is warm
     // (test_flow/heavy_analyze_path.dart); the scheduler keeps the slot ours.
+    // It runs in two steps, the plugin after the analyzer
+    // (test_flow/analyze_two_step.dart); one that cannot runs as typed.
+    final List<String>? twoStep =
+        h.classified.kind == HeavyKind.analyze && checkout != null
+        ? twoStepAnalyzeCommand(
+            <String>[h.executable, ...command.skip(1)],
+            checkout: checkout,
+            dart: heavyI18nDart(
+              command,
+              checkout: checkout,
+              fallback: Platform.resolvedExecutable,
+              isWindows: Platform.isWindows,
+            ),
+          )
+        : null;
+    final List<String> argv =
+        twoStep ?? <String>[h.executable, ...command.skip(1)];
     final HeavyAnalyzeVia? via = openHeavyAnalyzeVia(
       planHeavyAnalyzeVia(
         kind: h.classified.kind,
@@ -1265,7 +1308,11 @@ class _LocalRun {
         cwd: Directory.current.absolute.path,
         stateDir: heavyStateDir().path,
         environment: Platform.environment,
-        pluginKey: h.classified.kind == HeavyKind.analyze && checkout != null
+        // Only the analysis server compiles a plugin by the path it is at.
+        pluginKey:
+            twoStep == null &&
+                h.classified.kind == HeavyKind.analyze &&
+                checkout != null
             ? heavyAnalyzePluginKey(checkout)
             : null,
       ),
@@ -1343,9 +1390,9 @@ class _LocalRun {
         final Process p;
         try {
           p = _p = await _steps.start(
-            h.executable,
+            argv.first,
             <String>[
-              ...command.skip(1),
+              ...argv.skip(1),
               if (report != null) ...<String>[
                 '--file-reporter',
                 'json:${report.path}',

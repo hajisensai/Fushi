@@ -682,10 +682,7 @@ extension VideoDiscMenuController on VideoPlayerController {
       );
     }
     _graphicSubtitleActive = false;
-    _secondaryCues = <AudioCue>[];
-    _secondaryDrawingCues = <AudioCue>[];
-    _activeSecondaryCueIndices = const <int>[];
-    _activeSecondaryDrawingIndices = const <int>[];
+    _resetSecondaryForNewLoad();
     _blurayChapters = null;
     _clearChaptersForNewLoad();
     _seekTracker.clear();

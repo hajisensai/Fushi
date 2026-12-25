@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show kLyricsModeBookPrefDbPrefix;
 import 'package:fushi_engine/media/override_title_key.dart';
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kTrackingSeriesMergeDeclinedPrefSuffix;
 import 'package:fushi_engine/profile/profile_document.dart'
@@ -157,9 +158,11 @@ const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
 
 /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段（不到「返回原位置的跳转
 /// 距离」）先按 1× 播，听回跳走之前的位置后恢复倍速。随 Profile、可同步。
+///
+/// 默认关：没开过它的人只会看到「倍速突然没了」（BUG-6431）。
 const PrefKey<bool> kAudiobookRelistenNormalSpeedPref = PrefKey<bool>(
   'audiobook_relisten_normal_speed',
-  defaultValue: true,
+  defaultValue: false,
   policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
@@ -342,10 +345,52 @@ const PrefKey<bool> kAudiobookVisualizerRandomPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 制卡「作品名标签挂在分类标签下」的本安装出厂判定（`nested` = 新装默认开启，
+/// `flat` = 存量老用户升级保留关闭，空串 = 尚未判定）。
+///
+/// 描述这台设备这次安装的出厂基线，不得随备份 / 推荐包 / 同步 / Profile 快照出境；
+/// 恢复带设置的备份时由 [PrefPolicy.installScopedLocal] 策略自动清除，下次启动按恢复后的
+/// 数据重判。实际开关仍落在 `kAnkiSettingsPrefKey`（`:popup` 独立进程直读它），本键只由
+/// 主进程启动判定读写，不抬跨进程水位。
+const PrefKey<String> kAnkiTagNestTitleInstallDefaultPref = PrefKey<String>(
+  'anki_tag_nest_title_install_default',
+  defaultValue: '',
+  policy: PrefPolicy.installScopedLocal,
+  kind: PrefKind.state,
+);
+
+/// 双语字幕（每句两行）播放时怎么拆成主副：`VideoBilingualSplitMode.name`
+/// （拍板 3g6YdW5W91-rest，默认不拆）。
+const PrefKey<String> kVideoBilingualSplitPref = PrefKey<String>(
+  'video_bilingual_split',
+  defaultValue: 'none',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 播放器「字幕」面板里主 / 副字幕折叠行上次是展开还是收起（拍板 3g6YdW5W91-rest）。面板
+/// 记忆，不随 Profile、不跨设备。
+const PrefKey<bool> kVideoPrimarySubtitleSectionExpandedPref = PrefKey<bool>(
+  'video_primary_subtitle_section_expanded',
+  defaultValue: false,
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.state,
+);
+const PrefKey<bool> kVideoSecondarySubtitleSectionExpandedPref = PrefKey<bool>(
+  'video_secondary_subtitle_section_expanded',
+  defaultValue: false,
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.state,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
+  kAnkiTagNestTitleInstallDefaultPref,
   kDesktopCloseToTrayPref,
+  kVideoBilingualSplitPref,
+  kVideoPrimarySubtitleSectionExpandedPref,
+  kVideoSecondarySubtitleSectionExpandedPref,
   kLearningAudioDuckOthersPref,
   kSrsRebuildAskedPref,
   kYoutubeSubscriptionsPref,
@@ -364,6 +409,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsLineSweepPref,
   kMusicPlayOpensPlayerPref,
   kMusicDeviceLibraryHiddenPref,
+  kMusicPlaylistSortPref,
   kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
   kAudiobookRelistenNormalSpeedPref,
@@ -415,7 +461,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     kind: PrefKind.setting,
   ),
   // 词典翻阅的页面与阅读偏好（spec 2026-12-10-mdx-browse-mode §7.4），随 Profile。
-  // 「打开词典页时」只有手机读；每本词典的「竖排」暂存名单（D12 的数据库列待拍板）。
+  // 「打开词典页时」只有手机读。
   PrefKey<String>(
     'dict_browse_open_mode',
     defaultValue: 'lookup',
@@ -428,12 +474,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
-  PrefKey<bool>(
-    'dict_browse_vertical_enabled',
-    defaultValue: true,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.setting,
-  ),
   PrefKey<String>(
     'dict_browse_match_mode',
     defaultValue: 'prefix',
@@ -443,6 +483,14 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKey<double>(
     'dict_browse_font_scale',
     defaultValue: 1.0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 已停用（2026-12-24 起排向按词典声明呈现，不给切换）：旧版用户设过「竖排」的词典名单与
+  // 总开关，只在启动时读来给这些词典补上竖排标记（carryOverVerticalDictionaries）。
+  PrefKey<bool>(
+    'dict_browse_vertical_enabled',
+    defaultValue: true,
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
@@ -534,6 +582,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ),
   PrefKey<String>(
     updateCheckCachePrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.state,
+  ),
+  PrefKey<String>(
+    'update_manifest_signed_at',
     defaultValue: '',
     policy: PrefPolicy.unscoped,
     kind: PrefKind.state,

@@ -28,7 +28,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show BestKnownPositionMs;
+import 'package:fushi_core/fushi_core.dart'
+    show BestKnownPositionMs, CoalescedAsyncRunner;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -106,8 +107,11 @@ class AudiobookshelfProgressSync {
   /// 又是自己刚推的那条，续播就永远跳不过去了。
   bool _resolving = false;
 
-  /// 在途的那次同步；[close] 先等它落定，免得同一段收听时长被算两次。
-  Future<void>? _inFlight;
+  /// 同步的执行器：在途时来的 [flush]（暂停那一刻）在本次之后补发最新位置；[close]
+  /// 先等它落定，免得同一段收听时长被算两次。
+  late final CoalescedAsyncRunner<void> _flushes = CoalescedAsyncRunner(
+    _flushOnce,
+  );
 
   /// [close] 时采样的最终位置；开会话途中就关书时，补关会话要带它而不是会话里的旧位置。
   double? _finalPosition;
@@ -121,7 +125,9 @@ class AudiobookshelfProgressSync {
   Timer? _timer;
   AudiobookshelfPlaySession? _session;
   bool _closed = false;
-  bool _flushing = false;
+
+  /// [close] 已开始收尾：最后的位置由它带上，待补的同步不再单独发。
+  bool _closing = false;
   bool _reportedFailure = false;
 
   bool _wasPlaying = false;
@@ -149,7 +155,10 @@ class AudiobookshelfProgressSync {
     _attachedAt = _now();
     _wasPlaying = host.isPlaying();
     host.addListener(_onHostChanged);
-    _timer = _timerFactory(interval, () => unawaited(flush()));
+    // 定时那次只是周期取样，上一次还没发完就跳过，不为它补发。
+    _timer = _timerFactory(interval, () {
+      if (!_flushes.isRunning) unawaited(flush());
+    });
 
     _resolving = true;
     try {
@@ -353,37 +362,33 @@ class AudiobookshelfProgressSync {
     }
   }
 
-  /// 立即同步一次（定时器 / 暂停触发）。进行中的同步不重入。
+  /// 立即同步一次（定时器 / 暂停触发）。不重入：进行中再来的，本次发完后按最新位置
+  /// 补发一次。
   Future<void> flush() {
-    if (_flushing || _closed || _resolving || _host == null) {
+    if (_closing || _closed || _resolving || _host == null) {
       return Future<void>.value();
     }
-    return _inFlight = _flushOnce();
+    return _flushes.trigger();
   }
 
   Future<void> _flushOnce() async {
-    _flushing = true;
-    try {
-      _accrue();
-      final int sampledAt = _now().millisecondsSinceEpoch;
-      final double position = _absoluteSeconds();
-      final Duration listened = _pendingListened;
-      final double? last = _lastSyncedPosition;
-      // 没在听、位置也没动：不发无意义的请求。
-      if (listened <= Duration.zero &&
-          last != null &&
-          (position - last).abs() < 1) {
-        return;
-      }
-      // 先记「本机写过位置」再发：离线时发不出去，本机的位置也比服务器旧记录新。
-      if (_movedLocally(position, _seconds(listened))) {
-        _stampLocalWrite(sampledAt);
-      }
-      await _send(position, listened, sampledAt);
-    } finally {
-      _flushing = false;
-      _inFlight = null;
+    if (_closing || _closed) return;
+    _accrue();
+    final int sampledAt = _now().millisecondsSinceEpoch;
+    final double position = _absoluteSeconds();
+    final Duration listened = _pendingListened;
+    final double? last = _lastSyncedPosition;
+    // 没在听、位置也没动：不发无意义的请求。
+    if (listened <= Duration.zero &&
+        last != null &&
+        (position - last).abs() < 1) {
+      return;
     }
+    // 先记「本机写过位置」再发：离线时发不出去，本机的位置也比服务器旧记录新。
+    if (_movedLocally(position, _seconds(listened))) {
+      _stampLocalWrite(sampledAt);
+    }
+    await _send(position, listened, sampledAt);
   }
 
   static double _seconds(Duration d) => d.inMilliseconds / 1000;
@@ -459,13 +464,14 @@ class AudiobookshelfProgressSync {
   /// 结束：同步最后一次位置并关闭服务器会话。重复调用无副作用。
   Future<void> close() async {
     if (_closed) return;
+    _closing = true;
     final RemotePlaybackHost? host = _host;
     // 先收尾后置位：flush 要在 _closed 之前读完最后的状态。
     _timer?.cancel();
     _timer = null;
     host?.removeListener(_onHostChanged);
     // 在途的同步先落定：它成功后会扣掉自己发出去的时长，否则下面再算一遍就重复了。
-    final Future<void>? inFlight = _inFlight;
+    final Future<void>? inFlight = _flushes.running;
     if (inFlight != null) {
       try {
         await inFlight.timeout(const Duration(seconds: 8));

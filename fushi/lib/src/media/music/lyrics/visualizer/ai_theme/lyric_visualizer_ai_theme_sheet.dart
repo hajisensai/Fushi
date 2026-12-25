@@ -1,4 +1,4 @@
-/// 全屏歌词动画悬停条「AI 主题」按钮打开的面板：看本首主题（名字 / 描述 / 配色 / 关键词），
+/// 动画设置面板「动画」页最前面的「AI 主题」：看本首主题（名字 / 描述 / 配色 / 关键词），
 /// 生成 / 重新生成、撤销上一次改动、改回封面取色。没有可用提供商时说明并给「打开 AI 设置」。
 library;
 
@@ -11,9 +11,10 @@ import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/ai/ai_music_visualizer_theme_assistant.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiCard;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -21,17 +22,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiCircularProgressIndicator;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// 打开 AI 主题面板。
-Future<void> showLyricVisualizerAiThemeSheet({
-  required BuildContext context,
-  required LyricVisualizerAiThemeController controller,
-}) => adaptiveModalSheet<void>(
-  context: context,
-  builder: (BuildContext context) =>
-      LyricVisualizerAiThemePanel(controller: controller),
-);
-
-/// 面板正文（单独公开，测试直接 pump）。
+/// 正文（一张卡）。
 class LyricVisualizerAiThemePanel extends StatelessWidget {
   const LyricVisualizerAiThemePanel({super.key, required this.controller});
 
@@ -91,6 +82,14 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
               : t.ai_assist_failed(reason: aiFailureText(controller.failure!)),
           style: TextStyle(color: theme.colorScheme.error),
         ),
+      if (controller.autoBlocked && status == LyricVisualizerAiThemeStatus.idle)
+        Text(
+          t.music_visualizer_ai_theme_protected,
+          key: const ValueKey<String>('music_visualizer_ai_theme_protected'),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
       if (current != null)
         _ThemePreview(variant: current.variantFor(theme.brightness))
       else if (!busy)
@@ -101,9 +100,10 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
           ),
         ),
     ];
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: FushiCard(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
         child: FushiEntranceScope(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -111,7 +111,7 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
             children: <Widget>[
               Text(
                 t.music_visualizer_ai_theme,
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.titleMedium,
               ),
               const SizedBox(height: 12),
               for (int i = 0; i < body.length; i++)

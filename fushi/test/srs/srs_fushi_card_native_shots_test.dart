@@ -166,6 +166,7 @@ void main() {
                       ),
                       fields: fields,
                       definitionsHtml: '<div class="fc-defs-only"></div>',
+                      nsfw: false,
                     ),
                   ),
                 ),

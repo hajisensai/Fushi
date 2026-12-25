@@ -217,6 +217,7 @@ class AudiobookLyricTimeline {
     required this.end,
     required this.baseMs,
     required this.leadAgents,
+    required this.cueIndices,
     this.illustrations = const <LyricVisualizerIllustration>[],
   });
 
@@ -231,6 +232,9 @@ class AudiobookLyricTimeline {
 
   /// 这一段右侧的「我」（[LyricTimeline.agents] 下标），可以不止一位。
   final Set<int> leadAgents;
+
+  /// [timeline] 第 i 行对应的整书 cue 下标（空句不成行，所以不是连续的）。
+  final List<int> cueIndices;
 
   /// 这一段里的书中插画，按时间排；id 是插图表下标。
   final List<LyricVisualizerIllustration> illustrations;
@@ -288,6 +292,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   final Map<int, int> counts = <int, int>{};
   final Set<int> chapterLeads = <int>{};
   final List<LyricLine> lines = <LyricLine>[];
+  final List<int> cueIndices = <int>[];
   for (int i = start; i < end; i++) {
     final String text = texts[i - start];
     if (text.isEmpty) continue;
@@ -314,6 +319,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
     final int from = globalMsOf(cue) - baseMs;
     final int length = cue.endMs - cue.startMs;
     final int to = from + (length > 0 ? length : 1);
+    cueIndices.add(i);
     lines.add(
       LyricLine(
         startMs: from,
@@ -337,6 +343,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
     end: end,
     baseMs: baseMs,
     leadAgents: _leadAgents(counts, chapterLeads),
+    cueIndices: cueIndices,
     illustrations: positionOf == null || illustrations.isEmpty
         ? const <LyricVisualizerIllustration>[]
         : <LyricVisualizerIllustration>[

@@ -384,6 +384,12 @@ class LibraryCtlImporter {
           fileName: fileName,
           policy: _policy,
         );
+      case ImportCarrier.audiobookPackage:
+        return _unsupported(
+          path,
+          '有声书包要用 audiobook-package import 导入（认本机同一本，替换已有有声书要确认）',
+          kind: kind,
+        );
       case ImportCarrier.mangaFolder:
       case ImportCarrier.mangaBatchFolder:
       case ImportCarrier.mangaMokuro:
@@ -479,6 +485,7 @@ class LibraryCtlImporter {
           kind: LibraryCtlKind.manga,
         );
       case ImportCarrier.epub:
+      case ImportCarrier.audiobookPackage:
       case ImportCarrier.text:
         return _unsupported(
           path,

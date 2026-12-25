@@ -85,6 +85,7 @@ class _ServingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async => patches++;
 
   @override
@@ -132,6 +133,7 @@ class _BindingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async => patches++;
 
   @override
@@ -181,8 +183,9 @@ class _CountingWriter implements SrsNoteWriter {
   Future<void> writeFieldsByName(
     SrsMiner miner,
     String noteId,
-    Map<String, String> fields,
-  ) async => writes++;
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async => writes++;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -248,6 +251,7 @@ class _Repository implements BaseAnkiRepository {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async {
     patches++;
     patchedOriginal = original;

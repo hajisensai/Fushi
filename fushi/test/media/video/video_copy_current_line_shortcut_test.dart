@@ -241,6 +241,7 @@ VideoPlayerShortcutActions _actions(List<String> log) {
     toggleMiniChrome: noop,
     toggleSubtitleList: noop,
     searchSubtitleList: noop,
+    openSubtitleBrowser: noop,
     toggleImmersiveLock: noop,
     toggleSubtitleBlur: noop,
     cycleSubtitleObscure: noop,

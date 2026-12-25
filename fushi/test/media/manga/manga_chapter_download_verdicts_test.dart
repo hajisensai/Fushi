@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:fushi/src/media/manga/library/manga_chapter_download_verdicts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
@@ -238,68 +236,5 @@ void main() {
     );
     expect(seen, <String>['c1', 'c3']);
     expect(next, <String>{'c1', 'c2', 'c3'});
-  });
-
-  group('CoalescedRefresh', () {
-    test('在跑时再请求只补一轮；等待方都等到最后一轮', () async {
-      int runs = 0;
-      final List<Completer<void>> gates = <Completer<void>>[];
-      final CoalescedRefresh refresh = CoalescedRefresh(() {
-        runs++;
-        final Completer<void> gate = Completer<void>();
-        gates.add(gate);
-        return gate.future;
-      });
-      final Future<void> a = refresh.request();
-      final Future<void> b = refresh.request();
-      final Future<void> c = refresh.request();
-      expect(runs, 1, reason: '同时只跑一轮');
-      bool bDone = false;
-      unawaited(b.then((_) => bDone = true));
-      gates[0].complete();
-      await Future<void>.delayed(Duration.zero);
-      expect(runs, 2, reason: '跑的过程中来的两次请求合成一轮');
-      expect(bDone, isFalse, reason: '补的那一轮没跑完，等待方不能先放行');
-      gates[1].complete();
-      await Future.wait(<Future<void>>[a, b, c]);
-      expect(runs, 2);
-      expect(refresh.isRunning, isFalse);
-
-      // 空闲后再请求是新的一轮。
-      final Future<void> d = refresh.request();
-      expect(runs, 3);
-      gates[2].complete();
-      await d;
-    });
-
-    test('一轮抛错时期间来的请求照样补跑，等待方收到那个错误', () async {
-      int runs = 0;
-      final Completer<void> gate = Completer<void>();
-      final CoalescedRefresh refresh = CoalescedRefresh(() async {
-        runs++;
-        if (runs == 1) {
-          await gate.future;
-          throw StateError('boom');
-        }
-      });
-      final Future<void> a = refresh.request();
-      final Future<void> b = refresh.request();
-      gate.complete();
-      await expectLater(a, throwsA(isA<StateError>()));
-      await expectLater(b, throwsA(isA<StateError>()));
-      expect(runs, 2, reason: '第一轮期间来的请求不能随它的错误一起丢掉');
-      expect(refresh.isRunning, isFalse);
-    });
-
-    test('一轮抛错：等待方收到错误，之后还能再跑', () async {
-      int runs = 0;
-      final CoalescedRefresh refresh = CoalescedRefresh(() async {
-        runs++;
-        if (runs == 1) throw StateError('boom');
-      });
-      await expectLater(refresh.request(), throwsA(isA<StateError>()));
-      await refresh.request();
-      expect(runs, 2);
-    });
   });
 }

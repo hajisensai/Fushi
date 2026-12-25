@@ -6,6 +6,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatar_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi_engine/tts/cast/cast_avatar.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:image/image.dart' as img;
@@ -49,17 +50,19 @@ void main() {
           ],
         },
       );
-      expect(
-        ttsCastAvatarImages(
-          cast,
-          dir,
-          audiobookAgentIndex(const <String>['A', 'B']),
-          book: 'v',
-          section: 2,
-          volumes: const <String>['v'],
-        ).keys,
-        <int>[3],
-      );
+      png('avatars/$b.smile.png', 64, 64);
+      final BookPortraits portraits =
+          ttsCastAvatarImages(
+                cast,
+                dir,
+                audiobookAgentIndex(const <String>['A', 'B']),
+                book: 'v',
+                section: 2,
+                volumes: const <String>['v'],
+              )
+              as BookPortraits;
+      expect(portraits.keys, <int>[3]);
+      expect(portraits.reactions.keys, <BookReaction>[(3, BookMood.smile)]);
     });
   });
 

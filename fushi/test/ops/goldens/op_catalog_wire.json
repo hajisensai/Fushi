@@ -169,6 +169,7 @@
     "GET /api/admin/works/:book/combo",
     "POST /api/admin/works/:book/combo/split",
     "POST /api/admin/works/:book/combo/restore",
+    "POST /api/admin/music/playlists/sort",
     "POST /api/admin/appearance/page-backdrop/image",
     "GET /api/admin/backups",
     "GET /api/admin/backups/info",
@@ -427,6 +428,7 @@
     "POST /api/admin/srs/notes/batch/set-field",
     "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/pending/resolve",
+    "GET /api/admin/srs/lookup/exposures",
     "GET /api/admin/srs/deck-order",
     "POST /api/admin/srs/deck-order",
     "GET /api/admin/srs/model/templates",
@@ -466,6 +468,11 @@
     "POST /api/admin/tts/studio/books/:key/render",
     "POST /api/admin/tts/studio/books/:key/render/cancel",
     "POST /api/admin/tts/studio/books/:key/render/retry",
+    "POST /api/admin/audiobook-packages/export",
+    "GET /api/admin/audiobook-packages/plan",
+    "POST /api/admin/audiobook-packages/import",
+    "GET /api/admin/audiobook-packages/tasks/:id",
+    "POST /api/admin/audiobook-packages/tasks/:id/cancel",
     "GET /api/admin/book/scrape",
     "GET /api/admin/book/scrape/:source/:id",
     "GET /api/admin/book/scrape/:source/:id/volumes",
@@ -1012,6 +1019,235 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "audiobook.package.cancel": {
+      "describe": {
+        "id": "audiobook.package.cancel",
+        "summary": "Cancel an audiobook package export (the partial file is deleted) or an import that has not started writing to the library yet.",
+        "method": "POST",
+        "path": "/api/admin/audiobook-packages/tasks/:id/cancel",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.package.export": {
+      "describe": {
+        "id": "audiobook.package.export",
+        "summary": "Export an EPUB book with its audiobook as one package (.fushi-audiobook: book, audio, timings, cast, character avatars, voice assignments, series cast, unvoiced lines and the reading rules it uses; no voice models) that another Fushi device imports, plays and keeps editing line by line. Writes one file (overwrites it when it exists); nothing else changes. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/audiobook-packages/export",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true
+          },
+          {
+            "name": "out",
+            "type": "string",
+            "description": "Absolute path of the package file to write (.fushi-audiobook is appended when missing).",
+            "required": true
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "out": {
+            "type": "string",
+            "description": "Absolute path of the package file to write (.fushi-audiobook is appended when missing)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "key",
+          "out"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "audiobook.package.import": {
+      "describe": {
+        "id": "audiobook.package.import",
+        "summary": "Import an audiobook package: the audiobook, cast and avatars go to the same local book (title and text match) or to a newly added book, and the series cast is merged (local voice assignments win). Undo deletes the book it added or restores what it replaced. Returns a task id.",
+        "method": "POST",
+        "path": "/api/admin/audiobook-packages/import",
+        "risk": "write",
+        "longRunning": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "file",
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file.",
+            "required": true
+          },
+          {
+            "name": "asNew",
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          },
+          {
+            "name": "replace",
+            "type": "boolean",
+            "description": "Allow replacing the audiobook / cast the matched local book already has (needsConfirm in audiobook.package.plan)."
+          },
+          {
+            "name": "addRules",
+            "type": "boolean",
+            "description": "Also add the package's reading rules this device does not have. They apply to every book (default off)."
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file."
+          },
+          "asNew": {
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Allow replacing the audiobook / cast the matched local book already has (needsConfirm in audiobook.package.plan)."
+          },
+          "addRules": {
+            "type": "boolean",
+            "description": "Also add the package's reading rules this device does not have. They apply to every book (default off)."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "audiobook.package.plan": {
+      "describe": {
+        "id": "audiobook.package.plan",
+        "summary": "Read an audiobook package without importing it: which local book it matches (create / useExisting / conflict), whether importing replaces an audiobook or cast, voices missing here, and reading rules this device does not have.",
+        "method": "GET",
+        "path": "/api/admin/audiobook-packages/plan",
+        "risk": "read",
+        "params": [
+          {
+            "name": "file",
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file.",
+            "required": true
+          },
+          {
+            "name": "asNew",
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Absolute path of the .fushi-audiobook file."
+          },
+          "asNew": {
+            "type": "boolean",
+            "description": "When a local book has the same title but different text, import the package as a separate book."
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "audiobook.package.task": {
+      "describe": {
+        "id": "audiobook.package.task",
+        "summary": "One audiobook package export / import task.",
+        "method": "GET",
+        "path": "/api/admin/audiobook-packages/tasks/:id",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "wait",
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Task id from audiobook.package.export / import."
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait until the task ends."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
     },
     "backup.auto.run": {
       "describe": {
@@ -2606,7 +2842,7 @@
     "dictionary.headwords.search": {
       "describe": {
         "id": "dictionary.headwords.search",
-        "summary": "Search the headword lists of imported dictionaries (like the dictionary browse view): per dictionary, the matching headwords in dictionary order with a total count. Only dictionaries whose headword index is ready are searched; \"notReady\" lists the rest. Read the full entry with dictionary.article.get.",
+        "summary": "Search the headword lists of imported dictionaries (like the dictionary browse view): per dictionary, the matching headwords in dictionary order with a total count. Only dictionaries whose headword index is ready are searched; \"notReady\" lists those still being indexed. Yomitan dictionaries cannot be browsed (listed in \"notBrowsable\" when asked for by name). Read the full entry with dictionary.article.get.",
         "method": "GET",
         "path": "/api/admin/dictionaries/headwords",
         "risk": "read",
@@ -2618,14 +2854,31 @@
             "required": true
           },
           {
+            "name": "scope",
+            "type": "string",
+            "description": "What to search: headword (default), or one of the indexes a dictionary ships: idiom, example (sentences), kanji, collocation, meaning, category, fulltext, compound. Dictionaries without that index return nothing. Rows then carry the matched \"text\" and the headword it belongs to; words separated by spaces must all match.",
+            "enum": [
+              "headword",
+              "idiom",
+              "example",
+              "kanji",
+              "collocation",
+              "meaning",
+              "category",
+              "fulltext",
+              "compound"
+            ]
+          },
+          {
             "name": "match",
             "type": "string",
-            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it; suffix: ending with it; contains: containing it; pattern: the whole headword matches, where * is any run of characters and ? is one character. A query containing * is always matched as a pattern.",
             "enum": [
               "prefix",
               "exact",
               "suffix",
-              "contains"
+              "contains",
+              "pattern"
             ]
           },
           {
@@ -2647,14 +2900,30 @@
             "type": "string",
             "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\"."
           },
+          "scope": {
+            "type": "string",
+            "description": "What to search: headword (default), or one of the indexes a dictionary ships: idiom, example (sentences), kanji, collocation, meaning, category, fulltext, compound. Dictionaries without that index return nothing. Rows then carry the matched \"text\" and the headword it belongs to; words separated by spaces must all match.",
+            "enum": [
+              "headword",
+              "idiom",
+              "example",
+              "kanji",
+              "collocation",
+              "meaning",
+              "category",
+              "fulltext",
+              "compound"
+            ]
+          },
           "match": {
             "type": "string",
-            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it; suffix: ending with it; contains: containing it; pattern: the whole headword matches, where * is any run of characters and ? is one character. A query containing * is always matched as a pattern.",
             "enum": [
               "prefix",
               "exact",
               "suffix",
-              "contains"
+              "contains",
+              "pattern"
             ]
           },
           "dictionaries": {
@@ -11460,7 +11729,7 @@
     "music.playlist.list": {
       "describe": {
         "id": "music.playlist.list",
-        "summary": "List playlists (read-only; the app has no playlist editing).",
+        "summary": "List the local playlists in the order the app shows them, with the sort in use (change it with music.playlist.sort).",
         "method": "GET",
         "path": "/api/admin/music/playlists",
         "risk": "read",
@@ -11469,6 +11738,58 @@
       "modelSchema": {
         "type": "object",
         "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "music.playlist.sort": {
+      "describe": {
+        "id": "music.playlist.sort",
+        "summary": "Choose how the local playlist list is sorted, or set its manual order. Only the order playlists are listed in changes; the tracks inside them do not.",
+        "method": "POST",
+        "path": "/api/admin/music/playlists/sort",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "sort",
+            "type": "string",
+            "description": "How the playlist list is sorted: name, created (newest first), updated (last modified first) or manual (the order the user dragged them into). Defaults to manual when `order` is given.",
+            "enum": [
+              "name",
+              "created",
+              "updated",
+              "manual"
+            ]
+          },
+          {
+            "name": "order",
+            "type": "stringList",
+            "description": "Playlist uids (see `music playlists`) in the wanted manual order. Playlists left out keep their relative order after these."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "sort": {
+            "type": "string",
+            "description": "How the playlist list is sorted: name, created (newest first), updated (last modified first) or manual (the order the user dragged them into). Defaults to manual when `order` is given.",
+            "enum": [
+              "name",
+              "created",
+              "updated",
+              "manual"
+            ]
+          },
+          "order": {
+            "type": "array",
+            "description": "Playlist uids (see `music playlists`) in the wanted manual order. Playlists left out keep their relative order after these.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
         "required": []
       },
       "needsConfirmation": false
@@ -17245,6 +17566,33 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "srs.lookup.exposures": {
+      "describe": {
+        "id": "srs.lookup.exposures",
+        "summary": "Known words the user read past without looking them up, inferred from sentences where another word was looked up, plus how often the automatic word splitting agrees with the words actually looked up. Never returns the sentences.",
+        "method": "GET",
+        "path": "/api/admin/srs/lookup/exposures",
+        "risk": "read",
+        "params": [
+          {
+            "name": "days",
+            "type": "integer",
+            "description": "How many days back to read. Default 30."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "How many days back to read. Default 30."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
     },
     "srs.model.styling": {
       "describe": {

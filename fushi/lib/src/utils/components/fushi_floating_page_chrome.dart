@@ -39,6 +39,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiIconButtonControl;
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
     show SmoothWheelScrollScope;
+import 'package:fushi/src/utils/misc/visual_scroll_metrics.dart';
 
 /// 悬浮页头胶囊的高：48 = M3E 小号图标按钮 40 + 上下 4（与
 /// [kFushiFloatingToolbarCompactExtent] 一致）。
@@ -530,7 +531,7 @@ class FushiScrollAwayController extends ChangeNotifier {
       final ScrollMetrics metrics = notification.metrics;
       if (metrics.axis == Axis.vertical &&
           _owner.owns(notification) &&
-          metrics.extentBefore <= 0) {
+          metrics.extentAbove <= 0) {
         hidden = false;
       }
       return false;
@@ -553,7 +554,7 @@ class FushiScrollAwayController extends ChangeNotifier {
     if (notification is! ScrollUpdateNotification) return false;
     _owner.claim(notification);
     final ScrollMetrics metrics = notification.metrics;
-    if (metrics.extentBefore <= 0) {
+    if (metrics.extentAbove <= 0) {
       hidden = false;
       return false;
     }
@@ -561,11 +562,11 @@ class FushiScrollAwayController extends ChangeNotifier {
         notification.dragDetails != null ||
         _userDirection != ScrollDirection.idle;
     if (!userDriven || metrics.outOfRange) return false;
-    final double delta = notification.scrollDelta ?? 0;
+    final double delta = metrics.flipToVisual(notification.scrollDelta ?? 0);
     if (delta == 0) return false;
     if (_travel != 0 && delta.sign != _travel.sign) _travel = 0;
     _travel += delta;
-    if (_travel >= toggleDistance && metrics.extentBefore > revealZone) {
+    if (_travel >= toggleDistance && metrics.extentAbove > revealZone) {
       hidden = true;
     } else if (_travel <= -toggleDistance) {
       hidden = false;

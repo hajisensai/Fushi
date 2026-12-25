@@ -33,9 +33,11 @@ Future<Directory> srsDonationPendingRoot() =>
     AppPaths.areaDirectory(AppStorageArea.srsDonationPending);
 
 /// 这次捐赠带上内容文件（词与查词数据）：加密给 [recipient]（app 内常量），[excludedDeckIds] 里的牌组只留卡片 id。
+/// [currentExcludedDeckIds] 现读名单：导出 / 上传途中名单又改过的，这份密文不再上传。
 typedef SrsDonationContentPlan = ({
   String recipient,
   List<String> excludedDeckIds,
+  List<String> Function() currentExcludedDeckIds,
 });
 
 /// 导出并上传。成功返回服务端状态；失败抛异常（[SrsDonationHttpException] 或导出错误），
@@ -87,7 +89,7 @@ Future<SrsDonationStatus> runSrsDonation({
       content: contentFile,
       currentExclusions: () => srsDonationExclusionsDigest(
         store,
-        content?.excludedDeckIds ?? const <String>[],
+        content?.currentExcludedDeckIds() ?? const <String>[],
       ),
       counts: counts,
       appVersion: appVersion,
@@ -348,7 +350,7 @@ String _pendingName(
     '$donorId-${v.revlogUpdatedAtMs}-${v.contentGen}'
     '${digest.isEmpty ? '' : '.$digest'}.${kind.suffix}';
 
-/// 找 [donorId] 待补传的 [kind] 文件、它对齐的版本与排除名单摘要。不带代号的旧名（迁移 0037 之前的版本留下的）不认：它说
+/// 找 [donorId] 待补传的 [kind] 文件、它对齐的版本与排除名单摘要。不带代号的旧名（迁移 0036 之前的版本留下的）不认：它说
 /// 不清取自哪一版，作废（[_discardPending] 按前缀删）。
 (File, _SideVersion, String)? _findPending(
   Directory pending,

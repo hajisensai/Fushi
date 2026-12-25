@@ -100,7 +100,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 ## 验证
 
 - 文档改动：`git diff --cached --check` 即可。
-- 本机重活一律经 heavy.dart：在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`flutter test` / `analyze` / `build` / `gradlew` / `run_windows_itest.ps1`），由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
+- 本机重活自动进调度器：原命令照常敲（`flutter test` / `analyze` / `build` / `gradlew` / `cargo` / `ctest` 等），hook 改写成经 heavy.dart 跑，仓库脚本自己进；hook 不在的地方手写 `dart tool/heavy.dart -- <原命令>`。由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
 - 开 PR 不跑全量，合并时跑一次：开发分支 push / 开 PR 前本机不跑全量 `flutter analyze`，`dart format` + 定向测试做完就推，定向 `dart analyze <改动文件>` 也不跑（单个 app 文件就要约 10 GB 内存），PR 上的 analyze 由 CI 快门跑。全量 analyze 只由合并任务的本机门 `local_gate.dart` 在集成 PR 头提交上跑一次（批量合并只在集成结果上跑一次）。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
 - 等待不烧缓存（实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由合并任务在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
 - PR CI 默认只跑快门（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。不为全量空等：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[ci.md](docs/agent/ci.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
@@ -137,11 +137,13 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 | 发布通道、版本号、默认分支、崩溃符号、BUG / 反馈回填 | [release.md](docs/agent/release.md) |
 | 原生库登记表、各 Rust 内核、Rust 本地循环 | [native-libs.md](docs/agent/native-libs.md) |
 | Apple 签名与证书 | [apple-signing.md](docs/agent/apple-signing.md) |
+| UI 性能全自动检测、优化前后对比 | [ui-perf.md](docs/agent/ui-perf.md) |
 | 模拟器集成测试 / 焦点驱动 / AnkiDroid / 测试素材 | [integration-testing.md](docs/agent/integration-testing.md) |
 | 持续审查与报告格式 | [review-process.md](docs/agent/review-process.md) |
 | 快捷键 / 鼠标事件丢失、焦点所有权 | [focus-ownership.md](docs/agent/focus-ownership.md) |
 | reader_fushi 构成与调试 | [reader-debugging.md](docs/agent/reader-debugging.md) |
 | Computer Use 巡检与真实像素证据 | [computer-use-testing.md](docs/agent/computer-use-testing.md) |
+| 版本更新视频、录屏装置、各平台发布包 | [release-video.md](docs/agent/release-video.md) |
 | Windows app 外打开视频 | [external-video-open.md](docs/agent/external-video-open.md) |
 | 快捷键 / 手柄 / 鼠标绑定盘点 | [shortcuts-inventory.md](docs/agent/shortcuts-inventory.md) |
 | 第二块屏（双屏伴屏、游戏串流副屏、手柄查词模式） | [second-screen.md](docs/agent/second-screen.md) |

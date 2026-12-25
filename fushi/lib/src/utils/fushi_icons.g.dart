@@ -1040,6 +1040,12 @@ abstract final class FushiIcons {
     fontFamily: kFushiSymbolsFontFamily,
   );
 
+  /// 顺序播放（放完即止，不循环）：Symbols `keyboard_tab`
+  static const IconData playInOrder = IconData(
+    0xe31c,
+    fontFamily: kFushiSymbolsFontFamily,
+  );
+
   /// 随机播放：Symbols `shuffle`（取代 Icons.shuffle / Icons.shuffle）
   static const IconData shuffle = IconData(
     0xe043,
@@ -1986,6 +1992,7 @@ abstract final class FushiIcons {
     'replay': replay,
     'repeat': repeat,
     'repeatOne': repeatOne,
+    'playInOrder': playInOrder,
     'shuffle': shuffle,
     'volumeUp': volumeUp,
     'volumeOff': volumeOff,
@@ -2235,6 +2242,7 @@ abstract final class FushiIcons {
     0xe2ec: IconData(0xe2ec, fontFamily: kFushiSymbolsFilledFontFamily),
     0xe307: IconData(0xe307, fontFamily: kFushiSymbolsFilledFontFamily),
     0xe312: IconData(0xe312, fontFamily: kFushiSymbolsFilledFontFamily),
+    0xe31c: IconData(0xe31c, fontFamily: kFushiSymbolsFilledFontFamily),
     0xe31d: IconData(0xe31d, fontFamily: kFushiSymbolsFilledFontFamily),
     0xe31e: IconData(0xe31e, fontFamily: kFushiSymbolsFilledFontFamily),
     0xe322: IconData(0xe322, fontFamily: kFushiSymbolsFilledFontFamily),
@@ -2629,6 +2637,10 @@ kFushiSymbolAppleMap = <int, (IconData, IconData)>{
   0xe2ec: (CupertinoIcons.doc_on_doc, CupertinoIcons.doc_on_doc_fill),
   0xe307: (CupertinoIcons.tv, CupertinoIcons.tv),
   0xe312: (CupertinoIcons.keyboard, CupertinoIcons.keyboard),
+  0xe31c: (
+    CupertinoIcons.arrow_right_to_line,
+    CupertinoIcons.arrow_right_to_line,
+  ),
   0xe31d: (CupertinoIcons.mic_fill, CupertinoIcons.mic_fill),
   0xe31e: (CupertinoIcons.desktopcomputer, CupertinoIcons.desktopcomputer),
   0xe323: (CupertinoIcons.cursor_rays, CupertinoIcons.cursor_rays),

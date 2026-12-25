@@ -77,6 +77,12 @@ void main() {
         .split('Future<void> _extractJapaneseFromBilingualSubtitle(')[1]
         .split('Future<void> _openSubtitleGeneration(')[0];
     expect(split, contains('extractJapaneseFromBilingual(input)'));
+    // BUG-6494：正文里的换行被解析层折成空格，要按断点还原后再分行。
+    expect(split, contains('text: subtitleCueTextWithLineBreaks(c)'));
+    expect(
+      studio,
+      contains('if (!c.isRenderOnly) subtitleCueTextWithLineBreaks(c),'),
+    );
     expect(split, contains('_importExternalSubtitle(controller, target)'));
     expect(split, contains('_applyRemoteSubtitle(controller, target)'));
     expect(split, contains('identical(_controller, controller)'));

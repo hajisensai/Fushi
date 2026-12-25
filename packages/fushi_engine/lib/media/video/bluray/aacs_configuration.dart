@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io' as io;
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -367,40 +366,111 @@ Future<Uint8List> _extractDatabase(Uint8List bytes) async {
         zipHeader.getUint16(endRecord + 4, Endian.little) != 0 ||
         zipHeader.getUint16(endRecord + 6, Endian.little) != 0 ||
         zipHeader.getUint16(endRecord + 8, Endian.little) != 1 ||
-        zipHeader.getUint16(endRecord + 10, Endian.little) != 1 ||
-        zipHeader.getUint32(endRecord + 12, Endian.little) > 65536 ||
-        zipHeader.getUint32(endRecord + 16, Endian.little) > endRecord) {
+        zipHeader.getUint16(endRecord + 10, Endian.little) != 1) {
       throw const FormatException();
     }
-    final ZipDirectory directory = ZipDirectory.read(InputStream(bytes));
-    if (directory.fileHeaders.length != 1) {
+    final int cdSize = zipHeader.getUint32(endRecord + 12, Endian.little);
+    final int cdOffset = zipHeader.getUint32(endRecord + 16, Endian.little);
+    if (cdSize < 46 ||
+        cdSize > 65536 ||
+        cdOffset > endRecord ||
+        cdSize > endRecord - cdOffset ||
+        zipHeader.getUint32(cdOffset, Endian.little) != 0x02014b50) {
       throw const FormatException();
     }
-    final ZipFileHeader header = directory.fileHeaders.single;
-    final ZipFile file = header.file!;
-    if (header.filename.toLowerCase() != 'keydb.cfg' ||
-        file.filename.toLowerCase() != 'keydb.cfg' ||
-        (header.externalFileAttributes! >> 16 & 0xf000) == 0xa000 ||
-        (header.generalPurposeBitFlag & 1) != 0 ||
-        (file.flags & 1) != 0 ||
-        header.uncompressedSize! <= 0 ||
-        header.uncompressedSize! > _maxConfigurationBytes ||
-        header.uncompressedSize! > bytes.length * 100 ||
-        ![0, 8].contains(file.compressionMethod)) {
+    final int cdFlags = zipHeader.getUint16(cdOffset + 8, Endian.little);
+    final int compressionMethod = zipHeader.getUint16(
+      cdOffset + 10,
+      Endian.little,
+    );
+    final int crc32 = zipHeader.getUint32(cdOffset + 16, Endian.little);
+    final int compressedSize = zipHeader.getUint32(
+      cdOffset + 20,
+      Endian.little,
+    );
+    final int uncompressedSize = zipHeader.getUint32(
+      cdOffset + 24,
+      Endian.little,
+    );
+    final int cdNameLength = zipHeader.getUint16(cdOffset + 28, Endian.little);
+    final int cdExtraLength = zipHeader.getUint16(cdOffset + 30, Endian.little);
+    final int cdCommentLength = zipHeader.getUint16(
+      cdOffset + 32,
+      Endian.little,
+    );
+    final int externalAttributes = zipHeader.getUint32(
+      cdOffset + 38,
+      Endian.little,
+    );
+    final int localHeaderOffset = zipHeader.getUint32(
+      cdOffset + 42,
+      Endian.little,
+    );
+    if (46 + cdNameLength + cdExtraLength + cdCommentLength != cdSize ||
+        localHeaderOffset > cdOffset ||
+        cdOffset - localHeaderOffset < 30 ||
+        zipHeader.getUint32(localHeaderOffset, Endian.little) != 0x04034b50) {
       throw const FormatException();
     }
-    final Uint8List compressed = file.rawContent!.toUint8List();
+    final int localFlags = zipHeader.getUint16(
+      localHeaderOffset + 6,
+      Endian.little,
+    );
+    final int localMethod = zipHeader.getUint16(
+      localHeaderOffset + 8,
+      Endian.little,
+    );
+    final int localNameLength = zipHeader.getUint16(
+      localHeaderOffset + 26,
+      Endian.little,
+    );
+    final int localExtraLength = zipHeader.getUint16(
+      localHeaderOffset + 28,
+      Endian.little,
+    );
+    final int dataStart =
+        localHeaderOffset + 30 + localNameLength + localExtraLength;
+    if (dataStart > cdOffset || compressedSize > cdOffset - dataStart) {
+      throw const FormatException();
+    }
+    final String cdFilename = latin1.decode(
+      Uint8List.sublistView(bytes, cdOffset + 46, cdOffset + 46 + cdNameLength),
+    );
+    final String localFilename = latin1.decode(
+      Uint8List.sublistView(
+        bytes,
+        localHeaderOffset + 30,
+        localHeaderOffset + 30 + localNameLength,
+      ),
+    );
+    if (cdFilename.toLowerCase() != 'keydb.cfg' ||
+        localFilename.toLowerCase() != 'keydb.cfg' ||
+        (externalAttributes >> 16 & 0xf000) == 0xa000 ||
+        (cdFlags & 1) != 0 ||
+        (localFlags & 1) != 0 ||
+        uncompressedSize <= 0 ||
+        uncompressedSize == 0xFFFFFFFF ||
+        compressedSize == 0xFFFFFFFF ||
+        uncompressedSize > _maxConfigurationBytes ||
+        uncompressedSize > bytes.length * 100 ||
+        compressionMethod != localMethod ||
+        (compressionMethod != 0 && compressionMethod != 8)) {
+      throw const FormatException();
+    }
+    final Uint8List compressed = Uint8List.sublistView(
+      bytes,
+      dataStart,
+      dataStart + compressedSize,
+    );
     final Stream<List<int>> raw = Stream<List<int>>.value(compressed);
     final Uint8List decoded = await _boundedBytes(
-      file.compressionMethod == 8
-          ? raw.transform(io.ZLibDecoder(raw: true))
-          : raw,
+      compressionMethod == 8 ? raw.transform(io.ZLibDecoder(raw: true)) : raw,
       _maxConfigurationBytes,
     );
-    if (decoded.length != header.uncompressedSize) {
+    if (decoded.length != uncompressedSize) {
       throw const FormatException();
     }
-    unpacked = (decoded: decoded, crc32: header.crc32);
+    unpacked = (decoded: decoded, crc32: crc32);
   } catch (_) {
     // 解析不可信的下载内容：畸形 ZIP 在这里可能抛 RangeError / 空断言等 Error，一律算「配置
     // 无效」。这一段不碰原生库（开库在上面、CRC 在下面），原生库加载失败不会被改写到这里。

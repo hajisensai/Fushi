@@ -59,6 +59,33 @@ enum DistExeProbe {
   /// renders headless: installed is not enough, on a Mac reached over ssh
   /// without a graphical session it crashes at start (2026-11, wight-mac).
   headlessChrome,
+
+  /// A native program reads through a directory link (junction) this very
+  /// session made: a session that enforces Windows' RedirectionGuard makes
+  /// them and refuses to follow them (errno 448, BUG-5805).
+  dirLink,
+
+  /// CryptProtectData works for this account in this session: one logged in
+  /// over ssh with a key has no master key at hand.
+  dpapi,
+
+  /// This account may query WMI (Win32_Process): a standard account in a
+  /// network logon is denied it.
+  wmi;
+
+  /// What stands for the probe in a worker_slot.sh `exes` argument where
+  /// the program names of [onPath] stand. The ones added since `:chrome` are
+  /// names no program has: a slot.sh older than them looks for a command of
+  /// that name, finds none and reports the rest -- a new form it would refuse
+  /// together with the whole request, and the node would have no capability
+  /// at all.
+  String get wire => switch (this) {
+    DistExeProbe.onPath => '',
+    DistExeProbe.headlessChrome => ':chrome',
+    DistExeProbe.dirLink => '.dir-link',
+    DistExeProbe.dpapi => '.dpapi',
+    DistExeProbe.wmi => '.wmi',
+  };
 }
 
 /// Where a headless Chrome is looked for: the same list as the browser
@@ -74,16 +101,23 @@ const List<String> kDistChromeCandidates = <String>[
   '/usr/bin/chromium-browser',
 ];
 
-/// A program on the host that some tests start and not every worker has.
-/// A test file needs [capability] when its code starts the program (see
-/// [distHostExecutablesNeeded]); a node has it when its probe found it.
+/// Something of the host that some tests use and not every worker has: a
+/// program, or what the system lets the worker's session do (follow its own
+/// directory links, seal with DPAPI, ask WMI). A test file needs
+/// [capability] when its code uses it (see [distHostExecutablesStarted]); a
+/// node has it when its probe found it.
 class DistHostExecutable {
   const DistHostExecutable({
     required this.capability,
-    required this.programs,
+    this.programs = const <String>{},
     this.probe = DistExeProbe.onPath,
     this.helpers = const <String>{},
     this.markers = const <List<String>>[],
+    this.directOnly = false,
+    this.viaScripts = true,
+    this.onlyOn,
+    this.since = 0,
+    this.faults = const <String>[],
   });
 
   /// The capability (and test tag) name.
@@ -101,11 +135,48 @@ class DistHostExecutable {
   /// URI) that start the program for whoever imports them.
   final Set<String> helpers;
 
-  /// Other code that starts it by an indirect route, each a token sequence:
-  /// `'text'` is a string literal with that text, anything else a word or
+  /// Other code that uses it, each a token sequence: `'text'` is a string
+  /// literal with that text, `'*text*'` one containing it (in a file that
+  /// starts processes: a script handed to a shell), anything else a word or
   /// punctuation character.
   final List<List<String>> markers;
+
+  /// Its name in a file that starts processes says nothing: only a launch
+  /// that names it first (`Process.run('x', ...)`) does. For a name that
+  /// stands beside others that would do (`['python3', 'python']`), or that
+  /// tests write as data -- the commands heavy.dart judges, a worker request
+  /// -- where asking for it would leave a suite pinned to macOS without a
+  /// node (no Mac here has cargo).
+  final bool directOnly;
+
+  /// A shell script that starts it makes the suite that runs the script need
+  /// it. Not cargo: tests name the build scripts, none runs one.
+  final bool viaScripts;
+
+  /// The one platform whose nodes can lack it: a node of any other has it
+  /// without being asked (a Mac follows its links), so a worker too old to be
+  /// asked is left out only where the question is open. Null: every node is
+  /// asked.
+  final DistPlatform? onlyOn;
+
+  /// The scheduler generation (sched_protocol.dart kSchedGeneration) that
+  /// first probes for it: an older daemon finds it on no node, so a client
+  /// does not ask it of one (sched_protocol.dart schedUnitsKnownTo).
+  final int since;
+
+  /// What a test's error says when the node lacked it after all (regular
+  /// expressions): the system's own words, which no test of ours writes
+  /// about its subject. A red batch whose every error says one is the
+  /// node's, once (sched_exes.dart SchedNodeFaultScan).
+  final List<String> faults;
+
+  /// Whether a node of [platform] has it without being asked.
+  bool impliedOn(DistPlatform platform) => onlyOn != null && onlyOn != platform;
 }
+
+/// The capability a whole native test suite asks for (sched_work.dart
+/// SchedNativeWork).
+const String kDistCargo = 'cargo';
 
 /// Every host executable a test may need. The class of tests this keeps
 /// right: a suite that starts one is sent only to nodes whose probe found
@@ -114,6 +185,12 @@ class DistHostExecutable {
 /// registry complete: every program a test starts by name is either here or
 /// in [kDistBaselinePrograms].
 const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
+  DistHostExecutable(
+    capability: kDistCargo,
+    programs: <String>{'cargo'},
+    directOnly: true,
+    viaScripts: false,
+  ),
   DistHostExecutable(
     capability: 'node',
     programs: <String>{'node', 'node.exe', 'nodejs'},
@@ -128,6 +205,14 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     capability: 'python',
     programs: <String>{'python', 'python3', 'python.exe'},
     helpers: <String>{'helpers/native_registry.dart'},
+  ),
+  // By that very name: Windows' installer has `python` only, and a script
+  // that says python3 does not try the other (BUG-6497, wight-win).
+  DistHostExecutable(
+    capability: 'python3',
+    programs: <String>{'python3'},
+    directOnly: true,
+    since: 69,
   ),
   DistHostExecutable(
     capability: 'dbus-daemon',
@@ -147,7 +232,57 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
       <String>['needsChrome', ':', 'true'],
     ],
   ),
+  DistHostExecutable(
+    capability: 'dir-links',
+    probe: DistExeProbe.dirLink,
+    onlyOn: DistPlatform.windows,
+    since: 69,
+    markers: <List<String>>[
+      <String>["'mklink'"],
+      <String>["'*mklink *'"],
+      <String>['Link', '('],
+      <String>['Link', '.', 'fromUri', '('],
+    ],
+    faults: <String>[r'errno\s*[=:]?\s*448\b'],
+  ),
+  DistHostExecutable(
+    capability: 'dpapi',
+    probe: DistExeProbe.dpapi,
+    onlyOn: DistPlatform.windows,
+    since: 69,
+    markers: <List<String>>[
+      <String>['WindowsSecureStorageFile', '('],
+      <String>["'CryptProtectData'"],
+    ],
+    faults: <String>[r'\bCryptProtectData failed\b'],
+  ),
+  DistHostExecutable(
+    capability: 'wmi',
+    probe: DistExeProbe.wmi,
+    onlyOn: DistPlatform.windows,
+    since: 69,
+    markers: <List<String>>[
+      <String>['processTable', '('],
+      <String>["'*Get-CimInstance *'"],
+    ],
+  ),
 ];
+
+/// What [unit] needs of the host ([needs], capabilities) that a node of
+/// [platform] with [has] lacks: the one place that knows a capability is
+/// implied off its own platform ([DistHostExecutable.onlyOn]).
+Set<String> distLacking(
+  Set<String> needs, {
+  required Set<String> has,
+  required DistPlatform platform,
+}) => <String>{
+  for (final String c in needs)
+    if (!has.contains(c) &&
+        !kDistHostExecutables.any(
+          (DistHostExecutable e) => e.capability == c && e.impliedOn(platform),
+        ))
+      c,
+};
 
 /// Programs tests start by name that every worker of the platform the test
 /// runs them on has (the toolchain and the OS's own tools): no capability.
@@ -258,7 +393,15 @@ class SuiteRequirement {
 /// (an interpolation inside a string is code). A test's own `testOn:` gates
 /// like a platform check: it pins to the Windows / macOS its selector
 /// admits when it does not admit every platform.
-SuiteRequirement scanSuiteRequirement(String source) {
+///
+/// [scripts]: what the repo's shell scripts need, by path in the repo
+/// ([distScriptCapabilities]): a suite that starts a shell and names one
+/// needs what the script needs, which its own code does not show (BUG-6497:
+/// update_manifest_publish_race_test, whose script calls python3).
+SuiteRequirement scanSuiteRequirement(
+  String source, {
+  Map<String, Set<String>> scripts = const <String, Set<String>>{},
+}) {
   final List<_Tok> toks = _dartTokens(source);
   final Set<DistPlatform> platforms = <DistPlatform>{};
   final List<_Gate> gates = _testGates(toks);
@@ -348,7 +491,7 @@ SuiteRequirement scanSuiteRequirement(String source) {
       addTags(list);
     }
   }
-  capabilities.addAll(_hostExecutablesStarted(toks));
+  capabilities.addAll(_hostExecutablesStarted(toks, scripts: scripts));
   return SuiteRequirement(
     platforms: platforms,
     capabilities: capabilities,
@@ -1045,17 +1188,115 @@ bool _isLookupKey(List<_Tok> toks, int i) {
   return false;
 }
 
+/// The command words of a shell script line: after its start, a separator or
+/// a word that takes a command, past variable assignments.
+final RegExp _shellCommand = RegExp(
+  r'(?:^|[;|&(`{]|\b(?:then|do|else|elif|if|while|until|exec|env|nohup|xargs)\s|!\s)'
+  r'\s*(?:[A-Za-z_]\w*=[^\s(`]*\s+)*"?([\w.+/$-]+)"?(?=$|[\s;|&)<>`])',
+);
+
+/// A script [line] runs: `bash x.sh`, `source x.sh`, `. x.sh`.
+final RegExp _shellScript = RegExp(
+  r"""(?:\b(?:bash|sh|source)|^\s*\.)\s+["']?([^\s"';|&]*\.sh)\b""",
+);
+
+/// The host executables ([kDistHostExecutables], by capability) each of
+/// [scripts] (shell source by path in the repo) cannot do without: what it
+/// starts by name, itself or through another of them it runs. A program it
+/// looks for first (`command -v x`, a call whose output it throws away) is
+/// one it copes without, and so are the scripts it runs after that.
+Map<String, Set<String>> distScriptCapabilities(Map<String, String> scripts) {
+  final Map<String, ({Set<String> starts, Set<String> looksFor})> commands =
+      <String, ({Set<String> starts, Set<String> looksFor})>{
+        for (final MapEntry<String, String> e in scripts.entries)
+          e.key: _shellCommands(e.value),
+      };
+  Set<String> programs(String path, Set<String> seen) => <String>{
+    if (seen.add(path))
+      for (final String c in commands[path]!.starts)
+        if (c.endsWith('.sh')) ...<String>{
+          if (_scriptNamed(c, scripts.keys) case final String other)
+            ...programs(other, seen).difference(commands[path]!.looksFor),
+        } else if (!commands[path]!.looksFor.contains(c))
+          c,
+  };
+  return <String, Set<String>>{
+    for (final String path in scripts.keys)
+      path: <String>{
+        for (final DistHostExecutable e in kDistHostExecutables)
+          if (e.viaScripts &&
+              programs(path, <String>{}).any(e.programs.contains))
+            e.capability,
+      },
+  };
+}
+
+/// What [source] starts -- programs by last path segment, scripts (`….sh`)
+/// as written -- and the programs it looks for with `command -v`.
+({Set<String> starts, Set<String> looksFor}) _shellCommands(String source) {
+  final Set<String> out = <String>{};
+  final Set<String> lookedFor = <String>{};
+  for (String line in const LineSplitter().convert(source)) {
+    line = line.replaceFirst(RegExp(r'(^|\s)#.*$'), '');
+    for (final RegExpMatch m in _shellScript.allMatches(line)) {
+      out.add(m.group(1)!);
+    }
+    for (final RegExpMatch m in RegExp(
+      r'\bcommand -v ([\w.+-]+)',
+    ).allMatches(line)) {
+      lookedFor.add(m.group(1)!);
+    }
+    if (RegExp(r'>\s*/dev/null\s+2>&1').hasMatch(line)) continue;
+    for (final RegExpMatch m in _shellCommand.allMatches(line)) {
+      out.add(m.group(1)!.split('/').last);
+    }
+  }
+  return (starts: out, looksFor: lookedFor);
+}
+
+/// The one of [paths] that [written] (a path as code writes it: from another
+/// directory, behind a variable) names, or null when none or several could
+/// be meant.
+String? _scriptNamed(String written, Iterable<String> paths) {
+  final List<String> parts = written.split(RegExp(r'[/\\]'));
+  final String tail = parts
+      .sublist(
+        1 +
+            parts.lastIndexWhere(
+              (String p) => p.isEmpty || p.startsWith('.') || p.contains(r'$'),
+              parts.length - 2,
+            ),
+      )
+      .join('/');
+  final List<String> hits = <String>[
+    for (final String p in paths)
+      if (p == tail || p.endsWith('/$tail')) p,
+  ];
+  return hits.length == 1 ? hits.single : null;
+}
+
 Set<String> _hostExecutablesStarted(
   List<_Tok> toks, {
   bool byNameOnly = false,
+  Map<String, Set<String>> scripts = const <String, Set<String>>{},
 }) {
   bool launches = false;
+  bool shell = false;
+  final Set<String> started = <String>{};
   final Set<String> strings = <String>{};
   final List<String> imports = <String>[];
   for (int i = 0; i < toks.length; i++) {
     final _Tok t = toks[i];
-    if (_isProcessLaunch(toks, i)) launches = true;
+    if (_isProcessLaunch(toks, i)) {
+      launches = true;
+      if (i + 4 < toks.length) started.add(toks[i + 4].string ?? '');
+    }
     final String? s = t.string;
+    if (s == 'sh' ||
+        s == 'bash' ||
+        (s == null && !t.punct && t.text.toLowerCase().contains('bash'))) {
+      shell = true;
+    }
     if (s != null && !_isLookupKey(toks, i)) strings.add(s);
     if ((t.isWord('import') || t.isWord('export')) &&
         i + 1 < toks.length &&
@@ -1069,7 +1310,10 @@ Set<String> _hostExecutablesStarted(
       for (int k = 0; k < marker.length && all; k++) {
         final String m = marker[k];
         final _Tok t = toks[i + k];
-        all = m.length >= 2 && m.startsWith("'") && m.endsWith("'")
+        all = m.length >= 4 && m.startsWith("'*") && m.endsWith("*'")
+            ? launches &&
+                  (t.string?.contains(m.substring(2, m.length - 2)) ?? false)
+            : m.length >= 2 && m.startsWith("'") && m.endsWith("'")
             ? t.string == m.substring(1, m.length - 1)
             : t.string == null && t.text == m;
       }
@@ -1080,11 +1324,16 @@ Set<String> _hostExecutablesStarted(
 
   return <String>{
     for (final DistHostExecutable e in kDistHostExecutables)
-      if ((launches && e.programs.any(strings.contains)) ||
+      if ((launches &&
+              e.programs.any((e.directOnly ? started : strings).contains)) ||
           (!byNameOnly &&
               (imports.any((String uri) => e.helpers.any(uri.endsWith)) ||
                   e.markers.any(matches))))
         e.capability,
+    // A script it hands to a shell; one it only reads needs nothing.
+    if (launches && shell && !byNameOnly)
+      for (final String s in strings)
+        if (s.endsWith('.sh')) ...?scripts[_scriptNamed(s, scripts.keys)],
   };
 }
 

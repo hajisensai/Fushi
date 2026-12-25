@@ -44,6 +44,7 @@ jobs:
       NDK_VERSION: 27.3.13750724
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
 
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         if: ${{ success() }}
@@ -52,6 +53,7 @@ jobs:
           java-version: "17"
 
       - name: Install host tools
+        id: host_tools
         if: ${{ success() }}
         run: |
           set -euo pipefail
@@ -59,9 +61,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             autoconf automake libtool pkg-config nasm yasm gperf texinfo autopoint gettext \
             build-essential perl python3 unzip zip curl git meson ninja-build rsync bison flex \
-            groff
-          # groff (full, not the runner's groff-base): libiconv (pulled in by
+            groff libxml2-dev
+          # libxml2-dev: the host smoke below. groff (full, not the runner's groff-base): libiconv (pulled in by
           # libxml2) renders its man pages with -Thtml.
+
+      - name: Concurrent DASH open smoke (host build of the patched source)
+        id: dash_smoke
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.host_tools.outcome == 'success' }}
+        # BUG-6483: the player and the in-process ffprobe open MPDs on different
+        # threads. The Android libraries cannot run here, so the same patched
+        # source is built minimally for the host before the long build starts.
+        run: |
+          set -euo pipefail
+          bash tool/ffmpeg-unified/prepare_ffmpeg_src.sh "$RUNNER_TEMP/smoke-src"
+          bash tool/ffmpeg-unified/dash_concurrent_open_smoke.sh \
+            "$RUNNER_TEMP/smoke-src" "$RUNNER_TEMP/smoke" "$(nproc)"
 
       - name: Private Android SDK (NDK r27d + cmake 3.22.1)
         if: ${{ success() }}
@@ -84,11 +98,13 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build unified FFmpeg (FFmpegKitNext android.sh)
-        if: ${{ success() }}
+        id: android_build
+        # Hours of build: not started for a source the DASH smoke found broken.
+        if: ${{ success() && steps.dash_smoke.outcome == 'success' }}
         run: bash tool/ffmpeg-unified/mobile/build_android.sh "$RUNNER_TEMP/work" "$RUNNER_TEMP/out"
 
       - name: Verify outputs
-        if: ${{ success() }}
+        if: ${{ !cancelled() && steps.dash_smoke.outcome == 'success' && steps.android_build.outcome == 'success' }}
         run: python3 tool/ffmpeg-unified/mobile/verify_mobile_outputs.py android "$RUNNER_TEMP/out" --require-staged
 
       - name: build.log tail on failure

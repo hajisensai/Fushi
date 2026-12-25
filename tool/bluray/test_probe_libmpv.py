@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from package_libmpv import collect
+from package_libmpv import collect, reject_process_teardown
 from namespace_runtime import private_names, rewrite_names
 
 
@@ -49,6 +49,17 @@ class RuntimeClosureTests(unittest.TestCase):
             with patch("package_libmpv.imports", return_value=["missing-codec.dll"]):
                 with self.assertRaisesRegex(RuntimeError, "missing-codec"):
                     collect([root / "libmpv-2.dll"], [root], root / "system")
+
+    def test_libxml2_process_teardown_is_rejected_by_library_name(self):
+        # BUG-6483: one libxml2 DLL serves libavformat, libbluray and every thread.
+        graph = {"avformat-63.dll": {"xmlReadMemory", "xmlFreeDoc"},
+                 "libbluray-4.dll": {"xmlReadMemory", "xmlCleanupParser"}}
+        paths = [Path(name) for name in graph]
+        with patch("package_libmpv.imported_symbols", side_effect=lambda path: graph[path.name]):
+            with self.assertRaisesRegex(RuntimeError, "libbluray-4.dll.*xmlCleanupParser"):
+                reject_process_teardown(paths)
+            graph["libbluray-4.dll"].remove("xmlCleanupParser")
+            reject_process_teardown(paths)
 
 
 @unittest.skipUnless(os.environ.get("FUSHI_MPV_LIBRARY"), "Set FUSHI_MPV_LIBRARY to test the actual runtime")

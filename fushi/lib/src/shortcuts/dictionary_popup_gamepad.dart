@@ -22,6 +22,19 @@ import 'package:flutter/foundation.dart'
         VoidCallback,
         visibleForTesting;
 
+/// 弹窗内跳转的落点；[actionId] 是 popup.js `fushiPopupRunAction` 的动作 id，与
+/// `popupScopeJsActionIds` 里同名动作的取值相同。
+enum DictionaryPopupJump {
+  prevDictionary('dictprev'),
+  nextDictionary('dictnext'),
+  top('top'),
+  bottom('bottom');
+
+  const DictionaryPopupJump(this.actionId);
+
+  final String actionId;
+}
+
 /// 一组由弹窗宿主（`DictionaryPopupController`）提供的执行回调。全部指向
 /// **栈顶可见**弹窗；无可见弹窗时 [hasVisiblePopup] 为 false，登记处直接跳过。
 class DictionaryPopupGamepadHooks {
@@ -33,6 +46,7 @@ class DictionaryPopupGamepadHooks {
     required this.scrollBy,
     this.toggleToc,
     this.openFind,
+    this.jump,
     this.visibilityChanges,
   });
 
@@ -59,6 +73,10 @@ class DictionaryPopupGamepadHooks {
   /// 打开内容内搜索并把键盘焦点交进弹窗（popup.js `fushiPopupOpenFind`）。null = 该
   /// 表面收不到键盘（游戏内查词卡片永不得焦），动作不认领。
   final Future<void> Function()? openFind;
+
+  /// 上 / 下一个词典、到结果顶 / 底（popup.js `fushiPopupJump`）。null = 该表面没接，
+  /// 动作不认领。
+  final Future<void> Function(DictionaryPopupJump target)? jump;
 
   /// [hasVisiblePopup] 可能变化时通知（弹窗栈 controller 自己；独立弹窗 WebView 的
   /// 「在不在台上」）。登记处据此维护 [DictionaryPopupGamepadRegistry.visible]，不轮询。

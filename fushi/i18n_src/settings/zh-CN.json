@@ -192,7 +192,7 @@
   "settings_navigation_summary": "功能模块、底栏、启动页与跳转记录",
   "settings_navigation_title": "导航与首页",
   "settings_nsfw_blur_card_images": "制卡图片也模糊",
-  "settings_nsfw_blur_card_images_hint": "从 NSFW 书或漫画制的卡，卡上的封面或页图用模糊后的图片。卡里存的就是模糊图，以后取消 NSFW 也不会恢复已制的卡。",
+  "settings_nsfw_blur_card_images_hint": "从 NSFW 书、漫画、音乐制的卡，图片默认模糊，点一下看原图，关掉又会遮住。卡里存的是原图，只有 Lapis 和 Fushi 卡片模板会遮。",
   "settings_nsfw_blur_covers": "模糊 NSFW 封面",
   "settings_nsfw_blur_covers_hint": "标为 NSFW 的作品（作品菜单 › 隐私；游戏也会同步编辑页的「成人向」）以及 NSFW 合集里的全部作品，封面在媒体库和「继续」卡片上会模糊显示。",
   "settings_number_input_edit": "输入数值",

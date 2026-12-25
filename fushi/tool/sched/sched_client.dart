@@ -461,8 +461,9 @@ abstract class SchedClient {
   Future<SchedStatus> status();
 
   /// For each of [request]'s works, the other machines that could run it
-  /// at all (sched_policy.dart schedRemoteCandidates); empty sets when the
-  /// scheduler is off.
+  /// at all (sched_policy.dart schedRemoteCandidates); of native work, the
+  /// cloud machine that would start it now, answered at once. Empty sets when
+  /// the scheduler is off.
   Future<List<Set<String>>> placeable(SchedPlaceableRequest request);
 
   /// Closes the session (cancels whatever is left).
@@ -816,6 +817,7 @@ Future<SchedDelegateHello> _helloDelegate(
       wire,
       '${first['session']}',
       first['pid'] as int? ?? ep.pid,
+      generation: generation ?? 0,
     );
     router.onMessage = client._onMessage;
     return (client: client, generation: generation, why: null);
@@ -986,13 +988,21 @@ class _PendingLease {
 }
 
 class _DaemonClient implements SchedClient {
-  _DaemonClient(this._wire, this.session, this.daemonPid) {
+  _DaemonClient(
+    this._wire,
+    this.session,
+    this.daemonPid, {
+    this.generation = kSchedGeneration,
+  }) {
     unawaited(_wire.closed.then((Object? e) => _lost(e)));
   }
 
   final SchedWire _wire;
   final String session;
   final int daemonPid;
+
+  /// The daemon's: another than this client's only over the delegate wire.
+  final int generation;
   int _seq = 0;
   bool _closed = false;
   final Map<String, _PendingLease> _leases = <String, _PendingLease>{};
@@ -1059,7 +1069,7 @@ class _DaemonClient implements SchedClient {
         label: r.label,
         cwd: r.cwd,
         worktreeRoot: r.worktreeRoot,
-        units: r.units,
+        units: schedUnitsKnownTo(r.units, generation),
         work: r.work,
         localBookMb: r.localBookMb,
         localBookMeasured: r.localBookMeasured,
@@ -1441,7 +1451,11 @@ class _DaemonJob implements SchedJobHandle {
         'id': id,
         'seq': _moreSent,
         'units': <Map<String, Object?>>[
-          for (final SchedUnit u in units) schedUnitToJson(u),
+          for (final SchedUnit u in schedUnitsKnownTo(
+            units,
+            _client.generation,
+          ))
+            schedUnitToJson(u),
         ],
         'avoid': <String, String>{
           for (final MapEntry<int, String> e in avoid.entries)
@@ -1483,6 +1497,7 @@ class _PrivateScopeClient implements SchedClient {
   @override
   SchedJobHandle submit(SchedJobRequest r) {
     if (!schedJobMayGoElsewhere(r)) return _own.submit(r);
+    if (r.kind == SchedJobKind.native) return _own.submit(schedJobHereOnly(r));
     return _DeferredJob(
       'd${++_seq}',
       _link.link().then((SchedDelegateHello h) {
@@ -1516,7 +1531,12 @@ class _PrivateScopeClient implements SchedClient {
 
   @override
   Future<List<Set<String>>> placeable(SchedPlaceableRequest r) async {
-    final SchedClient? shared = (await _link.link()).client;
+    // Native work starts here at once: it does not wait for a session with
+    // the shared daemon, which may have to be started and, released earlier,
+    // may not know the kind.
+    final SchedClient? shared = r.kind == SchedJobKind.native
+        ? null
+        : (await _link.link()).client;
     if (shared == null) {
       return <Set<String>>[for (final SchedWork _ in r.works) <String>{}];
     }

@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/test_platform_services.dart';
 
 /// BUG-1911：「刚开始下载的、下载一半的应该也进到库里面占位。否则不知道是否加入了，
@@ -291,13 +292,15 @@ void main() {
     );
 
     // 占位路径绝不能碰写库原语 —— 那正是本条刻意避开的设计。
-    final int start = page.indexOf(
-      'List<DiscoveryDownloadTask> pendingGameDownloads(',
+    final DartSource ast = DartSource.library(
+      'lib/src/pages/implementations/games_library_page.dart',
     );
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = page.indexOf('/// 合集详情页的 game 成员卡', start);
-    expect(end, greaterThan(start));
-    final String body = page.substring(start, end);
+    final String body = <String>[
+      ast.bodyCode('pendingGameDownloads'),
+      ast.bodyCode('gameDownloadBlockTasks'),
+      ast.typeCode('GameDownloadsBlock'),
+      ast.typeCode('_GameDownloadItem'),
+    ].join('\n');
     for (final String writer in <String>[
       'upsertGalgame(',
       'addAll(',

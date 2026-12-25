@@ -531,9 +531,9 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           id: 'music.visualizer_font_scale',
           title: t.music_visualizer_font_scale,
           icon: FushiIcons.fontSize,
-          min: 60,
-          max: 200,
-          divisions: 14,
+          min: kLyricVisualizerMinFontScale * 100,
+          max: kLyricVisualizerMaxFontScale * 100,
+          divisions: 25,
           defaultValue: 100,
           titleReadout: true,
           commitOnRelease: true,
@@ -576,6 +576,9 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           title: t.music_visualizer_subtitle_content,
           subtitle: t.music_visualizer_subtitle_content_hint,
           icon: FushiIcons.subtitles,
+          visibleParentId: 'music.visualizer_subtitle_hide',
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           options: <SettingsSegmentOption<LyricVisualizerSubtitleContent>>[
             SettingsSegmentOption<LyricVisualizerSubtitleContent>(
               value: LyricVisualizerSubtitleContent.translation,
@@ -607,9 +610,12 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           id: 'music.visualizer_subtitle_font_scale',
           title: t.music_visualizer_subtitle_font_scale,
           icon: FushiIcons.textFields,
-          min: 60,
-          max: 200,
-          divisions: 14,
+          visibleParentId: 'music.visualizer_subtitle_hide',
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
+          min: kLyricVisualizerMinFontScale * 100,
+          max: kLyricVisualizerMaxFontScale * 100,
+          divisions: 25,
           defaultValue: 100,
           titleReadout: true,
           commitOnRelease: true,
@@ -625,6 +631,9 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           dropdown: true,
           title: t.music_visualizer_subtitle_font,
           icon: FushiIcons.font,
+          visibleParentId: 'music.visualizer_subtitle_hide',
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           options: <SettingsSegmentOption<LyricVisualizerSubtitleFont>>[
             SettingsSegmentOption<LyricVisualizerSubtitleFont>(
               value: LyricVisualizerSubtitleFont.inherit,

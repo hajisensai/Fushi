@@ -9,6 +9,8 @@
 
 set -euo pipefail
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tool/heavy_enter.sh"
+
 # HBK-AUDIT-077: discover tools (PATH first) and allow env overrides instead of
 # hardcoding one machine's absolute paths. Defaults match the original setup.
 ADB="${ADB:-$(command -v adb 2>/dev/null || echo /d/android_sdk/platform-tools/adb)}"
@@ -47,7 +49,7 @@ fi
 # --- 2. Build universal APK (x86_64 + arm64) ---
 if [ "$SKIP_BUILD" = false ]; then
   echo ">>> Building universal release APK..."
-  $FLUTTER build apk --release
+  heavy_run $FLUTTER build apk --release
   echo ">>> APK built: $APK"
 fi
 

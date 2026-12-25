@@ -1,4 +1,10 @@
 {
+  "audiobook.package.import": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
   "backup.auto.run": {
     "empty": "superseded",
     "snapshot": "superseded",
@@ -486,6 +492,12 @@
     "byId": "backend"
   },
   "music.player.previous": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.playlist.sort": {
     "empty": "backend",
     "snapshot": "backend",
     "scoped": "backend",

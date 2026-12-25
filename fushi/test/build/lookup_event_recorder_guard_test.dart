@@ -102,6 +102,23 @@ void main() {
     expect(seen, greaterThanOrEqualTo(8), reason: '构造点扫描失效');
   });
 
+  test('建弹窗栈的每个文件都给原句来源（不给 = 那里的查词没有语境）', () {
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      if (f.isGenerated ||
+          _constructorCalls(f, 'DictionaryPopupController').isEmpty) {
+        continue;
+      }
+      expect(
+        containsIdentifierCall(f.masked, 'attachLookupCounter') ||
+            f.masked.contains('.lookupSentence = ') ||
+            // 共用栈：成为渲染方的宿主页经 onSharedLookupPopupClaimed 接。
+            f.masked.contains('onSharedLookupPopupClaimed('),
+        isTrue,
+        reason: '${f.path}：调 attachLookupCounter 或设 controller.lookupSentence',
+      );
+    }
+  });
+
   test('弹窗栈 controller 是 app 内弹窗查词的唯一收口', () {
     final String src = listedSourceFile(
       'lib/src/pages/implementations/dictionary_popup_controller.dart',
@@ -232,6 +249,10 @@ const Map<String, _Surface> _surfaces = <String, _Surface>{
       _Surface.notALookup,
   // 收藏批量制卡：逐条预览已收藏的词条，不是查词。
   'lib/src/media/favorites/favorite_batch_mining.dart': _Surface.notALookup,
+  // 全屏字幕浏览器制卡卡片里的词条预览：给卡片取字段的只读件（IgnorePointer，host 没有制卡 / 收藏桥），
+  // 跟着长按选的制卡范围走，不是查词。
+  'lib/src/pages/implementations/video_subtitle_mine_preview.dart':
+      _Surface.notALookup,
   // 串流副屏面板：显示串流页那次查词的结果，制卡也转回串流页（game_stream_page 记这次查词）。
   'lib/src/pages/implementations/game_stream_companion_page.dart':
       _Surface.notALookup,

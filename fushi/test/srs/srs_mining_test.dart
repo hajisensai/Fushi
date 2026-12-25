@@ -113,6 +113,7 @@ class _FakeAnki extends BaseAnkiRepository {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async => sourcePatches.add(fields);
 
   @override
@@ -315,6 +316,26 @@ void main() {
     await repo.undoMainDefinitionSwap(swap);
     expect((await noteOf('雪', 'ゆき')).fields, before);
     expect(inner.ankiCalls, 0);
+  });
+
+  test('Fushi 复习：{subtitle-timings} 与 Anki 同值，原样落进字段', () async {
+    const String timings = r'[{"text":"雪 \u0026 雨","start":0.2,"end":1.5}]';
+    final Map<String, String> fields = MiningRequestOverrides.attach(
+      const <String, String>{'expression': '雪', 'reading': 'ゆき'},
+      const MiningRequestOverrides(
+        // 默认落 Fushi 卡片：它的出处字段叫 Source（Lapis 才叫 MiscInfo）。
+        fieldTemplates: <String, String>{'Source': '{subtitle-timings}'},
+      ),
+    );
+    final MineOutcome out = await repoFor(_FakeAnki()).mineEntry(
+      rawPayloadJson: jsonEncode(fields),
+      context: const AnkiMiningContext(
+        sentence: '雪が降る。',
+        subtitleTimings: timings,
+      ),
+    );
+    expect(out.result, MineResult.success);
+    expect((await noteOf('雪', 'ゆき')).field(fid('Source')), timings);
   });
 
   test('判重：同词同读重复；同形异读不算重复；allowDuplicate 跳过判重', () async {
@@ -1289,6 +1310,18 @@ void main() {
         fields: <String, String>{'Sentence': '雪が止む。'},
       );
       expect((await noteOf('雪', 'ゆき')).field(fid('Sentence')), '雪が止む。');
+      final List<String> before = (await noteOf('雪', 'ゆき')).tags;
+      expect(before, isNot(contains(kAnkiNsfwTag)));
+      await repo.patchSourceNote(
+        original: (await repo.readSourceNote(sourceId))!,
+        fields: <String, String>{'Sentence': '雪が降る。'},
+        nsfwCover: true,
+      );
+      expect(
+        (await noteOf('雪', 'ゆき')).tags,
+        unorderedEquals(<String>[...before, kAnkiNsfwTag]),
+        reason: '改卡换上 NSFW 图要一起打标签，原有标签保留',
+      );
 
       expect(await repo.readSourceNote(CardSourceLink.newSourceId()), isNull);
       expect(inner.sourceLookups, 1, reason: '复习里没有 → 交给 Anki（切换前的卡）');

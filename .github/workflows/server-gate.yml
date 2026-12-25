@@ -138,7 +138,8 @@ jobs:
       - name: Analyze fushi_server
         if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
         working-directory: packages/fushi_server
-        run: dart analyze
+        # 分两步：分析器自己，再单独跑 fushi_lints 规则（fushi/tool/analyze.dart，内存减半）。
+        run: dart ../../fushi/tool/analyze.dart -- dart analyze
       # 上一步的绿包含 packages/fushi_lints 的插件规则（无头服务端闭包的 import
       # 纯度）；插件装不上时分析器不报错。只改服务端的 PR 不触发 main.yml，所以这里
       # 自己确认一次插件在这个包里真的加载了；门的静态检查（ignore 注释、

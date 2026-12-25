@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart'
         DatabaseSwapBusyException,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
+        NotEnoughSpaceException,
         UnsupportedLegacySchemaException;
 
 /// Localized friendly clause for a known error class, or null if the error is
@@ -27,6 +28,9 @@ String? _friendlyClause(Object error) {
   }
   // 复习（G11-4）：本机复习库还没升级完 / 备份的复习数据来自更新版本，还原在动任何文件之前拒绝了。
   // 换库时别的进程（查词弹窗等）还开着库、没能让它交出：换库整体拒绝，数据没动。
+  if (error is NotEnoughSpaceException) {
+    return t.auto_backup_error_not_enough_space;
+  }
   if (error is DatabaseSwapBusyException) {
     return t.backup_db_swap_busy;
   }

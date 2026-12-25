@@ -7,6 +7,8 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -275,29 +277,26 @@ void main() {
   // 期间外部收页可能已经开始，不设门会让落盘 / closeMedia / 自动同步各跑两遍。
   // 外部收页也不得 await 落库（BUG-2119）：挂住就卡死共享导航队列。
   test('source pages share one exit gate with external close', () {
-    final String base = File(
+    final DartSource baseAst = DartSource.library(
       'lib/src/pages/base_source_page.dart',
-    ).readAsStringSync();
-    final int closeAt = base.indexOf('Future<bool> _closeForSourceReturn()');
-    expect(closeAt, greaterThan(0));
-    final String close = base.substring(closeAt, closeAt + 1400);
+    );
+    final String close = baseAst.bodyCode('_closeForSourceReturn');
     expect(close, contains('claimSourceExit()'));
     expect(close, contains('exitAfterPersist('));
     expect(close, isNot(contains('await onWillPop()')));
-    expect(base, contains('ownsRoute:'));
+    expect(baseAst.code(baseAst.unit), contains('ownsRoute:'));
     for (final String page in <String>[
       'lib/src/media/manga/reader/manga_fushi_page.dart',
       'lib/src/pages/implementations/reader_pdf_page.dart',
     ]) {
-      final String src = File(page).readAsStringSync();
-      final int popAt = src.indexOf('onPopInvokedWithResult:');
-      final int exitAt = src.indexOf('exitAfterPersist(', popAt);
-      final String handler = src.substring(popAt, exitAt);
-      expect(
-        handler,
-        contains('if (!claimSourceExit()) return;'),
-        reason: page,
+      final DartSource pageAst = DartSource.library(page);
+      final String handler = pageAst.code(
+        pageAst.namedArgument('onPopInvokedWithResult'),
       );
+      final int claimAt = handler.indexOf('if (!claimSourceExit()) return;');
+      final int exitAt = handler.indexOf('exitAfterPersist(');
+      expect(claimAt, isNonNegative, reason: page);
+      expect(exitAt, greaterThan(claimAt), reason: page);
     }
     final String reader = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',

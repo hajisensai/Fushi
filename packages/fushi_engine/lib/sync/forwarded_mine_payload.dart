@@ -12,7 +12,8 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 /// 互不影响契约。
 ///
 /// 媒体的四个来源（见 `docs` / 映射结论）：
-/// * [coverBase64]      ← `context.coverPath`（EPUB 封面 / 视频 GIF·帧·截图临时文件）
+/// * [coverBase64]      ← `context.coverPath`（EPUB 封面 / 视频 GIF·帧·截图临时文件；要遮住的走
+///   `nsfwCoverBase64`，见 [nsfwCover]）
 /// * [sentenceAudioBase64] ← `context.sasayakiAudioPath`（有声书裁句 / 视频音频临时文件）
 /// * [wordAudioBase64]  ← `fields['audio']` 的单词发音。`http(s)` URL 也由客户端下载好带走：
 ///   主机不信任对端给的地址，只肯替它从公网下载（`landPeerWordAudio`）；客户端没下到时 URL
@@ -40,6 +41,8 @@ class ForwardedMinePayload {
     this.charPositionText,
     this.clipStartMs,
     this.clipEndMs,
+    this.nsfwCover = false,
+    this.subtitleTimings = '',
     this.coverBytes,
     this.coverExt,
     this.sentenceAudioBytes,
@@ -95,6 +98,15 @@ class ForwardedMinePayload {
   final int? clipStartMs;
   final int? clipEndMs;
 
+  /// [AnkiMiningContext.nsfwCover]：封面要遮住。只在 true 时上 wire，封面字节随之改走
+  /// `nsfwCoverBase64`：不认识遮图标签的旧主机也就不认识这个键，落下的是没有图的卡，而不是
+  /// 没遮的原图。
+  final bool nsfwCover;
+
+  /// `AnkiMiningContext.subtitleTimings`：`{subtitle-timings}` 的成品值（发送端定下片段后算好）。
+  /// 空串不上 wire；旧版本对端不发 = 空串，占位符渲染成空。
+  final String subtitleTimings;
+
   final Uint8List? coverBytes;
 
   /// 封面原文件扩展名（不含点，如 `jpg`/`gif`/`png`），供服务端命名临时文件、保留容器类型。
@@ -133,7 +145,10 @@ class ForwardedMinePayload {
     if (charPositionText != null) 'charPositionText': charPositionText,
     if (clipStartMs != null) 'clipStartMs': clipStartMs,
     if (clipEndMs != null) 'clipEndMs': clipEndMs,
-    if (coverBytes != null) 'coverBase64': base64Encode(coverBytes!),
+    if (subtitleTimings.isNotEmpty) 'subtitleTimings': subtitleTimings,
+    if (nsfwCover) 'nsfwCover': true,
+    if (coverBytes case final Uint8List cover)
+      (nsfwCover ? 'nsfwCoverBase64' : 'coverBase64'): base64Encode(cover),
     if (coverExt != null) 'coverExt': coverExt,
     if (synchronizedVideo) 'synchronizedVideo': true,
     if (originalSentenceAudioMissed) 'originalSentenceAudioMissed': true,
@@ -188,7 +203,11 @@ class ForwardedMinePayload {
       charPositionText: json['charPositionText'] as String?,
       clipStartMs: (json['clipStartMs'] as num?)?.toInt(),
       clipEndMs: (json['clipEndMs'] as num?)?.toInt(),
-      coverBytes: tryDecodeBase64(json['coverBase64']),
+      subtitleTimings: json['subtitleTimings'] as String? ?? '',
+      nsfwCover: json['nsfwCover'] == true,
+      coverBytes: tryDecodeBase64(
+        json['nsfwCoverBase64'] ?? json['coverBase64'],
+      ),
       coverExt: sanitizeExt(json['coverExt']),
       sentenceAudioBytes: tryDecodeBase64(json['sentenceAudioBase64']),
       sentenceAudioExt: sanitizeExt(json['sentenceAudioExt']),

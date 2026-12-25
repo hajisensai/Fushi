@@ -138,9 +138,10 @@ import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.da
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart'
-    show kMusicOnlyVisualizerItemIds, showMusicVisualizerQuickPanel;
-import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart'
-    show MusicVisualizerTuningPreview;
+    show
+        MusicVisualizerStyleBinding,
+        MusicVisualizerPanel,
+        kMusicOnlyVisualizerItemIds;
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kAudiobookVisualizerModePref, kAudiobookVisualizerRandomPref;
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
@@ -303,7 +304,6 @@ import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/platform/selection_external_actions.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
-import 'package:fushi/src/utils/misc/coalesced_async_runner.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/floating_lyric_hint.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
@@ -1952,6 +1952,15 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   set _progressCurrentChars(int? v) => _progress.currentChars = v;
   int? get _progressTotalChars => _progress.totalChars;
 
+  /// 停在当前位置（翻页 / 滚动到这里）以来的单调时钟，与它对应的位置。
+  final Stopwatch _positionShown = Stopwatch();
+  int? _positionShownChars;
+
+  /// 这一页显示了多久。一页有很多句，读到这句之前的时间也在里面（句子在页里的位置不在这里扣）。
+  @override
+  int? get lookupTextShownMs =>
+      _positionShown.isRunning ? _positionShown.elapsedMilliseconds : null;
+
   /// 当前版面是按哪个 [_showTopProgress] 排的（[build] 写）。
   bool _topProgressLaidOut = false;
 
@@ -1959,6 +1968,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 独立文档留白），所以只有它翻转时才整页重建（BUG-470）；其余进度变化由各进度部件
   /// 自己重建。
   void _onProgressChanged() {
+    final int? chars = _progressCurrentChars;
+    if (chars != _positionShownChars) {
+      _positionShownChars = chars;
+      _positionShown
+        ..reset()
+        ..start();
+    }
     if (_showTopProgress != _topProgressLaidOut) _rebuild(() {});
   }
 
@@ -2164,26 +2180,29 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // setState」→ 一次拖动上百趟 WebView 往返叠加、本页 build 每 tick 全量重建。
   // 合并语义：在飞期间的触发只置脏标记、收尾补跑一趟；动作跑时读最新设置，
   // last-write-wins 最终状态不丢；单次设置变更仍立即执行。
-  late final CoalescedAsyncRunner _liveSettingsRunner = CoalescedAsyncRunner(
-    () async {
-      if (!mounted) return;
-      // 必须就地 catch：await 边界之后的异步异常（如 WebView 半销毁时
-      // evaluateJavascript 抛 PlatformException）会逃进当前 zone，绕过
-      // FlutterError.onError/takeException/platformDispatcher，生产里成未捕获
-      // 异步错误、测试里让 binding 断言。
-      try {
-        await _applyStylesLive();
-      } on Exception catch (e, s) {
-        ErrorLogService.instance.log('ReaderFushi.onSettingsChangedLive', e, s);
-      }
-      if (!mounted) return;
-      // BUG-712 ①：highlightOnTap 是 JS 侧点词门控镜像的另一半，设置热更新时同步。
-      _syncTapGateJs();
-      // 「跟随音频的领读方向」是热更新偏好：改完立刻同步给有声书控制器。
-      _syncAudiobookTextLeads();
-      setState(() {});
-    },
-  );
+  late final CoalescedAsyncRunner<void> _liveSettingsRunner =
+      CoalescedAsyncRunner(() async {
+        if (!mounted) return;
+        // 必须就地 catch：await 边界之后的异步异常（如 WebView 半销毁时
+        // evaluateJavascript 抛 PlatformException）会逃进当前 zone，绕过
+        // FlutterError.onError/takeException/platformDispatcher，生产里成未捕获
+        // 异步错误、测试里让 binding 断言。
+        try {
+          await _applyStylesLive();
+        } on Exception catch (e, s) {
+          ErrorLogService.instance.log(
+            'ReaderFushi.onSettingsChangedLive',
+            e,
+            s,
+          );
+        }
+        if (!mounted) return;
+        // BUG-712 ①：highlightOnTap 是 JS 侧点词门控镜像的另一半，设置热更新时同步。
+        _syncTapGateJs();
+        // 「跟随音频的领读方向」是热更新偏好：改完立刻同步给有声书控制器。
+        _syncAudiobookTextLeads();
+        setState(() {});
+      });
 
   /// 正文 / 歌词两个 WebView 的 JS 事件落地点（[ReaderJsRouter]：铸文档 id、剥信封、丢
   /// 过期文档的事件、释放悬停背压）。两个 WebView 都只注册各自这一个 router。

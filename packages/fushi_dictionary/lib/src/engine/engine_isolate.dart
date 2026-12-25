@@ -163,6 +163,7 @@ class _CmdBorrowedJob extends _ContentCmd {
 class _CmdHeadwordSearch extends _ContentCmd {
   const _CmdHeadwordSearch({
     required this.query,
+    required this.scope,
     required this.match,
     required this.dictionaries,
     required this.hidden,
@@ -171,6 +172,7 @@ class _CmdHeadwordSearch extends _ContentCmd {
     required this.ticket,
   });
   final String query;
+  final int scope;
   final int match;
   final List<String> dictionaries;
 
@@ -226,6 +228,11 @@ class _CmdHeadwordRecords extends _ContentCmd {
 class _CmdHeadwordDescription extends _ContentCmd {
   const _CmdHeadwordDescription(this.dictionary);
   final String dictionary;
+}
+
+class _CmdHeadwordTraits extends _ContentCmd {
+  const _CmdHeadwordTraits(this.dictionaries);
+  final List<String> dictionaries;
 }
 
 class _CmdHeadwordStates extends _ContentCmd {
@@ -603,6 +610,9 @@ class _EngineOwner {
         return _engine?.headwordRecords(command) ?? const <String>[];
       case _CmdHeadwordDescription():
         return _engine?.headwordDescription(command);
+      case _CmdHeadwordTraits():
+        return _engine?.headwordTraits(command) ??
+            const <String, HeadwordTraits>{};
       case _CmdHeadwordStates(:final List<String> dictionaries):
         return _engine?.headwordStates(command) ??
             <String, HeadwordIndexState>{

@@ -893,8 +893,8 @@ Future<void> _deleteLegacySegmentFiles(
 }
 
 /// 分片计划里各候选的偏好档（[DownloadSource.preference]，越小越先）：用户在设置里
-/// 钉住的来源 0；首选来源（官网 Cloudflare / GitHub 直连）1；中转镜像
-/// （[isGitHubMirrorUrl]）2——用户 2026-10-18 拍板「中转只在连不上 Cloudflare 与 GitHub
+/// 钉住的来源 0；首选来源（官网 Cloudflare / GitHub 直连，[UpdateOrigin.trusted]）1；
+/// 中转镜像 2——用户 2026-10-18 拍板「中转只在连不上 Cloudflare 与 GitHub
 /// 时才启用」。档内谁快派给谁由引擎账本按实测吞吐决定。
 Map<String, int> _updateSourcePreference(
   List<String> candidateUrls, {
@@ -903,9 +903,9 @@ Map<String, int> _updateSourcePreference(
   for (final String url in candidateUrls)
     url: url == pinnedCandidateUrl
         ? 0
-        : isGitHubMirrorUrl(url)
-        ? 2
-        : 1,
+        : UpdateOrigin.of(url).trusted
+        ? 1
+        : 2,
 };
 
 /// **多连接分片下载（TODO-596）**，引擎是通用的 [SegmentedDownloader]（与推荐包同一套：

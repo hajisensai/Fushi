@@ -60,6 +60,7 @@ void main() {
             'deck': 'Kana',
             'field_templates': '{"Reading": "{reading}", "Image": ""}',
             'omit_audio': 'true',
+            'open_advanced': 'true',
           });
       final String id = created['id']! as String;
       expect(id, startsWith(kPopupMiningSchemeSlotPrefix));
@@ -72,6 +73,7 @@ void main() {
         'Image': '',
       });
       expect(scheme.omitAudio, isTrue);
+      expect(scheme.openAdvanced, isTrue);
 
       await updatePopupHeaderButtonForCli(prefs, id, <String, String>{
         'deck': '',

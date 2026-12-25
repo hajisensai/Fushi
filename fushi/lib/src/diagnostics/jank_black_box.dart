@@ -28,6 +28,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/capped_log_file.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -165,6 +166,12 @@ class JankBlackBox {
       out.addAll(
         slow.map((SlowTaskRecord r) => '  ${hmsMillis(r.at)} ${r.describe()}'),
       );
+    }
+    final List<String> wheel = SmoothWheelScrollDiagnostics.instance
+        .snapshotLines();
+    if (wheel.isNotEmpty) {
+      out.add('wheel:');
+      out.addAll(wheel.map((String l) => '  $l'));
     }
     return out;
   }

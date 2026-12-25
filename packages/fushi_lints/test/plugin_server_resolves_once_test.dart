@@ -6,6 +6,10 @@ import 'dart:async';
 
 import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
+// pubspec.yaml 的 dependency_overrides 把它指到仓库里的副本，就是分析服务器真正加载的
+// 那一份（test/plugin_server_override_test.dart 守着）。
+// ignore: implementation_imports
+import 'package:analysis_server_plugin/src/plugin_server.dart';
 import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
@@ -24,10 +28,6 @@ import 'package:analyzer_plugin/protocol/protocol_common.dart' as protocol;
 import 'package:analyzer_plugin/protocol/protocol_generated.dart' as protocol;
 import 'package:analyzer_testing/utilities/extensions/resource_provider.dart';
 import 'package:test/test.dart';
-
-// 本包求解到的是上游原版；要测的是分析服务器真正加载的那份副本，只能按路径取。
-// ignore: avoid_relative_lib_imports
-import '../../../third_party/analysis_server_plugin/lib/src/plugin_server.dart';
 
 /// 在每个编译单元上报一条，用来看「哪些单元真的过了规则」。
 class _EveryUnitRule extends AnalysisRule {

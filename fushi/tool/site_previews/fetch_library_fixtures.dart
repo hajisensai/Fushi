@@ -180,15 +180,26 @@ class Downloader {
 
   /// 确保 [url] 已下载到 [dest]：已存在且 sha256 对上（或清单未钉值）就跳过。
   /// 钉了值但新下载的内容对不上时抛错，文件留作 `.rejected` 供人工核对。
+  ///
+  /// 维基共享的缩略图由服务器按需重新生成，同一张图字节会变；要核对的其实是原图有没有
+  /// 被换掉。[originalSha1] 非空时，字节对不上就问维基共享原图现在的哈希，没换就收下，
+  /// 并把收下的字节记在 `<dest>.accepted`，下次直接命中缓存。（不直接下原图：维基共享
+  /// 对批量取原图回 429，明确要求用标准尺寸的缩略图。）
   Future<FetchResult> ensure(
     String url,
     String expectedSha,
-    String dest,
-  ) async {
+    String dest, {
+    String originalSha1 = '',
+  }) async {
+    final File accepted = File('$dest.accepted');
     final File f = File(dest);
     if (f.existsSync()) {
       final String sha = await sha256OfFile(dest);
-      if (expectedSha.isEmpty || sha == expectedSha) {
+      if (expectedSha.isEmpty ||
+          sha == expectedSha ||
+          (originalSha1.isNotEmpty &&
+              accepted.existsSync() &&
+              accepted.readAsStringSync() == '$originalSha1 $sha')) {
         cachedCount++;
         return FetchResult(dest, sha, fromCache: true);
       }
@@ -198,7 +209,13 @@ class Downloader {
     final String tmp = '$dest.part';
     await _download(Uri.parse(url), tmp);
     final String sha = await sha256OfFile(tmp);
-    if (expectedSha.isNotEmpty && sha != expectedSha) {
+    final bool matches = expectedSha.isEmpty || sha == expectedSha;
+    if (!matches &&
+        originalSha1.isNotEmpty &&
+        await _commonsOriginalSha1(url, '$dest.api') == originalSha1) {
+      stdout.writeln('  缩略图已被维基共享重新生成，原图未变，收下：${p.basename(dest)}');
+      accepted.writeAsStringSync('$originalSha1 $sha');
+    } else if (!matches) {
       final String rejected = '$dest.rejected';
       if (File(rejected).existsSync()) File(rejected).deleteSync();
       File(tmp).renameSync(rejected);
@@ -211,6 +228,23 @@ class Downloader {
     File(tmp).renameSync(dest);
     downloadedCount++;
     return FetchResult(dest, sha, fromCache: false);
+  }
+
+  Future<String?> _commonsOriginalSha1(String thumbUrl, String tmp) async {
+    await _download(
+      Uri.https('commons.wikimedia.org', '/w/api.php', <String, String>{
+        'action': 'query',
+        'format': 'json',
+        'prop': 'imageinfo',
+        'iiprop': 'sha1',
+        'titles': 'File:${commonsFileOfThumb(thumbUrl)}',
+      }),
+      tmp,
+    );
+    final File f = File(tmp);
+    final String body = f.readAsStringSync();
+    f.deleteSync();
+    return commonsSha1FromApi(body);
   }
 
   Future<void> _download(Uri uri, String tmp) async {
@@ -276,6 +310,9 @@ class Asset {
   String get url => json['url'] as String;
   String get sha256 => (json['sha256'] as String?) ?? '';
   set sha256(String v) => json['sha256'] = v;
+
+  /// 维基共享缩略图的原图 sha1（见 [Downloader.ensure]）；其他来源为空。
+  String get originalSha1 => (json['originalSha1'] as String?) ?? '';
 
   /// 裁剪框 [x0, y0, x1, y1]，按原图宽高的比例。
   List<double>? get crop => (json['crop'] as List<dynamic>?)
@@ -399,6 +436,27 @@ Future<void> main(List<String> args) async {
   if (failed > 0) exitCode = 1;
 }
 
+/// 维基共享缩略图 URL（`…/thumb/a/ab/<文件名>/960px-…`）对应的文件名。
+String commonsFileOfThumb(String url) {
+  final List<String> parts = Uri.parse(url).pathSegments;
+  final int thumb = parts.indexOf('thumb');
+  if (thumb < 0 || parts.length < thumb + 5) {
+    throw FixtureError('不是维基共享缩略图: $url');
+  }
+  return parts[thumb + 3];
+}
+
+/// 从 imageinfo 应答取原图 sha1；文件不存在（被删）时为 null。
+String? commonsSha1FromApi(String body) {
+  final Map<String, dynamic> root = jsonDecode(body) as Map<String, dynamic>;
+  final Object? pages = (root['query'] as Map<String, dynamic>?)?['pages'];
+  if (pages is! Map<String, dynamic> || pages.isEmpty) return null;
+  final Object? info =
+      (pages.values.first as Map<String, dynamic>)['imageinfo'];
+  if (info is! List<dynamic> || info.isEmpty) return null;
+  return (info.first as Map<String, dynamic>)['sha1'] as String?;
+}
+
 /// 单个条目的下载 + 派生。
 class _ItemRun {
   _ItemRun(this.opt, this.dl, this.item);
@@ -418,6 +476,7 @@ class _ItemRun {
       a.url,
       a.sha256,
       p.join(downloadDir, '$name${a.extension}'),
+      originalSha1: a.originalSha1,
     );
     if (!r.fromCache) {
       stdout.writeln('  下载 ${p.basename(r.path)}  sha256=${r.sha256}');

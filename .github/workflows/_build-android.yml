@@ -610,7 +610,8 @@ jobs:
       - name: Run dart analyze
         if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' && inputs.mode == 'pr' && inputs.part != 'android' }}
         working-directory: fushi
-        run: flutter analyze
+        # 分两步：分析器自己，再单独跑 fushi_lints 规则（fushi/tool/analyze.dart，内存减半）。
+        run: dart tool/analyze.dart -- flutter analyze
 
       # 上面这步的「零诊断」有一半是 packages/fushi_lints 的插件规则给的，而插件装不上
       # 时分析器不报错、只是不出诊断，analyze 照样绿。这道门每次都跑（不看 packages/
@@ -664,7 +665,7 @@ jobs:
           # workspace 和 fushi_lints 插件（实测每包约 5 分钟），逐包起十几次会把 build
           # job 拖过 120 分钟上限被取消（run 48164169543）。
           echo "dart analyze ${dirs[*]}"
-          dart analyze "${dirs[@]}"
+          dart fushi/tool/analyze.dart -- dart analyze "${dirs[@]}"
 
       # The app pins its NDK separately from ANDROID_NDK_LATEST_HOME used by Cargo. Install that
       # exact revision before any native build or Gradle run (pr: R8 / JVM tests due; release: an APK is due).

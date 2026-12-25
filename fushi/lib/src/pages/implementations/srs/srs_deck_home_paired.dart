@@ -513,37 +513,33 @@ class _SrsPairedDevicesSection extends StatelessWidget {
   }
 }
 
-/// 一台主机：组头 + （展开时）它的牌组树。连上后整组跑在 [SrsRemoteCollectionScope] 里，从组里压出的页面
-/// 经 [srsPushPage] 带上同一个作用域，读写主机的库。
-class _SrsPairedDeviceGroup extends StatelessWidget {
-  const _SrsPairedDeviceGroup({
-    super.key,
-    required this.host,
-    required this.paired,
-  });
+/// 配对主机的远程会话作用域包装（Material / Apple 共用）。
+/// 按会话换作用域：重连后是新的远程库，子作用域的 overrideWith 不随重建更新。
+class _SrsPairedSessionScope extends StatelessWidget {
+  const _SrsPairedSessionScope({required this.host, required this.builder});
 
   final _PairedHost host;
-  final _SrsPairedHosts paired;
+  final Widget Function(BuildContext context, WidgetRef? ref) builder;
 
   @override
   Widget build(BuildContext context) {
     final SrsRemoteSession? session = host.session;
-    if (session == null) return _group(context, null);
-    // 按会话换作用域：重连后是新的远程库，子作用域的 overrideWith 不随重建更新。
+    if (session == null) return builder(context, null);
     return SrsRemoteCollectionScope(
       key: ObjectKey(session),
       store: session.store,
       media: session.media,
       child: Consumer(
         builder: (BuildContext context, WidgetRef ref, Widget? _) =>
-            _group(context, ref),
+            builder(context, ref),
       ),
     );
   }
+}
 
-  /// [ref] 是主机作用域里的 ref；还没连上时为 null（只有组头）。
-  Widget _group(BuildContext context, WidgetRef? ref) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+/// 配对主机牌组树的非视图折叠/计数模型（Material / Apple 共用）。
+class _PairedHostDeckTree {
+  factory _PairedHostDeckTree.of(_PairedHost host, WidgetRef? ref) {
     final List<SrsDeckSummary> decks = host.decks ?? const <SrsDeckSummary>[];
     final bool open = host.expanded && ref != null && host.decks != null;
     final Map<String, SrsDeckSummary> byId = <String, SrsDeckSummary>{
@@ -561,19 +557,173 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
     ];
     final int visibleRows = visible.where((bool v) => v).length;
     final bool empty = decks.isEmpty;
-    // 组头是分段卡的第 0 段，可见的牌组行（或「没有牌组」）接在后面。
+    // 组头是第 0 项，可见的牌组行（或「没有牌组」）接在后面。
     final int count = 1 + visibleRows + (empty ? 1 : 0);
     final Set<String> parents = <String>{
       for (final SrsDeckSummary d in decks)
         if (d.parentId != null) d.parentId!,
     };
-    final Map<String, int> rootIndex = _srsDeckRootIndex(decks);
-    final String hostId = host.target.hostId;
+    return _PairedHostDeckTree._(
+      host: host,
+      decks: decks,
+      open: open,
+      visible: visible,
+      empty: empty,
+      count: count,
+      parents: parents,
+      hostId: host.target.hostId,
+    );
+  }
+
+  const _PairedHostDeckTree._({
+    required this.host,
+    required this.decks,
+    required this.open,
+    required this.visible,
+    required this.empty,
+    required this.count,
+    required this.parents,
+    required this.hostId,
+  });
+
+  final _PairedHost host;
+  final List<SrsDeckSummary> decks;
+  final bool open;
+  final List<bool> visible;
+  final bool empty;
+  final int count;
+  final Set<String> parents;
+  final String hostId;
+
+  Widget buildRow(
+    int i, {
+    required _SrsPairedHosts paired,
+    required _PairedDeckActions actions,
+    required int index,
+    required int rowCount,
+    RoundedPolygon? badge,
+    _DeckBand? band,
+  }) {
+    final SrsDeckSummary d = decks[i];
+    return FushiTreeReveal(
+      key: ValueKey<String>('srs-paired-deck-$hostId-${d.deck.id}'),
+      visible: visible[i],
+      child: _DeckRow(
+        deck: d,
+        depth: d.depth,
+        badge: badge,
+        doneToday: null,
+        selected: false,
+        deleting: null,
+        index: index,
+        count: rowCount,
+        isDefault: false,
+        hasTree: parents.isNotEmpty,
+        hasChildren: parents.contains(d.deck.id),
+        collapsed: host.isCollapsed(d),
+        onSetCollapsed: (bool c) => paired.setCollapsed(host, d, c),
+        onOpen: actions.review,
+        onReview: actions.review,
+        onAction: actions.run,
+        canMoveUp: false,
+        canMoveDown: false,
+        remote: true,
+        band: band,
+      ),
+    );
+  }
+}
+
+/// 配对主机组头的共享状态与动作（totals / status / retry / onTap）。
+class _PairedHeaderViewModel {
+  factory _PairedHeaderViewModel.of(
+    BuildContext context, {
+    required _PairedHost host,
+    required _SrsPairedHosts paired,
+  }) {
+    final List<SrsDeckSummary>? decks = host.decks;
+    final _PairedDeckTotals? totals = decks == null
+        ? null
+        : _PairedDeckTotals.of(decks);
+    final String? error = host.error;
+    // 展开要有会话（牌组行压出的页面读写主机的库）；只有缓存、会话作废时组头仍画上次的数字，点了重试。
+    final bool canExpand = totals != null && host.session != null;
+    return _PairedHeaderViewModel._(
+      host: host,
+      paired: paired,
+      totals: totals,
+      error: error,
+      hostId: host.target.hostId,
+      status: _srsPairedStatus(context, host, paired, totals, error),
+      canExpand: canExpand,
+    );
+  }
+
+  const _PairedHeaderViewModel._({
+    required this.host,
+    required this.paired,
+    required this.totals,
+    required this.error,
+    required this.hostId,
+    required this.status,
+    required this.canExpand,
+  });
+
+  final _PairedHost host;
+  final _SrsPairedHosts paired;
+  final _PairedDeckTotals? totals;
+  final String? error;
+  final String hostId;
+  final String status;
+  final bool canExpand;
+
+  void retry() => srsRunLogged('SrsPairedHosts.load', () => paired.load(host));
+
+  VoidCallback? get onTap => error != null
+      ? retry
+      : canExpand
+      ? () => paired.toggleExpanded(host)
+      : null;
+
+  void runHostAction(
+    BuildContext context,
+    WidgetRef scoped,
+    _PairedHostAction action,
+  ) => _PairedDeckActions(
+    context: context,
+    ref: scoped,
+    host: host,
+    paired: paired,
+  ).runHost(action);
+}
+
+/// 一台主机：组头 + （展开时）它的牌组树。连上后整组跑在 [SrsRemoteCollectionScope] 里，从组里压出的页面
+/// 经 [srsPushPage] 带上同一个作用域，读写主机的库。
+class _SrsPairedDeviceGroup extends StatelessWidget {
+  const _SrsPairedDeviceGroup({
+    super.key,
+    required this.host,
+    required this.paired,
+  });
+
+  final _PairedHost host;
+  final _SrsPairedHosts paired;
+
+  @override
+  Widget build(BuildContext context) =>
+      _SrsPairedSessionScope(host: host, builder: _group);
+
+  /// [ref] 是主机作用域里的 ref；还没连上时为 null（只有组头）。
+  Widget _group(BuildContext context, WidgetRef? ref) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final _PairedHostDeckTree tree = _PairedHostDeckTree.of(host, ref);
+    final Map<String, int> rootIndex = _srsDeckRootIndex(tree.decks);
+    final String hostId = tree.hostId;
 
     // 色块版式（与本机牌组树同一判据）：组头自成一张设备卡，牌组按顶层切成色块排在下面；
     // 墨水屏仍是组头 + 牌组行连成的一组分段卡。
     final bool bands = shellRedesignActive(context);
-    final int headerCount = bands || !open ? 1 : count;
+    final int headerCount = bands || !tree.open ? 1 : tree.count;
     final List<Widget> rows = <Widget>[];
     if (ref != null) {
       final _PairedDeckActions actions = _PairedDeckActions(
@@ -584,40 +734,22 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
       );
       int shown = 0;
       Widget rowAt(int i, {required int index, _DeckBand? band}) {
-        final SrsDeckSummary d = decks[i];
-        final int? rootAt = rootIndex[d.deck.id];
-        return FushiTreeReveal(
-          key: ValueKey<String>('srs-paired-deck-$hostId-${d.deck.id}'),
-          visible: visible[i],
-          child: _DeckRow(
-            deck: d,
-            depth: d.depth,
-            badge: rootAt == null ? null : _srsDeckBadgeShape(rootAt),
-            doneToday: null,
-            selected: false,
-            deleting: null,
-            index: index,
-            count: band == null ? count : 1,
-            isDefault: false,
-            hasTree: parents.isNotEmpty,
-            hasChildren: parents.contains(d.deck.id),
-            collapsed: host.isCollapsed(d),
-            onSetCollapsed: (bool c) => paired.setCollapsed(host, d, c),
-            onOpen: actions.review,
-            onReview: actions.review,
-            onAction: actions.run,
-            canMoveUp: false,
-            canMoveDown: false,
-            remote: true,
-            band: band,
-          ),
+        final int? rootAt = rootIndex[tree.decks[i].deck.id];
+        return tree.buildRow(
+          i,
+          paired: paired,
+          actions: actions,
+          index: index,
+          rowCount: band == null ? tree.count : 1,
+          badge: rootAt == null ? null : _srsDeckBadgeShape(rootAt),
+          band: band,
         );
       }
 
       if (bands) {
         final List<Widget> groups = _srsDeckBandGroups(
           context,
-          decks: decks,
+          decks: tree.decks,
           baseDepth: 0,
           keyPrefix: 'srs-paired-band-$hostId-',
           rowAt: rowAt,
@@ -632,8 +764,8 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
           );
         }
       } else {
-        for (int i = 0; i < decks.length; i++) {
-          rows.add(rowAt(i, index: 1 + (visible[i] ? shown++ : shown)));
+        for (int i = 0; i < tree.decks.length; i++) {
+          rows.add(rowAt(i, index: 1 + (tree.visible[i] ? shown++ : shown)));
         }
       }
     }
@@ -649,12 +781,12 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
         ),
         FushiTreeReveal.section(
           key: ValueKey<String>('srs-paired-section-$hostId'),
-          visible: open,
+          visible: tree.open,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               ...rows,
-              if (decks.isEmpty)
+              if (tree.empty)
                 Padding(
                   key: ValueKey<String>('srs-paired-empty-$hostId'),
                   padding: EdgeInsets.only(
@@ -662,7 +794,7 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
                   ),
                   child: FushiGroupedListItem(
                     index: bands ? 0 : 1,
-                    count: bands ? 1 : count,
+                    count: bands ? 1 : tree.count,
                     child: FushiListItem(
                       density: srsListDensityOf(context),
                       title: Text(t.srs_remote_review_decks_empty),
@@ -779,44 +911,30 @@ class _SrsPairedDeviceHeader extends StatelessWidget {
   /// 主机作用域里的 ref；还没连上时为 null（没有菜单）。
   final WidgetRef? ref;
 
-  void _retry() => srsRunLogged('SrsPairedHosts.load', () => paired.load(host));
-
-  String _status(
-    BuildContext context,
-    _PairedDeckTotals? totals,
-    String? error,
-  ) => _srsPairedStatus(context, host, paired, totals, error);
-
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final List<SrsDeckSummary>? decks = host.decks;
-    final _PairedDeckTotals? totals = decks == null
-        ? null
-        : _PairedDeckTotals.of(decks);
-    final String? error = host.error;
-    final String hostId = host.target.hostId;
-    final String status = _status(context, totals, error);
+    final _PairedHeaderViewModel vm = _PairedHeaderViewModel.of(
+      context,
+      host: host,
+      paired: paired,
+    );
+    final _PairedDeckTotals? totals = vm.totals;
+    final String hostId = vm.hostId;
     final WidgetRef? scoped = ref;
-    // 展开要有会话（牌组行压出的页面读写主机的库）；只有缓存、会话作废时组头仍画上次的数字，点了重试。
-    final bool canExpand = totals != null && host.session != null;
     return FushiPressScale(
       child: FushiGroupedListItem(
         key: ValueKey<String>('srs-paired-header-$hostId'),
         index: 0,
         count: count,
-        onTap: error != null
-            ? _retry
-            : canExpand
-            ? () => paired.toggleExpanded(host)
-            : null,
+        onTap: vm.onTap,
         child: Semantics(
-          expanded: canExpand ? host.expanded : null,
+          expanded: vm.canExpand ? host.expanded : null,
           child: FushiListItem(
             density: srsListDensityOf(context),
             leading: const FushiListLeadingIcon(FushiIcons.devices),
             title: Text(host.target.displayName),
-            subtitle: Text(status),
+            subtitle: Text(vm.status),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               spacing: tokens.spacing.gap / 2,
@@ -832,24 +950,20 @@ class _SrsPairedDeviceHeader extends StatelessWidget {
                     reviewEstimated: totals.review.estimated,
                     reviewEligible: totals.review.eligible,
                   ),
-                if (error != null)
+                if (vm.error != null)
                   FushiIconButton(
                     key: ValueKey<String>('srs-paired-retry-$hostId'),
                     icon: FushiIcons.refresh,
                     tooltip: t.retry,
-                    onTap: _retry,
+                    onTap: vm.retry,
                   ),
                 if (scoped != null)
                   FushiPopupMenuButton<_PairedHostAction>(
                     key: ValueKey<String>('srs-paired-menu-$hostId'),
                     tooltip: t.srs_deck_menu,
                     icon: const FushiIcon(FushiIcons.more),
-                    onSelected: (_PairedHostAction a) => _PairedDeckActions(
-                      context: context,
-                      ref: scoped,
-                      host: host,
-                      paired: paired,
-                    ).runHost(a),
+                    onSelected: (_PairedHostAction a) =>
+                        vm.runHostAction(context, scoped, a),
                     itemBuilder: (BuildContext context) =>
                         <PopupMenuEntry<_PairedHostAction>>[
                           PopupMenuItem<_PairedHostAction>(
@@ -866,7 +980,7 @@ class _SrsPairedDeviceHeader extends StatelessWidget {
                           ),
                         ],
                   ),
-                if (canExpand)
+                if (vm.canExpand)
                   FushiTreeChevron(
                     expanded: host.expanded,
                     child: const FushiIcon(FushiIcons.chevronRight),

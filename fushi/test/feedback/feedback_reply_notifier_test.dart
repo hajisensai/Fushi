@@ -294,4 +294,30 @@ void main() {
     await center;
     expect(await checked, 1, reason: '修复前 check() 在结果落下前就读 tickets，新回复漏提示');
   });
+
+  test('检查进行中收到远程推送（force）：跑完再查一次，新回复不等下一个窗口', () async {
+    await seed(<FeedbackTicket>[_ticket('aaaaaaaaaa')]);
+    final FeedbackReplyNotifier n = notifier(service());
+    final Completer<void> firstGate = gate = Completer<void>();
+    final Future<FeedbackReplyCheck> first = n.check();
+    await waitForRequests(1);
+
+    // 服务端在第一次答复之后才有新回复，并推了一条过来。
+    final Future<FeedbackReplyCheck> pushed = n.check(force: true);
+    final Completer<void> secondGate = gate = Completer<void>();
+    firstGate.complete();
+    await waitForRequests(2);
+    replies = <String, int?>{'aaaaaaaaaa': 500};
+    secondGate.complete();
+
+    final List<FeedbackReplyCheck> results = await Future.wait(
+      <Future<FeedbackReplyCheck>>[first, pushed],
+    );
+    expect(
+      results.where((FeedbackReplyCheck r) => r.announce),
+      hasLength(1),
+      reason: '同一批回复只由一个调用方提示',
+    );
+    expect(requests, hasLength(2));
+  });
 }

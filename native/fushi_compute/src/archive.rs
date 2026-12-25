@@ -46,6 +46,7 @@ use crate::{guard, status};
 use fushi_ffi_core::FfiError;
 
 mod rar;
+pub mod zip_rw;
 
 /// [ffc_archive_probe] 报的容器格式。
 pub mod format {

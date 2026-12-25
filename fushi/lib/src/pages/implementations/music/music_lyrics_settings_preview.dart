@@ -201,6 +201,7 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
     );
   }
 
+  /// 全屏歌词动画的小窗（不接输入）。
   Widget _visualizer({
     required LyricTimeline timeline,
     required FushiPlaybackClock clock,
@@ -208,112 +209,37 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
     required MusicPlayItem? item,
   }) {
     final PreferencesRepository prefs = _prefs;
-    return musicLyricVisualizerPreviewView(
+    return MusicLyricVisualizerView(
       key: const ValueKey<String>('music_lyrics_preview_visualizer'),
-      prefs: prefs,
+      interactive: false,
       mode: LyricVisualizerMode.fromPref(prefs.musicVisualizerMode),
-      tunings: prefs.musicVisualizerTunings,
       timeline: timeline,
       clock: clock,
+      offsetMs: timeline.offsetMs,
       playing: playing,
-      item: item,
-    );
-  }
-}
-
-/// 全屏歌词动画的预览小窗（不接输入）。设置页「全屏动画」预览与样式 / 背景参数面板的
-/// 实时预览共用这一处：全局偏好（字号 / 强度 / 背景 / 字幕）取 [prefs]，样式与参数取
-/// 调用方给的 [mode] / [tunings]（参数面板传「还没确定的工作值」，不必先落库）。
-Widget musicLyricVisualizerPreviewView({
-  required PreferencesRepository prefs,
-  required LyricVisualizerMode mode,
-  required Map<String, Map<String, Object?>> tunings,
-  required LyricTimeline timeline,
-  required FushiPlaybackClock clock,
-  required bool playing,
-  required MusicPlayItem? item,
-  Key? key,
-}) {
-  return MusicLyricVisualizerView(
-    key: key,
-    interactive: false,
-    mode: mode,
-    timeline: timeline,
-    clock: clock,
-    offsetMs: timeline.offsetMs,
-    playing: playing,
-    trackUid: item?.trackUid ?? 'music_lyrics_settings_preview',
-    tunings: tunings,
-    fontScale: prefs.musicVisualizerFontScale,
-    intensity: LyricVisualizerIntensity.fromPref(
-      prefs.musicVisualizerIntensity,
-    ),
-    backgroundId: prefs.musicVisualizerBackground,
-    subtitle: LyricVisualizerSubtitleSettings(
-      content: LyricVisualizerSubtitleContent.fromPref(
-        prefs.musicVisualizerSubtitleContent,
+      trackUid: item?.trackUid ?? 'music_lyrics_settings_preview',
+      tunings: prefs.musicVisualizerTunings,
+      fontScale: prefs.musicVisualizerFontScale,
+      intensity: LyricVisualizerIntensity.fromPref(
+        prefs.musicVisualizerIntensity,
       ),
-      hideTranslation: prefs.musicVisualizerSubtitleHide,
-      fontScale: prefs.musicVisualizerSubtitleFontScale,
-      font: LyricVisualizerSubtitleFont.fromPref(
-        prefs.musicVisualizerSubtitleFont,
+      backgroundId: prefs.musicVisualizerBackground,
+      subtitle: LyricVisualizerSubtitleSettings(
+        content: LyricVisualizerSubtitleContent.fromPref(
+          prefs.musicVisualizerSubtitleContent,
+        ),
+        hideTranslation: prefs.musicVisualizerSubtitleHide,
+        fontScale: prefs.musicVisualizerSubtitleFontScale,
+        font: LyricVisualizerSubtitleFont.fromPref(
+          prefs.musicVisualizerSubtitleFont,
+        ),
       ),
-    ),
-    cover: item?.coverSource,
-    title: item?.title ?? t.music_lyrics_preview_sample,
-    artist: item?.artist,
-    album: item?.album,
-    onExit: () {},
-    onPickStyle: () {},
-  );
-}
-
-/// 样式 / 背景参数面板里的实时预览：内置示例歌词循环播，画面随 [tunings] 即时变。
-/// 参数面板的滑杆、开关、颜色等每一项一动，这里同帧重画，不用点确定才看得到。
-class MusicVisualizerTuningPreview extends StatefulWidget {
-  const MusicVisualizerTuningPreview({
-    required this.prefs,
-    required this.mode,
-    required this.tunings,
-    super.key,
-  });
-
-  final PreferencesRepository prefs;
-  final LyricVisualizerMode mode;
-
-  /// 全部样式 / 背景的参数（含面板里正在改的那一份）。
-  final Map<String, Map<String, Object?>> tunings;
-
-  @override
-  State<MusicVisualizerTuningPreview> createState() =>
-      _MusicVisualizerTuningPreviewState();
-}
-
-class _MusicVisualizerTuningPreviewState
-    extends State<MusicVisualizerTuningPreview> {
-  late final LyricTimeline _sample = musicLyricsSampleTimeline();
-  final _SampleClock _clock = _SampleClock();
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        musicLyricVisualizerPreviewView(
-          prefs: widget.prefs,
-          mode: widget.mode,
-          tunings: widget.tunings,
-          timeline: _sample,
-          clock: _clock,
-          playing: true,
-          item: null,
-        ),
-        Positioned(
-          top: 8,
-          right: 8,
-          child: _PreviewTag(label: t.music_lyrics_preview_sample),
-        ),
-      ],
+      cover: item?.coverSource,
+      title: item?.title ?? t.music_lyrics_preview_sample,
+      artist: item?.artist,
+      album: item?.album,
+      onExit: () {},
+      onOpenSettings: () {},
     );
   }
 }

@@ -25,6 +25,11 @@ typedef RebuiltEpubTree = ({
   String? tocJson,
 });
 
+/// 新书的键与导入时刻已经定下、还没写进库时调一次（在落位锁内）；抛错则这次导入整个作废。
+/// 要自己记日志以便中断后收拾的调用方，用这两个值认出那一行。
+typedef BeforeBookInsert =
+    Future<void> Function(String bookKey, int importedAtMs);
+
 class EpubImporter {
   EpubImporter._();
 
@@ -116,6 +121,7 @@ class EpubImporter {
     required String fileName,
     DuplicatePolicy policy = const DuplicatePolicy.suffix(),
     int? sourceId,
+    BeforeBookInsert? beforeInsert,
   }) async {
     final String tempDir = await createStagingDir(db);
 
@@ -138,6 +144,7 @@ class EpubImporter {
       tempDir: tempDir,
       policy: policy,
       sourceId: sourceId,
+      beforeInsert: beforeInsert,
     );
   }
 
@@ -157,6 +164,7 @@ class EpubImporter {
     required String tempDir,
     DuplicatePolicy policy = const DuplicatePolicy.suffix(),
     int? sourceId,
+    BeforeBookInsert? beforeInsert,
   }) async {
     String? insertedKey;
     String extractDir = tempDir;
@@ -248,6 +256,7 @@ class EpubImporter {
               }
 
               final int importedAtMs = DateTime.now().millisecondsSinceEpoch;
+              await beforeInsert?.call(bookKey, importedAtMs);
               insertedKey = await db.insertEpubBook(
                 bookRowFor(
                   book: book,

@@ -52,6 +52,8 @@ import '../helpers/workflow_yaml.dart' show YamlMap, actionYaml;
 /// 新增一条 = 在这里加一行，评审看得见；删掉的也要从这里删（快照与实际必须完全一致）。
 const Set<String> kDeclaredRoleSnapshot = <String>{
   r'actions/native-artifact-store: Restore native artifact (${{ inputs.name }}) [read]',
+  // 部署前置门（BUG-6430）：只读线上部署 / 迁移记录与 GitHub compare，不过就拦在迁移与部署之前。
+  'leaderboard-worker-deploy.yml/deploy: Refuse to regress production [read]',
   'leaderboard-worker-deploy.yml/deploy: Show deploy target [read]',
   // 全量单测的工作单元（2026-12-09）：分片 job 要写 unit-tests/<i>-of-4，token 因此能写；取钉住的
   // 耗时表、查本单元是否已绿只读（gh api GET）。

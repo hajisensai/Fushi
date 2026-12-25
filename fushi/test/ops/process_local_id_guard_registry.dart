@@ -52,6 +52,16 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
+      'bookKey of a volume not exported together',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._sources':
+      'image file name in the avatar directory',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._volumes':
+      'volume label written in the package manifest',
+  // 词典翻阅的分类条：代码里写死的几类专门辞书（漢和 / 古語 / 発音 / 文法 …）的书名判据。
+  'lib/src/pages/implementations/dict_browse/dict_browse_group.dart#DictBrowseGroups._kinds':
+      'static dictionary category id',
   // 归档前批量解析真实路径的结果：键是调用方给的磁盘路径归一后的文本（platformPathKey）。
   '../packages/fushi_engine/lib/storage/real_path_resolver.dart#RealPathResolver._identities':
       'normalized absolute file path (platformPathKey)',
@@ -84,6 +94,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // WebUI 内容页（#5051）：media_sources 行按库主键索引。
   '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._sources':
       'media_sources rows keyed by their database id',
+  // 按句存储：编一章时的对照表，键是句子的渲染键 / 声音预设 id，编完就丢。
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuilder._stable':
+      'persisted TTS voice preset ids',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._segments':
+      'content hash of a rendered sentence, stored in the chapter manifest',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._legacy':
+      'content hash of a rendered sentence, stored in the chapter manifest',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._gains':
+      'persisted TTS voice preset ids',
   // 有声书制作台（#5060）：声音预设 id（持久化的设置值）→ 该预设支持的演出指令。
   'lib/src/media/audiobook/tts/studio/tts_render_keying.dart#TtsRenderKeying._support':
       'persisted TTS voice preset ids',
@@ -167,6 +186,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart#LyricVisualizerAiThemeController._untraced':
+      'persistent track uid (database)',
   'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
       'track directory path',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':

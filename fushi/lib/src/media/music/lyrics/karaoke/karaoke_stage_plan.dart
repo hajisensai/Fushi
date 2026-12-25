@@ -18,7 +18,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcInterpolation, FushiComputeImage;
 
 /// 画面上叠什么字幕。
 enum MusicKaraokeOverlay {
@@ -198,45 +199,102 @@ Uint8List renderMusicKaraokeCanvasPng({
   Uint8List? coverBytes,
   int color = kMusicKaraokeCanvasColor,
 }) {
-  final img.Image canvas = img.Image(width: width, height: height);
-  img.fill(
-    canvas,
-    color: img.ColorRgb8(
-      (color >> 16) & 0xFF,
-      (color >> 8) & 0xFF,
-      color & 0xFF,
-    ),
-  );
-  final img.Image? cover = coverBytes == null ? null : _decodeCover(coverBytes);
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final int bgR = (color >> 16) & 0xFF;
+  final int bgG = (color >> 8) & 0xFF;
+  final int bgB = color & 0xFF;
+  final Uint8List canvas = Uint8List(width * height * 3);
+  for (int i = 0; i < canvas.length; i += 3) {
+    canvas[i] = bgR;
+    canvas[i + 1] = bgG;
+    canvas[i + 2] = bgB;
+  }
+  final FfcDecodedImage? cover = coverBytes == null || coverBytes.isEmpty
+      ? null
+      : kernel.decode(coverBytes);
   if (cover != null && cover.width > 0 && cover.height > 0) {
     final double scale = (width / cover.width) < (height / cover.height)
         ? width / cover.width
         : height / cover.height;
     final int cw = (cover.width * scale).round().clamp(1, width);
     final int ch = (cover.height * scale).round().clamp(1, height);
-    final img.Image resized = img.copyResize(
-      cover,
-      width: cw,
-      height: ch,
-      interpolation: img.Interpolation.average,
+    final Uint8List resized = kernel.resize(
+      cover.pixels,
+      stride: cover.width * cover.channels,
+      channels: cover.channels,
+      cropWidth: cover.width,
+      cropHeight: cover.height,
+      dstWidth: cw,
+      dstHeight: ch,
+      interpolation: FfcInterpolation.average,
     );
-    img.compositeImage(
-      canvas,
-      resized,
+    _compositeCoverOnRgbCanvas(
+      canvas: canvas,
+      canvasWidth: width,
+      cover: resized,
+      coverWidth: cw,
+      coverHeight: ch,
+      coverChannels: cover.channels,
       dstX: (width - cw) ~/ 2,
       dstY: (height - ch) ~/ 2,
+      bgR: bgR,
+      bgG: bgG,
+      bgB: bgB,
     );
   }
-  return img.encodePng(canvas, level: 1);
+  final Uint8List? png = kernel.rawToPng(
+    canvas,
+    width: width,
+    height: height,
+    channels: 3,
+  );
+  if (png == null) {
+    throw StateError('failed to encode karaoke canvas PNG (${width}x$height)');
+  }
+  return png;
 }
 
-/// 封面文件是外部输入：`package:image` 遇到截断 / 非图片字节会直接抛（RangeError 等），
-/// 解不出就当没有封面（画布只出纯色），不让整页打不开。
-img.Image? _decodeCover(Uint8List bytes) {
-  try {
-    return img.decodeImage(bytes);
-  } on Object {
-    return null;
+/// 将已缩放封面（3 通道 RGB 或 4 通道 RGBA）按偏移合成到纯色 RGB 画布上。
+void _compositeCoverOnRgbCanvas({
+  required Uint8List canvas,
+  required int canvasWidth,
+  required Uint8List cover,
+  required int coverWidth,
+  required int coverHeight,
+  required int coverChannels,
+  required int dstX,
+  required int dstY,
+  required int bgR,
+  required int bgG,
+  required int bgB,
+}) {
+  if (coverChannels == 3) {
+    final int rowBytes = coverWidth * 3;
+    for (int y = 0; y < coverHeight; y++) {
+      final int srcRow = y * rowBytes;
+      final int dstRow = ((dstY + y) * canvasWidth + dstX) * 3;
+      canvas.setRange(dstRow, dstRow + rowBytes, cover, srcRow);
+    }
+    return;
+  }
+  for (int y = 0; y < coverHeight; y++) {
+    int src = y * coverWidth * 4;
+    int dst = ((dstY + y) * canvasWidth + dstX) * 3;
+    for (int x = 0; x < coverWidth; x++) {
+      final int a = cover[src + 3];
+      if (a == 255) {
+        canvas[dst] = cover[src];
+        canvas[dst + 1] = cover[src + 1];
+        canvas[dst + 2] = cover[src + 2];
+      } else if (a > 0) {
+        final int invA = 255 - a;
+        canvas[dst] = (cover[src] * a + bgR * invA + 127) ~/ 255;
+        canvas[dst + 1] = (cover[src + 1] * a + bgG * invA + 127) ~/ 255;
+        canvas[dst + 2] = (cover[src + 2] * a + bgB * invA + 127) ~/ 255;
+      }
+      src += 4;
+      dst += 3;
+    }
   }
 }
 

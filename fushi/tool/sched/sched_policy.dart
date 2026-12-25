@@ -101,11 +101,12 @@ import '../test_flow/dist_plan.dart'
         DistSuiteQueue,
         DistUnit,
         distChunkBudgetMs,
+        distLacking,
         kDistAppPackage,
         kDistMaxBatchWall,
         kDistMinBatchWall,
         kDistProbeWall;
-import '../test_flow/heavy_budget.dart' show kLightSlotBase;
+import '../test_flow/heavy_budget.dart' show kLightSlotBase, kNativeSlotBase;
 import 'sched_model.dart';
 
 /// Whether a job of [kind] may get speculative copies. The first copy to
@@ -118,7 +119,10 @@ import 'sched_model.dart';
 /// timeout as an infrastructure failure and is rerun like any other.
 bool schedKindSpeculates(SchedJobKind kind) => switch (kind) {
   SchedJobKind.analyze || SchedJobKind.build => true,
-  SchedJobKind.test || SchedJobKind.itest || SchedJobKind.other => false,
+  SchedJobKind.test ||
+  SchedJobKind.itest ||
+  SchedJobKind.native ||
+  SchedJobKind.other => false,
 };
 
 /// How long a job may be blocked only by local memory before it reserves.
@@ -802,6 +806,7 @@ String? _scopeBar(SchedJob job, SchedNode node) {
 /// (SchedJob.memShortWhy) only makes the node unavailable to that job for
 /// a while.
 String? _memoryLimitBar(SchedJob job, SchedNode node) {
+  if (_startsAtOnce(job, node)) return null;
   final int? budget = node.memBudgetMb;
   if (budget == null) return null;
   final int need = job.memMbOn(node);
@@ -819,9 +824,12 @@ String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
   if (ps != null && !ps.contains(node.platform)) {
     return 'platform ${node.platform.name}';
   }
-  if (!node.capabilities.containsAll(unit.capabilities)) {
-    return 'missing ${unit.capabilities.difference(node.capabilities).join(',')}';
-  }
+  final Set<String> lacking = distLacking(
+    unit.capabilities,
+    has: node.capabilities,
+    platform: node.platform,
+  );
+  if (lacking.isNotEmpty) return 'missing ${lacking.join(',')}';
   return null;
 }
 
@@ -874,7 +882,10 @@ String? _sparedBar(
     case SchedJobKind.analyze:
       if (!job.analyzesTrees) return null;
       waits = true;
-    case SchedJobKind.itest || SchedJobKind.build || SchedJobKind.other:
+    case SchedJobKind.itest ||
+        SchedJobKind.build ||
+        SchedJobKind.native ||
+        SchedJobKind.other:
       return null;
   }
   for (final SchedNode n in nodes) {
@@ -913,6 +924,13 @@ class _Run {
   final SchedWorktree? worktreeExclusive;
 }
 
+/// Native work on this machine never waits: compiles were always free to run
+/// side by side and stay so. The scheduler knows of them -- what they book
+/// counts against what queues ([_slotBar]), they are in --status, and they
+/// end with their caller -- but it is no gate for them.
+bool _startsAtOnce(SchedJob job, SchedNode node) =>
+    node.local && job.kind == SchedJobKind.native;
+
 /// A free slot a job may take.
 typedef _Slot = ({int slot, bool light});
 
@@ -930,6 +948,7 @@ typedef _Slot = ({int slot, bool light});
   List<_Run> runs,
   int reservedMb,
 ) {
+  if (_startsAtOnce(job, node)) return null;
   final Set<int> regular = <int>{};
   final Set<int> lanes = <int>{};
   int booked = 0;
@@ -1022,6 +1041,13 @@ _Slot? _slotFor(
   final Set<int> lanes = <int>{};
   for (final _Run r in runs) {
     if (r.node == node.name) (r.light ? lanes : regular).add(r.slot);
+  }
+  if (_startsAtOnce(job, node)) {
+    int i = kNativeSlotBase;
+    while (lanes.contains(i) || node.foreignLanes.contains(i)) {
+      i++;
+    }
+    return (slot: i, light: true);
   }
   if (job.light && node.local) {
     for (int i = 0; i < node.lightSlots; i++) {
@@ -1411,7 +1437,20 @@ class _Round {
   _Choice? best(_JobState s) {
     final String? commit = extras.jobCommit[s.job.id];
     _Choice? top;
+    // A whole native suite goes to a cloud machine that would start it now,
+    // whatever the price: compiling is what wears this machine down. None is
+    // waited for -- with none free it starts here at once ([_startsAtOnce]).
+    final bool cloudNow =
+        s.job.kind == SchedJobKind.native &&
+        world.nodes.any(
+          (SchedNode n) =>
+              n.cloud &&
+              _nodeBar(s.job, n, now: true) == null &&
+              eligibleOn(s, n).isNotEmpty &&
+              _slotFor(s.job, n, runs, reservedOn(n, s), commit) != null,
+        );
     for (final SchedNode n in world.nodes) {
+      if (cloudNow && !n.cloud) continue;
       if (_nodeBar(s.job, n, now: true) != null) continue;
       final List<SchedUnit> eligible = eligibleOn(s, n);
       if (eligible.isEmpty) continue;

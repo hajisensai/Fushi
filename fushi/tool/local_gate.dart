@@ -2621,6 +2621,18 @@ Future<int> _gate(LocalGateOptions o) async {
           if (mirror.exitCode != 0) {
             return GateVerdict.fail('mirror check exit ${mirror.exitCode}');
           }
+          final _Ran popup = await _run(
+            'node',
+            <String>['--test', 'tools/popup/build-popup.test.mjs'],
+            cwd: workdir,
+            log: log,
+            environment: env,
+          );
+          final GateVerdict split = judgeNodeTests(
+            popup.exitCode,
+            popup.output,
+          );
+          if (!split.ok) return split;
           final List<String> suites =
               Directory('$workdir/tools/browser-extension')
                   .listSync()

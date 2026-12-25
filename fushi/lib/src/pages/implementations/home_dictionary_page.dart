@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
@@ -378,6 +379,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   Widget _buildModeSwitch() {
     return adaptiveSegmentedButton<DictionaryPageMode>(
       context: context,
+      tonal: true,
       segments: <ButtonSegment<DictionaryPageMode>>[
         ButtonSegment<DictionaryPageMode>(
           value: DictionaryPageMode.lookup,
@@ -489,7 +491,17 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     }
     _resultLookupEvents.sync(<LookupEventSurface<int>>[
       if (live && onScreen && seq != _resultLookupRetired)
-        (key: seq, source: lookupEventSource, result: result),
+        (
+          key: seq,
+          source: lookupEventSource,
+          result: result,
+          sentence: () {
+            final String? sentence = _resultLookupContext?.sentence;
+            return sentence == null
+                ? null
+                : (sentence: sentence, shownMs: null);
+          },
+        ),
     ]);
   }
 
@@ -842,7 +854,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _resultWebViewKey,
       lookupContext: () => _resultLookupContext,
       sentenceSection: _capturedSentenceSection,
-    )?.call(index, handoff.matched, handoff.expression, handoff.wordAudio);
+    )?.call(
+      index,
+      handoff.matched,
+      handoff.expression,
+      handoff.wordAudio,
+      handoff.slot,
+    );
   }
 
   /// 主窗结果里没有这个词条（两边词典配置不同步、读音对不上之类）。结果已经摆在
@@ -1188,17 +1206,19 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
-  /// [_WideLayoutWatcher] 在宽 / 窄变化时调（首次挂载也调，[initial] 为 true）。窄屏翻阅中
-  /// 转成宽屏（旋转 / 拉宽窗口）：推入层清零、宽屏接着翻阅——帧后做，不在 build 里通知。
+  /// [_WideLayoutWatcher] 在宽 / 窄变化时调（首次挂载也调，[initial] 为 true）。翻阅中
+  /// 换布局（旋转 / 拖窗口）：换成另一种布局的翻阅形态接着看——帧后做，不在 build 里通知。
   void _onLayoutWideChanged(bool wide, {required bool initial}) {
     _layoutWide = wide;
     _syncResultLookupEvents();
-    if (!wide || initial) return;
+    if (initial || !kDictBrowseFeatureEnabled) return;
     final DictBrowseSession? session = _browseSessionOrNull;
-    if (session == null ||
-        session.compactDepth == DictBrowseCompactDepth.none) {
+    if (session == null) return;
+    if (!wide) {
+      schedulePostFrame((_) => session.adoptCompactLayout());
       return;
     }
+    if (session.compactDepth == DictBrowseCompactDepth.none) return;
     schedulePostFrame((_) => session.adoptWideLayout());
   }
 
@@ -2608,143 +2628,164 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                   tokens.spacing.gap,
                 ),
                 child: FushiAppUiScaleNeutralizer(
-                  child: Stack(
-                    key: _resultStackKey,
-                    children: [
-                      const SizedBox.shrink(
-                        key: ValueKey<String>(
-                          'home_dictionary_result_evidence',
+                  // 手机布局里正文铺到悬浮底栏下面（home_page 的 extendBody），底栏占的高度在
+                  // 底部 padding 里；扣掉结果卡自己让出的两道间距，就是它压住 WebView 的高度。
+                  child: Builder(
+                    builder: (BuildContext innerContext) => Stack(
+                      key: _resultStackKey,
+                      children: [
+                        const SizedBox.shrink(
+                          key: ValueKey<String>(
+                            'home_dictionary_result_evidence',
+                          ),
                         ),
-                      ),
-                      DictionaryPopupWebView(
-                        key: _resultWebViewKey,
-                        result: _result!,
-                        host: AppPopupBridgeHost(
-                          // 结果区是查词页的正文、不是弹窗：弹窗动作只作用于从它点出来的
-                          // 浮层栈（[SharedLookupPopupHost] 的 controller 登记）。它若也
-                          // 登记，查词页一有结果就算「弹窗可见」，键盘 / 手柄的弹窗键会
-                          // 落到结果区而不是盖在上面的浮层。
-                          shortcutRouting: DictionaryPopupShortcutRouting.none,
-                          selection: PopupSelectionBridge(
-                            // TODO-617：顶层查词把 WebView 局部 localRect 经结果 WebView 的 render box
-                            // localToGlobal 映成屏幕坐标（popupWordScreenRect），与根 Overlay 弹窗同系。
-                            // localRect==Zero 时直传 Zero，由 mixin fallbackSelectionRect 兜底。
-                            onTextSelected:
-                                (text, localRect, rubySpans, contextSentence) {
-                                  _pushNestedPopup(
+                        DictionaryPopupWebView(
+                          key: _resultWebViewKey,
+                          result: _result!,
+                          bottomCoverInset: math.max(
+                            0,
+                            MediaQuery.paddingOf(innerContext).bottom -
+                                2 *
+                                    tokens.spacing.gap *
+                                    FushiAppUiScale.of(context),
+                          ),
+                          host: AppPopupBridgeHost(
+                            // 结果区是查词页的正文、不是弹窗：弹窗动作只作用于从它点出来的
+                            // 浮层栈（[SharedLookupPopupHost] 的 controller 登记）。它若也
+                            // 登记，查词页一有结果就算「弹窗可见」，键盘 / 手柄的弹窗键会
+                            // 落到结果区而不是盖在上面的浮层。
+                            shortcutRouting:
+                                DictionaryPopupShortcutRouting.none,
+                            selection: PopupSelectionBridge(
+                              // TODO-617：顶层查词把 WebView 局部 localRect 经结果 WebView 的 render box
+                              // localToGlobal 映成屏幕坐标（popupWordScreenRect），与根 Overlay 弹窗同系。
+                              // localRect==Zero 时直传 Zero，由 mixin fallbackSelectionRect 兜底。
+                              onTextSelected:
+                                  (
                                     text,
-                                    _resultWordScreenRect(localRect),
-                                    reuseWarmSlot: true,
-                                    rubySpans: rubySpans,
-                                    contextSentence: contextSentence,
+                                    localRect,
+                                    rubySpans,
+                                    contextSentence,
+                                  ) {
+                                    _pushNestedPopup(
+                                      text,
+                                      _resultWordScreenRect(localRect),
+                                      reuseWarmSlot: true,
+                                      rubySpans: rubySpans,
+                                      contextSentence: contextSentence,
+                                    );
+                                  },
+                              onLinkClick: (query, localRect) {
+                                _pushNestedPopup(
+                                  query,
+                                  _resultWordScreenRect(localRect),
+                                  reuseWarmSlot: true,
+                                );
+                              },
+                            ),
+                            mining: PopupMiningBridge(
+                              isSessionOnScreen: null,
+                              // BUG-3216：结果卡制卡补上源文本条那一句作例句（查词页没有书 /
+                              // 视频的「当前句」，以前 Sentence 恒空）。只接结果区：浮层里从
+                              // 释义点出来的词，源文本那句不是它的语境。
+                              onMineEntry: (Map<String, String> fields) async {
+                                final int lookupSeq = _resultLookupSeq;
+                                final MinePopupResult result =
+                                    await onMineEntry(
+                                      _withSourceSentence(fields),
+                                    );
+                                final LookupMinedCard? card = result
+                                    .lookupMinedCard(fields);
+                                if (card != null) {
+                                  _resultLookupEvents.noteMined(
+                                    lookupSeq,
+                                    card,
                                   );
-                                },
-                            onLinkClick: (query, localRect) {
-                              _pushNestedPopup(
-                                query,
-                                _resultWordScreenRect(localRect),
-                                reuseWarmSlot: true,
-                              );
-                            },
-                          ),
-                          mining: PopupMiningBridge(
-                            isSessionOnScreen: null,
-                            // BUG-3216：结果卡制卡补上源文本条那一句作例句（查词页没有书 /
-                            // 视频的「当前句」，以前 Sentence 恒空）。只接结果区：浮层里从
-                            // 释义点出来的词，源文本那句不是它的语境。
-                            onMineEntry: (Map<String, String> fields) async {
-                              final int lookupSeq = _resultLookupSeq;
-                              final MinePopupResult result = await onMineEntry(
-                                _withSourceSentence(fields),
-                              );
-                              final LookupMinedCard? card = result
-                                  .lookupMinedCard(fields);
-                              if (card != null) {
-                                _resultLookupEvents.noteMined(lookupSeq, card);
-                              }
-                              return result;
-                            },
-                            onUpdateEntry:
-                                (
-                                  AnkiNoteHandle note,
-                                  Map<String, String> fields,
-                                ) => onUpdateEntry(
-                                  note,
-                                  _withSourceSentence(fields),
-                                ),
-                            onDuplicateCheck: checkDuplicate,
-                            onOverwriteTargetNoteId: findOverwriteTargetNote,
-                            // 反馈 -xJWu33WgJ：结果区以前只接了 + 与覆写最新卡两条，点 ✓
-                            // （这个词以前就制过卡）时 popup.js 按「app 内宿主有原生操作单」
-                            // 调 minedCardAction，这里没接 → 桥回空结果、静默无反应，以前
-                            // 制的那张没句子的卡永远覆写不了。☆ / ↗ / 高级制卡同样漏接。
-                            // 与浮层各层（DictionaryPageMixin.buildNestedPopupLayer）同一套。
-                            onMinedCardAction:
-                                (
-                                  Map<String, String> fields, {
-                                  bool openChooser = false,
-                                }) => onMinedCardAction(
-                                  _withSourceSentence(fields),
-                                  openChooser: openChooser,
-                                ),
-                            onQueueOverwrite: (Map<String, String> fields) =>
-                                onQueueOverwrite(_withSourceSentence(fields)),
-                            onOpenInAnki: onOpenInAnki,
-                            onOpenAdvancedMining: advancedMiningOpenerFor(
-                              _resultWebViewKey,
-                              lookupContext: () => _resultLookupContext,
-                              sentenceSection: _capturedSentenceSection,
+                                }
+                                return result;
+                              },
+                              onUpdateEntry:
+                                  (
+                                    AnkiNoteHandle note,
+                                    Map<String, String> fields,
+                                  ) => onUpdateEntry(
+                                    note,
+                                    _withSourceSentence(fields),
+                                  ),
+                              onDuplicateCheck: checkDuplicate,
+                              onOverwriteTargetNoteId: findOverwriteTargetNote,
+                              // 反馈 -xJWu33WgJ：结果区以前只接了 + 与覆写最新卡两条，点 ✓
+                              // （这个词以前就制过卡）时 popup.js 按「app 内宿主有原生操作单」
+                              // 调 minedCardAction，这里没接 → 桥回空结果、静默无反应，以前
+                              // 制的那张没句子的卡永远覆写不了。☆ / ↗ / 高级制卡同样漏接。
+                              // 与浮层各层（DictionaryPageMixin.buildNestedPopupLayer）同一套。
+                              onMinedCardAction:
+                                  (
+                                    Map<String, String> fields, {
+                                    bool openChooser = false,
+                                  }) => onMinedCardAction(
+                                    _withSourceSentence(fields),
+                                    openChooser: openChooser,
+                                  ),
+                              onQueueOverwrite: (Map<String, String> fields) =>
+                                  onQueueOverwrite(_withSourceSentence(fields)),
+                              onOpenInAnki: onOpenInAnki,
+                              onOpenAdvancedMining: advancedMiningOpenerFor(
+                                _resultWebViewKey,
+                                lookupContext: () => _resultLookupContext,
+                                sentenceSection: _capturedSentenceSection,
+                              ),
+                            ),
+                            favorites: PopupFavoriteBridge(
+                              // ☆ 与高级制卡的字段预填同读结果区语境（源文本条那一句），
+                              // 与上面制卡 / ✓ 的例句同源（[_resultLookupContext]）。
+                              onFavoriteEntry: (Map<String, String> fields) =>
+                                  onFavoriteEntry(
+                                    fields,
+                                    lookupContext: _resultLookupContext,
+                                  ),
+                              onFavoriteCheck: onFavoriteCheck,
+                            ),
+                            sentences: PopupSentenceBridge(
+                              onCopySentence: PopupSentenceBridge.copyHandlerOf(
+                                () => _resultLookupContext?.sentence,
+                              ),
+                              onAppendSentence: null,
+                              onSetSentenceContext: null,
+                              onClearSentenceDraft: null,
+                            ),
+                            crossAppAudio: null,
+                            input: null,
+                            reading: null,
+                            // 词典翻阅的桥（spec §7.2）：可翻阅词典的卡头「在 X 中翻阅」、
+                            // 卡底「本词典还有」。
+                            browse: _browseBridge == null
+                                ? null
+                                : PopupBrowseBridge(
+                                    links: _browseBridge!,
+                                    onOpenInBrowse: _openInBrowseFromLookup,
+                                  ),
+                            layout: PopupLayoutBridge(
+                              onTapOutside: null,
+                              onScrolledUnderChanged: null,
+                              onContentMetrics: null,
+                              onRenderError: null,
+                              onScrolledToBottom: _allLoaded ? null : _loadMore,
+                              onTopPullReleased: _clearSearchFromResultPull,
+                              onRendered: _onResultRendered,
+                              // BUG-3064：结果正文在 WebView 里滚，Flutter 收不到滚动通知；
+                              // 转发给外壳，底栏随下滑收起与库页 ListView 同一台状态机。
+                              forwardScrollToHost: true,
                             ),
                           ),
-                          favorites: PopupFavoriteBridge(
-                            // ☆ 与高级制卡的字段预填同读结果区语境（源文本条那一句），
-                            // 与上面制卡 / ✓ 的例句同源（[_resultLookupContext]）。
-                            onFavoriteEntry: (Map<String, String> fields) =>
-                                onFavoriteEntry(
-                                  fields,
-                                  lookupContext: _resultLookupContext,
-                                ),
-                            onFavoriteCheck: onFavoriteCheck,
-                          ),
-                          sentences: PopupSentenceBridge(
-                            onCopySentence: PopupSentenceBridge.copyHandlerOf(
-                              () => _resultLookupContext?.sentence,
-                            ),
-                            onAppendSentence: null,
-                            onSetSentenceContext: null,
-                            onClearSentenceDraft: null,
-                          ),
-                          crossAppAudio: null,
-                          input: null,
-                          reading: null,
-                          // 词典翻阅的桥（spec §7.2）：可翻阅词典的卡头「在 X 中翻阅」、
-                          // 卡底「本词典还有」。
-                          browse: _browseBridge == null
-                              ? null
-                              : PopupBrowseBridge(
-                                  links: _browseBridge!,
-                                  onOpenInBrowse: _openInBrowseFromLookup,
-                                ),
-                          layout: PopupLayoutBridge(
-                            onTapOutside: null,
-                            onScrolledUnderChanged: null,
-                            onContentMetrics: null,
-                            onRenderError: null,
-                            onScrolledToBottom: _allLoaded ? null : _loadMore,
-                            onTopPullReleased: _clearSearchFromResultPull,
-                            onRendered: _onResultRendered,
-                            // BUG-3064：结果正文在 WebView 里滚，Flutter 收不到滚动通知；
-                            // 转发给外壳，底栏随下滑收起与库页 ListView 同一台状态机。
-                            forwardScrollToHost: true,
-                          ),
+                          // TODO-1152：结果区 WebView 填满 [Expanded]（固定大区域，不随原文滚动改尺寸）。
+                          // Windows 上 WebView2 内容在 put_Bounds 撑高后 render 完即 idle 无
+                          // damage，宿主 WGC 帧池采不到新暴露下半区（下半屏黑）。渲染完补一次
+                          // 表面重绘 nudge 逼出完整视口帧。嵌套弹窗内容自适应、无此问题，不开。
+                          nudgeSurfaceOnRender: true,
                         ),
-                        // TODO-1152：结果区 WebView 填满 [Expanded]（固定大区域，不随原文滚动改尺寸）。
-                        // Windows 上 WebView2 内容在 put_Bounds 撑高后 render 完即 idle 无
-                        // damage，宿主 WGC 帧池采不到新暴露下半区（下半屏黑）。渲染完补一次
-                        // 表面重绘 nudge 逼出完整视口帧。嵌套弹窗内容自适应、无此问题，不开。
-                        nudgeSurfaceOnRender: true,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2831,7 +2872,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         ),
       // 搜索期加载占位卡（搜索→就绪才显示，与书内同观感）。
       if (_popup.isSearchingUi && _popup.pendingRect != null)
-        buildPopupLoadingPlaceholder(rect: _popup.pendingRect!, screen: screen),
+        buildPopupLoadingPlaceholder(
+          rect: _popup.pendingRect!,
+          screen: screen,
+          verticalWriting: _popup.pendingVerticalWriting,
+        ),
       for (int i = 0; i < _popup.entries.length; i++)
         _buildNestedPopupLayer(i, screen),
       ...buildParkedRealmLayers(screen: screen, controller: _popup),
@@ -2972,6 +3017,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     bool reuseWarmSlot = false,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     String contextSentence = '',
+    bool verticalWriting = false,
   }) {
     // 共用宿主：栈里若是 texthooker 的会话，先收回热槽、渲染方换成本页（嵌套层本来
     // 就是本页的会话，no-op）。
@@ -2984,6 +3030,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       autoRead: true,
       rubySpans: rubySpans,
       contextSentence: contextSentence,
+      verticalWriting: verticalWriting,
     );
   }
 
@@ -3563,6 +3610,8 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
       reuseWarmSlot: true,
       rubySpans: rubySpans,
       contextSentence: contextSentence,
+      verticalWriting:
+          _webViewKey.currentState?.takeSelectionVertical() ?? false,
     ),
   );
 

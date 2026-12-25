@@ -39,9 +39,32 @@ abstract final class DictionaryOps {
     'match',
     description:
         'prefix (default): headwords starting with the query; exact: '
-        'headwords equal to it. suffix / contains are reserved and currently '
-        'return no rows.',
-    enumValues: <String>['prefix', 'exact', 'suffix', 'contains'],
+        'headwords equal to it; suffix: ending with it; contains: containing '
+        'it; pattern: the whole headword matches, where * is any run of '
+        'characters and ? is one character. A query containing * is always '
+        'matched as a pattern.',
+    enumValues: <String>['prefix', 'exact', 'suffix', 'contains', 'pattern'],
+  );
+
+  static const OpParam searchScope = OpParam.string(
+    'scope',
+    description:
+        'What to search: headword (default), or one of the indexes a '
+        'dictionary ships: idiom, example (sentences), kanji, collocation, '
+        'meaning, category, fulltext, compound. Dictionaries without that '
+        'index return nothing. Rows then carry the matched "text" and the '
+        'headword it belongs to; words separated by spaces must all match.',
+    enumValues: <String>[
+      'headword',
+      'idiom',
+      'example',
+      'kanji',
+      'collocation',
+      'meaning',
+      'category',
+      'fulltext',
+      'compound',
+    ],
   );
 
   static const OpParam searchDictionaries = OpParam.stringList(
@@ -70,7 +93,9 @@ abstract final class DictionaryOps {
         'Search the headword lists of imported dictionaries (like the '
         'dictionary browse view): per dictionary, the matching headwords '
         'in dictionary order with a total count. Only dictionaries whose '
-        'headword index is ready are searched; "notReady" lists the rest. '
+        'headword index is ready are searched; "notReady" lists those still '
+        'being indexed. Yomitan dictionaries cannot be browsed (listed in '
+        '"notBrowsable" when asked for by name). '
         'Read the full entry with dictionary.article.get.',
     params: searchParams,
   );
@@ -120,6 +145,7 @@ abstract final class DictionaryOps {
 
   static const List<OpParam> searchParams = <OpParam>[
     searchQuery,
+    searchScope,
     searchMatch,
     searchDictionaries,
     searchLimit,
@@ -145,7 +171,9 @@ abstract final class ServerDictionaryOps {
         'Search the headword lists of the dictionaries on this server: per '
         'dictionary, the matching headwords in dictionary order with a total '
         'count. Only dictionaries whose headword index is ready are '
-        'searched; "notReady" lists the rest. Read the full entry with '
+        'searched; "notReady" lists those still being indexed. Yomitan '
+        'dictionaries cannot be browsed (listed in "notBrowsable" when asked '
+        'for by name). Read the full entry with '
         'server.dictionary.article.get.',
     params: DictionaryOps.searchParams,
   );

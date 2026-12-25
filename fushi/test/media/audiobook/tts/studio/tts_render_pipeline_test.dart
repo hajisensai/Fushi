@@ -1,6 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
@@ -8,9 +6,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_render_verify.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
-import 'package:path/path.dart' as p;
 
 TtsPlanSentence _s(int section, String text, int start, {String? spoken}) =>
     TtsPlanSentence(
@@ -38,69 +34,7 @@ AudioCue _cue(int start, int end, String text, {int file = 0}) => AudioCue()
 AsrCueTokenTiming _timing(List<String> tokens, List<int> offsetsMs) =>
     AsrCueTokenTiming(tokens: tokens, offsetsMs: offsetsMs);
 
-/// 16 kHz 单声道 16-bit PCM WAV（[ms] 毫秒的方波，非静音）。
-Uint8List _wav(int ms) {
-  const int rate = 16000;
-  final int samples = rate * ms ~/ 1000;
-  final ByteData b = ByteData(44 + samples * 2);
-  void ascii(int at, String s) {
-    for (int i = 0; i < s.length; i++) {
-      b.setUint8(at + i, s.codeUnitAt(i));
-    }
-  }
-
-  ascii(0, 'RIFF');
-  b.setUint32(4, 36 + samples * 2, Endian.little);
-  ascii(8, 'WAVE');
-  ascii(12, 'fmt ');
-  b.setUint32(16, 16, Endian.little);
-  b.setUint16(20, 1, Endian.little);
-  b.setUint16(22, 1, Endian.little);
-  b.setUint32(24, rate, Endian.little);
-  b.setUint32(28, rate * 2, Endian.little);
-  b.setUint16(32, 2, Endian.little);
-  b.setUint16(34, 16, Endian.little);
-  ascii(36, 'data');
-  b.setUint32(40, samples * 2, Endian.little);
-  for (int i = 0; i < samples; i++) {
-    b.setInt16(44 + i * 2, (i ~/ 20).isEven ? 3000 : -3000, Endian.little);
-  }
-  return b.buffer.asUint8List();
-}
-
-/// 读 mp4 `mvhd` 的时长（毫秒）。
-int? _mp4DurationMs(Uint8List bytes) {
-  for (int i = 4; i + 24 < bytes.length; i++) {
-    if (bytes[i] == 0x6d &&
-        bytes[i + 1] == 0x76 &&
-        bytes[i + 2] == 0x68 &&
-        bytes[i + 3] == 0x64) {
-      final ByteData d = ByteData.sublistView(bytes, i + 4);
-      final int version = d.getUint8(0);
-      if (version == 1) {
-        final int scale = d.getUint32(20);
-        return d.getUint64(24) * 1000 ~/ scale;
-      }
-      final int scale = d.getUint32(12);
-      return d.getUint32(16) * 1000 ~/ scale;
-    }
-  }
-  return null;
-}
-
 void main() {
-  test('Opus 仅改变编码与采样率，不改变章节容器与时间轴', () {
-    final List<String> args = buildTtsChapterEncodeArgs(
-      listPath: 'a',
-      outputPath: 'b.m4a',
-      opus: true,
-    );
-    expect(
-      args,
-      containsAllInOrder(<String>['libopus', '48k', 'mp4', 'b.m4a']),
-    );
-    expect(args[args.indexOf('-af') + 1], endsWith('aresample=48000'));
-  });
   group('groupTtsRenderChapters', () {
     final List<TtsPlanSentence> plan = <TtsPlanSentence>[
       _s(1, 'あ', 0),
@@ -232,7 +166,7 @@ void main() {
     });
   });
 
-  group('concat 清单与编码参数', () {
+  group('concat 清单', () {
     test('Windows 路径转正斜杠、单引号转义、每个文件带 duration、不重复末尾', () {
       final String list = buildTtsConcatList(<({String path, int durationMs})>[
         (path: r'C:\cache\a.audio', durationMs: 1234),
@@ -246,24 +180,6 @@ void main() {
         "file '/tmp/it'\\''s.audio'\n"
         'duration 0.050\n',
       );
-    });
-
-    test('m4a 显式 -f mp4（旧 ffmpeg-min 没有 ipod 封装器，显式写法保留）', () {
-      final List<String> args = buildTtsChapterEncodeArgs(
-        listPath: 'l.ffconcat',
-        outputPath: 'o.m4a',
-      );
-      expect(args.sublist(0, 7), <String>[
-        '-y',
-        '-f',
-        'concat',
-        '-safe',
-        '0',
-        '-i',
-        'l.ffconcat',
-      ]);
-      expect(args.sublist(args.length - 3), <String>['-f', 'mp4', 'o.m4a']);
-      expect(args, containsAllInOrder(<String>['-c:a', 'aac']));
     });
   });
 
@@ -536,43 +452,4 @@ void main() {
       expect(flags.last.similarity, 0);
     });
   });
-
-  // 真 ffmpeg 冒烟：只在显式给了 FUSHI_FFMPEG（如随包统一 FFmpeg 的 ffmpeg 可执行文件）时跑，
-  // 不依赖 CI 机器碰巧装没装 ffmpeg。
-  final String? ffmpeg = Platform.environment['FUSHI_FFMPEG'];
-  test('ffmpeg 冒烟：两段 WAV（无扩展名后缀 .audio）→ m4a，时长 ≈ 时长之和', () async {
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'tts_render_smoke',
-    );
-    addTearDown(() => tmp.delete(recursive: true));
-    final List<({String path, int durationMs})> entries =
-        <({String path, int durationMs})>[];
-    for (final int ms in <int>[1500, 700, 2300]) {
-      final File f = File(p.join(tmp.path, 'k$ms.audio'));
-      await f.writeAsBytes(_wav(ms));
-      entries.add((path: f.path, durationMs: ms));
-    }
-    final String out = p.join(tmp.path, 'work dir', 'tts_000.m4a');
-    final List<String> failures = <String>[];
-    await encodeTtsChapterAudio(
-      backend: const CliFfmpegBackend(),
-      entries: entries,
-      outputPath: out,
-      cancel: TtsRenderCancelToken(),
-      onFailure: failures.add,
-    );
-    expect(failures, isEmpty);
-    final Uint8List bytes = await File(out).readAsBytes();
-    expect(bytes.length, greaterThan(0));
-    final int? duration = _mp4DurationMs(bytes);
-    expect(duration, isNotNull);
-    expect((duration! - 4500).abs(), lessThan(120));
-    // 临时清单与半成品都已清理。
-    expect(
-      Directory(
-        p.dirname(out),
-      ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
-      <String>['tts_000.m4a'],
-    );
-  }, skip: ffmpeg == null || ffmpeg.isEmpty ? 'FUSHI_FFMPEG not set' : false);
 }

@@ -106,6 +106,96 @@ void main() {
       }
     });
 
+    // BUG-6497: what the system must let the worker's session do.
+    test('directory links, DPAPI and WMI, by the code that uses them', () {
+      expect(
+        caps(
+          'void main() { Li'
+          'nk(a).createSync(b); }',
+        ),
+        <String>{'dir-links'},
+      );
+      expect(
+        caps(
+          "void main() { $launch('cmd', ['/c', 'mk"
+          "link', '/J']); }",
+        ),
+        <String>{'dir-links'},
+      );
+      expect(
+        caps(
+          "void main() { $launch('sh', ['-c', 'cmd /c mk"
+          "link /J a b']); }",
+        ),
+        <String>{'dir-links'},
+      );
+      expect(
+        caps(
+          "void main() { print('mk"
+          "link /J a b'); }",
+        ),
+        isEmpty,
+        reason: 'text of a file that starts nothing',
+      );
+      expect(
+        caps(
+          'void main() { const WindowsSecureStorage'
+          'File().encode(x); }',
+        ),
+        <String>{'dpapi'},
+      );
+      expect(
+        caps(
+          'void main() { process'
+          'Table(); }',
+        ),
+        <String>{'wmi'},
+      );
+      expect(
+        caps(
+          '// Li'
+          "nk(a)\nvoid main() { print('Li"
+          "nk(a)'); }",
+        ),
+        isEmpty,
+      );
+    });
+
+    test('what a shell script it runs cannot do without', () {
+      final Map<String, Set<String>> scripts =
+          distScriptCapabilities(<String, String>{
+            'tool/publish.sh': 'set -e\nid="\$(python3 - <<PY\nPY\n)"\n',
+            'tool/outer.sh': 'bash "\$here/publish.sh" # node\n',
+            'tool/asks.sh':
+                'if command -v node >/dev/null; then node x; fi\n'
+                'ffmpeg -version > /dev/null 2>&1 || exit 0\n',
+            'a/build.sh': 'node x\n',
+            'b/build.sh': 'node x\n',
+          });
+      expect(scripts['tool/publish.sh'], <String>{'python', 'python3'});
+      expect(scripts['tool/outer.sh'], scripts['tool/publish.sh']);
+      expect(scripts['tool/asks.sh'], isEmpty);
+      Set<String> of(String src) =>
+          scanSuiteRequirement(src, scripts: scripts).capabilities;
+      expect(
+        of("void main() { $launch(bash, ['../tool/publish.sh']); }"),
+        <String>{'python', 'python3'},
+      );
+      expect(
+        of("void main() { $launch('git', []); print('tool/publish.sh'); }"),
+        isEmpty,
+        reason: 'it starts no shell: it reads the script',
+      );
+      expect(
+        of("void main() { $launch(bash, ['build.sh']); }"),
+        isEmpty,
+        reason: 'which one is not known',
+      );
+      expect(of("void main() { $launch(bash, ['a/build.sh']); }"), <String>{
+        'node',
+      });
+    });
+
     test('programs started by a literal name, last path segment', () {
       expect(
         distProgramsStartedByName(

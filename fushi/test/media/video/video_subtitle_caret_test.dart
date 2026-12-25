@@ -175,6 +175,46 @@ void main() {
       expect(t2.caretAnchorEntry(), 0);
     });
 
+    for (final bool hidden in <bool>[false, true]) {
+      testWidgets('播放中主字幕${hidden ? '隐藏' : '模糊'}、副字幕可见：开了光标会话锚点才在主字幕上', (
+        tester,
+      ) async {
+        final VideoPlayerController c = VideoPlayerController();
+        addTearDown(c.dispose);
+        c.setCues(<AudioCue>[_cue('あいう', 0, 6000)]);
+        c.setSecondaryCues(<AudioCue>[_cue('xy', 0, 6000)]);
+        c.debugUpdateCueForPosition(1000);
+        // 暂停是异步的：进入那一刻与下一帧播放器都仍报「在播」。
+        c.debugSetIsPlayingForTesting(true);
+        final VideoSubtitleHitTester hitTester = VideoSubtitleHitTester();
+        Future<void> pump({required bool session}) => tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: VideoSubtitleOverlay(
+                controller: c,
+                hitTester: hitTester,
+                blurEnabled: !hidden,
+                subtitleHidden: hidden,
+                lookupPopupVisible: session,
+              ),
+            ),
+          ),
+        );
+        String? anchored() =>
+            hitTester.caretHitAt(hitTester.caretAnchorEntry())?.sentence;
+
+        await pump(session: false);
+        expect(anchored(), 'xy', reason: '会话没开时主字幕遮着，只有副字幕可选');
+
+        await pump(session: true);
+        expect(anchored(), 'あいう', reason: '会话一开主字幕就让位，锚点落主字幕');
+        expect(
+          hitTester.caretHitAt(hitTester.caretAnchorEntry())?.graphemeIndex,
+          0,
+        );
+      });
+    }
+
     testWidgets('无字幕在屏：锚点 -1（页面据此拒绝进入并提示）', (tester) async {
       final VideoPlayerController c = VideoPlayerController();
       addTearDown(c.dispose);
@@ -344,6 +384,38 @@ void main() {
   /// 不做全文件模糊 contains）。
   group('⑥ 光标会话收尾 / 扳机放行 源码接线守卫', () {
     final String src = readVideoFushiSource();
+
+    test('进入选词光标：先开会话暂停、等一帧新登记表，再取锚点（BUG-6480）', () {
+      final String open = _sliceSource(
+        src,
+        'Future<bool> _openSubtitleCaretSession(',
+        '/// 把光标放到当前登记表的锚点字符',
+      );
+      final int hold = open.indexOf(
+        '_playbackHolds.acquire(PlaybackHoldReason.caret, pause: true)',
+      );
+      final int surface = open.indexOf(
+        '_videoCaret.surface = CaretSurface.video',
+      );
+      final int frame = open.indexOf(
+        'await WidgetsBinding.instance.endOfFrame',
+      );
+      final int anchor = open.indexOf('_anchorSubtitleCaret()');
+      expect(hold, isNonNegative);
+      expect(surface, greaterThan(hold));
+      expect(frame, greaterThan(surface));
+      expect(anchor, greaterThan(frame), reason: '播放中主字幕遮着时先取锚点，光标会钉在副字幕上');
+      expect(
+        open.substring(anchor),
+        contains('_finishSubtitleCaretSession(resume: true)'),
+        reason: '没有可选字符要放手暂停，不能把视频卡在停住的状态',
+      );
+      expect(
+        'caretAnchorEntry()'.allMatches(src).length,
+        1,
+        reason: '取锚点只许有 _anchorSubtitleCaret 这一处',
+      );
+    });
 
     test('_exitSubtitleCaret 与「surface 被悄悄清空」共用同一个收尾出口', () {
       final String exit = _sliceSource(

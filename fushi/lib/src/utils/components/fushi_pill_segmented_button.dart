@@ -31,8 +31,14 @@ class FushiPillSegmentedButton<T> extends SegmentedButton<T> {
     super.multiSelectionEnabled,
     super.emptySelectionAllowed,
     super.style,
+    this.tonal = false,
     super.key,
   }) : super(showSelectedIcon: false);
+
+  /// 柔和样式：选中段用 secondaryContainer，轨道只留细边、不铺底——两者亮度只差几档，
+  /// 铺了底就分不出选中（见 [fushiPillSegmentSelectedFill]）。给常驻在内容旁边的开关用。
+  /// 墨水屏不分样式。
+  final bool tonal;
 
   /// 段高（与浏览页二级页签同高）。
   static const double segmentHeight = 36;
@@ -86,6 +92,7 @@ class _FushiPillSegmentedButtonState<T> extends State<SegmentedButton<T>> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
     final bool eink = isEinkTheme(context);
+    final bool tonal = _w.tonal && !eink;
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     final TextStyle base = (theme.textTheme.labelLarge ?? const TextStyle())
         .copyWith(height: 1.2);
@@ -96,7 +103,9 @@ class _FushiPillSegmentedButtonState<T> extends State<SegmentedButton<T>> {
       final Color fg = !enabled
           ? cs.onSurface.withValues(alpha: 0.38)
           : on
-          ? fushiPillSegmentSelectedForeground(cs, eink: eink)
+          ? tonal
+                ? cs.onSecondaryContainer
+                : fushiPillSegmentSelectedForeground(cs, eink: eink)
           : cs.onSurfaceVariant;
       final Widget content = IconTheme.merge(
         data: IconThemeData(color: fg, size: FushiPillSegmentedButton.iconSize),
@@ -138,12 +147,14 @@ class _FushiPillSegmentedButtonState<T> extends State<SegmentedButton<T>> {
         ),
         alignment: Alignment.center,
         decoration: ShapeDecoration(
-          color: fushiPillSegmentFill(
-            cs,
-            selected: on,
-            enabled: enabled,
-            eink: eink,
-          ),
+          color: tonal && enabled
+              ? cs.secondaryContainer.withValues(alpha: on ? 1 : 0)
+              : fushiPillSegmentFill(
+                  cs,
+                  selected: on,
+                  enabled: enabled,
+                  eink: eink,
+                ),
           shape: StadiumBorder(side: BorderSide.none),
         ),
         child: content,
@@ -176,9 +187,13 @@ class _FushiPillSegmentedButtonState<T> extends State<SegmentedButton<T>> {
       decoration: ShapeDecoration(
         // 轨道 = surfaceContainerHigh（设计令牌的 search 面，与浏览页二级页签
         // 胶囊框同一角色）。
-        color: FushiDesignTokens.of(context).surfaces.search,
+        color: tonal ? null : FushiDesignTokens.of(context).surfaces.search,
         shape: StadiumBorder(
-          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+          side: eink
+              ? BorderSide(color: cs.outline)
+              : tonal
+              ? BorderSide(color: cs.outlineVariant)
+              : BorderSide.none,
         ),
       ),
       child: Padding(

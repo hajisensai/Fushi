@@ -56,7 +56,9 @@ void main() {
           secondary: 'secondary line',
         ),
         documentTitle: 'title',
+        subtitleTimings: '[{"text":"x","start":0.0,"end":1.0}]',
         coverPath: cover.path,
+        nsfwCover: true,
         sentenceAudioPath: sentence.path,
         sentenceOffset: 8,
         source: AnkiMiningSource.book,
@@ -96,12 +98,14 @@ void main() {
       expect(restored.sentence, context.sentence);
       expect(restored.cueSentence, context.cueSentence);
       expect(restored.subtitleTracks, context.subtitleTracks);
+      expect(restored.subtitleTimings, context.subtitleTimings);
       expect(restored.documentTitle, context.documentTitle);
       expect(restored.sentenceOffset, context.sentenceOffset);
       expect(restored.source, context.source);
       expect(restored.bookTitleTag, context.bookTitleTag);
       expect(restored.collectionTag, context.collectionTag);
       expect(restored.charPositionText, context.charPositionText);
+      expect(restored.nsfwCover, isTrue);
       expect(restored.originalSentenceAudioMissed, isTrue);
       expect(restored.clipStartMs, context.clipStartMs);
       expect(restored.clipEndMs, context.clipEndMs);
@@ -137,8 +141,10 @@ void main() {
       await store.savePatch(
         original: original,
         fields: <String, String>{'Sentence': 'new'},
+        nsfwCover: true,
       );
       final SourceReviewDraft draft = (await store.read(sourceId))!;
+      expect(draft.patch!.nsfwCover, isTrue);
       expect(draft.patch!.original.fields, original.fields);
       expect(draft.patch!.fields, <String, String>{'Sentence': 'new'});
       expect(draft.mining!.context.sentence, 'new');

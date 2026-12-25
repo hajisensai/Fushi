@@ -192,7 +192,7 @@
   "settings_navigation_summary": "Modules, barre inférieure, page de démarrage et historique de navigation",
   "settings_navigation_title": "Navigation et accueil",
   "settings_nsfw_blur_card_images": "Flouter aussi les images des cartes",
-  "settings_nsfw_blur_card_images_hint": "Les cartes créées depuis un livre ou un manga NSFW reçoivent une couverture ou une image de page floutée. C’est l’image floutée qui est enregistrée dans la carte : désactiver NSFW plus tard ne restaure pas les cartes déjà créées.",
+  "settings_nsfw_blur_card_images_hint": "Les images des cartes créées depuis des livres, mangas et musiques NSFW restent floutées. Touchez-en une pour voir l’original ; elle est de nouveau floutée une fois fermée. La carte conserve l’image originale, et seuls les modèles de carte Lapis et Fushi la floutent.",
   "settings_nsfw_blur_covers": "Flouter les couvertures NSFW",
   "settings_nsfw_blur_covers_hint": "Les couvertures des titres marqués NSFW (menu d’appui long › NSFW ; jeux : Titre pour adultes) et de tout ce qui se trouve dans une collection NSFW sont floutées dans la bibliothèque et sur les cartes « Continuer ».",
   "settings_number_input_edit": "Saisir une valeur",

@@ -721,16 +721,6 @@ abstract final class FushiTtsMethods {
       FushiAndroidEngine.srsWriteHost,
     },
   );
-  static const FushiTtsMethod listLocalAudioSources = FushiTtsMethod._(
-    'listLocalAudioSources',
-    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
-    androidEngines: <FushiAndroidEngine>{
-      FushiAndroidEngine.main,
-      FushiAndroidEngine.popup,
-      FushiAndroidEngine.secondScreen,
-      FushiAndroidEngine.srsWriteHost,
-    },
-  );
   static const FushiTtsMethod queryLocalAudio = FushiTtsMethod._(
     'queryLocalAudio',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
@@ -834,7 +824,6 @@ abstract final class FushiTtsMethods {
   static const List<FushiTtsMethod> values = <FushiTtsMethod>[
     playUrl,
     setLocalAudioDb,
-    listLocalAudioSources,
     queryLocalAudio,
     extractLocalAudio,
     playFile,

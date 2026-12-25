@@ -22,9 +22,13 @@ class SourceReviewPatchDraft {
   SourceReviewPatchDraft({
     required this.original,
     required Map<String, String> fields,
+    this.nsfwCover = false,
   }) : fields = Map<String, String>.unmodifiable(fields);
   final AnkiSourceNote original;
   final Map<String, String> fields;
+
+  /// 见 [AnkiMiningContext.nsfwCover]。
+  final bool nsfwCover;
 }
 
 class SourceReviewDraft {
@@ -107,6 +111,7 @@ class SourceReviewDraftStore {
   Future<SourceReviewDraft> savePatch({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
     String? peerUrl,
     String? peerIdentity,
   }) => _locked(original.sourceId, (Directory directory) async {
@@ -125,7 +130,11 @@ class SourceReviewDraftStore {
       peerIdentity:
           _validatedPeerIdentity(peerIdentity) ?? previous?.peerIdentity,
       mining: previous?.mining,
-      patch: SourceReviewPatchDraft(original: original, fields: fields),
+      patch: SourceReviewPatchDraft(
+        original: original,
+        fields: fields,
+        nsfwCover: nsfwCover,
+      ),
     );
     await directory.create(recursive: true);
     await _commit(directory, draft);
@@ -347,6 +356,7 @@ class SourceReviewDraftStore {
           'patch': <String, dynamic>{
             'original': encodeRemoteSourceNote(patch.original),
             'fields': patch.fields,
+            if (patch.nsfwCover) 'nsfwCover': true,
           },
       };
 
@@ -390,6 +400,7 @@ class SourceReviewDraftStore {
       patch = SourceReviewPatchDraft(
         original: original,
         fields: decodeRemoteSourceFields(patchJson['fields']),
+        nsfwCover: patchJson['nsfwCover'] == true,
       );
     }
     if (mining == null && patch == null) {
@@ -415,6 +426,7 @@ class SourceReviewDraftStore {
           'subtitleTracks': tracks.toJson(),
         'documentTitle': context.documentTitle,
         'coverPath': context.coverPath,
+        if (context.nsfwCover) 'nsfwCover': true,
         'sentenceAudioPath': context.sentenceAudioPath,
         if (context.originalSentenceAudioMissed)
           'originalSentenceAudioMissed': true,
@@ -429,6 +441,8 @@ class SourceReviewDraftStore {
         'charPositionText': context.charPositionText,
         'clipStartMs': context.clipStartMs,
         'clipEndMs': context.clipEndMs,
+        if (context.subtitleTimings.isNotEmpty)
+          'subtitleTimings': context.subtitleTimings,
         'sourceLink': context.sourceLink?.toUri().toString(),
         'sourceUrl': context.sourceUrl,
       };
@@ -448,6 +462,7 @@ class SourceReviewDraftStore {
       subtitleTracks: SubtitleTrackTexts.fromJson(json['subtitleTracks']),
       documentTitle: json['documentTitle'] as String?,
       coverPath: json['coverPath'] as String?,
+      nsfwCover: json['nsfwCover'] == true,
       sentenceAudioPath: json['sentenceAudioPath'] as String?,
       originalSentenceAudioMissed: json['originalSentenceAudioMissed'] == true,
       synchronizedVideo: json['synchronizedVideo'] == true,
@@ -461,6 +476,7 @@ class SourceReviewDraftStore {
       charPositionText: json['charPositionText'] as String?,
       clipStartMs: json['clipStartMs'] as int?,
       clipEndMs: json['clipEndMs'] as int?,
+      subtitleTimings: json['subtitleTimings'] as String? ?? '',
       sourceLink: link,
       // 旧草稿没有这个键 → null（与改版前一致）。
       sourceUrl: json['sourceUrl'] as String?,

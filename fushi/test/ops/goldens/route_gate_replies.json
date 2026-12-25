@@ -62,6 +62,10 @@
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
   },
+  "GET /api/admin/audiobook-packages/tasks/:id": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
+  },
   "GET /api/admin/book/scrape": {
     "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
     "both": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削"
@@ -294,6 +298,10 @@
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
+  "GET /api/admin/srs/lookup/exposures": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
   "GET /api/admin/srs/notes": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
@@ -441,6 +449,10 @@
   "GET /api/admin/web/history": {
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/audiobook-packages/tasks/:id/cancel": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
   },
   "POST /api/admin/book/collections/:id/scrape-art": {
     "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
@@ -777,6 +789,11 @@
   },
   "POST /api/admin/music/player/previous": {
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/playlists/sort": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
   },
   "POST /api/admin/music/plugins/inspect": {

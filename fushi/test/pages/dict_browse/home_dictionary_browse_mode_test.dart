@@ -347,6 +347,41 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('宽屏翻阅中拉窄窗口，接着翻阅；退回查词后再拉宽不跳回翻阅', (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 900);
+      addTearDown(tester.view.reset);
+      final _BrowseModeAppModel appModel = _BrowseModeAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
+      await tester.pumpWidget(_wrap(appModel));
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('dict_browse_mode_browse')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final Finder list = find.byKey(
+        const ValueKey<String>('dict_browse_compact_list_page'),
+      );
+
+      tester.view.physicalSize = const Size(400, 860);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(list, findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(list, findsNothing);
+      tester.view.physicalSize = const Size(1400, 900);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(DictBrowseSession.lastWideMode, DictionaryPageMode.lookup);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('窄屏：默认打开翻阅时直接以候选页为根', (WidgetTester tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(400, 860);

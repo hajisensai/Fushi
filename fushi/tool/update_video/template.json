@@ -1,0 +1,41 @@
+{
+  "version": "X.Y.Z",
+  "scenes": "uv-home,uv-manga,uv-video,uv-srs",
+  "accent": "#7C4DFF",
+  "fonts": {
+    "regular": "C:/Windows/Fonts/MiSans-Regular.otf",
+    "bold": "C:/Windows/Fonts/msyhbd.ttc"
+  },
+  "segments": [
+    {"type": "card", "title": "Fushi X.Y.Z", "subtitle": "正式版更新", "seconds": 3.5, "logo": true},
+    {"type": "clip", "file": "uv-home.mp4", "tag": "首页", "caption": "【待填】"},
+    {"type": "clip", "file": "uv-manga.mp4", "tag": "漫画", "caption": "【待填】", "vertical": {"x": 0.3, "w": 0.7}},
+    {"type": "clip", "file": "uv-video.mp4", "tag": "视频", "caption": "【待填】", "captionPos": "top", "stillAt": 6},
+    {"type": "clip", "file": "uv-srs.mp4", "tag": "复习", "caption": "【待填】"},
+    {"type": "flash", "secondsEach": 2.6, "chapter": "更多功能", "items": [
+      ["【待填】", "【待填】"]
+    ]},
+    {"type": "card", "title": "更新前请注意", "subtitle": "【待填，没有就删掉这一段】", "seconds": 4, "skipOn": ["vertical", "xiaohongshu"]},
+    {"type": "card", "title": "fushi.moe", "subtitle": "完整更新公告见应用内「本版新内容」", "seconds": 4, "logo": true, "skipOn": ["vertical"]},
+    {"type": "card", "title": "Fushi", "subtitle": "搜名字就能找到", "seconds": 3, "logo": true, "skipOn": ["horizontal"]}
+  ],
+  "publish": {
+    "cover": {"headline": "【待填】", "accent": "【待填】", "clip": "uv-home.mp4", "at": 5, "focus": 0.5},
+    "bilibili": {
+      "title": "Fushi X.Y.Z 更新：【待填】",
+      "intro": "【待填】",
+      "notes": "画面均为实机录屏。\n素材：【待填】\nBGM：【待填】",
+      "links": ["官网：https://fushi.moe", "下载：https://github.com/hajisensai/Fushi/releases"]
+    },
+    "xiaohongshu": {
+      "title": "【待填】",
+      "body": "【待填：先说具体场景，再说怎么用；下载只写「搜 Fushi 就能找到」】",
+      "topics": ["日语学习", "看番学日语", "日语自学"]
+    },
+    "douyin": {
+      "title": "【待填】",
+      "body": "【待填】",
+      "topics": ["日语学习", "看番学日语"]
+    }
+  }
+}

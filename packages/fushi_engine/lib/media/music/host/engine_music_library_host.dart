@@ -20,6 +20,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/disc/music_disc_media.dart'
     show isMusicDiscTitlePath, musicDvdDemuxerSource;
 import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
@@ -430,7 +431,7 @@ class EngineMusicLibraryHost {
     final Set<String> hidden = await _ids(db, _hiddenPlaylists);
     return _page(
       <RemoteMusicPlaylist>[
-        for (final MusicPlaylistRow pl in await db.listMusicPlaylists())
+        for (final MusicPlaylistRow pl in await listMusicPlaylistsSorted(db))
           if (!hidden.contains(pl.playlistUid))
             _playlistDto(pl, counts[pl.playlistUid]),
       ],
@@ -513,7 +514,7 @@ class EngineMusicLibraryHost {
               ..limit(cap))
             .get();
     final List<RemoteMusicPlaylist> playlists = <RemoteMusicPlaylist>[
-      for (final MusicPlaylistRow pl in await db.listMusicPlaylists())
+      for (final MusicPlaylistRow pl in await listMusicPlaylistsSorted(db))
         if (!hidden.contains(pl.playlistUid) && hit(pl.name))
           _playlistDto(pl, null),
     ].take(cap).toList();

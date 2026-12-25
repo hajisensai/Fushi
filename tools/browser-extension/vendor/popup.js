@@ -42,7 +42,10 @@ function __fushiThemedOverlayParent(){
 function __fushiVisibleViewportHeight(){
     var h = window.innerHeight || document.documentElement.clientHeight || 0;
     var v = Number(window.__fushiVisibleViewportHeightPx);
-    return (isFinite(v) && v > 0 && (h <= 0 || v < h)) ? v : h;
+    var visible = (isFinite(v) && v > 0 && (h <= 0 || v < h)) ? v : h;
+    // 宿主自己的悬浮控件压住的底部一截（手机查词页的悬浮底栏，__fushiSetBottomCover）也不可见。
+    var cover = Number(window.__fushiBottomCoverPx);
+    return (isFinite(cover) && cover > 0) ? Math.max(0, visible - cover) : visible;
 }
 /* 词典改名（v95）：把**真名**翻成用户起的显示名，只用于渲染给人看的文本。
    宿主在 popup_settings_injection 注入 window.dictionaryDisplayNames = {真名: 显示名}，
@@ -1162,6 +1165,16 @@ const ICON_PATHS = {
     // expand_less / expand_more（搜索条的上一处 / 下一处）
     chevronUp: 'M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z',
     chevronDown: 'M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z',
+    // keyboard_double_arrow_up / keyboard_double_arrow_down（上 / 下一个词条）
+    navEntryPrev: 'M6 17.59L7.41 19 12 14.42 16.59 19 18 17.59l-6-6zM6 11l1.41 1.41L12 7.83l4.59 4.58L18 11l-6-6z',
+    navEntryNext: 'M18 6.41L16.59 5 12 9.58 7.41 5 6 6.41l6 6zM18 13l-1.41-1.41L12 16.17l-4.59-4.58L6 13l6 6z',
+    // vertical_align_top / vertical_align_bottom（到顶 / 到底）
+    navTop: 'M8 11h3v10h2V11h3l-4-4-4 4zM4 3v2h16V3H4z',
+    navBottom: 'M16 13h-3V3h-2v10H8l4 4 4-4zM4 19v2h16v-2H4z',
+    // more_horiz（放不下时收进菜单）
+    navMore: 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+    // unfold_more（矮视口里展开整排）
+    navExpand: 'M12 5.83L15.17 9l1.41-1.41L12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15l-1.41 1.41L12 21l4.59-4.59L15.17 15 12 18.17z',
     // search_off（查完为空的 M3E 空态色块图标；取代旧的彩色 emoji 放大镜）
     searchOff: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3 6.08 3 3.28 5.64 3.03 9h2.02C5.3 6.75 7.18 5 9.5 5 11.99 5 14 7.01 14 9.5S11.99 14 9.5 14c-.17 0-.33-.03-.5-.05v2.02c.17.02.33.03.5.03 1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM6.47 10.82L4 13.29 1.53 10.82l-.71.71L3.29 14 .82 16.47l.71.71L4 14.71l2.47 2.47.71-.71L4.71 14l2.47-2.47z',
 };
@@ -1205,6 +1218,13 @@ const APPLE_ICON_PATHS = {
     chevronUp: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z' },
     // chevron.down（搜索条的下一处）
     chevronDown: { viewBox: '-98 -22 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' },
+    // 跳转按钮排：chevron.up / chevron.down 叠两层 = 上 / 下一个词条，加杆与横线 = 到顶 / 到底。
+    navEntryPrev: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', transform: 'translate(0 -95)', badge: { transform: 'translate(0 95)', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z' } },
+    navEntryNext: { viewBox: '-98 -22 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z', transform: 'translate(0 -95)', badge: { transform: 'translate(0 95)', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' } },
+    navTop: { viewBox: '-98 -4 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', badge: { transform: 'translate(0 0)', d: 'M37 88H335Q352 88 352 105Q352 122 335 122H37Q20 122 20 105Q20 88 37 88ZM169 200H203V455Q203 472 186 472Q169 472 169 455Z' } },
+    navBottom: { viewBox: '-98 -40 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z', badge: { transform: 'translate(0 0)', d: 'M37 402H335Q352 402 352 419Q352 436 335 436H37Q20 436 20 419Q20 402 37 402ZM169 324V69Q169 52 186 52Q203 52 203 69V324Z' } },
+    navMore: { viewBox: '-98 -22 568 568', d: 'M18 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM152 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM286 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0z' },
+    navExpand: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', transform: 'translate(0 -110)', badge: { transform: 'translate(0 110)', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' } },
     // search
     searchOff: { viewBox: '-82 -22 568 568', d: 'M165 388Q97 388 48.5 339.5Q0 291 0.0 223.0Q0 155 48.5 106.5Q97 58 165.0 58.0Q233 58 281.5 106.5Q330 155 330 223Q330 278 296 323L397 424Q404 431 404 441Q404 452 397.0 459.0Q390 466 380 466Q369 466 362 459L261 357Q217 388 165 388ZM74.0 314.0Q112 352 165.0 352.0Q218 352 256.0 314.0Q294 276 294.0 223.0Q294 170 256.0 132.0Q218 94 165.0 94.0Q112 94 74.0 132.0Q36 170 36.0 223.0Q36 276 74.0 314.0Z' },
     // checkmark
@@ -1267,6 +1287,8 @@ window.__fushiRefreshIcons = function () {
             button.innerHTML = iconSvg(button.dataset.icon);
         }
     });
+    // app 内的底部跳转按钮排挂在词条容器之外，单独重盖。
+    if (typeof window.__fushiNavRefreshIcons === 'function') window.__fushiNavRefreshIcons();
     // 远端词典角标（__fushiRemoteDictGlyph）没有 data-icon，同样按当前设计系统重建。
     root.querySelectorAll('.dict-remote-glyph').forEach(glyph => {
         glyph.replaceWith(__fushiRemoteDictGlyph());
@@ -3394,11 +3416,13 @@ async function updateEntry(note, expression, reading, frequencies, pitches, rule
 // [openChooser]（反馈 E0sdqm4h-F / PR #2980 审查）：true = 用户用的是「管理」手势（右键 / 长按 /
 // 菜单键 ✓），宿主必须弹选择单；false = 单击，「允许重复」开着时宿主直接再制一张。意图走
 // 第二个桥参数，不混进制卡 payload。
-async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides) {
+// [buttonLabel]：点的是哪颗制卡方案按钮（操作单顶上写它的名字与牌组，拍板台 pr5389b）。
+async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides, buttonLabel) {
     const fields = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
-    return await __fushiPopupBridge.callHandler(
-        'minedCardAction', fields, { openChooser: openChooser === true });
+    const intent = { openChooser: openChooser === true };
+    if (buttonLabel) intent.buttonLabel = buttonLabel;
+    return await __fushiPopupBridge.callHandler('minedCardAction', fields, intent);
 }
 
 // BUG-3492：卡还在后台写入 Anki（按钮显示「已加入」）时的覆盖请求。宿主收下后排到那次
@@ -3438,6 +3462,7 @@ const MINED_ACTION_OPEN_CLASS = 'mined-action-open';
 //   - 键盘：按钮聚焦时 ContextMenu 键 / Shift+F10（打开后焦点进菜单首项）。
 // [isActive]：此刻是否提供次级菜单（未制卡的「+」不提供，原生菜单与单击照常）。
 // [isOpen]：菜单已开着时右键只吞原生菜单、不重复打开。
+// [isActive](e)：这一下按压归不归次级动作（e = 触发它的 pointer / contextmenu / 键盘事件）。
 // [open]({focusFirst})：打开次级菜单；可以是 async——返回的 Promise 由这里统一接住，失败经
 //   __fushiReportJsError 按「secondaryAction」上报，调用方不必各自处理（也不许丢掉返回值）。
 // 新增「长按 / 右键」次级动作的弹窗按钮一律走这里，不再自己挂 pointerdown 计时。
@@ -3469,12 +3494,12 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
         // 长按后有的内核不再派发 click：残留的吞点击标记在下一次按下时作废。
         delete button.dataset.fushiSuppressClick;
         cancelPress();
-        if (!isPopupLongPressPointer(e) || !active()) return;
+        if (!isPopupLongPressPointer(e) || !active(e)) return;
         pressStart = { x: e.clientX, y: e.clientY };
         pressTimer = setTimeout(() => {
             pressTimer = 0;
             pressStart = null;
-            if (!active()) return;
+            if (!active(e)) return;
             button.dataset.fushiSuppressClick = '1';
             void invokeOpen({ focusFirst: false });
         }, POPUP_LONG_PRESS_MS);
@@ -3490,7 +3515,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
     button.addEventListener('pointercancel', cancelPress);
     button.addEventListener('pointerleave', cancelPress);
     button.addEventListener('contextmenu', (e) => {
-        if (!active()) return;
+        if (!active(e)) return;
         e.preventDefault();
         e.stopPropagation();
         // 长按计时已经打开过 / 菜单正开着：只吞掉原生菜单，不重复打开。
@@ -3503,7 +3528,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
     });
     button.addEventListener('keydown', (e) => {
         const isMenuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
-        if (!isMenuKey || !active()) return;
+        if (!isMenuKey || !active(e)) return;
         e.preventDefault();
         e.stopPropagation();
         void invokeOpen({ focusFirst: true });
@@ -3513,11 +3538,14 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
 // 反馈 E0sdqm4h-F / PR #2980 审查：已制卡 ✓ 的「管理」手势（右键 / 长按 / 菜单键，手势本身
 // 见 bindPopupSecondaryActionTriggers）永远弹覆写 / 新增 / 查看的选择单。单击在「允许重复」
 // 开着时直接新增，覆写指定旧卡 / 查看就只剩这条入口，所以它对所有宿主、不论设置都在。
-// 未制卡（+）时不拦，原生菜单照常。
+// 未制卡（+）时不拦，原生菜单照常——除了带详情的方案按钮的**触屏**长按（拍板台 pr5389b）：
+// 触屏没有悬停，长按把「这颗按钮做什么」的提示钉住，松手不制卡，再点一下才制。
 function bindMinedCardManageTriggers(button, openManage) {
+    const touch = (e) => !!e && (e.pointerType === 'touch' || e.pointerType === 'pen');
     bindPopupSecondaryActionTriggers(button, {
-        isActive: () => button.dataset.mined === '1' && button.dataset.mining !== '1',
-        open: () => openManage(),
+        isActive: (e) => (button.dataset.mined === '1' && button.dataset.mining !== '1') ||
+            (button.dataset.mining !== '1' && touch(e) && __fushiTipDetailsOf(button) !== null),
+        open: () => (button.dataset.mined === '1' ? openManage() : __fushiShowButtonTip(button, { pinned: true })),
     });
 }
 
@@ -3706,6 +3734,14 @@ function showMinedCardActionPanel(matches, options) {
             className: 'mined-action-title',
             textContent: window.i18nMinedCardTitle || '卡片已在 Anki 中',
         }));
+        if (options && options.target) {
+            panel.appendChild(el('div', { className: 'mined-action-target' }, [
+                el('strong', { textContent: options.target.label }),
+                el('span', {
+                    textContent: [options.target.deckLabel, options.target.deck].join(' '),
+                }),
+            ]));
+        }
         const subtitle = (matches.length > 1)
             ? (window.i18nMinedMultipleMatches || '{count} 张匹配的卡片')
                 .replace('{count}', String(matches.length))
@@ -4649,7 +4685,7 @@ async function openWordInAnki(button, expression, reading) {
 //                    带 allowDuplicate 直接再制一张。
 async function runInPageMinedCardAction(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText,
-        openChooser, miningOverrides) {
+        openChooser, miningOverrides, target) {
     let matches = await findMinedMatches(expression, reading, openChooser, miningOverrides);
     if (matches === MINED_TAP_MINE_NEW) {
         return { outcome: 'mineNew', result: { ankiConnect: false, note: null } };
@@ -4676,6 +4712,7 @@ async function runInPageMinedCardAction(
         return { outcome: 'fallthrough', result: { ankiConnect: false, note: null } };
     }
     const choice = await showMinedCardActionPanel(matches, {
+        target,
         mainDefinition: {
             dictionaries: mainDefinitionDictionariesFor(entryIndex),
             run: async (note, request) => {
@@ -5103,6 +5140,199 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     delete assetWaiters[data.id];
     waiter(typeof data.text === 'string' ? data.text : null);
   });
+  // 词典字体按需取（@font-face 的地址由父页面换成词典媒体的绝对 URL，不随 srcdoc 带来）。把这些声明
+  // 换成同样描述符、但必然加载失败的 FontFace：浏览器排版时要用哪一片就会去加载哪一片，失败即
+  // 说明用得上，这时才向父页面要字节。脚本后来加的字同样走这条路。同一个文件只取一次；一批都
+  // 到齐了再换上，只重排一次。
+  var fontFiles = {};
+  var fontReady = [];
+  var fontFaces = [];
+  // 与 fontFaces 对应的声明次序：样式表里拆出来的按原序号，其余（正文自带的样式表）排在它们后面。
+  var fontOrder = new Map();
+  var fontTail = 1e6;
+  var pendingFonts = 0;
+  var fontSeq = 0;
+  var fontWaiters = {};
+  function settleFonts() {
+    if (pendingFonts > 0) return;
+    var ready = fontReady;
+    fontReady = [];
+    var swapped = false;
+    ready.forEach(function (item) {
+      try {
+        var at = fontFaces.indexOf(item.face);
+        document.fonts.delete(item.face);
+        fontFaces[at] = new FontFace(item.family, item.bytes, item.descriptors);
+        fontOrder.set(fontFaces[at], fontOrder.get(item.face));
+        swapped = true;
+      } catch (e) {}
+    });
+    if (swapped) orderFonts();
+    if (recheckFonts) recheckFonts();
+  }
+  // 同名字体的 unicode-range 重叠时后声明的优先：按原来的顺序整组重新登记。
+  function orderFonts() {
+    fontFaces.sort(function (a, b) { return fontOrder.get(a) - fontOrder.get(b); });
+    fontFaces.forEach(function (face) { document.fonts.delete(face); });
+    fontFaces.forEach(function (face) { document.fonts.add(face); });
+  }
+  function fontFile(url) {
+    if (!fontFiles[url]) {
+      fontFiles[url] = new Promise(function (resolve) {
+        fontSeq += 1;
+        fontWaiters[fontSeq] = resolve;
+        post({ type: 'font', id: fontSeq, url: url });
+      });
+    }
+    return fontFiles[url];
+  }
+  var fontAskedFor = new Set();
+  // [order]：排版才发现用得上的那条声明的序号（父页面记下，下一条提前要）；-1 = 不用报。
+  function fontWanted(face, family, descriptors, url, order) {
+    if (fontAskedFor.has(face)) return;
+    fontAskedFor.add(face);
+    if (order >= 0) post({ type: 'faceUsed', order: order });
+    pendingFonts += 1;
+    fontFile(url).then(function (bytes) {
+      pendingFonts -= 1;
+      if (bytes) fontReady.push({ face: face, family: family, descriptors: descriptors, bytes: bytes });
+      settleFonts();
+    });
+  }
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (event.source !== parent || !data || data.__fushiDictHost !== 1 || data.type !== 'font') return;
+    var waiter = fontWaiters[data.id];
+    if (!waiter) return;
+    delete fontWaiters[data.id];
+    waiter(data.data instanceof Uint8Array ? data.data : null);
+  });
+  function claimFonts(sheet) {
+    var given = sheet.ownerNode && sheet.ownerNode.getAttribute && sheet.ownerNode.getAttribute('data-fushi-faces');
+    var numbers = given ? given.split(',') : null;
+    var eager = new Set();
+    if (numbers) {
+      eager = new Set((sheet.ownerNode.getAttribute('data-fushi-eager') || '').split(','));
+      sheet.ownerNode.removeAttribute('data-fushi-faces');
+      sheet.ownerNode.removeAttribute('data-fushi-eager');
+    }
+    var rules = null;
+    try { rules = sheet.cssRules; } catch (e) { return; }
+    if (!rules) return;
+    var claimed = [];
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (rule.type !== 5) {
+        var media = rule.media && rule.media.mediaText;
+        if (rule.cssRules && rule.type !== 1 && (!media || matchMedia(media).matches)) claimFonts(rule);
+        continue;
+      }
+      var style = rule.style;
+      var src = style.getPropertyValue('src');
+      var own = new RegExp('url\\\\(\\\\s*["\\x27]?(image:[^"\\x27)]*)["\\x27]?\\\\s*\\\\)', 'i').exec(src);
+      if (!own) continue;
+      var descriptors = {};
+      [['style', 'font-style'], ['weight', 'font-weight'], ['stretch', 'font-stretch'],
+        ['unicodeRange', 'unicode-range'], ['featureSettings', 'font-feature-settings'],
+        ['display', 'font-display']].forEach(function (pair) {
+        var value = style.getPropertyValue(pair[1]);
+        if (value) descriptors[pair[0]] = value;
+      });
+      var family = style.getPropertyValue('font-family').trim().replace(new RegExp('^(["\\x27])(.*)\\\\1$'), '$2');
+      // 占位地址各不相同：WebKit 记住同一地址的失败，之后的同址字体不再派发失败。
+      try {
+        var face = new FontFace(family, src.replace(own[0], 'url("data:font/woff,' + fontFaces.length + '")'), descriptors);
+        face.loaded.then(null, fontWanted.bind(null, face, family, descriptors, own[1], numbers ? Number(numbers[i]) : -1));
+        document.fonts.add(face);
+        fontFaces.push(face);
+        fontOrder.set(face, numbers ? Number(numbers[i]) : fontTail++);
+        if (numbers && eager.has(numbers[i])) fontWanted(face, family, descriptors, own[1], -1);
+        claimed.push(i);
+      } catch (e) {}
+    }
+    for (var j = claimed.length - 1; j >= 0; j--) sheet.deleteRule(claimed[j]);
+  }
+  // 父页面只给了正文里的字用得上的字体声明（data-fushi-faces）；脚本写进来的新字按字补要。
+  var facesOnDemand = !!document.querySelector('style[data-fushi-faces]');
+  var facesAsked = new Set();
+  var facesSeq = 0;
+  var facesWaiters = {};
+  function wantFaces(text, done) {
+    var fresh = '';
+    if (facesOnDemand) {
+      new Set(text).forEach(function (ch) {
+        if (ch <= '\\u007f' || facesAsked.has(ch)) return;
+        facesAsked.add(ch);
+        fresh += ch;
+      });
+    }
+    if (!fresh) { if (done) done(); return; }
+    pendingFonts += 1;
+    facesSeq += 1;
+    facesWaiters[facesSeq] = done || function () {};
+    post({ type: 'faces', id: facesSeq, text: fresh });
+  }
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (event.source !== parent || !data || data.__fushiDictHost !== 1 || data.type !== 'faces') return;
+    var waiter = facesWaiters[data.id];
+    if (!waiter) return;
+    delete facesWaiters[data.id];
+    pendingFonts -= 1;
+    if (data.css) {
+      var style = document.createElement('style');
+      style.setAttribute('data-fushi-faces', data.order);
+      style.setAttribute('data-fushi-eager', data.eager);
+      style.textContent = data.css;
+      (document.head || document.documentElement).appendChild(style);
+      if (style.sheet) claimFonts(style.sheet);
+      orderFonts();
+    }
+    settleFonts();
+    waiter();
+  });
+  function claimAllFonts() {
+    if (typeof FontFace !== 'function' || !document.fonts) return;
+    for (var i = 0; i < document.styleSheets.length; i++) claimFonts(document.styleSheets[i]);
+  }
+  // 脚本后来写进来（或才显示出来）的字：WebKit 不会为它去加载脚本登记的字体，要明说一声
+  // （document.fonts.load）。每种字体的每个字只说一次。
+  var fontAsked = {};
+  var fontScanTimer = 0;
+  function askLateFonts() {
+    fontScanTimer = 0;
+    var wanted = {};
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var host = node.parentElement;
+      if (!host || !host.getClientRects().length) continue;
+      var style = getComputedStyle(host);
+      var font = style.fontStyle + ' ' + style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      var asked = fontAsked[font] || (fontAsked[font] = new Set());
+      Array.from(node.data).forEach(function (ch) {
+        if (asked.has(ch)) return;
+        asked.add(ch);
+        wanted[font] = (wanted[font] || '') + ch;
+      });
+    }
+    var fonts = Object.keys(wanted);
+    wantFaces(fonts.map(function (font) { return wanted[font]; }).join(''), function () {
+      fonts.forEach(function (font) {
+        try { document.fonts.load(font, wanted[font]).then(null, function () {}); } catch (e) {}
+      });
+    });
+  }
+  claimAllFonts();
+  document.addEventListener('DOMContentLoaded', function () {
+    claimAllFonts();
+    if ((!fontFaces.length && !facesOnDemand) || !document.body) return;
+    // 解析期间脚本已经写进来的字，不在父页面看到的正文里。
+    wantFaces(document.body.textContent);
+    new MutationObserver(function () {
+      if (!fontScanTimer) fontScanTimer = setTimeout(askLateFonts, 50);
+    }).observe(document.body, { childList: true, characterData: true, subtree: true,
+      attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+  });
   function fire(target, type) {
     try { target.dispatchEvent(new Event(type)); } catch (e) {}
   }
@@ -5163,13 +5393,16 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var body = document.body;
     // 只数看得见的文字（visibleText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6134），
     // 按 textContent 算，短词条的竖排正文只占一点点，会被误判成横排、frame 自锁成一条矮带。
-    var total = body ? visibleText(body).length : 0;
-    if (!total) return false;
+    // 数一遍全文不便宜：正文容器自己就是竖排的不用数，没遇到竖排元素也不用数。
+    if (!body || !hasVisibleText(body)) return false;
+    var total = -1;
     var queue = [body];
     for (var seen = 0; queue.length && seen < 400; seen++) {
       var el = queue.shift();
       var mode = getComputedStyle(el).writingMode || '';
       if (mode.indexOf('vertical') === 0 || mode.indexOf('sideways') === 0) {
+        if (el === body) return true;
+        if (total < 0) total = visibleText(body).length;
         if (visibleText(el).length * 2 >= total) return true;
         continue;
       }
@@ -5191,7 +5424,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var body = document.body;
     if (!body) return true;
     if (body.scrollHeight > 1) return false;
-    if (/\\S/.test(visibleText(body))) return false;
+    if (hasVisibleText(body)) return false;
     var media = body.querySelectorAll(MEDIA);
     var hidden = hiddenCheck();
     for (var i = 0; i < media.length; i++) {
@@ -5214,6 +5447,17 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     return function (el) {
       return undisplayed(el) || getComputedStyle(el).visibility !== 'visible';
     };
+  }
+  // 有没有看得见的文字：见到第一个就够，长词条不必逐个文字节点取样式。口径同 visibleText。
+  function hasVisibleText(root) {
+    var hidden = hiddenCheck();
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!/\\S/.test(node.data)) continue;
+      var parent = node.parentElement;
+      if (parent && !parent.closest(NON_RENDERED_TEXT_HOSTS) && !hidden(parent)) return true;
+    }
+    return false;
   }
   // 看得见的文字：跳过脚本 / 样式 / template / noscript 里的文字节点，以及被 CSS 藏起来的。
   function visibleText(root) {
@@ -5254,14 +5498,78 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     }
     return false;
   }
-  function reportHeight() {
+  // 与父页面 __dictSandboxMaxHeight 同一个上限：超过才由 frame 自己滚。
+  var maxFrameHeight = document.documentElement.hasAttribute('data-fushi-article') ? 200000 : 20000;
+  // 第一次报高度就是父页面把 frame 亮出来的时刻：等这一屏用到的词典字体换好再报，不然先画一遍
+  // 替代字体、再整段跳成词典字体。字体迟迟不来（1 秒）就不等了。
+  var fontsSettled = false;
+  var onSettled = null;
+  var beforeReveal = null;
+  var recheckFonts = null;
+  function whenFontsSettled(done) {
+    var over = false;
+    var finish = function () { if (!over) { over = true; done(); } };
+    if (!document.fonts) { finish(); return; }
+    setTimeout(finish, 1000);
+    // 不等 document.fonts.ready：frame 还没露面时 Chromium 不走渲染，它迟迟不完成。
+    // 连着两次都没有在加载才算好——「加载失败 = 用得上」的登记（fontWanted）夹在两次之间。
+    var idle = 0;
+    var timer = 0;
+    var check = function () {
+      timer = 0;
+      if (over) return;
+      void document.documentElement.offsetHeight; // 排版才知道要用哪些字体
+      idle = pendingFonts > 0 || document.fonts.status === 'loading' ? 0 : idle + 1;
+      if (idle >= 2) finish();
+      else timer = setTimeout(check, idle ? 0 : 10);
+    };
+    // 字体一换上就查，不等下一次轮询。
+    recheckFonts = function () {
+      if (over || !timer) return;
+      clearTimeout(timer);
+      timer = setTimeout(check, 0);
+    };
+    check();
+  }
+  // 同一个 WebKit 缺陷也作用在排版上：根元素的可用宽度是 clientWidth 而不是看得见的 innerWidth——横排
+  // 一行排到 frame 外面，竖排从更右边起笔、开头几列看不见。把根元素按回看得见的宽度。
+  function fitRoot() {
     var root = document.documentElement;
-    var height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
+    var extra = root.clientWidth - window.innerWidth;
+    var fix = extra > 1 && window.innerWidth > 0;
+    var vertical = /^(?:vertical|sideways)/.test(getComputedStyle(root).writingMode || '');
+    root.style.marginRight = fix && vertical ? extra + 'px' : '';
+    root.style.maxWidth = fix && !vertical ? window.innerWidth + 'px' : '';
+  }
+  window.addEventListener('resize', fitRoot);
+  // 内容在根元素上占多宽 / 多高。frame 被父页面的 CSS zoom 放大时，WebKit 的 clientWidth /
+  // clientHeight 多乘了一遍 zoom（innerWidth 没有），scrollWidth / scrollHeight 又不小于它：照它撑
+  // 大 frame，下一次量到的更大，一路涨到上限（BUG-6440）。这时改量内容自己的框。
+  function contentExtent(horizontal) {
+    var root = document.documentElement;
+    var scroll = horizontal ? root.scrollWidth : root.scrollHeight;
+    var client = horizontal ? root.clientWidth : root.clientHeight;
+    var view = horizontal ? window.innerWidth : window.innerHeight;
+    if (scroll > client || client <= view + 1 || !document.body) return scroll;
+    var range = document.createRange();
+    range.selectNodeContents(document.body);
+    var inner = range.getBoundingClientRect(), body = document.body.getBoundingClientRect();
+    // 横向只有竖排（从右沿往左长）才量。
+    var extent = horizontal ? view - Math.min(inner.left, body.left) : Math.max(inner.bottom, body.bottom);
+    return Math.max(view, Math.ceil(extent));
+  }
+  function reportHeight() {
+    if (!fontsSettled) return;
+    fitRoot();
+    var root = document.documentElement;
+    var height = Math.ceil(Math.max(contentExtent(false), document.body ? document.body.scrollHeight : 0));
     var vertical = isVertical();
     var viewport = !vertical && isViewportBound();
     if (vertical) {
-      root.style.overflowX = 'auto';
-    } else if (viewport || height > 20000) {
+      // 整条阅读的 frame 已撑到内容全宽，横向滚动归父页面；这里再留 auto，缩放取整差不到 1px 就
+      // 会多出一条滚动条。
+      root.style.overflowX = articleMode === 'vertical' ? 'hidden' : 'auto';
+    } else if (viewport || height > maxFrameHeight) {
       root.style.overflowY = 'auto';
     } else {
       root.style.overflowY = 'hidden';
@@ -5285,7 +5593,12 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (scroller.scrollLeft !== before) event.preventDefault();
   }, { passive: false });
   document.addEventListener('DOMContentLoaded', function () {
-    reportHeight();
+    whenFontsSettled(function () {
+      fontsSettled = true;
+      if (beforeReveal) beforeReveal();
+      reportHeight();
+      if (onSettled) onSettled();
+    });
     try {
       var ro = new ResizeObserver(reportHeight);
       ro.observe(document.documentElement);
@@ -5305,8 +5618,24 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   });
   function rectOf(x, y, element) {
     var r = element ? element.getBoundingClientRect() : null;
-    return r ? { x: r.left, y: r.top, width: r.width, height: r.height }
+    return r ? { x: r.left, y: r.top, width: r.width, height: r.height, vertical: /^(?:vertical|sideways)/.test(getComputedStyle(element).writingMode || '') }
              : { x: x, y: y, width: 0, height: 0 };
+  }
+  // 点中的那个字的框，带上它是不是竖排：竖排时宿主把弹窗放在这一列的左右侧，不压住正在读的列。
+  function charRect(node, offset, x, y) {
+    var range = document.createRange();
+    range.setStart(node, offset);
+    range.setEnd(node, offset + 1);
+    var rects = range.getClientRects();
+    var hit = null;
+    for (var i = 0; i < rects.length && !hit; i++) {
+      var r = rects[i];
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) hit = r;
+    }
+    var rect = hit ? { x: hit.left, y: hit.top, width: hit.width, height: hit.height } : rectOf(x, y, null);
+    var parent = node.parentElement;
+    rect.vertical = !!parent && /^(?:vertical|sideways)/.test(getComputedStyle(parent).writingMode || '');
+    return rect;
   }
   function baseText(anchor) {
     var clone = anchor.cloneNode(true);
@@ -5530,6 +5859,9 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     try { id = decodeURIComponent(match[1]); } catch (e) { id = match[1]; }
     return fragmentTarget(id) ? id : null;
   }
+  // 目标右沿离 frame 右沿多远。竖排正文往左长：frame 的宽度随内容撑开时，离左沿的距离会变，
+  // 离右沿的不变。
+  function fromRight(rect) { return window.innerWidth - rect.right; }
   function fragmentTarget(id) {
     var byId = document.getElementById(id);
     if (byId) return byId;
@@ -5551,7 +5883,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         var jumpTo = fragmentTarget(fragment);
         if (jumpTo) {
           var jumpRect = jumpTo.getBoundingClientRect();
-          post({ type: 'scroll', y: jumpRect.top, x: jumpRect.left, width: jumpRect.width });
+          post({ type: 'scroll', y: jumpRect.top, right: fromRight(jumpRect) });
         }
         return;
       }
@@ -5575,50 +5907,137 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (!isJapanese(data.charCodeAt(start))) {
       while (start > 0 && !stop.test(data[start - 1])) start--;
     }
+    var charAt = hitOffset(range.startContainer, range.startOffset, event.clientX, event.clientY);
     var end = start;
     while (end < data.length && end - start < 20 && !stop.test(data[end])) end++;
     if (end <= start) return;
     post({ type: 'select', text: data.slice(start, end),
-           rect: { x: event.clientX, y: event.clientY, width: 0, height: 0 } });
+           rect: charRect(range.startContainer, charAt, event.clientX, event.clientY) });
   });
   // 词典翻阅的整条阅读（宿主在 <html data-fushi-article> 上标了呈现）：竖排时 frame 的高度
   // 由父页面钉成整屏，这里报内容宽度让 frame 横向撑开、滚轮交给父页面横向翻页；锚点跳转
   // 由父页面请求、这里回报目标在 frame 里的位置（父页面看不见沙箱内部）。查词弹窗不走这段。
   var articleMode = document.documentElement.getAttribute('data-fushi-article') || '';
-  if (articleMode) {
-    var lastWidth = -1;
-    var reportWidth = function () {
-      if (articleMode !== 'vertical') return;
-      var width = Math.ceil(document.documentElement.scrollWidth);
-      if (width !== lastWidth) { lastWidth = width; post({ type: 'width', value: width }); }
-    };
-    // 父页面 → 本文档的锚点请求只走这里交出去的专用 port：本文档是不透明源，父页面若用
-    // window.postMessage 只能对 '*' 广播；port 由本文档自己建、随 articleReady 交给父页面，
-    // 父页面认 frame 的口径与其它沙箱消息相同（origin 'null' + 在册 frame 的 contentWindow）。
-    var anchorRequest = function (event) {
-      var data = event.data;
-      if (!data || data.type !== 'fushi-article-anchor') return;
-      var id = String(data.id || '');
-      var target = document.getElementById(id) || (document.getElementsByName(id)[0] || null);
-      if (!target) return;
-      var rect = target.getBoundingClientRect();
-      post({ type: 'anchor', id: id, x: rect.left, y: rect.top, width: rect.width });
-    };
-    document.addEventListener('DOMContentLoaded', function () {
-      reportWidth();
-      try { new ResizeObserver(reportWidth).observe(document.documentElement); }
-      catch (e) { setInterval(reportWidth, 500); }
-      var channel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
-      if (channel) channel.port1.onmessage = anchorRequest;
-      post({ type: 'articleReady' }, channel ? [channel.port2] : []);
-    });
-    if (articleMode === 'vertical') {
+  // 词典声明了竖排，这一页不一定是：物書堂的附录、索引、扫描页自己写着横排（或什么都没写），塞进
+  // 竖排版面只剩右边一窄条。正文自己排成竖排的才按竖排呈现，否则这一页按横排，并告诉父页面。
+  var settleOrientation = function () {
+    if (articleMode !== 'vertical' || !document.body) return;
+    var vertical = isVertical();
+    // 正文还没有字（等脚本填）：看最外几层有没有写竖排。
+    if (!vertical && !hasVisibleText(document.body)) {
+      for (var el = document.body, i = 0; el && i < 6 && !vertical; el = el.firstElementChild, i++) {
+        vertical = /^(?:vertical|sideways)/.test(getComputedStyle(el).writingMode || '');
+      }
+    }
+    if (vertical) {
+      var sheet = document.querySelector('style[data-fushi-vertical]');
+      if (sheet) sheet.media = 'all';
       window.addEventListener('wheel', function (event) {
         if (event.ctrlKey) return;
         event.preventDefault();
         post({ type: 'wheel', dx: event.deltaX, dy: event.deltaY, mode: event.deltaMode });
       }, { passive: false });
     } else {
+      articleMode = 'horizontal';
+      document.documentElement.setAttribute('data-fushi-article', articleMode);
+    }
+    post({ type: 'orientation', vertical: vertical });
+  };
+  if (articleMode) {
+    var lastWidth = -1;
+    var reportWidth = function () {
+      // 字体没换好时量到的宽度作不得数：报了父页面就撑一次 frame，换好再撑一次，白排两遍。
+      if (articleMode !== 'vertical' || !fontsSettled) return;
+      var width = contentExtent(true);
+      if (width !== lastWidth) { lastWidth = width; post({ type: 'width', value: width }); }
+    };
+    // 词典自己的样式常把竖排正文限成一段高（物書堂转换版：min(40em, 80vh)），那是给几条叠着看
+    // 准备的。整条阅读一次只有这一条，最外层的竖排块撑满整屏；里面的版式不动。
+    var filled = [];
+    // 用 innerHeight 的像素，不用 100vh / 100%：宿主 <html> 有 zoom 时，WebKit 的 frame 里这两个
+    // 都少算了缩放，正文只占八成高。
+    var setFilled = function () {
+      if (articleMode !== 'vertical') return;
+      document.documentElement.style.height = window.innerHeight + 'px';
+      filled.forEach(function (item) {
+        item.el.style.setProperty('height', (window.innerHeight - item.margin) + 'px', 'important');
+      });
+    };
+    var fillHeight = function () {
+      if (articleMode !== 'vertical' || !document.body) return;
+      var fill = function (el, depth) {
+        var style = getComputedStyle(el);
+        if (style.display === 'contents') {
+          if (depth < 6) for (var c = el.firstElementChild; c; c = c.nextElementSibling) fill(c, depth + 1);
+          return;
+        }
+        if (style.display !== 'block' && style.display !== 'flow-root') return;
+        if (style.position === 'absolute' || style.position === 'fixed' || style.float !== 'none') return;
+        if ((style.writingMode || '').indexOf('vertical') !== 0) return;
+        if (!hasVisibleText(el)) return;
+        el.style.setProperty('box-sizing', 'border-box', 'important');
+        el.style.setProperty('max-height', 'none', 'important');
+        // 先放开高度再读外边距：高度写死、撑不满时，WebKit 把剩下的空也算进 marginBottom。
+        el.style.setProperty('height', 'auto', 'important');
+        filled.push({ el: el, margin: (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0) });
+      };
+      for (var c = document.body.firstElementChild; c; c = c.nextElementSibling) fill(c, 0);
+      setFilled();
+    };
+    // 父页面 → 本文档的锚点请求只走这里交出去的专用 port：本文档是不透明源，父页面若用
+    // window.postMessage 只能对 '*' 广播；port 由本文档自己建、随 articleReady 交给父页面，
+    // 父页面认 frame 的口径与其它沙箱消息相同（origin 'null' + 在册 frame 的 contentWindow）。
+    var anchored = '';
+    var anchorAt = '';
+    var reportAnchor = function () {
+      if (!anchored) return;
+      var target = fragmentTarget(anchored);
+      if (!target) return;
+      var rect = target.getBoundingClientRect();
+      var at = Math.round(rect.top) + ',' + Math.round(fromRight(rect));
+      if (at === anchorAt) return;
+      anchorAt = at;
+      post({ type: 'anchor', id: anchored, y: rect.top, right: fromRight(rect) });
+    };
+    var anchorRequest = function (event) {
+      var data = event.data;
+      if (!data || data.type !== 'fushi-article-anchor') return;
+      anchored = String(data.id || '');
+      anchorAt = '';
+      reportAnchor();
+    };
+    // 字体、图片晚到会把目标推走：用户还没动过手就跟着重报，动了就不再跟。
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
+      window.addEventListener(type, function () {
+        if (!anchored) return;
+        anchored = '';
+        post({ type: 'anchorRelease' });
+      }, { passive: true, capture: true });
+    });
+    beforeReveal = reportWidth;
+    document.addEventListener('DOMContentLoaded', function () {
+      settleOrientation();
+      fitRoot();
+      fillHeight();
+      reportWidth();
+      var reflowed = function () { reportWidth(); reportAnchor(); };
+      try {
+        var articleSize = new ResizeObserver(reflowed);
+        articleSize.observe(document.documentElement);
+        if (document.body) articleSize.observe(document.body);
+      } catch (e) { setInterval(reflowed, 500); }
+      // 父页面按报出的宽度改了 frame：锚点到右沿的距离要按新尺寸重量。
+      window.addEventListener('resize', function () { setFilled(); reflowed(); });
+      if (document.fonts && document.fonts.addEventListener) {
+        document.fonts.addEventListener('loadingdone', reflowed);
+      }
+      var channel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+      if (channel) channel.port1.onmessage = anchorRequest;
+      // 排在第一个高度之后：frame 还是 0 高时问锚点，父页面滚不到位。
+      onSettled = function () { post({ type: 'articleReady' }, channel ? [channel.port2] : []); };
+      if (fontsSettled) onSettled();
+    });
+    {
       // 横排整条阅读的左右滑 = 上一条 / 下一条：WebView 在 Flutter 手势竞技场里吃掉了水平
       // 拖（TODO-896），只能在页面里认。判据与宿主文档同一套（__fushiArticleSwipeDir）。
       var swipeStart = null;
@@ -5631,7 +6050,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         var start = swipeStart;
         swipeStart = null;
         var touch = event.changedTouches && event.changedTouches[0];
-        if (!start || !touch) return;
+        if (!start || !touch || articleMode === 'vertical') return;
         var dx = touch.clientX - start.x;
         var dy = touch.clientY - start.y;
         if (Date.now() - start.at > 700 || Math.abs(dx) < 64 || Math.abs(dx) < 2 * Math.abs(dy)) return;
@@ -5957,8 +6376,56 @@ function __dictSandboxOnMessage(event) {
 // 那里——它是这条释义的兜底，与「桥没锁定 → 只留静态内容」同一口径。
 const __dictSandboxPendingStatic = new WeakMap();
 
+// 整条阅读里还在等沙箱的正文容器（__fushiArticleTrackBody 藏着它们，好了才亮出来）。
+const __dictSandboxPendingWrappers = new WeakSet();
+
+// 切换词条时留在上面的上一条正文（__fushiArticleHold）；新正文亮出来的同一刻撤掉，中间不留空白。
+let __fushiArticleHeld = null;
+
+function __fushiArticleReleaseHeld() {
+    const held = __fushiArticleHeld;
+    if (!held) return;
+    __fushiArticleHeld = null;
+    clearTimeout(held.timer);
+    held.layer.remove();
+}
+
+// 整条阅读里兜底的静态副本：沙箱没起来才用得上，先不排版（整条正文按词典样式排一遍要一两百毫秒）。
+// 正文容器 -> 装着静态副本的元素。
+const __fushiArticleSpareStatic = new WeakMap();
+
+function __fushiArticleShowBody(wrapper) {
+    const spare = __fushiArticleSpareStatic.get(wrapper);
+    if (spare) {
+        __fushiArticleSpareStatic.delete(wrapper);
+        if (spare.isConnected) {
+            spare.style.display = '';
+            __dictClearPageBackground(
+                wrapper, document.documentElement.getAttribute('data-theme'), __fushiArticleClearedBackgrounds);
+        }
+    }
+    // 上一条自己的兜底计时器也会走到这里，它不算「新正文好了」。
+    if (__fushiArticleHeld && wrapper.isConnected && !__fushiArticleHeld.layer.contains(wrapper)) {
+        __fushiArticleReleaseHeld();
+    }
+    const wasPending = __dictSandboxPendingWrappers.delete(wrapper);
+    if (wrapper.style?.visibility === 'hidden') wrapper.style.visibility = '';
+    // 沙箱没起来，静态副本就是正文：等着的锚点落到它上面。
+    const anchor = wasPending && !wrapper.querySelector?.('iframe') && window.__fushiArticlePendingAnchor;
+    if (anchor) window.__fushiArticleScrollTo(anchor);
+}
+
+function __dictSandboxIsPending(node) {
+    for (let at = node; at; at = at.parentElement) {
+        if (__dictSandboxPendingWrappers.has(at)) return true;
+    }
+    return false;
+}
+
 function __dictSandboxKeepStatic(frame, wrapper) {
     __dictSandboxPendingStatic.set(frame, [...wrapper.childNodes]);
+    // 竖排整条阅读的 frame 一挂上就是整屏高，不等报高度就会和静态副本并排露出来。
+    frame.style.visibility = 'hidden';
     wrapper.appendChild(frame);
 }
 
@@ -5967,6 +6434,8 @@ function __dictSandboxReveal(frame) {
     if (!nodes) return;
     __dictSandboxPendingStatic.delete(frame);
     for (const node of nodes) node.remove();
+    frame.style.visibility = '';
+    if (frame.parentElement) __fushiArticleShowBody(frame.parentElement);
 }
 
 // 沙箱消息的统一处理：app 内 srcdoc 沙箱（window message，上面按 event.source 认 frame）
@@ -5978,6 +6447,12 @@ function __dictSandboxVerticalHeight() {
     const z = typeof __fushiPopupContentZoom === 'function' ? __fushiPopupContentZoom() : 1;
     const viewport = (window.innerHeight || 600) / z;
     return Math.round(Math.max(240 / z, Math.min(viewport * 0.6, 640 / z)));
+}
+
+// 沙箱 frame 的高度上限：防内容按 vh 定高、和 frame 互相撑。整条阅读放宽——大词条（ウィズダム英和
+// 的 take 两万多 px）封在里面会内外各滚一次、多出一条滚动条。
+function __dictSandboxMaxHeight() {
+    return window.__fushiArticle ? 200000 : 20000;
 }
 
 // ports：随消息转交的 MessagePort（只有 app 内 srcdoc 沙箱的 articleReady 会带，见
@@ -5996,7 +6471,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
             const target = vertical || viewport ? __dictSandboxVerticalHeight() : height;
             frame.toggleAttribute('data-vertical', vertical);
             frame.toggleAttribute('data-viewport', viewport);
-            frame.style.height = `${Math.max(0, Math.min(target, 20000))}px`;
+            frame.style.height = `${Math.max(0, Math.min(target, __dictSandboxMaxHeight()))}px`;
             if (typeof data.empty === 'boolean') {
                 const content = frame.closest('.glossary-content');
                 if (content) __fushiApplyGlossaryEmpty(content, data.empty);
@@ -6016,13 +6491,26 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         // 所以不占下面的动作节流；仍要求用户激活，沙箱脚本不能自顾自地把弹窗滚走。
         if (!__dictSandboxUserActive(frame)) return;
         // 竖排整条阅读：目标所在的列滚到阅读区右沿（横向），不是纵向。
+        window.__fushiArticleHeldAnchor = null;
         if (__fushiArticleRevealFramePoint(frame, data)) return;
         const y = Number(data.y);
-        if (Number.isFinite(y)) scrollPopupToElementOffset(frame, Math.max(0, Math.min(y, 20000)));
+        if (Number.isFinite(y)) scrollPopupToElementOffset(frame, Math.max(0, Math.min(y, __dictSandboxMaxHeight())));
         return;
     }
     if (data.type === 'asset') {
         void __dictSandboxServeAsset(frame, data, dictName);
+        return;
+    }
+    if (data.type === 'font') {
+        void __dictSandboxServeFont(frame, data, dictName);
+        return;
+    }
+    if (data.type === 'faceUsed') {
+        __dictSandboxNoteFace(frame, data.order, dictName);
+        return;
+    }
+    if (data.type === 'faces') {
+        __dictSandboxServeFaces(frame, data, dictName);
         return;
     }
     if (data.type === 'swipe') {
@@ -6033,7 +6521,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         return;
     }
     if (data.type === 'width' || data.type === 'wheel' || data.type === 'anchor' ||
-        data.type === 'articleReady') {
+        data.type === 'anchorRelease' || data.type === 'articleReady' || data.type === 'orientation') {
         __fushiArticleFrameMessage(frame, data, ports);
         return;
     }
@@ -6056,14 +6544,17 @@ function __dictSandboxHandleMessage(frame, data, ports) {
     if (now - __dictSandboxLastAction < 300) return;
     __dictSandboxLastAction = now;
 
-    const frameRect = frame.getBoundingClientRect();
+    const frameRect = typeof __fushiClientRect === 'function' ? __fushiClientRect(frame) : frame.getBoundingClientRect();
+    // frame 报的是它自己的 px；界面缩放、阅读字号都把整个 frame 放大过，要乘回去才是视口坐标（BUG-6439）。
+    const scale = frameRect.width > 0 && frame.offsetWidth > 0 ? frameRect.width / frame.offsetWidth : 1;
     const raw = data.rect && typeof data.rect === 'object' ? data.rect : {};
     const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
     const rect = {
-        x: frameRect.left + num(raw.x),
-        y: frameRect.top + num(raw.y),
-        width: num(raw.width),
-        height: num(raw.height),
+        x: frameRect.left + num(raw.x) * scale,
+        y: frameRect.top + num(raw.y) * scale,
+        width: num(raw.width) * scale,
+        height: num(raw.height) * scale,
+        vertical: raw.vertical === true,
     };
     const bridge = window.flutter_inappwebview;
     if (!bridge || typeof bridge.callHandler !== 'function') return;
@@ -6139,6 +6630,79 @@ async function __dictSandboxServeAsset(frame, data, dictName) {
     }
 }
 
+// 沙箱排版时真正用到的词典字体（见 DICT_SANDBOX_HELPER_JS 的 claimFonts）：只回这个 frame 所属
+// 词典里的字体文件，一个 frame 要的总量封顶。与 asset 一样，id 合法就必回一条。
+const __dictSandboxFontMaxBytes = 16 * 1024 * 1024;
+const __dictSandboxFontBytes = new WeakMap();
+
+// 沙箱 frame -> { styles, given }：词典样式拆出的字体声明，以及已经给过这个 frame 的序号。
+const __dictSandboxFaces = new WeakMap();
+
+// 每本词典真正用到过的字体声明（词典名 -> { styles, used: 序号 }）。下一条词条里又有它覆盖的字时，沙箱
+// 一解析到声明就来要，不等排完版才发现——字节多半还在取回缓存里，和正文解析并行。记的是声明不是文件：
+// 同一个文件常挂在好几个字体名下，每登记一个都要解析一遍。
+const __dictSandboxUsedFaces = new Map();
+const __dictSandboxEagerMaxFaces = 64;
+
+function __dictSandboxNoteFace(frame, order, dictName) {
+    const known = __dictSandboxFaces.get(frame);
+    if (!known || !Number.isSafeInteger(order) || !known.given.has(order)) return;
+    let entry = __dictSandboxUsedFaces.get(dictName);
+    if (!entry || entry.styles !== known.styles) {
+        if (__dictSandboxUsedFaces.size >= 16) {
+            __dictSandboxUsedFaces.delete(__dictSandboxUsedFaces.keys().next().value);
+        }
+        __dictSandboxUsedFaces.set(dictName, entry = { styles: known.styles, used: new Set() });
+    }
+    entry.used.add(order);
+}
+
+function __dictSandboxFacesCss(styles, picked, dictName) {
+    const known = __dictSandboxUsedFaces.get(dictName);
+    const eager = known && known.styles === styles
+        ? picked.filter((index) => known.used.has(index)).slice(0, __dictSandboxEagerMaxFaces) : [];
+    return {
+        order: picked.join(','),
+        eager: eager.join(','),
+        css: picked.map((index) => styles.faces[index].css).join('\n'),
+    };
+}
+
+// 沙箱里出现了新的字（词典脚本写进来的）：补上覆盖这些字、还没给过的字体声明。id 合法就必回一条。
+function __dictSandboxServeFaces(frame, data, dictName) {
+    const id = Number(data.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    const known = __dictSandboxFaces.get(frame);
+    const faces = known
+        ? __dictSandboxFacesCss(known.styles,
+            fushiDictSandboxFacesFor(known.styles, `${data.text || ''}`.slice(0, 200000), known.given), dictName)
+        : { order: '', eager: '', css: '' };
+    const target = frame.isConnected ? frame.contentWindow : null;
+    if (target) target.postMessage({ __fushiDictHost: 1, type: 'faces', id, ...faces }, '*');
+}
+
+async function __dictSandboxServeFont(frame, data, dictName) {
+    const id = Number(data.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    let bytes = null;
+    try {
+        const url = `${data.url || ''}`.slice(0, 2048);
+        const prefix = `image://?dictionary=${encodeURIComponent(dictName)}&path=`;
+        const own = url.startsWith(prefix) && !url.slice(prefix.length).includes('&');
+        const result = own && typeof fetchDictMediaInline === 'function' ? await fetchDictMediaInline(url) : null;
+        const used = __dictSandboxFontBytes.get(frame) || 0;
+        const font = result && !result.tooLarge &&
+            (/^(?:font|application)\//i.test(result.mime) || /\.(?:woff2?|otf|ttf|ttc)$/i.test(url));
+        if (font && used + result.size <= __dictSandboxFontMaxBytes) {
+            __dictSandboxFontBytes.set(frame, used + result.size);
+            bytes = __dictInlineBytes(result);
+        }
+    } finally {
+        const target = frame.isConnected ? frame.contentWindow : null;
+        if (target) target.postMessage({ __fushiDictHost: 1, type: 'font', id, data: bytes }, '*');
+    }
+}
+
 // ── 沙箱 ↔ 词典翻阅整条阅读（spec docs/specs/2026-12-10-mdx-browse-mode.md §6）──
 // 沙箱消息处理与沙箱文档拼装要读的整条阅读状态、frame 回报的处理放在沙箱段落里（这一段
 // 须自洽：dict-script-sandbox.test.js 按 FUSHI_BRIDGE_LOCKED ～「把文本节点里的裸 URL」
@@ -6148,17 +6712,53 @@ function __fushiArticleState() {
     return state && typeof state === 'object' ? state : null;
 }
 
+// 正在显示的这一页按竖排还是横排呈现（state.vertical）。词典声明的排向（state.declaredVertical）
+// 只是起点：每个正文容器看过自己的排向后报上来，全是横排的，这一页就按横排。class 挂在正文容器上，
+// 切换时留在原位的上一条（__fushiArticleHold）不受新一条影响。
+function __fushiArticleApplyLayout() {
+    const state = __fushiArticleState();
+    const vertical = !!(state && state.vertical);
+    document.documentElement.classList.toggle('fushi-article-vertical', vertical);
+    const container = document.getElementById('entries-container');
+    if (container && container.classList) container.classList.toggle('fushi-article-vertical', vertical);
+    if (typeof __fushiArticleSyncListeners === 'function') __fushiArticleSyncListeners();
+}
+
+const __fushiArticleOrientations = new WeakMap(); // 正文容器 -> 自己是不是竖排
+
+function __fushiArticleNoteOrientation(wrapper, vertical) {
+    __fushiArticleOrientations.set(wrapper, vertical);
+    const state = __fushiArticleState();
+    const container = document.getElementById('entries-container');
+    if (!state || !state.vertical || !container || !container.contains(wrapper)) return;
+    if (typeof __fushiArticleBodies !== 'undefined') {
+        for (const body of __fushiArticleBodies) {
+            if (container.contains(body) && __fushiArticleOrientations.get(body) !== false) return;
+        }
+    }
+    if (vertical) return;
+    state.vertical = false;
+    __fushiArticleApplyLayout();
+}
+
 // 各沙箱 frame 随 articleReady 交来的锚点请求 port（见 DICT_SANDBOX_HELPER_JS）。父页面往
 // 不透明源的 frame 只能经它投递，不对 '*' 广播；frame 摘掉后随 WeakMap 一起回收。
 const __fushiArticleFramePorts = new WeakMap();
 
-// 沙箱 frame 回报的目标位置（frame 内坐标 x / width）：竖排时横向定位并返回 true。
+// 元素自己的 1px 在视口里是多少 px：界面缩放（<html> 的 zoom）与阅读字号（容器的 zoom）都算在内。
+// 视口坐标与元素内坐标 / 滚动量之间换算用它。
+function __fushiElementScale(element) {
+    const rect = element.getBoundingClientRect();
+    const layout = element.offsetWidth;
+    return rect.width > 0 && layout > 0 ? rect.width / layout : 1;
+}
+
+// 沙箱 frame 回报的目标位置（离 frame 右沿多远，frame 内坐标）：竖排时横向定位并返回 true。
 function __fushiArticleRevealFramePoint(frame, data) {
     const state = __fushiArticleState();
     if (!state || !state.vertical) return false;
-    const x = Math.max(-200000, Math.min(Number(data.x) || 0, 200000));
-    const width = Math.max(0, Math.min(Number(data.width) || 0, 200000));
-    __fushiArticleRevealRight(frame.getBoundingClientRect().left + x + width);
+    const right = Math.max(-200000, Math.min(Number(data.right) || 0, 200000));
+    __fushiArticleRevealRight(frame.getBoundingClientRect().right - right * __fushiElementScale(frame));
     return true;
 }
 
@@ -6171,6 +6771,10 @@ function __fushiArticleFrameMessage(frame, data, ports) {
         if (state.vertical && Number.isFinite(width)) {
             frame.style.width = `${Math.max(0, Math.min(width, 200000))}px`;
         }
+        return;
+    }
+    if (data.type === 'orientation') {
+        if (frame.parentElement) __fushiArticleNoteOrientation(frame.parentElement, data.vertical === true);
         return;
     }
     if (data.type === 'wheel') {
@@ -6188,13 +6792,23 @@ function __fushiArticleFrameMessage(frame, data, ports) {
         return;
     }
     if (data.type === 'anchor') {
-        // 只认宿主正在等的那个锚点：沙箱脚本不能自己把阅读区滚走。
+        // 只认宿主正在等的那个锚点，或刚定位过、用户还没动手的那个（字体晚到会把它推走，frame
+        // 重报）：沙箱脚本不能自己把阅读区滚走。
         const id = `${data.id || ''}`;
-        if (!id || id !== window.__fushiArticlePendingAnchor) return;
-        window.__fushiArticlePendingAnchor = null;
+        if (!id) return;
+        if (id === window.__fushiArticlePendingAnchor) {
+            window.__fushiArticlePendingAnchor = null;
+            window.__fushiArticleHeldAnchor = { id, frame };
+        } else if (id !== window.__fushiArticleHeldAnchor?.id || frame !== window.__fushiArticleHeldAnchor.frame) {
+            return;
+        }
         if (!__fushiArticleRevealFramePoint(frame, data)) {
             scrollPopupToElementOffset(frame, Math.max(0, Math.min(Number(data.y) || 0, 200000)));
         }
+        return;
+    }
+    if (data.type === 'anchorRelease') {
+        window.__fushiArticleHeldAnchor = null;
         return;
     }
     if (data.type === 'swipe') {
@@ -6285,6 +6899,125 @@ function __dictSandboxHostTheme(host) {
 
 // 沙箱独立运行。只接收父 frame 的明暗枚举；保留词典脚本状态和原始规则，
 // 新插入的样式与 media 属性也能在后续主题变化时重新求值。
+// 词典给整条正文铺的「纸面」底色（物書堂转换版深色下是 #1e1e1e，也有写白底的）：弹窗 / 阅读区
+// 自己有背景，同明暗的中性底色叠上去就是一块突兀的方框，竖排时是一根柱子。只清掉包住全部正文的
+// 那几层；里面的标签、例句块是版式的一部分，不动。明暗与宿主相反的底（只有浅色的词典配黑字）
+// 必须留着，清了字就看不见。
+// 沙箱文档（container = body）与整条阅读里直接放在主文档的正文共用这一份。清掉的记进 cleared，
+// 换主题时用 __dictRestorePageBackground 还原再重算。
+function __dictClearPageBackground(container, theme, cleared) {
+    if (!container || (theme !== 'dark' && theme !== 'light')) return;
+    const set = (node, prop, value) => {
+        cleared.push({
+            node, prop,
+            value: node.style.getPropertyValue(prop),
+            priority: node.style.getPropertyPriority(prop),
+        });
+        node.style.setProperty(prop, value, 'important');
+    };
+    const rgba = (value) => {
+        const c = /^rgba?\(\s*([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?/.exec(value || '');
+        return c && [Number(c[1]), Number(c[2]), Number(c[3]), c[4] === undefined ? 1 : Number(c[4])];
+    };
+    const luminance = (c) => [0.2126, 0.7152, 0.0722].reduce((sum, k, i) => {
+        const v = c[i] / 255;
+        return sum + k * (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    }, 0);
+    let bare = false;
+    const visit = (node, depth) => {
+        const style = getComputedStyle(node);
+        if (style.display === 'none') return;
+        const m = rgba(style.backgroundColor);
+        if (m && m[3] > 0 && (style.backgroundImage || 'none') === 'none') {
+            const rgb = m.slice(0, 3);
+            const max = Math.max(...rgb);
+            const min = Math.min(...rgb);
+            if (max - min <= 24 && (theme === 'dark' ? max <= 72 : min >= 232)) {
+                set(node, 'background-color', 'transparent');
+                bare = true;
+            }
+        }
+        if (depth >= 6) return;
+        // 只沿「唯一的内容子元素」往里走：分岔之后就是正文里的块了。
+        let only = null;
+        for (const child of node.childNodes) {
+            if (child.nodeType === 3 && /\S/.test(child.data)) return;
+            if (child.nodeType !== 1 || /^(style|script|link|meta|br|template)$/i.test(child.localName)) continue;
+            if (only) return;
+            only = child;
+        }
+        if (only) visit(only, depth + 1);
+    };
+    for (const child of container.children) {
+        if (!/^(style|script|link|meta|template|iframe)$/i.test(child.localName)) visit(child, 0);
+    }
+    // 先读完再写，免得反复重算样式。
+    const writes = [];
+    // 笔顺图这类白底（深色下反相成黑底）的图靠 mix-blend-mode 融进纸面；纸面清掉就没有可混的底，露出
+    // 一个个方块。改成按明暗算透明度，底真的透掉。
+    if (bare) {
+        for (const img of container.querySelectorAll('img')) {
+            const style = getComputedStyle(img);
+            const blend = style.mixBlendMode;
+            if (blend !== 'multiply' && blend !== 'screen') continue;
+            const own = style.filter && style.filter !== 'none' ? style.filter + ' ' : '';
+            writes.push([img, 'filter', own + 'url(#fushi-dict-' + blend + ')']);
+        }
+    }
+    if (writes.length && !document.getElementById('fushi-dict-multiply')) {
+        const matrix = (k, base) => '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 ' +
+            [0.2126, 0.7152, 0.0722].map((v) => v * k).join(' ') + ' 0 ' + base;
+        const holder = document.createElement('div');
+        holder.innerHTML = '<svg aria-hidden="true" width="0" height="0" style="position:absolute">' +
+            [['multiply', matrix(-1.25, 1.25)], ['screen', matrix(1.25, 0)]].map(([id, values]) =>
+                '<filter id="fushi-dict-' + id + '" color-interpolation-filters="sRGB">' +
+                '<feColorMatrix type="matrix" values="' + values + '"/>' +
+                // 图外（滤镜区比图大一圈）与图里本来就透明的地方保持透明。
+                '<feComposite in2="SourceGraphic" operator="in"/></filter>').join('') + '</svg>';
+        document.documentElement.appendChild(holder.firstChild);
+    }
+    // 词典把链接写死成浏览器默认的纯蓝、又没配深色的，在深色底上看不见：保留色相、提亮。落在自己的
+    // 浅色块上的不动。
+    if (theme === 'dark') {
+        const onLight = (node) => {
+            for (let n = node; n && n !== container; n = n.parentElement) {
+                const bg = rgba(getComputedStyle(n).backgroundColor);
+                if (bg && bg[3] >= 0.25) return luminance(bg) > 0.35;
+            }
+            return false;
+        };
+        for (const link of container.querySelectorAll('a[href]')) {
+            const c = rgba(getComputedStyle(link).color);
+            if (!c || c[3] === 0 || luminance(c) >= 0.15 || onLight(link)) continue;
+            const lift = (v) => Math.round(v + (255 - v) * 0.6);
+            writes.push([link, 'color', 'rgba(' + [lift(c[0]), lift(c[1]), lift(c[2]), c[3]].join(',') + ')']);
+        }
+    }
+    for (const [node, prop, value] of writes) set(node, prop, value);
+}
+
+function __dictRestorePageBackground(cleared) {
+    for (const item of cleared.splice(0)) {
+        if (item.value) item.node.style.setProperty(item.prop, item.value, item.priority);
+        else item.node.style.removeProperty(item.prop);
+    }
+}
+
+// 注入沙箱文档，排在辅助脚本之前：第一个高度报出去（父页面据此把 frame 亮出来）时底色已经清好。
+function __dictSandboxPageBackgroundRuntime(clear, restore) {
+    const cleared = [];
+    const sync = () => {
+        restore(cleared);
+        clear(document.body, document.documentElement.getAttribute('data-theme'), cleared);
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+        sync();
+        new MutationObserver(sync)
+            .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    });
+    window.addEventListener('load', sync);
+}
+
 function __dictSandboxThemeRuntime(theme, rewrite) {
     const originals = new WeakMap();
     function apply(node) {
@@ -6401,7 +7134,8 @@ function __dictSandboxDictCss(dictName) {
 // 拼出的相对地址（动态 <script src>、<img src>）按它解析到同一本词典；浏览器扩展的沙箱页没有
 // 这个资源根，传 null。
 // [storage]：这本词典的存储快照（__dictStorageLoad）。
-function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, storage = null) {
+// [faces]：从 dictCss 里拆出来、这一条用得上的字体声明（__dictSandboxFacesCss）；null = 没拆。
+function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, storage = null, faces = null) {
     const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
@@ -6411,14 +7145,14 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
         font = `${computed.fontSize} ${computed.fontFamily}`;
     } catch (_) { /* 宿主未挂载时用浏览器默认 */ }
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
-    // 词典翻阅的整条阅读：标出呈现（辅助脚本据此报宽度 / 转发滚轮 / 回报锚点），竖排时
-    // 文档根整体 vertical-rl、高度跟 frame（frame 由父页面钉成整屏高）。
+    // 词典翻阅的整条阅读：标出呈现（辅助脚本据此报宽度 / 转发滚轮 / 回报锚点）。竖排的样式先不
+    // 生效，辅助脚本看过正文自己确是竖排才打开（settleOrientation）：文档根整体 vertical-rl、高度跟 frame（frame 由父页面钉成整屏高）。
     const article = __fushiArticleState();
     const articleMode = article ? (article.vertical ? 'vertical' : 'horizontal') : '';
     const articleCss = articleMode === 'vertical'
-        ? '<style>html{writing-mode:vertical-rl;height:100%;overflow-x:auto;overflow-y:hidden;' +
+        ? '<style data-fushi-vertical media="not all">html{writing-mode:vertical-rl;height:100%;overflow:hidden;' +
             (article.verticalFeatures ? `font-feature-settings:${escapeStyle(article.verticalFeatures)};` : '') +
-            '}body{height:100%;}</style>'
+            '}body{height:100%;overflow:visible;}</style>'
         : '';
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
         (articleMode ? ` data-fushi-article="${articleMode}"` : '') +
@@ -6426,12 +7160,17 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
         `<meta http-equiv="Content-Security-Policy" content="${DICT_SANDBOX_CSP}">` +
         (resourceBase ? `<base href="${escapeHtmlAttribute(resourceBase)}">` : '') +
         '<style>html,body{margin:0;padding:0;background:transparent;overflow-x:auto;overflow-y:hidden;}' +
+        // frame 的 color-scheme 恒为 normal（见上），不写颜色的滚动条在深色界面里是一条白槽。
+        ':where(html){scrollbar-width:thin;scrollbar-color:rgba(128,128,128,0.5) transparent;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
+        (faces ? `<style data-fushi-faces="${faces.order}" data-fushi-eager="${faces.eager}">${escapeStyle(faces.css)}</style>` : '') +
         `<style>${escapeStyle(dictCss)}</style>` +
         articleCss +
         '<script>(' + __dictSandboxThemeRuntime.toString() + ')(' +
         JSON.stringify(theme) + ',' + rewriteDictScheme.toString() + ');</script>' +
         __dictSandboxStorageScript(storage) +
+        '<script>(' + __dictSandboxPageBackgroundRuntime.toString() + ')(' +
+        __dictClearPageBackground.toString() + ',' + __dictRestorePageBackground.toString() + ');</script>' +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }
@@ -6532,8 +7271,19 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         __dictSandboxMountExtensionFrame(wrapper, html, dictName, extensionFrameUrl);
         return;
     }
+    __dictSandboxPendingWrappers.add(wrapper);
+    if (__fushiArticleState()) {
+        const spare = document.createElement('div');
+        spare.style.display = 'none';
+        for (const node of [...wrapper.childNodes]) spare.appendChild(node);
+        wrapper.appendChild(spare);
+        __fushiArticleSpareStatic.set(wrapper, spare);
+    }
     fushiLockBridge().then(async (locked) => {
-        if (!locked) return;
+        if (!locked) {
+            __fushiArticleShowBody(wrapper);
+            return;
+        }
         let body = await __dictSandboxInlineScripts(dictSandboxHtml(html, dictName, true), dictName);
         // BUG-6132：图片 / 样式表（连同其中的字体）也先在父侧经桥取回内联，与扩展那条路同名同序
         // （app 的 dict-media.js 走 getDictAsset 桥）。Windows 上隔离进程里的沙箱 frame 启动期
@@ -6541,11 +7291,17 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         // 词典 styles.css 与正文里的 <style> / style 属性中的 url() 同理（沙箱 <base> 是词典资源根，
         // 相对引用就是启动期请求）。一份预算，按文档序：head 里的 styles.css 先记账。
         const budget = fushiDictInlineBudget();
-        const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
+        // 按字切片的字体声明只带这一条用得上的，其余的等脚本写进新字时按字补给（__dictSandboxServeFaces）。
+        const styles = fushiDictSandboxStyles(__dictSandboxDictCss(dictName), dictName);
+        const dictCss = await fushiDictSandboxInlineCss(styles.rest, dictName, budget);
         body = await fushiDictSandboxInlineMedia(body, dictName, budget);
         const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
+        const given = new Set();
+        const faces = styles.faces.length
+            ? __dictSandboxFacesCss(styles, fushiDictSandboxFacesFor(styles, html, given), dictName) : null;
         const frame = document.createElement('iframe');
+        if (faces) __dictSandboxFaces.set(frame, { styles, given });
         frame.setAttribute('sandbox', 'allow-scripts');
         frame.setAttribute('csp', DICT_SANDBOX_CSP);
         frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -6566,11 +7322,14 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
             reportDictScriptError(dictName, 'sandbox', { message: 'sandbox navigated away; removed' });
         });
         frame.srcdoc =
-            __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName), storage);
+            __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName), storage, faces);
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
         __dictSandboxKeepStatic(frame, wrapper);
-    }).catch((error) => reportDictScriptError(dictName, 'sandbox', error));
+    }).catch((error) => {
+        __fushiArticleShowBody(wrapper);
+        reportDictScriptError(dictName, 'sandbox', error);
+    });
 }
 
 // 把文本节点里的裸 URL 换成 <a>——直接建节点，不拼 HTML 串再解析。
@@ -6737,13 +7496,13 @@ function renderStructuredContent(parent, node, language = null, dictName = null,
                 const query = node.href.indexOf('?') >= 0
                     ? new URLSearchParams(node.href.substring(node.href.indexOf('?'))).get('query') || linkVisibleBaseText(element)
                     : linkVisibleBaseText(element);
-                const rect = element.getBoundingClientRect();
-                __fushiPopupBridge.callHandler('onLinkClick', query, {
-                    x: rect.left,
-                    y: rect.top,
-                    width: rect.width,
-                    height: rect.height
-                });
+                const box = __fushiLinkRect(element);
+                // 词典翻阅：交原始 href 给宿主按键路由，查询词作退路（与 handleGlossaryAnchorClick 同一口径）。
+                if (__fushiArticleState()) {
+                    __fushiPopupBridge.callHandler('onEntryLink', node.href, query, box);
+                    return;
+                }
+                __fushiPopupBridge.callHandler('onLinkClick', query, box);
             }
         };
     }
@@ -7610,9 +8369,111 @@ function __fushiPositionAnchoredOverlay(overlay, anchorRect, opts) {
     overlay.style.top = ((top - origin.top) / sy) + 'px';
 }
 
-function __fushiShowButtonTip(button) {
+// 按钮提示的分行内容（制卡方案按钮，拍板台 pr5389b）；普通提示为 null。
+function __fushiTipDetailsOf(button) {
+    return button && typeof button.__fushiTipDetails === 'function'
+        ? button.__fushiTipDetails()
+        : null;
+}
+
+// 每颗制卡方案按钮（槽位）的卡此刻写进哪个牌组：宿主按当前制卡落点答（顶栏切了牌组 / 配置后
+// 就变），所以每次渲染与每次亮提示都重问，不当成一次性注入的常量。{value, note}。
+let __fushiSchemeDecks = {};
+let __fushiSchemeDecksPending = null;
+
+function __fushiSchemeDeck(scheme) {
+    return __fushiSchemeDecks[scheme.slot] ||
+        (scheme.details && scheme.details.deck) || { value: '', note: '' };
+}
+
+function __fushiSchemeDeckText(deck) {
+    return [deck.value, deck.note].filter(Boolean).join(' ');
+}
+
+function __fushiRefreshSchemeDecks() {
+    if (__fushiSchemeDecksPending || !fushiHasBridge('miningSchemeDecks')) return;
+    __fushiSchemeDecksPending = (async () => {
+        try {
+            const reply = await __fushiPopupBridge.callHandler('miningSchemeDecks');
+            if (!reply || typeof reply !== 'object') return;
+            __fushiSchemeDecks = reply;
+            (window.__fushiRoot || document).querySelectorAll('.mine-scheme-button')
+                .forEach((button) => {
+                    if (typeof button.__fushiApplySchemeDeck === 'function') {
+                        button.__fushiApplySchemeDeck();
+                    }
+                });
+            if (__fushiBtnTipEl && __fushiBtnTipButton &&
+                __fushiTipDetailsOf(__fushiBtnTipButton) !== null) {
+                __fushiLayoutButtonTip(__fushiBtnTipButton);
+            }
+        } catch (e) {
+            window.__fushiReportCaughtError('miningSchemeDecks', e);
+        } finally {
+            __fushiSchemeDecksPending = null;
+        }
+    })();
+}
+
+// 此刻亮着的提示属于哪颗按钮；[__fushiBtnTipPinned] = 触屏长按钉住的（松手 / 移出不收，
+// 点别处或滚动才收）。
+let __fushiBtnTipButton = null;
+let __fushiBtnTipPinned = false;
+
+function __fushiUnpinButtonTip(e) {
+    if (e && e.type === 'pointerdown' && __fushiBtnTipButton &&
+        e.composedPath && e.composedPath().includes(__fushiBtnTipButton)) return;
+    __fushiHideButtonTip({ pinned: true });
+}
+
+function __fushiPinButtonTip(pinned) {
+    if (__fushiBtnTipPinned === pinned) return;
+    __fushiBtnTipPinned = pinned;
+    const method = pinned ? 'addEventListener' : 'removeEventListener';
+    document[method]('pointerdown', __fushiUnpinButtonTip, true);
+    // 滚动不冒泡：捕获阶段才收得到内层滚动容器的。
+    document[method]('scroll', __fushiUnpinButtonTip, true);
+}
+
+// 把 [button] 的提示写进提示框并摆好（先量尺寸再定位）。
+function __fushiLayoutButtonTip(button) {
+    const details = __fushiTipDetailsOf(button);
+    __fushiBtnTipEl.classList.toggle('is-details', details !== null);
+    if (details === null) {
+        __fushiBtnTipEl.textContent = button.dataset.fushiTip;
+    } else {
+        const list = el('dl');
+        for (const row of details.rows) {
+            const value = el('dd', { textContent: row.value || '' });
+            if (row.note) {
+                if (row.value) value.append(' ');
+                value.append(el('span', { className: 'fushi-tip-note', textContent: row.note }));
+            }
+            list.append(el('dt', { textContent: row.label || '' }), value);
+        }
+        __fushiBtnTipEl.textContent = '';
+        __fushiBtnTipEl.append(
+            el('div', { className: 'fushi-tip-title', textContent: details.title }), list);
+    }
+    // 按钮行在弹窗顶部，优先置于按钮下方居中；下方放不下再翻到上方，并夹在视口内。锚定
+    // 屏幕坐标而非视口边缘，in-app 全窗弹窗与 app 外覆盖窗都可见。
+    __fushiPositionAnchoredOverlay(__fushiBtnTipEl, button.getBoundingClientRect(), {
+        prefer: 'below',
+        gap: 6,
+        margin: 4,
+        maxStyleWidth: details === null ? 240 : 260,
+    });
+}
+
+function __fushiShowButtonTip(button, options) {
     const text = button && button.dataset ? button.dataset.fushiTip : '';
     if (!text) return;
+    const pinned = !!(options && options.pinned);
+    // 已经钉住的提示不因补发的 focus / pointerenter 退回「移出就收」。
+    if (__fushiBtnTipPinned && __fushiBtnTipButton === button && !pinned) return;
+    __fushiBtnTipButton = button;
+    __fushiPinButtonTip(pinned);
+    if (__fushiTipDetailsOf(button) !== null) __fushiRefreshSchemeDecks();
     if (__fushiBtnTipHideTimer) {
         clearTimeout(__fushiBtnTipHideTimer);
         __fushiBtnTipHideTimer = 0;
@@ -7621,21 +8482,17 @@ function __fushiShowButtonTip(button) {
         __fushiBtnTipEl = uiText(el('div', { className: 'fushi-btn-tip' }));
         __fushiOverlayParent().appendChild(__fushiBtnTipEl);
     }
-    __fushiBtnTipEl.textContent = text;
     __fushiBtnTipEl.classList.remove('visible'); // 先复位再量尺寸定位
-    // 先量尺寸再定位：按钮行在弹窗顶部，优先置于按钮下方居中；下方放不下再翻到上方，
-    // 并夹在视口内。锚定屏幕坐标而非视口边缘，in-app 全窗弹窗与 app 外覆盖窗都可见。
-    __fushiPositionAnchoredOverlay(__fushiBtnTipEl, button.getBoundingClientRect(), {
-        prefer: 'below',
-        gap: 6,
-        margin: 4,
-        maxStyleWidth: 240,
-    });
+    __fushiLayoutButtonTip(button);
     requestAnimationFrame(() => {
         if (__fushiBtnTipEl) __fushiBtnTipEl.classList.add('visible');
     });
 }
-function __fushiHideButtonTip() {
+// 收起提示。钉住的提示只认 {pinned: true}（点别处 / 滚动 / 再按这颗按钮）。
+function __fushiHideButtonTip(options) {
+    if (__fushiBtnTipPinned && !(options && options.pinned === true)) return;
+    __fushiPinButtonTip(false);
+    __fushiBtnTipButton = null;
     if (!__fushiBtnTipEl) return;
     __fushiBtnTipEl.classList.remove('visible');
     if (__fushiBtnTipHideTimer) clearTimeout(__fushiBtnTipHideTimer);
@@ -7675,7 +8532,10 @@ function setInlineButtonTip(button, text) {
     button.addEventListener('focus', function() { __fushiShowButtonTip(button); });
     button.addEventListener('pointerleave', __fushiHideButtonTip);
     button.addEventListener('blur', __fushiHideButtonTip);
-    button.addEventListener('pointerdown', __fushiHideButtonTip);
+    button.addEventListener('pointerdown', function() { __fushiHideButtonTip({ pinned: true }); });
+    button.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') __fushiHideButtonTip({ pinned: true });
+    });
 }
 
 // TODO-1251: 当词条本来就没有配置音频源（resolveWordAudio 返回 null）时，旧行为只瞬间
@@ -8550,6 +9410,29 @@ function createEntryHeader(entry, idx) {
     // overrides，宿主走 isDuplicateFor / findMatchingNotesFor），所以「+」已制卡不会让「+假名」也画 ✓，
     // 「+」那张还在后台写入也不挡「+假名」另起一张。快捷键 / 高级制卡回点 / 宿主刷新入口找的
     // `.mine-button` 只有一键「+」带，方案按钮挂 `.mine-scheme-button`。
+    const advancedMiningAvailable = () =>
+        window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
+    // 词条在 :scope > .entry 里的稳定 DOM 序：与确认制卡回点的 fushiPopupMineEntryByIndex 同一套索引。
+    const entryDomIndexOf = (button) => {
+        const entryEl = button.closest('.entry');
+        if (!entryEl || !entryEl.parentNode) return 0;
+        const siblings = entryEl.parentNode.querySelectorAll(':scope > .entry');
+        return Math.max(0, Array.prototype.indexOf.call(siblings, entryEl));
+    };
+    // 打开宿主的「高级制卡」对话框。slot = 从哪颗制卡按钮进来，确认时回点同一颗。
+    //
+    // BUG-1326：参数必须原样传**对象**（与本文件其余 callHandler 一致）。曾经独一份地
+    // JSON.stringify 过，宿主 handler 只认 Map，于是 entryIndex 恒退化成 0、matched 恒为空——
+    // 「确认制卡」永远去点第一个词条的按钮。
+    // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时按它们找回
+    // 同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，同样只由
+    // wordAudioRequestOf 构造（BUG-5946），选过发音时带上它的身份。
+    const openAdvancedMiningDialog = (button, slot) => {
+        const wordAudio = wordAudioRequestOf(entry);
+        __fushiPopupBridge.callHandler(
+            'openAdvancedMining',
+            { entryIndex: entryDomIndexOf(button), matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))), slot: slot });
+    };
     const buildMineButton = (scheme) => {
         const slot = scheme ? scheme.slot : 'mine';
         const schemeOverrides = scheme && scheme.overrides && typeof scheme.overrides === 'object'
@@ -8558,7 +9441,19 @@ function createEntryHeader(entry, idx) {
         const dupArgs = schemeOverrides
             ? { expression, reading, overrides: schemeOverrides }
             : { expression, reading };
+        const details = scheme ? scheme.details : null;
+        // 方案按钮的提示：名字 + 分行写它做什么（与设置里按钮列表的说明同一份数据）。
         const idleTip = () => (scheme ? scheme.label : fushiMineShortcutHint());
+        const tipDetails = () => {
+            const deck = __fushiSchemeDeck(scheme);
+            return {
+                title: scheme.label,
+                rows: [
+                    { label: details.deckLabel || '', value: deck.value, note: deck.note, deck: true },
+                    ...(Array.isArray(details.rows) ? details.rows : []),
+                ],
+            };
+        };
         let queuedLocally = false;
         // 本按钮那次后台写卡的凭据（宿主 queued 回包的 queuedToken），结局推来时凭它认领。
         let queuedToken = null;
@@ -8581,6 +9476,7 @@ function createEntryHeader(entry, idx) {
             mineButton.__fushiMineStateKnown = true;
             const queued = isEntryQueued();
             mineButton.dataset.queued = queued ? '1' : '';
+            mineButton.__fushiTipDetails = !queued && !isMined && details ? tipDetails : null;
             // 已制卡的 ✓ 提示「管理」手势（右键 / 长按）在哪——单击在「允许重复」开着时会直接新增。
             // BUG-842 / 反馈 3UHYaFPP8g：走 DOM 自绘提示，不用原生 title——离屏 WebView2 上
             // 原生提示按未拉伸坐标定位，会飘到上一个词条上方。
@@ -8663,6 +9559,16 @@ function createEntryHeader(entry, idx) {
                 // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
                 if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
                     delete mineButton.dataset.fushiSuppressClick;
+                    return;
+                }
+                // 「点按先打开高级制卡」的方案按钮（反馈 riEwJuzcZl）：这一下只开对话框，确认后宿主经
+                // fushiPopupMineEntryByIndex 回点本按钮（confirmed）才真正制卡。后台那张还在写入 /
+                // 等着重试时照常走下面的分支，不再开一次对话框。
+                const confirmed = mineButton.__fushiMineConfirmedOnce === true;
+                mineButton.__fushiMineConfirmedOnce = false;
+                if (!confirmed && !openChooser && !queuedLocally && !retryToken &&
+                    scheme && scheme.openAdvanced && advancedMiningAvailable()) {
+                    openAdvancedMiningDialog(mineButton, slot);
                     return;
                 }
                 // Single-flight guard against double-firing one click. Always cleared
@@ -8797,11 +9703,17 @@ function createEntryHeader(entry, idx) {
                                     outcome: 'handled',
                                     result: parseMineResult(await minedCardAction(
                                         expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                        openChooser, miningOverrides)),
+                                        openChooser, miningOverrides,
+                                        details ? scheme.label : '')),
                                 }
                                 : await runInPageMinedCardAction(
                                     expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                    openChooser, miningOverrides);
+                                    openChooser, miningOverrides,
+                                    details ? {
+                                        label: scheme.label,
+                                        deckLabel: details.deckLabel || '',
+                                        deck: __fushiSchemeDeckText(__fushiSchemeDeck(scheme)),
+                                    } : null);
                             if (action.outcome === 'handled') {
                                 // The host applied the chosen action (or the user cancelled,
                                 // in which case it echoes the unchanged mined state). Refresh
@@ -8950,6 +9862,15 @@ function createEntryHeader(entry, idx) {
         mineButton.dataset.mineGlyph = 'add';
         // 方案名随按钮走（BUG-6360）：任何重画入口都按它画「+名字」。
         if (scheme) mineButton.dataset.mineSchemeLabel = scheme.label || '';
+        if (details) {
+            // 读屏：名字是 aria-label（画法函数写），各行是补充说明；牌组问回来后跟着改。
+            mineButton.__fushiTipDetails = tipDetails;
+            mineButton.__fushiApplySchemeDeck = () => mineButton.setAttribute(
+                'aria-description', tipDetails().rows
+                    .map((row) => row.label + ' ' + row.value + (row.note ? ' ' + row.note : ''))
+                    .join(details.separator || ', '));
+            mineButton.__fushiApplySchemeDeck();
+        }
         __fushiPaintMineGlyph(mineButton);
         if (scheme) {
             // 方案按钮换掉 `.mine-button`：快捷键 / 高级制卡回点 / 宿主刷新只认一键「+」那颗。
@@ -9091,10 +10012,18 @@ function createEntryHeader(entry, idx) {
             for (const [schemeSlot, scheme] of Object.entries(schemes)) {
                 if (!scheme || typeof scheme !== 'object') continue;
                 const label = typeof scheme.label === 'string' ? scheme.label : '';
+                // 「这颗按钮做什么」（牌组 / 笔记类型 / 卡型 / 改写字段 / 媒体各一行），宿主按
+                // 界面语言写好；用户关了详情时没有这一项，提示只写名字。
+                const details = scheme.details && typeof scheme.details === 'object'
+                    ? scheme.details
+                    : null;
+                if (details) __fushiRefreshSchemeDecks();
                 addHeaderSlot(schemeSlot, buildMineButton({
                     slot: schemeSlot,
                     label,
+                    details,
                     overrides: scheme.overrides,
+                    openAdvanced: scheme.openAdvanced === true,
                 }));
             }
         }
@@ -9176,7 +10105,7 @@ function createEntryHeader(entry, idx) {
         buttonsContainer.appendChild(buildSentenceEditButton());
     }
 
-    const advancedMining = window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
+    const advancedMining = advancedMiningAvailable();
     const contextPreview = window.sentenceContextPreviewEnabled && fushiHasBridge('openSentenceContextModal');
     if (miningEnabled && (advancedMining || contextPreview)) {
         const adjustBtn = el('button', {
@@ -9190,31 +10119,12 @@ function createEntryHeader(entry, idx) {
                 snapshotSelection();
             },
             onclick: function() {
-                // entryIndex 用点击时的稳定 DOM 序（:scope > .entry），与确认制卡回点的
-                // fushiPopupMineEntryByIndex 同一套索引。
-                var entryEl = adjustBtn.closest('.entry');
-                var idx = 0;
-                if (entryEl && entryEl.parentNode) {
-                    var siblings = entryEl.parentNode.querySelectorAll(':scope > .entry');
-                    idx = Array.prototype.indexOf.call(siblings, entryEl);
-                    if (idx < 0) idx = 0;
-                }
-                // BUG-1326：参数必须原样传**对象**（与本文件其余 callHandler 一致）。
-                // 曾经独一份地 JSON.stringify 过，宿主 handler 只认 Map（args[0] is
-                // Map），于是 entryIndex 恒退化成 0、matched 恒为空——「确认制卡」永远去
-                // 点第一个词条的按钮（用户在第 2+ 个词条上点，看到的就是「没反应」）。
-                // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时
-                // 按它们找回同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，
-                // 同样只由 wordAudioRequestOf 构造（BUG-5946），选过发音时带上它的身份。
                 if (advancedMining) {
-                    const wordAudio = wordAudioRequestOf(entry);
-                    __fushiPopupBridge.callHandler(
-                        'openAdvancedMining',
-                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))) });
+                    openAdvancedMiningDialog(adjustBtn, 'mine');
                 } else {
                     __fushiPopupBridge.callHandler(
                         'openSentenceContextModal',
-                        { entryIndex: idx, matched: matched });
+                        { entryIndex: entryDomIndexOf(adjustBtn), matched: matched });
                 }
             },
         });
@@ -9280,7 +10190,8 @@ window.fushiPopupPlayFirstAudio = function() {
 // 查词弹窗 scope 的动作 id（Dart 侧唯一登记源是 popup_settings_injection.dart 的
 // popupScopeJsActionIds；注入表 __fushiPopupKeyBindings / __fushiPopupWheelBindings 的
 // 键就是它们）。数组序 = 同一输入命中多条时的判定优先序。
-const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find'];
+const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find',
+    'dictprev', 'dictnext', 'top', 'bottom'];
 
 // 执行一个弹窗动作，同步返回是否真的执行了。键盘 / 滚轮监听与 app 外宿主的手柄转发
 // （global_lookup_host.js gamepadAction）共用这一个执行体，不各写一份分派：
@@ -9289,7 +10200,9 @@ const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find'];
 //   · mine / audio：点当前词条的既有按钮（三态 / 单飞门 / 查重全在按钮 onclick 里，
 //     绝不另起第二条桥）；没有可点的按钮返回 false；
 //   · toc / find：开关总目录 / 打开内容内搜索（没有词条时返回 false）。app 内由 Dart 经
-//     DictionaryPopupWebViewState 调同两个入口，搜索还要把键盘焦点交进 WebView。
+//     DictionaryPopupWebViewState 调同两个入口，搜索还要把键盘焦点交进 WebView；
+//   · dictprev / dictnext / top / bottom：上 / 下一个词典、到顶 / 到底，与底部跳转按钮排同一个
+//     执行体（fushiPopupJump），按钮排关着也能用；到头返回 false。
 window.fushiPopupRunAction = function(action) {
     // 目录菜单 / 搜索条开着时由它们先接（见 window.__fushiTocRouteAction）：执行体只认这一个
     // 挂钩，不直接引用目录模块的状态——键盘监听被单独切出来执行时也不会因未定义而失效。
@@ -9303,6 +10216,10 @@ window.fushiPopupRunAction = function(action) {
     if ((action === 'next' || action === 'prev') &&
         typeof window.fushiFocusDictionaryEntryMove === 'function') {
         return window.fushiFocusDictionaryEntryMove(action) === 'moved';
+    }
+    if ((action === 'dictprev' || action === 'dictnext' || action === 'top' || action === 'bottom') &&
+        typeof window.fushiPopupJump === 'function') {
+        return window.fushiPopupJump(action) === true;
     }
     return false;
 };
@@ -9367,6 +10284,10 @@ const FUSHI_POPUP_KEY_DEFAULT_BINDINGS = {
     // 目录 / 内容内搜索：Dart 出厂表是 T / Ctrl+F（macOS ⌘F）；扩展不知道平台，两个修饰键都认。
     toc: [{ key: 't', mods: [] }],
     find: [{ key: 'f', mods: ['ctrl'] }, { key: 'f', mods: ['meta'] }],
+    dictprev: [],
+    dictnext: [],
+    top: [],
+    bottom: [],
 };
 // 本次 keydown 命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。判据与滚轮那套同构：
 // 键名归一后相等，且修饰键集合全等（fushiPopupMatchAction）。
@@ -9419,8 +10340,15 @@ try {
     document.addEventListener('keydown', window.__fushiPopupKeyListener, true);
 } catch (_) { /* 无 document（node 单测直接 require 本文件）：跳过 */ }
 
+// 词条 [entry] 里槽位 [slot] 那颗制卡按钮：'mine' = 一键「+」，其余是绑了方案的按钮。
+function fushiMineButtonOfSlot(entry, slot) {
+    return slot === 'mine' ? entry.querySelector('.mine-button') :
+        Array.from(entry.querySelectorAll('.mine-scheme-button')).find(node => node.dataset.miningSlot === slot) || null;
+}
+
 // BUG-763/766：确认「制卡前调整」原生对话框时，Dart 回点第 idx 个词条（:scope > .entry
 // DOM 序，与打开对话框时的 entryIndex 同源）的制卡按钮，复用其全部制卡/查重/覆写逻辑。
+// [slot]：回点哪颗制卡按钮（默认一键「+」；绑了方案的按钮给它的槽位名）。
 // [miningOverrides]（可选）：这一笔制卡的覆盖项（「调整句子音频」面板），只随这一次回点交给「+」。
 window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine') {
     if (!fushiHasBridge('mineEntry')) return false;
@@ -9431,8 +10359,7 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine'
     const entries = container.querySelectorAll(':scope > .entry');
     const entry = entries[idx];
     if (!entry) return false;
-    const b = slot === 'mine' ? entry.querySelector('.mine-button') :
-        Array.from(entry.querySelectorAll('.mine-scheme-button')).find(node => node.dataset.miningSlot === slot);
+    const b = fushiMineButtonOfSlot(entry, slot);
     if (!b || b.disabled) return false;
     // 回点后**等它落地**再回给 Dart（BUG-2627 审查）：mine 按钮的 onclick 是 async
     // （查重 → 取音 → mineEntry 桥调用），同步 `return true` 只代表「点下去
@@ -9443,25 +10370,27 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine'
     // 覆盖项只交给这一次调用：处理器在第一个 await 之前就读走并清掉；这里调用后再清一次，
     // 处理器提前返回（单飞守卫等）时也不会留给下一次普通点击。
     b.__fushiMiningOverridesOnce = miningOverrides || null;
+    b.__fushiMineConfirmedOnce = true;
     let result;
     try {
         result = typeof b.onclick === 'function' ? b.onclick() : b.click();
     } finally {
         b.__fushiMiningOverridesOnce = null;
+        b.__fushiMineConfirmedOnce = false;
     }
     return Promise.resolve(result).then(() => true);
 };
 
 // 反馈 -K86qlwBg6：「高级制卡」的卡片字段预填。按与 fushiPopupMineEntryByIndex 相同的
 // DOM 序（:scope > .entry）找到第 idx 个词条的「+」，取回它点下去会发出的 payload
-// （按钮上挂的 __fushiBuildMinePayload），不点按钮、不走桥。找不到 → null。
-window.fushiPopupBuildMinePayloadByIndex = async function(idx) {
+// （按钮上挂的 __fushiBuildMinePayload），不点按钮、不走桥。[slot] 同上。找不到 → null。
+window.fushiPopupBuildMinePayloadByIndex = async function(idx, slot = 'mine') {
     const root = __fushiRootNode();
     const first = root && root.querySelector('.entry');
     const container = first && first.parentNode;
     if (!container) return null;
     const entry = container.querySelectorAll(':scope > .entry')[idx];
-    const b = entry && entry.querySelector('.mine-button');
+    const b = entry && fushiMineButtonOfSlot(entry, slot);
     if (!b || typeof b.__fushiBuildMinePayload !== 'function') return null;
     return await b.__fushiBuildMinePayload();
 };
@@ -9593,6 +10522,14 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
         }
     }
 
+    // 只切「当前词条」标记，不动滚动位置。
+    function markCurrent(entries, index) {
+        for (let i = 0; i < entries.length; i++) {
+            if (i === index) entries[i].classList.add(CURRENT_CLASS);
+            else entries[i].classList.remove(CURRENT_CLASS);
+        }
+    }
+
     // 把焦点落到下标 index 的词条：切 .entry-current 并把词条开头对齐到视口顶部。
     // 反馈 3LdKiAjwWa：旧实现 scrollIntoView({block:'nearest'})——比视口高的词条只滚最小
     // 距离，停在上一条释义中间；回到第 0 条也只把它滚进视口，到不了结果区最顶（词条之前
@@ -9600,12 +10537,10 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
     // .entry 的 scroll-margin-top 给），第 0 条直接回到整个结果区最顶。index 越界即无
     // 操作交由调用方（这里只在合法下标调用）。
     function applyCurrent(entries, index) {
-        for (let i = 0; i < entries.length; i++) {
-            if (i === index) entries[i].classList.add(CURRENT_CLASS);
-            else entries[i].classList.remove(CURRENT_CLASS);
-        }
+        markCurrent(entries, index);
         const target = entries[index];
         if (!target) return;
+        if (typeof window.__fushiNavNoteEntry === 'function') window.__fushiNavNoteEntry(index);
         __fushiBeginReadingJump();
         if (index === 0) {
             scrollOwnSurfacesToTop(target);
@@ -9657,6 +10592,8 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
     window.fushiFocusDictionaryEntry = focusEntry;
     window.fushiFocusDictionaryEntryMove = moveEntry;
     window.fushiFocusDictionaryEntryReset = resetEntry;
+    // 跳到某本词典时，标记跟到它所在的词条上（滚动由词典跳转自己做）。
+    window.__fushiMarkDictionaryEntry = (index) => markCurrent(indexEntries(), index);
 })();
 
 // 「自动展开」的单位是「行」，不是「本」：展开数 = window.autoExpandRows × 该词条有效列数。
@@ -9844,6 +10781,135 @@ function __fushiApplyGlossaryEmpty(content, empty) {
 // 词典翻阅的整条阅读：这条词条的记录按 BUG-6046 的同一判据全被收起时，阅读区不能只剩
 // 空白——放一行「本条无可显示的内容」（文案由宿主随 __fushiSetArticle 下发）；有记录
 // 后来又显示出来（脚本晚填内容）就撤掉。查词弹窗不走这段。
+// 整条阅读里直接画在主文档的词典正文（没有脚本的词典；有脚本的在沙箱载好前先垫的静态副本）也要
+// 清整页底色，而且要赶在第一次绘制之前——不然切换词条时那根柱子会闪一下。
+const __fushiArticleBodies = new Set();
+const __fushiArticleClearedBackgrounds = [];
+
+// 正文先藏着（占位不变），底色清好、字体就绪再一次亮出来：没有脚本的词典等主文档的字体；有脚本的
+// 等沙箱（__dictSandboxReveal）。沙箱起不来或迟迟不报，就亮出静态副本兜底。
+function __fushiArticleTrackBody(wrapper) {
+    if (!window.__fushiArticle) return;
+    __fushiArticleBodies.add(wrapper);
+    const sandboxed = __dictSandboxPendingWrappers.has(wrapper);
+    wrapper.style.visibility = 'hidden';
+    setTimeout(() => __fushiArticleShowBody(wrapper), sandboxed ? 3000 : 1000);
+    if (sandboxed) return;
+    const prepare = () => {
+        if (!__fushiArticleBodies.has(wrapper)) return;
+        // 还没挂进文档就取不到样式：等到要画的那一帧（rAF 在绘制之前）。
+        if (!wrapper.isConnected) {
+            requestAnimationFrame(prepare);
+            return;
+        }
+        __dictClearPageBackground(
+            wrapper, document.documentElement.getAttribute('data-theme'), __fushiArticleClearedBackgrounds);
+        if (window.__fushiArticle?.vertical) {
+            __fushiArticleNoteOrientation(wrapper, __fushiArticleStaticVertical(wrapper));
+        }
+        void wrapper.offsetHeight; // 排版才知道要用哪些字体
+        if (!document.fonts || document.fonts.status !== 'loading') {
+            __fushiArticleShowBody(wrapper);
+            return;
+        }
+        const show = () => __fushiArticleShowBody(wrapper);
+        document.fonts.ready.then(show, show);
+    };
+    queueMicrotask(prepare);
+}
+
+// 不进沙箱的正文自己是不是竖排：去掉阅读区给的竖排再看，竖排元素装着一半以上的文字才算。
+function __fushiArticleStaticVertical(wrapper) {
+    const container = wrapper.closest('#entries-container');
+    const had = container?.classList.contains('fushi-article-vertical');
+    if (had) container.classList.remove('fushi-article-vertical');
+    const total = wrapper.textContent.length;
+    const queue = [wrapper];
+    let vertical = false;
+    for (let seen = 0; queue.length && seen < 400 && !vertical; seen++) {
+        const el = queue.shift();
+        if (/^(?:vertical|sideways)/.test(getComputedStyle(el).writingMode || '')) {
+            vertical = el.textContent.length * 2 >= total;
+        } else {
+            queue.push(...el.children);
+        }
+    }
+    if (had) container.classList.add('fushi-article-vertical');
+    return vertical;
+}
+
+// 换词条：宿主在重渲染之前调。正显示着的那个正文容器原地留下（位置、滚动不变，脱离排版流），
+// 前面插一个空的新容器给新的一条；新的亮出来再撤旧的（__fushiArticleReleaseHeld）——不然每次切换
+// 都先空白半秒。旧容器一步都不挪：frame 一换父节点就会重新加载。
+let __fushiArticleRenderedVertical = null;
+window.__fushiArticleHold = function () {
+    const state = window.__fushiArticle;
+    const container = state && __fushiContainer();
+    if (!container) return;
+    const sameLayout = __fushiArticleRenderedVertical === state.declaredVertical;
+    __fushiArticleRenderedVertical = state.declaredVertical;
+    // 新的一条：重新从词典声明的排向起步（上一条可能是横排的附录）。
+    state.vertical = state.declaredVertical;
+    const settle = () => {
+        // 这次没有要等的正文（空结果、出错）：不能把上一条一直盖在上面。
+        const waiting = [...__fushiArticleBodies].some(
+            (body) => body.isConnected && body.style.visibility === 'hidden');
+        if (!waiting) __fushiArticleReleaseHeld();
+    };
+    if (__fushiArticleHeld) {
+        // 连着切换、上一次还没好：留在上面的仍是最后一条看得见的。
+        clearTimeout(__fushiArticleHeld.timer);
+        __fushiArticleHeld.timer = setTimeout(__fushiArticleReleaseHeld, 3500);
+        __fushiArticleApplyLayout();
+        queueMicrotask(settle);
+        return;
+    }
+    const body = container.querySelector('.glossary-content');
+    if (!sameLayout || !body) {
+        __fushiArticleApplyLayout();
+        return;
+    }
+    const at = body.getBoundingClientRect();
+    const left = container.scrollLeft, top = container.scrollTop;
+    const width = container.offsetWidth, height = container.offsetHeight;
+    // 两个容器同一个 id：词典样式与阅读样式都按 #entries-container 写。新的在文档里排在前面，
+    // 按 id 找到的就是它。
+    const fresh = container.cloneNode(false);
+    container.before(fresh);
+    container.classList.add('fushi-article-held');
+    container.setAttribute('aria-hidden', 'true');
+    container.inert = true;
+    container.style.cssText += `;position:fixed;left:0;top:0;margin:0;box-sizing:border-box;` +
+        `width:${width}px;height:${height}px;max-width:none;max-height:none;min-height:0;` +
+        `pointer-events:none;z-index:1`;
+    container.scrollLeft = left;
+    container.scrollTop = top;
+    // 按正文本身对回原位：页面可能有 zoom（按比例折算），外边距合并脱离排版流后也不一样。
+    const now = body.getBoundingClientRect();
+    const ratio = width > 0 ? container.getBoundingClientRect().width / width || 1 : 1;
+    container.style.left = `${(at.left - now.left) / ratio}px`;
+    container.style.top = `${(at.top - now.top) / ratio}px`;
+    __fushiArticleApplyLayout();
+    // 盯着容器的观察器跟到新容器上。
+    if (__fushiContentResizeObserver) {
+        __fushiContentResizeObserver.unobserve(container);
+        __fushiContentResizeObserver.observe(fresh);
+    }
+    if (__fushiM3eObserver) __fushiObserveM3eToneHosts();
+    __fushiArticleHeld = { layer: container, timer: setTimeout(__fushiArticleReleaseHeld, 3500) };
+    queueMicrotask(settle);
+};
+
+// 换主题：还原再按新主题重算。
+function __fushiArticleSyncBackgrounds() {
+    __dictRestorePageBackground(__fushiArticleClearedBackgrounds);
+    const theme = document.documentElement.getAttribute('data-theme');
+    for (const wrapper of __fushiArticleBodies) {
+        if (wrapper.isConnected) __dictClearPageBackground(wrapper, theme, __fushiArticleClearedBackgrounds);
+        else __fushiArticleBodies.delete(wrapper);
+    }
+}
+
 function __fushiArticleSyncEmpty() {
     const state = window.__fushiArticle;
     const container = document.getElementById('entries-container');
@@ -10036,6 +11102,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
                         wrapper.replaceChildren(dictHtmlFragment(content, dictName));
                     }
                     parent.appendChild(wrapper);
+                    __fushiArticleTrackBody(wrapper);
                 } else {
                     renderStructuredContent(parent, content, null, dictName);
                 }
@@ -11445,6 +12512,12 @@ function __fushiClientRect(element){
         ? sel.clientRectOf(element)
         : element.getBoundingClientRect();
 }
+// 被点链接的框，带上它的排向（竖排的弹窗放在这一列的左右侧）。
+function __fushiLinkRect(anchor){
+    const rect = __fushiClientRect(anchor);
+    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+        vertical: /^(?:vertical|sideways)/.test(getComputedStyle(anchor).writingMode || '') };
+}
 function __fushiPopupContentZoom(){
     var host = window.__fushiRoot && window.__fushiRoot.host;
     var raw = (host && host.style && host.style.zoom) ||
@@ -11466,6 +12539,15 @@ window.__fushiSetVisibleViewportHeight = function(height){
     var v = Number(height);
     window.__fushiVisibleViewportHeightPx = (height != null && isFinite(v) && v > 0) ? v : null;
     if (window.__fushiVisibleViewportHeightPx != null) __fushiObserveContentResize();
+    // 可见底边动了：跳转按钮排跟着贴过去。
+    if (typeof window.__fushiNavUpdate === 'function') window.__fushiNavUpdate();
+};
+// 宿主的悬浮控件（手机底部导航胶囊）压在 WebView 底部多高（视觉 px，0 = 没有）。与上面的可见
+// 高度不同：那一截没被裁掉、内容照样从下面滚过，只是末尾要垫出来才读得到。
+window.__fushiSetBottomCover = function(height){
+    var v = Number(height);
+    window.__fushiBottomCoverPx = (isFinite(v) && v > 0) ? v : 0;
+    __fushiNavUpdate();
 };
 function __fushiScheduleContentResizeReport(){
     if (!fushiHasBridge('popupContentResized')) return;
@@ -11524,6 +12606,8 @@ window.__fushiResetPopupScroll = function() {
     // renderPopup，灯箱（挂在词条容器之外）否则一直盖在新会话上（反馈 GmLVWNpQKc）。
     closeImageLightbox();
     window.__fushiPendingScrollTop = 0;
+    __fushiNavCursor = null;
+    __fushiNavFollowBottom = false;
     __fushiYieldReadingAnchor();
     window.scrollTo(0, 0);
     const el = document.scrollingElement || document.documentElement;
@@ -11558,6 +12642,8 @@ function _firePopupRendered(stillRendering) {
         // callback reveal the new card early.
         if (generation !== window._renderGeneration) return;
         __fushiApplyPendingScrollTop(!stillRendering);
+        // 底部跳转按钮排占高度，先挂好再报内容高度。
+        if (typeof __fushiNavUpdate === 'function') __fushiNavUpdate();
         _reportPopupHeight();
         // 词典方框排列：渲染完成后（含首条 + 其余条两次调用）铺 masonry。masonry 在下一帧
         // RAF 里跑，跑完会自行 _reportPopupHeight() 复报修正后的高度。
@@ -12292,7 +13378,6 @@ function __fushiWarmLazyContent(generation) {
             if (!chunk) {
                 // 最后一批段的高度在下一帧才报上来，那次重铺仍要保住阅读位置。
                 setTimeout(() => { if (warmId === __fushiWarmId) __fushiSetRelazySettling(false); }, LAZY_WARM_SCROLL_QUIET_MS);
-                if (__fushiIsTocFeatureEnabled()) __fushiTocRefreshMinimap();
                 return;
             }
             // 字数已含里面嵌着的段，一次放开；逐层放开等于同一段内容重排好几遍。
@@ -12564,6 +13649,8 @@ function isCoarsePointerType() {
 // px 装得下的列数)。CSS grid 经 --dict-columns-effective 消费、masonry 经 dictColumns() 消费，
 // 两者都走此函数——绝不再分叉（历史上 masonry 漏了视口收敛，自动调整对方框布局不生效）。
 function effectiveDictColumns() {
+    // 整条阅读一次只有一本词典的一条，不分列。
+    if (__fushiArticleState()) return 1;
     // 报告 #1295：coarse 不再「一律单列」，改为提高单列门槛（见上方注释）。
     const colFloor = isCoarsePointerType() ? DICT_COLUMN_MIN_WIDTH * 1.5 : DICT_COLUMN_MIN_WIDTH;
     let configured = 1;
@@ -12878,8 +13965,9 @@ window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
     __fushiDismissCrossAppPanel();
-    // 目录菜单 / 搜索条 / 小地图属于上一轮结果。
+    // 目录菜单 / 搜索条属于上一轮结果。
     __fushiTocReset();
+    __fushiNavReset();
     __fushiTocSyncEnabledClass();
     // 有结果要替换已露出的加载指示器：先补足最短停留时间，再真正渲染（宿主等的
     // popupRendered 随之后移，渲染令牌不变）。仍是搜索期占位时不必等。
@@ -13338,6 +14426,7 @@ window.updatePopupIncremental = function() {
 
     // 增量追加了新的词典方框，重排 masonry 并观察新卡片。
     window.fushiRelayoutDictionaries();
+    if (typeof __fushiNavUpdate === 'function') __fushiNavUpdate();
 
     __fushiPopupBridge.callHandler('popupRendered',
         __fushiReportedContentHeight(),
@@ -13975,7 +15064,10 @@ function scrollPopupToElementOffset(element, offsetY) {
     const viewportTop = scroller === (document.scrollingElement || document.documentElement)
         ? 0 : scroller.getBoundingClientRect().top;
     __fushiBeginReadingJump();
-    scroller.scrollTop += element.getBoundingClientRect().top + offsetY - viewportTop;
+    // offsetY 是 element 自己的 px，滚动量是滚动容器自己的 px；两边都可能带缩放。
+    const onDocument = scroller === (document.scrollingElement || document.documentElement);
+    const delta = element.getBoundingClientRect().top + offsetY * __fushiElementScale(element) - viewportTop;
+    scroller.scrollTop += onDocument ? delta : delta / __fushiElementScale(scroller);
     __fushiAnchorJumpTarget(element);
 }
 
@@ -14059,23 +15151,11 @@ function handleGlossaryAnchorClick(event, anchor) {
     // 词典翻阅：交原始 href（可见基字文本作退路：键在本词典里解不出时按它查词）给宿主
     // 按键路由（spec §6.2）。
     if (__fushiArticleState() && href) {
-        const linkRect = anchor.getBoundingClientRect();
-        __fushiPopupBridge.callHandler('onEntryLink', href, linkVisibleBaseText(anchor), {
-            x: linkRect.left,
-            y: linkRect.top,
-            width: linkRect.width,
-            height: linkRect.height,
-        });
+        __fushiPopupBridge.callHandler('onEntryLink', href, linkVisibleBaseText(anchor), __fushiLinkRect(anchor));
         return;
     }
     if (!query) return;
-    const rect = anchor.getBoundingClientRect();
-    __fushiPopupBridge.callHandler('onLinkClick', query, {
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-    });
+    __fushiPopupBridge.callHandler('onLinkClick', query, __fushiLinkRect(anchor));
 }
 
 function __fushiPopupClick(e) {
@@ -14314,10 +15394,20 @@ document.addEventListener('scroll', function (event) {
 const __FUSHI_ARTICLE_STYLE = `
 html.fushi-article #entries-container .entry-header,
 html.fushi-article #entries-container summary.dict-label { display: none !important; }
+/* 阅读区就是书页，不套查词弹窗的词典卡片。 */
+html.fushi-article #entries-container .glossary-group {
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+}
 html.fushi-article #fushi-article-empty { padding: 24px 16px; opacity: 0.7; text-align: center; }
 html.fushi-article #entries-container { zoom: var(--fushi-article-scale, 1); }
+/* 竖排从右沿起笔：留出书页的天头地脚与订口，不贴着边。 */
+html.fushi-article #entries-container.fushi-article-vertical { padding-inline: 12px; padding-block-start: clamp(12px, 4vw, 56px); }
 html.fushi-article-vertical, html.fushi-article-vertical body { height: 100%; overflow: hidden; }
-html.fushi-article-vertical #entries-container {
+html.fushi-article #entries-container.fushi-article-vertical {
     writing-mode: vertical-rl;
     /* 宿主给的竖排字形特性（Linux 引擎不自动开 vert，见 VerticalGlyphFeatures）。 */
     font-feature-settings: var(--fushi-article-vertical-features, normal);
@@ -14325,30 +15415,89 @@ html.fushi-article-vertical #entries-container {
        必须钉成视口宽，横向溢出才落在它自己的滚动条上。zoom 之前的尺寸要除回倍数。 */
     width: calc(100% / var(--fushi-article-scale, 1));
     max-width: calc(100% / var(--fushi-article-scale, 1));
-    height: calc(100vh / var(--fushi-article-scale, 1));
+    height: calc(100vh / var(--fushi-article-page-zoom, 1) / var(--fushi-article-scale, 1));
     overflow-x: auto;
     overflow-y: hidden;
     box-sizing: border-box;
 }
-html.fushi-article-vertical #entries-container iframe.dict-script-sandbox {
-    height: calc(100vh / var(--fushi-article-scale, 1) - 24px) !important;
+html.fushi-article #entries-container.fushi-article-vertical iframe.dict-script-sandbox {
+    height: calc(100vh / var(--fushi-article-page-zoom, 1) / var(--fushi-article-scale, 1) - 38px) !important;
+}
+/* 竖排要横着拖着读：滚动条一直看得见，也够粗。 */
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar { height: 14px; }
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar-thumb {
+    min-width: 64px;
+    border-width: 3px;
+    background-color: var(--popup-scrollbar-thumb, rgba(128, 128, 128, 0.42));
+}
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar-thumb:hover,
+html.fushi-article #entries-container.fushi-article-vertical::-webkit-scrollbar-thumb:active {
+    background-color: var(--popup-scrollbar-thumb-active, rgba(128, 128, 128, 0.64));
 }
 `;
+
+// vh 不随 <html> 的 zoom（界面大小 × 词典字号，Ctrl+滚轮还会就地改）缩放：竖排的整屏高要除回去，
+// 不然界面缩小时正文只占上面一截。
+let __fushiArticleZoomObserver = null;
+let __fushiArticleThemeObserver = null;
+function __fushiArticleSyncPageZoom() {
+    const root = document.documentElement;
+    const zoom = String(__fushiPopupContentZoom());
+    if (root.style.getPropertyValue('--fushi-article-page-zoom') !== zoom) {
+        root.style.setProperty('--fushi-article-page-zoom', zoom);
+    }
+    if (!__fushiArticleZoomObserver && typeof MutationObserver === 'function') {
+        __fushiArticleZoomObserver = new MutationObserver(__fushiArticleSyncPageZoom);
+        __fushiArticleZoomObserver.observe(root, { attributes: true, attributeFilter: ['style'] });
+    }
+}
+
+// 正文容器的宽度由宿主按视口钉死（__fushiApplyPopupViewport），换了字号倍数、进出整条阅读都要按新的
+// 倍数重算。拖字号滑块时一帧只算一次。
+let __fushiArticleWidthScale = 1;
+let __fushiArticleWidthFrame = 0;
+function __fushiArticleSyncWidth() {
+    const scale = window.__fushiArticle ? window.__fushiArticle.scale : 1;
+    if (scale === __fushiArticleWidthScale || typeof window.__fushiApplyPopupViewport !== 'function') return;
+    if (__fushiArticleWidthFrame) return;
+    __fushiArticleWidthFrame = requestAnimationFrame(() => {
+        __fushiArticleWidthFrame = 0;
+        __fushiArticleWidthScale = window.__fushiArticle ? window.__fushiArticle.scale : 1;
+        window.__fushiApplyPopupViewport();
+    });
+}
 
 window.__fushiSetArticle = function (options) {
     const opts = options && typeof options === 'object' ? options : null;
     const root = document.documentElement;
     if (!opts) {
         window.__fushiArticle = null;
-        root.classList.remove('fushi-article', 'fushi-article-vertical');
+        __fushiArticleReleaseHeld();
+        __fushiArticleRenderedVertical = null;
+        window.__fushiArticleHeldAnchor = null;
+        __fushiArticleZoomObserver?.disconnect();
+        __fushiArticleZoomObserver = null;
+        __fushiArticleThemeObserver?.disconnect();
+        __fushiArticleThemeObserver = null;
+        __dictRestorePageBackground(__fushiArticleClearedBackgrounds);
+        __fushiArticleBodies.clear();
+        root.classList.remove('fushi-article');
+        __fushiArticleApplyLayout();
+        __fushiArticleSyncWidth();
         __fushiArticleSyncListeners();
         __fushiArticleSyncEmpty();
         return;
     }
     const scale = Number(opts.scale);
+    const before = __fushiArticleState();
+    const declaredVertical = opts.vertical === true;
+    // 只是改字号 / 重发设置：这一页已经认定的排向留着（换词条由 __fushiArticleHold 重新起步）。
+    const samePage = before && before.dictionary === `${opts.dictionary || ''}` &&
+        before.declaredVertical === declaredVertical;
     window.__fushiArticle = {
         dictionary: `${opts.dictionary || ''}`,
-        vertical: opts.vertical === true,
+        declaredVertical,
+        vertical: samePage ? before.vertical : declaredVertical,
         scale: Number.isFinite(scale) && scale > 0 ? Math.min(Math.max(scale, 0.5), 3) : 1,
         emptyLabel: `${opts.emptyLabel || ''}`.slice(0, 200),
         verticalFeatures: `${opts.verticalFeatures || ''}`.slice(0, 200),
@@ -14360,10 +15509,19 @@ window.__fushiSetArticle = function (options) {
         (document.head || root).appendChild(style);
     }
     root.classList.add('fushi-article');
-    root.classList.toggle('fushi-article-vertical', window.__fushiArticle.vertical);
+    // 上一条的正文已经（或马上）换掉，不留着它们。
+    __fushiArticleClearedBackgrounds.length = 0;
+    __fushiArticleBodies.clear();
+    if (!__fushiArticleThemeObserver && typeof MutationObserver === 'function') {
+        __fushiArticleThemeObserver = new MutationObserver(__fushiArticleSyncBackgrounds);
+        __fushiArticleThemeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+    __fushiArticleApplyLayout();
     root.style.setProperty('--fushi-article-scale', String(window.__fushiArticle.scale));
     root.style.setProperty(
         '--fushi-article-vertical-features', window.__fushiArticle.verticalFeatures || 'normal');
+    __fushiArticleSyncPageZoom();
+    __fushiArticleSyncWidth();
     // 阅读区只有这一本：它的记录一律展开（压过「折叠词典」设置，静态段重发也随之再补）。
     const dict = window.__fushiArticle.dictionary;
     const expanded = Array.isArray(window.expandedDictionaryNames)
@@ -14372,6 +15530,7 @@ window.__fushiSetArticle = function (options) {
         window.expandedDictionaryNames = expanded.concat([dict]);
     }
     window.__fushiArticlePendingAnchor = null;
+    window.__fushiArticleHeldAnchor = null;
     __fushiArticleSyncListeners();
     __fushiArticleSyncEmpty();
 };
@@ -14386,6 +15545,7 @@ function __fushiArticleScroller() {
 window.__fushiArticlePage = function (dir) {
     const scroller = __fushiArticleScroller();
     if (!scroller) return;
+    window.__fushiArticleHeldAnchor = null;
     const state = __fushiArticleState();
     const forward = dir > 0 ? 1 : -1;
     if (state && state.vertical) {
@@ -14405,6 +15565,7 @@ function __fushiArticleWheelBy(deltaX, deltaY, deltaMode) {
     const unit = deltaMode === 1 ? 16 : (deltaMode === 2 ? scroller.clientWidth : 1);
     const dy = Number(deltaY) || 0;
     const dx = Number(deltaX) || 0;
+    window.__fushiArticleHeldAnchor = null;
     const delta = Math.abs(dy) >= Math.abs(dx) ? -dy : dx;
     const clamped = Math.max(-4000, Math.min(4000, delta * unit));
     if (clamped) scroller.scrollBy({ left: clamped, behavior: 'auto' });
@@ -14490,6 +15651,12 @@ function __fushiArticleSwipe(dir) {
     }
 }
 
+// 用户在宿主文档里动了手（滚动条、键盘、触摸）：定位过的锚点不再跟着版面变化重新对齐。
+const __FUSHI_ARTICLE_RELEASE_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+function __fushiArticleReleaseAnchor() {
+    window.__fushiArticleHeldAnchor = null;
+}
+
 let __fushiArticleWheelAttached = false;
 let __fushiArticleInputAttached = false;
 
@@ -14509,10 +15676,14 @@ function __fushiArticleSyncListeners() {
     if (wantInput !== __fushiArticleInputAttached) {
         if (wantInput) {
             window.addEventListener('keydown', __fushiArticleKeyListener, true);
+            __FUSHI_ARTICLE_RELEASE_EVENTS.forEach((type) =>
+                window.addEventListener(type, __fushiArticleReleaseAnchor, { passive: true, capture: true }));
             window.addEventListener('touchstart', __fushiArticleTouchStart, { passive: true });
             window.addEventListener('touchend', __fushiArticleTouchEnd, { passive: true });
         } else {
             window.removeEventListener('keydown', __fushiArticleKeyListener, true);
+            __FUSHI_ARTICLE_RELEASE_EVENTS.forEach((type) =>
+                window.removeEventListener(type, __fushiArticleReleaseAnchor, true));
             window.removeEventListener('touchstart', __fushiArticleTouchStart);
             window.removeEventListener('touchend', __fushiArticleTouchEnd);
             __fushiArticleTouch = null;
@@ -14525,7 +15696,10 @@ function __fushiArticleSyncListeners() {
 function __fushiArticleRevealRight(rightX) {
     const scroller = __fushiArticleScroller();
     if (!scroller || !Number.isFinite(rightX)) return;
-    scroller.scrollBy({ left: rightX - scroller.getBoundingClientRect().right, behavior: 'auto' });
+    scroller.scrollBy({
+        left: (rightX - scroller.getBoundingClientRect().right) / __fushiElementScale(scroller),
+        behavior: 'auto',
+    });
 }
 
 // 宿主文档里的页内跳转目标：竖排时横向定位并返回 true；横排返回 false 交给纵向滚动。
@@ -14543,10 +15717,12 @@ window.__fushiArticleScrollTo = function (id) {
     if (!anchorId) return false;
     const container = __fushiContainer();
     if (!container) return false;
+    window.__fushiArticleHeldAnchor = null;
     const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(anchorId)
         : anchorId.replace(/["\\]/g, '\\$&');
     const local = container.querySelector(`[id="${escaped}"], [name="${escaped}"]`);
-    if (local) {
+    // 还在等沙箱的静态副本马上要撤掉，跳到它上面等于没跳：留给沙箱（__fushiArticlePendingAnchor）。
+    if (local && !__dictSandboxIsPending(local)) {
         window.__fushiArticlePendingAnchor = null;
         if (!__fushiArticleRevealElement(local) && typeof local.scrollIntoView === 'function') {
             __fushiBeginReadingJump();
@@ -14728,7 +15904,6 @@ summary.dict-label .fushi-browse-open-short { display: none; }
 //   · 总目录（词条头 ☰ / 宿主顶栏按钮 / 键 T）列出全部词条 × 词典，展开看子目录；
 //   · 内容内搜索（Ctrl+F / 目录里的入口）：n / m 计数、上一处 / 下一处、「全部 / 只看命中」、
 //     三档范围（整个弹窗 / 某词条 / 某词条某词典）；
-//   · 滚动条旁的小地图标出目录节点、与原句有关的节点、搜索命中。
 //
 // 目录从哪来（按顺序，前者没结果才用后者，菜单里标出来源）：
 //   ① 结构化词条（Yomitan）的 definitionTags 词性；
@@ -15871,7 +17046,6 @@ function __fushiTocLoadSentence(generation) {
             if (!toc) continue;
             __fushiTocApplyContext(toc, __fushiTocContextOf(block));
         }
-        __fushiTocRefreshMinimap();
     };
     if (typeof window.__fushiLookupSentence === 'string' && window.__fushiLookupSentence) {
         apply(window.__fushiLookupSentence);
@@ -15971,21 +17145,17 @@ function __fushiTocSchedule() {
         __fushiTocMenuFill(fresh);
         state.pending = false;
         state.blocks = __fushiTocBlocks();
-        __fushiTocRefreshMinimap();
         __fushiTocUpdateCrumbs();
     };
     next();
 }
 
-// 换词（renderPopup）：菜单、搜索条、小地图属于上一轮结果，一律收掉。
+// 换词（renderPopup）：菜单、搜索条属于上一轮结果，一律收掉。
 function __fushiTocReset() {
     __fushiLemma = null;
     __fushiTocCloseMenu();
-    __fushiFindClose({ keepPosition: false, silent: true });
+    __fushiFindClose({ keepPosition: false });
     __fushiTocState = null;
-    const map = __fushiTocMinimapEl;
-    if (map && map.parentNode) map.parentNode.removeChild(map);
-    __fushiTocMinimapEl = null;
 }
 
 // ---------- 标题行位置条 ----------
@@ -16108,7 +17278,6 @@ function __fushiTocOnScroll(e) {
     __fushiTocScrollRaf = requestAnimationFrame(() => {
         __fushiTocScrollRaf = 0;
         __fushiTocUpdateCrumbs();
-        __fushiTocMinimapViewport();
     });
 }
 
@@ -16116,14 +17285,11 @@ function __fushiTocWatchScroll() {
     if (typeof window.addEventListener === 'function' && !window.__fushiTocScrollWatched) {
         window.__fushiTocScrollWatched = true;
         window.addEventListener('scroll', __fushiTocOnScroll, { capture: true, passive: true });
-        window.addEventListener('resize', () => {
-            __fushiTocCloseMenu();
-            __fushiTocRefreshMinimap();
-        });
+        window.addEventListener('resize', () => __fushiTocCloseMenu());
         if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
             window.visualViewport.addEventListener('resize', __fushiFindKeepCurrentVisible);
         }
-        // 展开 / 收起一本词典：位置条与小地图跟着重算（toggle 不冒泡，捕获阶段收）。
+        // 展开 / 收起一本词典：位置条跟着重算（toggle 不冒泡，捕获阶段收）。
         if (typeof document.addEventListener === 'function') {
             document.addEventListener('toggle', __fushiTocOnToggle, true);
         }
@@ -16140,7 +17306,6 @@ function __fushiTocWatchScroll() {
 function __fushiTocOnToggle(e) {
     const t = e && e.target;
     if (!t || !t.classList || !t.classList.contains('glossary-group')) return;
-    __fushiTocRefreshMinimap();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(__fushiTocUpdateCrumbs);
 }
 
@@ -16651,137 +17816,6 @@ function buildTocButton() {
     return button;
 }
 
-// ---------- 小地图 ----------
-var __fushiTocMinimapEl = null;
-var __fushiTocMinimapRaf = 0;
-
-function __fushiTocRefreshMinimap() {
-    if (__fushiTocMinimapRaf || typeof requestAnimationFrame !== 'function') return;
-    __fushiTocMinimapRaf = requestAnimationFrame(() => {
-        __fushiTocMinimapRaf = 0;
-        __fushiTocPaintMinimap();
-    });
-}
-
-// [node] 若在还没渲染的按需段（fushi-lazy-chunk / fushi-lazy-entry）里，回最外层那一段：
-// 直接量里面的元素会逼浏览器当场把整段排版，几百个刻度一起量就是一次卡一秒。段自己的
-// 占位框不用排里面就有，作刻度位置足够；预热完（__fushiWarmLazyContent）再按真实位置重画。
-function __fushiSkippedHostOf(node) {
-    let host = null;
-    let at = node && node.nodeType === 1 ? node : (node && node.parentElement);
-    while (at && typeof at.closest === 'function') {
-        const lazy = at.closest('.fushi-lazy-chunk, .fushi-lazy-entry');
-        if (!lazy) break;
-        if (lazy.__fushiRenderSkipped === true) host = lazy;
-        at = lazy.parentElement;
-    }
-    return host;
-}
-
-function __fushiTocPaintMinimap() {
-    const scroller = __fushiPopupScroller();
-    const docScroller = __fushiIsDocScroller(scroller);
-    const scrollHeight = scroller.scrollHeight || 0;
-    const view = __fushiTocViewport(scroller);
-    const unit = __fushiTocScrollUnit(scroller);
-    const viewH = view.bottom - view.top;
-    const marks = [];
-    const blocks = __fushiTocBlocks();
-    const contentTop = (rect) => (rect.top - view.top) / unit + (scroller.scrollTop || 0);
-    for (const block of blocks) {
-        const toc = block.groupEl.__fushiToc;
-        if (!toc || !block.groupEl.open) continue;
-        for (const n of toc.flat) {
-            if (n.parent && !n.ctx) continue;
-            const r = __fushiClientRect(__fushiSkippedHostOf(n.el) || n.el);
-            if (!r || (r.top === 0 && r.height === 0 && r.width === 0)) continue;
-            marks.push({ y: contentTop(r), kind: n.ctx ? 'ctx' : 'sec', block, node: n });
-        }
-    }
-    const find = __fushiFind;
-    if (find && find.hits && find.hits.length) {
-        const total = find.hits.length;
-        const stride = Math.max(1, Math.floor(total / 300));
-        for (let i = 0; i < total; i += stride) {
-            const hit = find.hits[i];
-            if (!__fushiFindInScope(hit.block)) continue;
-            const host = hit.pieces && hit.pieces.length ? __fushiSkippedHostOf(hit.pieces[0].node) : null;
-            const r = host ? __fushiClientRect(host) : __fushiFindHitRect(hit);
-            if (r) marks.push({ y: contentTop(r), kind: i === find.index ? 'cur' : 'hit', hit: i });
-        }
-        if (find.index >= 0 && find.index % stride !== 0) {
-            const r = __fushiFindHitRect(find.hits[find.index]);
-            if (r) marks.push({ y: contentTop(r), kind: 'cur', hit: find.index });
-        }
-    }
-    let map = __fushiTocMinimapEl;
-    if (!marks.length || !(scrollHeight > viewH / unit * 1.15)) {
-        if (map) map.classList.remove('visible');
-        return;
-    }
-    if (!map || !map.isConnected) {
-        map = el('div', { className: 'fushi-minimap', 'aria-hidden': 'true' });
-        __fushiTocSkinOf(map);
-        map.addEventListener('click', __fushiTocMinimapClick);
-        map.addEventListener('mousedown', (e) => { if (e && e.button === 0) e.preventDefault(); });
-        (docScroller ? document.body : (__fushiThemedOverlayParent() || document.body)).appendChild(map);
-        __fushiTocMinimapEl = map;
-    }
-    const box = __fushiProbeFixedOverlay(map);
-    if (docScroller) {
-        map.style.top = ((view.top + 4 - box.origin.top) / box.sy) + 'px';
-        map.style.height = Math.max(0, (viewH - 8) / box.sy) + 'px';
-        map.style.left = '';
-        map.style.right = '';
-    } else {
-        const r = scroller.getBoundingClientRect();
-        map.style.top = ((r.top + 4 - box.origin.top) / box.sy) + 'px';
-        map.style.height = Math.max(0, (r.height - 8) / box.sy) + 'px';
-        map.style.left = ((r.right - 12 - box.origin.left) / box.sx) + 'px';
-        map.style.right = 'auto';
-    }
-    const frag = document.createDocumentFragment();
-    marks.sort((a, b) => (a.kind === 'cur') - (b.kind === 'cur'));
-    for (const m of marks) {
-        const tick = el('i', { className: 't-' + m.kind });
-        tick.style.top = Math.max(0, Math.min(100, (m.y / scrollHeight) * 100)) + '%';
-        tick.__fushiMark = m;
-        frag.appendChild(tick);
-    }
-    const thumb = el('b', { className: 't-thumb' });
-    frag.appendChild(thumb);
-    map.replaceChildren(frag);
-    map.classList.add('visible');
-    __fushiTocMinimapViewport();
-}
-
-function __fushiTocMinimapViewport() {
-    const map = __fushiTocMinimapEl;
-    if (!map || !map.isConnected) return;
-    const thumb = map.querySelector('.t-thumb');
-    if (!thumb) return;
-    const scroller = __fushiPopupScroller();
-    const h = scroller.scrollHeight || 1;
-    const view = __fushiTocViewport(scroller);
-    const unit = __fushiTocScrollUnit(scroller);
-    // 每个滚动帧都来：用 transform 挪，改 top 会让下一次读几何重新排版。
-    thumb.style.transform = 'translateY(' + ((scroller.scrollTop || 0) / h * (map.clientHeight || 0)) + 'px)';
-    thumb.style.height = Math.max(2, (view.bottom - view.top) / unit / h * 100) + '%';
-}
-
-function __fushiTocMinimapClick(e) {
-    const tick = e && e.target && e.target.closest ? e.target.closest('i') : null;
-    const mark = tick && tick.__fushiMark;
-    if (!mark) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (mark.hit !== undefined && __fushiFind) {
-        __fushiFindGo(mark.hit);
-    } else if (mark.block) {
-        __fushiTocJump(mark.block, mark.node);
-    }
-}
-
 // ---------- 内容内搜索 ----------
 var __fushiFind = null;
 const FUSHI_FIND_HL = 'fushi-find';
@@ -17289,7 +18323,6 @@ function __fushiFindUnfold(record) {
     record.open = true;
     for (const k of record.els) k.classList.remove('fushi-find-folded');
     if (record.placeholder.parentNode) record.placeholder.parentNode.removeChild(record.placeholder);
-    __fushiTocRefreshMinimap();
 }
 
 function __fushiFindUnfoldEl(node) {
@@ -17457,7 +18490,6 @@ function __fushiFindRun(opts) {
     __fushiFindDecorateCounts();
     __fushiFindUpdateBar();
     if (find.index >= 0) __fushiFindReveal(find.hits[find.index]);
-    __fushiTocRefreshMinimap();
 }
 
 function __fushiFindReveal(hit) {
@@ -17485,7 +18517,6 @@ function __fushiFindGo(index) {
     __fushiFindPaint();
     __fushiFindUpdateBar();
     __fushiFindReveal(find.hits[index]);
-    __fushiTocRefreshMinimap();
     return true;
 }
 
@@ -17582,7 +18613,6 @@ function __fushiFindBuildBar() {
                 __fushiFindApplyFolds();
                 __fushiFindUpdateBar();
                 if (__fushiFind.index >= 0) __fushiFindReveal(__fushiFind.hits[__fushiFind.index]);
-                __fushiTocRefreshMinimap();
             });
             seg.appendChild(b);
             return b;
@@ -17694,7 +18724,6 @@ function __fushiFindClose(opts) {
         const block = find.blocks.find((b) => b === anchorHit.block);
         __fushiTocScrollTo(anchorEl, block ? __fushiTocStickyOffset(block) : 0, { align: 'center', instant: true });
     }
-    if (!(opts && opts.silent)) __fushiTocRefreshMinimap();
 }
 
 window.fushiPopupOpenFind = function () {
@@ -17725,6 +18754,492 @@ function __fushiTocEventInPopup(e) {
 
 window.__fushiTocAcceptsKey = function (e) {
     return !__fushiTocMenu && __fushiTocEventInPopup(e);
+};
+
+// ===== 底部跳转按钮排（反馈 MDu3nqGVHc，方案 A）=====
+// 上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底，开关是设置「显示跳转按钮」
+// （window.popupNavButtons，扩展经 theme 的 --fushi-popup-nav）。app 内弹窗、查词页、app 外
+// 查词窗与浏览器扩展共用这一份；四个新动作（dictprev / dictnext / top / bottom）也是快捷键的
+// 执行体，不依赖按钮排开着。
+//   · 文档自己滚的宿主：按钮排 position:fixed 贴可见底边（app 内 WebView 比外壳高，见
+//     __fushiVisibleViewportHeight），容器后面垫一块等高的占位，正文不会被它盖住；
+//   · 元素在滚的宿主（扩展）：按钮排是词条容器的最后一个孩子，position:sticky 贴底，自己就占位。
+const NAV_GLYPHS = {
+    dictprev: 'chevronUp',
+    dictnext: 'chevronDown',
+    prev: 'navEntryPrev',
+    next: 'navEntryNext',
+    top: 'navTop',
+    bottom: 'navBottom',
+};
+// 视口矮于这个数（视觉 px）且内容放不下时，整排收成右下角一颗按钮。
+const NAV_COMPACT_HEIGHT = 320;
+var __fushiNavBar = null;
+var __fushiNavSpacer = null;
+var __fushiNavExpanded = false;
+// 跳转后的显式落点 {entry, block}：末尾的词条 / 词典滚不到顶边，按滚动位置反推会一直停在
+// 前一个，连点就走不动。用户自己滚动 / 点别处后作废，改按滚动位置推。
+var __fushiNavCursor = null;
+var __fushiNavFollowBottom = false;
+var __fushiNavRaf = 0;
+var __fushiNavObserver = null;
+var __fushiNavObserved = null;
+
+function __fushiNavLabel(action) {
+    switch (action) {
+        case 'dictprev': return __fushiTocText('NavPrevDictionary', 'Previous dictionary');
+        case 'dictnext': return __fushiTocText('NavNextDictionary', 'Next dictionary');
+        case 'prev': return __fushiTocText('NavPrevEntry', 'Previous entry');
+        case 'next': return __fushiTocText('NavNextEntry', 'Next entry');
+        case 'top': return __fushiTocText('NavTop', 'To top');
+        case 'bottom': return __fushiTocText('NavBottom', 'To bottom');
+        default: return __fushiTocText('NavMore', 'More jump buttons');
+    }
+}
+
+function __fushiNavEntries() {
+    const container = __fushiContainer();
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    return Array.from(container.querySelectorAll(':scope > .entry'));
+}
+
+function __fushiNavBlocksOf(entry) {
+    return entry ? Array.from(entry.querySelectorAll(
+        '.glossary-section > .category-body > .glossary-group')) : [];
+}
+
+// 滚动几何，单位是滚动容器自己的滚动单位。
+function __fushiNavMetrics(scroller) {
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    return { top: scroller.scrollTop, max };
+}
+
+// 不算按钮排，正文放不放得下。app 内外壳会长到 innerHeight 为止，所以文档宿主拿 innerHeight 比。
+function __fushiNavOverflows(scroller) {
+    if (__fushiIsDocScroller(scroller)) {
+        const spacer = __fushiNavSpacer && __fushiNavSpacer.isConnected ? __fushiNavSpacer.offsetHeight || 0 : 0;
+        return (__fushiScrollHeight() - spacer) * __fushiPopupContentZoom()
+            > (window.innerHeight || 0) - (window.__fushiBottomCoverPx || 0) + 8;
+    }
+    const bar = __fushiNavBar && __fushiNavBar.isConnected ? __fushiNavBar.offsetHeight || 0 : 0;
+    return scroller.scrollHeight - bar > scroller.clientHeight + 8;
+}
+
+function __fushiNavWanted(scroller) {
+    if (window.popupNavButtons !== true || __fushiArticleState()) return false;
+    const rendered = __fushiNavEntries().length;
+    if (!rendered) return false;
+    // 尾批词条还在建时按查询结果的条数判，免得首帧没有、建完又冒出来。
+    const total = window._renderInProgress && Array.isArray(window.lookupEntries)
+        ? Math.max(rendered, window.lookupEntries.length) : rendered;
+    return total > 1 || __fushiNavOverflows(scroller);
+}
+
+// ---------- 当前位置 ----------
+// 可见区顶边压着的词条 / 词典。词条在一列里纵坐标单调，二分；多列时同一词条的词典并排，
+// 取文档序里第一个还没滚过去的。
+function __fushiNavPosition() {
+    const entries = __fushiNavEntries();
+    if (!entries.length) return { entries, entry: -1, blocks: [], block: -1, reached: false };
+    if (__fushiNavCursor && __fushiNavCursor.entry < entries.length) {
+        const blocks = __fushiNavBlocksOf(entries[__fushiNavCursor.entry]);
+        return {
+            entries, entry: __fushiNavCursor.entry, blocks,
+            block: Math.min(__fushiNavCursor.block, blocks.length - 1), reached: true,
+        };
+    }
+    const line = __fushiStickyLine() + 12;
+    let lo = 0;
+    let hi = entries.length - 1;
+    let entry = 0;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (__fushiClientRect(entries[mid]).top <= line) { entry = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    const blocks = __fushiNavBlocksOf(entries[entry]);
+    let block = blocks.length - 1;
+    let reached = true;
+    for (let i = 0; i < blocks.length; i++) {
+        const rect = __fushiClientRect(blocks[i]);
+        if (rect.bottom <= line) continue;
+        block = i;
+        // 标题还在下半屏：算没读到这一本，「下一个词典」先停在它这里。
+        reached = rect.top - line < __fushiVisibleViewportHeight() / 2;
+        break;
+    }
+    return { entries, entry, blocks, block, reached };
+}
+
+// 下一步落到哪本词典：{entry, block}，到头返回 null。没有词典块的词条（只有释义列表）跳过。
+function __fushiNavDictTarget(step) {
+    const at = __fushiNavPosition();
+    if (at.entry < 0) return null;
+    const inEntry = at.block + (step > 0 && !at.reached ? 0 : step);
+    if (inEntry >= 0 && inEntry < at.blocks.length) return { entry: at.entry, block: inEntry };
+    for (let i = at.entry + step; i >= 0 && i < at.entries.length; i += step) {
+        const count = __fushiNavBlocksOf(at.entries[i]).length;
+        if (count) return { entry: i, block: step > 0 ? 0 : count - 1 };
+    }
+    return null;
+}
+
+function __fushiNavAtTop(scroller) {
+    return __fushiNavMetrics(scroller).top <= 1;
+}
+
+// 每个方向还走不走得动（到头的按钮变淡、不可点）。上一个词典 / 词条在第一个上时，只要没在
+// 最顶，仍可回到结果开头。
+function __fushiNavAvailability(scroller) {
+    const at = __fushiNavPosition();
+    const m = __fushiNavMetrics(scroller);
+    const scrolled = m.top > 1;
+    return {
+        dictprev: scrolled || !!__fushiNavDictTarget(-1),
+        dictnext: !!__fushiNavDictTarget(1),
+        prev: scrolled || at.entry > 0,
+        next: at.entry >= 0 && at.entry < at.entries.length - 1,
+        top: scrolled,
+        bottom: m.top < m.max - 1,
+    };
+}
+
+// ---------- 动作 ----------
+function __fushiNavScrollTo(scroller, top, instant) {
+    __fushiBeginReadingJump();
+    const host = __fushiIsDocScroller(scroller) ? window : scroller;
+    try {
+        host.scrollTo({ top, behavior: instant || __fushiPopupReducedMotion() ? 'instant' : 'smooth' });
+    } catch (_) {
+        scroller.scrollTop = top;
+    }
+}
+
+function __fushiNavGoDictionary(step) {
+    const target = __fushiNavDictTarget(step);
+    if (!target) {
+        // 已在第一本：没停在最顶就回到结果开头。
+        return step < 0 && __fushiNavGoTop();
+    }
+    const entry = __fushiNavEntries()[target.entry];
+    const block = __fushiNavBlocksOf(entry)[target.block];
+    if (!block) return false;
+    __fushiNavFollowBottom = false;
+    __fushiNavCursor = target;
+    // 蓝三角跟着走，制卡 / 发音快捷键才落在看着的词条上。
+    if (typeof window.__fushiMarkDictionaryEntry === 'function') window.__fushiMarkDictionaryEntry(target.entry);
+    // 只把按需渲染的占位转回真实高度；折起的词典保持折起（与目录跳转不同）。
+    if (entry.classList.contains('fushi-lazy-entry')) __fushiUnlazyEntry(entry);
+    const go = () => {
+        if (!block.isConnected) return;
+        const find = __fushiFind && __fushiFind.bar;
+        __fushiTocScrollTo(block, find ? find.offsetHeight || 0 : 0);
+        __fushiTocFlash(block);
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(go));
+    else go();
+    __fushiNavScheduleState();
+    return true;
+}
+
+// 上 / 下一个词条。按钮从看着的词条起步；与快捷键共用同一个落点（fushiFocusDictionaryEntry）。
+function __fushiNavGoEntry(step) {
+    const at = __fushiNavPosition();
+    if (at.entry < 0) return false;
+    const target = at.entry + step;
+    if (target >= at.entries.length) return false;
+    if (target < 0) return __fushiNavGoTop();
+    return window.fushiFocusDictionaryEntry(target) === 'moved';
+}
+
+function __fushiNavGoTop() {
+    const scroller = __fushiPopupScroller();
+    if (!__fushiNavEntries().length || __fushiNavAtTop(scroller)) return false;
+    __fushiNavFollowBottom = false;
+    __fushiNavCursor = { entry: 0, block: 0 };
+    __fushiNavScrollTo(scroller, 0, false);
+    __fushiNavScheduleState();
+    return true;
+}
+
+// 到底 = 到「全部结果」的底：尾批词条、按需渲染的占位、触底才加载的后续结果都还可能把底边往下
+// 推，所以先贴住底边，每次内容变高再跟过去，直到用户自己滚动 / 点别处 / 按别的跳转。
+function __fushiNavGoBottom() {
+    const entries = __fushiNavEntries();
+    if (!entries.length) return false;
+    const scroller = __fushiPopupScroller();
+    const m = __fushiNavMetrics(scroller);
+    if (m.top >= m.max - 1 && !window._renderInProgress) return false;
+    const lazy = entries.filter((e) => e.classList.contains('fushi-lazy-entry'));
+    for (const e of lazy) __fushiUnlazyEntry(e);
+    __fushiNavFollowBottom = true;
+    __fushiNavStickBottom(lazy.length > 0 || !!window._renderInProgress);
+    __fushiNavScheduleState();
+    return true;
+}
+
+function __fushiNavStickBottom(instant) {
+    if (!__fushiNavFollowBottom) return;
+    const scroller = __fushiPopupScroller();
+    const entries = __fushiNavEntries();
+    if (!entries.length) return;
+    const last = entries.length - 1;
+    __fushiNavCursor = { entry: last, block: Math.max(0, __fushiNavBlocksOf(entries[last]).length - 1) };
+    const m = __fushiNavMetrics(scroller);
+    if (m.top < m.max - 1) __fushiNavScrollTo(scroller, m.max, instant);
+}
+
+// 弹窗动作执行体（fushiPopupRunAction）按 id 分派到这里；到头返回 false，这一下交还给页面。
+window.fushiPopupJump = function (action) {
+    if (__fushiArticleState()) return false;
+    __fushiNavWatch();
+    switch (action) {
+        case 'dictprev': return __fushiNavGoDictionary(-1);
+        case 'dictnext': return __fushiNavGoDictionary(1);
+        case 'prev': return __fushiNavGoEntry(-1);
+        case 'next': return __fushiNavGoEntry(1);
+        case 'top': return __fushiNavGoTop();
+        case 'bottom': return __fushiNavGoBottom();
+        default: return false;
+    }
+};
+
+// ---------- 按钮排 ----------
+function __fushiNavButton(action) {
+    const button = el('button', { className: 'fushi-nav-btn', type: 'button' });
+    button.dataset.nav = action;
+    setButtonIcon(button, NAV_GLYPHS[action] || (action === 'more' ? 'navMore' : 'navExpand'));
+    // 不抢走正文 / 宿主的焦点与选区；点击不冒泡到「点空白处关弹窗」。
+    button.addEventListener('mousedown', (e) => e.preventDefault());
+    button.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        if (action === 'more') __fushiNavOpenMore(button);
+        else if (action === 'expand') { __fushiNavExpanded = true; __fushiNavUpdate(); }
+        else window.fushiPopupJump(action);
+    });
+    return button;
+}
+
+function __fushiNavOpenMore(anchor) {
+    const can = __fushiNavAvailability(__fushiPopupScroller());
+    __fushiTocOpenMenu(anchor, {
+        kind: 'nav',
+        ariaLabel: __fushiNavLabel('more'),
+        rows: ['top', 'bottom'].map((action) => ({
+            kind: 'item',
+            label: __fushiNavLabel(action),
+            icon: NAV_GLYPHS[action],
+            dim: !can[action],
+            onActivate: () => { __fushiTocCloseMenu(); window.fushiPopupJump(action); },
+        })),
+    });
+}
+
+function __fushiNavBuild() {
+    const bar = el('div', { className: 'fushi-nav' });
+    bar.setAttribute('role', 'toolbar');
+    const pill = el('div', { className: 'fushi-nav-pill' });
+    bar.appendChild(pill);
+    const add = (action) => pill.appendChild(__fushiNavButton(action));
+    const sep = () => pill.appendChild(el('span', { className: 'fushi-nav-sep', 'aria-hidden': 'true' }));
+    add('dictprev');
+    add('dictnext');
+    sep();
+    add('prev');
+    add('next');
+    sep();
+    add('top');
+    add('bottom');
+    add('more');
+    add('expand');
+    bar.addEventListener('click', (e) => e.stopPropagation());
+    return bar;
+}
+
+// 尺寸按视觉 px 定：弹窗整体缩小（zoom < 1）时反向放大，触屏命中区始终 ≥48。
+function __fushiNavLayout(bar, scroller) {
+    const zoom = __fushiPopupContentZoom();
+    const unit = zoom < 1 ? 1 / zoom : 1;
+    const html = document.documentElement;
+    const touch = html.classList.contains('fushi-touch') || isCoarsePointerType();
+    const button = (touch ? 48 : 36) * unit;
+    const doc = __fushiIsDocScroller(scroller);
+    const viewHeight = (doc ? __fushiVisibleViewportHeight() : scroller.clientHeight * zoom);
+    const width = doc ? (window.innerWidth || 0) / zoom : scroller.clientWidth;
+    const compact = viewHeight < NAV_COMPACT_HEIGHT && __fushiNavOverflows(scroller);
+    if (!compact) __fushiNavExpanded = false;
+    const folded = compact && !__fushiNavExpanded;
+    // 六颗 + 两条分隔（各 9）+ 内边距 8；放不下就把到顶 / 到底收进「⋯」。
+    const narrow = !folded && width < button * 6 + 26 * unit;
+    bar.className = 'fushi-nav' + (doc ? '' : ' is-sticky') + (folded ? ' is-folded' : '')
+        + (narrow ? ' is-narrow' : '');
+    __fushiTocSkinOf(bar);
+    bar.classList.toggle('is-touch', touch);
+    bar.style.setProperty('--fushi-nav-btn', button + 'px');
+    bar.style.setProperty('--fushi-nav-row', (touch ? 56 : 42) * unit + 'px');
+    if (doc) {
+        const hidden = Math.max(0, (window.innerHeight || 0) - __fushiVisibleViewportHeight());
+        bar.style.setProperty('--fushi-nav-bottom', hidden / zoom + 'px');
+    }
+}
+
+function __fushiNavMount(bar, scroller) {
+    const container = __fushiContainer();
+    if (__fushiIsDocScroller(scroller)) {
+        if (bar.parentNode !== container.parentNode) container.parentNode.appendChild(bar);
+    } else if (container.lastChild !== bar) {
+        // 增量渲染会把新词条接在它后面：每次都搬回末尾。
+        container.appendChild(bar);
+    }
+}
+
+// 文档宿主：容器后面垫出按钮排与宿主悬浮控件占的高度，正文末尾才滚得到它们上边。
+function __fushiNavSyncSpacer(scroller, row) {
+    const container = __fushiContainer();
+    const cover = (window.__fushiBottomCoverPx || 0) / __fushiPopupContentZoom();
+    const height = row + (__fushiNavEntries().length ? cover : 0);
+    if (!(height > 0) || !container.parentNode || !__fushiIsDocScroller(scroller)) {
+        if (__fushiNavSpacer && __fushiNavSpacer.parentNode) __fushiNavSpacer.parentNode.removeChild(__fushiNavSpacer);
+        return;
+    }
+    if (!__fushiNavSpacer) __fushiNavSpacer = el('div', { className: 'fushi-nav-spacer', 'aria-hidden': 'true' });
+    __fushiNavSpacer.style.height = height + 'px';
+    if (container.nextSibling !== __fushiNavSpacer) {
+        container.parentNode.insertBefore(__fushiNavSpacer, container.nextSibling);
+    }
+}
+
+function __fushiNavUnmount() {
+    if (__fushiNavBar && __fushiNavBar.parentNode) __fushiNavBar.parentNode.removeChild(__fushiNavBar);
+    if (__fushiTocMenu && __fushiTocMenu.kind === 'nav') __fushiTocCloseMenu();
+}
+
+// 该有就挂上、不该有就摘掉，并重算尺寸与可点状态。幂等：渲染、增量追加、改宽、内容变高都调它。
+function __fushiNavUpdate() {
+    const container = __fushiContainer();
+    if (!container || typeof container.querySelectorAll !== 'function') return;
+    if (window.popupNavButtons !== true) {
+        __fushiNavUnmount();
+        if (__fushiNavSpacer || window.__fushiBottomCoverPx) __fushiNavSyncSpacer(__fushiPopupScroller(), 0);
+        if (__fushiNavFollowBottom) __fushiNavStickBottom(true);
+        return;
+    }
+    const scroller = __fushiPopupScroller();
+    if (!scroller || !__fushiNavWanted(scroller)) {
+        __fushiNavUnmount();
+        if (scroller) __fushiNavSyncSpacer(scroller, 0);
+    } else {
+        if (!__fushiNavBar) __fushiNavBar = __fushiNavBuild();
+        const bar = __fushiNavBar;
+        bar.setAttribute('aria-label', __fushiTocText('NavButtons', 'Jump buttons'));
+        bar.querySelectorAll('.fushi-nav-btn').forEach((b) =>
+            setInlineButtonTip(b, b.dataset.nav === 'expand'
+                ? __fushiTocText('NavButtons', 'Jump buttons') : __fushiNavLabel(b.dataset.nav)));
+        __fushiNavLayout(bar, scroller);
+        __fushiNavMount(bar, scroller);
+        __fushiNavSyncSpacer(scroller, parseFloat(bar.style.getPropertyValue('--fushi-nav-row')));
+        __fushiNavRefreshState();
+    }
+    __fushiNavObserve(container);
+    __fushiNavStickBottom(true);
+}
+window.__fushiNavUpdate = __fushiNavUpdate;
+
+window.__fushiNavRefreshIcons = function () {
+    if (!__fushiNavBar) return;
+    __fushiNavBar.querySelectorAll('[data-icon]').forEach((button) => {
+        button.innerHTML = iconSvg(button.dataset.icon);
+    });
+    __fushiNavUpdate();
+};
+
+function __fushiNavRefreshState() {
+    const bar = __fushiNavBar;
+    if (!bar || !bar.isConnected) return;
+    const can = __fushiNavAvailability(__fushiPopupScroller());
+    bar.querySelectorAll('.fushi-nav-btn').forEach((button) => {
+        const state = can[button.dataset.nav];
+        // aria-disabled 而不是 disabled：键盘焦点停在按钮上时不会因为到头而丢失。
+        if (state === undefined) return;
+        const value = state ? 'false' : 'true';
+        if (button.getAttribute('aria-disabled') !== value) button.setAttribute('aria-disabled', value);
+    });
+}
+
+function __fushiNavScheduleState() {
+    if (__fushiNavRaf || typeof requestAnimationFrame !== 'function') return;
+    __fushiNavRaf = requestAnimationFrame(() => {
+        __fushiNavRaf = 0;
+        __fushiNavRefreshState();
+    });
+}
+
+var __fushiNavUpdateRaf = 0;
+function __fushiNavScheduleUpdate() {
+    if (__fushiNavUpdateRaf || typeof requestAnimationFrame !== 'function') return;
+    __fushiNavUpdateRaf = requestAnimationFrame(() => {
+        __fushiNavUpdateRaf = 0;
+        __fushiNavUpdate();
+    });
+}
+
+// 新一轮查词：落点、贴底、展开态都属于上一轮。
+function __fushiNavReset() {
+    __fushiNavCursor = null;
+    __fushiNavFollowBottom = false;
+    __fushiNavExpanded = false;
+    __fushiNavUnmount();
+}
+
+// 用户自己动了滚动位置：落点作废、不再贴底。点按钮排（或它的菜单）里面不算。
+function __fushiNavReleaseCursor(e) {
+    if (!__fushiNavCursor && !__fushiNavFollowBottom && !__fushiNavExpanded) return;
+    const path = e && typeof e.composedPath === 'function' ? e.composedPath() : [];
+    if (__fushiNavBar && path.includes(__fushiNavBar)) {
+        if (!e || e.type === 'pointerdown' || e.type === 'keydown') return;
+    }
+    if (__fushiTocMenu && __fushiTocMenu.kind === 'nav' && path.includes(__fushiTocMenu.menu)) return;
+    __fushiNavCursor = null;
+    __fushiNavFollowBottom = false;
+    if (__fushiNavExpanded) {
+        __fushiNavExpanded = false;
+        __fushiNavScheduleUpdate();
+    }
+    __fushiNavScheduleState();
+}
+
+const NAV_SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '];
+
+// 正文高度变了（展开词典、图片载入、尾批词条转回真实高度）就重算。
+function __fushiNavObserve(container) {
+    __fushiNavWatch();
+    if (typeof ResizeObserver !== 'function' || __fushiNavObserved === container) return;
+    if (__fushiNavObserver) __fushiNavObserver.disconnect();
+    __fushiNavObserver = new ResizeObserver(__fushiNavScheduleUpdate);
+    __fushiNavObserver.observe(container);
+    __fushiNavObserved = container;
+}
+
+function __fushiNavWatch() {
+    if (window.__fushiNavWatched || typeof window.addEventListener !== 'function') return;
+    window.__fushiNavWatched = true;
+    const opts = { capture: true, passive: true };
+    window.addEventListener('scroll', __fushiNavScheduleState, opts);
+    window.addEventListener('resize', () => { if (window.popupNavButtons === true) __fushiNavScheduleUpdate(); });
+    for (const type of ['wheel', 'touchmove', 'pointerdown']) window.addEventListener(type, __fushiNavReleaseCursor, opts);
+    window.addEventListener('keydown', (e) => {
+        if (NAV_SCROLL_KEYS.includes(e.key)) __fushiNavReleaseCursor(e);
+    }, opts);
+}
+
+// 词条焦点的唯一落点（fushiFocusDictionaryEntry / …Move 的 applyCurrent）每次移动都报到这里：
+// 用快捷键切词条之后，按钮从同一个词条接着走。
+window.__fushiNavNoteEntry = function (index) {
+    __fushiNavWatch();
+    __fushiNavFollowBottom = false;
+    __fushiNavCursor = { entry: index, block: 0 };
+    __fushiNavScheduleState();
 };
 
 // 测试钩子（node 单测经 window.__test 取不到闭包里的 let，这里挂只读入口）。

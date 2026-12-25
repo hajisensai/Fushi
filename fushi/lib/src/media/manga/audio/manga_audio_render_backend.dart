@@ -44,13 +44,14 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/tts_reject_split.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart'
-    show kTtsOutputSampleRate;
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
+import 'package:fushi_engine/media/audio/mp4_presentation_duration.dart'
     show readMp4PresentationDurationMs;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart'
     show TtsRenderGate;
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+
+/// 成品采样率：每段、每条轨都一样，才能直接拼接混音。
+const int kMangaAudioSampleRate = 44100;
 
 /// 首尾静音判据：低于 −50 dB 持续 50 ms 以上算静音。
 const String kMangaTrimFilter =
@@ -73,7 +74,7 @@ String _mangaShapeChain({required bool fade}) => <String>[
   kMangaTrimFilter,
   if (fade) kMangaEdgeFadeFilter,
   kMangaLoudnessFilter,
-  'aresample=$kTtsOutputSampleRate',
+  'aresample=$kMangaAudioSampleRate',
 ].join(',');
 
 /// 一句 / 有声书片段的输出编码：单声道 AAC 96k 的 MP4 容器。
@@ -144,7 +145,7 @@ List<String> buildMangaLineEncodeArgs({
   final StringBuffer graph = StringBuffer();
   for (int i = 0; i < inputs.length; i++) {
     graph.write(
-      '[$i:a]aresample=$kTtsOutputSampleRate,'
+      '[$i:a]aresample=$kMangaAudioSampleRate,'
       'aformat=sample_fmts=fltp:channel_layouts=mono[a$i];',
     );
   }
@@ -195,7 +196,7 @@ List<String> buildMangaClipArgs({
   '-af',
   shapeAsLine
       ? _mangaShapeChain(fade: true)
-      : 'aresample=$kTtsOutputSampleRate',
+      : 'aresample=$kMangaAudioSampleRate',
   ..._kMangaLineCodecArgs,
   outputPath,
 ];
@@ -733,7 +734,11 @@ class AppMangaRenderBackend implements MangaRenderBackend {
     final File f = File(outputPath);
     await f.parent.create(recursive: true);
     await f.writeAsBytes(
-      buildTtsSilenceWav(ms: ms, sampleRate: kTtsOutputSampleRate, channels: 1),
+      buildTtsSilenceWav(
+        ms: ms,
+        sampleRate: kMangaAudioSampleRate,
+        channels: 1,
+      ),
       flush: true,
     );
     return ms;

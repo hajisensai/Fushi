@@ -129,7 +129,25 @@ class VideoWebSubtitleTrackRows extends StatelessWidget {
     required this.onSelectSecondary,
     required this.onSelectSecondarySite,
     this.onOpenStudio,
+    this.primaryExpanded = false,
+    this.secondaryExpanded = false,
+    this.bilingualSplit,
+    this.secondaryIsSplitLine = false,
+    required this.onPrimaryExpansionChanged,
+    required this.onSecondaryExpansionChanged,
   });
+
+  /// 主 / 副字幕折叠行上次是展开还是收起；没有主字幕时主字幕行总是展开。
+  final bool primaryExpanded;
+  final bool secondaryExpanded;
+  final ValueChanged<bool> onPrimaryExpansionChanged;
+  final ValueChanged<bool> onSecondaryExpansionChanged;
+
+  /// 「双语字幕拆成主副」行；null = 当前主字幕不是双语。
+  final Widget? bilingualSplit;
+
+  /// 副字幕此刻是双语主字幕拆出来的另一行。
+  final bool secondaryIsSplitLine;
 
   /// 当前视频已有 cue 的轨（主 / 副字幕区同一份）。
   final List<VideoWebSubtitleTrackRow> tracks;
@@ -168,6 +186,19 @@ class VideoWebSubtitleTrackRows extends StatelessWidget {
   /// 字幕工作台入口；null = 不显示（这一集用不了工作台）。
   final VoidCallback? onOpenStudio;
 
+  /// 折叠行的副行：正在用的轨名，关着写「关闭字幕」；选中的轨已不在列表里 → null。
+  String? _sectionLabel(String? key, List<VideoWebSiteSubtitleRow> site) {
+    if (key != null) {
+      for (final VideoWebSubtitleTrackRow track in tracks) {
+        if (track.key == key) return track.label;
+      }
+    }
+    for (final VideoWebSiteSubtitleRow track in site) {
+      if (track.selected) return track.label;
+    }
+    return key == null ? t.video_subtitle_off : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final Color? selectedFg = videoPanelSelectedForeground(context);
@@ -194,55 +225,70 @@ class VideoWebSubtitleTrackRows extends StatelessWidget {
           enabled: importEnabled,
           onTap: importEnabled ? () => onImport(false) : null,
         ),
-        FushiListTileControl(
-          key: const ValueKey<String>('video-web-subtitle-off'),
-          leading: const FushiIcon(FushiIcons.subtitlesOff),
-          title: Text(t.video_subtitle_off),
-          selected: activeKey == null,
-          selectedColor: selectedFg,
-          onTap: () => onSelect(null),
+        const FushiDividerControl(height: 1),
+        // 主字幕与副字幕同一种折叠行，与本机 / 远端字幕面板一致。
+        VideoSubtitleTrackSection(
+          key: const ValueKey<String>('video-web-primary-subtitles'),
+          icon: const FushiIcon(FushiIcons.subtitles),
+          title: t.video_primary_subtitle_sources,
+          current: _sectionLabel(activeKey, siteTracks),
+          initiallyExpanded: activeKey == null || primaryExpanded,
+          onExpansionChanged: onPrimaryExpansionChanged,
+          children: <Widget>[
+            FushiListTileControl(
+              key: const ValueKey<String>('video-web-subtitle-off'),
+              leading: const FushiIcon(FushiIcons.subtitlesOff),
+              title: Text(t.video_subtitle_off),
+              selected: activeKey == null,
+              selectedColor: selectedFg,
+              onTap: () => onSelect(null),
+            ),
+            if (tracks.isEmpty && siteTracks.isEmpty)
+              FushiListTileControl(
+                dense: true,
+                leading: const FushiIcon(FushiIcons.subtitles),
+                title: Text(t.web_video_no_tracks),
+                enabled: false,
+              ),
+            for (final VideoWebSubtitleTrackRow track in tracks)
+              FushiListTileControl(
+                key: ValueKey<String>('video-web-subtitle-${track.key}'),
+                leading: const FushiIcon(FushiIcons.subtitles),
+                title: Text(track.label),
+                selected: track.key == activeKey,
+                selectedColor: selectedFg,
+                onTap: () => onSelect(track.key),
+              ),
+            for (final VideoWebSiteSubtitleRow track in siteTracks)
+              FushiListTileControl(
+                key: ValueKey<String>('video-web-site-subtitle-${track.id}'),
+                leading: const FushiIcon(FushiIcons.subtitles),
+                title: Text(track.label),
+                subtitle: Text(track.status),
+                selected: track.selected,
+                selectedColor: selectedFg,
+                onTap: () => onSelectSite(track.id),
+              ),
+          ],
         ),
-        if (tracks.isEmpty && siteTracks.isEmpty)
-          FushiListTileControl(
-            dense: true,
-            leading: const FushiIcon(FushiIcons.subtitles),
-            title: Text(t.web_video_no_tracks),
-            enabled: false,
-          ),
-        for (final VideoWebSubtitleTrackRow track in tracks)
-          FushiListTileControl(
-            key: ValueKey<String>('video-web-subtitle-${track.key}'),
-            leading: const FushiIcon(FushiIcons.subtitles),
-            title: Text(track.label),
-            selected: track.key == activeKey,
-            selectedColor: selectedFg,
-            onTap: () => onSelect(track.key),
-          ),
-        for (final VideoWebSiteSubtitleRow track in siteTracks)
-          FushiListTileControl(
-            key: ValueKey<String>('video-web-site-subtitle-${track.id}'),
-            leading: const FushiIcon(FushiIcons.subtitles),
-            title: Text(track.label),
-            subtitle: Text(track.status),
-            selected: track.selected,
-            selectedColor: selectedFg,
-            onTap: () => onSelectSite(track.id),
-          ),
         // 副字幕（对照层，同样可逐字符查词）：与本机 / 远端字幕面板同款内联可展开区。
         const FushiDividerControl(height: 1),
-        FushiExpansionTile(
+        ?bilingualSplit,
+        VideoSubtitleTrackSection(
           key: const ValueKey<String>('video-web-secondary-subtitles'),
-          leading: const FushiIcon(FushiIcons.subtitles),
-          title: Text(t.video_secondary_subtitle_sources),
-          childrenPadding: EdgeInsets.zero,
-          shape: const Border(),
-          collapsedShape: const Border(),
+          icon: const FushiIcon(FushiIcons.subtitles),
+          title: t.video_secondary_subtitle_sources,
+          current: secondaryIsSplitLine
+              ? t.video_subtitle_split_other_line
+              : _sectionLabel(secondaryKey, secondarySiteTracks),
+          initiallyExpanded: secondaryExpanded,
+          onExpansionChanged: onSecondaryExpansionChanged,
           children: <Widget>[
             FushiListTileControl(
               key: const ValueKey<String>('video-web-secondary-subtitle-off'),
               leading: const FushiIcon(FushiIcons.captionsOff),
               title: Text(t.video_subtitle_off),
-              selected: secondaryKey == null,
+              selected: secondaryKey == null && !secondaryIsSplitLine,
               selectedColor: selectedFg,
               onTap: () => onSelectSecondary(null),
             ),
@@ -601,7 +647,8 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
           )
           ..qualityTargetHeight =
               _state.appModel.prefsRepo.youtubeQualityTargetHeight;
-    final VideoPlayerController controller = VideoPlayerController();
+    final VideoPlayerController controller = VideoPlayerController()
+      ..setBilingualSplit(_state._preferredBilingualSplit);
     final WebVideoPlatformPlayer platform = WebVideoPlatformPlayer(
       evaluate: session.evaluate,
       surfaceCapture: captureFirst
@@ -1542,6 +1589,22 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         final WebVideoSiteTrack? track = _webSiteTrackById(id);
         if (track != null) _requestWebSecondarySiteTrack(track);
       },
+      primaryExpanded: _state._prefs.get(
+        kVideoPrimarySubtitleSectionExpandedPref,
+      ),
+      secondaryExpanded: _state._prefs.get(
+        kVideoSecondarySubtitleSectionExpandedPref,
+      ),
+      onPrimaryExpansionChanged: (bool expanded) => unawaited(
+        _state._prefs.set(kVideoPrimarySubtitleSectionExpandedPref, expanded),
+      ),
+      onSecondaryExpansionChanged: (bool expanded) => unawaited(
+        _state._prefs.set(kVideoSecondarySubtitleSectionExpandedPref, expanded),
+      ),
+      bilingualSplit: controller == null
+          ? null
+          : _state._bilingualSplitRow(controller),
+      secondaryIsSplitLine: controller?.secondaryIsSplitFromPrimary ?? false,
       onOpenStudio:
           controller != null && _state._subtitleStudioAvailable(controller)
           ? () => unawaited(_state._openSubtitleStudio(controller))
@@ -1559,6 +1622,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 选副字幕轨（null = 关）：与主轨同一次重选灌进副层（[_reselectWebTrack]）。
   void _selectWebSecondaryTrack(String? key) {
     _webTrackSel.chooseSecondary(key);
+    if (key == null) _state._controller?.clearSecondaryCues();
     _reselectWebTrack();
     _state._rebuild(() {});
   }
@@ -2159,77 +2223,130 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 冻结点击那一刻的 Anki 字段与锚点 cue 时间窗；之后切到可捕获的内置档逐句重放录音 +
   /// 截帧再落卡（[_runWebMineQueue]）。无锚点 cue（还没查过词 / 无字幕轨）时退回纯字段制卡。
   Future<MinePopupResult> _onWebMineEntry(Map<String, String> fields) async {
-    final AudioCue? cue =
-        _state._lastLookupCue ?? _state._controller?.currentCue;
+    final VideoPlayerController? controller = _state._controller;
+    final AudioCue? cue = _state._lastLookupCue ?? controller?.currentCue;
     final VideoBookRow? row = _state._bookRow;
-    if (cue == null || row == null) return _state._mineFieldsOnly(fields);
-    final WebVideoPlaybackState? state = _session?.lastState;
-    final String fieldSentence = (fields['sentence'] ?? '').trim();
-    final String href = state != null && state.href.isNotEmpty
-        ? state.href
-        : rootRegistry.localPathOrEmpty(row.videoPath);
-    final String sentence = fieldSentence.isEmpty
-        ? cue.text.trim()
-        : fieldSentence;
-    // 入队要的身份在点下这一刻冻结：YouTube 直裁失败退回入队时已过了几秒，用户可能换了集。
-    final String bookUid = _state._activeBookUid;
-    final String videoKey = _webTrackSel.videoKey;
-    // 主 / 副字幕原文同样在点下这一刻冻结（拍板台 design-di6Ket2Np7-web-queue）：重放时字幕轨
-    // 可能已换。取法与本机制卡同一实现（锚点 cue 的未 pad 区间，按所属流调轴换到播放器轴）。
-    final SubtitleTrackTexts? subtitleTracks = _state._controller
-        ?.subtitleTrackTextsForCueRange(
-          anchor: cue,
-          startMs: cue.startMs,
-          endMs: cue.endMs,
-        );
-    Future<void> enqueue() async {
-      await _webMineQueue.enqueue(
-        bookUid: bookUid,
-        videoKey: videoKey,
-        href: href,
-        cueStartMs: cue.startMs,
-        cueEndMs: cue.endMs,
-        sentence: sentence,
-        cueSentence: cue.text,
-        subtitleTracks: subtitleTracks,
-        fields: fields,
-      );
-      await _state._refreshStagedMineCount();
-      if (_state.mounted) {
-        _state._showOsd(
-          t.web_video_mine_queued(count: _state._stagedMineCount.value),
-          icon: FushiIcons.checklist,
-        );
-      }
+    if (controller == null || cue == null || row == null) {
+      return _state._mineFieldsOnly(_withLookupSentence(fields));
     }
+    // 区间与句子同本机播放器制卡一份实现：草稿合并、首尾留白、字幕延迟、「高级制卡」的起止
+    // 偏移、聊天查词用聊天文本（BUG-6490）。
+    final VideoMiningRange range = applyVideoMiningOverrides(
+      _state._resolveVideoMiningRange(controller),
+      MiningRequestOverrides.readFrom(fields),
+    );
+    final ({int startMs, int endMs}) window = _webSentenceWindow(
+      controller,
+      cue,
+    );
+    final WebVideoMineSnapshot snapshot = _webMineSnapshot(
+      row: row,
+      fields: fields,
+      sentence:
+          withVideoMiningSentence(fields, range.sentence)['sentence'] ?? '',
+      cueSentence: range.cueSentence,
+      subtitleTracks: range.subtitleTracks,
+      sentenceStartMs: window.startMs,
+      sentenceEndMs: window.endMs,
+      clipStartMs: range.clipStartMs,
+      clipEndMs: range.clipEndMs,
+    );
+    // 草稿已冻结进快照；popup.js 收到 queued 回包时同步归零上下文角标。
+    _state._miningDraft.clear();
 
     // YouTube 与浏览器扩展同一条路（[mineWebVideoCueDirectOrQueue]）：按视频 id + 字幕时间窗从
     // 真实视频流裁画面与音频，点下就在后台制卡——不回放，也就没有「回放时没全屏 / 外放声音 /
     // 字幕换了语言」这些问题；裁不出来才退回队列。
-    final String? youtubeId = webVideoDirectMineVideoId(href);
+    final String? youtubeId = snapshot.youtubeVideoId;
     if (youtubeId != null) {
       _state._trackBackgroundMine(
         _mineWebYoutubeCue(
-          ImmersionMinePayload(
-            fields: fields,
-            sentence: sentence,
-            cueSentence: cue.text,
-            subtitleTracks: subtitleTracks,
-            documentTitle: row.title,
-            youtubeVideoId: youtubeId,
-            clipStartMs: cue.startMs,
-            clipEndMs: cue.endMs,
-          ),
-          enqueue,
+          snapshot.directPayload(youtubeId),
+          () => _enqueueWebMine(snapshot),
         ),
       );
       _state._showOsd(t.web_video_mine_background, icon: FushiIcons.checklist);
       return const MinePopupResult.queued();
     }
-    await enqueue();
+    await _enqueueWebMine(snapshot);
     // 卡还没真落地：弹窗画「已加入」✓、不回查 Anki（TODO-448）。空回执会被弹窗当成失败
     // （「导出卡片失败」），用户再点一次就重复入队。
     return const MinePopupResult.queued();
+  }
+
+  /// 被查的那句放进字段（弹窗 payload 从不带句子，只写字段的制卡 / 覆盖要宿主补）。
+  Map<String, String> _withLookupSentence(Map<String, String> fields) {
+    final VideoPlayerController? controller = _state._controller;
+    return withVideoMiningSentence(
+      fields,
+      _state
+          ._videoMiningText(
+            controller,
+            _state._lastLookupCue ?? controller?.currentCue,
+          )
+          .sentence,
+    );
+  }
+
+  /// 制卡句（含草稿里的上下文句）**未留白**的时间窗，播放器轴。
+  ({int startMs, int endMs}) _webSentenceWindow(
+    VideoPlayerController controller,
+    AudioCue cue,
+  ) {
+    final AudioPlaybackRange own = AudioPlaybackRange(
+      audioFileIndex: 0,
+      startMs: cue.startMs,
+      endMs: cue.endMs,
+    );
+    final AudioPlaybackRange merged =
+        _state._miningDraft.composeAudioRange(own) ?? own;
+    final int delayMs = controller.delayMsForCue(cue);
+    return (
+      startMs: miningClipTimeMs(merged.startMs, delayMs),
+      endMs: miningClipTimeMs(merged.endMs, delayMs),
+    );
+  }
+
+  /// 点下这一刻冻结：YouTube 直裁失败退回入队时已过了几秒，用户可能换了集 / 换了字幕轨。
+  WebVideoMineSnapshot _webMineSnapshot({
+    required VideoBookRow row,
+    required Map<String, String> fields,
+    required String sentence,
+    required String? cueSentence,
+    required SubtitleTrackTexts? subtitleTracks,
+    required int sentenceStartMs,
+    required int sentenceEndMs,
+    required int clipStartMs,
+    required int clipEndMs,
+  }) {
+    final WebVideoPlaybackState? state = _session?.lastState;
+    return WebVideoMineSnapshot(
+      bookUid: _state._activeBookUid,
+      videoKey: _webTrackSel.videoKey,
+      href: state != null && state.href.isNotEmpty
+          ? state.href
+          : rootRegistry.localPathOrEmpty(row.videoPath),
+      documentTitle: row.title,
+      fields: fields,
+      sentence: sentence,
+      cueSentence: cueSentence,
+      subtitleTracks: subtitleTracks,
+      sentenceStartMs: sentenceStartMs,
+      sentenceEndMs: sentenceEndMs,
+      clipStartMs: clipStartMs,
+      clipEndMs: clipEndMs,
+    );
+  }
+
+  Future<void> _enqueueWebMine(WebVideoMineSnapshot snapshot) async {
+    await snapshot.enqueueTo(_webMineQueue);
+    await _state._refreshStagedMineCount();
+    if (_state.mounted) {
+      _state._showOsd(
+        t.web_video_mine_queued(count: _state._stagedMineCount.value),
+        icon: FushiIcons.checklist,
+      );
+    }
   }
 
   /// YouTube 后台制卡的结局只剩 OSD 能告诉用户（弹窗早已画了「已加入」）。直裁拿不到媒体退回
@@ -2604,68 +2721,42 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       throw const VideoRemoteException(409, 'no_video');
     }
     final VideoRemoteMineRequest parsed = parseVideoRemoteMineRequest(request);
-    final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
-    final WebVideoPlaybackState? state = _session?.lastState;
-    final String href = state != null && state.href.isNotEmpty
-        ? state.href
-        : rootRegistry.localPathOrEmpty(row.videoPath);
-    final String bookUid = _state._activeBookUid;
-    final String videoKey = _webTrackSel.videoKey;
-    // 主 / 副字幕原文取手机冻结的合并区间（未 pad，换到播放器轴），与本机遥控制卡同一取法。
-    final SubtitleTrackTexts? subtitleTracks = _state._controller
-        ?.subtitleTrackTextsInWindow(
-          windowStartMs: miningClipTimeMs(selection.startMs, cue.delayMs),
-          windowEndMs: miningClipTimeMs(selection.endMs, cue.delayMs),
+    final VideoPlayerController? controller = _state._controller;
+    if (controller == null) throw const VideoRemoteException(409, 'no_video');
+    // 与手机试听同一个窗（含首尾留白与调轴，BUG-3350）：服务端 YouTube 裁剪不再加留白。
+    final ({int clipStartMs, int clipEndMs}) window = _state
+        ._remoteVideoMiningWindow(
+          controller,
+          cue,
+          selection.startMs,
+          selection.endMs,
         );
-    Future<void> enqueue() async {
-      await _webMineQueue.enqueue(
-        bookUid: bookUid,
-        videoKey: videoKey,
-        href: href,
-        cueStartMs: selection.startMs,
-        cueEndMs: selection.endMs,
-        sentence: sentence,
-        cueSentence: selection.cueSentence,
-        subtitleTracks: subtitleTracks,
-        fields: parsed.fields,
-      );
-      await _state._refreshStagedMineCount();
-      if (_state.mounted) {
-        _state._showOsd(
-          t.web_video_mine_queued(count: _state._stagedMineCount.value),
-          icon: FushiIcons.checklist,
-        );
-      }
-    }
+    final int startMs = miningClipTimeMs(selection.startMs, cue.delayMs);
+    final int endMs = miningClipTimeMs(selection.endMs, cue.delayMs);
+    final WebVideoMineSnapshot snapshot = _webMineSnapshot(
+      row: row,
+      fields: parsed.fields,
+      sentence: videoRemoteMineSentence(selection, parsed.sentence),
+      cueSentence: selection.cueSentence,
+      // 主 / 副字幕原文取手机冻结的合并区间（未 pad，换到播放器轴），与本机遥控制卡同一取法。
+      subtitleTracks: controller.subtitleTrackTextsInWindow(
+        windowStartMs: startMs,
+        windowEndMs: endMs,
+      ),
+      sentenceStartMs: startMs,
+      sentenceEndMs: endMs,
+      clipStartMs: window.clipStartMs,
+      clipEndMs: window.clipEndMs,
+    );
 
-    final String? youtubeId = webVideoDirectMineVideoId(href);
+    final String? youtubeId = snapshot.youtubeVideoId;
     if (youtubeId != null) {
-      // 与手机试听同一个窗（含首尾留白与调轴，BUG-3350）：服务端 YouTube 裁剪不再加留白。
-      final VideoPlayerController? controller = _state._controller;
-      if (controller == null) throw const VideoRemoteException(409, 'no_video');
-      final ({int clipStartMs, int clipEndMs}) window = _state
-          ._remoteVideoMiningWindow(
-            controller,
-            cue,
-            selection.startMs,
-            selection.endMs,
-          );
       // 裁不出来退回队列（[mineWebVideoCueDirectOrQueue]，与本页制卡同一条分流）。
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () =>
-            _state.appModel.syncHost.createRemoteMiningService().mineImmersion(
-              ImmersionMinePayload(
-                fields: parsed.fields,
-                sentence: sentence,
-                cueSentence: selection.cueSentence,
-                subtitleTracks: subtitleTracks,
-                documentTitle: row.title,
-                youtubeVideoId: youtubeId,
-                clipStartMs: window.clipStartMs,
-                clipEndMs: window.clipEndMs,
-              ),
-            ),
-        enqueue: enqueue,
+        mineDirect: () => _state.appModel.syncHost
+            .createRemoteMiningService()
+            .mineImmersion(snapshot.directPayload(youtubeId)),
+        enqueue: () => _enqueueWebMine(snapshot),
         onFallback: (String reason) => ErrorLogService.instance.log(
           'VideoFushi.web',
           'remote YouTube direct mine failed, queued for replay: $reason',
@@ -2680,7 +2771,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         };
       }
     } else {
-      await enqueue();
+      await _enqueueWebMine(snapshot);
     }
     return <String, Object?>{
       ...const MinePopupResult.queued().toJson(),
@@ -2871,12 +2962,12 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   Future<MinePopupResult> updateEntry(
     AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _state._updateFieldsOnly(note, fields);
+  ) => _state._updateFieldsOnly(note, _withLookupSentence(fields));
 
-  /// 没有可抽帧 / 裁音的本地媒体（dump-cache），高级制卡分区一个都给不出。
+  /// 没有可抽帧 / 裁音的本地媒体（dump-cache）：句子可改，音频 / 图片只能选要不要。
   @override
   Future<AdvancedMiningSections> advancedMiningSections() =>
-      Future<AdvancedMiningSections>.value(AdvancedMiningSections.none);
+      _state._buildWebAdvancedMiningSections();
 
   /// 待制卡是 web_mine_queue（等内置档重放），不是看完再制卡的暂存。
   @override

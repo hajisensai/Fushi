@@ -275,6 +275,17 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// （或不明）时返回 `null`——别的收藏里同号笔记的字段不是这张卡的。
   Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
 
+  /// 带着 [overrides]（制卡方案按钮的覆盖项；null = 一键「+」）制的卡此刻会写进哪个牌组
+  /// （全名）。与真正制卡同一套解析（[resolveRequestedDeck]），所以点名的牌组找不到时答的
+  /// 是回落后的那个。null = 不知道（没选过牌组，或由已配对设备决定）。只读设置，不连后端。
+  Future<String?> miningTargetDeckName(
+    MiningRequestOverrides? overrides,
+  ) async {
+    final AnkiSettings settings = await loadSettings();
+    return resolveRequestedDeck(settings, overrides?.deckName)?.name ??
+        settings.selectedDeckName;
+  }
+
   /// 拍板 b3m0LAqu-p：这个后端能不能把一张已制卡的主释义换成另一本词典的释义
   /// （[swapMainDefinition]）。要能按句柄读字段、只写部分字段：AnkiConnect / AnkiDroid /
   /// Fushi 复习可以；AnkiMobile（只有 addnote）、Anki 同步客户端与转发到配对设备的仓库
@@ -455,8 +466,9 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   @protected
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async => throw UnsupportedError('Source note editing is unavailable');
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async => throw UnsupportedError('Source note editing is unavailable');
 
   /// Resolve the single note carrying [sourceId] in a `fushi://source` href.
   /// A substring candidate that parses to a different (or no) source link is
@@ -499,10 +511,14 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// Optimistic conflict check immediately before a partial field update.
   /// AnkiConnect exposes no atomic compare-and-swap operation; edits made in
   /// another Anki window between this check and write cannot be locked out.
-  /// Untouched fields, tags and card scheduling are never submitted.
+  /// Untouched fields, tags and card scheduling are never submitted, except that
+  /// [nsfwCover] ([AnkiMiningContext.nsfwCover]) adds [kAnkiNsfwTag] so the card
+  /// templates mask the picture. The tag lands no later than the fields: a
+  /// partial failure must not leave an unmasked picture behind.
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async {
     if (fields.isEmpty) return;
     requireLocalSourceNote(original);
@@ -521,7 +537,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
         throw AnkiSourceNoteException('Source note field changed: $field');
       }
     }
-    await writeSourceNoteFields(current.note, patch);
+    await writeSourceNoteFields(current.note, patch, nsfwCover: nsfwCover);
     // Never retry or restore the old snapshot after a mismatch: another editor
     // may already have saved a newer value. The caller retains its draft and
     // asks the user to resolve the conflict explicitly.
@@ -924,4 +940,136 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     final AnkiSettings settings = await loadSettings();
     return settings.selectedNoteType?.name ?? settings.selectedNoteTypeName;
   }
+
+  /// 将拉取到的牌组与笔记类型写入设置并返回统一的 [AnkiFetchResult.success]。
+  @protected
+  Future<AnkiFetchResult> persistFetchedConfiguration({
+    required List<AnkiDeck> decks,
+    required List<AnkiNoteType> noteTypes,
+  }) async {
+    final AnkiSettings updated = await updateSettings((AnkiSettings current) {
+      final AnkiDeck selectedDeck = selectDeckAfterFetch(decks, current);
+      final AnkiNoteType selectedNoteType = selectNoteTypeAfterFetch(
+        noteTypes,
+        current,
+      );
+      return current.copyWith(
+        selectedDeckId: selectedDeck.id,
+        selectedDeckName: selectedDeck.name,
+        selectedNoteTypeId: selectedNoteType.id,
+        selectedNoteTypeName: selectedNoteType.name,
+        availableDecks: decks,
+        availableNoteTypes: noteTypes,
+        fieldMappings: fieldMappingsAfterFetch(selectedNoteType, current),
+      );
+    });
+    return AnkiFetchResult.success(
+      decks: updated.availableDecks,
+      noteTypes: updated.availableNoteTypes,
+    );
+  }
+
+  /// 解析覆写 / 制卡请求中的原始 JSON payload；格式非法时返回统一的 failure outcome。
+  @protected
+  ({AnkiMiningPayload? payload, MineOutcome? failure}) parseMiningPayload(
+    String rawPayloadJson,
+  ) {
+    try {
+      final Map<String, dynamic> json = Map<String, dynamic>.from(
+        jsonDecode(rawPayloadJson) as Map,
+      );
+      return (payload: AnkiMiningPayload.fromJson(json), failure: null);
+    } catch (e, stack) {
+      return (
+        payload: null,
+        failure: MineOutcome.failure(
+          'Invalid card data (payload parse failed): $e',
+          error: e,
+          stackTrace: stack,
+        ),
+      );
+    }
+  }
+
+  /// 解析制卡 payload 并按本次制卡方案覆盖（[AnkiSettings.forRequest]）确定目标牌组
+  /// 与笔记类型。
+  ///
+  /// 解析失败时沿用既有判定次序：设置里根本没有牌组时返回 [MineOutcome.notConfigured]，
+  /// 否则返回 payload 解析失败；目标牌组或笔记类型缺失时返回 [MineOutcome.notConfigured]。
+  @protected
+  ({
+    AnkiMiningPayload? payload,
+    AnkiSettings? settings,
+    AnkiDeck? deck,
+    AnkiNoteType? noteType,
+    MineOutcome? failure,
+  })
+  prepareMiningTarget(AnkiSettings loaded, String rawPayloadJson) {
+    final ({AnkiMiningPayload? payload, MineOutcome? failure}) parsed =
+        parseMiningPayload(rawPayloadJson);
+    if (parsed.failure != null) {
+      if (resolveSelectedDeck(loaded) == null) {
+        return (
+          payload: null,
+          settings: null,
+          deck: null,
+          noteType: null,
+          failure: const MineOutcome.notConfigured(),
+        );
+      }
+      return (
+        payload: null,
+        settings: null,
+        deck: null,
+        noteType: null,
+        failure: parsed.failure,
+      );
+    }
+    final AnkiMiningPayload payload = parsed.payload!;
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
+    final AnkiDeck? deck = resolveTargetDeck(settings, payload);
+    if (deck == null) {
+      return (
+        payload: null,
+        settings: null,
+        deck: null,
+        noteType: null,
+        failure: const MineOutcome.notConfigured(),
+      );
+    }
+    final AnkiNoteType? noteType = settings.selectedNoteType;
+    if (noteType == null) {
+      return (
+        payload: null,
+        settings: null,
+        deck: null,
+        noteType: null,
+        failure: const MineOutcome.notConfigured(),
+      );
+    }
+    return (
+      payload: payload,
+      settings: settings,
+      deck: deck,
+      noteType: noteType,
+      failure: null,
+    );
+  }
+
+  /// 组装某次制卡或覆写要写入的最终标签（含 `fushi` / 分类 / 书名 / 合集标签）。
+  @protected
+  List<String> buildNoteTagsForContext(
+    String userTags,
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) => buildNoteTags(
+    userTags,
+    source: context.source,
+    includeHibiki: settings.tagIncludeHibiki,
+    includeCategory: settings.tagIncludeCategory,
+    nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
+    titleTag: context.bookTitleTag,
+    collectionTag: context.collectionTag,
+    nsfwCover: context.nsfwCover,
+  );
 }

@@ -12,10 +12,9 @@ packages:
   analysis_server_plugin:
     dependency: "direct main"
     description:
-      name: analysis_server_plugin
-      sha256: "1ff5b5f6bc3d4091ffbc4da2ca9a5de36b49d590332d94e502d0746e80b3d64e"
-      url: "https://pub.dev"
-    source: hosted
+      path: "../../third_party/analysis_server_plugin"
+      relative: true
+    source: path
     version: "0.3.26"
   analyzer:
     dependency: "direct main"
@@ -26,7 +25,7 @@ packages:
     source: hosted
     version: "14.7.0"
   analyzer_plugin:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       name: analyzer_plugin
       sha256: "8929dfe59ae5ea8e012f1238e368875642370beabffd15d4048545544ae44aa8"

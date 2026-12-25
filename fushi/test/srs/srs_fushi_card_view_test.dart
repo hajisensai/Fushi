@@ -28,6 +28,10 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart';
 import 'package:fushi/src/srs/srs_fushi_card_plan.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
+import 'package:fushi/src/reader/illustration_zoom_viewer.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -126,6 +130,7 @@ void main() {
     void Function(String src)? onImageTap,
     void Function(double deltaY)? onZoomWheel,
     KanjiStrokeLibrary? kanji,
+    bool nsfw = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -160,7 +165,11 @@ void main() {
             glassDesign: apple,
           ),
           builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
+              ShortcutBindingScope(
+                registry: FushiShortcutRegistry()
+                  ..loadDefaults(TargetPlatform.windows),
+                child: FushiGlassScope(child: child!),
+              ),
           home: Scaffold(
             body: SrsFushiCardView(
               face: SrsCardFace(
@@ -175,6 +184,7 @@ void main() {
               ),
               fields: fields ?? _fields(),
               definitionsHtml: '<div class="fc-defs-only">defs</div>',
+              nsfw: nsfw,
               back:
                   back ??
                   <FushiCardItem>[
@@ -198,6 +208,49 @@ void main() {
     }
     return faces;
   }
+
+  testWidgets('NSFW 卡的图片遮住，点开的大图不遮，关掉又遮住', (WidgetTester tester) async {
+    final Finder blur = find.byType(NsfwCoverBlur);
+    await pump(tester, answer: true);
+    expect(blur, findsNothing);
+    await pump(tester, answer: true, nsfw: true);
+    final Finder picture = find.byKey(
+      const ValueKey<String>('srs-fushi-picture'),
+    );
+    expect(find.descendant(of: picture, matching: blur), findsOne);
+    final Finder thumb = find.descendant(
+      of: picture,
+      matching: find.byType(Image),
+    );
+    // 图片解码出来才有尺寸、点得到。
+    await tester.runAsync(
+      () => precacheImage(
+        tester.widget<Image>(thumb).image,
+        tester.element(thumb),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final Finder zoomed = find.descendant(
+      of: find.byType(ImageZoomFrame),
+      matching: find.byType(Image),
+    );
+    expect(zoomed, findsNothing);
+    await tester.tap(thumb);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(zoomed, findsOne);
+    expect(find.ancestor(of: zoomed, matching: blur), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(zoomed, findsNothing);
+    expect(find.descendant(of: picture, matching: blur), findsOne);
+  });
 
   testWidgets('正面原生显示；释义 WebView 在 Offstage 预建（翻面不现起 WebView）', (
     WidgetTester tester,

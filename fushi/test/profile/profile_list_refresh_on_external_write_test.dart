@@ -6,6 +6,7 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/fake_anki_repository.dart';
 
 /// BUG-3148：互联「下载配置」与对端「上传配置」入站都是在配置管理视图模型之外、
@@ -81,14 +82,9 @@ void main() {
   });
 
   test('互联「下载配置」走 importAndSwitchProfile 并刷新设置页（源码守卫）', () {
-    final String cli = File(
+    final String body = DartSource.library(
       'lib/src/sync/interconnect_settings_cli.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int at = cli.indexOf(
-      'Future<String?> downloadInterconnectProfile(SettingsContext settings)',
-    );
-    expect(at, greaterThanOrEqualTo(0));
-    final String body = cli.substring(at, cli.indexOf('\n}\n', at));
+    ).bodyCode('downloadInterconnectProfile');
     expect(body, contains('importAndSwitchProfile('));
     expect(
       body,

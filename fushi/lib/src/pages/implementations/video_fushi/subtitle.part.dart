@@ -268,52 +268,142 @@ extension _VideoSubtitle on _VideoFushiPageState {
               : () => unawaited(_openSubtitleStudio(controller)),
         ),
       const FushiDividerControl(height: 1),
-      FushiListTileControl(
-        key: const ValueKey<String>('video-subtitle-off'),
-        leading: const FushiIcon(Icons.subtitles_off),
-        title: Text(t.video_subtitle_off),
-        // TODO-818：「关闭」项高亮判据。本地用显式关闭哨兵；远端模式不落库（关闭仅
-        // 清内存 _currentSubtitleSource=null），故 null 也算关闭，覆盖两种表面。
-        selected:
-            SubtitleTrackRef.parse(_currentSubtitleSource)
-                is SubtitleTrackOff ||
-            (_driver.subtitleRoute.unsetPrimaryMeansOff &&
-                _currentSubtitleSource == null),
-        selectedColor: selectedFg,
-        enabled: !_subtitleLoadingShown,
-        onTap: _subtitleLoadingShown
-            ? null
-            : () => unawaited(_driver.subtitleRoute.turnOffPrimary(controller)),
-      ),
-      ..._driver.subtitleRoute.primarySourceRows(
-        context,
-        controller,
-        selectedFg,
+      // 主字幕与副字幕同一种折叠行（拍板 3g6YdW5W91-rest 第 1 项），收起时副行写出正在
+      // 用哪条。整轨抽取的进度行在上面、不收进来，收着也看得到。
+      VideoSubtitleTrackSection(
+        key: const ValueKey<String>('video-primary-subtitles'),
+        icon: const FushiIcon(FushiIcons.subtitles),
+        title: t.video_primary_subtitle_sources,
+        current: _subtitleTrackSectionLabel(controller, secondary: false),
+        initiallyExpanded:
+            _currentSubtitleSource == null ||
+            _primarySubtitleOff ||
+            _prefs.get(kVideoPrimarySubtitleSectionExpandedPref),
+        onExpansionChanged: (bool expanded) => unawaited(
+          _prefs.set(kVideoPrimarySubtitleSectionExpandedPref, expanded),
+        ),
+        children: <Widget>[
+          FushiListTileControl(
+            key: const ValueKey<String>('video-subtitle-off'),
+            leading: const FushiIcon(Icons.subtitles_off),
+            title: Text(t.video_subtitle_off),
+            selected: _primarySubtitleOff,
+            selectedColor: selectedFg,
+            enabled: !_subtitleLoadingShown,
+            onTap: _subtitleLoadingShown
+                ? null
+                : () => unawaited(
+                    _driver.subtitleRoute.turnOffPrimary(controller),
+                  ),
+          ),
+          ..._driver.subtitleRoute.primarySourceRows(
+            context,
+            controller,
+            selectedFg,
+          ),
+        ],
       ),
       // TODO-857 / TODO-1312 视频双字幕：副字幕入口。副字幕走 Flutter overlay 副层
       // cue 流（可逐字符查词）。TODO-2837：远端也支持（host sidecar / host 内嵌轨
       // 抽取 / 本地文件，见 [_buildSecondarySubtitleRows] 远端分支）。
       // TODO-1350：副字幕源改内联可展开区（ExpansionTile），在「字幕」分类里就地切换，
       // 不再点一下跳到另一个浮层窗口（用户报「副字幕打开会去到另一个窗口」）。
-      const FushiDividerControl(height: 1),
-      FushiExpansionTile(
-        // TODO-1350：副字幕入口的 leading 图标要和上面字幕轨 ListTile 的图标同一
-        // 缩进（ListTile 默认水平 16px）。此前 tilePadding: EdgeInsets.zero 把表头
-        // 图标顶到最左边、比其它行图标偏左没对齐（用户报「副字幕图标位置不对」）；
-        // 去掉该覆盖走 ExpansionTile 默认 16px 缩进即与兄弟行对齐。childrenPadding
-        // 保持零：展开项本身是带默认 contentPadding 的 ListTile，各自缩进已对齐。
-        leading: const FushiIcon(Icons.subtitles_outlined),
-        title: Text(t.video_secondary_subtitle_sources),
+      ?_bilingualSplitRow(controller),
+      VideoSubtitleTrackSection(
+        key: const ValueKey<String>('video-secondary-subtitles'),
+        icon: const FushiIcon(Icons.subtitles_outlined),
+        title: t.video_secondary_subtitle_sources,
+        current: _subtitleTrackSectionLabel(controller, secondary: true),
         // 竖屏工具栏「⋯ → 副字幕」开面板时直接展开（拍板台 jJt0PSb1LO）。
-        initiallyExpanded: _expandSecondarySubtitlesOnOpen,
-        childrenPadding: EdgeInsets.zero,
-        shape: const Border(),
-        collapsedShape: const Border(),
+        initiallyExpanded:
+            _expandSecondarySubtitlesOnOpen ||
+            _prefs.get(kVideoSecondarySubtitleSectionExpandedPref),
+        onExpansionChanged: (bool expanded) => unawaited(
+          _prefs.set(kVideoSecondarySubtitleSectionExpandedPref, expanded),
+        ),
         children: _buildSecondarySubtitleRows(context, controller),
       ),
     ];
     return Column(mainAxisSize: MainAxisSize.min, children: rows);
   }
+
+  /// 主字幕此刻是关着的（TODO-818「关闭」项高亮判据）。本地用显式关闭哨兵；远端模式不
+  /// 落库（关闭仅清内存 [_currentSubtitleSource]），故 null 也算关闭，覆盖两种表面。
+  bool get _primarySubtitleOff =>
+      SubtitleTrackRef.parse(_currentSubtitleSource) is SubtitleTrackOff ||
+      (_driver.subtitleRoute.unsetPrimaryMeansOff &&
+          _currentSubtitleSource == null);
+
+  /// 副字幕「关闭」高亮：显式关闭哨兵或没选（null），且没有在显示双语主字幕拆出来的
+  /// 另一行。
+  bool _secondarySubtitleOff(VideoPlayerController controller) =>
+      (_currentSecondarySubtitleSource == null ||
+          SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
+              is SubtitleTrackOff) &&
+      !controller.secondaryIsSplitFromPrimary;
+
+  /// 「双语字幕拆成主副」行：只在当前主字幕认出是每句两行、两种文字时有。
+  Widget? _bilingualSplitRow(VideoPlayerController controller) {
+    final BilingualLineLayout? layout = controller.bilingualLayout;
+    if (layout == null) return null;
+    return VideoBilingualSplitRow(
+      key: const ValueKey<String>('video-bilingual-split'),
+      layout: layout,
+      mode: controller.bilingualSplit,
+      onChanged: (VideoBilingualSplitMode mode) =>
+          unawaited(_selectBilingualSplit(controller, mode)),
+    );
+  }
+
+  /// 选双语拆法：当场换画面上的主副，记成偏好（之后开的双语字幕照此拆）。之前把副字幕
+  /// 显式关掉过的，选「拆」就是要看另一行，把那条「关闭」一并撤掉，下次打开也还在。
+  Future<void> _selectBilingualSplit(
+    VideoPlayerController controller,
+    VideoBilingualSplitMode mode,
+  ) async {
+    // 写偏好的工夫可能换集：「关闭」记在哪一集名下，撤的就是哪一集的。
+    final EpisodeProgressKey subKey = _currentProgressKey;
+    controller.setBilingualSplit(mode);
+    final bool wasOff =
+        mode != VideoBilingualSplitMode.none &&
+        SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
+            is SubtitleTrackOff;
+    _rebuild(() {
+      if (wasOff) _currentSecondarySubtitleSource = null;
+    });
+    await _prefs.set(kVideoBilingualSplitPref, mode.name);
+    if (wasOff) await _saveSecondarySubtitle(subKey, null);
+  }
+
+  /// 折叠行的副行：正在用的轨名，关着写「关闭字幕」；轨表还没枚举出来 → null。
+  String? _subtitleTrackSectionLabel(
+    VideoPlayerController controller, {
+    required bool secondary,
+  }) {
+    if (secondary && controller.secondaryIsSplitFromPrimary) {
+      return t.video_subtitle_split_other_line;
+    }
+    final String? current = secondary
+        ? _currentSecondarySubtitleSource
+        : _currentSubtitleSource;
+    if (current == null ||
+        SubtitleTrackRef.parse(current) is SubtitleTrackOff) {
+      return t.video_subtitle_off;
+    }
+    return _loadedSubtitleTrackLabel(controller, secondary: secondary);
+  }
+
+  /// 轨表（字幕面板 / 遥控同一份 [_VideoSubtitleRoute.loadedTracks]）里正在当主 / 副字幕
+  /// 的那条的名字；没有 → null。
+  String? _loadedSubtitleTrackLabel(
+    VideoPlayerController controller, {
+    required bool secondary,
+  }) => _driver.subtitleRoute
+      .loadedTracks(_playbackRemote, controller)
+      .firstWhereOrNull(
+        (VideoRemoteSubtitleTrack t) => secondary ? t.secondary : t.primary,
+      )
+      ?.label;
 
   /// 远端流主字幕轨行「关闭」之后的字幕源行（[_RemoteSubtitleRoute.primarySourceRows]）：
   /// YouTube 字幕轨、后端默认字幕与本机字幕档、host / 流内封轨（图形轨带整轨 OCR 行）。
@@ -488,10 +578,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       FushiListTileControl(
         leading: const FushiIcon(Icons.subtitles_off),
         title: Text(t.video_subtitle_off),
-        selected:
-            _currentSecondarySubtitleSource == null ||
-            SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
-                is SubtitleTrackOff,
+        selected: _secondarySubtitleOff(controller),
         selectedColor: selectedFg,
         enabled: !_subtitleLoadingShown,
         onTap: _subtitleLoadingShown
@@ -587,11 +674,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       FushiListTileControl(
         leading: const FushiIcon(Icons.subtitles_off),
         title: Text(t.video_subtitle_off),
-        // 「关闭」高亮：显式关闭哨兵或无副字幕（null）。
-        selected:
-            SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
-                is SubtitleTrackOff ||
-            _currentSecondarySubtitleSource == null,
+        selected: _secondarySubtitleOff(controller),
         selectedColor: selectedFg,
         enabled: !_subtitleLoadingShown,
         onTap: _subtitleLoadingShown
@@ -892,7 +975,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       enumerated = await _subtitleSourcesForMenu(
         videoPath: videoPath,
         currentSubtitleSource: _currentSubtitleSource,
-        currentCues: controller.cues,
+        currentCues: controller.wholePrimaryCues,
         currentSecondarySubtitleSource: _currentSecondarySubtitleSource,
         currentSecondaryCues: controller.secondaryCues,
       );
@@ -1366,7 +1449,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (controller.isBlurayNavigationSession) return;
     final String? persisted = _currentSecondarySubtitleSource;
     final SubtitleTrackRef? ref = SubtitleTrackRef.parse(persisted);
-    if (persisted == null || ref == null || ref is SubtitleTrackOff) return;
+    if (ref is SubtitleTrackOff) {
+      // 这一集关过副字幕：双语主字幕拆出来的另一行也不显示。
+      controller.clearSecondaryCues();
+      return;
+    }
+    if (persisted == null || ref == null) return;
     // 来源按路线解析：远端无本地视频文件，`embedded:<n>` 向 host 重新抽取（TODO-2837）；
     // 本机按枚举结果 / 外挂路径读。
     await _driver.subtitleRoute.restoreSecondary(
@@ -3759,7 +3847,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     try {
       await saveSubtitleSrt(
         context: context,
-        srt: subtitleTimelineToSrt(controller.cues, shiftMs: delayMs),
+        srt: subtitleTimelineToSrt(
+          controller.wholePrimaryCues,
+          shiftMs: delayMs,
+        ),
         fileName: delayMs == 0 ? '$name.srt' : '$name.synced.srt',
         initialDirectory: local == null ? null : p.dirname(local),
         refuseTarget: (String path) =>
@@ -3789,12 +3880,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 工作台在这一程上打开：await 之后的入口判据都按它（换集后不按新一集判）。
     final VideoEpisodeSession session = _episodeSlot.current;
     // 主字幕语言随工具换轨变化（拆分 / 对轴另存的新档会被选中）：按 cue 列表身份缓存。
-    List<AudioCue> languageCues = controller.cues;
+    // 按整份主字幕判（双语拆开显示时也算双语）。
+    List<AudioCue> languageCues = controller.wholePrimaryCues;
     SubtitleContentLanguage detect(List<AudioCue> cues) =>
         detectSubtitleContentLanguage(
           <String>[
             for (final AudioCue c in cues)
-              if (!c.isRenderOnly) c.text,
+              if (!c.isRenderOnly) subtitleCueTextWithLineBreaks(c),
           ].join('\n'),
         );
     SubtitleContentLanguage language = detect(languageCues);
@@ -3850,7 +3942,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         secondaryPositionMs: () =>
             studioPositionMs(controller.effectiveSecondaryDelayMs),
         primaryLanguage: () {
-          final List<AudioCue> now = controller.cues;
+          final List<AudioCue> now = controller.wholePrimaryCues;
           if (!identical(now, languageCues)) {
             languageCues = now;
             language = detect(now);
@@ -3919,9 +4011,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
   ) async {
     final List<SubtitleTextCue> input = <SubtitleTextCue>[
-      for (final AudioCue c in controller.cues)
+      for (final AudioCue c in controller.wholePrimaryCues)
         if (!c.isRenderOnly && c.text.trim().isNotEmpty)
-          SubtitleTextCue(startMs: c.startMs, endMs: c.endMs, text: c.text),
+          SubtitleTextCue(
+            startMs: c.startMs,
+            endMs: c.endMs,
+            text: subtitleCueTextWithLineBreaks(c),
+          ),
     ];
     if (input.isEmpty) {
       _showOsd(
@@ -4934,7 +5030,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller, {
     _VideoSpeechTranscriber? transcribe,
   }) async {
-    final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
+    final List<AudioCue> cues = List<AudioCue>.of(controller.wholePrimaryCues);
     if (cues.isEmpty) {
       _showOsd(
         t.video_subtitle_retime_no_track,
@@ -5747,17 +5843,22 @@ extension _VideoSubtitle on _VideoFushiPageState {
     required EdgeInsets safeInsets,
     required ColorScheme colorScheme,
     VoidCallback? onClose,
+    VideoSubtitleBrowserConfig? browser,
     Key? key,
   }) {
     return VideoSubtitleJumpPanel(
       key: key,
+      browser: browser,
+      onExpand: browser == null ? _openSubtitleBrowser : null,
       safeAreaInsets: safeInsets,
       controller: controller,
       onTapCue: _handleSubtitleJumpTap,
       onLookupCue: _handleSubtitleListLookup,
       // BUG-874：把命中句柄绑给面板，查词浮层 dismiss barrier 据此把
       // 「点列表下一个词」切换查词而非吞成关闭浮层。
-      hitTester: _subtitleListHitTester,
+      hitTester: browser == null
+          ? _subtitleListHitTester
+          : _subtitleBrowserHitTester,
       onCopyCue: _copyCueText,
       onFavoriteCue: _toggleFavoriteCueForVideo,
       isCueFavorited: _isCueFavorited,
@@ -5771,11 +5872,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 与画面上的字幕同一套，不再各用各的。
       fontFamily: appModel.subtitleFontFamily,
       // TODO-613：自动滚动开关初值从 Drift preferences 读，切换时落盘。
-      initialAutoScroll: appModel.prefsRepo.videoSubtitleListAutoScroll,
+      // 浏览器打开时总从当前句看起，页头也没有这两枚开关：点词查词、点空白跳转。
+      initialAutoScroll:
+          browser != null || appModel.prefsRepo.videoSubtitleListAutoScroll,
       onAutoScrollChanged: (bool value) =>
           unawaited(appModel.prefsRepo.setVideoSubtitleListAutoScroll(value)),
       // 「点字幕查词」开关：关掉后列表只做跳转，不再误触查词。
-      initialTapLookup: appModel.prefsRepo.videoSubtitleListTapLookup,
+      initialTapLookup:
+          browser != null || appModel.prefsRepo.videoSubtitleListTapLookup,
       onTapLookupChanged: (bool value) =>
           unawaited(appModel.prefsRepo.setVideoSubtitleListTapLookup(value)),
       // H7r4mf_z2n：「显示特效字幕」开关跨开关 / 跨重启记住。
@@ -5799,7 +5903,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       hoverLookupModifier: ReaderFushiSource.instance.hoverLookupModifier,
       onClose: onClose,
       colorScheme: colorScheme,
-      title: t.video_subtitle_list,
+      title: browser == null
+          ? t.video_subtitle_list
+          : t.video_subtitle_browser_title,
       emptyHint: t.video_subtitle_list_empty,
       loadingHint: t.video_subtitle_list_loading,
       fontSize: 14 * _videoUiScale,
@@ -5815,7 +5921,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
                 .keyboardBindings)
           b.toActivator(includeRepeats: false),
       ],
-      searchRequests: _subtitleSearchRequests,
+      searchRequests: browser == null ? _subtitleSearchRequests : null,
       onExportFavorites: _exportFavoriteCues,
     );
   }

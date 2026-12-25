@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_avatar.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
@@ -118,14 +119,13 @@ class _Row {
   // 本帧量好的值（退场时冻结沿用）。
   double w = 0;
   double h = 0;
+  double avatarSize = kCappellaAvatarSize;
+  double speakerHeight = kCappellaSpeakerHeight;
 
   double get height =>
       (message.kind == CappellaMessageKind.emo ? kCappellaEmoTopPadding : 0) +
       margin.x +
-      math.max(
-        kCappellaAvatarSize,
-        h + (message.speaker == null ? 0 : kCappellaSpeakerHeight),
-      );
+      math.max(avatarSize, h + (message.speaker == null ? 0 : speakerHeight));
 }
 
 /// 场景输入（随 [LyricVisualizerContext] 与参数变）。
@@ -180,6 +180,26 @@ class CappellaSceneConfig {
   final CappellaLazyImagePool? agentImagePool;
 }
 
+/// 点中的一个歌词字。
+@immutable
+class CappellaTextHit {
+  const CappellaTextHit({
+    required this.line,
+    required this.text,
+    required this.charIndex,
+    required this.rect,
+  });
+
+  final LyricVisualizerLine line;
+
+  /// 气泡里的整句（去掉首尾空白的行文本）与被点的字在其中的 UTF-16 下标。
+  final String text;
+  final int charIndex;
+
+  /// 被点的字在画布上的位置（含当前行缩放）。
+  final Rect rect;
+}
+
 /// 整个聊天流的状态机 + 绘制。
 class CappellaScene {
   CappellaScene(this._config);
@@ -198,6 +218,13 @@ class CappellaScene {
     textDirection: TextDirection.ltr,
     textWidthBasis: TextWidthBasis.longestLine,
   );
+
+  /// [textAt] 的排版：内容没变就不重排（悬停时每帧都会问一次）。
+  final TextPainter _hitPainter = TextPainter(
+    textDirection: TextDirection.ltr,
+    textWidthBasis: TextWidthBasis.longestLine,
+  );
+  (String, CappellaBubbleStyle, double)? _hitText;
   double _lastElapsed = 0;
   bool _first = true;
   LyricVisualizerTick? _lastTick;
@@ -242,6 +269,7 @@ class CappellaScene {
   void dispose() {
     _disposePainters();
     _activePainter.dispose();
+    _hitPainter.dispose();
   }
 
   /// 当前可见消息的 id（测试 / 调试用）。
@@ -377,6 +405,8 @@ class CappellaScene {
     CappellaMotion motion,
   ) {
     final CappellaMessage m = row.message;
+    row.avatarSize = vp.avatarSize;
+    row.speakerHeight = vp.speakerHeight;
     final CappellaMessageState st = cappellaMessageState(m, t, activeIdx);
     row.state = st;
     final bool active = st == CappellaMessageState.active;
@@ -537,7 +567,6 @@ class CappellaScene {
     final double groupOpacity = (r.opacity.x * rowOpacity).clamp(0.0, 1.0);
     if (groupOpacity <= 0.001) return;
 
-    final bool right = m.right;
     final double rowH = r.height;
     final double bottom = r.y + rowH;
     final Rect rowRect = Rect.fromLTRB(
@@ -557,7 +586,7 @@ class CappellaScene {
     canvas.scale(rowScale);
     canvas.translate(-rowCenter.dx, -rowCenter.dy);
     // 气泡组：原点在面板外侧底角（右侧右下、左侧左下）。
-    final Offset origin = Offset(right ? vp.panelRight : vp.panelLeft, bottom);
+    final Offset origin = _scaleOriginOf(r, vp);
     canvas.translate(origin.dx, origin.dy);
     canvas.scale(r.scale.x);
     canvas.translate(-origin.dx, -origin.dy);
@@ -569,12 +598,7 @@ class CappellaScene {
       );
     }
 
-    final Rect avatar = Rect.fromLTWH(
-      right ? vp.panelRight - kCappellaAvatarSize : vp.panelLeft,
-      bottom - kCappellaAvatarSize,
-      kCappellaAvatarSize,
-      kCappellaAvatarSize,
-    );
+    final Rect avatar = _avatarOf(r, vp);
     paintCappellaAvatar(
       canvas,
       avatar,
@@ -602,7 +626,7 @@ class CappellaScene {
       _paintBubble(canvas, r, box, tick, vp);
       _paintSpeaker(canvas, m, box, vp);
     }
-    _paintTimestamp(canvas, r, box, now);
+    _paintTimestamp(canvas, r, box, now, vp);
 
     if (layered) canvas.restore();
     canvas.restore();
@@ -610,7 +634,7 @@ class CappellaScene {
 
   /// 气泡在画布上的位置（静止时；进出场位移不算）。
   Rect _boxOf(_Row r, CappellaViewport vp) {
-    const double side = kCappellaAvatarSize + kCappellaGap;
+    final double side = r.avatarSize + kCappellaGap;
     return Rect.fromLTWH(
       r.message.right ? vp.panelRight - side - r.w : vp.panelLeft + side,
       r.y + r.height - r.h,
@@ -619,17 +643,116 @@ class CappellaScene {
     );
   }
 
-  /// [position] 处的插画 id（点开大图用）；不在插画上为 null。
-  int? illustrationAt(Offset position) {
+  /// 头像在画布上的位置（静止时）：贴着面板外侧，与气泡底边齐。
+  Rect _avatarOf(_Row r, CappellaViewport vp) => Rect.fromLTWH(
+    r.message.right ? vp.panelRight - r.avatarSize : vp.panelLeft,
+    r.y + r.height - r.avatarSize,
+    r.avatarSize,
+    r.avatarSize,
+  );
+
+  /// 文字在画布上的左上角。
+  Offset _textOriginOf(Rect box, CappellaBubbleStyle style) =>
+      box.topLeft.translate(
+        kCappellaBubbleBorder + style.padX,
+        kCappellaBubbleBorder + style.padY,
+      );
+
+  /// 气泡组缩放的原点：面板外侧底角（右侧右下、左侧左下）。
+  Offset _scaleOriginOf(_Row r, CappellaViewport vp) =>
+      Offset(r.message.right ? vp.panelRight : vp.panelLeft, r.y + r.height);
+
+  // -------------------------------------------------------------------------
+  // 命中（当前行放大、唱过的行缩小，都先换算回缩放前的坐标）
+  // -------------------------------------------------------------------------
+
+  T? _hit<T>(
+    Offset position,
+    T? Function(_Row row, Offset local, CappellaViewport vp) test,
+  ) {
     final Size? size = _lastSize;
     if (size == null) return null;
     final CappellaViewport vp = _viewport(size);
     for (final _Row r in _visibleRows.reversed) {
-      final LyricVisualizerIllustration? item = r.message.illustration;
-      if (item != null && _boxOf(r, vp).contains(position)) return item.id;
+      if (r.scale.x <= 0) continue;
+      final Offset o = _scaleOriginOf(r, vp);
+      final T? hit = test(r, o + (position - o) / r.scale.x, vp);
+      if (hit != null) return hit;
     }
     return null;
   }
+
+  /// [position] 处的插画 id（点开大图用）；不在插画上为 null。
+  int? illustrationAt(Offset position) => _hit(position, (r, local, vp) {
+    final LyricVisualizerIllustration? item = r.message.illustration;
+    return item != null && _boxOf(r, vp).contains(local) ? item.id : null;
+  });
+
+  /// [position] 处头像的主人（点开大图用）；不在头像上为 null。
+  CappellaSender? avatarAt(Offset position) => _hit(position, (r, local, vp) {
+    final Rect avatar = _avatarOf(r, vp);
+    return (local - avatar.center).distance <= avatar.width / 2
+        ? r.message.sender
+        : null;
+  });
+
+  /// [position] 处的歌词字（查词用）；点在字外、标题、间奏点或还没出现的字上为 null。
+  CappellaTextHit? textAt(Offset position) => _hit(position, (r, local, vp) {
+    final CappellaMessage m = r.message;
+    final LyricVisualizerLine? line = m.line?.source;
+    final CappellaBubbleStyle? style = r.style;
+    if (m.kind != CappellaMessageKind.lyric || line == null || style == null) {
+      return null;
+    }
+    final Rect box = _boxOf(r, vp);
+    if (!box.contains(local)) return null;
+    final String full = m.displayText;
+    String shown = full;
+    if (r.metrics case final CappellaBubbleMetrics metrics
+        when _config.motionEnabled) {
+      final int count = cappellaCharCountAt(
+        metrics.plan.revealMs,
+        _lastTick?.timeMs ?? 0,
+      );
+      shown = metrics.plan.characters.take(count).join();
+    }
+    if (shown.isEmpty) return null;
+    // 与画面同一次排版：断行只取决于已经出现的前缀。
+    if (_hitText != (shown, style, vp.maxTextWidth)) {
+      _hitText = (shown, style, vp.maxTextWidth);
+      _hitPainter
+        ..text = TextSpan(
+          text: shown,
+          style: cappellaBubbleTextStyle(
+            style.fontSize,
+            const Color(0xFF000000),
+            fontWeight: style.fontWeight,
+            fontFamily: style.fontFamily,
+          ),
+        )
+        ..layout(maxWidth: math.max(1, vp.maxTextWidth));
+    }
+    final Offset origin = _textOriginOf(box, style);
+    final GlyphInfo? glyph = _hitPainter.getClosestGlyphForOffset(
+      local - origin,
+    );
+    if (glyph == null) return null;
+    final Rect bounds = glyph.graphemeClusterLayoutBounds.shift(origin);
+    final int at = glyph.graphemeClusterCodeUnitRange.start;
+    if (!bounds.inflate(2).contains(local) || shown[at].trim().isEmpty) {
+      return null;
+    }
+    final Offset o = _scaleOriginOf(r, vp);
+    return CappellaTextHit(
+      line: line,
+      text: full,
+      charIndex: at,
+      rect: Rect.fromPoints(
+        o + (bounds.topLeft - o) * r.scale.x,
+        o + (bounds.bottomRight - o) * r.scale.x,
+      ),
+    );
+  });
 
   RRect _bubbleShape(Rect box, bool right) {
     const Radius big = Radius.circular(kCappellaBubbleRadius);
@@ -759,10 +882,7 @@ class CappellaScene {
       _paintGlow(canvas, box, right, tick.elapsed, motion);
     }
     final CappellaBubbleStyle style = r.style!;
-    final Offset textOrigin = box.topLeft.translate(
-      kCappellaBubbleBorder + style.padX,
-      kCappellaBubbleBorder + style.padY,
-    );
+    final Offset textOrigin = _textOriginOf(box, style);
     if (r.metrics != null) {
       _paintActiveText(canvas, r, textOrigin, tick.timeMs, colors.text, vp);
     } else {
@@ -875,7 +995,13 @@ class CappellaScene {
     _activePainter.paint(canvas, origin);
   }
 
-  void _paintTimestamp(Canvas canvas, _Row r, Rect box, double now) {
+  void _paintTimestamp(
+    Canvas canvas,
+    _Row r,
+    Rect box,
+    double now,
+    CappellaViewport vp,
+  ) {
     if (!r.timestampVisible) return;
     final CappellaLine? line = r.message.line;
     if (line == null) return;
@@ -892,6 +1018,7 @@ class CappellaScene {
     final TextPainter tp = _timestampPainter(
       cappellaFormatTimestamp(line.endMs),
       color,
+      vp.timestampFontSize,
     );
     final bool emo = r.message.kind == CappellaMessageKind.emo;
     final double bottom = emo ? box.bottom + 2 : box.bottom - 4;
@@ -919,21 +1046,32 @@ class CappellaScene {
       name,
       _config.palette.text.withValues(alpha: kCappellaSpeakerOpacity),
       vp.maxTextWidth,
+      vp.speakerFontSize,
     );
     const double inset = 10;
     tp.paint(
       canvas,
       Offset(
         m.right ? box.right - inset - tp.width : box.left + inset,
-        box.top -
-            kCappellaSpeakerHeight +
-            (kCappellaSpeakerHeight - tp.height) / 2,
+        box.top - vp.speakerHeight + (vp.speakerHeight - tp.height) / 2,
       ),
     );
   }
 
-  TextPainter _speakerPainter(String name, Color color, double maxWidth) {
-    final Object key = ('speaker', name, color, maxWidth, _config.fontFamily);
+  TextPainter _speakerPainter(
+    String name,
+    Color color,
+    double maxWidth,
+    double fontSize,
+  ) {
+    final Object key = (
+      'speaker',
+      name,
+      color,
+      maxWidth,
+      fontSize,
+      _config.fontFamily,
+    );
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
     _evictPainters();
@@ -941,7 +1079,7 @@ class CappellaScene {
       text: TextSpan(
         text: name,
         style: TextStyle(
-          fontSize: kCappellaSpeakerFontSize,
+          fontSize: fontSize,
           fontWeight: FontWeight.w600,
           fontFamily: _config.fontFamily,
           color: color,
@@ -981,8 +1119,8 @@ class CappellaScene {
     );
   }
 
-  TextPainter _timestampPainter(String text, Color color) {
-    final Object key = ('ts', text, color);
+  TextPainter _timestampPainter(String text, Color color, double fontSize) {
+    final Object key = ('ts', text, color, fontSize);
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
     _evictPainters();
@@ -990,7 +1128,7 @@ class CappellaScene {
       text: TextSpan(
         text: text,
         style: TextStyle(
-          fontSize: kCappellaTimestampFontSize,
+          fontSize: fontSize,
           fontWeight: FontWeight.w500,
           color: color,
           fontFeatures: const <ui.FontFeature>[ui.FontFeature.tabularFigures()],
@@ -1016,6 +1154,7 @@ class CappellaPainter extends CustomPainter {
     required this.scene,
     required this.ticks,
     required this.revision,
+    required this.interactiveAt,
   }) : super(repaint: ticks);
 
   final CappellaScene scene;
@@ -1024,13 +1163,16 @@ class CappellaPainter extends CustomPainter {
   /// 配置 / 封面变化时 +1，触发重画。
   final int revision;
 
+  /// 这一点有没有可点的东西（插画 / 头像 / 字）。
+  final bool Function(Offset position) interactiveAt;
+
   @override
   void paint(Canvas canvas, Size size) =>
       scene.paint(canvas, size, ticks.value);
 
-  /// 只有插画接点按（看大图），其余位置放给宿主。
+  /// 只有可点的东西接点按，其余位置放给宿主（唤出控制条）。
   @override
-  bool hitTest(Offset position) => scene.illustrationAt(position) != null;
+  bool hitTest(Offset position) => interactiveAt(position);
 
   @override
   bool shouldRepaint(CappellaPainter oldDelegate) =>

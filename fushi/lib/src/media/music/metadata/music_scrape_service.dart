@@ -23,6 +23,7 @@ import 'package:fushi/src/media/links/theme_song/theme_song_detector.dart'
 import 'package:fushi/src/media/music/acoustid_secret.dart';
 import 'package:fushi/src/media/music/metadata/music_dlsite_scraper.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
@@ -385,8 +386,7 @@ class MusicScrapeService {
       return const MusicScrapeOutcome(status: MusicScrapeStatus.error);
     }
     final String? albumUid = track.albumUid;
-    if (albumUid != null &&
-        await db.isMediaLocked(TagHostKind.musicAlbum, albumUid)) {
+    if (!(await MusicTrackPrivacy.albumsMayAutoShare(db))(albumUid)) {
       return const MusicScrapeOutcome(status: MusicScrapeStatus.error);
     }
     final MusicAlbumRow? album = albumUid == null
@@ -520,10 +520,11 @@ class MusicScrapeService {
   }) async {
     final MusicLibraryScrapeReport report = MusicLibraryScrapeReport();
     report.dlsite = await dlsite.scrapeLibrary(cancelled: cancelled);
-    final Set<String> locked = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    final bool Function(String? albumUid) mayAutoShare =
+        await MusicTrackPrivacy.albumsMayAutoShare(db);
     final List<MusicTrackRow> todo = (await db.listMusicTracksNeedingScrape(
       olderThanVersion: kMusicScraperVersion,
-    )).where((MusicTrackRow row) => !locked.contains(row.albumUid)).toList();
+    )).where((MusicTrackRow row) => mayAutoShare(row.albumUid)).toList();
     report.total = todo.length;
     // 整次刮库一组 provider（BUG-5611）：每首新建一组会把各自的 HTTP 响应缓存一起
     // 丢掉，同专辑的 CAA 封面索引 / VGMdb 查询就每首重发一遍。

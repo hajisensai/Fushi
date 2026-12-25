@@ -745,11 +745,11 @@ final class MangaLookupMiningController {
         }
       }
 
-      // NSFW 漫画 +「制卡图片也模糊」：页图 / 裁切图换成模糊副本（失败则不带图）。
-      coverPath = await resolveNsfwCardImagePath(
+      // NSFW 漫画 +「制卡图片也模糊」：页图 / 裁切图照存原图，打 NSFW 标签让卡面遮住。
+      final bool nsfwCover = await shouldMaskNsfwCardImage(
         db: _database,
         path: coverPath,
-        blurCardImages: _prefs.blurNsfwCardImages,
+        maskCardImages: _prefs.blurNsfwCardImages,
         kind: TagHostKind.epub,
         entryKey: bookKey,
       );
@@ -772,6 +772,7 @@ final class MangaLookupMiningController {
         sentence: sentence,
         documentTitle: title,
         coverPath: coverPath,
+        nsfwCover: nsfwCover,
         sentenceAudioPath: sentenceAudioPath,
         originalSentenceAudioMissed:
             sentenceAudioPath == null &&

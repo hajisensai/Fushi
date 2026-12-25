@@ -60,6 +60,8 @@ import 'package:fushi_engine/media/video/media_server/media_server_client_identi
 import 'package:fushi_engine/media/video/media_server/media_server_resumable_download.dart';
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show writeFileAtomically;
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart'
     as url_norm
@@ -2308,30 +2310,22 @@ class JellyfinApi {
       }
       final int? total = res.contentLength;
       int received = 0;
-      final IOSink sink = dest.openWrite();
-      bool ok = false;
-      try {
-        await for (final List<int> chunk in res.stream.timeout(idleTimeout)) {
-          if (isCancelled()) throw const RemoteDownloadCancelled();
-          sink.add(chunk);
-          received += chunk.length;
-          onBytes?.call(received, total);
-          if (total != null && total > 0) {
-            onProgress?.call(received / total);
+      await writeFileAtomically(dest, (File temporary) async {
+        final IOSink sink = temporary.openWrite();
+        try {
+          await for (final List<int> chunk in res.stream.timeout(idleTimeout)) {
+            if (isCancelled()) throw const RemoteDownloadCancelled();
+            sink.add(chunk);
+            received += chunk.length;
+            onBytes?.call(received, total);
+            if (total != null && total > 0) {
+              onProgress?.call(received / total);
+            }
           }
+        } finally {
+          await sink.close();
         }
-        ok = true;
-      } finally {
-        await sink.close();
-        if (!ok) {
-          try {
-            dest.deleteSync();
-          } catch (_) {
-            // best-effort 清理半截文件：删不掉（文件被占 / 权限）时也不该盖住
-            // 上面真正的失败原因，调用方拿到的仍是原始异常。
-          }
-        }
-      }
+      });
     } on http.ClientException catch (e) {
       // 同 fetchBytes：[url] 带 api_key，异常文本必须在构造侧脱敏。
       throw JellyfinTransportException(redactCredentialsInText(e.toString()));

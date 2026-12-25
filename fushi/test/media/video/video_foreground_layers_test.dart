@@ -13,6 +13,9 @@ void main() {
         hasVisibleDictionaryPopup: open.contains(
           VideoForegroundLayer.dictionaryPopup,
         ),
+        subtitleBrowserOpen: open.contains(
+          VideoForegroundLayer.subtitleBrowser,
+        ),
         controlEditActive: open.contains(VideoForegroundLayer.controlEdit),
         controlPopoverOpen: open.contains(VideoForegroundLayer.controlPopover),
         subtitleListVisible: open.contains(VideoForegroundLayer.subtitleList),

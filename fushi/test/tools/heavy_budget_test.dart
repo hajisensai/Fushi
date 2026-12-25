@@ -124,22 +124,30 @@ void main() {
       expect(kind(<String>['dart', 'run', 'slang']), HeavyKind.build);
     });
 
-    test('only analyze may share a worktree; every kind has a ceiling', () {
+    test('only analyze and native may share a worktree; every kind has a '
+        'ceiling', () {
       for (final HeavyKind k in HeavyKind.values) {
         final HeavyNeed n = heavyNeedFor(k);
-        expect(n.worktreeExclusive, k != HeavyKind.analyze, reason: '$k');
+        expect(
+          n.worktreeExclusive,
+          k != HeavyKind.analyze && k != HeavyKind.native,
+          reason: '$k',
+        );
         expect(n.capMb, greaterThanOrEqualTo(8192), reason: '$k');
       }
     });
 
     // 2026-10-25: analyze is mostly memory and under one core; holding a
     // regular slot at its full ceiling made tests queue behind it.
-    test('only analyze is light; with nothing measured every kind books its '
-        'ceiling (2026-12-02: no fixed analyze booking any more)', () {
+    test('only analyze and native are light; with nothing measured every kind '
+        'that queues books its ceiling (2026-12-02: no fixed analyze booking '
+        'any more)', () {
       for (final HeavyKind k in HeavyKind.values) {
         final HeavyNeed n = heavyNeedFor(k);
-        expect(n.light, k == HeavyKind.analyze, reason: '$k');
-        expect(n.bookedMb, n.capMb, reason: '$k');
+        final bool native = k == HeavyKind.native;
+        expect(n.light, k == HeavyKind.analyze || native, reason: '$k');
+        // Native work does not queue: what it books holds back others only.
+        expect(n.bookedMb, native ? lessThan(n.capMb) : n.capMb, reason: '$k');
       }
       // 2026-11-10: the 8 GB ceiling killed one full analyze in five. The
       // fixed 8 GB booking went 2026-12-02 (whole-app runs peaked at 11-17

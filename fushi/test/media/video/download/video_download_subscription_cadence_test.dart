@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
@@ -420,6 +421,51 @@ void main() {
       expect(provider.searchCount, afterStop, reason: 'stop() 之后调度器又自己醒了');
     });
 
+    test('一轮检查收尾时新建的订阅由补的一轮检查，不等下一次定时唤醒', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      addTearDown(database.close);
+      final int sourceId = await _insertVideoSource(database);
+      final _EmptyResourceProvider provider = _EmptyResourceProvider();
+      final VideoDownloadSubscriptionService service = _service(
+        database,
+        now: kRelease,
+        provider: provider,
+      );
+      late final Future<void> requested;
+      database.afterClaim = (int call) async {
+        if (call != 1) return;
+        await _insertSubscription(database, id: 'late', sourceId: sourceId);
+        requested = service.checkNow();
+      };
+
+      await service.checkNow();
+      await requested;
+      expect(provider.searchCount, 1, reason: 'checkNow 完成时，请求之前已建好的订阅必须查过了');
+    });
+
+    test('stop() 之前登记的补查不再起跑', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      addTearDown(database.close);
+      final int sourceId = await _insertVideoSource(database);
+      final _EmptyResourceProvider provider = _EmptyResourceProvider();
+      final VideoDownloadSubscriptionService service = _service(
+        database,
+        now: kRelease,
+        provider: provider,
+      );
+      late final Future<void> stopped;
+      database.afterClaim = (int call) async {
+        if (call != 1) return;
+        await _insertSubscription(database, id: 'late', sourceId: sourceId);
+        unawaited(service.checkNow());
+        stopped = service.stop();
+      };
+
+      await service.checkNow();
+      await stopped;
+      expect(provider.searchCount, 0);
+    });
+
     test('下一次到期近在眼前时，唤醒不会快过热窗（下界 clamp）', () async {
       final FushiDatabase database = await _openDatabase();
       final int sourceId = await _insertVideoSource(database);
@@ -655,6 +701,31 @@ void main() {
       expect(await database.nextVideoDownloadSubscriptionDueAt(), 6000);
     });
   });
+}
+
+/// 查库已得出结果、服务还没拿到的那一刻插入动作的库。
+final class _ClaimHookDatabase extends FushiDatabase {
+  _ClaimHookDatabase() : super.forTesting(NativeDatabase.memory());
+
+  Future<void> Function(int call)? afterClaim;
+  int _calls = 0;
+
+  @override
+  Future<VideoDownloadSubscriptionRow?> claimNextVideoDownloadSubscription({
+    required String workerId,
+    required int nowAt,
+    required int leaseDurationMs,
+  }) async {
+    final int call = ++_calls;
+    final VideoDownloadSubscriptionRow? row = await super
+        .claimNextVideoDownloadSubscription(
+          workerId: workerId,
+          nowAt: nowAt,
+          leaseDurationMs: leaseDurationMs,
+        );
+    await afterClaim?.call(call);
+    return row;
+  }
 }
 
 class _EmptyResourceProvider implements VideoResourceProvider {

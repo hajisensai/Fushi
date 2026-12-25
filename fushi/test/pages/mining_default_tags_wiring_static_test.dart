@@ -5,6 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 
 /// 源码守卫（TODO-115）：制卡默认标签接线。
 ///
@@ -64,19 +65,34 @@ void main() {
     );
   });
 
-  test('两后端 mineEntry 都把 context.source 传给 buildNoteTags', () {
-    for (final String path in <String>[
-      '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart',
-      '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
-    ]) {
-      final String src = File(path).readAsStringSync();
+  test(
+    '两后端 mineEntry 都经 buildNoteTagsForContext 把 context.source 传给 buildNoteTags',
+    () {
+      for (final String path in <String>[
+        '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart',
+        '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
+      ]) {
+        final String src = File(path).readAsStringSync();
+        expect(
+          src,
+          contains('buildNoteTagsForContext('),
+          reason: '$path 必须经共用的 buildNoteTagsForContext 组装标签',
+        );
+        expect(
+          src,
+          isNot(contains('buildNoteTags(')),
+          reason: '$path 不得绕过共用函数自己拼标签（会漏传来源）',
+        );
+      }
       expect(
-        src,
+        DartSource.library(
+          '../packages/fushi_anki/lib/src/base_anki_repository.dart',
+        ).declarationCode('buildNoteTagsForContext'),
         allOf(contains('buildNoteTags('), contains('source: context.source')),
-        reason: '$path 必须把来源透传给 buildNoteTags（否则分类标签不生效）',
+        reason: '必须把来源透传给 buildNoteTags（否则分类标签不生效）',
       );
-    }
-  });
+    },
+  );
 
   test('reader 制卡入口指定 book 来源', () {
     final String src = readReaderPageSource();

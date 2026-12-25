@@ -118,10 +118,18 @@ if [ "$app" = yes ]; then
 fi
 
 cd "$root/$dir" || { wp_work_end "$state" 2; wp_exit 2; }
+# In two steps, the fushi_lints plugin after the analyzer
+# (tool/test_flow/analyze_two_step.dart: half the memory). This script is
+# develop's copy and the checkout is any commit: one from before
+# tool/analyze.dart runs the analyzer as typed.
+two_step=()
+if [ -f "$root/fushi/tool/analyze.dart" ]; then
+  two_step=("$dart_bin" "$root/fushi/tool/analyze.dart" --)
+fi
 if [ "$tool" = flutter ]; then
-  wp_spawn flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
+  wp_spawn ${two_step[@]+"${two_step[@]}"} flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
 else
-  wp_spawn "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
+  wp_spawn ${two_step[@]+"${two_step[@]}"} "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
 fi
 pid=$wp_child
 wp_holder "$state" analyze "$pid"

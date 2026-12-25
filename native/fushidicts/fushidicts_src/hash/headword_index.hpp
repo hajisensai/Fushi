@@ -9,9 +9,11 @@
 
 namespace hash {
 
-// 有序词头表 headwords.index：一本「简单词典」（MDX / StarDict / DSL，记录形态见
-// importer.cpp SimpleEntryAccumulator）按折叠键（text_processor::headword_fold）排好序
-// 的键表 + 以 `:` 开头的特殊键表。翻阅模式的前方 / 完全一致、相邻词条、首字分段都只读
+// 有序词头表 headwords.index：一本释义词典按折叠键（text_processor::headword_fold）排好序
+// 的键表 + 付録（特殊键）表。只给「简单词典」（MDX / StarDict / DSL，记录形态见 importer.cpp
+// SimpleEntryAccumulator，不带读音）建：每个不同的键一行，按键排。
+//   折叠键是 index_fold（search_scopes.hpp）：带编号的键按去掉编号后的词头排。
+// 翻阅模式的前方 / 完全一致、相邻词条、首字分段都只读
 // 它；记录本身、同名多记录、glossary 仍由 key.index + blobs.bin 负责，这里不复制。
 // 设计见 docs/specs/2026-12-10-mdx-browse-mode.md §3。
 //
@@ -27,10 +29,10 @@ namespace hash {
 //     每行随后：varint first_record_offset | varint record_count | u8 flags
 //              | [flags & alias 时 varint canonical_rank]
 //   [块表]  每块 { u64 块偏移, u32 块首 fold 长度, u32 本块之前的非别名行数 }
-//   [特殊键表]  每项 { varint first_record_offset, varint record_count }，按原始键字节序
+//   [特殊键表]  每项 { varint first_record_offset, varint record_count }，按原始键字节序。
+//     哪些键是付録见 hash/appendix_keys.hpp；同一页内容的几个别名键只留一个。
 //
-// 主表：每个不含 `:` 开头的**不同的键**一行，按 (fold 的 UTF-8 字节序, 首条记录偏移)
-// 排序；行号即 rank。显示键 = 原始键，不存：从首条记录头 `[u8 0][u16 len][key]` 读。
+// 主表按 (fold 的 UTF-8 字节序, 首条记录偏移) 排序；行号即 rank。显示键 = 原始键，不存：从首条记录头 `[u8 0][u16 len][key][u16 len][reading]` 读。
 //
 // 别名：一个键的**全部**记录的 glossary blob 都已被另一个键更早（按记录偏移）引用过，
 // 它就是别名，canonical_rank = 它首条记录的 blob 的最早引用者的 rank。最早引用者恒不是
@@ -42,7 +44,7 @@ inline constexpr std::string_view kHeadwordIndexFile = "headwords.index";
 
 class headword_index {
  public:
-  static constexpr uint32_t kFormatVersion = 1;
+  static constexpr uint32_t kFormatVersion = 4;
   static constexpr uint32_t kBlockRows = 32;
   static constexpr size_t kHeaderBytes = 64;
   static constexpr size_t kBlockEntryBytes = 16;
@@ -52,7 +54,7 @@ class headword_index {
 
   enum class build_result {
     built,
-    // 不是简单词典（有带读音的 term / 非 term 记录）：不建。
+    // 没有 term 记录（频率 / 音调 / 汉字词典）：不建。
     unsupported,
     // 读不了 / 写不了。
     failed,
@@ -64,10 +66,8 @@ class headword_index {
   // 逐字节一致。结果只取决于记录内容与记录偏移，与索引的槽位顺序无关。
   static build_result build(const dict_index& index, const std::string& path);
 
-  // 这类词典建不建索引：只看第一条记录，带读音 / 非 term 的（Yomitan 等）不建。
-  // build 的入口判断与「没有索引」是在等补建还是本来就没有（HeadwordBrowser::state）
-  // 共用这一个判据。
-  static bool supports(const dict_index& index);
+  // 有没有 term 记录，只看开头几条（不建的那些不该每次启动都扫整表）。
+  static bool has_terms(const dict_index& index);
 
   // [dir]/headwords.index 对 [index]（它的记录文件大小与种类）是否有效；有效时映射
   // 留在 [out]（经 map_rd_shared）并装载。
@@ -151,12 +151,13 @@ class headword_index {
   uint64_t special_offset_ = 0;
 };
 
-// 简单词典 term 记录的头：[u8 type][u16 len][key][u16 reading_len][reading][u64 glossary_offset]
+// term 记录的头：[u8 type][u16 len][key][u16 reading_len][reading][u64 glossary_offset]
 // [u32 glossary_size]。读不全返回 false。
 struct term_head {
   uint8_t type = 0xff;
   std::string_view key;  // 指向 [span] 里
   uint16_t reading_len = 0;
+  std::string_view reading;  // 指向 [span] 里；简单词典恒为空
   uint64_t glossary_offset = 0;
   uint32_t glossary_size = 0;
   memory::blob_span span;  // 撑住 key 的字节

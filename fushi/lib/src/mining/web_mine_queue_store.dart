@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show AnkiNoteHandle, SubtitleTrackTexts;
+    show AnkiNoteHandle, SubtitleCueTiming, SubtitleTrackTexts;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 
@@ -51,7 +51,11 @@ class WebMineQueueStore {
             secondarySubtitle: Value<String?>(
               _nonEmpty(subtitleTracks?.secondary),
             ),
-            fieldsJson: jsonEncode(fields),
+            fieldsJson: jsonEncode(<String, Object>{
+              ...fields,
+              if (subtitleTracks != null && subtitleTracks.cues.isNotEmpty)
+                kWebMineSubtitleCuesKey: subtitleTracks.toJson()['cues']!,
+            }),
             createdAt: (now ?? DateTime.now()).millisecondsSinceEpoch,
           ),
         );
@@ -300,19 +304,31 @@ extension WebMineQueueRowSubtitleTracks on WebMineQueueRow {
   SubtitleTrackTexts? get subtitleTracks => SubtitleTrackTexts.ofStored(
     primary: primarySubtitle,
     secondary: secondarySubtitle,
+    cues: SubtitleCueTiming.listFromJson(
+      _decodeFieldsObject(fieldsJson)[kWebMineSubtitleCuesKey],
+    ),
   );
 }
 
-/// 行里冻结的 Anki 字段映射。
-Map<String, String> decodeWebMineFields(String fieldsJson) {
+/// 入队时冻结的逐句字幕时间（[SubtitleTrackTexts.cues]）在行的 `fields_json` 里的键。它不是
+/// 制卡字段，[decodeWebMineFields] 不返回它。
+const String kWebMineSubtitleCuesKey = r'$subtitleCues';
+
+Map<Object?, Object?> _decodeFieldsObject(String fieldsJson) {
   try {
     final Object? raw = jsonDecode(fieldsJson);
-    if (raw is Map) {
-      return <String, String>{
-        for (final MapEntry<dynamic, dynamic> e in raw.entries)
-          e.key.toString(): e.value?.toString() ?? '',
-      };
-    }
-  } catch (_) {}
-  return const <String, String>{};
+    if (raw is Map) return raw;
+  } on FormatException {
+    // 坏 JSON 当没有字段（调用方各自回空）。
+  }
+  return const <Object?, Object?>{};
 }
+
+/// 行里冻结的 Anki 字段映射。
+Map<String, String> decodeWebMineFields(String fieldsJson) => <String, String>{
+  for (final MapEntry<Object?, Object?> e in _decodeFieldsObject(
+    fieldsJson,
+  ).entries)
+    if (e.key != kWebMineSubtitleCuesKey)
+      e.key.toString(): e.value?.toString() ?? '',
+};

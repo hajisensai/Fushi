@@ -35,6 +35,11 @@ const Map<String, String> _windows = <String, String>{
       '（上游设计，非链接不可）；worker_build.sh 先探测本会话能否走 junction，'
       '不能就报缺这项能力、不接 Windows 构建',
   'fushi/tool/dist_test/worker_build.sh': '上面那条能力探测本身：建一个 junction 再用 cmd 走一遍',
+  'fushi/tool/dist_test/worker_slot.sh':
+      '节点能力 dir-links 的探测（BUG-6497）：临时目录里建一个 junction 再用 cmd 走一遍，'
+      '走不通就不报这项能力、节点不接要它的套件',
+  'fushi/tool/sched/sched_exes.dart': '同一项能力在本机的探测：建完用 cmd 走一遍就删',
+  'fushi/tool/test_flow/dist_plan.dart': '不建链接：mklink 是识别「测试要 dir-links」的标记字面量',
   'fushi/lib/src/storage/data_root_migrator.dart':
       '数据根跨盘搬移照原样重建用户自己放在书库里的链接（不重建就是报成功却少内容）。'
       '`Link.create` 建的是符号链接、不是 junction；开始复制前先在目标盘上试建，建不了就'

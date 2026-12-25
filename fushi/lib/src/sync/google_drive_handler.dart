@@ -795,8 +795,6 @@ class GoogleDriveHandler with SyncFolderCache, SyncBackendFileTrioMixin {
         destination: destination,
         totalBytes: totalSize,
         onProgress: onProgress,
-        onCleanupError: (e) =>
-            debugPrint('[sync] failed to clean up temp file: $e'),
       );
     });
   }

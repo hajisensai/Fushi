@@ -27,6 +27,7 @@
 
 #include "hash/dict_index.hpp"
 #include "hash/headword_index.hpp"
+#include "hash/search_scopes.hpp"
 #include "hash/hash.hpp"
 #include "hash/union_filter.hpp"
 #include "json/meta_record.hpp"
@@ -305,6 +306,7 @@ struct DictionaryQuery::DictionaryData {
   uint64_t media_size = 0;
   int version = 1;                   // 磁盘格式版本（marker 文件名解析，见 dict_format_version）
   ZSTD_DDict* zstd_dict = nullptr;   // v2 + dict.zstd 存在时非空
+  bool simple = false;               // MDX / StarDict / DSL 导入的（is_simple_dict）
   // 本词典没有任何 term 带词性（term_rules.flag = 0）：读侧把空 rules 当通配 "*"，
   // 否则 filter_by_pos 会把这种词典的每一个变形还原命中全部丢掉。
   bool rules_wildcard = false;
@@ -448,6 +450,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
   }
 
   Dictionary dict;
+  bool simple = false;
   {
     std::ifstream index_in(fushi::fs_path(path + "/index.json"), std::ios::binary);
     if (!index_in) {
@@ -468,6 +471,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
     dict.name = index.title.empty()
                     ? fushi::fs_to_utf8(fushi::fs_path(path).stem())
                     : std::string(index.title);
+    simple = index.revision.empty();  // 同 is_simple_dict
   }
   if (std::filesystem::exists(fushi::fs_path(path + "/styles.css"))) {
     std::ifstream f(fushi::fs_path(path + "/styles.css"));
@@ -476,6 +480,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
 
   dict.data = std::make_unique<DictionaryData>();
   dict.data->version = version;
+  dict.data->simple = simple;
   dict.data->path = path;
 
   // 索引 + 记录文件（hash/dict_index.hpp）：key.index 合法就用它，否则旧式
@@ -826,7 +831,7 @@ std::vector<TermResult> DictionaryQuery::query_raw(const std::string& expression
 std::vector<TermResult> DictionaryQuery::query_stripped(const std::string& text, const QueryScope& scope) const {
   std::vector<TermResult> out;
   if (strip_key_dicts_ == 0) return out;
-  const std::string fold = text_processor::headword_fold(text);
+  const std::string fold = hash::index_fold(text);
   if (fold.empty()) return out;
   TermMap term_map;
   std::vector<std::shared_ptr<const void>> pins;
@@ -1170,17 +1175,19 @@ std::vector<char> DictionaryQuery::get_media_file(const std::string& dict_name, 
       return {};
     };
 
-    std::vector<char> found = find_by_indexed_path(normalized_media_path);
-    if (!found.empty()) {
-      return found;
-    }
-
-    std::string legacy_media_path = normalized_media_path;
-    std::ranges::replace(legacy_media_path, '/', '\\');
-    if (legacy_media_path != normalized_media_path) {
-      return find_by_indexed_path(legacy_media_path);
-    }
-    return {};
+    // 先按原名（文件名里可以真有 `%`），再按 URL 解码后的名字；各自再试旧索引的反斜杠写法。
+    const auto find = [&](const std::string& target) {
+      std::vector<char> found = find_by_indexed_path(target);
+      if (!found.empty()) return found;
+      std::string legacy = target;
+      std::ranges::replace(legacy, '/', '\\');
+      return legacy == target ? found : find_by_indexed_path(legacy);
+    };
+    std::vector<char> found = find(normalized_media_path);
+    if (!found.empty()) return found;
+    const std::string decoded = fushidicts::normalize_media_path(
+        fushidicts::percent_decode_media_path(normalized_media_path));
+    return decoded == normalized_media_path ? found : find(decoded);
   }
   return {};
 }
@@ -1198,7 +1205,7 @@ std::vector<std::string> DictionaryQuery::get_freq_dict_order() const {
 bool DictionaryQuery::term_dict_ref(std::string_view name, TermDictRef& out) const {
   for (const Dictionary& d : term_dicts_) {
     if (d.name == name && d.data) {
-      out = {.path = &d.data->path, .index = &d.data->index, .zstd_dict = d.data->zstd_dict};
+      out = {.path = &d.data->path, .index = &d.data->index, .zstd_dict = d.data->zstd_dict, .simple = d.data->simple};
       return true;
     }
   }

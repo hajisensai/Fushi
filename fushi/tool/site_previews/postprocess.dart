@@ -7,14 +7,25 @@
 // - <场景>.timeline.json + 无声录屏 → <官网>/public/preview/<场景>.mp4（1280×720、
 //   H.264 + AAC、faststart；尺寸取时间线的 outWidth/outHeight，漫画是竖版，按时间线把媒体原声混进去）与 <场景>-poster.jpg
 //
+// --master 出更新视频的母版：保留录制时的物理分辨率与 60fps、近无损，缩放留给
+// tool/update_video/compose.py 只做一次（以前先缩到 810p 再放大回 1080p，字是糊的）。
+//
+// 录屏是变帧率的（只在画面变化时有帧），这里按时间线的 durationMs 补齐末尾静止段并重采样。
 // 只用 PATH 上的 ffmpeg。--dry-run 只打印要执行的命令。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 const int _kOverviewWidth = 1440;
 const int _kOverviewHeight = 900;
 const int _kPreviewWidth = 1280;
 const int _kPreviewHeight = 720;
+
+/// 高清成片按 bt709 编码并标明；不标的话播放器各猜各的，紫色偏色。
+const List<String> _kBt709 = <String>[
+  '-colorspace', 'bt709', '-color_primaries', 'bt709', //
+  '-color_trc', 'bt709', '-color_range', 'tv',
+];
 
 Future<void> main(List<String> args) async {
   final Map<String, String> opts = _parseArgs(args);
@@ -22,11 +33,12 @@ Future<void> main(List<String> args) async {
   final String? site = opts['site'];
   if (raw == null || site == null) {
     stderr.writeln(
-      '用法: postprocess.dart --raw <原始产物目录> --site <官网仓> [--dry-run]',
+      '用法: postprocess.dart --raw <原始产物目录> --site <官网仓> [--master] [--dry-run]',
     );
     exit(64);
   }
   final bool dryRun = opts.containsKey('dry-run');
+  final bool master = opts.containsKey('master');
   final Directory rawDir = Directory(raw);
   final Directory overviewOut = Directory('$site/public/overview');
   final Directory previewOut = Directory('$site/public/preview');
@@ -59,7 +71,13 @@ Future<void> main(List<String> args) async {
       r'^([\w-]+)\.timeline\.json$',
     ).firstMatch(name);
     if (tl != null) {
-      await _encodePreview(tl.group(1)!, File(e.path), previewOut, dryRun);
+      await _encodePreview(
+        tl.group(1)!,
+        File(e.path),
+        previewOut,
+        dryRun,
+        master,
+      );
       produced++;
     }
   }
@@ -93,6 +111,7 @@ Future<void> _encodePreview(
   File timelineFile,
   Directory outDir,
   bool dryRun,
+  bool master,
 ) async {
   final Map<String, Object?> tl =
       jsonDecode(await timelineFile.readAsString()) as Map<String, Object?>;
@@ -108,13 +127,20 @@ Future<void> _encodePreview(
   final int outW = (tl['outWidth'] as int?) ?? _kPreviewWidth;
   final int outH = (tl['outHeight'] as int?) ?? _kPreviewHeight;
 
-  final List<String> args = <String>[
-    '-ss',
-    _sec(trimStartMs),
-    if (trimEndMs != null) ...<String>['-to', _sec(trimEndMs)],
-    '-i',
-    video,
-  ];
+  final int fps = master ? 60 : 30;
+  final int? recordedMs = tl['durationMs'] as int?;
+  final int? end = trimEndMs ?? recordedMs;
+  if (end == null) {
+    throw FormatException('${timelineFile.path} 缺 durationMs / trimEndMs');
+  }
+  final int endMs = end;
+  // 时间线从 0 起补成定帧率、末尾静止段用最后一帧补满，再按时间裁：变帧率文件不能直接用
+  // -ss / -to，裁点落在两帧之间时会从下一次画面变化才开始。
+  final String timeBase =
+      'fps=$fps:start_time=0,tpad=stop_mode=clone:stop_duration=3600,'
+      'trim=start=${_sec(trimStartMs)}'
+      ':end=${_sec(endMs)},setpts=PTS-STARTPTS';
+  final List<String> args = <String>['-i', video];
   // 剪辑点（录制时间轴，毫秒）：查词等待等不进成片的段落，画面与混音同步剪掉。
   final List<String> cuts = <String>[
     for (final Object? c in (tl['cuts'] as List<Object?>? ?? <Object?>[]))
@@ -122,9 +148,11 @@ Future<void> _encodePreview(
   ];
   final String keep = cuts.isEmpty ? '' : "not(${cuts.join('+')})";
   final List<String> filters = <String>[
-    '[0:v]fps=30,scale=$outW:$outH:flags=lanczos,'
-        '${keep.isEmpty ? '' : "select='$keep',setpts=N/30/TB,"}'
-        'format=yuv420p[v]',
+    '[0:v]$timeBase,'
+        "${keep.isEmpty ? '' : "select='$keep',setpts=N/$fps/TB,"}"
+        '${master ? '' : 'scale=$outW:$outH:flags=lanczos,'}'
+        'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,'
+        'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]',
   ];
   final List<String> mixInputs = <String>[];
   for (int i = 0; i < audio.length; i++) {
@@ -163,31 +191,39 @@ Future<void> _encodePreview(
     filters.join(';'),
     '-map',
     '[v]',
-    if (hasAudio) ...<String>['-map', '[a]', '-c:a', 'aac', '-b:a', '96k'],
+    if (hasAudio) ...<String>[
+      '-map',
+      '[a]',
+      '-c:a',
+      'aac',
+      '-b:a',
+      master ? '256k' : '96k',
+    ],
     if (!hasAudio) '-an',
     '-dn',
     '-shortest',
     '-c:v',
     'libx264',
     '-preset',
-    'slow',
+    master ? 'veryfast' : 'slow',
     '-crf',
-    '27',
+    master ? '12' : '27',
+    ..._kBt709,
     '-r',
-    '30',
+    '$fps',
     '-movflags',
     '+faststart',
     outMp4,
   ], dryRun);
   await _ffmpeg(<String>[
-    '-ss',
-    _sec(posterMs),
     '-i',
     video,
+    '-vf',
+    'fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=3600,'
+        'trim=start=${_sec(math.min(posterMs, endMs - 100))},'
+        'scale=$outW:$outH:flags=lanczos',
     '-frames:v',
     '1',
-    '-vf',
-    'scale=$outW:$outH:flags=lanczos',
     '-q:v',
     '4',
     '${outDir.path}/$scene-poster.jpg',

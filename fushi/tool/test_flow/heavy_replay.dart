@@ -179,6 +179,7 @@ SchedJobKind _kindOf(String kind) => switch (kind) {
   'test' => SchedJobKind.test,
   'analyze' => SchedJobKind.analyze,
   'build' => SchedJobKind.build,
+  'native' => SchedJobKind.native,
   _ => SchedJobKind.other,
 };
 

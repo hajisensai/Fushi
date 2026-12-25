@@ -3238,7 +3238,10 @@ void _playTrackerLaunchWiring() {
     List<({String gameId, String gameDirectory})> factoryCalls,
     ChangeNotifier endpoints,
   })
-  buildHarness(FushiDatabase db) {
+  buildHarness(
+    FushiDatabase db, {
+    void Function(TexthookerService service)? onPlaySettling,
+  }) {
     final TexthookerService service = TexthookerService.test();
     final ChangeNotifier endpoints = ChangeNotifier();
     final _FakePlayProbe probe = _FakePlayProbe(
@@ -3287,7 +3290,10 @@ void _playTrackerLaunchWiring() {
             return GalgamePlayTracker(
               gameId: gameId,
               gameDirectory: gameDirectory,
-              onSessionEnded: onSessionEnded,
+              onSessionEnded: (GalgamePlaySessionResult result) async {
+                onPlaySettling?.call(service);
+                await onSessionEnded(result);
+              },
               probe: probe,
               isWindows: true,
               foregroundInterval: const Duration(milliseconds: 1),
@@ -3466,6 +3472,33 @@ void _playTrackerLaunchWiring() {
     harness.endpoints.dispose();
   });
 
+  test('close 收尾期间到的外部台词不重建字数时钟、不重新登记退出回调', () async {
+    final FushiDatabase db = await openDbWithGame();
+    bool settled = false;
+    final harness = buildHarness(
+      db,
+      onPlaySettling: (TexthookerService service) {
+        settled = true;
+        service.appendLine(
+          '収尾の最中に届いた一行。',
+          source: TexthookerLineSource.websocket,
+        );
+      },
+    );
+    final int flushBaseline = ExitFlushRegistry.instance.callbackCount;
+    await harness.controller.launchGame(
+      gameExe,
+      gameId: 'galgame-row-42',
+      gameTitle: '统一后的显示名',
+    );
+    await accrueUntil(harness.controller.playTracker!, kMinSessionSeconds);
+
+    await harness.controller.close();
+    expect(settled, isTrue);
+    expect(ExitFlushRegistry.instance.callbackCount, flushBaseline);
+    harness.endpoints.dispose();
+  });
+
   test('BUG-3616：串流远端在场时游戏留在主机后台也计时，结算落 galgame_sessions', () async {
     final FushiDatabase db = await openDbWithGame();
     final harness = buildHarness(db);
@@ -3561,17 +3594,24 @@ void _playTrackerWiringGuard() {
   test('P4 B1 守卫：launch 路径必须接线游玩计时器并落 galgame_sessions', () {
     final File src = File('lib/src/mining/gal_hook_session_controller.dart');
     expect(src.existsSync(), isTrue);
+    final File accountingSrc = File(
+      'lib/src/mining/gal_hook_session_accounting.dart',
+    );
+    expect(accountingSrc.existsSync(), isTrue);
     // 注释里出现的同名字面量不算接线：先过共享词法掩码（行注释 + 块注释一起掩，
     // 字符串字面量原样保留）再匹配。掩码等长，下面 indexOf/substring 的下标仍与
     // 原文对齐。
     final String body = maskComments(src.readAsStringSync());
+    final String accountingBody = maskComments(
+      accountingSrc.readAsStringSync(),
+    );
     expect(
-      body.contains('GalgamePlayTracker('),
+      accountingBody.contains('GalgamePlayTracker('),
       isTrue,
       reason: '生产构造点（默认工厂）不得移除；接线挪家请同步更新本守卫',
     );
     expect(
-      body.contains('.insertGalgameSession('),
+      accountingBody.contains('.insertGalgameSession('),
       isTrue,
       reason: 'galgame_sessions 事实表必须由会话结算 sink 落库（B1）',
     );

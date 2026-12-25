@@ -174,7 +174,25 @@ bool runDictionaryPopupAction(
       if (openFind == null) return false;
       unawaited(openFind());
       return true;
+    case ShortcutAction.popupPrevDictionary:
+      return _runPopupJump(hooks, DictionaryPopupJump.prevDictionary);
+    case ShortcutAction.popupNextDictionary:
+      return _runPopupJump(hooks, DictionaryPopupJump.nextDictionary);
+    case ShortcutAction.popupScrollTop:
+      return _runPopupJump(hooks, DictionaryPopupJump.top);
+    case ShortcutAction.popupScrollBottom:
+      return _runPopupJump(hooks, DictionaryPopupJump.bottom);
     default:
       return false;
   }
+}
+
+bool _runPopupJump(
+  DictionaryPopupGamepadHooks hooks,
+  DictionaryPopupJump target,
+) {
+  final Future<void> Function(DictionaryPopupJump target)? jump = hooks.jump;
+  if (jump == null) return false;
+  unawaited(jump(target));
+  return true;
 }

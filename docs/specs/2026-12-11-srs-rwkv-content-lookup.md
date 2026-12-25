@@ -78,7 +78,7 @@
   `native/fushi_rwkv` 推理端不动、不下发任何新权重。**清理 / 开工条件**：捐赠里带内容文件的 Fushi 用户达到能按用户留出测试集的规模
   （所有者按「捐赠者到 30 人提醒」的 kaguya bot 通知判断）时，按第 3、4 步开工；在那之前不把训练结果接进 app。
 - **上线顺序（必须照做）**：app 在 `develop` 每次 push 都出 debug / TestFlight 包，而内容上传随收件人常量默认可用。所以合入 `develop` 之前，
-  先在线上 leaderboard 依次：① `wrangler d1 migrations apply`（0036 内容列、0037 侧文件对象名与撤回代号）；② 部署新 Worker
+  先在线上 leaderboard 依次：① `wrangler d1 migrations apply`（0035 内容列、0036 侧文件对象名与撤回代号）；② 部署新 Worker
   （`PUT/DELETE …/content`、管理端内容清单）。顺序反了，客户端的内容上传会 404 / 400 进入待补传，旧 Worker 也不认撤回代号。
 - **还没有端到端验证**：真实设备查词 → 落库 → 捐赠导出 → age 加密 → 上传 → `srs_content_pull` 拉取 → 训练端解密，至今没有跑过一次真实捐赠上传；
   上线前要在部署好的 Worker 上走一遍并留证据。
@@ -86,6 +86,24 @@
 ## 实现契约（2026-12-11 开工）
 
 各块并行实现，接口以此为准；实现中发现必须改的，改这里并在回报里写明。
+
+### 查没查当复习信号：两个难点怎么处理（2026-12-24）
+
+「查了 / 没查」是带噪声的观测，不是评分：复习评分仍是主标签，查词只作特征与辅助目标（看到时会不会查）。
+
+- **一词多义**：不硬分义项（各词典义项对不上，还会切碎数据）。记忆单位仍是词头 + 读音，记下查词出自的**原句**，以后用原句与卡片例句的
+  相似度作软权重（相似度本身还没做，等第 3 步）。
+- **原句只在本机**：存附表 `lookup_ctx`，不是操作——不同步、不进备份（备份导出的是操作流）、不进捐赠；`lookup_read` 要显式
+  `context: true` 才给，捐赠导出不要它。清除查词（本机或别的设备发起）时由 `erased` 上的触发器一起删，删 profile 一起删，
+  安全重建切换 / 退回时跟着查词搬。
+- **等了多久**：`shownMs` = 文字出现到查词的毫秒数。视频 = 这条字幕上屏起（含暂停）；texthooker = 这一行收到起；小说 = 停在当前位置起
+  （一页多句，含读到这句之前的时间）；其余表面不知道，留空。它与停留 `dwellMs`（弹窗开着多久）是两回事。
+- **拆词出错**：查了的词是用户自己点的；没查的词才靠自动切词。所以「看到没查」由原句读时推导、不落库
+  （`packages/fushi_engine/lib/srs/srs_lookup_exposures.dart`，规则见类注释），并用用户实际点的位置量切词的一致率。
+  `fushi srs lookup-exposures [天数]` 看结果（不回原句）。不引入形态素分词器，用现有词典最长匹配。
+- **没查的词不随捐赠上传**：它是正文的词序列，超出现有捐赠同意的范围；要用它训练得先另行拍板。
+- **词键**：没装 JMdict 系词典的用户记的全是 `local`。规范化放在训练端（`fushi_rwkv_train/jmdict.py`，表由 `build_jmdict_table.py` 从
+  JMdict 生成，作业配置 `jmdict_table`）：词头 + 读音只对应一个词条时归到该词条，同音词分不清就不归。app 不用多带词典，已记的历史也适用。
 
 ### A. 查词事件存储（Rust `native/fushi_fsrs`）
 
@@ -99,10 +117,11 @@
   将来的新值写成 255 + 文本（老版本读成原文，Dart 读成 `other` / `local`）。默认值（停留 0、无卡、无候选）不写；候选最多 256 个。
 - **投影**：派生表 `lookup_ix`（按集合 `col`，主键 `(col, at, id, k)`，索引 `lookup_id (col, id)`、`lookup_word (col, hw, rd, at, id)`、`lookup_card (col, card)`），
   schema `40029` 建 `lookup_ix` 与前两个索引；`lookup_card`（查词彻底清除按卡找关联）在 `40030` 加（从 40027 / 40028 / 40029 都只加对象、就地升级）。
+- **本机附表**：`40033` 加 `lookup_ctx (col, id, sentence, off, shown)`（见上一节）；`event.context = {sentence, offset?, shownMs?}` 与查词同一事务写入，原句最多 8192 字节。
 - **命令**（`store/gen4/cmd/lookups.rs`，经 `ffsrs_store_sync2` 分派，登记在 `op_catalog.rs`）：
   - `lookup_record {event}`：改投影的本机写（进写锁、回包带本机状态行、同步发出去）；同一个事件 ID 在集合里只记一次（回 `recorded: false`）；
     卡 ID 落库时归一。只读副本（查词弹窗辅助进程）上被拒，记录要交给主进程。
-  - `lookup_read {from?, to?, headword?, reading?, after?, limit?}`：读快照、不进写锁；按 `(at, 事件 ID)` 升序（各设备同序），
+  - `lookup_read {from?, to?, headword?, reading?, after?, limit?, context?}`：读快照、不进写锁；按 `(at, 事件 ID)` 升序（各设备同序），
     `limit` 默认 1000、上限 10000，回包 `{events, next}`，`next` 是不透明游标，原样放进下一页的 `after`，null = 读完。卡 ID 按读的这一刻归一。
 - **清除**（拍板 `design-lookup-purge`）沿用 `purge` 本机写命令。`kind=lookup` 要显式选择范围，`scope=word` 按词头精确匹配，候选命中也清整条；
   `scope=window` 按毫秒半开区间 [from, to) 清，UI 按本地自然日含首尾两天；`scope=all` 清当前复习库全部。入口在「同步与历史」。
@@ -148,7 +167,7 @@
   不留 X25519 兼容）。经典 X25519 / tag / ssh / 插件收件人内核一律拒收，没有降级路径。在 Rust 内核里加密；公钥是 app 内常量（训练账户生成，见 D）。
 - 上传 `PUT /v1/srs-donations/:donorId/content`（Bearer donorKey，body = age 密文，≤ 64 MiB，魔数 `age-encryption.org/v1`，头 `x-donation-revlog-updated-at` 对齐，
   头 `x-donation-content-gen` = 这次上传依据的状态里的内容撤回代号 `contentGen`），存 R2 `srs-donations/<donorId>.<obj>.content.age`（每次上传一个新对象，
-  迁移 0037），占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。提交行时同时比对对齐的 `.revlog`、当前对象与撤回代号，期间被撤回 / 取代的上传
+  迁移 0036），占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。提交行时同时比对对齐的 `.revlog`、当前对象与撤回代号，期间被撤回 / 取代的上传
   回 409（`content_revoked` / `revlog_changed` / `side_changed`）并只删它自己写的对象——在途上传不可能在用户关掉之后把内容写回去。
 - 单独删除 `DELETE /v1/srs-donations/:donorId/content`（Bearer donorKey，幂等）：撤回代号 +1、删对象、字节还给捐赠池、清 `content_*` 列，`.revlog` 与附加文件不动，
   回状态（同 GET，不再带 `contentBytes` / `contentUpdatedAt`）；管理端内容清单随即不再列它。用户在捐赠页关掉这一项时 app 立即调（见下「客户端实现」）。
@@ -216,8 +235,9 @@
     **词 = 笔记缓存的 `term_key` / `reading_key`**：内核按笔记类型的单词 / 读音字段算好的那一份（去 HTML / 注音括号 / 空白、全角 ASCII
     转半角、小写；查词弹窗的复习标记与制卡查重用的也是它），Dart 不另写「哪个字段是词」的判据；`reading_key` 空 = `reading` null。
     查词的 `headword` / `reading` 是查词事件里记的原样（JMdict 词条键或本机词典结果）。
-  - 黑名单①是**牌组粒度**：捐赠页「排除的牌组」（含子牌组，偏好 `srs_donation_content_excluded_decks`）；卡片粒度的排除没有做（捐赠页没有
-    逐卡选择的界面，要的话另开）。承诺是「排除的牌组里的词不出设备」，所以不只 `cards` 列：这些牌组里的**全部**卡（含没复习过、不在
+  - 名单（牌组 / 逐卡，含撤销与清空）一变，服务端已有的内容文件立即删（`DELETE …/content`），下次更新捐赠时按新名单重传；没删成的记待办，启动 / 回到前台 / 查捐赠状态时补删（2026-12-24 拍板，`srs/donation/srs_donation_exclusions.dart`）。
+  - 黑名单①分牌组与逐卡：捐赠页「排除的牌组」（含子牌组，偏好 `srs_donation_content_excluded_decks`）；逐卡排除在
+    浏览页的批量操作里做、随复习库同步（`donationExcludedCardNotes`）。承诺是「排除的牌组里的词不出设备」，所以不只 `cards` 列：这些牌组里的**全部**卡（含没复习过、不在
     `.revlog` 里的）的词在内存里收成一张表，查词关联到其中的卡、或词键与其中任一张相同就标 `excluded`；其余查词的候选里等于它们的丢掉。
     词键比较前两边都过 `srsDonationWordKeyFold`（全角 ASCII 转半角、小写、片假名转平假名、去空白）；词头相同且读音相同或任一边读音未知
     即算相同（宁可多藏）。同词头不同读音是另一个词，照常传。没被排除的牌组里有同一个词的卡，那张卡的词照常传（它不属于被排除的牌组）。黑名单②（`srsDonationTextIsPrivate`）：邮箱、URL（`scheme://` 或 `www.域名`）、带分隔符的电话号码

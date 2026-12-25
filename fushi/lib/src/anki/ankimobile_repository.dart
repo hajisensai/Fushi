@@ -580,6 +580,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
         nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
         titleTag: context.bookTitleTag,
         collectionTag: context.collectionTag,
+        nsfwCover: context.nsfwCover,
       );
       // `x-success` 是 AnkiMobile「卡已经加进去了」的权威信号（手册：use to
       // automatically return to another app **after the note is added**），带回的

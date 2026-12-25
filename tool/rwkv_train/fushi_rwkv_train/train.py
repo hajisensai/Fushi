@@ -51,6 +51,7 @@ class TrainConfig:
     model_cfg: ModelConfig = field(default_factory=ModelConfig)
     word_freq_table: str | None = None  # file name under <root>/data/tables
     kanji_grade_table: str | None = None
+    jmdict_table: str | None = None  # built by build_jmdict_table.py
 
     @staticmethod
     def from_json(doc: dict[str, Any]) -> "TrainConfig":
@@ -93,7 +94,7 @@ class TrainConfig:
             raise ValueError("steps/batch_size/eval_every out of range")
         if not (0 < self.test_frac < 1 and 0 <= self.val_frac < 1 and self.test_frac + self.val_frac < 1):
             raise ValueError("bad split fractions")
-        for t in (self.word_freq_table, self.kanji_grade_table):
+        for t in (self.word_freq_table, self.kanji_grade_table, self.jmdict_table):
             if t is not None and (("/" in t) or ("\\" in t) or t.startswith(".")):
                 raise ValueError("table must be a bare file name under data/tables")
 
@@ -200,6 +201,7 @@ def train(
     tables = AttributeTables.load(
         tables_dir / cfg.word_freq_table if (tables_dir and cfg.word_freq_table) else None,
         tables_dir / cfg.kanji_grade_table if (tables_dir and cfg.kanji_grade_table) else None,
+        tables_dir / cfg.jmdict_table if (tables_dir and cfg.jmdict_table) else None,
     )
     t0 = time.time()
     ft = build_features(users, cfg.ablation, tables, cfg.model_cfg.bucket_n, prior_users=train_users)

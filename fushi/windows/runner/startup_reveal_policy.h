@@ -81,6 +81,24 @@ inline bool ShouldCloakAtCreation(bool test_hidden_mode) {
   return !test_hidden_mode;
 }
 
+// 4. 录屏装置（tool/site_previews）的隐形测试窗：FUSHI_TEST_CLOAKED 与
+//    FUSHI_TEST_HIDDEN + FUSHI_TEST_ONSCREEN 同给时，窗口停在屏内、全程 DWM 隐身——
+//    照常合成、能被 Windows Graphics Capture 按句柄录下完整像素，用户桌面上什么也
+//    看不到。停在屏外不行：DWM 会裁掉屏外的 swapchain，录到的是黑帧（实测）。
+//    它不是「启动隐身」：显窗点不撤，看门狗也不能把它当成「启动没显窗」。
+inline bool ShouldKeepTestWindowCloaked(bool test_hidden_mode,
+                                        bool test_onscreen,
+                                        bool cloak_requested) {
+  return test_hidden_mode && test_onscreen && cloak_requested;
+}
+
+inline bool IsTestCloakedMode() {
+  return ShouldKeepTestWindowCloaked(
+      GetEnvironmentVariableW(L"FUSHI_TEST_HIDDEN", nullptr, 0) > 0,
+      GetEnvironmentVariableW(L"FUSHI_TEST_ONSCREEN", nullptr, 0) > 0,
+      GetEnvironmentVariableW(L"FUSHI_TEST_CLOAKED", nullptr, 0) > 0);
+}
+
 // DWMWA_CLOAKED 读回的是隐身来源位掩码。只有 DWM_CLOAKED_APP（本进程自己
 // DWMWA_CLOAK 上的启动隐身）算「还没显示」；DWM_CLOAKED_SHELL 是窗口在别的虚拟
 // 桌面等外壳原因，DWM_CLOAKED_INHERITED 是继承所有者的隐身——这些都不是启动没

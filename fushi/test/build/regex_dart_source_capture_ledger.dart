@@ -41,9 +41,8 @@
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/android/local_audio_null_reading_query_guard_test.dart': 1,
   'test/android/notification_small_icon_guard_test.dart': 1,
-  'test/anki/ankimobile_info_return_coordinator_test.dart': 1,
   'test/anki/auto_reposition_repository_delegation_test.dart': 1,
-  'test/anki/delegating_capability_probe_pairing_test.dart': 3,
+  'test/anki/delegating_capability_probe_pairing_test.dart': 1,
   'test/anki/mine_notice_single_exit_guard_test.dart': 1,
   'test/build/android_agp9_gradle9_compat_guard_test.dart': 1,
   'test/build/aot_deferred_final_switch_capture_guard_test.dart': 1,
@@ -154,7 +153,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/mining/offline_installer_guard.dart': 1,
   'test/model_assets/model_asset_provisioning_guard_test.dart': 5,
   'test/models/ai_module_gate_guard_test.dart': 2,
-  'test/models/app_font_init_covers_refresh_guard_test.dart': 1,
   'test/models/download_start_generation_guard_test.dart': 2,
   'test/native/linux_global_lookup_card_guard_static_test.dart': 1,
   'test/native/macos_global_lookup_overlay_guard_static_test.dart': 1,
@@ -197,7 +195,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/srs/srs_fushi_card_template_test.dart': 1,
   'test/startup/app_model_dispose_ratchet_test.dart': 2,
-  'test/startup/root_app_view_test.dart': 1,
   'test/stats/study_char_caliber_guard_test.dart': 1,
   'test/storage/desktop_identity_continuity_guard_test.dart': 2,
   'test/storage/storage_owner_model_guard_test.dart': 1,

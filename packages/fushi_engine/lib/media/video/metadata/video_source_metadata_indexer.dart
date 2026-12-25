@@ -22,7 +22,6 @@ import 'package:fushi_engine/media/video/metadata/video_sidecar_artifact_store.d
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
-import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -429,17 +428,18 @@ class VideoSourceMetadataIndexer {
     final Map<int, List<VideoMetadataEpisode>> episodes =
         <int, List<VideoMetadataEpisode>>{};
     for (final VideoBookRow member in work.members) {
-      final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(storedPathNamingText(member.videoPath)),
-      );
-      if (parsed.episode == null) continue;
-      final int season = parsed.season ?? 1;
+      final (int, int)? key = localEpisodeKeyFor(
+        member,
+        const <String, (int, int)>{},
+      )?.key;
+      if (key == null) continue;
+      final (int season, int episode) = key;
       episodes
           .putIfAbsent(season, () => <VideoMetadataEpisode>[])
           .add(
             VideoMetadataEpisode(
               seasonNumber: season,
-              episodeNumber: parsed.episode!,
+              episodeNumber: episode,
               title: member.title,
             ),
           );

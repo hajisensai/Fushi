@@ -41,6 +41,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/misc/visual_scroll_metrics.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassAppBar, GlassSegment, GlassSegmentedControl;
 import 'package:liquid_glass_widgets/widgets/shared/glass_focus_region.dart'
@@ -1224,7 +1225,7 @@ class _M3eAppBarScrollAwayState extends State<_M3eAppBarScrollAway> {
     // 也转成 ScrollUpdateNotification 转发，这一支就够了。
     if (notification is ScrollUpdateNotification &&
         notification.metrics.axis == Axis.vertical) {
-      _scrolledUnder.value = notification.metrics.extentBefore > 0;
+      _scrolledUnder.value = notification.metrics.extentAbove > 0;
     }
   }
 

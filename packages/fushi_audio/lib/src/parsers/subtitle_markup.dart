@@ -277,6 +277,31 @@ class SubtitleSpan {
     this.kDurCs,
   });
 
+  /// 同一段样式换一个 grapheme 区间。
+  SubtitleSpan withRange(int start, int end) => SubtitleSpan(
+    startGrapheme: start,
+    endGrapheme: end,
+    italic: italic,
+    bold: bold,
+    underline: underline,
+    strike: strike,
+    colorArgb: colorArgb,
+    fontSizePx: fontSizePx,
+    fontName: fontName,
+    outlineColorArgb: outlineColorArgb,
+    shadowColorArgb: shadowColorArgb,
+    outlineWidthPx: outlineWidthPx,
+    shadowDepthPx: shadowDepthPx,
+    blur: blur,
+    fillOpacity: fillOpacity,
+    letterSpacingPx: letterSpacingPx,
+    scaleX: scaleX,
+    scaleY: scaleY,
+    kMode: kMode,
+    kStartCs: kStartCs,
+    kDurCs: kDurCs,
+  );
+
   bool get hasStyle =>
       italic ||
       bold ||
@@ -668,6 +693,41 @@ class SubtitleMarkup {
     this.drawingStyle,
     this.isEffect = false,
   });
+
+  /// 只留 `[start, end)` 那几个 grapheme（正文是 [text]）的 markup：整句几何与 cue 级
+  /// 样式照旧，行内样式区间与硬换行按新下标平移，矢量绘图丢掉。双语字幕按上下行拆开时用。
+  SubtitleMarkup sliced(int start, int end, String text) => SubtitleMarkup(
+    plainText: text,
+    spans: <SubtitleSpan>[
+      for (final SubtitleSpan span in spans)
+        if (span.startGrapheme < end && span.endGrapheme > start)
+          span.withRange(
+            (span.startGrapheme < start ? start : span.startGrapheme) - start,
+            (span.endGrapheme > end ? end : span.endGrapheme) - start,
+          ),
+    ],
+    lineBreakGraphemes: <int>[
+      for (final int at in lineBreakGraphemes)
+        if (at > start && at < end) at - start,
+    ],
+    anchor: anchor,
+    posFraction: posFraction,
+    cueStyle: cueStyle,
+    playResY: playResY,
+    playResX: playResX,
+    fade: fade,
+    rotationDeg: rotationDeg,
+    scale: scale,
+    move: move,
+    layer: layer,
+    clip: clip,
+    transitions: transitions,
+    rotationXDeg: rotationXDeg,
+    rotationYDeg: rotationYDeg,
+    shearX: shearX,
+    shearY: shearY,
+    isEffect: isEffect,
+  );
 }
 
 /// 单条 cue 原文 → 结构化 markup。实现在 Rust（`ffc_parse_subtitle_markup`，

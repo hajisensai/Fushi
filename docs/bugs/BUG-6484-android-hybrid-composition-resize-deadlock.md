@@ -1,0 +1,14 @@
+## BUG-6484 · Android 阅读页改窗口尺寸时引擎主线程与 raster 线程互相等待（ANR）
+- **报告**：2026-12-01（应用内反馈 `9ajsI8kFx0`，3.4.2，reason=ANR「bg anr」；拍板台 `9ajsI8kFx0-engine` 2026-12-24 选 a：给 Android 出补丁引擎）
+- **真实性**：✅ 真 bug，在 Flutter 引擎里，Dart / Java 侧绕不开。窗口尺寸变化时两个线程互等：
+  - 主线程：`FlutterSurfaceView.surfaceChanged → FlutterJNI.nativeSurfaceChanged → PlatformViewAndroid::NotifyChanged`，`engine/src/flutter/shell/platform/android/platform_view_android.cc:247` `latch.Wait()` 等 raster 线程。
+  - raster 线程：`AndroidExternalViewEmbedder::PrepareFlutterView`（`external_view_embedder/external_view_embedder.cc:251`，`frame_size_ != frame_size`）→ `DestroySurfaces`，`:304` `latch.Wait()` 等主线程销毁旧 overlay 表面。
+  - raster 线程只在画面里有平台视图时才并进主线程。网页视图离开画面、合并租约到期后两边又是两个线程，而 overlay 池里还留着旧尺寸的表面，下一次尺寸变化就走进这条路。
+  - 依据：反馈栈的偏移 `0x4199d8` / `0x9d4904` / `0x9d4498` 用官方符号还原到上面三处；3.50.3（`493b58a7f99`）源码里仍是同步等待；3.50.3 官方 `libflutter.so` 的符号表里也没有修复新增的 `ReleaseOverlayLayers`。
+- **[ ] ① 未生效（补丁与接线已就位，引擎还没编）** — 上游修复 flutter/flutter `48f037491753`（#196255，3.52 起）原样回移为 `ci/patches/flutter-engine/3.50.3/android/engine-hybrid-composition-resize-deadlock.patch`，对 3.50.3 零冲突。构建脚本 `tool/flutter_engine/build_patched_android_engine.sh`，workflow `.github/workflows/flutter-engine-android.yml`，Gradle 接线 `fushi/android/gradle/flutter_engine_patched.gradle`，下载与校验 `fushi/tool/flutter_sdk_store.dart`（`android-engine`）。**在 `artifacts.json` 提交之前，发出去的 APK 仍是官方引擎，死锁还在。** 剩下两步见 `ci/patches/flutter-engine/3.50.3/android/README.md`「当前产物」。
+- **[x] ② 已加自动化测试** — `fushi/test/build/android_engine_patch_guard_test.dart`（补丁内容、产物清单、接线、清理条件）；`fushi/test/tools/flutter_sdk_store_test.dart`「Android 补丁引擎」组（按模块下载、校验、安装）；`fushi/android/gradle/engine-routing-test`（Gradle 换版本，手动跑）。死锁本身的回归由上游随补丁带来的引擎单测覆盖，本仓 CI 不跑。
+- **备注**：
+  - 引擎只能在 Linux / macOS 上编：引擎 DEPS 的 `download_android_deps` 不含 Windows 主机。
+  - 同类：HCPP 那套 embedder（`external_view_embedder_2.cc`）的对应死锁是上游 #190638，3.50.3 已含；本 app 也关着它（`EnableSurfaceControl=false`）。
+  - BUG-4944（`surfaceDestroyed` 时主线程等 raster）可能同类，但缺 raster 栈，修好后再对照，不能一并算修好。
+  - 清理条件：升到 3.52 或更高的正式版后删除补丁与整套接线，守卫到时会红。

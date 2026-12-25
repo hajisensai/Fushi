@@ -624,6 +624,41 @@ void main() {
       expect(provider.requests.single.season, 2);
       expect(provider.requests.single.episode, 3);
     });
+
+    for (final (String path, int? season) in <(String, int?)>[
+      ('Show Name Season 2/[Sub] Show Name - 03.mkv', 2),
+      ('Show Name/Season 2/[Sub] Show Name - 03.mkv', 2),
+      // 文件名写着的优先。
+      ('Show Name Season 2/Show Name S03E03.mkv', 3),
+      // 归档目录与没核对过的裸数字不当季号发给字幕源。
+      ('2024年第2季/Show Name/[Sub] Show Name - 03.mkv', null),
+      ('2024年第2季度/[Sub] Show Name - 03.mkv', null),
+      ('Show Name 2/[Sub] Show Name - 03.mkv', null),
+    ]) {
+      test('季号只写在目录上：$path → $season', () async {
+        final File file =
+            File(p.joinAll(<String>[temp.path, ...path.split('/')]))
+              ..createSync(recursive: true)
+              ..writeAsStringSync('not a real video');
+        final _FakeProvider provider = _FakeProvider(
+          const <VideoSubtitleCandidate>[],
+        );
+        await withRt(
+          (ServerRuntime rt) => runSubsCommand(
+            _parse(<String>['search', file.path, '--provider', 'jimaku']),
+            rt: rt,
+            io: CommandIo(out: StringBuffer(), err: StringBuffer()),
+            deps: SubsDeps(
+              providerFactory: (String id, SubsCredentials c) => provider,
+              environment: const <String, String>{kJimakuApiKeyEnv: 'jk'},
+            ),
+          ),
+        );
+        expect(provider.requests.single.query, 'Show Name');
+        expect(provider.requests.single.season, season);
+        expect(provider.requests.single.episode, 3);
+      });
+    }
   });
 
   group('subs check', () {

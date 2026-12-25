@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 统一合集 Phase 6 守卫：锁死「Jellyfin 式统一合集」架构的四条不变量（源码守卫）。
@@ -23,10 +25,11 @@ void main() {
     'lib/src/pages/implementations/reader_fushi_history_page.dart',
   );
 
-  late String mergeSrc;
   late String importSrc;
   late String homeSrc;
   late String historySrc;
+  late DartSource mergeAst;
+  late DartSource homeAst;
 
   setUpAll(() {
     for (final File f in <File>[
@@ -37,35 +40,30 @@ void main() {
     ]) {
       expect(f.existsSync(), isTrue, reason: '缺失 ${f.path}');
     }
-    mergeSrc = mergeEngine.readAsStringSync();
     importSrc = importDialog.readAsStringSync();
     homeSrc = homeVideo.readAsStringSync();
     historySrc = historyPage.readAsStringSync();
+    mergeAst = DartSource.library(mergeEngine.path);
+    homeAst = DartSource.library(homeVideo.path);
   });
 
   // （原「v38 先拆播放列表再迁 series」的迁移顺序守卫已随最低 schema 门槛 v75
   // 删除：v38 台阶本身不在了，低于门槛的库直接拒绝打开。）
 
   test('备份合并携带 media_collections（Phase 5a：合集随备份存活）', () {
-    String bodyOf(String signature) {
-      final int start = mergeSrc.indexOf(signature);
-      expect(start, isNonNegative, reason: '找不到 $signature');
-      final int end = mergeSrc.indexOf('\n  }', start);
-      expect(end, isNonNegative);
-      return mergeSrc.substring(start, end);
-    }
-
     // merge() = 主库事务（_mergeMainDatabase）。复习数据（新代 srs4.db，另一个文件）不在这里并，由调用方在主库
     // 事务提交之后另走 mergeSrsIntoLocal（复习换代 G11-4）。
     expect(
-      bodyOf('Future<void> merge() async {').contains('_mergeMainDatabase('),
+      mergeAst
+          .bodyCode('merge', owner: 'BackupMergeEngine')
+          .contains('_mergeMainDatabase('),
       isTrue,
       reason: 'merge() 必须执行主库合并 _mergeMainDatabase()',
     );
     expect(
-      bodyOf(
-        'Future<void> _mergeMainDatabase(',
-      ).contains('await _applyKernelKinds('),
+      mergeAst
+          .bodyCode('_mergeMainDatabase', owner: 'BackupMergeEngine')
+          .contains('await _applyKernelKinds('),
       isTrue,
       reason: '主库合并必须落地清单类种类（合集在其中），否则备份恢复后分组全丢',
     );
@@ -76,13 +74,16 @@ void main() {
     // test/sync/backup_merge_kernel_test.dart 的对拍用例钉住，pinned 取或（一侧 pinned、
     // 另一侧没有的同一成员，两个方向）由同文件的「pinned 取或经应用器落地」钉住。
     expect(
-      bodyOf(
-        'Future<void> _applyKernelKinds(',
-      ).contains('await _applyCollections('),
+      mergeAst
+          .bodyCode('_applyKernelKinds', owner: 'BackupMergeEngine')
+          .contains('await _applyCollections('),
       isTrue,
       reason: '清单类种类里必须落地合集',
     );
-    final String collections = bodyOf('Future<void> _applyCollections(');
+    final String collections = mergeAst.bodyCode(
+      '_applyCollections',
+      owner: 'BackupMergeEngine',
+    );
     expect(
       collections.contains('CollectionSyncEngine.mergeUnionOnly(') &&
           collections.contains('await _target.applyCollectionChanges('),
@@ -571,16 +572,16 @@ void main() {
     // 断言的是「同一次分组调用同时吃本地与远端两路」，不是某一串写法：形参名与
     // 换行都可能随重构变（曾写死 `_groupVideos(books, remoteVideos` 整串，一次
     // 改名 + dart format 换行就假红）。守的是 union 折叠这件事本身。
-    final int groupCallAt = homeSrc.indexOf('_groupVideos(');
+    final List<Expression> groupCalls = callsNamed(
+      homeAst.body('_buildLocalVideoSlivers'),
+      '_groupVideos',
+    );
     expect(
-      groupCallAt,
-      greaterThanOrEqualTo(0),
+      groupCalls,
+      isNotEmpty,
       reason: '视频库必须有 _groupVideos 调用（union 折叠入口）',
     );
-    final String groupCallArgs = homeSrc.substring(
-      groupCallAt,
-      (groupCallAt + 240).clamp(0, homeSrc.length),
-    );
+    final String groupCallArgs = homeAst.code(groupCalls.first);
     expect(
       groupCallArgs.contains('books'),
       isTrue,
@@ -654,13 +655,14 @@ void main() {
       isTrue,
       reason: '只标记已读的漫画章也算最近阅读（BUG-5332）',
     );
-    // 关书与书列表同点失效，否则 hero/「最近阅读」陈旧到重启。方法体终点锚定
-    // 下一个 override（`\n  }` 会先撞上参数表的 `}) async {`，不能用）。
-    final int exitFn = sourceSrc.indexOf('Future<void> onSourceExit(');
-    expect(exitFn, isNonNegative);
-    final int exitEnd = sourceSrc.indexOf('onSearchBarTap', exitFn);
-    expect(exitEnd, isNonNegative);
-    final String exitBody = sourceSrc.substring(exitFn, exitEnd);
+    // 关书与书列表同点失效，否则 hero/「最近阅读」陈旧到重启。
+    final DartSource sourceAst = DartSource.library(
+      'lib/src/media/sources/reader_fushi_source.dart',
+    );
+    final String exitBody = sourceAst.bodyCode(
+      'onSourceExit',
+      owner: 'ReaderFushiSource',
+    );
     expect(
       exitBody.contains('ref.invalidate(bookLastReadAtProvider)'),
       isTrue,
@@ -831,15 +833,7 @@ void main() {
     // 封面卡形态下同一口径：集数角标必须喂 group.items.length（memberCount），
     // 回退到「只数本地」即转红。
     // 卡片本体在 Inner 里（外层只包作品角标），集数口径要查本体。
-    final int cardFn = homeSrc.indexOf(
-      'Widget _buildCollectionCoverCardInner(',
-    );
-    expect(cardFn, isNonNegative, reason: '缺 _buildCollectionCoverCardInner');
-    final int cardEnd = homeSrc.indexOf('\n  /// ', cardFn + 1);
-    final String cardSrc = homeSrc.substring(
-      cardFn,
-      cardEnd < 0 ? homeSrc.length : cardEnd,
-    );
+    final String cardSrc = homeAst.bodyCode('_buildCollectionCoverCardInner');
 
     // ① 集数不得再用「只数本地成员」的过滤式。
     expect(
@@ -867,17 +861,9 @@ void main() {
       isTrue,
       reason: 'BUG-790：合集进度分母必须是 memberCount（本地 + 远端占位）',
     );
-    // 签名换行由 dart format 决定（返回类型长短会让参数单行 / 折行），只认
-    // 「_collectionProgress(」后紧跟 CollectionGroup 参数的那一处定义。
-    final int progressFn =
-        RegExp(
-          r'\s_collectionProgress\(\s*CollectionGroup',
-        ).firstMatch(homeSrc)?.start ??
-        -1;
-    expect(progressFn, isNonNegative);
     expect(
-      homeSrc
-          .substring(progressFn, progressFn + 400)
+      homeAst
+          .bodyCode('_collectionProgress')
           .contains('final int total = group.items.length;'),
       isTrue,
       reason: 'BUG-790：副行里的集数必须 = group.items.length',

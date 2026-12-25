@@ -24,9 +24,10 @@ import 'dart:io';
 import '../sched/sched_work.dart';
 import 'dist_plan.dart';
 import 'heavy_budget.dart' show kDartTestBareFlags;
+import 'heavy_commands.dart' show heavyScriptOperand;
 
 /// What an offloadable command is ([HeavyOffload.kind], history `kind`).
-enum HeavyOffloadKind { test, analyze, build }
+enum HeavyOffloadKind { test, analyze, build, native }
 
 /// A command that may run on another machine.
 sealed class HeavyOffload {
@@ -117,6 +118,19 @@ class HeavyOffloadBuild extends HeavyOffload {
     if (build.tool == 'gradle') 'gradlew',
     ...build.args,
   ];
+}
+
+/// A whole native test suite ([SchedNativeWork]).
+class HeavyOffloadNative extends HeavyOffload {
+  const HeavyOffloadNative(this.work);
+
+  final SchedNativeWork work;
+
+  @override
+  HeavyOffloadKind get kind => HeavyOffloadKind.native;
+
+  @override
+  List<String> get distArgs => work.request;
 }
 
 /// `FUSHI_HEAVY_OFFLOAD=off` keeps every heavy run on this machine.
@@ -441,7 +455,10 @@ HeavyOffload? planHeavyOffload(
     }
     return HeavyOffloadBuild(build);
   }
-  if (!flutter && !dart) return null;
+  if (!flutter && !dart) {
+    final SchedNativeWork? native = nativeSuiteOf(command, where: where);
+    return native == null ? null : HeavyOffloadNative(native);
+  }
   final List<String> rest = command.sublist(2);
   switch (command[1]) {
     case 'analyze':
@@ -473,6 +490,54 @@ HeavyOffload? planHeavyOffload(
       );
   }
   return null;
+}
+
+/// [command] run in [where] (relative to the checkout root) as a whole native
+/// suite, or null when it is something else: a test by name, a build.
+SchedNativeWork? nativeSuiteOf(List<String> command, {required String where}) {
+  // `--features x` and `--features=x` are one option.
+  List<String>? options(List<String> args) {
+    final List<String> out = <String>[];
+    for (int i = 0; i < args.length; i++) {
+      final bool takes = args[i] == '--features' || args[i] == '--profile';
+      if (takes && i + 1 >= args.length) return null;
+      final String o = takes ? '${args[i]}=${args[++i]}' : args[i];
+      if (!kNativeWorkOption.hasMatch(o)) return null;
+      out.add(o);
+    }
+    return out;
+  }
+
+  final RegExp word = RegExp(r'^[a-z0-9_]+$');
+  if (_base(command.first) == 'cargo') {
+    final List<String> at = where.split('/');
+    if (command.length < 2 || command[1] != 'test') return null;
+    if (at.length != 2 || at.first != 'native' || !word.hasMatch(at.last)) {
+      return null;
+    }
+    final List<String>? o = options(command.sublist(2));
+    return o == null
+        ? null
+        : SchedNativeWork(crate: at.last, suite: NativeSuite.cargo, options: o);
+  }
+  final ({String path, int args})? script = heavyScriptOperand(command);
+  if (script == null) return null;
+  final List<String> rest = command.sublist(script.args);
+  if (script.path.endsWith('tool/cpp_test.sh')) {
+    return rest.isEmpty
+        ? const SchedNativeWork(crate: 'fushidicts', suite: NativeSuite.ctest)
+        : null;
+  }
+  if (!script.path.endsWith('tool/rust_test.sh')) return null;
+  if (rest.isEmpty || !word.hasMatch(rest.first)) return null;
+  final List<String>? o = options(rest.sublist(1));
+  return o == null
+      ? null
+      : SchedNativeWork(
+          crate: rest.first,
+          suite: NativeSuite.shards,
+          options: o,
+        );
 }
 
 /// `flutter.bat` / `C:\...\dart.exe` → `flutter` / `dart`.

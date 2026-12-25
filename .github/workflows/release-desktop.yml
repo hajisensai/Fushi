@@ -42,6 +42,7 @@ on:
       - 'tool/publish_update_manifest.sh'
       - 'tool/publish_debug_pulse.sh'
       - 'tool/merge_update_manifest.py'
+      - 'tool/sign_update_manifest.py'
       - 'tool/gen_debug_pulse.py'
       - 'tool/feedback_mark_released.sh'
       - 'tool/bump_rolling_release_tag.sh'
@@ -723,6 +724,7 @@ jobs:
           ARTIFACTS_DIR: fushi/build/release-artifacts
           ASSET_GLOB: fushi-*-windows-setup.exe
           PLATFORM_LABEL: desktop
+          UPDATE_MANIFEST_SIGNING_KEY: ${{ secrets.UPDATE_MANIFEST_SIGNING_KEY }}
         run: bash tool/publish_update_manifest.sh
       - name: Publish mirror update manifest (Apple assets)
         # BUG-869: gate on publish_manifest + manifest_channel so the `release`
@@ -743,6 +745,7 @@ jobs:
           ARTIFACTS_DIR: fushi/build/release-artifacts
           ASSET_GLOB: fushi-*-macos-arm64.zip fushi-*-macos-arm64.dmg fushi-*-ios.ipa
           PLATFORM_LABEL: apple
+          UPDATE_MANIFEST_SIGNING_KEY: ${{ secrets.UPDATE_MANIFEST_SIGNING_KEY }}
         run: bash tool/publish_update_manifest.sh
       # 调试版流水线收尾刷新（出包结果）：紧跟清单发布，always()——前面任何一步失败也刷新，
       # 让 debug 用户看到「失败」而不是一直「构建中」。同上只对 develop push、continue-on-error。
@@ -905,6 +908,7 @@ jobs:
           ARTIFACTS_DIR: fushi/build/release-artifacts
           ASSET_GLOB: fushi-*-linux-x86_64.flatpak
           PLATFORM_LABEL: linux
+          UPDATE_MANIFEST_SIGNING_KEY: ${{ secrets.UPDATE_MANIFEST_SIGNING_KEY }}
         run: bash tool/publish_update_manifest.sh
       - name: Backfill feedback fix releases (Linux)
         if: ${{ success() && steps.channel.outputs.publish_manifest == 'true' && steps.flatpak_repo.outputs.publish == 'true' }}

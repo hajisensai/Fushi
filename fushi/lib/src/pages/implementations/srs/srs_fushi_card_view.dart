@@ -86,6 +86,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
 
 export 'package:fushi/src/srs/srs_fushi_card_plan.dart'
@@ -249,6 +250,7 @@ class SrsFushiCardView extends ConsumerStatefulWidget {
     required this.face,
     required this.fields,
     required this.definitionsHtml,
+    required this.nsfw,
     this.front,
     this.back,
     this.topInset = 0,
@@ -263,6 +265,9 @@ class SrsFushiCardView extends ConsumerStatefulWidget {
 
   /// 只含释义区的背面 HTML（引擎渲染）。
   final String definitionsHtml;
+
+  /// 笔记带 `NSFW` 标签：图片默认遮住，点按看原图、关掉又遮住（与卡片模板同一交互）。
+  final bool nsfw;
 
   /// 正面 / 背面区块布局：自上而下的布局项，删掉的区块不在里面（`SrsRenderedCard.fushiCardFront`
   /// / `fushiCardBack`，由模板认出，见 `fushiCardLayoutOf`；HTML 区块已按字段展开）。null =
@@ -1067,6 +1072,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
       _MediaImage(
         key: const ValueKey<String>('srs-fushi-picture'),
         name: name,
+        masked: widget.nsfw,
         // 常见比例（视频截图 16:9、4:3 等）铺满栏宽、与例句卡等宽；竖长 / 超宽的怪比例
         // 限高完整显示。铺满的图有高度上限，再高就整张等比缩小（不裁切），不把例句挤出
         // 首屏。各上限随「卡面图片大小」设置，见 [srsPictureLimits]。
@@ -2570,12 +2576,16 @@ class _MediaImage extends ConsumerStatefulWidget {
     super.key,
     required this.name,
     required this.radius,
+    required this.masked,
     this.maxHeight,
     this.fillWidth = false,
     this.maxFillHeight,
   });
 
   final String name;
+
+  /// 卡面上打模糊；点按打开的全屏图不模糊。
+  final bool masked;
   final double radius;
   final double? maxHeight;
 
@@ -2811,7 +2821,8 @@ class _MediaImageState extends ConsumerState<_MediaImage>
       child: SrsImageActions(
         provider: provider,
         picture: () => picture(fit: BoxFit.contain),
-        child: box,
+        // 不遮时不套模糊层：恒套再切 blur 会从 0 过渡到 1，换到 NSFW 卡那一刻先露原图。
+        child: widget.masked ? NsfwCoverBlur(blur: true, child: box) : box,
       ),
     );
   }

@@ -24,4 +24,5 @@ worker_prepare.sh worker_prepare.sh
 worker_run.sh worker_run.sh
 worker_analyze.sh worker_analyze.sh
 worker_build.sh worker_build.sh
+worker_native.sh worker_native.sh
 worker_files.txt files.txt

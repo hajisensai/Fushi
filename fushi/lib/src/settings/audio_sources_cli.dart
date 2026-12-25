@@ -18,6 +18,8 @@ import 'package:fushi/src/models/audio_source_list_edit.dart';
 import 'package:fushi/src/models/local_audio_display_name.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/utils/misc/local_audio_db.dart'
+    show LocalAudioUnavailableError, LocalAudioUnavailableReason;
 
 /// 列表里每一行的记录 id（见库注释）。
 List<String> audioSourceCliIds(List<AudioSourceConfig> sources) {
@@ -304,8 +306,17 @@ Future<Map<String, Object?>> localAudioSubSourcesForCli(
   if (!known) {
     throw ArgumentError('没有路径为「$path」的本地音频库（用 items ls 里 local 行的 path）');
   }
-  final List<String> available = await localAudio.listSources(path);
+  List<String> available = const <String>[];
+  LocalAudioUnavailableReason? unavailable;
+  try {
+    available = await localAudio.listSources(path);
+  } on LocalAudioUnavailableError catch (e) {
+    unavailable = e.reason;
+  }
   if (spec != null) {
+    if (unavailable != null) {
+      throw ArgumentError('读不了这个本地音频库（${unavailable.name}），没有改子来源');
+    }
     final List<LocalAudioSourcePref> prefs = <LocalAudioSourcePref>[];
     for (final String raw in spec.split(',')) {
       final String token = raw.trim();
@@ -325,6 +336,8 @@ Future<Map<String, Object?>> localAudioSubSourcesForCli(
   return <String, Object?>{
     'path': path,
     'available': available,
+    // 空的 available 不等于「库里没有来源」：没读成时这里说明原因。
+    'unavailable': ?unavailable?.name,
     'saved': <Map<String, Object?>>[
       for (final LocalAudioSourcePref pref in localAudio.sourcesFor(path))
         pref.toJson(),

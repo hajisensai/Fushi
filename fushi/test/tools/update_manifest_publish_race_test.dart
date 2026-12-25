@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
+import 'package:fushi_engine/updates/update_manifest_signature.dart';
 import 'package:path/path.dart' as p;
 
 import '../../tool/test_flow/git_bash.dart';
@@ -35,6 +36,136 @@ void main() {
       reason: 'merge_update_manifest.py helper must exist',
     );
   });
+
+  // BUG-6456：真 openssl 密钥 → 真发布脚本 → 客户端验签，两端的字节约定在这里对账。
+  group('signed manifest', () {
+    test('client opens the exact manifest bytes the script pushed', () async {
+      final _Fixture fx = await _Fixture.create();
+      addTearDown(fx.dispose);
+      final ({String pem, String publicKey}) key = await fx.newSigningKey();
+      final ({String pem, String publicKey}) other = await fx.newSigningKey();
+
+      ({String body, int signedAtMs}) open(String envelope) =>
+          openSignedUpdateManifest(
+            envelope,
+            publicKeys: <String>[other.publicKey, key.publicKey],
+          );
+
+      final ProcessResult first = await fx.publish(
+        label: 'android',
+        artifactsSubdir: 'art_android',
+        assetGlob: 'fushi-*.apk',
+        signingKey: key.pem,
+      );
+      expect(first.exitCode, 0, reason: _io(first));
+      final String envelope1 = await fx.show(_Fixture.signedManifest);
+      expect(open(envelope1).body, await fx.show(_Fixture.manifest));
+      expect(
+        () => openSignedUpdateManifest(
+          envelope1,
+          publicKeys: <String>[other.publicKey],
+        ),
+        throwsFormatException,
+      );
+
+      // Same manifest again: nothing changed, so no new signature is pushed.
+      final ProcessResult same = await fx.publish(
+        label: 'android',
+        artifactsSubdir: 'art_android',
+        assetGlob: 'fushi-*.apk',
+        signingKey: key.pem,
+      );
+      expect(same.exitCode, 0, reason: _io(same));
+      expect(await fx.show(_Fixture.signedManifest), envelope1);
+
+      final ProcessResult second = await fx.publish(
+        label: 'desktop',
+        artifactsSubdir: 'art_desktop',
+        assetGlob: 'fushi-*-windows-setup.exe',
+        signingKey: key.pem,
+      );
+      expect(second.exitCode, 0, reason: _io(second));
+      final ({String body, int signedAtMs}) latest = open(
+        await fx.show(_Fixture.signedManifest),
+      );
+      expect(latest.body, await fx.show(_Fixture.manifest));
+      expect(latest.body, contains(fx.exeName));
+      expect(latest.signedAtMs, greaterThan(open(envelope1).signedAtMs));
+    });
+
+    test('without a key nothing is signed', () async {
+      final _Fixture fx = await _Fixture.create();
+      addTearDown(fx.dispose);
+      final ProcessResult r = await fx.publish(
+        label: 'android',
+        artifactsSubdir: 'art_android',
+        assetGlob: 'fushi-*.apk',
+      );
+      expect(r.exitCode, 0, reason: _io(r));
+      expect(await fx.branchFiles(), <String>[_Fixture.manifest]);
+    });
+
+    test('losing the key later fails instead of freezing clients', () async {
+      final _Fixture fx = await _Fixture.create();
+      addTearDown(fx.dispose);
+      final ProcessResult signed = await fx.publish(
+        label: 'android',
+        artifactsSubdir: 'art_android',
+        assetGlob: 'fushi-*.apk',
+        signingKey: (await fx.newSigningKey()).pem,
+      );
+      expect(signed.exitCode, 0, reason: _io(signed));
+      final String before = await fx.show(_Fixture.manifest);
+
+      final ProcessResult unsigned = await fx.publish(
+        label: 'desktop',
+        artifactsSubdir: 'art_desktop',
+        assetGlob: 'fushi-*-windows-setup.exe',
+      );
+      expect(unsigned.exitCode, isNot(0));
+      expect(_io(unsigned), contains('UPDATE_MANIFEST_SIGNING_KEY'));
+      expect(await fx.show(_Fixture.manifest), before);
+    });
+
+    test('a key the client does not ship is refused', () async {
+      final _Fixture fx = await _Fixture.create();
+      addTearDown(fx.dispose);
+      final ProcessResult r = await fx.publish(
+        label: 'android',
+        artifactsSubdir: 'art_android',
+        assetGlob: 'fushi-*.apk',
+        signingKey: (await fx.newSigningKey()).pem,
+        clientKeys: <String>[(await fx.newSigningKey()).publicKey],
+      );
+      expect(r.exitCode, isNot(0));
+      expect(_io(r), contains('kUpdateManifestPublicKeys'));
+    });
+  });
+
+  test(
+    'beta/debug wake the fushi.moe publisher after the push landed',
+    () async {
+      final _Fixture fx = await _Fixture.create();
+      addTearDown(fx.dispose);
+      final ProcessResult r = await fx.publish(
+        label: 'android',
+        artifactsSubdir: 'art_android',
+        assetGlob: 'fushi-*.apk',
+      );
+      expect(r.exitCode, 0, reason: _io(r));
+      expect(
+        File(p.join(fx.root.path, 'dispatch.log')).readAsStringSync(),
+        startsWith(
+          'workflow run publish-official-manifest.yml --repo owner/repo --ref ',
+        ),
+      );
+      // The stub copied what the branch held at dispatch time.
+      expect(
+        File(p.join(fx.root.path, 'at_dispatch.json')).readAsStringSync(),
+        await fx.show(_Fixture.manifest),
+      );
+    },
+  );
 
   test('sequential same-tag publishes preserve both platform assets', () async {
     final _Fixture fx = await _Fixture.create();
@@ -470,8 +601,27 @@ class _Fixture {
     String version = defaultVersion,
     int releaseSequence = defaultSeq,
     String? liveAssetsJson,
+    String? signingKey,
+    List<String> clientKeys = const <String>[],
   }) async {
+    // The signer checks its key against the client's list; the real list must
+    // not decide these fixtures.
+    final File clientKeysFile = File(p.join(root.path, 'client_keys.dart'))
+      ..writeAsStringSync(clientKeys.map((String k) => "'$k',").join('\n'));
+    // Stands in for `gh`: records the dispatch and what the branch held then.
+    final File dispatch = File(p.join(root.path, 'dispatch.sh'))
+      ..writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        'cd "\$(dirname "\$0")"\n'
+        'echo "\$*" > dispatch.log\n'
+        'git --git-dir=origin.git show update-manifest:$manifest '
+        '> at_dispatch.json\n',
+      );
+    if (!Platform.isWindows) {
+      await Process.run('chmod', <String>['+x', dispatch.path]);
+    }
     final Map<String, String> env = <String, String>{
+      'OFFICIAL_MANIFEST_DISPATCH': dispatch.path.replaceAll(r'\', '/'),
       // The script's 3s production backoff is politeness toward a real GitHub
       // remote; this fixture pushes to a local bare repo. Keep the retry
       // semantics (re-fetch tip, re-merge, never clobber) and drop the wait.
@@ -488,6 +638,8 @@ class _Fixture {
       'ASSET_GLOB': assetGlob,
       'PLATFORM_LABEL': label,
       'MANIFEST_REMOTE_OVERRIDE': originUrl,
+      'MANIFEST_CLIENT_KEYS_OVERRIDE': clientKeysFile.path,
+      'UPDATE_MANIFEST_SIGNING_KEY': signingKey ?? '',
       // BUG-1516 seam. ALWAYS set, so the script never reaches for `gh release
       // view` (no network in this suite, and an unauthenticated gh would just
       // fail into the same empty value anyway — but slowly, once per publish).
@@ -514,6 +666,60 @@ class _Fixture {
     // killed by a timeout mid-await, `dispose` must still find it.
     _running.remove(process);
     return ProcessResult(process.pid, exitCode, await out, await err);
+  }
+
+  static const String manifest = 'latest-debug$kFushiManifestSuffix.json';
+  static final String signedManifest = signedManifestUrl(manifest);
+
+  int _keys = 0;
+
+  /// A throwaway key made with the commands docs/agent/release.md gives.
+  Future<({String pem, String publicKey})> newSigningKey() async {
+    final String name = 'key${_keys++}.pem';
+    final ProcessResult r = await Process.run(
+      resolveBash(),
+      <String>[
+        '-c',
+        'openssl ecparam -name prime256v1 -genkey -noout -out $name && '
+            'python3 "\$SIGNER" public-key $name',
+      ],
+      environment: <String, String>{
+        'SIGNER': p.join(script.parent.path, 'sign_update_manifest.py'),
+      },
+      workingDirectory: root.path,
+    );
+    expect(r.exitCode, 0, reason: _io(r));
+    return (
+      pem: File(p.join(root.path, name)).readAsStringSync(),
+      publicKey: (r.stdout as String).trim(),
+    );
+  }
+
+  Future<List<String>> branchFiles() async {
+    final ProcessResult r = await Process.run('git', <String>[
+      '-C',
+      p.join(root.path, 'origin.git'),
+      'ls-tree',
+      '--name-only',
+      'update-manifest',
+    ]);
+    return const LineSplitter().convert(r.stdout as String);
+  }
+
+  Future<String> show(String file) async {
+    final ProcessResult r = await Process.run(
+      'git',
+      <String>[
+        '-C',
+        p.join(root.path, 'origin.git'),
+        'show',
+        'update-manifest:$file',
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
+    expect(r.exitCode, 0, reason: _io(r));
+    return r.stdout as String;
   }
 
   Future<Map<String, dynamic>> _finalManifest() async {

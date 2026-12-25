@@ -648,6 +648,31 @@ void main() {
       );
     });
 
+    test('肖像框照图的比例开：竖版书封、横图不裁，方封面仍是正方形', () {
+      Size at(double aspect, {bool square = true, double height = 1449}) =>
+          monetPortraitFrameSize(
+            square: square,
+            inner: 440,
+            stageHeight: height,
+            aspect: aspect,
+          );
+      final Size plain = at(1);
+      expect(plain.width, plain.height);
+      final Size book = at(0.7);
+      expect(book.aspectRatio, closeTo(0.7, 1e-6));
+      expect(book.width, closeTo(plain.width, 1e-6), reason: '同宽，只往高里长');
+      // 矮窗口里按高收，比例不变。
+      final Size low = at(0.7, height: 760);
+      expect(low.height, lessThanOrEqualTo(760 * kMonetPortraitMaxHeightShare));
+      expect(low.aspectRatio, closeTo(0.7, 1e-6));
+      expect(at(1.6).aspectRatio, closeTo(1.6, 1e-6));
+      // 「长方形」：去掉留边后仍是书封的比例。
+      final Size rect = at(0.7, square: false);
+      const double pad = kMonetRectPortraitInset * 2;
+      expect((rect.width - pad) / (rect.height - pad), closeTo(0.7, 1e-6));
+      expect(at(1, square: false).aspectRatio, closeTo(0.74, 1e-6));
+    });
+
     testWidgets('关肖像、关频谱、隐藏描述', (WidgetTester tester) async {
       await pumpVisualizerAcross(
         tester,

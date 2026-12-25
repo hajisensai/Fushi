@@ -4,7 +4,7 @@
 /// `bakeOrientation` 之后原页图的 0..1 归一化矩形。所以「所在分镜」与用户框选都能
 /// 原样落进来，不必关心屏幕上的旋转 / 拆页 / 裁边。
 ///
-/// 解码 + 裁切 + 缩放 + 编码是纯 Dart 的同步大循环（一张 2000×3000 的页数百毫秒），
+/// 解码 + 裁切 + 缩放 + 编码是一次同步原生调用链（一张 2000×3000 的页数百毫秒），
 /// 宿主一律经 [cropMangaPageAsync] / [mangaPageOrientedSizeAsync] 送进后台 isolate。
 library;
 
@@ -12,12 +12,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
-import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcImageFormat, FfcInterpolation, FushiComputeImage;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/image_mosaic.dart';
-import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart'
-    show NativeLibraryUnavailableError, runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 裁出的卡图编码。
 enum MangaCropEncoding {
@@ -114,35 +113,57 @@ MangaPageCropResult? cropMangaPage(
 }) {
   if (bytes.isEmpty) return null;
   try {
+    final FushiComputeImage kernel = FushiComputeImage.instance;
     // 原生解码（已转正）：分镜检测与 OCR 都在转正后的图上给坐标，这里必须同一坐标系。
-    final ({img.Image image, FfcImageFormat format})? decoded =
-        decodeImageWithFormat(bytes);
-    if (decoded == null) return null;
-    final img.Image page = applyMosaicToImage(decoded.image, mosaic);
+    final FfcDecodedImage? decoded = kernel.decode(bytes);
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+      return null;
+    }
+    Uint8List pagePixels = decoded.pixels;
+    int channels = decoded.channels;
+    if (mosaic.isNotEmpty) {
+      pagePixels = channels == 4
+          ? Uint8List.fromList(pagePixels)
+          : kernel.toRgba8(pagePixels, channels, decoded.width, decoded.height);
+      channels = 4;
+      applyMosaicRgba(pagePixels, decoded.width, decoded.height, mosaic);
+    }
     final ({int x, int y, int width, int height}) rect = mangaCropPixelRect(
-      pageWidth: page.width,
-      pageHeight: page.height,
+      pageWidth: decoded.width,
+      pageHeight: decoded.height,
       left: left,
       top: top,
       right: right,
       bottom: bottom,
     );
     final int longEdge = math.max(rect.width, rect.height);
-    final img.Image out;
+    final int outWidth;
+    final int outHeight;
+    final Uint8List outPixels;
     if (maxLongEdge > 0 && longEdge > maxLongEdge) {
       final double scale = maxLongEdge / longEdge;
-      // 裁切 + 缩放一次过原生内核（= copyCrop 后 copyResize）。
-      out = resizeImageExact(
-        page,
-        crop: rect,
-        width: math.max(1, (rect.width * scale).round()),
-        height: math.max(1, (rect.height * scale).round()),
-        // 缩小用 average：漫画网点用最近邻 / 双线性缩会出摩尔纹。
-        interpolation: img.Interpolation.average,
+      outWidth = math.max(1, (rect.width * scale).round());
+      outHeight = math.max(1, (rect.height * scale).round());
+      // 裁切 + 缩放一次过原生内核；缩小用 average 避免漫画网点摩尔纹。
+      outPixels = kernel.resize(
+        pagePixels,
+        stride: decoded.width * channels,
+        channels: channels,
+        cropX: rect.x,
+        cropY: rect.y,
+        cropWidth: rect.width,
+        cropHeight: rect.height,
+        dstWidth: outWidth,
+        dstHeight: outHeight,
+        interpolation: FfcInterpolation.average,
       );
     } else {
-      out = img.copyCrop(
-        page,
+      outWidth = rect.width;
+      outHeight = rect.height;
+      outPixels = cropTightPixels(
+        pagePixels,
+        srcWidth: decoded.width,
+        channels: channels,
         x: rect.x,
         y: rect.y,
         width: rect.width,
@@ -152,22 +173,32 @@ MangaPageCropResult? cropMangaPage(
     final MangaCropEncoding encoding = decoded.format == FfcImageFormat.png
         ? MangaCropEncoding.png
         : MangaCropEncoding.jpeg;
-    final Uint8List encoded = switch (encoding) {
-      MangaCropEncoding.png => img.encodePng(out),
-      MangaCropEncoding.jpeg => img.encodeJpg(
-        out,
+    final Uint8List? encoded = switch (encoding) {
+      MangaCropEncoding.png => kernel.rawToPng(
+        outPixels,
+        width: outWidth,
+        height: outHeight,
+        channels: channels,
+      ),
+      MangaCropEncoding.jpeg => kernel.rgbaFitJpeg(
+        channels == 4
+            ? outPixels
+            : kernel.toRgba8(outPixels, channels, outWidth, outHeight),
+        width: outWidth,
+        height: outHeight,
+        dstWidth: outWidth,
+        dstHeight: outHeight,
         quality: quality.clamp(1, 100),
       ),
     };
+    if (encoded == null) return null;
     return MangaPageCropResult(
       bytes: encoded,
       encoding: encoding,
-      width: out.width,
-      height: out.height,
+      width: outWidth,
+      height: outHeight,
     );
-  } on NativeLibraryUnavailableError {
-    rethrow;
-  } catch (_) {
+  } on Exception {
     return null;
   }
 }

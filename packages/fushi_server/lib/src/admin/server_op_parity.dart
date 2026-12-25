@@ -36,10 +36,14 @@ const String _remoteDebugReason =
     '`server.admin.logs`）';
 const String _remoteDebugClientReason = '这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端';
 const String _archiveTracking = '视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。';
+const String _musicPlaylistTracking =
+    '服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列';
 const String _profileComboTracking =
     '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
     '服务端没有配置方案组合';
 const String _ttsStudioTracking = '服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」）';
+const String _audiobookPackageTracking =
+    '有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现';
 const String _urlImportTracking = '服务端没有网址导入（下载只收 magnet / .torrent）';
 const String _discoveryTracking =
     '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
@@ -81,6 +85,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(LeaderboardOps.recoveryImport, _leaderboardTracking),
   _notYetWired(LibraryArchiveOps.archive, _archiveTracking),
   _notYetWired(LibraryArchiveOps.unarchive, _archiveTracking),
+  // ── 音乐库 ──
+  _notYetWired(MusicPlaylistOps.setOrder, _musicPlaylistTracking),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
   _notYetWired(ProfileComboOps.split, _profileComboTracking),
@@ -90,6 +96,7 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(ProfileComboOps.workRestore, _profileComboTracking),
   // ── 复习库（engine 的 srs_ctl_routes，服务端 id = app id 加 `server.`）──
   _bound(SrsPendingOps.resolve, 'server.${SrsPendingOps.resolve.id}'),
+  _bound(SrsLookupOps.exposures, 'server.${SrsLookupOps.exposures.id}'),
   _bound(SrsDeckOps.order, 'server.${SrsDeckOps.order.id}'),
   _bound(SrsDeckOps.updateOrder, 'server.${SrsDeckOps.updateOrder.id}'),
   _bound(SrsRebuildOps.status, 'server.${SrsRebuildOps.status.id}'),
@@ -132,6 +139,11 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(TtsStudioOps.render, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.cancel, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.retry, _ttsStudioTracking),
+  _notYetWired(AudiobookPackageOps.export, _audiobookPackageTracking),
+  _notYetWired(AudiobookPackageOps.plan, _audiobookPackageTracking),
+  _notYetWired(AudiobookPackageOps.importPackage, _audiobookPackageTracking),
+  _notYetWired(AudiobookPackageOps.task, _audiobookPackageTracking),
+  _notYetWired(AudiobookPackageOps.cancel, _audiobookPackageTracking),
   // ── 网址导入 ──
   _notYetWired(UrlImportOps.probe, _urlImportTracking),
   _notYetWired(UrlImportOps.importVideo, _urlImportTracking),

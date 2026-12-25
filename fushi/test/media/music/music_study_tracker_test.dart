@@ -6,6 +6,10 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/music_study_tracker.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
+    show InterconnectMusicHosts;
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show fushiHostMusicTrackPath;
 import 'package:fushi_audio/fushi_audio.dart' show StudyClock;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/study_char_count.dart';
@@ -67,6 +71,14 @@ class _Backend implements MusicOutputBackend {
   @override
   Future<List<MusicAudioDevice>> listAudioDevices() async =>
       const <MusicAudioDevice>[];
+}
+
+class _TransientHosts extends InterconnectMusicHosts {
+  _TransientHosts()
+    : super(() => throw StateError('unexpected network request'));
+
+  @override
+  bool isTransient(String hostId, String trackUid) => true;
 }
 
 MusicPlayItem _item(String uid) => MusicPlayItem(
@@ -242,6 +254,30 @@ void main() {
       t.onSettingChanged();
       expect(t.isRunning, isFalse, reason: '关掉开关且没有学习动作：停表');
       expect(clocks.single.isRunning, isFalse);
+    });
+
+    test('BUG-6488：互联临时授权的曲目不计时、不留统计；换回普通曲目照常计', () async {
+      final InterconnectMusicHosts? before = InterconnectMusicHosts.instance;
+      InterconnectMusicHosts.instance = _TransientHosts();
+      addTearDown(() => InterconnectMusicHosts.instance = before);
+      counts = true;
+      final MusicStudyTracker t = tracker();
+      addTearDown(t.dispose);
+      await engine.playQueue(<MusicPlayItem>[
+        MusicPlayItem(
+          trackUid: 'secret',
+          path: fushiHostMusicTrackPath('host', 'secret'),
+          title: 'Secret',
+          durationMs: 240000,
+        ),
+        _item('b'),
+      ]);
+      t.noteLearningAction();
+      expect(t.isRunning, isFalse);
+      expect(built, isEmpty);
+      await engine.skipNext();
+      expect(t.isRunning, isTrue);
+      expect(built.single.mediaKey, 'b');
     });
 
     /// 推进一次位置：墙钟走 [wallMs]，后端报位置 [ms]。

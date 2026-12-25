@@ -664,7 +664,8 @@ class VideoSubtitleOverlay extends StatefulWidget {
   /// 用户要求主 / 副分开配置（常见用法：主字幕暂停时显形，副字幕（翻译）始终遮住）。
   final bool secondaryObscureRevealOnInteraction;
 
-  /// 查词浮层栈此刻是否还有可见层（BUG-2235，页面侧 `_hasVisiblePopup` 的派生值）。
+  /// 查词会话此刻是否还开着：查词浮层栈有可见层（BUG-2235，页面侧 `_hasVisiblePopup`）
+  /// 或字级选词光标在字幕上（`_videoCaretActive`）。
   ///
   /// 遮蔽让位的真值是「用户已经停下来在看这句」，[VideoPlayerController.isPlaying]
   /// 只是它的**近似**：查词浮层顶栏的「重播本句」（`_replayLookupCue`）会把播放拉起来，

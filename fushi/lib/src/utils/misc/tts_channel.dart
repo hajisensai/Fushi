@@ -157,28 +157,6 @@ class TtsChannel {
         : <LocalAudioDbConfig>[LocalAudioDbConfig(path: path)],
   );
 
-  /// 枚举一个本地音频库内的全部子来源名（`SELECT DISTINCT source`）。
-  /// Android 走 native；桌面直接读 sqlite。返回空表示库为空 / 读失败。
-  Future<List<String>> listLocalAudioSources(String dbPath) async {
-    if (!FushiTtsMethods.listLocalAudioSources.isSupported) {
-      return LocalAudioDb.listSources(dbPath);
-    }
-    try {
-      final Object? r = await _channel.invoke<Object?>(
-        FushiTtsMethods.listLocalAudioSources,
-        <String, Object?>{'path': dbPath},
-      );
-      return (r as List<Object?>?)?.cast<String>() ?? const <String>[];
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'TtsChannel.listLocalAudioSources',
-        e,
-        stack,
-      );
-      return const <String>[];
-    }
-  }
-
   Future<Map<String, dynamic>?> queryLocalAudio(
     String expression,
     String reading, {
@@ -211,15 +189,24 @@ class TtsChannel {
       ]);
       try {
         return await runIsolateWithRoots(() {
+          LocalAudioUnavailableError? damaged;
           for (int i = start; i < end && i < configs.length; i++) {
             if (i < 0) continue;
             final ({String path, List<String> order}) cfg = configs[i];
-            final ({String file, String source})? meta = LocalAudioDb.queryMeta(
-              cfg.path,
-              expression,
-              reading,
-              order: cfg.order,
-            );
+            final ({String file, String source})? meta;
+            try {
+              meta = LocalAudioDb.queryMeta(
+                cfg.path,
+                expression,
+                reading,
+                order: cfg.order,
+              );
+            } on LocalAudioUnavailableError catch (e) {
+              // 一份坏库不挡后面的库；都没有命中时再报它。
+              if (e.reason != LocalAudioUnavailableReason.damaged) rethrow;
+              damaged ??= e;
+              continue;
+            }
             if (meta != null) {
               return <String, dynamic>{
                 'file': meta.file,
@@ -228,6 +215,7 @@ class TtsChannel {
               };
             }
           }
+          if (damaged != null) throw damaged;
           return null;
         });
       } on LocalAudioUnavailableError {

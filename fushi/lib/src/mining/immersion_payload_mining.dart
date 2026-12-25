@@ -179,6 +179,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
         endMs: payload.clipEndMs!,
         fields: payload.fields,
         sentence: payload.sentence,
+        screenshotMaxLongEdge: compression.screenshotMaxLongEdge,
         cueSentence: payload.cueSentence,
         documentTitle: payload.documentTitle,
       );
@@ -201,6 +202,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
         fields: yt.fields,
         mediaSource: yt.mediaSource,
         audioSource: yt.audioSource,
+        stillSource: yt.stillSource,
         clipStartMs: yt.clipStartMs,
         clipEndMs: yt.clipEndMs,
         sentence: yt.sentence,

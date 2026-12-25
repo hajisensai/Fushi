@@ -30,6 +30,7 @@ import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_album_dlsite_section.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
+import 'package:fushi/src/pages/implementations/music/music_detail_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart';
 
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
@@ -40,6 +41,10 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
         musicBrowseScaffold,
         musicDetailHeroGap;
 
+import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart'
+    show
+        musicSubtitleGenerationAvailableForEntries,
+        openMusicEntriesSubtitleGenerateSheet;
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicItemMenu, MusicMenuAction;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
@@ -55,15 +60,12 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -211,7 +213,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
   Widget _selectionBar(Map<String, MusicAlbumRow> albums) {
     final AppModel app = _app;
     final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
-    final bool db = app.isDatabaseReady;
     final bool queue = musicQueueEditable(engine);
     return MusicTrackSelectionBar(
       count: _selection.length,
@@ -248,32 +249,41 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
               ),
             )
           : null,
-      onAddToPlaylist: db
-          ? () => unawaited(
-              _runBatch(
-                (List<MusicLibraryEntry> picked) =>
-                    musicAddEntriesToLocalPlaylist(
-                      context,
-                      app.database,
-                      picked,
-                    ),
-              ),
-            )
-          : null,
-      onRemoveFromLibrary: db
-          ? () => unawaited(
-              _runBatch(
-                (List<MusicLibraryEntry> picked) =>
-                    musicRemoveEntriesFromLibrary(
-                      context,
-                      app.database,
-                      picked,
-                    ),
-              ),
-            )
-          : null,
+      library: app.isDatabaseReady ? _selectionLibraryActions(app) : null,
     );
   }
+
+  MusicSelectionLibraryActions _selectionLibraryActions(AppModel app) =>
+      MusicSelectionLibraryActions(
+        addToPlaylist: () => unawaited(
+          _runBatch(
+            (List<MusicLibraryEntry> picked) =>
+                musicAddEntriesToLocalPlaylist(context, app.database, picked),
+          ),
+        ),
+        generateSubtitles:
+            musicSubtitleGenerationAvailableForEntries(<MusicLibraryEntry>[
+              for (final MusicTrackRow t in tracks) MusicLocalEntry(t),
+            ])
+            ? () => unawaited(
+                _runBatch(
+                  (List<MusicLibraryEntry> picked) =>
+                      openMusicEntriesSubtitleGenerateSheet(
+                        context: context,
+                        appModel: app,
+                        entries: picked,
+                        title: t.music_selection_count(n: picked.length),
+                      ),
+                ),
+              )
+            : null,
+        removeFromLibrary: () => unawaited(
+          _runBatch(
+            (List<MusicLibraryEntry> picked) =>
+                musicRemoveEntriesFromLibrary(context, app.database, picked),
+          ),
+        ),
+      );
 
   /// 把正文包上多选底栏浮层与「返回键先退出多选」。
   Widget _withSelection(Map<String, MusicAlbumRow> albums, Widget body) =>
@@ -413,34 +423,29 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
           ),
         ),
     ];
-    final List<Widget> actions = <Widget>[
-      for (final MusicAlbumCommand cmd in musicAlbumCommands(
-        disc: disc,
-        tracks: tracks,
-        databaseReady: _app.isDatabaseReady,
-      ))
-        FushiPressScale(
-          child: cmd.action == MusicAlbumMenuAction.play
-              ? FushiFilledButton.icon(
-                  size: FushiButtonSize.m,
-                  key: ValueKey<String>(cmd.key),
-                  onPressed: _busy
-                      ? null
-                      : () => unawaited(_runAlbumAction(cmd.action)),
-                  icon: FushiIcon(cmd.icon),
-                  label: Text(cmd.label),
-                )
-              : FushiFilledButton.tonalIcon(
-                  size: FushiButtonSize.m,
-                  key: ValueKey<String>(cmd.key),
-                  onPressed: _busy
-                      ? null
-                      : () => unawaited(_runAlbumAction(cmd.action)),
-                  icon: FushiIcon(cmd.icon),
-                  label: Text(cmd.label),
-                ),
-        ),
-    ];
+    final List<MusicAlbumCommand> commands = musicAlbumCommands(
+      disc: disc,
+      tracks: tracks,
+      databaseReady: _app.isDatabaseReady,
+    );
+    final List<Widget> actions = musicDetailActions(
+      context,
+      keyOf: (MusicMenuAction a) => ValueKey<String>(
+        commands.firstWhere((MusicAlbumCommand c) => c.action.name == a.id).key,
+      ),
+      moreKey: const ValueKey<String>('music_album_more'),
+      actions: <MusicMenuAction>[
+        for (final MusicAlbumCommand cmd in commands)
+          MusicMenuAction(
+            id: cmd.action.name,
+            label: cmd.label,
+            icon: cmd.icon,
+            run: (_) => _runAlbumAction(cmd.action),
+          ),
+      ],
+      errorText: (Object e) => t.music_action_failed(error: '$e'),
+      enabled: !_busy,
+    );
     final bool notImported = disc != null && tracks.isEmpty;
 
     final Widget header = MusicDetailHero(

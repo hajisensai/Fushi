@@ -28,6 +28,7 @@
 // uncommitted work included, never the baked secrets
 // (test_flow/dist_snapshot.dart). So the repository should be private.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -53,6 +54,11 @@ const Duration kCloudGone = Duration(seconds: 210);
 /// of them, 31 in a minute on 2026-12-24, without a refusal.)
 const Duration kCloudIdleBeat = Duration(seconds: 80);
 const Duration kCloudIdleTick = Duration(seconds: 5);
+
+/// How long a machine stays for work that is on its way to it ([CloudIn.stay])
+/// each time it is told: longer than a snapshot usually takes to get there,
+/// and said again while there is still such work.
+const Duration kCloudStay = Duration(minutes: 5);
 
 /// Machines one mailbox may have. With more, their reads alone (one each two
 /// seconds while they work) come near GitHub's 15 a second.
@@ -81,17 +87,32 @@ final RegExp kCloudId = RegExp(r'^[0-9a-f]{16}$');
 
 /// What the scheduler wants of one machine.
 class CloudIn {
-  const CloudIn({this.wake, this.calls = const <String>[]});
+  const CloudIn({
+    this.wake,
+    this.calls = const <String>[],
+    this.stay = Duration.zero,
+    this.left = false,
+  });
 
   /// Set when a machine is wanted: a fresh id for each wake. The machine
   /// that answers it ([CloudOut.wake]) is machine <k>.
   final String? wake;
   final List<String> calls;
 
+  /// Work for the machine waits here or is being sent: it does not leave for
+  /// lack of calls within this of reading it. A length, not a time: the two
+  /// clocks need not agree.
+  final Duration stay;
+
+  /// Written by the machine itself as it leaves ([CloudBox.leave]).
+  final bool left;
+
   String encode() => jsonEncode(<String, Object?>{
     'protocol': kCloudBoxProtocol,
     'wake': wake,
     'calls': calls,
+    if (stay > Duration.zero) 'stayMs': stay.inMilliseconds,
+    if (left) 'left': true,
   });
 
   static CloudIn? decode(String? text) {
@@ -106,6 +127,11 @@ class CloudIn {
           for (final Object? c in calls)
             if (c is String && kCloudId.hasMatch(c)) c,
       ],
+      stay: switch (m['stayMs']) {
+        final int ms when ms > 0 => Duration(milliseconds: ms),
+        _ => Duration.zero,
+      },
+      left: m['left'] == true,
     );
   }
 }
@@ -120,6 +146,7 @@ class CloudOut {
     this.closed = false,
     this.hello = const <String, String>{},
     this.exits = const <String, int?>{},
+    this.leavesIn,
     this.protocol = kCloudBoxProtocol,
   });
 
@@ -142,6 +169,10 @@ class CloudOut {
   /// It has ended by itself (nothing to do for a while).
   final bool closed;
 
+  /// With nothing new it ends by itself this long after the push; null while
+  /// it works, and from a machine that does not say.
+  final Duration? leavesIn;
+
   /// What an ssh worker's probe answers (sched_remote_ssh.dart
   /// schedProbeOf).
   final Map<String, String> hello;
@@ -156,6 +187,7 @@ class CloudOut {
     'atMs': atMs,
     'wake': wake,
     'closed': closed,
+    'leavesInMs': ?leavesIn?.inMilliseconds,
     'hello': hello,
     'exits': exits,
   });
@@ -184,6 +216,10 @@ class CloudOut {
       atMs: at,
       wake: wake is String ? wake : null,
       closed: m['closed'] == true,
+      leavesIn: switch (m['leavesInMs']) {
+        final int ms => Duration(milliseconds: ms),
+        _ => null,
+      },
       hello: <String, String>{
         if (hello is Map)
           for (final MapEntry<Object?, Object?> e in hello.entries)
@@ -257,6 +293,8 @@ class CloudBox {
     String? at,
     Duration? within,
     bool offline = false,
+    Future<void>? stop,
+    void Function()? heard,
   }) async {
     if (at == null) await _ensure();
     final Process p = await _steps.start(
@@ -276,6 +314,15 @@ class CloudBox {
     } on Object {
       // Broken pipe: the exit code says what happened.
     }
+    bool stopped = false;
+    bool over = false;
+    unawaited(
+      stop?.then((_) async {
+        if (over) return;
+        stopped = true;
+        await _steps.end(p);
+      }),
+    );
     final Duration limit = within ?? ceiling;
     final ({ProcessResult result, bool stalled, bool overran}) done =
         await collectDistProcess(
@@ -283,7 +330,10 @@ class CloudBox {
           ceiling: limit,
           kill: () => _steps.end(p),
           afterExit: () => _steps.end(p),
+          heard: heard,
         );
+    over = true;
+    if (stopped) throw CloudBoxError('git ${args.first} was stopped');
     final String err = '${done.result.stderr}'.trim();
     if (done.overran) {
       throw CloudBoxError(
@@ -295,7 +345,8 @@ class CloudBox {
       // what happened is in the ones it marks.
       final List<String> lines = <String>[
         for (final String l in const LineSplitter().convert(err))
-          if (l.trim().isNotEmpty) l.trim(),
+          // Not how far a push got (--progress).
+          if (l.trim().isNotEmpty && !RegExp(r'\d+% \(').hasMatch(l)) l.trim(),
       ];
       final List<String> marked = <String>[
         for (final String l in lines)
@@ -369,7 +420,10 @@ class CloudBox {
     String branch,
     Map<String, String> files, {
     String? expect,
-  }) async {
+  }) async => publishTree(branch, await _treeOf(files), expect: expect);
+
+  /// The tree of [files] (path -> blob).
+  Future<String> _treeOf(Map<String, String> files) async {
     final File index = File(
       '${scratch.path}/${repo.split(RegExp(r'[/\\]')).last}-$pid-${_seq++}.index',
     );
@@ -382,10 +436,7 @@ class CloudBox {
             '100644 ${e.value}\t${e.key}\n',
         ].join(),
       );
-      final String tree = (await git(<String>[
-        'write-tree',
-      ], index: index.path)).trim();
-      await publishTree(branch, tree, expect: expect);
+      return (await git(<String>['write-tree'], index: index.path)).trim();
     } finally {
       if (index.existsSync()) index.deleteSync();
     }
@@ -399,17 +450,25 @@ class CloudBox {
   /// 2026-12-24; 4 MB with one), from eight machines at a time, and the
   /// connection broke. So it goes on top of a full snapshot the mailbox
   /// has ([_snapshotBase]).
+  ///
+  /// [heard]: git said how far it got. [stop]: nobody wants it any more; it
+  /// ends, and none of it is running when this returns, so what is sent to
+  /// [branch] next is not overtaken by it.
   Future<void> publishSnapshot(
     String branch,
     String tree, {
     required String at,
     required Duration within,
+    Future<void>? stop,
+    void Function()? heard,
   }) async => publishTree(
     branch,
     tree,
     parent: await _snapshotBase(branch, at: at),
     at: at,
     within: within,
+    stop: stop,
+    heard: heard,
   );
 
   /// The first commit of a snapshot branch, [branch]'s own if possible, that
@@ -456,6 +515,8 @@ class CloudBox {
     String? expect,
     String? at,
     Duration? within,
+    Future<void>? stop,
+    void Function()? heard,
   }) async {
     final String commit = (await git(
       <String>[
@@ -470,7 +531,7 @@ class CloudBox {
       <String>[
         'push',
         '--no-verify',
-        '--quiet',
+        heard == null ? '--quiet' : '--progress',
         expect == null
             ? '--force'
             : '--force-with-lease=refs/heads/$branch:$expect',
@@ -479,7 +540,53 @@ class CloudBox {
       ],
       at: at,
       within: within,
+      stop: stop,
+      heard: heard,
     );
+  }
+
+  /// A machine's last word: [said] on its outbox, and only if nobody has
+  /// written to its inbox since [inTip]. False: somebody has -- there is work
+  /// (or word of it), and nothing was pushed. One push of both branches,
+  /// which the mailbox takes or refuses whole: work given at the very moment
+  /// the machine leaves either keeps it or finds it gone, and is never left
+  /// with a machine that no longer reads (BUG-6491).
+  Future<bool> leave(
+    int machine, {
+    required String? inTip,
+    required CloudIn read,
+    required Map<String, String> said,
+  }) async {
+    final String inbox = cloudBranch(machine, CloudLeg.inbox);
+    final String outbox = cloudBranch(machine, CloudLeg.outbox);
+    Future<String> commit(String branch, Map<String, String> files) async =>
+        (await git(<String>[
+          'commit-tree',
+          await _treeOf(files),
+        ], input: '$branch\n')).trim();
+    final String last = await commit(outbox, said);
+    final String mark = await commit(inbox, <String, String>{
+      kCloudStateFile: await store(
+        CloudIn(wake: read.wake, left: true).encode(),
+      ),
+    });
+    try {
+      await git(<String>[
+        'push',
+        '--no-verify',
+        '--quiet',
+        '--atomic',
+        '--force-with-lease=refs/heads/$inbox:${inTip ?? ''}',
+        remote,
+        '$mark:refs/heads/$inbox',
+        '+$last:refs/heads/$outbox',
+      ]);
+      return true;
+    } on CloudBoxError {
+      // Refused, or the mailbox was not reached: the inbox says which.
+      if ((await tips())[inbox] == inTip) rethrow;
+      return false;
+    }
   }
 
   Future<void> close() => _steps.close();

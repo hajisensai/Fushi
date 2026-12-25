@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/webview_prewarm.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   group('shouldPrewarmWebView', () {
@@ -128,30 +128,54 @@ void main() {
   // （等空闲的唯一入口，常驻装饰动画不算忙，BUG-4387 / BUG-4893）。
   group('main.dart 预热时机守卫', () {
     test('HeadlessInAppWebView 只在 runWebViewPrewarmWhenIdle 之内构造', () {
-      final String code = maskComments(
-        File('lib/app_main.dart').readAsStringSync(),
+      final DartSource mainAst = DartSource.library('lib/app_main.dart');
+      final List<Expression> gateCalls = callsNamed(
+        mainAst.unit,
+        'runWebViewPrewarmWhenIdle',
       );
-      final int gate = code.indexOf('runWebViewPrewarmWhenIdle(');
-      final int ctor = code.indexOf('HeadlessInAppWebView(');
-      expect(gate, isNonNegative, reason: '预热必须走 runWebViewPrewarmWhenIdle');
       expect(
-        'HeadlessInAppWebView('.allMatches(code).length,
-        1,
+        gateCalls,
+        hasLength(1),
+        reason: '预热必须走 runWebViewPrewarmWhenIdle',
+      );
+      final List<Expression> allCtors = callsNamed(
+        mainAst.unit,
+        'HeadlessInAppWebView',
+      );
+      expect(
+        allCtors,
+        hasLength(1),
         reason: 'main.dart 只应有预热这一处 headless WebView 构造',
       );
-      expect(ctor, greaterThan(gate), reason: '构造必须在时机门的 prewarm 回调里');
-      final String gateArgs = code.substring(gate, ctor);
+      final Map<String, Expression> args = namedArgumentsOf(gateCalls.single);
+      final Expression? prewarmArg = args['prewarm'];
       expect(
-        gateArgs,
-        contains('waitUntilFirstFrameRasterized'),
+        prewarmArg,
+        isNotNull,
+        reason: 'runWebViewPrewarmWhenIdle 须传入 prewarm',
+      );
+      expect(
+        callsNamed(prewarmArg!, 'HeadlessInAppWebView'),
+        hasLength(1),
+        reason: '构造必须在时机门的 prewarm 回调里',
+      );
+      final Expression? firstFrameArg = args['firstFrameRasterized'];
+      expect(
+        firstFrameArg != null &&
+            mainAst
+                .code(firstFrameArg)
+                .contains('waitUntilFirstFrameRasterized'),
+        isTrue,
         reason: 'endOfFrame 不够：deferFirstFrame 期间帧照跑但没上屏',
       );
+      final Expression? whenIdleArg = args['whenIdle'];
       expect(
-        gateArgs,
-        matches(RegExp(r'whenIdle:\s*waitForUiIdle\s*,')),
+        whenIdleArg != null &&
+            sameCode(whenIdleArg.toSource(), 'waitForUiIdle'),
+        isTrue,
         reason: '等空闲必须走 waitForUiIdle（ambient 策略 + 按帧调度）',
       );
-      expect(gateArgs, isNot(contains('scheduleTask')));
+      expect(mainAst.code(gateCalls.single), isNot(contains('scheduleTask')));
     });
   });
 }

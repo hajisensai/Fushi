@@ -87,6 +87,13 @@ void main() {
       _usageError(),
     );
   });
+  test('lookup-exposures：天数可省，坏天数本地拦下', () {
+    expect(_spec('lookup-exposures').op, same(SrsLookupOps.exposures));
+    expect(_build('lookup-exposures', <String>['7']).query, <String, String>{
+      'days': '7',
+    });
+    expect(() => _build('lookup-exposures', <String>['0']), _usageError());
+  });
   test('deck-order / set-deck-order：同一组操作声明，写走可撤销入口，坏值与空改动本地拦下', () {
     expect(_spec('deck-order').op, same(SrsDeckOps.order));
     expect(_spec('set-deck-order').op, same(SrsDeckOps.updateOrder));

@@ -125,6 +125,7 @@ void main() {
         source: AnkiMiningSource.video,
         clipStartMs: 1000,
         clipEndMs: 2500,
+        subtitleTimings: '["$word"]',
       ),
       meta: const VideoMineStagedMeta(
         documentTitle: '作品 - 第1話',
@@ -191,6 +192,7 @@ void main() {
     expect(first.source, AnkiMiningSource.video);
     expect(first.clipStartMs, 1000);
     expect(first.clipEndMs, 2500);
+    expect(first.subtitleTimings, '["走る"]');
 
     expect(queue.bundleDir(a).existsSync(), isFalse);
     expect(queue.bundleDir(b).existsSync(), isTrue);

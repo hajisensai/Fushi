@@ -248,6 +248,15 @@ bool Win32Window::CreateAndShow(const std::wstring& title,
     startup_cloaked_ = SUCCEEDED(
         DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak)));
   }
+  // Recording rig: cloaked for the whole run (startup_cloaked_ stays false, so
+  // RevealStartupWindow never lifts it), and below every user window.
+  const bool test_cloaked = ::fushi::IsTestCloakedMode();
+  if (test_cloaked) {
+    BOOL cloak = TRUE;
+    DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
 
   // Ask the OS to deliver WM_POWERBROADCAST when a monitor powers on so the
   // window can repaint after the display returns (TODO-689). Registered after
@@ -267,7 +276,9 @@ bool Win32Window::CreateAndShow(const std::wstring& title,
   test_origin_pin_ = ResolveTestWindowOriginPin(
       hidden, onscreen,
       evidence ? std::optional<POINT>(POINT{evidence->left, evidence->top})
-               : std::nullopt,
+      // Fully on the primary monitor: DWM clips whatever hangs off-screen.
+      : test_cloaked ? std::optional<POINT>(POINT{0, 0})
+                     : std::nullopt,
       POINT{kOffscreenOrigin, kOffscreenOrigin});
   test_size_pin_ = ResolveTestWindowSizePin(
       hidden, fixed_rect ? std::optional<SIZE>(
@@ -827,9 +838,11 @@ void Win32Window::UpdateFrameChrome() {
   // The three ways this window presents edge to edge. Windows drops the
   // border and the rounding for a maximized window on its own; a
   // custom-frame window has to ask, and the runner-owned fullscreen and a
-  // screen-sized normal window need exactly the same treatment.
+  // screen-sized normal window need exactly the same treatment. The cloaked
+  // recording window is captured by handle, border included, so it drops both.
   const bool suppress =
-      fullscreen_ || IsZoomed(hwnd) != 0 || ClientCoversMonitor(hwnd);
+      fullscreen_ || IsZoomed(hwnd) != 0 || ClientCoversMonitor(hwnd) ||
+      ::fushi::IsTestCloakedMode();
   if (suppress == frame_chrome_suppressed_) {
     return;
   }

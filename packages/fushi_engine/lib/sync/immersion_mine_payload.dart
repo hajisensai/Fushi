@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show SubtitleCueTiming, SubtitleTrackTexts;
 
 /// server `/api/mine` 的扩展 body 解析（沉浸制卡：可带 timestamp + 截图字节 + netflix id
 /// + clip 区间）。向后兼容：纯 `{fields, sentence}` 也能解析（timestamp/screenshot 为 null）。
@@ -39,7 +40,7 @@ class ImmersionMinePayload {
   /// 制卡句时间窗内主 / 副字幕流各自的原文（`{primary-subtitle}` / `{secondary-subtitle}`，
   /// 拍板台 `design-di6Ket2Np7-web-queue`），原样进 [AnkiMiningContext.subtitleTracks]。
   /// wire 键 `subtitleTracks`，形状同 [SubtitleTrackTexts.toJson]（`{"primary", "secondary"}`，
-  /// 两侧都可省）。可选：老扩展不发 = null，两个占位符渲染成空串。
+  /// 两侧都可省；另有可选的逐句时间 `cues`）。可选：老扩展不发 = null，两个占位符渲染成空串。
   final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
 
@@ -183,6 +184,14 @@ class ImmersionMinePayload {
     return SubtitleTrackTexts(
       primary: norm(raw.primary),
       secondary: norm(raw.secondary),
+      cues: <SubtitleCueTiming>[
+        for (final SubtitleCueTiming cue in raw.cues)
+          SubtitleCueTiming(
+            text: _normalizeIncomingText(cue.text),
+            startMs: cue.startMs,
+            endMs: cue.endMs,
+          ),
+      ],
     );
   }
 

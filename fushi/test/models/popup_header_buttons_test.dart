@@ -66,6 +66,7 @@ void main() {
       label: '句子',
       deckName: 'Sentences',
       omitImage: true,
+      openAdvanced: true,
     );
     PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
         .withScheme(kana)
@@ -217,6 +218,28 @@ void main() {
     );
   });
 
+  test('点按先打开高级制卡：随方案下发给弹窗；按槽位取回方案的覆盖项', () {
+    final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
+        .withScheme(
+          const PopupMiningScheme(
+            id: 'quiet',
+            label: 'Q',
+            omitAudio: true,
+            openAdvanced: true,
+          ),
+        );
+    expect(c.toPopupJson()['schemes'], <String, Object?>{
+      'scheme:quiet': <String, Object?>{
+        'label': 'Q',
+        'overrides': <String, Object?>{'omitAudio': true},
+        'openAdvanced': true,
+      },
+    });
+    expect(c.overridesForSlot('scheme:quiet')?.omitAudio, isTrue);
+    expect(c.overridesForSlot('mine'), isNull);
+    expect(c.overridesForSlot('scheme:gone'), isNull);
+  });
+
   test('toPopupJson：方案按槽位给出按钮名与单次制卡覆盖项', () {
     final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
         .withScheme(
@@ -238,5 +261,36 @@ void main() {
         },
       },
     });
+  });
+
+  test('toPopupJson：给了 detailsOf 才带提示详情（关了详情就没有）', () {
+    final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
+        .withScheme(
+          const PopupMiningScheme(
+            id: 'audio',
+            label: 'Audio',
+            cardType: CardType.audio,
+          ),
+        )
+        .withScheme(const PopupMiningScheme(id: 'plain', label: 'Plain'));
+    final Map<String, Object?> schemes =
+        c.toPopupJson(
+              detailsOf: (PopupMiningScheme s) => <String, Object?>{
+                'rows': <Object?>[s.label],
+              },
+            )['schemes']!
+            as Map<String, Object?>;
+    expect(
+      (schemes['scheme:audio']! as Map<String, Object?>)['details'],
+      <String, Object?>{
+        'rows': <Object?>['Audio'],
+      },
+    );
+    expect(
+      ((c.toPopupJson()['schemes']! as Map<String, Object?>)['scheme:audio']!
+              as Map<String, Object?>)
+          .containsKey('details'),
+      isFalse,
+    );
   });
 }

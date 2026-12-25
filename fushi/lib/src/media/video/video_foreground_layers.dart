@@ -22,6 +22,9 @@ enum VideoForegroundLayer {
   /// 顺序**，与那点几何差异无关。）
   dictionaryPopup,
 
+  /// 全屏字幕浏览器：盖住整个播放区，只有从它上面开的查词浮层比它更前。
+  subtitleBrowser,
+
   /// 控制按钮布局编辑态（拖拽摆放播放器按钮）。
   controlEdit,
 
@@ -54,6 +57,7 @@ enum VideoForegroundLayer {
 /// 常驻隐藏的热槽（BUG-094）让栈长期非空，拿栈长度当判据会永久吞掉退出。
 VideoForegroundLayer? topVideoForegroundLayer({
   required bool hasVisibleDictionaryPopup,
+  required bool subtitleBrowserOpen,
   required bool controlEditActive,
   required bool controlPopoverOpen,
   required bool subtitleListVisible,
@@ -62,6 +66,7 @@ VideoForegroundLayer? topVideoForegroundLayer({
   required bool immersiveLocked,
 }) {
   if (hasVisibleDictionaryPopup) return VideoForegroundLayer.dictionaryPopup;
+  if (subtitleBrowserOpen) return VideoForegroundLayer.subtitleBrowser;
   if (controlEditActive) return VideoForegroundLayer.controlEdit;
   if (controlPopoverOpen) return VideoForegroundLayer.controlPopover;
   if (subtitleListVisible) return VideoForegroundLayer.subtitleList;

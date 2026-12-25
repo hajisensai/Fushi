@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   test('iOS platform services use the AnkiMobile repository', () {
@@ -35,19 +37,9 @@ void main() {
   // 结构上照不到 fushi/ 下这一份——手抄逐字段重建在这里漏一个新字段（本次是
   // clipStartMs/clipEndMs），iOS 用户的卡就少一块，而全套测试仍绿。
   test('AnkiMobile 渲染路径用 withMediaRefs 而非手抄重建 AnkiMiningContext', () {
-    final String src = File(
+    final String body = DartSource.library(
       'lib/src/anki/ankimobile_repository.dart',
-    ).readAsStringSync();
-    final int renderStart = src.indexOf('_renderMinedFieldsForAnkiMobile({');
-    expect(renderStart, greaterThan(-1), reason: '锚点漂移，守卫失效');
-    // 结束锚必须先跳过命名参数表的收尾（本方法是 `\n  }) async {`）：直接从
-    // renderStart 找 `\n  }` 会命中参数表，截出的 body 只有形参 → contains 恒 false、
-    // 断言恒真。用 `\n  }) ` 同时覆盖 `}) {` 与 `}) async {` 两种收尾。
-    final int paramsEnd = src.indexOf('\n  }) ', renderStart);
-    expect(paramsEnd, greaterThan(renderStart), reason: '找不到命名参数表的收尾');
-    final int renderEnd = src.indexOf('\n  }', paramsEnd + 5);
-    expect(renderEnd, greaterThan(paramsEnd), reason: '找不到方法体收尾');
-    final String body = src.substring(paramsEnd, renderEnd);
+    ).bodyCode('_renderMinedFieldsForAnkiMobile');
     // 自检：截出来的必须真是方法体，否则下面那条 isFalse 又变成空转。
     expect(
       body.contains('context.withMediaRefs('),

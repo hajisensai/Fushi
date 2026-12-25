@@ -2,8 +2,9 @@
 
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// 根因守卫（远端视频/书「每次进 tab 重新加载」）：
@@ -28,20 +29,14 @@ void main() {
   final String src = File(
     'lib/src/pages/implementations/home_page.dart',
   ).readAsStringSync();
+  final DartSource homeAst = DartSource.library(
+    'lib/src/pages/implementations/home_page.dart',
+  );
 
   test('保活集合包含书架、视频和游戏', () {
-    final int start = src.indexOf('_keepAliveTabs');
-    expect(
-      start,
-      isNonNegative,
-      reason: 'buildBody 必须声明保活 tab 集合 _keepAliveTabs',
+    final String literal = homeAst.code(
+      homeAst.initializer('_keepAliveTabs', owner: '_HomePageState'),
     );
-    // 取声明处到其初始化字面量结束的一小段，验证集合内容。
-    final int braceOpen = src.indexOf('{', start);
-    final int braceClose = src.indexOf('}', braceOpen);
-    expect(braceOpen, isNonNegative);
-    expect(braceClose, greaterThan(braceOpen));
-    final String literal = src.substring(braceOpen, braceClose);
     expect(
       literal.contains('HomeTab.books'),
       isTrue,
@@ -91,39 +86,47 @@ void main() {
   });
 
   test('保活的查词 / 复习页把「切入即重挂」做的事改成显式的「切入时做」', () {
-    final String dictSrc = File(
+    final DartSource dictAst = DartSource.library(
       'lib/src/pages/implementations/home_dictionary_page.dart',
-    ).readAsStringSync();
+    );
     final String srsSrc = File(
       'lib/src/pages/implementations/srs/srs_deck_list_page.dart',
     ).readAsStringSync();
 
     // 查词页：藏着时不消费待查词 / 聚焦请求（与「还没挂载」同义），由藏转显后再消费。
-    final int pending = dictSrc.indexOf('void _onDesktopLookupPending() {');
-    expect(pending, isNonNegative);
+    final String pendingBody = dictAst.bodyCode(
+      '_onDesktopLookupPending',
+      owner: '_HomeDictionaryPageState',
+    );
+    final int pendingGuard = pendingBody.indexOf(
+      'if (!_sectionVisible) return;',
+    );
+    final int pendingClear = pendingBody.indexOf('clearPending()');
+    expect(pendingGuard, isNonNegative);
     expect(
-      dictSrc
-          .substring(pending, dictSrc.indexOf('clearPending()', pending))
-          .contains('if (!_sectionVisible) return;'),
-      isTrue,
+      pendingClear,
+      greaterThan(pendingGuard),
       reason:
           'TODO-376：藏着的保活查词页不得消费待查词——否则用户在别的 tab 上时词被'
           '看不见的页面吞掉，切过来什么都没有',
     );
-    final int focus = dictSrc.indexOf('void _consumeFocusRequest() {');
-    expect(focus, isNonNegative);
+
+    final String focusBody = dictAst.bodyCode(
+      '_consumeFocusRequest',
+      owner: '_HomeDictionaryPageState',
+    );
+    final int focusGuard = focusBody.indexOf('if (!_sectionVisible) return;');
+    final int focusClear = focusBody.indexOf('signal.value = null;');
+    expect(focusGuard, isNonNegative);
     expect(
-      dictSrc
-          .substring(focus, dictSrc.indexOf('signal.value = null;', focus))
-          .contains('if (!_sectionVisible) return;'),
-      isTrue,
+      focusClear,
+      greaterThan(focusGuard),
       reason: '藏着时聚焦会被外层 ExcludeFocus 吞掉，请求必须留到变成可见之后',
     );
-    final int deps = dictSrc.indexOf('void didChangeDependencies() {');
-    expect(deps, isNonNegative);
-    final String depsBody = dictSrc.substring(
-      deps,
-      dictSrc.indexOf('\n  }', deps),
+
+    final String depsBody = dictAst.bodyCode(
+      'didChangeDependencies',
+      owner: '_HomeDictionaryPageState',
     );
     expect(
       depsBody.contains('SectionVisibility.of(context)') &&
@@ -272,13 +275,10 @@ void main() {
       isTrue,
       reason: 'BUG-995：homeRemote 必须取自远端可见条目（visibleHomeRemoteVideos，不筛）',
     );
-    final String shared = File(
+    final DartSource sharedAst = DartSource.library(
       'lib/src/media/video/video_continue_watching.dart',
-    ).readAsStringSync();
-    final String sharedBody = shared.substring(
-      shared.indexOf('List<RemoteVideoInfo> visibleHomeRemoteVideos({'),
-      shared.indexOf('class VideoContinueLibrary'),
     );
+    final String sharedBody = sharedAst.bodyCode('visibleHomeRemoteVideos');
     expect(
       sharedBody.contains('!showRemoteEntries') &&
           sharedBody.contains('visibility.hidesRemoteVideo(v)') &&
@@ -304,13 +304,12 @@ void main() {
     // 远端续播卡必须存在（2026-10-28 起继续观看全在首屏 FushiContinueSpotlight，
     // 远端条目经 _continueRemoteHero 进首屏、点卡走 _openRemote——只看远端视频时
     // 也有续播入口）。
-    final int remoteHero = videoSrc.indexOf(
-      '_HomeHeroData _continueRemoteHero(',
+    final DartSource videoAst = DartSource.library(
+      'lib/src/pages/implementations/home_video_page.dart',
     );
-    expect(remoteHero, greaterThan(0), reason: 'BUG-995：只看远端视频时首屏继续观看必须有远端续播卡');
     expect(
-      videoSrc
-          .substring(remoteHero, videoSrc.indexOf('\n  }\n', remoteHero))
+      videoAst
+          .bodyCode('_continueRemoteHero', owner: '_HomeVideoPageState')
           .contains('_openRemote('),
       isTrue,
       reason: 'BUG-995：远端续播卡点按走 _openRemote（流播）',

@@ -34,11 +34,11 @@
 //          这一 donorId 没有 .revlog 捐赠 409 no_revlog；updatedAt 对不上（.revlog 已被重传 / 撤回）409 revlog_changed。
 //          → 200 状态（同 GET）。限流：每 donorId 每小时 4 次；IP 日额度与配额池同 .revlog。
 //   PUT    /v1/srs-donations/:donorId/content   [Bearer donorKey] body = age 密文（`age-encryption.org/v1`，卡片的词 + 查词事件，
-//          客户端在本机加密、服务端解不开；设计 docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」，迁移 0036）。
+//          客户端在本机加密、服务端解不开；设计 docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」，迁移 0035）。
 //          魔数不符 415 not_age；头 / 409 语义 / IP 日额度 / 配额池同 extras（上限 64 MiB，每 donorId 每小时 4 次）。
 //          另须带 `x-donation-content-gen`（状态响应里的 contentGen：这次上传依据的那次同意；缺了 400 bad_content_gen）；
 //          期间用户关掉了「词与查词数据」（DELETE …/content 让代号 +1）时 409 content_revoked，刚写的对象删掉。
-//          存 R2 `srs-donations/<donorId>.<obj>.content.age`（每次上传一个新对象，迁移 0037）；**不进 anki-rwkv feed**
+//          存 R2 `srs-donations/<donorId>.<obj>.content.age`（每次上传一个新对象，迁移 0036）；**不进 anki-rwkv feed**
 //          （清单 / 下载路径都不认它），只给 Fushi 自用（管理端拉取）；.revlog 重传 / 撤回时一并删。
 //   DELETE /v1/srs-donations/:donorId/content   [Bearer donorKey] 只删内容文件（用户在捐赠页关掉「词与查词数据」时立即调）：
 //          撤回代号 +1（在途的内容上传随之作废）、清 content_* 列、删 R2 对象、字节还给捐赠池，.revlog 与附加文件不动
@@ -144,7 +144,7 @@ export function donationKey(donorId, format = DONATION_FORMATS.apkg) {
 }
 
 /**
- * 侧文件的 R2 键：每次上传一个对象，名字里带它的随机名 [obj]（迁移 0037）；[obj] 为 null = 迁移前的旧键（每个 donorId 一个）。
+ * 侧文件的 R2 键：每次上传一个对象，名字里带它的随机名 [obj]（迁移 0036）；[obj] 为 null = 迁移前的旧键（每个 donorId 一个）。
  * @param {string} donorId
  * @param {string} suffix
  * @param {string | null} obj

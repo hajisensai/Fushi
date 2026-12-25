@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
-import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_core/entity_write_gate.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
@@ -13,7 +12,7 @@ import 'package:fushi/src/mining/adts_duration.dart';
 import 'package:fushi/src/mining/gal_game_exit_watch.dart';
 import 'package:fushi/src/mining/galgame_process_group.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
-import 'package:fushi/src/mining/galgame_char_count.dart';
+import 'package:fushi/src/mining/gal_hook_session_accounting.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/galgame_helper_installer.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
@@ -46,8 +45,6 @@ import 'package:fushi/src/mining/galgame_text_process.dart';
 import 'package:fushi/src/mining/magpie_upscaling_service.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
-import 'package:fushi/src/stats/galgame_line_study_gate.dart';
-import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
@@ -55,29 +52,13 @@ import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
 
-/// hook 台词到达后多久把字数写穿（去抖：连续几行只写一次）。
-///
-/// BUG-2564：此前自家累计器攒满 500 字或 60 秒活跃才 insert 一条新 uid 的段，用户
-/// 翻几行后打开统计页仍是 0 字。现在字数经 [StudyClock]（按 uid 绝对值 upsert）
-/// 记到当前段，去抖后 [StudyClock.flushNow] 写穿，统计页随开随见。
-const Duration kGalActivityFlushDebounce = Duration(seconds: 2);
-
-/// 字数时钟的 tick。显式记账模式下 tick 只裁决段的生命周期：一整窗没有新台词
-/// （读者离席 / 停在一句上）就封段，下一行开新 uid。活动流与会话流按 30 分钟 gap
-/// 归并，封段不会把一局拆成多条；tick 越长段越少。
-const Duration kGalActivityClockTick = Duration(minutes: 5);
-
-/// 建游玩计时器的工厂（契约 §3.1 的时长侧）。生产默认建真 [GalgamePlayTracker]
-/// （Windows 前台窗口 + 候选进程组计时）；单测注入带假 probe / 假时钟的实例。
-///
-/// 控制器只提供三件事实——游戏 id、游戏目录、结算落库回调——计时策略与平台细节
-/// 全部留在 tracker 本体，工厂签名刻意不透传 mode / 间隔等调参项。
-typedef GalgamePlayTrackerFactory =
-    GalgamePlayTracker Function({
-      required String gameId,
-      required String gameDirectory,
-      required GalgamePlaySessionSink onSessionEnded,
-    });
+export 'package:fushi/src/mining/gal_hook_session_accounting.dart'
+    show
+        GalHookAccountingWriteWarning,
+        GalHookSessionAccounting,
+        GalgamePlayTrackerFactory,
+        kGalActivityClockTick,
+        kGalActivityFlushDebounce;
 
 /// 一次捕获会话的库内身份。launch 与 attach 的**唯一**身份表示。
 ///
@@ -985,8 +966,6 @@ class GalHookSessionController extends ChangeNotifier {
        _gameProcessProbeOverride = gameProcessProbe,
        _gameExitPollInterval = gameExitPollInterval,
        _gameExitConfirmSamples = gameExitConfirmSamples,
-       _activityFlushDebounce = activityFlushDebounce,
-       _playTrackerFactory = playTrackerFactory ?? _defaultPlayTrackerFactory,
        _engineSourceFactory = engineSourceFactory ?? _defaultEngineFactory,
        _loopbackSourceFactory =
            loopbackSourceFactory ?? LoopbackGalAudioSource.new,
@@ -1024,6 +1003,25 @@ class GalHookSessionController extends ChangeNotifier {
        _endpointStatusLoader =
            endpointStatusLoader ??
            (() => TexthookerWsClientManager.instance.endpointStatuses) {
+    _accounting = GalHookSessionAccounting(
+      now: _now,
+      activityFlushDebounce: activityFlushDebounce,
+      playTrackerFactory: playTrackerFactory,
+      onWriteWarning:
+          ({
+            required String code,
+            required String message,
+            required Object error,
+            required StackTrace stack,
+          }) => _record(
+            GalHookEventSeverity.warning,
+            'activity',
+            code,
+            message,
+            details: <String, Object?>{'error': '$error', 'stack': '$stack'},
+            notify: false,
+          ),
+    );
     final List<TexthookerLineEntry> initialEntries = _textService.entries;
     _lastObservedLineId = initialEntries.isEmpty
         ? null
@@ -1482,56 +1480,8 @@ class GalHookSessionController extends ChangeNotifier {
     _trimCache(_foldedLineRedirect);
   }
 
-  // ── 游戏活动记账（首页「游戏」活动的字符侧写入方；时长侧见 _playTracker）──
-  /// 统计字数的唯一计数口径（相邻去重 + 递增增量 + 标点剔除 + CJK 每字/西文
-  /// 每词 + 超长垃圾行门），见 [GalgameLineCharCounter]。
-  final GalgameLineCharCounter _activityCharCounter = GalgameLineCharCounter();
-
-  /// 计数器之后的第二道门：会话内已入账台词不重复计（Backlog 回看）、快于可阅读
-  /// 速度的连续快速流不计（快进 / 跳过），见 [GalgameLineStudyGate]（反馈
-  /// LUgHjyc8By）。与 [_activityCharCounter] 同生命周期复位。
-  final GalgameLineStudyGate _activityStudyGate = GalgameLineStudyGate();
-
-  /// 被 [_activityStudyGate] 判为快进流的停留时长（毫秒），尚未从游玩会话里扣除。
-  /// 游玩会话结算（[_makePlaySessionSink]）时扣掉并清零；新游玩计时器起时清零。
-  int _activitySkippedMs = 0;
-
-  /// 本会话是否已有引擎 hook 台词计入统计。置位后外部 WS/剪贴板行不再计数——
-  /// 同一游戏同时开着 LunaTranslator 等外部 hook 时，每句台词会从两条通道各到
-  /// 一次，一个会话只允许一个计数源。引擎侧一直无文本时（仅用外部工具喂文本、
-  /// fushi 只管音频的场景）外部行仍照常计数。
-  bool _engineTextCounted = false;
-
-  /// 本会话的字数时钟：v92 统计域的唯一写入面 [StudyClock]，显式记账模式、只喂
-  /// 字数、从不 [StudyClock.addActiveMs]——游玩时长的真相源是 `galgame_sessions`
-  /// （契约 §3.1），所以落下的段时长恒 0，两者量纲分列、SUM 不会双计。
-  ///
-  /// 只有解析出库内身份（`galgames.id`）才建：统计永不按 title 认身份，attach 到不在
-  /// 游戏库里的进程时字数不计。BUG-2564 之前这里是自家累计器 + 每次新 uid 的
-  /// insert，攒满 500 字或 60 秒活跃才落一条，用户翻几行后统计页仍是 0；且 dateKey
-  /// 走日历日而不是统计日边界 `statDateKeyOf`。
-  StudyClock? _activityClock;
-
-  /// 台词到达后的去抖落库（[StudyClock.flushNow] 不停表、不封段，只把当前段的
-  /// 绝对值写穿）。
-  Timer? _activityFlushTimer;
-  final Duration _activityFlushDebounce;
-
-  /// 有归属、但 DB 还没接上（App 初始化中）时先攒着的字数，时钟建起来时一次补记。
-  int _activityPendingChars = 0;
-
-  /// 登记进 [ExitFlushRegistry] 的字数时钟结算回调；首个时钟建起时登记（与
-  /// [_playTrackerExitFlush] 同款：桌面点 X 走 `exit(0)` 快杀，[close] 不会被调用）。
-  ExitFlushCallback? _activityClockExitFlush;
-
-  /// 由桌面启动流程注入的 DB 惰性解析器（见 [attachActivityDatabase]）。首行有归属
-  /// 台词到达时才解析——App 未初始化完/未注入时解析到 null 先攒着，下一行再试，
-  /// 避免 start 时急切解引用未初始化的 late 字段。
-  FushiDatabase? Function()? _activityDatabaseResolver;
-
-  /// 游玩时钟段 dateKey 的统计历法（激活配置的偏好），与 [_activityDatabaseResolver]
-  /// 一起由 [attachActivityDatabase] 注入。
-  StatCalendar Function()? _activityCalendarResolver;
+  // ── 游戏活动与游玩时长记账（拆出至 GalHookSessionAccounting，#5575 PR 1）──
+  late final GalHookSessionAccounting _accounting;
 
   /// 由桌面启动流程注入的窗口超分编排器（见 [attachMagpieUpscaling]）。
   ///
@@ -1567,57 +1517,21 @@ class GalHookSessionController extends ChangeNotifier {
   final PresenceHub _presenceHub;
   PresenceSlot? _presence;
 
-  /// 当前会话归属的游戏显示名（窗口标题 / 可执行文件名）；null = 无可归属标题。
-  String? _activityGameTitle;
-
-  /// 当前会话的稳定游戏 id（launch 模式为可执行文件路径），无稳定 id 时为 null。
-  String? _activityGameKey;
-
-  /// [_activityGameKey] 的只读投影：**有归属的在跑 galgame 会话**的稳定 id；
-  /// null = 没有（没开会话、会话已 [stopCapture]、或纯 WebSocket/剪贴板文本流这类
-  /// 无可归属游戏身份的来源）。
+  /// **有归属的在跑 galgame 会话**的稳定 id；null = 没有（没开会话、会话已
+  /// [stopCapture]、或纯 WebSocket/剪贴板文本流这类无可归属游戏身份的来源）。
   ///
   /// 供 app 外查词 / 制卡的统计来源判据（`overlay_stat_source.dart`）读——那条链路
   /// 不经页面、拿不到任何书/视频上下文，只能问「现在有没有在玩游戏」。它与
-  /// [_activityGameTitle] 同生命周期（`_beginActivitySession` 置位、`stopCapture`
+  /// [activityGameTitle] 同生命周期（`_beginActivitySession` 置位、`stopCapture`
   /// 清空），所以不会在会话停掉后继续把查词记进游戏域。
-  String? get activityGameKey => _activityGameKey;
+  String? get activityGameKey => _accounting.activityGameKey;
 
-  /// [_activityGameTitle] 的只读投影（与 [activityGameKey] 同生命周期）：制卡历史行
-  /// 记下「哪个游戏」用的显示名快照。
-  String? get activityGameTitle => _activityGameTitle;
+  /// 与 [activityGameKey] 同生命周期：制卡历史行记下「哪个游戏」用的显示名快照。
+  String? get activityGameTitle => _accounting.activityGameTitle;
 
   /// Stable executable path resolved from the PID of an attached game.
   /// This is separate from launchExe because Fushi did not launch that game.
   String? _attachedCaptureExecutable;
-
-  // ── 游玩时长记账（galgame_sessions 事实表的唯一生产写入方）──────────────
-  /// 建游玩计时器的工厂（见 [GalgamePlayTrackerFactory]）。
-  final GalgamePlayTrackerFactory _playTrackerFactory;
-
-  /// 当前游玩计时器；null = 没有从游戏库启动的在跑会话。
-  ///
-  /// 计时器自己不判活：游戏退出由会话的进程存活监视（[_startGameExitWatch]）确认，
-  /// 走 [stopCapture] 结算；接手进程时只换计时主 PID（[GalgamePlayTracker.followMainProcess]）。
-  /// 会停它的入口：[stopCapture]（含游戏退出）、再次 [launchGame] / 附着（换游戏 /
-  /// 重开）、[close]（app 正常退出）、[ExitFlushRegistry]（点 X 快杀）。
-  GalgamePlayTracker? _playTracker;
-
-  /// 登记进 [ExitFlushRegistry] 的游玩计时落库回调；首个 tracker 启动时登记。
-  ExitFlushCallback? _playTrackerExitFlush;
-
-  /// 本会话的游戏窗口此刻是否正被串流到已连上的接收端（见 [setRemotePlayPresence]）。
-  bool _remotePlayPresent = false;
-
-  static GalgamePlayTracker _defaultPlayTrackerFactory({
-    required String gameId,
-    required String gameDirectory,
-    required GalgamePlaySessionSink onSessionEnded,
-  }) => GalgamePlayTracker(
-    gameId: gameId,
-    gameDirectory: gameDirectory,
-    onSessionEnded: onSessionEnded,
-  );
 
   static EngineHookGalAudioSource _defaultEngineFactory({
     required int targetPid,
@@ -3347,7 +3261,7 @@ class GalHookSessionController extends ChangeNotifier {
             'Found the running game process in the game folder',
             details: <String, Object?>{'pid': watch.pid},
           );
-          _playTracker?.followMainProcess(watch.pid);
+          _accounting.followMainProcess(watch.pid);
           return;
         case GalGameExitStatus.handedOff:
           timer.cancel();
@@ -3414,7 +3328,7 @@ class GalHookSessionController extends ChangeNotifier {
         textSignalReceived: false,
       ),
     );
-    _playTracker?.followMainProcess(successor);
+    _accounting.followMainProcess(successor);
     _runGameExitWatch(generation, watch, identity);
     // 新进程的窗口通常还没建好：交给会话级窗口监视按新 PID 找到即绑。
     _startWindowRebindWatch(generation, successor);
@@ -3563,11 +3477,9 @@ class GalHookSessionController extends ChangeNotifier {
     // settling. The old stop must not flush or reset the newer session.
     if (generation != _operationGeneration) return;
     // Preserve the author's awaited activity flush before releasing ownership.
-    await _stopActivityClock();
+    await _accounting.stopActivityClock();
     if (generation != _operationGeneration) return;
-    _activityPendingChars = 0;
-    _activityGameTitle = null;
-    _activityGameKey = null;
+    _accounting.clearActivityIdentity();
     _endPresence();
     if (_state.phase == GalHookSessionPhase.idle && _audioSource == null) {
       _setState(
@@ -5782,10 +5694,7 @@ class GalHookSessionController extends ChangeNotifier {
 
   Future<void> close() async {
     ++_operationGeneration;
-    await _stopActivityClock();
-    _activityPendingChars = 0;
-    _activityCharCounter.reset();
-    _activityStudyGate.reset();
+    // 先摘监听再等记账收尾：收尾期间到的台词不许重建字数时钟、重新登记退出回调。
     _textService.removeListener(_onTextBufferChanged);
     _endpointListenable.removeListener(_onEndpointStatusChanged);
     final ExitFlushCallback? exitFlush = _magpieExitFlush;
@@ -5793,17 +5702,7 @@ class GalHookSessionController extends ChangeNotifier {
       ExitFlushRegistry.instance.unregister(exitFlush);
       _magpieExitFlush = null;
     }
-    final ExitFlushCallback? playFlush = _playTrackerExitFlush;
-    if (playFlush != null) {
-      ExitFlushRegistry.instance.unregister(playFlush);
-      _playTrackerExitFlush = null;
-    }
-    final ExitFlushCallback? activityFlush = _activityClockExitFlush;
-    if (activityFlush != null) {
-      ExitFlushRegistry.instance.unregister(activityFlush);
-      _activityClockExitFlush = null;
-    }
-    await _stopPlayTracker();
+    await _accounting.close();
     await shutdownMagpieUpscaling();
     await shutdownWindowRecording();
     await _stopSources();
@@ -5833,8 +5732,7 @@ class GalHookSessionController extends ChangeNotifier {
     FushiDatabase? Function() resolve, {
     required StatCalendar Function() calendar,
   }) {
-    _activityDatabaseResolver = resolve;
-    _activityCalendarResolver = calendar;
+    _accounting.attachDatabase(resolve, calendar: calendar);
   }
 
   /// 注入窗口超分编排器（桌面启动流程 [GalHookTextOverlayController.start] 调用一次）。
@@ -5855,7 +5753,7 @@ class GalHookSessionController extends ChangeNotifier {
 
   /// 当前游玩计时器（单测断言接线/生命周期用）。
   @visibleForTesting
-  GalgamePlayTracker? get playTracker => _playTracker;
+  GalgamePlayTracker? get playTracker => _accounting.playTracker;
 
   /// 串流宿主报告「本会话的游戏窗口正被串流到已连上的接收端」。
   ///
@@ -5866,14 +5764,12 @@ class GalHookSessionController extends ChangeNotifier {
   /// 唯一写入方是 `FushiSyncServerController`（串流连上 / 断开 / 停止时同步）；
   /// 值跨计时器保留，之后（重新）启动的计时器起步即带上。
   void setRemotePlayPresence(bool present) {
-    if (_remotePlayPresent == present) return;
-    _remotePlayPresent = present;
-    _playTracker?.remotePresent = present;
+    _accounting.setRemotePlayPresence(present);
   }
 
   /// [setRemotePlayPresence] 的当前值（单测断言接线用）。
   @visibleForTesting
-  bool get remotePlayPresent => _remotePlayPresent;
+  bool get remotePlayPresent => _accounting.remotePlayPresent;
 
   /// 解析一次捕获会话的库内身份。**launch 与 attach 的唯一身份来源**（BUG-1892）。
   ///
@@ -5918,28 +5814,14 @@ class GalHookSessionController extends ChangeNotifier {
     );
   }
 
-  /// exe 路径 → 库内条目：读已接上的 DB 全表（`galgames` 是用户手工维护的小表，
-  /// 库页本身也是一次批量取全量）再走**与库页启动同一个**纯函数判归属。
-  /// DB 未接上（App 没初始化完 / 测试替身无 DB）或查询失败时返回 null。
-  Future<GalgameEntry?> _lookupGalgame(String exePath) async {
-    final FushiDatabase? database = _activityDatabaseResolver?.call();
-    if (database == null) return null;
-    try {
-      final List<GalgameRow> rows = await database.getAllGalgames();
-      return findGalgameByExePath(<GalgameEntry>[
-        for (final GalgameRow row in rows) galgameEntryFromRow(row),
-      ], exePath);
-    } on Object {
-      return null;
-    }
-  }
+  /// exe 路径 → 库内条目（委托给 [GalHookSessionAccounting.lookupGalgame]）。
+  Future<GalgameEntry?> _lookupGalgame(String exePath) =>
+      _accounting.lookupGalgame(exePath);
 
   /// 会话开始后接线游玩计时（P4 B1 接线；BUG-1892 起 attach 与 launch 共用）。
   ///
   /// 只有解析出库内身份才计时：不在库里的进程没有 `galgames.id`，
   /// `galgame_sessions.gameId` 无处指向（FK 到 [Galgames]），刻意不落账。
-  /// [mainPid] 未知时喂 0：状态机对死 PID 连续判活失败后会按游戏目录重扫候选组，
-  /// 前台逃逸检测也会当场收编真实进程，不丢账。
   void _startPlayTracker({
     required int generation,
     required GalHookSessionIdentity identity,
@@ -5955,104 +5837,26 @@ class GalHookSessionController extends ChangeNotifier {
     // 换代守卫：本次会话已被更新的操作取代时不得再起计时器——新操作入口的
     // [_stopPlayTracker] 已经跑过，这里再起就是无人回收的泄漏。
     if (generation != _operationGeneration) return;
-    final GalgamePlayTracker tracker = _playTrackerFactory(
+    _accounting.startPlayTracker(
       gameId: gameId,
-      gameDirectory: File(executablePath).parent.path,
-      onSessionEnded: _makePlaySessionSink(
-        gameId: gameId,
-        title: identity.title,
-      ),
-    );
-    _playTracker = tracker;
-    _activitySkippedMs = 0;
-    tracker.remotePresent = _remotePlayPresent;
-    tracker.start(mainPid: mainPid ?? 0);
-    // 桌面点 X 走 `exit(0)` 快杀，[close] 不会被调用；与超分同款，登记退出 flush
-    // 把结算写穿再放进程死（登记点就在启动处，换人再启动也不会漏）。
-    _playTrackerExitFlush ??= ExitFlushRegistry.instance.register(
-      _stopPlayTracker,
+      executablePath: executablePath,
+      title: identity.title,
+      mainPid: mainPid,
     );
   }
 
   /// 停止游玩计时并等待结算落库完成。幂等；无在跑计时器时是空操作。
-  Future<void> _stopPlayTracker() async {
-    final GalgamePlayTracker? tracker = _playTracker;
-    if (tracker == null) return;
-    _playTracker = null;
-    await tracker.stop();
-  }
+  Future<void> _stopPlayTracker() => _accounting.stopPlayTracker();
 
-  /// 一段游玩会话的结算落库：`galgame_sessions` 事实行 + 一条带时长的 game 活动行。
-  ///
-  /// 时长与字符数是**互补的两条写入**（契约 §3.1）：hook 文本路径只写 `charsDelta`
-  /// （durationMs 恒 null），这里只写 `durationMs`（charsDelta 刻意不传）——
-  /// 统计事实面（`loadStatFacts`）的游戏日面才不会把同一次游玩计两遍。
-  /// `galgame_sessions` 刻意无统计投影，读取端一律现算 GROUP BY（表注释）。
-  GalgamePlaySessionSink _makePlaySessionSink({
-    required String gameId,
-    required String title,
-  }) {
-    return (GalgamePlaySessionResult result) async {
-      final FushiDatabase? database = _activityDatabaseResolver?.call();
-      if (database == null) return;
-      try {
-        // 快进 / 跳过流的停留不算游玩（阅读）时长：字数已经撤回，时长也扣掉，阅读
-        // 速度（字 / 时）才不被这两头一起扭曲（反馈 LUgHjyc8By）。
-        final int skippedSeconds = _activitySkippedMs ~/ 1000;
-        _activitySkippedMs = 0;
-        final int durationSeconds = result.durationSeconds > skippedSeconds
-            ? result.durationSeconds - skippedSeconds
-            : 0;
-        if (skippedSeconds > 0) {
-          studyDiag(
-            'galgame',
-            'play session ${result.durationSeconds}s - skipped ${skippedSeconds}s',
-          );
-        }
-        if (durationSeconds <= 0) return;
-        // 日键由 DB 层按结束时刻派生（统计日，与 hook 字数段同一语义，BUG-5700）。
-        await database.insertGalgameSession(
-          gameId: result.gameId,
-          startMs: result.startMs,
-          endMs: result.endMs,
-          durationSeconds: durationSeconds,
-        );
-        // v92：时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它
-        // 派生，不再另写 activity 行（那是第二本账）。
-      } catch (error, stack) {
-        // 会话在游戏退出瞬间结算，游戏可能已被用户从库里删除（FK cascade 把
-        // galgame_sessions 一并清了，这条账本来就该消失）——落库失败降级为
-        // 结构化警告，不打断退出/换游戏路径。
-        _record(
-          GalHookEventSeverity.warning,
-          'activity',
-          'activity.session_write_failed',
-          'Failed to persist a play session',
-          details: <String, Object?>{'error': '$error', 'stack': '$stack'},
-          notify: false,
-        );
-      }
-    };
-  }
-
-  /// 开始一段游戏活动记账：先把上一段残留 flush（防上次异常未落），再复位累计器并
-  /// 绑定本会话的游戏标题/稳定 id。会话开始（attach / launch）时调用。
+  /// 开始一段游戏活动记账：先把上一段残留停表落库，再复位捕获记忆与累计器并绑定
+  /// 本会话的游戏标题/稳定 id。会话开始（attach / launch）时调用。
   void _beginActivitySession({required String title, String? mediaKey}) {
-    // 上一局的字数时钟先停表落库（stop 在首个 await 之前就清引用，新旧不串）。
-    unawaited(_stopActivityClock());
     // 捕获记忆按**游戏身份**锚定，所以新会话必须重新加载：只在 [stopCapture] 里重置
     // 是漏的——用户不点「停止监听」直接从库里启动下一个游戏时，`_captureMemoryLoaded`
     // 还是 true，上一个游戏的排除集/语音轨/降级策略会原样套到新游戏上，而用户在新
     // 游戏里做的选择又会被写回**上一个游戏**的 key（`_captureMemoryGameKey` 没换）。
     _resetCaptureMemorySession();
-    _activityCharCounter.reset();
-    _activityStudyGate.reset();
-    _activityPendingChars = 0;
-    _engineTextCounted = false;
-    final String trimmed = title.trim();
-    _activityGameTitle = trimmed.isEmpty ? null : trimmed;
-    _activityGameKey = mediaKey == null || mediaKey.isEmpty ? null : mediaKey;
-    _ensureActivityClock();
+    _accounting.beginActivitySession(title: title, mediaKey: mediaKey);
     _beginPresence();
   }
 
@@ -6060,7 +5864,7 @@ class GalHookSessionController extends ChangeNotifier {
   /// （成人向标记要合并刮削源才准，见 [galgameEntryFromRow]）后再报。读不到条目
   /// （不在库 / DB 未接上）就不报——判不了成人向宁可不发。只上报，不碰任何 hook 行为。
   void _beginPresence() {
-    final String? gameId = _activityGameKey;
+    final String? gameId = _accounting.activityGameKey;
     final PresenceSlot slot = _presence ??= _presenceHub.open();
     slot.update(null);
     if (gameId == null) return;
@@ -6072,7 +5876,7 @@ class GalHookSessionController extends ChangeNotifier {
     String gameId, {
     required DateTime startedAt,
   }) async {
-    final FushiDatabase? database = _activityDatabaseResolver?.call();
+    final FushiDatabase? database = _accounting.database;
     if (database == null) return;
     final GalgameEntry entry;
     final List<GalgameSourceRow> sources;
@@ -6085,7 +5889,7 @@ class GalHookSessionController extends ChangeNotifier {
       return;
     }
     // 读库期间换了游戏 / 停了会话：这段结果作废。
-    if (slot.isClosed || _activityGameKey != gameId) return;
+    if (slot.isClosed || _accounting.activityGameKey != gameId) return;
     slot.update(
       galgamePresenceActivity(
         entry,
@@ -6100,151 +5904,16 @@ class GalHookSessionController extends ChangeNotifier {
     _presence = null;
   }
 
-  /// 本会话的字数时钟；有归属身份且 DB 已接上时才建（并起表），否则 null。
-  ///
-  /// 建起来时把 [_activityPendingChars]（DB 接上之前攒的字数）一次补记。
-  StudyClock? _ensureActivityClock() {
-    final StudyClock? existing = _activityClock;
-    if (existing != null) return existing;
-    final String? title = _activityGameTitle;
-    final String? mediaKey = _activityGameKey;
-    if (title == null || mediaKey == null) return null;
-    final FushiDatabase? database = _activityDatabaseResolver?.call();
-    final StatCalendar Function()? calendar = _activityCalendarResolver;
-    if (database == null || calendar == null) return null;
-    final StudyClock clock = StudyClock(
-      database: database,
-      calendar: calendar,
-      mediaKind: kActivityMediaGame,
-      mediaKey: mediaKey,
-      title: title,
-      accrual: StudyAccrual.explicit,
-      tick: kGalActivityClockTick,
-      now: _now,
-      onWriteError: (Object error, StackTrace stack) => _record(
-        GalHookEventSeverity.warning,
-        'activity',
-        'activity.write_failed',
-        'Failed to persist hook text chars',
-        details: <String, Object?>{'error': '$error', 'stack': '$stack'},
-        notify: false,
-      ),
-    )..start();
-    _activityClock = clock;
-    final int pending = _activityPendingChars;
-    _activityPendingChars = 0;
-    if (pending > 0) {
-      clock.addChars(pending);
-      _scheduleActivityFlush(clock);
-    }
-    _activityClockExitFlush ??= ExitFlushRegistry.instance.register(
-      _stopActivityClock,
-    );
-    return clock;
-  }
-
-  /// 停表并等最后一笔写完成。幂等；同步段（清引用 / 取消去抖）在首个 await 之前，
-  /// 并发的第二次调用看到的是已清空的状态。
-  Future<void> _stopActivityClock() async {
-    _activityFlushTimer?.cancel();
-    _activityFlushTimer = null;
-    final StudyClock? clock = _activityClock;
-    _activityClock = null;
-    if (clock == null) return;
-    await clock.stop();
-  }
-
-  /// 去抖后把当前段写穿；期间换了时钟（换游戏 / 停止监听）就作废。
-  void _scheduleActivityFlush(StudyClock clock) {
-    _activityFlushTimer?.cancel();
-    _activityFlushTimer = Timer(_activityFlushDebounce, () {
-      _activityFlushTimer = null;
-      if (!identical(_activityClock, clock)) return;
-      unawaited(clock.flushNow());
-    });
-  }
-
-  /// 记一行 hook 文本的字数到本会话的字数时钟。仅在已开始游戏活动会话
-  /// （[_activityGameTitle] 非空）时记账——纯 WebSocket/剪贴板文本流没有绑定游戏
-  /// 进程、无可归属标题，不计入「游戏」活动。
-  ///
-  /// 字数走 [_activityCharCounter] 统一口径（BUG-1085：裸 `text.length` 把标点、
-  /// 相邻重发、打字机递增、外部工具双通道全算成字数，统计虚高）。
-  /// 引擎 hook 路径：上游折叠已经给出增量，字数走 [GalgameLineCharCounter.countDelta]
-  /// （不再二次去重）。
-  ///
-  /// 计 0 的行（重发 / 纯标点）仍要调用：单计数源门（[_engineTextCounted]）要靠它
-  /// 置位，外部通道的同句才不会补计。
+  /// 引擎 hook 路径字数记账（委托给 [GalHookSessionAccounting.recordEngineDelta]）。
   void _recordEngineDelta(
     String delta, {
     required TexthookerLineEntry entry,
     required int atMs,
-  }) => _recordActivity(
-    _activityCharCounter.countDelta(delta),
-    fromEngineHook: true,
-    lineId: entry.id,
-    lineText: entry.text,
-    atMs: atMs,
-  );
+  }) => _accounting.recordEngineDelta(delta, entry: entry, atMs: atMs);
 
-  /// WS / 剪贴板路径：整行进来，去重与打字机增量仍由 [GalgameLineCharCounter] 负责
-  /// ——那边没有上游折叠，这是唯一一份。
-  void _recordExternalLine(TexthookerLineEntry entry) => _recordActivity(
-    _activityCharCounter.countLine(entry.text),
-    fromEngineHook: false,
-    // 外部通道没有上游折叠：同一句的打字机续写由门按前缀判，不认行 id。
-    lineId: null,
-    lineText: entry.text,
-    atMs: entry.receivedAt.millisecondsSinceEpoch,
-  );
-
-  void _recordActivity(
-    int chars, {
-    required bool fromEngineHook,
-    required String? lineId,
-    required String lineText,
-    required int atMs,
-  }) {
-    if (_activityGameTitle == null) return;
-    if (fromEngineHook) {
-      _engineTextCounted = true;
-    } else if (_engineTextCounted) {
-      return; // 引擎 hook 是本会话计数源，外部通道的同句不再计（防双计）。
-    }
-    // 计 0 的行也要过门：行边界与到达时刻是快进判据的输入，重发 / 纯标点行同样
-    // 「离开」了上一行。
-    final GalgameLineStudyDecision decision = _activityStudyGate.admit(
-      lineId: lineId,
-      lineText: lineText,
-      chars: chars,
-      atMs: atMs,
-    );
-    if (decision.isNoop) return;
-    _activitySkippedMs += decision.skippedDwellMs;
-    if (decision.retractedLines > 0 || decision.retract > 0) {
-      studyDiag(
-        'galgame',
-        decision.retractedLines > 0
-            ? 'skip burst: ${decision.retractedLines} lines '
-                  '-${decision.retract}c ${decision.skippedDwellMs}ms'
-            : 'duplicate line -${decision.retract}c',
-      );
-    }
-    final StudyClock? clock = _ensureActivityClock();
-    if (clock == null) {
-      // 有归属但 DB 还没接上：先攒着，时钟建起来时一次补记。无稳定身份（不在游戏
-      // 库）的文本流没有可归属的 media_key，不计——统计永不按 title 认身份。
-      if (_activityGameKey != null) {
-        final int next =
-            _activityPendingChars + decision.credit - decision.retract;
-        _activityPendingChars = next > 0 ? next : 0;
-      }
-      return;
-    }
-    if (decision.retract > 0) clock.retractChars(decision.retract);
-    if (decision.credit > 0) clock.addChars(decision.credit);
-    _scheduleActivityFlush(clock);
-  }
+  /// WS / 剪贴板路径字数记账（委托给 [GalHookSessionAccounting.recordExternalLine]）。
+  void _recordExternalLine(TexthookerLineEntry entry) =>
+      _accounting.recordExternalLine(entry);
 
   /// 可执行文件路径 → 展示用游戏名：取文件名去扩展名（跨平台按 `/` 或 `\` 切分）。
   String _displayNameForExecutable(String path) {
@@ -8024,7 +7693,7 @@ class GalHookSessionController extends ChangeNotifier {
       final TexthookerLineEntry latest = entries.last;
       // 同一行文本变了 = 外部行被渐进折叠（OCR 游戏模式的打字机续写：先识别到半句、再识别到
       // 整句，台词流把它并进最早那条、沿用其 id）。字数门按整行前缀算增量
-      // （[GalgameLineCharCounter.countLine] / 学习门的前缀续写判据），所以把整句再记一次，
+      // （`GalgameLineCharCounter.countLine` / 学习门的前缀续写判据），所以把整句再记一次，
       // 只补新尾巴；不重排回录冻结——这一句的起点没变。引擎行的增量由上游折叠
       // （[_recordEngineDelta]）记，这里不碰。
       if (latest.source != TexthookerLineSource.engineHook &&

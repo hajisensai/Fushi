@@ -398,6 +398,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 有声书包（`.fushi-audiobook`）导出 / 导入的暂存与撤销导入用的旧内容
+  /// `<support>/audiobook_package`（`_undo/<任务>/` 只留最近几次）。
+  audiobookPackage(
+    id: 'audiobook_package',
+    root: StorageRootId.support,
+    relativePath: 'audiobook_package',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// Linux 卡面回环服务上次用的端口 `<support>/srs_card_loopback_port`（单个状态文件，
   /// `SrsCardLoopbackServer`，BUG-5964）：下次启动先试同一个端口，卡片模板按源（含端口）存的
   /// `localStorage` 才留得住；丢了只是换个端口。
@@ -412,6 +422,9 @@ enum AppStorageArea implements StorageArea {
   /// 复习历史捐赠待补传的附加文件 `<support>/srs_donation_pending/<donorId>-<updatedAt>.extras.json.gz`
   /// （`srs/donation/srs_donation_flow.dart`）：附加文件上传失败时留下，下次查服务端状态补传，对不上
   /// 服务端那份 `.revlog` 就删（补传的续传状态，归 control）。丢了只是那份捐赠缺附加文件，下次捐赠重新带上。
+  ///
+  /// 同目录的 `<donorId>.purge` 是「排除名单变了、服务端旧内容待删」的待办
+  /// （`srs/donation/srs_donation_exclusions.dart`），删成了才去掉。
   srsDonationPending(
     id: 'srs_donation_pending',
     root: StorageRootId.support,
@@ -1563,6 +1576,15 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 有声书包导出交给系统分享面板的暂存（每次导出一个子目录） `<专属临时根>/fushi_audiobook_share`。
+  audiobookPackageShareTemp(
+    id: 'audiobook_package_share_temp',
+    root: StorageRootId.scratch,
+    relativePath: 'fushi_audiobook_share',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// mokuro.moe 卷下载的断点续传暂存（`<系列>/<卷>/`） `<专属临时根>/fushi_mokuro_moe`。
   mokuroMoeTemp(
     id: 'mokuro_moe_temp',
@@ -1586,15 +1608,6 @@ enum AppStorageArea implements StorageArea {
     id: 'music_acoustid_temp',
     root: StorageRootId.scratch,
     relativePath: 'fushi_music_acoustid',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
-  /// 制卡用的打码图片副本（按内容寻址） `<专属临时根>/fushi_nsfw_card_images`。
-  nsfwCardImagesTemp(
-    id: 'nsfw_card_images_temp',
-    root: StorageRootId.scratch,
-    relativePath: 'fushi_nsfw_card_images',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),
@@ -1822,4 +1835,9 @@ final StorageAreaRegistry kAppStorageAreas = StorageAreaRegistry(<StorageArea>[
   ...AppStorageArea.values,
   for (final StorageArea target in kTreeImportTargetAreas)
     ...TreeImportStagingArea.allOf(target),
+  // 发音库恢复逐个文件替换、不是整树换入，只有解包暂存、没有换下的旧树。
+  const TreeImportStagingArea(
+    EngineStorageArea.localAudioLibraries,
+    TreeImportStaging.staged,
+  ),
 ]);

@@ -17,6 +17,9 @@
 # 每 2 秒抓一张真屏到 $SHOTS，测试结束后打印 tapper 点了几次、FakeAnki 的最后动作。
 set -u
 export LANG=en_US.UTF-8
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../tool/heavy_enter.sh"
+heavy_enter "${BASH_SOURCE[0]}" "$@"
+
 UDID=${1:-969CB3A4-036B-4494-824E-087A427F3C10}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FUSHI="$(cd "$HERE/../../.." && pwd)"

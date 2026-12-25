@@ -37,6 +37,12 @@ String localAudioDisplayNameFor(String fileName, List<String> sources) {
 
 /// 读 [dbPath] 的子来源，给出导入时的默认显示名。
 Future<String> suggestLocalAudioDisplayName(String dbPath) async {
-  final List<String> sources = await LocalAudioDb.listSources(dbPath);
+  final List<String> sources;
+  try {
+    sources = await LocalAudioDb.listSources(dbPath);
+  } on LocalAudioUnavailableError {
+    // 读不出来源：退回文件名。能不能导入由导入那一步的校验回答。
+    return localAudioDisplayNameFor(p.basename(dbPath), const <String>[]);
+  }
   return localAudioDisplayNameFor(p.basename(dbPath), sources);
 }

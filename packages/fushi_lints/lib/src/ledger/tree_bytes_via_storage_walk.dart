@@ -19,10 +19,10 @@ abstract final class TreeBytesWalks {
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
     Allowance(
-      'fushi/lib/src/media/manga/audio/manga_audio_package_import.dart',
+      'fushi/lib/src/media/package/media_package_io.dart',
       sizedWalkKind,
       1,
-      '校验有声包的一卷：逐文件算摘要，字节数与清单比对（完整性校验，不是占用）',
+      '校验有声包的一组文件：逐文件算摘要，字节数与清单比对（完整性校验，不是占用）',
     ),
     Allowance(
       'fushi/lib/src/storage/data_root_migrator.dart',

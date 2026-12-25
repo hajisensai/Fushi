@@ -76,6 +76,17 @@ Future<void> writeBytesAtomically(File target, Uint8List content) =>
       (File temporary) => temporary.writeAsBytes(content, flush: true),
     );
 
+/// 由 [write] 把内容写进临时文件（下载、流式写等不能整份进内存的），写完才换到 [target]
+/// 上：[write] 抛错、进程中途被杀时 [target] 保持原样，不会是半截文件。
+Future<void> writeFileAtomically(
+  File target,
+  Future<void> Function(File temporary) write,
+) => _writeAtomically(target, write);
+
+/// 把 [source] 拷成 [target]，与 [writeFileAtomically] 同一语义（跨卷搬大文件用）。
+Future<void> copyFileAtomically(File source, File target) =>
+    _writeAtomically(target, (File temporary) => source.copy(temporary.path));
+
 Future<void> _writeAtomically(
   File target,
   Future<void> Function(File temporary) write,
@@ -96,6 +107,17 @@ Future<void> _writeAtomically(
 /// [writeTextFileAtomically] 完全相同。失败时抛出，[prepared] 留在原处由调用方处理。
 Future<void> replaceFileAtomically(File prepared, File target) =>
     _replaceTarget(prepared, target);
+
+/// [replaceFileAtomically] 的同步版，给本来就在后台 isolate 里跑的批量落盘用（逐条解压）。
+/// 不取写者 / 读者之间的锁：调用方保证 [target] 没有别的写者。会阻塞所在 isolate。
+void replaceFileAtomicallySync(File prepared, File target) {
+  if (Platform.isWindows &&
+      target.existsSync() &&
+      renameReplacingWithPosixSemantics(prepared.path, target.path)) {
+    return;
+  }
+  prepared.renameSync(target.path);
+}
 
 /// 删掉一次失败写入留下的临时文件。
 ///

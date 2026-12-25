@@ -29,11 +29,11 @@ extension _SyncOrchestratorLocalAudio on SyncOrchestrator {
     // 「本端有」只认库文件真在本机的条目（[localAudioEntries] 的 path 是本机落点：库里存
     // 逻辑路径，偏好读边界按本机的根解析）。从另一台设备导入的配置方案会
     // 带来同名但文件不在本机的引用（BUG-3702）：把它算作「本端有」，远端那份就永远
-    // 不会被拉下来，这条源也就永远修不好。拉下来后由 onLocalAudioImported 原位改指。
+    // 不会被拉下来，这条源也就永远修不好。文件残缺的同理（BUG-6481）。拉下来后由 onLocalAudioImported 原位改指。
     final List<({LocalAudioDbEntry entry, String? contentId})> locals =
         <({LocalAudioDbEntry entry, String? contentId})>[
           for (final LocalAudioDbEntry d in localAudioEntries)
-            if (File(d.path).existsSync())
+            if (await hasLocalAudioLibrary(d.path))
               (entry: d, contentId: await resolveLocalAudioContentId(d)),
         ];
     bool same(

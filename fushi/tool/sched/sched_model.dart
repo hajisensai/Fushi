@@ -59,7 +59,7 @@ extension type const SchedWorktree._(String key) {
 
 /// What a job is. [test] and [itest] split into units that run in batches on
 /// any eligible node; the others are a single unit.
-enum SchedJobKind { test, itest, analyze, build, other }
+enum SchedJobKind { test, itest, analyze, build, native, other }
 
 /// A job's priority class. Placement orders jobs by class first (higher
 /// first) and only then by the fairness rules within a class, so a job of a
