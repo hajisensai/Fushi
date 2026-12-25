@@ -720,6 +720,8 @@ class VideoSpecsService extends ChangeNotifier {
     for (final VideoSpecsDemand demand in _demands) {
       demand._requeueVolume(volume);
     }
+    // 放开的这批没有别的唤醒了（定时器刚撤）：读库时发现存储恢复的那条路径不经过探测收尾。
+    _pump();
   }
 
   /// 库里存着的、现在能用的规格；没有 / 过期为 null。
