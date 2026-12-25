@@ -372,11 +372,35 @@ qBittorrent 里没有的租约是删任务时没摘干净留下的悬空租约�
   `ctl backup ls` 看进度，下载走 `GET /api/admin/backups/<name>`（admin_token 鉴权），
   `ctl backup rm <name> --yes` 删除。`ctl backup run` 立即跑一次自动备份，`ctl backup schedule` 看计划与状态，
   `ctl backup schedule '{"interval":"weekly","time":"03:30"}'` 改计划（也可在 WebUI「备份」页改）。
+- 不进包的：`tmp/`、`cache/`、`logs/`、`backups/`、`pre-restore/`，登记成缓存的目录，以及**能重新下载的模型**
+  （`models pull` 与首次用到时自动下载的语音识别 / OCR / RWKV / 分格模型和 MOSS 运行库；手动、自动、更新前备份
+  都一样）。没带的模型记在包的 `manifest.json`（`omittedModels`），`backup create` 也会列出来。你自己放进模型目录的
+  文件（文件名或大小与下载清单对不上的）照常进包。
+- 受管目录可以链接到别的盘（如 `<data_dir>/documents` 或 `documents/fushi_books` 是指向大容量盘的目录链接）：
+  备份跟进去打包。断了的链接、绕回自己的链接、链到 `backups/`、`cache/`、`logs/`、`tmp/`、`pre-restore/` 本身的链接、
+  以及不归 Fushi 管的链接不跟，列在 `skippedLinks`、日志与 `backup create` 的输出里；`documents` 自己没跟进去时，
+  这份备份按「不含 `documents/`」算。受管目录链到（或自己就是）一块盘的根时，盘根里操作系统的 `lost+found`、
+  `.Trashes`、`.fseventsd`、`.Spotlight-V100`、`System Volume Information`、`$RECYCLE.BIN` 不进包，还原也不碰（受管目录更深处单独挂的盘，这几个名字读不了才跳过）。还原时，`skippedLinks` 里的位置现场还有东西就原样留着。
 - 还原（先停服）：`fushi_server backup restore fushi.zip --yes`。当前数据目录的内容整体挪到
-  `<data_dir>.pre-restore-<时间>/`、配置存成 `<配置>.pre-restore-<时间>`，都不删除；包里配置的
+  `<data_dir>/pre-restore/<时间>/`、配置存成 `<配置>.pre-restore-<时间>`，都不删除（确认无误后自己删；更早的版本
+  放在数据目录旁边的 `<data_dir>.pre-restore-<时间>/`，同样可以自己删）；包里配置的
   `data_dir` 换成本机这份。`--no-config` 只还原数据。比本版本新的数据库 schema 拒绝还原（先升级）。
-  中途失败会把原数据挪回去。不在包里的几样留在现场：`<data>/backups/` 留在原处，还原之后所有备份照样都在；
-  已配对设备复制来的备份（`interconnect/sync-data/fushi-data/__backups__/`）随新数据留在原位置；包不含
+  中途失败会把原数据挪回去；换到一半进程被杀 / 断电，下次启动（或再跑一次还原）先挪回去，在那之前别用旧版程序
+  打开这个数据目录。`data_dir` 本身是挂载点也可以。动手之前先查两件事，不过就报错、什么都不改：
+  - **空间**：整包按解开后的大小（外加 64 MiB 余量）先放进 `data_dir` 所在的卷，放不下就拒绝。查不到可用空间的
+    平台照常还原，中途写满会退回原样。
+  - **挂载点**：要挪开的受管目录（`documents/`、`support/` 或其中的目录）自己是单独挂上来的盘 / 容器卷时挪不动，报错
+    里写明是哪个。包不含 `documents/` 时它不用挪，照常还原。
+- 书放在另一块大盘上（`documents/` 是链接或挂载点）时怎么还原：
+  - 包不含 `documents/`（自动 / 更新前备份默认如此）：直接还原，书留在大盘上不动。
+  - 完整的包：停服，把配置里的 `data_dir` 改成大盘上的一个新目录（如 `/mnt/big/fushi`），再跑
+    `backup restore … --yes`，全部内容解到那里，以后就用这个 `data_dir`；原来的数据目录和书都不动，确认无误后自己删。
+  - 完整的包、`data_dir` 所在的盘也放得下：是链接就直接还原；是挂载点就先卸载（容器里去掉那条挂载）再还原。
+    书会落在 `data_dir` 里，停服后把目录挪到大盘、再链接或挂载回去。
+- 还原之后：原来是目录链接的受管目录还原后是数据目录里的真实目录，链接指向的东西一样不动，输出里会写明；要继续放在大容量盘，
+  停服后把目录挪过去再重新链接。本机现有的下载模型留着用，本机也没有的列在输出里，重新 `models pull` 即可。不在包里的几样留在现场：`<data>/backups/` 留在原处，还原之后所有备份照样都在；
+  已配对设备复制来的备份（`interconnect/sync-data/fushi-data/__backups__/`）随新数据留在原位置
+  （`support/` 或 `sync-data/` 是链接时拷一份过来，原件留在链接那头，输出里写明在哪，确认无误后自己删）；包不含
   `documents/`（自动 / 更新前备份默认如此）时，现有的 `documents/`（书 / 封面 / 有声书 / 下载）原地不动、
   不挪进 pre-restore 目录。
 
@@ -400,7 +424,9 @@ WebUI「备份」页、`ctl backup schedule`、`fushi_server backup status` 都�
 （设置 + 数据，不带 `documents/`，留最新 3 份）。写失败只记进状态与日志，更新照样进行。新版首次启动会把数据库
 迁移到新 schema；想回到旧版：停服 → 用**现在这版**程序
 `fushi_server backup restore <data>/backups/fushi_server-pre_update-<时间>.zip --yes`（还原完先别启动；新版能读
-旧版的包，还原时 `backups/`、设备备份、`documents/` 都留在原处）→ 装回旧版发布包 → 启动。顺序别反过来：
+旧版的包，还原时 `backups/`、设备备份、`documents/` 都留在原处）→ 把 `<data>/pre-restore/` 挪出数据目录（旧版程序
+不认得它，会把它打进自己的备份）→ 装回旧版发布包 → 启动。还原到**原来那个 `data_dir`** 时包里的数据库原样放回、
+不升级，旧版打得开；还原到别的 `data_dir` 要改写库里的路径，数据库随之升到现在这版，旧版打不开。顺序别反过来：
 第 4B 期之前的旧程序还原时会把 `backups/` 与 `documents/` 一起挪进 `<data_dir>.pre-restore-<时间>/`。
 （数据库另有更新前还原点 `support/restore_points/`，只含 `fushi.db`；整机回滚用这份 zip。）
 

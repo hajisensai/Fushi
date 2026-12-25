@@ -322,28 +322,6 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
-  /// 语音识别模型 `<support>/asr_models/<模型包 id>`。目录由上游 `fushi_subtitles` 的
-  /// `AsrModelStore` 派生（本仓只登记名字）；转写进行中模型被进程占着，删除走设置里
-  /// 模型管理自己的入口，存储页不放开。
-  asrModels(
-    id: 'asr_models',
-    root: StorageRootId.support,
-    relativePath: 'asr_models',
-    category: StorageCategoryId.models,
-    lifecycle: StorageLifecycle.redownloadable,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
-  /// 语音识别运行时 `<support>/asr_runtimes/<版本>`（同 [asrModels]：上游派生，只登记名字）。
-  asrRuntimes(
-    id: 'asr_runtimes',
-    root: StorageRootId.support,
-    relativePath: 'asr_runtimes',
-    category: StorageCategoryId.models,
-    lifecycle: StorageLifecycle.redownloadable,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
   /// 漫画超分模型 `<support>/manga_upscale_models/<版本>`（阅读中被超分引擎占着，不放开删除）。
   mangaUpscaleModels(
     id: 'manga_upscale_models',

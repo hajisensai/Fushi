@@ -109,6 +109,10 @@ void registerVolumeFreeBytes(
   _registeredVolumeId = volumeId;
 }
 
+/// [path] 所在卷的身份：[probe] 优先，否则用登记的探针；都没有、探针抛错返回 null。
+int? volumeIdOf(String path, {VolumeIdProbe? probe}) =>
+    _volumeIdOf(path, probe ?? _registeredVolumeId);
+
 int? _volumeIdOf(String path, VolumeIdProbe? probe) {
   if (probe == null) return null;
   try {
