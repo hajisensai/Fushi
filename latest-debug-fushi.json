@@ -8,16 +8,6 @@
   "notes": "Automated release-signed debug-channel build from develop @ 62af789. Push releases are always prerelease and never Latest.",
   "assets": [
     {
-      "name": "fushi-3.4.2-debug.40303-linux-x86_64.flatpak",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40303-linux-x86_64.flatpak",
-      "releaseSequence": 40303,
-      "tag": "v3.4.2-debug.40303+a60197d",
-      "version": "3.4.2-debug.40303",
-      "size": 271681768,
-      "sha256": "232dccf6bcc243fb57c17ab6b63193c35214c633d4ab1609a2d4e26859e0d7b0",
-      "dbSchemaVersion": 192
-    },
-    {
       "name": "fushi-3.4.2-debug.40338-ios.ipa",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40338-ios.ipa",
       "releaseSequence": 40338,
@@ -25,6 +15,16 @@
       "version": "3.4.2-debug.40338",
       "size": 109505333,
       "sha256": "78af90eff84a07d9e38d75edc87363e862d75eca84bafc86947380bea2aa34da",
+      "dbSchemaVersion": 192
+    },
+    {
+      "name": "fushi-3.4.2-debug.40338-linux-x86_64.flatpak",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40338-linux-x86_64.flatpak",
+      "releaseSequence": 40338,
+      "tag": "v3.4.2-debug.40338+f110941",
+      "version": "3.4.2-debug.40338",
+      "size": 271451840,
+      "sha256": "e2db7ef07bc7eda219c8e32ef6010a1c5ccf344bb732f4ed7d2b54cd9b29a628",
       "dbSchemaVersion": 192
     },
     {
