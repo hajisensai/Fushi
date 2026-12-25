@@ -231,6 +231,7 @@ mixin _FushiDbVideoMetadataBatch
                 ..addColumns(<Expression<Object>>[
                   videoMetadataEpisodes.id,
                   videoMetadataEpisodes.episodeNumber,
+                  videoMetadataEpisodes.title,
                   videoMetadataSeasons.seasonNumber,
                   videoMetadataSeasons.workId,
                 ])
@@ -247,6 +248,7 @@ mixin _FushiDbVideoMetadataBatch
                     const <VideoMetadataProviderIdentityRow>[])
               (id.provider, id.externalId),
           },
+          title: row.read(videoMetadataEpisodes.title),
         ),
     };
   }
@@ -256,7 +258,8 @@ mixin _FushiDbVideoMetadataBatch
       (await findVideoEpisodes(<VideoEpisodeRef>[ref]))[ref.rowId];
 
   /// [refs] 各自现在在卡片的哪里（键是当时的行 id）：先按资料源的分集 id 认，认不出时看原来的
-  /// 编号。原来的编号上已经是别的内容则为 null。
+  /// 编号。原来的编号上已经是别的内容则为 null：资料源给的 id 不同（媒体服务器的不算，见
+  /// [kMediaServerEpisodeIdProvider]），集名又对不上。
   Future<Map<int, VideoEpisodePlace?>> findVideoEpisodes(
     Iterable<VideoEpisodeRef> refs,
   ) async {
@@ -267,12 +270,15 @@ mixin _FushiDbVideoMetadataBatch
     }
     final Map<int, VideoEpisodePlace?> places = <int, VideoEpisodePlace?>{};
     for (final MapEntry<int, List<VideoEpisodeRef>> work in byWork.entries) {
-      final Map<int, (int, int)> keys = <int, (int, int)>{
-        for (final VideoMetadataSeasonEpisodes stored
-            in await getVideoMetadataSeasonsWithEpisodes(work.key))
-          for (final VideoMetadataEpisodeRow row in stored.episodes)
-            row.id: (stored.season.seasonNumber, row.episodeNumber),
-      };
+      final Map<int, (int, int)> keys = <int, (int, int)>{};
+      final Map<int, String> titles = <int, String>{};
+      for (final VideoMetadataSeasonEpisodes stored
+          in await getVideoMetadataSeasonsWithEpisodes(work.key)) {
+        for (final VideoMetadataEpisodeRow row in stored.episodes) {
+          keys[row.id] = (stored.season.seasonNumber, row.episodeNumber);
+          titles[row.id] = row.title?.trim() ?? '';
+        }
+      }
       final Map<int, Set<(String, String)>> ids = <int, Set<(String, String)>>{
         for (final MapEntry<int, List<VideoMetadataProviderIdentityRow>> row
             in (await getVideoMetadataIdentitiesOfEpisodes(keys.keys)).entries)
@@ -282,7 +288,7 @@ mixin _FushiDbVideoMetadataBatch
           },
       };
       for (final VideoEpisodeRef ref in work.value) {
-        places[ref.rowId] = _placeOf(ref, keys, ids);
+        places[ref.rowId] = _placeOf(ref, keys, ids, titles);
       }
     }
     return places;
@@ -292,6 +298,7 @@ mixin _FushiDbVideoMetadataBatch
     VideoEpisodeRef ref,
     Map<int, (int, int)> keys,
     Map<int, Set<(String, String)>> ids,
+    Map<int, String> titles,
   ) {
     final int? sameNumber = keys.entries
         .where((MapEntry<int, (int, int)> row) => row.value == ref.key)
@@ -305,8 +312,16 @@ mixin _FushiDbVideoMetadataBatch
     if (found.length == 1) {
       return (rowId: found.single, key: keys[found.single]!);
     }
+    final String title = ref.title?.trim() ?? '';
+    if (title.isNotEmpty &&
+        !isGenericVideoEpisodeTitle(title) &&
+        titles[sameNumber] == title &&
+        titles.values.where((String value) => value == title).length == 1) {
+      return (rowId: sameNumber, key: ref.key);
+    }
     final Set<String> providers = <String>{
-      for (final (String provider, _) in ref.ids) provider,
+      for (final (String provider, _) in ref.ids)
+        if (provider != kMediaServerEpisodeIdProvider) provider,
     };
     final bool other =
         ids[sameNumber]?.any(

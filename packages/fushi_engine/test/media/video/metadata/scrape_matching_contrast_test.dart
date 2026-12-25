@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_transport.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
@@ -34,6 +35,9 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
 import 'package:fushi_engine/media/video/organize/video_work_regroup.dart';
 import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
+import 'package:fushi_engine/sync/video_metadata_manifest.dart';
+import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
+import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
@@ -74,6 +78,7 @@ void main() {
   _lockedInvariants(() => h);
   _unseenSeasonInvariants(() => h);
   _renumberedInvariants(() => h);
+  _directLandingInvariants(() => h);
   _livePinInvariants(() => h);
   _seasonRegressions(() => h);
 
@@ -2438,8 +2443,14 @@ class _Harness {
     String title = 'Show',
     bool? hashing,
     Future<void> Function()? during,
+    List<SourceLibraryRow> then = const <SourceLibraryRow>[],
+    VideoSourceScrapeConfirmationCallback? onConfirmation,
+    Map<String, List<_Provider>> localized = const <String, List<_Provider>>{},
   }) async {
-    for (final _Provider provider in providers) {
+    for (final _Provider provider in <_Provider>[
+      ...providers,
+      for (final List<_Provider> scoped in localized.values) ...scoped,
+    ]) {
       provider.log = log;
       if (provider.providerKind == primary) provider.during = during;
     }
@@ -2452,6 +2463,8 @@ class _Harness {
             identifierWords: ScrapeIdentifierWords.parse(words).identifierWords,
           ),
           registry: VideoMetadataProviderRegistry(providers),
+          localeRegistryFactory: (String locale) =>
+              VideoMetadataProviderRegistry(localized[locale]!),
           hashIdentityService: hash,
           identityMapping: fribb == null
               ? null
@@ -2479,11 +2492,14 @@ class _Harness {
     addTearDown(coordinator.close);
     final VideoSourceScrapeCancellationToken token =
         VideoSourceScrapeCancellationToken();
+    final VideoSourceScrapeBatchContext batch = VideoSourceScrapeBatchContext();
     _report = confirmed == null
         ? await coordinator.scrapeSource(
             source,
             cancellationToken: token,
             onProgress: (_) {},
+            onConfirmation: onConfirmation,
+            batchContext: batch,
           )
         : await coordinator.rescrapeWorkWithLookup(
             source: source,
@@ -2493,6 +2509,16 @@ class _Harness {
             cancellationToken: token,
             onProgress: (_) {},
           );
+    // 同一批里接着刮的别的来源。
+    for (final SourceLibraryRow next in then) {
+      _report = await coordinator.scrapeSource(
+        next,
+        cancellationToken: token,
+        onProgress: (_) {},
+        batchContext: batch,
+      );
+      expect(_report!.errors, isEmpty);
+    }
   }
 
   /// 全部分集行 `S季E集 集名 ← 文件`，按季集号排。

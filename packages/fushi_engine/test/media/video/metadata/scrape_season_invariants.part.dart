@@ -87,10 +87,32 @@ extension on _Harness {
   Future<MediaCollectionRow> get _collection async =>
       (await db.getAllMediaCollections()).first;
 
+  /// 再建一个来源；用 [addFile] 往里放的文件进同一个合集。
+  Future<SourceLibraryRow> addSource() async {
+    final int id = await db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: 'Other',
+        mediaKind: 'video',
+        rootPath: p.join(directory.path, 'Other'),
+        createdAt: 1,
+      ),
+    );
+    await db.upsertVideoSourceScrapeSettings(
+      VideoSourceScrapeSettingsCompanion.insert(
+        sourceId: Value<int>(id),
+        writeNfo: const Value<bool>(false),
+        writeImages: const Value<bool>(false),
+        fanartEnabled: const Value<bool>(false),
+        updatedAt: 1,
+      ),
+    );
+    return (await db.getMediaSourceById(id))!;
+  }
+
   /// 往已有合集里加一个文件，[name] 相对来源根目录。
   Future<void> addFile(SourceLibraryRow source, String uid, String name) async {
     final File file = File(
-      p.joinAll(<String>[directory.path, 'Library', ...name.split('/')]),
+      p.joinAll(<String>[source.rootPath, ...name.split('/')]),
     );
     await file.parent.create(recursive: true);
     await file.writeAsBytes(<int>[0]);
@@ -822,6 +844,33 @@ void _livePinInvariants(_Harness Function() harness) {
         await stays(h, source, 6, pinned: true);
       });
 
+      test('${primary.name}：旧版本留下的、分不清先后的指定，补齐时说明一次', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 4);
+        // 旧版本途中改指定到第 5 集、之后没再刮：指定行是 5，绑着的是 4。
+        await h.db.moveVideoEpisodePins(const <String, (int, int)>{
+          'book-0': (1, 5),
+        });
+        List<String> repaired() => <String>[
+          for (final String note in h.notes)
+            if (note.contains('重新指定一次')) note,
+        ];
+        // 这一轮途中还改了别的文件的指定、要重算一遍：说明也不能丢。
+        await scrape(h, source, primary, during: () => h.pin('book-1', (1, 6)));
+        expect(
+          repaired().single,
+          allOf(contains('记着第 1 季第 5 集'), contains('绑在了第 1 季第 4 集')),
+        );
+        expect(await h.pinRow('book-0'), (1, 4));
+        await scrape(h, source, primary);
+        expect(repaired(), isEmpty);
+        // 照说明重新指定一次就停在那里。
+        await h.pin('book-0', (1, 5));
+        await scrape(h, source, primary);
+        expect((await h.placed())['book-0'], 'S1E5');
+        expect(repaired(), isEmpty);
+      });
+
       test('${primary.name}：不管指定的写入口（扫描、互联落地）也不抹掉它', () async {
         final _Harness h = harness();
         final SourceLibraryRow source = await prepare(h, 4);
@@ -841,6 +890,611 @@ void _livePinInvariants(_Harness Function() harness) {
         await stays(h, source, 4, pinned: true);
       });
     }
+
+    test('用户答过确认之后改了指定，重算时不再问一次', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[_FileSpec('Show/Show S01E01.mkv')],
+        playlist: 'Show',
+        folder: '',
+      );
+      await h.addFile(source, 'book-1', 'Show/Show S01E02.mkv');
+      int asked = 0;
+      await h.scrape(
+        source,
+        primary: _tmdb,
+        hashing: false,
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(_tmdb, '42', seasons: _plainSeason(6)),
+            _work(_tmdb, '43', seasons: _plainSeason(6)),
+          ]),
+        ],
+        onConfirmation: (VideoSourceScrapeConfirmation confirmation) async {
+          asked++;
+          // 问完、资料还没落库，用户改了指定。
+          await h.db.setVideoEpisodeBindingOverride(
+            'book-0',
+            seasonNumber: 1,
+            episodeNumber: 5,
+          );
+          return confirmation.candidates.firstWhere(
+            (VideoSourceScrapeConfirmationCandidate c) =>
+                c.lookup.externalId == '43',
+          );
+        },
+      );
+      expect(asked, 1);
+      // 确实重算过一遍。
+      expect(
+        h.log.where((String line) => line == 'tmdb.fetch tv 43'),
+        hasLength(2),
+      );
+      expect((await h.placed())['book-0'], 'S1E5');
+    });
+
+    test('直接落的卡片两边都没有 id：集名挪走了就不写，只是改了集名照常更新', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[
+          _FileSpec('Show/Show - 01.mkv'),
+          _FileSpec('Show/Show - 02.mkv'),
+        ],
+        playlist: 'Show',
+        folder: '',
+      );
+      Future<void> land(List<String> titles) => h.storeWith(
+        source,
+        _work(
+          _tmdb,
+          '42',
+          seasons: <VideoMetadataSeason>[
+            _season(1, <_Ep>[
+              for (final String title in titles) (0, title, null),
+            ]),
+          ],
+        ),
+        const <String, (int, int)>{},
+      );
+      await land(<String>['A', 'B', 'C']);
+      await h.pin('book-0', (1, 3));
+      await land(<String>['A', 'B', 'C2']);
+      expect(await h.bindings(), contains('S1E3 C2 ← book-0'));
+      await land(<String>['Z', 'A', 'B', 'C2']);
+      expect(await h.bindings(), <String>[
+        'S1E1 A ← null',
+        'S1E2 B ← book-1',
+        'S1E3 C2 ← book-0',
+      ]);
+      expect(await h.pinRow('book-0'), (1, 3));
+    });
+  });
+}
+
+/// 不经刮削直接落的卡片（NFO、媒体服务器、互联）：有手动指定的季认不出来就不写，但不当成落完了。
+void _directLandingInvariants(_Harness Function() harness) {
+  group('landing：直接落的卡片与手动指定', () {
+    /// 库里：第 1 季 A1～A3、第 2 季 B1～B3、第 4 季 D1；book-0 指定在 S2E1（B1）。
+    Future<SourceLibraryRow> prepare(_Harness h) async {
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[
+          _FileSpec('Show/Show - 01.mkv'),
+          _FileSpec('Show/Show - 02.mkv'),
+        ],
+        playlist: 'Show',
+        folder: '',
+      );
+      await h.store(
+        source,
+        _work(
+          _tmdb,
+          '42',
+          seasons: <VideoMetadataSeason>[
+            _season(1, const <_Ep>[
+              (101, 'A1', null),
+              (102, 'A2', null),
+              (103, 'A3', null),
+            ]),
+            _season(2, const <_Ep>[
+              (201, 'B1', null),
+              (202, 'B2', null),
+              (203, 'B3', null),
+            ]),
+            _season(4, const <_Ep>[(401, 'D1', null)]),
+          ],
+        ),
+      );
+      await h.pin('book-0', (2, 1));
+      return source;
+    }
+
+    /// 对面换了编号：第 2 季是别的内容，原来的 B2、B3 排在第 3 季，没有 B1，也没有第 4 季。
+    VideoMetadataWork renumbered() => _work(
+      _tmdb,
+      '42',
+      seasons: <VideoMetadataSeason>[
+        _season(1, const <_Ep>[
+          (101, 'A1 new', null),
+          (102, 'A2', null),
+          (103, 'A3', null),
+        ]),
+        _season(2, const <_Ep>[(501, 'C1', null), (502, 'C2', null)]),
+        _season(3, const <_Ep>[(202, 'B2', null), (203, 'B3', null)]),
+      ],
+    );
+
+    const List<String> held = <String>[
+      'S1E1 A1 new ← null',
+      'S1E2 A2 ← book-1',
+      'S1E3 A3 ← null',
+      'S2E1 B1 ← book-0',
+      'S2E2 B2 ← null',
+      'S2E3 B3 ← null',
+    ];
+
+    Future<List<String>> notices(_Harness h) async => <String>[
+      for (final VideoSourceScrapeRunRow run
+          in await h.db.getVideoSourceScrapeRuns())
+        if (run.scope == kVideoEpisodePinNoticeScope)
+          for (final SourceScrapeIssue issue in decodeSourceScrapeReport(
+            run.summaryJson,
+          )!.warnings)
+            '${issue.workTitle}：${issue.message}',
+    ];
+
+    test('互联：认不出的季不写、没有重复的集、不推进时刻；清掉指定后同一份再落一次', () async {
+      final _Harness h = harness();
+      await prepare(h);
+      final int before =
+          (await h.db.getAllVideoMetadataWorks()).single.updatedAt;
+      const VideoMetadataWorkKey key = VideoMetadataWorkKey.collection(
+        name: 'Show',
+        collectionType: 'playlist',
+      );
+      final VideoMetadataWorkEntry entry = VideoMetadataWorkEntry(
+        key: key,
+        updatedAt: before + 1000,
+        lockedFields: const <String>[],
+        lookup: _lookup(_tmdb, '42', _tv),
+        work: renumbered(),
+      );
+      Future<int> land() async => (await applyRemoteVideoMetadata(
+        h.db,
+        <VideoMetadataWorkEntry>[entry],
+        onError: (Object error, StackTrace stack) =>
+            Error.throwWithStackTrace(error, stack),
+      )).applied;
+      Future<int?> target() async => (await localVideoMetadataTargets(
+        h.db,
+        <VideoMetadataWorkKey>[key],
+      ))[key];
+
+      for (int round = 0; round < 2; round++) {
+        expect(await land(), 1);
+        expect(await h.bindings(), held);
+        expect((await h.ratings())['book-0'], kUserVerifiedMatchRating);
+        expect(
+          (await h.db.getAllVideoMetadataWorks()).single.updatedAt,
+          before,
+        );
+      }
+      // 说一次就够，不是每次同步都记一条。
+      expect(
+        (await notices(h)).single,
+        allOf(contains('第 2、3 季没有更新'), contains('先清除指定')),
+      );
+
+      final int? pinned = await target();
+      expect(await target(), pinned);
+      await h.db.clearVideoEpisodeBindingOverride('book-0');
+      // 目标标识变了，按账会把这一份补拉回来。
+      expect(await target(), isNot(pinned));
+      expect(await land(), 1);
+      expect(await h.bindings(), <String>[
+        'S1E1 A1 new ← book-0',
+        'S1E2 A2 ← book-1',
+        'S1E3 A3 ← null',
+        'S2E1 C1 ← null',
+        'S2E2 C2 ← null',
+        'S3E1 B2 ← null',
+        'S3E2 B3 ← null',
+      ]);
+      expect(
+        (await h.db.getAllVideoMetadataWorks()).single.updatedAt,
+        before + 1000,
+      );
+      expect(await land(), 0);
+    });
+
+    test('互联：单条视频的目标标识也含它的指定，指定变了就补拉', () async {
+      final _Harness h = harness();
+      await prepare(h);
+      Future<int?> target(String uid) async {
+        final VideoMetadataWorkKey key = VideoMetadataWorkKey.book(uid);
+        return (await localVideoMetadataTargets(h.db, <VideoMetadataWorkKey>[
+          key,
+        ]))[key];
+      }
+
+      final int? pinned = await target('book-0');
+      final int? other = await target('book-1');
+      expect(await target('book-0'), pinned);
+      await h.pin('book-0', (2, 2));
+      final int? moved = await target('book-0');
+      expect(moved, isNot(pinned));
+      await h.db.clearVideoEpisodeBindingOverride('book-0');
+      expect(await target('book-0'), isNot(anyOf(pinned, moved)));
+      expect(await target('book-1'), other);
+    });
+
+    test('指定的那一集资料里没有：只留它那一行，别的多余季集照删', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await prepare(h);
+      await h.storeWith(
+        source,
+        _work(
+          _tmdb,
+          '42',
+          seasons: <VideoMetadataSeason>[
+            _season(1, const <_Ep>[(101, 'A1', null), (102, 'A2', null)]),
+          ],
+        ),
+        const <String, (int, int)>{},
+      );
+      expect(await h.bindings(), <String>[
+        'S1E1 A1 ← null',
+        'S1E2 A2 ← book-1',
+        'S2E1 B1 ← book-0',
+      ]);
+      expect(await notices(h), isEmpty);
+    });
+
+    test('资料源给同一集换了 id：集名没变就是同一集，新的集也写进来', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await prepare(h);
+      await h.storeWith(
+        source,
+        _work(
+          _tmdb,
+          '42',
+          seasons: <VideoMetadataSeason>[
+            _season(2, const <_Ep>[
+              (901, 'B1', null),
+              (902, 'B2', null),
+              (903, 'B3', null),
+              (904, 'B4', null),
+            ]),
+          ],
+        ),
+        const <String, (int, int)>{},
+      );
+      expect(await h.bindings(), <String>[
+        'S2E1 B1 ← book-0',
+        'S2E2 B2 ← null',
+        'S2E3 B3 ← null',
+        'S2E4 B4 ← null',
+      ]);
+      expect(await h.episodeIds(_tmdb.name), contains('901'));
+    });
+
+    test('只是号码的集名不算数：id 不同就认不出', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await prepare(h);
+      VideoMetadataWork named(int id) => _work(
+        _tmdb,
+        '42',
+        seasons: <VideoMetadataSeason>[
+          _season(2, <_Ep>[(id, 'Episode 1', null)]),
+        ],
+      );
+      await h.storeWith(source, named(201), const <String, (int, int)>{});
+      expect(await h.bindings(), <String>['S2E1 Episode 1 ← book-0']);
+      await h.storeWith(source, named(901), const <String, (int, int)>{});
+      expect(await h.episodeIds(_tmdb.name), <String>['201']);
+      expect(await notices(h), hasLength(1));
+    });
+
+    test('NFO：认不出就整份先不落，每次启动零写入；清掉指定后再索引就落', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await prepare(h);
+      final String folder = p.join(source.rootPath, 'Show');
+      await File(p.join(folder, 'tvshow.nfo')).writeAsString(
+        '<tvshow><title>From NFO</title>'
+        '<uniqueid type="tmdb" default="true">42</uniqueid></tvshow>',
+      );
+      for (final (String name, int season, int episode, String title)
+          in <(String, int, int, String)>[
+            ('Show - 01', 2, 1, 'Other'),
+            ('Show - 02', 1, 2, 'A2 nfo'),
+          ]) {
+        await File(p.join(folder, '$name.nfo')).writeAsString(
+          '<episodedetails><title>$title</title><season>$season</season>'
+          '<episode>$episode</episode></episodedetails>',
+        );
+      }
+      final int before = DateTime.now().millisecondsSinceEpoch - 60000;
+      await h.db.customStatement(
+        'UPDATE video_metadata_works SET updated_at = ?',
+        <Object?>[before],
+      );
+      Future<bool> index() => VideoSourceMetadataIndexer(h.db).index(source);
+      final List<String> rows = await h.bindings();
+      for (int round = 0; round < 2; round++) {
+        expect(await index(), isFalse);
+        expect(await h.bindings(), rows);
+        final VideoMetadataWorkRow work =
+            (await h.db.getAllVideoMetadataWorks()).single;
+        expect((work.title, work.updatedAt), ('Show', before));
+      }
+      expect((await notices(h)).single, contains('第 2 季没有更新'));
+
+      await h.db.clearVideoEpisodeBindingOverride('book-0');
+      expect(await index(), isTrue);
+      expect((await h.db.getAllVideoMetadataWorks()).single.title, 'From NFO');
+      expect(await h.bindings(), contains('S2E1 Other ← null'));
+      expect(await index(), isFalse);
+    });
+
+    test('确定没有它那一集的别的来源的文件只解绑，不照文件名去顶掉别人', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await prepare(h);
+      await h.db.clearVideoEpisodeBindingOverride('book-0');
+      final SourceLibraryRow other = await h.addSource();
+      await h.addFile(other, 'book-9', 'Show/Show - 02.mkv');
+      await h.db.rebindVideoEpisodeToBook(
+        workId: (await h.db.getAllVideoMetadataWorks()).single.id,
+        bookUid: 'book-9',
+        seasonNumber: 2,
+        episodeNumber: 3,
+      );
+      // book-1 还没绑上：它只是暂按文件名放，排在别的文件后面。
+      await h.db.customStatement(
+        "UPDATE video_metadata_episodes SET book_uid = NULL "
+        "WHERE book_uid = 'book-1'",
+      );
+      await VideoMetadataDatabaseStore(h.db).apply(
+        (await VideoSourceWorkPlanner(h.db).plan(source)).single,
+        renumbered(),
+        tentativeBooks: const <String>{'book-1'},
+        displacedBooks: const <String>{'book-9'},
+      );
+      expect(await h.placed(), <String, String>{
+        'book-0': 'S1E1',
+        'book-1': 'S1E2',
+      });
+    });
+
+    /// 只带 TMDB 交叉 id 的 NFO：与 MAL 身份说的不是一回事，也不矛盾。
+    Future<void> writeNfo(SourceLibraryRow source) =>
+        File(p.join(source.rootPath, 'Show', 'tvshow.nfo')).writeAsString(
+          '<tvshow><title>Show</title><plot>NFO plot</plot>'
+          '<uniqueid type="tmdb">7</uniqueid></tvshow>',
+        );
+
+    /// 两个来源共用的合集，MAL 主源：book-0、book-1 在 source，book-9 在 other。
+    Future<(SourceLibraryRow, SourceLibraryRow)> shared(_Harness h) async {
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[
+          _FileSpec('Show/Show S01E01.mkv'),
+          _FileSpec('Show/Show S01E02.mkv'),
+        ],
+        playlist: 'Show',
+        folder: '',
+      );
+      final SourceLibraryRow other = await h.addSource();
+      await h.addFile(other, 'book-9', 'Show/Show S01E03.mkv');
+      return (source, other);
+    }
+
+    VideoMetadataWork show(
+      VideoMetadataProviderKind provider,
+      String id, [
+      String mark = '',
+    ]) => _work(
+      provider,
+      id,
+      seasons: <VideoMetadataSeason>[
+        _season(1, <_Ep>[
+          (101, 'A1$mark', null),
+          (102, 'A2$mark', null),
+          (103, 'A3$mark', null),
+        ]),
+      ],
+    ).copyWith(plot: 'plot$mark');
+
+    List<_Provider> malAndTmdb() => <_Provider>[
+      _Provider(_mal, <VideoMetadataWork>[show(_mal, '42')]),
+      _Provider(_tmdb, <VideoMetadataWork>[show(_tmdb, '7')]),
+    ];
+
+    /// 首季 42、续作 43，集名与简介带 [mark]。
+    List<_Provider> marked(String mark) => <_Provider>[
+      _Provider(_mal, <VideoMetadataWork>[
+        show(_mal, '42', mark),
+        _work(
+          _mal,
+          '43',
+          title: 'Show 2nd Season',
+          seasons: <VideoMetadataSeason>[
+            _season(1, <_Ep>[(201, 'W1$mark', null)]),
+          ],
+        ),
+      ]),
+      _Provider(_tmdb, <VideoMetadataWork>[
+        _work(
+          _tmdb,
+          '7',
+          seasons: <VideoMetadataSeason>[
+            _season(1, <_Ep>[
+              (101, 'A1$mark', null),
+              (102, 'A2$mark', null),
+              (103, 'A3$mark', null),
+              (201, 'W1$mark', null),
+            ]),
+          ],
+        ).copyWith(plot: 'plot$mark'),
+      ]),
+    ];
+
+    test('一批里后一个来源沿用认出来的作品，不当成用户这次的指定去否定它的 NFO', () async {
+      final _Harness h = harness();
+      final (SourceLibraryRow source, SourceLibraryRow other) = await shared(h);
+      await writeNfo(other);
+      await h.scrape(
+        source,
+        primary: _mal,
+        hashing: false,
+        providers: malAndTmdb(),
+        then: <SourceLibraryRow>[other],
+      );
+      expect(h.notes, isNot(contains(contains('作品身份不一致'))));
+      expect(
+        (await h.db.getAllVideoMetadataWorks()).single.overview,
+        'NFO plot',
+      );
+    });
+
+    test('途中改了指定要重算：认出来的作品同样不去否定 NFO', () async {
+      final _Harness h = harness();
+      final (SourceLibraryRow source, _) = await shared(h);
+      await writeNfo(source);
+      Future<void> scrape({Future<void> Function()? during}) => h.scrape(
+        source,
+        primary: _mal,
+        hashing: false,
+        providers: malAndTmdb(),
+        during: during,
+      );
+      await scrape();
+      h.log.clear();
+      await scrape(during: () => h.pin('book-0', (1, 3)));
+      expect(
+        h.log.where((String request) => request == 'mal.fetch tv 42'),
+        hasLength(2),
+      );
+      expect(h.notes, isNot(contains(contains('作品身份不一致'))));
+      expect(
+        (await h.db.getAllVideoMetadataWorks()).single.overview,
+        'NFO plot',
+      );
+    });
+
+    test('一批里两个来源语言不同：整张卡片用先刮的那个来源的语言', () async {
+      final _Harness h = harness();
+      final (SourceLibraryRow source, SourceLibraryRow other) = await shared(h);
+      // 续作只有 other 里有：先刮 source 时没问过，轮到 other 才去取。
+      await h.addFile(other, 'book-10', 'Show/Show S02E01.mkv');
+      for (final (SourceLibraryRow of, String locale)
+          in <(SourceLibraryRow, String)>[(source, 'en'), (other, 'ja')]) {
+        await h.db.customStatement(
+          'UPDATE video_source_scrape_settings SET metadata_locale = ? '
+          'WHERE source_id = ?',
+          <Object?>[locale, of.id],
+        );
+      }
+      for (final (SourceLibraryRow first, SourceLibraryRow second, String mark)
+          in <(SourceLibraryRow, SourceLibraryRow, String)>[
+            (source, other, ' en'),
+            (other, source, ' ja'),
+          ]) {
+        await h.scrape(
+          first,
+          primary: _mal,
+          fribb: _fribbCours,
+          hashing: false,
+          providers: marked(''),
+          localized: <String, List<_Provider>>{
+            for (final String locale in <String>['en', 'ja'])
+              locale: marked(' $locale'),
+          },
+          then: <SourceLibraryRow>[second],
+        );
+        expect(
+          (await h.db.getAllVideoMetadataWorks()).single.overview,
+          'plot$mark',
+        );
+        expect(await h.bindings(), <String>[
+          'S1E1 A1$mark ← book-0',
+          'S1E2 A2$mark ← book-1',
+          'S1E3 A3$mark ← book-9',
+          'S2E1 W1$mark ← book-10',
+        ]);
+      }
+    });
+
+    for (final bool batched in <bool>[true, false]) {
+      test('别的来源绑着续作：${batched ? '同一批' : '分开'}后刮只有首季的来源，续作那一季不被删', () async {
+        final _Harness h = harness();
+        final (SourceLibraryRow source, SourceLibraryRow other) = await shared(
+          h,
+        );
+        await h.addFile(other, 'book-10', 'Show/Show S02E01.mkv');
+        Future<void> scrape(
+          SourceLibraryRow of, [
+          List<SourceLibraryRow> then = const <SourceLibraryRow>[],
+        ]) => h.scrape(
+          of,
+          primary: _mal,
+          fribb: _fribbCours,
+          hashing: false,
+          providers: marked(''),
+          then: then,
+        );
+        if (batched) {
+          await scrape(other, <SourceLibraryRow>[source]);
+        } else {
+          await scrape(other);
+          await scrape(source);
+        }
+        expect(await h.bindings(), <String>[
+          'S1E1 A1 ← book-0',
+          'S1E2 A2 ← book-1',
+          'S1E3 A3 ← book-9',
+          'S2E1 W1 ← book-10',
+        ]);
+      });
+    }
+
+    test('清掉指定后先刮别的来源：「指定撤掉了」不能洗掉，轮到它时重新判定', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await prepare(h);
+      final SourceLibraryRow other = await h.addSource();
+      await h.addFile(other, 'book-9', 'Show/Show S01E03.mkv');
+      Future<void> scrape(SourceLibraryRow of) => h.scrape(
+        of,
+        primary: _tmdb,
+        hashing: false,
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(
+              _tmdb,
+              '42',
+              seasons: <VideoMetadataSeason>[
+                _season(1, const <_Ep>[
+                  (101, 'A1', null),
+                  (102, 'A2', null),
+                  (103, 'A3', null),
+                ]),
+                _season(2, const <_Ep>[
+                  (201, 'B1', null),
+                  (202, 'B2', null),
+                  (203, 'B3', null),
+                ]),
+              ],
+            ),
+          ]),
+        ],
+      );
+      await scrape(source);
+      expect((await h.placed())['book-0'], 'S2E1');
+      await h.db.clearVideoEpisodeBindingOverride('book-0');
+      await scrape(other);
+      expect((await h.placed())['book-0'], 'S2E1');
+      expect((await h.ratings())['book-0'], kReleasedVideoMatchRating);
+      await scrape(source);
+      expect((await h.placed())['book-0'], 'S1E1');
+      expect((await h.ratings())['book-0'], isNull);
+    });
   });
 }
 
@@ -883,6 +1537,8 @@ void _renumberedInvariants(_Harness Function() harness) {
       bool tmdbDown = false,
       Set<int> entriesDown = const <int>{},
       Future<void> Function()? during,
+      bool automatic = false,
+      List<SourceLibraryRow> then = const <SourceLibraryRow>[],
     }) {
       final int first = primary == _anidb ? 100 : 42;
       VideoMetadataWork entry(int index, List<_Ep> own) => _work(
@@ -902,7 +1558,8 @@ void _renumberedInvariants(_Harness Function() harness) {
       return h.scrape(
         source,
         primary: primary,
-        confirmed: _lookup(primary, '$first', _tv),
+        confirmed: automatic ? null : _lookup(primary, '$first', _tv),
+        then: then,
         fribb: primary == _bangumi ? null : _fribbSplit(listed),
         malIds: const <int>{42},
         hashing: hashing,
@@ -1044,7 +1701,156 @@ void _renumberedInvariants(_Harness Function() harness) {
         }
       });
 
+      /// 同上，这两个文件在另一个来源里。
+      Future<SourceLibraryRow> addOtherSource(_Harness h) async {
+        final SourceLibraryRow other = await h.addSource();
+        await addOthers(h, other);
+        return other;
+      }
+
+      test('$label：同一合集里别的来源刮出新编号，这个来源的绑定也跟着换', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        final SourceLibraryRow other = await addOtherSource(h);
+        for (final SourceLibraryRow scraped in <SourceLibraryRow>[
+          other,
+          other,
+          source,
+          other,
+        ]) {
+          await scrape(h, scraped, primary, hashing: hashing);
+          await expectBound(h, 'S2E1', 'T3-1');
+          if (pinned) expect(await h.pinRow('book-0'), (2, 1));
+          expect(
+            await h.bindings(),
+            containsAll(<String>[
+              'S1E2 T1-2 ← book-1',
+              'S2E2 T3-2 ← book-2',
+              'S3E1 T1-13 ← book-3',
+            ]),
+          );
+        }
+      });
+
+      test('$label：一批刮两个来源，后一个用现成的结果，不重取', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        final SourceLibraryRow other = await addOtherSource(h);
+        await scrape(h, other, primary, hashing: hashing);
+        if (pinned) await h.pin('book-3', (3, 2));
+        Future<int> requests(List<SourceLibraryRow> then) async {
+          h.log.clear();
+          await scrape(
+            h,
+            other,
+            primary,
+            hashing: hashing,
+            automatic: true,
+            then: then,
+          );
+          await expectBound(h, 'S2E1', 'T3-1');
+          expect(
+            await h.bindings(),
+            containsAll(<String>[
+              'S1E2 T1-2 ← book-1',
+              'S2E2 T3-2 ← book-2',
+              pinned ? 'S3E2 T1-14 ← book-3' : 'S3E1 T1-13 ← book-3',
+            ]),
+          );
+          return h.log.length;
+        }
+
+        final int alone = await requests(const <SourceLibraryRow>[]);
+        expect(alone, greaterThan(0));
+        expect(await requests(<SourceLibraryRow>[source]), alone);
+      });
+
+      test('$label：一批刮两个来源，后一个的新文件按它自己的编号落', () async {
+        final _Harness h = harness();
+        final SourceLibraryRow source = await prepare(h, 3);
+        await addOthers(h, source);
+        await scrape(h, source, primary, hashing: hashing);
+        final SourceLibraryRow other = await h.addSource();
+        await h.addFile(other, 'book-4', 'Show/Show S03E03.mkv');
+        await h.addFile(other, 'book-5', 'Show/Show S01E14.mkv');
+        await scrape(
+          h,
+          source,
+          primary,
+          hashing: hashing,
+          automatic: true,
+          then: <SourceLibraryRow>[other],
+        );
+        await expectBound(h, 'S2E1', 'T3-1');
+        expect(
+          await h.bindings(),
+          containsAll(<String>[
+            'S2E2 T3-2 ← book-2',
+            'S2E3 T3-3 ← book-4',
+            'S3E1 T1-13 ← book-3',
+            'S3E2 T1-14 ← book-5',
+          ]),
+        );
+      });
+
       if (pinned) {
+        test('$label：别的来源的指定暂时没绑上，换编号时指定行也改写', () async {
+          final _Harness h = harness();
+          await prepare(h, 3);
+          final SourceLibraryRow other = await addOtherSource(h);
+          await h.db.unbindVideoMetadataEpisodes(<String>['book-0']);
+          await scrape(h, other, primary, hashing: hashing);
+          expect(await h.pinRow('book-0'), (2, 1));
+          await expectBound(h, 'S2E1', 'T3-1');
+        });
+
+        test('$label：直接落的卡片换了编号、又没有可比的 id，那一季不写', () async {
+          final _Harness h = harness();
+          final SourceLibraryRow source = await prepare(h, 3);
+          await scrape(h, source, primary, hashing: hashing);
+          VideoMetadataSeason bare(int season, String from, int count) =>
+              _season(season, <_Ep>[
+                for (int e = 1; e <= count; e++) (0, '$from-$e', null),
+              ]);
+          Future<void> land(List<VideoMetadataSeason> seasons) => h.storeWith(
+            source,
+            _work(primary, primary == _anidb ? '100' : '42', seasons: seasons),
+            const <String, (int, int)>{},
+          );
+          // 对面按条目编号：第 3 季在它的第 2 季，它的第 3 季是首季后半。
+          await land(<VideoMetadataSeason>[
+            bare(1, 'N1', 12),
+            bare(2, 'N3', 3),
+            bare(3, 'N1b', 12),
+          ]);
+          List<String> rows = await h.bindings();
+          expect(rows, contains('S3E1 T3-1 ← book-0'));
+          expect(rows, isNot(contains(contains('N1b'))));
+          expect(rows, contains('S1E2 N1-2 ← book-1'));
+          expect((await h.ratings())['book-0'], kUserVerifiedMatchRating);
+          // 那一季整个没提到，也不能当成没有。
+          await land(<VideoMetadataSeason>[bare(1, 'N1', 12)]);
+          rows = await h.bindings();
+          expect(rows, contains('S3E1 T3-1 ← book-0'));
+          expect(await h.pinRow('book-0'), (3, 1));
+        });
+
+        test('$label：改绑时被挤走的文件，它的指定还是那一集', () async {
+          final _Harness h = harness();
+          final SourceLibraryRow source = await prepare(h, 3);
+          await addOthers(h, source);
+          await scrape(h, source, primary, hashing: hashing);
+          // 旧版本留下的样子：换过编号，指定行还是旧号。
+          await h.db.moveVideoEpisodePins(const <String, (int, int)>{
+            'book-0': (3, 1),
+          });
+          await h.pin('book-1', (2, 1));
+          expect(await h.pinRow('book-0'), (2, 1));
+          await h.pin('book-1', (1, 5));
+          await scrape(h, source, primary, hashing: hashing);
+          await expectBound(h, 'S2E1', 'T3-1');
+        });
+
         test('$label：换编号时指定行一起改写，旧编号上另有内容也不认它', () async {
           final _Harness h = harness();
           final SourceLibraryRow source = await prepare(h, 3);

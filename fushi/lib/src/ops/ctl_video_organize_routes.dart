@@ -1,8 +1,10 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show kUserVerifiedMatchRating;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
@@ -323,6 +325,7 @@ Future<bool> restoreVideoEpisodePin(
     }
     // 执行后卡片换过编号：旧指定按内容找回那一集，那一集已不在卡片上就不恢复。
     (int, int)? previous = _pairOf(before['override']);
+    int? previousRow;
     final VideoEpisodeRef? ref = VideoEpisodeRef.fromJson(
       before['overrideRef'],
     );
@@ -330,6 +333,7 @@ Future<bool> restoreVideoEpisodePin(
       final VideoEpisodePlace? found = await db.findVideoEpisode(ref);
       if (found == null) return false;
       previous = found.key;
+      previousRow = found.rowId;
     }
     if (previous == null) {
       await db.clearVideoEpisodeBindingOverride(bookUid);
@@ -339,6 +343,17 @@ Future<bool> restoreVideoEpisodePin(
         seasonNumber: previous.$1,
         episodeNumber: previous.$2,
       );
+    }
+    if (written == null && previousRow != null) {
+      // 清除指定时抹掉了那一集「按指定绑的」标记，还绑着它就补回来。
+      await (db.update(db.videoMetadataEpisodes)..where(
+            (tbl) => tbl.id.equals(previousRow!) & tbl.bookUid.equals(bookUid),
+          ))
+          .write(
+            const VideoMetadataEpisodesCompanion(
+              anidbMatchRating: Value<String?>(kUserVerifiedMatchRating),
+            ),
+          );
     }
     if (written == null || rows is! List) return true;
     final int now = DateTime.now().millisecondsSinceEpoch;
