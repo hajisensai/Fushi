@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "version": "3.4.2-debug.40343",
-  "tag": "v3.4.2-debug.40343+62af789",
+  "version": "3.4.2-debug.40369",
+  "tag": "v3.4.2-debug.40369+ba104f1",
   "channel": "debug",
   "prerelease": true,
-  "releaseSequence": 40343,
-  "notes": "Automated release-signed debug-channel build from develop @ 62af789. Push releases are always prerelease and never Latest.",
+  "releaseSequence": 40369,
+  "notes": "Automated desktop debug-channel build from develop @ ba104f1. Push releases are always prerelease and never Latest.",
   "assets": [
     {
       "name": "fushi-3.4.2-debug.40338-ios.ipa",
@@ -48,16 +48,6 @@
       "dbSchemaVersion": 192
     },
     {
-      "name": "fushi-3.4.2-debug.40338-windows-setup.exe",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40338-windows-setup.exe",
-      "releaseSequence": 40338,
-      "tag": "v3.4.2-debug.40338+f110941",
-      "version": "3.4.2-debug.40338",
-      "size": 316508952,
-      "sha256": "c1a80f3009bf461d33cd326e0081f065702a160a43918323a8cc31b691fc41af",
-      "dbSchemaVersion": 192
-    },
-    {
       "name": "fushi-3.4.2-debug.40343-62af789-debug.apk",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40343-62af789-debug.apk",
       "releaseSequence": 40343,
@@ -65,6 +55,16 @@
       "version": "3.4.2-debug.40343",
       "size": 308978809,
       "sha256": "429174f864f1faae91e1ffd5b2018498a68747920da62b31d76f071a22efedd4",
+      "dbSchemaVersion": 192
+    },
+    {
+      "name": "fushi-3.4.2-debug.40369-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40369-windows-setup.exe",
+      "releaseSequence": 40369,
+      "tag": "v3.4.2-debug.40369+ba104f1",
+      "version": "3.4.2-debug.40369",
+      "size": 316499408,
+      "sha256": "dbdbab1702b0c0aa97d86ed85e8fc95a0f09ac75f128075ef836b14ac3f7062b",
       "dbSchemaVersion": 192
     }
   ]
