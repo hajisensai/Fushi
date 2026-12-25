@@ -1,0 +1,14 @@
+## BUG-6786 · 与平台无关的测试被钉在 Windows，合并门收尾只能在本机一批批跑
+- **报告**：2026-12-25（用户：合并门收尾约 46 组只能在本机跑，要从根源改成任何机器都能跑）
+- **真实性**：✅ 真 bug。305 个套件被要求在 Windows 上跑，其中 186 个的断言与平台无关；最近一轮门里这 305 个在本机共占约 3620 秒。
+- **根因**：
+  - 派发判定太宽：`fushi/tool/test_flow/dist_plan.dart`（`scanSuiteRequirement` 的 `gated`，约 448 行）把用例里任何一处 `Platform.isWindows` 都当成「这个平台另有断言」，连 `runInShell: Platform.isWindows`、同名程序加不加 `.exe`、PATH 分隔符，以及「本平台上什么也不做」的检查也算。138 个文件只因此被钉，测试本身不用改。
+  - 写法绑死平台：测试手抄找 bash / node 的函数，用 Windows 命令当占位进程、写死盘符；产品代码直接读 `Platform.isWindows`，没有入口让别的平台走到同一分支。
+  - 少数用例真依赖 Windows，却和几十条无关用例同在一个文件，整份跟着被钉。
+- **[x] ① 已修复** —
+  - 判定规则：只拼写宿主写法的检查、本平台上不做事的检查不再钉平台；需要编译 Java 的套件登记成 `jdk` 能力，不靠平台猜。
+  - 测试：公用的 `resolveBash()` / `resolveNodeExecutable()` / `host_commands.dart`；盘符换成宿主自己的根；游戏库菜单、语音 Hook、GameInput 提示、全局查词、磁盘满错误码的平台判断可注入（默认行为不变），两种平台的断言在任一机器上都跑。
+  - 真依赖 Windows 的用例拆到 `dist_worker_windows_test`、`heavy_entry_windows_test`、`tool_windows_branches_test`、`native_libs_ps1_windows_test`，断言一条不少。
+  - 移过去才露出来的两处静默跳过：横排翻页几何测量在字体较窄的机器上文字不够 40 栏（`tool/reader_pitch_headless/horizontal_pitch_harness.mjs`），改成补文字补到有 40 栏；`dist_worker_watch_test` 的 SIGPIPE 用例在继承了忽略信号的机器上跳过，改成先复位信号再测。
+- **[x] ② 已加自动化测试**：`fushi/test/tools/dist_plan_test.dart` 新增两条规则与 `jdk` 的正负例；撤掉任一条规则，对应用例变红。
+- **备注**：`dist_plan.dart` 在调度器行为指纹内，合并时要升 `kSchedGeneration`（新能力写的是 `since: 72`，两者须一致）并重记指纹；在那之前 `sched_protocol_test` 的指纹用例会红。

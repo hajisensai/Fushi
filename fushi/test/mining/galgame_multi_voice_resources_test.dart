@@ -60,6 +60,7 @@ void main() {
       setFfmpegBackendForTesting(backend);
       final EngineHookGalAudioSource source = EngineHookGalAudioSource(
         injectorPath: '',
+        voiceDumpSupported: true,
         voiceDumpIndex: index,
       );
       final Uint8List? bytes = await source.grabPairedVoiceBytes(
@@ -84,7 +85,7 @@ void main() {
       await index.stopSession();
       await root.delete(recursive: true);
     }
-  }, skip: !Platform.isWindows);
+  });
 
   test('Ogg Opus voice reaches event lookup, preview and mining', () async {
     final Directory root = await Directory.systemTemp.createTemp(
@@ -106,6 +107,7 @@ void main() {
       setFfmpegBackendForTesting(backend);
       final EngineHookGalAudioSource source = EngineHookGalAudioSource(
         injectorPath: '',
+        voiceDumpSupported: true,
         voiceDumpIndex: index,
       );
       expect(
@@ -140,7 +142,7 @@ void main() {
       await index.stopSession();
       await root.delete(recursive: true);
     }
-  }, skip: !Platform.isWindows);
+  });
 
   test('Tyrano DOM 语音：落盘后不进 native 配对，伴音只认同组，m4a 可取，prune 照常清', () async {
     final Directory root = await Directory.systemTemp.createTemp(
@@ -158,6 +160,7 @@ void main() {
       setFfmpegBackendForTesting(backend);
       final EngineHookGalAudioSource source = EngineHookGalAudioSource(
         injectorPath: '',
+        voiceDumpSupported: true,
         voiceDumpIndex: index,
       );
       final String? primary = await source.storeDomVoiceResource(
@@ -235,7 +238,7 @@ void main() {
       await index.stopSession();
       await root.delete(recursive: true);
     }
-  }, skip: !Platform.isWindows);
+  });
 
   group('Tyrano DOM 语音文件名', () {
     test('解析 fushi_domvoice 组标记；畸形标记不降级成时间候选', () {

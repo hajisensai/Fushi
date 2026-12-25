@@ -17,7 +17,7 @@ import 'package:test/test.dart';
 
 /// 当前平台分隔符的绝对路径（分类器按 `p.split` 切目录段）。
 String _nativePath(List<String> segments) =>
-    p.joinAll(<String>[if (Platform.isWindows) r'D:\' else '/', ...segments]);
+    p.joinAll(<String>[p.rootPrefix(p.current), ...segments]);
 
 const String _dir = '[Nekomoe kissaten] Tonikaku Kawaii';
 

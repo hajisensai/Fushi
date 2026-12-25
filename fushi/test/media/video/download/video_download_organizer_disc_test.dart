@@ -1,15 +1,14 @@
 // BUG-4245：下载整理器认原盘（BDMV / VIDEO_TS / .iso），整盘平移、不拆。
-import 'dart:io';
 
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
 import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-final String _localRoot = Platform.isWindows
-    ? r'C:\Media\Downloads'
-    : '/Media/Downloads';
+/// 本机盘的根（Windows 是当前盘符，POSIX 是 `/`）下的绝对路径。
+final String _localRoot = p.join(p.rootPrefix(p.current), 'Media', 'Downloads');
 
 VideoOrganizationPlan _plan(
   List<String> names, {

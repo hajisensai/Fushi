@@ -10,22 +10,12 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_worker_config.dart'
     show kDistExitMarker, kDistSweptMarker, kDistTmpGoneMarker;
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/dist_worker_scripts.dart';
 
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
 const String _runB = '20261025-120001-bbbb';
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  // <Git>/mingw64/libexec/git-core -> <Git>/bin/bash.exe
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 void main() {
   test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
@@ -66,7 +56,7 @@ void main() {
   late String bash;
 
   setUp(() {
-    bash = _bash();
+    bash = resolveBash();
     home = Directory.systemTemp.createTempSync('dist_shim_');
     // Room for the checkout lock regardless of the test machine's disk.
     File('${home.path}/limits').writeAsStringSync('MIN_FREE_DISK_GB=0\n');

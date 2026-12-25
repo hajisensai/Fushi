@@ -221,6 +221,14 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     directOnly: true,
     since: 69,
   ),
+  // The suites that compile the app's Java sources: `java` is started from
+  // the same JDK, so the compiler alone tells whether it is there.
+  DistHostExecutable(
+    capability: 'jdk',
+    programs: <String>{'javac'},
+    viaScripts: false,
+    since: 72,
+  ),
   DistHostExecutable(
     capability: 'dbus-daemon',
     programs: <String>{'dbus-daemon'},
@@ -402,6 +410,10 @@ class SuiteRequirement {
 /// cannot evaluate keeps the old rule for the platform checks in it
 /// (dist_platform_gate_guard_test.dart keeps those from appearing).
 ///
+/// A check that only spells a program's name or a PATH the host's way pins to
+/// nothing ([_hostSpellingChecks]), and neither does one that keeps something
+/// from running on the platform it names ([_idleSideChecks]).
+///
 /// Only code counts, never the text of a string or a comment (2026-11-30:
 /// sched_dist_job_test writes a fixture file containing a Linux test-on
 /// annotation and was pinned to Linux by it): the source is tokenized
@@ -434,6 +446,10 @@ SuiteRequirement scanSuiteRequirement(
     // A check whose value is the same on every worker platform cannot tell
     // the platforms apart, so it pins to none of them (BUG-5917).
     ..._platformInvariantChecks(toks),
+    // Nor can one that only spells how this host names the same thing.
+    ..._hostSpellingChecks(toks),
+    // Nor one its platform does nothing under.
+    ..._idleSideChecks(toks),
   };
   for (int i = 0; i + 2 < toks.length; i++) {
     if (gated.contains(i)) continue;
@@ -721,6 +737,183 @@ Set<int> _platformInvariantChecks(List<_Tok> toks) {
         out.addAll(words);
       }
       i = k > i ? k : i + 1;
+    }
+  }
+  return out;
+}
+
+/// The token indices (of the `Platform` word) of platform checks that only
+/// spell how the host names one and the same thing for a launch, so that the
+/// suite does and asserts the same on every platform:
+///
+/// - `runInShell: Platform.isWindows`;
+/// - `Platform.isWindows ? 'node.exe' : 'node'`, lists of such names and
+///   `'$sdk/bin/dart${Platform.isWindows ? '.exe' : ''}'`: every literal of
+///   both arms is the same program once `.exe` is taken off;
+/// - `Platform.isWindows ? ';' : ':'`, the separator of a PATH.
+///
+/// 2026-12-25: this file-name spelling alone tied some 120 suites that run
+/// popup.js / reader scripts in node to Windows, and a merge gate waited for
+/// the one machine that runs those. Anything else an arm holds (a path, an
+/// error code, a call, a matcher) is a difference in what is tested and pins
+/// as before; so does a choice written inside an `expect(...)`, which says
+/// what the code under test answers here.
+Set<int> _hostSpellingChecks(List<_Tok> toks) {
+  const Set<String> hosts = <String>{'isWindows', 'isMacOS', 'isLinux'};
+  bool check(int i) =>
+      i + 2 < toks.length &&
+      toks[i].isWord('Platform') &&
+      toks[i + 1].isPunct('.') &&
+      hosts.contains(toks[i + 2].text);
+
+  // The literals of the arm at [i] into [names], the checks it is itself
+  // chosen by into [used]; the index after it, or null for any other arm.
+  int? arm(int i, List<String> names, List<int> used) {
+    if (i >= toks.length) return null;
+    final int from = toks[i].isPunct('!') ? i + 1 : i;
+    if (check(from)) {
+      if (from + 3 >= toks.length || !toks[from + 3].isPunct('?')) return null;
+      final int? then = arm(from + 4, names, used);
+      if (then == null || then >= toks.length || !toks[then].isPunct(':')) {
+        return null;
+      }
+      used.add(from);
+      return arm(then + 1, names, used);
+    }
+    if (toks[i].string case final String one) {
+      names.add(one);
+      return i + 1;
+    }
+    int k = toks[i].isWord('const') ? i + 1 : i;
+    if (k + 2 < toks.length &&
+        toks[k].isPunct('<') &&
+        toks[k + 1].isWord('String') &&
+        toks[k + 2].isPunct('>')) {
+      k += 3;
+    }
+    if (k >= toks.length || !toks[k].isPunct('[')) return null;
+    for (k++; k < toks.length && !toks[k].isPunct(']'); k++) {
+      if (toks[k].string case final String one) {
+        names.add(one);
+      } else if (!toks[k].isPunct(',')) {
+        return null;
+      }
+    }
+    return k + 1;
+  }
+
+  bool sameThing(List<String> names) {
+    if (names.toSet().difference(const <String>{';', ':'}).isEmpty) {
+      return names.length == 2;
+    }
+    String program(String s) {
+      final String last = s.split(RegExp(r'[/\\]')).last;
+      return last.endsWith('.exe') ? last.substring(0, last.length - 4) : last;
+    }
+
+    return names.any((String s) => s.endsWith('.exe')) &&
+        names.map(program).toSet().length == 1;
+  }
+
+  // Inside the parentheses of an `expect(` of the same statement.
+  bool asserted(int i) {
+    int depth = 0;
+    for (int k = i - 1; k > 0; k--) {
+      final _Tok t = toks[k];
+      if (t.isPunct(')') || t.isPunct(']') || t.isPunct('}')) depth++;
+      if (t.isPunct('(') || t.isPunct('[') || t.isPunct('{')) {
+        if (depth > 0) {
+          depth--;
+        } else if (t.isPunct('(') && toks[k - 1].text.startsWith('expect')) {
+          return true;
+        }
+      }
+      if (depth == 0 && t.isPunct(';')) return false;
+    }
+    return false;
+  }
+
+  final Set<int> out = <int>{};
+  for (int i = 0; i < toks.length; i++) {
+    if (!check(i) || out.contains(i)) continue;
+    if (i > 1 &&
+        toks[i - 1].isPunct(':') &&
+        toks[i - 2].isWord('runInShell') &&
+        i + 3 < toks.length &&
+        (toks[i + 3].isPunct(',') || toks[i + 3].isPunct(')'))) {
+      out.add(i);
+      continue;
+    }
+    final int start = i > 0 && toks[i - 1].isPunct('!') ? i - 1 : i;
+    // The whole condition: not the tail of `a && Platform.isWindows ? ...`.
+    if (start > 0 &&
+        (toks[start - 1].isPunct('&') || toks[start - 1].isPunct('|'))) {
+      continue;
+    }
+    final List<String> names = <String>[];
+    final List<int> used = <int>[];
+    final int? end = arm(start, names, used);
+    if (end == null || !sameThing(names) || asserted(i)) continue;
+    // Both arms are the value itself, not the start of a longer expression.
+    if (end < toks.length &&
+        !(toks[end].punct && ',;)]}'.contains(toks[end].text))) {
+      continue;
+    }
+    out.addAll(used);
+  }
+  return out;
+}
+
+/// The token indices (of the `Platform` word) of platform checks that only
+/// keep something from running on the platform they name, so that a run there
+/// is the one that shows least:
+///
+/// - `if (!Platform.isWindows) ...` with no `else` and nothing in it that
+///   leaves (`return`, `throw`, ...): the others do the same and that on top;
+/// - `if (Platform.isWindows) return;`: the rest of the test is the others'.
+///
+/// 2026-12-25: a `chmod +x` or a file mode checked off Windows pinned the file
+/// to Windows, the one place where neither ran.
+Set<int> _idleSideChecks(List<_Tok> toks) {
+  const Set<String> leaves = <String>{
+    'return',
+    'break',
+    'continue',
+    'throw',
+    'rethrow',
+    'fail',
+    'markTestSkipped',
+  };
+  final Set<int> out = <int>{};
+  for (int i = 0; i + 6 < toks.length; i++) {
+    if (!toks[i].isWord('if') || !toks[i + 1].isPunct('(')) continue;
+    final bool not = toks[i + 2].isPunct('!');
+    final int at = not ? i + 3 : i + 2;
+    if (at + 4 >= toks.length ||
+        !_isPlatformCheck(toks, at) ||
+        !toks[at + 2].text.startsWith('is') ||
+        !toks[at + 3].isPunct(')')) {
+      continue;
+    }
+    final int from = at + 4;
+    final bool block = toks[from].isPunct('{');
+    final int end = block ? _closing(toks, from) : _valueEnd(toks, from);
+    if (end < 0 || end >= toks.length) continue;
+    // Past the `}` or the `;`; an element of a collection ends at its comma
+    // or bracket, and an `else` of one stands inside the value just read.
+    final int next = block || toks[end].isPunct(';') ? end + 1 : end;
+    if (next < toks.length && toks[next].isWord('else')) continue;
+    final List<_Tok> body = toks.sublist(block ? from + 1 : from, end);
+    if (not) {
+      if (!body.any(
+        (_Tok t) => t.isWord('else') || leaves.any((String w) => t.isWord(w)),
+      )) {
+        out.add(at);
+      }
+    } else if (body.isNotEmpty &&
+        body.first.isWord('return') &&
+        (body.length == 1 || body.length == 2 && body[1].isPunct(';'))) {
+      out.add(at);
     }
   }
   return out;

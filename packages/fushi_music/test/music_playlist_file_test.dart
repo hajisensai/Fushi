@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 /// 经真原生库：`ffm_playlist_parse` 与本地扫描里的播放列表记录（kind 4）。原生库是硬依赖：
@@ -23,7 +24,8 @@ String _sep(String p) => p.replaceAll('/', Platform.pathSeparator);
 
 void main() {
   test('parseMusicPlaylistFile：列表名、相对条目按目录拼、网络地址原样', () {
-    final String base = Platform.isWindows ? r'D:\Music\Lists' : '/music/Lists';
+    final String music = p.join(p.rootPrefix(p.current), 'Music');
+    final String base = p.join(music, 'Lists');
     final MusicPlaylistFile f = parseMusicPlaylistFile(
       Uint8List.fromList(
         utf8.encode(
@@ -35,7 +37,7 @@ void main() {
     );
     expect(f.name, 'Drive');
     expect(f.entries, <String>[
-      Platform.isWindows ? r'D:\Music\Album\x.flac' : '/music/Album/x.flac',
+      p.join(music, 'Album', 'x.flac'),
       'https://example.com/s.mp3',
     ]);
   });

@@ -29,7 +29,11 @@ import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
 import '../../tool/test_flow/dist_plan.dart'
-    show DistPlatform, kDistHostExecutables, kDistRestartManager;
+    show
+        DistPlatform,
+        distHostPlatform,
+        kDistHostExecutables,
+        kDistRestartManager;
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_history.dart' show heavyPadMb;
 
@@ -4284,7 +4288,7 @@ void main() {
       // verdict was cached from before the failure and the re-check
       // ignored platforms.
       final DistPlatform elsewhere = DistPlatform.values.firstWhere(
-        (DistPlatform p) => p != _here(),
+        (DistPlatform p) => p != distHostPlatform(),
       );
       final _FakeRemote only = _FakeRemote('only', platform: elsewhere)
         ..autoInfra = 'take: PathNotFoundException';
@@ -4876,7 +4880,7 @@ void main() {
       // A platform this machine is not: on a Linux host (CI) a Linux-only
       // unit would simply run here and never be unplaceable.
       final DistPlatform elsewhere = DistPlatform.values.firstWhere(
-        (DistPlatform p) => p != _here(),
+        (DistPlatform p) => p != distHostPlatform(),
       );
       final _FakeRemote r1 = _FakeRemote('r1', platform: elsewhere)
         ..memTotalMb = 16384;
@@ -5626,13 +5630,6 @@ Duration? _noEta(
 }) => null;
 
 /// Polls [cond] until it holds (or fails the test after [timeout]).
-/// This machine's platform, as the daemon names its own node's.
-DistPlatform _here() => Platform.isWindows
-    ? DistPlatform.windows
-    : Platform.isMacOS
-    ? DistPlatform.macos
-    : DistPlatform.linux;
-
 Future<void> _until(
   bool Function() cond, {
   Duration timeout = const Duration(seconds: 10),
