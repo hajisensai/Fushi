@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,6 +12,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart' show kAiCustomPresetId;
 import 'package:fushi_engine/ai/ai_video_search_assistant.dart'
     show AiClientFactory;
 import 'package:fushi_engine/media/external_provider.dart';
+import 'package:fushi_engine/media/video/jimaku_client.dart' show JimakuClient;
 import 'package:fushi_engine/media/video/jimaku_subtitle_provider.dart'
     show JimakuVideoSubtitleProvider;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
@@ -21,6 +23,9 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
     show VideoSourceScrapeWork;
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show VideoSubtitleBackfillReport;
+import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_prefs.dart';
@@ -298,6 +303,107 @@ void main() {
     });
   });
 
+  group('停机：在途的补字幕立刻中断', () {
+    // 每一步都让来源站收了请求就不再应答。来源自己的超时放到一小时：能收场只可能是被停机
+    // 打断的。
+    for (final String stage in <String>[
+      'connect',
+      'search',
+      'files',
+      'download',
+      'body',
+    ]) {
+      for (final bool retry in <bool>[true, false]) {
+        test('$stage 卡住 / ${retry ? '定期重试' : '互联单视频'}', () async {
+          final File dbFile = File(p.join(tmp.path, 'library.db'));
+          await db.close();
+          db = FushiDatabase.forTesting(NativeDatabase(dbFile));
+          prefs = await ServerPrefs.open(db);
+          await prefs.setPref(kSubtitleReferenceSyncEnabledPref, false);
+          final VideoBookRow book = await addVideo('Show - 03');
+          await markDownloaded(book);
+          await scrapeIntoLibrary(book);
+
+          final _HungJimaku site = await _HungJimaku.start(stage);
+          addTearDown(site.close);
+          final ServerSubtitleBackfill service = ServerSubtitleBackfill(
+            db: db,
+            prefs: prefs,
+            config: () =>
+                ServerConfig.defaults(dataDir: p.join(tmp.path, 'data')),
+            registryFactory: () =>
+                VideoSubtitleRegistry(<VideoSubtitleProvider>[
+                  JimakuVideoSubtitleProvider(
+                    client: JimakuClient(
+                      apiKey: 'k',
+                      client: site.client(),
+                      requestTimeout: const Duration(hours: 1),
+                    ),
+                    closesClient: true,
+                  ),
+                ]),
+            clock: () => now,
+          );
+          final Future<Object?> work = retry
+              ? service.retryDownloadsOnce()
+              : service.backfillVideo(book.bookUid);
+          await site.stuck;
+
+          await service.stop();
+          await db.close();
+          final Object? outcome = await work;
+          if (retry) {
+            expect(outcome, isNull);
+          } else {
+            expect(
+              (outcome! as VideoSubtitleBackfillReport).installed,
+              isFalse,
+            );
+          }
+
+          // 被打断的那一行不算「试过」：下次启动照常再找。
+          db = FushiDatabase.forTesting(NativeDatabase(dbFile));
+          final VideoDownloadJobSubtitleRow row =
+              (await db.getVideoDownloadJobSubtitles(
+                'job-${book.bookUid}',
+              )).single;
+          expect(row.status, VideoDownloadJobSubtitleStatus.unavailable);
+          expect(row.updatedAt, nowMs - 7 * hour);
+          expect(row.error, 'no candidate');
+          expect(
+            Directory(p.join(tmp.path, 'videos')).listSync(),
+            hasLength(1),
+          );
+        });
+      }
+    }
+
+    test('AI 重排卡住', () async {
+      final VideoBookRow book = await addVideo('Show - 03');
+      await markDownloaded(book);
+      final Completer<void> asked = Completer<void>();
+      final Future<void> work = backfill(
+        ai: const ServerAiConfig(
+          preset: kAiCustomPresetId,
+          baseUrl: 'https://ai.example.test/v1',
+          model: 'm',
+          apiKey: 'sk-test',
+        ),
+        aiClientFactory: () => AiChatClient(
+          client: MockClient((http.Request request) {
+            asked.complete();
+            return Completer<http.Response>().future;
+          }),
+        ),
+      ).onWorkScraped(noticeFor(book));
+      await asked.future;
+      await db.close();
+      await work;
+      // 重排被打断后不再接着下载、落盘。
+      expect(Directory(p.join(tmp.path, 'videos')).listSync(), hasLength(1));
+    });
+  });
+
   group('AI 重排候选', () {
     const ServerAiConfig ai = ServerAiConfig(
       preset: kAiCustomPresetId,
@@ -377,6 +483,76 @@ void main() {
     addTearDown(jimaku.close);
     expect(jimaku, isA<JimakuVideoSubtitleProvider>());
   });
+}
+
+/// 假的 jimaku.cc：答到 [stage] 那一步就收下请求、不再应答（`body` = 只发出半份正文，
+/// `connect` = 接了 TCP 连接、不回 TLS 握手）。
+class _HungJimaku {
+  _HungJimaku._(this._server, this._mute, this.stage);
+
+  static Future<_HungJimaku> start(String stage) async {
+    final _HungJimaku site = _HungJimaku._(
+      await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+      await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
+      stage,
+    );
+    site._server.listen(site._handle);
+    site._mute.listen((_) => site._stuck.complete());
+    return site;
+  }
+
+  final HttpServer _server;
+
+  /// 只收 TCP 连接、一个字节都不回。
+  final ServerSocket _mute;
+  final String stage;
+  final Completer<void> _stuck = Completer<void>();
+
+  /// 已经卡在 [stage] 上。
+  Future<void> get stuck => _stuck.future;
+
+  /// 生产用的那种 client（带关库中止），所有连接都接到本机这台假站上。
+  http.Client client() => createAppHttpIoClient(
+    connectionTimeout: null,
+    configure: (HttpClient inner) => inner.connectionFactory =
+        (Uri _, String? _, int? _) => stage == 'connect'
+        ? SecureSocket.startConnect(InternetAddress.loopbackIPv4, _mute.port)
+        : Socket.startConnect(InternetAddress.loopbackIPv4, _server.port),
+  );
+
+  Future<void> close() async {
+    await _server.close(force: true);
+    await _mute.close();
+  }
+
+  void _handle(HttpRequest request) {
+    final String path = request.uri.path;
+    final String step = path.endsWith('/search')
+        ? 'search'
+        : path.endsWith('/files')
+        ? 'files'
+        : 'download';
+    if (step == stage) {
+      _stuck.complete();
+      return;
+    }
+    final HttpResponse response = request.response;
+    switch (step) {
+      case 'search':
+        response.write('[{"id":1,"name":"Show","anilist_id":154587}]');
+      case 'files':
+        response.write(
+          '[{"name":"Show - 03.ja.srt","url":"https://jimaku.cc/f/1"}]',
+        );
+      case _:
+        response
+          ..contentLength = 1000
+          ..write('1\n00:00:01,000 -->');
+        unawaited(response.flush().then((_) => _stuck.complete()));
+        return;
+    }
+    unawaited(response.close());
+  }
 }
 
 /// 每次搜索回两条日语候选（AI 重排只在 ≥2 条时介入），下载回一段日语 SRT。

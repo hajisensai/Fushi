@@ -49,6 +49,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/reader/reader_panel_skin.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
@@ -1716,37 +1717,42 @@ class _SleepTimerChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final AudiobookSleepTimer timer = AudiobookSleepTimer.of(controller);
     final int? remaining = timer.remainingMinutes;
+    Future<void> open(BuildContext anchor) async {
+      final int? choice = await showFushiMenu<int>(
+        context: anchor,
+        positionBuilder: fushiMenuAnchorPosition(anchor),
+        items: <PopupMenuEntry<int>>[
+          PopupMenuItem<int>(
+            value: 0,
+            child: Text(t.reader_audiobook_sleep_off),
+          ),
+          for (final int m in _options)
+            PopupMenuItem<int>(
+              value: m,
+              child: Text(t.stat_format_minutes(n: m)),
+            ),
+        ],
+      );
+      if (choice == null) return;
+      timer.start(choice == 0 ? null : choice);
+      // 面板每秒 tick 重建，chip 读数随之刷新。
+    }
+
     return Builder(
-      builder: (BuildContext anchor) => FushiChoiceChip(
-        key: const ValueKey<String>('fushi_audiobook_sleep_timer'),
-        avatar: const FushiIcon(Icons.bedtime_outlined, size: 18),
-        label: Text(
-          remaining == null
-              ? t.reader_audiobook_sleep_timer
-              : t.reader_audiobook_sleep_remaining(n: remaining),
+      builder: (BuildContext anchor) => FushiMenuPressHold(
+        onOpen: () => unawaited(open(anchor)),
+        child: FushiChoiceChip(
+          key: const ValueKey<String>('fushi_audiobook_sleep_timer'),
+          avatar: const FushiIcon(Icons.bedtime_outlined, size: 18),
+          label: Text(
+            remaining == null
+                ? t.reader_audiobook_sleep_timer
+                : t.reader_audiobook_sleep_remaining(n: remaining),
+          ),
+          selected: remaining != null,
+          showCheckmark: false,
+          onSelected: (_) => unawaited(open(anchor)),
         ),
-        selected: remaining != null,
-        showCheckmark: false,
-        onSelected: (_) async {
-          final int? choice = await showFushiMenu<int>(
-            context: anchor,
-            positionBuilder: fushiMenuAnchorPosition(anchor),
-            items: <PopupMenuEntry<int>>[
-              PopupMenuItem<int>(
-                value: 0,
-                child: Text(t.reader_audiobook_sleep_off),
-              ),
-              for (final int m in _options)
-                PopupMenuItem<int>(
-                  value: m,
-                  child: Text(t.stat_format_minutes(n: m)),
-                ),
-            ],
-          );
-          if (choice == null) return;
-          timer.start(choice == 0 ? null : choice);
-          // 面板每秒 tick 重建，chip 读数随之刷新。
-        },
       ),
     );
   }

@@ -41,6 +41,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show kFushiCoverBlockHeight;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -681,21 +682,26 @@ class _AppleMusicRegionButton extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => FushiSkinSwitch(
-    // Cupertino：设计稿③的「地区 · JP」胶囊，点开是系统 pull-down（showFushiMenu
-    // 的 Apple 分支）。
-    apple: (BuildContext context) => AppleMusicCapsuleButton(
-      key: const ValueKey<String>('music-apple-music-region'),
-      icon: FushiIcons.globe,
-      label: '${t.music_sources_region} · ${storefront.toUpperCase()}',
-      onTap: () => unawaited(_open(context)),
-    ),
-    material: (BuildContext context) => FushiPressScale(
-      child: FushiTextButton.icon(
+  Widget build(BuildContext context) => FushiMenuPressHold(
+    onOpen: () => unawaited(_open(context)),
+    child: FushiSkinSwitch(
+      // Cupertino：设计稿③的「地区 · JP」胶囊，点开是系统 pull-down（showFushiMenu
+      // 的 Apple 分支）。
+      apple: (BuildContext context) => AppleMusicCapsuleButton(
         key: const ValueKey<String>('music-apple-music-region'),
-        onPressed: () => unawaited(_open(context)),
-        icon: const FushiIcon(FushiIcons.globe, size: 18),
-        label: Text('${t.music_sources_region} · ${storefront.toUpperCase()}'),
+        icon: FushiIcons.globe,
+        label: '${t.music_sources_region} · ${storefront.toUpperCase()}',
+        onTap: () => unawaited(_open(context)),
+      ),
+      material: (BuildContext context) => FushiPressScale(
+        child: FushiTextButton.icon(
+          key: const ValueKey<String>('music-apple-music-region'),
+          onPressed: () => unawaited(_open(context)),
+          icon: const FushiIcon(FushiIcons.globe, size: 18),
+          label: Text(
+            '${t.music_sources_region} · ${storefront.toUpperCase()}',
+          ),
+        ),
       ),
     ),
   );

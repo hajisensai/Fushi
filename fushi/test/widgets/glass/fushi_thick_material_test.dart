@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_side_panel.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
@@ -149,4 +150,22 @@ void main() {
     expect(alphaOf('scoped'), closeTo(kFushiThickMaterialDarkAlpha, 0.01));
     expect(alphaOf('thin'), lessThan(0.5));
   });
+
+  // BUG-6469：着色器档的对话框原先用控件的薄玻璃，底下的标题和按钮文字透上来，
+  // 和对话框正文叠在一起。
+  for (final FushiGlassMaterial material in <FushiGlassMaterial>[
+    FushiGlassMaterial.minimal,
+    FushiGlassMaterial.standard,
+    FushiGlassMaterial.premium,
+  ]) {
+    testWidgets('${material.name}：对话框把底下的字糊到认不出', (WidgetTester tester) async {
+      final BuildContext context = await _context(
+        tester,
+        _theme(brightness: Brightness.light, material: material),
+      );
+      final LiquidGlassSettings settings = fushiDialogGlassSettings(context);
+      expect(settings.blur, kFushiThickMaterialBlur);
+      expect(settings.frost, 0, reason: '霜会把小半径模糊的字形再叠上来');
+    });
+  }
 }

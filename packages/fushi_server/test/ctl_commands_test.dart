@@ -4,6 +4,7 @@
 /// 用一个假的 admin HTTP 服务记录收到的请求，不起真 host（ctl 本来就只发 HTTP）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -16,6 +17,7 @@ import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'command_harness.dart';
@@ -207,6 +209,17 @@ void main() {
         'kind': 'book',
         'id': 'b1',
       });
+    });
+
+    test('libraries add 给 --url 连远端：相对路径报用法、不发请求；别的系统的绝对路径原样发出', () async {
+      for (final String path in <String>['./Videos', 'Videos', '..']) {
+        expect(await ctl(<String>['lib', 'add', path]), 64, reason: path);
+      }
+      expect(admin.seen, isEmpty);
+      for (final String path in <String>[r'D:\Media\Anime', '/mnt/media']) {
+        expect(await ctl(<String>['lib', 'add', path]), 0, reason: path);
+        expect((admin.seen.last.body! as Map)['path'], path);
+      }
     });
 
     test('libraries contents rm 只收 book / video，其它种类报用法', () async {
@@ -733,6 +746,34 @@ void main() {
       expect(await ctl(<String>['tasks', 'get']), 64);
       expect(admin.seen, isEmpty);
     });
+
+    test('多给的、空的位置参数 = 用法错误，不发请求（BUG-6481）', () async {
+      for (final List<String> args in <List<String>>[
+        <String>['pairing', 'revoke', 'phone', 'tablet', '--yes'],
+        <String>['pairing', 'revoke', '', '--yes'],
+        <String>['downloads', 'rm', '12', '13', '14', '--yes'],
+        <String>['backup', 'rm', ' ', '--yes'],
+        <String>['raw', 'DELETE', '/api/admin/x', '', '--yes'],
+        <String>['srs', 'rebuild-discard', '', '--yes'],
+        <String>['status', 'x'],
+        // 多请求命令：在连接之前拦下。
+        <String>['logs', '-f', 'x'],
+        <String>['jobs', 'get', 'j1', 'j2'],
+        <String>['jobs', 'result', 'j1', 'out.srt', 'x'],
+        <String>['downloads', 'add', 'm', 'n', '--title', 't'],
+        <String>[
+          'downloads',
+          'add',
+          '--torrent',
+          'x.torrent',
+          'y',
+          '--list-files',
+        ],
+      ]) {
+        expect(await ctl(args), 64, reason: '$args');
+      }
+      expect(admin.seen, isEmpty);
+    });
   });
 
   group('输出与退出码', () {
@@ -883,6 +924,44 @@ void main() {
     expect(admin.seen.single.auth, 'Bearer cfg-token');
     // 不经 _withRuntime：ctl 不得建数据目录 / 开数据库。
     expect(Directory('${dir.path}/data').existsSync(), isFalse);
+  });
+
+  test('连本机（地址取自配置）：libraries add 的相对路径按当前目录补全（BUG-6486）', () async {
+    final Directory dir = await Directory.systemTemp.createTemp(
+      'fushi_ctl_lib_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final File configFile = File(p.join(dir.path, 'fushi_server.yaml'));
+    await ServerConfig.defaults(dataDir: p.join(dir.path, 'data'))
+        .copyWith(
+          adminBind: '127.0.0.1',
+          adminPort: admin.port,
+          adminToken: 'cfg-token',
+          tls: false,
+        )
+        .save(configFile);
+    admin.nextBody = <String, Object?>{'libraries': <Object?>[]};
+    Future<int> add(String path, [List<String> flags = const <String>[]]) =>
+        runFushiServerCli(<String>[
+          '-c',
+          configFile.path,
+          'ctl',
+          ...flags,
+          'lib',
+          'add',
+          path,
+        ]);
+    // 目录名里可以有冒号，不当成带 scheme 的地址。
+    for (final String path in <String>['./Videos', 'Anime: Season 1', '..']) {
+      expect(await add(path), 0);
+      expect(
+        (admin.seen.last.body! as Map)['path'],
+        p.normalize(p.join(p.current, path)),
+      );
+    }
+    admin.seen.clear();
+    expect(await add('./Videos', <String>['--url', '${admin.uri}']), 64);
+    expect(admin.seen, isEmpty);
   });
 
   group('经互联代理的动作', () {
@@ -1259,6 +1338,69 @@ void main() {
       expect(admin.seen, isEmpty);
     });
 
+    test('-o：已存在没 --force 时不提交 / 不取结果；指向输入 --force 也拒绝', () async {
+      final File audio = File('${tmp.path}/a.mp3')..writeAsStringSync('x');
+      final File out0 = File('${tmp.path}/a.srt')..writeAsStringSync('mine');
+      admin.nextBody = <String, Object?>{'jobId': 'j9', 'state': 'done'};
+      for (final List<String> args in <List<String>>[
+        <String>['submit', 'asr', audio.path, '-o', out0.path],
+        <String>['submit', 'video_subtitle', audio.path, '-o', out0.path],
+        <String>['result', 'j9', '-o', out0.path],
+      ]) {
+        expect(await ctl(<String>['jobs', ...args]), 1, reason: '$args');
+      }
+      expect(
+        await ctl(<String>[
+          'jobs', 'submit', 'asr', audio.path, '-o', audio.path, '--force', //
+        ]),
+        64,
+      );
+      expect(admin.seen, isEmpty);
+      expect(out0.readAsStringSync(), 'mine');
+      expect(
+        await ctl(<String>['jobs', 'result', 'j9', '-o', out0.path, '--force']),
+        0,
+      );
+      expect(jsonDecode(out0.readAsStringSync()), admin.nextBody);
+    });
+
+    test('--json：提交、写文件、文本结果、失败都是一个 JSON 对象（BUG-6482）', () async {
+      Future<Map<String, Object?>> json(int code, List<String> args) async {
+        out.clear();
+        expect(await ctl(<String>['jobs', ...args, '--json']), code);
+        return jsonDecode(out.toString()) as Map<String, Object?>;
+      }
+
+      final File audio = File('${tmp.path}/a.mp3')..writeAsStringSync('x');
+      final String srt = '${tmp.path}/a.srt';
+      admin.nextBody = <String, Object?>{'jobId': 'j9', 'state': 'done'};
+      expect(await json(0, <String>['submit', 'asr', audio.path]), {
+        'jobId': 'j9',
+      });
+      expect(await json(0, <String>['submit', 'asr', audio.path, '-o', srt]), {
+        'jobId': 'j9',
+        'file': srt,
+      });
+      final String srt2 = '${tmp.path}/b.srt';
+      expect(await json(0, <String>['result', 'j9', '-o', srt2]), {
+        'jobId': 'j9',
+        'file': srt2,
+      });
+      // 结构化结果照旧原样。
+      expect(await json(0, <String>['result', 'j9']), admin.nextBody);
+      admin.nextBody = '1\n00:00:00,000 --> 00:00:01,000\nhi\n';
+      expect(await json(0, <String>['result', 'j9']), {
+        'jobId': 'j9',
+        'result': admin.nextBody,
+      });
+      admin.nextBody = <String, Object?>{'jobId': 'j9', 'state': 'error'};
+      final Map<String, Object?> failed = await json(1, <String>[
+        'submit', 'asr', audio.path, '--wait', //
+      ]);
+      expect(failed['ok'], isFalse);
+      expect('${failed['error']}', startsWith('Job error'));
+    });
+
     test('jobs ls / rm 仍走 admin 自己的接口', () async {
       await ctl(<String>['jobs']);
       await ctl(<String>['jobs', 'rm', 'j1', '--yes']);
@@ -1449,6 +1591,41 @@ void main() {
         'l4',
       ]);
     });
+  });
+
+  test('logs -f --json：一行一个事件，断开时最后一行是失败文档（BUG-6482）', () async {
+    admin.nextBody = <String, Object?>{
+      'lines': <String>['l1', 'l"2'],
+    };
+    int polls = 0;
+    final int code = await runCtlAction(
+      client,
+      buildCtlParser().parse(<String>['logs', '-f', '--json']),
+      out: out,
+      err: err,
+      followInterval: Duration.zero,
+      keepFollowing: () {
+        if (++polls == 2) {
+          admin
+            ..nextStatus = 401
+            ..nextBody = <String, Object?>{'error': 'no'};
+        }
+        return true;
+      },
+    );
+    expect(code, 77);
+    final List<Object?> events = out
+        .toString()
+        .trim()
+        .split('\n')
+        .map(jsonDecode)
+        .toList();
+    expect(events.take(2), <Object?>[
+      <String, Object?>{'line': 'l1'},
+      <String, Object?>{'line': 'l"2'},
+    ]);
+    expect(events, hasLength(3));
+    expect((events.last! as Map<String, Object?>)['exitCode'], 77);
   });
 
   group('互联模式（--interconnect：直连运行中的 Fushi app）', () {
@@ -1671,6 +1848,86 @@ void main() {
     });
   });
 
+  group('远程的 admin_token 走环境变量（BUG-6492）', () {
+    Future<int> run(
+      List<String> args,
+      Map<String, String> environment, {
+      File? config,
+    }) {
+      final ArgResults command = buildCtlParser().parse(<String>[
+        'status',
+        ...args,
+      ]);
+      return runCtl(
+        config ?? File('${Directory.systemTemp.path}/nope/fushi_server.yaml'),
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
+        environment: environment,
+      );
+    }
+
+    test('--url + FUSHI_ADMIN_TOKEN：不要本机配置，也不写 --token', () async {
+      expect(
+        await run(
+          <String>['--url', admin.uri.toString()],
+          <String, String>{kAdminTokenEnv: ' env-tok '},
+        ),
+        0,
+        reason: err.toString(),
+      );
+      expect(admin.seen.single.auth, 'Bearer env-tok');
+    });
+
+    test('--token 压过环境变量；都没给又没配置 = 66，提示里先说环境变量', () async {
+      expect(
+        await run(
+          <String>['--url', admin.uri.toString(), '--token', 'flag-tok'],
+          <String, String>{kAdminTokenEnv: 'env-tok'},
+        ),
+        0,
+      );
+      expect(admin.seen.single.auth, 'Bearer flag-tok');
+      expect(
+        await run(<String>[
+          '--url',
+          admin.uri.toString(),
+        ], const <String, String>{}),
+        66,
+      );
+      expect(admin.seen, hasLength(1));
+      expect(err.toString(), contains(kAdminTokenEnv));
+    });
+
+    test('本机有配置：--url 用环境变量的令牌；不带 --url 仍用配置里的', () async {
+      final CommandHarness h = await CommandHarness.create();
+      addTearDown(h.dispose);
+      await ServerConfig.defaults(dataDir: h.dataDir)
+          .copyWith(
+            adminToken: 'local-tok',
+            tls: false,
+            adminBind: '127.0.0.1',
+            adminPort: admin.port,
+          )
+          .save(h.configFile);
+      const Map<String, String> env = <String, String>{
+        kAdminTokenEnv: 'remote-tok',
+      };
+      expect(
+        await run(
+          <String>['--url', admin.uri.toString()],
+          env,
+          config: h.configFile,
+        ),
+        0,
+      );
+      expect(await run(<String>[], env, config: h.configFile), 0);
+      expect(admin.seen.map((_Seen s) => s.auth), <String>[
+        'Bearer remote-tok',
+        'Bearer local-tok',
+      ]);
+    });
+  });
+
   group('downloads add（.torrent / 文件选择 / 年份 / 作品身份）', () {
     late Directory dir;
     late File torrent;
@@ -1863,6 +2120,17 @@ void main() {
         ),
         69,
       );
+      outputLanguage = 'en';
+      expect(
+        await add(<String>[
+          '--torrent',
+          'https://example.invalid/x',
+          '--title',
+          't',
+        ], fetch: (Uri url) async => throw TimeoutException('slow')),
+        69,
+      );
+      expect(err.toString(), contains('Timed out downloading .torrent'));
       expect(admin.seen, isEmpty);
     });
 

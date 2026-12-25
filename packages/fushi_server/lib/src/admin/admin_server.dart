@@ -1,11 +1,12 @@
 /// WebUI / admin API 的 HTTP 服务：独立端口、admin token 鉴权、静态单页。
 ///
-/// 鉴权两条路都认同一个 token：
+/// 鉴权两条路：
 /// - `Authorization: Bearer <admin_token>`（脚本 / curl）
-/// - cookie `fushi_admin=<admin_token>`（浏览器；`POST /login` 用表单拿到）
+/// - cookie `fushi_admin=<随机会话值>`（浏览器；`POST /login` 用表单交 token 换到，见
+///   [AdminSessions]）
 ///
-/// 不做用户系统、不做 CSRF token：单管理员、局域网。跨站写请求靠 cookie
-/// `SameSite=Strict` 挡住。TLS 与互联端口共用同一份自签证书（`tls: true` 时）。
+/// 不做用户系统：单管理员、局域网。跨站请求靠 cookie `SameSite=Strict` 挡，同主机其他端口 /
+/// 同域其他子域的页面靠来源判据挡（[adminCookieRequestAllowed]）。TLS 与互联端口共用同一份自签证书（`tls: true` 时）。
 library;
 
 import 'dart:async';
@@ -14,8 +15,11 @@ import 'dart:io';
 
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_sessions.dart';
 import 'package:fushi_server/src/admin/web_kit.dart';
 import 'package:fushi_server/src/admin/web_ui.dart';
+import 'package:fushi_server/src/server_paths.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 
@@ -33,11 +37,23 @@ class AdminServer {
   final String token;
   final SecurityContext? securityContext;
   final AdminApi _api;
+  late final AdminSessions _sessions = AdminSessions(
+    file: File(ctx.paths.area(ServerStorageArea.adminSessions).path),
+    token: token,
+    onSaveError: (Object e) => ctx.log.log(
+      'AdminSessions',
+      tr(
+        '登录会话没能存盘，重启后可能要重新登录: $e',
+        'Could not save sign-in sessions; signing in again may be needed after a restart: $e',
+      ),
+    ),
+  );
   HttpServer? _server;
 
   int? get port => _server?.port;
 
   Future<void> start() async {
+    await _sessions.load();
     final shelf.Handler handler = const shelf.Pipeline()
         .addMiddleware(_noCache)
         .addHandler(_dispatch);
@@ -57,6 +73,7 @@ class AdminServer {
     final HttpServer? s = _server;
     _server = null;
     await s?.close(force: true);
+    await _sessions.dispose();
   }
 
   static shelf.Handler _noCache(shelf.Handler inner) =>
@@ -72,40 +89,45 @@ class AdminServer {
         );
       };
 
-  bool _authorized(shelf.Request request) => adminRequestAuthorized(
-    authorization: request.headers['authorization'],
-    cookie: request.headers['cookie'],
-    token: token,
-  );
+  bool _bearer(shelf.Request request) =>
+      adminBearerAuthorized(request.headers['authorization'], token);
 
-  static bool _constantTimeEquals(String a, String b) =>
-      adminConstantTimeEquals(a, b);
+  bool _session(shelf.Request request) =>
+      adminCookieValues(request.headers['cookie']).any(_sessions.accepts);
+
+  static shelf.Response _refused(int status, Map<String, Object?> body) =>
+      shelf.Response(
+        status,
+        body: jsonEncode(body),
+        headers: const <String, String>{
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+      );
+
+  static shelf.Response _foreignOrigin() => _refused(403, <String, Object?>{
+    'error': tr(
+      '拒绝来自其他网页的请求：只有 WebUI 自己的页面能用登录会话，脚本请用 Authorization: Bearer',
+      'Rejected a request from another web page: only the WebUI itself may use the sign-in session; scripts should send Authorization: Bearer',
+    ),
+    'reason': 'cross_origin',
+  });
+
+  static const String _clearCookie =
+      'fushi_admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict';
 
   Future<shelf.Response> _dispatch(shelf.Request request) async {
     final String path = '/${request.url.path}';
     final String method = request.method.toUpperCase();
 
     if (method == 'POST' && path == '/login') return _login(request);
-    if (method == 'POST' && path == '/logout') {
-      return shelf.Response.found(
-        '/',
-        headers: <String, String>{
-          'Set-Cookie':
-              'fushi_admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict',
-        },
-      );
-    }
+    if (method == 'POST' && path == '/logout') return _logout(request);
 
     if (path.startsWith('/api/admin/')) {
-      if (!_authorized(request)) {
-        return shelf.Response(
-          401,
-          body: jsonEncode(const <String, Object?>{'error': 'unauthorized'}),
-          headers: const <String, String>{
-            'Content-Type': 'application/json; charset=utf-8',
-          },
-        );
+      if (_bearer(request)) return _api.handle(request);
+      if (!_session(request)) {
+        return _refused(401, const <String, Object?>{'error': 'unauthorized'});
       }
+      if (!adminCookieRequestAllowed(request.headers)) return _foreignOrigin();
       return _api.handle(request);
     }
 
@@ -114,23 +136,44 @@ class AdminServer {
     }
 
     if (method == 'GET' && (path == '/' || path == '/index.html')) {
+      final bool signedIn = _bearer(request) || _session(request);
+      // 旧版发的 cookie 值就是 admin_token：已经不认，当场清掉，别再让它发给同主机的其他服务。
+      // 只清这一种——认不出的可能是同一台主机上另一个 fushi_server 的会话。
+      final bool legacyCookie = adminCookieValues(
+        request.headers['cookie'],
+      ).any((String v) => adminConstantTimeEquals(v, token));
       return shelf.Response.ok(
-        _authorized(request)
+        signedIn
             ? renderAdminWebUi(ctx.config.language)
             : renderAdminLogin(ctx.config.language),
-        headers: const <String, String>{
+        headers: <String, String>{
           'Content-Type': 'text/html; charset=utf-8',
+          if (legacyCookie) 'Set-Cookie': _clearCookie,
         },
       );
     }
     return shelf.Response.notFound('not found');
   }
 
+  /// 会话在服务端作废，不只是让浏览器忘掉：别处留着的 cookie 也不能再用。
+  Future<shelf.Response> _logout(shelf.Request request) async {
+    if (_session(request) && !adminCookieRequestAllowed(request.headers)) {
+      return _foreignOrigin();
+    }
+    for (final String value in adminCookieValues(request.headers['cookie'])) {
+      await _sessions.close(value);
+    }
+    return shelf.Response.found(
+      '/',
+      headers: const <String, String>{'Set-Cookie': _clearCookie},
+    );
+  }
+
   Future<shelf.Response> _login(shelf.Request request) async {
     final String body = await request.readAsString();
     final Map<String, String> form = Uri.splitQueryString(body);
     final String supplied = (form['token'] ?? '').trim();
-    if (!_constantTimeEquals(supplied, token)) {
+    if (!adminConstantTimeEquals(supplied, token)) {
       // 失败故意慢一拍：单管理员 token 没有锁定策略，靠这一点抬高暴力成本。
       await Future<void>.delayed(const Duration(milliseconds: 800));
       return shelf.Response.ok(
@@ -143,9 +186,8 @@ class AdminServer {
     return shelf.Response.found(
       '/',
       headers: <String, String>{
-        // 与 adminRequestAuthorized 成对：写侧编码、读侧解码只有这一份真相。
         'Set-Cookie': adminSetCookieValue(
-          token,
+          await _sessions.open(),
           secure: securityContext != null,
         ),
       },
@@ -153,43 +195,59 @@ class AdminServer {
   }
 }
 
-/// 管理端的凭据匹配（纯函数，可直接断言）。
+/// `Authorization: Bearer <admin_token>`（CLI / 脚本）。
+bool adminBearerAuthorized(String? authorization, String token) =>
+    authorization != null &&
+    authorization.startsWith('Bearer ') &&
+    adminConstantTimeEquals(authorization.substring(7).trim(), token);
+
+/// `Cookie` 头里全部 `fushi_admin` 的值（同名 cookie 可能不止一个）。
 ///
-/// 两条通道：`Authorization: Bearer <token>`（CLI / 脚本）与
-/// `Cookie: fushi_admin=<token>`（浏览器，`POST /login` 发的）。
-///
-/// **cookie 值是编码过的**：token 是 `base64Url.encode(32 字节)`，32 % 3 == 2 ⇒
-/// 必然以 `=` 结尾，而 `=` 在 cookie value 里按 RFC 6265 必须编码，所以写侧走
-/// `Uri.encodeComponent`。读侧一度忘了解码，`%3D` 与 `=` 连长度都不等，
-/// 常数时间比较首行就 false —— 浏览器于是「登录说成功、下一跳又被弹回登录」，
-/// 而 Bearer 那条通道正常，所以 CLI 一切看着都好。
-///
-/// 解码失败（畸形的 % 序列）一律当作不匹配，**不回退去比原串**。
-bool adminRequestAuthorized({
-  required String? authorization,
-  required String? cookie,
-  required String token,
-}) {
-  if (authorization != null &&
-      authorization.startsWith('Bearer ') &&
-      adminConstantTimeEquals(authorization.substring(7).trim(), token)) {
-    return true;
-  }
-  if (cookie == null) return false;
+/// **cookie 值是编码过的**：会话值是 `base64Url.encode(32 字节)`，必然以 `=` 结尾，而
+/// `=` 在 cookie value 里按 RFC 6265 必须编码，所以写侧（[adminSetCookieValue]）走
+/// `Uri.encodeComponent`，读侧必须解回来，否则「登录说成功、下一跳又被弹回登录」。
+/// 解码失败（畸形的 % 序列）的丢掉，**不回退成原串**。
+Iterable<String> adminCookieValues(String? cookie) sync* {
+  if (cookie == null) return;
   for (final String part in cookie.split(';')) {
     final String kv = part.trim();
     if (!kv.startsWith('fushi_admin=')) continue;
-    String value = kv.substring('fushi_admin='.length);
     try {
-      value = Uri.decodeComponent(value);
+      yield Uri.decodeComponent(kv.substring('fushi_admin='.length));
     } on ArgumentError {
       continue;
     } on FormatException {
       continue;
     }
-    if (adminConstantTimeEquals(value, token)) return true;
   }
-  return false;
+}
+
+/// WebUI 自己的请求都带的头。跨源页面加不上它：自定义头要先过预检，而这里从不应答预检。
+const String kAdminWebUiHeader = 'x-fushi-admin';
+
+/// 靠 cookie 鉴权的请求是不是 WebUI 自己发的（BUG-6489）。`SameSite=Strict` 不分端口和子域，
+/// 同一台主机其他端口、同域其他子域上的页面发来的请求照样带着 cookie。
+///
+/// 判据沿用 BUG-6160（`fushi_api_cors.dart`）：浏览器标明来自别处的拒绝，来源头一个都没有的
+/// 放行（非浏览器客户端、不发这些头的老浏览器）。那边按白名单放行本机页面与扩展，这里只认
+/// 同源——「本机其他端口的页面」正是要挡的。
+///
+/// - `Sec-Fetch-Site`（HTTPS 与 localhost 上才有）是浏览器自己的结论，与反代怎么改 `Host`
+///   无关，有它就听它的；`none` = 用户直接打开。
+/// - 没有它（明文 HTTP、老浏览器）：带 [kAdminWebUiHeader] 的是 WebUI 自己；否则 `Origin`
+///   要与 `Host` 是同一个主机和端口。前者让改写了 `Host` 的反代不用任何配置也能用。
+///
+/// 不分方法：带来源的跨源 GET 也没有正当用途（`/api/admin/host/*` 会转进互联接口）。
+bool adminCookieRequestAllowed(Map<String, String> headers) {
+  final String? site = headers['sec-fetch-site']?.trim().toLowerCase();
+  if (site != null) return site == 'same-origin' || site == 'none';
+  if (headers.containsKey(kAdminWebUiHeader)) return true;
+  final String? origin = headers['origin'];
+  if (origin == null) return true;
+  final Uri? from = Uri.tryParse(origin);
+  if (from == null || from.host.isEmpty) return false;
+  final Uri? self = Uri.tryParse('${from.scheme}://${headers['host'] ?? ''}');
+  return self != null && self.host == from.host && self.port == from.port;
 }
 
 /// 常数时间字符串比较（长度不同直接 false —— 长度本就不是秘密）。
@@ -202,8 +260,8 @@ bool adminConstantTimeEquals(String a, String b) {
   return diff == 0;
 }
 
-/// 登录成功时下发的 Set-Cookie 值（纯函数：与 [adminRequestAuthorized] 成对，
+/// 登录成功时下发的 Set-Cookie 值（纯函数：与 [adminCookieValues] 成对，
 /// 「写什么就必须读得回什么」由测试钉死）。
-String adminSetCookieValue(String token, {required bool secure}) =>
-    'fushi_admin=${Uri.encodeComponent(token)}; Path=/; HttpOnly; SameSite=Strict'
-    '${secure ? '; Secure' : ''}; Max-Age=${30 * 24 * 3600}';
+String adminSetCookieValue(String session, {required bool secure}) =>
+    'fushi_admin=${Uri.encodeComponent(session)}; Path=/; HttpOnly; SameSite=Strict'
+    '${secure ? '; Secure' : ''}; Max-Age=${AdminSessions.lifetime.inSeconds}';

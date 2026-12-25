@@ -530,6 +530,7 @@ Future<SchedClient> _connect({
       toolDir: toolDir,
       environment: env,
       distConfig: distConfig,
+      cloudOk: purpose.endsWith(kSchedCloudPurposeSuffix),
       log: log,
     ),
   );
@@ -624,7 +625,7 @@ Future<SchedClient?> schedDelegateExisting(Directory heavyDir) async {
     Directory('${heavyDir.path}/sched'),
   );
   if (ep == null) return null;
-  return (await _helloDelegate(ep, null)).client;
+  return (await _helloDelegate(ep, null, cloudOk: false)).hello.client;
 }
 
 /// Whether [r] may run on another machine: it has a snapshot to send and
@@ -691,6 +692,7 @@ class SchedDelegateLink {
     required this.toolDir,
     required this.environment,
     required this.distConfig,
+    this.cloudOk = false,
     this.log,
     SchedReleased? Function(String toolDir)? released,
     SchedEnsureReleasedFn? ensureReleased,
@@ -706,6 +708,10 @@ class SchedDelegateLink {
   final String? toolDir;
   final Map<String, String> environment;
   final String? distConfig;
+
+  /// Whether this client's jobs may go to a cloud machine (its own purpose
+  /// ends with kSchedCloudPurposeSuffix): the shared daemon is told.
+  final bool cloudOk;
   final void Function(String line)? log;
   final SchedReleased? Function(String toolDir) _released;
   final SchedEnsureReleasedFn _ensureReleased;
@@ -768,16 +774,33 @@ class SchedDelegateLink {
     if (ep == null) {
       return (client: null, generation: null, why: 'no shared scheduler runs');
     }
-    return _helloDelegate(ep, distConfig);
+    if (cloudOk) {
+      final ({SchedDelegateHello hello, bool understood}) r =
+          await _helloDelegate(ep, distConfig, cloudOk: true);
+      if (r.understood) return r.hello;
+      log?.call(
+        'sched: the shared scheduler (generation ${r.hello.generation}) is '
+        'older than delegated jobs on cloud machines: these get none',
+      );
+    }
+    return (await _helloDelegate(ep, distConfig, cloudOk: false)).hello;
   }
 }
 
 /// A delegate hello to [ep] (kSchedDelegatePurpose): accepted whatever this
 /// client's generation when the daemon speaks kSchedDelegateProtocol.
-Future<SchedDelegateHello> _helloDelegate(
+/// `understood` is false when the daemon answered, but not as to a delegating
+/// client: one before generation 70 does not know the purpose with
+/// kSchedCloudPurposeSuffix ([cloudOk]) for one.
+Future<({SchedDelegateHello hello, bool understood})> _helloDelegate(
   SchedEndpoint ep,
-  String? distConfig,
-) async {
+  String? distConfig, {
+  required bool cloudOk,
+}) async {
+  ({SchedDelegateHello hello, bool understood}) answer(
+    SchedDelegateHello hello, {
+    bool understood = true,
+  }) => (hello: hello, understood: understood);
   final Socket socket;
   try {
     socket = await Socket.connect(
@@ -786,11 +809,11 @@ Future<SchedDelegateHello> _helloDelegate(
       timeout: const Duration(seconds: 3),
     );
   } on Object catch (e) {
-    return (
+    return answer((
       client: null,
       generation: null,
       why: 'the shared scheduler does not answer on port ${ep.port}: $e',
-    );
+    ));
   }
   final SchedWire wire = SchedWire(socket);
   final _Router router = _Router(wire);
@@ -800,7 +823,8 @@ Future<SchedDelegateHello> _helloDelegate(
       'generation': kSchedGeneration,
       'token': ep.token,
       'pid': pid,
-      'purpose': kSchedDelegatePurpose,
+      'purpose':
+          '$kSchedDelegatePurpose${cloudOk ? kSchedCloudPurposeSuffix : ''}',
       'distConfig': distConfig,
       'delegate': kSchedDelegateProtocol,
     }),
@@ -820,26 +844,26 @@ Future<SchedDelegateHello> _helloDelegate(
       generation: generation ?? 0,
     );
     router.onMessage = client._onMessage;
-    return (client: client, generation: generation, why: null);
+    return answer((client: client, generation: generation, why: null));
   }
   await wire.close();
   if (first == null) {
-    return (
+    return answer((
       client: null,
       generation: null,
       why: 'the shared scheduler did not answer hello',
-    );
+    ));
   }
   if (first['why'] == 'retiring') {
     // On its way out (it drops its endpoint): as good as none running, so
     // the released one is started (SchedDelegateLink._open).
-    return (
+    return answer((
       client: null,
       generation: null,
       why: 'the shared scheduler (pid ${ep.pid}) is retiring',
-    );
+    ));
   }
-  return (
+  return answer((
     client: null,
     generation: generation,
     why:
@@ -847,7 +871,7 @@ Future<SchedDelegateHello> _helloDelegate(
         'no delegated job from this checkout (delegate protocol '
         '$kSchedDelegateProtocol): '
         '${first['t'] == 'welcome' ? 'it does not speak the delegate protocol' : first['why']}',
-  );
+  ), understood: first.containsKey('delegate'));
 }
 
 /// What a hello came to: a [client], or why not.

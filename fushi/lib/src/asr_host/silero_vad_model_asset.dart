@@ -32,7 +32,7 @@ bool _vadFileReady(File file) =>
 
 Future<Directory> _asrModelsRoot() async {
   final Directory support = await AppPaths.supportRootDirectory();
-  return Directory(AppStorageArea.asrModels.pathUnder(support.path));
+  return Directory(EngineStorageArea.asrModels.pathUnder(support.path));
 }
 
 /// 盘上可直接用的那份 `silero_vad.onnx`（任一识别包目录或专用目录）；没有为 null。

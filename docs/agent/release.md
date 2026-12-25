@@ -75,7 +75,7 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 
 更新清单会经第三方 GitHub 镜像取回。配了签名私钥后，`tool/publish_update_manifest.sh` 在同一个提交里多写一份 `latest-<channel>-fushi.signed.json`（`tool/sign_update_manifest.py`，ECDSA P-256）：`payload` 是清单原始字节的 base64，`signedAt` 是签名时刻，`signature` 覆盖两者。未签名的 `latest-<channel>-fushi.json` 照常发，给没有内置公钥的旧客户端。
 
-客户端公钥在 `packages/fushi_engine/lib/updates/update_manifest_signature.dart` 的 `kUpdateManifestPublicKeys`。**列表为空（现状）= 不验签**，按上一节的来源定可信。非空时三个来源一律要验签，GitHub 直连与官网也不例外：
+客户端公钥在 `packages/fushi_engine/lib/updates/update_manifest_signature.dart` 的 `kUpdateManifestPublicKeys`。2026-12-25 起内置主、备两把（列表为空 = 不验签，按上一节的来源定可信）。非空时三个来源一律要验签，GitHub 直连与官网也不例外：
 
 - 只认签名清单，每个镜像候选各自验签；验签通过就是可信的，自动安装和经镜像下载包都恢复；各通道记住接受过的最新 `signedAt`（偏好 `update_manifest_signed_at`），更早的一律不收，镜像不能重放旧清单。新装的客户端没有记录，挡不住第一次就拿到旧清单，版本比较仍不会让它装回比自己旧的版本，但镜像能让它装上比自己新、却已被撤回或不是最新的版本。
 - 官网同样只认 `.signed.json`，未签名的那份不看。

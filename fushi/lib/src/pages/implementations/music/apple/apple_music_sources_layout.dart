@@ -36,6 +36,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics, fushiHairline;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSwitch;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -318,12 +319,15 @@ class _AppleMusicSourcesLayoutState extends State<AppleMusicSourcesLayout> {
             itemBuilder: (BuildContext context, int i) =>
                 _row(context, rows, i, editing),
           ),
-        AppleMusicListActionRow(
-          key: widget.addKey,
-          icon: FushiIcons.add,
-          title: '${t.music_sources_add}…',
-          separator: false,
-          onTap: editing ? null : widget.onAdd,
+        FushiMenuPressHold(
+          onOpen: editing ? null : widget.onAdd,
+          child: AppleMusicListActionRow(
+            key: widget.addKey,
+            icon: FushiIcons.add,
+            title: '${t.music_sources_add}…',
+            separator: false,
+            onTap: editing ? null : widget.onAdd,
+          ),
         ),
         AppleMusicListNote(t.music_sources_online_hint),
       ],

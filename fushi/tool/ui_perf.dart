@@ -393,7 +393,6 @@ Future<Directory> _buildInto(
     Platform.resolvedExecutable,
     <String>[
       'tool/heavy.dart',
-      '--here',
       '--',
       'flutter',
       'build',

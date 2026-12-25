@@ -2172,11 +2172,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     required String tooltip,
     required VoidCallback? onTap,
     bool selected = false,
+    bool opensMenu = false,
   }) => FushiIconButton(
     key: key,
     icon: icon,
     tooltip: tooltip,
     selected: selected,
+    opensMenu: opensMenu,
     onTap: onTap,
   );
 
@@ -2219,6 +2221,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
           key: const ValueKey<String>('web-browser-more'),
           icon: FushiIcons.more,
           tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+          opensMenu: true,
           onTap: () => unawaited(
             showWebBrowserMenu(
               context: context,

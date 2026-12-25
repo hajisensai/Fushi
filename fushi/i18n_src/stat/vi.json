@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "Khoảng đã chọn",
   "stat_reading_speed": "Tốc độ đọc",
+  "stat_reading_speed_basis": "Chỉ tính đọc · $chars / $time",
   "stat_recent_active": "Ngày hoạt động (7n)",
   "stat_refresh": "Làm mới",
   "stat_session_delete": "Xóa phiên",

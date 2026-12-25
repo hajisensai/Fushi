@@ -1896,8 +1896,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-1280：双页 spread 空白点击的专用桥。spread 是 [buildSpreadPageHtml] 生成的
       // 独立文档，HTML 本身不含正文 fushiReader 的 onTap/onTapEmpty，自带手势只有
       // 「点图片 → onImageTap」。底栏一收起，spread 页就再没有唤出通道 → 看不到返回
-      // 按钮 → 退不出书。这里对隐藏的底栏**无条件唤出/收起**——不看
-      // tapEmptyToHideChrome（spread 没有别的唤出途径，绝不能被它关死）。收尾 reclaim
+      // 按钮 → 退不出书。与正文空白点同一个入口 [_toggleControlBar]。收尾 reclaim
       // 阅读焦点：本次 pointer 手势把 OS 焦点交给了 WebView（BUG-136）。
       case ReaderSpreadTapEmpty():
         // BUG-2276：抽屉压着双页 spread 时，这次点击是「点遮罩关抽屉」。
@@ -1906,11 +1905,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           clearDictionaryResult();
           return null;
         }
-        if (_anyChromeFloating) {
-          _handleFloatingChromeReveal();
-        } else {
-          _toggleChrome();
-        }
+        _toggleControlBar();
         _focusOwnership.reclaim(FocusReclaimCause.gesture);
         return null;
 

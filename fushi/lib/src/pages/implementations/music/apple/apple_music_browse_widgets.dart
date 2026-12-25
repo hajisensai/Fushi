@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics, FushiAppleRow;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 
@@ -539,6 +540,7 @@ class AppleMusicListRowFrame extends StatelessWidget {
     required this.leading,
     required this.child,
     required this.onTap,
+    this.opensMenu = false,
     this.separator = true,
     this.trailing,
   });
@@ -546,6 +548,10 @@ class AppleMusicListRowFrame extends StatelessWidget {
   final Widget leading;
   final Widget child;
   final VoidCallback? onTap;
+
+  /// [onTap] 弹的是菜单：触摸按住行首与文字即开（[FushiMenuPressHold]），行尾控件
+  /// 自己收手势、不算。
+  final bool opensMenu;
   final bool separator;
 
   /// 行尾控件（开关 / 重排把手）：排在文字的竖直内边距**之外**、竖直居中，自带命中区
@@ -566,12 +572,25 @@ class AppleMusicListRowFrame extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                leading,
-                SizedBox(width: gap),
                 Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8 * k),
-                    child: child,
+                  child: FushiMenuPressHold(
+                    behavior: HitTestBehavior.opaque,
+                    onOpen: opensMenu ? onTap : null,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: 64 * k),
+                      child: Row(
+                        children: <Widget>[
+                          leading,
+                          SizedBox(width: gap),
+                          Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8 * k),
+                              child: child,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 ?trailing,

@@ -8,9 +8,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/import_commands.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
+import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -214,6 +216,156 @@ void main() {
     );
     await lock.release();
   });
+
+  group('锁不了 ≠ 被占用（BUG-6492）', () {
+    /// `serve` 与离线命令共同的前置：退 69、说清原因，不提「另一个进程」。
+    Future<void> expectUnavailable(CommandHarness h, _LockOverride io) async {
+      await expectLater(
+        IOOverrides.runWithIOOverrides(
+          () => ServerDataLock.acquire(h.dataDir, mode: 'offline'),
+          io,
+        ),
+        throwsA(isA<ServerDataLockUnavailableException>()),
+      );
+      final StringBuffer err = StringBuffer();
+      expect(
+        await IOOverrides.runWithIOOverrides(
+          () => withServerRuntime(
+            h.configFile,
+            false,
+            (ServerRuntime rt) async => fail('没锁住就不能开库'),
+            io: CommandIo(out: StringBuffer(), err: err),
+          ),
+          io,
+        ),
+        kExitUnavailable,
+      );
+      expect(err.toString(), contains(h.dataDir));
+      expect(err.toString(), isNot(contains('is in use')));
+      expect(err.toString(), isNot(contains('stop serve')));
+    }
+
+    test('文件系统不支持锁：照实说，目录锁已放掉', () async {
+      final CommandHarness h = await _harness();
+      // ENOTSUP / ENOLCK（macOS 45 / 77，Linux 95 / 37）、Windows ERROR_NOT_SUPPORTED。
+      for (final int code
+          in Platform.isWindows
+              ? <int>[50]
+              : Platform.isMacOS
+              ? <int>[45, 77]
+              : <int>[95, 37]) {
+        await expectUnavailable(h, _LockOverride(code));
+      }
+      await (await ServerDataLock.acquire(
+        h.dataDir,
+        mode: 'offline',
+      )).release();
+    });
+
+    // 用 sudo 跑过一次留下属主是 root 的锁文件 / 提示文件、数据目录只读：都不是加锁那一步出错。
+    for (final (String what, Future<void> Function(String dataDir) spoil)
+        in <(String, Future<void> Function(String))>[
+          (
+            '锁文件打不开',
+            (String dataDir) async {
+              final File file = File(p.join(dataDir, kServerLockFileName));
+              await file.create(recursive: true);
+              _chmod('000', file.path);
+            },
+          ),
+          (
+            '数据目录只读、持有者提示写不进去',
+            (String dataDir) async {
+              await File(
+                p.join(dataDir, kServerLockFileName),
+              ).create(recursive: true);
+              _chmod('500', dataDir);
+            },
+          ),
+          (
+            '数据目录的位置上是个文件',
+            (String dataDir) => File(dataDir).create(recursive: true),
+          ),
+        ]) {
+      test('$what：报锁不了、退 69，不抛异常栈；修好后照常拿锁', () async {
+        final CommandHarness h = await _harness();
+        if (await Directory(h.dataDir).exists()) {
+          await Directory(h.dataDir).delete(recursive: true);
+        }
+        await spoil(h.dataDir);
+        void restore() {
+          if (FileSystemEntity.isFileSync(h.dataDir)) {
+            File(h.dataDir).deleteSync();
+          } else {
+            _chmod('-R', 'u+rwX', h.dataDir);
+          }
+        }
+
+        addTearDown(restore);
+        if (Process.runSync('id', <String>['-u']).stdout.toString().trim() ==
+            '0') {
+          markTestSkipped('root 不受权限位限制');
+          return;
+        }
+        await expectLater(
+          ServerDataLock.acquire(h.dataDir, mode: 'offline'),
+          throwsA(isA<ServerDataLockUnavailableException>()),
+        );
+        expect(await runFushiServerCli(_cli(h, <String>['status'])), 69);
+        restore();
+        await (await ServerDataLock.acquire(
+          h.dataDir,
+          mode: 'offline',
+        )).release();
+      }, testOn: '!windows');
+    }
+
+    test('真的被占（系统报的是占用错误）：仍是 75 那条', () async {
+      final CommandHarness h = await _harness();
+      for (final int code
+          in Platform.isWindows
+              ? <int>[33]
+              : <int>[13, if (Platform.isMacOS) 35 else 11]) {
+        await expectLater(
+          IOOverrides.runWithIOOverrides(
+            () => ServerDataLock.acquire(h.dataDir, mode: 'offline'),
+            _LockOverride(code),
+          ),
+          throwsA(isA<ServerDataLockedException>()),
+        );
+      }
+    });
+
+    test('数据目录没有读权限、锁不上：报权限，不报被占', () async {
+      final CommandHarness h = await _harness();
+      final Directory data = await Directory(h.dataDir).create(recursive: true);
+      Process.runSync('chmod', <String>['300', data.path]);
+      addTearDown(() => Process.runSync('chmod', <String>['700', data.path]));
+      try {
+        data.listSync();
+        markTestSkipped('root 不受权限位限制');
+        return;
+      } on FileSystemException {
+        // 普通用户：读不了，正是要测的情形。
+      }
+      await expectLater(
+        ServerDataLock.acquire(h.dataDir, mode: 'offline'),
+        throwsA(
+          isA<ServerDataLockUnavailableException>().having(
+            (ServerDataLockUnavailableException e) =>
+                e.cause.osError?.errorCode,
+            'errno',
+            13,
+          ),
+        ),
+      );
+    }, testOn: '!windows');
+  });
+}
+
+void _chmod(String a, String b, [String? c]) {
+  final ProcessResult r = Process.runSync('chmod', <String>[a, b, ?c]);
+  if (r.exitCode != 0) fail('chmod: ${r.stderr}');
 }
 
 Future<ServerDataLockedException> _expectLocked(String dataDir) async {
@@ -227,4 +379,64 @@ Future<ServerDataLockedException> _expectLocked(String dataDir) async {
     return e;
   }
   fail('锁应当被占着');
+}
+
+/// 数据目录锁文件的区间锁一律以系统错误 [code] 失败，其余照旧。
+base class _LockOverride extends IOOverrides {
+  _LockOverride(this.code);
+
+  final int code;
+
+  @override
+  File createFile(String path) => p.basename(path) == kServerLockFileName
+      ? _LockFile(super.createFile(path), code)
+      : super.createFile(path);
+}
+
+class _LockFile implements File {
+  _LockFile(this._real, this._code);
+
+  final File _real;
+  final int _code;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Directory get parent => _real.parent;
+
+  @override
+  Future<String> readAsString({Encoding encoding = utf8}) =>
+      _real.readAsString(encoding: encoding);
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) async =>
+      _UnlockableFile(await _real.open(mode: mode), path, _code);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _UnlockableFile implements RandomAccessFile {
+  _UnlockableFile(this._real, this.path, this._code);
+
+  final RandomAccessFile _real;
+  final int _code;
+
+  @override
+  final String path;
+
+  @override
+  Future<RandomAccessFile> lock([
+    FileLock mode = FileLock.exclusive,
+    int start = 0,
+    int end = -1,
+  ]) async =>
+      throw FileSystemException('lock failed', path, OSError('test', _code));
+
+  @override
+  Future<void> close() => _real.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

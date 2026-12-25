@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -312,10 +313,13 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
   Widget _appleMenuTrigger(BuildContext context) {
     return KeyedSubtree(
       key: _appleAnchorKey,
-      child: _trigger(
-        context,
-        FushiDesignTokens.of(context),
-        widget.enabled ? _openAppleMenu : null,
+      child: FushiMenuPressHold(
+        onOpen: widget.enabled ? _openAppleMenu : null,
+        child: _trigger(
+          context,
+          FushiDesignTokens.of(context),
+          widget.enabled ? _openAppleMenu : null,
+        ),
       ),
     );
   }
@@ -408,6 +412,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
     return FushiMenuAnchor(
       controller: _menu,
       childFocusNode: _triggerFocus,
+      pressToOpen: widget.enabled,
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll<Color>(tokens.surfaces.overlay),
         surfaceTintColor: const WidgetStatePropertyAll<Color>(

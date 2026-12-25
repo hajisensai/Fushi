@@ -725,7 +725,7 @@ void main() {
                 .firstWhere(
                   (File f) =>
                       p.basename(f.path).startsWith(keyA) &&
-                      f.path.endsWith('.audio'),
+                      RegExp(r'\.(wav|mp3)$').hasMatch(f.path),
                 );
             final String cacheAudioAMtime = cacheAudioA
                 .lastModifiedSync()
@@ -796,7 +796,7 @@ void main() {
                   .firstWhere(
                     (File f) =>
                         p.basename(f.path).startsWith(_keyPrefixOf(fileC)) &&
-                        f.path.endsWith('.audio'),
+                        RegExp(r'\.(wav|mp3)$').hasMatch(f.path),
                   )
                   .path,
             );
@@ -807,7 +807,7 @@ void main() {
                   .firstWhere(
                     (File f) =>
                         p.basename(f.path).startsWith(_keyPrefixOf(fileD)) &&
-                        f.path.endsWith('.audio'),
+                        RegExp(r'\.(wav|mp3)$').hasMatch(f.path),
                   )
                   .path,
             );

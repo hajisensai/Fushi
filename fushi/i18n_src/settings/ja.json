@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "オン",
   "settings_profiles_summary": "言語や用途ごとに複数の設定セットを保持します",
   "settings_reading_blur_images_hint": "挿絵をデフォルトでぼかし、タップで表示します。",
-  "settings_reading_floating_chrome_hint": "本文の空いている場所をタップしてコントロールバーを表示・非表示にします。",
+  "settings_reading_floating_chrome_hint": "場所を取らずに本文の上に浮かべて表示します。本文の空いている場所をタップしてコントロールバーを表示・非表示にします。",
   "settings_reading_furigana_mode_hint": "本に元から付いている振り仮名にのみ影響します: 通常表示、タップで表示、非表示、薄く表示。",
   "settings_reading_prioritize_book_styles_hint": "本自体のフォント、サイズ、行間を上の組版設定より優先します。",
   "settings_reading_reverse_bottom_bar_hint": "下部バーのボタンの左右の順序を入れ替えます。",

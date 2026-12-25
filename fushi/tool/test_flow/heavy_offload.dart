@@ -25,6 +25,7 @@ import '../sched/sched_work.dart';
 import 'dist_plan.dart';
 import 'heavy_budget.dart' show kDartTestBareFlags;
 import 'heavy_commands.dart' show heavyScriptOperand;
+import 'heavy_result_cache.dart' show heavyResultKeyEnvironment;
 
 /// What an offloadable command is ([HeavyOffload.kind], history `kind`).
 enum HeavyOffloadKind { test, analyze, build, native }
@@ -133,9 +134,46 @@ class HeavyOffloadNative extends HeavyOffload {
   List<String> get distArgs => work.request;
 }
 
-/// `FUSHI_HEAVY_OFFLOAD=off` keeps every heavy run on this machine.
-bool heavyOffloadDisabled(Map<String, String> env) =>
-    (env['FUSHI_HEAVY_OFFLOAD'] ?? '').toLowerCase() == 'off';
+/// The project variables set in [env] that [reads] says the tests or the
+/// code under test look at (a real library's path, `*_WRITE`, `*_OUT` ...),
+/// sorted. A batch elsewhere gets none of them, and neither the files they
+/// name nor the files they ask for are there, so such a run belongs on this
+/// machine. Nobody has to say so (BUG-6499: a switch for it, `--here`, was
+/// typed out of habit and kept half of a day's test time here).
+List<String> heavyEnvReadHere(
+  Map<String, String> env,
+  bool Function(String name) reads,
+) => <String>[
+  for (final MapEntry<String, String> e in heavyResultKeyEnvironment(
+    env,
+  ).entries)
+    if (e.value.trim().isNotEmpty && reads(e.key)) e.key,
+];
+
+/// Whether the sources of the checkout at [root] that a test runs mention
+/// the variable [name]: the tests, the app, the packages, the native
+/// libraries -- not tool/ and its tests, whose variables steer the tools
+/// themselves. A checkout git cannot search counts as mentioning it: a run
+/// that stays here is slower, one that lost its variable is wrong.
+bool heavySourcesRead(String root, String name) {
+  final ProcessResult r = Process.runSync('git', <String>[
+    '-C',
+    root,
+    'grep',
+    '-qwF',
+    '--untracked',
+    '-e',
+    name,
+    '--',
+    'fushi/test',
+    'fushi/lib',
+    'packages',
+    'native',
+    ':(exclude)fushi/test/tools',
+    ':(exclude)*.md',
+  ]);
+  return r.exitCode != 1;
+}
 
 /// The worker config the scheduler reads its remote nodes from:
 /// `FUSHI_DIST_CONFIG`, else tool/dist_test/workers.local.json under
@@ -424,6 +462,10 @@ String heavyAnalyzeScope(
 /// root ([heavyOffloadWhere]); [cwd]: the same, absolute (coverage lands
 /// under it). [checkOnly]: heavy.dart --check-only, so a build's output is
 /// not wanted here. [exists]: the path exists relative to [cwd].
+/// [missing] hears of a test path that does not exist: that run can only
+/// fail, wherever it goes. [envReadHere]: the variables that keep a test
+/// here ([heavyEnvReadHere]); asked only for a test that could go elsewhere.
+///
 /// [whyHere] hears, for a test / analyze / compile check that stays here,
 /// why (heavy.dart says it on stderr); other commands are never work for
 /// another machine and say nothing.
@@ -434,6 +476,8 @@ HeavyOffload? planHeavyOffload(
   required bool checkOnly,
   required bool Function(String path) exists,
   void Function(String reason)? whyHere,
+  void Function(String path)? missing,
+  List<String> Function()? envReadHere,
 }) {
   if (command.length < 2) return null;
   final String exe = _base(command.first);
@@ -442,6 +486,14 @@ HeavyOffload? planHeavyOffload(
   HeavyOffload? here(String reason) {
     whyHere?.call(reason);
     return null;
+  }
+
+  HeavyOffload? unlessEnv(HeavyOffload? test) {
+    if (test == null) return null;
+    final List<String> names = envReadHere?.call() ?? const <String>[];
+    return names.isEmpty
+        ? test
+        : here('${names.join(', ')} set: it goes by files of this machine');
   }
 
   if (checkOnly &&
@@ -457,7 +509,7 @@ HeavyOffload? planHeavyOffload(
   }
   if (!flutter && !dart) {
     final SchedNativeWork? native = nativeSuiteOf(command, where: where);
-    return native == null ? null : HeavyOffloadNative(native);
+    return unlessEnv(native == null ? null : HeavyOffloadNative(native));
   }
   final List<String> rest = command.sublist(2);
   switch (command[1]) {
@@ -480,13 +532,16 @@ HeavyOffload? planHeavyOffload(
       if (where == kDistAppPackage && dart) {
         return here('the tests of fushi/ run under flutter test');
       }
-      return _planTest(
-        rest,
-        exists,
-        package: where,
-        cwd: cwd,
-        dart: dart,
-        whyHere: here,
+      return unlessEnv(
+        _planTest(
+          rest,
+          exists,
+          package: where,
+          cwd: cwd,
+          dart: dart,
+          whyHere: here,
+          missing: missing,
+        ),
       );
   }
   return null;
@@ -563,6 +618,7 @@ HeavyOffload? _planTest(
   required String cwd,
   required bool dart,
   required HeavyOffload? Function(String reason) whyHere,
+  void Function(String path)? missing,
 }) {
   final DistTestArgs parsed;
   switch (parseDistTestArgs(args, dart: dart)) {
@@ -575,6 +631,8 @@ HeavyOffload? _planTest(
   for (final String raw in parsed.paths) {
     final String? path = _testPath(raw, exists);
     if (path == null) {
+      final String file = raw.split('?').first;
+      if (!exists(file)) missing?.call(file);
       return whyHere(
         'path $raw is not an existing test/ file or directory of $package',
       );

@@ -1,7 +1,10 @@
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
+import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/config/server_srs_config.dart';
+import 'package:fushi_server/src/config/server_torrent_session_config.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -153,6 +156,175 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test('任何文本项里的引号、反斜杠、换行、控制字符：写回再读一字不差（BUG-6492）', () {
+    const String nasty = 'a"b\\c\\n \n\t\r\u0000\u001b\u0085\u2028 # : {x} 日本';
+    const String url = 'https://t.example.com/"x"/\\y\\"?q=a\\nb';
+    final ServerConfig a = ServerConfig.defaults(dataDir: '/srv/d').copyWith(
+      deviceName: nasty,
+      adminToken: nasty,
+      ffmpegPath: r'C:\Program Files\ffmpeg "x"\bin',
+      qbittorrentUrl: url,
+      qbittorrentPassword: nasty,
+      libraries: <LibraryRootConfig>[
+        const LibraryRootConfig(id: nasty, path: '/srv/a\nb "c"'),
+      ],
+      torrentSession: const ServerTorrentSessionConfig(
+        trackerSubscriptionUrl: url,
+      ),
+      ai: const ServerAiConfig(preset: 'custom', apiKey: 'k"\\'),
+      ankiConnect: const ServerAnkiConnectConfig(apiKey: 'k"\\'),
+    );
+    final ServerConfig b = ServerConfig.parse(a.toYaml(), configDir: '/x');
+    expect(b.deviceName, nasty);
+    expect(b.adminToken, nasty);
+    expect(b.ffmpegPath, a.ffmpegPath);
+    expect(b.qbittorrentUrl, url);
+    expect(b.qbittorrentPassword, nasty);
+    expect(b.libraries.single.id, nasty);
+    expect(b.libraries.single.path, a.libraries.single.path);
+    expect(b.torrentSession.trackerSubscriptionUrl, url);
+    expect(b.ai!.apiKey, 'k"\\');
+    expect(b.ankiConnect.apiKey, 'k"\\');
+    expect(b.toYaml(), a.toYaml());
+  });
+
+  group('布尔项（BUG-6492）', () {
+    /// yaml 里的位置 → （这一项写成 [value] 的配置文本，读出来的值）。
+    final Map<String, (String Function(String), bool Function(ServerConfig))>
+    keys = <String, (String Function(String), bool Function(ServerConfig))>{
+      'tls': ((String v) => 'tls: $v', (ServerConfig c) => c.tls),
+      'lan_requires_pin': (
+        (String v) => 'lan_requires_pin: $v',
+        (ServerConfig c) => c.lanRequiresPin,
+      ),
+      'p2p': ((String v) => 'p2p: $v', (ServerConfig c) => c.p2p),
+      'scan_prune': (
+        (String v) => 'scan_prune: $v',
+        (ServerConfig c) => c.scanPrune,
+      ),
+      'scan_scrape': (
+        (String v) => 'scan_scrape: $v',
+        (ServerConfig c) => c.scanScrape,
+      ),
+      'profile_transfer': (
+        (String v) => 'profile_transfer: $v',
+        (ServerConfig c) => c.profileTransfer,
+      ),
+      'remote_update': (
+        (String v) => 'remote_update: $v',
+        (ServerConfig c) => c.remoteUpdate,
+      ),
+      'leaderboard_link': (
+        (String v) => 'leaderboard_link: $v',
+        (ServerConfig c) => c.leaderboardLink,
+      ),
+      'lookup_chinese_script_variants': (
+        (String v) => 'lookup_chinese_script_variants: $v',
+        (ServerConfig c) => c.lookupChineseScriptVariants,
+      ),
+      'libraries[0].enabled': (
+        (String v) => 'libraries:\n  - path: /a\n    enabled: $v',
+        (ServerConfig c) => c.libraries.single.enabled,
+      ),
+      'torrent.upload_enabled': (
+        (String v) => 'torrent:\n  upload_enabled: $v',
+        (ServerConfig c) => c.torrentSession.uploadEnabled,
+      ),
+      'torrent.limit_local_peers': (
+        (String v) => 'torrent:\n  limit_local_peers: $v',
+        (ServerConfig c) => c.torrentSession.limitLocalPeers,
+      ),
+      'torrent.tracker_subscription': (
+        (String v) => 'torrent:\n  tracker_subscription: $v',
+        (ServerConfig c) => c.torrentSession.autoAddTrackerSubscription,
+      ),
+      'backup.documents': (
+        (String v) => 'backup:\n  documents: $v',
+        (ServerConfig c) => c.backup.includeDocuments,
+      ),
+      'ankiconnect.enabled': (
+        (String v) => 'ankiconnect:\n  enabled: $v',
+        (ServerConfig c) => c.ankiConnect.enabled,
+      ),
+      for (final (String key, bool Function(ServerAiConfig) read)
+          in <(String, bool Function(ServerAiConfig))>[
+            ('allow_insecure_http', (ServerAiConfig a) => a.allowInsecureHttp),
+            ('images', (ServerAiConfig a) => a.images),
+            ('web_knowledge', (ServerAiConfig a) => a.webKnowledge),
+            ('library_organize', (ServerAiConfig a) => a.libraryOrganize),
+            ('agent_for_peers', (ServerAiConfig a) => a.agentForPeers),
+          ])
+        'ai.$key': (
+          (String v) => 'ai:\n  preset: openai\n  $key: $v',
+          (ServerConfig c) => read(c.ai!),
+        ),
+    };
+
+    ServerConfig parse(String text) =>
+        ServerConfig.parse('$text\n', configDir: '/x');
+
+    test('写出来的每个布尔项都在上面的表里', () {
+      final String yaml = ServerConfig.defaults(dataDir: '/d')
+          .copyWith(
+            ai: const ServerAiConfig(preset: 'openai'),
+            libraries: <LibraryRootConfig>[
+              const LibraryRootConfig(id: 'a', path: '/a'),
+            ],
+          )
+          .toYaml();
+      expect(
+        RegExp(
+          r'^ *(\w+): (?:true|false)$',
+          multiLine: true,
+        ).allMatches(yaml).map((Match m) => m[1]).toSet(),
+        keys.keys.map((String k) => k.split('.').last).toSet(),
+      );
+    });
+
+    test('true / yes / on 与 false / no / off，带引号、大小写都认；空 = 默认', () {
+      keys.forEach((
+        String key,
+        (String Function(String), bool Function(ServerConfig)) k,
+      ) {
+        final (String Function(String) text, bool Function(ServerConfig) read) =
+            k;
+        for (final String v in <String>[
+          'true', 'True', 'TRUE', '"true"', 'yes', 'on', 'On', "'yes'", //
+        ]) {
+          expect(read(parse(text(v))), isTrue, reason: '$key: $v');
+        }
+        for (final String v in <String>[
+          'false', 'False', '"false"', 'no', 'No', 'off', 'OFF', '"off"', //
+        ]) {
+          expect(read(parse(text(v))), isFalse, reason: '$key: $v');
+        }
+        final bool fallback = read(parse(text('')));
+        expect(read(parse(text('""'))), fallback, reason: key);
+      });
+    });
+
+    test('别的写法报错并点名键，不悄悄取默认', () {
+      keys.forEach((
+        String key,
+        (String Function(String), bool Function(ServerConfig)) k,
+      ) {
+        for (final String v in <String>['maybe', '1', '[]']) {
+          expect(
+            () => parse(k.$1(v)),
+            throwsA(
+              isA<FormatException>().having(
+                (FormatException e) => e.message,
+                'message',
+                contains(key),
+              ),
+            ),
+            reason: '$key: $v',
+          );
+        }
+      });
+    });
   });
 
   test('缺项取默认，相对 data_dir 按配置目录解析', () {

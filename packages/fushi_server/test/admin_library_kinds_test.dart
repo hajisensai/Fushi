@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -10,6 +11,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
@@ -152,6 +154,85 @@ void main() {
     expect(typo.status, 400);
     expect(typo.json['error'], contains('vidoe'));
     expect(ctx.config.libraries, isEmpty);
+  });
+
+  /// 工作目录下的一个临时目录（相对路径；系统临时目录在 Windows 上可能在另一个盘，写不成相对路径）。
+  String workDirChild() {
+    final Directory dir = Directory.current.createTempSync('.fushi_rel_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    return p.basename(dir.path);
+  }
+
+  // BUG-6486：相对路径会在服务端工作目录下建出空目录、登记成扫描根。
+  test('admin 新增相对路径的库根：400，不建目录、不登记；yaml 里已登记的相对根照旧可用', () async {
+    final String relative = p.join(workDirChild(), 'old');
+    Directory(relative).createSync();
+    final (:AdminApi api, :AdminContext ctx) = await build(
+      libraries: <LibraryRootConfig>[
+        LibraryRootConfig(id: 'old', path: relative),
+      ],
+    );
+    final String typed = p.join(p.dirname(relative), 'new');
+    for (final String path in <String>[typed, './$typed', '~/Videos']) {
+      final (:int status, :Map<String, dynamic> json) = await call(
+        api,
+        'POST',
+        '/api/admin/libraries',
+        <String, Object?>{'path': path, 'kind': 'video'},
+      );
+      expect(status, 400, reason: path);
+      expect(json['error'], contains('absolute'));
+    }
+    expect(Directory(typed).existsSync(), isFalse);
+    expect(Directory('~').existsSync(), isFalse);
+
+    // 旧数据：登记着的相对根仍在、仍能扫描，新增别的根也不动它。
+    final (status: int added, :Map<String, dynamic> json) = await call(
+      api,
+      'POST',
+      '/api/admin/libraries',
+      <String, Object?>{
+        'path': p.join(tmp.path, 'abs'),
+        'kind': 'video',
+        'id': 'abs',
+      },
+    );
+    expect(added, 200);
+    final Map<Object?, Object?> old =
+        (json['libraries'] as List<Object?>).first! as Map<Object?, Object?>;
+    expect(old['path'], relative);
+    expect(old['exists'], isTrue);
+    expect((await ctx.scanLibraries()).errors, isEmpty);
+  });
+
+  test('撤销「移除库根」：yaml 里手写的相对根照样加得回来', () async {
+    final String relative = workDirChild();
+    final (:AdminApi api, :AdminContext ctx) = await build(
+      libraries: <LibraryRootConfig>[
+        LibraryRootConfig(
+          id: 'old',
+          path: relative,
+          kind: SourceLibraryKind.book,
+        ),
+      ],
+    );
+    final OpInvoker ops = OpInvoker(
+      OpCatalog(buildServerAdminOps(() => api.invoke)),
+    );
+    final OpInvocation removed = await ops.invoke(
+      'server.library.remove',
+      <String, Object?>{'id': 'old'},
+      captureUndo: true,
+    );
+    expect(ctx.config.libraries, isEmpty);
+    final OpUndoOutcome outcome = await ops
+        .catalog['server.library.remove']!
+        .undo!
+        .revert(removed.undo!.storagePayload);
+    expect(outcome.status, OpUndoStatus.done);
+    expect(ctx.config.libraries.single.id, 'old');
+    expect(ctx.config.libraries.single.kind, SourceLibraryKind.book);
+    expect(ctx.config.libraries.single.path, p.absolute(relative));
   });
 
   test('yaml 里的 music / 未知 kind：加载即报错，不会静默变成跳过的库根', () {

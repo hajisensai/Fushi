@@ -43,6 +43,10 @@ String get kServerImmersionMiningUnsupported => tr(
   'The server does not support immersive mining (screenshots / animations / sentence audio must be trimmed on the client and forwarded with "mine to server")',
 );
 
+/// 卡要去的那份复习库还在打开时，先等它这么久再答复：手机的待发队列把服务端回的失败记成「被拒收」、不再自动重发，
+/// 所以能等到就等到。要明显短于手机一次制卡请求的时限（60 秒），免得手机先放弃、卡却已经落下。
+const Duration kServerReviewOpenWait = Duration(seconds: 20);
+
 /// 把一次 [MineOutcome] 映射成 wire 结果，失败写进服务端日志（与 app 的
 /// `remoteMineResultFromOutcome` 同一语义：error 带原因、success 带部分成功的音频警告与
 /// 实际落卡牌组）。
@@ -73,7 +77,8 @@ RemoteMineResult serverRemoteMineResult(
 /// - Fushi 复习：[ServerSrs] 里某份 profile 的复习库（[SrsMiner]）；
 /// - 手机可在请求里带 `target` 挑落点（[FushiRemoteMiningTargetService]），不带 = 服务端默认
 ///   （`srs.mining_target`；`auto` = 选了复习库且 Anki 没配好时进复习，否则进 Anki）。复习默认落到手机自己那份
-///   profile（`target.profile`，新客户端会带），服务端没有那份就落默认 profile。
+///   profile（`target.profile`，新客户端会带），服务端没有那份就落默认 profile。「没有」= 不在配置里，或已有结论用
+///   不了（加密 / 要升级 / 打开失败）；还在打开的（刚启动、刚勾选）先等它，等不到回可重试的 `srs_opening`，不改落别处。
 class ServerRemoteMiningService
     implements
         FushiRemoteMiningService,
@@ -87,6 +92,7 @@ class ServerRemoteMiningService
     ServerSrsConfig Function()? srsConfig,
     AnkiSettings Function()? ankiSettings,
     bool Function()? ankiReady,
+    this.reviewOpenWait = kServerReviewOpenWait,
   }) : _mineCard = mineCard,
        _isDuplicateExpression = isDuplicateExpression,
        _writeDictionaryMedia = writeDictionaryMedia,
@@ -136,16 +142,23 @@ class ServerRemoteMiningService
   final AnkiSettings Function() _ankiSettings;
   final bool Function() _ankiReady;
 
-  bool get _reviewAvailable => _srs?.defaultProfile != null;
+  /// 等还在打开的复习库多久（[kServerReviewOpenWait]；测试改短）。
+  final Duration reviewOpenWait;
+
+  /// 有可用、或还在打开的复习库。
+  bool get _reviewAvailable => _srs?.defaultMiningProfile != null;
 
   /// 没带 Anki helper、也没有可用的复习库：制卡路由当没接线（`capabilities.mining: false`）。复习库正在升级 / 升级受阻
-  /// 时照样算接着：请求回类型化的「升级中 / 升级受阻」（[_upgradeLanding]），不是「主机没开制卡」。
+  /// 时照样算接着：请求回类型化的「升级中 / 升级受阻」（[_upgradeLanding]），不是「主机没开制卡」。一份都还没打开好时
+  /// 仍当没接线：手机把 404 当「确定没送到」，卡留在待发队列里之后自动重发，比回失败好。
   @override
   bool get miningAvailable =>
-      _ankiAvailable || _reviewAvailable || _reviewUpgradeRefusal != null;
+      _ankiAvailable ||
+      _srs?.defaultProfile != null ||
+      _reviewUpgradeRefusal != null;
   bool get _ankiAvailable => _mineCard != null;
 
-  /// 服务端默认落到哪一类。[reviewServed] = 复习库能用（升级中按「升级完就能用」算，见 [_upgradeRefusalFor]）。
+  /// 服务端默认落到哪一类。[reviewServed] = 复习库能用（升级中 / 打开中按「好了就能用」算，见 [_upgradeRefusalFor]）。
   String _defaultKind({bool? reviewServed}) {
     switch (_srsConfig().miningTarget) {
       case ServerMiningTarget.anki:
@@ -190,30 +203,52 @@ class ServerRemoteMiningService
             '服务端的复习库升级没有完成，需要在服务端处理（ctl srs migration）',
             'The review library on the server could not finish its upgrade; it needs attention on the server (ctl srs migration)',
           );
-    engineLog.logDiagnostic('ServerMining', '${refusal.reason}: $message');
+    return _refused(
+      message: message,
+      detail: _srs?.generation.advice,
+      errorKind: upgrading
+          ? RemoteMineErrorKind.transient
+          : RemoteMineErrorKind.permanent,
+      errorCode: refusal.reason,
+    );
+  }
+
+  static RemoteMineLanding _refused({
+    required String message,
+    required String? detail,
+    required RemoteMineErrorKind errorKind,
+    required String errorCode,
+  }) {
+    engineLog.logDiagnostic('ServerMining', '$errorCode: $message');
     return RemoteMineLanding(
       RemoteMineResult(
         result: MineResult.error.name,
         message: message,
-        detail: _srs?.generation.advice,
-        errorKind: upgrading
-            ? RemoteMineErrorKind.transient
-            : RemoteMineErrorKind.permanent,
-        errorCode: refusal.reason,
+        detail: detail,
+        errorKind: errorKind,
+        errorCode: errorCode,
       ),
     );
   }
 
+  /// [to] 要去的那份复习还在打开时是它的 uid，否则 null。
+  String? _openingProfileOf(RemoteMiningResolution? to) {
+    final String? uid = to?.profile;
+    return uid != null && _srs!.isOpening(uid) ? uid : null;
+  }
+
   /// [target] → 实际落点（与桌面 host 同一套语义：[resolveRemoteMiningTarget]）。手机没点名牌组时复习用配置给
-  /// 那份 profile 定的制卡牌组（全名；空 = 默认牌组）。点名的牌组没有了 → 整个退回服务端默认。
+  /// 那份 profile 定的制卡牌组（全名；空 = 默认牌组）。点名的牌组没有了 → 整个退回服务端默认。还在打开的 profile 按
+  /// 「有」算，落点就是它（调用方用 [_openingProfileOf] 判断）。
   Future<RemoteMiningResolution?> _resolve(RemoteMiningTarget? target) {
     final ServerSrs? srs = _srs;
     return resolveRemoteMiningTarget(
       target,
       defaultKind: _defaultKind(),
       ankiAvailable: _ankiAvailable,
-      defaultReviewProfile: _reviewAvailable ? srs!.defaultProfile!.uid : null,
-      servesReviewProfile: (String uid) => srs?.storeFor(uid) != null,
+      defaultReviewProfile: srs?.defaultMiningProfile,
+      servesReviewProfile: (String uid) =>
+          srs != null && (srs.storeFor(uid) != null || srs.isOpening(uid)),
       configuredReviewDeck: (String uid) => _srsConfig().miningDecks[uid],
       ankiDeckExists: (String deck) async {
         final List<AnkiDeck> decks = _ankiSettings().availableDecks;
@@ -222,7 +257,8 @@ class ServerRemoteMiningService
       },
       reviewDeckExists: (String uid, String deck) async {
         final SrsDbStore? store = srs?.storeFor(uid);
-        if (store == null) return false;
+        // 库还没打开：牌组在不在要等打开了才知道。
+        if (store == null) return srs?.isOpening(uid) ?? false;
         final SrsDeckTree tree = await store.deckTree();
         return tree.decks.any((SrsDeckView d) => tree.fullName(d.id) == deck);
       },
@@ -237,7 +273,23 @@ class ServerRemoteMiningService
   ) async {
     final ServerSrsUpgradeRefusal? refusal = _upgradeRefusalFor(target);
     if (refusal != null) return _upgradeLanding(refusal);
-    final RemoteMiningResolution? to = await _resolve(target);
+    RemoteMiningResolution? to = await _resolve(target);
+    if (_openingProfileOf(to) case final String uid) {
+      await _srs!.openingSettled(uid).timeout(reviewOpenWait, onTimeout: () {});
+      // 有了结论：按打开后的实际情况重新定落点（真用不了的这时才退回默认）。
+      to = await _resolve(target);
+    }
+    if (_openingProfileOf(to) case final String uid) {
+      return _refused(
+        message: tr(
+          '服务端的复习库还在打开，过一会再制卡',
+          'The review library on the server is still opening; mine again in a moment',
+        ),
+        detail: _srs!.profile(uid)?.lastError,
+        errorKind: RemoteMineErrorKind.transient,
+        errorCode: 'srs_opening',
+      );
+    }
     if (to == null) {
       return RemoteMineLanding(
         RemoteMineResult(result: MineResult.notConfigured.name),

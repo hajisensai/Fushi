@@ -149,4 +149,35 @@ void main() {
       contains('check_flutter_target.sh'),
     );
   });
+
+  test('入口检查放行设备上的集成测试，但 Release 包不放行', () {
+    // `flutter test integration_test/… -d <设备>` 的根库路径由 flutter_tools 定
+    // （FlutterPlatform._createListenerDart），它改名时这里会红，检查脚本要跟着改。
+    final Directory sdkBin = File(
+      Platform.resolvedExecutable,
+    ).parent; // …/bin/cache/artifacts/engine/<host> 或 …/bin/cache/dart-sdk/bin
+    File? platform;
+    for (Directory d = sdkBin; d.parent.path != d.path; d = d.parent) {
+      final File candidate = File(
+        '${d.path}/packages/flutter_tools/lib/src/test/flutter_platform.dart',
+      );
+      if (candidate.existsSync()) {
+        platform = candidate;
+        break;
+      }
+    }
+    expect(platform, isNotNull, reason: '找不到 flutter_tools 源码');
+    final String source = platform!.readAsStringSync();
+    expect(source, contains("_kListenerBuildDirectoryName = 'test'"));
+    expect(source, contains(r"childFile('listener_$ourTestCount.dart')"));
+
+    final String script = File(
+      'ios/check_flutter_target.sh',
+    ).readAsStringSync();
+    expect(script, contains('*/build/test/listener_*.dart)'));
+    expect(
+      script,
+      contains(r'[[ "${CONFIGURATION:-}" == Release* ]] || exit 0'),
+    );
+  });
 }

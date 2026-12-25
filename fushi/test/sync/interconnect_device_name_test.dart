@@ -50,6 +50,35 @@ void main() {
     });
   });
 
+  group('sanitizePeerDeviceName（BUG-6492）', () {
+    test('剥掉控制字符 / 行分隔符 / 双向控制符，正常名字一字不动', () {
+      expect(
+        sanitizePeerDeviceName('Fushi · 書斎の Mac 📱'),
+        'Fushi · 書斎の Mac 📱',
+      );
+      expect(
+        sanitizePeerDeviceName('\u001b[2JPhone\r\nfake\u009b1m\u2028\u202eX'),
+        '[2JPhone fake 1m X',
+      );
+    });
+
+    test('没报 / 没意义 / 剥完是空的 → null；超长按码点截断', () {
+      for (final Object? v in <Object?>[
+        null,
+        '',
+        ' ',
+        'localhost',
+        '\u0007\n',
+      ]) {
+        expect(sanitizePeerDeviceName(v), isNull, reason: '$v');
+      }
+      expect(
+        sanitizePeerDeviceName('📱' * (kPeerDeviceNameMax + 1)),
+        '📱' * kPeerDeviceNameMax,
+      );
+    });
+  });
+
   group('resolveInterconnectDeviceName', () {
     test('mobile "localhost" hostname resolves to the generic label, never '
         'advertising localhost (TODO-1356)', () async {
@@ -176,6 +205,28 @@ void main() {
 
       expect(registrations, hasLength(1));
       expect(registrations.single.deviceName, isNull);
+    });
+
+    test('v1 / v2 两条配对入口落库的名字都剥掉控制字符（BUG-6492）', () async {
+      await startServer();
+      const String evil = '\u001b[2JPhone\n\u0007';
+      await confirm(
+        await startSession(
+          'cn-evil',
+          name: evil,
+          clientDeviceId: 'device-evil',
+        ),
+      );
+      final http.Response v1 = await http.post(
+        Uri.parse('http://127.0.0.1:${server.port}/api/pair'),
+        headers: <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(<String, String>{'name': evil}),
+      );
+      expect(v1.statusCode, 200);
+      expect(
+        registrations.map((FushiPairedPeerRegistration r) => r.deviceName),
+        <String>['[2JPhone', '[2JPhone'],
+      );
     });
 
     test('a real name is stored verbatim', () async {

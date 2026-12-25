@@ -1941,6 +1941,7 @@
   "srs_trust_confirm_title": "Considerare attendibile $device?",
   "srs_trust_device_id": "ID dispositivo $id",
   "srs_trust_first_seen": "Visto per la prima volta $time",
+  "srs_trust_history_held": "Finché non lo consideri attendibile, le schede e la cronologia di ripasso portate da una versione precedente, insieme a immagini e audio, non vengono sincronizzate su questo dispositivo.",
   "srs_trust_pending_body": "Questo dispositivo si è sincronizzato per la prima volta quando la libreria conteneva già dati. Le sue modifiche e i suoi ripassi vengono applicati; le sue ${deletes} eliminazioni e ${purges} rimozioni definitive restano in sospeso finché non confermi che è tuo.",
   "srs_trust_rejected_body": "Hai rifiutato questo dispositivo. Le sue ${deletes} eliminazioni e ${purges} rimozioni definitive restano in sospeso su questo dispositivo; le altre sue modifiche continuano a sincronizzarsi.",
   "srs_trust_rejected_toast": "$device rifiutato; le sue eliminazioni restano in sospeso",

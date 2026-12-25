@@ -1941,6 +1941,7 @@
   "srs_trust_confirm_title": "Trust $device?",
   "srs_trust_device_id": "Device ID $id",
   "srs_trust_first_seen": "First seen $time",
+  "srs_trust_history_held": "Until you trust it, cards and review history it carried over from an older version, along with its images and audio, are not synced to this device.",
   "srs_trust_pending_body": "This device first synced after this library already had data. Its edits and reviews are applied; its ${deletes} deletions and ${purges} permanent removals are on hold until you confirm it is yours.",
   "srs_trust_rejected_body": "You rejected this device. Its ${deletes} deletions and ${purges} permanent removals stay on hold on this device; its other changes still sync.",
   "srs_trust_rejected_toast": "Rejected $device; its deletions stay on hold",

@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "開",
   "settings_profiles_summary": "為不同語言或用途儲存多套設定",
   "settings_reading_blur_images_hint": "插圖預設模糊，點一下才顯示",
-  "settings_reading_floating_chrome_hint": "點正文空白處顯示 / 隱藏控制列",
+  "settings_reading_floating_chrome_hint": "浮在正文上，不佔位置；點正文空白處顯示 / 隱藏控制列",
   "settings_reading_furigana_mode_hint": "只管書裡自帶的注音：照常顯示、點擊才顯示、隱藏或淡顯",
   "settings_reading_prioritize_book_styles_hint": "書裡自帶的字型、字號、行距優先於上面的排版設定",
   "settings_reading_reverse_bottom_bar_hint": "把底欄按鈕順序左右對調",

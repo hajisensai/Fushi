@@ -95,7 +95,10 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'add',
         summary: '添加库根',
         summaryEn: 'Add a library root',
-        usage: '<path> [--kind video|book|manga|audiobook] [--id x]',
+        usage:
+            '<path> [--kind video|book|manga|audiobook] [--id x]（配 --url 时 path 要写服务端上的绝对路径）',
+        usageEn:
+            '<path> [--kind video|book|manga|audiobook] [--id x] (with --url, path must be absolute on the server)',
         op: ServerOps.libraryAdd,
         call: _libraryAdd,
         write: _renderLibraries,
@@ -122,9 +125,10 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       const CtlCommandSpec(
         name: 'contents rm',
-        summary: '删除设备推送的条目，配对设备下次同步时也会删除',
+        summary:
+            '删除设备推送的、或已移除的库根留下的条目（原文件不删），配对设备下次同步时也会删除；同一本书若还在现有库根里（例如换了目录），下次扫描会重新入库，阅读进度从头开始',
         summaryEn:
-            'Delete a device upload, also removed on paired devices at next sync',
+            'Delete a device upload or an item left by a removed root (files stay), also removed on paired devices at next sync; if the same book is still in a current root (e.g. after moving the folder), the next scan adds it again with reading progress starting over',
         usage: 'book|video <id> --yes',
         op: AdminEndpoints.libraryContentBookDelete,
         call: _libraryDelete,
@@ -750,11 +754,11 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'rm',
-        summary: '删一份；只给设备键删这台设备的全部（都不可撤销）',
+        summary: '删一份；--all 删这台设备的全部（都不可撤销）',
         summaryEn:
-            "Remove one copy; a device key alone removes all of that device's copies (cannot be undone)",
-        usage: '<设备键> [<id>] --yes',
-        usageEn: '<device key> [<id>] --yes',
+            "Remove one copy, or all of that device's copies with --all (cannot be undone)",
+        usage: '<设备键> <id>|--all --yes',
+        usageEn: '<device key> <id>|--all --yes',
         op: AdminEndpoints.deviceBackupDelete,
         call: _deviceBackupRemove,
         write: _renderDeviceBackupDeleted,
@@ -834,11 +838,27 @@ CtlOpCall _pairOwner(CtlCommandContext ctx) => CtlOpCall(
 
 CtlOpCall _libraryAdd(CtlCommandContext ctx) => CtlOpCall(
   args: <String, Object?>{
-    'path': ctx.positional(0, 'path'),
+    'path': _serverFolder(ctx, ctx.positional(0, 'path')),
     'kind': ctx.args['kind'],
     'id': ctx.args['id'],
   },
 );
+
+/// 给服务端的目录：连的是本机服务时按当前目录补全相对路径；给了 `--url` 的（可能是别的机器、别的系统，经端口转发
+/// 的 127.0.0.1 也是）没法替它补，要求写绝对路径。
+String _serverFolder(CtlCommandContext ctx, String raw) {
+  if (ctx is! _ServerContext || ctx.localServer) {
+    return p.normalize(p.absolute(raw));
+  }
+  if (p.posix.isAbsolute(raw) || p.windows.isAbsolute(raw)) return raw;
+  throw CtlUsageError(
+    tr(
+      '用 --url 连接时要写服务端上的绝对路径，收到 "$raw"',
+      'With --url, give an absolute path on the server, got "$raw"',
+    ),
+  );
+}
+
 CtlOpCall _libraryRemove(CtlCommandContext ctx) => ctx.flag('purge')
     ? CtlOpCall(
         op: AdminEndpoints.libraryRemovePurge,
@@ -847,7 +867,7 @@ CtlOpCall _libraryRemove(CtlCommandContext ctx) => ctx.flag('purge')
       )
     : _byId(ctx);
 CtlOpCall _libraryContents(CtlCommandContext ctx) {
-  if (ctx.rest.isNotEmpty && ctx.rest.first != 'ls') {
+  if ((ctx.optionalPositional(0) ?? 'ls') != 'ls') {
     throw CtlUsageError(tr('请指定 ls 或 rm', 'Expected ls or rm'));
   }
   return const CtlOpCall();
@@ -889,7 +909,7 @@ Map<String, Object?> _body(CtlCommandContext ctx) =>
 CtlOpCall _subscriptionAdd(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 
 /// 不给 id 时检查全部（改调 [ServerSubscriptionOps.checkAll]）。
-CtlOpCall _subscriptionCheck(CtlCommandContext ctx) => ctx.rest.isEmpty
+CtlOpCall _subscriptionCheck(CtlCommandContext ctx) => ctx.positionalCount == 0
     ? const CtlOpCall(op: ServerSubscriptionOps.checkAll)
     : _byId(ctx);
 CtlOpCall _subscriptionEnable(CtlCommandContext ctx) =>
@@ -917,8 +937,8 @@ String _subtitleProvider(CtlCommandContext ctx) {
 
 CtlOpCall _subtitleKey(CtlCommandContext ctx) {
   final String id = _subtitleProvider(ctx);
-  if (ctx.rest.length > 1) {
-    if (ctx.rest[1] != 'clear') {
+  if (ctx.positionalCount > 1) {
+    if (ctx.positional(1, 'clear') != 'clear') {
       throw CtlUsageError(
         tr(
           '密钥请从 stdin 或环境变量传入',
@@ -1020,7 +1040,7 @@ CtlOpCall _srsDeviceTrust(CtlCommandContext ctx, bool trust) => CtlOpCall(
   },
 );
 CtlOpCall _srsMigration(CtlCommandContext ctx) {
-  if (ctx.rest.isNotEmpty && ctx.rest.first != 'status') {
+  if ((ctx.optionalPositional(0) ?? 'status') != 'status') {
     throw CtlUsageError(
       tr('请指定 status、start 或 cancel', 'Expected status, start or cancel'),
     );
@@ -1045,23 +1065,16 @@ CtlOpCall _backupRemove(CtlCommandContext ctx) =>
 /// 不带参数看计划与状态；带 JSON 改计划（改调 [AdminEndpoints.backupScheduleSet]，
 /// 与 `backup schedule set` 同一条）。
 CtlOpCall _backupSchedule(CtlCommandContext ctx) =>
-    ctx.rest.isEmpty ? const CtlOpCall() : _backupScheduleSet(ctx);
+    ctx.positionalCount == 0 ? const CtlOpCall() : _backupScheduleSet(ctx);
 CtlOpCall _backupScheduleSet(CtlCommandContext ctx) =>
     CtlOpCall(op: AdminEndpoints.backupScheduleSet, args: _body(ctx));
 
-/// `<设备键> <id>` 删一份；只给 `<设备键>` 删整台设备复制来的全部。端点按
+/// `<设备键> <id>` 删一份；`<设备键> --all` 删整台设备复制来的全部。端点按
 /// [CtlPathStyle.spanRaw] 收整段原文、逐段解码，所以这里逐段编码后用 `/` 拼起来。
 CtlOpCall _deviceBackupRemove(CtlCommandContext ctx) {
   final String device = ctx.positional(0, ctx.text('设备键', 'device key'));
-  if (ctx.rest.length > 2) {
-    throw CtlUsageError(
-      ctx.text(
-        '多余的参数：${ctx.rest.skip(2).join(' ')}',
-        'Unexpected arguments: ${ctx.rest.skip(2).join(' ')}',
-      ),
-    );
-  }
-  final String? id = ctx.optionalPositional(1);
+  final bool all = ctx.flag('all');
+  final String? id = all ? null : ctx.positional(1, 'id');
   return CtlOpCall(
     pathArgs: <String, String>{
       'path': id == null
@@ -1104,13 +1117,6 @@ String _deviceBackupTime(Object? ms) => ms is int
       ).toLocal().toIso8601String().substring(0, 19).replaceFirst('T', ' ')
     : '—';
 
-/// 设备报上来的文本（设备名、应用版本、id）进终端前去掉控制字符：一台设备不能借名字里的
-/// ESC 序列改写管理员的终端（清屏、伪造行、改标题）。换行 / 制表也换成空格，一台设备只占一行。
-String _deviceBackupPlain(Object? v) => '${v ?? ''}'.replaceAll(
-  RegExp('[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]'),
-  ' ',
-);
-
 void _renderDeviceBackups(Object? response, StringSink out) {
   final Object? devices = response is Map ? response['devices'] : null;
   if (devices is! List || devices.isEmpty) {
@@ -1122,7 +1128,7 @@ void _renderDeviceBackups(Object? response, StringSink out) {
     final Object? name = d['name'];
     final int incomplete = d['incomplete'] is int ? d['incomplete'] as int : 0;
     out.writeln(
-      '${_deviceBackupPlain(name ?? d['device'])}  [${_deviceBackupPlain(d['device'])}]  '
+      '${terminalCell(name ?? d['device'])}  [${terminalCell(d['device'])}]  '
       '${tr('${d['count']} 份', d['count'] == 1 ? '1 copy' : '${d['count']} copies')}  ${_deviceBackupBytes(d['bytes'])}'
       '${incomplete > 0 ? tr('  另有 $incomplete 份没传完或已损坏', '  $incomplete more unfinished or damaged') : ''}',
     );
@@ -1132,8 +1138,8 @@ void _renderDeviceBackups(Object? response, StringSink out) {
       if (c is! Map) continue;
       final Object? version = c['appVersion'];
       out.writeln(
-        '  ${_deviceBackupPlain(c['id'])}  ${_deviceBackupTime(c['createdAtMs'])}  ${_deviceBackupBytes(c['bytes'])}'
-        '${version == null ? '' : '  Fushi ${_deviceBackupPlain(version)}'}',
+        '  ${terminalCell(c['id'])}  ${_deviceBackupTime(c['createdAtMs'])}  ${_deviceBackupBytes(c['bytes'])}'
+        '${version == null ? '' : '  Fushi ${terminalCell(version)}'}',
       );
     }
   }

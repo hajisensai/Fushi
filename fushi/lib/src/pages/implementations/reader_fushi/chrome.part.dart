@@ -1187,21 +1187,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // ── Bottom Chrome ─────────────────────────────────────────────────
 
-  /// BUG-1423：键盘 / 手柄的 `readerToggleChrome` 唯一入口。
+  /// 收放控制栏的唯一入口：点正文空白、点状态行 / 页眉 / 顶部进度、快捷键（BUG-1423）
+  /// 都走这里。怎么收放只看底栏是哪种形态：
+  ///  * 悬浮：用户看到的是 [_chromeTransientVisible]，[_showChrome] 只是「底栏是否启用」
+  ///    的持久开关，翻它什么也不会发生，所以进 [_handleFloatingChromeReveal]；
+  ///  * 占位：没有临时可见态，由 [_toggleChrome] 收放，正文随预留重排。
   ///
-  /// 悬浮底栏（TODO-975 默认形态）下 [_showChrome] 只是「底栏功能是否启用」这层
-  /// **不可见**的持久开关，用户真正看到的是 [_chromeTransientVisible] + 自动收起
-  /// 计时器 [_chromeAutoHideTimer]。直接调 [_toggleChrome] 只翻那个不可见旗标，
-  /// 既不改真实可见态也不续期计时器 —— 表现就是「按快捷键什么都没发生，必须先用
-  /// 鼠标点一下空白把栏唤出来」。指针路径（点空白 / 点顶部进度）走的是
-  /// [_handleFloatingChromeReveal]，本方法让键盘/手柄进同一台状态机（可见即收起
-  /// 并取消计时、隐藏即唤出并重新武装计时），随后与 [_toggleChrome] 一样用
-  /// `FocusReclaimCause.chromeToggled` 把焦点确认回正文。
-  ///
-  /// 底栏仍是挤压模式时（悬浮开关关闭）没有临时可见态，保留 [_toggleChrome] 旧
-  /// 语义；只开顶部进度悬浮、底栏挤压的混合形态同样走挤压分支，与指针路径一致。
-  void _toggleChromeFromShortcut() {
-    // 顶栏和底栏被关掉：它们不存在，快捷键也唤不出来（开回来走悬浮球或设置）。
+  /// 「悬浮控制栏」开关只定栏浮在正文上还是占位置，不决定点击有没有反应（BUG-6471）。
+  void _toggleControlBar() {
+    // 顶栏和底栏被关掉：它们不存在，唤不出来（开回来走悬浮球或设置）。
     if (_toolbarsHidden) return;
     if (_bottomBarFloating) {
       // _bottomBarFloating ⇒ _anyChromeFloating，所以这里恒被消费；断言锁住这个
@@ -1505,15 +1499,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     )) {
       return;
     }
-    // TODO-975 决策#3：开启「点空白处隐藏控制栏」即底栏悬浮模式。此时点空白
-    // 走悬浮唤出/收起状态机（_handleFloatingChromeReveal，不改预留高、不重锚），
-    // 而非旧的挤压 _toggleChrome。未开启（挤压）时维持旧行为（不响应空白点）。
-    // 顶栏和底栏被关掉时两条分支都被闸门拦下（栏不出来，出口在悬浮球上）。
-    if (_anyChromeFloating) {
-      _handleFloatingChromeReveal();
-    } else if (ReaderFushiSource.instance.tapEmptyToHideChrome) {
-      _toggleChrome();
-    }
+    _toggleControlBar();
     // Tap on empty space handed OS focus to the WebView; reclaim it so
     // ESC still exits the book afterward (BUG-136).
     _focusOwnership.reclaim(FocusReclaimCause.gesture);
@@ -3934,9 +3920,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       persistent: _statusFooterPersistent,
       transientVisible: _chromeTransientVisible,
     ),
-    onTap: _anyChromeFloating
-        ? () => _handleFloatingChromeReveal()
-        : _toggleChrome,
+    onTap: _toggleControlBar,
     // 计时段 = 手动暂停 / 继续；字数 / 字每时 / 进度 = 打开统计浮层。
     statsPaused: _studyClock.needsManualResume,
     onTapTracker: _studyClock.toggleManualPause,
@@ -3984,9 +3968,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         child: GestureDetector(
           key: const ValueKey<String>('fushi_status_header'),
           behavior: HitTestBehavior.opaque,
-          onTap: _anyChromeFloating
-              ? () => _handleFloatingChromeReveal()
-              : _toggleChrome,
+          onTap: _toggleControlBar,
           child: ColoredBox(
             color: _floatingToolbars
                 ? Colors.transparent
@@ -4265,11 +4247,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         alignment: readerTopProgressAlignment(position),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          // TODO-975：悬浮态点进度条立即收起（决策#4，走 _handleFloatingChromeReveal
-          // 的「可见→收起」分支）；挤压态维持旧语义 _toggleChrome（切底栏）。
-          onTap: _anyChromeFloating
-              ? () => _handleFloatingChromeReveal()
-              : _toggleChrome,
+          onTap: _toggleControlBar,
           // BUG-1692：进度 pill 排在 WebView **之后**绘制。不自带 RepaintBoundary
           // 就会并进页面级 RepaintBoundary 那张 cull rect = 整窗的 PictureLayer，
           // macOS engine 把整窗写进 FlutterMutatorView 的 _hitTestIgnoreRegion，
