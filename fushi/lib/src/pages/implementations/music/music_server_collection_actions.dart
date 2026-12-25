@@ -30,6 +30,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiFilledButton;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -461,36 +462,43 @@ class _MusicServerCollectionButtonsState
           have,
           _uids.length,
         );
-        final Widget libraryButton = FushiPressScale(
-          child: FushiFilledButton.tonalIcon(
-            key: const ValueKey<String>('music-server-collection-library'),
-            size: FushiButtonSize.m,
-            onPressed: !snap.hasData
-                ? null
-                : coverage == MusicServerCoverage.none
-                ? () => unawaited(
-                    musicServerAddTracksToLibrary(
-                      db,
-                      widget.browser,
-                      widget.tracks,
-                      albumTitleOf: widget.albumTitleOf,
-                    ),
-                  )
-                : () => _openMenu(context, db, downloads, inLibrary),
-            icon: FushiIcon(
-              coverage == MusicServerCoverage.all
-                  ? FushiIcons.check
-                  : FushiIcons.libraryAdd,
+        // 还没入库时点按直接入库，不弹菜单，按住也就不展开。
+        final VoidCallback? openLibraryMenu =
+            snap.hasData && coverage != MusicServerCoverage.none
+            ? () => _openMenu(context, db, downloads, inLibrary)
+            : null;
+        final Widget libraryButton = FushiMenuPressHold(
+          onOpen: openLibraryMenu,
+          child: FushiPressScale(
+            child: FushiFilledButton.tonalIcon(
+              key: const ValueKey<String>('music-server-collection-library'),
+              size: FushiButtonSize.m,
+              onPressed: !snap.hasData
+                  ? null
+                  : openLibraryMenu ??
+                        () => unawaited(
+                          musicServerAddTracksToLibrary(
+                            db,
+                            widget.browser,
+                            widget.tracks,
+                            albumTitleOf: widget.albumTitleOf,
+                          ),
+                        ),
+              icon: FushiIcon(
+                coverage == MusicServerCoverage.all
+                    ? FushiIcons.check
+                    : FushiIcons.libraryAdd,
+              ),
+              label: Text(switch (coverage) {
+                MusicServerCoverage.none => t.music_action_add_to_library,
+                MusicServerCoverage.partial =>
+                  t.music_server_library_state_partial(
+                    have: have,
+                    total: _uids.length,
+                  ),
+                MusicServerCoverage.all => t.music_server_library_state_all,
+              }),
             ),
-            label: Text(switch (coverage) {
-              MusicServerCoverage.none => t.music_action_add_to_library,
-              MusicServerCoverage.partial =>
-                t.music_server_library_state_partial(
-                  have: have,
-                  total: _uids.length,
-                ),
-              MusicServerCoverage.all => t.music_server_library_state_all,
-            }),
           ),
         );
         if (downloads == null) return libraryButton;
@@ -513,54 +521,59 @@ class _MusicServerCollectionButtonsState
                     running == null &&
                     dl == MusicServerCoverage.none &&
                     snap.hasData;
-                return FushiPressScale(
-                  child: FushiFilledButton.tonalIcon(
-                    key: const ValueKey<String>(
-                      'music-server-collection-download',
-                    ),
-                    size: FushiButtonSize.m,
-                    onPressed: startDirectly
-                        ? () => unawaited(
-                            musicServerDownloadTracks(
-                              downloads,
-                              widget.browser,
-                              widget.tracks,
-                              batchTitle: widget.title,
-                              scope: widget.scope,
-                              scopeId: widget.scopeId,
-                              album: widget.album,
-                            ),
-                          )
-                        : () => _openMenu(context, db, downloads, inLibrary),
-                    icon: running != null
-                        ? SizedBox.square(
-                            dimension: 18,
-                            child: FushiCircularProgressIndicator(
-                              strokeWidth: 2,
-                              value: running.progress,
-                            ),
-                          )
-                        : FushiIcon(
-                            dl == MusicServerCoverage.all
-                                ? FushiIcons.downloadDone
-                                : FushiIcons.download,
-                          ),
-                    label: Text(
-                      running != null
-                          ? t.music_server_download_state_running(
-                              percent: (running.progress * 100).round(),
+                void openDownloadMenu() =>
+                    _openMenu(context, db, downloads, inLibrary);
+                return FushiMenuPressHold(
+                  onOpen: startDirectly ? null : openDownloadMenu,
+                  child: FushiPressScale(
+                    child: FushiFilledButton.tonalIcon(
+                      key: const ValueKey<String>(
+                        'music-server-collection-download',
+                      ),
+                      size: FushiButtonSize.m,
+                      onPressed: startDirectly
+                          ? () => unawaited(
+                              musicServerDownloadTracks(
+                                downloads,
+                                widget.browser,
+                                widget.tracks,
+                                batchTitle: widget.title,
+                                scope: widget.scope,
+                                scopeId: widget.scopeId,
+                                album: widget.album,
+                              ),
                             )
-                          : switch (dl) {
-                              MusicServerCoverage.none =>
-                                t.music_action_download,
-                              MusicServerCoverage.partial =>
-                                t.music_server_download_state_partial(
-                                  have: done,
-                                  total: _uids.length,
-                                ),
-                              MusicServerCoverage.all =>
-                                t.music_server_download_state_all,
-                            },
+                          : openDownloadMenu,
+                      icon: running != null
+                          ? SizedBox.square(
+                              dimension: 18,
+                              child: FushiCircularProgressIndicator(
+                                strokeWidth: 2,
+                                value: running.progress,
+                              ),
+                            )
+                          : FushiIcon(
+                              dl == MusicServerCoverage.all
+                                  ? FushiIcons.downloadDone
+                                  : FushiIcons.download,
+                            ),
+                      label: Text(
+                        running != null
+                            ? t.music_server_download_state_running(
+                                percent: (running.progress * 100).round(),
+                              )
+                            : switch (dl) {
+                                MusicServerCoverage.none =>
+                                  t.music_action_download,
+                                MusicServerCoverage.partial =>
+                                  t.music_server_download_state_partial(
+                                    have: done,
+                                    total: _uids.length,
+                                  ),
+                                MusicServerCoverage.all =>
+                                  t.music_server_download_state_all,
+                              },
+                      ),
                     ),
                   ),
                 );

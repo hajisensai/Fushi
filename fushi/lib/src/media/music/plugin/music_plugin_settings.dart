@@ -475,6 +475,7 @@ class _ApplePluginRow extends StatelessWidget {
                 subtitle: _pluginSubtitle(plugin),
                 separator: account || !last,
                 onTap: () => menu.open(null),
+                opensMenu: true,
                 trailing: FushiSwitch(
                   key: ValueKey<String>('music-plugin-toggle-${plugin.id}'),
                   value: plugin.enabled && plugin.info != null,

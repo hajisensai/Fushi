@@ -74,6 +74,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
         FushiTextButton,
         fushiClearGlassSettings,
         fushiGlassButtonRestSettings;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -1488,31 +1489,40 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
     widget.onTap(i);
   }
 
+  /// 「更多」那一格在 [bar] 大小的底栏里的矩形。格宽等分，「更多」是阅读方向上的最后
+  /// 一格。末端的查词钮占一个栏高 + 库默认间距 8，库不随阅读方向镜像、恒在右边；
+  /// 起始侧的查词钮占一个栏高 + [_kGlassNavBarTrailingGap]，在 [Row] 里跟着镜像。
+  Rect _moreCell(Size bar, TextDirection direction) {
+    final bool rtl = direction == TextDirection.rtl;
+    double left = 0;
+    double right = bar.width;
+    if (widget.search != null) {
+      if (!widget.searchLeading) {
+        right -= kGlassNavBarCapsuleHeight + 8;
+      } else if (rtl) {
+        right -= kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap;
+      } else {
+        left += kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap;
+      }
+    }
+    final double width = (right - left) / (_shown.length + 1);
+    return Rect.fromLTWH(rtl ? left : right - width, 0, width, bar.height);
+  }
+
   Future<void> _openMore() async {
     final List<int> overflow = _overflow;
     if (overflow.isEmpty) return;
     final RenderObject? box = _barKey.currentContext?.findRenderObject();
     if (box is! RenderBox) return;
-    // 锚在「更多」整格：库的胶囊从起始边铺到查词钮前（末端查词钮占一个栏高
-    // + 库默认间距 8；起始侧查词钮占一个栏高 + [_kGlassNavBarTrailingGap]），
-    // 格宽等分，「更多」是最后一格。菜单从格上方展开。格子按栏的本地坐标算，
-    // 换算到菜单路由的 Overlay 由 showFushiMenu 做。
-    final bool hasSearch = widget.search != null;
-    final int cells = _shown.length + 1;
-    Rect moreCell(Size bar) {
-      final double pillStart = hasSearch && widget.searchLeading
-          ? kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap
-          : 0;
-      final double pillEnd = hasSearch && !widget.searchLeading
-          ? bar.width - kGlassNavBarCapsuleHeight - 8
-          : bar.width;
-      final double cellWidth = (pillEnd - pillStart) / cells;
-      return Rect.fromLTWH(pillEnd - cellWidth, 0, cellWidth, bar.height);
-    }
-
+    // 锚在「更多」整格，菜单从格上方展开。格子按栏的本地坐标算，换算到菜单路由的
+    // Overlay 由 showFushiMenu 做。
+    final TextDirection direction = Directionality.of(context);
     final int? picked = await showFushiMenu<int>(
       context: context,
-      positionBuilder: fushiMenuBoxPosition(box, rect: moreCell),
+      positionBuilder: fushiMenuBoxPosition(
+        box,
+        rect: (Size bar) => _moreCell(bar, direction),
+      ),
       semanticLabel: t.home_nav_more,
       // Apple 菜单给 initialValue 对应项画行尾对勾。
       initialValue: overflow.contains(widget.currentIndex)
@@ -1682,7 +1692,34 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
         onActivate: widget.minimized
             ? widget.onExpand
             : (overflow.isEmpty ? null : () => unawaited(_openMore())),
-        child: bar,
+        child: overflow.isEmpty || widget.minimized
+            ? bar
+            // 库的底栏压在平台视图上时抬手才选中一格，按住不会开菜单，也没有逐格
+            // 长按的入口：在「更多」那格上叠一块触摸区，点按与横拖仍归库。
+            : LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) =>
+                    Stack(
+                      clipBehavior: Clip.none,
+                      fit: StackFit.passthrough,
+                      children: <Widget>[
+                        bar,
+                        Positioned.fromRect(
+                          rect: _moreCell(
+                            Size(
+                              constraints.maxWidth,
+                              kGlassNavBarCapsuleHeight,
+                            ),
+                            Directionality.of(context),
+                          ),
+                          child: FushiMenuPressHold(
+                            behavior: HitTestBehavior.translucent,
+                            onOpen: () => unawaited(_openMore()),
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                      ],
+                    ),
+              ),
       ),
     );
   }
@@ -3061,13 +3098,16 @@ class _NavMoreCellState extends State<_NavMoreCell> {
   @override
   Widget build(BuildContext context) {
     final bool selected = widget.overflow.contains(widget.currentIndex);
-    return _NavFocusCell(
-      id: _NavMoreCell.focusId,
-      item: _navMoreItem(widget.items, widget.overflow),
-      selected: selected,
-      horizontal: true,
-      cellWidth: widget.cellWidth,
-      onSelect: () => unawaited(_open()),
+    return FushiMenuPressHold(
+      onOpen: () => unawaited(_open()),
+      child: _NavFocusCell(
+        id: _NavMoreCell.focusId,
+        item: _navMoreItem(widget.items, widget.overflow),
+        selected: selected,
+        horizontal: true,
+        cellWidth: widget.cellWidth,
+        onSelect: () => unawaited(_open()),
+      ),
     );
   }
 }

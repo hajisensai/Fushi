@@ -45,6 +45,7 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_lay
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -525,12 +526,15 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
                 ),
               Align(
                 alignment: AlignmentDirectional.centerStart,
-                child: FushiPressScale(
-                  child: FushiOutlinedButton.icon(
-                    key: _addAnchor,
-                    onPressed: () => unawaited(_openAddMenu()),
-                    icon: const FushiIcon(FushiIcons.add),
-                    label: Text(t.music_sources_add),
+                child: FushiMenuPressHold(
+                  onOpen: () => unawaited(_openAddMenu()),
+                  child: FushiPressScale(
+                    child: FushiOutlinedButton.icon(
+                      key: _addAnchor,
+                      onPressed: () => unawaited(_openAddMenu()),
+                      icon: const FushiIcon(FushiIcons.add),
+                      label: Text(t.music_sources_add),
+                    ),
                   ),
                 ),
               ),

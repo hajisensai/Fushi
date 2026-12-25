@@ -5,6 +5,7 @@ import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 
 /// 全应用唯一的对话框入口，新代码不要再裸调 `showDialog`。Apple 设计系统下
 /// 对话框是库的玻璃面板，自己采样背后内容；M3E 开了玻璃材质时对话框本体由主题
@@ -33,9 +34,11 @@ Future<T?> showAppDialog<T>({
   // 弹层承接来源组件的配色（色块卡等，见 fushi_popup_origin.dart）：context
   // 在色块里时由主题捕获带进路由；经页面 State 转弹时按点按来源补包一层。
   final FushiPopupOrigin? origin = fushiPopupOriginFor(context);
+  final bool overPlatformView = fushiPlatformViewOnScreen(context);
   Widget glassBuilder(BuildContext dialogContext) {
-    final Widget dialog = FushiGlassDialogBackdrop(
-      child: builder(dialogContext),
+    final Widget dialog = FushiOverPlatformView(
+      over: overPlatformView,
+      child: FushiGlassDialogBackdrop(child: builder(dialogContext)),
     );
     return origin == null ? dialog : origin.wrap(dialog);
   }

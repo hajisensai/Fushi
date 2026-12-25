@@ -135,6 +135,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -1089,6 +1090,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
                 : FushiIcons.filter,
             badge: filtered,
             overflowPriority: 30,
+            opensMenu: true,
             onTap: () => unawaited(_showFilterSheet()),
           ),
         ],
@@ -1385,13 +1387,16 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 用户标签筛选已并进筛选面板，生效判据同页头筛选钮：持久化筛选或用户标签。
     final bool active =
         _view.hasActiveFilter || ref.watch(selectedTagIdsProvider).isNotEmpty;
-    return FushiIconButtonControl(
-      tooltip: t.game_filter,
-      onPressed: () => unawaited(_showFilterSheet()),
-      // 有筛选生效：实心字形 + 强调色（M3E 的「激活」= FILL 1）。
-      icon: FushiIcon(
-        active ? FushiIcons.filled(FushiIcons.filter) : FushiIcons.filter,
-        color: active ? colors.primary : null,
+    return FushiMenuPressHold(
+      onOpen: () => unawaited(_showFilterSheet()),
+      child: FushiIconButtonControl(
+        tooltip: t.game_filter,
+        onPressed: () => unawaited(_showFilterSheet()),
+        // 有筛选生效：实心字形 + 强调色（M3E 的「激活」= FILL 1）。
+        icon: FushiIcon(
+          active ? FushiIcons.filled(FushiIcons.filter) : FushiIcons.filter,
+          color: active ? colors.primary : null,
+        ),
       ),
     );
   }

@@ -10247,6 +10247,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           // 收纳另生一颗「⋯」，就成了并排两颗「⋯」。只在最窄的 collapsePinned
           // 位才收。
           alwaysVisible: true,
+          opensMenu: true,
           onTap: () => unawaited(_showFilterPanel()),
         ),
       if (scrapeTasks != null &&

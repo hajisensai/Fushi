@@ -171,6 +171,7 @@ Widget musicMoreButton({
     icon: FushiIcons.moreHoriz,
     tooltip: t.music_action_more,
     padTouchTarget: true,
+    opensMenu: true,
     onTap: () => onTap(musicMenuAnchorOf(buttonContext)),
   ),
 );

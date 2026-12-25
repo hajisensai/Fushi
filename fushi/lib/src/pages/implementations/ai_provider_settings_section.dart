@@ -55,6 +55,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -1355,21 +1356,29 @@ class _AiProviderSettingsSectionState
     final bool busy = _probes[draft.id]?.running ?? false;
     // 地址还没填成合法 URL 时拉不了候选，直接置灰，而不是点了再报通用错误。
     final bool ready = draft.toConfig() != null;
+    // 还没拉过候选时点按先走网络，此刻没有菜单可按住展开。
+    final bool fetched = _models[draft.id]?.isNotEmpty ?? false;
     return Builder(
-      builder: (BuildContext anchor) => FushiIconButtonControl(
-        key: ValueKey<String>('ai-provider-$index-model-picker'),
-        tooltip: t.ai_provider_model_pick,
-        icon: busy
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: FushiCircularProgressIndicator(strokeWidth: 2),
-              )
-            : const FushiIcon(FushiIcons.dropDown),
-        onPressed: ready && !busy
+      builder: (BuildContext anchor) {
+        final VoidCallback? pick = ready && !busy
             ? () => unawaited(_pickModel(anchor, draft.id))
-            : null,
-      ),
+            : null;
+        return FushiMenuPressHold(
+          onOpen: fetched ? pick : null,
+          child: FushiIconButtonControl(
+            key: ValueKey<String>('ai-provider-$index-model-picker'),
+            tooltip: t.ai_provider_model_pick,
+            icon: busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: FushiCircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const FushiIcon(FushiIcons.dropDown),
+            onPressed: pick,
+          ),
+        );
+      },
     );
   }
 
@@ -2349,37 +2358,42 @@ class _AiChoiceButtonState extends State<_AiChoiceButton> {
     final ThemeData theme = Theme.of(context);
     return KeyedSubtree(
       key: _anchorKey,
-      child: FushiTextButton(
-        onPressed: () => unawaited(_openMenu()),
-        // 内边距显式钉住：[_kAiChoiceMd3MaxWidth] 按它推按钮最大宽。
-        style: const ButtonStyle(
-          padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
-            EdgeInsets.symmetric(horizontal: _kAiChoiceButtonHorizontalPadding),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: _kAiChoiceLabelMaxWidth,
+      child: FushiMenuPressHold(
+        onOpen: widget.labels.isEmpty ? null : () => unawaited(_openMenu()),
+        child: FushiTextButton(
+          onPressed: () => unawaited(_openMenu()),
+          // 内边距显式钉住：[_kAiChoiceMd3MaxWidth] 按它推按钮最大宽。
+          style: const ButtonStyle(
+            padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
+              EdgeInsets.symmetric(
+                horizontal: _kAiChoiceButtonHorizontalPadding,
               ),
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.primary,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: _kAiChoiceLabelMaxWidth,
+                ),
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: _kAiChoiceArrowGap),
-            FushiIcon(
-              FushiIcons.dropDown,
-              size: _kAiChoiceArrowSize,
-              color: theme.colorScheme.primary,
-            ),
-          ],
+              const SizedBox(width: _kAiChoiceArrowGap),
+              FushiIcon(
+                FushiIcons.dropDown,
+                size: _kAiChoiceArrowSize,
+                color: theme.colorScheme.primary,
+              ),
+            ],
+          ),
         ),
       ),
     );

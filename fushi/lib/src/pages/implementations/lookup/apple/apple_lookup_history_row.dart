@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, fushiMenuPointerPosition, showFushiMenu;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 查词历史 Apple 行（iOS 27「词典」/ 聚焦搜索结果、macOS 27 侧栏搜索结果列表口径）。
@@ -127,11 +128,14 @@ class _AppleLookupHistoryRowState extends State<AppleLookupHistoryRow> {
         duration: duration,
         curve: FushiMotion.standard,
         opacity: reveal ? 1 : 0,
-        child: FushiAppleGlyphButton(
-          key: const ValueKey<String>('lookup_history_apple_more'),
-          icon: FushiIcons.moreHoriz,
-          tooltip: t.lookup_history_more,
-          onPressed: () => _openMenu(anchorContext),
+        child: FushiMenuPressHold(
+          onOpen: () => _openMenu(anchorContext),
+          child: FushiAppleGlyphButton(
+            key: const ValueKey<String>('lookup_history_apple_more'),
+            icon: FushiIcons.moreHoriz,
+            tooltip: t.lookup_history_more,
+            onPressed: () => _openMenu(anchorContext),
+          ),
         ),
       ),
     );
