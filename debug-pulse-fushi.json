@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T12:15:46Z",
+ "generatedAt": "2026-12-25T15:59:21Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "8e8bfdd3118cabbe100258b996048bfcf9bee970",
-  "seq": 40370
+  "sha": "f713a01d532649acff044ba03f0c1b892ff4f310",
+  "seq": 40387
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "ba104f194f73d290e80acf4dfd30568e8d81b463",
    "unknown": false,
    "publishedAt": "2026-12-25T12:15:30Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 40343,
    "prs": [
     5859,
@@ -33,7 +33,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
+     "state": "failed",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/51776182072"
     },
     "windows": {
@@ -215,9 +215,11 @@
   }
  ],
  "pending": {
-  "headSha": "8e8bfdd3118cabbe100258b996048bfcf9bee970",
-  "headSeq": 40370,
-  "prs": [],
+  "headSha": "f713a01d532649acff044ba03f0c1b892ff4f310",
+  "headSeq": 40387,
+  "prs": [
+   5870
+  ],
   "direct": [
    {
     "sha": "8e8bfdd3118cabbe100258b996048bfcf9bee970",
@@ -227,16 +229,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828250"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828404"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828404"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828404"
    }
   }
  },
@@ -347,6 +353,15 @@
    "mergedAt": "2026-12-25T11:14:16Z",
    "additions": 2951,
    "deletions": 717,
+   "labels": []
+  },
+  "5870": {
+   "number": 5870,
+   "title": "云端写代码的会话自动进调度器，忙时叫机器分摊，干不了的转交本机",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T15:58:16Z",
+   "additions": 4841,
+   "deletions": 136,
    "labels": []
   }
  }
