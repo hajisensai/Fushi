@@ -58,7 +58,8 @@ Future<AudiobookPlayerController> loadFakeAudiobookController({
   return c;
 }
 
-/// 播放器自己播到 [ms]（不是谁发的 seek）：假后端不会随时间前进，由测试推。
+/// 播放器自己播到 [ms]（不是谁发的 seek）：假后端自己不发事件，由测试推。
+/// 但在播时 just_audio 的 `position` 会从这里按真实时钟接着往前走，要用足够长的句子隔开。
 void playFakeAudioTo(int ms) =>
     (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(ms);
 

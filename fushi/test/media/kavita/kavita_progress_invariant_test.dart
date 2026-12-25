@@ -1764,6 +1764,18 @@ void main() {
       expect((asks, server.raw), (0, 5));
     });
 
+    test('音频刚把正文带走、旧章还没推，用户就跳去别的章：不拿旧章来问', () async {
+      server.net = _Net.online;
+      await open();
+      await device.followAudio();
+      device.session!.onUserJumped(5, withAudio: true);
+      await pumpEventQueue();
+      expect((asks, server.raw), (0, 9));
+      device.audioAt = 5;
+      await play();
+      expect((asks, server.raw), (0, 5));
+    });
+
     test('只把正文跳回采用的那一章：有声书仍没跟过来，再按播放照样先问', () async {
       await open();
       device.session!.onUserJumped(9);
