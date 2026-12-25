@@ -379,6 +379,20 @@ add_test(NAME redirect_row_rules_lookup_test
          COMMAND redirect_row_rules_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
+# BUG-6878（反馈 61jL1CRwc6）：多变形路径命中同一词头时合并各路径存活释义并择优保留主
+# trace（乗り越えられます / 耐えられない / students / books / 走れ / 行け / 反例 食べれ）。
+add_executable(multi_path_deinflect_merge_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/multi_path_deinflect_merge_test.cpp")
+target_link_libraries(multi_path_deinflect_merge_test PRIVATE fushidicts)
+target_include_directories(multi_path_deinflect_merge_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(multi_path_deinflect_merge_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME multi_path_deinflect_merge_test
+         COMMAND multi_path_deinflect_merge_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/ja.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
+
 # BUG-6053：键比较规则 mdx_keys.flag 每种格式导入都写，存量补记按来源门控（Yomitan 不推断）。
 add_fushi_test(mdx_key_rules_source_gate_test mdx_key_rules_source_gate_test.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}" "${FUSHI_SRC}")
