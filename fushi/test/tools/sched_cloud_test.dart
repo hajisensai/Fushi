@@ -884,6 +884,8 @@ void main() {
           machine: 1,
           box: end('lost-$closed'),
           gone: const Duration(milliseconds: 1500),
+          // Its first word is fresh however long the mailbox takes here.
+          clock: () => now,
         );
         final CloudBox box = end('lost-cloud');
         Future<void> say(int beat, {bool closed = false}) async =>
@@ -892,7 +894,7 @@ void main() {
                 CloudOut(
                   boot: '0123456789abcdef',
                   beat: beat,
-                  atMs: DateTime.now().millisecondsSinceEpoch,
+                  atMs: now.millisecondsSinceEpoch,
                   closed: closed,
                 ).encode(),
               ),

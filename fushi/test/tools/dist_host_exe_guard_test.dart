@@ -15,7 +15,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/sched/sched_dist_job.dart' show schedRepoScripts;
+import '../../tool/sched/sched_dist_job.dart'
+    show schedEntryScan, schedRepoScripts;
 import '../../tool/sched/sched_exes.dart';
 import '../../tool/test_flow/dist_plan.dart';
 
@@ -29,10 +30,21 @@ List<String> _dartFiles() => <String>[
 
 final Map<String, Set<String>> _scripts = schedRepoScripts('..');
 
-Set<String> _caps(String path) => scanSuiteRequirement(
-  File(path).readAsStringSync(),
-  scripts: _scripts,
-).capabilities;
+final DistEntryScan _entries = schedEntryScan('..');
+
+Set<String> _caps(String path, {bool imports = true}) {
+  final String source = File(path).readAsStringSync();
+  return scanSuiteRequirement(
+    source,
+    scripts: _scripts,
+    entries: imports
+        ? _entries.reachedFrom(
+            path.startsWith('../') ? path.substring(3) : 'fushi/$path',
+            source,
+          )
+        : const <String, Set<String>>{},
+  ).capabilities;
+}
 
 void main() {
   final Set<String> registered = <String>{
@@ -128,6 +140,11 @@ void main() {
       ('test/tools/dist_plugin_junctions_test.dart', 'dir-links'),
       ('test/storage/platform_fixed_provenance_test.dart', 'dir-links'),
       ('test/storage/platform_fixed_provenance_test.dart', 'dpapi'),
+      // 插件引擎的凭据库（BUG-6503）：跑真引擎，或测试自带插件脚本。
+      ('test/media/tracking/plugin/tracking_plugin_manager_test.dart', 'dpapi'),
+      ('test/media/tracking/plugin/bangumi_token_migration_test.dart', 'dpapi'),
+      for (final String n in <String>['home', 'like', 'login', 'tracking_kind'])
+        ('../packages/fushi_music/test/plugin_${n}_test.dart', 'dpapi'),
       (
         '../packages/fushi_engine/test/sync/locked_music_backup_test.dart',
         'dir-links',
@@ -137,8 +154,18 @@ void main() {
         'dir-links',
       ),
       ('test/tools/suite_load_stall_test.dart', 'wmi'),
+      // 只调产品函数，自己一个字没写（BUG-6503）。
+      ('test/tools/heavy_analyze_path_test.dart', 'dir-links'),
     ]) {
       expect(_caps(path), contains(cap), reason: path);
+    }
+    // 另一头：别把不相干的也钉上。只有 Windows 节点缺这几项时才不接它们。
+    for (final String path in <String>[
+      'test/media/tracking/plugin/tracking_plugins_section_test.dart',
+      'test/tools/sched_policy_test.dart',
+      'test/pages/home_page_tabs_test.dart',
+    ]) {
+      expect(_caps(path), isEmpty, reason: path);
     }
     final Map<String, int> count = <String, int>{};
     for (final String path in _dartFiles()) {

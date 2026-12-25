@@ -48,7 +48,8 @@ class DistBatchResult {
   /// Set when the batch never got a fair run (ssh dropped, timed out, the
   /// worker died) and retries were exhausted -- or its event stream was cut
   /// on the way ([streamCut]).
-  late final String? infraError = _infraGiven ?? streamCut ?? runAborted;
+  late final String? infraError =
+      _infraGiven ?? streamCut ?? runAborted ?? testerGone;
   final String? _infraGiven;
 
   /// Why the batch is no verdict although nothing failed in it: the runner
@@ -68,6 +69,23 @@ class DistBatchResult {
       ? 'the test runner exited $exitCode before the harness reported a '
             'result (no done event; ${summary.testsCompleted} test(s) '
             'completed, none failed): the run aborted, no verdict'
+      : null;
+
+  /// Why the batch is no verdict although it reported errors: every one is a
+  /// test process that was gone before its suite loaded, so none is of a test
+  /// (2026-12-25: 1 of 4 suites, a commit whose own re-run was green, called a
+  /// new red). Run once more; one that dies again is not green either. A suite
+  /// that does not compile says so in other words and is a red as before, and
+  /// so is a batch with any other error beside it.
+  late final String? testerGone =
+      exitCode != 0 &&
+          summary.errors.isNotEmpty &&
+          summary.errors.every(
+            (FlutterTestErrorEvent e) =>
+                e.testName == 'loading ${e.suitePath}' &&
+                e.error.contains(_kTesterGone),
+          )
+      ? '$kTesterGonePrefix (${<String>{for (final FlutterTestErrorEvent e in summary.errors) e.suitePath}.join(', ')}): the test process was gone before it loaded, no verdict'
       : null;
 
   static bool _isEvent(String line) => line.startsWith('{');
@@ -149,6 +167,13 @@ class DistBatchResult {
     return null;
   }
 }
+
+/// package:test (test_core platform_helpers.dart) when the process that was to
+/// run a suite closed its connection before the suite said what it holds.
+const String _kTesterGone = 'Connection closed before test suite loaded.';
+
+/// How [DistBatchResult.testerGone] begins.
+const String kTesterGonePrefix = 'suite never started';
 
 /// package:test's exit code when no test ran (`flutter test` / `dart test`
 /// pass it on): with a name / tag filter, "no test of these suites matched".

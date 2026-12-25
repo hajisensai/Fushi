@@ -564,10 +564,15 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
       ? readDistAffinity(affinity.readAsStringSync())
       : <String, Set<DistPlatform>>{};
   final Map<String, Set<String>> scripts = schedRepoScripts(spec.repoRoot);
+  final DistEntryScan entries = schedEntryScan(spec.repoRoot);
   final Map<String, SuiteRequirement> requirements = <String, SuiteRequirement>{
     for (final String p in bytes.keys)
       p: applyDistPin(
-        scanSuiteRequirement(sources[p]!, scripts: scripts),
+        scanSuiteRequirement(
+          sources[p]!,
+          scripts: scripts,
+          entries: entries.reachedFrom('${spec.package}/$p', sources[p]!),
+        ),
         pins[p],
       ),
   };
@@ -584,6 +589,12 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
     excluded: excluded,
   );
 }
+
+/// [DistEntryScan] over the checkout at [repoRoot].
+DistEntryScan schedEntryScan(String repoRoot) => DistEntryScan((String path) {
+  final File f = File('$repoRoot/$path');
+  return f.existsSync() ? f.readAsStringSync() : null;
+});
 
 /// What the shell scripts git tracks under [repoRoot] need of the host
 /// (dist_plan.dart distScriptCapabilities); none where git lists none.
@@ -1498,7 +1509,9 @@ class _TestJob {
         firstTry &&
         !(node == kSchedLocalNode && StallRecovery.hasTestError(r))) {
       // No fair run here (timed out, could not start): once more on another
-      // node, as dist_test requeued such a batch once.
+      // node, as dist_test requeued such a batch once. A test process that
+      // died on its own says nothing of the node: any may, this one too --
+      // often the only one that can.
       // Local Flutter load stalls have per-test evidence. Keep the normal
       // whole retry for coverage, speculative overlap and all other failures.
       final StallRecovery? recovery =
@@ -1528,10 +1541,17 @@ class _TestJob {
       for (final _Unit u in retries) {
         _heldByRetry[u.id] = held;
       }
-      log.say('[$node] batch $batch requeued on another node: ${r.infraError}');
+      final bool anyNode = r.testerGone != null;
+      log.say(
+        '[$node] batch $batch requeued${anyNode ? '' : ' on another node'}: '
+        '${r.infraError}',
+      );
       _handle.more(
         <SchedUnit>[for (final _Unit u in retries) u.sched],
-        avoid: <int, String>{for (final _Unit u in retries) u.id: node},
+        avoid: <int, String>{
+          if (!anyNode)
+            for (final _Unit u in retries) u.id: node,
+        },
       );
       return;
     }

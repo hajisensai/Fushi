@@ -38,7 +38,8 @@ class StallRecovery {
       );
 
   static StallRecovery? plan(DistBatchResult batch) {
-    if (!(batch.infraError?.startsWith('suite load stalled (') ?? false) ||
+    if (!((batch.infraError?.startsWith('suite load stalled (') ?? false) ||
+            batch.infraError == batch.testerGone && batch.testerGone != null) ||
         batch.exitCode == 0 ||
         batch.files.length < 2 ||
         batch.files.toSet().length != batch.files.length) {
@@ -61,6 +62,8 @@ class StallRecovery {
     final Set<int> started = <int>{};
     final Set<int> loading = <int>{};
     final Set<int> errors = <int>{};
+    // Such a run went on without the suite and reported to its end.
+    final bool gone = batch.testerGone != null;
     bool start = false;
     for (final String line in batch.lines) {
       if (!line.startsWith('{')) continue;
@@ -130,6 +133,10 @@ class StallRecovery {
           if (loading.remove(id) || hidden) continue;
           counts[suite] = (counts[suite] ?? 0) + 1;
           if (!skipped) passed.add(suite);
+        case {'type': 'testDone', 'testID': final int id, 'result': 'error'}
+            when gone && errors.contains(id):
+        case {'type': 'done', 'success': false} when gone:
+          break;
         default:
           // Includes done, failures, partial records and unknown protocols.
           return null;

@@ -193,7 +193,14 @@ class FakeLocal implements SchedLocalExecutor {
     this.prepareError,
     this.abortAfter,
     this.stalled = false,
+    this.gone,
+    this.goneTimes = 1,
   });
+
+  /// The test process of this suite dies before it loads, in so many batches
+  /// (the others go on).
+  final String? gone;
+  final int goneTimes;
 
   final Set<String> red;
 
@@ -229,17 +236,25 @@ class FakeLocal implements SchedLocalExecutor {
   SchedLocalBatch start(SchedLocalBatchRequest request) {
     started.add(request);
     final FakeLocalBatch b = FakeLocalBatch();
+    final bool diesHere =
+        gone != null &&
+        started.length <= goneTimes &&
+        request.files.any((String f) => f.endsWith(gone!));
     if (!hang) {
       scheduleMicrotask(() {
         if (b._done.isCompleted) return;
         b._done.complete(
           SchedLocalRun(
-            exitCode: abortAfter != null
+            exitCode: diesHere
+                ? 1
+                : abortAfter != null
                 ? 255
                 : infra != null || request.files.any(red.contains)
                 ? 1
                 : 0,
-            lines: stalled
+            lines: diesHere
+                ? goneEvents(request.files, gone!)
+                : stalled
                 ? stalledEvents(request.files, red)
                 : infra != null
                 ? const <String>[]
@@ -262,6 +277,44 @@ class FakeLocal implements SchedLocalExecutor {
 }
 
 // ------------------------------------------------------------ helpers
+
+/// Events of [files] where the process of [gone] died before it loaded.
+List<String> goneEvents(List<String> files, String gone) => <String>[
+  '{"type":"start"}',
+  for (int i = 0; i < files.length; i++) ...<String>[
+    jsonEncode(<String, Object?>{
+      'type': 'suite',
+      'suite': <String, Object?>{'id': i, 'path': files[i]},
+    }),
+    if (files[i].endsWith(gone)) ...<String>[
+      jsonEncode(<String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{
+          'id': 100 + i,
+          'name': 'loading ${files[i]}',
+          'suiteID': i,
+        },
+      }),
+      jsonEncode(<String, Object?>{
+        'type': 'error',
+        'testID': 100 + i,
+        'error':
+            'Failed to load "${files[i]}": '
+            'Connection closed before test suite loaded.',
+        'isFailure': false,
+      }),
+      '{"type":"testDone","testID":${100 + i},"result":"error","hidden":false,"skipped":false}',
+    ] else ...<String>[
+      '{"type":"group","group":{"suiteID":$i,"parentID":null,"testCount":1}}',
+      jsonEncode(<String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{'id': 100 + i, 'name': 'works', 'suiteID': i},
+      }),
+      '{"type":"testDone","testID":${100 + i},"result":"success","hidden":false,"skipped":false}',
+    ],
+  ],
+  '{"type":"done","success":false}',
+];
 
 /// `flutter test --reporter json` events of [files], one test each.
 List<String> suiteEvents(
@@ -1369,6 +1422,59 @@ void main() {
         );
         final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
         expect(gate.noFairRun, containsAll(local.started.single.files.take(2)));
+      });
+    }
+
+    for (final bool again in <bool>[false, true]) {
+      test('a suite whose test process died before it loaded is run once more, '
+          'on this node too, by itself (${again ? 'dies again: red' : 'green'}) '
+          '(BUG-6503)', () async {
+        makeRepo();
+        final FakeLocal local = FakeLocal(
+          gone: 'c_test.dart',
+          goneTimes: again ? 2 : 1,
+        );
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            expect(units.map((SchedUnit u) => u.path), <String>[
+              'test/c_test.dart',
+            ]);
+            expect(avoid, isEmpty);
+            h.emit(
+              SchedRunLocal(
+                task: 't2',
+                units: <int>[for (final SchedUnit u in units) u.id],
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          };
+          h.onLocalDone = (String task, int? _) {
+            if (task == 't2') h.emit(const SchedJobDone());
+          };
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+        });
+        expect(
+          await runTest(client, spec(), local: local),
+          again ? kHeavyRedExit : 0,
+        );
+        expect(client.handles.single.mores, hasLength(1), reason: 'only once');
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        if (again) {
+          expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
+          expect(gate.noFairRun, contains('test/c_test.dart'));
+        } else {
+          expect(printed.last, contains('PASSED - 4 of 4 suites, 4 tests'));
+          expect(gate.noFairRun, isEmpty);
+          expect(gate.unretried, isEmpty);
+        }
       });
     }
 

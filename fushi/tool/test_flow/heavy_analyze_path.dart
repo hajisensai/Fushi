@@ -279,7 +279,7 @@ HeavyAnalyzeVia? openHeavyAnalyzeVia(
   } on FileSystemException catch (e) {
     log(
       'heavy: cannot point ${plan.link} at ${plan.checkout} '
-      '(${e.message}${e.osError != null ? ': ${e.osError!.message}' : ''}); '
+      '(${e.message}${e.osError != null ? ': ${e.osError}' : ''}); '
       'analyzing from the real path, without the warm cache',
     );
     return null;

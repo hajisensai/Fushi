@@ -1136,6 +1136,9 @@ bash -c 'exit 0' &
 dead=$!
 wait "$dead"
 mkdir "$d/tmp-$live" "$d/tmp-$dead" "$d/tmp-$$" "$d/tmp-$live-reused"
+# A suite may leave a directory closed to its own account.
+mkdir -p "$d/tmp-$dead/disk/lost+found/x"
+chmod 000 "$d/tmp-$dead/disk/lost+found"
 printf 'pid=%s start=%s started=0\n' "$live" "$(wp_start "$live")" \
   > "$d/tmp-$live/.fushi-batch"
 # The same pid as a live process, the start time of another: gone.

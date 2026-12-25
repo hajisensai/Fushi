@@ -242,7 +242,7 @@ batch_tmp_check() {
 # worker_kill.sh, or the heartbeat once the ssh session is gone, stops this
 # script; its trap takes the test tree down, so no further chunk / file
 # starts (worker_proc.sh: the holder record and the lock's heartbeat).
-trap '[ -n "$pid" ] && wp_kill "$pid"; batch_tmp_check; wp_work_end "$state"; rm -rf "$tmp"; wp_exit 143' TERM INT HUP
+trap '[ -n "$pid" ] && wp_kill "$pid"; batch_tmp_check; wp_work_end "$state"; wp_rm_tmp "$tmp"; wp_exit 143' TERM INT HUP
 wp_work_begin "$state" run
 # Only now, holding the checkout, may another batch's temp dirs go, and only
 # those of batches that are gone (wp_sweep_dead: judged by the stamp each
@@ -299,7 +299,7 @@ if [ -n "$itest" ]; then
   if ! bash tool/dist_test/itest_entry.sh > "$tmp/entry.new"; then
     batch_tmp_check
     wp_work_end "$state" 2
-    rm -rf "$tmp"
+    wp_rm_tmp "$tmp"
     wp_exit 2
   fi
   cmp -s "$tmp/entry.new" "$entry" || cp "$tmp/entry.new" "$entry"
@@ -399,5 +399,5 @@ else
 fi
 batch_tmp_check
 wp_work_end "$state" "$rc"
-rm -rf "$tmp"
+wp_rm_tmp "$tmp"
 wp_exit "$rc"
