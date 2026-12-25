@@ -788,9 +788,10 @@ class SchedDelegateLink {
       final ({SchedDelegateHello hello, bool understood}) r =
           await _helloDelegate(ep, distConfig, named.toSet());
       if (r.understood) return r.hello;
+      final SchedCloudProvider unknown = named.removeLast();
       log?.call(
         'sched: the shared scheduler (generation ${r.hello.generation}) is '
-        'older than delegated jobs on ${named.removeLast().prefix}-N: these '
+        'older than delegated jobs on ${unknown.prefix}-N: these '
         'get none',
       );
     }

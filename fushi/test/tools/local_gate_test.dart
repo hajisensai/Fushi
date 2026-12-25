@@ -11,6 +11,7 @@ import '../../tool/sched/sched_launch.dart'
     show SchedReleased, kSchedGenerationFile;
 import '../../tool/sched/sched_model.dart'
     show SchedPriority, kLocalGatePriorityEnv;
+import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
 import '../../tool/test_flow/cloud_credit.dart' show CloudUnproven;
 import '../../tool/test_flow/local_gate_baseline.dart';
 
