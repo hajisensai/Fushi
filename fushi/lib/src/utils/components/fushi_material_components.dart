@@ -1105,7 +1105,7 @@ class FushiSearchField extends StatelessWidget {
     // Apple（iOS 27 UISearchTextField / macOS 27 NSSearchField）：清除钮是灰色
     // 实心 ⊗（xmark.circle.fill），屏幕键盘 / 粘贴辅助钮同为灰色小图标、排在
     // 清除钮之后；macOS 宽窗的搜索框只有 28 高，图标再收一档。
-    final bool apple = usesAppleContentLayer(context);
+    final bool apple = _appleLook(context);
     final bool appleDesktop = apple && FushiAppleMetrics.of(context).desktop;
     final double appleIconSize = appleDesktop
         ? 14 * fushiAppleMacScale(context)
@@ -1152,6 +1152,12 @@ class FushiSearchField extends StatelessWidget {
     ];
   }
 
+  /// 画成 Apple 的填充胶囊：Apple 设计系统，以及默认 Fushi 外观里的工具条 / 大标题
+  /// 搜索框。页内搜索框（[FushiSearchFieldSize.inPage]）在 Fushi 下是自己的描边方框。
+  bool _appleLook(BuildContext context) =>
+      isGlassDesign(context) ||
+      (!size.inPage && usesAppleContentLayer(context));
+
   /// 提交的收尾：清 composing，移动端再收起软键盘（BUG-2686）。
   ///
   /// 焦点刻意**不**交出去：unfocus 之后 [FushiFocusRoot] 的被动修复会把焦点
@@ -1191,15 +1197,22 @@ class FushiSearchField extends StatelessWidget {
     final ColorScheme cs = theme.colorScheme;
     final bool eink = isEinkTheme(context);
     final List<Widget> trailing = _trailing(context, value, large: true);
-    final BorderRadius radius = BorderRadius.circular(
-      kFushiSearchFieldLargeHeight / 2,
-    );
+    final ({double height, double radius}) geometry = size.md3Geometry;
+    final BorderRadius radius = BorderRadius.circular(geometry.radius);
+    // 页内搜索框（page / hero）是卡面底 + 描边，不是填充胶囊。
+    final bool outlined = eink || size != FushiSearchFieldSize.large;
     OutlineInputBorder border(BorderSide side) =>
         OutlineInputBorder(borderRadius: radius, borderSide: side);
     final BorderSide resting = eink
         ? BorderSide(color: cs.onSurface)
+        : outlined
+        ? BorderSide(color: cs.outlineVariant)
         : BorderSide.none;
-    final Color base = cs.surfaceContainerHigh;
+    final Color base = eink
+        ? cs.surface
+        : outlined
+        ? FushiDesignTokens.of(context).surfaces.card
+        : cs.surfaceContainerHigh;
     final TextStyle text = (theme.textTheme.bodyLarge ?? const TextStyle())
         .copyWith(
           color: cs.onSurface,
@@ -1207,7 +1220,7 @@ class FushiSearchField extends StatelessWidget {
           leadingDistribution: TextLeadingDistribution.even,
         );
     final double largeHeight = math.max(
-      kFushiSearchFieldLargeHeight,
+      geometry.height,
       textLineHeight(context, text) + 12.0,
     );
     return SizedBox(
@@ -1228,6 +1241,8 @@ class FushiSearchField extends StatelessWidget {
           fillColor: eink
               ? null
               : WidgetStateColor.resolveWith((Set<WidgetState> states) {
+                  // 描边框聚焦看主色描边，不再叠底色。
+                  if (outlined) return base;
                   if (states.contains(WidgetState.focused)) {
                     return Color.alphaBlend(
                       cs.onSurface.withValues(alpha: 0.10),
@@ -1246,7 +1261,11 @@ class FushiSearchField extends StatelessWidget {
           border: border(resting),
           enabledBorder: border(resting),
           focusedBorder: border(
-            eink ? BorderSide(color: cs.onSurface, width: 2) : BorderSide.none,
+            eink
+                ? BorderSide(color: cs.onSurface, width: 2)
+                : outlined
+                ? BorderSide(color: cs.primary, width: 2)
+                : BorderSide.none,
           ),
           prefixIcon: leading == null
               ? const Padding(
@@ -1264,9 +1283,7 @@ class FushiSearchField extends StatelessWidget {
           prefixIconColor: cs.onSurfaceVariant,
           // 图标槽给满 56：InputDecorator 的容器高取图标槽与正文的较大者，
           // 只给 48 时容器是 48、贴在 56 盒子顶上，正文比胶囊中线高 4px。
-          prefixIconConstraints: const BoxConstraints(
-            minHeight: kFushiSearchFieldLargeHeight,
-          ),
+          prefixIconConstraints: BoxConstraints(minHeight: largeHeight),
           suffixIcon: trailing.isEmpty
               ? null
               : Padding(
@@ -1277,9 +1294,7 @@ class FushiSearchField extends StatelessWidget {
                   ),
                 ),
           suffixIconColor: cs.onSurfaceVariant,
-          suffixIconConstraints: const BoxConstraints(
-            minHeight: kFushiSearchFieldLargeHeight,
-          ),
+          suffixIconConstraints: BoxConstraints(minHeight: largeHeight),
           contentPadding: const EdgeInsetsDirectional.only(
             end: 16,
             top: 4,
@@ -1303,7 +1318,7 @@ class FushiSearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget searchBar;
-    if (usesAppleContentLayer(context)) {
+    if (_appleLook(context)) {
       // Apple 设计系统：内容层的搜索框是 systemFill 实色胶囊（UISearchBar 的
       // searchTextField，高 36），不是玻璃——玻璃只给浮在内容上的导航层。
       // 走 FushiTextFieldControl 的 Apple 分支（前缀放大镜 → 胶囊形态），与
@@ -1343,7 +1358,7 @@ class FushiSearchField extends StatelessWidget {
             onChanged: onChanged,
             onSubmitted: onSubmitted,
           );
-          return size == FushiSearchFieldSize.large
+          return size.standalone
               ? FushiAppleLargeSearchScope(child: field)
               : field;
         },
@@ -1352,7 +1367,7 @@ class FushiSearchField extends StatelessWidget {
       searchBar = ValueListenableBuilder<TextEditingValue>(
         valueListenable: controller,
         builder: (context, value, _) {
-          if (size == FushiSearchFieldSize.large) {
+          if (size.standalone) {
             return _buildMd3Large(context, value);
           }
           final List<Widget> trailing = _trailing(context, value);
@@ -1502,7 +1517,38 @@ class FushiSearchField extends StatelessWidget {
 const double kFushiSearchFieldHeight = 40;
 
 /// [FushiSearchField] 的尺寸档，见 [FushiSearchField.size]。
-enum FushiSearchFieldSize { regular, large }
+enum FushiSearchFieldSize {
+  regular,
+  large,
+
+  /// 浏览页（发现 / 在线源）的页内搜索框：高 48、圆角 14、卡面底 + 1px 描边
+  /// （不是胶囊）。
+  page,
+
+  /// 发现页空闲态的大搜索框：高 64、圆角 18，其余同 [page]；尾部动作是整颗
+  /// 主按钮。
+  hero;
+
+  /// 独立搜索框（不是工具条里的小胶囊）。Apple 三档都按大标题下的独立搜索栏画。
+  bool get standalone => this != regular;
+
+  /// 发现页的页内搜索框。
+  bool get inPage => this == page || this == hero;
+
+  /// Fushi / 墨水屏的高与圆角。
+  ({double height, double radius}) get md3Geometry => switch (this) {
+    regular => (
+      height: kFushiSearchFieldHeight,
+      radius: kFushiSearchFieldHeight / 2,
+    ),
+    large => (
+      height: kFushiSearchFieldLargeHeight,
+      radius: kFushiSearchFieldLargeHeight / 2,
+    ),
+    page => (height: 48, radius: 14),
+    hero => (height: 64, radius: 18),
+  };
+}
 
 /// MD3 large 档（M3 SearchBar）的高度；Apple iOS 档的 large 见
 /// [kFushiAppleSearchBarHeight]（44）。

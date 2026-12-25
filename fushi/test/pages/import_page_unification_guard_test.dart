@@ -249,7 +249,9 @@ void main() {
       expect(mangaOnline, contains('onOpenSource: _openMihonSource'));
       expect(mangaOnline, contains('MihonSourceBrowsePage('));
       expect(
-        'MokuroMoeSourceRow(onOpen: _openMokuro)'.allMatches(mangaOnline),
+        RegExp(
+          r'MokuroMoeSourceRow\([^;]{0,120}?onOpen: _openMokuro',
+        ).allMatches(mangaOnline),
         hasLength(2),
         reason: '有 / 无 Mihon 宿主两条分支里的 mokuro.moe 行都要能点进目录',
       );

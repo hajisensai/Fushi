@@ -154,6 +154,112 @@ class MediaDiscoveryService {
     return _assemble(candidates, results);
   }
 
+  /// 同一次请求对 [kinds] 里每个媒体域各发一遍再合并（书页的「全部」= 小说 + 有声书）。
+  ///
+  /// 指定 [sourceId] 时只对该源支持的域发。目录 / 直链类的源（AList）对每个域返回同
+  /// 一份列表：同源同 id 且来自同一地址的条目只留一条，域按 [preferKind] 定（域决定
+  /// 下载目录与导入器）。分片按源 priority 排，同源的几个域并成相邻的分片。
+  Future<DiscoveryAggregateResult> loadKinds(
+    List<DiscoveryMediaKind> kinds,
+    DiscoveryRequest Function(DiscoveryMediaKind kind) requestFor, {
+    required DiscoveryMediaKind Function(DiscoveryResourceItem item) preferKind,
+    String? sourceId,
+    Set<String> disabledSourceIds = const <String>{},
+    void Function(DiscoveryAggregateResult partial)? onUpdate,
+  }) async {
+    final Set<DiscoveryMediaKind>? supported = sourceId == null
+        ? null
+        : sourceById(sourceId)?.capabilities.kinds;
+    final List<DiscoveryMediaKind> active = <DiscoveryMediaKind>[
+      for (final DiscoveryMediaKind kind in kinds)
+        if (supported == null || supported.contains(kind)) kind,
+    ];
+    final List<DiscoveryAggregateResult?> parts =
+        List<DiscoveryAggregateResult?>.filled(active.length, null);
+    DiscoveryAggregateResult merged() => active.length == 1
+        ? parts.single ?? DiscoveryAggregateResult()
+        : _mergeKinds(<DiscoveryAggregateResult>[
+            for (final DiscoveryAggregateResult? part in parts)
+              if (part != null) part,
+          ], preferKind);
+    await Future.wait(<Future<void>>[
+      for (int i = 0; i < active.length; i++)
+        () async {
+          parts[i] = await load(
+            requestFor(active[i]),
+            sourceId: sourceId,
+            disabledSourceIds: disabledSourceIds,
+            onUpdate: onUpdate == null
+                ? null
+                : (DiscoveryAggregateResult partial) {
+                    parts[i] = partial;
+                    onUpdate(merged());
+                  },
+          );
+        }(),
+    ]);
+    return merged();
+  }
+
+  DiscoveryAggregateResult _mergeKinds(
+    List<DiscoveryAggregateResult> parts,
+    DiscoveryMediaKind Function(DiscoveryResourceItem item) preferKind,
+  ) {
+    // 同一条目跨域时该留哪一份：先收齐，再按 preferKind 取；都不是首选域就留先到的。
+    String idOf(DiscoveryEntry entry) => switch (entry) {
+      DiscoveryFolder() => 'dir\u0000${entry.path}',
+      DiscoveryResourceItem() => switch (entry.payload) {
+        // 同一条书目的正文与有声版是两个不同的文件（OPDS），不合并。
+        DiscoveryHttpPayload(:final String url) =>
+          'item\u0000${entry.id}\u0000$url',
+        _ => 'item\u0000${entry.id}',
+      },
+    };
+    final Map<String, DiscoveryEntry> chosen = <String, DiscoveryEntry>{};
+    final List<DiscoverySourceSlice> slices = <DiscoverySourceSlice>[
+      for (final MediaDiscoverySource source in _sources)
+        for (final DiscoveryAggregateResult part in parts)
+          for (final DiscoverySourceSlice slice in part.slices)
+            if (slice.sourceId == source.id) slice,
+    ];
+    String keyOf(DiscoverySourceSlice slice, DiscoveryEntry entry) =>
+        '${slice.sourceId}\u0000${idOf(entry)}';
+    for (final DiscoverySourceSlice slice in slices) {
+      for (final DiscoveryEntry entry in slice.page.entries) {
+        final String key = keyOf(slice, entry);
+        final bool preferred =
+            entry is DiscoveryResourceItem && entry.kind == preferKind(entry);
+        if (preferred || !chosen.containsKey(key)) chosen[key] = entry;
+      }
+    }
+    final Set<String> placed = <String>{};
+    return DiscoveryAggregateResult(
+      slices: <DiscoverySourceSlice>[
+        for (final DiscoverySourceSlice slice in slices)
+          DiscoverySourceSlice(
+            sourceId: slice.sourceId,
+            page: DiscoveryResultPage(
+              entries: <DiscoveryEntry>[
+                for (final DiscoveryEntry entry in slice.page.entries)
+                  if (placed.add(keyOf(slice, entry)))
+                    chosen[keyOf(slice, entry)]!,
+              ],
+              page: slice.page.page,
+              hasMore: slice.page.hasMore,
+            ),
+          ),
+      ],
+      failures: <ExternalProviderFailure>[
+        for (final DiscoveryAggregateResult part in parts) ...part.failures,
+      ],
+      successfulSourceCount: parts.fold(
+        0,
+        (int sum, DiscoveryAggregateResult part) =>
+            sum + part.successfulSourceCount,
+      ),
+    );
+  }
+
   /// 把（可能尚未全部完成的）逐源结果拼成聚合快照；未完成的源直接跳过。
   static DiscoveryAggregateResult _assemble(
     List<MediaDiscoverySource> candidates,

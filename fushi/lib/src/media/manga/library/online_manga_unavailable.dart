@@ -3,7 +3,7 @@
 ///
 /// 单独成文件是为了**不带 UI 依赖**：原先定义在 `online_manga_runtime_adapter.dart`，
 /// 那份文件为判「能不能在 app 内登录」import 了登录页 widget；全源搜索的聚合执行层
-/// （`manga_global_search_runner.dart`）只为认这两个类型，就得经 widget 文件
+/// （`online_sources_search_runner.dart`）只为认这两个类型，就得经 widget 文件
 /// `mihon_cloudflare_action.dart` 转一道。这里只依赖运行时模型与错误文案归一。
 library;
 
@@ -100,3 +100,8 @@ MihonCloudflareChallengeException? mihonCloudflareChallenge(Object? error) {
   }
   return null;
 }
+
+/// 这次失败是不是被 Cloudflare 拦下的：先按类型（[mihonCloudflareChallenge]），再按文案
+/// 兜底——扩展自己抛的纯文本错误没有结构化挑战。
+bool isMihonCloudflareError(Object error) =>
+    mihonCloudflareChallenge(error) != null || '$error'.contains('Cloudflare');

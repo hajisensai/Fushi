@@ -1,75 +1,75 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/media/manga/extension_management_tile.dart'
-    show ExtensionMonogram;
-import 'package:fushi/src/pages/implementations/library_filter_dropdown.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
-
-import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_sliver_reorderable_list.dart';
-import 'package:fushi/src/utils/components/fushi_section_title.dart';
-import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/language_names.dart';
 
-// 已装在线源列表（「浏览 › 来源」与各库页「来源」子标签）三域共用的 M3E 积木。
+// 已装在线源列表（「浏览 › 来源」与各库页「来源」子标签）三域共用的行与分组。
 //
 // 漫画 / 视频（Mihon / Aniyomi，`MihonInstalledSourcesSection`）、小说
 // （LNReader，`LnReaderInstalledSourcesSection`）与内置 mokuro.moe 行
-// （`MokuroMoeSourceRow`）同一种行形态：
+// （`MokuroMoeSourceRow`）同一种行形态（2026-12-25 重设计，板 s1 / q1 / e7）：
 //
-// - 独立圆角卡片（拼贴改版 2026-11-16）：行首按源名取色的首字色块、名称、副标题 =
-//   语言 tag + 扩展名 / 站点，行尾 M3E 开关；窄行（手机）标题独占一行、动作挪到
-//   第二层，名字不被截断；
-// - 行尾只留一个主要动作（来源偏好）+ 「⋯」菜单（登录 / 置顶 / 上移下移 / 清数据），
-//   宽窄同形——此前宽行把六个图标按钮铺成一排，标题被挤到只剩几个字；
-// - 置顶组与其余组各自一组（[InstalledSourcesGroup]），组内可拖拽重排；搜索 /
-//   筛选生效时不可拖（筛选后的顺序不是真实顺序）。
-
-/// 「⋯」菜单里的一项。
-class OnlineSourceMenuAction {
-  const OnlineSourceMenuAction({
-    required this.label,
-    required this.icon,
-    required this.onTap,
-    this.key,
-    this.destructive = false,
-  });
-
-  /// 挂在 [PopupMenuItem] 上（测试 / 焦点驱动按它找菜单项）。
-  final Key? key;
-  final String label;
-  final IconData icon;
-
-  /// 为 null 表示当前不可用（组首的「上移」、组尾的「下移」）：菜单里是禁用项，
-  /// 不是消失——位置稳定，键盘用户不会摸不着。
-  final VoidCallback? onTap;
-
-  /// 破坏性动作（清数据）：菜单里用 error 色。
-  final bool destructive;
-}
+// - 平铺的一行：多边形首字标记、名称、一行说明（语言 · 站点；要登录 / 要验证 / 已停用
+//   时直接写出来）；
+// - 行尾依次是「登录 / 去验证」（需要时才有）、设置、「⋯」、开关；窄屏把设置收进「⋯」；
+// - 置顶组与其余组各自一组（[InstalledSourcesGroup]），拖整行重排（鼠标按下即拖、触摸
+//   长按），菜单里另有上移 / 下移；搜索 / 筛选生效时不可拖（筛选后的顺序不是真实顺序）。
 
 /// 状态筛选（只影响显示，不改数据）。
 enum OnlineSourceStatusFilter { all, enabled, disabled }
 
-/// 语言 tag 的显示：语言码（`ja` / `zh-hans`）一律大写；LNReader 一类直接给语言
-/// 名（`English`）的原样显示。
+/// 来源语言给人看的写法：语言码（`ja` / `pt-BR` / `zh-hans`）按界面语言写成名字，
+/// `all` 是「多语言」；LNReader 一类直接给语言名（`English`）的原样显示。
 String onlineSourceLanguageLabel(String language) {
   final String value = language.trim();
-  final bool looksLikeCode =
-      value.length <= 3 ||
-      RegExp(r'^[A-Za-z]{2,3}([-_][A-Za-z0-9]+)*$').hasMatch(value);
-  return looksLikeCode ? value.toUpperCase() : value;
+  final String key = value.toLowerCase().replaceAll('_', '-');
+  if (key == 'all' || key == 'multi') return t.discovery_source_language_multi;
+  if (key == 'other') return t.online_sources_rest_header;
+  if (!RegExp(r'^[a-z]{2,3}(-[a-z0-9]{2,8})*$').hasMatch(key)) return value;
+  final List<String> parts = key.split('-');
+  final String uiTag = LocaleSettings.currentLocale.languageTag;
+  final String base = languageDisplayName(parts.first, uiTag: uiTag);
+  // 名字表里没有的码：照旧大写原样。
+  if (base == parts.first) return value.toUpperCase();
+  if (parts.length == 1) return base;
+  if (parts.first == 'zh') {
+    if (parts[1] == 'hans' || parts[1] == 'cn' || parts[1] == 'sg') {
+      return t.font_library_script_simplified_chinese;
+    }
+    if (parts[1] == 'hant' || parts[1] == 'tw' || parts[1] == 'hk') {
+      return t.font_library_script_traditional_chinese;
+    }
+  }
+  final String region = regionDisplayName(
+    parts.last.toUpperCase(),
+    uiTag: uiTag,
+  );
+  return '$base ($region)';
+}
+
+/// 一组语言的摘要：不超过 [maxShown] 种就列名字，再多写「多语言 · N 个语言」。
+String onlineSourceLanguageSummary(
+  Iterable<String> languages, {
+  int maxShown = 3,
+}) {
+  final List<String> values = onlineSourceLanguages(languages);
+  if (values.length > maxShown) {
+    return t.online_source_language_count(n: values.length);
+  }
+  return values.map(onlineSourceLanguageLabel).join(' / ');
 }
 
 /// [languages] 去重（不分大小写）、去空、按显示名排序后的语言列表（筛选 chip 用）。
@@ -105,107 +105,6 @@ bool matchesOnlineSourceFilter({
   return language.trim().toLowerCase() == languageFilter.trim().toLowerCase();
 }
 
-/// 搜索框下的一行筛选：状态分段（全部 / 已启用 / 已停用）+ 语言下拉胶囊。
-///
-/// 拼贴改版（2026-11-16）：此前状态与每一种语言都是并排的 choice chip，语言一多
-/// 整行横滚、被页面右缘切掉；现在状态是设计系统分段（[adaptiveSegmentedButton]，
-/// MD3 胶囊 / Apple 分段），语言收进下拉（[LibraryFilterDropdown]，少于两种语言时
-/// 不出）。两个维度各自独立：切状态不清语言，语言下拉自带「全部语言」。
-///
-/// key：分段文字 `online_sources_filter_all|enabled|disabled`；语言胶囊
-/// `online_sources_filter_language`，菜单项 `online_sources_filter_lang_<小写语言>`
-/// （「全部语言」= `_all`）。
-class OnlineSourcesFilterBar extends StatelessWidget {
-  const OnlineSourcesFilterBar({
-    required this.status,
-    required this.language,
-    required this.languages,
-    required this.onChanged,
-    super.key,
-  });
-
-  final OnlineSourceStatusFilter status;
-  final String? language;
-
-  /// 可选语言（[onlineSourceLanguages] 的结果）；少于两种时不出语言下拉。
-  final List<String> languages;
-  final void Function(OnlineSourceStatusFilter status, String? language)
-  onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final double gap = FushiDesignTokens.of(context).spacing.gap;
-    // 当前语言按不分大小写对回 [languages] 里的那一项（下拉的选中值要同一实例）。
-    String? selectedLanguage;
-    for (final String value in languages) {
-      if (language != null && value.toLowerCase() == language!.toLowerCase()) {
-        selectedLanguage = value;
-      }
-    }
-    ButtonSegment<OnlineSourceStatusFilter> segment(
-      OnlineSourceStatusFilter value,
-      String label,
-    ) => ButtonSegment<OnlineSourceStatusFilter>(
-      value: value,
-      label: Text(
-        label,
-        key: ValueKey<String>('online_sources_filter_${value.name}'),
-      ),
-    );
-    return FocusTraversalGroup(
-      child: Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          // 分段在有界宽下会撑满（Apple 形态），收成内容宽，与语言胶囊同一行。
-          IntrinsicWidth(
-            child: adaptiveSegmentedButton<OnlineSourceStatusFilter>(
-              context: context,
-              segments: <ButtonSegment<OnlineSourceStatusFilter>>[
-                segment(
-                  OnlineSourceStatusFilter.all,
-                  t.online_sources_filter_all,
-                ),
-                segment(
-                  OnlineSourceStatusFilter.enabled,
-                  t.online_sources_filter_enabled,
-                ),
-                segment(
-                  OnlineSourceStatusFilter.disabled,
-                  t.online_sources_filter_disabled,
-                ),
-              ],
-              selected: <OnlineSourceStatusFilter>{status},
-              onSelectionChanged: (Set<OnlineSourceStatusFilter> next) {
-                if (next.isEmpty) return;
-                onChanged(next.first, language);
-              },
-            ),
-          ),
-          // 下拉在 Wrap 的宽松约束下会撑满整行、独占一行（用户 2026-11-16「来源
-          // 这个语言也很占位置」）；收成内容宽，与状态分段同一行。
-          if (languages.length > 1)
-            IntrinsicWidth(
-              child: LibraryFilterDropdown<String>(
-                key: const ValueKey<String>('online_sources_filter_language'),
-                value: selectedLanguage,
-                options: languages,
-                labelOf: onlineSourceLanguageLabel,
-                title: t.mihon_extension_language_filter,
-                allLabel: t.mihon_extension_language_all,
-                itemKeyOf: (String? value) => ValueKey<String>(
-                  'online_sources_filter_lang_${value?.toLowerCase() ?? 'all'}',
-                ),
-                onSelected: (String? value) => onChanged(status, value),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 搜索 / 筛选生效时的一行说明：此刻不能拖拽排序。
 class OnlineSourcesReorderDisabledHint extends StatelessWidget {
   const OnlineSourcesReorderDisabledHint({super.key});
@@ -231,10 +130,27 @@ class OnlineSourcesReorderDisabledHint extends StatelessWidget {
   }
 }
 
-/// 一个已装在线源的一行（独立圆角卡片）。
+/// 行里要用户动手的事（登录 / 去验证）：说明换掉副标题，按钮直接放在行上。
+@immutable
+class InstalledSourceNotice {
+  const InstalledSourceNotice({
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+    this.actionKey,
+  });
+
+  final String message;
+
+  /// null = 只有说明，本机没有能做的事。
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final Key? actionKey;
+}
+
+/// 一个已装在线源的一行。
 ///
-/// [index] / [count] 是组内位置（「上移 / 下移」的边界由调用方据此判断）；卡与
-/// 卡之间的缝由外层 [InstalledSourcesGroup] 统一插（拖拽浮层只包卡片本身）。
+/// 与设计系统无关：分外观的部分在 [FushiFlatRow] / [FushiPolygonMark] / [FushiSwitch]。
 class InstalledOnlineSourceRow extends StatelessWidget {
   const InstalledOnlineSourceRow({
     required this.index,
@@ -247,251 +163,149 @@ class InstalledOnlineSourceRow extends StatelessWidget {
     this.language,
     this.detail,
     this.pinned = false,
+    this.notice,
     this.onOpen,
-    this.primaryAction,
+    this.onSettings,
+    this.settingsKey,
     this.menuKey,
-    this.menuActions = const <OnlineSourceMenuAction>[],
-    this.dragEnabled = false,
+    this.menuActions = const <FushiFlatMenuAction>[],
   });
 
+  /// 显示位置（[InstalledRowPlace]）。
   final int index;
   final int count;
 
-  /// 挂在行内 [FushiListItem] 上的 key（测试按它找行）。
+  /// 挂在 [FushiFlatRow] 上的 key（测试按它找行）。
   final Key? rowKey;
   final String title;
   final bool enabled;
 
   /// null = 开关只读（偏好未就绪）。
   final ValueChanged<bool>? onEnabledChanged;
+
+  /// 语言（已经是给人看的写法）。
   final String? language;
 
-  /// 副标题 tag 之后的文字：扩展包名 / 站点。
+  /// 语言之后的说明：扩展名 / 站点。
   final String? detail;
   final bool pinned;
+  final InstalledSourceNotice? notice;
 
-  /// 点行进该源；只在已启用时生效（停用的源不可点，与此前同一口径）。
+  /// 点行进该源；只在已启用时生效（停用的源不可点）。
   final VoidCallback? onOpen;
 
-  /// 行尾唯一的常驻动作（来源偏好）。
-  final Widget? primaryAction;
+  /// 来源设置；null = 这个源没有设置。
+  final VoidCallback? onSettings;
+  final Key? settingsKey;
   final Key? menuKey;
-  final List<OnlineSourceMenuAction> menuActions;
+  final List<FushiFlatMenuAction> menuActions;
 
-  /// 行尾显示拖拽把手（组内可拖时）。手势由外层 [FushiSliverReorderableList] 负责：
-  /// 鼠标按下即拖、触摸长按再拖。
-  final bool dragEnabled;
-
-  /// 行宽低于此值（手机竖屏 360–430dp 的卡片宽都在内）改用两层排布。
-  ///
-  /// 单层时行首开关 + 行尾三个 48dp 动作只给文字列留 ~80dp：「AnimeWorld India」
-  /// 被拆成「AnimeWo / rld India」，扩展名「Anime Blkom」被截成「Anim / e Bl…」，
-  /// 用户靠这两个名字认源，截断等于没写。两层时标题独占整行宽度（最多两行），
-  /// 第二层是语言 tag + 扩展名 / 站点（按需换行）+ 行尾动作；动作命中区不变。
-  static const double narrowLayoutBreakpoint = 440;
+  /// 行宽低于此值时设置收进「⋯」、副标题写出「置顶」（窄屏不画组标题）。
+  static const double narrowLayoutBreakpoint = 560;
 
   @override
-  Widget build(BuildContext context) {
-    final FushiMotionScheme motion = context.fushiMotion;
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final String? lang = language?.trim();
-    final String? detailText = detail?.trim();
-    final bool hasLang = lang != null && lang.isNotEmpty;
-    final bool hasDetail = detailText != null && detailText.isNotEmpty;
-    final double contentOpacity = enabled ? 1 : 0.6;
+  Widget build(BuildContext context) => FushiFlatRow(
+    key: rowKey,
+    index: index,
+    count: count,
+    onTap: enabled ? onOpen : null,
+    child: LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) => _buildRow(
+        context,
+        narrow: constraints.maxWidth < narrowLayoutBreakpoint,
+      ),
+    ),
+  );
 
+  Widget _buildRow(BuildContext context, {required bool narrow}) {
+    final FushiMotionScheme motion = context.fushiMotion;
+    final InstalledSourceNotice? notice = enabled ? this.notice : null;
+    final String subtitle =
+        notice?.message ??
+        <String>[
+          if (language case final String value when value.trim().isNotEmpty)
+            value.trim(),
+          if (detail case final String value when value.trim().isNotEmpty)
+            value.trim(),
+          if (!enabled) t.online_sources_filter_disabled,
+          if (narrow && pinned) t.mihon_source_pin,
+        ].join(' · ');
     Widget fade(Widget child) => AnimatedOpacity(
-      opacity: contentOpacity,
+      opacity: enabled ? 1 : 0.65,
       duration: motion.effectsDefault.duration,
       curve: motion.effectsDefault.curve,
       child: child,
     );
-
-    // 启停：标题与副标题的淡出走 effects 弹簧（透明度不过冲）。
-    final Widget titleWidget = fade(
-      Row(
-        children: <Widget>[
-          // 置顶：钉子图标随 spatial 弹簧展开 / 收起。
-          AnimatedSize(
-            duration: motion.spatialFast.duration,
-            curve: motion.spatialFast.curve,
-            alignment: AlignmentDirectional.centerStart,
-            child: pinned
-                ? Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 6),
-                    child: FushiIcon(
-                      FushiIcons.filled(FushiIcons.pin),
-                      size: 16,
-                      color: cs.primary,
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-          Flexible(
-            child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          ),
-        ],
-      ),
-    );
-
-    // 语言 tag + 扩展名 / 站点：Wrap 而不是 Row——放不下时扩展名整段折到 tag
-    // 下一行拿满宽度，而不是挤在 tag 右边被拆字截断。
-    final Widget? metaWidget = !hasLang && !hasDetail
-        ? null
-        : fade(
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                if (hasLang)
-                  FushiTag(
-                    text: onlineSourceLanguageLabel(lang),
-                    tone: FushiTagTone.neutral,
-                    dense: true,
-                  ),
-                if (hasDetail)
-                  Text(
-                    detailText,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-              ],
-            ),
-          );
-
-    final Widget actions = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (primaryAction != null) primaryAction!,
-        if (menuActions.isNotEmpty)
-          FushiPopupMenuButton<OnlineSourceMenuAction>(
-            key: menuKey,
-            tooltip: t.common_more_actions,
-            icon: const FushiIcon(FushiIcons.more),
-            onSelected: (OnlineSourceMenuAction action) => action.onTap?.call(),
-            itemBuilder: (BuildContext context) =>
-                <PopupMenuEntry<OnlineSourceMenuAction>>[
-                  for (final OnlineSourceMenuAction action in menuActions)
-                    PopupMenuItem<OnlineSourceMenuAction>(
-                      key: action.key,
-                      value: action,
-                      enabled: action.onTap != null,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          FushiIcon(
-                            action.icon,
-                            size: 20,
-                            color: action.destructive ? cs.error : null,
-                          ),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Text(
-                              action.label,
-                              style: action.destructive
-                                  ? TextStyle(color: cs.error)
-                                  : null,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-          ),
-      ],
-    );
-
-    final bool openable = enabled && onOpen != null;
-    // 拼贴改版（2026-11-16）：每个源一张独立圆角卡片，行首是按源名取色的首字
-    // 色块（停用时淡出），开关挪到行尾——行首的色块才是「这是哪个源」的视觉锚点，
-    // 开关是状态，不该占在最前面。可点（已启用）的卡悬停轻抬、按压下沉。
-    return FushiHoverLift(
-      enabled: openable,
-      scale: 1.01,
-      builder: (BuildContext context, bool _) => FushiCard(
-        padding: EdgeInsets.zero,
-        onTap: openable ? onOpen : null,
-        pressScale: openable,
-        child: LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final bool narrow = constraints.maxWidth < narrowLayoutBreakpoint;
-            final Widget switchWidget = FushiSwitch(
-              value: enabled,
-              onChanged: onEnabledChanged,
-            );
-            final Widget leading = ExtensionMonogram(
-              name: title,
-              dimmed: !enabled,
-            );
-            // 把手自带 32dp 圆形命中框，不再额外垫 4dp。
-            final Widget trailingEnd = Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const SizedBox(width: 4),
-                switchWidget,
-                if (dragEnabled) const FushiDragHandle(),
-              ],
-            );
-            if (!narrow) {
-              return FushiListItem(
-                key: rowKey,
-                titleMaxLines: 2,
-                subtitleMaxLines: 2,
-                leading: leading,
-                title: titleWidget,
-                subtitle: metaWidget,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[actions, trailingEnd],
-                ),
-              );
-            }
-            // 两层：第一层 = 标题 + 开关 / 把手（仍在行尾）；第二层 = 语言 / 扩展名
-            // + 来源偏好 / ⋯。开关不放进 FushiListItem.trailing：那样它会占掉
-            // 两层文字列共同的宽度，360dp 上扩展名被挤到逐字折行、截成「Anime B…」，
-            // 而用户正是靠扩展名认出源。
-            return FushiListItem(
-              key: rowKey,
-              titleMaxLines: 2,
-              subtitleMaxLines: 2,
-              leading: leading,
-              title: Row(
-                children: <Widget>[
-                  Expanded(child: titleWidget),
-                  trailingEnd,
-                ],
-              ),
-              subtitle: Row(
-                children: <Widget>[
-                  Expanded(child: metaWidget ?? const SizedBox.shrink()),
-                  // 动作图标的字号 / 颜色与单层行尾一致（FushiListItem 只给
-                  // trailing 套 metadata 样式，这里在 subtitle 里自己套 IconTheme）。
-                  IconTheme.merge(
-                    data: IconThemeData(color: cs.onSurfaceVariant),
-                    child: actions,
-                  ),
-                ],
-              ),
-            );
-          },
+    final VoidCallback? settings = onSettings;
+    final List<FushiFlatMenuAction> actions = <FushiFlatMenuAction>[
+      if (narrow && settings != null)
+        FushiFlatMenuAction(
+          key: settingsKey,
+          label: t.mihon_source_preferences,
+          icon: FushiIcons.settings,
+          onTap: settings,
+        ),
+      ...menuActions,
+    ];
+    final String? action = notice?.actionLabel;
+    return FushiFlatRowLayout(
+      mark: fade(FushiPolygonMark(name: title)),
+      text: fade(
+        FushiFlatRowText(
+          title: title,
+          subtitle: subtitle,
+          // 窄屏放不下时折一行：用户靠扩展名认源，截断等于没写。
+          subtitleMaxLines: narrow ? 3 : 1,
         ),
       ),
+      trailing: <Widget>[
+        if (action != null)
+          FushiTextButton(
+            key: notice?.actionKey,
+            size: FushiButtonSize.s,
+            onPressed: notice?.onAction,
+            child: Text(
+              action,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+        if (!narrow && settings != null)
+          FushiIconButton(
+            key: settingsKey,
+            icon: FushiIcons.settings,
+            size: 20,
+            tooltip: t.mihon_source_preferences,
+            onTap: settings,
+          ),
+        if (actions.isNotEmpty)
+          KeyedSubtree(
+            key: menuKey,
+            child: FushiFlatOverflowMenu(actions: actions),
+          ),
+        SizedBox(width: narrow ? 4 : 8),
+        FushiSwitch(value: enabled, onChanged: onEnabledChanged),
+      ],
     );
   }
 }
 
-/// 组内一行的构造器：[dragEnabled] 为 true 时行尾应显示拖拽把手。
+/// 一行在它那张列表里的位置（含内置行）：分隔线与 Apple 卡片的圆角按它画。
+typedef InstalledRowPlace = ({int index, int count});
+
+/// 内置行的构造器。
+typedef InstalledBuiltinRowBuilder =
+    Widget Function(BuildContext context, InstalledRowPlace place);
+
+/// 组内一行的构造器：[index] 是它在可拖排的那些行里的下标，[place] 是显示位置。
 typedef InstalledSourceRowBuilder<T> =
     Widget Function(
       BuildContext context,
       T item,
       int index,
-      int count,
-      bool dragEnabled,
+      InstalledRowPlace place,
     );
 
-/// 一组已装源（置顶组 / 其余组）：可选小标题 + 分段列表，组内拖拽重排。**是 sliver**，
+/// 一组已装源（置顶组 / 其余组）：可选标题 + 平铺列表，组内拖拽重排。**是 sliver**，
 /// 直接挂进外层 `CustomScrollView` / `SliverMainAxisGroup`。
 ///
 /// 🔴 必须懒建（#E5IZOyVcbm）：批量装完一个完整仓库就有一千多行已装源，此前整组是
@@ -514,6 +328,7 @@ class InstalledSourcesGroup<T> extends StatelessWidget {
     required this.onReorder,
     super.key,
     this.header,
+    this.leading = const <InstalledBuiltinRowBuilder>[],
     this.entranceOffset = 0,
   });
 
@@ -525,24 +340,30 @@ class InstalledSourcesGroup<T> extends StatelessWidget {
   final bool reorderable;
   final void Function(List<T> reordered) onReorder;
 
-  /// 组小标题；null 不显示。
-  final String? header;
+  /// 组标题；null 不画。
+  final Widget? header;
+
+  /// 排在 [items] 之前、不参与拖排的内置行（漫画：mokuro.moe），与本组同一张列表。
+  final List<InstalledBuiltinRowBuilder> leading;
   final int entranceOffset;
 
   @override
   Widget build(BuildContext context) {
-    final double gap = FushiDesignTokens.of(context).spacing.gap;
     final int count = items.length;
+    final int offset = leading.length;
+    final int total = offset + count;
     final bool drag = reorderable && count > 1;
     Widget row(BuildContext context, int index) => FushiStaggeredEntrance(
-      index: entranceOffset + index,
-      child: rowBuilder(context, items[index], index, count, drag),
+      index: entranceOffset + offset + index,
+      child: rowBuilder(context, items[index], index, (
+        index: offset + index,
+        count: total,
+      )),
     );
     final Widget body;
     if (drag) {
       body = FushiSliverReorderableList(
         itemCount: count,
-        spacing: gap,
         keyForIndex: (int index) =>
             ValueKey<String>('online_source_drag_${keyOf(items[index])}'),
         onReorder: (int from, int to) {
@@ -563,27 +384,21 @@ class InstalledSourcesGroup<T> extends StatelessWidget {
             key is ValueKey<String> ? indexOfKey[key.value] : null,
         itemBuilder: (BuildContext context, int i) => KeyedSubtree(
           key: ValueKey<String>('online_source_${keyOf(items[i])}'),
-          child: Padding(
-            padding: EdgeInsets.only(top: i > 0 ? gap : 0),
-            child: row(context, i),
-          ),
+          child: row(context, i),
         ),
       );
     }
-    final String? title = header;
     return SliverMainAxisGroup(
       slivers: <Widget>[
-        if (title != null)
-          SliverToBoxAdapter(
-            child: FushiSectionTitle.group(
-              title,
-              trailing: Text(
-                '$count',
-                style: context.fushiType.labelMedium.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+        if (header case final Widget header) SliverToBoxAdapter(child: header),
+        if (leading.isNotEmpty)
+          SliverList.builder(
+            itemCount: offset,
+            itemBuilder: (BuildContext context, int i) =>
+                FushiStaggeredEntrance(
+                  index: entranceOffset + i,
+                  child: leading[i](context, (index: i, count: total)),
                 ),
-              ),
-            ),
           ),
         body,
       ],
@@ -591,26 +406,41 @@ class InstalledSourcesGroup<T> extends StatelessWidget {
   }
 }
 
-/// 加载中：三行与真实行同轮廓的骨架。
+/// 加载中：几行与真实行同轮廓的骨架。
 class InstalledSourcesSkeleton extends StatelessWidget {
-  const InstalledSourcesSkeleton({super.key, this.rows = 3});
+  const InstalledSourcesSkeleton({super.key, this.rows = 4});
 
   final int rows;
 
   @override
-  Widget build(BuildContext context) {
-    final double gap = FushiDesignTokens.of(context).spacing.gap;
-    return FushiSkeletonShimmer(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          for (int i = 0; i < rows; i++) ...<Widget>[
-            if (i > 0) SizedBox(height: gap),
-            FushiSkeleton(height: 72, borderRadius: FushiM3eShape.cardRadius),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => FushiSkeletonShimmer(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (int i = 0; i < rows; i++)
+          FushiFlatRow(
+            index: i,
+            count: rows,
+            child: const Row(
+              children: <Widget>[
+                FushiSkeleton(
+                  width: kFushiPolygonMarkSize,
+                  height: kFushiPolygonMarkSize,
+                  borderRadius: BorderRadius.all(Radius.circular(12)),
+                ),
+                SizedBox(width: 16),
+                FushiSkeleton(width: 160, height: 16),
+                Spacer(),
+                FushiSkeleton(
+                  width: 52,
+                  height: 28,
+                  borderRadius: BorderRadius.all(Radius.circular(14)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
 }

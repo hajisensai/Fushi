@@ -254,14 +254,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(runtime.solved, isEmpty);
       expect(runtime.searchCalls, 1);
-      await tester.tap(find.text(t.manga_source_cloudflare_verify_title));
+      await tester.tap(find.text(t.online_source_verify));
       await tester.pumpAndSettle();
       expect(
         runtime.solved.single,
         Uri.parse('https://fixture.invalid/search'),
       );
       expect(runtime.searchCalls, 2);
-      expect(find.text(t.manga_source_cloudflare_verify_title), findsNothing);
+      expect(find.text(t.online_source_verify), findsNothing);
     },
   );
 

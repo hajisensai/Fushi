@@ -2,103 +2,39 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_uninstall.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_preferences_dialog.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_group.dart';
 import 'package:fushi/src/media/online/host/online_installed_sources_section.dart';
 import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
+import 'package:fushi/src/media/online/online_source_notice.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
-/// 同一扩展、同名的一组源——一般是同一站点的多个语言版本（E-Hentai 一个扩展
-/// 出几十个语言源）。列表里合成一行显示（1PKqUbCed7，用户 2026-10-23 拍板）；
-/// 数据层仍是一源一行（启停 / 置顶 / 排序 / 偏好都按源存），这里只改显示。
-@immutable
-class MihonSourceGroup {
-  const MihonSourceGroup(this.members);
+export 'package:fushi/src/media/manga/mihon/mihon_source_group.dart';
 
-  /// 组内成员，保持源列表里的先后顺序；至少一个。
-  final List<MangaOnlineSourceRow> members;
-
-  /// 代表行：组的名称、置顶态、行 key 都取它。
-  MangaOnlineSourceRow get lead => members.first;
-
-  /// 多于一个语言版本。
-  bool get isMulti => members.length > 1;
-
-  /// 组开关：任一成员启用即视为开。
-  bool get enabled =>
-      members.any((MangaOnlineSourceRow source) => source.enabled);
-
-  bool get pinned => lead.pinned;
-
-  /// 已启用的成员；一个都没启用时返回全部（点进去仍可选语言浏览）。
-  List<MangaOnlineSourceRow> get openable {
-    final List<MangaOnlineSourceRow> on = <MangaOnlineSourceRow>[
-      for (final MangaOnlineSourceRow source in members)
-        if (source.enabled) source,
-    ];
-    return on.isEmpty ? members : on;
-  }
-}
-
-/// 按「扩展包 + 名称（不分大小写、去首尾空白）」把源合组，组序取每组第一次出现
-/// 的位置、组内保持原顺序。不同扩展的同名源不会被合在一起。
-List<MihonSourceGroup> groupMihonSources(List<MangaOnlineSourceRow> rows) {
-  final Map<String, List<MangaOnlineSourceRow>> byKey =
-      <String, List<MangaOnlineSourceRow>>{};
-  for (final MangaOnlineSourceRow row in rows) {
-    final String key =
-        '${row.extensionPackage}\u0000${row.name.trim().toLowerCase()}';
-    (byKey[key] ??= <MangaOnlineSourceRow>[]).add(row);
-  }
-  return <MihonSourceGroup>[
-    for (final List<MangaOnlineSourceRow> members in byKey.values)
-      MihonSourceGroup(List<MangaOnlineSourceRow>.unmodifiable(members)),
-  ];
-}
-
-/// 合组后行上的语言 tag：前 [maxShown] 个语言（去重、按出现顺序），多出的记
-/// `+N`。单语言组就是那一个语言。
-String mihonSourceGroupLanguageSummary(
-  MihonSourceGroup group, {
-  int maxShown = 3,
-}) {
-  final List<String> labels = <String>[];
-  final Set<String> seen = <String>{};
-  for (final MangaOnlineSourceRow source in group.members) {
-    final String value = source.language.trim();
-    if (value.isEmpty || !seen.add(value.toLowerCase())) continue;
-    labels.add(onlineSourceLanguageLabel(value));
-  }
-  if (labels.length <= maxShown) return labels.join(' · ');
-  return '${labels.take(maxShown).join(' · ')} +${labels.length - maxShown}';
-}
-
-/// 扩展提供的在线源列表：「导入」视图「在线源」段的正文，漫画与视频共用。
+/// 扩展提供的在线源列表：「浏览 › 在线源 › 已装来源」的正文，漫画与视频共用。
 ///
-/// 一行一个源（M3E 分段列表行，见 [InstalledOnlineSourceRow]）：启停开关、名称、
-/// 语言 tag ·（源名与扩展名不同时）扩展名；行尾「来源偏好」+「⋯」菜单（登录——
-/// 宿主持有 cookie 的运行时才有、置顶、上移 / 下移、清数据、卸载扩展）。置顶源单独成组排在上方，两组各自组内可
-/// 拖拽重排（批量回写 `sort_order`）。顶部一条搜索框 + 「按下载量排序」+ 状态 /
-/// 语言筛选 chip。此前漫画来源页和视频在线源页各抄了一份几乎相同的行（视频那份
-/// 少了搜索与排序），2026-09-19 两页统一时收成这一处。
+/// 一行一个源（[InstalledOnlineSourceRow]）：名称、语言 ·（源名与扩展名不同时）扩展名；
+/// 要登录 / 要验证时说明换成那句话、按钮直接在行上；行尾来源设置、「⋯」菜单（登录——
+/// 宿主持有 cookie 的运行时才有、置顶、上移 / 下移、清数据、卸载扩展）与启停开关。
+/// 列表机制（搜索 / 筛选 / 置顶分组 / 拖拽重排 / 空态）在 [OnlineInstalledSourcesSection]。
 ///
-/// `build` 返回的是 **sliver**（[SliverMainAxisGroup]），由外层 `CustomScrollView`
-/// 直接消费——与同页的扩展目录节同一形态。
+/// `build` 返回的是 **sliver**，由外层 `CustomScrollView` 直接消费。
 class MihonInstalledSourcesSection extends StatefulWidget {
   const MihonInstalledSourcesSection({
     required this.manager,
     super.key,
-    this.leading = const <Widget>[],
+    this.builtins = const <BuiltinOnlineSource>[],
+    this.onSearchAll,
     this.onOpenSource,
     this.emptyLabel,
     this.onBrowseExtensions,
@@ -106,9 +42,11 @@ class MihonInstalledSourcesSection extends StatefulWidget {
 
   final MihonManager manager;
 
-  /// 排在扩展源之前的内置源行（漫画：mokuro.moe、互联对端）。普通 box widget，
-  /// 各自带底部间距；有内置行时扩展源一组挂「全部来源」小标题。
-  final List<Widget> leading;
+  /// 内置源（漫画：mokuro.moe），排在「其他」最前。
+  final List<BuiltinOnlineSource> builtins;
+
+  /// 「搜全部来源」；null 不画。
+  final VoidCallback? onSearchAll;
 
   /// 点行进该源的浏览页；为 null 时行不可点。小说 / 漫画 / 视频三域都传。
   final void Function(MangaOnlineSourceRow source)? onOpenSource;
@@ -194,13 +132,13 @@ class _MihonInstalledSourcesSectionState
     setState(() {});
   }
 
-  void _openPreferences(MangaOnlineSourceRow source) {
-    showAppDialog<void>(
-      context: context,
-      builder: (BuildContext context) =>
-          MihonPreferencesDialog(manager: widget.manager, source: source),
-    );
-  }
+  void _openPreferences(MangaOnlineSourceRow source) => unawaited(
+    showMihonSourcePreferences(
+      context,
+      manager: widget.manager,
+      source: source,
+    ),
+  );
 
   /// 「按下载量排序」（BUG-2481）：一次性按扩展下载量重写 sort_order。目录快照
   /// 还没刷出来时提示先刷新仓库，不偷偷按 null 排。
@@ -227,10 +165,6 @@ class _MihonInstalledSourcesSectionState
       }
     }
   }
-
-  /// 行身份：同一扩展包可提供多个源。
-  static String _keyOf(MangaOnlineSourceRow source) =>
-      '${source.extensionPackage}#${source.sourceId}';
 
   /// 组开关：把每个与目标不同的成员逐个写成 [value]。
   Future<void> _setGroupEnabled(MihonSourceGroup group, bool value) async {
@@ -344,16 +278,8 @@ class _MihonInstalledSourcesSectionState
     }
   }
 
-  /// 一行：开关 + 名称 + 语言 tag · 扩展名（与源名不同时；包名截断没有信息量，
-  /// 包名改放在「卸载扩展」的确认框里）；行尾「来源偏好」+「⋯」菜单，宽窄同形
-  /// （此前宽行铺开六个图标按钮、窄行才收菜单，两种形态各有一套 bug）。
-  ///
-  /// [group] 是该行所在组（置顶 / 其余）的完整顺序，「上移 / 下移」只在组内挪，
-  /// 保留给键盘 / 手柄用户；[reorderable] 为 false（搜索 / 筛选中）时不出排序项。
-  ///
-  /// 多语言组（[MihonSourceGroup.isMulti]）：语言 tag 是摘要、开关控整组、点行
-  /// 先选语言、「来源偏好」先选语言、菜单多一项「语言」逐语言启停；置顶 / 排序 /
-  /// 清数据作用于整组。
+  /// 多语言组（[MihonSourceGroup.isMulti]）：语言是摘要、开关控整组、点行先选语言、来源
+  /// 设置先选语言、菜单多一项「语言」逐语言启停；置顶 / 排序 / 清数据作用于整组。
   Widget _buildRow(
     BuildContext context,
     MihonSourceGroup group,
@@ -363,6 +289,14 @@ class _MihonInstalledSourcesSectionState
     final void Function(MangaOnlineSourceRow source)? open =
         widget.onOpenSource;
     final MangaExtensionRow? extension = _extensionOf(source);
+    MangaOnlineSourceRow noticeSource = source;
+    for (final MangaOnlineSourceRow member in group.members) {
+      if (member.enabled &&
+          widget.manager.attention[mihonSourceKey(member)] != null) {
+        noticeSource = member;
+        break;
+      }
+    }
     MangaOnlineSourceRow? loginSource;
     for (final MangaOnlineSourceRow member in group.members) {
       if (_loginTargetFor(member) != null) {
@@ -370,9 +304,9 @@ class _MihonInstalledSourcesSectionState
         break;
       }
     }
-    final List<OnlineSourceMenuAction> actions = <OnlineSourceMenuAction>[
+    final List<FushiFlatMenuAction> actions = <FushiFlatMenuAction>[
       if (group.isMulti)
-        OnlineSourceMenuAction(
+        FushiFlatMenuAction(
           key: ValueKey<String>(
             'mihon_source_languages_${source.extensionPackage}_'
             '${source.sourceId}',
@@ -382,26 +316,26 @@ class _MihonInstalledSourcesSectionState
           onTap: () => unawaited(_editGroupLanguages(group)),
         ),
       if (loginSource case final MangaOnlineSourceRow login)
-        OnlineSourceMenuAction(
+        FushiFlatMenuAction(
           key: ValueKey<String>('mihon_source_login_${login.sourceId}'),
           label: t.mihon_source_login,
           icon: FushiIcons.login,
           onTap: () => unawaited(_openWebLogin(login)),
         ),
-      OnlineSourceMenuAction(
+      FushiFlatMenuAction(
         label: group.pinned ? t.mihon_source_unpin : t.mihon_source_pin,
         icon: group.pinned ? FushiIcons.filled(FushiIcons.pin) : FushiIcons.pin,
         onTap: () => unawaited(_setGroupPinned(group, !group.pinned)),
       ),
       ...slot.moveActions,
-      OnlineSourceMenuAction(
+      FushiFlatMenuAction(
         label: t.mihon_source_clear_data,
         icon: FushiIcons.deleteSweep,
         destructive: true,
         onTap: () => unawaited(_clearGroupData(group)),
       ),
       if (extension != null)
-        OnlineSourceMenuAction(
+        FushiFlatMenuAction(
           key: ValueKey<String>(
             'mihon_source_uninstall_${source.extensionPackage}_'
             '${source.sourceId}',
@@ -422,9 +356,10 @@ class _MihonInstalledSourcesSectionState
       enabled: group.enabled,
       onEnabledChanged: (bool value) =>
           unawaited(_setGroupEnabled(group, value)),
-      language: group.isMulti
-          ? mihonSourceGroupLanguageSummary(group)
-          : source.language,
+      language: onlineSourceLanguageSummary(<String>[
+        for (final MangaOnlineSourceRow member in group.members)
+          member.language,
+      ]),
       detail: mihonSourceExtensionLabel(
         sourceName: source.name,
         extensionName: extension?.name,
@@ -435,28 +370,26 @@ class _MihonInstalledSourcesSectionState
           : group.isMulti
           ? () => unawaited(_openGroup(group))
           : () => open(source),
-      primaryAction: FushiIconButtonControl(
-        tooltip: t.mihon_source_preferences,
-        onPressed: group.isMulti
-            ? () => unawaited(_openGroupPreferences(group))
-            : () => _openPreferences(source),
-        icon: const FushiIcon(FushiIcons.settings),
+      notice: onlineSourceNotice(
+        context,
+        attention: widget.manager.attention[mihonSourceKey(noticeSource)],
+        catalog: () => MihonSourceCatalog(
+          manager: widget.manager,
+          target: MihonInstalledTarget(noticeSource),
+        ),
       ),
+      settingsKey: ValueKey<String>(
+        'mihon_source_settings_${source.extensionPackage}_${source.sourceId}',
+      ),
+      onSettings: group.isMulti
+          ? () => unawaited(_openGroupPreferences(group))
+          : () => _openPreferences(source),
       menuKey: ValueKey<String>(
         'mihon_source_menu_${source.extensionPackage}_${source.sourceId}',
       ),
       menuActions: actions,
-      dragEnabled: slot.dragEnabled,
     );
   }
-
-  /// 「按下载量排序」（BUG-2481）：M3E tonal 图标按钮，挂在搜索框行尾。
-  Widget _sortByDownloadsButton() => FushiIconButtonControl.filledTonal(
-    key: const ValueKey<String>('mihon_sources_sort_by_downloads'),
-    tooltip: t.mihon_sources_sort_by_downloads,
-    onPressed: () => unawaited(_sortSourcesByDownloads()),
-    icon: const FushiIcon(FushiIcons.sort),
-  );
 
   /// 列表机制（搜索 / 筛选 / 置顶分组 / 乐观拖拽重排 / 空态）全在共用的
   /// [OnlineInstalledSourcesSection]；这里只提供 Mihon 的合组、行与菜单。
@@ -464,13 +397,19 @@ class _MihonInstalledSourcesSectionState
   Widget build(BuildContext context) =>
       OnlineInstalledSourcesSection<MangaOnlineSourceRow, MihonSourceGroup>(
         host: widget.manager,
-        leading: widget.leading,
-        searchTrailing: <Widget>[_sortByDownloadsButton()],
+        builtins: widget.builtins,
+        onSearchAll: widget.onSearchAll,
+        action: InstalledSourcesAction(
+          key: const ValueKey<String>('mihon_sources_sort_by_downloads'),
+          label: t.mihon_sources_sort_by_downloads,
+          icon: FushiIcons.sort,
+          onTap: () => unawaited(_sortSourcesByDownloads()),
+        ),
         onBrowseExtensions: widget.onBrowseExtensions,
         spec: InstalledSourcesSpec<MangaOnlineSourceRow, MihonSourceGroup>(
           keyPrefix: 'mihon',
           rows: () => widget.manager.sources,
-          keyOf: _keyOf,
+          keyOf: mihonSourceKey,
           isPinned: (MangaOnlineSourceRow source) => source.pinned,
           isEnabled: (MangaOnlineSourceRow source) => source.enabled,
           languageOf: (MangaOnlineSourceRow source) => source.language,

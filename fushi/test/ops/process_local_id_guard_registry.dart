@@ -49,6 +49,9 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 浏览页共用左栏的窄屏横条：每个来源条目的 GlobalKey，用来把选中项滚进视野。
+  'lib/src/utils/components/browse_rail.dart#_RailStripState._keys':
+      'rail item id supplied by the page (source id)',
   // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
       'bookKey of a volume not exported together',
@@ -340,8 +343,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persisted voice preset id',
   'lib/src/media/manga/audio/manga_drama_track_tasks.dart#MangaDramaTrackTasks._latest':
       'bookKey of the volume',
-  'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._rowItems':
-      'discovery feed id',
   'lib/src/media/manga/download/manga_download_page_ledger.dart#MangaDownloadPageLedgerWriter._entries':
       'page index of the chapter',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime._apkCache':
@@ -1273,6 +1274,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'form field names of the popup mining scheme editor',
   'lib/src/srs/kanji_stroke_library.dart#KanjiStrokeLibrary._cache':
       'kanji character of a stroke-data cache',
+  // 来源设置弹窗：每个文本项一份输入控制器，键是扩展自己声明的设置项 key。
+  'lib/src/media/manga/mihon/mihon_preferences_dialog.dart#_MihonPreferencesDialogState._texts':
+      'preference key declared by the extension',
+  // 「要登录 / 要验证」的来源：键是来源身份（扩展包 + 来源 id）。
+  'lib/src/media/online/host/online_source_attention.dart#OnlineSourceAttentionBoard._entries':
+      'persistent online source key (extension package + source id)',
 };
 
 /// 计数器（键：`<文件>#<所在声明>:<标识符>(<规则>)`，同一个声明里同一个计数器按同一规则

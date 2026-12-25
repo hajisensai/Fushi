@@ -5,21 +5,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart'
-    show mangaAddSourceHint;
-import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_media.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart'
     show DiscoveryShelf;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlock;
-import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 
 /// 「浏览」页 Cupertino 重设计（2026-11-24 用户拍板：窄屏大标题菜单「发现 ⌄」、
@@ -27,11 +21,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 /// - 外壳分派：`isGlassDesign` 才走 Apple 外壳，M3E 原样（源码形态守卫——真
 ///   BrowsePage 一挂就要 Mihon / LNReader manager 与数据库目录，见
 ///   browse_handoff_shared_domain_test 的说明）；
-/// - 来源块 / glyph：Apple 下中性卡、无按源取色；M3E 原样；
 /// - 第三层筛选是 pull-down（菜单选值回调）；
 /// - 宽屏货架可横滑；
-/// - 来源行焦点 + Enter 触发；
-/// - iOS 合规：「添加来源」引导走 [StoreRestrictedCapability]。
+/// - 来源行焦点 + Enter 触发。
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -107,13 +99,9 @@ void main() {
     test('Apple 画法文件不出现 Material 混搭与平台硬判', () {
       final List<String> files = <String>[
         'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart',
-        'lib/src/pages/implementations/discovery/apple/apple_media_discovery.part.dart',
         'lib/src/pages/implementations/discovery/apple/apple_video_discovery.part.dart',
-        'lib/src/media/manga/discovery/apple/apple_manga_discovery.part.dart',
         'lib/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart',
         'lib/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart',
-        'lib/src/pages/implementations/discovery/apple/apple_discovery_source_block.dart',
-        'lib/src/pages/implementations/discovery/apple/apple_discovery_header.dart',
       ];
       for (final String path in files) {
         final String src = File(path).readAsStringSync();
@@ -126,29 +114,6 @@ void main() {
         expect(src, isNot(contains('Platform.isIOS')), reason: path);
         expect(src, isNot(contains('discoverySourceColors')), reason: path);
       }
-    });
-  });
-
-  group('来源块 / glyph', () {
-    Widget block() => DiscoverySourceBlock(
-      sourceId: 'src-a',
-      name: 'Source A',
-      chips: const <String>['EN', 'Preset'],
-      onTap: () {},
-    );
-
-    testWidgets('Apple 下来源块是中性卡（无按源取色块），能力降为副行', (WidgetTester tester) async {
-      await pump(tester, Center(child: block()), glass: true);
-      expect(find.byType(AppleDiscoverySourceCard), findsOneWidget);
-      expect(find.byType(AppleDiscoverySourceGlyph), findsOneWidget);
-      expect(find.text('EN · Preset'), findsOneWidget);
-    });
-
-    testWidgets('M3E 下来源块原样', (WidgetTester tester) async {
-      await pump(tester, Center(child: block()), glass: false);
-      expect(find.byType(AppleDiscoverySourceCard), findsNothing);
-      expect(find.byType(AppleDiscoverySourceGlyph), findsNothing);
-      expect(find.text('Source A'), findsOneWidget);
     });
   });
 
@@ -233,38 +198,6 @@ void main() {
     await tester.drag(find.byType(Scrollable).first, const Offset(-400, 0));
     await tester.pump(const Duration(seconds: 1));
     expect(scrollable.position.pixels, greaterThan(0));
-  });
-
-  group('添加来源引导走漫画域的组合门（合规 × 宿主）', () {
-    tearDown(() => debugHostPlatformOverride = null);
-
-    test('iOS 不引导去装扩展，改为连接自己的服务器', () {
-      debugHostPlatformOverride = HostPlatform.ios;
-      expect(mangaAddSourceHint(), t.discovery_source_add_hint_server);
-    });
-
-    test('其它平台按组合门：有 Mihon 宿主去「扩展」装，没有宿主说明只能用内置 / 服务器', () {
-      debugHostPlatformOverride = HostPlatform.android;
-      final OnlineSourceAvailability availability =
-          OnlineSourceKind.manga.availability;
-      expect(availability, isNot(OnlineSourceAvailability.storeRestricted));
-      expect(
-        mangaAddSourceHint(),
-        availability == OnlineSourceAvailability.available
-            ? t.discovery_source_add_hint_extensions
-            : t.discovery_source_add_hint_no_host,
-      );
-    });
-
-    test('书 / 游戏发现的 Apple 引导同口径', () {
-      final String src = File(
-        'lib/src/pages/implementations/discovery/apple/apple_media_discovery.part.dart',
-      ).readAsStringSync();
-      expect(
-        src,
-        contains('StoreRestrictedCapability.externalDiscovery.isAvailable'),
-      );
-    });
   });
 
   group('媒体条目（视频 / 漫画 / 书共用件）Apple 分派', () {
@@ -397,12 +330,13 @@ void main() {
         'lib/src/pages/implementations/video_discovery_page.dart',
       ).readAsStringSync();
       expect(page, contains('_buildAppleChrome()'));
-      expect(page, contains('_buildAppleSectionHeader('));
+      // 段标题与海报排是按外观分派的共享件，两套设计系统同一条代码路径。
+      expect(page, contains('DiscoverySectionHeader('));
+      expect(page, contains('DiscoveryPosterRow('));
       final String airing = File(
         'lib/src/pages/implementations/discovery/airing_today_shelf.dart',
       ).readAsStringSync();
-      expect(airing, contains('_buildAppleStrip('));
-      expect(airing, contains('AppleDiscoveryShelfHeader('));
+      expect(airing, contains('DiscoverySectionHeader('));
     });
   });
 }

@@ -16,7 +16,6 @@
   "novel_download_range_hint": "Главы $from–$to ($count) будут сохранены на вашу полку одним EPUB.",
   "novel_download_range_title": "Скачать главы",
   "novel_download_start": "Скачать",
-  "novel_extensions_search_hint": "Поиск плагинов",
   "novel_online_chapter_failed": "Не удалось загрузить главу: $error",
   "novel_online_chapter_pending": "Эта глава ещё не загружена. Проверьте подключение, затем откройте главу снова, чтобы загрузить её из источника.",
   "novel_online_images_dismiss": "Скрыть",

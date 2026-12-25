@@ -158,9 +158,15 @@ void main() {
     test('失败横幅与滚到底翻页判据只有共享这一份', () {
       for (final String path in <String>[video, media, manga]) {
         final String source = read(path);
+        // 书 / 游戏 / 漫画的失败提示带重试（文案判据仍是同一个
+        // discoveryProviderWarningMessage，在 DiscoveryFailureNotice 里）。
         expect(
           source,
-          contains('DiscoveryProviderWarningBanner('),
+          contains(
+            path == video
+                ? 'DiscoveryProviderWarningBanner('
+                : 'DiscoveryFailureNotice(',
+          ),
           reason: path,
         );
         expect(source, contains('discoveryShouldLoadMore('), reason: path);
@@ -177,9 +183,9 @@ void main() {
       expect(mangaSource, contains('MangaGlobalSearchPage('));
     });
 
-    test('横滑行走共享 DiscoveryShelf', () {
-      expect(read(video), contains('return DiscoveryShelf('));
-      expect(read(manga), contains('return DiscoveryShelf('));
+    test('横滑行走共享组件，不各写一份横滑', () {
+      expect(read(video), contains('DiscoveryPosterRow('));
+      expect(read(manga), contains('return DiscoveryCoverStrip('));
     });
   });
 }

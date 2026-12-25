@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
+    show FushiM3eShape;
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/pages/implementations/discovery/video/video_discovery_labels.dart';
+import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -39,6 +43,15 @@ import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart'
     show videoDiscoveryIdentityMatches;
+import 'package:fushi/src/pages/implementations/discovery/discovery_poster_card.dart';
+import 'package:fushi/src/pages/implementations/discovery/video/discovery_score.dart';
+import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+
+part 'discovery/video/video_discovery_detail_body.part.dart';
 
 /// 详情页标题下方可复制的拉丁字母标题：罗马音在前、英文名在后，与展示标题 /
 /// 原名重复的（忽略大小写）不再列出。
@@ -365,273 +378,6 @@ class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage>
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // 重设计外壳：海报面板版式（与视频作品详情同一套，见 media_poster_detail.dart），
-    // 返回键是 [MediaPosterDetailChrome] 的裸图标页头；墨水屏照旧悬浮返回键 +
-    // [MediaDetailLayout]。
-    final bool redesign = shellRedesignActive(context);
-    // 状态流只订阅一次（单订阅流 + 「watchStatus 只调一次」契约），hero 主按钮与
-    // 状态行都从这一份状态取值。
-    return Scaffold(
-      backgroundColor: fushiPageBackgroundColor(context),
-      body: StreamBuilder<VideoDiscoveryAcquisitionState>(
-        stream: _statusStream,
-        initialData: const VideoDiscoveryAcquisitionState(),
-        builder:
-            (
-              BuildContext context,
-              AsyncSnapshot<VideoDiscoveryAcquisitionState> statusSnapshot,
-            ) {
-              final VideoDiscoveryAcquisitionState state =
-                  statusSnapshot.data ?? const VideoDiscoveryAcquisitionState();
-              return FutureBuilder<VideoDiscoveryDetailData>(
-                future: _detailsFuture,
-                initialData: VideoDiscoveryDetailData(item: widget.item),
-                builder:
-                    (
-                      BuildContext context,
-                      AsyncSnapshot<VideoDiscoveryDetailData> snapshot,
-                    ) {
-                      final VideoDiscoveryDetailData details =
-                          snapshot.data ??
-                          VideoDiscoveryDetailData(item: widget.item);
-                      final VideoDiscoveryItem item = details.item;
-                      final ImageProvider? backdrop =
-                          _networkImage(item.backdropUrl) ??
-                          _networkImage(item.posterUrl);
-                      // BUG-1901：整页一个 SelectionArea，而不是逐个把 Text 换成
-                      // SelectableText。
-                      //
-                      // 用户报「这个界面，不能复制文件名，下面的简介可以」——根因不是包裹
-                      // 范围问题，而是**逐 widget 手工选型**：谁被想起来写成 SelectableText
-                      // 谁能选。页级 SelectionArea 让「可选」成为默认，特殊情况消失，还顺带
-                      // 支持跨元素拖选（标题连着简介一起选）。按钮的点击不受影响。
-                      //
-                      // ⚠ 不变式：**懒加载列表不得裸露在这个 SelectionArea 里**。
-                      //
-                      // 上游 flutter#119355（本仓已吃过两次：BUG-694、BUG-1582）——
-                      // SelectionArea 套 Scrollable 时，「选中文字 → 滚走（端点所在 item 被
-                      // itemBuilder 回收）→ 再长按」会让 _ScrollableSelectionContainerDelegate
-                      // 仍持有指向已回收 Selectable 的 currentSelectionEndIndex，
-                      // _updateDragLocationsFromGeometries() 无条件读 endSelectionPoint! 抛
-                      // 空断言。debug 下 assert(geometry.hasSelection) 先一步拦住，**只在
-                      // release 崩**。
-                      //
-                      // M3E 详情骨架（MediaDetailLayout）的滚动视图只放 SliverToBoxAdapter /
-                      // SingleChildScrollView（非懒加载，子节点不随滚动回收），本身不触发；
-                      // 真正的懒加载只有人物条与相关作品条两条横向列表 —— 它们各自用
-                      // SelectionContainer.disabled 把整条排除在选区外，Selectable 一个都
-                      // 不注册，触发条件从源头消失。
-                      //
-                      // 新增横向/懒加载区块请照做，守卫见
-                      // test/pages/video_discovery_detail_selectable_test.dart。
-                      final List<Widget> slivers = <Widget>[
-                        if (snapshot.hasError)
-                          SliverToBoxAdapter(child: _buildDetailsError())
-                        else ...<Widget>[
-                          if (snapshot.connectionState != ConnectionState.done)
-                            SliverToBoxAdapter(
-                              child: _buildDetailsLoading(details),
-                            ),
-                          SliverToBoxAdapter(
-                            child: FushiStaggeredEntrance(
-                              index: 0,
-                              child: _buildOverview(details),
-                            ),
-                          ),
-                        ],
-                        // 获取途径与详情资料无关：资料加载失败时照样给出。
-                        if (_acquisition
-                            case final VideoWorkAcquisitionController
-                                acquisition)
-                          SliverToBoxAdapter(
-                            child: FushiStaggeredEntrance(
-                              index: 1,
-                              child: Padding(
-                                padding: EdgeInsets.only(
-                                  top: tokens.spacing.section,
-                                ),
-                                child: VideoWorkAcquisitionSection(
-                                  key: _acquisitionKey,
-                                  controller: acquisition,
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (!snapshot.hasError) ...<Widget>[
-                          if (details.people.isNotEmpty)
-                            SliverToBoxAdapter(
-                              child: FushiStaggeredEntrance(
-                                index: 2,
-                                child: _buildPeople(details.people),
-                              ),
-                            ),
-                          if (details.related.isNotEmpty)
-                            SliverToBoxAdapter(
-                              child: FushiStaggeredEntrance(
-                                index: 3,
-                                child: _buildRelated(details.related),
-                              ),
-                            ),
-                        ],
-                      ];
-                      if (redesign) {
-                        final ImageProvider? poster = _networkImage(
-                          item.posterUrl,
-                        );
-                        return MediaPosterDetailTheme(
-                          image: poster,
-                          fallbackKey: item.reference.title,
-                          child: MediaPosterDetailChrome(
-                            title: item.reference.title,
-                            child: FushiSelectionArea(
-                              child: FushiEntranceScope(
-                                child: MediaPosterDetailLayout(
-                                  key: const PageStorageKey<String>(
-                                    'video-discovery-detail-scroll',
-                                  ),
-                                  bottomPadding: tokens.spacing.page,
-                                  header: _buildPosterHero(item, state, poster),
-                                  slivers: slivers,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-                      return Stack(
-                        children: <Widget>[
-                          Positioned.fill(
-                            child: FushiSelectionArea(
-                              child: FushiEntranceScope(
-                                child: MediaDetailLayout(
-                                  key: const PageStorageKey<String>(
-                                    'video-discovery-detail-scroll',
-                                  ),
-                                  backdrop: backdrop,
-                                  backdropBlur: item.backdropUrl == null
-                                      ? 28
-                                      : 16,
-                                  header: _buildHero(item, state, backdrop),
-                                  slivers: slivers,
-                                ),
-                              ),
-                            ),
-                          ),
-                          // 返回键：悬浮圆胶囊（M3E 页头浮动工具栏同一形态 / Apple 玻璃
-                          // 圆钮），压在 hero 背景上、滚动时常驻。
-                          PositionedDirectional(
-                            top: 0,
-                            start: 0,
-                            child: SafeArea(
-                              child: Padding(
-                                padding: EdgeInsets.all(tokens.spacing.gap),
-                                child: const FushiRouteBackButton(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-              );
-            },
-      ),
-    );
-  }
-
-  /// 详情 hero（M3E 详情骨架）：剧照（没有就用海报）模糊大背景 + 色晕、海报
-  /// 封面卡、Display 级标题 + 原名、年份 / 类型 / 评分 chip、主操作按钮组，页脚
-  /// 是可复制的罗马音 / 英文名、题材标签与获取状态。
-  Widget _buildHero(
-    VideoDiscoveryItem item,
-    VideoDiscoveryAcquisitionState state,
-    ImageProvider? backdrop,
-  ) {
-    final ImageProvider? poster = _networkImage(item.posterUrl);
-    final double? score = item.score;
-    return MediaDetailHero(
-      title: item.reference.title,
-      coverMaterial: ShelfCoverMaterial.glossyPoster,
-      originalTitle: item.reference.originalTitle,
-      backdrop: backdrop,
-      backdropBlur: item.backdropUrl == null ? 28 : 16,
-      cover: poster == null
-          ? const MediaDetailCoverPlaceholder(icon: FushiIcons.video)
-          : Image(
-              image: poster,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) =>
-                  const MediaDetailCoverPlaceholder(icon: FushiIcons.video),
-            ),
-      chips: <MediaDetailChip>[
-        if (item.reference.year != null)
-          MediaDetailChip('${item.reference.year}', icon: FushiIcons.calendar),
-        MediaDetailChip(
-          _kindLabel(item.reference.discoveryCategory),
-          icon: FushiIcons.video,
-        ),
-        if (score != null)
-          MediaDetailChip(
-            score.toStringAsFixed(1),
-            icon: FushiIcons.filled(FushiIcons.star),
-            tone: MediaDetailChipTone.primary,
-          ),
-      ],
-      actions: _buildActionBar(item, state),
-      footer: _buildHeroFooter(item, state),
-    );
-  }
-
-  /// 海报面板 hero（重设计外壳）：数据与 [_buildHero] 同源（同一组按钮 / 页脚），
-  /// 只换视觉。竖版海报斜放、剧照作背景带（没有剧照拿海报重模糊垫底）；作品类型
-  /// 进小标签行，评分 / 年份进信息胶囊。按钮组沿用原 key
-  /// （`video-discovery-actions` / `video-discovery-detail-more`）。
-  Widget _buildPosterHero(
-    VideoDiscoveryItem item,
-    VideoDiscoveryAcquisitionState state,
-    ImageProvider? poster,
-  ) {
-    final double? score = item.score;
-    final _VideoDiscoveryActionParts parts = _actionParts(item, state);
-    return MediaPosterDetailHero(
-      title: item.reference.title,
-      originalTitle: item.reference.originalTitle,
-      kicker: _kindLabel(item.reference.discoveryCategory),
-      poster: poster == null
-          ? null
-          : SizedBox.expand(
-              child: Image(
-                image: poster,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (_, __, ___) =>
-                    const MediaDetailCoverPlaceholder(icon: FushiIcons.video),
-              ),
-            ),
-      posterImage: poster,
-      backdrop: _networkImage(item.backdropUrl),
-      backdropFallback: poster,
-      pills: <MediaDetailChip>[
-        if (score != null)
-          MediaDetailChip(
-            score.toStringAsFixed(1),
-            icon: FushiIcons.filled(FushiIcons.star),
-            tone: MediaDetailChipTone.primary,
-          ),
-        if (item.reference.year != null)
-          MediaDetailChip('${item.reference.year}'),
-      ],
-      actionsKey: const ValueKey<String>('video-discovery-actions'),
-      primaryAction: parts.primary,
-      secondaryActions: parts.secondary,
-      more: parts.more,
-      footer: _buildHeroFooter(item, state),
-    );
-  }
-
   /// 「任务」入口：能定位到本作品就定位（[VideoDiscoveryActions.onOpenWorkDownloads]），
   /// 否则只打开下载页。两者都没接（下载模块关着）返回 null，入口不渲染。
   VoidCallback? _openDownloadsFor(VideoDiscoveryItem item) {
@@ -642,516 +388,156 @@ class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage>
     return widget.actions.onOpenDownloads;
   }
 
-  /// 已在库能播 → 「播放」是主动作；否则「找资源」（获取）是主动作。
-  bool _playIsPrimary(VideoDiscoveryAcquisitionState state) =>
-      state.isInLibrary && widget.actions.onPlay != null;
-
-  /// 主操作按钮组：主按钮（播放 / 找资源，filled 大号；下载在飞时挂不确定波浪
-  /// 进度）+ 次按钮（tonal：找资源〔播放占主位时〕/ 订阅 / 字幕）+「⋯」（AI 获取、
-  /// 下载任务）。
-  Widget _buildActionBar(
-    VideoDiscoveryItem item,
-    VideoDiscoveryAcquisitionState state,
-  ) {
-    final _VideoDiscoveryActionParts parts = _actionParts(item, state);
-    return MediaDetailActionBar(
-      key: const ValueKey<String>('video-discovery-actions'),
-      primary: parts.primary,
-      secondary: parts.secondary,
-      more: parts.more,
-    );
-  }
-
-  /// 主操作按钮组的三段（两种 hero 版式共用同一份按钮与 key）。
-  _VideoDiscoveryActionParts _actionParts(
-    VideoDiscoveryItem item,
-    VideoDiscoveryAcquisitionState state,
-  ) {
-    final bool playPrimary = _playIsPrimary(state);
-    // 「下载中」不门控「找资源」。队列层**从来没有** per-series 并发限制
-    // （enqueue 不查重、claimNextVideoDownloadJob 无 per-series 谓词、唯一的
-    // 去重门是「同后端指纹 + 同 info hash」即同一个种子），限制只存在于这颗
-    // 按钮的 disabled 上。用户「感觉下的源不对劲，想再下一个，但是下不了，只能
-    // 取消或者等下载结束」——那是个纯 UI 造出来的死局。
-    // 接了获取面板时「搜索资源」跳到面板（BT 搜索是其中一组），否则照旧直进 BT
-    // 资源搜索。
-    final bool acquisitionPanel = _acquisition != null;
-    final VoidCallback? onSearchResource = acquisitionPanel
-        ? _revealAcquisition
-        : widget.actions.onSearchResource == null
-        ? null
-        : () => unawaited(widget.actions.onSearchResource!(context, item));
-    final String resourceLabel = acquisitionPanel
-        ? t.video_acquisition_section_title
-        : t.video_discovery_resource_search;
-    const Key resourceKey = ValueKey<String>('video-discovery-search-resource');
-    final Widget primary = playPrimary
-        ? MediaDetailPrimaryButton(
-            buttonKey: const ValueKey<String>('video-discovery-play'),
-            icon: FushiIcons.play,
-            label: t.video_discovery_play,
-            progress: state.isBusy ? -1 : null,
-            onPressed: state.isBusy
-                ? null
-                : () => unawaited(widget.actions.onPlay!(context, item)),
-          )
-        : MediaDetailPrimaryButton(
-            buttonKey: resourceKey,
-            icon: FushiIcons.search,
-            label: resourceLabel,
-            progress: state.isBusy ? -1 : null,
-            onPressed: onSearchResource,
-          );
-    final List<MediaDetailMenuItem> more = <MediaDetailMenuItem>[
-      if (widget.actions.onAiAcquire case final ValueChanged<String?> onAi)
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('video-discovery-detail-ai-acquire'),
-          icon: FushiIcons.aiAssistant,
-          label: t.ai_video_acquire_entry,
-          onSelected: () => onAi(item.reference.title),
-        ),
-      if (_openDownloadsFor(item) case final VoidCallback onDownloads)
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('video-discovery-detail-downloads-menu'),
-          icon: FushiIcons.download,
-          label: t.download_tasks_tab,
-          onSelected: onDownloads,
-        ),
-    ];
-    return (
-      primary: primary,
-      secondary: <Widget>[
-        if (playPrimary)
-          MediaDetailSecondaryButton(
-            buttonKey: resourceKey,
-            icon: FushiIcons.search,
-            label: resourceLabel,
-            onPressed: onSearchResource,
-          ),
-        _buildSubscribeButton(item, state),
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('video-discovery-search-subtitle'),
-          icon: FushiIcons.subtitles,
-          label: t.video_discovery_subtitle_search,
-          // 下载进行中仍允许选择字幕并附加到持久任务；busy 只门控会创建新
-          // 下载/订阅副作用的动作。
-          onPressed: widget.actions.onSearchSubtitle == null
-              ? null
-              : () =>
-                    unawaited(widget.actions.onSearchSubtitle!(context, item)),
-        ),
-      ],
-      more: more.isEmpty
-          ? null
-          : MediaDetailMoreButton(
-              buttonKey: const ValueKey<String>('video-discovery-detail-more'),
-              items: more,
-              adaptiveOverflow: true,
-            ),
-    );
-  }
-
-  /// 订阅（已订阅 = selected，点开订阅管理）。
-  Widget _buildSubscribeButton(
-    VideoDiscoveryItem item,
-    VideoDiscoveryAcquisitionState state,
-  ) {
-    final VoidCallback? onPressed = state.isBusy
-        ? null
-        : state.isSubscribed && widget.actions.onOpenSubscriptions != null
-        ? widget.actions.onOpenSubscriptions
-        : widget.actions.onSubscribe == null
-        ? null
-        : () => unawaited(widget.actions.onSubscribe!(context, item));
-    return MediaDetailSecondaryButton(
-      buttonKey: const ValueKey<String>('video-discovery-subscribe'),
-      icon: FushiIcons.favorite,
-      selected: state.isSubscribed,
-      label: state.isSubscribed
-          ? t.video_discovery_subscription_manage
-          : t.video_discovery_subscribe,
-      onPressed: onPressed,
-    );
-  }
-
-  /// hero 页脚：罗马音 / 英文名（可复制）、题材标签、获取状态与在飞下载的
-  /// 取消 / 查看任务。
-  Widget _buildHeroFooter(
-    VideoDiscoveryItem item,
-    VideoDiscoveryAcquisitionState state,
-  ) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final List<String> latinTitles = videoDiscoveryLatinTitles(item);
-    final List<String> genres = item.genres.take(6).toList();
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 680),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          for (final String latinTitle in latinTitles)
-            _buildCopyableTitle(latinTitle, tokens),
-          if (genres.isNotEmpty) ...<Widget>[
-            if (latinTitles.isNotEmpty) SizedBox(height: tokens.spacing.gap),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: <Widget>[
-                for (final String genre in genres) FushiTagChip(label: genre),
-              ],
-            ),
-          ],
-          if (latinTitles.isNotEmpty || genres.isNotEmpty)
-            SizedBox(height: tokens.spacing.card),
-          _buildAcquisitionStatus(state),
-          if (state.isBusy && state.activeJobIds.isNotEmpty)
-            _buildBusyActions(item, state),
-        ],
+  void _openRelated(VideoDiscoveryItem item) {
+    Navigator.pushReplacement<void, void>(
+      context,
+      adaptivePageRoute<void>(
+        context: context,
+        builder: (_) =>
+            VideoDiscoveryDetailPage(item: item, actions: widget.actions),
       ),
     );
   }
-
-  Widget _buildAcquisitionStatus(VideoDiscoveryAcquisitionState state) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (state.isBusy)
-          const SizedBox.square(
-            dimension: 16,
-            child: FushiCircularProgressIndicator(strokeWidth: 2),
-          )
-        else
-          FushiIcon(
-            state.isInLibrary
-                ? FushiIcons.filled(FushiIcons.success)
-                : FushiIcons.cloudDownload,
-            size: 18,
-            color: state.isInLibrary ? cs.primary : cs.onSurfaceVariant,
-          ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            state.statusLabel ??
-                (state.isInLibrary
-                    ? t.video_discovery_in_library
-                    : t.video_discovery_pipeline_idle),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: context.fushiType.labelLarge.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 在飞下载的操作行：取消 / 查看任务。
-  ///
-  /// **单独一行**，不塞进上面那个状态 Row：窗口下限是 360dp（
-  /// [DesktopWindowPlacement.minimumSize]），状态文案本身就已经在抢宽度，再并排
-  /// 两颗带图标的按钮必然溢出。Wrap 让它在更窄时自己换行。
-  Widget _buildBusyActions(
-    VideoDiscoveryItem item,
-    VideoDiscoveryAcquisitionState state,
-  ) {
-    final VoidCallback? onDownloads = _openDownloadsFor(item);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return Padding(
-      padding: EdgeInsets.only(top: tokens.spacing.gap / 2),
-      child: Wrap(
-        spacing: tokens.spacing.gap,
-        runSpacing: tokens.spacing.gap / 2,
-        children: <Widget>[
-          if (widget.actions.onCancelDownloads != null)
-            FushiTextButton.icon(
-              key: const ValueKey<String>('video-discovery-cancel-download'),
-              onPressed: () => unawaited(
-                widget.actions.onCancelDownloads!(state.activeJobIds),
-              ),
-              icon: const FushiIcon(FushiIcons.close, size: 16),
-              label: Text(t.cancel),
-            ),
-          if (onDownloads != null)
-            FushiTextButton.icon(
-              key: const ValueKey<String>('video-discovery-detail-downloads'),
-              onPressed: onDownloads,
-              icon: const FushiIcon(FushiIcons.download, size: 16),
-              label: Text(t.download_tasks_tab),
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// 详情加载中：已有简介 / 资料时只顶一条细进度（不闪回空态）；什么都没有时
-  /// 给段落骨架。
-  Widget _buildDetailsLoading(VideoDiscoveryDetailData details) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final String overview = details.item.overview?.trim() ?? '';
-    if (overview.isNotEmpty || details.facts.isNotEmpty) {
-      return Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: tokens.spacing.page,
-          vertical: tokens.spacing.gap,
-        ),
-        child: const FushiLinearProgressIndicator(minHeight: 2),
-      );
-    }
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        tokens.spacing.section,
-        tokens.spacing.page,
-        0,
-      ),
-      child: FushiSkeletonShimmer(
-        child: Column(
-          key: const ValueKey<String>('video-discovery-detail-loading'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            FushiSkeleton.line(widthFactor: 0.3, height: 22),
-            const SizedBox(height: 16),
-            FushiSkeleton.line(height: 14),
-            const SizedBox(height: 8),
-            FushiSkeleton.line(widthFactor: 0.92, height: 14),
-            const SizedBox(height: 8),
-            FushiSkeleton.line(widthFactor: 0.7, height: 14),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDetailsError() {
-    return FushiPlaceholderMessage(
-      icon: FushiIcons.cloudOff,
-      tone: FushiPlaceholderTone.error,
-      message: t.video_discovery_details_load_failed,
-      action: FushiFilledButton.tonalIcon(
-        key: const ValueKey<String>('video-discovery-detail-retry'),
-        onPressed: _retryDetails,
-        icon: const FushiIcon(FushiIcons.refresh),
-        label: Text(t.retry),
-      ),
-    );
-  }
-
-  Widget _buildOverview(VideoDiscoveryDetailData details) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final String? overview = details.item.overview?.trim();
-    if ((overview == null || overview.isEmpty) && details.facts.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          MediaDetailSectionHeader(t.download_detail_tab_overview),
-          if (overview != null && overview.isNotEmpty)
-            // BUG-1901：页级 SelectionArea 已让所有文本可选。这里保持普通 Text
-            // （selectable: false）—— 嵌套的 SelectableText 会自成一个独立选区，
-            // 反而切断与标题/元数据的跨元素拖选。
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 820),
-              child: MediaDetailSynopsis(
-                key: const ValueKey<String>('video-discovery-overview'),
-                text: overview,
-                collapsedLines: 6,
-              ),
-            ),
-          if (details.facts.isNotEmpty) ...<Widget>[
-            SizedBox(height: tokens.spacing.card),
-            // 资料两列：实色分组卡（MD3 surfaceContainerLow / Apple
-            // secondarySystemGroupedBackground），标签灰字、值正文。
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 820),
-              child: FushiCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    for (final (int index, VideoDiscoveryFact fact)
-                        in details.facts.indexed)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          top: index == 0 ? 0 : tokens.spacing.gap,
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            SizedBox(
-                              width: 116,
-                              child: Text(
-                                fact.label,
-                                style: tokens.type.metadata,
-                              ),
-                            ),
-                            SizedBox(width: tokens.spacing.gap),
-                            Expanded(
-                              child: Text(
-                                fact.value,
-                                style: tokens.type.listTitle,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPeople(List<VideoDiscoveryPerson> people) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // flutter#119355（本仓 BUG-694 / BUG-1582 同一条 release-only 崩溃）：
-    // 懒加载列表不得进入页级 SelectionArea 的选区。详见 build() 里
-    // SelectionArea 处的长注释。这一层把整条横向人物条排除在选区之外——
-    // 里面的 Selectable 一个都不注册，回收也就无从「回收掉选区端点」。
-    //
-    // 顺带解掉桌面端的手势争抢：HorizontalDragScrollable 把
-    // PointerDeviceKind.mouse 塞进了 dragDevices，而 SelectableRegion 对鼠标
-    // 用 PanGestureRecognizer，两者在同一竞技场里抢「鼠标按下横拖」到底算
-    // 「拖着滚」还是「刷选区」（精确指针下 horizontal 的 hitSlop=1 <
-    // pan 的 panSlop=2，横拖多半是滚动赢，但斜拖/纵拖会被选区抢走并触发外层
-    // 纵向视口的边缘自动滚动）。排除选区后这条竞争彻底消失，鼠标横拖恒为滚动。
-    return SelectionContainer.disabled(
-      child: MediaDetailCastStrip(
-        title: t.video_work_cast_crew,
-        padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-        people: <MediaDetailPerson>[
-          for (final VideoDiscoveryPerson person in people)
-            MediaDetailPerson(
-              name: person.name,
-              role: person.role,
-              image: _networkImage(person.imageUrl),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRelated(List<VideoDiscoveryItem> related) {
-    // flutter#119355：同上，相关作品条也排除在页级选区之外。这里额外多一层
-    // 理由——卡片本身是点击目标（pushReplacement 进下一部作品），把它变成可
-    // 拖选的文本区只会让「按下拖一下」在导航与刷选区之间摇摆。
-    // 库页材质（2026-10-25 定版）：相关作品卡与视频库同为光面海报。
-    return SelectionContainer.disabled(
-      child: ShelfCoverMaterialScope(
-        material: ShelfCoverMaterial.glossyPoster,
-        child: DiscoveryShelf(
-          title: t.collection_related_title,
-          storageKey: 'video-discovery-related',
-          itemWidth: discoveryTileWidth(context),
-          itemCount: related.length,
-          itemBuilder: (BuildContext context, int index) => _RelatedWorkCard(
-            item: related[index],
-            onTap: () {
-              Navigator.pushReplacement<void, void>(
-                context,
-                adaptivePageRoute<void>(
-                  context: context,
-                  builder: (_) => VideoDiscoveryDetailPage(
-                    item: related[index],
-                    actions: widget.actions,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 罗马音 / 英文名一行：文字可选中（页级 SelectionArea），右侧按钮一键复制
-  /// （资源站多按罗马音或英文名发布，搜不到时拿去别处搜）。
-  Widget _buildCopyableTitle(String value, FushiDesignTokens tokens) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.only(top: tokens.spacing.gap / 2),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Flexible(
-            child: Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.fushiType.bodyMedium.copyWith(
-                color: cs.onSurfaceVariant,
-              ),
-            ),
-          ),
-          SizedBox(width: tokens.spacing.gap / 2),
-          FushiIconButton(
-            icon: FushiIcons.copy,
-            size: 16,
-            tooltip: t.copy,
-            onTap: () async {
-              await Clipboard.setData(ClipboardData(text: value));
-              FushiToast.show(
-                msg: t.copied_to_clipboard,
-                severity: ToastSeverity.success,
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _kindLabel(VideoDiscoveryCategory category) => switch (category) {
-    VideoDiscoveryCategory.movie => t.collection_relation_movie,
-    VideoDiscoveryCategory.tv => t.series,
-    VideoDiscoveryCategory.anime => t.media_tracking_anime,
-  };
-}
-
-class _RelatedWorkCard extends StatelessWidget {
-  const _RelatedWorkCard({required this.item, required this.onTap});
-
-  final VideoDiscoveryItem item;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final String stableId = item.reference.canonicalIdentityKey;
-    final double? score = item.score;
-    return DiscoveryCoverCard(
-      key: ValueKey<String>('video-discovery-related-$stableId'),
-      focusId: FushiFocusId('video-discovery-related-$stableId'),
-      title: item.reference.title,
-      subtitle: _relatedMetadata(item, score),
-      // 封面上不压角标：评分带星进副行最前。
-      leadingIcon: score == null ? null : FushiIcons.filled(FushiIcons.star),
-      onTap: onTap,
-      cover: DiscoveryImageCover(
-        image: _networkImage(item.posterUrl),
-        placeholderIcon: FushiIcons.video,
+    // 状态流只订阅一次（单订阅流 + 「watchStatus 只调一次」契约），整页都从这一份
+    // 状态取值。
+    return Scaffold(
+      backgroundColor: fushiPageBackgroundColor(context),
+      body: StreamBuilder<VideoDiscoveryAcquisitionState>(
+        stream: _statusStream,
+        initialData: const VideoDiscoveryAcquisitionState(),
+        builder:
+            (
+              BuildContext context,
+              AsyncSnapshot<VideoDiscoveryAcquisitionState> status,
+            ) => FutureBuilder<VideoDiscoveryDetailData>(
+              future: _detailsFuture,
+              initialData: VideoDiscoveryDetailData(item: widget.item),
+              builder:
+                  (
+                    BuildContext context,
+                    AsyncSnapshot<VideoDiscoveryDetailData> snapshot,
+                  ) => _buildPage(
+                    snapshot,
+                    status.data ?? const VideoDiscoveryAcquisitionState(),
+                  ),
+            ),
       ),
     );
   }
 
-  String _relatedMetadata(VideoDiscoveryItem item, double? score) => <String>[
-    if (score != null) score.toStringAsFixed(1),
-    if (item.reference.year != null) '${item.reference.year}',
-    item.reference.discoveryCategory.name,
-  ].join(' · ');
-}
+  Widget _buildPage(
+    AsyncSnapshot<VideoDiscoveryDetailData> snapshot,
+    VideoDiscoveryAcquisitionState state,
+  ) {
+    final VideoDiscoveryDetailData details =
+        snapshot.data ?? VideoDiscoveryDetailData(item: widget.item);
+    final VideoDiscoveryItem item = details.item;
+    final VoidCallback? onDownloads = _openDownloadsFor(item);
+    final Widget page = Builder(
+      builder: (BuildContext context) => MediaPosterDetailChrome(
+        title: item.reference.title,
+        actions: <Widget>[
+          if (MediaQuery.sizeOf(context).width < _DetailBody._twoColumnMinWidth)
+            ?_buildNarrowMenu(context, item, onDownloads),
+        ],
+        // BUG-1901：整页一个选区，而不是逐个把 Text 换成 SelectableText——「可选」
+        // 是默认，还支持跨元素拖选；按钮的点击不受影响。
+        //
+        // 不变式：**懒加载列表不得裸露在这个选区里**（flutter#119355，本仓 BUG-694
+        // / BUG-1582）。正文是非懒加载的 Column，唯一的懒加载横排「相关作品」用
+        // SelectionContainer.disabled 整条排除（[_RelatedWorks]）。新增懒加载区块
+        // 照做，守卫见 test/pages/video_discovery_detail_selectable_test.dart。
+        child: FushiSelectionArea(
+          child: ShelfCoverMaterialScope(
+            material: ShelfCoverMaterial.glossyPoster,
+            child: FushiEntranceScope(
+              child: MediaPosterDetailLayout(
+                key: const PageStorageKey<String>(
+                  'video-discovery-detail-scroll',
+                ),
+                bottomPadding: 32,
+                header: _DetailBody(
+                  details: details,
+                  state: state,
+                  actions: widget.actions,
+                  loading: snapshot.connectionState != ConnectionState.done,
+                  failed: snapshot.hasError,
+                  onRetry: _retryDetails,
+                  acquisition: _acquisition,
+                  acquisitionKey: _acquisitionKey,
+                  onRevealAcquisition: _revealAcquisition,
+                  onOpenDownloads: onDownloads,
+                ),
+                slivers: <Widget>[
+                  if (!snapshot.hasError && details.related.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: _RelatedWorks(
+                        related: details.related,
+                        onOpen: _openRelated,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // 墨水屏不取封面色，整页保持黑白。
+    if (isEinkTheme(context)) return page;
+    return MediaPosterDetailTheme(
+      image: _networkImage(item.posterUrl),
+      fallbackKey: item.reference.title,
+      child: page,
+    );
+  }
 
-/// 详情主操作按钮组：主按钮 + 次按钮 + 「⋯」。
-typedef _VideoDiscoveryActionParts = ({
-  Widget primary,
-  List<Widget> secondary,
-  Widget? more,
-});
+  /// 窄窗页头的「⋯」：宽窗平铺在海报下的次要动作（字幕 / AI / 下载任务）。
+  Widget? _buildNarrowMenu(
+    BuildContext context,
+    VideoDiscoveryItem item,
+    VoidCallback? onDownloads,
+  ) {
+    final VideoDiscoveryAction? onSubtitle = widget.actions.onSearchSubtitle;
+    final ValueChanged<String?>? onAi = widget.actions.onAiAcquire;
+    final List<PopupMenuEntry<VoidCallback>> items =
+        <PopupMenuEntry<VoidCallback>>[
+          if (onSubtitle != null)
+            FushiPopupMenuItem<VoidCallback>(
+              key: const ValueKey<String>('video-discovery-search-subtitle'),
+              icon: FushiIcons.subtitles,
+              label: t.video_discovery_subtitle_search,
+              value: () => unawaited(onSubtitle(this.context, item)),
+            ),
+          if (onAi != null)
+            FushiPopupMenuItem<VoidCallback>(
+              key: const ValueKey<String>('video-discovery-detail-ai-acquire'),
+              icon: FushiIcons.ai,
+              label: t.ai_video_acquire_entry,
+              value: () => onAi(item.reference.title),
+            ),
+          if (onDownloads != null)
+            FushiPopupMenuItem<VoidCallback>(
+              key: const ValueKey<String>(
+                'video-discovery-detail-downloads-menu',
+              ),
+              icon: FushiIcons.download,
+              label: t.download_tasks_tab,
+              value: onDownloads,
+            ),
+        ];
+    if (items.isEmpty) return null;
+    return FushiOverflowMenu<VoidCallback>(
+      key: const ValueKey<String>('video-discovery-detail-more'),
+      tooltip: t.common_more_actions,
+      onSelected: (VoidCallback action) => action(),
+      items: items,
+    );
+  }
+}
 
 ImageProvider? _networkImage(String? url) {
   final String value = url?.trim() ?? '';

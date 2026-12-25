@@ -11,7 +11,9 @@ import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/online/host/online_source_attention.dart';
 import 'package:fushi/src/media/online/online_source_browse_page.dart';
+import 'package:fushi/src/media/online/online_source_filters.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -19,18 +21,21 @@ import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/net/local_host_guard.dart';
+
+/// 已启用的小说源各自的目录，给搜全部来源用。
+List<LnReaderSourceCatalog> lnReaderSearchCatalogs(LnReaderManager manager) =>
+    <LnReaderSourceCatalog>[
+      if (manager.state case final LnReaderReady ready)
+        for (final LnReaderInstalledPlugin plugin in ready.installed)
+          if (plugin.enabled)
+            LnReaderSourceCatalog(manager: manager, plugin: plugin),
+    ];
 
 /// 一个小说源（LNReader 插件）的浏览页：热门 / 最新 / 搜索 + 筛选 + 封面网格。
 ///
 /// 页面本体是三域共用的 [OnlineSourceBrowsePage]（2026-09-27「浏览」阶段 2）；
-/// 这里只剩 LNReader 的差异（[_LnReaderCatalog]）：筛选作用在 `popularNovels` 上
+/// 这里只剩 LNReader 的差异（[LnReaderSourceCatalog]）：筛选作用在 `popularNovels` 上
 /// （搜索只收关键词），所以应用筛选会回到「热门」并带上筛选值，而不是像 Mihon
 /// 那样切到搜索；插件不报「还有下一页」，按「这一页有新条目」推断；被 Cloudflare
 /// 拦下时插件多半只回空列表，所以空结果也给验证入口。
@@ -50,7 +55,7 @@ class LnReaderSourceBrowsePage extends StatefulWidget {
 }
 
 class _LnReaderSourceBrowsePageState extends State<LnReaderSourceBrowsePage> {
-  late final _LnReaderCatalog _catalog = _LnReaderCatalog(
+  late final LnReaderSourceCatalog _catalog = LnReaderSourceCatalog(
     manager: widget.manager,
     plugin: widget.plugin,
   );
@@ -60,8 +65,8 @@ class _LnReaderSourceBrowsePageState extends State<LnReaderSourceBrowsePage> {
       OnlineSourceBrowsePage<LnReaderNovelItem>(catalog: _catalog);
 }
 
-class _LnReaderCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
-  _LnReaderCatalog({required this.manager, required this.plugin})
+class LnReaderSourceCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
+  LnReaderSourceCatalog({required this.manager, required this.plugin})
     : session = LnReaderSourceSession(manager: manager, plugin: plugin);
 
   final LnReaderManager manager;
@@ -74,17 +79,13 @@ class _LnReaderCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
   String get title => plugin.name;
 
   @override
-  String get searchHint => t.novel_source_search_hint;
+  String get searchHint => t.online_source_search_in(name: title);
 
   @override
   String get keyPrefix => 'novel_browse';
 
   @override
   String get emptyText => t.novel_source_no_results;
-
-  /// LNReader 插件的「筛选」就是筛选（作用在热门列表上），不是源偏好。
-  @override
-  String get filtersTooltip => t.novel_source_filters_title;
 
   @override
   bool get verifyOnEmpty => true;
@@ -96,20 +97,69 @@ class _LnReaderCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
   bool get clearQueryOnListingChange => true;
 
   @override
-  Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context) async {
-    if (session.filters.isEmpty) return null;
-    final List<LnReaderFilter>? updated =
-        await showAppDialog<List<LnReaderFilter>>(
-          context: context,
-          builder: (BuildContext dialogContext) => LnReaderFilterDialog(
-            initial: session.filters,
-            defaults: session.info?.filters ?? const <LnReaderFilter>[],
-          ),
-        );
-    if (updated == null) return null;
-    session.filters = updated;
-    return session.filterTarget;
+  OnlineFilterDraft createFilterDraft() => LnReaderFilterDraft(
+    session: session,
+    defaults: session.info?.filters ?? const <LnReaderFilter>[],
+  );
+
+  @override
+  String get language => plugin.lang;
+
+  @override
+  String get sourceKey => plugin.id;
+
+  @override
+  OnlineSourceAttentionBoard get attentionBoard => manager.attention;
+
+  /// 插件被 Cloudflare 拦下时多半不抛错、只回空列表，所以没抛错也看一眼桥记下的挑战。
+  @override
+  OnlineSourceAttention? attentionOf(Object? error) {
+    if (LnReaderCloudflareAction.shows(manager.cloudflare, plugin.id)) {
+      return OnlineSourceAttention(
+        OnlineSourceAttentionKind.verify,
+        error: error,
+      );
+    }
+    if (error != null && isOnlineSourceLoginError(error) && login != null) {
+      return OnlineSourceAttention(
+        OnlineSourceAttentionKind.login,
+        error: error,
+      );
+    }
+    return null;
   }
+
+  @override
+  Future<bool> resolveAttention(
+    BuildContext context,
+    OnlineSourceAttention attention,
+  ) => switch (attention.kind) {
+    OnlineSourceAttentionKind.verify => solveLnReaderCloudflare(
+      context,
+      cloudflare: manager.cloudflare,
+      pluginId: plugin.id,
+    ),
+    OnlineSourceAttentionKind.login =>
+      login?.call(context) ?? Future<bool>.value(false),
+  };
+
+  @override
+  Uri? get website {
+    final Uri? url = Uri.tryParse(plugin.site.trim());
+    return url != null &&
+            url.host.isNotEmpty &&
+            (url.scheme == 'http' || url.scheme == 'https')
+        ? url
+        : null;
+  }
+
+  @override
+  Future<bool> Function(BuildContext context)? get login =>
+      lnReaderLoginTarget(cloudflare: manager.cloudflare, site: plugin.site) ==
+          null
+      ? null
+      : (BuildContext context) =>
+            loginToLnReaderSource(context, manager: manager, plugin: plugin);
 
   /// 小说 = 光面书皮（与书架同材质）。
   @override
@@ -267,187 +317,133 @@ ImageProvider<Object>? lnReaderCoverImage(
   );
 }
 
-/// 插件筛选对话框：按种类出控件（下拉 / 文本 / 开关 / 多选 / 三态多选）。
-class LnReaderFilterDialog extends StatefulWidget {
-  const LnReaderFilterDialog({
-    required this.initial,
-    required this.defaults,
-    super.key,
-  });
+/// 插件筛选表的草稿：映射成通用字段，值的形状见 [LnReaderFilter]。
+class LnReaderFilterDraft extends OnlineFilterDraft {
+  LnReaderFilterDraft({required this.session, required this.defaults})
+    : _filters = List<LnReaderFilter>.of(session.filters);
 
-  final List<LnReaderFilter> initial;
+  final LnReaderSourceSession session;
 
   /// 插件自带的默认值，「重置」回到它。
   final List<LnReaderFilter> defaults;
+  List<LnReaderFilter> _filters;
+
+  void _set(int index, Object value) {
+    _filters = List<LnReaderFilter>.of(_filters)
+      ..[index] = _filters[index].withValue(value);
+    notifyListeners();
+  }
 
   @override
-  State<LnReaderFilterDialog> createState() => _LnReaderFilterDialogState();
-}
-
-class _LnReaderFilterDialogState extends State<LnReaderFilterDialog> {
-  late List<LnReaderFilter> _filters = List<LnReaderFilter>.of(widget.initial);
-
-  void _set(int index, Object value) =>
-      setState(() => _filters[index] = _filters[index].withValue(value));
+  void reset() {
+    _filters = List<LnReaderFilter>.of(defaults);
+    notifyListeners();
+  }
 
   @override
-  Widget build(BuildContext context) {
-    // 普通 AlertDialog：内含 Dropdown / FilterChip，`.adaptive` 在 iOS / macOS 主题
-    // 下没有 Material 祖先。
-    // M3E：28 圆角 + 饼干形图标徽标；「应用」为主操作（filled）。
-    return FushiAlertDialog(
-      icon: const FushiIcon(FushiIcons.filter),
-      title: Text(t.novel_source_filters_title),
-      content: SizedBox(
-        width: 480,
-        child: ListView(
-          shrinkWrap: true,
-          children: <Widget>[
-            for (int i = 0; i < _filters.length; i++) _buildFilter(i),
+  OnlineBrowseFilterTarget apply() {
+    session.filters = List<LnReaderFilter>.unmodifiable(_filters);
+    return session.filterTarget;
+  }
+
+  @override
+  List<OnlineFilterField> get fields => <OnlineFilterField>[
+    for (int i = 0; i < _filters.length; i++) _field(i, _filters[i]),
+  ];
+
+  OnlineFilterField _field(int index, LnReaderFilter filter) {
+    switch (filter.type) {
+      case LnReaderFilterType.picker:
+        final int selected = filter.options.indexWhere(
+          (LnReaderFilterOption option) => option.value == filter.value,
+        );
+        return OnlineFilterChoice(
+          filter.label,
+          id: filter.key,
+          options: <String>[
+            for (final LnReaderFilterOption option in filter.options)
+              option.label,
           ],
-        ),
-      ),
-      actions: <Widget>[
-        FushiDialogAction(
-          label: t.novel_source_filters_reset,
-          onPressed: () => setState(
-            () => _filters = List<LnReaderFilter>.of(widget.defaults),
-          ),
-        ),
-        FushiDialogAction(
-          label: t.dialog_cancel,
-          onPressed: () => Navigator.pop(context),
-        ),
-        FushiDialogAction(
-          label: t.novel_source_filters_apply,
-          kind: FushiDialogActionKind.primary,
-          onPressed: () => Navigator.pop(context, _filters),
-        ),
-      ],
-    );
+          selected: selected < 0 ? null : selected,
+          onSelected: (int i) => _set(index, filter.options[i].value),
+        );
+      case LnReaderFilterType.text:
+        return OnlineFilterText(
+          filter.label,
+          id: filter.key,
+          value: filter.value as String,
+          onChanged: (String value) => _set(index, value),
+        );
+      case LnReaderFilterType.toggle:
+        return OnlineFilterSwitch(
+          filter.label,
+          id: filter.key,
+          value: filter.value as bool,
+          onChanged: (bool value) => _set(index, value),
+        );
+      case LnReaderFilterType.checkbox:
+        final List<String> chosen = filter.value as List<String>;
+        return OnlineFilterToggles(
+          filter.label,
+          items: <OnlineFilterToggle>[
+            for (final LnReaderFilterOption option in filter.options)
+              OnlineFilterToggle(
+                id: '${filter.key}_${option.value}',
+                label: option.label,
+                mark: chosen.contains(option.value)
+                    ? OnlineFilterMark.include
+                    : OnlineFilterMark.off,
+                onTap: () => _set(
+                  index,
+                  chosen.contains(option.value)
+                      ? <String>[
+                          for (final String value in chosen)
+                            if (value != option.value) value,
+                        ]
+                      : <String>[...chosen, option.value],
+                ),
+              ),
+          ],
+        );
+      case LnReaderFilterType.excludableCheckbox:
+        return _excludable(index, filter);
+    }
   }
-
-  Widget _buildFilter(int index) {
-    final LnReaderFilter filter = _filters[index];
-    final Widget control = switch (filter.type) {
-      LnReaderFilterType.picker => FushiDropdownButtonFormField<String>(
-        key: ValueKey<String>('novel_filter_${filter.key}'),
-        value:
-            filter.options.any(
-              (LnReaderFilterOption o) => o.value == filter.value,
-            )
-            ? filter.value as String
-            : null,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: filter.label),
-        items: <DropdownMenuItem<String>>[
-          for (final LnReaderFilterOption option in filter.options)
-            DropdownMenuItem<String>(
-              value: option.value,
-              child: Text(option.label, overflow: TextOverflow.ellipsis),
-            ),
-        ],
-        onChanged: (String? value) => _set(index, value ?? ''),
-      ),
-      LnReaderFilterType.text => FushiTextFormFieldControl(
-        key: ValueKey<String>('novel_filter_${filter.key}'),
-        initialValue: filter.value as String,
-        decoration: InputDecoration(labelText: filter.label),
-        onChanged: (String value) => _set(index, value),
-      ),
-      LnReaderFilterType.toggle => FushiSwitchListTile(
-        key: ValueKey<String>('novel_filter_${filter.key}'),
-        contentPadding: EdgeInsets.zero,
-        title: Text(filter.label),
-        value: filter.value as bool,
-        onChanged: (bool value) => _set(index, value),
-      ),
-      LnReaderFilterType.checkbox => _chipGroup(
-        filter,
-        selected: (String value) =>
-            (filter.value as List<String>).contains(value),
-        onTap: (String value) {
-          final List<String> current = List<String>.of(
-            filter.value as List<String>,
-          );
-          current.contains(value) ? current.remove(value) : current.add(value);
-          _set(index, current);
-        },
-      ),
-      LnReaderFilterType.excludableCheckbox => _excludableGroup(index, filter),
-    };
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: control,
-    );
-  }
-
-  Widget _chipGroup(
-    LnReaderFilter filter, {
-    required bool Function(String value) selected,
-    required void Function(String value) onTap,
-  }) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: <Widget>[
-      Text(filter.label, style: Theme.of(context).textTheme.labelLarge),
-      const SizedBox(height: 6),
-      Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: <Widget>[
-          for (final LnReaderFilterOption option in filter.options)
-            FushiFilterChip(
-              label: Text(option.label),
-              selected: selected(option.value),
-              onSelected: (_) => onTap(option.value),
-            ),
-        ],
-      ),
-    ],
-  );
 
   /// 三态：未选 → 包含 → 排除 → 未选。
-  Widget _excludableGroup(int index, LnReaderFilter filter) {
+  OnlineFilterField _excludable(int index, LnReaderFilter filter) {
     final Map<String, List<String>> value =
         filter.value as Map<String, List<String>>;
     final List<String> include = value['include'] ?? const <String>[];
     final List<String> exclude = value['exclude'] ?? const <String>[];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(filter.label, style: Theme.of(context).textTheme.labelLarge),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: <Widget>[
-            for (final LnReaderFilterOption option in filter.options)
-              FushiFilterChip(
-                label: Text(option.label),
-                selected:
-                    include.contains(option.value) ||
-                    exclude.contains(option.value),
-                // 排除态交给共享组件：MD3 errorContainer 底 + 减号；Apple 中性灰底
-                // + destructive 减号。
-                tone: exclude.contains(option.value)
-                    ? FushiFilterChipTone.exclude
-                    : FushiFilterChipTone.include,
-                onSelected: (_) {
-                  final List<String> nextInclude = List<String>.of(include);
-                  final List<String> nextExclude = List<String>.of(exclude);
-                  if (nextInclude.remove(option.value)) {
-                    nextExclude.add(option.value);
-                  } else if (!nextExclude.remove(option.value)) {
-                    nextInclude.add(option.value);
-                  }
-                  _set(index, <String, List<String>>{
-                    'include': nextInclude,
-                    'exclude': nextExclude,
-                  });
-                },
-              ),
-          ],
-        ),
+    void cycle(String option) {
+      final List<String> nextInclude = List<String>.of(include);
+      final List<String> nextExclude = List<String>.of(exclude);
+      if (nextInclude.remove(option)) {
+        nextExclude.add(option);
+      } else if (!nextExclude.remove(option)) {
+        nextInclude.add(option);
+      }
+      _set(index, <String, List<String>>{
+        'include': nextInclude,
+        'exclude': nextExclude,
+      });
+    }
+
+    return OnlineFilterToggles(
+      filter.label,
+      items: <OnlineFilterToggle>[
+        for (final LnReaderFilterOption option in filter.options)
+          OnlineFilterToggle(
+            id: '${filter.key}_${option.value}',
+            label: option.label,
+            mark: include.contains(option.value)
+                ? OnlineFilterMark.include
+                : exclude.contains(option.value)
+                ? OnlineFilterMark.exclude
+                : OnlineFilterMark.off,
+            onTap: () => cycle(option.value),
+          ),
       ],
     );
   }

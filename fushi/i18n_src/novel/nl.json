@@ -16,7 +16,6 @@
   "novel_download_range_hint": "Hoofdstukken $from–$to ($count) worden als één EPUB in je boekenplank opgeslagen.",
   "novel_download_range_title": "Hoofdstukken downloaden",
   "novel_download_start": "Downloaden",
-  "novel_extensions_search_hint": "Plug-ins zoeken",
   "novel_online_chapter_failed": "Kon het hoofdstuk niet laden: $error",
   "novel_online_chapter_pending": "Dit hoofdstuk is nog niet geladen. Controleer je verbinding en open het hoofdstuk opnieuw om het van de bron te laden.",
   "novel_online_images_dismiss": "Sluiten",

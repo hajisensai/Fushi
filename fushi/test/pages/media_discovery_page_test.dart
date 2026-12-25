@@ -2,11 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart'
-    show RenderParagraph, RenderRepaintBoundary;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +20,13 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/collections/book_continue.dart';
+import 'package:fushi/src/media/collections/book_next_volume.dart';
+import 'package:fushi/src/media/discovery/discovery_shelf_match.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_next_volumes.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_resource_row.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_shelf_snapshot.dart';
 import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -269,7 +274,9 @@ void main() {
   Future<void> pumpPage(
     WidgetTester tester, {
     DiscoveryMediaKind kind = DiscoveryMediaKind.game,
+    List<DiscoveryMediaKind>? kinds,
     VoidCallback? onManageSources,
+    DiscoveryShelfSnapshot? shelf,
   }) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -278,8 +285,9 @@ void main() {
           child: MaterialApp(
             home: Scaffold(
               body: MediaDiscoveryPage(
-                kinds: <DiscoveryMediaKind>[kind],
+                kinds: kinds ?? <DiscoveryMediaKind>[kind],
                 onManageSources: onManageSources,
+                shelfLoader: () async => shelf ?? DiscoveryShelfSnapshot.empty,
               ),
             ),
           ),
@@ -294,11 +302,11 @@ void main() {
 
     expect(find.text(t.discovery_source_pick_hint), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('discovery_source_pick_search-only')),
+      find.byKey(const ValueKey<String>('discovery-source-game-search-only')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('discovery_source_pick_browsable')),
+      find.byKey(const ValueKey<String>('discovery-source-game-browsable')),
       findsOneWidget,
     );
     // 真行为断言：目录型源的根目录绝不能被冒充成「全部来源」的聚合结果。
@@ -308,129 +316,109 @@ void main() {
     expect(find.text('browsable-folder'), findsNothing);
   });
 
-  // 设计稿 11-20 #13：引导卡曾占三块来源卡的面积、大半空着。改成一行横幅，
-  // 来源块回到首行，空位换成与来源块同尺寸的「添加来源」块。
-  for (final Size size in const <Size>[Size(1280, 800), Size(402, 874)]) {
-    testWidgets('${size.width.toInt()} 宽：引导是一行横幅，网格末尾是同尺寸的「添加来源」块', (
-      WidgetTester tester,
-    ) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      int manage = 0;
-      await pumpPage(tester, onManageSources: () => manage++);
+  // 2026-12-25 重设计：来源下拉、来源色块、单源页头合并成左栏。
+  testWidgets('宽屏左栏：可翻目录 / 只能搜索分组，末尾添加来源；搜索框是主角', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    int manage = 0;
+    await pumpPage(tester, onManageSources: () => manage++);
 
-      final Finder banner = find.byKey(
-        const ValueKey<String>('discovery_pick_banner'),
-      );
-      final Rect b = tester.getRect(banner);
-      expect(b.height, lessThan(kDiscoverySourceBlockHeight * 0.75));
-      final Finder add = find.byKey(
-        const ValueKey<String>('discovery_guide_manage'),
-      );
-      final Finder source = find.byKey(
-        const ValueKey<String>('discovery_source_pick_browsable'),
-      );
-      expect(add, findsOneWidget);
-      expect(tester.getSize(add), tester.getSize(source));
-      // 来源块紧跟横幅，不再排在一张大卡旁边。
-      expect(
-        tester
-            .getTopLeft(
-              find.byKey(
-                const ValueKey<String>('discovery_source_pick_search-only'),
-              ),
-            )
-            .dy,
-        greaterThan(b.bottom),
-      );
-      await tester.tap(add);
-      await tester.pumpAndSettle();
-      expect(manage, 1);
-      final String? shotDir = Platform.environment['FUSHI_PREVIEW_DIR'];
-      if (shotDir != null) {
-        await tester.runAsync(() async {
-          final RenderRepaintBoundary boundary = tester
-              .renderObject<RenderRepaintBoundary>(
-                find
-                    .ancestor(
-                      of: find.byType(MediaDiscoveryPage),
-                      matching: find.byType(RepaintBoundary),
-                    )
-                    .last,
-              );
-          final ui.Image image = await boundary.toImage();
-          final ByteData? png = await image.toByteData(
-            format: ui.ImageByteFormat.png,
-          );
-          final File out = File(
-            '$shotDir/discovery_books_${size.width.toInt()}.png',
-          );
-          await out.parent.create(recursive: true);
-          await out.writeAsBytes(png!.buffer.asUint8List());
-        });
-      }
-    });
-  }
-
-  testWidgets('头部走共享组件：来源下拉与搜索框同时在场', (WidgetTester tester) async {
-    await pumpPage(tester);
-
-    expect(
-      find.byKey(const ValueKey<String>('discovery_source_menu')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('discovery_search_field')),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('来源块标出能力 chip：目录型「可浏览」、搜索型「仅搜索」', (WidgetTester tester) async {
-    await pumpPage(tester);
-
-    expect(
-      find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('discovery_source_pick_browsable'),
-        ),
-        // 只认 chip：本测试的来源名也叫 'Browsable'，与英文 chip 文案同字。
-        matching: find.widgetWithText(
-          DiscoverySourceChip,
-          t.discovery_source_chip_browsable,
-        ),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('discovery_source_pick_search-only'),
-        ),
-        matching: find.text(t.discovery_source_chip_search_only),
-      ),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('来源下拉与搜索框同高、顶边对齐', (WidgetTester tester) async {
-    await pumpPage(tester);
-
-    final Rect menu = tester.getRect(
-      find.byKey(const ValueKey<String>('discovery_source_menu')),
-    );
+    expect(find.text(t.discovery_idle_title_games), findsOneWidget);
+    expect(find.text(t.discovery_source_chip_search_only), findsOneWidget);
+    expect(find.text(t.discovery_search_in_sources(n: 2)), findsOneWidget);
     final Rect search = tester.getRect(
       find.byKey(const ValueKey<String>('discovery_search_field')),
     );
-    expect(menu.height, search.height);
-    expect(menu.top, search.top);
+    expect(
+      tester
+          .getRect(
+            find.byKey(const ValueKey<String>('discovery-source-game-all')),
+          )
+          .right,
+      lessThan(search.left),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discovery-source-game-add')),
+    );
+    await tester.pumpAndSettle();
+    expect(manage, 1);
+
+    // 主按钮与回车同一件事；搜完后大标题让位给结果。
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'hit',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discovery_search_submit')),
+    );
+    await tester.pumpAndSettle();
+    expect(searchOnly.searchCalls, 1);
+    expect(browsable.searchCalls, 1);
+    expect(find.text(t.discovery_idle_title_games), findsNothing);
+    expect(
+      find.text(t.discovery_results_summary(sources: 2, n: 2)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('宽窄切换：搜索框换位置但输入与焦点都在', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPage(tester);
+    final Finder field = find.byKey(
+      const ValueKey<String>('discovery_search_field'),
+    );
+    await tester.enterText(field, 'hit');
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    expect(field, findsOneWidget);
+    final EditableText input = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(input.controller.text, 'hit');
+    expect(input.focusNode.hasFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏：结果条数另起一行，不挤掉筛选按钮', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPage(
+      tester,
+      kinds: const <DiscoveryMediaKind>[
+        DiscoveryMediaKind.game,
+        DiscoveryMediaKind.novel,
+      ],
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'hit',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    final Rect bar = tester.getRect(
+      find.byKey(const ValueKey<String>('discovery_filter_bar')),
+    );
+    expect(bar.width, 390);
+    expect(
+      tester
+          .getRect(
+            find.byKey(const ValueKey<String>('discovery_results_summary')),
+          )
+          .top,
+      greaterThanOrEqualTo(bar.bottom),
+    );
   });
 
   testWidgets('选只支持搜索的来源：提示要关键词，仍不发请求', (WidgetTester tester) async {
     await pumpPage(tester);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_search-only')),
+      find.byKey(const ValueKey<String>('discovery-source-game-search-only')),
     );
     await tester.pumpAndSettle();
 
@@ -439,25 +427,16 @@ void main() {
     expect(searchOnly.browseCalls, 0);
   });
 
-  testWidgets('选目录型来源：才真的发 browse，并在条目上标出来源名', (WidgetTester tester) async {
+  testWidgets('选目录型来源：才真的发 browse', (WidgetTester tester) async {
     await pumpPage(tester);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_browsable')),
+      find.byKey(const ValueKey<String>('discovery-source-game-browsable')),
     );
     await tester.pumpAndSettle();
 
     expect(browsable.browseCalls, 1);
     expect(find.text('browsable-folder'), findsOneWidget);
-    // 目录条目必须带来源名副标题，否则用户看不出这是哪个站的目录。
-    // 只找条目内部的来源名——下拉本身也显示 'Browsable'，宽松匹配会假绿。
-    expect(
-      find.descendant(
-        of: find.widgetWithText(FushiListItem, 'browsable-folder'),
-        matching: find.text('Browsable'),
-      ),
-      findsOneWidget,
-    );
     // 非种子源：「⋯」里做种 / 疑似漫画 / Nyaa 过滤三组一个都不该凭空出现。
     await tester.tap(find.byKey(const ValueKey<String>('discovery_more_menu')));
     await tester.pumpAndSettle();
@@ -497,7 +476,7 @@ void main() {
 
     // 选中该源 → 提交搜索。
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_site')),
+      find.byKey(const ValueKey<String>('discovery-source-game-site')),
     );
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -508,10 +487,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 搜索框里也有 'WHITE ALBUM2'，断言必须限定在列表条目里，否则恒真。
-    final Finder folderItem = find.widgetWithText(
-      FushiListItem,
-      'WHITE ALBUM2',
-    );
+    final Finder folderItem = find.widgetWithText(FushiCard, 'WHITE ALBUM2');
     expect(site.searchCalls, 1);
     expect(folderItem, findsOneWidget);
     // 选中目录型源时已经 browse 过一次根目录，基线从这里取。
@@ -526,7 +502,7 @@ void main() {
     expect(site.searchCalls, 1, reason: '进目录不该重发搜索');
     expect(site.lastBrowsePath, '/games/WHITE ALBUM2');
     // 列表换成了目录真实内容，同名目录不再作为自己的子项出现。
-    expect(find.widgetWithText(FushiListItem, 'disc1.rar'), findsOneWidget);
+    expect(find.widgetWithText(FushiCard, 'disc1.rar'), findsOneWidget);
     expect(folderItem, findsNothing);
 
     // 返回：回到那次搜索的结果，而不是退到源根目录。
@@ -547,11 +523,11 @@ void main() {
     appModel = _FakeAppModel(service);
     await pumpPage(tester);
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_site')),
+      find.byKey(const ValueKey<String>('discovery-source-game-site')),
     );
     await tester.pumpAndSettle();
 
-    final Finder row = find.widgetWithText(FushiListItem, 'disc1.rar');
+    final Finder row = find.widgetWithText(FushiCard, 'disc1.rar');
     expect(row, findsOneWidget);
     expect(
       find.descendant(
@@ -606,13 +582,13 @@ void main() {
     expect(appModel.gameNoticeDismissed, isTrue);
     expect(appModel.discoveryHost.discoveryDownloadQueue.tasks, hasLength(1));
 
-    // 行内状态（与 Audiobookshelf 条目页同一个组件）：测试队列的 resolver 抛错 →
-    // 任务落 failed，行内显示失败原文与就地重试；任务已结束，下载按钮重新出现。
+    // 行内状态：测试队列的 resolver 抛错 → 任务落 failed，副行显示失败原文，行尾的
+    // 下载按钮就地换成重试。
     final DiscoveryDownloadTask task =
         appModel.discoveryHost.discoveryDownloadQueue.tasks.single;
     expect(task.status, DiscoveryDownloadStatus.failed);
     final Finder status = find.byKey(
-      ValueKey<String>('discovery_item_status_site_${task.item.id}'),
+      ValueKey<String>('discovery_item_site_${task.item.id}'),
     );
     expect(
       find.descendant(
@@ -639,7 +615,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(download, findsOneWidget, reason: '已结束的任务不再挡住下载按钮');
+    expect(download, findsNothing, reason: '重试取代下载，不并排两个同义按钮');
 
     // 就地重试复活同一条任务（不新建行），再次失败仍留在行内。
     await tester.tap(
@@ -648,21 +624,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(appModel.discoveryHost.discoveryDownloadQueue.tasks, hasLength(1));
     expect(task.status, DiscoveryDownloadStatus.failed);
-  });
-
-  test('发现页行不再用「排队中只转圈」：直链状态全交给行内组件', () {
-    final String page = compactCode(
-      File(
-        'lib/src/pages/implementations/media_discovery_page.dart',
-      ).readAsStringSync(),
-    );
-    expect(page, contains('DiscoveryDownloadInlineStatus('));
-    expect(
-      page,
-      isNot(contains(')||queue.isPending(entry)?constSizedBox(')),
-      reason: '排队 / 下载中的转圈由行内状态取代，只剩 torrent 解析中才转圈',
-    );
-    expect(page, contains('entry.isDownloadable&&!queue.isPending(entry)?'));
   });
 
   // BUG-1770：整源失败不得显示成「无结果」。失败徽标原先只挂在非空列表分支上，
@@ -676,13 +637,13 @@ void main() {
     await pumpPage(tester);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_dead')),
+      find.byKey(const ValueKey<String>('discovery-source-game-dead')),
     );
     await tester.pumpAndSettle();
 
     expect(dead.browseCalls, 1);
     expect(
-      find.textContaining(t.discovery_sources_unavailable),
+      find.byKey(const ValueKey<String>('discovery_sources_unavailable')),
       findsOneWidget,
     );
     expect(find.text(t.discovery_empty), findsNothing);
@@ -696,13 +657,16 @@ void main() {
     await pumpPage(tester);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_empty')),
+      find.byKey(const ValueKey<String>('discovery-source-game-empty')),
     );
     await tester.pumpAndSettle();
 
     expect(empty.browseCalls, 1);
     expect(find.text(t.discovery_empty), findsOneWidget);
-    expect(find.textContaining(t.discovery_sources_unavailable), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('discovery_sources_unavailable')),
+      findsNothing,
+    );
   });
 
   // 用户反馈（Discord 2026-09-25，OPDS/Bookorbit）：同系列几卷书名只在末尾差
@@ -744,7 +708,7 @@ void main() {
     await pumpPage(tester, kind: DiscoveryMediaKind.novel);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_opds')),
+      find.byKey(const ValueKey<String>('discovery-source-novel-opds')),
     );
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -780,7 +744,10 @@ void main() {
         '${local.year}-'
         '${local.month.toString().padLeft(2, '0')}-'
         '${local.day.toString().padLeft(2, '0')}';
-    expect(find.text('Bookorbit · $localDate · 鬼影スパナ'), findsNWidgets(2));
+    expect(
+      find.textContaining('Bookorbit · $localDate · 鬼影スパナ'),
+      findsNWidgets(2),
+    );
     expect(find.textContaining('T04:55'), findsNothing);
   });
 
@@ -809,7 +776,7 @@ void main() {
     appModel = _FakeAppModel(service);
     await pumpPage(tester);
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_fuzzy')),
+      find.byKey(const ValueKey<String>('discovery-source-game-fuzzy')),
     );
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -820,9 +787,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(fuzzy.searchCalls, 1);
 
-    expect(find.widgetWithText(FushiListItem, 'ユリアリス.7z'), findsOneWidget);
-    expect(find.widgetWithText(FushiListItem, '天文時計のアリア'), findsNothing);
-    expect(find.widgetWithText(FushiListItem, 'ユニオリズム'), findsNothing);
+    expect(find.widgetWithText(FushiCard, 'ユリアリス.7z'), findsOneWidget);
+    expect(find.widgetWithText(FushiCard, '天文時計のアリア'), findsNothing);
+    expect(find.widgetWithText(FushiCard, 'ユニオリズム'), findsNothing);
     final Finder notice = find.byKey(
       const ValueKey<String>('discovery_hidden_reveal'),
     );
@@ -835,13 +802,13 @@ void main() {
     await tester.tap(notice);
     await tester.pumpAndSettle();
     expect(notice, findsNothing);
-    expect(find.widgetWithText(FushiListItem, '天文時計のアリア'), findsOneWidget);
-    expect(find.widgetWithText(FushiListItem, 'ユニオリズム'), findsOneWidget);
+    expect(find.widgetWithText(FushiCard, '天文時計のアリア'), findsOneWidget);
+    expect(find.widgetWithText(FushiCard, 'ユニオリズム'), findsOneWidget);
     // 命中的仍排在最前。
     expect(
-      tester.getTopLeft(find.widgetWithText(FushiListItem, 'ユリアリス.7z')).dy,
+      tester.getTopLeft(find.widgetWithText(FushiCard, 'ユリアリス.7z')).dy,
       lessThan(
-        tester.getTopLeft(find.widgetWithText(FushiListItem, '天文時計のアリア')).dy,
+        tester.getTopLeft(find.widgetWithText(FushiCard, '天文時計のアリア')).dy,
       ),
     );
     expect(fuzzy.searchCalls, 1, reason: '折叠是客户端行为，不重新请求');
@@ -851,7 +818,7 @@ void main() {
   testWidgets('输入停顿 350ms 自动搜索，停顿前不发请求', (WidgetTester tester) async {
     await pumpPage(tester);
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_search-only')),
+      find.byKey(const ValueKey<String>('discovery-source-game-search-only')),
     );
     await tester.pumpAndSettle();
 
@@ -871,10 +838,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pumpAndSettle();
     expect(searchOnly.searchCalls, 1);
-    expect(
-      find.widgetWithText(FushiListItem, 'search-only-hit'),
-      findsOneWidget,
-    );
+    expect(find.widgetWithText(FushiCard, 'search-only-hit'), findsOneWidget);
 
     // 回车立即搜，并吃掉尚未触发的防抖（不会过 350ms 再重复打一次）。
     await tester.enterText(
@@ -899,7 +863,7 @@ void main() {
     await pumpPage(tester);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_paged')),
+      find.byKey(const ValueKey<String>('discovery-source-game-paged')),
     );
     await tester.pumpAndSettle();
     expect(paged.requestedPages, <int>[1]);
@@ -943,7 +907,7 @@ void main() {
     await pumpPage(tester);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_paged')),
+      find.byKey(const ValueKey<String>('discovery-source-game-paged')),
     );
     await tester.pumpAndSettle();
     final Finder results = find.byKey(
@@ -988,16 +952,16 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
 
-    expect(
-      find.widgetWithText(FushiListItem, 'search-only-hit'),
-      findsOneWidget,
-    );
+    expect(find.widgetWithText(FushiCard, 'search-only-hit'), findsOneWidget);
     final Finder banner = find.byKey(
       const ValueKey<String>('discovery_provider_warning'),
     );
     expect(banner, findsOneWidget);
     expect(
-      find.descendant(of: banner, matching: find.text('Dead')),
+      find.descendant(
+        of: banner,
+        matching: find.text(t.discovery_source_failed_notice(source: 'Dead')),
+      ),
       findsOneWidget,
       reason: '印来源展示名，不是接线 id',
     );
@@ -1013,14 +977,14 @@ void main() {
     appModel = _FakeAppModel(service);
     await pumpPage(tester);
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_pick_dead')),
+      find.byKey(const ValueKey<String>('discovery-source-game-dead')),
     );
     await tester.pumpAndSettle();
     expect(dead.browseCalls, 1);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey<String>('discovery_sources_unavailable')),
-        matching: find.text('Dead'),
+        matching: find.text(t.discovery_source_failed(source: 'Dead')),
       ),
       findsOneWidget,
     );
@@ -1028,6 +992,110 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('discovery_retry')));
     await tester.pumpAndSettle();
     expect(dead.browseCalls, 2);
+  });
+
+  testWidgets('左栏那一行写无法连接并只重试它，别的来源不重拉', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final _FailingSource dead = _FailingSource();
+    service = MediaDiscoveryService(
+      sources: <MediaDiscoverySource>[searchOnly, dead],
+    );
+    appModel = _FakeAppModel(service);
+    await pumpPage(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'hit',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text(t.discovery_source_load_failed), findsOneWidget);
+
+    dead.alive = true;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discovery-source-game-dead-action')),
+    );
+    await tester.pumpAndSettle();
+    expect(dead.searchCalls, 2);
+    expect(searchOnly.searchCalls, 1);
+    expect(find.text('dead-hit'), findsOneWidget);
+    expect(find.text('search-only-hit'), findsOneWidget);
+    expect(find.text(t.discovery_source_load_failed), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('discovery_provider_warning')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('一个来源都没有：整页说怎么添加，不画左栏与搜索框', (WidgetTester tester) async {
+    int manage = 0;
+    service = MediaDiscoveryService(sources: const <MediaDiscoverySource>[]);
+    appModel = _FakeAppModel(service);
+    await pumpPage(tester, onManageSources: () => manage++);
+    expect(find.text(t.discovery_no_sources_title), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discovery_guide_manage')),
+    );
+    expect(manage, 1);
+  });
+
+  testWidgets('书页：接着往下找点一下就搜「作品名 + 卷号」，已在书架写在行内', (WidgetTester tester) async {
+    final List<String> queries = <String>[];
+    final _RecordingSource books = _RecordingSource(queries);
+    service = MediaDiscoveryService(sources: <MediaDiscoverySource>[books]);
+    appModel = _FakeAppModel(service);
+    MediaItem book(String title) => MediaItem(
+      mediaIdentifier: 'fushi://book/$title',
+      title: title,
+      mediaTypeIdentifier: 'reader_media_type',
+      mediaSourceIdentifier: 'reader_ttu',
+      position: 60,
+      duration: 100,
+      canDelete: false,
+      canEdit: false,
+    );
+    final List<NextVolumeSuggestion<MediaItem>> next =
+        nextVolumeSuggestions<MediaItem>(<NextVolumeBook<MediaItem>>[
+          NextVolumeBook<MediaItem>(
+            item: book('Kiki 2'),
+            title: 'Kiki 2',
+            facts: const BookContinueFacts(
+              position: 60,
+              duration: 100,
+              completed: false,
+              readAt: 5,
+            ),
+          ),
+        ]);
+    expect(next, hasLength(1));
+    await pumpPage(
+      tester,
+      kinds: const <DiscoveryMediaKind>[
+        DiscoveryMediaKind.novel,
+        DiscoveryMediaKind.audiobook,
+      ],
+      shelf: DiscoveryShelfSnapshot(
+        index: DiscoveryShelfIndex(const <String>['Kiki 3']),
+        next: <DiscoveryNextVolumeEntry>[
+          DiscoveryNextVolumeEntry(suggestion: next.single),
+        ],
+      ),
+    );
+    expect(find.byType(DiscoveryNextVolumes), findsOneWidget);
+    expect(queries, isEmpty, reason: '只用本地数据，不自动联网');
+
+    await tester.tap(find.byKey(const ValueKey<String>('discovery_next_0')));
+    await tester.pumpAndSettle();
+    expect(queries.toSet(), <String>{next.single.query});
+    expect(find.byType(DiscoveryNextVolumes), findsNothing);
+    // 小说与有声书两个域都列出的同一个文件只留一行。
+    expect(find.byType(DiscoveryResourceRow), findsNWidgets(2));
+    expect(find.textContaining(t.discovery_on_shelf), findsOneWidget);
   });
 
   group('Nyaa 小说源：做种排序 / 隐藏无人做种 / 隐藏疑似漫画 / 过滤三态', () {
@@ -1086,7 +1154,7 @@ void main() {
       addTearDown(tester.view.reset);
       await pumpPage(tester, kind: DiscoveryMediaKind.novel);
       await tester.tap(
-        find.byKey(const ValueKey<String>('discovery_source_pick_nyaa')),
+        find.byKey(const ValueKey<String>('discovery-source-novel-nyaa')),
       );
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -1099,7 +1167,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Finder item(String title) => find.widgetWithText(FushiListItem, title);
+    Finder item(String title) => find.widgetWithText(FushiCard, title);
 
     /// 打开「⋯」并点其中一项（做种 / 疑似漫画 / Nyaa 过滤都收在「⋯」里）。
     Future<void> pickMenuItem(WidgetTester tester, String key) async {
@@ -1203,27 +1271,27 @@ void main() {
       expect(prefs.discoveryHideSuspectedManga, isTrue, reason: '点开不写偏好');
       expect(
         tester
-            .widget<Opacity>(
+            .widget<DiscoveryResourceRow>(
               find.byKey(
                 const ValueKey<String>(
                   'discovery_item_nyaa_https://nyaa.si/view/3',
                 ),
               ),
             )
-            .opacity,
-        0.5,
+            .dimmed,
+        isTrue,
       );
       expect(
         tester
-            .widget<Opacity>(
+            .widget<DiscoveryResourceRow>(
               find.byKey(
                 const ValueKey<String>(
                   'discovery_item_nyaa_https://nyaa.si/view/4',
                 ),
               ),
             )
-            .opacity,
-        1,
+            .dimmed,
+        isFalse,
       );
       // 疑似漫画条目副标题带标签。
       expect(
@@ -1333,6 +1401,10 @@ void main() {
 /// browse/search 一律失败的源（模拟站点 API 整体不可用）。
 class _FailingSource extends MediaDiscoverySource {
   int browseCalls = 0;
+  int searchCalls = 0;
+
+  /// 置 true 后恢复正常（重试用例）。
+  bool alive = false;
 
   @override
   String get id => 'dead';
@@ -1352,7 +1424,27 @@ class _FailingSource extends MediaDiscoverySource {
   @override
   Future<ProviderBatchResult<DiscoveryResultPage>> search(
     DiscoveryRequest request,
-  ) async => throw StateError('down');
+  ) async {
+    searchCalls++;
+    if (!alive) throw StateError('down');
+    return ProviderBatchResult<DiscoveryResultPage>.success(
+      <DiscoveryResultPage>[
+        DiscoveryResultPage(
+          entries: <DiscoveryEntry>[
+            DiscoveryResourceItem(
+              sourceId: id,
+              title: 'dead-hit',
+              id: 'dead-1',
+              kind: request.kind,
+              payloadKind: DiscoveryPayloadKind.httpFile,
+            ),
+          ],
+          page: 1,
+          hasMore: false,
+        ),
+      ],
+    );
+  }
 
   @override
   Future<ProviderBatchResult<DiscoveryResultPage>> browse(
@@ -1514,6 +1606,60 @@ class _PagedSource extends MediaDiscoverySource {
           ],
           page: request.page,
           hasMore: request.page < 2,
+        ),
+      ],
+    );
+  }
+}
+
+/// 小说 / 有声书两个域都返回同一批文件的源，记下收到的关键词。
+class _RecordingSource extends MediaDiscoverySource {
+  _RecordingSource(this.queries);
+
+  final List<String> queries;
+
+  @override
+  String get id => 'books';
+
+  @override
+  String get displayName => 'Books';
+
+  @override
+  int get priority => 1;
+
+  @override
+  DiscoveryCapabilities get capabilities => DiscoveryCapabilities(
+    kinds: <DiscoveryMediaKind>{
+      DiscoveryMediaKind.novel,
+      DiscoveryMediaKind.audiobook,
+    },
+  );
+
+  @override
+  Future<ProviderBatchResult<DiscoveryResultPage>> browse(
+    DiscoveryRequest request,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<ProviderBatchResult<DiscoveryResultPage>> search(
+    DiscoveryRequest request,
+  ) async {
+    queries.add(request.query ?? '');
+    return ProviderBatchResult<DiscoveryResultPage>.success(
+      <DiscoveryResultPage>[
+        DiscoveryResultPage(
+          entries: <DiscoveryEntry>[
+            for (final String title in <String>['Kiki 3', 'Kiki 3 guide.m4b'])
+              DiscoveryResourceItem(
+                sourceId: id,
+                title: title,
+                id: title,
+                kind: request.kind,
+                payloadKind: DiscoveryPayloadKind.httpFile,
+              ),
+          ],
+          page: 1,
+          hasMore: false,
         ),
       ],
     );

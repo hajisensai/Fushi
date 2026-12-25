@@ -1535,9 +1535,6 @@ class AnotherPopupPart {
           'pages: cover radius (MD3 FushiRadii.posterValue / Apple TV 12 / 10), '
           'hero banner radius and skeleton text-line bars — cover art and loading '
           'skeleton content, same class as series_shelf_card.',
-      'lib/src/pages/implementations/media_discovery_page.dart':
-          'Torrent / file result thumbnail (36x54 cover) clips with a small cover '
-          'radius — cover art, same class as series_shelf_card.',
       'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart':
           'Apple branch of the shortcut key-cap chip pins its label to 12 w500 '
           '(macOS key-cap label); the MD3 branch stays on the shared tag chip '
@@ -1919,9 +1916,6 @@ class AnotherPopupPart {
         'BorderRadius.circular(',
       },
       'lib/src/pages/implementations/discovery/discovery_layout.dart': <String>{
-        'BorderRadius.circular(',
-      },
-      'lib/src/pages/implementations/media_discovery_page.dart': <String>{
         'BorderRadius.circular(',
       },
       'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart':

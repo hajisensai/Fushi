@@ -4,11 +4,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/manga_global_search_runner.dart';
+import 'package:fushi/src/media/manga/library/online_manga_unavailable.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/online/online_source_exception.dart';
+import 'package:fushi/src/media/online/online_sources_search_runner.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 
 const MangaOnlineSourceRow _row = MangaOnlineSourceRow(
@@ -24,62 +25,58 @@ const MangaOnlineSourceRow _row = MangaOnlineSourceRow(
 );
 
 void main() {
-  test('Mihon 宿主缺失按普通错误落 error（不是 CF），每源回调一次', () async {
-    final List<MangaSourceSearchRun> runs = <MangaSourceSearchRun>[
-      MangaSourceSearchRun(const MihonGlobalSource(_row)),
-    ];
-    int updates = 0;
-    await MangaGlobalSearchRunner(mihonManager: null).search(
+  test('一个来源失败不拖累其余；每源回调一次', () async {
+    final List<OnlineSearchRun<_FakeSession>> runs =
+        <OnlineSearchRun<_FakeSession>>[
+          _run('Good', <String>['a', 'b']),
+          _run('Bad', const <String>[], error: StateError('down')),
+          _run('Nothing', const <String>[]),
+        ];
+    final List<String> updated = <String>[];
+    await searchOnlineSources<_FakeSession>(
       runs: runs,
       query: 'q',
       isCancelled: () => false,
-      onRunUpdated: () => updates++,
+      onRunUpdated: (OnlineSearchRun<_FakeSession> run) =>
+          updated.add(run.name),
     );
-    expect(runs.single.status, MangaSearchRunStatus.error);
-    expect(runs.single.error, isNotNull);
-    expect(updates, 1);
+    expect(
+      runs.map((OnlineSearchRun<_FakeSession> run) => run.status),
+      <OnlineSearchRunStatus>[
+        OnlineSearchRunStatus.done,
+        OnlineSearchRunStatus.failed,
+        OnlineSearchRunStatus.empty,
+      ],
+    );
+    expect(runs[0].items, <String>['a', 'b']);
+    expect(runs[1].error, isStateError);
+    expect(updated, unorderedEquals(<String>['Good', 'Bad', 'Nothing']));
   });
 
-  test('取消后不再改写运行态也不再回调', () async {
-    final List<MangaSourceSearchRun> runs = <MangaSourceSearchRun>[
-      MangaSourceSearchRun(const MihonGlobalSource(_row)),
-    ];
-    int updates = 0;
-    await MangaGlobalSearchRunner(mihonManager: null).search(
-      runs: runs,
-      query: 'q',
-      isCancelled: () => true,
-      onRunUpdated: () => updates++,
-    );
-
-    expect(runs.single.status, MangaSearchRunStatus.loading);
-    expect(updates, 0);
-  });
-
-  test('取消后还在排队的源不再发请求（优化清单 manga-17c）', () async {
-    final _CountingRuntime runtime = _CountingRuntime();
-    final MihonManager manager = await _mountManager(runtime);
-
-    final List<MangaSourceSearchRun> runs = <MangaSourceSearchRun>[
-      for (int i = 0; i < 4; i++)
-        MangaSourceSearchRun(const MihonGlobalSource(_row)),
-    ];
+  test('取消后不再改写运行态也不再回调，还在排队的源不再发请求（优化清单 manga-17c）', () async {
     bool cancelled = false;
+    final List<OnlineSearchRun<_FakeSession>> runs =
+        <OnlineSearchRun<_FakeSession>>[
+          for (int i = 0; i < 4; i++)
+            // 第一个源的请求一发出，这一轮就被取消（用户换了关键词）。
+            _run('$i', <String>['x'], onFetch: () => cancelled = true),
+        ];
     int updates = 0;
-    // 第一个源的请求一发出，这一轮就被取消（用户换了关键词）。
-    runtime.onSearch = () => cancelled = true;
-    await MangaGlobalSearchRunner(mihonManager: manager).search(
+    await searchOnlineSources<_FakeSession>(
       runs: runs,
       query: 'q',
       isCancelled: () => cancelled,
-      onRunUpdated: () => updates++,
+      onRunUpdated: (_) => updates++,
       maxConcurrent: 1,
     );
-
-    expect(runtime.searches, 1, reason: '排在后面的三个源不该再打出去');
     expect(
-      runs.map((MangaSourceSearchRun run) => run.status),
-      everyElement(MangaSearchRunStatus.loading),
+      runs.map((OnlineSearchRun<_FakeSession> run) => run.session.fetches),
+      <int>[1, 0, 0, 0],
+      reason: '排在后面的三个源不该再打出去',
+    );
+    expect(
+      runs.map((OnlineSearchRun<_FakeSession> run) => run.status),
+      everyElement(OnlineSearchRunStatus.loading),
     );
     expect(updates, 0);
   });
@@ -100,36 +97,40 @@ void main() {
     ];
     final _CountingRuntime runtime = _CountingRuntime(filters: defaults);
     final MihonManager manager = await _mountManager(runtime);
-    final List<MangaSourceSearchRun> runs = <MangaSourceSearchRun>[
-      MangaSourceSearchRun(const MihonGlobalSource(_row)),
-    ];
+    final List<OnlineSearchRun<MihonSourceSession>> runs =
+        <OnlineSearchRun<MihonSourceSession>>[
+          OnlineSearchRun<MihonSourceSession>(
+            session: MihonSourceSession.forRow(manager, _row),
+            name: _row.name,
+          ),
+        ];
 
-    await MangaGlobalSearchRunner(mihonManager: manager).search(
+    await searchOnlineSources<MihonSourceSession>(
       runs: runs,
       query: 'q',
       isCancelled: () => false,
-      onRunUpdated: () {},
+      onRunUpdated: (_) {},
     );
 
-    expect(runs.single.status, MangaSearchRunStatus.empty);
+    expect(runs.single.status, OnlineSearchRunStatus.empty);
     expect(runtime.filterFetches, 1, reason: '搜之前先 prepare() 取一次默认筛选');
     expect(runtime.searchedFilters, <List<MihonFilter>>[defaults]);
   });
 
-  test('isCloudflareError：类型化挑战包在 cause 链里也认（优化清单 manga-17d）', () {
+  test('isMihonCloudflareError：类型化挑战包在 cause 链里也认（优化清单 manga-17d）', () {
     final MihonCloudflareChallengeException challenge =
         MihonCloudflareChallengeException(Uri.parse('https://example.com'));
     // 类型化异常的文案里没有「Cloudflare」这个大小写形态，只按文案会落到 error。
     expect(challenge.toString().contains('Cloudflare'), isFalse);
-    expect(MangaGlobalSearchRunner.isCloudflareError(challenge), isTrue);
+    expect(isMihonCloudflareError(challenge), isTrue);
     expect(
-      MangaGlobalSearchRunner.isCloudflareError(
+      isMihonCloudflareError(
         MihonRuntimeException('SEARCH_FAILED', 'wrapped', cause: challenge),
       ),
       isTrue,
     );
     expect(
-      MangaGlobalSearchRunner.isCloudflareError(
+      isMihonCloudflareError(
         OnlineMangaUnavailable(
           OnlineMangaUnavailableReason.runtimeFailure,
           'wrapped',
@@ -139,25 +140,50 @@ void main() {
       isTrue,
     );
     expect(
-      MangaGlobalSearchRunner.isCloudflareError(
+      isMihonCloudflareError(
         const MihonRuntimeException('SOURCE_HTTP_500', 'Manga source failed'),
       ),
       isFalse,
     );
   });
 
-  test('isCloudflareError：按文案判型', () {
-    expect(
-      MangaGlobalSearchRunner.isCloudflareError(
-        Exception('blocked by Cloudflare'),
-      ),
-      isTrue,
-    );
-    expect(
-      MangaGlobalSearchRunner.isCloudflareError(Exception('timeout')),
-      isFalse,
-    );
+  test('isMihonCloudflareError：按文案判型', () {
+    expect(isMihonCloudflareError(Exception('blocked by Cloudflare')), isTrue);
+    expect(isMihonCloudflareError(Exception('timeout')), isFalse);
   });
+}
+
+OnlineSearchRun<_FakeSession> _run(
+  String name,
+  List<String> items, {
+  Object? error,
+  void Function()? onFetch,
+}) => OnlineSearchRun<_FakeSession>(
+  session: _FakeSession(items, error: error, onFetch: onFetch),
+  name: name,
+);
+
+class _FakeSession extends Fake implements OnlineSourceSession<String> {
+  _FakeSession(this.items, {this.error, this.onFetch});
+
+  final List<String> items;
+  final Object? error;
+  final void Function()? onFetch;
+  int fetches = 0;
+
+  @override
+  Future<void> prepare() async {}
+
+  @override
+  Future<OnlineBrowsePageResult<String>> fetch(
+    OnlineBrowseQuery query,
+    int page,
+  ) async {
+    fetches++;
+    onFetch?.call();
+    if (error case final Object error) throw error;
+    return (items: items, hasNextPage: false);
+  }
 }
 
 /// 建一个只装了 `pkg` 扩展的 [MihonManager]，运行时换成 [runtime]。
@@ -203,9 +229,7 @@ class _CountingRuntime extends Fake implements MihonRuntime {
   /// prepare() 取它（PR #4724），再原样交给 [search]。
   final List<MihonFilter> filters;
   int filterFetches = 0;
-  int searches = 0;
   final List<List<MihonFilter>> searchedFilters = <List<MihonFilter>>[];
-  void Function()? onSearch;
 
   @override
   Future<List<MihonFilter>> getFilters(
@@ -226,9 +250,7 @@ class _CountingRuntime extends Fake implements MihonRuntime {
     List<MihonFilter> filters = const <MihonFilter>[],
     List<MihonPreference> preferences = const <MihonPreference>[],
   }) async {
-    searches++;
     searchedFilters.add(filters);
-    onSearch?.call();
     return const MihonMangaPage(items: <MihonManga>[], hasNextPage: false);
   }
 

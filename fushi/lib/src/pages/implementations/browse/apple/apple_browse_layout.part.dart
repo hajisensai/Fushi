@@ -197,6 +197,31 @@ extension _AppleBrowseLayout on _BrowsePageState {
   }
 }
 
+/// Apple 外观的同级页面切换：macOS 档没有横滑手势，用交叉淡入
+/// （[_AppleBrowseFadeStack]）；iPhone / iPad 档交回可横滑的 [pagerBuilder]。
+class _AppleBrowseSections<T extends Object> extends StatelessWidget {
+  const _AppleBrowseSections({
+    required this.values,
+    required this.selected,
+    required this.pageBuilder,
+    required this.pagerBuilder,
+  });
+
+  final List<T> values;
+  final T selected;
+  final Widget Function(T value) pageBuilder;
+  final WidgetBuilder pagerBuilder;
+
+  @override
+  Widget build(BuildContext context) => fushiAppleUsesMacMetrics(context)
+      ? _AppleBrowseFadeStack<T>(
+          values: values,
+          selected: selected,
+          builder: pageBuilder,
+        )
+      : pagerBuilder(context);
+}
+
 /// macOS 档的切换：访问过的页面保活叠放（离屏的关焦点 / ticker、各给一份主滚动
 /// 控制器，同 [_BrowseTabKeepAlive]），选中页交叉淡入 + 4pt 上移
 /// （[FushiMotion.medium]；减弱动效下瞬间到位）。

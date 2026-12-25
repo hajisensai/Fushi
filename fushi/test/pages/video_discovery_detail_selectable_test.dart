@@ -101,7 +101,7 @@ void main() {
 
     // 用户点名的那一条：标题。改前它是裸 Text 且没有任何 SelectionArea 祖先。
     //
-    // 注意这里**不包含**横向人物条/相关作品条里的文字：它们是懒加载列表，按
+    // 注意这里**不包含**横向相关作品条里的文字：它是懒加载列表，按
     // flutter#119355 必须排除在选区之外（见下面的 flutter#119355 守卫）。
     for (final String text in <String>[
       '薬屋のひとりごと 第2期',
@@ -152,13 +152,13 @@ void main() {
 
       areaElement.visitChildren(visit);
 
-      // 防「零断言空转」：本页确实有懒加载列表（人物条 + 相关作品条），守卫若一条都
+      // 防「零断言空转」：本页确实有懒加载列表（相关作品条；演职员是竖排非懒加载），守卫若一条都
       // 没扫到，说明遍历写错了或页面结构变了，必须失败而不是静默通过。
       expect(
         lazyLists.length,
-        greaterThanOrEqualTo(2),
+        greaterThanOrEqualTo(1),
         reason:
-            '本页应当至少有人物条与相关作品条两条懒加载横向列表；'
+            '本页应当至少有相关作品这一条懒加载横向列表；'
             '一条都没扫到说明守卫已经空转，先修守卫',
       );
 
@@ -181,13 +181,18 @@ void main() {
   ) async {
     await pumpPage(tester);
 
-    // 人物条的文字仍然渲染在页面上……
-    expect(find.text('演员甲'), findsOneWidget);
+    // 相关作品条的文字仍然渲染在页面上……
+    expect(find.text('相关作品甲'), findsOneWidget);
     // ……但它拿不到任何 SelectionRegistrar，也就不会注册 Selectable。
     expect(
-      SelectionContainer.maybeOf(tester.element(find.text('演员甲'))),
+      SelectionContainer.maybeOf(tester.element(find.text('相关作品甲'))),
       isNull,
-      reason: '横向人物条是懒加载列表，必须整条排除在选区之外',
+      reason: '相关作品条是懒加载列表，必须整条排除在选区之外',
+    );
+    // 演职员是一次建好的竖排：人名可选可复制。
+    expect(
+      SelectionContainer.maybeOf(tester.element(find.text('演员甲'))),
+      isNotNull,
     );
   });
 

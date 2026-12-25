@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -13,15 +14,19 @@ import 'package:fushi/src/media/online/installed_online_source_row.dart'
     show onlineSourceLanguageLabel;
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
-import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiSearchFieldSize;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
+import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
@@ -73,16 +78,27 @@ class ExtensionCatalogHeaderRow<C> extends ExtensionCatalogListRow<C> {
   final bool expanded;
 }
 
+/// 「可更新」组的标题：排在所有仓库之前。
+class ExtensionCatalogUpdatesRow<C> extends ExtensionCatalogListRow<C> {
+  const ExtensionCatalogUpdatesRow({required this.count});
+
+  final int count;
+}
+
 class ExtensionCatalogEntryRow<C> extends ExtensionCatalogListRow<C> {
   const ExtensionCatalogEntryRow(this.entry);
 
   final ExtensionCatalogEntry<C> entry;
 }
 
-/// 把 [entries]（已按 [visibleExtensionCatalog] 筛选）按仓库分组：先按 [stores]
+/// 目录里的排序：下载量（默认）/ 名称。
+enum ExtensionCatalogSort { downloads, name }
+
+/// 把 [entries]（已按 [visibleExtensionCatalog] 筛选）排成一张行表：[updates] 里的扩展
+/// 单独成「可更新」一组排最前、不再在仓库组里重复；其余按仓库分组，先按 [stores]
 /// 的顺序发（顺序是用户排的），再兜底发仓库表里已经没有的孤儿分组（仓库刚被删，
 /// 条目不能凭空消失）；收起的仓库只贡献一行表头。组内按公开下载量降序
-/// （[sortExtensionsByDownloads]，没有数据的排最后、同档按名字）——下载量来自各
+/// （[sortExtensionsByDownloads]，没有数据的排最后、同档按名字；[sort] 可改按名称）——下载量来自各
 /// 仓库自己的 release 页，跨仓库横比没有意义。
 ///
 /// **不要**改回「每个仓库一个 Column / ExpansionTile」：1900+ 扩展塞进 Column 会
@@ -91,15 +107,35 @@ List<ExtensionCatalogListRow<C>> buildExtensionCatalogRows<C>({
   required List<ExtensionStoreEntry> stores,
   required List<ExtensionCatalogEntry<C>> entries,
   required bool Function(String indexUrl, int count) expanded,
+  Set<String> updates = const <String>{},
+  ExtensionCatalogSort sort = ExtensionCatalogSort.downloads,
 }) {
+  List<ExtensionCatalogEntry<C>> sorted(List<ExtensionCatalogEntry<C>> group) =>
+      sortExtensionsByDownloads<ExtensionCatalogEntry<C>>(
+        group,
+        // 按名称 = 下载量一律当没有，只剩同档的名字序。
+        downloads: (ExtensionCatalogEntry<C> e) =>
+            sort == ExtensionCatalogSort.name ? null : e.downloadCount,
+        name: (ExtensionCatalogEntry<C> e) => e.name,
+      );
+  final List<ExtensionCatalogEntry<C>> updating = <ExtensionCatalogEntry<C>>[
+    for (final ExtensionCatalogEntry<C> entry in entries)
+      if (updates.contains(entry.id)) entry,
+  ];
   final Map<String, List<ExtensionCatalogEntry<C>>> byStore =
       <String, List<ExtensionCatalogEntry<C>>>{};
   for (final ExtensionCatalogEntry<C> entry in entries) {
+    if (updates.contains(entry.id)) continue;
     byStore
         .putIfAbsent(entry.storeUrl, () => <ExtensionCatalogEntry<C>>[])
         .add(entry);
   }
-  final List<ExtensionCatalogListRow<C>> rows = <ExtensionCatalogListRow<C>>[];
+  final List<ExtensionCatalogListRow<C>> rows = <ExtensionCatalogListRow<C>>[
+    if (updating.isNotEmpty)
+      ExtensionCatalogUpdatesRow<C>(count: updating.length),
+    for (final ExtensionCatalogEntry<C> entry in sorted(updating))
+      ExtensionCatalogEntryRow<C>(entry),
+  ];
   void emit(String indexUrl, String label) {
     final List<ExtensionCatalogEntry<C>>? group = byStore.remove(indexUrl);
     if (group == null || group.isEmpty) return;
@@ -113,12 +149,7 @@ List<ExtensionCatalogListRow<C>> buildExtensionCatalogRows<C>({
       ),
     );
     if (!isExpanded) return;
-    for (final ExtensionCatalogEntry<C> entry
-        in sortExtensionsByDownloads<ExtensionCatalogEntry<C>>(
-          group,
-          downloads: (ExtensionCatalogEntry<C> e) => e.downloadCount,
-          name: (ExtensionCatalogEntry<C> e) => e.name,
-        )) {
+    for (final ExtensionCatalogEntry<C> entry in sorted(group)) {
       rows.add(ExtensionCatalogEntryRow<C>(entry));
     }
   }
@@ -173,24 +204,36 @@ Future<void> promptAddExtensionStore(
     fieldKey: ValueKey<String>('${keyPrefix}_store_url_field'),
   );
   if (!context.mounted || url == null || url.trim().isEmpty) return;
+  await _addStoreUrl(context, host, url, trustWarning: trustWarning);
+}
+
+/// 明文 http 确认 → [OnlineSourceHost.addStore]，失败弹错误详情；返回是否加上了。
+Future<bool> _addStoreUrl(
+  BuildContext context,
+  OnlineSourceHost<Object?, Object?> host,
+  String url, {
+  required String trustWarning,
+}) async {
   final bool? allowInsecure = await _approveInsecureStore(
     context,
     url,
     trustWarning: trustWarning,
   );
-  if (allowInsecure == null || !context.mounted) return;
+  if (allowInsecure == null || !context.mounted) return false;
   try {
     await host.addStore(url, allowInsecure: allowInsecure);
+    return true;
   } on Object catch (error) {
     if (context.mounted) _showHostError(context, error);
+    return false;
   }
 }
 
 /// 在线源扩展的「仓库」与「扩展目录」两节（漫画 / 视频 / 小说共用），**返回
 /// sliver**，由外层 `CustomScrollView` 消费。
 ///
-/// 仓库增改删（明文 http 统一要确认）、仓库卡状态、目录筛选（仓库 / 语言 / 搜索 /
-/// 最低下载量）、按仓库分组折叠、批量安装 / 一键更新、只在本机的已装扩展、读失败
+/// 仓库增改删（明文 http 统一要确认）、仓库状态、目录筛选与排序（仓库 / 语言 / 搜索 /
+/// 最低下载量）、「可更新」排最前、按仓库分组折叠、批量安装 / 全部更新、只在本机的已装扩展、读失败
 /// 态全在这里只写一份；宿主专属的只剩目录条目卡（[catalogTile]：Mihon 的源列表 /
 /// 预览 / 签名确认，LNReader 的插件卡）、本机条目卡（[localOnlyTile]）和额外目录
 /// 动作（[catalogActions]：Mihon 的导入 APK）。
@@ -207,7 +250,6 @@ class OnlineExtensionsSection<C, I> extends StatefulWidget {
     required this.showStores,
     required this.showCatalog,
     required this.trustWarning,
-    required this.searchHint,
     required this.storesEmptyIcon,
     required this.storesEmptyMessage,
     required this.catalogTile,
@@ -233,7 +275,6 @@ class OnlineExtensionsSection<C, I> extends StatefulWidget {
 
   /// 「添加仓库」输入框上方的提示；null 不显示。
   final String? addStoreWarning;
-  final String searchHint;
   final IconData storesEmptyIcon;
   final String storesEmptyMessage;
 
@@ -242,6 +283,7 @@ class OnlineExtensionsSection<C, I> extends StatefulWidget {
     BuildContext context,
     ExtensionCatalogEntry<C> entry,
     InstalledExtensionEntry<I>? installed,
+    ({int index, int count}) place,
   )
   catalogTile;
 
@@ -250,11 +292,12 @@ class OnlineExtensionsSection<C, I> extends StatefulWidget {
   final Widget Function(
     BuildContext context,
     InstalledExtensionEntry<I> installed,
+    ({int index, int count}) place,
   )
   localOnlyTile;
 
-  /// 目录按钮行上的「扩展仓库」入口（push 仓库管理页）；null 不显示。页头那颗
-  /// 同动作的图标没有字，新用户认不出来。
+  /// 工具行尾的「扩展仓库」入口（push 仓库管理页）；null 不显示——「浏览 › 在线源」的
+  /// 左栏自己就有「仓库」一段。
   final VoidCallback? onOpenStores;
 
   /// 接在「扩展仓库」后面的宿主专属目录动作。
@@ -288,6 +331,7 @@ class _OnlineExtensionsSectionState<C, I>
 
   /// 「最低下载量」筛选的当前档位（0 = 不筛）。
   int _minDownloads = 0;
+  ExtensionCatalogSort _sort = ExtensionCatalogSort.downloads;
 
   /// 批量安装 / 一键更新进行中：按钮置灰，防止连点重复排队。
   bool _bulkRunning = false;
@@ -353,7 +397,7 @@ class _OnlineExtensionsSectionState<C, I>
       title: t.mihon_store_edit,
       confirmLabel: t.mihon_store_edit,
       initial: store.indexUrl,
-      fieldKey: ValueKey<String>('${_prefix}_store_url_field'),
+      fieldKey: ValueKey<String>('${_prefix}_store_edit_field'),
     );
     if (!mounted ||
         url == null ||
@@ -388,6 +432,15 @@ class _OnlineExtensionsSectionState<C, I>
     if (!confirmed) return;
     try {
       await _host.removeStore(store.indexUrl);
+    } on Object catch (error) {
+      _showError(error);
+    }
+  }
+
+  /// 只刷新一个仓库。
+  Future<void> _refreshStore(ExtensionStoreEntry store) async {
+    try {
+      await _host.refreshStore(store.indexUrl);
     } on Object catch (error) {
       _showError(error);
     }
@@ -444,18 +497,22 @@ class _OnlineExtensionsSectionState<C, I>
 
   // ── 批量 ────────────────────────────────────────────────────────────────
 
-  /// 把当前筛选结果里**还没装**的扩展一次装完。只装未安装的：升级会换掉正在用
-  /// 的源的代码，那必须是逐条的、看得见版本号的决定。
-  Future<void> _bulkInstall() async {
+  /// 仓库 [indexUrl] 里符合当前筛选、**还没装**的扩展。
+  List<ExtensionCatalogEntry<C>> _bulkTargets(String indexUrl) {
     final Set<String> installed = <String>{
       for (final InstalledExtensionEntry<I> e in _host.installedExtensions)
         e.id,
     };
-    final List<ExtensionCatalogEntry<C>> targets = _filteredCatalog()
-        .where(
-          (ExtensionCatalogEntry<C> entry) => !installed.contains(entry.id),
-        )
-        .toList(growable: false);
+    return <ExtensionCatalogEntry<C>>[
+      for (final ExtensionCatalogEntry<C> entry in _filteredCatalog())
+        if (entry.storeUrl == indexUrl && !installed.contains(entry.id)) entry,
+    ];
+  }
+
+  /// 把 [indexUrl] 这一组里**还没装**的扩展一次装完。只装未安装的：升级会换掉正在用
+  /// 的源的代码，那必须是逐条的、看得见版本号的决定。
+  Future<void> _bulkInstall(String indexUrl) async {
+    final List<ExtensionCatalogEntry<C>> targets = _bulkTargets(indexUrl);
     if (targets.isEmpty) {
       unawaited(
         showExtensionBulkNothing(
@@ -592,100 +649,65 @@ class _OnlineExtensionsSectionState<C, I>
     );
   }
 
-  /// 两节同在时顶部的动作行：刷新 + 添加仓库。
-  Widget _storeActions() {
-    final bool busy = _host.loading;
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Wrap(
-        alignment: WrapAlignment.end,
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          FushiTextButton.icon(
-            key: ValueKey<String>('${_prefix}_extension_refresh'),
-            onPressed: busy ? null : _refresh,
-            icon: const FushiIcon(FushiIcons.refresh),
-            label: Text(t.mihon_store_refresh),
-          ),
-          FushiOutlinedButton.icon(
-            onPressed: busy ? null : _addStore,
-            icon: const FushiIcon(FushiIcons.link),
-            label: Text(t.mihon_store_add),
-          ),
-        ],
+  /// 工具行尾的图标动作：扩展仓库（宿主不能就地切节时）+ 宿主专属的（导入 APK）。
+  List<Widget> _catalogActions() => <Widget>[
+    for (final ExtensionCatalogAction action in <ExtensionCatalogAction>[
+      ...widget.catalogActions,
+      if (widget.onOpenStores case final VoidCallback openStores)
+        ExtensionCatalogAction(
+          key: ValueKey<String>('${_prefix}_extension_open_stores'),
+          onPressed: openStores,
+          icon: FushiIcons.storage,
+          label: t.online_sources_stores_manage,
+        ),
+    ])
+      FushiIconButton(
+        key: action.key,
+        icon: action.icon,
+        size: 22,
+        tooltip: action.label,
+        enabled: action.onPressed != null,
+        onTap: action.onPressed,
       ),
+  ];
+
+  /// 没有仓库时的空态：说明 + 出口。[withAdd] = 页面上没有就地添加的地址栏。
+  Widget _emptyStores({required bool withAdd}) {
+    final List<Widget> actions = <Widget>[
+      if (withAdd)
+        FushiFilledButton.icon(
+          onPressed: _host.loading ? null : _addStore,
+          icon: const FushiIcon(FushiIcons.add),
+          label: Text(t.mihon_store_add),
+        ),
+      ...widget.storesEmptyActions,
+    ];
+    return FushiPlaceholderMessage(
+      icon: widget.storesEmptyIcon,
+      message: t.online_stores_empty_title,
+      detail: widget.storesEmptyMessage,
+      detailMaxLines: null,
+      action: actions.isEmpty
+          ? null
+          : Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: actions,
+            ),
     );
   }
 
-  List<ExtensionCatalogAction> _catalogActions() => <ExtensionCatalogAction>[
-    if (widget.onOpenStores case final VoidCallback openStores)
-      ExtensionCatalogAction(
-        key: ValueKey<String>('${_prefix}_extension_open_stores'),
-        onPressed: openStores,
-        icon: FushiIcons.hub,
-        label: t.online_sources_stores_manage,
-      ),
-    ...widget.catalogActions,
-  ];
-
-  /// 没有仓库时的空态：添加仓库 + 宿主额外出口（统一占位，MD3 中性分组卡 /
-  /// Apple ContentUnavailableView）。
-  Widget _emptyStores() => FushiPlaceholderMessage(
-    icon: widget.storesEmptyIcon,
-    iconSize: 48,
-    message: widget.storesEmptyMessage,
-    action: Wrap(
-      spacing: 12,
-      runSpacing: 8,
-      alignment: WrapAlignment.center,
-      children: <Widget>[
-        FushiFilledButton.icon(
-          onPressed: _host.loading ? null : _addStore,
-          icon: const FushiIcon(FushiIcons.link),
-          label: Text(t.mihon_store_add),
-        ),
-        ...widget.storesEmptyActions,
-      ],
-    ),
-  );
-
   Widget _storesSliver() {
     final List<ExtensionStoreEntry> stores = _host.extensionStores;
-    final List<ExtensionCatalogEntry<C>> catalog = _host.extensionCatalog;
+    final Map<String, int> counts = <String, int>{};
+    for (final ExtensionCatalogEntry<C> entry in _host.extensionCatalog) {
+      counts.update(entry.storeUrl, (int n) => n + 1, ifAbsent: () => 1);
+    }
     return SliverList.builder(
       itemCount: stores.length,
       itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int index) {
         final ExtensionStoreEntry store = stores[index];
-        final int count = catalog
-            .where((ExtensionCatalogEntry<C> e) => e.storeUrl == store.indexUrl)
-            .length;
-        // 「请求成功但目录为空」以前是一条完全无声的路径（BUG-1805）。判据必须
-        // 带上「不在刷新中」：目录是纯内存的，进程重启后要等刷新，刷新窗口里给
-        // 每张正常仓库卡挂「返回 0 个扩展」会把用户推去改一个没问题的地址。
-        final bool returnedNothing =
-            store.enabled &&
-            !_host.loading &&
-            store.lastError == null &&
-            count == 0;
-        final ExtensionStoreStatus? status = switch ((
-          store.lastError,
-          returnedNothing,
-        )) {
-          (final String error, _) => (text: error, tone: FushiStatusTone.error),
-          (null, true) => (
-            text: t.mihon_store_zero_extensions,
-            tone: FushiStatusTone.warning,
-          ),
-          // 刷新中 / 停用的仓库没有可信的条数，只显示地址。
-          (null, false) when count > 0 => (
-            text: t.mihon_store_extension_count(count: count),
-            tone: null,
-          ),
-          (null, false) => null,
-        };
-        // 仓库列表整段读作一个分组（MD3 分段 / Apple inset grouped）。
         return ExtensionStoreTile(
           index: index,
           count: stores.length,
@@ -693,8 +715,18 @@ class _OnlineExtensionsSectionState<C, I>
           menuKey: ValueKey<String>('${_prefix}_store_menu_${store.indexUrl}'),
           name: store.name,
           url: store.indexUrl,
-          status: status,
+          status: _storeStatus(context, store, counts[store.indexUrl] ?? 0),
           actions: <ExtensionStoreRowAction>[
+            ExtensionStoreRowAction(
+              key: ValueKey<String>(
+                '${_prefix}_store_refresh_${store.indexUrl}',
+              ),
+              label: t.mihon_store_refresh,
+              icon: FushiIcons.refresh,
+              onTap: _host.loading || !store.enabled
+                  ? null
+                  : () => unawaited(_refreshStore(store)),
+            ),
             extensionStoreCopyAction(store.indexUrl),
             ExtensionStoreRowAction(
               label: t.mihon_store_edit,
@@ -713,113 +745,236 @@ class _OnlineExtensionsSectionState<C, I>
     );
   }
 
-  /// 「仓库」页（「扩展仓库」动作 push 出的子页）：限宽居中的一列——顶部刷新 /
-  /// 添加仓库、信任提示、加载条、仓库列表。
-  Widget _buildStorePage() {
-    final bool loading = _host.loading;
-    return ExtensionStorePageSliver(
-      slivers: <Widget>[
-        SliverToBoxAdapter(
-          child: ExtensionStoreToolbar(
-            refreshLabel: t.mihon_store_refresh,
-            addLabel: t.mihon_store_add,
-            onRefresh: loading ? null : _refresh,
-            onAdd: loading ? null : _addStore,
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: FushiInlineNotice(
-              severity: FushiNoticeSeverity.warning,
-              icon: FushiIcons.shield,
-              message: widget.trustWarning,
-            ),
-          ),
-        ),
-        // 加载条占一条固定高度的槽：刷新开始 / 结束时列表不上下跳。
-        SliverToBoxAdapter(
-          child: SizedBox(
-            height: 20,
-            child: Center(
-              child: loading
-                  ? const FushiLinearProgressIndicator()
-                  : const SizedBox.shrink(),
-            ),
-          ),
-        ),
-        if (_host.loadError != null)
-          SliverToBoxAdapter(child: OnlineHostLoadErrorNotice(host: _host))
-        else if (_host.extensionStores.isEmpty)
-          SliverToBoxAdapter(child: _emptyStores())
-        else
-          _storesSliver(),
-      ],
-    );
+  /// 仓库行的状态：刷新错误 / 返回了 0 个扩展 / 「1,412 个扩展 · 今天 08:10 刷新」。
+  ExtensionStoreStatus? _storeStatus(
+    BuildContext context,
+    ExtensionStoreEntry store,
+    int count,
+  ) {
+    if (store.lastError case final String error) {
+      return (text: error, tone: FushiStatusTone.error);
+    }
+    // 「请求成功但目录为空」以前是一条完全无声的路径（BUG-1805）。判据必须带上「不在
+    // 刷新中」：目录是纯内存的，进程重启后要等刷新，刷新窗口里给每张正常仓库挂「返回
+    // 0 个扩展」会把用户推去改一个没问题的地址。
+    if (count == 0 && store.enabled && !_host.loading) {
+      return (
+        text: t.mihon_store_zero_extensions,
+        tone: FushiStatusTone.warning,
+      );
+    }
+    final String text = <String>[
+      // 刷新中 / 停用的仓库没有可信的条数。
+      if (count > 0) t.mihon_store_extension_count(count: count),
+      if (store.lastSyncAt case final int at)
+        t.online_store_refreshed_at(time: _syncTime(context, at)),
+    ].join(' · ');
+    return text.isEmpty ? null : (text: text, tone: null);
   }
 
+  /// 「今天 08:10」「昨天 21:30」「2026/12/3」。
+  static String _syncTime(BuildContext context, int milliseconds) {
+    final DateTime at = DateTime.fromMillisecondsSinceEpoch(milliseconds);
+    final DateTime now = DateTime.now();
+    final MaterialLocalizations l10n = MaterialLocalizations.of(context);
+    final String clock = l10n.formatTimeOfDay(
+      TimeOfDay.fromDateTime(at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    final int days = DateTime.utc(
+      now.year,
+      now.month,
+      now.day,
+    ).difference(DateTime.utc(at.year, at.month, at.day)).inDays;
+    return switch (days) {
+      0 => '${t.home_today} $clock',
+      1 => '${t.home_yesterday} $clock',
+      _ => l10n.formatCompactDate(at),
+    };
+  }
+
+  Widget _storeAddBar() => ExtensionStoreAddBar(
+    keyPrefix: _prefix,
+    onAdd: _host.loading
+        ? null
+        : (String url) => _addStoreUrl(
+            context,
+            _host,
+            url,
+            trustWarning: widget.trustWarning,
+          ),
+    onRefresh: _host.loading ? null : _refresh,
+  );
+
+  /// 「仓库」节：就地添加的地址栏、信任提示、仓库列表。
+  Widget _buildStorePage() => SliverMainAxisGroup(
+    slivers: <Widget>[
+      SliverToBoxAdapter(child: _storeAddBar()),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 14, bottom: 14),
+          child: DefaultTextStyle.merge(
+            style: context.fushiType.bodyMedium.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 2,
+              children: <Widget>[
+                Text(t.online_store_hint),
+                Text(widget.trustWarning),
+              ],
+            ),
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(child: _loadingSlot(_host.loading)),
+      if (_host.loadError != null)
+        SliverToBoxAdapter(child: OnlineHostLoadErrorNotice(host: _host))
+      else if (_host.extensionStores.isEmpty)
+        SliverToBoxAdapter(child: _emptyStores(withAdd: false))
+      else
+        _storesSliver(),
+    ],
+  );
+
   /// [languageLabels]：语言比较键 → 显示写法（选项值是键，显示用写法）。
-  Widget _buildFilters(Map<String, String> languageLabels) {
+  Widget _buildToolbar(Map<String, String> languageLabels) {
     // 只列出目录里真有扩展的仓库：停用 / 刷新失败的仓库选了也是空表。
     final Set<String> storesWithEntries = <String>{
       for (final ExtensionCatalogEntry<C> entry in _host.extensionCatalog)
         entry.storeUrl,
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        ExtensionCatalogActions(
-          keyPrefix: '${_prefix}_extension',
-          onBulkInstall: _host.loading || _bulkRunning
-              ? null
-              : () => unawaited(_bulkInstall()),
-          onUpdateAll: _host.loading || _bulkRunning
-              ? null
-              : () => unawaited(_updateAll()),
-          updateCount: _host.extensionUpdates.length,
-          extra: _catalogActions(),
+    final List<ExtensionStoreEntry> stores = <ExtensionStoreEntry>[
+      for (final ExtensionStoreEntry store in _host.extensionStores)
+        if (storesWithEntries.contains(store.indexUrl)) store,
+    ];
+    final List<String> languages = languageLabels.keys.toList()..sort();
+    final String store = _effectiveStore();
+    final String p = '${_prefix}_extension';
+    return FushiFilterToolbar(
+      filterButtonKey: ValueKey<String>('${p}_filters'),
+      searchBuilder: (List<Widget> trailing) => FushiSearchBar(
+        fieldKey: ValueKey<String>('${p}_search_field'),
+        size: FushiSearchFieldSize.page,
+        controller: _searchController,
+        hintText: t.online_extensions_search_in(
+          n: _host.extensionCatalog.length,
         ),
-        const SizedBox(height: 12),
-        MangaExtensionFilters(
-          keyPrefix: '${_prefix}_extension',
-          stores: <ExtensionFilterOption<String>>[
-            for (final ExtensionStoreEntry store in _host.extensionStores)
-              if (storesWithEntries.contains(store.indexUrl))
-                (
-                  value: store.indexUrl,
-                  label: store.name.isEmpty
-                      ? mangaSourceHostLabel(store.indexUrl)
-                      : store.name,
+        trailing: trailing,
+        onQueryChanged: (String value) => setState(() => _searchQuery = value),
+      ),
+      filters: <FushiInlineFilter>[
+        if (stores.length > 1)
+          FushiInlineFilter(
+            key: ValueKey<String>('${p}_store_filter'),
+            title: t.media_import_segment_stores,
+            allLabel: t.extension_filter_all_stores,
+            allKey: ValueKey<String>('${p}_store_*'),
+            options: <FushiInlineFilterOption>[
+              for (final ExtensionStoreEntry entry in stores)
+                FushiInlineFilterOption(
+                  key: ValueKey<String>('${p}_store_${entry.indexUrl}'),
+                  value: entry.indexUrl,
+                  label: entry.name.isEmpty
+                      ? mangaSourceHostLabel(entry.indexUrl)
+                      : entry.name,
+                ),
+            ],
+            value: store == '*' ? null : store,
+            onChanged: (String? value) => setState(() => _store = value ?? '*'),
+          ),
+        if (languages.isNotEmpty)
+          FushiInlineFilter(
+            key: ValueKey<String>('${p}_language_filter'),
+            title: t.mihon_extension_language_filter,
+            allLabel: t.mihon_extension_language_all,
+            allKey: ValueKey<String>('${p}_language_*'),
+            options: <FushiInlineFilterOption>[
+              for (final String key in languages)
+                FushiInlineFilterOption(
+                  key: ValueKey<String>('${p}_language_$key'),
+                  value: key,
+                  label: onlineSourceLanguageLabel(languageLabels[key] ?? key),
+                ),
+            ],
+            value: _language == '*' ? null : _language,
+            onChanged: (String? value) =>
+                setState(() => _language = value ?? '*'),
+          ),
+        FushiInlineFilter(
+          key: ValueKey<String>('${p}_min_downloads'),
+          title: t.mihon_extension_min_downloads,
+          allLabel: t.mihon_extension_min_downloads_any,
+          allKey: ValueKey<String>('${p}_min_downloads_0'),
+          options: <FushiInlineFilterOption>[
+            for (final int option in kExtensionMinDownloadOptions)
+              if (option != 0)
+                FushiInlineFilterOption(
+                  key: ValueKey<String>('${p}_min_downloads_$option'),
+                  value: '$option',
+                  label: '≥ ${formatExtensionDownloadCount(option)}',
                 ),
           ],
-          selectedStore: _effectiveStore(),
-          onStoreChanged: (String value) => setState(() => _store = value),
-          languages: languageLabels.keys.toList()..sort(),
-          languageLabelOf: (String key) =>
-              onlineSourceLanguageLabel(languageLabels[key] ?? key),
-          selectedLanguage: _language,
-          languageLabel: t.mihon_extension_language_filter,
-          allLanguagesLabel: t.mihon_extension_language_all,
-          searchHint: widget.searchHint,
-          searchController: _searchController,
-          searchQuery: _searchQuery,
-          onLanguageChanged: (String value) =>
-              setState(() => _language = value),
-          onSearchChanged: (String value) =>
-              setState(() => _searchQuery = value),
-          onSearchCleared: () {
-            _searchController.clear();
-            setState(() => _searchQuery = '');
-          },
-          extraFilters: <Widget>[
-            ExtensionMinDownloadsFilter(
-              keyPrefix: '${_prefix}_extension',
-              minDownloads: _minDownloads,
-              onMinDownloadsChanged: (int value) =>
-                  setState(() => _minDownloads = value),
-            ),
+          value: _minDownloads == 0 ? null : '$_minDownloads',
+          onChanged: (String? value) => setState(
+            () => _minDownloads = value == null ? 0 : int.parse(value),
+          ),
+        ),
+        FushiInlineFilter(
+          key: ValueKey<String>('${p}_sort'),
+          title: t.online_extensions_sort,
+          options: <FushiInlineFilterOption>[
+            for (final ExtensionCatalogSort sort in ExtensionCatalogSort.values)
+              FushiInlineFilterOption(
+                key: ValueKey<String>('${p}_sort_${sort.name}'),
+                value: sort.name,
+                label: switch (sort) {
+                  ExtensionCatalogSort.downloads =>
+                    t.online_extensions_sort_downloads,
+                  ExtensionCatalogSort.name => t.sort_title,
+                },
+              ),
           ],
+          value: _sort.name,
+          onChanged: (String? value) => setState(
+            () => _sort = value == null
+                ? _sort
+                : ExtensionCatalogSort.values.byName(value),
+          ),
+        ),
+      ],
+      trailing: _catalogActions(),
+      compactTrailing: _catalogActions(),
+    );
+  }
+
+  /// 仓库分组标题：名称 + 「日语 · 86 个扩展」+ 批量安装；点标题收起 / 展开。
+  Widget _storeHeader(
+    ExtensionCatalogHeaderRow<C> header,
+    Map<String, String> languageLabels, {
+    required bool first,
+  }) {
+    final bool idle = !_host.loading && !_bulkRunning;
+    return FushiFlatGroupHeader(
+      title: header.label,
+      note: <String>[
+        if (_language != '*')
+          onlineSourceLanguageLabel(languageLabels[_language] ?? _language),
+        t.mihon_store_extension_count(count: header.count),
+      ].join(' · '),
+      first: first,
+      // 搜索态是强制展开的，这时点标题没有意义。
+      expanded: _searchQuery.trim().isNotEmpty ? null : header.expanded,
+      onToggle: () => _toggleStore(header.indexUrl, header.count),
+      toggleKey: ValueKey<String>('$_prefix-store-group-${header.indexUrl}'),
+      actions: <FushiFlatHeaderAction>[
+        FushiFlatHeaderAction(
+          key: ValueKey<String>(
+            '${_prefix}_extension_bulk_install_${header.indexUrl}',
+          ),
+          label: t.mihon_extension_bulk_install,
+          onTap: idle ? () => unawaited(_bulkInstall(header.indexUrl)) : null,
         ),
       ],
     );
@@ -847,6 +1002,11 @@ class _OnlineExtensionsSectionState<C, I>
       stores: _host.extensionStores,
       entries: visible,
       expanded: _storeExpanded,
+      updates: <String>{
+        for (final ExtensionCatalogEntry<C> entry in _host.extensionUpdates)
+          entry.id,
+      },
+      sort: _sort,
     );
     // 只在本机的扩展不属于任何仓库：选了某个仓库时它们不在「当前看到的那批」里。
     final bool allStores = _effectiveStore() == '*';
@@ -871,69 +1031,67 @@ class _OnlineExtensionsSectionState<C, I>
         _language != '*' ||
         !allStores ||
         _minDownloads > 0;
-    final List<ExtensionCatalogAction> actions = _catalogActions();
     return <Widget>[
-      if (catalog.isNotEmpty || installed.isNotEmpty)
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: _buildFilters(languageLabels),
-          ),
-        )
-      else if (actions.isNotEmpty)
-        // 有仓库但目录一个扩展都没取到（刷新失败 / 仓库为空）：没有筛选区可挂，
-        // 目录动作单独成行，入口不丢。
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                for (final ExtensionCatalogAction action in actions)
-                  FushiFilledButton.tonalIcon(
-                    key: action.key,
-                    size: FushiButtonSize.s,
-                    onPressed: action.onPressed,
-                    icon: FushiIcon(action.icon),
-                    label: Text(action.label),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+      // 有仓库但目录一个扩展都没取到（刷新失败 / 仓库为空）时工具行照样在：导入本地
+      // 扩展、去仓库的入口不丢。
+      SliverToBoxAdapter(child: _buildToolbar(languageLabels)),
       ExtensionCatalogSliver(
         isHeader: <bool>[
           for (final ExtensionCatalogListRow<C> row in rows)
-            row is ExtensionCatalogHeaderRow<C>,
+            row is! ExtensionCatalogEntryRow<C>,
         ],
-        itemBuilder: (BuildContext context, int index) => switch (rows[index]) {
-          final ExtensionCatalogHeaderRow<C> header =>
-            ExtensionStoreGroupHeader(
-              keyPrefix: _prefix,
-              indexUrl: header.indexUrl,
-              label: header.label,
-              count: header.count,
-              expanded: header.expanded,
-              // 搜索态是强制展开的，这时点表头没有意义。
-              onTap: _searchQuery.trim().isNotEmpty
-                  ? null
-                  : () => _toggleStore(header.indexUrl, header.count),
-            ),
-          final ExtensionCatalogEntryRow<C> row => widget.catalogTile(
-            context,
-            row.entry,
-            installedById[row.entry.id],
+        itemBuilder:
+            (
+              BuildContext context,
+              int index,
+              ({int index, int count}) place,
+            ) => switch (rows[index]) {
+              final ExtensionCatalogUpdatesRow<C> header =>
+                FushiFlatGroupHeader(
+                  key: ValueKey<String>('${_prefix}_extension_updates_group'),
+                  title: t.extension_update_available,
+                  note: t.mihon_store_extension_count(count: header.count),
+                  first: true,
+                  actions: <FushiFlatHeaderAction>[
+                    FushiFlatHeaderAction(
+                      key: ValueKey<String>('${_prefix}_extension_update_all'),
+                      label: t.mihon_extension_update_all,
+                      onTap: _host.loading || _bulkRunning
+                          ? null
+                          : () => unawaited(_updateAll()),
+                    ),
+                  ],
+                ),
+              final ExtensionCatalogHeaderRow<C> header => _storeHeader(
+                header,
+                languageLabels,
+                first: index == 0,
+              ),
+              final ExtensionCatalogEntryRow<C> row => widget.catalogTile(
+                context,
+                row.entry,
+                installedById[row.entry.id],
+                place,
+              ),
+            },
+      ),
+      if (localOnly.isNotEmpty) ...<Widget>[
+        SliverToBoxAdapter(
+          child: FushiFlatGroupHeader(
+            title: t.online_extensions_local_header,
+            note: t.mihon_store_extension_count(count: localOnly.length),
           ),
-        },
-      ),
-      ExtensionCatalogSliver(
-        isHeader: List<bool>.filled(localOnly.length, false),
-        itemBuilder: (BuildContext context, int index) =>
-            widget.localOnlyTile(context, localOnly[index]),
-      ),
+        ),
+        ExtensionCatalogSliver(
+          isHeader: List<bool>.filled(localOnly.length, false),
+          itemBuilder:
+              (
+                BuildContext context,
+                int index,
+                ({int index, int count}) place,
+              ) => widget.localOnlyTile(context, localOnly[index], place),
+        ),
+      ],
       // 搜索 / 筛选后一条都不剩：统一占位（M3E 色块图标 + 弹入）。
       if (filtering && visible.isEmpty && localOnly.isEmpty)
         SliverToBoxAdapter(
@@ -960,14 +1118,14 @@ class _OnlineExtensionsSectionState<C, I>
     }
     final bool empty =
         _host.extensionStores.isEmpty && _host.installedExtensions.isEmpty;
-    // 进场窗口按筛选维度重开：换仓库 / 语言 / 下载量门槛时新的一屏也错峰进场；
-    // 搜索逐字输入不重播。
+    // 进场窗口按筛选维度重开：换仓库 / 语言 / 下载量门槛 / 排序时新的一屏也错峰
+    // 进场；搜索逐字输入不重播。
     return FushiEntranceScope(
-      replayKey: (_language, _store, _minDownloads),
+      replayKey: (_language, _store, _minDownloads, _sort),
       child: SliverMainAxisGroup(
         slivers: <Widget>[
           if (stores && widget.storeToolbar)
-            SliverToBoxAdapter(child: _storeActions()),
+            SliverToBoxAdapter(child: _storeAddBar()),
           SliverToBoxAdapter(child: _loadingSlot(_host.loading)),
           if (_host.loadError != null)
             // 状态没读出来：目录每一行的「已装 / 可更新」都对着空占位算，装 / 卸
@@ -977,11 +1135,22 @@ class _OnlineExtensionsSectionState<C, I>
             if (widget.fillEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: Center(child: _emptyStores()),
+                child: Center(child: _emptyStores(withAdd: true)),
               )
             else
-              SliverToBoxAdapter(child: _emptyStores())
-          else ...<Widget>[if (stores) _storesSliver(), ..._buildCatalog()],
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: _emptyStores(withAdd: true),
+                ),
+              )
+          else ...<Widget>[
+            if (stores) ...<Widget>[
+              _storesSliver(),
+              const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            ],
+            ..._buildCatalog(),
+          ],
         ],
       ),
     );

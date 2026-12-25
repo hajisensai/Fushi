@@ -5,11 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/extension_management_tile.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_web_login.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_installed_sources_section.dart';
 import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
+import 'package:fushi/src/media/online/online_source_notice.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -19,12 +22,13 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 列表机制（搜索 / 筛选 / 置顶分组 / 拖拽重排 / 空态 / 读失败态）全在共用的
 /// [OnlineInstalledSourcesSection]；这里只剩 LNReader 自己的东西：一个插件就是
 /// 一个源（`G == T`），行尾「⋯」菜单里的登录、「合并段内换行」与清插件存储。
-/// LNReader 插件没有偏好面，所以没有常驻的「来源偏好」按钮。点行进该源浏览页。
+/// LNReader 插件没有偏好面，所以行上没有来源设置。点行进该源浏览页。
 class LnReaderInstalledSourcesSection extends StatelessWidget {
   const LnReaderInstalledSourcesSection({
     required this.manager,
     required this.onOpenSource,
     this.onBrowseExtensions,
+    this.onSearchAll,
     super.key,
   });
 
@@ -33,6 +37,9 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
 
   /// 空态上「浏览扩展」按钮的去向（切到 / 打开本域「扩展」）；null 不画按钮。
   final VoidCallback? onBrowseExtensions;
+
+  /// 「搜全部来源」；null 不画。
+  final VoidCallback? onSearchAll;
 
   static void _toastError(Object error, StackTrace stack, String tag) =>
       FushiToast.show(
@@ -81,8 +88,8 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
     LnReaderInstalledPlugin plugin,
     InstalledSourceRowSlot slot,
   ) {
-    final List<OnlineSourceMenuAction> actions = <OnlineSourceMenuAction>[
-      OnlineSourceMenuAction(
+    final List<FushiFlatMenuAction> actions = <FushiFlatMenuAction>[
+      FushiFlatMenuAction(
         label: plugin.pinned ? t.mihon_source_unpin : t.mihon_source_pin,
         icon: plugin.pinned
             ? FushiIcons.filled(FushiIcons.pin)
@@ -94,7 +101,7 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
       // 视频源列表同一位置。
       if (lnReaderLoginTarget(cloudflare: manager.cloudflare, site: plugin.site)
           case Uri _)
-        OnlineSourceMenuAction(
+        FushiFlatMenuAction(
           label: t.mihon_source_login,
           icon: FushiIcons.login,
           onTap: () => unawaited(
@@ -102,7 +109,7 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
           ),
         ),
       // 源级开关「合并段内换行」（拍板台 zCkIxtnwcV，默认关）。
-      OnlineSourceMenuAction(
+      FushiFlatMenuAction(
         key: ValueKey<String>('novel_source_merge_line_breaks_${plugin.id}'),
         label: plugin.mergeLineBreaks
             ? t.novel_source_merge_line_breaks_off
@@ -110,7 +117,7 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
         icon: plugin.mergeLineBreaks ? FushiIcons.check : FushiIcons.merge,
         onTap: () => unawaited(_toggleMergeLineBreaks(plugin)),
       ),
-      OnlineSourceMenuAction(
+      FushiFlatMenuAction(
         label: t.mihon_source_clear_data,
         icon: FushiIcons.deleteSweep,
         destructive: true,
@@ -125,13 +132,17 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
       enabled: plugin.enabled,
       onEnabledChanged: (bool value) =>
           unawaited(manager.setExtensionEnabled(plugin, value)),
-      language: plugin.lang,
+      language: onlineSourceLanguageLabel(plugin.lang),
       detail: mangaSourceHostLabel(plugin.site),
       pinned: plugin.pinned,
       onOpen: () => onOpenSource(plugin),
+      notice: onlineSourceNotice(
+        context,
+        attention: manager.attention[plugin.id],
+        catalog: () => LnReaderSourceCatalog(manager: manager, plugin: plugin),
+      ),
       menuKey: ValueKey<String>('novel_source_menu_${plugin.id}'),
       menuActions: actions,
-      dragEnabled: slot.dragEnabled,
     );
   }
 
@@ -143,6 +154,7 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
       >(
         host: manager,
         onBrowseExtensions: onBrowseExtensions,
+        onSearchAll: onSearchAll,
         spec:
             InstalledSourcesSpec<
               LnReaderInstalledPlugin,
@@ -175,7 +187,8 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
                   ]),
               rowBuilder: _buildRow,
               emptyIcon: FushiIcons.books,
-              emptyLabel: t.novel_online_sources_empty,
+              emptyLabel:
+                  '${t.novel_online_sources_empty}\n${t.novel_online_sources_hint}',
             ),
       );
 }

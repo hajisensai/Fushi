@@ -16,7 +16,6 @@
   "novel_download_range_hint": "챕터 $from–$to($count개)를 하나의 EPUB으로 책장에 저장합니다.",
   "novel_download_range_title": "챕터 다운로드",
   "novel_download_start": "다운로드",
-  "novel_extensions_search_hint": "플러그인 검색",
   "novel_online_chapter_failed": "챕터를 불러올 수 없습니다: $error",
   "novel_online_chapter_pending": "이 챕터는 아직 불러오지 않았습니다. 연결을 확인한 다음 챕터를 다시 열어 소스에서 불러오세요.",
   "novel_online_images_dismiss": "닫기",

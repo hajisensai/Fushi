@@ -171,7 +171,6 @@ void main() {
       const Map<String, int> allowed = <String, int>{
         'lib/src/pages/implementations/home_game_page.dart': 1,
         'lib/src/pages/implementations/home_reader_page.dart': 1,
-        'lib/src/pages/implementations/media_discovery_page.dart': 7,
         'lib/src/pages/implementations/media_library_shell.dart': 1,
         'lib/src/pages/implementations/media_server/media_server_widgets.dart':
             1,

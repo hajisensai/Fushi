@@ -19,19 +19,23 @@ import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_cover_tile.dart'
+    show DiscoveryBlockHeader;
+import 'package:fushi/src/pages/implementations/discovery/discovery_resource_row.dart';
+import 'package:fushi/src/pages/implementations/media_discovery_page.dart'
+    show discoveryCoverImage;
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/restricted/online_novel_acquisition_feature.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/restricted/mihon_pages_feature.dart';
@@ -396,6 +400,7 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
                   // 共享 M3E 搜索栏——这一栏就是「说一句话去搜」。
                   child: FushiSearchBar(
                     fieldKey: const ValueKey<String>('ai-media-acquire-input'),
+                    size: FushiSearchFieldSize.page,
                     controller: _input,
                     autofocus: widget.initialQuery?.trim().isEmpty ?? true,
                     hintText: t.ai_media_acquire_hint,
@@ -407,7 +412,11 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
                   key: const ValueKey<String>('ai-media-acquire-send'),
                   onPressed: _busy ? null : () => unawaited(_submit()),
                   icon: const FushiIcon(FushiIcons.ai),
-                  label: Text(t.ai_media_acquire_send),
+                  label: Text(
+                    _phase == _Phase.done
+                        ? t.ai_media_acquire_again
+                        : t.ai_media_acquire_send,
+                  ),
                 ),
               ],
             ),
@@ -416,8 +425,14 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                t.ai_media_acquire_queries(queries: _queries.join(' / ')),
-                style: theme.textTheme.bodySmall?.copyWith(
+                _phase == _Phase.done && _candidates.isNotEmpty
+                    ? t.ai_media_acquire_summary(
+                        queries: _queries.join(' / '),
+                        n: _candidates.length,
+                      )
+                    : t.ai_media_acquire_queries(queries: _queries.join(' / ')),
+                key: const ValueKey<String>('ai-media-acquire-summary'),
+                style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -467,7 +482,7 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
     }
     // 还没搜出任何候选：空闲时是引导态，忙时是与结果行同轮廓的骨架。
     if (_candidates.isEmpty) {
-      if (_busy) return _buildSkeleton(MediaQuery.paddingOf(context).top);
+      if (_busy) return _buildSkeleton(context);
       return SafeArea(
         bottom: false,
         child: FushiPlaceholderMessage(
@@ -485,106 +500,107 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
       for (final MediaAcquisitionCandidate c in _candidates)
         if (!_picks.contains(c.id)) c,
     ];
-    // 推荐 / 其它各是一个共享分组列表（MD3 分段卡 / Apple inset grouped），
-    // 组标题缩进到行文字起点。
-    const EdgeInsets groupPadding = EdgeInsets.symmetric(horizontal: 16);
+    // 推荐与其他结果是同一种行（与发现页的搜索结果共用），差别只在分组与按钮轻重。
+    // AI 只回答「选哪几条」、不给理由，所以这里也不写理由。
+    final List<DiscoveryResourceItem> items = <DiscoveryResourceItem>[
+      for (final MediaAcquisitionCandidate c in _candidates)
+        if (c.payload case final DiscoveryResourceItem item) item,
+    ];
+    final DiscoveryResourceColumns columns = DiscoveryResourceColumns(
+      size: items.any((DiscoveryResourceItem e) => e.sizeBytes != null),
+      seeders: items.any((DiscoveryResourceItem e) => e.seeders != null),
+      date: items.any((DiscoveryResourceItem e) => e.dateText != null),
+    );
+    final double page = FushiDesignTokens.of(context).spacing.page;
     int order = 0;
+    Widget candidate(
+      MediaAcquisitionCandidate c,
+      bool wide,
+      bool recommended,
+    ) => FushiStaggeredEntrance(
+      index: order++,
+      child: _candidateRow(
+        theme,
+        c,
+        wide: wide,
+        columns: columns,
+        recommended: recommended,
+      ),
+    );
     // 错峰进场：AI 挑完（推荐分组出现）时重开窗口，新一屏再播一次。
     return FushiEntranceScope(
       replayKey: _picks.isEmpty ? _generation : -_generation,
-      child: ListView(
-        key: const ValueKey<String>('ai-media-acquire-results'),
-        padding: EdgeInsets.only(
-          top: 8 + MediaQuery.paddingOf(context).top,
-          bottom: 24 + bottomSafeInsetOf(context),
-        ),
-        children: <Widget>[
-          if (picked.isNotEmpty) ...<Widget>[
-            _sectionLabel(theme, t.ai_media_acquire_recommended),
-            FushiStaggeredEntrance(
-              index: order++,
-              child: FushiGroupedList(
-                padding: groupPadding,
-                children: <Widget>[
-                  for (final MediaAcquisitionCandidate c in picked)
-                    _candidateTile(theme, c, recommended: true),
-                ],
-              ),
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final bool wide =
+              constraints.maxWidth - page * 2 >= kDiscoveryTableBreakpoint;
+          return ListView(
+            key: const ValueKey<String>('ai-media-acquire-results'),
+            padding: EdgeInsets.fromLTRB(
+              page,
+              8 + MediaQuery.paddingOf(context).top,
+              page,
+              24 + bottomSafeInsetOf(context),
             ),
-          ],
-          if (others.isNotEmpty && picked.isNotEmpty)
-            _sectionLabel(theme, t.ai_media_acquire_others),
-          if (others.isNotEmpty)
-            FushiStaggeredEntrance(
-              index: order++,
-              child: FushiGroupedList(
-                padding: groupPadding,
-                children: <Widget>[
-                  for (final MediaAcquisitionCandidate c in others)
-                    _candidateTile(theme, c, recommended: false),
-                ],
-              ),
-            ),
-        ],
+            children: <Widget>[
+              if (picked.isNotEmpty) ...<Widget>[
+                _sectionLabel(t.ai_media_acquire_recommended),
+                for (final MediaAcquisitionCandidate c in picked)
+                  candidate(c, wide, true),
+              ],
+              if (others.isNotEmpty) ...<Widget>[
+                if (picked.isNotEmpty) _sectionLabel(t.ai_media_acquire_others),
+                for (final MediaAcquisitionCandidate c in others)
+                  candidate(c, wide, false),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
 
-  /// 搜索中、尚无候选时的骨架：与结果行同轮廓（行首色块 + 两条文字 + 按钮位）。
-  Widget _buildSkeleton(double topInset) {
-    Widget row() => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: <Widget>[
-          const FushiSkeleton(width: 40, height: 40, circle: true),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                FushiSkeleton.line(widthFactor: 0.7, height: 14),
-                const SizedBox(height: 8),
-                FushiSkeleton.line(widthFactor: 0.45),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          SizedBox(width: 72, child: FushiSkeleton.line(height: 36)),
-        ],
-      ),
-    );
-    return FushiSkeletonShimmer(
-      child: ListView(
+  /// 搜索中、尚无候选时的骨架：与结果行同尺寸。
+  Widget _buildSkeleton(BuildContext context) {
+    final double page = FushiDesignTokens.of(context).spacing.page;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) => ListView(
         key: const ValueKey<String>('ai-media-acquire-skeleton'),
         physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.only(top: 8 + topInset),
+        padding: EdgeInsets.fromLTRB(
+          page,
+          8 + MediaQuery.paddingOf(context).top,
+          page,
+          0,
+        ),
         children: <Widget>[
-          FushiGroupedList(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: <Widget>[for (int i = 0; i < 4; i++) row()],
+          DiscoveryResourceSkeleton(
+            wide: constraints.maxWidth - page * 2 >= kDiscoveryTableBreakpoint,
           ),
         ],
       ),
     );
   }
 
-  // 分组标题走共享 [FushiSectionTitle.group]（M3E titleSmall 强调 / Apple
-  // 13 号 secondaryLabel），缩进到行文字起点。
-  Widget _sectionLabel(ThemeData theme, String label) =>
-      FushiSectionTitle.group(
-        label,
-        padding: const EdgeInsets.fromLTRB(32, 16, 32, 6),
-      );
+  Widget _sectionLabel(String label) => Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 10),
+    child: DiscoveryBlockHeader(title: label),
+  );
 
-  Widget _candidateTile(
+  Widget _candidateRow(
     ThemeData theme,
     MediaAcquisitionCandidate c, {
+    required bool wide,
+    required DiscoveryResourceColumns columns,
     required bool recommended,
   }) {
-    final bool acquiring = _acquiring.contains(c.id);
     final bool acquired = _acquired.contains(c.id);
+    final DiscoveryResourceItem? item = switch (c.payload) {
+      final DiscoveryResourceItem item => item,
+      _ => null,
+    };
     final Widget action;
-    if (acquiring) {
+    if (_acquiring.contains(c.id)) {
       action = const SizedBox.square(
         dimension: 24,
         child: FushiCircularProgressIndicator(strokeWidth: 2),
@@ -608,28 +624,42 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
         child: Text(t.ai_media_acquire_download),
       );
     }
-    return FushiListItem(
+    final String cover = item?.coverUrl?.trim() ?? '';
+    final int? size = item?.sizeBytes;
+    return DiscoveryResourceRow(
       key: ValueKey<String>('ai-media-acquire-candidate-${c.id}'),
-      // 推荐行：cookie 形 primary 色块里的 ✨；其余行：中性圆底的下载图标。
-      leading: recommended
-          ? const FushiListLeadingIcon(
-              FushiIcons.ai,
-              shape: FushiLeadingShape.cookie,
-              tone: FushiCardTone.primary,
+      title: c.title,
+      source: c.sourceLabel,
+      wide: wide,
+      columns: columns,
+      leading: wide || cover.isNotEmpty
+          ? DiscoveryResourceLeading(
+              cover: cover.isEmpty
+                  ? null
+                  : discoveryCoverImage(cover, item!.coverHeaders),
+              source: c.sourceLabel,
+              shapeIndex: c.sourceLabel.length,
+              square: widget.domain == AiMediaAcquisitionDomain.game,
             )
-          : const FushiListLeadingIcon(FushiIcons.download),
-      title: Text(c.title),
-      titleMaxLines: 2,
-      // 下载方式 + 外部来源（10-09）：用户点「下载」前就知道走 BT 还是直链。
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(<String>[c.sourceLabel, ...c.details].join(' · ')),
-          const SizedBox(height: 4),
-          DownloadSourceTags(method: c.method, external: c.externalSource),
-        ],
-      ),
+          : null,
+      // 下载方式 + 外部来源（10-09）：点「下载」前就知道走 BT 还是直链。
+      tags: <Widget>[
+        DownloadSourceTags(method: c.method, external: c.externalSource),
+      ],
+      // 发现源的大小 / 做种 / 日期各有自己的位置，其余后端的附注照原样跟在来源后。
+      notes: item == null
+          ? c.details
+          : <String>[
+              discoveryMediaKindLabel(item.kind),
+              if (item.note != null) item.note!,
+            ],
+      sizeText: size == null ? null : formatDiscoveryBytes(size),
+      seeders: item?.seeders,
+      leechers: item?.leechers,
+      dateText: item?.dateText == null
+          ? null
+          : formatDiscoveryDate(item!.dateText!),
+      status: acquired ? t.ai_media_acquire_started : null,
       trailing: action,
     );
   }

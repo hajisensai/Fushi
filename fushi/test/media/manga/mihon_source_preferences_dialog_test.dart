@@ -90,6 +90,8 @@ void main() {
       'https://komga.example',
     );
     expect(runtime.saved, isEmpty);
+    // 草稿改了，「保存」才亮。
+    await tester.pump();
 
     await tester.tap(find.text(t.dialog_save));
     await tester.pumpAndSettle();
@@ -97,7 +99,8 @@ void main() {
     expect(runtime.saved, hasLength(1));
     expect(runtime.saved.single.key, 'address');
     expect(runtime.saved.single.value, 'https://komga.example');
-    expect(find.text('Komga · ${t.mihon_source_preferences}'), findsNothing);
+    // 每一项各自生效，保存一项不关窗。
+    expect(find.byType(MihonPreferencesDialog), findsOneWidget);
 
     final List<MangaSourcePreferenceRow> persisted = await database
         .getMangaSourcePreferences('org.example.komga', '42');

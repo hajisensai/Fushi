@@ -93,6 +93,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/online/host/online_sources_section.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 part 'browse/apple/apple_browse_layout.part.dart';
 
@@ -465,41 +466,64 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   Widget _buildOnlineDomainPage(BrowseDomain domain) {
     final OnlineSourceKind kind = domain.onlineKind!;
     final OnlineSourcesSection current = _selection.onlineSection;
-    return BrowseOnlineRail(
-      host: browseOnlineHostOf(ref.read(appProvider), kind),
-      focusIdPrefix: 'browse-sources-rail-${kind.name}',
-      selected: current,
-      onSelect: _selectOnlineSection,
-      child: Stack(
-        children: <Widget>[
-          for (final OnlineSourcesSection section
-              in OnlineSourcesSection.values)
-            if (_onlineVisited.contains(section))
-              Offstage(
-                key: ValueKey<OnlineSourcesSection>(section),
-                offstage: section != current,
-                child: TickerMode(
-                  enabled: section == current,
-                  child: SectionVisibilityScope(
-                    visible: section == current,
-                    // 各节同时保活：各给一份主滚动控制器，共用外层那一个会让多个主
-                    // 滚动视图附着同一控制器、Scrollbar 断言。
-                    child: SectionPrimaryScrollScope(
-                      child: BrowseOnlineSourcesView(
-                        key: ValueKey<String>(
-                          'browse-${section.name}-${kind.name}',
-                        ),
-                        domain: kind,
-                        section: section,
-                      ),
+    // 内置源的开关只影响左栏的计数：单独订阅，不重建整页。
+    return Consumer(
+      child: _buildOnlineSections(kind, current),
+      builder: (BuildContext context, WidgetRef ref, Widget? child) =>
+          BrowseOnlineRail(
+            host: browseOnlineHostOf(ref.read(onlineSourcesHostProvider), kind),
+            builtin: kind == OnlineSourceKind.manga
+                ? (
+                    total: 1,
+                    enabled:
+                        ref.watch(
+                          preferencesRepositoryProvider.select(
+                            (PreferencesRepository prefs) =>
+                                prefs.mangaOnlineCatalogEnabled,
+                          ),
+                        )
+                        ? 1
+                        : 0,
+                  )
+                : (total: 0, enabled: 0),
+            focusIdPrefix: 'browse-sources-rail-${kind.name}',
+            selected: current,
+            onSelect: _selectOnlineSection,
+            child: child!,
+          ),
+    );
+  }
+
+  Widget _buildOnlineSections(
+    OnlineSourceKind kind,
+    OnlineSourcesSection current,
+  ) => Stack(
+    children: <Widget>[
+      for (final OnlineSourcesSection section in OnlineSourcesSection.values)
+        if (_onlineVisited.contains(section))
+          Offstage(
+            key: ValueKey<OnlineSourcesSection>(section),
+            offstage: section != current,
+            child: TickerMode(
+              enabled: section == current,
+              child: SectionVisibilityScope(
+                visible: section == current,
+                // 各节同时保活：各给一份主滚动控制器，共用外层那一个会让多个主
+                // 滚动视图附着同一控制器、Scrollbar 断言。
+                child: SectionPrimaryScrollScope(
+                  child: BrowseOnlineSourcesView(
+                    key: ValueKey<String>(
+                      'browse-${section.name}-${kind.name}',
                     ),
+                    domain: kind,
+                    section: section,
                   ),
                 ),
               ),
-        ],
-      ),
-    );
-  }
+            ),
+          ),
+    ],
+  );
 
   /// 二级页面横滑越过首 / 尾段时，把手势交给相邻的顶层页签：从 [from] 往 [delta]
   /// 方向（+1 下一个 / -1 上一个）切过去。进「下载」时落在衔接的那一端（往后落首段、
@@ -1364,13 +1388,12 @@ class _BrowseSwipeSectionsState<T extends Object>
   @override
   Widget build(BuildContext context) {
     return FushiSkinSwitch(
-      apple: (BuildContext context) => fushiAppleUsesMacMetrics(context)
-          ? _AppleBrowseFadeStack<T>(
-              values: widget.values,
-              selected: widget.selected,
-              builder: widget.pageBuilder,
-            )
-          : _buildPager(context),
+      apple: (BuildContext context) => _AppleBrowseSections<T>(
+        values: widget.values,
+        selected: widget.selected,
+        pageBuilder: widget.pageBuilder,
+        pagerBuilder: _buildPager,
+      ),
       material: _buildPager,
     );
   }
