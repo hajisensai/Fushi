@@ -253,8 +253,19 @@ String schedMeasuredAs(String name) =>
     SchedCloudProvider.ofNode(name)?.prefix ?? name;
 
 /// Assistance may use spare capacity but never outrank foreground work.
-int schedServiceRank(SchedPriority priority, bool assist) =>
-    assist ? -1 : priority.index;
+/// [quick]: a small job of somebody writing code (sched_quick.dart), before
+/// everything else for as long as its share lasts (sched_policy.dart
+/// _JobState.rank).
+int schedServiceRank(
+  SchedPriority priority,
+  bool assist, {
+  bool quick = false,
+}) => assist
+    ? -1
+    : switch (priority) {
+        SchedPriority.gate => 2,
+        SchedPriority.normal => quick ? 3 : 0,
+      };
 
 /// The environment variable a dist_test.dart client takes its
 /// [SchedPriority] from when no `--priority=` is given.
@@ -867,6 +878,7 @@ class SchedJob {
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
+    this.quick = false,
     bool cloudOk = false,
     Set<SchedCloudProvider>? cloudProviders,
   }) : cloudProviders =
@@ -1027,7 +1039,10 @@ class SchedJob {
   /// higher class before any of a lower one.
   final SchedPriority priority;
   final bool assistHosted;
-  int get serviceRank => schedServiceRank(priority, assistHosted);
+
+  /// A small job of somebody writing code (sched_quick.dart).
+  final bool quick;
+  int get serviceRank => schedServiceRank(priority, assistHosted, quick: quick);
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
@@ -1093,6 +1108,7 @@ class SchedPlacement {
     required this.estMs,
     this.light = false,
     this.duplicateOf,
+    this.ahead = false,
   });
 
   final String job;
@@ -1102,6 +1118,10 @@ class SchedPlacement {
   final int memMb;
   final int estMs;
   final bool light;
+
+  /// A quick job's batch started ahead of a gate job that waits and could
+  /// have had the slot: it counts against the quick jobs' share.
+  final bool ahead;
 
   /// Set for a speculative copy of a running task.
   final String? duplicateOf;
