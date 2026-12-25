@@ -428,7 +428,9 @@ channel mixer 与第 0 层的 v-LoRA 在导出里是占位张量，加载时一�
 `SrsRwkvModels.deleteOrphanedStates` 清掉（没有设置文件的老用户从 Small 换到 Tiny 后，`state/` 里 sm98 的快照不再有用）。
 
 **许可**：上游 2026-11-25 起每个包带 `WEIGHTS-NOTICE.md`：权重不在 MIT 下、作者不另授许可，在应用里分发要 Anki
-许可（srs-benchmark issue #353 未决）。Fushi 镜像并分发这些权重，风险登记在拍板台（`docs/agent/decision-board.md`）。
+许可（srs-benchmark issue #353 未决）。Fushi 镜像并分发这些权重，**许可尚未取得**：2026-12-25 拍板维持现状（镜像与 App
+下载来源不动），同时向 Anki 申请分发许可、等答复；答复前不新增公开分发的文件，f32 权重、测试向量等继续只从上游取。
+见 UPSTREAM.md「小模型权重的许可」。
 
 ## 跨平台逐位一致
 
