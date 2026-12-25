@@ -4338,6 +4338,98 @@ void main() {
       await _until(() => native.whereType<SchedRunLocal>().isNotEmpty);
     });
 
+    test('a private checkout\'s jobs reach the cloud machines when its own '
+        'client may use them, and only then (BUG-6499)', () async {
+      final _FakeCloud cloud = _FakeCloud('cloud-1')..away = true;
+      await startDaemon(remotes: <SchedRemote>[cloud], place: schedPlace);
+      await startDaemon(stateName: 'sched-dev/p', drivesRemotes: false);
+      Future<void> submit({required bool cloudOk}) async {
+        final SchedClient c = SchedClient.privateScope(
+          own: (await schedConnectAt(
+            Directory('${tmp.path}/sched-dev/p'),
+            purpose: 'test',
+          ))!,
+          link: SchedDelegateLink(
+            heavyDir: tmp,
+            toolDir: tmp.path,
+            environment: env(),
+            distConfig: configPath(),
+            cloudOk: cloudOk,
+            released: (String _) =>
+                (generation: kSchedGeneration, behaviourHash: 'x'),
+          ),
+        );
+        clients.add(c);
+        collect(c.submit(jobReq(60, localAllowed: false, weightMs: 60000)));
+      }
+
+      await submit(cloudOk: false);
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(cloud.asked, 0);
+      await submit(cloudOk: true);
+      await _until(() => cloud.asked > 0);
+    });
+
+    test('a shared daemon older than that still takes the jobs, without '
+        'the cloud machines (BUG-6499)', () async {
+      final ServerSocket old = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(old.close);
+      final List<Object?> purposes = <Object?>[];
+      old.listen((Socket s) {
+        final SchedWire w = SchedWire(s);
+        w.messages.listen((Map<String, Object?> m) {
+          if (m['t'] != 'hello') return;
+          purposes.add(m['purpose']);
+          w.send(
+            m['purpose'] == kSchedDelegatePurpose
+                ? schedMessage('welcome', <String, Object?>{
+                    'proto': kSchedProtocol,
+                    'generation': 69,
+                    'pid': pid,
+                    'session': 's1',
+                    'hash': 'h',
+                    'delegate': kSchedDelegateProtocol,
+                  })
+                : schedMessage('refuse', <String, Object?>{
+                    'proto': kSchedProtocol,
+                    'generation': 69,
+                    'why': 'newer generation 70: retire this daemon',
+                  }),
+          );
+        });
+      });
+      Directory('${tmp.path}/sched').createSync(recursive: true);
+      File('${tmp.path}/sched/endpoint.json').writeAsStringSync(
+        jsonEncode(
+          SchedEndpoint(
+            port: old.port,
+            pid: pid,
+            proto: kSchedProtocol,
+            generation: 69,
+            token: 't',
+            hash: 'h',
+          ).toJson(),
+        ),
+      );
+      final SchedDelegateHello hello = await SchedDelegateLink(
+        heavyDir: tmp,
+        toolDir: null,
+        environment: env(),
+        distConfig: null,
+        cloudOk: true,
+      ).link();
+      expect(hello.why, isNull);
+      expect(hello.client, isNotNull);
+      clients.add(hello.client!);
+      expect(purposes, <String>[
+        '$kSchedDelegatePurpose$kSchedCloudPurposeSuffix',
+        kSchedDelegatePurpose,
+      ]);
+    });
+
     test('no shared daemon: the released one is started first; one that '
         'refuses the delegation leaves the job on this machine, saying '
         'why', () async {

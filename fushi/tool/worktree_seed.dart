@@ -166,7 +166,9 @@ Future<int> _generate(
       // The seed must be compiled on this machine: an offloaded run leaves its
       // compile cache on the other one. (heavy only offloads test/ paths; this
       // keeps it that way if that rule widens.)
-      environment: <String, String>{'FUSHI_HEAVY_OFFLOAD': 'off'},
+      environment: <String, String>{
+        'FUSHI_HEAVY_OFFLOAD': 'off:the compile cache is for this machine',
+      },
       mode: ProcessStartMode.inheritStdio,
     );
     return proc.exitCode;

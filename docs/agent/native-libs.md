@@ -82,7 +82,7 @@
   单 codegen unit 下才出现的问题。全量 `cargo test --release --locked` 由 PR CI 的 `native-*-gate.yml` 跑，本地不拿它当循环，
   一个分支至多 push 前跑一次。
 - **整套原生测试直接敲**：`bash tool/rust_test.sh <crate>`、`bash tool/cpp_test.sh`（词典引擎的 ctest）。有空闲的云端 Linux 机器就在那边
-  编、跑，日志和退出码回到这里；没有就立即在本机跑。带名字过滤的几条测试始终在本机直接跑。Windows 专有的结果用 `--here` 在本机验。
+  编、跑，日志和退出码回到这里；没有就立即在本机跑。带名字过滤的几条测试始终在本机直接跑。Windows 专有的结果用 `--here=<理由>` 在本机验。
 - **一个 worktree 一个 target 目录（默认的 `native/<crate>/target/` 就是），不必另设 `CARGO_TARGET_DIR`**。跨 worktree
   共用一个目录曾经会静默拿错产物：cargo 给工作区内 crate 算单元哈希用的是相对工作区的路径，不同 worktree 的 `fushi_fsrs`
   是**同一个哈希**，新鲜度只比源文件 mtime——实测 B 侧加了一个必挂的测试，`cargo test` 0.3 秒报 6 passed、exit 0，用的是

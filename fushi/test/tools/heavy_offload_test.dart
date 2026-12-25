@@ -586,12 +586,18 @@ void main() {
     });
   });
 
-  test('FUSHI_HEAVY_OFFLOAD=off', () {
-    expect(
-      heavyOffloadDisabled(<String, String>{'FUSHI_HEAVY_OFFLOAD': 'OFF'}),
-      isTrue,
-    );
-    expect(heavyOffloadDisabled(const <String, String>{}), isFalse);
+  test('staying on this machine takes a reason (BUG-6499)', () {
+    String? why(List<String> own, [String? env]) =>
+        heavyHereWhy(own, <String, String>{'FUSHI_HEAVY_OFFLOAD': ?env});
+    expect(why(const <String>[]), isNull);
+    expect(why(const <String>['--no-cache'], 'on'), isNull);
+    expect(why(const <String>['--here']), '');
+    expect(why(const <String>['--here=']), '');
+    expect(why(const <String>[], 'OFF'), '');
+    expect(why(const <String>[], 'off:'), '');
+    expect(why(const <String>['--here=baseline']), 'baseline');
+    expect(why(const <String>['--here'], 'off:seed'), 'seed');
+    expect(why(const <String>['--here=baseline'], 'off:seed'), 'baseline');
   });
 
   test('the scheduler work of an analyze / a compile check', () {

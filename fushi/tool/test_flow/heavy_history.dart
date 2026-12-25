@@ -63,6 +63,7 @@ class HeavyHistoryEntry {
     this.cwd,
     this.via,
     this.scope,
+    this.hereWhy,
   });
 
   /// When the run ended.
@@ -114,6 +115,11 @@ class HeavyHistoryEntry {
   /// the whole run.
   final String? scope;
 
+  /// Why it was kept on this machine (heavy_offload.dart heavyHereWhy): empty
+  /// without a reason; null when nothing asked for it. Written, never read
+  /// back: for whoever looks at what this machine spent its time on.
+  final String? hereWhy;
+
   /// The booking class this run's peak is a sample of.
   int? get bookingClassMb => staticMb ?? bookMb;
 
@@ -132,6 +138,7 @@ class HeavyHistoryEntry {
     if (cwd != null) 'cwd': cwd,
     if (via != null) 'via': via,
     if (scope != null) 'scope': scope,
+    if (hereWhy != null) 'hereWhy': hereWhy,
   };
 
   /// Null for a line that is not an entry (cut off, another format).

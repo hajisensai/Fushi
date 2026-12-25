@@ -46,11 +46,11 @@ view mode × 有无 DOCTYPE 各一遍。量的是截图里纵中横墨迹相对�
 都必须在列中线上。
 
 ```bash
-cd fushi && dart tool/heavy.dart --here -- flutter test test/reader/reader_headless_shell_dump_test.dart --no-pub
+cd fushi && dart tool/heavy.dart --here=dump -- flutter test test/reader/reader_headless_shell_dump_test.dart --no-pub
 node tool/reader_pitch_headless/tcy_style_change_probe.mjs   # 退出码 0=全部居中 1=有偏离
 ```
 
-- 夹具写在本机 systemTemp，所以 dump 要在本机跑（`--here`），不外包给别的节点。
+- 夹具写在本机 systemTemp，所以 dump 要在本机跑（`--here=<理由>`），不外包给别的节点。
 - 验别的 Chromium 版本：`CHROME_PATH` 指向 Chrome for Testing 的 `chrome-headless-shell.exe`
   或 `chrome.exe`（版本表 `https://googlechromelabs.github.io/chrome-for-testing/`）。
 - `OUT_DIR=<目录>` 存每组换样式前后的整屏截图。

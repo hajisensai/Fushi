@@ -2,7 +2,7 @@
 // docs/specs/2026-11-30-compute-scheduler-redesign.md):
 //
 //   dart tool/heavy.dart [--wait-max-min=0] [--max-minutes=120]
-//                        [--cap-mb=N] [--here] [--check-only] [--no-cache]
+//                        [--cap-mb=N] [--here=<why>] [--check-only] [--no-cache]
 //                        -- <command...>
 //   dart tool/heavy.dart --status          the scheduler's live view
 //   dart tool/heavy.dart --stats[=days]    how long runs queued and ran,
@@ -35,8 +35,9 @@
 //     it ran elsewhere; placed here it runs as below). A compile check red
 //     elsewhere is built here once more (that machine's toolchain may be the
 //     cause).
-//   * Everything else -- and everything under --here or
-//     FUSHI_HEAVY_OFFLOAD=off -- runs here once the scheduler grants a local
+//   * Everything else -- and everything under --here=<why> or
+//     FUSHI_HEAVY_OFFLOAD=off:<why> (without a reason, a command of the
+//     kind above is refused, exit 64) -- runs here once the scheduler grants a local
 //     lease (a slot whose memory booking fits the 3/4-of-RAM budget next to
 //     the others'; the same command from the same directory submitted again
 //     while it queues takes the queued one's place). It runs at below-normal
@@ -456,14 +457,15 @@ class _Heavy {
 
   /// How the command may go to the other machines
   /// (test_flow/heavy_offload.dart), or null when it runs here (not
-  /// offloadable, --here, offloading off, no worker config, scheduler off).
+  /// offloadable, --here=<why>, no worker config, scheduler off). Work the
+  /// other machines can do does not stay here without a reason: exits 64.
   HeavyOffload? _offloadPlan() {
     final String? root = checkout;
     final Map<String, String> env = Platform.environment;
-    if (own.contains('--here') ||
-        root == null ||
+    final String? hereWhy = heavyHereWhy(own, env);
+    if (root == null ||
         heavyLeaseSkipReason(env) != null ||
-        heavyOffloadDisabled(env)) {
+        (hereWhy != null && hereWhy.isNotEmpty)) {
       return null;
     }
     final String cwd = _cwd.replaceAll(r'\', '/');
@@ -478,9 +480,12 @@ class _Heavy {
       checkOnly: own.contains('--check-only'),
       exists: (String p) =>
           FileSystemEntity.typeSync('$cwd/$p') != FileSystemEntityType.notFound,
-      whyHere: (String reason) => stderr.writeln(
-        'heavy: no other machine can run this one ($reason); it runs here',
-      ),
+      whyHere: (String reason) {
+        if (hereWhy != null) return;
+        stderr.writeln(
+          'heavy: no other machine can run this one ($reason); it runs here',
+        );
+      },
     );
     if (plan == null) return null;
     final String appDir =
@@ -493,6 +498,10 @@ class _Heavy {
         );
       }
       return null;
+    }
+    if (hereWhy != null) {
+      stderr.writeln(kHeavyHereNeedsWhy);
+      exit(kHeavyUsageExit);
     }
     return plan;
   }
@@ -691,6 +700,7 @@ class _Heavy {
         capMb: commandCapMb,
         cwd: checkout,
         scope: memScope,
+        hereWhy: heavyHereWhy(own, Platform.environment),
       ),
     );
   }
@@ -808,8 +818,8 @@ class _Heavy {
     final Directory out = Directory('$_repoRoot/.codex-test/dist/$runId');
     stderr.writeln(
       'heavy: submitting this test run to the scheduler as a job other '
-      'machines may share (dist_test.dart ${t.distArgs.join(' ')}); --here '
-      'or FUSHI_HEAVY_OFFLOAD=off keeps it on this machine',
+      'machines may share (dist_test.dart ${t.distArgs.join(' ')}); --here=<why> '
+      'keeps it on this machine',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();
@@ -867,8 +877,8 @@ class _Heavy {
     }
     stderr.writeln(
       'heavy: submitting this ${o.kind.name} to the scheduler; another '
-      'machine may run it (${o is HeavyOffloadNative ? o.work.label : 'dist_test.dart ${o.distArgs.join(' ')}'}); --here '
-      'or FUSHI_HEAVY_OFFLOAD=off keeps it on this machine',
+      'machine may run it (${o is HeavyOffloadNative ? o.work.label : 'dist_test.dart ${o.distArgs.join(' ')}'}); --here=<why> '
+      'keeps it on this machine',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();

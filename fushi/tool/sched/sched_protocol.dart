@@ -546,7 +546,14 @@ const int kSchedProtocol = 1;
 /// (SchedRemoteFailureKind.lacks, BUG-6497). An older daemon knows no such
 /// capability: [schedUnitsKnownTo] does not ask it for them. Message fields
 /// unchanged.
-const int kSchedGeneration = 69;
+///
+/// 70: a private checkout's jobs reach the cloud machines: its delegate hello
+/// says whether they may ([kSchedDelegatePurpose] with
+/// kSchedCloudPurposeSuffix, BUG-6499). Before, a branch that changes the
+/// scheduler had its whole merge gate queue on the owner's machines while
+/// every cloud machine was off and none was asked for. A daemon that does not
+/// know the word gets the old hello. Message fields unchanged.
+const int kSchedGeneration = 70;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
@@ -565,8 +572,15 @@ const int kSchedGeneration = 69;
 /// delegate 1 would queue a delegated gate job as normal.
 const int kSchedDelegateProtocol = 2;
 
-/// The hello purpose of a delegating client ([kSchedDelegateProtocol]).
+/// The hello purpose of a delegating client ([kSchedDelegateProtocol]). With
+/// sched_model.dart kSchedCloudPurposeSuffix behind it (generation 70) the
+/// client's jobs may go to a cloud machine, like any other client's.
 const String kSchedDelegatePurpose = 'delegate';
+
+/// Whether a hello of [purpose] is a delegating client's.
+bool schedDelegates(Object? purpose) =>
+    purpose == kSchedDelegatePurpose ||
+    purpose == '$kSchedDelegatePurpose$kSchedCloudPurposeSuffix';
 
 /// The messages of the delegate wire (both ways): a job's, `placeable`
 /// and `status`. Leases are never delegated: a checkout's leases stay with

@@ -133,9 +133,37 @@ class HeavyOffloadNative extends HeavyOffload {
   List<String> get distArgs => work.request;
 }
 
-/// `FUSHI_HEAVY_OFFLOAD=off` keeps every heavy run on this machine.
-bool heavyOffloadDisabled(Map<String, String> env) =>
-    (env['FUSHI_HEAVY_OFFLOAD'] ?? '').toLowerCase() == 'off';
+/// What a run said about staying on this machine: `--here=<why>` on the
+/// command line, else `FUSHI_HEAVY_OFFLOAD=off:<why>` in the environment.
+/// Null: nothing. An empty string: asked for without a reason (`--here`,
+/// `off`), which is not enough to keep work here that other machines can do
+/// (BUG-6499: half of a day's local test time was pinned by habit while the
+/// other machines had room). The reason goes into history.jsonl.
+String? heavyHereWhy(List<String> own, Map<String, String> env) {
+  String? asked;
+  for (final String a in own) {
+    if (a == '--here') asked ??= '';
+    if (a.startsWith('--here=')) {
+      final String why = a.substring('--here='.length).trim();
+      if (why.isNotEmpty) return why;
+      asked ??= '';
+    }
+  }
+  final String v = (env['FUSHI_HEAVY_OFFLOAD'] ?? '').trim();
+  if (v.toLowerCase() == 'off') return asked ?? '';
+  if (v.toLowerCase().startsWith('off:')) {
+    final String why = v.substring('off:'.length).trim();
+    return why.isEmpty ? asked ?? '' : why;
+  }
+  return asked;
+}
+
+const String kHeavyHereNeedsWhy =
+    'heavy: not run: other machines can do this one, so a bare --here (or '
+    'FUSHI_HEAVY_OFFLOAD=off) does not keep it on this machine. Leave it out '
+    'and the scheduler picks where it runs; if it has to be this machine (it '
+    'writes a baseline, or needs a file that is only here), say why: '
+    '--here=<why>';
 
 /// The worker config the scheduler reads its remote nodes from:
 /// `FUSHI_DIST_CONFIG`, else tool/dist_test/workers.local.json under

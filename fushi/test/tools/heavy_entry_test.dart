@@ -149,7 +149,7 @@ void main() {
     () async {
       await startDaemon();
       final ProcessResult r = await run(<String>[
-        '--here',
+        '--here=test',
         '--',
         'dart',
         '--version',
@@ -229,7 +229,7 @@ void main() {
         File('$cwd/$file').writeAsStringSync('void main() {}\n');
       }
       final ProcessResult r = await run(<String>[
-        '--here',
+        '--here=test',
         '--cap-mb=4096',
         '--',
         'dart',
@@ -268,7 +268,7 @@ void main() {
     final SchedDaemon d = await startDaemon(budgetMb: 8192);
     expect(d.debugWorld().nodes.first.memBudgetMb, 8192);
     final ProcessResult r = await run(<String>[
-      '--here',
+      '--here=test',
       '--cap-mb=10000',
       '--',
       'dart',
@@ -373,7 +373,7 @@ void main() {
     // The tree it started on is the one it ended on: remembered, and the
     // next identical run answers from it.
     final ProcessResult same = await run(<String>[
-      '--here',
+      '--here=test',
       '--',
       'dart',
       'test',
@@ -388,7 +388,7 @@ void main() {
     );
     expect(remembered(), 1);
     final ProcessResult again = await run(<String>[
-      '--here',
+      '--here=test',
       '--',
       'dart',
       'test',
@@ -397,9 +397,21 @@ void main() {
     expect(again.exitCode, 0, reason: '${again.stdout}\n${again.stderr}');
     expect('${again.stdout}', contains('CACHED PASS'));
 
+    // Other machines can do this one: a --here that does not say why keeps
+    // nothing here, and nothing runs (BUG-6499).
+    final ProcessResult pinned = await run(<String>[
+      '--here',
+      '--',
+      'dart',
+      'test',
+      'test/edits_test.dart',
+    ], mini);
+    expect(pinned.exitCode, kHeavyUsageExit, reason: '${pinned.stderr}');
+    expect('${pinned.stderr}', contains('--here=<why>'));
+
     // Its own test edits the checkout: green, but no verdict.
     final ProcessResult changed = await run(<String>[
-      '--here',
+      '--here=test',
       '--',
       'dart',
       'test',
@@ -415,7 +427,7 @@ void main() {
 
     // Its own test removes the checkout's .git: failed, whatever it said.
     final ProcessResult gone = await run(<String>[
-      '--here',
+      '--here=test',
       '--',
       'dart',
       'test',
@@ -544,7 +556,7 @@ void main() {
     );
     final Process p = await Process.start(
       dart,
-      <String>[heavy, '--here', '--', 'dart', '--version'],
+      <String>[heavy, '--here=test', '--', 'dart', '--version'],
       workingDirectory: '${tmp.path}/plain',
       environment: env,
       includeParentEnvironment: false,
