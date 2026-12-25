@@ -159,6 +159,34 @@ void main() {
     );
   });
 
+  test('what a slot getting ready has booked is not taken from it by a node '
+      'that gets it wrong; its own booking it keeps', () {
+    const SchedJob job = SchedJob(
+      id: 'j',
+      session: 's',
+      kind: SchedJobKind.test,
+      submittedUs: 0,
+      pending: <SchedUnit>[],
+      remoteAllowed: true,
+      flutterVersion: '3.50.0',
+      memMb: 1,
+      capMb: 1,
+    );
+    Map<String, Set<int>> avoid(String holder) => schedAvoidWary(
+      job,
+      <SchedNode>[_node('wight-win'), _node('win-2')],
+      (SchedNode n, SchedUnit u) => n.name == 'wight-win' && u.spawns,
+      booked: <({String node, SchedUnit unit})>[
+        (node: holder, unit: spawning),
+        (node: holder, unit: plain),
+      ],
+    );
+    expect(avoid('win-2'), <String, Set<int>>{
+      'wight-win': <int>{spawning.id},
+    });
+    expect(avoid('wight-win'), isEmpty);
+  });
+
   test('a unit is kept off only while another node may take it', () {
     const SchedJob job = SchedJob(
       id: 'j',

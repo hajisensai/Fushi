@@ -60,7 +60,11 @@ enum SchedTaskOutcome {
   cancelled('cancelled'),
 
   /// Stopped because another copy of the same units came to a verdict first.
-  speculativeLost('speculative-lost');
+  speculativeLost('speculative-lost'),
+
+  /// Stopped while its slot was still getting ready: other slots had all its
+  /// units by then.
+  reclaimed('reclaimed');
 
   const SchedTaskOutcome(this.wire);
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Source in every entry point. Setup runs in a child process, so changes made
 # only there would be lost before the scheduler probes or starts the worker.
+# Codex's machines start with 077 (BUG-6870); the checkout is to be as anywhere.
+umask 022
 if (( EUID == 0 )); then
   FUSHI_CLOUD_BASE=${FUSHI_CLOUD_BASE:-/opt/fushi-cloud}
 else

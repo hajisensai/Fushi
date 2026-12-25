@@ -599,7 +599,14 @@ const int kSchedProtocol = 1;
 /// node may take them. By the ledger the dist jobs write
 /// (dist_fault_ledger.dart) and a unit's `spawns`, sent only when true: an
 /// older daemon goes on sending them there. Message fields unchanged.
-const int kSchedGeneration = 76;
+///
+/// 77: a remote slot has its units only once it is ready (BUG-6865): long from
+/// that it books one, whatever it has booked goes to any slot that would be
+/// done with it sooner, and its batch is cut when it is ready. One never ready
+/// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
+/// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
+/// be `reclaimed`. Message fields unchanged.
+const int kSchedGeneration = 77;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;
