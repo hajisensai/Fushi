@@ -397,12 +397,13 @@ void main() {
         'lib/src/pages/implementations/video_discovery_page.dart',
       ).readAsStringSync();
       expect(page, contains('_buildAppleChrome()'));
-      expect(page, contains('_buildAppleSectionHeader('));
+      // 段标题与海报排是按外观分派的共享件，两套设计系统同一条代码路径。
+      expect(page, contains('DiscoverySectionHeader('));
+      expect(page, contains('DiscoveryPosterRow('));
       final String airing = File(
         'lib/src/pages/implementations/discovery/airing_today_shelf.dart',
       ).readAsStringSync();
-      expect(airing, contains('_buildAppleStrip('));
-      expect(airing, contains('AppleDiscoveryShelfHeader('));
+      expect(airing, contains('DiscoverySectionHeader('));
     });
   });
 }

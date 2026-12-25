@@ -11,14 +11,11 @@ part of '../../video_discovery_page.dart';
 /// - iOS 档：第二行是分类 pull-down + 「筛选」（打开筛选面板）+ 排序；macOS 档：
 ///   分类 pull-down + 年份 / 地区 / 类型 / 排序平铺。
 extension _AppleVideoDiscovery on _VideoDiscoveryPageState {
-  bool get _appleActionsInShell =>
-      FushiShellTitleScope.maybeActionsSlotOf(context) != null;
-
   Widget _buildAppleChrome() => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
-      if (_headerVisible || _appleActionsInShell) _buildHeader(),
+      if (_headerVisible || _actionsInShell) _buildHeader(),
       _buildAppleControls(),
     ],
   );
@@ -27,8 +24,7 @@ extension _AppleVideoDiscovery on _VideoDiscoveryPageState {
     final double page = appleDiscoveryPageInset(context);
     final bool mac = fushiAppleUsesMacMetrics(context);
     // 页头不画（嵌在浏览页 / Apple 平台）且不在外壳动作槽里时，AI 入口回到搜索行。
-    final ValueChanged<String?>? onAiAcquire =
-        _headerVisible || _appleActionsInShell
+    final ValueChanged<String?>? onAiAcquire = _headerVisible || _actionsInShell
         ? null
         : widget.actions.onAiAcquire;
     final List<discovery.VideoDiscoveryCategory?> categories =
@@ -54,86 +50,82 @@ extension _AppleVideoDiscovery on _VideoDiscoveryPageState {
         unawaited(_reload());
       },
     );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(page, 0, page, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: FushiSearchField(
-                  fieldKey: const ValueKey<String>('video-discovery-search'),
-                  clearButtonKey: const ValueKey<String>(
-                    'video-discovery-search-clear',
-                  ),
-                  focusId: const FushiFocusId('video-discovery-search'),
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  hintText: t.video_discovery_search_hint,
-                  onChanged: _scheduleSearch,
-                  onSubmitted: _submitSearch,
-                  onClear: _clearSearch,
-                ),
-              ),
-              if (onAiAcquire != null) ...<Widget>[
-                const SizedBox(width: 8),
-                FushiIconButton(
-                  key: const ValueKey<String>('video-discovery-ai-acquire'),
-                  icon: FushiIcons.ai,
-                  tooltip: t.ai_video_acquire_entry,
-                  onTap: () => onAiAcquire(_searchController.text),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 8),
-          HorizontalDragScrollable(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              child: Row(
-                spacing: 8,
-                children: <Widget>[
-                  categoryMenu,
-                  if (mac) ...<Widget>[
-                    _appleYearPullDown(_year, _applyYearFilter),
-                    _appleRegionPullDown(_region, (String value) {
-                      _updateState(() => _region = value);
-                      unawaited(_reload());
-                    }),
-                    _appleGenrePullDown(_genre, (String value) {
-                      _updateState(() => _genre = value);
-                      unawaited(_reload());
-                    }),
-                    _appleSortPullDown(),
-                  ] else ...<Widget>[
-                    FushiIconButton(
-                      key: const ValueKey<String>(
-                        'video-discovery-open-filters',
-                      ),
-                      icon: FushiIcons.filter,
-                      tooltip: t.game_filter,
-                      badge: activeFilters > 0,
-                      onTap: _openAppleFilterSheet,
-                    ),
-                    _appleSortPullDown(),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
+    final Widget? aiEntry = onAiAcquire == null
+        ? null
+        : FushiIconButton(
+            key: const ValueKey<String>('video-discovery-ai-acquire'),
+            icon: FushiIcons.ai,
+            tooltip: t.ai_video_acquire_entry,
+            onTap: () => onAiAcquire(_searchController.text),
+          );
+    Widget filters(List<Widget> children) => HorizontalDragScrollable(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: children,
+        ),
       ),
     );
-  }
-
-  /// 「全部作品 / 搜索结果」节头（Apple 货架头同一字阶，无「查看全部」）。
-  Widget _buildAppleSectionHeader(String title, {required double top}) {
-    final double page = appleDiscoveryPageInset(context);
+    final Widget search = _buildSearchField(compact: false);
+    // macOS 档：搜索框与筛选同一行；iOS 档：搜索独占一行，筛选在第二行。
     return Padding(
-      padding: EdgeInsets.fromLTRB(page, top, page, 4),
-      child: AppleDiscoveryShelfHeader(title: title),
+      padding: EdgeInsets.fromLTRB(page, 0, page, 8),
+      child: mac
+          ? Row(
+              spacing: 8,
+              children: <Widget>[
+                SizedBox(
+                  width: math.min(460, MediaQuery.sizeOf(context).width * .32),
+                  child: search,
+                ),
+                ?aiEntry,
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: filters(<Widget>[
+                      categoryMenu,
+                      _appleYearPullDown(_year, _applyYearFilter),
+                      _appleRegionPullDown(
+                        _region,
+                        (String value) => _applyFilter(() => _region = value),
+                      ),
+                      _appleGenrePullDown(
+                        _genre,
+                        (String value) => _applyFilter(() => _genre = value),
+                      ),
+                      _appleSortPullDown(),
+                    ]),
+                  ),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  spacing: 8,
+                  children: <Widget>[
+                    Expanded(child: search),
+                    ?aiEntry,
+                  ],
+                ),
+                const SizedBox(height: 8),
+                filters(<Widget>[
+                  categoryMenu,
+                  FushiIconButton(
+                    key: const ValueKey<String>('video-discovery-open-filters'),
+                    icon: FushiIcons.filter,
+                    tooltip: t.game_filter,
+                    badge: activeFilters > 0,
+                    onTap: _openAppleFilterSheet,
+                  ),
+                  _appleSortPullDown(),
+                ]),
+              ],
+            ),
     );
   }
 
@@ -161,11 +153,13 @@ extension _AppleVideoDiscovery on _VideoDiscoveryPageState {
         child: AppleDiscoveryPullDown<String>(
           keyPrefix: 'video-discovery-region',
           tooltip: t.video_work_countries,
-          values: const <String>['', 'CN', 'JP', 'KR', 'US', 'GB', 'FR'],
+          values: const <String>['', ..._VideoDiscoveryPageState._regions],
           selected: value,
           active: value.isNotEmpty,
-          labelOf: (String r) => r.isEmpty ? t.home_filter_all : r,
-          chipLabelOf: (String r) => r.isEmpty ? t.video_work_countries : r,
+          labelOf: (String r) =>
+              r.isEmpty ? t.home_filter_all : _regionLabel(r),
+          chipLabelOf: (String r) =>
+              r.isEmpty ? t.video_work_countries : _regionLabel(r),
           onSelected: onChanged,
         ),
       );

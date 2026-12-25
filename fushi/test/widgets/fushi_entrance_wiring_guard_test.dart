@@ -90,7 +90,6 @@ void main() {
       // 书库 Audiobookshelf 标签页：封面网格 + 「继续收听」行与条目 / 播客单集详情。
       'lib/src/pages/implementations/audiobookshelf/audiobookshelf_library_view.dart',
       'lib/src/pages/implementations/audiobookshelf/audiobookshelf_item_page.dart',
-      'lib/src/pages/implementations/video_discovery_page.dart',
       'lib/src/media/online/online_source_browse_page.dart',
       'lib/src/media/manga/discovery/manga_discovery_page.dart',
       'lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart',
@@ -152,6 +151,21 @@ void main() {
         reason: path,
       );
     }
+  });
+
+  test('视频发现页的海报经共享海报排 / 网格错峰进场', () {
+    // 页面给进场窗口，逐项包装在共享的 DiscoveryPosterRow / DiscoveryPosterGrid 里。
+    const String root = 'lib/src/pages/implementations';
+    final String page = read('$root/video_discovery_page.dart');
+    expect(page, contains('FushiEntranceScope('));
+    expect(page, contains('DiscoveryPosterRow('));
+    expect(page, contains('DiscoveryPosterGrid('));
+    final String shared = read('$root/discovery/discovery_poster_card.dart');
+    expect(
+      'FushiStaggeredEntrance('.allMatches(shared),
+      hasLength(greaterThanOrEqualTo(2)),
+      reason: '海报排与海报网格都要逐项错峰',
+    );
   });
 
   test('复习表单页（笔记编辑 / 牌组设置）经共享分栏正文接入错峰进场', () {

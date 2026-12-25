@@ -177,8 +177,8 @@ void main() {
       expect(mangaSource, contains('MangaGlobalSearchPage('));
     });
 
-    test('横滑行走共享 DiscoveryShelf', () {
-      expect(read(video), contains('return DiscoveryShelf('));
+    test('横滑行走共享组件', () {
+      expect(read(video), contains('DiscoveryPosterRow('));
       expect(read(manga), contains('return DiscoveryShelf('));
     });
   });
