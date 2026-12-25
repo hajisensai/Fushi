@@ -10,3 +10,4 @@
   - `fushi/test/dictionary/popup_header_meta_resize_observer_test.dart`（`chrome` tag）驱动 `popup_header_meta_ro_harness.mjs`：真 Chrome 加载生产 `popup.css` + `popup.js` 这一段，30 个同构词头先观察、再拖宽、再拖回窄，断言叠放结果 30 / 0 / 30 且 ResizeObserver 报错为 0。修前红（`errors: ["ResizeObserver loop completed with undelivered notifications."]`），修后绿。
   - `fushi/test/dictionary/popup_header_meta_stacked_test.js`（经同名 `.dart` 驱动 node）新增：整批里没有任何一次读落在写之后、状态没变不再写；ResizeObserver 回调里不写类、同一帧只排一次 rAF、rAF 里统一写。
 - **备注**：代价是窗口尺寸变化后叠放切换晚一帧落地（首次渲染时弹窗还在挂起显示 / 入场淡入，看不出）。卡住的真因需要设备侧证据（帧耗时、正文 / 弹窗 WebView 的 JS 长任务）；修掉这条噪音后错误日志不再被挤满，下一次复现的日志才有用。未做真机验证。
+- **后续（2026-12-25，查词弹窗一行词头）**：这段代码由 `tools/popup/src/80-entry-head.js` 的 `__fushiLayoutEntryHeads` 取代（同样先全读后全写、写在 rAF 里）；上面两个测试随之删除，30 个词条头变宽 / 变窄不报错改由 `popup_entry_head_harness.mjs` 的 `meta-inline-many` 守住。
