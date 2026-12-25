@@ -197,7 +197,7 @@ lib/src/pages/implementations/kavita/kavita_server_settings_section.dart	3
 lib/src/pages/implementations/library_organize_history_page.dart	1
 lib/src/pages/implementations/manual_download_task_dialog.dart	6
 lib/src/pages/implementations/media_collection_detail_page.dart	4
-lib/src/pages/implementations/media_discovery_page.dart	9
+lib/src/pages/implementations/media_discovery_page.dart	2
 lib/src/pages/implementations/media_server/user_media_servers_view.dart	6
 lib/src/pages/implementations/media_source_picker_dialog_page.dart	1
 lib/src/pages/implementations/media_sources_view.dart	3

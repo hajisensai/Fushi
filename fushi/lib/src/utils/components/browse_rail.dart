@@ -181,6 +181,7 @@ class BrowseRailScaffold extends StatefulWidget {
     required this.child,
     required this.focusIdPrefix,
     this.compactStyle = BrowseRailCompactStyle.chip,
+    this.headerBuilder,
     super.key,
   });
 
@@ -192,6 +193,14 @@ class BrowseRailScaffold extends StatefulWidget {
   final String focusIdPrefix;
   final BrowseRailCompactStyle compactStyle;
 
+  /// 页面自己的头部（搜索框），`rail` = 此刻左栏是否画着。画左栏时它落在正文里的
+  /// [BrowseRailHeaderSlot]、随内容滚；没有左栏时画在工具区里 chip 条 / 分段的上方。
+  /// 两处是同一个 element：拖窗口跨过断点不会重挂，输入中不丢焦点。
+  ///
+  /// 正文必须放一个 [BrowseRailHeaderSlot]，否则宽屏上没有地方画它。
+  final Widget Function(BuildContext context, {required bool rail})?
+  headerBuilder;
+
   @override
   State<BrowseRailScaffold> createState() => _BrowseRailScaffoldState();
 }
@@ -199,6 +208,8 @@ class BrowseRailScaffold extends StatefulWidget {
 class _BrowseRailScaffoldState extends State<BrowseRailScaffold> {
   /// 不在浮动工具区作用域里（独立管理页）时自备一份恒显示的，chip 行照样叠放让位。
   FushiFloatingChromeController? _ownChrome;
+
+  final GlobalKey _headerKey = GlobalKey();
 
   @override
   void dispose() {
@@ -233,10 +244,30 @@ class _BrowseRailScaffoldState extends State<BrowseRailScaffold> {
                 focusIdPrefix: widget.focusIdPrefix,
                 style: widget.compactStyle,
               );
+        final Widget? header = switch (widget.headerBuilder) {
+          null => null,
+          final Widget Function(BuildContext, {required bool rail}) build =>
+            KeyedSubtree(
+              key: _headerKey,
+              child: build(context, rail: rail),
+            ),
+        };
         // 树形恒定：宽窄切换只改正文的左边距与左栏这一个兄弟节点。
         return FushiFloatingChromeOverlay(
           opaqueChrome: true,
-          chrome: strip,
+          chrome: header == null || rail
+              ? strip
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(page, 4, page, 12),
+                      child: header,
+                    ),
+                    strip,
+                  ],
+                ),
           child: Stack(
             children: <Widget>[
               Positioned.fill(
@@ -245,7 +276,10 @@ class _BrowseRailScaffoldState extends State<BrowseRailScaffold> {
                     // 正文自带一份页边，间隙里扣掉它。
                     start: rail ? kBrowseRailWidth + kBrowseRailGap : 0,
                   ),
-                  child: widget.child,
+                  child: _RailHeaderScope(
+                    header: rail ? header : null,
+                    child: widget.child,
+                  ),
                 ),
               ),
               if (rail)
@@ -269,6 +303,35 @@ class _BrowseRailScaffoldState extends State<BrowseRailScaffold> {
       controller: _ownChrome ??= FushiFloatingChromeController(),
       child: body,
     );
+  }
+}
+
+class _RailHeaderScope extends InheritedWidget {
+  const _RailHeaderScope({required this.header, required super.child});
+
+  final Widget? header;
+
+  @override
+  bool updateShouldNotify(_RailHeaderScope oldWidget) =>
+      oldWidget.header != header;
+}
+
+/// 正文里画 [BrowseRailScaffold.headerBuilder] 的位置；头部此刻画在工具区里（窄屏 /
+/// Apple）时不占位。
+///
+/// 与设计系统无关的纯占位。
+class BrowseRailHeaderSlot extends StatelessWidget {
+  const BrowseRailHeaderSlot({this.padding = EdgeInsets.zero, super.key});
+
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget? header = context
+        .dependOnInheritedWidgetOfExactType<_RailHeaderScope>()
+        ?.header;
+    if (header == null) return const SizedBox.shrink();
+    return Padding(padding: padding, child: header);
   }
 }
 

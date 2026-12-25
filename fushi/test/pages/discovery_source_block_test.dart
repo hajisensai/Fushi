@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
 import 'package:fushi/src/models/app_model.dart' show buildFushiColorScheme;
@@ -45,8 +44,8 @@ void main() {
     DiscoverySourceHues.instance.resetForTest();
   });
 
-  group('MangaSourceCatalog 排序与首块旁两块', () {
-    test('有置顶源：首块旁放前 2 个置顶源，置顶排在最前', () {
+  group('MangaSourceCatalog 排序', () {
+    test('置顶排在最前，其余保持现有顺序', () {
       final MangaSourceCatalog catalog = MangaSourceCatalog(
         mokuroEnabled: true,
         mihonSources: <MangaOnlineSourceRow>[
@@ -67,142 +66,6 @@ void main() {
       ]);
       // 其余保持现有顺序（mokuro → Mihon 原序），没有任何「最近使用」重排。
       expect(ids.skip(3), <String>['mokuro', 'mihon:pkg:a', 'mihon:pkg:c']);
-      expect(catalog.heroSideIds, <String>['mihon:pkg:b', 'mihon:pkg:d']);
-    });
-
-    test('没有置顶源：首块旁放前 2 个启用源（现有顺序）', () {
-      final MangaSourceCatalog catalog = MangaSourceCatalog(
-        mokuroEnabled: true,
-        mihonSources: <MangaOnlineSourceRow>[_mihon('a'), _mihon('b')],
-      );
-      expect(catalog.heroSideIds, <String>['mokuro', 'mihon:pkg:a']);
-    });
-
-    test('只有一个来源：首块旁只放一块', () {
-      const MangaSourceCatalog catalog = MangaSourceCatalog(
-        mokuroEnabled: true,
-      );
-      expect(catalog.heroSideIds, <String>['mokuro']);
-    });
-  });
-
-  group('MangaSourceCatalogSection', () {
-    testWidgets('首块旁已显示的来源不在网格里重复', (WidgetTester tester) async {
-      final MangaSourceCatalog catalog = MangaSourceCatalog(
-        mokuroEnabled: true,
-        mihonSources: <MangaOnlineSourceRow>[_mihon('a'), _mihon('b')],
-      );
-      await tester.pumpWidget(
-        _wrap(
-          MangaSourceCatalogSection(
-            catalog: catalog,
-            excludeIds: catalog.heroSideIds.toSet(),
-            onOpenMokuro: () {},
-            onOpenMihon: (_) {},
-            onOpenOpds: (_) {},
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey<String>('manga-source-mokuro')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('manga-mihon-mihon:pkg:a')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('manga-mihon-mihon:pkg:b')),
-        findsOneWidget,
-      );
-      expect(
-        find.textContaining(t.discovery_sources_excluded_caption(n: 2)),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('失败的源块内给「无法连接 · 重试」，块高不变', (WidgetTester tester) async {
-      int retries = 0;
-      final MangaSourceCatalog catalog = MangaSourceCatalog(
-        mihonSources: <MangaOnlineSourceRow>[_mihon('a'), _mihon('b')],
-      );
-      await tester.pumpWidget(
-        _wrap(
-          MangaSourceCatalogSection(
-            catalog: catalog,
-            failures: const <String>{'mihon:pkg:b'},
-            onRetry: () => retries++,
-            onOpenMokuro: () {},
-            onOpenMihon: (_) {},
-            onOpenOpds: (_) {},
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final Finder failed = find.byKey(
-        const ValueKey<String>('manga-mihon-mihon:pkg:b'),
-      );
-      final Finder ok = find.byKey(
-        const ValueKey<String>('manga-mihon-mihon:pkg:a'),
-      );
-      expect(
-        find.descendant(
-          of: failed,
-          matching: find.text(t.discovery_source_load_failed),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: ok,
-          matching: find.text(t.discovery_source_load_failed),
-        ),
-        findsNothing,
-      );
-      expect(tester.getSize(failed).height, tester.getSize(ok).height);
-    });
-
-    testWidgets('「添加来源」块只在有去处时出现，且不写计数', (WidgetTester tester) async {
-      final MangaSourceCatalog catalog = MangaSourceCatalog(
-        opdsServers: <OpdsServerConfig>[
-          OpdsServerConfig(
-            id: 'srv',
-            name: 'Shelf',
-            catalogUrl: Uri.parse('https://books.example.com/opds'),
-          ),
-        ],
-      );
-      Future<void> pump({VoidCallback? onAdd}) async {
-        await tester.pumpWidget(
-          _wrap(
-            MangaSourceCatalogSection(
-              catalog: catalog,
-              onAddSource: onAdd,
-              onOpenMokuro: () {},
-              onOpenMihon: (_) {},
-              onOpenOpds: (_) {},
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-      }
-
-      await pump();
-      expect(
-        find.byKey(const ValueKey<String>('manga-source-add')),
-        findsNothing,
-      );
-      await pump(onAdd: () {});
-      final Finder add = find.byKey(const ValueKey<String>('manga-source-add'));
-      expect(add, findsOneWidget);
-      expect(
-        find.descendant(
-          of: add,
-          matching: find.text(t.discovery_source_add_title),
-        ),
-        findsOneWidget,
-      );
     });
   });
 
@@ -291,63 +154,5 @@ void main() {
       );
       expect(blockGlyph, rowGlyph);
     });
-  });
-
-  testWidgets('来源块可用键盘激活：Tab 聚焦 + Enter', (WidgetTester tester) async {
-    int opened = 0;
-    await tester.pumpWidget(
-      _wrap(
-        SizedBox(
-          width: 300,
-          child: DiscoverySourceBlock(
-            key: const ValueKey<String>('block'),
-            sourceId: 'shinnku',
-            name: 'Shinnku',
-            chips: const <String>['Search only'],
-            onTap: () => opened++,
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(opened, 1);
-    expect(
-      tester.getSize(find.byKey(const ValueKey<String>('block'))).height,
-      kDiscoverySourceBlockHeight,
-    );
-  });
-
-  testWidgets('网格放进高度不受限的滚动视图：不传 height 的来源块不抛布局错误、块高固定', (
-    WidgetTester tester,
-  ) async {
-    // 回归：网格原来只给格子定宽，块按「填满父级」排时 stretch 的 Row 拿到
-    // 无限高约束，发现页 / 漫画来源网格一打开就连环抛错。
-    await tester.pumpWidget(
-      _wrap(
-        DiscoverySourceBlockGrid(
-          children: <Widget>[
-            for (int i = 0; i < 3; i++)
-              DiscoverySourceBlock(
-                key: ValueKey<String>('grid-src-$i'),
-                sourceId: 'src-$i',
-                name: 'Source $i',
-                onTap: () {},
-              ),
-          ],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    for (int i = 0; i < 3; i++) {
-      expect(
-        tester.getSize(find.byKey(ValueKey<String>('grid-src-$i'))).height,
-        kDiscoverySourceBlockHeight,
-      );
-    }
   });
 }

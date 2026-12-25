@@ -47,7 +47,6 @@
   "mihon_source_browse_mokuro": "内置 Mokuro 目录",
   "mihon_source_clear_data": "清除来源数据",
   "mihon_source_clear_data_hint": "清除该来源的偏好与 Cookie，不会卸载扩展。",
-  "mihon_source_empty": "没有已启用的漫画源。请先安装并启用漫画扩展。",
   "mihon_source_languages": "语言",
   "mihon_source_latest": "最新",
   "mihon_source_login": "登录",

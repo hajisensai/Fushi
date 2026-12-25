@@ -693,7 +693,6 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'media/manga/audio/manga_audio_script_page.dart',
   'media/manga/audio/manga_audio_studio_page.dart',
   'media/manga/audio/manga_audio_workbench_page.dart',
-  'media/manga/discovery/apple/apple_manga_discovery.part.dart',
   'media/manga/reader/manga_reader_settings_panel_kit.dart',
   // 有声漫画包 / 有声书包的导出导入页共用的分组（从 manga_audio_package_page 抽出）。
   'media/package/media_package_page_parts.dart',
@@ -710,7 +709,6 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'pages/implementations/custom_theme_page.dart',
   'pages/implementations/dictionary_dialog_page.dart',
   'pages/implementations/dictionary_manager_panels.dart',
-  'pages/implementations/discovery/apple/apple_media_discovery.part.dart',
   'pages/implementations/discovery/apple/apple_video_discovery.part.dart',
   'pages/implementations/download_location_section.dart',
   'pages/implementations/free_software_statement_page.dart',

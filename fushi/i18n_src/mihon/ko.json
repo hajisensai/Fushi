@@ -47,7 +47,6 @@
   "mihon_source_browse_mokuro": "내장 Mokuro 카탈로그",
   "mihon_source_clear_data": "소스 데이터 삭제",
   "mihon_source_clear_data_hint": "이 소스의 환경설정과 쿠키를 삭제합니다. 설치된 확장 프로그램은 유지됩니다.",
-  "mihon_source_empty": "활성화된 만화 소스가 없습니다. 먼저 확장 프로그램을 설치하고 활성화하세요.",
   "mihon_source_languages": "언어",
   "mihon_source_latest": "최신",
   "mihon_source_login": "로그인",

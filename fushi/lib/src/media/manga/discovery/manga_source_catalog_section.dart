@@ -1,17 +1,12 @@
-/// 漫画发现页的「可浏览来源」一节 + 它的数据快照。
+/// 漫画发现页的来源快照（[MangaSourceCatalog]）与它的左栏条目
+/// （[mangaDiscoveryRailSections]）。
 ///
-/// 这一节是此前独立存在的「浏览」视图（`manga_browse_page.dart`）的全部内容：
-/// 内置 mokuro.moe 目录 + 已启用 Mihon 在线源 + OPDS 服务器，各自一张卡片、
-/// 点进各自的浏览页。两个 tab 的文案被改成同一个「发现」之后
-/// （`library_view_discover` 与 `library_view_browse` 在漫画库同时挂着），用户点
-/// 哪个都分不清；能力合进发现页，冗余 tab 删掉（BUG-1710）。
+/// 快照是页面与左栏之间**唯一**的数据契约：页面负责按平台发现来源（或在测试里直接
+/// 注入），左栏只负责渲染。这样 widget 测试不用架起真实扩展宿主，也不用碰
+/// `AppModel`。
 ///
-/// 快照 [MangaSourceCatalog] 是页面与本节之间**唯一**的数据契约：页面负责按平台
-/// 发现来源（或在测试里直接注入），本节只负责渲染。这样 widget 测试不用架起真实
-/// 扩展宿主，也不用碰 `AppModel`。
-///
-/// 平台差异只体现在**内容**上，不体现在结构上：Mihon 仅桌面/安卓有宿主，没有
-/// 宿主的平台（iOS）这一节仍在原位，只列内置来源。
+/// 平台差异只体现在**内容**上，不体现在结构上：Mihon 仅桌面 / 安卓有宿主，没有宿主
+/// 的平台（iOS）左栏照画，只列内置来源与服务器。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -19,13 +14,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
-import 'package:fushi/src/media/manga/discovery/manga_source_display_name.dart';
-import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
-import 'package:fushi/src/pages/implementations/discovery_header.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_section_title.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_source_rail.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/language_names.dart';
 
 /// 发现页当前认识的「可浏览来源」快照（三类来源的**已启用**子集）。
 ///
@@ -54,31 +46,12 @@ class MangaSourceCatalog {
 
   /// 已启用的、用户自配的 OPDS 书目服务器（供漫画的那一面）。
   ///
-  /// 与前三类的差别：OPDS **没有「热门 feed」的概念**——它的根就是一棵可浏览的
-  /// 目录树。所以它只出现在「浏览来源」卡片里，**不进** [sourceOptions]：
-  /// 进了下拉就意味着选中它以后正文该显示一行热门，而那一行恒空
-  /// （mokuro 已有先例：它同样不在聚合搜索的源模型里，选中即直接开目录页）。
+  /// 与 Mihon 来源的差别：OPDS **没有「热门 feed」的概念**——它的根就是一棵可浏览的
+  /// 目录树，所以在左栏里点它是直接打开目录（mokuro 同理），不是选中。
   final List<OpdsServerConfig> opdsServers;
 
   bool get isEmpty =>
       !mokuroEnabled && mihonSources.isEmpty && opdsServers.isEmpty;
-
-  /// 下拉选项（按 mokuro -> Mihon 的展示顺序，与卡片顺序一致）。
-  List<DiscoverySourceOption> get sourceOptions => <DiscoverySourceOption>[
-    if (mokuroEnabled)
-      DiscoverySourceOption(
-        id: mokuroSourceId,
-        label: t.mihon_source_browse_mokuro,
-      ),
-    for (final MangaOnlineSourceRow source in mihonSources)
-      DiscoverySourceOption(
-        id: mihonSourceId(source),
-        label: mangaSourceDisplayName(
-          name: source.name,
-          language: source.language,
-        ),
-      ),
-  ];
 
   /// 全部来源的展示顺序：**置顶在前**，其余按现有顺序（mokuro → Mihon 的
   /// `sortOrder` → OPDS）。稳定排序；没有「最近使用」排序（所有者拍板 DI17：
@@ -89,7 +62,7 @@ class MangaSourceCatalog {
         MangaCatalogSourceEntry(
           id: mokuroSourceId,
           name: t.mihon_source_browse_mokuro,
-          chips: <String>['mokuro.moe', t.discovery_source_chip_preset],
+          typeLabel: t.discovery_source_chip_preset,
           pinned: false,
           kind: MangaCatalogSourceKind.mokuro,
         ),
@@ -97,10 +70,7 @@ class MangaSourceCatalog {
         MangaCatalogSourceEntry(
           id: mihonSourceId(source),
           name: source.name,
-          chips: <String>[
-            mangaSourceLanguageLabel(source.language),
-            if (source.pinned) t.discovery_source_chip_pinned,
-          ],
+          typeLabel: mangaSourceLanguageLabel(source.language),
           pinned: source.pinned,
           kind: MangaCatalogSourceKind.mihon,
           mihon: source,
@@ -109,7 +79,7 @@ class MangaSourceCatalog {
         MangaCatalogSourceEntry(
           id: 'opds:${server.id}',
           name: server.displayName,
-          chips: <String>['OPDS', t.discovery_source_chip_user_added],
+          typeLabel: 'OPDS',
           pinned: false,
           kind: MangaCatalogSourceKind.opds,
           opds: server,
@@ -123,25 +93,9 @@ class MangaSourceCatalog {
     ];
   }
 
-  /// 漫画首块右侧的两个来源（设计稿第 3 节）：有置顶源就放前 2 个置顶源；没有
-  /// 就放前 2 个启用源（现有顺序）。这里出现的源不在下方网格重复——调用方把
-  /// 返回值传给 [MangaSourceCatalogSection.excludeIds]。
-  List<String> get heroSideIds {
-    final List<MangaCatalogSourceEntry> ordered = entries;
-    final List<MangaCatalogSourceEntry> pinned = <MangaCatalogSourceEntry>[
-      for (final MangaCatalogSourceEntry e in ordered)
-        if (e.pinned) e,
-    ];
-    return (pinned.isNotEmpty ? pinned : ordered)
-        .take(2)
-        .map((MangaCatalogSourceEntry e) => e.id)
-        .toList(growable: false);
-  }
-
   /// 收窄到单个来源。[kDiscoveryAllSourcesId] 原样返回（「全部来源」不过滤）。
   ///
-  /// 选中具体来源后，正文、聚合搜索的源集合、「浏览来源」卡片全部由这一个方法
-  /// 收窄——三处各写一遍过滤条件正是口径漂移的来源。
+  /// 选中具体来源后，聚合搜索的源集合由这一个方法收窄。
   MangaSourceCatalog filterById(String sourceId) {
     if (sourceId == kDiscoveryAllSourcesId) return this;
     return MangaSourceCatalog(
@@ -151,24 +105,22 @@ class MangaSourceCatalog {
             (MangaOnlineSourceRow source) => mihonSourceId(source) == sourceId,
           )
           .toList(growable: false),
-      // OPDS 不在 [sourceOptions] 里，所以 [sourceId] 永远不会是某台 OPDS 服务器；
-      // 用户选中了具体来源就意味着「只看这一个」，OPDS 卡片必须一并让位，
-      // 否则收窄后的列表里会留着一堆与选择无关的卡片。
+      // OPDS 点一下是直接打开目录、不会被选中；选中了别的来源就不该再列它。
       opdsServers: const <OpdsServerConfig>[],
     );
   }
 }
 
-/// 来源块的三类来源。
+/// 三类来源。
 enum MangaCatalogSourceKind { mokuro, mihon, opds }
 
-/// [MangaSourceCatalog.entries] 的一项：渲染来源块所需的全部信息。
+/// [MangaSourceCatalog.entries] 的一项：渲染左栏一行所需的全部信息。
 @immutable
 class MangaCatalogSourceEntry {
   const MangaCatalogSourceEntry({
     required this.id,
     required this.name,
-    required this.chips,
+    required this.typeLabel,
     required this.pinned,
     required this.kind,
     this.mihon,
@@ -179,22 +131,15 @@ class MangaCatalogSourceEntry {
   final String id;
   final String name;
 
-  /// 块内 chip：语言 / 置顶 / 预置 / 用户添加。
-  final List<String> chips;
+  /// 左栏副行：语言 / 内置 / 服务器类型。
+  final String typeLabel;
   final bool pinned;
   final MangaCatalogSourceKind kind;
   final MangaOnlineSourceRow? mihon;
   final OpdsServerConfig? opds;
-
-  /// 块的稳定 key（沿用旧磁贴的 key，测试与焦点导航按它找）。
-  String get widgetKey => switch (kind) {
-    MangaCatalogSourceKind.mokuro => 'manga-source-mokuro',
-    MangaCatalogSourceKind.mihon => 'manga-mihon-$id',
-    MangaCatalogSourceKind.opds => 'manga-opds-${opds!.id}',
-  };
 }
 
-/// 语言码 → 块内语言 chip：`all` / `multi` 显示「多语言」，空码显示「?」，
+/// 语言码 → 左栏副行的语言标签：`all` / `multi` 显示「多语言」，空码显示「?」，
 /// 其余大写码（`EN` / `JA`）。
 String mangaSourceLanguageLabel(String language) {
   final String code = language.trim().toLowerCase();
@@ -202,227 +147,95 @@ String mangaSourceLanguageLabel(String language) {
   if (code == 'all' || code == 'multi' || code == 'other') {
     return t.discovery_source_language_multi;
   }
-  return code.toUpperCase();
+  final List<String> parts = code.split(RegExp('[-_]'));
+  final String name = languageDisplayName(
+    parts.first,
+    uiTag: LocaleSettings.currentLocale.languageTag,
+  );
+  if (name == parts.first) return code.toUpperCase();
+  // 同一语言的不同写法（zh-Hans / zh-Hant）仍要分得开。
+  final String variant = parts.skip(1).join('-').toUpperCase();
+  return variant.isEmpty ? name : '$name ($variant)';
 }
 
-/// 渲染一个来源块的共享参数（网格与首块旁两块同一份）。
-class _CatalogBlockContext {
-  const _CatalogBlockContext({
-    required this.onOpenMokuro,
-    required this.onOpenMihon,
-    required this.onOpenOpds,
-    required this.coverPreviews,
-    required this.failures,
-    required this.onRetry,
-  });
-
-  final VoidCallback onOpenMokuro;
-  final ValueChanged<MangaOnlineSourceRow> onOpenMihon;
-  final ValueChanged<OpdsServerConfig> onOpenOpds;
-  final Map<String, List<Widget>> coverPreviews;
-  final Set<String> failures;
-  final VoidCallback? onRetry;
-
-  Widget block(MangaCatalogSourceEntry entry, {double? height}) {
-    final VoidCallback onTap = switch (entry.kind) {
-      MangaCatalogSourceKind.mokuro => onOpenMokuro,
-      MangaCatalogSourceKind.mihon => () => onOpenMihon(entry.mihon!),
-      MangaCatalogSourceKind.opds => () => onOpenOpds(entry.opds!),
-    };
-    return DiscoverySourceBlock(
-      key: ValueKey<String>(entry.widgetKey),
-      sourceId: entry.id,
-      name: entry.name,
-      chips: entry.chips,
-      covers: coverPreviews[entry.id] ?? const <Widget>[],
-      failed: failures.contains(entry.id),
-      onRetry: onRetry,
-      onTap: onTap,
-      height: height,
+/// 漫画「发现」的来源左栏：全部来源、置顶、其他、添加来源。
+///
+/// Mihon 来源点一下切到它的热门网格；mokuro.moe 与 OPDS 服务器没有热门行、本身就是
+/// 一棵目录，点一下直接打开（[onOpen]），不停在一页空白上。置顶是 Mihon 来源自己的
+/// 字段：已置顶的行恒有图钉，没置顶的只在选中时出（每行都摆一枚太吵）。连不上的来源
+/// 在自己那一行重试。
+List<BrowseRailSection> mangaDiscoveryRailSections({
+  required MangaSourceCatalog catalog,
+  required String selectedId,
+  required ValueChanged<String> onSelect,
+  required ValueChanged<MangaCatalogSourceEntry> onOpen,
+  required Set<String> failedIds,
+  required ValueChanged<String> onRetry,
+  void Function(MangaOnlineSourceRow source, {required bool pinned})?
+  onSetPinned,
+  VoidCallback? onAdd,
+}) {
+  final List<MangaCatalogSourceEntry> entries = catalog.entries;
+  BrowseRailItem item(MangaCatalogSourceEntry entry) {
+    final bool failed = failedIds.contains(entry.id);
+    final bool selected = entry.id == selectedId;
+    final MangaOnlineSourceRow? mihon = entry.mihon;
+    final BrowseRailItemAction? action;
+    if (failed) {
+      action = BrowseRailItemAction.text(
+        label: t.retry,
+        onTap: () => onRetry(entry.id),
+      );
+    } else if (mihon != null &&
+        onSetPinned != null &&
+        (entry.pinned || selected)) {
+      action = BrowseRailItemAction.icon(
+        icon: entry.pinned ? FushiIcons.filled(FushiIcons.pin) : FushiIcons.pin,
+        tooltip: entry.pinned ? t.mihon_source_unpin : t.mihon_source_pin,
+        onTap: () => onSetPinned(mihon, pinned: !entry.pinned),
+      );
+    } else {
+      action = null;
+    }
+    return BrowseRailItem(
+      id: entry.id,
+      title: entry.name,
+      glyph: discoverySourceGlyph(entry.name),
+      subtitle: failed
+          ? t.discovery_source_load_failed
+          : mihon == null
+          ? '${entry.typeLabel} · ${t.discovery_rail_opens_catalog}'
+          : entry.typeLabel,
+      selected: selected,
+      onSelect: mihon == null ? () => onOpen(entry) : () => onSelect(entry.id),
+      action: action,
     );
   }
-}
 
-/// 漫画发现页的「浏览来源」一节：来源色块网格（拼贴改版 DI2）。
-///
-/// 每个已启用来源一块按源取色的色块（`DiscoverySourceBlock`）：多边形 glyph +
-/// 名称 + 语言 / 置顶 chip，漫画源带 3–4 张热门封面小条（[coverPreviews]，由
-/// 页面把各源热门行已拿到的封面交进来，本节不为它多发请求）；加载失败的源
-/// （[failures]）块内出「无法连接 · 重试」。置顶在前，其余按现有顺序；漫画首块
-/// 右侧已经显示的源（[excludeIds]，见 [MangaSourceCatalog.heroSideIds]）不在这里
-/// 重复。末尾「添加来源」块（[onAddSource]）只做跳转。
-///
-/// 空态（一个来源都没有）不在这里渲染：页面会整页换成引导空态，这一节此时根本
-/// 不挂载——两处都写空态提示就会叠出两句同义文案。
-class MangaSourceCatalogSection extends StatelessWidget {
-  const MangaSourceCatalogSection({
-    required this.catalog,
-    required this.onOpenMokuro,
-    required this.onOpenMihon,
-    required this.onOpenOpds,
-    this.excludeIds = const <String>{},
-    this.coverPreviews = const <String, List<Widget>>{},
-    this.failures = const <String>{},
-    this.onRetry,
-    this.onAddSource,
-    super.key,
-  });
-
-  final MangaSourceCatalog catalog;
-  final VoidCallback onOpenMokuro;
-  final ValueChanged<MangaOnlineSourceRow> onOpenMihon;
-  final ValueChanged<OpdsServerConfig> onOpenOpds;
-
-  /// 不在网格里重复的来源 id（已在漫画首块右侧显示的）。
-  final Set<String> excludeIds;
-
-  /// 来源 id → 封面条（该源热门行已拿到的前几张封面 widget）。
-  final Map<String, List<Widget>> coverPreviews;
-
-  /// 最近一次加载失败的来源 id。
-  final Set<String> failures;
-
-  /// 失败块的「重试」。
-  final VoidCallback? onRetry;
-
-  /// 「添加来源」块的去处；null = 不渲染该块（没有去处时不放点了没反应的块）。
-  final VoidCallback? onAddSource;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final List<MangaCatalogSourceEntry> all = catalog.entries;
-    final List<MangaCatalogSourceEntry> shown = <MangaCatalogSourceEntry>[
-      for (final MangaCatalogSourceEntry e in all)
-        if (!excludeIds.contains(e.id)) e,
-    ];
-    final int excluded = all.length - shown.length;
-    final _CatalogBlockContext blocks = _CatalogBlockContext(
-      onOpenMokuro: onOpenMokuro,
-      onOpenMihon: onOpenMihon,
-      onOpenOpds: onOpenOpds,
-      coverPreviews: coverPreviews,
-      failures: failures,
-      onRetry: onRetry,
-    );
-    final VoidCallback? add = onAddSource;
-    final String caption = <String>[
-      t.discovery_sources_order_caption,
-      if (excluded > 0) t.discovery_sources_excluded_caption(n: excluded),
-      t.discovery_sources_all_count(n: all.length),
-    ].join(' · ');
-    return FushiEntranceScope(
-      replayKey: shown.map((MangaCatalogSourceEntry e) => e.id).join('|'),
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            FushiSectionTitle(
-              t.manga_discovery_sources_browse,
-              shrinkTrailing: true,
-              trailing: Text(
-                caption,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: tokens.type.metadata.copyWith(
-                  color: tokens.surfaces.onVariant,
-                ),
-              ),
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                tokens.spacing.gap,
-                tokens.spacing.page,
-                tokens.spacing.gap,
-              ),
-            ),
-            if (shown.isNotEmpty || add != null)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-                child: DiscoverySourceBlockGrid(
-                  children: <Widget>[
-                    for (final MangaCatalogSourceEntry entry in shown)
-                      blocks.block(entry),
-                    if (add != null)
-                      DiscoveryAddSourceBlock(
-                        key: const ValueKey<String>('manga-source-add'),
-                        onTap: add,
-                        hint: mangaAddSourceHint(),
-                      ),
-                  ],
-                ),
-              ),
-          ],
+  final List<BrowseRailItem> pinned = <BrowseRailItem>[
+    for (final MangaCatalogSourceEntry e in entries)
+      if (e.pinned) item(e),
+  ];
+  return <BrowseRailSection>[
+    BrowseRailSection(
+      id: 'all',
+      items: <BrowseRailItem>[
+        discoveryAllSourcesRailItem(
+          selected: selectedId == kDiscoveryAllSourcesId,
+          subtitle: t.discovery_rail_source_count(n: entries.length),
+          onSelect: () => onSelect(kDiscoveryAllSourcesId),
         ),
-      ),
-    );
-  }
-}
-
-/// 「添加来源」块的副文案，按漫画域的组合门（[OnlineSourceKind.availability]）三态分：
-/// 有 Mihon 宿主时去「扩展」装；合规允许但本平台没有宿主（如 Linux 没有 JRE）时说明
-/// 只能用内置来源 / 服务器，不再指去一个显示「本平台不可用」的扩展页；商店合规不带
-/// 在线源（iOS）时连接自己的服务器。
-String mangaAddSourceHint() => switch (OnlineSourceKind.manga.availability) {
-  OnlineSourceAvailability.available => t.discovery_source_add_hint_extensions,
-  OnlineSourceAvailability.noHost => t.discovery_source_add_hint_no_host,
-  OnlineSourceAvailability.storeRestricted =>
-    t.discovery_source_add_hint_server,
-};
-
-/// 漫画首块右侧的两块来源（[MangaSourceCatalog.heroSideIds]）：竖排、平分父级给
-/// 的高度（与首块同高）。没有来源时不占位。
-class MangaSourceHeroSide extends StatelessWidget {
-  const MangaSourceHeroSide({
-    required this.catalog,
-    required this.onOpenMokuro,
-    required this.onOpenMihon,
-    required this.onOpenOpds,
-    this.coverPreviews = const <String, List<Widget>>{},
-    this.failures = const <String>{},
-    this.onRetry,
-    super.key,
-  });
-
-  final MangaSourceCatalog catalog;
-  final VoidCallback onOpenMokuro;
-  final ValueChanged<MangaOnlineSourceRow> onOpenMihon;
-  final ValueChanged<OpdsServerConfig> onOpenOpds;
-  final Map<String, List<Widget>> coverPreviews;
-  final Set<String> failures;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final double gap = FushiDesignTokens.of(context).spacing.gap;
-    final List<String> ids = catalog.heroSideIds;
-    final List<MangaCatalogSourceEntry> side = <MangaCatalogSourceEntry>[
-      for (final MangaCatalogSourceEntry e in catalog.entries)
-        if (ids.contains(e.id)) e,
-    ];
-    if (side.isEmpty) return const SizedBox.shrink();
-    final _CatalogBlockContext blocks = _CatalogBlockContext(
-      onOpenMokuro: onOpenMokuro,
-      onOpenMihon: onOpenMihon,
-      onOpenOpds: onOpenOpds,
-      coverPreviews: coverPreviews,
-      failures: failures,
-      onRetry: onRetry,
-    );
-    return Column(
-      key: const ValueKey<String>('manga-source-hero-side'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        for (int i = 0; i < side.length; i++) ...<Widget>[
-          if (i > 0) SizedBox(height: gap),
-          Expanded(
-            child: FushiStaggeredEntrance(
-              index: i + 1,
-              child: blocks.block(side[i]),
-            ),
-          ),
-        ],
       ],
-    );
-  }
+    ),
+    BrowseRailSection(id: 'pinned', title: t.mihon_source_pin, items: pinned),
+    BrowseRailSection(
+      id: 'other',
+      title: pinned.isEmpty ? null : t.discovery_rail_other,
+      items: <BrowseRailItem>[
+        for (final MangaCatalogSourceEntry e in entries)
+          if (!e.pinned) item(e),
+      ],
+    ),
+    ...discoveryAddSourceRailSection(onAdd),
+  ];
 }
