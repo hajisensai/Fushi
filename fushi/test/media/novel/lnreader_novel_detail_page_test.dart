@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
@@ -24,7 +25,7 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi_audio/fushi_audio.dart' show Bookmark;
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
@@ -184,9 +185,14 @@ void main() {
           .ancestor(of: find.byKey(errorLogin), matching: find.byType(Wrap))
           .first;
       expect(
-        tester.getSize(wrap).width,
-        tester.getSize(find.byKey(errorLogin)).width,
-        reason: '没显示的 Cloudflare 按钮不该留下 spacing 空隙',
+        tester.widget<Wrap>(wrap).children,
+        hasLength(1),
+        reason: '没显示的 Cloudflare 按钮不该占一个子项',
+      );
+      expect(
+        tester.getTopLeft(find.byKey(errorLogin)).dx,
+        tester.getTopLeft(wrap).dx,
+        reason: '登录按钮贴行首，前面没有 spacing 空隙',
       );
     });
 
@@ -213,9 +219,9 @@ void main() {
       )
       .data!;
 
-  /// 主按钮与右下角悬浮按钮同一份文案（[MediaDetailResumeFab.labelFor]）：没有
-  /// 阅读位置 →「开始阅读 · 首章」。
-  String startReading() => '${t.media_detail_start_reading} · Chapter one';
+  /// 主按钮与右下角悬浮按钮同一份文案（[workResumeLabel]）：没有阅读位置 →
+  /// 「开始阅读」。
+  String startReading() => t.media_detail_start_reading;
 
   testWidgets('加入书架只建在线书、不开阅读器；之后按钮变成「移出书架」，确认后退回', (
     WidgetTester tester,
@@ -243,7 +249,7 @@ void main() {
     expect(
       buttonLabel(tester, readKey),
       startReading(),
-      reason: '主按钮文案只看阅读位置、不看在不在书架：没打开过就是「开始阅读 · 首章」。',
+      reason: '主按钮文案只看阅读位置、不看在不在书架：没打开过就是「开始阅读」。',
     );
 
     final List<EpubBookRow> rows =
@@ -320,15 +326,7 @@ void main() {
         null;
 
     bool secondaryEnabled(WidgetTester tester, ValueKey<String> key) =>
-        tester
-            .widget<MediaDetailSecondaryButton>(
-              find.ancestor(
-                of: find.byKey(key),
-                matching: find.byType(MediaDetailSecondaryButton),
-              ),
-            )
-            .onPressed !=
-        null;
+        tester.widget<BookDetailTap>(find.byKey(key)).onTap != null;
 
     /// 先走页面自己的「加入书架」建好在线书，再换成源站卡住的运行时重进页面。
     /// [shelved] 是加入书架那一刻源站给的详情（缺省没有作者 / 简介）。
@@ -400,7 +398,8 @@ void main() {
         gated.gate.complete();
         await pumpUntil(tester, find.text('Chapter four'));
       });
-      expect(find.text('Author A'), findsOneWidget);
+      // 标题下一行与右栏资料各一处。
+      expect(find.text('Author A'), findsNWidgets(2));
       expect(secondaryEnabled(tester, downloadKey), isTrue);
       expect(enabled(tester, rowDownloadKey), isTrue);
     });
@@ -425,7 +424,8 @@ void main() {
         await pumpUntil(tester, find.text('Chapter one'));
       });
       expect(gated.calls, isNot(contains('novel:/a')), reason: '源站的详情确实还没取回。');
-      expect(find.text('Author A'), findsOneWidget);
+      // 标题下一行与右栏资料各一处。
+      expect(find.text('Author A'), findsNWidgets(2));
       expect(find.textContaining('Summary A'), findsOneWidget);
       // 等章节列表的错峰进场动画走完再量位置（进场带位移）。
       await tester.pump(const Duration(seconds: 2));
@@ -573,6 +573,74 @@ void main() {
         await pumpUntil(tester, find.text('Chapter one'));
       });
     });
+  });
+
+  testWidgets('读到一半回来：按钮、标题、行尾都写到哪一章；没读过的不含正读的那章', (WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await pumpDetail(tester);
+      await pumpUntil(tester, find.text('Chapter one'));
+      await tester.tap(find.byKey(addKey));
+      await pumpUntil(tester, find.byKey(removeKey));
+      final EpubBookRow book = await db.select(db.epubBooks).getSingle();
+      await ReaderProgressStore(db).commitAll(<ReaderProgressWrite>[
+        LocalProgressWrite(
+          bookUid: book.uid,
+          sectionIndex: 1,
+          normCharOffset: 4000,
+          charAnchor: ReaderCharAnchor.none,
+        ),
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpDetail(tester);
+      await pumpUntil(tester, find.text(t.online_work_read_percent(n: 40)));
+    });
+    expect(buttonLabel(tester, readKey), t.online_work_continue_novel(n: 2));
+    expect(
+      find.text(t.online_work_progress_novel(count: 3, at: 2)),
+      findsOneWidget,
+    );
+    expect(find.text(t.online_work_read_novel), findsOneWidget);
+    expect(
+      find.text(t.online_work_download_novel(n: 1)),
+      findsOneWidget,
+      reason: '默认「没读过的」只有第三章',
+    );
+  });
+
+  testWidgets('右栏「下载范围」不再弹选范围，直接下选中的那批', (WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await pumpDetail(tester);
+      await pumpUntil(tester, find.text('Chapter one'));
+    });
+    final Finder start = find.byKey(
+      const ValueKey<String>('work-download-range-start'),
+    );
+    expect(
+      find.descendant(
+        of: start,
+        matching: find.text(t.online_work_download_novel(n: 3)),
+      ),
+      findsOneWidget,
+    );
+    await tester.runAsync(() async {
+      await tester.ensureVisible(start);
+      await tester.pump();
+      await tester.tap(start);
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return (await db.select(db.epubBooks).get()).isNotEmpty;
+        },
+        what: '下载成书',
+        interval: const Duration(milliseconds: 20),
+      );
+      await pumpUntil(tester, find.byKey(addKey));
+    });
+    expect(find.byType(LnReaderChapterRangeDialog), findsNothing);
+    expect(
+      runtime.calls.where((String c) => c.startsWith('chapter:')),
+      hasLength(3),
+    );
   });
 
   testWidgets('「下载」弹章节范围对话框，取消后什么都不入库', (WidgetTester tester) async {
