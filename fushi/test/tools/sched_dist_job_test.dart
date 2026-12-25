@@ -16,13 +16,15 @@ import '../../tool/sched/sched_local_runner.dart';
 import '../../tool/sched/sched_local_task.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_work.dart';
+import '../../tool/test_flow/dist_node_fault.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/git_bash.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/hosted_queue.dart';
-import '../../tool/test_flow/local_gate_baseline.dart' show readGateDistRun;
+import '../../tool/local_gate.dart' show GateVerdict, verdictFromReds;
+import '../../tool/test_flow/local_gate_baseline.dart';
 import '../../tool/test_flow/suite_timings.dart' show kSuiteTimingsPath;
 import '../helpers/real_until.dart';
 
@@ -481,9 +483,13 @@ Future<int> runTest(
   FakeClient client,
   SchedTestJobSpec s, {
   SchedLocalExecutor? local,
+  Map<String, DistPlatform> platforms = const <String, DistPlatform>{},
+  File? faults,
 }) => runSchedTestJob(
   client,
   s,
+  platforms: platforms,
+  faults: faults,
   out: printed.add,
   err: printed.add,
   local: local ?? FakeLocal(),
@@ -1179,6 +1185,195 @@ void main() {
         );
       },
     );
+
+    // BUG-6861. `twin` is another machine of this platform, `other` one of
+    // another; what a node says of the suite is scripted run by run.
+    group('whose red is it', () {
+      const String suite = 'test/b_test.dart';
+      final DistPlatform here = distHostPlatform();
+      final Map<String, DistPlatform> platforms = <String, DistPlatform>{
+        'twin': here,
+        'other': DistPlatform.values.firstWhere((DistPlatform p) => p != here),
+      };
+      late File ledger;
+      setUp(() => ledger = File('$repo/heavy/$kDistNodeFaultsFile'));
+
+      /// The suite is red on [redOn] first; a re-run goes to the first of
+      /// [says] it may go to. Each entry: how its next runs there end.
+      Future<({GateRed red, GateVerdict gate, List<String> ran})> judge(
+        String redOn,
+        Map<String, List<String>> says,
+      ) async {
+        makeRepo();
+        int n = 0;
+        final List<String> ran = <String>[];
+        final Map<int, Set<String>> avoided = <int, Set<String>>{};
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            for (final MapEntry<int, String> e in avoid.entries) {
+              (avoided[e.key] ??= <String>{}).add(e.value);
+            }
+            for (final SchedUnit u in units) {
+              final String? node = says.keys
+                  .where(
+                    (String n) =>
+                        !(avoided[u.id] ?? const <String>{}).contains(n) &&
+                        (u.platforms?.contains(platforms[n] ?? here) ?? true),
+                  )
+                  .firstOrNull;
+              if (node == null) {
+                h.emit(SchedUnplaceable(units: <int>[u.id], why: 'nobody'));
+                continue;
+              }
+              ran.add(node);
+              final String end = says[node]!.isEmpty
+                  ? 'green'
+                  : says[node]!.removeAt(0);
+              final String task = 'again${n++}';
+              if (end == 'infra') {
+                h
+                  ..emit(
+                    SchedRemoteStarted(
+                      task: task,
+                      node: node,
+                      slot: 0,
+                      units: <int>[u.id],
+                    ),
+                  )
+                  ..emit(
+                    SchedRemoteDone(
+                      task: task,
+                      node: node,
+                      exitCode: 255,
+                      ran: const Duration(seconds: 1),
+                    ),
+                  );
+              } else {
+                h.remoteBatch(
+                  task,
+                  node,
+                  <int>[u.id],
+                  red: <String>{if (end == 'red') suite},
+                );
+              }
+            }
+            h.emit(const SchedJobDone());
+          };
+          h.remoteBatch('r1', redOn, h.unitIds, red: <String>{suite});
+          h.emit(const SchedJobDone());
+        });
+        expect(
+          await runTest(client, spec(), platforms: platforms, faults: ledger),
+          1,
+          reason: 'the run itself stays red',
+        );
+        final GateDistRun run = readGateDistRun(
+          Directory('$repo/run'),
+          filtered: false,
+        );
+        final List<GateRed> reds = classifyTestReds(
+          item: 'tests',
+          head: run,
+          base: const <String, GateDistRun?>{},
+          absentAtBase: const <String>{},
+        );
+        return (
+          red: reds.single,
+          gate: verdictFromReds(reds, ran: '4'),
+          ran: ran,
+        );
+      }
+
+      List<DistNodeFault> written() => readNodeFaults(ledger, sinceUs: 0);
+
+      test('red on one machine, green three times on the other of its '
+          'platform: that machine\'s, listed and on the books', () async {
+        final r = await judge('twin', <String, List<String>>{
+          'other': <String>[],
+          kSchedLocalNode: <String>[],
+        });
+        expect(r.ran, <String>[
+          for (int i = 0; i < 3; i++) kSchedLocalNode,
+        ], reason: 'only its own platform counts');
+        expect(r.red.kind, GateRedKind.machine);
+        expect(r.red.why, allOf(contains('only on twin'), contains('boom')));
+        expect(r.gate.ok, isTrue);
+        expect(r.gate.summary, contains("1 suite(s) twin's own fault"));
+        expect(printed.join('\n'), contains('MACHINE FAULT - only on twin'));
+        expect(printed.last, contains("every red is its machine's own"));
+        final DistNodeFault f = written().single;
+        expect(
+          (f.suite, f.node, f.greenOn.length),
+          ('packages/demo/$suite', 'twin', 3),
+        );
+      });
+
+      test('red again at any try is red at once', () async {
+        for (final int greens in <int>[0, 1, 2]) {
+          tmp.listSync().forEach(
+            (FileSystemEntity e) => e.deleteSync(recursive: true),
+          );
+          final r = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>[
+              for (int i = 0; i < greens; i++) 'green',
+              'red',
+            ],
+          });
+          expect(r.ran, hasLength(greens + 1));
+          expect(r.red.kind, GateRedKind.fresh);
+          expect(r.gate.ok, isFalse);
+          expect(written(), isEmpty);
+        }
+      });
+
+      test('no other machine of its platform: red, whatever another platform '
+          'says', () async {
+        final r = await judge('twin', <String, List<String>>{
+          'other': <String>[],
+        });
+        expect(r.ran, <String>['other']);
+        expect(r.red.kind, GateRedKind.fresh);
+        expect(printed.join('\n'), contains('RED - assertion on twin'));
+      });
+
+      test('red here: first anywhere, then only its platform counts', () async {
+        final r = await judge(kSchedLocalNode, <String, List<String>>{
+          'other': <String>[],
+          'twin': <String>[],
+        });
+        expect(r.ran, <String>['other', 'twin', 'twin', 'twin']);
+        expect(r.red.kind, GateRedKind.machine);
+      });
+
+      test('red here, green on the other platform and red on the twin: only '
+          'this platform has it, a real red', () async {
+        final r = await judge(kSchedLocalNode, <String, List<String>>{
+          'other': <String>[],
+          'twin': <String>['red'],
+        });
+        expect(r.ran, <String>['other', 'twin']);
+        expect(r.gate.ok, isFalse);
+      });
+
+      test(
+        'a re-run that came to nothing is no green, and two end it',
+        () async {
+          final one = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>['infra'],
+          });
+          expect(one.ran, hasLength(4));
+          expect(one.red.kind, GateRedKind.machine);
+          tmp.listSync().forEach(
+            (FileSystemEntity e) => e.deleteSync(recursive: true),
+          );
+          final two = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>['green', 'infra', 'infra'],
+          });
+          expect(two.ran, hasLength(3));
+          expect(two.red.kind, GateRedKind.fresh);
+        },
+      );
+    });
 
     test('a local batch with no fair run is retried elsewhere', () async {
       makeRepo();
