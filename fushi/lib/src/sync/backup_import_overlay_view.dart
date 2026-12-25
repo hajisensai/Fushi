@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart' show BackupImportPhase;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
-    show FushiDialogHeroIcon, FushiHeroTone;
+    show FushiHeroTone, FushiPageHeroIcon;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -112,7 +112,7 @@ class BackupImportOverlayView extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   stagger(
-                    FushiDialogHeroIcon(
+                    FushiPageHeroIcon(
                       key: ValueKey<IconData>(statusIcon),
                       icon: statusIcon,
                       tone: heroTone,
