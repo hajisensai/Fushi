@@ -254,9 +254,24 @@ void main() {
       reason: '筛选条必须有年份下拉（airDate 派生，未知桶不消失）',
     );
     expect(
-      homeSrc.contains('matchesVideoWatchStatus'),
+      homeSrc.contains('LibraryFilterChoiceSection<VideoWatchStatusFilter>('),
       isTrue,
       reason: '筛选条必须有看完状态下拉（completedAt/lastPositionMs 三档）',
+    );
+    // 判定归筛选控制器（#5556）：本地与远端两条都要过看完状态，页面两处都要接上。
+    for (final String call in <String>[
+      '_filters.matchesLocal(',
+      '_filters.matchesRemote(',
+    ]) {
+      expect(homeSrc.contains(call), isTrue, reason: '库页必须经控制器筛条目：$call');
+    }
+    final String filterSrc = File(
+      'lib/src/media/video/video_library_filter_controller.dart',
+    ).readAsStringSync();
+    expect(
+      'matchesVideoWatchStatus('.allMatches(filterSrc).length,
+      2,
+      reason: '本地与远端条目都必须按看完状态三档判定',
     );
   });
 
