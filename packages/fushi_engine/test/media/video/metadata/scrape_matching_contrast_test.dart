@@ -2613,7 +2613,14 @@ class _Provider
     VideoMetadataLookup lookup,
   ) async {
     _checkEpisodes(lookup);
-    return _find(lookup)?.seasons ?? const <VideoMetadataSeason>[];
+    return <VideoMetadataSeason>[
+      for (final VideoMetadataSeason season
+          in _find(lookup)?.seasons ?? const <VideoMetadataSeason>[])
+        // 季列表照样有这一季和它的集数，只是没有分集。
+        seasonsDown.contains((lookup.externalId, season.seasonNumber))
+            ? season.copyWith(episodes: const <VideoMetadataEpisode>[])
+            : season,
+    ];
   }
 
   void _checkEpisodes(VideoMetadataLookup lookup) {
