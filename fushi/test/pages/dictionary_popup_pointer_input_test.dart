@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import '../helpers/memory_prefs.dart';
 
 /// BUG-1269 复诉「关词典的鼠标键无效」的守卫。
@@ -385,7 +386,7 @@ void main() {
       );
       // 兜底条里真实的关闭按钮持焦。
       final FocusNode headerButton = Focus.of(
-        tester.element(find.byIcon(Icons.close)),
+        tester.element(find.byIcon(FushiIcons.close)),
       );
       (focusHeader ? headerButton : body).requestFocus();
       await tester.pump();

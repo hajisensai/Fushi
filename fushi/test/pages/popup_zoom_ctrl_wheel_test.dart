@@ -8,6 +8,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
     show popupHeadLabels;
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../widgets/widget_test_helpers.dart';
 import '../helpers/glass_unwrap.dart';
@@ -161,7 +162,9 @@ void main() {
     testWidgets('按钮出现在静止光标下时不弹气泡（真实悬停后才弹）', (WidgetTester tester) async {
       // 先量出 A− 的中心（此时尚无鼠标指针参与）。
       await tester.pumpWidget(buildLayer());
-      final Offset center = tester.getCenter(find.byIcon(Icons.text_decrease));
+      final Offset center = tester.getCenter(
+        find.byIcon(FushiIcons.textDecrease),
+      );
 
       // 换成空壳，把鼠标停到那个坐标——此处当前什么都没有。
       await tester.pumpWidget(

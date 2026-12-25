@@ -331,7 +331,7 @@ void main() {
         ),
       ),
     );
-    final Finder close = find.byIcon(FushiIcons.close);
+    final Finder close = find.byIcon(Icons.close);
     final RenderBox surface = tester.renderObject(find.byKey(surfaceKey));
     final HitTestResult open = tester.hitTestOnBinding(tester.getCenter(close));
     expect(

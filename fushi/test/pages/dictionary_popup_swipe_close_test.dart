@@ -5,6 +5,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/lookup/swipe_dismiss_wrapper.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../widgets/widget_test_helpers.dart';
 import '../helpers/memory_prefs.dart';
@@ -199,7 +200,7 @@ void main() {
       );
 
       final Offset blankTopBarPoint = headPoint(tester);
-      final Rect closeIconRect = tester.getRect(find.byIcon(Icons.close));
+      final Rect closeIconRect = tester.getRect(find.byIcon(FushiIcons.close));
       expect(
         closeIconRect.contains(blankTopBarPoint),
         isFalse,
@@ -250,8 +251,8 @@ void main() {
     );
 
     // 顶栏右端的 X 关闭按钮。
-    expect(find.byIcon(Icons.close), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.close));
+    expect(find.byIcon(FushiIcons.close), findsOneWidget);
+    await tester.tap(find.byIcon(FushiIcons.close));
     await tester.pump();
     expect(closed, isTrue, reason: 'X 必须调用 onClose（各表面绑定到关闭汇聚点）');
   });
@@ -285,9 +286,9 @@ void main() {
       );
 
       expect(find.byType(SwipeDismissWrapper), findsNothing);
-      expect(find.byIcon(Icons.arrow_back), findsNothing);
-      expect(find.byIcon(Icons.close), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.close));
+      expect(find.byIcon(FushiIcons.back), findsNothing);
+      expect(find.byIcon(FushiIcons.close), findsOneWidget);
+      await tester.tap(find.byIcon(FushiIcons.close));
       await tester.pump();
       expect(closed, isTrue, reason: '子层 X 必须独立于滑动关闭开关可用');
     },
