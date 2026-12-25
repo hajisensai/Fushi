@@ -166,11 +166,13 @@ void main() {
     );
   });
 
-  test('书与漫画详情页经共享版式接入错峰进场', () {
+  test('书、漫画与在线作品详情页经共享版式接入错峰进场', () {
     // 逐项包装都在 BookDetailLayout 与各区块里；页面给进场窗口、用这套版式。
     for (final String path in <String>[
       'lib/src/pages/implementations/book_detail_page.dart',
       'lib/src/media/manga/library/manga_series_page.dart',
+      'lib/src/media/novel/online/lnreader_novel_detail_page.dart',
+      'lib/src/media/video/online/anime_source_detail_page.dart',
     ]) {
       final String src = read(path);
       expect(src, contains('FushiEntranceScope('), reason: path);
@@ -179,6 +181,7 @@ void main() {
     for (final String path in <String>[
       'lib/src/media/detail/book_detail_layout.dart',
       'lib/src/media/detail/book_detail_sections.dart',
+      'lib/src/media/detail/work_detail_sections.dart',
     ]) {
       expect(read(path), contains('FushiStaggeredEntrance('), reason: path);
     }
