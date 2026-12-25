@@ -673,6 +673,47 @@ void main() {
       expect(d.debugWorld().nodes.last.speed, 1);
     });
 
+    test('batches of a job with checkouts of its own run here at once, one '
+        'in the worktree; an exclusive one waits for that', () async {
+      final SchedDaemon d = await startDaemon(slots: 3, place: schedPlace);
+      SchedJobRequest req({required bool exclusive}) => SchedJobRequest(
+        kind: exclusive ? SchedJobKind.itest : SchedJobKind.test,
+        label: 'job',
+        cwd: tmp.path,
+        worktreeRoot: tmp.path,
+        units: <SchedUnit>[
+          for (int i = 0; i < (exclusive ? 1 : 40); i++)
+            SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: 60000),
+        ],
+        work: SchedTestWork(package: 'fushi', itest: exclusive),
+        localBookMb: 1000,
+        localCapMb: 1000,
+        worktreeExclusive: true,
+        localCopies: !exclusive,
+        snapshot: exclusive
+            ? null
+            : SchedSnapshot(
+                repoRoot: tmp.path,
+                commit: 'c',
+                base: 'b',
+                tree: 't',
+              ),
+      );
+      final SchedClient c = await connect();
+      final List<SchedJobEvent> tests = collect(
+        c.submit(req(exclusive: false)),
+      );
+      await _until(() => tests.whereType<SchedRunLocal>().length > 1);
+      final List<SchedRunning> running = d.debugWorld().running;
+      expect(
+        running.where((SchedRunning r) => r.worktreeExclusive != null),
+        hasLength(1),
+      );
+      final List<SchedJobEvent> build = collect(c.submit(req(exclusive: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(build.whereType<SchedRunLocal>(), isEmpty);
+    });
+
     test('nor does a batch on this machine', () async {
       final SchedDaemon d = await startDaemon();
       Future<void> batch(SchedWork work, int weightMs, Duration ran) async {
