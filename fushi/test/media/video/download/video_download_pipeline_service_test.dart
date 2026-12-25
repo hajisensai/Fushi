@@ -353,8 +353,9 @@ void main() {
       final env = await crowded(
         12,
         onClaim: (int call) async {
-          if (call == 2)
+          if (call == 2) {
             await environment.service.setJobPriority(_crowdJob(11), 5);
+          }
           if (call == 4) {
             await environment.database.updateVideoDownloadJob(
               _crowdJob(0),

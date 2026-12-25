@@ -39,12 +39,6 @@ import 'package:drift/drift.dart'
         ResultSetImplementation,
         StringExpressionOperators,
         TypedResult;
-import 'package:fushi_audio/fushi_audio_core.dart'
-    show
-        LocalProgressWrite,
-        ReaderCharAnchor,
-        ReaderProgressOutcome,
-        ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart'
     show DuplicatePolicy;

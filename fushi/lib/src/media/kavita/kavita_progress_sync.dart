@@ -114,7 +114,7 @@ class KavitaProgressSync {
   final int Function() _nowMs;
 
   /// 两侧上次一致的页（调用方存着的基线，或对账时确认的）；从没一致过为 null。
-  int? _agreed;
+  final int? _agreed;
 
   /// 用户在冲突里选了保留本机：允许覆盖服务器停着的这一页。它不是一致的页。
   int? _ruled;
