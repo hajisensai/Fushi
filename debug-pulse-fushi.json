@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T02:17:46Z",
+ "generatedAt": "2026-12-25T02:49:59Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
    "unknown": false,
-   "publishedAt": "2026-12-25T02:17:31Z",
+   "publishedAt": "2026-12-25T02:49:37Z",
    "testflight": false,
    "baseSeq": 39842,
    "prs": [
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+     "state": "ok"
     }
    }
   },
@@ -73,38 +70,10 @@
    "unknown": false,
    "publishedAt": "2026-12-24T19:08:47Z",
    "testflight": true,
-   "baseSeq": 39764,
-   "prs": [
-    5802,
-    5800
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51626694102"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 39764,
-   "version": "3.4.2",
-   "sha": "6bf9c96732ad122d4f4827428b15ec8502286a0a",
-   "unknown": false,
-   "publishedAt": "2026-12-24T17:48:21Z",
-   "testflight": true,
    "baseSeq": 39644,
    "prs": [
+    5802,
+    5800,
     5798,
     5797,
     5656,
@@ -116,8 +85,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "superseded",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818338"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51626694102"
     },
     "windows": {
      "state": "ok"
