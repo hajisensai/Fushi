@@ -419,8 +419,9 @@ class SchedGuestWork extends SchedWork {
 
 /// The capabilities a node needs for [work] (dist_plan.dart).
 Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
-  SchedNativeWork() => const <String>{kDistCargo},
-  // node: its prepare scripts.
-  SchedGuestWork() => const <String>{kDistCargo, 'node'},
+  // Not the node of a guest's prepare scripts: only a cloud machine runs
+  // those (worker_guest.sh, no verdict without it), and this machine must
+  // take the run without it.
+  SchedNativeWork() || SchedGuestWork() => const <String>{kDistCargo},
   _ => const <String>{},
 };

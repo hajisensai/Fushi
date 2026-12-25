@@ -2546,6 +2546,12 @@ void main() {
       const String none =
           'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out';
 
+      // The scripts that need node run on cloud machines only: a machine
+      // without one takes the run all the same.
+      test('needs cargo, not node', () {
+        expect(schedWorkNeeds(tests), const <String>{'cargo'});
+      });
+
       test('green elsewhere is green, and says it is a Linux green', () async {
         expect(await run(tests, 0, <String>[none, ran]), (
           code: 0,
