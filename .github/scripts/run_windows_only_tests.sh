@@ -13,7 +13,7 @@
 # 只给 CI 的 windows job 用（build-multiplatform.yml）：同一 job 前面已按本次提交的
 # 源码编好全部原生 DLL，所以这里直接起 flutter test，不经 heavy.dart / ensure_native_libs
 # （fushi/test/tools/host_native_libs_entry_guard_test.dart 的台账写明了这一条）。本机跑
-# 这些测试照常走 `dart fushi/tool/heavy.dart --here -- flutter test <文件>`。
+# 这些测试照常走 `dart fushi/tool/heavy.dart -- flutter test <文件>`。
 #
 # 在仓库根执行 `bash .github/scripts/run_windows_only_tests.sh`。一个文件都没找到算红
 # （多半是匹配写坏了）。

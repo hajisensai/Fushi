@@ -100,7 +100,6 @@ void main() {
         if (!<String>{
           'CI',
           'FUSHI_HEAVY',
-          'FUSHI_HEAVY_OFFLOAD',
           'FUSHI_HEAVY_CACHE',
           kHeavyLeaseEnv,
         }.contains(e.key))
@@ -149,7 +148,6 @@ void main() {
     () async {
       await startDaemon();
       final ProcessResult r = await run(<String>[
-        '--here',
         '--',
         'dart',
         '--version',
@@ -229,7 +227,6 @@ void main() {
         File('$cwd/$file').writeAsStringSync('void main() {}\n');
       }
       final ProcessResult r = await run(<String>[
-        '--here',
         '--cap-mb=4096',
         '--',
         'dart',
@@ -268,7 +265,6 @@ void main() {
     final SchedDaemon d = await startDaemon(budgetMb: 8192);
     expect(d.debugWorld().nodes.first.memBudgetMb, 8192);
     final ProcessResult r = await run(<String>[
-      '--here',
       '--cap-mb=10000',
       '--',
       'dart',
@@ -370,10 +366,11 @@ void main() {
               .where((File f) => f.path.endsWith('.json'))
               .length;
 
+    // No other machine to go to: these runs edit their own checkout.
+    env['FUSHI_DIST_CONFIG'] = '${tmp.path}/none.json';
     // The tree it started on is the one it ended on: remembered, and the
     // next identical run answers from it.
     final ProcessResult same = await run(<String>[
-      '--here',
       '--',
       'dart',
       'test',
@@ -388,7 +385,6 @@ void main() {
     );
     expect(remembered(), 1);
     final ProcessResult again = await run(<String>[
-      '--here',
       '--',
       'dart',
       'test',
@@ -399,7 +395,6 @@ void main() {
 
     // Its own test edits the checkout: green, but no verdict.
     final ProcessResult changed = await run(<String>[
-      '--here',
       '--',
       'dart',
       'test',
@@ -415,7 +410,6 @@ void main() {
 
     // Its own test removes the checkout's .git: failed, whatever it said.
     final ProcessResult gone = await run(<String>[
-      '--here',
       '--',
       'dart',
       'test',
@@ -544,7 +538,7 @@ void main() {
     );
     final Process p = await Process.start(
       dart,
-      <String>[heavy, '--here', '--', 'dart', '--version'],
+      <String>[heavy, '--', 'dart', '--version'],
       workingDirectory: '${tmp.path}/plain',
       environment: env,
       includeParentEnvironment: false,

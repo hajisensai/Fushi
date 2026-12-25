@@ -1581,7 +1581,7 @@ class SchedDaemon {
     // A delegating client is judged by the delegate wire alone: its
     // generation, whatever it is, does not matter (sched_protocol.dart
     // kSchedDelegateProtocol).
-    final bool delegated = m['purpose'] == kSchedDelegatePurpose;
+    final bool delegated = schedDelegates(m['purpose']);
     if (delegated) {
       final Object? version = m['delegate'];
       if (!drivesRemotes) {

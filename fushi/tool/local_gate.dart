@@ -1489,7 +1489,7 @@ const int _kCloudClientGeneration = 58;
 /// Whether the gated commit, whose scheduler is in [toolDir], should talk to
 /// this machine's shared scheduler although develop has a newer one by now.
 /// Left to itself such a checkout runs a private one, whose jobs reach the
-/// shared one without that word (sched_protocol.dart kSchedDelegatePurpose), so every new
+/// shared one without that word before generation 70 (BUG-6499), so every new
 /// generation on develop kept all open pull requests off the cloud machines
 /// (2026-12-24, #5637). The shared scheduler serves older clients as they are.
 /// Not for a commit whose scheduler is newer or another one: that one is not
@@ -1537,9 +1537,10 @@ List<String> _gateOtherNodes() {
 }
 
 /// Whether the cloud machines can run anything of a commit with the scheduler
-/// [head] while [released] is develop's. A commit that changes the scheduler
-/// gets one of its own, which has none of them: its shards would wait for a
-/// machine that never comes and hold up the other pull requests.
+/// [head] while [released] is develop's, as assistance. A commit that changes
+/// the scheduler gets one of its own: the shared one it hands its jobs to
+/// does not know them for assistance (kSchedAssistPurpose), and would run
+/// them here too, before the work somebody waits for.
 bool assistReachesCloud(SchedReleased? head, SchedReleased? released) =>
     head != null &&
     released != null &&
