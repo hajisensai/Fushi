@@ -672,30 +672,32 @@ class VideoPlayerController extends ChangeNotifier
 
   // ── Windows HDR / 10-bit 输出（video_hdr_output.dart）──────────────────────
   //
-  // 视频始终是 Flutter 纹理；HDR 输出只是把引擎交换链与这张纹理切到 FP16，不重建
-  // Player。唯一判据在 [shouldUseHdrOutput]，四个输入分别来自：平台、用户设置
-  // （[configureHdrOutput]）、显示器色彩空间（runner `displayInfo`，每次重判现读）、
-  // 片源 `video-params`（[_onVideoParams]）。
-  /// `video-params` 订阅：primaries / gamma 决定片源是否 HDR。
-  StreamSubscription<VideoParams>? _videoParamsSub;
+  // 视频始终是 Flutter 纹理；HDR 输出、`video-params` 订阅、纹理就绪监听与
+  // 杜比视界提示统一由 [VideoHdrOutputCoordinator] 持有（谁订阅谁取消）。
+  late final VideoHdrOutputCoordinator _hdrOutput = VideoHdrOutputCoordinator(
+    textureListenableProvider: () => _videoController?.notifier,
+    hasUserTargetPeakOverride: () =>
+        parseMpvConf(_mpvConfig.rawConf).containsKey('target-peak'),
+    applyMpvProperties: _setMpvProperties,
+    onCompositorActiveChanged: notifyListeners,
+  );
 
   /// 合成器内 HDR 是否激活：视频留在 Flutter 纹理里（FP16 extended sRGB），Flutter
   /// 自己的交换链出 FP16 scRGB（打了 `ci/patches/flutter-engine` 补丁的引擎），界面与
   /// 视频在同一张画布、同一次 present。
-  final ValueNotifier<bool> hdrCompositorActive = ValueNotifier<bool>(false);
+  ValueNotifier<bool> get hdrCompositorActive => _hdrOutput.compositorActive;
 
   /// 字幕 / 弹幕层要不要做 HDR 亮度归一（BUG-2951）。
-  bool get hdrOutputActive => hdrCompositorActive.value;
+  bool get hdrOutputActive => _hdrOutput.outputActive;
 
   /// 主窗所在显示器的最近一次 runner 回报（每次重判现读）。页面据它与
   /// [hdrCompositorActive] 派生字幕 / 弹幕层的 HDR 亮度系数（[hdrGraphicsWhiteScale]）。
-  final ValueNotifier<HdrDisplayInfo> hdrDisplayInfo =
-      ValueNotifier<HdrDisplayInfo>(HdrDisplayInfo.unknown);
+  ValueNotifier<HdrDisplayInfo> get hdrDisplayInfo => _hdrOutput.displayInfo;
 
   /// 当前片源是 DV Profile 5 且本平台的纹理渲染器不会重整
   /// （[dolbyVisionColorsUnsupported]）。页面据此提示用户，BUG-2691。
-  final ValueNotifier<bool> dolbyVisionColorsUnsupportedNotifier =
-      ValueNotifier<bool>(false);
+  ValueNotifier<bool> get dolbyVisionColorsUnsupportedNotifier =>
+      _hdrOutput.dolbyVisionColorsUnsupportedNotifier;
 
   /// 网络流的读取速度（bytes/s，mpv `cache-speed`：缓存层与下层 I/O 之间过去 1 秒
   /// 的吞吐）；null = 当前不是网络流 / 尚无采样。加载 overlay 与缓冲圈据此给用户
@@ -747,41 +749,6 @@ class VideoPlayerController extends ChangeNotifier
   void debugSetNetworkReadSpeedForTesting(double? bytesPerSecond) {
     networkReadBytesPerSecond.value = bytesPerSecond;
   }
-
-  VideoHdrOutputMode _hdrOutputMode = VideoHdrOutputMode.auto;
-  bool _hdrSourceIsHdr = false;
-  bool _hdrSourceIsDolbyVision = false;
-  bool _sourceDolbyVisionHint = false;
-
-  /// 已按哪种片源下发 Apple 的 `target-peak`（[resolveTextureHdrTargetPeakProperties]）。
-  /// 开片按 SDR 下发并复位；`video-params` 判出 HDR 后改写。与 [_hdrSourceIsHdr] 分开
-  /// 记：后者跨文件保留上次判断（Windows HDR 输出用），而开片下发的是 SDR 值。
-  bool _appliedTargetPeakSourceHdr = false;
-  HdrOutputChannel? _hdrOutputChannel;
-
-  /// 重判串行链：`video-params` 会连发多次（每次解码器重配都发一次），若并发重判，
-  /// 在途的进入/退出会被后来者打断。所有重判排进同一条 Future 链顺序执行，每一轮开始时
-  /// 重新读状态，状态已一致就直接返回。
-  Future<void> _hdrEvalChain = Future<void>.value();
-
-  /// 引擎的 HDR 输出按窗口（view）开关，只有一份：外部打开等路径会在旧视频页仍在栈上
-  /// 时新建控制器，新控制器进入 HDR 即接管，旧控制器只清自己的位；旧控制器 dispose 时
-  /// 只有仍是 owner 才关引擎 HDR，否则会关掉新主人的输出。
-  static VideoPlayerController? _hdrCompositorOwner;
-
-  /// 引擎是否带合成器内 HDR（runner 解析补丁导出符号的结果，进程内不变，缓存）。
-  static bool? _compositorHdrSupported;
-
-  /// 视频纹理拒绝切 HDR 的那个 [Player]（纹理与 Player 一一对应）：只对它留在 SDR，
-  /// 换片新建 Player 后重新尝试。与 [_compositorHdrSupported] 分开——那是**引擎**能力，
-  /// 进程内不变；纹理失败只说明这一路输出做不到，不能把整个进程记成「不支持」。
-  Player? _compositorTextureRefusedFor;
-
-  /// 正在等纹理就绪的那个 [Player]：同一 Player 只挂一个等待（重判可能多次落进来）。
-  Player? _compositorTextureAwaitedFor;
-
-  /// 合成器内 HDR 当前下发给引擎 / 纹理 / mpv 的亮度参数；显示器变化时重下发。
-  CompositorHdrTarget? _compositorTarget;
 
   /// TODO-1297：缓冲态变化订阅（始终挂，非诊断专用）。首开就绪判据
   /// [isReadyForFirstPaint] 依赖「缓冲结束」翻真，而缓冲结束可能不伴随宽高/播放态
@@ -3856,7 +3823,7 @@ class VideoPlayerController extends ChangeNotifier
       effective,
       playbackSpeed: _lastSpeed,
       outputVolume: _outputVolume,
-      sourceHdr: _appliedTargetPeakSourceHdr,
+      sourceHdr: _hdrOutput.appliedTargetPeakSourceHdr,
     );
     _appliedAudioSpdif = resolveAudioSpdif(
       passthrough: effective.audioPassthrough,
@@ -3872,7 +3839,7 @@ class VideoPlayerController extends ChangeNotifier
   VideoMpvConfig _mpvConfigForCurrentSource(VideoMpvConfig config) =>
       shouldForceSoftwareDecodeForDolbyVision(
         isAndroid: Platform.isAndroid,
-        sourceDolbyVision: _sourceDolbyVisionHint,
+        sourceDolbyVision: _hdrOutput.sourceDolbyVisionHint,
       )
       ? config.copyWith(hwdec: 'no')
       : config;
@@ -4436,8 +4403,8 @@ class VideoPlayerController extends ChangeNotifier
         .clamp(0.0, maxVolume)
         .toDouble();
     // 片源动态范围此时还不知道：按 SDR 下发，`video-params` 到位后由
-    // [_syncHdrTargetPeak] 改写。
-    _appliedTargetPeakSourceHdr = false;
+    // [VideoHdrOutputCoordinator] 改写。
+    _hdrOutput.resetTargetPeakForNewLoad();
     await applyMpvConfigToPlayer(
       player,
       effectiveMpvConfig,
@@ -4754,11 +4721,8 @@ class VideoPlayerController extends ChangeNotifier
     _heightSub = player.stream.height.listen((_) {
       notifyListeners();
     });
-    // HDR 输出：片源色彩参数到位后重判要不要输出 HDR（换集复用同一 Player 时只挂一次）。
-    // media_kit 的流是广播流：`video-params` 若在订阅前已到达就丢了，故订阅后立刻拿
-    // 当前快照补判一次（快照为空时 [_onVideoParams] 自己会忽略）。
-    _videoParamsSub ??= player.stream.videoParams.listen(_onVideoParams);
-    _onVideoParams(player.state.videoParams);
+    // HDR 输出：订阅 `video-params` 与快照补判交由 [VideoHdrOutputCoordinator] 独立持有。
+    _hdrOutput.attachPlayer(player);
 
     // TODO-1297：缓冲态翻转即 notifyListeners，让页面首开就绪判据
     // [isReadyForFirstPaint]（首帧已出画且缓冲结束）能在缓冲结束时被重新评估。
@@ -6098,9 +6062,14 @@ class VideoPlayerController extends ChangeNotifier
   @visibleForTesting
   Future<void> debugReleaseMediaHandlesForTesting() => _releaseMediaHandles();
 
-  /// 测试可见：最近一次 `video-params` 判出的片源是否 HDR（[_onVideoParams]）。
+  /// 测试可见：最近一次 `video-params` 判出的片源是否 HDR。
   @visibleForTesting
-  bool get debugHdrSourceIsHdr => _hdrSourceIsHdr;
+  bool get debugHdrSourceIsHdr => _hdrOutput.sourceIsHdr;
+
+  /// 测试可见：HDR 协调器当前是否持有 `video-params` 订阅。
+  @visibleForTesting
+  bool get debugHasHdrVideoParamsSubscription =>
+      _hdrOutput.hasVideoParamsSubscription;
 
   @visibleForTesting
   void debugSetSubtitleCuesLoadingForTesting(bool loading) {
@@ -6372,250 +6341,23 @@ class VideoPlayerController extends ChangeNotifier
     await _mpvCommand(<String>[forward ? 'frame-step' : 'frame-back-step']);
   }
 
-  // ── HDR 输出 ────────────────────────────────────────────────────────────────
-
-  HdrOutputChannel get _hdrChannel {
-    return _hdrOutputChannel ??= HdrOutputChannel()
-      ..onDisplayChanged = () => unawaited(_evaluateHdrOutput());
-  }
+  // ── HDR 输出（委托给 [VideoHdrOutputCoordinator]）───────────────────────────
 
   /// 单测注入假通道（必须在任何重判之前调用）。
   @visibleForTesting
   set debugHdrOutputChannel(HdrOutputChannel channel) {
-    _hdrOutputChannel = channel
-      ..onDisplayChanged = () => unawaited(_evaluateHdrOutput());
+    _hdrOutput.setOutputChannel(channel);
   }
 
   /// 页面把用户设置交进来；变化时当场重判，不重建播放器。
   void configureHdrOutput({required VideoHdrOutputMode mode}) {
-    if (mode == _hdrOutputMode) return;
-    _hdrOutputMode = mode;
-    unawaited(_evaluateHdrOutput());
-  }
-
-  void _onVideoParams(VideoParams params) {
-    // 卸载 / 未知时 primaries 为 null：保持上次判断，等下一个文件的参数到位。
-    if (params.primaries == null) return;
-    final bool hdr = isHdrVideoParams(
-      primaries: params.primaries,
-      gamma: params.gamma,
-    );
-    // 新版 libmpv（Windows）会报 colormatrix=dolbyvision；mac / iOS 的 0.36 与
-    // Android 的构建不报，只能靠调用方给的服务器元数据（[setSourceDolbyVisionHint]）。
-    // 只用于提示位：HDR 输出判据不看 DV（纹理路径自己重整）。
-    final bool dolbyVision =
-        requiresDolbyVisionReshape(params.colormatrix) ||
-        _sourceDolbyVisionHint;
-    // Apple：HDR 片源的映射白点对齐系统播放器（每个文件都要判，不看 unchanged）。
-    unawaited(_syncHdrTargetPeak(hdr || dolbyVision));
-    final bool unchanged =
-        hdr == _hdrSourceIsHdr && dolbyVision == _hdrSourceIsDolbyVision;
-    _hdrSourceIsHdr = hdr;
-    _hdrSourceIsDolbyVision = dolbyVision;
-    // 提示位所有平台都要算（非 Windows 的重判会直接返回）。
-    _refreshDolbyVisionColorsUnsupported();
-    if (unchanged) return;
-    debugPrint(
-      '[hdr] params primaries=${params.primaries} '
-      'gamma=${params.gamma} matrix=${params.colormatrix} hdr=$hdr '
-      'dolbyVision=$dolbyVision',
-    );
-    unawaited(_evaluateHdrOutput());
-  }
-
-  /// 按片源动态范围改写 Apple 的 `target-peak`（[resolveTextureHdrTargetPeakProperties]），
-  /// 与已下发的一致时不动。用户在 mpv.conf 里自己写了 `target-peak` 的以它为准。
-  Future<void> _syncHdrTargetPeak(bool sourceHdr) async {
-    if (sourceHdr == _appliedTargetPeakSourceHdr) return;
-    _appliedTargetPeakSourceHdr = sourceHdr;
-    final Map<String, String> props = resolveTextureHdrTargetPeakProperties(
-      sourceHdr: sourceHdr,
-    );
-    if (props.isEmpty) return;
-    if (parseMpvConf(_mpvConfig.rawConf).containsKey('target-peak')) return;
-    debugPrint('[hdr] apple target-peak sourceHdr=$sourceHdr $props');
-    await _setMpvProperties(props);
+    _hdrOutput.configureMode(mode);
   }
 
   /// 调用方（远端播放）按服务器元数据声明片源是否 DV P5 类；每次开片前设一次
   /// （本地文件传 false），在 `video-params` 到位时与 libmpv 的判断取或。
   void setSourceDolbyVisionHint(bool value) {
-    _sourceDolbyVisionHint = value;
-  }
-
-  void _refreshDolbyVisionColorsUnsupported() {
-    dolbyVisionColorsUnsupportedNotifier.value = dolbyVisionColorsUnsupported(
-      isWindows: Platform.isWindows,
-      isApplePlatform: Platform.isMacOS || Platform.isIOS,
-      isAndroid: Platform.isAndroid,
-      sourceDolbyVision: _hdrSourceIsDolbyVision,
-    );
-  }
-
-  /// 排队一次重判（串行，见 [_hdrEvalChain]）。
-  Future<void> _evaluateHdrOutput() {
-    final Future<void> next = _hdrEvalChain.then(
-      (_) => _evaluateHdrOutputNow(),
-    );
-    _hdrEvalChain = next.catchError((Object _) {});
-    return next;
-  }
-
-  Future<void> _evaluateHdrOutputNow() async {
-    if (!Platform.isWindows) return;
-    final Player? player = _player;
-    if (player == null) return;
-    // 所有模式都现读：auto 用它判要不要输出 HDR，字幕层的 HDR 亮度归一（always 模式在
-    // HDR 显示器上同样需要）用它的 SDR 白电平。
-    final HdrDisplayInfo display = await _hdrChannel.displayInfo();
-    if (!identical(_player, player)) return;
-    hdrDisplayInfo.value = display;
-    final bool displayHdr = display.isHdr;
-    final bool want = shouldUseHdrOutput(
-      isWindows: true,
-      mode: _hdrOutputMode,
-      displayHdr: displayHdr,
-      sourceHdr: _hdrSourceIsHdr,
-    );
-    debugPrint(
-      '[hdr] eval mode=${_hdrOutputMode.name} '
-      'display=$displayHdr source=$_hdrSourceIsHdr '
-      'dolbyVision=$_hdrSourceIsDolbyVision want=$want '
-      'compositor=${hdrCompositorActive.value}',
-    );
-    // HDR lives inside Flutter's own swap chain (patched engine). When it cannot
-    // be turned on the video simply stays an SDR texture (mpv tone-maps HDR);
-    // Dolby Vision is reshaped by the texture renderer either way.
-    final bool useCompositor =
-        want &&
-        !identical(_compositorTextureRefusedFor, player) &&
-        await _isCompositorHdrSupported();
-    if (!identical(_player, player)) return;
-    if (useCompositor) {
-      await _enterOrUpdateHdrCompositor(player, display);
-    } else if (hdrCompositorActive.value) {
-      await _exitHdrCompositor(player);
-    }
-  }
-
-  Future<bool> _isCompositorHdrSupported() async {
-    return _compositorHdrSupported ??= await _hdrChannel
-        .compositorHdrSupported();
-  }
-
-  /// 进入（或按新显示器参数重下发）合成器内 HDR：引擎交换链 → 视频纹理 → mpv 目标。
-  /// 任何一步做不到就整体撤回、按失败层级记住（[compositorHdrFallback]），留在 SDR。
-  Future<void> _enterOrUpdateHdrCompositor(
-    Player player,
-    HdrDisplayInfo display,
-  ) async {
-    final CompositorHdrTarget target = compositorHdrTarget(display);
-    if (hdrCompositorActive.value && target == _compositorTarget) return;
-    final bool engineOn = await _hdrChannel.setCompositorHdrOutput(
-      enabled: true,
-      sdrWhiteNits: target.engineSdrWhiteNits,
-    );
-    if (!identical(_player, player)) return;
-    final PlatformVideoController? platform = _videoController?.notifier.value;
-    // The texture switches libmpv's render target in the same render-thread
-    // step (see PlatformVideoController.setHdrOutput).
-    final bool textureOn =
-        engineOn &&
-        platform != null &&
-        await platform.setHdrOutput(
-          enabled: true,
-          referenceWhiteNits: target.referenceWhiteNits,
-          targetPeakNits: target.targetPeakNits,
-        );
-    if (!identical(_player, player)) return;
-    final CompositorHdrFallback? fallback = compositorHdrFallback(
-      engineOn: engineOn,
-      textureReady: platform != null,
-      textureOn: textureOn,
-    );
-    if (fallback != null) {
-      debugPrint(
-        '[hdr-compositor] unavailable (engine=$engineOn '
-        'texture=${platform == null ? 'not-ready' : textureOn}); '
-        'staying on SDR output',
-      );
-      if (engineOn) {
-        await _hdrChannel.setCompositorHdrOutput(
-          enabled: false,
-          sdrWhiteNits: kScRgbWhiteNits,
-        );
-      }
-      if (!identical(_player, player)) return;
-      switch (fallback) {
-        case CompositorHdrFallback.engineUnsupported:
-          _compositorHdrSupported = false;
-        case CompositorHdrFallback.awaitTexture:
-          // 纹理就绪的 listener 负责重判。这里再重判一次只会原样再进来：判据的输入
-          // 一个都没变，于是引擎交换链被反复开 / 关直到纹理建好（每轮一次格式切换）。
-          _retryCompositorWhenTextureReady(player);
-          return;
-        case CompositorHdrFallback.textureRefused:
-          _compositorTextureRefusedFor = player;
-      }
-      // 记住失败后重判：判据现在排除了这一路，已激活的 HDR 会被正常退出到 SDR。
-      unawaited(_evaluateHdrOutput());
-      return;
-    }
-    final VideoPlayerController? previous = _hdrCompositorOwner;
-    if (previous != null && !identical(previous, this)) {
-      previous._releaseHdrCompositorOwnership();
-    }
-    _hdrCompositorOwner = this;
-    _compositorTarget = target;
-    hdrCompositorActive.value = true;
-    notifyListeners();
-    debugPrint('[hdr-compositor] enter $target');
-  }
-
-  /// 合成器 HDR 需要视频纹理（[PlatformVideoController]）在手；它还没建好时等它一次，
-  /// 到位后重判 HDR 输出。只挂一次、到位即摘，换片（Player 变了）则不再重判。
-  void _retryCompositorWhenTextureReady(Player player) {
-    final VideoController? controller = _videoController;
-    if (controller == null || identical(_compositorTextureAwaitedFor, player)) {
-      return;
-    }
-    _compositorTextureAwaitedFor = player;
-    late final VoidCallback listener;
-    listener = () {
-      if (controller.notifier.value == null) return;
-      controller.notifier.removeListener(listener);
-      if (identical(_compositorTextureAwaitedFor, player)) {
-        _compositorTextureAwaitedFor = null;
-      }
-      if (identical(_player, player)) unawaited(_evaluateHdrOutput());
-    };
-    controller.notifier.addListener(listener);
-  }
-
-  Future<void> _exitHdrCompositor(Player player) async {
-    await _videoController?.notifier.value?.setHdrOutput(
-      enabled: false,
-      referenceWhiteNits: kMpvReferenceWhiteNits,
-      targetPeakNits: 0,
-    );
-    if (!identical(_player, player)) return;
-    hdrCompositorActive.value = false;
-    _compositorTarget = null;
-    notifyListeners();
-    if (identical(_hdrCompositorOwner, this)) {
-      _hdrCompositorOwner = null;
-      await _hdrChannel.setCompositorHdrOutput(
-        enabled: false,
-        sdrWhiteNits: kScRgbWhiteNits,
-      );
-    }
-    debugPrint('[hdr-compositor] exit');
-  }
-
-  /// 被另一个控制器接管引擎 HDR：只清自己的位，引擎开关归新主人。
-  void _releaseHdrCompositorOwnership() {
-    hdrCompositorActive.value = false;
-    notifyListeners();
+    _hdrOutput.setSourceDolbyVisionHint(value);
   }
 
   /// 按 map **顺序**逐条下发 mpv 属性（[setMpvPropertiesInOrder]，被拒留痕后跳过）。
@@ -7863,20 +7605,7 @@ class VideoPlayerController extends ChangeNotifier
     _widthSub = null;
     unawaited(_heightSub?.cancel());
     _heightSub = null;
-    unawaited(_videoParamsSub?.cancel());
-    _videoParamsSub = null;
-    // 合成器内 HDR：纹理随 Player 一起释放，只需把引擎的 HDR 输出关回 8-bit。
-    // （`_player = null` 在下面，排队中的重判到点后看到空 Player 直接返回。）
-    hdrCompositorActive.value = false;
-    if (identical(_hdrCompositorOwner, this)) {
-      _hdrCompositorOwner = null;
-      unawaited(
-        _hdrChannel.setCompositorHdrOutput(
-          enabled: false,
-          sdrWhiteNits: kScRgbWhiteNits,
-        ),
-      );
-    }
+    _hdrOutput.dispose();
     unawaited(_bufferingReadySub?.cancel());
     _bufferingReadySub = null;
     unawaited(_bufferingIndicatorSub?.cancel());
@@ -7995,11 +7724,9 @@ class VideoPlayerController extends ChangeNotifier
     _errorSub = null;
     unawaited(_audioDevicesSub?.cancel()); // BUG-3767：同为 Player 作用域。
     _audioDevicesSub = null;
-    // 画面参数订阅按 `??=` 挂（换集复用同一 Player 不重挂），必须随 Player 一起置空，
-    // 否则下一个新 Player 的 `video-params` 永远收不到（HDR 输出 / 杜比视界提示只剩
-    // 开片那一次快照补判）。音频设备订阅同为 Player 作用域，一并取消。
-    unawaited(_videoParamsSub?.cancel());
-    _videoParamsSub = null;
+    // 画面参数订阅与合成器 HDR 归 [VideoHdrOutputCoordinator] 管理：随旧 Player 一并摘除，
+    // 否则下一个新 Player 的 `video-params` 收不到。音频设备订阅同为 Player 作用域，一并取消。
+    _hdrOutput.detachPlayer();
     unawaited(_audioDeviceSub?.cancel());
     _audioDeviceSub = null;
     _audioOutputRecovery.reset();
