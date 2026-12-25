@@ -117,6 +117,7 @@ void paintCappellaAvatar(
   required double opacity,
   ui.Image? cover,
   String? initial,
+  LyricVisualizerFont font = LyricVisualizerFont.none,
   CappellaImagePool? customPool,
   ui.Image? own,
 }) {
@@ -185,6 +186,7 @@ void paintCappellaAvatar(
       palette,
       opacity,
       initial,
+      font,
     );
   }
   canvas.restore();
@@ -205,6 +207,7 @@ void _paintGenerated(
   LyricVisualizerPalette palette,
   double opacity,
   String? initial,
+  LyricVisualizerFont font,
 ) {
   final double hue = style * 40.0;
   final Color a = _hueShift(palette.primary, hue, 0.55, 0.62);
@@ -226,6 +229,8 @@ void _paintGenerated(
         style: TextStyle(
           fontSize: w * 0.46,
           fontWeight: FontWeight.w700,
+          fontFamily: font.family,
+          fontFamilyFallback: font.fallback,
           color: ink,
           height: 1,
         ),

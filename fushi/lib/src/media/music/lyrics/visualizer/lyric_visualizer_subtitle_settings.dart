@@ -5,6 +5,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
 
 /// 副字幕显示什么（folia `SubtitleContentMode`）。[prefValue] 落库（冻结，与 folia 同名）。
@@ -157,10 +158,13 @@ class LyricVisualizerSubtitleSettings {
     LyricVisualizerSubtitleFont.inherit =>
       theme == null || (theme.fontWeight == null && theme.fontFamily == null)
           ? base
-          : base.copyWith(
-              fontWeight: theme.fontWeight,
-              fontFamily: theme.fontFamily,
-            ),
+          : base
+                .copyWith(fontWeight: theme.fontWeight)
+                .merge(
+                  LyricVisualizerFont.ofStyle(
+                    base,
+                  ).withFamily(theme.fontFamily).style,
+                ),
     // 不覆盖字族 = app 默认字体。
     LyricVisualizerSubtitleFont.sans => base,
     LyricVisualizerSubtitleFont.serif => base.copyWith(fontFamily: 'serif'),

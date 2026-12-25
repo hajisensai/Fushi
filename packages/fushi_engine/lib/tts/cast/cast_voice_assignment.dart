@@ -60,23 +60,28 @@ class CastVoiceAssignment {
       resolveOver(speaker, kind, null);
 
   /// 叠在 [base]（系列档案）上解析：每一级先看本表、再看 [base]，都没有才往粗一级走。
+  /// [members] 是合声里的每个人（`castJointMembers`）：合声自己没配时依次看他们的，再到默认。
   String? resolveOver(
     String speaker,
     CastLineKind kind,
-    CastVoiceAssignment? base,
-  ) {
+    CastVoiceAssignment? base, {
+    List<String> members = const <String>[],
+  }) {
     if (kind == CastLineKind.narration) {
       return narrationVoice ??
           base?.narrationVoice ??
           defaultVoice ??
           base?.defaultVoice;
     }
-    return byCharacterKind[speaker]?[kind] ??
-        base?.byCharacterKind[speaker]?[kind] ??
-        byCharacter[speaker] ??
-        base?.byCharacter[speaker] ??
-        defaultVoice ??
-        base?.defaultVoice;
+    for (final String who in <String>[speaker, ...members]) {
+      final String? voice =
+          byCharacterKind[who]?[kind] ??
+          base?.byCharacterKind[who]?[kind] ??
+          byCharacter[who] ??
+          base?.byCharacter[who];
+      if (voice != null) return voice;
+    }
+    return defaultVoice ?? base?.defaultVoice;
   }
 
   /// 本表与 [base] 合起来的重试候选（本表在前，去重）。

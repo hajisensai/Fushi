@@ -1,11 +1,14 @@
 /// 框架共享能力：歌曲结构、渲染提示、词级分组、主题（按词着色 / 配色覆盖）、音频契约与回落。
 library;
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 
 import 'visualizer_test_helpers.dart';
@@ -88,6 +91,73 @@ class _FakeAudio implements LyricVisualizerAudio {
 }
 
 void main() {
+  group('字体', () {
+    LyricVisualizerContext contextWith({LyricVisualizerTheme? theme}) =>
+        visualizerContextFor(
+          lyricVisualizerEntryOf(LyricVisualizerMode.still),
+          clock: FakeVisualizerClock(),
+          theme: theme,
+        ).copyWith(
+          hostFont: const LyricVisualizerFont(
+            family: 'Host',
+            fallback: <String>['Fallback'],
+          ),
+        );
+
+    test('没有主题时用宿主的字体；主题的字族在前、宿主的接在后面', () {
+      final TextStyle plain = contextWith().applyThemeFont(
+        const TextStyle(fontSize: 10),
+      );
+      expect(plain.fontFamily, 'Host');
+      expect(plain.fontFamilyFallback, <String>['Fallback']);
+
+      final LyricVisualizerContext themed = contextWith(
+        theme: const LyricVisualizerTheme(fontFamily: 'Theme'),
+      );
+      const LyricVisualizerFont want = LyricVisualizerFont(
+        family: 'Theme',
+        fallback: <String>['Host', 'Fallback'],
+      );
+      expect(themed.font, want);
+      expect(
+        LyricVisualizerFont.ofStyle(themed.applyThemeFont(const TextStyle())),
+        want,
+      );
+    });
+
+    test('自己画字的样式都从 context 取字体，不直接读主题的字族', () {
+      final Directory modes = Directory(
+        'lib/src/media/music/lyrics/visualizer/modes',
+      );
+      int painted = 0;
+      for (final Directory mode in modes.listSync().whereType<Directory>()) {
+        final String source = mode
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((File f) => f.path.endsWith('.dart'))
+            .map((File f) => f.readAsStringSync())
+            .join('\n');
+        expect(
+          RegExp(r'theme[?!]*\s*\.fontFamily').hasMatch(source),
+          isFalse,
+          reason: '${mode.path}：没有主题时这里是 null，会落到引擎默认字体',
+        );
+        if (!RegExp(r'TextPainter\(|ParagraphBuilder\(').hasMatch(source)) {
+          continue;
+        }
+        painted++;
+        expect(
+          RegExp(
+            r'applyThemeFont\(|DefaultTextStyle\.of|\b(c|_c|context|_ctx)[?!]?\.font\b',
+          ).hasMatch(source),
+          isTrue,
+          reason: '${mode.path} 画字但没接字体',
+        );
+      }
+      expect(painted, greaterThanOrEqualTo(8));
+    });
+  });
+
   group('字幕偏好', () {
     test('双行：罗马音在前译文在后；重复、与原文相同、不可读的不要', () {
       const LyricVisualizerSubtitleSettings both =

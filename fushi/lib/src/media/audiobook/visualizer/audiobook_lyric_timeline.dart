@@ -313,6 +313,12 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   final List<bool> dialogue = audiobookDialogueFlags(texts);
   final List<String> named = speakers?.speakers ?? const <String>[];
   final Map<String, int> agentOf = audiobookAgentIndex(named);
+  final Map<int, List<int>> agentMembers = <int, List<int>>{
+    if (speakers != null)
+      for (final MapEntry<String, List<String>> e
+          in speakers.jointMembers.entries)
+        agentOf[e.key]!: <int>[for (final String m in e.value) agentOf[m]!],
+  };
   final int baseMs = start < end ? globalMsOf(cues[start]) : 0;
   final Map<int, int> counts = <int, int>{};
   final Set<int> chapterLeads = <int>{};
@@ -340,7 +346,9 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
               )) ??
         (dialogue[i - start] ? kTtsUnknown : kTtsNarrator);
     final int agent = agentOf[who]!;
-    counts[agent] = (counts[agent] ?? 0) + 1;
+    for (final int who in agentMembers[agent] ?? <int>[agent]) {
+      counts[who] = (counts[who] ?? 0) + 1;
+    }
     final int from = globalMsOf(cue) - baseMs;
     final int length = cue.endMs - cue.startMs;
     final int to = from + (length > 0 ? length : 1);
@@ -363,18 +371,18 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
       ),
     );
   }
+  final Set<int> leadAgents = _leadAgents(counts, chapterLeads);
+  // 合声里全是主角：这句也在主角那一侧。
+  agentMembers.forEach((int agent, List<int> members) {
+    if (leadAgents.containsAll(members)) leadAgents.add(agent);
+  });
   return AudiobookLyricTimeline(
     start: start,
     end: end,
     baseMs: baseMs,
-    leadAgents: _leadAgents(counts, chapterLeads),
+    leadAgents: leadAgents,
     cueIndices: cueIndices,
-    agentMembers: <int, List<int>>{
-      if (speakers != null)
-        for (final MapEntry<String, List<String>> e
-            in speakers.jointMembers.entries)
-          agentOf[e.key]!: <int>[for (final String m in e.value) agentOf[m]!],
-    },
+    agentMembers: agentMembers,
     illustrations: positionOf == null || illustrations.isEmpty
         ? const <LyricVisualizerIllustration>[]
         : <LyricVisualizerIllustration>[

@@ -776,8 +776,17 @@ class MangaAudioScript {
 
   /// 一句该用的声音：单句指定 → 本卷指派表叠在系列上（见
   /// [CastVoiceAssignment.resolveOver]）；null = 当前朗读声音。
-  String? voiceFor(MangaScriptLine line) =>
-      line.voice ?? voices.resolveOver(line.speaker, line.kind, series);
+  String? voiceFor(MangaScriptLine line) => voiceOver(line, series);
+
+  /// 同 [voiceFor]，系列的指派表由调用方给。
+  String? voiceOver(MangaScriptLine line, CastVoiceAssignment? base) =>
+      line.voice ??
+      voices.resolveOver(
+        line.speaker,
+        line.kind,
+        base,
+        members: castJointMembers(line.speaker, roster),
+      );
 
   /// 「切配置重试」的候选声音（本卷在前、系列在后）。
   List<String> get retryVoices => voices.retryVoicesOver(series);

@@ -742,6 +742,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onOpenIllustration: _openVisualizerIllustration,
       agentImages: _lyrics.visualizerAvatars,
       agentMembers: built.agentMembers,
+      contentFont: _lyrics.visualizerFont,
       clock: _ReaderLyricsClock(this),
       offsetMs: built.offsetMs(ctrl.delayMs.value),
       playing: ctrl.isPlaying,
@@ -848,10 +849,33 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
     }
+    final LyricVisualizerFont? font = await _lyricsVisualizerFont();
     if (!mounted || !_lyrics.mode) return;
     _exitCaret();
     if (isDictionaryShown) clearDictionaryResult();
-    _rebuild(() => _lyrics.showVisualizer(speakers, avatarsOf));
+    _rebuild(() => _lyrics.showVisualizer(speakers, avatarsOf, font));
+  }
+
+  /// 动画里歌词的字体：与正文、歌词页同一份（用户设的正文字体 → 按书的内容语言回退），
+  /// 不跟界面字体——中文界面字体会把日文汉字画成中文字形。
+  Future<LyricVisualizerFont?> _lyricsVisualizerFont() async {
+    final String? language = _session.contentLanguage;
+    final FontChainLanguage scope = FontChainLanguage.content(language);
+    final TargetPlatform platform = Theme.of(context).platform;
+    final List<String> families =
+        await AppFontLoader.resolveAndLoadAll(<Map<String, dynamic>>[
+          for (final Map<String, dynamic> font
+              in ReaderFushiSource.readerSettings?.customFonts ??
+                  const <Map<String, dynamic>>[])
+            if (scope.admitsEntry(font)) font,
+        ]);
+    return LyricVisualizerFont.ofChain(
+      contentFontFamilies(
+        languageTag: language,
+        platform: platform,
+        customFamilies: families,
+      ),
+    );
   }
 
   /// 动画里点中的字：走歌词点词同一条链路（暂停、副屏、制卡句子与音频都照旧），只是命中的

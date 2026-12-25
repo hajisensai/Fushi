@@ -142,7 +142,7 @@ class CappellaSceneConfig {
     required this.motionEnabled,
     required this.initials,
     this.fontWeight = kCappellaBubbleFontWeight,
-    this.fontFamily,
+    this.font = LyricVisualizerFont.none,
     this.avatarPool,
     this.emojiPool,
     this.illustrationPool,
@@ -165,7 +165,7 @@ class CappellaSceneConfig {
 
   /// 气泡字重 / 字体（主题）。
   final FontWeight fontWeight;
-  final String? fontFamily;
+  final LyricVisualizerFont font;
 
   /// 用户头像包（[avatarSource] 为 custom 时用）。
   final CappellaImagePool? avatarPool;
@@ -239,7 +239,7 @@ class CappellaScene {
     size,
     _config.fontScale,
     fontWeight: _config.fontWeight,
-    fontFamily: _config.fontFamily,
+    font: _config.font,
   );
 
   /// 换配置：消息表变了就清掉行状态与测量缓存（下一帧当首帧处理，不播进出场）。
@@ -249,7 +249,7 @@ class CappellaScene {
         !identical(next.lines, _config.lines) ||
         next.fontScale != _config.fontScale ||
         next.fontWeight != _config.fontWeight ||
-        next.fontFamily != _config.fontFamily ||
+        next.font != _config.font ||
         !identical(next.intensity, _config.intensity);
     _config = next;
     _lastTick = null;
@@ -340,7 +340,7 @@ class CappellaScene {
             baseFontSize: vp.baseFontSize,
             motion: motion,
             fontWeight: vp.fontWeight,
-            fontFamily: vp.fontFamily,
+            font: vp.font,
           ),
           vp.maxTextWidth,
         );
@@ -442,7 +442,7 @@ class CappellaScene {
         baseFontSize: vp.baseFontSize,
         motion: motion,
         fontWeight: vp.fontWeight,
-        fontFamily: vp.fontFamily,
+        font: vp.font,
       );
       row.style = style;
       if (m.kind == CappellaMessageKind.lyric && active) {
@@ -613,6 +613,7 @@ class CappellaScene {
         opacity: avatarFade,
         cover: cover,
         initial: c.initials[face],
+        font: c.font,
         customPool: c.avatarPool,
         own: switch (cappellaAgentOf(face)) {
           final int agent => c.agentImagePool?.imageOf(agent),
@@ -744,7 +745,7 @@ class CappellaScene {
             style.fontSize,
             const Color(0xFF000000),
             fontWeight: style.fontWeight,
-            fontFamily: style.fontFamily,
+            font: style.font,
           ),
         )
         ..layout(maxWidth: math.max(1, vp.maxTextWidth));
@@ -978,7 +979,7 @@ class CappellaScene {
       r.style!.fontSize,
       color,
       fontWeight: r.style!.fontWeight,
-      fontFamily: r.style!.fontFamily,
+      font: r.style!.font,
     );
     final List<InlineSpan> spans = <InlineSpan>[];
     final StringBuffer run = StringBuffer();
@@ -1087,7 +1088,7 @@ class CappellaScene {
       color,
       maxWidth,
       fontSize,
-      _config.fontFamily,
+      _config.font,
     );
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
@@ -1098,7 +1099,8 @@ class CappellaScene {
         style: TextStyle(
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
-          fontFamily: _config.fontFamily,
+          fontFamily: _config.font.family,
+          fontFamilyFallback: _config.font.fallback,
           color: color,
         ),
       ),
@@ -1121,7 +1123,7 @@ class CappellaScene {
       maxTextWidth,
       color,
       _config.fontWeight,
-      _config.fontFamily,
+      _config.font,
     );
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
@@ -1132,12 +1134,12 @@ class CappellaScene {
       maxTextWidth,
       color,
       fontWeight: _config.fontWeight,
-      fontFamily: _config.fontFamily,
+      font: _config.font,
     );
   }
 
   TextPainter _timestampPainter(String text, Color color, double fontSize) {
-    final Object key = ('ts', text, color, fontSize);
+    final Object key = ('ts', text, color, fontSize, _config.font);
     final TextPainter? hit = _painters[key];
     if (hit != null) return hit;
     _evictPainters();
@@ -1147,6 +1149,8 @@ class CappellaScene {
         style: TextStyle(
           fontSize: fontSize,
           fontWeight: FontWeight.w500,
+          fontFamily: _config.font.family,
+          fontFamilyFallback: _config.font.fallback,
           color: color,
           fontFeatures: const <ui.FontFeature>[ui.FontFeature.tabularFigures()],
         ),

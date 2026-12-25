@@ -242,6 +242,38 @@ void main() {
       ]);
     });
 
+    test('合声里全是主角才在主角那一侧', () {
+      AudiobookLyricTimeline withLeads(List<String> leads) => _build(
+        <AudioCue>[
+          _cue(0, '「お邪魔します」', end: 8),
+          _cue(1, '「うん」', start: 8, end: 12),
+        ],
+        speakers: AudiobookSpeakerIndex.of(
+          TtsCast(
+            annotatedSections: <int>{0},
+            lines: <String, TtsCastLine>{
+              ttsLineKey(0, 0): _by('宮城・仙台'),
+              ttsLineKey(0, 8): _by('仙台'),
+            },
+            leads: <int, List<String>>{0: leads},
+            roster: <String, TtsCastCharacter>{
+              '宮城': TtsCastCharacter(name: '宮城'),
+              '仙台': TtsCastCharacter(name: '仙台'),
+            },
+          ),
+        ),
+      );
+      Set<String?> right(AudiobookLyricTimeline t) => <String?>{
+        for (final int a in t.leadAgents) t.timeline.agents[a].name,
+      };
+      expect(right(withLeads(<String>['仙台'])), <String>{'仙台'});
+      expect(right(withLeads(<String>['宮城', '仙台'])), <String>{
+        '宮城',
+        '仙台',
+        '宮城・仙台',
+      });
+    });
+
     test('本来就带「・」的人名、有一段认不出的不拆', () {
       expect(
         members(

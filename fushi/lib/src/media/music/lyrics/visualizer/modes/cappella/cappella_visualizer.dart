@@ -422,7 +422,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       motionEnabled: c.motion,
       initials: cappellaAgentInitials(_lines, c),
       fontWeight: c.theme?.fontWeight ?? kCappellaBubbleFontWeight,
-      fontFamily: c.theme?.fontFamily,
+      font: c.font,
       avatarPool: _avatarPack,
       emojiPool: book
           ? CappellaFixedImagePool([
@@ -510,6 +510,7 @@ class _AvatarPainter extends CustomPainter {
     palette: config.palette,
     opacity: 1,
     initial: config.initials[sender],
+    font: config.font,
   );
 
   @override

@@ -97,11 +97,12 @@ class TemperaSettings {
 TextStyle temperaTextStyle(
   double fontSize,
   Color color, {
-  String? fontFamily,
+  LyricVisualizerFont font = LyricVisualizerFont.none,
   FontWeight? fontWeight,
 }) => TextStyle(
   fontSize: fontSize,
-  fontFamily: fontFamily,
+  fontFamily: font.family,
+  fontFamilyFallback: font.fallback,
   fontWeight: fontWeight ?? FontWeight.w600,
   color: color,
   height: 1,
@@ -115,23 +116,19 @@ class TemperaTextCache {
   static const int _widthLimit = 20000;
   static const int _painterLimit = 1600;
 
-  String? _fontFamily;
+  LyricVisualizerFont _font = LyricVisualizerFont.none;
   FontWeight? _fontWeight;
 
   /// 换主题字体（folia `resolveThemeFontStack` / 主题字重）：变了就清掉量宽与画笔缓存。
-  void setFont(String? family, FontWeight? weight) {
-    if (family == _fontFamily && weight == _fontWeight) return;
-    _fontFamily = family;
+  void setFont(LyricVisualizerFont font, FontWeight? weight) {
+    if (font == _font && weight == _fontWeight) return;
+    _font = font;
     _fontWeight = weight;
     dispose();
   }
 
-  TextStyle _style(double fontSize, Color color) => temperaTextStyle(
-    fontSize,
-    color,
-    fontFamily: _fontFamily,
-    fontWeight: _fontWeight,
-  );
+  TextStyle _style(double fontSize, Color color) =>
+      temperaTextStyle(fontSize, color, font: _font, fontWeight: _fontWeight);
 
   /// 一段文字在 [fontSize] 下的宽度。
   double measure(String text, double fontSize) {
@@ -460,6 +457,7 @@ class TemperaSceneConfig {
     this.artist,
     this.album,
     this.theme,
+    this.font = LyricVisualizerFont.none,
     this.animationScale = 1,
     this.inkHits = const <double>[],
   });
@@ -484,6 +482,9 @@ class TemperaSceneConfig {
 
   /// AI 主题（关键词着色、字体）。
   final LyricVisualizerTheme? theme;
+
+  /// 画字用的字体（`LyricVisualizerContext.font`）。
+  final LyricVisualizerFont font;
 
   /// 主题强度倍数（folia `resolveAnimationScale`）：乘在镜头与逐字动势上。
   final double animationScale;
@@ -543,6 +544,7 @@ class TemperaEngine {
         !_sameImages(prev.layerImages, next.layerImages) ||
         !listEquals(prev.layerPlacements, next.layerPlacements) ||
         prev.theme != next.theme ||
+        prev.font != next.font ||
         prev.title != next.title ||
         prev.artist != next.artist ||
         prev.album != next.album) {
@@ -805,7 +807,7 @@ class TemperaEngine {
       _invalidate();
     }
     final TemperaSceneConfig c = _config;
-    _text.setFont(c.theme?.fontFamily, c.theme?.fontWeight);
+    _text.setFont(c.font, c.theme?.fontWeight);
     _stepDepthMix(elapsed);
     _builds = 0;
     final List<TemperaParagraph> paragraphs = c.program.paragraphs;
@@ -1628,7 +1630,7 @@ class _Credits {
     final TextPainter title = TextPainter(
       text: TextSpan(
         text: titleText,
-        style: temperaTextStyle(titleSize, pal.ink),
+        style: temperaTextStyle(titleSize, pal.ink, font: c.font),
       ),
       textAlign: TextAlign.center,
       textDirection: TextDirection.ltr,
@@ -1643,6 +1645,7 @@ class _Credits {
           style: temperaTextStyle(
             math.max(14, titleSize * 0.34),
             pal.ink.withValues(alpha: 0.75),
+            font: c.font,
           ),
         ),
         textAlign: TextAlign.center,
