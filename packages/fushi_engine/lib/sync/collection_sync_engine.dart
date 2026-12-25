@@ -23,7 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 ///   基线是本端与共享清单的因果分界（「参照 git」模型里的共同祖先时刻）：没有
 ///   per-成员 addedAt 列，靠它区分「未见过的移出」与「移出后的重加」。基线判不准
 ///   本机自己刚发布 / 刚收下的那几条（对端的发布戳晚于基线），由 `settled` 点名补上
-///   （BUG-6443，见 `collection_settled_tombstones.dart`）。
+///   （BUG-6803，见 `collection_settled_tombstones.dart`）。
 /// - **手动序整合集 LWW**：orderUpdatedAt 新者整表覆盖成员 sortIndex；平手取
 ///   远端（共享清单）序——两端从未手动排序(=0)时也能收敛到同一顺序，而不是各
 ///   持己序永久 ping-pong。不做逐成员位置合并（两个排列不存在有意义的合并）。

@@ -160,7 +160,7 @@ void main() {
     expect(pairs, isEmpty);
   });
 
-  test('季号只写在目录上：远端按 host 下发的分栏归并，两侧同一把键（BUG-6451）', () {
+  test('季号只写在目录上：远端按 host 下发的分栏归并，两侧同一把键（BUG-6820）', () {
     Map<String, String> pair(String path, {String? sectionKey, int? scraped}) =>
         pairRemoteEpisodesWithLocal(
           local: <VideoBookRow>[localRow('a', path)],

@@ -111,9 +111,14 @@ void main() {
 
   group('zip-slip protection survives the case-preserving rewrite', () {
     test('absolute-path archive entry does not escape extractDir', () {
-      final String evilName = Platform.isWindows
-          ? 'C:/Windows/evil_739.txt'
-          : '/tmp/evil_739.txt';
+      // An absolute path this test could really write to, so its absence
+      // afterwards is the parser's doing and not a permission error's.
+      final Directory outside = Directory.systemTemp.createTempSync(
+        'zip_slip_outside_',
+      );
+      addTearDown(() => outside.deleteSync(recursive: true));
+      final String evilName =
+          '${outside.path.replaceAll(r'\', '/')}/evil_739.txt';
       final Uint8List bytes = _encodeArchive(<ArchiveFile>[
         _textFile('META-INF/container.xml', _containerXml),
         _textFile('OEBPS/content.opf', _contentOpf),
@@ -123,10 +128,8 @@ void main() {
 
       EpubParser.parseSync(bytes, extractDir.path);
 
-      final String evilTarget = Platform.isWindows
-          ? 'C:/Windows/evil_739.txt'
-          : '/tmp/evil_739.txt';
-      expect(File(evilTarget).existsSync(), isFalse);
+      expect(File(evilName).existsSync(), isFalse);
+      expect(outside.listSync(), isEmpty);
     });
 
     test('deep ../ traversal entry does not escape extractDir', () {

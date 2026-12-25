@@ -3,7 +3,7 @@
 /// 协议：`PUT /api/admin/upload?library=<id>&path=<相对路径>`，body 为一段字节，
 /// `Content-Range: bytes <start>-<end>/<total>`（不带就当整文件一次传）。服务端把
 /// 分段追加到 `<file>.part`，收齐 `total` 字节就原子 rename 成目标文件，不等正文流结束。同一个目标同一时刻
-/// 只有一段在写，后到的排队、轮到时再核对偏移（BUG-6488）。
+/// 只有一段在写，后到的排队、轮到时再核对偏移（BUG-6853）。
 /// `GET /api/admin/upload?library=<id>&path=<相对路径>` 返回 `{received, partial?}` 供断点续传（见 [UploadStore.status]）。
 /// `GET /api/admin/upload/folders?library=<id>` 返回库根下已有的子目录（WebUI 子目录框的建议）。
 ///

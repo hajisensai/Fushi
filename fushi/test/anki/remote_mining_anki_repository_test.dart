@@ -299,7 +299,7 @@ void main() {
       expect(sender.captured!.charPositionText, isNull);
     });
 
-    test('http 单词音频在本机下载后随载荷发出（地址可能只有本机够得着，BUG-6446）', () async {
+    test('http 单词音频在本机下载后随载荷发出（地址可能只有本机够得着，BUG-6809）', () async {
       final HttpServer source = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
         0,

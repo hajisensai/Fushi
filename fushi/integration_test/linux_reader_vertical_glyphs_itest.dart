@@ -1,4 +1,4 @@
-// BUG-6391 Linux 端到端：竖排正文的长音符、句号必须画成竖排形。
+// BUG-6503 Linux 端到端：竖排正文的长音符、句号必须画成竖排形。
 //
 // Linux 的阅读器正文是 WPE WebView。它在竖排里不自动开字体的 `vert`，修复前 ー 是一条
 // 横线、。 落在字格左下。本测走生产路径开书（竖排 × 翻页 / 滚动 / VN），在正文里插两个
@@ -106,7 +106,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'BUG-6391: Linux vertical reader paints vertical glyph forms',
+    'BUG-6503: Linux vertical reader paints vertical glyph forms',
     timeout: const Timeout(Duration(minutes: 12)),
     (WidgetTester tester) async {
       if (!Platform.isLinux) return;
@@ -118,7 +118,7 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           final String bookKey = await seedReaderBook(
             tester,
-            fileName: 'bug6391_linux_vertical_glyphs.epub',
+            fileName: 'bug6503_linux_vertical_glyphs.epub',
           );
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final List<String> failures = <String>[];

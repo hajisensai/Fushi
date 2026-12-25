@@ -773,7 +773,7 @@ void main() {
         expect(lookup.lastAudio, isNull);
       });
 
-      test('token 过期且音频库无此词 → 不往下传引用，回包说明缺音频（BUG-6446）', () async {
+      test('token 过期且音频库无此词 → 不往下传引用，回包说明缺音频（BUG-6809）', () async {
         await startServer(apiKey: 'k123');
         lookup.audioResult = null;
         const String stale = 'http://127.0.0.1:1/api/lookup/audio/file?id=gone';
@@ -794,7 +794,7 @@ void main() {
         );
       });
 
-      test('data: 原样透传；主机文件路径 / 内网地址换成本机音频源的字节（BUG-6446）', () async {
+      test('data: 原样透传；主机文件路径 / 内网地址换成本机音频源的字节（BUG-6809）', () async {
         await startServer(apiKey: 'k123');
         lookup.audioResult = RemoteAudioLookup(
           bytes: Uint8List.fromList(<int>[1]),

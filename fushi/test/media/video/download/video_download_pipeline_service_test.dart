@@ -93,7 +93,7 @@ const VideoDownloadBackendTarget _expectedTarget = VideoDownloadBackendTarget(
 );
 
 void main() {
-  group('运行期间到来的唤醒（BUG-6454）', () {
+  group('运行期间到来的唤醒（BUG-6824）', () {
     test('最后一次查库落空、本轮还没收尾时入队的任务，由补的一轮接着处理', () async {
       final _ClaimHookDatabase database = _ClaimHookDatabase();
       final _PipelineEnvironment environment =
@@ -4241,7 +4241,7 @@ void main() {
     );
   });
 
-  group('BUG-6441 删除任务只删本任务落位的文件', () {
+  group('BUG-6799 删除任务只删本任务落位的文件', () {
     const String jobId = 'second-release-job';
     const String e01 = 'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
     const String e02 = 'Show (2026)/Season 01/Show (2026) - S01E02.mkv';
@@ -9401,7 +9401,7 @@ class _MaterializingTorrentBackend extends _FakeTorrentBackend {
 }
 
 /// 在磁盘上真改名、真挪动、真删除的 fake，对应内置引擎的行为：挪动时目标已存在就
-/// 失败，删除按种子当前的文件名和保存位置删（BUG-6441）。
+/// 失败，删除按种子当前的文件名和保存位置删（BUG-6799）。
 class _OnDiskTorrentBackend extends _FakeTorrentBackend {
   late String savePath;
   final Map<int, String> names = <int, String>{};

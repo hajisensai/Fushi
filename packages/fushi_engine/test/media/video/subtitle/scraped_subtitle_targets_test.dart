@@ -140,7 +140,7 @@ void main() {
       );
     });
 
-    test('季号只写在目录名上：与分集绑定同一把键（BUG-6445）', () {
+    test('季号只写在目录名上：与分集绑定同一把键（BUG-6808）', () {
       final List<SubtitleBackfillTarget> targets = scrapedSubtitleTargets(
         members: <VideoBookRow>[
           _book('b1', '/v/Show Season 2/[Sub] Show - 01.mkv'),

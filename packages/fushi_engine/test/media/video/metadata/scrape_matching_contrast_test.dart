@@ -904,7 +904,7 @@ void main() {
     });
   });
 
-  // 下面两组是修规则时写的行为断言（BUG-6445 / BUG-6446），期望值直接写在用例里。
+  // 下面两组是修规则时写的行为断言（BUG-6808 / BUG-6810），期望值直接写在用例里。
   group('目录季号', () {
     Future<void> scrapeDirectory(
       String folder,

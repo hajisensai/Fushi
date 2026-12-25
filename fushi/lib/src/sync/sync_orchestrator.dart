@@ -2308,7 +2308,7 @@ class SyncOrchestrator {
                 in locals)
               if (!remoteLibs.any((_CloudLocalAudio r) => same(l, r))) l,
         ];
-    // 云上有、但只有半个的库包（旧版本 SFTP / FTP 传一半断线留下的，BUG-6447）按原名重传。
+    // 云上有、但只有半个的库包（旧版本 SFTP / FTP 传一半断线留下的，BUG-6811）按原名重传。
     final Map<LocalAudioDbEntry, _CloudLocalAudio> toRepair =
         <LocalAudioDbEntry, _CloudLocalAudio>{};
     if (direction.pushes) {
@@ -2500,7 +2500,7 @@ class SyncOrchestrator {
   /// [bookFolderNames] 是同轮书阶段对各书文件夹列举所见（jHQpTfjrNB）：里面已经有
   /// 包名（新名或 Hibiki 旧名）的书直接跳过，不再每本每轮 1–2 次 HEAD；没列过 /
   /// 没看见的照旧实时探针确认后再决定上传。列举看见、但只有半个的包按原名重传
-  /// （旧版本 SFTP / FTP 传一半断线留下的，BUG-6447）。
+  /// （旧版本 SFTP / FTP 传一半断线留下的，BUG-6811）。
   Future<void> syncAudiobookPackages(
     String root,
     SyncRunReport report, {

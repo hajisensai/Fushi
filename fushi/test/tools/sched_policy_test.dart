@@ -1345,14 +1345,9 @@ void main() {
         r'lease sent D:\..., a job D:/..., and both wrote build/)', () {
       final String root = Directory.systemTemp.createTempSync('sched-wx-').path;
       addTearDown(() => Directory(root).deleteSync(recursive: true));
-      final String back = Platform.isWindows
-          ? root.replaceAll('/', r'\')
-          : root;
+      final String back = root.replaceAll('/', Platform.pathSeparator);
       final String slash = '${root.replaceAll(r'\', '/')}/';
       expect(SchedWorktree.of(back), SchedWorktree.of(slash));
-      if (Platform.isWindows) {
-        expect(SchedWorktree.of(back.toUpperCase()), SchedWorktree.of(slash));
-      }
       final SchedWorld w = _world(
         <SchedNode>[_local(slots: 4)],
         <SchedJob>[

@@ -110,7 +110,7 @@ void main() {
     });
   });
 
-  group('目录上的季号（BUG-6445）', () {
+  group('目录上的季号（BUG-6808）', () {
     test('明写的季号：父目录优先，其次祖父目录；裸数字不算明写', () {
       expect(directorySeasonOfVideoPath('/v/Show Season 2/01.mkv'), 2);
       expect(directorySeasonOfVideoPath('/v/Show Season 2/Disc 1/01.mkv'), 2);

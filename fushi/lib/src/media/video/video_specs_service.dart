@@ -611,7 +611,7 @@ class VideoSpecsService extends ChangeNotifier {
     }
   }
 
-  /// BUG-6484：这次读不到文件。[offlineVolume] 非 null = 它所在的存储不在线；null = 存储
+  /// BUG-6847：这次读不到文件。[offlineVolume] 非 null = 它所在的存储不在线；null = 存储
   /// 在线、文件不在原处（真删了，或挂在 `/` 下看不出来的网络挂载掉了）。两种都不是「没有
   /// 规格」，也都不碰库里已有的那一行。
   void _deferUnreadable(String path, {required String? offlineVolume}) {

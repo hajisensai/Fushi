@@ -251,7 +251,7 @@ void main() {
             SyncAuthFailureKind.pairingNotConfigured: false,
             // 服务端回的是网页（BUG-2631）：凭据没被评估过，要改的是地址不是会话。
             SyncAuthFailureKind.htmlPage: false,
-            // SFTP 主机密钥变了（BUG-6448）：凭据没送出去，登出会连服务器地址一起清掉。
+            // SFTP 主机密钥变了（BUG-6813）：凭据没送出去，登出会连服务器地址一起清掉。
             SyncAuthFailureKind.hostKeyChanged: false,
           };
       expect(

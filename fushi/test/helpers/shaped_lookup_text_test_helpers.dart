@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/shaped_lookup_text.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 整段塑形可查词文本测试辅助（BUG-6391）：按真实 [RenderParagraph] 的
+/// 整段塑形可查词文本测试辅助（BUG-6504）：按真实 [RenderParagraph] 的
 /// `getBoxesForSelection` 读取任意字素簇的屏幕矩形、视觉行拆行与对应 `TextSpan` 样式。
 
 /// 在 [within]（缺省整棵树）下收集全部 [RenderParagraph]，可选按 [predicate] 过滤。

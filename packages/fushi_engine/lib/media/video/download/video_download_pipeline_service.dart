@@ -1077,7 +1077,7 @@ class VideoDownloadPipelineService
 
   Timer? _timer;
 
-  /// 领取任务的执行器：运行期间到来的 [wake] 在本轮结束后补一轮（BUG-6454）。
+  /// 领取任务的执行器：运行期间到来的 [wake] 在本轮结束后补一轮（BUG-6824）。
   late final CoalescedAsyncRunner<void> _drainRunner = CoalescedAsyncRunner(
     _drain,
   );
@@ -2718,7 +2718,7 @@ class VideoDownloadPipelineService
   bool _companionRepairStarted = false;
 
   /// 有新工作可领（入队、重试、改优先级……）。正在跑的那一轮可能已经查过库、
-  /// 看不到这次的变化，所以运行期间的唤醒不能丢：本轮结束后补一轮（BUG-6454）。
+  /// 看不到这次的变化，所以运行期间的唤醒不能丢：本轮结束后补一轮（BUG-6824）。
   void wake() {
     if (_disposed || _stopped) return;
     unawaited(_drainRunner.trigger());

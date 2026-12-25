@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/ci_workflows.dart';
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 
 /// 拍板台 RRYro9vSEU（选 a）：滚动调试版 release 每次发布后把 tag 挪到「现在」的提交，
 /// 让它排在 GitHub Releases 列表顶部附近。
@@ -72,7 +73,7 @@ esac
   }) {
     final String sep = Platform.isWindows ? ';' : ':';
     return Process.run(
-      _bashExecutable(),
+      resolveBash(),
       <String>[script.path],
       environment: <String, String>{
         'PATH': '${p.join(tmp.path, 'bin')}$sep${Platform.environment['PATH']}',
@@ -257,21 +258,3 @@ esac
 
 String _io(ProcessResult r) =>
     'exit=${r.exitCode}\nstdout=${r.stdout}\nstderr=${r.stderr}';
-
-/// Windows 上 `Process.start('bash')` 先命中 System32 的 WSL bash，顺着 git 的安装
-/// 位置找 Git Bash（同 feedback_mark_released_script_test.dart）。
-String _bashExecutable() {
-  if (!Platform.isWindows) return 'bash';
-  final ProcessResult where = Process.runSync('where', <String>['git']);
-  for (final String line in (where.stdout as String).split(RegExp(r'\r?\n'))) {
-    final String gitPath = line.trim();
-    if (gitPath.isEmpty) continue;
-    Directory dir = File(gitPath).parent;
-    for (int i = 0; i < 3; i++) {
-      final File bash = File(p.join(dir.path, 'bin', 'bash.exe'));
-      if (bash.existsSync()) return bash.path;
-      dir = dir.parent;
-    }
-  }
-  return 'bash';
-}

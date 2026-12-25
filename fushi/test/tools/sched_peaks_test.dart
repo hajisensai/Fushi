@@ -289,36 +289,4 @@ void main() {
     );
     expect(tmpFiles(), isEmpty);
   });
-
-  test('halving whose rename fails (a reader holds the file) leaves no '
-      'temporary file behind; the measurement itself is kept', () async {
-    final File f = File('${heavy.path}/$kSchedPeaksFile');
-    final String one =
-        '${jsonEncode(<String, Object?>{'node': 'r1', 'memKey': 'test', 'peakMb': 1000, 'endedUs': DateTime.now().microsecondsSinceEpoch})}\n';
-    f.writeAsStringSync(one * (kSchedPeaksMaxBytes ~/ one.length + 1));
-    // Opened without delete sharing: the file cannot be replaced meanwhile.
-    final Process holder = await Process.start('powershell', <String>[
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      "\$h = [System.IO.File]::Open('${f.path}', 'Open', 'Read', "
-          "'ReadWrite'); Write-Output held; Start-Sleep -Seconds 120",
-    ]);
-    addTearDown(holder.kill);
-    await holder.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .firstWhere((String l) => l.trim() == 'held')
-        .timeout(const Duration(seconds: 60));
-    SchedPeakStore(heavy).append(_peak('r1', 7777));
-    expect(
-      f.lengthSync(),
-      greaterThan(kSchedPeaksMaxBytes),
-      reason: 'the rename was meant to fail',
-    );
-    expect(f.readAsLinesSync().last, contains('7777'));
-    expect(tmpFiles(), isEmpty);
-    holder.kill();
-    await holder.exitCode;
-  }, testOn: 'windows');
 }

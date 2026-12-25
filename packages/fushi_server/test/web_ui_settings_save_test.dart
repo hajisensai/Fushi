@@ -80,7 +80,7 @@ class _HostWithAnki extends HeadlessHost {
   final ServerAnkiLanding anki;
 }
 
-/// 设置页「保存」交上去的必须恰好是用户改过的东西（BUG-6487）：真 AdminServer + 真 Chrome。
+/// 设置页「保存」交上去的必须恰好是用户改过的东西（BUG-6851）：真 AdminServer + 真 Chrome。
 void main() {
   test(
     '设置页保存：不改回别处改过的项、清得掉路径、空数字框不当 0、关 WebUI 要确认',

@@ -972,7 +972,7 @@ class AnkiMobileInfoForAdding {
   final List<AnkiDeck> decks;
   final List<AnkiNoteType> noteTypes;
 
-  // AnkiMobile 只给名字，id 由名字派生：列表下标会随牌组增删整体错位（BUG-6451）。
+  // AnkiMobile 只给名字，id 由名字派生：列表下标会随牌组增删整体错位（BUG-6819）。
   static AnkiDeck _deckFromJsonItem(Object? raw) {
     final String name = _nameFromJsonItem(raw);
     return AnkiDeck(id: AnkiSyncMiner.stableIdFor(name), name: name);

@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/real_until.dart';
 
 const String _slot = 'tool/dist_test/worker_slot.sh';
@@ -17,16 +18,6 @@ const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261115-120000-aaaa';
 const String _runB = '20261115-120001-bbbb';
 const String _runC = '20261115-120002-cccc';
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 void main() {
   late Directory home;
@@ -45,7 +36,7 @@ void main() {
       : 0;
 
   setUp(() {
-    bash = _bash();
+    bash = resolveBash();
     home = Directory.systemTemp.createTempSync('dist_slot_');
     checkout = '${home.path.replaceAll(r'\', '/')}/work';
     Directory(checkout).createSync();

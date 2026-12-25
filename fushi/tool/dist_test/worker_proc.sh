@@ -910,7 +910,7 @@ wp_over() { [ -n "${wp_peak_file:-}" ] && [ -s "$wp_peak_file.over" ]; }
 # wp_rm_tmp <path>: removes what a batch left there. A suite that ended on a
 # directory it had closed to itself (chmod 000: what a disk's lost+found looks
 # like) leaves one that rm cannot enter, and each such batch another; then it
-# is opened first and removed again (BUG-6503). Never through <path> being a
+# is opened first and removed again (BUG-6861). Never through <path> being a
 # link itself: chmod -R follows that one.
 wp_rm_tmp() {
   rm -rf "$1" 2> /dev/null && return 0

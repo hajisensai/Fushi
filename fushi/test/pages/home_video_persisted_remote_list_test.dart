@@ -157,7 +157,7 @@ void main() {
   ///
   /// 不能 `tester.runAsync(debugFlushWrites)`：写入是页面在 fake zone 里发起的，它的续体
   /// 要靠 pump 冲刷，而 runAsync 期间没人 pump——后台 isolate 没赶在那之前写完就两边互等，
-  /// 挂到框架的 10 分钟超时（BUG-6478）。
+  /// 挂到框架的 10 分钟超时（BUG-6837）。
   Future<void> flushWrites(WidgetTester tester) async {
     bool flushed = false;
     unawaited(

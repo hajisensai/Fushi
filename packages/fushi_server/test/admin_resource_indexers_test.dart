@@ -463,7 +463,7 @@ void main() {
       expect(readBtSiteConfigs(prefs).single.format, BtSiteFormat.custom);
     });
 
-    test('换了主机 / 端口 / 协议又没给新 Cookie：检测请求也不带旧的；同一处照带（BUG-6492）', () async {
+    test('换了主机 / 端口 / 协议又没给新 Cookie：检测请求也不带旧的；同一处照带（BUG-6859）', () async {
       final AdminApi api = await buildApi();
       const Map<String, Object?> rule = <String, Object?>{
         'fushiBtSiteParser': 1,
@@ -517,7 +517,7 @@ void main() {
       expect(readBtSiteConfigs(prefs).single.cookie, isEmpty);
     });
 
-    group('检测进行中改了同一个站点（BUG-6492）', () {
+    group('检测进行中改了同一个站点（BUG-6859）', () {
       late AdminApi api;
       late String id;
 
@@ -876,7 +876,7 @@ void main() {
     expect(readTorznabIndexerConfigs(prefs), hasLength(6));
   });
 
-  test('Torznab 换了主机 / 端口 / 协议又没给新 key：不沿用旧 key；同一处照留（BUG-6492）', () async {
+  test('Torznab 换了主机 / 端口 / 协议又没给新 key：不沿用旧 key；同一处照留（BUG-6859）', () async {
     final AdminApi api = await buildApi();
     Future<String> keyAfter(String endpoint, {String apiKey = ''}) async {
       Future<void> put(String endpoint, String apiKey) async {

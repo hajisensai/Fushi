@@ -144,7 +144,7 @@ void main() {
     },
   );
 
-  group('文件名带真实容器的扩展名（BUG-6472：AVPlayer 按扩展名拒收 .audio）', () {
+  group('文件名带真实容器的扩展名（BUG-6831：AVPlayer 按扩展名拒收 .audio）', () {
     Future<TtsResult> Function(String) mp3Writer(List<int> bytes) =>
         (String path) async {
           await File(path).writeAsBytes(bytes);

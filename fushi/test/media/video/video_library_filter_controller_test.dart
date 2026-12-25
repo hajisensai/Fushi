@@ -611,7 +611,7 @@ void main() {
       expect(notified, before);
     });
 
-    testWidgets('BUG-6477 筛选开着时换库：当场改跟新服务，条目在新服务上重新判、重新交', (
+    testWidgets('BUG-6836 筛选开着时换库：当场改跟新服务，条目在新服务上重新判、重新交', (
       WidgetTester tester,
     ) async {
       filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
@@ -678,7 +678,7 @@ void main() {
       expect(demand.paused, isFalse);
     });
 
-    test('BUG-6483 不在眼前：需求暂停、结论只记一笔；回来补一次重筛', () {
+    test('BUG-6845 不在眼前：需求暂停、结论只记一笔；回来补一次重筛', () {
       filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
       final int revision = filters.specResultsRevision;
       filters.setActive(false);
@@ -702,7 +702,7 @@ void main() {
       expect(notified, before + 1, reason: '期间没有新结论就不重筛');
     });
 
-    test('BUG-6483 不在眼前时换服务：新需求也停着', () {
+    test('BUG-6845 不在眼前时换服务：新需求也停着', () {
       filters
         ..setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k})
         ..setActive(false);
@@ -714,7 +714,7 @@ void main() {
       expect(notified, before + 1);
     });
 
-    test('BUG-6483 一轮没完时成批重筛：搁下的也算进展，同一个反复搁下只算一个', () {
+    test('BUG-6845 一轮没完时成批重筛：搁下的也算进展，同一个反复搁下只算一个', () {
       filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
       final _FakeDemand demand = specs.openDemands.single..isIdle = false;
       final int before = notified;
@@ -757,7 +757,7 @@ void main() {
   });
 
   // 真服务（探测入口换掉、文件与库是真的）：筛选与服务之间的记账对不对，替身看不出来。
-  group('BUG-6476 每个文件都要等到结论', () {
+  group('BUG-6835 每个文件都要等到结论', () {
     late Directory dir;
     late FushiDatabase db;
 
@@ -844,7 +844,7 @@ void main() {
       expect(probes, 2);
     });
 
-    testWidgets('BUG-6483 结论成批重筛：全库命中时通知次数远少于文件数', (WidgetTester tester) async {
+    testWidgets('BUG-6845 结论成批重筛：全库命中时通知次数远少于文件数', (WidgetTester tester) async {
       final VideoSpecsService service = VideoSpecsService(
         db,
         probe: (String _) async => _uhdHdr,
@@ -861,7 +861,7 @@ void main() {
       expect(refilters, lessThan(30));
     });
 
-    testWidgets('BUG-6483 没有命中的结论不重筛', (WidgetTester tester) async {
+    testWidgets('BUG-6845 没有命中的结论不重筛', (WidgetTester tester) async {
       final VideoSpecsService service = VideoSpecsService(
         db,
         probe: (String _) async => _hdSdr,

@@ -184,7 +184,7 @@ void main() {
     expect(spans(), <String>['😀日本語'], reason: 'No caret without focus');
     expect(caretSpec(), isNull);
 
-    // BUG-6391：光标走 ShapedParagraphDecoration 在字形下绘底块，不劈断 TextSpan。
+    // BUG-6504：光标走 ShapedParagraphDecoration 在字形下绘底块，不劈断 TextSpan。
     await pumpCaret(2);
     expect(spans(), <String>['😀日本語']);
     expect(caretSpec(), isNotNull);

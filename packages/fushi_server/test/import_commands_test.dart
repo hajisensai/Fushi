@@ -314,7 +314,7 @@ void main() {
     });
   });
 
-  // BUG-6486：一包多本里有坏书时，其余照样入库、逐本报结果。
+  // BUG-6850：一包多本里有坏书时，其余照样入库、逐本报结果。
   group('import auto 一包多本', () {
     List<(String, Object?)> itemsOf() => <(String, Object?)>[
       for (final Object? i in h.json()['items']! as List<Object?>)

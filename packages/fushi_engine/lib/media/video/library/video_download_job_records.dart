@@ -430,7 +430,7 @@ Future<void> pruneEmptyVideoDownloadDirectories({
   }
 }
 
-/// [file] 的 `finalAbsolutePath` 是不是 [job] 自己落位的文件（BUG-6441）。
+/// [file] 的 `finalAbsolutePath` 是不是 [job] 自己落位的文件（BUG-6799）。
 ///
 /// 没有整理目标的行（按域入库 / 旧计划）是原地核对过的本任务文件。有整理目标的，旧版本
 /// 在挪动之前就写了落位路径，撞名失败的任务行上记的是别人的文件，所以还要落位凭据：
@@ -455,13 +455,13 @@ bool isVideoFilePlacedByJob(
 /// 文件是 `selected: false`，旧计划的附件是 `other` 且没有目标。
 ///
 /// 从那一刻起任务不再拥有这个位置：之后出现在那里的文件是别的任务下的，或用户自己放的
-/// （BUG-6441）。
+/// （BUG-6799）。
 bool isVideoFileRemovedFromLibrary(VideoDownloadJobFileRow file) =>
     file.selected &&
     file.status == VideoDownloadJobFileStatus.skipped &&
     (file.targetRelativePath != null || file.kind == 'video');
 
-/// [subtitle] 的 `finalPath` 是不是它所属任务自己装上的文件（BUG-6441）。[files] 是同一
+/// [subtitle] 的 `finalPath` 是不是它所属任务自己装上的文件（BUG-6799）。[files] 是同一
 /// 任务的文件行。
 ///
 /// 下载之前 `finalPath` 就作为意图写下，没装成时那个位置上可能是用户原有的同名字幕；
@@ -539,7 +539,7 @@ List<VideoDownloadJobFileRow> videoDownloadJobFilesMatching(
 /// 按任务分组（不逐任务查，BUG-4748），只按命中的任务 id 取任务行，不扫全部任务。
 ///
 /// 只算任务落位过的文件（现在还归它，或它的那一集早先已被删）：撞名失败的旧版本任务行上
-/// 记的是别人的文件（[isVideoFilePlacedByJob]），那份文件没了与它无关（BUG-6441）。
+/// 记的是别人的文件（[isVideoFilePlacedByJob]），那份文件没了与它无关（BUG-6799）。
 Future<List<(VideoDownloadJobRow, List<VideoDownloadJobFileRow>)>>
 _jobsWithFilesMatching(FushiDatabase database, Set<String> keys) async {
   final Map<String, List<VideoDownloadJobFileRow>> hitsByJob =

@@ -225,7 +225,7 @@ void main() {
     );
   });
 
-  test('AI 助手移除停用的扫描根再撤销：仍是停用；升级前记下的凭据照样能撤销（BUG-6492）', () async {
+  test('AI 助手移除停用的扫描根再撤销：仍是停用；升级前记下的凭据照样能撤销（BUG-6859）', () async {
     final (:AdminApi api, :AdminContext ctx) = await build();
     final LibraryRootConfig root = LibraryRootConfig(
       id: 'old',
@@ -275,7 +275,7 @@ void main() {
     expect(ctx.config.libraries.single.id, 'old');
   });
 
-  group('换了要发去的主机就不沿用旧 key（BUG-6492）', () {
+  group('换了要发去的主机就不沿用旧 key（BUG-6859）', () {
     const Map<String, Object?> custom = <String, Object?>{
       'preset': 'custom',
       'baseUrl': 'https://llm.example.com/v1',
@@ -383,7 +383,7 @@ void main() {
     });
   });
 
-  test('qBittorrent 换了主机 / 端口 / 协议又没给新密码：清掉旧密码；同一处照留（BUG-6492）', () async {
+  test('qBittorrent 换了主机 / 端口 / 协议又没给新密码：清掉旧密码；同一处照留（BUG-6859）', () async {
     final (:AdminApi api, :AdminContext ctx) = await build();
     Future<String> passwordAfter(Map<String, Object?> change) async {
       for (final Map<String, Object?> qb in <Map<String, Object?>>[
@@ -436,7 +436,7 @@ void main() {
   });
 
   // 执行 WebUI 页面里真正的提示函数（node）：提示说「留空不改」时服务端必须真的不改。
-  test('WebUI：key / 密码旁的提示跟着表单里的地址变，与服务端留不留一致（BUG-6492）', () async {
+  test('WebUI：key / 密码旁的提示跟着表单里的地址变，与服务端留不留一致（BUG-6859）', () async {
     if (!_hasNode()) {
       markTestSkipped('node not found on PATH');
       return;

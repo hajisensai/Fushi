@@ -1,6 +1,3 @@
-@Tags(<String>['realdata'])
-library;
-
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -15,7 +12,8 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
 /// 真跑系统 ffmpeg 的集成验证（TODO-1000）：确认「GIF 制卡」媒体链路端到端可产出真 GIF +
 /// 音频 + 静图，而不只是引擎的假抽取器逻辑。无 ffmpeg（FUSHI_FFMPEG 或 PATH 都没有）时整组
-/// 跳过（CI 不带 ffmpeg 不误红）。桌面走系统 ffmpeg（`ffmpeg_backend` resolveFfmpegBackend）。
+/// 跳过（CI 不带 ffmpeg 不误红）。素材由 ffmpeg 自己合成（testsrc + sine），不用本机的真实文件，
+/// 所以不带 `realdata` 标签：有 ffmpeg 的机器都能跑，dist 按「起 ffmpeg」自动派给它们。桌面走系统 ffmpeg（`ffmpeg_backend` resolveFfmpegBackend）。
 class _FakeRepo implements BaseAnkiRepository {
   AnkiMiningContext? minedContext;
 

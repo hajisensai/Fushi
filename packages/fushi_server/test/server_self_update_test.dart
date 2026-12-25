@@ -482,7 +482,7 @@ void main() {
       expect(await recoverServerSelfUpdate(), ServerUpdateRecovery.proceed);
     });
 
-    test('恰好断在 release.json 两次改名之间：照样认得出安装目录并还原（BUG-6492）', () async {
+    test('恰好断在 release.json 两次改名之间：照样认得出安装目录并还原（BUG-6859）', () async {
       _write(p.join(root.path, kServerReleaseInfoFile), 'old release');
       writeNewBundle();
       final String exe = p.join(root.path, 'bin', 'fushi_server');

@@ -573,10 +573,14 @@ const int kSchedProtocol = 1;
 /// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
 /// config helps. Message fields unchanged.
 ///
-/// 72: the small jobs of somebody writing code go before the merge gate's,
+/// 72: a suite is no longer pinned to Windows by a check that only spells how
+/// the host names a program or that does nothing on its platform, and one that
+/// compiles Java goes where `jdk` is (BUG-6786). Message fields unchanged.
+///
+/// 73: the small jobs of somebody writing code go before the merge gate's,
 /// within a share of the slots' time (sched_quick.dart). The scheduler tells
 /// them by their estimates; message fields unchanged.
-const int kSchedGeneration = 72;
+const int kSchedGeneration = 73;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

@@ -515,7 +515,7 @@ void main() {
     SyncPeerCredentialStore store() =>
         SyncPeerCredentialStore.under(paths.support);
 
-    test('BUG-6445 配对时证明设备钥匙；主机移除后、重复配对时都配得回来', () async {
+    test('BUG-6807 配对时证明设备钥匙；主机移除后、重复配对时都配得回来', () async {
       expect(await pair(), 0, reason: '$err');
       final MapEntry<String, String> first = await hostPeer();
       final InterconnectOwnerDeviceStore owners = InterconnectOwnerDeviceStore(
@@ -536,7 +536,7 @@ void main() {
       expect((await store().find(url))!.token, (await hostPeer()).value);
     });
 
-    test('BUG-6445 旧版本配对过（主机没记设备钥匙）：带旧凭据证明，直接重配即可', () async {
+    test('BUG-6807 旧版本配对过（主机没记设备钥匙）：带旧凭据证明，直接重配即可', () async {
       expect(await pair(), 0, reason: '$err');
       final MapEntry<String, String> first = await hostPeer();
       final InterconnectOwnerDeviceStore owners = InterconnectOwnerDeviceStore(
