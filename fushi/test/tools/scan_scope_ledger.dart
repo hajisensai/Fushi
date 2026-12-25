@@ -281,7 +281,7 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
-  'fushi/test/tools/heavy_entry_test.dart': (sites: 1, reason: _fixture),
+  'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
@@ -357,6 +357,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _toolRuntime,
   ),
   'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/cloud_handoff.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
@@ -394,6 +395,12 @@ kUnscopedListings = <String, UnscopedListing>{
         'heavyAnalyzeParts 列 fushi/ 的顶层（经 tool/analyze.dart 引进来、没有调用方的程序里'
         '形参追不到根），_holdsDart 递归列它列出的各顶层目录：都在本文件声明的 fushi/* 与 '
         'fushi/*/** 之内；被测时另有临时目录',
+  ),
+  'fushi/tool/test_flow/heavy_guest.dart': (
+    sites: 8,
+    reason:
+        '别的仓库的 crates/ 与 cargo 产物目录、调度器状态目录下的 runs/，'
+        '不列本仓库的树',
   ),
   'fushi/tool/test_flow/heavy_result_cache.dart': (
     sites: 1,
