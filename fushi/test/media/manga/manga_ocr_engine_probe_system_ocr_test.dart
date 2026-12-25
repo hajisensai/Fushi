@@ -363,7 +363,7 @@ void main() {
     expect(setup, isA<MangaStreamOcrReady>());
     final MangaStreamOcrReady ready = setup as MangaStreamOcrReady;
     addTearDown(ready.recognizer.close);
-    expect(streamRefiner.context?.language, 'hi');
+    expect(streamRefiner.context.language, 'hi');
 
     final MangaAiOcrRefiner volumeRefiner = MangaAiOcrRefiner(
       provider: provider,
@@ -383,7 +383,7 @@ void main() {
       ),
     );
     expect(follower, isNotNull);
-    expect(volumeRefiner.context?.language, 'hi');
-    expect(volumeRefiner.context?.title, 'Hindi Vol 1');
+    expect(volumeRefiner.context.language, 'hi');
+    expect(volumeRefiner.context.title, 'Hindi Vol 1');
   });
 }

@@ -1885,7 +1885,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   MangaOcrWizardEngines ocrHostEngines() =>
       widget.ocrEnginesOverride ??
-      resolveMangaOcrWizardEngines(context: context, db: appModel.database);
+      resolveMangaOcrWizardEngines(
+        context: context,
+        db: appModel.database,
+        bookLanguage: _bookRow?.language,
+      );
 
   @override
   Future<bool> ocrHostConfirmLensUpload() =>
@@ -1908,7 +1912,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     unawaited(
       showSystemOcrSetupDialog(
         context,
-        language: appModel.prefsRepo.mangaOcrLensLanguage,
+        language: appModel.prefsRepo.mangaOcrLanguageFor(
+          bookLanguage: _bookRow?.language,
+        ),
         setup: widget.systemOcrSetupOverride ?? const MethodChannelSystemOcr(),
       ),
     );

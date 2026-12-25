@@ -27,6 +27,7 @@ class MangaOcrTarget {
     required this.mangaJsonPath,
     required this.title,
     this.onlyMissing = true,
+    this.language,
   });
 
   final String bookKey;
@@ -42,6 +43,9 @@ class MangaOcrTarget {
 
   /// false = 丢掉逐页缓存重新识别（见 [MangaOcrJobSpec.onlyMissing]）。
   final bool onlyMissing;
+
+  /// 书籍 / 来源声明的 BCP-47 语言标签（可选，用于未显式覆盖 OCR 语言时的回退）。
+  final String? language;
 }
 
 /// 为 [targets] 各排一个后台整卷 OCR 任务（引擎只解析一次）。
@@ -58,6 +62,7 @@ Future<List<Future<MangaOcrRunningJob?>>> enqueueAutoMangaOcrTargets({
   required MangaOcrEnginePreference preference,
   required String lensLanguage,
   required String logTag,
+  String Function(String? bookLanguage)? resolveLanguage,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
 }) async {
   if (targets.isEmpty) return const <Future<MangaOcrRunningJob?>>[];
@@ -89,7 +94,8 @@ Future<List<Future<MangaOcrRunningJob?>>> enqueueAutoMangaOcrTargets({
             engine: engine,
             engines: engines,
             imageDirPath: target.directory,
-            lensLanguage: lensLanguage,
+            lensLanguage:
+                resolveLanguage?.call(target.language) ?? lensLanguage,
             onlyMissing: target.onlyMissing,
             volumeTitle: target.title,
             remoteTarget: availability.remoteTarget,

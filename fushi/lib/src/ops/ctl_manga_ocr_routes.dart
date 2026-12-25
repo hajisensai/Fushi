@@ -194,6 +194,7 @@ class _MangaOcrHandlers {
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: navigator.context,
       db: _app.database,
+      bookLanguage: row.language,
     );
     if (engineChoice != null) {
       // 与整卷 OCR 向导同一组可选引擎、同一判据；只作用于本次任务（向导也不写偏好）。
