@@ -14,6 +14,7 @@
   bilibili     title / intro / notes（素材、BGM 署名）/ links
   xiaohongshu  title / body / topics
   douyin       title / body / topics
+3D 短片的分镜（film3d/）直接能用：每页 / 每个功能一张图文；片子短，简介里不出章节。
 图文每张对应一个 clip 段：stillAt 指定取第几秒（缺省取中点），skipOn 含平台名就跳过。
 
 平台规则写成检查，不靠记性：小红书 2026-12-09 首帖因正文写了别的平台名、配图带网址被判违规。
@@ -32,7 +33,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from compose import ICON, LAYOUTS, Painter, SpecError, clip_range, cookie, mix, used_segments, wrap
+from compose import ICON, LAYOUTS, Painter, SpecError, clip_range, cookie, mix, wrap
+from storyboard import from_film3d, used_segments
 
 URL = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(?:com|cn|moe|org|net|io|app|dev|jp|me)\b", re.I)
 # 站内平台不许引导站外：名字、联系方式都算。
@@ -216,6 +218,8 @@ def post_md(title: str, body: str, topics: list[str]) -> str:
 
 
 def build(spec: dict, clips: Path, video: Path, vertical: Path | None, out: Path) -> list[str]:
+    if "features" in spec:
+        spec = from_film3d(spec)
     pub = spec.get("publish")
     if not pub:
         raise SpecError("分镜没有 publish 段，照 template.json 补上")
@@ -227,7 +231,7 @@ def build(spec: dict, clips: Path, video: Path, vertical: Path | None, out: Path
     tmp = out / "_frame.png"
 
     cov = pub["cover"]
-    frame = grab(clips / cov["clip"], float(cov["at"]), tmp)
+    frame = grab(clips / cov["clip"] if "clip" in cov else video, float(cov["at"]), tmp)  # 不写 clip 就从成片里取
     for path, w, h in (("bilibili/cover-16x9.jpg", 1920, 1080), ("bilibili/cover-4x3.jpg", 1440, 1080),
                        ("xiaohongshu/01.jpg", 1080, 1440), ("douyin/cover.jpg", 1080, 1920)):
         make_cover(p, frame, cov["headline"], cov["accent"], float(cov.get("focus", 0.5)), w, h).save(

@@ -38,6 +38,9 @@
 /// - 字幕 AI 校对专名表 `video_subtitle_glossaries`（认领不写它，校对时才按作品资料生成）；
 /// - 共享字典里**已有**人物 / 角色名下由合并写入的身份与图片（只恢复字典行本身的列）。
 ///
+/// 用户的手动季集指定（`video_episode_binding_overrides`）也不整块恢复——认领后用户可能又指定过；
+/// 只把编号换算到恢复出来的卡片上（[_restorePins]）。
+///
 /// 待确认队列不是一张表：判据是「作品单元没有规范身份」（`video_library_scrape_sweep.dart`），
 /// 所以认领前没有作品行的单元，撤销删掉作品行后自然回到待确认队列；认领前已有身份的，
 /// 恢复成旧身份、不进队列。
@@ -49,6 +52,8 @@ import 'dart:io';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show kUserVerifiedMatchRating;
 import 'package:path/path.dart' as p;
 
 /// 快照里一行（列名 → 值，SQLite 原样：int / double / String / null；blob 编成
@@ -87,6 +92,7 @@ const List<String> _kTouchedTables = <String>[
   'media_collections',
   'media_images',
   'video_sidecar_artifacts',
+  'video_episode_binding_overrides',
 ];
 
 /// 一个作品单元（`book:<uid>` / `collection:<id>`，与刮削计划器的 `stableKey` 同一把键）
@@ -631,6 +637,61 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
   return const VideoWorkClaimRevertResult(VideoWorkClaimRevertStatus.restored);
 }
 
+/// 把 [pins]（撤销前卡片上的编号）改写到已经恢复的卡片上：按内容找得到就用那一集；找不到
+/// （认领换过作品）就回到恢复出来的、按指定绑的那一行；都没有则编号不变。
+Future<void> _restorePins(
+  FushiDatabase db,
+  Map<String, (int, int)> pins,
+  Iterable<VideoEpisodeRef> refs,
+) async {
+  if (pins.isEmpty) return;
+  // 恢复出来的、按指定绑的行。
+  final Map<String, List<VideoMetadataEpisodeRow>> bound = await db
+      .getVideoMetadataEpisodesOfBooks(pins.keys);
+  final Map<int, VideoEpisodeRef> marked = await db.videoEpisodeRefs(<int>[
+    for (final List<VideoMetadataEpisodeRow> rows in bound.values)
+      for (final VideoMetadataEpisodeRow row in rows)
+        if (row.anidbMatchRating == kUserVerifiedMatchRating) row.id,
+  ]);
+  final Map<(int, int), VideoEpisodeRef> before = <(int, int), VideoEpisodeRef>{
+    for (final VideoEpisodeRef ref in refs)
+      if (ref.ids.isNotEmpty) ref.key: ref,
+  };
+  final Map<int, VideoEpisodePlace?> places = await db.findVideoEpisodes(
+    <VideoEpisodeRef>[
+      for (final (int, int) key in pins.values.toSet()) ?before[key],
+    ],
+  );
+  final Map<String, (int, int)> moved = <String, (int, int)>{};
+  final Set<int> stale = <int>{};
+  for (final MapEntry<String, (int, int)> pin in pins.entries) {
+    final List<VideoEpisodeRef> rows = <VideoEpisodeRef>[
+      for (final VideoMetadataEpisodeRow row
+          in bound[pin.key] ?? const <VideoMetadataEpisodeRow>[])
+        ?marked[row.id],
+    ];
+    final VideoEpisodePlace? place = places[before[pin.value]?.rowId];
+    final (int, int) key =
+        (place?.rowId == null ? null : place!.key) ??
+        rows.firstOrNull?.key ??
+        pin.value;
+    moved[pin.key] = key;
+    // 认领之后用户改过指定：恢复出来的那一行是按旧指定绑的，不能再当成现在这条指定的位置。
+    stale.addAll(<int>[
+      for (final VideoEpisodeRef ref in rows)
+        if (ref.key != key) ref.rowId,
+    ]);
+  }
+  await (db.update(
+    db.videoMetadataEpisodes,
+  )..where((tbl) => tbl.id.isIn(stale))).write(
+    const VideoMetadataEpisodesCompanion(
+      anidbMatchRating: Value<String?>(kReleasedVideoMatchRating),
+    ),
+  );
+  await db.moveVideoEpisodePins(moved);
+}
+
 Future<void> _restoreDatabase(
   FushiDatabase db,
   VideoWorkClaimSnapshot snapshot, {
@@ -640,6 +701,13 @@ Future<void> _restoreDatabase(
   required Set<String> createdDictionaryKeys,
 }) async {
   final int nowMs = DateTime.now().millisecondsSinceEpoch;
+  // 用户指定说的是现在这张卡片上的编号，卡片要换回认领前那张：先记下指定的是哪一集。
+  final Map<String, (int, int)> pins = await db.settleVideoEpisodePins(
+    scope.bookUids,
+  );
+  final Map<int, VideoEpisodeRef> refs = pins.isEmpty
+      ? const <int, VideoEpisodeRef>{}
+      : await db.videoEpisodeRefs(current.episodes);
   final List<int> oldWorkIds = <int>[
     for (final VideoClaimSqlRow row
         in snapshot.tables['video_metadata_works'] ??
@@ -747,6 +815,8 @@ Future<void> _restoreDatabase(
       <Object?>[e.value, e.key],
     );
   }
+
+  await _restorePins(db, pins, refs.values);
 
   // 5. 认领新建、现在已没人引用的字典行（认领前就有的不动）。
   final Set<String> before = <String>{

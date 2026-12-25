@@ -8,6 +8,9 @@
 // - `season.mal-cours-with-slices` / `season.cour-matched-by-episode-title` /
 //   `season.empty-cour-matched-by-file-identity` / `absolute.hash-links-long-season`：
 //   TMDB 整季先换算成卡片编号再合并，续作的集不再重复出现（BUG-6446）。
+// - `season.mal-cours-with-slices` / `season.empty-cour-matched-by-file-identity` /
+//   `special.unplaceable-link-keeps-file-key`：同一轮里同一个请求只发一次（BUG-6499），
+//   只少了重复的那行「请求」。
 library;
 
 const Map<String, List<String>>
@@ -71,7 +74,6 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '请求 mal.fetch tv 42',
     '请求 tmdb.search "Show" tv year=null season=1',
     '请求 tmdb.fetch tv 7',
-    '请求 tmdb.aliases S1',
     '请求 tmdb.aliases S1',
     '结果 total=1 ok=1 failed=0 pending=0',
     '合集 Show: book-0,book-1,book-2',
@@ -144,7 +146,6 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '请求 mal.search "Show" tv year=null season=1',
     '请求 mal.fetch tv 42',
     '请求 mal.fetch tv 43',
-    '请求 mal.fetch tv 43',
     '请求 tmdb.fetch tv 7',
     '结果 total=1 ok=1 failed=0 pending=0',
     '合集 Show: book-0,book-1,book-2,book-3',
@@ -176,7 +177,6 @@ scrapeMatchingContrastExpected = <String, List<String>>{
     '请求 mal.fetch tv 42',
     '请求 mal.fetch tv 43',
     '请求 tmdb.fetch tv 7',
-    '请求 tmdb.aliases S1',
     '请求 tmdb.aliases S1',
     '结果 total=1 ok=1 failed=0 pending=0',
     '合集 Show: book-0,book-1,book-2',

@@ -25,29 +25,24 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
-import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 
+import 'package:fushi/src/media/kavita/kavita_manga_ledger.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_reachability.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
+export 'package:fushi/src/media/kavita/kavita_manga_ledger.dart';
 export 'package:fushi/src/media/kavita/kavita_reachability.dart';
-
-/// 设备本地偏好：Kavita 漫画每章「上次成功同步」时刻（JSON 对象）。
-///
-/// 已登记进 `kKnownPreferenceKeys` 与 `SyncRepository.deviceLocalPrefKeys`
-/// （同步时刻只对这台设备的本地进度有意义，漂到别的设备会让决策基线错位）。
-const String kKavitaMangaSyncStatePref = 'kavita_manga_sync_state';
 
 /// 同步路径上被吞掉的失败留一条可查的记录。文本过 `redactCredentialsInText`
 /// （Kavita 的图片 URL 带 apiKey，异常文本里可能带出整条 URL）。
@@ -60,186 +55,13 @@ void _logSyncError(String stage, Object error, StackTrace stack) {
 }
 
 /// 两侧都动过时询问用户：返回 [KavitaSyncAction.adoptServer] /
-/// [KavitaSyncAction.pushLocal]，其它值（或抛错）按「保留本地、不推送」处理。
+/// [KavitaSyncAction.pushLocal]，其它值按「看过没选」处理：两边原样保留，本会话不再推，
+/// 下次开章再问。抛错 = 没问成，之后的推送被挡下时再问。
 typedef KavitaMangaConflictPrompt =
     Future<KavitaSyncAction> Function(
       KavitaProgress server,
       MangaChapterStateRow local,
     );
-
-/// 一章的同步基线：上次成功同步的本地时刻 + 那时两侧一致的页（未知为 null）。
-typedef KavitaMangaSyncStamp = ({int at, int? page});
-
-/// 每章「上次成功同步」基线的存取。
-abstract interface class KavitaMangaSyncStampStore {
-  KavitaMangaSyncStamp? stampOf(String bookUid, String chapterKey);
-
-  /// 一本书全部章的基线（chapterKey → 基线），一次读出（gap-mangamisc-3：
-  /// 作品页对账 / 批量标记逐章 [stampOf] 时，偏好实现每章都要整份解码一次）。
-  Map<String, KavitaMangaSyncStamp> stampsOfBook(String bookUid);
-
-  /// 记一次成功同步。[page] 是这次同步后两侧一致的页；拉取后两侧仍不一致时传
-  /// null，保留旧的页级基线。实现不得抛错（同步路径上的记账失败不能影响阅读）。
-  Future<void> record(String bookUid, String chapterKey, int at, {int? page});
-
-  /// 一次记多章（语义逐项同 [record]），偏好实现只读写一次。不得抛错。
-  Future<void> recordAll(String bookUid, List<KavitaMangaSyncRecord> records);
-}
-
-/// [KavitaMangaSyncStampStore.recordAll] 的一项。
-typedef KavitaMangaSyncRecord = ({String chapterKey, int at, int? page});
-
-Map<String, KavitaMangaSyncStamp> _stampsOfBook(
-  Map<String, KavitaMangaSyncStamp> all,
-  String bookUid,
-) {
-  final String prefix = '$bookUid|';
-  return <String, KavitaMangaSyncStamp>{
-    for (final MapEntry<String, KavitaMangaSyncStamp> e in all.entries)
-      if (e.key.startsWith(prefix)) e.key.substring(prefix.length): e.value,
-  };
-}
-
-/// 纯内存实现（测试 / 无偏好可用时）。
-class InMemoryKavitaMangaSyncStampStore implements KavitaMangaSyncStampStore {
-  final Map<String, KavitaMangaSyncStamp> stamps =
-      <String, KavitaMangaSyncStamp>{};
-
-  /// 只读时刻（测试 / 诊断用）。
-  int? lastSyncAt(String bookUid, String chapterKey) =>
-      stampOf(bookUid, chapterKey)?.at;
-
-  @override
-  KavitaMangaSyncStamp? stampOf(String bookUid, String chapterKey) =>
-      stamps[_stampKey(bookUid, chapterKey)];
-
-  @override
-  Map<String, KavitaMangaSyncStamp> stampsOfBook(String bookUid) =>
-      _stampsOfBook(stamps, bookUid);
-
-  @override
-  Future<void> record(
-    String bookUid,
-    String chapterKey,
-    int at, {
-    int? page,
-  }) async {
-    final String key = _stampKey(bookUid, chapterKey);
-    stamps[key] = (at: at, page: page ?? stamps[key]?.page);
-  }
-
-  @override
-  Future<void> recordAll(
-    String bookUid,
-    List<KavitaMangaSyncRecord> records,
-  ) async {
-    for (final KavitaMangaSyncRecord r in records) {
-      await record(bookUid, r.chapterKey, r.at, page: r.page);
-    }
-  }
-}
-
-/// 落在 [kKavitaMangaSyncStatePref] 的实现：读写都经调用方给的偏好读写函数
-/// （测试缝；生产传 `PreferencesRepository.getPref` / `setPref`）。
-///
-/// 条目数封顶 [maxEntries]，超出时丢最旧的时刻——丢掉只意味着那一章下次开时按
-/// 「从没同步过」比较时间戳，不会丢进度。
-class PrefKavitaMangaSyncStampStore implements KavitaMangaSyncStampStore {
-  PrefKavitaMangaSyncStampStore({
-    required String Function() read,
-    required Future<void> Function(String value) write,
-    this.maxEntries = 2000,
-  }) : _read = read,
-       _write = write;
-
-  final String Function() _read;
-  final Future<void> Function(String value) _write;
-  final int maxEntries;
-
-  Map<String, KavitaMangaSyncStamp> _load() {
-    try {
-      final Object? decoded = jsonDecode(_read());
-      if (decoded is! Map<String, Object?>) {
-        return <String, KavitaMangaSyncStamp>{};
-      }
-      final Map<String, KavitaMangaSyncStamp> out =
-          <String, KavitaMangaSyncStamp>{};
-      for (final MapEntry<String, Object?> e in decoded.entries) {
-        final Object? value = e.value;
-        if (value is Map<String, Object?> && value['at'] is int) {
-          out[e.key] = (
-            at: value['at']! as int,
-            page: value['page'] is int ? value['page']! as int : null,
-          );
-        }
-      }
-      return out;
-    } on Object {
-      return <String, KavitaMangaSyncStamp>{};
-    }
-  }
-
-  /// 只读时刻（测试 / 诊断用）。
-  int? lastSyncAt(String bookUid, String chapterKey) =>
-      stampOf(bookUid, chapterKey)?.at;
-
-  @override
-  KavitaMangaSyncStamp? stampOf(String bookUid, String chapterKey) =>
-      _load()[_stampKey(bookUid, chapterKey)];
-
-  @override
-  Map<String, KavitaMangaSyncStamp> stampsOfBook(String bookUid) =>
-      _stampsOfBook(_load(), bookUid);
-
-  @override
-  Future<void> record(String bookUid, String chapterKey, int at, {int? page}) =>
-      recordAll(bookUid, <KavitaMangaSyncRecord>[
-        (chapterKey: chapterKey, at: at, page: page),
-      ]);
-
-  @override
-  Future<void> recordAll(
-    String bookUid,
-    List<KavitaMangaSyncRecord> records,
-  ) async {
-    if (records.isEmpty) return;
-    try {
-      final Map<String, KavitaMangaSyncStamp> stamps = _load();
-      for (final KavitaMangaSyncRecord r in records) {
-        final String key = _stampKey(bookUid, r.chapterKey);
-        stamps[key] = (at: r.at, page: r.page ?? stamps[key]?.page);
-      }
-      if (stamps.length > maxEntries) {
-        final List<MapEntry<String, KavitaMangaSyncStamp>> sorted =
-            stamps.entries.toList()..sort(
-              (
-                MapEntry<String, KavitaMangaSyncStamp> a,
-                MapEntry<String, KavitaMangaSyncStamp> b,
-              ) => a.value.at.compareTo(b.value.at),
-            );
-        for (final MapEntry<String, KavitaMangaSyncStamp> e in sorted.take(
-          stamps.length - maxEntries,
-        )) {
-          stamps.remove(e.key);
-        }
-      }
-      await _write(
-        jsonEncode(<String, Object?>{
-          for (final MapEntry<String, KavitaMangaSyncStamp> e in stamps.entries)
-            e.key: <String, Object?>{
-              'at': e.value.at,
-              if (e.value.page != null) 'page': e.value.page,
-            },
-        }),
-      );
-    } on Object catch (e, stack) {
-      // 记账失败：下次开章按「从没同步过」比较，不影响阅读。
-      _logSyncError('recordStamp', e, stack);
-    }
-  }
-}
-
-String _stampKey(String bookUid, String chapterKey) => '$bookUid|$chapterKey';
 
 /// 对账写库时书已经删了（[MangaBookGone]，删书与同步交错）：不是失败，这一步跳过，留一条
 /// 诊断记录。
@@ -251,44 +73,13 @@ void _logBookGone(String stage, String bookUid) {
 }
 
 /// 开章时按离线放行、随后探针在拉取预算内答上话且对账结论是「采用服务器进度」时，
-/// 问阅读器能不能现在跳到 [page]（0 起，已按页数钳过）。阅读器只在本章已装好、
-/// 用户还停在落点没翻过页时返回 true（并自行安排跳页，读完的章不跳）；返回 false
-/// 则本章维持离线放行的状态，什么都不写。
-typedef KavitaLateAdoptHandler = bool Function(int page);
-
-/// 一次对账落到本地之后的结果（开章与探针迟到时共用）。
-typedef _KavitaSyncApplied = ({
-  int? adoptedPage,
-  int? lastPushedPage,
-  bool pushLocal,
-  int? syncedPage,
-});
-
-/// 服务器进度与本地章进度按 `resolveKavitaProgress` 裁决；两侧都动过时询问
-/// （没有询问入口或本地没有记录时按「不动」）。
-Future<KavitaSyncAction> _decideKavitaSync({
-  required KavitaProgress remote,
-  required MangaChapterStateRow? local,
-  required KavitaMangaSyncStamp? stamp,
-  required KavitaMangaConflictPrompt? promptConflict,
-}) async {
-  final KavitaSyncDecision decision = resolveKavitaProgress(
-    serverPage: remote.lastModifiedUtc == null ? null : remote.pageNum,
-    serverModifiedAt: remote.lastModifiedUtc?.millisecondsSinceEpoch,
-    localPage: local?.lastPage,
-    localUpdatedAt: local?.updatedAt,
-    lastSyncAt: stamp?.at,
-    // 标已读等同页落库也会刷新 updatedAt；本地仍停在上次一致的页就不算动过。
-    lastSyncedPage: stamp?.page,
-  );
-  if (decision.action != KavitaSyncAction.conflict) return decision.action;
-  if (promptConflict == null || local == null) return KavitaSyncAction.none;
-  try {
-    return await promptConflict(remote, local);
-  } on Object {
-    return KavitaSyncAction.none;
-  }
-}
+/// 让阅读器跳到 [page]（0 起，已按页数钳过）。阅读器只在本章已装好、用户还停在落点没翻过页
+/// 时照办，确认到位（读完的章不跳，算到位）返回 true；返回 false 则本章维持离线放行的
+/// 状态，什么都不写。
+///
+/// 用户当场选了采用服务器（[KavitaMangaSyncSession.onRuledAdopt]）用同一个形状，但那是明确
+/// 的选择：翻过页也跳，只有跳不过去（来源回看中、已换章）才返回 false。
+typedef KavitaPageJump = Future<bool> Function(int page);
 
 /// 采用服务器进度时落到本地的页：按本章页数钳过。
 int _kavitaAdoptPage(KavitaProgress remote, int pages) {
@@ -296,88 +87,65 @@ int _kavitaAdoptPage(KavitaProgress remote, int pages) {
   return remote.pageNum.clamp(0, maxPage < 0 ? 0 : maxPage);
 }
 
-/// 把裁决 [action] 落进本地章进度（只有采用服务器才写库）。采用服务器时书已删
-/// （[MangaBookGone]）返回 null：什么都没写，调用方这一章不再往下做（不记基线、不建 /
-/// 不续会话）。
-Future<_KavitaSyncApplied?> _applyKavitaSync({
-  required KavitaSyncAction action,
-  required FushiDatabase db,
-  required String bookUid,
+/// 采用服务器停着的 [page]：写成本地章进度并记成一致的页。书已删返回 false。
+Future<bool> _adoptServerPage(
+  KavitaMangaLedger ledger, {
   required String chapterKey,
-  required KavitaProgress remote,
+  required int page,
   required MangaChapterStateRow? local,
   required int pages,
-  required int Function() now,
-}) async {
-  switch (action) {
-    case KavitaSyncAction.adoptServer:
-      final int page = _kavitaAdoptPage(remote, pages);
-      final bool finished = isKavitaChapterFinished(
-        page: page,
-        totalPages: pages,
-      );
-      final MangaChapterWriteResult adopted = await MangaProgressStore(db)
-          .adoptChapter(
-            bookUid: bookUid,
-            chapterKey: chapterKey,
-            lastPage: page,
-            pageCount: pages > 0 ? pages : null,
-            // 服务器读到末页 = 那边读完了：本地也记已读（已读标记只增不减）。
-            readAt: finished ? now() : null,
-            // 服务器上这章不是「读完」（含被网页端标未读回到第 0 页）：本地的已读标记
-            // 也要撤掉，否则作品页仍显示已读。只在用户已确认采用服务器（冲突弹窗 /
-            // 本机没动过）时走到这里，所以不会静默丢本机进度。
-            clearRead: local?.readAt != null && !finished,
-          );
-      if (adopted is MangaBookGone) return null;
-      return (
-        adoptedPage: page,
-        lastPushedPage: page,
-        pushLocal: false,
-        syncedPage: page,
-      );
-    case KavitaSyncAction.pushLocal:
-      return (
-        adoptedPage: null,
-        lastPushedPage: null,
-        pushLocal: local != null,
-        syncedPage: null,
-      );
-    case KavitaSyncAction.none:
-    case KavitaSyncAction.conflict:
-      final bool same = local != null && local.lastPage == remote.pageNum;
-      return (
-        adoptedPage: null,
-        lastPushedPage: same ? remote.pageNum : null,
-        pushLocal: false,
-        syncedPage: same ? remote.pageNum : null,
-      );
-  }
+}) {
+  final bool finished = isKavitaChapterFinished(page: page, totalPages: pages);
+  return ledger.land(<KavitaMangaLanding>[
+    KavitaMangaLanding.agreed(
+      chapterKey: chapterKey,
+      page: page,
+      pageCount: pages > 0 ? pages : null,
+      // 服务器读到末页 = 那边读完了：本地也记已读（已读标记只增不减）。
+      readAt: finished ? ledger.nowMs() : null,
+      // 服务器上这章不是「读完」（含被网页端标未读回到第 0 页）：本地的已读标记
+      // 也要撤掉，否则作品页仍显示已读。只在用户已确认采用服务器（冲突弹窗 /
+      // 本机没动过）时走到这里，所以不会静默丢本机进度。
+      clearRead: local?.readAt != null && !finished,
+    ),
+  ]);
 }
 
 class KavitaMangaSyncSession {
   KavitaMangaSyncSession._({
     required KavitaProgressSync sync,
-    required this.bookUid,
+    required KavitaMangaLedger ledger,
+    required KavitaMangaConflictPrompt? promptConflict,
     required this.chapterKey,
     required this.pageCount,
     this.adoptedPage,
-  }) : _sync = sync;
+  }) : _sync = sync,
+       _ledger = ledger,
+       _promptConflict = promptConflict;
 
   final KavitaProgressSync _sync;
+  final KavitaMangaLedger _ledger;
+  final KavitaMangaConflictPrompt? _promptConflict;
+
+  /// 正在按一份服务器进度裁决（可能开着弹窗）：同一时刻只问一次。
+  bool _settling = false;
 
   /// 已 [close]：迟到的探针对账不再动任何东西。
   bool _closed = false;
 
   /// 开章按离线放行后，探针在拉取预算内答上话、对账结论是采用服务器进度时调用
-  /// （见 [KavitaLateAdoptHandler]）。阅读器在拿到会话后设置；没设置 = 不补采用。
-  KavitaLateAdoptHandler? onLateAdopt;
+  /// （见 [KavitaPageJump]）。阅读器在拿到会话后设置；没设置 = 不补采用。
+  KavitaPageJump? onLateAdopt;
+
+  /// 读到一半被服务器的新进度挡下、用户当场选了采用服务器：先跳到位再落库。没设置 = 跳不了，
+  /// 采用不算数。
+  KavitaPageJump? onRuledAdopt;
 
   Future<void> _lateReconcile = Future<void>.value();
 
   /// 探针迟到对账（没有探针时立即完成）。只给测试等待用。
   Future<void> get lateReconcileDone => _lateReconcile;
-  final String bookUid;
+  String get bookUid => _ledger.bookUid;
 
   /// 本会话对应的章 key（= Kavita chapterId 十进制串）。
   final String chapterKey;
@@ -432,6 +200,10 @@ class KavitaMangaSyncSession {
         nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
     final KavitaApi api = apiFor(server);
     final String chapterKey = chapter.key;
+    final RemoteProgressOwnership ownership = KavitaProgressSync.takeOwnership(
+      api,
+      chapterId,
+    );
 
     // 推送目标优先取描述符里刷新时存下的 id（不多一次往返）；缺字段才问 chapter-info。
     int? volumeId = _asInt(chapter.raw['volumeId']);
@@ -443,10 +215,28 @@ class KavitaMangaSyncSession {
     final String serverId = server.id;
     KavitaProgress? remote;
     KavitaChapterInfo? info;
+    final int descriptorPages = pages;
+    final Future<KavitaChapterInfo>? infoPull = needInfo
+        ? api.getChapterInfo(chapterId)
+        : null;
+    // 章信息取不到时整次拉取由下面的 infoPull 报错，这里不再抛第二份。
+    final Future<int?>? infoPages = infoPull?.then<int?>(
+      (KavitaChapterInfo i) => i.pages > 0 ? i.pages : null,
+      onError: (Object _) => null,
+    );
     final Stopwatch pullClock = Stopwatch()..start();
     final Future<List<Object?>> pull = Future.wait<Object?>(<Future<Object?>>[
-      api.getProgress(chapterId),
-      if (needInfo) api.getChapterInfo(chapterId),
+      // 等在途的写入（旧会话关章时还挂着的）落定再读，免得把它当成分叉。
+      ownership.settled.then(
+        (_) => api.getProgress(
+          chapterId,
+          totalPages:
+              infoPages?.then((int? pages) => pages ?? descriptorPages) ??
+              descriptorPages,
+          serverPages: infoPages,
+        ),
+      ),
+      ?infoPull,
     ]);
     Future<List<Object?>>? probe;
     if (reach.isUnreachable(serverId, api, within: pullTimeout)) {
@@ -483,6 +273,8 @@ class KavitaMangaSyncSession {
       libraryId = info.libraryId;
       if (info.pages > 0) pages = info.pages;
     }
+    // 服务器加过页、描述符还是旧的：本章按现行页数算。
+    if ((remote?.serverPages ?? 0) > pages) pages = remote!.serverPages!;
 
     final MangaChapterStateRow? local = await db.getMangaChapterState(
       bookUid: bookUid,
@@ -494,45 +286,66 @@ class KavitaMangaSyncSession {
       return null;
     }
 
-    int? lastPushedPage;
-    bool pushLocalNow = false;
+    final KavitaMangaLedger ledger = KavitaMangaLedger(
+      db: db,
+      stamps: stamps,
+      bookUid: bookUid,
+      nowMs: now,
+    );
+    int? agreedPage = ownership.confirmedPage ?? ledger.agreedPage(chapterKey);
     int? adoptedPage;
-    final KavitaMangaSyncStamp? stamp = stamps.stampOf(bookUid, chapterKey);
-    int? lastSync = stamp?.at;
+    int? ruledPage;
+    bool declined = false;
+    bool pushLocal = false;
     if (remote != null) {
-      final KavitaSyncAction action = await _decideKavitaSync(
-        remote: remote,
-        local: local,
-        stamp: stamp,
-        promptConflict: promptConflict,
+      final KavitaProgress serverProgress = remote;
+      final KavitaRuling ruling = await ruleKavitaProgress(
+        serverPage: serverProgress.recordedPage,
+        localPage: local?.lastPage,
+        agreedPage: agreedPage,
+        unansweredPages: ownership.unansweredPages,
+        ask: promptConflict == null || local == null
+            ? null
+            : () => promptConflict(serverProgress, local),
       );
-      final _KavitaSyncApplied? applied = await _applyKavitaSync(
-        action: action,
-        db: db,
-        bookUid: bookUid,
-        chapterKey: chapterKey,
-        remote: remote,
-        local: local,
-        pages: pages,
-        now: now,
-      );
-      if (applied == null) {
-        // 书已删：这一章没有可同步的本地进度了，不建会话。
-        _logBookGone('attach', bookUid);
-        return null;
+      switch (ruling.action) {
+        case KavitaSyncAction.adoptServer:
+          final int page = _kavitaAdoptPage(serverProgress, pages);
+          if (!await _adoptServerPage(
+            ledger,
+            chapterKey: chapterKey,
+            page: page,
+            local: local,
+            pages: pages,
+          )) {
+            // 书已删：这一章没有可同步的本地进度了，不建会话。
+            _logBookGone('attach', bookUid);
+            return null;
+          }
+          agreedPage = adoptedPage = page;
+          ownership.confirmAgreed(page);
+        case KavitaSyncAction.inSync:
+          agreedPage = serverProgress.pageNum;
+          ownership.confirmAgreed(serverProgress.pageNum);
+          await ledger.confirmAgreed(chapterKey, serverProgress.pageNum);
+        case KavitaSyncAction.pushLocal:
+          pushLocal = true;
+          if (ruling.asked) ruledPage = serverProgress.pageNum;
+        case KavitaSyncAction.none:
+        case KavitaSyncAction.conflict:
+          // 没谈拢：两边原样保留，下次还问。
+          declined = ruling.asked;
       }
-      adoptedPage = applied.adoptedPage;
-      lastPushedPage = applied.lastPushedPage;
-      pushLocalNow = applied.pushLocal;
-      lastSync = now();
-      await stamps.record(
-        bookUid,
-        chapterKey,
-        lastSync,
-        page: applied.syncedPage,
-      );
+    } else {
+      // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推（探针随后对上账的，
+      // 以对账结论为准）。
+      pushLocal =
+          local != null &&
+          (local.lastPage != (agreedPage ?? 0) ||
+              ownership.unansweredPages.isNotEmpty);
     }
 
+    late final KavitaMangaSyncSession session;
     final KavitaProgressSync sync = KavitaProgressSync(
       api: api,
       target: KavitaProgressTarget(
@@ -543,14 +356,16 @@ class KavitaMangaSyncSession {
         totalPages: pages,
       ),
       debounce: debounce,
-      lastPushedPage: lastPushedPage,
-      lastSyncAt: lastSync,
-      // 拉取成功并决策过 = 已确认服务器状态，推送前不必再校验。
-      serverVerified: remote != null,
+      agreedPage: agreedPage,
+      ruledPage: ruledPage,
+      declined: declined,
+      restingPage: adoptedPage ?? local?.lastPage ?? 0,
+      ownership: ownership,
       nowMs: now,
-      onPushed: (int page, String? scrollId, int at) {
-        unawaited(stamps.record(bookUid, chapterKey, at, page: page));
-      },
+      onPushed: (int page, String? scrollId, int at) =>
+          ledger.confirmAgreed(chapterKey, page),
+      onServerNewer: (KavitaProgress server) =>
+          unawaited(session._askAboutServer(server)),
       onPushFailed: (Object error, StackTrace stack) => reportKavitaSyncFailure(
         source: 'KavitaMangaSync.push',
         error: error,
@@ -560,16 +375,17 @@ class KavitaMangaSyncSession {
         api: api,
       ),
     );
-    final KavitaMangaSyncSession session = KavitaMangaSyncSession._(
+    session = KavitaMangaSyncSession._(
       sync: sync,
-      bookUid: bookUid,
+      ledger: ledger,
+      promptConflict: promptConflict,
       chapterKey: chapterKey,
       pageCount: pages,
       adoptedPage: adoptedPage,
     );
-    if (pushLocalNow && local != null) {
-      sync.reportPage(local.lastPage);
-      unawaited(sync.flush());
+    if (pushLocal && local != null) {
+      sync.offerLocalPage(local.lastPage);
+      if (remote != null) unawaited(sync.flush());
     }
     if (probe != null) {
       // 服务器其实已经回来了：探针在拉取预算内（= 不跳过等待时本来就会用上的
@@ -580,16 +396,7 @@ class KavitaMangaSyncSession {
         final KavitaProgress? late = results[0] as KavitaProgress?;
         if (late == null) return;
         try {
-          await session._reconcileLate(
-            remote: late,
-            db: db,
-            stamps: stamps,
-            local: local,
-            stamp: stamp,
-            pages: pages,
-            promptConflict: promptConflict,
-            now: now,
-          );
+          await session._reconcileLate(late, local);
         } on Object catch (e, stack) {
           _logSyncError('lateReconcile', e, stack);
         }
@@ -598,71 +405,126 @@ class KavitaMangaSyncSession {
     return session;
   }
 
-  /// 开章按离线放行之后，探针及时带回了服务器进度：用开章时读到的 [local] /
-  /// [stamp] 补做对账（阅读器之后落的页不参与裁决——那是落点，不是用户的改动）。
-  ///
-  /// - 采用服务器：先问 [onLateAdopt]，阅读器同意（本章已装好、用户没翻过页）才
-  ///   写库并让它跳页；不同意就什么都不写，维持离线放行。
-  /// - 推本地：推开章时的本地页；阅读器已经报过页（待推）就让那一页去推。
-  /// - 其余：只记同步基线、此后推送不再做「服务器更新」校验。
-  Future<void> _reconcileLate({
-    required KavitaProgress remote,
-    required FushiDatabase db,
-    required KavitaMangaSyncStampStore stamps,
-    required MangaChapterStateRow? local,
-    required KavitaMangaSyncStamp? stamp,
-    required int pages,
-    required KavitaMangaConflictPrompt? promptConflict,
-    required int Function() now,
-  }) async {
-    if (_closed) return;
-    final KavitaSyncAction action = await _decideKavitaSync(
-      remote: remote,
-      local: local,
-      stamp: stamp,
-      promptConflict: promptConflict,
+  /// 开章按离线放行之后，探针及时带回了服务器进度：用开章时读到的 [local] 补做对账
+  /// （阅读器之后落的页不参与裁决——那是落点，不是用户的改动）。采用服务器要先问
+  /// [onLateAdopt]，阅读器同意（本章已装好、用户没翻过页）才写库并让它跳页；不同意就什么
+  /// 都不写，维持离线放行。
+  Future<void> _reconcileLate(
+    KavitaProgress remote,
+    MangaChapterStateRow? local,
+  ) async {
+    // 期间翻的页已经核对过并推成功：[remote] / [local] 都旧了，不再拿来裁决。
+    if (_sync.hasConfirmed) return;
+    await _settle(
+      remote,
+      local,
+      jump: (int page) async => await onLateAdopt?.call(page) ?? false,
+      pushPage: () async => local?.lastPage,
     );
-    if (_closed) return;
-    if (action == KavitaSyncAction.adoptServer) {
-      final KavitaLateAdoptHandler? handler = onLateAdopt;
-      if (handler == null || !handler(_kavitaAdoptPage(remote, pages))) return;
-      // 阅读器跳页后会把这一页报回来：先把它记成已推，免得原样推回服务器。
-      _sync.acceptServerState(
-        lastPushedPage: _kavitaAdoptPage(remote, pages),
-        syncedAt: now(),
+  }
+
+  /// 推送被服务器上不认得的进度挡下（别的设备读过，或自己那次推送的答复丢了）：不等下次
+  /// 开章，当场问。没有弹窗入口就不处理，留给下次开章。
+  Future<void> _askAboutServer(KavitaProgress remote) async {
+    if (_closed || _settling || _promptConflict == null) return;
+    try {
+      final MangaChapterStateRow? local = await _ledger.local(chapterKey);
+      final KavitaSyncAction action = resolveKavitaProgress(
+        serverPage: remote.recordedPage,
+        localPage: local?.lastPage,
+        agreedPage: _sync.agreedPage,
+        unansweredPages: _sync.unansweredPages,
       );
+      // 又翻回一致的页了：没有分叉可问，之后再翻走会再核对。
+      if (action != KavitaSyncAction.conflict) return;
+      await _settle(
+        remote,
+        local,
+        jump: (int page) async => await onRuledAdopt?.call(page) ?? false,
+        // 弹窗开着时最后一次翻页可能才落库。
+        pushPage: () async => (await _ledger.local(chapterKey))?.lastPage,
+      );
+    } on Object catch (e, stack) {
+      _logSyncError('ask', e, stack);
     }
-    final _KavitaSyncApplied? applied = await _applyKavitaSync(
-      action: action,
-      db: db,
-      bookUid: bookUid,
-      chapterKey: chapterKey,
-      remote: remote,
-      local: local,
-      pages: pages,
-      now: now,
-    );
-    if (applied == null) {
-      _logBookGone('reconcileLate', bookUid);
-      return;
-    }
-    final int at = now();
-    _sync.acceptServerState(
-      lastPushedPage: applied.lastPushedPage,
-      syncedAt: at,
-    );
-    await stamps.record(bookUid, chapterKey, at, page: applied.syncedPage);
-    if (applied.pushLocal && local != null && !_closed) {
-      if (!_sync.hasPending) _sync.reportPage(local.lastPage);
-      unawaited(_sync.flush());
+  }
+
+  /// 会话开着时按一份刚读到的服务器进度裁决并落地，之后本会话照结论接着推。
+  Future<void> _settle(
+    KavitaProgress remote,
+    MangaChapterStateRow? local, {
+    required KavitaPageJump jump,
+    required Future<int?> Function() pushPage,
+  }) async {
+    if (_closed || _settling) return;
+    // 服务器加过页：本会话按旧页数开的，换算不过去。维持现状（推送前照样会被挡下），
+    // 下次开章按现行页数对账。
+    if ((remote.serverPages ?? 0) > pageCount) return;
+    _settling = true;
+    try {
+      final KavitaMangaConflictPrompt? prompt = _promptConflict;
+      final KavitaRuling ruling = await ruleKavitaProgress(
+        serverPage: remote.recordedPage,
+        localPage: local?.lastPage,
+        agreedPage: _sync.agreedPage,
+        unansweredPages: _sync.unansweredPages,
+        ask: prompt == null || local == null
+            ? null
+            : () => prompt(remote, local),
+      );
+      if (_closed) return;
+      switch (ruling.action) {
+        case KavitaSyncAction.adoptServer:
+          final int page = _kavitaAdoptPage(remote, pageCount);
+          bool adopted = false;
+          try {
+            adopted = await _sync.adoptServerPage(
+              page,
+              jump: () => jump(page),
+              land: () async {
+                final bool landed = await _adoptServerPage(
+                  _ledger,
+                  chapterKey: chapterKey,
+                  page: page,
+                  local: await _ledger.local(chapterKey),
+                  pages: pageCount,
+                );
+                if (!landed) _logBookGone('settle', bookUid);
+                return landed;
+              },
+            );
+          } finally {
+            // 用户选了却没跳成：两边原样保留，下次开章再问。没问过的（探针迟到、用户已经
+            // 翻过页）维持离线放行，推送前照常核对。
+            if (!adopted && ruling.asked) _sync.decline();
+          }
+        case KavitaSyncAction.inSync:
+          _sync.confirmInSync(remote.pageNum);
+          await _ledger.confirmAgreed(chapterKey, remote.pageNum);
+        case KavitaSyncAction.pushLocal:
+          _sync.acceptRuling(ruledPage: ruling.asked ? remote.pageNum : null);
+          if (await pushPage() case final int page) _sync.offerLocalPage(page);
+          unawaited(_sync.flush());
+        case KavitaSyncAction.none:
+        case KavitaSyncAction.conflict:
+          if (ruling.asked) _sync.decline();
+      }
+    } finally {
+      _settling = false;
     }
   }
 
   /// 阅读器每次章进度落库后调用；[chapterKey] 不是本会话的章时忽略
-  /// （换章过程中旧章的迟到写入不能被记到新章头上）。
-  void onPageSaved(String chapterKey, int page) {
+  /// （换章过程中旧章的迟到写入不能被记到新章头上）。[atLanding] = 还停在开章的落点。
+  /// [readToEnd] = 从这一页往后翻出了本章。
+  void onPageSaved(
+    String chapterKey,
+    int page, {
+    bool atLanding = false,
+    bool readToEnd = false,
+  }) {
     if (chapterKey != this.chapterKey) return;
-    _sync.reportPage(page);
+    _sync.reportPage(page, atLanding: atLanding, readToEnd: readToEnd);
   }
 
   bool get hasPending => _sync.hasPending;
@@ -671,6 +533,7 @@ class KavitaMangaSyncSession {
   Future<void> close() async {
     _closed = true;
     onLateAdopt = null;
+    onRuledAdopt = null;
     try {
       await _sync.flush().timeout(kCloseFlushTimeout);
     } on TimeoutException {
@@ -702,69 +565,93 @@ int? _asInt(Object? value) => switch (value) {
 /// 这里既没有服务器时刻也没有同步基线，分不出「服务器被重置」和「本机离线读完、
 /// 还没推上去」，贸然清掉会丢本机进度。该情形由开章时的 attach 按页基线裁决
 /// （本机没动过 → 冲突弹窗，用户选采用服务器才清已读），与 EPUB 一致。
-////// [chapters] 是描述符章表（`raw` 里有刷新时存的 `pages` / `pagesRead`）。返回
+///
+/// [chapters] 是描述符章表（`raw` 里有刷新时存的 `pages` / `pagesRead`）。返回
 /// 写入的章数。永不抛错。
 ///
-/// [stamps] 给了时，本机有**未推上去**的改动（章进度页 != 同步基线页，例如离线时
-/// 标的已读 / 未读）的章也跳过：服务器那份是旧的，按它改会把本机的标记撤销；这些
-/// 章在开章时由 attach 按基线判成「本地动过」推上去。
+/// 本机有**未推上去**的改动（章进度页 != 同步基线页，例如离线时标的已读 / 未读）的章也
+/// 跳过：服务器那份是旧的，按它改会把本机的标记撤销；这些章在开章时由 attach 按基线判成
+/// 「本地动过」推上去。
+///
+/// 写进本地的服务器页、以及两侧本来就同页的章都记成一致的页（[KavitaMangaLedger.land]）；
+/// 只补已读标记、保留本机旧页的不记。[fetchedAt] 是发出取章表请求的时刻：之后又同步过的章，
+/// 手里这份就是旧的，不动。
 Future<int> reconcileKavitaChapterStates({
   required FushiDatabase db,
   required String bookUid,
   required List<OnlineMangaChapter> chapters,
-  KavitaMangaSyncStampStore? stamps,
+  required KavitaMangaSyncStampStore stamps,
+  required int fetchedAt,
   int Function()? nowMs,
 }) async {
   if (bookUid.isEmpty) return 0;
-  final int Function() now =
-      nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
-  int written = 0;
+  final KavitaMangaLedger ledger = KavitaMangaLedger(
+    db: db,
+    stamps: stamps,
+    bookUid: bookUid,
+    nowMs: nowMs,
+  );
   try {
     final Map<String, MangaChapterStateRow> states = await db
         .getMangaChapterStates(bookUid);
     // 基线一次读全（gap-mangamisc-3），不逐章整份解码偏好。
-    final Map<String, KavitaMangaSyncStamp> baselines =
-        stamps?.stampsOfBook(bookUid) ?? const <String, KavitaMangaSyncStamp>{};
-    final int readAt = now();
-    final List<MangaChapterStateWrite> writes = <MangaChapterStateWrite>[];
+    final Map<String, KavitaMangaSyncStamp> baselines = ledger.stamps();
+    final int readAt = ledger.nowMs();
+    final List<KavitaMangaLanding> landings = <KavitaMangaLanding>[];
+    final Map<String, int> inSync = <String, int>{};
     for (final OnlineMangaChapter chapter in chapters) {
       final int pages = _asInt(chapter.raw['pages']) ?? 0;
       final int pagesRead = _asInt(chapter.raw['pagesRead']) ?? 0;
-      if (pages <= 0 || pagesRead <= 0) continue;
+      if (pages <= 0) continue;
+      final KavitaMangaSyncStamp? baseline = baselines[chapter.key];
+      if (baseline != null && baseline.at >= fetchedAt) continue;
       final MangaChapterStateRow? local = states[chapter.key];
-      final int? baseline = baselines[chapter.key]?.page;
-      if (local != null && baseline != null && local.lastPage != baseline) {
+      final int page = kavitaPageIndex(
+        pagesRead.clamp(0, pages),
+        totalPages: pages,
+      );
+      final bool agreed = local != null && local.lastPage == page;
+      if (agreed && baseline?.page != page) inSync[chapter.key] = page;
+      if (pagesRead <= 0) continue;
+      final bool serverFinished = pagesRead >= pages;
+      if (local == null) {
+        landings.add(
+          KavitaMangaLanding.agreed(
+            chapterKey: chapter.key,
+            page: page,
+            pageCount: pages,
+            readAt: serverFinished ? readAt : null,
+          ),
+        );
         continue;
       }
-      final bool serverFinished = pagesRead >= pages;
-      if (local != null && !(serverFinished && local.readAt == null)) continue;
-      final int page = (serverFinished ? pages - 1 : pagesRead).clamp(
-        0,
-        pages - 1,
+      if (!serverFinished || local.readAt != null) continue;
+      if (!agreed &&
+          baseline?.page != null &&
+          local.lastPage != baseline!.page) {
+        continue;
+      }
+      landings.add(
+        KavitaMangaLanding.localOnly(
+          chapterKey: chapter.key,
+          page: local.lastPage,
+          pageCount: pages,
+          readAt: readAt,
+        ),
       );
-      writes.add((
-        chapterKey: chapter.key,
-        lastPage: serverFinished ? (local?.lastPage ?? page) : page,
-        pageCount: pages,
-        readAt: serverFinished ? readAt : null,
-        clearRead: false,
-      ));
     }
     // 一个事务、同一时间戳（gap-mangamisc-2）：逐章写时最后写的最旧那章 updatedAt
     // 最大，「继续阅读」会落到它上面。
-    switch (await MangaProgressStore(
-      db,
-    ).adoptChapters(bookUid: bookUid, writes: writes)) {
-      case MangaChaptersWritten(:final List<String> chapterKeys):
-        written = chapterKeys.length;
-      case MangaBookGone():
-        _logBookGone('reconcile', bookUid);
+    if (!await ledger.land(landings, inSync: inSync)) {
+      _logBookGone('reconcile', bookUid);
+      return 0;
     }
+    return landings.length;
   } on Object catch (e, stack) {
     // 对账失败不影响作品页展示；下次刷新再来。
     _logSyncError('reconcile', e, stack);
+    return 0;
   }
-  return written;
 }
 
 /// [alignKavitaMangaChapterMarks] 的一项：章 key + 本章总页数（未知 0）+ 作品页最近
@@ -837,51 +724,42 @@ Future<void> alignKavitaMangaChapterMarks({
       if (c.chapterKey.isNotEmpty) c,
   ];
   if (bookUid.isEmpty || targets.isEmpty) return;
-  final int now = (nowMs ?? () => DateTime.now().millisecondsSinceEpoch)();
+  final KavitaMangaLedger ledger = KavitaMangaLedger(
+    db: db,
+    stamps: stamps,
+    bookUid: bookUid,
+    nowMs: nowMs,
+  );
+  final int now = ledger.nowMs();
   try {
     final Map<String, MangaChapterStateRow> existing = await db
         .getMangaChapterStates(bookUid);
-    final List<MangaChapterStateWrite> writes = <MangaChapterStateWrite>[];
+    final List<KavitaMangaLanding> landings = <KavitaMangaLanding>[];
     for (final KavitaChapterMarkTarget c in targets) {
       final MangaChapterStateRow? row = existing[c.chapterKey];
       final int pages = c.totalPages > 0 ? c.totalPages : (row?.pageCount ?? 0);
       final int page = read ? (pages > 0 ? pages - 1 : row?.lastPage ?? 0) : 0;
-      writes.add((
-        chapterKey: c.chapterKey,
-        lastPage: page,
-        pageCount: pages > 0 ? pages : null,
-        readAt: read ? now : null,
-        clearRead: !read,
-      ));
-    }
-    final MangaChapterWriteResult landed = await MangaProgressStore(
-      db,
-    ).adoptChapters(bookUid: bookUid, writes: writes);
-    if (landed is MangaBookGone) {
-      // 书已删：本地没写，基线也不记（记了就是给不存在的书留孤儿账）。
-      _logBookGone('alignMark', bookUid);
-      return;
-    }
-    if (serverConfirmed) {
-      await stamps.recordAll(bookUid, <KavitaMangaSyncRecord>[
-        for (final MangaChapterStateWrite w in writes)
-          (chapterKey: w.chapterKey, at: now, page: w.lastPage),
-      ]);
-    } else {
-      final Map<String, KavitaMangaSyncStamp> baselines = stamps.stampsOfBook(
-        bookUid,
+      landings.add(
+        serverConfirmed
+            ? KavitaMangaLanding.agreed(
+                chapterKey: c.chapterKey,
+                page: page,
+                pageCount: pages > 0 ? pages : null,
+                readAt: read ? now : null,
+                clearRead: !read,
+              )
+            : KavitaMangaLanding.localOnly(
+                chapterKey: c.chapterKey,
+                page: page,
+                pageCount: pages > 0 ? pages : null,
+                readAt: read ? now : null,
+                clearRead: !read,
+                knownServerPage: c.knownServerPage,
+              ),
       );
-      await stamps.recordAll(bookUid, <KavitaMangaSyncRecord>[
-        for (final KavitaChapterMarkTarget c in targets)
-          if (baselines[c.chapterKey]?.page == null &&
-              c.knownServerPage != null)
-            (
-              chapterKey: c.chapterKey,
-              at: baselines[c.chapterKey]?.at ?? now,
-              page: c.knownServerPage,
-            ),
-      ]);
     }
+    // 书已删：本地没写，基线也不记（记了就是给不存在的书留孤儿账）。
+    if (!await ledger.land(landings)) _logBookGone('alignMark', bookUid);
   } on Object catch (e, stack) {
     // 对齐失败：下次开章由逐章对账兜底。
     _logSyncError('alignMark', e, stack);

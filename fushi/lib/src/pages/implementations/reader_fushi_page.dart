@@ -49,7 +49,6 @@ import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
-import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
@@ -3237,6 +3236,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _lyrics.pendingRestore =
         _mining.review == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
+
+    await _alignAudioToAdoptedKavitaSection();
+    if (!mounted) return;
 
     _audioCues.markSlotResolved();
 

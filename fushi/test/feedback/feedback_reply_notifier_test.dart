@@ -295,6 +295,26 @@ void main() {
     expect(await checked, 1, reason: '修复前 check() 在结果落下前就读 tickets，新回复漏提示');
   });
 
+  test('反馈中心的刷新进行中收到远程推送（force）：另起一次晚于推送的刷新', () async {
+    await seed(<FeedbackTicket>[_ticket('aaaaaaaaaa')]);
+    final FeedbackService s = service();
+    final FeedbackReplyNotifier n = notifier(s);
+    final Completer<void> centerGate = gate = Completer<void>();
+    final Future<void> center = s.refresh();
+    await waitForRequests(1);
+
+    // 那次刷新的答复里还没有新回复；服务端随后有了，并推了一条过来。
+    final Future<FeedbackReplyCheck> pushed = n.check(force: true);
+    final Completer<void> secondGate = gate = Completer<void>();
+    centerGate.complete();
+    await center;
+    await waitForRequests(2);
+    replies = <String, int?>{'aaaaaaaaaa': 500};
+    secondGate.complete();
+    expect((await pushed).unseen, 1);
+    expect(requests, hasLength(2));
+  });
+
   test('检查进行中收到远程推送（force）：跑完再查一次，新回复不等下一个窗口', () async {
     await seed(<FeedbackTicket>[_ticket('aaaaaaaaaa')]);
     final FeedbackReplyNotifier n = notifier(service());

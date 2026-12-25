@@ -39,6 +39,10 @@ abstract interface class MangaKavitaSyncHost {
 
   /// 当前正文（换章时是上一章的）；没装好为 null。
   MokuroPayload? get kavitaHostPayload;
+
+  /// 按命令跳到第 [page] 页（采用 Kavita 的进度），[jump] 确认到位返回 true。见
+  /// `MangaProgressRecorder.jumpOnCommand`。
+  Future<bool> kavitaHostJumpOnCommand(int page, Future<bool> Function() jump);
 }
 
 /// Kavita 条目当前章的进度同步会话（开章拉取 + 阅读中推送）；非 Kavita 恒空。
@@ -71,8 +75,25 @@ class MangaKavitaSyncController {
   void noteLanding(int? page) => _landingPage = page;
 
   /// 章进度落库后转发给 Kavita 同步（防抖上报；非 Kavita 条目为空操作）。
-  void onChapterPageSaved(String shelfChapterKey, int page) =>
-      _session?.onPageSaved(shelfChapterKey, page);
+  void onChapterPageSaved(
+    String shelfChapterKey,
+    int page, {
+    bool readToEnd = false,
+  }) => _session?.onPageSaved(
+    shelfChapterKey,
+    page,
+    atLanding: _atLanding(page),
+    readToEnd: readToEnd,
+  );
+
+  /// [page] 与开章落点在同一屏（双页展开时报的是一屏的首页，不能直接比页号）。
+  bool _atLanding(int page) {
+    final int count = _host.kavitaHostPayload?.images.length ?? 0;
+    if (count == 0 || _nav.spreads.isEmpty) return false;
+    final int landing = (_landingPage ?? count - 1).clamp(0, count - 1);
+    return mangaSpreadIndexForPage(_nav.spreads, page) ==
+        mangaSpreadIndexForPage(_nav.spreads, landing);
+  }
 
   /// 开章前调用：先收掉上一章的会话（限时 flush，不 await 网络），再为 Kavita
   /// 条目的 [chapter] 建会话（拉取 + 决策，可能改写本地章进度）。非 Kavita 条目
@@ -109,7 +130,10 @@ class MangaKavitaSyncController {
             ),
             promptConflict:
                 (KavitaProgress server, MangaChapterStateRow local) async {
-                  if (!_host.kavitaHostAlive) return KavitaSyncAction.none;
+                  // 弹不出来不算用户看过。
+                  if (!_host.kavitaHostAlive) {
+                    throw StateError('manga reader is gone');
+                  }
                   return showKavitaProgressConflictDialog(
                     _host.kavitaHostContext,
                     localSection: local.lastPage,
@@ -124,6 +148,7 @@ class MangaKavitaSyncController {
       _session = session;
       session?.onLateAdopt = (int page) =>
           _acceptLateAdopt(session, payloadAtOpen, page);
+      session?.onRuledAdopt = (int page) => _jumpToServerPage(session, page);
       return session?.adoptedPage;
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MangaFushiPage.attachKavitaSync', e, stack);
@@ -135,11 +160,11 @@ class MangaKavitaSyncController {
   /// 装好、仍是这一章、用户还停在落点（同一个跨页单元）时同意，并跳到 [page]（服务器
   /// 那边读完的章不跳，与开章时「采用了读完的页就按续读点落页」一致）；否则拒绝，
   /// 本章维持离线放行。
-  bool _acceptLateAdopt(
+  Future<bool> _acceptLateAdopt(
     KavitaMangaSyncSession session,
     MokuroPayload? payloadAtOpen,
     int page,
-  ) {
+  ) async {
     if (!_host.kavitaHostAlive || !identical(_session, session)) return false;
     final int? landing = _landingPage;
     final MokuroPayload? payload = _host.kavitaHostPayload;
@@ -158,10 +183,40 @@ class MangaKavitaSyncController {
     final int total = session.pageCount > 0
         ? session.pageCount
         : payload.images.length;
-    if (!isKavitaChapterFinished(page: page, totalPages: total)) {
-      unawaited(_nav.jumpToPage(page + 1));
+    return isKavitaChapterFinished(page: page, totalPages: total) ||
+        await _jumpToServerPage(session, page);
+  }
+
+  /// 屏上正是 [session] 那一章，且它的位置就是阅读进度（不在来源回看、不在换章途中）。
+  bool _isReading(KavitaMangaSyncSession session) =>
+      _host.kavitaHostAlive &&
+      identical(_session, session) &&
+      !_host.kavitaHostSourceReviewActive &&
+      !_nav.switchingChapter &&
+      _loader.shelfChapterKey == session.chapterKey;
+
+  /// 跳到服务器的 [page]（0 起），确认停在那一屏才返回 true。
+  Future<bool> _jumpToServerPage(
+    KavitaMangaSyncSession session,
+    int page,
+  ) async {
+    final MokuroPayload? payload = _host.kavitaHostPayload;
+    if (!_isReading(session) ||
+        payload == null ||
+        page >= payload.images.length ||
+        _nav.spreads.isEmpty) {
+      return false;
     }
-    return true;
+    return _host.kavitaHostJumpOnCommand(page, () async {
+      await _nav.jumpToPage(page + 1);
+      if (!_isReading(session) ||
+          !identical(payload, _host.kavitaHostPayload) ||
+          _nav.currentSpread != mangaSpreadIndexForPage(_nav.spreads, page)) {
+        return false;
+      }
+      _landingPage = page;
+      return true;
+    });
   }
 
   /// 收掉当前会话：限时 flush 待推进度后释放（不 await，内部吞错）。

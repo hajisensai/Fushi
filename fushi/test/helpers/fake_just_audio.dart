@@ -58,6 +58,10 @@ Future<AudiobookPlayerController> loadFakeAudiobookController({
   return c;
 }
 
+/// 播放器自己播到 [ms]（不是谁发的 seek）：假后端不会随时间前进，由测试推。
+void playFakeAudioTo(int ms) =>
+    (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(ms);
+
 class _FakeJustAudioPlatform extends JustAudioPlatform {
   _FakeJustAudioPlatform(this.duration);
 

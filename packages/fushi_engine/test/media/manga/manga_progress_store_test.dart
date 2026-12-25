@@ -257,7 +257,18 @@ void main() {
         throwsA(isA<ContractError>()),
       );
       await expectLater(
-        store.adoptChapter(bookUid: uid, chapterKey: ch, lastPage: 1),
+        store.adoptChapters(
+          bookUid: uid,
+          writes: <MangaChapterStateWrite>[
+            (
+              chapterKey: ch,
+              lastPage: 1,
+              pageCount: null,
+              readAt: null,
+              clearRead: false,
+            ),
+          ],
+        ),
         throwsA(isA<ContractError>()),
       );
       expect(
@@ -298,14 +309,6 @@ void main() {
       addTearDown(session.close);
       await db.deleteEpubBook('gone');
 
-      expect(
-        await store.adoptChapter(bookUid: uid, chapterKey: ch, lastPage: 3),
-        isA<MangaBookGone>().having(
-          (MangaBookGone g) => g.bookUid,
-          'bookUid',
-          uid,
-        ),
-      );
       expect(
         await store.adoptChapters(
           bookUid: uid,
@@ -364,7 +367,18 @@ void main() {
         throwsA(isA<ContractError>()),
       );
       await expectLater(
-        store.adoptChapter(bookUid: 'u-text', chapterKey: 'x', lastPage: 1),
+        store.adoptChapters(
+          bookUid: 'u-text',
+          writes: <MangaChapterStateWrite>[
+            (
+              chapterKey: 'x',
+              lastPage: 1,
+              pageCount: null,
+              readAt: null,
+              clearRead: false,
+            ),
+          ],
+        ),
         throwsA(isA<ContractError>()),
       );
     });

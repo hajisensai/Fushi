@@ -155,12 +155,13 @@ void main() {
         const RemoteVideoInfo(id: 'r1', title: 'Show S01E01 Pilot'),
         const RemoteVideoInfo(id: 'r5', title: 'Show S01E05 Name'),
       ],
+      scrapedSeasons: const <String, int>{},
     );
     expect(pairs, isEmpty);
   });
 
   test('季号只写在目录上：远端按 host 下发的分栏归并，两侧同一把键（BUG-6451）', () {
-    Map<String, String> pair(String path, {String? sectionKey}) =>
+    Map<String, String> pair(String path, {String? sectionKey, int? scraped}) =>
         pairRemoteEpisodesWithLocal(
           local: <VideoBookRow>[localRow('a', path)],
           remote: <RemoteVideoInfo>[
@@ -171,6 +172,7 @@ void main() {
               sectionKey: sectionKey,
             ),
           ],
+          scrapedSeasons: <String, int>{'a': ?scraped},
         );
     const String season2 = '/anime/Show Season 2/[Sub] Show - 01.mkv';
     expect(pair(season2, sectionKey: 's2'), <String, String>{'r': 'a'});
@@ -180,8 +182,82 @@ void main() {
     );
     // host 上是第 2 季、本机是第 1 季的同号集不能并成一张卡。
     expect(pair('/anime/Show/[Sub] Show - 01.mkv', sectionKey: 's2'), isEmpty);
+    // 两边都是归档目录、都刮成第 1 季：host 的分栏已经是 1，本机也按刮削结果（BUG-6463）。
+    const String archive = '/anime/Best Anime S02/[Sub] Show - 01.mkv';
+    expect(pair(archive, sectionKey: 's1', scraped: 1), <String, String>{
+      'r': 'a',
+    });
+    // 都没刮过：两边都按目录名，照旧是同一把键。
+    expect(pair(archive, sectionKey: 's2'), <String, String>{'r': 'a'});
+    // 目录就是以作品命名的，刮削按另一套编号绑定时仍跟目录走，与 host 分栏同一判据。
+    expect(pair(season2, sectionKey: 's2', scraped: 1), <String, String>{
+      'r': 'a',
+    });
     // 旧 host 不带分栏：照旧按文件名缺省第 1 季。
     expect(pair('/anime/Show/[Sub] Show - 01.mkv'), <String, String>{'r': 'a'});
+  });
+
+  test('详情页槽：host 与本机都把归档目录刮成第 1 季 → 一张卡，手动分栏不参与（BUG-6463）', () async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value('video/local1'),
+        title: const Value('Show - 01'),
+        videoPath: Value(
+          rootRegistry.toStored('/anime/Best Anime S02/[Sub] Show - 01.mkv'),
+        ),
+      ),
+    );
+    for (final String key in <String>['video/local1', 'host-1']) {
+      await db.addToCollection(collectionId, MediaKind.video, key);
+    }
+    final int workId = await db.upsertVideoMetadataWork(
+      VideoMetadataWorksCompanion.insert(
+        collectionId: Value(collectionId),
+        mediaType: 'tv',
+        title: 'Show',
+        updatedAt: 1,
+      ),
+    );
+    await db.customStatement(
+      'INSERT INTO video_metadata_provider_identities '
+      '(identity_key, work_id, provider, external_id, is_primary, updated_at) '
+      "VALUES ('work:$workId:tmdb', $workId, 'tmdb', '7', 1, 1)",
+    );
+    final int seasonId = await db
+        .into(db.videoMetadataSeasons)
+        .insert(
+          VideoMetadataSeasonsCompanion.insert(
+            workId: workId,
+            seasonNumber: 1,
+            updatedAt: 1,
+          ),
+        );
+    await db
+        .into(db.videoMetadataEpisodes)
+        .insert(
+          VideoMetadataEpisodesCompanion.insert(
+            seasonId: seasonId,
+            episodeNumber: 1,
+            bookUid: const Value('video/local1'),
+            updatedAt: 1,
+          ),
+        );
+    // 用户把本机这一集拖进第 3 栏：说的是摆在哪，不是哪一集。
+    await db.setVideoCollectionSectionOverrides(<String>['video/local1'], 's3');
+    final List<CollectionEpisodeSlot> slots = await loadCollectionEpisodeSlots(
+      repository: repo,
+      collectionId: collectionId,
+      loadRemoteMembers: (List<String> ids) async => const <RemoteVideoInfo>[
+        RemoteVideoInfo(
+          id: 'host-1',
+          title: 'Pilot',
+          fileName: '[Sub] Show - 01.mkv',
+          sectionKey: 's1',
+        ),
+      ],
+    );
+    expect(slots, hasLength(1));
+    expect(slots.single.remoteMirror?.id, 'host-1');
   });
 
   test('库页口径：按合集分桶判重，不在合集里的远端条目不判', () {
@@ -200,6 +276,7 @@ void main() {
         const RemoteVideoInfo(id: 'r9', title: 'Show S01E01 A'),
         const RemoteVideoInfo(id: 'loose', title: 'Show S01E01 A'),
       ],
+      scrapedSeasons: const <String, int>{},
       collectionOfEntry: (String key) => collectionOf[key],
     );
     expect(mirrored, <String>{'r1'});

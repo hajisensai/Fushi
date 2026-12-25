@@ -2454,7 +2454,8 @@ class VideoMetadataEpisodes extends Table {
 
   /// v109：绑到这一集的文件的 AniDB 集身份（Shoko `CrossRef_AniDB_TMDB_Episode`
   /// 在本仓的落点）：AniDB eid、原生集号（`04` / `S1`）、与 TMDB 集对上的评级
-  /// （`dateAndTitle` … `dateKinda`；null = 没经 TMDB 链接、按文件名落的）。
+  /// （`dateAndTitle` … `dateKinda`；null = 没经 TMDB 链接、按文件名落的；`userVerified` =
+  /// 按用户指定绑的，那条指定撤掉之后是 `none`）。
   /// AniDB 原生编号与 TMDB (季, 集) 两套并存，UI 可同时呈现。
   IntColumn get anidbEpisodeId => integer().nullable()();
   TextColumn get anidbEpisodeNumber => text().nullable()();
@@ -2470,7 +2471,8 @@ class VideoMetadataEpisodes extends Table {
 // ── video_episode_binding_overrides ─────────────────────────────────
 /// v111：用户手动钉死的「文件 → 卡片 (季, 集)」绑定（Shoko
 /// `CrossRef_AniDB_TMDB_Episode.MatchRating = UserVerified`）。刮削时协调器把它
-/// 当作最高优先级的分集键：AniDB 集级链接、文件名解析都不再改这一集；分集行的
+/// 当作最高优先级的分集键：AniDB 集级链接、文件名解析都不再改这一集。编号始终是作品现在那张
+/// 卡片上的：刮削给卡片换编号时在同一个事务里改写这里（`moveVideoEpisodePins`）。分集行的
 /// `anidb_match_rating` 写 `userVerified`。删视频随 FK 一起清；清除手动指定即删行。
 @DataClassName('VideoEpisodeBindingOverrideRow')
 class VideoEpisodeBindingOverrides extends Table {

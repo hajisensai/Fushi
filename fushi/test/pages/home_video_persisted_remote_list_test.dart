@@ -25,6 +25,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -36,7 +37,7 @@ import '../helpers/test_platform_services.dart';
 /// 服务器说没变 → 不整库枚举」。
 ///
 /// 磁盘读写与后台 isolate 是真异步，widget 测试的假时钟推不动它们，所以等待处用
-/// `tester.runAsync` 让出真实时间后再 pump。
+/// `pumpRealUntil`：让出真实时间与 pump 交替，直到断言要读的那份状态成立。
 void main() {
   setUp(() => showShellTabForTest(HomeTab.video));
 
@@ -137,15 +138,32 @@ void main() {
     ),
   );
 
-  /// 让磁盘读写 / isolate（真异步）跑完，再推几帧把结果画出来。不用
+  /// 等 [done] 成立：每轮让出一次真实时间（磁盘读写 / isolate），再推一帧。不用
   /// pumpAndSettle：网络 Completer 故意挂着时页面可能有常驻的加载动画。
-  Future<void> settleRealIo(WidgetTester tester) async {
-    for (int i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+  Future<void> until(
+    WidgetTester tester,
+    bool Function() done, {
+    required String what,
+  }) => pumpRealUntil(
+    tester,
+    done,
+    what: what,
+    pumpStep: const Duration(milliseconds: 50),
+  );
+
+  bool shows(String title) => find.text(title).evaluate().isNotEmpty;
+
+  /// 等页面发起的落盘写完，免得它写进下一条用例。
+  ///
+  /// 不能 `tester.runAsync(debugFlushWrites)`：写入是页面在 fake zone 里发起的，它的续体
+  /// 要靠 pump 冲刷，而 runAsync 期间没人 pump——后台 isolate 没赶在那之前写完就两边互等，
+  /// 挂到框架的 10 分钟超时（BUG-6478）。
+  Future<void> flushWrites(WidgetTester tester) async {
+    bool flushed = false;
+    unawaited(
+      RemoteVideoListStore.debugFlushWrites().then((_) => flushed = true),
+    );
+    await until(tester, () => flushed, what: '清单落盘写完');
   }
 
   testWidgets('冷启动：网络还没回来，上一份清单已经画在屏幕上', (WidgetTester tester) async {
@@ -153,7 +171,11 @@ void main() {
     await tester.runAsync(() => persistPreviousRun(client));
 
     await tester.pumpWidget(buildApp(client));
-    await settleRealIo(tester);
+    await until(
+      tester,
+      () => shows('上次的远端条目') && client.checks.isNotEmpty,
+      what: '磁盘上的清单先画出来、并去问服务器「变了没」',
+    );
 
     expect(find.text('上次的远端条目'), findsWidgets, reason: '磁盘上的清单不等网络先显示');
     expect(client.checks, <String>['s0'], reason: '后台已在问服务器「变了没」');
@@ -161,16 +183,20 @@ void main() {
 
     // 服务器答「变了」→ 整库枚举 → 新清单换上。
     client.check.complete(false);
-    await settleRealIo(tester);
+    await tester.pump();
     expect(client.listCalls, 1);
     client.list.complete(const <RemoteVideoInfo>[
       RemoteVideoInfo(id: 'video/fresh', title: '新的远端条目'),
     ]);
-    await settleRealIo(tester);
+    await until(
+      tester,
+      () => shows('新的远端条目') && !shows('上次的远端条目'),
+      what: '新清单换上',
+    );
 
     expect(find.text('新的远端条目'), findsWidgets);
     expect(find.text('上次的远端条目'), findsNothing);
-    await tester.runAsync(RemoteVideoListStore.debugFlushWrites);
+    await flushWrites(tester);
   });
 
   testWidgets('冷启动：服务器答「没变」→ 不整库枚举，卡片原样保留', (WidgetTester tester) async {
@@ -178,11 +204,17 @@ void main() {
     await tester.runAsync(() => persistPreviousRun(client));
 
     await tester.pumpWidget(buildApp(client));
-    await settleRealIo(tester);
+    await until(
+      tester,
+      () => shows('上次的远端条目') && client.checks.isNotEmpty,
+      what: '磁盘上的清单先画出来、并去问服务器「变了没」',
+    );
     expect(find.text('上次的远端条目'), findsWidgets);
 
     client.check.complete(true);
-    await settleRealIo(tester);
+    // 要不要枚举在答复后的同一串微任务里就定了（上一条用例答「变了」时，同样一次 pump
+    // 就已发起枚举），pump 一次即有定论。
+    await tester.pump();
 
     expect(client.listCalls, 0, reason: '没变就不枚举');
     expect(find.text('上次的远端条目'), findsWidgets);
@@ -192,16 +224,16 @@ void main() {
     final _ServerClient client = _ServerClient();
 
     await tester.pumpWidget(buildApp(client));
-    await settleRealIo(tester);
+    await until(tester, () => client.listCalls > 0, what: '发起整库枚举');
     expect(client.checks, isEmpty, reason: '没有旧清单就没有戳可问');
     expect(client.listCalls, 1);
 
     client.list.complete(const <RemoteVideoInfo>[
       RemoteVideoInfo(id: 'video/fresh', title: '新的远端条目'),
     ]);
-    await settleRealIo(tester);
+    await until(tester, () => shows('新的远端条目'), what: '新清单画出来');
     expect(find.text('新的远端条目'), findsWidgets);
-    await tester.runAsync(RemoteVideoListStore.debugFlushWrites);
+    await flushWrites(tester);
   });
 }
 

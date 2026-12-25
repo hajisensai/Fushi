@@ -5,6 +5,12 @@
 import 'dart:io';
 
 import 'package:fushi_engine/media/video/intake/video_storage_presence.dart';
+import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
+    show directoriesBetween;
+import 'package:fushi_engine/media/video/video_archive_sync.dart'
+    show videoOriginalStorage;
+import 'package:fushi_engine/media/video/media_path_probe.dart'
+    show mediaVolumeKeyOf;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -16,6 +22,76 @@ void main() {
       expect(
         videoStorageVolumeRoot(r'\\nas\media\Anime\ep01.mkv'),
         r'\\nas\media',
+      );
+    });
+
+    test('BUG-6484 Windows 扩展长度路径取它自己的盘根 / 共享根，不是半个前缀', () {
+      expect(
+        videoStorageVolumeRoot(r'\\?\D:\Anime\ep01.mkv'),
+        r'\\?\D:\',
+        reason: r'`\\?\D:` 不是目录，拿它问在不在线恒为不在线',
+      );
+      expect(
+        videoStorageVolumeRoot(r'\\?\UNC\nas\media\Anime\ep01.mkv'),
+        r'\\?\UNC\nas\media\',
+      );
+      expect(
+        videoStorageVolumeRoot(r'\\?\unc\nas\media\ep01.mkv'),
+        r'\\?\unc\nas\media\',
+      );
+      expect(
+        videoStorageVolumeRoot(r'\\?\Volume{1a2b}\ep01.mkv'),
+        r'\\?\Volume{1a2b}\',
+      );
+      expect(videoStorageVolumeRoot(r'\\?\UNC\nas'), isNull);
+    });
+
+    test('BUG-6484 扩展长度路径：盘在线时文件不在 = 真没了', () async {
+      final Directory temp = await Directory.systemTemp.createTemp(
+        'fushi-ext-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final String extended = '\\\\?\\${temp.absolute.path}';
+      expect(
+        await videoStorageVolumeOnline(videoStorageVolumeRoot(extended)!),
+        isTrue,
+      );
+      expect(
+        await videoRowFilePresence('$extended\\gone.mkv'),
+        VideoRowFilePresence.missing,
+      );
+    }, testOn: 'windows');
+
+    test('BUG-6484 扩展长度路径：归档判据从上级目录走到盘根就停', () {
+      for (final (String path, List<String> between)
+          in <(String, List<String>)>[
+            (
+              r'\\?\D:\Anime\S1\a.mkv',
+              <String>[r'\\?\D:\Anime\S1', r'\\?\D:\Anime'],
+            ),
+            (r'\\?\UNC\nas\media\S1\a.mkv', <String>[r'\\?\UNC\nas\media\S1']),
+          ]) {
+        expect(
+          directoriesBetween(path, videoStorageVolumeRoot(path)!).toList(),
+          between,
+        );
+        expect(videoOriginalStorage(path)?.root, videoStorageVolumeRoot(path));
+      }
+    }, testOn: 'windows');
+
+    test('BUG-6484 媒体探测的卷键：扩展长度写法与普通写法是同一块盘', () {
+      expect(
+        mediaVolumeKeyOf(r'\\?\D:\Anime\a.mkv'),
+        mediaVolumeKeyOf(r'D:\b.mkv'),
+      );
+      expect(
+        mediaVolumeKeyOf(r'\\?\UNC\Nas\Media\a.mkv'),
+        mediaVolumeKeyOf(r'\\nas\media\b.mkv'),
+      );
+      expect(
+        mediaVolumeKeyOf(r'\\?\UNC\nas\media\a.mkv'),
+        isNot(mediaVolumeKeyOf(r'\\?\UNC\other\media\a.mkv')),
+        reason: '一台机器卡住不能把别的机器一起熔断',
       );
     });
 

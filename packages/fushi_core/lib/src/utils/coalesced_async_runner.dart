@@ -25,6 +25,11 @@ class CoalescedAsyncRunner<T> {
   /// 当前这一串（含补跑）的完成信号；null = 空闲。
   Completer<T>? _current;
   bool _again = false;
+  bool _followUp = false;
+
+  /// 正在执行的是补跑（由上一轮在跑时来的触发引起），不是新的一串的第一轮。给「每轮有
+  /// 一份额度」的动作用：补跑只看期间的新变化，不接着花下一份。
+  bool get isFollowUp => _followUp;
 
   /// 是否有一轮正在执行（含即将补跑的那一轮）。
   bool get isRunning => _current != null;
@@ -51,6 +56,7 @@ class CoalescedAsyncRunner<T> {
     Object? firstError;
     StackTrace? firstStack;
     do {
+      _followUp = _again;
       _again = false;
       try {
         last = await _action();
@@ -63,6 +69,7 @@ class CoalescedAsyncRunner<T> {
     } while (_again);
     // 先转空闲再放行：等待方恢复后发起的触发必须开新的一串。
     _current = null;
+    _followUp = false;
     final Object? error = firstError;
     if (error != null) {
       chain.completeError(error, firstStack);

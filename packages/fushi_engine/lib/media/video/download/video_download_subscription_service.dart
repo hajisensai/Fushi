@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
+import 'package:fushi_engine/media/video/download/due_work_round.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/subscription_check_schedule.dart';
@@ -385,17 +386,18 @@ class VideoDownloadSubscriptionService {
   }
 
   Future<void> _drain() async {
-    for (int processed = 0; processed < 64 && !_stopped; processed++) {
-      final int nowAt = _now().millisecondsSinceEpoch;
-      final VideoDownloadSubscriptionRow? subscription = await database
-          .claimNextVideoDownloadSubscription(
+    await runDueWorkRound<VideoDownloadSubscriptionRow>(
+      now: _now,
+      stopped: () => _stopped,
+      claim: (int nowAt, int dueAt) =>
+          database.claimNextVideoDownloadSubscription(
             workerId: workerId,
             nowAt: nowAt,
+            dueAt: dueAt,
             leaseDurationMs: leaseDuration.inMilliseconds,
-          );
-      if (subscription == null) return;
-      await _process(subscription);
-    }
+          ),
+      process: _process,
+    );
   }
 
   Future<void> _process(VideoDownloadSubscriptionRow subscription) async {

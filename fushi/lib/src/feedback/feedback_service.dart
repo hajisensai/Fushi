@@ -426,14 +426,21 @@ class FeedbackService extends ChangeNotifier {
   /// 成败。不能直接返回——调用方（`FeedbackReplyNotifier`）会把「立刻返回、没抛」
   /// 当成刷新成功，记下刷新时刻后 15 分钟内不再查，而那次刷新可能随后失败，或者它的
   /// 结果在调用方读 [tickets] 时还没落下。
-  Future<void> refresh() async {
+  ///
+  /// [fresh]：要一次**在本次调用之后**才开始的刷新（刚收到推送，在途那次的答复可能早于
+  /// 它）。在途的先等完，再并入其后开始的那次或另起一次。
+  Future<void> refresh({bool fresh = false}) async {
     await load();
     final LeaderboardClient client = _client();
     final String? key = client.identity?.accountId;
     await _switchAccount(key);
     if (_client().identity?.accountId != key) return;
     final Future<void>? running = _refreshInFlight;
-    if (running != null && _refreshKey == key) return running;
+    if (running != null && _refreshKey == key) {
+      if (!fresh) return running;
+      await running.then<void>((_) {}, onError: (Object _) {});
+      return refresh();
+    }
     // 两条凭据链相互独立。本机回执接口失败不应阻止本账户的跨设备工单加载。
     // 只合并同一身份的刷新，不能让刚登录的设备等到的是匿名请求的结果。
     late final Future<void> run;

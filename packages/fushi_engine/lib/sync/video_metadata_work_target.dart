@@ -185,6 +185,9 @@ class RemoteVideoMetadataApplyResult {
 /// 数据）→ `VideoMetadataDatabaseStore.apply`（本地字段锁照旧保护用户在客户端锁的
 /// 字段），`updated_at` 同事务写成 host 的戳。单条失败记日志不中断其余条目。
 ///
+/// 有季因为手动指定落不下去时（`PersistedVideoMetadata.skippedSeasons`）戳不推进，同一份资料
+/// 还能再落；指定变了，[localVideoMetadataTargets] 的目标标识跟着变，按账补拉回来。
+///
 /// 每部作品各自一个事务：途中断掉（退出、断线、抛错）已落的留着，没落的下一轮按
 /// `updatedAt` 续上，不会有只写了一半的作品。
 ///

@@ -163,6 +163,28 @@ void main() {
       expect(parseVideoPath('/v/Show Season 2/Disc 1/Show - 01.mkv').season, 2);
       expect(parseVideoPath('/v/Show Season 2/Show S03E01.mkv').season, 3);
     });
+
+    test('名字对不上的季目录是未定的线索，不是没写；从属于年份的不是线索', () {
+      LocalEpisodeKey keyOf(String path) => localEpisodeOfPath(path)!;
+      final LocalEpisodeKey open = keyOf('/v/AoT Season 2/Show - 01.mkv');
+      expect(open.undecided, isTrue);
+      expect((open.key, open.statedSeason), ((1, 1), null));
+      expect(open.hint!.directory, 'AoT Season 2');
+      expect(open.leaveUndecided(2).key, (2, 1));
+      expect(open.leaveUndecided(2).undecided, isTrue);
+      expect(open.rejectHint().source, VideoSeasonSource.unspecified);
+      // 没写作品名的文件：目录名就是作品名是推定，知道作品后还要复核。
+      final LocalEpisodeKey presumed = keyOf('/v/Part 2/01.mkv');
+      expect(presumed.source, VideoSeasonSource.directory);
+      expect(presumed.hint, isNotNull);
+      for (final String year in <String>['2024年第2季', '2024 Season 2']) {
+        expect(
+          keyOf('/v/$year/01.mkv').source,
+          VideoSeasonSource.unspecified,
+          reason: year,
+        );
+      }
+    });
   });
 
   group('parseVideoPath：英文序数词季名目录（kg41f2PGdC / BUG-3816 遗留）', () {

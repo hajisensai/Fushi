@@ -402,6 +402,16 @@ class AudiobookshelfApi {
     durationSeconds: durationSeconds,
   );
 
+  /// 只结束会话，不带位置与时长：服务端收到空对象就只移除会话、不碰进度
+  /// （`SessionController.close`）。
+  Future<void> discardSession(String sessionId) => _authorizedSend(
+    'POST',
+    uri('/api/session/${Uri.encodeComponent(sessionId)}/close'),
+    operation: 'session.discard',
+    headers: const <String, String>{'Content-Type': 'application/json'},
+    body: '{}',
+  );
+
   Future<void> _sessionCall(
     String action,
     String sessionId, {

@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
@@ -52,11 +53,15 @@ class _FakeHost {
   /// 模拟服务器记的时长比本机实际解码出来的长：restoreTo 越界抛错。
   bool restoreThrows = false;
 
+  /// 非空 = 续播跳转要等它（可以用错误完成）。
+  Completer<void>? restoreGate;
+
   RemotePlaybackHost get host => RemotePlaybackHost(
     isPlaying: () => playing,
     filePosition: () => BestKnownPositionMs(positionMs, fileIndex: fileIndex),
     restoreTo: (int i, int ms) async {
       if (restoreThrows) throw RangeError.range(ms, 0, 1);
+      await restoreGate?.future;
       restores.add((i, ms));
       fileIndex = i;
       positionMs = ms;
@@ -111,6 +116,12 @@ class _FakeServer {
   Completer<void>? progressGate;
   Completer<void>? syncGate;
 
+  /// 非空 = 开会话要等它放行。
+  Completer<void>? playGate;
+
+  /// 关掉的会话之后再同步回 404（真服务器的行为）。
+  bool closedSessionsGone = false;
+
   List<_Call> to(String suffix) =>
       calls.where((c) => c.path.endsWith(suffix)).toList();
 
@@ -133,6 +144,7 @@ class _FakeServer {
     }
     calls.add(_Call(request.method, request.url.path, body));
     if (request.url.path.contains('/play')) {
+      await playGate?.future;
       if (startPlayFails) return http.Response('down', 503);
       return http.Response(
         jsonEncode(<String, Object?>{
@@ -150,7 +162,12 @@ class _FakeServer {
       );
     }
     if (request.url.path.contains('/session/')) {
-      if (request.url.path.endsWith('/sync')) await syncGate?.future;
+      if (request.url.path.endsWith('/sync')) {
+        await syncGate?.future;
+        if (closedSessionsGone && to('/close').isNotEmpty) {
+          return http.Response('gone', 404);
+        }
+      }
       if (syncStatus == 200) _record(body);
       return http.Response(syncStatus == 200 ? 'OK' : 'x', syncStatus);
     }
@@ -181,8 +198,9 @@ void main() {
   AudiobookshelfProgressSync build({
     String? episodeId,
     RemoteAudioBinding? binding,
+    AudiobookshelfApi? api,
   }) => AudiobookshelfProgressSync(
-    api: _api(server),
+    api: api ?? _api(server),
     binding: binding ?? _binding(episodeId: episodeId),
     deviceId: () async => 'dev-1',
     now: () => clock,
@@ -229,6 +247,201 @@ void main() {
     expect(server.to('/sync'), hasLength(2));
     expect(server.to('/sync').last.body['currentTime'], 40);
     expect(server.to('/sync').last.body['timeListened'], 10);
+  });
+
+  test('关书后才失败的旧同步（会话已被关掉 → 404）不再直接写旧位置', () {
+    fakeAsync((FakeAsync async) {
+      server.closedSessionsGone = true;
+      unawaited(sync.attach(player.host));
+      async.flushMicrotasks();
+      player.playing = true;
+      player.notify();
+      advance(30);
+      player.positionMs = 30000;
+      final Completer<void> hung = server.syncGate = Completer<void>();
+      tick!();
+      async.flushMicrotasks();
+
+      player.positionMs = 60000;
+      unawaited(sync.close());
+      async.elapse(const Duration(seconds: 9));
+      expect(server.to('/close').single.body['currentTime'], 60);
+
+      hung.complete();
+      async.flushMicrotasks();
+      expect(
+        server.calls.where((_Call c) => c.path.contains('/me/progress/')),
+        isEmpty,
+        reason: '30 秒是旧位置，会盖掉关书时写的 60 秒',
+      );
+    });
+  });
+
+  group('旧会话被接手：时长交给新会话，旧会话只关不写位置', () {
+    /// 关会话的请求（空请求体 = 只关、不写位置）。
+    Iterable<_Call> closedOnly() =>
+        server.to('/close').where((_Call c) => c.body.isEmpty);
+    double reported() => server.calls.fold(
+      0,
+      (double sum, _Call c) =>
+          sum + ((c.body['timeListened'] as num?)?.toDouble() ?? 0),
+    );
+
+    void listen(int seconds) {
+      player.playing = true;
+      player.notify();
+      advance(seconds);
+      player.positionMs += seconds * 1000;
+    }
+
+    test('开会话挂住就关书、又重开听了下去', () async {
+      final AudiobookshelfApi api = _api(server);
+      final Completer<void> hung = server.playGate = Completer<void>();
+      final AudiobookshelfProgressSync old = build(api: api);
+      final Future<void> oldAttach = old.attach(player.host);
+      await pumpEventQueue();
+      listen(20);
+      await old.close();
+
+      server
+        ..playGate = null
+        ..serverPosition = 20;
+      final AudiobookshelfProgressSync fresh = build(api: api);
+      await fresh.attach(player.host);
+      hung.complete();
+      await oldAttach;
+      await pumpEventQueue();
+      expect(closedOnly(), hasLength(1), reason: '旧会话要关掉，不留在服务器上闲置');
+      expect(server.to('/close'), hasLength(1));
+
+      listen(10);
+      await fresh.close();
+      final _Call last = server.to('/close').last;
+      expect(last.body['currentTime'], 30);
+      expect(reported(), 30, reason: '旧会话的 20 秒随新会话报上去，只算一次');
+    });
+
+    for (final bool lands in <bool>[true, false]) {
+      test('关书等在途同步时重开，那次同步${lands ? '成功' : '失败'}：时长只算一次', () {
+        fakeAsync((FakeAsync async) {
+          final AudiobookshelfApi api = _api(server);
+          final AudiobookshelfProgressSync old = build(api: api);
+          unawaited(old.attach(player.host));
+          async.flushMicrotasks();
+          listen(30);
+          final Completer<void> hung = server.syncGate = Completer<void>();
+          tick!();
+          async.flushMicrotasks();
+          listen(5);
+          unawaited(old.close());
+          async.flushMicrotasks();
+
+          server.serverPosition = 35;
+          final AudiobookshelfProgressSync fresh = build(api: api);
+          unawaited(fresh.attach(player.host));
+          async.elapse(const Duration(seconds: 9)); // 关书不再等在途同步
+          expect(server.to('/close'), isEmpty);
+
+          if (!lands) server.syncStatus = 500;
+          server.syncGate = null;
+          hung.complete();
+          async.flushMicrotasks();
+          server.syncStatus = 200;
+          expect(closedOnly(), hasLength(1));
+
+          listen(10);
+          unawaited(fresh.close());
+          async.flushMicrotasks();
+          final _Call last = server.to('/close').last;
+          expect(last.body['currentTime'], 45);
+          expect(last.body['timeListened'], lands ? 15 : 45);
+        });
+      });
+    }
+
+    test('关书已报过时长，旧续播跳转在重开后才失败：不再报第二次', () async {
+      final AudiobookshelfApi api = _api(server);
+      server.serverPosition = 150;
+      final Completer<void> jump = player.restoreGate = Completer<void>();
+      final AudiobookshelfProgressSync old = build(api: api);
+      final Future<void> oldAttach = old.attach(player.host);
+      await pumpEventQueue();
+      listen(20);
+      await old.close();
+      expect(reported(), 20);
+
+      player.restoreGate = null;
+      server.serverPosition = 20;
+      final AudiobookshelfProgressSync fresh = build(api: api);
+      await fresh.attach(player.host);
+      jump.completeError(RangeError.range(1, 0, 1));
+      await oldAttach;
+      await pumpEventQueue();
+      listen(10);
+      await fresh.close();
+      expect(reported(), 30);
+    });
+
+    test('关书那次上报失败：时长留给下次打开', () async {
+      final AudiobookshelfApi api = _api(server);
+      final AudiobookshelfProgressSync old = build(api: api);
+      await old.attach(player.host);
+      listen(20);
+      server.syncStatus = 500;
+      await old.close();
+      server
+        ..syncStatus = 200
+        ..serverPosition = 20;
+      final AudiobookshelfProgressSync fresh = build(api: api);
+      await fresh.attach(player.host);
+      listen(10);
+      await fresh.close();
+      expect(server.to('/close').last.body['timeListened'], 30);
+    });
+
+    test('关书没等到在途同步、那次随后成功：时长只算一次', () {
+      fakeAsync((FakeAsync async) {
+        unawaited(sync.attach(player.host));
+        async.flushMicrotasks();
+        listen(30);
+        final Completer<void> hung = server.syncGate = Completer<void>();
+        tick!();
+        async.flushMicrotasks();
+        listen(5);
+        unawaited(sync.close());
+        async.elapse(const Duration(seconds: 9));
+        hung.complete();
+        async.flushMicrotasks();
+        expect(server.to('/close'), hasLength(1));
+        expect(reported(), 35);
+      });
+    });
+
+    test('新会话暂停着没动：不为旧会话的时长去推位置，关书时才带上', () async {
+      final AudiobookshelfApi api = _api(server);
+      final Completer<void> hung = server.playGate = Completer<void>();
+      final AudiobookshelfProgressSync old = build(api: api);
+      final Future<void> oldAttach = old.attach(player.host);
+      await pumpEventQueue();
+      listen(20);
+      await old.close();
+      player.playing = false;
+      server.playGate = null;
+      server.serverPosition = 20;
+      final AudiobookshelfProgressSync fresh = build(api: api);
+      await fresh.attach(player.host);
+      tick!(); // 接上来的第一次同步记下起点。
+      await pumpEventQueue();
+      final int before = server.to('/sync').length;
+      hung.complete();
+      await oldAttach;
+      await pumpEventQueue();
+      tick!();
+      await pumpEventQueue();
+      expect(server.to('/sync'), hasLength(before));
+      await fresh.close();
+      expect(server.to('/close').last.body['timeListened'], 20);
+    });
   });
 
   group('续播', () {

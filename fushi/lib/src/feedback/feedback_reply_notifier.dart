@@ -125,7 +125,7 @@ class FeedbackReplyNotifier {
       if (throttled) return FeedbackReplyCheck.none;
 
       try {
-        await service.refresh();
+        await service.refresh(fresh: force);
       } on Object catch (e, st) {
         ErrorLogService.instance.log('feedback.reply_check', e, st);
         return FeedbackReplyCheck.none;
