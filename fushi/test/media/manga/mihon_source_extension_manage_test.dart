@@ -13,6 +13,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../../helpers/pump_real_until.dart';
@@ -125,7 +126,10 @@ void main() {
           const ValueKey<String>('mihon_source_row_${multiPackage}_1'),
         );
         expect(
-          find.descendant(of: arabicRow, matching: find.text('Anime Blkom')),
+          find.descendant(
+            of: arabicRow,
+            matching: find.text('Arabic · Anime Blkom'),
+          ),
           findsOneWidget,
           reason: '源名「أنمي بالكوم」与扩展名不同：副标题必须写出扩展名',
         );
@@ -185,7 +189,7 @@ void main() {
             .renderObject<RenderParagraph>(
               find.descendant(
                 of: arabicRow,
-                matching: find.text('Anime Blkom'),
+                matching: find.textContaining('· Anime Blkom'),
               ),
             );
         expect(
@@ -341,6 +345,9 @@ void main() {
           ),
         ]);
         expect(find.text(t.mihon_extension_update), findsOneWidget);
+        // 主按钮是「更新」，卸载在行尾「⋯」里。
+        await tester.tap(find.byIcon(FushiIcons.more));
+        await tester.pumpAndSettle();
         final Finder uninstall = find.text(t.mihon_extension_uninstall);
         expect(uninstall, findsOneWidget, reason: '有更新时主按钮是「更新」，卸载必须仍然可达');
         await tester.tap(uninstall);

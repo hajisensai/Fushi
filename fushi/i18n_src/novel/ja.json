@@ -16,7 +16,6 @@
   "novel_download_range_hint": "第 $from–$to 章（全 $count 章）を 1 冊の EPUB として本棚に保存します。",
   "novel_download_range_title": "章をダウンロード",
   "novel_download_start": "ダウンロード",
-  "novel_extensions_search_hint": "プラグインを検索",
   "novel_online_chapter_failed": "章を読み込めませんでした：$error",
   "novel_online_chapter_pending": "この章はまだ読み込まれていません。接続を確認してから章を開き直すと、配信元から読み込みます。",
   "novel_online_images_dismiss": "閉じる",

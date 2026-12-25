@@ -16,7 +16,6 @@
   "novel_download_range_hint": "ตอน $from–$to ($count) จะถูกบันทึกลงชั้นหนังสือของคุณเป็น EPUB หนึ่งเล่ม",
   "novel_download_range_title": "ดาวน์โหลดตอน",
   "novel_download_start": "ดาวน์โหลด",
-  "novel_extensions_search_hint": "ค้นหาปลั๊กอิน",
   "novel_online_chapter_failed": "โหลดตอนไม่ได้: $error",
   "novel_online_chapter_pending": "ยังไม่ได้โหลดตอนนี้ ตรวจสอบการเชื่อมต่อ แล้วเปิดตอนอีกครั้งเพื่อโหลดจากแหล่ง",
   "novel_online_images_dismiss": "ปิด",

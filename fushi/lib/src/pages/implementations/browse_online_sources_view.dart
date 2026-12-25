@@ -181,17 +181,7 @@ class _BrowseOnlineSourcesViewState
       ? _appModel.onlineSourcesHost.novelSourceHost
       : null;
 
-  Widget _hint(String text) => SliverToBoxAdapter(
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Text(text, style: Theme.of(context).textTheme.bodySmall),
-    ),
-  );
-
   List<Widget> _videoSlivers(MihonExtensionHost manager) => <Widget>[
-    // 仓库页顶部自带信任提示，不再叠这段域说明。
-    if (widget.section != OnlineSourcesSection.stores)
-      _hint(t.video_online_sources_hint),
     mihonPagesFeature.required.animeSourcesSliver(
       section: widget.section,
       host: manager,
@@ -199,9 +189,6 @@ class _BrowseOnlineSourcesViewState
   ];
 
   List<Widget> _novelSlivers(OnlineNovelHost host) => <Widget>[
-    // 仓库页顶部自带信任提示，不再叠这段域说明。
-    if (widget.section != OnlineSourcesSection.stores)
-      _hint(t.novel_online_sources_hint),
     if (widget.section == OnlineSourcesSection.sources)
       onlineNovelFeature.required.installedSourcesSliver(
         context,
@@ -213,7 +200,9 @@ class _BrowseOnlineSourcesViewState
       onlineNovelFeature.required.extensionsSliver(
         host: host,
         stores: widget.section == OnlineSourcesSection.stores,
-        onOpenStores: widget.section == OnlineSourcesSection.extensions
+        onOpenStores:
+            widget.section == OnlineSourcesSection.extensions &&
+                OnlineSourcesSectionScope.maybeOf(context) == null
             ? () => openOnlineSourceStores(context, OnlineSourceKind.novel)
             : null,
       ),

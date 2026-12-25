@@ -1274,6 +1274,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'form field names of the popup mining scheme editor',
   'lib/src/srs/kanji_stroke_library.dart#KanjiStrokeLibrary._cache':
       'kanji character of a stroke-data cache',
+  // 来源设置弹窗：每个文本项一份输入控制器，键是扩展自己声明的设置项 key。
+  'lib/src/media/manga/mihon/mihon_preferences_dialog.dart#_MihonPreferencesDialogState._texts':
+      'preference key declared by the extension',
+  // 「要登录 / 要验证」的来源：键是来源身份（扩展包 + 来源 id）。
+  'lib/src/media/online/host/online_source_attention.dart#OnlineSourceAttentionBoard._entries':
+      'persistent online source key (extension package + source id)',
 };
 
 /// 计数器（键：`<文件>#<所在声明>:<标识符>(<规则>)`，同一个声明里同一个计数器按同一规则

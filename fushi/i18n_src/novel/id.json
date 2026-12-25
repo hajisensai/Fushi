@@ -16,7 +16,6 @@
   "novel_download_range_hint": "Bab $from–$to ($count) akan disimpan ke rak buku Anda sebagai satu EPUB.",
   "novel_download_range_title": "Unduh bab",
   "novel_download_start": "Unduh",
-  "novel_extensions_search_hint": "Cari plugin",
   "novel_online_chapter_failed": "Tidak dapat memuat bab: $error",
   "novel_online_chapter_pending": "Bab ini belum dimuat. Periksa koneksi Anda, lalu buka ulang bab untuk memuatnya dari sumber.",
   "novel_online_images_dismiss": "Tutup",

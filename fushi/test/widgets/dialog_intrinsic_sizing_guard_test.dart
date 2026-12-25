@@ -474,6 +474,8 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   // 「浏览」页正文的左栏外壳：按正文宽判左栏 / chip，整页组件，不进对话框。
   'lib/src/utils/components/browse_rail.dart': 1,
   // 第二处是页头 tier 版式：按页宽判标题与页签分段同一行还是各占一行。
+  // 「在线源」工具行：按正文宽把筛选摆成下拉还是收进搜索框尾，整页组件，不进对话框。
+  'lib/src/utils/components/fushi_flat_list.dart': 1,
   'lib/src/utils/components/fushi_floating_chrome.dart': 2,
   'lib/src/utils/components/fushi_floating_toolbar.dart': 1,
   'lib/src/utils/components/fushi_logo_title.dart': 2,

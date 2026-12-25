@@ -344,7 +344,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
   /// 就被推进一张新页面、再给所有来源各发一轮请求。视频发现页防抖成立，是因为它在
   /// 本页原地刷新结果。
   ///
-  /// mokuro.moe 不在聚合搜索的源模型里（`manga_global_search_runner` 只认 Mihon
+  /// mokuro.moe 不在聚合搜索的源模型里（`online_sources_search_runner` 只认 Mihon
   /// 在线源），左栏点它直接进目录页，那里有站内搜索。
   void _submitSearch(
     String rawQuery,

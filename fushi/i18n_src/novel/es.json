@@ -16,7 +16,6 @@
   "novel_download_range_hint": "Los capítulos $from–$to ($count) se guardarán en tu estantería como un único EPUB.",
   "novel_download_range_title": "Descargar capítulos",
   "novel_download_start": "Descargar",
-  "novel_extensions_search_hint": "Buscar plugins",
   "novel_online_chapter_failed": "No se pudo cargar el capítulo: $error",
   "novel_online_chapter_pending": "Este capítulo aún no se ha cargado. Comprueba tu conexión y vuelve a abrir el capítulo para cargarlo desde la fuente.",
   "novel_online_images_dismiss": "Descartar",

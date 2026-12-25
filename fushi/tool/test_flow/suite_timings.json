@@ -1484,7 +1484,6 @@
     "test/media/manga/manga_full_page_ocr_contract_test.dart": 100,
     "test/media/manga/manga_global_search_page_test.dart": 600,
     "test/media/manga/manga_global_search_runner_layering_guard_test.dart": 100,
-    "test/media/manga/manga_global_search_runner_test.dart": 200,
     "test/media/manga/manga_hit_page_index_test.dart": 100,
     "test/media/manga/manga_image_actions_unified_guard_test.dart": 100,
     "test/media/manga/manga_import_can_import_test.dart": 100,

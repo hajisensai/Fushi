@@ -640,7 +640,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     controller: _searchController,
     focusNode: _searchFocusNode,
     hintText: t.video_discovery_search_hint,
-    size: compact ? FushiSearchFieldSize.large : FushiSearchFieldSize.regular,
+    size: FushiSearchFieldSize.page,
     hideAssistWhenFilled: compact,
     trailing: <Widget>[
       if (compact)

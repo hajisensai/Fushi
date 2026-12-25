@@ -1199,7 +1199,7 @@ class FushiSearchField extends StatelessWidget {
     final List<Widget> trailing = _trailing(context, value, large: true);
     final ({double height, double radius}) geometry = size.md3Geometry;
     final BorderRadius radius = BorderRadius.circular(geometry.radius);
-    // 页内搜索框（page / hero）是页面底色 + 描边，不是填充胶囊。
+    // 页内搜索框（page / hero）是卡面底 + 描边，不是填充胶囊。
     final bool outlined = eink || size != FushiSearchFieldSize.large;
     OutlineInputBorder border(BorderSide side) =>
         OutlineInputBorder(borderRadius: radius, borderSide: side);
@@ -1208,7 +1208,11 @@ class FushiSearchField extends StatelessWidget {
         : outlined
         ? BorderSide(color: cs.outlineVariant)
         : BorderSide.none;
-    final Color base = outlined ? cs.surface : cs.surfaceContainerHigh;
+    final Color base = eink
+        ? cs.surface
+        : outlined
+        ? FushiDesignTokens.of(context).surfaces.card
+        : cs.surfaceContainerHigh;
     final TextStyle text = (theme.textTheme.bodyLarge ?? const TextStyle())
         .copyWith(
           color: cs.onSurface,
@@ -1517,7 +1521,8 @@ enum FushiSearchFieldSize {
   regular,
   large,
 
-  /// 发现页的页内搜索框：高 48、圆角 14、页面底色 + 1px 描边（不是胶囊）。
+  /// 浏览页（发现 / 在线源）的页内搜索框：高 48、圆角 14、卡面底 + 1px 描边
+  /// （不是胶囊）。
   page,
 
   /// 发现页空闲态的大搜索框：高 64、圆角 18，其余同 [page]；尾部动作是整颗
