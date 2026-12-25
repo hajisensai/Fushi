@@ -34,13 +34,13 @@ import 'package:path/path.dart' as p;
 const int kDbOpenMinFreeBytes = 1 << 20;
 
 /// 「空间不足」类 OS 错误码。POSIX（Linux / Android / macOS / iOS）的 `ENOSPC` 都是 28；
-/// Windows 是 `ERROR_DISK_FULL`(112) 与 `ERROR_HANDLE_DISK_FULL`(39)。
-bool isOutOfSpaceOsError(OSError? error) {
-  if (error == null) return false;
-  final int code = error.errorCode;
-  if (Platform.isWindows) return code == 112 || code == 39;
-  return code == 28;
-}
+/// Windows 是 `ERROR_DISK_FULL`(112) 与 `ERROR_HANDLE_DISK_FULL`(39)。[windows] 省略时取本机。
+List<int> outOfSpaceErrorCodes({bool? windows}) =>
+    (windows ?? Platform.isWindows) ? const <int>[112, 39] : const <int>[28];
+
+/// [error] 是不是本机的「空间不足」（[outOfSpaceErrorCodes]）。
+bool isOutOfSpaceOsError(OSError? error) =>
+    error != null && outOfSpaceErrorCodes().contains(error.errorCode);
 
 /// [error] 本身（或它携带的 OS 错误）是不是「空间不足」。
 bool isOutOfSpaceError(Object error) =>

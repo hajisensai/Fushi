@@ -345,7 +345,6 @@ void main() {
           );
         }
       },
-      skip: !Platform.isWindows,
     );
   }
 
@@ -5624,6 +5623,7 @@ class _FakeEngineSource extends EngineHookGalAudioSource {
          launchExe: 'fake.exe',
          injectorPath: 'fake.exe',
          voiceDumpIndex: voiceDumpIndex,
+         voiceDumpSupported: true,
        );
 
   final Uint8List pairedBytes;
@@ -6608,8 +6608,7 @@ TyranoDomVoiceEvent _voiceEvent(
 );
 
 void _tyranoDomVoiceTests() {
-  // 语音 dump 目录与资源取文件只在 Windows 上存在（galgame 只做 Windows 端）。
-  group('TyranoScript DOM voice pairing', skip: !Platform.isWindows, () {
+  group('TyranoScript DOM voice pairing', () {
     late TexthookerService service;
     late ChangeNotifier endpoints;
     late List<_FakeTyranoDomSource> sources;

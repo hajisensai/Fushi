@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -332,9 +333,7 @@ CtlCall _callFor(CtlRoute route, String? kind) {
       // （`kind` 可省，且不收 pdf / music，所以不传。）
       if (route.pattern == kLibraryCtlImportPath) ...<String, Object?>{
         'kind': null,
-        'paths': <String>[
-          Platform.isWindows ? r'C:\gate\1.epub' : '/gate/1.epub',
-        ],
+        'paths': <String>[p.join(p.rootPrefix(p.current), 'gate', '1.epub')],
       },
     },
   );
@@ -459,8 +458,9 @@ Future<String> _render() async {
 }
 
 void main() {
+  final bool Function() hostSupport = gameOpsPlatformSupported;
   setUp(() => gameOpsPlatformSupported = () => true);
-  tearDown(() => gameOpsPlatformSupported = () => Platform.isWindows);
+  tearDown(() => gameOpsPlatformSupported = hostSupport);
 
   test('模块门 / 只读门的回包与迁移前逐字节一致', () async {
     final String actual = await _render();
