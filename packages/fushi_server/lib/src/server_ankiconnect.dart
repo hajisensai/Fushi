@@ -130,6 +130,11 @@ class ServerAnkiConnect {
             'Fushi review on this server is being upgraded; try again when it finishes',
           ServerSrsUpgradeRefusal.blocked =>
             'Fushi review on this server needs its library upgrade finished by the server owner',
+          null
+              when _srs.profiles.any(
+                (ServerSrsProfile p) => _srs.isOpening(p.uid),
+              ) =>
+            'Fushi review on this server is still opening; try again in a moment',
           null => 'Fushi review is not available on this server',
         },
       );
@@ -157,7 +162,7 @@ class ServerAnkiConnect {
     return null;
   }
 
-  /// [key] → 去哪份 profile、交给处理器核对的 key。没有可用的 profile → null。
+  /// [key] → 去哪份 profile、交给处理器核对的 key。没有可用的 profile（含还在打开）→ null。
   ({String uid, String? key})? _route(String? key) {
     final ServerAnkiConnectConfig cfg = _config();
     if (key != null) {
@@ -168,7 +173,7 @@ class ServerAnkiConnect {
         }
       }
     }
-    final String? def = _srs.defaultProfile?.uid;
+    final String? def = _srs.storeFor(_srs.defaultMiningProfile)?.profileUid;
     if (def == null) return null;
     // 共用 key 或者不带 key（端点自己限回环）；key 不对时交给处理器按 AnkiConnect 语义回错。
     if (cfg.apiKey.isNotEmpty) return (uid: def, key: cfg.apiKey);
