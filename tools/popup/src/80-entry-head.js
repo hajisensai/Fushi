@@ -6,7 +6,9 @@
 //   · 吸住时挂 .is-stuck：词头变小、读音跟在后面。第一行高度恒定（--fushi-head-height），第二行
 //     （.entry-header-meta）是它下面的普通内容、随正文滚走，所以收缩不改布局高度、不会跳动。
 //   · 按钮三档（常驻 / 更多 / 隐藏）由宿主注入的 window.__fushiHeaderButtons 定；「更多」与放不下的
-//     常驻按钮留在 DOM 里停驻（.is-parked），从「⋯」的网格里点到的就是它们本身。
+//     常驻按钮留在 DOM 里停驻（.is-parked），从「⋯」的网格里点到的就是它们本身。用户也可以选
+//     「放不下时换第二排」（window.popupHeaderOverflowWrap）：放不下的那几颗挪进词条头下面的
+//     .head-overflow，它与第二行一样是普通内容，每个词条都画着，换到哪个词条高度都不变。
 //   · 宿主动作（关闭、后退、收藏句子、重播……）由宿主经 fushiSetHostChrome 声明有什么、什么状态，
 //     点了走 popupHostAction 桥；没有这根桥的表面（扩展、应用外查词窗、样式预览）一颗都不画。
 
@@ -19,6 +21,7 @@ const FUSHI_HEAD_LABELS = {
     crossAppAudio: 'Adjust audio', sentenceEdit: 'Edit sentence', advanced: 'Advanced', toc: 'Contents',
     find: 'Find', more: 'More', close: 'Close', back: 'Back', forward: 'Forward', settings: 'Popup settings',
     font: 'Text size', fontDown: 'Smaller text', fontUp: 'Larger text',
+    mineTo: 'Make this card in',
 };
 
 function __fushiHeadLabel(name) {
@@ -111,7 +114,7 @@ function fushiAssembleEntryHead(header, parts) {
     const group = el('div', { className: 'header-buttons' });
     const head = {
         audio: parts.audio || null, slots: parts.slots, group, hostNodes: new Map(), signature: null,
-        back: null, close: null, meta: null, metaInline: false, restWidth: 0,
+        back: null, close: null, overflow: null, meta: null, metaInline: false, restWidth: 0,
         more: __fushiHeadControl('more', 'navMore', () => __fushiToggleMoreMenu(header)),
     };
     head.more.setAttribute('aria-haspopup', 'dialog');
@@ -156,6 +159,7 @@ function __fushiArrangeEntryHead(header) {
     if (signature !== head.signature) {
         head.signature = signature;
         for (const child of Array.from(head.group.children)) head.group.removeChild(child);
+        if (head.overflow) head.overflow.textContent = '';
         if (mine) placed.push({ slot: 'mine', nodes: mine.nodes, tier: __fushiHeadTierOf('mine') });
         for (const s of placed) {
             for (const node of s.nodes) {
@@ -214,7 +218,8 @@ function __fushiHeadSlotAvailable(node) {
     if (off(node, 'fushi-user-hidden', 'open-anki-hidden', 'srs-status-hidden')) return false;
     if (off(node, 'open-anki-srs-owned')) {
         // 复习状态标记可见时由它接管 ↗，两颗去的是同一张笔记。
-        const badge = node.parentNode && node.parentNode.querySelector('.srs-status-badge');
+        const head = (__fushiHeaderOf(node) || {}).__fushiHead;
+        const badge = head && __fushiHeadSlotNodes(head).find((n) => n.classList.contains('srs-status-badge'));
         if (badge && !off(badge, 'srs-status-hidden', 'fushi-user-hidden')) return false;
     }
     return true;
@@ -222,10 +227,25 @@ function __fushiHeadSlotAvailable(node) {
 
 // 提示 / 面板 / 宿主菜单锚在哪：按钮停驻在「⋯」里时锚在「⋯」上。
 function __fushiHeadAnchorOf(button) {
-    const header = button && typeof button.closest === 'function' ? button.closest('.entry-header') : null;
+    const header = __fushiHeaderOf(button);
     const head = header && header.__fushiHead;
     if (!head || !(button.classList.contains('is-parked') || button.classList.contains('is-in-more'))) return button;
     return head.more;
+}
+
+// 按钮所在词条的头：换到第二排的按钮不在 .entry-header 里面。
+function __fushiHeaderOf(node) {
+    if (!node || typeof node.closest !== 'function') return null;
+    const own = node.closest('.entry-header');
+    if (own) return own;
+    const row = node.closest('.head-overflow');
+    return row ? row.__fushiHeader : null;
+}
+
+// 这一头的全部按钮（第一行里的 + 换到第二排的），按排布顺序。
+function __fushiHeadSlotNodes(head) {
+    return Array.from(head.group.children).concat(head.overflow ? Array.from(head.overflow.children) : [])
+        .filter((n) => n.dataset.headSlot);
 }
 
 function __fushiHeadParkedNodes(head) {
@@ -260,7 +280,7 @@ function __fushiMeasureEntryHead(header) {
     const w = (node, g) => (node && node.parentNode && !node.classList.contains('fushi-user-hidden')
         ? node.offsetWidth + g : 0);
     const hasExtras = __fushiMoreMenuHasExtras();
-    const optional = Array.from(head.group.children).filter((n) => n.dataset.headSlot && n.dataset.headSlot !== 'mine');
+    const optional = __fushiHeadSlotNodes(head).filter((n) => n.dataset.headSlot !== 'mine');
     const pinned = optional.filter((n) => !n.classList.contains('is-in-more') && __fushiHeadSlotAvailable(n));
     let more = hasExtras || optional.some((n) => n.classList.contains('is-in-more') && __fushiHeadSlotAvailable(n));
     const mine = Array.from(head.group.children).find((n) => n.dataset.headSlot === 'mine');
@@ -277,8 +297,9 @@ function __fushiMeasureEntryHead(header) {
         }
         return { parked, left };
     };
+    const wrap = window.popupHeaderOverflowWrap === true;
     let plan = fits(row - fixed - reserve - (more ? moreWidth : 0));
-    if (!more && plan.parked.length) {
+    if (!more && !wrap && plan.parked.length) {
         more = true;
         plan = fits(row - fixed - reserve - moreWidth);
     }
@@ -290,7 +311,22 @@ function __fushiMeasureEntryHead(header) {
     // 词头放不下就缩字号（下限在 .expression 的样式里），到下限还放不下才横滚。
     const room = Math.max(0, plan.left + reserve);
     const fit = natural > room ? Math.floor((room / natural) * 50) / 50 : 1;
-    return { header, head, headword, parked: new Set(plan.parked), pinned: optional, more, inline, fit };
+    return { header, head, headword, parked: new Set(plan.parked), pinned: optional, wrap, more, inline, fit };
+}
+
+// 放不下的常驻按钮挪进第二排 / 挪回第一行；第二排空了就摘掉。只搬位置变了的，焦点不丢。
+function __fushiSyncHeadOverflow(header, head, wrapped) {
+    if (wrapped.length && !head.overflow) {
+        head.overflow = el('div', { className: 'header-buttons head-overflow' });
+        head.overflow.__fushiHeader = header;
+    }
+    const row = head.overflow;
+    if (!row) return;
+    const mine = Array.from(head.group.children).find((n) => n.dataset.headSlot === 'mine') || head.more;
+    for (const node of Array.from(row.children)) if (!wrapped.includes(node)) head.group.insertBefore(node, mine);
+    wrapped.forEach((node, i) => { if (row.children[i] !== node) row.insertBefore(node, row.children[i] || null); });
+    if (!wrapped.length) row.remove();
+    else if (header.nextSibling !== row) header.parentNode.insertBefore(row, header.nextSibling);
 }
 
 // 词头此刻的字号相对它本来字号（--fushi-headword-size）的倍数。
@@ -327,12 +363,12 @@ function __fushiHeadMetaWidth(meta) {
 function __fushiLayoutEntryHeads(headers) {
     const plans = [];
     headers.forEach((header) => { const p = __fushiMeasureEntryHead(header); if (p) plans.push(p); });
-    for (const { header, head, headword, parked, pinned, more, inline, fit } of plans) {
+    for (const { header, head, headword, parked, pinned, wrap, more, inline, fit } of plans) {
         if (headword && fit !== (head.fit || 1)) {
             head.fit = fit;
             headword.style.setProperty('--fushi-headword-fit', String(fit));
         }
-        for (const node of pinned) node.classList.toggle('is-parked', parked.has(node));
+        for (const node of pinned) node.classList.toggle('is-parked', !wrap && parked.has(node));
         head.more.classList.toggle('is-unavailable', !more);
         if (head.meta && inline !== head.metaInline) {
             head.metaInline = inline;
@@ -340,12 +376,13 @@ function __fushiLayoutEntryHeads(headers) {
             if (inline) header.insertBefore(head.meta, head.group);
             else header.parentNode.insertBefore(head.meta, header.nextSibling);
         }
+        __fushiSyncHeadOverflow(header, head, wrap ? pinned.filter((node) => parked.has(node)) : []);
     }
     for (const { headword } of plans) if (headword) __fushiMarkHeadwordClip(headword);
 }
 
 function __fushiScheduleHeadLayout(node) {
-    const header = node && typeof node.closest === 'function' ? node.closest('.entry-header') : null;
+    const header = __fushiHeaderOf(node);
     if (!header || typeof requestAnimationFrame !== 'function') return;
     __fushiHeadDirty.add(header);
     if (__fushiHeadRaf) return;
@@ -480,7 +517,8 @@ function __fushiMoreFontStep() {
 
 function __fushiMoreMenuHasExtras() {
     const chrome = __fushiHostChromeState();
-    return !!(__fushiMoreHasContext() || __fushiMoreFontStep() || (chrome && chrome.settings));
+    return !!(__fushiMoreHasContext() || __fushiMoreFontStep() || (chrome && chrome.settings) ||
+        __fushiSettingsHostKind() === 'embed');
 }
 
 function __fushiToggleMoreMenu(header) {
@@ -602,10 +640,15 @@ function __fushiRenderMoreMenu() {
         menu.appendChild(grid);
     }
     const chrome = __fushiHostChromeState();
-    if (chrome && chrome.settings) {
+    const embed = __fushiSettingsHostKind() === 'embed';
+    if (embed || (chrome && chrome.settings)) {
         const settings = el('button', {
             className: 'fushi-more-settings', type: 'button',
-            onclick: () => { __fushiCloseMoreMenu(); __fushiCallHostAction('settings', header.__fushiHead.more); },
+            onclick: () => {
+                __fushiCloseMoreMenu();
+                const more = header.__fushiHead.more;
+                if (embed) __fushiOpenSettings(more); else __fushiCallHostAction('settings', more);
+            },
         });
         const chevron = el('span', { className: 'fushi-more-chevron' });
         chevron.innerHTML = iconSvg('forward');
@@ -750,7 +793,9 @@ function __fushiHeadNavItems() {
     const container = __fushiContainer();
     const header = container && container.querySelector('.entry-header.is-active');
     if (!header || !header.__fushiHead) return [];
-    return Array.from(header.querySelectorAll('button')).filter((b) => !b.disabled &&
+    const overflow = header.__fushiHead.overflow;
+    return Array.from(header.querySelectorAll('button')).concat(overflow && overflow.isConnected
+        ? Array.from(overflow.querySelectorAll('button')) : []).filter((b) => !b.disabled &&
         (b.classList.contains('head-control') || __fushiHeadSlotAvailable(b)) &&
         !b.classList.contains('is-in-more') && !b.classList.contains('is-parked') &&
         !b.classList.contains('is-unavailable') && !b.closest('.entry-header-meta'));

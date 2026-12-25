@@ -19,6 +19,7 @@ import 'package:fushi_anki/fushi_anki.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/mining/mining_destination.dart'
     show PairedHostDestination;
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show
         AnkiUiState,
@@ -33,11 +34,14 @@ import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart'
     show kMinedCardButtonLabelField;
+import 'package:fushi/src/mining/popup_mining_decks.dart';
 import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
     show popupMiningSchemeDecksBridgeReply;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart'
     show PopupHeaderButton, kPopupTocSearchFeatureEnabled;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/pages/implementations/confirm_mine_round_trip.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
@@ -122,12 +126,14 @@ const Duration kPopupNativeSelectLongPressDuration = Duration(
 ///     菜单本身吞 contextmenu；
 ///   - 已制卡的 `.mine-button` 与制卡方案按钮 `.mine-scheme-button`（拍板台 b1JDe8McbS，
 ///     每颗都是同一个 `buildMineButton` 造的）：`bindMinedCardManageTriggers` 只在
-///     `data-mined === '1' && data-mining !== '1'` 时拦截（未制卡 + 不拦，宿主菜单照常），
-///     选择器按同一判据收窄。
+///     `data-mined === '1' && data-mining !== '1'` 时拦截，选择器按同一判据收窄；
+///   - 未制卡的 `.mine-button`：制卡菜单（牌组 / 方案 / 高级制卡）有东西可列时 popup.js 标
+///     `data-mine-menu`，没有就不拦、宿主菜单照常。
 /// popup.js 新增自管右键的元素时同步这里。
 const String kPopupOwnedContextMenuSelector =
     '.audio-button, .fushi-audio-menu, '
     '.mine-button[data-mined="1"]:not([data-mining="1"]), '
+    '.mine-button[data-mine-menu="1"]:not([data-mining="1"]), '
     '.mine-scheme-button[data-mined="1"]:not([data-mining="1"])';
 
 /// 在 WebView 视口 CSS px 坐标 ([dx], [dy]) 处做命中测试的脚本：命中
@@ -575,6 +581,9 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.updateEntry => mining?.onUpdateEntry != null,
     PopupBridge.duplicateCheck => mining?.onDuplicateCheck != null,
     PopupBridge.miningSchemeDecks => mining?.onMineEntry != null,
+    PopupBridge.popupSettings => true,
+    PopupBridge.miningDecks =>
+      mining?.onMineEntry != null && (mining?.deckChoice ?? false),
     PopupBridge.overwriteTargetNoteId =>
       mining?.onOverwriteTargetNoteId != null,
     PopupBridge.minedCardAction => mining?.onMinedCardAction != null,
@@ -648,10 +657,15 @@ final class PopupMiningBridge {
     required this.onQueueOverwrite,
     required this.onOpenInAnki,
     required this.onOpenAdvancedMining,
+    this.deckChoice = true,
   });
 
   final Future<MinePopupResult> Function(Map<String, String> fields)?
   onMineEntry;
+
+  /// 长按「＋」能不能给这一张另选牌组。卡落在另一台设备上（远端视频）时本机的牌组列表对不上，
+  /// 宿主关掉它。
+  final bool deckChoice;
 
   /// TODO-270 D：覆盖「最新制的那张卡」。[note] 是要覆盖的卡片句柄（popup.js 原样送回的
   /// `noteId` + `noteCollection`），[fields] 是新内容。返回 [MinePopupResult]（成功时带回
@@ -1065,8 +1079,47 @@ class DictionaryPopupWebViewState
     onTeardown(_unbindHostChrome);
   }
 
-  /// 设置改过之后按新设置把当前结果重画一遍（弹窗里打开设置页再回来）。
-  void reapplySettings() => _pushResults(forceFull: true);
+  // ── 打开着的弹窗跟着设置变 ─────────────────────────────────────────
+
+  /// 第一次推结果时才订阅：那之前没有东西要跟着变。随本 State 一起取消。
+  ProviderSubscription<PreferencesRepository>? _preferencesWatch;
+
+  bool _settingsRefreshScheduled = false;
+
+  /// 偏好变了：同一帧里的多次写入合成一次，再看静态段有没有真的换。
+  void _onPreferencesChanged() {
+    if (_settingsRefreshScheduled) return;
+    _settingsRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _settingsRefreshScheduled = false;
+      if (mounted) _applySettingsToOpenResult();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 把变了的设置应用到正在显示的结果：不换查询、不动滚动位置。还没推过结果的（热槽、页面未就绪）
+  /// 不用管，下一次 [_pushResults] 自带最新的静态段。
+  void _applySettingsToOpenResult() {
+    if (_controller == null ||
+        !_ready ||
+        _lastSentStaticRevision == null ||
+        identical(widget.result, kPopupSearchingPlaceholderResult)) {
+      return;
+    }
+    final PopupStaticSettingsJs settings = _buildStaticSettings();
+    if (settings.revision == _lastSentStaticRevision) return;
+    final bool contentChanged =
+        settings.contentRevision != _lastSentContentRevision;
+    final bool themeChanged = settings.themeVarsJs != _lastThemeVarsJs;
+    _controller!.evaluateJavascript(
+      source:
+          '''
+      ${_takeSettingsJs(settings).js}
+      ${themeChanged ? 'window.__fushiRetoneDictColors && window.__fushiRetoneDictColors();' : ''}
+      window.fushiSettingsChanged && window.fushiSettingsChanged($contentChanged);
+    ''',
+    );
+  }
 
   // ── 词头行里归宿主的控件（[PopupChromeBridge]）──────────────────────
 
@@ -1584,6 +1637,9 @@ class DictionaryPopupWebViewState
   /// 串做全串比较，现在只存 int（builder 侧按输入 memo，同内容 ⇒ 同 revision）。
   /// 页面重载（onLoadStop）时置 null 强制重发（新页面无状态）。
   int? _lastSentStaticRevision;
+
+  /// 与 [_lastSentStaticRevision] 同一次注入的 [PopupStaticSettingsJs.contentRevision]。
+  int? _lastSentContentRevision;
 
   /// 最近一次注入的远端词典样式表（[DictionaryPopupResourceSource.dictionaryStyles]
   /// 的实例身份）。静态段重发会把 `window.dictionaryStyles` 换回本机样式，所以静态段
@@ -2993,50 +3049,11 @@ JSON.stringify((function(){
     );
   }
 
-  void _pushResults({bool forceFull = false}) {
-    if (_controller == null || !_ready) {
-      _refreshWhenReady = true;
-      return;
-    }
-    _refreshWhenReady = false;
-    // 同一结果更换按钮时，旧的 popupRendered 不能代替本轮重绘的回执。
-    if (forceFull) _lastRenderedResult = null;
-    // load-more 只可能发生在同一会话里；换会话（哪怕同词同结果）一律全量渲染、归零滚动。
-    final bool sameSession = _lastPushedSession == widget.lookupSession;
-    _lastPushedResult = widget.result;
-    _lastPushedPending = widget.lookupPending;
-    _lastPushedSession = widget.lookupSession;
-
-    final int renderToken = ++_renderToken;
-    final bool isLoadMore =
-        !forceFull &&
-        sameSession &&
-        _lastSearchTerm == widget.result.searchTerm &&
-        widget.result.entries.length > _lastEntryCount;
-    _lastSearchTerm = widget.result.searchTerm;
-    _lastEntryCount = widget.result.entries.length;
-
-    // TODO-895: entries / kanji / styles serialization now lives inside the single
-    // source of truth buildPopupSettingsJs (shared with the app-outside window), so
-    // _pushResults no longer pre-builds them here.
-
-    final appModel = ref.read(appProvider);
-    // TODO-895: the SHARED settings body (theme vars + dictionary font + content
-    // zoom + every window.* flag, incl. autoExpandRows) is produced by the
-    // single source of truth in popup_settings_injection.dart — the SAME builder
-    // the app-outside global-lookup window uses (options.globalLookup:false here).
-    // The in-app-only wiring (instant-scroll pref, __fushiResetPopupScroll call,
-    // sentence-context i18n labels, load-more vs scroll-reset beforeRenderJs,
-    // scroll-check) layers around it below. _lastThemeVarsJs still tracks the
-    // in-app theme-vars string for the live theme-switch dedup in
-    // didChangeDependencies.
-    //
-    // BUG-712 ③：静态段与词条段分开注入——静态段变了才重发（热槽 WebView 的
-    // window.* 跨渲染持久，真实词典下重复注入是数十 KB 的纯浪费）；每次查词只发
-    // entries + renderPopup。任何主题/设置/词典集变化都会换 revision → 自动随
-    // 下一次推送重发。BUG-717 ③：比较从 MB 级全串换成 revision 整数（builder 按
-    // 输入 memo，同内容 ⇒ 同实例同 revision），combined 只在真要发时才拼一次。
-    final PopupStaticSettingsJs staticSettings = _buildStaticSettings();
+  /// 这次注入要带上的设置：静态段、远端词典样式、in-app 固定块里变了的那几段，都没变时是空白。
+  /// 取走即记为已注入，调用方必须真的执行它。
+  ({String js, int staticBytes, int extrasBytes}) _takeSettingsJs(
+    PopupStaticSettingsJs staticSettings,
+  ) {
     // 结果来自别的设备时整表换成那台设备的词典样式（见 [_lastSentRemoteStyles]）。
     // 两个来源：宿主注入的资源源（手机遥控 / 游戏串流，整个表面都是对端结果），或
     // 结果自己带的 host 样式（BUG-3612：`AppModel` remote-first 查词——同一个表面
@@ -3053,6 +3070,8 @@ JSON.stringify((function(){
     if (staticChanged) {
       _lastSentStaticRevision = staticSettings.revision;
     }
+    if (staticChanged)
+      _lastSentContentRevision = staticSettings.contentRevision;
     final String staticSettingsJs = staticChanged
         ? staticSettings.combined
         : '';
@@ -3098,6 +3117,65 @@ JSON.stringify((function(){
             copySentenceHost: widget.host.sentences?.onCopySentence != null,
           )
         : '';
+    // 主题变量段随静态段一起（或已经）在 WebView 里生效；记下它供
+    // didChangeDependencies 的主题热切换去重，不再另拼一份删减版拷贝。
+    _lastThemeVarsJs = staticSettings.themeVarsJs;
+    return (
+      js: '$staticSettingsJs\n$remoteStylesJs\n$inAppExtrasJs',
+      staticBytes: staticSettingsJs.length,
+      extrasBytes: inAppExtrasJs.length,
+    );
+  }
+
+  void _pushResults({bool forceFull = false}) {
+    if (_controller == null || !_ready) {
+      _refreshWhenReady = true;
+      return;
+    }
+    _refreshWhenReady = false;
+    // 同一结果更换按钮时，旧的 popupRendered 不能代替本轮重绘的回执。
+    if (forceFull) _lastRenderedResult = null;
+    // load-more 只可能发生在同一会话里；换会话（哪怕同词同结果）一律全量渲染、归零滚动。
+    final bool sameSession = _lastPushedSession == widget.lookupSession;
+    _lastPushedResult = widget.result;
+    _lastPushedPending = widget.lookupPending;
+    _lastPushedSession = widget.lookupSession;
+
+    final int renderToken = ++_renderToken;
+    final bool isLoadMore =
+        !forceFull &&
+        sameSession &&
+        _lastSearchTerm == widget.result.searchTerm &&
+        widget.result.entries.length > _lastEntryCount;
+    _lastSearchTerm = widget.result.searchTerm;
+    _lastEntryCount = widget.result.entries.length;
+
+    // TODO-895: entries / kanji / styles serialization now lives inside the single
+    // source of truth buildPopupSettingsJs (shared with the app-outside window), so
+    // _pushResults no longer pre-builds them here.
+
+    final appModel = ref.read(appProvider);
+    // TODO-895: the SHARED settings body (theme vars + dictionary font + content
+    // zoom + every window.* flag, incl. autoExpandRows) is produced by the
+    // single source of truth in popup_settings_injection.dart — the SAME builder
+    // the app-outside global-lookup window uses (options.globalLookup:false here).
+    // The in-app-only wiring (instant-scroll pref, __fushiResetPopupScroll call,
+    // sentence-context i18n labels, load-more vs scroll-reset beforeRenderJs,
+    // scroll-check) layers around it below. _lastThemeVarsJs still tracks the
+    // in-app theme-vars string for the live theme-switch dedup in
+    // didChangeDependencies.
+    //
+    // BUG-712 ③：静态段与词条段分开注入——静态段变了才重发（热槽 WebView 的
+    // window.* 跨渲染持久，真实词典下重复注入是数十 KB 的纯浪费）；每次查词只发
+    // entries + renderPopup。任何主题/设置/词典集变化都会换 revision → 自动随
+    // 下一次推送重发。BUG-717 ③：比较从 MB 级全串换成 revision 整数（builder 按
+    // 输入 memo，同内容 ⇒ 同实例同 revision），combined 只在真要发时才拼一次。
+    final ({String js, int staticBytes, int extrasBytes}) settings =
+        _takeSettingsJs(_buildStaticSettings());
+    _preferencesWatch ??= ref.listenManual<PreferencesRepository>(
+      preferencesRepositoryProvider,
+      (_, _) => _onPreferencesChanged(),
+    );
     final bool idle = identical(
       widget.result,
       kPopupSearchingPlaceholderResult,
@@ -3126,9 +3204,6 @@ JSON.stringify((function(){
         idle: idle,
       );
     }
-    // 主题变量段随静态段一起（或已经）在 WebView 里生效；记下它供
-    // didChangeDependencies 的主题热切换去重，不再另拼一份删减版拷贝。
-    _lastThemeVarsJs = staticSettings.themeVarsJs;
     final bool popupInstantScroll = appModel.prefsRepo.popupInstantScroll;
 
     // 原地跳转回到历史页：渲染管线在内容够高 / 尾批完成时把滚动位恢复到该页离开时
@@ -3178,9 +3253,7 @@ JSON.stringify((function(){
     _controller!.evaluateJavascript(
       source:
           '''
-      $staticSettingsJs
-      $remoteStylesJs
-      $inAppExtrasJs
+      ${settings.js}
       $articleJs
       $bridgeJs
       $entriesJs
@@ -3199,8 +3272,8 @@ JSON.stringify((function(){
     LookupPerfTrace.current?.mark(
       'push',
       detail:
-          'static=${staticSettingsJs.length}B '
-          'extras=${inAppExtrasJs.length}B '
+          'static=${settings.staticBytes}B '
+          'extras=${settings.extrasBytes}B '
           'entries=$entriesDiag '
           'load-more=$isLoadMore token=$renderToken',
     );
@@ -4608,6 +4681,36 @@ JSON.stringify((function(){
           e,
           stack,
         );
+        return null;
+      }
+    },
+
+    // 应用内的「弹窗设置」面板是 Flutter 画的，页面这边只有拖侧边把手要存位置。
+    PopupBridge.popupSettings => (args) async {
+      final Object? request = args.isNotEmpty ? args.first : null;
+      if (request is! Map ||
+          request['op'] != 'write' ||
+          request['id'] != kPopupNavPositionSettingId) {
+        return null;
+      }
+      final Object? value = request['value'];
+      if (value is! num) return null;
+      await ref
+          .read(preferencesRepositoryProvider)
+          .setPopupNavPosition(value.round());
+      return const <String, Object?>{};
+    },
+
+    PopupBridge.miningDecks => (args) async {
+      try {
+        final AppModel app = ref.read(appProvider);
+        return await popupMiningDecksBridgeReply(
+          repository: ref.read(ankiRepositoryProvider),
+          destination: app.miningDestination,
+          srsDestination: app.srsMiningDestination,
+        );
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.miningDecks', e, stack);
         return null;
       }
     },

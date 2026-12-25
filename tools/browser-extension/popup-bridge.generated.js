@@ -6,6 +6,7 @@
     "tapOutside": "local",
     "popupRendered": "local",
     "mineEntry": "all",
+    "popupSettings": "content",
     "openInAnki": "all",
     "duplicateCheck": "all",
     "srsTermStatus": "all",

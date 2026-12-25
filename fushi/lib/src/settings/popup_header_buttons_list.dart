@@ -152,6 +152,16 @@ class PopupHeaderButtonsList extends StatefulWidget {
   ),
 };
 
+/// 按钮在面板里的名字：内置按钮取设置页的行标题，额外制卡按钮取用户起的名字。
+String popupHeaderSlotLabel(PopupHeaderButtonsConfig config, String slot) {
+  final PopupHeaderButton? builtin = PopupHeaderButton.fromWire(slot);
+  if (builtin != null) return popupHeaderButtonIdentity(builtin).label;
+  final PopupMiningScheme? scheme = config.schemeById(
+    slot.substring(kPopupMiningSchemeSlotPrefix.length),
+  );
+  return scheme == null ? slot : '+${scheme.label}';
+}
+
 /// 档位名。
 String popupHeaderButtonTierLabel(PopupHeaderButtonTier tier) => switch (tier) {
   PopupHeaderButtonTier.pinned => t.popup_header_button_tier_pinned,

@@ -446,6 +446,28 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
           },
           defaultValue: true,
         ),
+        // 常驻按钮多到词头行放不下时的去处。
+        SettingsSegmentedItem<bool>(
+          id: 'card_creation.popup_buttons.overflow',
+          title: t.popup_header_overflow,
+          icon: FushiIcons.ankiCard,
+          options: <SettingsSegmentOption<bool>>[
+            SettingsSegmentOption<bool>(
+              value: false,
+              label: t.popup_header_overflow_more,
+            ),
+            SettingsSegmentOption<bool>(
+              value: true,
+              label: t.popup_header_overflow_wrap,
+            ),
+          ],
+          selected: (SettingsContext c) => c.prefs.popupHeaderOverflowWrap,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.prefs.setPopupHeaderOverflowWrap(value);
+            c.refresh();
+          },
+          defaultValue: false,
+        ),
         SettingsCustomItem(
           id: 'card_creation.popup_buttons.list',
           searchTitle: t.popup_header_buttons_title,

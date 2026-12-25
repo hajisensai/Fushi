@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "Opzoeken buiten de app",
   "settings_lookup_section_popup": "Popup",
   "settings_lookup_section_popup_close": "Sluiten",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "Positie",
   "settings_lookup_section_popup_scroll": "Scrollen",
   "settings_lookup_section_popup_size": "Grootte",

@@ -24,7 +24,7 @@ const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
 // host：'doc' = app 内（文档自己滚），'shadow' = 扩展（带 zoom 的 shadow 宿主在滚）。
 // width / height 是弹窗的视觉尺寸（视口）。
 function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-m3e', entries = 3,
-  dicts = 3, lines = 14, on = true, pending = false, collapsed = [] }) {
+  dicts = 3, lines = 14, on = true, pending = false, collapsed = [], prefs = {} }) {
   const data = Array.from({ length: entries }, (_, i) => ({
     expression: `見出し${i}`, reading: `みだし${i}`, matched: `見出し${i}`,
     deinflectionTrace: [], frequencies: [], pitches: [], rules: '',
@@ -47,6 +47,7 @@ window.__calls = [];
 window.flutter_inappwebview = { callHandler(name, ...args) { window.__calls.push([name, args]); return Promise.resolve(null); } };
 window.popupNavButtons = ${on};
 window.collapseDictionaries = false;
+Object.assign(window, ${JSON.stringify(prefs)});
 window.collapsedDictionaryNames = ${JSON.stringify(collapsed)};
 ${host === 'doc' ? `document.documentElement.style.zoom = '${zoom}';` : `
 const host = document.getElementById('fushi-popup-host');
@@ -80,7 +81,7 @@ const bar = () => root().querySelector('.fushi-nav');
 const scroller = () => w.__fushiRoot ? w.__fushiRoot.host : d.scrollingElement;
 const pill = () => root().querySelector('.fushi-nav-pill').getBoundingClientRect();
 // 看得见的那条的宽（命中区可能更宽）。
-const visible = () => Math.round(pill().width - parseFloat(bar().style.getPropertyValue('--fushi-nav-bleed')) * (w.__fushiRoot ? parseFloat(scroller().style.zoom) : parseFloat(d.documentElement.style.zoom) || 1));
+const visible = () => Math.round(pill().width - (parseFloat(bar().style.getPropertyValue('--fushi-nav-bleed-left')) + parseFloat(bar().style.getPropertyValue('--fushi-nav-bleed-right'))) * (w.__fushiRoot ? parseFloat(scroller().style.zoom) : parseFloat(d.documentElement.style.zoom) || 1));
 const box = () => { const c = root().querySelector('#entries-container'); return [c.offsetWidth, c.offsetHeight, groups()[0].offsetWidth]; };
 const open = async () => { btn('expand').click(); await sleep(80); };
 const btn = (a) => root().querySelector('.fushi-nav-btn[data-nav="' + a + '"]');
@@ -251,6 +252,53 @@ await ready(3); w.lookupEntries = w.lookupEntries.concat(JSON.parse(JSON.stringi
 w.updatePopupIncremental(); await until(() => entries().length === 6, 'more'); await sleep(200);
 return { last: root().querySelector('#entries-container').lastElementChild === bar(), errors: w.__errors };`,
 (r) => { eq(r.last, true, '增量追加后按钮排仍在最后'); eq(r.errors, [], '页面报错'); });
+
+// ── 自定义：左右、一直展开、分组、位置 ──
+const SIDE = `
+await ready(3);
+const c = root().querySelector('#entries-container').getBoundingClientRect();
+const r = { shown: shown(), closed: [c.left, c.right].map(Math.round), bar: [pill().left, pill().right].map(Math.round) };
+const g = groups()[0].getBoundingClientRect(); r.text = [g.left, g.right].map(Math.round);
+const h = root().querySelector('.entry-header').getBoundingClientRect(); r.head = Math.round(h.left);
+r.errors = w.__errors; return r;`;
+for (const host of ['doc', 'shadow']) {
+  add(`left-folded-${host}`, { host, prefs: { popupNavLeft: true } }, SIDE, (r) => {
+    eq(r.shown, ['expand'], '仍是把手'); ok(r.bar[0] <= 3, `贴左边 ${r.bar}`); eq(r.errors, [], '页面报错');
+  });
+  add(`always-open-${host}`, { host, prefs: { popupNavAlwaysOpen: true } }, SIDE, (r) => {
+    eq(r.shown.length, 6, '不用点就是六颗'); ok(r.text[1] <= r.bar[0], `正文让出右边：${r.text} / ${r.bar}`);
+    eq(r.errors, [], '页面报错');
+  });
+  add(`always-open-left-${host}`, { host, prefs: { popupNavAlwaysOpen: true, popupNavLeft: true } }, SIDE, (r) => {
+    ok(r.text[0] >= r.bar[1], `正文让出左边：${r.text} / ${r.bar}`); ok(r.head <= 16, `词头不缩 ${r.head}`);
+  });
+}
+add('always-open-too-short', { height: 130, prefs: { popupNavAlwaysOpen: true } }, SIDE,
+  (r) => eq(r.shown, ['expand'], '矮到竖着放不下：退回把手'));
+add('groups-hidden', { prefs: { popupNavHiddenGroups: ['entry', 'end'] } }, `
+await ready(3); await open(); return { s: shown(), h: Math.round(pill().height) };`,
+(r) => eq(r, { s: ['dictprev', 'dictnext'], h: 64 }, '只留上下词典'));
+add('groups-all-hidden', { prefs: { popupNavHiddenGroups: ['dictionary', 'entry', 'end'] } },
+  'await ready(3); return !!bar();', (r) => eq(r, false, '三组都关 = 没有按钮'));
+add('position', { prefs: { popupNavPosition: 0 } }, `
+await ready(3); const top = Math.round(pill().top); w.popupNavPosition = 100; w.fushiSettingsChanged(false); await sleep(60);
+return { top, bottom: Math.round(w.innerHeight - pill().bottom) };`,
+(r) => ok(r.top <= 4 && r.bottom <= 4, `两端贴边 ${JSON.stringify(r)}`));
+// 拖把手：跟手、存成比例、不算点按；宿主改不了设置就拖不动。
+const DRAG = `
+await ready(3); const b = btn('expand'); const p = pill(); const x = (p.left + p.right) / 2; const y = (p.top + p.bottom) / 2;
+const send = (type, cy) => (type === 'pointerdown' ? b : w).dispatchEvent(new PointerEvent(type,
+  { pointerId: 7, button: 0, clientX: x, clientY: cy, bubbles: true, composed: true, cancelable: true }));
+let leaked = 0; w.addEventListener('pointerdown', () => { leaked++; });
+send('pointerdown', y); send('pointermove', y + 3); send('pointermove', y + 90); const at = Math.round((pill().top + pill().bottom) / 2 - y);
+send('pointerup', y + 90); b.click(); await sleep(40);
+return { at, leaked, shown: shown(), calls: w.__calls.filter((c) => c[0] === 'popupSettings').map((c) => [c[1][0].op, c[1][0].id, c[1][0].value]) };`;
+add('drag-handle', { prefs: { __fushiPopupSettingsHost: 'app' } }, DRAG, (r) => {
+  ok(Math.abs(r.at - 90) <= 1, `跟手 ${r.at}`); eq(r.shown, ['expand'], '拖完不展开'); eq(r.leaked, 0, '不触发下拉关窗');
+  eq(r.calls.length, 1, '松手存一次'); eq(r.calls[0].slice(0, 2), ['write', 'lookup.popup_nav_position'], '写哪一项');
+  ok(r.calls[0][2] > 60 && r.calls[0][2] < 80, `比例 ${r.calls[0][2]}`);
+});
+add('drag-handle-unsupported', {}, DRAG, (r) => { eq(r.at, 0, '不动'); eq(r.calls, [], '不写'); });
 
 // 换设计系统：字形跟着换（文档宿主里按钮排在词条容器之外）。
 add('icons-flip', {}, `

@@ -124,6 +124,7 @@ import 'package:fushi/src/utils/misc/jump_history.dart'
     show migrateLegacyJumpPillAutoHide;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/lookup/popup_ui_scale.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart'
     show MineToastStatus, mineToastShown;
@@ -2208,8 +2209,51 @@ class PreferencesRepository extends ChangeNotifier
   /// 查词弹窗 / 查词页右侧的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
   bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
 
-  Future<void> setPopupNavButtons(bool value) async {
-    await setPref('popup_nav_buttons', value);
+  /// 跳转按钮怎么出现。「不要」就是旧开关 `popup_nav_buttons` 关着，「收起 / 一直展开」由
+  /// `popup_nav_always_open` 分——旧用户关过的仍是不要，开着的仍是收起。
+  PopupNavDisplay get popupNavDisplay => !popupNavButtons
+      ? PopupNavDisplay.off
+      : get(kPopupNavAlwaysOpenPref)
+      ? PopupNavDisplay.open
+      : PopupNavDisplay.folded;
+
+  Future<void> setPopupNavDisplay(PopupNavDisplay value) async {
+    await setPref('popup_nav_buttons', value != PopupNavDisplay.off);
+    if (value != PopupNavDisplay.off) {
+      await set(kPopupNavAlwaysOpenPref, value == PopupNavDisplay.open);
+    }
+    notifyListeners();
+  }
+
+  /// 跳转按钮放左边（默认右边）。
+  bool get popupNavLeft => get(kPopupNavLeftPref);
+
+  Future<void> setPopupNavLeft(bool value) async {
+    await set(kPopupNavLeftPref, value);
+    notifyListeners();
+  }
+
+  /// 跳转按钮的上下位置：0（最上）～ 100（最下）的相对比例，弹窗高矮变了位置跟着走。
+  int get popupNavPosition => get(kPopupNavPositionPref).clamp(0, 100);
+
+  Future<void> setPopupNavPosition(int percent) async {
+    await set(kPopupNavPositionPref, percent.clamp(0, 100));
+    notifyListeners();
+  }
+
+  /// 跳转按钮的某一组要不要。
+  bool popupNavGroupEnabled(PopupNavGroup group) => get(group.pref);
+
+  Future<void> setPopupNavGroupEnabled(PopupNavGroup group, bool value) async {
+    await set(group.pref, value);
+    notifyListeners();
+  }
+
+  /// 词头行放不下的常驻按钮换到第二排，而不是进「更多」菜单。
+  bool get popupHeaderOverflowWrap => get(kPopupHeaderOverflowWrapPref);
+
+  Future<void> setPopupHeaderOverflowWrap(bool value) async {
+    await set(kPopupHeaderOverflowWrapPref, value);
     notifyListeners();
   }
 

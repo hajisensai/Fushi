@@ -589,7 +589,7 @@
   "popup_find_out_of_scope": "範囲外",
   "popup_find_no_matches": "一致なし",
   "popup_find_folded": "一致なしのセクション {count} 件",
-  "popup_nav_buttons": "移動ボタンを表示",
+  "popup_nav_buttons": "移動ボタン",
   "popup_nav_prev_dictionary": "前の辞書",
   "popup_nav_next_dictionary": "次の辞書",
   "popup_nav_prev_entry": "前の見出し",
@@ -606,5 +606,7 @@
   "popup_header_button_advanced": "詳細カード作成",
   "popup_header_button_toc": "目次",
   "popup_header_button_find": "Search definitions",
-  "popup_header_button_more": "More"
+  "popup_header_button_more": "More",
+  "popup_header_button_settings": "Popup settings",
+  "popup_mine_to_deck": "Make this card in"
 }

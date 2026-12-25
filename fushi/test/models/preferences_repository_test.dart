@@ -10,6 +10,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
     show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
@@ -207,6 +208,34 @@ void main() {
     test('popupNavButtons / popupMiningSchemeDetails default to on', () {
       expect(repo.popupNavButtons, true);
       expect(repo.popupMiningSchemeDetails, true);
+    });
+
+    test('旧的「显示跳转按钮」开关：关着 = 不要，开着 = 收起；新档位写回同一个键', () async {
+      expect(repo.popupNavDisplay, PopupNavDisplay.folded);
+      await repo.setPref('popup_nav_buttons', false);
+      expect(repo.popupNavDisplay, PopupNavDisplay.off);
+      await repo.setPref('popup_nav_buttons', true);
+      expect(repo.popupNavDisplay, PopupNavDisplay.folded);
+
+      await repo.setPopupNavDisplay(PopupNavDisplay.open);
+      expect(repo.popupNavButtons, true);
+      expect(repo.popupNavDisplay, PopupNavDisplay.open);
+      // 选过不要再打开，回到之前选的展开方式。
+      await repo.setPopupNavDisplay(PopupNavDisplay.off);
+      expect(repo.popupNavButtons, false);
+      await repo.setPref('popup_nav_buttons', true);
+      expect(repo.popupNavDisplay, PopupNavDisplay.open);
+    });
+
+    test('跳转按钮的位置存相对比例，越界收回；三组默认都在', () async {
+      expect(repo.popupNavLeft, false);
+      expect(repo.popupNavPosition, 50);
+      await repo.setPopupNavPosition(180);
+      expect(repo.popupNavPosition, 100);
+      expect(PopupNavGroup.values.every(repo.popupNavGroupEnabled), true);
+      await repo.setPopupNavGroupEnabled(PopupNavGroup.end, false);
+      expect(repo.popupNavGroupEnabled(PopupNavGroup.end), false);
+      expect(repo.popupNavGroupEnabled(PopupNavGroup.entry), true);
     });
 
     test('popupInstantScroll defaults to false (smooth/animated scroll)', () {

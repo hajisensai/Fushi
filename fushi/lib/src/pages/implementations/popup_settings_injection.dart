@@ -13,6 +13,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:fushi/src/lookup/lookup_popup_settings_port.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -644,6 +645,7 @@ class PopupStaticSettingsJs {
     required this.head,
     required this.tail,
     required this.revision,
+    required this.contentRevision,
     required this.themeVarsJs,
   });
 
@@ -659,6 +661,10 @@ class PopupStaticSettingsJs {
   /// 单调递增的产物版本：同 revision ⇒ 同实例 ⇒ 同内容。只由
   /// [buildPopupStaticSettingsJs] 分配。
   final int revision;
+
+  /// 词条内容要换样子时才变的版本：主题颜色、内容缩放、字号、列数与跳转按钮只重排，不算在内。
+  /// 打开着的弹窗据此决定重渲染还是只重排（popup.js `fushiSettingsChanged`）。
+  final int contentRevision;
 
   String get combined => '$head$tail';
 }
@@ -985,7 +991,8 @@ String popupTocKeyHintsJson(
 ///   - 切语言：localeTag（head 内嵌全部 i18n 文案）；
 ///   - 换词典集：stylesJson 身份 + 折叠/隐藏名单。
 typedef _PopupStaticSettingsMemo = ({
-  List<Object> key,
+  List<Object> layoutKey,
+  List<Object> contentKey,
   Object fontArtifactToken,
   String stylesJson,
   PopupStaticSettingsJs product,
@@ -1133,7 +1140,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 词条头按钮的顺序 / 隐藏 / 额外制卡按钮（拍板台 b1JDe8McbS）。偏好层按原始串
   // memo 了解析结果，这里的 jsonEncode 只有十来个槽位。
   final String headerButtonsJson = jsonEncode(
-    // 提示的各行按界面语言写好；localeTag 在 memoKey 里，换语言会重注入。
+    // 提示的各行按界面语言写好；localeTag 在 contentKey 里，换语言会重注入。
     prefs.popupHeaderButtons.toPopupJson(
       detailsOf: prefs.popupMiningSchemeDetails
           ? popupMiningSchemeTipJson
@@ -1141,6 +1148,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     ),
   );
 
+  // 弹窗里能不能改设置：'embed' = 裸 WebView 宿主，面板由 popup.js 在弹窗里整页画；'app' = 面板由
+  // Flutter 画，页面只在拖把手时存位置；null = 本进程没有设置页。
+  final String? popupSettingsHost = options.globalLookup
+      ? (lookupPopupSettingsHandler == null ? null : 'embed')
+      : 'app';
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'
       '|${options.sentenceDraftEnabled}'
@@ -1153,12 +1165,15 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       if (dictionary.effectiveSourceLanguage case final String language)
         dictionary.name: language,
   });
-  final List<Object> memoKey = <Object>[
-    sourceLanguagesJson,
+  final List<Object> layoutKey = <Object>[
     themeVarsJs,
-    fontStyle.cacheKey,
     appModel.popupDictionary.popupUiScale,
     prefs.dictionaryFontSize,
+    ...display.memoValues,
+  ];
+  final List<Object> contentKey = <Object>[
+    sourceLanguagesJson,
+    fontStyle.cacheKey,
     prefs.popupWheelSpeed,
     prefs.popupInstantScroll,
     prefs.popupInstantScrollWheelStep,
@@ -1175,19 +1190,22 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     miningEnabled,
     srsEnabled,
     srsMiningToReview,
+    popupSettingsHost ?? '',
     headerButtonsJson,
-    ...display.memoValues,
+    ...display.contentValues,
     prefs.dictionaryUnifiedStyle,
     dictionaryDisplayNames,
     globalDictCSS,
     customDictCSSJson,
   ];
+  int? contentRevision;
   final _PopupStaticSettingsMemo? cached = _staticSettingsMemo[slotKey];
   if (cached != null &&
       identical(cached.fontArtifactToken, fontStyle.cacheToken) &&
       identical(cached.stylesJson, stylesJson) &&
-      listEquals(cached.key, memoKey)) {
-    return cached.product;
+      listEquals(cached.contentKey, contentKey)) {
+    if (listEquals(cached.layoutKey, layoutKey)) return cached.product;
+    contentRevision = cached.product.contentRevision;
   }
 
   final String fontStyleJs = fontStyle.js;
@@ -1334,6 +1352,7 @@ $tocI18nJs
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。
     window.__fushiMiningEnabled = $miningEnabled;
     window.__fushiHeaderButtons = $headerButtonsJson;
+    window.__fushiPopupSettingsHost = ${jsonEncode(popupSettingsHost)};
     window.__fushiHeaderLabels = ${jsonEncode(popupHeadLabels())};
     // 复习模块开关：false ⇒ popup.js 不渲染复习词状态标记、不发 srsTermStatus 桥。
     // 浏览器扩展没有本注入通道 → undefined ⇒ 照问桥，由扩展 shim 按服务端 404 退避。
@@ -1369,10 +1388,12 @@ $tocI18nJs
     head: head,
     tail: tail,
     revision: ++_staticSettingsRevision,
+    contentRevision: contentRevision ?? _staticSettingsRevision,
     themeVarsJs: themeVarsJs,
   );
   _staticSettingsMemo[slotKey] = (
-    key: memoKey,
+    layoutKey: layoutKey,
+    contentKey: contentKey,
     fontArtifactToken: fontStyle.cacheToken,
     stylesJson: stylesJson,
     product: product,
@@ -1462,6 +1483,7 @@ Map<String, String> popupHeadLabels() {
     'back': t.popup_history_back,
     'forward': t.popup_history_forward,
     'settings': t.popup_header_button_settings,
+    'mineTo': t.popup_mine_to_deck,
     'font': t.popup_header_button_font_size,
     'fontDown': '${t.popup_font_size_decrease}$zoomHint',
     'fontUp': '${t.popup_font_size_increase}$zoomHint',

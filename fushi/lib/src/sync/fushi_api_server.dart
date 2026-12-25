@@ -181,6 +181,7 @@ class FushiApiServer {
     String Function()? appLocaleProvider,
     RemotePopupDictionaryCss Function()? popupDictionaryCssProvider,
     void Function(double maxWidth, double maxHeight)? onExtensionPopupSize,
+    ExtensionPopupSettingsHandler? onExtensionPopupSettings,
     void Function(BrowserVideoSample sample)? onExtensionStudy,
     BrowserVideoStudyActivitySink? onExtensionStudyActivity,
     ExtensionFavoriteHandler? onExtensionFavorite,
@@ -229,6 +230,7 @@ class FushiApiServer {
              subtitleRegistryProvider: subtitleRegistryProvider,
              fontApi: fontApi,
              onExtensionPopupSize: onExtensionPopupSize,
+             onExtensionPopupSettings: onExtensionPopupSettings,
              onExtensionStudy: onExtensionStudy,
              onVideoFavorite: onExtensionVideoFavorite,
            );
@@ -1023,19 +1025,7 @@ class FushiApiServer {
           appLocaleProvider: _appLocaleProvider,
         );
     if (services.mining case final ExtensionMiningButtons buttons) {
-      final PopupHeaderButtonsConfig config = buttons.headerButtons;
-      response['headerButtons'] = <String, Object?>{
-        'order': config.order,
-        'hidden': config.hidden.toList(),
-        'schemes': <String, Object?>{
-          for (final PopupMiningScheme scheme in config.schemes)
-            if (!config.isHidden(scheme.slot))
-              scheme.slot: <String, Object?>{
-                'label': scheme.label,
-                'overrides': <String, String>{'miningButtonId': scheme.slot},
-              },
-        },
-      };
+      response['headerButtons'] = buttons.headerButtons.toExtensionJson();
     }
     handlerWatch.stop();
     // 查到了东西（弹窗有内容）才算一次查词，与 app 内弹窗只在开弹窗时计数同口径。

@@ -465,6 +465,44 @@ class PopupHeaderButtonsConfig {
     ).normalized();
   }
 
+  /// [tier] 那一档的槽位，按显示顺序。目录与搜索功能关着时不含那两颗（存量顺序不删）。
+  List<String> zone(PopupHeaderButtonTier tier) => <String>[
+    for (final String slot in order)
+      if (tierOf(slot) == tier &&
+          (kPopupTocSearchFeatureEnabled ||
+              (slot != PopupHeaderButton.toc.wire &&
+                  slot != PopupHeaderButton.find.wire)))
+        slot,
+  ];
+
+  /// 把 [slot] 放进 [tier] 并排到 [before] 前面；[before] 为 null 或不在那一档 = 排到那一档最后。
+  /// [slot] 去不了 [tier]（见 [tiersFor]）时原样返回。
+  PopupHeaderButtonsConfig placed(
+    String slot,
+    PopupHeaderButtonTier tier, {
+    String? before,
+  }) {
+    if (tier != tierOf(slot) && !tiersFor(slot).contains(tier)) return this;
+    final PopupHeaderButtonsConfig moved = tier == tierOf(slot)
+        ? this
+        : withTier(slot, tier);
+    final List<String> next = <String>[...moved.order]..remove(slot);
+    final List<String> peers = moved.zone(tier)..remove(slot);
+    final int at;
+    if (before != null && peers.contains(before)) {
+      at = next.indexOf(before);
+    } else {
+      at = peers.isEmpty ? next.length : next.indexOf(peers.last) + 1;
+    }
+    next.insert(at, slot);
+    return PopupHeaderButtonsConfig(
+      order: next,
+      hidden: moved.hidden,
+      pinned: moved.pinned,
+      schemes: moved.schemes,
+    ).normalized();
+  }
+
   /// 新增或替换（按 id）一套方案；新增的插在最后一颗制卡按钮之后。
   PopupHeaderButtonsConfig withScheme(PopupMiningScheme scheme) {
     final List<PopupMiningScheme> next = <PopupMiningScheme>[
@@ -575,6 +613,21 @@ class PopupHeaderButtonsConfig {
     },
   };
 
+  /// 浏览器扩展弹窗的同一份排布。方案只给按钮名与槽位：覆盖项留在 app，制卡时按槽位现查。
+  Map<String, Object?> toExtensionJson() => <String, Object?>{
+    'order': order,
+    'hidden': hidden.toList(),
+    'pinned': pinned.toList(),
+    'schemes': <String, Object?>{
+      for (final PopupMiningScheme s in schemes)
+        if (!isHidden(s.slot))
+          s.slot: <String, Object?>{
+            'label': s.label,
+            'overrides': <String, String>{'miningButtonId': s.slot},
+          },
+    },
+  };
+
   @override
   bool operator ==(Object other) =>
       other is PopupHeaderButtonsConfig &&
@@ -592,6 +645,14 @@ class PopupHeaderButtonsConfig {
     Object.hashAll(schemes),
   );
 }
+
+/// 词头行放不下的常驻按钮换到第二排，而不是进「更多」菜单。
+const PrefKey<bool> kPopupHeaderOverflowWrapPref = PrefKey<bool>(
+  'popup_header_overflow_wrap',
+  defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
 
 /// 额外制卡按钮的提示要不要分行写出牌组等详情（拍板台 pr5389b），默认开。持久化名冻结。
 const String kPopupMiningSchemeDetailsPrefKey = 'popup_mining_scheme_details';

@@ -615,7 +615,7 @@
   popup_find_out_of_scope: "Not in scope",
   popup_find_no_matches: "No matches",
   popup_find_folded: "{count} sections without matches",
-  popup_nav_buttons: "Show jump buttons",
+  popup_nav_buttons: "Jump buttons",
   popup_nav_prev_dictionary: "Previous dictionary",
   popup_nav_next_dictionary: "Next dictionary",
   popup_nav_prev_entry: "Previous entry",
@@ -633,5 +633,7 @@
   popup_header_button_toc: "Contents",
   popup_header_button_find: "Search definitions",
   popup_header_button_more: "More",
+  popup_header_button_settings: "Popup settings",
+  popup_mine_to_deck: "Make this card in",
   // END app-popup-toc
 };

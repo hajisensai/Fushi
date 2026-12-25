@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "ค้นหานอกแอป",
   "settings_lookup_section_popup": "ป๊อปอัป",
   "settings_lookup_section_popup_close": "การปิด",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "ตำแหน่ง",
   "settings_lookup_section_popup_scroll": "การเลื่อน",
   "settings_lookup_section_popup_size": "ขนาด",

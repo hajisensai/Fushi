@@ -49,6 +49,9 @@ enum PopupExtensionRoute {
 /// 扩展脚本由 tools/browser-extension/scripts/sync-mirrors.mjs 派生。
 /// popupHostAction = 词条头一行里宿主声明的按钮（关闭 / 后退 / 弹窗设置 / 重播……）被点了，
 /// 实参 `{action, x, y, width, height}`：槽位名与按钮的屏幕矩形。
+/// popupSettings = 弹窗内改设置：拖侧边把手存位置；应用外查词窗与扩展另用它画整页「弹窗设置」面板
+/// （请求形状见 `lookup_popup_settings_port.dart`）。扩展只在网页里的第一层给，嵌套卡片与侧栏没有自己的
+/// 尺寸盒。
 /// 原生插件的 _fushiLockBridge 握手独立于业务协议，绝不注册为业务 handler。
 enum PopupBridge {
   dictStorage(
@@ -141,6 +144,12 @@ enum PopupBridge {
     'miningSchemeDecks',
     PopupBridgeGroup.mining,
     PopupExtensionRoute.none,
+  ),
+  miningDecks('miningDecks', PopupBridgeGroup.mining, PopupExtensionRoute.none),
+  popupSettings(
+    'popupSettings',
+    PopupBridgeGroup.layout,
+    PopupExtensionRoute.content,
   ),
   minedCardAction(
     'minedCardAction',

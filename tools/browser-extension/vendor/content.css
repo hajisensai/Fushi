@@ -3890,6 +3890,13 @@
     gap: 0;
 }
 
+/* 「放不下时换第二排」：词条头下面的一排，普通内容，随正文滚走。 */
+.header-buttons.head-overflow {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    padding: 0 max(4px, calc(var(--fushi-inset) - 8px)) 0 var(--fushi-inset);
+}
+
 /* ── 按钮：静息只有图标 ── */
 .inline-action-button {
     flex: none;
@@ -4212,8 +4219,9 @@
 }
 
 /* ── 词典：同一张面上一本接一本，横线分本、竖线分列 ── */
+/* 跳转按钮一直展开时，正文在那一侧让出它的宽（popup.js __fushiNavSetGutter）。 */
 .glossary-section {
-    margin: 10px var(--fushi-inset) 0;
+    margin: 10px max(var(--fushi-inset), var(--fushi-nav-gutter-right, 0px)) 0 max(var(--fushi-inset), var(--fushi-nav-gutter-left, 0px));
 }
 
 .glossary-section > .category-body > .glossary-group + .glossary-group {
@@ -4298,7 +4306,7 @@
 
 /* 汉字卡：词条里的第一段，与词典同一套行。 */
 .kanji-card-section.glossary-group {
-    margin: 8px var(--fushi-inset) 0;
+    margin: 8px max(var(--fushi-inset), var(--fushi-nav-gutter-right, 0px)) 0 max(var(--fushi-inset), var(--fushi-nav-gutter-left, 0px));
 }
 
 .kanji-card {
@@ -4699,7 +4707,7 @@
    上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底。平时是边缘的小把手（is-folded），
    点开成细竖条。尺寸由 popup.js 的 __fushiNavLayout 写，这里分三套外观：Material = 实色，Apple = 玻璃，
    墨水屏 = 黑白实线、无动画。外层只定位，不铺底色、不挡点击；底色画在 ::before 上，命中区可以比看得见
-   的条宽（--fushi-nav-bleed）。 */
+   的条宽（往弹窗里面外扩 --fushi-nav-bleed-left / -right）。默认在右边，is-left 在左边。 */
 .fushi-nav {
     position: fixed;
     right: var(--fushi-nav-inset, 2px);
@@ -4709,6 +4717,11 @@
     writing-mode: horizontal-tb;
     pointer-events: none;
     animation: fushi-nav-in 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.fushi-nav.is-left {
+    right: auto;
+    left: var(--fushi-nav-inset, 2px);
 }
 
 /* 不平移：扩展里往右伸出滚动区会闪出一条横向滚动条。 */
@@ -4721,6 +4734,7 @@
 .fushi-nav.is-sticky {
     position: sticky;
     right: auto;
+    left: auto;
     bottom: 10px;
     height: 0;
 }
@@ -4729,6 +4743,11 @@
     position: absolute;
     right: calc(var(--fushi-nav-inset, 2px) - 10px);
     bottom: calc(var(--fushi-nav-bottom, 0px) - 10px);
+}
+
+.fushi-nav.is-sticky.is-left .fushi-nav-pill {
+    right: auto;
+    left: calc(var(--fushi-nav-inset, 2px) - 10px);
 }
 
 .fushi-nav-pill {
@@ -4747,7 +4766,7 @@
     content: "";
     position: absolute;
     z-index: -1;
-    inset: 0 0 0 var(--fushi-nav-bleed, 0px);
+    inset: 0 var(--fushi-nav-bleed-right, 0px) 0 var(--fushi-nav-bleed-left, 0px);
     box-sizing: border-box;
     border-radius: 999px;
     background-color: var(--surface-container-high);
@@ -4765,7 +4784,7 @@
     width: var(--fushi-nav-hit, 28px);
     height: var(--fushi-nav-btn, 28px);
     margin: 0;
-    padding: 0 0 0 var(--fushi-nav-bleed, 0px);
+    padding: 0 var(--fushi-nav-bleed-right, 0px) 0 var(--fushi-nav-bleed-left, 0px);
     border: 0;
     display: flex;
     align-items: center;
@@ -4780,7 +4799,7 @@
 .fushi-nav-btn::before {
     content: "";
     position: absolute;
-    inset: 0 0 0 var(--fushi-nav-bleed, 0px);
+    inset: 0 var(--fushi-nav-bleed-right, 0px) 0 var(--fushi-nav-bleed-left, 0px);
     border-radius: 999px;
     transition: background-color 0.15s ease;
 }
@@ -4828,9 +4847,19 @@
     width: calc(18 * var(--fushi-nav-unit, 1px));
     height: var(--fushi-nav-unit, 1px);
     margin: calc(4 * var(--fushi-nav-unit, 1px)) 0;
-    transform: translateX(calc(var(--fushi-nav-bleed, 0px) / 2));
+    transform: translateX(calc((var(--fushi-nav-bleed-left, 0px) - var(--fushi-nav-bleed-right, 0px)) / 2));
     background-color: currentColor;
     opacity: 0.22;
+}
+
+/* 能拖着改上下位置时，按住不滚动正文。 */
+.fushi-nav.is-draggable .fushi-nav-btn {
+    touch-action: none;
+}
+
+/* 用户不要的组。 */
+.fushi-nav [hidden] {
+    display: none !important;
 }
 
 .fushi-nav.is-row .fushi-nav-sep {
@@ -4937,6 +4966,558 @@
 
 .fushi-nav.is-eink .fushi-nav-btn:active > svg {
     transform: none;
+}
+
+/* =====================================================================
+ * 弹窗内整页的「弹窗设置」面板（popup.js 87-settings-panel.js）。
+ *
+ * 盖在词条容器上、与它同宽；词条藏起来但不销毁，容器的最小高由 popup.js 按面板垫。扩展里它与容器
+ * 是兄弟，颜色由 popup.js 抄到自己身上，外观靠自身的 is-m3e / is-apple / is-eink / is-touch。
+ * ===================================================================== */
+.fushi-settings-open > * {
+    display: none !important;
+}
+
+.fushi-settings {
+    --fushi-accent: var(--md-primary, var(--primary-color));
+    --fushi-on-accent: var(--md-on-primary, #ffffff);
+    --fushi-dim: color-mix(in srgb, var(--text-color) 72%, transparent);
+    --fushi-faint: color-mix(in srgb, var(--text-color) 58%, transparent);
+    --fushi-hair: var(--md-outline-variant, var(--outline-variant));
+    --fushi-hover: color-mix(in srgb, var(--text-color) 8%, transparent);
+    --fushi-press: color-mix(in srgb, var(--text-color) 14%, transparent);
+    --fushi-well: color-mix(in srgb, var(--text-color) 6%, transparent);
+    --fushi-head-motion: 150ms cubic-bezier(0.2, 0, 0, 1);
+    --fushi-head-button: 36px;
+    --fushi-set-control: 36px;
+    --fushi-set-radius: 14px;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    box-sizing: border-box;
+    padding: 0 16px 12px;
+    color: var(--text-color);
+    background: var(--background-color);
+    font-size: 14px;
+    line-height: 1.45;
+    direction: ltr;
+    writing-mode: horizontal-tb;
+    -webkit-user-select: none;
+    user-select: none;
+    animation: fushi-settings-in 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes fushi-settings-in {
+    from { opacity: 0; transform: translateY(8px); }
+}
+
+.fushi-settings.is-touch {
+    --fushi-head-button: 44px;
+    --fushi-set-control: 44px;
+}
+
+.fushi-settings-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 48px;
+    margin: 0 -8px;
+    background: var(--background-color);
+}
+
+.fushi-settings-title {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.fushi-settings-seg {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border-radius: calc(var(--fushi-set-radius) + 3px);
+    background: var(--fushi-well);
+}
+
+.fushi-settings-opt {
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    min-height: var(--fushi-set-control);
+    padding: 4px 12px;
+    border: 0;
+    border-radius: var(--fushi-set-radius);
+    background: transparent;
+    color: var(--fushi-dim);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color var(--fushi-head-motion), border-radius var(--fushi-head-motion), color var(--fushi-head-motion);
+}
+
+.fushi-settings-opt:hover {
+    background: var(--fushi-hover);
+}
+
+.fushi-settings-opt[aria-selected="true"],
+.fushi-settings-opt[aria-checked="true"] {
+    background: var(--fushi-accent);
+    color: var(--fushi-on-accent);
+    font-weight: 600;
+}
+
+.fushi-settings :is(button, input):focus-visible {
+    outline: 2px solid var(--fushi-accent);
+    outline-offset: 2px;
+}
+
+.fushi-settings-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--fushi-hair);
+}
+
+.fushi-settings-row.is-switch,
+.fushi-settings-row.is-stepper {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.fushi-settings-label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.fushi-settings-label.has-value {
+    display: grid;
+    grid-template-columns: 1fr auto;
+}
+
+.fushi-settings-label.has-value > .fushi-settings-hint {
+    grid-column: 1 / -1;
+}
+
+.fushi-settings-hint {
+    color: var(--fushi-faint);
+    font-size: 12px;
+}
+
+.fushi-settings-value {
+    color: var(--fushi-dim);
+    font-variant-numeric: tabular-nums;
+}
+
+.fushi-settings-switch {
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
+    width: 50px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 15px;
+    background: color-mix(in srgb, var(--text-color) 22%, transparent);
+    cursor: pointer;
+    transition: background-color var(--fushi-head-motion);
+}
+
+/* 看得见的开关矮于触屏命中区，命中区往上下隐形外扩。 */
+.fushi-settings-switch::after {
+    content: '';
+    position: absolute;
+    inset: -7px 0;
+}
+
+.fushi-settings-switch::before {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: transform var(--fushi-head-motion);
+}
+
+.fushi-settings-switch[aria-checked="true"] {
+    background: var(--fushi-accent);
+}
+
+.fushi-settings-switch[aria-checked="true"]::before {
+    transform: translateX(20px);
+}
+
+.fushi-settings-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: var(--fushi-set-control);
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+}
+
+.fushi-settings-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(to right, var(--fushi-accent) var(--fill, 0%), color-mix(in srgb, var(--text-color) 18%, transparent) var(--fill, 0%));
+}
+
+.fushi-settings-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    margin-top: -7px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--fushi-accent);
+}
+
+.fushi-settings-range::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(to right, var(--fushi-accent) var(--fill, 0%), color-mix(in srgb, var(--text-color) 18%, transparent) var(--fill, 0%));
+}
+
+.fushi-settings-range::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--fushi-accent);
+}
+
+.fushi-settings-stepper {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+}
+
+.fushi-settings-stepper > .fushi-settings-value {
+    min-width: 56px;
+    text-align: center;
+}
+
+.fushi-settings-zones {
+    display: grid;
+    gap: 8px;
+    margin: 10px 0 4px;
+}
+
+.fushi-settings-zone {
+    padding: 10px 12px 12px;
+    border-radius: var(--fushi-set-radius);
+    background: var(--fushi-well);
+}
+
+.fushi-settings-zone-name {
+    margin-bottom: 6px;
+    color: var(--fushi-dim);
+    font-size: 12px;
+}
+
+.fushi-settings-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: var(--fushi-set-control);
+}
+
+.fushi-settings-chip {
+    box-sizing: border-box;
+    min-height: var(--fushi-set-control);
+    padding: 4px 12px;
+    border: 1px solid var(--fushi-hair);
+    border-radius: calc(var(--fushi-set-control) / 2);
+    background: var(--background-color);
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    cursor: grab;
+    touch-action: none;
+    transition: background-color var(--fushi-head-motion);
+}
+
+.fushi-settings-chip:hover {
+    background: color-mix(in srgb, var(--text-color) 6%, var(--background-color));
+}
+
+.fushi-settings-chip.is-dragging {
+    position: relative;
+    z-index: 3;
+    cursor: grabbing;
+    pointer-events: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
+}
+
+.fushi-settings-drop {
+    align-self: stretch;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--fushi-accent);
+}
+
+.fushi-settings-preview {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    padding: 12px 0 8px;
+}
+
+.fushi-settings-screen {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--fushi-hair);
+    border-radius: 8px;
+    background: var(--fushi-well);
+}
+
+.fushi-settings-word,
+.fushi-settings-mini {
+    position: absolute;
+    box-sizing: border-box;
+}
+
+.fushi-settings-word {
+    border-radius: 1px;
+    background: color-mix(in srgb, var(--fushi-accent) 50%, transparent);
+}
+
+.fushi-settings-mini {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    border: 1px solid var(--fushi-accent);
+    border-radius: 5px;
+    background: var(--background-color);
+}
+
+.fushi-settings-mini i {
+    display: block;
+    height: 2px;
+    border-radius: 1px;
+    background: color-mix(in srgb, var(--text-color) 26%, transparent);
+}
+
+.fushi-settings-mini i + i {
+    margin-top: 3px;
+}
+
+.fushi-settings-mini-head {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.fushi-settings-mini-head > i + i {
+    margin-top: 0;
+}
+
+.fushi-settings-mini-head > .is-word {
+    width: 26%;
+    height: 5px;
+    margin-right: auto;
+    background: color-mix(in srgb, var(--text-color) 70%, transparent);
+}
+
+.fushi-settings-mini-head > .is-button {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+}
+
+.fushi-settings-mini-body {
+    display: flex;
+    flex: 1;
+    gap: 5px;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.fushi-settings-mini-body > span {
+    flex: 1;
+}
+
+.fushi-settings-mini-body i:last-child {
+    width: 60%;
+}
+
+.fushi-settings-mini-nav {
+    position: absolute;
+    right: 1px;
+    width: 3px;
+    height: 12%;
+    border-radius: 2px;
+    background: var(--fushi-accent);
+    transform: translateY(-50%);
+}
+
+.fushi-settings-mini-nav.is-left {
+    right: auto;
+    left: 1px;
+}
+
+.fushi-settings-mini-nav.is-open {
+    width: 5px;
+    height: 42%;
+}
+
+.fushi-settings-grip {
+    position: absolute;
+    right: -20px;
+    bottom: -20px;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: nwse-resize;
+    touch-action: none;
+}
+
+.fushi-settings.is-touch .fushi-settings-grip {
+    right: -22px;
+    bottom: -22px;
+    width: 44px;
+    height: 44px;
+}
+
+.fushi-settings-grip::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 10px;
+    height: 10px;
+    margin: -9px 0 0 -9px;
+    border-radius: 50%;
+    background: var(--fushi-accent);
+}
+
+/* Fushi（M3 Expressive）：选中的一段收圆成胶囊，按下变形，弹簧动效。 */
+.fushi-settings.is-m3e {
+    --fushi-set-radius: 18px;
+    --fushi-well: var(--md-surface-container-high, var(--surface-container-high));
+    --fushi-head-motion: 350ms cubic-bezier(0.42, 1.67, 0.21, 0.90);
+}
+
+.fushi-settings.is-m3e .fushi-settings-opt {
+    border-radius: 10px;
+}
+
+.fushi-settings.is-m3e .fushi-settings-opt[aria-selected="true"],
+.fushi-settings.is-m3e .fushi-settings-opt[aria-checked="true"] {
+    border-radius: calc(var(--fushi-set-control) / 2);
+}
+
+.fushi-settings.is-m3e :is(.fushi-settings-opt, .fushi-settings-chip):active {
+    border-radius: 8px;
+}
+
+/* Apple：分段是浮起的白块，开关走系统绿，行与行之间细分隔线。 */
+.fushi-settings.is-apple {
+    --fushi-accent: var(--md-primary, #007aff);
+    --fushi-dim: color-mix(in srgb, var(--text-color) 60%, transparent);
+    --fushi-hair: rgba(60, 60, 67, 0.2);
+    --fushi-well: rgba(118, 118, 128, 0.12);
+    --fushi-set-radius: 9px;
+    --fushi-head-motion: 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.fushi-settings.is-apple[data-theme="dark"] {
+    --fushi-hair: rgba(84, 84, 88, 0.6);
+    --fushi-well: rgba(118, 118, 128, 0.24);
+}
+
+.fushi-settings.is-apple .fushi-settings-opt[aria-selected="true"],
+.fushi-settings.is-apple .fushi-settings-opt[aria-checked="true"] {
+    background: #ffffff;
+    color: #000000;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+
+.fushi-settings.is-apple[data-theme="dark"] .fushi-settings-opt[aria-selected="true"],
+.fushi-settings.is-apple[data-theme="dark"] .fushi-settings-opt[aria-checked="true"] {
+    background: #636366;
+    color: #ffffff;
+}
+
+.fushi-settings.is-apple .fushi-settings-switch[aria-checked="true"] {
+    background: #34c759;
+}
+
+.fushi-settings.is-apple .fushi-settings-range::-webkit-slider-thumb {
+    background: #ffffff;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
+}
+
+/* 墨水屏：黑白实线，选中整块反色，没有动画。 */
+.fushi-settings.is-eink {
+    --fushi-accent: var(--text-color);
+    --fushi-on-accent: var(--background-color);
+    --fushi-dim: var(--text-color);
+    --fushi-faint: var(--text-color);
+    --fushi-hair: var(--text-color);
+    --fushi-hover: transparent;
+    --fushi-press: transparent;
+    --fushi-well: transparent;
+    --fushi-set-radius: 0px;
+}
+
+.fushi-settings.is-eink :is(.fushi-settings-seg, .fushi-settings-zone) {
+    border: 1px solid var(--text-color);
+}
+
+.fushi-settings.is-eink :is(.fushi-settings-chip, .fushi-settings-screen, .fushi-settings-mini) {
+    border-radius: 0;
+}
+
+.fushi-settings.is-eink .fushi-settings-switch {
+    border: 1px solid var(--text-color);
+    background: var(--background-color);
+}
+
+.fushi-settings.is-eink .fushi-settings-switch::before {
+    top: 2px;
+    left: 2px;
+    background: var(--text-color);
+}
+
+.fushi-settings.is-eink .fushi-settings-switch[aria-checked="true"] {
+    background: var(--text-color);
+}
+
+.fushi-settings.is-eink .fushi-settings-switch[aria-checked="true"]::before {
+    background: var(--background-color);
+}
+
+.fushi-settings.is-eink .fushi-settings-chip.is-dragging {
+    box-shadow: none;
+}
+
+.fushi-settings.is-eink .fushi-settings-range::-webkit-slider-runnable-track {
+    background: linear-gradient(to bottom, transparent 2px, var(--text-color) 2px, var(--text-color) 4px, transparent 4px);
+}
+
+.fushi-settings.is-eink,
+.fushi-settings.is-eink *,
+.fushi-settings.no-motion,
+.fushi-settings.no-motion * {
+    animation: none;
+    transition: none;
 }
 
 /* ── theme.css tokens, re-rooted to the in-page hosts (generated; edit theme.css) ── */

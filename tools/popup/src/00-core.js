@@ -3563,14 +3563,21 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
 // 反馈 E0sdqm4h-F / PR #2980 审查：已制卡 ✓ 的「管理」手势（右键 / 长按 / 菜单键，手势本身
 // 见 bindPopupSecondaryActionTriggers）永远弹覆写 / 新增 / 查看的选择单。单击在「允许重复」
 // 开着时直接新增，覆写指定旧卡 / 查看就只剩这条入口，所以它对所有宿主、不论设置都在。
-// 未制卡（+）时不拦，原生菜单照常——除了带详情的方案按钮的**触屏**长按（拍板台 pr5389b）：
-// 触屏没有悬停，长按把「这颗按钮做什么」的提示钉住，松手不制卡，再点一下才制。
+// 未制卡时：一键「+」打开制卡菜单（牌组 / 制卡方案 / 高级制卡，85-mine-menu.js）；带详情的方案
+// 按钮的**触屏**长按（拍板台 pr5389b）把「这颗按钮做什么」的提示钉住——触屏没有悬停——松手不制卡，
+// 再点一下才制。都给不出时不拦，原生菜单照常。
 function bindMinedCardManageTriggers(button, openManage) {
     const touch = (e) => !!e && (e.pointerType === 'touch' || e.pointerType === 'pen');
+    const mined = () => button.dataset.mined === '1';
+    const hasMenu = () => button.classList.contains('mine-button') && __fushiMineMenuAvailable(button);
     bindPopupSecondaryActionTriggers(button, {
-        isActive: (e) => (button.dataset.mined === '1' && button.dataset.mining !== '1') ||
-            (button.dataset.mining !== '1' && touch(e) && __fushiTipDetailsOf(button) !== null),
-        open: () => (button.dataset.mined === '1' ? openManage() : __fushiShowButtonTip(button, { pinned: true })),
+        isActive: (e) => button.dataset.mining !== '1' &&
+            (mined() || hasMenu() || (touch(e) && __fushiTipDetailsOf(button) !== null)),
+        isOpen: () => __fushiMineMenuIsOpen(button),
+        open: () => {
+            if (mined()) return openManage();
+            return hasMenu() ? __fushiOpenMineMenu(button) : __fushiShowButtonTip(button, { pinned: true });
+        },
     });
 }
 
@@ -8826,7 +8833,8 @@ var __fushiMenuRoomPx = 0;
 function __fushiReserveMenuRoom(px) {
     const container = __fushiContainer();
     if (!container || !container.style) return;
-    const next = px > 0 ? Math.max(__fushiMenuRoomPx, Math.ceil(px)) : 0;
+    // 「弹窗设置」面板开着时，它自己的高是底线：面板里的菜单关掉不能把面板下半截缩没了。
+    const next = px > 0 ? Math.max(__fushiMenuRoomPx, Math.ceil(px)) : Math.ceil(__fushiSettingsRoom());
     if (next === __fushiMenuRoomPx) return;
     __fushiMenuRoomPx = next;
     container.style.minHeight = next ? next + 'px' : '';
@@ -9466,6 +9474,7 @@ function createEntryHeader(entry, idx) {
             // meaningful when the word is the current latest-mined card.
             const latest = isMined && isLatestEditable(expression, reading, slot);
             mineButton.dataset.mined = isMined ? '1' : '';
+            if (!scheme) __fushiMarkMineMenu(mineButton);
             mineButton.dataset.latest = latest ? '1' : '';
             // TODO-1325 还原：应用户要求，制卡按钮回到 ✓✓↩ 文本标记（+ 可制卡 /
             // ✓ 已制卡 / ✓↩ 最新可改），不再走 SVG 图标（audio/favorite 等其余按钮保留 SVG）。
@@ -9854,6 +9863,10 @@ function createEntryHeader(entry, idx) {
             mineButton.dataset.miningSlot = scheme.slot;
             uiText(mineButton);
             if (__fushiPopupReducedMotion()) mineButton.classList.add('no-motion');
+        } else {
+            if (advancedMiningAvailable()) mineButton.__fushiOpenAdvanced = () => openAdvancedMiningDialog(mineButton, slot);
+            // 方案按钮随后才挂进来，等这一行装好再算。
+            Promise.resolve().then(() => __fushiMarkMineMenu(mineButton));
         }
         // Lookup-time detection: query Anki's real card existence for THIS word as
         // the popup renders it, and set the accurate 已制卡 ✓ / 可制卡 + state.
@@ -12406,6 +12419,7 @@ window.__fushiPendingScrollTop = 0;
 // 与待恢复位，否则上一次在途的 rAF / pending 会在归零后把页面又滚回去。
 window.__fushiResetPopupScroll = function() {
     popupWheelEaseStop();
+    __fushiCloseSettings();
     // 新会话也关上一会话的放大图：同词重查 / app 外根 iframe 复用时内容不变、不走
     // renderPopup，灯箱（挂在词条容器之外）否则一直盖在新会话上（反馈 GmLVWNpQKc）。
     closeImageLightbox();
@@ -13436,11 +13450,14 @@ function isCoarsePointerType() {
 // 视口感知的有效列数（单一真值来源）：min(用户设置 --dict-columns, 每列 ≥DICT_COLUMN_MIN_WIDTH
 // px 装得下的列数)。CSS grid 经 --dict-columns-effective 消费、masonry 经 dictColumns() 消费，
 // 两者都走此函数——绝不再分叉（历史上 masonry 漏了视口收敛，自动调整对方框布局不生效）。
+function __fushiDictColumnFloor() {
+    return isCoarsePointerType() ? DICT_COLUMN_MIN_WIDTH * 1.5 : DICT_COLUMN_MIN_WIDTH;
+}
 function effectiveDictColumns() {
     // 整条阅读一次只有一本词典的一条，不分列。
     if (__fushiArticleState()) return 1;
     // 报告 #1295：coarse 不再「一律单列」，改为提高单列门槛（见上方注释）。
-    const colFloor = isCoarsePointerType() ? DICT_COLUMN_MIN_WIDTH * 1.5 : DICT_COLUMN_MIN_WIDTH;
+    const colFloor = __fushiDictColumnFloor();
     let configured = 1;
     try {
         // BUG-3274：宿主把 --dict-columns 写在 documentElement 的内联样式上，先读内联值；

@@ -23,6 +23,7 @@ import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
+import 'package:fushi/src/lookup/lookup_popup_settings_port.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
@@ -33,6 +34,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/mining/popup_mining_decks.dart';
 import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
     show popupMiningSchemeDecksBridgeReply;
 import 'package:fushi/src/models/app_model.dart';
@@ -116,6 +118,8 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.mineEntry ||
     PopupBridge.duplicateCheck ||
     PopupBridge.miningSchemeDecks ||
+    PopupBridge.miningDecks ||
+    PopupBridge.popupSettings ||
     PopupBridge.srsTermStatus ||
     PopupBridge.kanjiStrokes ||
     PopupBridge.srsTermStatusBatch ||
@@ -198,6 +202,9 @@ bool maybeHandleOverlayDeferredBridge({
   Future<bool> Function(bool active)? cardTextInput,
   VoidCallback? onMineAccepted,
   OverlayLookupMined? onLookupMined,
+  LookupPopupSettingsSurface settingsSurface =
+      LookupPopupSettingsSurface.overlay,
+  VoidCallback? onSettingsChanged,
 }) {
   if (handler == null) return false;
   switch (handler) {
@@ -300,6 +307,46 @@ bool maybeHandleOverlayDeferredBridge({
                 ),
           fallback: null,
         ),
+      );
+      return true;
+    // 长按 / 右键「＋」的菜单里可选的牌组（与 app 内弹窗同一份回包）。
+    case PopupBridge.miningDecks:
+      unawaited(
+        _resolveBridgeValue(
+          message,
+          resolveBridge,
+          () async => model == null
+              ? null
+              : await popupMiningDecksBridgeReply(
+                  repository: model.miningAnkiRepository,
+                  destination: model.miningDestination,
+                  srsDestination: model.srsMiningDestination,
+                ),
+          fallback: null,
+        ),
+      );
+      return true;
+    // 弹窗里的「弹窗设置」面板与拖侧边把手：读写同一份设置，写完 [onSettingsChanged] 重渲，
+    // 打开着的卡立刻跟着变（popup.js 开着面板时重渲不丢滚动位置）。
+    case PopupBridge.popupSettings:
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () async {
+          final Object? args = message['args'];
+          final Object? request = args is List && args.isNotEmpty
+              ? args.first
+              : null;
+          final LookupPopupSettingsHandler? settings =
+              lookupPopupSettingsHandler;
+          if (settings == null || request is! Map) return null;
+          final Map<String, Object?>? reply = await settings(
+            request.cast<String, Object?>(),
+            settingsSurface,
+          );
+          if (reply != null && request['op'] == 'write') {
+            onSettingsChanged?.call();
+          }
+          return reply;
+        }, fallback: null),
       );
       return true;
     case PopupBridge.duplicateCheck:

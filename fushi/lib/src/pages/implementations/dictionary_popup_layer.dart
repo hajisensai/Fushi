@@ -1314,6 +1314,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onSetSentenceContext,
     this.onClearSentenceDraft,
     this.onOpenAdvancedMining,
+    this.miningDeckChoice = true,
     this.browseBridge,
     this.onOpenInBrowse,
     this.crossAppAudio,
@@ -1499,6 +1500,9 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 「高级制卡」：弹窗点某词条「高级制卡」→ 宿主弹 app 原生顶层对话框。透传给 webview；
   /// null 时弹窗不渲染该按钮（宿主只在制卡模块开着时接线）。
   final OpenAdvancedMiningCallback? onOpenAdvancedMining;
+
+  /// 长按 / 右键「＋」时能不能给这一张另选牌组。卡制到别的设备上时列不出那边的牌组，为 false。
+  final bool miningDeckChoice;
 
   /// 词典翻阅的桥，组成 [AppPopupBridgeHost.browse]（宿主有翻阅时卡头画
   /// 「在 X 中翻阅」）。
@@ -2005,6 +2009,7 @@ class DictionaryPopupLayer extends StatelessWidget {
                     onQueueOverwrite: onQueueOverwrite,
                     onOpenInAnki: onOpenInAnki,
                     onOpenAdvancedMining: onOpenAdvancedMining,
+                    deckChoice: miningDeckChoice,
                   ),
             favorites: onFavoriteEntry == null && onFavoriteCheck == null
                 ? null

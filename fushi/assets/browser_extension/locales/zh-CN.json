@@ -589,7 +589,7 @@
   "popup_find_out_of_scope": "不在范围内",
   "popup_find_no_matches": "无结果",
   "popup_find_folded": "{count} 段无命中",
-  "popup_nav_buttons": "显示跳转按钮",
+  "popup_nav_buttons": "跳转按钮",
   "popup_nav_prev_dictionary": "上一本词典",
   "popup_nav_next_dictionary": "下一本词典",
   "popup_nav_prev_entry": "上一个词条",
@@ -606,5 +606,7 @@
   "popup_header_button_advanced": "高级制卡",
   "popup_header_button_toc": "目录",
   "popup_header_button_find": "搜索释义",
-  "popup_header_button_more": "更多"
+  "popup_header_button_more": "更多",
+  "popup_header_button_settings": "弹窗设置",
+  "popup_mine_to_deck": "这张卡制到"
 }

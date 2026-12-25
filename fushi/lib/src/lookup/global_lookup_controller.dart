@@ -38,6 +38,7 @@ import 'package:fushi/src/lookup/source_lookup_strip.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show linuxSessionIsX11;
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
+import 'package:fushi/src/lookup/lookup_popup_settings_port.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
@@ -2874,6 +2875,10 @@ class GlobalLookupController {
         _currentHostModule,
       ),
       onLookupMined: _lookupMinedFor(_lookupEventKeyForMessage(message)),
+      settingsSurface: GlobalLookupChannel.currentRoute.source == 'galCard'
+          ? LookupPopupSettingsSurface.gameCard
+          : LookupPopupSettingsSurface.overlay,
+      onSettingsChanged: () => unawaited(_renderStack()),
     )) {
       return;
     }

@@ -589,7 +589,7 @@
   "popup_find_out_of_scope": "Ngoài phạm vi",
   "popup_find_no_matches": "Không có kết quả khớp",
   "popup_find_folded": "{count} phần không có kết quả khớp",
-  "popup_nav_buttons": "Show jump buttons",
+  "popup_nav_buttons": "Jump buttons",
   "popup_nav_prev_dictionary": "Previous dictionary",
   "popup_nav_next_dictionary": "Next dictionary",
   "popup_nav_prev_entry": "Previous entry",
@@ -606,5 +606,7 @@
   "popup_header_button_advanced": "Advanced mining",
   "popup_header_button_toc": "Mục lục",
   "popup_header_button_find": "Search definitions",
-  "popup_header_button_more": "More"
+  "popup_header_button_more": "More",
+  "popup_header_button_settings": "Popup settings",
+  "popup_mine_to_deck": "Make this card in"
 }

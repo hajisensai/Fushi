@@ -318,4 +318,70 @@ void main() {
     expect(find.text(t.reader_theme), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('「查词」页顶上钉着弹窗预览，往下滚也不走，小节里不再重复一份', (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final FushiDatabase db = FushiDatabase.forTesting(
+      DatabaseConnection(NativeDatabase.memory()),
+    );
+    final AppModel model = await _testAppModel(tester, db);
+    final ReaderSettings? previous = ReaderFushiSource.readerSettings;
+    ReaderFushiSource.readerSettings = ReaderSettings(db)
+      ..applyPrefsSnapshot(const <String, String>{});
+    addTearDown(() => ReaderFushiSource.readerSettings = previous);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          builder: (BuildContext context, Widget? child) =>
+              LegacyDesignCompatibility(child: child!),
+          home: Scaffold(
+            body: Consumer(
+              builder: (BuildContext context, WidgetRef ref, _) =>
+                  ReaderQuickSettingsSheet(
+                    controller: null,
+                    toc: const [],
+                    readerProgress: const (1, 3),
+                    onJumpSection: (_, __) async {},
+                    onExitReader: () {},
+                    ref: ref,
+                    isFushiReader: true,
+                    presentation:
+                        ReaderQuickSettingsPresentation.sideSheetAppearance,
+                    onStyleChanged: () async {},
+                    onThemeChanged: () async {},
+                  ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final Finder page = find.byKey(
+      const PageStorageKey<String>('fushi_side_sheet_tab_lookup'),
+    );
+    final Finder tab = find.descendant(
+      of: find.byKey(const ValueKey<String>('fushi_side_sheet_tabs')),
+      matching: find.text(t.settings_destination_lookup),
+    );
+    await tester.ensureVisible(tab);
+    await tester.pumpAndSettle();
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    expect(page, findsOneWidget);
+    final Finder preview = find.byKey(
+      const ValueKey<String>('lookup_popup_size_preview'),
+    );
+    expect(preview, findsOneWidget);
+    final Rect before = tester.getRect(preview);
+    await tester.drag(page, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(preview), before);
+    expect(tester.takeException(), isNull);
+  });
 }

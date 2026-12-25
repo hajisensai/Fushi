@@ -272,7 +272,7 @@
 
   // 词条头那一行与「⋯」菜单的按钮文案：popup.js 经 __fushiHeadLabel 读 window.__fushiHeaderLabels。
   // app 内由 popup_settings_injection.dart 的 popupHeadLabels() 注入；扩展没有的宿主控件（关闭 /
-  // 前进后退 / 字号 / 弹窗设置）不列。派生方式同上。
+  // 前进后退 / 字号）不列。派生方式同上。
   var POPUP_HEAD_KEYS = {
     favorite: 'popup_header_button_favorite',
     srs: 'popup_header_button_srs',
@@ -284,6 +284,8 @@
     toc: 'popup_header_button_toc',
     find: 'popup_header_button_find',
     more: 'popup_header_button_more',
+    settings: 'popup_header_button_settings',
+    mineTo: 'popup_mine_to_deck',
   };
   if (typeof window !== 'undefined' && g === window) {
     var headLabels = {};

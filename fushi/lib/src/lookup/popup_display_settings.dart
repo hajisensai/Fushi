@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -41,6 +42,32 @@ const List<PopupSetting<Object>> kPopupDisplaySettings = <PopupSetting<Object>>[
     read: _popupNavButtons,
   ),
   PopupSetting<bool>(
+    jsGlobal: 'popupNavAlwaysOpen',
+    themeKey: '--fushi-popup-nav-open',
+    read: _popupNavAlwaysOpen,
+  ),
+  PopupSetting<bool>(
+    jsGlobal: 'popupNavLeft',
+    themeKey: '--fushi-popup-nav-left',
+    read: _popupNavLeft,
+  ),
+  PopupSetting<int>(
+    jsGlobal: 'popupNavPosition',
+    themeKey: '--fushi-popup-nav-position',
+    read: _popupNavPosition,
+  ),
+  // 下发「不要的组」而不是「要的组」：旧 app 不下发时扩展照旧画全部三组。
+  PopupSetting<List<String>>(
+    jsGlobal: 'popupNavHiddenGroups',
+    themeKey: '--fushi-popup-nav-hidden',
+    read: _popupNavHiddenGroups,
+  ),
+  PopupSetting<bool>(
+    jsGlobal: 'popupHeaderOverflowWrap',
+    themeKey: '--fushi-popup-head-wrap',
+    read: _popupHeaderOverflowWrap,
+  ),
+  PopupSetting<bool>(
     jsGlobal: 'collapseDictionaries',
     themeKey: '--fushi-collapse-dicts',
     read: _collapseDictionaries,
@@ -77,6 +104,15 @@ const List<PopupSetting<Object>> kPopupDisplaySettings = <PopupSetting<Object>>[
   ),
 ];
 
+/// 改了只需重排、不用重建词条的几项：打开着的弹窗换这些值时不重渲染（拖跳转按钮不闪）。
+const Set<String> kPopupLayoutOnlyGlobals = <String>{
+  'popupNavButtons',
+  'popupNavAlwaysOpen',
+  'popupNavLeft',
+  'popupNavPosition',
+  'popupNavHiddenGroups',
+};
+
 bool _deduplicatePitchAccents(PreferencesRepository p, List<Dictionary> _) =>
     p.deduplicatePitchAccents;
 bool _harmonicFrequency(PreferencesRepository p, List<Dictionary> _) =>
@@ -85,6 +121,21 @@ bool _showExpressionTags(PreferencesRepository p, List<Dictionary> _) =>
     p.showExpressionTags;
 bool _popupNavButtons(PreferencesRepository p, List<Dictionary> _) =>
     p.popupNavButtons;
+bool _popupNavAlwaysOpen(PreferencesRepository p, List<Dictionary> _) =>
+    p.popupNavDisplay == PopupNavDisplay.open;
+bool _popupNavLeft(PreferencesRepository p, List<Dictionary> _) =>
+    p.popupNavLeft;
+int _popupNavPosition(PreferencesRepository p, List<Dictionary> _) =>
+    p.popupNavPosition;
+List<String> _popupNavHiddenGroups(
+  PreferencesRepository p,
+  List<Dictionary> _,
+) => <String>[
+  for (final PopupNavGroup group in PopupNavGroup.values)
+    if (!p.popupNavGroupEnabled(group)) group.wire,
+];
+bool _popupHeaderOverflowWrap(PreferencesRepository p, List<Dictionary> _) =>
+    p.popupHeaderOverflowWrap;
 bool _collapseDictionaries(PreferencesRepository p, List<Dictionary> _) =>
     p.collapseDictionaries;
 bool _compactGlossaries(PreferencesRepository p, List<Dictionary> _) =>
@@ -150,6 +201,14 @@ final class PopupDisplaySnapshot {
   final List<_DisplayValue> _entries;
   Iterable<Object> get memoValues =>
       _entries.map((_DisplayValue entry) => entry.value);
+
+  /// 决定词条长什么样的那几项（去掉 [kPopupLayoutOnlyGlobals]）。
+  Iterable<Object> get contentValues => _entries
+      .where(
+        (_DisplayValue entry) =>
+            !kPopupLayoutOnlyGlobals.contains(entry.setting.jsGlobal),
+      )
+      .map((_DisplayValue entry) => entry.value);
 
   String get injectionJs => <String>[
     for (final _DisplayValue entry in _entries)

@@ -69,6 +69,17 @@ class FakeStyle {
     this.priorities.set(name, String(priority));
   }
 
+  getPropertyValue(name) {
+    return typeof this[name] === 'string' ? this[name] : '';
+  }
+
+  removeProperty(name) {
+    const old = this.getPropertyValue(name);
+    delete this[name];
+    this.priorities.delete(name);
+    return old;
+  }
+
   getPropertyPriority(name) {
     return this.priorities.get(name) ?? '';
   }
@@ -3316,7 +3327,8 @@ async function testManageGestureIgnoredOnUnminedButton() {
     stopPropagation() {},
   });
   await flush();
-  assert.equal(prevented, false, 'a "+" keeps the native context menu');
+  // 没制过卡的「＋」次级手势归长按菜单（牌组 / 方案 / 高级制卡）；覆写 / 新增菜单不出来。
+  assert.equal(prevented, true, 'the "+" menu owns the secondary gesture');
   assert.equal(calls.findMinedMatches.length, 0);
 }
 
