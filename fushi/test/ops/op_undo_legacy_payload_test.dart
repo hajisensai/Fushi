@@ -60,7 +60,7 @@ const Map<String, Map<String, Object?>> _legacyFamilies =
     };
 
 /// 各操作遇到升级前载荷时的结论表（操作 id → 载荷形状 → 结论）。只在本文件用
-/// `FUSHI_OP_UNDO_LEGACY_WRITE=1 dart tool/heavy.dart --here=write-baseline -- flutter test
+/// `FUSHI_OP_UNDO_LEGACY_WRITE=1 dart tool/heavy.dart -- flutter test
 /// test/ops/op_undo_legacy_payload_test.dart --no-pub` 重写。
 const String _goldenPath = 'test/ops/goldens/op_undo_legacy_payload.json';
 

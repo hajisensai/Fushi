@@ -1,10 +1,13 @@
 // Which heavy commands tool/heavy.dart hands to the other machines
 // (tool/test_flow/heavy_offload.dart).
 
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/heavy_offload.dart';
+import '../../tool/worktree_seed/test_kernel_seed.dart' show kTestSeedEntryRel;
 
 const String _flutter = r'D:\flutter_sdk\flutter_3.47.6\bin\flutter.bat';
 const String _dart = r'D:\flutter_sdk\flutter_3.47.6\bin\dart.bat';
@@ -602,18 +605,96 @@ void main() {
     });
   });
 
-  test('staying on this machine takes a reason (BUG-6499)', () {
-    String? why(List<String> own, [String? env]) =>
-        heavyHereWhy(own, <String, String>{'FUSHI_HEAVY_OFFLOAD': ?env});
-    expect(why(const <String>[]), isNull);
-    expect(why(const <String>['--no-cache'], 'on'), isNull);
-    expect(why(const <String>['--here']), '');
-    expect(why(const <String>['--here=']), '');
-    expect(why(const <String>[], 'OFF'), '');
-    expect(why(const <String>[], 'off:'), '');
-    expect(why(const <String>['--here=baseline']), 'baseline');
-    expect(why(const <String>['--here'], 'off:seed'), 'seed');
-    expect(why(const <String>['--here=baseline'], 'off:seed'), 'baseline');
+  group('a test stays on this machine by what it says itself (BUG-6499)', () {
+    HeavyOffload? envPlan(
+      List<String> command,
+      Map<String, String> env, {
+      String where = 'fushi',
+      List<String>? why,
+    }) => planHeavyOffload(
+      command,
+      where: where,
+      cwd: 'C:/repo/$where',
+      checkOnly: false,
+      exists: (String p) => true,
+      envReadHere: () =>
+          heavyEnvReadHere(env, (String n) => n != 'FUSHI_ONLY_A_TOOL_READS'),
+      whyHere: why?.add,
+    );
+    const List<String> app = <String>['flutter', 'test', 'test/a_test.dart'];
+
+    test('a variable the tests read keeps it, and is named', () {
+      for (final MapEntry<String, String> e in <String, String>{
+        'FUSHI_OP_WIRE_SNAPSHOT_WRITE': '1',
+        'SRS_STUDY_VECTORS_WRITE': '1',
+        'FUSHI_SRS_REAL_DB': 'D:/db',
+        // 0 is a choice too (the release library).
+        'FUSHI_FSRS_ID_AUDIT': '0',
+      }.entries) {
+        final List<String> why = <String>[];
+        expect(
+          envPlan(app, <String, String>{e.key: e.value}, why: why),
+          isNull,
+          reason: e.key,
+        );
+        expect(why.single, contains(e.key));
+      }
+      expect(
+        envPlan(
+          <String>['bash', 'tool/rust_test.sh', 'fushi_fsrs'],
+          <String, String>{'FUSHI_SRS_REAL_DB': 'D:/db'},
+          where: '',
+        ),
+        isNull,
+      );
+    });
+
+    test('nothing else does', () {
+      for (final Map<String, String> env in <Map<String, String>>[
+        <String, String>{},
+        <String, String>{'PATH': '/bin', 'TEMP': 'C:/t'},
+        <String, String>{'FUSHI_SRS_REAL_DB': ''},
+        <String, String>{'FUSHI_ONLY_A_TOOL_READS': '1'},
+        <String, String>{
+          'FUSHI_HEAVY_OFFLOAD': 'off',
+          'FUSHI_DIST_CONFIG': 'x.json',
+        },
+      ]) {
+        expect(envPlan(app, env), isA<HeavyOffloadTest>(), reason: '$env');
+      }
+      // An analyze reads no variable.
+      expect(
+        envPlan(
+          <String>['flutter', 'analyze'],
+          <String, String>{'FUSHI_SRS_REAL_DB': 'D:/db'},
+        ),
+        isA<HeavyOffloadAnalyze>(),
+      );
+    });
+
+    test('which variables the tests read comes from the checkout', () {
+      final String root = Directory.current.parent.path;
+      expect(heavySourcesRead(root, 'FUSHI_SRS_REAL_DB'), isTrue);
+      expect(heavySourcesRead(root, 'FUSHI_OP_WIRE_SNAPSHOT_WRITE'), isTrue);
+      // The gate sets it for all it runs: it must not keep the gate here.
+      expect(heavySourcesRead(root, 'FUSHI_SCHED_NO_CLOUD'), isFalse);
+      expect(
+        heavySourcesRead(root, 'FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE'),
+        isFalse,
+      );
+    });
+
+    test('the compile cache seed is no test/ path', () {
+      expect(
+        envPlan(<String>[
+          'flutter',
+          'test',
+          kTestSeedEntryRel,
+          '--no-pub',
+        ], const <String, String>{}),
+        isNull,
+      );
+    });
   });
 
   test('the scheduler work of an analyze / a compile check', () {
