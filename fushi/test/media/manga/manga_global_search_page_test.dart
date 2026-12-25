@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/media/manga/manga_global_search_page.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
@@ -91,14 +92,14 @@ void main() {
         const ValueKey<String>('manga_global_search_open_sources'),
       );
       expect(button, findsOneWidget);
-      // 图标必须是「导入」的图标：拼图块（extension_outlined）正是本 bug 的病根。
+      // 图标必须是「已装来源」的图标：拼图块（扩展）正是本 bug 的病根。
       expect(
         tester
             .widget<Icon>(
               find.descendant(of: button, matching: find.byType(Icon)),
             )
             .icon,
-        Icons.library_add_outlined,
+        FushiIcons.checklist,
       );
 
       await tester.tap(button);

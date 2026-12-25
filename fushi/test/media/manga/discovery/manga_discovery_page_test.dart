@@ -7,15 +7,22 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
 import 'package:fushi/src/media/manga/discovery/manga_discovery_source_feeds.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
-    show FushiCircularProgressIndicator;
+import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiShellHeaderActions;
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiShellActionsSlot, FushiShellTitleScope;
+import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
+    show FushiSkeletonShimmer;
 import 'package:fushi_core/fushi_core.dart';
 
 /// 发现页视图：正文只由已启用来源构成（MAL 元数据行已整体移除）。
 ///
 /// 覆盖：来源热门行渲染 / 失败收起并汇总进来源失败横幅 / 全部失败可重试 /
-/// 加载中占位；页首「浏览来源」快捷条；没有任何来源时的整页空态；选中单个来源
-/// 后收窄成该源的热门网格（滚到底自动翻页、翻页失败可重试）；行头「查看全部」
+/// 加载中占位；来源左栏（分组、置顶、重试、添加）；没有任何来源时的整页空态；选中单个来源
+/// 后换成该源的热门网格（滚到底自动翻页、翻页失败可重试）；行头「查看全部」
 /// 与页头刷新。
 MangaDiscoverySourceItem _item(String title, {VoidCallback? onOpen}) =>
     MangaDiscoverySourceItem(
@@ -72,23 +79,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(
-      find.text(t.manga_discovery_source_popular(source: '好源 (JA)')),
-      findsOneWidget,
-    );
+    expect(find.text('好源 (JA)'), findsOneWidget);
     expect(find.text('源里的热门作品'), findsOneWidget);
-    expect(
-      find.text(t.manga_discovery_source_popular(source: '坏源 (JA)')),
-      findsNothing,
-      reason: '失败的来源行整行收起，不立错误牌坊',
-    );
+    expect(find.text('坏源 (JA)'), findsNothing, reason: '失败的来源行整行收起，不立错误牌坊');
     // 但不再静默：页首横幅点名失败的来源（展示名，不是 feed id）。
     final Finder banner = find.byKey(
       const ValueKey<String>('manga_discovery_provider_warning'),
     );
     expect(banner, findsOneWidget);
     expect(
-      find.descendant(of: banner, matching: find.text('坏源 (JA)')),
+      find.descendant(
+        of: banner,
+        matching: find.text(
+          t.discovery_source_failed_notice(source: '坏源 (JA)'),
+        ),
+      ),
       findsOneWidget,
     );
     expect(
@@ -96,6 +101,8 @@ void main() {
       findsNothing,
     );
 
+    await tester.ensureVisible(find.text('源里的热门作品'));
+    await tester.pump();
     await tester.tap(find.text('源里的热门作品'));
     await tester.pump();
     expect(opened, 1, reason: '点卡片走 feed 的 open 动作（生产适配为直进源详情页）');
@@ -123,19 +130,15 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    final Finder header = find.text(
-      t.manga_discovery_source_popular(source: '慢源 (JA)'),
-    );
+    final Finder header = find.text('慢源 (JA)');
     expect(header, findsOneWidget, reason: '加载中就要能看出在等哪个源');
     expect(
       find.descendant(
         of: find.byType(MangaDiscoverySourceRow),
-        matching: find.byType(FushiCircularProgressIndicator),
+        matching: find.byType(FushiSkeletonShimmer),
       ),
       findsOneWidget,
     );
-    expect(find.byType(LinearProgressIndicator), findsNothing);
-
     // 加载中就要把卡片条的高度占住，否则加载完成那一刻凭空插入一整条卡片高度，
     // 标题下方所有内容整体下移。`pumpAndSettle` 会跳过中间帧，钉不住这一条——
     // 必须在 pending 态直接量行高，再与 done 态比。
@@ -155,7 +158,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(MangaDiscoverySourceRow),
-        matching: find.byType(FushiCircularProgressIndicator),
+        matching: find.byType(FushiSkeletonShimmer),
       ),
       findsNothing,
     );
@@ -163,10 +166,14 @@ void main() {
 
   // BUG-1710：合并前「发现」没有搜索框也没有来源筛选，来源清单在另一个同名
   // 「发现」tab 里。合并后这三样必须同处一页；重设计后来源清单挪到页首。
-  testWidgets('头部有来源筛选下拉 + 搜索框，页首是「浏览来源」快捷条', (WidgetTester tester) async {
+  testWidgets('来源左栏与搜索框同处一页，宽屏分栏、窄屏一排', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       wrap(
         MangaDiscoveryPage(
+          onOpenSources: () {},
           catalogOverride: const MangaSourceCatalog(
             mokuroEnabled: true,
             mihonSources: <MangaOnlineSourceRow>[_mihonSource],
@@ -186,41 +193,131 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const ValueKey<String>('discovery_source_menu')),
-      findsOneWidget,
-      reason: '用户口径：发现页缺来源筛选',
+    final Finder field = find.byKey(
+      const ValueKey<String>('discovery_search_field'),
     );
-    expect(
-      find.byKey(const ValueKey<String>('discovery_search_field')),
-      findsOneWidget,
-      reason: '用户口径：发现页缺搜索栏',
-    );
-    final Finder browse = find.text(t.manga_discovery_sources_browse);
-    expect(browse, findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('manga-source-mokuro')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('manga-mihon-mihon:pkg:1')),
-      findsOneWidget,
-    );
-    expect(
-      tester.getTopLeft(browse).dy,
-      lessThan(
-        tester
-            .getTopLeft(
-              find.text(t.manga_discovery_source_popular(source: '某在线源 (JA)')),
-            )
-            .dy,
-      ),
-      reason: '来源快捷条在热门行之上，不必滚过全部热门行才找得到',
-    );
+    expect(field, findsOneWidget, reason: '用户口径：发现页缺搜索栏');
+    for (final String id in <String>['all', 'mokuro', 'mihon:pkg:1', 'add']) {
+      final Finder row = find.byKey(ValueKey<String>('manga-source-$id'));
+      expect(row, findsOneWidget, reason: '用户口径：发现页缺来源筛选（$id）');
+      expect(tester.getRect(row).right, lessThan(tester.getRect(field).left));
+    }
     expect(
       find.byKey(const ValueKey<String>('manga_discovery_empty')),
       findsNothing,
     );
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester
+          .getRect(
+            find.byKey(const ValueKey<String>('manga-source-mihon:pkg:1')),
+          )
+          .top,
+      greaterThan(tester.getRect(field).bottom),
+    );
+  });
+
+  test('左栏分组：置顶在前且恒有图钉，失败的来源那一行是重试', () {
+    final MangaOnlineSourceRow pinned = _mihonSource.copyWith(
+      sourceId: '2',
+      name: '置顶源',
+      pinned: true,
+    );
+    final List<String> events = <String>[];
+    List<BrowseRailSection> build({
+      Set<String> failed = const <String>{},
+      String selected = '',
+    }) => mangaDiscoveryRailSections(
+      catalog: MangaSourceCatalog(
+        mokuroEnabled: true,
+        mihonSources: <MangaOnlineSourceRow>[pinned, _mihonSource],
+      ),
+      selectedId: selected,
+      onSelect: (String id) => events.add('select $id'),
+      onOpen: (MangaCatalogSourceEntry e) => events.add('open ${e.id}'),
+      failedIds: failed,
+      onRetry: (String id) => events.add('retry $id'),
+      onSetPinned: (MangaOnlineSourceRow s, {required bool pinned}) =>
+          events.add('pin ${s.name} $pinned'),
+      onAdd: () => events.add('add'),
+    );
+    BrowseRailItem row(List<BrowseRailSection> sections, String id) => sections
+        .expand((BrowseRailSection s) => s.items)
+        .singleWhere((BrowseRailItem i) => i.id == id);
+
+    List<BrowseRailSection> sections = build();
+    expect(sections[1].items.single.id, 'mihon:pkg:2');
+    row(sections, 'mihon:pkg:2').action!.onTap();
+    expect(
+      row(sections, 'mihon:pkg:1').action,
+      isNull,
+      reason: '没置顶的来源只在选中时出图钉',
+    );
+    row(sections, 'mokuro').onSelect();
+    sections = build(failed: <String>{'mihon:pkg:2'}, selected: 'mihon:pkg:1');
+    row(sections, 'mihon:pkg:1').action!.onTap();
+    row(sections, 'mihon:pkg:2').action!.onTap();
+    row(sections, 'add').onSelect();
+    expect(events, <String>[
+      'pin 置顶源 false',
+      'open mokuro',
+      'pin 某在线源 true',
+      'retry mihon:pkg:2',
+      'add',
+    ]);
+  });
+
+  testWidgets('左栏只重试连不上的那个来源，别的行不重拉', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    int good = 0;
+    int bad = 0;
+    final MangaOnlineSourceRow other = _mihonSource.copyWith(
+      sourceId: '2',
+      name: '坏源',
+    );
+    await tester.pumpWidget(
+      wrap(
+        MangaDiscoveryPage(
+          catalogOverride: MangaSourceCatalog(
+            mihonSources: <MangaOnlineSourceRow>[_mihonSource, other],
+          ),
+          sourceFeedsOverride: <MangaDiscoverySourceFeed>[
+            MangaDiscoverySourceFeed(
+              id: 'mihon:pkg:1',
+              name: '某在线源',
+              language: 'ja',
+              loadPopular: () async {
+                good++;
+                return <MangaDiscoverySourceItem>[_item('好作品')];
+              },
+            ),
+            MangaDiscoverySourceFeed(
+              id: 'mihon:pkg:2',
+              name: '坏源',
+              language: 'ja',
+              loadPopular: () async {
+                if (++bad == 1) throw StateError('down');
+                return <MangaDiscoverySourceItem>[_item('恢复了')];
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(t.discovery_source_load_failed), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('manga-source-mihon:pkg:2-action')),
+    );
+    await tester.pumpAndSettle();
+    expect((good, bad), (1, 2));
+    expect(find.text('恢复了'), findsOneWidget);
+    expect(find.text(t.discovery_source_load_failed), findsNothing);
   });
 
   testWidgets('一个来源都没有时整页引导空态', (WidgetTester tester) async {
@@ -238,12 +335,7 @@ void main() {
       find.byKey(const ValueKey<String>('manga_discovery_empty')),
       findsOneWidget,
     );
-    expect(find.text(t.manga_discovery_empty_title), findsOneWidget);
-    expect(
-      find.text(t.manga_discovery_sources_browse),
-      findsNothing,
-      reason: '空态替代整个正文，不再叠一个空的来源节',
-    );
+    expect(find.text(t.discovery_no_sources_title_manga), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('manga_discovery_open_sources')),
       findsNothing,
@@ -251,7 +343,7 @@ void main() {
     );
   });
 
-  testWidgets('选中具体来源后收窄：只留该源磁贴与它的热门网格', (WidgetTester tester) async {
+  testWidgets('选中具体来源后正文换成它的热门网格，左栏不收起', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1200, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -280,28 +372,16 @@ void main() {
     expect(find.byType(MangaDiscoverySourceRow), findsOneWidget);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_menu')),
+      find.byKey(const ValueKey<String>('manga-source-mihon:pkg:1')),
     );
-    await tester.pumpAndSettle();
-    // DropdownMenu 会把条目渲染两遍（隐藏的一份只用来量宽度），可见的那份在后。
-    await tester.tap(find.widgetWithText(MenuItemButton, '某在线源 (JA)').last);
     await tester.pumpAndSettle();
 
     expect(find.byType(MangaDiscoverySourceRow), findsNothing);
     expect(find.byType(MangaDiscoverySourceGrid), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('manga-source-mokuro')),
-      findsNothing,
-      reason: '没选中的来源磁贴跟着收起',
-    );
-    // 拼贴改版 DI2：选中的来源块原位展开成页头条（「← 全部来源」+「浏览 <源>」）。
-    expect(
-      find.byKey(const ValueKey<String>('manga-source-selected-mihon:pkg:1')),
       findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('discovery_source_back_to_all')),
-      findsOneWidget,
+      reason: '左栏常驻，随时可换来源',
     );
     expect(
       find.byKey(const ValueKey<String>('manga-source-selected-open')),
@@ -351,10 +431,8 @@ void main() {
     );
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('discovery_source_menu')),
+      find.byKey(const ValueKey<String>('manga-source-mihon:pkg:1')),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(MenuItemButton, '某在线源 (JA)').last);
     await tester.pumpAndSettle();
 
     expect(calls, 2);
@@ -388,7 +466,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(t.manga_discovery_load_failed), findsOneWidget);
+    expect(
+      find.text(t.discovery_source_failed(source: '抖源 (JA)')),
+      findsOneWidget,
+    );
 
     await tester.tap(
       find.byKey(const ValueKey<String>('manga_discovery_retry_all')),
@@ -406,10 +487,8 @@ void main() {
   group('单源网格翻页', () {
     Future<void> selectSource(WidgetTester tester) async {
       await tester.tap(
-        find.byKey(const ValueKey<String>('discovery_source_menu')),
+        find.byKey(const ValueKey<String>('manga-source-mihon:pkg:1')),
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(MenuItemButton, '某在线源 (JA)').last);
       await tester.pumpAndSettle();
     }
 
@@ -639,6 +718,63 @@ void main() {
     await tester.tap(refresh);
     await tester.pumpAndSettle();
     expect(calls, 2);
+  });
+
+  // 真 app 里动作登记进外壳顶栏：每一颗都得收得进「⋯」，否则顶栏整块红屏。
+  testWidgets('浏览外壳里刷新登记进顶栏动作槽', (WidgetTester tester) async {
+    final FushiShellActionsSlot slot = FushiShellActionsSlot();
+    addTearDown(slot.dispose);
+    await tester.pumpWidget(
+      wrap(
+        FushiShellTitleScope(
+          title: '',
+          actionsSlot: slot,
+          child: MangaDiscoveryPage(
+            embedded: true,
+            sourceFeedsOverride: <MangaDiscoverySourceFeed>[
+              MangaDiscoverySourceFeed(
+                id: 'ok',
+                name: '好源',
+                language: 'ja',
+                loadPopular: () async => <MangaDiscoverySourceItem>[
+                  _item('作品'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final FushiShellHeaderActions actions =
+        slot.actions! as FushiShellHeaderActions;
+    expect(
+      actions.actions.whereType<FushiIconButton>().map(
+        (FushiIconButton b) => b.key,
+      ),
+      contains(const ValueKey<String>('manga_discovery_refresh')),
+    );
+  });
+
+  // 平台 / 合规：装不了扩展的平台（iOS）不引导去装扩展。
+  testWidgets('iOS 空态不提扩展，只说连接服务器 / 管理来源', (WidgetTester tester) async {
+    debugHostPlatformOverride = HostPlatform.ios;
+    addTearDown(() => debugHostPlatformOverride = null);
+    await tester.pumpWidget(
+      wrap(
+        MangaDiscoveryPage(
+          onOpenSources: () {},
+          catalogOverride: const MangaSourceCatalog(),
+          sourceFeedsOverride: const <MangaDiscoverySourceFeed>[],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(t.discovery_no_sources_hint), findsOneWidget);
+    expect(find.text(t.discovery_no_sources_hint_manga), findsNothing);
+    expect(find.text(t.discovery_install_extension), findsNothing);
+    expect(find.text(t.manga_discovery_empty_action), findsOneWidget);
   });
 
   testWidgets('宿主给了「管理来源」去处时空态出按钮并调用它', (WidgetTester tester) async {

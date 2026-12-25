@@ -34,6 +34,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_solver.dart';
 
+import '../../helpers/shortcut_scope.dart';
+
 /// 假运行时：页表固定三页，取图返回真实 PNG 字节（尺寸随页序变，好核 manga.json）。
 ///
 /// [OnlineMangaPageRef] 是密封类，假适配器借用数据形状最简单的
@@ -1947,8 +1949,10 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: TranslationProvider(
-            child: MaterialApp(
-              home: Scaffold(body: Builder(builder: entry.builder)),
+            child: withShortcutScope(
+              MaterialApp(
+                home: Scaffold(body: Builder(builder: entry.builder)),
+              ),
             ),
           ),
         ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,12 +15,11 @@ import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/media/download_tasks/download_task_delete_confirm.dart'
     show showDownloadTaskDeleteConfirm;
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
+import 'package:fushi/src/media/download_tasks/download_task_detail_view.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
@@ -75,71 +76,18 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
     return ListenableBuilder(
       listenable: EngineListenable(queue),
       builder: (BuildContext context, Widget? _) {
-        final List<DiscoveryDownloadTask> tasks = queue.tasks;
-        if (tasksBuilder != null) {
-          return tasksBuilder!(context, entriesOf(queue, external: external));
-        }
-        if (tasks.isEmpty) return const SizedBox.shrink();
-        final ThemeData theme = Theme.of(context);
-        final bool hasFinished = tasks.any(
-          (DiscoveryDownloadTask t) => t.isFinished,
+        final List<DownloadTaskEntry> entries = entriesOf(
+          queue,
+          external: external,
         );
-        final bool hasRetryable = tasks.any(
-          (DiscoveryDownloadTask t) => _canRetry(t),
-        );
+        final DownloadTasksBuilder? builder = tasksBuilder;
+        if (builder != null) return builder(context, entries);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      '${t.download_direct_queue_section} '
-                      '(${queue.finishedCount}/${queue.totalCount})',
-                      style: theme.textTheme.titleSmall,
-                    ),
-                  ),
-                  if (hasRetryable)
-                    FushiTextButton(
-                      key: const ValueKey<String>(
-                        'discovery-download-retry-all',
-                      ),
-                      onPressed: queue.retryAllFailed,
-                      child: Text(t.retry),
-                    ),
-                  if (hasFinished)
-                    FushiTextButton(
-                      key: const ValueKey<String>(
-                        'discovery-download-clear-finished',
-                      ),
-                      onPressed: queue.clearFinished,
-                      child: Text(t.download_clear_finished),
-                    ),
-                ],
-              ),
-            ),
-            // 高度策略同漫画目录区（BUG-1184）：有界高度下取可用高的四成
-            // （120..220），无界时退回 220，免得把同列的 Expanded 主体压成负高。
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) {
-                final double maxHeight = constraints.maxHeight.isFinite
-                    ? (constraints.maxHeight * 0.4).clamp(120.0, 220.0)
-                    : 220.0;
-                return ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: maxHeight),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: tasks.length,
-                    itemBuilder: (BuildContext context, int index) =>
-                        _buildTaskRow(context, theme, queue, tasks[index]),
-                  ),
-                );
-              },
-            ),
-            const FushiDividerControl(height: 1),
+            for (final DownloadTaskEntry entry in entries)
+              entry.builder(context),
           ],
         );
       },
@@ -202,141 +150,102 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
         // 发现源的直链队列：HTTP(S) 从第三方站点直接下载。
         method: DownloadTransferMethod.direct,
         externalSource: external,
-        status: discoveryDownloadStatusLabel(task, queue.maxAutoRetries),
+        status: _shortStatus(task),
         subtitle: discoveryMediaKindLabel(task.item.kind),
-        progress: progress,
-        details: _buildTaskRow(context, Theme.of(context), queue, task),
+        progress: task.status == DiscoveryDownloadStatus.done ? 1 : progress,
+        tone: switch (task.status) {
+          DiscoveryDownloadStatus.running => DownloadTaskTone.active,
+          DiscoveryDownloadStatus.done => DownloadTaskTone.completed,
+          DiscoveryDownloadStatus.failed => DownloadTaskTone.error,
+          DiscoveryDownloadStatus.cancelled => DownloadTaskTone.paused,
+          DiscoveryDownloadStatus.queued ||
+          DiscoveryDownloadStatus.waitingRetry => DownloadTaskTone.neutral,
+        },
+        leading: FushiIcon(_kindIcon(task.item.kind)),
+        metrics: <DownloadTaskMetric>[
+          if (_amount(task) case final String amount)
+            DownloadTaskMetric(label: amount),
+        ],
+        problem: task.status == DiscoveryDownloadStatus.failed
+            ? discoveryDownloadStatusLabel(task, queue.maxAutoRetries)
+            : null,
+        // 自动重试在等：说清第几次、为什么，不当成要用户处理的错。
+        notice: task.status == DiscoveryDownloadStatus.waitingRetry
+            ? discoveryDownloadStatusLabel(task, queue.maxAutoRetries)
+            : null,
+        menuActions: _menuActions(context, queue, task),
+        details: DownloadTaskDetailRows(
+          rows: <(String, String?)>[
+            (t.anime_download_sort_size, _amount(task)),
+            (
+              t.download_task_stage_import,
+              task.importOutcome?.deferred ?? false
+                  ? t.audiobook_transcribe_status_queued_after_download
+                  : task.importOutcome?.summary,
+            ),
+            (
+              t.download_detail_save_path_label,
+              discoveryDownloadRevealTarget(task),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildTaskRow(
+  /// 状态列里的短状态；已收字节、错误原因各有自己的位置。
+  static String _shortStatus(DiscoveryDownloadTask task) =>
+      switch (task.status) {
+        DiscoveryDownloadStatus.queued => t.download_status_queued,
+        DiscoveryDownloadStatus.running => t.download_task_status_downloading,
+        DiscoveryDownloadStatus.waitingRetry => t.download_status_queued,
+        DiscoveryDownloadStatus.done => t.download_task_status_completed,
+        DiscoveryDownloadStatus.failed => t.download_task_status_error,
+        DiscoveryDownloadStatus.cancelled => t.download_status_cancelled,
+      };
+
+  /// 「已收 / 总」；没有总大小只报已收，下完只报总大小，什么都没有为 null。
+  static String? _amount(DiscoveryDownloadTask task) {
+    final int received = task.receivedBytes;
+    final int total = task.totalBytes ?? 0;
+    if (total <= 0) return received > 0 ? formatDiscoveryBytes(received) : null;
+    if (task.status == DiscoveryDownloadStatus.done) {
+      return formatDiscoveryBytes(total);
+    }
+    return '${formatDiscoveryBytes(received)} / ${formatDiscoveryBytes(total)}';
+  }
+
+  /// 来源自己的动作；重试 / 取消由任务浏览器按条目的动作槽位补。
+  List<DownloadTaskMenuAction> _menuActions(
     BuildContext context,
-    ThemeData theme,
     DiscoveryDownloadQueue queue,
     DiscoveryDownloadTask task,
   ) {
-    final ColorScheme scheme = theme.colorScheme;
-    final bool eink = isEinkTheme(context);
-    final Widget statusIcon = switch (task.status) {
-      DiscoveryDownloadStatus.queued => FushiIcon(
-        Icons.schedule_outlined,
-        size: 20,
-        color: scheme.outline,
-      ),
-      DiscoveryDownloadStatus.done => FushiIcon(
-        Icons.check_circle_outline,
-        size: 20,
-        color: scheme.primary,
-      ),
-      DiscoveryDownloadStatus.failed => FushiIcon(
-        Icons.error_outline,
-        size: 20,
-        color: scheme.error,
-      ),
-      DiscoveryDownloadStatus.waitingRetry => FushiIcon(
-        Icons.autorenew,
-        size: 20,
-        color: scheme.error,
-      ),
-      DiscoveryDownloadStatus.cancelled => FushiIcon(
-        Icons.block_outlined,
-        size: 20,
-        color: scheme.outline,
-      ),
-      DiscoveryDownloadStatus.running =>
-        eink
-            ? const FushiIcon(Icons.downloading_outlined, size: 20)
-            : SizedBox(
-                width: 20,
-                height: 20,
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: FushiCircularProgressIndicator(
-                    strokeWidth: 2,
-                    value: discoveryDownloadProgress(task),
-                  ),
-                ),
-              ),
-    };
-    final String subtitle =
-        '${discoveryMediaKindLabel(task.item.kind)} · '
-        '${discoveryDownloadStatusLabel(task, queue.maxAutoRetries)}';
-    final bool errorTone =
-        task.status == DiscoveryDownloadStatus.failed ||
-        task.status == DiscoveryDownloadStatus.waitingRetry;
-    final String rowKey =
-        'discovery-download-${task.item.sourceId}-${task.item.id}';
-    // 状态相关的那一个动作（重试 / 取消）；done 没有。
-    final Widget? statusAction = switch (task.status) {
-      DiscoveryDownloadStatus.failed ||
-      DiscoveryDownloadStatus.cancelled => FushiIconButton(
-        tooltip: t.retry,
-        icon: Icons.refresh,
-        size: 20,
-        onTap: () => queue.retry(task),
-      ),
-      DiscoveryDownloadStatus.done => null,
-      DiscoveryDownloadStatus.queued ||
-      DiscoveryDownloadStatus.running ||
-      DiscoveryDownloadStatus.waitingRetry => FushiIconButton(
-        tooltip: t.dialog_cancel,
-        icon: Icons.close,
-        size: 20,
-        onTap: () => queue.cancel(task),
-      ),
-    };
     final String? path = discoveryDownloadRevealTarget(task);
-    final String? revealTarget =
-        (revealHostProbe ?? currentRevealHost)() == null ? null : path;
-    return FushiListItem(
-      key: ValueKey<String>(rowKey),
-      density: FushiListDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      subtitleMaxLines: 2,
-      titleMaxLines: 2,
-      leading: statusIcon,
-      title: Text(task.item.title),
-      subtitle: Text(
-        subtitle,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: errorTone ? scheme.error : null,
+    return <DownloadTaskMenuAction>[
+      if (task.challengeUrl case final Uri challengeUrl
+          when task.status == DiscoveryDownloadStatus.failed)
+        DownloadTaskMenuAction(
+          id: 'challenge-browser',
+          icon: FushiIcons.openInNew,
+          label: t.discovery_download_challenge_open_browser,
+          onSelected: () => unawaited(_openChallenge(context, challengeUrl)),
         ),
+      if (path != null && (revealHostProbe ?? currentRevealHost)() != null)
+        DownloadTaskMenuAction(
+          id: 'open-location',
+          icon: FushiIcons.folderOpen,
+          label: t.download_task_open_location,
+          onSelected: () => unawaited(_openLocation(context, path)),
+        ),
+      DownloadTaskMenuAction(
+        id: 'delete',
+        icon: FushiIcons.delete,
+        label: t.download_task_delete,
+        destructive: true,
+        onSelected: () => unawaited(_confirmDelete(context, queue, task)),
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (task.challengeUrl case final Uri challengeUrl
-              when task.status == DiscoveryDownloadStatus.failed)
-            FushiIconButton(
-              key: ValueKey<String>('$rowKey-challenge-browser'),
-              tooltip: t.discovery_download_challenge_open_browser,
-              icon: FushiIcons.openInNew,
-              size: 20,
-              onTap: () => _openChallenge(context, challengeUrl),
-            ),
-          if (revealTarget != null)
-            FushiIconButton(
-              key: ValueKey<String>('$rowKey-location'),
-              tooltip: t.download_task_open_location,
-              icon: Icons.folder_open_outlined,
-              size: 20,
-              onTap: () => _openLocation(context, revealTarget),
-            ),
-          if (statusAction != null) statusAction,
-          FushiIconButton(
-            key: ValueKey<String>('$rowKey-delete'),
-            tooltip: t.download_task_delete,
-            icon: Icons.delete_outline,
-            size: 20,
-            enabledColor: scheme.error,
-            onTap: () => _confirmDelete(context, queue, task),
-          ),
-        ],
-      ),
-    );
+    ];
   }
 
   /// 在系统文件管理器里定位这条任务的落盘物。
@@ -469,3 +378,10 @@ String discoveryDownloadStatusLabel(
       return '${t.manga_online_retry_waiting(attempt: task.autoRetries, total: maxAutoRetries)}: ${task.error ?? ''}';
   }
 }
+
+IconData _kindIcon(DiscoveryMediaKind kind) => switch (kind) {
+  DiscoveryMediaKind.novel => FushiIcons.books,
+  DiscoveryMediaKind.manga => FushiIcons.manga,
+  DiscoveryMediaKind.audiobook => FushiIcons.audiobook,
+  DiscoveryMediaKind.game => FushiIcons.games,
+};

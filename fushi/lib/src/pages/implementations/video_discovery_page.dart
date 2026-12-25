@@ -1,11 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
+import 'package:fushi/src/pages/implementations/discovery/video/video_discovery_labels.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
-import 'package:flutter/foundation.dart'
-    show SynchronousFuture, ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -13,7 +13,12 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
     as discovery;
 import 'package:fushi/src/media/video/airing_calendar_loader.dart';
 import 'package:fushi/src/pages/implementations/discovery/airing_today_shelf.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_failure_notice.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_poster_card.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_scroll_top_fade.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
+import 'package:fushi/src/pages/implementations/discovery/video/video_discovery_filter_sheet.dart';
+import 'package:fushi/src/pages/implementations/discovery/video/video_hot_board.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -21,10 +26,10 @@ import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
-    show FushiRefreshIndicator;
+    show FushiRefreshIndicator, FushiSkeletonShimmer;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -43,9 +48,6 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
-
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart'
-    show AppleDiscoveryShelfHeader;
 
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsRow, AdaptiveSettingsSection;
@@ -124,15 +126,22 @@ class VideoDiscoveryPage extends StatefulWidget {
   State<VideoDiscoveryPage> createState() => _VideoDiscoveryPageState();
 }
 
-/// 首屏 Hero 轮播最多放几条热门（其余进下方「热门」横滑行）。
-const int _kHeroCount = 5;
-
 class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
   /// Apple 画法（part 里的 extension）改页内状态用。
   void _updateState(VoidCallback fn) => setState(fn);
 
-  // 与分类 chip 同一视觉高度（同处一条单行筛选行）。
-  static const double _filterControlHeight = 36;
+  /// 宽窗筛选下拉的高度：与搜索框同排、同一触控高度。
+  static const double _filterControlHeight = 40;
+
+  /// 可选地区（各来源都支持的国别码）。
+  static const List<String> _regions = <String>[
+    'CN',
+    'JP',
+    'KR',
+    'US',
+    'GB',
+    'FR',
+  ];
   static const int _pageSize = 30;
 
   final TextEditingController _searchController = TextEditingController();
@@ -335,35 +344,6 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     });
   }
 
-  /// 发现条目的标题 logo（键 = canonicalIdentityKey）。列表接口不带 logo，按需经
-  /// 详情端口（provider 自带缓存）各取一次，首块与媒体块共用；同一条只发起一次。
-  final Map<String, Future<ImageProvider?>> _logoFutures =
-      <String, Future<ImageProvider?>>{};
-
-  /// [item] 的标题 logo：已带完整图组的直接给；否则懒取详情。取不到（无 logo /
-  /// 离线 / 限流）为 null，块回落标题文字——logo 只是增强，详情页打开时会走自己
-  /// 的加载与报错。
-  Future<ImageProvider?> _logoFor(discovery.VideoDiscoveryItem item) {
-    final String? known = item.logoUrl;
-    if (known != null) {
-      return SynchronousFuture<ImageProvider?>(_networkImage(known));
-    }
-    final VideoDiscoveryDetailLoader? loader = widget.actions.loadDetails;
-    if (loader == null) return SynchronousFuture<ImageProvider?>(null);
-    return _logoFutures.putIfAbsent(
-      item.reference.canonicalIdentityKey,
-      () => loader(item).then(
-        (VideoDiscoveryDetailData data) => _networkImage(data.item.logoUrl),
-        onError: (Object _) => null,
-      ),
-    );
-  }
-
-  /// Hero 轮播的条目：热门前 [_kHeroCount] 条（搜索 / 筛选态没有 Hero）。
-  List<discovery.VideoDiscoveryItem> get _heroItems => _hasActiveSearchOrFilter
-      ? const <discovery.VideoDiscoveryItem>[]
-      : _popular.take(_kHeroCount).toList(growable: false);
-
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || !_hasMore || _totalFailure) return;
     final int generation = _generation;
@@ -478,7 +458,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                if (_headerVisible) _buildHeader(),
+                if (_headerVisible || _actionsInShell) _buildHeader(),
                 _buildControls(),
               ],
             ),
@@ -497,15 +477,19 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     );
   }
 
-  /// 页头只在独立页面（非 embedded、非 Cupertino）渲染。放送日历不再是页头 /
-  /// 搜索行上的图标按钮（2026-10-20 用户：「藏太深了」），改成正文里的「今日
-  /// 放送」小模块（[AiringTodayShelf]），三种宽度、embedded 与否都在同一处。
+  /// 页头只在独立页面（非 embedded）渲染；嵌在浏览页 / 库页外壳里时动作登记进
+  /// 外壳顶栏的动作槽。放送日历的入口是正文里的「今日放送」（[AiringTodayShelf]）。
   bool get _headerVisible => !widget.embedded;
 
-  /// 页头动作（设计稿 DI15 / DI10）：平铺「AI 下载」（宽窗带字）/ 订阅 / 下载
-  /// 中心（**有后台任务时才出现**）/ ⋯（刷新）。搜索是内容第一行的输入框，不占
-  /// 顶栏。宿主没给任务信号（[VideoDiscoveryActions.downloadTasksActive] 为
-  /// null）时下载中心照旧常驻——判断不了就不藏入口。
+  /// 外壳顶栏能不能接本页的动作。
+  bool get _actionsInShell =>
+      FushiShellTitleScope.maybeActionsSlotOf(context) != null;
+
+  /// 页头动作：平铺「AI 下载」/ 订阅 / 下载中心（**有后台任务时才出现**）/ ⋯
+  /// （刷新）；嵌在浏览页时顶栏只平铺 AI，其余收进「⋯」（同一行还有「发现 /
+  /// 在线源 / 下载」层级页签）。宿主没给任务信号
+  /// （[VideoDiscoveryActions.downloadTasksActive] 为 null）时下载中心照旧常驻——
+  /// 判断不了就不藏入口。
   Widget _buildHeader() {
     final ValueListenable<bool>? tasks = widget.actions.downloadTasksActive;
     if (tasks == null) return _buildHeaderWith(downloadsActive: true);
@@ -521,6 +505,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     final VoidCallback? onOpenDownloads = widget.actions.onOpenDownloads;
     final VoidCallback? onOpenSubscriptions =
         widget.actions.onOpenSubscriptions;
+    final bool folded = widget.embedded;
     final List<Widget> actions = <Widget>[
       if (onAiAcquire != null)
         FushiIconButton(
@@ -531,26 +516,52 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
           overflowPriority: 2,
           onTap: () => onAiAcquire(_searchController.text),
         ),
-      if (onOpenSubscriptions != null)
+      if (!folded && onOpenSubscriptions != null)
         FushiIconButton(
           key: const ValueKey<String>('video-discovery-open-subscriptions'),
-          icon: Icons.subscriptions_outlined,
+          icon: FushiIcons.subscriptions,
           tooltip: t.download_subscriptions_tab,
           label: t.download_subscriptions_tab,
           overflowPriority: 1,
           onTap: onOpenSubscriptions,
         ),
-      if (onOpenDownloads != null && downloadsActive)
+      if (!folded && onOpenDownloads != null && downloadsActive)
         FushiIconButton(
           key: const ValueKey<String>('video-discovery-open-downloads'),
-          icon: Icons.download_outlined,
+          icon: FushiIcons.download,
           tooltip: t.download_tasks_tab,
           label: t.download_tasks_tab,
           // 只在有任务时出现：亮一枚小圆点说明「正在下」。
           badge: widget.actions.downloadTasksActive != null,
           onTap: onOpenDownloads,
         ),
-      _buildMoreMenu(),
+      FushiOverflowMenu<VoidCallback>(
+        key: const ValueKey<String>('video-discovery-more'),
+        tooltip: t.common_more_actions,
+        onSelected: (VoidCallback action) => action(),
+        items: <PopupMenuEntry<VoidCallback>>[
+          if (folded && onOpenSubscriptions != null)
+            FushiPopupMenuItem<VoidCallback>(
+              key: const ValueKey<String>('video-discovery-open-subscriptions'),
+              label: t.download_subscriptions_tab,
+              icon: FushiIcons.subscriptions,
+              value: onOpenSubscriptions,
+            ),
+          if (folded && onOpenDownloads != null && downloadsActive)
+            FushiPopupMenuItem<VoidCallback>(
+              key: const ValueKey<String>('video-discovery-open-downloads'),
+              label: t.download_tasks_tab,
+              icon: FushiIcons.download,
+              value: onOpenDownloads,
+            ),
+          FushiPopupMenuItem<VoidCallback>(
+            key: const ValueKey<String>('video-discovery-refresh'),
+            label: t.refresh,
+            icon: FushiIcons.refresh,
+            value: () => unawaited(_reload()),
+          ),
+        ],
+      ),
     ];
     return FushiPageHeader.customTitle(
       title: widget.navigation,
@@ -558,51 +569,21 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     );
   }
 
-  /// 页头末尾的「⋯」：刷新（设计稿 DI15「刷新进 ⋯」）。
-  Widget _buildMoreMenu() => FushiSkinSwitch(
-    // Apple：公共菜单项（showFushiMenu 按结构化字段画标准 iOS / macOS 行）。
-    apple: (_) => _moreMenu(
-      FushiPopupMenuItem<VoidCallback>(
-        key: const ValueKey<String>('video-discovery-refresh'),
-        label: t.refresh,
-        icon: FushiIcons.refresh,
-        value: () => unawaited(_reload()),
-      ),
-    ),
-    material: (_) => _moreMenu(
-      PopupMenuItem<VoidCallback>(
-        key: const ValueKey<String>('video-discovery-refresh'),
-        value: () => unawaited(_reload()),
-        child: Row(
-          children: <Widget>[
-            const FushiIcon(FushiIcons.refresh, size: 20),
-            const SizedBox(width: 12),
-            Expanded(child: Text(t.refresh)),
-          ],
-        ),
-      ),
-    ),
+  Widget _buildControls() => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints constraints) =>
+        _buildControlsForWidth(constraints.maxWidth),
   );
 
-  Widget _moreMenu(PopupMenuEntry<VoidCallback> refresh) =>
-      FushiOverflowMenu<VoidCallback>(
-        key: const ValueKey<String>('video-discovery-more'),
-        tooltip: t.common_more_actions,
-        onSelected: (VoidCallback action) => action(),
-        items: <PopupMenuEntry<VoidCallback>>[refresh],
-      );
-
-  Widget _buildControls() {
+  /// 搜索行：宽窗左边搜索框、右边一排无底下拉；窄窗只有搜索框，筛选钮在框内尾部，
+  /// 五组条件都在筛选面板里。
+  Widget _buildControlsForWidth(double width) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        return _buildControlsForWidth(tokens, constraints.maxWidth);
-      },
-    );
-  }
-
-  Widget _buildControlsForWidth(FushiDesignTokens tokens, double width) {
     final bool compact = width * FushiAppUiScale.of(context) < 600;
+    // 页头不画、外壳也没有动作槽时，AI 入口留在搜索行——那里是唯一可见的位置。
+    final ValueChanged<String?>? onAiAcquire = _headerVisible || _actionsInShell
+        ? null
+        : widget.actions.onAiAcquire;
+    final Widget search = _buildSearchField(compact: compact);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -610,477 +591,333 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
         tokens.spacing.page,
         tokens.spacing.gap,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: <Widget>[
-          LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              final Widget search = FushiSearchField(
-                fieldKey: const ValueKey<String>('video-discovery-search'),
-                clearButtonKey: const ValueKey<String>(
-                  'video-discovery-search-clear',
-                ),
-                focusId: const FushiFocusId('video-discovery-search'),
-                controller: _searchController,
-                focusNode: _searchFocusNode,
-                hintText: t.video_discovery_search_hint,
-                onChanged: _scheduleSearch,
-                onSubmitted: _submitSearch,
-                onClear: _clearSearch,
-              );
-              // 「AI 下视频」入口：有页头时在页头平铺（设计稿 DI15）；没有页头
-              // （embedded 于下载页 / Apple 外观）时退回搜索框同一行——那里是
-              // 唯一都可见的位置。null = 宿主没接线（平台合规不可用），整颗按钮
-              // 不渲染；AI 未指派由宿主在点击时引导去配置。
-              final ValueChanged<String?>? onAiAcquire = _headerVisible
-                  ? null
-                  : widget.actions.onAiAcquire;
-              final Widget? aiEntry = onAiAcquire == null
-                  ? null
-                  : FushiIconButtonControl.filledTonal(
-                      constraints: const BoxConstraints(
-                        minWidth: kFushiSearchFieldHeight,
-                        minHeight: kFushiSearchFieldHeight,
-                      ),
-                      key: const ValueKey<String>('video-discovery-ai-acquire'),
-                      tooltip: t.ai_video_acquire_entry,
-                      onPressed: () => onAiAcquire(_searchController.text),
-                      icon: const FushiIcon(Icons.auto_awesome_outlined),
-                    );
-              final List<Widget> trailing = <Widget>[
-                if (aiEntry != null) ...<Widget>[
-                  SizedBox(width: tokens.spacing.gap),
-                  aiEntry,
-                ],
-              ];
-              // 窄屏：搜索框独占一整行（四个控件挤一行时搜索提示被截成「搜索
-              // 电影…」，2026-10-04 用户截图）；AI / 筛选入口不再单占一行
-              // （那一行左半边恒空，白占一行纵向空间，2026-10-05 用户截图），
-              // 并进下面分类 chip 行的行尾、与排序同排。
-              if (compact) return search;
-              // 非手机宽度：搜索行只留搜索 + 行尾入口，年份 / 地区 / 题材 /
-              // 排序挪进下面那条单行横滑筛选行（四个域发现页同一信息架构）。
-              if (trailing.isEmpty) return search;
-              return Row(
-                children: <Widget>[
-                  Expanded(child: search),
-                  ...trailing,
-                ],
-              );
-            },
-          ),
-          SizedBox(height: tokens.spacing.gap),
-          // 分类 chip 与「年份 / 地区 / 类型 / 排序」同一行（设计稿「视频发现」）：
-          // chip 靠起始侧、放不下时横滑，筛选下拉靠尾侧；窄屏下拉合成一颗
-          // 「筛选」钮打开筛选面板，排序留在行尾。
-          Row(
-            children: <Widget>[
-              Expanded(
+          if (compact)
+            Expanded(child: search)
+          else
+            SizedBox(width: math.min(460, width * .36), child: search),
+          if (onAiAcquire != null) ...<Widget>[
+            SizedBox(width: tokens.spacing.gap),
+            FushiIconButton(
+              key: const ValueKey<String>('video-discovery-ai-acquire'),
+              icon: FushiIcons.ai,
+              tooltip: t.ai_video_acquire_entry,
+              padTouchTarget: true,
+              onTap: () => onAiAcquire(_searchController.text),
+            ),
+          ],
+          if (!compact) ...<Widget>[
+            SizedBox(width: tokens.spacing.card),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
                 child: HorizontalDragScrollable(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        for (final discovery.VideoDiscoveryCategory? category
-                            in <discovery.VideoDiscoveryCategory?>[
-                              null,
-                              ...discovery.VideoDiscoveryCategory.values,
-                            ]) ...<Widget>[
-                          FushiSelectableChip(
-                            key: ValueKey<String>(
-                              'video-discovery-category-${category?.name ?? 'all'}',
-                            ),
-                            label: _categoryLabel(category),
-                            selected: _category == category,
-                            focusId: FushiFocusId(
-                              'video-discovery-category-${category?.name ?? 'all'}',
-                            ),
-                            onSelected: (_) {
-                              if (_category == category) return;
-                              setState(() => _category = category);
-                              unawaited(_reload());
-                            },
-                          ),
-                          if (category !=
-                              discovery.VideoDiscoveryCategory.values.last)
-                            SizedBox(width: tokens.spacing.gap),
-                        ],
+                        _buildCategoryMenu(),
+                        _buildYearMenu(),
+                        _buildRegionMenu(),
+                        _buildGenreMenu(),
+                        _buildSortMenu(),
                       ],
                     ),
                   ),
                 ),
               ),
-              if (compact) ...<Widget>[
-                ..._compactEntries(tokens),
-                SizedBox(width: tokens.spacing.gap),
-                _buildSortMenu(compact: true),
-              ] else ...<Widget>[
-                SizedBox(width: tokens.spacing.card),
-                _buildYearField(),
-                SizedBox(width: tokens.spacing.gap),
-                _buildRegionMenu(),
-                SizedBox(width: tokens.spacing.gap),
-                _buildGenreMenu(),
-                SizedBox(width: tokens.spacing.gap),
-                _buildSortMenu(),
-              ],
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  /// 窄屏分类 chip 行行尾的入口：AI 下视频（宿主接线且没有页头时；有页头时它在
-  /// 页头）/ 高级筛选面板。宽屏下筛选控件直接铺在 chip 行尾侧。
-  List<Widget> _compactEntries(FushiDesignTokens tokens) {
-    const BoxConstraints size = BoxConstraints(
-      minWidth: kFushiSearchFieldHeight,
-      minHeight: kFushiSearchFieldHeight,
-    );
-    final ValueChanged<String?>? onAiAcquire = _headerVisible
-        ? null
-        : widget.actions.onAiAcquire;
-    final int activeFilters =
-        (_year != 0 ? 1 : 0) +
-        (_region.isNotEmpty ? 1 : 0) +
-        (_genre.isNotEmpty ? 1 : 0);
-    return <Widget>[
-      if (onAiAcquire != null) ...<Widget>[
-        SizedBox(width: tokens.spacing.gap),
-        FushiIconButtonControl.filledTonal(
-          constraints: size,
-          key: const ValueKey<String>('video-discovery-ai-acquire'),
-          tooltip: t.ai_video_acquire_entry,
-          onPressed: () => onAiAcquire(_searchController.text),
-          icon: const FushiIcon(Icons.auto_awesome_outlined),
+  Widget _buildSearchField({required bool compact}) => FushiSearchField(
+    fieldKey: const ValueKey<String>('video-discovery-search'),
+    clearButtonKey: const ValueKey<String>('video-discovery-search-clear'),
+    focusId: const FushiFocusId('video-discovery-search'),
+    controller: _searchController,
+    focusNode: _searchFocusNode,
+    hintText: t.video_discovery_search_hint,
+    size: FushiSearchFieldSize.page,
+    hideAssistWhenFilled: compact,
+    trailing: <Widget>[
+      if (compact)
+        FushiIconButtonControl(
+          key: const ValueKey<String>('video-discovery-open-filters'),
+          tooltip: t.game_filter,
+          onPressed: _openFilterSheet,
+          icon: FushiBadgeControl.count(
+            count: _activeFilterCount,
+            isLabelVisible: _activeFilterCount > 0,
+            child: const FushiIcon(FushiIcons.filter),
+          ),
         ),
-      ],
-      SizedBox(width: tokens.spacing.gap),
-      FushiIconButtonControl.filledTonal(
-        constraints: size,
-        key: const ValueKey<String>('video-discovery-open-filters'),
-        tooltip: t.game_filter,
-        onPressed: _openFilterSheet,
-        icon: FushiBadgeControl.count(
-          count: activeFilters,
-          isLabelVisible: activeFilters > 0,
-          child: const FushiIcon(Icons.tune_rounded),
-        ),
-      ),
-    ];
-  }
+    ],
+    onChanged: _scheduleSearch,
+    onSubmitted: _submitSearch,
+    onClear: _clearSearch,
+  );
 
+  /// 生效中的筛选条件数（窄窗筛选钮的角标）。
+  int get _activeFilterCount =>
+      (_category != null ? 1 : 0) +
+      (_sort != _defaultSort ? 1 : 0) +
+      (_year != 0 ? 1 : 0) +
+      (_region.isNotEmpty ? 1 : 0) +
+      (_genre.isNotEmpty ? 1 : 0);
+
+  /// 窄窗筛选面板：改动先落在草稿上，按「查看结果」才一次应用；划走 / 点遮罩 =
+  /// 不改。
   Future<void> _openFilterSheet() async {
-    int year = _year;
-    String region = _region;
-    String genre = _genre;
-    final bool? apply = await adaptiveModalSheet<bool>(
-      context: context,
-      useSafeArea: true,
-      builder: (BuildContext sheetContext) => StatefulBuilder(
-        builder: (BuildContext context, StateSetter setSheetState) {
-          final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-          return SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                0,
-                tokens.spacing.page,
-                tokens.spacing.page,
-              ),
-              child: Column(
-                key: const ValueKey<String>('video-discovery-filter-sheet'),
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    t.game_filter,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  SizedBox(height: tokens.spacing.gap),
-                  Text(t.video_filter_year),
-                  _buildYearField(
-                    value: year,
-                    onChanged: (int value) => setSheetState(() => year = value),
-                  ),
-                  SizedBox(height: tokens.spacing.gap),
-                  Text(t.video_work_countries),
-                  _buildRegionMenu(
-                    value: region,
-                    onChanged: (String value) =>
-                        setSheetState(() => region = value),
-                  ),
-                  SizedBox(height: tokens.spacing.gap),
-                  Text(t.video_work_genres),
-                  _buildGenreMenu(
-                    value: genre,
-                    onChanged: (String value) =>
-                        setSheetState(() => genre = value),
-                  ),
-                  SizedBox(height: tokens.spacing.gap),
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: tokens.spacing.gap,
-                    children: <Widget>[
-                      FushiTextButton(
-                        key: const ValueKey<String>(
-                          'video-discovery-reset-filters',
-                        ),
-                        onPressed: () => setSheetState(() {
-                          year = 0;
-                          region = '';
-                          genre = '';
-                        }),
-                        child: Text(t.reset),
-                      ),
-                      FushiTextButton(
-                        onPressed: () => Navigator.pop(sheetContext, false),
-                        child: Text(t.dialog_cancel),
-                      ),
-                      FushiFilledButton(
-                        key: const ValueKey<String>(
-                          'video-discovery-apply-filters',
-                        ),
-                        onPressed: () => Navigator.pop(sheetContext, true),
-                        child: Text(t.dialog_done),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+    final VideoDiscoveryFilters current = VideoDiscoveryFilters(
+      category: _category,
+      sort: _sort,
+      year: _year,
+      region: _region,
+      genre: _genre,
     );
-    if (!mounted ||
-        apply != true ||
-        (year == _year && region == _region && genre == _genre)) {
-      return;
-    }
+    final VideoDiscoveryFilters? next =
+        await adaptiveModalSheet<VideoDiscoveryFilters>(
+          context: context,
+          useSafeArea: true,
+          builder: (BuildContext _) => VideoDiscoveryFilterSheet(
+            initial: current,
+            defaultSort: _defaultSort,
+            sorts: _availableSorts,
+            regions: _regions,
+            genres: _availableGenres,
+            categoryLabel: _categoryLabel,
+            sortLabel: _sortLabel,
+            regionLabel: _regionLabel,
+          ),
+        );
+    if (!mounted || next == null || next == current) return;
     setState(() {
-      _year = year;
-      _region = region;
-      _genre = genre;
+      _category = next.category;
+      if (next.sort != current.sort) {
+        _pickedSort = next.sort == _defaultSort ? null : next.sort;
+      }
+      _year = next.year;
+      _region = next.region;
+      _genre = next.genre;
     });
     unawaited(_reload());
   }
 
-  /// 筛选触发器（[_filterButton] = MD3 FushiCard）的圆角：交给
-  /// [FushiPopupMenuButton] 让悬停 / 按压状态层与卡片同形。
-  static const BorderRadius _kFilterTriggerRadius = BorderRadius.all(
-    Radius.circular(kFushiMd3CardRadius),
-  );
-
-  Widget _buildYearField({int? value, ValueChanged<int>? onChanged}) {
-    final int selected = value ?? _year;
-    final int newestYear = DateTime.now().year + 2;
-    return FushiPopupMenuButton<int>(
-      key: const ValueKey<String>('video-discovery-filter-year'),
-      // MD3 下状态层与 _filterButton 的卡片同圆角（FushiCard 默认圆角）。
-      borderRadius: _kFilterTriggerRadius,
-      tooltip: t.video_filter_year,
-      initialValue: selected,
-      onSelected: onChanged ?? _applyYearFilter,
-      itemBuilder: (_) => <PopupMenuEntry<int>>[
-        PopupMenuItem<int>(value: 0, child: Text(t.home_filter_all)),
-        for (int year = newestYear; year >= 1900; year--)
-          PopupMenuItem<int>(value: year, child: Text('$year')),
-      ],
-      child: _filterButton(
-        label: selected == 0 ? t.video_filter_year : '$selected',
-        active: selected != 0,
-      ),
-    );
-  }
-
-  Widget _buildRegionMenu({String? value, ValueChanged<String>? onChanged}) {
-    final String selected = value ?? _region;
-    const List<String> regions = <String>['CN', 'JP', 'KR', 'US', 'GB', 'FR'];
-    return FushiPopupMenuButton<String>(
-      key: const ValueKey<String>('video-discovery-filter-region'),
-      // MD3 下状态层与 _filterButton 的卡片同圆角（FushiCard 默认圆角）。
-      borderRadius: _kFilterTriggerRadius,
-      tooltip: t.video_work_countries,
-      initialValue: selected,
-      onSelected:
-          onChanged ??
-          (String value) {
-            setState(() => _region = value);
-            unawaited(_reload());
-          },
-      itemBuilder: (_) => <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(value: '', child: Text(t.home_filter_all)),
-        for (final String region in regions)
-          PopupMenuItem<String>(value: region, child: Text(region)),
-      ],
-      child: _filterButton(
-        label: selected.isEmpty ? t.video_work_countries : selected,
-        active: selected.isNotEmpty,
-      ),
-    );
-  }
-
-  Widget _buildGenreMenu({String? value, ValueChanged<String>? onChanged}) {
-    final String selected = value ?? _genre;
-    return FushiPopupMenuButton<String>(
-      key: const ValueKey<String>('video-discovery-filter-genre'),
-      // MD3 下状态层与 _filterButton 的卡片同圆角（FushiCard 默认圆角）。
-      borderRadius: _kFilterTriggerRadius,
-      tooltip: t.video_work_genres,
-      initialValue: selected,
-      onSelected:
-          onChanged ??
-          (String value) {
-            setState(() => _genre = value);
-            unawaited(_reload());
-          },
-      itemBuilder: (_) => <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(value: '', child: Text(t.home_filter_all)),
-        for (final String genre in _availableGenres)
-          PopupMenuItem<String>(value: genre, child: Text(genre)),
-      ],
-      child: _filterButton(
-        label: selected.isEmpty ? t.video_work_genres : selected,
-        active: selected.isNotEmpty,
-      ),
-    );
-  }
-
-  Widget _buildSortMenu({bool compact = false}) {
-    return FushiPopupMenuButton<discovery.VideoDiscoverySort>(
-      key: const ValueKey<String>('video-discovery-filter-sort'),
-      // MD3 下状态层与触发器同形：窄屏是 48 圆形图标格，宽屏是筛选卡片。
-      borderRadius: compact
-          ? const BorderRadius.all(Radius.circular(24))
-          : _kFilterTriggerRadius,
-      tooltip: '${t.sort_by}: ${_sortLabel(_sort)}',
-      initialValue: _sort,
-      onSelected: (discovery.VideoDiscoverySort value) {
-        setState(() => _pickedSort = value);
-        unawaited(_reload());
-      },
-      itemBuilder: (_) => <PopupMenuEntry<discovery.VideoDiscoverySort>>[
+  List<discovery.VideoDiscoverySort> get _availableSorts =>
+      <discovery.VideoDiscoverySort>[
         for (final discovery.VideoDiscoverySort sort
             in discovery.VideoDiscoverySort.values)
           if (sort != discovery.VideoDiscoverySort.relevance || _searching)
-            PopupMenuItem<discovery.VideoDiscoverySort>(
-              value: sort,
-              child: Text(_sortLabel(sort)),
-            ),
-      ],
-      child: compact
-          ? SizedBox(
-              width: 48,
-              height: 48,
-              child: FushiIcon(
-                Icons.sort_rounded,
-                color: _sort == _defaultSort
-                    ? null
-                    : Theme.of(context).colorScheme.primary,
-              ),
-            )
-          : _filterButton(
-              label: _sort == _defaultSort ? t.sort_by : _sortLabel(_sort),
-              active: _sort != _defaultSort,
-            ),
+            sort,
+      ];
+
+  void _applyFilter(VoidCallback change) {
+    setState(change);
+    unawaited(_reload());
+  }
+
+  /// 宽窗的一枚筛选下拉：没选时写维度名，选了写当前值（主题色）。
+  Widget _filterMenu<T>({
+    required String id,
+    required String tooltip,
+    required String label,
+    required bool active,
+    required T value,
+    required List<PopupMenuEntry<T>> Function() items,
+    required ValueChanged<T> onSelected,
+  }) => FushiPopupMenuButton<T>(
+    key: ValueKey<String>('video-discovery-filter-$id'),
+    borderRadius: _kFilterTriggerRadius,
+    tooltip: tooltip,
+    initialValue: value,
+    onSelected: onSelected,
+    itemBuilder: (_) => items(),
+    child: _filterTrigger(label: label, active: active),
+  );
+
+  static const BorderRadius _kFilterTriggerRadius = BorderRadius.all(
+    Radius.circular(_filterControlHeight / 2),
+  );
+
+  Widget _buildCategoryMenu() => _filterMenu<String>(
+    id: 'category',
+    tooltip: t.video_discovery_category,
+    label: _category == null
+        ? t.video_discovery_category
+        : _categoryLabel(_category),
+    active: _category != null,
+    value: _category?.name ?? 'all',
+    items: () => <PopupMenuEntry<String>>[
+      for (final discovery.VideoDiscoveryCategory? category
+          in <discovery.VideoDiscoveryCategory?>[
+            null,
+            ...discovery.VideoDiscoveryCategory.values,
+          ])
+        PopupMenuItem<String>(
+          key: ValueKey<String>(
+            'video-discovery-category-${category?.name ?? 'all'}',
+          ),
+          value: category?.name ?? 'all',
+          child: Text(_categoryLabel(category)),
+        ),
+    ],
+    onSelected: (String name) => _applyFilter(
+      () => _category = discovery.VideoDiscoveryCategory.values
+          .where((discovery.VideoDiscoveryCategory c) => c.name == name)
+          .firstOrNull,
+    ),
+  );
+
+  Widget _buildYearMenu() => _filterMenu<int>(
+    id: 'year',
+    tooltip: t.video_filter_year,
+    label: _year == 0 ? t.video_filter_year : '$_year',
+    active: _year != 0,
+    value: _year,
+    items: () => <PopupMenuEntry<int>>[
+      PopupMenuItem<int>(value: 0, child: Text(t.home_filter_all)),
+      for (final int year in videoDiscoveryYears())
+        PopupMenuItem<int>(value: year, child: Text('$year')),
+    ],
+    onSelected: _applyYearFilter,
+  );
+
+  Widget _buildRegionMenu() => _filterMenu<String>(
+    id: 'region',
+    tooltip: t.video_work_countries,
+    label: _region.isEmpty ? t.video_work_countries : _regionLabel(_region),
+    active: _region.isNotEmpty,
+    value: _region,
+    items: () => <PopupMenuEntry<String>>[
+      PopupMenuItem<String>(value: '', child: Text(t.home_filter_all)),
+      for (final String region in _regions)
+        PopupMenuItem<String>(value: region, child: Text(_regionLabel(region))),
+    ],
+    onSelected: (String value) => _applyFilter(() => _region = value),
+  );
+
+  Widget _buildGenreMenu() => _filterMenu<String>(
+    id: 'genre',
+    tooltip: t.video_work_genres,
+    label: _genre.isEmpty ? t.video_work_genres : _genre,
+    active: _genre.isNotEmpty,
+    value: _genre,
+    items: () => <PopupMenuEntry<String>>[
+      PopupMenuItem<String>(value: '', child: Text(t.home_filter_all)),
+      for (final String genre in _availableGenres)
+        PopupMenuItem<String>(value: genre, child: Text(genre)),
+    ],
+    onSelected: (String value) => _applyFilter(() => _genre = value),
+  );
+
+  /// 排序恒写当前值（热度 / 搜索时相关度）：它没有「不排」这一档。
+  Widget _buildSortMenu() => _filterMenu<discovery.VideoDiscoverySort>(
+    id: 'sort',
+    tooltip: '${t.sort_by}: ${_sortLabel(_sort)}',
+    label: _sortLabel(_sort),
+    active: _sort != _defaultSort,
+    value: _sort,
+    items: () => <PopupMenuEntry<discovery.VideoDiscoverySort>>[
+      for (final discovery.VideoDiscoverySort sort in _availableSorts)
+        PopupMenuItem<discovery.VideoDiscoverySort>(
+          value: sort,
+          child: Text(_sortLabel(sort)),
+        ),
+    ],
+    onSelected: (discovery.VideoDiscoverySort value) =>
+        _applyFilter(() => _pickedSort = value),
+  );
+
+  Widget _filterTrigger({required String label, required bool active}) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color foreground = active ? cs.primary : cs.onSurface;
+    return Container(
+      height: _filterControlHeight,
+      padding: const EdgeInsetsDirectional.only(start: 14, end: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: context.fushiType.labelLarge.copyWith(color: foreground),
+          ),
+          const SizedBox(width: 4),
+          FushiIcon(FushiIcons.dropDown, size: 20, color: foreground),
+        ],
+      ),
     );
   }
 
-  Widget _filterButton({required String label, required bool active}) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final _FilterButtonStyle style = fushiStyleBySkin<_FilterButtonStyle>(
-      context,
-      // MD3：描边方块 + selected 底。
-      material: () => _FilterButtonStyle(
-        fill: active ? tokens.surfaces.selected : tokens.surfaces.page,
-        border: active ? colors.primary : tokens.surfaces.outline,
-      ),
-      // Apple：筛选弹出按钮是控件层的无色透明液态玻璃胶囊（不铺 systemFill
-      // 灰底），激活态换更亮的透明底 + 强调色字（与库页筛选下拉同口径）。
-      apple: () {
-        final FushiAppleColors palette = appleColorsOf(context);
-        return _FilterButtonStyle(
-          fill: Colors.transparent,
-          border: Colors.transparent,
-          radius: BorderRadius.circular(_filterControlHeight / 2),
-          foreground: active ? palette.accent : palette.label,
-        );
-      },
-    );
-    final Widget card = SizedBox(
-      height: _filterControlHeight,
-      child: FushiCard(
-        padding: EdgeInsets.symmetric(horizontal: tokens.spacing.rowHorizontal),
-        color: style.fill,
-        borderColor: style.border,
-        borderRadius: style.radius,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              label,
-              style: tokens.type.controlLabel.copyWith(color: style.foreground),
-            ),
-            SizedBox(width: tokens.spacing.gap / 2),
-            FushiIcon(
-              Icons.expand_more_rounded,
-              size: 18,
-              color: style.foreground,
-            ),
-          ],
+  /// 首屏骨架：与真内容同尺寸，数据到达时原地换上。
+  Widget _buildSkeleton() {
+    if (_hasActiveSearchOrFilter) {
+      return CustomScrollView(
+        key: const ValueKey<String>('video-discovery-skeleton'),
+        primary: false,
+        physics: const NeverScrollableScrollPhysics(),
+        slivers: <Widget>[
+          SliverToBoxAdapter(child: _buildWorksHeader(searchMode: true)),
+          DiscoveryPosterGrid(
+            itemCount: 18,
+            itemBuilder: (_, _) => const DiscoveryPosterSkeleton(),
+          ),
+        ],
+      );
+    }
+    return ListView(
+      key: const ValueKey<String>('video-discovery-skeleton'),
+      primary: false,
+      padding: const EdgeInsets.only(top: 16),
+      physics: const NeverScrollableScrollPhysics(),
+      children: <Widget>[
+        const VideoHotBoardSkeleton(),
+        DiscoverySectionHeader(title: t.video_discovery_seasonal_anime),
+        DiscoveryPosterRow(
+          loading: true,
+          itemCount: 0,
+          itemBuilder: (_, _) => const SizedBox.shrink(),
         ),
-      ),
+      ],
     );
-    return FushiSkinSwitch(
-      material: (_) => card,
-      apple: (BuildContext context) => fushiClearGlassBezel(
-        context,
-        radius: _filterControlHeight / 2,
-        lighter: active,
-        child: card,
-      ),
+  }
+
+  /// 「全部作品」/ 搜索结果的标题行；结果已全部到手时才写总数（来源不给总数，
+  /// 还能翻页时写出来的只是已加载数）。
+  Widget _buildWorksHeader({required bool searchMode}) {
+    final String query = _searchController.text.trim();
+    return DiscoverySectionHeader(
+      title: !searchMode
+          ? t.video_discovery_all_works
+          : query.isEmpty
+          ? t.video_discovery_search_results
+          : t.video_discovery_results_for(query: query),
+      detail: searchMode && !_loading && !_hasMore && _works.isNotEmpty
+          ? t.video_discovery_title_count(count: _works.length)
+          : null,
+      top: searchMode ? 8 : null,
     );
   }
 
   Widget _buildBody() {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     if (_loading && _works.isEmpty && _popular.isEmpty) {
-      // 首屏骨架：Hero + 一条横滑行占住版面，数据到达时原地换成真内容，
-      // 而不是一枚居中转圈之后整页跳出来。静态骨架，不挂无限动画。
       return FushiFloatingChromeInsetPadding(
-        child: ListView(
-          key: const ValueKey<String>('video-discovery-skeleton'),
-          physics: const NeverScrollableScrollPhysics(),
-          children: <Widget>[
-            const DiscoveryHeroSkeleton(),
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) =>
-                  DiscoveryShelf(
-                    title: t.video_discovery_hot,
-                    loading: true,
-                    itemWidth: _shelfItemWidth(constraints.maxWidth),
-                    itemCount: 0,
-                    itemBuilder: (BuildContext context, int index) =>
-                        const SizedBox.shrink(),
-                  ),
-            ),
-          ],
-        ),
+        child: FushiSkeletonShimmer(child: _buildSkeleton()),
       );
     }
     if (_totalFailure && _works.isEmpty && _popular.isEmpty) {
       return FushiFloatingChromeInsetPadding(
         child: FushiPlaceholderMessage(
-          icon: Icons.cloud_off_outlined,
+          icon: FushiIcons.cloudOff,
           message: t.video_discovery_load_failed,
           action: FushiFilledButton.icon(
             key: const ValueKey<String>('video-discovery-retry'),
             onPressed: () => unawaited(_reload()),
-            icon: const FushiIcon(Icons.refresh_rounded),
+            icon: const FushiIcon(FushiIcons.refresh),
             label: Text(t.retry),
           ),
         ),
@@ -1088,15 +925,9 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     }
 
     final bool searchMode = _hasActiveSearchOrFilter;
-    final List<discovery.VideoDiscoveryItem> heroItems = _heroItems;
-    final List<discovery.VideoDiscoveryItem> popularRest = _popular.sublist(
-      heroItems.length,
-    );
     final AiringCalendarLoader? airingLoader =
         widget.actions.loadAiringCalendar;
-    // 「今日放送」小模块：今天播出的番剧横滑小卡，标题行进完整放送日历。
-    // 优先级仅次于 Hero 轮播（用户 2026-10-20）：紧跟轮播、排在热门行之前。
-    // 搜索 / 筛选态收起（与 Hero、本季动画同口径）；宿主没接取数端口时不渲染。
+    // 搜索 / 筛选态收起推荐段；宿主没接取数端口时不渲染「今日放送」。
     final Widget? airingToday = !searchMode && airingLoader != null
         ? AiringTodayShelf(loader: airingLoader, actions: widget.actions)
         : null;
@@ -1108,78 +939,42 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
         const SliverToBoxAdapter(child: FushiFloatingChromeInsetSpacer()),
         if (_failures.isNotEmpty)
           SliverToBoxAdapter(
-            child: DiscoveryProviderWarningBanner(
-              key: const ValueKey<String>('video-discovery-provider-warning'),
-              failures: _failures,
-              displayNameFor: _controller.displayNameFor,
-            ),
-          ),
-        // 首屏：Hero 轮播（热门前几条）+ 其余热门的横滑行。外层一个 key 承载
-        // 「热门」整段，热门全进了轮播时行收起，标题不重复出现。
-        if (heroItems.isNotEmpty)
-          SliverToBoxAdapter(
-            child: Column(
-              key: const ValueKey<String>('video-discovery-popular'),
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                DiscoveryHeroCarousel(
-                  key: const ValueKey<String>('video-discovery-hero-carousel'),
-                  itemCount: heroItems.length,
-                  itemBuilder: (BuildContext context, int index) =>
-                      _buildHero(heroItems[index], rank: index + 1),
-                ),
-                ?airingToday,
-                if (popularRest.isNotEmpty)
-                  _DiscoveryShelf(
-                    title: t.video_discovery_hot,
-                    items: popularRest,
-                    imageResolver: widget.imageResolver,
-                    logoFor: _logoFor,
-                    onOpen: _openItem,
-                  ),
-              ],
-            ),
-          ),
-        // 没有 Hero 轮播时「今日放送」单独成段，仍在最前。
-        if (heroItems.isEmpty && airingToday != null)
-          SliverToBoxAdapter(child: airingToday),
-        if (!searchMode && _seasonalAnime.isNotEmpty)
-          SliverToBoxAdapter(
-            child: _DiscoveryShelf(
-              key: const ValueKey<String>('video-discovery-seasonal-anime'),
-              title: t.video_discovery_seasonal_anime,
-              items: _seasonalAnime,
-              imageResolver: widget.imageResolver,
-              logoFor: _logoFor,
-              onOpen: _openItem,
-            ),
-          ),
-        SliverToBoxAdapter(
-          child: FushiSkinSwitch(
-            apple: (_) => _buildAppleSectionHeader(
-              searchMode
-                  ? t.video_discovery_search_results
-                  : t.video_discovery_all_works,
-              top: searchMode ? 8 : 24,
-            ),
-            material: (_) => FushiSectionTitle(
-              searchMode
-                  ? t.video_discovery_search_results
-                  : t.video_discovery_all_works,
+            child: Padding(
               padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                searchMode ? tokens.spacing.card : tokens.spacing.section,
-                tokens.spacing.page,
-                tokens.spacing.gap,
+                discoveryPageInset(context),
+                8,
+                discoveryPageInset(context),
+                0,
+              ),
+              child: DiscoveryFailureNotice(
+                key: const ValueKey<String>('video-discovery-provider-warning'),
+                failures: _failures,
+                displayNameFor: _controller.displayNameFor,
+                onRetry: () => unawaited(_reload()),
               ),
             ),
           ),
-        ),
+        if (!searchMode)
+          SliverToBoxAdapter(
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) =>
+                  _buildRecommended(
+                    airingToday,
+                    wide:
+                        constraints.maxWidth -
+                            discoveryPageInset(context) * 2 >=
+                        VideoHotBoard.wideMinWidth,
+                  ),
+            ),
+          ),
+        SliverToBoxAdapter(child: _buildWorksHeader(searchMode: searchMode)),
         // 已显示先返回的来源，其余来源还在路上。
         if (_loading)
           SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
+              padding: EdgeInsets.symmetric(
+                horizontal: discoveryPageInset(context),
+              ),
               child: const FushiLinearProgressIndicator(
                 key: ValueKey<String>('video-discovery-partial-loading'),
               ),
@@ -1189,26 +984,17 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
           SliverFillRemaining(
             hasScrollBody: false,
             child: FushiPlaceholderMessage(
-              icon: Icons.search_off_rounded,
+              icon: FushiIcons.searchOff,
               message: t.video_discovery_empty,
             ),
           )
         else
-          // 2026-10 动效重做：首屏结果卡错峰淡入，翻页补进来的卡在窗口外，瞬间
-          // 出现（[DiscoveryCoverGrid] 对已包好的项原样放行，不叠两层）。
+          // 首屏结果卡错峰淡入；翻页补进来的卡在窗口外，瞬间出现。
           FushiEntranceScope(
-            child: DiscoveryCoverGrid(
+            child: DiscoveryPosterGrid(
               itemCount: _works.length,
               itemBuilder: (BuildContext context, int index) =>
-                  FushiStaggeredEntrance(
-                    index: index,
-                    child: _DiscoveryMediaCard(
-                      item: _works[index],
-                      imageResolver: widget.imageResolver,
-                      logoFor: _logoFor,
-                      onTap: () => _openItem(_works[index]),
-                    ),
-                  ),
+                  _mediaCard(_works[index]),
             ),
           ),
         // 玻璃设计下首页 extendBody，悬浮导航胶囊的高度并进了 MediaQuery 底部
@@ -1223,68 +1009,99 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     );
   }
 
-  /// 首屏轮播的一页：拼贴首块（设计稿「视频发现」）。背景用横版剧照
-  /// （`backdropUrl`），没有就由首块把海报放大模糊；前景是斜放的海报。chip 是
-  /// 「热门 · 第 N」；元信息只放来源已给的年份 / 评分 / 题材。
-  Widget _buildHero(discovery.VideoDiscoveryItem item, {required int rank}) {
-    final bool hasBackdrop = item.backdropUrl?.trim().isNotEmpty == true;
-    final ImageProvider? backdrop = hasBackdrop
-        ? widget.imageResolver?.call(item, true) ??
-              _networkImage(item.backdropUrl)
-        : null;
-    final ImageProvider? poster =
-        widget.imageResolver?.call(item, false) ??
-        _networkImage(item.posterUrl);
-    final double? score = item.score;
-    final String? genre = item.genres
-        .map((String g) => g.trim())
-        .where((String g) => g.isNotEmpty)
-        .firstOrNull;
-    return FutureBuilder<ImageProvider?>(
-      key: ValueKey<String>(
-        'video-discovery-hero-${item.reference.canonicalIdentityKey}',
-      ),
-      future: _logoFor(item),
-      builder: (BuildContext context, AsyncSnapshot<ImageProvider?> logo) =>
-          _buildHeroBanner(
-            item,
-            rank: rank,
-            backdrop: backdrop,
-            poster: poster,
-            score: score,
-            genre: genre,
-            logo: logo.data,
+  /// 推荐段：宽窗 = 热门榜（联动特写）→ 今日放送 → 本季动漫 → 其余热门；窄窗把
+  /// 今日放送提到最前，热门榜带自己的标题与「查看全部」。
+  Widget _buildRecommended(Widget? airingToday, {required bool wide}) {
+    final List<discovery.VideoDiscoveryItem> rest = _popular
+        .skip(VideoHotBoard.rows)
+        .toList(growable: false);
+    final Widget? hot = _popular.isEmpty
+        ? null
+        : KeyedSubtree(
+            key: const ValueKey<String>('video-discovery-popular'),
+            child: FushiEntranceScope(
+              child: VideoHotBoard(
+                items: _popular,
+                posterOf: _posterOf,
+                kindOf: (discovery.VideoDiscoveryItem item) =>
+                    _categoryLabel(item.reference.discoveryCategory),
+                onOpen: _openItem,
+                actions: widget.actions,
+              ),
+            ),
+          );
+    final Widget seasonal = _DiscoveryShelf(
+      key: const ValueKey<String>('video-discovery-seasonal-anime'),
+      title: t.video_discovery_seasonal_anime,
+      items: _seasonalAnime,
+      itemBuilder: _mediaCard,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (wide) ...<Widget>[
+          const SizedBox(height: 16),
+          ?hot,
+          ?airingToday,
+        ] else ...<Widget>[
+          ?airingToday,
+          if (hot != null) ...<Widget>[
+            DiscoverySectionHeader(
+              title: t.video_discovery_hot,
+              trailing: rest.isEmpty
+                  ? null
+                  : DiscoverySectionAction(
+                      key: const ValueKey<String>(
+                        'video-discovery-popular-view-all',
+                      ),
+                      label: t.manga_discovery_view_all,
+                      onPressed: () => _openAll(
+                        context,
+                        t.video_discovery_hot,
+                        _popular,
+                        _mediaCard,
+                      ),
+                    ),
+            ),
+            hot,
+          ],
+        ],
+        if (_seasonalAnime.isNotEmpty) seasonal,
+        if (wide && rest.isNotEmpty)
+          _DiscoveryShelf(
+            key: const ValueKey<String>('video-discovery-popular-rest'),
+            title: t.video_discovery_hot,
+            items: rest,
+            all: _popular,
+            itemBuilder: _mediaCard,
           ),
+      ],
     );
   }
 
-  Widget _buildHeroBanner(
-    discovery.VideoDiscoveryItem item, {
-    required int rank,
-    required ImageProvider? backdrop,
-    required ImageProvider? poster,
-    required double? score,
-    required String? genre,
-    required ImageProvider? logo,
-  }) {
-    return DiscoveryHeroBanner(
-      eyebrow: t.video_discovery_hot,
-      rank: rank,
+  ImageProvider? _posterOf(discovery.VideoDiscoveryItem item) =>
+      widget.imageResolver?.call(item, false) ??
+      _networkImage(item.posterUrl) ??
+      _networkImage(item.backdropUrl);
+
+  Widget _mediaCard(discovery.VideoDiscoveryItem item) {
+    final String id =
+        'video-discovery-card-${item.reference.canonicalIdentityKey}';
+    final double? score = item.score;
+    return DiscoveryPosterCard(
+      key: ValueKey<String>(id),
+      focusId: FushiFocusId(id),
       title: item.reference.title,
-      metaParts: <String>[
+      subtitle: <String>[
+        if (score != null) score.toStringAsFixed(1),
         if (item.reference.year != null) '${item.reference.year}',
-        if (score != null) '★ ${score.toStringAsFixed(1)}',
-        ?genre,
-      ],
-      backdrop: backdrop,
-      logo: logo,
-      poster: poster,
-      actionLabel: t.video_hero_detail_view,
-      actionKey: const ValueKey<String>('video-discovery-hero-open'),
-      focusId: FushiFocusId(
-        'video-discovery-hero-${item.reference.canonicalIdentityKey}',
+        _categoryLabel(item.reference.discoveryCategory),
+      ].join(' · '),
+      onTap: () => _openItem(item),
+      cover: DiscoveryImageCover(
+        image: _posterOf(item),
+        placeholderIcon: FushiIcons.video,
       ),
-      onOpen: () => _openItem(item),
     );
   }
 
@@ -1342,16 +1159,23 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
     return result;
   }
 
+  String _regionLabel(String code) => switch (code) {
+    'CN' => t.video_discovery_region_cn,
+    'JP' => t.video_discovery_region_jp,
+    'KR' => t.video_discovery_region_kr,
+    'US' => t.video_discovery_region_us,
+    'GB' => t.video_discovery_region_gb,
+    'FR' => t.video_discovery_region_fr,
+    _ => code,
+  };
+
   String _categoryLabel(discovery.VideoDiscoveryCategory? category) =>
-      switch (category) {
-        null => t.home_filter_all,
-        discovery.VideoDiscoveryCategory.movie => t.collection_relation_movie,
-        discovery.VideoDiscoveryCategory.tv => t.series,
-        discovery.VideoDiscoveryCategory.anime => t.media_tracking_anime,
-      };
+      category == null
+      ? t.home_filter_all
+      : videoDiscoveryCategoryLabel(category);
 
   String _sortLabel(discovery.VideoDiscoverySort sort) => switch (sort) {
-    discovery.VideoDiscoverySort.relevance => t.search,
+    discovery.VideoDiscoverySort.relevance => t.video_discovery_sort_relevance,
     discovery.VideoDiscoverySort.popularity =>
       t.video_discovery_sort_popularity,
     discovery.VideoDiscoverySort.rating => t.video_discovery_sort_rating,
@@ -1359,182 +1183,71 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
   };
 }
 
-/// 横滑行媒体块宽：手机 128、平板 / 桌面 156（竖版海报块，与「今日放送」同档）。
-/// 横滑行块宽：与库页拼贴横滑条同一规则（桌面 300，窄窗约七成行宽）。
-double _shelfItemWidth(double width) =>
-    FushiCoverBlockStrip.rowTileWidth(width);
-
-String _videoDiscoveryCategoryLabel(
-  discovery.VideoDiscoveryCategory category,
-) => switch (category) {
-  discovery.VideoDiscoveryCategory.movie => t.collection_relation_movie,
-  discovery.VideoDiscoveryCategory.tv => t.series,
-  discovery.VideoDiscoveryCategory.anime => t.media_tracking_anime,
-};
-
 ImageProvider? _networkImage(String? url) {
   final String value = url?.trim() ?? '';
   return value.isEmpty ? null : AppCachedHttpImage(value);
 }
 
-/// 视频发现的横滑行：共享 [DiscoveryShelf] 版式 + 本页的海报媒体块；行头
-/// 「查看全部」推整组网格页。
+typedef _MediaCardBuilder = Widget Function(discovery.VideoDiscoveryItem item);
+
+void _openAll(
+  BuildContext context,
+  String title,
+  List<discovery.VideoDiscoveryItem> items,
+  _MediaCardBuilder itemBuilder,
+) => unawaited(
+  DiscoveryPosterGridPage.open(
+    context,
+    title: title,
+    itemCount: items.length,
+    itemBuilder: (BuildContext context, int index) => itemBuilder(items[index]),
+  ),
+);
+
+/// 一段海报排：标题 +「查看全部」+ 横滑海报。
 class _DiscoveryShelf extends StatelessWidget {
   const _DiscoveryShelf({
     required this.title,
     required this.items,
-    required this.onOpen,
-    this.imageResolver,
-    this.logoFor,
+    required this.itemBuilder,
+    this.all,
     super.key,
   });
 
   final String title;
   final List<discovery.VideoDiscoveryItem> items;
-  final ValueChanged<discovery.VideoDiscoveryItem> onOpen;
-  final VideoDiscoveryImageResolver? imageResolver;
-  final _DiscoveryLogoLoader? logoFor;
 
-  void _openAll(BuildContext context) {
-    unawaited(
-      DiscoveryGridPage.open(
-        context,
-        title: title,
-        itemCount: items.length,
-        material: ShelfCoverMaterial.glossyPoster,
-        itemBuilder: (BuildContext context, int index) => _DiscoveryMediaCard(
-          item: items[index],
-          imageResolver: imageResolver,
-          logoFor: logoFor,
-          onTap: () => onOpen(items[index]),
-        ),
-      ),
-    );
-  }
+  /// 「查看全部」列的整组；null = [items]。
+  final List<discovery.VideoDiscoveryItem>? all;
+  final _MediaCardBuilder itemBuilder;
 
   @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        return DiscoveryShelf(
+  Widget build(BuildContext context) => FushiEntranceScope(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        DiscoverySectionHeader(
           title: title,
-          storageKey: 'video-discovery-shelf-$title',
-          itemWidth: _shelfItemWidth(constraints.maxWidth),
-          trailing: DiscoveryViewAllButton(onPressed: () => _openAll(context)),
-          itemCount: items.length,
-          itemBuilder: (BuildContext context, int index) => _DiscoveryMediaCard(
-            item: items[index],
-            imageResolver: imageResolver,
-            logoFor: logoFor,
-            onTap: () => onOpen(items[index]),
+          trailing: DiscoverySectionAction(
+            label: t.manga_discovery_view_all,
+            onPressed: () =>
+                _openAll(context, title, all ?? items, itemBuilder),
           ),
-        );
-      },
-    );
-  }
+        ),
+        DiscoveryPosterRow(
+          storageKey: 'video-discovery-shelf-$title',
+          itemCount: items.length,
+          itemBuilder: (BuildContext context, int index) =>
+              itemBuilder(items[index]),
+        ),
+      ],
+    ),
+  );
 }
-
-/// 发现条目：共享等尺寸媒体块 [DiscoveryCoverCard]（海报 + 完整标题 + 副行）。
-/// 封面上不压角标：评分带星进副行最前（「★ 8.4 · 2026 · 动画」）；没有海报时
-/// 媒体块画按标题生成的封面。
-class _DiscoveryMediaCard extends StatelessWidget {
-  const _DiscoveryMediaCard({
-    required this.item,
-    required this.onTap,
-    this.imageResolver,
-    this.logoFor,
-  });
-
-  final discovery.VideoDiscoveryItem item;
-  final VoidCallback onTap;
-  final VideoDiscoveryImageResolver? imageResolver;
-
-  /// 标题 logo 的懒取端口（页面共用缓存）；null = 不取，只画标题文字。
-  final _DiscoveryLogoLoader? logoFor;
-
-  @override
-  Widget build(BuildContext context) {
-    final String stableId = item.reference.canonicalIdentityKey;
-    final ImageProvider? image =
-        imageResolver?.call(item, false) ?? _defaultImage(item);
-    final double? score = item.score;
-    final _DiscoveryLogoLoader? loader = logoFor;
-    if (loader == null) return _buildCard(stableId, image, score, null);
-    return FutureBuilder<ImageProvider?>(
-      future: loader(item),
-      builder: (BuildContext context, AsyncSnapshot<ImageProvider?> logo) =>
-          _buildCard(stableId, image, score, logo.data),
-    );
-  }
-
-  /// 与视频库系列块同一摆法：有横版剧照时剧照铺在尾侧、竖海报完整斜放在起始
-  /// 侧，标题位有 logo 用 logo（用户 2026-11-16「就该和视频媒体库的系列一样」）。
-  Widget _buildCard(
-    String stableId,
-    ImageProvider? image,
-    double? score,
-    ImageProvider? logo,
-  ) {
-    final String backdropUrl = item.backdropUrl?.trim() ?? '';
-    final ImageProvider? backdrop =
-        backdropUrl.isEmpty || backdropUrl == item.posterUrl?.trim()
-        ? null
-        : imageResolver?.call(item, true) ?? AppCachedHttpImage(backdropUrl);
-    return DiscoveryCoverCard(
-      key: ValueKey<String>('video-discovery-card-$stableId'),
-      backdrop: backdrop,
-      logo: logo,
-      focusId: FushiFocusId('video-discovery-card-$stableId'),
-      title: item.reference.title,
-      subtitle: _metadata(score),
-      leadingIcon: score == null ? null : Icons.star_rounded,
-      onTap: onTap,
-      cover: DiscoveryImageCover(
-        image: image,
-        placeholderIcon: Icons.movie_outlined,
-      ),
-    );
-  }
-
-  String _metadata(double? score) => <String>[
-    if (score != null) score.toStringAsFixed(1),
-    if (item.reference.year != null) '${item.reference.year}',
-    _videoDiscoveryCategoryLabel(item.reference.discoveryCategory),
-  ].join(' · ');
-
-  ImageProvider? _defaultImage(discovery.VideoDiscoveryItem item) {
-    final String value = (item.posterUrl ?? item.backdropUrl)?.trim() ?? '';
-    return value.isEmpty ? null : AppCachedHttpImage(value);
-  }
-}
-
-/// 发现条目标题 logo 的懒取端口（页面状态持有缓存）。
-typedef _DiscoveryLogoLoader =
-    Future<ImageProvider?> Function(discovery.VideoDiscoveryItem item);
 
 class _FlattenedDiscoveryBatch {
   const _FlattenedDiscoveryBatch({required this.items, required this.hasMore});
 
   final List<discovery.VideoDiscoveryItem> items;
   final bool hasMore;
-}
-
-/// 发现页筛选下拉胶囊的两套外观（见 `_filterButton`）。
-@immutable
-final class _FilterButtonStyle implements FushiSkinStyle {
-  const _FilterButtonStyle({
-    required this.fill,
-    required this.border,
-    this.radius,
-    this.foreground,
-  });
-
-  final Color fill;
-  final Color border;
-
-  /// null = FushiCard 默认圆角。
-  final BorderRadius? radius;
-
-  /// null = 控件标签默认色。
-  final Color? foreground;
 }

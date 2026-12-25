@@ -317,7 +317,7 @@ class _FushiSearchBarState extends State<FushiSearchBar>
     if (widget.leading != null) return widget.leading;
     final VoidCallback? onBack = widget.onBack;
     if (onBack == null) return null;
-    final bool large = widget.size == FushiSearchFieldSize.large;
+    final bool large = widget.size.standalone;
     return FushiIconButton(
       icon: FushiIcons.back,
       tooltip: MaterialLocalizations.of(context).backButtonTooltip,

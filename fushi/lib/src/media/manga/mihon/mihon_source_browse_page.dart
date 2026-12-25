@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/mihon/manga_cover_failure.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_solver.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -16,20 +17,21 @@ import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
+import 'package:fushi/src/media/online/host/online_source_attention.dart';
 import 'package:fushi/src/media/online/online_source_browse_page.dart';
+import 'package:fushi/src/media/online/online_source_filters.dart';
+import 'package:fushi/src/media/manga/library/online_manga_unavailable.dart'
+    show isMihonCloudflareError;
+import 'package:fushi/src/media/manga/mihon/mihon_preferences_dialog.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_group.dart'
+    show mihonSourceKey;
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/media/video/online/anime_source_detail_page.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
@@ -62,6 +64,24 @@ class MihonPreviewTarget extends MihonBrowseTarget {
   final MihonSource source;
 }
 
+/// [rows] 各自的目录，给搜全部来源用：所有来源共用一个封面并发闸门。
+List<MihonSourceCatalog> mihonSearchCatalogs(
+  MihonManager manager,
+  List<MangaOnlineSourceRow> rows,
+) {
+  final MihonSourceImageLoadQueue queue = MihonSourceImageLoadQueue(
+    maxConcurrent: 4,
+  );
+  return <MihonSourceCatalog>[
+    for (final MangaOnlineSourceRow row in rows)
+      MihonSourceCatalog(
+        manager: manager,
+        target: MihonInstalledTarget(row),
+        imageLoadQueue: queue,
+      ),
+  ];
+}
+
 class MihonSourceBrowsePage extends StatefulWidget {
   const MihonSourceBrowsePage({
     required this.manager,
@@ -86,7 +106,7 @@ class MihonSourceBrowsePage extends StatefulWidget {
 }
 
 class _MihonSourceBrowsePageState extends State<MihonSourceBrowsePage> {
-  late final _MihonCatalog _catalog = _MihonCatalog(
+  late final MihonSourceCatalog _catalog = MihonSourceCatalog(
     manager: widget.manager,
     target: widget.target,
   );
@@ -101,20 +121,25 @@ class _MihonSourceBrowsePageState extends State<MihonSourceBrowsePage> {
 
 /// Mihon（漫画 + 视频扩展）在共用源浏览页里的差异：热门 / 最新两个列表、筛选只作用在
 /// 搜索上、封面经扩展 imageProxy 取（共享 4 并发闸门）、按条目类型进漫画 / 视频作品页。
-class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
-  _MihonCatalog({required this.manager, required this.target})
-    : session = MihonSourceSession(
-        manager: manager,
-        resolveContext: () async => switch (target) {
-          MihonInstalledTarget(:final MangaOnlineSourceRow row) =>
-            await manager.contextForSource(row),
-          MihonPreviewTarget(
-            :final MihonPreviewSession session,
-            :final MihonSource source,
-          ) =>
-            session.contextFor(source),
-        },
-      );
+class MihonSourceCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
+  MihonSourceCatalog({
+    required this.manager,
+    required this.target,
+    MihonSourceImageLoadQueue? imageLoadQueue,
+  }) : _imageLoadQueue =
+           imageLoadQueue ?? MihonSourceImageLoadQueue(maxConcurrent: 4),
+       session = MihonSourceSession(
+         manager: manager,
+         resolveContext: () async => switch (target) {
+           MihonInstalledTarget(:final MangaOnlineSourceRow row) =>
+             await manager.contextForSource(row),
+           MihonPreviewTarget(
+             :final MihonPreviewSession session,
+             :final MihonSource source,
+           ) =>
+             session.contextFor(source),
+         },
+       );
 
   final MihonManager manager;
   final MihonBrowseTarget target;
@@ -122,9 +147,8 @@ class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
   @override
   final MihonSourceSession session;
 
-  final MihonSourceImageLoadQueue _imageLoadQueue = MihonSourceImageLoadQueue(
-    maxConcurrent: 4,
-  );
+  /// 封面并发闸门；搜全部来源时所有来源共用一个。
+  final MihonSourceImageLoadQueue _imageLoadQueue;
 
   @override
   String get title => switch (target) {
@@ -139,23 +163,115 @@ class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
   };
 
   @override
-  String get searchHint => t.mihon_source_search;
+  String get searchHint => t.online_source_search_in(name: title);
 
   @override
   String get keyPrefix => 'mihon_browse';
 
+  /// 源给的默认筛选（「重置」回到它）；[prepare] 之后有效。
+  List<MihonFilter> _defaultFilters = const <MihonFilter>[];
+
   @override
-  Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context) async {
-    if (session.filters.isEmpty) return null;
-    final List<MihonFilter>? updated = await showAppDialog<List<MihonFilter>>(
-      context: context,
-      builder: (BuildContext dialogContext) =>
-          _MihonFilterDialog(initial: session.filters),
-    );
-    if (updated == null) return null;
-    session.filters = updated;
-    return session.filterTarget;
+  Future<void> prepare() async {
+    await super.prepare();
+    _defaultFilters = session.filters;
   }
+
+  @override
+  OnlineFilterDraft createFilterDraft() =>
+      MihonFilterDraft(session: session, defaults: _defaultFilters);
+
+  @override
+  String get language => switch (target) {
+    MihonInstalledTarget(:final MangaOnlineSourceRow row) => row.language,
+    MihonPreviewTarget(:final MihonSource source) => source.language,
+  };
+
+  @override
+  String get sourceKey => switch (target) {
+    MihonInstalledTarget(:final MangaOnlineSourceRow row) => mihonSourceKey(
+      row,
+    ),
+    MihonPreviewTarget() => '',
+  };
+
+  @override
+  OnlineSourceAttentionBoard? get attentionBoard => switch (target) {
+    MihonInstalledTarget() => manager.attention,
+    MihonPreviewTarget() => null,
+  };
+
+  @override
+  OnlineSourceAttention? attentionOf(Object? error) {
+    if (error == null) return null;
+    if (canSolveMihonCloudflare(runtime: manager.runtime, error: error)) {
+      return OnlineSourceAttention(
+        OnlineSourceAttentionKind.verify,
+        error: error,
+      );
+    }
+    if (isOnlineSourceLoginError(error) && login != null) {
+      return OnlineSourceAttention(
+        OnlineSourceAttentionKind.login,
+        error: error,
+      );
+    }
+    return null;
+  }
+
+  @override
+  Future<bool> resolveAttention(
+    BuildContext context,
+    OnlineSourceAttention attention,
+  ) => switch (attention.kind) {
+    OnlineSourceAttentionKind.verify => solveMihonCloudflare(
+      runtime: manager.runtime,
+      error: attention.error,
+    ),
+    OnlineSourceAttentionKind.login =>
+      login?.call(context) ?? Future<bool>.value(false),
+  };
+
+  /// 挑战被包在运行时异常里、本机又解不了时，也要说清是被站点保护拦下的。
+  @override
+  String describeError(Object error) => isMihonCloudflareError(error)
+      ? t.manga_source_cloudflare_blocked
+      : super.describeError(error);
+
+  @override
+  Uri? get website {
+    final Uri? url = Uri.tryParse(_baseUrl.trim());
+    return url != null &&
+            url.host.isNotEmpty &&
+            (url.scheme == 'http' || url.scheme == 'https')
+        ? url
+        : null;
+  }
+
+  @override
+  Future<bool> Function(BuildContext context)? get login =>
+      mihonLoginTarget(runtime: manager.runtime, baseUrl: _baseUrl) == null
+      ? null
+      : _login;
+
+  Future<bool> _login(BuildContext context) async {
+    final bool saved = await openMihonWebLogin(
+      context,
+      runtime: manager.runtime,
+      sourceName: title,
+      baseUrl: _baseUrl,
+    );
+    if (saved) FushiToast.show(msg: t.mihon_source_login_saved);
+    return saved;
+  }
+
+  @override
+  void Function(BuildContext context)? get openSettings => switch (target) {
+    MihonInstalledTarget(:final MangaOnlineSourceRow row) =>
+      (BuildContext context) =>
+          showMihonSourcePreferences(context, manager: manager, source: row),
+    MihonPreviewTarget() => null,
+  };
 
   /// 漫画源 = 光面书皮（与漫画书架同材质）；Aniyomi 视频源 = 光面海报（与视频库
   /// 同材质）。
@@ -486,218 +602,192 @@ class MihonSourceImageLoadQueue {
   }
 }
 
-class _MihonFilterDialog extends StatefulWidget {
-  const _MihonFilterDialog({required this.initial});
+/// Mihon 筛选定义（[MihonFilter] 树）的草稿：映射成通用字段，改动按下标写回同形的树。
+///
+/// 状态的形状由扩展桥约定，不能换：select = 下标，checkBox = bool，triState = 0 / 1 / 2
+/// （忽略 / 包含 / 排除），sort = `{index, ascending}`。
+class MihonFilterDraft extends OnlineFilterDraft {
+  MihonFilterDraft({required this.session, required this.defaults})
+    : _filters = List<MihonFilter>.of(session.filters);
 
-  final List<MihonFilter> initial;
+  final MihonSourceSession session;
+  final List<MihonFilter> defaults;
+  List<MihonFilter> _filters;
 
-  @override
-  State<_MihonFilterDialog> createState() => _MihonFilterDialogState();
-}
-
-class _MihonFilterDialogState extends State<_MihonFilterDialog> {
-  late final List<MihonFilter> _filters = List<MihonFilter>.of(widget.initial);
-
-  MihonFilter _withState(MihonFilter filter, Object? state) => MihonFilter(
-    name: filter.name,
-    kind: filter.kind,
-    state: state,
-    values: filter.values,
-    children: filter.children,
-  );
-
-  MihonFilter _withChildren(MihonFilter filter, List<MihonFilter> children) =>
+  static MihonFilter _withState(MihonFilter filter, Object? state) =>
       MihonFilter(
         name: filter.name,
         kind: filter.kind,
-        state: filter.state,
+        state: state,
         values: filter.values,
-        children: children,
+        children: filter.children,
       );
 
-  void _replace(int index, MihonFilter filter) {
-    setState(() {
-      _filters[index] = filter;
-    });
+  static MihonFilter _withChildren(
+    MihonFilter filter,
+    List<MihonFilter> children,
+  ) => MihonFilter(
+    name: filter.name,
+    kind: filter.kind,
+    state: filter.state,
+    values: filter.values,
+    children: children,
+  );
+
+  @override
+  void reset() {
+    _filters = List<MihonFilter>.of(defaults);
+    notifyListeners();
   }
 
-  Widget _buildFilter(MihonFilter filter, ValueChanged<MihonFilter> onChanged) {
-    return switch (filter.kind) {
-      MihonFilterKind.header => FushiListItem(
-        title: Text(
-          filter.name,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-      ),
-      MihonFilterKind.separator => const FushiDividerControl(),
-      MihonFilterKind.checkBox => _MihonCheckRow(
+  @override
+  OnlineBrowseFilterTarget apply() {
+    session.filters = List<MihonFilter>.unmodifiable(_filters);
+    return session.filterTarget;
+  }
+
+  @override
+  List<OnlineFilterField> get fields =>
+      _map(_filters, 'f', (int index, MihonFilter next) {
+        _filters = List<MihonFilter>.of(_filters)..[index] = next;
+        notifyListeners();
+      });
+
+  static bool _isToggle(MihonFilter filter) =>
+      filter.kind == MihonFilterKind.checkBox ||
+      filter.kind == MihonFilterKind.triState;
+
+  static OnlineFilterToggle _toggle(
+    MihonFilter filter,
+    String id,
+    ValueChanged<MihonFilter> replace,
+  ) {
+    if (filter.kind == MihonFilterKind.checkBox) {
+      final bool on = filter.state == true;
+      return OnlineFilterToggle(
+        id: id,
         label: filter.name,
-        selected: filter.state == true,
-        onChanged: (bool value) => onChanged(_withState(filter, value)),
-      ),
-      MihonFilterKind.text => FushiTextFormFieldControl(
-        initialValue: filter.state?.toString() ?? '',
-        decoration: InputDecoration(labelText: filter.name),
-        onChanged: (String value) => onChanged(_withState(filter, value)),
-      ),
-      MihonFilterKind.select when filter.values.isNotEmpty =>
-        FushiDropdownButtonFormField<int>(
-          value: (filter.state as int? ?? 0).clamp(0, filter.values.length - 1),
-          decoration: InputDecoration(labelText: filter.name),
-          items: <DropdownMenuItem<int>>[
-            for (int value = 0; value < filter.values.length; value++)
-              DropdownMenuItem<int>(
-                value: value,
-                child: Text(filter.values[value]),
+        mark: on ? OnlineFilterMark.include : OnlineFilterMark.off,
+        onTap: () => replace(_withState(filter, !on)),
+      );
+    }
+    final int state = (filter.state as int? ?? 0).clamp(0, 2);
+    return OnlineFilterToggle(
+      id: id,
+      label: filter.name,
+      mark: OnlineFilterMark.values[state],
+      onTap: () => replace(_withState(filter, (state + 1) % 3)),
+    );
+  }
+
+  static List<OnlineFilterField> _map(
+    List<MihonFilter> filters,
+    String prefix,
+    void Function(int index, MihonFilter next) replace,
+  ) {
+    final List<OnlineFilterField> out = <OnlineFilterField>[];
+    for (int i = 0; i < filters.length; i++) {
+      final MihonFilter filter = filters[i];
+      final String id = '${prefix}_$i';
+      void put(Object? state) => replace(i, _withState(filter, state));
+      switch (filter.kind) {
+        case MihonFilterKind.header:
+          out.add(OnlineFilterHeading(filter.name));
+        case MihonFilterKind.separator:
+          out.add(const OnlineFilterDivider());
+        case MihonFilterKind.checkBox:
+          out.add(
+            OnlineFilterSwitch(
+              filter.name,
+              id: id,
+              value: filter.state == true,
+              onChanged: put,
+            ),
+          );
+        case MihonFilterKind.triState:
+          out.add(
+            OnlineFilterToggles(
+              '',
+              items: <OnlineFilterToggle>[
+                _toggle(filter, id, (MihonFilter next) => replace(i, next)),
+              ],
+            ),
+          );
+        case MihonFilterKind.text:
+          out.add(
+            OnlineFilterText(
+              filter.name,
+              id: id,
+              value: filter.state?.toString() ?? '',
+              onChanged: put,
+            ),
+          );
+        case MihonFilterKind.select when filter.values.isNotEmpty:
+          out.add(
+            OnlineFilterChoice(
+              filter.name,
+              id: id,
+              options: filter.values,
+              selected: (filter.state as int? ?? 0).clamp(
+                0,
+                filter.values.length - 1,
               ),
-          ],
-          onChanged: (int? value) => onChanged(_withState(filter, value ?? 0)),
-        ),
-      MihonFilterKind.triState => FushiDropdownButtonFormField<int>(
-        value: (filter.state as int? ?? 0).clamp(0, 2),
-        decoration: InputDecoration(labelText: filter.name),
-        items: <DropdownMenuItem<int>>[
-          DropdownMenuItem<int>(value: 0, child: Text(t.mihon_filter_ignore)),
-          DropdownMenuItem<int>(value: 1, child: Text(t.mihon_filter_include)),
-          DropdownMenuItem<int>(value: 2, child: Text(t.mihon_filter_exclude)),
-        ],
-        onChanged: (int? value) => onChanged(_withState(filter, value ?? 0)),
-      ),
-      MihonFilterKind.group => FushiExpansionTile(
-        title: Text(filter.name),
-        children: <Widget>[
-          for (int index = 0; index < filter.children.length; index++)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: 16),
-              child: _buildFilter(filter.children[index], (MihonFilter child) {
-                final List<MihonFilter> children = List<MihonFilter>.of(
-                  filter.children,
-                );
-                children[index] = child;
-                onChanged(_withChildren(filter, children));
+              onSelected: put,
+            ),
+          );
+        case MihonFilterKind.sort when filter.values.isNotEmpty:
+          final Map<Object?, Object?> state =
+              filter.state is Map<Object?, Object?>
+              ? filter.state! as Map<Object?, Object?>
+              : const <Object?, Object?>{};
+          out.add(
+            OnlineFilterSort(
+              filter.name,
+              id: id,
+              options: filter.values,
+              index: ((state['index'] as num?)?.toInt() ?? 0).clamp(
+                0,
+                filter.values.length - 1,
+              ),
+              ascending: state['ascending'] != false,
+              onChanged: (int index, bool ascending) => put(<String, Object?>{
+                'index': index,
+                'ascending': ascending,
               }),
             ),
-        ],
-      ),
-      MihonFilterKind.sort when filter.values.isNotEmpty =>
-        _MihonSortFilterField(
-          filter: filter,
-          onChanged: (Object? state) => onChanged(_withState(filter, state)),
-        ),
-      _ => FushiListItem(
-        title: Text(filter.name),
-        subtitle: Text(t.mihon_extension_incompatible),
-      ),
-    };
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FushiAlertDialog(
-      title: Text(t.mihon_source_preferences),
-      content: SizedBox(
-        width: 420,
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: _filters.length,
-          itemBuilder: (BuildContext context, int index) {
-            final MihonFilter filter = _filters[index];
-            return _buildFilter(
+          );
+        case MihonFilterKind.group:
+          void putChild(int index, MihonFilter next) => replace(
+            i,
+            _withChildren(
               filter,
-              (MihonFilter value) => _replace(index, value),
-            );
-          },
-        ),
-      ),
-      actions: <Widget>[
-        FushiTextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(t.dialog_cancel),
-        ),
-        FushiFilledButton(
-          onPressed: () => Navigator.pop(context, _filters),
-          child: Text(t.dialog_ok),
-        ),
-      ],
-    );
-  }
-}
-
-class _MihonSortFilterField extends StatelessWidget {
-  const _MihonSortFilterField({required this.filter, required this.onChanged});
-
-  final MihonFilter filter;
-  final ValueChanged<Object?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final Map<Object?, Object?> state = filter.state is Map<Object?, Object?>
-        ? filter.state! as Map<Object?, Object?>
-        : const <Object?, Object?>{};
-    final int index = ((state['index'] as num?)?.toInt() ?? 0).clamp(
-      0,
-      filter.values.length - 1,
-    );
-    final bool ascending = state['ascending'] != false;
-    void update({int? nextIndex, bool? nextAscending}) {
-      onChanged(<String, Object?>{
-        'index': nextIndex ?? index,
-        'ascending': nextAscending ?? ascending,
-      });
+              List<MihonFilter>.of(filter.children)..[index] = next,
+            ),
+          );
+          out.add(
+            filter.children.isNotEmpty && filter.children.every(_isToggle)
+                ? OnlineFilterToggles(
+                    filter.name,
+                    items: <OnlineFilterToggle>[
+                      for (int c = 0; c < filter.children.length; c++)
+                        _toggle(
+                          filter.children[c],
+                          '${id}_$c',
+                          (MihonFilter next) => putChild(c, next),
+                        ),
+                    ],
+                  )
+                : OnlineFilterGroup(
+                    filter.name,
+                    children: _map(filter.children, id, putChild),
+                  ),
+          );
+        case MihonFilterKind.select ||
+            MihonFilterKind.sort ||
+            MihonFilterKind.unsupported:
+          out.add(OnlineFilterUnsupported(filter.name));
+      }
     }
-
-    return Column(
-      children: <Widget>[
-        FushiDropdownButtonFormField<int>(
-          value: index,
-          decoration: InputDecoration(labelText: filter.name),
-          items: <DropdownMenuItem<int>>[
-            for (int value = 0; value < filter.values.length; value++)
-              DropdownMenuItem<int>(
-                value: value,
-                child: Text(filter.values[value]),
-              ),
-          ],
-          onChanged: (int? value) => update(nextIndex: value ?? 0),
-        ),
-        FushiListItem(
-          title: Text(
-            ascending ? t.mihon_filter_ascending : t.mihon_filter_descending,
-          ),
-          trailing: FushiSwitch(
-            value: ascending,
-            onChanged: (bool value) => update(nextAscending: value),
-          ),
-          onTap: () => update(nextAscending: !ascending),
-        ),
-      ],
-    );
+    return out;
   }
-}
-
-/// 扩展筛选器里的复选行。
-///
-/// 框架的 `CheckboxListTile` 是被 MD3 守卫禁用的本地 chrome；共享的
-/// [FushiListItem] 没有内建复选语义，所以这里把「点整行 = 切换」显式接上，
-/// 与 `CheckboxListTile` 的交互等价。
-class _MihonCheckRow extends StatelessWidget {
-  const _MihonCheckRow({
-    required this.label,
-    required this.selected,
-    required this.onChanged,
-  });
-
-  final String label;
-  final bool selected;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) => FushiListItem(
-    title: Text(label),
-    leading: FushiCheckbox(
-      value: selected,
-      onChanged: (bool? value) => onChanged(value == true),
-    ),
-    onTap: () => onChanged(!selected),
-  );
 }

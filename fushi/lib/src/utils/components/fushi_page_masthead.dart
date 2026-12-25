@@ -159,10 +159,22 @@ class FushiMastheadSwitchHeadline extends InheritedWidget {
   const FushiMastheadSwitchHeadline({
     required this.headline,
     required super.child,
+    this.peers = false,
     super.key,
   });
 
   final bool headline;
+
+  /// 并列标题：各项都是这一页的标题（「浏览」的内容域 视频 / 漫画 / 书 / 游戏）——
+  /// 同字号、无「/」分隔，只用颜色标出当前项（墨水屏加下划线）。墨水屏没有页头大字
+  /// 形态，这一档在那里同样生效。
+  final bool peers;
+
+  static bool peersOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<FushiMastheadSwitchHeadline>()
+          ?.peers ??
+      false;
 
   static bool of(BuildContext context) =>
       context
@@ -172,7 +184,7 @@ class FushiMastheadSwitchHeadline extends InheritedWidget {
 
   @override
   bool updateShouldNotify(FushiMastheadSwitchHeadline oldWidget) =>
-      oldWidget.headline != headline;
+      oldWidget.headline != headline || oldWidget.peers != peers;
 }
 
 /// 手机 / 窄窗（MD3 含横屏手机，见 [FushiPageTitleMetrics.isCompact]）。
@@ -594,6 +606,23 @@ TextStyle fushiMastheadTitleStyle(
 /// 字面中心）都取这里，两边各取一档会让图标与标题上下错开。
 TextStyle fushiMastheadHeadlineStyle(BuildContext context) =>
     fushiMastheadTitleStyle(context, compact: true);
+
+/// 并列标题（[FushiMastheadSwitchHeadline.peers]）的字阶：宽窗 30、窄窗 26，其余
+/// （字重、字距、用户的页面标题样式）同 [fushiMastheadHeadlineStyle]。
+TextStyle fushiMastheadPeersStyle(BuildContext context) {
+  final TextStyle base = fushiMastheadHeadlineStyle(context);
+  final double target = fushiMastheadCompact(context) ? 26 : 30;
+  return base.copyWith(
+    fontSize:
+        (base.fontSize ?? FushiPageTitleMetrics.phone.titleFontSize) *
+        target /
+        FushiPageTitleMetrics.phone.titleFontSize,
+  );
+}
+
+/// 并列标题相邻两项的间距。
+double fushiMastheadPeersGap(BuildContext context) =>
+    fushiMastheadCompact(context) ? 20 : 26;
 
 /// 一级切换顶替页名当标题时（[FushiMastheadSwitchHeadline]）未选项的字号：
 /// 选中项直接用页名字阶（[fushiMastheadTitleStyle]，与其它模块页的页名一模一样，
@@ -1066,6 +1095,43 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
   /// 那一项看着是选中的、却点不回去（BUG-4706）。默认 true：点当前项不回调。
   final bool selectedIsCurrent;
 
+  /// 并列标题（[FushiMastheadSwitchHeadline.peers]）。
+  Widget _buildPeers(BuildContext context) {
+    final TextStyle style = fushiMastheadPeersStyle(context);
+    final double gap = fushiMastheadPeersGap(context);
+    double natural = gap * (tabs.length - 1);
+    for (final LibrarySectionTab<T> tab in tabs) {
+      natural += fushiMastheadTextWidth(context, tab.label, style);
+    }
+    FushiHeaderCrampScope.maybeOf(context)?.reportTitleNaturalWidth(natural);
+    // 放不下时整排等比缩小：标题就是这几项，不藏、不横滑、不折行。
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.bottomStart,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: gap,
+        children: <Widget>[
+          for (final LibrarySectionTab<T> tab in tabs)
+            _MastheadSwitchItem(
+              label: tab.label,
+              labelKey: tab.labelKey,
+              selected: tab.value == selected,
+              selectedColor: fushiPageTitleColorOf(context),
+              idleColor: Theme.of(context).colorScheme.onSurfaceVariant,
+              underline: isEinkTheme(context),
+              style: style,
+              onTap: () {
+                if (!selectedIsCurrent || tab.value != selected) {
+                  onChanged(tab.value);
+                }
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) {
@@ -1076,6 +1142,9 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
         fill: false,
         selectedIsCurrent: selectedIsCurrent,
       );
+    }
+    if (FushiMastheadSwitchHeadline.peersOf(context)) {
+      return _buildPeers(context);
     }
     final bool headline = FushiMastheadSwitchHeadline.of(context);
     final bool compact = fushiMastheadCompact(context) && !headline;
@@ -1221,7 +1290,15 @@ class _MastheadSwitchItem extends StatefulWidget {
     required this.onTap,
     this.wrap = false,
     this.fitScale = 1,
+    this.idleColor,
+    this.underline = false,
   });
+
+  /// 未选中项的颜色；null = 正文色 26%（悬停 60%）。
+  final Color? idleColor;
+
+  /// 选中项加下划线（墨水屏的并列标题：不能只靠深浅区分）。
+  final bool underline;
 
   final String label;
   final Key? labelKey;
@@ -1253,6 +1330,8 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
     final Color onSurface = fushiMastheadPaletteOf(context).ink;
     final Color color = widget.selected
         ? widget.selectedColor
+        : widget.idleColor != null
+        ? (_hovered ? onSurface : widget.idleColor!)
         : onSurface.withValues(alpha: _hovered ? 0.6 : 0.26);
     // 一个按钮一个语义节点：名称、选中、点按都挂在这一层，子树（文字、手势）
     // 不再各出节点，不靠 MergeSemantics 合并。
@@ -1276,9 +1355,18 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: AnimatedDefaultTextStyle(
-              duration: motion.effectsDefault.duration,
+              duration: fushiMotionDuration(
+                context,
+                motion.effectsDefault.duration,
+              ),
               curve: motion.effectsDefault.curve,
-              style: widget.style.copyWith(color: color),
+              style: widget.style.copyWith(
+                color: color,
+                decoration: widget.underline && widget.selected
+                    ? TextDecoration.underline
+                    : null,
+                decorationColor: color,
+              ),
               child: Text(
                 widget.label,
                 key: widget.labelKey,
@@ -1936,7 +2024,15 @@ class FushiAppleSectionSegments<T extends Object> extends StatelessWidget {
               Expanded(child: control)
             else
               SizedBox(
-                width: _controlWidth(cell, visible.length),
+                // 连一段加「更多」都摆不下时（长译文 / 大字号）压到剩余宽，由分段
+                // 自己省略文字。
+                width: math.max(
+                  0,
+                  math.min(
+                    _controlWidth(cell, visible.length),
+                    max - _kAppleSegmentsMoreWidth,
+                  ),
+                ),
                 child: control,
               ),
             Builder(

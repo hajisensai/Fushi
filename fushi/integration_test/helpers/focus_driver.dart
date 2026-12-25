@@ -1,14 +1,14 @@
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
-import 'package:material_ui/material_ui.dart'
-    show MaterialApp, Tab, TabBar, TabController;
+import 'package:material_ui/material_ui.dart' show MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/models/app_model.dart' show AppModel, appProvider;
-import '../../test/helpers/glass_unwrap.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show FushiAdjustableSegmented;
 
 /// 打开实验「键盘/手柄焦点导航」总开关，并等树按新开关重建。
 ///
@@ -138,6 +138,18 @@ class FocusDriver {
   /// 把焦点移到 [target] 子树内（不可达 = 真 bug）。
   Future<bool> focusWidget(Finder target, {int maxSteps = 80}) {
     return focusUntil(() => _focusOwns(target), maxSteps: maxSteps);
+  }
+
+  /// 用 Shift+Tab 往回走到 [target] 子树内。
+  Future<bool> focusBackTo(Finder target, {int maxSteps = 80}) async {
+    for (int i = 0; i < maxSteps; i++) {
+      if (_focusOwns(target)) return true;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump(_settle);
+    }
+    return _focusOwns(target);
   }
 
   /// Requests a concrete [Focus] node attached to [target].
@@ -300,41 +312,38 @@ class FocusDriver {
     }
   }
 
-  /// 在 `LibrarySectionTabs`（MD3 [TabBar] 外包 `FushiAdjustableSegmented`）里
-  /// 切到 [tab] 所在的那一段。
+  /// 在 [control] 子树里那枚「整排一个焦点停靠点」的分段（`FushiAdjustableSegmented`：
+  /// 页头大标题、右上页签分段、库页分区条）上，用左右方向键切到 [value] 那一段。
   ///
-  /// 整排 tab 是**单个**焦点停靠点：各个 [Tab] 被外壳的 ExcludeFocus 移出遍历，
-  /// Enter 不切段，只有左/右方向键原地加减。所以先把焦点移进外壳（[tab] 在其
-  /// 子树内即命中），再按「目标段下标 − 当前段下标」发方向键。当前段读最近那条
-  /// [TabBar] 的 controller（自持与宿主持有两种形态都把 controller 交给它）。
-  /// 返回 controller 是否最终落在目标段。
-  Future<bool> selectTab(Finder tab, {int maxSettleFrames = 8}) async {
-    final Tab tabWidget = tester.widget<Tab>(tab);
-    final Finder bar = find
-        .ancestor(of: tab, matching: find.byType(TabBar))
-        .first;
-    final TabBar tabBar = tester.widget<TabBar>(glassUnwrap<TabBar>(bar));
-    final int target = tabBar.tabs.indexOf(tabWidget);
-    if (target < 0 || tabBar.controller == null) return false;
-    if (!await focusWidget(tab)) return false;
-    await adjust(
-      steps:
-          target -
-          tester.widget<TabBar>(glassUnwrap<TabBar>(bar)).controller!.index,
+  /// 只读公共外壳的 values / selected，不认里面画的是 [Tab]、大字标题还是实色分段。
+  Future<bool> selectSegment(
+    Finder control,
+    Object value, {
+    int maxSettleFrames = 8,
+  }) async {
+    final Finder segmented = find.descendant(
+      of: control,
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is FushiAdjustableSegmented,
+      ),
+      matchRoot: true,
     );
+    FushiAdjustableSegmented<Object> current() =>
+        tester.widget<FushiAdjustableSegmented<Object>>(segmented);
+    final int target = current().values.indexOf(value);
+    if (target < 0) return false;
+    // 页头在 Tab 序里排在内容前面，而内容可能是不断续页的信息流：往后走永远绕不回来，
+    // 所以先往后试几步，再用 Shift+Tab 往回走（真实键盘用户的同一条路）。
+    if (!await focusUntil(() => _focusOwns(segmented), maxSteps: 4) &&
+        !await focusBackTo(segmented)) {
+      return false;
+    }
+    await adjust(steps: target - current().values.indexOf(current().selected));
     for (int i = 0; i < maxSettleFrames; i++) {
-      final TabController? controller = tester
-          .widget<TabBar>(glassUnwrap<TabBar>(bar))
-          .controller;
-      if (controller != null &&
-          controller.index == target &&
-          !controller.indexIsChanging) {
-        return true;
-      }
+      if (current().selected == value) return true;
       await tester.pump(_settle);
     }
-    return tester.widget<TabBar>(glassUnwrap<TabBar>(bar)).controller?.index ==
-        target;
+    return current().selected == value;
   }
 
   /// 全局返回一层。

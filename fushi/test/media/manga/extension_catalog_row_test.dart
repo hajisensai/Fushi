@@ -13,6 +13,8 @@ import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// 回归：「在线源 › 扩展」目录在宽屏打不开（2026-11-16 拼贴改版）。
@@ -37,7 +39,7 @@ void main() {
       host(
         ExtensionCatalogSliver(
           isHeader: <bool>[for (int i = 0; i < heights.length; i++) i == 0],
-          itemBuilder: (BuildContext context, int index) => index == 0
+          itemBuilder: (BuildContext context, int index, _) => index == 0
               ? const SizedBox(key: ValueKey<int>(0), height: 48)
               : LayoutBuilder(
                   // 卡片内部有 LayoutBuilder（拿不到固有尺寸）也要排得动。
@@ -54,22 +56,26 @@ void main() {
     expect(tester.takeException(), isNull);
 
     Rect rectOf(int i) => tester.getRect(find.byKey(ValueKey<int>(i)));
-    // 1400 宽排 3 列：第一行 1/2/3，第二行 4/5。
+    // 宽屏两列：1/2、3/4、5。
     expect(rectOf(1).top, rectOf(2).top);
-    expect(rectOf(2).top, rectOf(3).top);
+    expect(rectOf(3).top, rectOf(4).top);
     // 等高 = 本行最高那张。
-    for (final int i in <int>[1, 2, 3]) {
-      expect(rectOf(i).height, 90, reason: '第一行第 $i 张');
+    for (final (int i, double height) in const <(int, double)>[
+      (1, 90),
+      (2, 90),
+      (3, 60),
+      (4, 60),
+      (5, 70),
+    ]) {
+      expect(rectOf(i).height, height, reason: '第 $i 张');
     }
-    for (final int i in <int>[4, 5]) {
-      expect(rectOf(i).height, 70, reason: '第二行第 $i 张');
-    }
-    // 第二行排在第一行下面，不叠在同一个 y 上。
-    expect(rectOf(4).top, greaterThanOrEqualTo(rectOf(1).bottom));
+    // 下一行排在上一行下面，不叠在同一个 y 上。
+    expect(rectOf(3).top, greaterThanOrEqualTo(rectOf(1).bottom));
+    expect(rectOf(5).top, greaterThanOrEqualTo(rectOf(3).bottom));
     // 同一行左右排开、互不重叠；未满的行从起始边排。
     expect(rectOf(2).left, greaterThan(rectOf(1).right));
-    expect(rectOf(4).left, rectOf(1).left);
-    expect(rectOf(5).left, rectOf(2).left);
+    expect(rectOf(3).left, rectOf(1).left);
+    expect(rectOf(5).left, rectOf(1).left);
   });
 
   testWidgets('RTL 下槽位从右往左排', (WidgetTester tester) async {
@@ -84,7 +90,7 @@ void main() {
               slivers: <Widget>[
                 ExtensionCatalogSliver(
                   isHeader: const <bool>[false, false],
-                  itemBuilder: (BuildContext context, int index) =>
+                  itemBuilder: (BuildContext context, int index, _) =>
                       SizedBox(key: ValueKey<int>(index), height: 20),
                 ),
               ],
@@ -122,17 +128,19 @@ void main() {
               slivers: <Widget>[
                 ExtensionCatalogSliver(
                   isHeader: const <bool>[false, false, false],
-                  itemBuilder: (BuildContext context, int index) =>
+                  itemBuilder: (BuildContext context, int index, _) =>
                       ValueListenableBuilder<bool>(
                         key: ValueKey<int>(index),
                         valueListenable: busy,
                         builder: (BuildContext context, bool value, _) =>
                             MangaExtensionManagementTile(
                               title: 'Extension $index',
+                              index: index,
+                              count: 3,
                               busy: value && index == 0,
                               primaryLabel: t.mihon_extension_install,
                               onPrimary: () {},
-                              metaChips: const <String>['JA', 'v1.6.3'],
+                              subtitle: 'JA · v1.6.3',
                             ),
                       ),
                 ),
@@ -169,16 +177,40 @@ void main() {
     });
   }
 
-  // 回归：标题行曾是 `Row(Flexible(标题), NSFW 徽标, 有更新徽标)`。多列目录里卡片
-  // 窄、尾部开关 + 两颗按钮占去一大截，标题区只剩 ~150px，两枚定宽徽标塞不下就
-  // 「RenderFlex overflowed」。从手机宽到桌面三列宽逐档扫，任何宽度都不许溢出。
+  // 从手机宽到桌面两列宽逐档扫三种真实组合（没装 / 有更新 / 已装），任何宽度都不许
+  // 溢出。
   for (final double width in <double>[280, 360, 420, 480, 560, 900]) {
-    testWidgets('卡片满配（长标题 + 两枚徽标 + 开关 + 两颗按钮）宽 $width 不溢出', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('长标题 + NSFW + 满行尾，宽 $width 不溢出', (WidgetTester tester) async {
       LocaleSettings.setLocale(AppLocale.en);
       await tester.binding.setSurfaceSize(const Size(1000, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+      final List<FushiFlatMenuAction> menu = <FushiFlatMenuAction>[
+        FushiFlatMenuAction(
+          label: t.mihon_extension_uninstall,
+          icon: FushiIcons.delete,
+          onTap: () {},
+        ),
+      ];
+      MangaExtensionManagementTile tile(
+        int index, {
+        String? secondary,
+        String? primary,
+        List<FushiFlatMenuAction> menuActions = const <FushiFlatMenuAction>[],
+        bool? enabled,
+      }) => MangaExtensionManagementTile(
+        title: 'A rather long extension name for overflow checks',
+        index: index,
+        count: 3,
+        contentWarning: true,
+        subtitle: 'English · v1.0.0 · 1.5k downloads',
+        secondaryLabel: secondary,
+        onSecondary: secondary == null ? null : () {},
+        primaryLabel: primary,
+        onPrimary: primary == null ? null : () {},
+        menuActions: menuActions,
+        enabled: enabled,
+        onEnabledChanged: enabled == null ? null : (_) {},
+      );
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData.light(useMaterial3: true),
@@ -187,19 +219,21 @@ void main() {
               alignment: Alignment.topLeft,
               child: SizedBox(
                 width: width,
-                child: MangaExtensionManagementTile(
-                  title: 'A rather long extension name for overflow checks',
-                  contentWarning: true,
-                  updateAvailable: true,
-                  enabled: true,
-                  onEnabledChanged: (_) {},
-                  secondaryLabel: t.mihon_extension_uninstall,
-                  onSecondary: () {},
-                  primaryLabel: t.mihon_extension_update,
-                  onPrimary: () {},
-                  primaryStyle: ExtensionTileActionStyle.filled,
-                  metaChips: const <String>['EN', 'v1.0.0', 'lib 1.6'],
-                  downloadsLabel: '1.5k downloads',
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    tile(
+                      0,
+                      secondary: t.mihon_extension_preview,
+                      primary: t.mihon_extension_install,
+                    ),
+                    tile(
+                      1,
+                      primary: t.mihon_extension_update,
+                      menuActions: menu,
+                    ),
+                    tile(2, menuActions: menu, enabled: true),
+                  ],
                 ),
               ),
             ),
@@ -209,12 +243,8 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(tester.takeException(), isNull);
       expect(
-        find.byKey(const ValueKey<String>('extension_tile_update_badge')),
-        findsOneWidget,
-      );
-      expect(
         find.byKey(const ValueKey<String>('extension_tile_nsfw_badge')),
-        findsOneWidget,
+        findsNWidgets(3),
       );
     });
   }
@@ -282,9 +312,9 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       final Object? error = tester.takeException();
       final Finder ext0 = find.text('Extension 0');
-      final Finder ext3 = find.text('Extension 3');
+      final Finder ext2 = find.text('Extension 2');
       final double top0 = tester.getBottomLeft(ext0).dy;
-      final double top3 = tester.getTopLeft(ext3).dy;
+      final double top2 = tester.getTopLeft(ext2).dy;
       final int hits = find
           .text(t.mihon_extension_install)
           .hitTestable()
@@ -293,9 +323,9 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
 
       expect(error, isNull);
-      // 3 列：0 与 3 在相邻两行的同一列，3 必须排在 0 那一行下面（回归前两者
+      // 两列：0 与 2 在相邻两行的同一列，2 必须排在 0 那一行下面（回归前两者
       // 的 y 完全相同——两行都塌成 0 高叠在一起）。
-      expect(top3, greaterThan(top0));
+      expect(top2, greaterThan(top0));
       // 卡片有真实高度：每张卡的「安装」按钮都在命中测试里够得到。
       expect(hits, 5);
     });

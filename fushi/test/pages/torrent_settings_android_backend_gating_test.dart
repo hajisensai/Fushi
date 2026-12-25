@@ -116,6 +116,12 @@ Future<Widget> _harness(
   );
 }
 
+/// 后端单选卡（每个档位一张，`downloads.backend.<值>`）。
+final Finder _backendChoices = find.byWidgetPredicate((Widget widget) {
+  final Key? key = widget.key;
+  return key is ValueKey<String> && key.value.startsWith('downloads.backend.');
+});
+
 void main() {
   group('resolveBackend 按平台能力规约（BUG-1207 根因层）', () {
     test('无内置引擎的平台：显式 embedded 也必须解析成外接 qb', () {
@@ -172,11 +178,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // ① 后端二选一整个控件不存在——用户点不到一个够不着的档位。
-    expect(
-      find.byType(AdaptiveSettingsSegmentedRow<String>),
-      findsNothing,
-      reason: '本平台没有第二个可用后端，选择器必须整块不渲染',
-    );
+    expect(_backendChoices, findsNothing, reason: '本平台没有第二个可用后端，选择器必须整块不渲染');
     expect(
       find.text(t.video_setting_torrent_backend_embedded),
       findsNothing,
@@ -214,7 +216,7 @@ void main() {
     await tester.pumpWidget(await _harness(tester, embeddedSupported: true));
     await tester.pumpAndSettle();
 
-    expect(find.byType(AdaptiveSettingsSegmentedRow<String>), findsOneWidget);
+    expect(_backendChoices, findsNWidgets(3), reason: '内置 / qB / 互联设备 三张单选卡');
     expect(find.text(t.video_setting_torrent_backend_embedded), findsOneWidget);
     // 下载根搬到了通用的「下载位置」分组（DownloadLocationSection，BUG-4702）：它也管
     // 在线漫画 / 音乐插件，与后端无关；torrent 区在任何后端下都不再重复一份。

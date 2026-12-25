@@ -171,10 +171,10 @@ void main() {
         contains('isMokuroMoeSourceEnabled('),
         reason: '「发现」必须尊重「来源」里的 mokuro.moe 开关，否则同一节两种开关语义',
       );
-      // 合并后新增的能力：来源筛选下拉 + 搜索框（与书/galgame 发现页同形）。
+      // 合并后新增的能力：来源左栏 + 搜索框（与书/galgame 发现页同形）。
       expect(
         discovery,
-        contains('DiscoveryHeaderControls('),
+        allOf(contains('FushiSearchBar('), contains('BrowseRailScaffold(')),
         reason: '用户口径：发现页必须有来源筛选和搜索栏',
       );
       expect(
@@ -184,8 +184,8 @@ void main() {
       );
       expect(
         discovery,
-        contains('MangaSourceCatalogSection('),
-        reason: '原「浏览」tab 的来源清单必须真的出现在发现页正文里',
+        contains('mangaDiscoveryRailSections('),
+        reason: '原「浏览」tab 的来源清单必须真的出现在发现页的左栏里',
       );
     });
   });

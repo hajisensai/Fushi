@@ -1,16 +1,16 @@
-/// OPDS 服务器作为漫画「浏览来源」的第四类来源。
+/// OPDS 服务器作为漫画发现页左栏里的来源。
 ///
 /// 这一节是 OPDS 漫画那一半**唯一**的 UI 入口：没有它，cbz 分类与
 /// `importMangaArchive` 端口全是够不到的死代码——统一发现页的四个注入点
 /// （书库浏览 / 游戏页 / 下载中心书域与游戏域）没有一个传 `manga`。
 library;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart';
-import 'package:fushi/src/pages/implementations/discovery_header.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_source_rail.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart';
 
 OpdsServerConfig _server(String id, {String name = ''}) => OpdsServerConfig(
   id: id,
@@ -29,18 +29,6 @@ void main() {
         ).isEmpty,
         isFalse,
       );
-    });
-
-    test('sourceOptions 不含 OPDS——它没有热门 feed，进下拉就是个恒空的选择', () {
-      final MangaSourceCatalog catalog = MangaSourceCatalog(
-        mokuroEnabled: true,
-        opdsServers: <OpdsServerConfig>[_server('a', name: 'Shelf')],
-      );
-      final List<String> ids = catalog.sourceOptions
-          .map((DiscoverySourceOption o) => o.id)
-          .toList();
-      expect(ids, <String>[MangaSourceCatalog.mokuroSourceId]);
-      expect(ids.any((String id) => id.contains('opds')), isFalse);
     });
 
     test('filterById 收窄到具体来源时，OPDS 卡片一并让位', () {
@@ -70,54 +58,31 @@ void main() {
     });
   });
 
-  group('MangaSourceCatalogSection', () {
-    Widget harness(
-      MangaSourceCatalog catalog, {
-      required ValueChanged<OpdsServerConfig> onOpenOpds,
-    }) => MaterialApp(
-      theme: ThemeData(useMaterial3: true),
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: MangaSourceCatalogSection(
-            catalog: catalog,
-            onOpenMokuro: () {},
-            onOpenMihon: (_) {},
-            onOpenOpds: onOpenOpds,
-          ),
-        ),
-      ),
-    );
-
-    testWidgets('每台 OPDS 服务器一张卡片，点击回调带出该服务器', (WidgetTester tester) async {
-      final List<String> opened = <String>[];
-      await tester.pumpWidget(
-        harness(
-          MangaSourceCatalog(
-            opdsServers: <OpdsServerConfig>[
-              _server('a', name: 'My Shelf'),
-              _server('b'),
-            ],
-          ),
-          onOpenOpds: (OpdsServerConfig s) => opened.add(s.id),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('My Shelf'), findsOneWidget);
-      // 空名回退主机名，而不是渲染成一张没有标题的卡片。
-      expect(find.text('books.example.com'), findsWidgets);
-
-      await tester.tap(find.byKey(const ValueKey<String>('manga-opds-a')));
-      await tester.pumpAndSettle();
-      expect(opened, <String>['a']);
-    });
-
-    testWidgets('没有 OPDS 服务器时不留空卡片', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        harness(const MangaSourceCatalog(), onOpenOpds: (_) {}),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey<String>('manga-opds-a')), findsNothing);
-    });
+  test('每台 OPDS 服务器在左栏一行：点一下直接打开它的目录，不进入选中态', () {
+    final List<String> opened = <String>[];
+    final List<BrowseRailItem> items =
+        mangaDiscoveryRailSections(
+              catalog: MangaSourceCatalog(
+                opdsServers: <OpdsServerConfig>[
+                  _server('a', name: 'My Shelf'),
+                  _server('b'),
+                ],
+              ),
+              selectedId: kDiscoveryAllSourcesId,
+              onSelect: (String id) => fail('OPDS 没有热门行，不该停在空白页：$id'),
+              onOpen: (MangaCatalogSourceEntry e) => opened.add(e.opds!.id),
+              failedIds: const <String>{},
+              onRetry: (_) {},
+            )
+            .expand((BrowseRailSection s) => s.items)
+            .where((BrowseRailItem i) => i.id != kDiscoveryRailAllId)
+            .toList();
+    // 空名回退主机名，而不是渲染成一行没有标题的条目。
+    expect(items.map((BrowseRailItem i) => i.title), <String>[
+      'My Shelf',
+      'books.example.com',
+    ]);
+    items.first.onSelect();
+    expect(opened, <String>['a']);
   });
 }

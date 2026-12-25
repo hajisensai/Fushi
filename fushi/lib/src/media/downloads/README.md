@@ -2,7 +2,9 @@
 
 下载中心将持久下载任务、旧磁链计划、HTTP 直链与漫画目录队列适配成 `DownloadTaskEntry`，交给同一个 `DownloadTaskBrowser` 排序、过滤与分组。后台服务继续拥有下载、重试、取消、删除和导入语义，展示层不复制队列或把操作写成数据库更新。
 
-`DownloadTaskCard` 默认显示标题、状态和进度；展开后保留来源既有动作。任务展开状态按 taskId 存在 PageStorage，分组折叠、筛选和排序在页面会话内保留。
+`DownloadTaskBrowser` 默认按状态分成 需要处理 / 进行中 / 排队和做种 / 已完成 四组，也可改成按作品、按类型或不分组；分组折叠、筛选和排序在页面会话内保留。一行由 `DownloadTaskCard` 画：状态、速度、剩余时间各占一列，要处理的行写原因并直接给动作。
+
+点一行打开详情：内容区够宽（`kDownloadDetailPanelBreakpoint`）是列表右侧的面板，列表仍可操作；窄屏推一整页。两种容器都从同一条 `DownloadTaskEntry.builder` 画，条目从列表里消失就关掉；视频任务的实时快照（`TorrentTaskDetail`）只在详情显示期间轮询。
 
 合集优先使用真实 collectionId，其次使用已知作品 provider/id；漫画目录使用精确 seriesName。无身份的资源进入“未归属合集”。不截断标题猜合集，也不按标题跨来源去重。迁移旧计划与持久任务只按精确 legacy-plan ID 去重。
 

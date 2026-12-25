@@ -101,11 +101,13 @@ void main() {
     // 这三样是两套各写一份时实际分叉过的机制（HBK-AUDIT-016 的重排代际只修了
     // 漫画那边）。定义处与共用层之外再出现，就是又长出了第二份。
     const List<String> mechanisms = <String>[
-      'ExtensionStoreGroupHeader(',
+      'FushiFlatGroupHeader(',
       'ExtensionCatalogSliver(',
       '_reorderGeneration',
     ];
     const Set<String> allowed = <String>{
+      // 分组标题的定义处。
+      'lib/src/utils/components/fushi_flat_list.dart',
       'lib/src/media/manga/extension_management_tile.dart',
       'lib/src/media/online/host/online_extensions_section.dart',
       'lib/src/media/online/host/online_installed_sources_section.dart',

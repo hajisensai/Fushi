@@ -12,7 +12,6 @@ import 'dart:io';
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/startup/media_handle_registry.dart';
@@ -25,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart'
     show DeleteDecision, DeleteScope;
+import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -277,7 +277,20 @@ DownloadTaskEntry interconnectDownloadTaskEntry(
       key: ValueKey<String>(entryId),
       taskId: entryId,
       title: task.title,
-      status: interconnectDownloadStatusLabel(task),
+      status: _shortStatus(task),
+      tone: switch (task.status) {
+        InterconnectDownloadStatus.running => DownloadTaskTone.active,
+        InterconnectDownloadStatus.paused => DownloadTaskTone.paused,
+        InterconnectDownloadStatus.completed => DownloadTaskTone.completed,
+        InterconnectDownloadStatus.failed => DownloadTaskTone.error,
+      },
+      problem: task.status == InterconnectDownloadStatus.failed
+          ? task.error ?? t.download_task_status_error
+          : null,
+      metrics: <DownloadTaskMetric>[
+        if (interconnectDownloadAmountLabel(task) case final String amount)
+          DownloadTaskMetric(label: amount),
+      ],
       subtitle: sectionTitle,
       method: fromExtension
           ? DownloadTransferMethod.extension
@@ -294,61 +307,26 @@ DownloadTaskEntry interconnectDownloadTaskEntry(
         InterconnectDownloadKind.audiobook => FushiIcons.audiobook,
         InterconnectDownloadKind.music => FushiIcons.music,
       }),
-      details: _InterconnectTaskDetails(task: task),
     ),
   );
 }
 
-/// 任务行的状态一句话（纯函数）：下载中 / 暂停给「已收 / 总 (百分比)」，只知道
-/// 已收就只给已收，连字节都没有（书的传输原语只报比例）就给百分比。
-String interconnectDownloadStatusLabel(InterconnectDownloadTask task) {
-  final String head = switch (task.status) {
-    InterconnectDownloadStatus.running => t.download_task_status_downloading,
-    InterconnectDownloadStatus.paused => t.download_task_status_paused,
-    InterconnectDownloadStatus.completed => t.download_task_status_completed,
-    InterconnectDownloadStatus.failed => t.download_task_status_error,
-  };
-  if (task.status == InterconnectDownloadStatus.completed) return head;
+String _shortStatus(InterconnectDownloadTask task) => switch (task.status) {
+  InterconnectDownloadStatus.running => t.download_task_status_downloading,
+  InterconnectDownloadStatus.paused => t.download_task_status_paused,
+  InterconnectDownloadStatus.completed => t.download_task_status_completed,
+  InterconnectDownloadStatus.failed => t.download_task_status_error,
+};
+
+/// 「已收 / 总」；书的传输原语只报比例、没有字节，返回 null（百分比由卡片画）。
+String? interconnectDownloadAmountLabel(InterconnectDownloadTask task) {
   final int? received = task.receivedBytes;
   final int? total = task.totalBytes;
-  final String? amount;
-  if (received != null && total != null && total > 0) {
-    final int percent = ((received / total).clamp(0.0, 1.0) * 100).floor();
-    amount =
-        '${formatDiscoveryBytes(received)} / '
-        '${formatDiscoveryBytes(total)} ($percent%)';
-  } else if (received != null) {
-    amount = formatDiscoveryBytes(received);
-  } else if (task.progress != null) {
-    amount = '${(task.progress! * 100).floor()}%';
-  } else {
-    amount = null;
+  if (task.status == InterconnectDownloadStatus.completed) {
+    return total != null && total > 0 ? formatDiscoveryBytes(total) : null;
   }
-  return amount == null ? head : '$head · $amount';
-}
-
-class _InterconnectTaskDetails extends StatelessWidget {
-  const _InterconnectTaskDetails({required this.task});
-
-  final InterconnectDownloadTask task;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final String? error = task.error;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(interconnectDownloadStatusLabel(task), style: text.bodySmall),
-        if (task.status == InterconnectDownloadStatus.failed && error != null)
-          Text(
-            error,
-            style: text.bodySmall?.copyWith(color: scheme.error),
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-          ),
-      ],
-    );
-  }
+  if (received == null) return null;
+  return total != null && total > 0
+      ? '${formatDiscoveryBytes(received)} / ${formatDiscoveryBytes(total)}'
+      : formatDiscoveryBytes(received);
 }

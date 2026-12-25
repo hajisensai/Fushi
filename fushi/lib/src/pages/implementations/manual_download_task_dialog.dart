@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -42,6 +43,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
@@ -296,7 +298,7 @@ class ManualDownloadTaskDialog extends StatefulWidget {
 /// 文件选择。只是输入方式的切换，提交参数仍由「手里是磁力还是 metainfo」决定。
 enum _ManualTaskSource { magnet, torrent }
 
-/// 选择行的一个选项（底部选择 sheet 用）。
+/// 选择行的一个选项。
 class _ChoiceOption<T> {
   const _ChoiceOption(this.value, this.label, {this.icon});
 
@@ -337,6 +339,11 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
 
   _ManualTaskSource _source = _ManualTaskSource.magnet;
 
+  /// 标题平时是识别结果里的一行字，点「改标题」才换成输入框；没识别出标题时
+  /// 输入框直接在（[_titleFieldVisible]）。
+  bool _editingTitle = false;
+  final FocusNode _titleFocus = FocusNode();
+
   /// 标题框最近一次被自动预填的值：用户改过就不再覆盖。
   String _autoFilledTitle = '';
 
@@ -375,12 +382,16 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
     _titleController.dispose();
     _fileFilterController.dispose();
     _fileFilterFocus.dispose();
+    _titleFocus.dispose();
     super.dispose();
   }
 
   String? get _magnetHash => parseMagnetInfoHash(_magnetController.text);
 
   bool get _hasPayload => _metainfo != null || _magnetHash != null;
+
+  /// 没识别出标题就得让用户填；识别出来的平时只显示。
+  bool get _titleFieldVisible => _editingTitle || _autoFilledTitle.isEmpty;
 
   bool get _isVideo => _discoveryKind == null;
 
@@ -456,6 +467,13 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
         _metainfo = null;
         _metainfoFileName = null;
         _fileSelection = null;
+      }
+      if (parseMagnetInfoHash(value) == null) {
+        // 清空 / 改坏了链接：识别结果作废，用户自己改过的标题留着。
+        if (_titleController.text == _autoFilledTitle) _titleController.clear();
+        _autoFilledTitle = '';
+        _editingTitle = false;
+        return;
       }
       _prefillTitle(parseMagnetDisplayName(value));
     });
@@ -624,69 +642,101 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
     );
   }
 
-  /// 选择行 + 底部选择 sheet：行上显示当前值，点开是一列带勾选的选项。
+  /// 选择行：左边是什么、右边是当前值，点开在行上弹菜单。
   Widget _choiceRow<T>({
-    required Key key,
+    required String id,
     required String title,
-    required IconData icon,
     required List<_ChoiceOption<T>> options,
     required T selected,
     required ValueChanged<T> onChanged,
+    String? hint,
   }) {
     _ChoiceOption<T>? current;
     for (final _ChoiceOption<T> option in options) {
       if (option.value == selected) current = option;
     }
-    return AdaptiveSettingsRow(
-      key: key,
-      title: title,
-      subtitle: current?.label,
-      icon: icon,
-      showIcon: true,
-      trailing: const FushiIcon(FushiIcons.chevronRight),
-      onTap: _submitting
-          ? null
-          : () async {
-              final _ChoiceOption<T>? picked = await _showChoiceSheet<T>(
-                title: title,
-                icon: icon,
-                options: options,
-                selected: selected,
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    return Builder(
+      builder: (BuildContext rowContext) {
+        Future<void> openMenu() async {
+          final _ChoiceOption<T>? picked =
+              await showFushiMenu<_ChoiceOption<T>>(
+                context: rowContext,
+                positionBuilder: fushiMenuAnchorPosition(rowContext),
+                items: <PopupMenuEntry<_ChoiceOption<T>>>[
+                  for (final _ChoiceOption<T> option in options)
+                    FushiPopupMenuItem<_ChoiceOption<T>>(
+                      key: ValueKey<String>(
+                        'manual-task-option-${option.label}',
+                      ),
+                      value: option,
+                      icon: option.icon,
+                      label: option.label,
+                      selected: option.value == selected,
+                    ),
+                ],
               );
-              if (picked != null && mounted) onChanged(picked.value);
-            },
-    );
-  }
+          if (picked != null && mounted) onChanged(picked.value);
+        }
 
-  Future<_ChoiceOption<T>?> _showChoiceSheet<T>({
-    required String title,
-    required IconData icon,
-    required List<_ChoiceOption<T>> options,
-    required T selected,
-  }) {
-    return adaptiveModalSheet<_ChoiceOption<T>>(
-      context: context,
-      builder: (BuildContext sheetContext) => FushiModalSheetFrame(
-        title: title,
-        leadingIcon: icon,
-        scrollable: true,
-        bodyPadding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        body: FushiGroupedList(
-          children: <Widget>[
-            for (final _ChoiceOption<T> option in options)
-              FushiListItem(
-                key: ValueKey<String>('manual-task-option-${option.label}'),
-                selected: option.value == selected,
-                leading: option.icon == null ? null : FushiIcon(option.icon),
-                title: Text(option.label),
-                trailing: option.value == selected
-                    ? const FushiIcon(FushiIcons.check)
-                    : null,
-                onTap: () => Navigator.of(sheetContext).pop(option),
+        final VoidCallback? onOpenMenu = _submitting
+            ? null
+            : () => unawaited(openMenu());
+        return FushiMenuPressHold(
+          onOpen: onOpenMenu,
+          child: FushiAppleRow(
+            key: ValueKey<String>(id),
+            borderRadius: const BorderRadius.all(Radius.circular(12)),
+            onTap: onOpenMenu,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 60),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(title, style: context.fushiType.bodyLarge),
+                        if (hint != null)
+                          Text(
+                            hint,
+                            style: context.fushiType.bodySmall.copyWith(
+                              color: roles.secondaryLabel,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            current?.label ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: context.fushiType.bodyLargeEmphasized,
+                          ),
+                        ),
+                        FushiIcon(
+                          FushiIcons.dropDown,
+                          size: 20,
+                          color: roles.secondaryLabel,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-          ],
-        ),
-      ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -722,21 +772,25 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
           key: const ValueKey<String>('manual-task-magnet'),
           controller: _magnetController,
           decoration: InputDecoration(
-            labelText: t.anime_download_generic_hint,
-            alignLabelWithHint: true,
-            prefixIcon: const FushiIcon(FushiIcons.link),
-            suffixIcon: FushiIconButton(
-              key: const ValueKey<String>('manual-task-paste'),
-              tooltip: t.paste,
-              icon: FushiIcons.copy,
-              onTap: _submitting
-                  ? null
-                  : () => unawaited(_pasteFromClipboard()),
-            ),
+            hintText: t.anime_download_generic_hint,
+            suffixIcon: _magnetController.text.isEmpty
+                ? FushiIconButton(
+                    key: const ValueKey<String>('manual-task-paste'),
+                    tooltip: t.paste,
+                    icon: FushiIcons.copy,
+                    onTap: _submitting
+                        ? null
+                        : () => unawaited(_pasteFromClipboard()),
+                  )
+                : FushiIconButton(
+                    key: const ValueKey<String>('manual-task-magnet-clear'),
+                    tooltip: t.clear,
+                    icon: FushiIcons.close,
+                    onTap: _submitting ? null : () => _useMagnetText(''),
+                  ),
           ),
-          minLines: 3,
-          maxLines: 5,
-          keyboardType: TextInputType.multiline,
+          maxLines: 1,
+          keyboardType: TextInputType.url,
           onChanged: _onMagnetChanged,
         ),
         if (clipboard != null &&
@@ -794,76 +848,99 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
     );
   }
 
-  /// 种子解析后的元信息预览：名称、总大小、文件数；多文件种子再接文件勾选区
-  /// （[_buildFileSelection]，提交时只下载勾选的文件）。
-  Widget _buildPreview(BuildContext context, InspectedTorrentMetainfo info) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
+  /// 识别出的内容：标题 +「改标题」、文件数与大小（只有种子文件说得出）；多文件种子
+  /// 再接文件勾选区（[_buildFileSelection]，提交时只下载勾选的文件）。
+  ///
+  /// 磁力链接在拿到元数据前只有名字，没有大小、文件数与封面，就只写名字。
+  Widget _buildIdentified(BuildContext context) {
+    final FushiRoleColors roles = FushiRoleColors.of(context);
     final FushiTypography type = context.fushiType;
-    final int total = info.files.fold<int>(
-      0,
-      (int sum, InspectedTorrentFile file) => sum + file.length,
-    );
+    final InspectedTorrentMetainfo? info = _metainfo;
+    final int total =
+        info?.files.fold<int>(
+          0,
+          (int sum, InspectedTorrentFile file) => sum + file.length,
+        ) ??
+        0;
     final TorrentFileSelection? selection = _fileSelection;
-    final String? name = info.suggestedName;
-    return FushiCard(
+    final TextStyle detail = type.bodySmall.tabular.copyWith(
+      color: roles.secondaryLabel,
+    );
+    final bool editing = _titleFieldVisible;
+    return Column(
       key: const ValueKey<String>('manual-task-preview'),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              const FushiListLeadingIcon(
-                FushiIcons.file,
-                shape: FushiLeadingShape.square,
-                tone: FushiCardTone.tertiary,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (name != null && name.isNotEmpty)
-                      Text(
-                        name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: type.titleSmallEmphasized,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            FushiListLeadingIcon(
+              info == null ? FushiIcons.link : FushiIcons.file,
+              shape: FushiLeadingShape.square,
+              tone: FushiCardTone.primary,
+              size: 48,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (editing)
+                    FushiTextFieldControl(
+                      key: const ValueKey<String>('manual-task-title'),
+                      controller: _titleController,
+                      focusNode: _titleFocus,
+                      decoration: InputDecoration(
+                        labelText: t.download_task_add_title_label,
+                        isDense: true,
                       ),
+                      maxLines: 1,
+                      onChanged: (_) => setState(() {}),
+                    )
+                  else
+                    Text(
+                      _titleController.text,
+                      key: const ValueKey<String>('manual-task-title-text'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.titleSmallEmphasized,
+                    ),
+                  if (info != null) ...<Widget>[
+                    const SizedBox(height: 2),
+                    Text(
+                      '${t.download_task_add_file_count(n: info.files.length)}'
+                      ' · ${FushiByteFormat.bytes(total)}',
+                      style: detail,
+                    ),
                     Text(
                       _metainfoFileName ?? '',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: type.bodySmall.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
+                      style: detail,
                     ),
                   ],
-                ),
+                ],
+              ),
+            ),
+            if (!editing) ...<Widget>[
+              const SizedBox(width: 8),
+              FushiTextButton(
+                key: const ValueKey<String>('manual-task-edit-title'),
+                onPressed: _submitting
+                    ? null
+                    : () {
+                        setState(() => _editingTitle = true);
+                        _titleFocus.requestFocus();
+                      },
+                child: Text(t.download_task_add_edit_title),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: <Widget>[
-              FushiTagChip(
-                label: FushiByteFormat.bytes(total),
-                tone: FushiTagChipTone.surface,
-              ),
-              FushiTagChip(
-                label: t.download_task_add_file_count(n: info.files.length),
-                tone: FushiTagChipTone.surface,
-              ),
-            ],
-          ),
-          if (selection != null) ...<Widget>[
-            const SizedBox(height: 12),
-            _buildFileSelection(context, selection),
           ],
+        ),
+        if (selection != null) ...<Widget>[
+          const SizedBox(height: 12),
+          _buildFileSelection(context, selection),
         ],
-      ),
+      ],
     );
   }
 
@@ -1017,9 +1094,8 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
   List<Widget> _buildOptionRows() {
     return <Widget>[
       _choiceRow<DiscoveryMediaKind?>(
-        key: const ValueKey<String>('manual-task-content-kind'),
+        id: 'manual-task-content-kind',
         title: t.download_task_add_content_kind,
-        icon: FushiIcons.widgets,
         options: <_ChoiceOption<DiscoveryMediaKind?>>[
           _ChoiceOption<DiscoveryMediaKind?>(
             null,
@@ -1053,9 +1129,8 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
       ),
       if (_isVideo) ...<Widget>[
         _choiceRow<VideoMetadataMediaKind>(
-          key: const ValueKey<String>('manual-task-media-kind'),
+          id: 'manual-task-media-kind',
           title: t.media_tracking_kind,
-          icon: FushiIcons.tv,
           options: <_ChoiceOption<VideoMetadataMediaKind>>[
             _ChoiceOption<VideoMetadataMediaKind>(
               VideoMetadataMediaKind.movie,
@@ -1071,9 +1146,8 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
               setState(() => _mediaKind = value),
         ),
         _choiceRow<VideoDownloadSubtitlePolicy>(
-          key: const ValueKey<String>('manual-task-subtitle-policy'),
+          id: 'manual-task-subtitle-policy',
           title: t.anime_download_include_subs,
-          icon: FushiIcons.subtitles,
           options: <_ChoiceOption<VideoDownloadSubtitlePolicy>>[
             _ChoiceOption<VideoDownloadSubtitlePolicy>(
               VideoDownloadSubtitlePolicy.none,
@@ -1090,9 +1164,9 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
         ),
         if (widget.sources.isNotEmpty)
           _choiceRow<int?>(
-            key: const ValueKey<String>('manual-task-source'),
-            title: t.video_download_target_source_title,
-            icon: FushiIcons.folder,
+            id: 'manual-task-source',
+            title: t.download_task_add_target,
+            hint: t.download_task_add_target_hint,
             options: <_ChoiceOption<int?>>[
               for (final MediaSourceRow source in widget.sources)
                 _ChoiceOption<int?>(source.id, source.label),
@@ -1103,9 +1177,8 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
       ],
       if (widget.remoteTarget != null)
         _choiceRow<bool>(
-          key: const ValueKey<String>('manual-task-download-target'),
-          title: t.download_target_label,
-          icon: _useRemote ? FushiIcons.hub : FushiIcons.devices,
+          id: 'manual-task-download-target',
+          title: t.download_task_add_device,
           options: <_ChoiceOption<bool>>[
             if (widget.pipeline != null)
               _ChoiceOption<bool>(
@@ -1131,11 +1204,17 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
     final Widget sourceInput = _source == _ManualTaskSource.magnet
         ? _buildMagnetInput(context)
         : _buildTorrentDropZone(context);
-    final InspectedTorrentMetainfo? metainfo = _metainfo;
     final String? error = _error;
+    // 窄屏是底部 sheet：一颗全宽按钮，关闭靠下拉 / 点外面；宽屏弹窗右下角两颗。
+    final bool compact = MediaQuery.sizeOf(context).width < 600;
+    final Widget submit = FushiFilledButton.icon(
+      key: const ValueKey<String>('manual-task-submit'),
+      onPressed: _canSubmit ? () => unawaited(_submit()) : null,
+      icon: const FushiIcon(FushiIcons.download, size: 20),
+      label: Text(t.download_task_add_start),
+    );
     return FushiModalSheetFrame(
       title: t.download_task_add,
-      leadingIcon: FushiIcons.download,
       scrollable: true,
       bodyPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
       body: Column(
@@ -1165,30 +1244,15 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
             SizedBox(height: tokens.spacing.gap),
             _buildError(context, error),
           ],
-          if (metainfo != null) ...<Widget>[
-            SizedBox(height: tokens.spacing.gap + 4),
-            _buildPreview(context, metainfo),
+          if (_hasPayload) ...<Widget>[
+            SizedBox(height: tokens.spacing.gap + 8),
+            _buildIdentified(context),
           ],
-          SizedBox(height: tokens.spacing.gap + 4),
-          FushiTextFieldControl(
-            key: const ValueKey<String>('manual-task-title'),
-            controller: _titleController,
-            decoration: InputDecoration(
-              labelText: t.download_task_add_title_label,
-              prefixIcon: const FushiIcon(FushiIcons.edit),
-            ),
-            maxLines: 1,
-            onChanged: (_) => setState(() {}),
-          ),
-          SizedBox(height: tokens.spacing.gap + 8),
-          Text(
-            t.download_task_add_options,
-            style: context.fushiType.labelLargeEmphasized.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
           SizedBox(height: tokens.spacing.gap),
-          AdaptiveSettingsSection(children: _buildOptionRows()),
+          for (final Widget row in _buildOptionRows()) ...<Widget>[
+            const FushiDividerControl(height: 1),
+            row,
+          ],
           if (_isVideo && widget.sources.isEmpty) ...<Widget>[
             SizedBox(height: tokens.spacing.gap),
             _buildError(context, t.download_no_managed_video_source),
@@ -1203,25 +1267,23 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
             const FushiLinearProgressIndicator(),
             SizedBox(height: tokens.spacing.gap),
           ],
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: tokens.spacing.gap,
-            runSpacing: tokens.spacing.gap,
-            children: <Widget>[
-              FushiTextButton(
-                onPressed: _submitting
-                    ? null
-                    : () => Navigator.of(context).pop(),
-                child: Text(t.dialog_cancel),
-              ),
-              FushiFilledButton.icon(
-                key: const ValueKey<String>('manual-task-submit'),
-                onPressed: _canSubmit ? () => unawaited(_submit()) : null,
-                icon: const FushiIcon(FushiIcons.download),
-                label: Text(t.download_task_add_start),
-              ),
-            ],
-          ),
+          if (compact)
+            submit
+          else
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                FushiFilledButton.tonal(
+                  key: const ValueKey<String>('manual-task-cancel'),
+                  onPressed: _submitting
+                      ? null
+                      : () => Navigator.of(context).pop(),
+                  child: Text(t.dialog_cancel),
+                ),
+                SizedBox(width: tokens.spacing.gap + 2),
+                submit,
+              ],
+            ),
         ],
       ),
     );

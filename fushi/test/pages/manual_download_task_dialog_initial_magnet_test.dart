@@ -35,6 +35,13 @@ void main() {
       .controller!
       .text;
 
+  /// 标题平时是预览里的一行字，点「改标题」才变成输入框。
+  String titleText(WidgetTester tester) => tester
+      .widget<Text>(
+        find.byKey(const ValueKey<String>('manual-task-title-text')),
+      )
+      .data!;
+
   // 非视频域：视频域那一行并排下拉在 Ahem 字体下横向溢出（与 torrent_drop 测试同因）。
   ManualDownloadTaskDialog dialog({String? title}) => ManualDownloadTaskDialog(
     pipeline: null,
@@ -58,7 +65,7 @@ void main() {
     );
     expect(fieldText(tester, 'manual-task-magnet'), magnet);
     // 外部给的标题优先于磁链 dn（Torrentio 的 dn 就是 infoHash，用户认不出）。
-    expect(fieldText(tester, 'manual-task-title'), 'Fixture Show - Episode 1');
+    expect(titleText(tester), 'Fixture Show - Episode 1');
     // 框里已有磁链：不再提示「使用剪贴板里的磁链」。
     expect(
       find.byKey(const ValueKey<String>('manual-task-clipboard-magnet')),
@@ -72,10 +79,7 @@ void main() {
   ) async {
     await tester.pumpWidget(harness(dialog()));
     await tester.pumpAndSettle();
-    expect(
-      fieldText(tester, 'manual-task-title'),
-      '72723c6e45267b82cdd8241825425c4f7310cf32',
-    );
+    expect(titleText(tester), '72723c6e45267b82cdd8241825425c4f7310cf32');
   });
 
   group('播放页把视频源的种子交给下载管线（源码守卫）', () {

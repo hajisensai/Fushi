@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/pages/implementations/browse/browse_domain.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -75,13 +76,9 @@ void main() {
       debugPrint(
         '[mobile-layout] resource picker visible=${picker.evaluate().length}',
       );
-      // 资源域是 LibrarySectionTabs(secondary)：整排一个焦点停靠点，只认左右方向键。
-      final Finder videoSegment = find.ancestor(
-        of: find.descendant(of: picker, matching: find.text(t.nav_video)),
-        matching: find.byType(Tab),
-      );
+      // 内容域是页头大标题：整排一个焦点停靠点，只认左右方向键。
       expect(
-        await driver.selectTab(videoSegment),
+        await driver.selectSegment(picker, BrowseDomain.video),
         isTrue,
         reason: 'video resource segment must be selectable by arrow keys',
       );

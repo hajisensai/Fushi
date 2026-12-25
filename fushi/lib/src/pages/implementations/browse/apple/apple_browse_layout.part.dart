@@ -10,8 +10,9 @@ part of '../../browse_page.dart';
 ///   「浏览」展开成三个子项（[AppleSidebarLibraryHost]，与库页方案 A 一致），大标题
 ///   写当前一级名；侧栏收成顶部标签栏时回到标题菜单。独立 push 进来（有返回键、
 ///   外壳不画大标题）时一级是导航栏里的 Apple 分段。
-/// - **二级 scope bar**：大标题下一条 Apple 分段（内容域 / 任务·订阅），在线源的
-///   「来源 / 扩展」分段仍在同一行右端（拍板点 5 未通过，位置不变）。
+/// - **二级**（内容域 / 任务·订阅）：macOS 档与大标题同一行的分段，iOS 档是大标题下
+///   铺满整行的 scope bar；再往下是各页签的左栏条目画成的分段（[BrowseRailScaffold]，
+///   2026-12-25 重设计）。
 /// - **切换动效**：iOS 档保留横滑与越界接力（[_handOffFrom]）；macOS 档不横滑，
 ///   一级与 scope 切换都是交叉淡入 + 4pt 上移（[FushiMotion.medium]）。
 /// - 动作（AI 找资源 / ⋯ / 添加任务 / 下载设置）照旧登记进 [_actionsSlot]，由
@@ -54,27 +55,19 @@ extension _AppleBrowseLayout on _BrowsePageState {
   /// 侧栏子项（macOS 档）：每个一级一行。
   List<AppleSidebarLibraryRow> _appleSidebarRows(
     List<BrowseTab> tabs,
-    TabController controller,
-  ) => <AppleSidebarLibraryRow>[
+    TabController controller, {
+    required bool mac,
+  }) => <AppleSidebarLibraryRow>[
     for (int i = 0; i < tabs.length; i++)
       AppleSidebarLibraryRow(
         id: 'browse-tab-${tabs[i].name}',
         label: _tabLabel(tabs[i]),
         icon: _appleTabIcon(tabs[i]),
         selected: controller.index == i,
-        onTap: () => _appleSelectTab(controller, i),
+        count: tabs[i] == BrowseTab.downloads ? _unfinished.value : 0,
+        onTap: () => _selectTab(controller, i, slide: !mac),
       ),
   ];
-
-  void _appleSelectTab(TabController controller, int index) {
-    if (controller.index == index) return;
-    _chrome.resetToTop();
-    if (fushiAppleUsesMacMetrics(context) || !fushiMotionEnabled(context)) {
-      controller.index = index;
-    } else {
-      controller.animateTo(index);
-    }
-  }
 
   Widget _buildApple(List<BrowseTab> tabs, TabController controller) {
     final bool mac = fushiAppleUsesMacMetrics(context);
@@ -92,8 +85,8 @@ extension _AppleBrowseLayout on _BrowsePageState {
     return FushiFileDropTarget(
       debugLabel: 'downloads',
       onDrop: _handleDownloadsDrop,
-      child: AnimatedBuilder(
-        animation: controller,
+      child: ListenableBuilder(
+        listenable: Listenable.merge(<Listenable>[controller, _unfinished]),
         builder: (BuildContext context, Widget? _) {
           final BrowseTab current =
               tabs[controller.index.clamp(0, tabs.length - 1)];
@@ -101,7 +94,7 @@ extension _AppleBrowseLayout on _BrowsePageState {
           host?.publish(
             this,
             SectionVisibility.of(context)
-                ? _appleSidebarRows(tabs, controller)
+                ? _appleSidebarRows(tabs, controller, mac: mac)
                 : null,
           );
           final bool titleMenu = !showBackButton && !sidebarHosts;
@@ -116,13 +109,16 @@ extension _AppleBrowseLayout on _BrowsePageState {
             entries: <AppleLibraryTitleMenuEntry>[
               for (int i = 0; i < tabs.length; i++)
                 AppleLibraryTitleMenuEntry(
-                  label: _tabLabel(tabs[i]),
+                  label: tabs[i] == BrowseTab.downloads && _unfinished.value > 0
+                      ? '${_tabLabel(tabs[i])}  ${_unfinished.value}'
+                      : _tabLabel(tabs[i]),
                   icon: _appleTabIcon(tabs[i]),
                   selected: i == controller.index,
-                  onSelect: () => _appleSelectTab(controller, i),
+                  onSelect: () => _selectTab(controller, i, slide: !mac),
                 ),
             ],
           );
+          final bool tierInBar = showBackButton && tabs.length > 1;
           final Widget chrome = FushiShellTitleScope(
             title: _tabLabel(current),
             actionsSlot: _actionsSlot,
@@ -134,11 +130,13 @@ extension _AppleBrowseLayout on _BrowsePageState {
                       onPressed: () => Navigator.of(context).maybePop(),
                     )
                   : null,
-              // 独立 push 进来（外壳不画大标题）时一级是导航栏里的分段。
-              tabs: showBackButton && tabs.length > 1
-                  ? _appleTierSegmented(tabs, controller)
+              // 独立 push 进来（外壳不画大标题）时一级是导航栏里的分段，二级落到下面。
+              tabs: tierInBar
+                  ? _tierTabs(controller, tabs, slide: !mac)
+                  : mac
+                  ? _appleScopeBar(current) ?? const SizedBox.shrink()
                   : const SizedBox.shrink(),
-              secondary: _appleScopeBar(current),
+              secondary: tierInBar || !mac ? _appleScopeBar(current) : null,
             ),
           );
           return Scaffold(
@@ -156,7 +154,7 @@ extension _AppleBrowseLayout on _BrowsePageState {
                         ? _AppleBrowseFadeStack<BrowseTab>(
                             values: tabs,
                             selected: current,
-                            builder: (BrowseTab tab) => _appleTabBody(tab),
+                            builder: _buildTabBody,
                           )
                         : TabBarView(
                             key: ValueKey<String>(
@@ -168,7 +166,7 @@ extension _AppleBrowseLayout on _BrowsePageState {
                                 _BrowseTabKeepAlive(
                                   key: ValueKey<BrowseTab>(tab),
                                   active: current == tab,
-                                  child: _appleTabBody(tab),
+                                  child: _buildTabBody(tab),
                                 ),
                             ],
                           ),
@@ -182,332 +180,46 @@ extension _AppleBrowseLayout on _BrowsePageState {
     );
   }
 
-  /// 独立 push 时导航栏里的一级分段。
-  Widget _appleTierSegmented(
-    List<BrowseTab> tabs,
-    TabController controller,
-  ) => KeyedSubtree(
-    key: const ValueKey<String>('browse-tier-segmented'),
-    child: IntrinsicWidth(
-      child: adaptiveSegmentedButton<BrowseTab>(
-        context: context,
-        segments: <ButtonSegment<BrowseTab>>[
-          for (final BrowseTab tab in tabs)
-            ButtonSegment<BrowseTab>(value: tab, label: Text(_tabLabel(tab))),
-        ],
-        selected: <BrowseTab>{tabs[controller.index.clamp(0, tabs.length - 1)]},
-        onSelectionChanged: (Set<BrowseTab> next) {
-          if (next.isEmpty) return;
-          final int index = tabs.indexOf(next.first);
-          if (index >= 0) _appleSelectTab(controller, index);
-        },
-      ),
-    ),
-  );
-
-  /// 大标题下的 scope bar：当前一级的二级分段（+ 在线源的「来源 / 扩展」）。
+  /// 当前一级的二级分段（内容域 / 任务·订阅）；只有一段时不画。
   Widget? _appleScopeBar(BrowseTab current) {
-    final AppModel appModel = ref.read(appProvider);
-    final (
-      List<LibrarySectionTab<Object>> tabs,
-      Object? selected,
-    ) = switch (current) {
-      BrowseTab.discover => () {
-        final List<_DownloadsResourceDomain> domains = _visibleResourceDomains(
-          appModel.moduleVisibility,
-          gamesForm: appModel.gamesModuleForm,
-        );
-        return (
-          <LibrarySectionTab<Object>>[
-            for (final _DownloadsResourceDomain d in domains)
-              LibrarySectionTab<Object>(
-                value: d,
-                label: _resourceDomainLabel(d),
-              ),
-          ],
-          domains.contains(_resourceDomain)
-              ? _resourceDomain
-              : (domains.isEmpty ? null : domains.first),
-        );
-      }(),
-      BrowseTab.sources || BrowseTab.extensions => () {
-        final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
-          appModel.moduleVisibility,
-        );
-        return (
-          <LibrarySectionTab<Object>>[
-            for (final OnlineSourceKind d in domains)
-              LibrarySectionTab<Object>(
-                value: d,
-                label: onlineSourcesDomainLabel(d),
-              ),
-          ],
-          domains.contains(_onlineDomain)
-              ? _onlineDomain
-              : (domains.isEmpty ? null : domains.first),
-        );
-      }(),
-      BrowseTab.downloads => (
-        <LibrarySectionTab<Object>>[
-          LibrarySectionTab<Object>(
-            value: BrowseDownloadsSection.tasks,
-            label: t.download_tasks_tab,
-          ),
-          LibrarySectionTab<Object>(
-            value: BrowseDownloadsSection.subscriptions,
-            label: t.download_subscriptions_tab,
-          ),
-        ],
-        _downloadsSection,
-      ),
-    };
-    final Widget? trailing =
-        current == BrowseTab.sources || current == BrowseTab.extensions
-        ? _buildOnlineSectionSegmented()
-        : null;
-    if ((tabs.length < 2 || selected == null) && trailing == null) return null;
-    final bool mac = fushiAppleUsesMacMetrics(context);
-    final Widget? segmented = tabs.length < 2 || selected == null
-        ? null
-        : KeyedSubtree(
-            key: ValueKey<String>(switch (current) {
-              BrowseTab.discover => 'downloads-resource-type-picker',
-              BrowseTab.downloads => 'browse-downloads-section-picker',
-              _ => 'browse-sources-domain-picker',
-            }),
-            child: adaptiveSegmentedButton<Object>(
-              context: context,
-              segments: <ButtonSegment<Object>>[
-                for (final LibrarySectionTab<Object> tab in tabs)
-                  ButtonSegment<Object>(
-                    value: tab.value,
-                    label: Text(tab.label),
-                  ),
-              ],
-              selected: <Object>{selected},
-              onSelectionChanged: (Set<Object> next) {
-                if (next.isEmpty) return;
-                _appleSelectScope(next.first);
-              },
-            ),
-          );
-    return Row(
+    final _BrowseTitleTabs? title = _titleTabs(current);
+    if (title == null || title.tabs.length < 2) return null;
+    return KeyedSubtree(
       key: const ValueKey<String>('browse-apple-scope-bar'),
-      children: <Widget>[
-        if (segmented != null)
-          if (mac)
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 120.0 * tabs.length * fushiAppleMacScale(context),
-              ),
-              child: IntrinsicWidth(child: segmented),
-            )
-          else
-            Expanded(child: segmented),
-        if (trailing != null) ...<Widget>[
-          if (segmented != null) const SizedBox(width: 8) else const Spacer(),
-          if (mac && segmented != null) const Spacer(),
-          trailing,
-        ],
-      ],
-    );
-  }
-
-  void _appleSelectScope(Object value) {
-    switch (value) {
-      case final _DownloadsResourceDomain domain:
-        _selectResourceDomain(domain);
-      case final OnlineSourceKind domain:
-        _selectOnlineDomain(domain);
-      case final BrowseDownloadsSection section:
-        if (section == _downloadsSection) return;
-        _chrome.resetToTop();
-        _updateState(() => _downloadsSection = section);
-    }
-  }
-
-  /// 一个一级页签的正文：二级页面（iOS 档横滑 / macOS 档交叉淡入）。
-  Widget _appleTabBody(BrowseTab tab) {
-    final AppModel appModel = ref.read(appProvider);
-    return switch (tab) {
-      BrowseTab.discover => () {
-        final List<_DownloadsResourceDomain> domains = _visibleResourceDomains(
-          appModel.moduleVisibility,
-          gamesForm: appModel.gamesModuleForm,
-        );
-        if (domains.isEmpty) return const SizedBox.shrink();
-        return _AppleBrowseSections<_DownloadsResourceDomain>(
-          values: domains,
-          selected: domains.contains(_resourceDomain)
-              ? _resourceDomain
-              : domains.first,
-          onChanged: _selectResourceDomain,
-          onEdgeOverscroll: (int delta) =>
-              _handOffFrom(BrowseTab.discover, delta),
-          pageBuilder: _buildResourceDomainPage,
-        );
-      }(),
-      BrowseTab.sources || BrowseTab.extensions => () {
-        final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
-          appModel.moduleVisibility,
-        );
-        if (domains.isEmpty) return const SizedBox.shrink();
-        return _AppleBrowseSections<OnlineSourceKind>(
-          values: domains,
-          selected: domains.contains(_onlineDomain)
-              ? _onlineDomain
-              : domains.first,
-          onChanged: _selectOnlineDomain,
-          onEdgeOverscroll: (int delta) =>
-              _handOffFrom(BrowseTab.sources, delta),
-          pageBuilder: _buildOnlineDomainPage,
-        );
-      }(),
-      BrowseTab.downloads => _AppleBrowseSections<BrowseDownloadsSection>(
-        values: BrowseDownloadsSection.values,
-        selected: _downloadsSection,
-        onChanged: (BrowseDownloadsSection value) {
-          _chrome.resetToTop();
-          _updateState(() => _downloadsSection = value);
-        },
-        onEdgeOverscroll: (int delta) =>
-            _handOffFrom(BrowseTab.downloads, delta),
-        pageBuilder: (BrowseDownloadsSection section) => switch (section) {
-          BrowseDownloadsSection.tasks => _buildTasks(),
-          BrowseDownloadsSection.subscriptions =>
-            const VideoDownloadSubscriptionsPanel(),
-        },
+      child: LibrarySectionTabs<Object>(
+        key: title.key,
+        tabs: title.tabs,
+        selected: title.selected,
+        onChanged: title.onSelect,
+        focusIdPrefix: title.focusIdPrefix,
       ),
-    };
+    );
   }
 }
 
-/// Apple 二级页面：iOS 档 = 可横滑的 [TabBarView]（越过首 / 末段把手势交给一级，
-/// 与 M3E [_BrowseSwipeSections] 同一条接力规则）；macOS 档 = 交叉淡入
-/// （[_AppleBrowseFadeStack]）。分段控件不在这里——画在大标题下的 scope bar。
-/// 选中值的真相在宿主（[selected] / [onChanged]）。
-class _AppleBrowseSections<T extends Object> extends StatefulWidget {
+/// Apple 外观的同级页面切换：macOS 档没有横滑手势，用交叉淡入
+/// （[_AppleBrowseFadeStack]）；iPhone / iPad 档交回可横滑的 [pagerBuilder]。
+class _AppleBrowseSections<T extends Object> extends StatelessWidget {
   const _AppleBrowseSections({
     required this.values,
     required this.selected,
-    required this.onChanged,
-    required this.onEdgeOverscroll,
     required this.pageBuilder,
-    super.key,
+    required this.pagerBuilder,
   });
 
   final List<T> values;
   final T selected;
-  final ValueChanged<T> onChanged;
-  final ValueChanged<int> onEdgeOverscroll;
   final Widget Function(T value) pageBuilder;
+  final WidgetBuilder pagerBuilder;
 
   @override
-  State<_AppleBrowseSections<T>> createState() =>
-      _AppleBrowseSectionsState<T>();
-}
-
-class _AppleBrowseSectionsState<T extends Object>
-    extends State<_AppleBrowseSections<T>>
-    with TickerProviderStateMixin {
-  TabController? _controller;
-  List<T> _controllerValues = <T>[];
-  double _edgeOverscroll = 0;
-  bool _handedOff = false;
-
-  int get _selectedIndex {
-    final int index = widget.values.indexOf(widget.selected);
-    return index < 0 ? 0 : index;
-  }
-
-  TabController _syncController() {
-    final TabController? current = _controller;
-    if (current != null && listEquals(widget.values, _controllerValues)) {
-      final int index = _selectedIndex;
-      if (!current.indexIsChanging && current.index != index) {
-        // scope bar 点选：跟手滑过去（减弱动效 / 墨水屏下直接到位）。
-        if (fushiMotionEnabled(context)) {
-          current.animateTo(index);
-        } else {
-          current.index = index;
-        }
-      }
-      return current;
-    }
-    final TabController next = TabController(
-      length: widget.values.length,
-      initialIndex: _selectedIndex,
-      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
-      vsync: this,
-    );
-    next.addListener(() {
-      if (!identical(next, _controller)) return;
-      final T value = _controllerValues[next.index];
-      if (value != widget.selected) widget.onChanged(value);
-    });
-    _controller = next;
-    _controllerValues = List<T>.unmodifiable(widget.values);
-    if (current != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => current.dispose());
-    }
-    return next;
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  bool _handleScroll(ScrollNotification notification) {
-    if (notification.depth != 0 ||
-        notification.metrics.axis != Axis.horizontal) {
-      return false;
-    }
-    if (notification is ScrollStartNotification) {
-      _edgeOverscroll = 0;
-      _handedOff = false;
-    } else if (notification is OverscrollNotification &&
-        notification.dragDetails != null &&
-        !_handedOff) {
-      _edgeOverscroll += notification.overscroll;
-      if (_edgeOverscroll.abs() >= _kSectionEdgeHandOffDistance) {
-        _handedOff = true;
-        widget.onEdgeOverscroll(_edgeOverscroll > 0 ? 1 : -1);
-      }
-    }
-    return false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (fushiAppleUsesMacMetrics(context)) {
-      return _AppleBrowseFadeStack<T>(
-        values: widget.values,
-        selected: widget.selected,
-        builder: widget.pageBuilder,
-      );
-    }
-    final TabController controller = _syncController();
-    return NotificationListener<ScrollNotification>(
-      onNotification: _handleScroll,
-      child: AnimatedBuilder(
-        animation: controller,
-        builder: (BuildContext context, Widget? _) => TabBarView(
-          key: ValueKey<String>(_controllerValues.join(',')),
-          controller: controller,
-          children: <Widget>[
-            for (final T value in _controllerValues)
-              _BrowseTabKeepAlive(
-                key: ValueKey<T>(value),
-                active: _controllerValues[controller.index] == value,
-                child: widget.pageBuilder(value),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => fushiAppleUsesMacMetrics(context)
+      ? _AppleBrowseFadeStack<T>(
+          values: values,
+          selected: selected,
+          builder: pageBuilder,
+        )
+      : pagerBuilder(context);
 }
 
 /// macOS 档的切换：访问过的页面保活叠放（离屏的关焦点 / ticker、各给一份主滚动

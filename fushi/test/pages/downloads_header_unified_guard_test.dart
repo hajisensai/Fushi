@@ -30,14 +30,20 @@ void main() {
       contains('FushiFloatingChromeBar('),
       reason: '浏览页门头必须与四个库页同范式（浮动页签胶囊 + 悬浮按钮组）',
     );
-    expect(code, contains('floating: true'), reason: '一级页签是单层浮动胶囊，不再是整宽等分的轨道');
+    // 2026-12-25 重设计：大标题换成内容域（仍走库页共享的 LibrarySectionTabs），
+    // 三个页签收成右上角的分段（FushiTierTabs），由同一个 TabController 投影。
     expect(
-      code,
-      contains('LibrarySectionTabs<BrowseTab>.controlled'),
-      reason:
-          '子页导航必须走库页共享的 LibrarySectionTabs；本页有 TabBarView，'
-          '须用 controlled 形态与它共用同一个 TabController（镜像出第二份选中态会让'
-          '横滑时指示器只能跳、不跟手）',
+      methodBody(f.readAsStringSync(), 'Widget _buildHeader('),
+      allOf(
+        contains('LibrarySectionTabs<Object>('),
+        contains('tier: _tierTabs(controller, tabs)'),
+      ),
+      reason: '内容域大标题走库页共享的 LibrarySectionTabs，页签走右上分段',
+    );
+    expect(
+      methodBody(f.readAsStringSync(), 'FushiTierTabs<BrowseTab> _tierTabs('),
+      contains('controller.index'),
+      reason: '分段的选中态只能来自页签控制器，不镜像第二份',
     );
     final String header = methodBody(
       f.readAsStringSync(),
