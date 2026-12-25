@@ -1110,6 +1110,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'AniDB anime id cache key',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._episodeOverridesCache':
       'metadata work cache key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._pinCache':
+      'metadata work cache key',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._replacedCache':
