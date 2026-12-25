@@ -15,11 +15,13 @@ import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/shortcut_scope.dart';
+
 Future<void> _pump(WidgetTester tester, Widget child) async {
   await tester.pumpWidget(
     ProviderScope(
       child: TranslationProvider(
-        child: MaterialApp(home: Scaffold(body: child)),
+        child: withShortcutScope(MaterialApp(home: Scaffold(body: child))),
       ),
     ),
   );

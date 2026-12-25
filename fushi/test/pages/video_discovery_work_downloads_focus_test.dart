@@ -8,6 +8,9 @@ import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 
+import '../helpers/download_task_browser_actions.dart';
+import '../helpers/shortcut_scope.dart';
+
 /// 发现详情页「任务」→ 下载中心只看这部作品的任务（反馈 Dnx43C5bpE：此前跳到
 /// 下载页就「没动静了」，用户还得自己在全部任务里翻）。
 
@@ -149,9 +152,11 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData.dark(useMaterial3: true),
-          home: const _Host(),
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const _Host(),
+          ),
         ),
       ),
     );
@@ -206,13 +211,15 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     Widget host(DownloadTaskWorkFocus? focus) => TranslationProvider(
-      child: MaterialApp(
-        theme: ThemeData.dark(useMaterial3: true),
-        home: Scaffold(
-          body: DownloadTaskBrowser(
-            tasks: _tasks,
-            workFocus: focus,
-            onClearWorkFocus: () {},
+      child: withShortcutScope(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: Scaffold(
+            body: DownloadTaskBrowser(
+              tasks: _tasks,
+              workFocus: focus,
+              onClearWorkFocus: () {},
+            ),
           ),
         ),
       ),
@@ -226,9 +233,7 @@ void main() {
       find.byKey(const ValueKey<String>('download-task-status-active')),
     );
     await _pumpFrames(tester);
-    await tester.tap(
-      find.byKey(const ValueKey<String>('download-task-collapse-all')),
-    );
+    await tapDownloadMore(tester, 'collapse');
     await _pumpFrames(tester);
     _expectVisible(<String>['job-done', 'job-failed'], findsNothing);
 

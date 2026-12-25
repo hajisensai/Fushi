@@ -9,6 +9,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscriptions_panel.dart';
 
+import '../helpers/shortcut_scope.dart';
+
 VideoDownloadSubscriptionRow _row({
   required String id,
   required String mode,
@@ -64,19 +66,17 @@ Future<void> _pumpExpanded(
   });
   await tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: VideoDownloadSubscriptionsView(
-            subscriptions: <VideoDownloadSubscriptionRow>[row],
-            checkingAll: false,
-            onCheckAll: () async {},
-            onToggle: (_, __) async {},
-            onCheck: (_) async {},
-            onDelete: (_) async {},
-            itemsWatcher: (String id) =>
-                Stream<List<VideoDownloadSubscriptionItemRow>>.value(
-                  const <VideoDownloadSubscriptionItemRow>[],
-                ),
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: VideoDownloadSubscriptionsView(
+              subscriptions: <VideoDownloadSubscriptionRow>[row],
+              checkingAll: false,
+              onCheckAll: () async {},
+              onToggle: (_, __) async {},
+              onCheck: (_) async {},
+              onDelete: (_) async {},
+            ),
           ),
         ),
       ),

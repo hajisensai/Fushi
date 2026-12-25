@@ -153,7 +153,7 @@ void main() {
       contains('videoDiscoveryActions: _productionVideoDiscoveryActions'),
     );
     expect(source, contains('VideoDownloadJobsPanel.database('));
-    expect(source, contains('VideoDownloadSubscriptionsPanel()'));
+    expect(source, contains('VideoDownloadSubscriptionsPanel('));
     expect(source, isNot(contains('download_discover_tab')));
   });
 }

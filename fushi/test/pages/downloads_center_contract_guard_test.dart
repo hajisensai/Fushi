@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
 
 const String _downloadsPath = 'lib/src/pages/implementations/browse_page.dart';
+const String _settingsPagePath =
+    'lib/src/pages/implementations/browse/browse_download_settings_page.dart';
 const String _navigationPath =
     'lib/src/pages/implementations/browse_navigation.dart';
 const String _downloadActionsPath =
@@ -87,11 +89,12 @@ void main() {
     );
 
     // 设置：独立页 BrowseDownloadSettingsPage，入口是「下载」页签页头的齿轮。
-    final String settingsPage = source.substring(
-      source.indexOf('class BrowseDownloadSettingsPage '),
-    );
+    final String settingsPage = _read(_settingsPagePath);
+    expect(settingsPage, contains('class BrowseDownloadSettingsPage '));
     expect(
-      identifierCall('TorrentSettingsSection').hasMatch(settingsPage),
+      identifierCall(
+        'TorrentSettingsSection',
+      ).hasMatch(maskCommentsAndStrings(settingsPage)),
       isTrue,
       reason: '下载设置页不得再被从浏览模块拆掉',
     );

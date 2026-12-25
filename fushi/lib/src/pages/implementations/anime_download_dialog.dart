@@ -52,7 +52,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/jimaku_api_key_field.dart';
 import 'package:fushi/src/pages/implementations/jimaku_entry_picker.dart';
 import 'package:fushi/src/pages/implementations/download_backend_setup_dialog.dart';
-import 'package:fushi/src/pages/implementations/browse_page.dart';
+import 'package:fushi/src/pages/implementations/browse/browse_download_settings_page.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/bt_site_preferences.dart';

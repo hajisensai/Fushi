@@ -20,7 +20,10 @@ import 'package:fushi/src/pages/implementations/interconnect_network_check_page.
     show openInterconnectNetworkCheckPage;
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart';
+import 'package:fushi/src/media/download_tasks/download_task_detail_view.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
+import 'package:fushi/src/media/downloads/video_download_job_display.dart'
+    show videoDownloadStageLabel;
 import 'package:fushi/src/media/download_tasks/download_task_share.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
@@ -357,49 +360,48 @@ class _RemoteDownloadTasksSectionState
         method: DownloadTransferMethod.torrent,
         externalSource: true,
         title: job.title,
-        status:
-            '${job.stage} · ${(job.stageProgress * 100).toStringAsFixed(0)}%',
+        status: switch (status) {
+          DownloadTaskStatus.active => videoDownloadStageLabel(job.stage),
+          DownloadTaskStatus.attention => t.download_task_status_attention,
+          DownloadTaskStatus.completed => t.download_task_status_completed,
+          DownloadTaskStatus.cancelled => t.download_status_cancelled,
+          _ => t.download_status_queued,
+        },
         subtitle: target.label,
         progress: job.stageProgress,
-        leading: const FushiIcon(Icons.cloud_download_outlined),
-        // 过期标识放常显的 summary：详情默认收起，放那里用户看不到。
-        summary: stale
-            ? Text(
-                t.download_remote_jobs_stale,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.error,
-                ),
-              )
+        tone: switch (status) {
+          DownloadTaskStatus.active => DownloadTaskTone.active,
+          DownloadTaskStatus.attention => DownloadTaskTone.error,
+          DownloadTaskStatus.completed => DownloadTaskTone.completed,
+          DownloadTaskStatus.cancelled => DownloadTaskTone.paused,
+          _ => DownloadTaskTone.neutral,
+        },
+        leading: const FushiIcon(FushiIcons.cloudDownload),
+        problem: status == DownloadTaskStatus.attention
+            ? job.lastError ?? t.download_task_status_attention
             : null,
-        details: _details(context, target, job),
+        // 主机这一拍没回话：显示的是上次取到的进度，行上直接说。
+        notice: stale
+            ? t.download_remote_jobs_stale
+            : status == DownloadTaskStatus.attention
+            ? null
+            : job.lastError,
+        details: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            DownloadTaskDetailRows(
+              rows: <(String, String?)>[
+                (t.download_target_label, target.label),
+                (t.download_task_remote_address, target.baseUrl),
+              ],
+            ),
+            if (!target.deleteFilesParam) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(t.download_remote_delete_files_host_default),
+            ],
+          ],
+        ),
       ),
-    );
-  }
-
-  Widget _details(
-    BuildContext context,
-    HostDownloadTarget target,
-    HostDownloadJob job,
-  ) {
-    final TextTheme text = Theme.of(context).textTheme;
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text('${target.label} · ${target.baseUrl}', style: text.bodySmall),
-        if (!target.deleteFilesParam)
-          Text(
-            t.download_remote_delete_files_host_default,
-            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-          ),
-        if (job.lastError != null)
-          Text(
-            job.lastError!,
-            style: text.bodySmall?.copyWith(color: scheme.error),
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-          ),
-      ],
     );
   }
 
@@ -424,22 +426,23 @@ class _RemoteDownloadTasksSectionState
       searchTerms: <String>[o.label],
       actions: DownloadTaskActions(retry: () => _retryHost(hostKey)),
       builder: (BuildContext context) {
-        final TextTheme text = Theme.of(context).textTheme;
-        final ColorScheme scheme = Theme.of(context).colorScheme;
         return DownloadTaskCard(
           key: ValueKey<String>(taskId),
           taskId: taskId,
           externalSource: true,
           title: o.label,
-          status: reason,
+          status: t.download_task_status_attention,
+          problem: reason,
+          tone: DownloadTaskTone.error,
           leading: const FushiIcon(FushiIcons.cloudOff),
           details: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Text('${o.label} · ${o.host.anchorUrl}', style: text.bodySmall),
-              Text(
-                reason,
-                style: text.bodySmall?.copyWith(color: scheme.error),
+              DownloadTaskDetailRows(
+                rows: <(String, String?)>[
+                  (t.download_target_label, o.label),
+                  (t.download_task_remote_address, o.host.anchorUrl),
+                ],
               ),
               if (o.failure == InterconnectHostFailure.unreachable)
                 Align(

@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import '../helpers/download_task_browser_actions.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/shortcut_scope.dart';
 
@@ -285,6 +286,8 @@ void main() {
     ];
     await tester.pumpWidget(_host(tasks));
     await tester.pumpAndSettle();
+    await groupDownloadTasksBy(tester, 'collection');
+
     final Finder group = find.byKey(
       const ValueKey<String>('download-group-collection:key'),
     );
@@ -293,11 +296,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('first'), findsNothing);
     expect(find.text('other'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey<String>('download-task-search')),
-      'Key Collection',
-    );
-    await tester.pumpAndSettle();
+    await searchDownloadTasks(tester, 'Key Collection');
     await tester.pumpWidget(
       _host(<DownloadTaskEntry>[
         ...tasks,
@@ -333,11 +332,7 @@ void main() {
     );
     await tester.pumpWidget(_host(<DownloadTaskEntry>[focusable]));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey<String>('download-task-search')),
-      'alp',
-    );
-    await tester.pumpAndSettle();
+    await searchDownloadTasks(tester, 'alp');
     cardFocus.requestFocus();
     await tester.pump();
     final EditableText field = tester.widget<EditableText>(
@@ -391,6 +386,8 @@ void main() {
     ];
     await tester.pumpWidget(_host(tasks));
     await _pumpPastTransitions(tester);
+    await groupDownloadTasksBy(tester, 'collection');
+
     final Finder progressBar = find.byKey(
       const ValueKey<String>('download-group-progress-collection:key'),
     );
@@ -435,6 +432,8 @@ void main() {
     ];
     await tester.pumpWidget(_host(tasks));
     await tester.pumpAndSettle();
+    await groupDownloadTasksBy(tester, 'collection');
+
     await tester.tap(
       find.byKey(const ValueKey<String>('download-group-collection:key')),
     );
@@ -496,14 +495,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('details-first'), findsNothing);
-      final Finder collapse = find.byKey(
-        const ValueKey<String>('download-task-collapse-all'),
-      );
-      await tester.tap(collapse);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'collapse');
       expect(find.byType(DownloadTaskCard), findsNothing);
-      await tester.tap(collapse);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'collapse');
       expect(find.byType(DownloadTaskCard), findsNWidgets(2));
     },
   );
@@ -527,8 +521,7 @@ void main() {
       );
       await _pumpPastTransitions(tester);
       expect(tester.takeException(), isNull);
-      // M3E 任务中心（468ceed6a93）在列表头加了汇总卡 + 状态分段，2.0 字号下
-      // 360 宽一屏放不下卡片：先滚到卡片再展开，溢出断言照旧覆盖整条路径。
+      // 2.0 字号下 360 宽一屏未必放得下第一行：先滚到那一行再打开详情，溢出断言照旧覆盖整条路径。
       final Finder toggle = find.byKey(
         const ValueKey<String>('download-task-toggle-long'),
       );
@@ -640,10 +633,7 @@ void main() {
     );
 
     Future<void> enterSelection(WidgetTester tester) async {
-      await tester.tap(
-        find.byKey(const ValueKey<String>('download-task-select-mode')),
-      );
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'select');
     }
 
     testWidgets('默认不在选择态；点「选择」才出现勾选框与操作栏', (WidgetTester tester) async {
@@ -853,11 +843,7 @@ void main() {
         _host(<DownloadTaskEntry>[clearable('alpha'), clearable('beta')]),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey<String>('download-task-search')),
-        'alpha',
-      );
-      await tester.pumpAndSettle();
+      await searchDownloadTasks(tester, 'alpha');
       await enterSelection(tester);
       await tester.tap(_batchSelectAll);
       await tester.pumpAndSettle();
@@ -913,10 +899,7 @@ void main() {
     );
 
     Future<void> enterSelection(WidgetTester tester) async {
-      await tester.tap(
-        find.byKey(const ValueKey<String>('download-task-select-mode')),
-      );
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'select');
     }
 
     testWidgets('折叠分组里的成员不被「全选」卷进来', (WidgetTester tester) async {
@@ -935,6 +918,7 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
 
       // 折叠 group-b：它的两个成员不再渲染。
       await tester.tap(
@@ -1192,6 +1176,8 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       // 先折叠 group-b：组头删除说的是「这一组」，折叠不该改变范围。
       await tester.tap(
         find.byKey(const ValueKey<String>('download-group-collection:group-b')),
@@ -1232,6 +1218,8 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       await tester.tap(
         find.byKey(
           const ValueKey<String>('download-group-delete-collection:g'),
@@ -1262,6 +1250,8 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       expect(
         find.byKey(
           const ValueKey<String>(
@@ -1275,10 +1265,7 @@ void main() {
       );
       expect(groupDelete, findsOneWidget);
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('download-task-select-mode')),
-      );
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'select');
       expect(groupDelete, findsNothing, reason: '选择态里删除走批量栏');
     });
 
@@ -1297,6 +1284,10 @@ void main() {
               ),
           ], scale: scale),
         );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        // 窄屏的分组在「⋯」里，点开第二层再选。
+        await groupDownloadTasksBy(tester, 'collection');
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       });
@@ -1366,9 +1357,6 @@ void main() {
       entry('failed', status: DownloadTaskStatus.attention, clear: true),
     ];
 
-    final Finder clearButton = find.byKey(
-      const ValueKey<String>('download-task-clear-visible'),
-    );
     final Finder deleteFilesRow = find.byKey(
       const ValueKey<String>('download-clear-completed-delete-files'),
     );
@@ -1382,8 +1370,7 @@ void main() {
       _viewport(tester, const Size(900, 900));
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
 
       expect(
         find.textContaining(t.download_clear_completed_confirm(n: 4)),
@@ -1435,8 +1422,7 @@ void main() {
       _viewport(tester, const Size(900, 900));
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       await tester.tap(confirm);
       await tester.pumpAndSettle();
 
@@ -1457,8 +1443,7 @@ void main() {
       _viewport(tester, const Size(900, 900));
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       await tester.tap(deleteFilesRow);
       await tester.pumpAndSettle();
       await tester.tap(confirm);
@@ -1496,8 +1481,7 @@ void main() {
       );
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       expect(note, findsNothing, reason: '不勾不会删库条目，不该提前说');
       await tester.tap(deleteFilesRow);
       await tester.pumpAndSettle();
@@ -1515,8 +1499,7 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       await tester.tap(deleteFilesRow);
       await tester.pumpAndSettle();
       expect(note, findsNothing);
@@ -1532,8 +1515,7 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       expect(deleteFilesRow, findsNothing);
       await tester.tap(confirm);
       await tester.pumpAndSettle();
@@ -1552,7 +1534,9 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      expect(clearButton, findsNothing);
+      await openDownloadMoreMenu(tester);
+      expect(downloadMoreItem('select'), findsOneWidget);
+      expect(downloadMoreItem('clearCompleted'), findsNothing);
     });
 
     testWidgets('折叠分组里的已完成任务不被卷进来', (WidgetTester tester) async {
@@ -1564,14 +1548,15 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
+      await groupDownloadTasksBy(tester, 'collection');
+
       await tester.tap(
         find.byKey(const ValueKey<String>('download-group-collection:group-b')),
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey<String>('hidden')), findsNothing);
 
-      await tester.tap(clearButton);
-      await tester.pumpAndSettle();
+      await tapDownloadMore(tester, 'clearCompleted');
       expect(
         find.textContaining(t.download_clear_completed_confirm(n: 1)),
         findsOneWidget,

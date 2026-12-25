@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/pages/implementations/browse/browse_domain.dart';
+import 'package:fushi/src/pages/implementations/browse/browse_download_settings_page.dart';
 import 'package:fushi/src/pages/implementations/browse/browse_online_rail.dart';
 import 'package:fushi/src/pages/implementations/browse/browse_unfinished_tasks.dart';
 import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/utils/components/browse_rail.dart'
-    show BrowseRailScaffold;
+    show BrowseRailScaffold, kBrowseRailBreakpoint;
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
@@ -42,7 +43,6 @@ import 'package:fushi/src/pages/implementations/interconnect_download_tasks_sect
 import 'package:fushi/src/pages/implementations/remote_download_tasks_section.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
@@ -50,13 +50,10 @@ import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
 import 'package:fushi/src/pages/implementations/discovery_ai_acquire_action.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
 import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
-import 'package:fushi/src/pages/implementations/torrent_detail_dialog.dart';
-import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_page.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscriptions_panel.dart';
-import 'package:fushi/src/pages/implementations/video_download_resource_settings_section.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
@@ -80,10 +77,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
-import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/settings/settings_detail_page.dart';
-import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi_core/fushi_core.dart'
     show VideoDownloadJobFileRow, VideoDownloadJobRow, rootRegistry;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_layout.dart'
@@ -93,6 +87,8 @@ import 'package:fushi/src/utils/adaptive/apple_sidebar_library_host.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isGlassDesign;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -876,12 +872,20 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     }
   }
 
+  /// 下载 / 订阅空状态的「去发现」。
+  void _openDiscover() {
+    final TabController? controller = _tabController;
+    if (controller == null) return;
+    _selectTab(controller, _controllerTabs.indexOf(BrowseTab.discover));
+  }
+
   /// 页头（[FushiFloatingChromeBar]，与库页外壳同一份浮动顶栏）：大标题 = 内容域
   /// （下载则是 任务 / 订阅），右上角 = 页签分段 + 动作组；窄屏分段换到第一行、大标题
   /// 第二行（[FushiFloatingChromeBar.tier]）。独立 push 进来（无 home 壳）时左边多一枚
   /// 返回键。
   ///
-  /// 页头动作只在「下载」页签由本页给（「添加任务」+ 下载设置）；发现各域的动作由各
+  /// 页头动作只有窄屏「下载」页签的下载设置由本页给（宽屏时「添加任务」与设置都在
+  /// 列表的搜索行里，见 [DownloadTaskBrowser]）；发现各域的动作由各
   /// 发现页登记进同一个 [_actionsSlot]。
   Widget _buildHeader(TabController controller, List<BrowseTab> tabs) {
     // 下拉框会临时 push PopupRoute；只看本页自己的 PageRoute，避免展开菜单时
@@ -890,61 +894,67 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 不在首页外壳里（没有外壳大标题）时，工具栏行顶上留一点呼吸位。
     final bool shellTitle = FushiShellTitleScope.maybeTitleOf(context) != null;
     final double page = FushiDesignTokens.of(context).spacing.page;
-    return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[controller, _unfinished]),
-      builder: (BuildContext context, Widget? _) {
-        final BrowseTab current =
-            tabs[controller.index.clamp(0, tabs.length - 1)];
-        final bool onDownloads = current == BrowseTab.downloads;
-        // 扩展的「扩展仓库」不在顶栏：它和导入 APK 一起排在扩展目录批量安装那一行
-        // （2026-10-25 用户拍板，顶栏那颗无字图标与正文按钮重复）。
-        final List<Widget> actions = <Widget>[
-          if (onDownloads) ...<Widget>[
-            FushiIconButton(
-              icon: Icons.add,
-              tooltip: t.download_task_add,
-              label: t.download_task_add,
-              onTap: _openManualTaskDialog,
-            ),
-            FushiIconButton(
-              key: const ValueKey<String>('browse-download-settings'),
-              icon: Icons.settings_outlined,
-              tooltip: t.download_settings,
-              onTap: _openDownloadSettings,
-            ),
-          ],
-        ];
-        if (actions.isEmpty) {
-          _actionsSlot.release(this);
-        } else {
-          _actionsSlot.claim(
-            this,
-            visible: true,
-            actions: FushiShellHeaderActions(actions: actions),
-          );
-        }
-        final _BrowseTitleTabs? title = _titleTabs(current);
-        return FushiFloatingChromeBar(
-          slot: _actionsSlot,
-          padding: shellTitle
-              ? null
-              : EdgeInsets.fromLTRB(page, page / 2, page, 4),
-          leading: !showBackButton
-              ? null
-              : FushiRouteBackButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool narrow = constraints.maxWidth < kBrowseRailBreakpoint;
+        return ListenableBuilder(
+          listenable: Listenable.merge(<Listenable>[controller, _unfinished]),
+          builder: (BuildContext context, Widget? _) {
+            final BrowseTab current =
+                tabs[controller.index.clamp(0, tabs.length - 1)];
+            final bool onDownloads = current == BrowseTab.downloads;
+            // 扩展的「扩展仓库」不在顶栏：它和导入 APK 一起排在扩展目录批量安装那一行
+            // （2026-10-25 用户拍板，顶栏那颗无字图标与正文按钮重复）。
+            final List<Widget> actions = <Widget>[
+              // Apple 的「添加任务」与设置都在导航栏；其它外观宽屏时它们在列表的搜索行。
+              if (onDownloads && isGlassDesign(context))
+                FushiIconButton(
+                  key: const ValueKey<String>('download-task-add'),
+                  icon: FushiIcons.add,
+                  tooltip: t.download_task_add,
+                  onTap: _openManualTaskDialog,
                 ),
-          tier: _tierTabs(controller, tabs),
-          tabs: title == null
-              ? const SizedBox.shrink()
-              : LibrarySectionTabs<Object>(
-                  key: title.key,
-                  tabs: title.tabs,
-                  selected: title.selected,
-                  onChanged: title.onSelect,
-                  focusIdPrefix: title.focusIdPrefix,
-                  floating: true,
+              if (onDownloads && (narrow || isGlassDesign(context)))
+                FushiIconButton(
+                  key: const ValueKey<String>('browse-download-settings'),
+                  icon: Icons.settings_outlined,
+                  tooltip: t.download_settings,
+                  onTap: _openDownloadSettings,
                 ),
+            ];
+            if (actions.isEmpty) {
+              _actionsSlot.release(this);
+            } else {
+              _actionsSlot.claim(
+                this,
+                visible: true,
+                actions: FushiShellHeaderActions(actions: actions),
+              );
+            }
+            final _BrowseTitleTabs? title = _titleTabs(current);
+            return FushiFloatingChromeBar(
+              slot: _actionsSlot,
+              padding: shellTitle
+                  ? null
+                  : EdgeInsets.fromLTRB(page, page / 2, page, 4),
+              leading: !showBackButton
+                  ? null
+                  : FushiRouteBackButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+              tier: _tierTabs(controller, tabs),
+              tabs: title == null
+                  ? const SizedBox.shrink()
+                  : LibrarySectionTabs<Object>(
+                      key: title.key,
+                      tabs: title.tabs,
+                      selected: title.selected,
+                      onChanged: title.onSelect,
+                      focusIdPrefix: title.focusIdPrefix,
+                      floating: true,
+                    ),
+            );
+          },
         );
       },
     );
@@ -959,8 +969,12 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onEdgeOverscroll: (int delta) => _handOffFrom(BrowseTab.downloads, delta),
       pageBuilder: (BrowseDownloadsSection section) => switch (section) {
         BrowseDownloadsSection.tasks => _buildTasks(),
-        BrowseDownloadsSection.subscriptions =>
-          const VideoDownloadSubscriptionsPanel(),
+        BrowseDownloadsSection.subscriptions => VideoDownloadSubscriptionsPanel(
+          onOpenSettings: _openDownloadSettings,
+          onOpenDiscover: _controllerTabs.contains(BrowseTab.discover)
+              ? _openDiscover
+              : null,
+        ),
       },
     );
   }
@@ -1016,7 +1030,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     Widget banner,
   ) {
     return VideoDownloadJobsPanel.database(
-      unified: true,
       additionalTasks: additionalTasks,
       database: ref.read(appProvider).database,
       header: banner,
@@ -1025,7 +1038,10 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           setState(() => _selection.downloadsWorkFocus = null),
       onAddTask: _openManualTaskDialog,
       executionDeviceLabel: _executionDeviceLabel,
-      onOpenExecutionSettings: _openDownloadSettings,
+      onOpenSettings: _openDownloadSettings,
+      onOpenDiscover: _controllerTabs.contains(BrowseTab.discover)
+          ? _openDiscover
+          : null,
       snapshotSource: ref
           .read(appProvider)
           .downloadCenter
@@ -1080,35 +1096,24 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       },
       onRelocate: _relocateDownloadJob,
       onImportWhileDownloading: _importDownloadJobWhileDownloading,
-      onOpenDetails: (VideoDownloadJobRow job) async {
-        final appModel = ref.read(appProvider);
-        final pipeline =
+      // 详情（右侧面板 / 窄屏整页）与「下载器连不上」都读它；没有管线时退回库里
+      // 记着的那一半。
+      detailLoader: (VideoDownloadJobRow job) async {
+        final AppModel appModel = ref.read(appProvider);
+        final VideoDownloadPipelineService? pipeline =
             appModel.downloadCenter.full.videoDownloadPipelineService;
-        final details = pipeline != null
-            ? await pipeline.loadJobDetails(job.jobId)
+        return pipeline != null
+            ? pipeline.loadJobDetails(job.jobId)
             : buildPersistedVideoDownloadJobDetails(
                 job,
                 await appModel.database.getVideoDownloadJobFiles(job.jobId),
               );
-        if (!context.mounted) return;
-        final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-            .trim();
-        await showAppDialog<void>(
-          context: context,
-          builder: (BuildContext dialogContext) => TorrentTaskDetailDialog.task(
-            torrentId: torrentId,
-            title: job.title,
-            torrentTitle: job.resourceTitle?.trim().isNotEmpty == true
-                ? job.resourceTitle!.trim()
-                : job.title,
-            backendOverride: details.backend,
-            liveDataAbsence: details.liveDataAbsence,
-            initialSnapshot: details.snapshot,
-            initialFiles: details.files,
-            networkIssue: appModel.downloadCenter.full.torrentNetworkIssue,
-          ),
-        );
       },
+      networkIssue: ref
+          .read(appProvider)
+          .downloadCenter
+          .full
+          .torrentNetworkIssue,
       onSetPriority: (VideoDownloadJobRow job, int priority) async {
         final pipeline = ref
             .read(appProvider)
@@ -1428,72 +1433,6 @@ class _BrowseTabKeepAliveState extends State<_BrowseTabKeepAlive>
       child: ExcludeFocus(
         excluding: !widget.active,
         child: SectionPrimaryScrollScope(child: widget.child),
-      ),
-    );
-  }
-}
-
-/// 下载设置页：内置引擎 / qBittorrent、在线服务入口、下载路由。原「下载」页的
-/// 「设置」页签，2026-09-27 起改为「浏览 › 下载」页头齿轮 push 的独立页。
-class BrowseDownloadSettingsPage extends ConsumerWidget {
-  const BrowseDownloadSettingsPage({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool servicesEnabled = ref.watch(
-      appProvider.select(
-        (AppModel m) => m.moduleVisibility.isEnabled(ModuleId.services),
-      ),
-    );
-    return BrowseSubPage(
-      title: t.download_settings,
-      // 与设置详情页同一种页面：页边距由这里给，正文全是真正的设置分组
-      // （MD3 分段卡 / Apple inset grouped），组件自己不再缩进。
-      // 页头浮在正文上：顶部让位（浮动工具区 inset）从 BrowseSubPage 正文子树
-      // 里读（本 build 的 context 在页面壳之上）。
-      child: Builder(
-        builder: (BuildContext context) => ListView(
-          padding: EdgeInsets.fromLTRB(
-            tokens.spacing.page,
-            tokens.spacing.gap + FushiFloatingChromeInset.of(context),
-            tokens.spacing.page,
-            tokens.spacing.page + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: <Widget>[
-            const DownloadLocationSection(),
-            const TorrentSettingsSection(),
-            // 索引器 / 字幕来源 / 发现来源已迁到设置 → 在线服务（第三方凭据一个家）；
-            // 下载设置页留一条跳转，番剧下载对话框「去设置」落到这里仍能一步到达。
-            // 「在线服务」分类被 [ModuleId.services] 关掉时这一组不渲染：它指向的
-            // 设置分类此刻已从设置页消失，留着就是一条通往不存在页面的死路。
-            if (servicesEnabled)
-              AdaptiveSettingsSection(
-                children: <Widget>[
-                  Builder(
-                    builder: (BuildContext rowContext) =>
-                        AdaptiveSettingsNavigationRow(
-                          title: t.settings_destination_services,
-                          subtitle: t.settings_services_link_subtitle,
-                          icon: Icons.cloud_outlined,
-                          showIcon: true,
-                          onTap: () => Navigator.of(rowContext).push(
-                            adaptivePageRoute(
-                              context: rowContext,
-                              builder: (_) => SettingsDetailPage(
-                                destination: buildServicesDestination(),
-                              ),
-                            ),
-                          ),
-                        ),
-                  ),
-                ],
-              ),
-            const VideoDownloadResourceSettingsSection(
-              scope: VideoDownloadResourceScope.downloadRouting,
-            ),
-          ],
-        ),
       ),
     );
   }

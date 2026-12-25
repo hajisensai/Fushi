@@ -16,8 +16,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
-import 'package:fushi/src/pages/implementations/torrent_detail_dialog.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/pages/implementations/torrent_task_detail.dart';
 
 const String _hash = 'aa11bb22cc33dd44ee55ff66aa77bb88cc99dd00';
 
@@ -226,45 +225,59 @@ Future<void> _pumpJobDetails(
   ValueListenable<TorrentNetworkIssue> networkIssue,
 ) async {
   await tester.pumpWidget(
-    ProviderScope(
-      child: MaterialApp(
-        home: Material(
-          child: TorrentTaskDetailDialog.task(
-            torrentId: _hash,
-            title: 'Series X',
-            torrentTitle: '[Sub] Series X - 01',
-            backendOverride: backend,
-            liveDataAbsence: VideoDownloadLiveDataAbsence.none,
-            initialSnapshot: _snapshot(),
-            initialFiles: null,
-            networkIssue: networkIssue,
-          ),
-        ),
-      ),
+    _host(
+      () async => _details(backend: backend, snapshot: _snapshot()),
+      networkIssue: networkIssue,
     ),
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 50));
 }
 
-Future<void> _pump(WidgetTester tester, TorrentBackend backend) async {
-  await tester.pumpWidget(
-    ProviderScope(
-      child: MaterialApp(
-        home: Material(
-          child: TorrentTaskDetailDialog.task(
-            torrentId: _hash,
-            title: 'Series X',
-            torrentTitle: '[Sub] Series X - 01',
-            backendOverride: backend,
-            initialSnapshot: null,
-            initialFiles: null,
-            liveDataAbsence: VideoDownloadLiveDataAbsence.none,
-          ),
+/// 详情正文放进一个滚动面（真实外框由任务卡画，这里只要分片条 + 正文）。
+Widget _host(
+  Future<VideoDownloadJobDetails> Function() loader, {
+  ValueListenable<TorrentNetworkIssue>? networkIssue,
+  Object? identity,
+  bool visible = true,
+}) => ProviderScope(
+  child: MaterialApp(
+    home: Material(
+      child: TickerMode(
+        enabled: visible,
+        child: TorrentTaskDetail(
+          torrentId: _hash,
+          identity: identity,
+          loader: loader,
+          networkIssue: networkIssue,
+          frame: ({Widget? progressBar, required List<Widget> slivers}) =>
+              CustomScrollView(
+                slivers: <Widget>[
+                  if (progressBar != null)
+                    SliverToBoxAdapter(child: progressBar),
+                  ...slivers,
+                ],
+              ),
         ),
       ),
     ),
-  );
+  ),
+);
+
+VideoDownloadJobDetails _details({
+  TorrentBackend? backend,
+  TorrentSnapshot? snapshot,
+  List<TorrentFileEntry> files = const <TorrentFileEntry>[],
+  VideoDownloadLiveDataAbsence absence = VideoDownloadLiveDataAbsence.none,
+}) => VideoDownloadJobDetails(
+  backend: backend,
+  snapshot: snapshot ?? _snapshot(),
+  files: files,
+  liveDataAbsence: absence,
+);
+
+Future<void> _pump(WidgetTester tester, TorrentBackend backend) async {
+  await tester.pumpWidget(_host(() async => _details(backend: backend)));
   // 首轮 _refresh 是异步的；两拍让 setState 落地（不能 pumpAndSettle：
   // 进度条动画 + 周期轮询定时器永不 settle）。
   await tester.pump();
@@ -283,11 +296,14 @@ Future<void> _switchTab(WidgetTester tester, String label) async {
 }
 
 /// 总览的「网络」区在 ListView 的底部：800×600 的测试视口装不下上面的
-/// 任务 / 传输区，而 ListView 不构建屏幕外的孩子，直接断言必然 findsNothing。
+/// 任务 / 传输区，而 懒建的 sliver 不构建屏幕外的孩子，直接断言必然 findsNothing。
 /// 断言这些行之前先滚到它出现为止（真机上用户同样是滚动查看）。
 Future<void> _scrollUntilFound(WidgetTester tester, Finder target) async {
   for (int i = 0; i < 12 && target.evaluate().isEmpty; i++) {
-    await tester.drag(find.byType(ListView).first, const Offset(0, -160));
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, -160),
+    );
     await tester.pump();
   }
 }
@@ -303,39 +319,26 @@ Future<void> _pumpPersistedFallback(
       VideoDownloadLiveDataAbsence.none,
 }) async {
   await tester.pumpWidget(
-    ProviderScope(
-      child: MaterialApp(
-        home: Material(
-          child: TorrentTaskDetailDialog.task(
-            torrentId: _hash,
-            title: 'Persisted Series',
-            torrentTitle: 'Persisted release title',
-            backendOverride: null,
-            liveDataAbsence: liveDataAbsence,
-            initialSnapshot: const TorrentSnapshot(
-              hash: _hash,
-              name: 'Persisted Series',
-              progress: 1,
-              phase: TorrentPhase.unknown,
-              rawState: 'completed',
-              savePath: r'D:\downloads',
-              contentPath:
-                  r'D:\downloads\a-very-long-library-folder\season-03\'
-                  r'a-very-long-release-name-that-must-wrap-inside-the-dialog.mkv',
-              amountLeft: 0,
-              totalSizeBytes: 4096,
-              downloadedBytes: 4096,
-            ),
-            initialFiles: const <TorrentFileEntry>[
-              TorrentFileEntry(
-                name: 'ep01.mkv',
-                size: 4096,
-                progress: 1,
-                index: 0,
-              ),
-            ],
-          ),
+    _host(
+      () async => _details(
+        absence: liveDataAbsence,
+        snapshot: const TorrentSnapshot(
+          hash: _hash,
+          name: 'Persisted Series',
+          progress: 1,
+          phase: TorrentPhase.unknown,
+          rawState: 'completed',
+          savePath: r'D:\downloads',
+          contentPath:
+              r'D:\downloads\a-very-long-library-folder\season-03\'
+              r'a-very-long-release-name-that-must-wrap-inside-the-dialog.mkv',
+          amountLeft: 0,
+          totalSizeBytes: 4096,
+          downloadedBytes: 4096,
         ),
+        files: const <TorrentFileEntry>[
+          TorrentFileEntry(name: 'ep01.mkv', size: 4096, progress: 1, index: 0),
+        ],
       ),
     ),
   );
@@ -361,13 +364,8 @@ void main() {
     expect(
       find.byKey(const Key('torrent-detail-empty-note')),
       findsOneWidget,
-      reason: 'BUG-1953：缺少实时数据时必须使用统一空态卡，不能只留一段漂浮文本。',
+      reason: 'BUG-1953：缺少实时数据时必须走统一空态说明，不能留空白或转圈。',
     );
-    expect(find.byIcon(FushiIcons.info), findsOneWidget);
-    final Size emptyNoteSize = tester.getSize(
-      find.byKey(const Key('torrent-detail-empty-note')),
-    );
-    expect(emptyNoteSize.width, lessThanOrEqualTo(480));
     await _dismiss(tester);
   });
 
@@ -395,8 +393,6 @@ void main() {
   testWidgets('原后端离线时仍展示持久化总览和文件', (WidgetTester tester) async {
     await _pumpPersistedFallback(tester);
     expect(tester.takeException(), isNull);
-    expect(find.text('Persisted Series'), findsOneWidget);
-    expect(find.textContaining('100.0%'), findsOneWidget);
     final Finder offlineNote = find.textContaining(
       'The original download backend is offline',
     );
@@ -455,8 +451,7 @@ void main() {
     WidgetTester tester,
   ) async {
     await _pump(tester, _BaseFakeBackend());
-    // 总览：进度 + 拆分字段合成文本。
-    expect(find.textContaining('50.0%'), findsOneWidget);
+    // 总览：拆分字段合成文本（标题与百分比由外框画，见任务卡测试）。
     expect(find.text('2 (30)'), findsOneWidget); // seeds 已连接 (swarm)
     expect(find.text('1 (12)'), findsOneWidget); // leechers
     // 切到 Peers tab → 不支持占位。
@@ -537,10 +532,18 @@ void main() {
     await _dismiss(tester);
   });
 
-  testWidgets('总览：快照请求持续抛异常时显示失败态而不是永久转圈', (WidgetTester tester) async {
-    await _pump(tester, _BaseFakeBackend(failListTorrents: true));
+  testWidgets('总览：任务详情读不出来时显示失败态而不是永久转圈', (WidgetTester tester) async {
+    await tester.pumpWidget(_host(() async => throw StateError('gone')));
+    await tester.pump();
     expect(find.text('Something went wrong while loading'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    await _dismiss(tester);
+  });
+
+  testWidgets('总览：之后刷新抛异常时保留上次的数据', (WidgetTester tester) async {
+    await _pump(tester, _BaseFakeBackend(failListTorrents: true));
+    expect(find.text('2 (30)'), findsOneWidget);
+    expect(find.text('Something went wrong while loading'), findsNothing);
     await _dismiss(tester);
   });
 
@@ -613,5 +616,85 @@ void main() {
     expect(backend.prioritySets.single.$2, 0);
     expect(backend.prioritySets.single.$3, TorrentFilePriority.skip);
     await _dismiss(tester);
+  });
+
+  group('轮询的订阅与释放', () {
+    testWidgets('看不见时停表，回来立即补一轮', (WidgetTester tester) async {
+      final _DetailFakeBackend backend = _DetailFakeBackend();
+      Future<VideoDownloadJobDetails> loader() async =>
+          _details(backend: backend);
+      await tester.pumpWidget(_host(loader));
+      await tester.pump();
+      await _switchTab(tester, 'Trackers');
+      final int shown = backend.trackerCalls;
+      expect(shown, greaterThan(0));
+
+      await tester.pumpWidget(_host(loader, visible: false));
+      await tester.pump(const Duration(seconds: 7));
+      expect(backend.trackerCalls, shown, reason: '页签切走后不该继续问后端');
+
+      await tester.pumpWidget(_host(loader));
+      await tester.pump();
+      expect(backend.trackerCalls, greaterThan(shown));
+      await _dismiss(tester);
+    });
+
+    testWidgets('面板关掉 / 任务被删后不再轮询', (WidgetTester tester) async {
+      final _DetailFakeBackend backend = _DetailFakeBackend();
+      await _pump(tester, backend);
+      await _switchTab(tester, 'Trackers');
+      final int shown = backend.trackerCalls;
+      await _dismiss(tester);
+      await tester.pump(const Duration(seconds: 7));
+      expect(backend.trackerCalls, shown);
+    });
+
+    testWidgets('任务归属变了就重新解析后端', (WidgetTester tester) async {
+      int loads = 0;
+      TorrentBackend? backend;
+      Future<VideoDownloadJobDetails> loader() async {
+        loads++;
+        return _details(
+          backend: backend,
+          absence: backend == null
+              ? VideoDownloadLiveDataAbsence.notHandedOff
+              : VideoDownloadLiveDataAbsence.none,
+        );
+      }
+
+      await tester.pumpWidget(_host(loader, identity: 'queued'));
+      await tester.pump();
+      expect(loads, 1);
+      backend = _DetailFakeBackend();
+      await tester.pumpWidget(_host(loader, identity: 'downloading'));
+      await tester.pump();
+      await tester.pump();
+      expect(loads, 2);
+      await _switchTab(tester, 'Trackers');
+      expect(find.text('http://tracker.example/announce'), findsOneWidget);
+      await _dismiss(tester);
+    });
+
+    testWidgets('下载器离线时定期重连，回来后自己接上', (WidgetTester tester) async {
+      TorrentBackend? backend;
+      await tester.pumpWidget(
+        _host(
+          () async => _details(
+            backend: backend,
+            snapshot: backend == null ? _snapshot() : null,
+            absence: backend == null
+                ? VideoDownloadLiveDataAbsence.backendOffline
+                : VideoDownloadLiveDataAbsence.none,
+          ),
+        ),
+      );
+      await tester.pump();
+      backend = _DetailFakeBackend();
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      await _switchTab(tester, 'Trackers');
+      expect(find.text('http://tracker.example/announce'), findsOneWidget);
+      await _dismiss(tester);
+    });
   });
 }
