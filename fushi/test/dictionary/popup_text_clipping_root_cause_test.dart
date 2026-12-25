@@ -87,40 +87,32 @@ void main() {
       expect(decl(pre, 'max-width'), '100%');
     });
 
-    test('Apple 词典卡不再硬裁 overflow: clip，芯片与目录标题行可收缩换行', () {
+    test('词典块不硬裁 overflow: clip，元信息与目录标题行可收缩换行', () {
       final String css = maskCssComments(
         File('assets/popup/popup.css').readAsStringSync(),
       );
-      final String? appleCard = ruleBody(
-        css,
-        'html.fushi-apple:not(.eink) .glossary-group',
-      );
-      expect(appleCard, isNotNull);
-      expect(appleCard!.contains('overflow: clip'), isFalse);
+      expect(ruleBody(css, '.glossary-group'), isNotNull);
+      for (final RegExpMatch m in RegExp(
+        r'([^{}]*\.glossary-group)\s*\{([^}]*)\}',
+      ).allMatches(css)) {
+        expect(
+          m.group(2),
+          isNot(contains('overflow: clip')),
+          reason: '${m.group(1)}',
+        );
+      }
 
-      final String? m3eChips = ruleBody(
-        css,
-        'html.fushi-m3e .expr-tag,\n'
-        'html.fushi-m3e .deinflection-tag,\n'
-        'html.fushi-m3e .frequency-group,\n'
-        'html.fushi-m3e .pitch-dict-label',
-      );
-      expect(m3eChips, isNotNull);
-      expect(decl(m3eChips!, 'min-height'), '24px');
-      expect(decl(m3eChips, 'height'), isNull);
-      expect(decl(m3eChips, 'max-width'), '100%');
-
-      final String? appleChips = ruleBody(
-        css,
-        'html.fushi-apple:not(.eink) .expr-tag,\n'
-        'html.fushi-apple:not(.eink) .deinflection-tag,\n'
-        'html.fushi-apple:not(.eink) .frequency-group,\n'
-        'html.fushi-apple:not(.eink) .pitch-dict-label',
-      );
-      expect(appleChips, isNotNull);
-      expect(decl(appleChips!, 'min-height'), '22px');
-      expect(decl(appleChips, 'height'), isNull);
-      expect(decl(appleChips, 'max-width'), '100%');
+      // 第二行是纯文字：长标签自己折行，不撑宽弹窗，也没有定死的高。
+      for (final String selector in <String>[
+        '.expr-tag,\n.deinflection-tag',
+        '.pitch-dict-label',
+      ]) {
+        final String? tag = ruleBody(css, selector);
+        expect(tag, isNotNull, reason: selector);
+        expect(decl(tag!, 'height'), isNull);
+        expect(decl(tag, 'max-width'), '100%');
+        expect(decl(tag, 'overflow-wrap'), 'anywhere');
+      }
 
       final String? crumb = ruleBody(css, '.fushi-toc-crumb');
       expect(crumb, isNotNull);

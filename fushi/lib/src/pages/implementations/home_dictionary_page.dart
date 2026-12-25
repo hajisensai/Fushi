@@ -2767,7 +2767,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                                   ),
                             layout: PopupLayoutBridge(
                               onTapOutside: null,
-                              onScrolledUnderChanged: null,
                               onContentMetrics: null,
                               onRenderError: null,
                               onScrolledToBottom: _allLoaded ? null : _loadMore,
@@ -3690,7 +3689,6 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
           layout: PopupLayoutBridge(
             onTapOutside: null,
             onScrolledToBottom: null,
-            onScrolledUnderChanged: null,
             forwardScrollToHost: false,
             onTopPullReleased: null,
             onRendered: onRendered,

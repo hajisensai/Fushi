@@ -250,7 +250,7 @@ void main() {
       expect(
         rule,
         isNot(contains('row-gap')),
-        reason: 'row-gap 会和 .glossary-group 的 margin-top:3px 叠成双倍纵向间距',
+        reason: 'row-gap 会和每本词典自己的上间距叠成双倍',
       );
       expect(
         RegExp(r'(^|[^-])gap\s*:').hasMatch(rule),
@@ -259,17 +259,11 @@ void main() {
       );
     });
 
-    test('popup.css keeps the inherited row margin + narrow-column guards', () {
+    test('popup.css keeps the narrow-column guards', () {
       final String css = File(
         'assets/popup/popup.css',
       ).readAsStringSync().replaceAll('\r\n', '\n');
       // 行内纵向间距仍由 .glossary-group margin-top:3px 提供（N=1 与现状一致）。
-      expect(
-        css,
-        contains('.glossary-section > .category-body > .glossary-group {'),
-        reason: 'glossary-group 行 margin 规则不得消失',
-      );
-      expect(css, contains('margin-top: 3px'));
       expect(css, contains('min-width: 0'), reason: '长内容不得撑破 1fr 列');
       expect(
         css,

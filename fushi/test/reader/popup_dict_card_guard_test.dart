@@ -4,18 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// 守卫（按用户「照抄 Niratan」决策，取代 TODO-1325 #7 的玻璃卡皮肤）：查词弹窗里每本
-/// 词典的义项块 (`.glossary-group`) 逐字对齐 Niratan Features/Popup/popup.css 的
-/// **描边卡**——1px 半透明描边 + 圆角 + 顶部 inset 白高光 + 薄贴地投影 + 内边距，**无
-/// background 填充**（比玻璃卡更扁平，与 Niratan 一致）。皮肤挂在基类 `.glossary-group`
-/// 上（四端共用），暗色变体单独一条（描边转白 + 加深投影）。
-///
-/// 同时仍锁住原 TODO-877/TODO-776 的两个不变量不被卡片改动破坏：
-///   * 间距模型：`.glossary-section > .category-body > .glossary-group` 仍走 margin-top +
-///     min-width:0，父 `.category-body` 只用 column-gap（禁 row-gap/gap，否则双倍行距）；
-///   * 长按选词典的 `.dict-label.selected` primary 高亮 + 扁平小标题 `.dict-label` 不丢。
-///
-/// 这些是纯 CSS 不变量；popup.js 的 node 守卫 CI 不跑，故在 Dart 层断言以进 CI 真跑。
+/// 查词弹窗里每本词典是同一张面上的一段，不套卡片（查词弹窗重设计，A 排法）：横线分本、
+/// 竖线分列、词典名小字吸顶。父 `.category-body` 只用 column-gap（禁 row-gap / gap，否则与
+/// 每本自己的上间距叠成双倍）；长按选词典的 `.dict-label.selected` 不丢。
 void main() {
   late String css;
 
@@ -36,63 +27,51 @@ void main() {
     return m!.group(1)!;
   }
 
-  test('每本词典义项块是 Niratan 描边卡：基类 .glossary-group 有描边/圆角/inset高光投影/内边距，无填充', () {
-    final String body = ruleBody(r'\.glossary-group');
-    expect(
-      RegExp(r'(^|[;{\s])border\s*:').hasMatch(body),
-      isTrue,
-      reason: 'Niratan 描边卡靠 1px 描边定形（rgba 0,0,0,.14），非 background 填充',
-    );
-    expect(
-      RegExp(r'border-radius\s*:').hasMatch(body),
-      isTrue,
-      reason: '卡片要有圆角',
-    );
-    expect(
-      RegExp(r'box-shadow\s*:').hasMatch(body),
-      isTrue,
-      reason: '卡片要有薄贴地投影 + 顶部 inset 白高光',
-    );
-    expect(
-      body.contains('inset'),
-      isTrue,
-      reason: 'box-shadow 含 inset 顶部高光（照抄 Niratan）',
-    );
-    expect(RegExp(r'padding\s*:').hasMatch(body), isTrue, reason: '卡片要有内边距');
-    expect(
-      RegExp(r'background\s*:').hasMatch(body),
-      isFalse,
-      reason: 'Niratan 描边卡无 background 填充；有填充即偏离本家、退回玻璃卡',
-    );
-  });
-
-  test('暗色主题有独立描边卡变体（描边转白 + 加深投影）', () {
-    final String body = ruleBody(r'html\[data-theme="dark"\] \.glossary-group');
-    expect(
-      RegExp(r'border-color\s*:').hasMatch(body),
-      isTrue,
-      reason: '暗色卡片单独把描边转白（rgba 255,255,255,.09）',
-    );
-    expect(
-      RegExp(r'box-shadow\s*:').hasMatch(body),
-      isTrue,
-      reason: '暗色卡片单独加深贴地投影',
-    );
-  });
-
-  test('间距仍走 margin-top + min-width，未破坏 TODO-776 grid 间距模型', () {
-    final String body = ruleBody(
-      r'\.glossary-section\s*>\s*\.category-body\s*>\s*\.glossary-group',
-    );
-    expect(
-      RegExp(r'margin-top\s*:').hasMatch(body),
-      isTrue,
-      reason: 'TODO-776 行距靠 margin-top，grid 不能改用 gap/row-gap 否则双倍间距',
-    );
+  test('词典之间只用细线分隔，不再是卡片：无底、无圆角、无投影', () {
+    final String body = maskCssComments(ruleBody(r'\.glossary-group'));
+    for (final String property in <String>[
+      'background',
+      'border-radius',
+      'box-shadow',
+      'border',
+    ]) {
+      expect(
+        RegExp('(^|[;{\\s])$property\\s*:').hasMatch(body),
+        isFalse,
+        reason: '词典不套卡片，不该有 $property',
+      );
+    }
+    expect(body, contains('border-top: 1px solid transparent'));
     expect(
       RegExp(r'min-width\s*:\s*0').hasMatch(body),
       isTrue,
       reason: 'min-width:0 防止长义项把 grid track 撑宽溢出弹窗',
+    );
+    expect(
+      ruleBody(
+        r'\.glossary-section > \.category-body > \.glossary-group \+ \.glossary-group',
+      ),
+      contains('border-top-color: var(--fushi-hair)'),
+    );
+    expect(
+      ruleBody(
+        r'\.glossary-section > \.category-body > \.glossary-group\[data-column-first\]',
+      ),
+      contains('border-top-color: transparent'),
+      reason: '每列第一本上方没有东西可隔',
+    );
+  });
+
+  test('列间是细竖线，画在列距正中（与 masonryGap 同源）', () {
+    final String body = maskCssComments(
+      ruleBody(r'\.glossary-section\s*>\s*\.category-body'),
+    );
+    expect(body, contains('column-gap: 24px'));
+    expect(body, contains('background-position-x: -12px'));
+    expect(body, contains('var(--fushi-hair)'));
+    expect(
+      File('assets/popup/popup.js').readAsStringSync(),
+      matches(RegExp(r'function masonryGap\(\) \{[^}]*return 24;')),
     );
   });
 
@@ -106,7 +85,7 @@ void main() {
     expect(
       RegExp(r'(^|[^-])row-gap\s*:').hasMatch(body),
       isFalse,
-      reason: 'row-gap 会与 .glossary-group 的 margin-top 叠成双倍行距',
+      reason: 'row-gap 会与每本自己的上间距叠成双倍行距',
     );
     expect(
       RegExp(r'(^|[;{\s])gap\s*:').hasMatch(body),
@@ -115,45 +94,26 @@ void main() {
     );
   });
 
-  test('.dict-label 是扁平小标题：display:block + opacity:0.7，非 flex 大方块', () {
+  test('.dict-label 是吸顶的小字行，不带底色边框', () {
     final String body = ruleBody(r'\.dict-label');
+    expect(body, contains('font-size: 12.5px'));
+    expect(body, isNot(contains('background')));
+    expect(body, isNot(contains('border')));
     expect(
-      RegExp(r'display\s*:\s*block').hasMatch(body),
-      isTrue,
-      reason: '标题行扁平态 display:block',
-    );
-    expect(
-      RegExp(r'display\s*:\s*flex').hasMatch(body),
-      isFalse,
-      reason: '标题不是整条 flex 大方块',
-    );
-    expect(
-      RegExp(r'opacity\s*:\s*0\.7').hasMatch(body),
-      isTrue,
-      reason: '半透明小标题 opacity:0.7',
+      ruleBody(
+        r'\.glossary-section > \.category-body > \.glossary-group > \.dict-label',
+      ),
+      contains('position: sticky'),
     );
   });
 
   test('.dict-label.selected 长按选词典视觉语义保留，不被一并删掉', () {
-    final String body = ruleBody(r'\.dict-label\.selected');
     expect(
-      body.contains('var(--primary-color)'),
-      isTrue,
-      reason: '选为制卡首选词典时仍用 primary 色高亮，fushi 独有交互不能丢',
-    );
-    expect(
-      RegExp(r'font-weight\s*:\s*bold').hasMatch(body),
-      isTrue,
-      reason: '选中态仍加粗',
+      ruleBody(r'\.dict-label\.selected'),
+      contains('text-decoration: underline'),
+      reason: '词典名静息就是强调色加粗，选为制卡首选词典靠粗下划线区分',
     );
   });
-
-  /// TODO-1325 / BUG-683：查词弹窗「第一个卡片比其他卡片高」。多词典时每部词典是一枚
-  /// `.glossary-group` 玻璃卡片，作为 `.glossary-section > .category-body` 的 grid 项
-  /// （桌面默认 2 列）。grid 默认 `align-items:stretch` 会把同一行的卡片全部拉到该行最高
-  /// 卡片的高度：首行含义项最多的词典被拉高后，同行义项少的卡片下方留出空白玻璃盒，读作
-  /// 「首卡特别高」。修复 = 显式 `align-items:start`，卡片取自然内容高度（对齐 Niratan 的
-  /// 自然高度卡片，不等高拉伸）。
 
   test('首卡不被等高拉伸：.category-body grid 显式 align-items:start (BUG-683)', () {
     final int start = css.indexOf('.glossary-section > .category-body {');

@@ -99,6 +99,9 @@ function makeElement(tag) {
     hasAttribute(name) {
       return Object.prototype.hasOwnProperty.call(el.attributes, name);
     },
+    removeAttribute(name) {
+      delete el.attributes[name];
+    },
     addEventListener(type, fn) {
       (el._listeners[type] = el._listeners[type] || []).push(fn);
       // host.js attaches the iframe `load` handler right after appending the

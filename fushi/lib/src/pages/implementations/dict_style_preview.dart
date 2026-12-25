@@ -290,7 +290,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.tapOutside ||
     PopupBridge.popupZoomFont ||
     PopupBridge.scrolledToBottom ||
-    PopupBridge.popupScrolledUnder ||
+    PopupBridge.popupHostAction ||
     PopupBridge.popupHostScroll ||
     PopupBridge.popupSelectionChanged ||
     PopupBridge.topPullReleased ||

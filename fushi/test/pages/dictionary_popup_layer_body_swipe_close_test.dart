@@ -56,7 +56,6 @@ import '../helpers/memory_prefs.dart';
 DictionaryPopupLayer _layer({
   required VoidCallback onDismiss,
   required bool enableSwipeToClose,
-  Widget? headerWidget,
   VoidCallback? onClose,
   VoidCallback? onBack,
 }) {
@@ -69,7 +68,6 @@ DictionaryPopupLayer _layer({
     onMineEntry: (Map<String, String> _) async => const MinePopupResult(),
     onDuplicateCheck: (String _, String __, _) async => false,
     enableSwipeToClose: enableSwipeToClose,
-    headerWidget: headerWidget,
     onClose: onClose,
     onBack: onBack,
   );
@@ -348,7 +346,7 @@ void main() {
           _layer(
             onDismiss: () => dismissed++,
             enableSwipeToClose: true,
-            // no header / onClose / onBack -> _buildTopBar returns null
+            // no onClose / onBack / host actions -> the layer draws no controls
           ),
         ),
       );

@@ -54,6 +54,6 @@ void main() {
     expect(css, contains('.context-stepper-btn'));
     expect(css, contains('.context-count'));
     // Selected (n>0) count is highlighted green.
-    expect(css, contains('.sentence-context-picker .context-count.selected'));
+    expect(css, contains('.fushi-more-adjust .context-count.selected'));
   });
 }

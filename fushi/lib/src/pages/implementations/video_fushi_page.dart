@@ -617,6 +617,8 @@ import 'package:fushi/src/profile/combo/work_combo_panel.dart'
 import 'package:fushi/src/pages/implementations/profile_management_page.dart'
     show askWorkComboSaveAsName;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButton;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
@@ -627,6 +629,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         MinePopupResult,
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,
+        PopupSentenceBridge,
         QueuedOverwriteReply,
         QueuedOverwriteSettled;
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
@@ -685,7 +688,6 @@ import 'package:fushi/src/platform/sensor_housing_edge.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
-import 'package:fushi/src/utils/components/copy_feedback.dart';
 import 'package:fushi/src/utils/components/fading_chrome_gate.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -9373,94 +9375,56 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _thumbnailGrabber = null;
   }
 
-  /// 查词浮层顶部「当前字幕句」动作行（覆写 [DictionaryPageMixin.buildPopupHeaderFor]）。
-  /// 仅顶层（[index] == 0，真查词那句）显示；嵌套递归查词层（index > 0）不属于某条字幕句，
-  /// 返回 null。
+  /// 弹窗词头行 / 「⋯」里由视频页执行的动作，都作用于**当前查词那句**（[_lastLookupCue]）：
+  /// 重播本句 / 跳到此句 / 收藏。前两个与字幕跳转列表行尾的 ▶ 同源
+  /// （[VideoPlayerController.skipToCue]），用户在浮层里不必先关浮层再去字幕列表找回那一行。
+  /// 「复制原句」是弹窗自己的按钮，取句见 [copySentenceHandlerForLayer]。
   ///
-  /// 四个动作都作用于**当前查词那句**（[_lastLookupCue]）：重播本句 / 跳到此句 / 复制 /
-  /// 收藏。前三个与字幕跳转列表行尾的 ▶ ⧉ 同源（[VideoPlayerController.skipToCue] /
-  /// 剪贴板），用户在浮层里不必先关浮层再去字幕列表找回那一行。
-  ///
-  /// 没有锚定 cue（无字幕轨 / gap 中查词）时重播与跳转无处可去，置灰而不是隐藏——
-  /// 按钮位置恒定，不会因句而异地跳来跳去。复制仍可用（回落整句文本）。
-  /// 星标实心=已收藏，空心=未收藏，点击 toggle。
+  /// 仅顶层（[index] == 0，真查词那句）有；嵌套递归查词层不属于某条字幕句。没有锚定 cue
+  /// （无字幕轨 / gap 中查词）时重播与跳转无处可去，置灰而不是隐藏——位置恒定。
   @override
-  Widget? buildPopupHeaderFor(int index) {
-    if (index != 0) return null;
-    final ThemeData theme =
-        appModel.overrideDictionaryTheme ?? Theme.of(context);
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      index == 0 ? _videoPopupHostActions : null;
+
+  List<DictionaryPopupHostAction> _videoPopupHostActions() {
     final bool hasCue = _lastLookupCue != null && _controller != null;
-    // 用户 10-09：顶栏按钮统一尺寸——四颗都用 [dictionaryPopupTopActionConstraints]
-    // （与左簇 A−/A+、右簇关闭同一命中盒），并落进同一种 tonal 胶囊按钮组；顶栏高度贴住
-    // 按钮，不再额外上下留白。
-    final BoxConstraints actionBox = dictionaryPopupTopActionConstraints();
-    return Material(
-      type: MaterialType.transparency,
-      // BUG-826（视频端）：[DictionaryPopupLayer] 只保证 header 拿到有界宽，**收缩由内容
-      // 侧负责**——`mainAxisSize: min` 让行取按钮总宽（有限内在宽），FittedBox 才量得到
-      // 并等比缩小，窄弹窗 / 界面缩放 <1 时绝不溢出。
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: DictionaryPopupToolGroup(
-          children: <Widget>[
-            FushiIconButton(
-              key: const Key('video_popup_replay_cue_button'),
-              tooltip: t.video_subtitle_replay,
-              icon: Icons.replay,
-              size: kDictionaryPopupTopActionIconSize,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-              enabled: hasCue,
-              onTap: _replayLookupCue,
-            ),
-            FushiIconButton(
-              key: const Key('video_popup_jump_to_cue_button'),
-              // 复用字幕跳转列表行尾 ▶ 的图标与文案：同一动作同一表征，不造第二套说法。
-              tooltip: t.video_subtitle_list_jump,
-              icon: Icons.play_arrow,
-              size: kDictionaryPopupTopActionIconSize,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-              enabled: hasCue,
-              onTap: _jumpToLookupCue,
-            ),
-            // 复制后按钮就地切成 ✓ / 「已复制」——OSD 画在视频区，弹窗里看不见。
-            CopyFeedback(
-              builder: (BuildContext _, bool copied, VoidCallback markCopied) {
-                return FushiIconButton(
-                  key: const Key('video_popup_copy_sentence_button'),
-                  tooltip: copied ? t.copied : t.copy,
-                  icon: copied ? FushiIcons.check : Icons.content_copy_outlined,
-                  size: kDictionaryPopupTopActionIconSize,
-                  constraints: actionBox,
-                  padding: EdgeInsets.zero,
-                  onTap: () {
-                    if (_copyLookupSentence()) markCopied();
-                  },
-                );
-              },
-            ),
-            FushiIconButton(
-              key: const Key('video_favorite_sentence_button'),
-              // tooltip 用「句子收藏」（已有 i18n），描述按钮职责；不复用 toast 文案
-              // favorite_added/removed——那是动作结果提示，做静态 tooltip 会反向误导。
-              tooltip: t.collection_sentence,
-              icon: _currentVideoSentenceIsFavorited
-                  ? Icons.star
-                  : Icons.star_border,
-              size: kDictionaryPopupTopActionIconSize,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-              enabledColor: _currentVideoSentenceIsFavorited
-                  ? theme.colorScheme.primary
-                  : null,
-              onTap: _toggleFavoriteSentenceForVideo,
-            ),
-          ],
-        ),
+    final bool favorited = _currentVideoSentenceIsFavorited;
+    return <DictionaryPopupHostAction>[
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.replaySentence,
+        glyph: DictionaryPopupHostGlyph.replay,
+        label: t.popup_header_button_replay,
+        enabled: hasCue,
+        onTap: _replayLookupCue,
       ),
-    );
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.playFromSentence,
+        glyph: DictionaryPopupHostGlyph.playFrom,
+        // 复用字幕跳转列表行尾 ▶ 的文案：同一动作不造第二套说法。
+        label: t.video_subtitle_list_jump,
+        enabled: hasCue,
+        onTap: _jumpToLookupCue,
+      ),
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.favoriteSentence,
+        glyph: favorited
+            ? DictionaryPopupHostGlyph.sentenceFavorited
+            : DictionaryPopupHostGlyph.sentenceFavorite,
+        label: t.popup_header_button_favorite_sentence,
+        active: favorited,
+        onTap: _toggleFavoriteSentenceForVideo,
+      ),
+    ];
   }
+
+  /// 「复制原句」/ 菜单里的原句：顶层取整句字幕（[_lookupSentenceText]），嵌套层照基类。
+  @override
+  Future<String> Function()? copySentenceHandlerForLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) => index == 0
+      ? PopupSentenceBridge.copyHandlerOf(_lookupSentenceText)
+      : super.copySentenceHandlerForLayer(index, controller);
 
   /// 关闭查词浮层栈中第 [index] 层及其之上（点遮罩 / 返回 / 浮层滑动·Esc 都汇聚到此）。
   ///

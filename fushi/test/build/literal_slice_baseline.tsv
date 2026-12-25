@@ -383,8 +383,6 @@ test/pages/popup_pitch_merge_identical_test.dart	3
 test/pages/popup_secondary_action_triggers_guard_test.dart	1
 test/pages/popup_selection_copy_search_iframe_guard_test.dart	1
 test/pages/popup_settings_injection_memo_test.dart	2
-test/pages/popup_topbar_no_overlap_guard_test.dart	3
-test/pages/popup_topbar_uniform_size_test.dart	1
 test/pages/popup_webview_disable_context_menu_guard_test.dart	1
 test/pages/pr910_mouse_cancel_no_cursor_prefix_guard_test.dart	1
 test/pages/reader_appearance_sheet_no_sync_guard_static_test.dart	1

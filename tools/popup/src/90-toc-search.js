@@ -1125,7 +1125,7 @@ function __fushiIsTocFeatureEnabled() {
     return window.__fushiTocFeatureEnabled === true;
 }
 
-// 样式表按 <html> 上的这个类开粘顶标题。必须在正文进 DOM 之前挂好（renderPopup 开头）：
+// 样式表按 <html> 上的这个类给「范围外变暗」挂过渡。必须在正文进 DOM 之前挂好（renderPopup 开头）：
 // 正文在场时再加，祖先选择器让整页几万个节点重算一次样式（实测约 1 秒）。
 function __fushiTocSyncEnabledClass() {
     const root = document.documentElement;
@@ -1149,22 +1149,7 @@ function __fushiTocLoadSentence(generation) {
             __fushiTocApplyContext(toc, __fushiTocContextOf(block));
         }
     };
-    if (typeof window.__fushiLookupSentence === 'string' && window.__fushiLookupSentence) {
-        apply(window.__fushiLookupSentence);
-        return;
-    }
-    const strip = window.__fushiSourceStrip;
-    if (strip && Array.isArray(strip.chars) && strip.chars.length) {
-        apply(strip.chars.join(''));
-        return;
-    }
-    if (window.__fushiLookupSentenceHost === true && fushiHasBridge('lookupSentence') &&
-        window.flutter_inappwebview && typeof window.flutter_inappwebview.callHandler === 'function') {
-        try {
-            Promise.resolve(__fushiPopupBridge.callHandler('lookupSentence'))
-                .then((text) => { if (typeof text === 'string') apply(text); }, () => {});
-        } catch (_) { /* 桥不可用：只用词性规则 */ }
-    }
+    __fushiFetchLookupSentence().then(apply);
 }
 
 // 首屏渲染完成后空闲时建：每个空闲片最多扫 8 ms（requestIdleCallback 给的剩余时间更短就按
@@ -1331,7 +1316,12 @@ function __fushiTocScrollUnit(scroller) {
     return __fushiIsDocScroller(scroller) ? 1 : __fushiPopupContentZoom();
 }
 
-// 粘顶层的总高（layout px）：搜索条（开着时）+ 本词典的标题行。
+// 吸顶词条头的高（layout px）。
+function __fushiTocHeadOffset() {
+    return __fushiHeadHeight() / (__fushiPopupContentZoom() || 1);
+}
+
+// 词条头之下粘着的层的总高（layout px）：搜索条（开着时）+ 本词典的标题行。
 function __fushiTocStickyOffset(block) {
     const bar = __fushiFind && __fushiFind.bar;
     const barH = bar && bar.isConnected ? (bar.offsetHeight || 0) : 0;
@@ -1355,7 +1345,7 @@ function __fushiTocUpdateCrumbs() {
         const crumb = block.summaryEl.querySelector ? block.summaryEl.querySelector('.fushi-toc-crumb') : null;
         if (!toc || !crumb || !toc.flat.length || !block.groupEl.open) continue;
         if (g.bottom < view.top || g.top > view.bottom) continue;
-        const line = Math.max(view.top, g.top) + __fushiTocStickyOffset(block) * z + 2 * z;
+        const line = Math.max(view.top, g.top) + (__fushiTocHeadOffset() + __fushiTocStickyOffset(block)) * z + 2 * z;
         const flat = toc.flat;
         // 节点按文档序排，同一张卡里纵坐标单调：二分找最后一个起点在线上方的节点。
         let lo = 0;
@@ -1427,7 +1417,9 @@ function __fushiTocScrollTo(target, offset, opts) {
     const scroller = __fushiPopupScroller();
     const view = __fushiTocViewport(scroller);
     const rect = __fushiClientRect(target);
-    const top = (offset || 0) * __fushiPopupContentZoom();
+    // 词条头总粘在最上面，落点一律再让开它（跳到词条本身时它就是词条的头，不让）。
+    const headOffset = target.classList && target.classList.contains('entry') ? 0 : __fushiTocHeadOffset();
+    const top = ((offset || 0) + headOffset) * __fushiPopupContentZoom();
     const align = opts && opts.align === 'center';
     let delta = rect.top - view.top - top - 6;
     if (align) delta = rect.top - view.top - Math.max(top, (view.bottom - view.top) / 3);
@@ -1632,7 +1624,7 @@ function __fushiTocRenderRows(list, rows, parentRow) {
     }
 }
 
-function __fushiTocPositionMenu(menu, anchor) {
+function __fushiTocPositionMenu(menu, anchor, maxWidth = 400) {
     const s = menu.style;
     s.transform = 'none';
     s.maxHeight = '';
@@ -1650,7 +1642,7 @@ function __fushiTocPositionMenu(menu, anchor) {
     s.top = '0px';
     const bounds = audioMenuBounds(menu, origin);
     const margin = 8;
-    s.maxWidth = Math.max(200, Math.min(400 * sx, bounds.right - bounds.left - margin * 2) / sx) + 'px';
+    s.maxWidth = Math.max(200, Math.min(maxWidth * sx, bounds.right - bounds.left - margin * 2) / sx) + 'px';
     const size = menu.getBoundingClientRect();
     const a = anchor && typeof anchor.getBoundingClientRect === 'function'
         ? anchor.getBoundingClientRect()
@@ -1894,7 +1886,9 @@ window.fushiPopupToggleToc = function (anchor) {
     let a = anchor || null;
     if (!a) {
         const container = __fushiContainer();
-        a = container && container.querySelector ? container.querySelector('.toc-button') : null;
+        const button = container && container.querySelector
+            ? container.querySelector('.entry-header.is-active .toc-button') : null;
+        a = button ? __fushiHeadAnchorOf(button) : null;
         if (a && typeof a.getBoundingClientRect === 'function') {
             const r = a.getBoundingClientRect();
             if (!(r.width > 0)) a = null;
@@ -1908,7 +1902,7 @@ function buildTocButton() {
         className: 'inline-action-button ctx-adjust-button toc-button',
         onclick: (e) => {
             if (e) e.stopPropagation();
-            window.fushiPopupToggleToc(button);
+            window.fushiPopupToggleToc(__fushiHeadAnchorOf(button));
         },
     });
     button.setAttribute('aria-haspopup', 'menu');
@@ -2522,7 +2516,7 @@ function __fushiFindScopeCount(scope) {
 
 // 粘顶偏移只写在要粘的标题上。自定义属性会继承：写在词条容器上，开 / 关一次搜索就让
 // 整页节点重算样式（实测约 1 秒）。
-const FUSHI_STICKY_HEADERS = '.glossary-section > .category-body > .glossary-group > .dict-label';
+const FUSHI_STICKY_HEADERS = '.entry-header, .glossary-section > .category-body > .glossary-group > .dict-label';
 function __fushiFindSyncStickyTop(find) {
     const container = __fushiContainer();
     if (!container || typeof container.querySelectorAll !== 'function') return;
@@ -2603,7 +2597,7 @@ function __fushiFindReveal(hit) {
         if (!rect) return;
         const scroller = __fushiPopupScroller();
         const view = __fushiTocViewport(scroller);
-        const top = view.top + __fushiTocStickyOffset(hit.block) + 8;
+        const top = view.top + (__fushiTocHeadOffset() + __fushiTocStickyOffset(hit.block)) * __fushiPopupContentZoom() + 8;
         if (rect.top >= top && rect.bottom <= view.bottom - 8) return;
         const fake = { getBoundingClientRect: () => rect };
         __fushiTocScrollTo(fake, __fushiTocStickyOffset(hit.block), { align: 'center', anchorEl: host });

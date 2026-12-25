@@ -1,0 +1,376 @@
+// 词条头一行 + 「⋯」菜单（tools/popup/src/80-entry-head.js）的真 Chrome 行为：加载生产 dict-media.js /
+// selection.js / popup.js / popup.css（扩展场景用生成的 content.css，挂在带 zoom 的 shadow 宿主里），
+// 真的排版、真的滚动，核对一行里有什么、吸顶与收缩、按钮归谁、放不下的去向、菜单内容、没有词头的
+// 状态与宿主驱动的焦点。
+//
+// 运行：node fushi/test/dictionary/popup_entry_head_harness.mjs（cwd = fushi/）
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+
+if (!resolveChrome()) {
+  console.log('Chrome unavailable');
+  process.exit(77);
+}
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const popupDir = path.resolve(here, '..', '..', 'assets', 'popup');
+const extDir = path.resolve(here, '..', '..', '..', 'tools', 'browser-extension', 'vendor');
+const read = (p) => fs.readFileSync(p, 'utf8');
+const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
+
+const CHROME = { close: true, back: false, forward: false, settings: true, actions: [
+  { slot: 'favoriteSentence', icon: 'sentFav', label: 'FavSentence', enabled: true },
+  { slot: 'playPause', icon: 'play', label: 'Play', enabled: true },
+] };
+
+function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-m3e', entries = 3,
+  dicts = 3, lines = 14, word = '見出し', kanji = false, chrome = CHROME, buttons = null, setup = '' }) {
+  const data = Array.from({ length: entries }, (_, i) => ({
+    expression: `${word}${i}`, reading: `みだし${i}`, matched: `${word}${i}`,
+    deinflectionTrace: [{ name: 'past', description: 'past form' }],
+    frequencies: [{ dictionary: 'BCCWJ', frequencies: [{ value: 1200, displayValue: '1200' }] },
+      { dictionary: 'JPDB', frequencies: [{ value: 800, displayValue: '800' }] }],
+    pitches: [{ dictionary: 'NHK', pitchPositions: [0] }], rules: '',
+    glossaries: Array.from({ length: dicts }, (_, d) => ({
+      dictionary: `辞書${d}`, definitionTags: '', termTags: '',
+      content: JSON.stringify([Array.from({ length: lines }, (_, k) => `釈義${i}-${d}-${k}`).join('\n')]),
+    })),
+  }));
+  const dir = host === 'doc' ? popupDir : extDir;
+  const css = read(path.join(dir, host === 'doc' ? 'popup.css' : 'content.css'));
+  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="light"><head><meta charset="utf-8">
+${host === 'doc' ? `<style>:root{--background-color:#fff;--text-color:#222}${css}</style>` : ''}</head><body>
+${host === 'doc' ? '<div id="entries-container"></div>' : '<div id="fushi-popup-host"></div>'}
+<script>
+window.__errors = [];
+window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+window.__calls = [];
+window.__replies = { lookupSentence: '前の文。${word}0を読む。', duplicateCheck: false, favoriteCheck: false, favoriteEntry: true };
+window.flutter_inappwebview = { callHandler(name, ...args) {
+  window.__calls.push([name, args]);
+  return Promise.resolve(name in window.__replies ? window.__replies[name] : null);
+} };
+window.collapseDictionaries = false;
+window.audioSources = ['x'];
+window.sentenceDraftEnabled = true;
+window.advancedMiningEnabled = true;
+window.__fushiCopySentenceHost = true;
+window.__fushiHostChrome = ${JSON.stringify(chrome)};
+window.__fushiHeaderButtons = ${JSON.stringify(buttons)};
+${host === 'doc' ? `window.__fushiLookupSentenceHost = true; document.documentElement.style.zoom = '${zoom}';` : `
+const host = document.getElementById('fushi-popup-host');
+host.style.cssText = 'position:fixed;left:0;top:0;width:${width / zoom}px;height:${height / zoom}px;overflow-y:auto;zoom:${zoom};background:#fff';
+const shadow = host.attachShadow({ mode: 'open' });
+shadow.innerHTML = '<style>' + ${esc(JSON.stringify(css))} + '#entries-container{position:static!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;zoom:1!important}</style><div id="entries-container" class="${cls}"></div>';
+window.__fushiRoot = shadow;`}
+${setup}
+</script>
+<script>${esc(read(path.join(dir, 'dict-media.js')))}</script>
+<script>${esc(read(path.join(host === 'doc' ? popupDir : extDir, 'selection.js')))}</script>
+<script>${esc(read(path.join(dir, 'popup.js')))}</script>
+<script>
+window.lookupEntries = ${esc(JSON.stringify(data))};
+${kanji ? "window.kanjiResults = [{ character: '暗', dictName: 'KANJIDIC2', onyomi: ['アン'], kunyomi: ['くら.い'], meanings: ['darkness'], stats: {}, tags: [] }];" : ''}
+window.renderPopup();
+</script></body></html>`;
+}
+
+const TOOLS = `
+const w = window;
+const d = document;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, what) => {
+  for (let i = 0; i < 300; i++) { const v = fn(); if (v) return v; await sleep(20); }
+  throw new Error('timeout: ' + what);
+};
+const root = () => w.__fushiRoot || d;
+const scroller = () => w.__fushiRoot ? w.__fushiRoot.host : d.scrollingElement;
+const entries = () => [...root().querySelectorAll('.entry')];
+const heads = () => [...root().querySelectorAll('.entry-header')];
+const cs = (e, p) => w.getComputedStyle(e, p);
+const seen = (e) => { const r = e.getBoundingClientRect(); return cs(e).visibility === 'visible' && cs(e).display !== 'none' && r.width > 0; };
+const slotOf = (b) => b.dataset.headSlot || (b.classList.contains('audio-button') ? 'audio' : [...b.classList].find((c) => /^head-(back|more|close)$/.test(c)) || b.className);
+const row = (h) => [...h.querySelectorAll('button')].filter(seen).map(slotOf);
+const active = () => heads().find((h) => h.classList.contains('is-active'));
+const box = (e) => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; };
+const menu = () => w.__fushiEntryHeadDebug.menu();
+const tiles = () => [...menu().querySelectorAll('.fushi-more-tile')].map((t) => t.dataset.headSlot);
+const openMore = async () => { active().querySelector('.head-more').click(); await sleep(400); return menu(); };
+const scrollY = async (y) => { scroller().scrollTop = y; await sleep(120); };
+const hostActions = () => w.__calls.filter((c) => c[0] === 'popupHostAction').map((c) => c[1][0].action);
+const ready = async (n) => { await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(300); };
+`;
+const run = (body) => `(async () => { ${TOOLS} ${body} })()`;
+
+const cases = [];
+const add = (name, opts, body, check) => cases.push({ name, opts, body, check });
+const eq = (a, b, msg) => {
+  const [x, y] = [JSON.stringify(a), JSON.stringify(b)];
+  if (x !== y) throw new Error(`${msg}: got ${x}, want ${y}`);
+};
+const ok = (v, msg) => { if (!v) throw new Error(msg); };
+
+for (const cls of ['fushi-m3e', 'fushi-apple', 'eink']) {
+  add('rest-' + cls, { cls }, `
+await ready(3);
+const paint = (b) => cs(b).backgroundColor;
+const h = active();
+const bare = [...h.querySelectorAll('button')].filter((b) => seen(b) && b.dataset.headSlot !== 'mine')
+  .filter((b) => paint(b) !== 'rgba(0, 0, 0, 0)' || cs(b).borderTopWidth !== '0px').map(slotOf);
+const mine = h.querySelector('.mine-button');
+const filled = paint(mine);
+w.__replies.duplicateCheck = true; await mine.__fushiRefreshMineState(); await sleep(600);
+const card = cs(entries()[0].querySelector('.glossary-group'));
+return { rows: heads().map(row), bare, filled, mined: paint(mine), top: box(h).t, main: box(h.querySelector('.expression')).l,
+  card: [card.borderLeftWidth, card.borderBottomWidth, card.backgroundColor, card.boxShadow],
+  tags: [...root().querySelectorAll('.entry-header-meta *')].filter((n) => paint(n) !== 'rgba(0, 0, 0, 0)' || cs(n).borderLeftWidth !== '0px').length,
+  ruby: root().querySelectorAll('.entry-header ruby').length, errors: w.__errors };`,
+  (r) => {
+    eq(r.rows, [['audio', 'favorite', 'mine', 'head-more', 'head-close'], ['audio', 'mine'], ['audio', 'mine']], '第一行的按钮');
+    eq(r.bare, [], '静息时除制卡外无底无框');
+    ok(r.filled !== 'rgba(0, 0, 0, 0)', '制卡是实心');
+    eq(r.mined, 'rgba(0, 0, 0, 0)', '已制卡退成无底对勾');
+    eq(r.top, 0, '第一行贴顶');
+    eq(r.card, ['0px', '0px', 'rgba(0, 0, 0, 0)', 'none'], '词典没有卡片');
+    eq(r.tags, 0, '第二行是纯文字');
+    eq(r.ruby, 0, '词头不带注音标签，读音是旁边的纯文字');
+    eq(r.errors, [], '页面报错');
+  });
+}
+
+const SCROLL = `
+await ready(3);
+const z = __Z__;
+const h0 = active();
+const rest = { font: parseFloat(cs(h0.querySelector('.expression')).fontSize), reading: seen(h0.querySelector('.entry-head-reading')), h: box(h0).h };
+const total = scroller().scrollHeight;
+await scrollY(200);
+const view = w.__fushiRoot ? scroller().getBoundingClientRect().top : 0;
+const group = entries()[0].querySelector('.glossary-group');
+const label = group.querySelector('.dict-label');
+const s = { top: Math.round(box(h0).t - view), stuck: h0.classList.contains('is-stuck'), h: box(h0).h,
+  font: parseFloat(cs(h0.querySelector('.expression')).fontSize), reading: seen(h0.querySelector('.entry-head-reading')),
+  label: Math.abs(box(label).t - box(h0).b) <= 1, same: scroller().scrollHeight === total };
+// 停到第二个词条的正文里：整排按钮换给它。
+await scrollY(200 + (entries()[1].getBoundingClientRect().top - view + 60) / (w.__fushiRoot ? z : 1));
+w.__calls.length = 0;
+const at = heads().indexOf(active());
+const rows = heads().map((h) => row(h).length);
+active().querySelector('.favorite-button').click(); await sleep(60);
+const fav = w.__calls.filter((c) => c[0] === 'favoriteEntry').map((c) => c[1][0].expression);
+// 下一个词条的头刚碰到第一行时，屏上仍有一整排按钮。
+await scrollY(scroller().scrollTop + (entries()[2].getBoundingClientRect().top - view - 20) / (w.__fushiRoot ? z : 1));
+const closer = active().querySelector('.head-more');
+const handoff = { at: heads().indexOf(active()), top: Math.round(box(closer).t - view) };
+await scrollY(0);
+return { rest, s, at, rows, fav, handoff, back: heads().indexOf(active()), errors: w.__errors };`;
+const checkScroll = (zoom) => (r) => {
+  eq(r.rest.reading, false, '静息时读音只在第二行');
+  eq([r.s.top, r.s.stuck], [0, true], '吸顶');
+  eq(r.s.h, r.rest.h, '收缩不改第一行高度');
+  ok(r.s.font < r.rest.font, '词头变小');
+  eq(r.s.reading, true, '读音跟在词头后面');
+  eq(r.s.label, true, '词典名吸在词条头下面');
+  eq(r.s.same, true, '收缩不改正文总高');
+  eq(r.at, 1, '按钮换给正在看的词条');
+  ok(r.rows[1] >= 4 && r.rows[0] === 2 && r.rows[2] === 2, `只有一个词条露出整排：${r.rows}`);
+  eq(r.fav, ['見出し1'], '收藏作用于正在看的词条');
+  eq(r.handoff.at, 2, '交接');
+  ok(r.handoff.top >= 0 && r.handoff.top <= 30 * zoom, `交接时按钮完整在屏上 ${r.handoff.top}`);
+  eq(r.back, 0, '滚回最顶');
+  eq(r.errors, [], '页面报错');
+};
+add('scroll', {}, SCROLL.replace('__Z__', '1'), checkScroll(1));
+add('scroll-zoom', { zoom: 1.5, width: 640 }, SCROLL.replace('__Z__', '1.5'), checkScroll(1.5));
+add('scroll-shadow', { host: 'shadow', zoom: 1.25, width: 520 }, SCROLL.replace('__Z__', '1.25'), checkScroll(1.25));
+
+add('more-menu', { height: 640 }, `
+await ready(3);
+const m = await openMore();
+const parts = [...m.children].map((c) => c.className);
+const r = { parts, tiles: tiles(), quote: m.querySelector('.fushi-more-quote').textContent, mark: m.querySelector('mark').textContent,
+  text: m.textContent, box: box(m), more: box(active().querySelector('.head-more')), modal: w.__fushiPopupModalDepth };
+const plus = m.querySelector('.context-stepper-btn.plus[data-dir="prev"]');
+w.__replies.setSentenceContext = 1; plus.click(); await sleep(60);
+r.count = m.querySelector('.context-count[data-dir="prev"]').textContent;
+r.clear = !m.querySelector('.clear-draft-button').hidden;
+w.__calls.length = 0;
+m.querySelector('[data-head-slot="favoriteSentence"]').click(); await sleep(260);
+r.closed = !menu(); r.actions = hostActions(); r.modalAfter = w.__fushiPopupModalDepth;
+await openMore(); menu().querySelector('.fushi-more-settings').click(); await sleep(60);
+await openMore(); menu().querySelector('[data-head-slot="copySentence"]').click(); await sleep(60);
+r.copied = w.__calls.some((c) => c[0] === 'copySentence'); r.settings = hostActions();
+await openMore(); menu().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); r.esc = !menu();
+await openMore(); d.body.dispatchEvent(new w.PointerEvent('pointerdown', { bubbles: true })); r.outside = !menu();
+r.errors = w.__errors; return r;`, (r) => {
+  eq(r.parts, ['fushi-more-quote', 'fushi-more-adjust', 'fushi-more-grid', 'fushi-more-settings'], '菜单从上到下');
+  eq(r.tiles, ['copySentence', 'advanced', 'favoriteSentence', 'playPause'], '「更多」里的按钮连成一片');
+  eq([r.quote, r.mark], ['前の文。見出し0を読む。', '見出し0'], '当前原句');
+  ok(r.box.w <= 304 && r.box.t >= r.more.b && r.box.r <= 412, `菜单从 ⋯ 下面展开 ${JSON.stringify(r.box)}`);
+  eq([r.modal, r.modalAfter], [1, 0], '开着时登记为模态');
+  eq([r.count, r.clear], ['1', true], '前后文加减句');
+  eq([r.closed, r.actions], [true, ['favoriteSentence']], '点网格 = 点那颗按钮');
+  eq([r.settings.slice(-1), r.copied], [['settings'], true], '弹窗设置 / 复制原句');
+  eq([r.esc, r.outside], [true, true], 'Esc 与外点关闭');
+  eq(r.errors, [], '页面报错');
+});
+
+add('more-menu-short', { height: 220 }, `
+await ready(3); const m = await openMore(); const b = box(m);
+m.scrollTop = 1e6; await sleep(40); const last = box(m.querySelector('.fushi-more-settings'));
+return { b, scrolls: m.scrollHeight > m.clientHeight, last };`, (r) => {
+  ok(r.b.t >= 0 && r.b.b <= 220, `矮弹窗里不出界 ${JSON.stringify(r.b)}`);
+  ok(r.scrolls && r.last.b <= r.b.b, '滚得到最后一项');
+});
+
+add('extension', { host: 'shadow', chrome: null, setup: 'window.__fushiLookupSentence = "見出し0だ";' }, `
+await ready(3); const rows = heads().map(row); const m = await openMore();
+const plus = m.querySelector('.context-stepper-btn.plus[data-dir="next"]'); plus.click(); await sleep(60);
+return { rows, tiles: tiles(), quote: m.querySelector('.fushi-more-quote').textContent, settings: !!m.querySelector('.fushi-more-settings'),
+  count: m.querySelector('.context-count[data-dir="next"]').textContent, fonts: !!m.querySelector('.fushi-more-font'), errors: w.__errors };`, (r) => {
+  eq(r.rows[0], ['audio', 'favorite', 'mine', 'head-more'], '没有宿主控件的表面不画关闭');
+  eq(r.settings, false, '到不了设置页就不显示');
+  eq([r.quote, r.count], ['見出し0だ', '1'], '菜单挂在弹窗之外也能更新');
+  eq(r.errors, [], '页面报错');
+});
+
+const TIERS = { order: ['copySentence', 'advanced'], pinned: ['copySentence', 'advanced', 'favorite', 'favoriteSentence', 'playPause'], hidden: ['playPause'],
+  schemes: { 'scheme:a': { label: 'LongSchemeName', overrides: {} } } };
+add('tiers-wide', { width: 760, buttons: TIERS }, `
+await ready(3); const r = { row: row(active()) }; await openMore(); r.tiles = tiles(); return r;`, (r) => {
+  eq(r.row, ['audio', 'copySentence', 'advanced', 'favorite', 'favoriteSentence', 'mine', 'head-more', 'head-close'], '按用户排布常驻');
+  eq(r.tiles, ['scheme:a'], '更多；隐藏的哪都不出现');
+});
+add('tiers-narrow', { width: 300, cls: 'fushi-m3e fushi-touch', buttons: TIERS, word: '長い見出し語' }, `
+await ready(3); const h = active();
+const sizes = [...h.querySelectorAll('button')].filter(seen).filter((b) => b.offsetWidth).map((b) => box(b)).filter((b) => b.w < 44 || b.h < 44);
+const r = { row: row(h), over: h.scrollWidth <= h.clientWidth, right: box(h.querySelector('.head-close')).r, sizes, word: box(h.querySelector('.expression-scroll')).w };
+const e = h.querySelector('.expression-scroll'); e.scrollLeft = 20; r.scrolls = e.scrollLeft > 0;
+await openMore(); r.tiles = tiles(); r.menu = box(menu());
+r.small = [...menu().querySelectorAll('button')].filter((b) => b.offsetWidth).map((b) => box(b)).filter((b) => b.w < 44 || b.h < 44);
+menu().querySelector('[data-head-slot="advanced"]').click(); await sleep(60);
+r.adv = w.__calls.some((c) => c[0] === 'openAdvancedMining'); r.errors = w.__errors; return r;`, (r) => {
+  eq(r.row, ['audio', 'mine', 'head-more', 'head-close'], '放不下的常驻按钮让位');
+  eq(r.tiles, ['copySentence', 'advanced', 'favorite', 'scheme:a', 'favoriteSentence'], '进「⋯」');
+  ok(r.over && r.right <= 300, `不撑宽 ${r.right}`);
+  eq([r.sizes, r.small], [[], []], '触屏命中区');
+  ok(r.word >= 80 && r.scrolls, `长词头横向滚动 ${r.word}`);
+  ok(r.menu.l >= 0 && r.menu.r <= 300, '菜单不出界');
+  eq(r.adv, true, '停驻的按钮照常工作');
+  eq(r.errors, [], '页面报错');
+});
+
+add('meta-inline', { width: 760 }, `
+await ready(3); const meta = () => entries()[0].querySelector('.entry-header-meta');
+const r = { inline: meta().parentNode === active(), h: box(active()).h };
+w.dispatchEvent(new w.Event('resize')); d.documentElement.style.width = '360px'; await sleep(200);
+r.narrow = meta().parentNode === entries()[0]; d.documentElement.style.width = ''; await sleep(200);
+r.wide = meta().parentNode === active(); await scrollY(200); r.stuck = seen(meta()); r.errors = w.__errors; return r;`, (r) => {
+  eq([r.inline, r.narrow, r.wide], [true, true, true], '宽了并进第一行，窄了落到第二行');
+  eq([r.h, r.stuck], [48, false], '并进来不增高，吸住后收起');
+  eq(r.errors, [], '改宽度不报 ResizeObserver');
+});
+
+// BUG-4106：第二行并进 / 落下会改被观察的词条头自身尺寸，写若发生在 ResizeObserver 回调里，每次
+// 宽度变化都抛「ResizeObserver loop…」，经 window.onerror 桥灌满错误日志。
+add('meta-inline-many', { width: 760, entries: 30, dicts: 1, lines: 1 }, `
+await ready(30); const inline = () => entries().filter((e) => e.querySelector('.entry-header .entry-header-meta')).length;
+const size = async (v, want) => { d.documentElement.style.width = v; for (let i = 0; i < 100 && inline() !== want; i++) await sleep(20); await sleep(60); return inline(); };
+const r = { start: inline() }; r.narrow = await size('360px', 0); r.wide = await size('', r.start); r.again = await size('360px', 0);
+r.errors = w.__errors; return r;`, (r) => {
+  ok(r.start >= 1, `宽弹窗里并进第一行 ${JSON.stringify(r)}`);
+  eq([r.narrow, r.wide, r.again], [0, r.start, 0], '每个词条头都跟着宽度换');
+  eq(r.errors, [], '改宽度不报 ResizeObserver');
+});
+
+add('meta-interactions', { setup: 'window.harmonicFrequency = true;' }, `
+await ready(3); const e = entries()[0]; const rows = e.querySelectorAll('.frequency-section .tag-row');
+const vis = () => [...rows].map((x) => cs(x).display !== 'none'); const r = { a: vis() };
+rows[1].click(); rows[0].click(); r.b = vis(); [...rows].find((x) => cs(x).display !== 'none').click(); r.c = vis();
+e.querySelector('.deinflection-tag').click(); await sleep(60); r.tip = !!root().querySelector('.grammar-tooltip');
+w.__calls.length = 0; e.querySelectorAll('.expression .expr-char')[2].click(); r.term = w.__calls.filter((c) => c[0] === 'onLinkClick').map((c) => c[1][0]);
+r.pitch = !!e.querySelector('.pitch-section .pronunciation-mora-line'); r.source = e.querySelector('.pitch-dict-label').textContent; return r;`, (r) => {
+  ok(JSON.stringify(r.a) !== JSON.stringify(r.b) || JSON.stringify(r.b) !== JSON.stringify(r.c), `词频平均切换 ${JSON.stringify(r)}`);
+  eq(r.tip, true, '变形说明'); eq(r.term, ['し0'], '逐字点词头'); eq([r.pitch, r.source], [true, 'NHK'], '音调线与来源');
+});
+
+add('bare-empty', { entries: 0 }, `
+await until(() => heads().length, 'bare'); await sleep(100); const h = heads()[0]; h.querySelector('.head-close').click();
+return { row: row(h), actions: hostActions(), msg: !!root().querySelector('.no-results') };`, (r) => {
+  eq(r.row, ['head-more', 'head-close'], '查无结果仍能关'); eq(r.actions, ['close'], '关闭'); eq(r.msg, true, '空态还在');
+});
+add('bare-kanji', { entries: 0, kanji: true, chrome: { close: true, back: true, actions: [] } }, `
+await until(() => heads().length, 'bare'); await sleep(100); const h = heads()[0]; h.querySelector('.head-back').click();
+return { row: row(h).filter((x) => x !== 'head-more'), actions: hostActions(), card: !!root().querySelector('.kanji-card-section') };`, (r) => {
+  eq(r.row, ['head-back', 'head-close'], '只有汉字卡仍能退能关'); eq(r.actions, ['back'], '后退'); eq(r.card, true, '汉字卡');
+});
+add('bare-no-chrome', { entries: 0, chrome: null }, `
+await until(() => root().querySelector('.no-results'), 'empty'); await sleep(60); return heads().map((h) => cs(h).display);`,
+(r) => eq(r, ['none'], '宿主给不出控件就不画空条'));
+add('kanji-below-head', { kanji: true }, `
+await ready(3); const k = box(root().querySelector('.kanji-card-section')); return { head: box(active()).t, below: k.t >= box(active()).b, once: root().querySelectorAll('.kanji-card-section').length };`,
+(r) => eq(r, { head: 0, below: true, once: 1 }, '汉字卡在词条头下面'));
+
+add('host-chrome-updates', {}, `
+await ready(3); const r = { back: row(active()).includes('head-back') };
+w.fushiSetHostChrome({ close: true, back: true, forward: true, settings: false, actions: [{ slot: 'playPause', icon: 'pause', label: 'Pause', active: true, enabled: false }] }); await sleep(80);
+r.after = row(active()); const m = await openMore(); const t = m.querySelector('[data-head-slot="playPause"]');
+r.tile = [t.textContent, t.disabled, t.classList.contains('is-on')]; r.tiles = tiles(); r.settings = !!m.querySelector('.fushi-more-settings');
+w.fushiSetHostChrome({ close: true, back: true, actions: [{ slot: 'playPause', icon: 'play', label: 'Play', enabled: true }] }); await sleep(40);
+r.live = menu().querySelector('[data-head-slot="playPause"]').textContent; r.errors = w.__errors; return r;`, (r) => {
+  eq(r.back, false, '没跳转过不显示后退'); eq(r.after[0], 'head-back', '后退在词头左边');
+  eq(r.tile, ['Pause', true, true], '宿主状态'); ok(r.tiles.includes('forward'), '前进进「⋯」');
+  eq([r.settings, r.live], [false, 'Play'], '菜单开着时跟着更新'); eq(r.errors, [], '页面报错');
+});
+
+add('head-nav', {}, `
+await ready(3); const focus = () => { const n = root().querySelector('.is-nav-focus') || (menu() && menu().querySelector('.is-nav-focus')); return n && slotOf(n); };
+const nav = (c) => { const v = w.fushiPopupHeadNav(c); return [v, focus()]; };
+const r = [nav('enter'), nav('left'), nav('right'), nav('right'), nav('activate')]; await sleep(300);
+const inMenu = !!menu() && menu().contains(menu().querySelector('.is-nav-focus'));
+const down = nav('down'); const closed = nav('back'); await sleep(200); const out = nav('down');
+return { r, inMenu, down: down[0], closed, open: !!menu(), out };`, (r) => {
+  eq(r.r.slice(0, 4), [['head', 'mine'], ['head', 'favorite'], ['head', 'mine'], ['head', 'head-more']], '左右走');
+  eq([r.inMenu, r.down], [true, 'head'], '⋯ 打开后焦点进菜单');
+  eq([r.closed, r.open], [['head', 'head-more'], false], '返回先关菜单');
+  eq(r.out, ['content', null], '向下回正文');
+});
+
+add('columns', { width: 760, setup: "document.documentElement.style.setProperty('--dict-columns', '3');" }, `
+await ready(3); const g = [...entries()[0].querySelectorAll('.glossary-group')]; const body = g[0].parentNode;
+const b = g.map(box); w.scrollTo(0, 150); await sleep(120);
+return { lefts: new Set(b.map((x) => x.l)).size, gap: b[1].l - b[0].r, line: cs(body).backgroundImage.includes('linear-gradient'), cols: body.style.getPropertyValue('--fushi-cols'),
+  first: g.map((x) => x.dataset.columnFirst !== undefined), stuck: g.map((x) => box(x.querySelector('.dict-label')).t), head: box(active()).b, errors: w.__errors };`, (r) => {
+  eq([r.lefts, r.gap, r.line, r.cols], [3, 24, true, '3'], '三列与列间竖线');
+  eq(r.first, [true, true, true], '每列第一本没有上边线');
+  for (const t of r.stuck) ok(Math.abs(t - r.head) <= 1, `每列词典名吸在词条头下 ${r.stuck} / ${r.head}`);
+  eq(r.errors, [], '页面报错');
+});
+
+const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);
+const driver = await launchChromeDriver();
+let failed = 0;
+const evalCase = async (opts, body) => {
+  await driver.send('Emulation.setDeviceMetricsOverride',
+    { width: opts.width || 420, height: opts.height || 520, deviceScaleFactor: 1, mobile: false });
+  return driver.evalOnPage(page(opts), run(body));
+};
+try {
+  for (const c of cases) {
+    try {
+      const r = await evalCase(c.opts, c.body);
+      c.check(r);
+      console.log(`ok ${c.name}`);
+    } catch (e) {
+      failed++;
+      console.error(`FAIL ${c.name}: ${e && e.message ? e.message : e}`);
+    }
+  }
+} finally {
+  driver.close();
+  clearTimeout(timer);
+}
+if (failed) process.exit(1);
+console.log(`PASS popup entry head (${cases.length} scenarios)`);

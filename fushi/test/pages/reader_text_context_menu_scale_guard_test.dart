@@ -136,12 +136,12 @@ void main() {
     },
   );
 
-  test('lookup popup header no longer carries the clip export button', () {
+  test('lookup popup host actions do not carry the clip export', () {
     final String source = readReaderPageSource();
 
     final String header = functionSource(
       source,
-      'Widget? buildPopupAudioControls()',
+      'List<DictionaryPopupHostAction> _readerPopupHostActions()',
       '// ── Helpers ',
     );
     // The movie_creation_outlined export button must be gone from the popup
@@ -151,6 +151,6 @@ void main() {
       isNot(contains('Icons.movie_creation_outlined')),
       reason: 'clip export button must be removed from the lookup popup header',
     );
-    expect(header, isNot(contains('onTap: hasCue ? _exportAudiobookClip')));
+    expect(header, isNot(contains('_exportAudiobookClip')));
   });
 }

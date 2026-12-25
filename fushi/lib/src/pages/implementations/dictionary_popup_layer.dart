@@ -1,10 +1,16 @@
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/foundation.dart' show Listenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
+import 'package:flutter/gestures.dart'
+    show
+        PointerPanZoomEndEvent,
+        PointerPanZoomStartEvent,
+        PointerPanZoomUpdateEvent,
+        kPrimaryButton;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
@@ -19,12 +25,10 @@ import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
-import 'package:fushi/src/models/popup_header_buttons.dart'
-    show kPopupTocSearchFeatureEnabled;
+import 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
     show DictionaryBrowseBridge;
@@ -46,20 +50,18 @@ import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
+    show fushiPopupBackdropSampleable;
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
-import 'package:fushi/src/utils/components/fushi_skin.dart';
 // BUG-2953：根 Overlay 查词浮层的自带导航层；宿主经本文件取用，故此处 re-export。
 export 'package:fushi/src/lookup/lookup_overlay_navigator.dart'
     show LookupOverlayNavigator;
+export 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
 // 占位单例的 canonical 声明已收口到 dictionary_popup_controller.dart（controller
 // 内部 seed/复位也用它，必须同一对象）；此处 re-export 维持既有宿主 import 不变。
 export 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
@@ -1270,86 +1272,14 @@ bool reanchorNestedPopupToWord({
 // dictionary_popup_controller.dart，经文件头 export 在此可用（_buildBody 的
 // `result ?? kPopupSearchingPlaceholderResult` 兜底与热槽 seed 是同一单例）。
 
-/// 弹窗顶栏「← →」（弹窗内原地跳转历史，对齐 Hoshi Reader iOS `PopupView.actionBar`）
-/// 的接线。宿主只在本层**发生过**原地跳转（[DictionaryPopupEntry.hasNavigationHistory]）
-/// 时传入：与 Hoshi 默认（`popupActionBar=false`）一致——没跳过就不占顶栏。两颗按钮
-/// 总是一起画，不可去的方向置灰（Hoshi：`.disabled` + `opacity(0.3)`），而不是消失，
-/// 否则 ← 一按到底按钮就跳位。
-class DictionaryPopupHistoryNav {
-  const DictionaryPopupHistoryNav({
-    required this.canGoBack,
-    required this.canGoForward,
-    required this.onBack,
-    required this.onForward,
-  });
-
-  final bool canGoBack;
-  final bool canGoForward;
-  final VoidCallback onBack;
-  final VoidCallback onForward;
-}
-
-/// 顶栏动作按钮的边长（= 命中区）：桌面 36（鼠标精确，压缩顶栏）；移动端 44——
-/// 触控目标下限，不得再往下收。
-///
-/// 这一个值同时是**三组**控件的可见尺寸——左簇按钮组胶囊高、中段宿主 header（收藏 /
-/// 有声书）胶囊高、右簇关闭圆钮直径，都等于它（BUG-3412）。中段此前被挤小不是 44 本身
-/// 的问题，而是对称预留布局只给 header 留 `宽 − 2×左簇宽`；[_PopupTopBarLayout] 改为把
-/// 两簇之间的全部剩余宽给 header 后，390 宽手机上 44 边长的 4 颗中段按钮放得下。
-/// 「可以变小」由统一的 [kDictionaryPopupTopActionIconSize]（20 → 18）承担。
-double dictionaryPopupTopActionExtent({required bool mobile}) =>
-    mobile ? 44 : 36;
-
-/// 顶栏所有动作按钮（左簇 / 中段 header / 右簇关闭 / 溢出菜单 / 制卡目标）共用的图标
-/// 尺寸（BUG-3412）。宿主 header 也必须用它，不得各写各的 `size:`。
-const double kDictionaryPopupTopActionIconSize = 18;
-
-/// 顶栏所有动作按钮（左簇字号 / 导航、中段宿主 header 的收藏 / 有声书 / 视频句子动作、
-/// 右簇关闭）共用的命中盒（用户 10-09「中间的收藏句子按钮比其他按钮小一圈」）。宿主的
-/// [DictionaryPopupLayer.headerWidget] 里的按钮也用它，整条顶栏一个尺寸。
-BoxConstraints dictionaryPopupTopActionConstraints() {
-  final double extent = dictionaryPopupTopActionExtent(
-    mobile: isMobilePlatform,
-  );
-  return BoxConstraints.tightFor(width: extent, height: extent);
-}
-
-/// 顶栏随正文一起缩放的系数（用户 10-09「顶栏按钮不随缩放变化」）。与正文 CSS zoom
-/// 同一个公式（`DictionaryPopupWebViewState.popupContentZoom`：界面大小 × 词典字号/16，
-/// A−/A+ / Ctrl+滚轮改的就是词典字号），夹到 [0.8, 1.5]：再小点不中，再大顶栏会吃掉
-/// 正文高度。弹窗处在界面缩放中和器之下（净缩放 1），界面大小只能由这里乘进来——此前
-/// 只有阅读器 header 自己乘了界面大小，左右两簇没乘，于是中间的收藏按钮与两侧大小不一。
-/// 反馈 2jGkpD-iD6：[appUiScale] 传的是弹窗生效缩放 `PopupDictionaryEntry.popupUiScale`（界面大小 ×
-/// 弹窗缩放系数），与正文 zoom 同源。
-double dictionaryPopupTopBarScale({
-  required double appUiScale,
-  required double dictionaryFontSize,
-}) {
-  final double raw = appUiScale * dictionaryFontSize / 16.0;
-  if (!raw.isFinite || raw <= 0) return 1.0;
-  return raw.clamp(0.8, 1.5).toDouble();
-}
-
-/// 顶栏宽度低于此值且有 [DictionaryPopupLayer.headerWidget] 时，A−/A+ 收进
-/// 「⋯」溢出菜单（2026-10 体验优化），优先保住居中 header 与关闭按钮的宽度。
-const double kDictionaryPopupTopBarCompactWidth = 360;
-
-/// 每个查词层（按其 WebView GlobalKey）的「正文已滚离顶部」状态，见
-/// [DictionaryPopupLayer._scrolledUnder]。
-final Expando<ValueNotifier<bool>> _popupScrolledUnderOf =
-    Expando<ValueNotifier<bool>>('popupScrolledUnder');
-
-/// 顶栏的 M3 scrolled-under 底：正文滚离顶部时淡入 surfaceContainerHigh 底，回到顶部
-/// 淡回透明。玻璃设计系统与墨水屏不铺底（前者是材质、后者灰阶下色块读不出来），
-/// 无可渲染词条（搜索中 / 空态）时恒透明。
-/// 标出查词弹窗顶栏子树，供宿主键盘通道判「焦点是不是落在顶栏按钮上」
-/// （[DictionaryPopupLayer._maybeWrapHostKeyInput]）。只做标记，不改布局。
+/// 标出没有网页词头时的 Flutter 兜底条（[DictionaryPopupFallbackBar]），供宿主键盘通道
+/// 判「焦点是不是落在它的按钮上」 （[DictionaryPopupLayer._maybeWrapHostKeyInput]）。只做标记，不改布局。
 class _PopupTopBarFocusRegion extends StatelessWidget {
   const _PopupTopBarFocusRegion({required this.child});
 
   final Widget child;
 
-  /// 当前主焦点是否落在某个弹窗顶栏子树内。
+  /// 当前主焦点是否落在某个弹窗的兜底条内。
   static bool containsPrimaryFocus() {
     final BuildContext? focused = FocusManager.instance.primaryFocus?.context;
     return focused != null &&
@@ -1360,189 +1290,6 @@ class _PopupTopBarFocusRegion extends StatelessWidget {
   @override
   Widget build(BuildContext context) => child;
 }
-
-class _PopupScrolledUnderBar extends StatelessWidget {
-  const _PopupScrolledUnderBar({
-    required this.scrolledUnder,
-    required this.enabled,
-    required this.child,
-  });
-
-  final ValueListenable<bool> scrolledUnder;
-  final bool enabled;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color? tone = dictionaryPopupToolGroupColor(context);
-    if (!enabled || tone == null) return child;
-    final Color under = Theme.of(context).colorScheme.surfaceContainer;
-    final Duration duration = fushiMotionDuration(context, Durations.short4);
-    return ValueListenableBuilder<bool>(
-      valueListenable: scrolledUnder,
-      child: child,
-      builder: (BuildContext context, bool isUnder, Widget? child) {
-        return AnimatedContainer(
-          duration: duration,
-          curve: FushiMotion.enter,
-          decoration: BoxDecoration(
-            color: isUnder ? under : under.withValues(alpha: 0),
-            boxShadow: isUnder
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.shadow.withValues(alpha: 0.12),
-                      blurRadius: 6,
-                      offset: const Offset(0, 1),
-                    ),
-                  ]
-                : const <BoxShadow>[],
-          ),
-          child: child,
-        );
-      },
-    );
-  }
-}
-
-/// 顶栏按钮组之间的间距、顶栏四周留白（M3E button group 口径）。
-const double _kTopBarGroupGap = 6;
-const double _kTopBarInset = 6;
-
-/// [DictionaryPopupToolGroup] 胶囊的左右内边距。
-const double _kToolGroupHorizontalPadding = 2;
-
-/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色（[_PopupToolGroupSkin.fill]）；
-/// null = 不铺。
-Color? dictionaryPopupToolGroupColor(BuildContext context) =>
-    _PopupToolGroupSkin.of(context).fill(context);
-
-/// 查词弹窗顶栏按钮组的两套实现（样式契约）：按钮组外观与 tonal 底色出自同一套。
-sealed class _PopupToolGroupSkin implements FushiSkinStyle {
-  const _PopupToolGroupSkin();
-
-  static _PopupToolGroupSkin of(BuildContext context) =>
-      fushiStyleBySkin<_PopupToolGroupSkin>(
-        context,
-        material: () => const _PopupToolGroupMaterialSkin(),
-        apple: () => const _PopupToolGroupAppleSkin(),
-      );
-
-  /// 按钮组胶囊 / 关闭圆钮的底色；null = 不铺。
-  Color? fill(BuildContext context);
-
-  /// 托住一组按钮（[row]）的那一层。
-  Widget group(BuildContext context, Widget row);
-}
-
-/// M3E：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号图标按钮；墨水屏不铺色、
-/// 改 1px 描边胶囊（灰阶抖动下色块读不出来）。
-final class _PopupToolGroupMaterialSkin extends _PopupToolGroupSkin {
-  const _PopupToolGroupMaterialSkin();
-
-  @override
-  Color? fill(BuildContext context) => isEinkTheme(context)
-      ? null
-      : Theme.of(context).colorScheme.surfaceContainerHigh;
-
-  @override
-  Widget group(BuildContext context, Widget row) {
-    final bool eink = isEinkTheme(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: fill(context),
-        shape: StadiumBorder(
-          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: _kToolGroupHorizontalPadding,
-        ),
-        child: row,
-      ),
-    );
-  }
-}
-
-/// Apple：沿用原生玻璃按钮，不再套一层底。
-final class _PopupToolGroupAppleSkin extends _PopupToolGroupSkin {
-  const _PopupToolGroupAppleSkin();
-
-  @override
-  Color? fill(BuildContext context) => null;
-
-  @override
-  Widget group(BuildContext context, Widget row) => row;
-}
-
-/// 查词弹窗顶栏的 M3E 按钮组：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号
-/// 图标按钮（字号组 / 导航组 / 阅读器的收藏 + 有声书动作组），组间留白分开语义，
-/// 取代旧的「一排裸图标挤在一起」。按钮自身的按压 / 悬停 / 焦点状态层不变（仍是
-/// [FushiIconButton]）。玻璃设计系统沿用原生玻璃按钮、不再套一层底；墨水屏改
-/// 1px 描边胶囊（灰阶抖动下色块读不出来）。
-class DictionaryPopupToolGroup extends StatelessWidget {
-  const DictionaryPopupToolGroup({required this.children, super.key});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final Widget row = Row(mainAxisSize: MainAxisSize.min, children: children);
-    return _PopupToolGroupSkin.of(context).group(context, row);
-  }
-}
-
-/// [_PopupTopBarLayout] 的三个槽。
-enum _PopupTopBarSlot { left, header, right }
-
-/// 查词弹窗顶栏布局（BUG-3412）：左簇钉行首、右簇钉行尾，[DictionaryPopupLayer.headerWidget]
-/// 拿两簇之间（各留 [gap]）的全部剩余宽，优先相对整条顶栏居中，放不下居中位置时夹在
-/// 剩余区内——永不压到两簇（BUG-822 / BUG-826），也不因对称预留被无谓地缩小。
-class _PopupTopBarLayout extends MultiChildLayoutDelegate {
-  _PopupTopBarLayout({required this.gap});
-
-  final double gap;
-
-  @override
-  void performLayout(Size size) {
-    final BoxConstraints loose = BoxConstraints.loose(size);
-    final Size left = layoutChild(_PopupTopBarSlot.left, loose);
-    final Size right = layoutChild(_PopupTopBarSlot.right, loose);
-    positionChild(
-      _PopupTopBarSlot.left,
-      Offset(0, (size.height - left.height) / 2),
-    );
-    positionChild(
-      _PopupTopBarSlot.right,
-      Offset(size.width - right.width, (size.height - right.height) / 2),
-    );
-    if (!hasChild(_PopupTopBarSlot.header)) return;
-    final double start = left.width > 0 ? left.width + gap : 0;
-    final double end = size.width - (right.width > 0 ? right.width + gap : 0);
-    final double available = math.max(0, end - start);
-    final Size header = layoutChild(
-      _PopupTopBarSlot.header,
-      BoxConstraints(maxWidth: available, maxHeight: size.height),
-    );
-    final double centred = (size.width - header.width) / 2;
-    final double x = centred
-        .clamp(start, math.max(start, end - header.width))
-        .toDouble();
-    positionChild(
-      _PopupTopBarSlot.header,
-      Offset(x, (size.height - header.height) / 2),
-    );
-  }
-
-  @override
-  bool shouldRelayout(_PopupTopBarLayout oldDelegate) => oldDelegate.gap != gap;
-}
-
-/// 顶栏溢出菜单里的动作。
-enum _PopupTopBarOverflowAction { zoomOut, zoomIn, toc }
 
 class DictionaryPopupLayer extends StatelessWidget {
   const DictionaryPopupLayer({
@@ -1583,7 +1330,9 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.inputSpec = const DictionaryPopupInputSpec(),
     this.onHostInputToken,
     this.debugHostOwnsPointer,
-    this.headerWidget,
+    this.hostActions,
+    this.hostActionsListenable,
+    this.onOpenSettings,
     this.topBarScale = 1.0,
     this.overlayWidget,
     this.isDark = false,
@@ -1648,8 +1397,7 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// reader/video/audiobook surfaces.
   final bool keepWebViewWarm;
 
-  /// 顶栏是否给出「制卡目标」按钮（[DictionaryPopupMiningTargetButton]：切配置 /
-  /// 牌组）。只有真能制卡的宿主（制卡模块开着）才开：in-app 三车道与应用外独立查词窗
+  /// 是否给出「切换牌组」（[PopupHeaderButton.miningTarget]：切配置 / 牌组）。只有真能制卡的宿主（制卡模块开着）才开：in-app 三车道与应用外独立查词窗
   /// （`popup_dictionary_page.dart`，Anki 设置迁 Drift 后跨进程一致，fiwDIpFep7）。
   /// 默认关，停驻热槽等不制卡的层不出现，也不去碰 Anki / 配置 provider。
   final bool showMiningTargetSwitch;
@@ -1783,10 +1531,17 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 仅测试注入：覆盖 [hostOwnsDictionaryPopupPointerInput]（默认 null = 按运行平台）。
   @visibleForTesting
   final bool? debugHostOwnsPointer;
-  final Widget? headerWidget;
 
-  /// 顶栏整体缩放（宿主传 [dictionaryPopupTopBarScale]）。按钮、
-  /// 图标与 [headerWidget] 一起等比缩放，跟随正文的 A−/A+。
+  /// 宿主放进词头行 / 「⋯」的动作（收藏句子、重播、播放……）。摆在哪一档由用户的按钮排布定。
+  final List<DictionaryPopupHostAction> Function()? hostActions;
+
+  /// 宿主动作的状态（播放中、有没有当前句……）变化时通知；弹窗据此重取 [hostActions]。
+  final Listenable? hostActionsListenable;
+
+  /// 打开查词弹窗的设置页；到不了设置页的宿主不传，「⋯」里就没有这一行。
+  final VoidCallback? onOpenSettings;
+
+  /// 没有网页词头时的兜底条随正文一起缩放（宿主传 [dictionaryPopupTopBarScale]）。
   final double topBarScale;
   final Widget? overlayWidget;
   final bool isDark;
@@ -1812,15 +1567,15 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// （旧调用点语义逐字不变）。
   final bool? enableTouchSwipeToClose;
 
-  /// TODO-407①：顶层右端"X 关闭"按钮的回调。非空时弹窗顶栏渲染一个始终可关的 X
+  /// TODO-407①：顶层右端"X 关闭"按钮的回调。非空时词头行最右渲染一个始终可关的 X
   /// （任何平台、即便滑关被禁用也能关）。点 X 走各表面既有的关闭汇聚点。
   final VoidCallback? onClose;
 
-  /// TODO-485：嵌套层左端"返回"按钮的回调。非空时弹窗顶栏渲染一个不依赖滑动
+  /// TODO-485：嵌套层左端"返回"按钮的回调。非空时词头行最左渲染一个不依赖滑动
   /// 的返回入口，语义是关闭当前子层并回到父层。
   final VoidCallback? onBack;
 
-  /// 弹窗内原地跳转的 ← → 历史导航（见 [DictionaryPopupHistoryNav]）。null = 不画。
+  /// 弹窗内原地跳转的历史（见 [DictionaryPopupHistoryNav]）。null = 不画。
   /// 与 [onBack] 语义不同：[onBack] 是关掉**一层**弹窗，这里是在**同一层**的历史页
   /// 间来回。
   final DictionaryPopupHistoryNav? historyNav;
@@ -1897,7 +1652,7 @@ class DictionaryPopupLayer extends StatelessWidget {
       swipeDismissible &&
       (enableSwipeToClose || (enableTouchSwipeToClose ?? enableSwipeToClose));
 
-  /// BUG-2770：给顶栏 / 整窗挂滑关包装。鼠标滑关开 → 全指针包装（旧行为）；只有触摸
+  /// BUG-2770：给没有词头行控件的层整窗挂滑关包装。鼠标滑关开 → 全指针包装；只有触摸
   /// 滑关开 → `touchOnly` 包装；都关 → 原样返回。
   Widget _wrapSwipeDismiss(Widget child) {
     if (!_touchSwipeActive) return child;
@@ -1909,20 +1664,43 @@ class DictionaryPopupLayer extends StatelessWidget {
     );
   }
 
-  /// 本层正文是否已滚离顶部（顶栏 scrolled-under 底色的唯一真值）。按 [webViewKey]
-  /// 挂在 [Expando] 上：层是无状态 widget，而 WebView 身份（同一把 GlobalKey）跨重建
-  /// 稳定，键被回收时通知器随之回收。
-  ValueNotifier<bool> get _scrolledUnder =>
-      _popupScrolledUnderOf[webViewKey] ??= ValueNotifier<bool>(false);
+  /// 本层弹窗自己带不带关闭 / 返回这类控件。不带的层（应用外查词窗的基础层、副屏面板）
+  /// 由宿主的界面负责关闭。
+  bool get _hasChrome =>
+      onClose != null ||
+      onBack != null ||
+      historyNav != null ||
+      hostActions != null;
 
-  /// 顶栏按钮的命中区（见 [dictionaryPopupTopActionExtent]）。
-  static double get _topActionExtent =>
-      dictionaryPopupTopActionExtent(mobile: isMobilePlatform);
-
-  static BoxConstraints get _topActionConstraints => BoxConstraints.tightFor(
-    width: _topActionExtent,
-    height: _topActionExtent,
+  /// 词头行里归宿主的控件；网页词头与 Flutter 兜底条读同一份。
+  PopupChromeBridge get _chrome => PopupChromeBridge(
+    onClose: onClose,
+    onBack: onBack,
+    history: historyNav,
+    onOpenSettings: onOpenSettings,
+    actionsOf: hostActions,
+    actionsListenable: hostActionsListenable,
+    miningTargetSwitch: showMiningTargetSwitch,
   );
+
+  double get _topBarScale =>
+      topBarScale.isFinite && topBarScale > 0 ? topBarScale : 1.0;
+
+  /// 没有网页词头的状态（搜索中 / 查无结果 / 轻量排版引擎）顶上的一条；有词条时控件都在网页的
+  /// 词头行里，这条不出现。叠在正文之上而不占布局：WebView 的尺寸不随它的有无变化。
+  Widget? _buildFallbackBar({void Function({required bool zoomIn})? onZoom}) =>
+      !_hasChrome
+      ? null
+      : RepaintBoundary(
+          child: _PopupTopBarFocusRegion(
+            child: DictionaryPopupFallbackBar(
+              chrome: _chrome,
+              mobile: isMobilePlatform,
+              scale: _topBarScale,
+              onZoom: onZoom,
+            ),
+          ),
+        );
 
   /// [onMineEntry] 包一层：收下的卡交给 [onLookupMined]（宿主没接查词事件时原样透传）。
   Future<MinePopupResult> Function(Map<String, String> fields)?
@@ -1950,37 +1728,7 @@ class DictionaryPopupLayer extends StatelessWidget {
             ? fushiPopupPanelColor(context, fillColor)
             : fillColor);
 
-    final Widget? topBar = _buildTopBar(context);
     final Widget body = _buildContent(context, coverColor);
-
-    final Widget surfaceChild;
-    if (topBar != null) {
-      // TODO-406：可拖/可滑区收敛到顶栏（header + X）。WebView 正文 body 不在
-      // [SwipeDismissWrapper] 的 Listener 子树内——正文里左键框选的指针位移序列
-      // 不再冒泡进滑动判定，彻底消除"框选误触滑动关闭"。
-      // BUG-2770：鼠标滑关关时仍按触摸开关挂 touchOnly 包装。
-      final Widget topRegion = _wrapSwipeDismiss(
-        _PopupTopBarFocusRegion(child: topBar),
-      );
-      // M3E（2026-10-06，用户：「这条线很丑」）：顶栏与正文之间不再画常驻硬分隔线
-      // （旧 TODO-1187 的 0.5px Divider）。未滚动时两者只靠间距区分；正文一离开顶部，
-      // 顶栏铺上一层 surfaceContainerHigh 底（M3 top app bar 的 scrolled-under），
-      // 回到顶部再淡回透明。判据来自 WebView 的 `popupScrolledUnder` 回报。
-      surfaceChild = Column(
-        children: <Widget>[
-          _PopupScrolledUnderBar(
-            scrolledUnder: _scrolledUnder,
-            enabled: _hasRenderableResults,
-            child: topRegion,
-          ),
-          Expanded(child: body),
-        ],
-      );
-    } else {
-      // 无顶栏的层（如 app 外查词页 popup_dictionary_page 的嵌套返回层）保留旧的
-      // 整窗滑动语义，不改其既有横滑返回行为；其余表面顶层恒有顶栏走上面分支。
-      surfaceChild = body;
-    }
 
     final Widget surface = FushiPopupSurface(
       color: fillColor,
@@ -1993,7 +1741,7 @@ class DictionaryPopupLayer extends StatelessWidget {
       // 据此把整块浮层写进 FlutterMutatorView 的 _hitTestIgnoreRegion，`hitTest:`
       // 处处 return nil ⇒「查词框点哪都没反应」。挪到 WebView 之前绘制即解除。
       borderOnForeground: false,
-      child: surfaceChild,
+      child: body,
     );
 
     // TODO-805：弹窗的「关闭命中区」必须等于弹窗的可视矩形。宿主把弹窗摆在
@@ -2006,30 +1754,20 @@ class DictionaryPopupLayer extends StatelessWidget {
     // `Positioned` 矩形（含圆角余白）一律命中真值、停在弹窗层不再下穿 barrier；空
     // `onTap` 在竞技场必输给任何子识别器，按钮 / WebView / 顶栏滑动判定一律不受影响。
     //
-    // TODO-880：手机滑关回归 + 桌面开关不生效都在这一层修。TODO-406 把可滑区砍到 40px
-    // 顶栏后，那条裸 [SwipeDismissWrapper] 的 `Listener` 与本 opaque 吸收层 + header
-    // 按钮在窄带里同处竞技场，横拖被判成 tap / 被按钮吞 → 手机滑关失效；桌面 716
-    // barrier 横拖只在弹窗矩形**外**生效，用户在弹窗本体上拖永远到不了它 → 开关「开了
-    // 也没用」。在 **同一个** opaque GestureDetector 上追加 `onHorizontalDrag*`：tap 与
-    // 横拖共享一个识别器，Flutter 竞技场天然把单击走 `onTap`、横拖走 drag，互斥不互吞，
-    // 可滑区自然恢复到整窗（含顶栏 + 正文外余白），与 805 前体验一致。受
-    // [enableSwipeToClose] 门控（关时只 onTap 如旧）；阈值/灵敏度与顶栏 wrapper、716
-    // barrier 同源（[swipeDismissThreshold] + [dismissSwipeSensitivity]）。双向水平
-    // （左右皆可）。顶栏原 wrapper 保留（冗余但无害）。
-    //
-    // 仅有顶栏的层让本吸收层兼管「弹窗本体横拖关」（[bodySwipe]=true）；无顶栏的层
-    // （popup_dictionary_page 嵌套返回层）仍交给下方整窗 [SwipeDismissWrapper]，本层只
-    // onTap 吸收命中，避免两条路径同时触发 [onDismiss] 双关。
-    // BUG-2770：正文检测器本身只认触摸类指针，门控跟触摸开关走——此前跟鼠标开关
-    // （[_swipeActive]）一起关，Windows/Linux 默认触屏也滑不关，属误伤。
-    final bool bodySwipe = _touchSwipeActive && topBar != null;
+    // 可滑区是整窗：触摸在哪横拖都能关，鼠标只认从词头那一行起手的横拖——正文里左键
+    // 框选的位移不进滑动判定（TODO-406）。没有词头行控件的层（应用外查词窗的嵌套返回层）
+    // 仍交给整窗 [SwipeDismissWrapper]，避免两条路径同时触发 [onDismiss] 双关。
+    // BUG-2770：触摸半边的门控跟触摸开关走，不跟鼠标开关。
     final Widget content = _BodySwipeDismissDetector(
-      enableSwipeToClose: bodySwipe,
+      enableSwipeToClose: _touchSwipeActive && _hasChrome,
+      mouseHeadExtent: _swipeActive && _hasChrome
+          ? kDictionaryPopupHeadHeight * _topBarScale
+          : 0,
       onDismiss: onDismiss,
       child: surface,
     );
 
-    final Widget shell = topBar != null ? content : _wrapSwipeDismiss(content);
+    final Widget shell = _hasChrome ? content : _wrapSwipeDismiss(content);
 
     // 底层合成的网页档（视频站点）里查词框画在 WebView2 子窗口上面：登记成输入区，
     // 否则点击全落进网页（underlay_composition.dart）。
@@ -2066,7 +1804,7 @@ class DictionaryPopupLayer extends StatelessWidget {
         // 只在按下沿触发：关词典是一次性动作，按住不该逐层关掉整条弹窗栈
         // （与 JS 桥的 `forwardRepeats: false` 同语义）。
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
-        // 顶栏按钮（阅读器有声控制 / 视频收藏星标 …）持 Flutter 焦点时，方向键是
+        // 兜底条的按钮持 Flutter 焦点时，方向键是
         // 按钮间遍历、Enter / 空格是激活——属于控件自己，不截走交给宿主；与 JS 桥
         // 放行输入框 / 键盘聚焦控件同一条原则。
         if (dictionaryPopupTopBarOwnsKey(event.logicalKey) &&
@@ -2181,317 +1919,8 @@ class DictionaryPopupLayer extends StatelessWidget {
     );
   }
 
-  /// 顶栏 = 可选的 [headerWidget]（reader 音频控制 / video 句子收藏星标）叠加
-  /// 左端返回按钮（[onBack]）/ 右端关闭按钮（[onClose]）。三者都空时返回 null。
-  ///
-  /// BUG-822：旧实现用 [Stack] 把三组按钮各自 [Align] 叠在同一水平带上——左端 A−/A+、
-  /// 全宽居中的 [headerWidget]（音频控制最多 4 颗按钮 ≈ 144px）、右端关闭。这是「重叠即
-  /// 设计」：三层互不预留空间，弹窗宽度收窄到 [kLookupPopupMinWidth]（250）或 UI 缩放放大
-  /// 时，居中的音频行向两侧张开压到 A−/A+ 与关闭按钮上，视觉上按钮相互重叠。
-  ///
-  /// 改成一条 [Row] 顺序排布：左簇（返回/A−/A+）→ 弹性居中的 header → 右簇（关闭）。左右
-  /// 簇定宽钉在两端，中段用 [Expanded] 吃掉剩余宽度并让 header 在其中 [Center] 居中——header
-  /// 被夹在两簇之间的有界宽度里，Row 顺序排布天然不重叠（消除特殊情况）。header 自身在窄宽
-  /// 下的收缩由内容侧负责（reader 音频行用 `FittedBox(scaleDown)` 等比缩小，见
-  /// `buildPopupAudioControls`），本层只给它有界宽度、不再全宽居中压到两侧。[Center] 给
-  /// header 的是 loose 约束（0..剩余宽），故 header 即便是贪婪/无限宽（`double.infinity`）也
-  /// 被夹到剩余宽，绝不抛无界宽异常；同时保住 [ReaderChromeScaler] 需要的有界宽（UI 缩放
-  /// 不失效）。header 缺省（app 外覆盖窗）时中段退化成 [Spacer]，行为与旧的「只有 A−/A+ +
-  /// 关闭」一致。
-  ///
-  /// BUG-3412：三段排布现由 [_PopupTopBarLayout] 完成（语义同上：两簇钉两端、header 拿
-  /// 两簇之间的有界宽，能相对整条顶栏居中就居中），三组控件共用同一边长与图标尺寸。
-  Widget? _buildTopBar(BuildContext context) {
-    if (headerWidget == null &&
-        onClose == null &&
-        onBack == null &&
-        historyNav == null) {
-      return null;
-    }
-
-    // 2026-10 体验优化：窄宽（且有居中 header）时 A−/A+ 收进「⋯」菜单。
-    // LayoutBuilder 只读本层拿到的有界宽度，不改 BUG-822 的 Row 三段结构。
-    //
-    // 用户 10-09「顶栏按钮不随缩放变化」：整条顶栏按 [topBarScale] 等比缩放——在
-    // 「宽 / scale」的逻辑宽度里排好，再用 FittedBox 放回实际宽度，按钮 / 图标 /
-    // header 一起变大变小，命中区与绘制一致（FittedBox 的变换参与命中测试）。
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double scale = topBarScale.isFinite && topBarScale > 0
-            ? topBarScale
-            : 1.0;
-        final bool bounded =
-            constraints.hasBoundedWidth && constraints.maxWidth.isFinite;
-        final double? logicalWidth = bounded
-            ? constraints.maxWidth / scale
-            : null;
-        final bool compact =
-            headerWidget != null &&
-            logicalWidth != null &&
-            logicalWidth < kDictionaryPopupTopBarCompactWidth;
-        final Widget row = _buildTopBarRow(context, compact: compact);
-        if (logicalWidth == null || scale == 1.0) return row;
-        // 外层定死实际宽度：顶栏在 Column 里拿到的是宽松约束，FittedBox 自己会缩成
-        // 子尺寸（logicalWidth）而不放大。
-        return SizedBox(
-          width: constraints.maxWidth,
-          child: FittedBox(
-            fit: BoxFit.fitWidth,
-            alignment: Alignment.topCenter,
-            child: SizedBox(width: logicalWidth, child: row),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildTopBarRow(BuildContext context, {required bool compact}) {
-    final String backTooltip = MaterialLocalizations.of(
-      context,
-    ).backButtonTooltip;
-    final DictionaryPopupHistoryNav? nav = historyNav;
-
-    // 左簇：返回（可选）+ 历史 ← →（可选）+ A−/A+ 字号按钮（TODO-1353）。定宽，钉在行首。
-    // M3E：导航与字号各自落进一枚 tonal 胶囊按钮组（[DictionaryPopupToolGroup]），
-    // 组与组之间留 6，不再是一排挤在一起的裸图标。
-    final List<Widget> navButtons = <Widget>[
-      if (onBack != null)
-        FushiIconButton(
-          icon: Icons.arrow_back,
-          size: kDictionaryPopupTopActionIconSize,
-          tooltip: backTooltip,
-          constraints: _topActionConstraints,
-          padding: EdgeInsets.zero,
-          onTap: onBack,
-        ),
-      if (nav != null) ...<Widget>[
-        FushiIconButton(
-          key: const ValueKey<String>('popup_history_back'),
-          icon: Icons.arrow_back,
-          size: kDictionaryPopupTopActionIconSize,
-          tooltip: t.popup_history_back,
-          constraints: _topActionConstraints,
-          padding: EdgeInsets.zero,
-          enabled: nav.canGoBack,
-          onTap: nav.onBack,
-        ),
-        FushiIconButton(
-          key: const ValueKey<String>('popup_history_forward'),
-          icon: Icons.arrow_forward,
-          size: kDictionaryPopupTopActionIconSize,
-          tooltip: t.popup_history_forward,
-          constraints: _topActionConstraints,
-          padding: EdgeInsets.zero,
-          enabled: nav.canGoForward,
-          onTap: nav.onForward,
-        ),
-      ],
-    ];
-    final List<Widget> textButtons = <Widget>[
-      if (compact)
-        _buildOverflowMenuButton(context)
-      else ...<Widget>[
-        _buildZoomFontButton(context, zoomIn: false),
-        _buildZoomFontButton(context, zoomIn: true),
-        if (kPopupTocSearchFeatureEnabled && _hasRenderableResults)
-          _buildTocButton(),
-      ],
-      // 用户建议 #fiwDIpFep7：制卡目标（配置 / 牌组）就地切换，紧凑档也保留——
-      // 它是一颗菜单键，本身就是「收起」形态。
-      if (showMiningTargetSwitch)
-        DictionaryPopupMiningTargetButton(constraints: _topActionConstraints),
-    ];
-    final Widget leftCluster = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (navButtons.isNotEmpty) ...<Widget>[
-          DictionaryPopupToolGroup(children: navButtons),
-          const SizedBox(width: _kTopBarGroupGap),
-        ],
-        DictionaryPopupToolGroup(children: textButtons),
-      ],
-    );
-
-    // 右簇：关闭按钮（可选）。定宽，钉在行尾。缺省时用 0 宽占位保持 Row 结构一致。
-    // M3E：关闭是独立的一颗 tonal 圆钮（与按钮组胶囊同色同高），不和动作混在一组。
-    final Widget rightCluster = onClose != null
-        ? FushiIconButton(
-            icon: Icons.close,
-            size: kDictionaryPopupTopActionIconSize,
-            backgroundColor: dictionaryPopupToolGroupColor(context),
-            tooltip: t.dialog_close,
-            constraints: _topActionConstraints,
-            // 底色画在 padding 盒上：内边距补到整个命中区，tonal 圆与命中区同大。
-            padding: EdgeInsets.all(
-              (_topActionExtent - kDictionaryPopupTopActionIconSize) / 2,
-            ),
-            onTap: onClose,
-          )
-        : const SizedBox.shrink();
-
-    // 中段：header 相对**整条顶栏**居中（用户 10-09「中间的收藏句子按钮没居中」），
-    // 放不下时向两簇之间的剩余区滑动，而不是缩小（BUG-3412）。
-    //
-    // 10-09 的实现按「较宽一簇」两侧对称预留，header 只拿到 `宽 − 2×左簇宽`：手机上左簇
-    // 是 A− / A+ / 制卡目标三颗，对称预留把中段压到放不下 4 颗，header 的 FittedBox 只好
-    // 整体 scaleDown 到一半大——同一条顶栏出现三种尺寸（用户 iOS 截图）。现在由
-    // [_PopupTopBarLayout] 给 header 「左簇与右簇之间」的全部剩余宽，能居中就居中，
-    // 不能就夹在剩余区内；只有连剩余区都放不下时才轮到内容侧 FittedBox 收缩。
-    // BUG-822 / BUG-826 的不重叠不变式不变（header 永远落在两簇之间）。
-    final Widget bar = Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: _kTopBarInset,
-        vertical: _kTopBarInset / 2,
-      ),
-      child: CustomMultiChildLayout(
-        delegate: _PopupTopBarLayout(gap: _kTopBarGroupGap),
-        children: <Widget>[
-          LayoutId(id: _PopupTopBarSlot.left, child: leftCluster),
-          LayoutId(id: _PopupTopBarSlot.right, child: rightCluster),
-          if (headerWidget != null)
-            LayoutId(id: _PopupTopBarSlot.header, child: headerWidget!),
-        ],
-      ),
-    );
-
-    // 顶栏高度 = 按钮边长 + 上下各 [_kTopBarInset]/2 的留白，有无 header 一致：中段
-    // header 的按钮与两簇共用 [dictionaryPopupTopActionConstraints]（同一个边长），
-    // 三组胶囊 / 圆钮同高（BUG-3412）。
-    return SizedBox(height: _topActionExtent + _kTopBarInset, child: bar);
-  }
-
-  /// 溢出菜单项内容：图标 + 文字（菜单项本身已是 MD3 PopupMenuItem）。
-  static Widget _overflowMenuLabel(IconData icon, String label) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: <Widget>[
-      // FushiIcon：Apple 设计系统下换 SF 风格字形（裸 Icon 不换）。
-      FushiIcon(icon, size: 20),
-      const SizedBox(width: 12),
-      Flexible(child: Text(label)),
-    ],
-  );
-
-  /// 窄宽顶栏的「⋯」溢出菜单：A−/A+（与独立按钮走同一条 zoomFontStep 路径）。
-  Widget _buildOverflowMenuButton(BuildContext context) {
-    return FushiPopupMenuButton<_PopupTopBarOverflowAction>(
-      key: const ValueKey<String>('popup_topbar_overflow'),
-      tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-      padding: EdgeInsets.zero,
-      onSelected: (_PopupTopBarOverflowAction action) {
-        switch (action) {
-          case _PopupTopBarOverflowAction.zoomOut:
-            final DictionaryPopupWebViewState? webState =
-                webViewKey.webViewState;
-            if (webState != null) {
-              webState.zoomFontStep(zoomIn: false);
-            } else {
-              DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
-                zoomIn: false,
-              );
-            }
-          case _PopupTopBarOverflowAction.zoomIn:
-            final DictionaryPopupWebViewState? webState =
-                webViewKey.webViewState;
-            if (webState != null) {
-              webState.zoomFontStep(zoomIn: true);
-            } else {
-              DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
-                zoomIn: true,
-              );
-            }
-          case _PopupTopBarOverflowAction.toc:
-            webViewKey.webViewState?.toggleTableOfContents();
-        }
-      },
-      itemBuilder: (BuildContext context) =>
-          <PopupMenuEntry<_PopupTopBarOverflowAction>>[
-            PopupMenuItem<_PopupTopBarOverflowAction>(
-              value: _PopupTopBarOverflowAction.zoomOut,
-              child: _overflowMenuLabel(
-                Icons.text_decrease,
-                t.popup_font_size_decrease,
-              ),
-            ),
-            PopupMenuItem<_PopupTopBarOverflowAction>(
-              value: _PopupTopBarOverflowAction.zoomIn,
-              child: _overflowMenuLabel(
-                Icons.text_increase,
-                t.popup_font_size_increase,
-              ),
-            ),
-            if (kPopupTocSearchFeatureEnabled && _hasRenderableResults)
-              PopupMenuItem<_PopupTopBarOverflowAction>(
-                value: _PopupTopBarOverflowAction.toc,
-                child: _overflowMenuLabel(Icons.toc, t.popup_header_button_toc),
-              ),
-          ],
-      child: ConstrainedBox(
-        constraints: _topActionConstraints,
-        child: const Center(
-          child: FushiIcon(
-            Icons.more_horiz,
-            size: kDictionaryPopupTopActionIconSize,
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// TODO-1353 复诉：弹窗顶栏可见的 A−/A+ 手动字号按钮。点按经
-  /// [DictionaryPopupWebViewState.zoomFontStep] 走与 Ctrl+滚轮完全同一条 JS 步进路径
-  /// （同 [8,72] 夹紧、就地改 zoom 即时生效不闪烁、popupZoomFont 回调持久化到
-  /// dictionaryFontSize），三端一致；WebView 未挂载（无结果占位/搜索中）时安全 no-op。
-  ///
-  /// BUG-1033：这里原本在 [FushiIconButton] 外面**又**套了一层 [Tooltip]，而
-  /// [FushiIconButton] 自己已经为纯图标形态包了一层。两层嵌套下，更靠近 child 的内层
-  /// 先命中 hover，外层那句「Ctrl+滚轮也可缩放」从来没机会显示——桌面用户看到的一直是
-  /// 只有标签的单行气泡，TODO-1353 想给的提示等于没给。现在收成一层：把完整 message 直接
-  /// 交给 [FushiIconButton.tooltip]，由那唯一一层负责显示（并带
-  /// [kIconButtonTooltipHoverDelay] 悬停延迟，避免子弹窗落到光标下就自动冒泡盖住父层正文）。
-  Widget _buildZoomFontButton(BuildContext context, {required bool zoomIn}) {
-    final String label = zoomIn
-        ? t.popup_font_size_increase
-        : t.popup_font_size_decrease;
-    // 桌面才提 Ctrl+滚轮：移动端没有滚轮，多这行只会让气泡更长。
-    final String message = isDesktopPlatform
-        ? '$label\n${t.dictionary_font_size_zoom_hint}'
-        : label;
-    return FushiIconButton(
-      icon: zoomIn ? Icons.text_increase : Icons.text_decrease,
-      size: kDictionaryPopupTopActionIconSize,
-      tooltip: message,
-      constraints: _topActionConstraints,
-      padding: EdgeInsets.zero,
-      onTap: () {
-        final DictionaryPopupWebViewState? webState = webViewKey.webViewState;
-        if (webState != null) {
-          webState.zoomFontStep(zoomIn: zoomIn);
-        } else {
-          DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
-            zoomIn: zoomIn,
-          );
-        }
-      },
-    );
-  }
-
-  /// 「目录」：开 / 关弹窗里的总目录（全部词条 × 词典，见 popup.js 文件末「查词弹窗目录 +
-  /// 内容内搜索」）。WebView 未挂载时安全 no-op。
-  Widget _buildTocButton() {
-    return FushiIconButton(
-      key: const ValueKey<String>('popup_topbar_toc'),
-      icon: Icons.toc,
-      size: kDictionaryPopupTopActionIconSize,
-      tooltip: t.popup_toc_button_tip,
-      constraints: _topActionConstraints,
-      padding: EdgeInsets.zero,
-      onTap: () => webViewKey.webViewState?.toggleTableOfContents(),
-    );
-  }
-
-  /// TODO-1187：本层是否有可渲染词条（词条或汉字结果）。header 与 body 之间的分隔线
-  /// 只在此为真时才画（无结果/搜索中不画，消除悬空多余横线）；[_buildBody] 也据此决定
-  /// 是挂 WebView 还是「未找到搜索结果」占位。单一真相源，避免两处判据漂移。
+  /// 本层是否有可渲染词条（词条或汉字结果）：有就由网页的词头行给控件，没有就画兜底条；
+  /// [_buildBody] 也据此决定是挂 WebView 还是「未找到搜索结果」占位。
   bool get _hasRenderableResults =>
       result != null &&
       (result!.entries.isNotEmpty || result!.kanjiResults.isNotEmpty);
@@ -2606,14 +2035,13 @@ class DictionaryPopupLayer extends StatelessWidget {
             layout: PopupLayoutBridge(
               onTapOutside: onTapOutside,
               onScrolledToBottom: onScrolledToBottom,
-              onScrolledUnderChanged: (bool under) =>
-                  _scrolledUnder.value = under,
               onRendered: onRendered,
               onContentMetrics: onContentMetrics,
               onRenderError: onRenderError,
               forwardScrollToHost: false,
               onTopPullReleased: null,
             ),
+            chrome: _chrome,
             input: onHostInputToken == null
                 ? null
                 : PopupInputBridge(
@@ -2637,6 +2065,13 @@ class DictionaryPopupLayer extends StatelessWidget {
               onContentMetrics: onContentMetrics,
               onRenderError: onRenderError,
               fallbackWebView: webViewWidget,
+              // 轻量排版引擎不画词头行：控件由兜底条给，字号按钮也在这里。
+              head: _buildFallbackBar(
+                onZoom: ({required bool zoomIn}) =>
+                    DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
+                      zoomIn: zoomIn,
+                    ),
+              ),
             )
           else
             webViewWidget,
@@ -2680,6 +2115,18 @@ class DictionaryPopupLayer extends StatelessWidget {
     return _buildNoResultsPlaceholder(context, tokens);
   }
 
+  /// 没有词条时把兜底条叠在 [body] 之上。
+  Widget _withFallbackBar(Widget body) {
+    final Widget? bar = _hasRenderableResults ? null : _buildFallbackBar();
+    // 结构恒定（总是 Stack 的第一个孩子）：词条到达时 WebView 不因兜底条撤掉而搬位重建。
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(child: body),
+        if (bar != null) Positioned(top: 0, left: 0, right: 0, child: bar),
+      ],
+    );
+  }
+
   Widget _buildNoResultsPlaceholder(
     BuildContext context,
     FushiDesignTokens tokens,
@@ -2700,7 +2147,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     final String? fileNotice = dictionaryLookupFileNotice(
       DictionaryFileHealthMonitor.instance.value,
     );
-    return Center(
+    final Widget placeholder = Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: FushiPlaceholderMessage(
@@ -2726,6 +2173,15 @@ class DictionaryPopupLayer extends StatelessWidget {
         ),
       ),
     );
+    // 让开顶上的兜底条。
+    return _hasChrome
+        ? Padding(
+            padding: EdgeInsets.only(
+              top: kDictionaryPopupHeadHeight * _topBarScale,
+            ),
+            child: placeholder,
+          )
+        : placeholder;
   }
 
   /// 词块来源：本页记着的来源优先（从词块点进来的页），否则就是本页查不到的词。
@@ -2769,24 +2225,26 @@ class DictionaryPopupLayer extends StatelessWidget {
       body = Stack(
         children: [
           body,
-          Positioned.fill(child: overlayWidget!),
+          // 让开词头那一行：查词在途时也要能关。
+          Positioned.fill(
+            top: _hasChrome ? kDictionaryPopupHeadHeight * _topBarScale : 0,
+            child: overlayWidget!,
+          ),
         ],
       );
     }
-    // header 不再在此处包 Column——顶栏（header + X）由 [build] 经 [_buildTopBar]
-    // 渲染并与 body 拆成上下两块，使 swipe 只裹顶栏、body 脱离滑动判定（TODO-406）。
     // 词块行（拍板台 Um72dWD9Cz）排在 WebView **之前**绘制：macOS 上画在平台视图
     // 之后的 Flutter 层会被并进命中忽略区（BUG-1692），这里不会。
     return Column(
       children: <Widget>[
         _buildRefineBar(context),
-        Expanded(child: body),
+        Expanded(child: _withFallbackBar(body)),
       ],
     );
   }
 }
 
-/// TODO-880：弹窗本体（含顶栏）的「opaque 命中吸收 + 水平滑动关闭」收口层。
+/// TODO-880：弹窗本体（含词头行）的「opaque 命中吸收 + 水平滑动关闭」收口层。
 ///
 /// 永远是 `HitTestBehavior.opaque` 的吸收层（TODO-805：整个 `Positioned` 矩形命中真
 /// 值、不下穿 barrier，按钮/WebView 不受影响）。
@@ -2800,7 +2258,8 @@ class DictionaryPopupLayer extends StatelessWidget {
 /// 当 [enableSwipeToClose] 为真时，明确横向的触摸拖动在**抬手**时按累计 dx 是否过
 /// [swipeDismissThreshold]（灵敏度取 [dismissSwipeSensitivity]，与顶栏 wrapper / 716
 /// barrier 同源）判定：过了直接 [onDismiss]（关一层，与点 × 同一条路径），没过什么都不做。
-/// 双向水平（左右皆可）。鼠标拖选不参与本体滑关，避免正文框选触发关闭。
+/// 双向水平（左右皆可）。鼠标只认从顶上 [mouseHeadExtent] 那一段（词头行）起手的
+/// 横拖，正文里的鼠标拖选不参与，避免框选触发关闭。
 ///
 /// BUG-4925：这一划期间 WebView 选区变成了新的非空选区（长按选字后拖动、拖选区柄调整
 /// 范围）——收到子树冒泡的 [PopupSelectionChangedNotification]——本划作废、抬手不关。
@@ -2813,11 +2272,15 @@ class DictionaryPopupLayer extends StatelessWidget {
 class _BodySwipeDismissDetector extends StatefulWidget {
   const _BodySwipeDismissDetector({
     required this.enableSwipeToClose,
+    required this.mouseHeadExtent,
     required this.onDismiss,
     required this.child,
   });
 
   final bool enableSwipeToClose;
+
+  /// 鼠标横拖关闭的起手区高度；0 = 鼠标不能滑关。
+  final double mouseHeadExtent;
   final VoidCallback onDismiss;
   final Widget child;
 
@@ -2846,9 +2309,11 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
       swipeDismissThreshold(ReaderFushiSource.instance.dismissSwipeSensitivity);
 
   void _onPointerDown(PointerDownEvent event) {
-    if (!widget.enableSwipeToClose || !isTouchLikePointer(event.kind)) {
-      return;
-    }
+    final bool accepted = isTouchLikePointer(event.kind)
+        ? widget.enableSwipeToClose
+        : event.buttons == kPrimaryButton &&
+              event.localPosition.dy < widget.mouseHeadExtent;
+    if (!accepted) return;
     _activePointers.add(event.pointer);
     if (_trackedPointer != null || _activePointers.length != 1) {
       // BUG-1242：第二根指针必须立即取消第一根的 dismiss tracking。旧实现直接
@@ -2863,8 +2328,11 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
 
   void _onPointerMove(PointerMoveEvent event) {
     if (event.pointer != _trackedPointer || _pointerStart == null) return;
+    _judgeAxis(event.position - _pointerStart!);
+  }
+
+  void _judgeAxis(Offset delta) {
     if (_pointerIsHorizontal != null) return;
-    final Offset delta = event.position - _pointerStart!;
     if (delta.distanceSquared < 64) return;
     // 强横向意图才滑关。其余轨迹固定判为正文滚动，后续即使偏回横向也不反抢。
     _pointerIsHorizontal = delta.dx.abs() > delta.dy.abs() * 1.5;
@@ -2873,13 +2341,36 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
   void _onPointerUp(PointerUpEvent event) {
     _activePointers.remove(event.pointer);
     if (event.pointer != _trackedPointer) return;
+    _finish(_pointerStart == null ? 0 : event.position.dx - _pointerStart!.dx);
+  }
+
+  void _finish(double accumulated) {
     final bool horizontal =
         _pointerIsHorizontal == true && !_selectionChangedDuringGesture;
-    final double accumulated = _pointerStart == null
-        ? 0
-        : event.position.dx - _pointerStart!.dx;
     _clearTrackedPointer();
     if (horizontal && accumulated.abs() > _threshold) widget.onDismiss();
+  }
+
+  /// 触控板双指横扫与鼠标同一半边（同一个开关、同样只认词头行起手）。
+  Offset _panZoom = Offset.zero;
+
+  void _onPanZoomStart(PointerPanZoomStartEvent event) {
+    if (_trackedPointer != null ||
+        event.localPosition.dy >= widget.mouseHeadExtent) {
+      return;
+    }
+    _trackedPointer = event.pointer;
+    _panZoom = Offset.zero;
+  }
+
+  void _onPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    if (event.pointer != _trackedPointer) return;
+    _panZoom = event.pan;
+    _judgeAxis(_panZoom);
+  }
+
+  void _onPanZoomEnd(PointerPanZoomEndEvent event) {
+    if (event.pointer == _trackedPointer) _finish(_panZoom.dx);
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
@@ -2908,6 +2399,9 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
       onPointerMove: _onPointerMove,
       onPointerUp: _onPointerUp,
       onPointerCancel: _onPointerCancel,
+      onPointerPanZoomStart: _onPanZoomStart,
+      onPointerPanZoomUpdate: _onPanZoomUpdate,
+      onPointerPanZoomEnd: _onPanZoomEnd,
       child: NotificationListener<PopupSelectionChangedNotification>(
         onNotification: _onSelectionChanged,
         child: widget.child,
@@ -2999,6 +2493,7 @@ class _PopupFushiLayoutFallbackHost extends StatefulWidget {
   const _PopupFushiLayoutFallbackHost({
     required this.result,
     required this.fallbackWebView,
+    this.head,
     this.resourceSource,
     this.onTextSelected,
     this.onLinkClick,
@@ -3011,6 +2506,9 @@ class _PopupFushiLayoutFallbackHost extends StatefulWidget {
   final DictionarySearchResult result;
   final DictionaryPopupResourceSource? resourceSource;
   final Widget fallbackWebView;
+
+  /// 画在排版引擎视图上方的控件条；退回 WebView 时不画（词头行在网页里）。
+  final Widget? head;
   final DictionaryTextSelected? onTextSelected;
   final void Function(String query, Rect localRect)? onLinkClick;
   final Future<MinePopupResult> Function(Map<String, String> fields)?
@@ -3040,7 +2538,7 @@ class _PopupFushiLayoutFallbackHostState
   @override
   Widget build(BuildContext context) {
     if (_fellBack) return widget.fallbackWebView;
-    return DictionaryPopupLayoutView(
+    final Widget view = DictionaryPopupLayoutView(
       result: widget.result,
       resourceSource: widget.resourceSource,
       onTextSelected: widget.onTextSelected,
@@ -3054,6 +2552,14 @@ class _PopupFushiLayoutFallbackHostState
           setState(() => _fellBack = true);
         }
       },
+    );
+    final Widget? head = widget.head;
+    if (head == null) return view;
+    return Column(
+      children: <Widget>[
+        head,
+        Expanded(child: view),
+      ],
     );
   }
 }

@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
+    show popupHeadLabels;
 
 import '../widgets/widget_test_helpers.dart';
 import '../helpers/glass_unwrap.dart';
@@ -19,8 +21,8 @@ import '../helpers/memory_prefs.dart';
 ///  2. 源码里 Ctrl+滚轮监听（`_zoomWheelJs`）、其 onLoadStop 注入、`popupZoomFont`
 ///     回调、以及 buildPopupSettingsJs 暴露的 `__fushiPopupFontSize/UiScale` 都在位，
 ///     防止后续重构悄悄拆掉某一环导致缩放不生效 / 不持久化。
-///  3. TODO-1353 复诉：弹窗顶栏必须有**可见的** A−/A+ 手动字号按钮（触屏没有
-///     Ctrl+滚轮，这是移动端唯一入口）+ 可见 Tooltip 提示（桌面附带
+///  3. TODO-1353 复诉：弹窗必须有**可见的**手动字号按钮（触屏没有 Ctrl+滚轮，这是移动端
+///     唯一入口；画在「⋯」菜单里，见 popup_entry_head_harness.mjs）+ 提示（桌面附带
 ///     dictionary_font_size_zoom_hint），且按钮与滚轮共用同一 JS 步进
 ///     `window.__fushiPopupZoomStep`（夹紧 / 即时 zoom / 持久化语义不漂移）。
 void main() {
@@ -104,84 +106,19 @@ void main() {
         ),
         isTrue,
       );
-      // ……Dart 手动按钮入口也调它（不得另写一份步进语义）。
+      // ……「⋯」菜单里的字号 −/＋ 也调它（不得另写一份步进语义）。
       expect(
-        webviewSrc.contains('void zoomFontStep({required bool zoomIn})'),
-        isTrue,
+        File('assets/popup/popup.js').readAsStringSync(),
+        contains('window.__fushiPopupZoomStep'),
       );
     });
   });
 
-  group('弹窗顶栏可见 A−/A+ 手动字号控件 (TODO-1353 复诉)', () {
-    final String layerSrc = File(
-      'lib/src/pages/implementations/dictionary_popup_layer.dart',
-    ).readAsStringSync();
-
-    testWidgets('顶栏渲染 A−/A+ 按钮，Tooltip 提示可见，点按安全', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        buildTestApp(
-          SizedBox(
-            width: 320,
-            height: 240,
-            child: DictionaryPopupLayer(
-              // result=null + 非搜索 → body 走「未找到搜索结果」占位分支（不挂真
-              // WebView，headless 可跑）；顶栏（chrome）与内容无关照常渲染。
-              result: null,
-              isSearching: false,
-              webViewKey: GlobalKey<DictionaryPopupWebViewState>(),
-              onDismiss: () {},
-              onClose: () {},
-              onTextSelected:
-                  (String text, Rect rect, List<Object?> _, String __) {},
-              onLinkClick: (String query, Rect rect) {},
-              onMineEntry: (Map<String, String> fields) async =>
-                  const MinePopupResult(),
-              onDuplicateCheck: (String expression, String reading, _) async =>
-                  false,
-            ),
-          ),
-        ),
-      );
-      expect(tester.takeException(), isNull);
-
-      // 控件存在：A−（text_decrease）与 A+（text_increase）各一。
-      expect(find.byIcon(Icons.text_decrease), findsOneWidget);
-      expect(find.byIcon(Icons.text_increase), findsOneWidget);
-
-      // 可见提示：两个按钮都包着 [Tooltip]；flutter test 宿主必为桌面平台，消息
-      // 必须附带「Ctrl+滚轮也可缩放」提示（dictionary_font_size_zoom_hint）。
-      final Iterable<String> tooltipMessages = tester
-          .widgetList<Tooltip>(glassUnwrapAll<Tooltip>(find.byType(Tooltip)))
-          .map((Tooltip w) => w.message)
-          .whereType<String>();
-      expect(
-        tooltipMessages
-            .where((String m) => m.contains(t.dictionary_font_size_zoom_hint))
-            .length,
-        2,
-        reason: '桌面上 A−/A+ 的 Tooltip 必须带 Ctrl+滚轮提示',
-      );
-
-      // 点按走 [DictionaryPopupWebViewState.zoomFontStep]：WebView 未挂载
-      // （无结果占位）时必须安全 no-op，不得抛异常。
-      await tester.tap(find.byIcon(Icons.text_increase));
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.text_decrease));
-      await tester.pump();
-      expect(tester.takeException(), isNull);
-    });
-
-    test('按钮接线：走 zoomFontStep（与滚轮同一路径）且桌面 Tooltip 附带滚轮提示', () {
-      // 点按必须经 zoomFontStep → __fushiPopupZoomStep（同夹紧 [8,72]、同持久化），
-      // 不得在 layer 里另算字号。
-      expect(layerSrc.contains('zoomFontStep(zoomIn: zoomIn)'), isTrue);
-      expect(layerSrc.contains('Icons.text_decrease'), isTrue);
-      expect(layerSrc.contains('Icons.text_increase'), isTrue);
-      // 可见提示（桌面平台附带 dictionary_font_size_zoom_hint）。BUG-1033 后气泡本体由
-      // FushiIconButton 统一提供，这里只负责把带 hint 的 message 交给它。
-      expect(layerSrc.contains('dictionary_font_size_zoom_hint'), isTrue);
-      expect(layerSrc.contains('tooltip: message'), isTrue);
-    });
+  test('「⋯」菜单里的字号 −/＋ 文案桌面上带 Ctrl+滚轮提示', () {
+    // flutter test 宿主必为桌面平台。
+    final Map<String, String> labels = popupHeadLabels();
+    expect(labels['fontDown'], contains(t.dictionary_font_size_zoom_hint));
+    expect(labels['fontUp'], contains(t.dictionary_font_size_zoom_hint));
   });
 
   /// BUG-1033 guard：嵌套查词弹出时 A−/A+ 的气泡不得自作主张冒出来。
@@ -195,26 +132,28 @@ void main() {
   /// （[kIconButtonTooltipHoverDelay]），同时把这里原本重复嵌套的两层 Tooltip 收成一层。
   group('BUG-1033：子弹窗落到光标下时 A−/A+ 不得立刻冒气泡', () {
     final String layerSrc = File(
-      'lib/src/pages/implementations/dictionary_popup_layer.dart',
+      'lib/src/pages/implementations/dictionary_popup_chrome.dart',
     ).readAsStringSync();
 
+    // 轻量排版引擎的弹窗没有网页词头，字号按钮画在兜底条里。
     Widget buildLayer() => buildTestApp(
-      SizedBox(
-        width: 320,
-        height: 240,
-        child: DictionaryPopupLayer(
-          result: null,
-          isSearching: false,
-          webViewKey: GlobalKey<DictionaryPopupWebViewState>(),
-          onDismiss: () {},
-          onClose: () {},
-          onTextSelected:
-              (String text, Rect rect, List<Object?> _, String __) {},
-          onLinkClick: (String query, Rect rect) {},
-          onMineEntry: (Map<String, String> fields) async =>
-              const MinePopupResult(),
-          onDuplicateCheck: (String expression, String reading, _) async =>
-              false,
+      Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 320,
+          child: DictionaryPopupFallbackBar(
+            chrome: PopupChromeBridge(
+              onClose: () {},
+              onBack: null,
+              history: null,
+              onOpenSettings: null,
+              actionsOf: null,
+              actionsListenable: null,
+              miningTargetSwitch: false,
+            ),
+            mobile: false,
+            onZoom: ({required bool zoomIn}) {},
+          ),
         ),
       ),
     );
@@ -286,7 +225,7 @@ void main() {
     });
 
     test('源码守卫：气泡悬停延迟收口在 FushiIconButton 唯一出口', () {
-      // popup layer 不得再自建 Tooltip（重复嵌套会把 hint 挡掉）。
+      // 兜底条不得再自建 Tooltip（重复嵌套会把 hint 挡掉）。
       expect(
         layerSrc.contains('Tooltip('),
         isFalse,

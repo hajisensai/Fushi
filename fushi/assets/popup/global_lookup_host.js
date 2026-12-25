@@ -754,13 +754,18 @@
         // events so it is always clickable even over the card content. Monochrome
         // Segoe glyph to match the overlay icon-font override; dark variant keyed
         // off the shell data-theme (same as the shadow variant above).
+        // 与词条头那一行的按钮对齐：同样 32×32、行高 48 里居中（popup.css 给它让出右边 44px）。
         '.global-lookup-frame-shell .global-lookup-close{' +
-        'position:absolute;top:2px;right:6px;z-index:5;' +
-        'width:22px;height:22px;line-height:22px;text-align:center;' +
+        'position:absolute;top:8px;right:8px;z-index:5;' +
+        'width:32px;height:32px;line-height:32px;text-align:center;' +
         'font-family:"Segoe UI Symbol","Segoe UI",sans-serif;' +
-        'font-size:17px;cursor:pointer;pointer-events:auto;' +
-        'color:rgba(60,60,67,0.6);border-radius:11px;' +
+        'font-size:20px;cursor:pointer;pointer-events:auto;' +
+        'color:rgba(60,60,67,0.6);border-radius:16px;' +
         'transition:background-color 120ms ease-out, color 120ms ease-out;}' +
+        // 开着窗口标题条（拖动 / 钉住）时，关闭跟着上移到标题条里。
+        '.global-lookup-frame-shell[data-window-controls] .global-lookup-close{' +
+        'top:2px;right:6px;width:22px;height:22px;line-height:22px;' +
+        'font-size:17px;border-radius:11px;}' +
         '.global-lookup-frame-shell .global-lookup-close:hover{' +
         'background:rgba(120,120,128,0.16);color:rgba(60,60,67,0.9);}' +
         '.global-lookup-frame-shell[data-theme="dark"] .global-lookup-close{' +
@@ -1103,6 +1108,7 @@
       if (record.handle) {
         record.handle.style.display = 'none';
         record.pin.style.display = 'none';
+        shell.removeAttribute('data-window-controls');
         iframe.style.marginTop = '0';
         iframe.style.height = '100%';
         resetCardPosition(record);
@@ -1154,6 +1160,7 @@
       record.handle = handle;
       record.pin = pin;
     }
+    shell.setAttribute('data-window-controls', '');
     record.handle.style.display = '';
     record.handle.title = windowControls.drag;
     record.pin.style.display = '';

@@ -202,7 +202,8 @@ void main() {
       );
     });
 
-    test('分列参数与查词弹窗同值', () {
+    // 弹窗的词典是分隔线相隔的一整面，卡片面仍是一张张卡，行距 / 列距各自定。
+    test('每列最小宽度与查词弹窗同值', () {
       expect(
         kSrsDefsLayoutScript,
         contains('MIN_COL = $kSrsDefsMinColumnWidth'),
@@ -212,20 +213,6 @@ void main() {
       expect(
         popup,
         contains('DICT_COLUMN_MIN_WIDTH = $kSrsDefsMinColumnWidth;'),
-      );
-      expect(
-        popup,
-        matches(
-          RegExp(r'function masonryGap\(\) \{[\s\S]{0,200}?return 6;\s*\}'),
-        ),
-      );
-      expect(
-        popup,
-        matches(
-          RegExp(
-            r'function masonryCollapsedRowGap\(\) \{[\s\S]{0,200}?return 4;\s*\}',
-          ),
-        ),
       );
     });
 

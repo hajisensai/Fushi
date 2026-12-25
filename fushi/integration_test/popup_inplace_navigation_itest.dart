@@ -8,7 +8,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, HomeTab;
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,13 +18,14 @@ import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
 /// 真 app 复测：查词弹窗内点交叉引用链接 = **原地跳转**（对齐 Hoshi Reader），
-/// 顶栏 ← → 在历史页间来回，回来时滚动位恢复。
+/// 词条头里的后退 / 前进在历史页间来回，回来时滚动位恢复。
 ///
 /// 路径：首页查词 tab → 生产 `_pushNestedPopup` 开「足」的弹窗（真 WebView）→ 把弹窗
 /// 滚到 300px → DOM `.click()` 词典正文里的 `?query=揚げ足` 链接（走真实 popup.js
 /// onclick → `onLinkClick` 桥 → mixin `navigatePopupInPlace`）→ 断言：栈深仍是 1、
-/// 同一个 WebView State、词头换成「揚げ足」、顶栏出现 ← →（← 可用 / → 置灰）→ 触发
-/// ← 的生产回调 → 词头回到「足」、scrollTop 回到 ≈300、→ 变可用。每一步抓真帧。
+/// 同一个 WebView State、词头换成「揚げ足」、词条头左边出现后退（还没有前进）→ 点后退
+/// （popup.js → `popupHostAction` 桥）→ 词头回到「足」、scrollTop 回到 ≈300、「⋯」里有
+/// 前进。每一步抓真帧。
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -72,11 +72,7 @@ void main() {
       "document.querySelectorAll('a.gloss-sc-a').length",
     );
     expect(links, greaterThan(0), reason: '释义里必须渲染出交叉引用链接');
-    expect(
-      find.byKey(const ValueKey<String>('popup_history_back')),
-      findsNothing,
-      reason: '还没跳过：顶栏不画 ← →',
-    );
+    expect(await _history(page), 'none', reason: '还没跳过：词条头不画后退');
 
     // 把弹窗滚到 300px（释义故意造得很长，滚得动）。
     final int scrollable = await _evalInt(
@@ -112,19 +108,10 @@ void main() {
       isTrue,
       reason: '还是同一个 WebView（不是新建一层）',
     );
-    final Finder backFinder = find.byKey(
-      const ValueKey<String>('popup_history_back'),
-    );
-    final Finder forwardFinder = find.byKey(
-      const ValueKey<String>('popup_history_forward'),
-    );
-    expect(backFinder, findsOneWidget, reason: '跳过之后顶栏出现 ←');
-    expect(forwardFinder, findsOneWidget);
-    expect(tester.widget<FushiIconButton>(backFinder).enabled, isTrue);
     expect(
-      tester.widget<FushiIconButton>(forwardFinder).enabled,
-      isFalse,
-      reason: '没有前进页：→ 置灰',
+      await _waitForHistory(tester, page, 'back'),
+      isTrue,
+      reason: '跳过之后词条头出现后退，还没有前进页',
     );
     final int scrollAfterNav = await _evalInt(
       page,
@@ -135,13 +122,13 @@ void main() {
     shot = await captureFlutterFrame(tester, '02-after-link-navigate');
     expect(shot.saved, isTrue);
 
-    // ③ ←：回到「足」，滚动位恢复到 300，→ 变可用。焦点驱动纪律禁坐标点击，这里
-    // 直接驱动按钮对外的生产回调（onTap 就是 ← 唯一出口）。
-    await tester.widget<FushiIconButton>(backFinder).onTap!();
+    // ③ 后退：回到「足」，滚动位恢复到 300，前进出现。DOM `.click()` 走按钮的生产 onclick
+    // → popupHostAction 桥 → 弹窗历史。
+    await _clickHead(page, '.head-back');
     expect(
       await _waitForExpression(tester, page, '足'),
       isTrue,
-      reason: '← 必须回到「足」',
+      reason: '后退必须回到「足」',
     );
     expect(page.debugPopupStackShape.depth, 1);
     int restored = -1;
@@ -157,23 +144,17 @@ void main() {
       reason: '回到历史页必须恢复离开时的滚动位（≈300）',
     );
     expect(
-      tester.widget<FushiIconButton>(backFinder).enabled,
-      isFalse,
-      reason: '回到栈底：← 置灰',
-    );
-    expect(
-      tester.widget<FushiIconButton>(forwardFinder).enabled,
+      await _waitForHistory(tester, page, 'forward'),
       isTrue,
-      reason: '有前进页：→ 可用',
+      reason: '回到栈底：后退收起，「⋯」里有前进',
     );
     shot = await captureFlutterFrame(tester, '03-after-back');
     expect(shot.saved, isTrue);
 
-    // ④ →：再到「揚げ足」。
-    await tester.widget<FushiIconButton>(forwardFinder).onTap!();
+    // ④ 前进：再到「揚げ足」。
+    await _clickHead(page, '[data-head-slot="forward"]');
     expect(await _waitForExpression(tester, page, '揚げ足'), isTrue);
-    expect(tester.widget<FushiIconButton>(forwardFinder).enabled, isFalse);
-    expect(tester.widget<FushiIconButton>(backFinder).enabled, isTrue);
+    expect(await _waitForHistory(tester, page, 'back'), isTrue);
     shot = await captureFlutterFrame(tester, '04-after-forward');
     expect(shot.saved, isTrue);
 
@@ -196,6 +177,36 @@ Future<bool> _waitForExpression(
     if (raw is String && raw.trim() == expression) return true;
   }
   return false;
+}
+
+/// 正在看的词条头给出的历史方向：none / back / forward / back+forward。
+Future<String> _history(HomeDictionarySearchDebug page) async {
+  final dynamic raw = await page.debugEvaluateTopPopup(
+    "(function(){var h=document.querySelector('.entry-header.is-active');"
+    "if(!h)return 'no-head';"
+    "var r=[];if(h.querySelector('.head-back'))r.push('back');"
+    "if(h.querySelector('[data-head-slot=\"forward\"]'))r.push('forward');"
+    "return r.join('+')||'none';})()",
+  );
+  return raw is String ? raw : '$raw';
+}
+
+Future<bool> _waitForHistory(
+  WidgetTester tester,
+  HomeDictionarySearchDebug page,
+  String expected,
+) async {
+  for (int i = 0; i < 40; i++) {
+    if (await _history(page) == expected) return true;
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+  return false;
+}
+
+Future<void> _clickHead(HomeDictionarySearchDebug page, String selector) async {
+  await page.debugEvaluateTopPopup(
+    "document.querySelector('.entry-header.is-active $selector').click(); true",
+  );
 }
 
 Future<int> _evalInt(HomeDictionarySearchDebug page, String source) async {

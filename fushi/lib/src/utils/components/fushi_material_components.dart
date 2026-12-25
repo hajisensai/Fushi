@@ -6411,9 +6411,7 @@ class FushiPopupSurface extends StatelessWidget {
   /// Apple 查词面板的材质底色：调用方传主题页面底（`colorScheme.surface` =
   /// systemGroupedBackground，深色是纯黑）或不传时，深色取浮层惯用的
   /// secondarySystemGroupedBackground（#1C1C1E，iOS 26 popover 的材质色），浅色取
-  /// systemGroupedBackground（#F2F2F7）——词典卡是压在面板上的半透明白填充
-  /// （popup.css `--fa-cell`，用户 2026-11-27「白卡也上材质」），面板若也是白，卡就
-  /// 读不出来。用户手动指定的词典底色（overrideDictionaryColor）原样尊重。
+  /// systemGroupedBackground（#F2F2F7）。用户手动指定的词典底色（overrideDictionaryColor）原样尊重。
   Color _applePanelColor(BuildContext context) {
     final Color? requested = color;
     if (requested == null ||

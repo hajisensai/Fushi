@@ -45,29 +45,17 @@ extension _ReaderCaret on _ReaderFushiPageState {
         focusedEditableText() == null) {
       _triggerShiftLookupAtLastPointer();
     }
-    // The popup header toolbar (sibling of the popup content). Down returns to
-    // the content caret; B/Escape dismiss the popup (ascend out of it). Left/
-    // Right/Enter fall through to the framework so the buttons traverse and
-    // activate natively (the global FushiFocusRing rings the focused one).
-    if (_popupHeaderScope.hasFocus) {
-      if (event is! KeyDownEvent) return KeyEventResult.ignored;
-      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-        _returnToPopupContent();
-        return KeyEventResult.handled;
-      }
-      // The header is the TOP of the popup — nothing is above it. Consume Up so
-      // focus stays on the header instead of the directional fallback wrapping
-      // to another button (or, in any scope edge case, escaping and stranding
-      // the hidden caret). Mirrors the bottom bar handling its Up explicitly.
-      if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-        return KeyEventResult.handled;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.gameButtonB ||
-          event.logicalKey == LogicalKeyboardKey.escape) {
-        unawaited(_caretDismissOrExit()); // popup surface → dismissTopPopup()
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
+    // The popup's header row (drawn by popup.js inside the popup). It is the TOP
+    // of the popup: Up stays put, Down returns to the content caret, B/Escape
+    // close an open "More" menu first and then the popup. Anything else keeps
+    // bubbling, as it would from a focused button.
+    if (_popupHeadActive) {
+      final String? command = event is KeyUpEvent
+          ? null
+          : _popupHeadCommandForKey(event.logicalKey);
+      if (command == null) return KeyEventResult.ignored;
+      unawaited(_drivePopupHead(command));
+      return KeyEventResult.handled;
     }
 
     // TODO-700 T8: the bottom chrome bar is excluded from focus traversal
@@ -451,25 +439,20 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// Returns true when consumed; false lets the GamepadService apply its
   /// directional-focus / activate / global-back fallback.
   bool _handleGamepadButton(GamepadButton button) {
-    // Popup header toolbar (sibling of the popup content). Down → content caret;
-    // B → dismiss the popup. Left/Right/A fall through (return false) so the
-    // GamepadService traverses the buttons and activates the focused one.
-    if (_popupHeaderScope.hasFocus) {
-      if (button == GamepadButton.dpadDown) {
-        _returnToPopupContent();
-        return true;
-      }
-      // Header is the top of the popup — consume Up so focus stays here (don't
-      // let the directional fallback in gamepadMoveFocusInDirection wrap to
-      // another button or escape the scope and strand the hidden caret).
-      if (button == GamepadButton.dpadUp) {
-        return true;
-      }
-      if (button == GamepadButton.b) {
-        unawaited(_caretDismissOrExit());
-        return true;
-      }
-      return false;
+    // Popup header row — same routing as the keyboard path.
+    if (_popupHeadActive) {
+      final String? command = switch (button) {
+        GamepadButton.dpadLeft => 'left',
+        GamepadButton.dpadRight => 'right',
+        GamepadButton.dpadUp => 'up',
+        GamepadButton.dpadDown => 'down',
+        GamepadButton.a => 'activate',
+        GamepadButton.b => 'back',
+        _ => null,
+      };
+      if (command == null) return false;
+      unawaited(_drivePopupHead(command));
+      return true;
     }
     // TODO-700 T8: the bottom chrome bar is excluded from focus traversal, so
     // `_chromeFocusScope.hasFocus` is permanently false here too. The old
@@ -1030,35 +1013,69 @@ extension _ReaderCaret on _ReaderFushiPageState {
     }
   }
 
-  /// Move focus from the popup content caret UP to the Flutter header toolbar
-  /// (sibling layer). Called when the caret is at the top of the popup content
-  /// and Up is pressed. Hides the popup caret ring so the header's standard
-  /// FushiFocusRing is the single indicator. No-op (focus stays on content) if
-  /// the header has no focusable button.
-  void _focusPopupHeader() {
-    if (!mounted || _caretSurface != CaretSurface.popup) return;
-    // The header toolbar exists only on the bottom popup (index 0, see
-    // base_source_page._buildPopupLayer). When the caret is on a deeper
-    // sub-lookup popup there is no header for it — don't grab the (occluded)
-    // bottom popup's toolbar; Up at the top simply blocks.
-    if (_caretTopVisiblePopupIndex != 0) return;
-    _popupHeaderScope.requestFocus();
-    if (_popupHeaderScope.nextFocus()) {
-      _caretTopPopupState
-          ?.caretExit(); // header owns focus → hide the popup caret ring
-    } else {
-      _focusNode.requestFocus(); // nothing focusable in the header — undo
-    }
+  /// The gamepad / arrow-key focus sits on the header row of the popup the caret
+  /// is on. Every popup layer has its own header row, so ownership is per layer:
+  /// once that layer stops being the caret's popup the flag no longer holds.
+  bool get _popupHeadActive =>
+      _caretSurface == CaretSurface.popup &&
+      _popupHeadOwner != null &&
+      identical(_popupHeadOwner, _caretTopPopupState);
+
+  /// `fushiPopupHeadNav` command for a key while the header row has the focus.
+  String? _popupHeadCommandForKey(LogicalKeyboardKey key) => switch (key) {
+    LogicalKeyboardKey.arrowLeft => 'left',
+    LogicalKeyboardKey.arrowRight => 'right',
+    LogicalKeyboardKey.arrowUp => 'up',
+    LogicalKeyboardKey.arrowDown => 'down',
+    LogicalKeyboardKey.enter ||
+    LogicalKeyboardKey.numpadEnter ||
+    LogicalKeyboardKey.select ||
+    LogicalKeyboardKey.space ||
+    LogicalKeyboardKey.gameButtonA => 'activate',
+    LogicalKeyboardKey.gameButtonB || LogicalKeyboardKey.escape => 'back',
+    _ => null,
+  };
+
+  /// Move focus from the popup content caret UP to the header row. Called when
+  /// the caret is at the top of the popup content and Up is pressed. Hides the
+  /// popup caret ring so the header's focus ring is the single indicator. No-op
+  /// (the caret stays on the content) when the popup has no header row.
+  Future<void> _focusPopupHeader() async {
+    final DictionaryPopupWebViewState? popup = _caretTopPopupState;
+    if (popup == null || _caretSurface != CaretSurface.popup) return;
+    if (await popup.headNav('enter') != 'head') return;
+    if (!mounted || !identical(popup, _caretTopPopupState)) return;
+    _popupHeadOwner = popup;
+    popup.caretExit();
   }
 
-  /// Move focus from the header toolbar back DOWN to the popup content caret
-  /// (sibling layer). Re-shows the popup caret ring at its remembered position.
-  void _returnToPopupContent() {
-    if (!mounted || _caretSurface != CaretSurface.popup) return;
-    _focusNode.requestFocus(); // take Flutter focus off the header buttons
-    unawaited(
-      _caretTopPopupState?.caretEnter(),
-    ); // re-show + re-place the popup caret
+  /// Forget the header focus without moving the caret (the popup closed or its
+  /// content was replaced). The warm popup WebView is reused by the next lookup,
+  /// so the ring must not survive into it.
+  void _releasePopupHead() {
+    final DictionaryPopupWebViewState? popup = _popupHeadOwner;
+    if (popup == null) return;
+    _popupHeadOwner = null;
+    unawaited(popup.headNav('exit'));
+  }
+
+  /// Drive the header row. It hands the focus back ('content') when Down leaves
+  /// it (re-shows the caret ring at its remembered position) or when Back is
+  /// pressed with no menu open (dismisses the popup layer).
+  Future<void> _drivePopupHead(String command) async {
+    final DictionaryPopupWebViewState? popup = _popupHeadOwner;
+    if (popup == null) return;
+    final String status = await popup.headNav(command);
+    if (status == 'head' || !mounted || !identical(popup, _popupHeadOwner)) {
+      return;
+    }
+    _popupHeadOwner = null;
+    if (_caretSurface != CaretSurface.popup) return;
+    if (command == 'back') {
+      await _caretDismissOrExit(); // popup surface → dismissTopPopup()
+    } else if (identical(popup, _caretTopPopupState)) {
+      await popup.caretEnter(); // re-show + re-place the popup caret
+    }
   }
 
   /// Drive one cursor move on the active surface. On the reader, a paged
@@ -1075,7 +1092,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       // bottom bar, but upward). Only 'up' promotes; left/right/down that block
       // simply stay put.
       if (status == 'blocked' && physicalDir == 'up') {
-        _focusPopupHeader();
+        await _focusPopupHeader();
       }
       return;
     }

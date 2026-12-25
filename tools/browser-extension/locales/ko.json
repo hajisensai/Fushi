@@ -596,5 +596,15 @@
   "popup_nav_next_entry": "다음 표제어",
   "popup_nav_top": "맨 위로",
   "popup_nav_bottom": "맨 아래로",
-  "popup_nav_more": "이동 버튼 더 보기"
+  "popup_nav_more": "이동 버튼 더 보기",
+  "popup_header_button_favorite": "Favorite",
+  "popup_header_button_srs": "Review status",
+  "popup_header_button_open_anki": "Open in Anki",
+  "popup_header_button_copy_sentence": "Copy current sentence",
+  "popup_header_button_cross_app_audio": "Adjust sentence audio",
+  "popup_header_button_sentence_edit": "Edit sentence, then mine",
+  "popup_header_button_advanced": "Advanced mining",
+  "popup_header_button_toc": "목차",
+  "popup_header_button_find": "Search definitions",
+  "popup_header_button_more": "More"
 }

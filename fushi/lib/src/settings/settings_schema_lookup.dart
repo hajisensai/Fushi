@@ -215,7 +215,7 @@ SettingsSwitchItem _popupBottomDockedModuleSwitch(ModuleId module) {
 /// 「查词弹窗」子页：弹窗盒子本身的尺寸、停靠位置、滚动方式与关闭手势。原来是
 /// 查词页末尾一个十九项的折叠分区，用户找不到；拆成四个小分区放进子页后，外层只
 /// 留一行入口。app 外查词窗与防截屏只在桌面有，归页面顶层的「应用外查词」。
-SettingsDestination _buildLookupPopupDestination() {
+SettingsDestination buildLookupPopupDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.lookup,
     title: t.settings_lookup_popup_title,
@@ -1026,7 +1026,7 @@ SettingsDestination buildLookupDestination() {
             title: t.settings_lookup_popup_title,
             subtitle: t.settings_lookup_popup_summary,
             icon: FushiIcons.pictureInPicture,
-            child: _buildLookupPopupDestination,
+            child: buildLookupPopupDestination,
           ),
         ],
       ),

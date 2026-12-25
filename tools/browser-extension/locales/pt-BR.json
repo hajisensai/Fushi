@@ -596,5 +596,15 @@
   "popup_nav_next_entry": "Next entry",
   "popup_nav_top": "Go to top",
   "popup_nav_bottom": "Go to bottom",
-  "popup_nav_more": "More jump buttons"
+  "popup_nav_more": "More jump buttons",
+  "popup_header_button_favorite": "Favorite",
+  "popup_header_button_srs": "Review status",
+  "popup_header_button_open_anki": "Open in Anki",
+  "popup_header_button_copy_sentence": "Copy current sentence",
+  "popup_header_button_cross_app_audio": "Adjust sentence audio",
+  "popup_header_button_sentence_edit": "Edit sentence, then mine",
+  "popup_header_button_advanced": "Advanced mining",
+  "popup_header_button_toc": "Sumário",
+  "popup_header_button_find": "Search definitions",
+  "popup_header_button_more": "More"
 }

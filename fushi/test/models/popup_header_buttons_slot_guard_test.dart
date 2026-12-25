@@ -6,6 +6,8 @@ import 'package:fushi/src/models/popup_header_buttons.dart';
 /// 词条头按钮的「模型 ↔ popup.js」对齐守卫：[PopupHeaderButton] 里登记的每颗内置按钮，
 /// popup.js 的 createEntryHeader 都必须用同名槽位 `addHeaderSlot('<wire>', …)` 登记，
 /// 否则设置里排得出、弹窗里却画不出（或反过来 popup.js 多出一颗设置里管不到的按钮）。
+/// 宿主执行的动作（[PopupHeaderButton.hostAction]）反过来：popup.js 不得登记，由宿主经
+/// `fushiSetHostChrome` 声明，每一颗都要有宿主真的给。
 /// 「复制当前句」的宿主桥（JS 处理器、门控、回调接线）也在这里钉死。
 void main() {
   final String js = File('assets/popup/popup.js').readAsStringSync();
@@ -18,9 +20,30 @@ void main() {
         m.group(1)!,
     };
     final Set<String> inModel = <String>{
-      for (final PopupHeaderButton b in PopupHeaderButton.values) b.wire,
+      for (final PopupHeaderButton b in PopupHeaderButton.values)
+        if (!b.hostAction) b.wire,
     };
     expect(inJs, inModel);
+  });
+
+  test('每颗宿主动作都有宿主声明', () {
+    const List<String> hosts = <String>[
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+      'lib/src/pages/implementations/video_fushi_page.dart',
+      'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/pages/implementations/dictionary_popup_webview.dart',
+    ];
+    final String code = <String>[
+      for (final String path in hosts) File(path).readAsStringSync(),
+    ].join('\n');
+    for (final PopupHeaderButton b in PopupHeaderButton.values) {
+      if (!b.hostAction) continue;
+      expect(
+        code,
+        contains('slot: PopupHeaderButton.${b.name}'),
+        reason: '没有宿主给 ${b.wire}：设置里排得出、弹窗里永远画不出',
+      );
+    }
   });
 
   test('复制当前句：门控 / 桥名 / 宿主回调三处对齐', () {

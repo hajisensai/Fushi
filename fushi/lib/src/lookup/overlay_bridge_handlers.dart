@@ -137,7 +137,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.hostInputToken ||
     PopupBridge.popupZoomFont ||
     PopupBridge.scrolledToBottom ||
-    PopupBridge.popupScrolledUnder ||
+    PopupBridge.popupHostAction ||
     PopupBridge.popupHostScroll ||
     PopupBridge.popupSelectionChanged ||
     PopupBridge.popupContentResized ||

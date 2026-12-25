@@ -36,6 +36,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/pages/implementations/lookup_popup_settings_route.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
@@ -378,7 +379,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   @protected
   void onDismissBarrierTap(Offset globalPos) => clearDictionaryResult();
 
-  Widget? buildPopupAudioControls() => null;
+  /// 第 [index] 层弹窗的词头行 / 「⋯」里由本页执行的动作（收藏当前句、重播……）。默认没有；
+  /// 只有顶层（0）对应正文里的那一句，嵌套层应返回 null。
+  @protected
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      null;
+
+  /// [popupHostActionsFor] 的状态来源：通知一次弹窗重取一次。
+  @protected
+  Listenable? get popupHostActionsListenable => null;
 
   /// Handles leaving a source page. All sources should
   /// use this and wrap their [build] function with a [PopScope].
@@ -1306,7 +1315,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             onHostToken: onDictionaryPopupInputToken,
           );
         },
-        headerWidget: index == 0 ? buildPopupAudioControls() : null,
+        hostActions: popupHostActionsFor(index),
+        hostActionsListenable: popupHostActionsListenable,
+        onOpenSettings: _popupSettingsOpener(item.webViewKey),
         topBarScale: dictionaryPopupTopBarScale(
           appUiScale: appModel.popupDictionary.popupUiScale,
           dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
@@ -1492,6 +1503,23 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         );
       }
     }
+  }
+
+  /// 「⋯」底部的「弹窗设置」：弹窗停靠到屏外期间推设置页，回来后按新设置重画。没有
+  /// Navigator 可推的宿主（悬浮歌词的根 builder）为 null，菜单里就没有这一行。
+  VoidCallback? _popupSettingsOpener(
+    GlobalKey<DictionaryPopupRealmState> webViewKey,
+  ) => Navigator.maybeOf(context) == null
+      ? null
+      : () => unawaited(_openPopupSettings(webViewKey));
+
+  Future<void> _openPopupSettings(
+    GlobalKey<DictionaryPopupRealmState> webViewKey,
+  ) async {
+    await runWithLookupPopupHidden<void>(
+      () => pushLookupPopupSettingsPage(context),
+    );
+    if (mounted) webViewKey.webViewState?.reapplySettings();
   }
 
   /// 「高级制卡」：弹窗点某词条的「高级制卡」→ 弹 **app 原生顶层对话框**

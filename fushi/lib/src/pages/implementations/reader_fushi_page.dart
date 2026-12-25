@@ -67,14 +67,13 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButton;
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, deriveSurfaceRolesFrom;
 import 'package:fushi/src/models/fushi_reader_palette.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
-    show
-        DictionaryPopupToolGroup,
-        dictionaryPopupTopActionConstraints,
-        kDictionaryPopupTopActionIconSize;
+    show DictionaryPopupHostAction, DictionaryPopupHostGlyph;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
     show
         DictionaryPopupInputSpec,
@@ -2283,13 +2282,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     debugLabel: 'readerChrome',
   );
 
-  // The dictionary popup's Flutter header toolbar (favourite / replay / play /
-  // play-from-cue) is a sibling layer of the popup WebView content, reached by
-  // Up at the top of the content — exactly like the reader bottom bar relative
-  // to the reading content. Its own scope so focus can move into it and back.
-  final FocusScopeNode _popupHeaderScope = FocusScopeNode(
-    debugLabel: 'popupHeader',
-  );
+  /// 手柄 / 方向键的焦点此刻停在哪一层弹窗的词头行（或它的「⋯」菜单）里；null = 不在。那一行
+  /// 画在弹窗网页里，Flutter 焦点始终留在 [_focusNode]，按键由本页转给
+  /// `DictionaryPopupWebViewState.headNav`。
+  DictionaryPopupWebViewState? _popupHeadOwner;
 
   // The char-level dictionary reading-cursor state machine, owned by the shared
   // [DictionaryCaretController] (TODO-387) so video / home / standalone-window
@@ -3634,7 +3630,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }
     _focusNode.dispose();
     _chromeFocusScope.dispose();
-    _popupHeaderScope.dispose();
     unawaited(setScreenWakelock(enable: false, source: 'reader dispose'));
     super.dispose();
   }
@@ -5007,6 +5002,7 @@ $liveConfigJs
   @override
   void onAllPopupsDismissed() {
     if (!mounted) return;
+    _releasePopupHead();
 
     // TODO-270 F/G：整条查词浮层栈关闭 = 一次「查词会话」结束，丢弃未制卡的多句
     // 草稿（避免下次查词带着上次没用掉的累积句）。制卡成功已在 onMineFromPopup
@@ -5094,7 +5090,10 @@ $liveConfigJs
   /// remains: keep the cursor on the popup surface, follow it to the new top, and
   /// re-measure its ring.
   @override
-  void onDictionaryStackChanged() => _caret.onDictionaryStackChanged();
+  void onDictionaryStackChanged() {
+    _releasePopupHead();
+    _caret.onDictionaryStackChanged();
+  }
 
   /// Hand the char-level cursor to the freshly rendered top popup when in cursor
   /// mode. Pure-touch users (surface == none) are unaffected. The controller
@@ -5103,6 +5102,8 @@ $liveConfigJs
   /// ([_ReaderControllerLookupTarget.enterResult]).
   @override
   void onDictionaryPopupRendered(int index) {
+    // 换了内容：词头行是新画的，焦点回到正文（下面把光标交给它）。
+    _releasePopupHead();
     if (!(_controllerLookupTarget?.holdsCursorInText ?? false)) {
       _caret.onDictionaryPopupRendered(index);
     }
@@ -5463,107 +5464,68 @@ $liveConfigJs
     return readerColorToCssRgba(c);
   }
 
+  /// 弹窗词头行 / 「⋯」里由阅读器执行的动作：收藏本句；有声书另加重播、播放 / 暂停、从本句
+  /// 播放。只有根弹窗对应正文里的这一句。
   @override
-  Widget? buildPopupAudioControls() {
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      index == 0 ? _readerPopupHostActions : null;
+
+  /// 播放状态、本句 cue 变化时弹窗跟着更新。
+  @override
+  Listenable? get popupHostActionsListenable => _popupAudioController;
+
+  AudiobookPlayerController? get _popupAudioController {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
-    final bool hasAudio = ctrl != null && ctrl.chapterCueCount > 0;
+    return ctrl != null && ctrl.chapterCueCount > 0 ? ctrl : null;
+  }
 
-    Widget buildRow(ThemeData theme) {
-      final AudioCue? cue = _audiobook.lookupCue;
-      final bool hasCue = cue != null;
-      // 用户 10-09：顶栏按钮统一尺寸——每颗都用 [dictionaryPopupTopActionConstraints]
-      // （与左簇 A−/A+、右簇关闭同一个命中盒、同一个 [kDictionaryPopupTopActionIconSize]
-      // 图标，BUG-3412），不再各自 padding 凑大小。
-      // 整条顶栏（含本 header）的界面大小 / 词典字号缩放由 [DictionaryPopupLayer] 统一
-      // 处理（topBarScale），这里不再套 ReaderChromeScaler：只缩 header 不缩两侧，
-      // 中间的收藏按钮就和两侧大小不一。高度贴住按钮（不再额外 48 高 + 上下留白，
-      // 「额头太高」）。
-      final BoxConstraints actionBox = dictionaryPopupTopActionConstraints();
-      // BUG-826：窄宽下顶栏只给 header 有界宽度；音频行是固定尺寸按钮，用 [FittedBox]
-      // (`scaleDown`) 把整行等比缩小到刚好放下——绝不横向溢出/裁切，也不重叠。
-      return FittedBox(
-        fit: BoxFit.scaleDown,
-        child: DictionaryPopupToolGroup(
-          children: [
-            FushiIconButton(
-              icon: _mining.currentSentenceFavorited
-                  ? Icons.star
-                  : Icons.star_border,
-              size: kDictionaryPopupTopActionIconSize,
-              enabledColor: _mining.currentSentenceFavorited
-                  ? theme.colorScheme.primary
-                  : null,
-              onTap: _toggleFavoriteSentence,
-              tooltip: t.action_favorite,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-            ),
-            if (hasAudio) ...[
-              FushiIconButton(
-                icon: Icons.replay_outlined,
-                size: kDictionaryPopupTopActionIconSize,
-                onTap: hasCue
-                    ? () {
-                        final AudioCue? cue = _audiobook.lookupCue;
-                        if (cue == null) return;
-                        ctrl.playCueOnce(cue);
-                      }
-                    : null,
-                tooltip: t.repeat_cue,
-                constraints: actionBox,
-                padding: EdgeInsets.zero,
-              ),
-              FushiIconButton(
-                icon: ctrl.isPlaying
-                    ? Icons.pause_outlined
-                    : Icons.play_arrow_outlined,
-                size: kDictionaryPopupTopActionIconSize,
-                onTap: ctrl.togglePlayPause,
-                tooltip: ctrl.isPlaying ? t.pause : t.play,
-                constraints: actionBox,
-                padding: EdgeInsets.zero,
-              ),
-              FushiIconButton(
-                icon: Icons.play_circle_outline,
-                size: kDictionaryPopupTopActionIconSize,
-                onTap: hasCue
-                    ? () {
-                        final AudioCue? cue = _audiobook.lookupCue;
-                        if (cue == null) return;
-                        ctrl.playCueAndContinue(cue);
-                        clearDictionaryResult();
-                      }
-                    : null,
-                tooltip: t.play_from_cue,
-                constraints: actionBox,
-                padding: EdgeInsets.zero,
-              ),
-              // TODO-954：导出片段入口已从查词弹窗 header 迁到「文字选区右键菜单」
-              // （Windows Flutter 菜单 / 移动端原生 ContextMenu），见
-              // chrome.part.dart `_showReaderTextContextMenu` 与 webview.part.dart。
-            ],
-          ],
-        ),
-      );
-    }
-
-    // Own focus scope so the gamepad can move focus into the header (Up from the
-    // popup content top) and the buttons traverse with Left/Right. The node is a
-    // State field (stable across rebuilds); only the index==0 popup gets a
-    // header, so exactly one widget ever uses this node at a time.
-    if (!hasAudio) {
-      return FocusScope(
-        node: _popupHeaderScope,
-        child: Builder(builder: (context) => buildRow(Theme.of(context))),
-      );
-    }
-    return FocusScope(
-      node: _popupHeaderScope,
-      child: ListenableBuilder(
-        listenable: ctrl,
-        builder: (context, _) => buildRow(Theme.of(context)),
+  List<DictionaryPopupHostAction> _readerPopupHostActions() {
+    final AudiobookPlayerController? ctrl = _popupAudioController;
+    final bool hasCue = _audiobook.lookupCue != null;
+    final bool favorited = _mining.currentSentenceFavorited;
+    return <DictionaryPopupHostAction>[
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.favoriteSentence,
+        glyph: favorited
+            ? DictionaryPopupHostGlyph.sentenceFavorited
+            : DictionaryPopupHostGlyph.sentenceFavorite,
+        label: t.popup_header_button_favorite_sentence,
+        active: favorited,
+        onTap: _toggleFavoriteSentence,
       ),
-    );
+      if (ctrl != null) ...<DictionaryPopupHostAction>[
+        DictionaryPopupHostAction(
+          slot: PopupHeaderButton.replaySentence,
+          glyph: DictionaryPopupHostGlyph.replay,
+          label: t.popup_header_button_replay,
+          enabled: hasCue,
+          onTap: () {
+            final AudioCue? cue = _audiobook.lookupCue;
+            if (cue != null) ctrl.playCueOnce(cue);
+          },
+        ),
+        DictionaryPopupHostAction(
+          slot: PopupHeaderButton.playPause,
+          glyph: ctrl.isPlaying
+              ? DictionaryPopupHostGlyph.pause
+              : DictionaryPopupHostGlyph.play,
+          label: ctrl.isPlaying ? t.pause : t.play,
+          onTap: ctrl.togglePlayPause,
+        ),
+        DictionaryPopupHostAction(
+          slot: PopupHeaderButton.playFromSentence,
+          glyph: DictionaryPopupHostGlyph.playFrom,
+          label: t.popup_header_button_play_from,
+          enabled: hasCue,
+          onTap: () {
+            final AudioCue? cue = _audiobook.lookupCue;
+            if (cue == null) return;
+            ctrl.playCueAndContinue(cue);
+            clearDictionaryResult();
+          },
+        ),
+      ],
+    ];
   }
 
   // ── Helpers ───────────────────────────────────────────────────────

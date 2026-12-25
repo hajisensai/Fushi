@@ -658,15 +658,8 @@ void main() {
             ).declarationCode('_buildCategoryTile')
           : _withoutSharedComponentNames(fileSource);
       for (final String banned in entry.value) {
-        // scrolled-under 是专用状态装饰；仅豁免该类唯一一处 BoxDecoration，
-        // 其它类与其它裸原语仍受同一门约束（对应 popup_header_divider 守卫）。
-        final String checkedSource =
-            entry.key.endsWith('dictionary_popup_layer.dart') &&
-                banned == 'BoxDecoration('
-            ? _withoutPopupScrolledUnderDecoration(source)
-            : source;
         expect(
-          _containsMigratedBan(checkedSource, banned),
+          _containsMigratedBan(source, banned),
           isFalse,
           reason: '${entry.key} still contains $banned',
         );
@@ -2852,7 +2845,6 @@ class AnotherPopupPart {
     final DartSource readerAst = DartSource.library(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     );
-    final String sentenceActionBar = _astLocalFn(readerAst, 'buildRow');
     final String lyricsHint = readerAst.typeCode('ReaderLyricsModeHintDialog');
     final String lyricsFlow = readerAst.declarationCode(
       '_showLyricsModeHintIfNeeded',
@@ -2880,16 +2872,6 @@ class AnotherPopupPart {
     }
     expect(lyricsHint, contains('FushiDialogFrame('));
     expect(lyricsHint, contains('FushiModalSheetFrame('));
-    // 2026-10-09（#2019）：查词弹窗顶栏按钮统一尺寸——header 里的按钮不再各自
-    // 用 tokens.spacing 凑 padding / 间距，而是取顶栏共享命中盒
-    // [dictionaryPopupTopActionConstraints]（与左右两簇同一个来源），间距交给
-    // [DictionaryPopupToolGroup]。守卫意图不变：不许手写魔数间距。
-    expect(
-      sentenceActionBar,
-      contains('dictionaryPopupTopActionConstraints()'),
-    );
-    expect(sentenceActionBar, contains('DictionaryPopupToolGroup('));
-    expect(sentenceActionBar, isNot(contains('const SizedBox(width: 8)')));
   });
 
   test('audiobook import dialogs use shared M3E dialog chrome', () {
@@ -4139,23 +4121,6 @@ class AnotherPopupPart {
       expect(dialogSource, isNot(contains('adaptiveAlertDialog(')));
     }
   });
-
-  test('reader popup audio controls use shared M3E micro spacing tokens', () {
-    final String popupAudio = DartSource.library(
-      'lib/src/pages/implementations/reader_fushi_page.dart',
-    ).declarationCode('buildPopupAudioControls');
-
-    // 2026-10-09（#2019）：按钮尺寸与间距取顶栏共享来源（命中盒
-    // [dictionaryPopupTopActionConstraints] + [DictionaryPopupToolGroup]），
-    // 整条顶栏的缩放由 DictionaryPopupLayer.topBarScale 统一处理；仍不许手写魔数。
-    expect(popupAudio, contains('dictionaryPopupTopActionConstraints()'));
-    expect(popupAudio, contains('DictionaryPopupToolGroup('));
-    expect(popupAudio, isNot(contains('SizedBox(width: 8)')));
-    expect(
-      popupAudio,
-      isNot(contains('padding: const EdgeInsets.symmetric(vertical: 2)')),
-    );
-  });
 }
 
 /// Constructor bans are identifier calls, not suffix text: AnimatedContainer
@@ -4174,26 +4139,6 @@ bool _containsMigratedBan(String source, String banned) {
     );
   }
   return source.contains(banned);
-}
-
-String _withoutPopupScrolledUnderDecoration(String source) {
-  final String code = maskCommentsAndStrings(source);
-  final String owner = methodBody(code, 'class _PopupScrolledUnderBar');
-  final List<RegExpMatch> decorations = identifierCall(
-    'BoxDecoration',
-  ).allMatches(owner).toList();
-  expect(
-    decorations,
-    hasLength(1),
-    reason: 'scrolled-under owns exactly one state decoration',
-  );
-  final RegExpMatch decoration = decorations.single;
-  final int ownerStart = code.indexOf(owner);
-  return source.replaceRange(
-    ownerStart + decoration.start,
-    ownerStart + decoration.end,
-    'PopupScrolledUnderDecoration(',
-  );
 }
 
 String _withoutSharedComponentNames(String source) {

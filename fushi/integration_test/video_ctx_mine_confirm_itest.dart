@@ -114,7 +114,7 @@ JSON.stringify((() => {
     mineDisabled: b ? !!b.disabled : null,
     mineOnclickType: b ? typeof b.onclick : null,
     mining: b ? (b.dataset.mining || '') : null,
-    adjustButton: !!root.querySelector('.ctx-adjust-button'),
+    adjustButton: !!root.querySelector('[data-head-slot=advanced]'),
     ctxEnabled: !!window.advancedMiningEnabled,
     ready: document.readyState,
   };
@@ -297,7 +297,7 @@ void main() {
       // ── 点「高级制卡」（真走 openAdvancedMining 桥）────────────────────
       final int logBefore = ErrorLogService.instance.entries.length;
       await popup.debugEval(
-        "(function(){var b=document.querySelector('.ctx-adjust-button');"
+        "(function(){var b=document.querySelector('[data-head-slot=advanced]');"
         "if(!b)return 'no-button';b.click();return 'clicked';})()",
       );
       for (int i = 0; i < 40 && !_dialogMounted(); i++) {

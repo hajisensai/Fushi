@@ -353,9 +353,7 @@ void main() {
       required LogicalKeyboardKey key,
     }) async {
       final List<String> tokens = <String>[];
-      final FocusNode headerButton = FocusNode(debugLabel: 'headerButton');
       final FocusNode body = FocusNode(debugLabel: 'webViewFocusNode');
-      addTearDown(headerButton.dispose);
       addTearDown(body.dispose);
       await tester.pumpWidget(
         MaterialApp(
@@ -375,10 +373,7 @@ void main() {
                   keyTokens: <String>['ArrowLeft', 'ArrowRight', 'Escape'],
                 ),
                 onHostInputToken: tokens.add,
-                headerWidget: Focus(
-                  focusNode: headerButton,
-                  child: const SizedBox(width: 24, height: 24),
-                ),
+                onClose: () {},
                 overlayWidget: Focus(
                   focusNode: body,
                   child: const SizedBox.shrink(),
@@ -387,6 +382,10 @@ void main() {
             ),
           ),
         ),
+      );
+      // 兜底条里真实的关闭按钮持焦。
+      final FocusNode headerButton = Focus.of(
+        tester.element(find.byIcon(Icons.close)),
       );
       (focusHeader ? headerButton : body).requestFocus();
       await tester.pump();

@@ -84,12 +84,16 @@ const shown = () => [...root().querySelectorAll('.fushi-nav-btn')]
 const off = () => [...root().querySelectorAll('.fushi-nav-btn[aria-disabled="true"]')].map((b) => b.dataset.nav);
 const groups = () => [...root().querySelectorAll('.glossary-section > .category-body > .glossary-group')];
 const entries = () => [...root().querySelectorAll('.entry')];
-const settle = async () => { // 平滑滚动停稳
+// 平滑滚动停稳。按帧数而不是墙钟判：机器忙的时候滚动和这里一起停帧，不会把卡顿当成停稳。
+const settle = async () => {
   let last = -1; let same = 0;
-  while (same < 8) { await sleep(25); const t = scroller().scrollTop; same = t === last ? same + 1 : 0; last = t; }
+  while (same < 12) { await new Promise((r) => requestAnimationFrame(r)); const t = scroller().scrollTop; same = t === last ? same + 1 : 0; last = t; }
 };
 const press = async (a) => { btn(a).click(); await sleep(60); await settle(); };
 const topOf = (e) => Math.round(e.getBoundingClientRect().top);
+// 词典标题停在吸顶的词条头下面：量它到词条头底边的距离。
+const headBottom = () => root().querySelector('.entry-header.is-active').getBoundingClientRect().bottom;
+const below = (e) => Math.round(e.getBoundingClientRect().top - headBottom());
 const wheel = () => scroller().dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, composed: true }));
 const ready = async (n) => { await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(250); };
 `;
@@ -109,11 +113,11 @@ const r = { shown: shown(), startOff: off(), tops: [], barBottom: 0 };
 const view = w.__fushiRoot ? scroller().getBoundingClientRect() : { top: 0, bottom: w.innerHeight };
 r.barBottom = Math.round(bar().getBoundingClientRect().bottom - view.bottom);
 r.btn = Math.round(btn('next').getBoundingClientRect().height);
-await press('dictnext'); r.tops.push(topOf(groups()[1]));
-await press('dictnext'); r.tops.push(topOf(groups()[2]));
-await press('dictnext'); r.tops.push(topOf(groups()[3])); // 跨到下一个词条的第一本
+await press('dictnext'); r.tops.push(below(groups()[1]));
+await press('dictnext'); r.tops.push(below(groups()[2]));
+await press('dictnext'); r.tops.push(below(groups()[3])); // 跨到下一个词条的第一本
 r.marked = entries().findIndex((e) => e.classList.contains('entry-current'));
-await press('dictprev'); r.tops.push(topOf(groups()[2]));
+await press('dictprev'); r.tops.push(below(groups()[2]));
 await press('next'); r.entryTop = topOf(entries()[1]);
 r.entryMarked = entries().findIndex((e) => e.classList.contains('entry-current'));
 await press('bottom');
@@ -134,7 +138,7 @@ const checkJourney = (r) => {
   eq(r.shown, ['dictprev', 'dictnext', 'prev', 'next', 'top', 'bottom'], '六颗按钮');
   eq(r.startOff, ['dictprev', 'prev', 'top'], '最开头三个往回的方向变淡');
   eq(r.barBottom, 0, '按钮排贴可见底边');
-  for (const t of r.tops) ok(t >= 0 && t <= 14, `词典标题停在顶边，实际 ${JSON.stringify(r.tops)}`);
+  for (const t of r.tops) ok(t >= 0 && t <= 14, `词典标题停在词条头下面，实际 ${JSON.stringify(r.tops)}`);
   eq(r.marked, 1, '跨词条时蓝三角跟过去');
   ok(r.entryTop >= 0 && r.entryTop <= 24, `词条开头停在顶边，实际 ${r.entryTop}`);
   eq(r.entryMarked, 1, '下一个词条');
@@ -167,7 +171,7 @@ present('switched-off', { entries: 3, on: false }, false);
 
 add('switched-off-actions', { on: false }, `
 await ready(3); const a = w.fushiPopupRunAction('dictnext'); await sleep(80); await settle();
-return { a, top: topOf(groups()[1]) };`, (r) => {
+return { a, top: below(groups()[1]) };`, (r) => {
   eq(r.a, true, '按钮排关着，快捷键动作照常'); ok(r.top >= 0 && r.top <= 14, `落点 ${r.top}`);
 });
 
