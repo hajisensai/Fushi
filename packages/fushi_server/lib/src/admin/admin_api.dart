@@ -1781,7 +1781,7 @@ class AdminApi {
       lib,
       call.query['path'] ?? '',
     );
-    return _json(<String, Object?>{'received': await uploads.received(target)});
+    return _json(await uploads.status(target));
   }
 
   Future<shelf.Response> _upload(shelf.Request request) async {

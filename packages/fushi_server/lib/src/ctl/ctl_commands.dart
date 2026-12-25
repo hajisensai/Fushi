@@ -467,6 +467,10 @@ Future<ExitCode> _upload(
       int offset = status is Map && status['received'] is int
           ? status['received'] as int
           : 0;
+      // 没落地的 `.part` 比这个文件还长：是别的文件留下的，从头传。
+      if (status is Map && status['partial'] == true && offset >= size) {
+        offset = 0;
+      }
       if (size == 0) {
         await client.sendBytes(
           AdminEndpoints.upload.method,

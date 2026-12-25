@@ -2,17 +2,22 @@
 ///
 /// 协议：`PUT /api/admin/upload?library=<id>&path=<相对路径>`，body 为一段字节，
 /// `Content-Range: bytes <start>-<end>/<total>`（不带就当整文件一次传）。服务端把
-/// 分段追加到 `<file>.part`，收齐 `total` 字节后原子 rename 成目标文件。
-/// `GET /api/admin/upload?library=<id>&path=<相对路径>` 返回 `{received}` 供断点续传。
+/// 分段追加到 `<file>.part`，收齐 `total` 字节就原子 rename 成目标文件，不等正文流结束。同一个目标同一时刻
+/// 只有一段在写，后到的排队、轮到时再核对偏移（BUG-6488）。
+/// `GET /api/admin/upload?library=<id>&path=<相对路径>` 返回 `{received, partial?}` 供断点续传（见 [UploadStore.status]）。
 /// `GET /api/admin/upload/folders?library=<id>` 返回库根下已有的子目录（WebUI 子目录框的建议）。
 ///
 /// 配额：`<support>/upload_ledger.json` 记累计上传字节；超过 `upload_quota_bytes`
 /// 拒收 413。不是磁盘配额（那由 OS 管），只是防 WebUI 被当网盘用。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:fushi_core/entity_write_gate.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:path/path.dart' as p;
@@ -29,29 +34,38 @@ class UploadRejected implements Exception {
 class UploadStore {
   UploadStore({required this.ledgerFile, required this.quotaBytes});
 
+  /// 正文这么久没来一个字节就放弃这一段：断了却没关的连接不能一直占着目标，让重传干等。
+  static const Duration bodyIdleTimeout = Duration(seconds: 60);
+
   final File ledgerFile;
   final int quotaBytes;
   int? _used;
 
+  final EntityWriteGate<String> _targets = EntityWriteGate<String>();
+  final EntityWriteGate<String> _ledger = EntityWriteGate<String>();
+
   Future<int> used() async {
     if (_used != null) return _used!;
+    int stored = 0;
     try {
       final Object? decoded = jsonDecode(await ledgerFile.readAsString());
-      _used = decoded is Map ? (decoded['bytes'] as num?)?.toInt() ?? 0 : 0;
+      stored = decoded is Map ? (decoded['bytes'] as num?)?.toInt() ?? 0 : 0;
     } catch (_) {
-      _used = 0;
+      // 没有账本 / 读不了：从 0 记起。
     }
-    return _used!;
+    // 读盘期间别的上传可能已经记过账，不拿盘上的旧数盖掉它。
+    return _used ??= stored;
   }
 
-  Future<void> _record(int delta) async {
+  /// 排队记账：几个文件同时传完时，读—加—写交错会少记，同时写账本会写坏。
+  Future<void> _record(int delta) => _ledger.run('ledger', () async {
     _used = (await used()) + delta;
     await ledgerFile.parent.create(recursive: true);
     await ledgerFile.writeAsString(
       jsonEncode(<String, Object?>{'bytes': _used}),
       flush: true,
     );
-  }
+  });
 
   /// 把一次性上传（不分块、不续传）的 [body] 落到 [target]（暂存文件，调用方负责
   /// 清理），按配额剩余量边收边判：[declaredLength] 只用于尽早拒绝，真正的判据是
@@ -148,13 +162,82 @@ class UploadStore {
 
   Future<int> received(String target) async {
     final File part = File('$target.part');
-    if (await part.exists()) return part.length();
+    if (await part.exists()) {
+      try {
+        return await part.length();
+      } on PathNotFoundException {
+        // 刚好收尾改了名：按目标文件算。
+      }
+    }
     if (await File(target).exists()) return File(target).length();
     return 0;
   }
 
-  /// 写一段；返回 (received, complete)。
+  /// 状态接口的回包。只有 `.part` 时带 `partial`，并少报最后一个字节：收满却没改名的
+  /// `.part`（进程恰好在那一刻被杀）如实报的话，只比长度的客户端会当成已经传完；少报一个，
+  /// 它补传这个字节就落地。
+  Future<Map<String, Object?>> status(String target) async {
+    final int have = await received(target);
+    if (!await File('$target.part').exists()) {
+      return <String, Object?>{'received': have};
+    }
+    return <String, Object?>{'received': max(0, have - 1), 'partial': true};
+  }
+
+  /// [target] 的锁键：同一个 `.part` 只对应一个键。目录取真实位置（链接目录、大小写不敏感的
+  /// 卷上换一种写法都归到一处）；大小写一律折叠——大小写敏感的卷上只是让 `a` 与 `A` 多排一次队。
+  /// 目标本身不解析：它可能是个链接，收尾改名后就不是了，键会跟着变。
+  // lazy: macOS 上只差 Unicode 组合形式（NFC / NFD）的两个文件名算两个键；要一并归一得引入 Unicode 规范化表。
+  static Future<String> _lockKey(String target) async {
+    String dir = p.dirname(target);
+    try {
+      dir = await Directory(dir).resolveSymbolicLinks();
+    } on FileSystemException {
+      // 有的网络盘 / 虚拟盘解析不了真实路径：按原路径排队，不因此拒收。
+    }
+    return p.join(dir, p.basename(target)).toLowerCase();
+  }
+
+  static Future<void> _drain(StreamIterator<List<int>> chunks) async {
+    try {
+      while (await chunks.moveNext()) {}
+    } on Object {
+      // 文件已经收全，正文后面怎么断的都无所谓。
+    }
+  }
+
+  static Future<void> _truncate(File part, int length) async {
+    final RandomAccessFile raf = await part.open(mode: FileMode.append);
+    try {
+      await raf.truncate(length);
+    } finally {
+      await raf.close();
+    }
+  }
+
+  /// 写一段；返回 (received, complete)。同一目标的两路上传在这里排队，偏移在轮到自己之后
+  /// 才核对：前一路已经写过的段对不上偏移，按 409 退回，不会接在后面。
   Future<({int received, bool complete})> putChunk({
+    required String target,
+    required Stream<List<int>> body,
+    required int? rangeStart,
+    required int? total,
+    required int declaredLength,
+  }) async {
+    await File(target).parent.create(recursive: true);
+    return _targets.run(
+      await _lockKey(target),
+      () => _putChunkLocked(
+        target: target,
+        body: body,
+        rangeStart: rangeStart,
+        total: total,
+        declaredLength: declaredLength,
+      ),
+    );
+  }
+
+  Future<({int received, bool complete})> _putChunkLocked({
     required String target,
     required Stream<List<int>> body,
     required int? rangeStart,
@@ -170,47 +253,69 @@ class UploadStore {
       throw UploadRejected(413, tr('上传配额已用完', 'upload quota exceeded'));
     }
     final File part = File('$target.part');
-    await part.parent.create(recursive: true);
-    final int have = await part.exists() ? await part.length() : 0;
+    int have = await part.exists() ? await part.length() : 0;
     final int start = rangeStart ?? 0;
-    if (start != have) {
+    // 退回去重写：[status] 少报的那个字节；或者从头重传，而 `.part` 已经不短于这个文件（锁在
+    // 手里，没有谁还在写它，是没落地的残留）。
+    final bool rewind =
+        start == have - 1 || (start == 0 && total != null && have >= total);
+    if ((start != have && !rewind) || (total != null && start > total)) {
       throw UploadRejected(409, 'expected offset $have, got $start');
     }
+    if (start < have) {
+      await _truncate(part, start);
+      have = start;
+    }
     final IOSink sink = part.openWrite(mode: FileMode.append);
+    final StreamIterator<List<int>> chunks = StreamIterator<List<int>>(
+      body.timeout(bodyIdleTimeout),
+    );
     int written = 0;
     bool overQuota = false;
     try {
-      await for (final List<int> chunk in body) {
+      while ((total == null || have + written < total) &&
+          await chunks.moveNext()) {
+        List<int> chunk = chunks.current;
+        if (total != null && chunk.length > total - have - written) {
+          chunk = chunk.sublist(0, total - have - written);
+        }
         if (baseline + written + chunk.length > quotaBytes) {
           overQuota = true;
+          await chunks.cancel();
           break;
         }
         sink.add(chunk);
         written += chunk.length;
       }
+    } on TimeoutException {
+      throw UploadRejected(
+        408,
+        tr('上传中断：太久没有收到数据', 'upload stalled: no data received'),
+      );
     } finally {
       await sink.close();
     }
     if (overQuota) {
       // 把这次已追加的字节退回去，别让一次被拒的上传把 .part 撑到超额。
-      if (written > 0) {
-        final RandomAccessFile raf = await part.open(mode: FileMode.append);
-        try {
-          await raf.truncate(have);
-        } finally {
-          await raf.close();
-        }
-      }
+      if (written > 0) await _truncate(part, have);
       throw UploadRejected(413, tr('上传配额已用完', 'upload quota exceeded'));
     }
-    await _record(written);
     final int now = have + written;
     final bool complete = total == null || now >= total;
     if (complete) {
-      final File dest = File(target);
-      if (await dest.exists()) await dest.delete();
-      await part.rename(target);
+      // 收满就收尾：最后一块之后断线、迟迟不结束的流都不该让文件落不了地。余下的读掉不要，
+      // 直接取消会让连接在客户端读到应答之前就断。
+      unawaited(_drain(chunks));
+      try {
+        // 直接覆盖，不先删目标：换不上时旧文件还在。
+        await replaceFileAtomically(part, File(target));
+      } on FileSystemException {
+        // 目标正被占用（Windows）等：退回这一段。留着收满的 `.part`，客户端会当成已经传完。
+        if (written > 0 && await part.exists()) await _truncate(part, have);
+        rethrow;
+      }
     }
+    await _record(written);
     return (received: now, complete: complete);
   }
 }
