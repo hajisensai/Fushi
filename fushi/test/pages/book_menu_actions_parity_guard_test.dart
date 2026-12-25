@@ -131,9 +131,10 @@ void main() {
     });
 
     test('工作台组内每一项都先问登记表', () {
+      // 菜单与详情页共用的那份判据。
       final String workbench = methodBody(
         src,
-        'List<DialogAction> _bookMenuAudioWorkbench(',
+        '_BookAudioEntries _bookAudioEntries(',
       );
       for (final BookMenuAction entry in BookMenuAction.values.where(
         (BookMenuAction a) => a.isAudioWorkbenchEntry,

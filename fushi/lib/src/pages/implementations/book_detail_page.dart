@@ -1,24 +1,28 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:fushi_audio/fushi_audio.dart' show FavoriteSentence;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart'
     show PendingCoverImage;
-import 'package:fushi/src/media/collections/collection_detail_layout.dart';
+import 'package:fushi/src/media/detail/book_detail_actions.dart';
+import 'package:fushi/src/media/detail/book_detail_data.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/book_detail_sections.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
-import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
+import 'package:fushi/src/pages/implementations/stat_shared.dart'
+    show formatStatChars;
+import 'package:fushi/src/stats/study_goals.dart' show formatStudyGoalDuration;
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
-import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -35,48 +39,72 @@ class BookDetailSnapshot {
     this.cover,
     this.progress = 0,
     this.completed = false,
-    this.coverFallbackIcon = FushiIcons.books,
   });
 
   /// 显示名（已应用改名覆盖）。
   final String title;
   final String? author;
 
-  /// 封面；null = 没有封面（海报位不占、背景不垫模糊封面）。
+  /// 封面；null = 没有封面（用书名和作者排一张书皮）。
   final ImageProvider? cover;
 
   /// 阅读进度 0..1（与书卡副行同一个口径）。
   final double progress;
   final bool completed;
 
-  /// 没有封面 / 封面解码失败时海报位的图标。
-  final IconData coverFallbackIcon;
-
   /// 打开过（有进度且未读完）：主按钮写「继续阅读」。
   bool get started => progress > 0 && !completed;
 }
 
-/// 单本书 / 漫画卷 / 字幕书（有声书）的元数据详情页：与视频作品详情同一套
-/// 海报面板外观（[MediaPosterDetailTheme] + [MediaPosterDetailChrome] +
-/// [MediaPosterDetailLayout] + [MediaPosterDetailHero]），墨水屏回落
-/// [MediaDetailLayout] + [CollectionDetailHero]（同视频）。
+/// 详情页上「书架菜单里也有」的那些动作：判据与实现都由书架页给，和长按菜单是同一份。
+/// 字段全部 `required`：书架侧某一项不可用必须显式写 null，漏接编译不过。
+@immutable
+class BookDetailShelfActions {
+  const BookDetailShelfActions({
+    required this.importAudio,
+    required this.hasAudio,
+    required this.makeAudio,
+    required this.track,
+    required this.manage,
+  });
+
+  /// 导入 / 更换有声书。
+  final VoidCallback? importAudio;
+  final bool hasAudio;
+  final VoidCallback? makeAudio;
+  final VoidCallback? track;
+
+  /// 「管理本书」：弹出这本书在书架上的完整菜单。
+  final Future<void> Function()? manage;
+}
+
+/// 小说 / 字幕书 / PDF 的详情页：封面、主按钮、进度与动作在左，书名、简介、同系列、
+/// 目录、收藏句在中，阅读记录、资料、同一作品在右（版式见 [BookDetailLayout]，窄窗
+/// 自己收成两栏 / 单列）。漫画的详情页是 `MangaSeriesPage`，两页共用版式、区块与动作表
+/// （[buildBookDetailActions]）。
 ///
-/// 数据：书架侧状态经 [snapshot] 现取；刮削资料（`item_scrape_meta`）与横版背景
-/// / 艺术字（`item_images`）经 [loadDetail] 读，[changes] 每发一次重读（刮削写回、
-/// 控制通道脚本改资料都会触发）。没有任何刮削数据时照常显示封面 / 书名 / 作者 /
-/// 进度，并给「刮削资料」行动点。
+/// 数据：书架侧状态经 [snapshot] 现取；刮削资料经 [loadDetail]、阅读记录 / 目录 / 收藏句
+/// / 同系列经 [loadExtras] 读，[changes] 每发一次重读。没有任何刮削数据时照常显示封面 /
+/// 书名 / 进度，并给「刮削资料」行动点。
 ///
-/// 动作全部回调给书架页：主按钮 [onOpen] 与点书卡完全同一条路径（漫画先进作品页），
-/// [onScrape] 是书卡菜单「在线刮削封面」的同一个流程（门面写封面 + 资料 + 背景）；
-/// [onBanner] 打开「横幅…」面板（用户自己挑横版背景，之后刮削不覆盖）。
+/// 动作全部回调给书架页：主按钮 [onOpen] 与点书卡完全同一条路径，[onScrape] 是书卡菜单
+/// 「在线刮削封面」的同一个流程；[onBanner] 打开「横幅…」面板。
 class BookDetailPage extends StatefulWidget {
   const BookDetailPage({
     required this.snapshot,
     required this.loadDetail,
     required this.onOpen,
+    this.shelfActions,
+    this.loadExtras,
+    this.exists,
     this.onScrape,
     this.onBanner,
-    this.changes,
+    this.onOpenSection,
+    this.onOpenFavorite,
+    this.onOpenVolume,
+    this.volumeCover,
+    this.links,
+    this.changes = const <Stream<void>>[],
     this.launchLink,
     super.key,
   });
@@ -85,12 +113,30 @@ class BookDetailPage extends StatefulWidget {
   final Future<ItemScrapeDetail> Function() loadDetail;
   final Future<void> Function() onOpen;
 
+  /// 有声书 / 追踪 / 管理；每次构建现取（导入有声书后要换成「更换」）。
+  final BookDetailShelfActions Function()? shelfActions;
+  final Future<BookDetailExtras> Function()? loadExtras;
+
+  /// 这本书还在不在库里；false = 从「管理本书」删掉了，页面自己退出。
+  final Future<bool> Function()? exists;
+
   /// null = 刮削不可用（「在线服务」模块关着），不出刮削按钮。
   final Future<void> Function()? onScrape;
 
   /// 「横幅…」面板；null = 不出这一项（认不出条目身份）。
   final Future<void> Function()? onBanner;
-  final Stream<void>? changes;
+
+  /// 从某一章（PDF 是页）打开；目录与「重读」用。
+  final Future<void> Function(int sectionIndex)? onOpenSection;
+  final ValueChanged<FavoriteSentence>? onOpenFavorite;
+  final ValueChanged<BookSeriesVolume>? onOpenVolume;
+  final File? Function(BookSeriesVolume volume)? volumeCover;
+
+  /// 「同一作品」区块（书不在库里 / 没有稳定身份时为 null）。
+  final Widget? links;
+
+  /// 任何一条流发事件就重读。
+  final List<Stream<void>> changes;
 
   /// 「查看条目」打开外链（测试接缝；null = 系统浏览器）。
   final Future<void> Function(Uri uri)? launchLink;
@@ -102,21 +148,52 @@ class BookDetailPage extends StatefulWidget {
 class _BookDetailPageState extends State<BookDetailPage>
     with StateResourceScope<BookDetailPage> {
   ItemScrapeDetail _detail = ItemScrapeDetail.empty;
+  BookDetailExtras _extras = BookDetailExtras.empty;
   bool _opening = false;
   bool _scraping = false;
   bool _bannerOpen = false;
+
+  /// 读资料的那一轮还在跑 / 跑的时候又来了变化：合并成再跑一轮，不并发读。
+  bool _reloading = false;
+  bool _reloadAgain = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(_reload());
-    final Stream<void>? changes = widget.changes;
-    if (changes != null) {
-      ownSubscription(changes.listen((_) => unawaited(_reload())));
+    for (final Stream<void> change in widget.changes) {
+      ownSubscription(change.listen((_) => unawaited(_reload())));
     }
   }
 
   Future<void> _reload() async {
+    if (_reloading) {
+      _reloadAgain = true;
+      return;
+    }
+    _reloading = true;
+    try {
+      do {
+        _reloadAgain = false;
+        if (!await _stillExists()) return;
+        await Future.wait(<Future<void>>[_reloadDetail(), _reloadExtras()]);
+      } while (_reloadAgain && mounted);
+    } finally {
+      _reloading = false;
+    }
+  }
+
+  Future<bool> _stillExists() async {
+    final Future<bool> Function()? exists = widget.exists;
+    if (exists == null || await exists()) return mounted;
+    // 弹层还压在上面时不动栈：它收起后（[_manage] 返回）再判一次。
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.of(context).pop();
+    }
+    return false;
+  }
+
+  Future<void> _reloadDetail() async {
     try {
       final ItemScrapeDetail detail = await widget.loadDetail();
       if (!mounted) return;
@@ -127,15 +204,38 @@ class _BookDetailPageState extends State<BookDetailPage>
     }
   }
 
-  Future<void> _open() async {
+  Future<void> _reloadExtras() async {
+    final Future<BookDetailExtras> Function()? load = widget.loadExtras;
+    if (load == null) return;
+    try {
+      final BookDetailExtras extras = await load();
+      if (!mounted) return;
+      setState(() => _extras = extras);
+    } catch (e, st) {
+      ErrorLogService.instance.log('book_detail', 'extras failed: $e', st);
+    }
+  }
+
+  Future<void> _run(Future<void> Function() open) async {
     if (_opening) return;
     setState(() => _opening = true);
     try {
-      await widget.onOpen();
+      await open();
     } finally {
       // 从阅读器回来：进度 / 读完状态经 [BookDetailPage.snapshot] 重取。
       if (mounted) setState(() => _opening = false);
     }
+    if (mounted) await _reload();
+  }
+
+  /// 主按钮：读完的书写「重读」，从头开；其余从保存位置接着读。
+  Future<void> _open() {
+    final Future<void> Function(int)? section = widget.onOpenSection;
+    return _run(
+      widget.snapshot().completed && section != null
+          ? () => section(0)
+          : widget.onOpen,
+    );
   }
 
   Future<void> _scrape() async {
@@ -162,186 +262,215 @@ class _BookDetailPageState extends State<BookDetailPage>
     await _reload();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final BookDetailSnapshot snap = widget.snapshot();
+  Future<void> _manage(Future<void> Function() manage) async {
+    await manage();
+    if (mounted) await _reload();
+  }
+
+  List<MediaDetailMenuItem> _actions(ItemScrapeDetailView view) {
+    final BookDetailShelfActions? shelf = widget.shelfActions?.call();
+    BookDetailActionHandler? handler(VoidCallback? run) =>
+        run == null ? null : BookDetailActionHandler(run);
+    final Future<void> Function()? manage = shelf?.manage;
+    final Uri? source = view.detailUri;
+    return buildBookDetailActions(
+      kind: BookDetailKind.book,
+      hasAudio: shelf?.hasAudio ?? false,
+      scraped: view.scraped,
+      sourceLabel: view.sourceLabel,
+      importAudio: handler(shelf?.importAudio),
+      makeAudio: handler(shelf?.makeAudio),
+      // 识别文字只对图片页有意义，流式书没有。
+      recognizeText: null,
+      ocrSettings: null,
+      scrape: widget.onScrape == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_scrape()),
+              enabled: !_scraping,
+            ),
+      banner: widget.onBanner == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(_banner()),
+              enabled: !_bannerOpen,
+            ),
+      track: handler(shelf?.track),
+      openSource: source == null
+          ? null
+          : BookDetailActionHandler(
+              () => unawaited(
+                openItemScrapeLink(source, launch: widget.launchLink),
+              ),
+            ),
+      manage: manage == null
+          ? null
+          : BookDetailActionHandler(() => unawaited(_manage(manage))),
+    );
+  }
+
+  BookDetailProgress _progress(BuildContext context, BookDetailSnapshot snap) {
+    final Duration? remaining = _extras.remaining;
+    final String? time = remaining == null
+        ? null
+        : formatStudyGoalDuration(remaining.inMilliseconds, roundUp: true);
+    if (snap.completed) {
+      final DateTime? at = _extras.completedAt;
+      return BookDetailProgress(
+        value: 1,
+        label: t.media_detail_status_completed,
+        trailing: at == null
+            ? null
+            : MaterialLocalizations.of(context).formatShortMonthDay(at),
+      );
+    }
+    if (!snap.started) {
+      return BookDetailProgress(
+        value: 0,
+        label: t.book_detail_not_started,
+        trailing: time == null ? null : t.book_detail_time_needed(time: time),
+      );
+    }
+    final int? page = _extras.currentPage;
+    final String? chapter = _extras.currentSectionTitle;
+    final int percent = (snap.progress * 100).floor().clamp(1, 99);
+    return BookDetailProgress(
+      value: snap.progress,
+      label: page != null
+          ? t.book_detail_progress_page(page: page, total: _extras.pageCount)
+          : <String>[
+              if (chapter == null)
+                t.book_read_progress(percent: percent)
+              else ...<String>['$percent%', chapter],
+            ].join(' · '),
+      trailing: time == null ? null : t.book_detail_time_left(time: time),
+    );
+  }
+
+  Widget _layout(BuildContext context, BookDetailSnapshot snap) {
     final ImageProvider? cover = snap.cover is PendingCoverImage
         ? null
         : snap.cover;
-    final String title = snap.title;
     final ItemScrapeDetailView view = ItemScrapeDetailView(
       _detail,
-      title: title,
+      title: snap.title,
       author: snap.author,
     );
-    final ImageProvider? backdrop = view.backdrop;
-    final ImageProvider? logo = view.logo;
-    final String? originalTitle = view.originalTitle;
-    final String? summary = view.summary;
-    final String? author = view.author;
-    final String? sourceLabel = view.sourceLabel;
-    final bool scraped = view.scraped;
-
-    final List<MediaDetailChip> pills = <MediaDetailChip>[
-      ...view.metaPills(),
-      if (snap.completed)
-        MediaDetailChip(
-          t.media_detail_status_completed,
-          icon: FushiIcons.check,
-          tone: MediaDetailChipTone.secondary,
-        ),
-    ];
-    final String? progressLabel = snap.started
-        ? t.book_read_progress(
-            percent: (snap.progress * 100).floor().clamp(1, 99),
-          )
-        : null;
-    final String primaryLabel = MediaDetailResumeFab.labelFor(
-      watching: false,
-      started: snap.started,
+    final BookDetailExtras extras = _extras;
+    final BookReadingStats? stats = extras.stats;
+    final ({String title, num? volume, List<String> editions}) name =
+        splitBookDetailTitle(snap.title);
+    final num? volume = name.volume;
+    final String primaryLabel = snap.completed
+        ? t.book_detail_read_again
+        : MediaDetailResumeFab.labelFor(watching: false, started: snap.started);
+    final VoidCallback? open = _opening ? null : () => unawaited(_open());
+    final Widget typeset = BookDetailTypesetCover(
+      title: snap.title,
+      author: view.author,
     );
-    // 次操作一律是同尺寸的 tonal 图标钮（文字进 tooltip / Semantics），跟主按钮
-    // 同一行，放不下才从末尾收进「⋯」（[MediaDetailMoreButton] 的自适应平铺）。
-    final List<MediaDetailMenuItem> actionItems = <MediaDetailMenuItem>[
-      if (widget.onScrape != null)
-        view.scrapeAction(
-          enabled: !_scraping,
-          onSelected: () => unawaited(_scrape()),
-        ),
-      if (widget.onBanner != null)
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('book-detail-banner'),
-          icon: FushiIcons.image,
-          label: t.media_banner_action,
-          enabled: !_bannerOpen,
-          onSelected: () => unawaited(_banner()),
-        ),
-      ?view.sourceLinkAction(launch: widget.launchLink),
-    ];
-    final Widget? more = actionItems.isEmpty
-        ? null
-        : MediaDetailMoreButton(
-            buttonKey: const ValueKey<String>('book-detail-more'),
-            items: actionItems,
-          );
-    final Widget? footer = scraped || widget.onScrape == null
-        ? null
-        : Text(
-            t.book_detail_unscraped_hint,
-            key: const ValueKey<String>('book-detail-unscraped-hint'),
-            style: context.fushiType.bodyMedium.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+    final Future<void> Function(int)? openSection = widget.onOpenSection;
+    final ValueChanged<BookSeriesVolume>? openVolume = widget.onOpenVolume;
+    final ValueChanged<FavoriteSentence>? openFavorite = widget.onOpenFavorite;
+    final Widget? facts = view.factsSection(
+      extra: <(String, String)>[
+        if (extras.pageCount > 0)
+          (t.book_detail_length, t.book_detail_page_count(n: extras.pageCount))
+        else if (extras.totalCharacters > 0)
+          (t.book_detail_length, formatStatChars(extras.totalCharacters)),
+      ],
+    );
+    return BookDetailLayout(
+      title: name.title,
+      titleKey: const ValueKey<String>('book-detail-title'),
+      originalTitle: view.originalTitle,
+      subtitle: <String>[
+        if (volume != null) t.book_detail_volume_number(n: volume),
+        ?view.author,
+      ].join(' · '),
+      meta: <BookDetailMeta>[
+        for (final String edition in name.editions) BookDetailMeta(edition),
+        ...view.metaFacts(),
+      ],
+      backdrop: view.backdrop,
+      coverImage: cover,
+      cover: cover == null
+          ? typeset
+          : Image(
+              image: cover,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => typeset,
             ),
-          );
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Widget? factsSection = view.factsSection(context);
-    final List<Widget> slivers = <Widget>[
-      if (factsSection != null)
-        SliverPadding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-          sliver: SliverToBoxAdapter(
-            child: FushiStaggeredEntrance(index: 3, child: factsSection),
+      primaryAction: MediaDetailPrimaryButton(
+        buttonKey: const ValueKey<String>('book-detail-open'),
+        icon: snap.completed ? FushiIcons.replay : FushiIcons.play,
+        label: primaryLabel,
+        busy: _opening,
+        onPressed: open,
+      ),
+      progress: _progress(context, snap),
+      actions: _actions(view),
+      synopsis: view.summary,
+      synopsisKey: const ValueKey<String>('book-detail-summary'),
+      notices: <Widget>[
+        if (!view.scraped && widget.onScrape != null)
+          BookDetailUnscrapedNotice(
+            onScrape: _scraping ? null : () => unawaited(_scrape()),
           ),
-        ),
-    ];
-    final Widget fab = MediaDetailResumeFab(
-      buttonKey: const ValueKey<String>('book-detail-resume-fab'),
-      watching: false,
-      started: snap.started,
-      icon: FushiIcons.books,
-      onPressed: _opening ? null : () => unawaited(_open()),
+      ],
+      stats: stats == null ? null : BookDetailReadingCard(stats: stats),
+      sections: <Widget>[
+        if (extras.series.isNotEmpty && openVolume != null)
+          BookDetailSeriesSection(
+            volumes: extras.series,
+            coverOf: widget.volumeCover ?? (_) => null,
+            onOpen: openVolume,
+          ),
+        if (extras.toc.isNotEmpty && openSection != null)
+          BookDetailTocSection(
+            entries: extras.toc,
+            onOpen: (BookTocEntry e) =>
+                unawaited(_run(() => openSection(e.sectionIndex))),
+          ),
+        if (extras.favorites.isNotEmpty && openFavorite != null)
+          BookDetailFavoritesSection(
+            favorites: extras.favorites,
+            onOpen: openFavorite,
+          ),
+      ],
+      aside: <Widget>[?facts, ?widget.links],
+      fab: MediaDetailResumeFab(
+        buttonKey: const ValueKey<String>('book-detail-resume-fab'),
+        watching: false,
+        started: snap.started,
+        labelOverride: snap.completed ? primaryLabel : null,
+        onPressed: open,
+      ),
     );
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final BookDetailSnapshot snap = widget.snapshot();
+    // 版式建在换过色的主题之下（[MediaPosterDetailTheme]），所以经 Builder 取 context。
+    final Widget body = FushiEntranceScope(
+      child: Builder(builder: (BuildContext context) => _layout(context, snap)),
+    );
     if (shellRedesignActive(context)) {
       return Scaffold(
         backgroundColor: fushiPageBackgroundColor(context),
         body: MediaPosterDetailTheme(
-          image: cover,
-          fallbackKey: title,
-          child: MediaPosterDetailChrome(
-            title: title,
-            child: FushiEntranceScope(
-              child: MediaPosterDetailLayout(
-                bottomPadding: tokens.spacing.page,
-                fab: fab,
-                header: MediaPosterDetailHero(
-                  title: title,
-                  titleKey: const ValueKey<String>('book-detail-title'),
-                  kicker: sourceLabel,
-                  originalTitle: originalTitle ?? author,
-                  selectableHeading: true,
-                  poster: cover == null
-                      ? null
-                      : SizedBox.expand(
-                          key: const ValueKey<String>('book-detail-poster'),
-                          child: PortraitCoverImage(
-                            image: cover,
-                            errorBuilder: (BuildContext _) =>
-                                MediaDetailCoverPlaceholder(
-                                  icon: snap.coverFallbackIcon,
-                                ),
-                          ),
-                        ),
-                  posterImage: cover,
-                  backdrop: backdrop,
-                  backdropFallback: cover,
-                  logo: logo,
-                  logoSemanticsName: title,
-                  pills: pills,
-                  continueLabel: progressLabel,
-                  summary: summary,
-                  summaryKey: const ValueKey<String>('book-detail-summary'),
-                  primaryAction: MediaDetailPrimaryButton(
-                    buttonKey: const ValueKey<String>('book-detail-open'),
-                    icon: FushiIcons.books,
-                    label: primaryLabel,
-                    busy: _opening,
-                    onPressed: _opening ? null : () => unawaited(_open()),
-                  ),
-                  more: more,
-                  footer: footer,
-                ),
-                slivers: slivers,
-              ),
-            ),
-          ),
+          image: snap.cover,
+          fallbackKey: snap.title,
+          child: MediaPosterDetailChrome(title: snap.title, child: body),
         ),
       );
     }
-    // 墨水屏：与视频作品详情同一套 M3E 骨架（背景图优先、没有就封面模糊垫底）。
+    // 墨水屏：同一套版式，纸面原色 + M3E 顶栏，不按封面换色。
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: FushiAppBar(),
-      body: FushiEntranceScope(
-        child: MediaDetailLayout(
-          backdrop: collectionHeroBackdropImage(
-            backdrop: backdrop,
-            cover: cover,
-          ),
-          backdropBlur: collectionHeroBackdropBlur(backdrop: backdrop),
-          bottomPadding: tokens.spacing.page,
-          fab: fab,
-          header: CollectionDetailHero(
-            backdrop: backdrop,
-            cover: cover,
-            coverMaterial: ShelfCoverMaterial.glossyPoster,
-            logo: logo,
-            title: title,
-            originalTitle: originalTitle ?? author,
-            airDate: view.meta?.airDate,
-            chips: pills,
-            summary: summary,
-            continueLabel: progressLabel,
-            playLabel: primaryLabel,
-            playIcon: FushiIcons.books,
-            playButtonKey: const ValueKey<String>('book-detail-open'),
-            onPlay: _opening ? null : () => unawaited(_open()),
-            moreItems: actionItems,
-            footer: footer,
-          ),
-          slivers: slivers,
-        ),
-      ),
+      body: body,
     );
   }
 }
