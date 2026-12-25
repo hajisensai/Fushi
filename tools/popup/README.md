@@ -10,7 +10,9 @@ tools/popup/src/*.js ──▶ fushi/assets/popup/popup.js ──▶ tools/brows
 
 | 模块 | 内容 |
 |---|---|
-| `src/00-core.js` | 渲染、音频、制卡、词典排版、词典翻阅等其余全部 |
+| `src/00-core.js` | 渲染、音频、制卡、词典排版、多栏布局等其余全部 |
+| `src/80-interactions.js` | 滚轮缓动与墨水屏翻页步进、选词与复制、释义内链点击、悬停 / Shift 嵌套查词扫描、滚动条自动显隐 |
+| `src/85-article-browse.js` | 词典翻阅整条阅读呈现（横 / 竖排翻页、手势、锚点定位）与查词结果里的「翻阅」桥 |
 | `src/90-toc-search.js` | 目录 + 内容内搜索 |
 | `src/95-jump-bar.js` | 上 / 下一个词典、词条的跳转动作与底部按钮排；文件末尾是目录 / 按钮排共用的调试出口 `__fushiTocDebug` |
 

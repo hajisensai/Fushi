@@ -20,19 +20,71 @@ test('src 按字节拼装出 fushi/assets/popup/popup.js', () => {
   assert.equal(result.ok, true, `popup.js drifted: ${JSON.stringify(result)}`);
 });
 
-test('目录 + 内容内搜索、底部跳转按钮排各归各的模块', () => {
+test('各已拆模块职责边界清晰、归属唯一', () => {
   const core = sourceOf('00-core.js');
+  const interactions = sourceOf('80-interactions.js');
+  const articleBrowse = sourceOf('85-article-browse.js');
   const toc = sourceOf('90-toc-search.js');
   const jump = sourceOf('95-jump-bar.js');
+
+  assert.match(interactions, /^\n*\/\/ BUG-260: finer mouse-wheel scroll granularity/);
+  for (const marker of [
+    'const __fushiPopupWheelListener = (e) => {',
+    'function __fushiSelectionPlainText(selection) {',
+    'function handleGlossaryAnchorClick(event, anchor) {',
+    'window.__fushiBindPopupInteractions = function(root) {',
+  ]) {
+    assert.ok(interactions.includes(marker), `80-interactions.js must contain ${marker}`);
+    for (const [name, src] of [
+      ['00-core.js', core],
+      ['85-article-browse.js', articleBrowse],
+      ['90-toc-search.js', toc],
+      ['95-jump-bar.js', jump],
+    ]) {
+      assert.ok(!src.includes(marker), `${marker} must not appear in ${name}`);
+    }
+  }
+
+  assert.match(articleBrowse, /^\n*\/\/ ── 词典翻阅：整条阅读呈现 \+ 查词结果里的「翻阅」桥/);
+  for (const marker of [
+    'window.__fushiSetArticle = function (options) {',
+    'window.__fushiArticlePage = function (dir) {',
+    'window.__fushiArticleScrollTo = function (id) {',
+    'window.__fushiDecorateBrowseBridges = function () {',
+  ]) {
+    assert.ok(articleBrowse.includes(marker), `85-article-browse.js must contain ${marker}`);
+    for (const [name, src] of [
+      ['00-core.js', core],
+      ['80-interactions.js', interactions],
+      ['90-toc-search.js', toc],
+      ['95-jump-bar.js', jump],
+    ]) {
+      assert.ok(!src.includes(marker), `${marker} must not appear in ${name}`);
+    }
+  }
 
   assert.match(toc, /^\/\/ =+\n\/\/ 查词弹窗目录 \+ 内容内搜索/);
   for (const marker of ['function __fushiFindOpen(', 'function __fushiTocCloseMenu(', 'window.fushiPopupOpenFind = function']) {
     assert.ok(toc.includes(marker), `90-toc-search.js must contain ${marker}`);
-    assert.ok(!core.includes(marker) && !jump.includes(marker), `${marker} belongs to 90-toc-search.js only`);
+    for (const [name, src] of [
+      ['00-core.js', core],
+      ['80-interactions.js', interactions],
+      ['85-article-browse.js', articleBrowse],
+      ['95-jump-bar.js', jump],
+    ]) {
+      assert.ok(!src.includes(marker), `${marker} belongs to 90-toc-search.js only (found in ${name})`);
+    }
   }
   assert.ok(jump.startsWith('// ===== 底部跳转按钮排'));
   assert.ok(jump.includes('window.fushiPopupJump = function'));
-  assert.ok(!core.includes('window.fushiPopupJump = function') && !toc.includes('window.fushiPopupJump = function'));
+  for (const [name, src] of [
+    ['00-core.js', core],
+    ['80-interactions.js', interactions],
+    ['85-article-browse.js', articleBrowse],
+    ['90-toc-search.js', toc],
+  ]) {
+    assert.ok(!src.includes('window.fushiPopupJump = function'), `window.fushiPopupJump belongs to 95-jump-bar.js only (found in ${name})`);
+  }
 });
 
 test('每个模块自己就能解析、以换行收尾，且不含裸的 Unicode 非字符', () => {
@@ -60,9 +112,12 @@ test('--split 把直接改在 popup.js 里的改动搬回所在模块，其余�
 });
 
 test('--split 认不出边界或还有冲突标记时报错，不猜', () => {
-  const jumpHead = sourceOf('95-jump-bar.js').split('\n', 1)[0];
-  assert.throws(() => splitPopupSource(assembled.replace(jumpHead, '// gone'), modules), /95-jump-bar\.js/);
-  assert.throws(() => splitPopupSource(assembled + sourceOf('95-jump-bar.js'), modules), /95-jump-bar\.js/);
+  for (const name of ['80-interactions.js', '85-article-browse.js', '95-jump-bar.js']) {
+    const head = sourceOf(name).split('\n').find((line) => line.trim().length > 0);
+    const re = new RegExp(name.replace('.', '\\.'));
+    assert.throws(() => splitPopupSource(assembled.replace(head, '// gone'), modules), re);
+    assert.throws(() => splitPopupSource(assembled + sourceOf(name), modules), re);
+  }
   assert.throws(() => splitPopupSource(`<<<<<<< HEAD\n${assembled}`, modules), /冲突标记/);
 });
 
